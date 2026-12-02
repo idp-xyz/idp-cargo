@@ -104,7 +104,7 @@ jobs:
           GRANT SELECT,INSERT ON cargo_ful.shipment_load_evidence,cargo_ful.shipment_load_evidence_screening,cargo_ful.shipment_load_evidence_stuffing TO cargo_app;
           GRANT SELECT,INSERT ON cargo_ful.shipment_capacity_link,cargo_ful.shipment_capacity_link_leg,cargo_ful.shipment_date_answer TO cargo_app;
           GRANT SELECT,INSERT ON cargo_ful.execution_operation,cargo_ful.execution_operation_shipment,cargo_ful.execution_operation_step TO cargo_app;
-          GRANT UPDATE (state,abandoned_by,abandon_reason,abandoned_at,abandon_entered_at,revision,updated_at) ON cargo_ful.execution_operation TO cargo_app;
+          GRANT UPDATE (state,abandoned_by,abandon_reason,abandoned_at,abandon_entered_at,abandoned_on_behalf,revision,updated_at) ON cargo_ful.execution_operation TO cargo_app;
           GRANT UPDATE (state,attempt,command_id,payload,issued_by,issued_at,refusal,changed_at,entered_at) ON cargo_ful.execution_operation_step TO cargo_app;
           GRANT SELECT,INSERT ON cargo_ful.shipment_load_evidence_flight TO cargo_app;
           GRANT UPDATE (ended_by,ended_at,end_reason,end_entered_at) ON cargo_ful.shipment_consol_attachment TO cargo_app;

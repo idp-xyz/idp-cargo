@@ -130,6 +130,7 @@ type OperationRecord struct {
 	Steps           []OperationStep
 	State           OperationState
 	AbandonedBy     string
+	OnBehalf        bool // abandoned by someone other than whoever asked for it (since V2.116)
 	AbandonReason   string
 	AbandonedAt     time.Time
 	AbandonEntered  time.Time
@@ -266,18 +267,21 @@ func (o *Operation) Refuse(no int, refusal string, at time.Time) error {
 	return nil
 }
 
-// Abandon gives the operation up, with a reason, by whoever asked for it, while no runner runs it (the database checks
-// the run lock): what the modules did stays as it is, and a step whose outcome was not recorded stays as issued.
-func (o *Operation) Abandon(reason, by string, at time.Time) error {
+// Abandon gives the operation up, with a reason, by whoever asked for it, or on behalf by someone the caller found
+// allowed to abandon others' operations (the owner's decision of 2026-12-02), while no runner runs it (the database
+// checks the run lock): what the modules did stays as it is, and a step whose outcome was not recorded stays as issued.
+func (o *Operation) Abandon(reason, by string, onBehalf bool, at time.Time) error {
 	switch {
 	case o.closed():
 		return ErrOperationClosed
-	case by != o.state.RequestedBy:
-		return fmt.Errorf("%w: only %s, who asked for it, abandons operation %s", ErrInvalidOperation, o.state.RequestedBy, o.state.OperationID)
+	case by != o.state.RequestedBy && !onBehalf:
+		return fmt.Errorf("%w: only %s, who asked for it, or someone allowed to abandon others' operations, abandons operation %s", ErrInvalidOperation,
+			o.state.RequestedBy, o.state.OperationID)
 	case !text(reason) || at.Before(o.lastChange()):
 		return fmt.Errorf("%w: the reason and the time of the abandonment", ErrInvalidOperation)
 	}
 	o.state.State, o.state.AbandonedBy, o.state.AbandonReason, o.state.AbandonedAt = OperationAbandoned, by, reason, at.UTC()
+	o.state.OnBehalf = by != o.state.RequestedBy
 	o.record(eventOperationAbandoned, at)
 	return nil
 }

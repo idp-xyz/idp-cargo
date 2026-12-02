@@ -135,14 +135,23 @@ func TestAOneStepOperationIsRecordedStepByStepOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	abandon := func(cmd, actor string) error { return abandonOP2(f, cmd, actor) }
-	if err := abandon("ab-2", "ops-9"); !errors.Is(err, api.ErrRejected) {
-		t.Fatalf("abandoned by someone else: %v", err)
+	if err := abandon("ab-2", "intruder"); !errors.Is(err, api.ErrUnauthorized) {
+		t.Fatalf("abandoned by someone the authorizer refuses: %v", err)
 	}
 	if err := abandon("ab-3", "ops-1"); err != nil {
 		t.Fatal(err)
 	}
-	if o = f.operation(t, "OP-2"); o.State != api.OperationAbandoned || o.AbandonedBy != "ops-1" || o.AbandonReason == "" {
+	if o = f.operation(t, "OP-2"); o.State != api.OperationAbandoned || o.AbandonedBy != "ops-1" || o.AbandonReason == "" || o.AbandonedOnBehalf {
 		t.Fatalf("abandoned: %+v", o)
+	}
+	// someone else, whom the authorizer allows to abandon others' operations, abandons on behalf (since V2.116)
+	f.startOperation(t, "OP-4", "ops-1", 2)
+	if _, err := f.module.AbandonExecutionOperation(ctx, api.AbandonExecutionOperation{CommandID: "ab-4", TenantID: f.tenant, ActorID: "lead-1", OperationID: "OP-4",
+		ExpectedRevision: f.operation(t, "OP-4").Revision, Reason: "ops-1 is away; the customer cancelled the move", OccurredAt: f.at}); err != nil {
+		t.Fatal(err)
+	}
+	if o = f.operation(t, "OP-4"); o.State != api.OperationAbandoned || o.AbandonedBy != "lead-1" || !o.AbandonedOnBehalf {
+		t.Fatalf("abandoned on behalf: %+v", o)
 	}
 }
 
@@ -179,6 +188,14 @@ func TestOneStepOperationRecordsPastFULOnPostgres(t *testing.T) {
 		{"only whoever asked for it abandons it", "execution_operation_abandoned", "23514",
 			[]string{`UPDATE cargo_ful.execution_operation SET state='ABANDONED',abandoned_by='ops-9',abandon_reason='x',abandoned_at=now(),abandon_entered_at=now(),
               revision=revision+1 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
+		{"someone abandons it on behalf with no name (since V2.116)", "execution_operation_abandoned", "23514",
+			[]string{`UPDATE cargo_ful.execution_operation SET state='ABANDONED',abandoned_by=' ',abandon_reason='x',abandoned_at=now(),abandon_entered_at=now(),
+              abandoned_on_behalf=true,revision=revision+1 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
+		{"an operation not abandoned is said abandoned on behalf (since V2.116)", "execution_operation_abandoned", "23514",
+			[]string{`UPDATE cargo_ful.execution_operation SET abandoned_on_behalf=true,revision=revision+1 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
+		{"whoever asked for it abandons it in their own name (since V2.116)", "execution_operation_abandoned", "23514",
+			[]string{`UPDATE cargo_ful.execution_operation SET state='ABANDONED',abandoned_by='ops-1',abandon_reason='x',abandoned_at=now(),abandon_entered_at=now(),
+              abandoned_on_behalf=true,revision=revision+1 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
 		{"its revision moves by one", "execution_operation_frozen", "23514",
 			[]string{`UPDATE cargo_ful.execution_operation SET revision=revision+2 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
 		{"what was asked is not the application's to change", "", "42501",
@@ -234,6 +251,9 @@ func TestOneStepOperationRecordsPastFULOnPostgres(t *testing.T) {
               VALUES ($1,'R-9',1,'COM','ReserveObligationForFulfillment','SH-1B','PLANNED',0,now(),now())`,
 			`INSERT INTO cargo_ful.execution_operation (tenant_id,operation_id,kind,request_sha256,requested_by,requested_at,entered_at,consolidation_id,
               state) VALUES ($1,'R-11','REPLAN_OFFLOADED','` + shaA + `','ops-1',now(),now(),'C-1','RUNNING')`,
+			op("R-12", "ATTACH"), step("R-12", 1, "PLANNED", 0), // abandoned on behalf by a supervisor (since V2.116)
+			`UPDATE cargo_ful.execution_operation SET state='ABANDONED',abandoned_by='lead-1',abandon_reason='ops-1 is away',abandoned_at=now(),
+              abandon_entered_at=now(),abandoned_on_behalf=true,revision=revision+1 WHERE tenant_id=$1 AND operation_id='R-12'`,
 			`INSERT INTO cargo_ful.execution_operation_step (tenant_id,operation_id,step_no,module,command,subject,state,attempt,changed_at,entered_at)
               VALUES ($1,'R-11',1,'FUL','ChangeShipmentPart','SH-1','PLANNED',0,now(),now())`,
 			`UPDATE cargo_ful.execution_operation SET state='DONE',revision=revision+1 WHERE tenant_id=$1 AND operation_id='R-6'`} {

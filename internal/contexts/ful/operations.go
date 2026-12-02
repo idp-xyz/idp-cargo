@@ -85,7 +85,7 @@ func operationView(o *domain.Operation, revision int64) api.ExecutionOperation {
 	v := api.ExecutionOperation{TenantID: string(st.TenantID), OperationID: string(st.OperationID), Revision: revision, Kind: string(st.Kind),
 		State: string(st.State), RequestSHA256: st.RequestSHA256, RequestedBy: st.RequestedBy, RequestedAt: st.RequestedAt,
 		ConsolidationID: st.ConsolidationID, ToConsolidationID: st.ToConsolidation, BookingID: st.BookingID, Shipments: []string{},
-		AbandonedBy: st.AbandonedBy, AbandonReason: st.AbandonReason, AbandonedAt: st.AbandonedAt}
+		AbandonedBy: st.AbandonedBy, AbandonedOnBehalf: st.OnBehalf, AbandonReason: st.AbandonReason, AbandonedAt: st.AbandonedAt}
 	for _, s := range st.Shipments {
 		v.Shipments = append(v.Shipments, string(s))
 	}

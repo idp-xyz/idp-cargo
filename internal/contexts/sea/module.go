@@ -463,6 +463,19 @@ func (m *Module) FindOceanMovementByConsolidation(ctx context.Context, q api.Fin
 	return attachVisits(view(read.Movement, read.Revision), read.Visits), nil
 }
 
+// ListOceanMovementsByConsolidation answers every movement in force of the consolidation, in id order (V2.116).
+func (m *Module) ListOceanMovementsByConsolidation(ctx context.Context, q api.ListOceanMovementsByConsolidation) ([]api.OceanMovement, error) {
+	reads, err := m.reads(q.TenantID).AllByConsolidation(ctx, domain.TenantID(q.TenantID), q.ConsolidationID)
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := []api.OceanMovement{}
+	for _, r := range reads {
+		out = append(out, attachVisits(view(r.Movement, r.Revision), r.Visits))
+	}
+	return out, nil
+}
+
 func (m *Module) FindOceanMovementByMasterBill(ctx context.Context, q api.FindOceanMovementByMasterBill) (api.OceanMovement, error) {
 	read, err := m.reads(q.TenantID).ByMasterBill(ctx, domain.TenantID(q.TenantID), q.IssuerPartyID, q.Number)
 	if err != nil {

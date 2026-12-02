@@ -93,6 +93,29 @@ func (r Reads) ByConsolidation(ctx context.Context, tenant sea.TenantID, consoli
 	return out, err
 }
 
+// AllByConsolidation reads every movement in force of the consolidation, in id order (V2.116).
+func (r Reads) AllByConsolidation(ctx context.Context, tenant sea.TenantID, consolidation string) ([]MovementRead, error) {
+	if tenant == "" || consolidation == "" {
+		return nil, ErrInvalidQuery
+	}
+	var out []MovementRead
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		ids, err := r.Movements.ByConsolidation(txCtx, tenant, consolidation)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			m, err := r.movement(txCtx, tenant, id)
+			if err != nil {
+				return err
+			}
+			out = append(out, m)
+		}
+		return nil
+	})
+	return out, err
+}
+
 // HouseBill finds where an HBL number of a legal entity belongs.
 func (r Reads) HouseBill(ctx context.Context, tenant sea.TenantID, legalEntity, hbl string) (Registration, error) {
 	if tenant == "" || legalEntity == "" || !sea.ValidHBL(hbl) {

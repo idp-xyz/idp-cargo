@@ -302,6 +302,9 @@ var (
 const (
 	ActionRecordExecutionOperation  = "RecordExecutionOperation"
 	ActionAbandonExecutionOperation = "AbandonExecutionOperation"
+	// ActionAbandonOthersExecutionOperation (since V2.116, the owner's decision of 2026-12-02): a supervisor abandoning a
+	// stopped operation someone else asked for, when that person is away. Granted by name only: "ful:*" and "*" grant none.
+	ActionAbandonOthersExecutionOperation = "AbandonOthersExecutionOperation"
 )
 
 // Kinds, states and step states of one-step operations.
@@ -375,8 +378,9 @@ type RecordOperationStepOutcome struct {
 	OccurredAt       time.Time
 }
 
-// AbandonExecutionOperation gives an operation that is not done up, by whoever asked for it, with a reason: what the
-// modules did stays as it is.
+// AbandonExecutionOperation gives an operation that is not done up, with a reason, by whoever asked for it or, on behalf,
+// by someone also granted ActionAbandonOthersExecutionOperation by name (since V2.116): what the modules did stays as it
+// is.
 type AbandonExecutionOperation struct {
 	CommandID        string
 	TenantID         string

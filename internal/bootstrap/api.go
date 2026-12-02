@@ -100,11 +100,15 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	workbench, err := NewWorkbench(phy, ful, book, air, sea, doc, fin)
+	if err != nil {
+		return nil, err
+	}
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err
 	}
-	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, onboarding, oneStep)...)
+	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, onboarding, oneStep, workbench)...)
 }
 
 // APIServer is an http.Server for the API's handler with Cargo's timeouts; its requests run under base.
@@ -198,10 +202,13 @@ func (permissions) AuthorizeOrderAction(ctx context.Context, tenant, actor, acti
 // is the platform's own, as the onboarding's record is ORG's: granted by name only, and only with the platform's mark,
 // which the principal the one-step operations build for it carries and no token does.
 func (permissions) AuthorizeShipmentAction(ctx context.Context, tenant, actor, action, _ string) error {
-	if action == fulapi.ActionRecordExecutionOperation {
+	switch action {
+	case fulapi.ActionRecordExecutionOperation:
 		if err := onlyThePlatform(ctx, "ful", action); err != nil {
 			return err
 		}
+		return identity.AuthorizeNamed(ctx, "ful", tenant, actor, action)
+	case fulapi.ActionAbandonOthersExecutionOperation: // a supervisor's, by name only (V2.116)
 		return identity.AuthorizeNamed(ctx, "ful", tenant, actor, action)
 	}
 	return identity.Authorize(ctx, "ful", tenant, actor, action)

@@ -1129,6 +1129,99 @@
         },
         "type": "object"
       },
+      "bootstrap.ConsolidationWorkbench": {
+        "additionalProperties": false,
+        "properties": {
+          "bookings": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.WorkbenchBooking"
+            },
+            "type": "array"
+          },
+          "capacity": {
+            "$ref": "#/components/schemas/bootstrap.WorkbenchCapacity"
+          },
+          "consolidation_id": {
+            "type": "string"
+          },
+          "discrepancies": {
+            "items": {
+              "$ref": "#/components/schemas/phy.OpenDiscrepancy"
+            },
+            "type": "array"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/doc.DocumentSummary"
+            },
+            "type": "array"
+          },
+          "houses": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.WorkbenchHouse"
+            },
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "movements": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.WorkbenchMovement"
+            },
+            "type": "array"
+          },
+          "omitted": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "planned_departure": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/bootstrap.WorkbenchPool"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "to_dos": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.ToDo"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "bootstrap.ModuleFailure": {
         "additionalProperties": false,
         "properties": {
@@ -1156,6 +1249,289 @@
           },
           "receipt": {
             "$ref": "#/components/schemas/org.OnboardingReceipt"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.ToDo": {
+        "additionalProperties": false,
+        "properties": {
+          "blocking": {
+            "type": "boolean"
+          },
+          "consolidation_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "shipments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "where": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.ToDoList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.ToDo"
+            },
+            "type": "array"
+          },
+          "omitted": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "truncated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.WorkbenchBooking": {
+        "additionalProperties": false,
+        "properties": {
+          "booking_id": {
+            "type": "string"
+          },
+          "capacity_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.WorkbenchCapacityLine"
+            },
+            "type": "array"
+          },
+          "references": {
+            "items": {
+              "$ref": "#/components/schemas/book.CarrierReference"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.WorkbenchCapacity": {
+        "additionalProperties": false,
+        "properties": {
+          "booked_gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "booked_pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "compared": {
+            "type": "string"
+          },
+          "not_compared": {
+            "type": "string"
+          },
+          "planned_gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "planned_pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "short_gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "short_pieces": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.WorkbenchCapacityLine": {
+        "additionalProperties": false,
+        "properties": {
+          "equipment": {
+            "items": {
+              "$ref": "#/components/schemas/book.Equipment"
+            },
+            "type": "array"
+          },
+          "gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "line": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "volume": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.WorkbenchHouse": {
+        "additionalProperties": false,
+        "properties": {
+          "awaiting_customer": {
+            "type": "boolean"
+          },
+          "awaiting_later_flight": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "booking_id": {
+            "type": "string"
+          },
+          "capacity_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "departed_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "execution_status": {
+            "type": "string"
+          },
+          "flights": {
+            "items": {
+              "$ref": "#/components/schemas/ful.FlightPieces"
+            },
+            "type": "array"
+          },
+          "house_bills": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.WorkbenchHouseBill"
+            },
+            "type": "array"
+          },
+          "loaded_gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "loaded_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "offloaded_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "planned_gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "planned_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "taken_back_packs": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.WorkbenchHouseBill": {
+        "additionalProperties": false,
+        "properties": {
+          "movement_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.WorkbenchMovement": {
+        "additionalProperties": false,
+        "properties": {
+          "booking_id": {
+            "type": "string"
+          },
+          "master_bill": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "movement_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.WorkbenchPool": {
+        "additionalProperties": false,
+        "properties": {
+          "pending_items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pool_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -7492,6 +7868,9 @@
           "abandoned_by": {
             "type": "string"
           },
+          "abandoned_on_behalf": {
+            "type": "boolean"
+          },
           "booking_id": {
             "type": "string"
           },
@@ -11078,7 +11457,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.115"
+    "version": "2.116"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -15863,6 +16242,58 @@
         "x-permission": "sea:Read"
       }
     },
+    "/v1/consolidations/{consolidation_id}/ocean-movements": {
+      "get": {
+        "operationId": "sea.ListOceanMovementsByConsolidation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "consolidation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/sea.OceanMovement"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Every ocean movement in force of the consolidation",
+        "tags": [
+          "sea"
+        ],
+        "x-calls": "ListOceanMovementsByConsolidation",
+        "x-permission": "sea:Read"
+      }
+    },
     "/v1/consolidations/{consolidation_id}/reconcile": {
       "post": {
         "operationId": "phy.ReconcileConsolidation",
@@ -16036,6 +16467,57 @@
         ],
         "x-calls": "ReopenConsolidation",
         "x-permission": "phy:ReopenConsolidation"
+      }
+    },
+    "/v1/consolidations/{consolidation_id}/workbench": {
+      "get": {
+        "operationId": "platform.GetConsolidationWorkbench",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "consolidation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bootstrap.ConsolidationWorkbench"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A consolidation's workbench: each house's pieces planned, loaded, departed, offloaded; bookings and capacity; discrepancies; movement and documents; cost pool; to-dos",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "GetConsolidationWorkbench",
+        "x-permission": "checked by the context"
       }
     },
     "/v1/contact-provisions": {
@@ -29118,7 +29600,7 @@
             "description": "a problem"
           }
         },
-        "summary": "Abandon a one-step operation that is not done, with a reason (whoever asked for it)",
+        "summary": "Abandon a one-step operation that is not done and not being sent, with a reason (whoever asked for it, or on their behalf someone granted ful:AbandonOthersExecutionOperation by name)",
         "tags": [
           "ful"
         ],
@@ -35183,6 +35665,69 @@
         ],
         "x-calls": "AmendShipmentPlan",
         "x-permission": "ful:AmendShipmentPlan"
+      }
+    },
+    "/v1/to-dos": {
+      "get": {
+        "operationId": "platform.ListToDos",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "consolidation_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "module",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bootstrap.ToDoList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "What waits on someone, across modules: of a consolidation, shipment, module or role; each with why and where it is handled",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ListToDos",
+        "x-permission": "checked by the context"
       }
     }
   },

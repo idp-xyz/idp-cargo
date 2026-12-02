@@ -65,23 +65,24 @@ func readOperation(ctx context.Context, q queryRower, tenant ful.TenantID, id fu
 	var consolidation, to, booking, abandonedBy, abandonReason *string
 	var abandonedAt, abandonEntered *time.Time
 	var revision int64
+	var onBehalf bool
 	var shipmentJSON, stepJSON []byte
 	err := q.QueryRow(ctx, `SELECT o.kind, o.request_sha256, o.requested_by, o.requested_at, o.entered_at, o.consolidation_id, o.to_consolidation_id,
-        o.booking_id, o.state, o.abandoned_by, o.abandon_reason, o.abandoned_at, o.abandon_entered_at, o.revision,
+        o.booking_id, o.state, o.abandoned_by, o.abandon_reason, o.abandoned_at, o.abandon_entered_at, o.revision, o.abandoned_on_behalf,
         (SELECT coalesce(json_agg(x.shipment_id ORDER BY x.shipment_id), '[]') FROM cargo_ful.execution_operation_shipment x
           WHERE x.tenant_id=o.tenant_id AND x.operation_id=o.operation_id),
         (SELECT coalesce(json_agg(s ORDER BY s.step_no), '[]') FROM cargo_ful.execution_operation_step s
           WHERE s.tenant_id=o.tenant_id AND s.operation_id=o.operation_id)
       FROM cargo_ful.execution_operation o WHERE o.tenant_id=$1 AND o.operation_id=$2`, string(tenant), string(id)).Scan(
 		&kind, &st.RequestSHA256, &st.RequestedBy, &st.RequestedAt, &st.EnteredAt, &consolidation, &to, &booking, &state, &abandonedBy,
-		&abandonReason, &abandonedAt, &abandonEntered, &revision, &shipmentJSON, &stepJSON)
+		&abandonReason, &abandonedAt, &abandonEntered, &revision, &onBehalf, &shipmentJSON, &stepJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, bentorepo.ErrNotFound
 	}
 	if err != nil {
 		return nil, 0, err
 	}
-	st.Kind, st.State = ful.OperationKind(kind), ful.OperationState(state)
+	st.Kind, st.State, st.OnBehalf = ful.OperationKind(kind), ful.OperationState(state), onBehalf
 	st.ConsolidationID, st.ToConsolidation, st.BookingID, st.AbandonedBy, st.AbandonReason = deref(consolidation), deref(to), deref(booking),
 		deref(abandonedBy), deref(abandonReason)
 	if abandonedAt != nil {
@@ -174,9 +175,9 @@ func (s OperationStore) Save(ctx context.Context, o *ful.Operation, expected int
 	}
 	var revision int64
 	err = q.QueryRow(ctx, `UPDATE cargo_ful.execution_operation SET state=$3,abandoned_by=$5,abandon_reason=$6,abandoned_at=$7,abandon_entered_at=$8,
-        revision=revision+1,updated_at=now() WHERE tenant_id=$1 AND operation_id=$2 AND revision=$4 RETURNING revision`,
+        abandoned_on_behalf=$9,revision=revision+1,updated_at=now() WHERE tenant_id=$1 AND operation_id=$2 AND revision=$4 RETURNING revision`,
 		string(st.TenantID), string(st.OperationID), string(st.State), expected, orNull(st.AbandonedBy), orNull(st.AbandonReason),
-		orNull(st.AbandonedAt), orNull(st.AbandonEntered)).Scan(&revision)
+		orNull(st.AbandonedAt), orNull(st.AbandonEntered), st.OnBehalf).Scan(&revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, bentorepo.ErrConflict
 	}

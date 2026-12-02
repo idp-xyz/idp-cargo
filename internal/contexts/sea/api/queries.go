@@ -232,8 +232,11 @@ type (
 	// FindOceanMovementByConsolidation asks for the consolidation's movement in force, OPEN or FINAL (V2.114); a
 	// consolidation that sails on more than one movement (one per booking line) is refused.
 	FindOceanMovementByConsolidation struct{ TenantID, ConsolidationID string }
-	FindHouseBill                    struct{ TenantID, LegalEntityID, HBL string }
-	GetHblSeries                     struct{ TenantID, LegalEntityID string }
+	// ListOceanMovementsByConsolidation asks for every movement in force of the consolidation (V2.116): one per booking
+	// line once a container rolled.
+	ListOceanMovementsByConsolidation struct{ TenantID, ConsolidationID string }
+	FindHouseBill                     struct{ TenantID, LegalEntityID, HBL string }
+	GetHblSeries                      struct{ TenantID, LegalEntityID string }
 )
 
 // HouseBillRef is where an HBL number belongs: its shipment for ever and, while live, the movement.
@@ -249,6 +252,7 @@ type HouseBillRef struct {
 // ConsolidationMovementQueries finds a consolidation's open movement (V2.114).
 type ConsolidationMovementQueries interface {
 	FindOceanMovementByConsolidation(ctx context.Context, q FindOceanMovementByConsolidation) (OceanMovement, error)
+	ListOceanMovementsByConsolidation(ctx context.Context, q ListOceanMovementsByConsolidation) ([]OceanMovement, error)
 }
 
 type Queries interface {

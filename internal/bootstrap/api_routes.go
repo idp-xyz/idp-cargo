@@ -32,13 +32,13 @@ import (
 
 // apiRegistrars are the registrars the API serves, in the order they register.
 func apiRegistrars(r *rate.Module, s *sea.Module, f *fin.Module, o *org.Module, c *com.Module, u *ful.Module, y *phy.Module,
-	b *book.Module, a *air.Module, d *doc.Module, onboarding *Onboarding, oneStep *OneStep) []transport.Registrar {
-	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, platformRoutes{onboarding}, oneStepRoutes{oneStep}}
+	b *book.Module, a *air.Module, d *doc.Module, onboarding *Onboarding, oneStep *OneStep, workbench *Workbench) []transport.Registrar {
+	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, platformRoutes{onboarding}, oneStepRoutes{oneStep}, workbenchRoutes{workbench}}
 }
 
 // APIRoutes answers the API's route table.
 func APIRoutes() []httpapi.Op {
-	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)...)
+	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)...)
 }
 
 // platformRoutes are the routes of what only the platform composes: a customer's onboarding, which ORG records and FIN
@@ -151,6 +151,29 @@ func asFULKind(err error) error {
 	return err
 }
 
+// workbenchRoutes are the consolidation workbench and the cross-module to-do list (V2.116): read-only, composed by the
+// platform from the modules' own queries; each checks the person's Read of every module it shows and leaves out the
+// parts the person may not read.
+type workbenchRoutes struct{ w *Workbench }
+
+func (p workbenchRoutes) RegisterHTTP(r *httpapi.Routes) {
+	op := func(path, calls, summary string) httpapi.Op {
+		return httpapi.Op{Method: "GET", Path: path, Context: "platform", Calls: calls, Summary: summary, ContextChecks: true}
+	}
+	httpapi.Query(r, fulKinds, op("/v1/consolidations/{consolidation_id}/workbench", "GetConsolidationWorkbench",
+		"A consolidation's workbench: each house's pieces planned, loaded, departed, offloaded; bookings and capacity; discrepancies; movement and documents; cost pool; to-dos"),
+		func(ctx context.Context, q GetConsolidationWorkbench) (ConsolidationWorkbench, error) {
+			out, err := p.w.GetConsolidationWorkbench(ctx, q)
+			return out, asFULKind(err)
+		})
+	httpapi.Query(r, fulKinds, op("/v1/to-dos", "ListToDos",
+		"What waits on someone, across modules: of a consolidation, shipment, module or role; each with why and where it is handled"),
+		func(ctx context.Context, q ListToDos) (ToDoList, error) {
+			out, err := p.w.ListToDos(ctx, q)
+			return out, asFULKind(err)
+		})
+}
+
 var fulKinds = httpapi.Errors{Unauthenticated: fulapi.ErrUnauthenticated, Unauthorized: fulapi.ErrUnauthorized, NotFound: fulapi.ErrNotFound,
 	Conflict: fulapi.ErrConflict, IdempotencyConflict: fulapi.ErrIdempotencyConflict, Rejected: fulapi.ErrRejected}
 
@@ -158,7 +181,7 @@ var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauth
 	Conflict: orgapi.ErrConflict, IdempotencyConflict: orgapi.ErrIdempotencyConflict, Rejected: orgapi.ErrRejected}
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes.
-const APIVersion = "2.115"
+const APIVersion = "2.116"
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {

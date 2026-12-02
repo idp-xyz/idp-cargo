@@ -498,6 +498,7 @@ type ExecutionOperation struct {
 	Steps             []ExecutionOperationStep
 	NextStep          int
 	AbandonedBy       string
+	AbandonedOnBehalf bool // abandoned by someone other than whoever asked for it (since V2.116)
 	AbandonReason     string
 	AbandonedAt       time.Time
 }

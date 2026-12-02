@@ -95,7 +95,8 @@ type AbandonOperationCommand struct {
 	OccurredAt       time.Time
 }
 
-// AbandonOperation gives an operation up, by whoever asked for it, with a reason.
+// AbandonOperation gives an operation up, with a reason, by whoever asked for it, or on behalf by someone who also holds
+// the permission to abandon others' operations (by name; the owner's decision of 2026-12-02).
 func (d Deps) AbandonOperation(ctx context.Context, c AbandonOperationCommand) (Receipt, error) {
 	hash, entered, stored, replayed, err := d.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
 	if err != nil || replayed {
@@ -107,8 +108,21 @@ func (d Deps) AbandonOperation(ctx context.Context, c AbandonOperationCommand) (
 	if err = d.authorize(ctx, c.Scope, ActionAbandonExecutionOperation, ful.ShipmentID(c.OperationID)); err != nil {
 		return Receipt{}, err
 	}
+	o, _, err := d.ReadOperation(ctx, c.Scope.TenantID, c.OperationID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	onBehalf := o.State().RequestedBy != c.Scope.ActorID
+	if onBehalf {
+		if err = d.authorize(ctx, c.Scope, ActionAbandonOthersExecutionOperation, ful.ShipmentID(c.OperationID)); err != nil {
+			return Receipt{}, err
+		}
+	}
 	return d.changeOperation(ctx, c.Scope, c.CommandID, hash, entered, c.OperationID, c.ExpectedRevision, func(o *ful.Operation) error {
-		return o.Abandon(c.Reason, c.Scope.ActorID, c.OccurredAt)
+		if onBehalf != (o.State().RequestedBy != c.Scope.ActorID) {
+			return ful.ErrConflict
+		}
+		return o.Abandon(c.Reason, c.Scope.ActorID, onBehalf, c.OccurredAt)
 	})
 }
 
