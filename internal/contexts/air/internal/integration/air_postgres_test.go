@@ -26,7 +26,7 @@ import (
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	scope "go.idp.xyz/idp-cargo/internal/foundation/bento"
 	"go.idp.xyz/idp-cargo/internal/kernel"
-	"go.idp.xyz/idp-cargo/internal/reference/measures"
+	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
 )
 
 func testDB(t *testing.T) *bentopg.DB {
@@ -164,7 +164,7 @@ func newFixture(t *testing.T) *fixture {
 	at := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Microsecond)
 	f := &fixture{db: testDB(t), at: at, tenant: "cargo-air-" + time.Now().UTC().Format("20060102T150405.000000000"),
 		w: &world{at: at, bookings: map[string]bookapi.CarrierBooking{}, plans: map[string]fulapi.AirOperationPlan{}}}
-	m, err := airmodule.New(f.db, f.w, f.w, allow{}, airmodule.WithMeasures(measures.Directory{DB: f.db}))
+	m, err := airmodule.New(f.db, f.w, f.w, allow{}, airmodule.WithMeasures(s1Measures{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -652,7 +652,7 @@ func TestDocFactsOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shanghai, err := airmodule.New(shanghaiDB, f.w, f.w, allow{}, airmodule.WithMeasures(measures.Directory{DB: shanghaiDB}))
+	shanghai, err := airmodule.New(shanghaiDB, f.w, f.w, allow{}, airmodule.WithMeasures(s1Measures{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -706,4 +706,25 @@ func TestDocFactsOnPostgres(t *testing.T) {
 		}
 		t.Logf("%s refused: %v", name, err)
 	}
+}
+
+// s1Measures answers the measure rule of MEASURE-2026-12-S1 for AIR, as the reference data does (the platform's tests
+// read the reference data itself; contexts read it through internal/reference/api only).
+type s1Measures struct{}
+
+var airS1 = refapi.MeasureRule{Code: "AIR-VOLUMETRIC-6000-HALF-KG-V1", Mode: refapi.MeasureModeAir, Kind: refapi.MeasureAirChargeable, VolumeCM3: 6000,
+	MassG: 1000, RoundingG: 500, Edition: "MEASURE-2026-12-S1"}
+
+func (s1Measures) RuleInForce(_ context.Context, mode string) (refapi.MeasureRule, error) {
+	if mode != refapi.MeasureModeAir {
+		return refapi.MeasureRule{}, refapi.ErrUnknownMeasure
+	}
+	return airS1, nil
+}
+
+func (s1Measures) Rule(_ context.Context, code string) (refapi.MeasureRule, error) {
+	if code != airS1.Code {
+		return refapi.MeasureRule{}, refapi.ErrUnknownMeasure
+	}
+	return airS1, nil
 }
