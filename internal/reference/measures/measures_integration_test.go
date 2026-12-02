@@ -86,6 +86,7 @@ func TestTheMeasureReferenceDataRules(t *testing.T) {
 		{"an air rule of the freight tonne", rule("X-1", "AIR", "FREIGHT_TONNE", 1000), "23514", "measure_rule_kind_of_mode"},
 		{"a sea rule of the chargeable weight", rule("X-2", "SEA_LCL", "AIR_CHARGEABLE", 500), "23514", "measure_rule_kind_of_mode"},
 		{"a freight tonne by half kilograms", rule("X-3", "SEA_LCL", "FREIGHT_TONNE", 500), "23514", "measure_rule_freight_tonne_step"},
+		{"an air rule by 100 g", rule("X-4", "AIR", "AIR_CHARGEABLE", 100), "23514", "measure_rule_air_step"},
 		{"a sea rule in force for air", `INSERT INTO cargo_ref.measure_edition (edition,source,published) VALUES ('X-ED','x',DATE '2026-12-02');
           INSERT INTO cargo_ref.measure_rule_in_force VALUES ('X-ED','AIR','SEA-LCL-WM-1000-V1')`, "23503", "measure_rule_in_force_code_mode_fkey"},
 		{"two current editions", `INSERT INTO cargo_ref.measure_edition (edition,source,published,is_current) VALUES ('X-ED','x',DATE '2026-12-02',true)`, "23505",

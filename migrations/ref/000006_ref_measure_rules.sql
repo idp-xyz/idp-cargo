@@ -19,6 +19,8 @@ CREATE TABLE cargo_ref.measure_rule (
   CONSTRAINT measure_rule_kind_of_mode CHECK ((mode = 'AIR') = (kind = 'AIR_CHARGEABLE')),
   -- a freight tonne is counted in thousandths: its step is a kilogram
   CONSTRAINT measure_rule_freight_tonne_step CHECK (kind <> 'FREIGHT_TONNE' OR rounding_g = 1000),
+  -- AIR records chargeable weights on the half-kilogram step (air/000001): an air rule rounds to whole half kilograms
+  CONSTRAINT measure_rule_air_step CHECK (kind <> 'AIR_CHARGEABLE' OR rounding_g % 500 = 0),
   UNIQUE (code, mode)
 );
 

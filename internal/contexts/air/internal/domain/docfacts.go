@@ -147,10 +147,17 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 			return fmt.Errorf("%w: FUL's plans were read under two measure rules (%s, %s); finalize again", ErrNotFinalizable, rule.Code, p.Measure.Code)
 		}
 	}
+	if !rule.valid() {
+		return fmt.Errorf("%w: the reference data has no measure rule in force for AIR, which the master's chargeable weight is computed by", ErrNotFinalizable)
+	}
 	for _, h := range houses {
 		p, ok := plans[h.ShipmentID]
 		if !ok {
 			return fmt.Errorf("%w: FUL's plan of %s was not read", ErrNotFinalizable, h.ShipmentID)
+		}
+		if h.Facts.Rule != rule.Code { // the freshness check below says so too; a master and its houses are under one rule
+			return fmt.Errorf("%w: STALE_HOUSE: %s %s is measured under %s, the rule in force is %s; refresh it first", ErrNotFinalizable, h.HAWB, h.ShipmentID,
+				h.Facts.Rule, rule.Code)
 		}
 		if err := m.admits(p); err != nil {
 			return fmt.Errorf("%w: STALE_HOUSE: FUL no longer reports %s %s as AIR froze it (%v); once FUL's plan is confirmed, refresh the house, or end its association",

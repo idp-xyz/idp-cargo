@@ -350,14 +350,19 @@ func facts(p Plan) (Facts, error) {
 	if grams < 1 {
 		return Facts{}, fmt.Errorf("%w: a house needs its gross weight", ErrInvalidChange)
 	}
-	f.ChargeableGrams = p.Measure.Chargeable(grams, cm3)
+	var ok bool
+	if f.ChargeableGrams, ok = p.Measure.Chargeable(grams, cm3); !ok {
+		return Facts{}, fmt.Errorf("%w: the chargeable weight of %s is past the largest figure", ErrInvalidChange, p.ShipmentID)
+	}
 	return f, nil
 }
 
 // sameMeasures reports whether two facts document the same quantities, security state and screening evidence.
+// sameMeasures reports whether two facts are the same measures under the same rule: a house measured under a rule no
+// longer in force is refreshed onto the rule in force (V2.118), so that a master and its houses are under one rule.
 func sameMeasures(a, b Facts) bool {
 	return a.Pieces == b.Pieces && a.GrossWeight == b.GrossWeight && a.Volume == b.Volume && a.Basis == b.Basis && a.Security == b.Security &&
-		sameScreenings(a.Screenings, b.Screenings)
+		a.Rule == b.Rule && sameScreenings(a.Screenings, b.Screenings)
 }
 
 // Associate associates a house that FUL reports attached to the consolidation, with its HAWB number.
@@ -544,7 +549,7 @@ func (m *Movement) Totals(rule Measure) (pieces, grams, cm3, chargeable int64) {
 		pieces, grams, cm3 = pieces+e.Facts.Pieces, grams+g, cm3+v
 	}
 	if pieces > 0 {
-		chargeable = rule.Chargeable(grams, cm3)
+		chargeable, _ = rule.Chargeable(grams, cm3) // zero past the largest figure: no master is that heavy
 	}
 	return pieces, grams, cm3, chargeable
 }

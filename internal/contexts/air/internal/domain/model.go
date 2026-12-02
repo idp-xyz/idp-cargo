@@ -10,7 +10,6 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"math"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -197,9 +196,12 @@ func CubicCentimetres(q kernel.Quantity) (int64, error) {
 	return q.Amount * factor, nil
 }
 
-// Chargeable computes the documented chargeable weight in grams under the rule. A quantity too large to compute is
-// refused where it enters (Grams, CubicCentimetres); here it saturates.
-func (m Measure) Chargeable(grossGrams, cubicCentimetres int64) int64 {
+// Chargeable computes the documented chargeable weight in grams under the rule; ok is false for a weight past the
+// largest figure, which is refused.
+func (m Measure) Chargeable(grossGrams, cubicCentimetres int64) (int64, bool) {
+	if !m.valid() || grossGrams < 0 || cubicCentimetres < 0 {
+		return 0, false
+	}
 	volumetric := new(big.Int).Mul(big.NewInt(cubicCentimetres), big.NewInt(m.MassG))
 	volumetric = ceilQuo(volumetric, big.NewInt(m.VolumeCM3))
 	w := big.NewInt(grossGrams)
@@ -210,9 +212,9 @@ func (m Measure) Chargeable(grossGrams, cubicCentimetres int64) int64 {
 	w = ceilQuo(w, step)
 	w.Mul(w, step)
 	if !w.IsInt64() {
-		return math.MaxInt64
+		return 0, false
 	}
-	return w.Int64()
+	return w.Int64(), true
 }
 
 func ceilQuo(a, b *big.Int) *big.Int {

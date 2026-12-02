@@ -95,12 +95,16 @@ type measuredPlans struct {
 	measures refapi.Measures
 }
 
+// With no rule in force the plan carries none, and only what measures a house refuses (the review of V2.118, L1).
 func (p measuredPlans) Plan(ctx context.Context, tenant domain.TenantID, shipment string) (domain.Plan, error) {
 	out, err := p.Plans.Plan(ctx, tenant, shipment)
 	if err != nil {
 		return out, err
 	}
 	out.Measure, err = ruleInForce(ctx, p.measures)
+	if errors.Is(err, refapi.ErrUnknownMeasure) {
+		return out, nil
+	}
 	return out, err
 }
 
@@ -110,8 +114,12 @@ func ruleInForce(ctx context.Context, measures refapi.Measures) (domain.Measure,
 	if err != nil {
 		return domain.Measure{}, fmt.Errorf("air: the measure rule in force: %w", err)
 	}
+	return measureOf(r)
+}
+
+func measureOf(r refapi.MeasureRule) (domain.Measure, error) {
 	if r.Kind != refapi.MeasureAirChargeable {
-		return domain.Measure{}, fmt.Errorf("air: the measure rule in force %s is not a chargeable weight", r.Code)
+		return domain.Measure{}, fmt.Errorf("air: the measure rule %s is not a chargeable weight: %w", r.Code, refapi.ErrUnknownMeasure)
 	}
 	return domain.Measure{Code: r.Code, VolumeCM3: r.VolumeCM3, MassG: r.MassG, RoundingG: r.RoundingG}, nil
 }
@@ -365,12 +373,27 @@ func (m *Module) GetHawbSeries(ctx context.Context, q api.GetHawbSeries) (api.Ha
 	return out, nil
 }
 
-// view answers a movement with the master totals of its live houses, the chargeable weight under the rule in force
-// (a version of the facts records its own).
+// view answers a movement with the master totals of its live houses, the chargeable weight under the rule the houses
+// are measured by (the review of V2.118, H2): never under a rule they are not under, so the figure is what the houses
+// recorded. While the houses are under different rules (a rule changed and some were not refreshed), or under one the
+// reference data does not know, it has none.
 func (m *Module) view(ctx context.Context, mv *domain.Movement, revision int64) (api.AirMovement, error) {
-	rule, err := ruleInForce(ctx, m.measures)
-	if err != nil {
-		return api.AirMovement{}, err
+	var rule domain.Measure
+	codes := map[string]bool{}
+	for _, h := range mv.Houses() {
+		codes[h.Facts.Rule] = true
+	}
+	if len(codes) == 1 {
+		for code := range codes {
+			r, err := m.measures.Rule(ctx, code)
+			switch {
+			case errors.Is(err, refapi.ErrUnknownMeasure):
+			case err != nil:
+				return api.AirMovement{}, err
+			default:
+				rule, _ = measureOf(r)
+			}
+		}
 	}
 	return view(mv, revision, rule), nil
 }

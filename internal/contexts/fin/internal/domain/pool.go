@@ -25,8 +25,8 @@ const (
 
 // Pool modes, from the PHY consolidation kind.
 const (
-	PoolModeAir    = "AIR"     // AIR_CONSOL: chargeable weight at 6000 cm³ per kg, rounded up to 0.5 kg
-	PoolModeSeaLCL = "SEA_LCL" // SEA_LCL_COLOAD and SEA_LCL_OWN: freight tonnes, 1 m³ per 1000 kg (W/M)
+	PoolModeAir    = "AIR"     // AIR_CONSOL: chargeable weight by the reference data's rule in force for AIR (since V2.118)
+	PoolModeSeaLCL = "SEA_LCL" // SEA_LCL_COLOAD and SEA_LCL_OWN: freight tonnes (W/M) by the rule in force for SEA_LCL
 )
 
 // Apportionment methods (OD-6 A: CHARGEABLE is the default of both modes).
@@ -469,7 +469,8 @@ func bigCeilQuo(a, b *big.Int) *big.Int {
 func (p *ConsolCostPool) ruleInForce() (MeasureRule, error) {
 	r := p.state.Measures.InForce[p.state.Mode]
 	if !r.valid() || r.Kind != kindOfMode[p.state.Mode] {
-		return MeasureRule{}, fmt.Errorf("%w: no measure rule in force for %s pools", ErrInvalid, p.state.Mode)
+		return MeasureRule{}, fmt.Errorf("%w: the reference data has no measure rule in force for %s pools (a current measure edition naming one); "+
+			"CHARGEABLE measures nothing until it has", ErrInvalid, p.state.Mode)
 	}
 	return r, nil
 }
@@ -979,6 +980,13 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 			if len(la.Attributions) == 0 && remainder == 0 {
 				return Apportionment{}, fmt.Errorf("%w: cost line %d costs nothing and no house is live: it needs no apportionment and does not hold back the close; "+
 					"preview the other lines", ErrInvalid, no)
+			}
+			if method == MethodChargeable { // it measures nothing, and records the rule in force as every CHARGEABLE line
+				r, err := p.ruleInForce()
+				if err != nil {
+					return Apportionment{}, err
+				}
+				la.MeasureRule = r.Code
 			}
 			la.ToAllocate, la.ToAllocateLocal = remainder, remainderLocal
 			a.Lines = append(a.Lines, la)

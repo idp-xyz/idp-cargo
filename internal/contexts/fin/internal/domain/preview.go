@@ -152,7 +152,13 @@ func (p *ConsolCostPool) Submit(previewNo int, in SubmitInput, by string, at tim
 			return fmt.Errorf("%w: %s asked for %s%s", ErrConfirmer, who.label, strings.Join(asked, ", "), who.hint)
 		}
 	}
-	a := Apportionment{No: len(p.state.Apportionments) + 1, BasisRevision: v.BasisRevision, Stage: v.Stage, By: by, At: at.UTC(), Lines: cloneLines(v.Lines),
+	lines := cloneLines(v.Lines)
+	for i := range lines { // a preview's CHARGEABLE line from before V2.118 was measured by its mode's rule then, which it records
+		if lines[i].Method == MethodChargeable && lines[i].MeasureRule == "" {
+			lines[i].MeasureRule = legacyRule[p.state.Mode]
+		}
+	}
+	a := Apportionment{No: len(p.state.Apportionments) + 1, BasisRevision: v.BasisRevision, Stage: v.Stage, By: by, At: at.UTC(), Lines: lines,
 		PreviewNo: previewNo, SettingsVersion: in.Settings.Version}
 	p.state.Apportionments = append(p.state.Apportionments, a)
 	p.record(eventPoolApportioned, at, a.No)
@@ -393,12 +399,17 @@ func (p *ConsolCostPool) fingerprintUnder(settingsVersion int, basis CostBasis, 
 		}
 		facts[fmt.Sprintf("line.%d", l.No)] = fmt.Sprintf("version %d cost %d local %d apportioned %d", len(l.Versions), cost, local, inForce)
 	}
-	// a CHARGEABLE line measured by another rule than its pool mode's before V2.118 names it (since V2.118), so that a
-	// preview made under one rule in force is stale under another, and a preview made before V2.118 stays current
-	// while that rule is in force
+	// since V2.118, a CHARGEABLE line names the rule in force now when it is not its pool mode's rule before V2.118: a
+	// submission computes the text again from the preview's lines, so the fact is the rule in force, never the line's,
+	// and a preview made under one rule is stale under another; a preview made before V2.118 stays current while that
+	// rule is in force, its text being what it was
+	inForce := "none"
+	if r, ok := p.state.Measures.InForce[p.state.Mode]; ok && r.valid() {
+		inForce = r.Code
+	}
 	for _, la := range lines {
-		if la.Method == MethodChargeable && la.MeasureRule != "" && la.MeasureRule != legacyRule[p.state.Mode] {
-			facts[fmt.Sprintf("measure.%d", la.LineNo)] = la.MeasureRule
+		if la.Method == MethodChargeable && inForce != legacyRule[p.state.Mode] {
+			facts[fmt.Sprintf("measure.%d", la.LineNo)] = inForce
 		}
 	}
 	for _, la := range lines {

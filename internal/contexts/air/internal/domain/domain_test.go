@@ -55,7 +55,7 @@ func TestChargeableWeightAndUnits(t *testing.T) {
 		{1, 1, 500},
 		{50_000, 600_001, 100_500}, // 600,001 cm3 is 100,000.2 g volumetric
 	} {
-		if got := RuleS1.Chargeable(tc.grams, tc.cm3); got != tc.want {
+		if got, _ := RuleS1.Chargeable(tc.grams, tc.cm3); got != tc.want {
 			t.Errorf("Chargeable(%d g, %d cm3) = %d, want %d", tc.grams, tc.cm3, got, tc.want)
 		}
 	}
