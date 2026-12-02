@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"time"
 
@@ -188,11 +189,18 @@ const (
 	ResolvedByClaim    Resolution = "CLAIM_OPENED"  // a claim, with its reference
 )
 
-// Variance tolerances above which measured weight and volume differ from the plan (PHY V0.2 defaults).
-const (
-	WeightTolerancePercent = 5
-	VolumeTolerancePercent = 10
-)
+// ReceivingTolerances are how far the measured weight and volume may differ from the plan before a variance is
+// recorded, in basis points of the plan's (1% = 100; 0 records any difference). Since V2.120 they are PHY's settings
+// phy.P1 and phy.P2; DefaultReceivingTolerances are their defaults, PHY V0.2's 5% and 10%.
+type ReceivingTolerances struct {
+	WeightBP int64
+	VolumeBP int64
+}
+
+// MaxToleranceBP is the largest tolerance, 100%.
+const MaxToleranceBP = 10_000
+
+var DefaultReceivingTolerances = ReceivingTolerances{WeightBP: 500, VolumeBP: 1_000}
 
 // Discrepancy is a difference against the plan found at receipt; only its resolution is written later, once.
 type Discrepancy struct {
@@ -364,9 +372,17 @@ func (l *CargoLot) Screen(s Screening, by string, at time.Time) error {
 	return nil
 }
 
-// Complete ends receiving against FUL's current plan: differences are recorded as discrepancies, never as a
-// change of the plan (C4).
+// Complete ends receiving against FUL's current plan under the default tolerances.
 func (l *CargoLot) Complete(i LoadIntent, by string, at time.Time) error {
+	return l.CompleteUnder(i, DefaultReceivingTolerances, by, at)
+}
+
+// CompleteUnder ends receiving against FUL's current plan under the tolerances given: differences are recorded as
+// discrepancies, never as a change of the plan (C4).
+func (l *CargoLot) CompleteUnder(i LoadIntent, tol ReceivingTolerances, by string, at time.Time) error {
+	if tol.WeightBP < 0 || tol.WeightBP > MaxToleranceBP || tol.VolumeBP < 0 || tol.VolumeBP > MaxToleranceBP {
+		return fmt.Errorf("%w: tolerances of %d and %d basis points", ErrInvalidChange, tol.WeightBP, tol.VolumeBP)
+	}
 	if l.state.State != LotReceiving {
 		return ErrInvalidTransition
 	}
@@ -401,10 +417,10 @@ func (l *CargoLot) Complete(i LoadIntent, by string, at time.Time) error {
 	if damaged > 0 {
 		raise(DiscrepancyDamaged, 0, damaged, "PCS")
 	}
-	if beyond(m.GrossWeight.Amount, i.Scope.GrossWeight.Amount, WeightTolerancePercent) {
+	if beyond(m.GrossWeight.Amount, i.Scope.GrossWeight.Amount, tol.WeightBP) {
 		raise(DiscrepancyWeightVariance, i.Scope.GrossWeight.Amount, m.GrossWeight.Amount, string(m.GrossWeight.Unit))
 	}
-	if m.Volume != (kernel.Quantity{}) && i.Scope.Volume.Unit == m.Volume.Unit && beyond(m.Volume.Amount, i.Scope.Volume.Amount, VolumeTolerancePercent) {
+	if m.Volume != (kernel.Quantity{}) && i.Scope.Volume.Unit == m.Volume.Unit && beyond(m.Volume.Amount, i.Scope.Volume.Amount, tol.VolumeBP) {
 		raise(DiscrepancyVolumeVariance, i.Scope.Volume.Amount, m.Volume.Amount, string(m.Volume.Unit))
 	}
 	l.state.State, l.state.CompletedBy, l.state.CompletedAt = LotReceived, by, at.UTC()
@@ -412,12 +428,12 @@ func (l *CargoLot) Complete(i LoadIntent, by string, at time.Time) error {
 	return nil
 }
 
-func beyond(observed, expected int64, percent int64) bool {
-	diff := observed - expected
-	if diff < 0 {
-		diff = -diff
-	}
-	return diff*100 > expected*percent
+// beyond reports whether observed differs from expected by more than bp basis points of expected (V0.2's 5% and 10%
+// are 500 and 1,000: diff×10,000 > expected×bp says what diff×100 > expected×percent said). The products are taken in
+// 128 bits, so no amount overflows them.
+func beyond(observed, expected int64, bp int64) bool {
+	diff := new(big.Int).Abs(new(big.Int).Sub(big.NewInt(observed), big.NewInt(expected)))
+	return diff.Mul(diff, big.NewInt(MaxToleranceBP)).Cmp(new(big.Int).Mul(big.NewInt(expected), big.NewInt(bp))) > 0
 }
 
 // Resolve resolves an open discrepancy: FUL_REPLANNED when FUL's current plan now equals what was received (for

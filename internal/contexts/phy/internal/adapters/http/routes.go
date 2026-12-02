@@ -21,6 +21,8 @@ type Service interface {
 	api.Commands
 	api.PhysicalCommands
 	api.Queries
+	api.SettingsCommands
+	api.SettingsQueries
 }
 
 // Kinds maps PHY's error kinds to statuses.
@@ -83,4 +85,23 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(x+"/carrier-evidence", "RecordCarrierLoadEvidence", "Record the carrier's evidence of the load"), s.RecordCarrierLoadEvidence)
 	httpapi.Command(r, k, cmd(x+"/discrepancies/{discrepancy_no}/resolve", "ResolveLoadingDiscrepancy", "Resolve a loading discrepancy"), s.ResolveLoadingDiscrepancy)
 	httpapi.Query(r, k, read("/v1/discrepancies", "ListOpenDiscrepancies", "Open discrepancies of a consolidation or a shipment"), s.ListOpenDiscrepancies)
+
+	// PHY's settings (V2.120): the tolerances of its weighing checks; proposing, cancelling and approving by name only
+	setting := func(path, calls, action, summary string) httpapi.Op {
+		o := cmd(path, calls, summary)
+		o.Action, o.Named = action, true
+		return o
+	}
+	const change = "/v1/phy-settings-changes/{change_id}"
+	httpapi.Command(r, k, created(setting("/v1/phy-settings-changes", "ProposePhySettingsChange", api.ActionConfigureSettings,
+		"Propose a change of PHY's tolerances: phy:ConfigureSettings by name")), s.ProposePhySettingsChange)
+	httpapi.Query(r, k, read("/v1/phy-settings-changes", "ListPhySettingsChanges", "The changes of PHY's settings"), s.ListPhySettingsChanges)
+	httpapi.Command(r, k, setting(change+"/approve", "ApprovePhySettingsChange", api.ActionApproveSettings,
+		"Approve it (not by its proposer): phy:ApproveSettings by name"), s.ApprovePhySettingsChange)
+	httpapi.Command(r, k, setting(change+"/refuse", "RefusePhySettingsChange", api.ActionApproveSettings, "Refuse it: phy:ApproveSettings by name"),
+		s.RefusePhySettingsChange)
+	httpapi.Command(r, k, setting(change+"/cancel", "CancelPhySettingsChange", api.ActionConfigureSettings,
+		"Cancel it before it is in force: phy:ConfigureSettings or phy:ApproveSettings by name"), s.CancelPhySettingsChange)
+	httpapi.Query(r, k, read("/v1/phy-settings", "GetPhySettings", "PHY's settings in force"), s.GetPhySettings)
+	httpapi.Query(r, k, read("/v1/phy-settings-catalogue", "GetPhySettingsCatalogue", "The catalogue of PHY's settings"), s.GetPhySettingsCatalogue)
 }

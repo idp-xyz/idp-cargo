@@ -22,6 +22,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/application"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
 	"go.idp.xyz/idp-cargo/internal/foundation/bento"
+	"go.idp.xyz/idp-cargo/internal/foundation/settings"
 	"go.idp.xyz/idp-cargo/internal/kernel"
 	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
 )
@@ -317,7 +318,8 @@ func entry(e domain.Entry) api.MembershipEntry {
 func (m *Module) reads(tenant string) application.Reads {
 	return application.Reads{Tx: bento.TenantTransactor{DB: m.db, Tenant: tenant},
 		Consolidations: postgres.ConsolidationStore{DB: m.db}, Memberships: postgres.MembershipStore{DB: m.db},
-		Lots: postgres.LotStore{DB: m.db}, Executions: postgres.ExecutionStore{DB: m.db}, Discrepancies: postgres.Discrepancies{DB: m.db}}
+		Lots: postgres.LotStore{DB: m.db}, Executions: postgres.ExecutionStore{DB: m.db}, Discrepancies: postgres.Discrepancies{DB: m.db},
+		Settings: postgres.SettingsStore{DB: m.db}, Clock: m.clock}
 }
 
 func (m *Module) deps(tenant, commandID string) application.Deps {
@@ -332,6 +334,7 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		Auth:           authorizer{m.auth},
 		Clock:          m.clock,
 		Window:         m.window,
+		Settings:       postgres.SettingsStore{DB: m.db},
 		Attempts:       m.attempts,
 		Backoff:        m.backoff,
 	}
@@ -378,7 +381,8 @@ func classify(err error) error {
 		kind = api.ErrUnauthorized
 	case errors.Is(err, application.ErrIdempotencyConflict):
 		kind = api.ErrIdempotencyConflict
-	case errors.Is(err, domain.ErrConflict), errors.Is(err, bentorepo.ErrConflict), errors.Is(err, bentorepo.ErrAlreadyExists), postgres.Conflict(err):
+	case errors.Is(err, domain.ErrConflict), errors.Is(err, bentorepo.ErrConflict), errors.Is(err, bentorepo.ErrAlreadyExists), postgres.Conflict(err),
+		errors.Is(err, settings.ErrDuplicate):
 		kind = api.ErrConflict
 	case errors.Is(err, bentorepo.ErrNotFound):
 		kind = api.ErrNotFound
@@ -393,7 +397,8 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrInvalidReason), errors.Is(err, domain.ErrNothingToRefresh), errors.Is(err, domain.ErrShipmentNotCancelled),
 		errors.Is(err, domain.ErrMemberStale), errors.Is(err, domain.ErrMemberNotAllocated), errors.Is(err, application.ErrInvalidQuery),
 		physicalRejection(err),
-		errors.Is(err, application.ErrUnknownShipment), errors.Is(err, application.ErrLocationRefused), errors.Is(err, kernel.ErrOutsideRecordWindow):
+		errors.Is(err, application.ErrUnknownShipment), errors.Is(err, application.ErrLocationRefused), errors.Is(err, kernel.ErrOutsideRecordWindow),
+		errors.Is(err, settings.ErrRefused):
 		kind = api.ErrRejected
 	default:
 		return err

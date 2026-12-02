@@ -14,6 +14,8 @@ type Reads struct {
 	Lots           LotStore
 	Executions     ExecutionStore
 	Discrepancies  DiscrepancyList
+	Settings       SettingsStore // V2.120
+	Clock          Clock
 }
 
 // Consolidation reads a consolidation with its live houses and the stuffings of its load units.

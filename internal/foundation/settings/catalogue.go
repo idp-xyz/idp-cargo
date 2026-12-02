@@ -42,15 +42,34 @@ type Chain []Scope
 // Hierarchy answers the chain of a scope, or an error when the scope is not one the context knows.
 type Hierarchy func(Scope) (Chain, error)
 
-// Param is the parameter a value asks for: an amount in the functional currency of the scope it is given at, in minor
-// units, required when the value is chosen and without a preset. It may be given at the Kinds of scope only, because
-// the same number means something else in another currency. LooserWhenHigher says that a higher amount lets more
-// through, so raising it is a loosening.
+// Param is the parameter a value asks for, required when the value is chosen: by default an amount in the functional
+// currency of the scope it is given at, in minor units, which may be given at the Kinds of scope only, because the same
+// number means something else in another currency. LooserWhenHigher says that a higher amount lets more through, so
+// raising it is a loosening. Unit names another unit in messages (V2.120, PHY's tolerances: "basis points", "kilograms"),
+// and Max bounds it (0: MaxParam); the least is 1 either way.
 type Param struct {
 	Name             string
 	TitleZH, TitleEN string
 	Kinds            []string
 	LooserWhenHigher bool
+	Unit             string
+	Max              int64
+}
+
+// unit is the parameter's unit in messages.
+func (p *Param) unit() string {
+	if p.Unit == "" {
+		return "an amount in the functional currency in minor units"
+	}
+	return p.Unit
+}
+
+// max is the parameter's upper bound.
+func (p *Param) max() int64 {
+	if p.Max == 0 {
+		return MaxParam
+	}
+	return p.Max
 }
 
 // MaxParam bounds a parameter in minor units.
@@ -69,9 +88,12 @@ type Item struct {
 	TitleZH, TitleEN string
 	Values           []Value // from strict to loose
 	Default          string  // the identifier of the standard profile's value
-	Kinds            []string
-	Control          bool // an internal control
-	Explanation      string
+	// DefaultParam is the default value's parameter, when that value takes one (V2.120): the setting in force where
+	// nothing is set carries it.
+	DefaultParam *int64
+	Kinds        []string
+	Control      bool // an internal control
+	Explanation  string
 }
 
 // Rank is the position of a value among the item's, 0 for the strictest; ok is false for an unknown value.
@@ -151,8 +173,12 @@ func (c *Catalogue) Check() error {
 			return fmt.Errorf("settings: item %s needs two values or more and a scope to be set at", it.Key)
 		}
 		keys[it.Key] = true
-		if _, ok := it.Rank(it.Default); !ok {
+		rank, ok := it.Rank(it.Default)
+		if !ok {
 			return fmt.Errorf("settings: the default of %s is not one of its values", it.Key)
+		}
+		if p := it.Values[rank].Param; (p != nil) != (it.DefaultParam != nil) || p != nil && (*it.DefaultParam < 1 || *it.DefaultParam > p.max()) {
+			return fmt.Errorf("settings: the default of %s has its parameter, within its range, exactly when its value takes one", it.Key)
 		}
 		seen := map[string]bool{}
 		for _, v := range it.Values {
@@ -160,8 +186,8 @@ func (c *Catalogue) Check() error {
 				return fmt.Errorf("settings: value %q of %s is not an identifier, is used twice or has no titles", v.ID, it.Key)
 			}
 			seen[v.ID] = true
-			if v.Param != nil && (v.Param.Name == "" || len(v.Param.Kinds) == 0) {
-				return fmt.Errorf("settings: the parameter of %s %s needs a name and a scope", it.Key, v.ID)
+			if v.Param != nil && (v.Param.Name == "" || len(v.Param.Kinds) == 0 || v.Param.Max < 0 || v.Param.Max > MaxParam) {
+				return fmt.Errorf("settings: the parameter of %s %s needs a name, a scope and a range within 1 to %d", it.Key, v.ID, MaxParam)
 			}
 		}
 	}
@@ -181,6 +207,9 @@ func (c *Catalogue) Table() string {
 				s += ", with " + v.Param.Name
 			}
 			if v.ID == it.Default {
+				if it.DefaultParam != nil {
+					s += fmt.Sprintf(" = %d", *it.DefaultParam)
+				}
 				s = "**" + s + "**"
 			}
 			values = append(values, s)
@@ -216,10 +245,16 @@ func (c *Catalogue) Version() string {
 	b.WriteString(c.Context)
 	for _, it := range c.Items {
 		fmt.Fprintf(&b, "\nitem %s default=%s kinds=%s control=%t", it.Key, it.Default, strings.Join(it.Kinds, ","), it.Control)
+		if it.DefaultParam != nil { // only when set, so that a catalogue without one keeps its version
+			fmt.Fprintf(&b, " default_param=%d", *it.DefaultParam)
+		}
 		for _, v := range it.Values {
 			fmt.Fprintf(&b, "\n value %s", v.ID)
 			if v.Param != nil {
 				fmt.Fprintf(&b, " param=%s kinds=%s looser_when_higher=%t", v.Param.Name, strings.Join(v.Param.Kinds, ","), v.Param.LooserWhenHigher)
+				if v.Param.Unit != "" || v.Param.Max != 0 {
+					fmt.Fprintf(&b, " unit=%s max=%d", v.Param.Unit, v.Param.Max)
+				}
 			}
 		}
 	}

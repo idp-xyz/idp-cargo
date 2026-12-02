@@ -95,6 +95,9 @@ type Receipt struct {
 	EntryNo         int
 	ItemNo          int
 	RequestHash     string
+	// SettingsChangeID is a settings command's change set (V2.120), and SettingsVersion the version its approval made.
+	SettingsChangeID string
+	SettingsVersion  int
 }
 
 type TxRunner interface {
@@ -319,6 +322,8 @@ type Deps struct {
 	Auth           Authorization
 	Clock          Clock
 	Window         kernel.RecordWindow
+	// Settings keeps PHY's settings (V2.120); nil answers the defaults to a check and refuses a settings command.
+	Settings SettingsStore
 	// Attempts is how many times a command that fails with phy.ErrRetryable is run in all; 0 is the default of 6, 1
 	// runs it once, with no retry, and a negative number is read as 1. Backoff is the first wait between attempts,
 	// doubled for each next one (no wait is longer than a second) with up to its own length added at random; 0 or less

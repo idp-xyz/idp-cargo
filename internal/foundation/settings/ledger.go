@@ -312,7 +312,7 @@ func (s state) setting(it Item, chain Chain) Setting {
 			return Setting{Value: e.Value, Param: e.Param, From: sc, Set: true, ChangeID: e.change}
 		}
 	}
-	return Setting{Value: it.Default, From: TenantScope}
+	return Setting{Value: it.Default, Param: it.DefaultParam, From: TenantScope}
 }
 
 // config resolves every item through the chain and marks each value of a scope below the tenant that is looser than the
@@ -322,10 +322,8 @@ func (s state) config(cat *Catalogue, chain Chain) Config {
 	for _, it := range cat.Items {
 		v := s.setting(it, chain)
 		if len(chain) > 1 && v.Set && v.From != chain[len(chain)-1] {
-			floor := s.setting(it, chain[len(chain)-1:])
-			rv, _ := it.Rank(v.Value)
-			rf, _ := it.Rank(floor.Value)
-			v.Exception = rv > rf
+			// looser than the tenant's: further along, or the same value with a parameter that lets more through
+			v.Exception = looser(it, v.Value, v.Param, s.setting(it, chain[len(chain)-1:]))
 		}
 		out[it.Key] = v
 	}
@@ -380,9 +378,8 @@ func (l *Ledger) Exceptions(cat *Catalogue, at time.Time) []Exception {
 		if !ok {
 			continue
 		}
-		rv, _ := it.Rank(e.Value)
 		tenant := st.setting(it, Chain{TenantScope})
-		if rt, _ := it.Rank(tenant.Value); rv > rt {
+		if looser(it, e.Value, e.Param, tenant) {
 			out = append(out, Exception{Scope: k.scope, Key: k.key, Value: e.Value, TenantValue: tenant.Value, ChangeID: e.change})
 		}
 	}
@@ -400,7 +397,7 @@ func (l *Ledger) Exceptions(cat *Catalogue, at time.Time) []Exception {
 func looser(it Item, value string, param *int64, cur Setting) bool {
 	nr, _ := it.Rank(value)
 	cr, _ := it.Rank(cur.Value)
-	if nr != cr {
+	if nr != cr || nr < 0 { // a value the catalogue no longer lists has no parameter to compare: by rank only, as before V2.120
 		return nr > cr
 	}
 	p := it.Values[nr].Param
@@ -473,14 +470,17 @@ func checkEntry(cat *Catalogue, e Entry) error {
 	case p == nil && e.Param != nil:
 		return Refuse(ErrParameter, "%s %s takes no parameter; leave it out", e.Key, e.Value)
 	case p != nil && e.Param == nil:
-		return Refuse(ErrParameter, "%s %s needs its %s, an amount in the functional currency in minor units; give it, or choose another value",
-			e.Key, e.Value, p.Name)
-	case p != nil && !slices.Contains(p.Kinds, e.Scope.Kind):
+		return Refuse(ErrParameter, "%s %s needs its %s, %s; give it, or choose another value", e.Key, e.Value, p.Name, p.unit())
+	case p != nil && !slices.Contains(p.Kinds, e.Scope.Kind) && p.Unit == "":
 		where := kindName(p.Kinds...)
 		return Refuse(ErrParameter, "%s %s needs its %s in the functional currency of a %s; set it for each %s, or choose another value",
 			e.Key, e.Value, p.Name, where, where)
-	case p != nil && (*e.Param < 1 || *e.Param > MaxParam):
+	case p != nil && !slices.Contains(p.Kinds, e.Scope.Kind):
+		return Refuse(ErrParameter, "%s %s needs its %s at %s only; set it there, or choose another value", e.Key, e.Value, p.Name, kindName(p.Kinds...))
+	case p != nil && p.Unit == "" && (*e.Param < 1 || *e.Param > MaxParam):
 		return Refuse(ErrParameter, "%s %s: the %s is 1 to %d minor units", e.Key, e.Value, p.Name, MaxParam)
+	case p != nil && (*e.Param < 1 || *e.Param > p.max()):
+		return Refuse(ErrParameter, "%s %s: the %s is 1 to %d %s", e.Key, e.Value, p.Name, p.max(), p.Unit)
 	}
 	return nil
 }

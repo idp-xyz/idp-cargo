@@ -315,8 +315,30 @@ func (h CompleteReceipt) Handle(ctx context.Context, c CompleteReceiptCommand) (
 	if err != nil {
 		return Receipt{}, err
 	}
-	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(_ context.Context, l *phy.CargoLot) (int, error) {
-		return 0, l.Complete(intent, c.Scope.ActorID, c.OccurredAt)
+	// the tolerances in force when PHY records the completion (V2.120): read under the settings lock in shared mode,
+	// taken before the lot's lock (a settings command takes no lock of a lot), and the completion recorded at the time
+	// read under that lock, so that the version applied is the version in force at the time recorded
+	return h.write(ctx, c.Scope, c.CommandID, hash, func(txCtx context.Context) (Receipt, aggregate, error) {
+		tol, at, err := h.TolerancesNow(txCtx, c.Scope.TenantID, entered)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		l, revision, err := h.Lots.Load(txCtx, c.Scope.TenantID, c.LotID)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		if revision != c.ExpectedRevision {
+			return Receipt{}, nil, phy.ErrConflict
+		}
+		if err = l.CompleteUnder(intent, phy.ReceivingTolerances{WeightBP: tol.ReceivingWeight, VolumeBP: tol.ReceivingVolume}, c.Scope.ActorID,
+			c.OccurredAt); err != nil {
+			return Receipt{}, nil, err
+		}
+		l.Stamp(at)
+		if revision, err = h.Lots.Save(txCtx, l, revision); err != nil {
+			return Receipt{}, nil, err
+		}
+		return Receipt{LotID: c.LotID, NewRevision: revision}, l, nil
 	})
 }
 
