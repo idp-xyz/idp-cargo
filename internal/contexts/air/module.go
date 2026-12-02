@@ -27,6 +27,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/foundation/bento"
 	"go.idp.xyz/idp-cargo/internal/foundation/numbering"
 	"go.idp.xyz/idp-cargo/internal/kernel"
+	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
 )
 
 // Module wires AIR's use cases to PostgreSQL through IDP-Bento-Go, to BOOK's CarrierBooking v1 and to FUL's
@@ -40,6 +41,7 @@ type Module struct {
 	clock    bento.SystemClock
 	window   kernel.RecordWindow
 	numbers  *numbering.Sequences
+	measures refapi.Measures
 }
 
 // Option configures a Module.
@@ -47,6 +49,10 @@ type Option func(*Module)
 
 // WithRecordWindow sets how far a command's business time may lie before the time AIR records it (T1).
 func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m.window = w } }
+
+// WithMeasures sets the reference data's measure rules, whose rule in force for AIR computes chargeable weights
+// (V2.118). It is required.
+func WithMeasures(r refapi.Measures) Option { return func(m *Module) { m.measures = r } }
 
 var (
 	_ api.Commands = (*Module)(nil)
@@ -75,7 +81,39 @@ func New(db *bentopg.DB, book bookapi.Queries, ful fulapi.AirOperationPlanQuerie
 	if !m.window.Valid() {
 		return nil, errors.New("air: the record window must not be negative")
 	}
+	if m.measures == nil {
+		return nil, errors.New("air: module needs the reference data's measure rules (WithMeasures)")
+	}
+	m.plans = measuredPlans{Plans: m.plans, measures: m.measures}
 	return m, nil
+}
+
+// measuredPlans reads FUL's plan with the rule in force for AIR, which the house's chargeable weight is computed by
+// (V2.118).
+type measuredPlans struct {
+	application.Plans
+	measures refapi.Measures
+}
+
+func (p measuredPlans) Plan(ctx context.Context, tenant domain.TenantID, shipment string) (domain.Plan, error) {
+	out, err := p.Plans.Plan(ctx, tenant, shipment)
+	if err != nil {
+		return out, err
+	}
+	out.Measure, err = ruleInForce(ctx, p.measures)
+	return out, err
+}
+
+// ruleInForce is the reference data's rule in force for AIR, as AIR's domain computes by it.
+func ruleInForce(ctx context.Context, measures refapi.Measures) (domain.Measure, error) {
+	r, err := measures.RuleInForce(ctx, refapi.MeasureModeAir)
+	if err != nil {
+		return domain.Measure{}, fmt.Errorf("air: the measure rule in force: %w", err)
+	}
+	if r.Kind != refapi.MeasureAirChargeable {
+		return domain.Measure{}, fmt.Errorf("air: the measure rule in force %s is not a chargeable weight", r.Code)
+	}
+	return domain.Measure{Code: r.Code, VolumeCM3: r.VolumeCM3, MassG: r.MassG, RoundingG: r.RoundingG}, nil
 }
 
 func (m *Module) command(id, tenant, actor, action, subject string, expected int64, at time.Time, payload any) application.Command {
@@ -206,7 +244,7 @@ func (m *Module) GetAirMovement(ctx context.Context, q api.GetAirMovement) (api.
 	if err != nil {
 		return api.AirMovement{}, classify(err)
 	}
-	return view(mv, revision), nil
+	return m.view(ctx, mv, revision)
 }
 
 func (m *Module) FindAirMovementByMAWB(ctx context.Context, q api.FindAirMovementByMAWB) (api.AirMovement, error) {
@@ -214,7 +252,7 @@ func (m *Module) FindAirMovementByMAWB(ctx context.Context, q api.FindAirMovemen
 	if err != nil {
 		return api.AirMovement{}, classify(err)
 	}
-	return view(mv, revision), nil
+	return m.view(ctx, mv, revision)
 }
 
 // FindAirMovementByConsolidation answers the consolidation's movement in force, OPEN or FINAL (V2.114).
@@ -223,7 +261,7 @@ func (m *Module) FindAirMovementByConsolidation(ctx context.Context, q api.FindA
 	if err != nil {
 		return api.AirMovement{}, classify(err)
 	}
-	return view(mv, revision), nil
+	return m.view(ctx, mv, revision)
 }
 
 func (m *Module) FindHouseWaybill(ctx context.Context, q api.FindHouseWaybill) (api.HouseWaybillRef, error) {
@@ -327,7 +365,17 @@ func (m *Module) GetHawbSeries(ctx context.Context, q api.GetHawbSeries) (api.Ha
 	return out, nil
 }
 
-func view(mv *domain.Movement, revision int64) api.AirMovement {
+// view answers a movement with the master totals of its live houses, the chargeable weight under the rule in force
+// (a version of the facts records its own).
+func (m *Module) view(ctx context.Context, mv *domain.Movement, revision int64) (api.AirMovement, error) {
+	rule, err := ruleInForce(ctx, m.measures)
+	if err != nil {
+		return api.AirMovement{}, err
+	}
+	return view(mv, revision, rule), nil
+}
+
+func view(mv *domain.Movement, revision int64, rule domain.Measure) api.AirMovement {
 	st := mv.State()
 	current := mv.Current()
 	out := api.AirMovement{TenantID: string(st.TenantID), MovementID: string(st.MovementID), Revision: revision, State: string(st.State),
@@ -358,7 +406,7 @@ func view(mv *domain.Movement, revision int64) api.AirMovement {
 		}
 		out.Houses = append(out.Houses, h)
 	}
-	pieces, grams, cm3, chargeable := mv.Totals()
+	pieces, grams, cm3, chargeable := mv.Totals(rule)
 	out.Pieces, out.GrossWeight = pieces, kernel.Quantity{Unit: "GRM", Amount: grams}
 	if cm3 > 0 {
 		out.Volume = kernel.Quantity{Unit: "CMQ", Amount: cm3}

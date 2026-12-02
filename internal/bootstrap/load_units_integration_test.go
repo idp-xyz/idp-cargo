@@ -61,7 +61,7 @@ func TestLoadUnitsAgainstTheReferenceData(t *testing.T) {
 		t.Fatalf("consolidation: %+v, %v", c, err)
 	}
 	if u := c.LoadUnits[0]; u.TypeCode != "45G1" || u.TEUTenths != 20 || u.MaxGrossKg != 30480 || u.TareKg != 3900 || u.CapacityCM3 != 76300000 ||
-		u.EquipmentEdition != "EQUIPMENT-2026-11-S1" || u.Status != phyapi.UnitStatusPlanned {
+		u.EquipmentEdition != "EQUIPMENT-2026-12-S2" || u.Status != phyapi.UnitStatusPlanned {
 		t.Fatalf("45G1 unit: %+v", u)
 	}
 	if u := c.LoadUnits[1]; u.TypeCode != "22G1" || u.TEUTenths != 10 || u.TareKg != 2250 {

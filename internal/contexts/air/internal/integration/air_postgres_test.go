@@ -26,6 +26,7 @@ import (
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	scope "go.idp.xyz/idp-cargo/internal/foundation/bento"
 	"go.idp.xyz/idp-cargo/internal/kernel"
+	"go.idp.xyz/idp-cargo/internal/reference/measures"
 )
 
 func testDB(t *testing.T) *bentopg.DB {
@@ -163,7 +164,7 @@ func newFixture(t *testing.T) *fixture {
 	at := time.Now().UTC().Add(-24 * time.Hour).Truncate(time.Microsecond)
 	f := &fixture{db: testDB(t), at: at, tenant: "cargo-air-" + time.Now().UTC().Format("20060102T150405.000000000"),
 		w: &world{at: at, bookings: map[string]bookapi.CarrierBooking{}, plans: map[string]fulapi.AirOperationPlan{}}}
-	m, err := airmodule.New(f.db, f.w, f.w, allow{})
+	m, err := airmodule.New(f.db, f.w, f.w, allow{}, airmodule.WithMeasures(measures.Directory{DB: f.db}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +652,7 @@ func TestDocFactsOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shanghai, err := airmodule.New(shanghaiDB, f.w, f.w, allow{})
+	shanghai, err := airmodule.New(shanghaiDB, f.w, f.w, allow{}, airmodule.WithMeasures(measures.Directory{DB: shanghaiDB}))
 	if err != nil {
 		t.Fatal(err)
 	}

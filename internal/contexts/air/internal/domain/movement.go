@@ -80,6 +80,8 @@ type Plan struct {
 	MeasuredVolume  kernel.Quantity
 	Security        string
 	Screenings      []Screening // the lots' latest screening results
+	// Measure is the rule in force the house's chargeable weight is computed by (V2.118), set by whoever reads the plan.
+	Measure Measure
 }
 
 // Facts are a house's frozen quantities with its documented chargeable weight in grams.
@@ -308,7 +310,10 @@ func (m *Movement) admits(p Plan) error {
 // facts are the quantities AIR freezes for a house: PHY's measures when FUL relays them, else FUL's plan; the
 // parts stay as planned (PHY counts a house's packs, not its parts').
 func facts(p Plan) (Facts, error) {
-	f := Facts{Pieces: p.Pieces, GrossWeight: p.GrossWeight, Volume: p.Volume, Basis: BasisPlanned, Security: p.Security, Rule: ChargeableRule,
+	if !p.Measure.valid() {
+		return Facts{}, fmt.Errorf("%w: no measure rule for %s", ErrInvalidChange, p.ShipmentID)
+	}
+	f := Facts{Pieces: p.Pieces, GrossWeight: p.GrossWeight, Volume: p.Volume, Basis: BasisPlanned, Security: p.Security, Rule: p.Measure.Code,
 		Parts: append([]Part(nil), p.Parts...)}
 	for _, s := range p.Screenings {
 		if !s.valid() {
@@ -345,7 +350,7 @@ func facts(p Plan) (Facts, error) {
 	if grams < 1 {
 		return Facts{}, fmt.Errorf("%w: a house needs its gross weight", ErrInvalidChange)
 	}
-	f.ChargeableGrams = Chargeable(grams, cm3)
+	f.ChargeableGrams = p.Measure.Chargeable(grams, cm3)
 	return f, nil
 }
 
@@ -531,15 +536,15 @@ func (m *Movement) Houses() []Entry {
 }
 
 // Totals returns the master totals of the live houses, in grams and cubic centimetres, and the master
-// chargeable weight computed on them.
-func (m *Movement) Totals() (pieces, grams, cm3, chargeable int64) {
+// chargeable weight computed on them under the rule.
+func (m *Movement) Totals(rule Measure) (pieces, grams, cm3, chargeable int64) {
 	for _, e := range m.Houses() {
 		g, _ := Grams(e.Facts.GrossWeight)
 		v, _ := CubicCentimetres(e.Facts.Volume)
 		pieces, grams, cm3 = pieces+e.Facts.Pieces, grams+g, cm3+v
 	}
 	if pieces > 0 {
-		chargeable = Chargeable(grams, cm3)
+		chargeable = rule.Chargeable(grams, cm3)
 	}
 	return pieces, grams, cm3, chargeable
 }

@@ -393,6 +393,14 @@ func (p *ConsolCostPool) fingerprintUnder(settingsVersion int, basis CostBasis, 
 		}
 		facts[fmt.Sprintf("line.%d", l.No)] = fmt.Sprintf("version %d cost %d local %d apportioned %d", len(l.Versions), cost, local, inForce)
 	}
+	// a CHARGEABLE line measured by another rule than its pool mode's before V2.118 names it (since V2.118), so that a
+	// preview made under one rule in force is stale under another, and a preview made before V2.118 stays current
+	// while that rule is in force
+	for _, la := range lines {
+		if la.Method == MethodChargeable && la.MeasureRule != "" && la.MeasureRule != legacyRule[p.state.Mode] {
+			facts[fmt.Sprintf("measure.%d", la.LineNo)] = la.MeasureRule
+		}
+	}
 	for _, la := range lines {
 		if la.Method != MethodRevenue {
 			continue

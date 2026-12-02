@@ -61,7 +61,7 @@ func TestTheModelEmitsThePublishedEventTypes(t *testing.T) {
 		kg := kernel.Quantity{Unit: "KGM", Amount: 100}
 		return domain.Plan{ShipmentID: "SH-1", Revision: int64(v), Status: status, PlanVersion: v, LegalEntityID: "LE", Mode: "AIR", Origin: pvg.Code,
 			Destination: jfk.Code, Window: kernel.ValidityInterval{From: at, Until: at.Add(96 * time.Hour)}, Pieces: 2, GrossWeight: kg, ConsolidationID: consol,
-			Parts: []domain.Part{{ObligationID: "OB-1", ObligationVersion: 1, OrderID: "O-1", Packs: 2, PackageType: "CT", GrossWeight: kg}}}
+			Parts: []domain.Part{{ObligationID: "OB-1", ObligationVersion: 1, OrderID: "O-1", Packs: 2, PackageType: "CT", GrossWeight: kg}}, Measure: domain.RuleS1}
 	}
 	measured := plan(2, "C-1", "PLANNED")
 	measured.EvidenceVersion, measured.MeasuredBasis, measured.MeasuredPieces, measured.Security = 1, "TENDERED", 2, "CLEARED"

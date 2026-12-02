@@ -245,7 +245,14 @@ func (p *ConsolCostPool) takenBackPart(la LineApportionment, s Share, basis Cost
 	if i < 0 || s.Quantity <= 0 {
 		return Share{}, false
 	}
-	since := takenBackQuantity(la.Method, p.state.Mode, basis.Houses[i]) - s.TakenBack
+	var rule MeasureRule
+	if la.Method == MethodChargeable {
+		var err error
+		if rule, err = p.ruleOf(la.MeasureRule); err != nil {
+			return Share{}, false // the store reads every rule with the pool: a rule unknown is a record no FIN wrote
+		}
+	}
+	since := takenBackQuantity(la.Method, p.state.Mode, rule, basis.Houses[i]) - s.TakenBack
 	if since <= 0 {
 		return Share{}, false
 	}
@@ -261,7 +268,7 @@ func (p *ConsolCostPool) takenBackPart(la LineApportionment, s Share, basis Cost
 // successive take-backs add up. Zero when nothing was taken back, outside an air pool (the owner's decision covers air),
 // and for a method a take-back does not change: per shipment (the house is still one shipment), by revenue, by hand,
 // retained, and the container methods.
-func takenBackQuantity(method, mode string, h HouseFacts) int64 {
+func takenBackQuantity(method, mode string, rule MeasureRule, h HouseFacts) int64 {
 	t := h.TakenBack
 	if t == nil || mode != PoolModeAir || !slices.Contains([]string{MethodPieces, MethodGrossWeight, MethodVolume, MethodChargeable}, method) {
 		return 0
@@ -277,7 +284,7 @@ func takenBackQuantity(method, mode string, h HouseFacts) int64 {
 		return HouseFacts{ShipmentID: h.ShipmentID, LoadedPacks: packs, LoadedGrossWeight: kernel.Quantity{Unit: "GRM", Amount: g},
 			LoadedVolume: kernel.Quantity{Unit: "CMQ", Amount: cc}}
 	}
-	q, _, err := methodQuantities(method, mode, BasisActual, []HouseFacts{loaded(h.LoadedPacks+t.Packs, g+gb, cc+cb), loaded(h.LoadedPacks, g, cc)}, nil)
+	q, _, err := methodQuantities(method, rule, BasisActual, []HouseFacts{loaded(h.LoadedPacks+t.Packs, g+gb, cc+cb), loaded(h.LoadedPacks, g, cc)}, nil)
 	if err != nil {
 		return 0 // nothing measured under the method: methodQuantities refuses a basis of nothing
 	}

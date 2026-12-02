@@ -35,7 +35,7 @@ func plan(shipment string, version int) Plan {
 		Origin: pvg.Code, Destination: jfk.Code, Window: kernel.ValidityInterval{From: t0.Add(48 * time.Hour), Until: t0.Add(96 * time.Hour)},
 		Pieces: 6, GrossWeight: kg, Volume: kernel.Quantity{Unit: "DMQ", Amount: 2400},
 		Parts:           []Part{{ObligationID: "OB-" + shipment, ObligationVersion: 1, OrderID: "O-" + shipment, Packs: 6, PackageType: "CT", GrossWeight: kg}},
-		ConsolidationID: "C-1"}
+		ConsolidationID: "C-1", Measure: RuleS1}
 }
 
 func opened(t *testing.T) *Movement {
@@ -55,7 +55,7 @@ func TestChargeableWeightAndUnits(t *testing.T) {
 		{1, 1, 500},
 		{50_000, 600_001, 100_500}, // 600,001 cm3 is 100,000.2 g volumetric
 	} {
-		if got := Chargeable(tc.grams, tc.cm3); got != tc.want {
+		if got := RuleS1.Chargeable(tc.grams, tc.cm3); got != tc.want {
 			t.Errorf("Chargeable(%d g, %d cm3) = %d, want %d", tc.grams, tc.cm3, got, tc.want)
 		}
 	}
@@ -141,7 +141,7 @@ func TestHouseWaybills(t *testing.T) {
 	if h.Facts.ChargeableGrams != 400_000 || h.Facts.Rule != ChargeableRule || h.Facts.Basis != BasisPlanned {
 		t.Fatalf("facts: %+v", h.Facts)
 	}
-	if pieces, grams, cm3, chargeable := m.Totals(); pieces != 12 || grams != 600_000 || cm3 != 4_800_000 || chargeable != 800_000 {
+	if pieces, grams, cm3, chargeable := m.Totals(RuleS1); pieces != 12 || grams != 600_000 || cm3 != 4_800_000 || chargeable != 800_000 {
 		t.Fatalf("totals: %d %d %d %d", pieces, grams, cm3, chargeable)
 	}
 	if err := m.Refresh(plan("SH-1", 2), "ops-1", at); !errors.Is(err, ErrNothingToRefresh) {
@@ -322,7 +322,7 @@ func TestHouseTakesRelayedMeasures(t *testing.T) {
 	if h.Facts.Basis != BasisTendered || h.Facts.Security != SecurityCleared || h.Facts.ChargeableGrams != 312_500 || h.HAWB != "SHA1" || h.Start != StartRefreshed {
 		t.Fatalf("tendered at the terminal weight, screened: %+v", h)
 	}
-	if pieces, grams, _, chargeable := m.Totals(); pieces != 6 || grams != 312_200 || chargeable != 312_500 {
+	if pieces, grams, _, chargeable := m.Totals(RuleS1); pieces != 6 || grams != 312_200 || chargeable != 312_500 {
 		t.Fatalf("master totals on the measures: %d %d %d", pieces, grams, chargeable)
 	}
 	if _, err := RestoreMovement(m.State()); err != nil {
