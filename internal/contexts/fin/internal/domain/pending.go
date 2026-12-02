@@ -108,7 +108,7 @@ func (p *ConsolCostPool) PendingItemsUnder(rules RuleSettings, basis CostBasis) 
 				money(currency, la.ToAllocate), after)
 			out = append(out, item)
 		case pendingFormerShare:
-			for _, s := range formerSharesOf(la, basis) {
+			for _, s := range p.formerSharesOf(la, basis) {
 				out = append(out, p.formerShareItem(rules, item, s, basis, closed, after))
 			}
 		case pendingLineNotApportioned, pendingLineNotOnBasis:
@@ -163,7 +163,7 @@ func (p *ConsolCostPool) PendingItemsUnder(rules RuleSettings, basis CostBasis) 
 // that unloaded the house and the one who ended its place in the consolidation (as the submission refuses them). Under
 // F8 DEFAULT_TO_REMAINING (since V2.98) it says what a preview that states nothing for the house will do.
 func (p *ConsolCostPool) formerShareItem(rules RuleSettings, base PendingItem, s Share, basis CostBasis, closed bool, after string) PendingItem {
-	f, _ := basis.Former(s.ShipmentID)
+	f, _ := basis.Left(s.ShipmentID)
 	base.ShipmentID, base.Amount, base.Local = s.ShipmentID, s.Amount, s.Local
 	who := "Whoever ended its place in the consolidation (" + f.EndedBy + ")"
 	if f.ReworkAskedBy != "" {

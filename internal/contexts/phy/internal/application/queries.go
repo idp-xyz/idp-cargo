@@ -197,6 +197,9 @@ func (r Reads) CostBasis(ctx context.Context, tenant phy.TenantID, id phy.Consol
 			if houses[i].Reversal, houses[i].Unloaded, err = r.Executions.HouseReworkSince(txCtx, tenant, id, h.ShipmentID, h.Entry.EnteredAt); err != nil {
 				return err
 			}
+			if houses[i].TakenBack, err = r.Executions.HouseTakenBack(txCtx, tenant, id, h.ShipmentID); err != nil {
+				return err
+			}
 		}
 		return nil
 	})

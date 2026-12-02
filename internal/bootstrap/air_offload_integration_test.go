@@ -435,6 +435,16 @@ func TestTheOffloadedPiecesAreReplannedOnAnotherMasterWithEveryContext(t *testin
 			t.Errorf("%s: %v, want one of %v", tc.why, err, tc.constraints)
 		}
 	}
+	// PHY's cost basis tells FIN that A was cut to what flew (V2.113), and that B was not
+	basis, err := d.phy.GetPhysicalCostBasis(ctx, phyapi.GetPhysicalCostBasis{TenantID: tenant, ConsolidationID: "C-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range basis.Houses {
+		if cut := h.Reduced != nil; cut != (h.ShipmentID == "SH-A") || (cut && (h.Reduced.TakenBackPacks != 2 || h.Reduced.ReducedBy != "ops-1" || h.Packs != 4)) {
+			t.Fatalf("%s in the cost basis: %+v", h.ShipmentID, h)
+		}
+	}
 	d.must(d.phy.ResolveLoadingDiscrepancy(ctx, phyapi.ResolveLoadingDiscrepancy{CommandID: "accept-offload", TenantID: tenant, ActorID: "ops-1",
 		ExecutionID: "X-1", ExpectedRevision: d.execution("X-1").Revision, DiscrepancyNo: d.offload("X-1"), Resolution: phyapi.ResolvedByAccepted,
 		Reason: "the 2 cartons re-planned on MAWB 781-23456786", OccurredAt: d.hours(24)}))

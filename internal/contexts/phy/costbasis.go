@@ -66,6 +66,10 @@ func (m *Module) GetPhysicalCostBasis(ctx context.Context, q api.GetPhysicalCost
 		e := h.Entry
 		house := api.HouseCostBasis{ShipmentID: string(h.ShipmentID), MembershipRevision: h.MembershipRevision,
 			Packs: e.Scope.Packs, GrossWeight: e.Scope.GrossWeight, Volume: e.Scope.Volume}
+		if h.TakenBack > 0 && e.Start == domain.StartRefreshed {
+			// cut to what flew in the closed consolidation after packs were taken back from the carrier (V2.112)
+			house.Reduced = &api.HouseReduced{TakenBackPacks: h.TakenBack, ReducedBy: e.By, ReducedAt: e.At}
+		}
 		if h.Unloaded {
 			unit, asker := reworkOf(executions, string(h.Reversal.ExecutionID), h.Reversal.No)
 			house.UnloadedBy = api.HouseUnloadedBy{ExecutionID: string(h.Reversal.ExecutionID), ReworkNo: h.Reversal.No, UnitNo: unit, AskedBy: asker}

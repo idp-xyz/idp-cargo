@@ -39,6 +39,9 @@ func (p Physical) CostBasis(ctx context.Context, tenant fin.TenantID, consolidat
 			facts.Units = append(facts.Units, fin.HouseUnitFacts{UnitNo: u.UnitNo, LoadedPacks: u.LoadedPacks, LoadedGrossWeight: u.LoadedGrossWeight,
 				LoadedVolume: u.LoadedVolume})
 		}
+		if r := h.Reduced; r != nil { // cut to what flew after pieces were taken back from the carrier (PHY V2.112)
+			facts.Reduced = &fin.ReducedFacts{TakenBackPacks: r.TakenBackPacks, ReducedBy: r.ReducedBy, ReducedAt: r.ReducedAt.UTC()}
+		}
 		out.Houses = append(out.Houses, facts)
 	}
 	// The load units and the houses' unit loads are what the container methods (CONTAINER_COUNT and TEU) read.

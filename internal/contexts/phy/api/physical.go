@@ -825,9 +825,22 @@ type HouseCostBasis struct {
 	// house unloaded and loaded again in another container has it and has Units. It is part of no digest and does not
 	// change Revision.
 	UnloadedBy HouseUnloadedBy
+	// Reduced (V2.113) is set when the house was cut, in the CLOSED air consolidation, to the packs still loaded after
+	// packs of it were taken back from the carrier (the airline offloaded them and the forwarder re-planned them on
+	// another master, V2.112): Packs, GrossWeight and Volume are what remains, and the part that left is what FIN
+	// attributes. Nil for every other house.
+	Reduced *HouseReduced `json:",omitempty"`
 	// Units is what of the house is loaded in each load unit, in unit order: one entry for every unit whose stuffing
 	// holds live packs of the house. A house loaded only by tenders has none.
 	Units []HouseUnitLoad
+}
+
+// HouseReduced says a live house was cut to what flew after packs of it were taken back from the carrier: how many, and
+// when PHY took the cut plan (the business time of the house's live entry).
+type HouseReduced struct {
+	TakenBackPacks int64
+	ReducedBy      string
+	ReducedAt      time.Time
 }
 
 // HouseUnloadedBy is a rework that unloaded a live house: the stuffing (ExecutionID), its number, the unit of the

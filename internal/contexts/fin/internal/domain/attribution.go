@@ -115,6 +115,25 @@ type FormerShare struct {
 	House  FormerHouseFacts
 }
 
+// EndReduced is the end of a house that left the consolidation in part (since V2.113): PHY cut it, in its closed air
+// consolidation, to what flew after pieces of it were taken back from the carrier, and re-planned them on another
+// master as a shipment of their own. The house stays live; the part that left holds a former share.
+const EndReduced = "REDUCED"
+
+// Left is the house that left the consolidation, wholly (Former) or in part (a live house PHY cut to what flew, with End
+// EndReduced, EndedBy who took the cut plan and EndedAt when): those finance attributes a former share of.
+func (b CostBasis) Left(shipment string) (FormerHouseFacts, bool) {
+	if f, ok := b.Former(shipment); ok {
+		return f, true
+	}
+	for _, h := range b.Houses {
+		if h.ShipmentID == shipment && h.Reduced != nil {
+			return FormerHouseFacts{ShipmentID: shipment, End: EndReduced, EndedBy: h.Reduced.ReducedBy, EndedAt: h.Reduced.ReducedAt}, true
+		}
+	}
+	return FormerHouseFacts{}, false
+}
+
 // Former is the house PHY lists as having left the consolidation, if it does.
 func (b CostBasis) Former(shipment string) (FormerHouseFacts, bool) {
 	for _, f := range b.FormerHouses {
@@ -126,15 +145,49 @@ func (b CostBasis) Former(shipment string) (FormerHouseFacts, bool) {
 }
 
 // formerSharesOf are the used shares of an apportioned line that belong to houses the basis lists as former houses and
-// bear something: those pending finance's confirmation, in share order.
-func formerSharesOf(la LineApportionment, basis CostBasis) []Share {
+// bear something, and (since V2.113) the parts of used shares of houses PHY cut to what flew that left: those pending
+// finance's confirmation, in share order.
+func (p *ConsolCostPool) formerSharesOf(la LineApportionment, basis CostBasis) []Share {
 	var out []Share
 	for _, s := range la.Shares {
-		if _, former := basis.Former(s.ShipmentID); former && s.Used && s.Amount > 0 {
+		if !s.Used || s.Amount <= 0 {
+			continue
+		}
+		if _, former := basis.Former(s.ShipmentID); former {
 			out = append(out, s)
+		} else if part, ok := p.reducedPart(la, s, basis); ok {
+			out = append(out, part)
 		}
 	}
 	return out
+}
+
+// reducedPart is the part of a used share that left with the pieces PHY cut a house to what flew (since V2.113): the
+// share in the proportion of the quantity that left, under the line's method, to the quantity the share was divided on
+// (the house's quantity now on PHY's actual basis is what remains), rounded down; its quantity is the quantity that
+// left. A house not cut, a line divided by revenue or by hand, or a share already divided on what remains has none.
+func (p *ConsolCostPool) reducedPart(la LineApportionment, s Share, basis CostBasis) (Share, bool) {
+	if la.Method == MethodManual || la.Method == MethodRevenue || la.Method == MethodRetained || s.Quantity <= 0 {
+		return Share{}, false
+	}
+	i := slices.IndexFunc(basis.Houses, func(h HouseFacts) bool { return h.ShipmentID == s.ShipmentID })
+	if i < 0 || basis.Houses[i].Reduced == nil {
+		return Share{}, false
+	}
+	now, unit, err := methodQuantities(la.Method, p.state.Mode, BasisActual, basis.Houses[i:i+1], basis.LoadUnits)
+	if err != nil || len(now) != 1 || unit != s.Unit || now[0] >= s.Quantity {
+		return Share{}, false
+	}
+	part := s
+	part.Quantity = s.Quantity - now[0]
+	part.Amount, part.Local = partOf(s.Amount, part.Quantity, s.Quantity), partOf(s.Local, part.Quantity, s.Quantity)
+	return part, part.Amount > 0
+}
+
+// partOf is amount × of / whole, rounded down.
+func partOf(amount, of, whole int64) int64 {
+	v := new(big.Int).Mul(big.NewInt(amount), big.NewInt(of))
+	return v.Quo(v, big.NewInt(whole)).Int64()
 }
 
 // FormerShares are the former shares pending on the pool's lines: those of the latest apportionment of each line.
@@ -142,8 +195,8 @@ func (p *ConsolCostPool) FormerShares(basis CostBasis) []FormerShare {
 	var out []FormerShare
 	for _, l := range p.state.Lines {
 		if _, la, ok := p.SharesOfLine(l.No); ok {
-			for _, s := range formerSharesOf(la, basis) {
-				f, _ := basis.Former(s.ShipmentID)
+			for _, s := range p.formerSharesOf(la, basis) {
+				f, _ := basis.Left(s.ShipmentID)
 				out = append(out, FormerShare{LineNo: l.No, Share: s, House: f})
 			}
 		}
@@ -157,11 +210,11 @@ func (p *ConsolCostPool) HousesToAttribute(basis CostBasis) []string {
 	held := map[string]bool{}
 	for _, l := range p.state.Lines {
 		if _, la, ok := p.SharesOfLine(l.No); ok {
-			for _, s := range formerSharesOf(la, basis) {
+			for _, s := range p.formerSharesOf(la, basis) {
 				held[s.ShipmentID] = true
 			}
 			for _, a := range la.Attributions {
-				if _, former := basis.Former(a.ShipmentID); former {
+				if _, former := basis.Left(a.ShipmentID); former {
 					held[a.ShipmentID] = true
 				}
 			}
@@ -351,9 +404,9 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 		case !voucherStated(in.Settings, a) || (a.PartyReference != "" && !text(a.PartyReference)) || (a.Reason != "" && !text(a.Reason)):
 			return nil, fmt.Errorf("%w: the attribution of house %s on line %d names its voucher%s", ErrInvalid, a.ShipmentID, a.LineNo, voucherWayOut(in.Settings, a))
 		}
-		if _, former := basis.Former(a.ShipmentID); !former {
+		if _, former := basis.Left(a.ShipmentID); !former {
 			if _, moved := p.movedOutOfUnit(a.LineNo, basis)[a.ShipmentID]; !moved {
-				return nil, fmt.Errorf("%w: house %s is not a house PHY reports as having left the consolidation, nor one that left the container of line %d", ErrInvalid,
+				return nil, fmt.Errorf("%w: house %s is not a house PHY reports as having left the consolidation (wholly, or in part when cut to what flew), nor one that left the container of line %d", ErrInvalid,
 					a.ShipmentID, a.LineNo)
 			}
 		}
@@ -370,7 +423,7 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 		_, la, apportioned := p.SharesOfLine(no)
 		pending := map[string]Share{}
 		if apportioned {
-			for _, s := range formerSharesOf(la, basis) {
+			for _, s := range p.formerSharesOf(la, basis) {
 				pending[s.ShipmentID] = s
 			}
 		}
@@ -397,6 +450,11 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 		// these an attribution is finance's choice, and with none stated or in force their share goes to the cargo that
 		// remains in the container
 		candidates := slices.Clone(basis.FormerHouses)
+		for _, h := range basis.Houses { // the houses cut to what flew (since V2.113): the part that left is finance's to attribute
+			if f, reduced := basis.Left(h.ShipmentID); reduced && f.End == EndReduced {
+				candidates = append(candidates, f)
+			}
+		}
 		for _, ship := range slices.Sorted(maps.Keys(moved)) {
 			candidates = append(candidates, FormerHouseFacts{ShipmentID: ship, EndedAt: moved[ship].departedAt})
 		}
@@ -511,7 +569,7 @@ func (p *ConsolCostPool) attributionsConfirmedBy(rules RuleSettings, basis CostB
 	seen := map[string]bool{}
 	for _, la := range lines {
 		for _, a := range la.Attributions {
-			f, former := basis.Former(a.ShipmentID)
+			f, former := basis.Left(a.ShipmentID)
 			key := a.ShipmentID // under a threshold each attribution is read on its own, so a house may be named on more than one line
 			if rules.F1 == F1AboveThreshold {
 				key = fmt.Sprintf("%s/%d", a.ShipmentID, la.LineNo)

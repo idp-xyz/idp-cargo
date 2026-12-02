@@ -111,6 +111,17 @@ type HouseFacts struct {
 	LastLoadedAt      time.Time
 	// Units is what of the house is loaded in each load unit, in unit order: the container methods read its units.
 	Units []HouseUnitFacts
+	// Reduced (since V2.113) is set when PHY cut the house, in its closed air consolidation, to what flew after pieces of
+	// it were taken back from the carrier: the part that left holds a former share on the lines apportioned before.
+	Reduced *ReducedFacts
+}
+
+// ReducedFacts is how PHY cut a live house to what flew: the packs taken back from the carrier, who took the cut plan
+// and when.
+type ReducedFacts struct {
+	TakenBackPacks int64
+	ReducedBy      string
+	ReducedAt      time.Time
 }
 
 // HouseUnitFacts is what of one house is loaded in one load unit (container): the live packs of its lines in the
@@ -1501,9 +1512,9 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 	case la.ToAllocate != 0 || la.ToAllocateLocal != 0:
 		return pendingToBeAllocated, fmt.Errorf("%w: cost line %d has %d to be allocated, as no house of the consolidation is live; add cargo and apportion the line again, or "+
 			"attribute it as a loss or an exception cost of a house that left, or cancel the consolidation and retain it", ErrPoolNotClosable, l.No, la.ToAllocate)
-	case len(formerSharesOf(la, basis)) > 0:
-		return pendingFormerShare, fmt.Errorf("%w: cost line %d holds a former share of house %s that left the consolidation and that nobody has attributed; attribute it by "+
-			"apportioning the line again with its loss and its exception cost", ErrPoolNotClosable, l.No, formerSharesOf(la, basis)[0].ShipmentID)
+	case len(p.formerSharesOf(la, basis)) > 0:
+		return pendingFormerShare, fmt.Errorf("%w: cost line %d holds a former share of house %s that left the consolidation, or the part of it that left, and that nobody has attributed; attribute it by "+
+			"apportioning the line again with its loss and its exception cost", ErrPoolNotClosable, l.No, p.formerSharesOf(la, basis)[0].ShipmentID)
 	case la.Method == MethodRetained && !gone && (cost != 0 || local != 0):
 		return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d is retained on the consolidation while PHY reports houses on it", ErrPoolNotClosable, l.No)
 	case cost == 0 && local == 0, gone:

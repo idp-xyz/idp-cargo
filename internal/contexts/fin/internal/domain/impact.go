@@ -66,7 +66,7 @@ func (p *ConsolCostPool) LineOutcomes(rules RuleSettings, basis CostBasis, jobs 
 			continue
 		}
 		o := LineOutcome{LineNo: l.No, Currency: p.lineCurrency(l)}
-		for _, s := range formerSharesOf(la, basis) {
+		for _, s := range p.formerSharesOf(la, basis) {
 			o.Former = append(o.Former, s.ShipmentID)
 		}
 		for _, a := range la.Attributions {
@@ -138,7 +138,7 @@ func (p *ConsolCostPool) PreviewChecks(now, after RuleSettings, basis CostBasis,
 	}
 	for _, la := range v.Lines {
 		for _, a := range la.Attributions {
-			if _, former := basis.Former(a.ShipmentID); a.Carried || !former {
+			if _, former := basis.Left(a.ShipmentID); a.Carried || !former {
 				continue
 			}
 			share, found := p.formerShareLocal(la.LineNo, a)
