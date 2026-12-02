@@ -48,11 +48,31 @@ type Equipment struct {
 
 // Capacity is what a booking asks for or a carrier confirms: for AIR pieces, gross weight and volume; for a
 // container booking equipment lines; for a co-load gross weight and volume. Never chargeable weight (I-04).
+//
+// An AIR booking may name ULDs (V2.119, stage 5): its gross weight is then the whole booking's cargo-weight allowance
+// across its ULDs and its loose cargo, and its pieces may be 0 when it asks for ULDs only.
 type Capacity struct {
 	Pieces      int64
 	GrossWeight kernel.Quantity
 	Volume      kernel.Quantity
 	Equipment   []Equipment
+	// ULDs is left out of the command's JSON when empty, so that a command without ULDs hashes as it did before V2.119
+	// (a replay across the upgrade answers its receipt).
+	ULDs []CapacityULD `json:",omitempty"`
+}
+
+// CapacityULD is a number of ULDs of one IATA type (A, D, R containers; P, F pallets, such as PMC or AKE) on an AIR
+// booking, with what the airline said of each: its deck (MAIN_DECK, LOWER_DECK), its total-gross limit in kilograms
+// and what that limit is (Basis: a position, an aircraft), its cargo-weight limit in kilograms, its contour code. A
+// limit of 0 is none stated.
+type CapacityULD struct {
+	Type       string
+	Count      int64
+	Deck       string
+	MaxGrossKg int64
+	MaxCargoKg int64
+	Contour    string
+	Basis      string
 }
 
 // Request is a version of the booking request.

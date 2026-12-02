@@ -335,6 +335,9 @@ func capacityView(c domain.Capacity) api.Capacity {
 	for _, e := range c.Equipment {
 		out.Equipment = append(out.Equipment, api.Equipment{SizeType: e.SizeType, Count: e.Count})
 	}
+	for _, u := range c.ULDs {
+		out.ULDs = append(out.ULDs, api.CapacityULD(u))
+	}
 	return out
 }
 
@@ -355,6 +358,9 @@ func capacity(c api.Capacity) domain.Capacity {
 	out := domain.Capacity{Pieces: c.Pieces, GrossWeight: c.GrossWeight, Volume: c.Volume}
 	for _, e := range c.Equipment {
 		out.Equipment = append(out.Equipment, domain.Equipment{SizeType: e.SizeType, Count: e.Count})
+	}
+	for _, u := range c.ULDs {
+		out.ULDs = append(out.ULDs, domain.ULD(u))
 	}
 	return out
 }

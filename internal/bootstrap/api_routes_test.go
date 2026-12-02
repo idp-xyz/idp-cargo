@@ -67,6 +67,7 @@ var covered = []coverage{
 		reflect.TypeFor[orgapi.AddressBookQueries](), reflect.TypeFor[orgapi.ContactAccessQueries](), reflect.TypeFor[orgapi.Queries](),
 		reflect.TypeFor[orgapi.LegalEntityQueries](), reflect.TypeFor[orgapi.ContactTransferRegisterCommands](),
 		reflect.TypeFor[orgapi.ContactTransferRegisterQueries](), reflect.TypeFor[orgapi.OnboardingCommands](), reflect.TypeFor[orgapi.OnboardingQueries](),
+		reflect.TypeFor[orgapi.CarrierULDSpecCommands](), reflect.TypeFor[orgapi.CarrierULDSpecQueries](),
 	}, internal: map[string]string{
 		"ResolvePartyRole":       "the other contexts' check of a party's role, with the particulars they freeze",
 		"RecordOnboardingModule": "the platform's own record of a module's progress, which no person holds",

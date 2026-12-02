@@ -161,7 +161,7 @@ func classify(err error) error {
 	case errors.Is(err, application.ErrIdempotencyConflict):
 		kind = api.ErrIdempotencyConflict
 	case errors.Is(err, domain.ErrConflict), errors.Is(err, bentorepo.ErrConflict), errors.Is(err, bentorepo.ErrAlreadyExists), errors.Is(err, domain.ErrEntryExists),
-		errors.Is(err, domain.ErrIdentifierInUse):
+		errors.Is(err, domain.ErrIdentifierInUse), errors.Is(err, domain.ErrULDSpecPending):
 		kind = api.ErrConflict
 	case errors.Is(err, bentorepo.ErrNotFound), errors.Is(err, domain.ErrUnknownAddress), errors.Is(err, domain.ErrUnknownContact),
 		errors.Is(err, domain.ErrUnknownIdentifier):
@@ -175,7 +175,8 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrNothingChanged), errors.Is(err, domain.ErrPartyArchived),
 		errors.Is(err, domain.ErrInvalidIdentifier), errors.Is(err, domain.ErrIdentifierExists), errors.Is(err, domain.ErrInvalidConsent),
 		errors.Is(err, domain.ErrInvalidTransfer), errors.Is(err, domain.ErrTransferThreshold), errors.Is(err, domain.ErrTransferAssessment),
-		errors.Is(err, domain.ErrInvalidOnboarding):
+		errors.Is(err, domain.ErrInvalidOnboarding), errors.Is(err, domain.ErrULDSpec), errors.Is(err, domain.ErrULDSpecDecider),
+		errors.Is(err, domain.ErrNotAnAirline):
 		kind = api.ErrRejected
 	default:
 		return err

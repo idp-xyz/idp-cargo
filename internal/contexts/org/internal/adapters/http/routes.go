@@ -31,6 +31,8 @@ type Service interface {
 	api.ContactTransferRegisterCommands
 	api.ContactTransferRegisterQueries
 	api.OnboardingQueries
+	api.CarrierULDSpecCommands
+	api.CarrierULDSpecQueries
 }
 
 // Kinds maps ORG's error kinds to statuses.
@@ -74,6 +76,16 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, op("POST", "/v1/parties/{party_id}/contacts/{contact_id}/default", "SetDefaultPartyContact", api.ActionSetDefaultPartyContact, "Make a contact the default for a purpose"), s.SetDefaultPartyContact)
 	httpapi.Command(r, k, op("POST", "/v1/parties/{party_id}/contacts/{contact_id}/consents", "RecordContactConsent", api.ActionRecordContactConsent, "Record a contact's consent"), s.RecordContactConsent)
 	httpapi.Query(r, k, checked(op("GET", "/v1/parties/{party_id}/contact-access", "ListContactAccess", "", "Who read the party's contacts: org:ReadContactAccessLog by name")), s.ListContactAccess)
+
+	// the tenant's verified airline ULD data (V2.119): one person proposes a version, another verifies or rejects it
+	httpapi.Command(r, k, created(op("POST", "/v1/parties/{party_id}/uld-specs", "ProposeCarrierULDSpec", api.ActionProposeCarrierULDSpec,
+		"Propose a version of an airline's figures for a ULD type, read on its document")), s.ProposeCarrierULDSpec)
+	httpapi.Command(r, k, op("POST", "/v1/parties/{party_id}/uld-specs/{uld_type}/verify", "VerifyCarrierULDSpec", api.ActionVerifyCarrierULDSpec,
+		"Put the version waiting into force (not by whoever proposed it)"), s.VerifyCarrierULDSpec)
+	httpapi.Command(r, k, op("POST", "/v1/parties/{party_id}/uld-specs/{uld_type}/reject", "RejectCarrierULDSpec", api.ActionVerifyCarrierULDSpec,
+		"Keep the version waiting out of force, with a reason (not by whoever proposed it)"), s.RejectCarrierULDSpec)
+	httpapi.Query(r, k, op("GET", "/v1/parties/{party_id}/uld-specs", "ListCarrierULDSpecs", "", "An airline's ULD data, type by type"), s.ListCarrierULDSpecs)
+	httpapi.Query(r, k, op("GET", "/v1/parties/{party_id}/uld-specs/{uld_type}", "GetCarrierULDSpec", "", "An airline's ULD data for a type: its versions and the figures in force"), s.GetCarrierULDSpec)
 
 	// the tenant's legal entities
 	httpapi.Command(r, k, created(op("POST", "/v1/legal-entities", "RegisterLegalEntity", api.ActionRegisterLegalEntity, "Register one of the tenant's companies (DRAFT)")), s.RegisterLegalEntity)

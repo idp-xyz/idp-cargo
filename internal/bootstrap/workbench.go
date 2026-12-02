@@ -66,7 +66,7 @@ var (
 // How the capacity is compared with the houses' plan.
 const (
 	ComparedPiecesAndWeight = "PIECES_AND_WEIGHT" // an air consolidation's booking
-	ComparedWeight          = "WEIGHT"            // a co-load: space bought by weight
+	ComparedWeight          = "WEIGHT"            // a co-load: space bought by weight; an air booking on ULDs (V2.119), whose pieces are counted at build-up
 )
 
 // The limits of the lists the workbench reads; a list that reaches its limit is named in Truncated.
@@ -488,11 +488,13 @@ func capacityOf(cr *consolRead) WorkbenchCapacity {
 		planned, out.PlannedPieces, known = planned+g, out.PlannedPieces+m.Packs, known && ok
 	}
 	kinds := map[string]bool{}
+	onULDs := false
 	for _, b := range cr.bookings {
 		kinds[b.Kind] = true
 		for _, l := range b.Capacity.Lines {
 			g, ok := grams(l.Capacity.GrossWeight)
 			booked, out.BookedPieces, known = booked+g, out.BookedPieces+l.Capacity.Pieces, known && ok
+			onULDs = onULDs || len(l.Capacity.ULDs) > 0
 		}
 	}
 	out.PlannedGrossWeight, out.BookedGrossWeight = gramsQ(planned), gramsQ(booked)
@@ -505,7 +507,8 @@ func capacityOf(cr *consolRead) WorkbenchCapacity {
 		out.NotCompared = "the booking holds containers, not weight: what the containers take is PHY's"
 	case !known:
 		out.NotCompared = "a weight is in a unit the workbench does not convert"
-	case kinds[bookapi.KindSeaLCLCoLoad]:
+	case kinds[bookapi.KindSeaLCLCoLoad], onULDs:
+		// a booking on ULDs states no pieces, or only its loose cargo's: the ULDs are counted against the plan in V2.122
 		out.Compared, out.ShortGrossWeight = ComparedWeight, gramsQ(max(planned-booked, 0))
 	default:
 		out.Compared, out.ShortGrossWeight, out.ShortPieces = ComparedPiecesAndWeight, gramsQ(max(planned-booked, 0)), max(out.PlannedPieces-out.BookedPieces, 0)

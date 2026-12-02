@@ -90,6 +90,17 @@ type (
 		SizeType  string `json:"size_type"`
 		Count     int64  `json:"count"`
 	}
+	uldRow struct { // since V2.119
+		VersionNo  int     `json:"version_no"`
+		LineNo     int     `json:"line_no"`
+		Type       string  `json:"uld_type"`
+		Count      int64   `json:"count"`
+		Deck       string  `json:"deck"`
+		MaxGrossKg *int64  `json:"max_gross_kg"`
+		MaxCargoKg *int64  `json:"max_cargo_kg"`
+		Contour    string  `json:"contour"`
+		Basis      *string `json:"basis"`
+	}
 	stepRow struct {
 		StepNo         int       `json:"step_no"`
 		Kind           string    `json:"kind"`
@@ -178,6 +189,17 @@ func location(code, iata string) book.Location {
 	return book.Location{Code: kernel.LocationCode{Scheme: kernel.UNLOCODE, Code: code}, IATA: iata}
 }
 
+func (u uldRow) uld() book.ULD {
+	kg := func(v *int64) int64 {
+		if v == nil {
+			return 0
+		}
+		return *v
+	}
+	return book.ULD{Type: u.Type, Count: u.Count, Deck: u.Deck, MaxGrossKg: kg(u.MaxGrossKg), MaxCargoKg: kg(u.MaxCargoKg), Contour: u.Contour,
+		Basis: deref(u.Basis)}
+}
+
 func utc(t time.Time) time.Time {
 	if t.IsZero() {
 		return t
@@ -196,7 +218,7 @@ func readBooking(ctx context.Context, q queryRower, tenant book.TenantID, id boo
 	var validUntil, withdrawnAt *time.Time
 	var designator, prefix, rebooks, withdrawReason, withdrawnBy *string
 	var revision int64
-	var blobs [12][]byte
+	var blobs [14][]byte
 	err := q.QueryRow(ctx, `SELECT b.kind, b.status, b.legal_entity_id, b.carrier_party_id, b.carrier_party_revision, b.carrier_role,
         b.carrier_role_valid_from, b.carrier_role_valid_until, b.carrier_role_evidence, b.carrier_iata_designator, b.carrier_awb_prefix,
         b.consumer_kind, b.consumer_id, b.rebooks_booking_id, b.withdraw_reason, b.withdrawn_by, b.withdrawn_at, b.revision, `+
@@ -205,11 +227,13 @@ func readBooking(ctx context.Context, q queryRower, tenant book.TenantID, id boo
 		child("carrier_response", "x.step_no")+`, `+child("carrier_reference", "x.first_step, x.ref_type, x.value")+`, `+
 		child("capacity_version", "x.version_no")+`, `+child("capacity_line", "x.version_no, x.line_no")+`, `+
 		child("capacity_equipment", "x.version_no, x.line_no, x.size_type")+`, `+child("capacity_leg", "x.version_no, x.line_no, x.leg_no")+`, `+
-		child("capacity_cut_off", "x.version_no, x.line_no, x.leg_no, x.kind")+`, `+child("capacity_allocation", "x.allocation_no, x.version_no")+`
+		child("capacity_cut_off", "x.version_no, x.line_no, x.leg_no, x.kind")+`, `+child("capacity_allocation", "x.allocation_no, x.version_no")+`, `+
+		child("booking_request_uld", "x.version_no, x.uld_type, x.deck, x.contour")+`, `+child("capacity_uld", "x.version_no, x.line_no, x.uld_type, x.deck, x.contour")+`
       FROM cargo_book.carrier_booking b WHERE b.tenant_id=$1 AND b.booking_id=$2`, string(tenant), string(id)).Scan(
 		&kind, &status, &st.LegalEntityID, &st.Carrier.PartyID, &st.Carrier.PartyRevision, &carrierRole, &st.Carrier.ValidFrom, &validUntil,
 		&st.Carrier.RoleEvidence, &designator, &prefix, &st.ConsumerKind, &st.ConsumerID, &rebooks, &withdrawReason, &withdrawnBy, &withdrawnAt,
-		&revision, &blobs[0], &blobs[1], &blobs[2], &blobs[3], &blobs[4], &blobs[5], &blobs[6], &blobs[7], &blobs[8], &blobs[9], &blobs[10], &blobs[11])
+		&revision, &blobs[0], &blobs[1], &blobs[2], &blobs[3], &blobs[4], &blobs[5], &blobs[6], &blobs[7], &blobs[8], &blobs[9], &blobs[10], &blobs[11],
+		&blobs[12], &blobs[13])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, fmt.Errorf("%w: booking %s", bentorepo.ErrNotFound, id)
 	}
@@ -229,8 +253,11 @@ func readBooking(ctx context.Context, q queryRower, tenant book.TenantID, id boo
 		legs       []legRow
 		cutOffs    []cutOffRow
 		allocs     []allocationRow
+		reqULDs    []uldRow
+		lineULDs   []uldRow
 	)
-	targets := []any{&requests, &reqLegs, &reqEquip, &submits, &responses, &references, &capacities, &lines, &lineEquip, &legs, &cutOffs, &allocs}
+	targets := []any{&requests, &reqLegs, &reqEquip, &submits, &responses, &references, &capacities, &lines, &lineEquip, &legs, &cutOffs, &allocs,
+		&reqULDs, &lineULDs}
 	for i, target := range targets {
 		if err = json.Unmarshal(blobs[i], target); err != nil {
 			return nil, 0, err
@@ -263,6 +290,11 @@ func readBooking(ctx context.Context, q queryRower, tenant book.TenantID, id boo
 				req.Capacity.Equipment = append(req.Capacity.Equipment, book.Equipment{SizeType: e.SizeType, Count: e.Count})
 			}
 		}
+		for _, u := range reqULDs {
+			if u.VersionNo == r.VersionNo {
+				req.Capacity.ULDs = append(req.Capacity.ULDs, u.uld())
+			}
+		}
 		st.Requests = append(st.Requests, req)
 	}
 	for _, s := range submits {
@@ -291,6 +323,11 @@ func readBooking(ctx context.Context, q queryRower, tenant book.TenantID, id boo
 			for _, e := range lineEquip {
 				if e.VersionNo == c.VersionNo && e.LineNo == l.LineNo {
 					line.Capacity.Equipment = append(line.Capacity.Equipment, book.Equipment{SizeType: e.SizeType, Count: e.Count})
+				}
+			}
+			for _, u := range lineULDs {
+				if u.VersionNo == c.VersionNo && u.LineNo == l.LineNo {
+					line.Capacity.ULDs = append(line.Capacity.ULDs, u.uld())
 				}
 			}
 			for _, g := range legs {
@@ -427,6 +464,13 @@ func (s BookingStore) writeAdded(ctx context.Context, q bentopg.Executor, b *boo
 				return err
 			}
 		}
+		for _, u := range c.ULDs {
+			if err := exec(`INSERT INTO cargo_book.booking_request_uld (tenant_id,booking_id,version_no,uld_type,count,deck,max_gross_kg,max_cargo_kg,contour,basis)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, r.No, u.Type, u.Count, u.Deck, orNull(u.MaxGrossKg), orNull(u.MaxCargoKg), u.Contour,
+				orNull(u.Basis)); err != nil {
+				return err
+			}
+		}
 	}
 	for _, sub := range submissions {
 		e := sub.Evidence
@@ -481,6 +525,13 @@ func (s BookingStore) writeAdded(ctx context.Context, q bentopg.Executor, b *boo
 			for _, e := range cap.Equipment {
 				if err := exec(`INSERT INTO cargo_book.capacity_equipment (tenant_id,booking_id,version_no,line_no,size_type,count)
                     VALUES ($1,$2,$3,$4,$5,$6)`, c.No, l.No, e.SizeType, e.Count); err != nil {
+					return err
+				}
+			}
+			for _, u := range cap.ULDs {
+				if err := exec(`INSERT INTO cargo_book.capacity_uld (tenant_id,booking_id,version_no,line_no,uld_type,count,deck,max_gross_kg,max_cargo_kg,
+                    contour,basis) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, c.No, l.No, u.Type, u.Count, u.Deck, orNull(u.MaxGrossKg), orNull(u.MaxCargoKg),
+					u.Contour, orNull(u.Basis)); err != nil {
 					return err
 				}
 			}
