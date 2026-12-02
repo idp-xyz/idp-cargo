@@ -72,6 +72,8 @@ var (
 	ErrOperationClosed  = errors.New("ful: the one-step operation is done or abandoned")
 	ErrStepOutOfOrder   = errors.New("ful: a step of a one-step operation is issued only after every step before it is done")
 	ErrOtherRequest     = errors.New("ful: the operation id was used for another request")
+	// ErrOperationRunning: a runner holds the operation (the database's check of its run lock).
+	ErrOperationRunning = errors.New("ful: the one-step operation is being run")
 )
 
 // PlannedStep is a step as the platform plans it: the module, its command, and what it acts on (a shipment, a
@@ -251,8 +253,8 @@ func (o *Operation) Refuse(no int, refusal string, at time.Time) error {
 	return nil
 }
 
-// Abandon gives the operation up, with a reason, by whoever asked for it: what the modules did stays as it is, and a
-// step whose outcome was not recorded stays as issued.
+// Abandon gives the operation up, with a reason, by whoever asked for it, while no runner runs it (the database checks
+// the run lock): what the modules did stays as it is, and a step whose outcome was not recorded stays as issued.
 func (o *Operation) Abandon(reason, by string, at time.Time) error {
 	switch {
 	case o.closed():

@@ -229,7 +229,8 @@ type (
 	// FindOceanMovementByMasterBill asks which movement holds a number as its current master bill reference of an
 	// issuer (the carrier or co-loader).
 	FindOceanMovementByMasterBill struct{ TenantID, IssuerPartyID, Number string }
-	// FindOceanMovementByConsolidation asks for the consolidation's open movement (V2.114).
+	// FindOceanMovementByConsolidation asks for the consolidation's movement in force, OPEN or FINAL (V2.114); a
+	// consolidation that sails on more than one movement (one per booking line) is refused.
 	FindOceanMovementByConsolidation struct{ TenantID, ConsolidationID string }
 	FindHouseBill                    struct{ TenantID, LegalEntityID, HBL string }
 	GetHblSeries                     struct{ TenantID, LegalEntityID string }

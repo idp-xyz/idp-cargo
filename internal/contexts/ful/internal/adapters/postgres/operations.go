@@ -180,6 +180,9 @@ func (s OperationStore) Save(ctx context.Context, o *ful.Operation, expected int
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, bentorepo.ErrConflict
 	}
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.ConstraintName == "execution_operation_not_running" {
+		return 0, fmt.Errorf("%w: %s", ful.ErrOperationRunning, st.OperationID)
+	}
 	if err != nil {
 		return 0, err
 	}

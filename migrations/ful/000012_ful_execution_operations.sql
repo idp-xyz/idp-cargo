@@ -8,12 +8,14 @@
 -- the operation, which is finished by sending the same request again or abandoned by whoever asked for it, with a reason.
 --   execution_operation: the operation; only its state, its abandonment, revision and updated_at change, and a DONE or
 --     ABANDONED operation never changes again.
---   execution_operation_shipment: the shipments it acts on; immutable.
+--   execution_operation_shipment: the shipments it acts on, written with it; immutable.
 --   execution_operation_step: its steps, planned with it; a step goes PLANNED -> ISSUED -> DONE or REFUSED, a REFUSED one
 --     is ISSUED again as its next attempt with another command id, a DONE one never changes, and a step is ISSUED only
 --     when every step before it is DONE.
 --   At commit an operation's state is its steps': DONE when every step is, STOPPED when one is REFUSED, RUNNING otherwise;
 --   ABANDONED when not every step is DONE.
+--   An operation is abandoned only while no runner holds it: the platform's runner holds the session advisory lock
+--   hashtextextended(tenant_id || '/' || operation_id, 0) while it runs the operation (cargo_ful.operation_run_key).
 -- Locks: new tables only; CREATE TABLE and CREATE TRIGGER on them lock nothing else.
 
 CREATE TABLE cargo_ful.execution_operation (
@@ -37,7 +39,7 @@ CREATE TABLE cargo_ful.execution_operation (
  PRIMARY KEY (tenant_id, operation_id),
  CONSTRAINT execution_operation_subject CHECK ((kind = 'CHANGE_CONSOLIDATION') = (to_consolidation_id IS NOT NULL)
    AND (kind = 'BOOKING_CHANGE') = (booking_id IS NOT NULL) AND (consolidation_id IS NOT NULL OR booking_id IS NOT NULL)
-   AND to_consolidation_id IS DISTINCT FROM consolidation_id),
+   AND (kind <> 'CHANGE_CONSOLIDATION' OR (consolidation_id IS NOT NULL AND to_consolidation_id <> consolidation_id))),
  CONSTRAINT execution_operation_abandoned CHECK ((state = 'ABANDONED') = (abandoned_by IS NOT NULL)
    AND (abandoned_by IS NULL) = (abandon_reason IS NULL) AND (abandoned_by IS NULL) = (abandoned_at IS NULL)
    AND (abandoned_by IS NULL) = (abandon_entered_at IS NULL) AND abandoned_by IS NOT DISTINCT FROM (CASE WHEN abandoned_by IS NULL THEN NULL ELSE requested_by END)
@@ -79,8 +81,29 @@ CREATE TABLE cargo_ful.execution_operation_step (
 CREATE TRIGGER execution_operation_shipment_immutable BEFORE UPDATE OR DELETE ON cargo_ful.execution_operation_shipment
   FOR EACH ROW EXECUTE FUNCTION cargo_ful.reject_row_change();
 
+-- The key of the advisory lock a runner holds while it runs an operation (the platform's runner takes it by the same
+-- expression).
+CREATE FUNCTION cargo_ful.operation_run_key(p_tenant text, p_operation text) RETURNS bigint LANGUAGE sql IMMUTABLE AS $fn$
+  SELECT hashtextextended(p_tenant || '/' || p_operation, 0)
+$fn$;
+
+-- The shipments an operation acts on are written with it, by the transaction that inserts it (its first revision).
+CREATE FUNCTION cargo_ful.check_execution_operation_shipment() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  PERFORM 1 FROM cargo_ful.execution_operation o WHERE o.tenant_id = NEW.tenant_id AND o.operation_id = NEW.operation_id FOR UPDATE;
+  IF NOT EXISTS (SELECT 1 FROM cargo_ful.execution_operation o WHERE o.tenant_id = NEW.tenant_id AND o.operation_id = NEW.operation_id
+       AND o.revision = 1 AND o.xmin = pg_current_xact_id()::xid) THEN
+    RAISE EXCEPTION 'cargo_ful: the shipments of one-step operation %/% are written with it', NEW.tenant_id, NEW.operation_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'execution_operation_shipment_with_operation';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER execution_operation_shipment_with_operation BEFORE INSERT ON cargo_ful.execution_operation_shipment
+  FOR EACH ROW EXECUTE FUNCTION cargo_ful.check_execution_operation_shipment();
+
 -- An operation is never deleted; only its state, its abandonment, its revision (by one) and updated_at change, and a DONE
--- or ABANDONED operation never changes again.
+-- or ABANDONED operation never changes again. It is abandoned only while no runner holds it (the advisory lock of
+-- operation_run_key, which this transaction takes until it ends).
 CREATE FUNCTION cargo_ful.check_execution_operation_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
   IF TG_OP = 'DELETE' OR OLD.state IN ('DONE','ABANDONED')
@@ -91,6 +114,10 @@ BEGIN
      OR NEW.revision <> OLD.revision + 1 THEN
     RAISE EXCEPTION 'cargo_ful: one-step operation %/% changes only its state and abandonment, until it is done or abandoned',
       OLD.tenant_id, OLD.operation_id USING ERRCODE = 'check_violation', CONSTRAINT = 'execution_operation_frozen';
+  END IF;
+  IF NEW.state = 'ABANDONED' AND NOT pg_try_advisory_xact_lock(cargo_ful.operation_run_key(NEW.tenant_id, NEW.operation_id)) THEN
+    RAISE EXCEPTION 'cargo_ful: one-step operation %/% is being run; it is abandoned once its run ends', NEW.tenant_id, NEW.operation_id
+      USING ERRCODE = 'lock_not_available', CONSTRAINT = 'execution_operation_not_running';
   END IF;
   RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
 END $fn$;

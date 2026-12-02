@@ -251,7 +251,7 @@ type NumberPeriod struct {
 type (
 	GetAirMovement        struct{ TenantID, MovementID string }
 	FindAirMovementByMAWB struct{ TenantID, MAWB string }
-	// FindAirMovementByConsolidation asks for the consolidation's open movement (V2.114).
+	// FindAirMovementByConsolidation asks for the consolidation's movement in force, OPEN or FINAL (V2.114).
 	FindAirMovementByConsolidation struct{ TenantID, ConsolidationID string }
 	FindHouseWaybill               struct{ TenantID, LegalEntityID, HAWB string }
 	GetHawbSeries                  struct{ TenantID, LegalEntityID string }

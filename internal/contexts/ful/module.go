@@ -580,6 +580,8 @@ func classify(err error) error {
 		kind = api.ErrRejected
 	case errors.Is(err, domain.ErrOtherRequest):
 		kind = api.ErrIdempotencyConflict
+	case errors.Is(err, domain.ErrOperationRunning):
+		kind = api.ErrConflict
 	default:
 		return err
 	}

@@ -122,7 +122,7 @@ func newOneStepDay(t *testing.T, prefix string) *oneStepDay {
 // runner is the operations over the day's modules.
 func (d *oneStepDay) runner() *OneStep {
 	d.t.Helper()
-	o, err := NewOneStep(d.modules.PHY, d.modules.FUL, d.modules.AIR, d.modules.SEA, d.book)
+	o, err := NewOneStep(d.modules.PHY, d.modules.FUL, d.modules.AIR, d.modules.SEA, d.book, d.platform.RunLocks())
 	if err != nil {
 		d.t.Fatal(err)
 	}
@@ -181,6 +181,13 @@ func (f *refusingFUL) RecordConsolAttachment(ctx context.Context, c fulapi.Recor
 		return fulapi.Receipt{}, fmt.Errorf("%w: test: the shipment changed meanwhile", fulapi.ErrConflict)
 	}
 	return f.OneStepFUL.RecordConsolAttachment(ctx, c)
+}
+
+// conflictingAIR answers an association with a conflict, as AIR would when the movement changed meanwhile.
+type conflictingAIR struct{ OneStepAIR }
+
+func (a *conflictingAIR) AssociateHouseWaybill(context.Context, airapi.AssociateHouseWaybill) (airapi.Receipt, error) {
+	return airapi.Receipt{}, fmt.Errorf("%w: test: the movement changed meanwhile", airapi.ErrConflict)
 }
 
 // countingPHY counts PHY's transfers.
@@ -247,12 +254,36 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 		len(stopped) != 1 || stopped[0].OperationID != "OP-MOVE-C" || stopped[0].NextStep != 2 {
 		t.Fatalf("the stopped operations: %v %+v", err, stopped)
 	}
-	d.modules.AIR = &losingAIR{OneStepAIR: d.modules.AIR, lose: 1}
+	air := d.modules.AIR
+	d.modules.AIR = &losingAIR{OneStepAIR: air, lose: 1}
 	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 17); err == nil || !strings.Contains(err.Error(), "the answer was lost") {
 		t.Fatalf("the answer of the last step lost: %v", err)
 	}
 	if o = d.operation("OP-MOVE-C"); o.State != fulapi.OperationRunning || o.NextStep != 4 || o.Steps[3].State != fulapi.StepIssued || o.Steps[1].Attempt != 2 {
 		t.Fatalf("issued, its outcome not recorded: %s %+v", steps(o), o)
+	}
+	// the step sent again is answered with a conflict, which leaves open that AIR did it: it stays issued
+	d.modules.AIR = &conflictingAIR{OneStepAIR: air}
+	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 17); !errors.Is(err, fulapi.ErrConflict) || !strings.Contains(err.Error(), "is not known") {
+		t.Fatalf("an answer that leaves the outcome open: %v", err)
+	}
+	if o = d.operation("OP-MOVE-C"); o.Steps[3].State != fulapi.StepIssued || o.Steps[3].Attempt != 1 {
+		t.Fatalf("still issued: %s", steps(o))
+	}
+	// one runner at a time, and only whoever asked for the operation sends it again
+	d.modules.AIR = air
+	release, err := d.platform.RunLocks().Hold(ctx, d.tenant, "OP-MOVE-C")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 18); !errors.Is(err, ErrOperationBeingRun) || !errors.Is(err, fulapi.ErrConflict) {
+		t.Fatalf("while another runner runs it: %v", err)
+	}
+	release()
+	other := identity.WithPrincipal(ctx, identity.Principal{TenantID: d.tenant, ActorID: "ops-2", Permissions: []string{"phy:*", "ful:*", "air:*", "sea:*", "book:*"}})
+	if _, err = d.runner().ChangeConsolidation(other, ChangeConsolidationInOneStep{CommandID: "OP-MOVE-C", TenantID: d.tenant, ActorID: "ops-2", ConsolidationID: "C-2",
+		ToConsolidationID: "C-1", ShipmentID: "SH-C", Reason: phyapi.ReasonSpaceShortage, ReasonText: "the carrier cut the capacity", OccurredAt: d.hours(18)}); !errors.Is(err, fulapi.ErrUnauthorized) {
+		t.Fatalf("sent again by someone else: %v", err)
 	}
 	if o, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 18); err != nil || o.State != fulapi.OperationDone || phy.transfers != 1 {
 		t.Fatalf("sent again: %v %s, PHY transferred %d times", err, steps(o), phy.transfers)
@@ -274,8 +305,8 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 		t.Fatalf("recorded although refused: %v", err)
 	}
 
-	// the carrier delays BK-1's flight by two days and a half: BOOK, AIR, then FUL for C-1's houses (SH-A and SH-C), whose
-	// departure is now outside their windows
+	// the carrier delays BK-1's flight by two days and a half: BOOK, AIR, then FUL for the houses on AM-1 (SH-A and SH-C),
+	// whose departure is now outside their windows (a final movement is found as an open one: documents_integration_test)
 	later := d.departs.Add(60 * time.Hour)
 	kg := kernel.Quantity{Unit: "KGM", Amount: 1000}
 	if o, err = d.runner().FollowBookingChange(d.ops, FollowBookingChangeInOneStep{CommandID: "OP-DELAY", TenantID: d.tenant, ActorID: "ops-1", BookingID: "BK-1",
@@ -306,13 +337,24 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 		t.Fatalf("admitted by the window the customer agreed to: %v %s", err, steps(o))
 	}
 
-	// a stopped operation abandoned by whoever asked for it
+	// a stopped operation abandoned by whoever asked for it, once no runner runs it
 	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: 1}
 	if o, err = d.change("OP-MOVE-C2", "SH-C", "C-1", "C-2", 24); err != nil || o.State != fulapi.OperationStopped {
 		t.Fatalf("stopped: %v %s", err, steps(o))
 	}
-	if _, err = d.ful.AbandonExecutionOperation(ctx, fulapi.AbandonExecutionOperation{CommandID: "abandon-1", TenantID: d.tenant, ActorID: "ops-1",
-		OperationID: "OP-MOVE-C2", ExpectedRevision: o.Revision, Reason: "SH-C stays on C-1: the customer asked", OccurredAt: d.hours(25)}); err != nil {
+	abandon := func(command string) error {
+		_, err := d.ful.AbandonExecutionOperation(ctx, fulapi.AbandonExecutionOperation{CommandID: command, TenantID: d.tenant, ActorID: "ops-1",
+			OperationID: "OP-MOVE-C2", ExpectedRevision: o.Revision, Reason: "SH-C stays on C-1: the customer asked", OccurredAt: d.hours(25)})
+		return err
+	}
+	if release, err = d.platform.RunLocks().Hold(ctx, d.tenant, "OP-MOVE-C2"); err != nil {
+		t.Fatal(err)
+	}
+	if err = abandon("abandon-0"); !errors.Is(err, fulapi.ErrConflict) {
+		t.Fatalf("abandoned while a runner runs it: %v", err)
+	}
+	release()
+	if err = abandon("abandon-1"); err != nil {
 		t.Fatal(err)
 	}
 	if o = d.operation("OP-MOVE-C2"); o.State != fulapi.OperationAbandoned || d.live("SH-C") != "C-2" {
@@ -352,6 +394,8 @@ func TestOneStepOperationsThroughTheAPI(t *testing.T) {
 	}
 	body := `{"consolidation_id":"C-1","to_consolidation_id":"C-2","shipment_id":"SH-B","reason":"SPACE_SHORTAGE","occurred_at":"` +
 		d.hours(14).Format(time.RFC3339) + `"}`
+	c.expect("an unknown consolidation", c.do("POST", "/v1/operations/attach-house", token, `{"consolidation_id":"C-404","shipment_id":"SH-C","occurred_at":"`+
+		d.hours(14).Format(time.RFC3339)+`"}`, "Idempotency-Key", "OP-HTTP-404"), 404, "NOT_FOUND")
 	c.expect("a person without PHY's and AIR's permissions", c.do("POST", "/v1/operations/change-consolidation", clerk, body, "Idempotency-Key", "OP-HTTP-0"),
 		403, "FORBIDDEN")
 	done := c.do("POST", "/v1/operations/change-consolidation", token, body, "Idempotency-Key", "OP-HTTP-1")

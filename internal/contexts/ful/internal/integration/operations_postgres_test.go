@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -113,13 +114,27 @@ func TestAOneStepOperationIsRecordedStepByStepOnPostgres(t *testing.T) {
 		t.Fatalf("another request under the id: %v", err)
 	}
 
-	// abandoned by whoever asked for it, with a reason
-	f.startOperation(t, "OP-2", "ops-1", 2)
-	abandon := func(cmd, actor string) error {
-		_, err := f.module.AbandonExecutionOperation(ctx, api.AbandonExecutionOperation{CommandID: cmd, TenantID: f.tenant, ActorID: actor, OperationID: "OP-2",
-			ExpectedRevision: f.operation(t, "OP-2").Revision, Reason: "the customer cancelled the move", OccurredAt: f.at})
-		return err
+	// a booking released by its consolidation: the operation names the booking alone
+	if _, err := f.module.StartExecutionOperation(ctx, api.StartExecutionOperation{CommandID: "OP-3-start", TenantID: f.tenant, ActorID: "ops-1", OperationID: "OP-3",
+		Kind: api.OperationBookingChange, RequestSHA256: shaA, BookingID: "BK-1", Steps: []api.OperationStepPlan{{Module: "BOOK", Command: "RecordCarrierChange",
+			Subject: "BK-1"}}, OccurredAt: f.at}); err != nil {
+		t.Fatalf("a booking change without a consolidation: %v", err)
 	}
+
+	// abandoned by whoever asked for it, with a reason, once no runner holds it
+	f.startOperation(t, "OP-2", "ops-1", 2)
+	if err := f.within(t, func(txCtx context.Context, e bentopg.Executor) error {
+		if _, err := e.Exec(txCtx, `SELECT pg_advisory_xact_lock(cargo_ful.operation_run_key($1, 'OP-2'))`, f.tenant); err != nil {
+			return err
+		}
+		if err := abandonOP2(f, "ab-running", "ops-1"); !errors.Is(err, api.ErrConflict) {
+			return fmt.Errorf("abandoned while a runner holds it: %v", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	abandon := func(cmd, actor string) error { return abandonOP2(f, cmd, actor) }
 	if err := abandon("ab-2", "ops-9"); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("abandoned by someone else: %v", err)
 	}
@@ -182,6 +197,11 @@ func TestOneStepOperationRecordsPastFULOnPostgres(t *testing.T) {
 		{"a refused step stops its operation", "execution_operation_state_matches_steps", "23514",
 			[]string{set("OP-1", 1, issue), set("OP-1", 1, `state='REFUSED',refusal='no'`)}},
 		{"an operation has its steps", "execution_operation_state_matches_steps", "23514", []string{op("R-5", "ATTACH")}},
+		{"the shipments are written with the operation", "execution_operation_shipment_with_operation", "23514",
+			[]string{`INSERT INTO cargo_ful.execution_operation_shipment (tenant_id,operation_id,shipment_id) VALUES ($1,'OP-1','SH-9')`}},
+		{"a change of consolidation names the one it leaves", "execution_operation_subject", "23514",
+			[]string{`INSERT INTO cargo_ful.execution_operation (tenant_id,operation_id,kind,request_sha256,requested_by,requested_at,entered_at,to_consolidation_id,
+              booking_id,state) VALUES ($1,'R-7','CHANGE_CONSOLIDATION','` + shaA + `','ops-1',now(),now(),'C-2','BK-1','RUNNING')`}},
 		{"an operation is done when its steps are", "execution_operation_state_matches_steps", "23514",
 			[]string{`UPDATE cargo_ful.execution_operation SET state='DONE',revision=revision+1 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
 	} {
@@ -210,4 +230,14 @@ func TestOneStepOperationRecordsPastFULOnPostgres(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("the controls: %v", err)
 	}
+}
+
+func abandonOP2(f *fixture, cmd, actor string) error {
+	o, err := f.module.GetExecutionOperation(context.Background(), api.GetExecutionOperation{TenantID: f.tenant, OperationID: "OP-2"})
+	if err != nil {
+		return err
+	}
+	_, err = f.module.AbandonExecutionOperation(context.Background(), api.AbandonExecutionOperation{CommandID: cmd, TenantID: f.tenant, ActorID: actor, OperationID: "OP-2",
+		ExpectedRevision: o.Revision, Reason: "the customer cancelled the move", OccurredAt: f.at})
+	return err
 }

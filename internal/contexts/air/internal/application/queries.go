@@ -52,7 +52,7 @@ func (r Reads) ByMAWB(ctx context.Context, tenant air.TenantID, mawb string) (*a
 	return m, revision, err
 }
 
-// ByConsolidation reads the consolidation's open movement (V2.114).
+// ByConsolidation reads the consolidation's movement in force, OPEN or FINAL (V2.114).
 func (r Reads) ByConsolidation(ctx context.Context, tenant air.TenantID, consolidation string) (*air.Movement, int64, error) {
 	if tenant == "" || consolidation == "" {
 		return nil, 0, ErrInvalidQuery

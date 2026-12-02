@@ -217,7 +217,7 @@ func (m *Module) FindAirMovementByMAWB(ctx context.Context, q api.FindAirMovemen
 	return view(mv, revision), nil
 }
 
-// FindAirMovementByConsolidation answers the consolidation's open movement (V2.114).
+// FindAirMovementByConsolidation answers the consolidation's movement in force, OPEN or FINAL (V2.114).
 func (m *Module) FindAirMovementByConsolidation(ctx context.Context, q api.FindAirMovementByConsolidation) (api.AirMovement, error) {
 	mv, revision, err := m.reads(q.TenantID).ByConsolidation(ctx, domain.TenantID(q.TenantID), q.ConsolidationID)
 	if err != nil {

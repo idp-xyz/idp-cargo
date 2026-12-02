@@ -7,7 +7,9 @@ import (
 	"net/http"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/air"
+	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/book"
+	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/com"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin"
@@ -16,8 +18,10 @@ import (
 	"go.idp.xyz/idp-cargo/internal/contexts/org"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy"
+	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/rate"
 	"go.idp.xyz/idp-cargo/internal/contexts/sea"
+	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
 	transport "go.idp.xyz/idp-cargo/internal/transport/http"
 )
@@ -101,15 +105,43 @@ func (p oneStepRoutes) RegisterHTTP(r *httpapi.Routes) {
 		"Record the carrier's change of a booking and follow it: BOOK, then AIR or SEA, then FUL for every house; each step needs its own permission"), oneStep(p.o, (*OneStep).FollowBookingChange))
 }
 
-// oneStep calls a one-step operation, refusing a request before anything is recorded with FUL's kinds.
+// oneStep calls a one-step operation and answers its refusals with FUL's kinds: its own, and those of the modules it
+// read while it planned the steps (a consolidation or booking not found, a read refused).
 func oneStep[C any](o *OneStep, call func(*OneStep, context.Context, C) (fulapi.ExecutionOperation, error)) func(context.Context, C) (fulapi.ExecutionOperation, error) {
 	return func(ctx context.Context, c C) (fulapi.ExecutionOperation, error) {
 		out, err := call(o, ctx, c)
-		if errors.Is(err, ErrOneStepRequest) && !errors.Is(err, fulapi.ErrUnauthorized) && !errors.Is(err, fulapi.ErrIdempotencyConflict) {
-			err = fmt.Errorf("%w: %w", fulapi.ErrRejected, err)
-		}
-		return out, err
+		return out, asFULKind(err)
 	}
+}
+
+// asFULKind gives an error FUL's kind: one of FUL's stays, another module's kind becomes FUL's of the same name, and a
+// one-step refusal of the request is a rejection.
+func asFULKind(err error) error {
+	if err == nil {
+		return nil
+	}
+	for _, k := range []error{fulapi.ErrNotFound, fulapi.ErrRejected, fulapi.ErrConflict, fulapi.ErrIdempotencyConflict, fulapi.ErrUnauthorized, fulapi.ErrUnauthenticated} {
+		if errors.Is(err, k) {
+			return err
+		}
+	}
+	for _, m := range []struct {
+		to   error
+		from []error
+	}{
+		{fulapi.ErrNotFound, []error{phyapi.ErrNotFound, airapi.ErrNotFound, seaapi.ErrNotFound, bookapi.ErrNotFound}},
+		{fulapi.ErrRejected, []error{phyapi.ErrRejected, airapi.ErrRejected, seaapi.ErrRejected, bookapi.ErrRejected, ErrOneStepRequest}},
+		{fulapi.ErrConflict, []error{phyapi.ErrConflict, airapi.ErrConflict, seaapi.ErrConflict, bookapi.ErrConflict}},
+		{fulapi.ErrUnauthorized, []error{phyapi.ErrUnauthorized, airapi.ErrUnauthorized, seaapi.ErrUnauthorized, bookapi.ErrUnauthorized}},
+		{fulapi.ErrUnauthenticated, []error{phyapi.ErrUnauthenticated, airapi.ErrUnauthenticated, seaapi.ErrUnauthenticated, bookapi.ErrUnauthenticated}},
+	} {
+		for _, k := range m.from {
+			if errors.Is(err, k) {
+				return fmt.Errorf("%w: %w", m.to, err)
+			}
+		}
+	}
+	return err
 }
 
 var fulKinds = httpapi.Errors{Unauthenticated: fulapi.ErrUnauthenticated, Unauthorized: fulapi.ErrUnauthorized, NotFound: fulapi.ErrNotFound,

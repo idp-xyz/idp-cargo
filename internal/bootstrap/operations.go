@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
@@ -68,6 +69,12 @@ type (
 	}
 )
 
+// OneStepRuns lets one runner at a time run an operation: Hold takes the operation's run lock, or answers that another
+// runner holds it; release gives it back.
+type OneStepRuns interface {
+	Hold(ctx context.Context, tenant, operation string) (release func(), err error)
+}
+
 // OneStep runs one-step operations.
 type OneStep struct {
 	phy  OneStepPHY
@@ -75,15 +82,46 @@ type OneStep struct {
 	air  OneStepAIR
 	sea  OneStepSEA
 	book OneStepBOOK
+	runs OneStepRuns
 }
 
-// NewOneStep composes the modules an operation spans.
-func NewOneStep(phy OneStepPHY, ful OneStepFUL, air OneStepAIR, sea OneStepSEA, book OneStepBOOK) (*OneStep, error) {
-	if phy == nil || ful == nil || air == nil || sea == nil || book == nil {
-		return nil, errors.New("bootstrap: one-step operations need PHY, FUL, AIR, SEA and BOOK")
+// NewOneStep composes the modules an operation spans and the run lock.
+func NewOneStep(phy OneStepPHY, ful OneStepFUL, air OneStepAIR, sea OneStepSEA, book OneStepBOOK, runs OneStepRuns) (*OneStep, error) {
+	if phy == nil || ful == nil || air == nil || sea == nil || book == nil || runs == nil {
+		return nil, errors.New("bootstrap: one-step operations need PHY, FUL, AIR, SEA, BOOK and the run lock")
 	}
-	return &OneStep{phy: phy, ful: ful, air: air, sea: sea, book: book}, nil
+	return &OneStep{phy: phy, ful: ful, air: air, sea: sea, book: book, runs: runs}, nil
 }
+
+// RunLocks is the run lock of one-step operations on the platform's database: a session advisory lock on
+// cargo_ful.operation_run_key, held on a connection of its own while the operation runs, so that a runner that dies
+// gives it back with its connection. FUL's database refuses to abandon an operation whose lock is held.
+type RunLocks struct{ Pool *pgxpool.Pool }
+
+// ErrOperationBeingRun answers a request whose operation another runner runs now.
+var ErrOperationBeingRun = fmt.Errorf("%w: bootstrap: ONE_STEP_RUNNING: the operation is being run; send the request again once it ends", fulapi.ErrConflict)
+
+func (l RunLocks) Hold(ctx context.Context, tenant, operation string) (func(), error) {
+	conn, err := l.Pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var held bool
+	if err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(cargo_ful.operation_run_key($1, $2))`, tenant, operation).Scan(&held); err != nil || !held {
+		conn.Release()
+		if err == nil {
+			err = ErrOperationBeingRun
+		}
+		return nil, err
+	}
+	return func() {
+		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(cargo_ful.operation_run_key($1, $2))`, tenant, operation)
+		conn.Release()
+	}, nil
+}
+
+// RunLocks is the platform's run lock of one-step operations.
+func (p *Platform) RunLocks() RunLocks { return RunLocks{Pool: p.pool} }
 
 // AttachHouseInOneStep attaches a house to a consolidation: PHY attaches it, FUL records it, and AIR or SEA associates
 // its house bill with the consolidation's open movement when there is one (the house keeps its number under the legal
@@ -142,25 +180,26 @@ type operation struct {
 	to                string
 	booking           string
 	shipments         []string
-	plan              func(context.Context) ([]fulapi.OperationStepPlan, error)
-	prepare           func(context.Context, fulapi.OperationStepPlan, string) (any, error)
+	// plan plans the steps at the first sending, and for a booking change the shipments it acts on (nil: shipments)
+	plan    func(context.Context) ([]fulapi.OperationStepPlan, []string, error)
+	prepare func(context.Context, fulapi.OperationStepPlan, string) (any, error)
 }
 
 func (o *OneStep) AttachHouse(ctx context.Context, r AttachHouseInOneStep) (fulapi.ExecutionOperation, error) {
 	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationAttach,
 		sha: requestSHA(fulapi.OperationAttach, r.ConsolidationID, r.ShipmentID, r.HouseBill), consolidation: r.ConsolidationID, shipments: []string{r.ShipmentID}}
-	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, error) {
+	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
 		mode, err := o.mode(ctx, r.TenantID, r.ConsolidationID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		steps := []fulapi.OperationStepPlan{{Module: "PHY", Command: "AttachHouse", Subject: r.ShipmentID}, {Module: "FUL", Command: "RecordConsolAttachment", Subject: r.ShipmentID}}
 		if movement, err := o.movement(ctx, mode, r.TenantID, r.ConsolidationID); err != nil {
-			return nil, err
+			return nil, nil, err
 		} else if movement != "" {
 			steps = append(steps, associate(mode, movement))
 		}
-		return steps, nil
+		return steps, nil, nil
 	}
 	op.prepare = func(ctx context.Context, s fulapi.OperationStepPlan, id string) (any, error) {
 		switch s.Command {
@@ -182,23 +221,23 @@ func (o *OneStep) ChangeConsolidation(ctx context.Context, r ChangeConsolidation
 	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationChangeConsolidation,
 		sha:           requestSHA(fulapi.OperationChangeConsolidation, r.ConsolidationID, r.ToConsolidationID, r.ShipmentID, r.Reason, r.ReasonText),
 		consolidation: r.ConsolidationID, to: r.ToConsolidationID, shipments: []string{r.ShipmentID}}
-	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, error) {
+	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
 		mode, err := o.mode(ctx, r.TenantID, r.ConsolidationID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if other, err := o.mode(ctx, r.TenantID, r.ToConsolidationID); err != nil {
-			return nil, err
+			return nil, nil, err
 		} else if other != mode {
-			return nil, fmt.Errorf("%w: consolidation %s is %s, %s %s", ErrOneStepRequest, r.ToConsolidationID, other, r.ConsolidationID, mode)
+			return nil, nil, fmt.Errorf("%w: consolidation %s is %s, %s %s", ErrOneStepRequest, r.ToConsolidationID, other, r.ConsolidationID, mode)
 		}
 		steps := []fulapi.OperationStepPlan{{Module: "PHY", Command: "TransferHouse", Subject: r.ShipmentID}, {Module: "FUL", Command: "RecordConsolAttachment", Subject: r.ShipmentID}}
 		from, err := o.movement(ctx, mode, r.TenantID, r.ConsolidationID)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if associated, err := o.associated(ctx, mode, r.TenantID, from, r.ShipmentID); err != nil {
-			return nil, err
+			return nil, nil, err
 		} else if associated {
 			end := fulapi.OperationStepPlan{Module: "AIR", Command: "EndHouseWaybillAssociation", Subject: from}
 			if mode == "SEA" {
@@ -207,11 +246,11 @@ func (o *OneStep) ChangeConsolidation(ctx context.Context, r ChangeConsolidation
 			steps = append(steps, end)
 		}
 		if to, err := o.movement(ctx, mode, r.TenantID, r.ToConsolidationID); err != nil {
-			return nil, err
+			return nil, nil, err
 		} else if to != "" {
 			steps = append(steps, associate(mode, to))
 		}
-		return steps, nil
+		return steps, nil, nil
 	}
 	op.prepare = func(ctx context.Context, s fulapi.OperationStepPlan, id string) (any, error) {
 		switch s.Command {
@@ -239,45 +278,66 @@ func (o *OneStep) ChangeConsolidation(ctx context.Context, r ChangeConsolidation
 }
 
 func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChangeInOneStep) (fulapi.ExecutionOperation, error) {
-	change, _ := json.Marshal(struct {
+	change, err := canonical(struct {
 		Reason string
 		Answer bookapi.Answer
 		Lines  []bookapi.CapacityLine
 	}{r.Reason, r.Answer, r.Lines})
+	if err != nil {
+		return fulapi.ExecutionOperation{}, err
+	}
 	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationBookingChange,
-		sha: requestSHA(fulapi.OperationBookingChange, r.BookingID, string(change)), booking: r.BookingID}
+		sha: requestSHA(fulapi.OperationBookingChange, r.BookingID, change), booking: r.BookingID}
 	b, err := o.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: r.TenantID, BookingID: r.BookingID})
 	if err != nil {
 		return fulapi.ExecutionOperation{}, err
 	}
 	op.consolidation = b.ConsumerID
-	if op.consolidation != "" {
-		c, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: op.consolidation})
-		if err != nil {
-			return fulapi.ExecutionOperation{}, err
-		}
-		for _, m := range c.Members {
-			op.shipments = append(op.shipments, m.ShipmentID)
-		}
-	}
-	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, error) {
+	// the houses carried on the booking: the live houses of the consolidation's movement linked to it, or, with none, the
+	// consolidation's houses whose main carriage is linked to the booking now; never a house on another booking
+	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
 		steps := []fulapi.OperationStepPlan{{Module: "BOOK", Command: "RecordCarrierChange", Subject: r.BookingID}}
 		if op.consolidation == "" {
-			return steps, nil
+			return steps, nil, nil
 		}
 		mode, err := o.mode(ctx, r.TenantID, op.consolidation)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if movement, err := o.movement(ctx, mode, r.TenantID, op.consolidation); err != nil {
-			return nil, err
-		} else if movement != "" {
-			steps = append(steps, fulapi.OperationStepPlan{Module: mode, Command: "LinkCarrierBooking", Subject: movement})
+		movement, err := o.movement(ctx, mode, r.TenantID, op.consolidation)
+		if err != nil {
+			return nil, nil, err
 		}
-		for _, s := range op.shipments {
+		var houses []string
+		linked := false
+		if movement != "" {
+			booking, live, err := o.movementOf(ctx, mode, r.TenantID, movement)
+			if err != nil {
+				return nil, nil, err
+			}
+			if linked = booking == r.BookingID; linked {
+				steps, houses = append(steps, fulapi.OperationStepPlan{Module: mode, Command: "LinkCarrierBooking", Subject: movement}), live
+			}
+		}
+		if !linked {
+			c, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: op.consolidation})
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, m := range c.Members {
+				x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: m.ShipmentID})
+				if err != nil {
+					return nil, nil, err
+				}
+				if n := len(x.Links); n > 0 && x.Links[n-1].BookingID == r.BookingID {
+					houses = append(houses, m.ShipmentID)
+				}
+			}
+		}
+		for _, s := range houses {
 			steps = append(steps, fulapi.OperationStepPlan{Module: "FUL", Command: "LinkCarrierCapacity", Subject: s})
 		}
-		return steps, nil
+		return steps, houses, nil
 	}
 	op.prepare = func(ctx context.Context, s fulapi.OperationStepPlan, id string) (any, error) {
 		switch {
@@ -319,17 +379,30 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 	if !textOK(op.id) || !textOK(op.tenant) || !textOK(op.actor) || op.at.IsZero() {
 		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: the request id (Idempotency-Key), who asks and occurred_at", ErrOneStepRequest)
 	}
+	// one runner at a time: another sending of the request while this one runs is answered 409, and FUL's database does not
+	// let the operation be abandoned meanwhile
+	release, err := o.runs.Hold(ctx, op.tenant, op.id)
+	if err != nil {
+		return fulapi.ExecutionOperation{}, err
+	}
+	defer release()
 	record := platformPrincipal(ctx, op.tenant, op.actor, "ful:"+fulapi.ActionRecordExecutionOperation)
 	rec, err := o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: op.tenant, OperationID: op.id})
 	switch {
+	case err == nil && rec.RequestedBy != op.actor:
+		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: only %s, who asked for operation %s, sends it again", fulapi.ErrUnauthorized, ErrOneStepRequest,
+			rec.RequestedBy, op.id)
 	case err == nil && (rec.Kind != op.kind || rec.RequestSHA256 != op.sha):
 		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: operation %s was asked with another request", fulapi.ErrIdempotencyConflict, ErrOneStepRequest, op.id)
 	case err != nil && !errors.Is(err, fulapi.ErrNotFound):
 		return fulapi.ExecutionOperation{}, err
 	case err != nil:
-		steps, err := op.plan(ctx)
+		steps, shipments, err := op.plan(ctx)
 		if err != nil {
 			return fulapi.ExecutionOperation{}, err
+		}
+		if shipments != nil {
+			op.shipments = shipments
 		}
 		for _, s := range steps { // the person's own permission for every step, before anything is recorded
 			if err := identity.Authorize(ctx, strings.ToLower(s.Module), op.tenant, op.actor, s.Command); err != nil {
@@ -352,12 +425,15 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 		step := rec.Steps[rec.NextStep-1]
 		at := recordTime(rec, op.at)
 		id, payload := step.CommandID, step.Payload
-		if step.State != fulapi.StepIssued { // a planned step, or a refused one's next attempt: prepared from the modules' state now
+		resent := step.State == fulapi.StepIssued // issued by an earlier sending whose outcome was not recorded
+		var unread error
+		if !resent { // a planned step, or a refused one's next attempt: prepared from the modules' state now
 			id = o.commandID(op, fmt.Sprintf("%d-%d", step.No, step.Attempt+1))
 			cmd, err := op.prepare(ctx, fulapi.OperationStepPlan{Module: step.Module, Command: step.Command, Subject: step.Subject}, id)
 			if err != nil && !refusal(err) {
 				return fulapi.ExecutionOperation{}, err
 			}
+			unread = err // a module refused the read the step is prepared from: the step is recorded refused, not sent
 			blob, err := json.Marshal(cmd)
 			if err != nil {
 				return fulapi.ExecutionOperation{}, err
@@ -371,9 +447,18 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 			}
 			rec.Revision, step.Attempt = r.NewRevision, step.Attempt+1
 		}
-		err := o.send(ctx, step, payload)
-		if err != nil && !refusal(err) {
+		err := unread
+		if err == nil {
+			err = o.send(ctx, step, payload)
+		}
+		switch {
+		case err != nil && !refusal(err):
 			return fulapi.ExecutionOperation{}, err // the step stays issued: the same request sends it again
+		case err != nil && resent && unknownOutcome(err):
+			// a command sent before may have been committed by the module: an answer that is no business refusal of it (a
+			// conflict, a replay refused, a permission) leaves its outcome unknown, so it stays issued
+			return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: the outcome of step %d (%s %s) is not known: %w", fulapi.ErrConflict, ErrOneStepRequest,
+				step.No, step.Module, step.Command, err)
 		}
 		outcome := fulapi.RecordOperationStepOutcome{CommandID: o.commandID(op, fmt.Sprintf("%d-%d-outcome", step.No, step.Attempt)), TenantID: op.tenant,
 			ActorID: op.actor, OperationID: op.id, ExpectedRevision: rec.Revision, StepNo: step.No, OccurredAt: at}
@@ -487,6 +572,23 @@ func (o *OneStep) movement(ctx context.Context, mode, tenant, consolidation stri
 	return id, err
 }
 
+// movementOf is the booking a movement is linked to and its live houses.
+func (o *OneStep) movementOf(ctx context.Context, mode, tenant, movement string) (string, []string, error) {
+	var houses []string
+	if mode == "SEA" {
+		m, err := o.sea.GetOceanMovement(ctx, seaapi.GetOceanMovement{TenantID: tenant, MovementID: movement})
+		for _, h := range m.Houses {
+			houses = append(houses, h.ShipmentID)
+		}
+		return m.BookingID, houses, err
+	}
+	m, err := o.air.GetAirMovement(ctx, airapi.GetAirMovement{TenantID: tenant, MovementID: movement})
+	for _, h := range m.Houses {
+		houses = append(houses, h.ShipmentID)
+	}
+	return m.BookingID, houses, err
+}
+
 // associated is whether the movement holds the house live.
 func (o *OneStep) associated(ctx context.Context, mode, tenant, movement, shipment string) (bool, error) {
 	if movement == "" {
@@ -539,6 +641,40 @@ func (o *OneStep) commandID(op operation, what string) string {
 	return "op-" + hex.EncodeToString(sum[:12]) + "-" + what
 }
 
+// canonical is a value's JSON with every time in UTC: the same instant written with another offset is the same request.
+func canonical(v any) (string, error) {
+	blob, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	d := json.NewDecoder(strings.NewReader(string(blob)))
+	d.UseNumber()
+	var x any
+	if err = d.Decode(&x); err != nil {
+		return "", err
+	}
+	var utc func(any) any
+	utc = func(x any) any {
+		switch v := x.(type) {
+		case map[string]any:
+			for k := range v {
+				v[k] = utc(v[k])
+			}
+		case []any:
+			for i := range v {
+				v[i] = utc(v[i])
+			}
+		case string:
+			if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+				return t.UTC().Format(time.RFC3339Nano)
+			}
+		}
+		return x
+	}
+	blob, err = json.Marshal(utc(x))
+	return string(blob), err
+}
+
 // requestSHA is the SHA-256 of what a request asks, without who asks, its id or its time: the same request sent again
 // by anyone is the same operation.
 func requestSHA(parts ...string) string {
@@ -571,6 +707,23 @@ func refusal(err error) bool {
 		seaapi.ErrRejected, seaapi.ErrConflict, seaapi.ErrNotFound, seaapi.ErrUnauthorized, seaapi.ErrUnauthenticated, seaapi.ErrIdempotencyConflict,
 		bookapi.ErrRejected, bookapi.ErrConflict, bookapi.ErrNotFound, bookapi.ErrUnauthorized, bookapi.ErrUnauthenticated, bookapi.ErrIdempotencyConflict,
 		ErrOneStepRequest,
+	} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// unknownOutcome is whether a module's answer to a command sent again leaves open that the module committed it before:
+// a conflict, an idempotency refusal or a permission answered before the module looked its receipt up.
+func unknownOutcome(err error) bool {
+	for _, kind := range []error{
+		phyapi.ErrConflict, phyapi.ErrIdempotencyConflict, phyapi.ErrUnauthorized, phyapi.ErrUnauthenticated,
+		fulapi.ErrConflict, fulapi.ErrIdempotencyConflict, fulapi.ErrUnauthorized, fulapi.ErrUnauthenticated,
+		airapi.ErrConflict, airapi.ErrIdempotencyConflict, airapi.ErrUnauthorized, airapi.ErrUnauthenticated,
+		seaapi.ErrConflict, seaapi.ErrIdempotencyConflict, seaapi.ErrUnauthorized, seaapi.ErrUnauthenticated,
+		bookapi.ErrConflict, bookapi.ErrIdempotencyConflict, bookapi.ErrUnauthorized, bookapi.ErrUnauthenticated,
 	} {
 		if errors.Is(err, kind) {
 			return true

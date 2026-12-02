@@ -3,6 +3,7 @@ package kernel
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"strings"
 )
 
@@ -75,6 +76,11 @@ func (l *LocationCode) UnmarshalJSON(b []byte) error {
 	}
 	if err := d.Decode(&o); err != nil {
 		return err
+	}
+	for _, r := range string(o.Scheme) + o.Code {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("kernel: a location has a control character")
+		}
 	}
 	*l = LocationCode{Scheme: o.Scheme, Code: o.Code}
 	return nil

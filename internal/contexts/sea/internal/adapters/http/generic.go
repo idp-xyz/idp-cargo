@@ -38,7 +38,7 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, cmd("/v1/container-visits/{visit_id}/roll", "RollContainerToMovement", "Roll a sealed container not on board to another movement of its consolidation, with a reason"), s.RollContainerToMovement)
 	httpapi.Command(r, k, cmd("/v1/container-visits/{visit_id}/accept-carrier-conflict", "AcceptCarrierLoadingConflict", "Release a carrier's loading report that contradicts the reseal, with a reason"), s.AcceptCarrierLoadingConflict)
 	httpapi.Query(r, k, read("/v1/ocean-movements/{movement_id}/pending", "GetPendingItems", "What a movement waits for"), s.GetPendingItems)
-	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/ocean-movement", "FindOceanMovementByConsolidation", "The consolidation's open ocean movement"), s.FindOceanMovementByConsolidation)
+	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/ocean-movement", "FindOceanMovementByConsolidation", "The consolidation's ocean movement in force (refused when it sails on several)"), s.FindOceanMovementByConsolidation)
 
 	propose := cmd("/v1/sea-settings-changes", "ProposeSeaSettingsChange", "Propose a settings change: sea:ConfigureSettings by name")
 	propose.Status, propose.Deny = nethttp.StatusCreated, []string{"onboarding_id"}

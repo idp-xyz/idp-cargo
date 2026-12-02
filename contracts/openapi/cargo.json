@@ -14826,7 +14826,7 @@
             "description": "a problem"
           }
         },
-        "summary": "The consolidation's open air movement",
+        "summary": "The consolidation's air movement in force (open or final)",
         "tags": [
           "air"
         ],
@@ -15855,7 +15855,7 @@
             "description": "a problem"
           }
         },
-        "summary": "The consolidation's open ocean movement",
+        "summary": "The consolidation's ocean movement in force (refused when it sails on several)",
         "tags": [
           "sea"
         ],
