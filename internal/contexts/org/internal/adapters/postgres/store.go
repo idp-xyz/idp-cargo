@@ -229,5 +229,10 @@ func (s CommandReceipts) Save(ctx context.Context, t org.TenantID, r app.Receipt
      (tenant_id,command_id,request_sha256,result_type,result_id,result_revision,result_entry_id,result_entry_version,result_persons,result_state)
      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, string(t), r.CommandID, r.RequestHash, kind, string(r.PartyID), r.NewRevision, entry, entryVersion, persons,
 		state)
+	// the same command id committed meanwhile by another transaction: a conflict, not a fault (V2.119's review)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "command_receipt_pkey" {
+		return fmt.Errorf("%w: command %s was committed meanwhile", org.ErrConflict, r.CommandID)
+	}
 	return err
 }

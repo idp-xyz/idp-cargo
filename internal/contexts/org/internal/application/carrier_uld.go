@@ -116,18 +116,14 @@ func (h CarrierULDSpecs) Handle(ctx context.Context, c CarrierULDSpecCommand) (R
 		}
 		now := h.Clock.Now().UTC().Truncate(time.Microsecond)
 		version := c.Version
-		switch c.Kind {
-		case ULDSpecPropose:
-			party, _, err := h.Parties.Read(txCtx, c.Scope.TenantID, c.PartyID)
-			if errors.Is(err, bentorepo.ErrNotFound) {
-				return fmt.Errorf("%w: party %s", org.ErrNotAnAirline, c.PartyID)
-			}
-			if err != nil {
+		// a proposal and a verification are of an airline still (a rejection keeps a version out of force, whatever the party)
+		if c.Kind != ULDSpecReject {
+			if err := h.airline(txCtx, c.Scope.TenantID, c.PartyID); err != nil {
 				return err
 			}
-			if id, ok := party.Identifier(org.IdentifierIATAAirline, "ZZ"); party.Status() != org.PartyActive || !ok || id.None {
-				return fmt.Errorf("%w: party %s is %s", org.ErrNotAnAirline, c.PartyID, party.Status())
-			}
+		}
+		switch c.Kind {
+		case ULDSpecPropose:
 			if spec == nil {
 				if spec, err = org.NewCarrierULDSpec(c.Scope.TenantID, c.PartyID, c.ULDType); err != nil {
 					return err
@@ -163,6 +159,21 @@ func (h CarrierULDSpecs) Handle(ctx context.Context, c CarrierULDSpecCommand) (R
 	return result, nil
 }
 
+// airline checks that the party is an active airline with its IATA designator.
+func (h CarrierULDSpecs) airline(ctx context.Context, tenant org.TenantID, id org.PartyID) error {
+	party, _, err := h.Parties.Read(ctx, tenant, id)
+	if errors.Is(err, bentorepo.ErrNotFound) {
+		return fmt.Errorf("%w: party %s", org.ErrNotAnAirline, id)
+	}
+	if err != nil {
+		return err
+	}
+	if designator, ok := party.Identifier(org.IdentifierIATAAirline, "ZZ"); party.Status() != org.PartyActive || !ok || designator.None {
+		return fmt.Errorf("%w: party %s is %s", org.ErrNotAnAirline, id, party.Status())
+	}
+	return nil
+}
+
 // Get reads an airline's data for a ULD type.
 func (h CarrierULDSpecs) Get(ctx context.Context, tenant org.TenantID, party org.PartyID, uldType string) (*org.CarrierULDSpec, int64, error) {
 	if h.Tx == nil || h.Store == nil {
@@ -180,15 +191,18 @@ func (h CarrierULDSpecs) Get(ctx context.Context, tenant org.TenantID, party org
 	return spec, revision, err
 }
 
-// List reads an airline's data for every ULD type it has some for.
+// List reads an airline's data for every ULD type it has some for; a party that is not the tenant's is not found.
 func (h CarrierULDSpecs) List(ctx context.Context, tenant org.TenantID, party org.PartyID) ([]*org.CarrierULDSpec, []int64, error) {
-	if h.Tx == nil || h.Store == nil {
+	if h.Tx == nil || h.Store == nil || h.Parties == nil {
 		return nil, nil, ErrMissingDependency
 	}
 	var specs []*org.CarrierULDSpec
 	var revisions []int64
 	err := h.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
-		specs, revisions, err = h.Store.List(txCtx, tenant, party)
+		if specs, revisions, err = h.Store.List(txCtx, tenant, party); err != nil || len(specs) > 0 {
+			return err
+		}
+		_, _, err = h.Parties.Read(txCtx, tenant, party)
 		return err
 	})
 	return specs, revisions, err

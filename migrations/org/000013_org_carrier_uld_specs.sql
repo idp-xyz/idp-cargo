@@ -11,7 +11,8 @@
 --   carrier_uld_spec_decision: its decision, by another person than its proposer.
 -- What the database refuses: a type that is not an IATA code of a container (A, D, R) or a pallet (P, F); a party that is
 -- not the tenant's; versions not numbered 1, 2, 3...; a version proposed while the one before it waits for its decision;
--- a figure outside the names and scopes above, or of 0 or less; a decision by the proposer (the decision repeats the
+-- a version without a figure, and a figure written after its version's transaction (so a decided version's figures are
+-- the ones its decider read); a figure outside the names and scopes above, or of 0 or less; a decision by the proposer (the decision repeats the
 -- proposer in its foreign key); a decision before its proposal; a rejection without a reason, a verification with one;
 -- a document reference, a note, a reason or a person's id blank, padded or too long; a change of any row but the
 -- revision of carrier_uld_spec; another tenant's rows. Only the domain keeps that the party is an active airline with
@@ -99,6 +100,32 @@ BEGIN
 END $fn$;
 CREATE TRIGGER carrier_uld_spec_version_next BEFORE INSERT ON cargo_org.carrier_uld_spec_version FOR EACH ROW
   EXECUTE FUNCTION cargo_org.check_carrier_uld_spec_version();
+
+-- A version's figures are written with it, and it has at least one, both checked at commit: a figure added later, to a
+-- version waiting or decided, would reach force without a second person reading it.
+CREATE FUNCTION cargo_org.check_carrier_uld_spec_figure_with_version() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM cargo_org.carrier_uld_spec_version v WHERE v.tenant_id = NEW.tenant_id AND v.party_id = NEW.party_id
+       AND v.uld_type = NEW.uld_type AND v.version_no = NEW.version_no AND v.xmin = pg_current_xact_id()::xid) THEN
+    RAISE EXCEPTION 'cargo_org: the figures of version % of % for % are written with it', NEW.version_no, NEW.uld_type, NEW.party_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'carrier_uld_spec_figure_with_version';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER carrier_uld_spec_figure_with_version AFTER INSERT ON cargo_org.carrier_uld_spec_figure
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_org.check_carrier_uld_spec_figure_with_version();
+
+CREATE FUNCTION cargo_org.check_carrier_uld_spec_version_figures() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM cargo_org.carrier_uld_spec_figure f WHERE f.tenant_id = NEW.tenant_id AND f.party_id = NEW.party_id
+       AND f.uld_type = NEW.uld_type AND f.version_no = NEW.version_no) THEN
+    RAISE EXCEPTION 'cargo_org: version % of % for % has no figure', NEW.version_no, NEW.uld_type, NEW.party_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'carrier_uld_spec_version_figures';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER carrier_uld_spec_version_figures AFTER INSERT ON cargo_org.carrier_uld_spec_version
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_org.check_carrier_uld_spec_version_figures();
 
 -- Rows are only inserted; the data's revision only moves up.
 CREATE FUNCTION cargo_org.carrier_uld_spec_kept() RETURNS trigger LANGUAGE plpgsql AS $fn$

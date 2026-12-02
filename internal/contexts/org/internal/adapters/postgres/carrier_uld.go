@@ -93,18 +93,8 @@ func scanULDSpec(row pgx.Row, tenant org.TenantID) (*org.CarrierULDSpec, int64, 
 	return s, revision, err
 }
 
-func (s CarrierULDSpecStore) one(ctx context.Context, tenant org.TenantID, party org.PartyID, uldType, lock string, write bool) (*org.CarrierULDSpec, int64, error) {
-	var q bentopg.Querier
-	var err error
-	if write {
-		q, err = s.DB.RequireExecutor(ctx)
-	} else {
-		q, err = s.DB.ReadExecutor(ctx)
-	}
-	if err != nil {
-		return nil, 0, err
-	}
-	spec, revision, err := scanULDSpec(q.QueryRow(ctx, uldSelect+` WHERE s.tenant_id=$1 AND s.party_id=$2 AND s.uld_type=$3`+lock, string(tenant), string(party),
+func (s CarrierULDSpecStore) one(ctx context.Context, q bentopg.Querier, tenant org.TenantID, party org.PartyID, uldType string) (*org.CarrierULDSpec, int64, error) {
+	spec, revision, err := scanULDSpec(q.QueryRow(ctx, uldSelect+` WHERE s.tenant_id=$1 AND s.party_id=$2 AND s.uld_type=$3`, string(tenant), string(party),
 		uldType), tenant)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, nil
@@ -112,15 +102,46 @@ func (s CarrierULDSpecStore) one(ctx context.Context, tenant org.TenantID, party
 	return spec, revision, err
 }
 
-// Load locks the airline's data for the type and reads it; none yet answers nil and revision 0, and the first
-// proposal's insert of the row then takes its place (a concurrent first proposal fails on the primary key).
+// Load locks the airline's data for the type, then reads it in a statement of its own, which sees what was committed
+// before the lock was granted (one statement that waited for the lock would read the versions as they were before);
+// none yet answers nil and revision 0, and the first proposal's insert of the row then takes its place (a concurrent
+// first proposal fails on the primary key).
 func (s CarrierULDSpecStore) Load(ctx context.Context, tenant org.TenantID, party org.PartyID, uldType string) (*org.CarrierULDSpec, int64, error) {
-	return s.one(ctx, tenant, party, uldType, ` FOR UPDATE OF s`, true)
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	var revision int64
+	err = q.QueryRow(ctx, `SELECT revision FROM cargo_org.carrier_uld_spec WHERE tenant_id=$1 AND party_id=$2 AND uld_type=$3 FOR UPDATE`, string(tenant),
+		string(party), uldType).Scan(&revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.one(ctx, q, tenant, party, uldType)
 }
 
 // Read reads the airline's data for the type, nil when none.
 func (s CarrierULDSpecStore) Read(ctx context.Context, tenant org.TenantID, party org.PartyID, uldType string) (*org.CarrierULDSpec, int64, error) {
-	return s.one(ctx, tenant, party, uldType, ``, false)
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	return s.one(ctx, q, tenant, party, uldType)
+}
+
+// raced maps the refusals a write that lost a race meets to a conflict: a version or a decision written meanwhile
+// (their keys), a version proposed meanwhile (the version triggers).
+func raced(err error, spec *org.CarrierULDSpec) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (pgErr.Code == "23505" && (pgErr.ConstraintName == "carrier_uld_spec_version_pkey" ||
+		pgErr.ConstraintName == "carrier_uld_spec_decision_pkey") || pgErr.Code == "23514" && (pgErr.ConstraintName == "carrier_uld_spec_version_next" ||
+		pgErr.ConstraintName == "carrier_uld_spec_version_pending")) {
+		return fmt.Errorf("%w: the ULD data of %s for %s changed meanwhile (%s)", org.ErrConflict, spec.ULDType(), spec.Party(), pgErr.ConstraintName)
+	}
+	return err
 }
 
 // List reads the airline's data for every type, by type.
@@ -182,7 +203,7 @@ func (s CarrierULDSpecStore) Save(ctx context.Context, spec *org.CarrierULDSpec,
 		}
 		if err := exec(`INSERT INTO cargo_org.carrier_uld_spec_version (tenant_id,party_id,uld_type,version_no,evidence_ref,note,proposed_by,proposed_at)
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, v.No, v.EvidenceRef, note, v.ProposedBy, v.ProposedAt); err != nil {
-			return 0, err
+			return 0, raced(err, spec)
 		}
 		for _, f := range v.Figures {
 			if err := exec(`INSERT INTO cargo_org.carrier_uld_spec_figure (tenant_id,party_id,uld_type,version_no,figure,scope,value) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
@@ -198,7 +219,7 @@ func (s CarrierULDSpecStore) Save(ctx context.Context, spec *org.CarrierULDSpec,
 		}
 		if err := exec(`INSERT INTO cargo_org.carrier_uld_spec_decision (tenant_id,party_id,uld_type,version_no,proposed_by,proposed_at,decision,reason,
             decided_by,decided_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, d.No, d.ProposedBy, d.ProposedAt, d.Decision, reason, d.DecidedBy, d.DecidedAt); err != nil {
-			return 0, err
+			return 0, raced(err, spec)
 		}
 	}
 	return expected + 1, nil

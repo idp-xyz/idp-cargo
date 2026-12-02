@@ -4,11 +4,13 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -20,10 +22,10 @@ var (
 	ake = api.CapacityULD{Type: "AKE", Count: 3}
 )
 
-// TestULDsOnPostgres books two PMC and three AKE with no pieces, confirms them on two lines and reads them back as written.
-func TestULDsOnPostgres(t *testing.T) {
+// uldBooking drafts, sends and confirms B-U through BOOK: two PMC and three AKE with no pieces, confirmed on two lines.
+func uldBooking(t *testing.T, f *fixture) {
+	t.Helper()
 	ctx := context.Background()
-	f := newFixture(t)
 	weight := kernel.Quantity{Unit: "KGM", Amount: 6000}
 	if _, err := f.module.DraftCarrierBooking(ctx, api.DraftCarrierBooking{CommandID: "draft-U", TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-U",
 		Kind: api.KindAirConsol, LegalEntityID: "LE", CarrierPartyID: "MU", ConsolidationID: "C-U", Request: api.Request{Legs: []api.RequestedLeg{{
@@ -44,6 +46,12 @@ func TestULDsOnPostgres(t *testing.T) {
 		Lines: lines, OccurredAt: f.at.Add(2 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestULDsOnPostgres books two PMC and three AKE with no pieces, confirms them on two lines and reads them back as written.
+func TestULDsOnPostgres(t *testing.T) {
+	f := newFixture(t)
+	uldBooking(t, f)
 	b := f.get(t, "B-U")
 	if got := b.Request.Capacity.ULDs; !slices.Equal(got, []api.CapacityULD{ake, pmc}) && !slices.Equal(got, []api.CapacityULD{pmc, ake}) {
 		t.Fatalf("the request's ULDs: %+v", got)
@@ -54,14 +62,22 @@ func TestULDsOnPostgres(t *testing.T) {
 	}
 }
 
-// TestULDDatabaseRules writes ULD rows past BOOK on the application role.
+// refusal is the SQLSTATE and constraint of a refused write ("" when it was not refused by the database).
+func refusal(err error) string {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code + " " + pgErr.ConstraintName
+	}
+	return ""
+}
+
+// TestULDDatabaseRules writes ULD rows past BOOK on the application role. Rows written by BOOK come first; a value the
+// database refuses is refused at once by its check, and a row of good values written into a version BOOK wrote before is
+// refused at commit (uld_with_parent).
 func TestULDDatabaseRules(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	f.draft(t, "B-1", "C-1")
-	if _, err := f.module.RecordCarrierConfirmation(ctx, f.confirm("B-1", "781-12345675", 2)); err != nil {
-		t.Fatal(err)
-	}
+	uldBooking(t, f)
 	if _, err := f.module.DraftCarrierBooking(ctx, api.DraftCarrierBooking{CommandID: "draft-S", TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-S",
 		Kind: api.KindSeaLCLConsolEquipment, LegalEntityID: "LE", CarrierPartyID: "COSCO", ConsolidationID: "C-S", Request: api.Request{Legs: []api.RequestedLeg{{
 			Loading: unlocode("CNSHG"), Discharge: unlocode("DEHAM"), Vessel: "COSCO SHIPPING ARIES", Voyage: "045W", DepartureDate: f.etd.Format(time.DateOnly)}},
@@ -74,7 +90,7 @@ func TestULDDatabaseRules(t *testing.T) {
 	}
 	capacity := func(values string) string {
 		return `INSERT INTO cargo_book.capacity_uld (tenant_id,booking_id,version_no,line_no,uld_type,count,deck,max_gross_kg,max_cargo_kg,contour,basis)
-          VALUES ($1,'B-1',1,1,` + values + `)`
+          VALUES ($1,'B-U',1,1,` + values + `)`
 	}
 	run := func(sql string) error {
 		return f.within(t, func(ctx context.Context, e bentopg.Executor) error {
@@ -82,40 +98,36 @@ func TestULDDatabaseRules(t *testing.T) {
 			return err
 		})
 	}
-	// what the database accepts, so that each refusal below is the one value it changes
-	for _, ok := range []string{insert("B-1", `'PMC',2,'MAIN_DECK',6800,6680,'Q7','B77F'`), insert("B-1", `'AKE',3,'',NULL,NULL,'',NULL`),
-		capacity(`'PMC',2,'MAIN_DECK',6800,6680,'Q7','B77F'`)} {
-		if err := run(ok); err != nil {
-			t.Fatalf("a valid row: %v", err)
-		}
-	}
+	const figures = "23514 booking_request_uld_figures"
 	for name, tc := range map[string]struct {
-		sql   string
-		state string
+		sql  string
+		want string // SQLSTATE and constraint; alternatives separated by |
 	}{
-		"not a ULD type":           {insert("B-1", `'XMC',1,'',NULL,NULL,'',NULL`), "23514"},
-		"no count":                 {insert("B-1", `'PAG',0,'',NULL,NULL,'',NULL`), "23514"},
-		"a hundred":                {insert("B-1", `'PAG',100,'',NULL,NULL,'',NULL`), "23514"},
-		"another deck":             {insert("B-1", `'PAG',1,'UPPER',NULL,NULL,'',NULL`), "23514"},
-		"a limit of 0":             {insert("B-1", `'PAG',1,'',0,NULL,'','x'`), "23514"},
-		"cargo above gross":        {insert("B-1", `'PAG',1,'',5000,5001,'','x'`), "23514"},
-		"a gross limit, no basis":  {insert("B-1", `'PAG',1,'',5000,NULL,'',NULL`), "23514"},
-		"a basis, no gross limit":  {insert("B-1", `'PAG',1,'',NULL,4000,'','x'`), "23514"},
-		"a basis padded":           {insert("B-1", `'PAG',1,'',5000,NULL,'',' x'`), "23514"},
-		"a contour in lower case":  {insert("B-1", `'PAG',1,'',NULL,NULL,'q7',NULL`), "23514"},
-		"a ULD on a sea booking":   {insert("B-S", `'PAG',1,'',NULL,NULL,'',NULL`), "23514"},
-		"the same entry twice":     {insert("B-1", `'AKE',1,'',NULL,NULL,'',NULL`), "23505"},
-		"a line that is not there": {`INSERT INTO cargo_book.capacity_uld (tenant_id,booking_id,version_no,line_no,uld_type,count) VALUES ($1,'B-1',1,9,'PAG',1)`, "23503"},
-		"a capacity row too":       {capacity(`'PAG',1,'',5000,5001,'','x'`), "23514"},
+		"not a ULD type":                  {insert("B-U", `'XMC',1,'',NULL,NULL,'',NULL`), figures},
+		"no count":                        {insert("B-U", `'PAG',0,'',NULL,NULL,'',NULL`), figures},
+		"a hundred":                       {insert("B-U", `'PAG',100,'',NULL,NULL,'',NULL`), figures},
+		"another deck":                    {insert("B-U", `'PAG',1,'UPPER',NULL,NULL,'',NULL`), figures},
+		"a limit of 0":                    {insert("B-U", `'PAG',1,'',0,NULL,'','x'`), figures},
+		"cargo above gross":               {insert("B-U", `'PAG',1,'',5000,5001,'','x'`), figures},
+		"a gross limit, no basis":         {insert("B-U", `'PAG',1,'',5000,NULL,'',NULL`), figures},
+		"a basis, no gross limit":         {insert("B-U", `'PAG',1,'',NULL,4000,'','x'`), figures},
+		"a basis padded":                  {insert("B-U", `'PAG',1,'',5000,NULL,'',' x'`), figures},
+		"a contour in lower case":         {insert("B-U", `'PAG',1,'',NULL,NULL,'q7',NULL`), figures},
+		"a capacity row too":              {capacity(`'PAG',1,'',5000,5001,'','x'`), "23514 capacity_uld_figures"},
+		"a ULD on a sea booking":          {insert("B-S", `'PAG',1,'',NULL,NULL,'',NULL`), "23514 uld_air_booking"},
+		"the same entry twice":            {insert("B-U", `'AKE',1,'',NULL,NULL,'',NULL`), "23505 booking_request_uld_pkey"},
+		"a line that is not there":        {`INSERT INTO cargo_book.capacity_uld (tenant_id,booking_id,version_no,line_no,uld_type,count) VALUES ($1,'B-U',1,9,'PAG',1)`, "23503 capacity_uld_tenant_id_booking_id_version_no_line_no_fkey"},
+		"a ULD added to a request later":  {insert("B-U", `'PAG',1,'',NULL,NULL,'',NULL`), "23514 uld_with_parent"},
+		"a ULD added to a capacity later": {capacity(`'PMC',3,'',NULL,NULL,'',NULL`), "23514 uld_with_parent"},
 		// the kind trigger runs before the row's tenant is checked, and sees no booking of another tenant
 		"another tenant's row": {`INSERT INTO cargo_book.booking_request_uld (tenant_id,booking_id,version_no,uld_type,count)
-          VALUES ($1 || '-other','B-1',1,'PAG',1)`, "42501|23514"},
-		"a request row changed":  {`UPDATE cargo_book.booking_request_uld SET count=1 WHERE tenant_id=$1`, "42501|23001"},
-		"a capacity row deleted": {`DELETE FROM cargo_book.capacity_uld WHERE tenant_id=$1`, "42501|23001"},
+          VALUES ($1 || '-other','B-U',1,'PAG',1)`, "42501 |23514 uld_air_booking"},
+		"a request row changed":  {`UPDATE cargo_book.booking_request_uld SET count=1 WHERE tenant_id=$1`, "42501 |23001 "},
+		"a capacity row deleted": {`DELETE FROM cargo_book.capacity_uld WHERE tenant_id=$1`, "42501 |23001 "},
 	} {
-		err := run(tc.sql)
-		if state := sqlState(err); state == "" || !strings.Contains(tc.state, state) {
-			t.Errorf("%s: %v (state %s), want %s", name, err, state, tc.state)
+		got := refusal(run(tc.sql))
+		if got == "" || !slices.Contains(strings.Split(tc.want, "|"), got) {
+			t.Errorf("%s: refused as %q, want %q", name, got, tc.want)
 		}
 	}
 }

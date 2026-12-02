@@ -152,12 +152,16 @@ var (
 	contourForm = regexp.MustCompile(`^[A-Z0-9]{1,8}$`)
 )
 
-// maxULDs is the most ULDs of one type a line asks for.
-const maxULDs = 99
+// maxULDs is the most ULDs of one type a line asks for; maxULDKg bounds a ULD's limits (the largest main-deck
+// pallets are rated near 11,000 kg).
+const (
+	maxULDs  = 99
+	maxULDKg = 100_000
+)
 
 func (u ULD) valid() bool {
 	return uldTypeForm.MatchString(u.Type) && u.Count >= 1 && u.Count <= maxULDs && (u.Deck == "" || u.Deck == DeckMain || u.Deck == DeckLower) &&
-		u.MaxGrossKg >= 0 && u.MaxCargoKg >= 0 && (u.MaxGrossKg == 0 || u.MaxCargoKg <= u.MaxGrossKg) && (u.Contour == "" || contourForm.MatchString(u.Contour)) &&
+		u.MaxGrossKg >= 0 && u.MaxCargoKg >= 0 && u.MaxGrossKg <= maxULDKg && u.MaxCargoKg <= maxULDKg && (u.MaxGrossKg == 0 || u.MaxCargoKg <= u.MaxGrossKg) && (u.Contour == "" || contourForm.MatchString(u.Contour)) &&
 		(u.MaxGrossKg > 0) == (strings.TrimSpace(u.Basis) != "") && utf8.RuneCountInString(u.Basis) <= 200 && u.Basis == strings.TrimSpace(u.Basis)
 }
 

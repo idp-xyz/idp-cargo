@@ -18,7 +18,7 @@ var (
 	_ api.CarrierULDSpecCommands = (*Module)(nil)
 	_ api.CarrierULDSpecQueries  = (*Module)(nil)
 
-	// a ULD type as a path names it; anything else is not found rather than read
+	// a ULD type as a path names it; anything else is refused before it is read
 	uldTypePath = regexp.MustCompile(`^[ADRPF][A-Z]{2}$`)
 )
 

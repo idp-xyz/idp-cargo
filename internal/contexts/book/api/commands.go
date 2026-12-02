@@ -56,7 +56,9 @@ type Capacity struct {
 	GrossWeight kernel.Quantity
 	Volume      kernel.Quantity
 	Equipment   []Equipment
-	ULDs        []CapacityULD
+	// ULDs is left out of the command's JSON when empty, so that a command without ULDs hashes as it did before V2.119
+	// (a replay across the upgrade answers its receipt).
+	ULDs []CapacityULD `json:",omitempty"`
 }
 
 // CapacityULD is a number of ULDs of one IATA type (A, D, R containers; P, F pallets, such as PMC or AKE) on an AIR

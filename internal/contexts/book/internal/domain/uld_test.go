@@ -102,6 +102,8 @@ func TestULDRules(t *testing.T) {
 		"no count":                              {ok(func(u *ULD) { u.Count = 0 })},
 		"a hundred":                             {ok(func(u *ULD) { u.Count = 100 })},
 		"another deck":                          {ok(func(u *ULD) { u.Deck = "UPPER_DECK" })},
+		"a gross limit above 100,000 kg":        {ok(func(u *ULD) { u.MaxGrossKg = 100_001 })},
+		"a cargo limit above 100,000 kg":        {ok(func(u *ULD) { u.MaxGrossKg, u.MaxCargoKg = 0, 3_000_000_000; u.Basis = "" })},
 		"a negative limit":                      {ok(func(u *ULD) { u.MaxCargoKg = -1 })},
 		"a cargo limit above the gross limit":   {ok(func(u *ULD) { u.MaxCargoKg = u.MaxGrossKg + 1 })},
 		"a gross limit without its basis":       {ok(func(u *ULD) { u.Basis = "" })},

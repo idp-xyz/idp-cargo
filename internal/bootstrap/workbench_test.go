@@ -122,13 +122,20 @@ func benchAs(actor string, perms ...string) context.Context {
 
 func kilos(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
 
+// onULDs is an air booking of two PMC and its cargo weight, with loose pieces as given (V2.119).
+func onULDs(pieces int64, weight kernel.Quantity) bookapi.CarrierBooking {
+	b := booking(bookapi.KindAirConsol, pieces, weight)
+	b.Capacity.Lines[0].Capacity.ULDs = []bookapi.CapacityULD{{Type: "PMC", Count: 2}}
+	return b
+}
+
 func booking(kind string, pieces int64, weight kernel.Quantity) bookapi.CarrierBooking {
 	return bookapi.CarrierBooking{BookingID: "BK-1", Kind: kind, Capacity: bookapi.CapacityVersion{Version: 1, Lines: []bookapi.CapacityLineView{{Line: 1,
 		Capacity: bookapi.Capacity{Pieces: pieces, GrossWeight: weight}}}}}
 }
 
 // The capacity is compared with the houses' plan in what the booking's kind carries: an air booking pieces and weight,
-// a co-load weight; a container booking, and a weight in a unit the workbench does not convert, are not compared and
+// a co-load weight, an air booking on ULDs weight (its pieces are counted at build-up); a container booking, and a weight in a unit the workbench does not convert, are not compared and
 // raise no to-do.
 func TestTheCapacityIsComparedInWhatTheBookingCarries(t *testing.T) {
 	members := []phyapi.Member{{ShipmentID: "SH-A", Packs: 6, GrossWeight: kilos(300)}, {ShipmentID: "SH-B", Packs: 4, GrossWeight: kilos(200)}}
@@ -142,6 +149,9 @@ func TestTheCapacityIsComparedInWhatTheBookingCarries(t *testing.T) {
 		"air, short of both":             {booking(bookapi.KindAirConsol, 6, kilos(300)), ComparedPiecesAndWeight, 200_000, 4},
 		"air, enough":                    {booking(bookapi.KindAirConsol, 20, kilos(1000)), ComparedPiecesAndWeight, 0, 0},
 		"co-load, by weight":             {booking(bookapi.KindSeaLCLCoLoad, 0, kilos(450)), ComparedWeight, 50_000, 0},
+		"air on ULDs, no pieces, enough": {onULDs(0, kilos(6000)), ComparedWeight, 0, 0},
+		"air on ULDs and loose pieces":   {onULDs(3, kilos(6000)), ComparedWeight, 0, 0},
+		"air on ULDs, short of weight":   {onULDs(0, kilos(400)), ComparedWeight, 100_000, 0},
 		"containers":                     {booking(bookapi.KindSeaLCLConsolEquipment, 0, kernel.Quantity{}), "", 0, 0},
 		"a unit the bench does not know": {booking(bookapi.KindAirConsol, 20, kernel.Quantity{Unit: "XYZ", Amount: 1}), "", 0, 0},
 	} {
