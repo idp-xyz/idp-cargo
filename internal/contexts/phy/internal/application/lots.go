@@ -425,6 +425,13 @@ func (h CloseCargoLot) Handle(ctx context.Context, c CloseCargoLotCommand) (Rece
 				if house, err = h.Executions.HouseLoaded(txCtx, c.Scope.TenantID, live.ConsolidationID, l.Shipment()); err != nil {
 					return 0, err
 				}
+				consol, _, err := h.Consolidations.Read(txCtx, c.Scope.TenantID, live.ConsolidationID)
+				if err != nil {
+					return 0, err
+				}
+				if err = phy.TenderPending(consol, loaded.Packs); err != nil {
+					return 0, err
+				}
 			}
 		}
 		return 0, l.Close(loaded.Packs, house, intent, c.Scope.ActorID, c.OccurredAt)

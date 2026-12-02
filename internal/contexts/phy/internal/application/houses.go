@@ -175,6 +175,13 @@ func (h RefreshHouseIntent) Handle(ctx context.Context, c RefreshHouseIntentComm
 			if err != nil {
 				return err
 			}
+			if consols[0].Current().State == phy.StateClosed { // V2.112: pieces taken back from the carrier after the tender
+				taken, err := h.Executions.HouseTakenBack(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID)
+				if err != nil {
+					return err
+				}
+				return m.RefreshAfterOffload(consols[0], intent, loaded, taken, c.Scope.ActorID, c.OccurredAt)
+			}
 			if err = phy.Replannable(intent, loaded); err != nil {
 				return err
 			}

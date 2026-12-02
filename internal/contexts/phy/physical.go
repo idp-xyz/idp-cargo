@@ -362,7 +362,7 @@ func physicalRejection(err error) bool {
 		domain.ErrOpenDiscrepancy, domain.ErrUnaccounted, domain.ErrScreeningForAir, domain.ErrNotResolvable, domain.ErrLiveLoadLines,
 		domain.ErrConservation, domain.ErrExecutionsClosed, domain.ErrNotReconciled, domain.ErrInvalidExecution, domain.ErrKindNotTendered,
 		domain.ErrNotLoading, domain.ErrInvalidLoad, domain.ErrOnHold, domain.ErrHoldNotReleasable, domain.ErrInvalidCarrier,
-		domain.ErrEvidenceReused} {
+		domain.ErrEvidenceReused, domain.ErrNotTakenBack, domain.ErrLotTenderPending} {
 		if errors.Is(err, kind) {
 			return true
 		}

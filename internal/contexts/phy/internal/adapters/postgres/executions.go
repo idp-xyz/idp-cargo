@@ -466,6 +466,18 @@ func (s ExecutionStore) HouseLoaded(ctx context.Context, tenant phy.TenantID, c 
 	return n, err
 }
 
+// HouseTakenBack returns the house's packs taken back from the carrier (OFFLOADED_BY_FORWARDER) in the consolidation's
+// closed load executions, as the database's rule counts them (cargo_phy.packs_taken_back, V2.112).
+func (s ExecutionStore) HouseTakenBack(ctx context.Context, tenant phy.TenantID, c phy.ConsolidationID, shipment phy.ShipmentID) (int64, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = q.QueryRow(ctx, `SELECT cargo_phy.packs_taken_back($1,$2,$3)`, string(tenant), string(c), string(shipment)).Scan(&n)
+	return n, err
+}
+
 // HouseRework returns the latest rework in which the house was unloaded from a container of the consolidation: the
 // latest by the time PHY entered the reversals, then their business time, then the rework's number and the execution.
 func (s ExecutionStore) HouseRework(ctx context.Context, tenant phy.TenantID, c phy.ConsolidationID, shipment phy.ShipmentID) (phy.ReworkRef, bool, error) {
