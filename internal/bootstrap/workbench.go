@@ -30,7 +30,7 @@ import (
 // What a person sees is what they may read. The workbench needs PHY's and FUL's Read. Another module's part, and the
 // to-dos drawn from it, need that module's Read (FIN's cost pool its ReadProfit); a part left out is named in Omitted.
 // FIN's pool items that fall to the operator carry no amount, and are listed to whoever may read FIN at all ("FIN:ReadProfit"
-// in Omitted then says finance's own items were left out). A module that fails to answer is named in Unavailable (only
+// in Omitted then says finance's own items were left out); so is the pool's state (V2.117). A module that fails to answer is named in Unavailable (only
 // named: its cause is logged with the request's correlation id, never told to the caller) and its part is empty; PHY and
 // FUL, which the workbench is built on, fail it. A list that reached its limit is named in Truncated.
 //
@@ -398,11 +398,11 @@ func (w *Workbench) readConsolidation(r *reading, id string) (*consolRead, error
 				r.failed("FIN", err)
 				break
 			}
-			if all {
-				out.pool, out.poolItems = &WorkbenchPool{PoolID: p.PoolID, State: p.State, PendingItems: len(items)}, items
-			} else {
-				out.poolItems = slices.DeleteFunc(items, func(i finapi.PoolPendingItem) bool { return i.Actor != "OPERATIONS" })
+			if !all {
+				items = slices.DeleteFunc(items, func(i finapi.PoolPendingItem) bool { return i.Actor != "OPERATIONS" })
 			}
+			// the pool's state carries no amount: whoever may read FIN sees it, with the items they may see (V2.117)
+			out.pool, out.poolItems = &WorkbenchPool{PoolID: p.PoolID, State: p.State, PendingItems: len(items)}, items
 		}
 	}
 	return out, nil
@@ -745,7 +745,11 @@ func (w *Workbench) consolidationToDos(r *reading, q ListToDos, cr *consolRead, 
 		if c.Compared == ComparedPiecesAndWeight {
 			why = fmt.Sprintf("booked %s and %d pieces, the houses plan %s and %d pieces", kgText(c.BookedGrossWeight), c.BookedPieces, kgText(c.PlannedGrossWeight), c.PlannedPieces)
 		}
-		add(ToDo{Module: "BOOK", Kind: "CAPACITY_SHORT", Role: RoleOps, ConsolidationID: consolidation, Subject: consolidation, Blocking: true,
+		var houses []string
+		for _, m := range cr.c.Members {
+			houses = append(houses, m.ShipmentID)
+		}
+		add(ToDo{Module: "BOOK", Kind: "CAPACITY_SHORT", Role: RoleOps, ConsolidationID: consolidation, Subject: consolidation, Shipments: houses, Blocking: true,
 			Why: why + ": book more, or move a house to another consolidation", Where: "POST /v1/operations/change-consolidation"})
 	}
 	return nil

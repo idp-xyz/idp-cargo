@@ -12,7 +12,12 @@
 # /home/tops/idp-cargo-tools/trial), never in the repository; files with secrets have mode 600. The script prints the
 # URLs and the paths, never the key or a token. Tokens live 24 hours: run "tokens" for new ones.
 #
-# Usage: tools/demo/trial.sh [up|tokens|stop]
+# "stage4" (V2.117) walks the owner's stage 4 scenarios (验收标准_阶段4_执行中的异常.md) through the running server, as the
+# acceptance test does: each scenario, and each way of scenario 2, in a tenant of its own named stage4-<time>-<scenario>,
+# the checks printed as they hold (and kept in $TRIAL_DIR/<run>.log); then a token for each job role of each of those
+# tenants in $TRIAL_DIR/stage4/<tenant>/<role>.token, to open their workbenches and to-do lists on /docs.
+#
+# Usage: tools/demo/trial.sh [up|tokens|stop|stage4]
 set -euo pipefail
 
 dir=${TRIAL_DIR:-/home/tops/idp-cargo-tools/trial}
@@ -59,6 +64,24 @@ go build -o "$dir/bin/cargo-api" ./cmd/cargo-api
 go build -o "$dir/bin/cargo-migrate" ./cmd/cargo-migrate
 
 if [ "$action" = tokens ]; then mint_tokens; echo "trial: tokens in $dir/tokens/<role>.token"; exit 0; fi
+
+if [ "$action" = stage4 ]; then
+  curl -fsS "http://$addr/readyz" >/dev/null 2>&1 || { echo "trial: no server on $addr; run tools/demo/trial.sh first" >&2; exit 1; }
+  export IDP_CARGO_API_TOKEN_KEY=$(cat "$dir/token.key")
+  run=stage4-$(date -u +%m%d%H%M)
+  status=0
+  "$dir/bin/cargo-api" -walk-stage4 "http://$addr" -tenant "$run" > "$dir/$run.log" 2>&1 < /dev/null || status=$?
+  cat "$dir/$run.log"
+  for t in $(grep -o "(tenant $run-[^)]*)" "$dir/$run.log" | sed 's/(tenant \(.*\))/\1/'); do
+    mkdir -p "$dir/stage4/$t"
+    for role in ops warehouse docs finance finance-manager; do
+      "$dir/bin/cargo-api" -mint-token -tenant "$t" -actor "$role-1" -role "$role" -ttl 24h > "$dir/stage4/$t/$role.token"
+    done
+  done
+  chmod -R go-rwx "$dir/stage4"
+  echo "trial: the scenarios' tenants $run-<scenario>; a token for each role in $dir/stage4/<tenant>/<role>.token; the walk's log $dir/$run.log"
+  exit $status
+fi
 
 tools/localpg/localpg.sh up trial
 eval "$(tools/localpg/localpg.sh env trial)"

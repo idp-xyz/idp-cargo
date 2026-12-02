@@ -9244,6 +9244,40 @@
         },
         "type": "object"
       },
+      "phy.ConsolMembership": {
+        "additionalProperties": false,
+        "properties": {
+          "consolidation": {
+            "$ref": "#/components/schemas/phy.ConsolidationSnapshot"
+          },
+          "entry": {
+            "$ref": "#/components/schemas/phy.MembershipEntry"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/phy.MembershipEntry"
+            },
+            "type": "array"
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "phy.Consolidation": {
         "additionalProperties": false,
         "properties": {
@@ -9289,6 +9323,54 @@
               "$ref": "#/components/schemas/phy.ConsolidationVersion"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "phy.ConsolidationSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "consolidation_id": {
+            "type": "string"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/kernel.LocationCode"
+          },
+          "destination_iata": {
+            "type": "string"
+          },
+          "house_cut_off": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "location_edition": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "operating_legal_entity_id": {
+            "type": "string"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/kernel.LocationCode"
+          },
+          "origin_iata": {
+            "type": "string"
+          },
+          "planned_departure": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -9426,6 +9508,35 @@
           },
           "unit": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.EntryPart": {
+        "additionalProperties": false,
+        "properties": {
+          "gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "obligation_id": {
+            "type": "string"
+          },
+          "obligation_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "order_id": {
+            "type": "string"
+          },
+          "package_type": {
+            "type": "string"
+          },
+          "packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "volume": {
+            "$ref": "#/components/schemas/kernel.Quantity"
           }
         },
         "type": "object"
@@ -9807,6 +9918,79 @@
           },
           "shipment_id": {
             "type": "string"
+          },
+          "volume": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          }
+        },
+        "type": "object"
+      },
+      "phy.MembershipEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "attached_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "consolidation_id": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "entry_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ful_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/phy.EntryPart"
+            },
+            "type": "array"
+          },
+          "plan_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "predecessor_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "rework_execution_id": {
+            "type": "string"
+          },
+          "rework_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "start": {
+            "type": "string"
+          },
+          "successor_no": {
+            "format": "int64",
+            "type": "integer"
           },
           "volume": {
             "$ref": "#/components/schemas/kernel.Quantity"
@@ -11457,7 +11641,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.116"
+    "version": "2.117"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -34974,6 +35158,57 @@
         ],
         "x-calls": "RecordConsolDetachment",
         "x-permission": "ful:RecordConsolDetachment"
+      }
+    },
+    "/v1/shipments/{shipment_id}/consol-membership": {
+      "get": {
+        "operationId": "phy.GetConsolMembership",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shipment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.ConsolMembership"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A shipment's membership: its live entry and every entry before it, attached, transferred or refreshed (V2.117)",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "GetConsolMembership",
+        "x-permission": "phy:Read"
       }
     },
     "/v1/shipments/{shipment_id}/date-answers": {

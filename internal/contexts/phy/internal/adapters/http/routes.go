@@ -44,6 +44,8 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, created(cmd("/v1/consolidations", "CreateConsolidation", "Create a consolidation")), s.CreateConsolidation)
 	httpapi.Query(r, k, read("/v1/consolidations", "ListOpenConsolidations", "Open consolidations, for attaching houses (origin and destination as CNSHA or IATA:PVG)"), s.ListOpenConsolidations)
 	httpapi.Query(r, k, read(c, "GetConsolidation", "A consolidation: its houses, load units and status"), s.GetConsolidation)
+	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/consol-membership", "GetConsolMembership",
+		"A shipment's membership: its live entry and every entry before it, attached, transferred or refreshed (V2.117)"), s.GetConsolMembership)
 	httpapi.Command(r, k, cmd(c+"/amend", "AmendConsolidation", "Amend the route, departure or cut-off"), s.AmendConsolidation)
 	httpapi.Command(r, k, cmd(c+"/close", "CloseConsolidation", "Close it to new houses"), s.CloseConsolidation)
 	httpapi.Command(r, k, cmd(c+"/reopen", "ReopenConsolidation", "Reopen it"), s.ReopenConsolidation)

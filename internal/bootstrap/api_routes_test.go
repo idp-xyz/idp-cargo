@@ -99,7 +99,6 @@ var covered = []coverage{
 	{context: "phy", module: (*phy.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[phyapi.Commands](), reflect.TypeFor[phyapi.PhysicalCommands](), reflect.TypeFor[phyapi.Queries](),
 	}, internal: map[string]string{
-		"GetConsolMembership":     "FUL's read of a house's membership",
 		"GetPhysicalLoadEvidence": "FUL's read of the verified load evidence",
 		"GetPhysicalCostBasis":    "FIN's read of the actuals it apportions by",
 	}},

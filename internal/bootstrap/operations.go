@@ -57,6 +57,7 @@ type (
 		GetShipmentPlanSnapshotV2(context.Context, fulapi.GetShipmentPlanSnapshot) (fulapi.ShipmentPlanSnapshotV2, error)
 		fulapi.ConsolAttachmentCommands
 		fulapi.CapacityCommands
+		fulapi.LoadEvidenceCommands // a re-plan after an offload takes PHY's evidence again (V2.117)
 		fulapi.ExecutionQueries
 		fulapi.ExecutionOperationCommands
 		fulapi.ExecutionOperationQueries
@@ -326,6 +327,15 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 			if steps[len(steps)-1].Command != "ResolveLoadingDiscrepancy" {
 				return nil, nil, fmt.Errorf("%w: house %s has no open offload in %s", ErrOneStepRequest, r.ShipmentID, from)
 			}
+			// FUL, holding the evidence of the tender, takes PHY's evidence again (the pieces taken back no longer
+			// loaded), so that AIR's house bill is refreshed to what flew (V2.117)
+			x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+			if err != nil {
+				return nil, nil, err
+			}
+			if x.EvidenceVersion > 0 {
+				steps = append(steps, fulapi.OperationStepPlan{Module: "FUL", Command: "RecordVerifiedLoadEvidence", Subject: r.ShipmentID})
+			}
 		}
 		movement, err := o.movement(ctx, mode, r.TenantID, from)
 		if err != nil {
@@ -404,6 +414,10 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 				}
 			}
 			return cmd, errors.Join(cerr, err)
+		case "RecordVerifiedLoadEvidence":
+			rev, err := o.shipmentRevision(ctx, r.TenantID, r.ShipmentID)
+			return fulapi.RecordVerifiedLoadEvidence{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ShipmentID: r.ShipmentID, ExpectedRevision: rev,
+				OccurredAt: r.OccurredAt}, err
 		case "RefreshHouseWaybillFacts":
 			rev, err := o.movementRevision(ctx, "AIR", r.TenantID, s.Subject)
 			return airapi.RefreshHouseWaybillFacts{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: s.Subject, ExpectedRevision: rev,
@@ -867,6 +881,9 @@ func (o *OneStep) send(ctx context.Context, s fulapi.ExecutionOperationStep, pay
 	case "FUL:AmendShipmentPlan":
 		var c fulapi.AmendShipmentPlan
 		return call(&c, func() error { _, err := o.ful.AmendShipmentPlan(ctx, c); return err })
+	case "FUL:RecordVerifiedLoadEvidence":
+		var c fulapi.RecordVerifiedLoadEvidence
+		return call(&c, func() error { _, err := o.ful.RecordVerifiedLoadEvidence(ctx, c); return err })
 	case "COM:ReserveObligationForFulfillment":
 		var c comapi.ReserveObligationForFulfillment
 		return call(&c, func() error { _, err := o.com.ReserveObligationForFulfillment(ctx, c); return err })
