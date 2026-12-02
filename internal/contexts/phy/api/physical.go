@@ -157,6 +157,7 @@ type CloseCargoLot struct {
 const (
 	ExecutionTender   = "TENDER"
 	ExecutionStuffing = "STUFFING"
+	ExecutionBuildUp  = "BUILD_UP" // V2.122: the build-up of a planned ULD; handed over whole from V2.123
 
 	EvidenceSeal = "SEAL"
 )
@@ -215,9 +216,9 @@ type OpenLoadExecution struct {
 	ActorID         string
 	ExecutionID     string
 	ConsolidationID string
-	Kind            string // ExecutionTender or ExecutionStuffing
+	Kind            string // ExecutionTender, ExecutionStuffing or ExecutionBuildUp (V2.122)
 	Facility        Facility
-	LoadUnitNo      int // the planned container a STUFFING fills
+	LoadUnitNo      int // the planned container a STUFFING fills, the planned ULD a BUILD_UP fills
 	OccurredAt      time.Time
 }
 
@@ -658,6 +659,8 @@ type LoadExecution struct {
 	Holds           []Hold
 	CarrierEvidence []CarrierEvidence
 	Discrepancies   []LoadingDiscrepancy
+	// BuildUp is a BUILD_UP's records (V2.122), nil for another kind.
+	BuildUp *BuildUp `json:",omitempty"`
 }
 
 // GetCargoLot asks for a cargo lot.

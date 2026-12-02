@@ -24,6 +24,11 @@ type uldStub struct {
 	booked bool
 }
 
+// ResolveBookingAllowance answers no booking in force (V2.122's integration tests stub it apart).
+func (s uldStub) ResolveBookingAllowance(context.Context, api.ResolveBookingAllowance) (api.BookingAllowance, error) {
+	return api.BookingAllowance{}, nil
+}
+
 func (s uldStub) ResolveULDLimits(ctx context.Context, q api.ResolveULDLimits) (api.PlannedULD, error) {
 	out := api.PlannedULD{Deck: q.Deck, Contour: q.Contour, Figures: []api.ULDFigure{}}
 	known := false

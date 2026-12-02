@@ -17,12 +17,13 @@ type OpenLoadExecutionCommand struct {
 	ConsolidationID phy.ConsolidationID
 	Kind            phy.ExecutionKind
 	Facility        phy.Facility
-	LoadUnitNo      int `json:",omitzero"` // the unit a STUFFING fills; left out of the hash of a tender, as before
+	LoadUnitNo      int `json:",omitzero"` // the unit a STUFFING or a BUILD_UP fills; left out of the hash of a tender, as before
 	OccurredAt      time.Time
 }
 
-// OpenLoadExecution opens a tender of a consolidation, or the stuffing of one of its planned containers, under the
-// consolidation's FOR SHARE lock. Two stuffings of one unit opened at once meet the database's one-per-unit index.
+// OpenLoadExecution opens a tender of a consolidation, the stuffing of one of its planned containers or the build-up of
+// one of its planned ULDs (V2.122), under the consolidation's FOR SHARE lock. Two opened on one unit at once meet the
+// database's one-per-unit index.
 type OpenLoadExecution struct{ Deps }
 
 func (h OpenLoadExecution) Handle(ctx context.Context, c OpenLoadExecutionCommand) (Receipt, error) {
@@ -39,7 +40,7 @@ func (h OpenLoadExecution) Handle(ctx context.Context, c OpenLoadExecutionComman
 			return Receipt{}, nil, err
 		}
 		var x *phy.LoadExecution
-		if c.Kind == phy.ExecutionStuffing {
+		if c.Kind == phy.ExecutionStuffing || c.Kind == phy.ExecutionBuildUp {
 			uses, err := h.Executions.UnitUses(txCtx, c.Scope.TenantID, c.ConsolidationID)
 			if err != nil {
 				return Receipt{}, nil, err
@@ -49,8 +50,13 @@ func (h OpenLoadExecution) Handle(ctx context.Context, c OpenLoadExecutionComman
 			if err != nil {
 				return Receipt{}, nil, err
 			}
-			x, err = phy.OpenStuffingAfter(c.Scope.TenantID, c.ExecutionID, consol, c.LoadUnitNo, c.Facility, taken, cancelled[c.LoadUnitNo],
-				c.Scope.ActorID, c.OccurredAt)
+			if c.Kind == phy.ExecutionBuildUp {
+				x, err = phy.OpenBuildUp(c.Scope.TenantID, c.ExecutionID, consol, c.LoadUnitNo, c.Facility, taken, cancelled[c.LoadUnitNo],
+					c.Scope.ActorID, c.OccurredAt)
+			} else {
+				x, err = phy.OpenStuffingAfter(c.Scope.TenantID, c.ExecutionID, consol, c.LoadUnitNo, c.Facility, taken, cancelled[c.LoadUnitNo],
+					c.Scope.ActorID, c.OccurredAt)
+			}
 			if err != nil {
 				return Receipt{}, nil, err
 			}

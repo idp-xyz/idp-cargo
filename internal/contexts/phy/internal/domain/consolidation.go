@@ -213,11 +213,12 @@ func (c *Consolidation) overEnvelope(houses []CargoScope) string {
 	return ""
 }
 
-// Stuffed is what a consolidation's stuffings tell a reopen: how many containers are sealed, and the business
-// time of their latest change.
+// Stuffed is what a consolidation's stuffings and build-ups tell a reopen: how many containers are sealed and ULDs
+// built up, and the business time of their latest change.
 type Stuffed struct {
 	Sealed    int // containers sealed (CLOSED)
 	Reworking int // containers opened for rework (REWORK): they are not sealed, and not open for loading either
+	Built     int // ULDs whose build-up is completed (V2.122)
 	Last      time.Time
 }
 
@@ -237,8 +238,11 @@ func (c *Consolidation) Reopen(reason, by string, at time.Time, tendered int64, 
 	if stuffed.Reworking > 0 {
 		return fmt.Errorf("%w: %d containers are opened for rework; they are sealed again or given up first", ErrExecutionsClosed, stuffed.Reworking)
 	}
+	if stuffed.Built > 0 {
+		return fmt.Errorf("%w: %d ULDs are built up", ErrExecutionsClosed, stuffed.Built)
+	}
 	if at.Before(stuffed.Last) {
-		return fmt.Errorf("%w: a reopen is dated not before the stuffing it pauses", ErrInvalidChange)
+		return fmt.Errorf("%w: a reopen is dated not before the stuffing or build-up it pauses", ErrInvalidChange)
 	}
 	return c.change(ChangeReopened, reason, by, at)
 }

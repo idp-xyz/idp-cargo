@@ -237,6 +237,9 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 			RaisedAt: utc(x.RaisedAt), EnteredAt: utc(x.EnteredAt), Resolution: phy.Resolution(x.Resolution), Reference: x.ResolutionReference,
 			Text: x.ResolutionText, ResolvedBy: x.ResolvedBy, ResolvedAt: utc(x.ResolvedAt), ResolutionEnteredAt: utc(x.ResolutionEnteredAt)})
 	}
+	if err = readBuildUp(ctx, q, &st); err != nil {
+		return nil, 0, err
+	}
 	x, err := phy.RestoreLoadExecution(st)
 	return x, root.Revision, err
 }
@@ -563,6 +566,10 @@ func (s ExecutionStore) Save(ctx context.Context, x *phy.LoadExecution, expected
 	// (check_load_execution_change); its ending is written after the change that ends it, which it is checked against
 	// at commit (check_stuffing_rework_agrees).
 	if err = insertReworks(ctx, q, x); err != nil {
+		return 0, err
+	}
+	// a build-up's records and its completion likewise come before the change (check_build_up_execution)
+	if err = writeBuildUp(ctx, q, x); err != nil {
 		return 0, err
 	}
 	var revision int64

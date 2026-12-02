@@ -20,6 +20,7 @@ const bc = "phy"
 type Service interface {
 	api.Commands
 	api.PhysicalCommands
+	api.BuildUpCommands
 	api.Queries
 	api.SettingsCommands
 	api.SettingsQueries
@@ -84,6 +85,23 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(x+"/rework/unload", "UnloadHouseForRework", "Unload a whole house in a rework"), s.UnloadHouseForRework)
 	httpapi.Command(r, k, cmd(x+"/carrier-evidence", "RecordCarrierLoadEvidence", "Record the carrier's evidence of the load"), s.RecordCarrierLoadEvidence)
 	httpapi.Command(r, k, cmd(x+"/discrepancies/{discrepancy_no}/resolve", "ResolveLoadingDiscrepancy", "Resolve a loading discrepancy"), s.ResolveLoadingDiscrepancy)
+	// a ULD's build-up (V2.122): opened as a load execution of kind BUILD_UP on a planned ULD, loaded as above, closed by its
+	// completion (or refused with every reason it stays a draft)
+	act := func(path, calls, action, summary string) httpapi.Op {
+		o := cmd(path, calls, summary)
+		o.Action = action
+		return o
+	}
+	httpapi.Command(r, k, act(x+"/build-up/uld", "RecordBuildUpULD", api.ActionRecordBuildUp,
+		"Record the ULD being built: its number, owner, tare, nets, straps and dunnage, a marked maximum gross"), s.RecordBuildUpULD)
+	httpapi.Command(r, k, act(x+"/build-up/checks", "RecordServiceabilityCheck", api.ActionRecordBuildUp,
+		"Record the ULD's serviceability check, with its evidence"), s.RecordServiceabilityCheck)
+	httpapi.Command(r, k, act(x+"/build-up/weighings", "WeighBuildUp", api.ActionRecordBuildUp,
+		"Record a weighing of the built ULD (a weight discrepancy beyond PHY's tolerance)"), s.WeighBuildUp)
+	httpapi.Command(r, k, act(x+"/build-up/weighings/{weighing_no}/accept", "AcceptBuildUpWeighing", api.ActionAcceptBuildUpWeighing,
+		"Accept the latest weighing's weight discrepancy with a reason"), s.AcceptBuildUpWeighing)
+	httpapi.Command(r, k, act(x+"/build-up/complete", "CompleteBuildUp", api.ActionCompleteBuildUp,
+		"Complete the build-up: the contour, position, seal and tag; refused with every reason it stays a draft"), s.CompleteBuildUp)
 	httpapi.Query(r, k, read("/v1/discrepancies", "ListOpenDiscrepancies", "Open discrepancies of a consolidation or a shipment"), s.ListOpenDiscrepancies)
 
 	// PHY's settings (V2.120): the tolerances of its weighing checks; proposing, cancelling and approving by name only

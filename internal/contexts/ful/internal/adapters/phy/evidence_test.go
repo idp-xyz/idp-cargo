@@ -126,3 +126,17 @@ func TestFlightsAreKeptWhenTheCarriageWasSplitOrOffloaded(t *testing.T) {
 		t.Fatalf("split over two tenders: %+v %v", got.Flights, err)
 	}
 }
+
+// V2.122: a completed build-up of the consolidation is not handed over yet: FUL does not count its packs as tendered.
+func TestABuildUpIsNotTendered(t *testing.T) {
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	got := phyapi.PhysicalLoadEvidence{TenantID: "T", ShipmentID: "SH-1", Tenders: []phyapi.TenderEvidence{
+		{ExecutionID: "X-1", ConsolidationID: "C-1", Kind: phyapi.ExecutionTender, State: phyapi.ExecutionClosed, LoadedPacks: 2, GrossWeight: kg(100)},
+		{ExecutionID: "X-B", ConsolidationID: "C-1", Kind: phyapi.ExecutionBuildUp, State: phyapi.ExecutionClosed, LoadUnitNo: 1, LoadUnitType: "PMC",
+			LoadedPacks: 4, GrossWeight: kg(200)},
+	}}
+	e, err := Evidence{PHY: evidenceStub{got: got}}.Evidence(context.Background(), "T", "SH-1", "C-1", true)
+	if err != nil || e.Tendered.Packs != 2 || e.Tendered.GrossWeight != kg(100) || len(e.Stuffings) != 0 {
+		t.Fatalf("tendered %+v, stuffings %+v (%v)", e.Tendered, e.Stuffings, err)
+	}
+}

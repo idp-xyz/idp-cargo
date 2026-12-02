@@ -280,6 +280,7 @@ type LoadExecutionState struct {
 	Holds            []Hold
 	CarrierEvidence  []CarrierEvidence
 	Discrepancies    []LoadingDiscrepancy
+	BuildUp          BuildUp // a build-up's own records (V2.122)
 }
 
 // LoadExecution is the aggregate root of one loading or tender of a consolidation's houses.
@@ -290,6 +291,9 @@ type LoadExecution struct {
 	released []int  // persisted holds released since, by index
 	resolved []int  // persisted discrepancies resolved since, by index
 	ended    []int  // persisted reworks ended since, by index
+	bu       [3]int // a build-up's ULDs, checks and weighings persisted (V2.122)
+	accepted []int  // persisted weighings accepted since, by index
+	done     bool   // a build-up's completion persisted
 	pending  []Event
 }
 
@@ -308,6 +312,10 @@ const (
 	eventCarrierLoadEvidenceRecorded = "CarrierLoadEvidenceRecorded.v1"
 	eventLoadingDiscrepancyRecorded  = "LoadingDiscrepancyRecorded.v1"
 	eventLoadingDiscrepancyResolved  = "LoadingDiscrepancyResolved.v1"
+	eventBuildUpULDRecorded          = "BuildUpULDRecorded.v1"
+	eventServiceabilityCheckRecorded = "ServiceabilityCheckRecorded.v1"
+	eventBuildUpWeighed              = "BuildUpWeighed.v1"
+	eventBuildUpWeighingAccepted     = "BuildUpWeighingAccepted.v1"
 )
 
 var transportForm = regexp.MustCompile(`^[0-9A-Z][0-9A-Z /._-]{0,34}$`)
@@ -322,7 +330,7 @@ func OpenLoadExecution(tenant TenantID, id LoadExecutionID, c *Consolidation, ki
 		return nil, ErrInvalidExecution
 	}
 	if kind != ExecutionTender {
-		return nil, fmt.Errorf("%w: kind %q; a STUFFING opens on its load unit, BUILD_UP comes with ULD load units", ErrInvalidExecution, kind)
+		return nil, fmt.Errorf("%w: kind %q; a STUFFING and a BUILD_UP open on their load unit", ErrInvalidExecution, kind)
 	}
 	if k := c.State().Kind; k != KindAirConsol && k != KindSeaLCLCoload {
 		return nil, ErrKindNotTendered
@@ -435,11 +443,11 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 	if s := c.Current().State; s != StateOpen && s != StateClosed {
 		return ErrInvalidTransition
 	}
-	if x.state.Kind == ExecutionStuffing && c.Current().State != StateClosed {
+	if x.onUnit() && c.Current().State != StateClosed {
 		return fmt.Errorf("%w: it is %s", ErrNotFrozen, c.Current().State)
 	}
-	if x.state.Kind == ExecutionStuffing && at.Before(c.lastChange()) {
-		return fmt.Errorf("%w: a stuffed line is dated not before the consolidation's latest change", ErrInvalidChange)
+	if x.onUnit() && at.Before(c.lastChange()) {
+		return fmt.Errorf("%w: a stuffed or built-up line is dated not before the consolidation's latest change", ErrInvalidChange)
 	}
 	if !entry.Live() || entry.ConsolidationID != x.state.ConsolidationID {
 		return fmt.Errorf("%w: %s in %s", ErrNotAttached, lot.Shipment(), x.state.ConsolidationID)
@@ -729,6 +737,9 @@ func (x *LoadExecution) Unload(lineNo int, packs int64, reason ReversalReason, e
 		if x.state.Kind == ExecutionStuffing {
 			return fmt.Errorf("%w: a sealed container is opened for rework first (OpenStuffingForRework) and then unloaded by whole houses", ErrNotLoading)
 		}
+		if x.state.Kind == ExecutionBuildUp {
+			return fmt.Errorf("%w: a completed ULD is not unloaded line by line", ErrNotLoading)
+		}
 		if reason != ReversalOffloadedByForwarder {
 			return fmt.Errorf("%w: after the tender only packs taken back from the carrier (%s)", ErrNotLoading, ReversalOffloadedByForwarder)
 		}
@@ -946,6 +957,9 @@ func (x *LoadExecution) Close(evidence Evidence, by string, at time.Time) error 
 	if x.state.Kind == ExecutionStuffing {
 		return fmt.Errorf("%w: a stuffing closes with the container's seal", ErrInvalidExecution)
 	}
+	if x.state.Kind == ExecutionBuildUp {
+		return fmt.Errorf("%w: a build-up closes by its completion (CompleteBuildUp)", ErrInvalidExecution)
+	}
 	return x.close(evidence, by, at)
 }
 
@@ -1043,13 +1057,14 @@ func (x *LoadExecution) close(evidence Evidence, by string, at time.Time) error 
 // consolidation's versions: one dated before a later reopen of the consolidation is accepted. The event carries the
 // load unit as its item, as the opening's does.
 func (x *LoadExecution) Cancel(reason, by string, at time.Time) error {
-	if x.state.Kind != ExecutionStuffing {
-		return fmt.Errorf("%w: only a stuffing is given up; a tender is closed with its receipt", ErrInvalidExecution)
+	if !x.onUnit() {
+		return fmt.Errorf("%w: only a stuffing or a build-up is given up; a tender is closed with its receipt", ErrInvalidExecution)
 	}
 	switch x.state.State {
 	case ExecutionOpen, ExecutionLoading, ExecutionOnHold, ExecutionRework:
 	default:
-		return fmt.Errorf("%w: a stuffing is given up while OPEN, LOADING, ON_HOLD or in REWORK, this one is %s", ErrInvalidTransition, x.state.State)
+		return fmt.Errorf("%w: a stuffing or a build-up is given up while OPEN, LOADING, ON_HOLD (or a stuffing in REWORK), this one is %s",
+			ErrInvalidTransition, x.state.State)
 	}
 	if live := x.Tendered(); live > 0 {
 		return fmt.Errorf("%w: %d packs are still loaded; unload them before the stuffing is given up", ErrInvalidExecution, live)
@@ -1355,6 +1370,15 @@ func (x *LoadExecution) lastChange() time.Time {
 	for _, v := range st.Reworks {
 		last = later(later(last, v.AskedAt), v.EndedAt)
 	}
+	for _, v := range st.BuildUp.ULDs {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.Checks {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.Weighings {
+		last = later(later(last, v.At), v.AcceptedAt)
+	}
 	return last
 }
 
@@ -1397,6 +1421,20 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 		stamp(&st.Discrepancies[i].EnteredAt, st.Discrepancies[i].RaisedAt)
 		stamp(&st.Discrepancies[i].ResolutionEnteredAt, st.Discrepancies[i].ResolvedAt)
 	}
+	b := &st.BuildUp
+	for i := range b.ULDs {
+		stamp(&b.ULDs[i].EnteredAt, b.ULDs[i].At)
+	}
+	for i := range b.Checks {
+		stamp(&b.Checks[i].EnteredAt, b.Checks[i].At)
+	}
+	for i := range b.Weighings {
+		stamp(&b.Weighings[i].EnteredAt, b.Weighings[i].At)
+		stamp(&b.Weighings[i].AcceptEnteredAt, b.Weighings[i].AcceptedAt)
+	}
+	if b.Completion != nil {
+		stamp(&b.Completion.EnteredAt, b.Completion.At)
+	}
 }
 
 // RestoreLoadExecution rebuilds a stored execution without emitting events.
@@ -1407,14 +1445,21 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 	st.CarrierEvidence = append([]CarrierEvidence(nil), st.CarrierEvidence...)
 	st.Discrepancies = append([]LoadingDiscrepancy(nil), st.Discrepancies...)
 	st.Reworks = append([]Rework(nil), st.Reworks...)
+	st.BuildUp = st.BuildUp.clone()
 	x := &LoadExecution{state: st, stored: [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)},
-		reworks: len(st.Reworks)}
+		reworks: len(st.Reworks), bu: [3]int{len(st.BuildUp.ULDs), len(st.BuildUp.Checks), len(st.BuildUp.Weighings)}, done: st.BuildUp.Completion != nil}
 	bad := func(what string) (*LoadExecution, error) { return nil, fmt.Errorf("%w: %s", ErrInvalidExecution, what) }
 	if !identifier(string(st.TenantID)) || !identifier(string(st.ExecutionID)) || !identifier(string(st.ConsolidationID)) ||
-		(st.Kind != ExecutionTender && st.Kind != ExecutionStuffing) || (st.Kind == ExecutionStuffing) != (st.LoadUnitNo > 0) ||
-		st.LoadUnitNo < 0 || (st.Kind == ExecutionStuffing && st.Mode != ModeSea) || !st.Mode.Valid() || !st.Facility.valid() ||
+		(st.Kind != ExecutionTender && st.Kind != ExecutionStuffing && st.Kind != ExecutionBuildUp) || (st.Kind != ExecutionTender) != (st.LoadUnitNo > 0) ||
+		st.LoadUnitNo < 0 || (st.Kind == ExecutionStuffing && st.Mode != ModeSea) || (st.Kind == ExecutionBuildUp && st.Mode != ModeAir) ||
+		!st.Mode.Valid() || !st.Facility.valid() ||
 		blank(st.OpenedBy) || st.OpenedAt.IsZero() {
 		return bad("identity")
+	}
+	if st.Kind == ExecutionBuildUp && (st.State == ExecutionClosed) != (st.BuildUp.Completion != nil) ||
+		st.Kind == ExecutionBuildUp && st.State == ExecutionClosed && st.CloseEvidence.Source != EvidenceULDTag ||
+		st.Kind != ExecutionBuildUp && (len(st.BuildUp.ULDs) > 0 || len(st.BuildUp.Checks) > 0 || len(st.BuildUp.Weighings) > 0 || st.BuildUp.Completion != nil) {
+		return bad("a build-up's records and its completion")
 	}
 	if st.Kind == ExecutionStuffing && st.State == ExecutionClosed && st.CloseEvidence.Source != EvidenceSeal {
 		return bad("a stuffing closed without its seal")
@@ -1569,6 +1614,7 @@ func (x *LoadExecution) State() LoadExecutionState {
 	st.CarrierEvidence = append([]CarrierEvidence(nil), st.CarrierEvidence...)
 	st.Discrepancies = append([]LoadingDiscrepancy(nil), st.Discrepancies...)
 	st.Reworks = append([]Rework(nil), st.Reworks...)
+	st.BuildUp = st.BuildUp.clone()
 	return st
 }
 
@@ -1590,6 +1636,13 @@ type ExecutionChanges struct {
 	Resolved      []LoadingDiscrepancy
 	Reworks       []Rework // opened since the execution was loaded
 	EndedReworks  []Rework // stored reworks that ended since
+	// a build-up's (V2.122): the ULDs, checks and weighings recorded since, the stored weighings accepted since, and the
+	// completion when it was made since
+	BuildUpULDs []BuildUpULD
+	Checks      []ServiceabilityCheck
+	Weighings   []BuildUpWeighing
+	Accepted    []BuildUpWeighing
+	Completion  *BuildUpCompletion
 }
 
 // Added returns what was written since the execution was loaded.
@@ -1607,15 +1660,25 @@ func (x *LoadExecution) Added() ExecutionChanges {
 	for _, i := range x.ended {
 		c.EndedReworks = append(c.EndedReworks, st.Reworks[i])
 	}
+	b := st.BuildUp
+	c.BuildUpULDs, c.Checks, c.Weighings = b.ULDs[x.bu[0]:], b.Checks[x.bu[1]:], b.Weighings[x.bu[2]:]
+	for _, i := range x.accepted {
+		c.Accepted = append(c.Accepted, b.Weighings[i])
+	}
+	if b.Completion != nil && !x.done {
+		done := *b.Completion
+		c.Completion = &done
+	}
 	return c
 }
 
 // Acknowledge is permitted only after the transaction holding the execution and its Outbox events commits.
 func (x *LoadExecution) Acknowledge() {
 	st := x.state
-	x.pending, x.released, x.resolved, x.ended = nil, nil, nil, nil
+	x.pending, x.released, x.resolved, x.ended, x.accepted = nil, nil, nil, nil, nil
 	x.stored = [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)}
 	x.reworks = len(st.Reworks)
+	x.bu, x.done = [3]int{len(st.BuildUp.ULDs), len(st.BuildUp.Checks), len(st.BuildUp.Weighings)}, st.BuildUp.Completion != nil
 }
 
 // HousePieces are a house's pieces in a tender as the carrier's evidence shows them.

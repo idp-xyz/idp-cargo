@@ -144,3 +144,21 @@ func TestTheAdapterCarriesTheFormerHousesAndTheGivenUpStuffings(t *testing.T) {
 		t.Fatalf("a basis with none: %+v, %v", none, err)
 	}
 }
+
+// V2.122: a house's load on a ULD counts in its loaded figures, but the ULD is no container: neither its unit load nor
+// its packing list reaches FIN's container methods.
+func TestAULDsLoadsAreLoadedButNoContainer(t *testing.T) {
+	basis := phyapi.PhysicalCostBasis{TenantID: "t", ConsolidationID: "C-A", Revision: 3, Mode: "AIR", Kind: "AIR_CONSOL", OperatingLegalEntityID: "LE", State: "CLOSED",
+		Houses: []phyapi.HouseCostBasis{{ShipmentID: "SH-A", Packs: 6, GrossWeight: kg(300), LoadedPacks: 6, LoadedGrossWeight: kg(300),
+			Units: []phyapi.HouseUnitLoad{{UnitNo: 1, ExecutionID: "X-B", LoadedPacks: 6, LoadedGrossWeight: kg(300)}}}},
+		LoadUnits:    []phyapi.PlannedLoadUnit{{UnitNo: 1, Kind: phyapi.LoadUnitULD, TypeCode: "PMC", Status: phyapi.UnitStatusPlanned, ExecutionID: "X-B"}},
+		PackingLists: []phyapi.UnitPackingList{{UnitNo: 1, ExecutionID: "X-B", ExecutionState: phyapi.ExecutionLoading, Digest: "d"}}}
+	got, err := Physical{PHY: basisStub{basis}}.CostBasis(context.Background(), "t", "C-A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Houses) != 1 || got.Houses[0].LoadedPacks != 6 || got.Houses[0].LoadedGrossWeight != kg(300) || len(got.Houses[0].Units) != 0 ||
+		len(got.LoadUnits) != 0 || len(got.PackingLists) != 0 {
+		t.Fatalf("cost basis: %+v", got)
+	}
+}

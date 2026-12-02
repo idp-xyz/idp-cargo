@@ -41,6 +41,12 @@ const (
 	CarrierLoadEvidenceRecorded = "CarrierLoadEvidenceRecorded.v1"
 	LoadingDiscrepancyRecorded  = "LoadingDiscrepancyRecorded.v1"
 	LoadingDiscrepancyResolved  = "LoadingDiscrepancyResolved.v1"
+	// a build-up's records (V2.122): the item is the ULD record, check or weighing; a weighing beyond the tolerance has
+	// the reason WEIGHT_DISCREPANCY, a failed check FAILED; the completion is LoadExecutionClosed
+	BuildUpULDRecorded          = "BuildUpULDRecorded.v1"
+	ServiceabilityCheckRecorded = "ServiceabilityCheckRecorded.v1"
+	BuildUpWeighed              = "BuildUpWeighed.v1"
+	BuildUpWeighingAccepted     = "BuildUpWeighingAccepted.v1"
 )
 
 // EventPayload is the JSON payload of every PHY event: identifiers only, never names, addresses, contacts, goods

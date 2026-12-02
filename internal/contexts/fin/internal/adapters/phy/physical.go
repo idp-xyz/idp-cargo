@@ -32,10 +32,17 @@ func (p Physical) CostBasis(ctx context.Context, tenant fin.TenantID, consolidat
 	}
 	out := fin.CostBasis{ConsolidationID: b.ConsolidationID, Revision: b.Revision, Kind: b.Kind,
 		OperatingLegalEntityID: b.OperatingLegalEntityID, State: b.State}
+	uld := map[int]bool{} // an air consolidation's ULDs: their build-ups' cargo is loaded, their units are no containers
+	for _, u := range b.LoadUnits {
+		uld[u.UnitNo] = u.Kind == phyapi.LoadUnitULD
+	}
 	for _, h := range b.Houses {
 		facts := fin.HouseFacts{ShipmentID: h.ShipmentID, Packs: h.Packs, GrossWeight: h.GrossWeight, Volume: h.Volume,
 			LoadedPacks: h.LoadedPacks, LoadedGrossWeight: h.LoadedGrossWeight, LoadedVolume: h.LoadedVolume, LastLoadedAt: h.LastLoadedAt}
 		for _, u := range h.Units {
+			if uld[u.UnitNo] {
+				continue
+			}
 			facts.Units = append(facts.Units, fin.HouseUnitFacts{UnitNo: u.UnitNo, LoadedPacks: u.LoadedPacks, LoadedGrossWeight: u.LoadedGrossWeight,
 				LoadedVolume: u.LoadedVolume})
 		}
@@ -56,6 +63,9 @@ func (p Physical) CostBasis(ctx context.Context, tenant fin.TenantID, consolidat
 			ExecutionID: u.ExecutionID, ExecutionState: u.ExecutionState, ExecutionRevision: u.ExecutionRevision})
 	}
 	for _, l := range b.PackingLists {
+		if uld[l.UnitNo] {
+			continue
+		}
 		facts := fin.UnitPackingListFacts{UnitNo: l.UnitNo, ExecutionID: l.ExecutionID, ExecutionState: l.ExecutionState, Digest: l.Digest}
 		for _, r := range l.Reworks {
 			facts.Reworks = append(facts.Reworks, fin.ReworkFacts{No: r.ReworkNo, AskedBy: r.AskedBy, End: r.End, EndedAt: r.EndedAt})

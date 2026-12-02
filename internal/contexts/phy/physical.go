@@ -306,7 +306,7 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 		Facility: api.Facility{Location: st.Facility.Location, Code: st.Facility.Code}, LoadUnitNo: st.LoadUnitNo, State: string(st.State),
 		TenderedPacks: x.Tendered(),
 		OpenedAt:      st.OpenedAt, StartedAt: st.StartedAt, ClosedAt: st.ClosedAt, CancelledBy: st.CancelledBy, CancelledAt: st.CancelledAt,
-		CancelReason: st.CancelReason, Reworks: reworkViews(st.Reworks)}
+		CancelReason: st.CancelReason, Reworks: reworkViews(st.Reworks), BuildUp: buildUpView(st)}
 	if !st.ClosedAt.IsZero() {
 		out.CloseEvidence = evidenceView(st.CloseEvidence)
 	}
@@ -362,7 +362,8 @@ func physicalRejection(err error) bool {
 		domain.ErrOpenDiscrepancy, domain.ErrUnaccounted, domain.ErrScreeningForAir, domain.ErrNotResolvable, domain.ErrLiveLoadLines,
 		domain.ErrConservation, domain.ErrExecutionsClosed, domain.ErrNotReconciled, domain.ErrInvalidExecution, domain.ErrKindNotTendered,
 		domain.ErrNotLoading, domain.ErrInvalidLoad, domain.ErrOnHold, domain.ErrHoldNotReleasable, domain.ErrInvalidCarrier,
-		domain.ErrEvidenceReused, domain.ErrNotTakenBack, domain.ErrLotTenderPending} {
+		domain.ErrEvidenceReused, domain.ErrNotTakenBack, domain.ErrLotTenderPending, domain.ErrInvalidBuildUp, domain.ErrBuildUpIncomplete,
+		domain.ErrKindNotBuiltUp} {
 		if errors.Is(err, kind) {
 			return true
 		}
