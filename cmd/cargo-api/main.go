@@ -1,7 +1,8 @@
 // cargo-api serves Cargo's HTTP API (paths under /v1, RFC 9457 problems). Every /v1 request carries a bearer token;
 // until the IDP identity platform is connected, tokens are HS256-signed with the key in IDP_CARGO_API_TOKEN_KEY
 // (base64, 32 bytes or more), for development and tests only: whoever holds the key can sign any tenant, actor and
-// permission, so the server starts only with -dev-tokens. -mint-token prints such a token and exits.
+// permission, so the server starts only with -dev-tokens. -mint-token prints such a token and exits. -walk-stage4 walks
+// the owner's scenarios of stage 4 through a running cargo-api (V2.117), each in a tenant named after -tenant, and exits.
 package main
 
 import (
@@ -39,6 +40,7 @@ type options struct {
 	mintTenant, mintActor          string
 	mintPermissions, mintRoles     string
 	mintTTL                        time.Duration
+	walkStage4                     string
 }
 
 func parse(args []string) (options, error) {
@@ -59,6 +61,7 @@ func parse(args []string) (options, error) {
 	fs.StringVar(&o.mintPermissions, "permissions", "", "-mint-token: comma-separated permissions, such as rate:Read,rate:MaintainChargeCodes")
 	fs.StringVar(&o.mintRoles, "role", "", "-mint-token: comma-separated job roles whose default permissions the token carries (ops, warehouse, docs, finance, finance-manager, privacy, admin, consultant)")
 	fs.DurationVar(&o.mintTTL, "ttl", time.Hour, "-mint-token: lifetime")
+	fs.StringVar(&o.walkStage4, "walk-stage4", "", "walk the owner's stage 4 scenarios through the cargo-api at this URL, each in the tenant -tenant-<scenario>, and exit")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -104,6 +107,24 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		}
 		_, err = fmt.Fprintln(stdout, token)
 		return err
+	}
+	if o.walkStage4 != "" {
+		if o.mintTenant == "" {
+			return errors.New("-walk-stage4 needs -tenant, the prefix of the scenarios' tenants")
+		}
+		var failed []string
+		for _, s := range bootstrap.Stage4 {
+			tenant := o.mintTenant + "-" + s.Name
+			fmt.Fprintf(stdout, "== %s (tenant %s)\n", s.Name, tenant)
+			if err := s.Run(o.walkStage4, tenant, cfg, stdout); err != nil {
+				fmt.Fprintf(stdout, "  !! %v\n", err)
+				failed = append(failed, s.Name)
+			}
+		}
+		if len(failed) > 0 {
+			return fmt.Errorf("stage 4 scenarios that did not hold: %v", failed)
+		}
+		return nil
 	}
 	if !o.devTokens {
 		return errors.New("until the IDP identity platform is connected, cargo-api accepts only development tokens: start it with -dev-tokens, never in production")

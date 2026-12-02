@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// M is a JSON object of a request body.
-type M = map[string]any
-
 // flow drives the API alone (stage 3, acceptance 4): every step is a request with a job role's token; nothing is
 // written to the database directly and no module is called in process.
 type flow struct {
@@ -26,6 +23,7 @@ type flow struct {
 	at     time.Time
 	keys   int
 	tokens map[string]string
+	w      *Walk
 }
 
 func newFlow(t *testing.T, prefix string) *flow {
@@ -41,6 +39,24 @@ func newFlow(t *testing.T, prefix string) *flow {
 	t.Cleanup(srv.Close)
 	return &flow{t: t, c: apiClient{t: t, srv: srv}, cfg: cfg, tenant: uniqueTenant(prefix), at: time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second),
 		tokens: map[string]string{}}
+}
+
+// walk is the flow's walk: the same server, tenant, start and people, its own Idempotency-Keys.
+func (f *flow) walk() *Walk {
+	if f.w == nil {
+		f.w = &Walk{Base: f.c.srv.URL, Tenant: f.tenant, At: f.at, Keys: "w-", Mint: func(person string, roles []string) (string, error) {
+			return f.as(person, roles...), nil
+		}}
+	}
+	return f.w
+}
+
+// walked fails the test when the walk failed.
+func (f *flow) walked() {
+	f.t.Helper()
+	if err := f.w.Done(); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // as is the token of a person holding the roles' default permissions.
@@ -126,161 +142,11 @@ func (f *flow) get(tok, path string) map[string]any {
 	return r.body
 }
 
-func loc(code string) M  { return M{"scheme": "UNLOCODE", "code": code} }
-func jcny(minor int64) M { return M{"currency": "CNY", "minor": minor} }
-func kgm(amount int64) M { return M{"unit": "KGM", "amount": amount} }
-func evidenceAt(source, ref, at string) M {
-	return M{"source": source, "reference": ref, "occurred_at": at}
-}
-
-// twoBoxes runs steps 1 to 6 of the owner's scheme through the API: master data, quotes, orders, shipments, C-1 with
-// its two boxes stuffed and sealed, the booking and OM-1 with its houses, containers, seals, VGMs and master bill, and
-// FIN's pool apportioned (box A's freight on container 1, box B's on container 2, the document fee by shipment).
+// twoBoxes runs steps 1 to 6 of the owner's scheme through the API, as the walk does (walk_sea.go).
 func (f *flow) twoBoxes() {
-	t := f.t
-	t.Helper()
-	admin, ops, wh := f.as("ada", "admin"), f.as("otto", "ops"), f.as("walt", "warehouse")
-	fin, manager := f.as("finn", "finance"), f.as("mia", "finance-manager")
-	houses := []string{"H01", "H02", "H03", "H04", "H05"}
-	weights := map[string]int64{"H01": 312, "H02": 300, "H03": 288, "H04": 400, "H05": 350}
-	volumes := map[string]int64{"H01": 10_000_000, "H02": 15_000_000, "H03": 5_000_000, "H04": 20_000_000, "H05": 10_000_000}
-	sell := map[string][2]int64{"H01": {170_000, 10_000}, "H02": {240_000, 10_000}, "H03": {80_000, 10_000}, "H04": {250_000, 10_000}, "H05": {130_000, 10_000}}
-	box := map[string]int{"H01": 1, "H02": 1, "H03": 1, "H04": 2, "H05": 2}
-	departs := f.at.Add(72 * time.Hour)
-	lower := strings.ToLower
-
-	// 1. ORG: the forwarder's company and the parties, with their roles and the shippers' and consignee's offices
-	f.post(admin, "/v1/legal-entities", "", M{"legal_entity_id": "LE", "registered_name": "上海货代有限公司", "jurisdiction": "CN", "evidence_ref": "licence", "occurred_at": f.hours(0)})
-	f.post(admin, "/v1/legal-entities/LE/verify", `"1"`, M{"occurred_at": f.hours(0)})
-	party := func(id, name, country, role string) {
-		f.post(admin, "/v1/parties", "", M{"party_id": id, "legal_name": name, "country_code": country, "occurred_at": f.hours(0)})
-		f.post(admin, "/v1/parties/"+id+"/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": f.hours(0)})
-		f.post(admin, "/v1/parties/"+id+"/roles", `"2"`, M{"legal_entity_id": "LE", "role_code": role, "valid_from": f.at.Add(-time.Hour).Format(time.RFC3339),
-			"evidence_ref": "contract", "occurred_at": f.hours(0)})
-		if role == "SHIPPER" || role == "CONSIGNEE" {
-			f.post(ops, "/v1/parties/"+id+"/addresses", `"0"`, M{"address_id": "HQ", "address": M{"short_code": "HQ", "purposes": []string{"OFFICE"}, "name": name,
-				"lines": []string{"1 Harbour Road"}, "city": map[string]string{"CN": "Shanghai", "DE": "Hamburg"}[country], "country_code": country}, "default_for": []string{"OFFICE"}})
-		}
-	}
-	party("line-1", "Evergreen Line", "CN", "CARRIER")
-	party("consignee-de", "Hamburg Import GmbH", "DE", "CONSIGNEE")
-	for _, h := range houses {
-		party("party-"+lower(h), "Customer "+h, "CN", "CUSTOMER")
-		party("shipper-"+lower(h), "Shipper "+h, "CN", "SHIPPER")
-	}
-
-	// 2. RATE, COM and FUL: a quote, an order and a shipment for each house
-	for _, h := range houses {
-		q, o, ob, s := "Q-"+h, "O-"+h, "OB-"+h, "SH-"+h
-		f.post(ops, "/v1/quotes", "", M{"quote_id": q, "legal_entity_id": "LE", "customer_party_id": "party-" + lower(h), "currency": "USD",
-			"lines":      []M{{"charge_code": "OCEAN_FREIGHT", "sell": M{"currency": "USD", "minor": 60_000}, "cost": M{"currency": "USD", "minor": 0}}},
-			"valid_from": f.hours(0), "valid_until": f.at.Add(14 * 24 * time.Hour).Format(time.RFC3339), "occurred_at": f.hours(0)})
-		f.post(ops, "/v1/quotes/"+q+"/accept", `"1"`, M{"evidence_kind": "EMAIL", "evidence_ref": "mail", "occurred_at": f.hours(1)})
-		f.post(ops, "/v1/orders", "", M{"order_id": o, "quote_id": q, "customer_party_id": "party-" + lower(h), "transport": M{"mode": "SEA", "container_mode": "LCL"},
-			"lines": []M{{"description": "Cartons of furniture parts", "packs": 6, "package_type": "CT", "gross_weight": kgm(300)}}, "occurred_at": f.hours(2)})
-		f.post(ops, "/v1/orders/"+o+"/obligations", `"1"`, M{"line_no": 1, "obligation_id": ob, "packs": 6, "gross_weight": kgm(300), "occurred_at": f.hours(3)})
-		for role, id := range map[string]string{"SHIPPER": "shipper-" + lower(h), "CONSIGNEE": "consignee-de"} {
-			f.post(ops, "/v1/orders/"+o+"/parties", "GET /v1/orders/"+o, M{"party": M{"role": role, "party_id": id}, "occurred_at": f.hours(3)})
-		}
-		f.post(ops, "/v1/obligations/"+ob+"/reservations", "", M{"obligation_version": 1, "shipment_id": s, "occurred_at": f.hours(4)})
-		f.post(ops, "/v1/shipments", "", M{"shipment_id": s, "obligation_id": ob, "obligation_version": 1, "occurred_at": f.hours(5)})
-		f.post(ops, "/v1/shipments/"+s+"/plan", `"1"`, M{"transport_mode": "SEA", "container_mode": "LCL", "origin": loc("CNSHA"), "destination": loc("DEHAM"),
-			"departure_window": M{"from": departs.Format(time.RFC3339), "until": departs.Add(48 * time.Hour).Format(time.RFC3339)}, "reason": "vessel booked", "occurred_at": f.hours(6)})
-		f.post(ops, "/v1/shipments/"+s+"/confirm", `"2"`, M{"occurred_at": f.hours(7)})
-	}
-
-	// 3. PHY: C-1 of two containers, the houses attached (and recorded in FUL), closed; the warehouse receives and measures
-	f.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-1", "mode": "SEA", "kind": "SEA_LCL_OWN", "operating_legal_entity_id": "LE", "origin": loc("CNSHA"),
-		"destination": loc("DEHAM"), "planned_departure": departs.Add(6 * time.Hour).Format(time.RFC3339), "house_cut_off": departs.Add(-6 * time.Hour).Format(time.RFC3339),
-		"occurred_at": f.hours(8)})
-	for i := range 2 {
-		f.post(ops, "/v1/consolidations/C-1/load-units", fmt.Sprintf(`"%d"`, 1+i), M{"kind": "CONTAINER", "type_code": "22G1", "occurred_at": f.hours(8)})
-	}
-	for _, h := range houses {
-		f.post(ops, "/v1/consolidations/C-1/houses", "", M{"shipment_id": "SH-" + h, "expected_membership_revision": 0, "occurred_at": f.hours(9)})
-		f.post(ops, "/v1/shipments/SH-"+h+"/consol-attachments", "GET /v1/shipments/SH-"+h, M{"consolidation_id": "C-1", "occurred_at": f.hours(9)})
-	}
-	f.post(ops, "/v1/consolidations/C-1/close", "GET /v1/consolidations/C-1", M{"occurred_at": f.hours(13)})
-	cfs := M{"location": loc("CNSHG"), "code": "SHA-CFS1"}
-	for _, h := range houses {
-		lot := "/v1/cargo-lots/L-" + h
-		f.post(wh, lot+"/receipts", `"0"`, M{"shipment_id": "SH-" + h, "facility": cfs, "packs": 6, "package_type": "CT", "condition": "GOOD",
-			"evidence": evidenceAt("CFS-WMS", "GRN-"+h, f.hours(14)), "occurred_at": f.hours(14)})
-		f.post(wh, lot+"/measurements", `"1"`, M{"gross_weight": kgm(weights[h]), "volume": M{"unit": "CMQ", "amount": volumes[h]}, "method": "SCALE",
-			"evidence": evidenceAt("CFS-SCALE", "W-"+h, f.hours(14)), "occurred_at": f.hours(14)})
-		f.post(wh, lot+"/complete", `"2"`, M{"occurred_at": f.hours(14)})
-	}
-
-	// 4. PHY: box A and box B stuffed and sealed; FUL takes the evidence
-	for x, unit := range map[string]int{"X-1": 1, "X-2": 2} {
-		f.post(wh, "/v1/load-executions", "", M{"execution_id": x, "consolidation_id": "C-1", "kind": "STUFFING", "facility": cfs, "load_unit_no": unit, "occurred_at": f.hours(15)})
-		f.post(wh, "/v1/load-executions/"+x+"/start", `"1"`, M{"occurred_at": f.hours(15)})
-		for _, h := range houses {
-			if box[h] == unit {
-				f.post(wh, "/v1/load-executions/"+x+"/loaded", "GET /v1/load-executions/"+x, M{"lot_id": "L-" + h, "packs": 6, "evidence": evidenceAt("CFS-TALLY", "T-"+x+h, f.hours(15)),
-					"occurred_at": f.hours(15)})
-			}
-		}
-		f.post(wh, "/v1/load-executions/"+x+"/close", "GET /v1/load-executions/"+x, M{"evidence": evidenceAt("SEAL", "SEAL-"+x, f.hours(15)), "occurred_at": f.hours(15)})
-	}
-	for _, h := range houses {
-		f.post(ops, "/v1/shipments/SH-"+h+"/load-evidence", "GET /v1/shipments/SH-"+h, M{"occurred_at": f.hours(16)})
-	}
-
-	// 5. BOOK and SEA: the booking of two boxes on EVER GIVEN, OM-1 with its houses and containers, sealed, stuffed, the
-	// VGMs, the master bill
-	f.booking("BK-1", "C-1", "EVER GIVEN", "0123W", f.at.Add(78*time.Hour), 10)
-	f.post(ops, "/v1/ocean-movements", "", M{"movement_id": "OM-1", "consolidation_id": "C-1", "booking_id": "BK-1", "occurred_at": f.hours(11)})
-	f.post(ops, "/v1/hbl-series", "", M{"legal_entity_id": "LE", "template": "SHAL{seq:7}", "first_number": 1, "occurred_at": f.hours(11)})
-	om := func(id string) string { return "GET /v1/ocean-movements/" + id }
-	for _, h := range houses {
-		f.post(ops, "/v1/ocean-movements/OM-1/house-bills", om("OM-1"), M{"shipment_id": "SH-" + h, "occurred_at": f.hours(11)})
-	}
-	for i, c := range []struct{ visit, number string }{{"CV-1", "csqu3054383"}, {"CV-2", "temu1234565"}} {
-		f.post(ops, "/v1/container-visits", "", M{"visit_id": c.visit, "movement_id": "OM-1", "load_unit_no": 1 + i, "container_number": c.number, "size_type": "22G1",
-			"tare_kg": 2180, "max_gross_kg": 30480, "plate_source": "CSC_PLATE", "occurred_at": f.hours(12)})
-	}
-	cv := func(id string) string { return "GET /v1/container-visits/" + id }
-	for i, v := range []string{"CV-1", "CV-2"} {
-		f.post(ops, "/v1/container-visits/"+v+"/seals", cv(v), M{"number": fmt.Sprintf("seal-x-%d", i+1), "party": "SHIPPER", "applied_at": f.hours(15),
-			"source": "tally sheet", "occurred_at": f.hours(17)})
-		f.post(wh, "/v1/container-visits/"+v+"/stuffing-done", cv(v), M{"occurred_at": f.hours(18)})
-		f.post(ops, "/v1/container-visits/"+v+"/vgm-assertions", cv(v), M{"mass": kgm([]int64{2900, 3000}[i]), "method": "METHOD_2", "responsible_party_id": "LE",
-			"responsible_party_revision": 1, "determined_at": f.hours(19), "signatory": "Ada", "occurred_at": f.hours(19)})
-	}
-	f.bill("OM-1", "linu2611000457", 18)
-
-	// 6. FIN: the jobs and their revenue, the pool of C-1: each box's freight a line of its container, the document fee
-	// by shipment, apportioned by one person and submitted by another
-	f.post(fin, "/v1/fin/legal-entities/LE/policy", "", M{"functional_currency": "CNY", "book_code": "MAIN", "occurred_at": f.hours(10)})
-	f.post(fin, "/v1/fin/legal-entities/LE/exchange-rates", "GET /v1/fin/legal-entities/LE/policy", M{"rate_type": "ESTIMATE", "from": "USD", "rate": 71_234, "scale": 4,
-		"from_digits": 2, "to_digits": 2, "valid_from": f.hours(0), "valid_until": f.at.AddDate(0, 1, 0).Format(time.RFC3339), "source": "CFETS central parity", "occurred_at": f.hours(10)})
-	for _, h := range houses {
-		job := "/v1/fin/jobs/JOB-" + h
-		f.post(fin, "/v1/fin/jobs", "", M{"job_id": "JOB-" + h, "shipment_id": "SH-" + h, "occurred_at": f.hours(10)})
-		// the scheme's revenue is the two sell lines below (9,200.00 in all), so the quote's pricing basis is not applied
-		for i, code := range []string{"OCEAN_FREIGHT", "DOC_FEE"} {
-			f.post(fin, job+"/charge-lines", "GET "+job, M{"charge_code": code, "sell": M{"party_id": "party-" + lower(h), "amount": jcny(sell[h][i])},
-				"reason": "the customer's price", "occurred_at": f.hours(12)})
-		}
-	}
-	f.post(fin, "/v1/fin/pools", "", M{"pool_id": "P-1", "consolidation_id": "C-1", "occurred_at": f.hours(12)})
-	for _, line := range []struct {
-		code, method string
-		unit         int
-		minor        int64
-	}{{"OCEAN_FREIGHT", "CHARGEABLE", 1, 300_000}, {"OCEAN_FREIGHT", "CHARGEABLE", 2, 240_000}, {"DOC_FEE", "SHIPMENT", 0, 30_000}} {
-		body := M{"charge_code": line.code, "description": "the line's charge", "method": line.method, "cost": M{"party_id": "line-1", "amount": jcny(line.minor)},
-			"reason": "the line's charge", "occurred_at": f.hours(16)}
-		if line.unit > 0 {
-			body["load_unit_no"] = line.unit
-		}
-		f.post(fin, "/v1/fin/pools/P-1/costs", "GET /v1/fin/pools/P-1", body)
-	}
-	preview := f.post(fin, "/v1/fin/pools/P-1/previews", "GET /v1/fin/pools/P-1", M{"line_nos": []int{1, 2, 3}, "occurred_at": f.hours(20)})
-	f.post(manager, fmt.Sprintf("/v1/fin/pools/P-1/previews/%v/submit", preview["version"]), "GET /v1/fin/pools/P-1", M{"occurred_at": f.hours(20)})
-	f.bears("before the roll", map[string]int64{"H01": 106_000, "H02": 156_000, "H03": 56_000, "H04": 166_000, "H05": 86_000})
-
+	f.t.Helper()
+	f.walk().twoBoxes(nil)
+	f.walked()
 }
 
 // The owner's scheme of 2026-11-18 through the API alone (stage 3, acceptance 4): C-1 of two 22G1 boxes, box A with
@@ -348,26 +214,16 @@ func TestTheOwnersTwoBoxesRunThroughTheAPIAlone(t *testing.T) {
 
 // booking books two boxes of a consolidation with the line, from its draft to the carrier's confirmation.
 func (f *flow) booking(id, consolidation, vessel, voyage string, etd time.Time, hour int) {
-	ops := f.as("otto", "ops")
-	evidence := M{"sha256": strings.Repeat("6b", 32), "storage_id": "mail/line.eml", "media_type": "message/rfc822", "captured_at": f.hours(hour)}
-	f.post(ops, "/v1/bookings", "", M{"booking_id": id, "kind": "SEA_LCL_CONSOL_EQUIPMENT", "legal_entity_id": "LE", "carrier_party_id": "line-1", "consolidation_id": consolidation,
-		"request": M{"legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"), "departure_date": etd.Format(time.DateOnly)}},
-			"capacity": M{"equipment": []M{{"size_type": "22G1", "count": 2}}}}, "occurred_at": f.hours(hour)})
-	f.post(ops, "/v1/bookings/"+id+"/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": evidence, "occurred_at": f.hours(hour)})
-	f.post(ops, "/v1/bookings/"+id+"/confirmation", `"2"`, M{"answer": M{"channel": "EMAIL", "evidence": evidence,
-		"references": []M{{"type": "BOOKING_NUMBER", "value": "LINE-" + id}}},
-		"lines": []M{{"capacity": M{"equipment": []M{{"size_type": "22G1", "count": 2}}}, "legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"),
-			"vessel": vessel, "voyage": voyage, "etd": etd.Format(time.RFC3339), "eta": etd.Add(30 * 24 * time.Hour).Format(time.RFC3339),
-			"cut_offs": []M{{"kind": "VGM", "at": etd.Add(-36 * time.Hour).Format(time.RFC3339), "time_zone": "Asia/Shanghai"},
-				{"kind": "SHIPPING_INSTRUCTIONS_DOCUMENTS", "at": etd.Add(-48 * time.Hour).Format(time.RFC3339), "time_zone": "Asia/Shanghai"}}}}}},
-		"occurred_at": f.hours(hour)})
+	f.t.Helper()
+	f.walk().seaBooking(id, consolidation, vessel, voyage, etd, hour)
+	f.walked()
 }
 
 // bill records a movement's master bill.
 func (f *flow) bill(movement, number string, hour int) {
-	ops := f.as("otto", "ops")
-	f.post(ops, "/v1/ocean-movements/"+movement+"/master-bills", "GET /v1/ocean-movements/"+movement, M{"number": number, "kind": "CARRIER_MBL", "evidence": M{"sha256": strings.Repeat("9c", 32),
-		"storage_id": "mail/mbl.pdf", "media_type": "application/pdf", "captured_at": f.hours(hour)}, "occurred_at": f.hours(hour)})
+	f.t.Helper()
+	f.walk().masterBill(movement, number, hour)
+	f.walked()
 }
 
 // bears checks what each house bears of the pools, as FIN's job profit tells it.
@@ -385,11 +241,9 @@ func (f *flow) bears(stage string, want map[string]int64) {
 
 // load records a container gated in an hour before it is loaded on board, at the hour.
 func (f *flow) load(visit string, hour int) {
-	ops := f.as("otto", "ops")
-	for i, kind := range []string{"GATE_IN_TERMINAL", "LOADED_ON_BOARD"} {
-		f.post(ops, "/v1/container-visits/"+visit+"/events", "GET /v1/container-visits/"+visit, M{"kind": kind, "location": "CNSHG", "happened_at": f.hours(hour - 1 + i), "source": "terminal",
-			"reference": kind + "-" + visit, "occurred_at": f.hours(hour - 1 + i)})
-	}
+	f.t.Helper()
+	f.walk().loadOnBoard(visit, hour)
+	f.walked()
 }
 
 // H03 leaves box A through the API alone (the owner's scheme of 2026-11-18, stage 3, acceptance 4): after step 6, the
@@ -498,8 +352,6 @@ func TestH03LeavesBoxAAndBoxBIsRolledThroughTheAPIAlone(t *testing.T) {
 		t.Fatalf("revenue %d, cost %d, profit %d", revenue, cost, revenue-cost)
 	}
 }
-
-func iataAt(code string) M { return M{"scheme": "IATA", "code": code} }
 
 // An air line through the API alone, to its billing (stage 3, acceptance 4): the parties and the airline's codes, a
 // quote of AIR_FREIGHT 1,000.00 USD sold and 500.00 bought, an order and a shipment PVG to JFK; the air consolidation,

@@ -242,8 +242,8 @@ func TestTheToDosByShipmentAndOfTheTenant(t *testing.T) {
 	}
 }
 
-// FIN's pool items that fall to the operator carry no amount and are listed to the operator, who holds fin:Read; the
-// pool and finance's own items need fin:ReadProfit, and are named as left out.
+// FIN's pool items that fall to the operator carry no amount and are listed to the operator, who holds fin:Read, and so is
+// the pool's state; finance's own items need fin:ReadProfit, and are named as left out.
 func TestTheOperatorSeesFINsItemsForTheOperator(t *testing.T) {
 	b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeAir}, pool: "POOL-1",
 		poolItems: []finapi.PoolPendingItem{{Kind: "CONTAINER_IN_REWORK", UnitNo: 2, Actor: "OPERATIONS", Message: "container 2 is in rework"},
@@ -254,7 +254,7 @@ func TestTheOperatorSeesFINsItemsForTheOperator(t *testing.T) {
 		pool               bool
 		perms              []string
 	}{
-		{"ops-1", "[FIN:CONTAINER_IN_REWORK:ops]", "FIN:ReadProfit", false, Roles["ops"]},
+		{"ops-1", "[FIN:CONTAINER_IN_REWORK:ops]", "FIN:ReadProfit", true, Roles["ops"]},
 		{"fin-1", "[FIN:CONTAINER_IN_REWORK:ops FIN:LINE_NOT_APPORTIONED:finance]", "", true, []string{"phy:Read", "ful:Read", "fin:ReadProfit"}},
 		{"wh-1", "[]", "FIN", false, []string{"phy:Read", "ful:Read"}},
 	} {

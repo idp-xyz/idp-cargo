@@ -1,0 +1,37 @@
+//go:build integration
+
+package bootstrap
+
+import (
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// The owner's stage 4 acceptance (验收标准_阶段4_执行中的异常.md, "验收标准"): scenarios 1 to 4, with the owner's figures,
+// through the API alone, each person with the token of their job role; nothing written to the database and no module
+// called in process. The walks are the ones the trial environment runs (cargo-api -walk-stage4); each scenario, and each
+// way of scenario 2, in a tenant of its own.
+func TestStage4ScenariosRunThroughTheAPIAlone(t *testing.T) {
+	p := openPlatform(t)
+	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MarginFloorBP: 2000}
+	h, err := p.API(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	for _, s := range Stage4 {
+		t.Run(s.Name, func(t *testing.T) {
+			var out strings.Builder
+			err := s.Run(srv.URL, uniqueTenant("stage4-"+s.Name+"-"), cfg, &out)
+			t.Log("\n" + out.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

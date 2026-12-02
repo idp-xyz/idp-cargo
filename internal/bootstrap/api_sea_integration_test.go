@@ -24,22 +24,6 @@ import (
 )
 
 // dig walks decoded JSON: a string names a member, a number an element. It answers nil where the path ends early.
-func dig(v any, path ...any) any {
-	for _, p := range path {
-		switch k := p.(type) {
-		case string:
-			m, _ := v.(map[string]any)
-			v = m[k]
-		case int:
-			s, _ := v.([]any)
-			if k >= len(s) {
-				return nil
-			}
-			v = s[k]
-		}
-	}
-	return v
-}
 
 // SEA's routes end to end on PostgreSQL 16, through cargo-api's handler with HS256 tokens. ORG, RATE, COM, FUL, PHY
 // and BOOK have no routes yet, so the test runs their steps in process, as the API client would (T6), and every SEA
