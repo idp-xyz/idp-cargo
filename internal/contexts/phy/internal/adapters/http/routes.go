@@ -89,7 +89,7 @@ func Register(r *httpapi.Routes, s Service) {
 	// PHY's settings (V2.120): the tolerances of its weighing checks; proposing, cancelling and approving by name only
 	setting := func(path, calls, action, summary string) httpapi.Op {
 		o := cmd(path, calls, summary)
-		o.Action = action
+		o.Action, o.Named = action, true
 		return o
 	}
 	const change = "/v1/phy-settings-changes/{change_id}"

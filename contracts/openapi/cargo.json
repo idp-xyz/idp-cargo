@@ -34508,7 +34508,7 @@
           "phy"
         ],
         "x-calls": "ProposePhySettingsChange",
-        "x-permission": "phy:ConfigureSettings"
+        "x-permission": "phy:ConfigureSettings (granted by name only)"
       }
     },
     "/v1/phy-settings-changes/{change_id}/approve": {
@@ -34580,7 +34580,7 @@
           "phy"
         ],
         "x-calls": "ApprovePhySettingsChange",
-        "x-permission": "phy:ApproveSettings"
+        "x-permission": "phy:ApproveSettings (granted by name only)"
       }
     },
     "/v1/phy-settings-changes/{change_id}/cancel": {
@@ -34656,7 +34656,7 @@
           "phy"
         ],
         "x-calls": "CancelPhySettingsChange",
-        "x-permission": "phy:ConfigureSettings"
+        "x-permission": "phy:ConfigureSettings (granted by name only)"
       }
     },
     "/v1/phy-settings-changes/{change_id}/refuse": {
@@ -34732,7 +34732,7 @@
           "phy"
         ],
         "x-calls": "RefusePhySettingsChange",
-        "x-permission": "phy:ApproveSettings"
+        "x-permission": "phy:ApproveSettings (granted by name only)"
       }
     },
     "/v1/pieces-awaiting-flight": {

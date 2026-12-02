@@ -30,11 +30,15 @@
 -- proposal or more than 366 days after; a second approval or cancellation, an approval after a cancellation, a
 -- cancellation of a change set in force, a refusal of one approved; an entry of another scope than the tenant, of an
 -- unknown item or value, with a parameter where its value takes none, without one where it does, or out of its range;
--- 1 to 64 entries numbered without a gap and written with their change set; settings times more than a minute from the
--- database's clock or before the tenant's latest; versions skipping a number.
+-- 1 to 64 entries numbered without a gap and written with their change set, before its approval; settings times more
+-- than a minute from the database's clock or before the tenant's latest; versions skipping a number. The numbering and
+-- the loosening flag are checked again for every entry (at commit), and an entry is refused once its change set is
+-- approved, so that SET CONSTRAINTS ... IMMEDIATE, which runs a deferred check before the entries are written, does not
+-- let a change set's entries escape them (the review of V2.120; sea/000012 and fin/000017 check once, on the change set).
 --
 -- What only the domain keeps: that the approver holds phy:ApproveSettings and is another person (the database compares
--- two strings); that versions take effect in their order; that receiving reads the tolerances in force at its time.
+-- two strings); that versions take effect in their order; that nothing approved alone comes to loosen when an earlier
+-- change set is cancelled; that receiving reads the tolerances in force at its time.
 
 CREATE FUNCTION cargo_phy.require_read_committed() RETURNS void LANGUAGE plpgsql AS $fn$
 BEGIN
@@ -249,6 +253,38 @@ BEGIN
 END $fn$;
 CREATE CONSTRAINT TRIGGER settings_entry_with_change AFTER INSERT ON cargo_phy.settings_change_entry
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_settings_entry_with_change();
+
+-- Every entry checks its change set again: the numbering and the stored loosening flag, at commit or, if a SET
+-- CONSTRAINTS made it immediate, at once; the last entry written sees them all. And an entry comes before the change set's
+-- approval, whatever is deferred: an automatic approval is checked against every entry.
+CREATE FUNCTION cargo_phy.check_settings_entry_at_commit() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  c cargo_phy.settings_change;
+BEGIN
+  SELECT * INTO c FROM cargo_phy.settings_change WHERE tenant_id = NEW.tenant_id AND change_id = NEW.change_id;
+  IF (SELECT count(*) <> max(e.entry_no) FROM cargo_phy.settings_change_entry e WHERE e.tenant_id = NEW.tenant_id AND e.change_id = NEW.change_id) THEN
+    RAISE EXCEPTION 'cargo_phy: settings change set %/% skips an entry number', NEW.tenant_id, NEW.change_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'settings_change_entries';
+  END IF;
+  IF c.loosening IS DISTINCT FROM cargo_phy.settings_loosening(NEW.tenant_id, NEW.change_id) THEN
+    RAISE EXCEPTION 'cargo_phy: settings change set %/% is stored as %loosening, and its entries say otherwise', NEW.tenant_id, NEW.change_id,
+      CASE WHEN c.loosening THEN '' ELSE 'not ' END USING ERRCODE = 'check_violation', CONSTRAINT = 'settings_change_loosening_flag';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER settings_entry_checks AFTER INSERT ON cargo_phy.settings_change_entry
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_settings_entry_at_commit();
+
+CREATE FUNCTION cargo_phy.check_settings_entry_before_approval() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF EXISTS (SELECT 1 FROM cargo_phy.settings_approval a WHERE a.tenant_id = NEW.tenant_id AND a.change_id = NEW.change_id) THEN
+    RAISE EXCEPTION 'cargo_phy: settings change set %/% is approved; its entries were written before', NEW.tenant_id, NEW.change_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'settings_entry_before_approval';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER settings_entry_before_approval BEFORE INSERT ON cargo_phy.settings_change_entry
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_settings_entry_before_approval();
 
 -- A proposal takes the tenant's lock.
 CREATE FUNCTION cargo_phy.lock_settings() RETURNS trigger LANGUAGE plpgsql AS $fn$

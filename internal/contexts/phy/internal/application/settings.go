@@ -213,32 +213,38 @@ func unknownChange(id string) error {
 	return fmt.Errorf("%w: change set %s; list the tenant's change sets (ListPhySettingsChanges) for the IDs", bentorepo.ErrNotFound, id)
 }
 
-// TolerancesAt reads the tolerances in force at a time for a check PHY records, inside the check's own transaction: it
-// takes the tenant's settings lock in shared mode (a settings command stamps its time under the exclusive lock, so one
-// committed before the lock was granted is stamped before the check's time, and one that waited for the check after it)
-// and reads the ledger as of that time, or as of the latest time the ledger records when the clock is behind it. With no
-// settings store wired, the defaults are answered, version 0.
-func (d Deps) TolerancesAt(ctx context.Context, tenant phy.TenantID, at time.Time) (Tolerances, error) {
+// TolerancesNow reads the tolerances for a check PHY records, inside the check's own transaction, and answers the time
+// the check is to be recorded at: it takes the tenant's settings lock in shared mode, then reads PHY's clock, so that a
+// settings command (which stamps its time under the exclusive lock) committed before the lock was granted is stamped
+// before that time and one that waited for the check after it; the time is no earlier than notBefore (the time the
+// command began) nor than the latest time the ledger records (a clock behind a change already committed). The check is
+// recorded at that time, and the tolerances are the ones in force then (SEA's DecisionSettings). With no settings store
+// wired, the defaults are answered, version 0.
+func (d Deps) TolerancesNow(ctx context.Context, tenant phy.TenantID, notBefore time.Time) (Tolerances, time.Time, error) {
 	cat := PhySettingsCatalogue()
 	if d.Settings == nil {
-		cfg, _, err := settings.NewLedger(nil).ConfigAt(cat, settings.TenantScope, at)
-		return tolerancesOf(cfg, 0), err
+		cfg, _, err := settings.NewLedger(nil).ConfigAt(cat, settings.TenantScope, notBefore)
+		return tolerancesOf(cfg, 0), notBefore, err
 	}
 	if err := d.Settings.LockShared(ctx, tenant); err != nil {
-		return Tolerances{}, err
+		return Tolerances{}, time.Time{}, err
+	}
+	at := d.Clock.Now().UTC().Truncate(time.Microsecond)
+	if at.Before(notBefore) {
+		at = notBefore
 	}
 	ledger, err := d.Settings.Load(ctx, tenant)
 	if err != nil {
-		return Tolerances{}, err
+		return Tolerances{}, time.Time{}, err
 	}
 	if latest := ledger.Latest(); latest.After(at) {
 		at = latest
 	}
 	cfg, version, err := ledger.ConfigAt(cat, settings.TenantScope, at)
 	if err != nil {
-		return Tolerances{}, inPhyWords(err)
+		return Tolerances{}, time.Time{}, inPhyWords(err)
 	}
-	return tolerancesOf(cfg, version), nil
+	return tolerancesOf(cfg, version), at, nil
 }
 
 // SettingsInForce is the settings at a time, with the version in force.

@@ -322,10 +322,8 @@ func (s state) config(cat *Catalogue, chain Chain) Config {
 	for _, it := range cat.Items {
 		v := s.setting(it, chain)
 		if len(chain) > 1 && v.Set && v.From != chain[len(chain)-1] {
-			floor := s.setting(it, chain[len(chain)-1:])
-			rv, _ := it.Rank(v.Value)
-			rf, _ := it.Rank(floor.Value)
-			v.Exception = rv > rf
+			// looser than the tenant's: further along, or the same value with a parameter that lets more through
+			v.Exception = looser(it, v.Value, v.Param, s.setting(it, chain[len(chain)-1:]))
 		}
 		out[it.Key] = v
 	}
@@ -380,9 +378,8 @@ func (l *Ledger) Exceptions(cat *Catalogue, at time.Time) []Exception {
 		if !ok {
 			continue
 		}
-		rv, _ := it.Rank(e.Value)
 		tenant := st.setting(it, Chain{TenantScope})
-		if rt, _ := it.Rank(tenant.Value); rv > rt {
+		if looser(it, e.Value, e.Param, tenant) {
 			out = append(out, Exception{Scope: k.scope, Key: k.key, Value: e.Value, TenantValue: tenant.Value, ChangeID: e.change})
 		}
 	}

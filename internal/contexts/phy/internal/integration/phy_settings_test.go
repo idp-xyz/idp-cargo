@@ -137,7 +137,11 @@ func TestPhySettingsDatabaseRules(t *testing.T) {
 	run := func(stmts ...string) error {
 		return f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 			for _, s := range stmts {
-				if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+				var args []any
+				if strings.Contains(s, "$1") {
+					args = append(args, f.tenant)
+				}
+				if _, err := e.Exec(ctx, s, args...); err != nil {
 					return err
 				}
 			}
@@ -192,6 +196,18 @@ func TestPhySettingsDatabaseRules(t *testing.T) {
 		"an approval by the proposer":           {[]string{approval("L1", "sup", false)}, "23514 settings_approval_other_actor"},
 		"an entry written after its change set": {[]string{entry("L1", 2, "TENANT", "phy.P2", "EXACT", "NULL")}, "23514 settings_entry_with_change"},
 		"a change set without entries":          {[]string{change("R1", false)}, "23514 settings_change_entries"},
+		"a version skipped": {[]string{change("R1", false), entry("R1", 1, "TENANT", "phy.P2", "EXACT", "NULL"),
+			strings.Replace(approval("R1", "sup", true), "(SELECT coalesce(max(version_no),0)+1 FROM cargo_phy.settings_approval WHERE tenant_id=$1)", "9", 1)},
+			"23514 settings_versions_consistent"},
+		// the checks are not escaped by writing the entries after a deferred check was run early (the review of V2.120)
+		"an entry after the change set's approval": {[]string{change("R1", false), entry("R1", 1, "TENANT", "phy.P2", "EXACT", "NULL"),
+			approval("R1", "sup", true), entry("R1", 2, "TENANT", "phy.P1", "PERCENT", "10000")}, "23514 settings_entry_before_approval"},
+		"the flag checked early, then the approval before the entry": {[]string{"SET CONSTRAINTS cargo_phy.settings_change_loosening_flag IMMEDIATE", change("R1", false),
+			approval("R1", "sup", true), entry("R1", 1, "TENANT", "phy.P1", "PERCENT", "10000")}, "23514 settings_entry_before_approval"},
+		"the flag checked early, then a loosening entry": {[]string{"SET CONSTRAINTS cargo_phy.settings_change_loosening_flag IMMEDIATE", change("R1", false),
+			entry("R1", 1, "TENANT", "phy.P1", "PERCENT", "10000")}, "23514 settings_change_loosening_flag"},
+		"the numbering checked early, then a gap": {[]string{change("R1", false), entry("R1", 1, "TENANT", "phy.P2", "EXACT", "NULL"),
+			"SET CONSTRAINTS cargo_phy.settings_change_entries IMMEDIATE", entry("R1", 3, "TENANT", "phy.P3", "EXACT", "NULL")}, "23514 settings_change_entries"},
 		"a receipt of a consolidation with a settings version": {[]string{`INSERT INTO cargo_phy.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,
             result_revision,result_consolidation_id,result_settings_version) VALUES ($1,'x',repeat('a',64),'Consolidation','C-1',1,'C-1',3)`},
 			"23514 command_receipt_settings_of_settings"},

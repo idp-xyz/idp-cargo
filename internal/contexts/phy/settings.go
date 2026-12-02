@@ -2,6 +2,7 @@ package phy
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
@@ -17,9 +18,14 @@ var (
 	_ api.SettingsQueries  = (*Module)(nil)
 )
 
+// settingsCommand names the command's kind in what is hashed: a refusal and a cancellation carry the same fields, and
+// one must not answer the other's receipt.
 func (m *Module) settingsCommand(tenant, actor, commandID, changeID string, action string, payload any) application.SettingsCommand {
 	return application.SettingsCommand{Scope: scope(tenant, actor), CommandID: commandID, ChangeID: changeID, Action: application.Action(action),
-		Payload: payload}
+		Payload: struct {
+			Kind    string
+			Command any
+		}{fmt.Sprintf("%T", payload), payload}}
 }
 
 func settingsReceipt(r application.Receipt, err error) (api.PhySettingsReceipt, error) {

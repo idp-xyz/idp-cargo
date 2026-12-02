@@ -60,7 +60,9 @@ func PhySettingsCatalogue() *settings.Catalogue {
 			Default:     ValueKilograms, DefaultParam: ptr(5), Values: []settings.Value{
 				{ID: ValueNoFloor, TitleZH: "不设下限", TitleEN: "no floor"},
 				{ID: ValueKilograms, TitleZH: "按千克设下限", TitleEN: "a floor in kilograms", Param: &settings.Param{Name: "floor",
-					TitleZH: "下限（千克）", TitleEN: "floor (kilograms)", Kinds: []string{settings.KindTenant}, LooserWhenHigher: true, Unit: "kilograms", Max: 1_000}}}},
+					TitleZH: "下限（千克）", TitleEN: "floor (kilograms)", Kinds: []string{settings.KindTenant}, LooserWhenHigher: true, Unit: "kilograms",
+					// a bound of the input, not a preset figure: no ULD's weighing tolerance comes near a tonne
+					Max: 1_000}}}},
 	}}
 }
 
