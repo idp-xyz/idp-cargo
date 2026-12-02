@@ -23,18 +23,18 @@ func TestAFormerSharePendingIsNotInTheJobsCostAndALossIs(t *testing.T) {
 	losses := []PoolLoss{{PoolID: "P-3", LineNo: 1, Voucher: "CLAIM-1", Amount: cny(10_000), Local: 10_000}}
 	left := fin.CostBasis{ConsolidationID: "C-1", FormerHouses: []fin.FormerHouseFacts{{ShipmentID: "SH-H03"}}}
 	live := fin.CostBasis{ConsolidationID: "C-2", Houses: []fin.HouseFacts{{ShipmentID: "SH-H03"}}}
-	got := SplitFormerShares(shares, losses, "SH-H03", map[string]fin.CostBasis{"C-1": left, "C-2": live})
+	got := SplitFormerShares(shares, losses, "SH-H03", map[string]fin.CostBasis{"C-1": left, "C-2": live}, nil)
 	if len(got.Former) != 2 || got.Former[0].LineNo != 1 || got.Former[1].LineNo != 2 || got.FormerTotal != 57_000 || len(got.Borne) != 1 || got.Borne[0].PoolID != "P-2" ||
 		len(got.Losses) != 1 || got.LossTotal != 10_000 || got.Cost != 20_001 {
 		t.Fatalf("the split: %+v", got)
 	}
 	// the same shares of another house of the consolidation: it did not leave, and bears them
-	other := SplitFormerShares(shares, nil, "SH-H01", map[string]fin.CostBasis{"C-1": left, "C-2": live})
+	other := SplitFormerShares(shares, nil, "SH-H01", map[string]fin.CostBasis{"C-1": left, "C-2": live}, nil)
 	if len(other.Former) != 0 || other.Cost != 67_001 || other.FormerTotal != 0 {
 		t.Fatalf("a house that did not leave: %+v", other)
 	}
 	// a share whose consolidation was not read is borne; PHY's answer is the caller's to get
-	if unread := SplitFormerShares(shares, nil, "SH-H03", nil); len(unread.Former) != 0 || unread.Cost != 67_001 {
+	if unread := SplitFormerShares(shares, nil, "SH-H03", nil, nil); len(unread.Former) != 0 || unread.Cost != 67_001 {
 		t.Fatalf("no basis read: %+v", unread)
 	}
 }

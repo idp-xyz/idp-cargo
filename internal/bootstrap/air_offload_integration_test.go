@@ -343,6 +343,28 @@ func TestTheOffloadedPiecesAreReplannedOnAnotherMasterWithEveryContext(t *testin
 		ExpectedRevision: d.execution("X-1").Revision, LineNo: lineA, Packs: 2, Reason: phyapi.ReversalOffloadedByForwarder,
 		Evidence: d.evidence("PVG-EASTERN", "RELEASE-2CT", 22), OccurredAt: d.hours(22)}))
 
+	// PHY's cost basis tells FIN what of A was taken back from the moment it is (V2.113), with nobody's cut yet, and
+	// nothing of B
+	houseA := func() phyapi.HouseCostBasis {
+		basis, err := d.phy.GetPhysicalCostBasis(ctx, phyapi.GetPhysicalCostBasis{TenantID: tenant, ConsolidationID: "C-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a phyapi.HouseCostBasis
+		for _, h := range basis.Houses {
+			if h.ShipmentID == "SH-A" {
+				a = h
+			} else if h.TakenBack != nil {
+				t.Fatalf("%s in the cost basis: %+v", h.ShipmentID, h.TakenBack)
+			}
+		}
+		return a
+	}
+	if a := houseA(); a.TakenBack == nil || a.TakenBack.Packs != 2 || a.TakenBack.GrossWeight.Unit != "GRM" || a.TakenBack.GrossWeight.Amount <= 0 ||
+		len(a.TakenBack.TakenBy) != 1 || a.TakenBack.TakenBy[0] != "ops-1" || !a.TakenBack.LastAt.Equal(d.hours(22)) || a.TakenBack.CutBy != "" || a.Packs != 6 || a.LoadedPacks != 4 {
+		t.Fatalf("A after the take-back: %+v %+v", a, a.TakenBack)
+	}
+
 	// PHY's closed C-1 does not take A's plan before FUL cuts it, nor a plan other than what is loaded
 	refresh := func(command string, h int) error {
 		m, err := d.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: tenant, ShipmentID: "SH-A"})
@@ -435,15 +457,9 @@ func TestTheOffloadedPiecesAreReplannedOnAnotherMasterWithEveryContext(t *testin
 			t.Errorf("%s: %v, want one of %v", tc.why, err, tc.constraints)
 		}
 	}
-	// PHY's cost basis tells FIN that A was cut to what flew (V2.113), and that B was not
-	basis, err := d.phy.GetPhysicalCostBasis(ctx, phyapi.GetPhysicalCostBasis{TenantID: tenant, ConsolidationID: "C-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, h := range basis.Houses {
-		if cut := h.Reduced != nil; cut != (h.ShipmentID == "SH-A") || (cut && (h.Reduced.TakenBackPacks != 2 || h.Reduced.ReducedBy != "ops-1" || h.Packs != 4)) {
-			t.Fatalf("%s in the cost basis: %+v", h.ShipmentID, h)
-		}
+	// and who cut A to what flew, once it is (V2.113)
+	if a := houseA(); a.TakenBack == nil || a.TakenBack.Packs != 2 || a.TakenBack.CutBy != "ops-1" || !a.TakenBack.CutAt.Equal(d.hours(24)) || a.Packs != 4 {
+		t.Fatalf("A after the cut: %+v %+v", a, a.TakenBack)
 	}
 	d.must(d.phy.ResolveLoadingDiscrepancy(ctx, phyapi.ResolveLoadingDiscrepancy{CommandID: "accept-offload", TenantID: tenant, ActorID: "ops-1",
 		ExecutionID: "X-1", ExpectedRevision: d.execution("X-1").Revision, DiscrepancyNo: d.offload("X-1"), Resolution: phyapi.ResolvedByAccepted,

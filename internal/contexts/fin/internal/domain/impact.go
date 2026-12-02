@@ -138,10 +138,11 @@ func (p *ConsolCostPool) PreviewChecks(now, after RuleSettings, basis CostBasis,
 	}
 	for _, la := range v.Lines {
 		for _, a := range la.Attributions {
-			if _, former := basis.Left(a.ShipmentID); a.Carried || !former {
+			f, former := basis.Left(a.ShipmentID)
+			if a.Carried || !former {
 				continue
 			}
-			share, found := p.formerShareLocal(la.LineNo, a)
+			share, found := p.atRisk(la, a, f)
 			was, will := checking(now, share, found), checking(after, share, found)
 			checked = checked || was || will
 			if was != will {

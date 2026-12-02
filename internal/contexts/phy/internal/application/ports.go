@@ -110,9 +110,6 @@ type House struct {
 	// since the house's entry began. Only the cost basis reads it (V2.95).
 	Reversal phy.ReworkRef
 	Unloaded bool
-	// TakenBack is the house's packs taken back from the carrier after a tender of the consolidation was closed (V2.113,
-	// for the cost basis): with a live entry that starts as a refresh, the house was cut to what flew.
-	TakenBack int64
 }
 
 // FormerHouse is a house whose latest entry in a consolidation ended by a detach, a transfer or the shipment's

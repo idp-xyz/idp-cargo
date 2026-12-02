@@ -39,8 +39,9 @@ func (p Physical) CostBasis(ctx context.Context, tenant fin.TenantID, consolidat
 			facts.Units = append(facts.Units, fin.HouseUnitFacts{UnitNo: u.UnitNo, LoadedPacks: u.LoadedPacks, LoadedGrossWeight: u.LoadedGrossWeight,
 				LoadedVolume: u.LoadedVolume})
 		}
-		if r := h.Reduced; r != nil { // cut to what flew after pieces were taken back from the carrier (PHY V2.112)
-			facts.Reduced = &fin.ReducedFacts{TakenBackPacks: r.TakenBackPacks, ReducedBy: r.ReducedBy, ReducedAt: r.ReducedAt.UTC()}
+		if t := h.TakenBack; t != nil { // pieces taken back from the carrier after the tender (PHY V2.113)
+			facts.TakenBack = &fin.TakenBackFacts{Packs: t.Packs, GrossWeight: t.GrossWeight, Volume: t.Volume, TakenBy: append([]string(nil), t.TakenBy...),
+				LastAt: t.LastAt.UTC(), CutBy: t.CutBy, CutAt: t.CutAt.UTC()}
 		}
 		out.Houses = append(out.Houses, facts)
 	}

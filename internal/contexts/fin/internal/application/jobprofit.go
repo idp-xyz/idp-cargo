@@ -23,12 +23,38 @@ type JobPoolCosts struct {
 	FormerTotal int64
 }
 
+// PoolLine names a cost line of a pool.
+type PoolLine struct {
+	PoolID string
+	LineNo int
+}
+
+// TakenBackParts are the parts of a house's pool shares for pieces taken back from the carrier that are pending
+// finance's attribution (FIN V2.113), by pool and line: what each pool's latest apportionments hold pending for the
+// house on PHY's basis of the pool's consolidation. A pool whose consolidation has no basis read has none.
+func TakenBackParts(pools map[string]*fin.ConsolCostPool, bases map[string]fin.CostBasis, shipment string) map[PoolLine]fin.Share {
+	out := map[PoolLine]fin.Share{}
+	for id, p := range pools {
+		b, read := bases[p.State().ConsolidationID]
+		if !read {
+			continue
+		}
+		for _, f := range p.FormerShares(b) {
+			if f.House.End == fin.EndTakenBack && f.Share.ShipmentID == shipment {
+				out[PoolLine{PoolID: id, LineNo: f.LineNo}] = f.Share
+			}
+		}
+	}
+	return out
+}
+
 // SplitFormerShares divides a job's pool shares into those it bears and its former shares: a share is a former share
 // when PHY's basis of its pool's consolidation lists the job's house among the houses that left it. A former share is
-// pending finance's confirmation: it is not part of the job's cost, and is listed apart. A re-routing loss the job
-// bears is part of it. bases are PHY's bases by consolidation; a share whose consolidation has none is borne (the
-// caller reads a basis for each).
-func SplitFormerShares(shares []PoolShare, losses []PoolLoss, shipment string, bases map[string]fin.CostBasis) JobPoolCosts {
+// pending finance's confirmation: it is not part of the job's cost, and is listed apart. Since V2.113 the part of a
+// share for pieces taken back from the carrier (parts, by pool and line) is pending in the same way: the share is borne
+// without it and the part is listed apart. A re-routing loss the job bears is part of it. bases are PHY's bases by
+// consolidation; a share whose consolidation has none is borne (the caller reads a basis for each).
+func SplitFormerShares(shares []PoolShare, losses []PoolLoss, shipment string, bases map[string]fin.CostBasis, parts map[PoolLine]fin.Share) JobPoolCosts {
 	var out JobPoolCosts
 	for _, s := range shares {
 		if b, read := bases[s.ConsolidationID]; read {
@@ -36,6 +62,12 @@ func SplitFormerShares(shares []PoolShare, losses []PoolLoss, shipment string, b
 				out.Former, out.FormerTotal = append(out.Former, s), out.FormerTotal+s.Local
 				continue
 			}
+		}
+		if part, pending := parts[PoolLine{PoolID: s.PoolID, LineNo: s.LineNo}]; pending && part.Amount > 0 {
+			f := s
+			f.Quantity, f.Amount.Minor, f.Local = part.Quantity, part.Amount, part.Local
+			out.Former, out.FormerTotal = append(out.Former, f), out.FormerTotal+part.Local
+			s.Quantity, s.Amount.Minor, s.Local = s.Quantity-part.Quantity, s.Amount.Minor-part.Amount, s.Local-part.Local
 		}
 		out.Borne, out.Cost = append(out.Borne, s), out.Cost+s.Local
 	}

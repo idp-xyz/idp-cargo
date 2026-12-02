@@ -825,22 +825,31 @@ type HouseCostBasis struct {
 	// house unloaded and loaded again in another container has it and has Units. It is part of no digest and does not
 	// change Revision.
 	UnloadedBy HouseUnloadedBy
-	// Reduced (V2.113) is set when the house was cut, in the CLOSED air consolidation, to the packs still loaded after
-	// packs of it were taken back from the carrier (the airline offloaded them and the forwarder re-planned them on
-	// another master, V2.112): Packs, GrossWeight and Volume are what remains, and the part that left is what FIN
-	// attributes. Nil for every other house.
-	Reduced *HouseReduced `json:",omitempty"`
+	// TakenBack (V2.113) is set when packs of the house were taken back from the carrier after a tender of the
+	// consolidation (the airline offloaded them and the forwarder re-plans them on another master, V2.112), from the
+	// moment they are taken back: what left, who took it back, and who cut the house to what flew once that was done.
+	// The loaded measures above are already without it. Nil for every other house. It is part of no digest and does not
+	// change Revision.
+	TakenBack *HouseTakenBack `json:",omitempty"`
 	// Units is what of the house is loaded in each load unit, in unit order: one entry for every unit whose stuffing
 	// holds live packs of the house. A house loaded only by tenders has none.
 	Units []HouseUnitLoad
 }
 
-// HouseReduced says a live house was cut to what flew after packs of it were taken back from the carrier: how many, and
-// when PHY took the cut plan (the business time of the house's live entry).
-type HouseReduced struct {
-	TakenBackPacks int64
-	ReducedBy      string
-	ReducedAt      time.Time
+// HouseTakenBack is what of a live house was taken back from the carrier after the tenders (V2.113): the packs, their
+// gross weight in grams (GRM) and their volume in cubic centimetres (CMQ, zero when a volume is not known), measured as
+// the house's loaded measures are (the measure as if they had not been taken back less the measure now); who took
+// them back (once each, in the order of their first take-back) and when the latest was (its business time); and who
+// cut the house to the packs that flew, when (the house's live entry, a refresh after the latest take-back), both
+// empty until then.
+type HouseTakenBack struct {
+	Packs       int64
+	GrossWeight kernel.Quantity
+	Volume      kernel.Quantity
+	TakenBy     []string
+	LastAt      time.Time
+	CutBy       string
+	CutAt       time.Time
 }
 
 // HouseUnloadedBy is a rework that unloaded a live house: the stuffing (ExecutionID), its number, the unit of the

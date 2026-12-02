@@ -131,8 +131,9 @@ type (
 		Unit       string `json:"unit,omitempty"`
 		Amount     int64  `json:"amount_minor"`
 		Local      int64  `json:"local_minor"`
-		InUnit     *bool  `json:"in_unit,omitempty"` // since V2.104, on a line of one container
-		LeftTo     []int  `json:"left_to_units"`     // since V2.104: a house that changed container (null for every other share)
+		TakenBack  int64  `json:"taken_back,omitempty"` // since V2.113
+		InUnit     *bool  `json:"in_unit,omitempty"`    // since V2.104, on a line of one container
+		LeftTo     []int  `json:"left_to_units"`        // since V2.104: a house that changed container (null for every other share)
 	}
 	closureRow struct {
 		No              int        `json:"closure_no"`
@@ -156,7 +157,8 @@ type (
 		Unit            string `json:"unit"`
 		Amount          int64  `json:"amount_minor"`
 		Local           int64  `json:"local_minor"`
-		InUnit          *bool  `json:"in_unit"` // since V2.104, on a line of one container
+		TakenBack       int64  `json:"taken_back"` // since V2.113
+		InUnit          *bool  `json:"in_unit"`    // since V2.104, on a line of one container
 		LeftTo          []int  `json:"left_to_units"`
 	}
 )
@@ -237,7 +239,7 @@ func scanPool(row pgx.Row, tenant fin.TenantID) (*fin.ConsolCostPool, int64, err
 			}
 			for _, sh := range f.Shares {
 				la.Shares = append(la.Shares, fin.Share{No: sh.No, ShipmentID: sh.ShipmentID, JobID: sh.JobID, Used: sh.Used, Quantity: sh.Quantity, Unit: sh.Unit,
-					Amount: sh.Amount, Local: sh.Local, InUnit: sh.InUnit, LeftTo: moveOf(sh.LeftTo)})
+					Amount: sh.Amount, Local: sh.Local, TakenBack: sh.TakenBack, InUnit: sh.InUnit, LeftTo: moveOf(sh.LeftTo)})
 			}
 			preview.Lines = append(preview.Lines, la)
 		}
@@ -268,7 +270,7 @@ func scanPool(row pgx.Row, tenant fin.TenantID) (*fin.ConsolCostPool, int64, err
 		for i := range a.Lines {
 			if a.Lines[i].LineNo == s.LineNo {
 				a.Lines[i].Shares = append(a.Lines[i].Shares, fin.Share{No: s.No, ShipmentID: s.ShipmentID, JobID: s.JobID, Used: s.Used, Quantity: s.Quantity,
-					Unit: s.Unit, Amount: s.Amount, Local: s.Local, InUnit: s.InUnit, LeftTo: moveOf(s.LeftTo)})
+					Unit: s.Unit, Amount: s.Amount, Local: s.Local, TakenBack: s.TakenBack, InUnit: s.InUnit, LeftTo: moveOf(s.LeftTo)})
 				placed = true
 			}
 		}
@@ -494,7 +496,7 @@ func writePool(ctx context.Context, q bentopg.Executor, p *fin.ConsolCostPool) e
 			}
 			for _, sh := range la.Shares {
 				f.Shares = append(f.Shares, figureShare{No: sh.No, ShipmentID: sh.ShipmentID, JobID: sh.JobID, Used: sh.Used, Quantity: sh.Quantity, Unit: sh.Unit,
-					Amount: sh.Amount, Local: sh.Local, InUnit: sh.InUnit, LeftTo: unitsOfMove(sh.LeftTo)})
+					Amount: sh.Amount, Local: sh.Local, TakenBack: sh.TakenBack, InUnit: sh.InUnit, LeftTo: unitsOfMove(sh.LeftTo)})
 			}
 			figures = append(figures, f)
 		}
@@ -538,8 +540,8 @@ func writePool(ctx context.Context, q bentopg.Executor, p *fin.ConsolCostPool) e
 			}
 			for _, sh := range la.Shares {
 				if err := exec(`INSERT INTO cargo_fin.pool_apportionment_share (tenant_id,pool_id,apportionment_no,line_no,share_no,shipment_id,job_id,
-                    used,quantity,unit,amount_minor,local_minor,in_unit,left_to_units) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, a.No, la.LineNo, sh.No,
-					sh.ShipmentID, sh.JobID, sh.Used, sh.Quantity, orNull(sh.Unit), sh.Amount, sh.Local, sh.InUnit, unitsArg(sh.LeftTo)); err != nil {
+                    used,quantity,unit,amount_minor,local_minor,in_unit,left_to_units,taken_back) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, a.No, la.LineNo, sh.No,
+					sh.ShipmentID, sh.JobID, sh.Used, sh.Quantity, orNull(sh.Unit), sh.Amount, sh.Local, sh.InUnit, unitsArg(sh.LeftTo), sh.TakenBack); err != nil {
 					return err
 				}
 			}

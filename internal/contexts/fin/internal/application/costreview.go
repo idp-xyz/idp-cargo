@@ -53,6 +53,9 @@ type ProfitRead struct {
 	Shares   []PoolShare
 	Losses   []PoolLoss
 	PoolRevs map[string]int64
+	// Pools are the pools the job has a share in, by id (since V2.113): the parts of its shares for pieces taken back from
+	// the carrier are read from them.
+	Pools map[string]*fin.ConsolCostPool
 }
 
 // ReadProfit reads, in the caller's transaction, what a job's profit is computed from. The caller says how the job is
@@ -68,9 +71,24 @@ func (d Deps) ReadProfit(ctx context.Context, tenant fin.TenantID, j *fin.Freigh
 	}
 	pools := PoolsOf(out.Shares, out.Losses)
 	if len(pools) > 0 {
-		out.PoolRevs, err = d.Pools.RevisionsOf(ctx, tenant, pools)
+		if out.PoolRevs, err = d.Pools.RevisionsOf(ctx, tenant, pools); err != nil {
+			return out, err
+		}
 	}
-	return out, err
+	out.Pools = map[string]*fin.ConsolCostPool{}
+	for _, id := range PoolsOf(out.Shares, nil) {
+		if out.Pools[id], _, err = d.Pools.Read(ctx, tenant, id); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// Costs divides what was read into what the job bears and what is pending, with PHY's bases (one for the consolidation
+// of each share): SplitFormerShares, with the parts of its shares for pieces taken back (TakenBackParts).
+func (p ProfitRead) Costs(bases map[string]fin.CostBasis) JobPoolCosts {
+	shipment := p.Job.State().ShipmentID
+	return SplitFormerShares(p.Shares, p.Losses, shipment, bases, TakenBackParts(p.Pools, bases, shipment))
 }
 
 // PoolsOf lists the pools the shares and the losses are in, once each, in id order.
@@ -88,8 +106,7 @@ func PoolsOf(shares []PoolShare, losses []PoolLoss) []string {
 
 // Figures computes the profit of what was read, with PHY's bases (one for the consolidation of each share).
 func (p ProfitRead) Figures(bases map[string]fin.CostBasis) JobProfitFigures {
-	costs := SplitFormerShares(p.Shares, p.Losses, p.Job.State().ShipmentID, bases)
-	return ProfitOf(p.Job, p.Revision, p.Rules, costs, p.PoolRevs)
+	return ProfitOf(p.Job, p.Revision, p.Rules, p.Costs(bases), p.PoolRevs)
 }
 
 // RequestCostReview asks for the review of a loss-making job; Subject is the job. The receipt's subject is the request
