@@ -11078,7 +11078,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.114"
+    "version": "2.115"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -28786,6 +28786,204 @@
           "platform"
         ],
         "x-calls": "FollowBookingChangeInOneStep"
+      }
+    },
+    "/v1/operations/replan-offloaded": {
+      "post": {
+        "operationId": "platform.ReplanOffloadedInOneStep",
+        "parameters": [
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "gross_weight": {
+                    "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "new_shipment_id": {
+                    "type": "string"
+                  },
+                  "obligation_id": {
+                    "type": "string"
+                  },
+                  "obligation_version": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "packs": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "rest_gross_weight": {
+                    "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "rest_packs": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "rest_volume": {
+                    "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "shipment_id": {
+                    "type": "string"
+                  },
+                  "to_consolidation_id": {
+                    "type": "string"
+                  },
+                  "volume": {
+                    "$ref": "#/components/schemas/kernel.Quantity"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ful.ExecutionOperation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Re-plan the pieces the airline offloaded on another master in one step, once taken back: the house keeps what flew, the offload is accepted",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ReplanOffloadedInOneStep"
+      }
+    },
+    "/v1/operations/short-ship": {
+      "post": {
+        "operationId": "platform.ShortShipInOneStep",
+        "parameters": [
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "gross_weight": {
+                    "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "new_shipment_id": {
+                    "type": "string"
+                  },
+                  "obligation_id": {
+                    "type": "string"
+                  },
+                  "obligation_version": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "packs": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "rest_gross_weight": {
+                    "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "rest_packs": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "rest_volume": {
+                    "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "shipment_id": {
+                    "type": "string"
+                  },
+                  "to_consolidation_id": {
+                    "type": "string"
+                  },
+                  "volume": {
+                    "$ref": "#/components/schemas/kernel.Quantity"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ful.ExecutionOperation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Short-ship a house before the tender in one step: it keeps the pieces that stay, the rest becomes a shipment of its own attached to another consolidation",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ShortShipInOneStep"
       }
     },
     "/v1/operations/{operation_id}": {

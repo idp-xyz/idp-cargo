@@ -202,6 +202,12 @@ func TestOneStepOperationRecordsPastFULOnPostgres(t *testing.T) {
 		{"a change of consolidation names the one it leaves", "execution_operation_subject", "23514",
 			[]string{`INSERT INTO cargo_ful.execution_operation (tenant_id,operation_id,kind,request_sha256,requested_by,requested_at,entered_at,to_consolidation_id,
               booking_id,state) VALUES ($1,'R-7','CHANGE_CONSOLIDATION','` + shaA + `','ops-1',now(),now(),'C-2','BK-1','RUNNING')`}},
+		{"an attach names no other consolidation (since V2.115 a split may)", "execution_operation_subject", "23514",
+			[]string{`INSERT INTO cargo_ful.execution_operation (tenant_id,operation_id,kind,request_sha256,requested_by,requested_at,entered_at,consolidation_id,
+              to_consolidation_id,state) VALUES ($1,'R-8','ATTACH','` + shaA + `','ops-1',now(),now(),'C-1','C-2','RUNNING')`}},
+		{"a split names no other consolidation than another one", "execution_operation_subject", "23514",
+			[]string{`INSERT INTO cargo_ful.execution_operation (tenant_id,operation_id,kind,request_sha256,requested_by,requested_at,entered_at,consolidation_id,
+              to_consolidation_id,state) VALUES ($1,'R-10','REPLAN_OFFLOADED','` + shaA + `','ops-1',now(),now(),'C-1','C-1','RUNNING')`}},
 		{"an operation is done when its steps are", "execution_operation_state_matches_steps", "23514",
 			[]string{`UPDATE cargo_ful.execution_operation SET state='DONE',revision=revision+1 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
 	} {
@@ -218,9 +224,18 @@ func TestOneStepOperationRecordsPastFULOnPostgres(t *testing.T) {
 			t.Errorf("%s: %v, want %s %s", tc.why, err, tc.state, tc.constraint)
 		}
 	}
-	// the controls: an operation written with its steps, its first step issued and done, are taken
+	// the controls: an operation written with its steps, its first step issued and done, are taken; a short-shipment (V2.115)
+	// names the consolidation the rest goes to and has a step of COM's
 	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 		for _, sql := range []string{op("R-6", "ATTACH"), step("R-6", 1, "PLANNED", 0), set("R-6", 1, issue), set("R-6", 1, `state='DONE'`),
+			`INSERT INTO cargo_ful.execution_operation (tenant_id,operation_id,kind,request_sha256,requested_by,requested_at,entered_at,consolidation_id,
+              to_consolidation_id,state) VALUES ($1,'R-9','SHORT_SHIP','` + shaA + `','ops-1',now(),now(),'C-1','C-2','RUNNING')`,
+			`INSERT INTO cargo_ful.execution_operation_step (tenant_id,operation_id,step_no,module,command,subject,state,attempt,changed_at,entered_at)
+              VALUES ($1,'R-9',1,'COM','ReserveObligationForFulfillment','SH-1B','PLANNED',0,now(),now())`,
+			`INSERT INTO cargo_ful.execution_operation (tenant_id,operation_id,kind,request_sha256,requested_by,requested_at,entered_at,consolidation_id,
+              state) VALUES ($1,'R-11','REPLAN_OFFLOADED','` + shaA + `','ops-1',now(),now(),'C-1','RUNNING')`,
+			`INSERT INTO cargo_ful.execution_operation_step (tenant_id,operation_id,step_no,module,command,subject,state,attempt,changed_at,entered_at)
+              VALUES ($1,'R-11',1,'FUL','ChangeShipmentPart','SH-1','PLANNED',0,now(),now())`,
 			`UPDATE cargo_ful.execution_operation SET state='DONE',revision=revision+1 WHERE tenant_id=$1 AND operation_id='R-6'`} {
 			if _, err := e.Exec(ctx, sql, f.tenant); err != nil {
 				return err
