@@ -116,3 +116,15 @@ func TestACatalogueChecksItsDefaultParameter(t *testing.T) {
 		t.Fatal("a catalogue's version does not name its default parameter or its unit")
 	}
 }
+
+// Two values a later catalogue no longer lists compare by rank only, as before V2.120: neither is looser, and nothing
+// is read from the catalogue for them (the re-check of V2.120's review).
+func TestValuesNoLongerListedCompareByRankOnly(t *testing.T) {
+	it := tolerance().Items[0]
+	if looser(it, "GONE", amount(9), Setting{Value: "GONE", Param: amount(1)}) || looser(it, "GONE", nil, Setting{Value: "ALSO_GONE"}) {
+		t.Fatal("an unlisted value is looser than another")
+	}
+	if !looser(it, "EXACT", nil, Setting{Value: "GONE"}) || looser(it, "GONE", nil, Setting{Value: "EXACT"}) {
+		t.Fatal("a listed value against an unlisted one: by rank, as before")
+	}
+}

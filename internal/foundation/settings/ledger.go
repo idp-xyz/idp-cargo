@@ -397,7 +397,7 @@ func (l *Ledger) Exceptions(cat *Catalogue, at time.Time) []Exception {
 func looser(it Item, value string, param *int64, cur Setting) bool {
 	nr, _ := it.Rank(value)
 	cr, _ := it.Rank(cur.Value)
-	if nr != cr {
+	if nr != cr || nr < 0 { // a value the catalogue no longer lists has no parameter to compare: by rank only, as before V2.120
 		return nr > cr
 	}
 	p := it.Values[nr].Param
