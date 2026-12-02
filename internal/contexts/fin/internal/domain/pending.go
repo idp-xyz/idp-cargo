@@ -108,7 +108,7 @@ func (p *ConsolCostPool) PendingItemsUnder(rules RuleSettings, basis CostBasis) 
 				money(currency, la.ToAllocate), after)
 			out = append(out, item)
 		case pendingFormerShare:
-			for _, s := range formerSharesOf(la, basis) {
+			for _, s := range p.formerSharesOf(la, basis) {
 				out = append(out, p.formerShareItem(rules, item, s, basis, closed, after))
 			}
 		case pendingLineNotApportioned, pendingLineNotOnBasis:
@@ -163,7 +163,7 @@ func (p *ConsolCostPool) PendingItemsUnder(rules RuleSettings, basis CostBasis) 
 // that unloaded the house and the one who ended its place in the consolidation (as the submission refuses them). Under
 // F8 DEFAULT_TO_REMAINING (since V2.98) it says what a preview that states nothing for the house will do.
 func (p *ConsolCostPool) formerShareItem(rules RuleSettings, base PendingItem, s Share, basis CostBasis, closed bool, after string) PendingItem {
-	f, _ := basis.Former(s.ShipmentID)
+	f, _ := basis.Left(s.ShipmentID)
 	base.ShipmentID, base.Amount, base.Local = s.ShipmentID, s.Amount, s.Local
 	who := "Whoever ended its place in the consolidation (" + f.EndedBy + ")"
 	if f.ReworkAskedBy != "" {
@@ -177,9 +177,18 @@ func (p *ConsolCostPool) formerShareItem(rules RuleSettings, base PendingItem, s
 	}
 	base.Message = fmt.Sprintf("house %s left the consolidation (%s) and holds a former share of %s on line %d, which is the loss it bears unless it is "+
 		"attributed otherwise; to attribute it, %s%s (FINANCE). %s cannot submit it.", s.ShipmentID, f.End, money(base.Currency, s.Amount), base.LineNo, after, way, who)
+	if t := basis.takenBack(s.ShipmentID); f.End == EndTakenBack && t != nil { // since V2.113: the house is still in the consolidation
+		who = "Whoever took the pieces back (" + strings.Join(t.TakenBy, ", ") + ")"
+		if f.EndedBy != "" {
+			who += " and whoever cut the house to the pieces that flew (" + f.EndedBy + ")"
+		}
+		base.Message = fmt.Sprintf("pieces of house %s were taken back from the carrier (%d packs in all); the part of its share on line %d for those not attributed yet, %s, "+
+			"is pending finance's attribution: the house's loss, the consolidation's exception cost, or the cargo that remains; to attribute it, %s%s (FINANCE). %s cannot submit it.",
+			s.ShipmentID, t.Packs, base.LineNo, money(base.Currency, s.Amount), after, way, who)
+	}
 	if rules.F8 == F8DefaultToRemaining {
 		base.Message += fmt.Sprintf(" Under F8 DEFAULT_TO_REMAINING a preview of the line that states nothing for house %s attributes it by default: loss 0 and exception "+
-			"cost 0, no party and no voucher, so its whole former share goes to the cargo that remains (to be allocated if no house is live); the bars of F1 and F2 "+
+			"cost 0, no party and no voucher, so its whole former share (or the part pending) goes to the cargo that remains (to be allocated if no house is live); the bars of F1 and F2 "+
 			"apply to it as to a stated attribution.", s.ShipmentID)
 	}
 	return base

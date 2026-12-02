@@ -277,6 +277,12 @@ func (m *Module) GetConsolProfit(ctx context.Context, q api.GetConsolProfit) (ap
 			pending int64 // a former share pending, counted in pool under F6 INCLUDED_MARKED
 		}
 		byShipment := map[string]*house{}
+		parts := map[string]int64{} // since V2.113: the parts of shares for pieces taken back, pending as a former share is, by line and house
+		for _, f := range pool.FormerShares(basis) {
+			if f.House.End == domain.EndTakenBack {
+				parts[fmt.Sprintf("%d/%s", f.LineNo, f.Share.ShipmentID)] = f.Share.Local
+			}
+		}
 		for _, l := range st.Lines {
 			_, cost := pool.LineCost(l.No)
 			pooled += cost
@@ -315,9 +321,17 @@ func (m *Module) GetConsolProfit(ctx context.Context, q api.GetConsolProfit) (ap
 					}
 					continue
 				}
+				part := parts[fmt.Sprintf("%d/%s", l.No, s.ShipmentID)]
+				if s.Used && part > 0 { // pending finance's confirmation as a former share is (F6)
+					former += part
+					if rules.F6 == domain.F6IncludedMarked {
+						byShipment[s.ShipmentID].pool += part
+						byShipment[s.ShipmentID].pending += part
+					}
+				}
 				if s.Used { // a house left out carries nothing of the line
-					apportioned += s.Local
-					byShipment[s.ShipmentID].pool += s.Local
+					apportioned += s.Local - part
+					byShipment[s.ShipmentID].pool += s.Local - part
 				}
 			}
 		}

@@ -440,7 +440,7 @@ func (m *Module) GetJobProfit(ctx context.Context, q api.GetJobProfit) (api.JobP
 		return api.JobProfit{}, classify(err)
 	}
 	j := read.Job
-	costs := application.SplitFormerShares(read.Shares, read.Losses, j.State().ShipmentID, bases)
+	costs := read.Costs(bases)
 	f := application.ProfitOf(j, read.Revision, read.Rules, costs, read.PoolRevs)
 	p := j.Profit()
 	money := func(n int64) kernel.Money { return kernel.Money{Currency: p.Currency, Minor: n} }

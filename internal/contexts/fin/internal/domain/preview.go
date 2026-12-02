@@ -379,6 +379,10 @@ func (p *ConsolCostPool) fingerprintUnder(settingsVersion int, basis CostBasis, 
 		facts[fmt.Sprintf("house.%q", h.ShipmentID)] = fmt.Sprintf("job %q packs %d weight %s volume %s loaded_packs %d loaded_weight %s loaded_volume %s units %s",
 			jobs[h.ShipmentID], h.Packs, quantityText(h.GrossWeight), quantityText(h.Volume), h.LoadedPacks, quantityText(h.LoadedGrossWeight),
 			quantityText(h.LoadedVolume), strings.Join(units, ","))
+		if t := h.TakenBack; t != nil { // since V2.113: a take-back after the preview changes what it must attribute
+			facts[fmt.Sprintf("house.%q", h.ShipmentID)] += fmt.Sprintf(" taken_back %d:%s:%s by %s last %s cut %q %s", t.Packs, quantityText(t.GrossWeight),
+				quantityText(t.Volume), strings.Join(t.TakenBy, ","), t.LastAt.UTC().Format(time.RFC3339Nano), t.CutBy, t.CutAt.UTC().Format(time.RFC3339Nano))
+		}
 	}
 	for _, la := range lines {
 		l := p.state.Lines[la.LineNo-1]

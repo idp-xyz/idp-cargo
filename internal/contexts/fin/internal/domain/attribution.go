@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math/big"
@@ -115,6 +116,35 @@ type FormerShare struct {
 	House  FormerHouseFacts
 }
 
+// EndTakenBack is the end of a house that left the consolidation in part (since V2.113): pieces of it were taken back
+// from the carrier after the tender of its air consolidation (the airline offloaded them and the forwarder re-plans them
+// on another master as a shipment of their own). The house stays live; the part of its share for what was taken back
+// is a former share.
+const EndTakenBack = "TAKEN_BACK"
+
+// Left is the house that left the consolidation, wholly (Former) or in part (a live house PHY reports pieces of as
+// taken back from the carrier: End EndTakenBack, EndedBy who cut it to the pieces that flew, empty until someone has,
+// and EndedAt when the latest pieces were taken back): those finance attributes a former share of.
+func (b CostBasis) Left(shipment string) (FormerHouseFacts, bool) {
+	if f, ok := b.Former(shipment); ok {
+		return f, true
+	}
+	if t := b.takenBack(shipment); t != nil {
+		return FormerHouseFacts{ShipmentID: shipment, End: EndTakenBack, EndedBy: t.CutBy, EndedAt: t.LastAt}, true
+	}
+	return FormerHouseFacts{}, false
+}
+
+// takenBack is what PHY reports taken back from the carrier of a live house; nil when nothing.
+func (b CostBasis) takenBack(shipment string) *TakenBackFacts {
+	for _, h := range b.Houses {
+		if h.ShipmentID == shipment {
+			return h.TakenBack
+		}
+	}
+	return nil
+}
+
 // Former is the house PHY lists as having left the consolidation, if it does.
 func (b CostBasis) Former(shipment string) (FormerHouseFacts, bool) {
 	for _, f := range b.FormerHouses {
@@ -126,15 +156,186 @@ func (b CostBasis) Former(shipment string) (FormerHouseFacts, bool) {
 }
 
 // formerSharesOf are the used shares of an apportioned line that belong to houses the basis lists as former houses and
-// bear something: those pending finance's confirmation, in share order.
-func formerSharesOf(la LineApportionment, basis CostBasis) []Share {
+// bear something, and (since V2.113) the parts of used shares for pieces taken back from the carrier since the share
+// was divided (takenBackPart), less what the line's cost fell since it was apportioned (the airline corrected its charge
+// to what flew: in the owner's scenario 2 there is then no share to attribute): those pending finance's confirmation, in
+// share order. The fall is divided over the parts in proportion, rounded down, the minor units left one by one in share
+// order; a part it covers is not pending.
+func (p *ConsolCostPool) formerSharesOf(la LineApportionment, basis CostBasis) []Share {
 	var out []Share
+	var parts []int
 	for _, s := range la.Shares {
-		if _, former := basis.Former(s.ShipmentID); former && s.Used && s.Amount > 0 {
+		if !s.Used || s.Amount <= 0 {
+			continue
+		}
+		if _, former := basis.Former(s.ShipmentID); former {
 			out = append(out, s)
+		} else if part, ok := p.takenBackPart(la, s, basis); ok {
+			parts = append(parts, len(out))
+			out = append(out, part)
 		}
 	}
-	return out
+	if len(parts) == 0 {
+		return out
+	}
+	// the fall since the earliest of the parts' houses' latest take-back: a revision made before it is no correction for it
+	since := basis.takenBack(out[parts[0]].ShipmentID).LastAt
+	for _, i := range parts[1:] {
+		if at := basis.takenBack(out[i].ShipmentID).LastAt; at.Before(since) {
+			since = at
+		}
+	}
+	cost, _ := p.LineCost(la.LineNo)
+	fell := p.lineCostAt(la.LineNo, since) - cost
+	if fell <= 0 {
+		return out
+	}
+	var sum int64
+	for _, i := range parts {
+		sum += out[i].Amount
+	}
+	cuts := make([]int64, len(parts))
+	given := int64(0)
+	for k, i := range parts {
+		cuts[k] = min(partOf(min(fell, sum), out[i].Amount, sum), out[i].Amount)
+		given += cuts[k]
+	}
+	for k := 0; given < min(fell, sum); k = (k + 1) % len(parts) {
+		if out[parts[k]].Amount > cuts[k] {
+			cuts[k]++
+			given++
+		}
+	}
+	gone := map[int]bool{}
+	for k, i := range parts {
+		left := out[i].Amount - cuts[k]
+		out[i].Local = partOf(out[i].Local, left, out[i].Amount)
+		out[i].Amount = left
+		gone[i] = left == 0
+	}
+	kept := out[:0]
+	for i, s := range out {
+		if !gone[i] {
+			kept = append(kept, s)
+		}
+	}
+	return kept
+}
+
+// lineCostAt is the cost of a line, in its currency, under its latest version made at or before at (the first version
+// when none was).
+func (p *ConsolCostPool) lineCostAt(lineNo int, at time.Time) int64 {
+	versions := p.state.Lines[lineNo-1].Versions
+	cost := versions[0].Amount.Minor
+	for _, v := range versions {
+		if !v.At.After(at) {
+			cost = v.Amount.Minor
+		}
+	}
+	return cost
+}
+
+// takenBackPart is the part of a used share for pieces of the house taken back from the carrier since the share was
+// divided (since V2.113): the share in the proportion, under the line's method, of what was taken back since (what PHY
+// reports taken back now, less what the share had seen, Share.TakenBack) to the quantity the share was divided on, at
+// most all of it, rounded down; its quantity is what was taken back since. A house with nothing taken back since, or a
+// line divided by a method a take-back does not change, has none.
+func (p *ConsolCostPool) takenBackPart(la LineApportionment, s Share, basis CostBasis) (Share, bool) {
+	i := slices.IndexFunc(basis.Houses, func(h HouseFacts) bool { return h.ShipmentID == s.ShipmentID })
+	if i < 0 || s.Quantity <= 0 {
+		return Share{}, false
+	}
+	since := takenBackQuantity(la.Method, p.state.Mode, basis.Houses[i]) - s.TakenBack
+	if since <= 0 {
+		return Share{}, false
+	}
+	part := s
+	part.Quantity = min(since, s.Quantity)
+	part.Amount, part.Local = partOf(s.Amount, part.Quantity, s.Quantity), partOf(s.Local, part.Quantity, s.Quantity)
+	return part, part.Amount > 0
+}
+
+// takenBackQuantity is what the pieces PHY reports taken back from the carrier of a house took off its quantity under
+// a line's method (since V2.113): the quantity of the house loaded with them less its quantity loaded now, so that under
+// CHARGEABLE it is what the house's chargeable weight fell by (the pieces' own chargeable weight can be more), and
+// successive take-backs add up. Zero when nothing was taken back, outside an air pool (the owner's decision covers air),
+// and for a method a take-back does not change: per shipment (the house is still one shipment), by revenue, by hand,
+// retained, and the container methods.
+func takenBackQuantity(method, mode string, h HouseFacts) int64 {
+	t := h.TakenBack
+	if t == nil || mode != PoolModeAir || !slices.Contains([]string{MethodPieces, MethodGrossWeight, MethodVolume, MethodChargeable}, method) {
+		return 0
+	}
+	g, errG := grams(h.LoadedGrossWeight)
+	gb, errGB := grams(t.GrossWeight)
+	cc, errC := cubicCm(h.LoadedVolume)
+	cb, errCB := cubicCm(t.Volume)
+	if errors.Join(errG, errGB, errC, errCB) != nil {
+		return 0
+	}
+	loaded := func(packs, g, cc int64) HouseFacts {
+		return HouseFacts{ShipmentID: h.ShipmentID, LoadedPacks: packs, LoadedGrossWeight: kernel.Quantity{Unit: "GRM", Amount: g},
+			LoadedVolume: kernel.Quantity{Unit: "CMQ", Amount: cc}}
+	}
+	q, _, err := methodQuantities(method, mode, BasisActual, []HouseFacts{loaded(h.LoadedPacks+t.Packs, g+gb, cc+cb), loaded(h.LoadedPacks, g, cc)}, nil)
+	if err != nil {
+		return 0 // nothing measured under the method: methodQuantities refuses a basis of nothing
+	}
+	return max(q[0]-q[1], 0)
+}
+
+// takenBackAtRisk is the amount an attribution of a house with pieces taken back answers, in the functional currency,
+// which F1's threshold reads (since V2.113): the parts of the house's shares on the line for what was taken back, each
+// counted where an apportionment's share saw more of it than the share before it under the same method, and last the
+// part pending now on the share in force, which the preview answers; before any fall of the line's cost, so the amount
+// at risk is never understated. found is false when no part was answered, or when the line's method changed at an
+// apportionment that saw a take-back (what it answered is not known in one unit).
+func (p *ConsolCostPool) takenBackAtRisk(preview LineApportionment, shipment string, basis CostBasis) (total int64, found bool) {
+	var prev *Share
+	var prevLA LineApportionment
+	unknown := false
+	for _, a := range p.state.Apportionments {
+		for _, la := range a.Lines {
+			i := slices.IndexFunc(la.Shares, func(s Share) bool { return s.ShipmentID == shipment })
+			if la.LineNo != preview.LineNo || i < 0 {
+				continue
+			}
+			s := la.Shares[i]
+			switch {
+			case prev != nil && la.Method == prevLA.Method && s.TakenBack > prev.TakenBack:
+				total += partOf(prev.Local, min(s.TakenBack-prev.TakenBack, prev.Quantity), prev.Quantity)
+				found = true
+			case prev != nil && la.Method != prevLA.Method && s.TakenBack > 0:
+				unknown = true
+			}
+			prev, prevLA = nil, la
+			if s.Used && s.Amount > 0 && s.Quantity > 0 {
+				prev = &s
+			}
+		}
+	}
+	if prev != nil {
+		if part, ok := p.takenBackPart(prevLA, *prev, basis); ok {
+			total += part.Local
+			found = true
+		}
+	}
+	return total, found && !unknown
+}
+
+// atRisk is the amount an attribution answers in the functional currency, which F1's threshold reads: the former share
+// (formerShareLocal), or for a house with pieces taken back the parts for them (takenBackAtRisk).
+func (p *ConsolCostPool) atRisk(la LineApportionment, a Attribution, f FormerHouseFacts, basis CostBasis) (int64, bool) {
+	if f.End == EndTakenBack {
+		return p.takenBackAtRisk(la, a.ShipmentID, basis)
+	}
+	return p.formerShareLocal(la.LineNo, a)
+}
+
+// partOf is amount × of / whole, rounded down.
+func partOf(amount, of, whole int64) int64 {
+	v := new(big.Int).Mul(big.NewInt(amount), big.NewInt(of))
+	return v.Quo(v, big.NewInt(whole)).Int64()
 }
 
 // FormerShares are the former shares pending on the pool's lines: those of the latest apportionment of each line.
@@ -142,8 +343,8 @@ func (p *ConsolCostPool) FormerShares(basis CostBasis) []FormerShare {
 	var out []FormerShare
 	for _, l := range p.state.Lines {
 		if _, la, ok := p.SharesOfLine(l.No); ok {
-			for _, s := range formerSharesOf(la, basis) {
-				f, _ := basis.Former(s.ShipmentID)
+			for _, s := range p.formerSharesOf(la, basis) {
+				f, _ := basis.Left(s.ShipmentID)
 				out = append(out, FormerShare{LineNo: l.No, Share: s, House: f})
 			}
 		}
@@ -157,11 +358,11 @@ func (p *ConsolCostPool) HousesToAttribute(basis CostBasis) []string {
 	held := map[string]bool{}
 	for _, l := range p.state.Lines {
 		if _, la, ok := p.SharesOfLine(l.No); ok {
-			for _, s := range formerSharesOf(la, basis) {
+			for _, s := range p.formerSharesOf(la, basis) {
 				held[s.ShipmentID] = true
 			}
 			for _, a := range la.Attributions {
-				if _, former := basis.Former(a.ShipmentID); former {
+				if _, former := basis.Left(a.ShipmentID); former {
 					held[a.ShipmentID] = true
 				}
 			}
@@ -351,9 +552,9 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 		case !voucherStated(in.Settings, a) || (a.PartyReference != "" && !text(a.PartyReference)) || (a.Reason != "" && !text(a.Reason)):
 			return nil, fmt.Errorf("%w: the attribution of house %s on line %d names its voucher%s", ErrInvalid, a.ShipmentID, a.LineNo, voucherWayOut(in.Settings, a))
 		}
-		if _, former := basis.Former(a.ShipmentID); !former {
+		if _, former := basis.Left(a.ShipmentID); !former {
 			if _, moved := p.movedOutOfUnit(a.LineNo, basis)[a.ShipmentID]; !moved {
-				return nil, fmt.Errorf("%w: house %s is not a house PHY reports as having left the consolidation, nor one that left the container of line %d", ErrInvalid,
+				return nil, fmt.Errorf("%w: house %s is not a house PHY reports as having left the consolidation (wholly, or in part when cut to what flew), nor one that left the container of line %d", ErrInvalid,
 					a.ShipmentID, a.LineNo)
 			}
 		}
@@ -370,7 +571,7 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 		_, la, apportioned := p.SharesOfLine(no)
 		pending := map[string]Share{}
 		if apportioned {
-			for _, s := range formerSharesOf(la, basis) {
+			for _, s := range p.formerSharesOf(la, basis) {
 				pending[s.ShipmentID] = s
 			}
 		}
@@ -397,6 +598,11 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 		// these an attribution is finance's choice, and with none stated or in force their share goes to the cargo that
 		// remains in the container
 		candidates := slices.Clone(basis.FormerHouses)
+		for _, h := range basis.Houses { // the houses with pieces taken back (since V2.113): the part for them is finance's to attribute
+			if f, back := basis.Left(h.ShipmentID); back && f.End == EndTakenBack {
+				candidates = append(candidates, f)
+			}
+		}
 		for _, ship := range slices.Sorted(maps.Keys(moved)) {
 			candidates = append(candidates, FormerHouseFacts{ShipmentID: ship, EndedAt: moved[ship].departedAt})
 		}
@@ -419,13 +625,30 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 			}
 			equal := isStated && has && a.Loss == held.Loss && a.Exception == held.Exception && a.Party == held.Party &&
 				a.PartyReference == held.PartyReference && a.Voucher == held.Voucher
+			// pieces taken back from the carrier since the attribution in force (since V2.113): it answers what was taken back
+			// before, so it is not carried over the part for them; a statement answers all that was taken back, and one equal to
+			// the attribution in force is recorded as stated (the part goes to the cargo that remains)
+			further := owes && has && f.End == EndTakenBack
 			// a statement equal to the attribution in force is the one in force, carried; only under F9 RECONFIRM, once the
 			// line's cost has changed, it is recorded as stated, a confirmation that is not a correction
-			restated := equal && changed && in.Settings.F9 == F9Reconfirm
+			restated := equal && ((changed && in.Settings.F9 == F9Reconfirm) || further)
 			if equal && !restated {
 				isStated = false
 			}
+			// under F8 DEFAULT_TO_REMAINING an attribution in force of nothing carried is what the default would give the part
+			defaulted := held.Loss == 0 && held.Exception == 0 && in.Settings.F8 == F8DefaultToRemaining && !voucherNeeded(in.Settings, AttributionInput{})
+			// a statement over a further part that only adds to the amounts in force answers the new part; one that changes what
+			// was stated for the part before is a correction, with its reason and voucher
+			adds := further && a.Loss >= held.Loss && a.Exception >= held.Exception && (held.Exception == 0 || a.Party == held.Party)
 			switch {
+			case further && !isStated && defaulted:
+				// nobody stated it: the further part goes to the cargo that remains by default, a new row the bars apply to (not
+				// the attribution in force carried)
+				rows = append(rows, Attribution{ShipmentID: f.ShipmentID, JobID: held.JobID, DepartedAt: f.EndedAt.UTC(), ByDefault: true})
+			case further && !isStated:
+				return nil, fmt.Errorf("%w: line %d holds a further part of house %s of %d %s for pieces taken back from the carrier since its attribution in force; "+
+					"state again who bears all that was taken back: the house's loss and the consolidation's exception cost, with a voucher, in the preview of the line",
+					ErrAttributionMissing, no, f.ShipmentID, share.Amount, currency)
 			case !isStated && has:
 				row, err := p.carry(in.Settings, no, currency, held, then, changed, cost, local)
 				if err != nil {
@@ -449,7 +672,7 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 					PartyReference: a.PartyReference, Voucher: a.Voucher, Reason: a.Reason, DepartedAt: f.EndedAt.UTC()}
 				if has {
 					row.JobID = held.JobID
-					if !restated {
+					if !restated && !adds { // a statement over a further part that only adds to the attribution in force is not a correction
 						if !text(a.Reason) {
 							return nil, fmt.Errorf("%w: the attribution of house %s on line %d replaces a different one in force; a correction states its reason", ErrInvalid,
 								f.ShipmentID, no)
@@ -511,7 +734,7 @@ func (p *ConsolCostPool) attributionsConfirmedBy(rules RuleSettings, basis CostB
 	seen := map[string]bool{}
 	for _, la := range lines {
 		for _, a := range la.Attributions {
-			f, former := basis.Former(a.ShipmentID)
+			f, former := basis.Left(a.ShipmentID)
 			key := a.ShipmentID // under a threshold each attribution is read on its own, so a house may be named on more than one line
 			if rules.F1 == F1AboveThreshold {
 				key = fmt.Sprintf("%s/%d", a.ShipmentID, la.LineNo)
@@ -522,7 +745,7 @@ func (p *ConsolCostPool) attributionsConfirmedBy(rules RuleSettings, basis CostB
 			if a.Carried || !former || seen[key] {
 				continue
 			}
-			share, found := p.formerShareLocal(la.LineNo, a)
+			share, found := p.atRisk(la, a, f, basis)
 			if rules.F1 == F1Unrestricted || (found && !rules.bars(share)) { // a share not found bars the person: the amount at risk is not known
 				continue
 			}
@@ -531,7 +754,12 @@ func (p *ConsolCostPool) attributionsConfirmedBy(rules RuleSettings, basis CostB
 				why = append(why, fmt.Sprintf("asked for rework %d of load unit %d (stuffing %s), which unloaded house %s", f.ReworkNo, f.ReworkUnitNo,
 					f.ReworkExecutionID, a.ShipmentID))
 			}
-			if f.EndedBy != "" && f.EndedBy == who.name {
+			if t := basis.takenBack(a.ShipmentID); f.End == EndTakenBack && t != nil && slices.Contains(t.TakenBy, who.name) {
+				why = append(why, fmt.Sprintf("took pieces of house %s back from the carrier", a.ShipmentID))
+			}
+			if f.EndedBy != "" && f.EndedBy == who.name && f.End == EndTakenBack {
+				why = append(why, fmt.Sprintf("cut house %s to the pieces that flew", a.ShipmentID))
+			} else if f.EndedBy != "" && f.EndedBy == who.name {
 				why = append(why, fmt.Sprintf("ended the place of house %s in the consolidation (%s)", a.ShipmentID, f.End))
 			}
 			if len(why) > 0 {

@@ -779,6 +779,72 @@ func (x *LoadExecution) reverse(lineNo int, packs int64, reason ReversalReason, 
 	x.record(eventCargoUnloaded, at, line.ShipmentID, line.LotID, r.No, string(reason))
 }
 
+// TakenBack is whether reversal r of the execution is a take-back from the carrier after the tender (V2.112): packs
+// taken back (OFFLOADED_BY_FORWARDER) entered once the execution's tender was closed, as cargo_phy.packs_taken_back
+// counts them.
+func (x *LoadExecution) TakenBack(r Reversal) bool {
+	return r.Reason == ReversalOffloadedByForwarder && x.state.State == ExecutionClosed && !r.EnteredAt.Before(x.state.ClosedEnteredAt)
+}
+
+// TakeBack is a take-back from the carrier of packs of a house (V2.113): the reversal and its execution.
+type TakeBack struct {
+	ExecutionID LoadExecutionID
+	Reversal    Reversal
+}
+
+// HouseTakeBacks measures what of a house was taken back from the carrier after the tenders of executions xs, the
+// executions of one consolidation (V2.113): the take-backs, in the order they were entered, the packs, and the gross
+// weight in grams and the volume in cubic centimetres as the house's loaded measure counts them (HouseMeasureAllotted
+// over every execution, with the allotment of the lots): the measure as if they had not happened less the measure now.
+// The volume is zero when either measure's volume is not known. Nothing when nothing was taken back.
+func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment ShipmentID) (backs []TakeBack, packs, grams, cubicCm int64) {
+	without := make([]*LoadExecution, len(xs))
+	for i, x := range xs {
+		without[i] = x
+		var taken bool
+		for _, r := range x.state.Reversals {
+			if x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment {
+				backs, packs, taken = append(backs, TakeBack{ExecutionID: x.state.ExecutionID, Reversal: r}), packs+r.Packs, true
+			}
+		}
+		if taken {
+			c := &LoadExecution{state: x.state}
+			c.state.Reversals = slices.DeleteFunc(slices.Clone(x.state.Reversals), func(r Reversal) bool {
+				return x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment
+			})
+			without[i] = c
+		}
+	}
+	if len(backs) == 0 {
+		return nil, 0, 0, 0
+	}
+	slices.SortStableFunc(backs, func(a, b TakeBack) int { return a.Reversal.EnteredAt.Compare(b.Reversal.EnteredAt) })
+	measure := func(xs []*LoadExecution) (int64, int64, bool) {
+		allotment := AllotLots(xs, lots)
+		var weight WeightSum
+		var volume VolumeSum
+		known := true
+		for _, x := range xs {
+			p, w, v := x.HouseMeasureAllotted(shipment, lots, allotment)
+			weight.Add(w)
+			if p > 0 && v == (kernel.Quantity{}) { // a volume not known for a line of the house
+				known = false
+			}
+			volume.Add(v)
+		}
+		g, _ := toGrams(weight.Quantity())
+		cc, ok := toCubicCm(volume.Quantity())
+		return g, cc, known && ok
+	}
+	gNow, ccNow, knownNow := measure(xs)
+	gWas, ccWas, knownWas := measure(without)
+	grams = max(gWas-gNow, 0)
+	if knownNow && knownWas {
+		cubicCm = max(ccWas-ccNow, 0)
+	}
+	return backs, packs, grams, cubicCm
+}
+
 // lineLive returns a line's live packs, gross weight and volume after its reversals.
 func (x *LoadExecution) lineLive(lineNo int) (packs, weight, volume int64) {
 	line := x.state.Lines[lineNo-1]

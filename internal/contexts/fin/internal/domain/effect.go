@@ -276,6 +276,13 @@ func (p *ConsolCostPool) houseEffects(houses []HouseEffect, reasons []ReasonEffe
 			continue
 		}
 		was, will := bearingOf(now, ok, shipment, basis), bearingOf(nl, true, shipment, basis)
+		if _, whole := basis.Former(shipment); ok && !whole { // since V2.113: the part for pieces taken back is pending, in no profit (as a former share)
+			for _, part := range p.formerSharesOf(now, basis) {
+				if part.ShipmentID == shipment {
+					was.inProfit, was.inProfitLoc = was.inProfit-part.Amount, was.inProfitLoc-part.Local
+				}
+			}
+		}
 		h := HouseEffect{LineNo: nl.LineNo, ShipmentID: shipment, JobID: will.jobID, NowKind: was.kind, Now: was.amount, NowLocal: was.local,
 			PreviewKind: will.kind, Preview: will.amount, PreviewLocal: will.local, Difference: will.amount - was.amount, DifferenceLocal: will.local - was.local,
 			ProfitChange: -(will.inProfitLoc - was.inProfitLoc)}
@@ -285,7 +292,7 @@ func (p *ConsolCostPool) houseEffects(houses []HouseEffect, reasons []ReasonEffe
 		for _, live := range basis.Houses {
 			h.Live = h.Live || live.ShipmentID == shipment
 		}
-		f, former := basis.Former(shipment)
+		f, former := basis.Left(shipment)
 		h.Former = former
 		houses = append(houses, h)
 		r := ReasonEffect{LineNo: nl.LineNo, ShipmentID: shipment, Former: former, End: f.End, EndReason: f.Reason, EndedBy: f.EndedBy, EndedAt: f.EndedAt,

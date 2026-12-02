@@ -111,6 +111,23 @@ type HouseFacts struct {
 	LastLoadedAt      time.Time
 	// Units is what of the house is loaded in each load unit, in unit order: the container methods read its units.
 	Units []HouseUnitFacts
+	// TakenBack (since V2.113) is set when PHY reports pieces of the house taken back from the carrier after the tender
+	// of its air consolidation: the part of a share for them is a former share (takenBackPart). The loaded measures are
+	// already without them.
+	TakenBack *TakenBackFacts
+}
+
+// TakenBackFacts is what PHY reports taken back from the carrier of a live house (since V2.113): the packs, their gross
+// weight and volume (measured as the loaded measures are), who took them back, when the latest was, and who cut the
+// house to the pieces that flew, when (empty until then).
+type TakenBackFacts struct {
+	Packs       int64
+	GrossWeight kernel.Quantity
+	Volume      kernel.Quantity
+	TakenBy     []string
+	LastAt      time.Time
+	CutBy       string
+	CutAt       time.Time
 }
 
 // HouseUnitFacts is what of one house is loaded in one load unit (container): the live packs of its lines in the
@@ -294,6 +311,10 @@ type Share struct {
 	Unit       string
 	Amount     int64
 	Local      int64
+	// TakenBack (since V2.113) is what of the house's pieces taken back from the carrier the share had seen when it was
+	// divided, under the line's method and in its unit (takenBackQuantity): a share holds a part for what was taken
+	// back since. Zero for a house with nothing taken back then.
+	TakenBack int64
 	// InUnit is set on a line of one container (since V2.104): whether the house had packs loaded in that container at
 	// the basis the apportionment read. A house in it takes part unless finance left it out; a house not in it takes no
 	// part. So a house that changed container shows on the line's shares: in the container at one apportionment, not at
@@ -905,7 +926,7 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 		}
 		k := 0 // the next house that takes part
 		for i, h := range houses {
-			share := Share{No: i + 1, ShipmentID: h.ShipmentID, JobID: jobs[i]}
+			share := Share{No: i + 1, ShipmentID: h.ShipmentID, JobID: jobs[i], TakenBack: takenBackQuantity(method, p.state.Mode, h)}
 			takes := !notUsed[h.ShipmentID]
 			if unitLine {
 				_, in := inUnit[no][h.ShipmentID]
@@ -1501,9 +1522,9 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 	case la.ToAllocate != 0 || la.ToAllocateLocal != 0:
 		return pendingToBeAllocated, fmt.Errorf("%w: cost line %d has %d to be allocated, as no house of the consolidation is live; add cargo and apportion the line again, or "+
 			"attribute it as a loss or an exception cost of a house that left, or cancel the consolidation and retain it", ErrPoolNotClosable, l.No, la.ToAllocate)
-	case len(formerSharesOf(la, basis)) > 0:
-		return pendingFormerShare, fmt.Errorf("%w: cost line %d holds a former share of house %s that left the consolidation and that nobody has attributed; attribute it by "+
-			"apportioning the line again with its loss and its exception cost", ErrPoolNotClosable, l.No, formerSharesOf(la, basis)[0].ShipmentID)
+	case len(p.formerSharesOf(la, basis)) > 0:
+		return pendingFormerShare, fmt.Errorf("%w: cost line %d holds a former share of house %s that left the consolidation, or the part of it that left, and that nobody has attributed; attribute it by "+
+			"apportioning the line again with its loss and its exception cost", ErrPoolNotClosable, l.No, p.formerSharesOf(la, basis)[0].ShipmentID)
 	case la.Method == MethodRetained && !gone && (cost != 0 || local != 0):
 		return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d is retained on the consolidation while PHY reports houses on it", ErrPoolNotClosable, l.No)
 	case cost == 0 && local == 0, gone:

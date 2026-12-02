@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/application"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
 	"go.idp.xyz/idp-cargo/internal/foundation/bento"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // basisReads is reads for the cost basis: its transaction is one snapshot (REPEATABLE READ, READ ONLY, set before the
@@ -66,6 +68,26 @@ func (m *Module) GetPhysicalCostBasis(ctx context.Context, q api.GetPhysicalCost
 		e := h.Entry
 		house := api.HouseCostBasis{ShipmentID: string(h.ShipmentID), MembershipRevision: h.MembershipRevision,
 			Packs: e.Scope.Packs, GrossWeight: e.Scope.GrossWeight, Volume: e.Scope.Volume}
+		if backs, packs, grams, cc := domain.HouseTakeBacks(all, byID, h.ShipmentID); len(backs) > 0 && st.Kind == domain.KindAirConsol {
+			// taken back from the carrier after the tender (V2.112), and the cut to what flew once it was made (V2.113)
+			t := &api.HouseTakenBack{Packs: packs, GrossWeight: kernel.Quantity{Unit: "GRM", Amount: grams}, Volume: kernel.Quantity{Unit: "CMQ", Amount: cc}}
+			var last time.Time
+			for _, b := range backs {
+				if !slices.Contains(t.TakenBy, b.Reversal.By) {
+					t.TakenBy = append(t.TakenBy, b.Reversal.By)
+				}
+				if b.Reversal.At.After(t.LastAt) {
+					t.LastAt = b.Reversal.At
+				}
+				if b.Reversal.EnteredAt.After(last) {
+					last = b.Reversal.EnteredAt
+				}
+			}
+			if e.Start == domain.StartRefreshed && !e.EnteredAt.Before(last) {
+				t.CutBy, t.CutAt = e.By, e.At
+			}
+			house.TakenBack = t
+		}
 		if h.Unloaded {
 			unit, asker := reworkOf(executions, string(h.Reversal.ExecutionID), h.Reversal.No)
 			house.UnloadedBy = api.HouseUnloadedBy{ExecutionID: string(h.Reversal.ExecutionID), ReworkNo: h.Reversal.No, UnitNo: unit, AskedBy: asker}
