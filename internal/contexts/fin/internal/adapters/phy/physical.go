@@ -45,9 +45,11 @@ func (p Physical) CostBasis(ctx context.Context, tenant fin.TenantID, consolidat
 		}
 		out.Houses = append(out.Houses, facts)
 	}
-	// The load units and the houses' unit loads are what the container methods (CONTAINER_COUNT and TEU) read.
+	// The load units and the houses' unit loads are what the container methods (CONTAINER_COUNT and TEU) read: the
+	// containers only; an air consolidation's planned ULDs (V2.121) take no part in FIN's figures before its costs are
+	// apportioned by ULD.
 	for _, u := range b.LoadUnits {
-		if u.Status == phyapi.UnitStatusRemoved {
+		if u.Status == phyapi.UnitStatusRemoved || u.Kind == phyapi.LoadUnitULD {
 			continue
 		}
 		out.LoadUnits = append(out.LoadUnits, fin.LoadUnitFacts{UnitNo: u.UnitNo, TypeCode: u.TypeCode, TEUTenths: u.TEUTenths, Status: u.Status,

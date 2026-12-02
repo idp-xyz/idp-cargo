@@ -13,6 +13,16 @@ type Equipment interface {
 	ContainerType(ctx context.Context, code string) (phy.UnitLimits, error)
 }
 
+// ULDLimits answers the limits a ULD load unit of an air consolidation is planned under (V2.121): the reference data's
+// figures of the type in the current edition, the booking's per-ULD limits of the consolidation's capacity (the entry of
+// the type, deck and contour asked for) and the tenant's verified data of the booking's airline, each figure with its
+// source. The composition root answers it from the reference data, BOOK and ORG, which PHY does not depend on; it is
+// called outside PHY's transactions. An unknown type is refused (ErrULDRefused), and so are several entries of the
+// booking that the deck and contour asked for do not tell apart.
+type ULDLimits interface {
+	ULDLimits(ctx context.Context, tenant phy.TenantID, consolidation phy.ConsolidationID, uldType, deck, contour string) (phy.ULDPlan, error)
+}
+
 type PlanLoadUnitCommand struct {
 	CommandID        string
 	Scope            Scope
@@ -20,7 +30,11 @@ type PlanLoadUnitCommand struct {
 	ExpectedRevision int64
 	Kind             phy.LoadUnitKind
 	TypeCode         string
-	OccurredAt       time.Time
+	// Deck and Contour are a ULD's, when known ("": to be confirmed); left out of the hash when empty, so that a
+	// container's command hashes as before V2.121.
+	Deck       string `json:",omitempty"`
+	Contour    string `json:",omitempty"`
+	OccurredAt time.Time
 }
 
 // PlanLoadUnit plans a load unit for a consolidation, its limits frozen from the reference data with the edition.
@@ -28,6 +42,7 @@ type PlanLoadUnitCommand struct {
 type PlanLoadUnit struct {
 	Deps
 	Equipment Equipment
+	ULDs      ULDLimits // V2.121
 }
 
 func (h PlanLoadUnit) Handle(ctx context.Context, c PlanLoadUnitCommand) (Receipt, error) {
@@ -41,21 +56,38 @@ func (h PlanLoadUnit) Handle(ctx context.Context, c PlanLoadUnitCommand) (Receip
 	if err = h.authorize(ctx, c.Scope, ActionPlanLoadUnit, c.ConsolidationID); err != nil {
 		return Receipt{}, err
 	}
-	// The consolidation is read first, so that an unknown one is not found whatever the type.
+	// The consolidation is read first, so that an unknown one is not found whatever the type, and a ULD of another
+	// kind of consolidation is refused before its limits are asked for.
+	var kind phy.Kind
 	if err = h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
-		_, _, err := h.Consolidations.Read(txCtx, c.Scope.TenantID, c.ConsolidationID)
+		consol, _, err := h.Consolidations.Read(txCtx, c.Scope.TenantID, c.ConsolidationID)
+		if err == nil {
+			kind = consol.State().Kind
+		}
 		return err
 	}); err != nil {
 		return Receipt{}, err
 	}
 	var limits phy.UnitLimits
-	if c.Kind == phy.UnitContainer { // other kinds are refused by the consolidation
+	var uld phy.ULDPlan
+	switch {
+	case c.Kind == phy.UnitContainer: // other kinds of consolidation are refused by the consolidation
 		if limits, err = h.Equipment.ContainerType(ctx, c.TypeCode); err != nil {
+			return Receipt{}, err
+		}
+	case c.Kind == phy.UnitULD && kind == phy.KindAirConsol: // a ULD of another kind of consolidation is refused by it
+		if h.ULDs == nil {
+			return Receipt{}, ErrMissingDependency
+		}
+		if uld, err = h.ULDs.ULDLimits(ctx, c.Scope.TenantID, c.ConsolidationID, c.TypeCode, c.Deck, c.Contour); err != nil {
 			return Receipt{}, err
 		}
 	}
 	return h.changeConsolidationItem(ctx, c.Scope, c.CommandID, hash, entered, c.ConsolidationID, c.ExpectedRevision,
 		func(_ context.Context, consol *phy.Consolidation) (int, error) {
+			if c.Kind == phy.UnitULD {
+				return consol.PlanULD(uld, c.Scope.ActorID, c.OccurredAt)
+			}
 			return consol.PlanLoadUnit(c.Kind, limits, c.Scope.ActorID, c.OccurredAt)
 		})
 }

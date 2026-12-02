@@ -38,6 +38,7 @@ type Module struct {
 	window    kernel.RecordWindow
 	locations application.Locations // nil until wired
 	equipment application.Equipment // nil until wired
+	ulds      application.ULDLimits // nil until wired (V2.121)
 	attempts  int                   // 0: the default of the command path
 	backoff   time.Duration         // 0: the default of the command path
 	retrySet  bool                  // WithConflictRetry was given
@@ -67,6 +68,38 @@ func WithLocations(l refapi.Locations) Option {
 			m.locations = refacl.Locations{Ref: l}
 		}
 	}
+}
+
+// WithULDLimits gives PHY the source of a ULD's limits (V2.121): the composition root's, which reads the reference
+// data, BOOK and ORG. Without it no ULD can be planned.
+func WithULDLimits(s api.ULDLimitSource) Option {
+	return func(m *Module) {
+		if s != nil {
+			m.ulds = uldLimits{s}
+		}
+	}
+}
+
+// uldLimits puts the composition root's answer into PHY's domain: the source is trusted as the reference adapter is,
+// and the consolidation checks the plan's form.
+type uldLimits struct{ api.ULDLimitSource }
+
+func (u uldLimits) ULDLimits(ctx context.Context, tenant domain.TenantID, consolidation domain.ConsolidationID, uldType, deck, contour string) (domain.ULDPlan, error) {
+	got, err := u.ResolveULDLimits(ctx, api.ResolveULDLimits{TenantID: string(tenant), ConsolidationID: string(consolidation), ULDType: uldType,
+		Deck: deck, Contour: contour})
+	if err != nil {
+		if errors.Is(err, api.ErrRejected) || errors.Is(err, api.ErrNotFound) {
+			return domain.ULDPlan{}, fmt.Errorf("%w: %v", application.ErrULDRefused, err)
+		}
+		return domain.ULDPlan{}, err
+	}
+	// the deck and contour asked for, else the booking's entry's
+	plan := domain.ULDPlan{Type: uldType, Deck: got.Deck, Contour: got.Contour, Edition: got.Edition, BookingID: got.BookingID, CapacityVersion: got.CapacityVersion,
+		CapacityLine: got.CapacityLine, AirlinePartyID: got.AirlinePartyID, AirlineVersion: got.AirlineVersion}
+	for _, f := range got.Figures {
+		plan.Figures = append(plan.Figures, domain.ULDFigure(f))
+	}
+	return plan, nil
 }
 
 // WithEquipment gives PHY the equipment reference data that planned load units are resolved against (PB8).
@@ -201,10 +234,10 @@ func (m *Module) ReconcileConsolidation(ctx context.Context, cmd api.ReconcileCo
 }
 
 func (m *Module) PlanLoadUnit(ctx context.Context, cmd api.PlanLoadUnit) (api.Receipt, error) {
-	r, err := application.PlanLoadUnit{Deps: m.deps(cmd.TenantID, cmd.CommandID), Equipment: m.equipment}.Handle(ctx,
+	r, err := application.PlanLoadUnit{Deps: m.deps(cmd.TenantID, cmd.CommandID), Equipment: m.equipment, ULDs: m.ulds}.Handle(ctx,
 		application.PlanLoadUnitCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID),
 			ConsolidationID: domain.ConsolidationID(cmd.ConsolidationID), ExpectedRevision: cmd.ExpectedRevision,
-			Kind: domain.LoadUnitKind(cmd.Kind), TypeCode: cmd.TypeCode, OccurredAt: stored(cmd.OccurredAt)})
+			Kind: domain.LoadUnitKind(cmd.Kind), TypeCode: cmd.TypeCode, Deck: cmd.Deck, Contour: cmd.Contour, OccurredAt: stored(cmd.OccurredAt)})
 	return toReceipt(r, err)
 }
 
@@ -248,6 +281,14 @@ func loadUnit(u domain.PlannedLoadUnit, uses map[int]application.UnitUse) api.Pl
 	out := api.PlannedLoadUnit{UnitNo: u.No, Kind: string(u.Kind), TypeCode: l.TypeCode, TEUTenths: l.TEUTenths, MaxGrossKg: l.MaxGrossKg,
 		TareKg: l.TareKg, CapacityCM3: l.CapacityCM3, EquipmentEdition: l.Edition, Status: string(u.Status), PlannedAt: u.PlannedAt,
 		RemoveReason: u.RemoveReason, RemovedAt: u.RemovedAt}
+	if p := u.ULD; p != nil {
+		out.TypeCode = p.Type
+		out.ULD = &api.PlannedULD{Deck: p.Deck, Contour: p.Contour, Edition: p.Edition, BookingID: p.BookingID, CapacityVersion: p.CapacityVersion,
+			CapacityLine: p.CapacityLine, AirlinePartyID: p.AirlinePartyID, AirlineVersion: p.AirlineVersion, Figures: []api.ULDFigure{}}
+		for _, f := range p.Figures {
+			out.ULD.Figures = append(out.ULD.Figures, api.ULDFigure(f))
+		}
+	}
 	if use, ok := uses[u.No]; ok && u.Status == domain.UnitPlanned {
 		out.ExecutionID, out.ExecutionState, out.ExecutionRevision = string(use.ExecutionID), string(use.State), use.Revision
 		out.Status = api.UnitStatusInUse
@@ -391,7 +432,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrHousesAttached), errors.Is(err, domain.ErrNoHouses), errors.Is(err, domain.ErrInvalidIntent),
 		errors.Is(err, domain.ErrIntentNotPlanned), errors.Is(err, domain.ErrModeMismatch), errors.Is(err, domain.ErrRouteMismatch),
 		errors.Is(err, domain.ErrFCLHouse), errors.Is(err, domain.ErrOverEnvelope), errors.Is(err, domain.ErrInvalidLoadUnit), errors.Is(err, domain.ErrLoadUnitKind),
-		errors.Is(err, application.ErrEquipmentRefused),
+		errors.Is(err, application.ErrEquipmentRefused), errors.Is(err, application.ErrULDRefused),
 		errors.Is(err, domain.ErrWindowMismatch), errors.Is(err, domain.ErrOtherLegalEntity), errors.Is(err, domain.ErrInvalidMembership),
 		errors.Is(err, domain.ErrAlreadyAttached), errors.Is(err, domain.ErrNotAttached), errors.Is(err, domain.ErrSameConsolidation),
 		errors.Is(err, domain.ErrInvalidReason), errors.Is(err, domain.ErrNothingToRefresh), errors.Is(err, domain.ErrShipmentNotCancelled),

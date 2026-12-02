@@ -58,14 +58,45 @@ type Member struct {
 	AttachedAt         time.Time
 }
 
+// PlannedULD is what a ULD unit was planned with: its deck and contour (empty: to be confirmed), the reference edition,
+// the booking's capacity line and the airline's data version it was planned against (empty and 0 when none), and each
+// figure with its source (REFERENCE, AIRLINE, BOOKING), the source's reference, whether it is verified, and a booking's
+// basis of its total-gross limit.
+type PlannedULD struct {
+	Deck            string
+	Contour         string
+	Edition         string
+	BookingID       string
+	CapacityVersion int
+	CapacityLine    int
+	AirlinePartyID  string
+	AirlineVersion  int
+	Figures         []ULDFigure
+}
+
+// ULDFigure is one figure of a ULD from a source (the reference data's names: MAX_GROSS_KG, TARE_KG, VOLUME_CM3,
+// HEIGHT_MM, BASE_LENGTH_MM, BASE_WIDTH_MM, TARE_ALLOWANCE_KG; a booking's MAX_CARGO_KG), for a scope (ANY, MAIN_DECK,
+// LOWER_DECK, CONTOUR_<code>).
+type ULDFigure struct {
+	Source    string
+	Figure    string
+	Scope     string
+	Value     int64
+	Reference string
+	Verified  bool
+	Basis     string `json:",omitempty"`
+}
+
 // PlannedLoadUnit is a load unit planned for a consolidation, with the limits of its type frozen from the equipment
 // reference data (TEU in tenths; kilograms; cubic centimetres) and the edition. A unit is IN_USE while its stuffing is
 // open, or opened again for rework (REWORK: its seal is broken and it is not sealed), and CLOSED once it is closed
 // (sealed); a stuffing given up (CANCELLED) leaves the unit PLANNED again; removed units keep their number and say why.
 type PlannedLoadUnit struct {
-	UnitNo           int
-	Kind             string // LoadUnitContainer
-	TypeCode         string
+	UnitNo   int
+	Kind     string // LoadUnitContainer, LoadUnitULD
+	TypeCode string
+	// ULD is a ULD's plan (V2.121), nil for a container (whose limits are the fields below).
+	ULD              *PlannedULD `json:",omitempty"`
 	TEUTenths        int
 	MaxGrossKg       int64
 	TareKg           int64

@@ -14,8 +14,8 @@ import (
 // A planned load unit is an entity of the consolidation (PLAN_LOAD_UNIT, REMOVE_PLANNED_LOAD_UNIT): a unit the
 // consolidation's cargo is to be loaded into, with the limits of its type frozen from the reference data with the
 // edition (backlog PB8). V0.3 plans containers on own-container LCL consolidations (SEA_LCL_OWN), which are stuffed by
-// the forwarder; a co-loader's consolidation (SEA_LCL_COLOAD) has none, its stuffing being the co-loader's; ULD and
-// loose units come with ULD build-up. Whether a unit is in use or closed is a fact of its load executions; the unit
+// the forwarder; a co-loader's consolidation (SEA_LCL_COLOAD) has none, its stuffing being the co-loader's; V2.121
+// plans ULDs on air consolidations (uld.go); loose units come with the build-up. Whether a unit is in use or closed is a fact of its load executions; the unit
 // itself is only planned or removed.
 const (
 	UnitContainer LoadUnitKind = "CONTAINER"
@@ -105,9 +105,11 @@ func (l UnitLimits) valid() bool {
 
 // PlannedLoadUnit is a unit planned for the consolidation, numbered in the order planned.
 type PlannedLoadUnit struct {
-	No               int
-	Kind             LoadUnitKind
-	Limits           UnitLimits
+	No     int
+	Kind   LoadUnitKind
+	Limits UnitLimits // a CONTAINER's
+	// ULD is a ULD's plan (V2.121), nil for a container.
+	ULD              *ULDPlan
 	Status           UnitStatus
 	PlannedBy        string
 	PlannedAt        time.Time
@@ -125,8 +127,8 @@ func (c *Consolidation) PlanLoadUnit(kind LoadUnitKind, limits UnitLimits, by st
 		return 0, ErrInvalidTransition
 	}
 	if kind != UnitContainer || c.state.Kind != KindSeaLCLOwn {
-		return 0, fmt.Errorf("%w: a %s consolidation, a %s unit; containers are planned on SEA_LCL_OWN, ULD and loose units come with "+
-			"ULD build-up", ErrLoadUnitKind, c.state.Kind, kind)
+		return 0, fmt.Errorf("%w: a %s consolidation, a %s unit; containers are planned on SEA_LCL_OWN, ULDs on AIR_CONSOL (PlanULD), "+
+			"loose units come with the build-up", ErrLoadUnitKind, c.state.Kind, kind)
 	}
 	if !limits.valid() {
 		return 0, fmt.Errorf("%w: limits of %q", ErrInvalidLoadUnit, limits.TypeCode)
@@ -211,7 +213,9 @@ func (c *Consolidation) RemovedLoadUnits() []PlannedLoadUnit {
 func validUnits(st ConsolidationState) bool {
 	for i, u := range st.LoadUnits {
 		removed := u.Status == UnitRemoved
-		if u.No != i+1 || u.Kind != UnitContainer || st.Kind != KindSeaLCLOwn || !u.Limits.valid() ||
+		container := u.Kind == UnitContainer && st.Kind == KindSeaLCLOwn && u.Limits.valid() && u.ULD == nil
+		uld := u.Kind == UnitULD && st.Kind == KindAirConsol && u.ULD != nil && u.ULD.valid() == nil && u.Limits == (UnitLimits{})
+		if u.No != i+1 || !container && !uld ||
 			(u.Status != UnitPlanned && !removed) || blank(u.PlannedBy) || u.PlannedAt.IsZero() ||
 			removed != text(u.RemoveReason) || removed == blank(u.RemovedBy) || removed == u.RemovedAt.IsZero() ||
 			(removed && u.RemovedAt.Before(u.PlannedAt)) {

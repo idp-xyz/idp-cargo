@@ -1,0 +1,149 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+
+	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/org"
+	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
+	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
+	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
+)
+
+// uldLimits answers the limits a ULD load unit of an air consolidation is planned under (V2.121, stage 5; the owner's
+// decisions of 2026-12-02 in 验收标准_阶段5_打板与ULD.md), for PHY, which may depend on neither BOOK nor ORG:
+//   - the reference data's figures of the type in the current equipment edition, each with its source and whether it
+//     is verified (a type the edition does not know is refused);
+//   - the booking's per-ULD limits: the consolidation's bookings with capacity in force (BOOK's
+//     ListCapacityForConsumer), the entry of the type on their current capacity lines, of the deck and contour asked for
+//     when given; several entries that these do not tell apart are refused, and the plan takes the entry's deck and
+//     contour when none was asked for;
+//   - the tenant's verified data of that booking's airline (ORG's version in force), or of the consolidation's only
+//     airline when no entry of the type was booked.
+//
+// BOOK and ORG are the modules assembled last on the platform; before they are, a ULD is planned on the reference
+// figures alone.
+type uldLimits struct {
+	ulds interface {
+		ResolveULDType(context.Context, string) (refapi.ULDType, error)
+	}
+	bookings *bookQueries
+	orgs     *atomic.Pointer[org.Module]
+}
+
+var _ phyapi.ULDLimitSource = (*uldLimits)(nil)
+
+func (u *uldLimits) ResolveULDLimits(ctx context.Context, q phyapi.ResolveULDLimits) (phyapi.PlannedULD, error) {
+	t, err := u.ulds.ResolveULDType(ctx, q.ULDType)
+	if errors.Is(err, refapi.ErrUnknownEquipment) {
+		return phyapi.PlannedULD{}, fmt.Errorf("%w: ULD type %s is not in the equipment reference data's current edition; plan a type it knows",
+			phyapi.ErrRejected, q.ULDType)
+	}
+	if err != nil {
+		return phyapi.PlannedULD{}, err
+	}
+	out := phyapi.PlannedULD{Deck: q.Deck, Contour: q.Contour, Edition: t.Edition, Figures: []phyapi.ULDFigure{}}
+	for _, f := range t.Figures {
+		out.Figures = append(out.Figures, phyapi.ULDFigure{Source: "REFERENCE", Figure: f.Figure, Scope: f.Scope, Value: f.Value, Reference: f.SourceID,
+			Verified: f.Verification == refapi.Verified})
+	}
+	airline, err := u.booked(ctx, q, &out)
+	if err != nil {
+		return phyapi.PlannedULD{}, err
+	}
+	if airline != "" {
+		if err = u.airline(ctx, q, airline, &out); err != nil {
+			return phyapi.PlannedULD{}, err
+		}
+	}
+	return out, nil
+}
+
+// booked freezes the booking's entry of the type and answers the airline whose data applies ("" when none).
+func (u *uldLimits) booked(ctx context.Context, q phyapi.ResolveULDLimits, out *phyapi.PlannedULD) (string, error) {
+	m := u.bookings.module.Load()
+	if m == nil {
+		return "", nil
+	}
+	bookings, err := m.ListCapacityForConsumer(ctx, bookapi.ListCapacityForConsumer{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID})
+	if err != nil {
+		return "", err
+	}
+	type entry struct {
+		booking bookapi.CarrierBooking
+		line    int
+		uld     bookapi.CapacityULD
+	}
+	var found []entry
+	carriers := map[string]bool{}
+	for _, b := range bookings {
+		carriers[b.CarrierPartyID] = true
+		for _, l := range b.Capacity.Lines {
+			for _, x := range l.Capacity.ULDs {
+				if x.Type == q.ULDType && (q.Deck == "" || x.Deck == q.Deck) && (q.Contour == "" || x.Contour == q.Contour) {
+					found = append(found, entry{booking: b, line: l.Line, uld: x})
+				}
+			}
+		}
+	}
+	switch {
+	case len(found) > 1:
+		return "", fmt.Errorf("%w: the consolidation's bookings have %d entries of %s that the deck and contour asked for do not tell apart; "+
+			"name the deck (MAIN_DECK, LOWER_DECK) or the contour", phyapi.ErrRejected, len(found), q.ULDType)
+	case len(found) == 0:
+		if len(carriers) == 1 { // the consolidation's only airline, whose data applies though no entry of the type was booked
+			for c := range carriers {
+				return c, nil
+			}
+		}
+		return "", nil
+	}
+	e := found[0]
+	out.BookingID, out.CapacityVersion, out.CapacityLine = e.booking.BookingID, e.booking.Capacity.Version, e.line
+	if out.Deck == "" {
+		out.Deck = e.uld.Deck
+	}
+	if out.Contour == "" {
+		out.Contour = e.uld.Contour
+	}
+	scope, ref := "ANY", fmt.Sprintf("v%d/line%d", e.booking.Capacity.Version, e.line)
+	if e.uld.Deck != "" {
+		scope = e.uld.Deck
+	}
+	if e.uld.MaxGrossKg > 0 {
+		out.Figures = append(out.Figures, phyapi.ULDFigure{Source: "BOOKING", Figure: "MAX_GROSS_KG", Scope: scope, Value: e.uld.MaxGrossKg, Reference: ref,
+			Verified: true, Basis: e.uld.Basis})
+	}
+	if e.uld.MaxCargoKg > 0 {
+		out.Figures = append(out.Figures, phyapi.ULDFigure{Source: "BOOKING", Figure: "MAX_CARGO_KG", Scope: scope, Value: e.uld.MaxCargoKg, Reference: ref,
+			Verified: true})
+	}
+	return e.booking.CarrierPartyID, nil
+}
+
+// airline freezes the airline's verified data in force for the type, if it has some.
+func (u *uldLimits) airline(ctx context.Context, q phyapi.ResolveULDLimits, party string, out *phyapi.PlannedULD) error {
+	m := u.orgs.Load()
+	if m == nil {
+		return nil
+	}
+	spec, err := m.GetCarrierULDSpec(ctx, orgapi.GetCarrierULDSpec{TenantID: q.TenantID, PartyID: party, ULDType: q.ULDType})
+	if errors.Is(err, orgapi.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if spec.InForce == 0 {
+		return nil
+	}
+	out.AirlinePartyID, out.AirlineVersion = party, spec.InForce
+	for _, f := range spec.Effective {
+		out.Figures = append(out.Figures, phyapi.ULDFigure{Source: "AIRLINE", Figure: f.Figure, Scope: f.Scope, Value: f.Value,
+			Reference: fmt.Sprintf("v%d", spec.InForce), Verified: true})
+	}
+	return nil
+}

@@ -198,9 +198,10 @@ type EndMembershipForCancelledShipment struct {
 }
 
 // Load unit kinds and statuses (PHY V0.3, backlog PB8). V0.3 plans containers on SEA_LCL_OWN consolidations; a
-// co-loader's consolidation has none, and ULD and loose units come with ULD build-up.
+// co-loader's consolidation has none; V2.121 plans ULDs on AIR_CONSOL consolidations; loose units come with the build-up.
 const (
 	LoadUnitContainer = "CONTAINER"
+	LoadUnitULD       = "ULD"
 
 	UnitStatusPlanned = "PLANNED"
 	UnitStatusInUse   = "IN_USE" // its stuffing is open
@@ -213,14 +214,22 @@ const (
 // edition of the equipment reference data and freezes its TEU, default maximum gross, tare and capacity with the
 // edition; a container's own plate data is SEA's. The receipt's ItemNo is the unit's number, counted from 1 in the
 // order units are planned.
+//
+// A ULD (V2.121) is planned on an AIR_CONSOL consolidation: TypeCode is its IATA type (such as PMC or AKE), which the
+// current equipment edition must know; Deck (MAIN_DECK, LOWER_DECK) and Contour, when known, pick the booking's entry
+// of the type and the figures that apply ("": the position is to be confirmed by the airline). PHY freezes the
+// figures then known, each with its source: the reference data's (verified or not), the tenant's verified data of the
+// booking's airline (ORG) and the booking's per-ULD limits (BOOK). A plan may rest on reference figures alone.
 type PlanLoadUnit struct {
 	CommandID        string
 	TenantID         string
 	ActorID          string
 	ConsolidationID  string
 	ExpectedRevision int64
-	Kind             string // LoadUnitContainer
+	Kind             string // LoadUnitContainer, LoadUnitULD
 	TypeCode         string
+	Deck             string `json:",omitempty"`
+	Contour          string `json:",omitempty"`
 	OccurredAt       time.Time
 }
 

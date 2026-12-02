@@ -37,6 +37,9 @@ var (
 	ErrUnknownShipment     = errors.New("phy application: FUL does not know the shipment")
 	ErrLocationRefused     = errors.New("phy application: the location reference data does not resolve the location for the transport mode")
 	ErrEquipmentRefused    = errors.New("phy application: PHY_EQUIPMENT_UNKNOWN: the equipment reference data does not know the type")
+	// ErrULDRefused is a ULD's limits refused (V2.121): a type the reference data does not know, or a booking's entries the
+	// deck and contour asked for do not tell apart.
+	ErrULDRefused = errors.New("phy: PHY_ULD_LIMITS: the ULD's limits cannot be told")
 )
 
 // Scope is the verified caller of a command.

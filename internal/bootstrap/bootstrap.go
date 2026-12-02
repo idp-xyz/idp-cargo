@@ -53,7 +53,8 @@ type Platform struct {
 	pool     *pgxpool.Pool
 	locks    *pgxpool.Pool // the run locks of one-step operations (V2.114): a small pool of their own, never the modules
 	schema   string
-	bookings bookQueries // the BOOK module assembled last on this platform, for FUL (V2.110)
+	bookings bookQueries                // the BOOK module assembled last on this platform, for FUL (V2.110)
+	orgs     atomic.Pointer[org.Module] // the ORG module assembled last on this platform, for a ULD's airline data (V2.121)
 }
 
 // Open connects to PostgreSQL and checks the Bento schema.
@@ -103,7 +104,11 @@ func (p *Platform) ORG(auth orgapi.Authorizer, opts ...org.Option) (*org.Module,
 	if err != nil {
 		return nil, err
 	}
-	return org.New(db, auth, opts...)
+	m, err := org.New(db, auth, opts...)
+	if err == nil {
+		p.orgs.Store(m)
+	}
+	return m, err
 }
 
 // RATE assembles the RATE bounded context. org is used only through its query side.
@@ -167,7 +172,9 @@ func (p *Platform) PHY(ful fulapi.LoadIntentQueries, auth phyapi.Authorizer, opt
 	if err != nil {
 		return nil, err
 	}
-	return phy.New(db, ful, auth, append([]phy.Option{phy.WithLocations(locations), phy.WithEquipment(equipment)}, opts...)...)
+	ulds := &uldLimits{ulds: equipment, bookings: &p.bookings, orgs: &p.orgs} // a ULD's limits (V2.121): reference data, BOOK, ORG
+	return phy.New(db, ful, auth, append([]phy.Option{phy.WithLocations(locations), phy.WithEquipment(equipment), phy.WithULDLimits(ulds)},
+		opts...)...)
 }
 
 // FULAndPHY assembles FUL and PHY, which read each other's query sides: PHY reads FUL's LoadIntent v1 before it
