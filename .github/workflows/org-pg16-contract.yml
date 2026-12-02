@@ -63,7 +63,7 @@ jobs:
           GRANT SELECT ON ALL TABLES IN SCHEMA cargo_org TO cargo_app;
           DO $role_grant$ DECLARE tab text; BEGIN
             FOR tab IN SELECT tablename FROM pg_tables
-              WHERE schemaname='cargo_org' AND tablename <> 'reference_code_edition' AND tablename NOT LIKE 'party\_address%' AND tablename NOT LIKE 'party\_contact%' AND tablename <> 'party_identifier' AND tablename NOT LIKE 'contact\_transfer%' LOOP
+              WHERE schemaname='cargo_org' AND tablename <> 'reference_code_edition' AND tablename NOT LIKE 'party\_address%' AND tablename NOT LIKE 'party\_contact%' AND tablename <> 'party_identifier' AND tablename NOT LIKE 'contact\_transfer%' AND tablename NOT LIKE 'carrier\_uld\_spec%' LOOP
               EXECUTE format('GRANT INSERT,UPDATE,DELETE ON cargo_org.%I TO cargo_app',tab);
             END LOOP;
           END $role_grant$;
@@ -71,6 +71,8 @@ jobs:
           GRANT INSERT ON cargo_org.party_address_book_change,cargo_org.party_address_version,cargo_org.party_address_default,cargo_org.party_contact_version,cargo_org.party_contact_default TO cargo_app;
           GRANT UPDATE (name,phone,mobile,email,erased) ON cargo_org.party_contact_version TO cargo_app;
           GRANT INSERT ON cargo_org.party_identifier TO cargo_app;
+          GRANT INSERT ON cargo_org.carrier_uld_spec,cargo_org.carrier_uld_spec_version,cargo_org.carrier_uld_spec_figure,cargo_org.carrier_uld_spec_decision TO cargo_app;
+          GRANT UPDATE (revision) ON cargo_org.carrier_uld_spec TO cargo_app;
           GRANT INSERT ON cargo_org.party_contact_consent,cargo_org.party_contact_access TO cargo_app;
           GRANT UPDATE (retired_by,retired_at,retire_reason,retired_revision) ON cargo_org.party_identifier TO cargo_app;
           GRANT INSERT ON cargo_org.contact_transfer_register,cargo_org.contact_transfer_dispatch,cargo_org.contact_transfer_reservation,cargo_org.contact_transfer_safeguard TO cargo_app;

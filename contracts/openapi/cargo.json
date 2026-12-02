@@ -664,6 +664,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "ulds": {
+            "items": {
+              "$ref": "#/components/schemas/book.CapacityULD"
+            },
+            "type": "array"
+          },
           "volume": {
             "$ref": "#/components/schemas/kernel.Quantity"
           }
@@ -744,6 +750,36 @@
           "line": {
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "book.CapacityULD": {
+        "additionalProperties": false,
+        "properties": {
+          "basis": {
+            "type": "string"
+          },
+          "contour": {
+            "type": "string"
+          },
+          "count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deck": {
+            "type": "string"
+          },
+          "max_cargo_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "max_gross_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -8426,6 +8462,65 @@
         },
         "type": "object"
       },
+      "org.CarrierULDSpec": {
+        "additionalProperties": false,
+        "properties": {
+          "effective": {
+            "items": {
+              "$ref": "#/components/schemas/org.ULDFigure"
+            },
+            "type": "array"
+          },
+          "in_force": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "party_id": {
+            "type": "string"
+          },
+          "pending": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "uld_type": {
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/org.ULDSpecVersion"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "org.CarrierULDSpecReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "new_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "party_id": {
+            "type": "string"
+          },
+          "uld_type": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "org.Contact": {
         "additionalProperties": false,
         "properties": {
@@ -9108,6 +9203,71 @@
           },
           "validity": {
             "$ref": "#/components/schemas/kernel.ValidityInterval"
+          }
+        },
+        "type": "object"
+      },
+      "org.ULDFigure": {
+        "additionalProperties": false,
+        "properties": {
+          "figure": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "value": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "org.ULDSpecVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decided_by": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "evidence_ref": {
+            "type": "string"
+          },
+          "figures": {
+            "items": {
+              "$ref": "#/components/schemas/org.ULDFigure"
+            },
+            "type": "array"
+          },
+          "note": {
+            "type": "string"
+          },
+          "proposed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "proposed_by": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -11641,7 +11801,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.118"
+    "version": "2.119"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -33486,6 +33646,403 @@
         ],
         "x-calls": "SuspendParty",
         "x-permission": "org:SuspendParty"
+      }
+    },
+    "/v1/parties/{party_id}/uld-specs": {
+      "get": {
+        "operationId": "org.ListCarrierULDSpecs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "party_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/org.CarrierULDSpec"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "An airline's ULD data, type by type",
+        "tags": [
+          "org"
+        ],
+        "x-calls": "ListCarrierULDSpecs",
+        "x-permission": "org:Read"
+      },
+      "post": {
+        "operationId": "org.ProposeCarrierULDSpec",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "party_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "evidence_ref": {
+                    "type": "string"
+                  },
+                  "figures": {
+                    "items": {
+                      "$ref": "#/components/schemas/org.ULDFigure"
+                    },
+                    "type": "array"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "uld_type": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/org.CarrierULDSpecReceipt"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Propose a version of an airline's figures for a ULD type, read on its document",
+        "tags": [
+          "org"
+        ],
+        "x-calls": "ProposeCarrierULDSpec",
+        "x-permission": "org:ProposeCarrierULDSpec"
+      }
+    },
+    "/v1/parties/{party_id}/uld-specs/{uld_type}": {
+      "get": {
+        "operationId": "org.GetCarrierULDSpec",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "party_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "uld_type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/org.CarrierULDSpec"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "An airline's ULD data for a type: its versions and the figures in force",
+        "tags": [
+          "org"
+        ],
+        "x-calls": "GetCarrierULDSpec",
+        "x-permission": "org:Read"
+      }
+    },
+    "/v1/parties/{party_id}/uld-specs/{uld_type}/reject": {
+      "post": {
+        "operationId": "org.RejectCarrierULDSpec",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "party_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "uld_type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "format": "int64",
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/org.CarrierULDSpecReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Keep the version waiting out of force, with a reason (not by whoever proposed it)",
+        "tags": [
+          "org"
+        ],
+        "x-calls": "RejectCarrierULDSpec",
+        "x-permission": "org:VerifyCarrierULDSpec"
+      }
+    },
+    "/v1/parties/{party_id}/uld-specs/{uld_type}/verify": {
+      "post": {
+        "operationId": "org.VerifyCarrierULDSpec",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "party_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "uld_type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "version": {
+                    "format": "int64",
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/org.CarrierULDSpecReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Put the version waiting into force (not by whoever proposed it)",
+        "tags": [
+          "org"
+        ],
+        "x-calls": "VerifyCarrierULDSpec",
+        "x-permission": "org:VerifyCarrierULDSpec"
       }
     },
     "/v1/pieces-awaiting-flight": {

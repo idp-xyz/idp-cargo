@@ -116,12 +116,62 @@ type Equipment struct {
 	Count    int64
 }
 
-// Capacity is pieces, gross weight and volume for AIR and co-loads, or equipment for a container booking.
+// Capacity is pieces, gross weight and volume for AIR and co-loads, or equipment for a container booking. An AIR
+// booking may also ask for, or the airline confirm, ULDs (V2.118, stage 5): its gross weight is then the whole
+// booking's cargo-weight allowance, across its ULDs and its loose cargo (the owner's decision of 2026-12-02), and its
+// pieces may be left to the build-up.
 type Capacity struct {
 	Pieces      int64
 	GrossWeight kernel.Quantity
 	Volume      kernel.Quantity
 	Equipment   []Equipment
+	ULDs        []ULD
+}
+
+// ULD is a number of ULDs of one IATA type on an AIR booking, with what the airline said of each: its deck, its
+// total-gross limit and what that limit is (a position, an aircraft), its cargo-weight limit, its contour. A limit of 0
+// is none stated. The type is an IATA code (A, D, R containers; P, F pallets); planning resolves it.
+type ULD struct {
+	Type       string
+	Count      int64
+	Deck       string // "", MAIN_DECK or LOWER_DECK
+	MaxGrossKg int64
+	MaxCargoKg int64
+	Contour    string
+	Basis      string // what MaxGrossKg is, required with it
+}
+
+// The decks an airline may name for a ULD.
+const (
+	DeckMain  = "MAIN_DECK"
+	DeckLower = "LOWER_DECK"
+)
+
+var (
+	uldTypeForm = regexp.MustCompile(`^[ADRPF][A-Z]{2}$`)
+	contourForm = regexp.MustCompile(`^[A-Z0-9]{1,8}$`)
+)
+
+// maxULDs is the most ULDs of one type a line asks for.
+const maxULDs = 99
+
+func (u ULD) valid() bool {
+	return uldTypeForm.MatchString(u.Type) && u.Count >= 1 && u.Count <= maxULDs && (u.Deck == "" || u.Deck == DeckMain || u.Deck == DeckLower) &&
+		u.MaxGrossKg >= 0 && u.MaxCargoKg >= 0 && (u.MaxGrossKg == 0 || u.MaxCargoKg <= u.MaxGrossKg) && (u.Contour == "" || contourForm.MatchString(u.Contour)) &&
+		(u.MaxGrossKg > 0) == (strings.TrimSpace(u.Basis) != "") && utf8.RuneCountInString(u.Basis) <= 200 && u.Basis == strings.TrimSpace(u.Basis)
+}
+
+// ulds reports whether a line's ULDs are valid, one entry per type, deck and contour.
+func ulds(us []ULD) bool {
+	seen := map[[3]string]bool{}
+	for _, u := range us {
+		key := [3]string{u.Type, u.Deck, u.Contour}
+		if !u.valid() || seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
 }
 
 var (
@@ -142,11 +192,12 @@ func (c Capacity) valid(k Kind) bool {
 	}
 	switch k {
 	case KindAirConsol:
-		return c.Pieces > 0 && quantity(c.GrossWeight, true) && quantity(c.Volume, false) && len(c.Equipment) == 0
+		return (c.Pieces > 0 || len(c.ULDs) > 0) && c.Pieces >= 0 && quantity(c.GrossWeight, true) && quantity(c.Volume, false) && len(c.Equipment) == 0 &&
+			ulds(c.ULDs)
 	case KindSeaLCLCoLoad:
-		return c.Pieces == 0 && quantity(c.GrossWeight, true) && quantity(c.Volume, true) && len(c.Equipment) == 0
+		return c.Pieces == 0 && quantity(c.GrossWeight, true) && quantity(c.Volume, true) && len(c.Equipment) == 0 && len(c.ULDs) == 0
 	case KindSeaLCLConsolEquipment:
-		if c.Pieces != 0 || c.GrossWeight != (kernel.Quantity{}) || c.Volume != (kernel.Quantity{}) || len(c.Equipment) == 0 {
+		if c.Pieces != 0 || c.GrossWeight != (kernel.Quantity{}) || c.Volume != (kernel.Quantity{}) || len(c.Equipment) == 0 || len(c.ULDs) != 0 {
 			return false
 		}
 		seen := map[string]bool{}
@@ -161,7 +212,8 @@ func (c Capacity) valid(k Kind) bool {
 	return false
 }
 
-// add sums capacities of one kind; quantities must share units.
+// add sums capacities of one kind; quantities must share units. ULDs are summed by type only (their decks, contours
+// and limits are each line's).
 func (c Capacity) add(o Capacity) (Capacity, error) {
 	sum := Capacity{Pieces: c.Pieces + o.Pieces}
 	var err error
@@ -178,7 +230,21 @@ func (c Capacity) add(o Capacity) (Capacity, error) {
 	for _, t := range slices.Sorted(maps.Keys(counts)) {
 		sum.Equipment = append(sum.Equipment, Equipment{SizeType: t, Count: counts[t]})
 	}
+	sum.ULDs = uldCounts(append(append([]ULD(nil), c.ULDs...), o.ULDs...))
 	return sum, nil
+}
+
+// uldCounts sums ULDs by type, in the order of their types.
+func uldCounts(us []ULD) []ULD {
+	counts := map[string]int64{}
+	for _, u := range us {
+		counts[u.Type] += u.Count
+	}
+	var out []ULD
+	for _, t := range slices.Sorted(maps.Keys(counts)) {
+		out = append(out, ULD{Type: t, Count: counts[t]})
+	}
+	return out
 }
 
 func addQuantity(a, b kernel.Quantity) (kernel.Quantity, error) {
@@ -191,7 +257,9 @@ func addQuantity(a, b kernel.Quantity) (kernel.Quantity, error) {
 	return a.Add(b)
 }
 
-// within reports whether c fits in what was requested, and whether it is less in some dimension.
+// within reports whether c fits in what was requested, and whether it is less in some dimension. Equipment and ULDs
+// are compared by type: a type not asked for does not fit. Pieces a grant of ULDs leaves unstated (0, left to the
+// build-up) are not less, and pieces a request of ULDs leaves unstated do not limit the grant's.
 func (c Capacity) within(requested Capacity) (fits, less bool) {
 	q := func(got, asked kernel.Quantity) (bool, bool) {
 		if got == (kernel.Quantity{}) {
@@ -202,7 +270,8 @@ func (c Capacity) within(requested Capacity) (fits, less bool) {
 		}
 		return got.Amount <= asked.Amount, got.Amount < asked.Amount
 	}
-	fits, less = c.Pieces <= requested.Pieces, c.Pieces < requested.Pieces
+	fits = c.Pieces <= requested.Pieces || (requested.Pieces == 0 && len(requested.ULDs) > 0)
+	less = c.Pieces < requested.Pieces && (c.Pieces > 0 || len(c.ULDs) == 0)
 	for _, pair := range [][2]kernel.Quantity{{c.GrossWeight, requested.GrossWeight}, {c.Volume, requested.Volume}} {
 		f, l := q(pair[0], pair[1])
 		fits, less = fits && f, less || l
@@ -218,6 +287,18 @@ func (c Capacity) within(requested Capacity) (fits, less bool) {
 	}
 	for t, n := range asked {
 		less = less || got[t] < n
+	}
+	askedULDs := map[string]int64{}
+	for _, u := range uldCounts(requested.ULDs) {
+		askedULDs[u.Type] = u.Count
+	}
+	gotULDs := map[string]int64{}
+	for _, u := range uldCounts(c.ULDs) {
+		gotULDs[u.Type] = u.Count
+		fits = fits && u.Count <= askedULDs[u.Type]
+	}
+	for t, n := range askedULDs {
+		less = less || gotULDs[t] < n
 	}
 	return fits, less
 }
