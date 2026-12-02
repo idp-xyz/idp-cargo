@@ -50,6 +50,8 @@ const (
 	// whoever asked for one abandoning it
 	ActionRecordExecutionOperation  ShipmentAction = "RecordExecutionOperation"
 	ActionAbandonExecutionOperation ShipmentAction = "AbandonExecutionOperation"
+	// since V2.116: a supervisor abandoning an operation someone else asked for, granted by name
+	ActionAbandonOthersExecutionOperation ShipmentAction = "AbandonOthersExecutionOperation"
 )
 
 type Receipt struct {

@@ -72,15 +72,23 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 	if st, events := o.State(), o.Pending(); st.State != OperationDone || len(events) != 2 || events[1].Type != eventOperationDone {
 		t.Fatalf("done: %+v %+v", st, events)
 	}
-	if err = o.Abandon("late", "ops-1", at.Add(3*time.Minute)); !errors.Is(err, ErrOperationClosed) {
+	if err = o.Abandon("late", "ops-1", false, at.Add(3*time.Minute)); !errors.Is(err, ErrOperationClosed) {
 		t.Fatalf("a done operation abandoned: %v", err)
 	}
 
 	p, _ := StartOperation("T", "OP-2", request, "ops-1", at)
-	if err = p.Abandon("the customer cancelled", "ops-2", at); !errors.Is(err, ErrInvalidOperation) {
+	if err = p.Abandon("the customer cancelled", "ops-2", false, at); !errors.Is(err, ErrInvalidOperation) {
 		t.Fatalf("abandoned by someone else: %v", err)
 	}
-	must(p.Abandon("the customer cancelled", "ops-1", at))
+	must(p.Abandon("the customer cancelled", "ops-1", false, at))
+	if p.State().OnBehalf {
+		t.Fatal("abandoned by whoever asked for it, on behalf")
+	}
+	q, _ := StartOperation("T", "OP-3", request, "ops-1", at)
+	must(q.Abandon("ops-1 is away; the customer cancelled", "lead-1", true, at)) // a supervisor, whom the caller found allowed
+	if st := q.State(); st.State != OperationAbandoned || st.AbandonedBy != "lead-1" || !st.OnBehalf {
+		t.Fatalf("abandoned on behalf: %+v", st)
+	}
 	if err = p.Issue(1, "c-1", "{}", "ops-1", at); !errors.Is(err, ErrOperationClosed) {
 		t.Fatalf("a step of an abandoned operation: %v", err)
 	}
