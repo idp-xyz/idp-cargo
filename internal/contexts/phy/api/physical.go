@@ -825,8 +825,8 @@ type HouseCostBasis struct {
 	// house unloaded and loaded again in another container has it and has Units. It is part of no digest and does not
 	// change Revision.
 	UnloadedBy HouseUnloadedBy
-	// TakenBack (V2.113) is set when packs of the house were taken back from the carrier after a tender of the
-	// consolidation (the airline offloaded them and the forwarder re-plans them on another master, V2.112), from the
+	// TakenBack (V2.113) is set, in an air consolidation (the owner's decision covers air), when packs of the house were
+	// taken back from the carrier after a tender of the consolidation (the airline offloaded them and the forwarder re-plans them on another master, V2.112), from the
 	// moment they are taken back: what left, who took it back, and who cut the house to what flew once that was done.
 	// The loaded measures above are already without it. Nil for every other house. It is part of no digest and does not
 	// change Revision.

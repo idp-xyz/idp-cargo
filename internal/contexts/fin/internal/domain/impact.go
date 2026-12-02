@@ -142,7 +142,7 @@ func (p *ConsolCostPool) PreviewChecks(now, after RuleSettings, basis CostBasis,
 			if a.Carried || !former {
 				continue
 			}
-			share, found := p.atRisk(la, a, f)
+			share, found := p.atRisk(la, a, f, basis)
 			was, will := checking(now, share, found), checking(after, share, found)
 			checked = checked || was || will
 			if was != will {

@@ -308,3 +308,133 @@ func TestATakeBackMakesAPreviewStale(t *testing.T) {
 		t.Fatalf("a preview before the take-back: %v", err)
 	}
 }
+
+// stateWith previews line 1 again on b as asked (ops-2) and submits it as by.
+func stateWith(p *ConsolCostPool, b CostBasis, in ApportionInput, by string, h int) error {
+	in.Jobs = offloadJobs()
+	if err := p.Preview(in, b, "ops-2", hour(h)); err != nil {
+		return err
+	}
+	return p.Submit(lastPreview(p), SubmitInput{Basis: b, Jobs: in.Jobs, Settings: in.Settings}, by, hour(h))
+}
+
+// Under CHARGEABLE the part is what the house's chargeable weight fell by, not the pieces' own (the re-check's N1): HA1
+// 300 kg in 1.2 m³ (chargeable 300 kg), HA2 200 kg in 0.6 m³ (200 kg), CNY 10,000.00: 6,000.00 / 4,000.00. Two bulky
+// cartons of HA1, 50 kg in 1.0 m³ (their own chargeable weight 167 kg), are taken back: HA1 is 250 kg in 0.2 m³ (250
+// kg), its part 6,000.00 × 50 / 300 = 1,000.00; as the consolidation's exception cost HA2 still bears 4,000.00.
+func TestAChargeablePartIsWhatTheHousesChargeableWeightFellBy(t *testing.T) {
+	b := offloadBasis()
+	b.Houses[0].Volume, b.Houses[0].LoadedVolume = cmq(1_200_000), cmq(1_200_000)
+	b.Houses[1].Volume, b.Houses[1].LoadedVolume = cmq(600_000), cmq(600_000)
+	p := pool(t, b)
+	recordCost(t, p, "AIR_FREIGHT", cny(1_000_000), MethodChargeable)
+	if err := apportion(p, ApportionInput{Jobs: offloadJobs()}, b, "fin-1", hour(4)); err != nil {
+		t.Fatal(err)
+	}
+	back := takeBack(b, 2, 50, "ops-5", 22)
+	back.Houses[0].LoadedVolume, back.Houses[0].TakenBack.Volume = cmq(200_000), cmq(1_000_000)
+	if got := pendingAmounts(p, back); !slices.Equal(got, []int64{100_000}) {
+		t.Fatalf("the part: %v", got)
+	}
+	if err := stateOn(p, back, RuleSettings{}, "fin-2", 25, attribution(1, "HA1", 0, 100_000, PartyOwnOperations)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, conserved := lineNow(t, p); !slices.Equal(got, []int64{500_000, 400_000}) || !conserved {
+		t.Fatalf("as the consolidation's exception cost: %v", got)
+	}
+}
+
+// F1 reads the part under the method of the share in force when the preview changes the method; a method changed at an
+// apportionment that saw a take-back leaves the amount at risk unknown, which bars (the re-check's N2).
+func TestTheThresholdReadsThePartUnderTheMethodInForce(t *testing.T) {
+	back := takeBack(offloadBasis(), 2, 100, "ops-5", 22)
+	p := offloadPool(t, offloadBasis())
+	byPieces := func(rules RuleSettings, by string, h int, a AttributionInput) error {
+		return stateWith(p, back, ApportionInput{Method: MethodPieces, Settings: rules, Attributions: []AttributionInput{a}}, by, h)
+	}
+	refused(t, "by pieces, its taker", byPieces(threshold(100_000), "ops-5", 23, attribution(1, "HA1", 200_000, 0, "")), ErrAttributionConfirmer,
+		"CNY 2,000.00 is above the threshold")
+	if err := byPieces(threshold(100_000), "fin-2", 23, attribution(1, "HA1", 200_000, 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	correction := attribution(1, "HA1", 0, 200_000, PartyOwnOperations)
+	correction.Reason = "our handling missed the cut-off"
+	if err := byPieces(threshold(1_000_000_000), "ops-5", 24, correction); !errors.Is(err, ErrAttributionConfirmer) {
+		t.Fatalf("a correction after the method changed, by the taker: %v", err)
+	}
+}
+
+// Under F3 ONLY_WHEN_AMOUNT_MOVES a statement over a further part that changes what was stated for the part before is a
+// correction, with its reason; one that only adds to it is not (the re-check's N3).
+func TestAStatementOverAFurtherPartThatChangesTheFirstIsACorrection(t *testing.T) {
+	rules := RuleSettings{F3: F3OnlyWhenAmountMoves}
+	first := cutHA1(takeBack(offloadBasis(), 2, 100, "ops-5", 22), "ops-7", 24)
+	second := takeBack(first, 1, 50, "ops-8", 40)
+	p := offloadPool(t, offloadBasis())
+	if err := stateOn(p, first, rules, "fin-2", 25, attribution(1, "HA1", 200_000, 0, "")); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, "nothing, with no reason", stateOn(p, second, rules, "fin-2", 42, AttributionInput{LineNo: 1, ShipmentID: "HA1"}), ErrInvalid,
+		"a correction states its reason")
+	if err := stateOn(p, second, rules, "fin-2", 42, attribution(1, "HA1", 300_000, 0, "")); err != nil {
+		t.Fatalf("a loss that only adds: %v", err)
+	}
+}
+
+// Under F8 DEFAULT_TO_REMAINING a further part nobody states goes to the cargo that remains as a new default, which the
+// bars apply to: whoever took its pieces back does not submit it (the re-check's N4).
+func TestAFurtherPartByDefaultIsBarredToWhoTookItBack(t *testing.T) {
+	rules := RuleSettings{F3: F3OnlyWhenAmountMoves, F8: F8DefaultToRemaining}
+	first := takeBack(offloadBasis(), 2, 100, "ops-5", 22)
+	second := takeBack(first, 1, 50, "ops-8", 40)
+	p := offloadPool(t, offloadBasis())
+	if err := stateOn(p, first, rules, "ops-5", 23); !errors.Is(err, ErrAttributionConfirmer) {
+		t.Fatalf("the first part by default, by its taker: %v", err)
+	}
+	if err := stateOn(p, first, rules, "fin-2", 23); err != nil {
+		t.Fatal(err)
+	}
+	if err := stateOn(p, second, rules, "ops-8", 41); !errors.Is(err, ErrAttributionConfirmer) {
+		t.Fatalf("the further part by default, by its taker: %v", err)
+	}
+	if err := stateOn(p, second, rules, "fin-1", 41); err != nil {
+		t.Fatal(err)
+	}
+	if _, attributions, conserved := lineNow(t, p); len(attributions) != 1 || !attributions[0].ByDefault || attributions[0].Carried || !conserved {
+		t.Fatalf("the further part by default: %+v", attributions)
+	}
+}
+
+// Only a fall of the line's cost after the take-back comes off the part: a revision for another reason before it does
+// not (the re-check's N5).
+func TestAFallBeforeTheTakeBackDoesNotComeOffThePart(t *testing.T) {
+	p := offloadPool(t, offloadBasis())
+	if err := p.ReviseCost(1, 1, SideInput{PartyID: "CARRIER-1", PartyRevision: 3, Amount: cny(750_000)}, "the agreed rate", policy(t), "fin-1", hour(10)); err != nil {
+		t.Fatal(err)
+	}
+	if got := pendingAmounts(p, takeBack(offloadBasis(), 2, 100, "ops-5", 22)); !slices.Equal(got, []int64{200_000}) {
+		t.Fatalf("after a revision before the take-back: %v", got)
+	}
+}
+
+// The part is air's, as the owner decided: a sea pool's house reported with pieces taken back holds none, and its shares
+// see nothing (the re-check's N6).
+func TestASeaHouseHoldsNoPartForPiecesTakenBack(t *testing.T) {
+	sea := offloadBasis()
+	sea.Kind = "SEA_LCL_OWN"
+	p := pool(t, sea)
+	recordCost(t, p, "OCEAN_FREIGHT", cny(1_000_000), MethodChargeable)
+	if err := apportion(p, ApportionInput{Jobs: offloadJobs()}, sea, "fin-1", hour(4)); err != nil {
+		t.Fatal(err)
+	}
+	back := takeBack(sea, 2, 100, "ops-5", 22)
+	if got := pendingAmounts(p, back); len(got) != 0 {
+		t.Fatalf("a sea house: %v", got)
+	}
+	if err := stateOn(p, back, RuleSettings{}, "fin-1", 23); err != nil {
+		t.Fatal(err)
+	}
+	if _, la := latest(t, p, 1); la.Shares[0].TakenBack != 0 || la.Shares[0].Unit != UnitMilliFreightTon {
+		t.Fatalf("a sea share: %+v", la.Shares[0])
+	}
+}
