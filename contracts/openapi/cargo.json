@@ -10223,6 +10223,275 @@
         },
         "type": "object"
       },
+      "phy.PhySetting": {
+        "additionalProperties": false,
+        "properties": {
+          "change_id": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "param": {
+            "anyOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.PhySettingEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "param": {
+            "anyOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "scope_kind": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.PhySettingItem": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "type": "string"
+          },
+          "default_param": {
+            "anyOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "internal_control": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_zh": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/phy.PhySettingValue"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "phy.PhySettingValue": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "param_max": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "param_unit": {
+            "type": "string"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_zh": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.PhySettings": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/phy.PhySetting"
+            },
+            "type": "array"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "phy.PhySettingsCatalogue": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/phy.PhySettingItem"
+            },
+            "type": "array"
+          },
+          "table": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.PhySettingsChange": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved_by": {
+            "type": "string"
+          },
+          "auto_approved": {
+            "type": "boolean"
+          },
+          "cancel_reason": {
+            "type": "string"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancelled_by": {
+            "type": "string"
+          },
+          "cancelled_role": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "effective_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/phy.PhySettingEntry"
+            },
+            "type": "array"
+          },
+          "in_force_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loosening": {
+            "type": "boolean"
+          },
+          "proposed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "proposed_by": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "phy.PhySettingsReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "change_id": {
+            "type": "string"
+          },
+          "command_id": {
+            "type": "string"
+          },
+          "new_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settings_version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "phy.PlannedLoadUnit": {
         "additionalProperties": false,
         "properties": {
@@ -11801,7 +12070,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.119"
+    "version": "2.120"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -34043,6 +34312,427 @@
         ],
         "x-calls": "VerifyCarrierULDSpec",
         "x-permission": "org:VerifyCarrierULDSpec"
+      }
+    },
+    "/v1/phy-settings": {
+      "get": {
+        "operationId": "phy.GetPhySettings",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "as_of",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.PhySettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "PHY's settings in force",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "GetPhySettings",
+        "x-permission": "phy:Read"
+      }
+    },
+    "/v1/phy-settings-catalogue": {
+      "get": {
+        "operationId": "phy.GetPhySettingsCatalogue",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.PhySettingsCatalogue"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The catalogue of PHY's settings",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "GetPhySettingsCatalogue",
+        "x-permission": "phy:Read"
+      }
+    },
+    "/v1/phy-settings-changes": {
+      "get": {
+        "operationId": "phy.ListPhySettingsChanges",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/phy.PhySettingsChange"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The changes of PHY's settings",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ListPhySettingsChanges",
+        "x-permission": "phy:Read"
+      },
+      "post": {
+        "operationId": "phy.ProposePhySettingsChange",
+        "parameters": [
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "change_id": {
+                    "type": "string"
+                  },
+                  "effective_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "entries": {
+                    "items": {
+                      "$ref": "#/components/schemas/phy.PhySettingEntry"
+                    },
+                    "type": "array"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.PhySettingsReceipt"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Propose a change of PHY's tolerances: phy:ConfigureSettings by name",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ProposePhySettingsChange",
+        "x-permission": "phy:ConfigureSettings"
+      }
+    },
+    "/v1/phy-settings-changes/{change_id}/approve": {
+      "post": {
+        "operationId": "phy.ApprovePhySettingsChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.PhySettingsReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Approve it (not by its proposer): phy:ApproveSettings by name",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ApprovePhySettingsChange",
+        "x-permission": "phy:ApproveSettings"
+      }
+    },
+    "/v1/phy-settings-changes/{change_id}/cancel": {
+      "post": {
+        "operationId": "phy.CancelPhySettingsChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.PhySettingsReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Cancel it before it is in force: phy:ConfigureSettings or phy:ApproveSettings by name",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "CancelPhySettingsChange",
+        "x-permission": "phy:ConfigureSettings"
+      }
+    },
+    "/v1/phy-settings-changes/{change_id}/refuse": {
+      "post": {
+        "operationId": "phy.RefusePhySettingsChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.PhySettingsReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Refuse it: phy:ApproveSettings by name",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "RefusePhySettingsChange",
+        "x-permission": "phy:ApproveSettings"
       }
     },
     "/v1/pieces-awaiting-flight": {

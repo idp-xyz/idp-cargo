@@ -312,7 +312,7 @@ func (s state) setting(it Item, chain Chain) Setting {
 			return Setting{Value: e.Value, Param: e.Param, From: sc, Set: true, ChangeID: e.change}
 		}
 	}
-	return Setting{Value: it.Default, From: TenantScope}
+	return Setting{Value: it.Default, Param: it.DefaultParam, From: TenantScope}
 }
 
 // config resolves every item through the chain and marks each value of a scope below the tenant that is looser than the
@@ -473,14 +473,17 @@ func checkEntry(cat *Catalogue, e Entry) error {
 	case p == nil && e.Param != nil:
 		return Refuse(ErrParameter, "%s %s takes no parameter; leave it out", e.Key, e.Value)
 	case p != nil && e.Param == nil:
-		return Refuse(ErrParameter, "%s %s needs its %s, an amount in the functional currency in minor units; give it, or choose another value",
-			e.Key, e.Value, p.Name)
-	case p != nil && !slices.Contains(p.Kinds, e.Scope.Kind):
+		return Refuse(ErrParameter, "%s %s needs its %s, %s; give it, or choose another value", e.Key, e.Value, p.Name, p.unit())
+	case p != nil && !slices.Contains(p.Kinds, e.Scope.Kind) && p.Unit == "":
 		where := kindName(p.Kinds...)
 		return Refuse(ErrParameter, "%s %s needs its %s in the functional currency of a %s; set it for each %s, or choose another value",
 			e.Key, e.Value, p.Name, where, where)
-	case p != nil && (*e.Param < 1 || *e.Param > MaxParam):
+	case p != nil && !slices.Contains(p.Kinds, e.Scope.Kind):
+		return Refuse(ErrParameter, "%s %s needs its %s at %s only; set it there, or choose another value", e.Key, e.Value, p.Name, kindName(p.Kinds...))
+	case p != nil && p.Unit == "" && (*e.Param < 1 || *e.Param > MaxParam):
 		return Refuse(ErrParameter, "%s %s: the %s is 1 to %d minor units", e.Key, e.Value, p.Name, MaxParam)
+	case p != nil && (*e.Param < 1 || *e.Param > p.max()):
+		return Refuse(ErrParameter, "%s %s: the %s is 1 to %d %s", e.Key, e.Value, p.Name, p.max(), p.Unit)
 	}
 	return nil
 }

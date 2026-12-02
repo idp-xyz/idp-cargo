@@ -13,6 +13,7 @@ import (
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
+	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 	transport "go.idp.xyz/idp-cargo/internal/transport/http"
@@ -214,7 +215,14 @@ func (permissions) AuthorizeShipmentAction(ctx context.Context, tenant, actor, a
 	return identity.Authorize(ctx, "ful", tenant, actor, action)
 }
 
+// AuthorizeConsolidationAction covers PHY's commands. PHY's settings (V2.120), "phy:ConfigureSettings" (propose and
+// cancel a change of its tolerances) and "phy:ApproveSettings" (approve or refuse one), are granted by name only, as
+// SEA's: a general grant ("phy:*", held by the warehouse staff) never lets a person change how PHY's checks weigh.
 func (permissions) AuthorizeConsolidationAction(ctx context.Context, tenant, actor, action, _ string) error {
+	switch action {
+	case phyapi.ActionConfigureSettings, phyapi.ActionApproveSettings:
+		return identity.AuthorizeNamed(ctx, "phy", tenant, actor, action)
+	}
 	return identity.Authorize(ctx, "phy", tenant, actor, action)
 }
 

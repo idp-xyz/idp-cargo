@@ -85,9 +85,8 @@ func (l *Ledger) ExceptionReport(cat *Catalogue, at, from, to time.Time) Report 
 		if !ok {
 			continue
 		}
-		rank, _ := it.Rank(e.Value)
-		std, _ := it.Rank(it.Default)
-		if rank > std {
+		// looser than the standard profile: further along the values, or the default value with a parameter that lets more through
+		if looser(it, e.Value, e.Param, Setting{Value: it.Default, Param: it.DefaultParam}) {
 			c := sets[e.change]
 			r.Looser = append(r.Looser, LooserLine{Scope: k.scope, Key: k.key, Value: e.Value, Param: e.Param, Standard: it.Default, ChangeID: e.change,
 				ProposedBy: c.By, ApprovedBy: approvedBy(e.change), InForce: c.Approval.InForce})

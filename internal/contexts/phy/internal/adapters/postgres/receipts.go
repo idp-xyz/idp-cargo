@@ -29,10 +29,10 @@ func (s CommandReceipts) Find(ctx context.Context, tenant phy.TenantID, id strin
 	}
 	r := app.Receipt{CommandID: id}
 	var kind, result, consolidation string
-	var entry *int
-	err = q.QueryRow(ctx, `SELECT request_sha256,result_type,result_id,result_revision,result_consolidation_id,result_entry_no
+	var entry, version *int
+	err = q.QueryRow(ctx, `SELECT request_sha256,result_type,result_id,result_revision,result_consolidation_id,result_entry_no,result_settings_version
       FROM cargo_phy.command_receipt WHERE tenant_id=$1 AND command_id=$2`, string(tenant), id).Scan(
-		&r.RequestHash, &kind, &result, &r.NewRevision, &consolidation, &entry)
+		&r.RequestHash, &kind, &result, &r.NewRevision, &consolidation, &entry, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.Receipt{}, false, nil
 	}
@@ -53,6 +53,11 @@ func (s CommandReceipts) Find(ctx context.Context, tenant phy.TenantID, id strin
 		r.LotID, r.ItemNo = phy.CargoLotID(result), item
 	case "LoadExecution":
 		r.ExecutionID, r.ItemNo = phy.LoadExecutionID(result), item
+	case "PhySettings":
+		r.SettingsChangeID = result
+		if version != nil {
+			r.SettingsVersion = *version
+		}
 	}
 	return r, true, nil
 }
@@ -62,8 +67,10 @@ func (s CommandReceipts) Save(ctx context.Context, tenant phy.TenantID, r app.Re
 	if err != nil {
 		return err
 	}
-	kind, result, entry := "Consolidation", string(r.ConsolidationID), orNull(r.ItemNo)
+	kind, result, entry, version := "Consolidation", string(r.ConsolidationID), orNull(r.ItemNo), orNull(r.SettingsVersion)
 	switch {
+	case r.SettingsChangeID != "": // a settings command (V2.120): the change set, and the version its approval made
+		kind, result, entry = "PhySettings", r.SettingsChangeID, nil
 	case r.LotID != "":
 		kind, result, entry = "CargoLot", string(r.LotID), orNull(r.ItemNo)
 	case r.ExecutionID != "":
@@ -72,8 +79,8 @@ func (s CommandReceipts) Save(ctx context.Context, tenant phy.TenantID, r app.Re
 		kind, result, entry = "ConsolMembership", string(r.ShipmentID), r.EntryNo
 	}
 	_, err = q.Exec(ctx, `INSERT INTO cargo_phy.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision,
-      result_consolidation_id,result_entry_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-		string(tenant), r.CommandID, r.RequestHash, kind, result, r.NewRevision, string(r.ConsolidationID), entry)
+      result_consolidation_id,result_entry_no,result_settings_version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		string(tenant), r.CommandID, r.RequestHash, kind, result, r.NewRevision, string(r.ConsolidationID), entry, version)
 	return err
 }
 

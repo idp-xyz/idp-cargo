@@ -315,8 +315,14 @@ func (h CompleteReceipt) Handle(ctx context.Context, c CompleteReceiptCommand) (
 	if err != nil {
 		return Receipt{}, err
 	}
-	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(_ context.Context, l *phy.CargoLot) (int, error) {
-		return 0, l.Complete(intent, c.Scope.ActorID, c.OccurredAt)
+	// the tolerances in force when PHY records the completion (V2.120): read under the settings lock in shared mode,
+	// taken before the lot's lock (a settings command takes no lock of a lot)
+	var tol Tolerances
+	return h.changeLotAfter(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(txCtx context.Context) (err error) {
+		tol, err = h.TolerancesAt(txCtx, c.Scope.TenantID, entered)
+		return err
+	}, func(_ context.Context, l *phy.CargoLot) (int, error) {
+		return 0, l.CompleteUnder(intent, phy.ReceivingTolerances{WeightBP: tol.ReceivingWeight, VolumeBP: tol.ReceivingVolume}, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 
