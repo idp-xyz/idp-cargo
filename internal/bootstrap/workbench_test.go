@@ -178,8 +178,8 @@ func TestASeaConsolidationOnTwoMovements(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Movements) != 2 || got.Houses[0].HouseBill != "HBL-1" || got.Houses[0].MovementID != "OM-1" || got.Houses[1].HouseBill != "HBL-5" ||
-		got.Houses[1].MovementID != "OM-2" || got.Capacity.NotCompared == "" || len(got.Unavailable) != 0 {
+	if len(got.Movements) != 2 || fmt.Sprint(got.Houses[0].HouseBills) != "[{OM-1 HBL-1}]" || fmt.Sprint(got.Houses[1].HouseBills) != "[{OM-2 HBL-5}]" ||
+		got.Capacity.NotCompared == "" || len(got.Unavailable) != 0 {
 		t.Fatalf("%+v", got)
 	}
 	if i := slices.IndexFunc(got.ToDos, func(t ToDo) bool { return t.Module == "SEA" }); i < 0 || got.ToDos[i].ShipmentID != "H05" || got.ToDos[i].Role != RoleWarehouse {
@@ -187,7 +187,7 @@ func TestASeaConsolidationOnTwoMovements(t *testing.T) {
 	}
 	b.oceanErr, b.docErr = errors.New("sea is down"), errors.New("doc is down")
 	got, err = b.bench(t).GetConsolidationWorkbench(ops, GetConsolidationWorkbench{TenantID: "T", ActorID: "ops-1", ConsolidationID: "C-1"})
-	if err != nil || len(got.Movements) != 0 || fmt.Sprint(got.Unavailable) != "[SEA: sea is down DOC: doc is down]" {
+	if err != nil || len(got.Movements) != 0 || fmt.Sprint(got.Unavailable) != "[SEA DOC]" {
 		t.Fatalf("SEA and DOC down: %v %+v", err, got)
 	}
 }
@@ -199,7 +199,8 @@ func TestTheToDosByShipmentAndOfTheTenant(t *testing.T) {
 	b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeAir},
 		membership: map[string]string{"SH-A": "C-1", "SH-B": "C-1"},
 		operations: []fulapi.ExecutionOperation{{OperationID: "OP-1", Kind: "BOOKING_CHANGE", State: fulapi.OperationStopped, ConsolidationID: "C-1",
-			Shipments: []string{"SH-A", "SH-B"}}},
+			Shipments: []string{"SH-A", "SH-B"}}, {OperationID: "OP-2", Kind: "CHANGE_CONSOLIDATION", State: fulapi.OperationStopped, ConsolidationID: "C-2",
+			ToConsolidationID: "C-9", Shipments: []string{"SH-B"}}},
 		dates:         []fulapi.DateChangeAwaitingCustomer{{ShipmentID: "SH-A", ConsolidationID: "C-1"}, {ShipmentID: "SH-Z", ConsolidationID: "C-7"}},
 		discrepancies: []phyapi.OpenDiscrepancy{{ConsolidationID: "C-7", ExecutionID: "X-7", DiscrepancyNo: 1, Kind: "SHORT"}}}
 	w := b.bench(t)
@@ -222,10 +223,11 @@ func TestTheToDosByShipmentAndOfTheTenant(t *testing.T) {
 		q    ListToDos
 		want string
 	}{
-		"SH-B, the operation's second": {ListToDos{ShipmentID: "SH-B"}, "[FUL:ONE_STEP_STOPPED:SH-B]"},
+		"SH-B, the operation's second": {ListToDos{ShipmentID: "SH-B"}, "[FUL:ONE_STEP_STOPPED:SH-B FUL:ONE_STEP_STOPPED:SH-B]"},
+		"SH-B in C-1":                  {ListToDos{ConsolidationID: "C-1", ShipmentID: "SH-B"}, "[FUL:ONE_STEP_STOPPED:SH-B]"},
 		"SH-A":                         {ListToDos{ShipmentID: "SH-A"}, "[FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-A FUL:ONE_STEP_STOPPED:SH-A]"},
 		"the tenant, the operator's": {ListToDos{Role: "OPS"}, "[BOOK:AWAITING_CARRIER: FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-A FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-Z " +
-			"FUL:ONE_STEP_STOPPED:SH-A PHY:SHORT:]"},
+			"FUL:ONE_STEP_STOPPED:SH-A FUL:ONE_STEP_STOPPED:SH-B PHY:SHORT:]"},
 		"SH-Q, in no consolidation": {ListToDos{ShipmentID: "SH-Q"}, "[]"},
 	} {
 		if got := list(c.q); fmt.Sprint(got) != c.want {

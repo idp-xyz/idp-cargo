@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 	"go.idp.xyz/idp-cargo/internal/kernel"
 )
@@ -28,8 +30,9 @@ import (
 // What a person sees is what they may read. The workbench needs PHY's and FUL's Read. Another module's part, and the
 // to-dos drawn from it, need that module's Read (FIN's cost pool its ReadProfit); a part left out is named in Omitted.
 // FIN's pool items that fall to the operator carry no amount, and are listed to whoever may read FIN at all ("FIN:ReadProfit"
-// in Omitted then says finance's own items were left out). A module that fails to answer is named in Unavailable and its
-// part is empty; PHY and FUL, which the workbench is built on, fail it. A list that reached its limit is named in Truncated.
+// in Omitted then says finance's own items were left out). A module that fails to answer is named in Unavailable (only
+// named: its cause is logged with the request's correlation id, never told to the caller) and its part is empty; PHY and
+// FUL, which the workbench is built on, fail it. A list that reached its limit is named in Truncated.
 //
 // The workbench of a consolidation shows, at one time: each house's pieces and weight as planned, loaded, taken back,
 // departed, offloaded and awaiting a later flight, its house bill and its link to the booking; the bookings and their
@@ -152,7 +155,7 @@ type ConsolidationWorkbench struct {
 	Pool             *WorkbenchPool
 	ToDos            []ToDo
 	Omitted          []string // modules the person may not read
-	Unavailable      []string // modules that failed to answer, with their error
+	Unavailable      []string // modules that failed to answer (the cause is logged)
 	Truncated        []string // lists that reached their limit
 }
 
@@ -174,8 +177,14 @@ type WorkbenchHouse struct {
 	BookingID           string
 	CapacityVersion     int
 	AwaitingCustomer    bool
-	MovementID          string
-	HouseBill           string
+	HouseBills          []WorkbenchHouseBill
+}
+
+// WorkbenchHouseBill is a house's bill on a movement carrying it; a sea house split over containers that sailed apart is
+// on more than one.
+type WorkbenchHouseBill struct {
+	MovementID string
+	Number     string
 }
 
 // WorkbenchBooking is a booking of the consolidation: its kind, state and capacity version, and each line's capacity.
@@ -307,7 +316,11 @@ func (r *reading) fin() (all, operations bool) {
 	return r.finAll, r.finOperations
 }
 
-func (r *reading) failed(module string, err error) { note(&r.unavailable, module+": "+err.Error()) }
+// failed names a module that failed to answer; its cause is logged, never told to the caller.
+func (r *reading) failed(module string, err error) {
+	slog.ErrorContext(r.ctx, "workbench: a module failed to answer", "correlation_id", httpapi.CorrelationID(r.ctx), "module", module, "error", err)
+	note(&r.unavailable, module)
+}
 
 func (r *reading) limit(list string, n, limit int) {
 	if n >= limit {
@@ -325,7 +338,7 @@ func note(list *[]string, s string) {
 type consolRead struct {
 	c            phyapi.Consolidation
 	movements    []WorkbenchMovement
-	bills        map[string][2]string // shipment: movement, house bill
+	bills        map[string][]WorkbenchHouseBill // by shipment
 	bookings     []bookapi.CarrierBooking
 	bookingsRead bool
 	pool         *WorkbenchPool
@@ -337,7 +350,7 @@ func (w *Workbench) readConsolidation(r *reading, id string) (*consolRead, error
 	if err != nil {
 		return nil, err
 	}
-	out := &consolRead{c: c, bills: map[string][2]string{}, movements: []WorkbenchMovement{}}
+	out := &consolRead{c: c, bills: map[string][]WorkbenchHouseBill{}, movements: []WorkbenchMovement{}}
 	if c.Mode == phyapi.ModeSea {
 		if r.can("SEA") {
 			ms, err := w.sea.ListOceanMovementsByConsolidation(r.ctx, seaapi.ListOceanMovementsByConsolidation{TenantID: r.tenant, ConsolidationID: id})
@@ -345,10 +358,11 @@ func (w *Workbench) readConsolidation(r *reading, id string) (*consolRead, error
 				r.failed("SEA", err)
 				ms = nil
 			}
+			r.limit("SEA movements", len(ms), 50)
 			for _, m := range ms {
 				out.movements = append(out.movements, WorkbenchMovement{Mode: "SEA", MovementID: m.MovementID, State: m.State, BookingID: m.BookingID, MasterBill: m.MasterBillNumber})
 				for _, h := range m.Houses {
-					out.bills[h.ShipmentID] = [2]string{m.MovementID, h.HBL}
+					out.bills[h.ShipmentID] = append(out.bills[h.ShipmentID], WorkbenchHouseBill{MovementID: m.MovementID, Number: h.HBL})
 				}
 			}
 		}
@@ -361,7 +375,7 @@ func (w *Workbench) readConsolidation(r *reading, id string) (*consolRead, error
 		default:
 			out.movements = append(out.movements, WorkbenchMovement{Mode: "AIR", MovementID: m.MovementID, State: m.State, BookingID: m.BookingID, MasterBill: m.MAWB})
 			for _, h := range m.Houses {
-				out.bills[h.ShipmentID] = [2]string{m.MovementID, h.HAWB}
+				out.bills[h.ShipmentID] = append(out.bills[h.ShipmentID], WorkbenchHouseBill{MovementID: m.MovementID, Number: h.HAWB})
 			}
 		}
 	}
@@ -430,8 +444,10 @@ func (w *Workbench) GetConsolidationWorkbench(ctx context.Context, q GetConsolid
 		if x.CurrentLink > 0 && x.CurrentLink <= len(x.Links) {
 			h.BookingID, h.CapacityVersion = x.Links[x.CurrentLink-1].BookingID, x.Links[x.CurrentLink-1].CapacityVersion
 		}
-		bill := cr.bills[m.ShipmentID]
-		h.MovementID, h.HouseBill = bill[0], bill[1]
+		h.HouseBills = cr.bills[m.ShipmentID]
+		if h.HouseBills == nil {
+			h.HouseBills = []WorkbenchHouseBill{}
+		}
 		out.Houses = append(out.Houses, h)
 	}
 	if out.Discrepancies, err = w.phy.ListOpenDiscrepancies(ctx, phyapi.ListOpenDiscrepancies{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID,
@@ -578,6 +594,9 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 			}
 			r.limit("FUL operations "+state, len(ops), operationsLimit)
 			for _, o := range ops {
+				if q.ConsolidationID != "" && q.ShipmentID != "" && o.ConsolidationID != q.ConsolidationID && o.ToConsolidationID != q.ConsolidationID {
+					continue // the shipment's operation on another consolidation, when both are asked
+				}
 				t := ToDo{Module: "FUL", Kind: "ONE_STEP_" + o.State, Role: RoleOps, ConsolidationID: o.ConsolidationID, Subject: o.OperationID, Since: o.RequestedAt,
 					Blocking: true, Shipments: o.Shipments, Where: "POST /v1/operations/" + o.OperationID + "/abandon, or the same request sent again by " + o.RequestedBy}
 				if slices.Contains(o.Shipments, q.ShipmentID) {

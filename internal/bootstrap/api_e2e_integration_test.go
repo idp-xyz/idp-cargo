@@ -322,7 +322,7 @@ func TestTheOwnersTwoBoxesRunThroughTheAPIAlone(t *testing.T) {
 	bench := f.get(ops, "/v1/consolidations/C-1/workbench")
 	carried := map[string]any{}
 	for _, h := range bench["houses"].([]any) {
-		carried[fmt.Sprint(h.(map[string]any)["shipment_id"])] = h.(map[string]any)["movement_id"]
+		carried[fmt.Sprint(h.(map[string]any)["shipment_id"])] = dig(h, "house_bills", 0, "movement_id")
 	}
 	if ms, _ := bench["movements"].([]any); len(ms) != 2 || carried["SH-H01"] != "OM-1" || carried["SH-H05"] != "OM-2" || dig(bench, "capacity", "compared") != "" ||
 		dig(bench, "capacity", "not_compared") == "" {

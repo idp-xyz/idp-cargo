@@ -67,14 +67,14 @@ func TestTheWorkbenchAndTheToDosWithEveryContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(bench.Houses) != 2 || bench.Houses[0].HouseBill == "" || bench.Houses[1].HouseBill == "" || bench.Houses[0].PlannedPacks != 6 ||
+	if len(bench.Houses) != 2 || len(bench.Houses[0].HouseBills) != 1 || len(bench.Houses[1].HouseBills) != 1 || bench.Houses[0].PlannedPacks != 6 ||
 		!bench.Houses[0].AwaitingCustomer || bench.Houses[0].BookingID != "BK-1" {
 		t.Fatalf("C-1's houses: %+v", bench.Houses)
 	}
 	if len(bench.Bookings) != 1 || bench.Bookings[0].CapacityVersion != 3 || bench.Capacity.ShortGrossWeight.Amount != 300_000 || bench.Capacity.ShortPieces != 6 {
 		t.Fatalf("C-1's capacity: %+v %+v", bench.Bookings, bench.Capacity)
 	}
-	if len(bench.Movements) != 1 || bench.Movements[0].MovementID != "AM-1" || bench.Movements[0].MasterBill != "781-12345675" || bench.Houses[0].MovementID != "AM-1" ||
+	if len(bench.Movements) != 1 || bench.Movements[0].MovementID != "AM-1" || bench.Movements[0].MasterBill != "781-12345675" || bench.Houses[0].HouseBills[0].MovementID != "AM-1" ||
 		len(bench.Omitted) != 0 || len(bench.Unavailable) != 0 || bench.Capacity.Compared != ComparedPiecesAndWeight {
 		t.Fatalf("C-1's movement: %+v, omitted %v, unavailable %v", bench.Movements, bench.Omitted, bench.Unavailable)
 	}
@@ -115,7 +115,7 @@ func TestTheWorkbenchAndTheToDosWithEveryContext(t *testing.T) {
 	// a person who may read only PHY and FUL: the rest left out; without FUL, no workbench
 	clerk := identity.WithPrincipal(ctx, identity.Principal{TenantID: d.tenant, ActorID: "clerk-1", Permissions: []string{"phy:Read", "ful:Read"}})
 	if b, err := w.GetConsolidationWorkbench(clerk, GetConsolidationWorkbench{TenantID: d.tenant, ActorID: "clerk-1", ConsolidationID: "C-1"}); err != nil ||
-		fmt.Sprint(b.Omitted) != "[AIR BOOK FIN DOC]" || len(b.Bookings) != 0 || b.Houses[0].HouseBill != "" || len(b.Movements) != 0 {
+		fmt.Sprint(b.Omitted) != "[AIR BOOK FIN DOC]" || len(b.Bookings) != 0 || len(b.Houses[0].HouseBills) != 0 || len(b.Movements) != 0 {
 		t.Fatalf("the clerk's workbench: %v %+v", err, b)
 	}
 	stranger := identity.WithPrincipal(ctx, identity.Principal{TenantID: d.tenant, ActorID: "wh-9", Permissions: []string{"phy:Read"}})

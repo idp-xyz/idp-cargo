@@ -1453,8 +1453,11 @@
             },
             "type": "array"
           },
-          "house_bill": {
-            "type": "string"
+          "house_bills": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.WorkbenchHouseBill"
+            },
+            "type": "array"
           },
           "loaded_gross_weight": {
             "$ref": "#/components/schemas/kernel.Quantity"
@@ -1462,9 +1465,6 @@
           "loaded_packs": {
             "format": "int64",
             "type": "integer"
-          },
-          "movement_id": {
-            "type": "string"
           },
           "offloaded_packs": {
             "format": "int64",
@@ -1483,6 +1483,18 @@
           "taken_back_packs": {
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.WorkbenchHouseBill": {
+        "additionalProperties": false,
+        "properties": {
+          "movement_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
           }
         },
         "type": "object"
