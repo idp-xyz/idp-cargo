@@ -64,6 +64,7 @@ type MovementStore interface {
 	Insert(context.Context, *air.Movement) (int64, error)
 	Save(context.Context, *air.Movement, int64) (int64, error)
 	ByMAWB(context.Context, air.TenantID, string) (air.MovementID, bool, error)
+	ByConsolidation(context.Context, air.TenantID, string) (air.MovementID, bool, error)
 }
 
 // SeriesStore reads and writes HAWB series, which never change once registered.

@@ -293,3 +293,108 @@ var (
 	ErrIdempotencyConflict = errors.New("ful: command id reused with a different payload")
 	ErrRejected            = errors.New("ful: rejected by business rules")
 )
+
+// One-step operations (V2.114). The platform runs an operation that spans modules (attach a house, move it to another
+// consolidation, follow a booking change) step by step, each committed in its own module under the person's identity,
+// and FUL keeps its record: what was asked, the steps planned, the command issued for each (resent unchanged to finish
+// it) and the module's refusal. Only the platform writes the record (ActionRecordExecutionOperation, granted by name
+// with the platform's mark); whoever asked for an operation may abandon it with a reason (ActionAbandonExecutionOperation).
+const (
+	ActionRecordExecutionOperation  = "RecordExecutionOperation"
+	ActionAbandonExecutionOperation = "AbandonExecutionOperation"
+)
+
+// Kinds, states and step states of one-step operations.
+const (
+	OperationAttach              = "ATTACH"
+	OperationChangeConsolidation = "CHANGE_CONSOLIDATION"
+	OperationBookingChange       = "BOOKING_CHANGE"
+
+	OperationRunning   = "RUNNING"
+	OperationStopped   = "STOPPED"
+	OperationDone      = "DONE"
+	OperationAbandoned = "ABANDONED"
+
+	StepPlanned = "PLANNED"
+	StepIssued  = "ISSUED"
+	StepDone    = "DONE"
+	StepRefused = "REFUSED"
+)
+
+// OperationStepPlan is a step as the platform plans it: the module (PHY, FUL, AIR, SEA or BOOK), its command and what
+// it acts on.
+type OperationStepPlan struct {
+	Module  string
+	Command string
+	Subject string
+}
+
+// StartExecutionOperation records a new one-step operation with its steps planned; for an operation already recorded
+// under the id, the request must be the same (Kind and RequestSHA256), and the record is answered as it is.
+type StartExecutionOperation struct {
+	CommandID         string
+	TenantID          string
+	ActorID           string
+	OperationID       string
+	Kind              string
+	RequestSHA256     string
+	ConsolidationID   string
+	ToConsolidationID string
+	BookingID         string
+	Shipments         []string
+	Steps             []OperationStepPlan
+	OccurredAt        time.Time
+}
+
+// IssueOperationStep records the command the platform sends for the operation's next step (a planned step, or a
+// refused one's next attempt with another command id), as sent, for the actor.
+type IssueOperationStep struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	OperationID      string
+	ExpectedRevision int64
+	StepNo           int
+	StepCommandID    string
+	Payload          string // the command as sent, a JSON object
+	OccurredAt       time.Time
+}
+
+// RecordOperationStepOutcome records what the module did with an issued step: done, or refused with its reason (the
+// operation stops there).
+type RecordOperationStepOutcome struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	OperationID      string
+	ExpectedRevision int64
+	StepNo           int
+	Refusal          string // empty: done
+	OccurredAt       time.Time
+}
+
+// AbandonExecutionOperation gives an operation that is not done up, by whoever asked for it, with a reason: what the
+// modules did stays as it is.
+type AbandonExecutionOperation struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	OperationID      string
+	ExpectedRevision int64
+	Reason           string
+	OccurredAt       time.Time
+}
+
+// OperationReceipt is the result of a command on an operation's record.
+type OperationReceipt struct {
+	CommandID   string
+	OperationID string
+	NewRevision int64
+}
+
+type ExecutionOperationCommands interface {
+	StartExecutionOperation(context.Context, StartExecutionOperation) (OperationReceipt, error)
+	IssueOperationStep(context.Context, IssueOperationStep) (OperationReceipt, error)
+	RecordOperationStepOutcome(context.Context, RecordOperationStepOutcome) (OperationReceipt, error)
+	AbandonExecutionOperation(context.Context, AbandonExecutionOperation) (OperationReceipt, error)
+}

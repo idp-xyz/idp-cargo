@@ -399,6 +399,21 @@ func (s MovementStore) ByMAWB(ctx context.Context, tenant air.TenantID, mawb str
 	return air.MovementID(id), err == nil, err
 }
 
+// ByConsolidation finds the consolidation's movement in force, OPEN or FINAL (V2.114); AIR keeps one per consolidation.
+func (s MovementStore) ByConsolidation(ctx context.Context, tenant air.TenantID, consolidation string) (air.MovementID, bool, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	var id string
+	err = q.QueryRow(ctx, `SELECT movement_id FROM cargo_air.air_movement WHERE tenant_id=$1 AND consolidation_id=$2 AND state<>'CANCELLED'`,
+		string(tenant), consolidation).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return air.MovementID(id), err == nil, err
+}
+
 // SeriesStore reads and writes HAWB series.
 type SeriesStore struct{ DB *bentopg.DB }
 

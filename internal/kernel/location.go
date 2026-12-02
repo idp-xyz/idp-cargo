@@ -1,6 +1,11 @@
 package kernel
 
-import "strings"
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"strings"
+)
 
 // LocationScheme is the code list a LocationCode comes from.
 type LocationScheme string
@@ -56,5 +61,27 @@ func (l *LocationCode) UnmarshalText(b []byte) error {
 		return nil
 	}
 	*l = LocationCode{Scheme: UNLOCODE, Code: s}
+	return nil
+}
+
+// UnmarshalJSON reads a location as its JSON is written, the object of its scheme and code (since V2.114, when a
+// one-step operation's recorded command is read back to send it again): only that object, with no other key, so that a
+// request body is read as strictly as before. A string is not a location in JSON.
+func (l *LocationCode) UnmarshalJSON(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	var o struct {
+		Scheme LocationScheme
+		Code   string
+	}
+	if err := d.Decode(&o); err != nil {
+		return err
+	}
+	for _, r := range string(o.Scheme) + o.Code {
+		if r < 0x20 || r == 0x7f {
+			return errors.New("kernel: a location has a control character")
+		}
+	}
+	*l = LocationCode{Scheme: o.Scheme, Code: o.Code}
 	return nil
 }

@@ -251,8 +251,10 @@ type NumberPeriod struct {
 type (
 	GetAirMovement        struct{ TenantID, MovementID string }
 	FindAirMovementByMAWB struct{ TenantID, MAWB string }
-	FindHouseWaybill      struct{ TenantID, LegalEntityID, HAWB string }
-	GetHawbSeries         struct{ TenantID, LegalEntityID string }
+	// FindAirMovementByConsolidation asks for the consolidation's movement in force, OPEN or FINAL (V2.114).
+	FindAirMovementByConsolidation struct{ TenantID, ConsolidationID string }
+	FindHouseWaybill               struct{ TenantID, LegalEntityID, HAWB string }
+	GetHawbSeries                  struct{ TenantID, LegalEntityID string }
 	// GetAirDocFacts reads a finalized version of a movement's facts; Version 0 reads the latest.
 	GetAirDocFacts struct {
 		TenantID   string
@@ -271,6 +273,11 @@ type HouseWaybillRef struct {
 }
 
 // Queries is AIR's read side. Unknown movements, MAWBs, HAWBs and series yield ErrNotFound.
+// ConsolidationMovementQueries finds a consolidation's open movement (V2.114).
+type ConsolidationMovementQueries interface {
+	FindAirMovementByConsolidation(ctx context.Context, q FindAirMovementByConsolidation) (AirMovement, error)
+}
+
 type Queries interface {
 	GetAirMovement(ctx context.Context, q GetAirMovement) (AirMovement, error)
 	FindAirMovementByMAWB(ctx context.Context, q FindAirMovementByMAWB) (AirMovement, error)

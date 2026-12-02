@@ -84,14 +84,17 @@ var covered = []coverage{
 		reflect.TypeFor[fulapi.Commands](), reflect.TypeFor[fulapi.ConsolAttachmentCommands](), reflect.TypeFor[fulapi.LoadEvidenceCommands](),
 		reflect.TypeFor[fulapi.Queries](), reflect.TypeFor[fulapi.OceanOperationQueries](), reflect.TypeFor[fulapi.AirOperationPlanQueries](),
 		reflect.TypeFor[fulapi.LoadIntentQueries](), reflect.TypeFor[fulapi.CostDriverQueries](), reflect.TypeFor[fulapi.CapacityCommands](),
-		reflect.TypeFor[fulapi.ExecutionQueries](),
+		reflect.TypeFor[fulapi.ExecutionQueries](), reflect.TypeFor[fulapi.ExecutionOperationCommands](), reflect.TypeFor[fulapi.ExecutionOperationQueries](),
 	}, internal: map[string]string{
-		"GetShipmentPlanSnapshot":  "the first plan snapshot; a person reads v2",
-		"GetOceanOperationPlan":    "SEA's read of a house's plan and evidence",
-		"GetOceanEvidenceCurrency": "SEA's check that FUL has PHY's latest facts",
-		"GetAirOperationPlan":      "AIR's read of a house's plan",
-		"GetLoadIntent":            "PHY's read of what a shipment intends to load",
-		"GetShipmentCostDriver":    "FIN's read of a shipment's cost drivers",
+		"StartExecutionOperation":    "the platform's own record of a one-step operation, which no person holds",
+		"IssueOperationStep":         "the platform's own record of a one-step operation, which no person holds",
+		"RecordOperationStepOutcome": "the platform's own record of a one-step operation, which no person holds",
+		"GetShipmentPlanSnapshot":    "the first plan snapshot; a person reads v2",
+		"GetOceanOperationPlan":      "SEA's read of a house's plan and evidence",
+		"GetOceanEvidenceCurrency":   "SEA's check that FUL has PHY's latest facts",
+		"GetAirOperationPlan":        "AIR's read of a house's plan",
+		"GetLoadIntent":              "PHY's read of what a shipment intends to load",
+		"GetShipmentCostDriver":      "FIN's read of a shipment's cost drivers",
 	}},
 	{context: "phy", module: (*phy.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[phyapi.Commands](), reflect.TypeFor[phyapi.PhysicalCommands](), reflect.TypeFor[phyapi.Queries](),
@@ -102,6 +105,7 @@ var covered = []coverage{
 	}},
 	{context: "book", module: (*book.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[bookapi.Commands](), reflect.TypeFor[bookapi.Queries]()}},
 	{context: "air", module: (*air.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[airapi.Commands](), reflect.TypeFor[airapi.Queries](),
+		reflect.TypeFor[airapi.ConsolidationMovementQueries](),
 		reflect.TypeFor[airapi.AirDocFactsQueries]()}},
 	{context: "doc", module: (*doc.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[docapi.Commands](), reflect.TypeFor[docapi.Queries](), reflect.TypeFor[docapi.PendingQueries](), reflect.TypeFor[docapi.CarrierCommands](),
@@ -120,7 +124,7 @@ var covered = []coverage{
 	}},
 	{context: "sea", module: (*sea.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[seaapi.Commands](), reflect.TypeFor[seaapi.Queries](), reflect.TypeFor[seaapi.VgmQueries](), reflect.TypeFor[seaapi.PendingQueries](),
-		reflect.TypeFor[seaapi.SettingsCommands](), reflect.TypeFor[seaapi.SettingsQueries](),
+		reflect.TypeFor[seaapi.SettingsCommands](), reflect.TypeFor[seaapi.SettingsQueries](), reflect.TypeFor[seaapi.ConsolidationMovementQueries](),
 	}, internal: map[string]string{"DeclareSeaSingleAdministrator": "the platform's own declaration at an onboarding"}, legacy: map[string]string{
 		"POST /v1/ocean-movements": "OpenOceanMovement", "GET /v1/ocean-movements": "FindOceanMovementByMasterBill",
 		"GET /v1/ocean-movements/{movement}": "GetOceanMovement", "POST /v1/ocean-movements/{movement}/link-carrier-booking": "LinkCarrierBooking",

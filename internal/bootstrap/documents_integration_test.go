@@ -188,6 +188,11 @@ func TestTransportDocumentsWithEveryContext(t *testing.T) {
 	_, err = airModule.FinalizeAirDocFacts(ctx, airapi.FinalizeAirDocFacts{CommandID: "finalize", TenantID: tenant, ActorID: "ops-2", MovementID: "AM-1",
 		ExpectedRevision: 3, OccurredAt: hours(18)})
 	must("finalize", err)
+	// a final movement is the consolidation's movement in force, which the one-step operations act on (V2.114)
+	if m, err := airModule.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: tenant, ConsolidationID: "C-1"}); err != nil ||
+		m.MovementID != "AM-1" || m.State != "FINAL" {
+		t.Fatalf("C-1's final movement: %v %+v", err, m)
+	}
 
 	// DOC: authorities, the HAWB under the C12 lock, the MAWB.
 	for id, a := range map[string]struct{ kind, airline string }{"AUTH-H": {docapi.KindHAWB, ""}, "AUTH-M": {docapi.KindMAWB, "airline-mu"}} {

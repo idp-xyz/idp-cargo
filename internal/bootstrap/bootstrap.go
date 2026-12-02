@@ -50,6 +50,7 @@ type Config struct {
 // Platform holds the connection pool that all transaction owners share.
 type Platform struct {
 	pool     *pgxpool.Pool
+	locks    *pgxpool.Pool // the run locks of one-step operations (V2.114): a small pool of their own, never the modules
 	schema   string
 	bookings bookQueries // the BOOK module assembled last on this platform, for FUL (V2.110)
 }
@@ -67,20 +68,33 @@ func Open(ctx context.Context, cfg Config) (*Platform, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Platform{pool: pool, schema: schema}
+	// one-step operations hold their run locks on connections of their own, at most runLockConns at once, so that they
+	// never take the modules' connections (V2.114)
+	lockCfg := pool.Config().Copy()
+	lockCfg.MaxConns, lockCfg.MinConns = runLockConns, 0
+	locks, err := pgxpool.NewWithConfig(ctx, lockCfg)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	p := &Platform{pool: pool, locks: locks, schema: schema}
 	db, err := p.newDB()
 	if err == nil {
 		err = db.CheckSchema(ctx)
 	}
 	if err != nil {
 		pool.Close()
+		locks.Close()
 		return nil, err
 	}
 	return p, nil
 }
 
-// Close releases the connection pool.
-func (p *Platform) Close() { p.pool.Close() }
+// Close releases the connection pools.
+func (p *Platform) Close() {
+	p.pool.Close()
+	p.locks.Close()
+}
 
 // ORG assembles the ORG bounded context.
 func (p *Platform) ORG(auth orgapi.Authorizer, opts ...org.Option) (*org.Module, error) {

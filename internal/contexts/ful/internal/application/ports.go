@@ -46,11 +46,16 @@ const (
 	ActionRecordConsolAttachment        ShipmentAction = "RecordConsolAttachment"
 	ActionRecordConsolDetachment        ShipmentAction = "RecordConsolDetachment"
 	ActionRecordVerifiedLoadEvidence    ShipmentAction = "RecordVerifiedLoadEvidence"
+	// one-step operations (V2.114): the platform's record of them, granted by name only with the platform's mark, and
+	// whoever asked for one abandoning it
+	ActionRecordExecutionOperation  ShipmentAction = "RecordExecutionOperation"
+	ActionAbandonExecutionOperation ShipmentAction = "AbandonExecutionOperation"
 )
 
 type Receipt struct {
 	CommandID   string
 	ShipmentID  ful.ShipmentID
+	OperationID ful.OperationID // a command on a one-step operation's record (V2.114) instead of a shipment
 	NewRevision int64
 	RequestHash string
 }
@@ -99,11 +104,13 @@ type Clock interface{ Now() time.Time }
 type Deps struct {
 	Tx        TxRunner
 	Shipments ShipmentStore
-	Receipts  Receipts
-	Outbox    IntegrationOutbox
-	Auth      Authorization
-	Clock     Clock
-	Window    kernel.RecordWindow
+	// Operations are the records of one-step operations (V2.114); only their commands need it.
+	Operations OperationStore
+	Receipts   Receipts
+	Outbox     IntegrationOutbox
+	Auth       Authorization
+	Clock      Clock
+	Window     kernel.RecordWindow
 }
 
 func (d Deps) check(ctx context.Context, s Scope, commandID string, occurredAt time.Time) error {

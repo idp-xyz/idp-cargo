@@ -503,6 +503,30 @@ func (s MovementStore) writeAdded(ctx context.Context, q bentopg.Executor, m *se
 	return nil
 }
 
+// ByConsolidation finds the consolidation's movements in force, OPEN or FINAL (V2.114), at most two: since V2.105 a
+// consolidation may sail on one per booking line.
+func (s MovementStore) ByConsolidation(ctx context.Context, tenant sea.TenantID, consolidation string) ([]sea.MovementID, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT movement_id FROM cargo_sea.ocean_movement WHERE tenant_id=$1 AND consolidation_id=$2 AND state<>'CANCELLED'
+        ORDER BY movement_id LIMIT 2`, string(tenant), consolidation)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []sea.MovementID
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, sea.MovementID(id))
+	}
+	return out, rows.Err()
+}
+
 // ByMasterBill finds the movement a number is the current master bill reference of, for an issuer.
 func (s MovementStore) ByMasterBill(ctx context.Context, tenant sea.TenantID, issuer, number string) (sea.MovementID, bool, error) {
 	q, err := s.DB.ReadExecutor(ctx)

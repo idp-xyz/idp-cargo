@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"fmt"
 
 	bentorepo "go.idp.xyz/idp-bento-go/repository"
 	sea "go.idp.xyz/idp-cargo/internal/contexts/sea/internal/domain"
@@ -64,6 +65,29 @@ func (r Reads) ByMasterBill(ctx context.Context, tenant sea.TenantID, issuer, nu
 			return bentorepo.ErrNotFound
 		}
 		out, err = r.movement(txCtx, tenant, id)
+		return err
+	})
+	return out, err
+}
+
+// ByConsolidation reads the consolidation's movement in force, OPEN or FINAL (V2.114); a consolidation that sails on
+// more than one movement (one per booking line, since V2.105) is refused: the caller names the movement.
+func (r Reads) ByConsolidation(ctx context.Context, tenant sea.TenantID, consolidation string) (MovementRead, error) {
+	if tenant == "" || consolidation == "" {
+		return MovementRead{}, ErrInvalidQuery
+	}
+	var out MovementRead
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		ids, err := r.Movements.ByConsolidation(txCtx, tenant, consolidation)
+		switch {
+		case err != nil:
+			return err
+		case len(ids) == 0:
+			return bentorepo.ErrNotFound
+		case len(ids) > 1:
+			return fmt.Errorf("%w: consolidation %s sails on more than one ocean movement; name the movement", ErrInvalidQuery, consolidation)
+		}
+		out, err = r.movement(txCtx, tenant, ids[0])
 		return err
 	})
 	return out, err
