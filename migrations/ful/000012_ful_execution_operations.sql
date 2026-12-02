@@ -15,7 +15,7 @@
 --   At commit an operation's state is its steps': DONE when every step is, STOPPED when one is REFUSED, RUNNING otherwise;
 --   ABANDONED when not every step is DONE.
 --   An operation is abandoned only while no runner holds it: the platform's runner holds the session advisory lock
---   hashtextextended(tenant_id || '/' || operation_id, 0) while it runs the operation (cargo_ful.operation_run_key).
+--   cargo_ful.operation_run_key(tenant_id, operation_id) while it runs the operation.
 -- Locks: new tables only; CREATE TABLE and CREATE TRIGGER on them lock nothing else.
 
 CREATE TABLE cargo_ful.execution_operation (
@@ -81,10 +81,10 @@ CREATE TABLE cargo_ful.execution_operation_step (
 CREATE TRIGGER execution_operation_shipment_immutable BEFORE UPDATE OR DELETE ON cargo_ful.execution_operation_shipment
   FOR EACH ROW EXECUTE FUNCTION cargo_ful.reject_row_change();
 
--- The key of the advisory lock a runner holds while it runs an operation (the platform's runner takes it by the same
--- expression).
+-- The key of the advisory lock a runner holds while it runs an operation (the platform's runner takes it by this
+-- function): the tenant's length before it, so that no tenant and operation make another pair's text.
 CREATE FUNCTION cargo_ful.operation_run_key(p_tenant text, p_operation text) RETURNS bigint LANGUAGE sql IMMUTABLE AS $fn$
-  SELECT hashtextextended(p_tenant || '/' || p_operation, 0)
+  SELECT hashtextextended(length(p_tenant)::text || ':' || p_tenant || p_operation, 0)
 $fn$;
 
 -- The shipments an operation acts on are written with it, by the transaction that inserts it (its first revision).

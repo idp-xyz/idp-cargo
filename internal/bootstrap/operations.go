@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -70,9 +71,15 @@ type (
 )
 
 // OneStepRuns lets one runner at a time run an operation: Hold takes the operation's run lock, or answers that another
-// runner holds it; release gives it back.
+// runner holds it.
 type OneStepRuns interface {
-	Hold(ctx context.Context, tenant, operation string) (release func(), err error)
+	Hold(ctx context.Context, tenant, operation string) (RunHeld, error)
+}
+
+// RunHeld is a run lock held: Check tells whether it is held still, Release gives it back.
+type RunHeld interface {
+	Check(ctx context.Context) error
+	Release()
 }
 
 // OneStep runs one-step operations.
@@ -94,16 +101,37 @@ func NewOneStep(phy OneStepPHY, ful OneStepFUL, air OneStepAIR, sea OneStepSEA, 
 }
 
 // RunLocks is the run lock of one-step operations on the platform's database: a session advisory lock on
-// cargo_ful.operation_run_key, held on a connection of its own while the operation runs, so that a runner that dies
-// gives it back with its connection. FUL's database refuses to abandon an operation whose lock is held.
+// cargo_ful.operation_run_key, held on a connection of its own while the operation runs, from a small pool of its own
+// (never the modules'), so that a runner that dies gives it back with its connection. FUL's database refuses to abandon
+// an operation whose lock is held. A runner waits at most runLockWait for a connection.
 type RunLocks struct{ Pool *pgxpool.Pool }
+
+const (
+	runLockConns = 8
+	runLockWait  = 2 * time.Second
+)
 
 // ErrOperationBeingRun answers a request whose operation another runner runs now.
 var ErrOperationBeingRun = fmt.Errorf("%w: bootstrap: ONE_STEP_RUNNING: the operation is being run; send the request again once it ends", fulapi.ErrConflict)
 
-func (l RunLocks) Hold(ctx context.Context, tenant, operation string) (func(), error) {
-	conn, err := l.Pool.Acquire(ctx)
+// ErrRunLocksBusy answers a request when as many one-step operations as there are run-lock connections run already.
+var ErrRunLocksBusy = fmt.Errorf("%w: bootstrap: ONE_STEP_BUSY: as many one-step operations as the platform runs at once are running; send the request again",
+	fulapi.ErrConflict)
+
+// heldRun is a run lock held: Check tells whether its connection still holds it; Release gives it back.
+type heldRun struct {
+	conn              *pgxpool.Conn
+	tenant, operation string
+}
+
+func (l RunLocks) Hold(ctx context.Context, tenant, operation string) (RunHeld, error) {
+	wait, cancel := context.WithTimeout(ctx, runLockWait)
+	defer cancel()
+	conn, err := l.Pool.Acquire(wait)
 	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return nil, ErrRunLocksBusy
+		}
 		return nil, err
 	}
 	var held bool
@@ -114,14 +142,27 @@ func (l RunLocks) Hold(ctx context.Context, tenant, operation string) (func(), e
 		}
 		return nil, err
 	}
-	return func() {
-		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(cargo_ful.operation_run_key($1, $2))`, tenant, operation)
-		conn.Release()
-	}, nil
+	return &heldRun{conn: conn, tenant: tenant, operation: operation}, nil
+}
+
+// Check reads the lock on its connection: a connection lost has lost the lock, and the run stops before its next step.
+func (h *heldRun) Check(ctx context.Context) error {
+	var held bool
+	err := h.conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+        AND ((classid::bigint << 32) | objid::bigint) = cargo_ful.operation_run_key($1, $2))`, h.tenant, h.operation).Scan(&held)
+	if err == nil && !held {
+		err = errors.New("bootstrap: the run lock of the one-step operation was lost; send the request again")
+	}
+	return err
+}
+
+func (h *heldRun) Release() {
+	_, _ = h.conn.Exec(context.Background(), `SELECT pg_advisory_unlock(cargo_ful.operation_run_key($1, $2))`, h.tenant, h.operation)
+	h.conn.Release()
 }
 
 // RunLocks is the platform's run lock of one-step operations.
-func (p *Platform) RunLocks() RunLocks { return RunLocks{Pool: p.pool} }
+func (p *Platform) RunLocks() RunLocks { return RunLocks{Pool: p.locks} }
 
 // AttachHouseInOneStep attaches a house to a consolidation: PHY attaches it, FUL records it, and AIR or SEA associates
 // its house bill with the consolidation's open movement when there is one (the house keeps its number under the legal
@@ -293,8 +334,10 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 		return fulapi.ExecutionOperation{}, err
 	}
 	op.consolidation = b.ConsumerID
-	// the houses carried on the booking: the live houses of the consolidation's movement linked to it, or, with none, the
-	// consolidation's houses whose main carriage is linked to the booking now; never a house on another booking
+	// the houses carried on the booking: the live houses of the consolidation's movement linked to it, and the houses whose
+	// main carriage is linked to the booking now; never a house on another booking. Each is linked again on the line it was
+	// linked to, else the movement's line (SEA), else the change's only line; a house with none is refused while planning.
+	movementLine := 0
 	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
 		steps := []fulapi.OperationStepPlan{{Module: "BOOK", Command: "RecordCarrierChange", Subject: r.BookingID}}
 		if op.consolidation == "" {
@@ -309,32 +352,36 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 			return nil, nil, err
 		}
 		var houses []string
-		linked := false
 		if movement != "" {
-			booking, live, err := o.movementOf(ctx, mode, r.TenantID, movement)
+			booking, line, live, err := o.movementOf(ctx, mode, r.TenantID, movement)
 			if err != nil {
 				return nil, nil, err
 			}
-			if linked = booking == r.BookingID; linked {
-				steps, houses = append(steps, fulapi.OperationStepPlan{Module: mode, Command: "LinkCarrierBooking", Subject: movement}), live
+			if booking == r.BookingID {
+				steps, houses, movementLine = append(steps, fulapi.OperationStepPlan{Module: mode, Command: "LinkCarrierBooking", Subject: movement}), live, line
 			}
 		}
-		if !linked {
-			c, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: op.consolidation})
+		c, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: op.consolidation})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, m := range c.Members {
+			x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: m.ShipmentID})
 			if err != nil {
 				return nil, nil, err
 			}
-			for _, m := range c.Members {
-				x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: m.ShipmentID})
-				if err != nil {
-					return nil, nil, err
-				}
-				if n := len(x.Links); n > 0 && x.Links[n-1].BookingID == r.BookingID {
-					houses = append(houses, m.ShipmentID)
-				}
+			if n := len(x.Links); n > 0 && x.Links[n-1].BookingID == r.BookingID && !slices.Contains(houses, m.ShipmentID) {
+				houses = append(houses, m.ShipmentID)
 			}
 		}
 		for _, s := range houses {
+			x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: s})
+			if err != nil {
+				return nil, nil, err
+			}
+			if lineOf(x, r.BookingID, movementLine, len(r.Lines)) == 0 {
+				return nil, nil, fmt.Errorf("%w: house %s has no line on booking %s: link it to its line first", ErrOneStepRequest, s, r.BookingID)
+			}
 			steps = append(steps, fulapi.OperationStepPlan{Module: "FUL", Command: "LinkCarrierCapacity", Subject: s})
 		}
 		return steps, houses, nil
@@ -355,20 +402,15 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 				OccurredAt: r.OccurredAt}, err
 		}
 		x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: s.Subject})
-		if err != nil && !refusal(err) {
-			return nil, err
-		}
-		line := 0 // the line the main carriage was linked to on this booking, else the booking's only line; else FUL refuses
-		for _, l := range x.Links {
-			if l.BookingID == r.BookingID {
-				line = l.Line
+		if movementLine == 0 { // a later sending: the movement's line, as the plan read it
+			if movement, ferr := o.movement(ctx, "SEA", r.TenantID, op.consolidation); ferr == nil && movement != "" {
+				if booking, line, _, merr := o.movementOf(ctx, "SEA", r.TenantID, movement); merr == nil && booking == r.BookingID {
+					movementLine = line
+				}
 			}
 		}
-		if line == 0 && len(r.Lines) == 1 {
-			line = 1
-		}
 		return fulapi.LinkCarrierCapacity{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ShipmentID: s.Subject, ExpectedRevision: x.Revision,
-			BookingID: r.BookingID, Line: line, OccurredAt: r.OccurredAt}, nil
+			BookingID: r.BookingID, Line: lineOf(x, r.BookingID, movementLine, len(r.Lines)), OccurredAt: r.OccurredAt}, err
 	}
 	return o.run(ctx, op)
 }
@@ -379,13 +421,18 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 	if !textOK(op.id) || !textOK(op.tenant) || !textOK(op.actor) || op.at.IsZero() {
 		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: the request id (Idempotency-Key), who asks and occurred_at", ErrOneStepRequest)
 	}
+	// only whoever asked for an operation sends it again (checked before the lock, which nobody else then holds)
+	if rec, err := o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: op.tenant, OperationID: op.id}); err == nil && rec.RequestedBy != op.actor {
+		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: only %s, who asked for operation %s, sends it again", fulapi.ErrUnauthorized, ErrOneStepRequest,
+			rec.RequestedBy, op.id)
+	}
 	// one runner at a time: another sending of the request while this one runs is answered 409, and FUL's database does not
 	// let the operation be abandoned meanwhile
-	release, err := o.runs.Hold(ctx, op.tenant, op.id)
+	held, err := o.runs.Hold(ctx, op.tenant, op.id)
 	if err != nil {
 		return fulapi.ExecutionOperation{}, err
 	}
-	defer release()
+	defer held.Release()
 	record := platformPrincipal(ctx, op.tenant, op.actor, "ful:"+fulapi.ActionRecordExecutionOperation)
 	rec, err := o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: op.tenant, OperationID: op.id})
 	switch {
@@ -421,6 +468,9 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 		}
 		if rec.State == fulapi.OperationDone || rec.State == fulapi.OperationAbandoned || rec.NextStep == 0 {
 			return rec, nil
+		}
+		if err := held.Check(ctx); err != nil { // a run whose lock was lost stops before its next step
+			return fulapi.ExecutionOperation{}, err
 		}
 		step := rec.Steps[rec.NextStep-1]
 		at := recordTime(rec, op.at)
@@ -572,21 +622,41 @@ func (o *OneStep) movement(ctx context.Context, mode, tenant, consolidation stri
 	return id, err
 }
 
-// movementOf is the booking a movement is linked to and its live houses.
-func (o *OneStep) movementOf(ctx context.Context, mode, tenant, movement string) (string, []string, error) {
+// movementOf is the booking a movement is linked to, its line (SEA's; 0 for AIR) and its live houses.
+func (o *OneStep) movementOf(ctx context.Context, mode, tenant, movement string) (string, int, []string, error) {
 	var houses []string
 	if mode == "SEA" {
 		m, err := o.sea.GetOceanMovement(ctx, seaapi.GetOceanMovement{TenantID: tenant, MovementID: movement})
 		for _, h := range m.Houses {
 			houses = append(houses, h.ShipmentID)
 		}
-		return m.BookingID, houses, err
+		return m.BookingID, m.BookingLine, houses, err
 	}
 	m, err := o.air.GetAirMovement(ctx, airapi.GetAirMovement{TenantID: tenant, MovementID: movement})
 	for _, h := range m.Houses {
 		houses = append(houses, h.ShipmentID)
 	}
-	return m.BookingID, houses, err
+	return m.BookingID, 0, houses, err
+}
+
+// lineOf is the booking's line a house is linked again on: the line its main carriage was linked to on the booking, else
+// the movement's line, else the change's only line; 0 when none.
+func lineOf(x fulapi.ShipmentExecution, booking string, movementLine, lines int) int {
+	line := 0
+	for _, l := range x.Links {
+		if l.BookingID == booking {
+			line = l.Line
+		}
+	}
+	switch {
+	case line > 0:
+		return line
+	case movementLine > 0:
+		return movementLine
+	case lines == 1:
+		return 1
+	}
+	return 0
 }
 
 // associated is whether the movement holds the house live.
@@ -715,15 +785,15 @@ func refusal(err error) bool {
 	return false
 }
 
-// unknownOutcome is whether a module's answer to a command sent again leaves open that the module committed it before:
-// a conflict, an idempotency refusal or a permission answered before the module looked its receipt up.
+// unknownOutcome is whether a module's answer to a command sent again leaves open that the module committed it before.
+// No other runner sends it meanwhile (the run lock), and every module looks the command's receipt up before it checks the
+// revision or the business rules, so a conflict, a rejection or a not-found answers a command the module did not commit:
+// it is the step's refusal, and the next sending prepares the next attempt. What stays open: an idempotency refusal (a
+// receipt under the id with another payload), and SEA's permission answers, which SEA gives before it looks its receipt up.
 func unknownOutcome(err error) bool {
 	for _, kind := range []error{
-		phyapi.ErrConflict, phyapi.ErrIdempotencyConflict, phyapi.ErrUnauthorized, phyapi.ErrUnauthenticated,
-		fulapi.ErrConflict, fulapi.ErrIdempotencyConflict, fulapi.ErrUnauthorized, fulapi.ErrUnauthenticated,
-		airapi.ErrConflict, airapi.ErrIdempotencyConflict, airapi.ErrUnauthorized, airapi.ErrUnauthenticated,
-		seaapi.ErrConflict, seaapi.ErrIdempotencyConflict, seaapi.ErrUnauthorized, seaapi.ErrUnauthenticated,
-		bookapi.ErrConflict, bookapi.ErrIdempotencyConflict, bookapi.ErrUnauthorized, bookapi.ErrUnauthenticated,
+		phyapi.ErrIdempotencyConflict, fulapi.ErrIdempotencyConflict, airapi.ErrIdempotencyConflict, seaapi.ErrIdempotencyConflict, bookapi.ErrIdempotencyConflict,
+		seaapi.ErrUnauthorized, seaapi.ErrUnauthenticated,
 	} {
 		if errors.Is(err, kind) {
 			return true

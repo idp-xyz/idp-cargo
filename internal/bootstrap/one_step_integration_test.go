@@ -183,11 +183,24 @@ func (f *refusingFUL) RecordConsolAttachment(ctx context.Context, c fulapi.Recor
 	return f.OneStepFUL.RecordConsolAttachment(ctx, c)
 }
 
-// conflictingAIR answers an association with a conflict, as AIR would when the movement changed meanwhile.
+// unreachableAIR does not reach AIR to end an association; conflictingAIR answers it with a conflict, as AIR would once
+// the movement changed meanwhile; replayRefusingAIR answers an association with an idempotency refusal.
+type unreachableAIR struct{ OneStepAIR }
+
+func (a *unreachableAIR) EndHouseWaybillAssociation(context.Context, airapi.EndHouseWaybillAssociation) (airapi.Receipt, error) {
+	return airapi.Receipt{}, errors.New("test: AIR is unreachable")
+}
+
 type conflictingAIR struct{ OneStepAIR }
 
-func (a *conflictingAIR) AssociateHouseWaybill(context.Context, airapi.AssociateHouseWaybill) (airapi.Receipt, error) {
+func (a *conflictingAIR) EndHouseWaybillAssociation(context.Context, airapi.EndHouseWaybillAssociation) (airapi.Receipt, error) {
 	return airapi.Receipt{}, fmt.Errorf("%w: test: the movement changed meanwhile", airapi.ErrConflict)
+}
+
+type replayRefusingAIR struct{ OneStepAIR }
+
+func (a *replayRefusingAIR) AssociateHouseWaybill(context.Context, airapi.AssociateHouseWaybill) (airapi.Receipt, error) {
+	return airapi.Receipt{}, fmt.Errorf("%w: test: another payload under the command id", airapi.ErrIdempotencyConflict)
 }
 
 // countingPHY counts PHY's transfers.
@@ -255,15 +268,30 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 		t.Fatalf("the stopped operations: %v %+v", err, stopped)
 	}
 	air := d.modules.AIR
+	d.modules.FUL = d.ful
+	// AIR unreachable on the third step: it stays issued
+	d.modules.AIR = &unreachableAIR{OneStepAIR: air}
+	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 17); err == nil || !strings.Contains(err.Error(), "unreachable") {
+		t.Fatalf("AIR unreachable: %v", err)
+	}
+	if o = d.operation("OP-MOVE-C"); o.State != fulapi.OperationRunning || o.NextStep != 3 || o.Steps[2].State != fulapi.StepIssued || o.Steps[1].Attempt != 2 {
+		t.Fatalf("issued, its outcome not recorded: %s %+v", steps(o), o)
+	}
+	// sent again, AIR answers a conflict: it did not commit the command (no other runner, receipts looked up first), so the
+	// step is refused and the next sending prepares its next attempt
+	d.modules.AIR = &conflictingAIR{OneStepAIR: air}
+	if o, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 17); err != nil || o.State != fulapi.OperationStopped || o.Steps[2].State != fulapi.StepRefused {
+		t.Fatalf("a conflict on the step sent again: %v %s", err, steps(o))
+	}
+	// the next attempt done, the last step's answer lost: it stays issued; an idempotency answer to it leaves its outcome open
 	d.modules.AIR = &losingAIR{OneStepAIR: air, lose: 1}
 	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 17); err == nil || !strings.Contains(err.Error(), "the answer was lost") {
 		t.Fatalf("the answer of the last step lost: %v", err)
 	}
-	if o = d.operation("OP-MOVE-C"); o.State != fulapi.OperationRunning || o.NextStep != 4 || o.Steps[3].State != fulapi.StepIssued || o.Steps[1].Attempt != 2 {
-		t.Fatalf("issued, its outcome not recorded: %s %+v", steps(o), o)
+	if o = d.operation("OP-MOVE-C"); o.NextStep != 4 || o.Steps[2].Attempt != 2 || o.Steps[3].State != fulapi.StepIssued {
+		t.Fatalf("the last step issued: %s", steps(o))
 	}
-	// the step sent again is answered with a conflict, which leaves open that AIR did it: it stays issued
-	d.modules.AIR = &conflictingAIR{OneStepAIR: air}
+	d.modules.AIR = &replayRefusingAIR{OneStepAIR: air}
 	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 17); !errors.Is(err, fulapi.ErrConflict) || !strings.Contains(err.Error(), "is not known") {
 		t.Fatalf("an answer that leaves the outcome open: %v", err)
 	}
@@ -272,14 +300,14 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 	}
 	// one runner at a time, and only whoever asked for the operation sends it again
 	d.modules.AIR = air
-	release, err := d.platform.RunLocks().Hold(ctx, d.tenant, "OP-MOVE-C")
+	held, err := d.platform.RunLocks().Hold(ctx, d.tenant, "OP-MOVE-C")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 18); !errors.Is(err, ErrOperationBeingRun) || !errors.Is(err, fulapi.ErrConflict) {
 		t.Fatalf("while another runner runs it: %v", err)
 	}
-	release()
+	held.Release()
 	other := identity.WithPrincipal(ctx, identity.Principal{TenantID: d.tenant, ActorID: "ops-2", Permissions: []string{"phy:*", "ful:*", "air:*", "sea:*", "book:*"}})
 	if _, err = d.runner().ChangeConsolidation(other, ChangeConsolidationInOneStep{CommandID: "OP-MOVE-C", TenantID: d.tenant, ActorID: "ops-2", ConsolidationID: "C-2",
 		ToConsolidationID: "C-1", ShipmentID: "SH-C", Reason: phyapi.ReasonSpaceShortage, ReasonText: "the carrier cut the capacity", OccurredAt: d.hours(18)}); !errors.Is(err, fulapi.ErrUnauthorized) {
@@ -347,13 +375,13 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 			OperationID: "OP-MOVE-C2", ExpectedRevision: o.Revision, Reason: "SH-C stays on C-1: the customer asked", OccurredAt: d.hours(25)})
 		return err
 	}
-	if release, err = d.platform.RunLocks().Hold(ctx, d.tenant, "OP-MOVE-C2"); err != nil {
+	if held, err = d.platform.RunLocks().Hold(ctx, d.tenant, "OP-MOVE-C2"); err != nil {
 		t.Fatal(err)
 	}
 	if err = abandon("abandon-0"); !errors.Is(err, fulapi.ErrConflict) {
 		t.Fatalf("abandoned while a runner runs it: %v", err)
 	}
-	release()
+	held.Release()
 	if err = abandon("abandon-1"); err != nil {
 		t.Fatal(err)
 	}
