@@ -10,6 +10,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -130,10 +131,28 @@ func (s Screening) valid() bool {
 	return identifier(s.LotID) && text(s.Screener) && identifier(s.Method) && text(s.Reference) && !s.ScreenedAt.IsZero()
 }
 
-// ChargeableRule names the rule documented chargeable weights are computed by: the greater of gross weight and
-// volumetric weight at 6,000 cm3 per kg, rounded up to the next half kilogram (IATA practice). It moves to the
-// reference data with its editions later (backlog PB8).
+// ChargeableRule names the rule AIR computed documented chargeable weights by until V2.118: the greater of gross weight
+// and volumetric weight at 6,000 cm3 per kg, rounded up to the next half kilogram (IATA practice). Since V2.118 the rule
+// is the reference data's rule in force for AIR (MEASURE-2026-12-S1 holds this one), which each house's facts and
+// each version of the facts record.
 const ChargeableRule = "AIR-VOLUMETRIC-6000-HALF-KG-V1"
+
+// Measure is a rule chargeable weights are computed by (V2.118, the reference data's measure rules): the greater of
+// the gross weight and the weight the volume stands for (VolumeCM3 cubic centimetres for MassG grams, rounded up),
+// rounded up to a step of RoundingG grams. Its code always means the same parameters.
+type Measure struct {
+	Code      string
+	VolumeCM3 int64
+	MassG     int64
+	RoundingG int64
+}
+
+// RuleS1 is ChargeableRule's parameters, for tests and for the facts recorded before V2.118.
+var RuleS1 = Measure{Code: ChargeableRule, VolumeCM3: 6000, MassG: 1000, RoundingG: 500}
+
+func (m Measure) valid() bool {
+	return identifier(m.Code) && m.VolumeCM3 > 0 && m.MassG > 0 && m.RoundingG > 0
+}
 
 // Basis of a house's quantities: FUL's plan, or PHY's measures as FUL relays them (decision N1-PHY OD-2, option
 // A): the lots' latest measures once received, what was tendered in the consolidation once tendered.
@@ -177,11 +196,33 @@ func CubicCentimetres(q kernel.Quantity) (int64, error) {
 	return q.Amount * factor, nil
 }
 
-// Chargeable computes the documented chargeable weight in grams under ChargeableRule.
-func Chargeable(grossGrams, cubicCentimetres int64) int64 {
-	volumetric := (cubicCentimetres + 5) / 6 // 1,000 g per 6,000 cm3, rounded up
-	w := max(grossGrams, volumetric)
-	return (w + 499) / 500 * 500
+// Chargeable computes the documented chargeable weight in grams under the rule; ok is false for a weight past the
+// largest figure, which is refused.
+func (m Measure) Chargeable(grossGrams, cubicCentimetres int64) (int64, bool) {
+	if !m.valid() || grossGrams < 0 || cubicCentimetres < 0 {
+		return 0, false
+	}
+	volumetric := new(big.Int).Mul(big.NewInt(cubicCentimetres), big.NewInt(m.MassG))
+	volumetric = ceilQuo(volumetric, big.NewInt(m.VolumeCM3))
+	w := big.NewInt(grossGrams)
+	if volumetric.Cmp(w) > 0 {
+		w = volumetric
+	}
+	step := big.NewInt(m.RoundingG)
+	w = ceilQuo(w, step)
+	w.Mul(w, step)
+	if !w.IsInt64() {
+		return 0, false
+	}
+	return w.Int64(), true
+}
+
+func ceilQuo(a, b *big.Int) *big.Int {
+	q, r := new(big.Int).QuoRem(a, b, new(big.Int))
+	if r.Sign() > 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	return q
 }
 
 const maxText = 500

@@ -28,8 +28,8 @@ func airBasis() CostBasis {
 
 func pool(t *testing.T, basis CostBasis) *ConsolCostPool {
 	t.Helper()
-	p, err := OpenPool(PoolState{TenantID: "T", PoolID: "POOL-1", ConsolidationID: basis.ConsolidationID, LegalEntityID: "LE"}, policy(t), basis,
-		"ops-1", hour(2))
+	p, err := OpenPool(PoolState{TenantID: "T", PoolID: "POOL-1", ConsolidationID: basis.ConsolidationID, LegalEntityID: "LE", Measures: s1Measures},
+		policy(t), basis, "ops-1", hour(2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,8 @@ func TestOpenPoolByConsolidationKind(t *testing.T) {
 	} {
 		basis := airBasis()
 		basis.Kind = tc.kind
-		p, err := OpenPool(PoolState{TenantID: "T", PoolID: "P", ConsolidationID: "CONSOL-1", LegalEntityID: "LE"}, policy(t), basis, "ops-1", hour(2))
+		p, err := OpenPool(PoolState{TenantID: "T", PoolID: "P", ConsolidationID: "CONSOL-1", LegalEntityID: "LE", Measures: s1Measures}, policy(t), basis,
+			"ops-1", hour(2))
 		if tc.mode == "" {
 			if !errors.Is(err, ErrNotOpenable) {
 				t.Errorf("kind %q: %v", tc.kind, err)

@@ -25,8 +25,8 @@ const (
 
 // Pool modes, from the PHY consolidation kind.
 const (
-	PoolModeAir    = "AIR"     // AIR_CONSOL: chargeable weight at 6000 cm³ per kg, rounded up to 0.5 kg
-	PoolModeSeaLCL = "SEA_LCL" // SEA_LCL_COLOAD and SEA_LCL_OWN: freight tonnes, 1 m³ per 1000 kg (W/M)
+	PoolModeAir    = "AIR"     // AIR_CONSOL: chargeable weight by the reference data's rule in force for AIR (since V2.118)
+	PoolModeSeaLCL = "SEA_LCL" // SEA_LCL_COLOAD and SEA_LCL_OWN: freight tonnes (W/M) by the rule in force for SEA_LCL
 )
 
 // Apportionment methods (OD-6 A: CHARGEABLE is the default of both modes).
@@ -75,12 +75,6 @@ const (
 	UnitContainers      = "CNT"
 	UnitTEUTenths       = "DTE"
 	UnitRevenueMinor    = "REV" // minor units of a house job's revenue under the line's charge code
-)
-
-// The air chargeable-weight rule recorded on apportionments: 6000 cm³ per kg, rounded up to 500 g.
-const (
-	AirVolumetricCCPerKg = 6000
-	AirRoundStepGrams    = 500
 )
 
 var (
@@ -349,6 +343,9 @@ type LineApportionment struct {
 	LineVersion int
 	Method      string
 	Reason      string // the MANUAL reason
+	// MeasureRule is the reference data's rule a CHARGEABLE line was measured by (since V2.118); empty on lines of
+	// other methods, and on CHARGEABLE lines recorded before V2.118, which were measured by their pool mode's rule then.
+	MeasureRule string
 	Amount      int64
 	Local       int64
 	Shares      []Share
@@ -395,6 +392,99 @@ type PoolState struct {
 	Apportionments     []Apportionment
 	Previews           []ApportionmentPreview
 	Closures           []PoolClosure
+	// Measures are the rules the CHARGEABLE method measures by (since V2.118), read with the pool; they are not
+	// part of it.
+	Measures Measures
+}
+
+// MeasureRule is a rule the CHARGEABLE method measures by (V2.118, the reference data's measure rules): the greater of
+// the gross weight and the weight the volume stands for (VolumeCM3 cubic centimetres for MassG grams, rounded up),
+// rounded up to a step of RoundingG grams, as chargeable grams (AIR_CHARGEABLE) or in thousandths of a freight tonne
+// (FREIGHT_TONNE, W/M). Its code always means the same parameters.
+type MeasureRule struct {
+	Code      string
+	Kind      string
+	VolumeCM3 int64
+	MassG     int64
+	RoundingG int64
+}
+
+// The kinds of measure rule, one per pool mode.
+const (
+	MeasureAirChargeable = "AIR_CHARGEABLE"
+	MeasureFreightTonne  = "FREIGHT_TONNE"
+)
+
+// Measures are the rules in force, by pool mode, and every rule by its code, for the lines measured by another.
+type Measures struct {
+	InForce map[string]MeasureRule
+	Known   map[string]MeasureRule
+}
+
+// legacyRule is the rule a CHARGEABLE line recorded before V2.118 was measured by, by pool mode: FIN's constants then,
+// which MEASURE-2026-12-S1 holds.
+var legacyRule = map[string]string{PoolModeAir: "AIR-VOLUMETRIC-6000-HALF-KG-V1", PoolModeSeaLCL: "SEA-LCL-WM-1000-V1"}
+
+// kindOfMode is the kind of rule a pool mode measures by.
+var kindOfMode = map[string]string{PoolModeAir: MeasureAirChargeable, PoolModeSeaLCL: MeasureFreightTonne}
+
+func (r MeasureRule) valid() bool {
+	return identifier(r.Code) && r.VolumeCM3 > 0 && r.MassG > 0 && r.RoundingG > 0 && (r.Kind == MeasureAirChargeable ||
+		(r.Kind == MeasureFreightTonne && r.RoundingG%1000 == 0))
+}
+
+// quantity measures g grams and cc cubic centimetres under the rule, in its unit.
+func (r MeasureRule) quantity(g, cc int64) (int64, string, error) {
+	if !r.valid() || g < 0 || cc < 0 {
+		return 0, "", fmt.Errorf("%w: measure rule %q", ErrInvalid, r.Code)
+	}
+	v := new(big.Int).Mul(big.NewInt(cc), big.NewInt(r.MassG))
+	v = bigCeilQuo(v, big.NewInt(r.VolumeCM3))
+	w := big.NewInt(g)
+	if v.Cmp(w) > 0 {
+		w = v
+	}
+	step := big.NewInt(r.RoundingG)
+	w = bigCeilQuo(w, step)
+	w.Mul(w, step)
+	if !w.IsInt64() {
+		return 0, "", fmt.Errorf("%w: a measure past the largest figure", ErrInvalid)
+	}
+	if r.Kind == MeasureFreightTonne {
+		return w.Int64() / 1000, UnitMilliFreightTon, nil
+	}
+	return w.Int64(), UnitChargeableGrams, nil
+}
+
+func bigCeilQuo(a, b *big.Int) *big.Int {
+	q, m := new(big.Int).QuoRem(a, b, new(big.Int))
+	if m.Sign() > 0 {
+		q.Add(q, big.NewInt(1))
+	}
+	return q
+}
+
+// ruleInForce is the rule a CHARGEABLE line apportioned now is measured by: the reference data's rule in force for
+// the pool's mode.
+func (p *ConsolCostPool) ruleInForce() (MeasureRule, error) {
+	r := p.state.Measures.InForce[p.state.Mode]
+	if !r.valid() || r.Kind != kindOfMode[p.state.Mode] {
+		return MeasureRule{}, fmt.Errorf("%w: the reference data has no measure rule in force for %s pools (a current measure edition naming one); "+
+			"CHARGEABLE measures nothing until it has", ErrInvalid, p.state.Mode)
+	}
+	return r, nil
+}
+
+// ruleOf is the rule a recorded CHARGEABLE line was measured by: its own, or before V2.118 its pool mode's then.
+func (p *ConsolCostPool) ruleOf(code string) (MeasureRule, error) {
+	if code == "" {
+		code = legacyRule[p.state.Mode]
+	}
+	r, ok := p.state.Measures.Known[code]
+	if !ok || !r.valid() || r.Kind != kindOfMode[p.state.Mode] {
+		return MeasureRule{}, fmt.Errorf("%w: the measure rule %q of a %s pool is not known", ErrInvalid, code, p.state.Mode)
+	}
+	return r, nil
 }
 
 // PoolClosure is one closing of the pool, reopened at most once with a reason.
@@ -891,12 +981,20 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 				return Apportionment{}, fmt.Errorf("%w: cost line %d costs nothing and no house is live: it needs no apportionment and does not hold back the close; "+
 					"preview the other lines", ErrInvalid, no)
 			}
+			if method == MethodChargeable { // it measures nothing, and records the rule in force as every CHARGEABLE line
+				r, err := p.ruleInForce()
+				if err != nil {
+					return Apportionment{}, err
+				}
+				la.MeasureRule = r.Code
+			}
 			la.ToAllocate, la.ToAllocateLocal = remainder, remainderLocal
 			a.Lines = append(a.Lines, la)
 			continue
 		}
 		var quantities []int64
 		var unit string
+		var rule MeasureRule // CHARGEABLE's rule in force, which the line records
 		if method == MethodManual {
 			if len(lineNos) != 1 || !text(in.Reason) {
 				return Apportionment{}, fmt.Errorf("%w: a manual apportionment divides one line with a reason", ErrInvalid)
@@ -912,7 +1010,13 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 			}
 			unit = UnitRevenueMinor
 		} else {
-			if quantities, unit, err = methodQuantities(method, p.state.Mode, lineStage, taking, basis.LoadUnits); err != nil {
+			if method == MethodChargeable {
+				if rule, err = p.ruleInForce(); err != nil {
+					return Apportionment{}, err
+				}
+				la.MeasureRule = rule.Code
+			}
+			if quantities, unit, err = methodQuantities(method, rule, lineStage, taking, basis.LoadUnits); err != nil {
 				return Apportionment{}, err
 			}
 		}
@@ -926,7 +1030,7 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 		}
 		k := 0 // the next house that takes part
 		for i, h := range houses {
-			share := Share{No: i + 1, ShipmentID: h.ShipmentID, JobID: jobs[i], TakenBack: takenBackQuantity(method, p.state.Mode, h)}
+			share := Share{No: i + 1, ShipmentID: h.ShipmentID, JobID: jobs[i], TakenBack: takenBackQuantity(method, p.state.Mode, rule, h)}
 			takes := !notUsed[h.ShipmentID]
 			if unitLine {
 				_, in := inUnit[no][h.ShipmentID]
@@ -1132,9 +1236,9 @@ func manualQuantities(houses []HouseFacts, manual []ManualShare, amount int64) (
 	return out, nil
 }
 
-// methodQuantities computes each house's basis quantity for a method at a stage. units are the basis's load units,
-// which the container methods look up.
-func methodQuantities(method, mode, stage string, houses []HouseFacts, units []LoadUnitFacts) ([]int64, string, error) {
+// methodQuantities computes each house's basis quantity for a method at a stage; CHARGEABLE measures by the rule.
+// units are the basis's load units, which the container methods look up.
+func methodQuantities(method string, rule MeasureRule, stage string, houses []HouseFacts, units []LoadUnitFacts) ([]int64, string, error) {
 	if method == MethodContainerCount || method == MethodTEU {
 		return containerQuantities(method, stage, houses, units)
 	}
@@ -1171,10 +1275,8 @@ func methodQuantities(method, mode, stage string, houses []HouseFacts, units []L
 			if err != nil {
 				return nil, "", err
 			}
-			if mode == PoolModeAir {
-				out[i], unit = chargeableGrams(g, cc), UnitChargeableGrams
-			} else {
-				out[i], unit = freightMilliTonnes(g, cc), UnitMilliFreightTon
+			if out[i], unit, err = rule.quantity(g, cc); err != nil {
+				return nil, "", err
 			}
 		default:
 			return nil, "", fmt.Errorf("%w: apportionment method %q", ErrInvalid, method)
@@ -1329,19 +1431,6 @@ func mulInRange(a, factor int64) (int64, error) {
 		return 0, fmt.Errorf("%w: quantity %d overflows", ErrInvalid, a)
 	}
 	return a * factor, nil
-}
-
-// chargeableGrams is the air chargeable weight in grams: the greater of the gross weight and the volumetric weight
-// at 6000 cm³ per kg, rounded up to 500 g (the IATA half-kilo step).
-func chargeableGrams(g, cc int64) int64 {
-	volumetric := ceilDiv(cc, AirVolumetricCCPerKg/1000) // cm³ to grams: ÷6
-	return ceilDiv(max(g, volumetric), AirRoundStepGrams) * AirRoundStepGrams
-}
-
-// freightMilliTonnes is the LCL W/M freight measure in milli units: the greater of the weight in kilograms (one
-// thousandth of a tonne) and the volume in litres (one thousandth of a cubic metre), each rounded up.
-func freightMilliTonnes(g, cc int64) int64 {
-	return max(ceilDiv(g, 1000), ceilDiv(cc, 1000))
 }
 
 func ceilDiv(a, b int64) int64 { return (a + b - 1) / b }
@@ -1582,8 +1671,14 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 			}
 		}
 	} else if la.Method != MethodManual {
+		var rule MeasureRule
 		var err error
-		if quantities, unit, err = methodQuantities(la.Method, p.state.Mode, BasisActual, taking, basis.LoadUnits); err != nil {
+		if la.Method == MethodChargeable {
+			if rule, err = p.ruleOf(la.MeasureRule); err != nil {
+				return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d: %w", ErrPoolNotClosable, l.No, err)
+			}
+		}
+		if quantities, unit, err = methodQuantities(la.Method, rule, BasisActual, taking, basis.LoadUnits); err != nil {
 			return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d: %w", ErrPoolNotClosable, l.No, err)
 		}
 	}

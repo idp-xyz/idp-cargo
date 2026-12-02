@@ -138,13 +138,26 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 		return fmt.Errorf("%w: no house", ErrNotFinalizable)
 	}
 	plans := map[string]Plan{}
+	var rule Measure // the rule in force, which every house's facts are found fresh under
 	for _, p := range current {
 		plans[p.ShipmentID] = p
+		if rule == (Measure{}) {
+			rule = p.Measure
+		} else if p.Measure != rule {
+			return fmt.Errorf("%w: FUL's plans were read under two measure rules (%s, %s); finalize again", ErrNotFinalizable, rule.Code, p.Measure.Code)
+		}
+	}
+	if !rule.valid() {
+		return fmt.Errorf("%w: the reference data has no measure rule in force for AIR, which the master's chargeable weight is computed by", ErrNotFinalizable)
 	}
 	for _, h := range houses {
 		p, ok := plans[h.ShipmentID]
 		if !ok {
 			return fmt.Errorf("%w: FUL's plan of %s was not read", ErrNotFinalizable, h.ShipmentID)
+		}
+		if h.Facts.Rule != rule.Code { // the freshness check below says so too; a master and its houses are under one rule
+			return fmt.Errorf("%w: STALE_HOUSE: %s %s is measured under %s, the rule in force is %s; refresh it first", ErrNotFinalizable, h.HAWB, h.ShipmentID,
+				h.Facts.Rule, rule.Code)
 		}
 		if err := m.admits(p); err != nil {
 			return fmt.Errorf("%w: STALE_HOUSE: FUL no longer reports %s %s as AIR froze it (%v); once FUL's plan is confirmed, refresh the house, or end its association",
@@ -181,7 +194,7 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 	if err := m.changeable(by, at); err != nil {
 		return err
 	}
-	facts := m.docFacts(len(m.state.DocFacts) + 1)
+	facts := m.docFacts(len(m.state.DocFacts)+1, rule)
 	content, err := json.Marshal(facts)
 	if err != nil {
 		return err
@@ -196,16 +209,17 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 
 func docAirport(a Airport) DocAirport { return DocAirport{Code: a.Code.Code, IATA: a.IATA} }
 
-// docFacts builds the content of a version from the movement as it stands.
-func (m *Movement) docFacts(version int) DocFacts {
+// docFacts builds the content of a version from the movement as it stands, the master's chargeable weight under the
+// rule its houses' facts are under.
+func (m *Movement) docFacts(version int, rule Measure) DocFacts {
 	st, link := m.state, m.Current()
-	pieces, grams, cm3, chargeable := m.Totals()
+	pieces, grams, cm3, chargeable := m.Totals(rule)
 	f := DocFacts{Version: version, MovementID: string(st.MovementID), ConsolidationID: st.ConsolidationID, OperatingLegalEntityID: st.LegalEntityID,
 		Airline: DocAirline{PartyID: st.Airline.PartyID, PartyRevision: st.Airline.PartyRevision, Designator: st.Airline.Designator,
 			AWBPrefix: st.Airline.AWBPrefix},
 		MAWB: st.MAWB.Number, MAWBSource: MAWBSourceBooking, BookingID: link.BookingID, CapacityVersion: link.CapacityVersion,
 		Origin: docAirport(st.Origin), Destination: docAirport(st.Destination), LocationEdition: st.Edition, Pieces: pieces, GrossWeightGrams: grams,
-		VolumeCubicCentimetres: cm3, ChargeableGrams: chargeable, ChargeableRule: ChargeableRule, SecurityStatus: SecuritySPX}
+		VolumeCubicCentimetres: cm3, ChargeableGrams: chargeable, ChargeableRule: rule.Code, SecurityStatus: SecuritySPX}
 	for _, s := range link.Segments {
 		f.Flights = append(f.Flights, DocFlight{Flight: s.Flight, From: docAirport(s.From), To: docAirport(s.To), ETD: s.ETD.UTC(), ETA: utc(s.ETA)})
 	}

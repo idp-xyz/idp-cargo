@@ -98,7 +98,7 @@ func TestStuffingAnOwnContainerWithEveryContext(t *testing.T) {
 		ExpectedRevision: 4, Evidence: evidence(phyapi.EvidenceSeal, "CN-SEAL-77120", 12), OccurredAt: hours(12)}))
 
 	if c, err = phyModule.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: tenant, ConsolidationID: "C-1"}); err != nil || len(c.LoadUnits) != 1 ||
-		c.LoadUnits[0].Status != phyapi.UnitStatusClosed || c.LoadUnits[0].ExecutionID != "X-1" || c.LoadUnits[0].EquipmentEdition != "EQUIPMENT-2026-11-S1" {
+		c.LoadUnits[0].Status != phyapi.UnitStatusClosed || c.LoadUnits[0].ExecutionID != "X-1" || c.LoadUnits[0].EquipmentEdition != "EQUIPMENT-2026-12-S2" {
 		t.Fatalf("the sealed 22G1: %+v %v", c.LoadUnits, err)
 	}
 	if _, err = fulModule.RecordVerifiedLoadEvidence(ctx, fulapi.RecordVerifiedLoadEvidence{CommandID: "ful-stuffed", TenantID: tenant, ActorID: "ops-1",

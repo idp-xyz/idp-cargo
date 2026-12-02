@@ -86,6 +86,7 @@ type (
 		LineVersion     int     `json:"line_version"`
 		Method          string  `json:"method"`
 		Reason          *string `json:"reason"`
+		MeasureRule     *string `json:"measure_rule"` // since V2.118, on CHARGEABLE lines
 		Amount          *int64  `json:"amount_minor"` // NULL on lines of FIN V0.4: they divided their version's figures
 		Local           *int64  `json:"local_minor"`
 		ToAllocate      int64   `json:"to_allocate_minor"`
@@ -115,6 +116,7 @@ type (
 		LineVersion     int              `json:"line_version"`
 		Method          string           `json:"method"`
 		Reason          string           `json:"reason,omitempty"`
+		MeasureRule     string           `json:"measure_rule,omitempty"` // since V2.118
 		Amount          int64            `json:"amount_minor"`
 		Local           int64            `json:"local_minor"`
 		Shares          []figureShare    `json:"shares"`
@@ -172,19 +174,56 @@ func poolChildren() string {
 		children("pool_apportionment", key, "c.apportionment_no") + `,` + children("pool_apportionment_preview", key, "c.preview_no") + `,` + children("pool_apportionment_line", key, "c.apportionment_no, c.line_no") + `,` +
 		children("pool_apportionment_share", key, "c.apportionment_no, c.line_no, c.share_no") + `,` +
 		children("pool_apportionment_attribution", key, "c.apportionment_no, c.line_no, c.shipment_id") + `,` +
-		children("consol_cost_pool_closure", key, "c.closure_no")
+		children("consol_cost_pool_closure", key, "c.closure_no") + `,` + measureRules
+}
+
+// measureRules are the reference data's measure rules (since V2.118), read with the pool in its transaction: the rules
+// in force by mode in the current measure edition, and every rule by its code.
+const measureRules = `(SELECT jsonb_build_object('in_force', (SELECT jsonb_object_agg(f.mode, f.code) FROM cargo_ref.measure_edition e
+    JOIN cargo_ref.measure_rule_in_force f ON f.edition = e.edition WHERE e.is_current),
+  'rules', coalesce((SELECT jsonb_agg(jsonb_build_object('code', r.code, 'kind', r.kind, 'volume_cm3', r.volume_cm3, 'mass_g', r.mass_g,
+    'rounding_g', r.rounding_g) ORDER BY r.code) FROM cargo_ref.measure_rule r), '[]'::jsonb)))`
+
+// measuresRow is what measureRules reads.
+type measuresRow struct {
+	InForce map[string]string `json:"in_force"`
+	Rules   []struct {
+		Code      string `json:"code"`
+		Kind      string `json:"kind"`
+		VolumeCM3 int64  `json:"volume_cm3"`
+		MassG     int64  `json:"mass_g"`
+		RoundingG int64  `json:"rounding_g"`
+	} `json:"rules"`
+}
+
+func (m measuresRow) measures() fin.Measures {
+	out := fin.Measures{InForce: map[string]fin.MeasureRule{}, Known: map[string]fin.MeasureRule{}}
+	for _, r := range m.Rules {
+		out.Known[r.Code] = fin.MeasureRule{Code: r.Code, Kind: r.Kind, VolumeCM3: r.VolumeCM3, MassG: r.MassG, RoundingG: r.RoundingG}
+	}
+	for mode, code := range m.InForce {
+		if r, ok := out.Known[code]; ok {
+			out.InForce[mode] = r
+		}
+	}
+	return out
 }
 
 func scanPool(row pgx.Row, tenant fin.TenantID) (*fin.ConsolCostPool, int64, error) {
 	st := fin.PoolState{TenantID: tenant}
 	var currency string
 	var revision int64
-	var lines, versions, apportionments, previews, apportionedLines, shares, attributions, closures []byte
+	var lines, versions, apportionments, previews, apportionedLines, shares, attributions, closures, rules []byte
 	err := row.Scan(&st.PoolID, &st.ConsolidationID, &st.LegalEntityID, &st.Mode, &currency, &st.BookCode, &st.State, &st.OpenedBy, &st.OpenedAt,
-		&st.EnteredAt, &revision, &lines, &versions, &apportionments, &previews, &apportionedLines, &shares, &attributions, &closures)
+		&st.EnteredAt, &revision, &lines, &versions, &apportionments, &previews, &apportionedLines, &shares, &attributions, &closures, &rules)
 	if err != nil {
 		return nil, 0, err
 	}
+	var mr measuresRow
+	if err = json.Unmarshal(rules, &mr); err != nil {
+		return nil, 0, err
+	}
+	st.Measures = mr.measures()
 	var lr []poolLineRow
 	var vr []poolVersionRow
 	var ar []apportionmentRow
@@ -232,8 +271,8 @@ func scanPool(row pgx.Row, tenant fin.TenantID) (*fin.ConsolCostPool, int64, err
 		preview := fin.ApportionmentPreview{No: v.No, BasisRevision: v.BasisRevision, Stage: v.Stage, By: v.By, At: utc(v.At), EnteredAt: utc(v.EnteredAt),
 			Fingerprint: v.Fingerprint, FingerprintSHA256: v.FingerprintSHA256, SettingsVersion: deref(v.SettingsVersion)}
 		for _, f := range figures {
-			la := fin.LineApportionment{LineNo: f.LineNo, LineVersion: f.LineVersion, Method: f.Method, Reason: f.Reason, Amount: f.Amount, Local: f.Local,
-				ToAllocate: f.ToAllocate, ToAllocateLocal: f.ToAllocateLocal}
+			la := fin.LineApportionment{LineNo: f.LineNo, LineVersion: f.LineVersion, Method: f.Method, Reason: f.Reason, MeasureRule: f.MeasureRule,
+				Amount: f.Amount, Local: f.Local, ToAllocate: f.ToAllocate, ToAllocateLocal: f.ToAllocateLocal}
 			for _, x := range f.Attributions {
 				la.Attributions = append(la.Attributions, attributionOf(x))
 			}
@@ -259,7 +298,7 @@ func scanPool(row pgx.Row, tenant fin.TenantID) (*fin.ConsolCostPool, int64, err
 			amount, local = &v.Amount.Minor, &v.Local
 		}
 		a.Lines = append(a.Lines, fin.LineApportionment{LineNo: l.LineNo, LineVersion: l.LineVersion, Method: l.Method, Reason: deref(l.Reason),
-			Amount: *amount, Local: *local, ToAllocate: l.ToAllocate, ToAllocateLocal: l.ToAllocateLocal})
+			MeasureRule: deref(l.MeasureRule), Amount: *amount, Local: *local, ToAllocate: l.ToAllocate, ToAllocateLocal: l.ToAllocateLocal})
 	}
 	for _, s := range sr {
 		if s.ApportionmentNo < 1 || s.ApportionmentNo > len(st.Apportionments) {
@@ -489,8 +528,8 @@ func writePool(ctx context.Context, q bentopg.Executor, p *fin.ConsolCostPool) e
 	for _, v := range previews {
 		figures := make([]figureLine, 0, len(v.Lines))
 		for _, la := range v.Lines {
-			f := figureLine{LineNo: la.LineNo, LineVersion: la.LineVersion, Method: la.Method, Reason: la.Reason, Amount: la.Amount, Local: la.Local,
-				Shares: []figureShare{}, ToAllocate: la.ToAllocate, ToAllocateLocal: la.ToAllocateLocal, Attributions: []attributionRow{}}
+			f := figureLine{LineNo: la.LineNo, LineVersion: la.LineVersion, Method: la.Method, Reason: la.Reason, MeasureRule: la.MeasureRule, Amount: la.Amount,
+				Local: la.Local, Shares: []figureShare{}, ToAllocate: la.ToAllocate, ToAllocateLocal: la.ToAllocateLocal, Attributions: []attributionRow{}}
 			for _, x := range la.Attributions {
 				f.Attributions = append(f.Attributions, rowOfAttribution(x))
 			}
@@ -526,8 +565,8 @@ func writePool(ctx context.Context, q bentopg.Executor, p *fin.ConsolCostPool) e
 		}
 		for _, la := range a.Lines {
 			if err := exec(`INSERT INTO cargo_fin.pool_apportionment_line (tenant_id,pool_id,apportionment_no,line_no,line_version,method,reason,
-                amount_minor,local_minor,to_allocate_minor,to_allocate_local_minor) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, a.No, la.LineNo, la.LineVersion,
-				la.Method, orNull(la.Reason), la.Amount, la.Local, la.ToAllocate, la.ToAllocateLocal); err != nil {
+                amount_minor,local_minor,to_allocate_minor,to_allocate_local_minor,measure_rule) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, a.No, la.LineNo,
+				la.LineVersion, la.Method, orNull(la.Reason), la.Amount, la.Local, la.ToAllocate, la.ToAllocateLocal, orNull(la.MeasureRule)); err != nil {
 				return err
 			}
 			for _, x := range la.Attributions {

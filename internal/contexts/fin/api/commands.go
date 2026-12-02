@@ -607,7 +607,8 @@ type AttributionStatement struct {
 // reads PHY's PhysicalCostBasis v1 first: the basis is the houses' loaded facts when every house has
 // loading evidence (ACTUAL), the attach plan scope otherwise (PLANNED). Every live house needs an OPEN job of the
 // pool's legal entity (FIN_POOL_JOB_MISSING). Method overrides each line's default: CHARGEABLE weighs by the air
-// chargeable weight (6000 cm³ per kg, rounded up to 500 g) or the LCL W/M freight tonnes; VOLUME by volume; PIECES
+// chargeable weight or the LCL W/M freight tonnes, by the reference data's rule in force for the pool's mode, which the
+// line records (since V2.118; 6000 cm³ per kg to 500 g, and 1 m³ per 1000 kg, in MEASURE-2026-12-S1); VOLUME by volume; PIECES
 // by packs (FIN_POOL_UNIT, FIN_POOL_NO_BASIS); MANUAL divides one line by Manual shares, naming every house once and
 // summing to the line's amount (FIN_MANUAL_SHARES), with a reason. Shares conserve the line's amount and its local
 // amount exactly (largest remainder, ties to the first shipment). A new apportionment supersedes earlier ones line by

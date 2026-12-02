@@ -39,6 +39,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/foundation/messaging"
 	"go.idp.xyz/idp-cargo/internal/reference/equipment"
 	"go.idp.xyz/idp-cargo/internal/reference/locations"
+	"go.idp.xyz/idp-cargo/internal/reference/measures"
 )
 
 // Config is what every Cargo process needs to reach PostgreSQL.
@@ -290,7 +291,11 @@ func (p *Platform) AIR(book bookapi.Queries, ful fulapi.AirOperationPlanQueries,
 	if err != nil {
 		return nil, err
 	}
-	return air.New(db, book, ful, auth, opts...)
+	measures, err := measures.New(db)
+	if err != nil {
+		return nil, err
+	}
+	return air.New(db, book, ful, auth, append([]air.Option{air.WithMeasures(measures)}, opts...)...)
 }
 
 // SEA assembles the SEA bounded context. book answers CarrierBooking v1 (relationship 6) and ful OceanOperationPlan
@@ -388,6 +393,15 @@ func (p *Platform) Equipment() (equipment.Directory, error) {
 		return equipment.Directory{}, err
 	}
 	return equipment.New(db)
+}
+
+// Measures assembles the read-only measure rules (V2.118).
+func (p *Platform) Measures() (measures.Directory, error) {
+	db, err := p.newDB()
+	if err != nil {
+		return measures.Directory{}, err
+	}
+	return measures.New(db)
 }
 
 // RelayConfig configures the Outbox relay that publishes to an HTTP sink.

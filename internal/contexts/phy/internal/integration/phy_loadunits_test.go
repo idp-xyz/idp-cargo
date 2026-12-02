@@ -23,7 +23,7 @@ import (
 	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
 )
 
-const equipmentS1 = "EQUIPMENT-2026-11-S1"
+const equipmentCurrent = "EQUIPMENT-2026-12-S2" // the current edition since V2.118; its container size-types are S1's
 
 // equipmentStub answers the size-types of edition S1 as migrations/ref/000004 loads them, which the database checks
 // a planned unit against; "22T0" answers 22G1 with a wrong tare. The real reference data is exercised by the
@@ -32,9 +32,9 @@ type equipmentStub struct{}
 
 func (equipmentStub) ResolveContainerType(_ context.Context, code string) (refapi.ContainerType, error) {
 	types := map[string]refapi.ContainerType{
-		"22G1": {Code: "22G1", TEUTenths: 10, MaxGrossKg: 30480, TareKg: 2250, CapacityCM3: 33200000, Edition: equipmentS1},
-		"42G1": {Code: "42G1", TEUTenths: 20, MaxGrossKg: 30480, TareKg: 3750, CapacityCM3: 67700000, Edition: equipmentS1},
-		"45G1": {Code: "45G1", TEUTenths: 20, MaxGrossKg: 30480, TareKg: 3900, CapacityCM3: 76300000, Edition: equipmentS1},
+		"22G1": {Code: "22G1", TEUTenths: 10, MaxGrossKg: 30480, TareKg: 2250, CapacityCM3: 33200000, Edition: equipmentCurrent},
+		"42G1": {Code: "42G1", TEUTenths: 20, MaxGrossKg: 30480, TareKg: 3750, CapacityCM3: 67700000, Edition: equipmentCurrent},
+		"45G1": {Code: "45G1", TEUTenths: 20, MaxGrossKg: 30480, TareKg: 3900, CapacityCM3: 76300000, Edition: equipmentCurrent},
 	}
 	if code == "22T0" {
 		t := types["22G1"]
@@ -145,7 +145,7 @@ func TestLoadUnitsOnPostgres(t *testing.T) {
 	}
 	u1, u2 := c.LoadUnits[0], c.LoadUnits[1]
 	if u1.UnitNo != 1 || u1.TypeCode != "22G1" || u1.Status != api.UnitStatusRemoved || u1.RemoveReason != "the cargo fits one 40ft" ||
-		!u1.RemovedAt.Equal(f.at.Add(2*time.Hour)) || u1.TEUTenths != 10 || u1.EquipmentEdition != equipmentS1 {
+		!u1.RemovedAt.Equal(f.at.Add(2*time.Hour)) || u1.TEUTenths != 10 || u1.EquipmentEdition != equipmentCurrent {
 		t.Fatalf("unit 1 = %+v", u1)
 	}
 	if u2.UnitNo != 2 || u2.Kind != api.LoadUnitContainer || u2.TypeCode != "42G1" || u2.Status != api.UnitStatusPlanned || u2.TEUTenths != 20 ||
@@ -216,12 +216,12 @@ func TestLoadUnitDatabaseRules(t *testing.T) {
 		"type fixed":              {`UPDATE cargo_phy.planned_load_unit SET type_code='42G1' WHERE tenant_id=$1`, refused},
 		"no delete":               {`DELETE FROM cargo_phy.planned_load_unit WHERE tenant_id=$1`, refused},
 		"removal needs a reason":  {`UPDATE cargo_phy.planned_load_unit SET status='REMOVED' WHERE tenant_id=$1 AND consolidation_id='C-S'`, "23514"},
-		"next unit only":          {insert("C-S", 3, equipmentS1, "22G1", 10, 2250), "23514"},
-		"reference limits":        {insert("C-S", 2, equipmentS1, "22G1", 10, 2000), "23514"},
-		"reference TEU":           {insert("C-S", 2, equipmentS1, "22G1", 20, 2250), "23514"},
+		"next unit only":          {insert("C-S", 3, equipmentCurrent, "22G1", 10, 2250), "23514"},
+		"reference limits":        {insert("C-S", 2, equipmentCurrent, "22G1", 10, 2000), "23514"},
+		"reference TEU":           {insert("C-S", 2, equipmentCurrent, "22G1", 20, 2250), "23514"},
 		"unknown edition":         {insert("C-S", 2, "EQUIPMENT-NONE", "22G1", 10, 2250), "23514|23503"}, // the trigger finds no type first
-		"no units on a co-load":   {insert("C-K", 1, equipmentS1, "22G1", 10, 2250), "23514"},
-		"none on a cancelled one": {insert("C-X", 2, equipmentS1, "22G1", 10, 2250), "23514"},
+		"no units on a co-load":   {insert("C-K", 1, equipmentCurrent, "22G1", 10, 2250), "23514"},
+		"none on a cancelled one": {insert("C-X", 2, equipmentCurrent, "22G1", 10, 2250), "23514"},
 		"frozen once cancelled": {`UPDATE cargo_phy.planned_load_unit SET status='REMOVED', remove_reason='x', removed_by='x', removed_at=now(),
             remove_entered_at=now() WHERE tenant_id=$1 AND consolidation_id='C-X'`, "23514"},
 	} {
@@ -265,7 +265,7 @@ func TestPlanAndRemoveInOneTransaction(t *testing.T) {
 	f := newFixture(t)
 	f.createSea(t, "C-S", api.KindSeaLCLOwn)
 	store := postgres.ConsolidationStore{DB: f.db}
-	limits := phy.UnitLimits{TypeCode: "22G1", TEUTenths: 10, MaxGrossKg: 30480, TareKg: 2250, CapacityCM3: 33200000, Edition: equipmentS1}
+	limits := phy.UnitLimits{TypeCode: "22G1", TEUTenths: 10, MaxGrossKg: 30480, TareKg: 2250, CapacityCM3: 33200000, Edition: equipmentCurrent}
 	if err := (scope.TenantTransactor{DB: f.db, Tenant: f.tenant}).WithinTransaction(ctx, func(txCtx context.Context) error {
 		c, revision, err := store.Load(txCtx, phy.TenantID(f.tenant), "C-S")
 		if err != nil {
@@ -324,7 +324,7 @@ func TestLoadUnitTimesOnPostgres(t *testing.T) {
 	for name, tc := range map[string]struct{ sql, constraint string }{
 		"a unit planned before the latest change": {`INSERT INTO cargo_phy.planned_load_unit (tenant_id,consolidation_id,unit_no,kind,type_code,
             equipment_edition,teu_tenths,max_gross_kg,tare_kg,capacity_cm3,status,planned_by,planned_at,planned_entered_at)
-            SELECT $1,'C-S',2,'CONTAINER','22G1','` + equipmentS1 + `',10,30480,2250,33200000,'PLANNED','x',planned_at - interval '1 hour',now()
+            SELECT $1,'C-S',2,'CONTAINER','22G1','` + equipmentCurrent + `',10,30480,2250,33200000,'PLANNED','x',planned_at - interval '1 hour',now()
             FROM cargo_phy.planned_load_unit WHERE tenant_id=$1 AND unit_no=1`, "planned_load_unit_time"},
 		"a removal before the latest change": {`UPDATE cargo_phy.planned_load_unit SET status='REMOVED', remove_reason='x', removed_by='x',
             removed_at=planned_at - interval '1 hour', remove_entered_at=now() WHERE tenant_id=$1`, "planned_load_unit_time"},
