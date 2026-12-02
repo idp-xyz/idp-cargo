@@ -228,6 +228,51 @@ func leaving(c *Consolidation, rework *ReworkRef, lastReversed, at time.Time) (R
 	return ReworkRef{}, ErrNotOpen
 }
 
+// RefreshAfterOffload takes FUL's changed plan of a house of a CLOSED consolidation into its membership once the
+// forwarder took pieces of it back from the carrier after the tender (stage 4, V2.112): the airline offloaded them and
+// the forwarder re-plans them on another master, as a shipment of their own (F1), while the house keeps what flew. The
+// plan keeps the house as it was (planned, the consolidation's mode, route and legal entity) at a newer version, for
+// exactly the packs still loaded in the consolidation, fewer than the entry planned; takenBack is the house's packs taken
+// back from the carrier (OFFLOADED_BY_FORWARDER) in the consolidation's closed load executions. The window is not
+// checked: the house was tendered already. The live entry ends as REFRESHED and a new one freezes the plan.
+func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, loaded, takenBack int64, by string, at time.Time) error {
+	if c.Current().State != StateClosed {
+		return fmt.Errorf("%w: a house of an open consolidation is refreshed as FUL plans it", ErrInvalidTransition)
+	}
+	i, err := m.liveIn(c)
+	if err != nil {
+		return err
+	}
+	current, entry := c.Current(), m.state.Entries[i]
+	switch {
+	case intent.ShipmentID != m.state.ShipmentID || !intent.complete():
+		return ErrInvalidIntent
+	case intent.Status != IntentPlanned:
+		return fmt.Errorf("%w: %s is %s", ErrIntentNotPlanned, intent.ShipmentID, intent.Status)
+	case intent.Mode != c.state.Mode:
+		return fmt.Errorf("%w: %s is %s, the consolidation %s", ErrModeMismatch, intent.ShipmentID, intent.Mode, c.state.Mode)
+	case !intent.Route.sameLocations(current.Route):
+		return fmt.Errorf("%w: %s", ErrRouteMismatch, intent.ShipmentID)
+	case intent.LegalEntityID != c.state.OperatingLegalEntityID:
+		return ErrOtherLegalEntity
+	case intent.PlanVersion <= entry.PlanVersion:
+		return ErrNothingToRefresh
+	case takenBack < 1:
+		return fmt.Errorf("%w: %s", ErrNotTakenBack, intent.ShipmentID)
+	case loaded < 1 || intent.Scope.Packs != loaded || loaded >= entry.Scope.Packs:
+		return fmt.Errorf("%w: FUL plans %d packs of %s, %d are still loaded and the entry planned %d; the plan keeps exactly what is loaded",
+			ErrConservation, intent.Scope.Packs, intent.ShipmentID, loaded, entry.Scope.Packs)
+	}
+	if err = m.changeable(c, by, at); err != nil {
+		return err
+	}
+	previous := entry.No
+	m.end(i, EndRefreshed, "", "", previous+1, by, at)
+	no := m.add(c, intent, StartRefreshed, previous, by, at)
+	m.record(eventHouseIntentRefreshed, at, c.ID(), no, "", "")
+	return nil
+}
+
 // Transfer moves the house from one OPEN consolidation to another of the same mode that admits it, in one
 // step: the live entry ends as TRANSFERRED and the new entry continues it.
 func (m *Membership) Transfer(from, to *Consolidation, intent LoadIntent, reason Reason, text, by string, at time.Time) error {

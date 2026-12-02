@@ -103,6 +103,7 @@ var (
 	ErrSameConsolidation    = errors.New("phy: a house is transferred to another consolidation")
 	ErrInvalidReason        = errors.New("phy: invalid membership reason")
 	ErrNothingToRefresh     = errors.New("phy: FUL reports the plan version PHY verified")
+	ErrNotTakenBack         = errors.New("phy: none of the house's pieces were taken back from the carrier after the tender; the closed consolidation's houses are frozen")
 	ErrShipmentNotCancelled = errors.New("phy: FUL does not report the shipment CANCELLED")
 	ErrMemberStale          = errors.New("phy: FUL no longer reports the house PLANNED at the plan version PHY verified; refresh it")
 	ErrMemberNotAllocated   = errors.New("phy: FUL has not recorded the house's attachment to the consolidation")
