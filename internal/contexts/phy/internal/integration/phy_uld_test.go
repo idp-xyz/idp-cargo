@@ -218,6 +218,10 @@ func TestULDDatabaseRules(t *testing.T) {
 			figure(2, "AIRLINE", "TARE_KG", "MAIN_DECK", "120", "v1", true, "NULL")}, "23514 planned_load_unit_figure_scope"},
 		"a booking's limit for a contour": {[]string{uld("C-1", 2, "AKH", ",booking_id,capacity_version,capacity_line|,'BK-1',1,1"),
 			figure(2, "BOOKING", "MAX_CARGO_KG", "CONTOUR_Q7", "100", "v1/line1", true, "NULL")}, "23514 planned_load_unit_figure_scope"},
+		"65 figures, the count at commit run early": {[]string{uld("C-1", 2, "AKH", ",airline_party_id,airline_version|,'airline-mu',1"),
+			"SET CONSTRAINTS cargo_phy.planned_uld_reference_figures IMMEDIATE", `INSERT INTO cargo_phy.planned_load_unit_figure
+            (tenant_id,consolidation_id,unit_no,source,figure,scope,value,reference,verified) SELECT $1,'C-1',2,'AIRLINE','HEIGHT_MM','CONTOUR_C'||n,100,'v1',true
+            FROM generate_series(1,65) n`}, "23514 planned_uld_figures_count"},
 		"65 figures": {[]string{uld("C-1", 2, "AKH", ",airline_party_id,airline_version|,'airline-mu',1"), `INSERT INTO cargo_phy.planned_load_unit_figure
             (tenant_id,consolidation_id,unit_no,source,figure,scope,value,reference,verified) SELECT $1,'C-1',2,'AIRLINE','HEIGHT_MM','CONTOUR_C'||n,100,'v1',true
             FROM generate_series(1,65) n`}, "23514 planned_uld_figures_count"},

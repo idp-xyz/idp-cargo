@@ -115,10 +115,11 @@ func (u *uldLimits) booked(ctx context.Context, q phyapi.ResolveULDLimits, out *
 	case len(found) > 1:
 		var where []string
 		for _, e := range found {
-			where = append(where, fmt.Sprintf("%s line %d", e.booking.BookingID, e.line))
+			where = append(where, fmt.Sprintf("%s line %d deck %q contour %q", e.booking.BookingID, e.line, e.uld.Deck, e.uld.Contour))
 		}
-		return "", fmt.Errorf("%w: the consolidation's bookings have %d entries of %s that what was asked does not tell apart (%s); name the booking "+
-			"and capacity line (booking_id, capacity_line)", phyapi.ErrRejected, len(found), q.ULDType, strings.Join(where, ", "))
+		return "", fmt.Errorf("%w: the consolidation's bookings have %d entries of %s that what was asked does not tell apart (%s); name the deck "+
+			"or contour that tells them apart, or the booking and capacity line (booking_id, capacity_line)", phyapi.ErrRejected, len(found), q.ULDType,
+			strings.Join(where, "; "))
 	case len(found) == 0 && q.BookingID != "":
 		return "", fmt.Errorf("%w: booking %s has no entry of %s on its capacity in force (line %d, deck %q, contour %q); name another, or none",
 			phyapi.ErrRejected, q.BookingID, q.ULDType, q.CapacityLine, q.Deck, q.Contour)

@@ -91,6 +91,9 @@ func (h PlanLoadUnit) Handle(ctx context.Context, c PlanLoadUnitCommand) (Receip
 		if h.ULDs == nil {
 			return Receipt{}, ErrMissingDependency
 		}
+		if c.CapacityLine < 0 || c.CapacityLine > 0 && c.BookingID == "" {
+			return Receipt{}, fmt.Errorf("%w: a capacity line (above 0) is named with its booking", phy.ErrInvalidLoadUnit)
+		}
 		if uld, err = h.ULDs.ULDLimits(ctx, c.Scope.TenantID, c.ConsolidationID, ULDAsk{Type: c.TypeCode, Deck: c.Deck, Contour: c.Contour,
 			BookingID: c.BookingID, CapacityLine: c.CapacityLine}); err != nil {
 			return Receipt{}, err

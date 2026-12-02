@@ -102,6 +102,13 @@ BEGIN
     RAISE EXCEPTION 'cargo_phy: figure % % % of unit %/%/% is not its source''s', NEW.source, NEW.figure, NEW.scope, NEW.tenant_id, NEW.consolidation_id,
       NEW.unit_no USING ERRCODE = 'check_violation', CONSTRAINT = 'planned_load_unit_figure_source';
   END IF;
+  -- at most 64 figures, counted on each insert (not deferrable: the re-check of V2.121's review); the figures written
+  -- before it in the transaction, the same statement's included, are counted
+  IF (SELECT count(*) FROM cargo_phy.planned_load_unit_figure x WHERE x.tenant_id = NEW.tenant_id AND x.consolidation_id = NEW.consolidation_id
+       AND x.unit_no = NEW.unit_no) >= 64 THEN
+    RAISE EXCEPTION 'cargo_phy: ULD %/%/% has 64 figures already', NEW.tenant_id, NEW.consolidation_id, NEW.unit_no
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'planned_uld_figures_count';
+  END IF;
   RETURN NEW;
 END $fn$;
 CREATE TRIGGER planned_load_unit_figure_source BEFORE INSERT ON cargo_phy.planned_load_unit_figure
@@ -120,8 +127,9 @@ END $fn$;
 CREATE CONSTRAINT TRIGGER planned_load_unit_figure_with_unit AFTER INSERT ON cargo_phy.planned_load_unit_figure
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_planned_load_unit_figure_with_unit();
 
--- At commit, a ULD has frozen every figure the reference data gives its type in its edition, and 64 figures at most.
--- Made immediate by a SET CONSTRAINTS, it is checked before the figures and refuses the unit: it can be made stricter,
+-- At commit, a ULD has frozen every figure the reference data gives its type in its edition (and 64 figures at most,
+-- which each figure's insert checks too, so that a SET CONSTRAINTS cannot leave figures uncounted). Made immediate by a
+-- SET CONSTRAINTS, the reference count is checked before the figures and refuses the unit: it can be made stricter,
 -- never escaped.
 CREATE FUNCTION cargo_phy.check_planned_uld_reference_figures() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
