@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
@@ -77,22 +78,50 @@ func (u *uldLimits) booked(ctx context.Context, q phyapi.ResolveULDLimits, out *
 		line    int
 		uld     bookapi.CapacityULD
 	}
+	// an entry matches when it states the deck and contour asked for, or states none (the airline left it open); of
+	// the booking and capacity line named, when named
+	open := func(stated, asked string) bool { return asked == "" || stated == "" || stated == asked }
+	exact := func(stated, asked string) bool { return asked == "" || stated == asked }
 	var found []entry
 	carriers := map[string]bool{}
 	for _, b := range bookings {
 		carriers[b.CarrierPartyID] = true
+		if q.BookingID != "" && b.BookingID != q.BookingID {
+			continue
+		}
 		for _, l := range b.Capacity.Lines {
+			if q.CapacityLine != 0 && l.Line != q.CapacityLine {
+				continue
+			}
 			for _, x := range l.Capacity.ULDs {
-				if x.Type == q.ULDType && (q.Deck == "" || x.Deck == q.Deck) && (q.Contour == "" || x.Contour == q.Contour) {
+				if x.Type == q.ULDType && open(x.Deck, q.Deck) && open(x.Contour, q.Contour) {
 					found = append(found, entry{booking: b, line: l.Line, uld: x})
 				}
 			}
 		}
 	}
+	if len(found) > 1 { // the entries that state what was asked come before the ones that leave it open
+		var stated []entry
+		for _, e := range found {
+			if exact(e.uld.Deck, q.Deck) && exact(e.uld.Contour, q.Contour) {
+				stated = append(stated, e)
+			}
+		}
+		if len(stated) > 0 {
+			found = stated
+		}
+	}
 	switch {
 	case len(found) > 1:
-		return "", fmt.Errorf("%w: the consolidation's bookings have %d entries of %s that the deck and contour asked for do not tell apart; "+
-			"name the deck (MAIN_DECK, LOWER_DECK) or the contour", phyapi.ErrRejected, len(found), q.ULDType)
+		var where []string
+		for _, e := range found {
+			where = append(where, fmt.Sprintf("%s line %d", e.booking.BookingID, e.line))
+		}
+		return "", fmt.Errorf("%w: the consolidation's bookings have %d entries of %s that what was asked does not tell apart (%s); name the booking "+
+			"and capacity line (booking_id, capacity_line)", phyapi.ErrRejected, len(found), q.ULDType, strings.Join(where, ", "))
+	case len(found) == 0 && q.BookingID != "":
+		return "", fmt.Errorf("%w: booking %s has no entry of %s on its capacity in force (line %d, deck %q, contour %q); name another, or none",
+			phyapi.ErrRejected, q.BookingID, q.ULDType, q.CapacityLine, q.Deck, q.Contour)
 	case len(found) == 0:
 		if len(carriers) == 1 { // the consolidation's only airline, whose data applies though no entry of the type was booked
 			for c := range carriers {

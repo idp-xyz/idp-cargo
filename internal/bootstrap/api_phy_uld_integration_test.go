@@ -79,35 +79,53 @@ func TestULDLoadUnitsThroughHTTPOnPostgres(t *testing.T) {
 	// PHY and BOOK: the air consolidation and its booking of two PMC, confirmed
 	want("the consolidation", post(ops, "c-1", "/v1/consolidations", "", fmt.Sprintf(`{"consolidation_id":"C-1","mode":"AIR","kind":"AIR_CONSOL","operating_legal_entity_id":"LE",`+
 		`"origin":{"scheme":"IATA","code":"PVG"},"destination":{"scheme":"IATA","code":"JFK"},"planned_departure":%q,"house_cut_off":%q,%s}`, ts(etd), ts(etd.Add(-12*time.Hour)), occurred(1))), 201)
-	uld := `{"type":"PMC","count":2,"deck":"MAIN_DECK","max_gross_kg":6800,"max_cargo_kg":6680,"contour":"Q7","basis":"主舱板位 B77F"}`
+	// line 1: two PMC on the main deck and an AKE on the lower deck; line 2: a PMC whose deck the airline left open and
+	// another AKE on the lower deck
+	pmcMain := `{"type":"PMC","count":2,"deck":"MAIN_DECK","max_gross_kg":6800,"max_cargo_kg":6680,"contour":"Q7","basis":"主舱板位 B77F"}`
+	pmcOpen := `{"type":"PMC","count":1,"max_gross_kg":5000,"basis":"` + strings.Repeat("板", 70) + `"}`
+	ake := `{"type":"AKE","count":1,"deck":"LOWER_DECK"}`
 	want("draft", post(ops, "b-1", "/v1/bookings", "", fmt.Sprintf(`{"booking_id":"BK-1","kind":"AIR_CONSOL","legal_entity_id":"LE","carrier_party_id":"airline-mu","consolidation_id":"C-1",`+
 		`"request":{"legs":[{"loading":{"scheme":"IATA","code":"PVG"},"discharge":{"scheme":"UNLOCODE","code":"USJFK"},"flight":"MU587","departure_date":%q}],`+
-		`"capacity":{"gross_weight":{"unit":"KGM","amount":6000},"ulds":[%s]},"handling_codes":["GEN"]},%s}`, etd.Format(time.DateOnly), uld, occurred(2))), 201)
+		`"capacity":{"gross_weight":{"unit":"KGM","amount":6000},"ulds":[%s,%s,{"type":"AKE","count":2,"deck":"LOWER_DECK"}]},"handling_codes":["GEN"]},%s}`,
+		etd.Format(time.DateOnly), pmcMain, pmcOpen, occurred(2))), 201)
 	want("sent", post(ops, "b-2", "/v1/bookings/BK-1/sent", `"1"`, `{"channel":"EMAIL","evidence":`+evidence(3)+`,`+occurred(3)+`}`), 200)
+	leg := fmt.Sprintf(`"legs":[{"loading":{"scheme":"IATA","code":"PVG"},"discharge":{"scheme":"IATA","code":"JFK"},"flight":"MU587","etd":%q,"eta":%q,`+
+		`"cut_offs":[{"kind":"CARGO_ACCEPTANCE","at":%q,"time_zone":"Asia/Shanghai"}]}]`, ts(etd), ts(etd.Add(14*time.Hour)), ts(etd.Add(-5*time.Hour)))
 	want("confirm", post(ops, "b-3", "/v1/bookings/BK-1/confirmation", `"2"`, fmt.Sprintf(`{"answer":{"channel":"EMAIL","evidence":%s,"carrier_time":%q,`+
-		`"references":[{"type":"MAWB_NUMBER","value":"781-12345675"}]},"lines":[{"capacity":{"gross_weight":{"unit":"KGM","amount":6000},"ulds":[%s]},`+
-		`"legs":[{"loading":{"scheme":"IATA","code":"PVG"},"discharge":{"scheme":"IATA","code":"JFK"},"flight":"MU587","etd":%q,"eta":%q,`+
-		`"cut_offs":[{"kind":"CARGO_ACCEPTANCE","at":%q,"time_zone":"Asia/Shanghai"}]}]}],%s}`, evidence(4), ts(at.Add(4*time.Minute)), uld, ts(etd),
-		ts(etd.Add(14*time.Hour)), ts(etd.Add(-5*time.Hour)), occurred(4))), 200)
+		`"references":[{"type":"MAWB_NUMBER","value":"781-12345675"}]},"lines":[{"capacity":{"gross_weight":{"unit":"KGM","amount":5000},"ulds":[%s,%s]},%s},`+
+		`{"capacity":{"gross_weight":{"unit":"KGM","amount":1000},"ulds":[%s,%s]},%s}],%s}`, evidence(4), ts(at.Add(4*time.Minute)), pmcMain, ake, leg,
+		pmcOpen, ake, leg, occurred(4))), 200)
 
 	// the ULDs planned
 	plan := func(key, ifMatch, body string) apiResponse {
 		return post(ops, key, "/v1/consolidations/C-1/load-units", ifMatch, body+`,`+occurred(5)+`}`)
 	}
-	want("a PMC", plan("l-1", `"1"`, `{"kind":"ULD","type_code":"PMC"`), 200)
-	want("an AKH", plan("l-2", `"2"`, `{"kind":"ULD","type_code":"AKH"`), 200)
-	c.expect("an unknown type", plan("l-3", `"3"`, `{"kind":"ULD","type_code":"PZZ"`), 422, "")
+	c.expect("a PMC with no deck named: two entries", plan("l-0", `"1"`, `{"kind":"ULD","type_code":"PMC"`), 422, "")
+	want("a PMC on the main deck", plan("l-1", `"1"`, `{"kind":"ULD","type_code":"PMC","deck":"MAIN_DECK"`), 200)
+	want("a PMC on the lower deck: line 2's open entry", plan("l-2", `"2"`, `{"kind":"ULD","type_code":"PMC","deck":"LOWER_DECK"`), 200)
+	c.expect("an AKE: two entries alike", plan("l-3", `"3"`, `{"kind":"ULD","type_code":"AKE"`), 422, "")
+	want("the AKE of line 2, named", plan("l-4", `"3"`, `{"kind":"ULD","type_code":"AKE","booking_id":"BK-1","capacity_line":2`), 200)
+	want("an AKH", plan("l-5", `"4"`, `{"kind":"ULD","type_code":"AKH"`), 200)
+	c.expect("an unknown type", plan("l-6", `"5"`, `{"kind":"ULD","type_code":"PZZ"`), 422, "")
+	c.expect("a container with a deck", plan("l-7", `"5"`, `{"kind":"CONTAINER","type_code":"22G1","deck":"MAIN_DECK"`), 422, "")
 	consolidation := want("read the consolidation", c.do("GET", "/v1/consolidations/C-1", docs, ""), 200)
 	units := consolidation.body["load_units"].([]any)
-	if len(units) != 2 {
+	if len(units) != 4 {
 		t.Fatalf("units: %v", units)
 	}
-	pmc, akh := units[0].(map[string]any)["uld"].(map[string]any), units[1].(map[string]any)["uld"].(map[string]any)
-	figures := fmt.Sprint(pmc["figures"])
-	if pmc["deck"] != "MAIN_DECK" || pmc["contour"] != "Q7" || pmc["booking_id"] != "BK-1" || pmc["airline_party_id"] != "airline-mu" ||
-		pmc["airline_version"] != float64(1) || !strings.Contains(figures, "source:REFERENCE") || !strings.Contains(figures, "source:AIRLINE") ||
-		!strings.Contains(figures, "basis:主舱板位 B77F") || !strings.Contains(figures, "figure:MAX_CARGO_KG") {
-		t.Fatalf("the PMC: %v", pmc)
+	uldOf := func(i int) map[string]any { return units[i].(map[string]any)["uld"].(map[string]any) }
+	main, lower, akeLine2, akh := uldOf(0), uldOf(1), uldOf(2), uldOf(3)
+	figures := fmt.Sprint(main["figures"])
+	if main["deck"] != "MAIN_DECK" || main["contour"] != "Q7" || main["booking_id"] != "BK-1" || main["capacity_line"] != float64(1) ||
+		main["airline_party_id"] != "airline-mu" || main["airline_version"] != float64(1) || !strings.Contains(figures, "source:REFERENCE") ||
+		!strings.Contains(figures, "source:AIRLINE") || !strings.Contains(figures, "basis:主舱板位 B77F") || !strings.Contains(figures, "figure:MAX_CARGO_KG") {
+		t.Fatalf("the PMC on the main deck: %v", main)
+	}
+	if lower["deck"] != "LOWER_DECK" || lower["capacity_line"] != float64(2) || !strings.Contains(fmt.Sprint(lower["figures"]), "scope:ANY source:BOOKING value:5000") {
+		t.Fatalf("the PMC on the lower deck, under line 2's open entry: %v", lower)
+	}
+	if akeLine2["capacity_line"] != float64(2) || akeLine2["deck"] != "LOWER_DECK" {
+		t.Fatalf("the AKE named: %v", akeLine2)
 	}
 	if akh["deck"] != "" || akh["booking_id"] != "" || akh["airline_version"] != float64(0) || len(akh["figures"].([]any)) != 0 {
 		t.Fatalf("the AKH: %v", akh)
@@ -116,5 +134,5 @@ func TestULDLoadUnitsThroughHTTPOnPostgres(t *testing.T) {
 	// a ULD on a sea consolidation
 	want("a sea consolidation", post(ops, "c-2", "/v1/consolidations", "", fmt.Sprintf(`{"consolidation_id":"C-S","mode":"SEA","kind":"SEA_LCL_OWN","operating_legal_entity_id":"LE",`+
 		`"origin":{"scheme":"UNLOCODE","code":"CNSHG"},"destination":{"scheme":"UNLOCODE","code":"DEHAM"},"planned_departure":%q,"house_cut_off":%q,%s}`, ts(etd), ts(etd.Add(-12*time.Hour)), occurred(6))), 201)
-	c.expect("a ULD on a sea consolidation", post(ops, "l-4", "/v1/consolidations/C-S/load-units", `"1"`, `{"kind":"ULD","type_code":"PMC",`+occurred(7)+`}`), 422, "")
+	c.expect("a ULD on a sea consolidation", post(ops, "l-9", "/v1/consolidations/C-S/load-units", `"1"`, `{"kind":"ULD","type_code":"PMC",`+occurred(7)+`}`), 422, "")
 }

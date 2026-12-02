@@ -16,11 +16,13 @@
 -- What the database refuses: a ULD on another kind of consolidation, or of a type the edition named does not have; a
 -- container with a ULD's columns, a ULD with a container's, a deck other than MAIN_DECK or LOWER_DECK, a contour other
 -- than 1 to 8 capitals and digits, a booking's line or an airline's version named in part; a figure of a container, a
--- figure name its source does not give, a scope out of form, a value of 0 or less, a reference figure that is not the
+-- figure name its source does not give, a scope out of form or that the figure cannot have, a value of 0 or less, more than
+-- 64 figures, a reference figure that is not the
 -- reference data's row (its value, its source, its verification) for the unit's edition and type, the reference data's
 -- figures of the type not all frozen (at commit), an airline's or a booking's figure on a unit that names no airline's
 -- data or booking, an airline's or a booking's figure not verified, a basis on anything but a booking's total-gross limit
--- or none on it; a figure written after its unit's transaction; a change or deletion of a figure; another tenant's rows.
+-- or none on it; a figure written after its unit's transaction or after its removal; a change or deletion of a figure;
+-- another tenant's rows.
 -- What only the domain keeps: that the airline's and the booking's figures are what ORG and BOOK said when the unit was
 -- planned (PHY may not read them; the composition root asks them), and which booking and airline those are.
 
@@ -71,18 +73,27 @@ CREATE TABLE cargo_phy.planned_load_unit_figure (
    WHEN 'REFERENCE' THEN figure IN ('BASE_LENGTH_MM','BASE_WIDTH_MM','HEIGHT_MM','TARE_KG','MAX_GROSS_KG','VOLUME_CM3','TARE_ALLOWANCE_KG')
    WHEN 'AIRLINE' THEN figure IN ('MAX_GROSS_KG','TARE_KG','VOLUME_CM3','HEIGHT_MM') AND verified
    ELSE figure IN ('MAX_GROSS_KG','MAX_CARGO_KG') AND verified END),
+ -- a base or a tare for the type, a total-gross or cargo limit for the type or a deck, a height or volume for the type or
+ -- a contour (the reference data's rule, and ORG's)
+ CONSTRAINT planned_load_unit_figure_scope CHECK (CASE
+   WHEN figure IN ('BASE_LENGTH_MM','BASE_WIDTH_MM','TARE_KG','TARE_ALLOWANCE_KG') THEN scope = 'ANY'
+   WHEN figure IN ('MAX_GROSS_KG','MAX_CARGO_KG') THEN scope IN ('ANY','MAIN_DECK','LOWER_DECK')
+   ELSE scope = 'ANY' OR scope LIKE 'CONTOUR\_%' END),
  CONSTRAINT planned_load_unit_figure_basis CHECK ((basis IS NOT NULL) = (source = 'BOOKING' AND figure = 'MAX_GROSS_KG')
    AND (basis IS NULL OR (length(basis) BETWEEN 1 AND 200 AND basis = btrim(basis))))
 );
 
--- A figure is of a ULD, from a source the unit names; a reference figure is the reference data's row of the unit's
--- edition and type.
+-- A figure is of a ULD planned in this very transaction and not removed (the unit's row is written once more only by its
+-- removal, which gives it this transaction's xmin too: a figure follows its planning, never a removal), from a source the
+-- unit names; a reference figure is the reference data's row of the unit's edition and type.
 CREATE FUNCTION cargo_phy.check_planned_load_unit_figure() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   u cargo_phy.planned_load_unit;
 BEGIN
   SELECT * INTO u FROM cargo_phy.planned_load_unit WHERE tenant_id = NEW.tenant_id AND consolidation_id = NEW.consolidation_id AND unit_no = NEW.unit_no;
-  IF u.kind IS DISTINCT FROM 'ULD'
+  -- the row's xmin is read from the table: a row variable carries the columns, not the system ones
+  IF u.kind IS DISTINCT FROM 'ULD' OR NOT EXISTS (SELECT 1 FROM cargo_phy.planned_load_unit p WHERE p.tenant_id = NEW.tenant_id
+       AND p.consolidation_id = NEW.consolidation_id AND p.unit_no = NEW.unit_no AND p.status = 'PLANNED' AND p.xmin = pg_current_xact_id()::xid)
      OR NEW.source = 'AIRLINE' AND u.airline_party_id IS NULL
      OR NEW.source = 'BOOKING' AND u.booking_id IS NULL
      OR NEW.source = 'REFERENCE' AND NOT EXISTS (SELECT 1 FROM cargo_ref.uld_figure f WHERE f.edition = u.uld_edition AND f.code = u.type_code
@@ -109,10 +120,16 @@ END $fn$;
 CREATE CONSTRAINT TRIGGER planned_load_unit_figure_with_unit AFTER INSERT ON cargo_phy.planned_load_unit_figure
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_planned_load_unit_figure_with_unit();
 
--- At commit, a ULD has frozen every figure the reference data gives its type in its edition. Made immediate by a SET
--- CONSTRAINTS, it is checked before the figures and refuses the unit: it can be made stricter, never escaped.
+-- At commit, a ULD has frozen every figure the reference data gives its type in its edition, and 64 figures at most.
+-- Made immediate by a SET CONSTRAINTS, it is checked before the figures and refuses the unit: it can be made stricter,
+-- never escaped.
 CREATE FUNCTION cargo_phy.check_planned_uld_reference_figures() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
+  IF NEW.kind = 'ULD' AND (SELECT count(*) FROM cargo_phy.planned_load_unit_figure x WHERE x.tenant_id = NEW.tenant_id
+       AND x.consolidation_id = NEW.consolidation_id AND x.unit_no = NEW.unit_no) > 64 THEN
+    RAISE EXCEPTION 'cargo_phy: ULD %/%/% has more than 64 figures', NEW.tenant_id, NEW.consolidation_id, NEW.unit_no
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'planned_uld_figures_count';
+  END IF;
   IF NEW.kind = 'ULD' AND (SELECT count(*) FROM cargo_ref.uld_figure f WHERE f.edition = NEW.uld_edition AND f.code = NEW.type_code)
        <> (SELECT count(*) FROM cargo_phy.planned_load_unit_figure x WHERE x.tenant_id = NEW.tenant_id AND x.consolidation_id = NEW.consolidation_id
          AND x.unit_no = NEW.unit_no AND x.source = 'REFERENCE') THEN

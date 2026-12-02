@@ -84,9 +84,10 @@ func WithULDLimits(s api.ULDLimitSource) Option {
 // and the consolidation checks the plan's form.
 type uldLimits struct{ api.ULDLimitSource }
 
-func (u uldLimits) ULDLimits(ctx context.Context, tenant domain.TenantID, consolidation domain.ConsolidationID, uldType, deck, contour string) (domain.ULDPlan, error) {
-	got, err := u.ResolveULDLimits(ctx, api.ResolveULDLimits{TenantID: string(tenant), ConsolidationID: string(consolidation), ULDType: uldType,
-		Deck: deck, Contour: contour})
+func (u uldLimits) ULDLimits(ctx context.Context, tenant domain.TenantID, consolidation domain.ConsolidationID, ask application.ULDAsk) (domain.ULDPlan, error) {
+	uldType := ask.Type
+	got, err := u.ResolveULDLimits(ctx, api.ResolveULDLimits{TenantID: string(tenant), ConsolidationID: string(consolidation), ULDType: ask.Type,
+		Deck: ask.Deck, Contour: ask.Contour, BookingID: ask.BookingID, CapacityLine: ask.CapacityLine})
 	if err != nil {
 		if errors.Is(err, api.ErrRejected) || errors.Is(err, api.ErrNotFound) {
 			return domain.ULDPlan{}, fmt.Errorf("%w: %v", application.ErrULDRefused, err)
@@ -237,7 +238,8 @@ func (m *Module) PlanLoadUnit(ctx context.Context, cmd api.PlanLoadUnit) (api.Re
 	r, err := application.PlanLoadUnit{Deps: m.deps(cmd.TenantID, cmd.CommandID), Equipment: m.equipment, ULDs: m.ulds}.Handle(ctx,
 		application.PlanLoadUnitCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID),
 			ConsolidationID: domain.ConsolidationID(cmd.ConsolidationID), ExpectedRevision: cmd.ExpectedRevision,
-			Kind: domain.LoadUnitKind(cmd.Kind), TypeCode: cmd.TypeCode, Deck: cmd.Deck, Contour: cmd.Contour, OccurredAt: stored(cmd.OccurredAt)})
+			Kind: domain.LoadUnitKind(cmd.Kind), TypeCode: cmd.TypeCode, Deck: cmd.Deck, Contour: cmd.Contour, BookingID: cmd.BookingID,
+			CapacityLine: cmd.CapacityLine, OccurredAt: stored(cmd.OccurredAt)})
 	return toReceipt(r, err)
 }
 

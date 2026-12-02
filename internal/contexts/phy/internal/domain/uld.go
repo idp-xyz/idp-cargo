@@ -3,7 +3,9 @@ package domain
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ULD load units (V2.121, stage 5; the owner's decisions of 2026-12-02 in 验收标准_阶段5_打板与ULD.md): an air
@@ -96,12 +98,26 @@ func (p ULDPlan) valid() error {
 			return fmt.Errorf("%w: figure %s %s %s of %d", ErrInvalidLoadUnit, f.Source, f.Figure, f.Scope, f.Value)
 		case f.Source == ULDSourceAirline && (p.AirlinePartyID == "" || !f.Verified),
 			f.Source == ULDSourceBooking && (p.BookingID == "" || !f.Verified),
-			(f.Basis != "") != (f.Source == ULDSourceBooking && f.Figure == "MAX_GROSS_KG") || len(f.Basis) > 200:
+			!scopeFits(f.Figure, f.Scope),
+			(f.Basis != "") != (f.Source == ULDSourceBooking && f.Figure == "MAX_GROSS_KG") || utf8.RuneCountInString(f.Basis) > 200 ||
+				f.Basis != strings.TrimSpace(f.Basis):
 			return fmt.Errorf("%w: figure %s %s %s and its source", ErrInvalidLoadUnit, f.Source, f.Figure, f.Scope)
 		}
 		seen[key] = true
 	}
 	return nil
+}
+
+// scopeFits says whether a figure is given for a scope it can have: a base or a tare for the type, a total-gross or
+// cargo limit for the type or a deck, a height or volume for the type or a contour (the reference data's rule, and ORG's).
+func scopeFits(figure, scope string) bool {
+	switch figure {
+	case "BASE_LENGTH_MM", "BASE_WIDTH_MM", "TARE_KG", "TARE_ALLOWANCE_KG":
+		return scope == "ANY"
+	case "MAX_GROSS_KG", FigureMaxCargoKg:
+		return scope == "ANY" || scope == DeckMain || scope == DeckLower
+	}
+	return scope == "ANY" || strings.HasPrefix(scope, "CONTOUR_")
 }
 
 // PlanULD plans a ULD load unit of an air consolidation that is OPEN or CLOSED, with the limits frozen from its sources.

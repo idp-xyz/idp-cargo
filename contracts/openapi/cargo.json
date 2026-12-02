@@ -16728,6 +16728,13 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "booking_id": {
+                    "type": "string"
+                  },
+                  "capacity_line": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
                   "contour": {
                     "type": "string"
                   },

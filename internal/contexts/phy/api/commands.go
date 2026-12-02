@@ -219,7 +219,9 @@ const (
 // current equipment edition must know; Deck (MAIN_DECK, LOWER_DECK) and Contour, when known, pick the booking's entry
 // of the type and the figures that apply ("": the position is to be confirmed by the airline). PHY freezes the
 // figures then known, each with its source: the reference data's (verified or not), the tenant's verified data of the
-// booking's airline (ORG) and the booking's per-ULD limits (BOOK). A plan may rest on reference figures alone.
+// booking's airline (ORG) and the booking's per-ULD limits (BOOK). A plan may rest on reference figures alone. When the
+// consolidation's bookings have several entries of the type that the deck and contour do not tell apart, BookingID and
+// CapacityLine name the one the ULD is planned against.
 type PlanLoadUnit struct {
 	CommandID        string
 	TenantID         string
@@ -230,6 +232,8 @@ type PlanLoadUnit struct {
 	TypeCode         string
 	Deck             string `json:",omitempty"`
 	Contour          string `json:",omitempty"`
+	BookingID        string `json:",omitempty"`
+	CapacityLine     int    `json:",omitempty"`
 	OccurredAt       time.Time
 }
 

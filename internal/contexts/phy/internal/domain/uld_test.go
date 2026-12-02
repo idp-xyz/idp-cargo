@@ -39,6 +39,11 @@ func TestPlanULD(t *testing.T) {
 	if r, err := RestoreConsolidation(c.State()); err != nil || len(r.State().LoadUnits) != 2 {
 		t.Fatalf("restore: %v", err)
 	}
+	chinese := pmcPlan()
+	chinese.Figures[3].Basis = strings.Repeat("板", 200) // 600 bytes: the basis is counted in characters, as BOOK and the database count it
+	if _, err = airConsol(t, "C-B").PlanULD(chinese, "ops-1", at); err != nil {
+		t.Fatalf("a basis of 200 Chinese characters: %v", err)
+	}
 	if _, err = seaConsol(t, "C-S", KindSeaLCLOwn).PlanULD(pmcPlan(), "ops-1", at); !errors.Is(err, ErrLoadUnitKind) {
 		t.Fatalf("a ULD on a sea consolidation: %v", err)
 	}
@@ -68,7 +73,10 @@ func TestPlanULD(t *testing.T) {
 		"the same figure twice":              change(func(p *ULDPlan) { p.Figures = append(p.Figures, p.Figures[0]) }),
 		"an airline figure, no airline data": change(func(p *ULDPlan) { p.AirlinePartyID, p.AirlineVersion = "", 0 }),
 		"a booking figure, no booking":       change(func(p *ULDPlan) { p.BookingID, p.CapacityVersion, p.CapacityLine = "", 0, 0 }),
-		"a basis of 201 bytes":               figure(3, func(f *ULDFigure) { f.Basis = strings.Repeat("x", 201) }),
+		"a basis of 201 characters":          figure(3, func(f *ULDFigure) { f.Basis = strings.Repeat("板", 201) }),
+		"a basis padded":                     figure(3, func(f *ULDFigure) { f.Basis = " B77F" }),
+		"an airline's tare for a deck":       figure(2, func(f *ULDFigure) { f.Figure = "TARE_KG" }),
+		"a booking's limit for a contour":    figure(4, func(f *ULDFigure) { f.Scope = "CONTOUR_Q7" }),
 	} {
 		if _, err := airConsol(t, "C-3").PlanULD(p, "ops-1", at); !errors.Is(err, ErrInvalidLoadUnit) {
 			t.Errorf("%s: %v", name, err)

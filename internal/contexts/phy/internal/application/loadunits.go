@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	phy "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
@@ -20,7 +21,13 @@ type Equipment interface {
 // called outside PHY's transactions. An unknown type is refused (ErrULDRefused), and so are several entries of the
 // booking that the deck and contour asked for do not tell apart.
 type ULDLimits interface {
-	ULDLimits(ctx context.Context, tenant phy.TenantID, consolidation phy.ConsolidationID, uldType, deck, contour string) (phy.ULDPlan, error)
+	ULDLimits(ctx context.Context, tenant phy.TenantID, consolidation phy.ConsolidationID, ask ULDAsk) (phy.ULDPlan, error)
+}
+
+// ULDAsk is what a ULD's plan asks for: its type, and the deck, contour, booking and capacity line when named.
+type ULDAsk struct {
+	Type, Deck, Contour, BookingID string
+	CapacityLine                   int
 }
 
 type PlanLoadUnitCommand struct {
@@ -32,9 +39,11 @@ type PlanLoadUnitCommand struct {
 	TypeCode         string
 	// Deck and Contour are a ULD's, when known ("": to be confirmed); left out of the hash when empty, so that a
 	// container's command hashes as before V2.121.
-	Deck       string `json:",omitempty"`
-	Contour    string `json:",omitempty"`
-	OccurredAt time.Time
+	Deck         string `json:",omitempty"`
+	Contour      string `json:",omitempty"`
+	BookingID    string `json:",omitempty"`
+	CapacityLine int    `json:",omitempty"`
+	OccurredAt   time.Time
 }
 
 // PlanLoadUnit plans a load unit for a consolidation, its limits frozen from the reference data with the edition.
@@ -72,6 +81,9 @@ func (h PlanLoadUnit) Handle(ctx context.Context, c PlanLoadUnitCommand) (Receip
 	var uld phy.ULDPlan
 	switch {
 	case c.Kind == phy.UnitContainer: // other kinds of consolidation are refused by the consolidation
+		if c.Deck != "" || c.Contour != "" || c.BookingID != "" || c.CapacityLine != 0 {
+			return Receipt{}, fmt.Errorf("%w: a container takes no deck, contour, booking or capacity line; they are a ULD's", phy.ErrInvalidLoadUnit)
+		}
 		if limits, err = h.Equipment.ContainerType(ctx, c.TypeCode); err != nil {
 			return Receipt{}, err
 		}
@@ -79,7 +91,8 @@ func (h PlanLoadUnit) Handle(ctx context.Context, c PlanLoadUnitCommand) (Receip
 		if h.ULDs == nil {
 			return Receipt{}, ErrMissingDependency
 		}
-		if uld, err = h.ULDs.ULDLimits(ctx, c.Scope.TenantID, c.ConsolidationID, c.TypeCode, c.Deck, c.Contour); err != nil {
+		if uld, err = h.ULDs.ULDLimits(ctx, c.Scope.TenantID, c.ConsolidationID, ULDAsk{Type: c.TypeCode, Deck: c.Deck, Contour: c.Contour,
+			BookingID: c.BookingID, CapacityLine: c.CapacityLine}); err != nil {
 			return Receipt{}, err
 		}
 	}

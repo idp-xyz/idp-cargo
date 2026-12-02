@@ -206,11 +206,25 @@ func TestULDDatabaseRules(t *testing.T) {
 		"a ULD without its reference figures": {[]string{uld("C-1", 2, "PMC", "")}, "23514 planned_uld_reference_figures"},
 		"an airline figure, no airline data": {[]string{uld("C-1", 2, "AKH", ""), figure(2, "AIRLINE", "MAX_GROSS_KG", "ANY", "6000", "v1", true, "NULL")},
 			"23514 planned_load_unit_figure_source"},
-		"a figure added to a unit later":        {[]string{figure(1, "AIRLINE", "TARE_KG", "ANY", "120", "v2", true, "NULL")}, "23514 planned_load_unit_figure_with_unit"},
-		"a booking's tare":                      {[]string{figure(1, "BOOKING", "TARE_KG", "ANY", "120", "v1", true, "NULL")}, "23514 planned_load_unit_figure_name"},
-		"an airline figure not verified":        {[]string{figure(1, "AIRLINE", "TARE_KG", "ANY", "120", "v2", false, "NULL")}, "23514 planned_load_unit_figure_name"},
-		"a booking's gross limit without basis": {[]string{figure(1, "BOOKING", "MAX_GROSS_KG", "ANY", "6000", "v1", true, "NULL")}, "23514 planned_load_unit_figure_basis"},
-		"a figure of 0":                         {[]string{figure(1, "AIRLINE", "TARE_KG", "ANY", "0", "v2", true, "NULL")}, "23514 planned_load_unit_figure_value_check"},
+		"a figure added to a unit later": {[]string{figure(1, "AIRLINE", "TARE_KG", "ANY", "120", "v2", true, "NULL")}, "23514 planned_load_unit_figure_source"},
+		// a figure follows its unit's planning, never its removal (the review of V2.121), in either order
+		"a figure after the unit's removal": {[]string{`UPDATE cargo_phy.planned_load_unit SET status='REMOVED',remove_reason='r',removed_by='ops-1',removed_at=now(),
+            remove_entered_at=now() WHERE tenant_id=$1 AND consolidation_id='C-1' AND unit_no=1`, figure(1, "AIRLINE", "TARE_KG", "ANY", "120", "v2", true, "NULL")},
+			"23514 planned_load_unit_figure_source"},
+		"a figure before the unit's removal": {[]string{figure(1, "AIRLINE", "TARE_KG", "ANY", "120", "v2", true, "NULL"), `UPDATE cargo_phy.planned_load_unit
+            SET status='REMOVED',remove_reason='r',removed_by='ops-1',removed_at=now(),remove_entered_at=now() WHERE tenant_id=$1 AND consolidation_id='C-1' AND unit_no=1`},
+			"23514 planned_load_unit_figure_source"},
+		"an airline's tare for a deck": {[]string{uld("C-1", 2, "AKH", ",airline_party_id,airline_version|,'airline-mu',1"),
+			figure(2, "AIRLINE", "TARE_KG", "MAIN_DECK", "120", "v1", true, "NULL")}, "23514 planned_load_unit_figure_scope"},
+		"a booking's limit for a contour": {[]string{uld("C-1", 2, "AKH", ",booking_id,capacity_version,capacity_line|,'BK-1',1,1"),
+			figure(2, "BOOKING", "MAX_CARGO_KG", "CONTOUR_Q7", "100", "v1/line1", true, "NULL")}, "23514 planned_load_unit_figure_scope"},
+		"65 figures": {[]string{uld("C-1", 2, "AKH", ",airline_party_id,airline_version|,'airline-mu',1"), `INSERT INTO cargo_phy.planned_load_unit_figure
+            (tenant_id,consolidation_id,unit_no,source,figure,scope,value,reference,verified) SELECT $1,'C-1',2,'AIRLINE','HEIGHT_MM','CONTOUR_C'||n,100,'v1',true
+            FROM generate_series(1,65) n`}, "23514 planned_uld_figures_count"},
+		"a booking's tare":                      {[]string{uld("C-1", 2, "AKH", ",airline_party_id,airline_version,booking_id,capacity_version,capacity_line|,'airline-mu',1,'BK-1',1,1"), figure(2, "BOOKING", "TARE_KG", "ANY", "120", "v1", true, "NULL")}, "23514 planned_load_unit_figure_name"},
+		"an airline figure not verified":        {[]string{uld("C-1", 2, "AKH", ",airline_party_id,airline_version,booking_id,capacity_version,capacity_line|,'airline-mu',1,'BK-1',1,1"), figure(2, "AIRLINE", "TARE_KG", "ANY", "120", "v1", false, "NULL")}, "23514 planned_load_unit_figure_name"},
+		"a booking's gross limit without basis": {[]string{uld("C-1", 2, "AKH", ",airline_party_id,airline_version,booking_id,capacity_version,capacity_line|,'airline-mu',1,'BK-1',1,1"), figure(2, "BOOKING", "MAX_GROSS_KG", "ANY", "6000", "v1", true, "NULL")}, "23514 planned_load_unit_figure_basis"},
+		"a figure of 0":                         {[]string{uld("C-1", 2, "AKH", ",airline_party_id,airline_version,booking_id,capacity_version,capacity_line|,'airline-mu',1,'BK-1',1,1"), figure(2, "AIRLINE", "TARE_KG", "ANY", "0", "v1", true, "NULL")}, "23514 planned_load_unit_figure_value_check"},
 		"a figure changed":                      {[]string{`UPDATE cargo_phy.planned_load_unit_figure SET value=value+1 WHERE tenant_id=$1`}, "42501|23001"},
 		"a figure deleted":                      {[]string{`DELETE FROM cargo_phy.planned_load_unit_figure WHERE tenant_id=$1`}, "42501|23001"},
 		"another tenant's figure": {[]string{`INSERT INTO cargo_phy.planned_load_unit_figure (tenant_id,consolidation_id,unit_no,source,figure,scope,value,reference,verified)
@@ -225,9 +239,11 @@ func TestULDDatabaseRules(t *testing.T) {
 			t.Errorf("%s: refused as %q, want %q", name, got, tc.want)
 		}
 	}
-	// written as PHY writes it: an AKH (no reference figure) with an airline's figure
-	if err := run(uld("C-1", 2, "AKH", ",airline_party_id,airline_version|,'airline-mu',1"),
-		figure(2, "AIRLINE", "MAX_GROSS_KG", "LOWER_DECK", "1588", "v1", true, "NULL")); err != nil {
+	// written as PHY writes it: an AKH (no reference figure) with an airline's figure and a booking's limit whose basis is
+	// 70 Chinese characters (210 bytes)
+	if err := run(uld("C-1", 2, "AKH", ",airline_party_id,airline_version,booking_id,capacity_version,capacity_line|,'airline-mu',1,'BK-1',1,1"),
+		figure(2, "AIRLINE", "MAX_GROSS_KG", "LOWER_DECK", "1588", "v1", true, "NULL"),
+		figure(2, "BOOKING", "MAX_GROSS_KG", "ANY", "1500", "v1/line1", true, "'"+strings.Repeat("板", 70)+"'")); err != nil {
 		t.Fatalf("a ULD written as PHY writes it: %v", err)
 	}
 }
