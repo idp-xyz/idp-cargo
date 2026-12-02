@@ -69,14 +69,48 @@ type unitRow struct {
 	RemovedBy        string    `json:"removed_by"`
 	RemovedAt        time.Time `json:"removed_at"`
 	RemoveEnteredAt  time.Time `json:"remove_entered_at"`
+	// a ULD's (V2.121)
+	ULDEdition      string `json:"uld_edition"`
+	Deck            string `json:"deck"`
+	Contour         string `json:"contour"`
+	BookingID       string `json:"booking_id"`
+	CapacityVersion int    `json:"capacity_version"`
+	CapacityLine    int    `json:"capacity_line"`
+	AirlinePartyID  string `json:"airline_party_id"`
+	AirlineVersion  int    `json:"airline_version"`
 }
 
-func (u unitRow) unit() phy.PlannedLoadUnit {
-	return phy.PlannedLoadUnit{No: u.UnitNo, Kind: phy.LoadUnitKind(u.Kind), Status: phy.UnitStatus(u.Status),
-		Limits: phy.UnitLimits{TypeCode: u.TypeCode, TEUTenths: u.TEUTenths, MaxGrossKg: u.MaxGrossKg, TareKg: u.TareKg,
-			CapacityCM3: u.CapacityCM3, Edition: u.Edition},
+// figureRow is a ULD's figure as stored (V2.121).
+type figureRow struct {
+	UnitNo    int    `json:"unit_no"`
+	Source    string `json:"source"`
+	Figure    string `json:"figure"`
+	Scope     string `json:"scope"`
+	Value     int64  `json:"value"`
+	Reference string `json:"reference"`
+	Verified  bool   `json:"verified"`
+	Basis     string `json:"basis"`
+}
+
+func (u unitRow) unit(figures []figureRow) phy.PlannedLoadUnit {
+	out := phy.PlannedLoadUnit{No: u.UnitNo, Kind: phy.LoadUnitKind(u.Kind), Status: phy.UnitStatus(u.Status),
 		PlannedBy: u.PlannedBy, PlannedAt: u.PlannedAt.UTC(), PlannedEnteredAt: u.PlannedEnteredAt.UTC(), RemoveReason: u.RemoveReason,
 		RemovedBy: u.RemovedBy, RemovedAt: u.RemovedAt.UTC(), RemoveEnteredAt: u.RemoveEnteredAt.UTC()}
+	if out.Kind != phy.UnitULD {
+		out.Limits = phy.UnitLimits{TypeCode: u.TypeCode, TEUTenths: u.TEUTenths, MaxGrossKg: u.MaxGrossKg, TareKg: u.TareKg,
+			CapacityCM3: u.CapacityCM3, Edition: u.Edition}
+		return out
+	}
+	plan := &phy.ULDPlan{Type: u.TypeCode, Deck: u.Deck, Contour: u.Contour, Edition: u.ULDEdition, BookingID: u.BookingID,
+		CapacityVersion: u.CapacityVersion, CapacityLine: u.CapacityLine, AirlinePartyID: u.AirlinePartyID, AirlineVersion: u.AirlineVersion}
+	for _, f := range figures {
+		if f.UnitNo == u.UnitNo {
+			plan.Figures = append(plan.Figures, phy.ULDFigure{Source: f.Source, Figure: f.Figure, Scope: f.Scope, Value: f.Value, Reference: f.Reference,
+				Verified: f.Verified, Basis: f.Basis})
+		}
+	}
+	out.ULD = plan
+	return out
 }
 
 func unlocode(code string) kernel.LocationCode {
@@ -121,14 +155,16 @@ func readConsolidation(ctx context.Context, q queryRower, tenant phy.TenantID, i
 	st := phy.ConsolidationState{TenantID: tenant, ConsolidationID: id}
 	var mode, kind, state string
 	var revision int64
-	var versionJSON, unitJSON []byte
+	var versionJSON, unitJSON, figureJSON []byte
 	err := q.QueryRow(ctx, `SELECT c.transport_mode, c.kind, c.operating_legal_entity_id, c.state, c.revision,
         (SELECT coalesce(json_agg(v ORDER BY v.version_no), '[]') FROM cargo_phy.consolidation_version v
           WHERE v.tenant_id=c.tenant_id AND v.consolidation_id=c.consolidation_id),
         (SELECT coalesce(json_agg(u ORDER BY u.unit_no), '[]') FROM cargo_phy.planned_load_unit u
-          WHERE u.tenant_id=c.tenant_id AND u.consolidation_id=c.consolidation_id)
+          WHERE u.tenant_id=c.tenant_id AND u.consolidation_id=c.consolidation_id),
+        (SELECT coalesce(json_agg(f ORDER BY f.unit_no, f.source, f.figure, f.scope), '[]') FROM cargo_phy.planned_load_unit_figure f
+          WHERE f.tenant_id=c.tenant_id AND f.consolidation_id=c.consolidation_id)
       FROM cargo_phy.consolidation c WHERE c.tenant_id=$1 AND c.consolidation_id=$2`, string(tenant), string(id)).Scan(
-		&mode, &kind, &st.OperatingLegalEntityID, &state, &revision, &versionJSON, &unitJSON)
+		&mode, &kind, &st.OperatingLegalEntityID, &state, &revision, &versionJSON, &unitJSON, &figureJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, fmt.Errorf("%w: consolidation %s", bentorepo.ErrNotFound, id)
 	}
@@ -137,7 +173,8 @@ func readConsolidation(ctx context.Context, q queryRower, tenant phy.TenantID, i
 	}
 	var versions []versionRow
 	var units []unitRow
-	if err = errors.Join(json.Unmarshal(versionJSON, &versions), json.Unmarshal(unitJSON, &units)); err != nil {
+	var figures []figureRow
+	if err = errors.Join(json.Unmarshal(versionJSON, &versions), json.Unmarshal(unitJSON, &units), json.Unmarshal(figureJSON, &figures)); err != nil {
 		return nil, 0, err
 	}
 	st.Mode, st.Kind, st.State = phy.Mode(mode), phy.Kind(kind), phy.State(state)
@@ -145,7 +182,7 @@ func readConsolidation(ctx context.Context, q queryRower, tenant phy.TenantID, i
 		st.Versions = append(st.Versions, v.version())
 	}
 	for _, u := range units {
-		st.LoadUnits = append(st.LoadUnits, u.unit())
+		st.LoadUnits = append(st.LoadUnits, u.unit(figures))
 	}
 	c, err := phy.RestoreConsolidation(st)
 	return c, revision, err
@@ -204,6 +241,12 @@ func (s ConsolidationStore) Save(ctx context.Context, c *phy.Consolidation, expe
 func writeUnits(ctx context.Context, q bentopg.Executor, c *phy.Consolidation) error {
 	st := c.State()
 	for _, u := range c.AddedLoadUnits() {
+		if u.ULD != nil {
+			if err := writeULD(ctx, q, st, u); err != nil {
+				return err
+			}
+			continue
+		}
 		l := u.Limits
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.planned_load_unit (tenant_id,consolidation_id,unit_no,kind,type_code,equipment_edition,
             teu_tenths,max_gross_kg,tare_kg,capacity_cm3,status,planned_by,planned_at,planned_entered_at)
@@ -222,6 +265,27 @@ func writeUnits(ctx context.Context, q bentopg.Executor, c *phy.Consolidation) e
 		}
 		if tag.RowsAffected() != 1 {
 			return fmt.Errorf("%w: load unit %d of consolidation %s", bentorepo.ErrConflict, u.No, st.ConsolidationID)
+		}
+	}
+	return nil
+}
+
+// writeULD inserts a ULD as planned, then its figures (V2.121).
+func writeULD(ctx context.Context, q bentopg.Executor, st phy.ConsolidationState, u phy.PlannedLoadUnit) error {
+	p := u.ULD
+	if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.planned_load_unit (tenant_id,consolidation_id,unit_no,kind,type_code,uld_edition,deck,contour,
+        booking_id,capacity_version,capacity_line,airline_party_id,airline_version,status,planned_by,planned_at,planned_entered_at)
+        VALUES ($1,$2,$3,'ULD',$4,$5,$6,$7,$8,$9,$10,$11,$12,'PLANNED',$13,$14,$15)`,
+		string(st.TenantID), string(st.ConsolidationID), u.No, p.Type, p.Edition, orNull(p.Deck), orNull(p.Contour), orNull(p.BookingID),
+		orNull(p.CapacityVersion), orNull(p.CapacityLine), orNull(p.AirlinePartyID), orNull(p.AirlineVersion), u.PlannedBy, u.PlannedAt,
+		u.PlannedEnteredAt); err != nil {
+		return err
+	}
+	for _, f := range p.Figures {
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.planned_load_unit_figure (tenant_id,consolidation_id,unit_no,source,figure,scope,value,reference,
+            verified,basis) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, string(st.TenantID), string(st.ConsolidationID), u.No, f.Source, f.Figure, f.Scope,
+			f.Value, f.Reference, f.Verified, orNull(f.Basis)); err != nil {
+			return err
 		}
 	}
 	return nil

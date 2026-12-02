@@ -172,10 +172,16 @@ func (c *Consolidation) Close(houses []CargoScope, lastAttached time.Time, overr
 	return c.change(ChangeClosed, overrun, by, at)
 }
 
-// overEnvelope tells how the houses' planned totals exceed the live load units' envelope, or "" when they are
-// within it or no unit is planned.
+// overEnvelope tells how the houses' planned totals exceed the live containers' envelope, or "" when they are within it
+// or no container is planned. A ULD (V2.121) has no envelope of its own until its build-up: an air consolidation's
+// planned ULDs are not an envelope its close is checked against.
 func (c *Consolidation) overEnvelope(houses []CargoScope) string {
-	units := c.LiveLoadUnits()
+	var units []PlannedLoadUnit
+	for _, u := range c.LiveLoadUnits() {
+		if u.Kind == UnitContainer {
+			units = append(units, u)
+		}
+	}
 	if len(units) == 0 {
 		return ""
 	}
