@@ -96,7 +96,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	oneStep, err := NewOneStep(phy, ful, air, sea, book, p.RunLocks())
+	oneStep, err := NewOneStep(phy, ful, air, sea, book, com, p.RunLocks())
 	if err != nil {
 		return nil, err
 	}

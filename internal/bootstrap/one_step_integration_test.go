@@ -79,7 +79,7 @@ func newOneStepDay(t *testing.T, prefix string) *oneStepDay {
 		ful: fulModule, phy: phyModule, book: bookModule, air: airModule}}
 	d.contexts = slice{org: orgModule, rate: rateModule, com: comModule, ful: fulModule, tenant: tenant, at: at, departs: d.departs}
 	d.modules = OneStepModules{PHY: phyModule, FUL: fulModule, AIR: airModule, SEA: seaModule}
-	d.ops = identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "ops-1", Permissions: []string{"phy:*", "ful:*", "air:*", "sea:*", "book:*"}})
+	d.ops = identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "ops-1", Permissions: []string{"phy:*", "ful:*", "air:*", "sea:*", "book:*", "com:*"}})
 
 	for _, s := range []struct{ party, suffix string }{{"party-a", "A"}, {"party-b", "B"}, {"party-c", "C"}} {
 		d.contexts.planAir(t, s.party, s.suffix)
@@ -122,7 +122,7 @@ func newOneStepDay(t *testing.T, prefix string) *oneStepDay {
 // runner is the operations over the day's modules.
 func (d *oneStepDay) runner() *OneStep {
 	d.t.Helper()
-	o, err := NewOneStep(d.modules.PHY, d.modules.FUL, d.modules.AIR, d.modules.SEA, d.book, d.platform.RunLocks())
+	o, err := NewOneStep(d.modules.PHY, d.modules.FUL, d.modules.AIR, d.modules.SEA, d.book, d.com, d.platform.RunLocks())
 	if err != nil {
 		d.t.Fatal(err)
 	}
@@ -444,4 +444,115 @@ func TestOneStepOperationsThroughTheAPI(t *testing.T) {
 	}
 	c.expect("a done operation abandoned", c.do("POST", "/v1/operations/OP-HTTP-1/abandon", token, `{"reason":"x","occurred_at":"`+
 		d.hours(15).Format(time.RFC3339)+`"}`, "Idempotency-Key", "abandon-1", "If-Match", fmt.Sprintf(`"%v"`, done.body["revision"])), 422, "")
+}
+
+// A house short-shipped before the tender in one step (V2.115): SH-B in C-1 keeps 4 of its 6 cartons (200 of 300 kg), the
+// other 2 become SH-B2 on SH-B's route and window, attached to C-2 with a HAWB of its own on AM-2.
+func TestAHouseIsShortShippedInOneStepWithEveryContext(t *testing.T) {
+	d := newOneStepDay(t, "one-step-short")
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	o, err := d.runner().ShortShip(d.ops, SplitHouseInOneStep{CommandID: "OP-SHORT-B", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-B",
+		ObligationID: "OB-B", ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-B2", ToConsolidationID: "C-2",
+		Reason: "the shipper delivers 2 cartons late", OccurredAt: d.hours(14)})
+	want := "FUL:ChangeShipmentPart:DONE FUL:ConfirmShipmentPlan:DONE COM:ReserveObligationForFulfillment:DONE FUL:CreateShipmentFromObligation:DONE " +
+		"FUL:AmendShipmentPlan:DONE FUL:ConfirmShipmentPlan:DONE PHY:RefreshHouseIntent:DONE FUL:RecordConsolAttachment:DONE AIR:RefreshHouseWaybillFacts:DONE " +
+		"PHY:AttachHouse:DONE FUL:RecordConsolAttachment:DONE AIR:AssociateHouseWaybill:DONE"
+	if err != nil || o.State != fulapi.OperationDone || steps(o) != want {
+		t.Fatalf("the short-shipment: %v %s %+v", err, steps(o), o)
+	}
+	b, b2 := d.plan("SH-B"), d.plan("SH-B2")
+	if b.Packs != 4 || b.GrossWeight != kg(200) || b2.Packs != 2 || b2.GrossWeight != kg(100) || b2.DepartureWindow != b.DepartureWindow {
+		t.Fatalf("the plans: SH-B %+v, SH-B2 %+v", b, b2)
+	}
+	if h, ok := d.house("AM-1", "SH-B"); !ok || h.Pieces != 4 || d.live("SH-B") != "C-1" {
+		t.Fatalf("SH-B on AM-1: %+v %v", h, ok)
+	}
+	if h, ok := d.house("AM-2", "SH-B2"); !ok || h.HAWB == "" || h.Pieces != 2 || d.live("SH-B2") != "C-2" || d.fulExecution("SH-B2").ConsolidationID != "C-2" {
+		t.Fatalf("SH-B2 on AM-2: %+v %v", h, ok)
+	}
+}
+
+func (d *oneStepDay) plan(shipment string) fulapi.ShipmentPlanSnapshotV2 {
+	d.t.Helper()
+	p, err := d.ful.GetShipmentPlanSnapshotV2(d.ctx, fulapi.GetShipmentPlanSnapshot{TenantID: d.tenant, ShipmentID: shipment})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return p
+}
+
+// The owner's scenario 2 in one step (V2.115): the airline offloads 2 of SH-A's 6 cartons from C-1's flight and the
+// forwarder takes them back from the terminal; the re-plan cuts SH-A to the 4 that flew, PHY refreshes it in the closed
+// C-1 and the offload is accepted, AIR's HAWB of SH-A is refreshed to 4 pieces, and the rest, SH-A2, goes to C-2 on
+// another master with a HAWB of its own. C-1 then reconciles.
+func TestTheOffloadedPiecesAreReplannedInOneStepWithEveryContext(t *testing.T) {
+	d := newOffloadDay(t, "one-step-replan-")
+	ctx, tenant := d.ctx, d.tenant
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	seaModule, err := d.platform.SEA(d.book, d.ful, allowAll{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := NewOneStep(d.phy, d.ful, d.air, seaModule, d.book, d.com, d.platform.RunLocks())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "ops-1", Permissions: []string{"phy:*", "ful:*", "air:*", "sea:*", "book:*", "com:*"}})
+	d.consolidation("C-2", d.departs.Add(30*time.Hour), 21)
+	d.contexts.bookAir(t, d.book, "BK-2", "C-2", "781-23456786", d.departs.Add(30*time.Hour))
+	if _, err = d.air.OpenAirMovement(ctx, airapi.OpenAirMovement{CommandID: "open-AM-2", TenantID: tenant, ActorID: "ops-1", MovementID: "AM-2",
+		ConsolidationID: "C-2", BookingID: "BK-2", OccurredAt: d.hours(21)}); err != nil {
+		t.Fatal(err)
+	}
+	replan := func(h int) (fulapi.ExecutionOperation, error) {
+		return run.ReplanOffloaded(ops, SplitHouseInOneStep{CommandID: "OP-REPLAN-A", TenantID: tenant, ActorID: "ops-1", ShipmentID: "SH-A", ObligationID: "OB-A",
+			ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-A2", ToConsolidationID: "C-2",
+			Reason: "2 cartons offloaded by the airline; re-planned on another master", OccurredAt: d.hours(h)})
+	}
+	// the pieces not taken back yet: PHY refuses to refresh the house, and the operation stops there
+	if o, err := replan(22); err != nil || o.State != fulapi.OperationStopped || o.Steps[o.NextStep-1].Command != "RefreshHouseIntent" {
+		t.Fatalf("before the take-back: %v %s", err, steps(o))
+	}
+	var lineA int
+	for _, l := range d.execution("X-1").Lines {
+		if l.ShipmentID == "SH-A" {
+			lineA = l.LineNo
+		}
+	}
+	d.must(d.phy.RecordCargoUnloaded(ctx, phyapi.RecordCargoUnloaded{CommandID: "take-back", TenantID: tenant, ActorID: "wh-1", ExecutionID: "X-1",
+		ExpectedRevision: d.execution("X-1").Revision, LineNo: lineA, Packs: 2, Reason: phyapi.ReversalOffloadedByForwarder,
+		Evidence: d.evidence("PVG-EASTERN", "RELEASE-2CT", 23), OccurredAt: d.hours(23)}))
+	o, err := replan(24)
+	if err != nil || o.State != fulapi.OperationDone {
+		t.Fatalf("the re-plan: %v %s", err, steps(o))
+	}
+	if h, ok := d.house("AM-1", "SH-A"); !ok || h.Pieces != 4 {
+		t.Fatalf("SH-A's HAWB on AM-1: %+v %v", h, ok)
+	}
+	if h, ok := d.house("AM-2", "SH-A2"); !ok || h.HAWB == "" || h.Pieces != 2 {
+		t.Fatalf("SH-A2 on AM-2: %+v %v", h, ok)
+	}
+	if open, err := d.phy.ListOpenDiscrepancies(ctx, phyapi.ListOpenDiscrepancies{TenantID: tenant, ConsolidationID: "C-1"}); err != nil || len(open) != 0 {
+		t.Fatalf("C-1's open discrepancies: %v %+v", err, open)
+	}
+	c, err := d.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: tenant, ConsolidationID: "C-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.must(d.phy.ReconcileConsolidation(ctx, phyapi.ReconcileConsolidation{CommandID: "reconcile", TenantID: tenant, ActorID: "ops-1", ConsolidationID: "C-1",
+		ExpectedRevision: c.Revision, OccurredAt: d.hours(25)}))
+}
+
+func (d *offloadDay) house(movement, shipment string) (airapi.House, bool) {
+	d.t.Helper()
+	m, err := d.air.GetAirMovement(d.ctx, airapi.GetAirMovement{TenantID: d.tenant, MovementID: movement})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	for _, h := range m.Houses {
+		if h.ShipmentID == shipment {
+			return h, true
+		}
+	}
+	return airapi.House{}, false
 }

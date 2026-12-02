@@ -309,6 +309,8 @@ const (
 	OperationAttach              = "ATTACH"
 	OperationChangeConsolidation = "CHANGE_CONSOLIDATION"
 	OperationBookingChange       = "BOOKING_CHANGE"
+	OperationShortShip           = "SHORT_SHIP"       // since V2.115
+	OperationReplanOffloaded     = "REPLAN_OFFLOADED" // since V2.115
 
 	OperationRunning   = "RUNNING"
 	OperationStopped   = "STOPPED"

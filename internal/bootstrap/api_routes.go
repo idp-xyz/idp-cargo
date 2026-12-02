@@ -11,6 +11,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/contexts/book"
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/com"
+	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin"
 	"go.idp.xyz/idp-cargo/internal/contexts/ful"
@@ -103,6 +104,12 @@ func (p oneStepRoutes) RegisterHTTP(r *httpapi.Routes) {
 		"Move a house to another consolidation in one step, its house bill number kept; each step needs its own permission"), oneStep(p.o, (*OneStep).ChangeConsolidation))
 	httpapi.Command(r, fulKinds, op("/v1/operations/follow-booking-change", "FollowBookingChangeInOneStep",
 		"Record the carrier's change of a booking and follow it: BOOK, then AIR or SEA, then FUL for every house; each step needs its own permission"), oneStep(p.o, (*OneStep).FollowBookingChange))
+	httpapi.Command(r, fulKinds, op("/v1/operations/short-ship", "ShortShipInOneStep",
+		"Short-ship a house before the tender in one step: it keeps the pieces that stay, the rest becomes a shipment of its own attached to another consolidation"),
+		oneStep(p.o, (*OneStep).ShortShip))
+	httpapi.Command(r, fulKinds, op("/v1/operations/replan-offloaded", "ReplanOffloadedInOneStep",
+		"Re-plan the pieces the airline offloaded on another master in one step, once taken back: the house keeps what flew, the offload is accepted"),
+		oneStep(p.o, (*OneStep).ReplanOffloaded))
 }
 
 // oneStep calls a one-step operation and answers its refusals with FUL's kinds: its own, and those of the modules it
@@ -129,11 +136,11 @@ func asFULKind(err error) error {
 		to   error
 		from []error
 	}{
-		{fulapi.ErrNotFound, []error{phyapi.ErrNotFound, airapi.ErrNotFound, seaapi.ErrNotFound, bookapi.ErrNotFound}},
-		{fulapi.ErrRejected, []error{phyapi.ErrRejected, airapi.ErrRejected, seaapi.ErrRejected, bookapi.ErrRejected, ErrOneStepRequest}},
-		{fulapi.ErrConflict, []error{phyapi.ErrConflict, airapi.ErrConflict, seaapi.ErrConflict, bookapi.ErrConflict}},
-		{fulapi.ErrUnauthorized, []error{phyapi.ErrUnauthorized, airapi.ErrUnauthorized, seaapi.ErrUnauthorized, bookapi.ErrUnauthorized}},
-		{fulapi.ErrUnauthenticated, []error{phyapi.ErrUnauthenticated, airapi.ErrUnauthenticated, seaapi.ErrUnauthenticated, bookapi.ErrUnauthenticated}},
+		{fulapi.ErrNotFound, []error{phyapi.ErrNotFound, airapi.ErrNotFound, seaapi.ErrNotFound, bookapi.ErrNotFound, comapi.ErrNotFound}},
+		{fulapi.ErrRejected, []error{phyapi.ErrRejected, airapi.ErrRejected, seaapi.ErrRejected, bookapi.ErrRejected, comapi.ErrRejected, ErrOneStepRequest}},
+		{fulapi.ErrConflict, []error{phyapi.ErrConflict, airapi.ErrConflict, seaapi.ErrConflict, bookapi.ErrConflict, comapi.ErrConflict}},
+		{fulapi.ErrUnauthorized, []error{phyapi.ErrUnauthorized, airapi.ErrUnauthorized, seaapi.ErrUnauthorized, bookapi.ErrUnauthorized, comapi.ErrUnauthorized}},
+		{fulapi.ErrUnauthenticated, []error{phyapi.ErrUnauthenticated, airapi.ErrUnauthenticated, seaapi.ErrUnauthenticated, bookapi.ErrUnauthenticated, comapi.ErrUnauthenticated}},
 	} {
 		for _, k := range m.from {
 			if errors.Is(err, k) {

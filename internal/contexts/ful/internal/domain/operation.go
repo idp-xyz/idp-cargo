@@ -32,11 +32,22 @@ const (
 	// OperationBookingChange follows the carrier's change of a booking: BOOK records it, AIR or SEA links the movement
 	// to it again, and FUL links each house's main carriage to it again.
 	OperationBookingChange OperationKind = "BOOKING_CHANGE"
+	// OperationShortShip splits a house before the tender (V2.115): FUL cuts it to the pieces that stay and plans the rest
+	// as a shipment of its own (COM reserves the obligation for it), PHY refreshes the house, AIR or SEA its house bill,
+	// and the rest is attached to the consolidation named.
+	OperationShortShip OperationKind = "SHORT_SHIP"
+	// OperationReplanOffloaded does the same after the airline offloaded pieces and the forwarder took them back
+	// (V2.115): PHY refreshes the house in its closed consolidation and the offload is accepted.
+	OperationReplanOffloaded OperationKind = "REPLAN_OFFLOADED"
 )
 
 func (k OperationKind) valid() bool {
-	return k == OperationAttach || k == OperationChangeConsolidation || k == OperationBookingChange
+	return k == OperationAttach || k == OperationChangeConsolidation || k == OperationBookingChange || k == OperationShortShip ||
+		k == OperationReplanOffloaded
 }
+
+// split is whether the operation splits a house.
+func (k OperationKind) split() bool { return k == OperationShortShip || k == OperationReplanOffloaded }
 
 // OperationState is how far an operation went.
 type OperationState string
@@ -65,6 +76,7 @@ const (
 	ModuleAIR  = "AIR"
 	ModuleSEA  = "SEA"
 	ModuleBOOK = "BOOK"
+	ModuleCOM  = "COM" // since V2.115: the reservation of an obligation for the shipment a split makes
 )
 
 var (
@@ -154,9 +166,10 @@ func StartOperation(tenant TenantID, id OperationID, r OperationRequest, by stri
 		return nil, fmt.Errorf("%w: id, kind, request or who asked", ErrInvalidOperation)
 	case !identifier(r.ConsolidationID) && r.BookingID == "":
 		return nil, fmt.Errorf("%w: the consolidation or the booking acted on", ErrInvalidOperation)
-	case (r.Kind == OperationChangeConsolidation) != (r.ToConsolidation != ""),
-		r.ToConsolidation != "" && (!identifier(r.ToConsolidation) || r.ToConsolidation == r.ConsolidationID):
-		return nil, fmt.Errorf("%w: a change of consolidation, and only it, names the other consolidation", ErrInvalidOperation)
+	case r.Kind == OperationChangeConsolidation && r.ToConsolidation == "",
+		r.ToConsolidation != "" && (!(r.Kind == OperationChangeConsolidation || r.Kind.split()) || !identifier(r.ToConsolidation) ||
+			r.ToConsolidation == r.ConsolidationID || r.ConsolidationID == ""):
+		return nil, fmt.Errorf("%w: a change of consolidation names the other consolidation, a split may, no other kind does", ErrInvalidOperation)
 	case (r.Kind == OperationBookingChange) != (r.BookingID != ""), r.BookingID != "" && !identifier(r.BookingID):
 		return nil, fmt.Errorf("%w: a booking change, and only it, names the booking", ErrInvalidOperation)
 	case len(r.Steps) == 0 || len(r.Steps) > 200:
@@ -174,7 +187,7 @@ func StartOperation(tenant TenantID, id OperationID, r OperationRequest, by stri
 		RequestedAt: at.UTC(), ConsolidationID: r.ConsolidationID, ToConsolidation: r.ToConsolidation, BookingID: r.BookingID,
 		Shipments: slices.Clone(r.Shipments), State: OperationRunning}, changed: map[int]bool{}}
 	for i, p := range r.Steps {
-		if !slices.Contains([]string{ModulePHY, ModuleFUL, ModuleAIR, ModuleSEA, ModuleBOOK}, p.Module) || !identifier(p.Command) || !identifier(p.Subject) {
+		if !slices.Contains([]string{ModulePHY, ModuleFUL, ModuleAIR, ModuleSEA, ModuleBOOK, ModuleCOM}, p.Module) || !identifier(p.Command) || !identifier(p.Subject) {
 			return nil, fmt.Errorf("%w: step %d", ErrInvalidOperation, i+1)
 		}
 		o.state.Steps = append(o.state.Steps, OperationStep{No: i + 1, Module: p.Module, Command: p.Command, Subject: p.Subject, State: StepPlanned,
