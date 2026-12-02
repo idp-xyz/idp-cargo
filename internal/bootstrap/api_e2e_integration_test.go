@@ -314,6 +314,20 @@ func TestTheOwnersTwoBoxesRunThroughTheAPIAlone(t *testing.T) {
 	if facts := f.get(docs, "/v1/ocean-movements/OM-2/doc-facts"); dig(facts, "facts", "vessel") != "EVER GLORY" {
 		t.Fatalf("OM-2's facts: %v", facts)
 	}
+	// C-1 sails on OM-1 and OM-2 (V2.116): SEA lists both, and the workbench shows both, each house on the movement
+	// carrying it, the container booking not compared by weight
+	if ms, _ := f.get(ops, "/v1/consolidations/C-1/ocean-movements")["items"].([]any); len(ms) != 2 {
+		t.Fatalf("C-1's movements: %v", ms)
+	}
+	bench := f.get(ops, "/v1/consolidations/C-1/workbench")
+	carried := map[string]any{}
+	for _, h := range bench["houses"].([]any) {
+		carried[fmt.Sprint(h.(map[string]any)["shipment_id"])] = h.(map[string]any)["movement_id"]
+	}
+	if ms, _ := bench["movements"].([]any); len(ms) != 2 || carried["SH-H01"] != "OM-1" || carried["SH-H05"] != "OM-2" || dig(bench, "capacity", "compared") != "" ||
+		dig(bench, "capacity", "not_compared") == "" {
+		t.Fatalf("C-1's workbench: %v", bench)
+	}
 
 	// 8. Box B's storage fee of 300.00, a line of container 2: H04 200.00, H05 100.00; each house's profit
 	f.post(fin, "/v1/fin/pools/P-1/costs", "GET /v1/fin/pools/P-1", M{"charge_code": "STORAGE", "description": "storage of box B", "method": "CHARGEABLE", "load_unit_no": 2,

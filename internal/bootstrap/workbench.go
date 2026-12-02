@@ -23,21 +23,28 @@ import (
 // The consolidation workbench and the cross-module to-do list (stage 4, V2.116; the owner's acceptance criteria in
 // 验收标准_阶段4_执行中的异常.md, "集拼工作台和待办清单", and the decision of 2026-12-02 on the roles). Both are read-only and
 // composed by the platform from the modules' own queries; a module keeps its own work lists, and the platform only puts
-// them side by side. What a person sees is what they may read: the part of a module whose Read permission they lack is
-// left out and named as left out.
+// them side by side.
 //
-// The workbench of a consolidation shows, at one time: each house's pieces and weight as planned, loaded, departed,
-// offloaded and taken back, its house bill and its link to the booking; the bookings and their capacity versions, and the
-// capacity booked against the weight planned; the open discrepancies of carrier facts; the movement and its documents;
-// the cost pool; and the consolidation's to-dos.
+// What a person sees is what they may read. The workbench needs PHY's and FUL's Read. Another module's part, and the
+// to-dos drawn from it, need that module's Read (FIN's cost pool its ReadProfit); a part left out is named in Omitted.
+// FIN's pool items that fall to the operator carry no amount, and are listed to whoever may read FIN at all ("FIN:ReadProfit"
+// in Omitted then says finance's own items were left out). A module that fails to answer is named in Unavailable and its
+// part is empty; PHY and FUL, which the workbench is built on, fail it. A list that reached its limit is named in Truncated.
+//
+// The workbench of a consolidation shows, at one time: each house's pieces and weight as planned, loaded, taken back,
+// departed, offloaded and awaiting a later flight, its house bill and its link to the booking; the bookings and their
+// capacity versions, and the capacity booked against the houses' plan, compared in what the booking's kind carries (an
+// air booking pieces and weight, a co-load weight; a container booking holds containers, whose fill is PHY's); the open
+// discrepancies; every movement in force (a sea consolidation sails on one per booking line once a container rolled)
+// and the documents; the cost pool; and the consolidation's to-dos.
 //
 // The to-do list gathers what waits on someone, each item with its module, why, where it is handled and the role it falls
-// to: PHY's open discrepancies (receiving to the warehouse, loading to the operator), FUL's dates awaiting the customer,
-// pieces awaiting a later flight and one-step operations stopped or not finished, BOOK's bookings awaiting the carrier and
-// cut-offs due in the next 48 hours (the operator), SEA's pending items (stuffing and seals to the warehouse, the rest to
-// the operator), DOC's pending items (documentation), FIN's pool's pending items (finance or the operator, as the item
-// says), and the capacity booked short of the weight planned (the operator). The items of one consolidation (SEA, DOC,
-// FIN, FUL's lists and the capacity) are listed when the list is asked for a consolidation or a shipment in one.
+// to by the owner's default: PHY's discrepancies (receiving to the warehouse, loading to the operator); FUL's dates
+// awaiting the customer, pieces awaiting a later flight and one-step operations stopped or not finished (the operator);
+// BOOK's bookings awaiting the carrier, cut-offs due in the next 48 hours and the capacity short of the plan (the
+// operator); SEA's pending items (stuffing and seals to the warehouse, the rest to the operator); DOC's (documentation);
+// FIN's pool's (finance or the operator, as the item says). Without a consolidation the list is the tenant's, apart from
+// the items of a consolidation's movements, pool and capacity, which need the consolidation or a shipment in it.
 
 // Roles the to-dos fall to (the role bundles of roles.go).
 const (
@@ -45,6 +52,24 @@ const (
 	RoleDocs      = "docs"
 	RoleFinance   = "finance"
 	RoleWarehouse = "warehouse"
+)
+
+// The modules the to-dos come from, and the roles, that the list may be filtered by.
+var (
+	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN"}
+	toDoRoles   = []string{RoleOps, RoleDocs, RoleFinance, RoleWarehouse}
+)
+
+// How the capacity is compared with the houses' plan.
+const (
+	ComparedPiecesAndWeight = "PIECES_AND_WEIGHT" // an air consolidation's booking
+	ComparedWeight          = "WEIGHT"            // a co-load: space bought by weight
+)
+
+// The limits of the lists the workbench reads; a list that reaches its limit is named in Truncated.
+const (
+	listLimit       = 200
+	operationsLimit = 100
 )
 
 // The modules' queries the workbench reads.
@@ -70,7 +95,7 @@ type (
 		FindAirMovementByConsolidation(context.Context, airapi.FindAirMovementByConsolidation) (airapi.AirMovement, error)
 	}
 	WorkbenchSEA interface {
-		FindOceanMovementByConsolidation(context.Context, seaapi.FindOceanMovementByConsolidation) (seaapi.OceanMovement, error)
+		ListOceanMovementsByConsolidation(context.Context, seaapi.ListOceanMovementsByConsolidation) ([]seaapi.OceanMovement, error)
 		GetPendingItems(context.Context, seaapi.GetPendingItems) ([]seaapi.PendingItem, error)
 	}
 	WorkbenchDOC interface {
@@ -110,7 +135,7 @@ type GetConsolidationWorkbench struct {
 	ConsolidationID string
 }
 
-// ConsolidationWorkbench is a consolidation's workbench. Omitted names the modules whose part the person may not read.
+// ConsolidationWorkbench is a consolidation's workbench.
 type ConsolidationWorkbench struct {
 	ConsolidationID  string
 	Revision         int64
@@ -121,17 +146,19 @@ type ConsolidationWorkbench struct {
 	Houses           []WorkbenchHouse
 	Bookings         []WorkbenchBooking
 	Capacity         WorkbenchCapacity
-	Movement         *WorkbenchMovement
+	Movements        []WorkbenchMovement
 	Discrepancies    []phyapi.OpenDiscrepancy
 	Documents        []docapi.DocumentSummary
 	Pool             *WorkbenchPool
 	ToDos            []ToDo
-	Omitted          []string
+	Omitted          []string // modules the person may not read
+	Unavailable      []string // modules that failed to answer, with their error
+	Truncated        []string // lists that reached their limit
 }
 
 // WorkbenchHouse is a house of the consolidation: PHY's plan and what is loaded and taken back from the carrier, FUL's
 // execution (departed, offloaded, awaiting a later flight, by flight; the booking its main carriage is linked to and
-// whether the departure waits for the customer's answer), and its house bill on the movement.
+// whether the departure waits for the customer's answer), and its house bill on the movement that carries it.
 type WorkbenchHouse struct {
 	ShipmentID          string
 	PlannedPacks        int64
@@ -147,12 +174,14 @@ type WorkbenchHouse struct {
 	BookingID           string
 	CapacityVersion     int
 	AwaitingCustomer    bool
+	MovementID          string
 	HouseBill           string
 }
 
-// WorkbenchBooking is a booking of the consolidation: its state and capacity version, and each line's capacity.
+// WorkbenchBooking is a booking of the consolidation: its kind, state and capacity version, and each line's capacity.
 type WorkbenchBooking struct {
 	BookingID       string
+	Kind            string
 	Status          string
 	Revision        int64
 	CapacityVersion int
@@ -164,19 +193,24 @@ type WorkbenchCapacityLine struct {
 	Line        int
 	Pieces      int64
 	GrossWeight kernel.Quantity
+	Volume      kernel.Quantity
+	Equipment   []bookapi.Equipment
 }
 
-// WorkbenchCapacity is the capacity booked against the weight the houses plan, in grams, and what is short of it.
+// WorkbenchCapacity is the capacity booked against the houses' plan, weights in grams. Compared says how they are
+// compared (ComparedPiecesAndWeight or ComparedWeight); when they are not, NotCompared says why and nothing is short.
 type WorkbenchCapacity struct {
+	Compared           string
+	NotCompared        string
 	BookedPieces       int64
 	PlannedPieces      int64
 	BookedGrossWeight  kernel.Quantity
 	PlannedGrossWeight kernel.Quantity
-	ShortGrossWeight   kernel.Quantity // zero when the booking carries the plan
+	ShortGrossWeight   kernel.Quantity
 	ShortPieces        int64
 }
 
-// WorkbenchMovement is the consolidation's AIR or SEA movement in force.
+// WorkbenchMovement is a movement in force of the consolidation, AIR or SEA.
 type WorkbenchMovement struct {
 	Mode       string
 	MovementID string
@@ -203,22 +237,26 @@ type ListToDos struct {
 	Role            string
 }
 
-// ToDoList is the to-do list. Omitted names the modules whose items the person may not read; Scope says what was looked
-// at: a consolidation's items need the consolidation, or a shipment in it.
+// ToDoList is the to-do list, with what was left out, failed or cut (as in the workbench), and its Scope: the
+// consolidation looked at, or the tenant.
 type ToDoList struct {
-	Items   []ToDo
-	Omitted []string
-	Scope   string
+	Items       []ToDo
+	Omitted     []string
+	Unavailable []string
+	Truncated   []string
+	Scope       string
 }
 
-// ToDo is what waits on someone: the module it is in, its kind, the consolidation and shipment, what it is about, why,
-// where it is handled (a route of the API), the role it falls to, whether it holds something back and since when.
+// ToDo is what waits on someone: the module it is in, its kind, the consolidation and shipment (Shipments, when it
+// concerns several), what it is about, why, where it is handled, the role it falls to, whether it holds something back
+// and since when.
 type ToDo struct {
 	Module          string
 	Kind            string
 	Role            string
 	ConsolidationID string
 	ShipmentID      string
+	Shipments       []string
 	Subject         string
 	Why             string
 	Where           string
@@ -226,35 +264,156 @@ type ToDo struct {
 	Since           time.Time
 }
 
-// readable is whether the person may read a module: its Read, and for FIN its cost views' ReadProfit.
-func readable(ctx context.Context, tenant, actor, module string) bool {
-	action := identity.ActionRead
-	if module == "FIN" {
-		action = finapi.ActionReadProfit
+// reading is one request's reading: who reads, and what was left out, failed or cut.
+type reading struct {
+	ctx                           context.Context
+	tenant, actor                 string
+	omitted, unavailable, cut     []string
+	finAll, finOperations, finSet bool
+}
+
+func (w *Workbench) reading(ctx context.Context, tenant, actor string) *reading {
+	return &reading{ctx: ctx, tenant: tenant, actor: actor, omitted: []string{}, unavailable: []string{}, cut: []string{}}
+}
+
+func (r *reading) allowed(module, action string) bool {
+	return identity.Authorize(r.ctx, strings.ToLower(module), r.tenant, r.actor, action) == nil
+}
+
+// can is whether the person may read a module; one they may not is named in Omitted.
+func (r *reading) can(module string) bool {
+	if r.allowed(module, identity.ActionRead) {
+		return true
 	}
-	return identity.Authorize(ctx, strings.ToLower(module), tenant, actor, action) == nil
+	note(&r.omitted, module)
+	return false
+}
+
+// fin is what of FIN the person may read: the pool and every item with ReadProfit, the operator's items (which carry no
+// amount) with Read.
+func (r *reading) fin() (all, operations bool) {
+	if !r.finSet {
+		r.finSet = true
+		r.finAll = r.allowed("FIN", finapi.ActionReadProfit)
+		r.finOperations = r.finAll || r.allowed("FIN", identity.ActionRead)
+	}
+	switch {
+	case r.finAll:
+	case r.finOperations:
+		note(&r.omitted, "FIN:ReadProfit")
+	default:
+		note(&r.omitted, "FIN")
+	}
+	return r.finAll, r.finOperations
+}
+
+func (r *reading) failed(module string, err error) { note(&r.unavailable, module+": "+err.Error()) }
+
+func (r *reading) limit(list string, n, limit int) {
+	if n >= limit {
+		note(&r.cut, list)
+	}
+}
+
+func note(list *[]string, s string) {
+	if !slices.Contains(*list, s) {
+		*list = append(*list, s)
+	}
+}
+
+// consolRead is what is read once of a consolidation for its workbench and its to-dos.
+type consolRead struct {
+	c            phyapi.Consolidation
+	movements    []WorkbenchMovement
+	bills        map[string][2]string // shipment: movement, house bill
+	bookings     []bookapi.CarrierBooking
+	bookingsRead bool
+	pool         *WorkbenchPool
+	poolItems    []finapi.PoolPendingItem
+}
+
+func (w *Workbench) readConsolidation(r *reading, id string) (*consolRead, error) {
+	c, err := w.phy.GetConsolidation(r.ctx, phyapi.GetConsolidation{TenantID: r.tenant, ConsolidationID: id})
+	if err != nil {
+		return nil, err
+	}
+	out := &consolRead{c: c, bills: map[string][2]string{}, movements: []WorkbenchMovement{}}
+	if c.Mode == phyapi.ModeSea {
+		if r.can("SEA") {
+			ms, err := w.sea.ListOceanMovementsByConsolidation(r.ctx, seaapi.ListOceanMovementsByConsolidation{TenantID: r.tenant, ConsolidationID: id})
+			if err != nil {
+				r.failed("SEA", err)
+				ms = nil
+			}
+			for _, m := range ms {
+				out.movements = append(out.movements, WorkbenchMovement{Mode: "SEA", MovementID: m.MovementID, State: m.State, BookingID: m.BookingID, MasterBill: m.MasterBillNumber})
+				for _, h := range m.Houses {
+					out.bills[h.ShipmentID] = [2]string{m.MovementID, h.HBL}
+				}
+			}
+		}
+	} else if r.can("AIR") {
+		m, err := w.air.FindAirMovementByConsolidation(r.ctx, airapi.FindAirMovementByConsolidation{TenantID: r.tenant, ConsolidationID: id})
+		switch {
+		case errors.Is(err, airapi.ErrNotFound): // no movement opened yet
+		case err != nil:
+			r.failed("AIR", err)
+		default:
+			out.movements = append(out.movements, WorkbenchMovement{Mode: "AIR", MovementID: m.MovementID, State: m.State, BookingID: m.BookingID, MasterBill: m.MAWB})
+			for _, h := range m.Houses {
+				out.bills[h.ShipmentID] = [2]string{m.MovementID, h.HAWB}
+			}
+		}
+	}
+	if r.can("BOOK") {
+		if out.bookings, err = w.book.ListCapacityForConsumer(r.ctx, bookapi.ListCapacityForConsumer{TenantID: r.tenant, ConsolidationID: id}); err != nil {
+			r.failed("BOOK", err)
+		} else {
+			out.bookingsRead = true
+		}
+	}
+	if all, operations := r.fin(); operations {
+		p, err := w.fin.GetConsolProfit(r.ctx, finapi.GetConsolProfit{TenantID: r.tenant, ConsolidationID: id})
+		switch {
+		case errors.Is(err, finapi.ErrNotFound): // no pool opened yet
+		case err != nil:
+			r.failed("FIN", err)
+		default:
+			items, err := w.fin.GetConsolCostPoolPendingItems(r.ctx, finapi.GetConsolCostPoolPendingItems{TenantID: r.tenant, PoolID: p.PoolID})
+			if err != nil {
+				r.failed("FIN", err)
+				break
+			}
+			if all {
+				out.pool, out.poolItems = &WorkbenchPool{PoolID: p.PoolID, State: p.State, PendingItems: len(items)}, items
+			} else {
+				out.poolItems = slices.DeleteFunc(items, func(i finapi.PoolPendingItem) bool { return i.Actor != "OPERATIONS" })
+			}
+		}
+	}
+	return out, nil
 }
 
 // GetConsolidationWorkbench answers a consolidation's workbench.
 func (w *Workbench) GetConsolidationWorkbench(ctx context.Context, q GetConsolidationWorkbench) (ConsolidationWorkbench, error) {
-	if !readable(ctx, q.TenantID, q.ActorID, "PHY") || !readable(ctx, q.TenantID, q.ActorID, "FUL") {
+	r := w.reading(ctx, q.TenantID, q.ActorID)
+	if !r.allowed("PHY", identity.ActionRead) || !r.allowed("FUL", identity.ActionRead) {
 		return ConsolidationWorkbench{}, fmt.Errorf("%w: the workbench needs phy:Read and ful:Read", fulapi.ErrUnauthorized)
 	}
-	c, err := w.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID})
+	cr, err := w.readConsolidation(r, q.ConsolidationID)
 	if err != nil {
 		return ConsolidationWorkbench{}, err
 	}
+	c := cr.c
 	out := ConsolidationWorkbench{ConsolidationID: c.ConsolidationID, Revision: c.Revision, Mode: c.Mode, Kind: c.Kind, State: c.State,
-		PlannedDeparture: c.Current.PlannedDeparture, Houses: []WorkbenchHouse{}, Bookings: []WorkbenchBooking{}, Discrepancies: []phyapi.OpenDiscrepancy{},
-		Documents: []docapi.DocumentSummary{}, ToDos: []ToDo{}, Omitted: []string{}}
+		PlannedDeparture: c.Current.PlannedDeparture, Houses: []WorkbenchHouse{}, Bookings: []WorkbenchBooking{}, Movements: cr.movements,
+		Discrepancies: []phyapi.OpenDiscrepancy{}, Documents: []docapi.DocumentSummary{}, Pool: cr.pool}
 	basis, err := w.phy.GetPhysicalCostBasis(ctx, phyapi.GetPhysicalCostBasis{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID})
 	if err != nil {
 		return ConsolidationWorkbench{}, err
 	}
-	var plannedGrams, plannedPieces int64
 	for _, m := range c.Members {
 		h := WorkbenchHouse{ShipmentID: m.ShipmentID, PlannedPacks: m.Packs, PlannedGrossWeight: m.GrossWeight}
-		plannedGrams, plannedPieces = plannedGrams+grams(m.GrossWeight), plannedPieces+m.Packs
 		if i := slices.IndexFunc(basis.Houses, func(b phyapi.HouseCostBasis) bool { return b.ShipmentID == m.ShipmentID }); i >= 0 {
 			b := basis.Houses[i]
 			h.LoadedPacks, h.LoadedGrossWeight = b.LoadedPacks, b.LoadedGrossWeight
@@ -271,128 +430,128 @@ func (w *Workbench) GetConsolidationWorkbench(ctx context.Context, q GetConsolid
 		if x.CurrentLink > 0 && x.CurrentLink <= len(x.Links) {
 			h.BookingID, h.CapacityVersion = x.Links[x.CurrentLink-1].BookingID, x.Links[x.CurrentLink-1].CapacityVersion
 		}
+		bill := cr.bills[m.ShipmentID]
+		h.MovementID, h.HouseBill = bill[0], bill[1]
 		out.Houses = append(out.Houses, h)
 	}
 	if out.Discrepancies, err = w.phy.ListOpenDiscrepancies(ctx, phyapi.ListOpenDiscrepancies{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID,
-		Limit: 200}); err != nil {
+		Limit: listLimit}); err != nil {
 		return ConsolidationWorkbench{}, err
 	}
-	var bookedGrams, bookedPieces int64
-	if readable(ctx, q.TenantID, q.ActorID, "BOOK") {
-		bookings, err := w.book.ListCapacityForConsumer(ctx, bookapi.ListCapacityForConsumer{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID})
-		if err != nil {
-			return ConsolidationWorkbench{}, err
+	r.limit("PHY discrepancies", len(out.Discrepancies), listLimit)
+	for _, b := range cr.bookings {
+		v := WorkbenchBooking{BookingID: b.BookingID, Kind: b.Kind, Status: b.Status, Revision: b.Revision, CapacityVersion: b.Capacity.Version, References: b.References}
+		for _, l := range b.Capacity.Lines {
+			v.Lines = append(v.Lines, WorkbenchCapacityLine{Line: l.Line, Pieces: l.Capacity.Pieces, GrossWeight: l.Capacity.GrossWeight, Volume: l.Capacity.Volume,
+				Equipment: l.Capacity.Equipment})
 		}
-		for _, b := range bookings {
-			v := WorkbenchBooking{BookingID: b.BookingID, Status: b.Status, Revision: b.Revision, CapacityVersion: b.Capacity.Version, References: b.References}
-			for _, l := range b.Capacity.Lines {
-				v.Lines = append(v.Lines, WorkbenchCapacityLine{Line: l.Line, Pieces: l.Capacity.Pieces, GrossWeight: l.Capacity.GrossWeight})
-				bookedGrams, bookedPieces = bookedGrams+grams(l.Capacity.GrossWeight), bookedPieces+l.Capacity.Pieces
-			}
-			out.Bookings = append(out.Bookings, v)
+		out.Bookings = append(out.Bookings, v)
+	}
+	out.Capacity = capacityOf(cr)
+	if r.can("DOC") {
+		if docs, err := w.doc.ListDocumentsForConsolidation(ctx, docapi.ListDocumentsForConsolidation{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID}); err != nil {
+			r.failed("DOC", err)
+		} else {
+			out.Documents = docs
 		}
-		out.Capacity = WorkbenchCapacity{BookedPieces: bookedPieces, PlannedPieces: plannedPieces, BookedGrossWeight: gramsQ(bookedGrams),
-			PlannedGrossWeight: gramsQ(plannedGrams), ShortGrossWeight: gramsQ(max(plannedGrams-bookedGrams, 0)), ShortPieces: max(plannedPieces-bookedPieces, 0)}
-	} else {
-		out.Omitted = append(out.Omitted, "BOOK")
 	}
-	movement, bills, movementOmitted := w.movement(ctx, q.TenantID, q.ActorID, c.Mode, q.ConsolidationID)
-	out.Movement = movement
-	if movementOmitted != "" {
-		out.Omitted = append(out.Omitted, movementOmitted)
-	}
-	for i := range out.Houses {
-		out.Houses[i].HouseBill = bills[out.Houses[i].ShipmentID]
-	}
-	if readable(ctx, q.TenantID, q.ActorID, "DOC") {
-		if out.Documents, err = w.doc.ListDocumentsForConsolidation(ctx, docapi.ListDocumentsForConsolidation{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID}); err != nil {
-			return ConsolidationWorkbench{}, err
-		}
-	} else {
-		out.Omitted = append(out.Omitted, "DOC")
-	}
-	if readable(ctx, q.TenantID, q.ActorID, "FIN") {
-		p, err := w.fin.GetConsolProfit(ctx, finapi.GetConsolProfit{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID})
-		switch {
-		case errors.Is(err, finapi.ErrNotFound): // no pool opened yet
-		case err != nil:
-			return ConsolidationWorkbench{}, err
-		default:
-			items, err := w.fin.GetConsolCostPoolPendingItems(ctx, finapi.GetConsolCostPoolPendingItems{TenantID: q.TenantID, PoolID: p.PoolID})
-			if err != nil {
-				return ConsolidationWorkbench{}, err
-			}
-			out.Pool = &WorkbenchPool{PoolID: p.PoolID, State: p.State, PendingItems: len(items)}
-		}
-	} else {
-		out.Omitted = append(out.Omitted, "FIN")
-	}
-	list, err := w.ListToDos(ctx, ListToDos{TenantID: q.TenantID, ActorID: q.ActorID, ConsolidationID: q.ConsolidationID})
-	if err != nil {
+	if out.ToDos, err = w.toDos(r, ListToDos{TenantID: q.TenantID, ActorID: q.ActorID, ConsolidationID: q.ConsolidationID}, q.ConsolidationID, cr); err != nil {
 		return ConsolidationWorkbench{}, err
 	}
-	out.ToDos = list.Items
+	out.Omitted, out.Unavailable, out.Truncated = r.omitted, r.unavailable, r.cut
 	return out, nil
 }
 
-// movement is the consolidation's movement in force and its live houses' bill numbers by shipment; the module is named
-// when the person may not read it.
-func (w *Workbench) movement(ctx context.Context, tenant, actor, mode, consolidation string) (*WorkbenchMovement, map[string]string, string) {
-	bills := map[string]string{}
-	if mode == "SEA" {
-		if !readable(ctx, tenant, actor, "SEA") {
-			return nil, bills, "SEA"
+// capacityOf is the capacity booked against the houses' plan, compared in what the bookings' kind carries.
+func capacityOf(cr *consolRead) WorkbenchCapacity {
+	var out WorkbenchCapacity
+	var planned, booked int64
+	known := true
+	for _, m := range cr.c.Members {
+		g, ok := grams(m.GrossWeight)
+		planned, out.PlannedPieces, known = planned+g, out.PlannedPieces+m.Packs, known && ok
+	}
+	kinds := map[string]bool{}
+	for _, b := range cr.bookings {
+		kinds[b.Kind] = true
+		for _, l := range b.Capacity.Lines {
+			g, ok := grams(l.Capacity.GrossWeight)
+			booked, out.BookedPieces, known = booked+g, out.BookedPieces+l.Capacity.Pieces, known && ok
 		}
-		m, err := w.sea.FindOceanMovementByConsolidation(ctx, seaapi.FindOceanMovementByConsolidation{TenantID: tenant, ConsolidationID: consolidation})
-		if err != nil { // none in force, or more than one (a container rolled): the workbench shows none
-			return nil, bills, ""
-		}
-		for _, h := range m.Houses {
-			bills[h.ShipmentID] = h.HBL
-		}
-		return &WorkbenchMovement{Mode: "SEA", MovementID: m.MovementID, State: m.State, BookingID: m.BookingID, MasterBill: m.MasterBillNumber}, bills, ""
 	}
-	if !readable(ctx, tenant, actor, "AIR") {
-		return nil, bills, "AIR"
+	out.PlannedGrossWeight, out.BookedGrossWeight = gramsQ(planned), gramsQ(booked)
+	switch {
+	case !cr.bookingsRead:
+		out.NotCompared = "BOOK was not read"
+	case len(cr.bookings) == 0:
+		out.NotCompared = "no booking holds capacity for the consolidation"
+	case kinds[bookapi.KindSeaLCLConsolEquipment]:
+		out.NotCompared = "the booking holds containers, not weight: what the containers take is PHY's"
+	case !known:
+		out.NotCompared = "a weight is in a unit the workbench does not convert"
+	case kinds[bookapi.KindSeaLCLCoLoad]:
+		out.Compared, out.ShortGrossWeight = ComparedWeight, gramsQ(max(planned-booked, 0))
+	default:
+		out.Compared, out.ShortGrossWeight, out.ShortPieces = ComparedPiecesAndWeight, gramsQ(max(planned-booked, 0)), max(out.PlannedPieces-out.BookedPieces, 0)
 	}
-	m, err := w.air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: tenant, ConsolidationID: consolidation})
-	if err != nil {
-		return nil, bills, ""
-	}
-	for _, h := range m.Houses {
-		bills[h.ShipmentID] = h.HAWB
-	}
-	return &WorkbenchMovement{Mode: "AIR", MovementID: m.MovementID, State: m.State, BookingID: m.BookingID, MasterBill: m.MAWB}, bills, ""
+	return out
 }
 
 // ListToDos answers the to-do list.
 func (w *Workbench) ListToDos(ctx context.Context, q ListToDos) (ToDoList, error) {
-	out := ToDoList{Items: []ToDo{}, Omitted: []string{}}
-	can := func(module string) bool {
-		if readable(ctx, q.TenantID, q.ActorID, module) {
-			return true
-		}
-		if !slices.Contains(out.Omitted, module) {
-			out.Omitted = append(out.Omitted, module)
-		}
-		return false
+	q.Module, q.Role = strings.ToUpper(strings.TrimSpace(q.Module)), strings.ToLower(strings.TrimSpace(q.Role))
+	if q.Module != "" && !slices.Contains(toDoModules, q.Module) {
+		return ToDoList{}, fmt.Errorf("%w: module is one of %v", fulapi.ErrRejected, toDoModules)
 	}
+	if q.Role != "" && !slices.Contains(toDoRoles, q.Role) {
+		return ToDoList{}, fmt.Errorf("%w: role is one of %v", fulapi.ErrRejected, toDoRoles)
+	}
+	r := w.reading(ctx, q.TenantID, q.ActorID)
 	consolidation := q.ConsolidationID
-	if consolidation == "" && q.ShipmentID != "" && can("PHY") {
-		if m, err := w.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: q.TenantID, ShipmentID: q.ShipmentID}); err == nil && m.Live {
+	if consolidation == "" && q.ShipmentID != "" && r.can("PHY") {
+		m, err := w.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: q.TenantID, ShipmentID: q.ShipmentID})
+		switch {
+		case errors.Is(err, phyapi.ErrNotFound): // in no consolidation
+		case err != nil:
+			return ToDoList{}, err
+		case m.Live:
 			consolidation = m.Consolidation.ConsolidationID
 		}
 	}
-	out.Scope = "the tenant's discrepancies, one-step operations, bookings awaiting the carrier and cut-offs due; a consolidation's other items need the consolidation or a shipment in it"
+	var cr *consolRead
+	if consolidation != "" && r.can("PHY") {
+		var err error
+		if cr, err = w.readConsolidation(r, consolidation); err != nil {
+			return ToDoList{}, err
+		}
+	}
+	items, err := w.toDos(r, q, consolidation, cr)
+	if err != nil {
+		return ToDoList{}, err
+	}
+	out := ToDoList{Items: items, Omitted: r.omitted, Unavailable: r.unavailable, Truncated: r.cut, Scope: "the tenant"}
 	if consolidation != "" {
 		out.Scope = "consolidation " + consolidation
 	}
-	add := func(t ToDo) { out.Items = append(out.Items, t) }
-	if can("PHY") {
-		open, err := w.phy.ListOpenDiscrepancies(ctx, phyapi.ListOpenDiscrepancies{TenantID: q.TenantID, ConsolidationID: consolidation, Limit: 200})
-		if err != nil {
-			return ToDoList{}, err
+	return out, nil
+}
+
+// toDos gathers the to-dos; cr is the consolidation read, nil when there is none or PHY may not be read.
+func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *consolRead) ([]ToDo, error) {
+	ctx := r.ctx
+	items := []ToDo{}
+	add := func(t ToDo) { items = append(items, t) }
+	if r.can("PHY") {
+		// a consolidation's discrepancies, its master's among them; else the shipment's; else the tenant's
+		filter := phyapi.ListOpenDiscrepancies{TenantID: q.TenantID, ConsolidationID: consolidation, Limit: listLimit}
+		if consolidation == "" {
+			filter.ShipmentID = q.ShipmentID
 		}
+		open, err := w.phy.ListOpenDiscrepancies(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		r.limit("PHY discrepancies", len(open), listLimit)
 		for _, d := range open {
 			t := ToDo{Module: "PHY", Kind: d.Kind, ConsolidationID: d.ConsolidationID, ShipmentID: d.ShipmentID, Since: d.RaisedAt, Blocking: true,
 				Why: fmt.Sprintf("%s: %d expected, %d observed", d.Kind, d.Expected, d.Observed)}
@@ -406,184 +565,182 @@ func (w *Workbench) ListToDos(ctx context.Context, q ListToDos) (ToDoList, error
 			add(t)
 		}
 	}
-	if can("FUL") {
+	if r.can("FUL") {
 		for _, state := range []string{fulapi.OperationStopped, fulapi.OperationRunning} {
-			ops, err := w.ful.ListExecutionOperations(ctx, fulapi.ListExecutionOperations{TenantID: q.TenantID, State: state, ConsolidationID: consolidation,
-				ShipmentID: q.ShipmentID, Limit: 100})
-			if err != nil {
-				return ToDoList{}, err
+			// a shipment's operations are found by the shipment: one that moved it names another consolidation
+			filter := fulapi.ListExecutionOperations{TenantID: q.TenantID, State: state, ShipmentID: q.ShipmentID, Limit: operationsLimit}
+			if q.ShipmentID == "" {
+				filter.ConsolidationID = consolidation
 			}
+			ops, err := w.ful.ListExecutionOperations(ctx, filter)
+			if err != nil {
+				return nil, err
+			}
+			r.limit("FUL operations "+state, len(ops), operationsLimit)
 			for _, o := range ops {
 				t := ToDo{Module: "FUL", Kind: "ONE_STEP_" + o.State, Role: RoleOps, ConsolidationID: o.ConsolidationID, Subject: o.OperationID, Since: o.RequestedAt,
-					Blocking: true, Where: "POST /v1/operations/" + o.OperationID + "/abandon, or the same request sent again"}
-				if len(o.Shipments) > 0 {
+					Blocking: true, Shipments: o.Shipments, Where: "POST /v1/operations/" + o.OperationID + "/abandon, or the same request sent again by " + o.RequestedBy}
+				if slices.Contains(o.Shipments, q.ShipmentID) {
+					t.ShipmentID = q.ShipmentID
+				} else if len(o.Shipments) > 0 {
 					t.ShipmentID = o.Shipments[0]
 				}
-				if o.NextStep > 0 {
+				t.Why = fmt.Sprintf("%s asked by %s is not finished", o.Kind, o.RequestedBy)
+				if o.NextStep > 0 && o.NextStep <= len(o.Steps) {
 					s := o.Steps[o.NextStep-1]
 					t.Why = fmt.Sprintf("%s asked by %s stopped at step %d (%s %s)", o.Kind, o.RequestedBy, s.No, s.Module, s.Command)
 					if s.Refusal != "" {
 						t.Why += ": " + s.Refusal
 					} else if s.State == fulapi.StepIssued {
-						t.Why += ": its outcome is not recorded; send the same request again"
+						t.Why += ": its outcome is not recorded"
 					}
+				}
+				if o.State == fulapi.OperationRunning {
+					t.Why += "; unless it is being sent now, send it again or abandon it"
 				}
 				add(t)
 			}
 		}
-		if consolidation != "" {
-			dates, err := w.ful.ListDateChangesAwaitingCustomer(ctx, fulapi.ListDateChangesAwaitingCustomer{TenantID: q.TenantID, ConsolidationID: consolidation})
-			if err != nil {
-				return ToDoList{}, err
+		dates, err := w.ful.ListDateChangesAwaitingCustomer(ctx, fulapi.ListDateChangesAwaitingCustomer{TenantID: q.TenantID, ConsolidationID: consolidation})
+		if err != nil {
+			return nil, err
+		}
+		r.limit("FUL dates awaiting the customer", len(dates), listLimit)
+		for _, d := range dates {
+			why := fmt.Sprintf("the departure of %s on booking %s lies outside the window the customer agreed to", d.Departure.UTC().Format(time.RFC3339), d.BookingID)
+			if d.Refused {
+				why += "; the customer refused it"
 			}
-			for _, d := range dates {
-				why := fmt.Sprintf("the departure of %s on booking %s lies outside the window the customer agreed to", d.Departure.UTC().Format(time.RFC3339), d.BookingID)
-				if d.Refused {
-					why += "; the customer refused it"
-				}
-				add(ToDo{Module: "FUL", Kind: "DATE_CHANGE_AWAITING_CUSTOMER", Role: RoleOps, ConsolidationID: d.ConsolidationID, ShipmentID: d.ShipmentID,
-					Subject: d.ShipmentID, Why: why, Blocking: true, Where: "POST /v1/shipments/" + d.ShipmentID + "/date-answers"})
-			}
-			pieces, err := w.ful.ListPiecesAwaitingFlight(ctx, fulapi.ListPiecesAwaitingFlight{TenantID: q.TenantID, ConsolidationID: consolidation})
-			if err != nil {
-				return ToDoList{}, err
-			}
-			for _, p := range pieces {
-				add(ToDo{Module: "FUL", Kind: "PIECES_AWAITING_FLIGHT", Role: RoleOps, ConsolidationID: p.ConsolidationID, ShipmentID: p.ShipmentID, Subject: p.ShipmentID,
-					Why: fmt.Sprintf("%d of %d pieces offloaded and not departed since", p.Pieces, p.PlannedPacks), Where: "GET /v1/shipments/" + p.ShipmentID + "/execution"})
-			}
+			add(ToDo{Module: "FUL", Kind: "DATE_CHANGE_AWAITING_CUSTOMER", Role: RoleOps, ConsolidationID: d.ConsolidationID, ShipmentID: d.ShipmentID,
+				Subject: d.ShipmentID, Why: why, Blocking: true, Where: "POST /v1/shipments/" + d.ShipmentID + "/date-answers"})
+		}
+		pieces, err := w.ful.ListPiecesAwaitingFlight(ctx, fulapi.ListPiecesAwaitingFlight{TenantID: q.TenantID, ConsolidationID: consolidation})
+		if err != nil {
+			return nil, err
+		}
+		r.limit("FUL pieces awaiting a flight", len(pieces), listLimit)
+		for _, p := range pieces {
+			add(ToDo{Module: "FUL", Kind: "PIECES_AWAITING_FLIGHT", Role: RoleOps, ConsolidationID: p.ConsolidationID, ShipmentID: p.ShipmentID, Subject: p.ShipmentID,
+				Why: fmt.Sprintf("%d of %d pieces offloaded and not departed since", p.Pieces, p.PlannedPacks), Where: "GET /v1/shipments/" + p.ShipmentID + "/execution"})
 		}
 	}
-	if can("BOOK") {
+	// a shipment in no consolidation has no booking
+	if (q.ShipmentID == "" || consolidation != "") && r.can("BOOK") {
 		mine := func(consumer string) bool { return consolidation == "" || consumer == consolidation }
-		awaiting, err := w.book.ListBookingsAwaitingCarrier(ctx, bookapi.ListBookingsAwaitingCarrier{TenantID: q.TenantID, SentBefore: w.now().UTC(), Limit: 200})
+		now := w.now().UTC()
+		awaiting, err := w.book.ListBookingsAwaitingCarrier(ctx, bookapi.ListBookingsAwaitingCarrier{TenantID: q.TenantID, SentBefore: now, Limit: listLimit})
 		if err != nil {
-			return ToDoList{}, err
+			r.failed("BOOK", err)
 		}
+		r.limit("BOOK bookings awaiting the carrier", len(awaiting), listLimit)
 		for _, b := range awaiting {
 			if mine(b.ConsumerID) {
 				add(ToDo{Module: "BOOK", Kind: "AWAITING_CARRIER", Role: RoleOps, ConsolidationID: b.ConsumerID, Subject: b.BookingID, Since: b.PendingSince,
 					Why: "the booking (" + b.Status + ") waits for the carrier's answer", Where: "GET /v1/bookings/" + b.BookingID})
 			}
 		}
-		now := w.now().UTC()
-		due, err := w.book.ListCutOffsDue(ctx, bookapi.ListCutOffsDue{TenantID: q.TenantID, From: now, Until: now.Add(48 * time.Hour), Limit: 200})
+		due, err := w.book.ListCutOffsDue(ctx, bookapi.ListCutOffsDue{TenantID: q.TenantID, From: now, Until: now.Add(48 * time.Hour), Limit: listLimit})
 		if err != nil {
-			return ToDoList{}, err
+			r.failed("BOOK", err)
 		}
+		r.limit("BOOK cut-offs due", len(due), listLimit)
 		for _, d := range due {
 			if mine(d.ConsumerID) {
 				add(ToDo{Module: "BOOK", Kind: "CUT_OFF_DUE", Role: RoleOps, ConsolidationID: d.ConsumerID, Subject: d.BookingID,
-					Why: fmt.Sprintf("a cut-off of line %d is due within 48 hours", d.Line), Where: "GET /v1/bookings/" + d.BookingID})
+					Why: fmt.Sprintf("the %s cut-off of line %d is due at %s", d.CutOff.Kind, d.Line, d.CutOff.At.UTC().Format(time.RFC3339)), Where: "GET /v1/bookings/" + d.BookingID})
 			}
 		}
 	}
-	if consolidation != "" {
-		if err := w.consolidationToDos(ctx, q, consolidation, can, add); err != nil {
-			return ToDoList{}, err
+	if cr != nil {
+		if err := w.consolidationToDos(r, q, cr, add); err != nil {
+			return nil, err
 		}
 	}
-	out.Items = slices.DeleteFunc(out.Items, func(t ToDo) bool {
-		return (q.Module != "" && t.Module != q.Module) || (q.Role != "" && t.Role != q.Role) || (q.ShipmentID != "" && t.ShipmentID != "" && t.ShipmentID != q.ShipmentID)
+	items = slices.DeleteFunc(items, func(t ToDo) bool {
+		return (q.Module != "" && t.Module != q.Module) || (q.Role != "" && t.Role != q.Role) ||
+			(q.ShipmentID != "" && t.ShipmentID != "" && t.ShipmentID != q.ShipmentID && !slices.Contains(t.Shipments, q.ShipmentID))
 	})
-	slices.SortStableFunc(out.Items, func(a, b ToDo) int {
+	slices.SortStableFunc(items, func(a, b ToDo) int {
 		if a.Blocking != b.Blocking {
 			if a.Blocking {
 				return -1
 			}
 			return 1
 		}
-		return strings.Compare(a.Module+a.ShipmentID+a.Subject, b.Module+b.ShipmentID+b.Subject)
+		return strings.Compare(a.Module+"\x00"+a.ShipmentID+"\x00"+a.Subject, b.Module+"\x00"+b.ShipmentID+"\x00"+b.Subject)
 	})
-	return out, nil
+	return items, nil
 }
 
-// consolidationToDos are the items of one consolidation: SEA's or DOC's of its movement, FIN's of its pool, and the
-// capacity booked short of the weight planned.
-func (w *Workbench) consolidationToDos(ctx context.Context, q ListToDos, consolidation string, can func(string) bool, add func(ToDo)) error {
-	if !can("PHY") {
-		return nil
-	}
-	c, err := w.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: q.TenantID, ConsolidationID: consolidation})
-	if err != nil {
-		return err
-	}
-	movement, _, _ := w.movement(ctx, q.TenantID, q.ActorID, c.Mode, consolidation)
-	if movement != nil && movement.Mode == "SEA" && can("SEA") {
-		items, err := w.sea.GetPendingItems(ctx, seaapi.GetPendingItems{TenantID: q.TenantID, MovementID: movement.MovementID})
-		if err != nil {
-			return err
-		}
-		for _, i := range items {
-			role := RoleOps
-			if slices.Contains([]string{seaapi.PendingContainerNoSeal, seaapi.PendingHouseNotStuffed, seaapi.PendingHousePacks, seaapi.PendingSealNotOnContainer}, i.Kind) {
-				role = RoleWarehouse
-			}
-			t := ToDo{Module: "SEA", Kind: i.Kind, Role: role, ConsolidationID: consolidation, Subject: i.SubjectID, Why: i.Message, Blocking: i.Blocking,
-				Where: "GET /v1/ocean-movements/" + movement.MovementID + "/pending"}
-			if i.Scope == seaapi.PendingScopeHouse {
-				t.ShipmentID = i.SubjectID
-			}
-			add(t)
-		}
-	}
-	if movement != nil && can("DOC") {
-		items, err := w.doc.GetPendingItemsOfMovement(ctx, docapi.GetPendingItemsOfMovement{TenantID: q.TenantID, MovementID: movement.MovementID})
-		if err != nil {
-			return err
-		}
-		for _, i := range items {
-			add(ToDo{Module: "DOC", Kind: i.Kind, Role: RoleDocs, ConsolidationID: consolidation, ShipmentID: i.ShipmentID, Subject: i.DocumentID, Why: i.Message,
-				Blocking: i.Blocking, Where: "GET /v1/documents/" + i.DocumentID})
-		}
-	}
-	if can("FIN") {
-		p, err := w.fin.GetConsolProfit(ctx, finapi.GetConsolProfit{TenantID: q.TenantID, ConsolidationID: consolidation})
-		if err != nil && !errors.Is(err, finapi.ErrNotFound) {
-			return err
-		}
-		if err == nil {
-			items, err := w.fin.GetConsolCostPoolPendingItems(ctx, finapi.GetConsolCostPoolPendingItems{TenantID: q.TenantID, PoolID: p.PoolID})
+// consolidationToDos are the items of one consolidation: SEA's and DOC's of each movement, FIN's of its pool, and the
+// capacity short of the houses' plan.
+func (w *Workbench) consolidationToDos(r *reading, q ListToDos, cr *consolRead, add func(ToDo)) error {
+	consolidation := cr.c.ConsolidationID
+	for _, m := range cr.movements {
+		if m.Mode == "SEA" {
+			items, err := w.sea.GetPendingItems(r.ctx, seaapi.GetPendingItems{TenantID: q.TenantID, MovementID: m.MovementID})
 			if err != nil {
-				return err
+				r.failed("SEA", err)
 			}
 			for _, i := range items {
-				role := RoleFinance
-				if strings.EqualFold(i.Actor, "OPS") || strings.EqualFold(i.Actor, "OPERATIONS") {
-					role = RoleOps
+				role := RoleOps
+				if slices.Contains([]string{seaapi.PendingContainerNoSeal, seaapi.PendingHouseNotStuffed, seaapi.PendingHousePacks, seaapi.PendingSealNotOnContainer}, i.Kind) {
+					role = RoleWarehouse
 				}
-				add(ToDo{Module: "FIN", Kind: i.Kind, Role: role, ConsolidationID: consolidation, ShipmentID: i.ShipmentID, Subject: fmt.Sprintf("%s/%d", p.PoolID, i.LineNo),
-					Why: i.Message, Blocking: true, Where: "GET /v1/fin/pools/" + p.PoolID + "/pending"})
+				t := ToDo{Module: "SEA", Kind: i.Kind, Role: role, ConsolidationID: consolidation, Subject: m.MovementID + "/" + i.SubjectID, Why: i.Message,
+					Blocking: i.Blocking, Where: "GET /v1/ocean-movements/" + m.MovementID + "/pending"}
+				if i.Scope == seaapi.PendingScopeHouse {
+					t.ShipmentID = i.SubjectID
+				}
+				add(t)
+			}
+		}
+		if r.can("DOC") {
+			items, err := w.doc.GetPendingItemsOfMovement(r.ctx, docapi.GetPendingItemsOfMovement{TenantID: q.TenantID, MovementID: m.MovementID})
+			if err != nil {
+				r.failed("DOC", err)
+			}
+			for _, i := range items {
+				t := ToDo{Module: "DOC", Kind: i.Kind, Role: RoleDocs, ConsolidationID: consolidation, ShipmentID: i.ShipmentID, Subject: i.DocumentID, Why: i.Message,
+					Blocking: i.Blocking, Where: "GET /v1/documents/" + i.DocumentID + "/pending"}
+				if i.DocumentID == "" {
+					t.Subject, t.Where = m.MovementID, "GET /v1/movements/"+m.MovementID+"/pending-documents"
+				}
+				add(t)
 			}
 		}
 	}
-	if can("BOOK") {
-		bookings, err := w.book.ListCapacityForConsumer(ctx, bookapi.ListCapacityForConsumer{TenantID: q.TenantID, ConsolidationID: consolidation})
-		if err != nil {
-			return err
+	for _, i := range cr.poolItems {
+		t := ToDo{Module: "FIN", Kind: i.Kind, Role: RoleFinance, ConsolidationID: consolidation, ShipmentID: i.ShipmentID, Why: i.Message, Blocking: true,
+			Subject: fmt.Sprintf("%s/%d", consolidation, i.LineNo)}
+		if cr.pool != nil {
+			t.Subject, t.Where = fmt.Sprintf("%s/%d", cr.pool.PoolID, i.LineNo), "GET /v1/fin/pools/"+cr.pool.PoolID+"/pending"
 		}
-		var booked, planned, bookedPieces, plannedPieces int64
-		for _, b := range bookings {
-			for _, l := range b.Capacity.Lines {
-				booked, bookedPieces = booked+grams(l.Capacity.GrossWeight), bookedPieces+l.Capacity.Pieces
-			}
+		if i.Actor == "OPERATIONS" { // a container in rework: sealed again, or its stuffing given up, in PHY
+			t.Role, t.Subject, t.Where = RoleOps, fmt.Sprintf("%s/unit %d", consolidation, i.UnitNo), "PHY: the container's load execution in rework (/v1/load-executions/{execution_id}/rework)"
 		}
-		for _, m := range c.Members {
-			planned, plannedPieces = planned+grams(m.GrossWeight), plannedPieces+m.Packs
+		add(t)
+	}
+	if c := capacityOf(cr); c.ShortGrossWeight.Amount > 0 || c.ShortPieces > 0 {
+		why := fmt.Sprintf("booked %s, the houses plan %s", kgText(c.BookedGrossWeight), kgText(c.PlannedGrossWeight))
+		if c.Compared == ComparedPiecesAndWeight {
+			why = fmt.Sprintf("booked %s and %d pieces, the houses plan %s and %d pieces", kgText(c.BookedGrossWeight), c.BookedPieces, kgText(c.PlannedGrossWeight), c.PlannedPieces)
 		}
-		if len(bookings) > 0 && (planned > booked || plannedPieces > bookedPieces) {
-			add(ToDo{Module: "BOOK", Kind: "CAPACITY_SHORT", Role: RoleOps, ConsolidationID: consolidation, Subject: consolidation, Blocking: true,
-				Why: fmt.Sprintf("booked %d kg and %d pieces, the houses plan %d kg and %d pieces: move a house to another consolidation", booked/1000, bookedPieces,
-					planned/1000, plannedPieces), Where: "POST /v1/operations/change-consolidation"})
-		}
+		add(ToDo{Module: "BOOK", Kind: "CAPACITY_SHORT", Role: RoleOps, ConsolidationID: consolidation, Subject: consolidation, Blocking: true,
+			Why: why + ": book more, or move a house to another consolidation", Where: "POST /v1/operations/change-consolidation"})
 	}
 	return nil
 }
 
-// grams is a weight in grams (rounded up), zero for a unit the workbench does not know.
-func grams(q kernel.Quantity) int64 {
-	factor := map[kernel.UnitCode]float64{"GRM": 1, "KGM": 1000, "TNE": 1_000_000, "LBR": 453.59237}[q.Unit]
-	return int64(math.Ceil(float64(q.Amount) * factor))
+// grams is a weight in grams (rounded up), and whether its unit is one the workbench converts; no weight is zero.
+func grams(q kernel.Quantity) (int64, bool) {
+	if q.Amount == 0 {
+		return 0, true
+	}
+	factor, ok := map[kernel.UnitCode]float64{"GRM": 1, "KGM": 1000, "TNE": 1_000_000, "LBR": 453.59237}[q.Unit]
+	return int64(math.Ceil(float64(q.Amount) * factor)), ok
 }
 
 func gramsQ(n int64) kernel.Quantity { return kernel.Quantity{Unit: "GRM", Amount: n} }
+
+func kgText(q kernel.Quantity) string { return fmt.Sprintf("%.3f kg", float64(q.Amount)/1000) }

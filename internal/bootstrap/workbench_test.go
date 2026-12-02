@@ -1,0 +1,274 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
+	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
+	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
+	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
+	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
+	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
+	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
+	"go.idp.xyz/idp-cargo/internal/kernel"
+)
+
+// The modules as the workbench reads them, with what each answers.
+type benchWorld struct {
+	consolidation phyapi.Consolidation
+	membership    map[string]string // shipment: its live consolidation
+	discrepancies []phyapi.OpenDiscrepancy
+	operations    []fulapi.ExecutionOperation
+	dates         []fulapi.DateChangeAwaitingCustomer
+	bookings      []bookapi.CarrierBooking
+	oceans        []seaapi.OceanMovement
+	oceanErr      error
+	seaPending    map[string][]seaapi.PendingItem
+	pool          string
+	poolItems     []finapi.PoolPendingItem
+	docErr        error
+}
+
+func (b *benchWorld) GetConsolidation(_ context.Context, q phyapi.GetConsolidation) (phyapi.Consolidation, error) {
+	if q.ConsolidationID != b.consolidation.ConsolidationID {
+		return phyapi.Consolidation{}, phyapi.ErrNotFound
+	}
+	return b.consolidation, nil
+}
+func (b *benchWorld) GetConsolMembership(_ context.Context, q phyapi.GetConsolMembership) (phyapi.ConsolMembership, error) {
+	c, ok := b.membership[q.ShipmentID]
+	if !ok {
+		return phyapi.ConsolMembership{}, phyapi.ErrNotFound
+	}
+	return phyapi.ConsolMembership{Live: true, Consolidation: phyapi.ConsolidationSnapshot{ConsolidationID: c}}, nil
+}
+func (b *benchWorld) GetPhysicalCostBasis(context.Context, phyapi.GetPhysicalCostBasis) (phyapi.PhysicalCostBasis, error) {
+	return phyapi.PhysicalCostBasis{}, nil
+}
+func (b *benchWorld) ListOpenDiscrepancies(_ context.Context, q phyapi.ListOpenDiscrepancies) ([]phyapi.OpenDiscrepancy, error) {
+	return slices.DeleteFunc(slices.Clone(b.discrepancies), func(d phyapi.OpenDiscrepancy) bool {
+		return (q.ConsolidationID != "" && d.ConsolidationID != q.ConsolidationID) || (q.ShipmentID != "" && d.ShipmentID != q.ShipmentID)
+	}), nil
+}
+func (b *benchWorld) GetShipmentExecution(_ context.Context, q fulapi.GetShipmentExecution) (fulapi.ShipmentExecution, error) {
+	return fulapi.ShipmentExecution{ShipmentID: q.ShipmentID}, nil
+}
+func (b *benchWorld) ListDateChangesAwaitingCustomer(_ context.Context, q fulapi.ListDateChangesAwaitingCustomer) ([]fulapi.DateChangeAwaitingCustomer, error) {
+	return slices.DeleteFunc(slices.Clone(b.dates), func(d fulapi.DateChangeAwaitingCustomer) bool {
+		return q.ConsolidationID != "" && d.ConsolidationID != q.ConsolidationID
+	}), nil
+}
+func (b *benchWorld) ListPiecesAwaitingFlight(context.Context, fulapi.ListPiecesAwaitingFlight) ([]fulapi.PiecesAwaitingFlight, error) {
+	return nil, nil
+}
+func (b *benchWorld) ListExecutionOperations(_ context.Context, q fulapi.ListExecutionOperations) ([]fulapi.ExecutionOperation, error) {
+	return slices.DeleteFunc(slices.Clone(b.operations), func(o fulapi.ExecutionOperation) bool {
+		return o.State != q.State || (q.ConsolidationID != "" && o.ConsolidationID != q.ConsolidationID) ||
+			(q.ShipmentID != "" && !slices.Contains(o.Shipments, q.ShipmentID))
+	}), nil
+}
+func (b *benchWorld) ListCapacityForConsumer(context.Context, bookapi.ListCapacityForConsumer) ([]bookapi.CarrierBooking, error) {
+	return b.bookings, nil
+}
+func (b *benchWorld) ListBookingsAwaitingCarrier(context.Context, bookapi.ListBookingsAwaitingCarrier) ([]bookapi.BookingSummary, error) {
+	return []bookapi.BookingSummary{{BookingID: "BK-9", ConsumerID: "C-9", Status: "SENT"}}, nil
+}
+func (b *benchWorld) ListCutOffsDue(context.Context, bookapi.ListCutOffsDue) ([]bookapi.CutOffDue, error) {
+	return nil, nil
+}
+func (b *benchWorld) FindAirMovementByConsolidation(context.Context, airapi.FindAirMovementByConsolidation) (airapi.AirMovement, error) {
+	return airapi.AirMovement{}, airapi.ErrNotFound
+}
+func (b *benchWorld) ListOceanMovementsByConsolidation(context.Context, seaapi.ListOceanMovementsByConsolidation) ([]seaapi.OceanMovement, error) {
+	return b.oceans, b.oceanErr
+}
+func (b *benchWorld) GetPendingItems(_ context.Context, q seaapi.GetPendingItems) ([]seaapi.PendingItem, error) {
+	return b.seaPending[q.MovementID], nil
+}
+func (b *benchWorld) ListDocumentsForConsolidation(context.Context, docapi.ListDocumentsForConsolidation) ([]docapi.DocumentSummary, error) {
+	return nil, b.docErr
+}
+func (b *benchWorld) GetPendingItemsOfMovement(context.Context, docapi.GetPendingItemsOfMovement) ([]docapi.PendingItem, error) {
+	return nil, b.docErr
+}
+func (b *benchWorld) GetConsolProfit(context.Context, finapi.GetConsolProfit) (finapi.ConsolProfit, error) {
+	if b.pool == "" {
+		return finapi.ConsolProfit{}, finapi.ErrNotFound
+	}
+	return finapi.ConsolProfit{PoolID: b.pool, State: "OPEN"}, nil
+}
+func (b *benchWorld) GetConsolCostPoolPendingItems(context.Context, finapi.GetConsolCostPoolPendingItems) ([]finapi.PoolPendingItem, error) {
+	return slices.Clone(b.poolItems), nil
+}
+
+func (b *benchWorld) bench(t *testing.T) *Workbench {
+	t.Helper()
+	w, err := NewWorkbench(b, b, b, b, b, b, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func benchAs(actor string, perms ...string) context.Context {
+	return identity.WithPrincipal(context.Background(), identity.Principal{TenantID: "T", ActorID: actor, Permissions: perms, ExpiresAt: time.Now().Add(time.Hour)})
+}
+
+func kilos(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+
+func booking(kind string, pieces int64, weight kernel.Quantity) bookapi.CarrierBooking {
+	return bookapi.CarrierBooking{BookingID: "BK-1", Kind: kind, Capacity: bookapi.CapacityVersion{Version: 1, Lines: []bookapi.CapacityLineView{{Line: 1,
+		Capacity: bookapi.Capacity{Pieces: pieces, GrossWeight: weight}}}}}
+}
+
+// The capacity is compared with the houses' plan in what the booking's kind carries: an air booking pieces and weight,
+// a co-load weight; a container booking, and a weight in a unit the workbench does not convert, are not compared and
+// raise no to-do.
+func TestTheCapacityIsComparedInWhatTheBookingCarries(t *testing.T) {
+	members := []phyapi.Member{{ShipmentID: "SH-A", Packs: 6, GrossWeight: kilos(300)}, {ShipmentID: "SH-B", Packs: 4, GrossWeight: kilos(200)}}
+	all := benchAs("ops-1", "phy:Read", "ful:Read", "book:Read")
+	for name, c := range map[string]struct {
+		booking  bookapi.CarrierBooking
+		compared string
+		short    int64 // grams
+		pieces   int64
+	}{
+		"air, short of both":             {booking(bookapi.KindAirConsol, 6, kilos(300)), ComparedPiecesAndWeight, 200_000, 4},
+		"air, enough":                    {booking(bookapi.KindAirConsol, 20, kilos(1000)), ComparedPiecesAndWeight, 0, 0},
+		"co-load, by weight":             {booking(bookapi.KindSeaLCLCoLoad, 0, kilos(450)), ComparedWeight, 50_000, 0},
+		"containers":                     {booking(bookapi.KindSeaLCLConsolEquipment, 0, kernel.Quantity{}), "", 0, 0},
+		"a unit the bench does not know": {booking(bookapi.KindAirConsol, 20, kernel.Quantity{Unit: "XYZ", Amount: 1}), "", 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeAir, Members: members},
+				bookings: []bookapi.CarrierBooking{c.booking}}
+			got, err := b.bench(t).GetConsolidationWorkbench(all, GetConsolidationWorkbench{TenantID: "T", ActorID: "ops-1", ConsolidationID: "C-1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Capacity.Compared != c.compared || got.Capacity.ShortGrossWeight.Amount != c.short || got.Capacity.ShortPieces != c.pieces ||
+				(c.compared == "") != (got.Capacity.NotCompared != "") {
+				t.Fatalf("%+v", got.Capacity)
+			}
+			short := slices.ContainsFunc(got.ToDos, func(t ToDo) bool { return t.Kind == "CAPACITY_SHORT" })
+			if short != (c.short > 0 || c.pieces > 0) {
+				t.Fatalf("the capacity to-do: %v, %+v", short, got.ToDos)
+			}
+		})
+	}
+}
+
+// A sea consolidation on two movements once a container rolled: both are shown, each house with its HBL and movement,
+// and the pending items of both are to-dos. SEA failing to answer is named, not hidden; so is DOC.
+func TestASeaConsolidationOnTwoMovements(t *testing.T) {
+	b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeSea,
+		Members: []phyapi.Member{{ShipmentID: "H01", Packs: 1, GrossWeight: kilos(100)}, {ShipmentID: "H05", Packs: 1, GrossWeight: kilos(100)}}},
+		bookings: []bookapi.CarrierBooking{booking(bookapi.KindSeaLCLConsolEquipment, 0, kernel.Quantity{})},
+		oceans: []seaapi.OceanMovement{{MovementID: "OM-1", Houses: []seaapi.House{{ShipmentID: "H01", HBL: "HBL-1"}}},
+			{MovementID: "OM-2", Houses: []seaapi.House{{ShipmentID: "H05", HBL: "HBL-5"}}}},
+		seaPending: map[string][]seaapi.PendingItem{"OM-2": {{Kind: seaapi.PendingHouseNotStuffed, Scope: seaapi.PendingScopeHouse, SubjectID: "H05", Blocking: true}}}}
+	ops := benchAs("ops-1", "phy:Read", "ful:Read", "book:Read", "sea:Read", "doc:Read")
+	got, err := b.bench(t).GetConsolidationWorkbench(ops, GetConsolidationWorkbench{TenantID: "T", ActorID: "ops-1", ConsolidationID: "C-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Movements) != 2 || got.Houses[0].HouseBill != "HBL-1" || got.Houses[0].MovementID != "OM-1" || got.Houses[1].HouseBill != "HBL-5" ||
+		got.Houses[1].MovementID != "OM-2" || got.Capacity.NotCompared == "" || len(got.Unavailable) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if i := slices.IndexFunc(got.ToDos, func(t ToDo) bool { return t.Module == "SEA" }); i < 0 || got.ToDos[i].ShipmentID != "H05" || got.ToDos[i].Role != RoleWarehouse {
+		t.Fatalf("SEA's to-dos: %+v", got.ToDos)
+	}
+	b.oceanErr, b.docErr = errors.New("sea is down"), errors.New("doc is down")
+	got, err = b.bench(t).GetConsolidationWorkbench(ops, GetConsolidationWorkbench{TenantID: "T", ActorID: "ops-1", ConsolidationID: "C-1"})
+	if err != nil || len(got.Movements) != 0 || fmt.Sprint(got.Unavailable) != "[SEA: sea is down DOC: doc is down]" {
+		t.Fatalf("SEA and DOC down: %v %+v", err, got)
+	}
+}
+
+// The list by shipment finds an operation that includes the shipment wherever it stands among the operation's; the
+// tenant's list carries FUL's dates awaiting the customer; a shipment in no consolidation lists neither the tenant's
+// bookings nor other consolidations' discrepancies; the module and role filters refuse values they do not know.
+func TestTheToDosByShipmentAndOfTheTenant(t *testing.T) {
+	b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeAir},
+		membership: map[string]string{"SH-A": "C-1", "SH-B": "C-1"},
+		operations: []fulapi.ExecutionOperation{{OperationID: "OP-1", Kind: "BOOKING_CHANGE", State: fulapi.OperationStopped, ConsolidationID: "C-1",
+			Shipments: []string{"SH-A", "SH-B"}}},
+		dates:         []fulapi.DateChangeAwaitingCustomer{{ShipmentID: "SH-A", ConsolidationID: "C-1"}, {ShipmentID: "SH-Z", ConsolidationID: "C-7"}},
+		discrepancies: []phyapi.OpenDiscrepancy{{ConsolidationID: "C-7", ExecutionID: "X-7", DiscrepancyNo: 1, Kind: "SHORT"}}}
+	w := b.bench(t)
+	ops := benchAs("ops-1", Roles["ops"]...)
+	list := func(q ListToDos) []string {
+		t.Helper()
+		q.TenantID, q.ActorID = "T", "ops-1"
+		l, err := w.ListToDos(ops, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, i := range l.Items {
+			out = append(out, i.Module+":"+i.Kind+":"+i.ShipmentID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	for name, c := range map[string]struct {
+		q    ListToDos
+		want string
+	}{
+		"SH-B, the operation's second": {ListToDos{ShipmentID: "SH-B"}, "[FUL:ONE_STEP_STOPPED:SH-B]"},
+		"SH-A":                         {ListToDos{ShipmentID: "SH-A"}, "[FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-A FUL:ONE_STEP_STOPPED:SH-A]"},
+		"the tenant, the operator's": {ListToDos{Role: "OPS"}, "[BOOK:AWAITING_CARRIER: FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-A FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-Z " +
+			"FUL:ONE_STEP_STOPPED:SH-A PHY:SHORT:]"},
+		"SH-Q, in no consolidation": {ListToDos{ShipmentID: "SH-Q"}, "[]"},
+	} {
+		if got := list(c.q); fmt.Sprint(got) != c.want {
+			t.Errorf("%s: %v, want %s", name, got, c.want)
+		}
+	}
+	for _, q := range []ListToDos{{Module: "AIR"}, {Role: "manager"}} {
+		q.TenantID, q.ActorID = "T", "ops-1"
+		if _, err := w.ListToDos(ops, q); !errors.Is(err, fulapi.ErrRejected) {
+			t.Errorf("%+v: %v", q, err)
+		}
+	}
+}
+
+// FIN's pool items that fall to the operator carry no amount and are listed to the operator, who holds fin:Read; the
+// pool and finance's own items need fin:ReadProfit, and are named as left out.
+func TestTheOperatorSeesFINsItemsForTheOperator(t *testing.T) {
+	b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeAir}, pool: "POOL-1",
+		poolItems: []finapi.PoolPendingItem{{Kind: "CONTAINER_IN_REWORK", UnitNo: 2, Actor: "OPERATIONS", Message: "container 2 is in rework"},
+			{Kind: "LINE_NOT_APPORTIONED", LineNo: 3, Actor: "FINANCE", Message: "line 3", Amount: kernel.Money{Currency: "CNY", Minor: 30_000}}}}
+	w := b.bench(t)
+	for _, c := range []struct {
+		who, want, omitted string
+		pool               bool
+		perms              []string
+	}{
+		{"ops-1", "[FIN:CONTAINER_IN_REWORK:ops]", "FIN:ReadProfit", false, Roles["ops"]},
+		{"fin-1", "[FIN:CONTAINER_IN_REWORK:ops FIN:LINE_NOT_APPORTIONED:finance]", "", true, []string{"phy:Read", "ful:Read", "fin:ReadProfit"}},
+		{"wh-1", "[]", "FIN", false, []string{"phy:Read", "ful:Read"}},
+	} {
+		got, err := w.GetConsolidationWorkbench(benchAs(c.who, c.perms...), GetConsolidationWorkbench{TenantID: "T", ActorID: c.who, ConsolidationID: "C-1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var items []string
+		for _, i := range got.ToDos {
+			if i.Module == "FIN" {
+				items = append(items, i.Module+":"+i.Kind+":"+i.Role)
+			}
+		}
+		slices.Sort(items)
+		if fmt.Sprint(items) != c.want || (got.Pool != nil) != c.pool || (c.omitted != "") != slices.Contains(got.Omitted, c.omitted) {
+			t.Errorf("%s: %v, pool %v, omitted %v", c.who, items, got.Pool, got.Omitted)
+		}
+	}
+}

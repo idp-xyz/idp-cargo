@@ -1168,15 +1168,11 @@
           "mode": {
             "type": "string"
           },
-          "movement": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/bootstrap.WorkbenchMovement"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "movements": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.WorkbenchMovement"
+            },
+            "type": "array"
           },
           "omitted": {
             "items": {
@@ -1208,6 +1204,18 @@
           "to_dos": {
             "items": {
               "$ref": "#/components/schemas/bootstrap.ToDo"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "type": "string"
             },
             "type": "array"
           }
@@ -1266,6 +1274,12 @@
           "shipment_id": {
             "type": "string"
           },
+          "shipments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "since": {
             "format": "date-time",
             "type": "string"
@@ -1299,6 +1313,18 @@
           },
           "scope": {
             "type": "string"
+          },
+          "truncated": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unavailable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -1312,6 +1338,9 @@
           "capacity_version": {
             "format": "int64",
             "type": "integer"
+          },
+          "kind": {
+            "type": "string"
           },
           "lines": {
             "items": {
@@ -1345,6 +1374,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "compared": {
+            "type": "string"
+          },
+          "not_compared": {
+            "type": "string"
+          },
           "planned_gross_weight": {
             "$ref": "#/components/schemas/kernel.Quantity"
           },
@@ -1365,6 +1400,12 @@
       "bootstrap.WorkbenchCapacityLine": {
         "additionalProperties": false,
         "properties": {
+          "equipment": {
+            "items": {
+              "$ref": "#/components/schemas/book.Equipment"
+            },
+            "type": "array"
+          },
           "gross_weight": {
             "$ref": "#/components/schemas/kernel.Quantity"
           },
@@ -1375,6 +1416,9 @@
           "pieces": {
             "format": "int64",
             "type": "integer"
+          },
+          "volume": {
+            "$ref": "#/components/schemas/kernel.Quantity"
           }
         },
         "type": "object"
@@ -1418,6 +1462,9 @@
           "loaded_packs": {
             "format": "int64",
             "type": "integer"
+          },
+          "movement_id": {
+            "type": "string"
           },
           "offloaded_packs": {
             "format": "int64",
@@ -16183,6 +16230,58 @@
         "x-permission": "sea:Read"
       }
     },
+    "/v1/consolidations/{consolidation_id}/ocean-movements": {
+      "get": {
+        "operationId": "sea.ListOceanMovementsByConsolidation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "consolidation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/sea.OceanMovement"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Every ocean movement in force of the consolidation",
+        "tags": [
+          "sea"
+        ],
+        "x-calls": "ListOceanMovementsByConsolidation",
+        "x-permission": "sea:Read"
+      }
+    },
     "/v1/consolidations/{consolidation_id}/reconcile": {
       "post": {
         "operationId": "phy.ReconcileConsolidation",
@@ -29489,7 +29588,7 @@
             "description": "a problem"
           }
         },
-        "summary": "Abandon a one-step operation that is not done, with a reason (whoever asked for it)",
+        "summary": "Abandon a one-step operation that is not done and not being sent, with a reason (whoever asked for it, or on their behalf someone granted ful:AbandonOthersExecutionOperation by name)",
         "tags": [
           "ful"
         ],

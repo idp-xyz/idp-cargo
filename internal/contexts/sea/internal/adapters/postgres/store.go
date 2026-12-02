@@ -503,15 +503,15 @@ func (s MovementStore) writeAdded(ctx context.Context, q bentopg.Executor, m *se
 	return nil
 }
 
-// ByConsolidation finds the consolidation's movements in force, OPEN or FINAL (V2.114), at most two: since V2.105 a
-// consolidation may sail on one per booking line.
+// ByConsolidation finds the consolidation's movements in force, OPEN or FINAL (V2.114), in id order, at most 50: since
+// V2.105 a consolidation may sail on one per booking line.
 func (s MovementStore) ByConsolidation(ctx context.Context, tenant sea.TenantID, consolidation string) ([]sea.MovementID, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	rows, err := q.Query(ctx, `SELECT movement_id FROM cargo_sea.ocean_movement WHERE tenant_id=$1 AND consolidation_id=$2 AND state<>'CANCELLED'
-        ORDER BY movement_id LIMIT 2`, string(tenant), consolidation)
+        ORDER BY movement_id LIMIT 50`, string(tenant), consolidation)
 	if err != nil {
 		return nil, err
 	}

@@ -22,8 +22,8 @@ import (
 //   - admin: the customer's administrator: master data (parties, roles, legal entities), and the owner's confirmation
 //     of an onboarding.
 //   - consultant: the implementation consultant who proposes an onboarding.
-//   - ops-supervisor (since V2.116): the operator's supervisor: as the operator, and by name the abandonment of a stopped
-//     one-step operation someone else asked for, when that person is away (the owner's decision of 2026-12-02).
+//   - ops-supervisor (since V2.116): the operator's supervisor: as the operator, and by name the abandonment of a one-step
+//     operation someone else asked for, not done and not being sent, when that person is away (the owner's decision of 2026-12-02).
 var Roles = map[string][]string{
 	"ops": {"org:Read", "org:AddPartyAddress", "org:ChangePartyAddress", "org:DeactivatePartyAddress", "org:SetDefaultPartyAddress",
 		"org:AddPartyContact", "org:ChangePartyContact", "org:DeactivatePartyContact", "org:SetDefaultPartyContact", "org:ReadPartyContacts",

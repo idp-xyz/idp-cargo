@@ -74,8 +74,9 @@ func TestTheWorkbenchAndTheToDosWithEveryContext(t *testing.T) {
 	if len(bench.Bookings) != 1 || bench.Bookings[0].CapacityVersion != 3 || bench.Capacity.ShortGrossWeight.Amount != 300_000 || bench.Capacity.ShortPieces != 6 {
 		t.Fatalf("C-1's capacity: %+v %+v", bench.Bookings, bench.Capacity)
 	}
-	if bench.Movement == nil || bench.Movement.MovementID != "AM-1" || bench.Movement.MasterBill != "781-12345675" || len(bench.Omitted) != 0 {
-		t.Fatalf("C-1's movement: %+v, omitted %v", bench.Movement, bench.Omitted)
+	if len(bench.Movements) != 1 || bench.Movements[0].MovementID != "AM-1" || bench.Movements[0].MasterBill != "781-12345675" || bench.Houses[0].MovementID != "AM-1" ||
+		len(bench.Omitted) != 0 || len(bench.Unavailable) != 0 || bench.Capacity.Compared != ComparedPiecesAndWeight {
+		t.Fatalf("C-1's movement: %+v, omitted %v, unavailable %v", bench.Movements, bench.Omitted, bench.Unavailable)
 	}
 	kinds := func(items []ToDo) []string {
 		var out []string
@@ -104,7 +105,7 @@ func TestTheWorkbenchAndTheToDosWithEveryContext(t *testing.T) {
 		"of SH-B, its consolidation found": {ListToDos{ShipmentID: "SH-B"}, "[BOOK:CAPACITY_SHORT: FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-B FUL:ONE_STEP_STOPPED:SH-B]"},
 		"of FUL in C-1":                    {ListToDos{ConsolidationID: "C-1", Module: "FUL"}, "[FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-A FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-B FUL:ONE_STEP_STOPPED:SH-B]"},
 		"for documentation in C-1":         {ListToDos{ConsolidationID: "C-1", Role: RoleDocs}, "[]"},
-		"of the tenant":                    {ListToDos{}, "[FUL:ONE_STEP_STOPPED:SH-B]"},
+		"of the tenant":                    {ListToDos{}, "[FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-A FUL:DATE_CHANGE_AWAITING_CUSTOMER:SH-B FUL:ONE_STEP_STOPPED:SH-B]"},
 	} {
 		if got := list(c.q); fmt.Sprint(got) != c.want {
 			t.Errorf("%s: %v, want %s", name, got, c.want)
@@ -114,7 +115,7 @@ func TestTheWorkbenchAndTheToDosWithEveryContext(t *testing.T) {
 	// a person who may read only PHY and FUL: the rest left out; without FUL, no workbench
 	clerk := identity.WithPrincipal(ctx, identity.Principal{TenantID: d.tenant, ActorID: "clerk-1", Permissions: []string{"phy:Read", "ful:Read"}})
 	if b, err := w.GetConsolidationWorkbench(clerk, GetConsolidationWorkbench{TenantID: d.tenant, ActorID: "clerk-1", ConsolidationID: "C-1"}); err != nil ||
-		fmt.Sprint(b.Omitted) != "[BOOK AIR DOC FIN]" || len(b.Bookings) != 0 || b.Houses[0].HouseBill != "" || b.Movement != nil {
+		fmt.Sprint(b.Omitted) != "[AIR BOOK FIN DOC]" || len(b.Bookings) != 0 || b.Houses[0].HouseBill != "" || len(b.Movements) != 0 {
 		t.Fatalf("the clerk's workbench: %v %+v", err, b)
 	}
 	stranger := identity.WithPrincipal(ctx, identity.Principal{TenantID: d.tenant, ActorID: "wh-9", Permissions: []string{"phy:Read"}})
