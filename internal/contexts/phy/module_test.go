@@ -203,6 +203,8 @@ func TestClassifyMapsCausesToAPIKinds(t *testing.T) {
 		{domain.ErrLiveLoadLines, api.ErrRejected},
 		{domain.ErrLotInForce, api.ErrRejected},
 		{domain.ErrEvidenceReused, api.ErrRejected},
+		{domain.ErrNotTakenBack, api.ErrRejected},
+		{domain.ErrLotTenderPending, api.ErrRejected},
 		{domain.ErrNotReconciled, api.ErrRejected},
 		{domain.ErrHoldNotReleasable, api.ErrRejected},
 	} {

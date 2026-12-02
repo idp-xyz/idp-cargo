@@ -5,6 +5,7 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -405,21 +406,33 @@ func TestTheOffloadedPiecesAreReplannedOnAnotherMasterWithEveryContext(t *testin
 		return `UPDATE cargo_phy.membership_entry SET end_kind='REFRESHED', ended_by='rogue', ended_at=now(), end_entered_at=now(), successor_no=entry_no+1
           WHERE tenant_id=$1 AND shipment_id='` + shipment + `' AND ended_at IS NULL`
 	}
+	successor := func(consolidation, packs, predecessor string) string {
+		return `INSERT INTO cargo_phy.membership_entry (tenant_id,shipment_id,stage,entry_no,consolidation_id,start_kind,predecessor_no,ful_revision,
+              plan_version,packs,gross_weight_unit,gross_weight,attached_by,attached_at,entered_at)
+              SELECT tenant_id,shipment_id,stage,entry_no+1,` + consolidation + `,'REFRESHED',` + predecessor + `,ful_revision+1,plan_version+1,` + packs + `,
+                gross_weight_unit,gross_weight,'rogue',now(),now()
+              FROM cargo_phy.membership_entry WHERE tenant_id=$1 AND shipment_id='SH-A' AND end_kind='REFRESHED' AND ended_by='rogue'`
+	}
+	d.consolidation("C-9", d.departs.Add(30*time.Hour), 24)
 	for _, tc := range []struct {
-		why, constraint string
-		sqls            []string
+		why         string
+		constraints []string
+		sqls        []string
 	}{
-		{"a house with nothing taken back stays frozen", "membership_entry_frozen", []string{end("SH-B")}},
-		{"a refresh plans fewer packs than the entry it continues, exactly those still loaded", "membership_entry_closed_refresh", []string{end("SH-A"),
-			`INSERT INTO cargo_phy.membership_entry (tenant_id,shipment_id,stage,entry_no,consolidation_id,start_kind,predecessor_no,ful_revision,plan_version,
-              packs,gross_weight_unit,gross_weight,attached_by,attached_at,entered_at)
-              SELECT tenant_id,shipment_id,stage,entry_no+1,consolidation_id,'REFRESHED',entry_no,ful_revision+1,plan_version+1,packs,gross_weight_unit,
-                gross_weight,'rogue',now(),now()
-              FROM cargo_phy.membership_entry WHERE tenant_id=$1 AND shipment_id='SH-A' AND end_kind='REFRESHED' AND ended_by='rogue'`}},
+		{"a house with nothing taken back stays frozen", []string{"membership_entry_frozen"}, []string{end("SH-B")}},
+		{"a refresh plans fewer packs than the entry it continues", []string{"membership_entry_closed_refresh"},
+			[]string{end("SH-A"), successor("consolidation_id", "packs", "entry_no")}},
+		{"a refresh plans exactly the packs still loaded", []string{"membership_entry_closed_refresh"},
+			[]string{end("SH-A"), successor("consolidation_id", "packs+1", "entry_no")}},
+		{"an entry ended as REFRESHED has its successor", []string{"membership_entry_successor_present"}, []string{end("SH-A")}},
+		{"a refresh is continued in the same consolidation", []string{"membership_entry_successor_present"},
+			[]string{end("SH-A"), successor("'C-9'", "packs-1", "entry_no")}},
+		{"a refresh continues the entry that names it", []string{"membership_entry_closed_refresh", "membership_entry_successor_present"},
+			[]string{end("SH-A"), successor("consolidation_id", "packs", "1")}},
 	} {
 		var pgErr *pgconn.PgError
-		if err := d.raw(tc.sqls...); !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != tc.constraint {
-			t.Errorf("%s: %v, want %s", tc.why, err, tc.constraint)
+		if err := d.raw(tc.sqls...); !errors.As(err, &pgErr) || pgErr.Code != "23514" || !slices.Contains(tc.constraints, pgErr.ConstraintName) {
+			t.Errorf("%s: %v, want one of %v", tc.why, err, tc.constraints)
 		}
 	}
 	d.must(d.phy.ResolveLoadingDiscrepancy(ctx, phyapi.ResolveLoadingDiscrepancy{CommandID: "accept-offload", TenantID: tenant, ActorID: "ops-1",

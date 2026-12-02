@@ -63,3 +63,26 @@ func TestAHouseIsRefreshedToWhatFlewAfterPiecesAreTakenBack(t *testing.T) {
 		t.Fatalf("an open consolidation: %v", err)
 	}
 }
+
+// V2.112, after the review: a lot whose packs are tendered in an air consolidation that is closed and not yet reconciled
+// does not close (the airline may still offload some, and they are taken back into it); an open or reconciled one, or a
+// lot with nothing loaded there, does.
+func TestALotStaysOpenWhileItsTenderIsPending(t *testing.T) {
+	c := airConsol(t, "C-1")
+	if err := TenderPending(c, 6); err != nil {
+		t.Fatalf("an open consolidation: %v", err)
+	}
+	m, _ := NewMembership("T", "SH-1")
+	if err := errors.Join(m.Attach(c, intent("SH-1", 1), "ops", t0.Add(time.Hour)), c.Close(scopes(1), t0.Add(time.Hour), "", "ops", t0.Add(2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if err := TenderPending(c, 6); !errors.Is(err, ErrLotTenderPending) {
+		t.Fatalf("a closed air consolidation: %v", err)
+	}
+	if err := TenderPending(c, 0); err != nil {
+		t.Fatalf("nothing of the lot loaded there: %v", err)
+	}
+	if err := TenderPending(nil, 6); err != nil {
+		t.Fatalf("no consolidation: %v", err)
+	}
+}

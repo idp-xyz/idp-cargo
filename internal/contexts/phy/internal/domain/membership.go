@@ -233,11 +233,14 @@ func leaving(c *Consolidation, rework *ReworkRef, lastReversed, at time.Time) (R
 // the forwarder re-plans them on another master, as a shipment of their own (F1), while the house keeps what flew. The
 // plan keeps the house as it was (planned, the consolidation's mode, route and legal entity) at a newer version, for
 // exactly the packs still loaded in the consolidation, fewer than the entry planned; takenBack is the house's packs taken
-// back from the carrier (OFFLOADED_BY_FORWARDER) in the consolidation's closed load executions. The window is not
-// checked: the house was tendered already. The live entry ends as REFRESHED and a new one freezes the plan.
+// back from the carrier (OFFLOADED_BY_FORWARDER) after the tender of one of the consolidation's load executions was
+// closed. The window is not checked: the house was tendered already. An air consolidation only. The live entry ends as REFRESHED and a new one freezes the plan.
 func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, loaded, takenBack int64, by string, at time.Time) error {
 	if c.Current().State != StateClosed {
 		return fmt.Errorf("%w: a house of an open consolidation is refreshed as FUL plans it", ErrInvalidTransition)
+	}
+	if c.state.Kind != KindAirConsol { // the owner's decision is for air; a sea co-load's documents were not analysed for it
+		return fmt.Errorf("%w: a house of a closed %s consolidation is not refreshed after a take-back", ErrInvalidTransition, c.state.Kind)
 	}
 	i, err := m.liveIn(c)
 	if err != nil {

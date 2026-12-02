@@ -39,6 +39,7 @@ var (
 	ErrConservation     = errors.New("phy: CONSERVATION_VIOLATION: loaded packs would exceed received packs or the plan")
 	ErrExecutionsClosed = errors.New("phy: a load execution of the consolidation is closed; it cannot reopen")
 	ErrNotReconciled    = errors.New("phy: the consolidation's houses are not reconciled")
+	ErrLotTenderPending = errors.New("phy: the lot's packs are tendered to the airline in a consolidation not reconciled yet; the airline may still offload them, so the lot closes once the consolidation is reconciled")
 )
 
 // Facility is a place cargo is received or tendered at: the UN/LOCODE of the place and the facility's code
@@ -483,6 +484,16 @@ func (l *CargoLot) Close(loaded, shipmentLoaded int64, i LoadIntent, by string, 
 	}
 	l.state.State, l.state.ClosedBy, l.state.ClosedAt = LotClosed, by, at.UTC()
 	l.record(eventCargoLotClosed, at, 0)
+	return nil
+}
+
+// TenderPending refuses closing a lot whose packs are loaded in an air consolidation that is CLOSED, its tender handed to
+// the airline and not yet reconciled (V2.112): the airline may still offload some, and the forwarder takes them back
+// from the terminal into the lot.
+func TenderPending(c *Consolidation, loaded int64) error {
+	if c != nil && loaded > 0 && c.state.Kind == KindAirConsol && c.Current().State == StateClosed {
+		return fmt.Errorf("%w: %s", ErrLotTenderPending, c.ID())
+	}
 	return nil
 }
 

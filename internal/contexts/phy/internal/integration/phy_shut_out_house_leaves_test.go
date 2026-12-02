@@ -262,10 +262,10 @@ func TestAHouseOfAnAirConsolidationWithNoReworkStaysFrozen(t *testing.T) {
 func TestTheDatabaseRulesOfAHouseShutOut(t *testing.T) {
 	f := shutOutDay(t, false)
 	at := "attached_at + interval '10 hours'"
-	// no live packs, no reworks anywhere: the end with no rework is accepted, as a detach and as a transfer (the
-	// successor's entry is the domain's: nothing here inserts it)
+	// no live packs, no reworks anywhere: the end with no rework is accepted as a detach; as a transfer it needs its
+	// successor at commit since V2.112 (membership_entry_successor_present), and nothing here inserts it
 	f.accepted(t, "H04 ends as DETACHED with no rework", endEntry("H04", 1, "DETACHED", "", 0, at))
-	f.accepted(t, "H04 ends as TRANSFERRED with no rework", endEntry("H04", 1, "TRANSFERRED", "", 0, at))
+	f.refused(t, "H04 ends as TRANSFERRED with no successor", "23514", "membership_entry_successor_present", endEntry("H04", 1, "TRANSFERRED", "", 0, at))
 	// the rule of the rework: an end that names one, where the house was unloaded by none, is refused
 	f.refused(t, "H04 naming a rework that does not exist", "23514", "membership_entry_rework_link", endEntry("H04", 1, "DETACHED", "X-1", 1, at))
 	f.refused(t, "H04 naming a rework of an execution that does not exist", "23514", "membership_entry_rework_link",
