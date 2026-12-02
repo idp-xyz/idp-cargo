@@ -454,6 +454,15 @@ func (m *Module) GetPendingItems(ctx context.Context, q api.GetPendingItems) ([]
 	return out, nil
 }
 
+// FindOceanMovementByConsolidation answers the consolidation's open movement (V2.114).
+func (m *Module) FindOceanMovementByConsolidation(ctx context.Context, q api.FindOceanMovementByConsolidation) (api.OceanMovement, error) {
+	read, err := m.reads(q.TenantID).ByConsolidation(ctx, domain.TenantID(q.TenantID), q.ConsolidationID)
+	if err != nil {
+		return api.OceanMovement{}, classify(err)
+	}
+	return attachVisits(view(read.Movement, read.Revision), read.Visits), nil
+}
+
 func (m *Module) FindOceanMovementByMasterBill(ctx context.Context, q api.FindOceanMovementByMasterBill) (api.OceanMovement, error) {
 	read, err := m.reads(q.TenantID).ByMasterBill(ctx, domain.TenantID(q.TenantID), q.IssuerPartyID, q.Number)
 	if err != nil {

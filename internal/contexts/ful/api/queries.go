@@ -118,22 +118,25 @@ type LoadIntentPart struct {
 // recorded the shipment attached to on the stage, with the PHY membership entry; empty when none. PHY compares
 // PlanVersion, not Revision, with what it verified: recording the attachment moves the revision, not the plan.
 type LoadIntent struct {
-	TenantID          string
-	ShipmentID        string
-	Revision          int64
-	Status            string // StatusDraft, StatusPlanned or StatusCancelled
-	PlanVersion       int
-	ConfirmedVersion  int
-	CustomerPartyID   string
-	LegalEntityID     string
-	TransportMode     string
-	ContainerMode     string // N1-PHY OD-9: LCL or FCL on SEA, LOOSE on AIR; empty when not planned
-	Origin            kernel.LocationCode
-	Destination       kernel.LocationCode
-	OriginIATA        string
-	DestinationIATA   string
-	LocationEdition   string
-	DepartureWindow   kernel.ValidityInterval
+	TenantID         string
+	ShipmentID       string
+	Revision         int64
+	Status           string // StatusDraft, StatusPlanned or StatusCancelled
+	PlanVersion      int
+	ConfirmedVersion int
+	CustomerPartyID  string
+	LegalEntityID    string
+	TransportMode    string
+	ContainerMode    string // N1-PHY OD-9: LCL or FCL on SEA, LOOSE on AIR; empty when not planned
+	Origin           kernel.LocationCode
+	Destination      kernel.LocationCode
+	OriginIATA       string
+	DestinationIATA  string
+	LocationEdition  string
+	DepartureWindow  kernel.ValidityInterval
+	// AgreedWindow (V2.114) is the window the customer agreed to (V2.110): DepartureWindow widened to the departures the
+	// customer accepted. PHY admits a house to a consolidation by it.
+	AgreedWindow      kernel.ValidityInterval
 	Packs             int64
 	GrossWeight       kernel.Quantity
 	Volume            kernel.Quantity
@@ -457,4 +460,66 @@ type ExecutionQueries interface {
 	GetShipmentExecution(ctx context.Context, q GetShipmentExecution) (ShipmentExecution, error)
 	ListDateChangesAwaitingCustomer(ctx context.Context, q ListDateChangesAwaitingCustomer) ([]DateChangeAwaitingCustomer, error)
 	ListPiecesAwaitingFlight(ctx context.Context, q ListPiecesAwaitingFlight) ([]PiecesAwaitingFlight, error)
+}
+
+// GetExecutionOperation asks for a one-step operation's record (V2.114).
+type GetExecutionOperation struct {
+	TenantID    string
+	OperationID string
+}
+
+// ListExecutionOperations lists one-step operations by id after After, at most Limit (1 to 100, default 50): of one
+// State, one consolidation (either side of a change) or one shipment when given. The to-do list asks for the STOPPED
+// and the RUNNING ones.
+type ListExecutionOperations struct {
+	TenantID        string
+	State           string
+	ConsolidationID string
+	ShipmentID      string
+	After           string
+	Limit           int
+}
+
+// ExecutionOperation is a one-step operation's record: what was asked, by whom, the steps and how far each went, and
+// NextStep, the first step not done (0 when every step is), where a STOPPED operation stopped.
+type ExecutionOperation struct {
+	TenantID          string
+	OperationID       string
+	Revision          int64
+	Kind              string
+	State             string
+	RequestSHA256     string
+	RequestedBy       string
+	RequestedAt       time.Time
+	ConsolidationID   string
+	ToConsolidationID string
+	BookingID         string
+	Shipments         []string
+	Steps             []ExecutionOperationStep
+	NextStep          int
+	AbandonedBy       string
+	AbandonReason     string
+	AbandonedAt       time.Time
+}
+
+// ExecutionOperationStep is a step of a one-step operation: the module, command and subject, its state and attempt,
+// the command issued for it (id and payload) and for whom, and the module's refusal of the latest attempt.
+type ExecutionOperationStep struct {
+	No        int
+	Module    string
+	Command   string
+	Subject   string
+	State     string
+	Attempt   int
+	CommandID string
+	Payload   string
+	IssuedBy  string
+	IssuedAt  time.Time
+	Refusal   string
+	ChangedAt time.Time
+}
+
+type ExecutionOperationQueries interface {
+	GetExecutionOperation(context.Context, GetExecutionOperation) (ExecutionOperation, error)
+	ListExecutionOperations(context.Context, ListExecutionOperations) ([]ExecutionOperation, error)
 }

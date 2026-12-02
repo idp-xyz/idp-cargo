@@ -12,6 +12,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/contexts/doc"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin"
 	"go.idp.xyz/idp-cargo/internal/contexts/ful"
+	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/org"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy"
@@ -26,13 +27,13 @@ import (
 
 // apiRegistrars are the registrars the API serves, in the order they register.
 func apiRegistrars(r *rate.Module, s *sea.Module, f *fin.Module, o *org.Module, c *com.Module, u *ful.Module, y *phy.Module,
-	b *book.Module, a *air.Module, d *doc.Module, onboarding *Onboarding) []transport.Registrar {
-	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, platformRoutes{onboarding}}
+	b *book.Module, a *air.Module, d *doc.Module, onboarding *Onboarding, oneStep *OneStep) []transport.Registrar {
+	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, platformRoutes{onboarding}, oneStepRoutes{oneStep}}
 }
 
 // APIRoutes answers the API's route table.
 func APIRoutes() []httpapi.Op {
-	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)...)
+	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)...)
 }
 
 // platformRoutes are the routes of what only the platform composes: a customer's onboarding, which ORG records and FIN
@@ -83,11 +84,42 @@ func (p platformRoutes) RegisterHTTP(r *httpapi.Routes) {
 		"The consultant who proposed it, or the owner, withdraws an onboarding that waits"), platform(p.o.WithdrawOnboarding))
 }
 
+// oneStepRoutes are the platform's one-step operations (V2.114). The request's Idempotency-Key is the operation's id:
+// sent again, the same request finishes it. The answer is the operation's record, DONE or STOPPED at a step with the
+// module's refusal; FUL answers the records (GET /v1/operations) and their abandonment.
+type oneStepRoutes struct{ o *OneStep }
+
+func (p oneStepRoutes) RegisterHTTP(r *httpapi.Routes) {
+	op := func(path, calls, summary string) httpapi.Op {
+		return httpapi.Op{Path: path, Context: "platform", Calls: calls, Summary: summary}
+	}
+	httpapi.Command(r, fulKinds, op("/v1/operations/attach-house", "AttachHouseInOneStep",
+		"Attach a house in one step: PHY attaches it, FUL records it, AIR or SEA associates its house bill; each step needs its own permission"), oneStep(p.o, (*OneStep).AttachHouse))
+	httpapi.Command(r, fulKinds, op("/v1/operations/change-consolidation", "ChangeConsolidationInOneStep",
+		"Move a house to another consolidation in one step, its house bill number kept; each step needs its own permission"), oneStep(p.o, (*OneStep).ChangeConsolidation))
+	httpapi.Command(r, fulKinds, op("/v1/operations/follow-booking-change", "FollowBookingChangeInOneStep",
+		"Record the carrier's change of a booking and follow it: BOOK, then AIR or SEA, then FUL for every house; each step needs its own permission"), oneStep(p.o, (*OneStep).FollowBookingChange))
+}
+
+// oneStep calls a one-step operation, refusing a request before anything is recorded with FUL's kinds.
+func oneStep[C any](o *OneStep, call func(*OneStep, context.Context, C) (fulapi.ExecutionOperation, error)) func(context.Context, C) (fulapi.ExecutionOperation, error) {
+	return func(ctx context.Context, c C) (fulapi.ExecutionOperation, error) {
+		out, err := call(o, ctx, c)
+		if errors.Is(err, ErrOneStepRequest) && !errors.Is(err, fulapi.ErrUnauthorized) && !errors.Is(err, fulapi.ErrIdempotencyConflict) {
+			err = fmt.Errorf("%w: %w", fulapi.ErrRejected, err)
+		}
+		return out, err
+	}
+}
+
+var fulKinds = httpapi.Errors{Unauthenticated: fulapi.ErrUnauthenticated, Unauthorized: fulapi.ErrUnauthorized, NotFound: fulapi.ErrNotFound,
+	Conflict: fulapi.ErrConflict, IdempotencyConflict: fulapi.ErrIdempotencyConflict, Rejected: fulapi.ErrRejected}
+
 var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauthorized: orgapi.ErrUnauthorized, NotFound: orgapi.ErrNotFound,
 	Conflict: orgapi.ErrConflict, IdempotencyConflict: orgapi.ErrIdempotencyConflict, Rejected: orgapi.ErrRejected}
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes.
-const APIVersion = "2.111"
+const APIVersion = "2.114"
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {

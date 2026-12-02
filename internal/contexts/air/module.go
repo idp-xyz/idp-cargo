@@ -217,6 +217,15 @@ func (m *Module) FindAirMovementByMAWB(ctx context.Context, q api.FindAirMovemen
 	return view(mv, revision), nil
 }
 
+// FindAirMovementByConsolidation answers the consolidation's open movement (V2.114).
+func (m *Module) FindAirMovementByConsolidation(ctx context.Context, q api.FindAirMovementByConsolidation) (api.AirMovement, error) {
+	mv, revision, err := m.reads(q.TenantID).ByConsolidation(ctx, domain.TenantID(q.TenantID), q.ConsolidationID)
+	if err != nil {
+		return api.AirMovement{}, classify(err)
+	}
+	return view(mv, revision), nil
+}
+
 func (m *Module) FindHouseWaybill(ctx context.Context, q api.FindHouseWaybill) (api.HouseWaybillRef, error) {
 	reg, err := m.reads(q.TenantID).HouseWaybill(ctx, domain.TenantID(q.TenantID), q.LegalEntityID, q.HAWB)
 	if err != nil {

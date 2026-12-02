@@ -81,6 +81,7 @@ type MovementStore interface {
 	// InsertCarrierFacts writes facts added since the movement was loaded, without moving its revision.
 	InsertCarrierFacts(context.Context, *sea.Movement) error
 	ByMasterBill(ctx context.Context, tenant sea.TenantID, issuer, number string) (sea.MovementID, bool, error)
+	ByConsolidation(ctx context.Context, tenant sea.TenantID, consolidation string) (sea.MovementID, bool, error)
 }
 
 // SeriesStore reads and writes HBL series, which never change once registered.

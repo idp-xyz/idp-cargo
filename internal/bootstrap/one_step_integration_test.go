@@ -1,0 +1,375 @@
+//go:build integration
+
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
+	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
+	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
+	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
+	"go.idp.xyz/idp-cargo/internal/kernel"
+)
+
+// The one-step operations of stage 4 (V2.114) with every context, on PostgreSQL. Three air consolidations from PVG to
+// JFK, each booked with MU and with its open movement: C-1 (AM-1) departs 6 hours after the houses' windows open, C-2
+// (AM-2) 12 hours after, C-3 (AM-3) 60 hours after, outside the 48-hour windows. SH-A and SH-B are in C-1 with their HAWBs
+// and their main carriage linked to BK-1; SH-C is planned. The operator ops-1 holds every permission of the steps.
+
+type oneStepDay struct {
+	*offloadDay
+	ops     context.Context // ops-1's identity
+	modules OneStepModules
+}
+
+// OneStepModules are the modules a test runs the operations on; a test wraps one to make it refuse or lose an answer.
+type OneStepModules struct {
+	PHY OneStepPHY
+	FUL OneStepFUL
+	AIR OneStepAIR
+	SEA OneStepSEA
+}
+
+func newOneStepDay(t *testing.T, prefix string) *oneStepDay {
+	t.Helper()
+	ctx := context.Background()
+	platform := openPlatform(t)
+	orgModule, err := platform.ORG(allowAll{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rateModule, err := platform.RATE(orgModule, allowAll{}, marginFloor(2000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	comModule, err := platform.COM(orgModule, rateModule, allowAll{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fulModule, phyModule, err := platform.FULAndPHY(comModule, allowAll{}, allowAll{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bookModule, err := platform.BOOK(orgModule, allowAll{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	airModule, err := platform.AIR(bookModule, fulModule, allowAll{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seaModule, err := platform.SEA(bookModule, fulModule, allowAll{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant := uniqueTenant(prefix)
+	seedORG(t, platform, tenant, "party-a", "party-b", "party-c", "airline-mu")
+	at := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
+	d := &oneStepDay{offloadDay: &offloadDay{t: t, ctx: ctx, platform: platform, tenant: tenant, at: at, departs: at.Add(72 * time.Hour), com: comModule,
+		ful: fulModule, phy: phyModule, book: bookModule, air: airModule}}
+	d.contexts = slice{org: orgModule, rate: rateModule, com: comModule, ful: fulModule, tenant: tenant, at: at, departs: d.departs}
+	d.modules = OneStepModules{PHY: phyModule, FUL: fulModule, AIR: airModule, SEA: seaModule}
+	d.ops = identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "ops-1", Permissions: []string{"phy:*", "ful:*", "air:*", "sea:*", "book:*"}})
+
+	for _, s := range []struct{ party, suffix string }{{"party-a", "A"}, {"party-b", "B"}, {"party-c", "C"}} {
+		d.contexts.planAir(t, s.party, s.suffix)
+	}
+	d.consolidation("C-1", d.departs.Add(6*time.Hour), 8)
+	d.consolidation("C-2", d.departs.Add(12*time.Hour), 8)
+	d.consolidation("C-3", d.departs.Add(60*time.Hour), 8)
+	for _, s := range []string{"SH-A", "SH-B"} {
+		d.must(phyModule.AttachHouse(ctx, phyapi.AttachHouse{CommandID: "attach-" + s, TenantID: tenant, ActorID: "ops-1", ConsolidationID: "C-1",
+			ShipmentID: s, OccurredAt: d.hours(9)}))
+		record(t, ctx, fulModule, tenant, "ful-attach-"+s, s, "C-1", 3, d.hours(9))
+	}
+	d.contexts.airline(t)
+	for _, b := range []struct {
+		booking, consolidation, mawb, movement string
+		etd                                    time.Time
+	}{{"BK-1", "C-1", "781-12345675", "AM-1", d.departs.Add(6 * time.Hour)}, {"BK-2", "C-2", "781-23456786", "AM-2", d.departs.Add(12 * time.Hour)},
+		{"BK-3", "C-3", "781-34567890", "AM-3", d.departs.Add(60 * time.Hour)}} {
+		d.contexts.bookAir(t, bookModule, b.booking, b.consolidation, b.mawb, b.etd)
+		if _, err = airModule.OpenAirMovement(ctx, airapi.OpenAirMovement{CommandID: "open-" + b.movement, TenantID: tenant, ActorID: "ops-1",
+			MovementID: b.movement, ConsolidationID: b.consolidation, BookingID: b.booking, OccurredAt: d.hours(12)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = airModule.RegisterHawbSeries(ctx, airapi.RegisterHawbSeries{CommandID: "series", TenantID: tenant, ActorID: "ops-1", LegalEntityID: "LE",
+		Template: "SHA{seq:7}", FirstNumber: 1, OccurredAt: d.hours(12)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{"SH-A", "SH-B"} {
+		d.associate("AM-1", s, 13)
+		x := d.fulExecution(s)
+		if _, err = fulModule.LinkCarrierCapacity(ctx, fulapi.LinkCarrierCapacity{CommandID: "link-" + s, TenantID: tenant, ActorID: "ops-1", ShipmentID: s,
+			ExpectedRevision: x.Revision, BookingID: "BK-1", Line: 1, OccurredAt: d.hours(13)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return d
+}
+
+// runner is the operations over the day's modules.
+func (d *oneStepDay) runner() *OneStep {
+	d.t.Helper()
+	o, err := NewOneStep(d.modules.PHY, d.modules.FUL, d.modules.AIR, d.modules.SEA, d.book)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return o
+}
+
+func (d *oneStepDay) change(id, shipment, from, to string, h int) (fulapi.ExecutionOperation, error) {
+	return d.runner().ChangeConsolidation(d.ops, ChangeConsolidationInOneStep{CommandID: id, TenantID: d.tenant, ActorID: "ops-1", ConsolidationID: from,
+		ToConsolidationID: to, ShipmentID: shipment, Reason: phyapi.ReasonSpaceShortage, ReasonText: "the carrier cut the capacity", OccurredAt: d.hours(h)})
+}
+
+// house is the movement's live house of a shipment, if any.
+func (d *oneStepDay) house(movement, shipment string) (airapi.House, bool) {
+	d.t.Helper()
+	m, err := d.air.GetAirMovement(d.ctx, airapi.GetAirMovement{TenantID: d.tenant, MovementID: movement})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	for _, h := range m.Houses {
+		if h.ShipmentID == shipment {
+			return h, true
+		}
+	}
+	return airapi.House{}, false
+}
+
+func (d *oneStepDay) live(shipment string) string {
+	d.t.Helper()
+	m, err := d.phy.GetConsolMembership(d.ctx, phyapi.GetConsolMembership{TenantID: d.tenant, ShipmentID: shipment})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	if !m.Live {
+		return ""
+	}
+	return m.Consolidation.ConsolidationID
+}
+
+func steps(o fulapi.ExecutionOperation) string {
+	var out []string
+	for _, s := range o.Steps {
+		out = append(out, s.Module+":"+s.Command+":"+s.State)
+	}
+	return strings.Join(out, " ")
+}
+
+// refusingFUL refuses FUL's step of recording an attachment as often as asked, as a busy FUL would.
+type refusingFUL struct {
+	OneStepFUL
+	refuse int
+}
+
+func (f *refusingFUL) RecordConsolAttachment(ctx context.Context, c fulapi.RecordConsolAttachment) (fulapi.Receipt, error) {
+	if f.refuse > 0 {
+		f.refuse--
+		return fulapi.Receipt{}, fmt.Errorf("%w: test: the shipment changed meanwhile", fulapi.ErrConflict)
+	}
+	return f.OneStepFUL.RecordConsolAttachment(ctx, c)
+}
+
+// countingPHY counts PHY's transfers.
+type countingPHY struct {
+	OneStepPHY
+	transfers int
+}
+
+func (p *countingPHY) TransferHouse(ctx context.Context, c phyapi.TransferHouse) (phyapi.Receipt, error) {
+	p.transfers++
+	return p.OneStepPHY.TransferHouse(ctx, c)
+}
+
+// losingAIR associates a house and loses the answer as often as asked, as a dropped connection would.
+type losingAIR struct {
+	OneStepAIR
+	lose int
+}
+
+func (a *losingAIR) AssociateHouseWaybill(ctx context.Context, c airapi.AssociateHouseWaybill) (airapi.Receipt, error) {
+	r, err := a.OneStepAIR.AssociateHouseWaybill(ctx, c)
+	if err == nil && a.lose > 0 {
+		a.lose--
+		return airapi.Receipt{}, errors.New("test: the answer was lost")
+	}
+	return r, err
+}
+
+func TestOneStepOperationsWithEveryContext(t *testing.T) {
+	d := newOneStepDay(t, "one-step")
+	ctx := d.ctx
+
+	// attach: PHY, FUL, then AIR draws SH-C's HAWB on AM-2
+	o, err := d.runner().AttachHouse(d.ops, AttachHouseInOneStep{CommandID: "OP-ATTACH-C", TenantID: d.tenant, ActorID: "ops-1", ConsolidationID: "C-2",
+		ShipmentID: "SH-C", OccurredAt: d.hours(14)})
+	if err != nil || o.State != fulapi.OperationDone || steps(o) != "PHY:AttachHouse:DONE FUL:RecordConsolAttachment:DONE AIR:AssociateHouseWaybill:DONE" {
+		t.Fatalf("attach: %v %s %+v", err, steps(o), o)
+	}
+	if h, ok := d.house("AM-2", "SH-C"); !ok || h.HAWB == "" || d.live("SH-C") != "C-2" || d.fulExecution("SH-C").ConsolidationID != "C-2" {
+		t.Fatalf("SH-C after the attach: %+v %v", h, ok)
+	}
+
+	// change of consolidation: SH-B from C-1 to C-2, its HAWB kept
+	before, _ := d.house("AM-1", "SH-B")
+	if o, err = d.change("OP-MOVE-B", "SH-B", "C-1", "C-2", 15); err != nil || o.State != fulapi.OperationDone ||
+		steps(o) != "PHY:TransferHouse:DONE FUL:RecordConsolAttachment:DONE AIR:EndHouseWaybillAssociation:DONE AIR:AssociateHouseWaybill:DONE" {
+		t.Fatalf("change: %v %s %q", err, steps(o), o.Steps[0].Refusal)
+	}
+	if h, ok := d.house("AM-2", "SH-B"); !ok || h.HAWB != before.HAWB || d.live("SH-B") != "C-2" || d.fulExecution("SH-B").ConsolidationID != "C-2" {
+		t.Fatalf("SH-B after the change: %+v %v, its HAWB before %s", h, ok, before.HAWB)
+	}
+	if _, still := d.house("AM-1", "SH-B"); still {
+		t.Fatal("SH-B still on AM-1")
+	}
+
+	// FUL refuses the second step: the operation stops there, on the list; sent again, it finishes without PHY's step twice
+	phy := &countingPHY{OneStepPHY: d.modules.PHY}
+	d.modules.PHY, d.modules.FUL = phy, &refusingFUL{OneStepFUL: d.modules.FUL, refuse: 1}
+	if o, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 16); err != nil || o.State != fulapi.OperationStopped || o.NextStep != 2 ||
+		o.Steps[0].State != fulapi.StepDone || o.Steps[1].State != fulapi.StepRefused || !strings.Contains(o.Steps[1].Refusal, "the shipment changed meanwhile") {
+		t.Fatalf("stopped at the second step: %v %s %+v", err, steps(o), o)
+	}
+	if stopped, err := d.ful.ListExecutionOperations(ctx, fulapi.ListExecutionOperations{TenantID: d.tenant, State: fulapi.OperationStopped}); err != nil ||
+		len(stopped) != 1 || stopped[0].OperationID != "OP-MOVE-C" || stopped[0].NextStep != 2 {
+		t.Fatalf("the stopped operations: %v %+v", err, stopped)
+	}
+	d.modules.AIR = &losingAIR{OneStepAIR: d.modules.AIR, lose: 1}
+	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 17); err == nil || !strings.Contains(err.Error(), "the answer was lost") {
+		t.Fatalf("the answer of the last step lost: %v", err)
+	}
+	if o = d.operation("OP-MOVE-C"); o.State != fulapi.OperationRunning || o.NextStep != 4 || o.Steps[3].State != fulapi.StepIssued || o.Steps[1].Attempt != 2 {
+		t.Fatalf("issued, its outcome not recorded: %s %+v", steps(o), o)
+	}
+	if o, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 18); err != nil || o.State != fulapi.OperationDone || phy.transfers != 1 {
+		t.Fatalf("sent again: %v %s, PHY transferred %d times", err, steps(o), phy.transfers)
+	}
+	if h, ok := d.house("AM-1", "SH-C"); !ok || d.live("SH-C") != "C-1" {
+		t.Fatalf("SH-C after the change finished: %+v %v", h, ok)
+	}
+	if _, err = d.change("OP-MOVE-C", "SH-C", "C-1", "C-2", 19); !errors.Is(err, fulapi.ErrIdempotencyConflict) {
+		t.Fatalf("another request under the operation's id: %v", err)
+	}
+
+	// a person without AIR's permission is refused before anything is recorded
+	clerk := identity.WithPrincipal(ctx, identity.Principal{TenantID: d.tenant, ActorID: "clerk-1", Permissions: []string{"phy:*", "ful:*"}})
+	if _, err = d.runner().ChangeConsolidation(clerk, ChangeConsolidationInOneStep{CommandID: "OP-CLERK", TenantID: d.tenant, ActorID: "clerk-1",
+		ConsolidationID: "C-1", ToConsolidationID: "C-2", ShipmentID: "SH-A", Reason: phyapi.ReasonSpaceShortage, OccurredAt: d.hours(19)}); !errors.Is(err, fulapi.ErrUnauthorized) {
+		t.Fatalf("a person without AIR's permission: %v", err)
+	}
+	if _, err = d.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: d.tenant, OperationID: "OP-CLERK"}); !errors.Is(err, fulapi.ErrNotFound) {
+		t.Fatalf("recorded although refused: %v", err)
+	}
+
+	// the carrier delays BK-1's flight by two days and a half: BOOK, AIR, then FUL for C-1's houses (SH-A and SH-C), whose
+	// departure is now outside their windows
+	later := d.departs.Add(60 * time.Hour)
+	kg := kernel.Quantity{Unit: "KGM", Amount: 1000}
+	if o, err = d.runner().FollowBookingChange(d.ops, FollowBookingChangeInOneStep{CommandID: "OP-DELAY", TenantID: d.tenant, ActorID: "ops-1", BookingID: "BK-1",
+		Reason: bookapi.CapacityScheduleChange, Answer: bookapi.Answer{Channel: bookapi.ChannelEmail, Evidence: bookapi.Evidence{SHA256: strings.Repeat("5b", 32),
+			StorageID: "mail/delay.eml", MediaType: "message/rfc822", CapturedAt: d.hours(20)}},
+		Lines: []bookapi.CapacityLine{{Capacity: bookapi.Capacity{Pieces: 20, GrossWeight: kg}, Legs: []bookapi.ConfirmedLeg{{Loading: iataCode("PVG"),
+			Discharge: iataCode("JFK"), Flight: "MU587", ETD: later, ETA: later.Add(14 * time.Hour)}}}}, OccurredAt: d.hours(20)}); err != nil ||
+		o.State != fulapi.OperationDone || steps(o) != "BOOK:RecordCarrierChange:DONE AIR:LinkCarrierBooking:DONE FUL:LinkCarrierCapacity:DONE FUL:LinkCarrierCapacity:DONE" {
+		t.Fatalf("the booking change: %v %s %+v", err, steps(o), o)
+	}
+	waiting, err := d.ful.ListDateChangesAwaitingCustomer(ctx, fulapi.ListDateChangesAwaitingCustomer{TenantID: d.tenant})
+	if err != nil || len(waiting) != 2 {
+		t.Fatalf("the houses waiting for their customers' answers: %v %+v", err, waiting)
+	}
+
+	// SH-A to C-3, which departs then: PHY refuses it outside the window, and admits it once the customer accepted the date
+	if o, err = d.change("OP-MOVE-A", "SH-A", "C-1", "C-3", 21); err != nil || o.State != fulapi.OperationStopped || o.NextStep != 1 ||
+		!strings.Contains(o.Steps[0].Refusal, "window") {
+		t.Fatalf("outside the window: %v %s %+v", err, steps(o), o.Steps[0])
+	}
+	x := d.fulExecution("SH-A")
+	if _, err = d.ful.RecordCustomerDateAnswer(ctx, fulapi.RecordCustomerDateAnswer{CommandID: "answer-A", TenantID: d.tenant, ActorID: "cs-1", ShipmentID: "SH-A",
+		ExpectedRevision: x.Revision, LinkNo: x.Links[len(x.Links)-1].LinkNo, Answer: fulapi.AnswerAccepted, EvidenceRef: "mail/accept.eml",
+		OccurredAt: d.hours(22)}); err != nil {
+		t.Fatal(err)
+	}
+	if o, err = d.change("OP-MOVE-A", "SH-A", "C-1", "C-3", 23); err != nil || o.State != fulapi.OperationDone || o.Steps[0].Attempt != 2 || d.live("SH-A") != "C-3" {
+		t.Fatalf("admitted by the window the customer agreed to: %v %s", err, steps(o))
+	}
+
+	// a stopped operation abandoned by whoever asked for it
+	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: 1}
+	if o, err = d.change("OP-MOVE-C2", "SH-C", "C-1", "C-2", 24); err != nil || o.State != fulapi.OperationStopped {
+		t.Fatalf("stopped: %v %s", err, steps(o))
+	}
+	if _, err = d.ful.AbandonExecutionOperation(ctx, fulapi.AbandonExecutionOperation{CommandID: "abandon-1", TenantID: d.tenant, ActorID: "ops-1",
+		OperationID: "OP-MOVE-C2", ExpectedRevision: o.Revision, Reason: "SH-C stays on C-1: the customer asked", OccurredAt: d.hours(25)}); err != nil {
+		t.Fatal(err)
+	}
+	if o = d.operation("OP-MOVE-C2"); o.State != fulapi.OperationAbandoned || d.live("SH-C") != "C-2" {
+		t.Fatalf("abandoned, PHY's transfer kept: %s %+v", steps(o), o)
+	}
+}
+
+func (d *oneStepDay) operation(id string) fulapi.ExecutionOperation {
+	d.t.Helper()
+	o, err := d.ful.GetExecutionOperation(d.ctx, fulapi.GetExecutionOperation{TenantID: d.tenant, OperationID: id})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return o
+}
+
+// The operations through cargo-api, with HS256 tokens: the request's Idempotency-Key is the operation; the answer is
+// its record; FUL lists and answers the records; a done operation is not abandoned.
+func TestOneStepOperationsThroughTheAPI(t *testing.T) {
+	d := newOneStepDay(t, "one-step-api")
+	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MarginFloorBP: 2000}
+	h, err := d.platform.API(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	c := apiClient{t: t, srv: srv}
+	token, err := MintDevToken(cfg, d.tenant, "ops-1", []string{"phy:*", "ful:*", "air:*", "sea:*", "book:*"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clerk, err := MintDevToken(cfg, d.tenant, "clerk-1", []string{"ful:*"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := `{"consolidation_id":"C-1","to_consolidation_id":"C-2","shipment_id":"SH-B","reason":"SPACE_SHORTAGE","occurred_at":"` +
+		d.hours(14).Format(time.RFC3339) + `"}`
+	c.expect("a person without PHY's and AIR's permissions", c.do("POST", "/v1/operations/change-consolidation", clerk, body, "Idempotency-Key", "OP-HTTP-0"),
+		403, "FORBIDDEN")
+	done := c.do("POST", "/v1/operations/change-consolidation", token, body, "Idempotency-Key", "OP-HTTP-1")
+	if done.status != 200 || done.body["state"] != fulapi.OperationDone || done.body["operation_id"] != "OP-HTTP-1" {
+		t.Fatalf("the change: %d %v", done.status, done.body)
+	}
+	if again := c.do("POST", "/v1/operations/change-consolidation", token, body, "Idempotency-Key", "OP-HTTP-1"); again.status != 200 ||
+		again.body["state"] != fulapi.OperationDone || again.body["revision"] != done.body["revision"] {
+		t.Fatalf("sent again: %d %v", again.status, again.body)
+	}
+	got := c.do("GET", "/v1/operations/OP-HTTP-1", token, "")
+	if steps, _ := got.body["steps"].([]any); got.status != 200 || len(steps) != 4 {
+		t.Fatalf("its record: %d %v", got.status, got.body)
+	}
+	list := c.do("GET", "/v1/operations?state=DONE&shipment_id=SH-B", token, "")
+	if items, _ := list.body["items"].([]any); list.status != 200 || len(items) != 1 {
+		t.Fatalf("the done operations of SH-B: %d %v", list.status, list.body)
+	}
+	c.expect("a done operation abandoned", c.do("POST", "/v1/operations/OP-HTTP-1/abandon", token, `{"reason":"x","occurred_at":"`+
+		d.hours(15).Format(time.RFC3339)+`"}`, "Idempotency-Key", "abandon-1", "If-Match", fmt.Sprintf(`"%v"`, done.body["revision"])), 422, "")
+}

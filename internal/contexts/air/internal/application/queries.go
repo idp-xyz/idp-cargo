@@ -52,6 +52,27 @@ func (r Reads) ByMAWB(ctx context.Context, tenant air.TenantID, mawb string) (*a
 	return m, revision, err
 }
 
+// ByConsolidation reads the consolidation's open movement (V2.114).
+func (r Reads) ByConsolidation(ctx context.Context, tenant air.TenantID, consolidation string) (*air.Movement, int64, error) {
+	if tenant == "" || consolidation == "" {
+		return nil, 0, ErrInvalidQuery
+	}
+	var m *air.Movement
+	var revision int64
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		id, found, err := r.Movements.ByConsolidation(txCtx, tenant, consolidation)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return bentorepo.ErrNotFound
+		}
+		m, revision, err = r.Movements.Read(txCtx, tenant, id)
+		return err
+	})
+	return m, revision, err
+}
+
 // HouseWaybill finds where a HAWB number of a legal entity belongs.
 func (r Reads) HouseWaybill(ctx context.Context, tenant air.TenantID, legalEntity, hawb string) (Registration, error) {
 	if tenant == "" || legalEntity == "" || !air.ValidHAWB(hawb) {

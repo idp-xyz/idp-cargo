@@ -22,6 +22,8 @@ type Service interface {
 	api.CapacityCommands
 	api.Queries
 	api.ExecutionQueries
+	api.ExecutionOperationCommands
+	api.ExecutionOperationQueries
 }
 
 // Kinds maps FUL's error kinds to statuses.
@@ -51,6 +53,11 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, op("POST", "/v1/shipments/{shipment_id}/capacity-links", "LinkCarrierCapacity", api.ActionLinkCarrierCapacity, "Link the main carriage to BOOK's capacity of its consolidation (again after a carrier's change)"), s.LinkCarrierCapacity)
 	httpapi.Command(r, k, op("POST", "/v1/shipments/{shipment_id}/date-answers", "RecordCustomerDateAnswer", api.ActionRecordCustomerDateAnswer, "Record the customer's answer to a departure outside the window"), s.RecordCustomerDateAnswer)
 	httpapi.Query(r, k, op("GET", "/v1/shipments/{shipment_id}/execution", "GetShipmentExecution", "", "A shipment's execution next to its plan: capacity links, the customer's answers, departed packs"), s.GetShipmentExecution)
+	// one-step operations (V2.114): the platform runs them (POST /v1/operations/...); FUL answers their records and
+	// whoever asked for one abandons it
+	httpapi.Query(r, k, op("GET", "/v1/operations/{operation_id}", "GetExecutionOperation", "", "A one-step operation's record: its steps and where it stopped"), s.GetExecutionOperation)
+	httpapi.Query(r, k, op("GET", "/v1/operations", "ListExecutionOperations", "", "One-step operations, of a state, consolidation or shipment (the stopped ones are to-dos)"), s.ListExecutionOperations)
+	httpapi.Command(r, k, op("POST", "/v1/operations/{operation_id}/abandon", "AbandonExecutionOperation", api.ActionAbandonExecutionOperation, "Abandon a one-step operation that is not done, with a reason (whoever asked for it)"), s.AbandonExecutionOperation)
 	httpapi.Query(r, k, op("GET", "/v1/date-changes-awaiting-customer", "ListDateChangesAwaitingCustomer", "", "Shipments whose departure lies outside the window the customer agreed to"), s.ListDateChangesAwaitingCustomer)
 	// V2.111: pieces the airline offloaded, until they depart on a later flight or are re-planned.
 	httpapi.Query(r, k, op("GET", "/v1/pieces-awaiting-flight", "ListPiecesAwaitingFlight", "", "Shipments with pieces offloaded and not departed since"), s.ListPiecesAwaitingFlight)

@@ -229,8 +229,10 @@ type (
 	// FindOceanMovementByMasterBill asks which movement holds a number as its current master bill reference of an
 	// issuer (the carrier or co-loader).
 	FindOceanMovementByMasterBill struct{ TenantID, IssuerPartyID, Number string }
-	FindHouseBill                 struct{ TenantID, LegalEntityID, HBL string }
-	GetHblSeries                  struct{ TenantID, LegalEntityID string }
+	// FindOceanMovementByConsolidation asks for the consolidation's open movement (V2.114).
+	FindOceanMovementByConsolidation struct{ TenantID, ConsolidationID string }
+	FindHouseBill                    struct{ TenantID, LegalEntityID, HBL string }
+	GetHblSeries                     struct{ TenantID, LegalEntityID string }
 )
 
 // HouseBillRef is where an HBL number belongs: its shipment for ever and, while live, the movement.
@@ -243,6 +245,11 @@ type HouseBillRef struct {
 }
 
 // Queries is SEA's read side. Unknown movements, master bill references, HBLs and series yield ErrNotFound.
+// ConsolidationMovementQueries finds a consolidation's open movement (V2.114).
+type ConsolidationMovementQueries interface {
+	FindOceanMovementByConsolidation(ctx context.Context, q FindOceanMovementByConsolidation) (OceanMovement, error)
+}
+
 type Queries interface {
 	VisitQueries
 	GetOceanMovement(ctx context.Context, q GetOceanMovement) (OceanMovement, error)

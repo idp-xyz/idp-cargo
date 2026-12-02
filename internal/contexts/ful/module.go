@@ -339,7 +339,7 @@ func loadIntent(shipment *domain.Shipment, revision int64) api.LoadIntent {
 		PlanVersion: plan.No, CustomerPartyID: st.CustomerPartyID, LegalEntityID: st.LegalEntityID,
 		TransportMode: string(plan.Route.Mode), ContainerMode: string(plan.Route.ContainerMode), Origin: plan.Route.Origin,
 		Destination: plan.Route.Destination, OriginIATA: plan.Route.OriginIATA, DestinationIATA: plan.Route.DestinationIATA,
-		LocationEdition: plan.Route.LocationEdition, DepartureWindow: plan.Route.Departure, Stage: api.StageMain,
+		LocationEdition: plan.Route.LocationEdition, DepartureWindow: plan.Route.Departure, AgreedWindow: shipment.AgreedWindow(), Stage: api.StageMain,
 	}
 	if n := len(st.Confirmations); n > 0 {
 		intent.ConfirmedVersion = st.Confirmations[n-1].PlanNo
@@ -511,13 +511,14 @@ func (m *Module) obligations() application.Obligations { return comacl.Obligatio
 
 func (m *Module) deps(tenant, commandID string) application.Deps {
 	return application.Deps{
-		Tx:        bento.TenantTransactor{DB: m.db, Tenant: tenant},
-		Shipments: postgres.ShipmentStore{DB: m.db},
-		Receipts:  postgres.CommandReceipts{DB: m.db},
-		Outbox:    postgres.Outbox{Writer: m.outbox, CommandID: commandID, RecordedAt: m.clock.Now()},
-		Auth:      authorizer{m.auth},
-		Clock:     m.clock,
-		Window:    m.window,
+		Tx:         bento.TenantTransactor{DB: m.db, Tenant: tenant},
+		Shipments:  postgres.ShipmentStore{DB: m.db},
+		Operations: postgres.OperationStore{DB: m.db},
+		Receipts:   postgres.CommandReceipts{DB: m.db},
+		Outbox:     postgres.Outbox{Writer: m.outbox, CommandID: commandID, RecordedAt: m.clock.Now()},
+		Auth:       authorizer{m.auth},
+		Clock:      m.clock,
+		Window:     m.window,
 	}
 }
 
@@ -574,8 +575,11 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrConsolPlanMismatch), errors.Is(err, domain.ErrNotAttached), errors.Is(err, application.ErrMembershipMismatch),
 		errors.Is(err, domain.ErrShipmentCancelled), errors.Is(err, domain.ErrDeparted), errors.Is(err, domain.ErrInvalidEvidence),
 		errors.Is(err, application.ErrEvidenceUnavailable),
-		errors.Is(err, domain.ErrCapacityMismatch), errors.Is(err, domain.ErrNothingToAnswer), errors.Is(err, application.ErrCapacityUnavailable):
+		errors.Is(err, domain.ErrCapacityMismatch), errors.Is(err, domain.ErrNothingToAnswer), errors.Is(err, application.ErrCapacityUnavailable),
+		errors.Is(err, domain.ErrInvalidOperation), errors.Is(err, domain.ErrOperationClosed), errors.Is(err, domain.ErrStepOutOfOrder):
 		kind = api.ErrRejected
+	case errors.Is(err, domain.ErrOtherRequest):
+		kind = api.ErrIdempotencyConflict
 	default:
 		return err
 	}

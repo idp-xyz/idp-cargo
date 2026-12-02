@@ -1,0 +1,87 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A one-step operation's record (V2.114): what it is started with, its steps in order, a refusal stopping it and the
+// next attempt running it again, the end, and the abandonment by whoever asked for it.
+func TestAOneStepOperationGoesStepByStep(t *testing.T) {
+	at := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	sha := strings.Repeat("a", 64)
+	request := OperationRequest{Kind: OperationChangeConsolidation, RequestSHA256: sha, ConsolidationID: "C-1", ToConsolidation: "C-2", Shipments: []ShipmentID{"SH-1"},
+		Steps: []PlannedStep{{ModulePHY, "TransferHouse", "SH-1"}, {ModuleFUL, "RecordConsolAttachment", "SH-1"}}}
+	for name, change := range map[string]func(*OperationRequest){
+		"no steps":                    func(r *OperationRequest) { r.Steps = nil },
+		"an unknown module":           func(r *OperationRequest) { r.Steps[0].Module = "DOC" },
+		"a change without its target": func(r *OperationRequest) { r.ToConsolidation = "" },
+		"an attach with a target":     func(r *OperationRequest) { r.Kind = OperationAttach },
+		"a shipment twice":            func(r *OperationRequest) { r.Shipments = []ShipmentID{"SH-1", "SH-1"} },
+		"a short request digest":      func(r *OperationRequest) { r.RequestSHA256 = "abc" },
+	} {
+		r := request
+		r.Steps = append([]PlannedStep(nil), request.Steps...)
+		change(&r)
+		if _, err := StartOperation("T", "OP-1", r, "ops-1", at); !errors.Is(err, ErrInvalidOperation) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	o, err := StartOperation("T", "OP-1", request, "ops-1", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = o.Same(OperationChangeConsolidation, strings.Repeat("b", 64)); !errors.Is(err, ErrOtherRequest) {
+		t.Fatalf("another request: %v", err)
+	}
+	if err = o.Issue(2, "c-2", "{}", "ops-1", at); !errors.Is(err, ErrStepOutOfOrder) {
+		t.Fatalf("step 2 first: %v", err)
+	}
+	if err = o.Complete(1, at); !errors.Is(err, ErrInvalidOperation) {
+		t.Fatalf("done before issued: %v", err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(o.Issue(1, "c-1", "{}", "ops-1", at))
+	must(o.Complete(1, at))
+	must(o.Issue(2, "c-2", "{}", "ops-2", at.Add(time.Minute)))
+	if err = o.Refuse(2, " ", at); !errors.Is(err, ErrInvalidOperation) {
+		t.Fatalf("a refusal without its reason: %v", err)
+	}
+	must(o.Refuse(2, "FUL: no live entry", at.Add(time.Minute)))
+	if st := o.State(); st.State != OperationStopped || st.Steps[1].State != StepRefused || st.Steps[1].IssuedBy != "ops-2" {
+		t.Fatalf("stopped: %+v", st)
+	}
+	if err = o.Issue(2, "c-2", "{}", "ops-1", at.Add(time.Minute)); !errors.Is(err, ErrInvalidOperation) {
+		t.Fatalf("the next attempt under the same command: %v", err)
+	}
+	if err = o.Issue(2, "c-2b", "{}", "ops-1", at); !errors.Is(err, ErrInvalidOperation) {
+		t.Fatalf("an attempt dated before the refusal: %v", err)
+	}
+	must(o.Issue(2, "c-2b", "{}", "ops-1", at.Add(2*time.Minute)))
+	if st := o.State(); st.State != OperationRunning || st.Steps[1].Attempt != 2 || st.Steps[1].Refusal != "" {
+		t.Fatalf("running again: %+v", st)
+	}
+	must(o.Complete(2, at.Add(2*time.Minute)))
+	if st, events := o.State(), o.Pending(); st.State != OperationDone || len(events) != 2 || events[1].Type != eventOperationDone {
+		t.Fatalf("done: %+v %+v", st, events)
+	}
+	if err = o.Abandon("late", "ops-1", at.Add(3*time.Minute)); !errors.Is(err, ErrOperationClosed) {
+		t.Fatalf("a done operation abandoned: %v", err)
+	}
+
+	p, _ := StartOperation("T", "OP-2", request, "ops-1", at)
+	if err = p.Abandon("the customer cancelled", "ops-2", at); !errors.Is(err, ErrInvalidOperation) {
+		t.Fatalf("abandoned by someone else: %v", err)
+	}
+	must(p.Abandon("the customer cancelled", "ops-1", at))
+	if err = p.Issue(1, "c-1", "{}", "ops-1", at); !errors.Is(err, ErrOperationClosed) {
+		t.Fatalf("a step of an abandoned operation: %v", err)
+	}
+}

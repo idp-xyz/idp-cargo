@@ -69,6 +69,26 @@ func (r Reads) ByMasterBill(ctx context.Context, tenant sea.TenantID, issuer, nu
 	return out, err
 }
 
+// ByConsolidation reads the consolidation's open movement (V2.114).
+func (r Reads) ByConsolidation(ctx context.Context, tenant sea.TenantID, consolidation string) (MovementRead, error) {
+	if tenant == "" || consolidation == "" {
+		return MovementRead{}, ErrInvalidQuery
+	}
+	var out MovementRead
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		id, found, err := r.Movements.ByConsolidation(txCtx, tenant, consolidation)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return bentorepo.ErrNotFound
+		}
+		out, err = r.movement(txCtx, tenant, id)
+		return err
+	})
+	return out, err
+}
+
 // HouseBill finds where an HBL number of a legal entity belongs.
 func (r Reads) HouseBill(ctx context.Context, tenant sea.TenantID, legalEntity, hbl string) (Registration, error) {
 	if tenant == "" || legalEntity == "" || !sea.ValidHBL(hbl) {

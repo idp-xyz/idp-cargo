@@ -706,16 +706,20 @@ func (s CommandReceipts) Find(ctx context.Context, tenant ful.TenantID, id strin
 		return app.Receipt{}, false, err
 	}
 	r := app.Receipt{CommandID: id}
-	var shipment string
-	err = q.QueryRow(ctx, `SELECT request_sha256,result_id,result_revision FROM cargo_ful.command_receipt
-      WHERE tenant_id=$1 AND command_id=$2`, string(tenant), id).Scan(&r.RequestHash, &shipment, &r.NewRevision)
+	var kind, shipment string
+	err = q.QueryRow(ctx, `SELECT request_sha256,result_type,result_id,result_revision FROM cargo_ful.command_receipt
+      WHERE tenant_id=$1 AND command_id=$2`, string(tenant), id).Scan(&r.RequestHash, &kind, &shipment, &r.NewRevision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.Receipt{}, false, nil
 	}
 	if err != nil {
 		return app.Receipt{}, false, err
 	}
-	r.ShipmentID = ful.ShipmentID(shipment)
+	if kind == receiptOfOperation {
+		r.OperationID = ful.OperationID(shipment)
+	} else {
+		r.ShipmentID = ful.ShipmentID(shipment)
+	}
 	return r, true, nil
 }
 
@@ -724,7 +728,14 @@ func (s CommandReceipts) Save(ctx context.Context, tenant ful.TenantID, r app.Re
 	if err != nil {
 		return err
 	}
+	kind, id := "Shipment", string(r.ShipmentID)
+	if r.OperationID != "" {
+		kind, id = receiptOfOperation, string(r.OperationID)
+	}
 	_, err = q.Exec(ctx, `INSERT INTO cargo_ful.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
-      VALUES ($1,$2,$3,'Shipment',$4,$5)`, string(tenant), r.CommandID, r.RequestHash, string(r.ShipmentID), r.NewRevision)
+      VALUES ($1,$2,$3,$4,$5,$6)`, string(tenant), r.CommandID, r.RequestHash, kind, id, r.NewRevision)
 	return err
 }
+
+// receiptOfOperation is the result type of a command on a one-step operation's record (V2.114).
+const receiptOfOperation = "ExecutionOperation"
