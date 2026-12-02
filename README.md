@@ -990,8 +990,15 @@ GitHub Actions, `ubuntu-24.04` runner, workflow `org-pg16-contract.yml`, on ever
 - V2.115: the split of a house in one step (stage 4; the owner's "交货前短装" and "交货后甩货改配"). Migration `ful/000013`.
   - `POST /v1/operations/short-ship` (before the tender) and `/v1/operations/replan-offloaded` (after the airline offloaded pieces and the forwarder took them back from the carrier): the house keeps the pieces that stay, and the rest of its obligation becomes a shipment of its own on the house's route and window, attached to the consolidation named.
   - The steps, in order: FUL changes the house's part and confirms its plan; COM reserves the obligation for the new shipment, which FUL creates, plans and confirms; PHY refreshes the house in its consolidation (closed, after an offload) and FUL records it; after an offload, PHY's open offload discrepancies of the house are accepted; AIR or SEA refreshes the house bill; PHY, FUL and AIR or SEA attach the new shipment. The take-back itself stays PHY's command, with the terminal's evidence: before it, the re-plan stops at PHY's refresh, and the same request finishes it afterwards.
+  - Checked at the first sending, before anything is recorded:
+    - the house plans the obligation at the version and keeps some of it but fewer;
+    - when it plans part of a larger obligation, the request states the pieces that move (`RestPacks` and the rest), which FUL plans for the new shipment; else the new shipment plans all the obligation leaves, which is what was cut;
+    - the new shipment is unknown to FUL;
+    - before the tender the consolidation is open; after an offload it is a closed air consolidation where pieces were taken back from the carrier and the house's loaded pieces are what it keeps;
+    - the consolidation the rest goes to is open.
+  - An offload discrepancy resolved meanwhile is recorded done without being sent.
   - FUL's record takes the two kinds, a consolidation the rest goes to, and COM's step (`ful/000013`).
-  - With every context (`one_step_integration_test.go`): SH-B short-shipped to 4 of 6 cartons, the 2 others SH-B2 on C-2 with a HAWB of their own; the owner's scenario 2, SH-A re-planned after the offload (stopped before the take-back, finished by the same request after it), SH-A2 on another master, and C-1 reconciled.
+  - With every context (`one_step_integration_test.go`): SH-B short-shipped to 4 of 6 cartons, the 2 others SH-B2 on C-2 with a HAWB of their own; the owner's scenario 2, SH-A re-planned after the offload (refused before the take-back with nothing recorded, done after it), SH-A2 on another master, and C-1 reconciled.
 
 Bento testkit contracts:
 

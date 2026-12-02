@@ -451,6 +451,23 @@ func TestOneStepOperationsThroughTheAPI(t *testing.T) {
 func TestAHouseIsShortShippedInOneStepWithEveryContext(t *testing.T) {
 	d := newOneStepDay(t, "one-step-short")
 	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	short := func(id string, packs, rest int64, to string) error {
+		_, err := d.runner().ShortShip(d.ops, SplitHouseInOneStep{CommandID: id, TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-B", ObligationID: "OB-B",
+			ObligationVersion: 1, Packs: packs, GrossWeight: kg(200), NewShipmentID: "SH-B2", ToConsolidationID: to, Reason: "late", RestPacks: rest,
+			OccurredAt: d.hours(14)})
+		return err
+	}
+	// refused before anything is recorded: the pieces that move miscounted, all of them kept, the rest sent to a closed
+	// consolidation, a new shipment that exists
+	for name, err := range map[string]error{"miscounted": short("R-1", 4, 3, "C-2"), "all kept": short("R-2", 6, 0, "C-2"), "an existing shipment": func() error {
+		_, err := d.runner().ShortShip(d.ops, SplitHouseInOneStep{CommandID: "R-3", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-B", ObligationID: "OB-B",
+			ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-A", ToConsolidationID: "C-2", Reason: "late", OccurredAt: d.hours(14)})
+		return err
+	}()} {
+		if !errors.Is(err, ErrOneStepRequest) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	o, err := d.runner().ShortShip(d.ops, SplitHouseInOneStep{CommandID: "OP-SHORT-B", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-B",
 		ObligationID: "OB-B", ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-B2", ToConsolidationID: "C-2",
 		Reason: "the shipper delivers 2 cartons late", OccurredAt: d.hours(14)})
@@ -509,9 +526,12 @@ func TestTheOffloadedPiecesAreReplannedInOneStepWithEveryContext(t *testing.T) {
 			ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-A2", ToConsolidationID: "C-2",
 			Reason: "2 cartons offloaded by the airline; re-planned on another master", OccurredAt: d.hours(h)})
 	}
-	// the pieces not taken back yet: PHY refuses to refresh the house, and the operation stops there
-	if o, err := replan(22); err != nil || o.State != fulapi.OperationStopped || o.Steps[o.NextStep-1].Command != "RefreshHouseIntent" {
-		t.Fatalf("before the take-back: %v %s", err, steps(o))
+	// the pieces not taken back yet: refused before anything is recorded
+	if _, err := replan(22); !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "record the take-back first") {
+		t.Fatalf("before the take-back: %v", err)
+	}
+	if _, err := d.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: tenant, OperationID: "OP-REPLAN-A"}); !errors.Is(err, fulapi.ErrNotFound) {
+		t.Fatalf("recorded although refused: %v", err)
 	}
 	var lineA int
 	for _, l := range d.execution("X-1").Lines {

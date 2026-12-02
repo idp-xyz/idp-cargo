@@ -85,3 +85,26 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 		t.Fatalf("a step of an abandoned operation: %v", err)
 	}
 }
+
+// The splits of a house (V2.115) may name the consolidation the rest goes to, never the one they act on; an attach or a
+// booking change names none.
+func TestASplitMayNameTheConsolidationTheRestGoesTo(t *testing.T) {
+	at := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	request := func(kind OperationKind, to string) OperationRequest {
+		return OperationRequest{Kind: kind, RequestSHA256: strings.Repeat("a", 64), ConsolidationID: "C-1", ToConsolidation: to, Shipments: []ShipmentID{"SH-1", "SH-1B"},
+			Steps: []PlannedStep{{ModuleFUL, "ChangeShipmentPart", "SH-1"}, {ModuleCOM, "ReserveObligationForFulfillment", "SH-1B"}}}
+	}
+	for _, kind := range []OperationKind{OperationShortShip, OperationReplanOffloaded} {
+		for _, to := range []string{"", "C-2"} {
+			if _, err := StartOperation("T", "OP-1", request(kind, to), "ops-1", at); err != nil {
+				t.Errorf("%s to %q: %v", kind, to, err)
+			}
+		}
+		if _, err := StartOperation("T", "OP-1", request(kind, "C-1"), "ops-1", at); !errors.Is(err, ErrInvalidOperation) {
+			t.Errorf("%s to its own consolidation: %v", kind, err)
+		}
+	}
+	if _, err := StartOperation("T", "OP-1", request(OperationAttach, "C-2"), "ops-1", at); !errors.Is(err, ErrInvalidOperation) {
+		t.Errorf("an attach naming another consolidation: %v", err)
+	}
+}

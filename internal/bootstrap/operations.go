@@ -50,6 +50,7 @@ type (
 		ResolveLoadingDiscrepancy(context.Context, phyapi.ResolveLoadingDiscrepancy) (phyapi.Receipt, error)
 		ListOpenDiscrepancies(context.Context, phyapi.ListOpenDiscrepancies) ([]phyapi.OpenDiscrepancy, error)
 		GetLoadExecution(context.Context, phyapi.GetLoadExecution) (phyapi.LoadExecution, error)
+		GetPhysicalCostBasis(context.Context, phyapi.GetPhysicalCostBasis) (phyapi.PhysicalCostBasis, error)
 	}
 	OneStepFUL interface {
 		fulapi.Commands // the split of a house (V2.115): its part changed, the rest planned and confirmed
@@ -246,7 +247,13 @@ type SplitHouseInOneStep struct {
 	NewShipmentID     string
 	ToConsolidationID string
 	Reason            string
-	OccurredAt        time.Time
+	// RestPacks, RestGrossWeight and RestVolume are the pieces that move, stated when the house plans part of a larger
+	// obligation: they are the house's part less what it keeps. When the house plans the whole obligation they are left
+	// empty, and the new shipment plans all that the obligation leaves, which is exactly what was cut.
+	RestPacks       int64
+	RestGrossWeight kernel.Quantity
+	RestVolume      kernel.Quantity
+	OccurredAt      time.Time
 }
 
 func (o *OneStep) ShortShip(ctx context.Context, r SplitHouseInOneStep) (fulapi.ExecutionOperation, error) {
@@ -258,21 +265,31 @@ func (o *OneStep) ReplanOffloaded(ctx context.Context, r SplitHouseInOneStep) (f
 }
 
 func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string) (fulapi.ExecutionOperation, error) {
-	if r.NewShipmentID == "" || r.NewShipmentID == r.ShipmentID || !textOK(r.Reason) {
-		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: the new shipment's id, other than the house's, and the reason", ErrOneStepRequest)
+	if r.NewShipmentID == "" || r.NewShipmentID == r.ShipmentID || strings.TrimSpace(r.Reason) == "" || utf8.RuneCountInString(r.Reason) > 500 {
+		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: the new shipment's id, other than the house's, and the reason (at most 500 characters)", ErrOneStepRequest)
 	}
-	m, err := o.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
-	if err != nil {
+	// the consolidation the house leaves: the record's once the operation exists, else the house's now
+	from := ""
+	if rec, err := o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: r.TenantID, OperationID: r.CommandID}); err == nil {
+		from = rec.ConsolidationID
+	} else if !errors.Is(err, fulapi.ErrNotFound) {
 		return fulapi.ExecutionOperation{}, err
 	}
-	from := m.Consolidation.ConsolidationID
-	if !m.Live || from == "" {
-		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: house %s is in no consolidation", ErrOneStepRequest, r.ShipmentID)
+	if from == "" {
+		m, err := o.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+		if err != nil {
+			return fulapi.ExecutionOperation{}, err
+		}
+		if from = m.Consolidation.ConsolidationID; !m.Live || from == "" {
+			return fulapi.ExecutionOperation{}, fmt.Errorf("%w: house %s is in no consolidation", ErrOneStepRequest, r.ShipmentID)
+		}
 	}
 	part, err := canonical(struct {
-		Packs               int64
-		GrossWeight, Volume kernel.Quantity
-	}{r.Packs, r.GrossWeight, r.Volume})
+		Packs                       int64
+		GrossWeight, Volume         kernel.Quantity
+		RestPacks                   int64
+		RestGrossWeight, RestVolume kernel.Quantity
+	}{r.Packs, r.GrossWeight, r.Volume, r.RestPacks, r.RestGrossWeight, r.RestVolume})
 	if err != nil {
 		return fulapi.ExecutionOperation{}, err
 	}
@@ -282,6 +299,9 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
 		mode, err := o.mode(ctx, r.TenantID, from)
 		if err != nil {
+			return nil, nil, err
+		}
+		if err := o.splittable(ctx, r, kind, from); err != nil {
 			return nil, nil, err
 		}
 		steps := []fulapi.OperationStepPlan{{Module: "FUL", Command: "ChangeShipmentPart", Subject: r.ShipmentID},
@@ -295,8 +315,12 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 				return nil, nil, err
 			}
 			for _, d := range open {
+				subject := fmt.Sprintf("%s/%d", d.ExecutionID, d.DiscrepancyNo)
+				if d.Kind == phyapi.LoadOffloaded && len(subject) > 128 {
+					return nil, nil, fmt.Errorf("%w: load execution %s's id is too long for a step's subject", ErrOneStepRequest, d.ExecutionID)
+				}
 				if d.Kind == phyapi.LoadOffloaded {
-					steps = append(steps, fulapi.OperationStepPlan{Module: "PHY", Command: "ResolveLoadingDiscrepancy", Subject: fmt.Sprintf("%s/%d", d.ExecutionID, d.DiscrepancyNo)})
+					steps = append(steps, fulapi.OperationStepPlan{Module: "PHY", Command: "ResolveLoadingDiscrepancy", Subject: subject})
 				}
 			}
 			if steps[len(steps)-1].Command != "ResolveLoadingDiscrepancy" {
@@ -345,9 +369,10 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 		case "ReserveObligationForFulfillment":
 			return comapi.ReserveObligationForFulfillment{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ObligationID: r.ObligationID,
 				ObligationVersion: r.ObligationVersion, ShipmentID: r.NewShipmentID, OccurredAt: r.OccurredAt}, nil
-		case "CreateShipmentFromObligation":
+		case "CreateShipmentFromObligation": // the pieces that move: as stated, or all that the obligation leaves
 			return fulapi.CreateShipmentFromObligation{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ShipmentID: r.NewShipmentID,
-				ObligationID: r.ObligationID, ObligationVersion: r.ObligationVersion, OccurredAt: r.OccurredAt}, nil
+				ObligationID: r.ObligationID, ObligationVersion: r.ObligationVersion, Packs: r.RestPacks, GrossWeight: r.RestGrossWeight, Volume: r.RestVolume,
+				OccurredAt: r.OccurredAt}, nil
 		case "AmendShipmentPlan": // the rest on the house's route and window
 			p, perr := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
 			rev, err := o.shipmentRevision(ctx, r.TenantID, r.NewShipmentID)
@@ -367,11 +392,18 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 			return fulapi.RecordConsolAttachment{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ShipmentID: s.Subject, ExpectedRevision: rev,
 				ConsolidationID: consolidation, OccurredAt: r.OccurredAt}, err
 		case "ResolveLoadingDiscrepancy":
-			execution, no, _ := strings.Cut(s.Subject, "/")
+			cut := strings.LastIndex(s.Subject, "/")
+			execution, no := s.Subject[:max(cut, 0)], s.Subject[cut+1:]
 			n, cerr := strconv.Atoi(no)
 			x, err := o.phy.GetLoadExecution(ctx, phyapi.GetLoadExecution{TenantID: r.TenantID, ExecutionID: execution})
-			return phyapi.ResolveLoadingDiscrepancy{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ExecutionID: execution, ExpectedRevision: x.Revision,
-				DiscrepancyNo: n, Resolution: phyapi.ResolvedByAccepted, Reason: r.Reason, OccurredAt: r.OccurredAt}, errors.Join(cerr, err)
+			cmd := phyapi.ResolveLoadingDiscrepancy{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ExecutionID: execution, ExpectedRevision: x.Revision,
+				DiscrepancyNo: n, Resolution: phyapi.ResolvedByAccepted, Reason: r.Reason, OccurredAt: r.OccurredAt}
+			for _, d := range x.Discrepancies {
+				if err == nil && cerr == nil && d.DiscrepancyNo == n && d.Resolution != "" {
+					return cmd, errStepDone // resolved meanwhile: nothing left to do
+				}
+			}
+			return cmd, errors.Join(cerr, err)
 		case "RefreshHouseWaybillFacts":
 			rev, err := o.movementRevision(ctx, "AIR", r.TenantID, s.Subject)
 			return airapi.RefreshHouseWaybillFacts{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: s.Subject, ExpectedRevision: rev,
@@ -388,6 +420,75 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 		return o.associateCommand(ctx, s, id, r.TenantID, r.ActorID, r.NewShipmentID, "", r.OccurredAt)
 	}
 	return o.run(ctx, op)
+}
+
+// errStepDone says a step was found done while it was prepared (a discrepancy resolved meanwhile): it is recorded done.
+var errStepDone = errors.New("bootstrap: the step is done already")
+
+// splittable checks, before anything is recorded, what a split needs (V2.115 review): the house plans the obligation at
+// the version, keeps fewer of its pieces but some, and the pieces that move are stated when it plans part of a larger
+// obligation; the new shipment is unknown to FUL; before the tender the consolidation is open, after an offload it is
+// a closed air consolidation where the pieces were taken back from the carrier and the house's loaded pieces are what
+// it keeps; the consolidation the rest goes to is open.
+func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, from string) error {
+	p, err := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(p.Parts, func(x fulapi.PlannedPart) bool {
+		return x.ObligationID == r.ObligationID && x.ObligationVersion == r.ObligationVersion
+	})
+	if i < 0 {
+		return fmt.Errorf("%w: house %s does not plan obligation %s at version %d", ErrOneStepRequest, r.ShipmentID, r.ObligationID, r.ObligationVersion)
+	}
+	plannedPart := p.Parts[i]
+	moving := plannedPart.Packs - r.Packs
+	switch {
+	case r.Packs <= 0 || moving <= 0:
+		return fmt.Errorf("%w: house %s keeps some of its %d pieces of %s, and fewer", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs, r.ObligationID)
+	case r.RestPacks != 0 && r.RestPacks != moving:
+		return fmt.Errorf("%w: the pieces that move are the house's %d less the %d it keeps", ErrOneStepRequest, plannedPart.Packs, r.Packs)
+	case r.RestPacks == 0 && plannedPart.Packs != plannedPart.ObligationPacks:
+		return fmt.Errorf("%w: house %s plans %d of the %d pieces of %s: state the pieces that move", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs,
+			plannedPart.ObligationPacks, r.ObligationID)
+	}
+	if _, err := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.NewShipmentID}); err == nil {
+		return fmt.Errorf("%w: shipment %s exists already", ErrOneStepRequest, r.NewShipmentID)
+	} else if !errors.Is(err, fulapi.ErrNotFound) {
+		return err
+	}
+	c, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: from})
+	if err != nil {
+		return err
+	}
+	switch {
+	case kind == fulapi.OperationShortShip && c.State != phyapi.StateOpen:
+		return fmt.Errorf("%w: consolidation %s is %s: a short-shipment is before the tender, while it is open", ErrOneStepRequest, from, c.State)
+	case kind == fulapi.OperationReplanOffloaded && (c.Kind != phyapi.KindAirConsol || c.State != phyapi.StateClosed):
+		return fmt.Errorf("%w: consolidation %s is %s %s: a re-plan after an offload is of a closed air consolidation", ErrOneStepRequest, from, c.Kind, c.State)
+	case kind == fulapi.OperationReplanOffloaded:
+		basis, err := o.phy.GetPhysicalCostBasis(ctx, phyapi.GetPhysicalCostBasis{TenantID: r.TenantID, ConsolidationID: from})
+		if err != nil {
+			return err
+		}
+		h := slices.IndexFunc(basis.Houses, func(x phyapi.HouseCostBasis) bool { return x.ShipmentID == r.ShipmentID })
+		if h < 0 || basis.Houses[h].TakenBack == nil {
+			return fmt.Errorf("%w: no pieces of house %s were taken back from the carrier: record the take-back first", ErrOneStepRequest, r.ShipmentID)
+		}
+		if loaded, keeps := basis.Houses[h].LoadedPacks, p.Packs-moving; loaded != keeps {
+			return fmt.Errorf("%w: house %s has %d pieces loaded, and would keep %d", ErrOneStepRequest, r.ShipmentID, loaded, keeps)
+		}
+	}
+	if r.ToConsolidationID != "" {
+		to, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: r.ToConsolidationID})
+		if err != nil {
+			return err
+		}
+		if to.State != phyapi.StateOpen {
+			return fmt.Errorf("%w: consolidation %s is %s: the rest goes to an open consolidation", ErrOneStepRequest, r.ToConsolidationID, to.State)
+		}
+	}
+	return nil
 }
 
 // ErrOneStepRequest is the refusal of a one-step request before anything is recorded: something it names is missing or
@@ -660,11 +761,16 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 		id, payload := step.CommandID, step.Payload
 		resent := step.State == fulapi.StepIssued // issued by an earlier sending whose outcome was not recorded
 		var unread error
+		already := false
 		if !resent { // a planned step, or a refused one's next attempt: prepared from the modules' state now
 			id = o.commandID(op, fmt.Sprintf("%d-%d", step.No, step.Attempt+1))
 			cmd, err := op.prepare(ctx, fulapi.OperationStepPlan{Module: step.Module, Command: step.Command, Subject: step.Subject}, id)
 			if err != nil && !refusal(err) {
 				return fulapi.ExecutionOperation{}, err
+			}
+			done := errors.Is(err, errStepDone)
+			if done {
+				err = nil
 			}
 			unread = err // a module refused the read the step is prepared from: the step is recorded refused, not sent
 			blob, err := json.Marshal(cmd)
@@ -678,10 +784,10 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 			if err != nil {
 				return fulapi.ExecutionOperation{}, err
 			}
-			rec.Revision, step.Attempt = r.NewRevision, step.Attempt+1
+			rec.Revision, step.Attempt, already = r.NewRevision, step.Attempt+1, done
 		}
 		err := unread
-		if err == nil {
+		if err == nil && !already { // a step found done while it was prepared is recorded done, not sent
 			err = o.send(ctx, step, payload)
 		}
 		switch {
