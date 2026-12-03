@@ -139,4 +139,12 @@ func TestABuildUpIsNotTendered(t *testing.T) {
 	if err != nil || e.Tendered.Packs != 2 || e.Tendered.GrossWeight != kg(100) || len(e.Stuffings) != 0 {
 		t.Fatalf("tendered %+v, stuffings %+v (%v)", e.Tendered, e.Stuffings, err)
 	}
+	// V2.123: handed to the airline whole, its packs are tendered, and the carrier's evidence on it counts
+	got.Tenders[1].HandedOverAt = time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	got.Tenders[1].Offloaded = 4
+	got.Tenders[1].Flights = []phyapi.FlightPieces{{Transport: "MU587/02DEC", Offloaded: 4}}
+	e, err = Evidence{PHY: evidenceStub{got: got}}.Evidence(context.Background(), "T", "SH-1", "C-1", true)
+	if err != nil || e.Tendered.Packs != 6 || e.Tendered.GrossWeight != kg(300) || e.Offloaded != 4 {
+		t.Fatalf("a ULD handed over: tendered %+v, offloaded %d (%v)", e.Tendered, e.Offloaded, err)
+	}
 }

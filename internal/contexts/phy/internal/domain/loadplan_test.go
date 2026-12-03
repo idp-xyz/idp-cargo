@@ -443,3 +443,86 @@ func TestAnAssignedULDLeavesItsFrozenBookingLimitsOut(t *testing.T) {
 		t.Fatalf("assigned, completed on its own limits: %v", err)
 	}
 }
+
+// V2.124: a completed ULD is handed to the airline once per completion, while its consolidation is CLOSED; from then on
+// it takes the carrier's evidence and is no longer reworked. Handing it over changes none of the load plan's facts: a
+// confirmation holds after it (分批交货).
+func TestAULDIsHandedOver(t *testing.T) {
+	d := newPlanDay(t, map[ShipmentID]int64{"SH-1": 2000, "SH-2": 2000})
+	x1 := d.xs["X-1"]
+	check := CheckLoadPlan(d.input(bk1, nil))
+	p, err := ConfirmLoadPlan("T", d.c, check, nil, "ops", at5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = x1.RecordCarrierEvidence(CarrierEvidence{Fact: CarrierDeparted, Pieces: 6, Transport: "MU587/10NOV", Evidence: ev("FSU-0", at5)}, "ops",
+		at5); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("the carrier's evidence before the hand-over: %v", err)
+	}
+	if err = x1.HandOverULD(d.c, Evidence{}, "ops", at5); !errors.Is(err, ErrInvalidEvidence) {
+		t.Fatalf("handed over without the terminal's receipt: %v", err)
+	}
+	if err = x1.HandOverULD(d.c, ev("RCPT-1", at5), "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := x1.State().BuildUp.HandedOver(); !ok || h.CompletionNo != 1 || !x1.HandedOver() {
+		t.Fatalf("handed over: %+v", h)
+	}
+	if err = x1.HandOverULD(d.c, ev("RCPT-2", at5), "ops", at5); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("handed over twice: %v", err)
+	}
+	if err = x1.ReopenBuildUp(d.c, "rework", "sup", at6); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("a ULD handed over reworked: %v", err)
+	}
+	if now := CheckLoadPlan(d.input(bk1, nil)); !p.Holds(now) {
+		t.Fatalf("the confirmation after the first ULD's hand-over: %+v", now)
+	}
+	if err = d.xs["X-2"].HandOverULD(d.c, ev("RCPT-3", at5), "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = x1.RecordCarrierEvidence(CarrierEvidence{Fact: CarrierDeparted, Pieces: 6, Transport: "MU587/10NOV", Evidence: ev("FSU-1", at6)}, "ops",
+		at6); err != nil {
+		t.Fatalf("the carrier's evidence after the hand-over: %v", err)
+	}
+	back, err := RestoreLoadExecution(x1.State())
+	if err != nil || !back.HandedOver() {
+		t.Fatalf("restored: %v", err)
+	}
+	if ch := x1.Added(); len(ch.HandOvers) != 1 {
+		t.Fatalf("written: %+v", ch.HandOvers)
+	}
+}
+
+// V2.124 (the review of the earlier hand-over, L2): the airline offloads a ULD whole; a report for the master covering
+// the ULD offloads every house on it, a report naming one house counting no less.
+func TestAMasterOffloadCoversAWholeULD(t *testing.T) {
+	d := newPlanDayOn(t, map[ShipmentID]int64{"SH-1": 2000, "SH-2": 2000}, true, 1)
+	x1, xt := d.xs["X-1"], d.xs["X-T"]
+	// SH-2's cartons come off the tender and onto the reworked PMC, weighed and completed again with both houses
+	if err := x1.ReopenBuildUp(d.c, "SH-2 goes on the PMC", "sup", at5); err != nil {
+		t.Fatal(err)
+	}
+	if err := xt.Unload(1, 6, ReversalMisloaded, ev("U", at5), d.lots["L-2"], "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	live := d.houses["SH-2"]
+	if err := x1.Load(LoadLine{Packs: 6, Evidence: ev("BUILD-2", at5)}, d.c, d.lots["L-2"], live, LotLoad{}, 0, "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	d.complete(t, "X-1", 4000+125, at6)
+	if err := x1.HandOverULD(d.c, ev("RCPT", at6), "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	at7 := at6.Add(time.Hour)
+	for _, e := range []CarrierEvidence{{Fact: CarrierOffloaded, ShipmentID: "SH-1", Pieces: 2, Transport: "MU587/10NOV", Evidence: ev("FSU-H", at7)},
+		{Fact: CarrierOffloaded, Pieces: 12, Transport: "MU587/10NOV", Evidence: ev("FSU-M", at7)}} {
+		if _, _, err := x1.RecordCarrierEvidence(e, "ops", at7); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []ShipmentID{"SH-1", "SH-2"} {
+		if p := x1.HousePieces(s); p.Offloaded != 6 || p.Departed != 0 {
+			t.Fatalf("%s: %+v", s, p)
+		}
+	}
+}

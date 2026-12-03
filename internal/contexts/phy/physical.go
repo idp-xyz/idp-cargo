@@ -120,7 +120,7 @@ func (m *Module) ReleaseLoadExecutionHold(ctx context.Context, cmd api.ReleaseLo
 }
 
 func (m *Module) CloseLoadExecution(ctx context.Context, cmd api.CloseLoadExecution) (api.Receipt, error) {
-	r, err := application.CloseLoadExecution{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.CloseLoadExecutionCommand{
+	r, err := application.CloseLoadExecution{Deps: m.deps(cmd.TenantID, cmd.CommandID), Sources: m.plans}.Handle(ctx, application.CloseLoadExecutionCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
 		Evidence:         evidence(cmd.Evidence)})
 	return toReceipt(r, err)
@@ -254,6 +254,9 @@ func (m *Module) GetPhysicalLoadEvidence(ctx context.Context, q api.GetPhysicalL
 				t.OpenDiscrepancies = append(t.OpenDiscrepancies, d)
 			}
 		}
+		if h, ok := r.Execution.State().BuildUp.HandedOver(); ok {
+			t.HandedOverAt = h.At
+		}
 		out.LoadedPacks += t.LoadedPacks
 		out.Tenders = append(out.Tenders, t)
 	}
@@ -373,7 +376,7 @@ func physicalRejection(err error) bool {
 		domain.ErrConservation, domain.ErrExecutionsClosed, domain.ErrNotReconciled, domain.ErrInvalidExecution, domain.ErrKindNotTendered,
 		domain.ErrNotLoading, domain.ErrInvalidLoad, domain.ErrOnHold, domain.ErrHoldNotReleasable, domain.ErrInvalidCarrier,
 		domain.ErrEvidenceReused, domain.ErrNotTakenBack, domain.ErrLotTenderPending, domain.ErrInvalidBuildUp, domain.ErrBuildUpIncomplete,
-		domain.ErrKindNotBuiltUp, domain.ErrLoadPlanBlocked, domain.ErrULDBooking} {
+		domain.ErrKindNotBuiltUp, domain.ErrLoadPlanBlocked, domain.ErrULDBooking, domain.ErrLoadPlanNotConfirmed} {
 		if errors.Is(err, kind) {
 			return true
 		}

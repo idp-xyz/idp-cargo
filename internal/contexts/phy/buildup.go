@@ -70,7 +70,7 @@ func buildUpView(st domain.LoadExecutionState) *api.BuildUp {
 	}
 	b := st.BuildUp
 	out := &api.BuildUp{ULDs: []api.BuildUpULD{}, Checks: []api.ServiceabilityCheck{}, Weighings: []api.BuildUpWeighing{},
-		Completions: []api.BuildUpCompletion{}, Reopens: []api.BuildUpReopen{}}
+		Completions: []api.BuildUpCompletion{}, Reopens: []api.BuildUpReopen{}, HandOvers: []api.ULDHandOver{}}
 	for _, u := range b.ULDs {
 		out.ULDs = append(out.ULDs, api.BuildUpULD{No: u.No, ULDNumber: u.Number, Owner: u.Owner, TareKg: u.TareKg, TareIncludesNets: u.TareIncludesNets,
 			NetsKg: u.NetsKg, StrapsKg: u.StrapsKg, MarkedMaxGrossKg: u.MarkedMaxGrossKg, By: u.By, At: u.At, EnteredAt: u.EnteredAt})
@@ -93,6 +93,10 @@ func buildUpView(st domain.LoadExecutionState) *api.BuildUp {
 	for _, r := range b.Reopens {
 		out.Reopens = append(out.Reopens, api.BuildUpReopen{No: r.No, Reason: r.Reason, By: r.By, At: r.At, EnteredAt: r.EnteredAt,
 			Tag: evidenceView(r.Tag), ClosedBy: r.ClosedBy, ClosedAt: r.ClosedAt})
+	}
+	for _, h := range b.HandOvers {
+		out.HandOvers = append(out.HandOvers, api.ULDHandOver{CompletionNo: h.CompletionNo, Evidence: evidenceView(h.Evidence), By: h.By, At: h.At,
+			EnteredAt: h.EnteredAt})
 	}
 	if _, completed := b.Completed(); completed {
 		current := out.Completions[len(out.Completions)-1]

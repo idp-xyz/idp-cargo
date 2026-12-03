@@ -53,6 +53,7 @@ const (
 	// the reason the booking
 	LoadPlanConfirmed = "LoadPlanConfirmed.v1"
 	LoadUnitAssigned  = "LoadUnitAssigned.v1" // a ULD assigned to a line of its booking: the item is the unit, the reason the booking
+	ULDHandedOver     = "ULDHandedOver.v1"    // the item is the load unit (V2.124)
 )
 
 // EventPayload is the JSON payload of every PHY event: identifiers only, never names, addresses, contacts, goods

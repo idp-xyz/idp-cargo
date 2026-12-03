@@ -327,6 +327,8 @@ type Deps struct {
 	Window         kernel.RecordWindow
 	// Settings keeps PHY's settings (V2.120); nil answers the defaults to a check and refuses a settings command.
 	Settings SettingsStore
+	// LoadPlans keeps the bookings' load plan confirmations (V2.123); a delivery's gate reads them (V2.124).
+	LoadPlans LoadPlanStore
 	// Attempts is how many times a command that fails with phy.ErrRetryable is run in all; 0 is the default of 6, 1
 	// runs it once, with no retry, and a negative number is read as 1. Backoff is the first wait between attempts,
 	// doubled for each next one (no wait is longer than a second) with up to its own length added at random; 0 or less

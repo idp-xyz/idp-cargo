@@ -296,7 +296,7 @@ type LoadExecution struct {
 	released []int  // persisted holds released since, by index
 	resolved []int  // persisted discrepancies resolved since, by index
 	ended    []int  // persisted reworks ended since, by index
-	bu       [5]int // a build-up's ULDs, checks, weighings, completions and reopenings persisted (V2.122)
+	bu       [6]int // a build-up's ULDs, checks, weighings, completions and reopenings persisted (V2.122)
 	accepted []int  // persisted weighings accepted since, by index
 	// acceptedUnloads are persisted reversals whose unload weighing was accepted since, by index (V2.122)
 	acceptedUnloads []int
@@ -324,6 +324,7 @@ const (
 	eventBuildUpWeighingAccepted     = "BuildUpWeighingAccepted.v1"
 	eventBuildUpReopened             = "BuildUpReopened.v1"
 	eventUnloadWeighingAccepted      = "UnloadWeighingAccepted.v1"
+	eventULDHandedOver               = "ULDHandedOver.v1"
 )
 
 var transportForm = regexp.MustCompile(`^[0-9A-Z][0-9A-Z /._-]{0,34}$`)
@@ -1223,6 +1224,9 @@ func (x *LoadExecution) RecordCarrierEvidence(e CarrierEvidence, by string, at t
 	if x.state.State != ExecutionClosed {
 		return 0, false, fmt.Errorf("%w: carrier evidence follows the tender", ErrInvalidTransition)
 	}
+	if x.state.Kind == ExecutionBuildUp && !x.HandedOver() {
+		return 0, false, fmt.Errorf("%w: a built ULD takes the carrier's evidence once it is handed over", ErrInvalidTransition)
+	}
 	if !e.Fact.valid() || e.Pieces < 1 || !transportForm.MatchString(e.Transport) || (e.GrossWeight != (kernel.Quantity{}) &&
 		(!e.GrossWeight.Unit.Valid() || e.GrossWeight.Amount < 1)) {
 		return 0, false, fmt.Errorf("%w: fact, pieces, weight and flight or voyage", ErrInvalidCarrier)
@@ -1406,12 +1410,15 @@ func (x *LoadExecution) lastChange() time.Time {
 	for _, v := range st.BuildUp.Reopens {
 		last = later(last, v.At)
 	}
+	for _, v := range st.BuildUp.HandOvers {
+		last = later(last, v.At)
+	}
 	return last
 }
 
 // buildUpCounts are how many ULD records, checks, weighings, completions and reopenings a build-up holds.
-func buildUpCounts(b BuildUp) [5]int {
-	return [5]int{len(b.ULDs), len(b.Checks), len(b.Weighings), len(b.Completions), len(b.Reopens)}
+func buildUpCounts(b BuildUp) [6]int {
+	return [6]int{len(b.ULDs), len(b.Checks), len(b.Weighings), len(b.Completions), len(b.Reopens), len(b.HandOvers)}
 }
 
 func (x *LoadExecution) record(kind string, at time.Time, shipment ShipmentID, lot CargoLotID, item int, reason string) {
@@ -1471,6 +1478,9 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 	for i := range b.Reopens {
 		stamp(&b.Reopens[i].EnteredAt, b.Reopens[i].At)
 	}
+	for i := range b.HandOvers {
+		stamp(&b.HandOvers[i].EnteredAt, b.HandOvers[i].At)
+	}
 }
 
 // RestoreLoadExecution rebuilds a stored execution without emitting events.
@@ -1503,6 +1513,11 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 	for i, c := range b.Completions {
 		if c.No != i+1 || i < len(b.Reopens) && b.Reopens[i].No != c.No {
 			return bad("a build-up's completions and their reopenings in order")
+		}
+	}
+	for i, h := range b.HandOvers {
+		if h.CompletionNo < 1 || h.CompletionNo > len(b.Completions) || i > 0 && h.CompletionNo <= b.HandOvers[i-1].CompletionNo {
+			return bad("a ULD's hand-overs, each of a completion in order")
 		}
 	}
 	if st.Kind == ExecutionStuffing && st.State == ExecutionClosed && st.CloseEvidence.Source != EvidenceSeal {
@@ -1690,6 +1705,7 @@ type ExecutionChanges struct {
 	AcceptedUnloads []Reversal
 	Completions     []BuildUpCompletion
 	Reopens         []BuildUpReopen
+	HandOvers       []ULDHandOver // (V2.124)
 }
 
 // Added returns what was written since the execution was loaded.
@@ -1715,7 +1731,7 @@ func (x *LoadExecution) Added() ExecutionChanges {
 	for _, i := range x.acceptedUnloads {
 		c.AcceptedUnloads = append(c.AcceptedUnloads, st.Reversals[i])
 	}
-	c.Completions, c.Reopens = b.Completions[x.bu[3]:], b.Reopens[x.bu[4]:]
+	c.Completions, c.Reopens, c.HandOvers = b.Completions[x.bu[3]:], b.Reopens[x.bu[4]:], b.HandOvers[x.bu[5]:]
 	return c
 }
 
@@ -1744,7 +1760,9 @@ type FlightPieces struct {
 }
 
 // HousePieces attributes the carrier's evidence to a house of the tender: its pieces on each flight or voyage added up
-// (HouseFlights).
+// (HouseFlights). Offloaded counts offloads per flight: pieces offloaded from one flight and then from the next count
+// twice, so it may exceed the live packs (a ULD offloaded whole twice); what still waits is each flight's figure
+// (V2.124; the review of the earlier hand-over, L1).
 func (x *LoadExecution) HousePieces(shipment ShipmentID) HousePieces {
 	var out HousePieces
 	for _, f := range x.HouseFlights(shipment) {
@@ -1818,6 +1836,7 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 		}
 	}
 	tendered := x.Tendered()
+	wholeULD := x.state.Kind == ExecutionBuildUp
 	departed, arrived, offloaded := map[ShipmentID]int64{}, map[ShipmentID]int64{}, map[ShipmentID]int64{}
 	out := map[ShipmentID][]FlightPieces{}
 	index := map[ShipmentID]map[string]int{}
@@ -1885,6 +1904,11 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 			}
 			arr = max(0, min(arr, live[h]-arrived[h]))
 			off := own(CarrierOffloaded, h)
+			if wholeULD && master(CarrierOffloaded) >= tendered {
+				// the airline offloads a ULD whole: a report for the master covering it offloads every house on it, a report
+				// naming the house counting no less (V2.124; the review of the earlier hand-over, L2)
+				off = max(off, live[h]-departed[h]-dep[h])
+			}
 			departed[h], arrived[h], offloaded[h] = departed[h]+dep[h], arrived[h]+arr, offloaded[h]+off
 			add(h, t, HousePieces{Departed: dep[h], Arrived: arr, Offloaded: off})
 		}

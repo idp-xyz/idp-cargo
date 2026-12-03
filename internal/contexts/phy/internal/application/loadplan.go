@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	phy "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
@@ -10,7 +11,10 @@ import (
 
 // The booking's load plan (V2.123; 验收标准 八.3, 八.3a): confirmed per booking of a CLOSED air consolidation
 // (phy:ConfirmLoadPlan); viewed with what blocks it and what deserves attention.
-const ActionConfirmLoadPlan Action = "ConfirmLoadPlan"
+const (
+	ActionConfirmLoadPlan Action = "ConfirmLoadPlan"
+	ActionHandOverULD     Action = "HandOverULD" // a completed ULD handed to the airline (V2.124)
+)
 
 // LoadPlanSources answers what the load plan reads of BOOK and FUL, through the composition root; PHY depends on
 // neither. It is asked before PHY's transaction, never inside it (bento refuses a transaction inside another owner's).
@@ -102,7 +106,6 @@ type ConfirmBookingLoadPlanCommand struct {
 type ConfirmBookingLoadPlan struct {
 	Deps
 	Sources LoadPlanSources
-	Plans   LoadPlanStore
 }
 
 func (h ConfirmBookingLoadPlan) Handle(ctx context.Context, c ConfirmBookingLoadPlanCommand) (Receipt, error) {
@@ -110,7 +113,7 @@ func (h ConfirmBookingLoadPlan) Handle(ctx context.Context, c ConfirmBookingLoad
 	if err != nil || replayed {
 		return stored, err
 	}
-	if h.Sources == nil || h.Plans == nil {
+	if h.Sources == nil || h.LoadPlans == nil {
 		return Receipt{}, fmt.Errorf("%w: the load plan's sources", ErrMissingDependency)
 	}
 	if err = h.authorize(ctx, c.Scope, ActionConfirmLoadPlan, c.ConsolidationID); err != nil {
@@ -138,7 +141,7 @@ func (h ConfirmBookingLoadPlan) Handle(ctx context.Context, c ConfirmBookingLoad
 				return Receipt{}, nil, fmt.Errorf("%w: the consolidation's houses changed while the links were read; check again", phy.ErrConflict)
 			}
 		}
-		previous, err := h.Plans.Latest(txCtx, tenant, c.ConsolidationID, c.BookingID)
+		previous, err := h.LoadPlans.Latest(txCtx, tenant, c.ConsolidationID, c.BookingID)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
@@ -147,7 +150,7 @@ func (h ConfirmBookingLoadPlan) Handle(ctx context.Context, c ConfirmBookingLoad
 			return Receipt{}, nil, err
 		}
 		p.Stamp(entered)
-		if err = h.Plans.Insert(txCtx, p); err != nil {
+		if err = h.LoadPlans.Insert(txCtx, p); err != nil {
 			return Receipt{}, nil, err
 		}
 		// the consolidation is not changed: the receipt carries its revision as it is
@@ -167,11 +170,10 @@ type LoadPlanView struct {
 type GetBookingLoadPlan struct {
 	Deps
 	Sources LoadPlanSources
-	Plans   LoadPlanStore
 }
 
 func (h GetBookingLoadPlan) Handle(ctx context.Context, s Scope, consolidation phy.ConsolidationID, booking string) (LoadPlanView, error) {
-	if h.Sources == nil || h.Plans == nil {
+	if h.Sources == nil || h.LoadPlans == nil {
 		return LoadPlanView{}, fmt.Errorf("%w: the load plan's sources", ErrMissingDependency)
 	}
 	b, links, _, err := h.outside(ctx, h.Sources, s.TenantID, consolidation, booking)
@@ -189,7 +191,7 @@ func (h GetBookingLoadPlan) Handle(ctx context.Context, s Scope, consolidation p
 			return err
 		}
 		out.Check = phy.CheckLoadPlan(in)
-		if out.Latest, err = h.Plans.Latest(txCtx, s.TenantID, consolidation, booking); err != nil {
+		if out.Latest, err = h.LoadPlans.Latest(txCtx, s.TenantID, consolidation, booking); err != nil {
 			return err
 		}
 		out.Holds = out.Latest.Holds(out.Check)
@@ -307,4 +309,168 @@ func orNoDeck(deck string) string {
 		return "none named"
 	}
 	return deck
+}
+
+// deliveryGate is what a delivery reads before PHY's transaction to check, in it, the booking's load plan (V2.124;
+// 验收标准 八.3): whether the consolidation plans a ULD (else there is no gate, 八.3b), the links of its live houses as
+// they were read, and the capacity of each booking of the cargo delivered.
+type deliveryGate struct {
+	needed   bool
+	seen     []phy.ShipmentID
+	links    map[phy.ShipmentID]phy.HouseLink
+	bookings []phy.BookingCapacity
+}
+
+// prepareGate reads what the gate of a delivery from the execution needs, before PHY's transaction: the bookings of
+// the cargo delivered are a ULD's unit's booking, or a tender's houses' by their links; with none, the consolidation's
+// only booking in force (several in force: refused, link first).
+func (d Deps) prepareGate(ctx context.Context, sources LoadPlanSources, tenant phy.TenantID, execution phy.LoadExecutionID) (deliveryGate, error) {
+	var g deliveryGate
+	var consolidation phy.ConsolidationID
+	var unitBooking string
+	isULD := false
+	var delivered []phy.ShipmentID
+	if err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		x, _, err := d.Executions.Read(txCtx, tenant, execution)
+		if err != nil {
+			return err
+		}
+		consolidation = x.State().ConsolidationID
+		consol, _, err := d.Consolidations.Read(txCtx, tenant, consolidation)
+		if err != nil {
+			return err
+		}
+		if g.needed = consol.PlansULDs() && x.State().Kind != phy.ExecutionStuffing; !g.needed {
+			return nil
+		}
+		if isULD = x.State().Kind == phy.ExecutionBuildUp; isULD {
+			unitBooking, _, _ = consol.ULDBooking(x.State().LoadUnitNo) // its latest assignment's, else its plan's (八.3c)
+		}
+		for _, l := range x.Lines() {
+			if packs, _, _ := x.LineLive(l.No); packs > 0 && !slices.Contains(delivered, l.ShipmentID) {
+				delivered = append(delivered, l.ShipmentID)
+			}
+		}
+		houses, err := d.Consolidations.LiveHouses(txCtx, tenant, consolidation)
+		for _, h := range houses {
+			g.seen = append(g.seen, h.ShipmentID)
+		}
+		return err
+	}); err != nil || !g.needed {
+		return g, err
+	}
+	if sources == nil {
+		return g, fmt.Errorf("%w: the load plan's sources", ErrMissingDependency)
+	}
+	links, err := sources.HouseLinks(ctx, tenant, consolidation, g.seen)
+	if err != nil {
+		return g, err
+	}
+	g.links = links
+	var wanted []string
+	only := func() (string, error) {
+		b, err := sources.BookingCapacity(ctx, tenant, consolidation, "")
+		if err != nil {
+			return "", err
+		}
+		if len(b.InForceIDs) != 1 {
+			return "", fmt.Errorf("%w: the cargo names no booking and the consolidation has %d in force: link it first", phy.ErrLoadPlanNotConfirmed,
+				len(b.InForceIDs))
+		}
+		return b.InForceIDs[0], nil
+	}
+	if isULD {
+		if unitBooking == "" {
+			if unitBooking, err = only(); err != nil {
+				return g, err
+			}
+		}
+		wanted = append(wanted, unitBooking)
+	}
+	for _, s := range delivered {
+		if isULD {
+			break
+		}
+		booking := links[s].BookingID
+		if booking == "" {
+			if booking, err = only(); err != nil {
+				return g, err
+			}
+		}
+		if !slices.Contains(wanted, booking) {
+			wanted = append(wanted, booking)
+		}
+	}
+	for _, b := range wanted {
+		capacity, err := sources.BookingCapacity(ctx, tenant, consolidation, b)
+		if err != nil {
+			return g, err
+		}
+		g.bookings = append(g.bookings, capacity)
+	}
+	return g, nil
+}
+
+// checkGate checks, in PHY's transaction, that each booking's latest confirmation holds against its load plan now; the
+// houses must be the ones whose links were read.
+func (d Deps) checkGate(ctx context.Context, tenant phy.TenantID, consol *phy.Consolidation, g deliveryGate) error {
+	if !g.needed {
+		return nil
+	}
+	for _, b := range g.bookings {
+		in, err := d.loadPlanInput(ctx, tenant, consol, b, g.links)
+		if err != nil {
+			return err
+		}
+		if len(in.Houses) != len(g.seen) {
+			return fmt.Errorf("%w: the consolidation's houses changed while the links were read; try again", phy.ErrConflict)
+		}
+		for _, s := range g.seen {
+			if _, ok := in.Houses[s]; !ok {
+				return fmt.Errorf("%w: the consolidation's houses changed while the links were read; try again", phy.ErrConflict)
+			}
+		}
+		latest, err := d.LoadPlans.Latest(ctx, tenant, consol.ID(), b.BookingID)
+		if err != nil {
+			return err
+		}
+		if err = phy.DeliveryHolds(phy.CheckLoadPlan(in), latest); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type HandOverULDCommand struct {
+	ExecutionCommand
+	Evidence phy.Evidence
+}
+
+// HandOverULD hands a completed ULD to the airline whole (V2.124): its booking's load plan is read first and must be
+// confirmed as it stands (the gate, 八.3); then, under the consolidation's FOR SHARE and the execution's FOR UPDATE
+// locks, the ULD is handed over with the terminal's receipt.
+type HandOverULD struct {
+	Deps
+	Sources LoadPlanSources
+}
+
+func (h HandOverULD) Handle(ctx context.Context, c HandOverULDCommand) (Receipt, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionHandOverULD, c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	if h.Sources == nil || h.LoadPlans == nil {
+		return Receipt{}, fmt.Errorf("%w: the load plan's sources", ErrMissingDependency)
+	}
+	gate, err := h.prepareGate(ctx, h.Sources, c.Scope.TenantID, c.ExecutionID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		consol *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
+		if err := h.checkGate(txCtx, c.Scope.TenantID, consol, gate); err != nil {
+			return 0, nil, err
+		}
+		return x.State().LoadUnitNo, nil, x.HandOverULD(consol, c.Evidence, c.Scope.ActorID, c.OccurredAt)
+	})
 }

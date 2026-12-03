@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
-	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/adapters/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/application"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
 )
@@ -62,14 +61,14 @@ func (s loadPlanSource) HouseLinks(ctx context.Context, tenant domain.TenantID, 
 }
 
 func (m *Module) ConfirmBookingLoadPlan(ctx context.Context, cmd api.ConfirmBookingLoadPlan) (api.Receipt, error) {
-	r, err := application.ConfirmBookingLoadPlan{Deps: m.deps(cmd.TenantID, cmd.CommandID), Sources: m.plans, Plans: postgres.LoadPlanStore{DB: m.db}}.Handle(ctx,
+	r, err := application.ConfirmBookingLoadPlan{Deps: m.deps(cmd.TenantID, cmd.CommandID), Sources: m.plans}.Handle(ctx,
 		application.ConfirmBookingLoadPlanCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID),
 			ConsolidationID: domain.ConsolidationID(cmd.ConsolidationID), BookingID: cmd.BookingID, OccurredAt: stored(cmd.OccurredAt)})
 	return toReceipt(r, err)
 }
 
 func (m *Module) GetBookingLoadPlan(ctx context.Context, q api.GetBookingLoadPlan) (api.BookingLoadPlan, error) {
-	v, err := application.GetBookingLoadPlan{Deps: m.deps(q.TenantID, ""), Sources: m.plans, Plans: postgres.LoadPlanStore{DB: m.db}}.Handle(ctx,
+	v, err := application.GetBookingLoadPlan{Deps: m.deps(q.TenantID, ""), Sources: m.plans}.Handle(ctx,
 		scope(q.TenantID, ""), domain.ConsolidationID(q.ConsolidationID), q.BookingID)
 	if err != nil {
 		if errors.Is(err, application.ErrMissingDependency) {
@@ -131,5 +130,12 @@ func (m *Module) AssignULD(ctx context.Context, cmd api.AssignULD) (api.Receipt,
 		CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), ConsolidationID: domain.ConsolidationID(cmd.ConsolidationID),
 		ExpectedRevision: cmd.ExpectedRevision, UnitNo: cmd.UnitNo, BookingID: cmd.BookingID, CapacityLine: cmd.CapacityLine,
 		OccurredAt: stored(cmd.OccurredAt)})
+	return toReceipt(r, err)
+}
+
+func (m *Module) HandOverULD(ctx context.Context, cmd api.HandOverULD) (api.Receipt, error) {
+	r, err := application.HandOverULD{Deps: m.deps(cmd.TenantID, cmd.CommandID), Sources: m.plans}.Handle(ctx, application.HandOverULDCommand{
+		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
+		Evidence:         evidence(cmd.Evidence)})
 	return toReceipt(r, err)
 }

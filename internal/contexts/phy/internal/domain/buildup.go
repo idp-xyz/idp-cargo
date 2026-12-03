@@ -150,20 +150,41 @@ type BuildUpReopen struct {
 	ClosedEnteredAt time.Time
 }
 
+// ULDHandOver is a completed ULD handed to the airline whole (V2.124): the completion it hands over, the airline
+// terminal's receipt of it, who recorded it and when. From then on the ULD's packs are tendered: FUL counts them and the
+// carrier's evidence follows the ULD.
+type ULDHandOver struct {
+	CompletionNo int
+	Evidence     Evidence
+	By           string
+	At           time.Time
+	EnteredAt    time.Time
+}
+
 // BuildUp is a build-up's own records: its completions in order, each but the current one reopened by the reopening of
-// the same number.
+// the same number, and the hand-overs of its completions.
 type BuildUp struct {
 	ULDs        []BuildUpULD
 	Checks      []ServiceabilityCheck
 	Weighings   []BuildUpWeighing
 	Completions []BuildUpCompletion
 	Reopens     []BuildUpReopen
+	HandOvers   []ULDHandOver
 }
 
 func (b BuildUp) clone() BuildUp {
 	return BuildUp{ULDs: append([]BuildUpULD(nil), b.ULDs...), Checks: append([]ServiceabilityCheck(nil), b.Checks...),
 		Weighings: append([]BuildUpWeighing(nil), b.Weighings...), Completions: append([]BuildUpCompletion(nil), b.Completions...),
-		Reopens: append([]BuildUpReopen(nil), b.Reopens...)}
+		Reopens: append([]BuildUpReopen(nil), b.Reopens...), HandOvers: append([]ULDHandOver(nil), b.HandOvers...)}
+}
+
+// HandedOver is the hand-over of the completion in force, if it was handed over.
+func (b BuildUp) HandedOver() (ULDHandOver, bool) {
+	done, ok := b.Completed()
+	if n := len(b.HandOvers); ok && n > 0 && b.HandOvers[n-1].CompletionNo == done.No {
+		return b.HandOvers[n-1], true
+	}
+	return ULDHandOver{}, false
 }
 
 // Completed is the completion in force: the latest, unless it was reopened.
@@ -636,6 +657,40 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, lo
 	return nil
 }
 
+// HandedOver reports whether the execution is a ULD whose completion in force was handed to the airline.
+func (x *LoadExecution) HandedOver() bool {
+	_, ok := x.state.BuildUp.HandedOver()
+	return x.state.Kind == ExecutionBuildUp && ok
+}
+
+// HandOverULD records a completed ULD handed to the airline whole (V2.124), with the terminal's receipt as evidence,
+// while its consolidation c is CLOSED, dated not before the execution's last change: once per completion. The gate of
+// the booking's load plan is the application's (it reads BOOK and FUL first); the database keeps it too.
+func (x *LoadExecution) HandOverULD(c *Consolidation, evidence Evidence, by string, at time.Time) error {
+	done, completed := x.state.BuildUp.Completed()
+	switch {
+	case x.state.Kind != ExecutionBuildUp:
+		return fmt.Errorf("%w: only a built ULD is handed over whole; a tender closes with its receipt", ErrInvalidExecution)
+	case x.state.State != ExecutionClosed || !completed:
+		return fmt.Errorf("%w: a ULD is handed over once its build-up is completed; this one is %s", ErrInvalidTransition, x.state.State)
+	case x.HandedOver():
+		return fmt.Errorf("%w: the ULD was handed over already", ErrInvalidTransition)
+	case c == nil || c.ID() != x.state.ConsolidationID:
+		return fmt.Errorf("%w: the build-up's consolidation", ErrInvalidBuildUp)
+	case c.Current().State != StateClosed:
+		return fmt.Errorf("%w: it is %s", ErrNotFrozen, c.Current().State)
+	case !evidence.valid(at):
+		return ErrInvalidEvidence
+	}
+	if err := x.changeable(by, at); err != nil {
+		return err
+	}
+	evidence.OccurredAt = evidence.OccurredAt.UTC()
+	x.state.BuildUp.HandOvers = append(x.state.BuildUp.HandOvers, ULDHandOver{CompletionNo: done.No, Evidence: evidence, By: by, At: at.UTC()})
+	x.record(eventULDHandedOver, at, "", "", x.state.LoadUnitNo, "")
+	return nil
+}
+
 // ReopenBuildUp reopens a completed ULD that is not handed over, to rework it (改装; 验收标准 八.2, 八.3a 7): the build-up
 // is LOADING again, loaded and unloaded (weighed) as before its completion, then weighed and completed again; its
 // completion and the weighing it named stay as history, and the ULD tag and who closed the build-up move into the
@@ -652,8 +707,8 @@ func (x *LoadExecution) ReopenBuildUp(c *Consolidation, reason, by string, at ti
 	if s := c.Current().State; s != StateClosed {
 		return fmt.Errorf("%w: the consolidation is %s; a ULD of a CLOSED one is reworked", ErrInvalidTransition, s)
 	}
-	if len(x.state.CarrierEvidence) > 0 {
-		return fmt.Errorf("%w: the ULD has gone to the carrier; it is taken back, not reworked", ErrInvalidTransition)
+	if _, handed := x.state.BuildUp.HandedOver(); handed || len(x.state.CarrierEvidence) > 0 {
+		return fmt.Errorf("%w: the ULD has gone to the airline; it is taken back, not reworked", ErrInvalidTransition)
 	}
 	if !text(reason) {
 		return fmt.Errorf("%w: reopening a ULD for rework needs a reason (500 characters)", ErrInvalidBuildUp)

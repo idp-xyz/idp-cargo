@@ -344,14 +344,34 @@ type CloseLoadExecutionCommand struct {
 
 // CloseLoadExecution closes a tender with the receipt of the airline terminal or the co-loader's CFS, or seals a
 // stuffing while its consolidation, locked FOR SHARE, is CLOSED.
-type CloseLoadExecution struct{ Deps }
+//
+// A tender of an air consolidation that plans a ULD closes (its loose cargo delivered) only when the load plan of each
+// booking of its houses is confirmed as it stands (V2.124; 验收标准 八.3, 八.3b): the bookings and links are read first
+// (Sources), the plans checked in the transaction. A consolidation of loose cargo only closes its tenders as before.
+type CloseLoadExecution struct {
+	Deps
+	Sources LoadPlanSources
+}
 
 func (h CloseLoadExecution) Handle(ctx context.Context, c CloseLoadExecutionCommand) (Receipt, error) {
-	return h.execute(ctx, c.ExecutionCommand, c, ActionCloseLoadExecution, func(_ context.Context, consol *phy.Consolidation, x *phy.LoadExecution) (int, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionCloseLoadExecution,
+		c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	gate, err := h.prepareGate(ctx, h.Sources, c.Scope.TenantID, c.ExecutionID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		consol *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
 		if x.State().Kind == phy.ExecutionStuffing {
-			return 0, x.Seal(consol, c.Evidence, c.Scope.ActorID, c.OccurredAt)
+			return 0, nil, x.Seal(consol, c.Evidence, c.Scope.ActorID, c.OccurredAt)
 		}
-		return 0, x.Close(c.Evidence, c.Scope.ActorID, c.OccurredAt)
+		if err := h.checkGate(txCtx, c.Scope.TenantID, consol, gate); err != nil {
+			return 0, nil, err
+		}
+		return 0, nil, x.Close(c.Evidence, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 

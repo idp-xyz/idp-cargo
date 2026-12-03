@@ -384,6 +384,7 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		Clock:          m.clock,
 		Window:         m.window,
 		Settings:       postgres.SettingsStore{DB: m.db},
+		LoadPlans:      postgres.LoadPlanStore{DB: m.db},
 		Attempts:       m.attempts,
 		Backoff:        m.backoff,
 	}

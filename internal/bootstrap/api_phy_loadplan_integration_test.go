@@ -16,7 +16,8 @@ import (
 // HTTP API alone: the load plan reads BOOK's capacity and FUL's houses through the composition root, before PHY's
 // transaction (the review of V2.122, H1). BK-L confirms 500 kg, 10 pieces and one PMC; HL1's 6 cartons (300 kg) are
 // built up on the PMC, weighed at 425 kg (110 kg tare, 15 kg nets) and completed; HL2's 4 cartons (200 kg) are tendered
-// loose. The plan holds 500 kg against 500: confirmed; the PMC reworked, the confirmation no longer holds.
+// loose. The plan holds 500 kg against 500: confirmed; the PMC handed over and the loose tender closed behind it (V2.124),
+// the confirmation still holds; a PMC handed over is not reworked.
 func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	p := openPlatform(t)
 	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
@@ -123,9 +124,15 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	w.check("confirmed as the first", number(confirmed, "item_no") == 1, "%v", confirmed)
 	got = w.get(ops, plan)
 	w.check("the confirmation holds", got["holds"] == true && number(got, "latest", "no") == 1, "%v", got)
-	w.post(ops, x+"/build-up/reopen", "GET "+x, M{"reason": "a carton is wet", "occurred_at": w.hours(17)})
+	// V2.124: the PMC handed over and the loose tender closed behind the confirmation, the gate reading BOOK and FUL first
+	w.post(ops, x+"/build-up/hand-over", "GET "+x, M{"evidence": evidenceAt("PVG-TERMINAL", "ULD-RCV-1", w.hours(17)), "occurred_at": w.hours(17)})
+	w.post(ops, tender+"/close", "GET "+tender, M{"evidence": evidenceAt("PVG-TERMINAL", "JJD-1", w.hours(17)), "occurred_at": w.hours(17)})
 	got = w.get(ops, plan)
-	w.check("reworked, the confirmation no longer holds", got["holds"] == false && got["confirmable"] == false, "%v", got)
+	w.check("delivered as confirmed, the confirmation still holds", got["holds"] == true, "%v", got)
+	handed := w.get(ops, x)
+	w.check("the PMC handed over", len(dig(handed, "build_up", "hand_overs").([]any)) == 1, "%v", handed["build_up"])
+	refused := w.send(ops, x+"/build-up/reopen", w.etag(ops, x), w.key(), M{"reason": "a carton is wet", "occurred_at": w.hours(18)})
+	w.check("a PMC handed over is not reworked", refused.status == 422, "%d %v", refused.status, refused.body)
 	if err := w.Done(); err != nil {
 		t.Fatal(err)
 	}

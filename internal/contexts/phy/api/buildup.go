@@ -9,9 +9,10 @@ import (
 // planned ULD of a CLOSED air consolidation, started and loaded with lots as a stuffing is, and recorded and completed
 // by the commands here. Its completion closes it with the ULD tag as evidence (source ULD_TAG, the ULD's number), or is
 // refused (ErrRejected, PHY_BUILD_UP_INCOMPLETE) with every reason the ULD stays a draft. A completed ULD not handed
-// over is reopened to be reworked (ReopenBuildUp), then weighed and completed again. Until whole ULDs are handed to the
-// airline (V2.124) a build-up's lines are staging: the physical load evidence shows it as BUILD_UP, which FUL does not
-// count as tendered.
+// over is reopened to be reworked (ReopenBuildUp), then weighed and completed again. A completed ULD is handed to the
+// airline whole (HandOverULD, V2.124) once its booking's load plan confirmation holds; until then its lines are
+// staging, which FUL does not count as tendered, and from then on its packs are tendered and it takes the carrier's
+// evidence. A ULD handed over is not reworked.
 const (
 	EvidenceULDTag = "ULD_TAG"
 
@@ -157,6 +158,16 @@ type BuildUp struct {
 	Completion  *BuildUpCompletion `json:",omitempty"`
 	Completions []BuildUpCompletion
 	Reopens     []BuildUpReopen
+	HandOvers   []ULDHandOver
+}
+
+// ULDHandOver is a completion handed to the airline (V2.124): the completion, the terminal's receipt, who and when.
+type ULDHandOver struct {
+	CompletionNo int
+	Evidence     Evidence
+	By           string
+	At           time.Time
+	EnteredAt    time.Time
 }
 
 // BuildUpReopen is a completion reopened to rework the ULD: the completion's number, why, who and when, and the ULD tag

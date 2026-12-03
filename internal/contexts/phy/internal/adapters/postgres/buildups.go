@@ -105,22 +105,34 @@ type buildUpReopenRow struct {
 	ClosedEnteredAt time.Time `json:"closed_entered_at"`
 }
 
-// buildUpSelect reads a build-up's rows as five JSON arrays.
+type buildUpHandOverRow struct {
+	CompletionNo       int       `json:"completion_no"`
+	EvidenceSource     string    `json:"evidence_source"`
+	EvidenceReference  string    `json:"evidence_reference"`
+	EvidenceSHA256     string    `json:"evidence_sha256"`
+	EvidenceOccurredAt time.Time `json:"evidence_occurred_at"`
+	HandedOverBy       string    `json:"handed_over_by"`
+	HandedOverAt       time.Time `json:"handed_over_at"`
+	EnteredAt          time.Time `json:"entered_at"`
+}
+
+// buildUpSelect reads a build-up's rows as six JSON arrays.
 const buildUpSelect = `SELECT
     (SELECT coalesce(json_agg(c ORDER BY c.record_no), '[]') FROM cargo_phy.build_up_uld c WHERE c.tenant_id=$1 AND c.execution_id=$2),
     (SELECT coalesce(json_agg(c ORDER BY c.check_no), '[]') FROM cargo_phy.build_up_check c WHERE c.tenant_id=$1 AND c.execution_id=$2),
     (SELECT coalesce(json_agg(c ORDER BY c.weighing_no), '[]') FROM cargo_phy.build_up_weighing c WHERE c.tenant_id=$1 AND c.execution_id=$2),
     (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_completion c WHERE c.tenant_id=$1 AND c.execution_id=$2),
-    (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_reopen c WHERE c.tenant_id=$1 AND c.execution_id=$2)`
+    (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_reopen c WHERE c.tenant_id=$1 AND c.execution_id=$2),
+    (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_handover c WHERE c.tenant_id=$1 AND c.execution_id=$2)`
 
 // readBuildUp reads a build-up's records into st; another kind has none.
 func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) error {
 	if st.Kind != phy.ExecutionBuildUp {
 		return nil
 	}
-	var uldJSON, checkJSON, weighingJSON, completionJSON, reopenJSON []byte
+	var uldJSON, checkJSON, weighingJSON, completionJSON, reopenJSON, handOverJSON []byte
 	if err := q.QueryRow(ctx, buildUpSelect, string(st.TenantID), string(st.ExecutionID)).Scan(&uldJSON, &checkJSON, &weighingJSON,
-		&completionJSON, &reopenJSON); err != nil {
+		&completionJSON, &reopenJSON, &handOverJSON); err != nil {
 		return err
 	}
 	var ulds []buildUpULDRow
@@ -128,8 +140,9 @@ func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) 
 	var weighings []buildUpWeighingRow
 	var completions []buildUpCompletionRow
 	var reopens []buildUpReopenRow
+	var handOvers []buildUpHandOverRow
 	if err := errors.Join(json.Unmarshal(uldJSON, &ulds), json.Unmarshal(checkJSON, &checks), json.Unmarshal(weighingJSON, &weighings),
-		json.Unmarshal(completionJSON, &completions), json.Unmarshal(reopenJSON, &reopens)); err != nil {
+		json.Unmarshal(completionJSON, &completions), json.Unmarshal(reopenJSON, &reopens), json.Unmarshal(handOverJSON, &handOvers)); err != nil {
 		return err
 	}
 	b := &st.BuildUp
@@ -164,6 +177,11 @@ func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) 
 		b.Reopens = append(b.Reopens, phy.BuildUpReopen{No: r.CompletionNo, Reason: r.Reason, By: r.ReopenedBy, At: utc(r.ReopenedAt),
 			EnteredAt: utc(r.EnteredAt), Tag: phy.Evidence{Source: phy.EvidenceULDTag, Reference: r.TagReference, SHA256: r.TagSHA256,
 				OccurredAt: utc(r.TagOccurredAt)}, ClosedBy: r.ClosedBy, ClosedAt: utc(r.ClosedAt), ClosedEnteredAt: utc(r.ClosedEnteredAt)})
+	}
+	for _, r := range handOvers {
+		b.HandOvers = append(b.HandOvers, phy.ULDHandOver{CompletionNo: r.CompletionNo, Evidence: phy.Evidence{Source: r.EvidenceSource,
+			Reference: r.EvidenceReference, SHA256: r.EvidenceSHA256, OccurredAt: utc(r.EvidenceOccurredAt)}, By: r.HandedOverBy, At: utc(r.HandedOverAt),
+			EnteredAt: utc(r.EnteredAt)})
 	}
 	return nil
 }
@@ -224,6 +242,14 @@ func writeBuildUp(ctx context.Context, q bentopg.Executor, x *phy.LoadExecution)
             tag_reference,tag_sha256,tag_occurred_at,closed_by,closed_at,closed_entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 			tenant, id, r.No, r.Reason, r.By, r.At, r.EnteredAt, r.Tag.Reference, orNull(r.Tag.SHA256), r.Tag.OccurredAt, r.ClosedBy, r.ClosedAt,
 			r.ClosedEnteredAt); err != nil {
+			return err
+		}
+	}
+	for _, h := range c.HandOvers {
+		ev := h.Evidence
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_handover (tenant_id,execution_id,completion_no,evidence_source,evidence_reference,
+            evidence_sha256,evidence_occurred_at,handed_over_by,handed_over_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			tenant, id, h.CompletionNo, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, h.By, h.At, h.EnteredAt); err != nil {
 			return err
 		}
 	}

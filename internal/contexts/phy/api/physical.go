@@ -761,12 +761,14 @@ type TenderEvidence struct {
 	Offloaded       int64
 	// Flights (V2.111) are the shipment's departed, arrived and offloaded pieces on each flight or voyage, in the order
 	// first reported; Departed, Arrived and Offloaded are their sums. A flight is its transport as reported, an air flight
-	// with its date (MU587/02DEC).
+	// with its date (MU587/02DEC). Offloaded counts offloads per flight: the same pieces offloaded from two flights count
+	// twice (V2.124).
 	Flights           []FlightPieces
 	Lines             []LoadLine
 	ClosedAt          time.Time
 	CloseEvidence     Evidence
-	Reworks           []Rework // of a stuffing, with the broken seals; a stuffing in REWORK has no close evidence
+	HandedOverAt      time.Time `json:",omitzero"` // a BUILD_UP's hand-over to the airline (V2.124); zero before it
+	Reworks           []Rework  // of a stuffing, with the broken seals; a stuffing in REWORK has no close evidence
 	CarrierEvidence   []CarrierEvidence
 	OpenDiscrepancies []LoadingDiscrepancy
 }

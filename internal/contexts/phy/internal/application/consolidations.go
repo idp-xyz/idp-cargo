@@ -369,9 +369,9 @@ func (h ReconcileConsolidation) Handle(ctx context.Context, c ReconcileConsolida
 			open, discrepancies := 0, 0
 			for _, x := range list {
 				s := x.Execution.Current()
-				// a completed ULD is not handed over yet (V2.124 hands it over): reconciliation waits for it, as the database
-				// does (check_reopen_after_build_up)
-				waiting := s == phy.ExecutionClosed && x.Execution.State().Kind == phy.ExecutionBuildUp
+				// a completed ULD not handed over: reconciliation waits for its hand-over, as the database does
+				// (check_reopen_after_build_up)
+				waiting := s == phy.ExecutionClosed && x.Execution.State().Kind == phy.ExecutionBuildUp && !x.Execution.HandedOver()
 				if s != phy.ExecutionClosed && s != phy.ExecutionCancelled || waiting {
 					open++
 				}

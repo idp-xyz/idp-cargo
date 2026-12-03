@@ -21,6 +21,9 @@ import (
 var (
 	ErrLoadPlanBlocked = errors.New("phy: PHY_LOAD_PLAN_BLOCKED: the booking's load plan is not confirmed")
 	ErrULDBooking      = errors.New("phy: PHY_ULD_BOOKING: a house of another booking is not loaded onto the ULD")
+	// ErrLoadPlanNotConfirmed refuses a delivery whose booking's load plan is not confirmed, or whose latest
+	// confirmation no longer holds (V2.124; 验收标准 八.3).
+	ErrLoadPlanNotConfirmed = errors.New("phy: PHY_LOAD_PLAN_NOT_CONFIRMED: the booking's load plan is not confirmed as it stands")
 )
 
 const (
@@ -855,4 +858,30 @@ func (c *Consolidation) StampAssignments(entered time.Time) {
 			a.EnteredAt = entered.UTC()
 		}
 	}
+}
+
+// PlansULDs reports whether the consolidation plans a ULD (not removed): its deliveries then pass the booking's load
+// plan (验收标准 八.3b); a consolidation of loose cargo only delivers as in stages 3 and 4.
+func (c *Consolidation) PlansULDs() bool {
+	for _, u := range c.state.LoadUnits {
+		if u.ULD != nil && u.Status != UnitRemoved {
+			return true
+		}
+	}
+	return false
+}
+
+// DeliveryHolds is the gate of a delivery (验收标准 八.3): the booking's latest confirmation holds against its load plan
+// checked now (the same basis, nothing blocking); else ErrLoadPlanNotConfirmed, saying why.
+func DeliveryHolds(check LoadPlanCheck, latest *LoadPlanConfirmation) error {
+	switch {
+	case latest.Holds(check):
+		return nil
+	case latest == nil:
+		return fmt.Errorf("%w: booking %s's load plan is not confirmed; confirm it before the delivery", ErrLoadPlanNotConfirmed, check.BookingID)
+	case len(check.Blocks) > 0:
+		return fmt.Errorf("%w: booking %s's load plan no longer holds: %s", ErrLoadPlanNotConfirmed, check.BookingID, strings.Join(check.Blocks, "; "))
+	}
+	return fmt.Errorf("%w: booking %s's load plan changed since its confirmation %d; confirm it again before the delivery", ErrLoadPlanNotConfirmed,
+		check.BookingID, latest.No)
 }

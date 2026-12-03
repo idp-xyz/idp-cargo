@@ -217,6 +217,18 @@ type WorkbenchCapacity struct {
 	PlannedGrossWeight kernel.Quantity
 	ShortGrossWeight   kernel.Quantity
 	ShortPieces        int64
+	// ULDs (V2.124) are the ULDs of an air consolidation by type: booked on its bookings, planned (not removed) and built
+	// (their build-up completed); Short is what is planned beyond the booking. Left out when there are none.
+	ULDs []WorkbenchULDCount `json:",omitempty"`
+}
+
+// WorkbenchULDCount is one ULD type's count: booked, planned and built, and planned beyond the booking.
+type WorkbenchULDCount struct {
+	Type    string
+	Booked  int64
+	Planned int64
+	Built   int64
+	Short   int64
 }
 
 // WorkbenchMovement is a movement in force of the consolidation, AIR or SEA.
@@ -508,10 +520,57 @@ func capacityOf(cr *consolRead) WorkbenchCapacity {
 	case !known:
 		out.NotCompared = "a weight is in a unit the workbench does not convert"
 	case kinds[bookapi.KindSeaLCLCoLoad], onULDs:
-		// a booking on ULDs states no pieces, or only its loose cargo's: the ULDs are counted against the plan in V2.122
+		// a booking on ULDs states no pieces, or only its loose cargo's: the ULDs are counted by type (uldsOf)
 		out.Compared, out.ShortGrossWeight = ComparedWeight, gramsQ(max(planned-booked, 0))
 	default:
 		out.Compared, out.ShortGrossWeight, out.ShortPieces = ComparedPiecesAndWeight, gramsQ(max(planned-booked, 0)), max(out.PlannedPieces-out.BookedPieces, 0)
+	}
+	out.ULDs = uldsOf(cr)
+	return out
+}
+
+// uldsOf counts an air consolidation's ULDs by type (V2.124; 验收标准_阶段5 五 "工作台按块数比订的和打的"): booked on the
+// capacity lines of its bookings in force, planned (its ULD load units not removed) and built (those whose build-up is
+// completed). A built ULD is always a planned one (a unit in use is not removed), so planned beyond the booking is the
+// shortfall, seen before the ULDs are built. Bookings not read count none booked, and then nothing is short.
+func uldsOf(cr *consolRead) []WorkbenchULDCount {
+	by := map[string]*WorkbenchULDCount{}
+	var types []string
+	count := func(t string) *WorkbenchULDCount {
+		if by[t] == nil {
+			by[t] = &WorkbenchULDCount{Type: t}
+			types = append(types, t)
+		}
+		return by[t]
+	}
+	for _, b := range cr.bookings {
+		for _, l := range b.Capacity.Lines {
+			for _, u := range l.Capacity.ULDs {
+				count(u.Type).Booked += u.Count
+			}
+		}
+	}
+	for _, u := range cr.c.LoadUnits {
+		if u.Kind != phyapi.LoadUnitULD || u.Status == phyapi.UnitStatusRemoved {
+			continue
+		}
+		c := count(u.TypeCode)
+		c.Planned++
+		if u.ExecutionState == phyapi.ExecutionClosed {
+			c.Built++
+		}
+	}
+	slices.Sort(types)
+	out := make([]WorkbenchULDCount, 0, len(types))
+	for _, t := range types {
+		c := *by[t]
+		if cr.bookingsRead {
+			c.Short = max(c.Planned-c.Booked, 0)
+		}
+		out = append(out, c)
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -754,6 +813,13 @@ func (w *Workbench) consolidationToDos(r *reading, q ListToDos, cr *consolRead, 
 		}
 		add(ToDo{Module: "BOOK", Kind: "CAPACITY_SHORT", Role: RoleOps, ConsolidationID: consolidation, Subject: consolidation, Shipments: houses, Blocking: true,
 			Why: why + ": book more, or move a house to another consolidation", Where: "POST /v1/operations/change-consolidation"})
+	}
+	for _, u := range uldsOf(cr) {
+		if u.Short > 0 {
+			add(ToDo{Module: "BOOK", Kind: "ULDS_SHORT", Role: RoleOps, ConsolidationID: consolidation, Subject: consolidation + "/" + u.Type, Blocking: true,
+				Why:   fmt.Sprintf("booked %d %s, planned %d (%d built): book more ULDs of the type, or build fewer", u.Booked, u.Type, u.Planned, u.Built),
+				Where: "BOOK: the booking's capacity (its ULDs); PHY: the consolidation's load units"})
+		}
 	}
 	return nil
 }

@@ -13,7 +13,24 @@ import (
 // the loose lines' weight), is within the weight it confirms and its ULDs within the types and numbers it confirms.
 // Pieces and volume are hints only. A confirmation records what it confirmed on; it holds while that is unchanged, and
 // the deliveries of V2.124 require one that holds.
-const ActionConfirmLoadPlan = "ConfirmLoadPlan"
+const (
+	ActionConfirmLoadPlan = "ConfirmLoadPlan"
+	ActionHandOverULD     = "HandOverULD" // a completed ULD handed to the airline (V2.124)
+)
+
+// HandOverULD hands a completed ULD to the airline whole (V2.124), with the airline terminal's receipt as evidence:
+// once per completion, while the consolidation is CLOSED, and only while its booking's load plan is confirmed as it
+// stands (refused: ErrRejected, PHY_LOAD_PLAN_NOT_CONFIRMED). From then on its packs are tendered. The receipt's item is
+// the load unit.
+type HandOverULD struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ExecutionID      string
+	ExpectedRevision int64
+	Evidence         Evidence
+	OccurredAt       time.Time
+}
 
 // LoadPlanSource answers what PHY reads of BOOK and FUL for a booking's load plan; PHY may depend on neither, and the
 // composition root answers it. PHY asks it before its own transaction.
@@ -234,4 +251,5 @@ type LoadPlans interface {
 	ConfirmBookingLoadPlan(ctx context.Context, cmd ConfirmBookingLoadPlan) (Receipt, error)
 	GetBookingLoadPlan(ctx context.Context, q GetBookingLoadPlan) (BookingLoadPlan, error)
 	AssignULD(ctx context.Context, cmd AssignULD) (Receipt, error)
+	HandOverULD(ctx context.Context, cmd HandOverULD) (Receipt, error)
 }

@@ -127,6 +127,7 @@ jobs:
           GRANT SELECT,INSERT ON cargo_phy.build_up_unload_weighing TO cargo_app;
           GRANT UPDATE (accepted_by,accepted_at,accept_entered_at,accept_reason) ON cargo_phy.build_up_weighing,cargo_phy.build_up_unload_weighing TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.planned_load_unit_assignment,cargo_phy.load_plan_confirmation,cargo_phy.load_plan_confirmation_line,cargo_phy.load_plan_confirmation_uld,cargo_phy.load_plan_confirmation_house TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_phy.build_up_handover TO cargo_app;
           GRANT UPDATE (ended_kind,ended_by,ended_at,ended_entered_at,new_seal_reference) ON cargo_phy.stuffing_rework TO cargo_app;
           GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_book TO cargo_app;
           GRANT UPDATE (status,current_request_version,current_capacity_version,consumer_id,withdraw_reason,withdrawn_by,withdrawn_at,revision,updated_at) ON cargo_book.carrier_booking TO cargo_app;
