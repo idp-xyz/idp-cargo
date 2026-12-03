@@ -316,3 +316,61 @@ func TestAHoldOnABuildUpGivenUpKeepsNoDelivery(t *testing.T) {
 	ok(t, 4)(f.module.CloseLoadExecution(ctx, api.CloseLoadExecution{CommandID: "close-1", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-T",
 		ExpectedRevision: 3, Evidence: api.Evidence{Source: "PVG-TERMINAL", Reference: "JJD-1", OccurredAt: confirmed}, OccurredAt: confirmed}))
 }
+
+// The verification of V2.124's review (N3): past PHY, the database's gate sees what PHY's would. After SH-2's lot is
+// measured again, and again while a hold is placed on the loose tender (its cartons live there), a hand-over and the
+// tender's close written directly are refused; the hold released and the plan confirmed again, they are written.
+func TestTheDatabaseGateSeesARemeasureAndAHold(t *testing.T) {
+	ctx := context.Background()
+	f := looseDay(t)
+	at := f.at.Add(5 * time.Hour)
+	ok(t, 4)(f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-1", at)))
+	write := func(stmts ...string) string {
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			for _, s := range stmts {
+				if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			return pgErr.Code + " " + pgErr.ConstraintName
+		}
+		if err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	handOver := `INSERT INTO cargo_phy.build_up_handover (tenant_id,execution_id,completion_no,evidence_source,evidence_reference,evidence_occurred_at,
+      handed_over_by,handed_over_at,entered_at) VALUES ($1,'X-B1',1,'PVG-TERMINAL','RCV',now(),'ops-1',now(),now())`
+	closeTender := `UPDATE cargo_phy.load_execution SET state='CLOSED',closed_by='ops-1',closed_at=now(),closed_entered_at=now(),
+      close_evidence_source='PVG-TERMINAL',close_evidence_reference='JJD-1',close_evidence_occurred_at=now() WHERE tenant_id=$1 AND execution_id='X-T'`
+	lot, err := f.module.GetCargoLot(ctx, api.GetCargoLot{TenantID: f.tenant, LotID: "L-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := at.Add(10 * time.Minute)
+	ok(t, lot.Revision+1)(f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "measure-again", TenantID: f.tenant, ActorID: "ops-1",
+		LotID: "L-2", ExpectedRevision: lot.Revision, GrossWeight: kgm(310), Volume: kernel.Quantity{Unit: "MTQ", Amount: 1}, Method: api.MethodScale,
+		Evidence: evidence("measure-again", again), OccurredAt: again}))
+	if got := write(handOver); got != "23514 build_up_handover_load_plan" {
+		t.Errorf("a hand-over after the re-measure: %q", got)
+	}
+	if got := write(closeTender); got != "23514 load_execution_tender_load_plan" {
+		t.Errorf("the tender closed after the re-measure: %q", got)
+	}
+	ok(t, 4)(f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-2", again.Add(time.Minute))))
+	held := again.Add(2 * time.Minute)
+	ok(t, 4)(f.module.PlaceLoadExecutionOnHold(ctx, api.PlaceLoadExecutionOnHold{CommandID: "hold-x-t", TenantID: f.tenant, ActorID: "ops-1",
+		ExecutionID: "X-T", ExpectedRevision: 3, Reason: api.HoldDamage, Text: "a carton is crushed", Evidence: evidence("hold-x-t", held), OccurredAt: held}))
+	if got := write(handOver); got != "23514 build_up_handover_load_plan" {
+		t.Errorf("a hand-over with the loose cartons held: %q", got)
+	}
+	ok(t, 5)(f.module.ReleaseLoadExecutionHold(ctx, api.ReleaseLoadExecutionHold{CommandID: "release-x-t", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-T",
+		ExpectedRevision: 4, HoldNo: 1, Evidence: evidence("release-x-t", held), OccurredAt: held}))
+	if got := write(handOver, closeTender); got != "" {
+		t.Errorf("written once the hold is released: %q", got)
+	}
+}

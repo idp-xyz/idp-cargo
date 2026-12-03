@@ -585,7 +585,7 @@ func uldsOf(cr *consolRead) []WorkbenchULDCount {
 		if line == 0 && len(lines[booking]) == 1 {
 			line = lines[booking][0]
 		}
-		if booking != "" && line > 0 {
+		if _, read := lines[booking]; read && line > 0 { // a booking not read (not in force) says nothing of a line's room
 			planned[slot{booking, line, u.TypeCode}]++
 		}
 	}
@@ -850,8 +850,9 @@ func (w *Workbench) consolidationToDos(r *reading, q ListToDos, cr *consolRead, 
 	for _, u := range uldsOf(cr) {
 		if u.Short > 0 {
 			add(ToDo{Module: "BOOK", Kind: "ULDS_SHORT", Role: RoleOps, ConsolidationID: consolidation, Subject: consolidation + "/" + u.Type, Blocking: true,
-				Why:   fmt.Sprintf("booked %d %s, planned %d (%d built): book more ULDs of the type, or build fewer", u.Booked, u.Type, u.Planned, u.Built),
-				Where: "BOOK: the booking's capacity (its ULDs); PHY: the consolidation's load units"})
+				Why: fmt.Sprintf("booked %d %s, planned %d (%d built), %d beyond what their lines confirm: assign them to a line with room, book more "+
+					"ULDs of the type, or build fewer", u.Booked, u.Type, u.Planned, u.Built, u.Short),
+				Where: "BOOK: the booking's capacity (its ULDs); PHY: the consolidation's load units (/load-units/{unit_no}/assign)"})
 		}
 	}
 	return nil
