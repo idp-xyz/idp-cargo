@@ -21,6 +21,7 @@ type Service interface {
 	api.Commands
 	api.PhysicalCommands
 	api.BuildUpCommands
+	api.LoadPlans
 	api.Queries
 	api.SettingsCommands
 	api.SettingsQueries
@@ -106,6 +107,11 @@ func Register(r *httpapi.Routes, s Service) {
 		"Reopen a completed ULD not handed over, to rework it; weighed and completed again"), s.ReopenBuildUp)
 	httpapi.Command(r, k, act(x+"/build-up/unloads/{reversal_no}/accept", "AcceptUnloadWeighing", api.ActionAcceptBuildUpWeighing,
 		"Accept the weighing discrepancy of a line unloaded from the ULD, with a reason"), s.AcceptUnloadWeighing)
+	// a booking's load plan (V2.123): what blocks it and what deserves attention; its confirmation
+	httpapi.Query(r, k, read(c+"/load-plans/{booking_id}", "GetBookingLoadPlan",
+		"A booking's load plan: its ULDs, houses and occupancy against what it confirms; what blocks it; its latest confirmation"), s.GetBookingLoadPlan)
+	httpapi.Command(r, k, act(c+"/load-plans/{booking_id}/confirm", "ConfirmBookingLoadPlan", api.ActionConfirmLoadPlan,
+		"Confirm a booking's load plan; refused with every reason that blocks it"), s.ConfirmBookingLoadPlan)
 	httpapi.Query(r, k, read("/v1/discrepancies", "ListOpenDiscrepancies", "Open discrepancies of a consolidation or a shipment"), s.ListOpenDiscrepancies)
 
 	// PHY's settings (V2.120): the tolerances of its weighing checks; proposing, cancelling and approving by name only

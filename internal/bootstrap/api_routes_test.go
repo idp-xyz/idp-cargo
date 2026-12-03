@@ -98,7 +98,7 @@ var covered = []coverage{
 		"GetShipmentCostDriver":      "FIN's read of a shipment's cost drivers",
 	}},
 	{context: "phy", module: (*phy.Module)(nil), interfaces: []reflect.Type{
-		reflect.TypeFor[phyapi.Commands](), reflect.TypeFor[phyapi.PhysicalCommands](), reflect.TypeFor[phyapi.BuildUpCommands](), reflect.TypeFor[phyapi.Queries](), reflect.TypeFor[phyapi.SettingsCommands](), reflect.TypeFor[phyapi.SettingsQueries](),
+		reflect.TypeFor[phyapi.Commands](), reflect.TypeFor[phyapi.PhysicalCommands](), reflect.TypeFor[phyapi.BuildUpCommands](), reflect.TypeFor[phyapi.LoadPlans](), reflect.TypeFor[phyapi.Queries](), reflect.TypeFor[phyapi.SettingsCommands](), reflect.TypeFor[phyapi.SettingsQueries](),
 	}, internal: map[string]string{
 		"GetPhysicalLoadEvidence": "FUL's read of the verified load evidence",
 		"GetPhysicalCostBasis":    "FIN's read of the actuals it apportions by",

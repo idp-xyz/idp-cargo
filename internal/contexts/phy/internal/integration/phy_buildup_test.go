@@ -22,8 +22,9 @@ import (
 
 func (f *fixture) buildUpModule(t *testing.T, lowerDeckKg int64) *phymodule.Module {
 	t.Helper()
+	f.plans = newPlanStub()
 	m, err := phymodule.New(f.db, f.ful, policy{}, phymodule.WithLocations(locationStub{}), phymodule.WithEquipment(equipmentStub{}),
-		phymodule.WithULDLimits(uldStub{f: f, t: t, booked: true, lowerDeckKg: lowerDeckKg}))
+		phymodule.WithULDLimits(uldStub{f: f, t: t, booked: true, lowerDeckKg: lowerDeckKg}), phymodule.WithLoadPlanSource(f.plans))
 	if err != nil {
 		t.Fatal(err)
 	}

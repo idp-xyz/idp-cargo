@@ -49,6 +49,9 @@ const (
 	BuildUpWeighingAccepted     = "BuildUpWeighingAccepted.v1"
 	BuildUpReopened             = "BuildUpReopened.v1"        // the item is the completion reopened
 	UnloadWeighingAccepted      = "UnloadWeighingAccepted.v1" // the item is the reversal
+	// a booking's load plan confirmed (V2.123): the subject is the consolidation, the item the confirmation's number and
+	// the reason the booking
+	LoadPlanConfirmed = "LoadPlanConfirmed.v1"
 )
 
 // EventPayload is the JSON payload of every PHY event: identifiers only, never names, addresses, contacts, goods

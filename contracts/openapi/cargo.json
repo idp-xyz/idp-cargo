@@ -9272,6 +9272,110 @@
         },
         "type": "object"
       },
+      "phy.BookingLoadPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "allowance_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "booked_pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "booked_volume_cm3": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "booking_id": {
+            "type": "string"
+          },
+          "capacity_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "confirmable": {
+            "type": "boolean"
+          },
+          "consolidation_id": {
+            "type": "string"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "hints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "holds": {
+            "type": "boolean"
+          },
+          "houses": {
+            "items": {
+              "$ref": "#/components/schemas/phy.LoadPlanHouse"
+            },
+            "type": "array"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/phy.LoadPlanConfirmation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loose_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "occupancy_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "uld_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "uld_types": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ULDTypeUse"
+            },
+            "type": "array"
+          },
+          "ulds": {
+            "items": {
+              "$ref": "#/components/schemas/phy.LoadPlanULD"
+            },
+            "type": "array"
+          },
+          "volume_cm3": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "phy.BuildUp": {
         "additionalProperties": false,
         "properties": {
@@ -9646,6 +9750,56 @@
             "type": "string"
           },
           "transport": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.ConfirmedHouse": {
+        "additionalProperties": false,
+        "properties": {
+          "entry_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "link_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "loose_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "loose_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "planned_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "uld_packs": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "phy.ConfirmedULD": {
+        "additionalProperties": false,
+        "properties": {
+          "cargo_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "completion_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "execution_id": {
             "type": "string"
           }
         },
@@ -10179,6 +10333,138 @@
           },
           "volume": {
             "$ref": "#/components/schemas/kernel.Quantity"
+          }
+        },
+        "type": "object"
+      },
+      "phy.LoadPlanConfirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "allowance_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "capacity_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "houses": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ConfirmedHouse"
+            },
+            "type": "array"
+          },
+          "loose_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "uld_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "ulds": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ConfirmedULD"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "phy.LoadPlanHouse": {
+        "additionalProperties": false,
+        "properties": {
+          "entry_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "link_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "loose_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "loose_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "planned_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "uld_packs": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "phy.LoadPlanULD": {
+        "additionalProperties": false,
+        "properties": {
+          "cargo_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "completion_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "lines_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "unit_no": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -11110,6 +11396,23 @@
           },
           "verified": {
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "phy.ULDTypeUse": {
+        "additionalProperties": false,
+        "properties": {
+          "booked": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "used": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -17031,6 +17334,142 @@
         ],
         "x-calls": "TransferHouse",
         "x-permission": "phy:TransferHouse"
+      }
+    },
+    "/v1/consolidations/{consolidation_id}/load-plans/{booking_id}": {
+      "get": {
+        "operationId": "phy.GetBookingLoadPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "consolidation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.BookingLoadPlan"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A booking's load plan: its ULDs, houses and occupancy against what it confirms; what blocks it; its latest confirmation",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "GetBookingLoadPlan",
+        "x-permission": "phy:Read"
+      }
+    },
+    "/v1/consolidations/{consolidation_id}/load-plans/{booking_id}/confirm": {
+      "post": {
+        "operationId": "phy.ConfirmBookingLoadPlan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "consolidation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "booking_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Confirm a booking's load plan; refused with every reason that blocks it",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ConfirmBookingLoadPlan",
+        "x-permission": "phy:ConfirmLoadPlan"
       }
     },
     "/v1/consolidations/{consolidation_id}/load-units": {

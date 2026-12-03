@@ -1,0 +1,132 @@
+//go:build integration
+
+package bootstrap
+
+import (
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestTheBookingsLoadPlanThroughTheAPIOnPostgres (V2.123) runs a booking's load plan through the assembled service, its
+// HTTP API alone: the load plan reads BOOK's capacity and FUL's houses through the composition root, before PHY's
+// transaction (the review of V2.122, H1). BK-L confirms 500 kg, 10 pieces and one PMC; HL1's 6 cartons (300 kg) are
+// built up on the PMC, weighed at 425 kg (110 kg tare, 15 kg nets) and completed; HL2's 4 cartons (200 kg) are tendered
+// loose. The plan holds 500 kg against 500: confirmed; the PMC reworked, the confirmation no longer holds.
+func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
+	p := openPlatform(t)
+	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MarginFloorBP: 2000}
+	h, err := p.API(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	tenant := uniqueTenant("cargo-loadplan-")
+	var out strings.Builder
+	w := &Walk{Base: srv.URL, Tenant: tenant, At: time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second), Out: &out, Keys: "lp-",
+		Mint: func(person string, roles []string) (string, error) {
+			perms, err := RolePermissions(roles, nil)
+			if err != nil {
+				return "", err
+			}
+			return MintDevToken(cfg, tenant, person, perms, 24*time.Hour)
+		}}
+	defer func() { t.Log("\n" + out.String()) }()
+	admin, ops, wh := w.as("ada", "admin"), w.as("otto", "ops"), w.as("walt", "warehouse")
+	ts := func(t time.Time) string { return t.Format(time.RFC3339) }
+	departs := w.departs()
+	houses := []airHouse{{"HL1", "party-a", 6, 300, 900_000, 48 * time.Hour, "C-L1"}, {"HL2", "party-b", 4, 200, 600_000, 48 * time.Hour, "C-L1"}}
+
+	// ORG: the forwarder, the parties, the airline with its codes
+	w.post(admin, "/v1/legal-entities", "", M{"legal_entity_id": "LE", "registered_name": "上海货代有限公司", "jurisdiction": "CN", "evidence_ref": "licence", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/legal-entities/LE/verify", `"1"`, M{"occurred_at": w.hours(0)})
+	for _, party := range []struct{ id, name, country, role string }{{"shipper-co", "Shanghai Shipper Co", "CN", "SHIPPER"},
+		{"consignee-us", "New York Consignee Inc", "US", "CONSIGNEE"}, {"airline-mu", "China Eastern Airlines", "CN", "CARRIER"},
+		{"party-a", "Customer A", "CN", "CUSTOMER"}, {"party-b", "Customer B", "CN", "CUSTOMER"}} {
+		w.post(admin, "/v1/parties", "", M{"party_id": party.id, "legal_name": party.name, "country_code": party.country, "occurred_at": w.hours(0)})
+		w.post(admin, "/v1/parties/"+party.id+"/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": w.hours(0)})
+		revision := `"2"`
+		if party.id == "airline-mu" {
+			w.post(admin, "/v1/parties/airline-mu/identifiers", `"2"`, M{"type": "IATA_AIRLINE", "country": "ZZ", "value": "MU", "evidence_ref": "IATA directory"})
+			w.post(admin, "/v1/parties/airline-mu/identifiers", `"3"`, M{"type": "IATA_AWB_PREFIX", "country": "ZZ", "value": "781", "evidence_ref": "IATA directory"})
+			revision = `"4"`
+		}
+		w.post(admin, "/v1/parties/"+party.id+"/roles", revision, M{"legal_entity_id": "LE", "role_code": party.role, "valid_from": ts(w.At.Add(-time.Hour)),
+			"evidence_ref": "contract", "occurred_at": w.hours(0)})
+		if party.role == "SHIPPER" || party.role == "CONSIGNEE" {
+			w.post(ops, "/v1/parties/"+party.id+"/addresses", `"0"`, M{"address_id": "HQ", "address": M{"short_code": "HQ", "purposes": []string{"OFFICE"},
+				"name": party.name, "lines": []string{"1 Harbour Road"}, "city": map[string]string{"CN": "Shanghai", "US": "New York"}[party.country],
+				"country_code": party.country}, "default_for": []string{"OFFICE"}})
+		}
+	}
+	for _, house := range houses {
+		w.plannedAirHouse(house, 1)
+	}
+
+	// PHY, BOOK, AIR: the consolidation; BK-L confirms 500 kg, 10 pieces and one PMC on the main deck; the movement
+	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-L1", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE",
+		"origin": iataAt("PVG"), "destination": iataAt("JFK"), "planned_departure": ts(departs), "house_cut_off": ts(departs.Add(-12 * time.Hour)),
+		"occurred_at": w.hours(8)})
+	evidence := M{"sha256": strings.Repeat("6b", 32), "storage_id": "mail/BK-L.eml", "media_type": "message/rfc822", "captured_at": w.hours(9)}
+	capacity := M{"pieces": 10, "gross_weight": kgm(500), "ulds": []M{{"type": "PMC", "count": 1, "deck": "MAIN_DECK", "max_gross_kg": 6800,
+		"max_cargo_kg": 6680, "contour": "Q7", "basis": "主舱板位 B77F"}}}
+	w.post(ops, "/v1/bookings", "", M{"booking_id": "BK-L", "kind": "AIR_CONSOL", "legal_entity_id": "LE", "carrier_party_id": "airline-mu", "consolidation_id": "C-L1",
+		"request": M{"legs": []M{{"loading": iataAt("PVG"), "discharge": iataAt("JFK"), "flight": "MU587", "departure_date": departs.Format(time.DateOnly)}},
+			"capacity": capacity}, "occurred_at": w.hours(9)})
+	w.post(ops, "/v1/bookings/BK-L/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": evidence, "occurred_at": w.hours(9)})
+	w.post(ops, "/v1/bookings/BK-L/confirmation", `"2"`, M{"answer": M{"channel": "EMAIL", "evidence": evidence, "references": []M{{"type": "MAWB_NUMBER",
+		"value": "781-12345675"}}}, "lines": []M{{"capacity": capacity, "legs": []M{airLeg("MU587", departs)}}}, "occurred_at": w.hours(10)})
+	w.post(ops, "/v1/air-movements", "", M{"movement_id": "AM-L", "consolidation_id": "C-L1", "booking_id": "BK-L", "occurred_at": w.hours(10)})
+	for i, house := range houses {
+		w.oneStep(ops, "/v1/operations/attach-house", "OP-ATTACH-"+house.id, M{"consolidation_id": "C-L1", "shipment_id": house.id,
+			"house_bill": fmt.Sprintf("SHL%07d", i+1), "occurred_at": w.hours(11)})
+		w.receiveAir(wh, "L-"+house.id, house, 12)
+	}
+	w.post(ops, "/v1/consolidations/C-L1/load-units", "GET /v1/consolidations/C-L1", M{"kind": "ULD", "type_code": "PMC", "deck": "MAIN_DECK",
+		"occurred_at": w.hours(12)})
+	w.post(ops, "/v1/consolidations/C-L1/close", "GET /v1/consolidations/C-L1", M{"occurred_at": w.hours(13)})
+
+	// the PMC built up with HL1 and completed; HL2 tendered loose
+	origin := dig(w.get(ops, "/v1/consolidations/C-L1"), "current", "origin")
+	x := "/v1/load-executions/X-L1"
+	w.post(ops, "/v1/load-executions", "", M{"execution_id": "X-L1", "consolidation_id": "C-L1", "kind": "BUILD_UP", "facility": M{"location": origin,
+		"code": "SHA-WH1"}, "load_unit_no": 1, "occurred_at": w.hours(14)})
+	w.post(ops, x+"/start", `"1"`, M{"occurred_at": w.hours(14)})
+	w.post(ops, x+"/loaded", "GET "+x, M{"lot_id": "L-HL1", "packs": 6, "evidence": evidenceAt("WMS", "BUILD-HL1", w.hours(14)), "occurred_at": w.hours(14)})
+	w.post(ops, x+"/build-up/uld", "GET "+x, M{"uld_number": "PMC12345MU", "owner": "AIRLINE", "tare_kg": 110, "nets_kg": 15, "marked_max_gross_kg": 6800,
+		"occurred_at": w.hours(14)})
+	w.post(ops, x+"/build-up/checks", "GET "+x, M{"passed": true, "evidence": evidenceAt("WMS", "SVC-1", w.hours(14)), "occurred_at": w.hours(14)})
+	w.post(ops, x+"/build-up/weighings", "GET "+x, M{"gross_kg": 425, "scale": "SHA-WH1 platform scale", "ticket": evidenceAt("SCALE-3", "WT-1", w.hours(14)),
+		"occurred_at": w.hours(14)})
+	w.post(ops, x+"/build-up/complete", "GET "+x, M{"contour_passed": true, "contour": "Q7", "position_pending": true, "tag_destination": "JFK",
+		"tag": evidenceAt("PHOTO", "TAG-1", w.hours(14)), "occurred_at": w.hours(14)})
+	tender := "/v1/load-executions/X-L2"
+	w.post(ops, "/v1/load-executions", "", M{"execution_id": "X-L2", "consolidation_id": "C-L1", "kind": "TENDER", "facility": M{"location": origin,
+		"code": "PVG-EASTERN"}, "occurred_at": w.hours(15)})
+	w.post(ops, tender+"/start", `"1"`, M{"occurred_at": w.hours(15)})
+	w.post(ops, tender+"/loaded", "GET "+tender, M{"lot_id": "L-HL2", "packs": 4, "evidence": evidenceAt("TRUCK-APP", "DLV-HL2", w.hours(15)),
+		"occurred_at": w.hours(15)})
+
+	// the load plan: read through BOOK and FUL, confirmed
+	plan := "/v1/consolidations/C-L1/load-plans/BK-L"
+	got := w.get(ops, plan)
+	w.check("the plan reads BOOK's 500 kg and places 300 kg on the PMC and 200 kg loose", w.err == nil && number(got, "allowance_grams") == 500_000 &&
+		number(got, "uld_grams") == 300_000 && number(got, "loose_grams") == 200_000 && number(got, "pieces") == 10 && got["confirmable"] == true &&
+		len(got["blocks"].([]any)) == 0, "%v", got)
+	confirmed := w.post(ops, plan+"/confirm", "", M{"occurred_at": w.hours(16)})
+	w.check("confirmed as the first", number(confirmed, "item_no") == 1, "%v", confirmed)
+	got = w.get(ops, plan)
+	w.check("the confirmation holds", got["holds"] == true && number(got, "latest", "no") == 1, "%v", got)
+	w.post(ops, x+"/build-up/reopen", "GET "+x, M{"reason": "a carton is wet", "occurred_at": w.hours(17)})
+	got = w.get(ops, plan)
+	w.check("reworked, the confirmation no longer holds", got["holds"] == false && got["confirmable"] == false, "%v", got)
+	if err := w.Done(); err != nil {
+		t.Fatal(err)
+	}
+}

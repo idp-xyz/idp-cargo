@@ -173,8 +173,12 @@ func (p *Platform) PHY(ful fulapi.LoadIntentQueries, auth phyapi.Authorizer, opt
 		return nil, err
 	}
 	ulds := &uldLimits{ulds: equipment, bookings: &p.bookings, orgs: &p.orgs} // a ULD's limits (V2.121): reference data, BOOK, ORG
-	return phy.New(db, ful, auth, append([]phy.Option{phy.WithLocations(locations), phy.WithEquipment(equipment), phy.WithULDLimits(ulds)},
-		opts...)...)
+	plans := &loadPlanSource{bookings: &p.bookings}                           // a booking's load plan (V2.123): BOOK and FUL
+	if f, ok := ful.(shipmentExecutions); ok {
+		plans.ful = f
+	}
+	return phy.New(db, ful, auth, append([]phy.Option{phy.WithLocations(locations), phy.WithEquipment(equipment), phy.WithULDLimits(ulds),
+		phy.WithLoadPlanSource(plans)}, opts...)...)
 }
 
 // FULAndPHY assembles FUL and PHY, which read each other's query sides: PHY reads FUL's LoadIntent v1 before it

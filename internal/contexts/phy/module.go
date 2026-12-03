@@ -36,12 +36,13 @@ type Module struct {
 	auth      api.Authorizer
 	clock     bento.SystemClock
 	window    kernel.RecordWindow
-	locations application.Locations // nil until wired
-	equipment application.Equipment // nil until wired
-	ulds      application.ULDLimits // nil until wired (V2.121)
-	attempts  int                   // 0: the default of the command path
-	backoff   time.Duration         // 0: the default of the command path
-	retrySet  bool                  // WithConflictRetry was given
+	locations application.Locations       // nil until wired
+	equipment application.Equipment       // nil until wired
+	ulds      application.ULDLimits       // nil until wired (V2.121)
+	plans     application.LoadPlanSources // nil until wired (V2.123)
+	attempts  int                         // 0: the default of the command path
+	backoff   time.Duration               // 0: the default of the command path
+	retrySet  bool                        // WithConflictRetry was given
 }
 
 // Option configures a Module.

@@ -167,6 +167,7 @@ type fixture struct {
 	ful    *fulStub
 	tenant string
 	at     time.Time
+	plans  *planStub // a booking's load plan sources (V2.123), when the module was given them
 }
 
 func newFixture(t *testing.T) *fixture {

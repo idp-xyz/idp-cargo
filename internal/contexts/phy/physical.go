@@ -91,7 +91,7 @@ func (m *Module) StartLoading(ctx context.Context, cmd api.StartLoading) (api.Re
 }
 
 func (m *Module) RecordCargoLoaded(ctx context.Context, cmd api.RecordCargoLoaded) (api.Receipt, error) {
-	r, err := application.RecordCargoLoaded{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.RecordCargoLoadedCommand{
+	r, err := application.RecordCargoLoaded{Deps: m.deps(cmd.TenantID, cmd.CommandID), Plans: m.plans}.Handle(ctx, application.RecordCargoLoadedCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
 		LotID:            domain.CargoLotID(cmd.LotID), Packs: cmd.Packs, GrossWeight: cmd.GrossWeight, Volume: cmd.Volume, Evidence: evidence(cmd.Evidence)})
 	return toReceipt(r, err)
@@ -373,7 +373,7 @@ func physicalRejection(err error) bool {
 		domain.ErrConservation, domain.ErrExecutionsClosed, domain.ErrNotReconciled, domain.ErrInvalidExecution, domain.ErrKindNotTendered,
 		domain.ErrNotLoading, domain.ErrInvalidLoad, domain.ErrOnHold, domain.ErrHoldNotReleasable, domain.ErrInvalidCarrier,
 		domain.ErrEvidenceReused, domain.ErrNotTakenBack, domain.ErrLotTenderPending, domain.ErrInvalidBuildUp, domain.ErrBuildUpIncomplete,
-		domain.ErrKindNotBuiltUp} {
+		domain.ErrKindNotBuiltUp, domain.ErrLoadPlanBlocked, domain.ErrULDBooking} {
 		if errors.Is(err, kind) {
 			return true
 		}

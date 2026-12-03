@@ -130,11 +130,27 @@ type RecordCargoLoadedCommand struct {
 // waiting: a busy one makes the attempt a retryable conflict, with nothing written, and the command path runs the
 // command again (Deps.retrying); the conflict reaches the caller only when the stuffing stayed busy through every
 // attempt, and the caller then tries again.
-type RecordCargoLoaded struct{ Deps }
+//
+// A load onto a build-up whose unit is planned against a booking reads the house's link to a booking first, once the
+// command is authorized and before PHY's transaction (Plans; V2.123, 验收标准 八.3a 4): a house linked to another
+// booking is refused. Without Plans the check is not made (the load plan's confirmation still makes it).
+type RecordCargoLoaded struct {
+	Deps
+	Plans LoadPlanSources
+}
 
 func (h RecordCargoLoaded) Handle(ctx context.Context, c RecordCargoLoadedCommand) (Receipt, error) {
-	return h.executeAlso(ctx, c.ExecutionCommand, c, ActionRecordCargoLoaded, func(txCtx context.Context, consol *phy.Consolidation,
-		x *phy.LoadExecution) (int, []ExecutionRead, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionRecordCargoLoaded,
+		c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	link, linked, err := h.uldBookingLink(ctx, h.Plans, c.Scope.TenantID, c.ExecutionID, c.LotID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		consol *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
 		tenant := c.Scope.TenantID
 		seen, _, err := h.Lots.Read(txCtx, tenant, c.LotID)
 		if err != nil {
@@ -163,6 +179,11 @@ func (h RecordCargoLoaded) Handle(ctx context.Context, c RecordCargoLoadedComman
 		houseLoaded, err := h.Executions.HouseLoaded(txCtx, tenant, consol.ID(), lot.Shipment())
 		if err != nil {
 			return 0, nil, err
+		}
+		if link != nil && lot.Shipment() == linked {
+			if err = phy.CheckULDBooking(consol, x, linked, *link); err != nil {
+				return 0, nil, err
+			}
 		}
 		line := phy.LoadLine{Packs: c.Packs, GrossWeight: c.GrossWeight, Volume: c.Volume, Evidence: c.Evidence}
 		var watch *limitsWatch
