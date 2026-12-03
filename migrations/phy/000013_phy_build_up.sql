@@ -381,6 +381,11 @@ BEGIN
     RAISE EXCEPTION 'cargo_phy: build-up %/% is reopened only with the reopening of its completion, written in this transaction', NEW.tenant_id,
       NEW.execution_id USING ERRCODE = 'check_violation', CONSTRAINT = 'load_execution_build_up_reopen';
   END IF;
+  IF NEW.state = 'CANCELLED' AND EXISTS (SELECT 1 FROM cargo_phy.build_up_unload_weighing uw WHERE uw.tenant_id = NEW.tenant_id
+       AND uw.execution_id = NEW.execution_id AND uw.variance AND uw.accepted_at IS NULL) THEN
+    RAISE EXCEPTION 'cargo_phy: build-up %/% has an unload weighing discrepancy not accepted; it is not given up', NEW.tenant_id, NEW.execution_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'load_execution_build_up_unload_open';
+  END IF;
   IF NEW.state = 'CLOSED' AND OLD.state <> 'CLOSED' THEN
     SELECT * INTO done FROM cargo_phy.build_up_completion WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id
       ORDER BY completion_no DESC LIMIT 1;
@@ -655,8 +660,9 @@ BEGIN
     WHEN NEW.uld_record_no IS DISTINCT FROM b.record_no OR NEW.check_no IS DISTINCT FROM k.check_no OR NEW.weighing_no IS DISTINCT FROM w.weighing_no
       THEN 'it names the latest ULD record, check and weighing'
     WHEN NEW.completed_at < greatest(b.recorded_at, k.checked_at, w.weighed_at, w.accepted_at, (SELECT max(r.reopened_at)
-           FROM cargo_phy.build_up_reopen r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id))
-      THEN 'it is dated before the records it names or its reopening'
+           FROM cargo_phy.build_up_reopen r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id), (SELECT max(uw.accepted_at)
+           FROM cargo_phy.build_up_unload_weighing uw WHERE uw.tenant_id = NEW.tenant_id AND uw.execution_id = NEW.execution_id))
+      THEN 'it is dated before the records it names, its reopening or an unload weighing''s acceptance'
     WHEN cargo_phy.live_packs(NEW.tenant_id, NEW.execution_id) < 1 THEN 'nothing is on the ULD'
     WHEN EXISTS (SELECT 1 FROM cargo_phy.hold_entry h WHERE h.tenant_id = NEW.tenant_id AND h.execution_id = NEW.execution_id AND h.released_at IS NULL)
       THEN 'a hold is placed'

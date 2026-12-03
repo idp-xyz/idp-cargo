@@ -441,6 +441,9 @@ func TestASplitLotsLineComesOffWhole(t *testing.T) {
 	if r := x.State().Reversals[1]; r.GrossWeight != kg(150) || !r.Weighing.Variance || !r.Weighing.Estimated {
 		t.Fatalf("the whole line: %+v", r)
 	}
+	if err := x.Cancel("nothing left on it", "ops", at4); !errors.Is(err, ErrInvalidExecution) || !strings.Contains(err.Error(), "reversal 2") {
+		t.Fatalf("given up with its unload discrepancy open (the review's N1): %v", err)
+	}
 	if _, err := x.RecordServiceabilityCheck(true, "", ev("SVC", at4), "ops", at4); !errors.Is(err, ErrInvalidBuildUp) {
 		t.Fatalf("a check before the ULD is recorded: %v", err)
 	}

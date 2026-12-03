@@ -510,6 +510,21 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 			cargo, cargo, at)
 	}
 	fixed := "'" + f.at.Add(at4h).Format(time.RFC3339Nano) + "'"
+	// a reversal of a line of X-B1; the whole of line 1 (6 cartons, 300 kg apportioned) weighed at 320 kg, with its unload
+	// weighing (2% and 5 kg: 6,000 g; a discrepancy); a line of SH-2's 6 cartons onto X-B1, measured for it or apportioned
+	reversalOf := func(line, no int, packs, gross int64, weighed string) string {
+		return fmt.Sprintf(`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,
+          evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'X-B1',%d,%d,%d,%d,'OFFLOADED_BY_FORWARDER',
+          'x','x',now(),'ops-1',now(),now(),%s)`, no, line, packs, gross, weighed)
+	}
+	wholeOff := reversalOf(1, 1, 6, 300, "320")
+	offWeighing := `INSERT INTO cargo_phy.build_up_unload_weighing (tenant_id,execution_id,reversal_no,expected_g,weighed_g,tolerance_bp,tolerance_floor_kg,
+          settings_version,tolerance_g,estimated,variance) VALUES ($1,'X-B1',1,300000,320000,200,5,0,6000,true,true)`
+	lineOfSH2 := func(basis string) string {
+		return `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,gross_weight_unit,
+          gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,measurement_no)
+          SELECT $1,'X-B1',2,'C-1','SH-2','L-2',1,6,'KGM',300,'` + basis + `','WMS','late',now(),'ops-1',now(),now(),NULL`
+	}
 	hold := `INSERT INTO cargo_phy.hold_entry (tenant_id,execution_id,hold_no,reason,hold_text,evidence_source,evidence_reference,evidence_occurred_at,
           placed_by,placed_at,entered_at) VALUES ($1,'X-B1',1,'DAMAGE','a crushed carton','WMS','H-1',now(),'ops-1',now(),now())`
 	closing := func(source, reference, at string) string {
@@ -566,6 +581,13 @@ func TestBuildUpDatabaseRules(t *testing.T) {
           'OFFLOADED_BY_FORWARDER','x','x',now(),'ops-1',now(),now())`}, "23514 reversal_line_build_up"},
 		"a hold after the completion":       {[]string{completion(300, ""), hold}, "23514 hold_entry_build_up"},
 		"a ULD record after the completion": {[]string{completion(300, ""), uld("X-B1", 2, "PMC12346MU", "")}, "23514 build_up_uld_building"},
+		"a completion with an unload discrepancy open": {[]string{wholeOff, offWeighing, lineOfSH2("MEASURED"), completion(300, "")},
+			"23514 build_up_completion_rules: weigh beyond the tolerance, not accepted"},
+		"the rest of a measured line unweighed after a part": {[]string{lineOfSH2("MEASURED"), reversalOf(2, 1, 2, 100, "100"),
+			reversalOf(2, 2, 4, 200, "NULL")}, "23514 reversal_line_build_up_weighed"},
+		"a ULD given up with an unload discrepancy open": {[]string{wholeOff, offWeighing, `UPDATE cargo_phy.load_execution SET state='CANCELLED',
+          cancelled_by='ops-1',cancelled_at=now(),cancelled_entered_at=now(),cancel_reason='nothing left' WHERE tenant_id=$1 AND execution_id='X-B1'`},
+			"23514 load_execution_build_up_unload_open"},
 		"a check of a ULD record not in force": {[]string{uld("X-B1", 2, "PMC54321MU", ""), check("X-B1", 2, "true", "NULL")},
 			"23514 build_up_check_record"},
 		"a completion on another ULD's check": {[]string{uld("X-B1", 2, "PMC54321MU", ""), strings.Replace(weighing("X-B1", 2, 1, 0, 425_000, 8_500, false),

@@ -1084,6 +1084,12 @@ func (x *LoadExecution) Cancel(reason, by string, at time.Time) error {
 	if live := x.Tendered(); live > 0 {
 		return fmt.Errorf("%w: %d packs are still loaded; unload them before the stuffing is given up", ErrInvalidExecution, live)
 	}
+	for _, r := range x.state.Reversals {
+		if r.Weighing.Open() {
+			return fmt.Errorf("%w: the packs unloaded in reversal %d weigh beyond the tolerance; accept it with a reason before the ULD is given up "+
+				"(the review of V2.122, N1)", ErrInvalidExecution, r.No)
+		}
+	}
 	if !text(reason) {
 		return fmt.Errorf("%w: giving up a stuffing needs a reason (500 characters)", ErrInvalidExecution)
 	}
