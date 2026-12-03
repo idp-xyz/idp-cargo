@@ -861,6 +861,12 @@
           "mawb_number": {
             "type": "string"
           },
+          "mawb_shared_with": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "rebooks": {
             "type": "string"
           },
@@ -10861,6 +10867,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "split_from_entry_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "split_from_shipment_id": {
+            "type": "string"
+          },
           "start": {
             "type": "string"
           },
@@ -13155,7 +13168,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.126"
+    "version": "2.127"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -17326,6 +17339,97 @@
         ],
         "x-calls": "AttachHouse",
         "x-permission": "phy:AttachHouse"
+      }
+    },
+    "/v1/consolidations/{consolidation_id}/houses/split": {
+      "post": {
+        "operationId": "phy.AttachSplitHouse",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "consolidation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "expected_membership_revision": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "from_entry_no": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "from_shipment_id": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "shipment_id": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Attach a shipment split from a house of a CLOSED consolidation that plans ULDs, for the packs its refresh gave up (V2.127)",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "AttachSplitHouse",
+        "x-permission": "phy:AttachSplitHouse"
       }
     },
     "/v1/consolidations/{consolidation_id}/houses/{shipment_id}/detach": {
@@ -32345,6 +32449,13 @@
                   "shipment_id": {
                     "type": "string"
                   },
+                  "to_booking_id": {
+                    "type": "string"
+                  },
+                  "to_capacity_line": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
                   "to_consolidation_id": {
                     "type": "string"
                   },
@@ -32443,6 +32554,13 @@
                   },
                   "shipment_id": {
                     "type": "string"
+                  },
+                  "to_booking_id": {
+                    "type": "string"
+                  },
+                  "to_capacity_line": {
+                    "format": "int64",
+                    "type": "integer"
                   },
                   "to_consolidation_id": {
                     "type": "string"

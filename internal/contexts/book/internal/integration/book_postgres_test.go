@@ -434,3 +434,78 @@ func TestReassignmentsRaceOnOneBooking(t *testing.T) {
 		t.Fatalf("%d active allocations, %v", active, err)
 	}
 }
+
+// V2.127 (验收标准 八.6a): one air consolidation, one MAWB, several bookings: two bookings of C-1 share MU's MAWB; a
+// booking of another consolidation, or of C-1 to another destination, is refused it (another master contract).
+func TestBookingsOfOneConsolidationShareTheMAWB(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	for _, b := range []struct{ id, consolidation string }{{"B-1", "C-1"}, {"B-2", "C-1"}, {"B-3", "C-9"}} {
+		f.draft(t, b.id, b.consolidation)
+	}
+	if _, err := f.module.DraftCarrierBooking(ctx, api.DraftCarrierBooking{CommandID: "draft-B-4", TenantID: f.tenant, ActorID: "ops-1",
+		BookingID: "B-4", Kind: api.KindAirConsol, LegalEntityID: "LE", CarrierPartyID: "MU", ConsolidationID: "C-1",
+		Request: api.Request{Legs: []api.RequestedLeg{{Loading: unlocode("CNPVG"), Discharge: unlocode("USLAX"), Flight: "MU583",
+			DepartureDate: f.etd.Format(time.DateOnly)}}, Capacity: api.Capacity{Pieces: 20, GrossWeight: kernel.Quantity{Unit: "KGM", Amount: 1000}}},
+		OccurredAt: f.at}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.module.RecordBookingRequestSent(ctx, api.RecordBookingRequestSent{CommandID: "sent-B-4", TenantID: f.tenant, ActorID: "ops-1",
+		BookingID: "B-4", ExpectedRevision: 1, Channel: api.ChannelCarrierPortal, Evidence: f.evidence(1), OccurredAt: f.at.Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"B-1", "B-2"} {
+		if _, err := f.module.RecordCarrierConfirmation(ctx, f.confirm(id, "781-12345675", 2)); err != nil {
+			t.Fatalf("%s of C-1 confirmed under the MAWB: %v", id, err)
+		}
+	}
+	if _, err := f.module.RecordCarrierConfirmation(ctx, f.confirm("B-3", "781-12345675", 2)); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a booking of another consolidation under C-1's MAWB: %v", err)
+	}
+	b4 := f.confirm("B-4", "781-12345675", 2)
+	b4.Lines[0].Legs[0].Discharge, b4.Lines[0].Legs[0].Flight = unlocode("USLAX"), "MU583"
+	if _, err := f.module.RecordCarrierConfirmation(ctx, b4); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a booking of C-1 to another destination under its MAWB: %v", err)
+	}
+	// the review of V2.127 (H2, L6; 八.6b 2): the bookings sharing it are shown, and one of them does not move to another
+	// consolidation or route on its own, through BOOK or past it
+	b1, err := f.module.GetCarrierBooking(ctx, api.GetCarrierBooking{TenantID: f.tenant, BookingID: "B-1"})
+	if err != nil || len(b1.MAWBSharedWith) != 1 || b1.MAWBSharedWith[0] != "B-2" {
+		t.Fatalf("B-1 shares its MAWB with B-2: %+v %v", b1.MAWBSharedWith, err)
+	}
+	b2, err := f.module.GetCarrierBooking(ctx, api.GetCarrierBooking{TenantID: f.tenant, BookingID: "B-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.module.ReassignBookingCapacity(ctx, api.ReassignBookingCapacity{CommandID: "reassign-B-2", TenantID: f.tenant, ActorID: "ops-1",
+		BookingID: "B-2", ExpectedRevision: b2.Revision, ConsolidationID: "C-9", Reason: "space", OccurredAt: f.at.Add(4 * time.Hour)}); !errors.Is(err,
+		api.ErrRejected) {
+		t.Fatalf("B-2 moved to C-9 with C-1's MAWB: %v", err)
+	}
+	lax := api.Request{Legs: []api.RequestedLeg{{Loading: unlocode("CNPVG"), Discharge: unlocode("USLAX"), Flight: "MU583",
+		DepartureDate: f.etd.Format(time.DateOnly)}}, Capacity: api.Capacity{Pieces: 20, GrossWeight: kernel.Quantity{Unit: "KGM", Amount: 1000}}}
+	if _, err = f.module.RequestBookingChange(ctx, api.RequestBookingChange{CommandID: "change-B-2", TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-2",
+		ExpectedRevision: b2.Revision, Request: lax, Reason: "to LAX", Channel: api.ChannelCarrierPortal, Evidence: f.evidence(5),
+		OccurredAt: f.at.Add(4 * time.Hour)}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("B-2 asked to LAX with C-1's MAWB: %v", err)
+	}
+	err = f.within(t, func(ctx context.Context, e bentopg.Executor) error { // a reassignment consistent but for the MAWB
+		for _, s := range []string{`UPDATE cargo_book.carrier_booking SET consumer_id='C-9' WHERE tenant_id=$1 AND booking_id='B-2'`,
+			`INSERT INTO cargo_book.capacity_allocation (tenant_id,booking_id,allocation_no,version_no,capacity_version,consumer_kind,consumer_id,status,
+              reason,written_by,written_at,entered_at) SELECT tenant_id,booking_id,allocation_no,version_no+1,capacity_version,consumer_kind,consumer_id,
+              'RELEASED','raw','ops-1',now(),now() FROM cargo_book.capacity_allocation WHERE tenant_id=$1 AND booking_id='B-2' AND status='ACTIVE'`,
+			`INSERT INTO cargo_book.capacity_allocation (tenant_id,booking_id,allocation_no,version_no,capacity_version,consumer_kind,consumer_id,status,
+              reason,written_by,written_at,entered_at) SELECT b.tenant_id,b.booking_id,(SELECT max(a.allocation_no)+1 FROM cargo_book.capacity_allocation a
+              WHERE a.tenant_id=b.tenant_id AND a.booking_id=b.booking_id),1,b.current_capacity_version,'CONSOL','C-9','ACTIVE','raw','ops-1',now(),now()
+              FROM cargo_book.carrier_booking b WHERE b.tenant_id=$1 AND b.booking_id='B-2'`} {
+			if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code+" "+pgErr.ConstraintName != "23514 carrier_booking_shared_mawb" {
+		t.Fatalf("B-2 moved to C-9 past BOOK: %v", err)
+	}
+}

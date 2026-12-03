@@ -202,6 +202,9 @@ type MembershipEntry struct {
 	// left a CLOSED consolidation by a detach or a transfer (V2.86); empty and 0 otherwise.
 	ReworkExecutionID string
 	ReworkNo          int
+	// SplitFromShipmentID and SplitFromEntryNo (V2.127) name the house and entry a split shipment came from.
+	SplitFromShipmentID string `json:",omitempty"`
+	SplitFromEntryNo    int    `json:",omitempty"`
 }
 
 // ConsolMembership is ConsolMembership v1 (relationship 8, PHY -> FUL): a shipment's membership on its main

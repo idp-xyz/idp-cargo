@@ -27,6 +27,7 @@ var (
 	ErrCarrierNotConfirmed = errors.New("book application: ORG does not confirm the carrier in the role for the legal entity")
 	ErrLocationRefused     = errors.New("book application: the location reference data does not resolve the location for the transport mode")
 	ErrReferenceInUse      = errors.New("book application: another live booking of the carrier holds the reference")
+	ErrMAWBShared          = errors.New("book application: the booking shares its MAWB with other bookings of its consolidation")
 )
 
 // Scope is the verified caller of a command.

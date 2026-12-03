@@ -21,6 +21,7 @@ type CutOffDue struct {
 type BookingQueries interface {
 	ForConsumer(ctx context.Context, tenant book.TenantID, consumerKind, consumerID string) ([]book.BookingID, error)
 	ByReference(ctx context.Context, tenant book.TenantID, carrierParty string, ref book.Reference) (book.BookingID, bool, error)
+	SharingMAWB(ctx context.Context, tenant book.TenantID, booking book.BookingID) ([]book.BookingID, error)
 	Awaiting(ctx context.Context, tenant book.TenantID, sentBefore time.Time, limit int) ([]book.BookingID, error)
 	CutOffsDue(ctx context.Context, tenant book.TenantID, from, until time.Time, limit int) ([]CutOffDue, error)
 }
@@ -130,6 +131,16 @@ func (r Reads) CutOffsDue(ctx context.Context, tenant book.TenantID, from, until
 	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
 		var err error
 		out, err = r.Lists.CutOffsDue(txCtx, tenant, from, until, limit)
+		return err
+	})
+	return out, err
+}
+
+// SharingMAWB lists the other live bookings sharing the booking's live MAWB number (V2.127's review; 八.6b 2).
+func (r Reads) SharingMAWB(ctx context.Context, tenant book.TenantID, booking book.BookingID) ([]book.BookingID, error) {
+	var out []book.BookingID
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		out, err = r.Lists.SharingMAWB(txCtx, tenant, booking)
 		return err
 	})
 	return out, err

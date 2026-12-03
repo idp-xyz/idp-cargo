@@ -42,6 +42,7 @@ import (
 type (
 	OneStepPHY interface {
 		AttachHouse(context.Context, phyapi.AttachHouse) (phyapi.Receipt, error)
+		AttachSplitHouse(context.Context, phyapi.AttachSplitHouse) (phyapi.Receipt, error) // V2.127
 		TransferHouse(context.Context, phyapi.TransferHouse) (phyapi.Receipt, error)
 		GetConsolMembership(context.Context, phyapi.GetConsolMembership) (phyapi.ConsolMembership, error)
 		GetConsolidation(context.Context, phyapi.GetConsolidation) (phyapi.Consolidation, error)
@@ -68,6 +69,7 @@ type (
 		LinkCarrierBooking(context.Context, airapi.LinkCarrierBooking) (airapi.Receipt, error)
 		GetAirMovement(context.Context, airapi.GetAirMovement) (airapi.AirMovement, error)
 		RefreshHouseWaybillFacts(context.Context, airapi.RefreshHouseWaybillFacts) (airapi.Receipt, error)
+		GetHawbSeries(context.Context, airapi.GetHawbSeries) (airapi.HawbSeries, error) // V2.127's review, M1
 		airapi.ConsolidationMovementQueries
 	}
 	OneStepSEA interface {
@@ -256,7 +258,12 @@ type SplitHouseInOneStep struct {
 	RestPacks       int64
 	RestGrossWeight kernel.Quantity
 	RestVolume      kernel.Quantity
-	OccurredAt      time.Time
+	// ToBookingID and ToCapacityLine (V2.127; 验收标准 八.7a) link the new shipment to another booking's line. With
+	// ToConsolidationID the house's own (a CLOSED air consolidation that plans ULDs), the new shipment stays in it as a
+	// house of its own (PHY's AttachSplitHouse), under the consolidation's master with a house bill of its own.
+	ToBookingID    string
+	ToCapacityLine int
+	OccurredAt     time.Time
 }
 
 func (o *OneStep) ShortShip(ctx context.Context, r SplitHouseInOneStep) (fulapi.ExecutionOperation, error) {
@@ -299,6 +306,13 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: kind,
 		sha:           requestSHA(kind, r.ShipmentID, r.ObligationID, fmt.Sprint(r.ObligationVersion), part, r.NewShipmentID, r.ToConsolidationID, r.Reason),
 		consolidation: from, to: r.ToConsolidationID, shipments: []string{r.ShipmentID, r.NewShipmentID}}
+	if r.ToConsolidationID == from { // V2.127: split within the consolidation; FUL records a target only when it is another
+		op.to = ""
+	}
+	if r.ToBookingID != "" || r.ToCapacityLine != 0 { // V2.127: part of the request, as old requests hash as before
+		op.sha = requestSHA(kind, r.ShipmentID, r.ObligationID, fmt.Sprint(r.ObligationVersion), part, r.NewShipmentID, r.ToConsolidationID, r.Reason,
+			r.ToBookingID, fmt.Sprint(r.ToCapacityLine))
+	}
 	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
 		mode, err := o.mode(ctx, r.TenantID, from)
 		if err != nil {
@@ -363,8 +377,27 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 		} else if other != mode {
 			return nil, nil, fmt.Errorf("%w: consolidation %s is %s, %s %s", ErrOneStepRequest, r.ToConsolidationID, other, from, mode)
 		}
-		steps = append(steps, fulapi.OperationStepPlan{Module: "PHY", Command: "AttachHouse", Subject: r.NewShipmentID},
+		attach, subject := "AttachHouse", r.NewShipmentID
+		if r.ToConsolidationID == from {
+			// V2.127: it stays in the consolidation, on another booking, split from the entry the refresh of this
+			// operation ends: the house's live entry now, named in the step's subject (八.6b 1; the plan is made once)
+			m, err := o.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+			if err != nil {
+				return nil, nil, err
+			}
+			if !m.Live || m.Entry.ConsolidationID != from {
+				return nil, nil, fmt.Errorf("%w: house %s is not live in %s", ErrOneStepRequest, r.ShipmentID, from)
+			}
+			attach, subject = "AttachSplitHouse", fmt.Sprintf("%s/%d", r.NewShipmentID, m.Entry.EntryNo)
+			if len(subject) > 128 {
+				return nil, nil, fmt.Errorf("%w: shipment %s's id is too long for a step's subject", ErrOneStepRequest, r.NewShipmentID)
+			}
+		}
+		steps = append(steps, fulapi.OperationStepPlan{Module: "PHY", Command: attach, Subject: subject},
 			fulapi.OperationStepPlan{Module: "FUL", Command: "RecordConsolAttachment", Subject: r.NewShipmentID})
+		if r.ToBookingID != "" {
+			steps = append(steps, fulapi.OperationStepPlan{Module: "FUL", Command: "LinkCarrierCapacity", Subject: r.NewShipmentID})
+		}
 		if to, err := o.movement(ctx, mode, r.TenantID, r.ToConsolidationID); err != nil {
 			return nil, nil, err
 		} else if to != "" {
@@ -437,6 +470,19 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 			rev, err := o.membershipRevision(ctx, r.TenantID, r.NewShipmentID)
 			return phyapi.AttachHouse{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ConsolidationID: r.ToConsolidationID, ShipmentID: r.NewShipmentID,
 				ExpectedMembershipRevision: rev, OccurredAt: r.OccurredAt}, err
+		case "AttachSplitHouse":
+			rev, err := o.membershipRevision(ctx, r.TenantID, r.NewShipmentID)
+			cut := strings.LastIndex(s.Subject, "/")
+			no, perr := strconv.Atoi(s.Subject[cut+1:])
+			if cut < 0 || perr != nil {
+				return nil, fmt.Errorf("%w: step subject %q names no entry", ErrOneStepRequest, s.Subject)
+			}
+			return phyapi.AttachSplitHouse{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ConsolidationID: from, ShipmentID: r.NewShipmentID,
+				FromShipmentID: r.ShipmentID, FromEntryNo: no, ExpectedMembershipRevision: rev, OccurredAt: r.OccurredAt}, err
+		case "LinkCarrierCapacity":
+			rev, err := o.shipmentRevision(ctx, r.TenantID, r.NewShipmentID)
+			return fulapi.LinkCarrierCapacity{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ShipmentID: r.NewShipmentID, ExpectedRevision: rev,
+				BookingID: r.ToBookingID, Line: r.ToCapacityLine, OccurredAt: r.OccurredAt}, err
 		}
 		return o.associateCommand(ctx, s, id, r.TenantID, r.ActorID, r.NewShipmentID, "", r.OccurredAt)
 	}
@@ -512,7 +558,22 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 		}
 		takenBack = basis.Houses[h].TakenBack != nil
 	}
-	if r.ToConsolidationID != "" {
+	switch {
+	case r.ToConsolidationID == from && (!offULDs || r.ToBookingID == "" || r.ToCapacityLine < 1):
+		// V2.127 (八.7a): split within the consolidation, to another booking's line, only in one that plans ULDs
+		return false, false, fmt.Errorf("%w: the rest stays in %s only on another booking's line of a consolidation that plans ULDs", ErrOneStepRequest, from)
+	case r.ToBookingID != "" && r.ToCapacityLine < 1:
+		return false, false, fmt.Errorf("%w: the line of booking %s the rest is linked to", ErrOneStepRequest, r.ToBookingID)
+	case r.ToBookingID != "" && r.ToConsolidationID == "":
+		// the review of V2.127, L1: a booking is linked only to a rest attached to its consolidation
+		return false, false, fmt.Errorf("%w: booking %s is named with no consolidation for the rest", ErrOneStepRequest, r.ToBookingID)
+	}
+	if r.ToBookingID != "" { // 验收标准 八.6b 4: what BOOK and AIR would refuse half-way is refused before anything is recorded
+		if err := o.splitTargetReady(ctx, r, from); err != nil {
+			return false, false, err
+		}
+	}
+	if r.ToConsolidationID != "" && r.ToConsolidationID != from {
 		to, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: r.ToConsolidationID})
 		if err != nil {
 			return false, false, err
@@ -522,6 +583,53 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 		}
 	}
 	return offULDs, takenBack, nil
+}
+
+// splitTargetReady checks the booking the rest is linked to (V2.127's review, M1 and M2; 八.6b 2 and 4): a booking of
+// the target consolidation, CONFIRMED or CHANGE_REQUESTED, with the line named. Within the house's own consolidation it
+// is another booking than the house's, holding the consolidation's MAWB, which AIR's movement there has (open, its legal
+// entity with a HAWB series), so that the rest flies on capacity booked under the master it is manifested under.
+func (o *OneStep) splitTargetReady(ctx context.Context, r SplitHouseInOneStep, from string) error {
+	b, err := o.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: r.TenantID, BookingID: r.ToBookingID})
+	if err != nil {
+		return err
+	}
+	line := false
+	for _, l := range b.Capacity.Lines {
+		line = line || l.Line == r.ToCapacityLine
+	}
+	switch {
+	case b.ConsumerKind != bookapi.ConsumerConsolidation || b.ConsumerID != r.ToConsolidationID:
+		return fmt.Errorf("%w: booking %s is not consolidation %s's", ErrOneStepRequest, r.ToBookingID, r.ToConsolidationID)
+	case b.Status != bookapi.StatusConfirmed && b.Status != bookapi.StatusChangeRequested:
+		return fmt.Errorf("%w: booking %s is %s, not confirmed", ErrOneStepRequest, r.ToBookingID, b.Status)
+	case !line:
+		return fmt.Errorf("%w: booking %s has no line %d in force", ErrOneStepRequest, r.ToBookingID, r.ToCapacityLine)
+	}
+	if r.ToConsolidationID != from {
+		return nil
+	}
+	x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+	if err != nil {
+		return err
+	}
+	if n := len(x.Links); n > 0 && x.Links[n-1].BookingID == r.ToBookingID {
+		return fmt.Errorf("%w: house %s is on booking %s already: the rest goes to another booking", ErrOneStepRequest, r.ShipmentID, r.ToBookingID)
+	}
+	m, err := o.air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: r.TenantID, ConsolidationID: from})
+	if err != nil {
+		return err
+	}
+	switch {
+	case m.State == airapi.StateCancelled: // a FINAL one AIR opens again for the new house (the check of the corrections, C2)
+		return fmt.Errorf("%w: air movement %s is %s", ErrOneStepRequest, m.MovementID, m.State)
+	case m.MAWB == "" || b.MAWBNumber != m.MAWB:
+		return fmt.Errorf("%w: booking %s does not hold %s's MAWB %s", ErrOneStepRequest, r.ToBookingID, from, m.MAWB)
+	}
+	if _, err = o.air.GetHawbSeries(ctx, airapi.GetHawbSeries{TenantID: r.TenantID, LegalEntityID: m.OperatingLegalEntityID}); err != nil {
+		return fmt.Errorf("%w: legal entity %s has no HAWB series: %w", ErrOneStepRequest, m.OperatingLegalEntityID, err)
+	}
+	return nil
 }
 
 // ErrOneStepRequest is the refusal of a one-step request before anything is recorded: something it names is missing or
@@ -675,7 +783,19 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 				return nil, nil, err
 			}
 			if booking == r.BookingID {
-				steps, houses, movementLine = append(steps, fulapi.OperationStepPlan{Module: mode, Command: "LinkCarrierBooking", Subject: movement}), live, line
+				steps, movementLine = append(steps, fulapi.OperationStepPlan{Module: mode, Command: "LinkCarrierBooking", Subject: movement}), line
+				// a movement house goes with the booking unless its main carriage is on another booking of this
+				// consolidation (a split, V2.127; the review's M3); one linked in another consolidation it moved from
+				// goes with it (the check of the corrections, C3)
+				for _, h := range live {
+					x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: h})
+					if err != nil {
+						return nil, nil, err
+					}
+					if n := len(x.Links); n == 0 || x.Links[n-1].ConsolidationID != op.consolidation || x.Links[n-1].BookingID == r.BookingID {
+						houses = append(houses, h)
+					}
+				}
 			}
 		}
 		c, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: op.consolidation})
@@ -858,6 +978,9 @@ func (o *OneStep) send(ctx context.Context, s fulapi.ExecutionOperationStep, pay
 	case "PHY:AttachHouse":
 		var c phyapi.AttachHouse
 		return call(&c, func() error { _, err := o.phy.AttachHouse(ctx, c); return err })
+	case "PHY:AttachSplitHouse": // V2.127
+		var c phyapi.AttachSplitHouse
+		return call(&c, func() error { _, err := o.phy.AttachSplitHouse(ctx, c); return err })
 	case "PHY:TransferHouse":
 		var c phyapi.TransferHouse
 		return call(&c, func() error { _, err := o.phy.TransferHouse(ctx, c); return err })

@@ -122,3 +122,85 @@ func TestAHouseOfAULDConsolidationIsRefreshedToWhatIsLoaded(t *testing.T) {
 		}
 	}
 }
+
+// V2.127 (八.7a): the packs a refresh of a house of a CLOSED consolidation that plans ULDs gave up stay in it as a
+// shipment of their own, split from the house: exactly those packs; not in a consolidation with no ULD; not from a
+// house that was not refreshed.
+func TestAShipmentIsSplitFromAHouse(t *testing.T) {
+	plan := func(shipment ShipmentID, version int, packs int64) LoadIntent {
+		i := intent(shipment, version)
+		i.Revision = int64(5 + version)
+		i.Scope = CargoScope{Packs: packs, GrossWeight: kg(50 * packs)}
+		i.Parts[0].Packs, i.Parts[0].GrossWeight = packs, kg(50*packs)
+		return i
+	}
+	c := airConsol(t, "C-1")
+	if _, err := c.PlanULD(pmcRated(), "ops", t0.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := NewMembership("T", "SH-1")
+	if err := errors.Join(m.Attach(c, intent("SH-1", 1), "ops", t0.Add(time.Hour)), c.Close(scopes(1), t0.Add(time.Hour), "", "ops", t0.Add(2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(48 * time.Hour)
+	if _, err := m.SplitSource(c, 1); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("a house not refreshed: %v", err)
+	}
+	if err := m.RefreshAfterOffload(c, plan("SH-1", 2, 4), 4, 0, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SplitSource(c, 2); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("the live entry is no refresh's source: %v", err)
+	}
+	from, err := m.SplitSource(c, 1)
+	if err != nil || from.GaveUp != 2 || from.EntryNo != 1 || from.ShipmentID != "SH-1" || len(from.Parts) != 1 || from.Parts[0].Packs != 2 ||
+		from.Parts[0].ObligationID != "OB-1" || !from.RefreshedAt.Equal(at) {
+		t.Fatalf("the split's source: %+v %v", from, err)
+	}
+	n, _ := NewMembership("T", "SH-1B")
+	if err = n.AttachSplit(c, plan("SH-1B", 1, 3), from, "ops", at); !errors.Is(err, ErrConservation) {
+		t.Fatalf("3 packs split from the 2 given up: %v", err)
+	}
+	other := plan("SH-1B", 1, 2) // the review's P2: another obligation's 2 packs
+	other.Parts[0].ObligationID, other.Parts[0].OrderID = "OB-9", "O-9"
+	if err = n.AttachSplit(c, other, from, "ops", at); !errors.Is(err, ErrConservation) {
+		t.Fatalf("another obligation's packs as the split: %v", err)
+	}
+	if err = n.AttachSplit(c, plan("SH-1B", 1, 2), from, "ops", at.Add(-time.Minute)); !errors.Is(err, ErrInvalidChange) {
+		t.Fatalf("a split dated before the refresh (the review's P3): %v", err)
+	}
+	if err = n.AttachSplit(c, plan("SH-1B", 1, 2), from, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	if live, ok := n.Live(); !ok || live.SplitFromShipment != "SH-1" || live.SplitFromEntry != 1 || live.Start != StartAttached || live.Scope.Packs != 2 {
+		t.Fatalf("the split's entry: %+v", live)
+	}
+	if _, err = RestoreMembership(n.State()); err != nil {
+		t.Fatalf("restored: %v", err)
+	}
+	plain := airConsol(t, "C-2")
+	o, _ := NewMembership("T", "SH-2B")
+	if err = o.AttachSplit(plain, plan("SH-2B", 1, 2), from, "ops", at); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("split into an open consolidation with no ULD: %v", err)
+	}
+}
+
+// The review of V2.127 (H1 c, the probe P1): a refresh made while the consolidation was OPEN gave up nothing a split may
+// bring back once it is CLOSED: those packs left before the house cut-off.
+func TestNoSplitFromARefreshBeforeTheClose(t *testing.T) {
+	c := airConsol(t, "C-1")
+	if _, err := c.PlanULD(pmcRated(), "ops", t0.Add(30*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	m, _ := NewMembership("T", "SH-1")
+	four := intent("SH-1", 2)
+	four.Revision, four.Scope = 7, CargoScope{Packs: 4, GrossWeight: kg(200)}
+	four.Parts[0].Packs, four.Parts[0].GrossWeight = 4, kg(200)
+	if err := errors.Join(m.Attach(c, intent("SH-1", 1), "ops", t0.Add(time.Hour)), m.Refresh(c, four, "ops", t0.Add(90*time.Minute)),
+		c.Close(scopes(1), t0.Add(time.Hour), "", "ops", t0.Add(2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SplitSource(c, 1); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("a refresh before the close: %v", err)
+	}
+}

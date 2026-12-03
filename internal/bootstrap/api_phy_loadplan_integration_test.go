@@ -19,7 +19,8 @@ import (
 // loose. The plan holds 500 kg against 500: confirmed; the PMC handed over and the loose tender closed behind it (V2.124),
 // the confirmation still holds; a PMC handed over is not reworked. V2.125: cartons taken back from the PMC the airline
 // holds, its re-weighing, the PMC returned whole. V2.126: the cartons taken back re-planned on another consolidation in
-// one step; the PMC broken down and the rest of the house moved whole.
+// one step; the PMC broken down and the rest of the house moved whole. V2.127: a carton split off within C-L1 to a second
+// booking.
 func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	p := openPlatform(t)
 	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
@@ -176,6 +177,41 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	w.check("HL1 moved whole to C-L2 once all its cartons came off the PMC", dig(moved, "state") == "DONE" &&
 		dig(hl1, "consolidation", "consolidation_id") == "C-L2" && houseOf(w.get(ops, "/v1/air-movements/AM-L"), "HL1") == nil, "%v at %v; %v", dig(moved, "state"),
 		dig(moved, "next_step"), hl1)
+	// V2.127 (八.7a): C-L1 gets a second booking, BK-L2; one of HL2's loose cartons, delivered, is taken back from the
+	// tender and split off in one step as HL2-2, staying in C-L1 on BK-L2's line, under AM-L with a HAWB of its own
+	capacity2 := M{"pieces": 2, "gross_weight": kgm(100)}
+	w.post(ops, "/v1/bookings", "", M{"booking_id": "BK-L2", "kind": "AIR_CONSOL", "legal_entity_id": "LE", "carrier_party_id": "airline-mu",
+		"consolidation_id": "C-L1", "request": M{"legs": []M{{"loading": iataAt("PVG"), "discharge": iataAt("JFK"), "flight": "MU587",
+			"departure_date": departs.Format(time.DateOnly)}}, "capacity": capacity2}, "occurred_at": w.hours(22)})
+	w.post(ops, "/v1/bookings/BK-L2/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": evidence, "occurred_at": w.hours(22)})
+	// AIR keeps one MAWB per consolidation: the second booking is capacity under the same MAWB (two MAWBs per
+	// consolidation is V2.128's question)
+	w.post(ops, "/v1/bookings/BK-L2/confirmation", `"2"`, M{"answer": M{"channel": "EMAIL", "evidence": evidence, "references": []M{{"type": "MAWB_NUMBER",
+		"value": "781-12345675"}}}, "lines": []M{{"capacity": capacity2,
+		"legs": []M{airLeg("MU587", departs)}}}, "occurred_at": w.hours(22)})
+	w.post(ops, tender+"/unloaded", "GET "+tender, M{"line_no": 1, "packs": 1, "reason": "OFFLOADED_BY_FORWARDER",
+		"evidence": evidenceAt("PVG-TERMINAL", "BACK-HL2", w.hours(23)), "occurred_at": w.hours(23)})
+	w.post(ops, "/v1/hawb-series/LE", "", M{"template": "SHL{seq:7}", "first_number": 10, "occurred_at": w.hours(23)}) // the new house's number
+	split := w.oneStep(ops, "/v1/operations/replan-offloaded", "OP-SPLIT-HL2", M{"shipment_id": "HL2", "obligation_id": "OB-HL2", "obligation_version": 1,
+		"packs": 3, "gross_weight": kgm(150), "new_shipment_id": "HL2-2", "rest_packs": 1, "rest_gross_weight": kgm(50), "to_consolidation_id": "C-L1",
+		"to_booking_id": "BK-L2", "to_capacity_line": 1, "reason": "1 carton taken back goes on BK-L2", "occurred_at": w.hours(23)})
+	w.check("1 carton split off in one step", dig(split, "state") == "DONE", "%v at step %v", dig(split, "state"), dig(split, "next_step"))
+	hl22 := w.get(ops, "/v1/shipments/HL2-2/consol-membership")
+	w.check("HL2-2 stays in C-L1, split from HL2", dig(hl22, "consolidation", "consolidation_id") == "C-L1" && number(hl22, "entry", "packs") == 1 &&
+		dig(hl22, "entry", "split_from_shipment_id") == "HL2", "%v", hl22)
+	x22 := w.get(ops, "/v1/shipments/HL2-2/execution")
+	links, _ := x22["links"].([]any)
+	w.check("HL2-2 is linked to BK-L2's line", len(links) > 0 && dig(links[len(links)-1], "booking_id") == "BK-L2", "%v", x22["links"])
+	w.check("HL2-2 has a HAWB of its own under AM-L", dig(houseOf(w.get(ops, "/v1/air-movements/AM-L"), "HL2-2"), "hawb") != nil, "%v",
+		houseOf(w.get(ops, "/v1/air-movements/AM-L"), "HL2-2"))
+	// the review of V2.127 (M3): the carrier changes BK-L; its houses follow it, HL2-2 stays on BK-L2
+	followed := w.oneStep(ops, "/v1/operations/follow-booking-change", "OP-BK-L-CHANGE", M{"booking_id": "BK-L", "reason": "SCHEDULE_CHANGE",
+		"answer": M{"channel": "EMAIL", "evidence": evidence}, "lines": []M{{"capacity": capacity, "legs": []M{airLeg("MU587", departs)}}},
+		"occurred_at": w.hours(24)})
+	x22 = w.get(ops, "/v1/shipments/HL2-2/execution")
+	links, _ = x22["links"].([]any)
+	w.check("BK-L's change leaves HL2-2 on BK-L2", dig(followed, "state") == "DONE" && dig(links[len(links)-1], "booking_id") == "BK-L2", "%v at %v, %v",
+		dig(followed, "state"), dig(followed, "next_step"), x22["links"])
 	if err := w.Done(); err != nil {
 		t.Fatal(err)
 	}

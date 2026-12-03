@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"maps"
 	"time"
 )
 
@@ -82,6 +83,43 @@ type Entry struct {
 	// entry ended in a CLOSED consolidation as DETACHED or TRANSFERRED (V2.86); empty and 0 otherwise.
 	ReworkExecutionID LoadExecutionID
 	ReworkNo          int
+	// SplitFromShipment and SplitFromEntry (V2.127) name, on the ATTACHED entry of a shipment split from a house of a
+	// CLOSED consolidation that plans ULDs, the house and its entry the split came from (the entry its latest refresh
+	// ended); empty and 0 otherwise.
+	SplitFromShipment ShipmentID
+	SplitFromEntry    int
+	// AfterClose marks an entry a refresh wrote while the consolidation was CLOSED (RefreshAfterOffload): only what such
+	// a refresh gave up may be split back into it (V2.127's check of the corrections, C1; 验收标准 八.6b 1).
+	AfterClose bool
+}
+
+// SplitSource is the house a shipment is split from in a CLOSED air consolidation that plans ULDs (V2.127; 验收标准
+// 八.7a: the cargo leaves its booking for another booking of the same consolidation): the house, the entry its latest
+// refresh ended, and the packs that refresh gave up (that entry's less the live entry's).
+type SplitSource struct {
+	ShipmentID ShipmentID
+	EntryNo    int
+	GaveUp     int64
+	// Parts are the parts the refresh gave up, obligation by obligation (the ended entry's less its successor's), and
+	// RefreshedAt is when; the split carries exactly those parts, dated not before (验收标准 八.6b 1).
+	Parts       []Part
+	RefreshedAt time.Time
+}
+
+// partKey is an obligation's part of an order, at the obligation's version.
+type partKey struct {
+	obligation string
+	version    int64
+	order      string
+}
+
+// packsByPart sums the packs of parts by obligation, version and order.
+func packsByPart(parts []Part) map[partKey]int64 {
+	out := map[partKey]int64{}
+	for _, p := range parts {
+		out[partKey{p.ObligationID, p.ObligationVersion, p.OrderID}] += p.Packs
+	}
+	return out
 }
 
 // ReworkRef is the rework of a sealed container in which a house was unloaded whole: the execution, the rework's number
@@ -137,6 +175,91 @@ func NewMembership(tenant TenantID, shipment ShipmentID) (*Membership, error) {
 }
 
 // Attach attaches the shipment, whole, to a consolidation that admits it. Cargo need not be received yet.
+// AttachSplit attaches a shipment split from a house of a CLOSED air consolidation that plans ULDs (V2.127; 验收标准
+// 八.7a, 八.7b): the packs the house gave up in its latest refresh stay in the consolidation as a house of their own, which
+// FUL links to another booking's line. The plan is planned, of the consolidation's mode, route and legal entity, for
+// exactly the packs the house gave up; the window is not checked (the cargo was the house's). The entry names the house's
+// ended entry; the database admits one split from it.
+func (m *Membership) AttachSplit(c *Consolidation, i LoadIntent, from SplitSource, by string, at time.Time) error {
+	if err := m.belongs(c, i.ShipmentID); err != nil {
+		return err
+	}
+	if live, ok := m.Live(); ok {
+		return fmt.Errorf("%w: %s", ErrAlreadyAttached, live.ConsolidationID)
+	}
+	current := c.Current()
+	switch {
+	case current.State != StateClosed || c.state.Kind != KindAirConsol || !c.PlansULDs():
+		return fmt.Errorf("%w: a shipment is split into a CLOSED air consolidation that plans ULDs; else it is attached", ErrInvalidTransition)
+	case !i.complete():
+		return ErrInvalidIntent
+	case i.Status != IntentPlanned:
+		return fmt.Errorf("%w: %s is %s", ErrIntentNotPlanned, i.ShipmentID, i.Status)
+	case i.Mode != c.state.Mode:
+		return fmt.Errorf("%w: %s is %s, the consolidation %s", ErrModeMismatch, i.ShipmentID, i.Mode, c.state.Mode)
+	case !i.Route.sameLocations(current.Route):
+		return fmt.Errorf("%w: %s", ErrRouteMismatch, i.ShipmentID)
+	case i.LegalEntityID != c.state.OperatingLegalEntityID:
+		return ErrOtherLegalEntity
+	case !identifier(string(from.ShipmentID)) || from.ShipmentID == m.state.ShipmentID || from.EntryNo < 1 || from.GaveUp < 1:
+		return fmt.Errorf("%w: the house it is split from, the entry its refresh ended and the packs it gave up", ErrInvalidIntent)
+	case i.Scope.Packs != from.GaveUp:
+		return fmt.Errorf("%w: %s plans %d packs, %s gave up %d", ErrConservation, i.ShipmentID, i.Scope.Packs, from.ShipmentID, from.GaveUp)
+	case !maps.Equal(packsByPart(i.Parts), packsByPart(from.Parts)):
+		return fmt.Errorf("%w: %s carries other parts than those %s's refresh gave up", ErrConservation, i.ShipmentID, from.ShipmentID)
+	case at.Before(from.RefreshedAt):
+		return fmt.Errorf("%w: the split is dated before %s's refresh", ErrInvalidChange, from.ShipmentID)
+	}
+	if err := m.changeable(c, by, at); err != nil {
+		return err
+	}
+	no := m.add(c, i, StartAttached, 0, by, at)
+	e := &m.state.Entries[no-1]
+	e.SplitFromShipment, e.SplitFromEntry = from.ShipmentID, from.EntryNo
+	m.record(eventHouseAttached, at, c.ID(), no, "", "")
+	return nil
+}
+
+// SplitSource is the source a shipment split from this house in consolidation c names: the entry no the house's refresh
+// ended there (the one-step names the refresh it made, not the latest), refreshed after c was last closed, and what that
+// refresh gave up: the packs and the parts between the entry and its successor (V2.127; 八.6b 1).
+func (m *Membership) SplitSource(c *Consolidation, no int) (SplitSource, error) {
+	if no < 1 || no > len(m.state.Entries) {
+		return SplitSource{}, fmt.Errorf("%w: %s has no entry %d", ErrInvalidTransition, m.state.ShipmentID, no)
+	}
+	prev := m.state.Entries[no-1]
+	if prev.ConsolidationID != c.ID() || prev.End != EndRefreshed || prev.Successor < 1 || prev.Successor > len(m.state.Entries) {
+		return SplitSource{}, fmt.Errorf("%w: entry %d of %s is no refresh in %s; nothing was cut from it to split", ErrInvalidTransition, no,
+			m.state.ShipmentID, c.ID())
+	}
+	kept := m.state.Entries[prev.Successor-1]
+	if kept.ConsolidationID != c.ID() || prev.Scope.Packs <= kept.Scope.Packs {
+		return SplitSource{}, fmt.Errorf("%w: entry %d of %s's refresh gave up no packs", ErrInvalidTransition, no, m.state.ShipmentID)
+	}
+	if !kept.AfterClose { // a fact of the refresh, not a comparison of business times (the check of the corrections, C1)
+		return SplitSource{}, fmt.Errorf("%w: %s was refreshed while %s was open: what it gave up then left before the cut-off", ErrInvalidTransition,
+			m.state.ShipmentID, c.ID())
+	}
+	before, after := packsByPart(prev.Parts), packsByPart(kept.Parts)
+	var parts []Part
+	for _, p := range prev.Parts {
+		k := partKey{p.ObligationID, p.ObligationVersion, p.OrderID}
+		if gave := before[k] - after[k]; gave > 0 {
+			before[k] = after[k] // counted once
+			parts = append(parts, Part{ObligationID: p.ObligationID, ObligationVersion: p.ObligationVersion, OrderID: p.OrderID, Packs: gave})
+		} else if gave < 0 {
+			return SplitSource{}, fmt.Errorf("%w: %s's refresh added to obligation %s", ErrInvalidTransition, m.state.ShipmentID, p.ObligationID)
+		}
+	}
+	for k := range after {
+		if _, ok := packsByPart(prev.Parts)[k]; !ok {
+			return SplitSource{}, fmt.Errorf("%w: %s's refresh added obligation %s", ErrInvalidTransition, m.state.ShipmentID, k.obligation)
+		}
+	}
+	return SplitSource{ShipmentID: m.state.ShipmentID, EntryNo: prev.No, GaveUp: prev.Scope.Packs - kept.Scope.Packs, Parts: parts,
+		RefreshedAt: kept.At}, nil
+}
+
 func (m *Membership) Attach(c *Consolidation, i LoadIntent, by string, at time.Time) error {
 	if err := m.belongs(c, i.ShipmentID); err != nil {
 		return err
@@ -282,6 +405,7 @@ func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, lo
 	previous := entry.No
 	m.end(i, EndRefreshed, "", "", previous+1, by, at)
 	no := m.add(c, intent, StartRefreshed, previous, by, at)
+	m.state.Entries[no-1].AfterClose = true
 	m.record(eventHouseIntentRefreshed, at, c.ID(), no, "", "")
 	return nil
 }
@@ -511,6 +635,9 @@ func (e Entry) valid(i int, all []Entry) bool {
 		if !p.valid(e.Scope) {
 			return false
 		}
+	}
+	if (e.SplitFromShipment == "") != (e.SplitFromEntry == 0) || e.SplitFromEntry != 0 && e.Start != StartAttached || e.AfterClose && e.Start != StartRefreshed {
+		return false
 	}
 	switch e.Start {
 	case StartAttached:

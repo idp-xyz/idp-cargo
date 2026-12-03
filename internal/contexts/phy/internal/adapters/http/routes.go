@@ -58,6 +58,8 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(c+"/load-units", "PlanLoadUnit", "Plan a load unit (a container, a ULD)"), s.PlanLoadUnit)
 	httpapi.Command(r, k, cmd(c+"/load-units/{unit_no}/remove", "RemovePlannedLoadUnit", "Remove a planned load unit"), s.RemovePlannedLoadUnit)
 	httpapi.Command(r, k, cmd(c+"/houses", "AttachHouse", "Attach a house (then record it in FUL)"), s.AttachHouse)
+	httpapi.Command(r, k, cmd(c+"/houses/split", "AttachSplitHouse",
+		"Attach a shipment split from a house of a CLOSED consolidation that plans ULDs, for the packs its refresh gave up (V2.127)"), s.AttachSplitHouse)
 	httpapi.Command(r, k, cmd(h+"/detach", "DetachHouse", "Detach a house (then record it in FUL)"), s.DetachHouse)
 	httpapi.Command(r, k, cmd(h+"/transfer", "TransferHouse", "Transfer a house to another consolidation (then record it in FUL)"), s.TransferHouse)
 	httpapi.Command(r, k, cmd(h+"/refresh", "RefreshHouseIntent", "Refresh a house's intent from FUL's latest plan"), s.RefreshHouseIntent)

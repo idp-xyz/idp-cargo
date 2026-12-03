@@ -20,7 +20,9 @@ func (s BookingStore) ForConsumer(ctx context.Context, tenant book.TenantID, kin
       ORDER BY a.booking_id`, string(tenant), kind, id)
 }
 
-// ByReference finds the live booking of a carrier holding a reference.
+// ByReference finds the live booking of a carrier holding a reference. A MAWB number shared by bookings of one air
+// consolidation (V2.127, 验收标准 八.6a) answers the first of them by id; the consolidation's master links them all
+// (V2.128).
 func (s BookingStore) ByReference(ctx context.Context, tenant book.TenantID, carrier string, ref book.Reference) (book.BookingID, bool, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
@@ -28,11 +30,21 @@ func (s BookingStore) ByReference(ctx context.Context, tenant book.TenantID, car
 	}
 	var id string
 	err = q.QueryRow(ctx, `SELECT booking_id FROM cargo_book.carrier_reference
-      WHERE tenant_id=$1 AND carrier_party_id=$2 AND ref_type=$3 AND value=$4 AND live`, string(tenant), carrier, string(ref.Type), ref.Value).Scan(&id)
+      WHERE tenant_id=$1 AND carrier_party_id=$2 AND ref_type=$3 AND value=$4 AND live ORDER BY booking_id LIMIT 1`, string(tenant), carrier,
+		string(ref.Type), ref.Value).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
 	return book.BookingID(id), err == nil, err
+}
+
+// SharingMAWB lists the other live bookings of the carrier holding a live MAWB number the booking holds, by id (V2.127's
+// review, 验收标准 八.6b 2).
+func (s BookingStore) SharingMAWB(ctx context.Context, tenant book.TenantID, booking book.BookingID) ([]book.BookingID, error) {
+	return s.ids(ctx, `SELECT DISTINCT o.booking_id FROM cargo_book.carrier_reference r JOIN cargo_book.carrier_reference o
+        ON o.tenant_id = r.tenant_id AND o.carrier_party_id = r.carrier_party_id AND o.ref_type = r.ref_type AND o.value = r.value AND o.live
+          AND o.booking_id <> r.booking_id
+      WHERE r.tenant_id=$1 AND r.booking_id=$2 AND r.ref_type='MAWB_NUMBER' AND r.live ORDER BY o.booking_id`, string(tenant), string(booking))
 }
 
 // Awaiting lists bookings the carrier has yet to answer whose last submission was sent before an instant.

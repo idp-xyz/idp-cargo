@@ -145,8 +145,14 @@ func (m *Module) RequestBookingChange(ctx context.Context, cmd api.RequestBookin
 	var resolved domain.Request
 	r, err := d.Change(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRequestBookingChange, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd),
 		func(ctx context.Context, b *domain.Booking) (err error) {
-			resolved, err = d.ResolveRequest(ctx, b.Kind(), request(cmd.Request))
-			return err
+			if resolved, err = d.ResolveRequest(ctx, b.Kind(), request(cmd.Request)); err != nil {
+				return err
+			}
+			if was := b.Request(); len(resolved.Legs) > 0 && (resolved.Legs[0].Loading.Code != was.Legs[0].Loading.Code ||
+				resolved.Legs[len(resolved.Legs)-1].Discharge.Code != was.Legs[len(was.Legs)-1].Discharge.Code) {
+				return m.sharedMAWB(ctx, cmd.TenantID, b, "change its route")
+			}
+			return nil
 		},
 		func(b *domain.Booking) error {
 			return b.RequestChange(resolved, cmd.Reason, domain.Channel(cmd.Channel), evidence(cmd.Evidence), cmd.ActorID, stored(cmd.OccurredAt))
@@ -195,10 +201,15 @@ func (m *Module) WithdrawDraftBooking(ctx context.Context, cmd api.WithdrawDraft
 }
 
 func (m *Module) ReassignBookingCapacity(ctx context.Context, cmd api.ReassignBookingCapacity) (api.Receipt, error) {
-	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReassignBookingCapacity, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).Change(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReassignBookingCapacity,
+		cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd),
+		func(ctx context.Context, b *domain.Booking) error {
+			return m.sharedMAWB(ctx, cmd.TenantID, b, "move to another consolidation")
+		},
 		func(b *domain.Booking) error {
 			return b.Reassign(cmd.ConsolidationID, cmd.Reason, cmd.ActorID, stored(cmd.OccurredAt))
 		})
+	return receipt(r, err)
 }
 
 func (m *Module) simple(ctx context.Context, id, tenant, actor, action, booking string, expected int64, at time.Time, payload any,
@@ -226,7 +237,35 @@ func (m *Module) GetCarrierBooking(ctx context.Context, q api.GetCarrierBooking)
 	if err != nil {
 		return api.CarrierBooking{}, classify(err)
 	}
-	return view(b), nil
+	return m.shared(ctx, q.TenantID, view(b))
+}
+
+// shared adds the other live bookings sharing the booking's MAWB number (V2.127's review, L6; 八.6b 2).
+func (m *Module) shared(ctx context.Context, tenant string, v api.CarrierBooking) (api.CarrierBooking, error) {
+	if v.MAWBNumber == "" {
+		return v, nil
+	}
+	ids, err := m.reads(tenant).SharingMAWB(ctx, domain.TenantID(tenant), domain.BookingID(v.BookingID))
+	if err != nil {
+		return api.CarrierBooking{}, classify(err)
+	}
+	for _, id := range ids {
+		v.MAWBSharedWith = append(v.MAWBSharedWith, string(id))
+	}
+	return v, nil
+}
+
+// sharedMAWB refuses a change that would take one booking of a shared MAWB away from the others on its own: another
+// consolidation, or another route (八.6b 2). The database checks the same at commit.
+func (m *Module) sharedMAWB(ctx context.Context, tenant string, b *domain.Booking, what string) error {
+	if b.MAWB() == "" {
+		return nil
+	}
+	ids, err := m.reads(tenant).SharingMAWB(ctx, domain.TenantID(tenant), b.ID())
+	if err == nil && len(ids) > 0 {
+		err = fmt.Errorf("%w: booking %s shares MAWB %s with %v; it does not %s on its own", application.ErrMAWBShared, b.ID(), b.MAWB(), ids, what)
+	}
+	return err
 }
 
 func (m *Module) ListCapacityForConsumer(ctx context.Context, q api.ListCapacityForConsumer) ([]api.CarrierBooking, error) {
@@ -236,7 +275,11 @@ func (m *Module) ListCapacityForConsumer(ctx context.Context, q api.ListCapacity
 	}
 	out := make([]api.CarrierBooking, 0, len(list))
 	for _, b := range list {
-		out = append(out, view(b))
+		v, err := m.shared(ctx, q.TenantID, view(b))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -250,7 +293,7 @@ func (m *Module) FindBookingByCarrierReference(ctx context.Context, q api.FindBo
 	if !found {
 		return api.CarrierBooking{}, fmt.Errorf("%w: no live booking of %s holds %s %s", api.ErrNotFound, q.CarrierPartyID, q.Type, q.Value)
 	}
-	return view(b), nil
+	return m.shared(ctx, q.TenantID, view(b))
 }
 
 func (m *Module) ListBookingsAwaitingCarrier(ctx context.Context, q api.ListBookingsAwaitingCarrier) ([]api.BookingSummary, error) {
@@ -453,6 +496,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrInvalidChange), errors.Is(err, domain.ErrCarrierCodes), errors.Is(err, domain.ErrExceedsRequest),
 		errors.Is(err, domain.ErrMAWB), errors.Is(err, application.ErrInvalidQuery), errors.Is(err, application.ErrCarrierNotConfirmed),
 		errors.Is(err, application.ErrLocationRefused), errors.Is(err, application.ErrReferenceInUse), errors.Is(err, kernel.ErrOutsideRecordWindow),
+		errors.Is(err, application.ErrMAWBShared),
 		errors.Is(err, kernel.ErrUnitMismatch):
 		kind = api.ErrRejected
 	default:
