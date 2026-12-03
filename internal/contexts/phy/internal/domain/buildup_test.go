@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // builtUp returns a CLOSED air consolidation with SH-1 attached (6 cartons, 300 kg) and the plan's PMC (unit 1), the
@@ -363,10 +365,11 @@ func TestTheULDItselfIsChecked(t *testing.T) {
 	}
 }
 
-// V2.122 (验收标准 八.4): packs unloaded from a ULD are weighed; the whole of a line weighed by itself reuses its weight;
-// a part takes its weight and leaves the rest; the whole of an apportioned line closes within the tolerance.
+// V2.122 (验收标准 八.4): packs unloaded from a ULD are weighed. A part takes its weight and leaves the rest; the whole
+// of a line takes the line's live weight, so its ledger closes, and keeps the weighing against it: within the tolerance
+// as a record, beyond it a discrepancy the ULD does not complete with until it is accepted with a reason.
 func TestPacksUnloadedFromAULDAreWeighed(t *testing.T) {
-	_, x, lot := builtUpLot(t, pmcRated()) // one line of 6 cartons apportioned from the lot's 300 kg
+	c, x, lot := builtUpLot(t, pmcRated()) // one line of 6 cartons apportioned from the lot's 300 kg
 	if err := x.Unload(1, 2, ReversalMisloaded, ev("U", at4), lot, "ops", at4); !errors.Is(err, ErrInvalidLoad) {
 		t.Fatalf("unloaded by pieces: %v", err)
 	}
@@ -376,24 +379,88 @@ func TestPacksUnloadedFromAULDAreWeighed(t *testing.T) {
 	if err := x.UnloadWeighed(1, 2, kg(110), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); err != nil {
 		t.Fatal(err)
 	}
-	if r := x.State().Reversals[0]; r.GrossWeight != kg(110) || r.Weighed != kg(110) {
+	if r := x.State().Reversals[0]; r.GrossWeight != kg(110) || r.Weighed != kg(110) || r.Weighing.Recorded() {
 		t.Fatalf("a part weighed: %+v", r)
 	}
 	if p, w, _ := x.LineLive(1); p != 4 || w != 190 {
 		t.Fatalf("what stays: %d packs, %d kg", p, w)
 	}
-	// the 4 that stay: 190 kg estimated; 200 kg weighed is within 2% and 5 kg (5 kg here), 196 kg is not beyond either
-	if err := x.UnloadWeighed(1, 4, kg(200), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); !errors.Is(err, ErrInvalidLoad) {
-		t.Fatalf("the whole line weighed beyond the tolerance: %v", err)
-	}
-	if err := x.UnloadWeighed(1, 4, kg(194), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); err != nil {
+	// the 4 that stay: 190 kg estimated; weighed at 200 kg, beyond the tolerance (the greater of 2% and 5 kg: 5 kg)
+	if err := x.UnloadWeighed(1, 4, kg(200), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); err != nil {
 		t.Fatal(err)
 	}
-	if r := x.State().Reversals[1]; r.GrossWeight != kg(190) || r.Weighed != kg(194) {
+	r := x.State().Reversals[1]
+	if r.GrossWeight != kg(190) || r.Weighed != kg(200) || r.Weighing != (UnloadWeighing{ExpectedGrams: 190_000, WeighedGrams: 200_000,
+		ToleranceGrams: 5_000, ToleranceBP: 200, FloorKg: 5, SettingsVersion: 1, Estimated: true, Variance: true}) {
 		t.Fatalf("the whole line: the ledger closes on its live weight, the weighing kept: %+v", r)
 	}
 	if p, w, _ := x.LineLive(1); p != 0 || w != 0 {
 		t.Fatalf("nothing stays: %d packs, %d kg", p, w)
+	}
+	// load 3 cartons again, record, check and weigh the ULD: it does not complete while the discrepancy is open
+	live := x.State().Lines[0]
+	entry := Entry{No: live.EntryNo, ConsolidationID: c.ID(), Scope: intent("SH-1", 1).Scope}
+	if err := x.Load(LoadLine{Packs: 3, GrossWeight: kg(150), Evidence: ev("RELOAD", at4)}, c, lot, entry, LotLoad{}, 0, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.RecordBuildUp(c, pmcULD, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.RecordServiceabilityCheck(true, "", ev("SVC", at4), "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.WeighBuildUp(275, "SCALE-1", ev("T", at4), p3Floor, whole, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.CompleteBuildUp(c, tagIn, whole, "ops", at4); !errors.Is(err, ErrBuildUpIncomplete) ||
+		!strings.Contains(err.Error(), "the packs unloaded in reversal 2 weigh 200 kg against the 190 kg their line carried") {
+		t.Fatalf("completed with the discrepancy open: %v", err)
+	}
+	if err := x.AcceptUnloadWeighing(1, "x", "sup", at4); !errors.Is(err, ErrInvalidBuildUp) {
+		t.Fatalf("a part accepted: %v", err)
+	}
+	if err := x.AcceptUnloadWeighing(2, "the cartons took water", "sup", at4); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.CompleteBuildUp(c, tagIn, whole, "ops", at4); err != nil {
+		t.Fatalf("completed once accepted: %v", err)
+	}
+}
+
+// The review of V2.122 (R2-H1): 3 of a lot's 6 cartons (300 kg) are on the ULD, their line apportioned at 150 kg; they
+// really weigh 180 kg. The whole line comes off: the ledger at 150 kg, the weighing at 180 kg an estimated discrepancy.
+// A check is of the ULD it was made on (R2-M1): another ULD recorded in its place is checked again.
+func TestASplitLotsLineComesOffWhole(t *testing.T) {
+	c, x, lot := builtUpLot(t, pmcRated())
+	if err := x.UnloadWeighed(1, 3, kg(150), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.UnloadWeighed(1, 3, kg(180), p3Floor, ReversalMisloaded, ev("U2", at4), lot, "ops", at4); err != nil {
+		t.Fatalf("the rest of a split lot's line, truly weighed: %v", err)
+	}
+	if r := x.State().Reversals[1]; r.GrossWeight != kg(150) || !r.Weighing.Variance || !r.Weighing.Estimated {
+		t.Fatalf("the whole line: %+v", r)
+	}
+	if _, err := x.RecordServiceabilityCheck(true, "", ev("SVC", at4), "ops", at4); !errors.Is(err, ErrInvalidBuildUp) {
+		t.Fatalf("a check before the ULD is recorded: %v", err)
+	}
+	if _, err := x.RecordBuildUp(c, pmcULD, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.RecordServiceabilityCheck(true, "", ev("SVC", at4), "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	other := pmcULD
+	other.Number = "PMC54321MU"
+	if _, err := x.RecordBuildUp(c, other, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := x.State().BuildUp.Check(); s.ULDNo != 1 {
+		t.Fatalf("the check's ULD: %+v", s)
+	}
+	err := x.CompleteBuildUp(c, tagIn, whole, "ops", at4)
+	if !errors.Is(err, ErrBuildUpIncomplete) || !strings.Contains(err.Error(), "the serviceability check was made on another ULD than PMC54321MU") {
+		t.Fatalf("completed on another ULD's check: %v", err)
 	}
 }
 
@@ -474,5 +541,34 @@ func TestACompletedULDIsReworked(t *testing.T) {
 	bad.BuildUp.Reopens = append(bad.BuildUp.Reopens, BuildUpReopen{No: 2})
 	if _, err = RestoreLoadExecution(bad); err == nil {
 		t.Fatal("a CLOSED build-up with its completion reopened restored")
+	}
+}
+
+// The review of V2.122 (R2-H1, L-d): the whole of a line measured by itself comes off unweighed only while nothing has
+// come off it; once a part has, the rest is weighed.
+func TestAMeasuredLineReusesItsWeightOnlyWhole(t *testing.T) {
+	c, x, lot := builtUpLot(t, pmcRated())
+	if err := x.UnloadWeighed(1, 6, kg(300), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	line := x.State().Lines[0]
+	entry := Entry{No: line.EntryNo, ConsolidationID: c.ID(), Scope: intent("SH-1", 1).Scope}
+	if err := x.Load(LoadLine{Packs: 6, GrossWeight: kg(300), Evidence: ev("RELOAD", at4)}, c, lot, entry, LotLoad{}, 0, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if x.State().Lines[1].Basis != BasisMeasured {
+		t.Fatalf("the line: %+v", x.State().Lines[1])
+	}
+	if err := x.UnloadWeighed(2, 2, kg(100), p3Floor, ReversalMisloaded, ev("U2", at4), lot, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.UnloadWeighed(2, 4, kernel.Quantity{}, p3Floor, ReversalMisloaded, ev("U3", at4), lot, "ops", at4); !errors.Is(err, ErrInvalidLoad) {
+		t.Fatalf("the rest of a measured line unweighed: %v", err)
+	}
+	if err := x.UnloadWeighed(2, 4, kg(200), p3Floor, ReversalMisloaded, ev("U4", at4), lot, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if r := x.State().Reversals[2]; r.GrossWeight != kg(200) || r.Weighing.Recorded() {
+		t.Fatalf("weighed at what it carried: %+v", r)
 	}
 }

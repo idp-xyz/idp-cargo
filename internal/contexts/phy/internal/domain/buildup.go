@@ -64,6 +64,7 @@ type BuildUpULD struct {
 // ServiceabilityCheck is a check of the ULD's damage before use, who made it, its result and evidence.
 type ServiceabilityCheck struct {
 	No        int
+	ULDNo     int // the ULD record in force when the check was made: a check is of that ULD (the review of V2.122, R2-M1)
 	Passed    bool
 	Note      string
 	Evidence  Evidence
@@ -308,6 +309,10 @@ func (x *LoadExecution) RecordServiceabilityCheck(passed bool, note string, evid
 	if err := x.buildingUp(); err != nil {
 		return 0, err
 	}
+	u, recorded := x.state.BuildUp.ULD()
+	if !recorded {
+		return 0, fmt.Errorf("%w: record the ULD before its serviceability check: a check is of one ULD", ErrInvalidBuildUp)
+	}
 	if !evidence.valid(at) || note != "" && !text(note) || !passed && note == "" {
 		return 0, fmt.Errorf("%w: a check's evidence, and what failed when it failed (500 characters)", ErrInvalidBuildUp)
 	}
@@ -315,7 +320,7 @@ func (x *LoadExecution) RecordServiceabilityCheck(passed bool, note string, evid
 		return 0, err
 	}
 	evidence.OccurredAt = evidence.OccurredAt.UTC()
-	s := ServiceabilityCheck{No: len(x.state.BuildUp.Checks) + 1, Passed: passed, Note: note, Evidence: evidence, By: by, At: at.UTC()}
+	s := ServiceabilityCheck{No: len(x.state.BuildUp.Checks) + 1, ULDNo: u.No, Passed: passed, Note: note, Evidence: evidence, By: by, At: at.UTC()}
 	x.state.BuildUp.Checks = append(x.state.BuildUp.Checks, s)
 	reason := ""
 	if !passed {
@@ -548,10 +553,19 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, lo
 			why = append(why, fmt.Sprintf("lot %s is not cleared by screening", lot))
 		}
 	}
-	if s, ok := b.Check(); !ok {
+	switch s, ok := b.Check(); {
+	case !ok:
 		why = append(why, "the serviceability check is not made")
-	} else if !s.Passed {
+	case recorded && (s.ULDNo < 1 || s.ULDNo > len(b.ULDs) || b.ULDs[s.ULDNo-1].Number != u.Number):
+		why = append(why, fmt.Sprintf("the serviceability check was made on another ULD than %s; check this one", u.Number))
+	case !s.Passed:
 		why = append(why, "the serviceability check failed: "+s.Note)
+	}
+	for _, r := range x.state.Reversals {
+		if r.Weighing.Open() {
+			why = append(why, fmt.Sprintf("the packs unloaded in reversal %d weigh %s against the %s their line carried, beyond the tolerance of %s; "+
+				"accept it with a reason", r.No, kgText(r.Weighing.WeighedGrams), kgText(r.Weighing.ExpectedGrams), kgText(r.Weighing.ToleranceGrams)))
+		}
 	}
 	if !in.ContourPassed {
 		why = append(why, "the contour check failed")
@@ -649,16 +663,59 @@ func (x *LoadExecution) ReopenBuildUp(c *Consolidation, reason, by string, at ti
 	return nil
 }
 
-// UnloadWeighed unloads packs of a ULD's line (V2.122; 验收标准 八.4) with their weight as weighed. The whole live line of
-// a line weighed by itself (MEASURED) reuses its weight, and weighed may be zero; any other unloading needs the
-// unloaded packs' weight, in the line's unit: a weight apportioned by pieces is not a weighed one. Unloading part of a
-// line, the reversal takes that weight and the line keeps the rest, which stays above zero. Unloading the whole line,
-// the reversal takes the line's live weight, the line's ledger closing exactly, and the weight as weighed must lie
-// within the tolerance tol of it (the greater of its basis points and its floor), else the weights do not close and
-// the unloading is refused: weigh again. The weight as weighed is kept on the reversal.
+// kgText writes grams as kilograms with up to three decimals.
+func kgText(grams int64) string {
+	sign := ""
+	if grams < 0 {
+		sign, grams = "-", -grams
+	}
+	s := fmt.Sprintf("%s%d", sign, grams/1000)
+	if r := grams % 1000; r != 0 {
+		s += strings.TrimRight(fmt.Sprintf(".%03d", r), "0")
+	}
+	return s + " kg"
+}
+
+// UnloadWeighing is the weighing of the whole of a ULD's line unloaded whose weight as weighed is not the line's live
+// weight (V2.122; 验收标准 八.4: 不静默改数): the reversal takes the live weight, so the line's ledger closes, and this
+// keeps what was weighed against it in grams, with PHY's weighing tolerance in force (phy.P3, phy.P4), estimated when the
+// line's weight was apportioned by pieces. Beyond the tolerance it is a weighing discrepancy (Variance), accepted with a
+// reason before the ULD completes again.
+type UnloadWeighing struct {
+	ExpectedGrams   int64
+	WeighedGrams    int64
+	ToleranceGrams  int64
+	ToleranceBP     int64
+	FloorKg         int64
+	SettingsVersion int
+	Estimated       bool
+	Variance        bool
+	AcceptedBy      string
+	AcceptedAt      time.Time
+	AcceptEnteredAt time.Time
+	AcceptReason    string
+}
+
+// Recorded reports whether the unload was weighed against its line's weight.
+func (w UnloadWeighing) Recorded() bool { return w.WeighedGrams > 0 }
+
+// Open reports whether it is a discrepancy not accepted.
+func (w UnloadWeighing) Open() bool { return w.Variance && w.AcceptedAt.IsZero() }
+
+// UnloadWeighed unloads packs of a ULD's line (V2.122; 验收标准 八.4) with their weight as weighed. The whole of a line
+// weighed by itself (MEASURED) with nothing unloaded from it yet reuses its weight, and weighed may be zero; any other
+// unloading needs the unloaded packs' weight, in the line's unit: a weight apportioned by pieces is not a weighed one.
+// Unloading part of a line, the reversal takes that weight and the line keeps the rest, which stays above zero (else the
+// whole line comes off). Unloading the whole line, the reversal takes the line's live weight, so its ledger closes, and
+// the weight as weighed is kept against it (Reversal.Weighing): beyond the tolerance tol (the greater of its basis points
+// and its floor) a weighing discrepancy, accepted with a reason (AcceptUnloadWeighing) before the ULD completes again. A
+// tender's or a stuffing's packs are not weighed when unloaded.
 func (x *LoadExecution) UnloadWeighed(lineNo int, packs int64, weighed kernel.Quantity, tol WeighingTolerance, reason ReversalReason, evidence Evidence,
 	lot *CargoLot, by string, at time.Time) error {
 	if x.state.Kind != ExecutionBuildUp {
+		if weighed != (kernel.Quantity{}) {
+			return fmt.Errorf("%w: only packs unloaded from a ULD are weighed; a tender's or a stuffing's take their line's share", ErrInvalidLoad)
+		}
 		return x.unload(lineNo, packs, reason, evidence, lot, by, at)
 	}
 	if x.state.State == ExecutionClosed {
@@ -671,28 +728,32 @@ func (x *LoadExecution) UnloadWeighed(lineNo int, packs int64, weighed kernel.Qu
 	live, weight, _ := x.lineLive(lineNo)
 	whole := packs == live
 	unit := line.GrossWeight.Unit
+	reversed := false
+	for _, r := range x.state.Reversals {
+		reversed = reversed || r.LineNo == lineNo
+	}
+	var w UnloadWeighing
 	switch {
 	case weighed == (kernel.Quantity{}):
-		if !whole || line.Basis != BasisMeasured {
-			return fmt.Errorf("%w: packs unloaded from a ULD are weighed: give their weight in %s (only a whole line weighed by itself reuses its own)",
-				ErrInvalidLoad, unit)
+		if !whole || line.Basis != BasisMeasured || reversed {
+			return fmt.Errorf("%w: packs unloaded from a ULD are weighed: give their weight in %s (only the whole of a line weighed by itself, "+
+				"nothing unloaded from it yet, reuses its own)", ErrInvalidLoad, unit)
 		}
 	case weighed.Unit != unit || weighed.Amount < 1:
 		return fmt.Errorf("%w: the unloaded packs' weight in the line's unit, %s", ErrInvalidLoad, unit)
 	case !whole && weighed.Amount >= weight:
-		return fmt.Errorf("%w: %d %s weighed of the line's %d %s live leaves nothing for the %d packs that stay: the weights do not close; weigh again",
+		return fmt.Errorf("%w: %d %s weighed of the line's %d %s live leaves nothing for the %d packs that stay: unload the whole line, or weigh again",
 			ErrInvalidLoad, weighed.Amount, unit, weight, unit, live-packs)
-	case whole:
+	case whole && weighed.Amount != weight:
 		g, ok1 := toGrams(weighed)
 		lg, ok2 := toGrams(kernel.Quantity{Unit: unit, Amount: weight})
-		if !ok1 || !ok2 {
+		if !ok1 || !ok2 || tol.BasisPoints < 0 || tol.BasisPoints > MaxToleranceBP || tol.FloorKg < 0 || tol.Version < 0 {
 			return fmt.Errorf("%w: line %d is weighed in %s, which PHY does not convert", ErrInvalidLoad, lineNo, unit)
 		}
 		tolerance := max(lg/MaxToleranceBP*tol.BasisPoints+lg%MaxToleranceBP*tol.BasisPoints/MaxToleranceBP, scaled(tol.FloorKg, 1000))
-		if diff := g - lg; diff > tolerance || -diff > tolerance {
-			return fmt.Errorf("%w: the %d packs weigh %d %s, the line's %d %s beyond the tolerance of %d g: the weights do not close; weigh again",
-				ErrInvalidLoad, packs, weighed.Amount, unit, weight, unit, tolerance)
-		}
+		diff := g - lg
+		w = UnloadWeighing{ExpectedGrams: lg, WeighedGrams: g, ToleranceGrams: tolerance, ToleranceBP: tol.BasisPoints, FloorKg: tol.FloorKg,
+			SettingsVersion: tol.Version, Estimated: line.Basis == BasisApportioned, Variance: diff > tolerance || -diff > tolerance}
 	}
 	n := len(x.state.Reversals)
 	if err := x.unload(lineNo, packs, reason, evidence, lot, by, at); err != nil {
@@ -700,10 +761,34 @@ func (x *LoadExecution) UnloadWeighed(lineNo int, packs int64, weighed kernel.Qu
 	}
 	if weighed != (kernel.Quantity{}) && len(x.state.Reversals) == n+1 {
 		r := &x.state.Reversals[n]
-		r.Weighed = weighed
+		r.Weighed, r.Weighing = weighed, w
 		if !whole {
 			r.GrossWeight.Amount = weighed.Amount
 		}
 	}
+	return nil
+}
+
+// AcceptUnloadWeighing accepts, with a reason, the weighing discrepancy of the whole of a line unloaded from the ULD
+// (reversal no), while the ULD is being built.
+func (x *LoadExecution) AcceptUnloadWeighing(no int, reason, by string, at time.Time) error {
+	if err := x.buildingUp(); err != nil {
+		return err
+	}
+	switch {
+	case no < 1 || no > len(x.state.Reversals) || !x.state.Reversals[no-1].Weighing.Open():
+		return fmt.Errorf("%w: reversal %d is no weighing discrepancy open", ErrInvalidBuildUp, no)
+	case !text(reason):
+		return fmt.Errorf("%w: an acceptance gives its reason (500 characters)", ErrInvalidBuildUp)
+	}
+	if err := x.changeable(by, at); err != nil {
+		return err
+	}
+	w := &x.state.Reversals[no-1].Weighing
+	w.AcceptedBy, w.AcceptedAt, w.AcceptReason = by, at.UTC(), reason
+	if no <= x.stored[1] {
+		x.acceptedUnloads = append(x.acceptedUnloads, no-1)
+	}
+	x.record(eventUnloadWeighingAccepted, at, "", "", no, "")
 	return nil
 }

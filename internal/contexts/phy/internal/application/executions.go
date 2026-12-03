@@ -220,8 +220,25 @@ type RecordCargoUnloadedCommand struct {
 type RecordCargoUnloaded struct{ Deps }
 
 func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCommand) (Receipt, error) {
-	return h.executeAlso(ctx, c.ExecutionCommand, c, ActionRecordCargoUnloaded, func(txCtx context.Context, consol *phy.Consolidation,
-		x *phy.LoadExecution) (int, []ExecutionRead, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionRecordCargoUnloaded,
+		c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	// packs weighed off a ULD: PHY's weighing tolerance in force (phy.P3, phy.P4), read in a transaction of its own before
+	// the execution is locked, so that the settings' lock is never taken after it
+	var tol phy.WeighingTolerance
+	if c.GrossWeight != (kernel.Quantity{}) {
+		if err = h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+			got, _, err := h.TolerancesNow(txCtx, c.Scope.TenantID, entered)
+			tol = phy.WeighingTolerance{BasisPoints: got.BuildUpPercent, FloorKg: got.BuildUpFloorKg, Version: got.Version}
+			return err
+		}); err != nil {
+			return Receipt{}, err
+		}
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		consol *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
 		lines := x.Lines()
 		if c.LineNo < 1 || c.LineNo > len(lines) {
 			return 0, nil, phy.ErrInvalidLoad
@@ -240,18 +257,12 @@ func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCo
 				return 0, nil, err
 			}
 		}
-		if x.State().Kind == phy.ExecutionBuildUp && c.GrossWeight != (kernel.Quantity{}) {
-			// the tolerance a whole line's weighing closes within: PHY's settings in force (phy.P3, phy.P4)
-			tol, _, err := h.TolerancesNow(txCtx, c.Scope.TenantID, c.OccurredAt)
-			if err != nil {
-				return 0, nil, err
-			}
-			err = x.UnloadWeighed(c.LineNo, c.Packs, c.GrossWeight, phy.WeighingTolerance{BasisPoints: tol.BuildUpPercent, FloorKg: tol.BuildUpFloorKg,
-				Version: tol.Version}, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
-			if err != nil {
-				return 0, nil, err
-			}
-		} else if err = x.Unload(c.LineNo, c.Packs, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt); err != nil {
+		if c.GrossWeight != (kernel.Quantity{}) {
+			err = x.UnloadWeighed(c.LineNo, c.Packs, c.GrossWeight, tol, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
+		} else {
+			err = x.Unload(c.LineNo, c.Packs, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
+		}
+		if err != nil {
 			return 0, nil, err
 		}
 		if watch == nil {

@@ -10958,6 +10958,16 @@
           },
           "weighed": {
             "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "weighing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/phy.UnloadWeighing"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
@@ -11068,6 +11078,10 @@
           },
           "passed": {
             "type": "boolean"
+          },
+          "uld_no": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -11096,6 +11110,44 @@
           },
           "verified": {
             "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "phy.UnloadWeighing": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_reason": {
+            "type": "string"
+          },
+          "accepted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "accepted_by": {
+            "type": "string"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "expected_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settings_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tolerance_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "variance": {
+            "type": "boolean"
+          },
+          "weighed_grams": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -28334,6 +28386,104 @@
         ],
         "x-calls": "RecordBuildUpULD",
         "x-permission": "phy:RecordBuildUp"
+      }
+    },
+    "/v1/load-executions/{execution_id}/build-up/unloads/{reversal_no}/accept": {
+      "post": {
+        "operationId": "phy.AcceptUnloadWeighing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reversal_no",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Accept the weighing discrepancy of a line unloaded from the ULD, with a reason",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "AcceptUnloadWeighing",
+        "x-permission": "phy:AcceptBuildUpWeighing"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/weighings": {

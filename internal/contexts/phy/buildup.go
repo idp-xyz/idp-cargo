@@ -41,6 +41,13 @@ func (m *Module) AcceptBuildUpWeighing(ctx context.Context, cmd api.AcceptBuildU
 	return toReceipt(r, err)
 }
 
+func (m *Module) AcceptUnloadWeighing(ctx context.Context, cmd api.AcceptUnloadWeighing) (api.Receipt, error) {
+	r, err := application.AcceptUnloadWeighing{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.AcceptUnloadWeighingCommand{
+		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
+		ReversalNo:       cmd.ReversalNo, Reason: cmd.Reason})
+	return toReceipt(r, err)
+}
+
 func (m *Module) ReopenBuildUp(ctx context.Context, cmd api.ReopenBuildUp) (api.Receipt, error) {
 	r, err := application.ReopenBuildUp{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.ReopenBuildUpCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
@@ -69,7 +76,7 @@ func buildUpView(st domain.LoadExecutionState) *api.BuildUp {
 			NetsKg: u.NetsKg, StrapsKg: u.StrapsKg, MarkedMaxGrossKg: u.MarkedMaxGrossKg, By: u.By, At: u.At, EnteredAt: u.EnteredAt})
 	}
 	for _, c := range b.Checks {
-		out.Checks = append(out.Checks, api.ServiceabilityCheck{No: c.No, Passed: c.Passed, Note: c.Note, Evidence: evidenceView(c.Evidence), By: c.By,
+		out.Checks = append(out.Checks, api.ServiceabilityCheck{No: c.No, ULDNo: c.ULDNo, Passed: c.Passed, Note: c.Note, Evidence: evidenceView(c.Evidence), By: c.By,
 			At: c.At, EnteredAt: c.EnteredAt})
 	}
 	for _, w := range b.Weighings {

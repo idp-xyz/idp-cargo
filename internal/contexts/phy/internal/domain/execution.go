@@ -142,8 +142,9 @@ type Reversal struct {
 	Volume      kernel.Quantity
 	// Weighed (V2.122) is the unloaded packs' weight as weighed, on a ULD's line (the line's unit; zero elsewhere, and
 	// on a whole line weighed by itself, whose weight is reused): the reversal takes it, or, unloading the whole line,
-	// the line's live weight, the two within the weighing tolerance.
+	// the line's live weight, the weighing kept against it (Weighing) when the two differ.
 	Weighed   kernel.Quantity
+	Weighing  UnloadWeighing
 	Reason    ReversalReason
 	Evidence  Evidence
 	By        string
@@ -297,7 +298,9 @@ type LoadExecution struct {
 	ended    []int  // persisted reworks ended since, by index
 	bu       [5]int // a build-up's ULDs, checks, weighings, completions and reopenings persisted (V2.122)
 	accepted []int  // persisted weighings accepted since, by index
-	pending  []Event
+	// acceptedUnloads are persisted reversals whose unload weighing was accepted since, by index (V2.122)
+	acceptedUnloads []int
+	pending         []Event
 }
 
 // Event types of load executions, as package api publishes them.
@@ -320,6 +323,7 @@ const (
 	eventBuildUpWeighed              = "BuildUpWeighed.v1"
 	eventBuildUpWeighingAccepted     = "BuildUpWeighingAccepted.v1"
 	eventBuildUpReopened             = "BuildUpReopened.v1"
+	eventUnloadWeighingAccepted      = "UnloadWeighingAccepted.v1"
 )
 
 var transportForm = regexp.MustCompile(`^[0-9A-Z][0-9A-Z /._-]{0,34}$`)
@@ -1367,7 +1371,7 @@ func (x *LoadExecution) lastChange() time.Time {
 		last = later(last, v.At)
 	}
 	for _, v := range st.Reversals {
-		last = later(last, v.At)
+		last = later(later(last, v.At), v.Weighing.AcceptedAt)
 	}
 	for _, v := range st.Holds {
 		last = later(later(last, v.At), v.ReleasedAt)
@@ -1431,6 +1435,7 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 	}
 	for i := range st.Reversals {
 		stamp(&st.Reversals[i].EnteredAt, st.Reversals[i].At)
+		stamp(&st.Reversals[i].Weighing.AcceptEnteredAt, st.Reversals[i].Weighing.AcceptedAt)
 	}
 	for i := range st.Holds {
 		stamp(&st.Holds[i].EnteredAt, st.Holds[i].At)
@@ -1675,8 +1680,10 @@ type ExecutionChanges struct {
 	Checks      []ServiceabilityCheck
 	Weighings   []BuildUpWeighing
 	Accepted    []BuildUpWeighing
-	Completions []BuildUpCompletion
-	Reopens     []BuildUpReopen
+	// AcceptedUnloads are stored reversals whose unload weighing was accepted since
+	AcceptedUnloads []Reversal
+	Completions     []BuildUpCompletion
+	Reopens         []BuildUpReopen
 }
 
 // Added returns what was written since the execution was loaded.
@@ -1699,6 +1706,9 @@ func (x *LoadExecution) Added() ExecutionChanges {
 	for _, i := range x.accepted {
 		c.Accepted = append(c.Accepted, b.Weighings[i])
 	}
+	for _, i := range x.acceptedUnloads {
+		c.AcceptedUnloads = append(c.AcceptedUnloads, st.Reversals[i])
+	}
 	c.Completions, c.Reopens = b.Completions[x.bu[3]:], b.Reopens[x.bu[4]:]
 	return c
 }
@@ -1706,7 +1716,7 @@ func (x *LoadExecution) Added() ExecutionChanges {
 // Acknowledge is permitted only after the transaction holding the execution and its Outbox events commits.
 func (x *LoadExecution) Acknowledge() {
 	st := x.state
-	x.pending, x.released, x.resolved, x.ended, x.accepted = nil, nil, nil, nil, nil
+	x.pending, x.released, x.resolved, x.ended, x.accepted, x.acceptedUnloads = nil, nil, nil, nil, nil, nil
 	x.stored = [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)}
 	x.reworks = len(st.Reworks)
 	x.bu = buildUpCounts(st.BuildUp)

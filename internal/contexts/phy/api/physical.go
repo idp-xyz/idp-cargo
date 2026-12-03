@@ -561,10 +561,12 @@ type Reversal struct {
 	GrossWeight kernel.Quantity
 	Volume      kernel.Quantity
 	Weighed     kernel.Quantity `json:",omitzero"` // a ULD's unloaded packs as weighed (V2.122)
-	Reason      string
-	Evidence    Evidence
-	ReversedAt  time.Time
-	EnteredAt   time.Time
+	// Weighing is the whole of a ULD's line unloaded, weighed against the weight it carried (V2.122): nil when not
+	Weighing   *UnloadWeighing `json:",omitempty"`
+	Reason     string
+	Evidence   Evidence
+	ReversedAt time.Time
+	EnteredAt  time.Time
 }
 
 // Hold is a hold placed on an execution, and its release.
@@ -1034,4 +1036,19 @@ type UnitPackingLine struct {
 // PhysicalCostBasisQueries is PhysicalCostBasis v1, which FIN reads.
 type PhysicalCostBasisQueries interface {
 	GetPhysicalCostBasis(ctx context.Context, q GetPhysicalCostBasis) (PhysicalCostBasis, error)
+}
+
+// UnloadWeighing is the whole of a ULD's line unloaded weighed against the weight it carried, in grams, with PHY's
+// tolerance in force; beyond it a discrepancy (Variance), accepted with a reason (estimated: the line's weight was
+// apportioned by pieces).
+type UnloadWeighing struct {
+	ExpectedGrams   int64
+	WeighedGrams    int64
+	ToleranceGrams  int64
+	SettingsVersion int
+	Estimated       bool
+	Variance        bool
+	AcceptedBy      string
+	AcceptedAt      time.Time
+	AcceptReason    string
 }

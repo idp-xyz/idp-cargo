@@ -326,8 +326,14 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 		out.Lines = append(out.Lines, line)
 	}
 	for _, v := range st.Reversals {
-		out.Reversals = append(out.Reversals, api.Reversal{ReversalNo: v.No, LineNo: v.LineNo, Packs: v.Packs, GrossWeight: v.GrossWeight, Volume: v.Volume, Weighed: v.Weighed,
-			Reason: string(v.Reason), Evidence: evidenceView(v.Evidence), ReversedAt: v.At, EnteredAt: v.EnteredAt})
+		r := api.Reversal{ReversalNo: v.No, LineNo: v.LineNo, Packs: v.Packs, GrossWeight: v.GrossWeight, Volume: v.Volume, Weighed: v.Weighed,
+			Reason: string(v.Reason), Evidence: evidenceView(v.Evidence), ReversedAt: v.At, EnteredAt: v.EnteredAt}
+		if w := v.Weighing; w.Recorded() {
+			r.Weighing = &api.UnloadWeighing{ExpectedGrams: w.ExpectedGrams, WeighedGrams: w.WeighedGrams, ToleranceGrams: w.ToleranceGrams,
+				SettingsVersion: w.SettingsVersion, Estimated: w.Estimated, Variance: w.Variance, AcceptedBy: w.AcceptedBy, AcceptedAt: w.AcceptedAt,
+				AcceptReason: w.AcceptReason}
+		}
+		out.Reversals = append(out.Reversals, r)
 	}
 	for _, h := range st.Holds {
 		hold := api.Hold{HoldNo: h.No, Reason: string(h.Reason), LotID: string(h.LotID), Text: h.Text, Evidence: evidenceView(h.Evidence),

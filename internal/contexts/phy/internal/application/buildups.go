@@ -137,6 +137,22 @@ func (h ReopenBuildUp) Handle(ctx context.Context, c ReopenBuildUpCommand) (Rece
 	})
 }
 
+type AcceptUnloadWeighingCommand struct {
+	ExecutionCommand
+	ReversalNo int
+	Reason     string
+}
+
+// AcceptUnloadWeighing accepts, with a reason, the weighing discrepancy of the whole of a line unloaded from a ULD
+// (验收标准 八.4), a decision as a build-up weighing's acceptance is (phy:AcceptBuildUpWeighing).
+type AcceptUnloadWeighing struct{ Deps }
+
+func (h AcceptUnloadWeighing) Handle(ctx context.Context, c AcceptUnloadWeighingCommand) (Receipt, error) {
+	return h.execute(ctx, c.ExecutionCommand, c, ActionAcceptBuildUpWeighing, func(_ context.Context, _ *phy.Consolidation, x *phy.LoadExecution) (int, error) {
+		return c.ReversalNo, x.AcceptUnloadWeighing(c.ReversalNo, c.Reason, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
 type AcceptBuildUpWeighingCommand struct {
 	ExecutionCommand
 	WeighingNo int

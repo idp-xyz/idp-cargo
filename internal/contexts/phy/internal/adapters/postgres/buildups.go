@@ -30,6 +30,7 @@ type buildUpULDRow struct {
 
 type buildUpCheckRow struct {
 	CheckNo            int       `json:"check_no"`
+	ULDRecordNo        int       `json:"uld_record_no"`
 	Passed             bool      `json:"passed"`
 	Note               string    `json:"note"`
 	EvidenceSource     string    `json:"evidence_source"`
@@ -141,7 +142,7 @@ func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) 
 		b.ULDs = append(b.ULDs, u)
 	}
 	for _, r := range checks {
-		b.Checks = append(b.Checks, phy.ServiceabilityCheck{No: r.CheckNo, Passed: r.Passed, Note: r.Note, Evidence: phy.Evidence{Source: r.EvidenceSource,
+		b.Checks = append(b.Checks, phy.ServiceabilityCheck{No: r.CheckNo, ULDNo: r.ULDRecordNo, Passed: r.Passed, Note: r.Note, Evidence: phy.Evidence{Source: r.EvidenceSource,
 			Reference: r.EvidenceReference, SHA256: r.EvidenceSHA256, OccurredAt: utc(r.EvidenceOccurredAt)}, By: r.CheckedBy, At: utc(r.CheckedAt),
 			EnteredAt: utc(r.EnteredAt)})
 	}
@@ -189,8 +190,9 @@ func writeBuildUp(ctx context.Context, q bentopg.Executor, x *phy.LoadExecution)
 	for _, k := range c.Checks {
 		ev := k.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_check (tenant_id,execution_id,check_no,passed,note,evidence_source,evidence_reference,
-            evidence_sha256,evidence_occurred_at,checked_by,checked_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-			tenant, id, k.No, k.Passed, orNull(k.Note), ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, k.By, k.At, k.EnteredAt); err != nil {
+            evidence_sha256,evidence_occurred_at,checked_by,checked_at,entered_at,uld_record_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+			tenant, id, k.No, k.Passed, orNull(k.Note), ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, k.By, k.At, k.EnteredAt,
+			k.ULDNo); err != nil {
 			return err
 		}
 	}

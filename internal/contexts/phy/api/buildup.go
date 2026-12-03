@@ -110,6 +110,20 @@ type CompleteBuildUp struct {
 	OccurredAt       time.Time
 }
 
+// AcceptUnloadWeighing accepts, with a reason, the weighing discrepancy of the whole of a line unloaded from a ULD
+// (its reversal's number): the packs weighed beyond PHY's tolerance from the weight their line carried. The ULD does not
+// complete while one is open. The receipt's item is the reversal.
+type AcceptUnloadWeighing struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ExecutionID      string
+	ExpectedRevision int64
+	ReversalNo       int
+	Reason           string
+	OccurredAt       time.Time
+}
+
 // ReopenBuildUp reopens a completed ULD that is not handed over, to rework it (改装): it is LOADING again, loaded and
 // unloaded (weighed) as before, then weighed and completed again; its completion and the ULD tag stay as history. The
 // consolidation is CLOSED; the reason is required (500 characters). The receipt's item is the completion reopened.
@@ -131,6 +145,7 @@ type BuildUpCommands interface {
 	AcceptBuildUpWeighing(ctx context.Context, cmd AcceptBuildUpWeighing) (Receipt, error)
 	CompleteBuildUp(ctx context.Context, cmd CompleteBuildUp) (Receipt, error)
 	ReopenBuildUp(ctx context.Context, cmd ReopenBuildUp) (Receipt, error)
+	AcceptUnloadWeighing(ctx context.Context, cmd AcceptUnloadWeighing) (Receipt, error)
 }
 
 // BuildUp is a build-up's own records on its load execution: Completion is the completion in force (none while the
@@ -173,6 +188,7 @@ type BuildUpULD struct {
 
 type ServiceabilityCheck struct {
 	No        int
+	ULDNo     int // the ULD record it was made on
 	Passed    bool
 	Note      string
 	Evidence  Evidence
