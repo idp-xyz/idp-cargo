@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // planDay is scenario 2 of 验收标准 六 as the owner revised it (八.3a): C-A with two PMCs planned against BK-1; SH-1 (6
@@ -20,7 +18,8 @@ type planDay struct {
 }
 
 var (
-	bk1   = BookingCapacity{BookingID: "BK-1", InForce: true, Bookings: 1, CapacityVersion: 1, Weights: []kernel.Quantity{kg(6000)}, ULDs: map[string]int64{"PMC": 2}}
+	bk1 = BookingCapacity{BookingID: "BK-1", InForce: true, InForceIDs: []string{"BK-1"}, CapacityVersion: 1, Lines: []BookingLine{{Line: 1,
+		Weight: kg(6000), ULDs: []BookedULD{{Type: "PMC", Count: 2, Deck: DeckMain, MaxGrossKg: 6800, MaxCargoKg: 6680}}}}}
 	at3   = t0.Add(3 * time.Hour)
 	at5   = t0.Add(5 * time.Hour)
 	at6   = t0.Add(6 * time.Hour)
@@ -36,10 +35,20 @@ func planIntent(shipment ShipmentID, packs, kgs int64) LoadIntent {
 }
 
 func newPlanDay(t *testing.T, weights map[ShipmentID]int64) *planDay {
+	return newPlanDayOn(t, weights, false, 1)
+}
+
+// newPlanDayOn is planDay with, when loose, SH-2's cartons tendered loose (X-T) instead of built up on the second PMC,
+// and the second PMC planned on the booking's capacity line line2.
+func newPlanDayOn(t *testing.T, weights map[ShipmentID]int64, loose bool, line2 int) *planDay {
 	t.Helper()
 	d := &planDay{c: airConsol(t, "C-A"), houses: map[ShipmentID]Entry{}, lots: map[CargoLotID]*CargoLot{}, xs: map[LoadExecutionID]*LoadExecution{}}
-	for range 2 {
-		if _, err := d.c.PlanULD(pmcRated(), "ops", t0.Add(30*time.Minute)); err != nil {
+	for i := range 2 {
+		plan := pmcRated()
+		if i == 1 {
+			plan.CapacityLine = line2
+		}
+		if _, err := d.c.PlanULD(plan, "ops", t0.Add(30*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -73,7 +82,13 @@ func newPlanDay(t *testing.T, weights map[ShipmentID]int64) *planDay {
 		d.houses[s], d.lots[lotID] = live, lot
 		unit := ulds2[string(s)]
 		id := LoadExecutionID("X-" + strings.TrimPrefix(string(s), "SH-"))
-		x, err := OpenBuildUp("T", id, d.c, unit, warehouse, false, time.Time{}, "ops", at3)
+		var x *LoadExecution
+		if loose && s == "SH-2" {
+			id = "X-T"
+			x, err = OpenLoadExecution("T", id, d.c, ExecutionTender, warehouse, "ops", at3)
+		} else {
+			x, err = OpenBuildUp("T", id, d.c, unit, warehouse, false, time.Time{}, "ops", at3)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,7 +96,9 @@ func newPlanDay(t *testing.T, weights map[ShipmentID]int64) *planDay {
 			t.Fatal(err)
 		}
 		d.xs[id] = x
-		d.complete(t, id, weights[s]+125, at4)
+		if id != "X-T" {
+			d.complete(t, id, weights[s]+125, at4)
+		}
 	}
 	return d
 }
@@ -142,13 +159,19 @@ func blocked(t *testing.T, check LoadPlanCheck, says ...string) {
 func TestScenario2TheBookingsLoadPlan(t *testing.T) {
 	d := newPlanDay(t, map[ShipmentID]int64{"SH-1": 3200, "SH-2": 2900})
 	check := CheckLoadPlan(d.input(bk1, nil))
-	blocked(t, check, "the booking's cargo takes 6100 kg against the 6000 kg it confirms: 100 kg over")
+	blocked(t, check, "line 1 of the booking carries 6100 kg against the 6000 kg it confirms: 100 kg over")
 	if len(check.Blocks) != 1 || check.ULDGrams != 6_100_000 || check.OccupancyGrams != 6_100_000 || check.Estimated || len(check.Houses) != 2 ||
+		len(check.Lines) != 1 || check.Lines[0].ULDGrams != 6_100_000 ||
 		check.Houses[0].ULDPacks != 6 || check.Houses[1].PendingPacks != 0 || len(check.ULDTypes) != 1 || check.ULDTypes[0] != (ULDTypeUse{"PMC", 2, 2}) {
 		t.Fatalf("the check: %+v", check)
 	}
 	if _, err := ConfirmLoadPlan("T", d.c, check, nil, "ops", at5); !errors.Is(err, ErrLoadPlanBlocked) || !strings.Contains(err.Error(), "100 kg over") {
 		t.Fatalf("confirmed over the allowance: %v", err)
+	}
+	early := check
+	early.Blocks = nil
+	if _, err := ConfirmLoadPlan("T", d.c, early, nil, "ops", at4.Add(-time.Minute)); !errors.Is(err, ErrInvalidChange) {
+		t.Fatalf("confirmed before the ULDs it counts were completed: %v", err)
 	}
 
 	x2 := d.xs["X-2"]
@@ -160,8 +183,9 @@ func TestScenario2TheBookingsLoadPlan(t *testing.T) {
 	}
 	check = CheckLoadPlan(d.input(bk1, nil))
 	blocked(t, check, "the ULD of unit 2 holds cargo and is not completed", "house SH-2: 2 of its 6 packs are on no ULD and not loose",
-		"6100 kg against the 6000 kg it confirms: 100 kg over")
-	if check.ULDGrams != 6_000_000 || check.PendingGrams != 100_000 || check.OccupancyGrams != 6_100_000 || !check.Estimated || !check.ULDs[1].Estimated {
+		"line 1 of the booking carries 6100 kg against the 6000 kg it confirms: 100 kg over")
+	if check.ULDGrams != 6_000_000 || check.ULDs[1].CargoGrams != 2_800_000 || check.PendingGrams != 100_000 || check.OccupancyGrams != 6_100_000 ||
+		!check.Estimated || !check.ULDs[1].Estimated {
 		t.Fatalf("unloaded, not re-planned: %+v", check)
 	}
 
@@ -184,8 +208,9 @@ func TestScenario2TheBookingsLoadPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.No != 1 || p.ULDGrams != 6_000_000 || len(p.ULDs) != 2 || p.ULDs[1] != (ConfirmedULD{"X-2", 2, 2800}) || len(p.Houses) != 2 ||
-		p.Houses[1] != (ConfirmedHouse{ShipmentID: "SH-2", EntryNo: h.No, PlannedPacks: 4, ULDPacks: 4}) || !p.Holds(check) || len(p.Pending()) != 1 {
+	if p.No != 1 || p.ULDGrams != 6_000_000 || len(p.ULDs) != 2 || p.ULDs[1] != (ConfirmedULD{"X-2", 1, 2, 2800}) || len(p.Houses) != 2 ||
+		p.Houses[1] != (ConfirmedHouse{ShipmentID: "SH-2", EntryNo: h.No, Line: 1, PlannedPacks: 4, ULDPacks: 4}) || !p.Holds(check) ||
+		len(p.Pending()) != 1 || len(p.Lines) != 1 || p.Lines[0] != (ConfirmedLine{1, 6_000_000, 6_000_000, 0}) {
 		t.Fatalf("the confirmation: %+v", p)
 	}
 	if again, err := ConfirmLoadPlan("T", d.c, check, p, "ops", at6.Add(time.Minute)); err != nil || again.No != 2 {
@@ -219,24 +244,31 @@ func TestPendingPacksAreCountedPerHouse(t *testing.T) {
 	}
 }
 
-// One ULD, one booking (八.3a 4); a house with no link while two bookings are in force; the booking not in force;
-// no weight stated; more ULDs of a type than confirmed; a hold.
+// One ULD, one booking (八.3a 4); a house with no link while two bookings are in force; a house linked to a booking
+// not in force for the consolidation (the review of V2.123, H2); a booking carrying none of the cargo; the booking not
+// in force; no weight stated; more ULDs of a type than confirmed; a hold.
 func TestWhatBlocksALoadPlan(t *testing.T) {
 	d := newPlanDay(t, map[ShipmentID]int64{"SH-1": 2000, "SH-2": 2000})
 	two := bk1
-	two.Bookings = 2
+	two.InForceIDs = []string{"BK-1", "BK-2"}
 	check := CheckLoadPlan(d.input(two, map[ShipmentID]HouseLink{"SH-1": {BookingID: "BK-1", Line: 1, LinkNo: 1}}))
 	blocked(t, check, "house SH-2 is linked to no booking while the consolidation has 2 in force: link it first",
 		"the ULD of unit 2 holds house SH-2, which is not booking BK-1's")
-	check = CheckLoadPlan(d.input(two, map[ShipmentID]HouseLink{"SH-1": {BookingID: "BK-1", LinkNo: 1}, "SH-2": {BookingID: "BK-2", LinkNo: 1}}))
+	check = CheckLoadPlan(d.input(two, map[ShipmentID]HouseLink{"SH-1": {BookingID: "BK-1", Line: 1, LinkNo: 1}, "SH-2": {BookingID: "BK-2", Line: 1, LinkNo: 1}}))
 	blocked(t, check, "the ULD of unit 2 holds house SH-2, which is not booking BK-1's; one ULD, one booking")
 	if len(check.Houses) != 1 {
 		t.Fatalf("BK-1's houses: %+v", check.Houses)
 	}
+	stale := CheckLoadPlan(d.input(bk1, map[ShipmentID]HouseLink{"SH-2": {BookingID: "BK-0", Line: 1, LinkNo: 3}}))
+	blocked(t, stale, "house SH-2 is linked to booking BK-0, which has no capacity in force for the consolidation: link it to one that has")
+	bk2 := two
+	bk2.BookingID = "BK-2"
+	links := map[ShipmentID]HouseLink{"SH-1": {BookingID: "BK-1", Line: 1, LinkNo: 1}, "SH-2": {BookingID: "BK-1", Line: 1, LinkNo: 1}}
+	blocked(t, CheckLoadPlan(d.input(bk2, links)), "booking BK-2 carries none of the consolidation's cargo")
 	none := bk1
-	none.InForce, none.Weights, none.ULDs = false, nil, map[string]int64{"PMC": 1}
-	blocked(t, CheckLoadPlan(d.input(none, nil)), "booking BK-1 has no capacity in force", "booking BK-1 states no gross weight",
-		"2 PMC ULDs hold the booking's cargo; it confirms 1")
+	none.InForce, none.Lines = false, []BookingLine{{Line: 1, ULDs: []BookedULD{{Type: "PMC", Count: 1}}}}
+	blocked(t, CheckLoadPlan(d.input(none, nil)), "booking BK-1 has no capacity in force", "line 1 of booking BK-1 states no gross weight",
+		"2 PMC ULDs are on line 1; it confirms 1")
 	if err := d.xs["X-1"].ReopenBuildUp(d.c, "rework", "sup", at5); err != nil {
 		t.Fatal(err)
 	}
@@ -246,16 +278,58 @@ func TestWhatBlocksALoadPlan(t *testing.T) {
 	blocked(t, CheckLoadPlan(d.input(bk1, nil)), "X-1 is on hold (CUSTOMS_HOLD)")
 }
 
+// Per capacity line (八.3b): the booking's two lines, one PMC each. With the houses not linked to a line, nothing tells
+// them apart. Linked, line 2 (2,800 kg) is 100 kg over with SH-2's 2,900 kg though line 1 has room: lines do not offset.
+// The airline's per-PMC cargo limit now in force (3,000 kg on line 1) is above SH-1's 3,200 kg.
+func TestEachCapacityLineIsCheckedApart(t *testing.T) {
+	d := newPlanDayOn(t, map[ShipmentID]int64{"SH-1": 3200, "SH-2": 2900}, false, 2)
+	lines := BookingCapacity{BookingID: "BK-1", InForce: true, InForceIDs: []string{"BK-1"}, CapacityVersion: 2, Lines: []BookingLine{
+		{Line: 1, Weight: kg(3500), ULDs: []BookedULD{{Type: "PMC", Count: 1, Deck: DeckMain, MaxCargoKg: 6680}}},
+		{Line: 2, Weight: kg(2800), ULDs: []BookedULD{{Type: "PMC", Count: 1, Deck: DeckMain, MaxCargoKg: 6680}}}}}
+	blocked(t, CheckLoadPlan(d.input(lines, nil)), "house SH-1 is linked to no capacity line of booking BK-1, which has 2: link it to one first")
+	links := map[ShipmentID]HouseLink{"SH-1": {BookingID: "BK-1", Line: 1, LinkNo: 1}, "SH-2": {BookingID: "BK-1", Line: 2, LinkNo: 1}}
+	check := CheckLoadPlan(d.input(lines, links))
+	blocked(t, check, "line 2 of the booking carries 2900 kg against the 2800 kg it confirms: 100 kg over")
+	if len(check.Blocks) != 1 || check.Lines[0].ULDGrams != 3_200_000 || check.Lines[1].ULDGrams != 2_900_000 || check.AllowanceGrams != 6_300_000 {
+		t.Fatalf("per line: %+v", check)
+	}
+	links["SH-2"] = HouseLink{BookingID: "BK-1", Line: 1, LinkNo: 2}
+	blocked(t, CheckLoadPlan(d.input(lines, links)), "house SH-2 is linked to line 1, and is on the ULD of unit 2, planned on line 2")
+	links["SH-2"] = HouseLink{BookingID: "BK-1", Line: 2, LinkNo: 1}
+	lines.Lines[1].Weight = kg(3000)
+	lines.Lines[0].ULDs[0].MaxCargoKg = 3000
+	blocked(t, CheckLoadPlan(d.input(lines, links)), "the ULD of unit 1 carries 3200 kg of cargo against line 1's limit of 3000 kg per PMC now in force")
+}
+
+// Loose cargo counts its lines' weight while they are of the lot's latest measure (the review of V2.123, H3): SH-2's lot
+// measured again after its cartons were tendered blocks until they are tendered again.
+func TestALooseLotMeasuredAgain(t *testing.T) {
+	d := newPlanDayOn(t, map[ShipmentID]int64{"SH-1": 3100, "SH-2": 2900}, true, 1)
+	check := CheckLoadPlan(d.input(bk1, nil))
+	if len(check.Blocks) != 0 || check.LooseGrams != 2_900_000 || check.Houses[1].LoosePacks != 6 || check.OccupancyGrams != 6_000_000 {
+		t.Fatalf("SH-2 loose: %+v", check)
+	}
+	if err := d.lots["L-2"].Measure(scale(3100, at5), "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	now := CheckLoadPlan(d.input(bk1, nil))
+	blocked(t, now, "lot L-2 was measured again after line 1 of X-T was tendered at its earlier measure: unload it and tender it again")
+	if now.Basis == check.Basis {
+		t.Fatal("the basis is not the lot's measure")
+	}
+}
+
 // Pieces and volume are hints, each only when the booking states it (八.3a); the lots' measure against the weighing.
 func TestPiecesAndVolumeAreHints(t *testing.T) {
 	d := newPlanDay(t, map[ShipmentID]int64{"SH-1": 2000, "SH-2": 2000})
 	b := bk1
-	b.Pieces = 10
+	b.Lines = []BookingLine{bk1.Lines[0]}
+	b.Lines[0].Pieces = 10
 	check := CheckLoadPlan(d.input(b, nil))
-	if len(check.Blocks) != 0 || check.Pieces != 12 || !strings.Contains(strings.Join(check.Hints, "; "), "12 pieces against the 10 the booking confirms (+2)") {
+	if len(check.Blocks) != 0 || check.Pieces != 12 || !strings.Contains(strings.Join(check.Hints, "; "), "line 1: 12 pieces against the 10 it confirms (+2)") {
 		t.Fatalf("pieces over: %+v", check)
 	}
-	b.Pieces = 0
+	b.Lines[0].Pieces = 0
 	if check = CheckLoadPlan(d.input(b, nil)); len(check.Hints) != 0 {
 		t.Fatalf("pieces not stated: %+v", check.Hints)
 	}

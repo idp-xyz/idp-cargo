@@ -17,8 +17,9 @@ const ActionConfirmLoadPlan Action = "ConfirmLoadPlan"
 type LoadPlanSources interface {
 	// BookingCapacity is the booking's capacity in force for the consolidation, and how many bookings it has in force.
 	BookingCapacity(ctx context.Context, tenant phy.TenantID, consolidation phy.ConsolidationID, booking string) (phy.BookingCapacity, error)
-	// HouseLinks are the houses' current links to a booking's capacity; a house with none is absent.
-	HouseLinks(ctx context.Context, tenant phy.TenantID, shipments []phy.ShipmentID) (map[phy.ShipmentID]phy.HouseLink, error)
+	// HouseLinks are the houses' current links to a booking's capacity for the consolidation; a house with none, or
+	// whose link is for another consolidation, is absent.
+	HouseLinks(ctx context.Context, tenant phy.TenantID, consolidation phy.ConsolidationID, shipments []phy.ShipmentID) (map[phy.ShipmentID]phy.HouseLink, error)
 }
 
 // LoadPlanStore keeps confirmations: Latest is a booking's latest on the consolidation (nil: none), Insert writes one
@@ -79,7 +80,7 @@ func (d Deps) outside(ctx context.Context, sources LoadPlanSources, tenant phy.T
 	if err != nil {
 		return phy.BookingCapacity{}, nil, nil, err
 	}
-	links, err := sources.HouseLinks(ctx, tenant, shipments)
+	links, err := sources.HouseLinks(ctx, tenant, consolidation, shipments)
 	return b, links, shipments, err
 }
 
@@ -203,6 +204,7 @@ func (d Deps) uldBookingLink(ctx context.Context, sources LoadPlanSources, tenan
 		return nil, "", nil
 	}
 	var shipment phy.ShipmentID
+	var consolidation phy.ConsolidationID
 	booked := false
 	if err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
 		x, _, err := d.Executions.Read(txCtx, tenant, execution)
@@ -220,12 +222,12 @@ func (d Deps) uldBookingLink(ctx context.Context, sources LoadPlanSources, tenan
 		if err != nil {
 			return err
 		}
-		shipment, booked = l.Shipment(), true
+		shipment, consolidation, booked = l.Shipment(), x.State().ConsolidationID, true
 		return nil
 	}); err != nil || !booked {
 		return nil, "", err
 	}
-	links, err := sources.HouseLinks(ctx, tenant, []phy.ShipmentID{shipment})
+	links, err := sources.HouseLinks(ctx, tenant, consolidation, []phy.ShipmentID{shipment})
 	if err != nil {
 		return nil, "", err
 	}

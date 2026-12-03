@@ -19,9 +19,10 @@ const ActionConfirmLoadPlan = "ConfirmLoadPlan"
 // composition root answers it. PHY asks it before its own transaction.
 type LoadPlanSource interface {
 	// ResolveBookingCapacity answers the booking among the consolidation's bookings with capacity in force (not in
-	// force: InForce false), with how many those are.
+	// force: InForce false), with which those are, and its capacity version's lines.
 	ResolveBookingCapacity(ctx context.Context, q ResolveBookingCapacity) (BookingCapacity, error)
-	// ResolveHouseLinks answers the shipments' current links to a booking's capacity; a shipment with none is left out.
+	// ResolveHouseLinks answers the shipments' current links to a booking's capacity for the consolidation; a shipment
+	// with none, or whose current link is for another consolidation, is left out.
 	ResolveHouseLinks(ctx context.Context, q ResolveHouseLinks) ([]HouseLink, error)
 }
 
@@ -31,22 +32,39 @@ type ResolveBookingCapacity struct {
 	BookingID       string
 }
 
-// BookingCapacity is a booking's capacity in force: its version, its capacity lines' gross weights (the cargo-weight
-// allowance), pieces (0: not stated) and volumes, and its ULDs by IATA type.
+// BookingCapacity is a booking's capacity in force for a consolidation: whether it is in force, which of the
+// consolidation's bookings are, its version and lines.
 type BookingCapacity struct {
 	BookingID       string
 	InForce         bool
-	Bookings        int
+	InForceIDs      []string
 	CapacityVersion int
-	Weights         []kernel.Quantity
-	Pieces          int64
-	Volumes         []kernel.Quantity
-	ULDs            map[string]int64
+	Lines           []BookingCapacityLine
+}
+
+// BookingCapacityLine is a line of the capacity: its gross weight (the line's cargo-weight allowance; zero: not
+// stated), pieces (0: not stated), volume (zero: not stated) and ULDs.
+type BookingCapacityLine struct {
+	Line   int
+	Weight kernel.Quantity
+	Pieces int64
+	Volume kernel.Quantity
+	ULDs   []BookingULD
+}
+
+// BookingULD is a number of ULDs of a type a line confirms, with the deck and the per-ULD limits in kilograms (0: none).
+type BookingULD struct {
+	Type       string
+	Count      int64
+	Deck       string
+	MaxGrossKg int64
+	MaxCargoKg int64
 }
 
 type ResolveHouseLinks struct {
-	TenantID    string
-	ShipmentIDs []string
+	TenantID        string
+	ConsolidationID string
+	ShipmentIDs     []string
 }
 
 // HouseLink is a shipment's current link to a booking's capacity line in FUL.
@@ -91,6 +109,7 @@ type BookingLoadPlan struct {
 	Estimated       bool
 	ULDs            []LoadPlanULD
 	Houses          []LoadPlanHouse
+	Lines           []LoadPlanLine
 	ULDTypes        []ULDTypeUse
 	Pieces          int64
 	BookedPieces    int64
@@ -108,7 +127,9 @@ type LoadPlanULD struct {
 	ExecutionID  string
 	UnitNo       int
 	Type         string
+	Line         int
 	CompletionNo int
+	GrossKg      int64
 	CargoGrams   int64
 	LinesGrams   int64
 	Estimated    bool
@@ -116,15 +137,32 @@ type LoadPlanULD struct {
 }
 
 type LoadPlanHouse struct {
-	ShipmentID   string
-	EntryNo      int
-	LinkNo       int
-	PlannedPacks int64
-	ULDPacks     int64
-	LoosePacks   int64
-	PendingPacks int64
-	LooseGrams   int64
-	PendingGrams int64
+	ShipmentID     string
+	EntryNo        int
+	LinkNo         int
+	Line           int
+	PlannedPacks   int64
+	ULDPacks       int64
+	LoosePacks     int64
+	ElsewherePacks int64 // on another booking's ULD
+	PendingPacks   int64
+	LooseGrams     int64
+	PendingGrams   int64
+}
+
+// LoadPlanLine is a capacity line's load: its allowance, its ULDs' cargo, its houses' loose and pending weight, its
+// ULDs by type, its pieces and volume against what it states (0: not stated).
+type LoadPlanLine struct {
+	Line            int
+	AllowanceGrams  int64
+	ULDGrams        int64
+	LooseGrams      int64
+	PendingGrams    int64
+	ULDTypes        []ULDTypeUse
+	Pieces          int64
+	BookedPieces    int64
+	VolumeCm3       int64
+	BookedVolumeCm3 int64
 }
 
 type ULDTypeUse struct {
@@ -142,6 +180,7 @@ type LoadPlanConfirmation struct {
 	LooseGrams      int64
 	Pieces          int64
 	Basis           string
+	Lines           []ConfirmedLine
 	ULDs            []ConfirmedULD
 	Houses          []ConfirmedHouse
 	By              string
@@ -149,8 +188,16 @@ type LoadPlanConfirmation struct {
 	EnteredAt       time.Time
 }
 
+type ConfirmedLine struct {
+	Line           int
+	AllowanceGrams int64
+	ULDGrams       int64
+	LooseGrams     int64
+}
+
 type ConfirmedULD struct {
 	ExecutionID  string
+	Line         int
 	CompletionNo int
 	CargoKg      int64
 }
@@ -159,6 +206,7 @@ type ConfirmedHouse struct {
 	ShipmentID   string
 	EntryNo      int
 	LinkNo       int
+	Line         int
 	PlannedPacks int64
 	ULDPacks     int64
 	LoosePacks   int64

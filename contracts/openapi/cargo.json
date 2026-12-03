@@ -9337,6 +9337,12 @@
               }
             ]
           },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/phy.LoadPlanLine"
+            },
+            "type": "array"
+          },
           "loose_grams": {
             "format": "int64",
             "type": "integer"
@@ -9762,6 +9768,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "line": {
+            "format": "int64",
+            "type": "integer"
+          },
           "link_no": {
             "format": "int64",
             "type": "integer"
@@ -9788,6 +9798,28 @@
         },
         "type": "object"
       },
+      "phy.ConfirmedLine": {
+        "additionalProperties": false,
+        "properties": {
+          "allowance_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "line": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "loose_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "uld_grams": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "phy.ConfirmedULD": {
         "additionalProperties": false,
         "properties": {
@@ -9801,6 +9833,10 @@
           },
           "execution_id": {
             "type": "string"
+          },
+          "line": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -10368,6 +10404,12 @@
             },
             "type": "array"
           },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ConfirmedLine"
+            },
+            "type": "array"
+          },
           "loose_grams": {
             "format": "int64",
             "type": "integer"
@@ -10396,7 +10438,15 @@
       "phy.LoadPlanHouse": {
         "additionalProperties": false,
         "properties": {
+          "elsewhere_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
           "entry_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "line": {
             "format": "int64",
             "type": "integer"
           },
@@ -10434,6 +10484,54 @@
         },
         "type": "object"
       },
+      "phy.LoadPlanLine": {
+        "additionalProperties": false,
+        "properties": {
+          "allowance_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "booked_pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "booked_volume_cm3": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "line": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "loose_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pending_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "uld_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "uld_types": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ULDTypeUse"
+            },
+            "type": "array"
+          },
+          "volume_cm3": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "phy.LoadPlanULD": {
         "additionalProperties": false,
         "properties": {
@@ -10450,6 +10548,14 @@
           },
           "execution_id": {
             "type": "string"
+          },
+          "gross_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "line": {
+            "format": "int64",
+            "type": "integer"
           },
           "lines_grams": {
             "format": "int64",

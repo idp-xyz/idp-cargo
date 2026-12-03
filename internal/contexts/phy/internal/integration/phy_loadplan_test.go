@@ -28,8 +28,9 @@ type planStub struct {
 }
 
 func newPlanStub() *planStub {
-	return &planStub{capacity: api.BookingCapacity{InForce: true, Bookings: 1, CapacityVersion: 1, Weights: []kernel.Quantity{kgm(6000)},
-		ULDs: map[string]int64{"PMC": 2}}, links: map[string]api.HouseLink{}}
+	return &planStub{capacity: api.BookingCapacity{InForce: true, InForceIDs: []string{"BK-1"}, CapacityVersion: 1, Lines: []api.BookingCapacityLine{{
+		Line: 1, Weight: kgm(6000), ULDs: []api.BookingULD{{Type: "PMC", Count: 2, Deck: "MAIN_DECK", MaxGrossKg: 6800, MaxCargoKg: 6680}}}}},
+		links: map[string]api.HouseLink{}}
 }
 
 func (s *planStub) set(f func(c *api.BookingCapacity, links map[string]api.HouseLink)) {
@@ -42,6 +43,7 @@ func (s *planStub) ResolveBookingCapacity(_ context.Context, q api.ResolveBookin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := s.capacity
+	c.Lines = append([]api.BookingCapacityLine(nil), c.Lines...)
 	c.BookingID = q.BookingID
 	c.InForce = c.InForce && q.BookingID == "BK-1"
 	return c, nil
@@ -92,17 +94,17 @@ func TestTheBookingsLoadPlanOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	f := twoULDs(t)
 	at := f.at.Add(5 * time.Hour)
-	f.plans.set(func(c *api.BookingCapacity, _ map[string]api.HouseLink) { c.Weights = []kernel.Quantity{kgm(550)} })
+	f.plans.set(func(c *api.BookingCapacity, _ map[string]api.HouseLink) { c.Lines[0].Weight = kgm(550) })
 	p := f.loadPlan(t)
 	if p.Confirmable || p.OccupancyGrams != 600_000 || p.ULDGrams != 600_000 || len(p.ULDs) != 2 || len(p.Houses) != 2 || p.Latest != nil ||
-		!strings.Contains(strings.Join(p.Blocks, "; "), "the booking's cargo takes 600 kg against the 550 kg it confirms: 50 kg over") {
+		!strings.Contains(strings.Join(p.Blocks, "; "), "line 1 of the booking carries 600 kg against the 550 kg it confirms: 50 kg over") {
 		t.Fatalf("over the allowance: %+v", p)
 	}
 	if _, err := f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-over", at)); !errors.Is(err, api.ErrRejected) ||
 		!strings.Contains(err.Error(), "PHY_LOAD_PLAN_BLOCKED") {
 		t.Fatalf("confirmed over the allowance: %v", err)
 	}
-	f.plans.set(func(c *api.BookingCapacity, _ map[string]api.HouseLink) { c.Weights = []kernel.Quantity{kgm(600)} })
+	f.plans.set(func(c *api.BookingCapacity, _ map[string]api.HouseLink) { c.Lines[0].Weight = kgm(600) })
 	cmd := f.confirmPlan("confirm-1", at)
 	r, err := f.module.ConfirmBookingLoadPlan(ctx, cmd)
 	if err != nil || r.ItemNo != 1 {
@@ -162,19 +164,32 @@ func TestLoadPlanDatabaseRules(t *testing.T) {
 			consolidation, booking, no, allowance, uld, pieces, basis, at)
 	}
 	good := header("C-1", "BK-1", 1, 600_000, 600_000, 12, "now()")
-	uld := func(booking, execution string, completion int, cargo int64) string {
+	line := func(booking string, no int, allowance, onULDs int64) string {
+		return fmt.Sprintf(`INSERT INTO cargo_phy.load_plan_confirmation_line (tenant_id,consolidation_id,booking_id,confirmation_no,line_no,allowance_g,
+          uld_g,loose_g) VALUES ($1,'C-1','%s',1,%d,%d,%d,0)`, booking, no, allowance, onULDs)
+	}
+	uldOn := func(booking, execution string, lineNo, completion int, cargo int64) string {
 		return fmt.Sprintf(`INSERT INTO cargo_phy.load_plan_confirmation_uld (tenant_id,consolidation_id,booking_id,confirmation_no,execution_id,completion_no,
-          cargo_kg) VALUES ($1,'C-1','%s',1,'%s',%d,%d)`, booking, execution, completion, cargo)
+          cargo_kg,line_no) VALUES ($1,'C-1','%s',1,'%s',%d,%d,%d)`, booking, execution, completion, cargo, lineNo)
+	}
+	uld := func(booking, execution string, completion int, cargo int64) string {
+		return uldOn(booking, execution, 1, completion, cargo)
 	}
 	house := func(shipment string, entry int, planned, onULDs, loose int64) string {
 		return fmt.Sprintf(`INSERT INTO cargo_phy.load_plan_confirmation_house (tenant_id,consolidation_id,booking_id,confirmation_no,shipment_id,entry_no,
-          link_no,planned_packs,uld_packs,loose_packs,loose_g) VALUES ($1,'C-1','BK-1',1,'%s',%d,0,%d,%d,%d,0)`, shipment, entry, planned, onULDs, loose)
+          link_no,planned_packs,uld_packs,loose_packs,loose_g,line_no) VALUES ($1,'C-1','BK-1',1,'%s',%d,0,%d,%d,%d,0,1)`, shipment, entry, planned, onULDs,
+			loose)
 	}
-	asPHY := []string{good, uld("BK-1", "X-B1", 1, 300), uld("BK-1", "X-B2", 1, 300), house("SH-1", 1, 6, 6, 0), house("SH-2", 1, 6, 6, 0)}
+	line1 := line("BK-1", 1, 600_000, 600_000)
+	asPHY := []string{good, line1, uld("BK-1", "X-B1", 1, 300), uld("BK-1", "X-B2", 1, 300), house("SH-1", 1, 6, 6, 0), house("SH-2", 1, 6, 6, 0)}
 	run := func(stmts ...string) error {
 		return f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 			for _, s := range stmts {
-				if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+				var args []any
+				if strings.Contains(s, "$1") {
+					args = append(args, f.tenant)
+				}
+				if _, err := e.Exec(ctx, s, args...); err != nil {
 					return err
 				}
 			}
@@ -201,27 +216,49 @@ func TestLoadPlanDatabaseRules(t *testing.T) {
 		}
 		return false
 	}
-	before := "'" + f.at.Add(time.Hour).Format(time.RFC3339Nano) + "'"
+	early := "'" + f.at.Add(time.Hour).Format(time.RFC3339Nano) + "'"
+	before := "'" + f.at.Add(3*time.Hour).Format(time.RFC3339Nano) + "'"
 	for name, tc := range map[string]struct {
 		stmts []string
 		want  string
 	}{
 		"a confirmation of an OPEN consolidation":        {[]string{header("C-2", "BK-1", 1, 600_000, 0, 0, "now()")}, "23514 load_plan_confirmation_rules"},
 		"a confirmation numbered 2 first":                {[]string{header("C-1", "BK-1", 2, 600_000, 600_000, 12, "now()")}, "23514 load_plan_confirmation_rules"},
-		"a confirmation dated before the latest version": {[]string{header("C-1", "BK-1", 1, 600_000, 600_000, 12, before)}, "23514 load_plan_confirmation_rules"},
+		"a confirmation dated before the latest version": {[]string{header("C-1", "BK-1", 1, 600_000, 600_000, 12, early)}, "23514 load_plan_confirmation_rules"},
 		"a confirmation over its allowance":              {[]string{header("C-1", "BK-1", 1, 500_000, 600_000, 12, "now()")}, "23514 load_plan_confirmation_allowance"},
+		"a line over its allowance":                      {[]string{good, line("BK-1", 1, 500_000, 600_000)}, "23514 load_plan_confirmation_line_allowance"},
+		"a line without its header":                      {[]string{line1}, "23514 load_plan_confirmation_line_rules"},
 		"a ULD row without its header":                   {[]string{uld("BK-1", "X-B1", 1, 300)}, "23514 load_plan_confirmation_uld_rules"},
-		"a ULD row of another cargo weight":              {[]string{good, uld("BK-1", "X-B1", 1, 299)}, "23514 load_plan_confirmation_uld_rules"},
-		"a ULD row of a tender":                          {[]string{good, uld("BK-1", "X-B1", 1, 300), `INSERT INTO cargo_phy.load_plan_confirmation_uld (tenant_id,consolidation_id,booking_id,confirmation_no,execution_id,completion_no,cargo_kg) SELECT $1,'C-1','BK-1',1,execution_id,1,300 FROM cargo_phy.load_execution WHERE tenant_id=$1 AND kind='TENDER' LIMIT 1`}, "23514 load_plan_confirmation_uld_rules|23503"},
-		"a ULD row of a unit of another booking":         {[]string{header("C-1", "BK-2", 1, 600_000, 300_000, 6, "now()"), uld("BK-2", "X-B1", 1, 300)}, "23514 load_plan_confirmation_uld_rules"},
-		"a house row of another entry":                   {[]string{good, house("SH-1", 2, 6, 6, 0)}, "23514 load_plan_confirmation_house_rules"},
-		"a house row of other planned packs":             {[]string{good, house("SH-1", 1, 5, 5, 0)}, "23514 load_plan_confirmation_house_rules"},
-		"a house row with packs said loose":              {[]string{good, house("SH-1", 1, 6, 5, 1)}, "23514 load_plan_confirmation_house_loose|23514 load_plan_confirmation_house_rules"},
-		"a confirmation whose ULDs do not add up":        {[]string{good, uld("BK-1", "X-B1", 1, 300), house("SH-1", 1, 6, 6, 0), house("SH-2", 1, 6, 6, 0)}, "23514 load_plan_confirmation_rows: ULD weight"},
-		"a confirmation whose pieces do not add up":      {[]string{header("C-1", "BK-1", 1, 600_000, 600_000, 11, "now()"), asPHY[1], asPHY[2], asPHY[3], asPHY[4]}, "23514 load_plan_confirmation_rows: pieces"},
-		"a ULD holding a house not counted":              {[]string{header("C-1", "BK-1", 1, 600_000, 600_000, 6, "now()"), asPHY[1], asPHY[2], asPHY[3]}, "23514 load_plan_confirmation_rows: holds a house it does not"},
-		"houses on a ULD not counted":                    {[]string{header("C-1", "BK-1", 1, 600_000, 300_000, 12, "now()"), asPHY[1], asPHY[3], asPHY[4]}, "23514 load_plan_confirmation_rows: ULDs it does not count"},
-		"another tenant's confirmation":                  {[]string{strings.Replace(good, "($1,", "($1 || '-x',", 1)}, "42501|23503|23514"},
+		"a ULD row of another cargo weight":              {[]string{good, line1, uld("BK-1", "X-B1", 1, 299)}, "23514 load_plan_confirmation_uld_rules"},
+		"a ULD row of a tender": {[]string{good, line1, `INSERT INTO cargo_phy.load_plan_confirmation_uld (tenant_id,consolidation_id,booking_id,
+          confirmation_no,execution_id,completion_no,cargo_kg,line_no) SELECT $1,'C-1','BK-1',1,execution_id,1,300,1 FROM cargo_phy.load_execution
+          WHERE tenant_id=$1 AND kind='TENDER' LIMIT 1`}, "23514 load_plan_confirmation_uld_rules|23503"},
+		"a ULD row of a unit of another booking": {[]string{header("C-1", "BK-2", 1, 600_000, 300_000, 6, "now()"), line("BK-2", 1, 600_000, 300_000),
+			uld("BK-2", "X-B1", 1, 300)}, "23514 load_plan_confirmation_uld_rules"},
+		"a ULD row on another line than its unit's": {[]string{good, line1, line("BK-1", 2, 600_000, 0), uldOn("BK-1", "X-B1", 2, 1, 300)},
+			"23514 load_plan_confirmation_uld_rules"},
+		"a ULD completed after the confirmation": {[]string{header("C-1", "BK-1", 1, 600_000, 600_000, 12, before), line1, uld("BK-1", "X-B1", 1, 300)},
+			"23514 load_plan_confirmation_uld_rules"},
+		"a house loaded after the confirmation": {[]string{header("C-1", "BK-1", 1, 600_000, 600_000, 12, before), line1, house("SH-1", 1, 6, 6, 0)},
+			"23514 load_plan_confirmation_house_rules"},
+		"a house row of another entry":       {[]string{good, line1, house("SH-1", 2, 6, 6, 0)}, "23514 load_plan_confirmation_house_rules"},
+		"a house row of other planned packs": {[]string{good, line1, house("SH-1", 1, 5, 5, 0)}, "23514 load_plan_confirmation_house_rules"},
+		"a house row with packs said loose":  {[]string{good, line1, house("SH-1", 1, 6, 5, 1)}, "23514 load_plan_confirmation_house_rules"},
+		"a confirmation whose ULDs do not add up": {[]string{good, line1, uld("BK-1", "X-B1", 1, 300), house("SH-1", 1, 6, 6, 0), house("SH-2", 1, 6, 6, 0)},
+			"23514 load_plan_confirmation_rows: ULD weight"},
+		"a confirmation whose lines do not add up": {[]string{good, line("BK-1", 1, 600_000, 300_000), asPHY[2], asPHY[3], asPHY[4], asPHY[5]},
+			"23514 load_plan_confirmation_rows: its lines"},
+		"a confirmation whose pieces do not add up": {[]string{header("C-1", "BK-1", 1, 600_000, 600_000, 11, "now()"), line1, asPHY[2], asPHY[3], asPHY[4],
+			asPHY[5]}, "23514 load_plan_confirmation_rows: pieces"},
+		"a ULD holding a house not counted": {[]string{header("C-1", "BK-1", 1, 600_000, 600_000, 6, "now()"), line1, asPHY[2], asPHY[3], asPHY[4]},
+			"23514 load_plan_confirmation_rows: holds a house it does not"},
+		"houses on a ULD not counted": {[]string{header("C-1", "BK-1", 1, 600_000, 300_000, 12, "now()"), line("BK-1", 1, 600_000, 300_000), asPHY[2],
+			asPHY[4], asPHY[5]}, "23514 load_plan_confirmation_rows: ULDs it does not count"},
+		"a booked ULD with cargo not counted": {[]string{header("C-1", "BK-1", 1, 600_000, 300_000, 6, "now()"), line("BK-1", 1, 600_000, 300_000), asPHY[2],
+			asPHY[4]}, "23514 load_plan_confirmation_rows: a ULD of the booking with cargo is not counted"},
+		"a line added after the set was checked": {append(append([]string{}, asPHY...), "SET CONSTRAINTS ALL IMMEDIATE", line("BK-1", 2, 1, 0)),
+			"23514 load_plan_confirmation_rows: its lines"},
+		"another tenant's confirmation": {[]string{strings.Replace(good, "($1,", "($1 || '-x',", 1)}, "42501|23503|23514"},
 	} {
 		if got := refused(run(tc.stmts...)); !matches(got, tc.want) {
 			t.Errorf("%s: refused as %q, want %q", name, got, tc.want)
@@ -232,6 +269,7 @@ func TestLoadPlanDatabaseRules(t *testing.T) {
 	}
 	for name, stmt := range map[string]string{
 		"a confirmation changed": `UPDATE cargo_phy.load_plan_confirmation SET allowance_g=1 WHERE tenant_id=$1`,
+		"a line changed":         `UPDATE cargo_phy.load_plan_confirmation_line SET allowance_g=1 WHERE tenant_id=$1`,
 		"a ULD row deleted":      `DELETE FROM cargo_phy.load_plan_confirmation_uld WHERE tenant_id=$1`,
 		"a house row changed":    `UPDATE cargo_phy.load_plan_confirmation_house SET loose_g=1 WHERE tenant_id=$1`,
 		"a confirmation deleted": `DELETE FROM cargo_phy.load_plan_confirmation WHERE tenant_id=$1`,
@@ -251,9 +289,90 @@ func TestLoadPlanDatabaseRules(t *testing.T) {
 	ok(t, 9)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "unload-2", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B2",
 		ExpectedRevision: 8, LineNo: 1, Packs: 1, Reason: "OFFLOADED_BY_FORWARDER", GrossWeight: kgm(50), Evidence: evidence("unload-2", at), OccurredAt: at}))
 	second := func(s string) string { return strings.Replace(s, "'BK-1',1,", "'BK-1',2,", 1) }
-	pending := []string{header("C-1", "BK-1", 2, 600_000, 300_000, 12, "now()"), second(uld("BK-1", "X-B1", 1, 300)), second(house("SH-1", 1, 6, 6, 0)),
-		second(house("SH-2", 1, 6, 5, 0))}
+	pending := []string{header("C-1", "BK-1", 2, 600_000, 300_000, 12, "now()"), second(line("BK-1", 1, 600_000, 300_000)), second(uld("BK-1", "X-B1", 1, 300)),
+		second(house("SH-1", 1, 6, 6, 0)), second(house("SH-2", 1, 6, 5, 0))}
 	if got := refused(run(pending...)); !matches(got, "23514 load_plan_confirmation_house_placed") {
 		t.Errorf("a house with a pack not placed: refused as %q", got)
+	}
+}
+
+// The review of V2.123 (H3): SH-2's 6 cartons are tendered loose at their lot's 300 kg; the lot is measured again at
+// 310 kg. The plan blocks until they are tendered again at the new measure; past PHY, the house row is refused.
+func TestALooseLotMeasuredAgainOnPostgres(t *testing.T) {
+	ctx := context.Background()
+	f := buildUpDay(t, 0)
+	f.readyULD(t, "X-B1", "PMC12345MU", 425)
+	ok(t, 7)(f.module.CompleteBuildUp(ctx, f.completeULD("complete-X-B1", "X-B1", 6)))
+	f.tender(t, "X-T", "C-1", f.at.Add(at4h))
+	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-x-t", "X-T", 2, "L-2", 6, f.at.Add(at4h))))
+	if p := f.loadPlan(t); !p.Confirmable || p.LooseGrams != 300_000 {
+		t.Fatalf("SH-2 loose: %+v", p)
+	}
+	at := f.at.Add(5 * time.Hour)
+	lot, err := f.module.GetCargoLot(ctx, api.GetCargoLot{TenantID: f.tenant, LotID: "L-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok(t, lot.Revision+1)(f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "measure-again", TenantID: f.tenant, ActorID: "ops-1",
+		LotID: "L-2", ExpectedRevision: lot.Revision, GrossWeight: kgm(310), Volume: kernel.Quantity{Unit: "MTQ", Amount: 1}, Method: api.MethodScale,
+		Evidence: evidence("measure-again", at), OccurredAt: at}))
+	p := f.loadPlan(t)
+	if p.Confirmable || !strings.Contains(strings.Join(p.Blocks, "; "), "lot L-2 was measured again after line 1 of X-T was tendered at its earlier measure") {
+		t.Fatalf("the lot measured again: %+v", p)
+	}
+	err = f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		for _, s := range []string{`INSERT INTO cargo_phy.load_plan_confirmation (tenant_id,consolidation_id,booking_id,confirmation_no,capacity_version,allowance_g,
+            uld_g,loose_g,pieces,basis,confirmed_by,confirmed_at,entered_at) VALUES ($1,'C-1','BK-1',1,1,6000000,300000,300000,12,'` + strings.Repeat("b", 64) +
+			`','ops-1',now(),now())`, `INSERT INTO cargo_phy.load_plan_confirmation_line (tenant_id,consolidation_id,booking_id,confirmation_no,line_no,
+            allowance_g,uld_g,loose_g) VALUES ($1,'C-1','BK-1',1,1,6000000,300000,300000)`,
+			`INSERT INTO cargo_phy.load_plan_confirmation_house (tenant_id,consolidation_id,booking_id,confirmation_no,shipment_id,entry_no,link_no,
+            planned_packs,uld_packs,loose_packs,loose_g,line_no) VALUES ($1,'C-1','BK-1',1,'SH-2',1,0,6,0,6,300000,1)`} {
+			if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "load_plan_confirmation_house_rules" {
+		t.Fatalf("a house row with a loose line of an earlier measure: %v", err)
+	}
+}
+
+// The review of V2.123 (L5; 八.10 "确认与并发卸板不能产生无效确认"): a confirmation and a change to the ULDs wait for each
+// other. While an unload holds the consolidation FOR SHARE and its build-up FOR UPDATE, the confirmation (which takes
+// the consolidation FOR UPDATE) waits and then sees what the unload did; while a confirmation holds the consolidation FOR
+// UPDATE, a reopening of a ULD (which takes it FOR SHARE first) waits, and the confirmation does not hold afterwards.
+func TestTheConfirmationAndAULDChangeWaitForEachOther(t *testing.T) {
+	ctx := context.Background()
+	f := twoULDs(t)
+	f.plans.set(func(c *api.BookingCapacity, _ map[string]api.HouseLink) { c.Lines[0].Weight = kgm(600) })
+	at := f.at.Add(5 * time.Hour)
+	pid, release := f.holdRow(t, `SELECT 1 FROM cargo_phy.consolidation c, cargo_phy.load_execution x WHERE c.tenant_id=$1 AND c.consolidation_id='C-1'
+        AND x.tenant_id=$1 AND x.execution_id='X-B2' FOR SHARE OF c FOR UPDATE OF x`, f.tenant)
+	confirmed := make(chan error, 1)
+	go func() {
+		_, err := f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-waiting", at))
+		confirmed <- err
+	}()
+	f.waitingBehind(t, pid, 1)
+	release()
+	if err := <-confirmed; err != nil {
+		t.Fatalf("the confirmation after the unload's locks: %v", err)
+	}
+	pid, release = f.holdRow(t, `SELECT 1 FROM cargo_phy.consolidation WHERE tenant_id=$1 AND consolidation_id='C-1' FOR UPDATE`, f.tenant)
+	reopened := make(chan error, 1)
+	go func() {
+		_, err := f.module.ReopenBuildUp(ctx, api.ReopenBuildUp{CommandID: "reopen-waiting", TenantID: f.tenant, ActorID: "sup-1", ExecutionID: "X-B2",
+			ExpectedRevision: 7, Reason: "a carton is wet", OccurredAt: at})
+		reopened <- err
+	}()
+	f.waitingBehind(t, pid, 1)
+	release()
+	if err := <-reopened; err != nil {
+		t.Fatalf("the reopening after the confirmation's lock: %v", err)
+	}
+	if p := f.loadPlan(t); p.Latest == nil || p.Holds {
+		t.Fatalf("the confirmation after the reopening: %+v", p)
 	}
 }
