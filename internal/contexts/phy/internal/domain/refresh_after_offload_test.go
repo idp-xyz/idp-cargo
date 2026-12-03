@@ -33,11 +33,11 @@ func TestAHouseIsRefreshedToWhatFlewAfterPiecesAreTakenBack(t *testing.T) {
 		"another legal entity":        {func() LoadIntent { i := cut; i.LegalEntityID = "LE-2"; return i }(), 4, 2, ErrOtherLegalEntity},
 		"by sea":                      {func() LoadIntent { i := cut; i.Mode = ModeSea; return i }(), 4, 2, ErrModeMismatch},
 	} {
-		if err := m.RefreshAfterOffload(c, c2.intent, c2.loaded, c2.takenBack, "ops", at); !errors.Is(err, c2.want) {
+		if err := m.RefreshAfterOffload(c, c2.intent, c2.loaded, c2.takenBack, 0, "ops", at); !errors.Is(err, c2.want) {
 			t.Errorf("%s: %v, want %v", name, err, c2.want)
 		}
 	}
-	if err := m.RefreshAfterOffload(c, cut, 4, 2, "ops", at); err != nil {
+	if err := m.RefreshAfterOffload(c, cut, 4, 2, 0, "ops", at); err != nil {
 		t.Fatal(err)
 	}
 	live, ok := m.Live()
@@ -59,7 +59,7 @@ func TestAHouseIsRefreshedToWhatFlewAfterPiecesAreTakenBack(t *testing.T) {
 	}
 	other := intent("SH-2", 2)
 	other.Scope.Packs, other.Parts[0].Packs = 4, 4
-	if err := o.RefreshAfterOffload(open, other, 4, 2, "ops", at); !errors.Is(err, ErrInvalidTransition) {
+	if err := o.RefreshAfterOffload(open, other, 4, 2, 0, "ops", at); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("an open consolidation: %v", err)
 	}
 }

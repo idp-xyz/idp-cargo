@@ -245,7 +245,10 @@ func leaving(c *Consolidation, rework *ReworkRef, lastReversed time.Time, offULD
 // closed, and, since V2.126 (验收标准 八.7), its packs that came off the consolidation's ULDs (unloaded before a hand-over
 // or taken back after it). The window is not checked: the house was tendered already, or the consolidation closed
 // for its ULDs to be built. An air consolidation only. The live entry ends as REFRESHED and a new one freezes the plan.
-func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, loaded, takenBack int64, by string, at time.Time) error {
+//
+// offULDs is the house's packs off the consolidation's ULDs and not loaded again (V2.126; the review of V2.126, H1):
+// with no packs taken back from a tender, they cover every pack the house no longer keeps.
+func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, loaded, takenBack, offULDs int64, by string, at time.Time) error {
 	if c.Current().State != StateClosed {
 		return fmt.Errorf("%w: a house of an open consolidation is refreshed as FUL plans it", ErrInvalidTransition)
 	}
@@ -270,8 +273,9 @@ func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, lo
 		return ErrOtherLegalEntity
 	case intent.PlanVersion <= entry.PlanVersion:
 		return ErrNothingToRefresh
-	case takenBack < 1:
-		return fmt.Errorf("%w: %s", ErrNotTakenBack, intent.ShipmentID)
+	case takenBack < 1 && (offULDs < 1 || offULDs < entry.Scope.Packs-loaded):
+		return fmt.Errorf("%w: %s: %d packs leave, %d came off the consolidation's ULDs and were not loaded again", ErrNotTakenBack, intent.ShipmentID,
+			entry.Scope.Packs-loaded, offULDs)
 	case loaded < 1 || intent.Scope.Packs != loaded || loaded >= entry.Scope.Packs:
 		return fmt.Errorf("%w: FUL plans %d packs of %s, %d are still loaded and the entry planned %d; the plan keeps exactly what is loaded",
 			ErrConservation, intent.Scope.Packs, intent.ShipmentID, loaded, entry.Scope.Packs)

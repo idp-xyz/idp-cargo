@@ -489,14 +489,18 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 			return false, err
 		}
 		h := slices.IndexFunc(basis.Houses, func(x phyapi.HouseCostBasis) bool { return x.ShipmentID == r.ShipmentID })
-		if h < 0 || basis.Houses[h].TakenBack == nil && basis.Houses[h].OffULDPacks == 0 {
-			return false, fmt.Errorf("%w: no pieces of house %s were taken back from the carrier or came off a ULD: record the take-back or the unload first",
-				ErrOneStepRequest, r.ShipmentID)
+		// off a ULD (V2.126): the packs off the consolidation's ULDs and not loaded again cover those that move, their
+		// weighings accepted (the review of V2.126, H1 and M2)
+		if h >= 0 && basis.Houses[h].OffULDPacks >= moving && !basis.Houses[h].OffULDWeighingOpen {
+			offULDs = true
+		}
+		if h < 0 || basis.Houses[h].TakenBack == nil && !offULDs {
+			return false, fmt.Errorf("%w: no pieces of house %s were taken back from the carrier, nor came off a ULD (not loaded again, their weighing "+
+				"accepted) to cover the %d that move: record the take-back or the unload first", ErrOneStepRequest, r.ShipmentID, moving)
 		}
 		if loaded, keeps := basis.Houses[h].LoadedPacks, p.Packs-moving; loaded != keeps {
 			return false, fmt.Errorf("%w: house %s has %d pieces loaded, and would keep %d", ErrOneStepRequest, r.ShipmentID, loaded, keeps)
 		}
-		offULDs = basis.Houses[h].OffULDPacks > 0
 	}
 	if r.ToConsolidationID != "" {
 		to, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: r.ToConsolidationID})

@@ -774,6 +774,15 @@ func (x *LoadExecution) unload(lineNo int, packs int64, reason ReversalReason, e
 		return fmt.Errorf("%w: packs are taken back (%s) only from a ULD handed over; before, they come off as %s or %s", ErrInvalidLoad,
 			ReversalOffloadedByForwarder, ReversalUnstuffed, ReversalMisloaded)
 	}
+	if x.state.Kind == ExecutionBuildUp && reason != ReversalOffloadedByForwarder {
+		// packs that went to the airline with a hand-over come off only as taken back (the review of V2.126, M1)
+		for _, h := range x.state.BuildUp.HandOvers {
+			if !h.At.Before(x.state.Lines[lineNo-1].At) {
+				return fmt.Errorf("%w: line %d went to the airline with the hand-over of completion %d: its packs come off as taken back (%s)",
+					ErrInvalidLoad, lineNo, h.CompletionNo, ReversalOffloadedByForwarder)
+			}
+		}
+	}
 	if lot == nil || lot.ID() != x.state.Lines[lineNo-1].LotID {
 		return fmt.Errorf("%w: line %d is of lot %s", ErrInvalidLoad, lineNo, x.state.Lines[lineNo-1].LotID)
 	}
@@ -829,55 +838,21 @@ func (x *LoadExecution) TakenBack(r Reversal) bool {
 	return r.Reason == ReversalOffloadedByForwarder && x.state.State == ExecutionClosed && !r.EnteredAt.Before(x.state.ClosedEnteredAt)
 }
 
-// HouseOffULDs is the house's packs that came off the ULDs of executions xs, unloaded or taken back (V2.126), as
-// cargo_phy.packs_off_ulds counts them.
-func HouseOffULDs(xs []*LoadExecution, shipment ShipmentID) int64 {
-	var n int64
-	for _, x := range xs {
-		if x.state.Kind != ExecutionBuildUp {
-			continue
-		}
-		for _, r := range x.state.Reversals {
-			if x.state.Lines[r.LineNo-1].ShipmentID == shipment {
-				n += r.Packs
-			}
-		}
-	}
-	return n
-}
-
-// TakeBack is a take-back from the carrier of packs of a house (V2.113): the reversal and its execution.
-type TakeBack struct {
-	ExecutionID LoadExecutionID
-	Reversal    Reversal
-}
-
-// HouseTakeBacks measures what of a house was taken back from the carrier after the tenders of executions xs, the
-// executions of one consolidation (V2.113): the take-backs, in the order they were entered, the packs, and the gross
-// weight in grams and the volume in cubic centimetres as the house's loaded measure counts them (HouseMeasureAllotted
-// over every execution, with the allotment of the lots): the measure as if they had not happened less the measure now.
-// The volume is zero when either measure's volume is not known. Nothing when nothing was taken back.
-//
-// Packs taken back and loaded again in the consolidation did not leave it (验收标准 八.10: 取回的货在原集拼改走散货，不
-// 重复计重; V2.125's review, M3 and its verification, N1): of each lot, the packs taken back count up to the drop of the
-// house's live packs in the consolidation from just before the lot's first take-back to now. The measure undoes the
-// take-backs and leaves out the packs taken back and loaded again (from the lot's lines entered after its first
-// take-back, the latest first). Nothing is answered when no pack taken back left.
-func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment ShipmentID) (backs []TakeBack, packs, grams, cubicCm int64) {
-	taken, first := map[CargoLotID]int64{}, map[CargoLotID]time.Time{}
+// netOff counts, per lot of the house, the packs of the reversals counted that left the consolidation's executions xs:
+// of each lot, up to the drop of the house's live packs from just before the lot's first such reversal to now (packs
+// loaded again, or moved, did not leave). It answers them, the packs counted and each lot's first such reversal's entry.
+func netOff(xs []*LoadExecution, shipment ShipmentID, counts func(*LoadExecution, Reversal) bool) (gone, counted map[CargoLotID]int64,
+	first map[CargoLotID]time.Time) {
+	gone, counted, first = map[CargoLotID]int64{}, map[CargoLotID]int64{}, map[CargoLotID]time.Time{}
 	for _, x := range xs {
 		for _, r := range x.state.Reversals {
-			if l := x.state.Lines[r.LineNo-1]; x.TakenBack(r) && l.ShipmentID == shipment {
-				backs = append(backs, TakeBack{ExecutionID: x.state.ExecutionID, Reversal: r})
-				taken[l.LotID] += r.Packs
+			if l := x.state.Lines[r.LineNo-1]; l.ShipmentID == shipment && counts(x, r) {
+				counted[l.LotID] += r.Packs
 				if f, ok := first[l.LotID]; !ok || r.EnteredAt.Before(f) {
 					first[l.LotID] = r.EnteredAt
 				}
 			}
 		}
-	}
-	if len(backs) == 0 {
-		return nil, 0, 0, 0
 	}
 	before, now := map[CargoLotID]int64{}, map[CargoLotID]int64{}
 	for _, x := range xs {
@@ -899,10 +874,59 @@ func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment
 			}
 		}
 	}
-	gone := map[CargoLotID]int64{}
-	for lot, n := range taken {
+	for lot, n := range counted {
 		gone[lot] = min(n, max(before[lot]-now[lot], 0))
-		packs += gone[lot]
+	}
+	return gone, counted, first
+}
+
+// HouseOffULDs is the house's packs that came off the ULDs of executions xs (unloaded before a hand-over or taken back
+// after it; V2.126) and were not loaded again in them, per lot as netOff counts them (the review of V2.126, H1), as
+// cargo_phy.packs_off_ulds counts them; open is whether a weighing of such packs is a discrepancy not accepted (M2).
+func HouseOffULDs(xs []*LoadExecution, shipment ShipmentID) (packs int64, open bool) {
+	gone, _, _ := netOff(xs, shipment, func(x *LoadExecution, _ Reversal) bool { return x.state.Kind == ExecutionBuildUp })
+	for _, n := range gone {
+		packs += n
+	}
+	for _, x := range xs {
+		for _, r := range x.state.Reversals {
+			open = open || x.state.Kind == ExecutionBuildUp && x.state.Lines[r.LineNo-1].ShipmentID == shipment && r.Weighing.Open()
+		}
+	}
+	return packs, open
+}
+
+// TakeBack is a take-back from the carrier of packs of a house (V2.113): the reversal and its execution.
+type TakeBack struct {
+	ExecutionID LoadExecutionID
+	Reversal    Reversal
+}
+
+// HouseTakeBacks measures what of a house was taken back from the carrier after the tenders of executions xs, the
+// executions of one consolidation (V2.113): the take-backs, in the order they were entered, the packs, and the gross
+// weight in grams and the volume in cubic centimetres as the house's loaded measure counts them (HouseMeasureAllotted
+// over every execution, with the allotment of the lots): the measure as if they had not happened less the measure now.
+// The volume is zero when either measure's volume is not known. Nothing when nothing was taken back.
+//
+// Packs taken back and loaded again in the consolidation did not leave it (验收标准 八.10: 取回的货在原集拼改走散货，不
+// 重复计重; V2.125's review, M3 and its verification, N1): of each lot, the packs taken back count up to the drop of the
+// house's live packs in the consolidation from just before the lot's first take-back to now. The measure undoes the
+// take-backs and leaves out the packs taken back and loaded again (from the lot's lines entered after its first
+// take-back, the latest first). Nothing is answered when no pack taken back left.
+func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment ShipmentID) (backs []TakeBack, packs, grams, cubicCm int64) {
+	for _, x := range xs {
+		for _, r := range x.state.Reversals {
+			if x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment {
+				backs = append(backs, TakeBack{ExecutionID: x.state.ExecutionID, Reversal: r})
+			}
+		}
+	}
+	if len(backs) == 0 {
+		return nil, 0, 0, 0
+	}
+	gone, taken, first := netOff(xs, shipment, (*LoadExecution).TakenBack)
+	for _, n := range gone {
+		packs += n
 	}
 	if packs == 0 {
 		return nil, 0, 0, 0

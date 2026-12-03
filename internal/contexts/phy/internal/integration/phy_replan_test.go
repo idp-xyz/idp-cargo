@@ -87,3 +87,48 @@ func TestAHouseLeavesOnceAllItsCartonsComeOffItsULD(t *testing.T) {
 		t.Fatalf("SH-1 detached past PHY: %v", err)
 	}
 }
+
+// The review of V2.126 (H1): cartons off a ULD and loaded again did not leave: SH-2's 2 cartons off its PMC are tendered
+// loose, and FUL's plan of 4 is not taken in.
+func TestCartonsOffAULDAndLoadedAgainLeaveNothingToReplan(t *testing.T) {
+	ctx := context.Background()
+	f := offTheSecondPMC(t, 2)
+	at := f.at.Add(6 * time.Hour)
+	f.tender(t, "X-T", "C-1", at)
+	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-x-t", "X-T", 2, "L-2", 2, at)))
+	f.ful.replan("SH-2", 4)
+	if _, err := f.module.RefreshHouseIntent(ctx, api.RefreshHouseIntent{CommandID: "refresh-SH-2", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ShipmentID: "SH-2", ExpectedMembershipRevision: 1, OccurredAt: at}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("refreshed on cartons loaded again: %v", err)
+	}
+	basis, err := f.module.GetPhysicalCostBasis(ctx, api.GetPhysicalCostBasis{TenantID: f.tenant, ConsolidationID: "C-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range basis.Houses {
+		if h.ShipmentID == "SH-2" && h.OffULDPacks != 0 {
+			t.Fatalf("SH-2's cartons off its PMC and loaded again counted: %+v", h)
+		}
+	}
+}
+
+// The review of V2.126 (M2): a house whose cartons came off its ULD weighed beyond the tolerance leaves once the
+// discrepancy is accepted.
+func TestAHouseOffAULDLeavesOnceItsWeighingIsAccepted(t *testing.T) {
+	ctx := context.Background()
+	f := twoULDs(t)
+	at := f.at.Add(5 * time.Hour)
+	ok(t, 8)(f.module.ReopenBuildUp(ctx, api.ReopenBuildUp{CommandID: "reopen-X-B2", TenantID: f.tenant, ActorID: "sup-1", ExecutionID: "X-B2",
+		ExpectedRevision: 7, Reason: "SH-2 leaves", OccurredAt: at}))
+	ok(t, 9)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "off-X-B2", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B2",
+		ExpectedRevision: 8, LineNo: 1, Packs: 6, Reason: "MISLOADED", GrossWeight: kgm(340), Evidence: evidence("off-X-B2", at), OccurredAt: at}))
+	f.create(t, "C-2")
+	f.ful.allocate("SH-2", "C-2")
+	if _, err := f.module.TransferHouse(ctx, f.transfer("transfer-early", "C-1", "C-2", "SH-2", 1, api.ReasonSpaceShortage, "", at)); !errors.Is(err,
+		api.ErrRejected) {
+		t.Fatalf("left with its unload's weighing open: %v", err)
+	}
+	ok(t, 10)(f.module.AcceptUnloadWeighing(ctx, api.AcceptUnloadWeighing{CommandID: "accept-off", TenantID: f.tenant, ActorID: "sup-1", ExecutionID: "X-B2",
+		ExpectedRevision: 9, ReversalNo: 1, Reason: "the scale was checked", OccurredAt: at}))
+	ok(t, 2)(f.module.TransferHouse(ctx, f.transfer("transfer-SH-2", "C-1", "C-2", "SH-2", 1, api.ReasonSpaceShortage, "", at)))
+}

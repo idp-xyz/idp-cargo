@@ -2,6 +2,8 @@ package application
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	phy "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
@@ -186,11 +188,15 @@ func (h RefreshHouseIntent) Handle(ctx context.Context, c RefreshHouseIntentComm
 				if err != nil {
 					return err
 				}
-				off, err := h.Executions.HouseOffULDs(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID) // V2.126
+				off, open, err := h.Executions.HouseOffULDs(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID) // V2.126
 				if err != nil {
 					return err
 				}
-				return m.RefreshAfterOffload(consols[0], intent, loaded, taken+off, c.Scope.ActorID, c.OccurredAt)
+				if open && taken < 1 {
+					return fmt.Errorf("%w: a weighing of %s's packs off a ULD is a discrepancy not accepted: accept it before the re-plan", phy.ErrInvalidLoad,
+						c.ShipmentID)
+				}
+				return m.RefreshAfterOffload(consols[0], intent, loaded, taken, off, c.Scope.ActorID, c.OccurredAt)
 			}
 			if err = phy.Replannable(intent, loaded); err != nil {
 				return err
@@ -272,6 +278,13 @@ func (d Deps) leavingFacts(ctx context.Context, tenant phy.TenantID, c *phy.Cons
 	if err != nil {
 		return nil, last, false, err
 	}
-	off, err := d.Executions.HouseOffULDs(ctx, tenant, c.ID(), shipment)
-	return nil, last, off > 0, err
+	// every planned pack of the house off the ULDs and not loaded again, their weighings accepted (the review of
+	// V2.126, H1 and M2)
+	off, open, err := d.Executions.HouseOffULDs(ctx, tenant, c.ID(), shipment)
+	m, _, rerr := d.Memberships.Read(ctx, tenant, shipment)
+	if err = errors.Join(err, rerr); err != nil {
+		return nil, last, false, err
+	}
+	entry, live := m.Live()
+	return nil, last, live && off > 0 && off >= entry.Scope.Packs && !open, nil
 }

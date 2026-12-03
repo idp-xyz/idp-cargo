@@ -511,14 +511,17 @@ func (s ExecutionStore) HouseTakenBack(ctx context.Context, tenant phy.TenantID,
 
 // HouseOffULDs returns the house's packs that came off the consolidation's ULDs, unloaded before a hand-over or taken
 // back after it, as the database's rule counts them (cargo_phy.packs_off_ulds, V2.126).
-func (s ExecutionStore) HouseOffULDs(ctx context.Context, tenant phy.TenantID, c phy.ConsolidationID, shipment phy.ShipmentID) (int64, error) {
+// open is whether a weighing of such packs is a discrepancy not accepted (cargo_phy.off_uld_weighing_open).
+func (s ExecutionStore) HouseOffULDs(ctx context.Context, tenant phy.TenantID, c phy.ConsolidationID, shipment phy.ShipmentID) (int64, bool, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	var n int64
-	err = q.QueryRow(ctx, `SELECT cargo_phy.packs_off_ulds($1,$2,$3)`, string(tenant), string(c), string(shipment)).Scan(&n)
-	return n, err
+	var open bool
+	err = q.QueryRow(ctx, `SELECT cargo_phy.packs_off_ulds($1,$2,$3), cargo_phy.off_uld_weighing_open($1,$2,$3)`, string(tenant), string(c),
+		string(shipment)).Scan(&n, &open)
+	return n, open, err
 }
 
 // HouseRework returns the latest rework in which the house was unloaded from a container of the consolidation: the

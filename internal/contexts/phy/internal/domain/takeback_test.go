@@ -417,3 +417,18 @@ func TestAHouseOfAClosedAirConsolidationLeavesOffItsULDs(t *testing.T) {
 		t.Fatalf("its cartons off the ULDs: %v", err)
 	}
 }
+
+// The review of V2.126 (M1): cartons that went to the airline come off a returned ULD only as taken back.
+func TestCartonsThatWentToTheAirlineComeOffAsTakenBack(t *testing.T) {
+	d, _ := handedOverDay(t)
+	x1 := d.xs["X-1"]
+	if err := x1.TakeBackULD(d.c, "returned", ev("RET-1", at6), "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	if err := x1.UnloadWeighed(1, 2, kg(700), p3Floor, ReversalMisloaded, ev("OFF-1", at6), d.lots["L-1"], "ops", at6); !errors.Is(err, ErrInvalidLoad) {
+		t.Fatalf("cartons that went to the airline off as misloaded: %v", err)
+	}
+	if err := x1.UnloadWeighed(1, 2, kg(700), p3Floor, ReversalOffloadedByForwarder, ev("OFF-2", at6), d.lots["L-1"], "ops", at6); err != nil {
+		t.Fatalf("taken back: %v", err)
+	}
+}

@@ -88,7 +88,7 @@ func (m *Module) GetPhysicalCostBasis(ctx context.Context, q api.GetPhysicalCost
 			}
 			house.TakenBack = t
 		}
-		house.OffULDPacks = domain.HouseOffULDs(all, h.ShipmentID)
+		house.OffULDPacks, house.OffULDWeighingOpen = domain.HouseOffULDs(all, h.ShipmentID)
 		if h.Unloaded {
 			unit, asker := reworkOf(executions, string(h.Reversal.ExecutionID), h.Reversal.No)
 			house.UnloadedBy = api.HouseUnloadedBy{ExecutionID: string(h.Reversal.ExecutionID), ReworkNo: h.Reversal.No, UnitNo: unit, AskedBy: asker}
