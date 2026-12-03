@@ -11220,6 +11220,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "assignments": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ULDAssignment"
+            },
+            "type": "array"
+          },
           "booking_id": {
             "type": "string"
           },
@@ -11472,6 +11478,38 @@
             "type": "boolean"
           },
           "uld_no": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "phy.ULDAssignment": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "booking_id": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "capacity_line": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "capacity_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "no": {
             "format": "int64",
             "type": "integer"
           }
@@ -17680,6 +17718,108 @@
           "phy"
         ],
         "x-calls": "PlanLoadUnit",
+        "x-permission": "phy:PlanLoadUnit"
+      }
+    },
+    "/v1/consolidations/{consolidation_id}/load-units/{unit_no}/assign": {
+      "post": {
+        "operationId": "phy.AssignULD",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "consolidation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "unit_no",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "booking_id": {
+                    "type": "string"
+                  },
+                  "capacity_line": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Assign a planned ULD to a line of its booking's capacity in force, after the airline changed the booking",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "AssignULD",
         "x-permission": "phy:PlanLoadUnit"
       }
     },

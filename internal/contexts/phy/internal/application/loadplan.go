@@ -32,7 +32,8 @@ type LoadPlanStore interface {
 // loadPlanInput reads PHY's facts of the load plan: the live houses, the executions, the houses' lots.
 func (d Deps) loadPlanInput(ctx context.Context, tenant phy.TenantID, consol *phy.Consolidation, b phy.BookingCapacity,
 	links map[phy.ShipmentID]phy.HouseLink) (phy.LoadPlanInput, error) {
-	in := phy.LoadPlanInput{Consolidation: consol, Houses: map[phy.ShipmentID]phy.Entry{}, Booking: b, Links: links}
+	in := phy.LoadPlanInput{Consolidation: consol, Houses: map[phy.ShipmentID]phy.Entry{}, Booking: b, Links: links,
+		CargoLots: map[phy.CargoLotID]*phy.CargoLot{}}
 	houses, err := d.Consolidations.LiveHouses(ctx, tenant, consol.ID())
 	if err != nil {
 		return in, err
@@ -44,6 +45,7 @@ func (d Deps) loadPlanInput(ctx context.Context, tenant phy.TenantID, consol *ph
 			return in, err
 		}
 		for _, r := range lots {
+			in.CargoLots[r.Lot.ID()] = r.Lot
 			m, _ := r.Lot.Measured()
 			in.Lots = append(in.Lots, phy.LoadPlanLot{ID: r.Lot.ID(), ShipmentID: r.Lot.Shipment(), Received: r.Lot.Received(), Weight: m.GrossWeight,
 				MeasurementNo: m.No})
@@ -233,4 +235,68 @@ func (d Deps) uldBookingLink(ctx context.Context, sources LoadPlanSources, tenan
 	}
 	link := links[shipment]
 	return &link, shipment, nil
+}
+
+type AssignULDCommand struct {
+	Scope            Scope
+	CommandID        string
+	ConsolidationID  phy.ConsolidationID
+	ExpectedRevision int64
+	UnitNo           int
+	BookingID        string
+	CapacityLine     int
+	OccurredAt       time.Time
+}
+
+// AssignULD assigns a planned ULD, built or not, to a line of its booking's capacity version in force (V2.123; 验收标准
+// 八.3c): the booking's capacity is read first, outside PHY's transaction, and the line must confirm the ULD's type.
+type AssignULD struct {
+	Deps
+	Sources LoadPlanSources
+}
+
+func (h AssignULD) Handle(ctx context.Context, c AssignULDCommand) (Receipt, error) {
+	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
+	if err != nil || replayed {
+		return stored, err
+	}
+	if h.Sources == nil {
+		return Receipt{}, fmt.Errorf("%w: the load plan's sources", ErrMissingDependency)
+	}
+	if err = h.authorize(ctx, c.Scope, ActionPlanLoadUnit, c.ConsolidationID); err != nil {
+		return Receipt{}, err
+	}
+	var uldType string
+	if err = h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		consol, _, err := h.Consolidations.Read(txCtx, c.Scope.TenantID, c.ConsolidationID)
+		if err == nil {
+			if plan := consol.UnitULD(c.UnitNo); plan != nil {
+				uldType = plan.Type
+			}
+		}
+		return err
+	}); err != nil {
+		return Receipt{}, err
+	}
+	b, err := h.Sources.BookingCapacity(ctx, c.Scope.TenantID, c.ConsolidationID, c.BookingID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	confirms := false
+	for _, l := range b.Lines {
+		for _, u := range l.ULDs {
+			confirms = confirms || l.Line == c.CapacityLine && u.Type == uldType
+		}
+	}
+	switch {
+	case !b.InForce:
+		return Receipt{}, fmt.Errorf("%w: booking %s has no capacity in force for the consolidation", phy.ErrInvalidLoadUnit, c.BookingID)
+	case uldType != "" && !confirms:
+		return Receipt{}, fmt.Errorf("%w: line %d of booking %s's capacity version %d confirms no %s", phy.ErrInvalidLoadUnit, c.CapacityLine, c.BookingID,
+			b.CapacityVersion, uldType)
+	}
+	return h.changeConsolidationItem(ctx, c.Scope, c.CommandID, hash, entered, c.ConsolidationID, c.ExpectedRevision,
+		func(_ context.Context, consol *phy.Consolidation) (int, error) {
+			return consol.AssignULD(c.UnitNo, c.BookingID, b.CapacityVersion, c.CapacityLine, c.Scope.ActorID, c.OccurredAt)
+		})
 }

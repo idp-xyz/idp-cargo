@@ -109,7 +109,10 @@ type PlannedLoadUnit struct {
 	Kind   LoadUnitKind
 	Limits UnitLimits // a CONTAINER's
 	// ULD is a ULD's plan (V2.121), nil for a container.
-	ULD              *ULDPlan
+	ULD *ULDPlan
+	// Assignments are a ULD's assignments to a line of its booking's capacity made since it was planned (V2.123,
+	// 验收标准 八.3c), the latest in force.
+	Assignments      []ULDAssignment
 	Status           UnitStatus
 	PlannedBy        string
 	PlannedAt        time.Time
@@ -212,6 +215,11 @@ func (c *Consolidation) RemovedLoadUnits() []PlannedLoadUnit {
 // recorded exactly when removed.
 func validUnits(st ConsolidationState) bool {
 	for i, u := range st.LoadUnits {
+		for j, as := range u.Assignments {
+			if u.ULD == nil || as.No != j+1 || !identifier(as.BookingID) || as.CapacityVersion < 1 || as.CapacityLine < 1 || blank(as.By) || as.At.IsZero() {
+				return false
+			}
+		}
 		removed := u.Status == UnitRemoved
 		container := u.Kind == UnitContainer && st.Kind == KindSeaLCLOwn && u.Limits.valid() && u.ULD == nil
 		uld := u.Kind == UnitULD && st.Kind == KindAirConsol && u.ULD != nil && u.ULD.valid() == nil && u.Limits == (UnitLimits{})

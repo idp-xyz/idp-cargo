@@ -56,7 +56,7 @@ func (s loadPlanSource) HouseLinks(ctx context.Context, tenant domain.TenantID, 
 		if l.BookingID == "" || l.LinkNo < 1 {
 			return nil, fmt.Errorf("phy: the link of %s names no booking", l.ShipmentID)
 		}
-		out[domain.ShipmentID(l.ShipmentID)] = domain.HouseLink{BookingID: l.BookingID, Line: l.Line, LinkNo: l.LinkNo}
+		out[domain.ShipmentID(l.ShipmentID)] = domain.HouseLink{BookingID: l.BookingID, CapacityVersion: l.CapacityVersion, Line: l.Line, LinkNo: l.LinkNo}
 	}
 	return out, nil
 }
@@ -124,4 +124,12 @@ func loadPlanView(consolidation string, v application.LoadPlanView) api.BookingL
 		out.Latest = l
 	}
 	return out
+}
+
+func (m *Module) AssignULD(ctx context.Context, cmd api.AssignULD) (api.Receipt, error) {
+	r, err := application.AssignULD{Deps: m.deps(cmd.TenantID, cmd.CommandID), Sources: m.plans}.Handle(ctx, application.AssignULDCommand{
+		CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), ConsolidationID: domain.ConsolidationID(cmd.ConsolidationID),
+		ExpectedRevision: cmd.ExpectedRevision, UnitNo: cmd.UnitNo, BookingID: cmd.BookingID, CapacityLine: cmd.CapacityLine,
+		OccurredAt: stored(cmd.OccurredAt)})
+	return toReceipt(r, err)
 }

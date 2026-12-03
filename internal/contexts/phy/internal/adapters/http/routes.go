@@ -112,6 +112,8 @@ func Register(r *httpapi.Routes, s Service) {
 		"A booking's load plan: its ULDs, houses and occupancy against what it confirms; what blocks it; its latest confirmation"), s.GetBookingLoadPlan)
 	httpapi.Command(r, k, act(c+"/load-plans/{booking_id}/confirm", "ConfirmBookingLoadPlan", api.ActionConfirmLoadPlan,
 		"Confirm a booking's load plan; refused with every reason that blocks it"), s.ConfirmBookingLoadPlan)
+	httpapi.Command(r, k, act(c+"/load-units/{unit_no}/assign", "AssignULD", "PlanLoadUnit",
+		"Assign a planned ULD to a line of its booking's capacity in force, after the airline changed the booking"), s.AssignULD)
 	httpapi.Query(r, k, read("/v1/discrepancies", "ListOpenDiscrepancies", "Open discrepancies of a consolidation or a shipment"), s.ListOpenDiscrepancies)
 
 	// PHY's settings (V2.120): the tolerances of its weighing checks; proposing, cancelling and approving by name only

@@ -131,7 +131,7 @@ func (d *planDay) complete(t *testing.T, id LoadExecutionID, gross int64, at tim
 }
 
 func (d *planDay) input(b BookingCapacity, links map[ShipmentID]HouseLink) LoadPlanInput {
-	in := LoadPlanInput{Consolidation: d.c, Houses: d.houses, Booking: b, Links: links}
+	in := LoadPlanInput{Consolidation: d.c, Houses: d.houses, Booking: b, Links: links, CargoLots: d.lots}
 	for _, x := range d.xs {
 		in.Executions = append(in.Executions, x)
 	}
@@ -283,39 +283,94 @@ func TestWhatBlocksALoadPlan(t *testing.T) {
 // The airline's per-PMC cargo limit now in force (3,000 kg on line 1) is above SH-1's 3,200 kg.
 func TestEachCapacityLineIsCheckedApart(t *testing.T) {
 	d := newPlanDayOn(t, map[ShipmentID]int64{"SH-1": 3200, "SH-2": 2900}, false, 2)
-	lines := BookingCapacity{BookingID: "BK-1", InForce: true, InForceIDs: []string{"BK-1"}, CapacityVersion: 2, Lines: []BookingLine{
+	lines := BookingCapacity{BookingID: "BK-1", InForce: true, InForceIDs: []string{"BK-1"}, CapacityVersion: 1, Lines: []BookingLine{
 		{Line: 1, Weight: kg(3500), ULDs: []BookedULD{{Type: "PMC", Count: 1, Deck: DeckMain, MaxCargoKg: 6680}}},
 		{Line: 2, Weight: kg(2800), ULDs: []BookedULD{{Type: "PMC", Count: 1, Deck: DeckMain, MaxCargoKg: 6680}}}}}
 	blocked(t, CheckLoadPlan(d.input(lines, nil)), "house SH-1 is linked to no capacity line of booking BK-1, which has 2: link it to one first")
-	links := map[ShipmentID]HouseLink{"SH-1": {BookingID: "BK-1", Line: 1, LinkNo: 1}, "SH-2": {BookingID: "BK-1", Line: 2, LinkNo: 1}}
+	links := map[ShipmentID]HouseLink{"SH-1": {BookingID: "BK-1", CapacityVersion: 1, Line: 1, LinkNo: 1},
+		"SH-2": {BookingID: "BK-1", CapacityVersion: 1, Line: 2, LinkNo: 1}}
 	check := CheckLoadPlan(d.input(lines, links))
 	blocked(t, check, "line 2 of the booking carries 2900 kg against the 2800 kg it confirms: 100 kg over")
 	if len(check.Blocks) != 1 || check.Lines[0].ULDGrams != 3_200_000 || check.Lines[1].ULDGrams != 2_900_000 || check.AllowanceGrams != 6_300_000 {
 		t.Fatalf("per line: %+v", check)
 	}
-	links["SH-2"] = HouseLink{BookingID: "BK-1", Line: 1, LinkNo: 2}
+	links["SH-2"] = HouseLink{BookingID: "BK-1", CapacityVersion: 1, Line: 1, LinkNo: 2}
 	blocked(t, CheckLoadPlan(d.input(lines, links)), "house SH-2 is linked to line 1, and is on the ULD of unit 2, planned on line 2")
-	links["SH-2"] = HouseLink{BookingID: "BK-1", Line: 2, LinkNo: 1}
+	links["SH-2"] = HouseLink{BookingID: "BK-1", CapacityVersion: 1, Line: 2, LinkNo: 1}
 	lines.Lines[1].Weight = kg(3000)
 	lines.Lines[0].ULDs[0].MaxCargoKg = 3000
 	blocked(t, CheckLoadPlan(d.input(lines, links)), "the ULD of unit 1 carries 3200 kg of cargo against line 1's limit of 3000 kg per PMC now in force")
 }
 
-// Loose cargo counts its lines' weight while they are of the lot's latest measure (the review of V2.123, H3): SH-2's lot
-// measured again after its cartons were tendered blocks until they are tendered again.
+// Loose cargo counts its lots' latest measure (八.3c): SH-2's lot measured again at 3,100 kg after its cartons were
+// tendered takes the line over the booking, and the earlier confirmation no longer holds.
 func TestALooseLotMeasuredAgain(t *testing.T) {
 	d := newPlanDayOn(t, map[ShipmentID]int64{"SH-1": 3100, "SH-2": 2900}, true, 1)
 	check := CheckLoadPlan(d.input(bk1, nil))
 	if len(check.Blocks) != 0 || check.LooseGrams != 2_900_000 || check.Houses[1].LoosePacks != 6 || check.OccupancyGrams != 6_000_000 {
 		t.Fatalf("SH-2 loose: %+v", check)
 	}
+	p, err := ConfirmLoadPlan("T", d.c, check, nil, "ops", at5)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := d.lots["L-2"].Measure(scale(3100, at5), "ops", at5); err != nil {
 		t.Fatal(err)
 	}
 	now := CheckLoadPlan(d.input(bk1, nil))
-	blocked(t, now, "lot L-2 was measured again after line 1 of X-T was tendered at its earlier measure: unload it and tender it again")
-	if now.Basis == check.Basis {
-		t.Fatal("the basis is not the lot's measure")
+	blocked(t, now, "line 1 of the booking carries 6200 kg against the 6000 kg it confirms: 200 kg over")
+	if now.LooseGrams != 3_100_000 || p.Holds(now) {
+		t.Fatalf("the lot measured again: %+v", now)
+	}
+}
+
+// The airline changes the booking (八.3c): a ULD planned and a house linked under the earlier capacity version block
+// until they are assigned to a line of the version in force; the ULD's assignment is explicit. A line confirming the
+// type only on another deck blocks.
+func TestACapacityChangeIsAssignedExplicitly(t *testing.T) {
+	d := newPlanDay(t, map[ShipmentID]int64{"SH-1": 2000, "SH-2": 2000})
+	v2 := bk1
+	v2.CapacityVersion = 2
+	links := map[ShipmentID]HouseLink{"SH-1": {BookingID: "BK-1", CapacityVersion: 1, Line: 1, LinkNo: 1}}
+	check := CheckLoadPlan(d.input(v2, links))
+	blocked(t, check, "the ULD of unit 1 is on version 1 of booking BK-1's capacity, which is now version 2: assign it to a line of it",
+		"the ULD of unit 2 is on version 1", "house SH-1 was linked under version 1 of booking BK-1's capacity, which is now version 2")
+	for _, unit := range []int{1, 2} {
+		if _, err := d.c.AssignULD(unit, "BK-1", 2, 1, "ops", at5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if booking, version, line := d.c.ULDBooking(1); booking != "BK-1" || version != 2 || line != 1 || len(d.c.AddedAssignments()) != 2 {
+		t.Fatalf("assigned: %s %d %d", booking, version, line)
+	}
+	links["SH-1"] = HouseLink{BookingID: "BK-1", CapacityVersion: 2, Line: 1, LinkNo: 2}
+	if check = CheckLoadPlan(d.input(v2, links)); len(check.Blocks) != 0 {
+		t.Fatalf("assigned and linked again: %+v", check.Blocks)
+	}
+	lower := v2
+	lower.Lines = []BookingLine{{Line: 1, Weight: kg(6000), ULDs: []BookedULD{{Type: "PMC", Count: 2, Deck: DeckLower, MaxCargoKg: 2000}}}}
+	blocked(t, CheckLoadPlan(d.input(lower, links)), "line 1 confirms no PMC on the MAIN_DECK deck the ULD of unit 1 is planned on")
+	if _, err := d.c.AssignULD(3, "BK-1", 2, 1, "ops", at5); !errors.Is(err, ErrInvalidLoadUnit) {
+		t.Fatalf("a unit not planned assigned: %v", err)
+	}
+	if _, err := d.c.AssignULD(1, "BK-1", 2, 1, "ops", at4); !errors.Is(err, ErrInvalidChange) {
+		t.Fatalf("assigned before the consolidation's latest change: %v", err)
+	}
+}
+
+// The review of V2.123 (N4): a hold on a tender where the booking's houses have nothing live does not block it.
+func TestAHoldWhereTheBookingHasNothingLive(t *testing.T) {
+	d := newPlanDayOn(t, map[ShipmentID]int64{"SH-1": 3100, "SH-2": 2900}, true, 1)
+	xt := d.xs["X-T"]
+	if err := xt.Unload(1, 6, ReversalMisloaded, ev("U", at5), d.lots["L-2"], "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	if err := xt.PlaceHold(HoldCustoms, "customs query", ev("H", at5), "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	check := CheckLoadPlan(d.input(bk1, nil))
+	if strings.Contains(strings.Join(check.Blocks, "; "), "on hold") {
+		t.Fatalf("held by a tender with nothing of the booking live: %+v", check.Blocks)
 	}
 }
 

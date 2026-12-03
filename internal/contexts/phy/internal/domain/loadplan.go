@@ -23,7 +23,10 @@ var (
 	ErrULDBooking      = errors.New("phy: PHY_ULD_BOOKING: a house of another booking is not loaded onto the ULD")
 )
 
-const eventLoadPlanConfirmed = "LoadPlanConfirmed.v1"
+const (
+	eventLoadPlanConfirmed = "LoadPlanConfirmed.v1"
+	eventLoadUnitAssigned  = "LoadUnitAssigned.v1" // a ULD assigned to a line of its booking (V2.123)
+)
 
 // BookingLine is one line of a booking's capacity in force (a part of the airline's space, on its flights): its number,
 // its gross weight (the line's cargo-weight allowance; zero: not stated), pieces (0: not stated) and volume (zero: not
@@ -68,9 +71,10 @@ func (b BookingCapacity) line(no int) *BookingLine {
 // HouseLink is a house's current link to a booking's capacity line in FUL, for this consolidation; LinkNo 0 when the
 // house has none.
 type HouseLink struct {
-	BookingID string
-	Line      int
-	LinkNo    int
+	BookingID       string
+	CapacityVersion int // the booking's capacity version the link was made under
+	Line            int
+	LinkNo          int
 }
 
 // LoadPlanLot is what the load plan reads of a house's lot: its packs received and its latest measure, to estimate
@@ -84,12 +88,14 @@ type LoadPlanLot struct {
 }
 
 // LoadPlanInput is what CheckLoadPlan reads: the consolidation, its live houses' entries, its executions, the houses'
-// lots, the booking's capacity and the houses' links for this consolidation (a house absent has none).
+// lots (CargoLots: the lots themselves, whose latest measure loose cargo takes, 八.3c), the booking's capacity and the
+// houses' links for this consolidation (a house absent has none).
 type LoadPlanInput struct {
 	Consolidation *Consolidation
 	Houses        map[ShipmentID]Entry
 	Executions    []*LoadExecution
 	Lots          []LoadPlanLot
+	CargoLots     map[CargoLotID]*CargoLot
 	Booking       BookingCapacity
 	Links         map[ShipmentID]HouseLink
 }
@@ -243,6 +249,9 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 			continue
 		}
 		switch {
+		case l.LinkNo > 0 && l.CapacityVersion != b.CapacityVersion:
+			block("house %s was linked under version %d of booking %s's capacity, which is now version %d: link it again to a line of it (八.3c)", s,
+				l.CapacityVersion, b.BookingID, b.CapacityVersion)
 		case line == 0:
 			block("house %s is linked to no capacity line of booking %s, which has %d: link it to one first", s, b.BookingID, len(b.Lines))
 		case b.line(line) == nil:
@@ -268,6 +277,7 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 	placedPacks, placedGrams := map[CargoLotID]int64{}, map[CargoLotID]int64{}
 	volumes, volumeKnown := map[int]int64{}, map[int]bool{}
 	looseLots := map[CargoLotID]bool{}
+	allotment := AllotLots(in.Executions, in.CargoLots)
 	holds := 0
 	for _, x := range xs {
 		st := x.state
@@ -312,25 +322,33 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 			}
 			if st.Kind == ExecutionTender {
 				h.LoosePacks += packs
-				h.LooseGrams += g
 				looseLots[l.LotID] = true
-				if lot, ok := lots[l.LotID]; ok && l.Basis == BasisApportioned && l.MeasurementNo != lot.MeasurementNo {
-					block("lot %s was measured again after line %d of %s was tendered at its earlier measure: unload it and tender it again", l.LotID, l.No,
-						st.ExecutionID)
+			}
+		}
+		if st.Kind == ExecutionTender {
+			// loose cargo at its lots' latest measure, allotted by pieces as PHY's evidence gives it (八.3c)
+			for _, s := range sortedKeys(live) {
+				if h := mine[s]; h != nil {
+					_, w, _ := x.HouseMeasureAllotted(s, in.CargoLots, allotment)
+					g, ok := toGrams(w)
+					if !ok && w != (kernel.Quantity{}) {
+						block("house %s's loose cargo is weighed in %s, which PHY does not convert", s, w.Unit)
+					}
+					h.LooseGrams += g
 				}
 			}
 		}
-		ours := myLines > 0
+		ours, livesHere := myLines > 0, false
+		for s := range live {
+			livesHere = livesHere || mine[s] != nil
+		}
 		switch st.Kind {
 		case ExecutionBuildUp:
 			if len(live) == 0 {
 				continue
 			}
 			plan := c.UnitULD(st.LoadUnitNo)
-			of := ""
-			if plan != nil {
-				of = plan.BookingID
-			}
+			of, version, planLine := c.ULDBooking(st.LoadUnitNo)
 			if of != b.BookingID && (of != "" || !only) {
 				for _, s := range sortedKeys(live) {
 					if h := mine[s]; h != nil {
@@ -344,12 +362,15 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 			ours = true
 			u := LoadPlanULD{ExecutionID: st.ExecutionID, UnitNo: st.LoadUnitNo, LinesGrams: linesGrams}
 			if plan != nil {
-				u.Type, u.Line = plan.Type, plan.CapacityLine
+				u.Type, u.Line = plan.Type, planLine
 			}
 			if of == "" {
 				u.Line, fallback = oneLine, true
 			}
 			switch {
+			case of != "" && version != b.CapacityVersion:
+				block("the ULD of unit %d is on version %d of booking %s's capacity, which is now version %d: assign it to a line of it (八.3c)",
+					st.LoadUnitNo, version, b.BookingID, b.CapacityVersion)
 			case u.Line == 0:
 				block("the ULD of unit %d is planned against no capacity line of booking %s, which has %d: plan it against one", st.LoadUnitNo,
 					b.BookingID, len(b.Lines))
@@ -389,6 +410,8 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 		}
 		if ours {
 			out.Latest = later(out.Latest, x.lastChange())
+		}
+		if livesHere {
 			for _, h := range st.Holds {
 				if h.Placed() {
 					holds++
@@ -481,7 +504,7 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 		}
 		if cm3, ok := toCubicCm(bl.Volume); ok && cm3 > 0 {
 			l.BookedVolumeCm3 = cm3
-			if volumeKnown[bl.Line] {
+			if known, seen := volumeKnown[bl.Line]; known || !seen {
 				l.VolumeCm3 = volumes[bl.Line]
 				if l.VolumeCm3 != cm3 {
 					hint("line %d: %.3f m³ against the %.3f m³ it confirms", bl.Line, float64(l.VolumeCm3)/1e6, float64(cm3)/1e6)
@@ -524,16 +547,22 @@ func (u LoadPlanULD) limits(bl *BookingLine, plan *ULDPlan, pending bool, block 
 		deck = plan.Deck
 	}
 	var gross, cargo int64
+	matched := false
 	for _, e := range bl.ULDs {
 		if e.Type != u.Type || deck != "" && e.Deck != "" && e.Deck != deck {
 			continue
 		}
+		matched = true
 		if e.MaxGrossKg > 0 && (gross == 0 || e.MaxGrossKg < gross) {
 			gross = e.MaxGrossKg
 		}
 		if e.MaxCargoKg > 0 && (cargo == 0 || e.MaxCargoKg < cargo) {
 			cargo = e.MaxCargoKg
 		}
+	}
+	if !matched {
+		block("line %d confirms no %s on the %s deck the ULD of unit %d is planned on", bl.Line, u.Type, deck, u.UnitNo)
+		return
 	}
 	if cargo > 0 && u.CargoGrams > cargo*1000 {
 		block("the ULD of unit %d carries %s of cargo against line %d's limit of %d kg per %s now in force", u.UnitNo, kgText(u.CargoGrams), bl.Line, cargo,
@@ -696,8 +725,15 @@ func ConfirmLoadPlan(tenant TenantID, c *Consolidation, check LoadPlanCheck, pre
 	p := &LoadPlanConfirmation{TenantID: tenant, ConsolidationID: c.ID(), BookingID: check.BookingID, No: no, CapacityVersion: check.CapacityVersion,
 		AllowanceGrams: check.AllowanceGrams, ULDGrams: check.ULDGrams, LooseGrams: check.LooseGrams, Pieces: check.Pieces, Basis: check.Basis, By: by,
 		At: at.UTC()}
+	used := map[int]bool{}
+	for _, u := range check.ULDs {
+		used[u.Line] = true
+	}
+	for _, h := range check.Houses {
+		used[h.Line] = true
+	}
 	for _, l := range check.Lines {
-		if l.ULDGrams+l.LooseGrams > 0 {
+		if used[l.Line] {
 			p.Lines = append(p.Lines, ConfirmedLine{Line: l.Line, AllowanceGrams: l.AllowanceGrams, ULDGrams: l.ULDGrams, LooseGrams: l.LooseGrams})
 		}
 	}
@@ -735,10 +771,88 @@ func CheckULDBooking(c *Consolidation, x *LoadExecution, shipment ShipmentID, li
 	if x == nil || x.state.Kind != ExecutionBuildUp || c == nil {
 		return nil
 	}
-	plan := c.UnitULD(x.state.LoadUnitNo)
-	if plan == nil || plan.BookingID == "" || link.BookingID == "" || link.BookingID == plan.BookingID {
+	of, _, _ := c.ULDBooking(x.state.LoadUnitNo)
+	if of == "" || link.BookingID == "" || link.BookingID == of {
 		return nil
 	}
 	return fmt.Errorf("%w: house %s is planned on booking %s, the ULD of unit %d on %s", ErrULDBooking, shipment, link.BookingID, x.state.LoadUnitNo,
-		plan.BookingID)
+		of)
+}
+
+// ULDAssignment is a planned ULD assigned to a line of its booking's capacity in force (V2.123; 验收标准 八.3c): when the
+// airline changes the booking, a ULD planned under the earlier capacity version is assigned explicitly, never moved by
+// its line's number. It names the booking, the capacity version and the line.
+type ULDAssignment struct {
+	No              int
+	BookingID       string
+	CapacityVersion int
+	CapacityLine    int
+	By              string
+	At              time.Time
+	EnteredAt       time.Time
+}
+
+// UnitAssignment is an assignment written since the consolidation was loaded, with its unit.
+type UnitAssignment struct {
+	UnitNo int
+	ULDAssignment
+}
+
+// ULDBooking is the booking, capacity version and line a planned ULD is on: its latest assignment's, else its plan's
+// (none: an empty booking).
+func (c *Consolidation) ULDBooking(no int) (booking string, version, line int) {
+	if no < 1 || no > len(c.state.LoadUnits) || c.state.LoadUnits[no-1].ULD == nil {
+		return "", 0, 0
+	}
+	u := c.state.LoadUnits[no-1]
+	if n := len(u.Assignments); n > 0 {
+		a := u.Assignments[n-1]
+		return a.BookingID, a.CapacityVersion, a.CapacityLine
+	}
+	return u.ULD.BookingID, u.ULD.CapacityVersion, u.ULD.CapacityLine
+}
+
+// AssignULD assigns a planned ULD, built or not, to a line of a booking's capacity version (the version in force, as
+// the application reads it from BOOK first), while the consolidation is OPEN or CLOSED, dated not before its latest
+// change. It answers the assignment's number.
+func (c *Consolidation) AssignULD(no int, booking string, version, line int, by string, at time.Time) (int, error) {
+	if s := c.Current().State; s != StateOpen && s != StateClosed {
+		return 0, fmt.Errorf("%w: a ULD of a consolidation that is %s is not assigned", ErrInvalidTransition, s)
+	}
+	if no < 1 || no > len(c.state.LoadUnits) || c.state.LoadUnits[no-1].ULD == nil || c.state.LoadUnits[no-1].Status == UnitRemoved {
+		return 0, fmt.Errorf("%w: unit %d is no ULD planned", ErrInvalidLoadUnit, no)
+	}
+	if !identifier(booking) || version < 1 || line < 1 {
+		return 0, fmt.Errorf("%w: a booking, its capacity version and a line", ErrInvalidLoadUnit)
+	}
+	if blank(by) || at.IsZero() || at.Before(c.lastChange()) {
+		return 0, fmt.Errorf("%w: author and business time not before the consolidation's last change", ErrInvalidChange)
+	}
+	u := &c.state.LoadUnits[no-1]
+	a := ULDAssignment{No: len(u.Assignments) + 1, BookingID: booking, CapacityVersion: version, CapacityLine: line, By: by, At: at.UTC()}
+	u.Assignments = append(u.Assignments, a)
+	c.assigned = append(c.assigned, no)
+	c.pending = append(c.pending, Event{Type: eventLoadUnitAssigned, At: at.UTC(), TenantID: c.state.TenantID, SubjectID: string(c.ID()),
+		ConsolidationID: c.ID(), ItemNo: no, Reason: booking})
+	return a.No, nil
+}
+
+// AddedAssignments are the assignments made since the consolidation was loaded.
+func (c *Consolidation) AddedAssignments() []UnitAssignment {
+	var out []UnitAssignment
+	for _, no := range c.assigned {
+		as := c.state.LoadUnits[no-1].Assignments
+		out = append(out, UnitAssignment{UnitNo: no, ULDAssignment: as[len(as)-1]})
+	}
+	return out
+}
+
+// StampAssignments records when the assignments made since were entered.
+func (c *Consolidation) StampAssignments(entered time.Time) {
+	for _, no := range c.assigned {
+		as := c.state.LoadUnits[no-1].Assignments
+		if a := &as[len(as)-1]; a.EnteredAt.IsZero() {
+			a.EnteredAt = entered.UTC()
+		}
+	}
 }

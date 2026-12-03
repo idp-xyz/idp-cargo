@@ -70,7 +70,8 @@ func (s *loadPlanSource) ResolveHouseLinks(ctx context.Context, q phyapi.Resolve
 		}
 		for _, l := range x.Links {
 			if x.CurrentLink > 0 && l.LinkNo == x.CurrentLink && l.ConsolidationID == q.ConsolidationID {
-				out = append(out, phyapi.HouseLink{ShipmentID: id, BookingID: l.BookingID, Line: l.Line, LinkNo: l.LinkNo})
+				out = append(out, phyapi.HouseLink{ShipmentID: id, BookingID: l.BookingID, CapacityVersion: l.CapacityVersion, Line: l.Line,
+					LinkNo: l.LinkNo})
 			}
 		}
 	}

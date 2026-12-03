@@ -287,9 +287,14 @@ func loadUnit(u domain.PlannedLoadUnit, uses map[int]application.UnitUse) api.Pl
 	if p := u.ULD; p != nil {
 		out.TypeCode = p.Type
 		out.ULD = &api.PlannedULD{Deck: p.Deck, Contour: p.Contour, Edition: p.Edition, BookingID: p.BookingID, CapacityVersion: p.CapacityVersion,
-			CapacityLine: p.CapacityLine, AirlinePartyID: p.AirlinePartyID, AirlineVersion: p.AirlineVersion, Figures: []api.ULDFigure{}}
+			CapacityLine: p.CapacityLine, AirlinePartyID: p.AirlinePartyID, AirlineVersion: p.AirlineVersion, Figures: []api.ULDFigure{},
+			Assignments: []api.ULDAssignment{}}
 		for _, f := range p.Figures {
 			out.ULD.Figures = append(out.ULD.Figures, api.ULDFigure(f))
+		}
+		for _, a := range u.Assignments {
+			out.ULD.Assignments = append(out.ULD.Assignments, api.ULDAssignment{No: a.No, BookingID: a.BookingID, CapacityVersion: a.CapacityVersion,
+				CapacityLine: a.CapacityLine, By: a.By, At: a.At, EnteredAt: a.EnteredAt})
 		}
 	}
 	if use, ok := uses[u.No]; ok && u.Status == domain.UnitPlanned {

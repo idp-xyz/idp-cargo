@@ -8,11 +8,66 @@
 --
 -- Only PHY's domain keeps, since PHY may not read BOOK's or FUL's tables: that the booking is in force for the
 -- consolidation and its capacity version and allowance are BOOK's; that the houses are the booking's (FUL's links, or
--- the booking the only one in force) and their lines; that a ULD of a unit planned against no booking is the booking's,
--- on its one line; the lines' allowances and per-ULD limits; the hints (pieces, volume); the basis's hash. The database
+-- the booking the only one in force) and their lines and capacity versions; that a ULD of a unit planned against no
+-- booking is the booking's, on its one line; the lines' allowances and per-ULD limits; the loose cargo's weight (its lots'
+-- latest measure allotted, 八.3c); the hints (pieces, volume); the basis's hash. The database
 -- keeps PHY's own facts: the figures and their sums line by line, the ULDs' completions and lines, the houses' packs,
 -- the loose lines' measures, the time order, every booked ULD with cargo counted, and one ULD, one booking among the
 -- rows; it checks the set at commit from every row written.
+
+-- A planned ULD assigned to a line of its booking's capacity version in force (八.3c): after the airline changes the
+-- booking, a ULD planned under the earlier version is assigned explicitly; the latest assignment is in force.
+CREATE TABLE cargo_phy.planned_load_unit_assignment (
+ tenant_id text NOT NULL,
+ consolidation_id text NOT NULL,
+ unit_no integer NOT NULL,
+ assignment_no integer NOT NULL CHECK (assignment_no > 0),
+ booking_id text NOT NULL CHECK (length(btrim(booking_id)) BETWEEN 1 AND 128),
+ capacity_version integer NOT NULL CHECK (capacity_version > 0),
+ capacity_line integer NOT NULL CHECK (capacity_line > 0),
+ assigned_by text NOT NULL CHECK (length(btrim(assigned_by)) > 0),
+ assigned_at timestamptz NOT NULL,
+ entered_at timestamptz NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (tenant_id, consolidation_id, unit_no, assignment_no),
+ FOREIGN KEY (tenant_id, consolidation_id, unit_no) REFERENCES cargo_phy.planned_load_unit (tenant_id, consolidation_id, unit_no)
+);
+
+-- An assignment is of a ULD planned (not removed) on a consolidation that is OPEN or CLOSED, numbered next, dated not
+-- before the consolidation's latest version, the unit's planning and its previous assignment. The consolidation row is
+-- locked by PHY's command (FOR UPDATE); the trigger takes it FOR SHARE.
+CREATE FUNCTION cargo_phy.check_unit_assignment() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  c cargo_phy.consolidation;
+  u cargo_phy.planned_load_unit;
+BEGIN
+  SELECT * INTO c FROM cargo_phy.consolidation WHERE tenant_id = NEW.tenant_id AND consolidation_id = NEW.consolidation_id FOR SHARE;
+  SELECT * INTO u FROM cargo_phy.planned_load_unit WHERE tenant_id = NEW.tenant_id AND consolidation_id = NEW.consolidation_id AND unit_no = NEW.unit_no;
+  IF c.state NOT IN ('OPEN','CLOSED') OR u.kind IS DISTINCT FROM 'ULD' OR u.status <> 'PLANNED'
+     OR NEW.assignment_no <> 1 + (SELECT count(*) FROM cargo_phy.planned_load_unit_assignment a WHERE a.tenant_id = NEW.tenant_id
+          AND a.consolidation_id = NEW.consolidation_id AND a.unit_no = NEW.unit_no)
+     OR NEW.assigned_at < greatest(u.planned_at, (SELECT max(v.written_at) FROM cargo_phy.consolidation_version v WHERE v.tenant_id = NEW.tenant_id
+          AND v.consolidation_id = NEW.consolidation_id), (SELECT max(a.assigned_at) FROM cargo_phy.planned_load_unit_assignment a
+          WHERE a.tenant_id = NEW.tenant_id AND a.consolidation_id = NEW.consolidation_id AND a.unit_no = NEW.unit_no)) THEN
+    RAISE EXCEPTION 'cargo_phy: unit % of %/% is a planned ULD of an OPEN or CLOSED consolidation, assigned next, after its latest change', NEW.unit_no,
+      NEW.tenant_id, NEW.consolidation_id USING ERRCODE = 'check_violation', CONSTRAINT = 'planned_load_unit_assignment_rules';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER planned_load_unit_assignment_rules BEFORE INSERT ON cargo_phy.planned_load_unit_assignment
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_unit_assignment();
+CREATE TRIGGER planned_load_unit_assignment_immutable BEFORE UPDATE OR DELETE ON cargo_phy.planned_load_unit_assignment
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.reject_row_change();
+
+-- A unit's booking, capacity version and line in force: its latest assignment's, else its plan's.
+CREATE FUNCTION cargo_phy.unit_booking(p_tenant text, p_consolidation text, p_unit integer, OUT booking_id text, OUT capacity_version integer,
+  OUT capacity_line integer) LANGUAGE sql STABLE AS $fn$
+  SELECT coalesce(a.booking_id, u.booking_id), coalesce(a.capacity_version, u.capacity_version), coalesce(a.capacity_line, u.capacity_line)
+    FROM cargo_phy.planned_load_unit u LEFT JOIN LATERAL (SELECT x.booking_id, x.capacity_version, x.capacity_line
+      FROM cargo_phy.planned_load_unit_assignment x WHERE x.tenant_id = u.tenant_id AND x.consolidation_id = u.consolidation_id
+        AND x.unit_no = u.unit_no ORDER BY x.assignment_no DESC LIMIT 1) a ON true
+    WHERE u.tenant_id = p_tenant AND u.consolidation_id = p_consolidation AND u.unit_no = p_unit
+$fn$;
 
 CREATE TABLE cargo_phy.load_plan_confirmation (
  tenant_id text NOT NULL,
@@ -20,7 +75,7 @@ CREATE TABLE cargo_phy.load_plan_confirmation (
  booking_id text NOT NULL CHECK (length(btrim(booking_id)) BETWEEN 1 AND 128),
  confirmation_no integer NOT NULL CHECK (confirmation_no > 0),
  capacity_version integer NOT NULL CHECK (capacity_version > 0),
- allowance_g bigint NOT NULL CHECK (allowance_g > 0),
+ allowance_g bigint NOT NULL CHECK (allowance_g >= 0),
  uld_g bigint NOT NULL CHECK (uld_g >= 0),
  loose_g bigint NOT NULL CHECK (loose_g >= 0),
  pieces bigint NOT NULL CHECK (pieces > 0),
@@ -41,7 +96,7 @@ CREATE TABLE cargo_phy.load_plan_confirmation_line (
  booking_id text NOT NULL,
  confirmation_no integer NOT NULL,
  line_no integer NOT NULL CHECK (line_no > 0),
- allowance_g bigint NOT NULL CHECK (allowance_g > 0),
+ allowance_g bigint NOT NULL CHECK (allowance_g >= 0),
  uld_g bigint NOT NULL CHECK (uld_g >= 0),
  loose_g bigint NOT NULL CHECK (loose_g >= 0),
  PRIMARY KEY (tenant_id, consolidation_id, booking_id, confirmation_no, line_no),
@@ -148,8 +203,7 @@ BEGIN
   SELECT * INTO x FROM cargo_phy.load_execution WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id;
   SELECT * INTO d FROM cargo_phy.build_up_completion WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id
     AND completion_no = NEW.completion_no;
-  SELECT u.booking_id, u.capacity_line INTO of, line FROM cargo_phy.planned_load_unit u WHERE u.tenant_id = NEW.tenant_id
-    AND u.consolidation_id = x.consolidation_id AND u.unit_no = x.load_unit_no;
+  SELECT b.booking_id, b.capacity_line INTO of, line FROM cargo_phy.unit_booking(NEW.tenant_id, x.consolidation_id, x.load_unit_no) b;
   IF NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = NEW.tenant_id AND p.consolidation_id = NEW.consolidation_id
        AND p.booking_id = NEW.booking_id AND p.confirmation_no = NEW.confirmation_no AND p.xmin = pg_current_xact_id()::xid)
      OR x.kind IS DISTINCT FROM 'BUILD_UP' OR x.consolidation_id <> NEW.consolidation_id OR x.state <> 'CLOSED'
@@ -168,9 +222,10 @@ END $fn$;
 CREATE TRIGGER load_plan_confirmation_uld_rules BEFORE INSERT ON cargo_phy.load_plan_confirmation_uld
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_load_plan_confirmation_uld();
 
--- A house row names the house's live entry in the consolidation, its planned packs, its packs on build-ups and loose
--- (on tenders) as they are, and the loose packs' weight, each loose line of its lot's latest measure; written with its
--- header, not dated before the house's lines and reversals in the consolidation.
+-- A house row names the house's live entry in the consolidation, its planned packs and its packs on build-ups and loose
+-- (on tenders) as they are; written with its header, not dated before the house's lines and reversals in the
+-- consolidation's executions not given up. The loose packs' weight is their lots' latest measure allotted (八.3c): PHY's
+-- domain keeps it.
 CREATE FUNCTION cargo_phy.check_load_plan_confirmation_house() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   e cargo_phy.membership_entry;
@@ -184,22 +239,16 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = NEW.tenant_id AND p.consolidation_id = NEW.consolidation_id
        AND p.booking_id = NEW.booking_id AND p.confirmation_no = NEW.confirmation_no AND p.xmin = pg_current_xact_id()::xid)
      OR e.entry_no IS DISTINCT FROM NEW.entry_no OR e.packs <> NEW.planned_packs OR on_ulds.packs <> NEW.uld_packs
-     OR loose.packs <> NEW.loose_packs OR loose.grams <> NEW.loose_g
-     OR EXISTS (SELECT 1 FROM cargo_phy.load_line l JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id
-          WHERE l.tenant_id = NEW.tenant_id AND x.consolidation_id = NEW.consolidation_id AND l.shipment_id = NEW.shipment_id AND x.kind = 'TENDER'
-            AND x.state <> 'CANCELLED' AND l.basis = 'APPORTIONED'
-            AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id AND r.execution_id = l.execution_id
-              AND r.line_no = l.line_no), 0)
-            AND l.measurement_no IS DISTINCT FROM (SELECT max(m.version_no) FROM cargo_phy.measurement_version m WHERE m.tenant_id = l.tenant_id
-              AND m.lot_id = l.lot_id))
+     OR loose.packs <> NEW.loose_packs
      OR (SELECT p.confirmed_at FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = NEW.tenant_id AND p.consolidation_id = NEW.consolidation_id
           AND p.booking_id = NEW.booking_id AND p.confirmation_no = NEW.confirmation_no)
         < (SELECT greatest(max(l.loaded_at), max((SELECT max(r.reversed_at) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id
              AND r.execution_id = l.execution_id AND r.line_no = l.line_no)))
            FROM cargo_phy.load_line l JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id
-           WHERE l.tenant_id = NEW.tenant_id AND x.consolidation_id = NEW.consolidation_id AND l.shipment_id = NEW.shipment_id) THEN
-    RAISE EXCEPTION 'cargo_phy: house %/% is counted with its live entry and its packs as they are (% on ULDs, % loose), its loose lines of their '
-      'lots'' latest measure, not after the confirmation, with its header',
+           WHERE l.tenant_id = NEW.tenant_id AND x.consolidation_id = NEW.consolidation_id AND l.shipment_id = NEW.shipment_id
+             AND x.state <> 'CANCELLED') THEN
+    RAISE EXCEPTION 'cargo_phy: house %/% is counted with its live entry and its packs as they are (% on ULDs, % loose), not after the '
+      'confirmation, with its header',
       NEW.tenant_id, NEW.shipment_id, on_ulds.packs, loose.packs USING ERRCODE = 'check_violation', CONSTRAINT = 'load_plan_confirmation_house_rules';
   END IF;
   RETURN NEW;
@@ -258,10 +307,10 @@ BEGIN
           FROM cargo_phy.load_plan_confirmation_uld u JOIN cargo_phy.load_line l ON l.tenant_id = u.tenant_id AND l.execution_id = u.execution_id
           WHERE u.tenant_id = p_tenant AND u.consolidation_id = p_consolidation AND u.booking_id = p_booking AND u.confirmation_no = p_no)
       THEN 'its houses have packs on ULDs it does not count'
-    WHEN EXISTS (SELECT 1 FROM cargo_phy.load_execution x JOIN cargo_phy.planned_load_unit pu ON pu.tenant_id = x.tenant_id
-           AND pu.consolidation_id = x.consolidation_id AND pu.unit_no = x.load_unit_no
+    WHEN EXISTS (SELECT 1 FROM cargo_phy.load_execution x
            WHERE x.tenant_id = p_tenant AND x.consolidation_id = p_consolidation AND x.kind = 'BUILD_UP' AND x.state <> 'CANCELLED'
-             AND pu.booking_id = p_booking AND cargo_phy.live_packs(x.tenant_id, x.execution_id) > 0
+             AND (SELECT b.booking_id FROM cargo_phy.unit_booking(x.tenant_id, x.consolidation_id, x.load_unit_no) b) = p_booking
+             AND cargo_phy.live_packs(x.tenant_id, x.execution_id) > 0
              AND NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation_uld u WHERE u.tenant_id = p_tenant AND u.consolidation_id = p_consolidation
                AND u.booking_id = p_booking AND u.confirmation_no = p_no AND u.execution_id = x.execution_id))
       THEN 'a ULD of the booking with cargo is not counted'
@@ -302,7 +351,8 @@ CREATE TRIGGER load_plan_confirmation_house_immutable BEFORE UPDATE OR DELETE ON
 DO $rls$
 DECLARE tbl text;
 BEGIN
-  FOREACH tbl IN ARRAY ARRAY['load_plan_confirmation','load_plan_confirmation_line','load_plan_confirmation_uld','load_plan_confirmation_house'] LOOP
+  FOREACH tbl IN ARRAY ARRAY['planned_load_unit_assignment','load_plan_confirmation','load_plan_confirmation_line','load_plan_confirmation_uld',
+      'load_plan_confirmation_house'] LOOP
     EXECUTE format('ALTER TABLE cargo_phy.%I ENABLE ROW LEVEL SECURITY', tbl);
     EXECUTE format('ALTER TABLE cargo_phy.%I FORCE ROW LEVEL SECURITY', tbl);
     EXECUTE format(

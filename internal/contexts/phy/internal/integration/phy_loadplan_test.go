@@ -296,8 +296,8 @@ func TestLoadPlanDatabaseRules(t *testing.T) {
 	}
 }
 
-// The review of V2.123 (H3): SH-2's 6 cartons are tendered loose at their lot's 300 kg; the lot is measured again at
-// 310 kg. The plan blocks until they are tendered again at the new measure; past PHY, the house row is refused.
+// Loose cargo counts its lots' latest measure (八.3c): SH-2's 6 cartons tendered loose at 300 kg are confirmed; the lot
+// measured again at 310 kg, the confirmation no longer holds, and the plan confirms again at 310 kg.
 func TestALooseLotMeasuredAgainOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	f := buildUpDay(t, 0)
@@ -305,10 +305,10 @@ func TestALooseLotMeasuredAgainOnPostgres(t *testing.T) {
 	ok(t, 7)(f.module.CompleteBuildUp(ctx, f.completeULD("complete-X-B1", "X-B1", 6)))
 	f.tender(t, "X-T", "C-1", f.at.Add(at4h))
 	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-x-t", "X-T", 2, "L-2", 6, f.at.Add(at4h))))
-	if p := f.loadPlan(t); !p.Confirmable || p.LooseGrams != 300_000 {
-		t.Fatalf("SH-2 loose: %+v", p)
-	}
 	at := f.at.Add(5 * time.Hour)
+	if r, err := f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-1", at)); err != nil || r.ItemNo != 1 {
+		t.Fatalf("confirmed: %+v %v", r, err)
+	}
 	lot, err := f.module.GetCargoLot(ctx, api.GetCargoLot{TenantID: f.tenant, LotID: "L-2"})
 	if err != nil {
 		t.Fatal(err)
@@ -317,25 +317,74 @@ func TestALooseLotMeasuredAgainOnPostgres(t *testing.T) {
 		LotID: "L-2", ExpectedRevision: lot.Revision, GrossWeight: kgm(310), Volume: kernel.Quantity{Unit: "MTQ", Amount: 1}, Method: api.MethodScale,
 		Evidence: evidence("measure-again", at), OccurredAt: at}))
 	p := f.loadPlan(t)
-	if p.Confirmable || !strings.Contains(strings.Join(p.Blocks, "; "), "lot L-2 was measured again after line 1 of X-T was tendered at its earlier measure") {
+	if p.Holds || !p.Confirmable || p.LooseGrams != 310_000 || p.OccupancyGrams != 610_000 {
 		t.Fatalf("the lot measured again: %+v", p)
 	}
-	err = f.within(t, func(ctx context.Context, e bentopg.Executor) error {
-		for _, s := range []string{`INSERT INTO cargo_phy.load_plan_confirmation (tenant_id,consolidation_id,booking_id,confirmation_no,capacity_version,allowance_g,
-            uld_g,loose_g,pieces,basis,confirmed_by,confirmed_at,entered_at) VALUES ($1,'C-1','BK-1',1,1,6000000,300000,300000,12,'` + strings.Repeat("b", 64) +
-			`','ops-1',now(),now())`, `INSERT INTO cargo_phy.load_plan_confirmation_line (tenant_id,consolidation_id,booking_id,confirmation_no,line_no,
-            allowance_g,uld_g,loose_g) VALUES ($1,'C-1','BK-1',1,1,6000000,300000,300000)`,
-			`INSERT INTO cargo_phy.load_plan_confirmation_house (tenant_id,consolidation_id,booking_id,confirmation_no,shipment_id,entry_no,link_no,
-            planned_packs,uld_packs,loose_packs,loose_g,line_no) VALUES ($1,'C-1','BK-1',1,'SH-2',1,0,6,0,6,300000,1)`} {
-			if _, err := e.Exec(ctx, s, f.tenant); err != nil {
-				return err
-			}
+	if r, err := f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-2", at.Add(time.Minute))); err != nil || r.ItemNo != 2 {
+		t.Fatalf("confirmed again: %+v %v", r, err)
+	}
+}
+
+// The airline changes the booking (八.3c): the two PMCs, planned on capacity version 1, block the plan on version 2 until
+// each is assigned to a line of it; assigned, the plan confirms. Past PHY, an assignment's rules.
+func TestAULDIsAssignedAfterACapacityChange(t *testing.T) {
+	ctx := context.Background()
+	f := twoULDs(t)
+	f.plans.set(func(c *api.BookingCapacity, _ map[string]api.HouseLink) { c.CapacityVersion = 2 })
+	if p := f.loadPlan(t); p.Confirmable || !strings.Contains(strings.Join(p.Blocks, "; "),
+		"the ULD of unit 1 is on version 1 of booking BK-1's capacity, which is now version 2: assign it to a line of it") {
+		t.Fatalf("after the change: %+v", p.Blocks)
+	}
+	at := f.at.Add(5 * time.Hour)
+	assign := func(command string, expected int64, unit, line int) api.AssignULD {
+		return api.AssignULD{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", ConsolidationID: "C-1", ExpectedRevision: expected, UnitNo: unit,
+			BookingID: "BK-1", CapacityLine: line, OccurredAt: at}
+	}
+	if _, err := f.module.AssignULD(ctx, assign("assign-bad", 4, 1, 2)); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("assigned to a line that confirms no PMC: %v", err)
+	}
+	if r := ok(t, 5)(f.module.AssignULD(ctx, assign("assign-1", 4, 1, 1))); r.ItemNo != 1 {
+		t.Fatalf("the receipt: %+v", r)
+	}
+	ok(t, 6)(f.module.AssignULD(ctx, assign("assign-2", 5, 2, 1)))
+	c, err := f.module.GetConsolidation(ctx, api.GetConsolidation{TenantID: f.tenant, ConsolidationID: "C-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := c.LoadUnits[0].ULD.Assignments; len(a) != 1 || a[0].CapacityVersion != 2 || a[0].CapacityLine != 1 || a[0].EnteredAt.IsZero() {
+		t.Fatalf("the assignment read back: %+v", a)
+	}
+	if p := f.loadPlan(t); !p.Confirmable {
+		t.Fatalf("assigned: %+v", p.Blocks)
+	}
+	if n := f.outboxCount(t, api.LoadUnitAssigned); n != 2 {
+		t.Fatalf("assignments published %d times", n)
+	}
+	assignment := func(unit, no int, at string) string {
+		return fmt.Sprintf(`INSERT INTO cargo_phy.planned_load_unit_assignment (tenant_id,consolidation_id,unit_no,assignment_no,booking_id,
+          capacity_version,capacity_line,assigned_by,assigned_at,entered_at) VALUES ($1,'C-1',%d,%d,'BK-1',2,1,'ops-1',%s,now())`, unit, no, at)
+	}
+	for name, tc := range map[string]struct{ stmt, want string }{
+		"an assignment numbered out of order":     {assignment(1, 3, "now()"), "planned_load_unit_assignment_rules"},
+		"an assignment before the latest version": {assignment(1, 2, "'"+f.at.Format(time.RFC3339Nano)+"'"), "planned_load_unit_assignment_rules"},
+		"an assignment of a unit not planned":     {assignment(9, 1, "now()"), "planned_load_unit_assignment_rules"},
+	} {
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			_, err := e.Exec(ctx, tc.stmt, f.tenant)
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.ConstraintName != tc.want && pgErr.Code != "23503" {
+			t.Errorf("%s: %v, want %s", name, err, tc.want)
 		}
-		return nil
+	}
+	err = f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		_, err := e.Exec(ctx, `UPDATE cargo_phy.planned_load_unit_assignment SET capacity_line=2 WHERE tenant_id=$1`, f.tenant)
+		return err
 	})
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "load_plan_confirmation_house_rules" {
-		t.Fatalf("a house row with a loose line of an earlier measure: %v", err)
+	if !errors.As(err, &pgErr) || pgErr.Code != "42501" && pgErr.Code != "23001" {
+		t.Fatalf("an assignment changed: %v", err)
 	}
 }
 

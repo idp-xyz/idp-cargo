@@ -76,6 +76,7 @@ type Consolidation struct {
 	versions int   // versions already persisted
 	units    int   // load units already persisted
 	removed  []int // load units removed since then
+	assigned []int // ULDs assigned to a line since then, by unit number (V2.123)
 	pending  []Event
 }
 
@@ -353,6 +354,9 @@ func (c *Consolidation) lastChange() time.Time {
 	last := c.Current().At
 	for _, u := range c.state.LoadUnits {
 		last = later(later(last, u.PlannedAt), u.RemovedAt)
+		for _, a := range u.Assignments {
+			last = later(last, a.At)
+		}
 	}
 	return last
 }
@@ -382,12 +386,16 @@ func (c *Consolidation) Stamp(entered time.Time) {
 			u.RemoveEnteredAt = entered.UTC()
 		}
 	}
+	c.StampAssignments(entered)
 }
 
 // RestoreConsolidation rebuilds a stored consolidation without emitting events.
 func RestoreConsolidation(st ConsolidationState) (*Consolidation, error) {
 	st.Versions = append([]Version(nil), st.Versions...)
 	st.LoadUnits = append([]PlannedLoadUnit(nil), st.LoadUnits...)
+	for i := range st.LoadUnits {
+		st.LoadUnits[i].Assignments = append([]ULDAssignment(nil), st.LoadUnits[i].Assignments...)
+	}
 	c := &Consolidation{state: st, versions: len(st.Versions), units: len(st.LoadUnits)}
 	if !validUnits(st) {
 		return nil, fmt.Errorf("%w: load units", ErrInvalidConsolidation)
@@ -450,5 +458,5 @@ func (c *Consolidation) AddedVersions() []Version {
 // Acknowledge is permitted only after the transaction holding the consolidation and its Outbox events commits.
 func (c *Consolidation) Acknowledge() {
 	c.pending = nil
-	c.versions, c.units, c.removed = len(c.state.Versions), len(c.state.LoadUnits), nil
+	c.versions, c.units, c.removed, c.assigned = len(c.state.Versions), len(c.state.LoadUnits), nil, nil
 }

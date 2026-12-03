@@ -69,10 +69,26 @@ type ResolveHouseLinks struct {
 
 // HouseLink is a shipment's current link to a booking's capacity line in FUL.
 type HouseLink struct {
-	ShipmentID string
-	BookingID  string
-	Line       int
-	LinkNo     int
+	ShipmentID      string
+	BookingID       string
+	CapacityVersion int // the booking's capacity version the link was made under
+	Line            int
+	LinkNo          int
+}
+
+// AssignULD assigns a planned ULD, built or not, to a line of its booking's capacity version in force (V2.123; the owner's
+// 八.3c: after the airline changes the booking, a ULD planned under the earlier version is assigned explicitly). The line
+// must confirm the ULD's type. The receipt's item is the assignment's number.
+type AssignULD struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ConsolidationID  string
+	ExpectedRevision int64
+	UnitNo           int
+	BookingID        string
+	CapacityLine     int
+	OccurredAt       time.Time
 }
 
 // ConfirmBookingLoadPlan confirms a booking's load plan; refused (ErrRejected, PHY_LOAD_PLAN_BLOCKED) with every reason
@@ -217,4 +233,5 @@ type ConfirmedHouse struct {
 type LoadPlans interface {
 	ConfirmBookingLoadPlan(ctx context.Context, cmd ConfirmBookingLoadPlan) (Receipt, error)
 	GetBookingLoadPlan(ctx context.Context, q GetBookingLoadPlan) (BookingLoadPlan, error)
+	AssignULD(ctx context.Context, cmd AssignULD) (Receipt, error)
 }

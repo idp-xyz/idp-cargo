@@ -52,6 +52,18 @@ func (v versionRow) version() phy.Version {
 		At: v.WrittenAt.UTC(), EnteredAt: v.EnteredAt.UTC()}
 }
 
+// assignmentRow is a ULD's assignment to a line of its booking (V2.123).
+type assignmentRow struct {
+	UnitNo          int       `json:"unit_no"`
+	AssignmentNo    int       `json:"assignment_no"`
+	BookingID       string    `json:"booking_id"`
+	CapacityVersion int       `json:"capacity_version"`
+	CapacityLine    int       `json:"capacity_line"`
+	AssignedBy      string    `json:"assigned_by"`
+	AssignedAt      time.Time `json:"assigned_at"`
+	EnteredAt       time.Time `json:"entered_at"`
+}
+
 type unitRow struct {
 	UnitNo           int       `json:"unit_no"`
 	Kind             string    `json:"kind"`
@@ -155,16 +167,18 @@ func readConsolidation(ctx context.Context, q queryRower, tenant phy.TenantID, i
 	st := phy.ConsolidationState{TenantID: tenant, ConsolidationID: id}
 	var mode, kind, state string
 	var revision int64
-	var versionJSON, unitJSON, figureJSON []byte
+	var versionJSON, unitJSON, figureJSON, assignmentJSON []byte
 	err := q.QueryRow(ctx, `SELECT c.transport_mode, c.kind, c.operating_legal_entity_id, c.state, c.revision,
         (SELECT coalesce(json_agg(v ORDER BY v.version_no), '[]') FROM cargo_phy.consolidation_version v
           WHERE v.tenant_id=c.tenant_id AND v.consolidation_id=c.consolidation_id),
         (SELECT coalesce(json_agg(u ORDER BY u.unit_no), '[]') FROM cargo_phy.planned_load_unit u
           WHERE u.tenant_id=c.tenant_id AND u.consolidation_id=c.consolidation_id),
         (SELECT coalesce(json_agg(f ORDER BY f.unit_no, f.source, f.figure, f.scope), '[]') FROM cargo_phy.planned_load_unit_figure f
-          WHERE f.tenant_id=c.tenant_id AND f.consolidation_id=c.consolidation_id)
+          WHERE f.tenant_id=c.tenant_id AND f.consolidation_id=c.consolidation_id),
+        (SELECT coalesce(json_agg(a ORDER BY a.unit_no, a.assignment_no), '[]') FROM cargo_phy.planned_load_unit_assignment a
+          WHERE a.tenant_id=c.tenant_id AND a.consolidation_id=c.consolidation_id)
       FROM cargo_phy.consolidation c WHERE c.tenant_id=$1 AND c.consolidation_id=$2`, string(tenant), string(id)).Scan(
-		&mode, &kind, &st.OperatingLegalEntityID, &state, &revision, &versionJSON, &unitJSON, &figureJSON)
+		&mode, &kind, &st.OperatingLegalEntityID, &state, &revision, &versionJSON, &unitJSON, &figureJSON, &assignmentJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, fmt.Errorf("%w: consolidation %s", bentorepo.ErrNotFound, id)
 	}
@@ -174,7 +188,9 @@ func readConsolidation(ctx context.Context, q queryRower, tenant phy.TenantID, i
 	var versions []versionRow
 	var units []unitRow
 	var figures []figureRow
-	if err = errors.Join(json.Unmarshal(versionJSON, &versions), json.Unmarshal(unitJSON, &units), json.Unmarshal(figureJSON, &figures)); err != nil {
+	var assignments []assignmentRow
+	if err = errors.Join(json.Unmarshal(versionJSON, &versions), json.Unmarshal(unitJSON, &units), json.Unmarshal(figureJSON, &figures),
+		json.Unmarshal(assignmentJSON, &assignments)); err != nil {
 		return nil, 0, err
 	}
 	st.Mode, st.Kind, st.State = phy.Mode(mode), phy.Kind(kind), phy.State(state)
@@ -183,6 +199,13 @@ func readConsolidation(ctx context.Context, q queryRower, tenant phy.TenantID, i
 	}
 	for _, u := range units {
 		st.LoadUnits = append(st.LoadUnits, u.unit(figures))
+	}
+	for _, a := range assignments {
+		if a.UnitNo >= 1 && a.UnitNo <= len(st.LoadUnits) {
+			u := &st.LoadUnits[a.UnitNo-1]
+			u.Assignments = append(u.Assignments, phy.ULDAssignment{No: a.AssignmentNo, BookingID: a.BookingID, CapacityVersion: a.CapacityVersion,
+				CapacityLine: a.CapacityLine, By: a.AssignedBy, At: utc(a.AssignedAt), EnteredAt: utc(a.EnteredAt)})
+		}
 	}
 	c, err := phy.RestoreConsolidation(st)
 	return c, revision, err
@@ -253,6 +276,14 @@ func writeUnits(ctx context.Context, q bentopg.Executor, c *phy.Consolidation) e
             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'PLANNED',$11,$12,$13)`,
 			string(st.TenantID), string(st.ConsolidationID), u.No, string(u.Kind), l.TypeCode, l.Edition, l.TEUTenths, l.MaxGrossKg, l.TareKg,
 			l.CapacityCM3, u.PlannedBy, u.PlannedAt, u.PlannedEnteredAt); err != nil {
+			return err
+		}
+	}
+	for _, a := range c.AddedAssignments() {
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.planned_load_unit_assignment (tenant_id,consolidation_id,unit_no,assignment_no,booking_id,
+            capacity_version,capacity_line,assigned_by,assigned_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			string(st.TenantID), string(st.ConsolidationID), a.UnitNo, a.No, a.BookingID, a.CapacityVersion, a.CapacityLine, a.By, a.At,
+			a.EnteredAt); err != nil {
 			return err
 		}
 	}
