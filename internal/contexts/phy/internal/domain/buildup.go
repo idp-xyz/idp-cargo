@@ -109,16 +109,12 @@ func (w BuildUpWeighing) Open() bool { return w.Variance && w.AcceptedAt.IsZero(
 // BuildUpCompletion is what a completed build-up records: the contour check and contour, whether the position waits for
 // the airline, a security seal (or tamper label), the tag's destination; the weighed gross, the cargo weight, the
 // chargeable weight, the tare deducted for it and whether its allowance is unverified, and the total-gross limit applied
-// with its source. It names what it read: the ULD record, the check and the weighing, the booking with its allowance in
-// grams (AllowanceGrams -1: none stated), the cargo of the booking's other completed ULDs and the loose cargo counted.
+// with its source. It names what it read: the ULD record, the check and the weighing. It checks the ULD itself only:
+// the booking's whole allowance is the booking's load plan's (the owner's decision of 2026-12-03, 验收标准 八.3).
 type BuildUpCompletion struct {
 	ULDNo               int
 	CheckNo             int
 	WeighingNo          int
-	BookingID           string
-	AllowanceGrams      int64
-	OthersCargoKg       int64
-	LooseKg             int64
 	ContourPassed       bool
 	Contour             string
 	PositionPending     bool
@@ -266,6 +262,9 @@ func (x *LoadExecution) RecordBuildUp(c *Consolidation, u BuildUpULD, by string,
 		return 0, fmt.Errorf("%w: ULD number %q (the type %s, 4 or 5 digits, the owner's code)", ErrInvalidBuildUp, u.Number, plan.Type)
 	case u.Owner != ULDOwnerAirline && u.Owner != ULDOwnerForwarder && u.Owner != ULDOwnerOther:
 		return 0, fmt.Errorf("%w: whose ULD it is: AIRLINE, FORWARDER or OTHER", ErrInvalidBuildUp)
+	case u.Owner == ULDOwnerForwarder && u.TareIncludesNets:
+		return 0, fmt.Errorf("%w: a forwarder's ULD records its nets apart from its tare: its tare deducted is capped by the allowance, the nets are not",
+			ErrInvalidBuildUp)
 	case u.TareKg < 1 || u.TareKg > 10_000 || u.NetsKg < 0 || u.NetsKg > 2_000 || u.StrapsKg < 0 || u.StrapsKg > 2_000 || u.MarkedMaxGrossKg < 0 ||
 		u.MarkedMaxGrossKg > 100_000 || u.MarkedMaxGrossKg > 0 && u.MarkedMaxGrossKg <= u.TareKg || u.TareIncludesNets && u.NetsKg > 0:
 		return 0, fmt.Errorf("%w: tare %d kg (with the nets: no nets apart), nets %d kg, straps and dunnage %d kg, marked maximum gross %d kg",
@@ -433,18 +432,6 @@ func (x *LoadExecution) AcceptBuildUpWeighing(no int, reason, by string, at time
 	return nil
 }
 
-// BookingUse is what a completion reads of the booking the ULD was planned against (none: not read): whether it is in
-// force, its whole cargo allowance (the gross weights of its capacity lines in force; none stated: not checked), and
-// what else uses it: the cargo of its ULDs already completed and the loose cargo still planned (the live houses'
-// planned weight not built on a ULD), which counts only when the booking is the consolidation's one booking in force
-// (with several, which booking loose cargo flies on is known when it is delivered, V2.123).
-type BookingUse struct {
-	InForce       bool
-	Allowance     []kernel.Quantity
-	OthersCargoKg int64
-	LooseKg       int64
-}
-
 // CompletionInput is what a completion states: the contour check's result and the contour checked, whether the position
 // waits for the airline's confirmation, a security seal or tamper label (empty: none), the ULD tag's destination (an
 // IATA airport) and the tag's evidence.
@@ -462,10 +449,11 @@ func applies(scope, deck string) bool {
 	return scope == "ANY" || scope == deck || deck == "" && (scope == DeckMain || scope == DeckLower)
 }
 
-// limits are a planned ULD's limits for a completion: the lowest total-gross limit that applies and its source, whether
-// a rated maximum gross is known (marked on the ULD, or the airline's verified data), the lowest cargo limit (0: none),
-// and the tare allowance the reference data gives (0: none).
-func limits(plan *ULDPlan, u BuildUpULD) (grossKg int64, source string, rated bool, cargoKg, allowanceKg int64) {
+// limits are a planned ULD's limits for a completion on deck ("": the position waits for the airline, every deck's
+// figures apply): the lowest total-gross limit that applies and its source, whether a rated maximum gross is known
+// (marked on the ULD, or the airline's verified data), the lowest cargo limit (0: none), and the tare allowance the
+// reference data gives with a verified source (0: none).
+func limits(plan *ULDPlan, u BuildUpULD, deck string) (grossKg int64, source string, rated bool, cargoKg, allowanceKg int64) {
 	lower := func(v int64, src string) {
 		if grossKg == 0 || v < grossKg {
 			grossKg, source = v, src
@@ -477,14 +465,14 @@ func limits(plan *ULDPlan, u BuildUpULD) (grossKg int64, source string, rated bo
 	}
 	for _, f := range plan.Figures {
 		switch {
-		case f.Figure == "MAX_GROSS_KG" && applies(f.Scope, plan.Deck) && (f.Source != ULDSourceReference || f.Verified):
+		case f.Figure == "MAX_GROSS_KG" && applies(f.Scope, deck) && (f.Source != ULDSourceReference || f.Verified):
 			lower(f.Value, f.Source)
 			rated = rated || f.Source == ULDSourceAirline
-		case f.Figure == FigureMaxCargoKg && f.Source == ULDSourceBooking && applies(f.Scope, plan.Deck):
+		case f.Figure == FigureMaxCargoKg && f.Source == ULDSourceBooking && applies(f.Scope, deck):
 			if cargoKg == 0 || f.Value < cargoKg {
 				cargoKg = f.Value
 			}
-		case f.Figure == "TARE_ALLOWANCE_KG" && f.Source == ULDSourceReference && f.Scope == "ANY":
+		case f.Figure == "TARE_ALLOWANCE_KG" && f.Source == ULDSourceReference && f.Scope == "ANY" && f.Verified:
 			allowanceKg = f.Value
 		}
 	}
@@ -492,10 +480,10 @@ func limits(plan *ULDPlan, u BuildUpULD) (grossKg int64, source string, rated bo
 }
 
 // CompleteBuildUp completes the build-up, closing it, when every check passes; else it is refused with every reason
-// (ErrBuildUpIncomplete) and stays a draft. The consolidation c is CLOSED; booking is what uses the booking's allowance;
-// lots are the lots on the ULD, each cleared by screening before the ULD completes.
-func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, booking BookingUse, lots map[CargoLotID]BuildUpLot, by string,
-	at time.Time) error {
+// (ErrBuildUpIncomplete) and stays a draft. The consolidation c is CLOSED; lots are the lots on the ULD, each cleared by
+// screening before the ULD completes. A ULD that is itself within its limits completes even when its booking as a
+// whole is over its allowance: that is the booking's load plan's to refuse (验收标准 八.2, 八.3).
+func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, lots map[CargoLotID]BuildUpLot, by string, at time.Time) error {
 	if x.state.Kind != ExecutionBuildUp {
 		return fmt.Errorf("%w: only a build-up is completed", ErrInvalidExecution)
 	}
@@ -561,7 +549,11 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, bo
 	}
 	var done BuildUpCompletion
 	if recorded && weighed {
-		limitKg, source, rated, cargoLimitKg, allowanceKg := limits(plan, u)
+		deck := plan.Deck
+		if in.PositionPending {
+			deck = "" // the position waits for the airline: every deck's limits apply
+		}
+		limitKg, source, rated, cargoLimitKg, allowanceKg := limits(plan, u, deck)
 		nets := u.NetsKg // 0 when the tare includes them
 		cargo := w.GrossKg - u.TareKg - nets
 		if !rated {
@@ -577,16 +569,6 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, bo
 		if cargoLimitKg > 0 && cargo > cargoLimitKg {
 			why = append(why, fmt.Sprintf("the cargo weight of %d kg is above the booking's limit of %d kg per ULD", cargo, cargoLimitKg))
 		}
-		if plan.BookingID != "" && !booking.InForce {
-			why = append(why, fmt.Sprintf("booking %s, which the ULD was planned against, is not in force", plan.BookingID))
-		}
-		allowance, stated, ok := grams(booking.Allowance)
-		if plan.BookingID != "" && booking.InForce && !ok {
-			why = append(why, fmt.Sprintf("booking %s's allowance is in a unit PHY does not convert", plan.BookingID))
-		} else if stated && scaled(booking.OthersCargoKg+cargo+booking.LooseKg, 1000) > allowance {
-			why = append(why, fmt.Sprintf("booking %s's cargo allowance of %s: %d kg on the ULDs completed, %d kg on this one and %d kg loose",
-				plan.BookingID, kgText(allowance), booking.OthersCargoKg, cargo, booking.LooseKg))
-		}
 		deducted, unverified := u.TareKg, false
 		if u.Owner == ULDOwnerForwarder {
 			if allowanceKg > 0 {
@@ -595,12 +577,8 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, bo
 				unverified = true
 			}
 		}
-		if !stated || plan.BookingID == "" {
-			allowance = -1
-		}
 		s, _ := b.Check()
-		done = BuildUpCompletion{ULDNo: u.No, CheckNo: s.No, WeighingNo: w.No, BookingID: plan.BookingID, AllowanceGrams: allowance,
-			OthersCargoKg: booking.OthersCargoKg, LooseKg: booking.LooseKg, ContourPassed: in.ContourPassed, Contour: in.Contour, PositionPending: in.PositionPending, SecuritySeal: in.SecuritySeal,
+		done = BuildUpCompletion{ULDNo: u.No, CheckNo: s.No, WeighingNo: w.No, ContourPassed: in.ContourPassed, Contour: in.Contour, PositionPending: in.PositionPending, SecuritySeal: in.SecuritySeal,
 			TagDestination: in.TagDestination, GrossKg: w.GrossKg, CargoKg: cargo, ChargeableKg: w.GrossKg - deducted - nets, DeductedTareKg: deducted,
 			AllowanceUnverified: unverified, LimitKg: limitKg, LimitSource: source, By: by, At: at.UTC()}
 	}
@@ -615,73 +593,61 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, bo
 	return nil
 }
 
-// grams adds up weights; stated is false when there are none, ok false when one is in a unit PHY does not convert.
-func grams(qs []kernel.Quantity) (total int64, stated, ok bool) {
-	for _, q := range qs {
-		g, ok := toGrams(q)
-		if !ok {
-			return 0, true, false
-		}
-		total = addCapped(total, g)
+// UnloadWeighed unloads packs of a ULD's line (V2.122; 验收标准 八.4) with their weight as weighed. The whole live line of
+// a line weighed by itself (MEASURED) reuses its weight, and weighed may be zero; any other unloading needs the
+// unloaded packs' weight, in the line's unit: a weight apportioned by pieces is not a weighed one. Unloading part of a
+// line, the reversal takes that weight and the line keeps the rest, which stays above zero. Unloading the whole line,
+// the reversal takes the line's live weight, the line's ledger closing exactly, and the weight as weighed must lie
+// within the tolerance tol of it (the greater of its basis points and its floor), else the weights do not close and
+// the unloading is refused: weigh again. The weight as weighed is kept on the reversal.
+func (x *LoadExecution) UnloadWeighed(lineNo int, packs int64, weighed kernel.Quantity, tol WeighingTolerance, reason ReversalReason, evidence Evidence,
+	lot *CargoLot, by string, at time.Time) error {
+	if x.state.Kind != ExecutionBuildUp {
+		return x.unload(lineNo, packs, reason, evidence, lot, by, at)
 	}
-	return total, len(qs) > 0, true
-}
-
-// kgText is a weight in grams written in kilograms, with its grams when there are any.
-func kgText(g int64) string {
-	if g%1000 == 0 {
-		return fmt.Sprintf("%d kg", g/1000)
+	if x.state.State == ExecutionClosed {
+		return fmt.Errorf("%w: a completed ULD is not unloaded line by line", ErrNotLoading)
 	}
-	return fmt.Sprintf("%d.%03d kg", g/1000, g%1000)
-}
-
-// BuildUpCargoKg is a completed build-up's cargo weight, 0 for any other execution.
-func (x *LoadExecution) BuildUpCargoKg() int64 {
-	if c := x.state.BuildUp.Completion; x.state.Kind == ExecutionBuildUp && x.state.State == ExecutionClosed && c != nil {
-		return c.CargoKg
+	if lineNo < 1 || lineNo > len(x.state.Lines) {
+		return fmt.Errorf("%w: line %d", ErrInvalidLoad, lineNo)
 	}
-	return 0
-}
-
-// LiveGrams is the weight of the execution's live packs in grams; ok is false when a line is in a unit PHY does not
-// convert.
-func (x *LoadExecution) LiveGrams() (int64, bool) {
-	var grams int64
-	for _, l := range x.state.Lines {
-		packs, weight, _ := x.lineLive(l.No)
-		if packs == 0 {
-			continue
+	line := x.state.Lines[lineNo-1]
+	live, weight, _ := x.lineLive(lineNo)
+	whole := packs == live
+	unit := line.GrossWeight.Unit
+	switch {
+	case weighed == (kernel.Quantity{}):
+		if !whole || line.Basis != BasisMeasured {
+			return fmt.Errorf("%w: packs unloaded from a ULD are weighed: give their weight in %s (only a whole line weighed by itself reuses its own)",
+				ErrInvalidLoad, unit)
 		}
-		g, ok := toGrams(kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: weight})
-		if !ok {
-			return 0, false
+	case weighed.Unit != unit || weighed.Amount < 1:
+		return fmt.Errorf("%w: the unloaded packs' weight in the line's unit, %s", ErrInvalidLoad, unit)
+	case !whole && weighed.Amount >= weight:
+		return fmt.Errorf("%w: %d %s weighed of the line's %d %s live leaves nothing for the %d packs that stay: the weights do not close; weigh again",
+			ErrInvalidLoad, weighed.Amount, unit, weight, unit, live-packs)
+	case whole:
+		g, ok1 := toGrams(weighed)
+		lg, ok2 := toGrams(kernel.Quantity{Unit: unit, Amount: weight})
+		if !ok1 || !ok2 {
+			return fmt.Errorf("%w: line %d is weighed in %s, which PHY does not convert", ErrInvalidLoad, lineNo, unit)
 		}
-		grams = addCapped(grams, g)
+		tolerance := max(lg/MaxToleranceBP*tol.BasisPoints+lg%MaxToleranceBP*tol.BasisPoints/MaxToleranceBP, scaled(tol.FloorKg, 1000))
+		if diff := g - lg; diff > tolerance || -diff > tolerance {
+			return fmt.Errorf("%w: the %d packs weigh %d %s, the line's %d %s beyond the tolerance of %d g: the weights do not close; weigh again",
+				ErrInvalidLoad, packs, weighed.Amount, unit, weight, unit, tolerance)
+		}
 	}
-	return grams, true
-}
-
-// LooseKg is the loose cargo still planned: the live houses' planned gross less what is live on the consolidation's
-// build-ups (not cancelled), in kilograms rounded up, never below 0; ok is false when a weight is in a unit PHY does not
-// convert.
-func LooseKg(houses []CargoScope, buildUps []*LoadExecution) (int64, bool) {
-	var planned, built int64
-	for _, h := range houses {
-		g, ok := toGrams(h.GrossWeight)
-		if !ok && h.GrossWeight != (kernel.Quantity{}) {
-			return 0, false
-		}
-		planned = addCapped(planned, g)
+	n := len(x.state.Reversals)
+	if err := x.unload(lineNo, packs, reason, evidence, lot, by, at); err != nil {
+		return err
 	}
-	for _, x := range buildUps {
-		if x.state.Kind != ExecutionBuildUp || x.state.State == ExecutionCancelled {
-			continue
+	if weighed != (kernel.Quantity{}) && len(x.state.Reversals) == n+1 {
+		r := &x.state.Reversals[n]
+		r.Weighed = weighed
+		if !whole {
+			r.GrossWeight.Amount = weighed.Amount
 		}
-		g, ok := x.LiveGrams()
-		if !ok {
-			return 0, false
-		}
-		built = addCapped(built, g)
 	}
-	return (max(planned-built, 0) + 999) / 1000, true
+	return nil
 }

@@ -2,8 +2,6 @@ package phy
 
 import (
 	"context"
-	"errors"
-	"fmt"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/application"
@@ -44,26 +42,11 @@ func (m *Module) AcceptBuildUpWeighing(ctx context.Context, cmd api.AcceptBuildU
 }
 
 func (m *Module) CompleteBuildUp(ctx context.Context, cmd api.CompleteBuildUp) (api.Receipt, error) {
-	r, err := application.CompleteBuildUp{Deps: m.deps(cmd.TenantID, cmd.CommandID), ULDs: m.ulds}.Handle(ctx, application.CompleteBuildUpCommand{
+	r, err := application.CompleteBuildUp{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.CompleteBuildUpCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
 		ContourPassed:    cmd.ContourPassed, Contour: cmd.Contour, PositionPending: cmd.PositionPending, SecuritySeal: cmd.SecuritySeal,
 		TagDestination: cmd.TagDestination, Tag: evidence(cmd.Tag)})
 	return toReceipt(r, err)
-}
-
-// BookingAllowance asks the composition root for a booking's allowance; a refusal or a booking it does not find is the
-// booking not in force.
-func (u uldLimits) BookingAllowance(ctx context.Context, tenant domain.TenantID, consolidation domain.ConsolidationID,
-	booking string) (application.BookingAllowance, error) {
-	got, err := u.ResolveBookingAllowance(ctx, api.ResolveBookingAllowance{TenantID: string(tenant), ConsolidationID: string(consolidation),
-		BookingID: booking})
-	if errors.Is(err, api.ErrNotFound) {
-		return application.BookingAllowance{}, nil
-	}
-	if err != nil {
-		return application.BookingAllowance{}, fmt.Errorf("booking %s's allowance: %w", booking, err)
-	}
-	return application.BookingAllowance{InForce: got.InForce, Allowance: got.Allowance, Bookings: got.Bookings}, nil
 }
 
 // buildUpView is a build-up's records, nil for another execution.

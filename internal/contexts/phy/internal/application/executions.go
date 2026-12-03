@@ -208,6 +208,9 @@ type RecordCargoUnloadedCommand struct {
 	Packs    int64
 	Reason   phy.ReversalReason
 	Evidence phy.Evidence
+	// GrossWeight (V2.122) is the unloaded packs' weight as weighed, which a ULD's line needs (UnloadWeighed); left out
+	// of the hash when zero, so a tender's or stuffing's command hashes as before.
+	GrossWeight kernel.Quantity `json:",omitzero"`
 }
 
 // RecordCargoUnloaded reverses packs of a load line. After the execution, the house's membership ledger is
@@ -237,7 +240,18 @@ func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCo
 				return 0, nil, err
 			}
 		}
-		if err = x.Unload(c.LineNo, c.Packs, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt); err != nil {
+		if x.State().Kind == phy.ExecutionBuildUp && c.GrossWeight != (kernel.Quantity{}) {
+			// the tolerance a whole line's weighing closes within: PHY's settings in force (phy.P3, phy.P4)
+			tol, _, err := h.TolerancesNow(txCtx, c.Scope.TenantID, c.OccurredAt)
+			if err != nil {
+				return 0, nil, err
+			}
+			err = x.UnloadWeighed(c.LineNo, c.Packs, c.GrossWeight, phy.WeighingTolerance{BasisPoints: tol.BuildUpPercent, FloorKg: tol.BuildUpFloorKg,
+				Version: tol.Version}, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
+			if err != nil {
+				return 0, nil, err
+			}
+		} else if err = x.Unload(c.LineNo, c.Packs, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt); err != nil {
 			return 0, nil, err
 		}
 		if watch == nil {

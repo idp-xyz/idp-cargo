@@ -261,7 +261,11 @@ type RecordCargoUnloaded struct {
 	Packs            int64
 	Reason           string
 	Evidence         Evidence
-	OccurredAt       time.Time
+	// GrossWeight (V2.122) is the unloaded packs' weight as weighed, in the line's unit: packs unloaded from a ULD need it,
+	// unless they are the whole of a line weighed by itself; the whole of a line closes with its weight within PHY's
+	// weighing tolerance. Not given for a tender or a stuffing.
+	GrossWeight kernel.Quantity `json:",omitzero"`
+	OccurredAt  time.Time
 }
 
 // PlaceLoadExecutionOnHold holds an execution: DG_QUERY, CUSTOMS_HOLD, OVERWEIGHT or DAMAGE, with evidence.
@@ -556,6 +560,7 @@ type Reversal struct {
 	Packs       int64
 	GrossWeight kernel.Quantity
 	Volume      kernel.Quantity
+	Weighed     kernel.Quantity `json:",omitzero"` // a ULD's unloaded packs as weighed (V2.122)
 	Reason      string
 	Evidence    Evidence
 	ReversedAt  time.Time
@@ -643,7 +648,7 @@ type LoadExecution struct {
 	Facility        Facility
 	LoadUnitNo      int // the container a STUFFING fills (PHY V0.3)
 	State           string
-	TenderedPacks   int64
+	TenderedPacks   int64 // a tender's or stuffing's live packs; a build-up's none: its packs are staged until handed over (V2.124)
 	OpenedAt        time.Time
 	StartedAt       time.Time
 	ClosedAt        time.Time

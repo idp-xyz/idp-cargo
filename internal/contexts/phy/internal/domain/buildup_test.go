@@ -5,14 +5,19 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // builtUp returns a CLOSED air consolidation with SH-1 attached (6 cartons, 300 kg) and the plan's PMC (unit 1), the
 // house's live entry, its lot received at the warehouse, weighed at 300 kg and screened, and a loading build-up of the
 // PMC with the 6 cartons on it.
 func builtUp(t *testing.T, plan ULDPlan) (*Consolidation, *LoadExecution) {
+	t.Helper()
+	c, x, _ := builtUpLot(t, plan)
+	return c, x
+}
+
+// builtUpLot is builtUp with the lot.
+func builtUpLot(t *testing.T, plan ULDPlan) (*Consolidation, *LoadExecution, *CargoLot) {
 	t.Helper()
 	c := airConsol(t, "C-A")
 	m, _ := NewMembership("T", "SH-1")
@@ -41,7 +46,7 @@ func builtUp(t *testing.T, plan ULDPlan) (*Consolidation, *LoadExecution) {
 		x.Load(LoadLine{Packs: 6, Evidence: ev("BUILD-1", t0.Add(3*time.Hour))}, c, lot, live, LotLoad{}, 0, "ops", t0.Add(3*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
-	return c, x
+	return c, x, lot
 }
 
 // pmcRated is a PMC planned on the main deck with the airline's verified maximum gross of 6,804 kg, the booking's per-ULD
@@ -179,7 +184,7 @@ func TestBuildUpRecordsAndWeighing(t *testing.T) {
 }
 
 // complete records the ULD, a passed check and a weighing of gross, and completes with the booking use given.
-func complete(t *testing.T, plan ULDPlan, u BuildUpULD, gross int64, booking BookingUse, in CompletionInput) (*LoadExecution, error) {
+func complete(t *testing.T, plan ULDPlan, u BuildUpULD, gross int64, in CompletionInput) (*LoadExecution, error) {
 	t.Helper()
 	c, x := builtUp(t, plan)
 	if _, err := x.RecordBuildUp(c, u, "ops", at4); err != nil {
@@ -191,7 +196,7 @@ func complete(t *testing.T, plan ULDPlan, u BuildUpULD, gross int64, booking Boo
 	if _, err := x.WeighBuildUp(gross, "SCALE-1", ev("T", at4), WeighingTolerance{BasisPoints: 10_000}, whole, "ops", at4); err != nil {
 		t.Fatal(err)
 	}
-	return x, x.CompleteBuildUp(mustConsol(t, x, plan), in, booking, whole, "ops", at4)
+	return x, x.CompleteBuildUp(mustConsol(t, x, plan), in, whole, "ops", at4)
 }
 
 // mustConsol is the build-up's consolidation as builtUp made it (the plan's ULD is all it needs).
@@ -210,8 +215,7 @@ func mustConsol(t *testing.T, x *LoadExecution, plan ULDPlan) *Consolidation {
 }
 
 func TestCompleteBuildUp(t *testing.T) {
-	booked := BookingUse{InForce: true, Allowance: []kernel.Quantity{kg(6000)}, OthersCargoKg: 5000}
-	x, err := complete(t, pmcRated(), pmcULD, 425, booked, tagIn)
+	x, err := complete(t, pmcRated(), pmcULD, 425, tagIn)
 	if err != nil {
 		t.Fatalf("a complete PMC: %v", err)
 	}
@@ -219,7 +223,7 @@ func TestCompleteBuildUp(t *testing.T) {
 	// cargo 425 - 110 - 15 = 300; the airline's ULD deducts its whole tare; the lowest total-gross limit is the booking's 6,800
 	if x.Current() != ExecutionClosed || done.CargoKg != 300 || done.ChargeableKg != 300 || done.DeductedTareKg != 110 || done.AllowanceUnverified ||
 		done.LimitKg != 6800 || done.LimitSource != ULDSourceBooking || x.State().CloseEvidence.Source != EvidenceULDTag ||
-		x.State().CloseEvidence.Reference != "PMC12345MU" || x.BuildUpCargoKg() != 300 {
+		x.State().CloseEvidence.Reference != "PMC12345MU" {
 		t.Fatalf("the completion: %+v %+v", done, x.State().CloseEvidence)
 	}
 	if err = x.Unload(1, 1, ReversalMisloaded, ev("U", at4), nil, "ops", at4); !errors.Is(err, ErrNotLoading) {
@@ -228,7 +232,7 @@ func TestCompleteBuildUp(t *testing.T) {
 	// straps and dunnage count as cargo, the nets do not: 300 + 110 + 10 + 5 = 425 expected, cargo 425 - 110 - 10 = 305
 	strapped := pmcULD
 	strapped.NetsKg, strapped.StrapsKg = 10, 5
-	if x, err = complete(t, pmcRated(), strapped, 425, booked, tagIn); err != nil {
+	if x, err = complete(t, pmcRated(), strapped, 425, tagIn); err != nil {
 		t.Fatal(err)
 	}
 	if c := x.State().BuildUp.Completion; c.CargoKg != 305 || c.ChargeableKg != 305 {
@@ -237,7 +241,7 @@ func TestCompleteBuildUp(t *testing.T) {
 	// a forwarder's ULD deducts at most the tare allowance: 110 kg of tare, 100 kg deducted
 	own := pmcULD
 	own.Owner = ULDOwnerForwarder
-	if x, err = complete(t, pmcRated(), own, 425, booked, tagIn); err != nil {
+	if x, err = complete(t, pmcRated(), own, 425, tagIn); err != nil {
 		t.Fatal(err)
 	}
 	if c := x.State().BuildUp.Completion; c.DeductedTareKg != 100 || c.ChargeableKg != 310 || c.CargoKg != 300 || c.AllowanceUnverified {
@@ -246,7 +250,7 @@ func TestCompleteBuildUp(t *testing.T) {
 	// without an allowance in the reference data: the actual tare, marked unverified
 	noAllowance := pmcRated()
 	noAllowance.Figures = append(noAllowance.Figures[:1], noAllowance.Figures[2:]...)
-	if x, err = complete(t, noAllowance, own, 425, booked, tagIn); err != nil {
+	if x, err = complete(t, noAllowance, own, 425, tagIn); err != nil {
 		t.Fatal(err)
 	}
 	if c := x.State().BuildUp.Completion; c.DeductedTareKg != 110 || !c.AllowanceUnverified {
@@ -255,38 +259,34 @@ func TestCompleteBuildUp(t *testing.T) {
 }
 
 func TestABuildUpStaysADraftWithItsReasons(t *testing.T) {
-	booked := BookingUse{InForce: true, Allowance: []kernel.Quantity{kg(6000)}}
 	unrated := pmcRated()
 	unrated.Figures = []ULDFigure{unrated.Figures[0]} // the reference's unverified 6,804 kg alone
 	marked := pmcULD
 	marked.MarkedMaxGrossKg = 420
 	for name, tc := range map[string]struct {
-		plan    ULDPlan
-		u       BuildUpULD
-		gross   int64
-		booking BookingUse
-		in      CompletionInput
-		says    string
+		plan  ULDPlan
+		u     BuildUpULD
+		gross int64
+		in    CompletionInput
+		says  string
 	}{
-		"above the lowest gross limit, the marked one": {pmcRated(), marked, 425, booked, tagIn, "MARKED limit of 420 kg"},
-		"no rated maximum gross":                       {unrated, pmcULD, 425, booked, tagIn, "no rated maximum gross"},
-		"the booking not in force":                     {pmcRated(), pmcULD, 425, BookingUse{}, tagIn, "booking BK-1, which the ULD was planned against, is not in force"},
-		"the contour check failed":                     {pmcRated(), pmcULD, 425, booked, CompletionInput{TagDestination: "JFK", Tag: tagIn.Tag}, "contour check failed"},
-		"the booking's allowance exceeded":             {pmcRated(), pmcULD, 425, BookingUse{InForce: true, Allowance: []kernel.Quantity{kg(4000), kg(2000)}, OthersCargoKg: 5600, LooseKg: 200}, tagIn, "cargo allowance of 6000 kg"},
+		"above the lowest gross limit, the marked one": {pmcRated(), marked, 425, tagIn, "MARKED limit of 420 kg"},
+		"no rated maximum gross":                       {unrated, pmcULD, 425, tagIn, "no rated maximum gross"},
+		"the contour check failed":                     {pmcRated(), pmcULD, 425, CompletionInput{TagDestination: "JFK", Tag: tagIn.Tag}, "contour check failed"},
 		"above the booking's cargo limit per ULD": {func() ULDPlan {
 			p := pmcRated()
 			p.Figures[4].Value = 250
 			return p
-		}(), pmcULD, 425, booked, tagIn, "booking's limit of 250 kg per ULD"},
+		}(), pmcULD, 425, tagIn, "booking's limit of 250 kg per ULD"},
 	} {
-		x, err := complete(t, tc.plan, tc.u, tc.gross, tc.booking, tc.in)
+		x, err := complete(t, tc.plan, tc.u, tc.gross, tc.in)
 		if !errors.Is(err, ErrBuildUpIncomplete) || !strings.Contains(err.Error(), tc.says) || x.Current() == ExecutionClosed {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// a fresh build-up: every missing step named at once
 	c, x := builtUp(t, pmcRated())
-	err := x.CompleteBuildUp(c, tagIn, booked, whole, "ops", at4)
+	err := x.CompleteBuildUp(c, tagIn, whole, "ops", at4)
 	for _, says := range []string{"ULD is not recorded", "serviceability check is not made", "not weighed"} {
 		if !errors.Is(err, ErrBuildUpIncomplete) || !strings.Contains(err.Error(), says) {
 			t.Errorf("%q in %v", says, err)
@@ -302,13 +302,13 @@ func TestABuildUpStaysADraftWithItsReasons(t *testing.T) {
 	if _, err = x.RecordServiceabilityCheck(false, "a torn net", ev("SVC", at4), "ops", at4); err != nil {
 		t.Fatal(err)
 	}
-	err = x.CompleteBuildUp(c, tagIn, booked, whole, "ops", at4)
+	err = x.CompleteBuildUp(c, tagIn, whole, "ops", at4)
 	for _, says := range []string{"500 kg against 425 kg expected", "serviceability check failed: a torn net"} {
 		if !errors.Is(err, ErrBuildUpIncomplete) || !strings.Contains(err.Error(), says) {
 			t.Errorf("%q in %v", says, err)
 		}
 	}
-	if err = x.CompleteBuildUp(c, tagIn, booked, map[CargoLotID]BuildUpLot{"L-1": {Received: 6}}, "ops", at4); !errors.Is(err, ErrBuildUpIncomplete) ||
+	if err = x.CompleteBuildUp(c, tagIn, map[CargoLotID]BuildUpLot{"L-1": {Received: 6}}, "ops", at4); !errors.Is(err, ErrBuildUpIncomplete) ||
 		!strings.Contains(err.Error(), "lot L-1 is not cleared by screening") {
 		t.Errorf("a lot not cleared: %v", err)
 	}
@@ -316,21 +316,83 @@ func TestABuildUpStaysADraftWithItsReasons(t *testing.T) {
 	if _, err = x.RecordBuildUp(c, pmcULD, "ops", at4); err != nil {
 		t.Fatal(err)
 	}
-	if err = x.CompleteBuildUp(c, tagIn, booked, whole, "ops", at4); !errors.Is(err, ErrBuildUpIncomplete) || !strings.Contains(err.Error(), "weigh it again") {
+	if err = x.CompleteBuildUp(c, tagIn, whole, "ops", at4); !errors.Is(err, ErrBuildUpIncomplete) || !strings.Contains(err.Error(), "weigh it again") {
 		t.Errorf("a stale weighing: %v", err)
 	}
-	if err = x.CompleteBuildUp(c, CompletionInput{ContourPassed: true, TagDestination: "jfk", Tag: tagIn.Tag}, booked, whole, "ops", at4); !errors.Is(err, ErrInvalidBuildUp) {
+	if err = x.CompleteBuildUp(c, CompletionInput{ContourPassed: true, TagDestination: "jfk", Tag: tagIn.Tag}, whole, "ops", at4); !errors.Is(err, ErrInvalidBuildUp) {
 		t.Errorf("a destination out of form: %v", err)
 	}
 }
 
-func TestLooseCargoIsWhatNoULDHolds(t *testing.T) {
-	_, x := builtUp(t, pmcRated())
-	houses := []CargoScope{{Packs: 6, GrossWeight: kg(300)}, {Packs: 4, GrossWeight: kg(200)}}
-	if loose, ok := LooseKg(houses, []*LoadExecution{x}); !ok || loose != 200 {
-		t.Fatalf("loose: %d %v", loose, ok)
+// V2.122 (验收标准 八.2): a ULD within its own limits completes whatever its booking as a whole carries; the position
+// waiting for the airline brings every deck's limits in; only a verified tare allowance caps a forwarder's tare, whose
+// nets are recorded apart; a ULD holding packs is not given up.
+func TestTheULDItselfIsChecked(t *testing.T) {
+	// planned on the main deck; the booking's lower-deck limit of 400 kg counts once the position waits
+	plan := pmcRated()
+	plan.Figures = append(plan.Figures, ULDFigure{Source: ULDSourceBooking, Figure: "MAX_GROSS_KG", Scope: "LOWER_DECK", Value: 400, Reference: "v1/line1",
+		Verified: true, Basis: "下舱板位"})
+	if _, err := complete(t, plan, pmcULD, 425, tagIn); err != nil {
+		t.Fatalf("on the main deck: %v", err)
 	}
-	if err := x.Cancel("not that one", "ops", at4); !errors.Is(err, ErrInvalidExecution) {
+	pending := tagIn
+	pending.PositionPending = true
+	if _, err := complete(t, plan, pmcULD, 425, pending); !errors.Is(err, ErrBuildUpIncomplete) || !strings.Contains(err.Error(), "BOOKING limit of 400 kg") {
+		t.Fatalf("the position waiting: %v", err)
+	}
+	// an allowance not verified caps nothing: the actual tare, marked unverified
+	unverified := pmcRated()
+	unverified.Figures[1].Verified = false
+	own := pmcULD
+	own.Owner = ULDOwnerForwarder
+	x, err := complete(t, unverified, own, 425, tagIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := x.State().BuildUp.Completion; c.DeductedTareKg != 110 || !c.AllowanceUnverified {
+		t.Fatalf("an unverified allowance: %+v", c)
+	}
+	c, y := builtUp(t, pmcRated())
+	withNets := own
+	withNets.TareIncludesNets, withNets.NetsKg = true, 0
+	if _, err = y.RecordBuildUp(c, withNets, "ops", at4); !errors.Is(err, ErrInvalidBuildUp) {
+		t.Fatalf("a forwarder's tare with its nets: %v", err)
+	}
+	if err = y.Cancel("not that one", "ops", at4); !errors.Is(err, ErrInvalidExecution) {
 		t.Fatalf("a build-up with packs given up: %v", err)
+	}
+}
+
+// V2.122 (验收标准 八.4): packs unloaded from a ULD are weighed; the whole of a line weighed by itself reuses its weight;
+// a part takes its weight and leaves the rest; the whole of an apportioned line closes within the tolerance.
+func TestPacksUnloadedFromAULDAreWeighed(t *testing.T) {
+	_, x, lot := builtUpLot(t, pmcRated()) // one line of 6 cartons apportioned from the lot's 300 kg
+	if err := x.Unload(1, 2, ReversalMisloaded, ev("U", at4), lot, "ops", at4); !errors.Is(err, ErrInvalidLoad) {
+		t.Fatalf("unloaded by pieces: %v", err)
+	}
+	if err := x.UnloadWeighed(1, 2, kg(300), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); !errors.Is(err, ErrInvalidLoad) {
+		t.Fatalf("2 of 6 packs weighing the whole line: %v", err)
+	}
+	if err := x.UnloadWeighed(1, 2, kg(110), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if r := x.State().Reversals[0]; r.GrossWeight != kg(110) || r.Weighed != kg(110) {
+		t.Fatalf("a part weighed: %+v", r)
+	}
+	if p, w, _ := x.LineLive(1); p != 4 || w != 190 {
+		t.Fatalf("what stays: %d packs, %d kg", p, w)
+	}
+	// the 4 that stay: 190 kg estimated; 200 kg weighed is within 2% and 5 kg (5 kg here), 196 kg is not beyond either
+	if err := x.UnloadWeighed(1, 4, kg(200), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); !errors.Is(err, ErrInvalidLoad) {
+		t.Fatalf("the whole line weighed beyond the tolerance: %v", err)
+	}
+	if err := x.UnloadWeighed(1, 4, kg(194), p3Floor, ReversalMisloaded, ev("U", at4), lot, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if r := x.State().Reversals[1]; r.GrossWeight != kg(190) || r.Weighed != kg(194) {
+		t.Fatalf("the whole line: the ledger closes on its live weight, the weighing kept: %+v", r)
+	}
+	if p, w, _ := x.LineLive(1); p != 0 || w != 0 {
+		t.Fatalf("nothing stays: %d packs, %d kg", p, w)
 	}
 }

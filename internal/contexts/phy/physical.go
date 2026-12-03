@@ -100,7 +100,8 @@ func (m *Module) RecordCargoLoaded(ctx context.Context, cmd api.RecordCargoLoade
 func (m *Module) RecordCargoUnloaded(ctx context.Context, cmd api.RecordCargoUnloaded) (api.Receipt, error) {
 	r, err := application.RecordCargoUnloaded{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.RecordCargoUnloadedCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
-		LineNo:           cmd.LineNo, Packs: cmd.Packs, Reason: domain.ReversalReason(cmd.Reason), Evidence: evidence(cmd.Evidence)})
+		LineNo:           cmd.LineNo, Packs: cmd.Packs, Reason: domain.ReversalReason(cmd.Reason), Evidence: evidence(cmd.Evidence),
+		GrossWeight: cmd.GrossWeight})
 	return toReceipt(r, err)
 }
 
@@ -307,6 +308,9 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 		TenderedPacks: x.Tendered(),
 		OpenedAt:      st.OpenedAt, StartedAt: st.StartedAt, ClosedAt: st.ClosedAt, CancelledBy: st.CancelledBy, CancelledAt: st.CancelledAt,
 		CancelReason: st.CancelReason, Reworks: reworkViews(st.Reworks), BuildUp: buildUpView(st)}
+	if st.Kind == domain.ExecutionBuildUp {
+		out.TenderedPacks = 0 // staged on the ULD, not tendered (the review of V2.122)
+	}
 	if !st.ClosedAt.IsZero() {
 		out.CloseEvidence = evidenceView(st.CloseEvidence)
 	}
@@ -322,7 +326,7 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 		out.Lines = append(out.Lines, line)
 	}
 	for _, v := range st.Reversals {
-		out.Reversals = append(out.Reversals, api.Reversal{ReversalNo: v.No, LineNo: v.LineNo, Packs: v.Packs, GrossWeight: v.GrossWeight, Volume: v.Volume,
+		out.Reversals = append(out.Reversals, api.Reversal{ReversalNo: v.No, LineNo: v.LineNo, Packs: v.Packs, GrossWeight: v.GrossWeight, Volume: v.Volume, Weighed: v.Weighed,
 			Reason: string(v.Reason), Evidence: evidenceView(v.Evidence), ReversedAt: v.At, EnteredAt: v.EnteredAt})
 	}
 	for _, h := range st.Holds {

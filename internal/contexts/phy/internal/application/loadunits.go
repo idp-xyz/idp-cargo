@@ -22,8 +22,6 @@ type Equipment interface {
 // booking that the deck and contour asked for do not tell apart.
 type ULDLimits interface {
 	ULDLimits(ctx context.Context, tenant phy.TenantID, consolidation phy.ConsolidationID, ask ULDAsk) (phy.ULDPlan, error)
-	// BookingAllowance answers a booking's allowance when a ULD planned against it completes (V2.122).
-	BookingAllowance(ctx context.Context, tenant phy.TenantID, consolidation phy.ConsolidationID, booking string) (BookingAllowance, error)
 }
 
 // ULDAsk is what a ULD's plan asks for: its type, and the deck, contour, booking and capacity line when named.

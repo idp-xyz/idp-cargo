@@ -15,6 +15,7 @@ import (
 	bentorepo "go.idp.xyz/idp-bento-go/repository"
 	app "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/application"
 	phy "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // ExecutionStore loads and writes load executions. Load locks the execution row FOR UPDATE.
@@ -75,6 +76,7 @@ type reversalRow struct {
 	Packs       int64     `json:"packs"`
 	GrossWeight int64     `json:"gross_weight"`
 	Volume      *int64    `json:"volume"`
+	Weighed     *int64    `json:"weighed_weight"`
 	Reason      string    `json:"reason"`
 	ReversedBy  string    `json:"reversed_by"`
 	ReversedAt  time.Time `json:"reversed_at"`
@@ -216,6 +218,9 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 			Reason: phy.ReversalReason(x.Reason), Evidence: x.evidence(), By: x.ReversedBy, At: utc(x.ReversedAt), EnteredAt: utc(x.EnteredAt)}
 		if x.Volume != nil {
 			r.Volume = quantity(volumes[x.LineNo], *x.Volume)
+		}
+		if x.Weighed != nil {
+			r.Weighed = quantity(weights[x.LineNo], *x.Weighed)
 		}
 		st.Reversals = append(st.Reversals, r)
 	}
@@ -651,11 +656,15 @@ func insertExecutionFacts(ctx context.Context, q bentopg.Executor, x *phy.LoadEx
 		if r.Volume.Unit != "" {
 			volume = r.Volume.Amount
 		}
+		var weighed any // a ULD's packs as weighed (V2.122); NULL for every other reversal
+		if r.Weighed != (kernel.Quantity{}) {
+			weighed = r.Weighed.Amount
+		}
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,volume,reason,
-            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,reversed_by,reversed_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			tenant, id, r.No, r.LineNo, r.Packs, r.GrossWeight.Amount, volume, string(r.Reason), ev.Source, ev.Reference, orNull(ev.SHA256),
-			ev.OccurredAt, r.By, r.At, r.EnteredAt); err != nil {
+			ev.OccurredAt, r.By, r.At, r.EnteredAt, weighed); err != nil {
 			return err
 		}
 	}

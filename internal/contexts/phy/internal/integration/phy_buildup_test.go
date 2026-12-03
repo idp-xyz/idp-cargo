@@ -20,10 +20,10 @@ import (
 
 // V2.122, stage 5: the build-up of a ULD and its completion on PostgreSQL.
 
-func (f *fixture) buildUpModule(t *testing.T, allowanceKg int64) *phymodule.Module {
+func (f *fixture) buildUpModule(t *testing.T, lowerDeckKg int64) *phymodule.Module {
 	t.Helper()
 	m, err := phymodule.New(f.db, f.ful, policy{}, phymodule.WithLocations(locationStub{}), phymodule.WithEquipment(equipmentStub{}),
-		phymodule.WithULDLimits(uldStub{f: f, t: t, booked: true, allowanceKg: allowanceKg}))
+		phymodule.WithULDLimits(uldStub{f: f, t: t, booked: true, lowerDeckKg: lowerDeckKg}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,13 +33,13 @@ func (f *fixture) buildUpModule(t *testing.T, allowanceKg int64) *phymodule.Modu
 // buildUpDay is the air consolidation C-1 (PVG-JFK) with two PMCs planned against the booking BK-1 (units 1 and 2,
 // main deck: the airline's 6,804 kg, the booking's 6,800 kg gross and 6,680 kg cargo), SH-1 and SH-2 attached and C-1
 // CLOSED at revision 4; their lots L-1 and L-2 of 6 cartons received at the warehouse, weighed at 300 kg and 1 m³,
-// screened and completed; and the build-up X-B1 of unit 1 loading L-1's 6 cartons (revision 3). The booking's whole
-// cargo allowance is allowanceKg.
-func buildUpDay(t *testing.T, allowanceKg int64) *fixture {
+// screened and completed; and the build-up X-B1 of unit 1 loading L-1's 6 cartons (revision 3). lowerDeckKg is the
+// booking's gross limit on the lower deck too (0: none).
+func buildUpDay(t *testing.T, lowerDeckKg int64) *fixture {
 	t.Helper()
 	ctx := context.Background()
 	f := newFixture(t)
-	f.module = f.buildUpModule(t, allowanceKg)
+	f.module = f.buildUpModule(t, lowerDeckKg)
 	f.create(t, "C-1")
 	for i := range 2 {
 		ok(t, int64(2+i))(f.module.PlanLoadUnit(ctx, api.PlanLoadUnit{CommandID: fmt.Sprint("plan-", i), TenantID: f.tenant, ActorID: "ops-1",
@@ -98,6 +98,7 @@ func (f *fixture) weighULD(command, x string, expected, gross int64) api.WeighBu
 		Scale: "WH-1 platform scale", Ticket: evidence(command, f.at.Add(at4h)), OccurredAt: f.at.Add(at4h)}
 }
 
+// completeULD completes X with its position waiting for the airline.
 func (f *fixture) completeULD(command, x string, expected int64) api.CompleteBuildUp {
 	return api.CompleteBuildUp{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", ExecutionID: x, ExpectedRevision: expected, ContourPassed: true,
 		Contour: "Q7", PositionPending: true, TagDestination: "JFK", Tag: api.Evidence{Source: "PHOTO", Reference: "TAG-" + x, OccurredAt: f.at.Add(at4h)},
@@ -119,7 +120,7 @@ func (f *fixture) readyULD(t *testing.T, x, number string, gross int64) {
 // reopened.
 func TestBuildUpOnPostgres(t *testing.T) {
 	ctx := context.Background()
-	f := buildUpDay(t, 6000)
+	f := buildUpDay(t, 0)
 	if _, err := f.module.OpenLoadExecution(ctx, api.OpenLoadExecution{CommandID: "open-again", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B9",
 		ConsolidationID: "C-1", Kind: api.ExecutionBuildUp, Facility: warehouse, LoadUnitNo: 1, OccurredAt: f.at.Add(at4h)}); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("a second build-up of unit 1: %v", err)
@@ -189,7 +190,7 @@ func TestBuildUpOnPostgres(t *testing.T) {
 // refused with it and a failed check, the reasons listed; accepted and checked again, the ULD completes.
 func TestABuildUpStaysADraft(t *testing.T) {
 	ctx := context.Background()
-	f := buildUpDay(t, 6000)
+	f := buildUpDay(t, 0)
 	ok(t, 4)(f.module.RecordBuildUpULD(ctx, f.recordULD("uld-1", "X-B1", 3, "PMC12345MU")))
 	ok(t, 5)(f.module.RecordServiceabilityCheck(ctx, f.checkULD("check-1", "X-B1", 4, false, "a torn net")))
 	if r := ok(t, 6)(f.module.WeighBuildUp(ctx, f.weighULD("weigh-1", "X-B1", 5, 500))); r.ItemNo != 1 {
@@ -214,50 +215,127 @@ func TestABuildUpStaysADraft(t *testing.T) {
 	}
 }
 
-// TestTheBookingsAllowance: the booking allows 550 kg of cargo in all. While SH-2 is still loose (300 kg planned), the
-// PMC with SH-1 (300 kg) is refused: 300 on it and 300 loose. Once SH-2 is on the second PMC nothing is loose: the first
-// completes, the second is refused (300 completed and 300 on it).
-func TestTheBookingsAllowance(t *testing.T) {
+// TestTheULDIsCheckedByItself (验收标准 八.2): the booking also limits a ULD on the lower deck to 400 kg. With its
+// position waiting for the airline every deck's limit applies, and the PMC at 425 kg is refused; placed on the main
+// deck it completes under 6,800 kg. The booking's whole allowance is not the completion's: the two PMCs complete at
+// once. Until the ULDs are handed over (V2.124) the consolidation is not reconciled, by PHY or past it.
+func TestTheULDIsCheckedByItself(t *testing.T) {
 	ctx := context.Background()
-	f := buildUpDay(t, 550)
-	f.readyULD(t, "X-B1", "PMC12345MU", 425)
-	if _, err := f.module.CompleteBuildUp(ctx, f.completeULD("complete-1", "X-B1", 6)); !errors.Is(err, api.ErrRejected) ||
-		!strings.Contains(err.Error(), "booking BK-1's cargo allowance of 550 kg: 0 kg on the ULDs completed, 300 kg on this one and 300 kg loose") {
-		t.Fatalf("the allowance with the loose cargo: %v", err)
-	}
-	f.openBuildUp(t, "X-B2", 2, "L-2")
-	f.readyULD(t, "X-B2", "PMC12346MU", 425)
-	ok(t, 7)(f.module.CompleteBuildUp(ctx, f.completeULD("complete-1b", "X-B1", 6)))
-	if _, err := f.module.CompleteBuildUp(ctx, f.completeULD("complete-2", "X-B2", 6)); !errors.Is(err, api.ErrRejected) ||
-		!strings.Contains(err.Error(), "300 kg on the ULDs completed, 300 kg on this one and 0 kg loose") {
-		t.Fatalf("the second PMC beyond the allowance: %v", err)
-	}
-}
-
-// TestTwoULDsCompleteOneAtATime: the booking allows 500 kg; each PMC alone (300 kg) is within it, both are not. Two
-// completions at once: the consolidation's lock lets one through and the other, waiting behind it, sees it and is refused.
-func TestTwoULDsCompleteOneAtATime(t *testing.T) {
-	ctx := context.Background()
-	f := buildUpDay(t, 500)
+	f := buildUpDay(t, 400)
 	f.openBuildUp(t, "X-B2", 2, "L-2")
 	f.readyULD(t, "X-B1", "PMC12345MU", 425)
 	f.readyULD(t, "X-B2", "PMC12346MU", 425)
+	if _, err := f.module.CompleteBuildUp(ctx, f.completeULD("complete-pending", "X-B1", 6)); !errors.Is(err, api.ErrRejected) ||
+		!strings.Contains(err.Error(), "400 kg") {
+		t.Fatalf("the lower deck's limit while the position waits: %v", err)
+	}
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
 	for i, x := range []string{"X-B1", "X-B2"} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, errs[i] = f.module.CompleteBuildUp(ctx, f.completeULD("complete-"+x, x, 6))
+			c := f.completeULD("complete-"+x, x, 6)
+			c.PositionPending = false
+			_, errs[i] = f.module.CompleteBuildUp(ctx, c)
 		}()
 	}
 	wg.Wait()
-	if (errs[0] == nil) == (errs[1] == nil) {
-		t.Fatalf("exactly one completes: %v, %v", errs[0], errs[1])
+	if errs[0] != nil || errs[1] != nil {
+		t.Fatalf("each PMC within its own limits completes: %v, %v", errs[0], errs[1])
 	}
-	for _, err := range errs {
-		if err != nil && (!errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "300 kg on the ULDs completed")) {
-			t.Fatalf("the second sees the first: %v", err)
+	for _, x := range []string{"X-B1", "X-B2"} {
+		if c := f.execution(t, x).BuildUp.Completion; c == nil || c.LimitKg != 6800 || c.PositionPending {
+			t.Fatalf("%s: %+v", x, c)
+		}
+	}
+	if _, err := f.module.ReconcileConsolidation(ctx, api.ReconcileConsolidation{CommandID: "reconcile", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ExpectedRevision: 4, OccurredAt: f.at.Add(5 * time.Hour)}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("reconciled before the ULDs are handed over: %v", err)
+	}
+	err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		_, err := e.Exec(ctx, `INSERT INTO cargo_phy.consolidation_version (tenant_id,consolidation_id,version_no,change,state,origin_code,
+            origin_iata,destination_code,destination_iata,location_edition,planned_departure,house_cut_off,reason,written_by,written_at,entered_at)
+            SELECT tenant_id,consolidation_id,version_no+1,'RECONCILED','RECONCILED',origin_code,origin_iata,destination_code,destination_iata,
+              location_edition,planned_departure,house_cut_off,NULL,'ops-1',now(),now() FROM cargo_phy.consolidation_version
+            WHERE tenant_id=$1 AND consolidation_id='C-1' ORDER BY version_no DESC LIMIT 1`, f.tenant)
+		return err
+	})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "consolidation_reconcile_after_handover" {
+		t.Fatalf("a reconciliation written past PHY: %v", err)
+	}
+}
+
+// TestPacksUnloadedFromAULDAreWeighed (验收标准 八.4): 2 of the PMC's 6 cartons (300 kg) come off weighed at 110 kg,
+// which they take, leaving 190 kg; the other 4 weighed at 200 kg do not close with the 190 kg left (PHY's tolerance:
+// 5 kg), at 194 kg they do and take the 190 kg. Past PHY, a part not taking its weight, a whole line not taking the
+// live weight and a tender's reversal weighed are refused.
+func TestPacksUnloadedFromAULDAreWeighed(t *testing.T) {
+	ctx := context.Background()
+	f := buildUpDay(t, 0)
+	at := f.at.Add(5 * time.Hour)
+	unload := func(command string, expected, packs, weighed int64) api.RecordCargoUnloaded {
+		c := api.RecordCargoUnloaded{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B1", ExpectedRevision: expected, LineNo: 1,
+			Packs: packs, Reason: "OFFLOADED_BY_FORWARDER", Evidence: evidence(command, at), OccurredAt: at}
+		if weighed > 0 {
+			c.GrossWeight = kgm(weighed)
+		}
+		return c
+	}
+	if _, err := f.module.RecordCargoUnloaded(ctx, unload("unload-unweighed", 3, 2, 0)); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a part unloaded unweighed: %v", err)
+	}
+	ok(t, 4)(f.module.RecordCargoUnloaded(ctx, unload("unload-2", 3, 2, 110)))
+	if _, err := f.module.RecordCargoUnloaded(ctx, unload("unload-heavy", 4, 4, 200)); !errors.Is(err, api.ErrRejected) ||
+		!strings.Contains(err.Error(), "weights do not close") {
+		t.Fatalf("the rest weighed beyond the tolerance: %v", err)
+	}
+	ok(t, 5)(f.module.RecordCargoUnloaded(ctx, unload("unload-4", 4, 4, 194)))
+	x := f.execution(t, "X-B1")
+	if len(x.Reversals) != 2 || x.Reversals[0].GrossWeight != kgm(110) || x.Reversals[0].Weighed != kgm(110) ||
+		x.Reversals[1].GrossWeight != kgm(190) || x.Reversals[1].Weighed != kgm(194) || x.TenderedPacks != 0 {
+		t.Fatalf("the reversals: %+v", x)
+	}
+	f.openBuildUp(t, "X-B2", 2, "L-2")
+	f.tender(t, "X-T", "C-1", f.at.Add(at4h))
+	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-x-t", "X-T", 2, "L-1", 6, f.at.Add(at4h))))
+	reversal := func(x string, packs, gross int64, weighed string) string {
+		return fmt.Sprintf(`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,
+          evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'%s',1,1,%d,%d,'OFFLOADED_BY_FORWARDER',
+          'x','x',now(),'ops-1',now(),now(),%s)`, x, packs, gross, weighed)
+	}
+	exec := func(stmt string) error {
+		return f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			_, err := e.Exec(ctx, stmt, f.tenant)
+			return err
+		})
+	}
+	for name, tc := range map[string]struct {
+		stmt, want string
+	}{
+		"a part taking a share by pieces":                  {reversal("X-B2", 2, 100, "110"), "reversal_line_build_up_weighed"},
+		"a part unweighed":                                 {reversal("X-B2", 2, 100, "NULL"), "reversal_line_build_up_weighed"},
+		"a part weighing all the line":                     {reversal("X-B2", 2, 300, "300"), "reversal_line_build_up_weighed"},
+		"the whole line not its live weight":               {reversal("X-B2", 6, 294, "294"), "reversal_line_build_up_weighed"},
+		"a line from its lot's measure unloaded unweighed": {reversal("X-B2", 6, 300, "NULL"), "reversal_line_build_up_weighed"},
+		"a tender's reversal weighed":                      {reversal("X-T", 6, 300, "300"), "reversal_line_weighed"},
+	} {
+		var pgErr *pgconn.PgError
+		if err := exec(tc.stmt); !errors.As(err, &pgErr) || pgErr.ConstraintName != tc.want {
+			t.Errorf("%s: %v, want %s", name, err, tc.want)
+		}
+	}
+	// as PHY writes them, each on the whole line again (rolled back)
+	rollback := errors.New("rolled back")
+	for _, stmt := range []string{reversal("X-B2", 2, 110, "110"), reversal("X-B2", 6, 300, "300"), reversal("X-B2", 6, 300, "297")} {
+		if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			if _, err := e.Exec(ctx, stmt, f.tenant); err != nil {
+				return err
+			}
+			return rollback
+		}); !errors.Is(err, rollback) {
+			t.Errorf("a weighed reversal as PHY writes it: %v", err)
 		}
 	}
 }
@@ -266,7 +344,7 @@ func TestTwoULDsCompleteOneAtATime(t *testing.T) {
 // completion written as PHY writes it.
 func TestBuildUpDatabaseRules(t *testing.T) {
 	ctx := context.Background()
-	f := buildUpDay(t, 6000)
+	f := buildUpDay(t, 0)
 	f.readyULD(t, "X-B1", "PMC12345MU", 425)
 	f.openBuildUp(t, "X-B2", 2, "")
 	f.tender(t, "X-T", "C-1", f.at.Add(at4h))
@@ -293,9 +371,21 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 			if pgErr.ConstraintName == "" {
 				t.Logf("refused without a constraint: %s", pgErr.Message)
 			}
-			return strings.TrimSpace(pgErr.Code + " " + pgErr.ConstraintName)
+			return strings.TrimSpace(pgErr.Code+" "+pgErr.ConstraintName) + ": " + pgErr.Message
 		}
 		return ""
+	}
+	// matches says whether a refusal is one wanted: "code constraint" exactly, "code constraint: words" with its message
+	// saying the words, a bare code as a prefix; alternatives apart by |
+	matches := func(got, want string) bool {
+		code, _, _ := strings.Cut(got, ": ")
+		for _, w := range strings.Split(want, "|") {
+			head, words, said := strings.Cut(w, ": ")
+			if code == w || said && code == head && strings.Contains(got, words) || !strings.Contains(w, " ") && strings.HasPrefix(got, w) {
+				return true
+			}
+		}
+		return false
 	}
 	open := func(consolidation, unit, at string) string {
 		return `INSERT INTO cargo_phy.load_execution (tenant_id,execution_id,consolidation_id,kind,transport_mode,facility_location,facility_code,load_unit_no,
@@ -324,11 +414,12 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 			at = "now()"
 		}
 		return fmt.Sprintf(`INSERT INTO cargo_phy.build_up_completion (tenant_id,execution_id,uld_record_no,check_no,weighing_no,contour_passed,contour,
-          position_pending,tag_destination,gross_kg,cargo_kg,chargeable_kg,deducted_tare_kg,allowance_unverified,limit_kg,limit_source,booking_id,allowance_g,
-          others_cargo_kg,loose_kg,completed_by,completed_at,entered_at) VALUES ($1,'X-B1',1,1,1,true,'Q7',true,'JFK',425,%d,%d,110,false,6800,'BOOKING',
-          'BK-1',6000000,0,300,'ops-1',%s,now())`, cargo, cargo, at)
+          position_pending,tag_destination,gross_kg,cargo_kg,chargeable_kg,deducted_tare_kg,allowance_unverified,limit_kg,limit_source,completed_by,
+          completed_at,entered_at) VALUES ($1,'X-B1',1,1,1,true,'Q7',true,'JFK',425,%d,%d,110,false,6800,'BOOKING','ops-1',%s,now())`, cargo, cargo, at)
 	}
 	fixed := "'" + f.at.Add(at4h).Format(time.RFC3339Nano) + "'"
+	hold := `INSERT INTO cargo_phy.hold_entry (tenant_id,execution_id,hold_no,reason,hold_text,evidence_source,evidence_reference,evidence_occurred_at,
+          placed_by,placed_at,entered_at) VALUES ($1,'X-B1',1,'DAMAGE','a crushed carton','WMS','H-1',now(),'ops-1',now(),now())`
 	closing := func(source, reference, at string) string {
 		return `UPDATE cargo_phy.load_execution SET state='CLOSED',closed_by='ops-1',closed_at=` + at + `,closed_entered_at=now(),close_evidence_source='` +
 			source + `',close_evidence_reference='` + reference + `',close_evidence_occurred_at=now() WHERE tenant_id=$1 AND execution_id='X-B1'`
@@ -360,11 +451,35 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 		"an earlier weighing accepted": {[]string{strings.Replace(weighing("X-B1", 2, 1, 0, 425_000, 8_500, true), ",430,", ",500,", 1),
 			`UPDATE cargo_phy.build_up_weighing SET accepted_by='sup-1',accepted_at=now(),accept_entered_at=now(),accept_reason='ok'
             WHERE tenant_id=$1 AND execution_id='X-B1' AND weighing_no=1`}, "23001"},
-		"a weighing deleted":                   {[]string{`DELETE FROM cargo_phy.build_up_weighing WHERE tenant_id=$1`}, "42501|23001"},
-		"a ULD record changed":                 {[]string{`UPDATE cargo_phy.build_up_uld SET tare_kg=1 WHERE tenant_id=$1`}, "42501|23001"},
-		"a completion of other weights":        {[]string{completion(299, "")}, "23514 build_up_completion_rules"},
-		"a completion naming no booking":       {[]string{strings.Replace(completion(300, ""), "'BK-1',6000000,0,300", "NULL,NULL,0,0", 1)}, "23514 build_up_completion_rules"},
-		"a completion beyond the allowance":    {[]string{strings.Replace(completion(300, ""), "6000000", "500000", 1)}, "23514 build_up_completion_rules"},
+		"a weighing deleted":            {[]string{`DELETE FROM cargo_phy.build_up_weighing WHERE tenant_id=$1`}, "42501|23001"},
+		"a ULD record changed":          {[]string{`UPDATE cargo_phy.build_up_uld SET tare_kg=1 WHERE tenant_id=$1`}, "42501|23001"},
+		"a completion of other weights": {[]string{completion(299, "")}, "23514 build_up_completion_rules"},
+		"a completion of its limit from another source": {[]string{strings.Replace(completion(300, ""), "6800,'BOOKING'", "6800,'REFERENCE'", 1)},
+			"23514 build_up_completion_rules"},
+		"a completion dated before its weighing": {[]string{completion(300, "'"+f.at.Add(at4h-time.Minute).Format(time.RFC3339Nano)+"'")},
+			"23514 build_up_completion_rules"},
+		"a forwarder's ULD with its nets in the tare": {[]string{strings.Replace(uld("X-B2", 1, "PMC12346MU", ""), "'AIRLINE',110,false,15", "'FORWARDER',110,true,0", 1)},
+			"23514 build_up_uld_forwarder_nets"},
+		"a ULD record dated before the opening": {[]string{strings.Replace(uld("X-B2", 1, "PMC12346MU", ""), "'ops-1',now(),now()",
+			"'ops-1','"+f.at.Add(time.Hour).Format(time.RFC3339Nano)+"',now()", 1)}, "23514 build_up_uld_record"},
+		"a weighing written accepted": {[]string{strings.Replace(strings.Replace(strings.Replace(weighing("X-B1", 2, 1, 0, 425_000, 8_500, true), ",430,", ",500,", 1),
+			"weighed_by,weighed_at,entered_at)", "weighed_by,weighed_at,entered_at,accepted_by,accepted_at,accept_entered_at,accept_reason)", 1),
+			"'ops-1',now(),now())", "'ops-1',now(),now(),'sup-1',now(),now(),'ok')", 1)}, "23514 build_up_weighing_record"},
+		// nothing comes onto a build-up once its completion is written, in the same transaction before the close
+		"a line after the completion": {[]string{completion(300, ""), `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,
+          shipment_id,lot_id,entry_no,packs,gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,
+          entered_at) VALUES ($1,'X-B1',2,'C-1','SH-2','L-2',1,6,'KGM',300,'MEASURED','WMS','late',now(),'ops-1',now(),now())`}, "23514 load_line_build_up"},
+		"a reversal after the completion": {[]string{completion(300, ""), `INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,
+          packs,gross_weight,reason,evidence_source,evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-B1',1,1,6,300,
+          'OFFLOADED_BY_FORWARDER','x','x',now(),'ops-1',now(),now())`}, "23514 reversal_line_build_up"},
+		"a hold after the completion":       {[]string{completion(300, ""), hold}, "23514 hold_entry_build_up"},
+		"a ULD record after the completion": {[]string{completion(300, ""), uld("X-B1", 2, "PMC12346MU", "")}, "23514 build_up_uld_building"},
+		"a check after the completion":      {[]string{completion(300, ""), check("X-B1", 2, "true", "NULL")}, "23514 build_up_check_building"},
+		"a weighing after the completion":   {[]string{completion(300, ""), weighing("X-B1", 2, 1, 0, 425_000, 8_500, false)}, "23514 build_up_weighing_building"},
+		"a completion of an empty ULD": {[]string{`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,
+          evidence_source,evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'X-B1',1,1,6,300,
+          'OFFLOADED_BY_FORWARDER','x','x',now(),'ops-1',now(),now(),300)`, completion(300, "")}, "23514 build_up_completion_rules: nothing is on the ULD"},
+		"a completion with a hold placed":      {[]string{hold, completion(300, "")}, "23514 build_up_completion_rules: a hold is placed"},
 		"a completion of another limit":        {[]string{strings.Replace(completion(300, ""), "6800,'BOOKING'", "6804,'AIRLINE'", 1)}, "23514 build_up_completion_rules"},
 		"a completion with the contour failed": {[]string{strings.Replace(completion(300, ""), "true,'Q7'", "false,'Q7'", 1)}, "23514 build_up_completion_contour_passed_check"},
 		"a completion without its close":       {[]string{completion(300, "")}, "23514 build_up_completion_closed"},
@@ -375,12 +490,7 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 		"a close at another time":     {[]string{completion(300, ""), closing("ULD_TAG", "PMC12345MU", "now() + interval '1 second'")}, "23514 load_execution_build_up_completion"},
 		"another tenant's ULD record": {[]string{`INSERT INTO cargo_phy.build_up_uld (tenant_id,execution_id,record_no,uld_number,owner,tare_kg,tare_includes_nets,nets_kg,straps_kg,recorded_by,recorded_at,entered_at) VALUES ($1 || '-x','X-B2',1,'PMC12346MU','AIRLINE',110,false,15,0,'ops-1',now(),now())`}, "42501|23503|23514"},
 	} {
-		got := refused(run(tc.stmts...))
-		okay := false
-		for _, w := range strings.Split(tc.want, "|") {
-			okay = okay || got == w || !strings.Contains(w, " ") && strings.HasPrefix(got, w)
-		}
-		if !okay {
+		if got := refused(run(tc.stmts...)); !matches(got, tc.want) {
 			t.Errorf("%s: refused as %q, want %q", name, got, tc.want)
 		}
 	}
@@ -394,8 +504,8 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 		want  string
 	}{
 		"a reversal on a completed ULD": {[]string{`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,
-          evidence_source,evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-B1',1,1,1,50000,'OFFLOADED_BY_FORWARDER',
-          'x','x',now(),'ops-1',now(),now())`}, "23514"},
+          evidence_source,evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-B1',1,1,1,50,'OFFLOADED_BY_FORWARDER',
+          'x','x',now(),'ops-1',now(),now())`}, "23514 reversal_line_build_up"},
 		"a completion changed": {[]string{`UPDATE cargo_phy.build_up_completion SET cargo_kg=1 WHERE tenant_id=$1`}, "42501|23001"},
 		"a carrier's report on a build-up": {[]string{`INSERT INTO cargo_phy.carrier_load_evidence (tenant_id,execution_id,evidence_no,fact,pieces,
           transport_ref,evidence_source,evidence_reference,evidence_occurred_at,recorded_by,recorded_at,entered_at) VALUES ($1,'X-B1',1,'DEPARTED',6,
@@ -407,12 +517,7 @@ func TestBuildUpDatabaseRules(t *testing.T) {
               planned_departure,house_cut_off,'x','x',now(),now() FROM cargo_phy.consolidation_version WHERE tenant_id=$1 AND consolidation_id='C-1'
             ORDER BY version_no DESC LIMIT 1`}, "23514 consolidation_reopen_before_tender|23514 consolidation_reopen_after_build_up"},
 	} {
-		got := refused(run(tc.stmts...))
-		okay := false
-		for _, w := range strings.Split(tc.want, "|") {
-			okay = okay || got == w || !strings.Contains(w, " ") && strings.HasPrefix(got, w)
-		}
-		if !okay {
+		if got := refused(run(tc.stmts...)); !matches(got, tc.want) {
 			t.Errorf("%s: refused as %q, want %q", name, got, tc.want)
 		}
 	}
@@ -425,7 +530,7 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 // OPEN again no line comes onto the ULD, from PHY or written past it.
 func TestNoLineOntoAULDOfAReopenedConsolidation(t *testing.T) {
 	ctx := context.Background()
-	f := buildUpDay(t, 6000)
+	f := buildUpDay(t, 0)
 	f.openBuildUp(t, "X-B2", 2, "")
 	ok(t, 5)(f.module.ReopenConsolidation(ctx, api.ReopenConsolidation{CommandID: "reopen", TenantID: f.tenant, ActorID: "ops-1", ConsolidationID: "C-1",
 		ExpectedRevision: 4, Reason: "a late house", OccurredAt: f.at.Add(5 * time.Hour)}))

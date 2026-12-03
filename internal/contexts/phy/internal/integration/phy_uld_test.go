@@ -13,7 +13,6 @@ import (
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	phymodule "go.idp.xyz/idp-cargo/internal/contexts/phy"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
-	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // uldStub answers a ULD's limits as the composition root would, from the reference data's rows of the current edition
@@ -23,22 +22,8 @@ type uldStub struct {
 	f      *fixture
 	t      *testing.T
 	booked bool
-	// allowanceKg is the booking's whole cargo allowance when booked (V2.122), 0 for none stated; bookings is how many
-	// bookings the consolidation has in force (1 when 0)
-	allowanceKg int64
-	bookings    int
-}
-
-// ResolveBookingAllowance answers the booking BK-1 in force when the ULD was booked, with its allowance.
-func (s uldStub) ResolveBookingAllowance(_ context.Context, q api.ResolveBookingAllowance) (api.BookingAllowance, error) {
-	if !s.booked || q.BookingID != "BK-1" {
-		return api.BookingAllowance{}, nil
-	}
-	out := api.BookingAllowance{InForce: true, Bookings: max(s.bookings, 1)}
-	if s.allowanceKg > 0 {
-		out.Allowance = []kernel.Quantity{{Unit: "KGM", Amount: s.allowanceKg}}
-	}
-	return out, nil
+	// lowerDeckKg is the booking's total-gross limit on the lower deck too (0: none), for a ULD whose position waits
+	lowerDeckKg int64
 }
 
 func (s uldStub) ResolveULDLimits(ctx context.Context, q api.ResolveULDLimits) (api.PlannedULD, error) {
@@ -79,6 +64,10 @@ func (s uldStub) ResolveULDLimits(ctx context.Context, q api.ResolveULDLimits) (
 			api.ULDFigure{Source: "AIRLINE", Figure: "MAX_GROSS_KG", Scope: "MAIN_DECK", Value: 6804, Reference: "v2", Verified: true},
 			api.ULDFigure{Source: "BOOKING", Figure: "MAX_GROSS_KG", Scope: "MAIN_DECK", Value: 6800, Reference: "v1/line1", Verified: true, Basis: "主舱板位 B77F"},
 			api.ULDFigure{Source: "BOOKING", Figure: "MAX_CARGO_KG", Scope: "MAIN_DECK", Value: 6680, Reference: "v1/line1", Verified: true})
+		if s.lowerDeckKg > 0 {
+			out.Figures = append(out.Figures, api.ULDFigure{Source: "BOOKING", Figure: "MAX_GROSS_KG", Scope: "LOWER_DECK", Value: s.lowerDeckKg,
+				Reference: "v1/line1", Verified: true, Basis: "下舱板位 B77F"})
+		}
 	}
 	return out, nil
 }

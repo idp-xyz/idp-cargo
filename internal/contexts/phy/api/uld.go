@@ -10,9 +10,6 @@ import "context"
 // know, and several entries that what was asked does not tell apart, are refused (ErrRejected).
 type ULDLimitSource interface {
 	ResolveULDLimits(ctx context.Context, q ResolveULDLimits) (PlannedULD, error)
-	// ResolveBookingAllowance answers a booking's allowance when a ULD planned against it completes (V2.122);
-	// ErrNotFound when the booking is not the consolidation's.
-	ResolveBookingAllowance(ctx context.Context, q ResolveBookingAllowance) (BookingAllowance, error)
 }
 
 // ResolveULDLimits asks for a ULD's limits.

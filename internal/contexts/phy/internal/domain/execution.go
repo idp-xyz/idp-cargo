@@ -140,11 +140,15 @@ type Reversal struct {
 	Packs       int64
 	GrossWeight kernel.Quantity
 	Volume      kernel.Quantity
-	Reason      ReversalReason
-	Evidence    Evidence
-	By          string
-	At          time.Time
-	EnteredAt   time.Time
+	// Weighed (V2.122) is the unloaded packs' weight as weighed, on a ULD's line (the line's unit; zero elsewhere, and
+	// on a whole line weighed by itself, whose weight is reused): the reversal takes it, or, unloading the whole line,
+	// the line's live weight, the two within the weighing tolerance.
+	Weighed   kernel.Quantity
+	Reason    ReversalReason
+	Evidence  Evidence
+	By        string
+	At        time.Time
+	EnteredAt time.Time
 }
 
 // HoldReason is why loading stops.
@@ -729,6 +733,13 @@ func share(total, packs, all int64) int64 {
 // co-loader's CFS after an offload or a cancellation). A closed lot's packs stay as loaded. Reversing every live
 // pack of the line takes its live weight and volume; fewer take their share, rounded down.
 func (x *LoadExecution) Unload(lineNo int, packs int64, reason ReversalReason, evidence Evidence, lot *CargoLot, by string, at time.Time) error {
+	if x.state.Kind == ExecutionBuildUp {
+		return x.UnloadWeighed(lineNo, packs, kernel.Quantity{}, WeighingTolerance{}, reason, evidence, lot, by, at)
+	}
+	return x.unload(lineNo, packs, reason, evidence, lot, by, at)
+}
+
+func (x *LoadExecution) unload(lineNo int, packs int64, reason ReversalReason, evidence Evidence, lot *CargoLot, by string, at time.Time) error {
 	switch x.state.State {
 	case ExecutionLoading, ExecutionOnHold:
 	case ExecutionRework:

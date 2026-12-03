@@ -67,7 +67,7 @@ func TestABuildUpEmitsThePublishedEventTypes(t *testing.T) {
 	tag.Source = "PHOTO"
 	if err = errors.Join(x.AcceptBuildUpWeighing(no, "the shipper's pallets", "sup", at),
 		x.CompleteBuildUp(c, domain.CompletionInput{ContourPassed: true, Contour: "Q7", PositionPending: true, TagDestination: "JFK", Tag: tag},
-			domain.BookingUse{}, lots, "ops", at)); err != nil {
+			lots, "ops", at)); err != nil {
 		t.Fatal(err)
 	}
 	published := map[string]bool{api.LoadExecutionOpened: true, api.LoadingStarted: true, api.CargoLoaded: true, api.BuildUpULDRecorded: true,

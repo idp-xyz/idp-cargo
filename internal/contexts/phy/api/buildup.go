@@ -3,8 +3,6 @@ package api
 import (
 	"context"
 	"time"
-
-	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // The build-up of a ULD (V2.122, stage 5): a load execution of kind BUILD_UP, opened with OpenLoadExecution on a
@@ -190,20 +188,4 @@ type BuildUpCompletion struct {
 	By                  string
 	At                  time.Time
 	EnteredAt           time.Time
-}
-
-// ResolveBookingAllowance asks for the allowance of a booking a ULD of the consolidation was planned against.
-type ResolveBookingAllowance struct {
-	TenantID        string
-	ConsolidationID string
-	BookingID       string
-}
-
-// BookingAllowance answers it: whether the booking is in force for the consolidation, the gross weights of its
-// capacity lines in force (its whole cargo allowance; none stated: none), and how many bookings the consolidation has
-// in force (the loose cargo still planned counts against the booking when it is the only one).
-type BookingAllowance struct {
-	InForce   bool
-	Allowance []kernel.Quantity
-	Bookings  int
 }

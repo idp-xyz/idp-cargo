@@ -84,10 +84,6 @@ type buildUpCompletionRow struct {
 	AllowanceUnverified bool      `json:"allowance_unverified"`
 	LimitKg             int64     `json:"limit_kg"`
 	LimitSource         string    `json:"limit_source"`
-	BookingID           string    `json:"booking_id"`
-	AllowanceG          *int64    `json:"allowance_g"`
-	OthersCargoKg       int64     `json:"others_cargo_kg"`
-	LooseKg             int64     `json:"loose_kg"`
 	CompletedBy         string    `json:"completed_by"`
 	CompletedAt         time.Time `json:"completed_at"`
 	EnteredAt           time.Time `json:"entered_at"`
@@ -141,14 +137,10 @@ func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) 
 			AcceptedAt: utc(r.AcceptedAt), AcceptEnteredAt: utc(r.AcceptEnteredAt), AcceptReason: r.AcceptReason})
 	}
 	for _, r := range completions {
-		c := phy.BuildUpCompletion{ULDNo: r.ULDRecordNo, CheckNo: r.CheckNo, WeighingNo: r.WeighingNo, BookingID: r.BookingID, AllowanceGrams: -1,
-			OthersCargoKg: r.OthersCargoKg, LooseKg: r.LooseKg, ContourPassed: r.ContourPassed, Contour: r.Contour, PositionPending: r.PositionPending,
+		c := phy.BuildUpCompletion{ULDNo: r.ULDRecordNo, CheckNo: r.CheckNo, WeighingNo: r.WeighingNo, ContourPassed: r.ContourPassed, Contour: r.Contour, PositionPending: r.PositionPending,
 			SecuritySeal: r.SecuritySeal, TagDestination: r.TagDestination, GrossKg: r.GrossKg, CargoKg: r.CargoKg, ChargeableKg: r.ChargeableKg,
 			DeductedTareKg: r.DeductedTareKg, AllowanceUnverified: r.AllowanceUnverified, LimitKg: r.LimitKg, LimitSource: r.LimitSource,
 			By: r.CompletedBy, At: utc(r.CompletedAt), EnteredAt: utc(r.EnteredAt)}
-		if r.AllowanceG != nil {
-			c.AllowanceGrams = *r.AllowanceG
-		}
 		b.Completion = &c
 	}
 	return nil
@@ -204,21 +196,17 @@ func writeBuildUp(ctx context.Context, q bentopg.Executor, x *phy.LoadExecution)
 		}
 	}
 	if d := c.Completion; d != nil {
-		var allowance any
-		if d.AllowanceGrams >= 0 {
-			allowance = d.AllowanceGrams
-		}
 		var limit any
 		if d.LimitKg > 0 {
 			limit = d.LimitKg
 		}
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_completion (tenant_id,execution_id,uld_record_no,check_no,weighing_no,contour_passed,
             contour,position_pending,security_seal,tag_destination,gross_kg,cargo_kg,chargeable_kg,deducted_tare_kg,allowance_unverified,limit_kg,
-            limit_source,booking_id,allowance_g,others_cargo_kg,loose_kg,completed_by,completed_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+            limit_source,completed_by,completed_at,entered_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 			tenant, id, d.ULDNo, d.CheckNo, d.WeighingNo, d.ContourPassed, orNull(d.Contour), d.PositionPending, orNull(d.SecuritySeal),
 			d.TagDestination, d.GrossKg, d.CargoKg, d.ChargeableKg, d.DeductedTareKg, d.AllowanceUnverified, limit, orNull(d.LimitSource),
-			orNull(d.BookingID), allowance, d.OthersCargoKg, d.LooseKg, d.By, d.At, d.EnteredAt); err != nil {
+			d.By, d.At, d.EnteredAt); err != nil {
 			return err
 		}
 	}

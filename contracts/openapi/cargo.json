@@ -10905,6 +10905,9 @@
           },
           "volume": {
             "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "weighed": {
+            "$ref": "#/components/schemas/kernel.Quantity"
           }
         },
         "type": "object"
@@ -29376,6 +29379,9 @@
                 "properties": {
                   "evidence": {
                     "$ref": "#/components/schemas/phy.Evidence"
+                  },
+                  "gross_weight": {
+                    "$ref": "#/components/schemas/kernel.Quantity"
                   },
                   "line_no": {
                     "format": "int64",

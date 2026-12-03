@@ -368,7 +368,11 @@ func (h ReconcileConsolidation) Handle(ctx context.Context, c ReconcileConsolida
 			}
 			open, discrepancies := 0, 0
 			for _, x := range list {
-				if s := x.Execution.Current(); s != phy.ExecutionClosed && s != phy.ExecutionCancelled {
+				s := x.Execution.Current()
+				// a completed ULD is not handed over yet (V2.124 hands it over): reconciliation waits for it, as the database
+				// does (check_reopen_after_build_up)
+				waiting := s == phy.ExecutionClosed && x.Execution.State().Kind == phy.ExecutionBuildUp
+				if s != phy.ExecutionClosed && s != phy.ExecutionCancelled || waiting {
 					open++
 				}
 				discrepancies += x.Execution.OpenDiscrepancies()

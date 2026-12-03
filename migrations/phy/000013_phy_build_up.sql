@@ -1,11 +1,18 @@
 -- IDP-Cargo PHY V2.122 / PostgreSQL 16. Run only as the migrator role, never at service start.
--- The build-up of a ULD (V2.122, stage 5; the owner's decisions of 2026-12-02 in 验收标准_阶段5_打板与ULD.md): a load
--- execution of kind BUILD_UP fills a planned ULD of a CLOSED air consolidation, as a STUFFING fills a container. It
--- records its ULD (number, owner, tare, nets, straps and dunnage, a marked maximum gross), its serviceability checks and
--- its weighings, and is closed only by its completion, written with the close in one transaction. The rules on the
--- execution's other rows stay as they are (they hold for every kind); the build-up's own rules are triggers of their
--- own, named to run after the existing ones (which lock the execution row first). Until whole ULDs are handed to the
--- airline (V2.123) a build-up takes no carrier evidence and, once completed, no reversal.
+-- The build-up of a ULD (V2.122, stage 5; the owner's decisions of 2026-12-02 and 2026-12-03 in 验收标准_阶段5_打板与ULD.md,
+-- 四 and 八.2, 八.4): a load execution of kind BUILD_UP fills a planned ULD of a CLOSED air consolidation, as a STUFFING
+-- fills a container. It records its ULD (number, owner, tare, nets, straps and dunnage, a marked maximum gross), its
+-- serviceability checks and its weighings, and is closed only by its completion, written with the close in one
+-- transaction. The completion checks the ULD itself; the booking's whole allowance is the booking's load plan's (V2.123).
+-- Once a completion is written nothing is added to the build-up. Packs unloaded from a ULD are weighed (reversal_line.
+-- weighed_weight). The rules on the execution's other rows stay as they are (they hold for every kind); the build-up's
+-- own rules are triggers of their own, named to run after the existing ones (which lock the execution row first). Until
+-- whole ULDs are handed to the airline (V2.124) a build-up takes no carrier evidence, and a consolidation with a
+-- completed ULD is neither reopened nor reconciled. 000001 through 000012 are unchanged.
+--
+-- Only PHY's domain keeps: that a weighing's tolerance is PHY's settings in force when it is recorded (phy.P3, phy.P4,
+-- V2.120), and its estimated flag; that the whole of an unloaded line weighed closes within that tolerance; that a
+-- consolidation's unit and the ULD's figures were frozen from their sources (V2.121).
 
 ALTER TABLE cargo_phy.load_execution
   DROP CONSTRAINT load_execution_kind_check,
@@ -19,6 +26,9 @@ ALTER TABLE cargo_phy.load_execution
     AND (cancelled_by IS NULL) = (cancelled_at IS NULL) AND (cancelled_entered_at IS NULL) = (cancelled_at IS NULL)
     AND (cancel_reason IS NULL) = (cancelled_at IS NULL) AND (state <> 'CANCELLED' OR kind IN ('STUFFING','BUILD_UP'))
     AND (cancelled_at IS NULL OR (cancelled_at >= opened_at AND (started_at IS NULL OR cancelled_at >= started_at))));
+
+-- packs unloaded from a ULD as weighed (V2.122, 验收标准 八.4), in their line's unit; NULL on every other reversal
+ALTER TABLE cargo_phy.reversal_line ADD COLUMN weighed_weight bigint CHECK (weighed_weight > 0);
 
 CREATE TABLE cargo_phy.build_up_uld (
  tenant_id text NOT NULL,
@@ -38,6 +48,8 @@ CREATE TABLE cargo_phy.build_up_uld (
  PRIMARY KEY (tenant_id, execution_id, record_no),
  FOREIGN KEY (tenant_id, execution_id) REFERENCES cargo_phy.load_execution (tenant_id, execution_id),
  CONSTRAINT build_up_uld_nets CHECK (NOT tare_includes_nets OR nets_kg = 0),
+ -- a forwarder's tare deducted is capped by the allowance, its nets are not: they are recorded apart (the review of V2.122)
+ CONSTRAINT build_up_uld_forwarder_nets CHECK (owner <> 'FORWARDER' OR NOT tare_includes_nets),
  CONSTRAINT build_up_uld_marked CHECK (marked_max_gross_kg IS NULL OR marked_max_gross_kg > tare_kg)
 );
 
@@ -119,10 +131,6 @@ CREATE TABLE cargo_phy.build_up_completion (
  allowance_unverified boolean NOT NULL,
  limit_kg bigint CHECK (limit_kg > 0),
  limit_source text CHECK (limit_source IN ('MARKED','AIRLINE','BOOKING','REFERENCE')),
- booking_id text,
- allowance_g bigint CHECK (allowance_g >= 0),
- others_cargo_kg bigint NOT NULL CHECK (others_cargo_kg >= 0),
- loose_kg bigint NOT NULL CHECK (loose_kg >= 0),
  completed_by text NOT NULL CHECK (length(btrim(completed_by)) > 0),
  completed_at timestamptz NOT NULL,
  entered_at timestamptz NOT NULL,
@@ -131,9 +139,7 @@ CREATE TABLE cargo_phy.build_up_completion (
  FOREIGN KEY (tenant_id, execution_id, uld_record_no) REFERENCES cargo_phy.build_up_uld (tenant_id, execution_id, record_no),
  FOREIGN KEY (tenant_id, execution_id, check_no) REFERENCES cargo_phy.build_up_check (tenant_id, execution_id, check_no),
  FOREIGN KEY (tenant_id, execution_id, weighing_no) REFERENCES cargo_phy.build_up_weighing (tenant_id, execution_id, weighing_no),
- CONSTRAINT build_up_completion_limit CHECK ((limit_kg IS NULL) = (limit_source IS NULL) AND (limit_kg IS NULL OR gross_kg <= limit_kg)),
- CONSTRAINT build_up_completion_allowance CHECK (allowance_g IS NULL OR booking_id IS NOT NULL),
- CONSTRAINT build_up_completion_booking CHECK (booking_id IS NOT NULL OR (others_cargo_kg = 0 AND loose_kg = 0))
+ CONSTRAINT build_up_completion_limit CHECK ((limit_kg IS NULL) = (limit_source IS NULL) AND (limit_kg IS NULL OR gross_kg <= limit_kg))
 );
 
 -- The live grams of an execution's lines: each line's live weight (its gross less its reversals') in grams, rounded up
@@ -146,7 +152,8 @@ $fn$;
 
 -- A build-up opens on a planned ULD of a CLOSED air consolidation, dated not before the consolidation's latest version,
 -- its units' latest change and the latest cancellation of a build-up on the unit; it closes only with its completion,
--- written in the same transaction before the close, its tag the ULD's number, at the completion's time by its author.
+-- written in the same transaction before the close, its tag the ULD's number, at the completion's time by its author,
+-- the completion's weighing still counting the lines and reversals, nothing live missing and no hold placed.
 -- (load_execution_rules, which runs first, admits a BUILD_UP's opening as a tender's on an AIR_CONSOL; this trigger
 -- narrows it.)
 CREATE FUNCTION cargo_phy.check_build_up_execution() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -154,6 +161,7 @@ DECLARE
   c cargo_phy.consolidation;
   u cargo_phy.planned_load_unit;
   done cargo_phy.build_up_completion;
+  w cargo_phy.build_up_weighing;
   number text;
 BEGIN
   IF NEW.kind <> 'BUILD_UP' THEN
@@ -180,11 +188,18 @@ BEGIN
     SELECT * INTO done FROM cargo_phy.build_up_completion WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id;
     SELECT b.uld_number INTO number FROM cargo_phy.build_up_uld b
       WHERE b.tenant_id = NEW.tenant_id AND b.execution_id = NEW.execution_id AND b.record_no = done.uld_record_no;
+    SELECT * INTO w FROM cargo_phy.build_up_weighing WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id
+      AND weighing_no = done.weighing_no;
     IF done.execution_id IS NULL OR NOT EXISTS (SELECT 1 FROM cargo_phy.build_up_completion d WHERE d.tenant_id = NEW.tenant_id
          AND d.execution_id = NEW.execution_id AND d.xmin = pg_current_xact_id()::xid)
-       OR NEW.closed_at <> done.completed_at OR NEW.closed_by <> done.completed_by OR NEW.close_evidence_reference IS DISTINCT FROM number THEN
-      RAISE EXCEPTION 'cargo_phy: build-up %/% closes only with its completion, written in this transaction, its tag the ULD''s number',
-        NEW.tenant_id, NEW.execution_id USING ERRCODE = 'check_violation', CONSTRAINT = 'load_execution_build_up_completion';
+       OR NEW.closed_at <> done.completed_at OR NEW.closed_by <> done.completed_by OR NEW.close_evidence_reference IS DISTINCT FROM number
+       OR w.lines_seen <> (SELECT count(*) FROM cargo_phy.load_line l WHERE l.tenant_id = NEW.tenant_id AND l.execution_id = NEW.execution_id)
+       OR w.reversals_seen <> (SELECT count(*) FROM cargo_phy.reversal_line r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id)
+       OR EXISTS (SELECT 1 FROM cargo_phy.hold_entry h WHERE h.tenant_id = NEW.tenant_id AND h.execution_id = NEW.execution_id AND h.released_at IS NULL)
+       OR cargo_phy.live_packs(NEW.tenant_id, NEW.execution_id) < 1 THEN
+      RAISE EXCEPTION 'cargo_phy: build-up %/% closes only with its completion, written in this transaction, its tag the ULD''s number, its weighing '
+        'current, its cargo on it and no hold placed', NEW.tenant_id, NEW.execution_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'load_execution_build_up_completion';
     END IF;
   END IF;
   RETURN NEW;
@@ -192,25 +207,46 @@ END $fn$;
 CREATE TRIGGER load_execution_uld BEFORE INSERT OR UPDATE ON cargo_phy.load_execution
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_build_up_execution();
 
--- A build-up's lines come while its consolidation is CLOSED, dated not before its latest version (as a stuffing's); a
--- completed build-up takes no reversal, and a build-up no carrier evidence, until ULDs are handed over (V2.123). The
--- execution row is locked by the rules trigger, which runs first.
+-- A build-up's lines come while its consolidation is CLOSED, dated not before its latest version (as a stuffing's).
+-- Once a completion is written, a build-up takes no line, reversal or hold. A reversal of a ULD's line is weighed: the
+-- whole live line of a line weighed by itself (MEASURED) may reuse its weight; any other gives the packs' weight as
+-- weighed, which a part takes (and leaves weight to the rest) and the whole line closes on its live weight. A build-up
+-- takes no carrier evidence until its ULD is handed over (V2.124); no other kind's reversal is weighed. The execution
+-- row is locked by the rules trigger, which runs first.
 CREATE FUNCTION cargo_phy.check_build_up_addition() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   x cargo_phy.load_execution;
+  l cargo_phy.load_line;
   s text;
+  live_packs bigint;
+  live_weight bigint;
 BEGIN
   SELECT * INTO x FROM cargo_phy.load_execution WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id;
   IF x.kind IS DISTINCT FROM 'BUILD_UP' THEN
+    IF (to_jsonb(NEW)->>'weighed_weight') IS NOT NULL THEN -- only a reversal has the column
+      RAISE EXCEPTION 'cargo_phy: only a ULD''s unloaded packs are weighed on their reversal (%/%)', NEW.tenant_id, NEW.execution_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_weighed';
+    END IF;
     RETURN NEW;
+  END IF;
+  IF EXISTS (SELECT 1 FROM cargo_phy.build_up_completion d WHERE d.tenant_id = NEW.tenant_id AND d.execution_id = NEW.execution_id) THEN
+    RAISE EXCEPTION 'cargo_phy: build-up %/% is completed; nothing is added to it (%)', NEW.tenant_id, NEW.execution_id, TG_TABLE_NAME
+      USING ERRCODE = 'check_violation', CONSTRAINT = TG_TABLE_NAME || '_build_up';
   END IF;
   IF TG_TABLE_NAME = 'carrier_load_evidence' THEN
     RAISE EXCEPTION 'cargo_phy: build-up %/% takes no carrier evidence before its ULD is handed over', NEW.tenant_id, NEW.execution_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'carrier_load_evidence_build_up';
   END IF;
-  IF TG_TABLE_NAME = 'reversal_line' AND x.state = 'CLOSED' THEN
-    RAISE EXCEPTION 'cargo_phy: build-up %/% is completed; its ULD is not unloaded line by line', NEW.tenant_id, NEW.execution_id
-      USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_build_up';
+  IF TG_TABLE_NAME = 'reversal_line' THEN
+    SELECT * INTO l FROM cargo_phy.load_line WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id AND line_no = NEW.line_no;
+    SELECT l.packs - coalesce(sum(r.packs), 0), l.gross_weight - coalesce(sum(r.gross_weight), 0) INTO live_packs, live_weight
+      FROM cargo_phy.reversal_line r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id AND r.line_no = NEW.line_no;
+    IF (CASE WHEN NEW.weighed_weight IS NULL THEN NEW.packs <> live_packs OR l.basis <> 'MEASURED' OR NEW.gross_weight <> live_weight
+             WHEN NEW.packs < live_packs THEN NEW.gross_weight <> NEW.weighed_weight OR NEW.weighed_weight >= live_weight
+             ELSE NEW.gross_weight <> live_weight END) THEN
+      RAISE EXCEPTION 'cargo_phy: packs unloaded from ULD %/% are weighed: a part takes its weight and leaves the rest, the whole line its live weight',
+        NEW.tenant_id, NEW.execution_id USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_build_up_weighed';
+    END IF;
   END IF;
   IF TG_TABLE_NAME = 'load_line' THEN
     SELECT state INTO s FROM cargo_phy.consolidation WHERE tenant_id = NEW.tenant_id AND consolidation_id = x.consolidation_id FOR SHARE;
@@ -224,12 +260,14 @@ BEGIN
 END $fn$;
 CREATE TRIGGER load_line_uld BEFORE INSERT ON cargo_phy.load_line FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_build_up_addition();
 CREATE TRIGGER reversal_line_uld BEFORE INSERT ON cargo_phy.reversal_line FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_build_up_addition();
+CREATE TRIGGER hold_entry_uld BEFORE INSERT ON cargo_phy.hold_entry FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_build_up_addition();
 CREATE TRIGGER carrier_load_evidence_uld BEFORE INSERT ON cargo_phy.carrier_load_evidence
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_build_up_addition();
 
--- A build-up's ULD records, checks and weighings come in order while it is being built (OPEN, LOADING, ON_HOLD), the
--- execution row locked first; a ULD is of the planned type; a weighing counts the lines and reversals and the ULD
--- record in force, and its expected gross is the live lines' grams with the tare, the nets and the straps and dunnage.
+-- A build-up's ULD records, checks and weighings come in order while it is being built (OPEN, LOADING, ON_HOLD) and not
+-- completed, dated not before its opening, the execution row locked first; a ULD is of the planned type; a weighing
+-- counts the lines and reversals and the ULD record in force, its expected gross is the live lines' grams with the tare,
+-- the nets and the straps and dunnage, and it is written open (accepted later, by its own update).
 CREATE FUNCTION cargo_phy.check_build_up_record() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   x cargo_phy.load_execution;
@@ -238,7 +276,8 @@ DECLARE
   n integer;
 BEGIN
   SELECT * INTO x FROM cargo_phy.load_execution WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id FOR UPDATE;
-  IF x.kind IS DISTINCT FROM 'BUILD_UP' OR x.state NOT IN ('OPEN','LOADING','ON_HOLD') THEN
+  IF x.kind IS DISTINCT FROM 'BUILD_UP' OR x.state NOT IN ('OPEN','LOADING','ON_HOLD')
+     OR EXISTS (SELECT 1 FROM cargo_phy.build_up_completion d WHERE d.tenant_id = NEW.tenant_id AND d.execution_id = NEW.execution_id) THEN
     RAISE EXCEPTION 'cargo_phy: load execution %/% is no build-up being built', NEW.tenant_id, NEW.execution_id
       USING ERRCODE = 'check_violation', CONSTRAINT = TG_TABLE_NAME || '_building';
   END IF;
@@ -246,24 +285,24 @@ BEGIN
   WHEN 'build_up_uld' THEN
     SELECT count(*) INTO n FROM cargo_phy.build_up_uld WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id;
     SELECT * INTO u FROM cargo_phy.planned_load_unit WHERE tenant_id = NEW.tenant_id AND consolidation_id = x.consolidation_id AND unit_no = x.load_unit_no;
-    IF NEW.record_no <> n + 1 OR left(NEW.uld_number, 3) <> u.type_code THEN
-      RAISE EXCEPTION 'cargo_phy: ULD record % of %/% is the next one, a ULD of type %', NEW.record_no, NEW.tenant_id, NEW.execution_id, u.type_code
-        USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_uld_record';
+    IF NEW.record_no <> n + 1 OR left(NEW.uld_number, 3) <> u.type_code OR NEW.recorded_at < x.opened_at THEN
+      RAISE EXCEPTION 'cargo_phy: ULD record % of %/% is the next one, a ULD of type %, dated after the opening', NEW.record_no, NEW.tenant_id,
+        NEW.execution_id, u.type_code USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_uld_record';
     END IF;
   WHEN 'build_up_check' THEN
     SELECT count(*) INTO n FROM cargo_phy.build_up_check WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id;
-    IF NEW.check_no <> n + 1 THEN
-      RAISE EXCEPTION 'cargo_phy: check % of %/% is not the next one', NEW.check_no, NEW.tenant_id, NEW.execution_id
+    IF NEW.check_no <> n + 1 OR NEW.checked_at < x.opened_at THEN
+      RAISE EXCEPTION 'cargo_phy: check % of %/% is the next one, dated after the opening', NEW.check_no, NEW.tenant_id, NEW.execution_id
         USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_check_record';
     END IF;
   ELSE
     SELECT count(*) INTO n FROM cargo_phy.build_up_weighing WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id;
     SELECT * INTO b FROM cargo_phy.build_up_uld WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id ORDER BY record_no DESC LIMIT 1;
-    IF NEW.weighing_no <> n + 1 OR NEW.uld_record_no IS DISTINCT FROM b.record_no
+    IF NEW.weighing_no <> n + 1 OR NEW.uld_record_no IS DISTINCT FROM b.record_no OR NEW.accepted_at IS NOT NULL OR NEW.weighed_at < b.recorded_at
        OR NEW.lines_seen <> (SELECT count(*) FROM cargo_phy.load_line l WHERE l.tenant_id = NEW.tenant_id AND l.execution_id = NEW.execution_id)
        OR NEW.reversals_seen <> (SELECT count(*) FROM cargo_phy.reversal_line r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id)
        OR NEW.expected_g <> cargo_phy.live_grams(NEW.tenant_id, NEW.execution_id) + (b.tare_kg + b.nets_kg + b.straps_kg) * 1000 THEN
-      RAISE EXCEPTION 'cargo_phy: weighing % of %/% is the next one, of the lines, reversals and ULD record in force, with their expected gross',
+      RAISE EXCEPTION 'cargo_phy: weighing % of %/% is the next one, written open, of the lines, reversals and ULD record in force, with their expected gross',
         NEW.weighing_no, NEW.tenant_id, NEW.execution_id USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_weighing_record';
     END IF;
   END CASE;
@@ -277,8 +316,8 @@ CREATE TRIGGER build_up_check_immutable BEFORE UPDATE OR DELETE ON cargo_phy.bui
 CREATE TRIGGER build_up_completion_immutable BEFORE UPDATE OR DELETE ON cargo_phy.build_up_completion
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.reject_row_change();
 
--- A weighing changes only by its acceptance, once, of the latest weighing while the build-up is being built; it is
--- never deleted.
+-- A weighing changes only by its acceptance, once, of the latest weighing while the build-up is being built and not
+-- completed; it is never deleted.
 CREATE FUNCTION cargo_phy.check_build_up_weighing_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   x cargo_phy.load_execution;
@@ -291,7 +330,8 @@ BEGIN
      OR to_jsonb(OLD) - ARRAY['accepted_by','accepted_at','accept_entered_at','accept_reason']
         IS DISTINCT FROM to_jsonb(NEW) - ARRAY['accepted_by','accepted_at','accept_entered_at','accept_reason']
      OR EXISTS (SELECT 1 FROM cargo_phy.build_up_weighing w WHERE w.tenant_id = NEW.tenant_id AND w.execution_id = NEW.execution_id
-          AND w.weighing_no > NEW.weighing_no) THEN
+          AND w.weighing_no > NEW.weighing_no)
+     OR EXISTS (SELECT 1 FROM cargo_phy.build_up_completion d WHERE d.tenant_id = NEW.tenant_id AND d.execution_id = NEW.execution_id) THEN
     RAISE EXCEPTION 'cargo_phy: weighing %/%/% is accepted once, the latest, while its ULD is being built', NEW.tenant_id, NEW.execution_id,
       NEW.weighing_no USING ERRCODE = 'restrict_violation';
   END IF;
@@ -300,13 +340,19 @@ END $fn$;
 CREATE TRIGGER build_up_weighing_change BEFORE UPDATE OR DELETE ON cargo_phy.build_up_weighing
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_build_up_weighing_change();
 
+-- The live packs of an execution: its lines' packs less their reversals'.
+CREATE FUNCTION cargo_phy.live_packs(p_tenant text, p_execution text) RETURNS bigint LANGUAGE sql STABLE AS $fn$
+  SELECT coalesce((SELECT sum(l.packs) FROM cargo_phy.load_line l WHERE l.tenant_id = p_tenant AND l.execution_id = p_execution), 0)
+    - coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = p_tenant AND r.execution_id = p_execution), 0)
+$fn$;
+
 -- A completion is written before its execution's close in one transaction (check_build_up_execution), while the
--- build-up is LOADING and its consolidation CLOSED, dated not before the consolidation's latest version. It names the
--- latest ULD record, a passed latest check and the latest weighing, which counts the lines and reversals as they are and
--- is no discrepancy left open; its weights follow from them; the limit is the lowest total-gross limit that applies and
--- a rated maximum gross is known; the cargo is within the booking's per-ULD cargo limit; every lot on the ULD is
--- cleared by screening; and, under the consolidation's row lock (completions of one consolidation run one at a time),
--- the other completed ULDs of the booking carry others_cargo_kg, within the allowance with this one and the loose cargo.
+-- build-up is LOADING with cargo on it and no hold placed, and its consolidation CLOSED, dated not before the
+-- consolidation's latest version nor the records it names. It names the latest ULD record, a passed latest check and the
+-- latest weighing, which counts the lines and reversals as they are and is no discrepancy left open; its weights follow
+-- from them; the limit is the lowest total-gross limit that applies (every deck's while the position waits for the
+-- airline) with its source, and a rated maximum gross is known; the cargo is within the booking's per-ULD cargo limit;
+-- every lot on the ULD is cleared by screening. The booking's whole allowance is not the completion's (验收标准 八.2).
 CREATE FUNCTION cargo_phy.check_build_up_completion() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   x cargo_phy.load_execution;
@@ -315,11 +361,10 @@ DECLARE
   b cargo_phy.build_up_uld;
   w cargo_phy.build_up_weighing;
   k cargo_phy.build_up_check;
-  nets bigint;
+  deck text;
   allowance bigint;
   low bigint;
   cargo_limit bigint;
-  others bigint;
   why text;
 BEGIN
   SELECT * INTO x FROM cargo_phy.load_execution WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id FOR UPDATE;
@@ -327,50 +372,50 @@ BEGIN
     RAISE EXCEPTION 'cargo_phy: load execution %/% is no build-up being loaded', NEW.tenant_id, NEW.execution_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_completion_building';
   END IF;
-  SELECT * INTO c FROM cargo_phy.consolidation WHERE tenant_id = NEW.tenant_id AND consolidation_id = x.consolidation_id FOR UPDATE;
+  SELECT * INTO c FROM cargo_phy.consolidation WHERE tenant_id = NEW.tenant_id AND consolidation_id = x.consolidation_id FOR SHARE;
   SELECT * INTO u FROM cargo_phy.planned_load_unit WHERE tenant_id = NEW.tenant_id AND consolidation_id = x.consolidation_id AND unit_no = x.load_unit_no;
   SELECT * INTO b FROM cargo_phy.build_up_uld WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id ORDER BY record_no DESC LIMIT 1;
   SELECT * INTO k FROM cargo_phy.build_up_check WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id ORDER BY check_no DESC LIMIT 1;
   SELECT * INTO w FROM cargo_phy.build_up_weighing WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id ORDER BY weighing_no DESC LIMIT 1;
-  nets := b.nets_kg;
+  deck := CASE WHEN NEW.position_pending THEN NULL ELSE u.deck END; -- the position waits: every deck's figures apply
   SELECT f.value INTO allowance FROM cargo_phy.planned_load_unit_figure f WHERE f.tenant_id = NEW.tenant_id AND f.consolidation_id = x.consolidation_id
-    AND f.unit_no = x.load_unit_no AND f.source = 'REFERENCE' AND f.figure = 'TARE_ALLOWANCE_KG' AND f.scope = 'ANY';
-  -- the figures that apply on the ULD's deck, every deck while the position waits
+    AND f.unit_no = x.load_unit_no AND f.source = 'REFERENCE' AND f.figure = 'TARE_ALLOWANCE_KG' AND f.scope = 'ANY' AND f.verified;
   SELECT min(f.value) INTO low FROM cargo_phy.planned_load_unit_figure f WHERE f.tenant_id = NEW.tenant_id AND f.consolidation_id = x.consolidation_id
     AND f.unit_no = x.load_unit_no AND f.figure = 'MAX_GROSS_KG' AND (f.source <> 'REFERENCE' OR f.verified)
-    AND (f.scope = 'ANY' OR f.scope = u.deck OR (u.deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')));
+    AND (f.scope = 'ANY' OR f.scope = deck OR (deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')));
   low := least(low, b.marked_max_gross_kg);
   SELECT min(f.value) INTO cargo_limit FROM cargo_phy.planned_load_unit_figure f WHERE f.tenant_id = NEW.tenant_id
     AND f.consolidation_id = x.consolidation_id AND f.unit_no = x.load_unit_no AND f.source = 'BOOKING' AND f.figure = 'MAX_CARGO_KG'
-    AND (f.scope = 'ANY' OR f.scope = u.deck OR (u.deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')));
-  SELECT coalesce(sum(d.cargo_kg), 0) INTO others FROM cargo_phy.build_up_completion d JOIN cargo_phy.load_execution e
-      ON e.tenant_id = d.tenant_id AND e.execution_id = d.execution_id
-    JOIN cargo_phy.planned_load_unit p ON p.tenant_id = e.tenant_id AND p.consolidation_id = e.consolidation_id AND p.unit_no = e.load_unit_no
-    WHERE d.tenant_id = NEW.tenant_id AND e.consolidation_id = x.consolidation_id AND d.execution_id <> NEW.execution_id
-      AND e.state = 'CLOSED' AND p.booking_id = u.booking_id;
+    AND (f.scope = 'ANY' OR f.scope = deck OR (deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')));
   why := CASE
     WHEN c.state IS DISTINCT FROM 'CLOSED' OR NEW.completed_at < (SELECT max(v.written_at) FROM cargo_phy.consolidation_version v
            WHERE v.tenant_id = NEW.tenant_id AND v.consolidation_id = x.consolidation_id) THEN 'its consolidation is not CLOSED before it'
     WHEN NEW.uld_record_no IS DISTINCT FROM b.record_no OR NEW.check_no IS DISTINCT FROM k.check_no OR NEW.weighing_no IS DISTINCT FROM w.weighing_no
       THEN 'it names the latest ULD record, check and weighing'
+    WHEN NEW.completed_at < greatest(b.recorded_at, k.checked_at, w.weighed_at, w.accepted_at) THEN 'it is dated before the records it names'
+    WHEN cargo_phy.live_packs(NEW.tenant_id, NEW.execution_id) < 1 THEN 'nothing is on the ULD'
+    WHEN EXISTS (SELECT 1 FROM cargo_phy.hold_entry h WHERE h.tenant_id = NEW.tenant_id AND h.execution_id = NEW.execution_id AND h.released_at IS NULL)
+      THEN 'a hold is placed'
     WHEN NOT k.passed THEN 'its check failed'
     WHEN w.uld_record_no <> b.record_no
       OR w.lines_seen <> (SELECT count(*) FROM cargo_phy.load_line l WHERE l.tenant_id = NEW.tenant_id AND l.execution_id = NEW.execution_id)
       OR w.reversals_seen <> (SELECT count(*) FROM cargo_phy.reversal_line r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id)
       THEN 'its weighing is stale'
     WHEN w.variance AND w.accepted_at IS NULL THEN 'its weighing is a discrepancy not accepted'
-    WHEN NEW.gross_kg <> w.gross_kg OR NEW.cargo_kg <> w.gross_kg - b.tare_kg - nets
+    WHEN NEW.gross_kg <> w.gross_kg OR NEW.cargo_kg <> w.gross_kg - b.tare_kg - b.nets_kg
       OR NEW.deducted_tare_kg <> CASE WHEN b.owner = 'FORWARDER' AND allowance IS NOT NULL THEN least(b.tare_kg, allowance) ELSE b.tare_kg END
       OR NEW.allowance_unverified <> (b.owner = 'FORWARDER' AND allowance IS NULL)
-      OR NEW.chargeable_kg <> w.gross_kg - NEW.deducted_tare_kg - nets THEN 'its weights do not follow from the weighing and the ULD'
-    WHEN low IS NULL OR NEW.limit_kg IS DISTINCT FROM low THEN 'its limit is not the lowest that applies'
+      OR NEW.chargeable_kg <> w.gross_kg - NEW.deducted_tare_kg - b.nets_kg THEN 'its weights do not follow from the weighing and the ULD'
+    WHEN low IS NULL OR NEW.limit_kg IS DISTINCT FROM low
+      OR NOT (NEW.limit_source = 'MARKED' AND b.marked_max_gross_kg = low OR EXISTS (SELECT 1 FROM cargo_phy.planned_load_unit_figure f
+           WHERE f.tenant_id = NEW.tenant_id AND f.consolidation_id = x.consolidation_id AND f.unit_no = x.load_unit_no AND f.figure = 'MAX_GROSS_KG'
+             AND f.source = NEW.limit_source AND f.value = low AND (f.source <> 'REFERENCE' OR f.verified)
+             AND (f.scope = 'ANY' OR f.scope = deck OR (deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')))))
+      THEN 'its limit is not the lowest that applies, from its source'
     WHEN b.marked_max_gross_kg IS NULL AND NOT EXISTS (SELECT 1 FROM cargo_phy.planned_load_unit_figure f WHERE f.tenant_id = NEW.tenant_id
            AND f.consolidation_id = x.consolidation_id AND f.unit_no = x.load_unit_no AND f.source = 'AIRLINE' AND f.figure = 'MAX_GROSS_KG'
-           AND (f.scope = 'ANY' OR f.scope = u.deck OR (u.deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')))) THEN 'no rated maximum gross'
+           AND (f.scope = 'ANY' OR f.scope = deck OR (deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')))) THEN 'no rated maximum gross'
     WHEN NEW.cargo_kg > cargo_limit THEN 'its cargo is above the booking''s limit per ULD'
-    WHEN NEW.booking_id IS DISTINCT FROM u.booking_id OR NEW.others_cargo_kg <> others
-      THEN 'it names the ULD''s booking and the cargo of its other completed ULDs'
-    WHEN NEW.allowance_g IS NOT NULL AND (NEW.others_cargo_kg + NEW.cargo_kg + NEW.loose_kg) * 1000 > NEW.allowance_g THEN 'the booking''s allowance is exceeded'
     WHEN EXISTS (SELECT 1 FROM cargo_phy.load_line l WHERE l.tenant_id = NEW.tenant_id AND l.execution_id = NEW.execution_id
            AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id AND r.execution_id = l.execution_id
              AND r.line_no = l.line_no), 0)
@@ -401,12 +446,19 @@ END $fn$;
 CREATE CONSTRAINT TRIGGER build_up_completion_closed AFTER INSERT ON cargo_phy.build_up_completion DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_build_up_completion_closed();
 
--- A consolidation does not reopen once a ULD of it is built up (completed), nor with a reopen dated before its
--- build-ups' changes. It runs after consolidation_version_rules, which locks the consolidation row.
+-- A consolidation is neither reconciled nor reopened while a completed ULD of it holds cargo (not handed over before
+-- V2.124), nor reopened with a reopen dated before its build-ups' changes. It runs after consolidation_version_rules,
+-- which locks the consolidation row.
 CREATE FUNCTION cargo_phy.check_reopen_after_build_up() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   latest timestamptz;
 BEGIN
+  IF NEW.change = 'RECONCILED' AND EXISTS (SELECT 1 FROM cargo_phy.load_execution x WHERE x.tenant_id = NEW.tenant_id
+       AND x.consolidation_id = NEW.consolidation_id AND x.kind = 'BUILD_UP' AND x.state = 'CLOSED'
+       AND cargo_phy.live_packs(x.tenant_id, x.execution_id) > 0) THEN
+    RAISE EXCEPTION 'cargo_phy: consolidation %/% has a completed ULD not handed over; it is not reconciled', NEW.tenant_id, NEW.consolidation_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'consolidation_reconcile_after_handover';
+  END IF;
   IF NEW.change <> 'REOPENED' THEN
     RETURN NEW;
   END IF;

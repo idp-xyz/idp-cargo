@@ -177,31 +177,3 @@ func (u *uldLimits) airline(ctx context.Context, q phyapi.ResolveULDLimits, part
 	}
 	return nil
 }
-
-// ResolveBookingAllowance answers the allowance of a booking a ULD of the consolidation was planned against (V2.122):
-// the booking among the consolidation's bookings with capacity in force (BOOK's ListCapacityForConsumer), the gross
-// weights of its current capacity lines (the whole booking's cargo allowance), and how many bookings the consolidation
-// has in force. A booking not among them is not in force (released, cancelled, or another consolidation's).
-func (u *uldLimits) ResolveBookingAllowance(ctx context.Context, q phyapi.ResolveBookingAllowance) (phyapi.BookingAllowance, error) {
-	m := u.bookings.module.Load()
-	if m == nil {
-		return phyapi.BookingAllowance{}, errors.New("bootstrap: BOOK is not assembled")
-	}
-	bookings, err := m.ListCapacityForConsumer(ctx, bookapi.ListCapacityForConsumer{TenantID: q.TenantID, ConsolidationID: q.ConsolidationID})
-	if err != nil {
-		return phyapi.BookingAllowance{}, err
-	}
-	out := phyapi.BookingAllowance{Bookings: len(bookings)}
-	for _, b := range bookings {
-		if b.BookingID != q.BookingID {
-			continue
-		}
-		out.InForce = true
-		for _, l := range b.Capacity.Lines {
-			if w := l.Capacity.GrossWeight; w.Amount > 0 {
-				out.Allowance = append(out.Allowance, w)
-			}
-		}
-	}
-	return out, nil
-}
