@@ -396,6 +396,12 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 			}
 			if w, covers := x.EffectiveWeight(); w.CompletionNo > 0 {
 				u.CompletionNo, u.ReweighingNo, u.GrossKg = w.CompletionNo, w.ReweighingNo, w.GrossKg
+				done := st.BuildUp.Completions[w.CompletionNo-1]
+				if w.ReweighingNo > 0 && done.LimitKg > 0 && w.GrossKg > done.LimitKg {
+					// V2.125's review, L5: the airline's gross above the limit the ULD was completed under
+					block("the ULD of unit %d weighs %d kg gross on the airline's re-weighing %d, above its %s limit of %d kg", st.LoadUnitNo, w.GrossKg,
+						w.ReweighingNo, done.LimitSource, done.LimitKg)
+				}
 				if covers {
 					u.CargoGrams = w.CargoKg * 1000
 					if u.CargoGrams != linesGrams {
@@ -604,29 +610,30 @@ func (u LoadPlanULD) limits(bl *BookingLine, plan *ULDPlan, pending bool, block 
 // reworkedCargo estimates the cargo of a ULD reworked since its last completion: that completion's weighed cargo, less
 // the weight of what came off since (as weighed when it was), plus what was loaded since; a ULD never completed, its
 // lines' weight.
+//
+// Since V2.125 (its review, L2) it starts from the last completion's last effective weighing (the airline's re-weighing,
+// else the completion's own) and counts what came off and was loaded after that weighing, so that packs taken back
+// before a ULD was returned are not counted on it again.
 func reworkedCargo(x *LoadExecution, linesGrams int64) int64 {
 	b := x.state.BuildUp
 	if len(b.Completions) == 0 || len(b.Reopens) == 0 {
 		return linesGrams
 	}
-	since := b.Reopens[len(b.Reopens)-1].At
-	grams := b.Completions[len(b.Completions)-1].CargoKg * 1000
-	for _, r := range x.state.Reversals {
-		if r.At.Before(since) {
-			continue
-		}
-		w := r.GrossWeight
-		if r.Weighed != (kernel.Quantity{}) {
-			w = r.Weighed
-		}
-		g, _ := toGrams(w)
-		grams -= g
+	done := b.Completions[len(b.Completions)-1]
+	if done.WeighingNo < 1 || done.WeighingNo > len(b.Weighings) {
+		return linesGrams
 	}
-	for _, l := range x.state.Lines {
-		if !l.At.Before(since) {
-			g, _ := toGrams(l.GrossWeight)
-			grams += g
+	weighing := b.Weighings[done.WeighingNo-1]
+	grams, seen, lines := done.CargoKg*1000, weighing.ReversalsSeen, weighing.LinesSeen
+	for _, r := range b.Reweighings {
+		if r.CompletionNo == done.No {
+			grams, seen = r.CargoKg*1000, r.ReversalsSeen
 		}
+	}
+	grams -= x.cameOffSince(seen)
+	for _, l := range x.state.Lines[min(lines, len(x.state.Lines)):] {
+		g, _ := toGrams(l.GrossWeight)
+		grams += g
 	}
 	return max(grams, 0)
 }

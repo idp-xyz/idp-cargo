@@ -840,25 +840,48 @@ type TakeBack struct {
 // weight in grams and the volume in cubic centimetres as the house's loaded measure counts them (HouseMeasureAllotted
 // over every execution, with the allotment of the lots): the measure as if they had not happened less the measure now.
 // The volume is zero when either measure's volume is not known. Nothing when nothing was taken back.
+//
+// Packs taken back and loaded again in the consolidation did not leave it (验收标准 八.10: 取回的货在原集拼改走散货，不
+// 重复计重; V2.125's review, M3): of each lot, the house's live packs on lines entered after the lot's first take-back
+// count against its packs taken back, and those lines are left out of the measure as if they had not happened. Nothing
+// is answered when every pack taken back is loaded again.
 func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment ShipmentID) (backs []TakeBack, packs, grams, cubicCm int64) {
-	without := make([]*LoadExecution, len(xs))
-	for i, x := range xs {
-		without[i] = x
-		var taken bool
+	taken, first := map[CargoLotID]int64{}, map[CargoLotID]time.Time{}
+	for _, x := range xs {
 		for _, r := range x.state.Reversals {
-			if x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment {
-				backs, packs, taken = append(backs, TakeBack{ExecutionID: x.state.ExecutionID, Reversal: r}), packs+r.Packs, true
+			if l := x.state.Lines[r.LineNo-1]; x.TakenBack(r) && l.ShipmentID == shipment {
+				backs = append(backs, TakeBack{ExecutionID: x.state.ExecutionID, Reversal: r})
+				taken[l.LotID] += r.Packs
+				if f, ok := first[l.LotID]; !ok || r.EnteredAt.Before(f) {
+					first[l.LotID] = r.EnteredAt
+				}
 			}
-		}
-		if taken {
-			c := &LoadExecution{state: x.state}
-			c.state.Reversals = slices.DeleteFunc(slices.Clone(x.state.Reversals), func(r Reversal) bool {
-				return x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment
-			})
-			without[i] = c
 		}
 	}
 	if len(backs) == 0 {
+		return nil, 0, 0, 0
+	}
+	reloaded := map[CargoLotID]int64{}
+	without := make([]*LoadExecution, len(xs))
+	for i, x := range xs {
+		c := &LoadExecution{state: x.state}
+		c.state.Reversals = slices.DeleteFunc(slices.Clone(x.state.Reversals), func(r Reversal) bool {
+			return x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment
+		})
+		for _, l := range x.state.Lines {
+			f, ok := first[l.LotID]
+			if live, w, v := x.lineLive(l.No); l.ShipmentID == shipment && ok && l.EnteredAt.After(f) && live > 0 {
+				reloaded[l.LotID] += live
+				c.state.Reversals = append(c.state.Reversals, Reversal{No: len(c.state.Reversals) + 1, LineNo: l.No, Packs: live,
+					GrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: w}, Volume: kernel.Quantity{Unit: l.Volume.Unit, Amount: v}})
+			}
+		}
+		without[i] = c
+	}
+	for lot, n := range taken {
+		packs += max(n-reloaded[lot], 0)
+	}
+	if packs == 0 {
 		return nil, 0, 0, 0
 	}
 	slices.SortStableFunc(backs, func(a, b TakeBack) int { return a.Reversal.EnteredAt.Compare(b.Reversal.EnteredAt) })
@@ -1827,17 +1850,17 @@ func (x *LoadExecution) HousePieces(shipment ShipmentID) HousePieces {
 	return out
 }
 
-// tenderedAt is the packs the execution held at business time at: its lines loaded by then less the packs reversed by
-// then (an execution's facts are dated in the order they happen).
-func (x *LoadExecution) tenderedAt(at time.Time) int64 {
+// tenderedAt is the packs the execution held at business time at, of the house shipment or of every house (""): its
+// lines loaded by then less the packs reversed by then (an execution's facts are dated in the order they happen).
+func (x *LoadExecution) tenderedAt(at time.Time, shipment ShipmentID) int64 {
 	var n int64
 	for _, l := range x.state.Lines {
-		if !l.At.After(at) {
+		if !l.At.After(at) && (shipment == "" || l.ShipmentID == shipment) {
 			n += l.Packs
 		}
 	}
 	for _, r := range x.state.Reversals {
-		if !r.At.After(at) {
+		if !r.At.After(at) && (shipment == "" || x.state.Lines[r.LineNo-1].ShipmentID == shipment) {
 			n -= r.Packs
 		}
 	}
@@ -1889,7 +1912,7 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 		}
 		k := key{e.Fact, e.ShipmentID, e.Transport}
 		if e.Fact == CarrierOffloaded && e.ShipmentID == "" && e.Pieces > largest[k] {
-			offAt[e.Transport] = e.At
+			offAt[e.Transport] = e.Evidence.OccurredAt // when the offload happened
 		}
 		largest[k] = max(largest[k], e.Pieces)
 	}
@@ -1979,11 +2002,13 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 			}
 			arr = max(0, min(arr, live[h]-arrived[h]))
 			off := own(CarrierOffloaded, h)
-			if wholeULD && master(CarrierOffloaded) >= x.tenderedAt(offAt[t]) {
+			if m := master(CarrierOffloaded); wholeULD && m > 0 && m >= x.tenderedAt(offAt[t], "") {
 				// the airline offloads a ULD whole: a report for the master covering what the ULD held when it was reported
 				// offloads every house on it, a report naming the house counting no less (V2.124; the review of the earlier
 				// hand-over, L2; packs taken back later do not change it, L3)
-				off = max(off, live[h]-departed[h]-dep[h])
+				// the packs the house had on the ULD then (V2.125's review, H1 and M1: no master offload covers nothing, and a
+				// house loaded later was not on it)
+				off = max(off, x.tenderedAt(offAt[t], h)-departed[h]-dep[h])
 			}
 			departed[h], arrived[h], offloaded[h] = departed[h]+dep[h], arrived[h]+arr, offloaded[h]+off
 			add(h, t, HousePieces{Departed: dep[h], Arrived: arr, Offloaded: off})

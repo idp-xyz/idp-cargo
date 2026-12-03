@@ -38,8 +38,9 @@ func (f *fixture) reweigh(command, x string, expected, gross int64, at time.Time
 // TestPacksAreTakenBackFromAULDTheAirlineHoldsOnPostgres: 2 cartons taken back from the first PMC, which the airline
 // keeps (取回部分货物), weighed at 100 kg: the PMC stays handed over with 4 cartons, its weighing no longer covers it and
 // the plan blocks; the airline re-weighs it at 400 kg (275 kg of cargo against 200 expected), a variance accepted with a
-// reason; the 2 cartons go loose and the plan is confirmed again on the re-weighing, which its ULD row names; the loose
-// tender closes behind it. FUL counts 4 cartons tendered on the PMC; FIN's basis shows 2 taken back.
+// reason; the consolidation is not reconciled before it; the 2 cartons go loose and the plan is confirmed again on the
+// re-weighing, which its ULD row names; the loose tender closes behind it. FUL counts 4 cartons tendered on the PMC;
+// FIN's basis shows nothing taken back, the cartons still flying in the consolidation (八.10).
 func TestPacksAreTakenBackFromAULDTheAirlineHoldsOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	f, at := handedOverPMCs(t)
@@ -58,6 +59,11 @@ func TestPacksAreTakenBackFromAULDTheAirlineHoldsOnPostgres(t *testing.T) {
 	p := f.loadPlan(t)
 	if p.Holds || p.Confirmable || !strings.Contains(strings.Join(p.Blocks, "; "), "packs were taken back from the ULD of unit 1, which the airline holds") {
 		t.Fatalf("the plan after the take-back: %+v", p.Blocks)
+	}
+	// both PMCs handed over, nothing else open: only the PMC not re-weighed keeps the consolidation from being reconciled
+	if _, err := f.module.ReconcileConsolidation(ctx, api.ReconcileConsolidation{CommandID: "reconcile-1", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ExpectedRevision: 4, OccurredAt: back}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("reconciled with a PMC not re-weighed: %v", err)
 	}
 	weighed := back.Add(time.Hour)
 	if r := ok(t, 10)(f.module.RecordULDReweighing(ctx, f.reweigh("rwg-1", "X-B1", 9, 400, weighed))); r.ItemNo != 1 {
@@ -103,8 +109,8 @@ func TestPacksAreTakenBackFromAULDTheAirlineHoldsOnPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, h := range basis.Houses {
-		if h.ShipmentID == "SH-1" && (h.TakenBack == nil || h.TakenBack.Packs != 2) {
-			t.Fatalf("SH-1 taken back from its PMC: %+v", h)
+		if h.ShipmentID == "SH-1" && h.TakenBack != nil {
+			t.Fatalf("SH-1's cartons taken back and tendered loose in the consolidation left nothing (八.10): %+v", h.TakenBack)
 		}
 	}
 }
@@ -235,19 +241,25 @@ func TestULDTakeBackDatabaseRules(t *testing.T) {
           'ops-1',now(),now(),%d)`, packs, weight, weight)
 	}
 	beforeHandOver := "'" + f.at.Add(4*time.Hour+30*time.Minute).Format(time.RFC3339Nano) + "'"
+	takenEarly := `INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,
+          evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'X-B1',1,1,2,100,'OFFLOADED_BY_FORWARDER',
+          'x','x',` + beforeHandOver + `,'ops-1',` + beforeHandOver + `,now(),100)`
 	for name, tc := range map[string]struct {
 		stmts []string
 		want  string
 	}{
-		"a take-back without its reopening":        {[]string{takeBack("X-B1", "now()")}, "23514 build_up_takeback_reopened"},
-		"a take-back dated before the hand-over":   {[]string{takeBack("X-B1", beforeHandOver)}, "23514 build_up_takeback_rules"},
-		"a take-back of a ULD never handed over":   {[]string{strings.Replace(takeBack("X-B1", "now()"), "'X-B1',1", "'X-B1',2", 1)}, "23503|23514 build_up_takeback_rules"},
-		"a re-weighing expecting another cargo":    {[]string{reweighing(1, 0, 425, 290_000, false, open)}, "23514 build_up_reweighing_rules"},
-		"a re-weighing seeing no reversal":         {[]string{reweighing(1, 1, 425, 300_000, false, open)}, "23514 build_up_reweighing_rules"},
-		"a re-weighing numbered out of order":      {[]string{reweighing(2, 0, 425, 300_000, false, open)}, "23514 build_up_reweighing_rules"},
-		"a re-weighing hiding its variance":        {[]string{reweighing(1, 0, 500, 300_000, false, open)}, "23514 build_up_reweighing_variance"},
-		"a re-weighing written accepted":           {[]string{reweighing(1, 0, 500, 300_000, true, "'sup-1',now(),now(),'ok'")}, "23514 build_up_reweighing_rules"},
-		"a reversal off a held ULD not taken back": {[]string{fmt.Sprintf(takenBack(2, 100), "MISLOADED")}, "23514"},
+		"a take-back without its reopening":      {[]string{takeBack("X-B1", "now()")}, "23514 build_up_takeback_reopened"},
+		"a take-back dated before the hand-over": {[]string{takeBack("X-B1", beforeHandOver)}, "23514 build_up_takeback_rules"},
+		"a take-back's receipt before the hand-over": {[]string{strings.Replace(takeBack("X-B1", "now()"), "'RET',now()", "'RET',"+beforeHandOver, 1), reopen,
+			toLoading}, "23514 build_up_takeback_rules"},
+		"packs taken back dated before the hand-over": {[]string{takenEarly}, "23514 reversal_line_build_up_taken_back"},
+		"a take-back of a ULD never handed over":      {[]string{strings.Replace(takeBack("X-B1", "now()"), "'X-B1',1", "'X-B1',2", 1)}, "23503|23514 build_up_takeback_rules"},
+		"a re-weighing expecting another cargo":       {[]string{reweighing(1, 0, 425, 290_000, false, open)}, "23514 build_up_reweighing_rules"},
+		"a re-weighing seeing no reversal":            {[]string{reweighing(1, 1, 425, 300_000, false, open)}, "23514 build_up_reweighing_rules"},
+		"a re-weighing numbered out of order":         {[]string{reweighing(2, 0, 425, 300_000, false, open)}, "23514 build_up_reweighing_rules"},
+		"a re-weighing hiding its variance":           {[]string{reweighing(1, 0, 500, 300_000, false, open)}, "23514 build_up_reweighing_variance"},
+		"a re-weighing written accepted":              {[]string{reweighing(1, 0, 500, 300_000, true, "'sup-1',now(),now(),'ok'")}, "23514 build_up_reweighing_rules"},
+		"a reversal off a held ULD not taken back":    {[]string{fmt.Sprintf(takenBack(2, 100), "MISLOADED")}, "23514"},
 		"another tenant's re-weighing": {[]string{strings.Replace(reweighing(1, 0, 425, 300_000, false, open), "($1,", "($1 || '-x',", 1)},
 			"42501|23503|23514"},
 	} {
@@ -274,14 +286,20 @@ func TestULDTakeBackDatabaseRules(t *testing.T) {
 	}{
 		"a re-weighing changed": {[]string{`UPDATE cargo_phy.build_up_reweighing SET gross_kg=1 WHERE tenant_id=$1 AND reweighing_no=1`}, "42501|23001|23514"},
 		"a re-weighing deleted": {[]string{`DELETE FROM cargo_phy.build_up_reweighing WHERE tenant_id=$1`}, "42501|23001"},
-		"a take-back changed":   {[]string{`UPDATE cargo_phy.build_up_takeback SET reason='x' WHERE tenant_id=$1`}, ""},
 	} {
 		if got := refused(run(tc.stmts...)); !matches(got, tc.want) {
 			t.Errorf("%s: refused as %q, want %q", name, got, tc.want)
 		}
 	}
+	if got := refused(run(strings.Replace(reweighing(3, 1, 400, 275_000, false, open), "'RWG',now()", "'RWG',"+beforeHandOver, 1))); !matches(got,
+		"23514 build_up_reweighing_rules") {
+		t.Errorf("a re-weighing's ticket before the packs taken back: refused as %q", got)
+	}
 	if err := run(takeBack("X-B1", "now()"), reopen, toLoading); err != nil {
 		t.Fatalf("a take-back as PHY writes it: %v", err)
+	}
+	if got := refused(run(`UPDATE cargo_phy.build_up_takeback SET reason='x' WHERE tenant_id=$1`)); !matches(got, "42501|23001") {
+		t.Errorf("a take-back changed: refused as %q", got)
 	}
 	if got := refused(run(reweighing(3, 1, 400, 275_000, false, open))); !matches(got, "23514 build_up_reweighing_rules") {
 		t.Errorf("a re-weighing of a ULD returned: refused as %q", got)
@@ -289,4 +307,20 @@ func TestULDTakeBackDatabaseRules(t *testing.T) {
 	if x := f.execution(t, "X-B1"); x.State != api.ExecutionLoading || len(x.BuildUp.TakeBacks) != 1 || len(x.BuildUp.Reweighings) != 2 {
 		t.Fatalf("written past PHY, read back: %s %+v", x.State, x.BuildUp)
 	}
+}
+
+// V2.125's review (L3): the whole of a line taken back from a ULD the airline holds, weighed beyond the tolerance, is a
+// discrepancy accepted while the airline holds the ULD.
+func TestATakeBackDiscrepancyIsAcceptedWhileTheAirlineHoldsTheULD(t *testing.T) {
+	ctx := context.Background()
+	f, at := handedOverPMCs(t)
+	back := at.Add(time.Hour)
+	ok(t, 9)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "back-all", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B2",
+		ExpectedRevision: 8, LineNo: 1, Packs: 6, Reason: "OFFLOADED_BY_FORWARDER", GrossWeight: kgm(400), Evidence: evidence("back-all", back),
+		OccurredAt: back}))
+	if x := f.execution(t, "X-B2"); len(x.Reversals) != 1 || x.Reversals[0].Weighing == nil || !x.Reversals[0].Weighing.Variance {
+		t.Fatalf("the whole line weighed off: %+v", x.Reversals)
+	}
+	ok(t, 10)(f.module.AcceptUnloadWeighing(ctx, api.AcceptUnloadWeighing{CommandID: "accept-back", TenantID: f.tenant, ActorID: "sup-1", ExecutionID: "X-B2",
+		ExpectedRevision: 9, ReversalNo: 1, Reason: "the terminal's scale", OccurredAt: back}))
 }

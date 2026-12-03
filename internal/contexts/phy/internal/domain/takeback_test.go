@@ -194,3 +194,148 @@ func TestAPartOffloadStaysUnattributedAfterATakeBack(t *testing.T) {
 		t.Fatalf("after 4 taken back, the earlier 2 of 6 offloaded: %d attributed", off)
 	}
 }
+
+// V2.125's review (H1): a flight with no offload reported for the master offloads nothing of a ULD, whatever else is
+// reported on it.
+func TestAFlightWithNoMasterOffloadOffloadsNothing(t *testing.T) {
+	for name, facts := range map[string][]CarrierEvidence{
+		"accepted alone":         {{Fact: CarrierAccepted, Pieces: 6}},
+		"departed 4 of 6":        {{Fact: CarrierDeparted, Pieces: 4}},
+		"arrived alone":          {{Fact: CarrierArrived, Pieces: 6}},
+		"accepted, then arrived": {{Fact: CarrierAccepted, Pieces: 6}, {Fact: CarrierArrived, Pieces: 6}},
+	} {
+		d, _ := handedOverDay(t)
+		x1 := d.xs["X-1"]
+		for i, f := range facts {
+			f.Transport, f.Evidence = "MU587/10NOV", ev("FSU-"+name+string(rune('a'+i)), at5)
+			if _, _, err := x1.RecordCarrierEvidence(f, "ops", at5); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		if off := x1.HousePieces("SH-1").Offloaded; off != 0 {
+			t.Errorf("%s: %d offloaded", name, off)
+		}
+	}
+}
+
+// V2.125's review (M1): an offload of the whole ULD covers the houses on it then. The PMC is offloaded whole and
+// returned; 2 of SH-2's cartons are moved onto it from the tender: they were not on the flight.
+func TestAWholeOffloadCoversTheHousesOnTheULDThen(t *testing.T) {
+	d := newPlanDayOn(t, map[ShipmentID]int64{"SH-1": 2000, "SH-2": 2000}, true, 1)
+	x1, xt := d.xs["X-1"], d.xs["X-T"]
+	if err := x1.HandOverULD(d.c, ev("RCPT-1", at5), "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := x1.RecordCarrierEvidence(CarrierEvidence{Fact: CarrierOffloaded, Pieces: 6, Transport: "MU587/10NOV", Evidence: ev("FSU-1", at5)}, "ops",
+		at5); err != nil {
+		t.Fatal(err)
+	}
+	if err := x1.TakeBackULD(d.c, "returned", ev("RET-1", at6), "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(xt.Unload(1, 2, ReversalMisloaded, ev("OFF-T", at6), d.lots["L-2"], "ops", at6),
+		x1.Load(LoadLine{Packs: 2, Evidence: ev("ON-1", at6)}, d.c, d.lots["L-2"], d.houses["SH-2"], LotLoad{}, 0, "ops", at6)); err != nil {
+		t.Fatal(err)
+	}
+	if got := x1.HousePieces("SH-1").Offloaded; got != 6 {
+		t.Fatalf("SH-1, on the PMC when it was offloaded: %d", got)
+	}
+	if got := x1.HousePieces("SH-2").Offloaded; got != 0 {
+		t.Fatalf("SH-2, loaded onto the PMC after: %d", got)
+	}
+}
+
+// V2.125's review (M2): the return receipt is dated not before the hand-over, and the airline's ticket not before the
+// packs taken back it covers.
+func TestTheReceiptsAreDatedAfterWhatTheyCover(t *testing.T) {
+	d, _ := handedOverDay(t)
+	x1 := d.xs["X-1"]
+	if err := x1.TakeBackULD(d.c, "returned", ev("RET-0", at4), "ops", at6); !errors.Is(err, ErrInvalidEvidence) {
+		t.Fatalf("a return receipt before the hand-over: %v", err)
+	}
+	if err := x1.UnloadWeighed(1, 2, kg(700), p3Floor, ReversalOffloadedByForwarder, ev("BACK-1", at6), d.lots["L-1"], "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x1.RecordULDReweighing(1425, ReweighedByAirline, ev("RWG-0", at5), p3Floor, "ops", at7); !errors.Is(err, ErrInvalidEvidence) {
+		t.Fatalf("a ticket from before the take-back: %v", err)
+	}
+	if _, err := x1.RecordULDReweighing(1425, ReweighedByAirline, ev("RWG-1", at6), p3Floor, "ops", at7); err != nil {
+		t.Fatalf("a ticket after the take-back: %v", err)
+	}
+}
+
+// V2.125's review (M3; 八.10 取回的货在原集拼改走散货，不重复计重): packs taken back and loaded again in the consolidation
+// are not taken back from it; those taken back and not loaded again are, with their share of the lot's measure.
+func TestPacksTakenBackAndLoadedAgainDidNotLeave(t *testing.T) {
+	d, _ := handedOverDay(t)
+	x1 := d.xs["X-1"]
+	stamp := func(x *LoadExecution, at time.Time) { x.Stamp(at); x.Acknowledge() }
+	for _, x := range d.xs {
+		stamp(x, at5)
+	}
+	if err := x1.UnloadWeighed(1, 2, kg(700), p3Floor, ReversalOffloadedByForwarder, ev("BACK-1", at6), d.lots["L-1"], "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	stamp(x1, at6)
+	all := func() []*LoadExecution {
+		var xs []*LoadExecution
+		for _, x := range d.xs {
+			xs = append(xs, x)
+		}
+		return xs
+	}
+	if backs, packs, grams, _ := HouseTakeBacks(all(), d.lots, "SH-1"); len(backs) != 1 || packs != 2 || grams != 667_000 {
+		t.Fatalf("2 cartons taken back: %d %d %d", len(backs), packs, grams)
+	}
+	xt, err := OpenLoadExecution("T", "X-T", d.c, ExecutionTender, warehouse, "ops", at7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(xt.Start("ops", at7), xt.Load(LoadLine{Packs: 1, Evidence: ev("LOOSE-1", at7)}, d.c, d.lots["L-1"], d.houses["SH-1"], LotLoad{},
+		0, "ops", at7)); err != nil {
+		t.Fatal(err)
+	}
+	d.xs["X-T"] = xt
+	stamp(xt, at7)
+	if backs, packs, grams, _ := HouseTakeBacks(all(), d.lots, "SH-1"); len(backs) != 1 || packs != 1 || grams <= 0 || grams >= 667_000 {
+		t.Fatalf("1 of the 2 loaded again: %d %d %d", len(backs), packs, grams)
+	}
+	if err = xt.Load(LoadLine{Packs: 1, Evidence: ev("LOOSE-2", at8)}, d.c, d.lots["L-1"], d.houses["SH-1"], LotLoad{}, 0, "ops", at8); err != nil {
+		t.Fatal(err)
+	}
+	stamp(xt, at8)
+	if backs, packs, _, _ := HouseTakeBacks(all(), d.lots, "SH-1"); backs != nil || packs != 0 {
+		t.Fatalf("both loaded again: %d %d", len(backs), packs)
+	}
+}
+
+// V2.125's review (L2, L5): a ULD returned after a partial take-back is estimated from its last weighing less what came
+// off after it, once; a re-weighing above the limit the ULD was completed under blocks the plan.
+func TestAReturnedULDIsEstimatedOnceAndARatedGrossHolds(t *testing.T) {
+	d, _ := handedOverDay(t)
+	x1 := d.xs["X-1"]
+	if err := x1.UnloadWeighed(1, 2, kg(700), p3Floor, ReversalOffloadedByForwarder, ev("BACK-1", at6), d.lots["L-1"], "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	limit := x1.State().BuildUp.Completions[0].LimitKg
+	if limit == 0 {
+		t.Fatal("the fixture's PMC has no limit")
+	}
+	if _, err := x1.RecordULDReweighing(limit+1, ReweighedByAirline, ev("RWG-1", at6), p3Floor, "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	blocked(t, CheckLoadPlan(d.input(bk1, nil)), "on the airline's re-weighing 1, above its")
+	d2, _ := handedOverDay(t)
+	y := d2.xs["X-1"]
+	if err := y.UnloadWeighed(1, 2, kg(700), p3Floor, ReversalOffloadedByForwarder, ev("BACK-1", at6), d2.lots["L-1"], "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	if err := y.TakeBackULD(d2.c, "returned", ev("RET-1", at7), "ops", at7); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range CheckLoadPlan(d2.input(bk1, nil)).ULDs {
+		if u.ExecutionID == "X-1" && (u.CargoGrams != 1_300_000 || !u.Estimated) {
+			t.Fatalf("the returned PMC's estimate: %+v", u)
+		}
+	}
+}

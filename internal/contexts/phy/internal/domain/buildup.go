@@ -812,8 +812,8 @@ func (x *LoadExecution) TakeBackULD(c *Consolidation, reason string, evidence Ev
 		return fmt.Errorf("%w: the consolidation is %s; a ULD of a CLOSED one is taken back", ErrInvalidTransition, c.Current().State)
 	case !text(reason):
 		return fmt.Errorf("%w: a take-back gives its reason (500 characters)", ErrInvalidBuildUp)
-	case !evidence.valid(at):
-		return ErrInvalidEvidence
+	case !evidence.valid(at) || evidence.OccurredAt.Before(h.At):
+		return fmt.Errorf("%w: the terminal's return receipt, dated not before the hand-over nor after the take-back", ErrInvalidEvidence)
 	}
 	if err := x.changeable(by, at); err != nil {
 		return err
@@ -851,6 +851,14 @@ func (x *LoadExecution) EffectiveWeight() (ULDWeight, bool) {
 		}
 	}
 	return w, seen == len(x.state.Reversals)
+}
+
+// lastContentChange is the latest of since and the times packs came off the execution.
+func (x *LoadExecution) lastContentChange(since time.Time) time.Time {
+	for _, r := range x.state.Reversals {
+		since = later(since, r.At)
+	}
+	return since
 }
 
 // cameOffSince is the weight in grams of the packs unloaded in the reversals after the first seen, as weighed when they
@@ -905,8 +913,10 @@ func (x *LoadExecution) RecordULDReweighing(grossKg int64, weighedBy string, evi
 		return 0, fmt.Errorf("%w: nothing is left on the ULD to weigh", ErrInvalidBuildUp)
 	case tol.BasisPoints < 0 || tol.BasisPoints > MaxToleranceBP || tol.FloorKg < 0 || tol.Version < 0:
 		return 0, fmt.Errorf("%w: PHY's weighing tolerance", ErrInvalidBuildUp)
-	case !evidence.valid(at):
-		return 0, ErrInvalidEvidence
+	case !evidence.valid(at) || evidence.OccurredAt.Before(x.lastContentChange(h.At)):
+		// a weighing covers what was on the ULD when it was weighed (V2.125's review, M2)
+		return 0, fmt.Errorf("%w: the re-weighing's ticket, dated not before the hand-over nor the packs taken back it covers, nor after it is "+
+			"recorded", ErrInvalidEvidence)
 	}
 	b := x.state.BuildUp
 	done := b.Completions[h.CompletionNo-1]
