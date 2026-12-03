@@ -51,9 +51,12 @@ const (
 	UnloadWeighingAccepted      = "UnloadWeighingAccepted.v1" // the item is the reversal
 	// a booking's load plan confirmed (V2.123): the subject is the consolidation, the item the confirmation's number and
 	// the reason the booking
-	LoadPlanConfirmed = "LoadPlanConfirmed.v1"
-	LoadUnitAssigned  = "LoadUnitAssigned.v1" // a ULD assigned to a line of its booking: the item is the unit, the reason the booking
-	ULDHandedOver     = "ULDHandedOver.v1"    // the item is the load unit (V2.124)
+	LoadPlanConfirmed     = "LoadPlanConfirmed.v1"
+	LoadUnitAssigned      = "LoadUnitAssigned.v1"      // a ULD assigned to a line of its booking: the item is the unit, the reason the booking
+	ULDHandedOver         = "ULDHandedOver.v1"         // the item is the load unit (V2.124)
+	ULDTakenBack          = "ULDTakenBack.v1"          // the item is the completion whose hand-over it ended (V2.125)
+	ULDReweighed          = "ULDReweighed.v1"          // the item is the re-weighing (V2.125)
+	ULDReweighingAccepted = "ULDReweighingAccepted.v1" // the item is the re-weighing (V2.125)
 )
 
 // EventPayload is the JSON payload of every PHY event: identifiers only, never names, addresses, contacts, goods

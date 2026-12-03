@@ -104,14 +104,16 @@ type LoadPlanInput struct {
 }
 
 // LoadPlanULD is one of the booking's ULDs with cargo: its build-up and unit, its type, its capacity line, its
-// completion in force (0: none) with the weighed gross and cargo weight, or, without one, an estimate of its cargo
-// (Estimated); LinesGrams is its live lines' weight, the lots' measure, to set against the weighing.
+// completion in force (0: none) with its effective weighing (the airline's re-weighing ReweighingNo, else the
+// completion's: V2.125), the weighed gross and cargo weight, or, without one that covers its content, an estimate of its
+// cargo (Estimated); LinesGrams is its live lines' weight, the lots' measure, to set against the weighing.
 type LoadPlanULD struct {
 	ExecutionID  LoadExecutionID
 	UnitNo       int
 	Type         string
 	Line         int
 	CompletionNo int
+	ReweighingNo int
 	GrossKg      int64
 	CargoGrams   int64
 	LinesGrams   int64
@@ -392,12 +394,34 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 					block("house %s is linked to line %d, and is on the ULD of unit %d, planned on line %d", s, h.Line, st.LoadUnitNo, u.Line)
 				}
 			}
-			if done, ok := st.BuildUp.Completed(); ok && st.State == ExecutionClosed {
-				u.CompletionNo, u.GrossKg, u.CargoGrams = done.No, done.GrossKg, done.CargoKg*1000
-				if u.CargoGrams != linesGrams {
-					hint("the ULD of unit %d weighs %s of cargo on the scale and %s by its lots' measure", st.LoadUnitNo, kgText(u.CargoGrams), kgText(linesGrams))
+			if w, covers := x.EffectiveWeight(); w.CompletionNo > 0 {
+				u.CompletionNo, u.ReweighingNo, u.GrossKg = w.CompletionNo, w.ReweighingNo, w.GrossKg
+				if covers {
+					u.CargoGrams = w.CargoKg * 1000
+					if u.CargoGrams != linesGrams {
+						hint("the ULD of unit %d weighs %s of cargo on the scale and %s by its lots' measure", st.LoadUnitNo, kgText(u.CargoGrams), kgText(linesGrams))
+					}
+					u.limits(b.line(u.Line), plan, st.BuildUp.Completions[w.CompletionNo-1].PositionPending, block)
+				} else {
+					// packs taken back while the airline holds it (V2.125; 验收标准 八.5: 不能用理论减重代替)
+					u.CargoGrams, u.Estimated = x.EstimatedCargo(), true
+					out.Estimated = true
+					block("packs were taken back from the ULD of unit %d, which the airline holds: its re-weighing is recorded before the plan is confirmed",
+						st.LoadUnitNo)
 				}
-				u.limits(b.line(u.Line), plan, done.PositionPending, block)
+				for _, r := range st.BuildUp.Reweighings {
+					if r.CompletionNo == w.CompletionNo && r.Open() {
+						block("re-weighing %d of the ULD of unit %d finds %d kg of cargo against %s expected, beyond the tolerance of %s: accept it with a reason",
+							r.No, st.LoadUnitNo, r.CargoKg, kgText(r.ExpectedGrams), kgText(r.ToleranceGrams))
+					}
+				}
+				for _, r := range st.Reversals {
+					if r.Weighing.Open() {
+						block("the packs taken back in reversal %d of the ULD of unit %d weigh %s against the %s their line carried, beyond the tolerance of %s: "+
+							"accept it with a reason", r.No, st.LoadUnitNo, kgText(r.Weighing.WeighedGrams), kgText(r.Weighing.ExpectedGrams),
+							kgText(r.Weighing.ToleranceGrams))
+					}
+				}
 			} else {
 				u.CargoGrams, u.Estimated = reworkedCargo(x, linesGrams), true
 				out.Estimated = true
@@ -405,7 +429,8 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 			}
 			out.ULDs = append(out.ULDs, u)
 			out.ULDGrams += u.CargoGrams
-			facts = append(facts, fmt.Sprintf("uld|%s|%d|%d|%d|%d|%d", st.ExecutionID, st.LoadUnitNo, u.Line, u.CompletionNo, u.CargoGrams, u.Packs))
+			facts = append(facts, fmt.Sprintf("uld|%s|%d|%d|%d|%d|%d|%d", st.ExecutionID, st.LoadUnitNo, u.Line, u.CompletionNo, u.ReweighingNo, u.CargoGrams,
+				u.Packs))
 		case ExecutionTender:
 			if ours {
 				facts = append(facts, fmt.Sprintf("tender|%s|%d|%d", st.ExecutionID, myLines, myReversals))
@@ -658,6 +683,7 @@ type ConfirmedULD struct {
 	ExecutionID  LoadExecutionID
 	Line         int
 	CompletionNo int
+	ReweighingNo int // the airline's re-weighing it counted (0: the completion's weighing; V2.125)
 	CargoKg      int64
 }
 
@@ -741,7 +767,8 @@ func ConfirmLoadPlan(tenant TenantID, c *Consolidation, check LoadPlanCheck, pre
 		}
 	}
 	for _, u := range check.ULDs {
-		p.ULDs = append(p.ULDs, ConfirmedULD{ExecutionID: u.ExecutionID, Line: u.Line, CompletionNo: u.CompletionNo, CargoKg: u.CargoGrams / 1000})
+		p.ULDs = append(p.ULDs, ConfirmedULD{ExecutionID: u.ExecutionID, Line: u.Line, CompletionNo: u.CompletionNo, ReweighingNo: u.ReweighingNo,
+			CargoKg: u.CargoGrams / 1000})
 	}
 	for _, h := range check.Houses {
 		p.Houses = append(p.Houses, ConfirmedHouse{ShipmentID: h.ShipmentID, EntryNo: h.EntryNo, LinkNo: h.LinkNo, Line: h.Line, PlannedPacks: h.PlannedPacks,

@@ -116,23 +116,65 @@ type buildUpHandOverRow struct {
 	EnteredAt          time.Time `json:"entered_at"`
 }
 
-// buildUpSelect reads a build-up's rows as six JSON arrays.
+type buildUpTakeBackRow struct {
+	CompletionNo       int       `json:"completion_no"`
+	Reason             string    `json:"reason"`
+	EvidenceSource     string    `json:"evidence_source"`
+	EvidenceReference  string    `json:"evidence_reference"`
+	EvidenceSHA256     string    `json:"evidence_sha256"`
+	EvidenceOccurredAt time.Time `json:"evidence_occurred_at"`
+	TakenBackBy        string    `json:"taken_back_by"`
+	TakenBackAt        time.Time `json:"taken_back_at"`
+	EnteredAt          time.Time `json:"entered_at"`
+}
+
+type buildUpReweighingRow struct {
+	ReweighingNo       int       `json:"reweighing_no"`
+	CompletionNo       int       `json:"completion_no"`
+	ReversalsSeen      int       `json:"reversals_seen"`
+	WeighedByParty     string    `json:"weighed_by_party"`
+	EvidenceSource     string    `json:"evidence_source"`
+	EvidenceReference  string    `json:"evidence_reference"`
+	EvidenceSHA256     string    `json:"evidence_sha256"`
+	EvidenceOccurredAt time.Time `json:"evidence_occurred_at"`
+	GrossKg            int64     `json:"gross_kg"`
+	TareKg             int64     `json:"tare_kg"`
+	NetsKg             int64     `json:"nets_kg"`
+	CargoKg            int64     `json:"cargo_kg"`
+	ExpectedG          int64     `json:"expected_g"`
+	ToleranceBP        int64     `json:"tolerance_bp"`
+	FloorKg            int64     `json:"tolerance_floor_kg"`
+	SettingsVersion    int       `json:"settings_version"`
+	ToleranceG         int64     `json:"tolerance_g"`
+	Variance           bool      `json:"variance"`
+	RecordedBy         string    `json:"recorded_by"`
+	RecordedAt         time.Time `json:"recorded_at"`
+	EnteredAt          time.Time `json:"entered_at"`
+	AcceptedBy         string    `json:"accepted_by"`
+	AcceptedAt         time.Time `json:"accepted_at"`
+	AcceptEnteredAt    time.Time `json:"accept_entered_at"`
+	AcceptReason       string    `json:"accept_reason"`
+}
+
+// buildUpSelect reads a build-up's rows as eight JSON arrays.
 const buildUpSelect = `SELECT
     (SELECT coalesce(json_agg(c ORDER BY c.record_no), '[]') FROM cargo_phy.build_up_uld c WHERE c.tenant_id=$1 AND c.execution_id=$2),
     (SELECT coalesce(json_agg(c ORDER BY c.check_no), '[]') FROM cargo_phy.build_up_check c WHERE c.tenant_id=$1 AND c.execution_id=$2),
     (SELECT coalesce(json_agg(c ORDER BY c.weighing_no), '[]') FROM cargo_phy.build_up_weighing c WHERE c.tenant_id=$1 AND c.execution_id=$2),
     (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_completion c WHERE c.tenant_id=$1 AND c.execution_id=$2),
     (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_reopen c WHERE c.tenant_id=$1 AND c.execution_id=$2),
-    (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_handover c WHERE c.tenant_id=$1 AND c.execution_id=$2)`
+    (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_handover c WHERE c.tenant_id=$1 AND c.execution_id=$2),
+    (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_takeback c WHERE c.tenant_id=$1 AND c.execution_id=$2),
+    (SELECT coalesce(json_agg(c ORDER BY c.reweighing_no), '[]') FROM cargo_phy.build_up_reweighing c WHERE c.tenant_id=$1 AND c.execution_id=$2)`
 
 // readBuildUp reads a build-up's records into st; another kind has none.
 func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) error {
 	if st.Kind != phy.ExecutionBuildUp {
 		return nil
 	}
-	var uldJSON, checkJSON, weighingJSON, completionJSON, reopenJSON, handOverJSON []byte
+	var uldJSON, checkJSON, weighingJSON, completionJSON, reopenJSON, handOverJSON, takeBackJSON, reweighingJSON []byte
 	if err := q.QueryRow(ctx, buildUpSelect, string(st.TenantID), string(st.ExecutionID)).Scan(&uldJSON, &checkJSON, &weighingJSON,
-		&completionJSON, &reopenJSON, &handOverJSON); err != nil {
+		&completionJSON, &reopenJSON, &handOverJSON, &takeBackJSON, &reweighingJSON); err != nil {
 		return err
 	}
 	var ulds []buildUpULDRow
@@ -141,8 +183,11 @@ func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) 
 	var completions []buildUpCompletionRow
 	var reopens []buildUpReopenRow
 	var handOvers []buildUpHandOverRow
+	var takeBacks []buildUpTakeBackRow
+	var reweighings []buildUpReweighingRow
 	if err := errors.Join(json.Unmarshal(uldJSON, &ulds), json.Unmarshal(checkJSON, &checks), json.Unmarshal(weighingJSON, &weighings),
-		json.Unmarshal(completionJSON, &completions), json.Unmarshal(reopenJSON, &reopens), json.Unmarshal(handOverJSON, &handOvers)); err != nil {
+		json.Unmarshal(completionJSON, &completions), json.Unmarshal(reopenJSON, &reopens), json.Unmarshal(handOverJSON, &handOvers),
+		json.Unmarshal(takeBackJSON, &takeBacks), json.Unmarshal(reweighingJSON, &reweighings)); err != nil {
 		return err
 	}
 	b := &st.BuildUp
@@ -182,6 +227,19 @@ func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) 
 		b.HandOvers = append(b.HandOvers, phy.ULDHandOver{CompletionNo: r.CompletionNo, Evidence: phy.Evidence{Source: r.EvidenceSource,
 			Reference: r.EvidenceReference, SHA256: r.EvidenceSHA256, OccurredAt: utc(r.EvidenceOccurredAt)}, By: r.HandedOverBy, At: utc(r.HandedOverAt),
 			EnteredAt: utc(r.EnteredAt)})
+	}
+	for _, r := range takeBacks {
+		b.TakeBacks = append(b.TakeBacks, phy.ULDTakeBack{CompletionNo: r.CompletionNo, Reason: r.Reason, Evidence: phy.Evidence{Source: r.EvidenceSource,
+			Reference: r.EvidenceReference, SHA256: r.EvidenceSHA256, OccurredAt: utc(r.EvidenceOccurredAt)}, By: r.TakenBackBy, At: utc(r.TakenBackAt),
+			EnteredAt: utc(r.EnteredAt)})
+	}
+	for _, r := range reweighings {
+		b.Reweighings = append(b.Reweighings, phy.ULDReweighing{No: r.ReweighingNo, CompletionNo: r.CompletionNo, ReversalsSeen: r.ReversalsSeen,
+			WeighedBy: r.WeighedByParty, Evidence: phy.Evidence{Source: r.EvidenceSource, Reference: r.EvidenceReference, SHA256: r.EvidenceSHA256,
+				OccurredAt: utc(r.EvidenceOccurredAt)}, GrossKg: r.GrossKg, TareKg: r.TareKg, NetsKg: r.NetsKg, CargoKg: r.CargoKg, ExpectedGrams: r.ExpectedG,
+			ToleranceGrams: r.ToleranceG, ToleranceBP: r.ToleranceBP, FloorKg: r.FloorKg, SettingsVersion: r.SettingsVersion, Variance: r.Variance,
+			By: r.RecordedBy, At: utc(r.RecordedAt), EnteredAt: utc(r.EnteredAt), AcceptedBy: r.AcceptedBy, AcceptedAt: utc(r.AcceptedAt),
+			AcceptEnteredAt: utc(r.AcceptEnteredAt), AcceptReason: r.AcceptReason})
 	}
 	return nil
 }
@@ -235,6 +293,37 @@ func writeBuildUp(ctx context.Context, q bentopg.Executor, x *phy.LoadExecution)
 		}
 		if tag.RowsAffected() != 1 {
 			return fmt.Errorf("%w: weighing %d of %s", bentorepo.ErrConflict, w.No, id)
+		}
+	}
+	for _, t := range c.TakeBacks { // before its reopening (check_build_up_reopen)
+		ev := t.Evidence
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_takeback (tenant_id,execution_id,completion_no,reason,evidence_source,evidence_reference,
+            evidence_sha256,evidence_occurred_at,taken_back_by,taken_back_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+			tenant, id, t.CompletionNo, t.Reason, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, t.By, t.At, t.EnteredAt); err != nil {
+			return err
+		}
+	}
+	for _, w := range c.Reweighings {
+		ev := w.Evidence
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_reweighing (tenant_id,execution_id,reweighing_no,completion_no,reversals_seen,
+            weighed_by_party,evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,gross_kg,tare_kg,nets_kg,cargo_kg,expected_g,
+            tolerance_bp,tolerance_floor_kg,settings_version,tolerance_g,variance,recorded_by,recorded_at,entered_at,accepted_by,accepted_at,
+            accept_entered_at,accept_reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+			tenant, id, w.No, w.CompletionNo, w.ReversalsSeen, w.WeighedBy, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, w.GrossKg, w.TareKg,
+			w.NetsKg, w.CargoKg, w.ExpectedGrams, w.ToleranceBP, w.FloorKg, w.SettingsVersion, w.ToleranceGrams, w.Variance, w.By, w.At, w.EnteredAt,
+			orNull(w.AcceptedBy), orNull(w.AcceptedAt), orNull(w.AcceptEnteredAt), orNull(w.AcceptReason)); err != nil {
+			return err
+		}
+	}
+	for _, w := range c.AcceptedReweighings {
+		tag, err := q.Exec(ctx, `UPDATE cargo_phy.build_up_reweighing SET accepted_by=$4,accepted_at=$5,accept_entered_at=$6,accept_reason=$7
+            WHERE tenant_id=$1 AND execution_id=$2 AND reweighing_no=$3 AND accepted_at IS NULL`,
+			tenant, id, w.No, w.AcceptedBy, w.AcceptedAt, w.AcceptEnteredAt, w.AcceptReason)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("%w: re-weighing %d of %s", bentorepo.ErrConflict, w.No, id)
 		}
 	}
 	for _, r := range c.Reopens {

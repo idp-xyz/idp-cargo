@@ -17,7 +17,8 @@ import (
 // transaction (the review of V2.122, H1). BK-L confirms 500 kg, 10 pieces and one PMC; HL1's 6 cartons (300 kg) are
 // built up on the PMC, weighed at 425 kg (110 kg tare, 15 kg nets) and completed; HL2's 4 cartons (200 kg) are tendered
 // loose. The plan holds 500 kg against 500: confirmed; the PMC handed over and the loose tender closed behind it (V2.124),
-// the confirmation still holds; a PMC handed over is not reworked.
+// the confirmation still holds; a PMC handed over is not reworked. V2.125: cartons taken back from the PMC the airline
+// holds, its re-weighing, the PMC returned whole.
 func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	p := openPlatform(t)
 	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
@@ -133,6 +134,24 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	w.check("the PMC handed over", len(dig(handed, "build_up", "hand_overs").([]any)) == 1, "%v", handed["build_up"])
 	refused := w.send(ops, x+"/build-up/reopen", w.etag(ops, x), w.key(), M{"reason": "a carton is wet", "occurred_at": w.hours(18)})
 	w.check("a PMC handed over is not reworked", refused.status == 422, "%d %v", refused.status, refused.body)
+	// V2.125: 2 cartons taken back from the PMC the airline holds, weighed at 100 kg; the airline re-weighs it at 325 kg
+	// (200 kg of cargo, as expected); then it returns the PMC whole, which is reopened
+	w.post(ops, x+"/unloaded", "GET "+x, M{"line_no": 1, "packs": 2, "reason": "OFFLOADED_BY_FORWARDER", "gross_weight": kgm(100),
+		"evidence": evidenceAt("PVG-TERMINAL", "BACK-1", w.hours(18)), "occurred_at": w.hours(18)})
+	stale := dig(w.get(ops, x), "build_up", "effective")
+	w.check("the PMC's weighing no longer covers it", stale.(M)["covers"] == false && number(stale, "estimated_cargo_grams") == 200_000, "%v", stale)
+	w.post(ops, x+"/build-up/reweighings", "GET "+x, M{"gross_kg": 325, "weighed_by": "AIRLINE", "evidence": evidenceAt("MU-CARGO", "RWG-1", w.hours(19)),
+		"occurred_at": w.hours(19)})
+	effective := dig(w.get(ops, x), "build_up", "effective")
+	w.check("the airline's re-weighing is its weight", effective.(M)["covers"] == true && number(effective, "reweighing_no") == 1 &&
+		number(effective, "cargo_kg") == 200, "%v", effective)
+	got = w.get(ops, plan)
+	w.check("the confirmation no longer holds, the 2 cartons waiting", got["holds"] == false && got["confirmable"] == false, "%v", got)
+	w.post(ops, x+"/build-up/take-back", "GET "+x, M{"reason": "the flight is cancelled", "evidence": evidenceAt("PVG-TERMINAL", "RET-1", w.hours(20)),
+		"occurred_at": w.hours(20)})
+	returned := w.get(ops, x)
+	w.check("the PMC returned is reopened", returned["state"] == "LOADING" && len(dig(returned, "build_up", "take_backs").([]any)) == 1, "%v",
+		returned["build_up"])
 	if err := w.Done(); err != nil {
 		t.Fatal(err)
 	}

@@ -176,7 +176,7 @@ func TestBuildUpOnPostgres(t *testing.T) {
 		t.Fatalf("a completed build-up given up: %v", err)
 	}
 	if _, err := f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "unload-1", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B1",
-		ExpectedRevision: 7, LineNo: 1, Packs: 1, Reason: "OFFLOADED_BY_FORWARDER", Evidence: evidence("unload-1", f.at.Add(5*time.Hour)),
+		ExpectedRevision: 7, LineNo: 1, Packs: 1, Reason: "MISLOADED", Evidence: evidence("unload-1", f.at.Add(5*time.Hour)),
 		OccurredAt: f.at.Add(5 * time.Hour)}); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("a completed ULD unloaded: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestPacksUnloadedFromAULDAreWeighed(t *testing.T) {
 	at := f.at.Add(5 * time.Hour)
 	unload := func(command, x string, expected, packs, weighed int64) api.RecordCargoUnloaded {
 		c := api.RecordCargoUnloaded{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", ExecutionID: x, ExpectedRevision: expected, LineNo: 1,
-			Packs: packs, Reason: "OFFLOADED_BY_FORWARDER", Evidence: evidence(command, at), OccurredAt: at}
+			Packs: packs, Reason: "MISLOADED", Evidence: evidence(command, at), OccurredAt: at}
 		if weighed > 0 {
 			c.GrossWeight = kgm(weighed)
 		}
@@ -320,7 +320,7 @@ func TestPacksUnloadedFromAULDAreWeighed(t *testing.T) {
 	}
 	reversal := func(x string, packs, gross int64, weighed string) string {
 		return fmt.Sprintf(`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,
-          evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'%s',1,1,%d,%d,'OFFLOADED_BY_FORWARDER',
+          evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'%s',1,1,%d,%d,'MISLOADED',
           'x','x',now(),'ops-1',now(),now(),%s)`, x, packs, gross, weighed)
 	}
 	// X-B2's whole line (6 cartons, 300 kg apportioned) weighed at 320 kg: PHY's default tolerance 2% and 5 kg gives 6,000 g
@@ -410,7 +410,7 @@ func TestACompletedULDIsReworked(t *testing.T) {
 		t.Fatalf("reopened: %+v", x)
 	}
 	ok(t, 9)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "unload-1", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B1",
-		ExpectedRevision: 8, LineNo: 1, Packs: 2, Reason: "OFFLOADED_BY_FORWARDER", GrossWeight: kgm(100), Evidence: evidence("unload-1", at), OccurredAt: at}))
+		ExpectedRevision: 8, LineNo: 1, Packs: 2, Reason: "MISLOADED", GrossWeight: kgm(100), Evidence: evidence("unload-1", at), OccurredAt: at}))
 	again := f.completeULD("complete-2", "X-B1", 9)
 	again.OccurredAt, again.Tag.OccurredAt = at, at
 	if _, err := f.module.CompleteBuildUp(ctx, again); !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "weighing") {
@@ -515,7 +515,7 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 	// weighing (2% and 5 kg: 6,000 g; a discrepancy); a line of SH-2's 6 cartons onto X-B1, measured for it or apportioned
 	reversalOf := func(line, no int, packs, gross int64, weighed string) string {
 		return fmt.Sprintf(`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,
-          evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'X-B1',%d,%d,%d,%d,'OFFLOADED_BY_FORWARDER',
+          evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'X-B1',%d,%d,%d,%d,'MISLOADED',
           'x','x',now(),'ops-1',now(),now(),%s)`, no, line, packs, gross, weighed)
 	}
 	wholeOff := reversalOf(1, 1, 6, 300, "320")
@@ -579,7 +579,7 @@ func TestBuildUpDatabaseRules(t *testing.T) {
           entered_at) VALUES ($1,'X-B1',2,'C-1','SH-2','L-2',1,6,'KGM',300,'MEASURED','WMS','late',now(),'ops-1',now(),now())`}, "23514 load_line_build_up"},
 		"a reversal after the completion": {[]string{completion(300, ""), `INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,
           packs,gross_weight,reason,evidence_source,evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-B1',1,1,6,300,
-          'OFFLOADED_BY_FORWARDER','x','x',now(),'ops-1',now(),now())`}, "23514 reversal_line_build_up"},
+          'MISLOADED','x','x',now(),'ops-1',now(),now())`}, "23514 reversal_line_build_up"},
 		"a hold after the completion":       {[]string{completion(300, ""), hold}, "23514 hold_entry_build_up"},
 		"a ULD record after the completion": {[]string{completion(300, ""), uld("X-B1", 2, "PMC12346MU", "")}, "23514 build_up_uld_building"},
 		"a completion with an unload discrepancy open": {[]string{wholeOff, offWeighing, lineOfSH2("MEASURED"), completion(300, "")},
@@ -598,7 +598,7 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 		"a weighing after the completion": {[]string{completion(300, ""), weighing("X-B1", 2, 1, 0, 425_000, 8_500, false)}, "23514 build_up_weighing_building"},
 		"a completion of an empty ULD": {[]string{`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,
           evidence_source,evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'X-B1',1,1,6,300,
-          'OFFLOADED_BY_FORWARDER','x','x',now(),'ops-1',now(),now(),300)`, completion(300, "")}, "23514 build_up_completion_rules: nothing is on the ULD"},
+          'MISLOADED','x','x',now(),'ops-1',now(),now(),300)`, completion(300, "")}, "23514 build_up_completion_rules: nothing is on the ULD"},
 		"a completion with a hold placed":      {[]string{hold, completion(300, "")}, "23514 build_up_completion_rules: a hold is placed"},
 		"a completion of another limit":        {[]string{strings.Replace(completion(300, ""), "6800,'BOOKING'", "6804,'AIRLINE'", 1)}, "23514 build_up_completion_rules"},
 		"a completion with the contour failed": {[]string{strings.Replace(completion(300, ""), "true,'Q7'", "false,'Q7'", 1)}, "23514 build_up_completion_contour_passed_check"},

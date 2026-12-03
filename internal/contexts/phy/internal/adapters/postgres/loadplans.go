@@ -29,6 +29,7 @@ type loadPlanULDRow struct {
 	ExecutionID  string `json:"execution_id"`
 	LineNo       int    `json:"line_no"`
 	CompletionNo int    `json:"completion_no"`
+	ReweighingNo *int   `json:"reweighing_no"`
 	CargoKg      int64  `json:"cargo_kg"`
 }
 
@@ -79,8 +80,11 @@ func (s LoadPlanStore) Latest(ctx context.Context, tenant phy.TenantID, consolid
 		p.Lines = append(p.Lines, phy.ConfirmedLine{Line: l.LineNo, AllowanceGrams: l.AllowanceG, ULDGrams: l.ULDG, LooseGrams: l.LooseG})
 	}
 	for _, u := range us {
-		p.ULDs = append(p.ULDs, phy.ConfirmedULD{ExecutionID: phy.LoadExecutionID(u.ExecutionID), Line: u.LineNo, CompletionNo: u.CompletionNo,
-			CargoKg: u.CargoKg})
+		c := phy.ConfirmedULD{ExecutionID: phy.LoadExecutionID(u.ExecutionID), Line: u.LineNo, CompletionNo: u.CompletionNo, CargoKg: u.CargoKg}
+		if u.ReweighingNo != nil {
+			c.ReweighingNo = *u.ReweighingNo
+		}
+		p.ULDs = append(p.ULDs, c)
 	}
 	for _, h := range hs {
 		p.Houses = append(p.Houses, phy.ConfirmedHouse{ShipmentID: phy.ShipmentID(h.ShipmentID), EntryNo: h.EntryNo, LinkNo: h.LinkNo, Line: h.LineNo,
@@ -112,8 +116,8 @@ func (s LoadPlanStore) Insert(ctx context.Context, p *phy.LoadPlanConfirmation) 
 	}
 	for _, u := range p.ULDs {
 		if _, err = q.Exec(ctx, `INSERT INTO cargo_phy.load_plan_confirmation_uld (tenant_id,consolidation_id,booking_id,confirmation_no,execution_id,
-              completion_no,cargo_kg,line_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tenant, consolidation, p.BookingID, p.No, string(u.ExecutionID),
-			u.CompletionNo, u.CargoKg, u.Line); err != nil {
+              completion_no,cargo_kg,line_no,reweighing_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, tenant, consolidation, p.BookingID, p.No,
+			string(u.ExecutionID), u.CompletionNo, u.CargoKg, u.Line, orNull(int64(u.ReweighingNo))); err != nil {
 			return err
 		}
 	}

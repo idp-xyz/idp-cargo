@@ -116,6 +116,13 @@ func Register(r *httpapi.Routes, s Service) {
 		"Assign a planned ULD to a line of its booking's capacity in force, after the airline changed the booking"), s.AssignULD)
 	httpapi.Command(r, k, act(x+"/build-up/hand-over", "HandOverULD", api.ActionHandOverULD,
 		"Hand a completed ULD to the airline, its booking's load plan confirmed as it stands"), s.HandOverULD)
+	// after the hand-over (V2.125): a ULD returned whole; the airline's re-weighing of a ULD it holds and its acceptance
+	httpapi.Command(r, k, act(x+"/build-up/take-back", "TakeBackULD", api.ActionTakeBackULD,
+		"Record a ULD handed over and returned whole; it is reopened, weighed and completed again before it is handed over again"), s.TakeBackULD)
+	httpapi.Command(r, k, act(x+"/build-up/reweighings", "RecordULDReweighing", api.ActionRecordBuildUp,
+		"Record the airline's re-weighing of a ULD it holds; it becomes the ULD's effective weight"), s.RecordULDReweighing)
+	httpapi.Command(r, k, act(x+"/build-up/reweighings/{reweighing_no}/accept", "AcceptULDReweighing", api.ActionAcceptBuildUpWeighing,
+		"Accept a re-weighing's variance with a reason"), s.AcceptULDReweighing)
 	httpapi.Query(r, k, read("/v1/discrepancies", "ListOpenDiscrepancies", "Open discrepancies of a consolidation or a shipment"), s.ListOpenDiscrepancies)
 
 	// PHY's settings (V2.120): the tolerances of its weighing checks; proposing, cancelling and approving by name only

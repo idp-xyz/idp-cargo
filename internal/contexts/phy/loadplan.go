@@ -88,7 +88,7 @@ func loadPlanView(consolidation string, v application.LoadPlanView) api.BookingL
 		Basis: c.Basis, Confirmable: len(c.Blocks) == 0, Holds: v.Holds}
 	for _, u := range c.ULDs {
 		out.ULDs = append(out.ULDs, api.LoadPlanULD{ExecutionID: string(u.ExecutionID), UnitNo: u.UnitNo, Type: u.Type, Line: u.Line,
-			CompletionNo: u.CompletionNo, GrossKg: u.GrossKg, CargoGrams: u.CargoGrams, LinesGrams: u.LinesGrams, Estimated: u.Estimated, Packs: u.Packs})
+			CompletionNo: u.CompletionNo, ReweighingNo: u.ReweighingNo, GrossKg: u.GrossKg, CargoGrams: u.CargoGrams, LinesGrams: u.LinesGrams, Estimated: u.Estimated, Packs: u.Packs})
 	}
 	for _, h := range c.Houses {
 		out.Houses = append(out.Houses, api.LoadPlanHouse{ShipmentID: string(h.ShipmentID), EntryNo: h.EntryNo, LinkNo: h.LinkNo, Line: h.Line,
@@ -114,7 +114,8 @@ func loadPlanView(consolidation string, v application.LoadPlanView) api.BookingL
 			l.Lines = append(l.Lines, api.ConfirmedLine{Line: ln.Line, AllowanceGrams: ln.AllowanceGrams, ULDGrams: ln.ULDGrams, LooseGrams: ln.LooseGrams})
 		}
 		for _, u := range p.ULDs {
-			l.ULDs = append(l.ULDs, api.ConfirmedULD{ExecutionID: string(u.ExecutionID), Line: u.Line, CompletionNo: u.CompletionNo, CargoKg: u.CargoKg})
+			l.ULDs = append(l.ULDs, api.ConfirmedULD{ExecutionID: string(u.ExecutionID), Line: u.Line, CompletionNo: u.CompletionNo, ReweighingNo: u.ReweighingNo,
+				CargoKg: u.CargoKg})
 		}
 		for _, h := range p.Houses {
 			l.Houses = append(l.Houses, api.ConfirmedHouse{ShipmentID: string(h.ShipmentID), EntryNo: h.EntryNo, LinkNo: h.LinkNo, Line: h.Line,

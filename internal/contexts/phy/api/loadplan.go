@@ -162,6 +162,7 @@ type LoadPlanULD struct {
 	Type         string
 	Line         int
 	CompletionNo int
+	ReweighingNo int // the airline's re-weighing counted (0: the completion's weighing; V2.125)
 	GrossKg      int64
 	CargoGrams   int64
 	LinesGrams   int64
@@ -232,6 +233,7 @@ type ConfirmedULD struct {
 	ExecutionID  string
 	Line         int
 	CompletionNo int
+	ReweighingNo int `json:",omitempty"` // (V2.125)
 	CargoKg      int64
 }
 

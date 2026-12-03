@@ -24,6 +24,11 @@ const (
 	ActionAcceptBuildUpWeighing = "AcceptBuildUpWeighing" // a weight discrepancy accepted with a reason
 	ActionCompleteBuildUp       = "CompleteBuildUp"
 	ActionReopenBuildUp         = "ReopenBuildUp" // a completed ULD reopened to be reworked
+	ActionTakeBackULD           = "TakeBackULD"   // a ULD handed over returned whole (V2.125)
+
+	// who re-weighs a ULD the airline holds (V2.125)
+	ReweighedByAirline       = "AIRLINE"
+	ReweighedByGroundHandler = "GROUND_HANDLER"
 )
 
 // RecordBuildUpULD records the ULD a build-up fills: its IATA number (the planned type, 4 or 5 digits, the owner's
@@ -138,6 +143,51 @@ type ReopenBuildUp struct {
 	OccurredAt       time.Time
 }
 
+// TakeBackULD records a ULD handed over and returned to the forwarder whole (V2.125; 验收标准 八.5 整板取回), with the
+// terminal's return receipt and a reason, while its consolidation is CLOSED: the ULD is reopened, no longer tendered
+// and takes no carrier's evidence; it is weighed and completed again before it is handed over again. Packs come off it
+// as taken back (RecordCargoUnloaded, OFFLOADED_BY_FORWARDER, weighed). The receipt's item is the completion whose
+// hand-over it ends.
+type TakeBackULD struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ExecutionID      string
+	ExpectedRevision int64
+	Reason           string
+	Evidence         Evidence
+	OccurredAt       time.Time
+}
+
+// RecordULDReweighing records the re-weighing of a ULD the airline holds (handed over, not taken back) by the airline
+// or its ground handler (WeighedBy), with their evidence (V2.125; 验收标准 八.5 复磅), with or without packs taken back
+// from it: its cargo weight (the gross less the tare and nets as at the completion) becomes the ULD's effective weight,
+// compared with the cargo expected within PHY's tolerance; beyond it a variance to accept. The receipt's item is the
+// re-weighing's number.
+type RecordULDReweighing struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ExecutionID      string
+	ExpectedRevision int64
+	GrossKg          int64
+	WeighedBy        string
+	Evidence         Evidence
+	OccurredAt       time.Time
+}
+
+// AcceptULDReweighing accepts a re-weighing's variance with a reason (phy:AcceptBuildUpWeighing).
+type AcceptULDReweighing struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ExecutionID      string
+	ExpectedRevision int64
+	ReweighingNo     int
+	Reason           string
+	OccurredAt       time.Time
+}
+
 // BuildUpCommands is PHY's command entry point for build-ups (V2.122).
 type BuildUpCommands interface {
 	RecordBuildUpULD(ctx context.Context, cmd RecordBuildUpULD) (Receipt, error)
@@ -147,6 +197,9 @@ type BuildUpCommands interface {
 	CompleteBuildUp(ctx context.Context, cmd CompleteBuildUp) (Receipt, error)
 	ReopenBuildUp(ctx context.Context, cmd ReopenBuildUp) (Receipt, error)
 	AcceptUnloadWeighing(ctx context.Context, cmd AcceptUnloadWeighing) (Receipt, error)
+	TakeBackULD(ctx context.Context, cmd TakeBackULD) (Receipt, error)                 // (V2.125)
+	RecordULDReweighing(ctx context.Context, cmd RecordULDReweighing) (Receipt, error) // (V2.125)
+	AcceptULDReweighing(ctx context.Context, cmd AcceptULDReweighing) (Receipt, error) // (V2.125)
 }
 
 // BuildUp is a build-up's own records on its load execution: Completion is the completion in force (none while the
@@ -159,6 +212,55 @@ type BuildUp struct {
 	Completions []BuildUpCompletion
 	Reopens     []BuildUpReopen
 	HandOvers   []ULDHandOver
+	TakeBacks   []ULDTakeBack   // (V2.125)
+	Reweighings []ULDReweighing // (V2.125)
+	// Effective is the ULD's effective weighing while it is completed (V2.125): its latest re-weighing, else its
+	// completion's, and whether it covers the ULD's content (packs taken back after it: no, until it is re-weighed);
+	// EstimatedCargoGrams is that weighing's cargo less what came off since.
+	Effective *ULDEffectiveWeight `json:",omitempty"`
+}
+
+// ULDTakeBack is a ULD returned to the forwarder whole (V2.125): the completion whose hand-over it ended, why, the
+// terminal's receipt, who and when.
+type ULDTakeBack struct {
+	CompletionNo int
+	Reason       string
+	Evidence     Evidence
+	By           string
+	At           time.Time
+	EnteredAt    time.Time
+}
+
+// ULDReweighing is the airline's re-weighing of a ULD it holds (V2.125).
+type ULDReweighing struct {
+	No              int
+	CompletionNo    int
+	WeighedBy       string
+	Evidence        Evidence
+	GrossKg         int64
+	TareKg          int64
+	NetsKg          int64
+	CargoKg         int64
+	ExpectedGrams   int64
+	ToleranceGrams  int64
+	Variance        bool
+	SettingsVersion int
+	By              string
+	At              time.Time
+	EnteredAt       time.Time
+	AcceptedBy      string
+	AcceptedAt      time.Time `json:",omitzero"`
+	AcceptReason    string
+}
+
+// ULDEffectiveWeight is a completed ULD's effective weighing (V2.125).
+type ULDEffectiveWeight struct {
+	CompletionNo        int
+	ReweighingNo        int // 0: the completion's own weighing
+	GrossKg             int64
+	CargoKg             int64
+	Covers              bool
+	EstimatedCargoGrams int64
 }
 
 // ULDHandOver is a completion handed to the airline (V2.124): the completion, the terminal's receipt, who and when.

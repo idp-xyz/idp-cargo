@@ -289,7 +289,7 @@ func TestLoadPlanDatabaseRules(t *testing.T) {
 	ok(t, 8)(f.module.ReopenBuildUp(ctx, api.ReopenBuildUp{CommandID: "reopen-2", TenantID: f.tenant, ActorID: "sup-1", ExecutionID: "X-B2",
 		ExpectedRevision: 7, Reason: "a carton is wet", OccurredAt: at}))
 	ok(t, 9)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "unload-2", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B2",
-		ExpectedRevision: 8, LineNo: 1, Packs: 1, Reason: "OFFLOADED_BY_FORWARDER", GrossWeight: kgm(50), Evidence: evidence("unload-2", at), OccurredAt: at}))
+		ExpectedRevision: 8, LineNo: 1, Packs: 1, Reason: "MISLOADED", GrossWeight: kgm(50), Evidence: evidence("unload-2", at), OccurredAt: at}))
 	second := func(s string) string { return strings.Replace(s, "'BK-1',1,", "'BK-1',2,", 1) }
 	pending := []string{header("C-1", "BK-1", 2, 600_000, 300_000, 12, "now()"), second(line("BK-1", 1, 600_000, 300_000)), second(uld("BK-1", "X-B1", 1, 300)),
 		second(house("SH-1", 1, 6, 6, 0)), second(house("SH-2", 1, 6, 5, 0))}

@@ -296,11 +296,13 @@ type LoadExecution struct {
 	released []int  // persisted holds released since, by index
 	resolved []int  // persisted discrepancies resolved since, by index
 	ended    []int  // persisted reworks ended since, by index
-	bu       [6]int // a build-up's ULDs, checks, weighings, completions and reopenings persisted (V2.122)
+	bu       [8]int // a build-up's ULDs, checks, weighings, completions, reopenings, hand-overs, take-backs, re-weighings persisted
 	accepted []int  // persisted weighings accepted since, by index
 	// acceptedUnloads are persisted reversals whose unload weighing was accepted since, by index (V2.122)
 	acceptedUnloads []int
-	pending         []Event
+	// acceptedReweighings are persisted re-weighings whose variance was accepted since, by index (V2.125)
+	acceptedReweighings []int
+	pending             []Event
 }
 
 // Event types of load executions, as package api publishes them.
@@ -325,6 +327,9 @@ const (
 	eventBuildUpReopened             = "BuildUpReopened.v1"
 	eventUnloadWeighingAccepted      = "UnloadWeighingAccepted.v1"
 	eventULDHandedOver               = "ULDHandedOver.v1"
+	eventULDTakenBack                = "ULDTakenBack.v1"
+	eventULDReweighed                = "ULDReweighed.v1"
+	eventULDReweighingAccepted       = "ULDReweighingAccepted.v1"
 )
 
 var transportForm = regexp.MustCompile(`^[0-9A-Z][0-9A-Z /._-]{0,34}$`)
@@ -753,8 +758,8 @@ func (x *LoadExecution) unload(lineNo int, packs int64, reason ReversalReason, e
 		if x.state.Kind == ExecutionStuffing {
 			return fmt.Errorf("%w: a sealed container is opened for rework first (OpenStuffingForRework) and then unloaded by whole houses", ErrNotLoading)
 		}
-		if x.state.Kind == ExecutionBuildUp {
-			return fmt.Errorf("%w: a completed ULD is not unloaded line by line", ErrNotLoading)
+		if x.state.Kind == ExecutionBuildUp && !x.HandedOver() {
+			return fmt.Errorf("%w: a completed ULD is reopened (ReopenBuildUp) to be unloaded; once handed over, packs are taken back from it", ErrNotLoading)
 		}
 		if reason != ReversalOffloadedByForwarder {
 			return fmt.Errorf("%w: after the tender only packs taken back from the carrier (%s)", ErrNotLoading, ReversalOffloadedByForwarder)
@@ -764,6 +769,10 @@ func (x *LoadExecution) unload(lineNo int, packs int64, reason ReversalReason, e
 	}
 	if lineNo < 1 || lineNo > len(x.state.Lines) || !reason.valid() {
 		return fmt.Errorf("%w: line %d, reason %q", ErrInvalidLoad, lineNo, reason)
+	}
+	if x.state.Kind == ExecutionBuildUp && reason == ReversalOffloadedByForwarder && len(x.state.BuildUp.HandOvers) == 0 {
+		return fmt.Errorf("%w: packs are taken back (%s) only from a ULD handed over; before, they come off as %s or %s", ErrInvalidLoad,
+			ReversalOffloadedByForwarder, ReversalUnstuffed, ReversalMisloaded)
 	}
 	if lot == nil || lot.ID() != x.state.Lines[lineNo-1].LotID {
 		return fmt.Errorf("%w: line %d is of lot %s", ErrInvalidLoad, lineNo, x.state.Lines[lineNo-1].LotID)
@@ -809,7 +818,14 @@ func (x *LoadExecution) reverse(lineNo int, packs int64, reason ReversalReason, 
 // TakenBack is whether reversal r of the execution is a take-back from the carrier after the tender (V2.112): packs
 // taken back (OFFLOADED_BY_FORWARDER) entered once the execution's tender was closed, as cargo_phy.packs_taken_back
 // counts them.
+//
+// A ULD's (V2.125): packs taken back (OFFLOADED_BY_FORWARDER) after its first hand-over, while the airline held it or once
+// it was returned.
 func (x *LoadExecution) TakenBack(r Reversal) bool {
+	if x.state.Kind == ExecutionBuildUp {
+		b := x.state.BuildUp
+		return r.Reason == ReversalOffloadedByForwarder && len(b.HandOvers) > 0 && !r.EnteredAt.Before(b.HandOvers[0].EnteredAt)
+	}
 	return r.Reason == ReversalOffloadedByForwarder && x.state.State == ExecutionClosed && !r.EnteredAt.Before(x.state.ClosedEnteredAt)
 }
 
@@ -1413,12 +1429,20 @@ func (x *LoadExecution) lastChange() time.Time {
 	for _, v := range st.BuildUp.HandOvers {
 		last = later(last, v.At)
 	}
+	for _, v := range st.BuildUp.TakeBacks {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.Reweighings {
+		last = later(later(last, v.At), v.AcceptedAt)
+	}
 	return last
 }
 
-// buildUpCounts are how many ULD records, checks, weighings, completions and reopenings a build-up holds.
-func buildUpCounts(b BuildUp) [6]int {
-	return [6]int{len(b.ULDs), len(b.Checks), len(b.Weighings), len(b.Completions), len(b.Reopens), len(b.HandOvers)}
+// buildUpCounts are how many ULD records, checks, weighings, completions, reopenings, hand-overs, take-backs and
+// re-weighings a build-up holds.
+func buildUpCounts(b BuildUp) [8]int {
+	return [8]int{len(b.ULDs), len(b.Checks), len(b.Weighings), len(b.Completions), len(b.Reopens), len(b.HandOvers), len(b.TakeBacks),
+		len(b.Reweighings)}
 }
 
 func (x *LoadExecution) record(kind string, at time.Time, shipment ShipmentID, lot CargoLotID, item int, reason string) {
@@ -1481,6 +1505,13 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 	for i := range b.HandOvers {
 		stamp(&b.HandOvers[i].EnteredAt, b.HandOvers[i].At)
 	}
+	for i := range b.TakeBacks {
+		stamp(&b.TakeBacks[i].EnteredAt, b.TakeBacks[i].At)
+	}
+	for i := range b.Reweighings {
+		stamp(&b.Reweighings[i].EnteredAt, b.Reweighings[i].At)
+		stamp(&b.Reweighings[i].AcceptEnteredAt, b.Reweighings[i].AcceptedAt)
+	}
 }
 
 // RestoreLoadExecution rebuilds a stored execution without emitting events.
@@ -1520,6 +1551,19 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 			return bad("a ULD's hand-overs, each of a completion in order")
 		}
 	}
+	for i, tb := range b.TakeBacks {
+		// a take-back ends a hand-over and reopens its completion (V2.125)
+		if !slices.ContainsFunc(b.HandOvers, func(h ULDHandOver) bool { return h.CompletionNo == tb.CompletionNo }) || tb.CompletionNo > len(b.Reopens) ||
+			i > 0 && tb.CompletionNo <= b.TakeBacks[i-1].CompletionNo {
+			return bad("a ULD's take-backs, each of a hand-over, its completion reopened")
+		}
+	}
+	for i, r := range b.Reweighings {
+		if r.No != i+1 || !slices.ContainsFunc(b.HandOvers, func(h ULDHandOver) bool { return h.CompletionNo == r.CompletionNo }) ||
+			r.ReversalsSeen > len(st.Reversals) || i > 0 && r.CompletionNo < b.Reweighings[i-1].CompletionNo {
+			return bad("a ULD's re-weighings, each of a completion handed over")
+		}
+	}
 	if st.Kind == ExecutionStuffing && st.State == ExecutionClosed && st.CloseEvidence.Source != EvidenceSeal {
 		return bad("a stuffing closed without its seal")
 	}
@@ -1554,7 +1598,8 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 	default:
 		return bad("state")
 	}
-	if len(st.CarrierEvidence) > 0 && st.State != ExecutionClosed {
+	// a ULD taken back whole (V2.125) keeps the carrier's evidence of its earlier hand-over while it is reworked
+	if len(st.CarrierEvidence) > 0 && st.State != ExecutionClosed && len(st.BuildUp.TakeBacks) == 0 {
 		return bad("carrier evidence before the tender closed")
 	}
 	if err := restoreReworks(st); err != nil {
@@ -1707,6 +1752,10 @@ type ExecutionChanges struct {
 	Completions     []BuildUpCompletion
 	Reopens         []BuildUpReopen
 	HandOvers       []ULDHandOver // (V2.124)
+	// (V2.125) the take-backs and re-weighings recorded since, and the stored re-weighings accepted since
+	TakeBacks           []ULDTakeBack
+	Reweighings         []ULDReweighing
+	AcceptedReweighings []ULDReweighing
 }
 
 // Added returns what was written since the execution was loaded.
@@ -1733,13 +1782,17 @@ func (x *LoadExecution) Added() ExecutionChanges {
 		c.AcceptedUnloads = append(c.AcceptedUnloads, st.Reversals[i])
 	}
 	c.Completions, c.Reopens, c.HandOvers = b.Completions[x.bu[3]:], b.Reopens[x.bu[4]:], b.HandOvers[x.bu[5]:]
+	c.TakeBacks, c.Reweighings = b.TakeBacks[x.bu[6]:], b.Reweighings[x.bu[7]:]
+	for _, i := range x.acceptedReweighings {
+		c.AcceptedReweighings = append(c.AcceptedReweighings, b.Reweighings[i])
+	}
 	return c
 }
 
 // Acknowledge is permitted only after the transaction holding the execution and its Outbox events commits.
 func (x *LoadExecution) Acknowledge() {
 	st := x.state
-	x.pending, x.released, x.resolved, x.ended, x.accepted, x.acceptedUnloads = nil, nil, nil, nil, nil, nil
+	x.pending, x.released, x.resolved, x.ended, x.accepted, x.acceptedUnloads, x.acceptedReweighings = nil, nil, nil, nil, nil, nil, nil
 	x.stored = [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)}
 	x.reworks = len(st.Reworks)
 	x.bu = buildUpCounts(st.BuildUp)
@@ -1772,6 +1825,23 @@ func (x *LoadExecution) HousePieces(shipment ShipmentID) HousePieces {
 		out.Offloaded += f.Offloaded
 	}
 	return out
+}
+
+// tenderedAt is the packs the execution held at business time at: its lines loaded by then less the packs reversed by
+// then (an execution's facts are dated in the order they happen).
+func (x *LoadExecution) tenderedAt(at time.Time) int64 {
+	var n int64
+	for _, l := range x.state.Lines {
+		if !l.At.After(at) {
+			n += l.Packs
+		}
+	}
+	for _, r := range x.state.Reversals {
+		if !r.At.After(at) {
+			n -= r.Packs
+		}
+	}
+	return n
 }
 
 // HouseFlights attributes the carrier's evidence to a house of the tender, flight by flight in the carrier's order (by
@@ -1809,6 +1879,7 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 	firsts := map[string]first{}
 	var transports []string
 	largest := map[key]int64{}
+	offAt := map[string]time.Time{} // when the master's largest offload on a flight was reported (V2.125)
 	for _, e := range x.state.CarrierEvidence {
 		if f, seen := firsts[e.Transport]; !seen {
 			transports = append(transports, e.Transport)
@@ -1817,6 +1888,9 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 			firsts[e.Transport] = first{e.Evidence.OccurredAt, f.no}
 		}
 		k := key{e.Fact, e.ShipmentID, e.Transport}
+		if e.Fact == CarrierOffloaded && e.ShipmentID == "" && e.Pieces > largest[k] {
+			offAt[e.Transport] = e.At
+		}
 		largest[k] = max(largest[k], e.Pieces)
 	}
 	slices.SortStableFunc(transports, func(a, b string) int {
@@ -1905,9 +1979,10 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 			}
 			arr = max(0, min(arr, live[h]-arrived[h]))
 			off := own(CarrierOffloaded, h)
-			if wholeULD && master(CarrierOffloaded) >= tendered {
-				// the airline offloads a ULD whole: a report for the master covering it offloads every house on it, a report
-				// naming the house counting no less (V2.124; the review of the earlier hand-over, L2)
+			if wholeULD && master(CarrierOffloaded) >= x.tenderedAt(offAt[t]) {
+				// the airline offloads a ULD whole: a report for the master covering what the ULD held when it was reported
+				// offloads every house on it, a report naming the house counting no less (V2.124; the review of the earlier
+				// hand-over, L2; packs taken back later do not change it, L3)
 				off = max(off, live[h]-departed[h]-dep[h])
 			}
 			departed[h], arrived[h], offloaded[h] = departed[h]+dep[h], arrived[h]+arr, offloaded[h]+off

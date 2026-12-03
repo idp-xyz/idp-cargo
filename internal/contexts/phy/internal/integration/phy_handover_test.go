@@ -33,7 +33,7 @@ func (f *fixture) carrierReport(command, x string, expected int64, fact string, 
 // carrier's evidence recorded before the hand-over. Confirmed, the first PMC is handed over once; the confirmation
 // still holds for the second (分批交货), until the airline changes the booking. The airline offloads the first PMC whole
 // (every house on it offloaded) and flies it the next day. Reconciliation waits for the second PMC's hand-over; a PMC
-// handed over is not reworked nor unloaded (its take-back is V2.125's).
+// handed over is not reworked, and packs are taken back from it (V2.125).
 func TestAULDIsHandedOverBehindTheLoadPlan(t *testing.T) {
 	ctx := context.Background()
 	f := twoULDs(t)
@@ -96,8 +96,8 @@ func TestAULDIsHandedOverBehindTheLoadPlan(t *testing.T) {
 	}
 	if _, err = f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "back-1", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B2",
 		ExpectedRevision: 8, LineNo: 1, Packs: 2, Reason: "OFFLOADED_BY_FORWARDER", GrossWeight: kgm(100), Evidence: evidence("back-1", at.Add(time.Hour)),
-		OccurredAt: at.Add(time.Hour)}); !errors.Is(err, api.ErrRejected) {
-		t.Fatalf("taken back from a ULD before V2.125: %v", err)
+		OccurredAt: at.Add(time.Hour)}); err != nil {
+		t.Fatalf("2 cartons taken back from a ULD the airline holds (V2.125): %v", err)
 	}
 }
 

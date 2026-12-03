@@ -161,8 +161,62 @@ type ULDHandOver struct {
 	EnteredAt    time.Time
 }
 
+// ULDTakeBack is a ULD handed over and returned to the forwarder whole (V2.125; 验收标准 八.5 整板取回): the completion
+// whose hand-over it ends, why, the terminal's return receipt, who recorded it and when. The build-up is reopened with
+// it (a reopening of the same number): the completion and its weighing become history, and the ULD is weighed and
+// completed again before it is handed over again (重新交接).
+type ULDTakeBack struct {
+	CompletionNo int
+	Reason       string
+	Evidence     Evidence
+	By           string
+	At           time.Time
+	EnteredAt    time.Time
+}
+
+// Who re-weighs a ULD the airline holds (V2.125).
+const (
+	ReweighedByAirline       = "AIRLINE"
+	ReweighedByGroundHandler = "GROUND_HANDLER"
+)
+
+// ULDReweighing is a re-weighing of a ULD the airline holds (V2.125; 验收标准 八.5 复磅), by the airline or its ground
+// handler with their evidence: the completion handed over and the content it weighed (the reversals up to it), the gross
+// weighed and the deductions as at the completion (the tare and the nets), the cargo weight, the cargo expected (the last
+// weighing's less what came off since, as weighed), PHY's tolerance in force and whether the difference is beyond it (a
+// variance, accepted with a reason). It does not change the completion: it becomes the ULD's effective weight
+// (EffectiveWeight) while no packs come off after it.
+type ULDReweighing struct {
+	No              int
+	CompletionNo    int
+	ReversalsSeen   int
+	WeighedBy       string
+	Evidence        Evidence
+	GrossKg         int64
+	TareKg          int64
+	NetsKg          int64
+	CargoKg         int64
+	ExpectedGrams   int64
+	ToleranceGrams  int64
+	ToleranceBP     int64
+	FloorKg         int64
+	SettingsVersion int
+	Variance        bool
+	By              string
+	At              time.Time
+	EnteredAt       time.Time
+	AcceptedBy      string
+	AcceptedAt      time.Time
+	AcceptEnteredAt time.Time
+	AcceptReason    string
+}
+
+// Open reports whether the re-weighing is a variance not accepted.
+func (w ULDReweighing) Open() bool { return w.Variance && w.AcceptedAt.IsZero() }
+
 // BuildUp is a build-up's own records: its completions in order, each but the current one reopened by the reopening of
-// the same number, and the hand-overs of its completions.
+// the same number, the hand-overs of its completions, the take-backs that ended some of them and the airline's
+// re-weighings.
 type BuildUp struct {
 	ULDs        []BuildUpULD
 	Checks      []ServiceabilityCheck
@@ -170,12 +224,15 @@ type BuildUp struct {
 	Completions []BuildUpCompletion
 	Reopens     []BuildUpReopen
 	HandOvers   []ULDHandOver
+	TakeBacks   []ULDTakeBack   // (V2.125)
+	Reweighings []ULDReweighing // (V2.125)
 }
 
 func (b BuildUp) clone() BuildUp {
 	return BuildUp{ULDs: append([]BuildUpULD(nil), b.ULDs...), Checks: append([]ServiceabilityCheck(nil), b.Checks...),
 		Weighings: append([]BuildUpWeighing(nil), b.Weighings...), Completions: append([]BuildUpCompletion(nil), b.Completions...),
-		Reopens: append([]BuildUpReopen(nil), b.Reopens...), HandOvers: append([]ULDHandOver(nil), b.HandOvers...)}
+		Reopens: append([]BuildUpReopen(nil), b.Reopens...), HandOvers: append([]ULDHandOver(nil), b.HandOvers...),
+		TakeBacks: append([]ULDTakeBack(nil), b.TakeBacks...), Reweighings: append([]ULDReweighing(nil), b.Reweighings...)}
 }
 
 // HandedOver is the hand-over of the completion in force, if it was handed over.
@@ -359,6 +416,15 @@ type WeighingTolerance struct {
 	Version     int
 }
 
+// maxGrossKg bounds a weighed gross.
+const maxGrossKg = 100_000
+
+// grams is the tolerance on an expected weight in grams: the greater of its basis points of it (rounded down) and its
+// floor.
+func (tol WeighingTolerance) grams(expected int64) int64 {
+	return max(expected/MaxToleranceBP*tol.BasisPoints+expected%MaxToleranceBP*tol.BasisPoints/MaxToleranceBP, scaled(tol.FloorKg, 1000))
+}
+
 // BuildUpLot is what a build-up needs of a lot on it: the packs received (to tell a lot split over ULDs) and whether
 // its latest screening cleared it (PASSED or NOT_REQUIRED).
 type BuildUpLot struct {
@@ -426,7 +492,7 @@ func (x *LoadExecution) WeighBuildUp(grossKg int64, scale string, ticket Evidenc
 	if x.Tendered() == 0 {
 		return 0, fmt.Errorf("%w: nothing is built on the ULD", ErrInvalidBuildUp)
 	}
-	if grossKg < 1 || grossKg > 100_000 || !text(scale) || len(scale) > 64 || !ticket.valid(at) || tol.BasisPoints < 0 || tol.BasisPoints > MaxToleranceBP ||
+	if grossKg < 1 || grossKg > maxGrossKg || !text(scale) || len(scale) > 64 || !ticket.valid(at) || tol.BasisPoints < 0 || tol.BasisPoints > MaxToleranceBP ||
 		tol.FloorKg < 0 || tol.Version < 0 {
 		return 0, fmt.Errorf("%w: a gross of 1 to 100,000 kg, the scale (64 characters), the ticket", ErrInvalidBuildUp)
 	}
@@ -437,7 +503,7 @@ func (x *LoadExecution) WeighBuildUp(grossKg int64, scale string, ticket Evidenc
 	if err = x.changeable(by, at); err != nil {
 		return 0, err
 	}
-	tolerance := max(expected/MaxToleranceBP*tol.BasisPoints+expected%MaxToleranceBP*tol.BasisPoints/MaxToleranceBP, scaled(tol.FloorKg, 1000))
+	tolerance := tol.grams(expected)
 	diff := scaled(grossKg, 1000) - expected
 	if diff < 0 {
 		diff = -diff
@@ -707,8 +773,8 @@ func (x *LoadExecution) ReopenBuildUp(c *Consolidation, reason, by string, at ti
 	if s := c.Current().State; s != StateClosed {
 		return fmt.Errorf("%w: the consolidation is %s; a ULD of a CLOSED one is reworked", ErrInvalidTransition, s)
 	}
-	if _, handed := x.state.BuildUp.HandedOver(); handed || len(x.state.CarrierEvidence) > 0 {
-		return fmt.Errorf("%w: the ULD has gone to the airline; it is taken back, not reworked", ErrInvalidTransition)
+	if x.HandedOver() {
+		return fmt.Errorf("%w: the ULD has gone to the airline; it is taken back (TakeBackULD), not reworked", ErrInvalidTransition)
 	}
 	if !text(reason) {
 		return fmt.Errorf("%w: reopening a ULD for rework needs a reason (500 characters)", ErrInvalidBuildUp)
@@ -716,11 +782,178 @@ func (x *LoadExecution) ReopenBuildUp(c *Consolidation, reason, by string, at ti
 	if err := x.changeable(by, at); err != nil {
 		return err
 	}
+	x.reopen(done, reason, by, at)
+	return nil
+}
+
+// reopen reopens the completion in force done, which the caller has checked.
+func (x *LoadExecution) reopen(done BuildUpCompletion, reason, by string, at time.Time) {
 	st := &x.state
 	st.BuildUp.Reopens = append(st.BuildUp.Reopens, BuildUpReopen{No: done.No, Reason: reason, By: by, At: at.UTC(), Tag: st.CloseEvidence,
 		ClosedBy: st.ClosedBy, ClosedAt: st.ClosedAt, ClosedEnteredAt: st.ClosedEnteredAt})
 	st.State, st.ClosedBy, st.ClosedAt, st.ClosedEnteredAt, st.CloseEvidence = ExecutionLoading, "", time.Time{}, time.Time{}, Evidence{}
 	x.record(eventBuildUpReopened, at, "", "", done.No, "")
+}
+
+// TakeBackULD records a ULD handed over and returned to the forwarder whole (V2.125; 验收标准 八.5 整板取回), with the
+// terminal's return receipt and a reason, while its consolidation c is CLOSED, and reopens it with the same reason: its
+// packs are no longer tendered and it takes no carrier's evidence until it is weighed, completed and handed over again;
+// its packs are unloaded from it (OFFLOADED_BY_FORWARDER, weighed) or stay on it. An airline that offloads a ULD from a
+// flight and keeps it reports it as the carrier's evidence; that is no take-back.
+func (x *LoadExecution) TakeBackULD(c *Consolidation, reason string, evidence Evidence, by string, at time.Time) error {
+	if x.state.Kind != ExecutionBuildUp || c == nil || c.ID() != x.state.ConsolidationID {
+		return fmt.Errorf("%w: only a ULD is taken back whole, with its consolidation", ErrInvalidExecution)
+	}
+	h, handed := x.state.BuildUp.HandedOver()
+	switch {
+	case !handed || x.state.State != ExecutionClosed:
+		return fmt.Errorf("%w: only a ULD handed over is taken back from the airline", ErrInvalidTransition)
+	case c.Current().State != StateClosed:
+		return fmt.Errorf("%w: the consolidation is %s; a ULD of a CLOSED one is taken back", ErrInvalidTransition, c.Current().State)
+	case !text(reason):
+		return fmt.Errorf("%w: a take-back gives its reason (500 characters)", ErrInvalidBuildUp)
+	case !evidence.valid(at):
+		return ErrInvalidEvidence
+	}
+	if err := x.changeable(by, at); err != nil {
+		return err
+	}
+	done, _ := x.state.BuildUp.Completed()
+	evidence.OccurredAt = evidence.OccurredAt.UTC()
+	x.state.BuildUp.TakeBacks = append(x.state.BuildUp.TakeBacks, ULDTakeBack{CompletionNo: h.CompletionNo, Reason: reason, Evidence: evidence, By: by,
+		At: at.UTC()})
+	x.record(eventULDTakenBack, at, "", "", h.CompletionNo, "")
+	x.reopen(done, reason, by, at)
+	return nil
+}
+
+// ULDWeight is a completed ULD's effective weight (V2.125; 验收标准 八.3a 1, 八.5): of its completion in force, the latest
+// re-weighing (ReweighingNo) else the completion's own weighing (ReweighingNo 0), the gross and the cargo weight.
+type ULDWeight struct {
+	CompletionNo int
+	ReweighingNo int
+	GrossKg      int64
+	CargoKg      int64
+}
+
+// EffectiveWeight is the completed ULD's effective weight, and whether it covers the ULD's content: false once packs
+// came off after it (a take-back while the airline holds it), until the airline re-weighs it.
+func (x *LoadExecution) EffectiveWeight() (ULDWeight, bool) {
+	b := x.state.BuildUp
+	done, ok := b.Completed()
+	if x.state.Kind != ExecutionBuildUp || !ok || x.state.State != ExecutionClosed || done.WeighingNo < 1 || done.WeighingNo > len(b.Weighings) {
+		return ULDWeight{}, false
+	}
+	w, seen := ULDWeight{CompletionNo: done.No, GrossKg: done.GrossKg, CargoKg: done.CargoKg}, b.Weighings[done.WeighingNo-1].ReversalsSeen
+	for _, r := range b.Reweighings {
+		if r.CompletionNo == done.No {
+			w.ReweighingNo, w.GrossKg, w.CargoKg, seen = r.No, r.GrossKg, r.CargoKg, r.ReversalsSeen
+		}
+	}
+	return w, seen == len(x.state.Reversals)
+}
+
+// cameOffSince is the weight in grams of the packs unloaded in the reversals after the first seen, as weighed when they
+// came off (a whole line's weighing, else the reversal's weight).
+func (x *LoadExecution) cameOffSince(seen int) int64 {
+	var grams int64
+	for _, r := range x.state.Reversals[min(seen, len(x.state.Reversals)):] {
+		w := r.GrossWeight
+		if r.Weighed != (kernel.Quantity{}) {
+			w = r.Weighed
+		}
+		g, _ := toGrams(w)
+		grams += g
+	}
+	return grams
+}
+
+// EstimatedCargo is a completed ULD's cargo in grams as its effective weight less what came off since: its effective
+// cargo when that covers its content.
+func (x *LoadExecution) EstimatedCargo() int64 {
+	w, _ := x.EffectiveWeight()
+	b := x.state.BuildUp
+	if w.CompletionNo == 0 {
+		return 0
+	}
+	seen := b.Weighings[b.Completions[w.CompletionNo-1].WeighingNo-1].ReversalsSeen
+	if w.ReweighingNo > 0 {
+		seen = b.Reweighings[w.ReweighingNo-1].ReversalsSeen
+	}
+	return max(w.CargoKg*1000-x.cameOffSince(seen), 0)
+}
+
+// RecordULDReweighing records the re-weighing of a ULD the airline holds (handed over, not taken back) by the airline
+// or its ground handler, with their evidence (V2.125; 验收标准 八.5: 航司仍保管的，凭其新过磅及变更证据更新有效事实), with
+// or without packs taken back from it: the cargo weight is the gross less the tare and the nets as at the completion,
+// compared with the last effective weighing's cargo less what came off since, within PHY's tolerance tol; beyond it is a
+// variance to accept (AcceptULDReweighing). A ULD returned to the forwarder is weighed and completed again instead.
+func (x *LoadExecution) RecordULDReweighing(grossKg int64, weighedBy string, evidence Evidence, tol WeighingTolerance, by string, at time.Time) (int, error) {
+	if x.state.Kind != ExecutionBuildUp {
+		return 0, fmt.Errorf("%w: only a ULD is re-weighed", ErrInvalidExecution)
+	}
+	h, handed := x.state.BuildUp.HandedOver()
+	switch {
+	case !handed:
+		return 0, fmt.Errorf("%w: only a ULD the airline holds (handed over, not taken back) is re-weighed; one returned is weighed and completed again",
+			ErrInvalidTransition)
+	case weighedBy != ReweighedByAirline && weighedBy != ReweighedByGroundHandler:
+		return 0, fmt.Errorf("%w: who re-weighed it: %s or %s", ErrInvalidBuildUp, ReweighedByAirline, ReweighedByGroundHandler)
+	case grossKg < 1 || grossKg > maxGrossKg:
+		return 0, fmt.Errorf("%w: the gross weighed in kilograms", ErrInvalidBuildUp)
+	case x.Tendered() == 0:
+		return 0, fmt.Errorf("%w: nothing is left on the ULD to weigh", ErrInvalidBuildUp)
+	case tol.BasisPoints < 0 || tol.BasisPoints > MaxToleranceBP || tol.FloorKg < 0 || tol.Version < 0:
+		return 0, fmt.Errorf("%w: PHY's weighing tolerance", ErrInvalidBuildUp)
+	case !evidence.valid(at):
+		return 0, ErrInvalidEvidence
+	}
+	b := x.state.BuildUp
+	done := b.Completions[h.CompletionNo-1]
+	u := b.ULDs[done.ULDNo-1]
+	nets := u.NetsKg // 0 when the tare includes them
+	cargo := grossKg - u.TareKg - nets
+	if cargo < 1 {
+		return 0, fmt.Errorf("%w: %d kg weighed leaves %d kg of cargo after the tare of %d kg and the nets of %d kg", ErrInvalidBuildUp, grossKg, cargo,
+			u.TareKg, nets)
+	}
+	if err := x.changeable(by, at); err != nil {
+		return 0, err
+	}
+	expected := x.EstimatedCargo()
+	tolerance := tol.grams(expected)
+	diff := cargo*1000 - expected
+	evidence.OccurredAt = evidence.OccurredAt.UTC()
+	r := ULDReweighing{No: len(b.Reweighings) + 1, CompletionNo: done.No, ReversalsSeen: len(x.state.Reversals), WeighedBy: weighedBy, Evidence: evidence,
+		GrossKg: grossKg, TareKg: u.TareKg, NetsKg: nets, CargoKg: cargo, ExpectedGrams: expected, ToleranceGrams: tolerance, ToleranceBP: tol.BasisPoints,
+		FloorKg: tol.FloorKg, SettingsVersion: tol.Version, Variance: diff > tolerance || -diff > tolerance, By: by, At: at.UTC()}
+	x.state.BuildUp.Reweighings = append(x.state.BuildUp.Reweighings, r)
+	x.record(eventULDReweighed, at, "", "", r.No, "")
+	return r.No, nil
+}
+
+// AcceptULDReweighing accepts, with a reason, the variance of a re-weighing of the completion in force of a ULD the
+// airline holds.
+func (x *LoadExecution) AcceptULDReweighing(no int, reason, by string, at time.Time) error {
+	h, handed := x.state.BuildUp.HandedOver()
+	b := x.state.BuildUp
+	switch {
+	case x.state.Kind != ExecutionBuildUp || !handed:
+		return fmt.Errorf("%w: a re-weighing of a ULD the airline holds", ErrInvalidTransition)
+	case no < 1 || no > len(b.Reweighings) || b.Reweighings[no-1].CompletionNo != h.CompletionNo || !b.Reweighings[no-1].Open():
+		return fmt.Errorf("%w: re-weighing %d is no variance open", ErrInvalidBuildUp, no)
+	case !text(reason):
+		return fmt.Errorf("%w: an acceptance gives its reason (500 characters)", ErrInvalidBuildUp)
+	}
+	if err := x.changeable(by, at); err != nil {
+		return err
+	}
+	w := &x.state.BuildUp.Reweighings[no-1]
+	w.AcceptedBy, w.AcceptedAt, w.AcceptReason = by, at.UTC(), reason
+	if no <= x.bu[7] {
+		x.acceptedReweighings = append(x.acceptedReweighings, no-1)
+	}
+	x.record(eventULDReweighingAccepted, at, "", "", no, "")
 	return nil
 }
 
@@ -779,8 +1012,8 @@ func (x *LoadExecution) UnloadWeighed(lineNo int, packs int64, weighed kernel.Qu
 		}
 		return x.unload(lineNo, packs, reason, evidence, lot, by, at)
 	}
-	if x.state.State == ExecutionClosed {
-		return fmt.Errorf("%w: a completed ULD is not unloaded line by line", ErrNotLoading)
+	if x.state.State == ExecutionClosed && !x.HandedOver() {
+		return fmt.Errorf("%w: a completed ULD is reopened (ReopenBuildUp) to be unloaded; once handed over, packs are taken back from it", ErrNotLoading)
 	}
 	if lineNo < 1 || lineNo > len(x.state.Lines) {
 		return fmt.Errorf("%w: line %d", ErrInvalidLoad, lineNo)
@@ -811,7 +1044,7 @@ func (x *LoadExecution) UnloadWeighed(lineNo int, packs int64, weighed kernel.Qu
 		if !ok1 || !ok2 || tol.BasisPoints < 0 || tol.BasisPoints > MaxToleranceBP || tol.FloorKg < 0 || tol.Version < 0 {
 			return fmt.Errorf("%w: line %d is weighed in %s, which PHY does not convert", ErrInvalidLoad, lineNo, unit)
 		}
-		tolerance := max(lg/MaxToleranceBP*tol.BasisPoints+lg%MaxToleranceBP*tol.BasisPoints/MaxToleranceBP, scaled(tol.FloorKg, 1000))
+		tolerance := tol.grams(lg)
 		diff := g - lg
 		w = UnloadWeighing{ExpectedGrams: lg, WeighedGrams: g, ToleranceGrams: tolerance, ToleranceBP: tol.BasisPoints, FloorKg: tol.FloorKg,
 			SettingsVersion: tol.Version, Estimated: line.Basis == BasisApportioned, Variance: diff > tolerance || -diff > tolerance}
@@ -833,7 +1066,7 @@ func (x *LoadExecution) UnloadWeighed(lineNo int, packs int64, weighed kernel.Qu
 // AcceptUnloadWeighing accepts, with a reason, the weighing discrepancy of the whole of a line unloaded from the ULD
 // (reversal no), while the ULD is being built.
 func (x *LoadExecution) AcceptUnloadWeighing(no int, reason, by string, at time.Time) error {
-	if err := x.buildingUp(); err != nil {
+	if err := x.buildingUp(); err != nil && !x.HandedOver() { // packs taken back from a ULD the airline holds (V2.125)
 		return err
 	}
 	switch {

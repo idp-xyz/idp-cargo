@@ -9438,6 +9438,16 @@
             },
             "type": "array"
           },
+          "effective": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/phy.ULDEffectiveWeight"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "hand_overs": {
             "items": {
               "$ref": "#/components/schemas/phy.ULDHandOver"
@@ -9447,6 +9457,18 @@
           "reopens": {
             "items": {
               "$ref": "#/components/schemas/phy.BuildUpReopen"
+            },
+            "type": "array"
+          },
+          "reweighings": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ULDReweighing"
+            },
+            "type": "array"
+          },
+          "take_backs": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ULDTakeBack"
             },
             "type": "array"
           },
@@ -9872,6 +9894,10 @@
             "type": "string"
           },
           "line": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reweighing_no": {
             "format": "int64",
             "type": "integer"
           }
@@ -10599,6 +10625,10 @@
             "type": "integer"
           },
           "packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reweighing_no": {
             "format": "int64",
             "type": "integer"
           },
@@ -11553,6 +11583,35 @@
         },
         "type": "object"
       },
+      "phy.ULDEffectiveWeight": {
+        "additionalProperties": false,
+        "properties": {
+          "cargo_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "completion_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "covers": {
+            "type": "boolean"
+          },
+          "estimated_cargo_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reweighing_no": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "phy.ULDFigure": {
         "additionalProperties": false,
         "properties": {
@@ -11601,6 +11660,105 @@
           },
           "evidence": {
             "$ref": "#/components/schemas/phy.Evidence"
+          }
+        },
+        "type": "object"
+      },
+      "phy.ULDReweighing": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_reason": {
+            "type": "string"
+          },
+          "accepted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "accepted_by": {
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "cargo_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "completion_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/phy.Evidence"
+          },
+          "expected_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "nets_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settings_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tare_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tolerance_grams": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "variance": {
+            "type": "boolean"
+          },
+          "weighed_by": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.ULDTakeBack": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "completion_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/phy.Evidence"
+          },
+          "reason": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -12997,7 +13155,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.124"
+    "version": "2.125"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -29110,6 +29268,292 @@
         ],
         "x-calls": "ReopenBuildUp",
         "x-permission": "phy:ReopenBuildUp"
+      }
+    },
+    "/v1/load-executions/{execution_id}/build-up/reweighings": {
+      "post": {
+        "operationId": "phy.RecordULDReweighing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "evidence": {
+                    "$ref": "#/components/schemas/phy.Evidence"
+                  },
+                  "gross_kg": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "weighed_by": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Record the airline's re-weighing of a ULD it holds; it becomes the ULD's effective weight",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "RecordULDReweighing",
+        "x-permission": "phy:RecordBuildUp"
+      }
+    },
+    "/v1/load-executions/{execution_id}/build-up/reweighings/{reweighing_no}/accept": {
+      "post": {
+        "operationId": "phy.AcceptULDReweighing",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "reweighing_no",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Accept a re-weighing's variance with a reason",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "AcceptULDReweighing",
+        "x-permission": "phy:AcceptBuildUpWeighing"
+      }
+    },
+    "/v1/load-executions/{execution_id}/build-up/take-back": {
+      "post": {
+        "operationId": "phy.TakeBackULD",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "evidence": {
+                    "$ref": "#/components/schemas/phy.Evidence"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Record a ULD handed over and returned whole; it is reopened, weighed and completed again before it is handed over again",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "TakeBackULD",
+        "x-permission": "phy:TakeBackULD"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/uld": {

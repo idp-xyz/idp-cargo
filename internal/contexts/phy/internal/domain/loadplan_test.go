@@ -208,7 +208,7 @@ func TestScenario2TheBookingsLoadPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.No != 1 || p.ULDGrams != 6_000_000 || len(p.ULDs) != 2 || p.ULDs[1] != (ConfirmedULD{"X-2", 1, 2, 2800}) || len(p.Houses) != 2 ||
+	if p.No != 1 || p.ULDGrams != 6_000_000 || len(p.ULDs) != 2 || p.ULDs[1] != (ConfirmedULD{"X-2", 1, 2, 0, 2800}) || len(p.Houses) != 2 ||
 		p.Houses[1] != (ConfirmedHouse{ShipmentID: "SH-2", EntryNo: h.No, Line: 1, PlannedPacks: 4, ULDPacks: 4}) || !p.Holds(check) ||
 		len(p.Pending()) != 1 || len(p.Lines) != 1 || p.Lines[0] != (ConfirmedLine{1, 6_000_000, 6_000_000, 0}) {
 		t.Fatalf("the confirmation: %+v", p)
