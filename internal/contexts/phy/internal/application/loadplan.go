@@ -316,9 +316,35 @@ func orNoDeck(deck string) string {
 // they were read, and the capacity of each booking of the cargo delivered.
 type deliveryGate struct {
 	needed   bool
+	facts    gateFacts
 	seen     []phy.ShipmentID
 	links    map[phy.ShipmentID]phy.HouseLink
 	bookings []phy.BookingCapacity
+}
+
+// gateFacts are PHY's facts a delivery's gate rests on: whether the consolidation plans a ULD, the ULD's booking in force
+// (none for a tender) and the houses with live packs on the execution.
+type gateFacts struct {
+	needed      bool
+	isULD       bool
+	unitBooking string
+	delivered   []phy.ShipmentID
+}
+
+func factsOfGate(consol *phy.Consolidation, x *phy.LoadExecution) gateFacts {
+	var f gateFacts
+	if f.needed = consol.PlansULDs() && x.State().Kind != phy.ExecutionStuffing; !f.needed {
+		return f
+	}
+	if f.isULD = x.State().Kind == phy.ExecutionBuildUp; f.isULD {
+		f.unitBooking, _, _ = consol.ULDBooking(x.State().LoadUnitNo) // its latest assignment's, else its plan's (八.3c)
+	}
+	for _, l := range x.Lines() {
+		if packs, _, _ := x.LineLive(l.No); packs > 0 && !slices.Contains(f.delivered, l.ShipmentID) {
+			f.delivered = append(f.delivered, l.ShipmentID)
+		}
+	}
+	return f
 }
 
 // prepareGate reads what the gate of a delivery from the execution needs, before PHY's transaction: the bookings of
@@ -327,9 +353,6 @@ type deliveryGate struct {
 func (d Deps) prepareGate(ctx context.Context, sources LoadPlanSources, tenant phy.TenantID, execution phy.LoadExecutionID) (deliveryGate, error) {
 	var g deliveryGate
 	var consolidation phy.ConsolidationID
-	var unitBooking string
-	isULD := false
-	var delivered []phy.ShipmentID
 	if err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
 		x, _, err := d.Executions.Read(txCtx, tenant, execution)
 		if err != nil {
@@ -340,17 +363,10 @@ func (d Deps) prepareGate(ctx context.Context, sources LoadPlanSources, tenant p
 		if err != nil {
 			return err
 		}
-		if g.needed = consol.PlansULDs() && x.State().Kind != phy.ExecutionStuffing; !g.needed {
+		if g.facts = factsOfGate(consol, x); !g.facts.needed {
 			return nil
 		}
-		if isULD = x.State().Kind == phy.ExecutionBuildUp; isULD {
-			unitBooking, _, _ = consol.ULDBooking(x.State().LoadUnitNo) // its latest assignment's, else its plan's (八.3c)
-		}
-		for _, l := range x.Lines() {
-			if packs, _, _ := x.LineLive(l.No); packs > 0 && !slices.Contains(delivered, l.ShipmentID) {
-				delivered = append(delivered, l.ShipmentID)
-			}
-		}
+		g.needed = true
 		houses, err := d.Consolidations.LiveHouses(txCtx, tenant, consolidation)
 		for _, h := range houses {
 			g.seen = append(g.seen, h.ShipmentID)
@@ -367,6 +383,7 @@ func (d Deps) prepareGate(ctx context.Context, sources LoadPlanSources, tenant p
 		return g, err
 	}
 	g.links = links
+	isULD, unitBooking, delivered := g.facts.isULD, g.facts.unitBooking, g.facts.delivered
 	var wanted []string
 	only := func() (string, error) {
 		b, err := sources.BookingCapacity(ctx, tenant, consolidation, "")
@@ -411,11 +428,20 @@ func (d Deps) prepareGate(ctx context.Context, sources LoadPlanSources, tenant p
 	return g, nil
 }
 
-// checkGate checks, in PHY's transaction, that each booking's latest confirmation holds against its load plan now; the
-// houses must be the ones whose links were read.
-func (d Deps) checkGate(ctx context.Context, tenant phy.TenantID, consol *phy.Consolidation, g deliveryGate) error {
+// checkGate checks, in PHY's transaction, that each booking's latest confirmation holds against its load plan now and
+// is dated not after the delivery at; PHY's facts the gate was prepared on (whether it is needed, the ULD's booking, the
+// houses delivered and the consolidation's houses) must be as they were read, else the delivery is tried again (the
+// review of V2.124, L1).
+func (d Deps) checkGate(ctx context.Context, tenant phy.TenantID, consol *phy.Consolidation, x *phy.LoadExecution, g deliveryGate, at time.Time) error {
+	now := factsOfGate(consol, x)
+	if now.needed != g.facts.needed || now.unitBooking != g.facts.unitBooking || !slices.Equal(now.delivered, g.facts.delivered) {
+		return fmt.Errorf("%w: the delivery's cargo or booking changed while its load plan was read; try again", phy.ErrConflict)
+	}
 	if !g.needed {
 		return nil
+	}
+	if d.LoadPlans == nil {
+		return fmt.Errorf("%w: the load plans", ErrMissingDependency)
 	}
 	for _, b := range g.bookings {
 		in, err := d.loadPlanInput(ctx, tenant, consol, b, g.links)
@@ -434,7 +460,7 @@ func (d Deps) checkGate(ctx context.Context, tenant phy.TenantID, consol *phy.Co
 		if err != nil {
 			return err
 		}
-		if err = phy.DeliveryHolds(phy.CheckLoadPlan(in), latest); err != nil {
+		if err = phy.DeliveryHolds(phy.CheckLoadPlan(in), latest, at); err != nil {
 			return err
 		}
 	}
@@ -468,7 +494,7 @@ func (h HandOverULD) Handle(ctx context.Context, c HandOverULDCommand) (Receipt,
 	}
 	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
 		consol *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
-		if err := h.checkGate(txCtx, c.Scope.TenantID, consol, gate); err != nil {
+		if err := h.checkGate(txCtx, c.Scope.TenantID, consol, x, gate, c.OccurredAt); err != nil {
 			return 0, nil, err
 		}
 		return x.State().LoadUnitNo, nil, x.HandOverULD(consol, c.Evidence, c.Scope.ActorID, c.OccurredAt)

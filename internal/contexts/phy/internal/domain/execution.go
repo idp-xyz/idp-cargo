@@ -1546,7 +1546,8 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 			return bad("rework")
 		}
 	case ExecutionCancelled:
-		if st.Kind != ExecutionStuffing || closed || len(st.CarrierEvidence) > 0 || len(st.Discrepancies) > 0 ||
+		// a stuffing or a build-up given up (a build-up's without a completion in force: V2.124 found it refused since V2.122)
+		if st.Kind == ExecutionTender || closed || len(st.CarrierEvidence) > 0 || len(st.Discrepancies) > 0 || completed ||
 			(started && st.CancelledAt.Before(st.StartedAt)) || st.CancelledAt.Before(st.OpenedAt) {
 			return bad("cancelled")
 		}

@@ -532,7 +532,9 @@ func capacityOf(cr *consolRead) WorkbenchCapacity {
 // uldsOf counts an air consolidation's ULDs by type (V2.124; 验收标准_阶段5 五 "工作台按块数比订的和打的"): booked on the
 // capacity lines of its bookings in force, planned (its ULD load units not removed) and built (those whose build-up is
 // completed). A built ULD is always a planned one (a unit in use is not removed), so planned beyond the booking is the
-// shortfall, seen before the ULDs are built. Bookings not read count none booked, and then nothing is short.
+// shortfall, seen before the ULDs are built, line by line: a ULD counts on its booking's line in force (its latest
+// assignment's, else its plan's), and a line's spare ULDs do not cover another's (八.3b). Bookings not read count none
+// booked, and then nothing is short.
 func uldsOf(cr *consolRead) []WorkbenchULDCount {
 	by := map[string]*WorkbenchULDCount{}
 	var types []string
@@ -543,10 +545,20 @@ func uldsOf(cr *consolRead) []WorkbenchULDCount {
 		}
 		return by[t]
 	}
+	// per booking, line and type (八.3b; the review of V2.124, L5): a line's spare ULDs do not cover another's
+	type slot struct {
+		booking string
+		line    int
+		typ     string
+	}
+	booked, planned := map[slot]int64{}, map[slot]int64{}
+	lines := map[string][]int{}
 	for _, b := range cr.bookings {
 		for _, l := range b.Capacity.Lines {
+			lines[b.BookingID] = append(lines[b.BookingID], l.Line)
 			for _, u := range l.Capacity.ULDs {
 				count(u.Type).Booked += u.Count
+				booked[slot{b.BookingID, l.Line, u.Type}] += u.Count
 			}
 		}
 	}
@@ -559,13 +571,34 @@ func uldsOf(cr *consolRead) []WorkbenchULDCount {
 		if u.ExecutionState == phyapi.ExecutionClosed {
 			c.Built++
 		}
+		if u.ULD == nil {
+			continue
+		}
+		// its line in force: its latest assignment's, else its plan's; the only booking's only line when it names none
+		booking, line := u.ULD.BookingID, u.ULD.CapacityLine
+		if n := len(u.ULD.Assignments); n > 0 {
+			booking, line = u.ULD.Assignments[n-1].BookingID, u.ULD.Assignments[n-1].CapacityLine
+		}
+		if booking == "" && len(cr.bookings) == 1 {
+			booking = cr.bookings[0].BookingID
+		}
+		if line == 0 && len(lines[booking]) == 1 {
+			line = lines[booking][0]
+		}
+		if booking != "" && line > 0 {
+			planned[slot{booking, line, u.TypeCode}]++
+		}
+	}
+	perLine := map[string]int64{}
+	for s, n := range planned {
+		perLine[s.typ] += max(n-booked[s], 0)
 	}
 	slices.Sort(types)
 	out := make([]WorkbenchULDCount, 0, len(types))
 	for _, t := range types {
 		c := *by[t]
 		if cr.bookingsRead {
-			c.Short = max(c.Planned-c.Booked, 0)
+			c.Short = max(c.Planned-c.Booked, perLine[t])
 		}
 		out = append(out, c)
 	}

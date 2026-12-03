@@ -323,3 +323,35 @@ func TestTheULDsAreCountedByType(t *testing.T) {
 		t.Fatal("the fixture books enough of both types; the test needs one short")
 	}
 }
+
+// The review of V2.124 (L5; 八.3b): ULDs are short line by line. BK-1 books 1 PMC on each of its two lines; both PMCs are
+// planned on line 1 (one of them assigned there after the airline's change): 2 booked, 2 planned, yet line 1 is a PMC
+// short.
+func TestTheULDsAreShortLineByLine(t *testing.T) {
+	members := []phyapi.Member{{ShipmentID: "SH-A", Packs: 6, GrossWeight: kilos(300)}}
+	all := benchAs("ops-1", "phy:Read", "ful:Read", "book:Read")
+	bk := booking(bookapi.KindAirConsol, 0, kilos(6000))
+	bk.Capacity.Lines[0].Capacity.ULDs = []bookapi.CapacityULD{{Type: "PMC", Count: 1}}
+	bk.Capacity.Lines = append(bk.Capacity.Lines, bookapi.CapacityLineView{Line: 2, Capacity: bookapi.Capacity{GrossWeight: kilos(3000),
+		ULDs: []bookapi.CapacityULD{{Type: "PMC", Count: 1}}}})
+	units := []phyapi.PlannedLoadUnit{
+		{UnitNo: 1, Kind: phyapi.LoadUnitULD, TypeCode: "PMC", Status: phyapi.UnitStatusPlanned,
+			ULD: &phyapi.PlannedULD{BookingID: "BK-1", CapacityVersion: 1, CapacityLine: 1}},
+		{UnitNo: 2, Kind: phyapi.LoadUnitULD, TypeCode: "PMC", Status: phyapi.UnitStatusPlanned,
+			ULD: &phyapi.PlannedULD{BookingID: "BK-1", CapacityVersion: 1, CapacityLine: 2,
+				Assignments: []phyapi.ULDAssignment{{No: 1, BookingID: "BK-1", CapacityVersion: 1, CapacityLine: 1}}}},
+	}
+	b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeAir, Members: members, LoadUnits: units},
+		bookings: []bookapi.CarrierBooking{bk}}
+	got, err := b.bench(t).GetConsolidationWorkbench(all, GetConsolidationWorkbench{TenantID: "T", ActorID: "ops-1", ConsolidationID: "C-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []WorkbenchULDCount{{Type: "PMC", Booked: 2, Planned: 2, Short: 1}}
+	if fmt.Sprint(got.Capacity.ULDs) != fmt.Sprint(want) {
+		t.Fatalf("ULDs %+v, want %+v", got.Capacity.ULDs, want)
+	}
+	if !slices.ContainsFunc(got.ToDos, func(t ToDo) bool { return t.Kind == "ULDS_SHORT" && t.Subject == "C-1/PMC" }) {
+		t.Fatalf("no ULDS_SHORT: %+v", got.ToDos)
+	}
+}

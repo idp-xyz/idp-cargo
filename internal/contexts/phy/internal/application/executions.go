@@ -368,7 +368,7 @@ func (h CloseLoadExecution) Handle(ctx context.Context, c CloseLoadExecutionComm
 		if x.State().Kind == phy.ExecutionStuffing {
 			return 0, nil, x.Seal(consol, c.Evidence, c.Scope.ActorID, c.OccurredAt)
 		}
-		if err := h.checkGate(txCtx, c.Scope.TenantID, consol, gate); err != nil {
+		if err := h.checkGate(txCtx, c.Scope.TenantID, consol, x, gate, c.OccurredAt); err != nil {
 			return 0, nil, err
 		}
 		return 0, nil, x.Close(c.Evidence, c.Scope.ActorID, c.OccurredAt)

@@ -575,3 +575,23 @@ func TestAMeasuredLineReusesItsWeightOnlyWhole(t *testing.T) {
 		t.Fatalf("weighed at what it carried: %+v", r)
 	}
 }
+
+// A build-up given up while held, its cartons weighed off, is restored as it was stored (a given-up build-up was refused
+// on restore from V2.122 until V2.124's review tests found it).
+func TestABuildUpGivenUpWhileHeldIsRestored(t *testing.T) {
+	c, x, lot := builtUpLot(t, pmcRated())
+	if err := x.PlaceHold(HoldDamage, "the base is bent", ev("H-1", at4), "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.UnloadWeighed(1, 6, kg(300), p3Floor, ReversalMisloaded, ev("OFF", at4), lot, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.Cancel("another PMC is built", "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	back, err := RestoreLoadExecution(x.State())
+	if err != nil || back.State().State != ExecutionCancelled || back.Placed() != 1 {
+		t.Fatalf("restored: %v", err)
+	}
+	_ = c
+}

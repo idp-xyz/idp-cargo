@@ -3,8 +3,9 @@
 -- per completion (build_up_handover), and the loose tender of a consolidation that plans a ULD closed, each only while
 -- the booking's load plan confirmation holds by PHY's facts (load_plan_confirmation_holds). From its hand-over a ULD takes
 -- the carrier's evidence, not dated before it, and counts as tendered: a consolidation is reconciled once its completed
--- ULDs are handed over. This migration redefines check_build_up_addition and check_reopen_after_build_up of 000013 (the
--- carrier's evidence and the reconciliation, nothing else); 000001 through 000014 are unchanged.
+-- ULDs are handed over. This migration redefines check_build_up_addition, check_reopen_after_build_up and
+-- check_build_up_reopen of 000013 (the carrier's evidence, the reconciliation, no rework once handed over; nothing else);
+-- 000001 through 000014 are unchanged.
 --
 -- Only PHY's domain keeps: the booking's capacity, its houses' links and the basis's hash (a delivery checks them with the
 -- load plan before its transaction and in it); the database keeps that the latest confirmation of a booking counting the
@@ -27,10 +28,13 @@ CREATE TABLE cargo_phy.build_up_handover (
  CONSTRAINT build_up_handover_evidence_time CHECK (evidence_occurred_at <= handed_over_at)
 );
 
--- Whether a booking's confirmation holds by PHY's facts: it is the booking's latest; the set is still whole (every booked
--- ULD with cargo counted, one ULD one booking, the sums); each ULD still has the counted completion in force; each
--- house still has its live entry and planned packs, its packs on build-ups and loose (with their weight) as counted, its
--- loose lines of their lots' latest measure; no hold is placed on an execution with its houses' live packs.
+-- Whether a booking's confirmation holds by PHY's facts, as the domain's basis counts them: it is the booking's latest;
+-- the set is still whole (every booked ULD with cargo counted, one ULD one booking, the sums); each ULD still has the
+-- counted completion in force and its unit is still of the booking, on the line and version counted, or of none; each
+-- house still has its live entry and planned packs, its packs on build-ups and loose as counted, and no lot of its live
+-- loose lines was measured again since the confirmation was entered (the loose weight is the lots' latest measure
+-- allotted, which the domain keeps, 八.3c); no hold is placed on an execution not given up with live packs of its houses
+-- (the review of V2.124: H1, H2, H4).
 CREATE FUNCTION cargo_phy.load_plan_confirmation_holds(p_tenant text, p_consolidation text, p_booking text, p_no integer) RETURNS boolean
   LANGUAGE sql STABLE AS $fn$
   SELECT p_no = (SELECT max(p.confirmation_no) FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = p_tenant
@@ -41,30 +45,37 @@ CREATE FUNCTION cargo_phy.load_plan_confirmation_holds(p_tenant text, p_consolid
       WHERE u.tenant_id = p_tenant AND u.consolidation_id = p_consolidation AND u.booking_id = p_booking AND u.confirmation_no = p_no
         AND (x.state <> 'CLOSED' OR NOT cargo_phy.build_up_completed(x.tenant_id, x.execution_id)
           OR u.completion_no <> (SELECT max(d.completion_no) FROM cargo_phy.build_up_completion d WHERE d.tenant_id = x.tenant_id
-            AND d.execution_id = x.execution_id)))
+            AND d.execution_id = x.execution_id)
+          OR EXISTS (SELECT 1 FROM cargo_phy.unit_booking(x.tenant_id, x.consolidation_id, x.load_unit_no) b WHERE b.booking_id IS NOT NULL
+            AND (b.booking_id <> p_booking OR b.capacity_line <> u.line_no OR b.capacity_version IS DISTINCT FROM (SELECT p.capacity_version
+              FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = p_tenant AND p.consolidation_id = p_consolidation
+              AND p.booking_id = p_booking AND p.confirmation_no = p_no)))))
     AND NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation_house o
       WHERE o.tenant_id = p_tenant AND o.consolidation_id = p_consolidation AND o.booking_id = p_booking AND o.confirmation_no = p_no
         AND (NOT EXISTS (SELECT 1 FROM cargo_phy.membership_entry e WHERE e.tenant_id = p_tenant AND e.shipment_id = o.shipment_id
               AND e.consolidation_id = p_consolidation AND e.end_kind IS NULL AND e.entry_no = o.entry_no AND e.packs = o.planned_packs)
           OR o.uld_packs <> (SELECT s.packs FROM cargo_phy.shipment_live(p_tenant, p_consolidation, o.shipment_id, 'BUILD_UP') s)
-          OR NOT EXISTS (SELECT 1 FROM cargo_phy.shipment_live(p_tenant, p_consolidation, o.shipment_id, 'TENDER') s
-              WHERE s.packs = o.loose_packs AND s.grams = o.loose_g)
+          OR o.loose_packs <> (SELECT s.packs FROM cargo_phy.shipment_live(p_tenant, p_consolidation, o.shipment_id, 'TENDER') s)
           OR EXISTS (SELECT 1 FROM cargo_phy.load_line l JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id
               WHERE l.tenant_id = p_tenant AND x.consolidation_id = p_consolidation AND l.shipment_id = o.shipment_id AND x.kind = 'TENDER'
-                AND x.state <> 'CANCELLED' AND l.basis = 'APPORTIONED'
+                AND x.state <> 'CANCELLED'
                 AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id
                   AND r.execution_id = l.execution_id AND r.line_no = l.line_no), 0)
-                AND l.measurement_no IS DISTINCT FROM (SELECT max(m.version_no) FROM cargo_phy.measurement_version m WHERE m.tenant_id = l.tenant_id
-                  AND m.lot_id = l.lot_id))))
+                AND EXISTS (SELECT 1 FROM cargo_phy.measurement_version m WHERE m.tenant_id = l.tenant_id AND m.lot_id = l.lot_id
+                  AND m.entered_at > (SELECT p.entered_at FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = p_tenant
+                    AND p.consolidation_id = p_consolidation AND p.booking_id = p_booking AND p.confirmation_no = p_no)))))
     AND NOT EXISTS (SELECT 1 FROM cargo_phy.hold_entry h JOIN cargo_phy.load_execution x ON x.tenant_id = h.tenant_id AND x.execution_id = h.execution_id
-      WHERE h.tenant_id = p_tenant AND x.consolidation_id = p_consolidation AND h.released_at IS NULL
+      WHERE h.tenant_id = p_tenant AND x.consolidation_id = p_consolidation AND h.released_at IS NULL AND x.state <> 'CANCELLED'
         AND EXISTS (SELECT 1 FROM cargo_phy.load_line l JOIN cargo_phy.load_plan_confirmation_house o ON o.tenant_id = l.tenant_id
             AND o.shipment_id = l.shipment_id AND o.consolidation_id = p_consolidation AND o.booking_id = p_booking AND o.confirmation_no = p_no
-          WHERE l.tenant_id = h.tenant_id AND l.execution_id = h.execution_id))
+          WHERE l.tenant_id = h.tenant_id AND l.execution_id = h.execution_id
+            AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id
+              AND r.execution_id = l.execution_id AND r.line_no = l.line_no), 0)))
 $fn$;
 
--- A hand-over hands over the completion in force of a CLOSED build-up of a CLOSED consolidation, once, dated not before
--- the completion, while the latest confirmation of a booking that counts the ULD with that completion holds (八.3). The
+-- A hand-over hands over the completion in force of a CLOSED build-up of a CLOSED consolidation, once, it and its receipt
+-- dated not before the completion, while the latest confirmation of a booking that counts the ULD with that completion
+-- holds (八.3), dated not after the hand-over (the review of V2.124: L3, M1). The
 -- execution row is locked first, as every addition to an execution locks it.
 CREATE FUNCTION cargo_phy.check_build_up_handover() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -80,13 +91,15 @@ BEGIN
      OR NOT cargo_phy.build_up_completed(NEW.tenant_id, NEW.execution_id)
      OR NEW.completion_no <> (SELECT max(c.completion_no) FROM cargo_phy.build_up_completion c WHERE c.tenant_id = NEW.tenant_id
           AND c.execution_id = NEW.execution_id)
-     OR NEW.handed_over_at < d.completed_at THEN
+     OR NEW.handed_over_at < d.completed_at OR NEW.evidence_occurred_at < d.completed_at THEN
     RAISE EXCEPTION 'cargo_phy: load execution %/% is no completed ULD of a CLOSED consolidation to hand over now', NEW.tenant_id, NEW.execution_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_handover_rules';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation_uld u WHERE u.tenant_id = NEW.tenant_id AND u.consolidation_id = x.consolidation_id
        AND u.execution_id = NEW.execution_id AND u.completion_no = NEW.completion_no
-       AND cargo_phy.load_plan_confirmation_holds(u.tenant_id, u.consolidation_id, u.booking_id, u.confirmation_no)) THEN
+       AND cargo_phy.load_plan_confirmation_holds(u.tenant_id, u.consolidation_id, u.booking_id, u.confirmation_no)
+       AND (SELECT p.confirmed_at FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = u.tenant_id AND p.consolidation_id = u.consolidation_id
+         AND p.booking_id = u.booking_id AND p.confirmation_no = u.confirmation_no) <= NEW.handed_over_at) THEN
     RAISE EXCEPTION 'cargo_phy: the ULD of %/% is handed over only while a confirmed load plan of its booking holds', NEW.tenant_id, NEW.execution_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_handover_load_plan';
   END IF;
@@ -97,7 +110,7 @@ CREATE TRIGGER build_up_handover_immutable BEFORE UPDATE OR DELETE ON cargo_phy.
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.reject_row_change();
 
 -- A tender of an air consolidation that plans a ULD (八.3b) closes only while every house with live packs on it is
--- counted by the latest confirmation of a booking that holds. It runs after load_execution_rules and _uld, which check
+-- counted by the latest confirmation of a booking that holds, dated not after the close. It runs after load_execution_rules and _uld, which check
 -- and lock the change.
 CREATE FUNCTION cargo_phy.check_tender_load_plan() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -112,7 +125,9 @@ BEGIN
       AND r.line_no = l.line_no), 0)
     AND NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation_house o WHERE o.tenant_id = l.tenant_id AND o.consolidation_id = NEW.consolidation_id
       AND o.shipment_id = l.shipment_id AND o.loose_packs > 0
-      AND cargo_phy.load_plan_confirmation_holds(o.tenant_id, o.consolidation_id, o.booking_id, o.confirmation_no))
+      AND cargo_phy.load_plan_confirmation_holds(o.tenant_id, o.consolidation_id, o.booking_id, o.confirmation_no)
+      AND (SELECT p.confirmed_at FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = o.tenant_id AND p.consolidation_id = o.consolidation_id
+        AND p.booking_id = o.booking_id AND p.confirmation_no = o.confirmation_no) <= NEW.closed_at)
     LIMIT 1;
   IF bare IS NOT NULL THEN
     RAISE EXCEPTION 'cargo_phy: tender %/% closes only while a confirmed load plan holds for house %', NEW.tenant_id, NEW.execution_id, bare
@@ -153,10 +168,6 @@ BEGIN
   IF x.state = 'CLOSED' OR cargo_phy.build_up_completed(NEW.tenant_id, NEW.execution_id) THEN
     RAISE EXCEPTION 'cargo_phy: build-up %/% is completed; nothing is added to it unless it is reopened (%)', NEW.tenant_id, NEW.execution_id, TG_TABLE_NAME
       USING ERRCODE = 'check_violation', CONSTRAINT = TG_TABLE_NAME || '_build_up';
-  END IF;
-  IF TG_TABLE_NAME = 'carrier_load_evidence' THEN
-    RAISE EXCEPTION 'cargo_phy: build-up %/% takes no carrier evidence before its ULD is handed over', NEW.tenant_id, NEW.execution_id
-      USING ERRCODE = 'check_violation', CONSTRAINT = 'carrier_load_evidence_build_up';
   END IF;
   IF TG_TABLE_NAME = 'reversal_line' THEN
     SELECT * INTO l FROM cargo_phy.load_line WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id AND line_no = NEW.line_no;
@@ -221,6 +232,31 @@ BEGIN
   IF NEW.written_at < latest THEN
     RAISE EXCEPTION 'cargo_phy: version % of consolidation %/% is dated before its build-up', NEW.version_no, NEW.tenant_id, NEW.consolidation_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'consolidation_reopen_after_build_up_time';
+  END IF;
+  RETURN NEW;
+END $fn$;
+
+-- 000013's, but that a completion handed over is not reopened for rework (the review of V2.124, H3): the ULD is taken
+-- back from the airline first (V2.125).
+CREATE OR REPLACE FUNCTION cargo_phy.check_build_up_reopen() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  x cargo_phy.load_execution;
+  s text;
+BEGIN
+  SELECT * INTO x FROM cargo_phy.load_execution WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id FOR UPDATE;
+  SELECT state INTO s FROM cargo_phy.consolidation WHERE tenant_id = NEW.tenant_id AND consolidation_id = x.consolidation_id FOR SHARE;
+  IF x.kind IS DISTINCT FROM 'BUILD_UP' OR x.state <> 'CLOSED' OR s IS DISTINCT FROM 'CLOSED'
+     OR NOT cargo_phy.build_up_completed(NEW.tenant_id, NEW.execution_id)
+     OR NEW.completion_no <> (SELECT max(d.completion_no) FROM cargo_phy.build_up_completion d WHERE d.tenant_id = NEW.tenant_id
+          AND d.execution_id = NEW.execution_id)
+     OR EXISTS (SELECT 1 FROM cargo_phy.carrier_load_evidence e WHERE e.tenant_id = NEW.tenant_id AND e.execution_id = NEW.execution_id)
+     OR EXISTS (SELECT 1 FROM cargo_phy.build_up_handover h WHERE h.tenant_id = NEW.tenant_id AND h.execution_id = NEW.execution_id
+          AND h.completion_no = NEW.completion_no)
+     OR NEW.tag_reference IS DISTINCT FROM x.close_evidence_reference OR NEW.tag_sha256 IS DISTINCT FROM x.close_evidence_sha256
+     OR NEW.tag_occurred_at IS DISTINCT FROM x.close_evidence_occurred_at OR NEW.closed_by IS DISTINCT FROM x.closed_by
+     OR NEW.closed_at IS DISTINCT FROM x.closed_at OR NEW.closed_entered_at IS DISTINCT FROM x.closed_entered_at THEN
+    RAISE EXCEPTION 'cargo_phy: build-up %/% reopens its completion in force while it is CLOSED, its consolidation CLOSED, not handed over, nothing with the carrier, '
+      'keeping its close facts', NEW.tenant_id, NEW.execution_id USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_reopen_rules';
   END IF;
   RETURN NEW;
 END $fn$;

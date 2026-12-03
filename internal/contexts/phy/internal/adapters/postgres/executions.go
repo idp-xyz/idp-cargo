@@ -584,6 +584,17 @@ func (s ExecutionStore) Insert(ctx context.Context, x *phy.LoadExecution) (int64
 // Save writes the execution's state and what was added, released or resolved since it was loaded, if the
 // stored revision is still the expected one.
 func (s ExecutionStore) Save(ctx context.Context, x *phy.LoadExecution, expected int64) (int64, error) {
+	revision, err := s.save(ctx, x, expected)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23514" && (pgErr.ConstraintName == "build_up_handover_load_plan" ||
+		pgErr.ConstraintName == "load_execution_tender_load_plan") {
+		// the database's gate of a delivery (V2.124; the review of V2.124, L1): as PHY's own refusal
+		return 0, fmt.Errorf("%w: %s", phy.ErrLoadPlanNotConfirmed, pgErr.Message)
+	}
+	return revision, err
+}
+
+func (s ExecutionStore) save(ctx context.Context, x *phy.LoadExecution, expected int64) (int64, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return 0, err

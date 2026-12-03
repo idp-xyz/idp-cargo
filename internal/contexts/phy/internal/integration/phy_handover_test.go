@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // V2.124, stage 5: a completed ULD handed to the airline whole and the loose tender closed, both behind the booking's
@@ -183,6 +184,13 @@ func TestULDHandOverDatabaseRules(t *testing.T) {
 	closeTender := `UPDATE cargo_phy.load_execution SET state='CLOSED',closed_by='ops-1',closed_at=now(),closed_entered_at=now(),
           close_evidence_source='PVG-TERMINAL',close_evidence_reference='JJD-1',close_evidence_occurred_at=now() WHERE tenant_id=$1 AND execution_id='X-T'`
 	before := "'" + f.at.Add(3*time.Hour).Format(time.RFC3339Nano) + "'"
+	unconfirmed := "'" + f.at.Add(4*time.Hour+30*time.Minute).Format(time.RFC3339Nano) + "'" // after the completion, before the confirmation
+	toBK2 := `INSERT INTO cargo_phy.planned_load_unit_assignment (tenant_id,consolidation_id,unit_no,assignment_no,booking_id,capacity_version,
+          capacity_line,assigned_by,assigned_at,entered_at) VALUES ($1,'C-1',1,1,'BK-2',1,1,'ops-1',now(),now())`
+	reopen := `INSERT INTO cargo_phy.build_up_reopen (tenant_id,execution_id,completion_no,reason,reopened_by,reopened_at,entered_at,tag_reference,
+          tag_sha256,tag_occurred_at,closed_by,closed_at,closed_entered_at) SELECT tenant_id,execution_id,1,'rework','sup-1',now(),now(),
+          close_evidence_reference,close_evidence_sha256,close_evidence_occurred_at,closed_by,closed_at,closed_entered_at FROM cargo_phy.load_execution
+          WHERE tenant_id=$1 AND execution_id='X-B1'`
 	for name, tc := range map[string]struct {
 		stmts []string
 		want  string
@@ -205,6 +213,11 @@ func TestULDHandOverDatabaseRules(t *testing.T) {
 		"a hand-over dated before the completion":  {[]string{handOver("X-B1", 1, before, before)}, "23514 build_up_handover_rules"},
 		"a receipt after the hand-over":            {[]string{handOver("X-B1", 1, "now()", "now() + interval '1 hour'")}, "23514 build_up_handover_evidence_time"},
 		"another tenant's hand-over":               {[]string{strings.Replace(handOver("X-B1", 1, "now()", "now()"), "($1,", "($1 || '-x',", 1)}, "42501|23503|23514"},
+		"a receipt before the completion":          {[]string{handOver("X-B1", 1, "now()", before)}, "23514 build_up_handover_rules"},
+		"a hand-over before the confirmation":      {[]string{handOver("X-B1", 1, unconfirmed, unconfirmed)}, "23514 build_up_handover_load_plan"},
+		"a hand-over once the unit is BK-2's":      {[]string{toBK2, handOver("X-B1", 1, "now()", "now()")}, "23514 build_up_handover_load_plan"},
+		"a tender closed before the confirmation": {[]string{strings.ReplaceAll(closeTender, "closed_at=now()", "closed_at="+unconfirmed)},
+			"23514 load_execution_tender_load_plan"},
 	} {
 		if got := refused(run(tc.stmts...)); !matches(got, tc.want) {
 			t.Errorf("%s: refused as %q, want %q", name, got, tc.want)
@@ -217,7 +230,8 @@ func TestULDHandOverDatabaseRules(t *testing.T) {
 		stmts []string
 		want  string
 	}{
-		"a hand-over again": {[]string{handOver("X-B1", 1, "now()", "now()")}, "23505"},
+		"a hand-over again":                                 {[]string{handOver("X-B1", 1, "now()", "now()")}, "23505"},
+		"a ULD handed over reopened for rework":             {[]string{reopen}, "23514 build_up_reopen_rules"},
 		"the carrier's evidence dated before the hand-over": {[]string{carrier(before)}, "23514 carrier_load_evidence_build_up"},
 		"a hand-over changed":                               {[]string{`UPDATE cargo_phy.build_up_handover SET evidence_reference='x' WHERE tenant_id=$1`}, "42501|23001"},
 	} {
@@ -234,4 +248,71 @@ func TestULDHandOverDatabaseRules(t *testing.T) {
 	if err := run(closeTender); err != nil {
 		t.Fatalf("a tender closed as PHY closes it, its plan confirmed: %v", err)
 	}
+}
+
+// The review of V2.124 (H1, M1, L3): a delivery is not dated before the confirmation that gates it, nor the terminal's
+// receipt before the completion. SH-2's lot is measured again after the confirmation (八.3c): the plan is confirmed
+// again on the new measure, and the PMC is handed over and the loose tender closed behind it, the database counting
+// the loose cargo by its packs and the re-measure by when it was entered (the loose weight is the domain's).
+func TestADeliveryAfterALotIsMeasuredAgain(t *testing.T) {
+	ctx := context.Background()
+	f := looseDay(t)
+	at := f.at.Add(5 * time.Hour)
+	ok(t, 4)(f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-1", at)))
+	early := f.handOver("hand-early", "X-B1", 7, at.Add(-time.Minute))
+	if _, err := f.module.HandOverULD(ctx, early); !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "before booking BK-1's confirmation 1") {
+		t.Fatalf("handed over before the confirmation: %v", err)
+	}
+	closing := func(command string, expected int64, at time.Time) api.CloseLoadExecution {
+		return api.CloseLoadExecution{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-T", ExpectedRevision: expected,
+			Evidence: api.Evidence{Source: "PVG-TERMINAL", Reference: "JJD-" + command, OccurredAt: at}, OccurredAt: at}
+	}
+	if _, err := f.module.CloseLoadExecution(ctx, closing("close-early", 3, at.Add(-time.Minute))); !errors.Is(err, api.ErrRejected) ||
+		!strings.Contains(err.Error(), "PHY_LOAD_PLAN_NOT_CONFIRMED") {
+		t.Fatalf("the tender closed before the confirmation: %v", err)
+	}
+	stale := f.handOver("hand-stale", "X-B1", 7, at)
+	stale.Evidence.OccurredAt = f.at.Add(3 * time.Hour)
+	if _, err := f.module.HandOverULD(ctx, stale); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a receipt dated before the completion: %v", err)
+	}
+	lot, err := f.module.GetCargoLot(ctx, api.GetCargoLot{TenantID: f.tenant, LotID: "L-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := at.Add(10 * time.Minute)
+	ok(t, lot.Revision+1)(f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "measure-again", TenantID: f.tenant, ActorID: "ops-1",
+		LotID: "L-2", ExpectedRevision: lot.Revision, GrossWeight: kgm(310), Volume: kernel.Quantity{Unit: "MTQ", Amount: 1}, Method: api.MethodScale,
+		Evidence: evidence("measure-again", again), OccurredAt: again}))
+	if _, err = f.module.HandOverULD(ctx, f.handOver("hand-stale-plan", "X-B1", 7, again)); !errors.Is(err, api.ErrRejected) ||
+		!strings.Contains(err.Error(), "PHY_LOAD_PLAN_NOT_CONFIRMED") {
+		t.Fatalf("handed over on a confirmation the re-measure changed: %v", err)
+	}
+	ok(t, 4)(f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-2", again.Add(time.Minute))))
+	ok(t, 8)(f.module.HandOverULD(ctx, f.handOver("hand-1", "X-B1", 7, again.Add(2*time.Minute))))
+	ok(t, 4)(f.module.CloseLoadExecution(ctx, closing("close-1", 3, again.Add(2*time.Minute))))
+}
+
+// The review of V2.124 (H2): a hold counts only where the booking still has live packs. SH-2's PMC is held for damage,
+// its cartons weighed off and the build-up given up while held (its hold can no longer be released); the cartons go
+// loose. The plan is confirmed, and the PMC of SH-1 is handed over and the tender closed behind it.
+func TestAHoldOnABuildUpGivenUpKeepsNoDelivery(t *testing.T) {
+	ctx := context.Background()
+	f := buildUpDay(t, 0)
+	f.readyULD(t, "X-B1", "PMC12345MU", 425)
+	ok(t, 7)(f.module.CompleteBuildUp(ctx, f.completeULD("complete-X-B1", "X-B1", 6)))
+	f.openBuildUp(t, "X-B2", 2, "L-2")
+	at := f.at.Add(at4h + 10*time.Minute)
+	ok(t, 4)(f.module.PlaceLoadExecutionOnHold(ctx, api.PlaceLoadExecutionOnHold{CommandID: "hold-x-b2", TenantID: f.tenant, ActorID: "ops-1",
+		ExecutionID: "X-B2", ExpectedRevision: 3, Reason: api.HoldDamage, Text: "the PMC's base is bent", Evidence: evidence("hold-x-b2", at), OccurredAt: at}))
+	ok(t, 5)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "off-x-b2", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B2",
+		ExpectedRevision: 4, LineNo: 1, Packs: 6, Reason: "MISLOADED", GrossWeight: kgm(300), Evidence: evidence("off-x-b2", at), OccurredAt: at}))
+	ok(t, 6)(f.module.CancelLoadExecution(ctx, f.cancelCmd("cancel-x-b2", "X-B2", 5, "another PMC is built", at)))
+	f.tender(t, "X-T", "C-1", at)
+	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-x-t", "X-T", 2, "L-2", 6, at)))
+	confirmed := f.at.Add(5 * time.Hour)
+	ok(t, 4)(f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-1", confirmed)))
+	ok(t, 8)(f.module.HandOverULD(ctx, f.handOver("hand-1", "X-B1", 7, confirmed)))
+	ok(t, 4)(f.module.CloseLoadExecution(ctx, api.CloseLoadExecution{CommandID: "close-1", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-T",
+		ExpectedRevision: 3, Evidence: api.Evidence{Source: "PVG-TERMINAL", Reference: "JJD-1", OccurredAt: confirmed}, OccurredAt: confirmed}))
 }

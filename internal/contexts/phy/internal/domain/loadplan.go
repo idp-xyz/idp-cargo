@@ -871,10 +871,14 @@ func (c *Consolidation) PlansULDs() bool {
 	return false
 }
 
-// DeliveryHolds is the gate of a delivery (验收标准 八.3): the booking's latest confirmation holds against its load plan
-// checked now (the same basis, nothing blocking); else ErrLoadPlanNotConfirmed, saying why.
-func DeliveryHolds(check LoadPlanCheck, latest *LoadPlanConfirmation) error {
+// DeliveryHolds is the gate of a delivery at time at (验收标准 八.3): the booking's latest confirmation holds against its
+// load plan checked now (the same basis, nothing blocking) and is dated not after the delivery (the review of V2.124,
+// M1); else ErrLoadPlanNotConfirmed, saying why.
+func DeliveryHolds(check LoadPlanCheck, latest *LoadPlanConfirmation, at time.Time) error {
 	switch {
+	case latest.Holds(check) && at.Before(latest.At):
+		return fmt.Errorf("%w: the delivery is dated %s, before booking %s's confirmation %d of %s", ErrLoadPlanNotConfirmed, at.UTC().Format(time.RFC3339),
+			check.BookingID, latest.No, latest.At.UTC().Format(time.RFC3339))
 	case latest.Holds(check):
 		return nil
 	case latest == nil:

@@ -679,8 +679,8 @@ func (x *LoadExecution) HandOverULD(c *Consolidation, evidence Evidence, by stri
 		return fmt.Errorf("%w: the build-up's consolidation", ErrInvalidBuildUp)
 	case c.Current().State != StateClosed:
 		return fmt.Errorf("%w: it is %s", ErrNotFrozen, c.Current().State)
-	case !evidence.valid(at):
-		return ErrInvalidEvidence
+	case !evidence.valid(at) || evidence.OccurredAt.Before(done.At):
+		return fmt.Errorf("%w: the terminal's receipt, dated not before the completion nor after the hand-over", ErrInvalidEvidence)
 	}
 	if err := x.changeable(by, at); err != nil {
 		return err

@@ -85,7 +85,7 @@ func (e Evidence) Evidence(ctx context.Context, tenant ful.TenantID, shipment fu
 		out.OpenDiscrepancies += len(t.OpenDiscrepancies)
 		if consolidation == "" || t.ConsolidationID != consolidation || t.State != phyapi.ExecutionClosed ||
 			t.Kind == phyapi.ExecutionBuildUp && t.HandedOverAt.IsZero() {
-			continue // tendered means handed over: the tender receipt is recorded (a built ULD is handed over whole, V2.123)
+			continue // tendered means handed over: the tender receipt is recorded (a built ULD is handed over whole, V2.124)
 		}
 		out.Tendered.Packs += t.LoadedPacks
 		if t.Kind == phyapi.ExecutionStuffing && t.LoadedPacks > 0 {
