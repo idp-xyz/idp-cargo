@@ -397,3 +397,23 @@ func TestAnOffloadDatedBeforeTheHandOverCoversTheULD(t *testing.T) {
 		t.Fatalf("the PMC offloaded whole, the report dated before its hand-over: %d", off)
 	}
 }
+
+// V2.126 (八.7): a house of a CLOSED air consolidation leaves it only once its cartons came off the consolidation's
+// ULDs (unloaded before a hand-over or taken back after it), not dated before its latest reversal there.
+func TestAHouseOfAClosedAirConsolidationLeavesOffItsULDs(t *testing.T) {
+	c := airConsol(t, "C-A")
+	m, _ := NewMembership("T", "SH-1")
+	if err := errors.Join(m.Attach(c, intent("SH-1", 1), "ops", t0.Add(time.Hour)),
+		c.Close([]CargoScope{intent("SH-1", 1).Scope}, t0.Add(time.Hour), "", "ops", t0.Add(2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DetachAfterReversals(c, at3, ReasonShutOut, "", "ops", at4); !errors.Is(err, ErrNotOpen) {
+		t.Fatalf("a house of a closed air consolidation, nothing off its ULDs: %v", err)
+	}
+	if err := m.DetachOffULDs(c, at4, ReasonShutOut, "", "ops", at3); !errors.Is(err, ErrInvalidChange) {
+		t.Fatalf("dated before its latest reversal: %v", err)
+	}
+	if err := m.DetachOffULDs(c, at3, ReasonShutOut, "", "ops", at4); err != nil {
+		t.Fatalf("its cartons off the ULDs: %v", err)
+	}
+}

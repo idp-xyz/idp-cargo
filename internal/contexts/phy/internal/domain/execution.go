@@ -829,6 +829,23 @@ func (x *LoadExecution) TakenBack(r Reversal) bool {
 	return r.Reason == ReversalOffloadedByForwarder && x.state.State == ExecutionClosed && !r.EnteredAt.Before(x.state.ClosedEnteredAt)
 }
 
+// HouseOffULDs is the house's packs that came off the ULDs of executions xs, unloaded or taken back (V2.126), as
+// cargo_phy.packs_off_ulds counts them.
+func HouseOffULDs(xs []*LoadExecution, shipment ShipmentID) int64 {
+	var n int64
+	for _, x := range xs {
+		if x.state.Kind != ExecutionBuildUp {
+			continue
+		}
+		for _, r := range x.state.Reversals {
+			if x.state.Lines[r.LineNo-1].ShipmentID == shipment {
+				n += r.Packs
+			}
+		}
+	}
+	return n
+}
+
 // TakeBack is a take-back from the carrier of packs of a house (V2.113): the reversal and its execution.
 type TakeBack struct {
 	ExecutionID LoadExecutionID

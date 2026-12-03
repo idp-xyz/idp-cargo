@@ -18,7 +18,8 @@ import (
 // built up on the PMC, weighed at 425 kg (110 kg tare, 15 kg nets) and completed; HL2's 4 cartons (200 kg) are tendered
 // loose. The plan holds 500 kg against 500: confirmed; the PMC handed over and the loose tender closed behind it (V2.124),
 // the confirmation still holds; a PMC handed over is not reworked. V2.125: cartons taken back from the PMC the airline
-// holds, its re-weighing, the PMC returned whole.
+// holds, its re-weighing, the PMC returned whole. V2.126: the cartons taken back re-planned on another consolidation in
+// one step; the PMC broken down and the rest of the house moved whole.
 func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	p := openPlatform(t)
 	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
@@ -152,6 +153,29 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	returned := w.get(ops, x)
 	w.check("the PMC returned is reopened", returned["state"] == "LOADING" && len(dig(returned, "build_up", "take_backs").([]any)) == 1, "%v",
 		returned["build_up"])
+	// V2.126 (八.7): HL1's 2 cartons taken back from the PMC are re-planned in one step on another consolidation, C-L2; the
+	// take-back is the evidence (no airline offload was reported). HL1 keeps the 4 still on the PMC.
+	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-L2", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE",
+		"origin": iataAt("PVG"), "destination": iataAt("JFK"), "planned_departure": ts(departs.Add(24 * time.Hour)),
+		"house_cut_off": ts(departs.Add(12 * time.Hour)), "occurred_at": w.hours(21)})
+	op := w.oneStep(ops, "/v1/operations/replan-offloaded", "OP-REPLAN-HL1", M{"shipment_id": "HL1", "obligation_id": "OB-HL1", "obligation_version": 1,
+		"packs": 4, "gross_weight": kgm(200), "new_shipment_id": "HL1-2", "rest_packs": 2, "rest_gross_weight": kgm(100), "to_consolidation_id": "C-L2",
+		"reason": "2 cartons taken back from the PMC go on another master", "occurred_at": w.hours(21)})
+	w.check("the 2 cartons re-planned in one step", dig(op, "state") == "DONE", "%v at step %v", dig(op, "state"), dig(op, "next_step"))
+	hl1 := w.get(ops, "/v1/shipments/HL1/consol-membership")
+	w.check("HL1 keeps the 4 on the PMC in C-L1", dig(hl1, "consolidation", "consolidation_id") == "C-L1" && number(hl1, "entry", "packs") == 4, "%v", hl1)
+	hl12 := w.get(ops, "/v1/shipments/HL1-2/consol-membership")
+	w.check("HL1-2, the 2 cartons, is in C-L2", dig(hl12, "consolidation", "consolidation_id") == "C-L2" && number(hl12, "entry", "packs") == 2, "%v", hl12)
+	// the PMC broken down (八.7a): HL1's other 4 cartons come off it as taken back, and HL1, nothing of it loaded any more,
+	// moves whole to C-L2 in one step; its HAWB leaves AM-L
+	w.post(ops, x+"/unloaded", "GET "+x, M{"line_no": 1, "packs": 4, "reason": "OFFLOADED_BY_FORWARDER", "gross_weight": kgm(200),
+		"evidence": evidenceAt("PVG-TERMINAL", "BACK-2", w.hours(22)), "occurred_at": w.hours(22)})
+	moved := w.oneStep(ops, "/v1/operations/change-consolidation", "OP-MOVE-HL1", M{"consolidation_id": "C-L1", "to_consolidation_id": "C-L2",
+		"shipment_id": "HL1", "reason": "SPACE_SHORTAGE", "reason_text": "the PMC is broken down; HL1 goes on the next master", "occurred_at": w.hours(22)})
+	hl1 = w.get(ops, "/v1/shipments/HL1/consol-membership")
+	w.check("HL1 moved whole to C-L2 once all its cartons came off the PMC", dig(moved, "state") == "DONE" &&
+		dig(hl1, "consolidation", "consolidation_id") == "C-L2" && houseOf(w.get(ops, "/v1/air-movements/AM-L"), "HL1") == nil, "%v at %v; %v", dig(moved, "state"),
+		dig(moved, "next_step"), hl1)
 	if err := w.Done(); err != nil {
 		t.Fatal(err)
 	}

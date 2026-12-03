@@ -73,12 +73,15 @@ func (h DetachHouse) Handle(ctx context.Context, c DetachHouseCommand) (Receipt,
 			if err := h.unloaded(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID); err != nil {
 				return err
 			}
-			rework, lastReversed, err := h.leavingFacts(txCtx, c.Scope.TenantID, consols[0], c.ShipmentID)
+			rework, lastReversed, offULDs, err := h.leavingFacts(txCtx, c.Scope.TenantID, consols[0], c.ShipmentID)
 			if err != nil {
 				return err
 			}
-			if rework != nil {
+			switch {
+			case rework != nil:
 				return m.DetachAfterRework(consols[0], *rework, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
+			case offULDs:
+				return m.DetachOffULDs(consols[0], lastReversed, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
 			}
 			return m.DetachAfterReversals(consols[0], lastReversed, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
 		})
@@ -128,12 +131,15 @@ func (h TransferHouse) Handle(ctx context.Context, c TransferHouseCommand) (Rece
 			if err := h.unloaded(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID); err != nil {
 				return err
 			}
-			rework, lastReversed, err := h.leavingFacts(txCtx, c.Scope.TenantID, consols[0], c.ShipmentID)
+			rework, lastReversed, offULDs, err := h.leavingFacts(txCtx, c.Scope.TenantID, consols[0], c.ShipmentID)
 			if err != nil {
 				return err
 			}
 			if rework != nil {
 				return m.TransferAfterRework(consols[0], consols[len(consols)-1], intent, *rework, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
+			}
+			if offULDs {
+				return m.TransferOffULDs(consols[0], consols[len(consols)-1], intent, lastReversed, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
 			}
 			return m.TransferAfterReversals(consols[0], consols[len(consols)-1], intent, lastReversed, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
 		})
@@ -180,7 +186,11 @@ func (h RefreshHouseIntent) Handle(ctx context.Context, c RefreshHouseIntentComm
 				if err != nil {
 					return err
 				}
-				return m.RefreshAfterOffload(consols[0], intent, loaded, taken, c.Scope.ActorID, c.OccurredAt)
+				off, err := h.Executions.HouseOffULDs(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID) // V2.126
+				if err != nil {
+					return err
+				}
+				return m.RefreshAfterOffload(consols[0], intent, loaded, taken+off, c.Scope.ActorID, c.OccurredAt)
 			}
 			if err = phy.Replannable(intent, loaded); err != nil {
 				return err
@@ -244,17 +254,24 @@ func (d Deps) unloaded(ctx context.Context, tenant phy.TenantID, consolidation p
 // the history of a consolidation that was emptied, its container given up and the consolidation reopened (OPEN again),
 // and of a RECONCILED one; neither lets a house go for it. It returns nothing for any other state. A rework of another
 // consolidation, or of another house, is not looked at: HouseRework reads this house's reversals in this consolidation.
-func (d Deps) leavingFacts(ctx context.Context, tenant phy.TenantID, c *phy.Consolidation, shipment phy.ShipmentID) (*phy.ReworkRef, time.Time, error) {
+//
+// offULDs (V2.126) is whether packs of the house came off the consolidation's ULDs (unloaded before a hand-over or taken
+// back after it): a house of a CLOSED air consolidation then leaves too.
+func (d Deps) leavingFacts(ctx context.Context, tenant phy.TenantID, c *phy.Consolidation, shipment phy.ShipmentID) (*phy.ReworkRef, time.Time, bool, error) {
 	if c.Current().State != phy.StateClosed {
-		return nil, time.Time{}, nil
+		return nil, time.Time{}, false, nil
 	}
 	rework, found, err := d.Executions.HouseRework(ctx, tenant, c.ID(), shipment)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, time.Time{}, false, err
 	}
 	if found {
-		return &rework, time.Time{}, nil
+		return &rework, time.Time{}, false, nil
 	}
 	last, _, err := d.Executions.HouseLastReversal(ctx, tenant, c.ID(), shipment)
-	return nil, last, err
+	if err != nil {
+		return nil, last, false, err
+	}
+	off, err := d.Executions.HouseOffULDs(ctx, tenant, c.ID(), shipment)
+	return nil, last, off > 0, err
 }

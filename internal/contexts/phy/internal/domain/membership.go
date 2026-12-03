@@ -159,29 +159,36 @@ func (m *Membership) Attach(c *Consolidation, i LoadIntent, by string, at time.T
 // no rework that unloaded the house (it is then a house with no live packs, shut out before stuffing or taken out by
 // ordinary reversals; the caller has checked that nothing of the house is loaded). The entry records no rework.
 func (m *Membership) Detach(c *Consolidation, reason Reason, text, by string, at time.Time) error {
-	return m.detach(c, nil, time.Time{}, reason, text, by, at)
+	return m.detach(c, nil, time.Time{}, false, reason, text, by, at)
 }
 
 // DetachAfterReversals is Detach for a house of a CLOSED sea consolidation that no rework unloaded, when the caller has
 // found the business time of the house's latest reversal in the consolidation (the zero time when it was never loaded):
 // the leaving is not dated before it. The caller has checked that nothing of the house is loaded.
 func (m *Membership) DetachAfterReversals(c *Consolidation, lastReversed time.Time, reason Reason, text, by string, at time.Time) error {
-	return m.detach(c, nil, lastReversed, reason, text, by, at)
+	return m.detach(c, nil, lastReversed, false, reason, text, by, at)
+}
+
+// DetachOffULDs is DetachAfterReversals for a house of a CLOSED air consolidation whose packs came off its ULDs,
+// unloaded before a hand-over or taken back after it (V2.126; 验收标准 八.7): nothing of it is loaded any more, and the
+// leaving is not dated before its latest reversal in the consolidation.
+func (m *Membership) DetachOffULDs(c *Consolidation, lastReversed time.Time, reason Reason, text, by string, at time.Time) error {
+	return m.detach(c, nil, lastReversed, true, reason, text, by, at)
 }
 
 // DetachAfterRework takes the house out of a CLOSED consolidation (or an OPEN one) with a reason, when it was unloaded
 // whole in the rework of a sealed container of it; the entry that ends records the rework. Whether the container is
 // still in rework or sealed again does not matter. The caller has checked that nothing of the house is loaded.
 func (m *Membership) DetachAfterRework(c *Consolidation, rework ReworkRef, reason Reason, text, by string, at time.Time) error {
-	return m.detach(c, &rework, time.Time{}, reason, text, by, at)
+	return m.detach(c, &rework, time.Time{}, false, reason, text, by, at)
 }
 
-func (m *Membership) detach(c *Consolidation, rework *ReworkRef, lastReversed time.Time, reason Reason, text, by string, at time.Time) error {
+func (m *Membership) detach(c *Consolidation, rework *ReworkRef, lastReversed time.Time, offULDs bool, reason Reason, text, by string, at time.Time) error {
 	i, err := m.liveIn(c)
 	if err != nil {
 		return err
 	}
-	link, err := leaving(c, rework, lastReversed, at)
+	link, err := leaving(c, rework, lastReversed, offULDs, at)
 	if err != nil {
 		return err
 	}
@@ -203,16 +210,17 @@ func (m *Membership) detach(c *Consolidation, rework *ReworkRef, lastReversed ti
 // reversal in it; a later ordinary reversal of the house, in another container, is not looked at). With no rework a
 // CLOSED consolidation of a sea kind lets it go too and records none (V2.87: the house was shut out before stuffing,
 // or taken out by ordinary reversals only), and a CLOSED air consolidation does not (AIR's documents were not
-// analysed for it, so a house of one stays frozen). A leaving with no rework is not dated before the house's latest
-// reversal in the consolidation, which the caller hands over (the zero time when the house was never loaded; V2.87).
-// Every other state refuses.
-func leaving(c *Consolidation, rework *ReworkRef, lastReversed, at time.Time) (ReworkRef, error) {
+// analysed for it, so a house of one stays frozen), but for a house whose packs came off its ULDs (offULDs; V2.126, 验收标准
+// 八.7: unloaded before a hand-over or taken back after it). A leaving with no rework is not dated before the house's
+// latest reversal in the consolidation, which the caller hands over (the zero time when the house was never loaded;
+// V2.87). Every other state refuses.
+func leaving(c *Consolidation, rework *ReworkRef, lastReversed time.Time, offULDs bool, at time.Time) (ReworkRef, error) {
 	switch c.Current().State {
 	case StateOpen:
 		return ReworkRef{}, nil
 	case StateClosed:
 		if rework == nil {
-			if k := c.state.Kind; k != KindSeaLCLOwn && k != KindSeaLCLCoload {
+			if k := c.state.Kind; k != KindSeaLCLOwn && k != KindSeaLCLCoload && !(k == KindAirConsol && offULDs) {
 				return ReworkRef{}, ErrNotOpen
 			}
 			if at.IsZero() || at.Before(lastReversed) {
@@ -234,7 +242,9 @@ func leaving(c *Consolidation, rework *ReworkRef, lastReversed, at time.Time) (R
 // plan keeps the house as it was (planned, the consolidation's mode, route and legal entity) at a newer version, for
 // exactly the packs still loaded in the consolidation, fewer than the entry planned; takenBack is the house's packs taken
 // back from the carrier (OFFLOADED_BY_FORWARDER) after the tender of one of the consolidation's load executions was
-// closed. The window is not checked: the house was tendered already. An air consolidation only. The live entry ends as REFRESHED and a new one freezes the plan.
+// closed, and, since V2.126 (验收标准 八.7), its packs that came off the consolidation's ULDs (unloaded before a hand-over
+// or taken back after it). The window is not checked: the house was tendered already, or the consolidation closed
+// for its ULDs to be built. An air consolidation only. The live entry ends as REFRESHED and a new one freezes the plan.
 func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, loaded, takenBack int64, by string, at time.Time) error {
 	if c.Current().State != StateClosed {
 		return fmt.Errorf("%w: a house of an open consolidation is refreshed as FUL plans it", ErrInvalidTransition)
@@ -279,22 +289,29 @@ func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, lo
 // Transfer moves the house from one OPEN consolidation to another of the same mode that admits it, in one
 // step: the live entry ends as TRANSFERRED and the new entry continues it.
 func (m *Membership) Transfer(from, to *Consolidation, intent LoadIntent, reason Reason, text, by string, at time.Time) error {
-	return m.transfer(from, to, intent, nil, time.Time{}, reason, text, by, at)
+	return m.transfer(from, to, intent, nil, time.Time{}, false, reason, text, by, at)
 }
 
 // TransferAfterRework is Transfer for a house that was unloaded whole in the rework of a sealed container of a CLOSED
 // consolidation (see DetachAfterRework); the target must be OPEN and admit the house, as for any transfer.
 func (m *Membership) TransferAfterRework(from, to *Consolidation, intent LoadIntent, rework ReworkRef, reason Reason, text, by string, at time.Time) error {
-	return m.transfer(from, to, intent, &rework, time.Time{}, reason, text, by, at)
+	return m.transfer(from, to, intent, &rework, time.Time{}, false, reason, text, by, at)
 }
 
 // TransferAfterReversals is Transfer for a house leaving a CLOSED sea consolidation that no rework unloaded (see
 // DetachAfterReversals).
 func (m *Membership) TransferAfterReversals(from, to *Consolidation, intent LoadIntent, lastReversed time.Time, reason Reason, text, by string, at time.Time) error {
-	return m.transfer(from, to, intent, nil, lastReversed, reason, text, by, at)
+	return m.transfer(from, to, intent, nil, lastReversed, false, reason, text, by, at)
 }
 
-func (m *Membership) transfer(from, to *Consolidation, intent LoadIntent, rework *ReworkRef, lastReversed time.Time, reason Reason, text, by string, at time.Time) error {
+// TransferOffULDs is TransferAfterReversals for a house of a CLOSED air consolidation whose packs came off its ULDs (see
+// DetachOffULDs; V2.126).
+func (m *Membership) TransferOffULDs(from, to *Consolidation, intent LoadIntent, lastReversed time.Time, reason Reason, text, by string, at time.Time) error {
+	return m.transfer(from, to, intent, nil, lastReversed, true, reason, text, by, at)
+}
+
+func (m *Membership) transfer(from, to *Consolidation, intent LoadIntent, rework *ReworkRef, lastReversed time.Time, offULDs bool, reason Reason, text, by string,
+	at time.Time) error {
 	i, err := m.liveIn(from)
 	if err != nil {
 		return err
@@ -305,7 +322,7 @@ func (m *Membership) transfer(from, to *Consolidation, intent LoadIntent, rework
 	if from.ID() == to.ID() {
 		return ErrSameConsolidation
 	}
-	link, err := leaving(from, rework, lastReversed, at)
+	link, err := leaving(from, rework, lastReversed, offULDs, at)
 	if err != nil {
 		return err
 	}
