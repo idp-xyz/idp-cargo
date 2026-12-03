@@ -234,7 +234,9 @@ type FollowBookingChangeInOneStep struct {
 // discrepancies of the house are accepted (Reason); AIR or SEA refreshes the house bill; then PHY, FUL and AIR or SEA
 // attach the new shipment to ToConsolidationID. Before the tender (ShortShip) the consolidation is open; after an
 // offload (ReplanOffloaded) it is closed and the forwarder has taken the pieces back from the carrier first (PHY's
-// RecordCargoUnloaded, OFFLOADED_BY_FORWARDER).
+// RecordCargoUnloaded, OFFLOADED_BY_FORWARDER), or, in a consolidation that plans ULDs (V2.126; 验收标准 八.7b), the
+// house keeps at least what is loaded and part or all of the rest moves, with no airline report; the airline's offloads
+// are accepted only when something was taken back.
 type SplitHouseInOneStep struct {
 	CommandID         string
 	TenantID          string
@@ -302,7 +304,7 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 		if err != nil {
 			return nil, nil, err
 		}
-		offULDs, err := o.splittable(ctx, r, kind, from)
+		offULDs, takenBack, err := o.splittable(ctx, r, kind, from)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -317,6 +319,9 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 				return nil, nil, err
 			}
 			for _, d := range open {
+				if offULDs && !takenBack {
+					break // nothing taken back: the airline's offloads stay open (V2.126's review of the rework, M4)
+				}
 				subject := fmt.Sprintf("%s/%d", d.ExecutionID, d.DiscrepancyNo)
 				if d.Kind == phyapi.LoadOffloaded && len(subject) > 128 {
 					return nil, nil, fmt.Errorf("%w: load execution %s's id is too long for a step's subject", ErrOneStepRequest, d.ExecutionID)
@@ -447,46 +452,46 @@ var errStepDone = errors.New("bootstrap: the step is done already")
 // a closed air consolidation where the pieces were taken back from the carrier, or (V2.126; 验收标准 八.7b) one that plans
 // ULDs, where what is not loaded may be re-planned, and the house's loaded pieces are what it keeps; the consolidation
 // the rest goes to is open. It answers whether the consolidation plans ULDs (no airline offload report is then needed).
-func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, from string) (offULDs bool, err error) {
+func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, from string) (offULDs, takenBack bool, err error) {
 	p, err := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	i := slices.IndexFunc(p.Parts, func(x fulapi.PlannedPart) bool {
 		return x.ObligationID == r.ObligationID && x.ObligationVersion == r.ObligationVersion
 	})
 	if i < 0 {
-		return false, fmt.Errorf("%w: house %s does not plan obligation %s at version %d", ErrOneStepRequest, r.ShipmentID, r.ObligationID, r.ObligationVersion)
+		return false, false, fmt.Errorf("%w: house %s does not plan obligation %s at version %d", ErrOneStepRequest, r.ShipmentID, r.ObligationID, r.ObligationVersion)
 	}
 	plannedPart := p.Parts[i]
 	moving := plannedPart.Packs - r.Packs
 	switch {
 	case r.Packs <= 0 || moving <= 0:
-		return false, fmt.Errorf("%w: house %s keeps some of its %d pieces of %s, and fewer", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs, r.ObligationID)
+		return false, false, fmt.Errorf("%w: house %s keeps some of its %d pieces of %s, and fewer", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs, r.ObligationID)
 	case r.RestPacks != 0 && r.RestPacks != moving:
-		return false, fmt.Errorf("%w: the pieces that move are the house's %d less the %d it keeps", ErrOneStepRequest, plannedPart.Packs, r.Packs)
+		return false, false, fmt.Errorf("%w: the pieces that move are the house's %d less the %d it keeps", ErrOneStepRequest, plannedPart.Packs, r.Packs)
 	case r.RestPacks == 0 && plannedPart.Packs != plannedPart.ObligationPacks:
-		return false, fmt.Errorf("%w: house %s plans %d of the %d pieces of %s: state the pieces that move", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs,
+		return false, false, fmt.Errorf("%w: house %s plans %d of the %d pieces of %s: state the pieces that move", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs,
 			plannedPart.ObligationPacks, r.ObligationID)
 	}
 	if _, err := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.NewShipmentID}); err == nil {
-		return false, fmt.Errorf("%w: shipment %s exists already", ErrOneStepRequest, r.NewShipmentID)
+		return false, false, fmt.Errorf("%w: shipment %s exists already", ErrOneStepRequest, r.NewShipmentID)
 	} else if !errors.Is(err, fulapi.ErrNotFound) {
-		return false, err
+		return false, false, err
 	}
 	c, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: from})
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	switch {
 	case kind == fulapi.OperationShortShip && c.State != phyapi.StateOpen:
-		return false, fmt.Errorf("%w: consolidation %s is %s: a short-shipment is before the tender, while it is open", ErrOneStepRequest, from, c.State)
+		return false, false, fmt.Errorf("%w: consolidation %s is %s: a short-shipment is before the tender, while it is open", ErrOneStepRequest, from, c.State)
 	case kind == fulapi.OperationReplanOffloaded && (c.Kind != phyapi.KindAirConsol || c.State != phyapi.StateClosed):
-		return false, fmt.Errorf("%w: consolidation %s is %s %s: a re-plan after an offload is of a closed air consolidation", ErrOneStepRequest, from, c.Kind, c.State)
+		return false, false, fmt.Errorf("%w: consolidation %s is %s %s: a re-plan after an offload is of a closed air consolidation", ErrOneStepRequest, from, c.Kind, c.State)
 	case kind == fulapi.OperationReplanOffloaded:
 		basis, err := o.phy.GetPhysicalCostBasis(ctx, phyapi.GetPhysicalCostBasis{TenantID: r.TenantID, ConsolidationID: from})
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		h := slices.IndexFunc(basis.Houses, func(x phyapi.HouseCostBasis) bool { return x.ShipmentID == r.ShipmentID })
 		// a consolidation that plans ULDs (V2.126; 验收标准 八.7b): what is not loaded may be re-planned, whatever it went
@@ -495,26 +500,28 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 			offULDs = offULDs || u.Kind == phyapi.LoadUnitULD
 		}
 		if h >= 0 && basis.Houses[h].OffULDWeighingOpen {
-			return false, fmt.Errorf("%w: a weighing of house %s's packs off a ULD is a discrepancy not accepted: accept it first", ErrOneStepRequest,
+			return false, false, fmt.Errorf("%w: a weighing of house %s's packs off a ULD is a discrepancy not accepted: accept it first", ErrOneStepRequest,
 				r.ShipmentID)
 		}
 		if h < 0 || basis.Houses[h].TakenBack == nil && !offULDs {
-			return false, fmt.Errorf("%w: no pieces of house %s were taken back from the carrier: record the take-back first", ErrOneStepRequest, r.ShipmentID)
+			return false, false, fmt.Errorf("%w: no pieces of house %s were taken back from the carrier: record the take-back first", ErrOneStepRequest, r.ShipmentID)
 		}
-		if loaded, keeps := basis.Houses[h].LoadedPacks, p.Packs-moving; loaded != keeps {
-			return false, fmt.Errorf("%w: house %s has %d pieces loaded, and would keep %d", ErrOneStepRequest, r.ShipmentID, loaded, keeps)
+		// a consolidation that plans ULDs keeps at least what is loaded (八.7b 2; the review of the rework, M3)
+		if loaded, keeps := basis.Houses[h].LoadedPacks, p.Packs-moving; !offULDs && loaded != keeps || offULDs && loaded > keeps {
+			return false, false, fmt.Errorf("%w: house %s has %d pieces loaded, and would keep %d", ErrOneStepRequest, r.ShipmentID, loaded, keeps)
 		}
+		takenBack = basis.Houses[h].TakenBack != nil
 	}
 	if r.ToConsolidationID != "" {
 		to, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: r.ToConsolidationID})
 		if err != nil {
-			return false, err
+			return false, false, err
 		}
 		if to.State != phyapi.StateOpen {
-			return false, fmt.Errorf("%w: consolidation %s is %s: the rest goes to an open consolidation", ErrOneStepRequest, r.ToConsolidationID, to.State)
+			return false, false, fmt.Errorf("%w: consolidation %s is %s: the rest goes to an open consolidation", ErrOneStepRequest, r.ToConsolidationID, to.State)
 		}
 	}
-	return offULDs, nil
+	return offULDs, takenBack, nil
 }
 
 // ErrOneStepRequest is the refusal of a one-step request before anything is recorded: something it names is missing or

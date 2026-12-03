@@ -170,7 +170,7 @@ func TestAULDIsTakenBackWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := x2.UnloadWeighed(1, 1, kg(300), p3Floor, ReversalOffloadedByForwarder, ev("BACK-2", at5), d2.lots["L-2"], "ops", at5); !errors.Is(err,
-		ErrInvalidLoad) || !strings.Contains(err.Error(), "only from a ULD handed over") {
+		ErrInvalidLoad) || !strings.Contains(err.Error(), "never went to the airline") {
 		t.Fatalf("taken back off a ULD never handed over: %v", err)
 	}
 }
@@ -440,5 +440,27 @@ func TestCartonsThatWentToTheAirlineComeOffAsTakenBack(t *testing.T) {
 	}
 	if err := x1.UnloadWeighed(1, 2, kg(700), p3Floor, ReversalOffloadedByForwarder, ev("OFF-2", at6), d.lots["L-1"], "ops", at6); err != nil {
 		t.Fatalf("taken back: %v", err)
+	}
+}
+
+// The review of V2.126's rework (M5): cartons loaded on a returned ULD that never went to the airline come off as
+// MISLOADED or UNSTUFFED, not as taken back.
+func TestCartonsNeverHandedOverAreNotTakenBack(t *testing.T) {
+	d, _ := handedOverDay(t)
+	x1, l1 := d.xs["X-1"], d.lots["L-1"]
+	if err := x1.TakeBackULD(d.c, "returned", ev("RET-1", at6), "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	if err := x1.UnloadWeighed(1, 2, kg(700), p3Floor, ReversalOffloadedByForwarder, ev("OFF-1", at6), l1, "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	if err := x1.Load(LoadLine{Packs: 2, Evidence: ev("ON-2", at7)}, d.c, l1, d.houses["SH-1"], LotLoad{}, 0, "ops", at7); err != nil {
+		t.Fatal(err)
+	}
+	if err := x1.UnloadWeighed(2, 2, kg(700), p3Floor, ReversalOffloadedByForwarder, ev("OFF-2", at8), l1, "ops", at8); !errors.Is(err, ErrInvalidLoad) {
+		t.Fatalf("cartons never handed over taken back: %v", err)
+	}
+	if err := x1.UnloadWeighed(2, 2, kg(700), p3Floor, ReversalMisloaded, ev("OFF-3", at8), l1, "ops", at8); err != nil {
+		t.Fatalf("misloaded: %v", err)
 	}
 }

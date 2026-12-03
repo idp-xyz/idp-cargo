@@ -81,9 +81,10 @@ BEGIN
   RETURN NEW;
 END $fn$;
 
--- 000010's, but that the refreshed entry of a house of a CLOSED air consolidation that plans ULDs is live too (it plans
--- exactly the packs still loaded, as 000010 requires), and that no refresh is live while a weighing of its packs off the
--- ULDs is a discrepancy not accepted.
+-- 000010's, but that the refreshed entry of a house of a CLOSED air consolidation that plans ULDs is live too, planning at
+-- least the packs still loaded (part or all of what is not loaded leaves, 八.7b 2) and dated not before the house's latest
+-- reversal there; a consolidation of loose cargo only still plans exactly the packs loaded; and that no refresh is live
+-- while a weighing of its packs off the ULDs is a discrepancy not accepted.
 CREATE OR REPLACE FUNCTION cargo_phy.check_live_entry_open() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   e cargo_phy.membership_entry;
@@ -107,7 +108,13 @@ BEGIN
        OR prev.successor_no IS DISTINCT FROM e.entry_no OR (cargo_phy.packs_taken_back(e.tenant_id, e.consolidation_id, e.shipment_id) = 0
          AND NOT cargo_phy.plans_ulds(e.tenant_id, e.consolidation_id))
        OR cargo_phy.off_uld_weighing_open(e.tenant_id, e.consolidation_id, e.shipment_id)
-       OR e.packs <> cargo_phy.live_packs_of_house(e.tenant_id, e.consolidation_id, e.shipment_id) OR e.packs >= prev.packs THEN
+       OR e.packs < cargo_phy.live_packs_of_house(e.tenant_id, e.consolidation_id, e.shipment_id)
+       OR (e.packs > cargo_phy.live_packs_of_house(e.tenant_id, e.consolidation_id, e.shipment_id)
+         AND NOT cargo_phy.plans_ulds(e.tenant_id, e.consolidation_id))
+       OR e.packs >= prev.packs
+       OR (cargo_phy.plans_ulds(e.tenant_id, e.consolidation_id) AND e.attached_at < coalesce((SELECT max(r.reversed_at) FROM cargo_phy.reversal_line r
+         JOIN cargo_phy.load_line l ON l.tenant_id = r.tenant_id AND l.execution_id = r.execution_id AND l.line_no = r.line_no
+         WHERE r.tenant_id = e.tenant_id AND l.consolidation_id = e.consolidation_id AND l.shipment_id = e.shipment_id), e.attached_at)) THEN
       RAISE EXCEPTION 'cargo_phy: house %/% is refreshed in the closed consolidation % only to the packs still loaded after packs were taken back from the carrier, or when it plans ULDs',
         e.tenant_id, e.shipment_id, e.consolidation_id USING ERRCODE = 'check_violation', CONSTRAINT = 'membership_entry_closed_refresh';
     END IF;
@@ -116,6 +123,22 @@ BEGIN
   RAISE EXCEPTION 'cargo_phy: house %/% cannot join consolidation % while it is %', NEW.tenant_id, NEW.shipment_id, NEW.consolidation_id, s
     USING ERRCODE = 'check_violation', CONSTRAINT = 'membership_entry_consolidation_open';
 END $fn$;
+
+-- A house of a CLOSED air consolidation that plans ULDs leaves only with every weighing of its packs off a ULD settled,
+-- checked again at commit (a weighing written after the entry's end in the same transaction; V2.126's review of the
+-- rework, H2).
+CREATE FUNCTION cargo_phy.check_leaving_off_uld_weighing() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NEW.end_kind IN ('DETACHED','TRANSFERRED') AND EXISTS (SELECT 1 FROM cargo_phy.consolidation c WHERE c.tenant_id = NEW.tenant_id
+       AND c.consolidation_id = NEW.consolidation_id AND c.state = 'CLOSED' AND c.kind = 'AIR_CONSOL')
+     AND cargo_phy.off_uld_weighing_open(NEW.tenant_id, NEW.consolidation_id, NEW.shipment_id) THEN
+    RAISE EXCEPTION 'cargo_phy: house %/% leaves consolidation % with a weighing of its packs off a ULD not accepted', NEW.tenant_id, NEW.shipment_id,
+      NEW.consolidation_id USING ERRCODE = 'check_violation', CONSTRAINT = 'membership_entry_off_uld_weighing';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER membership_entry_off_uld_weighing AFTER UPDATE ON cargo_phy.membership_entry DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_leaving_off_uld_weighing();
 
 -- 000015's, but that a consolidation that has planned a ULD, removed since or not, keeps the gate (八.7b 11).
 CREATE OR REPLACE FUNCTION cargo_phy.check_tender_load_plan() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -179,8 +202,10 @@ BEGIN
   IF TG_TABLE_NAME = 'reversal_line' THEN
     -- V2.125: packs are taken back only from a ULD handed over, not before its first hand-over; while the airline holds it,
     -- only taken back
-    IF NEW.reason = 'OFFLOADED_BY_FORWARDER' AND NOT EXISTS (SELECT 1 FROM cargo_phy.build_up_handover h WHERE h.tenant_id = NEW.tenant_id
-         AND h.execution_id = NEW.execution_id AND h.handed_over_at <= NEW.reversed_at) THEN
+    IF NEW.reason = 'OFFLOADED_BY_FORWARDER' AND NOT EXISTS (SELECT 1 FROM cargo_phy.build_up_handover h JOIN cargo_phy.load_line v
+         ON v.tenant_id = h.tenant_id AND v.execution_id = h.execution_id AND v.line_no = NEW.line_no
+         WHERE h.tenant_id = NEW.tenant_id AND h.execution_id = NEW.execution_id AND h.handed_over_at <= NEW.reversed_at
+         AND h.handed_over_at >= v.loaded_at) THEN
       RAISE EXCEPTION 'cargo_phy: packs are taken back from ULD %/% only once it was handed over', NEW.tenant_id, NEW.execution_id
         USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_build_up_taken_back';
     END IF;

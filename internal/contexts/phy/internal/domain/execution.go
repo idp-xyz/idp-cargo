@@ -770,9 +770,17 @@ func (x *LoadExecution) unload(lineNo int, packs int64, reason ReversalReason, e
 	if lineNo < 1 || lineNo > len(x.state.Lines) || !reason.valid() {
 		return fmt.Errorf("%w: line %d, reason %q", ErrInvalidLoad, lineNo, reason)
 	}
-	if x.state.Kind == ExecutionBuildUp && reason == ReversalOffloadedByForwarder && len(x.state.BuildUp.HandOvers) == 0 {
-		return fmt.Errorf("%w: packs are taken back (%s) only from a ULD handed over; before, they come off as %s or %s", ErrInvalidLoad,
-			ReversalOffloadedByForwarder, ReversalUnstuffed, ReversalMisloaded)
+	if x.state.Kind == ExecutionBuildUp && reason == ReversalOffloadedByForwarder {
+		// packs are taken back only from a line that went to the airline with a hand-over (V2.126's review of the rework,
+		// M5): what was loaded after it, never handed over, comes off as UNSTUFFED or MISLOADED
+		went := false
+		for _, h := range x.state.BuildUp.HandOvers {
+			went = went || !h.At.Before(x.state.Lines[lineNo-1].At)
+		}
+		if !went {
+			return fmt.Errorf("%w: line %d never went to the airline: its packs come off as %s or %s, not taken back (%s)", ErrInvalidLoad, lineNo,
+				ReversalUnstuffed, ReversalMisloaded, ReversalOffloadedByForwarder)
+		}
 	}
 	if x.state.Kind == ExecutionBuildUp && reason != ReversalOffloadedByForwarder {
 		// packs that went to the airline with a hand-over come off only as taken back (the review of V2.126, M1)

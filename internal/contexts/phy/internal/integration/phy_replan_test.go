@@ -183,3 +183,58 @@ func TestCartonsBuiltAgainAreNotReplanned(t *testing.T) {
 	ok(t, 2)(f.module.RefreshHouseIntent(ctx, api.RefreshHouseIntent{CommandID: "refresh-4", TenantID: f.tenant, ActorID: "ops-1",
 		ConsolidationID: "C-1", ShipmentID: "SH-2", ExpectedMembershipRevision: 1, OccurredAt: at}))
 }
+
+// The review of the rework (M3, L8; 八.7b 2): part of what is not loaded is re-planned. 4 of SH-2's 6 cartons are built,
+// 2 are not: the house keeps 5 (the 4 built and 1 not), 1 moves. A refresh dated before the house's latest unload is
+// refused.
+func TestPartOfWhatIsNotLoadedIsReplanned(t *testing.T) {
+	ctx := context.Background()
+	f := buildUpDay(t, 0)
+	f.openBuildUp(t, "X-B2", 2, "")
+	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-X-B2", "X-B2", 2, "L-2", 4, f.at.Add(at4h))))
+	at := f.at.Add(6 * time.Hour)
+	f.ful.replan("SH-2", 5)
+	ok(t, 2)(f.module.RefreshHouseIntent(ctx, api.RefreshHouseIntent{CommandID: "refresh-5", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ShipmentID: "SH-2", ExpectedMembershipRevision: 1, OccurredAt: at}))
+	if m := f.membership(t, "SH-2"); m.Entry.Packs != 5 {
+		t.Fatalf("SH-2 keeps 5: %+v", m.Entry)
+	}
+	g := offTheSecondPMC(t, 2)
+	g.ful.replan("SH-2", 4)
+	if _, err := g.module.RefreshHouseIntent(ctx, api.RefreshHouseIntent{CommandID: "refresh-early", TenantID: g.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ShipmentID: "SH-2", ExpectedMembershipRevision: 1, OccurredAt: g.at.Add(4*time.Hour + 30*time.Minute)}); !errors.Is(err,
+		api.ErrRejected) {
+		t.Fatalf("a refresh dated before the unload: %v", err)
+	}
+}
+
+// The review of the rework (H2): past PHY, a house does not leave in a transaction that writes the open weighing of its
+// unload after its leaving: the database checks the weighing again at commit.
+func TestAHouseDoesNotLeaveBeforeItsWeighingPastPHY(t *testing.T) {
+	ctx := context.Background()
+	f := twoULDs(t)
+	at := f.at.Add(5 * time.Hour)
+	ok(t, 8)(f.module.ReopenBuildUp(ctx, api.ReopenBuildUp{CommandID: "reopen-X-B2", TenantID: f.tenant, ActorID: "sup-1", ExecutionID: "X-B2",
+		ExpectedRevision: 7, Reason: "SH-2 leaves", OccurredAt: at}))
+	err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		for _, s := range []string{
+			`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,evidence_reference,
+              evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'X-B2',1,1,6,300,'MISLOADED','x','x',now(),'ops-1',now(),
+              now(),340)`,
+			`UPDATE cargo_phy.membership_entry SET end_kind='DETACHED',end_reason='SHUT_OUT',ended_by='ops-1',ended_at=now(),end_entered_at=now()
+              WHERE tenant_id=$1 AND shipment_id='SH-2' AND ended_at IS NULL`,
+			`INSERT INTO cargo_phy.build_up_unload_weighing (tenant_id,execution_id,reversal_no,expected_g,weighed_g,tolerance_bp,tolerance_floor_kg,
+              settings_version,tolerance_g,estimated,variance) SELECT $1,'X-B2',1,300000,340000,200,5,1,6000,l.basis = 'APPORTIONED',true
+              FROM cargo_phy.load_line l WHERE l.tenant_id=$1 AND l.execution_id='X-B2' AND l.line_no=1`,
+		} {
+			if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code+" "+pgErr.ConstraintName != "23514 membership_entry_off_uld_weighing" {
+		t.Fatalf("left with its weighing written after, past PHY: %v", err)
+	}
+}

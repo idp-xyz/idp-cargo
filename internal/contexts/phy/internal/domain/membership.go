@@ -235,9 +235,8 @@ func leaving(c *Consolidation, rework *ReworkRef, lastReversed time.Time, at tim
 // plan keeps the house as it was (planned, the consolidation's mode, route and legal entity) at a newer version, for
 // exactly the packs still loaded in the consolidation, fewer than the entry planned; takenBack is the house's packs taken
 // back from the carrier (OFFLOADED_BY_FORWARDER) after the tender of one of the consolidation's load executions was
-// closed, and, since V2.126 (验收标准 八.7), its packs that came off the consolidation's ULDs (unloaded before a hand-over
-// or taken back after it). The window is not checked: the house was tendered already, or the consolidation closed
-// for its ULDs to be built. An air consolidation only. The live entry ends as REFRESHED and a new one freezes the plan.
+// closed. The window is not checked: the house was tendered already, or the consolidation closed for its ULDs to be
+// built. An air consolidation only. The live entry ends as REFRESHED and a new one freezes the plan.
 //
 // Since V2.126 (验收标准 八.7b) a consolidation that plans ULDs needs no packs taken back: what is not loaded may be
 // re-planned, whatever it went through (never built, unloaded before a hand-over, taken back after it, not received);
@@ -269,9 +268,13 @@ func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, lo
 		return ErrNothingToRefresh
 	case takenBack < 1 && !c.PlansULDs():
 		return fmt.Errorf("%w: %s", ErrNotTakenBack, intent.ShipmentID)
-	case loaded < 1 || intent.Scope.Packs != loaded || loaded >= entry.Scope.Packs:
+	case !c.PlansULDs() && (loaded < 1 || intent.Scope.Packs != loaded || loaded >= entry.Scope.Packs):
 		return fmt.Errorf("%w: FUL plans %d packs of %s, %d are still loaded and the entry planned %d; the plan keeps exactly what is loaded",
 			ErrConservation, intent.Scope.Packs, intent.ShipmentID, loaded, entry.Scope.Packs)
+	case c.PlansULDs() && (intent.Scope.Packs < loaded || intent.Scope.Packs >= entry.Scope.Packs):
+		// 八.7b 2 (V2.126's review of the rework, M3): part or all of what is not loaded is re-planned; what is loaded stays
+		return fmt.Errorf("%w: FUL plans %d packs of %s, %d are loaded and the entry planned %d; the plan keeps at least what is loaded, fewer than "+
+			"before", ErrConservation, intent.Scope.Packs, intent.ShipmentID, loaded, entry.Scope.Packs)
 	}
 	if err = m.changeable(c, by, at); err != nil {
 		return err

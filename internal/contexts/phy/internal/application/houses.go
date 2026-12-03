@@ -184,6 +184,15 @@ func (h RefreshHouseIntent) Handle(ctx context.Context, c RefreshHouseIntentComm
 				if err = h.offULDWeighingSettled(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID); err != nil {
 					return err
 				}
+				if consols[0].PlansULDs() { // not dated before the house's latest reversal (V2.126's review of the rework, L8)
+					last, _, err := h.Executions.HouseLastReversal(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID)
+					if err != nil {
+						return err
+					}
+					if c.OccurredAt.Before(last) {
+						return fmt.Errorf("%w: the refresh is dated before %s's latest unload in the consolidation", phy.ErrInvalidChange, c.ShipmentID)
+					}
+				}
 				return m.RefreshAfterOffload(consols[0], intent, loaded, taken, c.Scope.ActorID, c.OccurredAt)
 			}
 			if err = phy.Replannable(intent, loaded); err != nil {
