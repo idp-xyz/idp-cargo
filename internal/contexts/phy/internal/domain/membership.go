@@ -246,8 +246,10 @@ func leaving(c *Consolidation, rework *ReworkRef, lastReversed time.Time, offULD
 // or taken back after it). The window is not checked: the house was tendered already, or the consolidation closed
 // for its ULDs to be built. An air consolidation only. The live entry ends as REFRESHED and a new one freezes the plan.
 //
-// offULDs is the house's packs off the consolidation's ULDs and not loaded again (V2.126; the review of V2.126, H1):
-// with no packs taken back from a tender, they cover every pack the house no longer keeps.
+// Since V2.126 takenBack is the packs taken back from the consolidation's tenders (stage 4's rule), and offULDs the
+// house's packs off its ULDs and not loaded again (unloaded or taken back; the review of V2.126, H1): with none taken
+// back from a tender, they cover every pack the house no longer keeps since its stay in the consolidation began (the
+// verification of that review, R1: StayPacks, so that a refresh does not use them twice).
 func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, loaded, takenBack, offULDs int64, by string, at time.Time) error {
 	if c.Current().State != StateClosed {
 		return fmt.Errorf("%w: a house of an open consolidation is refreshed as FUL plans it", ErrInvalidTransition)
@@ -273,9 +275,9 @@ func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, lo
 		return ErrOtherLegalEntity
 	case intent.PlanVersion <= entry.PlanVersion:
 		return ErrNothingToRefresh
-	case takenBack < 1 && (offULDs < 1 || offULDs < entry.Scope.Packs-loaded):
-		return fmt.Errorf("%w: %s: %d packs leave, %d came off the consolidation's ULDs and were not loaded again", ErrNotTakenBack, intent.ShipmentID,
-			entry.Scope.Packs-loaded, offULDs)
+	case takenBack < 1 && (offULDs < 1 || offULDs < m.StayPacks(c)-loaded):
+		return fmt.Errorf("%w: %s: %d packs left since it joined the consolidation, %d came off its ULDs and were not loaded again", ErrNotTakenBack,
+			intent.ShipmentID, m.StayPacks(c)-loaded, offULDs)
 	case loaded < 1 || intent.Scope.Packs != loaded || loaded >= entry.Scope.Packs:
 		return fmt.Errorf("%w: FUL plans %d packs of %s, %d are still loaded and the entry planned %d; the plan keeps exactly what is loaded",
 			ErrConservation, intent.Scope.Packs, intent.ShipmentID, loaded, entry.Scope.Packs)
@@ -288,6 +290,24 @@ func (m *Membership) RefreshAfterOffload(c *Consolidation, intent LoadIntent, lo
 	no := m.add(c, intent, StartRefreshed, previous, by, at)
 	m.record(eventHouseIntentRefreshed, at, c.ID(), no, "", "")
 	return nil
+}
+
+// StayPacks is the packs the house's stay in consolidation c began with: of its live entry there, or the entry that
+// entry refreshes, back to the one that did not start as a refresh (V2.126's verification, R1). 0 when it is not in c.
+func (m *Membership) StayPacks(c *Consolidation) int64 {
+	i, err := m.liveIn(c)
+	if err != nil {
+		return 0
+	}
+	e := m.state.Entries[i]
+	for e.Start == StartRefreshed && e.Predecessor >= 1 && e.Predecessor <= len(m.state.Entries) {
+		p := m.state.Entries[e.Predecessor-1]
+		if p.ConsolidationID != e.ConsolidationID {
+			break
+		}
+		e = p
+	}
+	return e.Scope.Packs
 }
 
 // Transfer moves the house from one OPEN consolidation to another of the same mode that admits it, in one

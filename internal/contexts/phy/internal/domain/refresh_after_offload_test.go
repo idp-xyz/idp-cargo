@@ -86,3 +86,34 @@ func TestALotStaysOpenWhileItsTenderIsPending(t *testing.T) {
 		t.Fatalf("no consolidation: %v", err)
 	}
 }
+
+// The verification of V2.126's review (R1): cartons off a ULD cover what left the house since its stay in the
+// consolidation began, once. SH-1's 6 cartons: 2 come off its ULD and the house is refreshed to 4; a carton then
+// leaves that never was on a ULD, and the same 2 do not cover a refresh to 3, nor the house leaving.
+func TestCartonsOffAULDCoverWhatLeftOnce(t *testing.T) {
+	c := airConsol(t, "C-1")
+	m, _ := NewMembership("T", "SH-1")
+	if err := errors.Join(m.Attach(c, intent("SH-1", 1), "ops", t0.Add(time.Hour)), c.Close(scopes(1), t0.Add(time.Hour), "", "ops", t0.Add(2*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	plan := func(version int, packs int64) LoadIntent {
+		i := intent("SH-1", version)
+		i.Revision = int64(5 + version)
+		i.Scope = CargoScope{Packs: packs, GrossWeight: kg(50 * packs)}
+		i.Parts[0].Packs, i.Parts[0].GrossWeight = packs, kg(50*packs)
+		return i
+	}
+	at := t0.Add(48 * time.Hour)
+	if err := m.RefreshAfterOffload(c, plan(2, 4), 4, 0, 2, "ops", at); err != nil {
+		t.Fatalf("6 to 4 on 2 cartons off the ULD: %v", err)
+	}
+	if got := m.StayPacks(c); got != 6 {
+		t.Fatalf("the stay began with %d", got)
+	}
+	if err := m.RefreshAfterOffload(c, plan(3, 3), 3, 0, 2, "ops", at); !errors.Is(err, ErrNotTakenBack) {
+		t.Fatalf("4 to 3 on the same 2 cartons: %v", err)
+	}
+	if err := m.RefreshAfterOffload(c, plan(3, 3), 3, 0, 3, "ops", at); err != nil {
+		t.Fatalf("4 to 3 on 3 cartons off the ULD: %v", err)
+	}
+}

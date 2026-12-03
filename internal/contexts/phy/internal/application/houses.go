@@ -192,7 +192,7 @@ func (h RefreshHouseIntent) Handle(ctx context.Context, c RefreshHouseIntentComm
 				if err != nil {
 					return err
 				}
-				if open && taken < 1 {
+				if open { // whatever was taken back (V2.126's verification, L5)
 					return fmt.Errorf("%w: a weighing of %s's packs off a ULD is a discrepancy not accepted: accept it before the re-plan", phy.ErrInvalidLoad,
 						c.ShipmentID)
 				}
@@ -285,6 +285,6 @@ func (d Deps) leavingFacts(ctx context.Context, tenant phy.TenantID, c *phy.Cons
 	if err = errors.Join(err, rerr); err != nil {
 		return nil, last, false, err
 	}
-	entry, live := m.Live()
-	return nil, last, live && off > 0 && off >= entry.Scope.Packs && !open, nil
+	stay := m.StayPacks(c) // every pack the stay began with (V2.126's verification, R1)
+	return nil, last, stay > 0 && off >= stay && !open, nil
 }

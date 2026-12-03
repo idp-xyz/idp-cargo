@@ -489,9 +489,20 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 			return false, err
 		}
 		h := slices.IndexFunc(basis.Houses, func(x phyapi.HouseCostBasis) bool { return x.ShipmentID == r.ShipmentID })
-		// off a ULD (V2.126): the packs off the consolidation's ULDs and not loaded again cover those that move, their
-		// weighings accepted (the review of V2.126, H1 and M2)
-		if h >= 0 && basis.Houses[h].OffULDPacks >= moving && !basis.Houses[h].OffULDWeighingOpen {
+		// off a ULD (V2.126): the packs off the consolidation's ULDs and not loaded again cover every pack that left the
+		// house since its stay in the consolidation began, those that move now included, their weighings accepted (the
+		// review of V2.126, H1 and M2, and its verification, R1)
+		m, err := o.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+		if err != nil {
+			return false, err
+		}
+		var stay int64
+		for _, e := range m.History {
+			if e.ConsolidationID == from && e.Start != phyapi.EntryRefreshed {
+				stay = e.Packs
+			}
+		}
+		if h >= 0 && stay > 0 && basis.Houses[h].OffULDPacks >= stay-(p.Packs-moving) && !basis.Houses[h].OffULDWeighingOpen {
 			offULDs = true
 		}
 		if h < 0 || basis.Houses[h].TakenBack == nil && !offULDs {

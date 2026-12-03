@@ -505,7 +505,8 @@ func (s ExecutionStore) HouseTakenBack(ctx context.Context, tenant phy.TenantID,
 		return 0, err
 	}
 	var n int64
-	err = q.QueryRow(ctx, `SELECT cargo_phy.packs_taken_back($1,$2,$3)`, string(tenant), string(c), string(shipment)).Scan(&n)
+	// the consolidation's tenders only (V2.126): packs taken back from its ULDs count among the packs off them
+	err = q.QueryRow(ctx, `SELECT cargo_phy.packs_taken_back_from_tenders($1,$2,$3)`, string(tenant), string(c), string(shipment)).Scan(&n)
 	return n, err
 }
 
