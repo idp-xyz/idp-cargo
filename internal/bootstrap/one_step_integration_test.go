@@ -527,7 +527,7 @@ func TestTheOffloadedPiecesAreReplannedInOneStepWithEveryContext(t *testing.T) {
 			Reason: "2 cartons offloaded by the airline; re-planned on another master", OccurredAt: d.hours(h)})
 	}
 	// the pieces not taken back yet: refused before anything is recorded
-	if _, err := replan(22); !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "record the take-back or the unload first") {
+	if _, err := replan(22); !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "record the take-back first") {
 		t.Fatalf("before the take-back: %v", err)
 	}
 	if _, err := d.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: tenant, OperationID: "OP-REPLAN-A"}); !errors.Is(err, fulapi.ErrNotFound) {

@@ -263,8 +263,9 @@ type ExecutionStore interface {
 	// HouseRework returns the latest rework of a sealed container of the consolidation in which the house was unloaded,
 	// by the time PHY entered its reversals (V2.86); false when it was unloaded in none.
 	HouseRework(context.Context, phy.TenantID, phy.ConsolidationID, phy.ShipmentID) (phy.ReworkRef, bool, error)
-	// HouseOffULDs is the house's packs that came off the consolidation's ULDs, unloaded or taken back (V2.126)
-	HouseOffULDs(context.Context, phy.TenantID, phy.ConsolidationID, phy.ShipmentID) (packs int64, open bool, err error)
+	// HouseOffULDWeighingOpen is whether a weighing of the house's packs unloaded from the consolidation's ULDs is a
+	// discrepancy not accepted (V2.126)
+	HouseOffULDWeighingOpen(context.Context, phy.TenantID, phy.ConsolidationID, phy.ShipmentID) (bool, error)
 	// HouseReworkSince is HouseRework over the reversals PHY entered at or after the time given.
 	HouseReworkSince(context.Context, phy.TenantID, phy.ConsolidationID, phy.ShipmentID, time.Time) (phy.ReworkRef, bool, error)
 	// HouseLastReversal returns the business time of the house's latest reversal, of any kind, in any execution of the

@@ -31,8 +31,8 @@ func offTheSecondPMC(t *testing.T, n int64) *fixture {
 }
 
 // TestAHouseIsRefreshedAfterCartonsComeOffItsULD: 2 of SH-2's cartons come off its PMC before the hand-over and FUL
-// re-plans it at 4: PHY refreshes the house in its CLOSED consolidation to the 4 still loaded. SH-1, nothing of it off
-// a ULD nor taken back, stays frozen.
+// re-plans it at 4: PHY refreshes the house in its CLOSED consolidation to the 4 still loaded. SH-1, all of it still on
+// its PMC, is not refreshed to 4.
 func TestAHouseIsRefreshedAfterCartonsComeOffItsULD(t *testing.T) {
 	ctx := context.Background()
 	f := offTheSecondPMC(t, 2)
@@ -54,15 +54,14 @@ func TestAHouseIsRefreshedAfterCartonsComeOffItsULD(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, h := range basis.Houses {
-		if h.ShipmentID == "SH-2" && (h.OffULDPacks != 2 || h.TakenBack != nil) {
+		if h.ShipmentID == "SH-2" && (h.TakenBack != nil || h.OffULDWeighingOpen) {
 			t.Fatalf("SH-2's cartons off its PMC, not taken back: %+v", h)
 		}
 	}
 }
 
 // TestAHouseLeavesOnceAllItsCartonsComeOffItsULD: all 6 of SH-2's cartons come off its PMC: the house is transferred
-// from the CLOSED consolidation to an open one. SH-1, still on its PMC, does not leave; past PHY, a house of a CLOSED air
-// consolidation with nothing off its ULDs is not detached.
+// from the CLOSED consolidation to an open one. SH-1, still on its PMC, does not leave, past PHY either.
 func TestAHouseLeavesOnceAllItsCartonsComeOffItsULD(t *testing.T) {
 	ctx := context.Background()
 	f := offTheSecondPMC(t, 6)
@@ -88,8 +87,8 @@ func TestAHouseLeavesOnceAllItsCartonsComeOffItsULD(t *testing.T) {
 	}
 }
 
-// The review of V2.126 (H1): cartons off a ULD and loaded again did not leave: SH-2's 2 cartons off its PMC are tendered
-// loose, and FUL's plan of 4 is not taken in.
+// 八.7b: cartons off a ULD and loaded again are loaded: SH-2's 2 cartons off its PMC are tendered loose, and FUL's plan
+// of 4 is not taken in.
 func TestCartonsOffAULDAndLoadedAgainLeaveNothingToReplan(t *testing.T) {
 	ctx := context.Background()
 	f := offTheSecondPMC(t, 2)
@@ -100,15 +99,6 @@ func TestCartonsOffAULDAndLoadedAgainLeaveNothingToReplan(t *testing.T) {
 	if _, err := f.module.RefreshHouseIntent(ctx, api.RefreshHouseIntent{CommandID: "refresh-SH-2", TenantID: f.tenant, ActorID: "ops-1",
 		ConsolidationID: "C-1", ShipmentID: "SH-2", ExpectedMembershipRevision: 1, OccurredAt: at}); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("refreshed on cartons loaded again: %v", err)
-	}
-	basis, err := f.module.GetPhysicalCostBasis(ctx, api.GetPhysicalCostBasis{TenantID: f.tenant, ConsolidationID: "C-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, h := range basis.Houses {
-		if h.ShipmentID == "SH-2" && h.OffULDPacks != 0 {
-			t.Fatalf("SH-2's cartons off its PMC and loaded again counted: %+v", h)
-		}
 	}
 }
 
@@ -131,4 +121,65 @@ func TestAHouseOffAULDLeavesOnceItsWeighingIsAccepted(t *testing.T) {
 	ok(t, 10)(f.module.AcceptUnloadWeighing(ctx, api.AcceptUnloadWeighing{CommandID: "accept-off", TenantID: f.tenant, ActorID: "sup-1", ExecutionID: "X-B2",
 		ExpectedRevision: 9, ReversalNo: 1, Reason: "the scale was checked", OccurredAt: at}))
 	ok(t, 2)(f.module.TransferHouse(ctx, f.transfer("transfer-SH-2", "C-1", "C-2", "SH-2", 1, api.ReasonSpaceShortage, "", at)))
+}
+
+// 验收标准 八.7b (the owner's sixth decision): what is not loaded may be re-planned, whatever it went through. 4 of SH-2's
+// 6 cartons are built on its PMC, 2 stay in the warehouse, never built: the house is refreshed to the 4; a plan of 3 is
+// refused (a carton on the PMC is unloaded first). The booking's plan counts SH-2 at 4.
+func TestCartonsNeverBuiltAreReplanned(t *testing.T) {
+	ctx := context.Background()
+	f := buildUpDay(t, 0)
+	f.openBuildUp(t, "X-B2", 2, "")
+	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-X-B2", "X-B2", 2, "L-2", 4, f.at.Add(at4h))))
+	at := f.at.Add(6 * time.Hour)
+	f.ful.replan("SH-2", 3)
+	if _, err := f.module.RefreshHouseIntent(ctx, api.RefreshHouseIntent{CommandID: "refresh-3", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ShipmentID: "SH-2", ExpectedMembershipRevision: 1, OccurredAt: at}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a plan below what is built: %v", err)
+	}
+	f.ful.replan("SH-2", 4)
+	ok(t, 2)(f.module.RefreshHouseIntent(ctx, api.RefreshHouseIntent{CommandID: "refresh-4", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ShipmentID: "SH-2", ExpectedMembershipRevision: 1, OccurredAt: at}))
+	for _, h := range f.loadPlan(t).Houses {
+		if h.ShipmentID == "SH-2" && h.PlannedPacks != 4 {
+			t.Fatalf("SH-2 in the booking's plan: %+v", h)
+		}
+	}
+}
+
+// 八.7b: cartons on a tender not delivered yet are released from it before the re-plan. SH-2's 6 cartons are loose on
+// an open tender: a plan of 4 is refused; 2 unloaded from the tender, it is taken in.
+func TestLooseCartonsAreReleasedBeforeTheReplan(t *testing.T) {
+	ctx := context.Background()
+	f := buildUpDay(t, 0)
+	at := f.at.Add(at4h)
+	f.tender(t, "X-T", "C-1", at)
+	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-x-t", "X-T", 2, "L-2", 6, at)))
+	f.ful.replan("SH-2", 4)
+	refresh := api.RefreshHouseIntent{CommandID: "refresh-4", TenantID: f.tenant, ActorID: "ops-1", ConsolidationID: "C-1", ShipmentID: "SH-2",
+		ExpectedMembershipRevision: 1, OccurredAt: at}
+	if _, err := f.module.RefreshHouseIntent(ctx, refresh); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("re-planned while loose on a tender: %v", err)
+	}
+	ok(t, 4)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "off-x-t", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-T",
+		ExpectedRevision: 3, LineNo: 1, Packs: 2, Reason: "MISLOADED", Evidence: evidence("off-x-t", at), OccurredAt: at}))
+	refresh.CommandID = "refresh-4b"
+	ok(t, 2)(f.module.RefreshHouseIntent(ctx, refresh))
+}
+
+// 八.7b 4: cartons built again are not re-planned on their earlier unload. All 6 of SH-2's cartons come off its PMC and
+// 4 are built on it again: at most 2 are re-planned (a plan of 3 is refused, one of 4 taken in).
+func TestCartonsBuiltAgainAreNotReplanned(t *testing.T) {
+	ctx := context.Background()
+	f := offTheSecondPMC(t, 6)
+	at := f.at.Add(5 * time.Hour)
+	ok(t, 10)(f.module.RecordCargoLoaded(ctx, f.load("reload-X-B2", "X-B2", 9, "L-2", 4, at)))
+	f.ful.replan("SH-2", 3)
+	if _, err := f.module.RefreshHouseIntent(ctx, api.RefreshHouseIntent{CommandID: "refresh-3", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ShipmentID: "SH-2", ExpectedMembershipRevision: 1, OccurredAt: at}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("3 kept while 4 are built again: %v", err)
+	}
+	f.ful.replan("SH-2", 4)
+	ok(t, 2)(f.module.RefreshHouseIntent(ctx, api.RefreshHouseIntent{CommandID: "refresh-4", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ShipmentID: "SH-2", ExpectedMembershipRevision: 1, OccurredAt: at}))
 }

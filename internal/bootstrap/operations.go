@@ -326,7 +326,7 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 				}
 			}
 			if steps[len(steps)-1].Command != "ResolveLoadingDiscrepancy" && !offULDs {
-				// off a ULD (V2.126, 八.7) the evidence is the unload or the take-back, not an airline's offload report
+				// a consolidation that plans ULDs (V2.126, 八.7b) re-plans what is not loaded, with no airline offload report
 				return nil, nil, fmt.Errorf("%w: house %s has no open offload in %s", ErrOneStepRequest, r.ShipmentID, from)
 			}
 			// FUL, holding the evidence of the tender, takes PHY's evidence again (the pieces taken back no longer
@@ -444,9 +444,9 @@ var errStepDone = errors.New("bootstrap: the step is done already")
 // splittable checks, before anything is recorded, what a split needs (V2.115 review): the house plans the obligation at
 // the version, keeps fewer of its pieces but some, and the pieces that move are stated when it plans part of a larger
 // obligation; the new shipment is unknown to FUL; before the tender the consolidation is open, after an offload it is
-// a closed air consolidation where the pieces were taken back from the carrier, or (V2.126; 验收标准 八.7) came off its
-// ULDs, unloaded before a hand-over or taken back after it, and the house's loaded pieces are what it keeps; the
-// consolidation the rest goes to is open. It answers whether the pieces came off the consolidation's ULDs.
+// a closed air consolidation where the pieces were taken back from the carrier, or (V2.126; 验收标准 八.7b) one that plans
+// ULDs, where what is not loaded may be re-planned, and the house's loaded pieces are what it keeps; the consolidation
+// the rest goes to is open. It answers whether the consolidation plans ULDs (no airline offload report is then needed).
 func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, from string) (offULDs bool, err error) {
 	p, err := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
 	if err != nil {
@@ -489,25 +489,17 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 			return false, err
 		}
 		h := slices.IndexFunc(basis.Houses, func(x phyapi.HouseCostBasis) bool { return x.ShipmentID == r.ShipmentID })
-		// off a ULD (V2.126): the packs off the consolidation's ULDs and not loaded again cover every pack that left the
-		// house since its stay in the consolidation began, those that move now included, their weighings accepted (the
-		// review of V2.126, H1 and M2, and its verification, R1)
-		m, err := o.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
-		if err != nil {
-			return false, err
+		// a consolidation that plans ULDs (V2.126; 验收标准 八.7b): what is not loaded may be re-planned, whatever it went
+		// through, with no airline report; its weighings off the ULDs settled first (the review of V2.126, M2)
+		for _, u := range c.LoadUnits {
+			offULDs = offULDs || u.Kind == phyapi.LoadUnitULD
 		}
-		var stay int64
-		for _, e := range m.History {
-			if e.ConsolidationID == from && e.Start != phyapi.EntryRefreshed {
-				stay = e.Packs
-			}
-		}
-		if h >= 0 && stay > 0 && basis.Houses[h].OffULDPacks >= stay-(p.Packs-moving) && !basis.Houses[h].OffULDWeighingOpen {
-			offULDs = true
+		if h >= 0 && basis.Houses[h].OffULDWeighingOpen {
+			return false, fmt.Errorf("%w: a weighing of house %s's packs off a ULD is a discrepancy not accepted: accept it first", ErrOneStepRequest,
+				r.ShipmentID)
 		}
 		if h < 0 || basis.Houses[h].TakenBack == nil && !offULDs {
-			return false, fmt.Errorf("%w: no pieces of house %s were taken back from the carrier, nor came off a ULD (not loaded again, their weighing "+
-				"accepted) to cover the %d that move: record the take-back or the unload first", ErrOneStepRequest, r.ShipmentID, moving)
+			return false, fmt.Errorf("%w: no pieces of house %s were taken back from the carrier: record the take-back first", ErrOneStepRequest, r.ShipmentID)
 		}
 		if loaded, keeps := basis.Houses[h].LoadedPacks, p.Packs-moving; loaded != keeps {
 			return false, fmt.Errorf("%w: house %s has %d pieces loaded, and would keep %d", ErrOneStepRequest, r.ShipmentID, loaded, keeps)

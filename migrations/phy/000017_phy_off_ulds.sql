@@ -1,60 +1,18 @@
 -- IDP-Cargo PHY V2.126 / PostgreSQL 16. Run only as the migrator role, never at service start.
--- The re-plan of cargo off a ULD (V2.126, stage 5; 验收标准_阶段5_打板与ULD.md 八.7, 八.7a): a house of a CLOSED air
--- consolidation whose packs came off its ULDs and were not loaded again (cargo_phy.packs_off_ulds: unloaded before a
--- hand-over or taken back after it) is refreshed to the packs still loaded when they cover every pack it no longer keeps,
--- as one with packs taken back from the carrier is (000010), or, when every planned pack of it came off, leaves it
--- (detached or transferred), their weighings accepted. Packs that went to the airline with a hand-over come off only as
--- taken back. This migration redefines check_membership_entry and check_live_entry_open of 000010 and
--- check_build_up_addition of 000016 (nothing else changes); 000001 through 000016 are otherwise unchanged.
+-- The re-plan of cargo in a consolidation that plans ULDs (V2.126, stage 5; 验收标准_阶段5_打板与ULD.md 八.7, 八.7a, 八.7b:
+-- whether cargo may be re-planned rests on the facts in force, not on what it went through): a house of a CLOSED air
+-- consolidation that has planned a ULD (cargo_phy.plans_ulds, removed or not) is refreshed to exactly the packs still
+-- loaded, or, with nothing of it loaded, leaves it (detached or transferred): what is on a ULD, on a tender or with the
+-- airline stays until it is unloaded or taken back; what was never built, unloaded or taken back may go. A weighing of
+-- its packs off a ULD beyond the tolerance is accepted first. Packs that went to the airline with a hand-over come off
+-- only as taken back. Such a consolidation keeps the delivery gate though all its cargo ends up loose (八.7b 11). A
+-- consolidation of loose cargo only keeps stages 3 and 4's rules. This migration redefines check_membership_entry and
+-- check_live_entry_open of 000010, check_tender_load_plan of 000015 and check_build_up_addition of 000016 (nothing else
+-- changes); 000001 through 000016 are otherwise unchanged.
 
--- The house's packs that came off the consolidation's ULDs (its reversals on build-ups, whatever their reason) and were
--- not loaded again: of each lot, up to the drop of the house's live packs in the consolidation from just before the lot's
--- first such reversal to now (as packs_taken_back counts, 000016; the review of V2.126, H1).
-CREATE FUNCTION cargo_phy.packs_off_ulds(p_tenant text, p_consolidation text, p_shipment text) RETURNS bigint LANGUAGE sql STABLE AS $fn$
-  WITH off AS (SELECT l.lot_id, sum(r.packs) AS packs, min(r.entered_at) AS first_at FROM cargo_phy.reversal_line r
-      JOIN cargo_phy.load_line l ON l.tenant_id = r.tenant_id AND l.execution_id = r.execution_id AND l.line_no = r.line_no
-      JOIN cargo_phy.load_execution x ON x.tenant_id = r.tenant_id AND x.execution_id = r.execution_id
-    WHERE r.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment AND x.kind = 'BUILD_UP'
-    GROUP BY l.lot_id)
-  SELECT coalesce(sum(least(o.packs, greatest(
-      (SELECT coalesce(sum(l.packs - coalesce((SELECT sum(v.packs) FROM cargo_phy.reversal_line v WHERE v.tenant_id = l.tenant_id
-          AND v.execution_id = l.execution_id AND v.line_no = l.line_no AND v.entered_at < o.first_at), 0)), 0)
-        FROM cargo_phy.load_line l WHERE l.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment
-          AND l.lot_id = o.lot_id AND l.entered_at < o.first_at)
-      - (SELECT coalesce(sum(l.packs - coalesce((SELECT sum(v.packs) FROM cargo_phy.reversal_line v WHERE v.tenant_id = l.tenant_id
-          AND v.execution_id = l.execution_id AND v.line_no = l.line_no), 0)), 0)
-        FROM cargo_phy.load_line l WHERE l.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment
-          AND l.lot_id = o.lot_id), 0))), 0)::bigint
-  FROM off o
-$fn$;
-
--- The house's packs taken back from the consolidation's tenders after their close (stage 4's, 000010; the netting of
--- 000016): packs taken back from its ULDs count among the packs off them.
-CREATE FUNCTION cargo_phy.packs_taken_back_from_tenders(p_tenant text, p_consolidation text, p_shipment text) RETURNS bigint LANGUAGE sql STABLE AS $fn$
-  WITH back AS (SELECT l.lot_id, sum(r.packs) AS packs, min(r.entered_at) AS first_at FROM cargo_phy.reversal_line r
-      JOIN cargo_phy.load_line l ON l.tenant_id = r.tenant_id AND l.execution_id = r.execution_id AND l.line_no = r.line_no
-      JOIN cargo_phy.load_execution x ON x.tenant_id = r.tenant_id AND x.execution_id = r.execution_id
-    WHERE r.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment
-      AND r.reason = 'OFFLOADED_BY_FORWARDER' AND x.kind <> 'BUILD_UP' AND x.state = 'CLOSED' AND r.entered_at >= x.closed_entered_at
-    GROUP BY l.lot_id)
-  SELECT coalesce(sum(least(b.packs, greatest(
-      (SELECT coalesce(sum(l.packs - coalesce((SELECT sum(v.packs) FROM cargo_phy.reversal_line v WHERE v.tenant_id = l.tenant_id
-          AND v.execution_id = l.execution_id AND v.line_no = l.line_no AND v.entered_at < b.first_at), 0)), 0)
-        FROM cargo_phy.load_line l WHERE l.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment
-          AND l.lot_id = b.lot_id AND l.entered_at < b.first_at)
-      - (SELECT coalesce(sum(l.packs - coalesce((SELECT sum(v.packs) FROM cargo_phy.reversal_line v WHERE v.tenant_id = l.tenant_id
-          AND v.execution_id = l.execution_id AND v.line_no = l.line_no), 0)), 0)
-        FROM cargo_phy.load_line l WHERE l.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment
-          AND l.lot_id = b.lot_id), 0))), 0)::bigint
-  FROM back b
-$fn$;
-
--- The packs the house's stay in the consolidation began with: of its latest entry there, up to the one given, that did
--- not start as a refresh (V2.126's verification, R1: the packs off the ULDs cover what left since then, once).
-CREATE FUNCTION cargo_phy.stay_packs(p_tenant text, p_shipment text, p_stage text, p_consolidation text, p_entry integer) RETURNS bigint
-  LANGUAGE sql STABLE AS $fn$
-  SELECT coalesce((SELECT e.packs FROM cargo_phy.membership_entry e WHERE e.tenant_id = p_tenant AND e.shipment_id = p_shipment AND e.stage = p_stage
-    AND e.consolidation_id = p_consolidation AND e.entry_no <= p_entry AND e.start_kind <> 'REFRESHED' ORDER BY e.entry_no DESC LIMIT 1), 0)::bigint
+-- Whether the consolidation has planned a ULD, removed since or not.
+CREATE FUNCTION cargo_phy.plans_ulds(p_tenant text, p_consolidation text) RETURNS boolean LANGUAGE sql STABLE AS $fn$
+  SELECT EXISTS (SELECT 1 FROM cargo_phy.planned_load_unit u WHERE u.tenant_id = p_tenant AND u.consolidation_id = p_consolidation AND u.kind = 'ULD')
 $fn$;
 
 -- Whether a weighing of the house's packs unloaded from the consolidation's ULDs is a discrepancy not accepted.
@@ -65,9 +23,8 @@ CREATE FUNCTION cargo_phy.off_uld_weighing_open(p_tenant text, p_consolidation t
     WHERE w.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment AND w.variance AND w.accepted_at IS NULL)
 $fn$;
 
--- 000010's, but that a house of a CLOSED air consolidation whose packs came off its ULDs is refreshed, and leaves when
--- every pack its stay began with came off and was not loaded again, their weighings accepted, not before its latest
--- reversal.
+-- 000010's, but that a house of a CLOSED air consolidation that plans ULDs is refreshed, and, with nothing of it loaded
+-- (000010's rule), leaves, its weighings off the ULDs accepted, not before its latest reversal.
 CREATE OR REPLACE FUNCTION cargo_phy.check_membership_entry() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   ends text[] := ARRAY['end_kind','end_reason','end_text','ended_by','ended_at','end_entered_at','successor_no',
@@ -86,8 +43,8 @@ BEGIN
   PERFORM 1 FROM cargo_phy.consol_membership WHERE tenant_id = NEW.tenant_id AND shipment_id = NEW.shipment_id AND stage = NEW.stage FOR NO KEY UPDATE NOWAIT;
   IF s IS DISTINCT FROM 'OPEN' AND NOT (s = 'CLOSED' AND NEW.end_kind IN ('SHIPMENT_CANCELLED','DETACHED','TRANSFERRED'))
      AND NOT (s = 'CLOSED' AND k = 'AIR_CONSOL' AND NEW.end_kind = 'REFRESHED'
-       AND cargo_phy.packs_taken_back(NEW.tenant_id, NEW.consolidation_id, NEW.shipment_id)
-         + cargo_phy.packs_off_ulds(NEW.tenant_id, NEW.consolidation_id, NEW.shipment_id) > 0) THEN
+       AND (cargo_phy.packs_taken_back(NEW.tenant_id, NEW.consolidation_id, NEW.shipment_id) > 0
+         OR cargo_phy.plans_ulds(NEW.tenant_id, NEW.consolidation_id))) THEN
     RAISE EXCEPTION 'cargo_phy: consolidation %/% is %; its houses are frozen', NEW.tenant_id, NEW.consolidation_id, s
       USING ERRCODE = 'check_violation', CONSTRAINT = 'membership_entry_frozen';
   END IF;
@@ -108,8 +65,7 @@ BEGIN
           NEW.tenant_id, NEW.shipment_id, NEW.tenant_id, NEW.consolidation_id USING ERRCODE = 'check_violation', CONSTRAINT = 'membership_entry_rework_link';
       END IF;
     ELSIF NOT coalesce(k IN ('SEA_LCL_OWN','SEA_LCL_COLOAD'), false)
-       AND NOT (k = 'AIR_CONSOL' AND cargo_phy.packs_off_ulds(NEW.tenant_id, NEW.consolidation_id, NEW.shipment_id)
-           >= cargo_phy.stay_packs(NEW.tenant_id, NEW.shipment_id, NEW.stage, NEW.consolidation_id, NEW.entry_no)
+       AND NOT (k = 'AIR_CONSOL' AND cargo_phy.plans_ulds(NEW.tenant_id, NEW.consolidation_id)
          AND NOT cargo_phy.off_uld_weighing_open(NEW.tenant_id, NEW.consolidation_id, NEW.shipment_id)
          AND NEW.ended_at >= coalesce((SELECT max(r.reversed_at) FROM cargo_phy.reversal_line r JOIN cargo_phy.load_line l ON l.tenant_id = r.tenant_id
            AND l.execution_id = r.execution_id AND l.line_no = r.line_no WHERE r.tenant_id = NEW.tenant_id AND l.consolidation_id = NEW.consolidation_id
@@ -125,9 +81,9 @@ BEGIN
   RETURN NEW;
 END $fn$;
 
--- 000010's, but that the refreshed entry of a house whose packs came off the consolidation's ULDs and were not loaded
--- again is live too, when, none taken back from a tender, they cover every pack that left since its stay began; and
--- that no refresh is live while a weighing of packs off the ULDs is a discrepancy not accepted.
+-- 000010's, but that the refreshed entry of a house of a CLOSED air consolidation that plans ULDs is live too (it plans
+-- exactly the packs still loaded, as 000010 requires), and that no refresh is live while a weighing of its packs off the
+-- ULDs is a discrepancy not accepted.
 CREATE OR REPLACE FUNCTION cargo_phy.check_live_entry_open() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   e cargo_phy.membership_entry;
@@ -148,18 +104,42 @@ BEGIN
     SELECT * INTO prev FROM cargo_phy.membership_entry
       WHERE tenant_id = e.tenant_id AND shipment_id = e.shipment_id AND stage = e.stage AND entry_no = e.predecessor_no;
     IF k IS DISTINCT FROM 'AIR_CONSOL' OR prev.consolidation_id IS DISTINCT FROM e.consolidation_id OR prev.end_kind IS DISTINCT FROM 'REFRESHED'
-       OR prev.successor_no IS DISTINCT FROM e.entry_no OR (cargo_phy.packs_taken_back_from_tenders(e.tenant_id, e.consolidation_id, e.shipment_id) = 0
-         AND cargo_phy.packs_off_ulds(e.tenant_id, e.consolidation_id, e.shipment_id)
-           < cargo_phy.stay_packs(e.tenant_id, e.shipment_id, e.stage, e.consolidation_id, e.entry_no) - e.packs)
+       OR prev.successor_no IS DISTINCT FROM e.entry_no OR (cargo_phy.packs_taken_back(e.tenant_id, e.consolidation_id, e.shipment_id) = 0
+         AND NOT cargo_phy.plans_ulds(e.tenant_id, e.consolidation_id))
        OR cargo_phy.off_uld_weighing_open(e.tenant_id, e.consolidation_id, e.shipment_id)
        OR e.packs <> cargo_phy.live_packs_of_house(e.tenant_id, e.consolidation_id, e.shipment_id) OR e.packs >= prev.packs THEN
-      RAISE EXCEPTION 'cargo_phy: house %/% is refreshed in the closed consolidation % only to the packs still loaded after packs were taken back from the carrier or came off its ULDs',
+      RAISE EXCEPTION 'cargo_phy: house %/% is refreshed in the closed consolidation % only to the packs still loaded after packs were taken back from the carrier, or when it plans ULDs',
         e.tenant_id, e.shipment_id, e.consolidation_id USING ERRCODE = 'check_violation', CONSTRAINT = 'membership_entry_closed_refresh';
     END IF;
     RETURN NULL;
   END IF;
   RAISE EXCEPTION 'cargo_phy: house %/% cannot join consolidation % while it is %', NEW.tenant_id, NEW.shipment_id, NEW.consolidation_id, s
     USING ERRCODE = 'check_violation', CONSTRAINT = 'membership_entry_consolidation_open';
+END $fn$;
+
+-- 000015's, but that a consolidation that has planned a ULD, removed since or not, keeps the gate (八.7b 11).
+CREATE OR REPLACE FUNCTION cargo_phy.check_tender_load_plan() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  bare text;
+BEGIN
+  IF NEW.kind <> 'TENDER' OR NEW.state <> 'CLOSED' OR OLD.state = 'CLOSED' OR NOT EXISTS (SELECT 1 FROM cargo_phy.planned_load_unit u
+       WHERE u.tenant_id = NEW.tenant_id AND u.consolidation_id = NEW.consolidation_id AND u.kind = 'ULD') THEN
+    RETURN NEW;
+  END IF;
+  SELECT l.shipment_id INTO bare FROM cargo_phy.load_line l WHERE l.tenant_id = NEW.tenant_id AND l.execution_id = NEW.execution_id
+    AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id AND r.execution_id = l.execution_id
+      AND r.line_no = l.line_no), 0)
+    AND NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation_house o WHERE o.tenant_id = l.tenant_id AND o.consolidation_id = NEW.consolidation_id
+      AND o.shipment_id = l.shipment_id AND o.loose_packs > 0
+      AND cargo_phy.load_plan_confirmation_holds(o.tenant_id, o.consolidation_id, o.booking_id, o.confirmation_no)
+      AND (SELECT p.confirmed_at FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = o.tenant_id AND p.consolidation_id = o.consolidation_id
+        AND p.booking_id = o.booking_id AND p.confirmation_no = o.confirmation_no) <= NEW.closed_at)
+    LIMIT 1;
+  IF bare IS NOT NULL THEN
+    RAISE EXCEPTION 'cargo_phy: tender %/% closes only while a confirmed load plan holds for house %', NEW.tenant_id, NEW.execution_id, bare
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'load_execution_tender_load_plan';
+  END IF;
+  RETURN NEW;
 END $fn$;
 
 -- 000016's, but that packs that went to the airline with a hand-over come off the ULD only as taken back (the review of

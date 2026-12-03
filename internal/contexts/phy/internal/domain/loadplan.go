@@ -894,11 +894,13 @@ func (c *Consolidation) StampAssignments(entered time.Time) {
 	}
 }
 
-// PlansULDs reports whether the consolidation plans a ULD (not removed): its deliveries then pass the booking's load
-// plan (验收标准 八.3b); a consolidation of loose cargo only delivers as in stages 3 and 4.
+// PlansULDs reports whether the consolidation has planned a ULD, removed since or not: its deliveries then pass the
+// booking's load plan (验收标准 八.3b; 八.7b 11: a consolidation that took up ULD load plans keeps the gate though all its
+// cargo ends up loose), and what of its houses is not loaded may be re-planned (八.7b); a consolidation of loose cargo
+// only delivers and re-plans as in stages 3 and 4.
 func (c *Consolidation) PlansULDs() bool {
 	for _, u := range c.state.LoadUnits {
-		if u.ULD != nil && u.Status != UnitRemoved {
+		if u.ULD != nil {
 			return true
 		}
 	}

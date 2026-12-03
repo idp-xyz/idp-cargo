@@ -880,20 +880,18 @@ func netOff(xs []*LoadExecution, shipment ShipmentID, counts func(*LoadExecution
 	return gone, counted, first
 }
 
-// HouseOffULDs is the house's packs that came off the ULDs of executions xs (unloaded before a hand-over or taken back
-// after it; V2.126) and were not loaded again in them, per lot as netOff counts them (the review of V2.126, H1), as
-// cargo_phy.packs_off_ulds counts them; open is whether a weighing of such packs is a discrepancy not accepted (M2).
-func HouseOffULDs(xs []*LoadExecution, shipment ShipmentID) (packs int64, open bool) {
-	gone, _, _ := netOff(xs, shipment, func(x *LoadExecution, _ Reversal) bool { return x.state.Kind == ExecutionBuildUp })
-	for _, n := range gone {
-		packs += n
-	}
+// HouseOffULDWeighingOpen reports whether a weighing of the house's packs unloaded from the ULDs of executions xs is a
+// discrepancy not accepted: a re-plan of the house waits for it (V2.126's review, M2), as
+// cargo_phy.off_uld_weighing_open does.
+func HouseOffULDWeighingOpen(xs []*LoadExecution, shipment ShipmentID) bool {
 	for _, x := range xs {
 		for _, r := range x.state.Reversals {
-			open = open || x.state.Kind == ExecutionBuildUp && x.state.Lines[r.LineNo-1].ShipmentID == shipment && r.Weighing.Open()
+			if x.state.Kind == ExecutionBuildUp && x.state.Lines[r.LineNo-1].ShipmentID == shipment && r.Weighing.Open() {
+				return true
+			}
 		}
 	}
-	return packs, open
+	return false
 }
 
 // TakeBack is a take-back from the carrier of packs of a house (V2.113): the reversal and its execution.

@@ -505,24 +505,20 @@ func (s ExecutionStore) HouseTakenBack(ctx context.Context, tenant phy.TenantID,
 		return 0, err
 	}
 	var n int64
-	// the consolidation's tenders only (V2.126): packs taken back from its ULDs count among the packs off them
-	err = q.QueryRow(ctx, `SELECT cargo_phy.packs_taken_back_from_tenders($1,$2,$3)`, string(tenant), string(c), string(shipment)).Scan(&n)
+	err = q.QueryRow(ctx, `SELECT cargo_phy.packs_taken_back($1,$2,$3)`, string(tenant), string(c), string(shipment)).Scan(&n)
 	return n, err
 }
 
-// HouseOffULDs returns the house's packs that came off the consolidation's ULDs, unloaded before a hand-over or taken
-// back after it, as the database's rule counts them (cargo_phy.packs_off_ulds, V2.126).
-// open is whether a weighing of such packs is a discrepancy not accepted (cargo_phy.off_uld_weighing_open).
-func (s ExecutionStore) HouseOffULDs(ctx context.Context, tenant phy.TenantID, c phy.ConsolidationID, shipment phy.ShipmentID) (int64, bool, error) {
+// HouseOffULDWeighingOpen returns whether a weighing of the house's packs unloaded from the consolidation's ULDs is a
+// discrepancy not accepted (cargo_phy.off_uld_weighing_open, V2.126).
+func (s ExecutionStore) HouseOffULDWeighingOpen(ctx context.Context, tenant phy.TenantID, c phy.ConsolidationID, shipment phy.ShipmentID) (bool, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
-		return 0, false, err
+		return false, err
 	}
-	var n int64
 	var open bool
-	err = q.QueryRow(ctx, `SELECT cargo_phy.packs_off_ulds($1,$2,$3), cargo_phy.off_uld_weighing_open($1,$2,$3)`, string(tenant), string(c),
-		string(shipment)).Scan(&n, &open)
-	return n, open, err
+	err = q.QueryRow(ctx, `SELECT cargo_phy.off_uld_weighing_open($1,$2,$3)`, string(tenant), string(c), string(shipment)).Scan(&open)
+	return open, err
 }
 
 // HouseRework returns the latest rework in which the house was unloaded from a container of the consolidation: the

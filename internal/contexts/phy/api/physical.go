@@ -843,12 +843,9 @@ type HouseCostBasis struct {
 	// The loaded measures above are already without it. Nil for every other house. It is part of no digest and does not
 	// change Revision.
 	TakenBack *HouseTakenBack `json:",omitempty"`
-	// OffULDPacks (V2.126) are the house's packs that came off the consolidation's ULDs, unloaded before a hand-over or
-	// taken back after it, and were not loaded again in the consolidation (per lot, as packs taken back are counted): a
-	// re-plan of the house's pieces rests on them (验收标准 八.7); OffULDWeighingOpen is whether a weighing of such packs is
-	// a discrepancy not accepted, which a re-plan waits for.
-	OffULDPacks        int64 `json:",omitempty"`
-	OffULDWeighingOpen bool  `json:",omitempty"`
+	// OffULDWeighingOpen (V2.126) is whether a weighing of the house's packs unloaded from the consolidation's ULDs is a
+	// discrepancy not accepted: a re-plan of the house waits for it.
+	OffULDWeighingOpen bool `json:",omitempty"`
 	// Units is what of the house is loaded in each load unit, in unit order: one entry for every unit whose stuffing
 	// holds live packs of the house. A house loaded only by tenders has none.
 	Units []HouseUnitLoad

@@ -2,7 +2,6 @@ package application
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -75,15 +74,12 @@ func (h DetachHouse) Handle(ctx context.Context, c DetachHouseCommand) (Receipt,
 			if err := h.unloaded(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID); err != nil {
 				return err
 			}
-			rework, lastReversed, offULDs, err := h.leavingFacts(txCtx, c.Scope.TenantID, consols[0], c.ShipmentID)
+			rework, lastReversed, err := h.leavingFacts(txCtx, c.Scope.TenantID, consols[0], c.ShipmentID)
 			if err != nil {
 				return err
 			}
-			switch {
-			case rework != nil:
+			if rework != nil {
 				return m.DetachAfterRework(consols[0], *rework, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
-			case offULDs:
-				return m.DetachOffULDs(consols[0], lastReversed, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
 			}
 			return m.DetachAfterReversals(consols[0], lastReversed, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
 		})
@@ -133,15 +129,12 @@ func (h TransferHouse) Handle(ctx context.Context, c TransferHouseCommand) (Rece
 			if err := h.unloaded(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID); err != nil {
 				return err
 			}
-			rework, lastReversed, offULDs, err := h.leavingFacts(txCtx, c.Scope.TenantID, consols[0], c.ShipmentID)
+			rework, lastReversed, err := h.leavingFacts(txCtx, c.Scope.TenantID, consols[0], c.ShipmentID)
 			if err != nil {
 				return err
 			}
 			if rework != nil {
 				return m.TransferAfterRework(consols[0], consols[len(consols)-1], intent, *rework, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
-			}
-			if offULDs {
-				return m.TransferOffULDs(consols[0], consols[len(consols)-1], intent, lastReversed, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
 			}
 			return m.TransferAfterReversals(consols[0], consols[len(consols)-1], intent, lastReversed, c.Reason, c.ReasonText, c.Scope.ActorID, c.OccurredAt)
 		})
@@ -188,15 +181,10 @@ func (h RefreshHouseIntent) Handle(ctx context.Context, c RefreshHouseIntentComm
 				if err != nil {
 					return err
 				}
-				off, open, err := h.Executions.HouseOffULDs(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID) // V2.126
-				if err != nil {
+				if err = h.offULDWeighingSettled(txCtx, c.Scope.TenantID, consols[0].ID(), c.ShipmentID); err != nil {
 					return err
 				}
-				if open { // whatever was taken back (V2.126's verification, L5)
-					return fmt.Errorf("%w: a weighing of %s's packs off a ULD is a discrepancy not accepted: accept it before the re-plan", phy.ErrInvalidLoad,
-						c.ShipmentID)
-				}
-				return m.RefreshAfterOffload(consols[0], intent, loaded, taken, off, c.Scope.ActorID, c.OccurredAt)
+				return m.RefreshAfterOffload(consols[0], intent, loaded, taken, c.Scope.ActorID, c.OccurredAt)
 			}
 			if err = phy.Replannable(intent, loaded); err != nil {
 				return err
@@ -261,30 +249,32 @@ func (d Deps) unloaded(ctx context.Context, tenant phy.TenantID, consolidation p
 // and of a RECONCILED one; neither lets a house go for it. It returns nothing for any other state. A rework of another
 // consolidation, or of another house, is not looked at: HouseRework reads this house's reversals in this consolidation.
 //
-// offULDs (V2.126) is whether packs of the house came off the consolidation's ULDs (unloaded before a hand-over or taken
-// back after it): a house of a CLOSED air consolidation then leaves too.
-func (d Deps) leavingFacts(ctx context.Context, tenant phy.TenantID, c *phy.Consolidation, shipment phy.ShipmentID) (*phy.ReworkRef, time.Time, bool, error) {
+// A house of a CLOSED consolidation also waits for any weighing of its packs unloaded from a ULD that is a discrepancy
+// not accepted (V2.126's review, M2).
+func (d Deps) leavingFacts(ctx context.Context, tenant phy.TenantID, c *phy.Consolidation, shipment phy.ShipmentID) (*phy.ReworkRef, time.Time, error) {
 	if c.Current().State != phy.StateClosed {
-		return nil, time.Time{}, false, nil
+		return nil, time.Time{}, nil
+	}
+	if err := d.offULDWeighingSettled(ctx, tenant, c.ID(), shipment); err != nil {
+		return nil, time.Time{}, err
 	}
 	rework, found, err := d.Executions.HouseRework(ctx, tenant, c.ID(), shipment)
 	if err != nil {
-		return nil, time.Time{}, false, err
+		return nil, time.Time{}, err
 	}
 	if found {
-		return &rework, time.Time{}, false, nil
+		return &rework, time.Time{}, nil
 	}
 	last, _, err := d.Executions.HouseLastReversal(ctx, tenant, c.ID(), shipment)
-	if err != nil {
-		return nil, last, false, err
+	return nil, last, err
+}
+
+// offULDWeighingSettled refuses while a weighing of the house's packs unloaded from the consolidation's ULDs is a
+// discrepancy not accepted (V2.126's review, M2): what moves has its weight settled first.
+func (d Deps) offULDWeighingSettled(ctx context.Context, tenant phy.TenantID, c phy.ConsolidationID, shipment phy.ShipmentID) error {
+	open, err := d.Executions.HouseOffULDWeighingOpen(ctx, tenant, c, shipment)
+	if err == nil && open {
+		err = fmt.Errorf("%w: a weighing of %s's packs off a ULD is a discrepancy not accepted: accept it before the re-plan", phy.ErrInvalidLoad, shipment)
 	}
-	// every planned pack of the house off the ULDs and not loaded again, their weighings accepted (the review of
-	// V2.126, H1 and M2)
-	off, open, err := d.Executions.HouseOffULDs(ctx, tenant, c.ID(), shipment)
-	m, _, rerr := d.Memberships.Read(ctx, tenant, shipment)
-	if err = errors.Join(err, rerr); err != nil {
-		return nil, last, false, err
-	}
-	stay := m.StayPacks(c) // every pack the stay began with (V2.126's verification, R1)
-	return nil, last, stay > 0 && off >= stay && !open, nil
+	return err
 }
