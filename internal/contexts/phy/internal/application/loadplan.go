@@ -217,7 +217,7 @@ func (d Deps) uldBookingLink(ctx context.Context, sources LoadPlanSources, tenan
 		if err != nil {
 			return err
 		}
-		if plan := consol.UnitULD(x.State().LoadUnitNo); plan == nil || plan.BookingID == "" {
+		if booking, _, _ := consol.ULDBooking(x.State().LoadUnitNo); booking == "" { // its assignment's, else its plan's (八.3c)
 			return nil
 		}
 		l, _, err := d.Lots.Read(txCtx, tenant, lot)
@@ -266,12 +266,12 @@ func (h AssignULD) Handle(ctx context.Context, c AssignULDCommand) (Receipt, err
 	if err = h.authorize(ctx, c.Scope, ActionPlanLoadUnit, c.ConsolidationID); err != nil {
 		return Receipt{}, err
 	}
-	var uldType string
+	var uldType, deck string
 	if err = h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
 		consol, _, err := h.Consolidations.Read(txCtx, c.Scope.TenantID, c.ConsolidationID)
 		if err == nil {
 			if plan := consol.UnitULD(c.UnitNo); plan != nil {
-				uldType = plan.Type
+				uldType, deck = plan.Type, plan.Deck
 			}
 		}
 		return err
@@ -282,21 +282,29 @@ func (h AssignULD) Handle(ctx context.Context, c AssignULDCommand) (Receipt, err
 	if err != nil {
 		return Receipt{}, err
 	}
+	// the line confirms the ULD's type on a deck it can stand on (its planned deck; any while it names none)
 	confirms := false
 	for _, l := range b.Lines {
 		for _, u := range l.ULDs {
-			confirms = confirms || l.Line == c.CapacityLine && u.Type == uldType
+			confirms = confirms || l.Line == c.CapacityLine && u.Type == uldType && (deck == "" || u.Deck == "" || u.Deck == deck)
 		}
 	}
 	switch {
 	case !b.InForce:
 		return Receipt{}, fmt.Errorf("%w: booking %s has no capacity in force for the consolidation", phy.ErrInvalidLoadUnit, c.BookingID)
 	case uldType != "" && !confirms:
-		return Receipt{}, fmt.Errorf("%w: line %d of booking %s's capacity version %d confirms no %s", phy.ErrInvalidLoadUnit, c.CapacityLine, c.BookingID,
-			b.CapacityVersion, uldType)
+		return Receipt{}, fmt.Errorf("%w: line %d of booking %s's capacity version %d confirms no %s on the deck it is planned on (%s): plan a ULD of "+
+			"the line's deck", phy.ErrInvalidLoadUnit, c.CapacityLine, c.BookingID, b.CapacityVersion, uldType, orNoDeck(deck))
 	}
 	return h.changeConsolidationItem(ctx, c.Scope, c.CommandID, hash, entered, c.ConsolidationID, c.ExpectedRevision,
 		func(_ context.Context, consol *phy.Consolidation) (int, error) {
 			return consol.AssignULD(c.UnitNo, c.BookingID, b.CapacityVersion, c.CapacityLine, c.Scope.ActorID, c.OccurredAt)
 		})
+}
+
+func orNoDeck(deck string) string {
+	if deck == "" {
+		return "none named"
+	}
+	return deck
 }

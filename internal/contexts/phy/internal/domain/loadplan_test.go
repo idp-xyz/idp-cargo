@@ -412,3 +412,34 @@ func TestALoadOntoAULDOfAnotherBooking(t *testing.T) {
 		}
 	}
 }
+
+// The second verification of V2.123 (S2; 八.3c): a PMC planned under a booking's per-ULD cargo limit of 250 kg holds
+// 300 kg; once assigned to a line of the capacity in force, its completion leaves the frozen booking figures out (the
+// load plan checks the line's limits in force).
+func TestAnAssignedULDLeavesItsFrozenBookingLimitsOut(t *testing.T) {
+	plan := pmcRated()
+	for i, f := range plan.Figures {
+		if f.Figure == FigureMaxCargoKg {
+			plan.Figures[i].Value = 250
+		}
+	}
+	c, x, _ := builtUpLot(t, plan)
+	if _, err := x.RecordBuildUp(c, pmcULD, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.RecordServiceabilityCheck(true, "", ev("SVC", at4), "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.WeighBuildUp(425, "SCALE-1", ev("T", at4), p3Floor, whole, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.CompleteBuildUp(c, tagIn, whole, "ops", at4); !errors.Is(err, ErrBuildUpIncomplete) || !strings.Contains(err.Error(), "limit of 250 kg") {
+		t.Fatalf("above the frozen booking limit: %v", err)
+	}
+	if _, err := c.AssignULD(1, "BK-1", 2, 1, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.CompleteBuildUp(c, tagIn, whole, "ops", at4); err != nil {
+		t.Fatalf("assigned, completed on its own limits: %v", err)
+	}
+}

@@ -481,7 +481,10 @@ func applies(scope, deck string) bool {
 // figures apply): the lowest total-gross limit that applies and its source, whether a rated maximum gross is known
 // (marked on the ULD, or the airline's verified data), the lowest cargo limit (0: none), and the tare allowance the
 // reference data gives with a verified source (0: none).
-func limits(plan *ULDPlan, u BuildUpULD, deck string) (grossKg int64, source string, rated bool, cargoKg, allowanceKg int64) {
+//
+// A ULD assigned to a line of its booking's capacity after it was planned (V2.123, 验收标准 八.3c) leaves out the booking's
+// figures frozen at its planning: the load plan checks the line's per-ULD limits in force.
+func limits(plan *ULDPlan, u BuildUpULD, deck string, assigned bool) (grossKg int64, source string, rated bool, cargoKg, allowanceKg int64) {
 	lower := func(v int64, src string) {
 		if grossKg == 0 || v < grossKg {
 			grossKg, source = v, src
@@ -492,6 +495,9 @@ func limits(plan *ULDPlan, u BuildUpULD, deck string) (grossKg int64, source str
 		rated = true
 	}
 	for _, f := range plan.Figures {
+		if assigned && f.Source == ULDSourceBooking {
+			continue
+		}
 		switch {
 		case f.Figure == "MAX_GROSS_KG" && applies(f.Scope, deck) && (f.Source != ULDSourceReference || f.Verified):
 			lower(f.Value, f.Source)
@@ -590,7 +596,7 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, lo
 		if in.PositionPending {
 			deck = "" // the position waits for the airline: every deck's limits apply
 		}
-		limitKg, source, rated, cargoLimitKg, allowanceKg := limits(plan, u, deck)
+		limitKg, source, rated, cargoLimitKg, allowanceKg := limits(plan, u, deck, len(c.state.LoadUnits[x.state.LoadUnitNo-1].Assignments) > 0)
 		nets := u.NetsKg // 0 when the tare includes them
 		cargo := w.GrossKg - u.TareKg - nets
 		if !rated {

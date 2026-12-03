@@ -235,6 +235,8 @@ func TestLoadPlanDatabaseRules(t *testing.T) {
           WHERE tenant_id=$1 AND kind='TENDER' LIMIT 1`}, "23514 load_plan_confirmation_uld_rules|23503"},
 		"a ULD row of a unit of another booking": {[]string{header("C-1", "BK-2", 1, 600_000, 300_000, 6, "now()"), line("BK-2", 1, 600_000, 300_000),
 			uld("BK-2", "X-B1", 1, 300)}, "23514 load_plan_confirmation_uld_rules"},
+		"a ULD row under another capacity version than its unit's": {[]string{strings.Replace(good, "'BK-1',1,1,", "'BK-1',1,2,", 1), line1,
+			uld("BK-1", "X-B1", 1, 300)}, "23514 load_plan_confirmation_uld_rules"},
 		"a ULD row on another line than its unit's": {[]string{good, line1, line("BK-1", 2, 600_000, 0), uldOn("BK-1", "X-B1", 2, 1, 300)},
 			"23514 load_plan_confirmation_uld_rules"},
 		"a ULD completed after the confirmation": {[]string{header("C-1", "BK-1", 1, 600_000, 600_000, 12, before), line1, uld("BK-1", "X-B1", 1, 300)},
@@ -343,6 +345,12 @@ func TestAULDIsAssignedAfterACapacityChange(t *testing.T) {
 	if _, err := f.module.AssignULD(ctx, assign("assign-bad", 4, 1, 2)); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("assigned to a line that confirms no PMC: %v", err)
 	}
+	f.plans.set(func(c *api.BookingCapacity, _ map[string]api.HouseLink) { c.Lines[0].ULDs[0].Deck = "LOWER_DECK" })
+	if _, err := f.module.AssignULD(ctx, assign("assign-deck", 4, 1, 1)); !errors.Is(err, api.ErrRejected) ||
+		!strings.Contains(err.Error(), "on the deck it is planned on (MAIN_DECK)") {
+		t.Fatalf("assigned to a line confirming PMCs on the lower deck only: %v", err)
+	}
+	f.plans.set(func(c *api.BookingCapacity, _ map[string]api.HouseLink) { c.Lines[0].ULDs[0].Deck = "MAIN_DECK" })
 	if r := ok(t, 5)(f.module.AssignULD(ctx, assign("assign-1", 4, 1, 1))); r.ItemNo != 1 {
 		t.Fatalf("the receipt: %+v", r)
 	}

@@ -4,7 +4,8 @@
 -- houses is placed (on a ULD of the booking, or loose) and that the booking's cargo is within what the airline
 -- confirmed, line by line of its capacity (八.3b). A confirmation is a header with its line, ULD and house rows, written in
 -- one transaction and never changed; it records what it confirmed on, so that a delivery (V2.124) can tell whether it
--- still holds. 000001 through 000013 are unchanged.
+-- still holds. 000001 through 000013 are unchanged, but that 000013's check_build_up_completion is redefined here: a ULD
+-- assigned to a line after its planning (八.3c) leaves out the booking's figures frozen at its planning.
 --
 -- Only PHY's domain keeps, since PHY may not read BOOK's or FUL's tables: that the booking is in force for the
 -- consolidation and its capacity version and allowance are BOOK's; that the houses are the booking's (FUL's links, or
@@ -68,6 +69,99 @@ CREATE FUNCTION cargo_phy.unit_booking(p_tenant text, p_consolidation text, p_un
         AND x.unit_no = u.unit_no ORDER BY x.assignment_no DESC LIMIT 1) a ON true
     WHERE u.tenant_id = p_tenant AND u.consolidation_id = p_consolidation AND u.unit_no = p_unit
 $fn$;
+
+-- 000013's completion rule, the same but that a ULD assigned to a line after its planning (八.3c) leaves out the
+-- booking's figures frozen at its planning; the load plan checks the line's per-ULD limits in force.
+CREATE OR REPLACE FUNCTION cargo_phy.check_build_up_completion() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  assigned boolean;
+  x cargo_phy.load_execution;
+  c cargo_phy.consolidation;
+  u cargo_phy.planned_load_unit;
+  b cargo_phy.build_up_uld;
+  w cargo_phy.build_up_weighing;
+  k cargo_phy.build_up_check;
+  deck text;
+  allowance bigint;
+  low bigint;
+  cargo_limit bigint;
+  why text;
+BEGIN
+  SELECT * INTO x FROM cargo_phy.load_execution WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id FOR UPDATE;
+  assigned := EXISTS (SELECT 1 FROM cargo_phy.planned_load_unit_assignment a WHERE a.tenant_id = NEW.tenant_id AND a.consolidation_id = x.consolidation_id
+    AND a.unit_no = x.load_unit_no);
+  IF x.kind IS DISTINCT FROM 'BUILD_UP' OR x.state <> 'LOADING' THEN
+    RAISE EXCEPTION 'cargo_phy: load execution %/% is no build-up being loaded', NEW.tenant_id, NEW.execution_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_completion_building';
+  END IF;
+  SELECT * INTO c FROM cargo_phy.consolidation WHERE tenant_id = NEW.tenant_id AND consolidation_id = x.consolidation_id FOR SHARE;
+  SELECT * INTO u FROM cargo_phy.planned_load_unit WHERE tenant_id = NEW.tenant_id AND consolidation_id = x.consolidation_id AND unit_no = x.load_unit_no;
+  SELECT * INTO b FROM cargo_phy.build_up_uld WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id ORDER BY record_no DESC LIMIT 1;
+  SELECT * INTO k FROM cargo_phy.build_up_check WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id ORDER BY check_no DESC LIMIT 1;
+  SELECT * INTO w FROM cargo_phy.build_up_weighing WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id ORDER BY weighing_no DESC LIMIT 1;
+  deck := CASE WHEN NEW.position_pending THEN NULL ELSE u.deck END; -- the position waits: every deck's figures apply
+  SELECT f.value INTO allowance FROM cargo_phy.planned_load_unit_figure f WHERE f.tenant_id = NEW.tenant_id AND f.consolidation_id = x.consolidation_id
+    AND f.unit_no = x.load_unit_no AND f.source = 'REFERENCE' AND f.figure = 'TARE_ALLOWANCE_KG' AND f.scope = 'ANY' AND f.verified;
+  SELECT min(f.value) INTO low FROM cargo_phy.planned_load_unit_figure f WHERE f.tenant_id = NEW.tenant_id AND f.consolidation_id = x.consolidation_id
+    AND f.unit_no = x.load_unit_no AND f.figure = 'MAX_GROSS_KG' AND (f.source <> 'REFERENCE' OR f.verified) AND (f.source <> 'BOOKING' OR NOT assigned)
+    AND (f.scope = 'ANY' OR f.scope = deck OR (deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')));
+  low := least(low, b.marked_max_gross_kg);
+  SELECT min(f.value) INTO cargo_limit FROM cargo_phy.planned_load_unit_figure f WHERE f.tenant_id = NEW.tenant_id
+    AND f.consolidation_id = x.consolidation_id AND f.unit_no = x.load_unit_no AND f.source = 'BOOKING' AND NOT assigned AND f.figure = 'MAX_CARGO_KG'
+    AND (f.scope = 'ANY' OR f.scope = deck OR (deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')));
+  why := CASE
+    WHEN c.state IS DISTINCT FROM 'CLOSED' OR NEW.completed_at < (SELECT max(v.written_at) FROM cargo_phy.consolidation_version v
+           WHERE v.tenant_id = NEW.tenant_id AND v.consolidation_id = x.consolidation_id) THEN 'its consolidation is not CLOSED before it'
+    WHEN cargo_phy.build_up_completed(NEW.tenant_id, NEW.execution_id) OR NEW.completion_no <> 1 + (SELECT count(*)
+           FROM cargo_phy.build_up_completion d WHERE d.tenant_id = NEW.tenant_id AND d.execution_id = NEW.execution_id)
+      THEN 'it is not the next completion of a ULD with none in force'
+    WHEN NEW.uld_record_no IS DISTINCT FROM b.record_no OR NEW.check_no IS DISTINCT FROM k.check_no OR NEW.weighing_no IS DISTINCT FROM w.weighing_no
+      THEN 'it names the latest ULD record, check and weighing'
+    WHEN NEW.completed_at < greatest(b.recorded_at, k.checked_at, w.weighed_at, w.accepted_at, (SELECT max(r.reopened_at)
+           FROM cargo_phy.build_up_reopen r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id), (SELECT max(uw.accepted_at)
+           FROM cargo_phy.build_up_unload_weighing uw WHERE uw.tenant_id = NEW.tenant_id AND uw.execution_id = NEW.execution_id))
+      THEN 'it is dated before the records it names, its reopening or an unload weighing''s acceptance'
+    WHEN cargo_phy.live_packs(NEW.tenant_id, NEW.execution_id) < 1 THEN 'nothing is on the ULD'
+    WHEN EXISTS (SELECT 1 FROM cargo_phy.hold_entry h WHERE h.tenant_id = NEW.tenant_id AND h.execution_id = NEW.execution_id AND h.released_at IS NULL)
+      THEN 'a hold is placed'
+    WHEN (SELECT b2.uld_number FROM cargo_phy.build_up_uld b2 WHERE b2.tenant_id = NEW.tenant_id AND b2.execution_id = NEW.execution_id
+           AND b2.record_no = k.uld_record_no) IS DISTINCT FROM b.uld_number THEN 'its check was made on another ULD'
+    WHEN NOT k.passed THEN 'its check failed'
+    WHEN EXISTS (SELECT 1 FROM cargo_phy.build_up_unload_weighing uw WHERE uw.tenant_id = NEW.tenant_id AND uw.execution_id = NEW.execution_id
+           AND uw.variance AND uw.accepted_at IS NULL) THEN 'packs unloaded from it weigh beyond the tolerance, not accepted'
+    WHEN w.uld_record_no <> b.record_no
+      OR w.lines_seen <> (SELECT count(*) FROM cargo_phy.load_line l WHERE l.tenant_id = NEW.tenant_id AND l.execution_id = NEW.execution_id)
+      OR w.reversals_seen <> (SELECT count(*) FROM cargo_phy.reversal_line r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id)
+      THEN 'its weighing is stale'
+    WHEN w.variance AND w.accepted_at IS NULL THEN 'its weighing is a discrepancy not accepted'
+    WHEN NEW.gross_kg <> w.gross_kg OR NEW.cargo_kg <> w.gross_kg - b.tare_kg - b.nets_kg
+      OR NEW.deducted_tare_kg <> CASE WHEN b.owner = 'FORWARDER' AND allowance IS NOT NULL THEN least(b.tare_kg, allowance) ELSE b.tare_kg END
+      OR NEW.allowance_unverified <> (b.owner = 'FORWARDER' AND allowance IS NULL)
+      OR NEW.chargeable_kg <> w.gross_kg - NEW.deducted_tare_kg - b.nets_kg THEN 'its weights do not follow from the weighing and the ULD'
+    WHEN low IS NULL OR NEW.limit_kg IS DISTINCT FROM low
+      OR NOT (NEW.limit_source = 'MARKED' AND b.marked_max_gross_kg = low OR EXISTS (SELECT 1 FROM cargo_phy.planned_load_unit_figure f
+           WHERE f.tenant_id = NEW.tenant_id AND f.consolidation_id = x.consolidation_id AND f.unit_no = x.load_unit_no AND f.figure = 'MAX_GROSS_KG'
+             AND f.source = NEW.limit_source AND f.value = low AND (f.source <> 'REFERENCE' OR f.verified) AND (f.source <> 'BOOKING' OR NOT assigned)
+             AND (f.scope = 'ANY' OR f.scope = deck OR (deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')))))
+      THEN 'its limit is not the lowest that applies, from its source'
+    WHEN b.marked_max_gross_kg IS NULL AND NOT EXISTS (SELECT 1 FROM cargo_phy.planned_load_unit_figure f WHERE f.tenant_id = NEW.tenant_id
+           AND f.consolidation_id = x.consolidation_id AND f.unit_no = x.load_unit_no AND f.source = 'AIRLINE' AND f.figure = 'MAX_GROSS_KG'
+           AND (f.scope = 'ANY' OR f.scope = deck OR (deck IS NULL AND f.scope IN ('MAIN_DECK','LOWER_DECK')))) THEN 'no rated maximum gross'
+    WHEN NEW.cargo_kg > cargo_limit THEN 'its cargo is above the booking''s limit per ULD'
+    WHEN EXISTS (SELECT 1 FROM cargo_phy.load_line l WHERE l.tenant_id = NEW.tenant_id AND l.execution_id = NEW.execution_id
+           AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id AND r.execution_id = l.execution_id
+             AND r.line_no = l.line_no), 0)
+           AND (SELECT s.outcome FROM cargo_phy.screening_result s WHERE s.tenant_id = l.tenant_id AND s.lot_id = l.lot_id
+             ORDER BY s.result_no DESC LIMIT 1) IS DISTINCT FROM 'PASSED'
+           AND (SELECT s.outcome FROM cargo_phy.screening_result s WHERE s.tenant_id = l.tenant_id AND s.lot_id = l.lot_id
+             ORDER BY s.result_no DESC LIMIT 1) IS DISTINCT FROM 'NOT_REQUIRED') THEN 'a lot on it is not cleared by screening'
+    END;
+  IF why IS NOT NULL THEN
+    RAISE EXCEPTION 'cargo_phy: build-up %/% is not completed: %', NEW.tenant_id, NEW.execution_id, why
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_completion_rules';
+  END IF;
+  RETURN NEW;
+END $fn$;
 
 CREATE TABLE cargo_phy.load_plan_confirmation (
  tenant_id text NOT NULL,
@@ -199,18 +293,22 @@ DECLARE
   d cargo_phy.build_up_completion;
   of text;
   line integer;
+  version integer;
 BEGIN
   SELECT * INTO x FROM cargo_phy.load_execution WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id;
   SELECT * INTO d FROM cargo_phy.build_up_completion WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id
     AND completion_no = NEW.completion_no;
-  SELECT b.booking_id, b.capacity_line INTO of, line FROM cargo_phy.unit_booking(NEW.tenant_id, x.consolidation_id, x.load_unit_no) b;
+  SELECT b.booking_id, b.capacity_line, b.capacity_version INTO of, line, version FROM cargo_phy.unit_booking(NEW.tenant_id, x.consolidation_id,
+    x.load_unit_no) b;
   IF NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = NEW.tenant_id AND p.consolidation_id = NEW.consolidation_id
        AND p.booking_id = NEW.booking_id AND p.confirmation_no = NEW.confirmation_no AND p.xmin = pg_current_xact_id()::xid)
      OR x.kind IS DISTINCT FROM 'BUILD_UP' OR x.consolidation_id <> NEW.consolidation_id OR x.state <> 'CLOSED'
      OR NOT cargo_phy.build_up_completed(NEW.tenant_id, NEW.execution_id)
      OR NEW.completion_no <> (SELECT max(c.completion_no) FROM cargo_phy.build_up_completion c WHERE c.tenant_id = NEW.tenant_id
           AND c.execution_id = NEW.execution_id)
-     OR NEW.cargo_kg <> d.cargo_kg OR (of IS NOT NULL AND (of <> NEW.booking_id OR line <> NEW.line_no))
+     OR NEW.cargo_kg <> d.cargo_kg OR (of IS NOT NULL AND (of <> NEW.booking_id OR line <> NEW.line_no OR version IS DISTINCT FROM (SELECT p.capacity_version
+          FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = NEW.tenant_id AND p.consolidation_id = NEW.consolidation_id
+          AND p.booking_id = NEW.booking_id AND p.confirmation_no = NEW.confirmation_no)))
      OR d.completed_at > (SELECT p.confirmed_at FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = NEW.tenant_id
           AND p.consolidation_id = NEW.consolidation_id AND p.booking_id = NEW.booking_id AND p.confirmation_no = NEW.confirmation_no) THEN
     RAISE EXCEPTION 'cargo_phy: the ULD of %/% is counted with its completion in force, of a unit of booking % on its line or of none, completed '
