@@ -339,3 +339,61 @@ func TestAReturnedULDIsEstimatedOnceAndARatedGrossHolds(t *testing.T) {
 		}
 	}
 }
+
+// The verification of V2.125's review (N1): moving packs within the consolidation after a take-back does not hide it.
+// SH-2's 6 cartons: 4 on tender X-T, 2 on tender X-U. X-T closes and 2 are taken back from it, and leave; X-U's 2 are
+// unloaded and loaded again (a correction): 2 are taken back still.
+func TestATakeBackStaysWhenOtherPacksMove(t *testing.T) {
+	d := newPlanDayOn(t, map[ShipmentID]int64{"SH-1": 2000, "SH-2": 2000}, true, 1)
+	xt, l2 := d.xs["X-T"], d.lots["L-2"]
+	tick := at3
+	stamp := func(x *LoadExecution) { tick = tick.Add(time.Minute); x.Stamp(tick); x.Acknowledge() }
+	for _, x := range d.xs {
+		stamp(x)
+	}
+	xu, err := OpenLoadExecution("T", "X-U", d.c, ExecutionTender, warehouse, "ops", at3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.xs["X-U"] = xu
+	if err = errors.Join(xt.Unload(1, 2, ReversalMisloaded, ev("MOVE-1", at3), l2, "ops", at3), xu.Start("ops", at3),
+		xu.Load(LoadLine{Packs: 2, Evidence: ev("MOVE-2", at3)}, d.c, l2, d.houses["SH-2"], LotLoad{}, 0, "ops", at3)); err != nil {
+		t.Fatal(err)
+	}
+	stamp(xt)
+	stamp(xu)
+	if err = xt.Close(ev("JJD-1", at4), "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	stamp(xt)
+	if err = xt.Unload(1, 2, ReversalOffloadedByForwarder, ev("BACK-1", at5), l2, "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	stamp(xt)
+	if err = errors.Join(xu.Unload(1, 2, ReversalMisloaded, ev("FIX-1", at5), l2, "ops", at5),
+		xu.Load(LoadLine{Packs: 2, Evidence: ev("FIX-2", at5)}, d.c, l2, d.houses["SH-2"], LotLoad{}, 0, "ops", at5)); err != nil {
+		t.Fatal(err)
+	}
+	stamp(xu)
+	var all []*LoadExecution
+	for _, x := range d.xs {
+		all = append(all, x)
+	}
+	if backs, packs, grams, _ := HouseTakeBacks(all, d.lots, "SH-2"); len(backs) != 1 || packs != 2 || grams <= 0 {
+		t.Fatalf("2 cartons taken back, the others moved: %d %d %d", len(backs), packs, grams)
+	}
+}
+
+// The verification of V2.125's review (N3): an offload of the whole ULD reported as happening before the hand-over
+// counts from the hand-over.
+func TestAnOffloadDatedBeforeTheHandOverCoversTheULD(t *testing.T) {
+	d, _ := handedOverDay(t)
+	x1 := d.xs["X-1"]
+	if _, _, err := x1.RecordCarrierEvidence(CarrierEvidence{Fact: CarrierOffloaded, Pieces: 6, Transport: "MU587/10NOV", Evidence: ev("FSU-1", t0)}, "ops",
+		at5); err != nil {
+		t.Fatal(err)
+	}
+	if off := x1.HousePieces("SH-1").Offloaded; off != 6 {
+		t.Fatalf("the PMC offloaded whole, the report dated before its hand-over: %d", off)
+	}
+}

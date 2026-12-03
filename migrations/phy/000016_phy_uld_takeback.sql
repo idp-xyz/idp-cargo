@@ -427,8 +427,9 @@ $fn$;
 
 -- 000010's, but that a ULD's packs taken back are its reversals OFFLOADED_BY_FORWARDER entered after its first hand-over
 -- (while the airline held it, or once it was returned), and that packs taken back and loaded again in the consolidation
--- did not leave it: of each lot, the house's live packs on lines entered after its first take-back count against them
--- (验收标准 八.10; V2.125's review, M3), as PHY's HouseTakeBacks counts them.
+-- did not leave it: of each lot, the packs taken back count up to the drop of the house's live packs in the
+-- consolidation from just before the lot's first take-back to now (验收标准 八.10; V2.125's review, M3, and its
+-- verification, N1), as PHY's HouseTakeBacks counts them.
 CREATE OR REPLACE FUNCTION cargo_phy.packs_taken_back(p_tenant text, p_consolidation text, p_shipment text) RETURNS bigint LANGUAGE sql STABLE AS $fn$
   WITH back AS (SELECT l.lot_id, sum(r.packs) AS packs, min(r.entered_at) AS first_at FROM cargo_phy.reversal_line r
       JOIN cargo_phy.load_line l ON l.tenant_id = r.tenant_id AND l.execution_id = r.execution_id AND l.line_no = r.line_no
@@ -438,15 +439,21 @@ CREATE OR REPLACE FUNCTION cargo_phy.packs_taken_back(p_tenant text, p_consolida
         FROM cargo_phy.build_up_handover h WHERE h.tenant_id = x.tenant_id AND h.execution_id = x.execution_id)
         ELSE x.state = 'CLOSED' AND r.entered_at >= x.closed_entered_at END
     GROUP BY l.lot_id)
-  SELECT coalesce(sum(greatest(b.packs - coalesce((SELECT sum(l.packs - coalesce((SELECT sum(v.packs) FROM cargo_phy.reversal_line v
-        WHERE v.tenant_id = l.tenant_id AND v.execution_id = l.execution_id AND v.line_no = l.line_no), 0))
-      FROM cargo_phy.load_line l WHERE l.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment
-        AND l.lot_id = b.lot_id AND l.entered_at > b.first_at), 0), 0)), 0)::bigint
+  SELECT coalesce(sum(least(b.packs, greatest(
+      (SELECT coalesce(sum(l.packs - coalesce((SELECT sum(v.packs) FROM cargo_phy.reversal_line v WHERE v.tenant_id = l.tenant_id
+          AND v.execution_id = l.execution_id AND v.line_no = l.line_no AND v.entered_at < b.first_at), 0)), 0)
+        FROM cargo_phy.load_line l WHERE l.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment
+          AND l.lot_id = b.lot_id AND l.entered_at < b.first_at)
+      - (SELECT coalesce(sum(l.packs - coalesce((SELECT sum(v.packs) FROM cargo_phy.reversal_line v WHERE v.tenant_id = l.tenant_id
+          AND v.execution_id = l.execution_id AND v.line_no = l.line_no), 0)), 0)
+        FROM cargo_phy.load_line l WHERE l.tenant_id = p_tenant AND l.consolidation_id = p_consolidation AND l.shipment_id = p_shipment
+          AND l.lot_id = b.lot_id), 0))), 0)::bigint
   FROM back b
 $fn$;
 
--- 000015's, but that a consolidation is not reconciled either while a ULD the airline holds has packs taken back and is
--- not re-weighed (its effective weighing does not cover its content; V2.125's review, L4).
+-- 000015's, but that a consolidation is not reconciled either while a ULD the airline holds, with packs on it, has packs
+-- taken back and is not re-weighed (its effective weighing does not cover its content) or its re-weighing's variance is
+-- open (V2.125's review, L4).
 CREATE OR REPLACE FUNCTION cargo_phy.check_reopen_after_build_up() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   latest timestamptz;
@@ -463,8 +470,12 @@ BEGIN
   IF NEW.change = 'RECONCILED' AND EXISTS (SELECT 1 FROM cargo_phy.load_execution x WHERE x.tenant_id = NEW.tenant_id
        AND x.consolidation_id = NEW.consolidation_id AND x.kind = 'BUILD_UP' AND x.state = 'CLOSED'
        AND cargo_phy.live_packs(x.tenant_id, x.execution_id) > 0 AND cargo_phy.build_up_held(x.tenant_id, x.execution_id)
-       AND NOT (SELECT e.covers FROM cargo_phy.uld_effective(x.tenant_id, x.execution_id) e)) THEN
-    RAISE EXCEPTION 'cargo_phy: consolidation %/% has a ULD with packs taken back and not re-weighed; it is not reconciled', NEW.tenant_id,
+       AND (NOT (SELECT e.covers FROM cargo_phy.uld_effective(x.tenant_id, x.execution_id) e)
+         OR EXISTS (SELECT 1 FROM cargo_phy.build_up_reweighing g WHERE g.tenant_id = x.tenant_id AND g.execution_id = x.execution_id
+           AND g.variance AND g.accepted_at IS NULL AND g.completion_no = (SELECT max(d.completion_no) FROM cargo_phy.build_up_completion d
+             WHERE d.tenant_id = x.tenant_id AND d.execution_id = x.execution_id)))) THEN
+    RAISE EXCEPTION 'cargo_phy: consolidation %/% has a ULD with packs taken back and not re-weighed, or its re-weighing''s variance open; '
+      'it is not reconciled', NEW.tenant_id,
       NEW.consolidation_id USING ERRCODE = 'check_violation', CONSTRAINT = 'consolidation_reconcile_after_reweighing';
   END IF;
   IF NEW.change <> 'REOPENED' THEN

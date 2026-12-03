@@ -77,6 +77,10 @@ func TestPacksAreTakenBackFromAULDTheAirlineHoldsOnPostgres(t *testing.T) {
 	if n := f.outboxCount(t, api.ULDReweighed); n != 1 {
 		t.Fatalf("re-weighed published %d times", n)
 	}
+	if _, err := f.module.ReconcileConsolidation(ctx, api.ReconcileConsolidation{CommandID: "reconcile-2", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ExpectedRevision: 4, OccurredAt: weighed}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("reconciled with the re-weighing's variance open: %v", err)
+	}
 	if p = f.loadPlan(t); !strings.Contains(strings.Join(p.Blocks, "; "), "re-weighing 1 of the ULD of unit 1 finds 275 kg of cargo against 200 kg expected") {
 		t.Fatalf("the plan with the variance open: %+v", p.Blocks)
 	}

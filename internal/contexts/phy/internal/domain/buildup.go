@@ -942,6 +942,17 @@ func (x *LoadExecution) RecordULDReweighing(grossKg int64, weighedBy string, evi
 	return r.No, nil
 }
 
+// ReweighingOpen reports whether a re-weighing of the completion in force is a variance not accepted.
+func (x *LoadExecution) ReweighingOpen() bool {
+	done, ok := x.state.BuildUp.Completed()
+	for _, r := range x.state.BuildUp.Reweighings {
+		if ok && r.CompletionNo == done.No && r.Open() {
+			return true
+		}
+	}
+	return false
+}
+
 // AcceptULDReweighing accepts, with a reason, the variance of a re-weighing of the completion in force of a ULD the
 // airline holds.
 func (x *LoadExecution) AcceptULDReweighing(no int, reason, by string, at time.Time) error {

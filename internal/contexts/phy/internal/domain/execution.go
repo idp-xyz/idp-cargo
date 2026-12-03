@@ -842,9 +842,10 @@ type TakeBack struct {
 // The volume is zero when either measure's volume is not known. Nothing when nothing was taken back.
 //
 // Packs taken back and loaded again in the consolidation did not leave it (验收标准 八.10: 取回的货在原集拼改走散货，不
-// 重复计重; V2.125's review, M3): of each lot, the house's live packs on lines entered after the lot's first take-back
-// count against its packs taken back, and those lines are left out of the measure as if they had not happened. Nothing
-// is answered when every pack taken back is loaded again.
+// 重复计重; V2.125's review, M3 and its verification, N1): of each lot, the packs taken back count up to the drop of the
+// house's live packs in the consolidation from just before the lot's first take-back to now. The measure undoes the
+// take-backs and leaves out the packs taken back and loaded again (from the lot's lines entered after its first
+// take-back, the latest first). Nothing is answered when no pack taken back left.
 func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment ShipmentID) (backs []TakeBack, packs, grams, cubicCm int64) {
 	taken, first := map[CargoLotID]int64{}, map[CargoLotID]time.Time{}
 	for _, x := range xs {
@@ -861,28 +862,72 @@ func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment
 	if len(backs) == 0 {
 		return nil, 0, 0, 0
 	}
-	reloaded := map[CargoLotID]int64{}
+	before, now := map[CargoLotID]int64{}, map[CargoLotID]int64{}
+	for _, x := range xs {
+		for _, l := range x.state.Lines {
+			f, ok := first[l.LotID]
+			if l.ShipmentID != shipment || !ok {
+				continue
+			}
+			live, _, _ := x.lineLive(l.No)
+			now[l.LotID] += live
+			if l.EnteredAt.Before(f) {
+				p := l.Packs
+				for _, r := range x.state.Reversals {
+					if r.LineNo == l.No && r.EnteredAt.Before(f) {
+						p -= r.Packs
+					}
+				}
+				before[l.LotID] += p
+			}
+		}
+	}
+	gone := map[CargoLotID]int64{}
+	for lot, n := range taken {
+		gone[lot] = min(n, max(before[lot]-now[lot], 0))
+		packs += gone[lot]
+	}
+	if packs == 0 {
+		return nil, 0, 0, 0
+	}
 	without := make([]*LoadExecution, len(xs))
+	type reload struct {
+		x, line int
+		at      time.Time
+	}
+	var reloads []reload
 	for i, x := range xs {
 		c := &LoadExecution{state: x.state}
 		c.state.Reversals = slices.DeleteFunc(slices.Clone(x.state.Reversals), func(r Reversal) bool {
 			return x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment
 		})
+		without[i] = c
 		for _, l := range x.state.Lines {
-			f, ok := first[l.LotID]
-			if live, w, v := x.lineLive(l.No); l.ShipmentID == shipment && ok && l.EnteredAt.After(f) && live > 0 {
-				reloaded[l.LotID] += live
-				c.state.Reversals = append(c.state.Reversals, Reversal{No: len(c.state.Reversals) + 1, LineNo: l.No, Packs: live,
-					GrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: w}, Volume: kernel.Quantity{Unit: l.Volume.Unit, Amount: v}})
+			if f, ok := first[l.LotID]; ok && l.ShipmentID == shipment && l.EnteredAt.After(f) {
+				reloads = append(reloads, reload{i, l.No, l.EnteredAt})
 			}
 		}
-		without[i] = c
 	}
+	slices.SortStableFunc(reloads, func(a, b reload) int { return b.at.Compare(a.at) })
+	extra := map[CargoLotID]int64{}
 	for lot, n := range taken {
-		packs += max(n-reloaded[lot], 0)
+		extra[lot] = n - gone[lot]
 	}
-	if packs == 0 {
-		return nil, 0, 0, 0
+	for _, r := range reloads {
+		c := without[r.x]
+		l := c.state.Lines[r.line-1]
+		live, w, v := c.lineLive(r.line)
+		take := min(live, extra[l.LotID])
+		if take < 1 {
+			continue
+		}
+		extra[l.LotID] -= take
+		rv := Reversal{No: len(c.state.Reversals) + 1, LineNo: r.line, Packs: take, GrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: w},
+			Volume: kernel.Quantity{Unit: l.Volume.Unit, Amount: v}}
+		if take < live {
+			rv.GrossWeight.Amount, rv.Volume.Amount = share(w, take, live), share(v, take, live)
+		}
+		c.state.Reversals = append(c.state.Reversals, rv)
 	}
 	slices.SortStableFunc(backs, func(a, b TakeBack) int { return a.Reversal.EnteredAt.Compare(b.Reversal.EnteredAt) })
 	measure := func(xs []*LoadExecution) (int64, int64, bool) {
@@ -1850,6 +1895,17 @@ func (x *LoadExecution) HousePieces(shipment ShipmentID) HousePieces {
 	return out
 }
 
+// handedOverBy is when the latest hand-over not after at happened (zero: none).
+func (x *LoadExecution) handedOverBy(at time.Time) time.Time {
+	var t time.Time
+	for _, h := range x.state.BuildUp.HandOvers {
+		if !h.At.After(at) {
+			t = later(t, h.At)
+		}
+	}
+	return t
+}
+
 // tenderedAt is the packs the execution held at business time at, of the house shipment or of every house (""): its
 // lines loaded by then less the packs reversed by then (an execution's facts are dated in the order they happen).
 func (x *LoadExecution) tenderedAt(at time.Time, shipment ShipmentID) int64 {
@@ -1912,7 +1968,7 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 		}
 		k := key{e.Fact, e.ShipmentID, e.Transport}
 		if e.Fact == CarrierOffloaded && e.ShipmentID == "" && e.Pieces > largest[k] {
-			offAt[e.Transport] = e.Evidence.OccurredAt // when the offload happened
+			offAt[e.Transport] = later(e.Evidence.OccurredAt, x.handedOverBy(e.At)) // when it happened, not before the hand-over
 		}
 		largest[k] = max(largest[k], e.Pieces)
 	}

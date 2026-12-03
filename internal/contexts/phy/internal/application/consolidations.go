@@ -372,8 +372,10 @@ func (h ReconcileConsolidation) Handle(ctx context.Context, c ReconcileConsolida
 				// a completed ULD not handed over: reconciliation waits for its hand-over, as the database does
 				// (check_reopen_after_build_up)
 				waiting := s == phy.ExecutionClosed && x.Execution.State().Kind == phy.ExecutionBuildUp && !x.Execution.HandedOver()
-				if _, covers := x.Execution.EffectiveWeight(); !waiting && x.Execution.HandedOver() && !covers {
-					// packs taken back from a ULD the airline holds, not re-weighed yet (V2.125's review, L4)
+				if _, covers := x.Execution.EffectiveWeight(); !waiting && x.Execution.HandedOver() && x.Execution.Tendered() > 0 &&
+					(!covers || x.Execution.ReweighingOpen()) {
+					// packs taken back from a ULD the airline holds, not re-weighed yet, or its re-weighing's variance open
+					// (V2.125's review, L4; its verification, N2: a ULD emptied has nothing to weigh)
 					waiting = true
 				}
 				if s != phy.ExecutionClosed && s != phy.ExecutionCancelled || waiting {
