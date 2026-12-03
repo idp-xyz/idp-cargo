@@ -13,6 +13,7 @@ import (
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	phymodule "go.idp.xyz/idp-cargo/internal/contexts/phy"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // uldStub answers a ULD's limits as the composition root would, from the reference data's rows of the current edition
@@ -22,11 +23,22 @@ type uldStub struct {
 	f      *fixture
 	t      *testing.T
 	booked bool
+	// allowanceKg is the booking's whole cargo allowance when booked (V2.122), 0 for none stated; bookings is how many
+	// bookings the consolidation has in force (1 when 0)
+	allowanceKg int64
+	bookings    int
 }
 
-// ResolveBookingAllowance answers no booking in force (V2.122's integration tests stub it apart).
-func (s uldStub) ResolveBookingAllowance(context.Context, api.ResolveBookingAllowance) (api.BookingAllowance, error) {
-	return api.BookingAllowance{}, nil
+// ResolveBookingAllowance answers the booking BK-1 in force when the ULD was booked, with its allowance.
+func (s uldStub) ResolveBookingAllowance(_ context.Context, q api.ResolveBookingAllowance) (api.BookingAllowance, error) {
+	if !s.booked || q.BookingID != "BK-1" {
+		return api.BookingAllowance{}, nil
+	}
+	out := api.BookingAllowance{InForce: true, Bookings: max(s.bookings, 1)}
+	if s.allowanceKg > 0 {
+		out.Allowance = []kernel.Quantity{{Unit: "KGM", Amount: s.allowanceKg}}
+	}
+	return out, nil
 }
 
 func (s uldStub) ResolveULDLimits(ctx context.Context, q api.ResolveULDLimits) (api.PlannedULD, error) {

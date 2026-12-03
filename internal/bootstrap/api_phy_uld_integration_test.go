@@ -3,6 +3,7 @@
 package bootstrap
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 )
 
 // ULD load units through HTTP alone (V2.121), on PostgreSQL, with the job roles' tokens: the airline's PMC data verified
@@ -129,6 +132,18 @@ func TestULDLoadUnitsThroughHTTPOnPostgres(t *testing.T) {
 	}
 	if akh["deck"] != "" || akh["booking_id"] != "" || akh["airline_version"] != float64(0) || len(akh["figures"].([]any)) != 0 {
 		t.Fatalf("the AKH: %v", akh)
+	}
+
+	// V2.122: the booking's whole cargo allowance, as the composition root answers it to PHY when a ULD completes: BK-1
+	// in force for C-1 with its two lines (5,000 and 1,000 kg), the consolidation's one booking; another booking not
+	if got, err := (&uldLimits{bookings: &p.bookings, orgs: &p.orgs}).ResolveBookingAllowance(context.Background(),
+		phyapi.ResolveBookingAllowance{TenantID: tenant, ConsolidationID: "C-1", BookingID: "BK-1"}); err != nil || !got.InForce || got.Bookings != 1 ||
+		fmt.Sprint(got.Allowance) != "[{KGM 5000} {KGM 1000}]" {
+		t.Fatalf("BK-1's allowance: %+v %v", got, err)
+	}
+	if got, err := (&uldLimits{bookings: &p.bookings, orgs: &p.orgs}).ResolveBookingAllowance(context.Background(),
+		phyapi.ResolveBookingAllowance{TenantID: tenant, ConsolidationID: "C-1", BookingID: "BK-9"}); err != nil || got.InForce || got.Bookings != 1 {
+		t.Fatalf("a booking not the consolidation's: %+v %v", got, err)
 	}
 
 	// a ULD on a sea consolidation
