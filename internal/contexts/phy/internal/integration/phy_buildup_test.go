@@ -340,6 +340,50 @@ func TestPacksUnloadedFromAULDAreWeighed(t *testing.T) {
 	}
 }
 
+// TestACompletedULDIsReworked (改装, 验收标准 八.3a 7): the completed PMC (425 kg) is reopened; 2 of its cartons come
+// off weighed at 100 kg; the old weighing no longer holds; weighed again at 325 kg (200 kg left with the tare and the
+// nets) it completes again as completion 2, the first kept with its reopening.
+func TestACompletedULDIsReworked(t *testing.T) {
+	ctx := context.Background()
+	f := buildUpDay(t, 0)
+	f.readyULD(t, "X-B1", "PMC12345MU", 425)
+	ok(t, 7)(f.module.CompleteBuildUp(ctx, f.completeULD("complete-1", "X-B1", 6)))
+	at := f.at.Add(5 * time.Hour)
+	reopen := api.ReopenBuildUp{CommandID: "reopen-1", TenantID: f.tenant, ActorID: "sup-1", ExecutionID: "X-B1", ExpectedRevision: 7,
+		Reason: "the booking is 100 kg over", OccurredAt: at}
+	if r := ok(t, 8)(f.module.ReopenBuildUp(ctx, reopen)); r.ItemNo != 1 {
+		t.Fatalf("the receipt: %+v", r)
+	}
+	if replay, err := f.module.ReopenBuildUp(ctx, reopen); err != nil || replay.NewRevision != 8 {
+		t.Fatalf("replay: %+v %v", replay, err)
+	}
+	x := f.execution(t, "X-B1")
+	if x.State != api.ExecutionLoading || x.BuildUp.Completion != nil || len(x.BuildUp.Completions) != 1 || len(x.BuildUp.Reopens) != 1 ||
+		x.BuildUp.Reopens[0].Tag.Reference != "PMC12345MU" || x.BuildUp.Reopens[0].ClosedBy != "ops-1" || x.CloseEvidence.Source != "" {
+		t.Fatalf("reopened: %+v", x)
+	}
+	ok(t, 9)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "unload-1", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B1",
+		ExpectedRevision: 8, LineNo: 1, Packs: 2, Reason: "OFFLOADED_BY_FORWARDER", GrossWeight: kgm(100), Evidence: evidence("unload-1", at), OccurredAt: at}))
+	again := f.completeULD("complete-2", "X-B1", 9)
+	again.OccurredAt, again.Tag.OccurredAt = at, at
+	if _, err := f.module.CompleteBuildUp(ctx, again); !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "weighing") {
+		t.Fatalf("completed again on the old weighing: %v", err)
+	}
+	weigh := f.weighULD("weigh-2", "X-B1", 9, 325)
+	weigh.OccurredAt, weigh.Ticket.OccurredAt = at, at
+	ok(t, 10)(f.module.WeighBuildUp(ctx, weigh))
+	again.CommandID, again.ExpectedRevision = "complete-3", 10
+	ok(t, 11)(f.module.CompleteBuildUp(ctx, again))
+	x = f.execution(t, "X-B1")
+	if c := x.BuildUp.Completion; x.State != api.ExecutionClosed || c == nil || c.No != 2 || c.CargoKg != 200 || len(x.BuildUp.Completions) != 2 ||
+		x.BuildUp.Completions[0].CargoKg != 300 || len(x.BuildUp.Weighings) != 2 {
+		t.Fatalf("completed again: %+v", x.BuildUp)
+	}
+	if n := f.outboxCount(t, api.BuildUpReopened); n != 1 {
+		t.Fatalf("the reopening published %d times", n)
+	}
+}
+
 // TestBuildUpDatabaseRules writes build-up rows past PHY on the application role, each refused by its rule, and one
 // completion written as PHY writes it.
 func TestBuildUpDatabaseRules(t *testing.T) {
@@ -415,7 +459,8 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 		}
 		return fmt.Sprintf(`INSERT INTO cargo_phy.build_up_completion (tenant_id,execution_id,uld_record_no,check_no,weighing_no,contour_passed,contour,
           position_pending,tag_destination,gross_kg,cargo_kg,chargeable_kg,deducted_tare_kg,allowance_unverified,limit_kg,limit_source,completed_by,
-          completed_at,entered_at) VALUES ($1,'X-B1',1,1,1,true,'Q7',true,'JFK',425,%d,%d,110,false,6800,'BOOKING','ops-1',%s,now())`, cargo, cargo, at)
+          completed_at,entered_at,completion_no) VALUES ($1,'X-B1',1,1,1,true,'Q7',true,'JFK',425,%d,%d,110,false,6800,'BOOKING','ops-1',%s,now(),1)`,
+			cargo, cargo, at)
 	}
 	fixed := "'" + f.at.Add(at4h).Format(time.RFC3339Nano) + "'"
 	hold := `INSERT INTO cargo_phy.hold_entry (tenant_id,execution_id,hold_no,reason,hold_text,evidence_source,evidence_reference,evidence_occurred_at,
@@ -499,6 +544,24 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 		closing("ULD_TAG", "PMC12345MU", fixed)); err != nil {
 		t.Fatalf("a completion as PHY writes it: %v", err)
 	}
+	// a reopening as PHY writes it: the reopening first, then the execution back to LOADING with its close facts cleared
+	reopening := `INSERT INTO cargo_phy.build_up_reopen (tenant_id,execution_id,completion_no,reason,reopened_by,reopened_at,entered_at,tag_reference,
+          tag_sha256,tag_occurred_at,closed_by,closed_at,closed_entered_at) SELECT tenant_id,execution_id,1,'rework','sup-1',closed_at,now(),
+          close_evidence_reference,close_evidence_sha256,close_evidence_occurred_at,closed_by,closed_at,closed_entered_at FROM cargo_phy.load_execution
+          WHERE tenant_id=$1 AND execution_id='X-B1'`
+	backToLoading := `UPDATE cargo_phy.load_execution SET state='LOADING',closed_by=NULL,closed_at=NULL,closed_entered_at=NULL,close_evidence_source=NULL,
+          close_evidence_reference=NULL,close_evidence_sha256=NULL,close_evidence_occurred_at=NULL WHERE tenant_id=$1 AND execution_id='X-B1'`
+	rollback := errors.New("rolled back")
+	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		for _, s := range []string{reopening, backToLoading} {
+			if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+				return err
+			}
+		}
+		return rollback
+	}); !errors.Is(err, rollback) {
+		t.Fatalf("a reopening as PHY writes it: %v", err)
+	}
 	for name, tc := range map[string]struct {
 		stmts []string
 		want  string
@@ -507,6 +570,16 @@ func TestBuildUpDatabaseRules(t *testing.T) {
           evidence_source,evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-B1',1,1,1,50,'OFFLOADED_BY_FORWARDER',
           'x','x',now(),'ops-1',now(),now())`}, "23514 reversal_line_build_up"},
 		"a completion changed": {[]string{`UPDATE cargo_phy.build_up_completion SET cargo_kg=1 WHERE tenant_id=$1`}, "42501|23001"},
+		"a reopening keeping another tag": {[]string{strings.Replace(reopening, "close_evidence_reference,", "'PMC99999MU',", 1)},
+			"23514 build_up_reopen_rules"},
+		"a reopening of a completion not in force": {[]string{strings.Replace(reopening, "SELECT tenant_id,execution_id,1,", "SELECT tenant_id,execution_id,2,", 1)},
+			"23503|23514 build_up_reopen_rules"},
+		"a reopening with the ULD left closed":      {[]string{reopening}, "23514 build_up_reopen_loading"},
+		"a ULD back to loading without a reopening": {[]string{backToLoading}, "23514 load_execution_build_up_reopen"},
+		"a completion out of order after a reopening": {[]string{reopening, backToLoading, strings.Replace(completion(300, ""), "now(),1)", "now(),3)", 1)},
+			"23514 build_up_completion_rules: not the next completion"},
+		"a second completion in force": {[]string{strings.Replace(completion(300, ""), "now(),1)", "now(),2)", 1)}, "23514 build_up_completion_building"},
+		"a reopening changed":          {[]string{reopening, backToLoading, `UPDATE cargo_phy.build_up_reopen SET reason='x' WHERE tenant_id=$1`}, "42501|23001"},
 		"a carrier's report on a build-up": {[]string{`INSERT INTO cargo_phy.carrier_load_evidence (tenant_id,execution_id,evidence_no,fact,pieces,
           transport_ref,evidence_source,evidence_reference,evidence_occurred_at,recorded_by,recorded_at,entered_at) VALUES ($1,'X-B1',1,'DEPARTED',6,
           'MU587/02DEC','FSU','FSU-1',now(),'ops-1',now(),now())`}, "23514 carrier_load_evidence_build_up"},

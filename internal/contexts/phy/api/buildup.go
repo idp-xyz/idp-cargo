@@ -8,9 +8,10 @@ import (
 // The build-up of a ULD (V2.122, stage 5): a load execution of kind BUILD_UP, opened with OpenLoadExecution on a
 // planned ULD of a CLOSED air consolidation, started and loaded with lots as a stuffing is, and recorded and completed
 // by the commands here. Its completion closes it with the ULD tag as evidence (source ULD_TAG, the ULD's number), or is
-// refused (ErrRejected, PHY_BUILD_UP_INCOMPLETE) with every reason the ULD stays a draft. Until whole ULDs are handed
-// to the airline (V2.123) a build-up's lines are staging: the physical load evidence shows it as BUILD_UP, which FUL
-// does not count as tendered.
+// refused (ErrRejected, PHY_BUILD_UP_INCOMPLETE) with every reason the ULD stays a draft. A completed ULD not handed
+// over is reopened to be reworked (ReopenBuildUp), then weighed and completed again. Until whole ULDs are handed to the
+// airline (V2.124) a build-up's lines are staging: the physical load evidence shows it as BUILD_UP, which FUL does not
+// count as tendered.
 const (
 	EvidenceULDTag = "ULD_TAG"
 
@@ -21,6 +22,7 @@ const (
 	ActionRecordBuildUp         = "RecordBuildUp"         // the ULD, its check, its weighings
 	ActionAcceptBuildUpWeighing = "AcceptBuildUpWeighing" // a weight discrepancy accepted with a reason
 	ActionCompleteBuildUp       = "CompleteBuildUp"
+	ActionReopenBuildUp         = "ReopenBuildUp" // a completed ULD reopened to be reworked
 )
 
 // RecordBuildUpULD records the ULD a build-up fills: its IATA number (the planned type, 4 or 5 digits, the owner's
@@ -88,10 +90,11 @@ type AcceptBuildUpWeighing struct {
 
 // CompleteBuildUp completes a build-up: the contour check's result and the contour checked, whether the position
 // waits for the airline's confirmation, a security seal or tamper label (optional), the ULD tag's destination (an IATA
-// airport) and the tag's evidence. Refused, with every reason, when the weighed gross is above the lowest total-gross
-// limit that applies, the cargo above the booking's per-ULD cargo limit, the booking's whole allowance exceeded, the
-// contour check failed, no rated maximum gross is known, the serviceability check is not made or failed, the latest
-// weighing is stale or an unaccepted discrepancy, a lot on it is not cleared by screening, or it is on hold.
+// airport) and the tag's evidence. It checks the ULD itself (the booking's whole allowance is the booking's load plan's).
+// Refused, with every reason, when the weighed gross is above the lowest total-gross limit that applies (every deck's
+// while the position waits), the cargo above the booking's per-ULD cargo limit, the contour check failed, no rated
+// maximum gross is known, the serviceability check is not made or failed, the latest weighing is stale or an unaccepted
+// discrepancy, nothing is on the ULD, a lot on it is not cleared by screening, or it is on hold.
 type CompleteBuildUp struct {
 	CommandID        string
 	TenantID         string
@@ -107,6 +110,19 @@ type CompleteBuildUp struct {
 	OccurredAt       time.Time
 }
 
+// ReopenBuildUp reopens a completed ULD that is not handed over, to rework it (改装): it is LOADING again, loaded and
+// unloaded (weighed) as before, then weighed and completed again; its completion and the ULD tag stay as history. The
+// consolidation is CLOSED; the reason is required (500 characters). The receipt's item is the completion reopened.
+type ReopenBuildUp struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ExecutionID      string
+	ExpectedRevision int64
+	Reason           string
+	OccurredAt       time.Time
+}
+
 // BuildUpCommands is PHY's command entry point for build-ups (V2.122).
 type BuildUpCommands interface {
 	RecordBuildUpULD(ctx context.Context, cmd RecordBuildUpULD) (Receipt, error)
@@ -114,14 +130,31 @@ type BuildUpCommands interface {
 	WeighBuildUp(ctx context.Context, cmd WeighBuildUp) (Receipt, error)
 	AcceptBuildUpWeighing(ctx context.Context, cmd AcceptBuildUpWeighing) (Receipt, error)
 	CompleteBuildUp(ctx context.Context, cmd CompleteBuildUp) (Receipt, error)
+	ReopenBuildUp(ctx context.Context, cmd ReopenBuildUp) (Receipt, error)
 }
 
-// BuildUp is a build-up's own records on its load execution.
+// BuildUp is a build-up's own records on its load execution: Completion is the completion in force (none while the
+// ULD is being built or reworked); Completions are all of them in order, and Reopens the completions reopened.
 type BuildUp struct {
-	ULDs       []BuildUpULD
-	Checks     []ServiceabilityCheck
-	Weighings  []BuildUpWeighing
-	Completion *BuildUpCompletion `json:",omitempty"`
+	ULDs        []BuildUpULD
+	Checks      []ServiceabilityCheck
+	Weighings   []BuildUpWeighing
+	Completion  *BuildUpCompletion `json:",omitempty"`
+	Completions []BuildUpCompletion
+	Reopens     []BuildUpReopen
+}
+
+// BuildUpReopen is a completion reopened to rework the ULD: the completion's number, why, who and when, and the ULD tag
+// that had closed the build-up and who closed it.
+type BuildUpReopen struct {
+	No        int
+	Reason    string
+	By        string
+	At        time.Time
+	EnteredAt time.Time
+	Tag       Evidence
+	ClosedBy  string
+	ClosedAt  time.Time
 }
 
 type BuildUpULD struct {
@@ -173,6 +206,7 @@ type BuildUpWeighing struct {
 // allowance, or its actual tare marked AllowanceUnverified), the lowest total-gross limit and its source (MARKED,
 // AIRLINE, BOOKING, REFERENCE), the contour check, the position, the seal and the tag's destination.
 type BuildUpCompletion struct {
+	No                  int
 	ContourPassed       bool
 	Contour             string
 	PositionPending     bool

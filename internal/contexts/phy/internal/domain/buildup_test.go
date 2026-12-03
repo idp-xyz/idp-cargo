@@ -178,7 +178,7 @@ func TestBuildUpRecordsAndWeighing(t *testing.T) {
 		t.Fatalf("restore: %v", err)
 	}
 	ch := x.Added()
-	if len(ch.BuildUpULDs) != 2 || len(ch.Weighings) != 9 || ch.Completion != nil {
+	if len(ch.BuildUpULDs) != 2 || len(ch.Weighings) != 9 || len(ch.Completions) != 0 {
 		t.Fatalf("what was added: %d ULDs, %d weighings", len(ch.BuildUpULDs), len(ch.Weighings))
 	}
 }
@@ -219,7 +219,7 @@ func TestCompleteBuildUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a complete PMC: %v", err)
 	}
-	done := x.State().BuildUp.Completion
+	done := completedOf(x)
 	// cargo 425 - 110 - 15 = 300; the airline's ULD deducts its whole tare; the lowest total-gross limit is the booking's 6,800
 	if x.Current() != ExecutionClosed || done.CargoKg != 300 || done.ChargeableKg != 300 || done.DeductedTareKg != 110 || done.AllowanceUnverified ||
 		done.LimitKg != 6800 || done.LimitSource != ULDSourceBooking || x.State().CloseEvidence.Source != EvidenceULDTag ||
@@ -235,7 +235,7 @@ func TestCompleteBuildUp(t *testing.T) {
 	if x, err = complete(t, pmcRated(), strapped, 425, tagIn); err != nil {
 		t.Fatal(err)
 	}
-	if c := x.State().BuildUp.Completion; c.CargoKg != 305 || c.ChargeableKg != 305 {
+	if c := completedOf(x); c.CargoKg != 305 || c.ChargeableKg != 305 {
 		t.Fatalf("straps and dunnage: %+v", c)
 	}
 	// a forwarder's ULD deducts at most the tare allowance: 110 kg of tare, 100 kg deducted
@@ -244,7 +244,7 @@ func TestCompleteBuildUp(t *testing.T) {
 	if x, err = complete(t, pmcRated(), own, 425, tagIn); err != nil {
 		t.Fatal(err)
 	}
-	if c := x.State().BuildUp.Completion; c.DeductedTareKg != 100 || c.ChargeableKg != 310 || c.CargoKg != 300 || c.AllowanceUnverified {
+	if c := completedOf(x); c.DeductedTareKg != 100 || c.ChargeableKg != 310 || c.CargoKg != 300 || c.AllowanceUnverified {
 		t.Fatalf("a forwarder's ULD with an allowance: %+v", c)
 	}
 	// without an allowance in the reference data: the actual tare, marked unverified
@@ -253,7 +253,7 @@ func TestCompleteBuildUp(t *testing.T) {
 	if x, err = complete(t, noAllowance, own, 425, tagIn); err != nil {
 		t.Fatal(err)
 	}
-	if c := x.State().BuildUp.Completion; c.DeductedTareKg != 110 || !c.AllowanceUnverified {
+	if c := completedOf(x); c.DeductedTareKg != 110 || !c.AllowanceUnverified {
 		t.Fatalf("a forwarder's ULD without an allowance: %+v", c)
 	}
 }
@@ -349,7 +349,7 @@ func TestTheULDItselfIsChecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := x.State().BuildUp.Completion; c.DeductedTareKg != 110 || !c.AllowanceUnverified {
+	if c := completedOf(x); c.DeductedTareKg != 110 || !c.AllowanceUnverified {
 		t.Fatalf("an unverified allowance: %+v", c)
 	}
 	c, y := builtUp(t, pmcRated())
@@ -394,5 +394,85 @@ func TestPacksUnloadedFromAULDAreWeighed(t *testing.T) {
 	}
 	if p, w, _ := x.LineLive(1); p != 0 || w != 0 {
 		t.Fatalf("nothing stays: %d packs, %d kg", p, w)
+	}
+}
+
+// completedOf is the build-up's completion in force (zero when there is none).
+func completedOf(x *LoadExecution) BuildUpCompletion {
+	c, _ := x.State().BuildUp.Completed()
+	return c
+}
+
+// V2.122 (改装, 验收标准 八.3a 7): a completed ULD not handed over is reopened to be reworked; its completion and the
+// tag stay as history; 2 cartons come off weighed at 100 kg; the old weighing no longer holds; weighed again (the
+// expected gross is the 200 kg left with the tare and the nets) it completes again as completion 2.
+func TestACompletedULDIsReworked(t *testing.T) {
+	c, x, lot := builtUpLot(t, pmcRated())
+	at5, at6 := t0.Add(5*time.Hour), t0.Add(6*time.Hour)
+	if err := x.ReopenBuildUp(c, "", "ops", at5); !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("a ULD not completed reopened: %v", err)
+	}
+	if _, err := x.RecordBuildUp(c, pmcULD, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.RecordServiceabilityCheck(true, "", ev("SVC", at4), "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.WeighBuildUp(425, "SCALE-1", ev("T1", at4), p3Floor, whole, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.CompleteBuildUp(c, tagIn, whole, "ops", at4); err != nil {
+		t.Fatal(err)
+	}
+	x.Acknowledge()
+	if err := x.ReopenBuildUp(c, "", "ops", at5); !errors.Is(err, ErrInvalidBuildUp) {
+		t.Fatalf("reopened without a reason: %v", err)
+	}
+	if err := x.ReopenBuildUp(c, "the booking is 100 kg over", "ops", at4.Add(-time.Minute)); !errors.Is(err, ErrInvalidChange) {
+		t.Fatalf("reopened before the completion: %v", err)
+	}
+	if err := x.ReopenBuildUp(c, "the booking is 100 kg over", "sup", at5); err != nil {
+		t.Fatal(err)
+	}
+	st := x.State()
+	if _, completed := st.BuildUp.Completed(); completed || st.State != ExecutionLoading || !st.ClosedAt.IsZero() || st.CloseEvidence != (Evidence{}) ||
+		len(st.BuildUp.Reopens) != 1 || st.BuildUp.Reopens[0].No != 1 || st.BuildUp.Reopens[0].Tag.Reference != "PMC12345MU" ||
+		st.BuildUp.Reopens[0].ClosedBy != "ops" || len(st.BuildUp.Completions) != 1 {
+		t.Fatalf("reopened: %+v", st)
+	}
+	if err := x.UnloadWeighed(1, 2, kg(100), p3Floor, ReversalMisloaded, ev("U", at5), lot, "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.CompleteBuildUp(c, tagIn, whole, "ops", at5); !errors.Is(err, ErrBuildUpIncomplete) || !strings.Contains(err.Error(), "weighing") {
+		t.Fatalf("completed again on the old weighing: %v", err)
+	}
+	// 200 kg left + 110 + 15 = 325 expected
+	if _, err := x.WeighBuildUp(326, "SCALE-1", ev("T2", at6), p3Floor, map[CargoLotID]BuildUpLot{"L-1": {Received: 6, Cleared: true}}, "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	tag := tagIn
+	tag.Tag = ev("TAG-2", at6)
+	if err := x.CompleteBuildUp(c, tag, whole, "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	done, completed := x.State().BuildUp.Completed()
+	if !completed || done.No != 2 || done.WeighingNo != 2 || done.CargoKg != 201 || x.Current() != ExecutionClosed || x.State().ClosedAt != at6 {
+		t.Fatalf("completed again: %+v", done)
+	}
+	ch := x.Added()
+	if len(ch.Reopens) != 1 || len(ch.Completions) != 1 || ch.Completions[0].No != 2 || len(ch.Weighings) != 1 {
+		t.Fatalf("what is written: %+v", ch)
+	}
+	back, err := RestoreLoadExecution(x.State())
+	if err != nil {
+		t.Fatalf("restored: %v", err)
+	}
+	if b := back.State().BuildUp; len(b.Completions) != 2 || len(b.Reopens) != 1 {
+		t.Fatalf("restored: %+v", b)
+	}
+	bad := x.State()
+	bad.BuildUp.Reopens = append(bad.BuildUp.Reopens, BuildUpReopen{No: 2})
+	if _, err = RestoreLoadExecution(bad); err == nil {
+		t.Fatal("a CLOSED build-up with its completion reopened restored")
 	}
 }

@@ -10,11 +10,13 @@ import (
 // The build-up of a ULD (V2.122, stage 5): opened with OpenLoadExecution (kind BUILD_UP, the ULD's unit), started,
 // loaded and unloaded as a stuffing is, and recorded and completed by the commands here. Recording the ULD, its check
 // and its weighings is part of the work on the floor (phy:RecordBuildUp); accepting a weight discrepancy is a decision
-// (phy:AcceptBuildUpWeighing); the completion closes the build-up (phy:CompleteBuildUp).
+// (phy:AcceptBuildUpWeighing); the completion closes the build-up (phy:CompleteBuildUp), and reopening a completed ULD
+// to rework it undoes that (phy:ReopenBuildUp).
 const (
 	ActionRecordBuildUp         Action = "RecordBuildUp"
 	ActionAcceptBuildUpWeighing Action = "AcceptBuildUpWeighing"
 	ActionCompleteBuildUp       Action = "CompleteBuildUp"
+	ActionReopenBuildUp         Action = "ReopenBuildUp"
 )
 
 type RecordBuildUpULDCommand struct {
@@ -117,6 +119,22 @@ func (d Deps) buildUpLots(ctx context.Context, tenant phy.TenantID, x *phy.LoadE
 		out[id] = phy.BuildUpLotOf(lot)
 	}
 	return out, nil
+}
+
+type ReopenBuildUpCommand struct {
+	ExecutionCommand
+	Reason string
+}
+
+// ReopenBuildUp reopens a completed ULD not handed over, to rework it (改装; 验收标准 八.3a 7): it is loaded and unloaded
+// again, weighed and completed again; its completion stays as history. The receipt's item is the completion reopened.
+type ReopenBuildUp struct{ Deps }
+
+func (h ReopenBuildUp) Handle(ctx context.Context, c ReopenBuildUpCommand) (Receipt, error) {
+	return h.execute(ctx, c.ExecutionCommand, c, ActionReopenBuildUp, func(_ context.Context, consol *phy.Consolidation, x *phy.LoadExecution) (int, error) {
+		done, _ := x.State().BuildUp.Completed()
+		return done.No, x.ReopenBuildUp(consol, c.Reason, c.Scope.ActorID, c.OccurredAt)
+	})
 }
 
 type AcceptBuildUpWeighingCommand struct {

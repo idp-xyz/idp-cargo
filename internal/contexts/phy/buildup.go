@@ -41,6 +41,13 @@ func (m *Module) AcceptBuildUpWeighing(ctx context.Context, cmd api.AcceptBuildU
 	return toReceipt(r, err)
 }
 
+func (m *Module) ReopenBuildUp(ctx context.Context, cmd api.ReopenBuildUp) (api.Receipt, error) {
+	r, err := application.ReopenBuildUp{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.ReopenBuildUpCommand{
+		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
+		Reason:           cmd.Reason})
+	return toReceipt(r, err)
+}
+
 func (m *Module) CompleteBuildUp(ctx context.Context, cmd api.CompleteBuildUp) (api.Receipt, error) {
 	r, err := application.CompleteBuildUp{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.CompleteBuildUpCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
@@ -55,7 +62,8 @@ func buildUpView(st domain.LoadExecutionState) *api.BuildUp {
 		return nil
 	}
 	b := st.BuildUp
-	out := &api.BuildUp{ULDs: []api.BuildUpULD{}, Checks: []api.ServiceabilityCheck{}, Weighings: []api.BuildUpWeighing{}}
+	out := &api.BuildUp{ULDs: []api.BuildUpULD{}, Checks: []api.ServiceabilityCheck{}, Weighings: []api.BuildUpWeighing{},
+		Completions: []api.BuildUpCompletion{}, Reopens: []api.BuildUpReopen{}}
 	for _, u := range b.ULDs {
 		out.ULDs = append(out.ULDs, api.BuildUpULD{No: u.No, ULDNumber: u.Number, Owner: u.Owner, TareKg: u.TareKg, TareIncludesNets: u.TareIncludesNets,
 			NetsKg: u.NetsKg, StrapsKg: u.StrapsKg, MarkedMaxGrossKg: u.MarkedMaxGrossKg, By: u.By, At: u.At, EnteredAt: u.EnteredAt})
@@ -69,11 +77,19 @@ func buildUpView(st domain.LoadExecutionState) *api.BuildUp {
 			ExpectedKg: w.ExpectedKg, ToleranceKg: w.ToleranceKg, Estimated: w.Estimated, Variance: w.Variance, SettingsVersion: w.SettingsVersion,
 			By: w.By, At: w.At, EnteredAt: w.EnteredAt, AcceptedBy: w.AcceptedBy, AcceptedAt: w.AcceptedAt, AcceptReason: w.AcceptReason})
 	}
-	if c := b.Completion; c != nil {
-		out.Completion = &api.BuildUpCompletion{ContourPassed: c.ContourPassed, Contour: c.Contour, PositionPending: c.PositionPending,
-			SecuritySeal: c.SecuritySeal, TagDestination: c.TagDestination, GrossKg: c.GrossKg, CargoKg: c.CargoKg, ChargeableKg: c.ChargeableKg,
-			DeductedTareKg: c.DeductedTareKg, AllowanceUnverified: c.AllowanceUnverified, LimitKg: c.LimitKg, LimitSource: c.LimitSource, By: c.By,
-			At: c.At, EnteredAt: c.EnteredAt}
+	for _, c := range b.Completions {
+		out.Completions = append(out.Completions, api.BuildUpCompletion{No: c.No, ContourPassed: c.ContourPassed, Contour: c.Contour,
+			PositionPending: c.PositionPending, SecuritySeal: c.SecuritySeal, TagDestination: c.TagDestination, GrossKg: c.GrossKg, CargoKg: c.CargoKg,
+			ChargeableKg: c.ChargeableKg, DeductedTareKg: c.DeductedTareKg, AllowanceUnverified: c.AllowanceUnverified, LimitKg: c.LimitKg,
+			LimitSource: c.LimitSource, By: c.By, At: c.At, EnteredAt: c.EnteredAt})
+	}
+	for _, r := range b.Reopens {
+		out.Reopens = append(out.Reopens, api.BuildUpReopen{No: r.No, Reason: r.Reason, By: r.By, At: r.At, EnteredAt: r.EnteredAt,
+			Tag: evidenceView(r.Tag), ClosedBy: r.ClosedBy, ClosedAt: r.ClosedAt})
+	}
+	if _, completed := b.Completed(); completed {
+		current := out.Completions[len(out.Completions)-1]
+		out.Completion = &current
 	}
 	return out
 }

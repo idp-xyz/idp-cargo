@@ -295,9 +295,8 @@ type LoadExecution struct {
 	released []int  // persisted holds released since, by index
 	resolved []int  // persisted discrepancies resolved since, by index
 	ended    []int  // persisted reworks ended since, by index
-	bu       [3]int // a build-up's ULDs, checks and weighings persisted (V2.122)
+	bu       [5]int // a build-up's ULDs, checks, weighings, completions and reopenings persisted (V2.122)
 	accepted []int  // persisted weighings accepted since, by index
-	done     bool   // a build-up's completion persisted
 	pending  []Event
 }
 
@@ -320,6 +319,7 @@ const (
 	eventServiceabilityCheckRecorded = "ServiceabilityCheckRecorded.v1"
 	eventBuildUpWeighed              = "BuildUpWeighed.v1"
 	eventBuildUpWeighingAccepted     = "BuildUpWeighingAccepted.v1"
+	eventBuildUpReopened             = "BuildUpReopened.v1"
 )
 
 var transportForm = regexp.MustCompile(`^[0-9A-Z][0-9A-Z /._-]{0,34}$`)
@@ -1390,7 +1390,18 @@ func (x *LoadExecution) lastChange() time.Time {
 	for _, v := range st.BuildUp.Weighings {
 		last = later(later(last, v.At), v.AcceptedAt)
 	}
+	for _, v := range st.BuildUp.Completions {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.Reopens {
+		last = later(last, v.At)
+	}
 	return last
+}
+
+// buildUpCounts are how many ULD records, checks, weighings, completions and reopenings a build-up holds.
+func buildUpCounts(b BuildUp) [5]int {
+	return [5]int{len(b.ULDs), len(b.Checks), len(b.Weighings), len(b.Completions), len(b.Reopens)}
 }
 
 func (x *LoadExecution) record(kind string, at time.Time, shipment ShipmentID, lot CargoLotID, item int, reason string) {
@@ -1443,8 +1454,11 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 		stamp(&b.Weighings[i].EnteredAt, b.Weighings[i].At)
 		stamp(&b.Weighings[i].AcceptEnteredAt, b.Weighings[i].AcceptedAt)
 	}
-	if b.Completion != nil {
-		stamp(&b.Completion.EnteredAt, b.Completion.At)
+	for i := range b.Completions {
+		stamp(&b.Completions[i].EnteredAt, b.Completions[i].At)
+	}
+	for i := range b.Reopens {
+		stamp(&b.Reopens[i].EnteredAt, b.Reopens[i].At)
 	}
 }
 
@@ -1458,7 +1472,7 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 	st.Reworks = append([]Rework(nil), st.Reworks...)
 	st.BuildUp = st.BuildUp.clone()
 	x := &LoadExecution{state: st, stored: [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)},
-		reworks: len(st.Reworks), bu: [3]int{len(st.BuildUp.ULDs), len(st.BuildUp.Checks), len(st.BuildUp.Weighings)}, done: st.BuildUp.Completion != nil}
+		reworks: len(st.Reworks), bu: buildUpCounts(st.BuildUp)}
 	bad := func(what string) (*LoadExecution, error) { return nil, fmt.Errorf("%w: %s", ErrInvalidExecution, what) }
 	if !identifier(string(st.TenantID)) || !identifier(string(st.ExecutionID)) || !identifier(string(st.ConsolidationID)) ||
 		(st.Kind != ExecutionTender && st.Kind != ExecutionStuffing && st.Kind != ExecutionBuildUp) || (st.Kind != ExecutionTender) != (st.LoadUnitNo > 0) ||
@@ -1467,10 +1481,18 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 		blank(st.OpenedBy) || st.OpenedAt.IsZero() {
 		return bad("identity")
 	}
-	if st.Kind == ExecutionBuildUp && (st.State == ExecutionClosed) != (st.BuildUp.Completion != nil) ||
+	_, completed := st.BuildUp.Completed()
+	b := st.BuildUp
+	if st.Kind == ExecutionBuildUp && (st.State == ExecutionClosed) != completed ||
 		st.Kind == ExecutionBuildUp && st.State == ExecutionClosed && st.CloseEvidence.Source != EvidenceULDTag ||
-		st.Kind != ExecutionBuildUp && (len(st.BuildUp.ULDs) > 0 || len(st.BuildUp.Checks) > 0 || len(st.BuildUp.Weighings) > 0 || st.BuildUp.Completion != nil) {
-		return bad("a build-up's records and its completion")
+		len(b.Reopens) > len(b.Completions) || len(b.Completions) > len(b.Reopens)+1 ||
+		st.Kind != ExecutionBuildUp && (len(b.ULDs) > 0 || len(b.Checks) > 0 || len(b.Weighings) > 0 || len(b.Completions) > 0) {
+		return bad("a build-up's records and its completions")
+	}
+	for i, c := range b.Completions {
+		if c.No != i+1 || i < len(b.Reopens) && b.Reopens[i].No != c.No {
+			return bad("a build-up's completions and their reopenings in order")
+		}
 	}
 	if st.Kind == ExecutionStuffing && st.State == ExecutionClosed && st.CloseEvidence.Source != EvidenceSeal {
 		return bad("a stuffing closed without its seal")
@@ -1647,13 +1669,14 @@ type ExecutionChanges struct {
 	Resolved      []LoadingDiscrepancy
 	Reworks       []Rework // opened since the execution was loaded
 	EndedReworks  []Rework // stored reworks that ended since
-	// a build-up's (V2.122): the ULDs, checks and weighings recorded since, the stored weighings accepted since, and the
-	// completion when it was made since
+	// a build-up's (V2.122): the ULDs, checks, weighings, completions and reopenings recorded since, and the stored
+	// weighings accepted since
 	BuildUpULDs []BuildUpULD
 	Checks      []ServiceabilityCheck
 	Weighings   []BuildUpWeighing
 	Accepted    []BuildUpWeighing
-	Completion  *BuildUpCompletion
+	Completions []BuildUpCompletion
+	Reopens     []BuildUpReopen
 }
 
 // Added returns what was written since the execution was loaded.
@@ -1676,10 +1699,7 @@ func (x *LoadExecution) Added() ExecutionChanges {
 	for _, i := range x.accepted {
 		c.Accepted = append(c.Accepted, b.Weighings[i])
 	}
-	if b.Completion != nil && !x.done {
-		done := *b.Completion
-		c.Completion = &done
-	}
+	c.Completions, c.Reopens = b.Completions[x.bu[3]:], b.Reopens[x.bu[4]:]
 	return c
 }
 
@@ -1689,7 +1709,7 @@ func (x *LoadExecution) Acknowledge() {
 	x.pending, x.released, x.resolved, x.ended, x.accepted = nil, nil, nil, nil, nil
 	x.stored = [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)}
 	x.reworks = len(st.Reworks)
-	x.bu, x.done = [3]int{len(st.BuildUp.ULDs), len(st.BuildUp.Checks), len(st.BuildUp.Weighings)}, st.BuildUp.Completion != nil
+	x.bu = buildUpCounts(st.BuildUp)
 }
 
 // HousePieces are a house's pieces in a tender as the carrier's evidence shows them.

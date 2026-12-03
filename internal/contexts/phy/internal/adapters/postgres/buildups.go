@@ -12,7 +12,7 @@ import (
 	phy "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
 )
 
-// A build-up's rows (V2.122): its ULD records, checks and weighings, and its completion.
+// A build-up's rows (V2.122): its ULD records, checks and weighings, its completions and their reopenings.
 
 type buildUpULDRow struct {
 	RecordNo         int       `json:"record_no"`
@@ -69,6 +69,7 @@ type buildUpWeighingRow struct {
 }
 
 type buildUpCompletionRow struct {
+	CompletionNo        int       `json:"completion_no"`
 	ULDRecordNo         int       `json:"uld_record_no"`
 	CheckNo             int       `json:"check_no"`
 	WeighingNo          int       `json:"weighing_no"`
@@ -89,29 +90,45 @@ type buildUpCompletionRow struct {
 	EnteredAt           time.Time `json:"entered_at"`
 }
 
-// buildUpSelect reads a build-up's rows as four JSON arrays, the completion as an array of at most one.
+type buildUpReopenRow struct {
+	CompletionNo    int       `json:"completion_no"`
+	Reason          string    `json:"reason"`
+	ReopenedBy      string    `json:"reopened_by"`
+	ReopenedAt      time.Time `json:"reopened_at"`
+	EnteredAt       time.Time `json:"entered_at"`
+	TagReference    string    `json:"tag_reference"`
+	TagSHA256       string    `json:"tag_sha256"`
+	TagOccurredAt   time.Time `json:"tag_occurred_at"`
+	ClosedBy        string    `json:"closed_by"`
+	ClosedAt        time.Time `json:"closed_at"`
+	ClosedEnteredAt time.Time `json:"closed_entered_at"`
+}
+
+// buildUpSelect reads a build-up's rows as five JSON arrays.
 const buildUpSelect = `SELECT
     (SELECT coalesce(json_agg(c ORDER BY c.record_no), '[]') FROM cargo_phy.build_up_uld c WHERE c.tenant_id=$1 AND c.execution_id=$2),
     (SELECT coalesce(json_agg(c ORDER BY c.check_no), '[]') FROM cargo_phy.build_up_check c WHERE c.tenant_id=$1 AND c.execution_id=$2),
     (SELECT coalesce(json_agg(c ORDER BY c.weighing_no), '[]') FROM cargo_phy.build_up_weighing c WHERE c.tenant_id=$1 AND c.execution_id=$2),
-    (SELECT coalesce(json_agg(c), '[]') FROM cargo_phy.build_up_completion c WHERE c.tenant_id=$1 AND c.execution_id=$2)`
+    (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_completion c WHERE c.tenant_id=$1 AND c.execution_id=$2),
+    (SELECT coalesce(json_agg(c ORDER BY c.completion_no), '[]') FROM cargo_phy.build_up_reopen c WHERE c.tenant_id=$1 AND c.execution_id=$2)`
 
 // readBuildUp reads a build-up's records into st; another kind has none.
 func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) error {
 	if st.Kind != phy.ExecutionBuildUp {
 		return nil
 	}
-	var uldJSON, checkJSON, weighingJSON, completionJSON []byte
+	var uldJSON, checkJSON, weighingJSON, completionJSON, reopenJSON []byte
 	if err := q.QueryRow(ctx, buildUpSelect, string(st.TenantID), string(st.ExecutionID)).Scan(&uldJSON, &checkJSON, &weighingJSON,
-		&completionJSON); err != nil {
+		&completionJSON, &reopenJSON); err != nil {
 		return err
 	}
 	var ulds []buildUpULDRow
 	var checks []buildUpCheckRow
 	var weighings []buildUpWeighingRow
 	var completions []buildUpCompletionRow
+	var reopens []buildUpReopenRow
 	if err := errors.Join(json.Unmarshal(uldJSON, &ulds), json.Unmarshal(checkJSON, &checks), json.Unmarshal(weighingJSON, &weighings),
-		json.Unmarshal(completionJSON, &completions)); err != nil {
+		json.Unmarshal(completionJSON, &completions), json.Unmarshal(reopenJSON, &reopens)); err != nil {
 		return err
 	}
 	b := &st.BuildUp
@@ -137,18 +154,23 @@ func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) 
 			AcceptedAt: utc(r.AcceptedAt), AcceptEnteredAt: utc(r.AcceptEnteredAt), AcceptReason: r.AcceptReason})
 	}
 	for _, r := range completions {
-		c := phy.BuildUpCompletion{ULDNo: r.ULDRecordNo, CheckNo: r.CheckNo, WeighingNo: r.WeighingNo, ContourPassed: r.ContourPassed, Contour: r.Contour, PositionPending: r.PositionPending,
+		b.Completions = append(b.Completions, phy.BuildUpCompletion{No: r.CompletionNo, ULDNo: r.ULDRecordNo, CheckNo: r.CheckNo, WeighingNo: r.WeighingNo, ContourPassed: r.ContourPassed, Contour: r.Contour, PositionPending: r.PositionPending,
 			SecuritySeal: r.SecuritySeal, TagDestination: r.TagDestination, GrossKg: r.GrossKg, CargoKg: r.CargoKg, ChargeableKg: r.ChargeableKg,
 			DeductedTareKg: r.DeductedTareKg, AllowanceUnverified: r.AllowanceUnverified, LimitKg: r.LimitKg, LimitSource: r.LimitSource,
-			By: r.CompletedBy, At: utc(r.CompletedAt), EnteredAt: utc(r.EnteredAt)}
-		b.Completion = &c
+			By: r.CompletedBy, At: utc(r.CompletedAt), EnteredAt: utc(r.EnteredAt)})
+	}
+	for _, r := range reopens {
+		b.Reopens = append(b.Reopens, phy.BuildUpReopen{No: r.CompletionNo, Reason: r.Reason, By: r.ReopenedBy, At: utc(r.ReopenedAt),
+			EnteredAt: utc(r.EnteredAt), Tag: phy.Evidence{Source: phy.EvidenceULDTag, Reference: r.TagReference, SHA256: r.TagSHA256,
+				OccurredAt: utc(r.TagOccurredAt)}, ClosedBy: r.ClosedBy, ClosedAt: utc(r.ClosedAt), ClosedEnteredAt: utc(r.ClosedEnteredAt)})
 	}
 	return nil
 }
 
 // writeBuildUp writes what a command recorded on a build-up since it was loaded: ULD records, checks, weighings, the
-// acceptance of a stored weighing, and the completion. It runs before the execution's row is updated, so that the close
-// finds its completion (check_build_up_execution) and the completion finds the build-up still LOADING.
+// acceptance of a stored weighing, a reopening and a completion. It runs before the execution's row is updated, so that
+// the close finds its completion (check_build_up_execution) and the completion finds the build-up still LOADING, and the
+// reopening finds it still CLOSED and the change to LOADING finds the reopening.
 func writeBuildUp(ctx context.Context, q bentopg.Executor, x *phy.LoadExecution) error {
 	st := x.State()
 	if st.Kind != phy.ExecutionBuildUp {
@@ -195,18 +217,26 @@ func writeBuildUp(ctx context.Context, q bentopg.Executor, x *phy.LoadExecution)
 			return fmt.Errorf("%w: weighing %d of %s", bentorepo.ErrConflict, w.No, id)
 		}
 	}
-	if d := c.Completion; d != nil {
+	for _, r := range c.Reopens {
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_reopen (tenant_id,execution_id,completion_no,reason,reopened_by,reopened_at,entered_at,
+            tag_reference,tag_sha256,tag_occurred_at,closed_by,closed_at,closed_entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+			tenant, id, r.No, r.Reason, r.By, r.At, r.EnteredAt, r.Tag.Reference, orNull(r.Tag.SHA256), r.Tag.OccurredAt, r.ClosedBy, r.ClosedAt,
+			r.ClosedEnteredAt); err != nil {
+			return err
+		}
+	}
+	for _, d := range c.Completions {
 		var limit any
 		if d.LimitKg > 0 {
 			limit = d.LimitKg
 		}
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_completion (tenant_id,execution_id,uld_record_no,check_no,weighing_no,contour_passed,
             contour,position_pending,security_seal,tag_destination,gross_kg,cargo_kg,chargeable_kg,deducted_tare_kg,allowance_unverified,limit_kg,
-            limit_source,completed_by,completed_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+            limit_source,completed_by,completed_at,entered_at,completion_no)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
 			tenant, id, d.ULDNo, d.CheckNo, d.WeighingNo, d.ContourPassed, orNull(d.Contour), d.PositionPending, orNull(d.SecuritySeal),
 			d.TagDestination, d.GrossKg, d.CargoKg, d.ChargeableKg, d.DeductedTareKg, d.AllowanceUnverified, limit, orNull(d.LimitSource),
-			d.By, d.At, d.EnteredAt); err != nil {
+			d.By, d.At, d.EnteredAt, d.No); err != nil {
 			return err
 		}
 	}

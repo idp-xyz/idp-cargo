@@ -112,6 +112,7 @@ func (w BuildUpWeighing) Open() bool { return w.Variance && w.AcceptedAt.IsZero(
 // with its source. It names what it read: the ULD record, the check and the weighing. It checks the ULD itself only:
 // the booking's whole allowance is the booking's load plan's (the owner's decision of 2026-12-03, 验收标准 八.3).
 type BuildUpCompletion struct {
+	No                  int // 1 for the first completion, the next after each reopening (V2.122, 改装)
 	ULDNo               int
 	CheckNo             int
 	WeighingNo          int
@@ -132,22 +133,44 @@ type BuildUpCompletion struct {
 	EnteredAt           time.Time
 }
 
-// BuildUp is a build-up's own records.
+// BuildUpReopen is a completed ULD reopened before it is handed over, to be reworked (改装; the owner's decision of
+// 2026-12-03, 验收标准 八.3a 7): the completion it reopens (No), why, who and when; the ULD tag that closed the build-up
+// and who closed it, kept here as the execution's close facts are cleared. The completion and the weighing it named stay
+// as history: they no longer hold for the ULD's content once it changes, and the ULD is weighed and completed again.
+type BuildUpReopen struct {
+	No              int
+	Reason          string
+	By              string
+	At              time.Time
+	EnteredAt       time.Time
+	Tag             Evidence
+	ClosedBy        string
+	ClosedAt        time.Time
+	ClosedEnteredAt time.Time
+}
+
+// BuildUp is a build-up's own records: its completions in order, each but the current one reopened by the reopening of
+// the same number.
 type BuildUp struct {
-	ULDs       []BuildUpULD
-	Checks     []ServiceabilityCheck
-	Weighings  []BuildUpWeighing
-	Completion *BuildUpCompletion
+	ULDs        []BuildUpULD
+	Checks      []ServiceabilityCheck
+	Weighings   []BuildUpWeighing
+	Completions []BuildUpCompletion
+	Reopens     []BuildUpReopen
 }
 
 func (b BuildUp) clone() BuildUp {
-	out := BuildUp{ULDs: append([]BuildUpULD(nil), b.ULDs...), Checks: append([]ServiceabilityCheck(nil), b.Checks...),
-		Weighings: append([]BuildUpWeighing(nil), b.Weighings...)}
-	if b.Completion != nil {
-		c := *b.Completion
-		out.Completion = &c
+	return BuildUp{ULDs: append([]BuildUpULD(nil), b.ULDs...), Checks: append([]ServiceabilityCheck(nil), b.Checks...),
+		Weighings: append([]BuildUpWeighing(nil), b.Weighings...), Completions: append([]BuildUpCompletion(nil), b.Completions...),
+		Reopens: append([]BuildUpReopen(nil), b.Reopens...)}
+}
+
+// Completed is the completion in force: the latest, unless it was reopened.
+func (b BuildUp) Completed() (BuildUpCompletion, bool) {
+	if n := len(b.Completions); n > len(b.Reopens) {
+		return b.Completions[n-1], true
 	}
-	return out
+	return BuildUpCompletion{}, false
 }
 
 // ULD is the ULD in force; Check and Weighing the latest.
@@ -578,18 +601,51 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, lo
 			}
 		}
 		s, _ := b.Check()
-		done = BuildUpCompletion{ULDNo: u.No, CheckNo: s.No, WeighingNo: w.No, ContourPassed: in.ContourPassed, Contour: in.Contour, PositionPending: in.PositionPending, SecuritySeal: in.SecuritySeal,
+		done = BuildUpCompletion{No: len(b.Completions) + 1, ULDNo: u.No, CheckNo: s.No, WeighingNo: w.No, ContourPassed: in.ContourPassed, Contour: in.Contour, PositionPending: in.PositionPending, SecuritySeal: in.SecuritySeal,
 			TagDestination: in.TagDestination, GrossKg: w.GrossKg, CargoKg: cargo, ChargeableKg: w.GrossKg - deducted - nets, DeductedTareKg: deducted,
 			AllowanceUnverified: unverified, LimitKg: limitKg, LimitSource: source, By: by, At: at.UTC()}
 	}
 	if len(why) > 0 {
 		return fmt.Errorf("%w: %s", ErrBuildUpIncomplete, strings.Join(why, "; "))
 	}
-	x.state.BuildUp.Completion = &done
+	x.state.BuildUp.Completions = append(x.state.BuildUp.Completions, done)
 	tag := in.Tag
 	tag.Source, tag.Reference, tag.OccurredAt = EvidenceULDTag, u.Number, tag.OccurredAt.UTC()
 	x.state.State, x.state.ClosedBy, x.state.ClosedAt, x.state.CloseEvidence = ExecutionClosed, by, at.UTC(), tag
 	x.record(eventLoadExecutionClosed, at, "", "", 0, "")
+	return nil
+}
+
+// ReopenBuildUp reopens a completed ULD that is not handed over, to rework it (改装; 验收标准 八.2, 八.3a 7): the build-up
+// is LOADING again, loaded and unloaded (weighed) as before its completion, then weighed and completed again; its
+// completion and the weighing it named stay as history, and the ULD tag and who closed the build-up move into the
+// reopening's record. The consolidation c is CLOSED; the reason is text of at most 500 characters; nothing of the
+// ULD's has gone to the carrier.
+func (x *LoadExecution) ReopenBuildUp(c *Consolidation, reason, by string, at time.Time) error {
+	if x.state.Kind != ExecutionBuildUp || c == nil || c.ID() != x.state.ConsolidationID {
+		return fmt.Errorf("%w: only a build-up is reopened for rework, with its consolidation", ErrInvalidExecution)
+	}
+	done, completed := x.state.BuildUp.Completed()
+	if x.state.State != ExecutionClosed || !completed {
+		return fmt.Errorf("%w: only a completed ULD is reopened for rework, this one is %s", ErrInvalidTransition, x.state.State)
+	}
+	if s := c.Current().State; s != StateClosed {
+		return fmt.Errorf("%w: the consolidation is %s; a ULD of a CLOSED one is reworked", ErrInvalidTransition, s)
+	}
+	if len(x.state.CarrierEvidence) > 0 {
+		return fmt.Errorf("%w: the ULD has gone to the carrier; it is taken back, not reworked", ErrInvalidTransition)
+	}
+	if !text(reason) {
+		return fmt.Errorf("%w: reopening a ULD for rework needs a reason (500 characters)", ErrInvalidBuildUp)
+	}
+	if err := x.changeable(by, at); err != nil {
+		return err
+	}
+	st := &x.state
+	st.BuildUp.Reopens = append(st.BuildUp.Reopens, BuildUpReopen{No: done.No, Reason: reason, By: by, At: at.UTC(), Tag: st.CloseEvidence,
+		ClosedBy: st.ClosedBy, ClosedAt: st.ClosedAt, ClosedEnteredAt: st.ClosedEnteredAt})
+	st.State, st.ClosedBy, st.ClosedAt, st.ClosedEnteredAt, st.CloseEvidence = ExecutionLoading, "", time.Time{}, time.Time{}, Evidence{}
+	x.record(eventBuildUpReopened, at, "", "", done.No, "")
 	return nil
 }
 

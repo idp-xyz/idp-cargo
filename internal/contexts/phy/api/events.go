@@ -47,6 +47,7 @@ const (
 	ServiceabilityCheckRecorded = "ServiceabilityCheckRecorded.v1"
 	BuildUpWeighed              = "BuildUpWeighed.v1"
 	BuildUpWeighingAccepted     = "BuildUpWeighingAccepted.v1"
+	BuildUpReopened             = "BuildUpReopened.v1" // the item is the completion reopened
 )
 
 // EventPayload is the JSON payload of every PHY event: identifiers only, never names, addresses, contacts, goods

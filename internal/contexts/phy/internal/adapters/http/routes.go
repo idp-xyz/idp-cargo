@@ -102,6 +102,8 @@ func Register(r *httpapi.Routes, s Service) {
 		"Accept the latest weighing's weight discrepancy with a reason"), s.AcceptBuildUpWeighing)
 	httpapi.Command(r, k, act(x+"/build-up/complete", "CompleteBuildUp", api.ActionCompleteBuildUp,
 		"Complete the build-up: the contour, position, seal and tag; refused with every reason it stays a draft"), s.CompleteBuildUp)
+	httpapi.Command(r, k, act(x+"/build-up/reopen", "ReopenBuildUp", api.ActionReopenBuildUp,
+		"Reopen a completed ULD not handed over, to rework it; weighed and completed again"), s.ReopenBuildUp)
 	httpapi.Query(r, k, read("/v1/discrepancies", "ListOpenDiscrepancies", "Open discrepancies of a consolidation or a shipment"), s.ListOpenDiscrepancies)
 
 	// PHY's settings (V2.120): the tolerances of its weighing checks; proposing, cancelling and approving by name only

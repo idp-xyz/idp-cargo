@@ -9291,6 +9291,18 @@
               }
             ]
           },
+          "completions": {
+            "items": {
+              "$ref": "#/components/schemas/phy.BuildUpCompletion"
+            },
+            "type": "array"
+          },
+          "reopens": {
+            "items": {
+              "$ref": "#/components/schemas/phy.BuildUpReopen"
+            },
+            "type": "array"
+          },
           "ulds": {
             "items": {
               "$ref": "#/components/schemas/phy.BuildUpULD"
@@ -9352,6 +9364,10 @@
           "limit_source": {
             "type": "string"
           },
+          "no": {
+            "format": "int64",
+            "type": "integer"
+          },
           "position_pending": {
             "type": "boolean"
           },
@@ -9360,6 +9376,40 @@
           },
           "tag_destination": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.BuildUpReopen": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "closed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "closed_by": {
+            "type": "string"
+          },
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "tag": {
+            "$ref": "#/components/schemas/phy.Evidence"
           }
         },
         "type": "object"
@@ -28084,6 +28134,95 @@
         ],
         "x-calls": "CompleteBuildUp",
         "x-permission": "phy:CompleteBuildUp"
+      }
+    },
+    "/v1/load-executions/{execution_id}/build-up/reopen": {
+      "post": {
+        "operationId": "phy.ReopenBuildUp",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Reopen a completed ULD not handed over, to rework it; weighed and completed again",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ReopenBuildUp",
+        "x-permission": "phy:ReopenBuildUp"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/uld": {
