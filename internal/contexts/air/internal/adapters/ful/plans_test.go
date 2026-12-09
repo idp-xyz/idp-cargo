@@ -16,6 +16,10 @@ func (s stub) GetAirOperationPlan(context.Context, fulapi.GetShipmentPlanSnapsho
 	return fulapi.AirOperationPlan{}, s.err
 }
 
+func (s stub) GetAirEvidenceCurrency(context.Context, fulapi.GetShipmentPlanSnapshot) (fulapi.OceanEvidenceCurrency, error) {
+	return fulapi.OceanEvidenceCurrency{}, s.err
+}
+
 // FUL's errors reach AIR's caller in AIR's own kinds, never FUL's: a shipment FUL does not know or a question it
 // rejects is an unknown shipment, any other kind is text, and what is not FUL's passes unchanged.
 func TestPlanErrorsAreAIRs(t *testing.T) {

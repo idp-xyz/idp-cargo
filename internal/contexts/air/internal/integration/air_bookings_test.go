@@ -86,6 +86,10 @@ func TestOneMasterLinksTwoBookingsOnPostgres(t *testing.T) {
             WHERE tenant_id=$1 AND movement_id='AM-1'`, `INSERT INTO cargo_air.flight_segment (tenant_id,movement_id,link_no,line_no,segment_no,flight,
             from_code,from_iata,to_code,to_iata,etd) SELECT $1,'AM-1',max(link_no),1,1,'MU587','CNPVG','PVG','USJFK','JFK',now() FROM cargo_air.booking_link
             WHERE tenant_id=$1 AND movement_id='AM-1'`}, "23514 booking_link_order"},
+		"a ULD added to a house later (V2.130)": {[]string{`INSERT INTO cargo_air.house_waybill_uld (tenant_id,movement_id,entry_no,uld_no,execution_id,
+            uld_number,tare_kg,nets_kg,gross_kg,cargo_kg,chargeable_kg,weight_covers,uld_pieces,house_pieces,house_weight) SELECT tenant_id,movement_id,
+            entry_no,1,'X-1','PMC12345MU',110,10,500,380,380,true,6,1,0 FROM cargo_air.house_waybill WHERE tenant_id=$1 AND movement_id='AM-1'
+            AND shipment_id='SH-1'`}, "23514 house_waybill_uld_with_entry"},
 		"a flight segment added to a link later": {[]string{`INSERT INTO cargo_air.flight_segment (tenant_id,movement_id,link_no,line_no,segment_no,
             flight,from_code,from_iata,to_code,to_iata,etd) SELECT $1,'AM-1',max(link_no),1,9,'MU999','CNPVG','PVG','USJFK','JFK',now()
             FROM cargo_air.booking_link WHERE tenant_id=$1 AND movement_id='AM-1'`}, "23514 flight_segment_with_link"},

@@ -37,6 +37,12 @@ func handedOverDay(t *testing.T) (*planDay, *LoadPlanConfirmation) {
 func TestPacksAreTakenBackFromAULDTheAirlineHolds(t *testing.T) {
 	d, p := handedOverDay(t)
 	x1, l1 := d.xs["X-1"], d.lots["L-1"]
+	done, _ := x1.State().BuildUp.Completed()
+	// V2.130 (八.6e): the ULD as the master takes it, its nets alone, its chargeable weight on its weighing
+	if u, ok := x1.CompletedULD(); !ok || !u.WeightCovers || u.CargoKg != 2000 || u.NetsKg != 15 || u.ChargeableKg != done.ChargeableKg ||
+		u.HandedOverAt.IsZero() {
+		t.Fatalf("the completed ULD: %+v %t", u, ok)
+	}
 	if err := x1.UnloadWeighed(1, 2, kg(700), p3Floor, ReversalUnstuffed, ev("BACK-0", at6), l1, "ops", at6); !errors.Is(err, ErrNotLoading) {
 		t.Fatalf("unstuffed from a ULD the airline holds: %v", err)
 	}
@@ -48,6 +54,9 @@ func TestPacksAreTakenBackFromAULDTheAirlineHolds(t *testing.T) {
 	}
 	if w, covers := x1.EffectiveWeight(); covers || w.CargoKg != 2000 || x1.EstimatedCargo() != 1_300_000 {
 		t.Fatalf("the weighing after a take-back: %+v %t %d", w, covers, x1.EstimatedCargo())
+	}
+	if u, _ := x1.CompletedULD(); u.WeightCovers {
+		t.Fatal("the master takes a weighing that packs came off after")
 	}
 	check := CheckLoadPlan(d.input(bk1, nil))
 	blocked(t, check, "packs were taken back from the ULD of unit 1, which the airline holds: its re-weighing is recorded",
@@ -74,12 +83,20 @@ func TestPacksAreTakenBackFromAULDTheAirlineHolds(t *testing.T) {
 	if w, covers := x1.EffectiveWeight(); !covers || w.ReweighingNo != 1 || w.CargoKg != 1400 || w.GrossKg != 1525 {
 		t.Fatalf("the re-weighing is the ULD's weight: %+v %t", w, covers)
 	}
+	// 八.6e: its variance not accepted, the master does not take it; its chargeable weight is on the re-weighing (1,525 kg less
+	// the 110 kg tare and the 15 kg nets)
+	if u, _ := x1.CompletedULD(); u.WeightCovers || u.ChargeableKg != 1400 || u.ReweighingNo != 1 || u.Pieces != 4 {
+		t.Fatalf("a re-weighing with its variance open: %+v", u)
+	}
 	blocked(t, CheckLoadPlan(d.input(bk1, nil)), "re-weighing 1 of the ULD of unit 1 finds 1400 kg of cargo against 1300 kg expected")
 	if err = x1.AcceptULDReweighing(1, "", "sup", at6); !errors.Is(err, ErrInvalidBuildUp) {
 		t.Fatalf("accepted without a reason: %v", err)
 	}
 	if err = x1.AcceptULDReweighing(1, "the airline's certified scale", "sup", at6); err != nil {
 		t.Fatal(err)
+	}
+	if u, _ := x1.CompletedULD(); !u.WeightCovers {
+		t.Fatal("the re-weighing's variance accepted, the master takes it")
 	}
 	// the two cartons tendered loose: the plan is whole again, on the re-weighing
 	xt, err := OpenLoadExecution("T", "X-T", d.c, ExecutionTender, warehouse, "ops", at7)
@@ -462,5 +479,23 @@ func TestCartonsNeverHandedOverAreNotTakenBack(t *testing.T) {
 	}
 	if err := x1.UnloadWeighed(2, 2, kg(700), p3Floor, ReversalMisloaded, ev("OFF-3", at8), l1, "ops", at8); err != nil {
 		t.Fatalf("misloaded: %v", err)
+	}
+}
+
+// V2.130 (八.6e 2): a completed ULD reaches the master before it is handed over; a ULD reopened reaches it no more.
+func TestACompletedULDReachesTheMasterBeforeItsHandOver(t *testing.T) {
+	d := newPlanDay(t, map[ShipmentID]int64{"SH-1": 2000, "SH-2": 2000})
+	x1 := d.xs["X-1"]
+	if u, ok := x1.CompletedULD(); !ok || !u.WeightCovers || !u.HandedOverAt.IsZero() {
+		t.Fatalf("completed, not handed over: %+v %t", u, ok)
+	}
+	if err := x1.HandOverULD(d.c, ev("RCPT-1", at5), "ops", at5); err != nil {
+		t.Fatal(err)
+	}
+	if err := x1.TakeBackULD(d.c, "the flight is cancelled", ev("RET-1", at6), "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	if u, ok := x1.CompletedULD(); ok {
+		t.Fatalf("a ULD returned and reopened: %+v", u)
 	}
 }

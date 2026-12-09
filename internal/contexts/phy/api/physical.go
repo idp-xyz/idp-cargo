@@ -852,14 +852,36 @@ type TenderEvidence struct {
 	// first reported; Departed, Arrived and Offloaded are their sums. A flight is its transport as reported, an air flight
 	// with its date (MU587/02DEC). Offloaded counts offloads per flight: the same pieces offloaded from two flights count
 	// twice (V2.124).
-	Flights           []FlightPieces
-	Lines             []LoadLine
-	ClosedAt          time.Time
-	CloseEvidence     Evidence
-	HandedOverAt      time.Time `json:",omitzero"` // a BUILD_UP's hand-over to the airline (V2.124); zero before it
-	Reworks           []Rework  // of a stuffing, with the broken seals; a stuffing in REWORK has no close evidence
+	Flights       []FlightPieces
+	Lines         []LoadLine
+	ClosedAt      time.Time
+	CloseEvidence Evidence
+	HandedOverAt  time.Time `json:",omitzero"` // a BUILD_UP's hand-over to the airline (V2.124); zero before it
+	// ULD is a handed-over BUILD_UP's ULD as the master takes it (V2.130; 验收标准 八.6, 八.6c 1); nil otherwise.
+	ULD               *TenderULD `json:",omitempty"`
+	Reworks           []Rework   // of a stuffing, with the broken seals; a stuffing in REWORK has no close evidence
 	CarrierEvidence   []CarrierEvidence
 	OpenDiscrepancies []LoadingDiscrepancy
+}
+
+// TenderULD is a completed ULD (V2.130; 八.6e): its number, type and owner, its tare and nets, the gross weighed with them
+// and the cargo weight in force (the latest re-weighing, else the completion's weighing), its chargeable weight on that
+// weighing (the gross less the deducted tare and the nets), whether that weighing covers its content (no packs came off
+// after it, no re-weighing's variance open), and its live pieces of every house. Absent while the ULD is being built,
+// reopened or reworked.
+type TenderULD struct {
+	Number       string
+	Type         string
+	Owner        string
+	TareKg       int64
+	NetsKg       int64
+	GrossKg      int64
+	CargoKg      int64
+	ChargeableKg int64
+	WeightCovers bool
+	Pieces       int64
+	CompletionNo int
+	ReweighingNo int `json:",omitempty"`
 }
 
 // FlightPieces are a shipment's pieces on one flight or voyage of a tender, as the carrier's evidence shows them.

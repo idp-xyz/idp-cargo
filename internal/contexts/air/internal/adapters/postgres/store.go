@@ -83,6 +83,7 @@ type (
 		Basis                  string    `json:"basis"`
 		EvidenceVersion        int       `json:"evidence_version"`
 		SecurityStatus         string    `json:"security_status"`
+		OpenULDPieces          int64     `json:"open_uld_pieces"`
 		StartKind              string    `json:"start_kind"`
 		PredecessorNo          int       `json:"predecessor_no"`
 		AssociatedBy           string    `json:"associated_by"`
@@ -117,6 +118,25 @@ type (
 		Method      string    `json:"method"`
 		Reference   string    `json:"reference"`
 		ScreenedAt  time.Time `json:"screened_at"`
+	}
+	uldRow struct {
+		EntryNo          int    `json:"entry_no"`
+		ExecutionID      string `json:"execution_id"`
+		Number           string `json:"uld_number"`
+		Type             string `json:"uld_type"`
+		Owner            string `json:"uld_owner"`
+		TareKg           int64  `json:"tare_kg"`
+		NetsKg           int64  `json:"nets_kg"`
+		GrossKg          int64  `json:"gross_kg"`
+		CargoKg          int64  `json:"cargo_kg"`
+		ChargeableKg     int64  `json:"chargeable_kg"`
+		WeightCovers     bool   `json:"weight_covers"`
+		Pieces           int64  `json:"uld_pieces"`
+		HousePieces      int64  `json:"house_pieces"`
+		HouseWeightUnit  string `json:"house_weight_unit"`
+		HouseWeightValue int64  `json:"house_weight"`
+		HouseVolumeUnit  string `json:"house_volume_unit"`
+		HouseVolumeValue int64  `json:"house_volume"`
 	}
 	docFactsRow struct {
 		VersionNo   int       `json:"version_no"`
@@ -192,18 +212,18 @@ func readMovement(ctx context.Context, q queryRower, tenant air.TenantID, id air
 	var cancelReason, cancelledBy *string
 	var cancelledAt *time.Time
 	var revision int64
-	var links, segments, unlinks, entries, parts, screenings, docs []byte
+	var links, segments, unlinks, entries, parts, screenings, ulds, docs []byte
 	err := q.QueryRow(ctx, `SELECT m.consolidation_id, m.operating_legal_entity_id, m.airline_party_id, m.airline_party_revision, m.airline_designator,
         m.awb_prefix, m.origin_code, m.origin_iata, m.destination_code, m.destination_iata, m.location_edition, m.state, m.mawb_number, m.mawb_status,
         m.mawb_booking_id, m.mawb_capacity_version, m.cancel_reason, m.cancelled_by, m.cancelled_at, m.revision, `+
 		child("booking_link", "x.link_no")+`, `+child("flight_segment", "x.link_no, x.line_no, x.segment_no")+`, `+child("booking_unlink", "x.unlink_no")+`, `+
 		child("house_waybill", "x.entry_no")+`, `+
 		child("house_waybill_part", "x.entry_no, x.part_no")+`, `+child("house_waybill_screening", "x.entry_no, x.screening_no")+`, `+
-		child("air_doc_facts_version", "x.version_no")+`
+		child("house_waybill_uld", "x.entry_no, x.uld_no")+`, `+child("air_doc_facts_version", "x.version_no")+`
       FROM cargo_air.air_movement m WHERE m.tenant_id=$1 AND m.movement_id=$2`, string(tenant), string(id)).Scan(
 		&st.ConsolidationID, &st.LegalEntityID, &st.Airline.PartyID, &st.Airline.PartyRevision, &st.Airline.Designator, &st.Airline.AWBPrefix,
 		&originCode, &originIATA, &destCode, &destIATA, &st.Edition, &state, &st.MAWB.Number, &mawbStatus, &st.MAWB.BookingID, &st.MAWB.CapacityVersion,
-		&cancelReason, &cancelledBy, &cancelledAt, &revision, &links, &segments, &unlinks, &entries, &parts, &screenings, &docs)
+		&cancelReason, &cancelledBy, &cancelledAt, &revision, &links, &segments, &unlinks, &entries, &parts, &screenings, &ulds, &docs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, fmt.Errorf("%w: movement %s", bentorepo.ErrNotFound, id)
 	}
@@ -216,10 +236,11 @@ func readMovement(ctx context.Context, q queryRower, tenant air.TenantID, id air
 	var er []entryRow
 	var pr []partRow
 	var xr []screeningRow
+	var ur2 []uldRow
 	var dr []docFactsRow
 	if err = errors.Join(json.Unmarshal(links, &lr), json.Unmarshal(segments, &sr), json.Unmarshal(unlinks, &ur), json.Unmarshal(entries, &er),
 		json.Unmarshal(parts, &pr),
-		json.Unmarshal(screenings, &xr), json.Unmarshal(docs, &dr)); err != nil {
+		json.Unmarshal(screenings, &xr), json.Unmarshal(ulds, &ur2), json.Unmarshal(docs, &dr)); err != nil {
 		return nil, 0, err
 	}
 	st.Origin, st.Destination = airport(originCode, originIATA), airport(destCode, destIATA)
@@ -251,7 +272,8 @@ func readMovement(ctx context.Context, q queryRower, tenant air.TenantID, id air
 		entry := air.Entry{No: e.EntryNo, ShipmentID: e.ShipmentID, HAWB: e.HAWB, FULRevision: e.FULRevision, PlanVersion: e.PlanVersion,
 			Window: kernel.ValidityInterval{From: utc(e.WindowFrom), Until: utc(e.WindowUntil)},
 			Facts: air.Facts{Pieces: e.Pieces, GrossWeight: quantity(e.GrossWeightUnit, e.GrossWeight), Volume: quantity(e.VolumeUnit, e.Volume),
-				ChargeableGrams: e.ChargeableGrams, Rule: e.ChargeableRule, Basis: e.Basis, Evidence: e.EvidenceVersion, Security: e.SecurityStatus},
+				ChargeableGrams: e.ChargeableGrams, Rule: e.ChargeableRule, Basis: e.Basis, Evidence: e.EvidenceVersion, Security: e.SecurityStatus,
+				OpenULDPieces: e.OpenULDPieces},
 			BookingID: e.CarrierBookingID, CapacityVersion: e.CarrierCapacityVersion, Line: e.CarrierLine,
 			Start: e.StartKind, Predecessor: e.PredecessorNo, By: e.AssociatedBy, At: utc(e.AssociatedAt), EnteredAt: utc(e.EnteredAt), End: e.EndKind,
 			EndedBy: e.EndedBy, EndedAt: utc(e.EndedAt), EndEnteredAt: utc(e.EndEnteredAt), Successor: e.SuccessorNo}
@@ -266,6 +288,14 @@ func readMovement(ctx context.Context, q queryRower, tenant air.TenantID, id air
 			if x.EntryNo == e.EntryNo {
 				entry.Facts.Screenings = append(entry.Facts.Screenings, air.Screening{LotID: x.LotID, Outcome: x.Outcome, Screener: x.Screener,
 					Method: x.Method, Reference: x.Reference, ScreenedAt: utc(x.ScreenedAt)})
+			}
+		}
+		for _, u := range ur2 {
+			if u.EntryNo == e.EntryNo {
+				entry.Facts.ULDs = append(entry.Facts.ULDs, air.HouseULD{ExecutionID: u.ExecutionID, Number: u.Number, Type: u.Type, Owner: u.Owner,
+					TareKg: u.TareKg, NetsKg: u.NetsKg, GrossKg: u.GrossKg, CargoKg: u.CargoKg, ChargeableKg: u.ChargeableKg, WeightCovers: u.WeightCovers,
+					Pieces: u.Pieces, HousePieces: u.HousePieces, HouseWeight: quantity(u.HouseWeightUnit, u.HouseWeightValue),
+					HouseVolume: quantity(u.HouseVolumeUnit, u.HouseVolumeValue)})
 			}
 		}
 		st.Entries = append(st.Entries, entry)
@@ -381,12 +411,12 @@ func (s MovementStore) writeAdded(ctx context.Context, q bentopg.Executor, m *ai
 		err := exec(`INSERT INTO cargo_air.house_waybill (tenant_id,movement_id,entry_no,shipment_id,hawb,ful_revision,plan_version,window_from,window_until,
             pieces,gross_weight_unit,gross_weight,volume_unit,volume,chargeable_grams,chargeable_rule,basis,start_kind,predecessor_no,associated_by,
             associated_at,entered_at,end_kind,ended_by,ended_at,end_entered_at,successor_no,evidence_version,security_status,carrier_booking_id,
-            carrier_capacity_version,carrier_line)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)`,
+            carrier_capacity_version,carrier_line,open_uld_pieces)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)`,
 			e.No, e.ShipmentID, e.HAWB, e.FULRevision, e.PlanVersion, e.Window.From, orNull(e.Window.Until), f.Pieces, string(f.GrossWeight.Unit),
 			f.GrossWeight.Amount, orNull(string(f.Volume.Unit)), orNull(f.Volume.Amount), f.ChargeableGrams, f.Rule, f.Basis, e.Start, orNull(e.Predecessor),
 			e.By, e.At, e.EnteredAt, orNull(e.End), orNull(e.EndedBy), orNull(e.EndedAt), orNull(e.EndEnteredAt), orNull(e.Successor), f.Evidence,
-			orNull(f.Security), orNull(e.BookingID), orNull(e.CapacityVersion), orNull(e.Line))
+			orNull(f.Security), orNull(e.BookingID), orNull(e.CapacityVersion), orNull(e.Line), f.OpenULDPieces)
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "house_waybill_one_live" || pgErr.ConstraintName == "house_waybill_live_hawb") {
 			return fmt.Errorf("%w: %s is associated with another movement", air.ErrAlreadyAssociated, e.ShipmentID)
@@ -406,6 +436,15 @@ func (s MovementStore) writeAdded(ctx context.Context, q bentopg.Executor, m *ai
 			if err := exec(`INSERT INTO cargo_air.house_waybill_screening (tenant_id,movement_id,entry_no,screening_no,lot_id,outcome,screener,method,
                 reference,screened_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, e.No, i+1, x.LotID, x.Outcome, x.Screener, x.Method, x.Reference,
 				x.ScreenedAt); err != nil {
+				return err
+			}
+		}
+		for i, u := range f.ULDs {
+			if err := exec(`INSERT INTO cargo_air.house_waybill_uld (tenant_id,movement_id,entry_no,uld_no,execution_id,uld_number,uld_type,uld_owner,tare_kg,
+                nets_kg,gross_kg,cargo_kg,chargeable_kg,weight_covers,uld_pieces,house_pieces,house_weight_unit,house_weight,house_volume_unit,house_volume)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`, e.No, i+1, u.ExecutionID, u.Number, orNull(u.Type),
+				orNull(u.Owner), u.TareKg, u.NetsKg, u.GrossKg, u.CargoKg, u.ChargeableKg, u.WeightCovers, u.Pieces, u.HousePieces,
+				orNull(string(u.HouseWeight.Unit)), u.HouseWeight.Amount, orNull(string(u.HouseVolume.Unit)), u.HouseVolume.Amount); err != nil {
 				return err
 			}
 		}

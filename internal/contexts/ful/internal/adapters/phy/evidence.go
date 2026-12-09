@@ -90,6 +90,15 @@ func (e Evidence) Evidence(ctx context.Context, tenant ful.TenantID, shipment fu
 	out.ReceiptComplete = out.ReceiptComplete && out.Lots > 0
 	for _, t := range got.Tenders {
 		out.OpenDiscrepancies += len(t.OpenDiscrepancies)
+		if consolidation != "" && t.ConsolidationID == consolidation && t.Kind == phyapi.ExecutionBuildUp && t.LoadedPacks > 0 {
+			if u := t.ULD; u != nil { // a completed ULD for AIR's master, handed over or not (V2.130; 八.6e 2)
+				out.ULDs = append(out.ULDs, ful.ULDLoad{ExecutionID: t.ExecutionID, Number: u.Number, Type: u.Type, Owner: u.Owner, TareKg: u.TareKg,
+					NetsKg: u.NetsKg, GrossKg: u.GrossKg, CargoKg: u.CargoKg, ChargeableKg: u.ChargeableKg, WeightCovers: u.WeightCovers, Pieces: u.Pieces,
+					HousePieces: t.LoadedPacks, HouseWeight: share(t.GrossWeight), HouseVolume: share(t.Volume), HandedOver: !t.HandedOverAt.IsZero()})
+			} else {
+				out.OpenULDPacks += t.LoadedPacks // on a ULD being built, reopened or reworked (八.6e 1)
+			}
+		}
 		if consolidation == "" || t.ConsolidationID != consolidation || t.State != phyapi.ExecutionClosed ||
 			t.Kind == phyapi.ExecutionBuildUp && t.HandedOverAt.IsZero() {
 			continue // tendered means handed over: the tender receipt is recorded (a built ULD is handed over whole, V2.124)
@@ -154,4 +163,12 @@ func (e Evidence) Evidence(ctx context.Context, tenant ful.TenantID, shipment fu
 		}
 	}
 	return out, nil
+}
+
+// share is a house's share on a ULD as FUL keeps it: a share that rounds to zero has no unit (V2.130; the review's M1).
+func share(q kernel.Quantity) kernel.Quantity {
+	if q.Amount == 0 {
+		return kernel.Quantity{}
+	}
+	return q
 }

@@ -136,12 +136,31 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	w.check("the PMC handed over", len(dig(handed, "build_up", "hand_overs").([]any)) == 1, "%v", handed["build_up"])
 	refused := w.send(ops, x+"/build-up/reopen", w.etag(ops, x), w.key(), M{"reason": "a carton is wet", "occurred_at": w.hours(18)})
 	w.check("a PMC handed over is not reworked", refused.status == 422, "%d %v", refused.status, refused.body)
+	// V2.130 (八.6, 八.6c 1): FUL takes PHY's evidence, the PMC with HL1's 6 cartons and HL2 loose; AIR's houses refreshed on
+	// it, the master's gross is the cargo's (the PMC's 300 kg and HL2's 200 kg), the PMC listed apart with its tare and the
+	// 425 kg weighed with it
+	for _, h := range []string{"HL1", "HL2"} {
+		w.post(ops, "/v1/shipments/"+h+"/load-evidence", "GET /v1/shipments/"+h, M{"occurred_at": w.hours(17)})
+		w.post(ops, "/v1/air-movements/AM-L/house-waybills/"+h+"/refresh", "GET /v1/air-movements/AM-L", M{"occurred_at": w.hours(17)})
+	}
+	master := w.get(ops, "/v1/air-movements/AM-L")
+	w.check("HL1 is on the PMC in AIR, HL2 loose", dig(houseOf(master, "HL1"), "ulds", 0, "number") == "PMC12345MU" &&
+		number(houseOf(master, "HL1"), "ulds", 0, "house_pieces") == 6 && dig(houseOf(master, "HL2"), "ulds") == nil, "%v / %v", houseOf(master, "HL1"),
+		houseOf(master, "HL2"))
+	w.check("the master's gross is the cargo's, the PMC apart", number(master, "gross_weight", "amount") == 500_000 && number(master, "pieces") == 10 &&
+		number(master, "ulds", 0, "tare_kg") == 110 && number(master, "ulds", 0, "gross_kg") == 425 && number(master, "ulds", 0, "cargo_kg") == 300 &&
+		master["weights_held"] == nil, "%v", master)
 	// V2.125: 2 cartons taken back from the PMC the airline holds, weighed at 100 kg; the airline re-weighs it at 325 kg
 	// (200 kg of cargo, as expected); then it returns the PMC whole, which is reopened
 	w.post(ops, x+"/unloaded", "GET "+x, M{"line_no": 1, "packs": 2, "reason": "OFFLOADED_BY_FORWARDER", "gross_weight": kgm(100),
 		"evidence": evidenceAt("PVG-TERMINAL", "BACK-1", w.hours(18)), "occurred_at": w.hours(18)})
 	stale := dig(w.get(ops, x), "build_up", "effective")
 	w.check("the PMC's weighing no longer covers it", stale.(M)["covers"] == false && number(stale, "estimated_cargo_grams") == 200_000, "%v", stale)
+	// V2.130 (八.6e 1; the review's H1): FUL has not taken PHY's evidence since the cartons came off, so the master is not
+	// finalized on the PMC as AIR froze it
+	held := w.send(ops, "/v1/air-movements/AM-L/finalize-doc-facts", w.etag(ops, "/v1/air-movements/AM-L"), w.key(), M{"occurred_at": w.hours(18)})
+	w.check("the master waits for FUL to take PHY's evidence", held.status == 422 && strings.Contains(fmt.Sprint(held.body), "is behind PHY's"), "%d %v",
+		held.status, held.body)
 	w.post(ops, x+"/build-up/reweighings", "GET "+x, M{"gross_kg": 325, "weighed_by": "AIRLINE", "evidence": evidenceAt("MU-CARGO", "RWG-1", w.hours(19)),
 		"occurred_at": w.hours(19)})
 	effective := dig(w.get(ops, x), "build_up", "effective")

@@ -178,3 +178,67 @@ func TestStuffingEvidenceRules(t *testing.T) {
 		}
 	}
 }
+
+// V2.130 (八.6e 2; the check of the corrections, H2): AIR's master takes a house's tendered cargo and its shares on
+// completed ULDs not handed over yet, which Tendered leaves out; once handed over, they are tendered and counted once.
+func TestTheMasterMeasuresTakeCompletedULDsBeforeTheirHandOver(t *testing.T) {
+	s, route := planned(t) // MasterMeasured reads the evidence alone, whatever the mode
+	at := s.Latest().At.Add(time.Hour)
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	m3 := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "DMQ", Amount: n} }
+	if err := s.RecordConsolAttachment(Membership{ConsolidationID: "C-1", EntryNo: 1, Revision: 1, AttachedAt: at, Mode: route.Mode,
+		Origin: route.Origin, Destination: route.Destination}, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	pmc := ULDLoad{ExecutionID: "X-B", Number: "PMC12345MU", Type: "PMC", Owner: "AIRLINE", TareKg: 110, NetsKg: 15, GrossKg: 225, CargoKg: 100,
+		ChargeableKg: 100, WeightCovers: true, Pieces: 2, HousePieces: 2, HouseWeight: kg(100), HouseVolume: m3(400)}
+	e := LoadEvidence{Lots: 1, ReceiptComplete: true, Received: CargoScope{Packs: 6, GrossWeight: kg(300), Volume: m3(1200)}, ConsolidationID: "C-1",
+		Tendered: CargoScope{Packs: 4, GrossWeight: kg(200), Volume: m3(800)}, ULDs: []ULDLoad{pmc}}
+	if _, err := s.RecordEvidence(e, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	if basis, m, ok := s.MasterMeasured(); !ok || basis != BasisTendered || m.Packs != 6 || m.GrossWeight != kg(300) || m.Volume != m3(1200) {
+		t.Fatalf("4 loose and 2 on a PMC not handed over: %s %+v", basis, m)
+	}
+	if _, m, _ := s.Measured(); m.Packs != 4 {
+		t.Fatalf("what is tendered stays the tender's: %+v", m)
+	}
+	e.Tendered, e.ULDs[0].HandedOver = CargoScope{Packs: 6, GrossWeight: kg(300), Volume: m3(1200)}, true
+	if _, err := s.RecordEvidence(e, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, m, _ := s.MasterMeasured(); m.Packs != 6 || m.GrossWeight != kg(300) {
+		t.Fatalf("handed over, counted once: %+v", m)
+	}
+}
+
+// V2.130 (the check of the corrections, M5): a ULD completed before the house is measured does not reach AIR's master,
+// which takes ULDs on measures only; once the receipt is complete it does.
+func TestTheMastersULDsComeWithTheHousesMeasures(t *testing.T) {
+	s, route := planned(t)
+	at := s.Latest().At.Add(time.Hour)
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	if err := s.RecordConsolAttachment(Membership{ConsolidationID: "C-1", EntryNo: 1, Revision: 1, AttachedAt: at, Mode: route.Mode,
+		Origin: route.Origin, Destination: route.Destination}, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	pmc := ULDLoad{ExecutionID: "X-B", Number: "PMC12345MU", Type: "PMC", Owner: "AIRLINE", TareKg: 110, NetsKg: 15, GrossKg: 225, CargoKg: 100,
+		ChargeableKg: 100, WeightCovers: true, Pieces: 2, HousePieces: 2, HouseWeight: kg(100)}
+	e := LoadEvidence{Lots: 2, Received: CargoScope{Packs: 2, GrossWeight: kg(100)}, ConsolidationID: "C-1", ULDs: []ULDLoad{pmc}, OpenULDPacks: 1}
+	if _, err := s.RecordEvidence(e, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	if ulds, open := s.MasterULDs("C-1"); len(ulds) != 0 || open != 0 {
+		t.Fatalf("the second lot still arriving: %+v %d", ulds, open)
+	}
+	e.ReceiptComplete, e.Received = true, CargoScope{Packs: 4, GrossWeight: kg(200)}
+	if _, err := s.RecordEvidence(e, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	if ulds, open := s.MasterULDs("C-1"); len(ulds) != 1 || open != 1 {
+		t.Fatalf("the receipt complete: %+v %d", ulds, open)
+	}
+	if ulds, _ := s.MasterULDs("C-2"); len(ulds) != 0 {
+		t.Fatal("another consolidation's ULDs")
+	}
+}

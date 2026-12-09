@@ -194,6 +194,12 @@ type AirOperationPlan struct {
 	MeasuredVolume      kernel.Quantity
 	SecurityStatus      string // "", SecurityPending, SecurityCleared or SecurityFailed
 	Screenings          []SecurityScreening
+	// ULDs (V2.130; 验收标准 八.6, 八.6c 1, 八.6e) are the completed ULDs of the attached consolidation with packs of the
+	// shipment, from the latest evidence version: AIR's master takes its weights from them. Empty when none.
+	ULDs []HouseULD `json:",omitempty"`
+	// OpenULDPieces (V2.130; 八.6e 1) are the shipment's pieces on ULDs of that consolidation being built, reopened or
+	// reworked: AIR's master is not finalized on them.
+	OpenULDPieces int64 `json:",omitempty"`
 }
 
 // OceanOperationPlan is OceanOperationPlan v1 (relationship 10, FUL -> SEA): a SEA shipment's plan as SEA needs it to
@@ -322,6 +328,9 @@ const (
 // AirOperationPlanQueries is FUL's AirOperationPlan v1 for AIR. An unknown shipment yields ErrNotFound.
 type AirOperationPlanQueries interface {
 	GetAirOperationPlan(ctx context.Context, q GetShipmentPlanSnapshot) (AirOperationPlan, error)
+	// GetAirEvidenceCurrency tells whether FUL's latest evidence of the shipment is PHY's current one (V2.130; 八.6e 1),
+	// as GetOceanEvidenceCurrency does for SEA.
+	GetAirEvidenceCurrency(ctx context.Context, q GetShipmentPlanSnapshot) (OceanEvidenceCurrency, error)
 }
 
 // LoadIntentQueries is FUL's LoadIntent v1 for PHY (FUL V0.4). An unknown shipment yields ErrNotFound.
@@ -528,4 +537,25 @@ type ExecutionOperationStep struct {
 type ExecutionOperationQueries interface {
 	GetExecutionOperation(context.Context, GetExecutionOperation) (ExecutionOperation, error)
 	ListExecutionOperations(context.Context, ListExecutionOperations) ([]ExecutionOperation, error)
+}
+
+// HouseULD is a handed-over ULD with packs of the shipment, as PHY reports it (V2.130): its number, type and owner, its
+// tare and nets, the gross weighed with them and the cargo weight in force, its completion's chargeable weight, whether
+// that weight still covers its content, its live pieces of every house, and the shipment's pieces and allotted weight on
+// it.
+type HouseULD struct {
+	ExecutionID  string
+	Number       string
+	Type         string
+	Owner        string
+	TareKg       int64
+	NetsKg       int64
+	GrossKg      int64
+	CargoKg      int64
+	ChargeableKg int64
+	WeightCovers bool
+	Pieces       int64
+	HousePieces  int64
+	HouseWeight  kernel.Quantity
+	HouseVolume  kernel.Quantity // zero when PHY measured none
 }

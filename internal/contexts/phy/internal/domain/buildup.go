@@ -1107,3 +1107,54 @@ func (x *LoadExecution) AcceptUnloadWeighing(no int, reason, by string, at time.
 	x.record(eventUnloadWeighingAccepted, at, "", "", no, "")
 	return nil
 }
+
+// CompletedULD is a completed ULD as the master air waybill takes it (V2.130; 验收标准 八.6, 八.6c 1, 八.6e): its number
+// and owner, its tare and nets, the gross weighed with them and the cargo weight in force (EffectiveWeight: the
+// airline's re-weighing once made), its chargeable weight on that weighing by the completion's formula (the weighed
+// gross less the deducted tare and the nets, 八.6e 3), whether that weighing covers its content (no pack came off after
+// it, and no re-weighing's variance is open, 八.6e 1), its live pieces of every house, and when it was handed over (zero
+// before).
+type CompletedULD struct {
+	Number       string
+	Owner        string
+	TareKg       int64
+	NetsKg       int64
+	GrossKg      int64
+	CargoKg      int64
+	ChargeableKg int64
+	WeightCovers bool
+	Pieces       int64
+	CompletionNo int
+	ReweighingNo int
+	HandedOverAt time.Time
+}
+
+// CompletedULD is the ULD's facts for the master once its build-up is completed (八.6e 2: not waiting for its hand-over);
+// false while it is being built, reopened or reworked.
+func (x *LoadExecution) CompletedULD() (CompletedULD, bool) {
+	b := x.state.BuildUp
+	w, covers := x.EffectiveWeight()
+	if x.state.Kind != ExecutionBuildUp || w.CompletionNo < 1 {
+		return CompletedULD{}, false
+	}
+	done, _ := b.Completed()
+	var u BuildUpULD
+	if done.ULDNo >= 1 && done.ULDNo <= len(b.ULDs) {
+		u = b.ULDs[done.ULDNo-1]
+	}
+	nets := u.NetsKg // as the completion deducts them: 0 when the tare includes them, the straps being the cargo's
+	if u.TareIncludesNets {
+		nets = 0
+	}
+	out := CompletedULD{Number: u.Number, Owner: u.Owner, TareKg: u.TareKg, NetsKg: nets, GrossKg: w.GrossKg, CargoKg: w.CargoKg,
+		ChargeableKg: max(w.GrossKg-done.DeductedTareKg-nets, 0), WeightCovers: covers && !x.ReweighingOpen(), CompletionNo: done.No,
+		ReweighingNo: w.ReweighingNo}
+	if h, ok := b.HandedOver(); ok {
+		out.HandedOverAt = h.At
+	}
+	for _, line := range x.state.Lines {
+		live, _, _ := x.lineLive(line.No)
+		out.Pieces += live
+	}
+	return out, true
+}

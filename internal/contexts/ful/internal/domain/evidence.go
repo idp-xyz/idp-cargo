@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
+
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // FUL V0.4, plan versus actual: what PHY verified of the shipment's cargo (PhysicalLoadEvidence v1,
@@ -87,6 +90,46 @@ type LoadEvidence struct {
 	// first reported them; Departed, Arrived and Offloaded are their sums. Left out of the digest while empty, as
 	// Screenings are.
 	Flights []Flight `json:",omitempty"`
+	// ULDs (V2.130; 验收标准 八.6, 八.6c 1, 八.6e) are the completed ULDs of the attached consolidation with packs of the
+	// shipment, for AIR's master. Left out of the digest while empty, as Screenings are.
+	ULDs []ULDLoad `json:",omitempty"`
+	// OpenULDPacks (V2.130; 八.6e 1) are the shipment's live packs on ULDs of the attached consolidation that are being
+	// built, reopened or reworked: the master is not finalized on them, nor are they loose. Left out of the digest at zero.
+	OpenULDPacks int64 `json:",omitempty"`
+}
+
+// ULDLoad is a completed ULD as PHY reports it: its number, type and owner, its tare and nets, the gross weighed with
+// them and the cargo weight in force, its chargeable weight on that weighing, whether that weighing covers its content,
+// its live pieces of every house, and the shipment's pieces, allotted weight and volume on it (empty when none: a share
+// that rounds to zero has no unit, as the database keeps it).
+type ULDLoad struct {
+	ExecutionID  string
+	Number       string
+	Type         string
+	Owner        string
+	TareKg       int64
+	NetsKg       int64
+	GrossKg      int64
+	CargoKg      int64
+	ChargeableKg int64
+	WeightCovers bool
+	Pieces       int64
+	HousePieces  int64
+	HouseWeight  kernel.Quantity
+	HouseVolume  kernel.Quantity `json:",omitzero"`
+	// HandedOver is set once the ULD is handed to the airline: until then its packs are not in Tendered, and AIR's master
+	// takes them with it (MasterMeasured; the check of V2.130's corrections, H2).
+	HandedOver bool
+}
+
+// maxULDKg bounds a ULD's weights (PHY's limit).
+const maxULDKg = 100_000
+
+func (u ULDLoad) valid() bool {
+	kg := func(n int64) bool { return n >= 0 && n <= maxULDKg }
+	return identifier(u.ExecutionID) && text(u.Number) && kg(u.TareKg) && kg(u.NetsKg) && u.GrossKg > 0 && kg(u.GrossKg) && kg(u.CargoKg) &&
+		kg(u.ChargeableKg) && u.HousePieces > 0 && u.Pieces >= u.HousePieces && u.HouseWeight.Amount >= 0 && u.HouseVolume.Amount >= 0 &&
+		(u.HouseWeight.Unit == "") == (u.HouseWeight.Amount == 0) && (u.HouseVolume.Unit == "") == (u.HouseVolume.Amount == 0)
 }
 
 // Flight is the shipment's departed, arrived and offloaded pieces on one flight or voyage, as PHY attributes the
@@ -191,7 +234,14 @@ func (e LoadEvidence) valid() bool {
 			return false
 		}
 	}
-	if !e.flightsAddUp() || (len(e.Flights) > 0 && e.ConsolidationID == "") {
+	seen := map[string]bool{}
+	for _, u := range e.ULDs {
+		if !u.valid() || e.ConsolidationID == "" || seen[u.ExecutionID] {
+			return false
+		}
+		seen[u.ExecutionID] = true
+	}
+	if !e.flightsAddUp() || (len(e.Flights) > 0 && e.ConsolidationID == "") || e.OpenULDPacks < 0 || (e.OpenULDPacks > 0 && e.ConsolidationID == "") {
 		return false
 	}
 	nonNegative := e.Lots >= 0 && e.Received.Packs >= 0 && e.Received.GrossWeight.Amount >= 0 && e.Received.Volume.Amount >= 0 &&
@@ -326,6 +376,52 @@ func (s *Shipment) Measured() (string, CargoScope, bool) {
 		return BasisReceived, e.Received, true
 	}
 	return "", CargoScope{}, false
+}
+
+// MasterMeasured is Measured as AIR's master takes it (V2.130; 八.6e 2: a completed ULD reaches the master before its
+// hand-over): on the TENDERED basis, the house's shares on completed ULDs not handed over yet are added, which Tendered
+// leaves out. False when a share is in another unit than the tendered measures, which are then not complete.
+func (s *Shipment) MasterMeasured() (string, CargoScope, bool) {
+	basis, m, ok := s.Measured()
+	if !ok || basis != BasisTendered {
+		return basis, m, ok
+	}
+	v, _ := s.LatestEvidence()
+	volumeKnown := m.Volume.Amount > 0
+	for _, u := range v.Evidence.ULDs {
+		if u.HandedOver {
+			continue
+		}
+		w, err := m.GrossWeight.Add(u.HouseWeight)
+		if u.HouseWeight == (kernel.Quantity{}) {
+			w, err = m.GrossWeight, nil
+		}
+		if err != nil {
+			return "", CargoScope{}, false
+		}
+		vol := m.Volume
+		switch {
+		case !volumeKnown || u.HouseVolume == (kernel.Quantity{}): // a volume unknown stays so; a share without volume adds none
+		default:
+			if vol, err = m.Volume.Add(u.HouseVolume); err != nil {
+				return "", CargoScope{}, false
+			}
+		}
+		m = CargoScope{Packs: m.Packs + u.HousePieces, GrossWeight: w, Volume: vol}
+	}
+	return basis, m, true
+}
+
+// MasterULDs are what AIR's master takes of the house's ULDs from the latest evidence of the consolidation: its completed
+// ULDs and its packs on ULDs being built or reopened (V2.130). None while the master has no measures of the house
+// (MasterMeasured), as AIR takes ULDs on measures only: a house associated on planned quantities stays refreshable until
+// its measures come (the check of V2.130's corrections, M5).
+func (s *Shipment) MasterULDs(consolidation string) ([]ULDLoad, int64) {
+	v, ok := s.LatestEvidence()
+	if _, _, measured := s.MasterMeasured(); !ok || !measured || consolidation == "" || v.Evidence.ConsolidationID != consolidation {
+		return nil, 0
+	}
+	return slices.Clone(v.Evidence.ULDs), v.Evidence.OpenULDPacks
 }
 
 // stillPlannable refuses a change that would take departed packs out of the plan.

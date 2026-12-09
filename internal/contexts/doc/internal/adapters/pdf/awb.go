@@ -229,6 +229,27 @@ func renderAWB(r app.Rendering) ([]byte, error) {
 	if c.Kind == string(doc.KindMAWB) {
 		write(left+4, 4, width-8, boxText, fmt.Sprintf("CONSOLIDATION AS PER ATTACHED MANIFEST: %d HOUSE(S)", len(c.Cargo.Lines)))
 	}
+	// a master's ULDs and the cargo of each routing (V2.129, V2.130): nothing for a master on one routing and no ULD, so
+	// that its bytes are those of before
+	for i, u := range c.ULDs {
+		if i == 0 {
+			write(left+4, 8, width-8, boxText, "ULDs, SHIPPER'S LOAD AND COUNT (SLAC) (gross weighed with tare and nets; not part of the gross weight "+
+				"above, which is the cargo's):")
+		}
+		write(left+12, 0, width-16, boxText, fmt.Sprintf("ULD %s %s  tare %s kg  gross %s kg  SLAC %d pcs  HAWB %s", u.Number, u.Type, kg(u.TareGrams),
+			kg(u.GrossGrams), u.Pieces, strings.Join(u.Houses, ", ")))
+	}
+	for i, p := range c.FlightParts {
+		if i == 0 {
+			write(left+4, 8, width-8, boxText, "Cargo by flights:")
+		}
+		var flown []string
+		for _, f := range p.Flights {
+			flown = append(flown, fmt.Sprintf("%s %s-%s %s", f.Flight, f.From.IATA, f.To.IATA, f.ETD.In(chinaTime).Format("2006-01-02")))
+		}
+		write(left+12, 0, width-16, boxText, fmt.Sprintf("%s: %d pcs  %s kg  %s  HAWB %s", strings.Join(flown, " / "), p.Pieces, kg(p.GrossGrams),
+			m3(p.VolumeCm3), strings.Join(p.Houses, ", ")))
+	}
 	for _, o := range rest {
 		write(left+4, 8, width-8, boxText, o.label+" (continued):")
 		for _, line := range strings.Split(o.text, "\n") {

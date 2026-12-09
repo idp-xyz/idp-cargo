@@ -311,6 +311,11 @@ func (m *Module) GetPhysicalLoadEvidence(ctx context.Context, q api.GetPhysicalL
 		if h, ok := r.Execution.State().BuildUp.HandedOver(); ok {
 			t.HandedOverAt = h.At
 		}
+		if u, ok := r.Execution.CompletedULD(); ok { // the ULD as the master takes it, once completed (V2.130; 八.6e 2)
+			t.ULD = &api.TenderULD{Number: u.Number, Type: units[r.Execution.ID()].TypeCode, Owner: u.Owner, TareKg: u.TareKg, NetsKg: u.NetsKg,
+				GrossKg: u.GrossKg, CargoKg: u.CargoKg, ChargeableKg: u.ChargeableKg, WeightCovers: u.WeightCovers, Pieces: u.Pieces,
+				CompletionNo: u.CompletionNo, ReweighingNo: u.ReweighingNo}
+		}
 		out.LoadedPacks += t.LoadedPacks
 		out.Tenders = append(out.Tenders, t)
 	}

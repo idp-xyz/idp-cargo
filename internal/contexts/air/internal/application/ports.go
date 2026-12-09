@@ -119,6 +119,8 @@ type Bookings interface {
 // Plans reads FUL's AirOperationPlan v1 (relationship 9) outside AIR's transactions.
 type Plans interface {
 	Plan(ctx context.Context, tenant air.TenantID, shipment string) (air.Plan, error)
+	// EvidenceDue tells whether FUL's latest evidence of the shipment is behind PHY's (V2.130; 八.6e 1).
+	EvidenceDue(ctx context.Context, tenant air.TenantID, shipment string) (bool, error)
 }
 
 // Clock tells the time AIR records a command (T1).

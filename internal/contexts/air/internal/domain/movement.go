@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -84,6 +85,12 @@ type Plan struct {
 	BookingID       string
 	CapacityVersion int
 	Line            int
+	// ULDs are the completed ULDs with packs of the house, from FUL's latest evidence (V2.130); OpenULDPieces its pieces
+	// on ULDs being built, reopened or reworked (八.6e 1).
+	ULDs          []HouseULD
+	OpenULDPieces int64
+	// EvidenceDue is set by Finalize's read: FUL's latest evidence of the house is behind PHY's (八.6e 1).
+	EvidenceDue bool
 	// Measure is the rule in force the house's chargeable weight is computed by (V2.118), set by whoever reads the plan.
 	Measure Measure
 }
@@ -100,6 +107,8 @@ type Facts struct {
 	Security        string      // the security state FUL relayed with them
 	Screenings      []Screening // the screening evidence FUL relayed with them
 	Parts           []Part
+	ULDs            []HouseULD // the completed ULDs with packs of the house, frozen with its measures (V2.130)
+	OpenULDPieces   int64      // its pieces on ULDs being built, reopened or reworked (八.6e 1)
 }
 
 // Start and end kinds of an entry.
@@ -368,6 +377,27 @@ func facts(p Plan) (Facts, error) {
 			return Facts{}, fmt.Errorf("%w: goods description of %s", ErrInvalidChange, p.ShipmentID)
 		}
 	}
+	seen := map[string]bool{}
+	var onULDs, gramsOn, cm3On int64
+	if p.OpenULDPieces < 0 {
+		return Facts{}, fmt.Errorf("%w: pieces of %s on open ULDs", ErrInvalidChange, p.ShipmentID)
+	}
+	f.OpenULDPieces = p.OpenULDPieces
+	for _, u := range p.ULDs { // one row a ULD, its pieces, weight and volume within the house's
+		if u.HouseWeight.Amount == 0 { // a share that rounds to zero has no unit (the review's M1)
+			u.HouseWeight = kernel.Quantity{}
+		}
+		if u.HouseVolume.Amount == 0 {
+			u.HouseVolume = kernel.Quantity{}
+		}
+		if !u.valid() || seen[u.ExecutionID] {
+			return Facts{}, fmt.Errorf("%w: ULD %s of %s", ErrInvalidChange, u.Number, p.ShipmentID)
+		}
+		g, _ := Grams(u.HouseWeight)
+		v, _ := CubicCentimetres(u.HouseVolume)
+		seen[u.ExecutionID], onULDs, gramsOn, cm3On = true, onULDs+u.HousePieces, gramsOn+g, cm3On+v
+		f.ULDs = append(f.ULDs, u)
+	}
 	if p.MeasuredBasis != "" {
 		if !basisValid(p.MeasuredBasis) || p.MeasuredBasis == BasisPlanned || p.EvidenceVersion < 1 || p.MeasuredPieces < 1 {
 			return Facts{}, fmt.Errorf("%w: measures of %s", ErrInvalidChange, p.ShipmentID)
@@ -380,6 +410,9 @@ func facts(p Plan) (Facts, error) {
 	if f.Volume.Amount == 0 {
 		f.Volume = kernel.Quantity{}
 	}
+	if onULDs > f.Pieces || (len(f.ULDs) > 0 && f.Basis == BasisPlanned) { // pieces on open ULDs: Weights refuses them (八.6e 1)
+		return Facts{}, fmt.Errorf("%w: %s has %d pieces on ULDs of its %d %s", ErrInvalidChange, p.ShipmentID, onULDs, f.Pieces, f.Basis)
+	}
 	grams, err := Grams(f.GrossWeight)
 	if err != nil {
 		return Facts{}, err
@@ -390,6 +423,9 @@ func facts(p Plan) (Facts, error) {
 	}
 	if grams < 1 {
 		return Facts{}, fmt.Errorf("%w: a house needs its gross weight", ErrInvalidChange)
+	}
+	if gramsOn > grams || cm3On > cm3 && cm3 > 0 {
+		return Facts{}, fmt.Errorf("%w: %s has more weight or volume on ULDs than its own", ErrInvalidChange, p.ShipmentID)
 	}
 	var ok bool
 	if f.ChargeableGrams, ok = p.Measure.Chargeable(grams, cm3); !ok {
@@ -403,7 +439,7 @@ func facts(p Plan) (Facts, error) {
 // longer in force is refreshed onto the rule in force (V2.118), so that a master and its houses are under one rule.
 func sameMeasures(a, b Facts) bool {
 	return a.Pieces == b.Pieces && a.GrossWeight == b.GrossWeight && a.Volume == b.Volume && a.Basis == b.Basis && a.Security == b.Security &&
-		a.Rule == b.Rule && sameScreenings(a.Screenings, b.Screenings)
+		a.Rule == b.Rule && sameScreenings(a.Screenings, b.Screenings) && slices.Equal(a.ULDs, b.ULDs) && a.OpenULDPieces == b.OpenULDPieces
 }
 
 // Associate associates a house that FUL reports attached to the consolidation, with its HAWB number.
@@ -586,15 +622,8 @@ func (m *Movement) Houses() []Entry {
 // Totals returns the master totals of the live houses, in grams and cubic centimetres, and the master
 // chargeable weight computed on them under the rule.
 func (m *Movement) Totals(rule Measure) (pieces, grams, cm3, chargeable int64) {
-	for _, e := range m.Houses() {
-		g, _ := Grams(e.Facts.GrossWeight)
-		v, _ := CubicCentimetres(e.Facts.Volume)
-		pieces, grams, cm3 = pieces+e.Facts.Pieces, grams+g, cm3+v
-	}
-	if pieces > 0 {
-		chargeable, _ = rule.Chargeable(grams, cm3) // zero past the largest figure: no master is that heavy
-	}
-	return pieces, grams, cm3, chargeable
+	w, _ := m.Weights(rule) // the figures as they stand; Finalize refuses those that cannot be relied on (V2.130)
+	return w.Pieces, w.Grams, w.CubicCm, w.Chargeable
 }
 
 // sameWindow reports whether FUL's window is the one the entry froze: the window the customer agreed to changes when

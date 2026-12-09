@@ -54,6 +54,17 @@ func (f Facts) Latest(ctx context.Context, tenant doc.TenantID, movement string)
 		}
 		out.Houses = append(out.Houses, house)
 	}
+	for _, p := range got.FlightParts { // V2.129
+		part := doc.FlightPart{Houses: append([]string(nil), p.Houses...), Pieces: p.Pieces, GrossGrams: p.GrossWeight.Amount, VolumeCm3: p.Volume.Amount}
+		for _, s := range p.Flights {
+			part.Flights = append(part.Flights, doc.Flight{Flight: s.Flight, From: airport(s.From), To: airport(s.To), ETD: s.ETD.UTC(), ETA: utc(s.ETA)})
+		}
+		out.FlightParts = append(out.FlightParts, part)
+	}
+	for _, u := range got.ULDs { // V2.130
+		out.ULDs = append(out.ULDs, doc.ULD{Number: u.Number, Type: u.Type, TareGrams: u.Tare.Amount, GrossGrams: u.GrossWeight.Amount, Pieces: u.Pieces,
+			Houses: append([]string(nil), u.Houses...)})
+	}
 	return out, nil
 }
 

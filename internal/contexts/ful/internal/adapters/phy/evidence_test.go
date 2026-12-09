@@ -148,3 +148,22 @@ func TestABuildUpIsNotTendered(t *testing.T) {
 		t.Fatalf("a ULD handed over: tendered %+v, offloaded %d (%v)", e.Tendered, e.Offloaded, err)
 	}
 }
+
+// V2.130 (八.6e): a completed ULD is relayed for AIR's master before its hand-over, a share that rounds to zero without
+// its unit (the review's M1); packs on a ULD being built are counted apart, never loose.
+func TestCompletedULDsAndPacksOnOpenOnesAreRelayed(t *testing.T) {
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	got := phyapi.PhysicalLoadEvidence{TenantID: "T", ShipmentID: "SH-1", Tenders: []phyapi.TenderEvidence{
+		{ExecutionID: "X-B", ConsolidationID: "C-1", Kind: phyapi.ExecutionBuildUp, State: phyapi.ExecutionClosed, LoadUnitNo: 1, LoadUnitType: "PMC",
+			LoadedPacks: 1, GrossWeight: kg(50), Volume: kernel.Quantity{Unit: "MTQ", Amount: 0}, ULD: &phyapi.TenderULD{Number: "PMC12345MU",
+				Type: "PMC", Owner: "AIRLINE", TareKg: 110, NetsKg: 15, GrossKg: 425, CargoKg: 300, ChargeableKg: 300, WeightCovers: true, Pieces: 6,
+				CompletionNo: 1}},
+		{ExecutionID: "X-C", ConsolidationID: "C-1", Kind: phyapi.ExecutionBuildUp, State: phyapi.ExecutionLoading, LoadUnitNo: 2, LoadUnitType: "PMC",
+			LoadedPacks: 3, GrossWeight: kg(150)},
+	}}
+	e, err := Evidence{PHY: evidenceStub{got: got}}.Evidence(context.Background(), "T", "SH-1", "C-1", true)
+	if err != nil || len(e.ULDs) != 1 || e.ULDs[0].HousePieces != 1 || e.ULDs[0].HouseVolume != (kernel.Quantity{}) || e.ULDs[0].HouseWeight != kg(50) ||
+		e.OpenULDPacks != 3 || e.Tendered.Packs != 0 {
+		t.Fatalf("the ULDs %+v, open %d, tendered %+v (%v)", e.ULDs, e.OpenULDPacks, e.Tendered, err)
+	}
+}

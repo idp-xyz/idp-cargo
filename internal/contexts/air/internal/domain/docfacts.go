@@ -47,14 +47,29 @@ type DocFacts struct {
 	Flights                []DocFlight `json:"flights"`
 	// FlightParts (V2.129; 八.6c 2) list, when the cargo flies on more than one routing, each routing's flights with the
 	// pieces and weights of the houses on it; omitted for a master on one routing, so earlier versions keep their bytes.
-	FlightParts            []DocFlightPart `json:"flight_parts,omitempty"`
-	Pieces                 int64           `json:"pieces"`
-	GrossWeightGrams       int64           `json:"gross_weight_grams"`
-	VolumeCubicCentimetres int64           `json:"volume_cubic_centimetres"`
-	ChargeableGrams        int64           `json:"chargeable_grams"`
-	ChargeableRule         string          `json:"chargeable_rule"`
-	SecurityStatus         string          `json:"security_status"`
-	Houses                 []DocHouse      `json:"houses"`
+	FlightParts []DocFlightPart `json:"flight_parts,omitempty"`
+	// ULDs (V2.130; 八.6c 1) are the master's ULDs, each with its number, type, tare and the gross weighed with the tare
+	// and nets; the master's gross weight is the cargo's only and does not add them. Omitted for a master with none, so
+	// earlier versions keep their bytes.
+	ULDs                   []DocULD   `json:"ulds,omitempty"`
+	Pieces                 int64      `json:"pieces"`
+	GrossWeightGrams       int64      `json:"gross_weight_grams"`
+	VolumeCubicCentimetres int64      `json:"volume_cubic_centimetres"`
+	ChargeableGrams        int64      `json:"chargeable_grams"`
+	ChargeableRule         string     `json:"chargeable_rule"`
+	SecurityStatus         string     `json:"security_status"`
+	Houses                 []DocHouse `json:"houses"`
+}
+
+// DocULD is a ULD of the master (V2.130): its number and type, its tare and the gross weighed with it (in grams, a basis
+// other than the master's gross), its houses (HAWBs) and their pieces on it, said to contain (SLAC).
+type DocULD struct {
+	Number     string   `json:"number"`
+	Type       string   `json:"type,omitempty"`
+	TareGrams  int64    `json:"tare_grams"`
+	GrossGrams int64    `json:"gross_grams"`
+	Pieces     int64    `json:"pieces"`
+	Houses     []string `json:"houses"`
 }
 
 // DocFlightPart is the cargo of a master flying on one routing: its flights, and its houses' pieces and weights (八.6c 2).
@@ -168,6 +183,10 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 		if !ok {
 			return fmt.Errorf("%w: FUL's plan of %s was not read", ErrNotFinalizable, h.ShipmentID)
 		}
+		if p.EvidenceDue { // FUL's evidence is PHY's current one (八.6e 1; the review of V2.130, H1)
+			return fmt.Errorf("%w: EVIDENCE_NOT_IN_STEP: FUL's evidence of %s %s is behind PHY's (cargo loaded, unloaded or weighed since); FUL records it "+
+				"again and the house is refreshed first", ErrNotFinalizable, h.HAWB, h.ShipmentID)
+		}
 		if h.Facts.Rule != rule.Code { // the freshness check below says so too; a master and its houses are under one rule
 			return fmt.Errorf("%w: STALE_HOUSE: %s %s is measured under %s, the rule in force is %s; refresh it first", ErrNotFinalizable, h.HAWB, h.ShipmentID,
 				h.Facts.Rule, rule.Code)
@@ -176,11 +195,19 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 			return fmt.Errorf("%w: STALE_HOUSE: FUL no longer reports %s %s as AIR froze it (%v); once FUL's plan is confirmed, refresh the house, or end its association",
 				ErrNotFinalizable, h.HAWB, h.ShipmentID, err)
 		}
-		if f, err := facts(p); err != nil || p.PlanVersion != h.PlanVersion || !sameMeasures(f, h.Facts) || !sameWindow(p.Window, h.Window) ||
+		f, err := facts(p)
+		if err != nil { // facts AIR cannot take: no refresh takes them either (the review of V2.130, L3)
+			return fmt.Errorf("%w: FUL reports facts of %s %s that AIR cannot take: %v", ErrNotFinalizable, h.HAWB, h.ShipmentID, err)
+		}
+		if p.PlanVersion != h.PlanVersion || !sameMeasures(f, h.Facts) || !sameWindow(p.Window, h.Window) ||
 			!m.sameLine(h, p) { // the booking line it flies on too (V2.129; 八.6d 2)
 			return fmt.Errorf("%w: STALE_HOUSE: FUL reports newer facts of %s %s; refresh it first", ErrNotFinalizable, h.HAWB, h.ShipmentID)
 		}
-		f := h.Facts
+		f = h.Facts
+		var onULDs int64
+		for _, u := range f.ULDs {
+			onULDs += u.HousePieces
+		}
 		switch {
 		case f.Basis == BasisPlanned:
 			return fmt.Errorf("%w: %s %s is on planned quantities; FUL relays PHY's measures first", ErrNotFinalizable, h.HAWB, h.ShipmentID)
@@ -189,7 +216,7 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 		case len(f.Screenings) == 0:
 			return fmt.Errorf("%w: %s %s has no screening evidence; FUL records PHY's evidence again and the house is refreshed first", ErrNotFinalizable,
 				h.HAWB, h.ShipmentID)
-		case f.Volume.Amount < 1:
+		case f.Volume.Amount < 1 && onULDs < f.Pieces: // a house wholly on ULDs is charged by them (the review of V2.130, L3)
 			return fmt.Errorf("%w: %s %s has no measured volume, so neither it nor the master has a chargeable weight; PHY measures it first",
 				ErrNotFinalizable, h.HAWB, h.ShipmentID)
 		}
@@ -204,6 +231,9 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 					ErrNotFinalizable, h.HAWB, h.ShipmentID, p.ObligationID)
 			}
 		}
+	}
+	if _, err := m.Weights(rule); err != nil { // the master's weights from the cargo in force (V2.130; 八.6)
+		return err
 	}
 	if err := m.changeable(by, at); err != nil {
 		return err
@@ -244,13 +274,18 @@ func routingKey(segments []Segment) string {
 // rule its houses' facts are under.
 func (m *Movement) docFacts(version int, rule Measure) DocFacts {
 	st, link := m.state, m.Current()
-	pieces, grams, cm3, chargeable := m.Totals(rule)
+	w, _ := m.Weights(rule)
+	pieces, grams, cm3, chargeable := w.Pieces, w.Grams, w.CubicCm, w.Chargeable
 	f := DocFacts{Version: version, MovementID: string(st.MovementID), ConsolidationID: st.ConsolidationID, OperatingLegalEntityID: st.LegalEntityID,
 		Airline: DocAirline{PartyID: st.Airline.PartyID, PartyRevision: st.Airline.PartyRevision, Designator: st.Airline.Designator,
 			AWBPrefix: st.Airline.AWBPrefix},
 		MAWB: st.MAWB.Number, MAWBSource: MAWBSourceBooking, BookingID: link.BookingID, CapacityVersion: link.CapacityVersion,
 		Origin: docAirport(st.Origin), Destination: docAirport(st.Destination), LocationEdition: st.Edition, Pieces: pieces, GrossWeightGrams: grams,
 		VolumeCubicCentimetres: cm3, ChargeableGrams: chargeable, ChargeableRule: rule.Code, SecurityStatus: SecuritySPX}
+	for _, u := range w.ULDs {
+		f.ULDs = append(f.ULDs, DocULD{Number: u.Number, Type: u.Type, TareGrams: u.TareKg * 1000, GrossGrams: u.GrossKg * 1000, Pieces: u.HousePieces,
+			Houses: u.Houses})
+	}
 	houses := m.Houses()
 	slices.SortFunc(houses, func(a, b Entry) int { return strings.Compare(a.HAWB, b.HAWB) }) // a stable order across versions
 	// the master names the first-leg flight: the earliest first leg among the routings that carry houses, else the MAWB
@@ -268,11 +303,16 @@ func (m *Movement) docFacts(version int, rule Measure) DocFacts {
 			i, routing[key] = len(parts), len(parts)
 			parts = append(parts, DocFlightPart{Flights: docFlights(segments)})
 		}
-		g, _ := Grams(h.Facts.GrossWeight)
 		v, _ := CubicCentimetres(h.Facts.Volume)
 		p := &parts[i]
-		p.Houses, p.Pieces, p.GrossWeightGrams, p.VolumeCubicCentimetres = append(p.Houses, h.HAWB), p.Pieces+h.Facts.Pieces, p.GrossWeightGrams+g,
-			p.VolumeCubicCentimetres+v
+		// the routing's gross is the cargo's as the master's: its houses' loose gross and its ULDs' cargo below (V2.130)
+		p.Houses, p.Pieces, p.GrossWeightGrams, p.VolumeCubicCentimetres = append(p.Houses, h.HAWB), p.Pieces+h.Facts.Pieces,
+			p.GrossWeightGrams+w.loose[h.ShipmentID], p.VolumeCubicCentimetres+v
+	}
+	for _, u := range w.ULDs {
+		if i, ok := routing[u.routing]; ok {
+			parts[i].GrossWeightGrams += u.CargoKg * 1000
+		}
 	}
 	slices.SortStableFunc(parts, func(a, b DocFlightPart) int { return a.Flights[0].ETD.Compare(b.Flights[0].ETD) })
 	f.Flights = docFlights(link.First())

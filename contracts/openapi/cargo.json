@@ -71,6 +71,12 @@
           "finalized_by": {
             "type": "string"
           },
+          "flight_parts": {
+            "items": {
+              "$ref": "#/components/schemas/air.DocFlightPart"
+            },
+            "type": "array"
+          },
           "flights": {
             "items": {
               "$ref": "#/components/schemas/air.DocFlight"
@@ -119,6 +125,12 @@
           },
           "tenant_id": {
             "type": "string"
+          },
+          "ulds": {
+            "items": {
+              "$ref": "#/components/schemas/air.DocULD"
+            },
+            "type": "array"
           },
           "version": {
             "format": "int64",
@@ -219,8 +231,17 @@
           "tenant_id": {
             "type": "string"
           },
+          "ulds": {
+            "items": {
+              "$ref": "#/components/schemas/air.MasterULD"
+            },
+            "type": "array"
+          },
           "volume": {
             "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "weights_held": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -256,6 +277,34 @@
           },
           "to": {
             "$ref": "#/components/schemas/air.Airport"
+          }
+        },
+        "type": "object"
+      },
+      "air.DocFlightPart": {
+        "additionalProperties": false,
+        "properties": {
+          "flights": {
+            "items": {
+              "$ref": "#/components/schemas/air.DocFlight"
+            },
+            "type": "array"
+          },
+          "gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "houses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "volume": {
+            "$ref": "#/components/schemas/kernel.Quantity"
           }
         },
         "type": "object"
@@ -336,6 +385,34 @@
           "packs": {
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "air.DocULD": {
+        "additionalProperties": false,
+        "properties": {
+          "gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "houses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "number": {
+            "type": "string"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tare": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "type": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -484,6 +561,12 @@
           "start": {
             "type": "string"
           },
+          "ulds": {
+            "items": {
+              "$ref": "#/components/schemas/air.ULD"
+            },
+            "type": "array"
+          },
           "volume": {
             "$ref": "#/components/schemas/kernel.Quantity"
           },
@@ -543,6 +626,67 @@
           },
           "shipment_id": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "air.MasterULD": {
+        "additionalProperties": false,
+        "properties": {
+          "cargo_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "chargeable_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "gross_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "house_pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "house_volume": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "house_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "houses": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "nets_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "number": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tare_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "weight_covers": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -608,6 +752,61 @@
           },
           "screener": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "air.ULD": {
+        "additionalProperties": false,
+        "properties": {
+          "cargo_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "chargeable_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "gross_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "house_pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "house_volume": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "house_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "nets_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "number": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tare_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "weight_covers": {
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -13281,7 +13480,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.129"
+    "version": "2.130"
   },
   "openapi": "3.1.0",
   "paths": {

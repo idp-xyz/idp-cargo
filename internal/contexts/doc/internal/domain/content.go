@@ -34,6 +34,28 @@ type Facts struct {
 	ChargeableRule  string
 	Security        string
 	Houses          []FactsHouse
+	FlightParts     []FlightPart // each routing's cargo when the master's flies on more than one (V2.129); empty otherwise
+	ULDs            []ULD        // the master's ULDs, never added to GrossGrams (V2.130); empty for a master with none
+}
+
+// FlightPart is the cargo of a master flying on one routing: its flights, houses (HAWBs), pieces and weights.
+type FlightPart struct {
+	Flights    []Flight `json:"flights"`
+	Houses     []string `json:"houses"`
+	Pieces     int64    `json:"pieces"`
+	GrossGrams int64    `json:"gross_weight_grams"`
+	VolumeCm3  int64    `json:"volume_cubic_centimetres,omitempty"`
+}
+
+// ULD is a ULD of a master: its number and type, its tare and the gross weighed with it (with its tare and nets; the
+// master's gross weight is the cargo's only), its houses (HAWBs) and their pieces on it.
+type ULD struct {
+	Number     string   `json:"number"`
+	Type       string   `json:"type,omitempty"`
+	TareGrams  int64    `json:"tare_grams"`
+	GrossGrams int64    `json:"gross_weight_grams"`
+	Pieces     int64    `json:"pieces"`
+	Houses     []string `json:"houses"`
 }
 
 type FactsHouse struct {
@@ -251,6 +273,10 @@ type Content struct {
 	OnBoardAt           time.Time          `json:"on_board_at,omitzero"`
 	Containers          []ShippedContainer `json:"containers,omitempty"`
 	OriginalCount       int                `json:"originals,omitempty"`
+	// FlightParts and ULDs are a MAWB's (V2.129, V2.130): omitted when its cargo flies on one routing and on no ULD, so
+	// that a version of before keeps its bytes.
+	FlightParts []FlightPart `json:"flight_parts,omitempty"`
+	ULDs        []ULD        `json:"ulds,omitempty"`
 }
 
 // Entered is what the person drafting enters: the payment indicator and handling information.
@@ -375,6 +401,14 @@ func MasterContent(id DocumentID, f Facts, issuer Issuer, agent Party, entered E
 			}
 		}
 		c.Cargo.Lines = append(c.Cargo.Lines, CargoLine{HAWB: h.HAWB, Pieces: h.Pieces, GrossGrams: h.GrossGrams, GoodsDescription: strings.Join(goods, "; ")})
+	}
+	for _, p := range f.FlightParts {
+		p.Flights, p.Houses = slices.Clone(p.Flights), slices.Clone(p.Houses)
+		c.FlightParts = append(c.FlightParts, p)
+	}
+	for _, u := range f.ULDs {
+		u.Houses = slices.Clone(u.Houses)
+		c.ULDs = append(c.ULDs, u)
 	}
 	c.Security = Security{Status: f.Security}
 	return c, nil

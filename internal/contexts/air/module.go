@@ -232,6 +232,9 @@ func (m *Module) FinalizeAirDocFacts(ctx context.Context, cmd api.FinalizeAirDoc
 				if err != nil {
 					return err
 				}
+				if p.EvidenceDue, err = d.Plans.EvidenceDue(ctx, domain.TenantID(cmd.TenantID), h.ShipmentID); err != nil { // 八.6e 1
+					return err
+				}
 				plans = append(plans, p)
 			}
 			// every booking the master links still holds its MAWB (V2.129; 八.6b 2: one withdrawn is taken off first)
@@ -375,6 +378,17 @@ func docFactsView(tenant string, v domain.DocFactsVersion, current bool) api.Air
 		}
 		out.Houses = append(out.Houses, d)
 	}
+	for _, p := range f.FlightParts {
+		d := api.DocFlightPart{Houses: p.Houses, Pieces: p.Pieces, GrossWeight: grams(p.GrossWeightGrams), Volume: cubicCentimetres(p.VolumeCubicCentimetres)}
+		for _, s := range p.Flights {
+			d.Flights = append(d.Flights, api.DocFlight{Flight: s.Flight, From: docAirport(s.From), To: docAirport(s.To), ETD: s.ETD, ETA: s.ETA})
+		}
+		out.FlightParts = append(out.FlightParts, d)
+	}
+	for _, u := range f.ULDs {
+		out.ULDs = append(out.ULDs, api.DocULD{Number: u.Number, Type: u.Type, Tare: grams(u.TareGrams), GrossWeight: grams(u.GrossGrams), Pieces: u.Pieces,
+			Houses: u.Houses})
+	}
 	return out
 }
 
@@ -463,9 +477,19 @@ func view(mv *domain.Movement, revision int64, rule domain.Measure) api.AirMovem
 			h.Parts = append(h.Parts, api.HousePart{ObligationID: p.ObligationID, ObligationVersion: p.ObligationVersion, OrderID: p.OrderID, Packs: p.Packs,
 				PackageType: p.PackageType, GrossWeight: p.GrossWeight, Volume: p.Volume, GoodsDescription: p.GoodsDescription})
 		}
+		for _, u := range e.Facts.ULDs {
+			h.ULDs = append(h.ULDs, api.ULD(u))
+		}
 		out.Houses = append(out.Houses, h)
 	}
-	pieces, grams, cm3, chargeable := mv.Totals(rule)
+	w, held := mv.Weights(rule)
+	if held != nil {
+		out.WeightsHeld = held.Error()
+	}
+	for _, u := range w.ULDs {
+		out.ULDs = append(out.ULDs, api.MasterULD{ULD: api.ULD(u.HouseULD), Houses: u.Houses})
+	}
+	pieces, grams, cm3, chargeable := w.Pieces, w.Grams, w.CubicCm, w.Chargeable
 	out.Pieces, out.GrossWeight = pieces, kernel.Quantity{Unit: "GRM", Amount: grams}
 	if cm3 > 0 {
 		out.Volume = kernel.Quantity{Unit: "CMQ", Amount: cm3}

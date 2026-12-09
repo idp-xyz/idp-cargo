@@ -93,6 +93,7 @@ var covered = []coverage{
 		"GetShipmentPlanSnapshot":    "the first plan snapshot; a person reads v2",
 		"GetOceanOperationPlan":      "SEA's read of a house's plan and evidence",
 		"GetOceanEvidenceCurrency":   "SEA's check that FUL has PHY's latest facts",
+		"GetAirEvidenceCurrency":     "AIR's check that FUL has PHY's latest facts before a master is finalized (V2.130)",
 		"GetAirOperationPlan":        "AIR's read of a house's plan",
 		"GetLoadIntent":              "PHY's read of what a shipment intends to load",
 		"GetShipmentCostDriver":      "FIN's read of a shipment's cost drivers",
