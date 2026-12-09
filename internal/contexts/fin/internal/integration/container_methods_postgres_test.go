@@ -283,6 +283,16 @@ INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,cr
 	if err := run(costLine("TEU")); err != nil {
 		t.Fatalf("a cost line by TEU: %v", err)
 	}
+	// V2.134 (the audit of V2.132, check 25; fin/000028): a line costing nothing takes part with no share only once an
+	// earlier apportionment divided an amount of it (the carrier credited it all since); line 2 never cost anything, so its
+	// apportionment with no share is refused
+	zero := bump + `INSERT INTO cargo_fin.pool_apportionment (tenant_id,pool_id,apportionment_no,basis_revision,stage,made_by,made_at,entered_at)
+            VALUES ($1,'P-K',4,7,'ACTUAL','x',now(),now());
+INSERT INTO cargo_fin.pool_apportionment_line (tenant_id,pool_id,apportionment_no,line_no,line_version,method,amount_minor,local_minor)
+            VALUES ($1,'P-K',4,2,1,'TEU',0,0)`
+	if state, constraint := sqlState(run(zero)); state != "23514" || constraint != "pool_apportionment_conserves" {
+		t.Errorf("a line that never cost anything apportioned with no share: state %s, constraint %s", state, constraint)
+	}
 	// and the next one, line 3, by container count
 	if err := run(strings.ReplaceAll(costLine("CONTAINER_COUNT"), "'P-K',2,", "'P-K',3,")); err != nil {
 		t.Fatalf("a cost line by container count: %v", err)

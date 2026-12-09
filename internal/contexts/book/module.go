@@ -345,7 +345,7 @@ func view(r application.Booking) api.CarrierBooking {
 	out := api.CarrierBooking{TenantID: string(st.TenantID), BookingID: string(st.BookingID), Revision: r.Revision, Kind: string(st.Kind),
 		Status: string(st.Status), LegalEntityID: st.LegalEntityID, CarrierPartyID: st.Carrier.PartyID, CarrierPartyRevision: st.Carrier.PartyRevision,
 		CarrierRole: st.Carrier.Role, CarrierIATADesignator: st.Carrier.IATADesignator, CarrierAWBPrefix: st.Carrier.AWBPrefix,
-		ConsumerKind: st.ConsumerKind, Rebooks: string(st.Rebooks), MAWBNumber: b.MAWB(), AwaitingCarrierSince: b.PendingSince(),
+		ConsumerKind: st.ConsumerKind, Rebooks: string(st.Rebooks), MAWBNumber: b.MAWB(), AwaitingCarrierSince: b.PendingSince(), LastChangedAt: b.LastChange(),
 		Request: api.RequestVersion{Version: req.No, ForwarderReference: req.ForwarderReference, Capacity: capacityView(req.Capacity),
 			HandlingCodes: req.HandlingCodes, LocationEdition: req.LocationEdition, Reason: req.Reason, WrittenAt: req.At}}
 	if !st.Status.Terminal() {

@@ -1234,19 +1234,18 @@ func (p *ConsolCostPool) inForceForItsUnit(lineNo int) bool {
 }
 
 // scopeText names where a line belongs (since V2.131): a container's words for a unit, as before.
-func scopeText(s LineScope) string {
-	if s.Loose {
+// scopeText names where a line belongs as the pool's mode names it: the whole consolidation, the loose cargo, an air
+// consolidation's ULD or a sea consolidation's container (V2.134; the review of V2.125, L5).
+func (p *ConsolCostPool) scopeText(s LineScope) string {
+	switch {
+	case s.Loose:
 		return s.String()
-	}
-	return unitText(s.UnitNo)
-}
-
-// unitText names where a line belongs: the whole consolidation, or one of its containers.
-func unitText(unitNo int) string {
-	if unitNo == 0 {
+	case s.UnitNo == 0:
 		return "the whole consolidation"
+	case p.state.Mode == PoolModeAir:
+		return fmt.Sprintf("ULD %d", s.UnitNo)
 	}
-	return fmt.Sprintf("container %d", unitNo)
+	return fmt.Sprintf("container %d", s.UnitNo)
 }
 
 // unitFacts is a house's facts in one container (since V2.104): its packs, weight and volume loaded in it, as the
@@ -1976,11 +1975,16 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 	case la.Amount != cost || la.Local != local:
 		return pendingLineNotApportioned, fmt.Errorf("%w: cost line %d was apportioned at %d (%d local); its final cost is %d (%d local)", ErrPoolNotClosable, l.No, la.Amount,
 			la.Local, cost, local)
+	case (la.ToAllocate != 0 || la.ToAllocateLocal != 0) && l.Scope().part() && p.state.Mode == PoolModeAir &&
+		slices.ContainsFunc(basis.Houses, func(h HouseFacts) bool { return cargoIn(h, l.Scope()) }):
+		// V2.134 (CS-6): cargo is in the ULD or loose again since the line was apportioned with nothing there
+		return pendingToBeAllocated, fmt.Errorf("%w: cost line %d has %d to be allocated from when no house was loaded in %s; houses are loaded there "+
+			"again: apportion it again", ErrPoolNotClosable, l.No, la.ToAllocate, p.scopeText(l.Scope()))
 	case (la.ToAllocate != 0 || la.ToAllocateLocal != 0) && l.Scope().part() && p.state.Mode == PoolModeAir:
 		// 八.8 3: a ULD's cost, or the loose cargo's, stays there; it is credited by the carrier or borne by the houses that left
 		return pendingToBeAllocated, fmt.Errorf("%w: cost line %d has %d to be allocated, as no house is loaded in %s; attribute it as a loss or an exception cost "+
 			"of the houses that left it, or record the carrier's credit (revise the line, or release it), and apportion it again", ErrPoolNotClosable, l.No,
-			la.ToAllocate, l.Scope())
+			la.ToAllocate, p.scopeText(l.Scope()))
 	case (la.ToAllocate != 0 || la.ToAllocateLocal != 0) && l.LoadUnitNo() > 0:
 		return pendingToBeAllocated, fmt.Errorf("%w: cost line %d has %d to be allocated, as no house is loaded in container %d; attribute it as a loss or an exception cost "+
 			"of a house that left the container, or move the line to another container or to the whole consolidation (a revision), and apportion it again",
@@ -2004,7 +2008,7 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 	}
 	if scope != l.Scope() {
 		return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d was apportioned for %s and belongs to %s now; apportion it again", ErrPoolNotClosable, l.No,
-			scopeText(scope), scopeText(l.Scope()))
+			p.scopeText(scope), p.scopeText(l.Scope()))
 	}
 	if scope.part() {
 		if err := scopeBasisRefusal(basis, l.No, scope); err != nil {
@@ -2015,7 +2019,7 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 		for _, h := range houses {
 			if _, in := scopeFacts(h, scope); in {
 				return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d belongs to %s, where house %s has been loaded since it was apportioned; apportion it again",
-					ErrPoolNotClosable, l.No, scopeText(scope), h.ShipmentID)
+					ErrPoolNotClosable, l.No, p.scopeText(scope), h.ShipmentID)
 			}
 		}
 		return "", nil
@@ -2032,7 +2036,7 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 			f, in := scopeFacts(h, scope)
 			if s := la.Shares[i]; s.InUnit == nil || *s.InUnit != in || (s.Used && !in) {
 				return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d belongs to %s, and what is loaded there has changed since it was apportioned (house %s); apportion it again",
-					ErrPoolNotClosable, l.No, scopeText(scope), h.ShipmentID)
+					ErrPoolNotClosable, l.No, p.scopeText(scope), h.ShipmentID)
 			}
 			if la.Shares[i].Used {
 				taking = append(taking, f)

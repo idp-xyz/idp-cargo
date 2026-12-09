@@ -92,6 +92,7 @@ func (m *Module) GetPhysicalCostBasis(ctx context.Context, q api.GetPhysicalCost
 			house.UnitTakeBacks = unitTakeBacks(all, h.ShipmentID)
 		}
 		house.OffULDWeighingOpen = domain.HouseOffULDWeighingOpen(all, h.ShipmentID)
+		house.LastUnloadedAt = lastUnload(all, h.ShipmentID)
 		if h.Unloaded {
 			unit, asker := reworkOf(executions, string(h.Reversal.ExecutionID), h.Reversal.No)
 			house.UnloadedBy = api.HouseUnloadedBy{ExecutionID: string(h.Reversal.ExecutionID), ReworkNo: h.Reversal.No, UnitNo: unit, AskedBy: asker}
@@ -242,4 +243,19 @@ func packingListDigest(l api.UnitPackingList) string {
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])
+}
+
+// lastUnload is the business time of a house's latest reversal in the consolidation's executions, a cancelled one's
+// included, as the refresh after an offload compares it (ExecutionStore.HouseLastReversal; V2.134, RP-L10); zero when none.
+func lastUnload(all []*domain.LoadExecution, shipment domain.ShipmentID) time.Time {
+	var last time.Time
+	for _, x := range all {
+		st := x.State()
+		for _, r := range st.Reversals {
+			if r.LineNo >= 1 && r.LineNo <= len(st.Lines) && st.Lines[r.LineNo-1].ShipmentID == shipment && r.At.After(last) {
+				last = r.At
+			}
+		}
+	}
+	return last
 }

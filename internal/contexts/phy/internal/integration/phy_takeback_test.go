@@ -133,6 +133,13 @@ func TestPacksAreTakenBackFromAULDTheAirlineHoldsOnPostgres(t *testing.T) {
 		ExecutionID: "X-B1", ExpectedRevision: 10, ReweighingNo: 1, Reason: "the airline's certified scale", OccurredAt: weighed}))
 	f.tender(t, "X-T", "C-1", weighed)
 	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-x-t", "X-T", 2, "L-1", 2, weighed)))
+	// V2.134 (the audit of V2.132, TB-L3): the first confirmation no longer holds since the partial take-back, so the
+	// loose tender is not closed on it past PHY either (load_plan_confirmation_holds in the tender's gate)
+	f.refused(t, "the loose tender closed on a confirmation the take-back broke", "23514", "load_execution_tender_load_plan",
+		`UPDATE cargo_phy.load_execution SET state='CLOSED',closed_by='raw-1',closed_at=(SELECT max(l.loaded_at) FROM cargo_phy.load_line l
+          WHERE l.tenant_id=$1 AND l.execution_id='X-T'),closed_entered_at=now(),close_evidence_source='PVG-TERMINAL',close_evidence_reference='JJD-RAW',
+          close_evidence_occurred_at=(SELECT max(l.loaded_at) FROM cargo_phy.load_line l WHERE l.tenant_id=$1 AND l.execution_id='X-T')
+          WHERE tenant_id=$1 AND execution_id='X-T'`)
 	confirmed := weighed.Add(time.Minute)
 	if r, err := f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-2", confirmed)); err != nil || r.ItemNo != 2 {
 		t.Fatalf("confirmed again: %+v %v", r, err)

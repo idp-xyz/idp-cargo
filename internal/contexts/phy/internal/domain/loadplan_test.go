@@ -225,8 +225,8 @@ func TestScenario2TheBookingsLoadPlan(t *testing.T) {
 	}
 }
 
-// 八.3: per house, never summed first. SH-1 is built heavier than planned (its lot weighs 3,300 kg against 3,200
-// planned); SH-2 has one carton left off. The weights balance; the pieces do not, and SH-2's carton blocks.
+// 八.3: per house, never summed first. SH-2 has one carton left off; its pieces block. (SH-1 is planned at the weight it
+// is built; a house built heavier than planned is TestAHouseOverItsPlanDoesNotHideAnotherShort, the audit's check 5.)
 func TestPendingPacksAreCountedPerHouse(t *testing.T) {
 	d := newPlanDay(t, map[ShipmentID]int64{"SH-1": 3300, "SH-2": 2400})
 	x2 := d.xs["X-2"]
