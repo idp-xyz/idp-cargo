@@ -17,7 +17,7 @@ var (
 
 func (m *Module) StartExecutionOperation(ctx context.Context, cmd api.StartExecutionOperation) (api.OperationReceipt, error) {
 	r := domain.OperationRequest{Kind: domain.OperationKind(cmd.Kind), RequestSHA256: cmd.RequestSHA256, ConsolidationID: cmd.ConsolidationID,
-		ToConsolidation: cmd.ToConsolidationID, BookingID: cmd.BookingID}
+		ToConsolidation: cmd.ToConsolidationID, BookingID: cmd.BookingID, ToBooking: cmd.ToBookingID}
 	for _, s := range cmd.Shipments {
 		r.Shipments = append(r.Shipments, domain.ShipmentID(s))
 	}
@@ -84,7 +84,7 @@ func operationView(o *domain.Operation, revision int64) api.ExecutionOperation {
 	st := o.State()
 	v := api.ExecutionOperation{TenantID: string(st.TenantID), OperationID: string(st.OperationID), Revision: revision, Kind: string(st.Kind),
 		State: string(st.State), RequestSHA256: st.RequestSHA256, RequestedBy: st.RequestedBy, RequestedAt: st.RequestedAt,
-		ConsolidationID: st.ConsolidationID, ToConsolidationID: st.ToConsolidation, BookingID: st.BookingID, Shipments: []string{},
+		ConsolidationID: st.ConsolidationID, ToConsolidationID: st.ToConsolidation, BookingID: st.BookingID, ToBookingID: st.ToBooking, Shipments: []string{},
 		AbandonedBy: st.AbandonedBy, AbandonedOnBehalf: st.OnBehalf, AbandonReason: st.AbandonReason, AbandonedAt: st.AbandonedAt}
 	for _, s := range st.Shipments {
 		v.Shipments = append(v.Shipments, string(s))

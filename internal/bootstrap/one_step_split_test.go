@@ -190,6 +190,10 @@ func TestTheSplitsTargetIsCheckedBeforeAnythingIsRecorded(t *testing.T) {
 	if !slices.Contains(plannedSteps(ful), "PHY:AttachSplitHouse(HL2-2/1)") || !slices.Contains(book.reads, "BK-L2") {
 		t.Fatalf("the split planned from entry 1 after reading BK-L2: %v, %v", plannedSteps(ful), book.reads)
 	}
+	// V2.136 (SP-L2): FUL records the booking the rest is linked to, the consolidation being the same
+	if ful.started.ToConsolidationID != "" || ful.started.ToBookingID != "BK-L2" {
+		t.Fatalf("the split's record: to %q, booking %q", ful.started.ToConsolidationID, ful.started.ToBookingID)
+	}
 }
 
 // V2.134 (RP-L10): a re-plan dated before the house's latest unload in a consolidation that plans ULDs is refused before

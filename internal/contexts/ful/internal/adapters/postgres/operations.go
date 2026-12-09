@@ -62,19 +62,19 @@ type operationStepRow struct {
 func readOperation(ctx context.Context, q queryRower, tenant ful.TenantID, id ful.OperationID) (*ful.Operation, int64, error) {
 	st := ful.OperationRecord{TenantID: tenant, OperationID: id}
 	var kind, state string
-	var consolidation, to, booking, abandonedBy, abandonReason *string
+	var consolidation, to, booking, toBooking, abandonedBy, abandonReason *string
 	var abandonedAt, abandonEntered *time.Time
 	var revision int64
 	var onBehalf bool
 	var shipmentJSON, stepJSON []byte
 	err := q.QueryRow(ctx, `SELECT o.kind, o.request_sha256, o.requested_by, o.requested_at, o.entered_at, o.consolidation_id, o.to_consolidation_id,
-        o.booking_id, o.state, o.abandoned_by, o.abandon_reason, o.abandoned_at, o.abandon_entered_at, o.revision, o.abandoned_on_behalf,
+        o.booking_id, o.to_booking_id, o.state, o.abandoned_by, o.abandon_reason, o.abandoned_at, o.abandon_entered_at, o.revision, o.abandoned_on_behalf,
         (SELECT coalesce(json_agg(x.shipment_id ORDER BY x.shipment_id), '[]') FROM cargo_ful.execution_operation_shipment x
           WHERE x.tenant_id=o.tenant_id AND x.operation_id=o.operation_id),
         (SELECT coalesce(json_agg(s ORDER BY s.step_no), '[]') FROM cargo_ful.execution_operation_step s
           WHERE s.tenant_id=o.tenant_id AND s.operation_id=o.operation_id)
       FROM cargo_ful.execution_operation o WHERE o.tenant_id=$1 AND o.operation_id=$2`, string(tenant), string(id)).Scan(
-		&kind, &st.RequestSHA256, &st.RequestedBy, &st.RequestedAt, &st.EnteredAt, &consolidation, &to, &booking, &state, &abandonedBy,
+		&kind, &st.RequestSHA256, &st.RequestedBy, &st.RequestedAt, &st.EnteredAt, &consolidation, &to, &booking, &toBooking, &state, &abandonedBy,
 		&abandonReason, &abandonedAt, &abandonEntered, &revision, &onBehalf, &shipmentJSON, &stepJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, bentorepo.ErrNotFound
@@ -85,6 +85,7 @@ func readOperation(ctx context.Context, q queryRower, tenant ful.TenantID, id fu
 	st.Kind, st.State, st.OnBehalf = ful.OperationKind(kind), ful.OperationState(state), onBehalf
 	st.ConsolidationID, st.ToConsolidation, st.BookingID, st.AbandonedBy, st.AbandonReason = deref(consolidation), deref(to), deref(booking),
 		deref(abandonedBy), deref(abandonReason)
+	st.ToBooking = deref(toBooking)
 	if abandonedAt != nil {
 		st.AbandonedAt = abandonedAt.UTC()
 	}
@@ -127,9 +128,9 @@ func (s OperationStore) Insert(ctx context.Context, o *ful.Operation) (int64, er
 	st := o.State()
 	var revision int64
 	err = q.QueryRow(ctx, `INSERT INTO cargo_ful.execution_operation (tenant_id,operation_id,kind,request_sha256,requested_by,requested_at,entered_at,
-        consolidation_id,to_consolidation_id,booking_id,state) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING revision`,
+        consolidation_id,to_consolidation_id,booking_id,state,to_booking_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING revision`,
 		string(st.TenantID), string(st.OperationID), string(st.Kind), st.RequestSHA256, st.RequestedBy, st.RequestedAt, st.EnteredAt,
-		orNull(st.ConsolidationID), orNull(st.ToConsolidation), orNull(st.BookingID), string(st.State)).Scan(&revision)
+		orNull(st.ConsolidationID), orNull(st.ToConsolidation), orNull(st.BookingID), string(st.State), orNull(st.ToBooking)).Scan(&revision)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "execution_operation_pkey" {
 		return 0, bentorepo.ErrAlreadyExists

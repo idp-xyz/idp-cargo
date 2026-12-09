@@ -15,12 +15,13 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 	request := OperationRequest{Kind: OperationChangeConsolidation, RequestSHA256: sha, ConsolidationID: "C-1", ToConsolidation: "C-2", Shipments: []ShipmentID{"SH-1"},
 		Steps: []PlannedStep{{ModulePHY, "TransferHouse", "SH-1"}, {ModuleFUL, "RecordConsolAttachment", "SH-1"}}}
 	for name, change := range map[string]func(*OperationRequest){
-		"no steps":                    func(r *OperationRequest) { r.Steps = nil },
-		"an unknown module":           func(r *OperationRequest) { r.Steps[0].Module = "DOC" },
-		"a change without its target": func(r *OperationRequest) { r.ToConsolidation = "" },
-		"an attach with a target":     func(r *OperationRequest) { r.Kind = OperationAttach },
-		"a shipment twice":            func(r *OperationRequest) { r.Shipments = []ShipmentID{"SH-1", "SH-1"} },
-		"a short request digest":      func(r *OperationRequest) { r.RequestSHA256 = "abc" },
+		"no steps":                                  func(r *OperationRequest) { r.Steps = nil },
+		"an unknown module":                         func(r *OperationRequest) { r.Steps[0].Module = "DOC" },
+		"a change without its target":               func(r *OperationRequest) { r.ToConsolidation = "" },
+		"an attach with a target":                   func(r *OperationRequest) { r.Kind = OperationAttach },
+		"a shipment twice":                          func(r *OperationRequest) { r.Shipments = []ShipmentID{"SH-1", "SH-1"} },
+		"a short request digest":                    func(r *OperationRequest) { r.RequestSHA256 = "abc" },
+		"a change naming a target booking (V2.136)": func(r *OperationRequest) { r.ToBooking = "BK-2" },
 	} {
 		r := request
 		r.Steps = append([]PlannedStep(nil), request.Steps...)
@@ -114,5 +115,16 @@ func TestASplitMayNameTheConsolidationTheRestGoesTo(t *testing.T) {
 	}
 	if _, err := StartOperation("T", "OP-1", request(OperationAttach, "C-2"), "ops-1", at); !errors.Is(err, ErrInvalidOperation) {
 		t.Errorf("an attach naming another consolidation: %v", err)
+	}
+}
+
+// V2.136 (SP-L2): a split names the booking its rest is linked to, within the consolidation as to another one.
+func TestASplitNamesTheBookingOfItsRest(t *testing.T) {
+	at := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	r := OperationRequest{Kind: OperationReplanOffloaded, RequestSHA256: strings.Repeat("a", 64), ConsolidationID: "C-1", ToBooking: "BK-2",
+		Shipments: []ShipmentID{"SH-1", "SH-1B"}, Steps: []PlannedStep{{ModulePHY, "AttachSplitHouse", "SH-1B"}}}
+	o, err := StartOperation("T", "OP-1", r, "ops-1", at)
+	if err != nil || o.State().ToBooking != "BK-2" || o.State().ToConsolidation != "" {
+		t.Fatalf("a split within the consolidation to BK-2: %+v %v", o, err)
 	}
 }

@@ -134,6 +134,7 @@ type OperationRecord struct {
 	ConsolidationID string // the consolidation acted on (for a change, the one the house leaves)
 	ToConsolidation string // for a change of consolidation, the one the house goes to
 	BookingID       string // for a booking change
+	ToBooking       string // for a split, the booking the rest is linked to (V2.136, SP-L2); empty when none is named
 	Shipments       []ShipmentID
 	Steps           []OperationStep
 	State           OperationState
@@ -158,6 +159,7 @@ type OperationRequest struct {
 	ConsolidationID string
 	ToConsolidation string
 	BookingID       string
+	ToBooking       string // V2.136 (SP-L2)
 	Shipments       []ShipmentID
 	Steps           []PlannedStep
 }
@@ -181,6 +183,8 @@ func StartOperation(tenant TenantID, id OperationID, r OperationRequest, by stri
 		return nil, fmt.Errorf("%w: a change of consolidation names the other consolidation, a split may, no other kind does", ErrInvalidOperation)
 	case r.Kind.namesBooking() != (r.BookingID != ""), r.BookingID != "" && !identifier(r.BookingID):
 		return nil, fmt.Errorf("%w: a booking change or release, and only they, name the booking", ErrInvalidOperation)
+	case r.ToBooking != "" && (!r.Kind.split() || !identifier(r.ToBooking)):
+		return nil, fmt.Errorf("%w: a split, and only it, may name the booking the rest is linked to", ErrInvalidOperation)
 	case len(r.Steps) == 0 || len(r.Steps) > 200:
 		return nil, fmt.Errorf("%w: 1 to 200 steps", ErrInvalidOperation)
 	}
@@ -194,7 +198,7 @@ func StartOperation(tenant TenantID, id OperationID, r OperationRequest, by stri
 	}
 	o := &Operation{state: OperationRecord{TenantID: tenant, OperationID: id, Kind: r.Kind, RequestSHA256: r.RequestSHA256, RequestedBy: by,
 		RequestedAt: at.UTC(), ConsolidationID: r.ConsolidationID, ToConsolidation: r.ToConsolidation, BookingID: r.BookingID,
-		Shipments: slices.Clone(r.Shipments), State: OperationRunning}, changed: map[int]bool{}}
+		ToBooking: r.ToBooking, Shipments: slices.Clone(r.Shipments), State: OperationRunning}, changed: map[int]bool{}}
 	for i, p := range r.Steps {
 		if !slices.Contains([]string{ModulePHY, ModuleFUL, ModuleAIR, ModuleSEA, ModuleBOOK, ModuleCOM}, p.Module) || !identifier(p.Command) || !identifier(p.Subject) {
 			return nil, fmt.Errorf("%w: step %d", ErrInvalidOperation, i+1)
