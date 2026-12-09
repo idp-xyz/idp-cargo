@@ -123,9 +123,44 @@ type CreditorInvoiceState struct {
 	ApprovalEnteredAt time.Time
 	Disputes          []Dispute
 	CancelReason      string
-	CancelledBy       string
-	CancelledAt       time.Time
-	CancelEnteredAt   time.Time
+	// CancelKind (since V2.137; the owner's seventeenth decision) says why the invoice was cancelled: DATA_CORRECTION (our
+	// own entry error) or CARRIER_CORRECTION (the carrier changed or cancelled it), with Correction, the carrier's document.
+	CancelKind      string
+	Correction      CorrectionDocument
+	CancelledBy     string
+	CancelledAt     time.Time
+	CancelEnteredAt time.Time
+}
+
+// Cancellation kinds of a creditor invoice, and the kinds of the carrier's correction document (V2.137).
+const (
+	CancelDataCorrection    = "DATA_CORRECTION"
+	CancelCarrierCorrection = "CARRIER_CORRECTION"
+
+	CorrectionRedLetterSpecialFapiao  = "RED_LETTER_SPECIAL_FAPIAO"
+	CorrectionRedLetterOrdinaryFapiao = "RED_LETTER_ORDINARY_FAPIAO"
+	CorrectionCreditNote              = "CREDIT_NOTE"
+	CorrectionCorrectedInvoice        = "CORRECTED_INVOICE"
+	CorrectionReplacementInvoice      = "REPLACEMENT_INVOICE"
+)
+
+// CorrectionDocument is the carrier's document correcting or cancelling its invoice: its kind and number.
+type CorrectionDocument struct {
+	Kind   string
+	Number string
+}
+
+// fits reports whether a correction document's kind fits the invoice's tax document kind (the owner's seventeenth
+// decision, B): a special fapiao is corrected by a red-letter special fapiao, an ordinary fapiao by a red-letter ordinary
+// one, a foreign invoice (or one with no tax document) by a credit note, a corrected or a replacement invoice.
+func (d CorrectionDocument) fits(taxKind string) bool {
+	switch taxKind {
+	case TaxDocSpecialFapiao:
+		return d.Kind == CorrectionRedLetterSpecialFapiao
+	case TaxDocOrdinaryFapiao:
+		return d.Kind == CorrectionRedLetterOrdinaryFapiao
+	}
+	return d.Kind == CorrectionCreditNote || d.Kind == CorrectionCorrectedInvoice || d.Kind == CorrectionReplacementInvoice
 }
 
 // Total is the sum of the invoice's lines.
@@ -434,6 +469,19 @@ func (c *CreditorInvoice) ResolveDispute(reason string, by string, at time.Time)
 // (FIN_FINAL_MATCH_BEHIND). An accrual released since consumes less: its cost is what is still matched. An invoice
 // that payments pay is not cancelled (FIN_INVOICE_PAID): their allocations are reversed first.
 func (c *CreditorInvoice) Cancel(reason string, targets []AccrualTarget, by string, at time.Time) error {
+	return c.CancelAs(reason, CancelDataCorrection, CorrectionDocument{}, targets, by, at)
+}
+
+// CancelAs is Cancel naming its kind (V2.137; the owner's seventeenth decision): a DATA_CORRECTION names no document; a
+// CARRIER_CORRECTION names the carrier's document, of a kind that fits the invoice's tax document kind, with its number.
+func (c *CreditorInvoice) CancelAs(reason, kind string, doc CorrectionDocument, targets []AccrualTarget, by string, at time.Time) error {
+	switch {
+	case kind == CancelDataCorrection && doc == (CorrectionDocument{}):
+	case kind == CancelCarrierCorrection && documentNumber.MatchString(doc.Number) && doc.fits(c.state.TaxDocumentKind):
+	default:
+		return fmt.Errorf("%w: a cancellation is a %s with no document, or a %s with the carrier's document fitting the invoice's tax document %q",
+			ErrInvalid, CancelDataCorrection, CancelCarrierCorrection, c.state.TaxDocumentKind)
+	}
 	if err := c.change(by, at); err != nil {
 		return err
 	}
@@ -458,6 +506,7 @@ func (c *CreditorInvoice) Cancel(reason string, targets []AccrualTarget, by stri
 		}
 	}
 	st.State, st.CancelReason, st.CancelledBy, st.CancelledAt = CreditorCancelled, reason, by, at.UTC()
+	st.CancelKind, st.Correction = kind, doc
 	c.record(eventCreditorCancelled, at, 0)
 	return nil
 }

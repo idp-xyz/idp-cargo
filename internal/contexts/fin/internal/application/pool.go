@@ -154,8 +154,10 @@ type RevisePoolCostAsk struct {
 	// MoveTo names the scope the line belongs to from this version on (since V2.104 a container, 0 the whole
 	// consolidation; since V2.131 a ULD or the loose cargo); nil keeps its scope.
 	MoveTo *fin.LineScope
-	// CreditVoucher is the carrier's credit note a lowering names (since V2.132).
+	// CreditVoucher is the carrier's credit note a lowering names (since V2.132; optional since V2.137).
 	CreditVoucher string
+	// DataCorrection states that the revision corrects our own entry (V2.137).
+	DataCorrection bool
 }
 
 // RevisePoolCost writes the next version of a cost line: ORG confirms a creditor it names (T3).
@@ -185,7 +187,7 @@ func (d Deps) RevisePoolCost(ctx context.Context, c Command, in RevisePoolCostAs
 		if in.MoveTo != nil {
 			scope = *in.MoveTo
 		}
-		err = pool.ReviseCostCredited(in.LineNo, in.Expected, scope, in.Value, in.Reason, in.CreditVoucher, p, c.Scope.ActorID, c.OccurredAt)
+		err = pool.ReviseCostAs(in.LineNo, in.Expected, scope, in.Value, in.Reason, in.CreditVoucher, in.DataCorrection, p, c.Scope.ActorID, c.OccurredAt)
 		return Receipt{Version: in.Expected + 1}, err
 	})
 }

@@ -393,6 +393,7 @@ type (
 		InvoiceID     *string    `json:"invoice_id"`
 		InvoiceLineNo *int       `json:"invoice_line_no"`
 		ConvertedAt   *time.Time `json:"converted_at"`
+		ChangeType    *string    `json:"change_type"` // since V2.137
 		By            string     `json:"recorded_by"`
 		At            time.Time  `json:"recorded_at"`
 		EnteredAt     time.Time  `json:"entered_at"`
@@ -578,7 +579,7 @@ func scanJob(row pgx.Row, tenant fin.TenantID) (*fin.FreightJob, int64, error) {
 		}
 		sv := fin.SideVersion{Side: v.Side, No: v.No, PartyID: deref(v.PartyID), PartyRevision: v.PartyRevision,
 			Amount: kernel.Money{Currency: kernel.CurrencyCode(v.Currency), Minor: v.Amount}, Local: v.Local, Status: v.Status, Reason: deref(v.Reason),
-			InvoiceID: deref(v.InvoiceID), InvoiceLineNo: deref(v.InvoiceLineNo), ConvertedAt: utc(deref(v.ConvertedAt)), By: v.By, At: utc(v.At),
+			InvoiceID: deref(v.InvoiceID), InvoiceLineNo: deref(v.InvoiceLineNo), ConvertedAt: utc(deref(v.ConvertedAt)), ChangeType: deref(v.ChangeType), By: v.By, At: utc(v.At),
 			EnteredAt: utc(v.EnteredAt),
 			FX:        fxOf(v.RateEntryNo, v.RateType, v.Rate, v.Scale, v.FromDigits, v.ToDigits, v.RateSource)}
 		l := &st.Lines[v.LineNo-1]
@@ -824,10 +825,11 @@ func writeJob(ctx context.Context, q bentopg.Executor, j *fin.FreightJob) error 
 	}
 	for i, v := range sides {
 		args := append([]any{lineOf[i], v.Side, v.No, orNull(v.PartyID), v.PartyRevision, string(v.Amount.Currency), v.Amount.Minor, v.Local}, fxArgs(v.FX)...)
-		args = append(args, v.Status, orNull(v.Reason), orNull(v.InvoiceID), orNull(v.InvoiceLineNo), orNull(v.ConvertedAt), v.By, v.At, v.EnteredAt)
+		args = append(args, v.Status, orNull(v.Reason), orNull(v.InvoiceID), orNull(v.InvoiceLineNo), orNull(v.ConvertedAt), v.By, v.At, v.EnteredAt,
+			orNull(v.ChangeType))
 		if err := exec(`INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_id,party_revision,currency,amount_minor,
             local_minor,rate_entry_no,rate_type,rate,scale,from_digits,to_digits,rate_source,status,reason,invoice_id,invoice_line_no,converted_at,recorded_by,recorded_at,
-            entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`, args...); err != nil {
+            entered_at,change_type) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`, args...); err != nil {
 			return err
 		}
 	}

@@ -114,6 +114,7 @@ type SideVersion struct {
 	InvoiceID     string
 	InvoiceLineNo int
 	ConvertedAt   time.Time // when FX was applied, for an estimate a credit note returned at its earlier conversion; zero otherwise
+	ChangeType    string    `json:",omitempty"` // since V2.137, a cost side's change from the version before (see PoolCostVersion)
 	RecordedBy    string
 	RecordedAt    time.Time
 }
@@ -134,6 +135,8 @@ type ChargeLine struct {
 	CostStatus       string
 	CostMatched      kernel.Money
 	CostMatchedLocal kernel.Money
+	// CostAdjustment (since V2.137) is the accrual-to-actual adjustment of the cost side once a final match closed it.
+	CostAdjustment *AccrualAdjustment `json:",omitempty"`
 }
 
 // AppliedBasis is a quote applied to the job for an order (QUOTE_ACCEPTED: as quoted, or re-evaluated on the
@@ -584,7 +587,11 @@ type PoolCostVersion struct {
 	EnteredAt        time.Time
 	LoadUnitNo       int    // the load unit this version belongs to (a sea container since V2.104, an air ULD since V2.131), 0 the whole consolidation
 	Loose            bool   `json:",omitempty"` // since V2.131: the version belongs to the loose cargo of an air consolidation
-	CreditVoucher    string `json:",omitempty"` // since V2.131: the carrier's credit note its release names
+	CreditVoucher    string `json:",omitempty"` // since V2.131: the carrier's credit note its release or lowering names (optional since V2.137)
+	// ChangeType (since V2.137) is the version's change from the one before: AMOUNT_INCREASE, AMOUNT_DECREASE,
+	// AMOUNT_UNCHANGED, CURRENCY_CHANGE, DATA_CORRECTION (stated) or CHARGE_CANCELLATION (a release); empty for a first
+	// version and for versions written before V2.137.
+	ChangeType string `json:",omitempty"`
 }
 
 // PoolCostLine is one cost of the whole consolidation: a charge code, the supplier's reference (the MAWB, the
@@ -615,7 +622,33 @@ type PoolCostLine struct {
 	// Loose is set when the line belongs to the loose cargo of an air consolidation now (since V2.131); LoadUnitNo may name
 	// an air consolidation's ULD.
 	Loose bool `json:",omitempty"`
+	// Adjustment (since V2.137) is the accrual-to-actual adjustment of the line once a final match closed it.
+	Adjustment *AccrualAdjustment `json:",omitempty"`
 }
+
+// AccrualAdjustment is the final match that closed an accrual, shown as ACCRUAL_TO_ACTUAL_ADJUSTMENT (V2.137; the
+// owner's answer to Q2): the carrier's invoice and its line, and the variance, what the live matches consume less the
+// accrual (negative when the final invoice is below it), in the accrual's currency and in the functional currency. The
+// variance reaches the houses by the line's apportionment over the bearers it had, a house that left included.
+type AccrualAdjustment struct {
+	Type          string // ACCRUAL_TO_ACTUAL_ADJUSTMENT
+	InvoiceID     string
+	InvoiceLineNo int
+	Variance      kernel.Money
+	VarianceLocal kernel.Money
+}
+
+// Change types (V2.137; the owner's seventeenth decision): a cost version's change from the one before, and an
+// AccrualAdjustment's type. FX_REVALUATION and CROSS_CURRENCY_SETTLEMENT come with stage 8.
+const (
+	ChangeAmountIncrease  = "AMOUNT_INCREASE"
+	ChangeAmountDecrease  = "AMOUNT_DECREASE"
+	ChangeAmountUnchanged = "AMOUNT_UNCHANGED"
+	ChangeCurrency        = "CURRENCY_CHANGE"
+	ChangeDataCorrection  = "DATA_CORRECTION"
+	ChangeCancellation    = "CHARGE_CANCELLATION"
+	ChangeAccrualToActual = "ACCRUAL_TO_ACTUAL_ADJUSTMENT"
+)
 
 // PoolShare is one house job's share of a pool cost line under an apportionment: the basis quantity it was weighted
 // by (chargeable or gross grams, cubic centimetres, pieces, milli freight tonnes or shipments) and the share in the

@@ -79,8 +79,12 @@ func (m *Module) ResolveCreditorInvoiceDispute(ctx context.Context, cmd api.Reso
 }
 
 func (m *Module) CancelCreditorInvoice(ctx context.Context, cmd api.CancelCreditorInvoice) (api.Receipt, error) {
-	r, err := m.deps(cmd.TenantID, cmd.CommandID).CancelCreditorInvoice(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
-		api.ActionCancelCreditorInvoice, cmd.InvoiceID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.Reason)
+	var doc domain.CorrectionDocument
+	if cmd.Correction != nil {
+		doc = domain.CorrectionDocument{Kind: cmd.Correction.Kind, Number: cmd.Correction.Number}
+	}
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).CancelCreditorInvoiceAs(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
+		api.ActionCancelCreditorInvoice, cmd.InvoiceID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.Reason, cmd.Kind, doc)
 	return receipt(r, err)
 }
 
@@ -121,8 +125,11 @@ func creditorView(c *domain.CreditorInvoice, revision int64, functional kernel.C
 		InvoiceDate: st.InvoiceDate.Format(time.DateOnly), Currency: st.Currency, TaxDocumentKind: st.TaxDocumentKind, TaxDocumentNumber: st.TaxDocumentNumber,
 		Total: money(st.Total()), State: st.State, RecordedBy: st.RecordedBy, RecordedAt: st.RecordedAt, MatchedBy: st.MatchedBy, MatchedAt: st.MatchedAt,
 		ApprovalRequired: st.ApprovalRequired, ThresholdVersion: st.ThresholdNo, AwaitingApproval: st.AwaitingApproval(), ApprovedBy: st.ApprovedBy,
-		ApprovalReason: st.ApprovalReason, SelfApproved: st.SelfApproved, ApprovedAt: st.ApprovedAt, CancelReason: st.CancelReason,
+		ApprovalReason: st.ApprovalReason, SelfApproved: st.SelfApproved, ApprovedAt: st.ApprovedAt, CancelReason: st.CancelReason, CancelKind: st.CancelKind,
 		CancelledBy: st.CancelledBy, CancelledAt: st.CancelledAt}
+	if st.Correction.Kind != "" {
+		out.Correction = &api.CorrectionDocument{Kind: st.Correction.Kind, Number: st.Correction.Number}
+	}
 	for _, l := range st.Lines {
 		out.Lines = append(out.Lines, api.CreditorInvoiceLine{ChargeCode: l.ChargeCode, Description: l.Description, SupplierRef: l.SupplierRef, Amount: l.Amount})
 	}

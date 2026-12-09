@@ -26,8 +26,10 @@ DECLARE
   prev_amount bigint;
   expected text;
 BEGIN
-  IF TG_TABLE_NAME = 'charge_side_version' AND NEW.side <> 'COST' THEN
-    RETURN NULL;
+  IF TG_TABLE_NAME = 'charge_side_version' THEN -- nested: NEW.side is resolved only on the table that has it
+    IF NEW.side <> 'COST' THEN
+      RETURN NULL;
+    END IF;
   END IF;
   IF NEW.version_no = 1 THEN
     expected := NULL;

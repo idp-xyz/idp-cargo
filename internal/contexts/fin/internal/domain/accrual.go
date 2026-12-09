@@ -83,6 +83,17 @@ type Consumption struct {
 	Final     bool
 	Held      bool
 	Creditors []string
+	// FinalMatch (since V2.137) is the live final match that closed the accrual: the accrual-to-actual adjustment.
+	FinalMatch *FinalMatch
+}
+
+// FinalMatch is the live final match of an accrual (V2.137, the owner's Q2 answer): the invoice and its line that closed
+// it, and the variance, what all live matches consume less the accrual, in its currency and in the functional currency.
+type FinalMatch struct {
+	InvoiceID     string
+	InvoiceLineNo int
+	Variance      int64
+	VarianceLocal int64
 }
 
 // names reports whether an accrual consumed so may name a creditor: none, or the creditor of every matching invoice.

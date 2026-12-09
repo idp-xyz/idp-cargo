@@ -75,7 +75,8 @@ func creditorSelect(where string) string {
 	return `SELECT i.invoice_id,i.legal_entity_id,i.creditor_party_id,i.creditor_revision,i.supplier_invoice_no,i.invoice_date::text,i.currency,
       coalesce(i.tax_document_kind,''),coalesce(i.tax_document_number,''),i.state,i.recorded_by,i.recorded_at,i.entered_at,i.matched_by,i.matched_at,
       i.match_entered_at,coalesce(i.approval_required,false),coalesce(i.threshold_no,0),i.approved_by,i.approval_reason,coalesce(i.self_approved,false),
-      i.approved_at,i.approval_entered_at,i.cancel_reason,i.cancelled_by,i.cancelled_at,i.cancel_entered_at,i.revision,` +
+      i.approved_at,i.approval_entered_at,i.cancel_reason,i.cancelled_by,i.cancelled_at,i.cancel_entered_at,i.revision,
+      coalesce(i.cancel_kind,''),coalesce(i.correction_document_kind,''),coalesce(i.correction_document_no,''),` +
 		children("creditor_invoice_line", key, "c.line_no") + `,` + children("creditor_invoice_match", key, "c.match_no") + `,` +
 		children("creditor_invoice_dispute", key, "c.dispute_no") + ` FROM cargo_fin.creditor_invoice i WHERE i.tenant_id=$1 AND ` + where
 }
@@ -90,7 +91,7 @@ func scanCreditor(row pgx.Row, tenant fin.TenantID) (*fin.CreditorInvoice, int64
 	err := row.Scan(&st.InvoiceID, &st.LegalEntityID, &st.CreditorPartyID, &st.CreditorRevision, &st.SupplierInvoiceNo, &dated, &currency,
 		&st.TaxDocumentKind, &st.TaxDocumentNumber, &st.State, &st.RecordedBy, &st.RecordedAt, &st.EnteredAt, &matchedBy, &matchedAt, &matchEntered,
 		&st.ApprovalRequired, &st.ThresholdNo, &approvedBy, &approvalReason, &st.SelfApproved, &approvedAt, &approvalEntered, &cancelReason, &cancelledBy,
-		&cancelledAt, &cancelEntered, &revision, &lines, &matches, &disputes)
+		&cancelledAt, &cancelEntered, &revision, &st.CancelKind, &st.Correction.Kind, &st.Correction.Number, &lines, &matches, &disputes)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -240,10 +241,12 @@ func (s CreditorStore) Save(ctx context.Context, c *fin.CreditorInvoice, expecte
 	var revision int64
 	err = q.QueryRow(ctx, `UPDATE cargo_fin.creditor_invoice SET state=$3,matched_by=$4,matched_at=$5,match_entered_at=$6,approval_required=$7,
       threshold_no=$8,approved_by=$9,approval_reason=$10,self_approved=$11,approved_at=$12,approval_entered_at=$13,cancel_reason=$14,cancelled_by=$15,
-      cancelled_at=$16,cancel_entered_at=$17,revision=revision+1,updated_at=now() WHERE tenant_id=$1 AND invoice_id=$2 AND revision=$18 RETURNING revision`,
+      cancelled_at=$16,cancel_entered_at=$17,revision=revision+1,updated_at=now(),cancel_kind=$19,correction_document_kind=$20,correction_document_no=$21
+      WHERE tenant_id=$1 AND invoice_id=$2 AND revision=$18 RETURNING revision`,
 		string(st.TenantID), st.InvoiceID, st.State, orNull(st.MatchedBy), orNull(st.MatchedAt), orNull(st.MatchEnteredAt), required, threshold,
 		orNull(st.ApprovedBy), orNull(st.ApprovalReason), self, orNull(st.ApprovedAt), orNull(st.ApprovalEnteredAt), orNull(st.CancelReason),
-		orNull(st.CancelledBy), orNull(st.CancelledAt), orNull(st.CancelEnteredAt), expected).Scan(&revision)
+		orNull(st.CancelledBy), orNull(st.CancelledAt), orNull(st.CancelEnteredAt), expected, orNull(st.CancelKind), orNull(st.Correction.Kind),
+		orNull(st.Correction.Number)).Scan(&revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, fmt.Errorf("%w: creditor invoice %s", bentorepo.ErrConflict, st.InvoiceID)
 	}
@@ -384,7 +387,9 @@ func (s CreditorStore) Consumed(ctx context.Context, tenant fin.TenantID, kind, 
 		return nil, err
 	}
 	rows, err := q.Query(ctx, `SELECT m.target_line, sum(m.amount_minor)::bigint, sum(m.local_minor)::bigint, bool_or(m.final),
-        bool_or(i.state = 'DISPUTED' OR (i.approval_required AND i.approved_at IS NULL)), array_agg(DISTINCT i.creditor_party_id ORDER BY i.creditor_party_id)
+        bool_or(i.state = 'DISPUTED' OR (i.approval_required AND i.approved_at IS NULL)), array_agg(DISTINCT i.creditor_party_id ORDER BY i.creditor_party_id),
+        max(m.invoice_id) FILTER (WHERE m.final), max(m.line_no) FILTER (WHERE m.final), max(m.variance_minor) FILTER (WHERE m.final),
+        max(m.variance_local_minor) FILTER (WHERE m.final)
       FROM cargo_fin.creditor_invoice_match m JOIN cargo_fin.creditor_invoice i ON i.tenant_id = m.tenant_id AND i.invoice_id = m.invoice_id
       WHERE m.tenant_id = $1 AND m.target_kind = $2 AND coalesce(m.job_id, m.pool_id) = $3 AND i.state <> 'CANCELLED'
       GROUP BY m.target_line`, string(tenant), kind, id)
@@ -396,8 +401,15 @@ func (s CreditorStore) Consumed(ctx context.Context, tenant fin.TenantID, kind, 
 	for rows.Next() {
 		var line int
 		var c fin.Consumption
-		if err := rows.Scan(&line, &c.Amount, &c.Local, &c.Final, &c.Held, &c.Creditors); err != nil {
+		var finalInvoice *string
+		var finalLine *int
+		var variance, varianceLocal *int64
+		if err := rows.Scan(&line, &c.Amount, &c.Local, &c.Final, &c.Held, &c.Creditors, &finalInvoice, &finalLine, &variance, &varianceLocal); err != nil {
 			return nil, err
+		}
+		if finalInvoice != nil { // a live final match: one per accrual, which it closes
+			c.FinalMatch = &fin.FinalMatch{InvoiceID: *finalInvoice, InvoiceLineNo: deref(finalLine), Variance: deref(variance),
+				VarianceLocal: deref(varianceLocal)}
 		}
 		out[line] = c
 	}

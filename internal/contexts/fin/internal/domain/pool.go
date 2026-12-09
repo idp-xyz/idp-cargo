@@ -825,9 +825,8 @@ func (p *ConsolCostPool) ReviseCostInScope(lineNo, expected int, scope LineScope
 	return p.ReviseCostCredited(lineNo, expected, scope, in, reason, "", conv, by, at)
 }
 
-// ReviseCostCredited is ReviseCostInScope naming the carrier's credit note (since V2.132): an air consolidation's line of a
-// ULD or of its loose cargo apportioned once is lowered only as the carrier's part credit, with its voucher (验收标准
-// 八.10a 3).
+// ReviseCostCredited is ReviseCostInScope naming the carrier's credit note (since V2.132; optional since V2.137, which
+// replaced 验收标准 八.10a 3).
 func (p *ConsolCostPool) ReviseCostCredited(lineNo, expected int, scope LineScope, in SideInput, reason, voucher string, conv Converter, by string,
 	at time.Time) error {
 	return p.ReviseCostAs(lineNo, expected, scope, in, reason, voucher, false, conv, by, at)
@@ -885,9 +884,9 @@ func (p *ConsolCostPool) ReleaseCost(lineNo, expected int, reason string, by str
 	return p.ReleaseCostCredited(lineNo, expected, reason, "", by, at)
 }
 
-// ReleaseCostCredited is ReleaseCost naming the carrier's credit note (since V2.131): an air consolidation's line of a ULD
-// or of its loose cargo apportioned once is released only as the carrier's credit, with its voucher (验收标准 八.8a 4: a
-// ULD's cost is not released to be recorded again for the whole consolidation).
+// ReleaseCostCredited is ReleaseCost naming the carrier's credit note (since V2.131). Since V2.137 (the owner's seventeenth
+// decision, replacing 验收标准 八.8a 4) the note is optional: before the carrier's invoice a release needs its reason alone;
+// the version names CHARGE_CANCELLATION.
 func (p *ConsolCostPool) ReleaseCostCredited(lineNo, expected int, reason, voucher string, by string, at time.Time) error {
 	if err := p.open(by, at); err != nil {
 		return err

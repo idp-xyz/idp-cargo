@@ -160,7 +160,8 @@ func TestCreditorPaymentsOnPostgres(t *testing.T) {
 	a.must(f.module.DisputeCreditorInvoice(ctx, api.DisputeCreditorInvoice{CommandID: "dispute-2", TenantID: f.tenant, ActorID: "ap-1", InvoiceID: "CI-2",
 		ExpectedRevision: a.invoice("CI-2").Revision, Reason: "the CFS billed twice", OccurredAt: a.hours(7)}))
 	cancel2 := api.CancelCreditorInvoice{CommandID: "cancel-2", TenantID: f.tenant, ActorID: "ap-1", InvoiceID: "CI-2",
-		ExpectedRevision: a.invoice("CI-2").Revision, Reason: "billed twice", OccurredAt: a.hours(7)}
+		ExpectedRevision: a.invoice("CI-2").Revision, Reason: "billed twice", OccurredAt: a.hours(7), Kind: api.CancelCarrierCorrection,
+		Correction: &api.CorrectionDocument{Kind: api.CorrectionCreditNote, Number: "CFS-CN-1"}}
 	_, err = f.module.CancelCreditorInvoice(ctx, cancel2)
 	a.rejected("a paid invoice cancelled", err, "FIN_INVOICE_PAID")
 	reverse := func(id string, no int) {
@@ -219,8 +220,8 @@ func TestCreditorPaymentsOnPostgres(t *testing.T) {
 		"a paid invoice cancelled": {`UPDATE cargo_fin.creditor_invoice SET state='DISPUTED',revision=revision+1 WHERE tenant_id=$1 AND invoice_id='CI-1';
 INSERT INTO cargo_fin.creditor_invoice_dispute (tenant_id,invoice_id,dispute_no,from_state,reason,disputed_by,disputed_at,entered_at)
             VALUES ($1,'CI-1',1,'MATCHED','x','x',now(),now());
-UPDATE cargo_fin.creditor_invoice SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),cancel_entered_at=now(),revision=revision+1
-            WHERE tenant_id=$1 AND invoice_id='CI-1'`, "23514", "creditor_invoice_paid_within"},
+UPDATE cargo_fin.creditor_invoice SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),cancel_entered_at=now(),revision=revision+1,
+            cancel_kind='DATA_CORRECTION' WHERE tenant_id=$1 AND invoice_id='CI-1'`, "23514", "creditor_invoice_paid_within"},
 		"a piece of evidence twice": {`INSERT INTO cargo_fin.creditor_payment (tenant_id,payment_id,legal_entity_id,creditor_party_id,creditor_revision,currency,
             amount_minor,paid_on,evidence_source,evidence_ref,state,recorded_by,recorded_at,entered_at) VALUES ($1,'PAY-9','LE','trucker',4,'CNY',1,current_date,
             'BANK','BOC-0001','RECORDED','x',now(),now())`, "23505", "creditor_payment_evidence_once"},
