@@ -4,10 +4,12 @@ package integration
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
+	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 )
 
@@ -89,5 +91,50 @@ func TestAnUnnamedOffloadIsTheHousesOnTheULDAtItsHandOver(t *testing.T) {
 	}
 	if sh1, sh2 := offloads("SH-1"), offloads("SH-2"); sh1 != 1 || sh2 != 0 {
 		t.Fatalf("PMC 1's unnamed offload listed %d times for SH-1 (on it at the hand-over), %d for SH-2 (off it before)", sh1, sh2)
+	}
+}
+
+// V2.135 (TB-L1): a confirmation's ULD row counts its ULD's effective weighing confirmed not before that weighing's
+// acceptance. The PMC re-weighed at 400 kg (275 kg of cargo against 200 expected) and the variance accepted 30 minutes
+// later: a second confirmation written past PHY between the two is refused on the PMC's row; dated after the acceptance,
+// the row is accepted (and the transaction rolled back).
+func TestAConfirmationCountsAReweighingNotBeforeItsAcceptance(t *testing.T) {
+	ctx := context.Background()
+	f, at := handedOverPMCs(t)
+	back := at.Add(time.Hour)
+	ok(t, 9)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "back-1", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B1",
+		ExpectedRevision: 8, LineNo: 1, Packs: 2, Reason: "OFFLOADED_BY_FORWARDER", GrossWeight: kgm(100), Evidence: evidence("back-1", back), OccurredAt: back}))
+	weighed := back.Add(time.Hour)
+	ok(t, 10)(f.module.RecordULDReweighing(ctx, f.reweigh("rwg-1", "X-B1", 9, 400, weighed)))
+	accepted := weighed.Add(30 * time.Minute)
+	ok(t, 11)(f.module.AcceptULDReweighing(ctx, api.AcceptULDReweighing{CommandID: "accept-rwg-1", TenantID: f.tenant, ActorID: "sup-1",
+		ExecutionID: "X-B1", ExpectedRevision: 10, ReweighingNo: 1, Reason: "the airline's certified scale", OccurredAt: accepted}))
+	confirmation := func(when time.Time) []string {
+		ts := "'" + when.Format(time.RFC3339Nano) + "'"
+		return []string{
+			`INSERT INTO cargo_phy.load_plan_confirmation (tenant_id,consolidation_id,booking_id,confirmation_no,capacity_version,allowance_g,uld_g,loose_g,
+              pieces,basis,confirmed_by,confirmed_at,entered_at) SELECT tenant_id,consolidation_id,booking_id,2,capacity_version,allowance_g,uld_g,loose_g,
+              pieces,basis,confirmed_by,` + ts + `,now() FROM cargo_phy.load_plan_confirmation WHERE tenant_id=$1 AND confirmation_no=1`,
+			`INSERT INTO cargo_phy.load_plan_confirmation_line (tenant_id,consolidation_id,booking_id,confirmation_no,line_no,allowance_g,uld_g,loose_g)
+              SELECT tenant_id,consolidation_id,booking_id,2,line_no,allowance_g,uld_g,loose_g FROM cargo_phy.load_plan_confirmation_line
+              WHERE tenant_id=$1 AND confirmation_no=1`,
+			`INSERT INTO cargo_phy.load_plan_confirmation_uld (tenant_id,consolidation_id,booking_id,confirmation_no,execution_id,completion_no,cargo_kg,
+              line_no,reweighing_no) SELECT tenant_id,consolidation_id,booking_id,2,execution_id,completion_no,275,line_no,1
+              FROM cargo_phy.load_plan_confirmation_uld WHERE tenant_id=$1 AND confirmation_no=1 AND execution_id='X-B1'`,
+		}
+	}
+	f.refused(t, "the PMC's row confirmed before its re-weighing's acceptance", "23514", "load_plan_confirmation_uld_rules",
+		confirmation(weighed.Add(15*time.Minute))...)
+	errRollback := errors.New("rolled back")
+	err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		for _, s := range confirmation(accepted.Add(15 * time.Minute)) {
+			if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+				return err
+			}
+		}
+		return errRollback
+	})
+	if !errors.Is(err, errRollback) {
+		t.Fatalf("the PMC's row confirmed after the acceptance: %v", err)
 	}
 }
