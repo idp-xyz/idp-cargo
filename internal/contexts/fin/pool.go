@@ -35,7 +35,7 @@ func (m *Module) ReviseConsolCost(ctx context.Context, cmd api.ReviseConsolCost)
 	}
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).RevisePoolCost(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReviseConsolCost,
 		cmd.PoolID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), application.RevisePoolCostAsk{LineNo: cmd.LineNo, Expected: cmd.ExpectedVersion,
-		Value: domain.SideInput{PartyID: cmd.Value.PartyID, Amount: cmd.Value.Amount}, Reason: cmd.Reason, MoveTo: moveTo(cmd)})
+		Value: domain.SideInput{PartyID: cmd.Value.PartyID, Amount: cmd.Value.Amount}, Reason: cmd.Reason, MoveTo: moveTo(cmd), CreditVoucher: cmd.CreditVoucher})
 	return receipt(r, err)
 }
 

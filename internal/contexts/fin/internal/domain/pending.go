@@ -77,6 +77,11 @@ func (p *ConsolCostPool) PendingItemsUnder(rules RuleSettings, basis CostBasis) 
 			"%s is in rework, so no apportionment is previewed, submitted or closed: ask operations to seal the container again or to give its stuffing "+
 				"up in PHY (OPERATIONS), then preview and submit the apportionments again (FINANCE)", unitName(basis, no))})
 	}
+	for _, no := range p.uldsInWork(basis) { // 八.10a 4 (the review of V2.132, M3): what the close refuses, listed
+		out = append(out, PendingItem{Kind: pendingInWork, UnitNo: no, Actor: ActorOperations, Message: fmt.Sprintf(
+			"ULD %d is being built up or reworked, so the pool is not closed: ask operations to complete its build-up again or to give it up in PHY "+
+				"(OPERATIONS)", no)})
+	}
 	after := ""
 	if len(working) > 0 {
 		after = "once the container is sealed again or given up, "

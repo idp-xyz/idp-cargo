@@ -569,6 +569,9 @@ type ReviseConsolCost struct {
 	MoveToLoadUnit bool `json:",omitempty"`
 	LoadUnitNo     int  `json:",omitempty"`
 	Loose          bool `json:",omitempty"` // with MoveToLoadUnit, to the loose cargo (since V2.131)
+	// CreditVoucher (since V2.132) is the carrier's credit note: required to lower an air consolidation's line of a ULD or of
+	// its loose cargo once apportioned (验收标准 八.10a 3).
+	CreditVoucher string `json:",omitempty"`
 }
 
 // ManualShare is a hand-given share of one house shipment, in the line's currency.

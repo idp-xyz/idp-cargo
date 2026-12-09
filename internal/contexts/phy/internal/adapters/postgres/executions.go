@@ -817,7 +817,10 @@ func (s Discrepancies) ListOpen(ctx context.Context, tenant phy.TenantID, f app.
           'PCS', d.raised_at
         FROM cargo_phy.loading_discrepancy d JOIN cargo_phy.load_execution x ON x.tenant_id=d.tenant_id AND x.execution_id=d.execution_id
         WHERE d.tenant_id=$1 AND d.resolved_at IS NULL) o
-      WHERE ($2='' OR o.consolidation_id=$2) AND ($3='' OR o.shipment_id=$3)
+      WHERE ($2='' OR o.consolidation_id=$2) AND ($3='' OR o.shipment_id=$3
+        -- an offload the airline reported for the master names no house: it is each house's on that execution (V2.132)
+        OR o.shipment_id='' AND o.kind='OFFLOADED' AND o.execution_id<>'' AND EXISTS (SELECT 1 FROM cargo_phy.load_line ln
+          WHERE ln.tenant_id=$1 AND ln.execution_id=o.execution_id AND ln.shipment_id=$3))
       ORDER BY o.raised_at, o.lot_id, o.execution_id, o.discrepancy_no LIMIT $4`,
 		string(tenant), string(f.ConsolidationID), string(f.ShipmentID), f.Limit)
 	if err != nil {

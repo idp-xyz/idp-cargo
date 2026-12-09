@@ -251,6 +251,16 @@ func (p *ConsolCostPool) takenBackPart(la LineApportionment, s Share, basis Cost
 	if i < 0 || s.Quantity <= 0 {
 		return Share{}, false
 	}
+	var scope LineScope
+	if line := p.state.Lines[la.LineNo-1]; la.LineVersion >= 1 && la.LineVersion <= len(line.Versions) {
+		scope = line.Versions[la.LineVersion-1].Scope()
+	}
+	if t := p.takenBackOn(la.LineNo, basis, s.ShipmentID); scope.part() && t != nil && !cargoIn(basis.Houses[i], scope) {
+		// nothing of the house is left in the ULD's or the loose cargo's scope and pieces of it were taken back off it: all
+		// its share was for them, whatever the line's method (the audit of V2.132, check 17); there a house with nothing in
+		// the scope is never used again, so its share cannot pend twice (the review of V2.132, M2)
+		return s, s.Amount > 0
+	}
 	var rule MeasureRule
 	if la.Method == MethodChargeable {
 		var err error
@@ -258,10 +268,7 @@ func (p *ConsolCostPool) takenBackPart(la LineApportionment, s Share, basis Cost
 			return Share{}, false // the store reads every rule with the pool: a rule unknown is a record no FIN wrote
 		}
 	}
-	var scope LineScope // what was taken back off the line's scope (since V2.131; the whole house for the whole consolidation)
-	if line := p.state.Lines[la.LineNo-1]; la.LineVersion >= 1 && la.LineVersion <= len(line.Versions) {
-		scope = line.Versions[la.LineVersion-1].Scope()
-	}
+	// what was taken back off the line's scope (since V2.131; the whole house for the whole consolidation)
 	since := takenBackQuantity(la.Method, p.state.Mode, rule, scopeView(basis.Houses[i], scope)) - s.TakenBack
 	if since <= 0 {
 		return Share{}, false
@@ -270,6 +277,16 @@ func (p *ConsolCostPool) takenBackPart(la LineApportionment, s Share, basis Cost
 	part.Quantity = min(since, s.Quantity)
 	part.Amount, part.Local = partOf(s.Amount, part.Quantity, s.Quantity), partOf(s.Local, part.Quantity, s.Quantity)
 	return part, part.Amount > 0
+}
+
+// cargoIn says whether the house has cargo in the scope: loaded in its unit or loose, or loaded at all for the whole
+// consolidation (since V2.132).
+func cargoIn(h HouseFacts, s LineScope) bool {
+	if s.part() {
+		_, in := scopeFacts(h, s)
+		return in
+	}
+	return h.LoadedPacks > 0
 }
 
 // takenBackQuantity is what the pieces PHY reports taken back from the carrier of a house took off its quantity under

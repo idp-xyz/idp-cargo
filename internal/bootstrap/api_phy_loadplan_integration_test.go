@@ -166,8 +166,27 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	effective := dig(w.get(ops, x), "build_up", "effective")
 	w.check("the airline's re-weighing is its weight", effective.(M)["covers"] == true && number(effective, "reweighing_no") == 1 &&
 		number(effective, "cargo_kg") == 200, "%v", effective)
+	// V2.132 (八.10, the audit's check 13): the master computed again on the re-weighing: FUL takes PHY's evidence, AIR
+	// refreshes HL1; the PMC's 325 kg weighed is 200 kg of cargo and 200 kg chargeable, the master's gross 400 kg with HL2's
+	w.post(ops, "/v1/shipments/HL1/load-evidence", "GET /v1/shipments/HL1", M{"occurred_at": w.hours(19)})
+	w.post(ops, "/v1/air-movements/AM-L/house-waybills/HL1/refresh", "GET /v1/air-movements/AM-L", M{"occurred_at": w.hours(19)})
+	again := w.get(ops, "/v1/air-movements/AM-L")
+	w.check("the master on the re-weighing: the PMC 325 kg weighed, 200 kg of cargo and chargeable; the master 400 kg, 8 pieces",
+		number(again, "ulds", 0, "gross_kg") == 325 && number(again, "ulds", 0, "cargo_kg") == 200 && number(again, "ulds", 0, "chargeable_kg") == 200 &&
+			number(again, "gross_weight", "amount") == 400_000 && number(again, "pieces") == 8 && again["weights_held"] == nil, "%v", again)
 	got = w.get(ops, plan)
 	w.check("the confirmation no longer holds, the 2 cartons waiting", got["holds"] == false && got["confirmable"] == false, "%v", got)
+	// V2.132 (八.10, the audit's check 15): the airline reports the PMC offloaded for the master, naming no house
+	w.carrier("X-L1", "OFFLOADED", "", 4, w.flight("MU587", departs), 20)
+	openOffloads := func() (n int) {
+		for _, d := range items(w.get(ops, "/v1/discrepancies?consolidation_id=C-L1"), "items") {
+			if dig(d, "kind") == "OFFLOADED" && (dig(d, "shipment_id") == nil || dig(d, "shipment_id") == "") {
+				n++
+			}
+		}
+		return n
+	}
+	w.check("the airline's offload of the PMC is open, naming no house", openOffloads() == 1, "%d open: %v", openOffloads(), w.get(ops, "/v1/discrepancies?consolidation_id=C-L1"))
 	w.post(ops, x+"/build-up/take-back", "GET "+x, M{"reason": "the flight is cancelled", "evidence": evidenceAt("PVG-TERMINAL", "RET-1", w.hours(20)),
 		"occurred_at": w.hours(20)})
 	returned := w.get(ops, x)
@@ -186,6 +205,7 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 		"label_evidence": evidenceAt("WMS", "RELABEL-HL1-2", w.hours(21)),
 		"weighing":       M{"gross_weight": kgm(98), "method": "SCALE", "evidence": evidenceAt("WMS", "WEIGH-HL1-2", w.hours(21))}})
 	w.check("the 2 cartons re-planned in one step", dig(op, "state") == "DONE", "%v at step %v", dig(op, "state"), dig(op, "next_step"))
+	w.check("the airline's offload of the PMC, naming no house, is accepted with HL1's re-plan", openOffloads() == 0, "%d open", openOffloads())
 	src, moved2 := w.get(ops, "/v1/cargo-lots/L-HL1"), w.get(ops, "/v1/cargo-lots/L-HL1-2")
 	measures := items(src, "measurements")
 	w.check("the 2 cartons move to L-HL1-2, weighed, not received again (八.7c)", number(src, "received_packs") == 6 && number(src, "held_packs") == 4 &&

@@ -984,15 +984,20 @@ func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment
 		var weight WeightSum
 		var volume VolumeSum
 		known := true
+		var live int64
 		for _, x := range xs {
 			p, w, v := x.HouseMeasureAllotted(shipment, lots, allotment)
 			weight.Add(w)
 			if p > 0 && v == (kernel.Quantity{}) { // a volume not known for a line of the house
 				known = false
 			}
+			live += p
 			volume.Add(v)
 		}
 		g, _ := toGrams(weight.Quantity())
+		if live == 0 { // nothing of the house is loaded: its loaded volume is none, and known (the review of V2.132, W1)
+			return g, 0, true
+		}
 		cc, ok := toCubicCm(volume.Quantity())
 		return g, cc, known && ok
 	}

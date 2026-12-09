@@ -772,7 +772,8 @@ type GetLoadExecution struct {
 }
 
 // ListOpenDiscrepancies asks for open discrepancies of cargo lots and load executions, as a work list: of one
-// consolidation (its executions and the lots of its live houses), of one shipment, or of the tenant. Limit is 1
+// consolidation (its executions and the lots of its live houses), of one shipment (since V2.132 with an offload the
+// carrier reported for the master of an execution that carries it, which names no house), or of the tenant. Limit is 1
 // to 200; zero means 50.
 type ListOpenDiscrepancies struct {
 	TenantID        string

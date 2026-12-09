@@ -65,6 +65,50 @@ func TestPacksAreTakenBackFromAULDTheAirlineHoldsOnPostgres(t *testing.T) {
 		ConsolidationID: "C-1", ExpectedRevision: 4, OccurredAt: back}); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("reconciled with a PMC not re-weighed: %v", err)
 	}
+	// past PHY too (the audit of V2.132, TB-L3): a reconciliation written raw is refused by the re-weighing's rule
+	rawReconcile := func(when string) {
+		t.Helper()
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			_, err := e.Exec(ctx, `INSERT INTO cargo_phy.consolidation_version (tenant_id,consolidation_id,version_no,change,state,origin_code,
+            origin_iata,destination_code,destination_iata,location_edition,planned_departure,house_cut_off,reason,written_by,written_at,entered_at)
+            SELECT tenant_id,consolidation_id,version_no+1,'RECONCILED','RECONCILED',origin_code,origin_iata,destination_code,destination_iata,
+              location_edition,planned_departure,house_cut_off,NULL,'ops-1',now(),now() FROM cargo_phy.consolidation_version
+            WHERE tenant_id=$1 AND consolidation_id='C-1' ORDER BY version_no DESC LIMIT 1`, f.tenant)
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.ConstraintName != "consolidation_reconcile_after_reweighing" {
+			t.Fatalf("a reconciliation written past PHY %s: %v", when, err)
+		}
+	}
+	rawReconcile("before the re-weighing")
+	// and the confirmation's ULD row of the PMC whose weighing no longer covers its content (TB-L3): a copy of the first
+	// confirmation, numbered 2, is refused on that row
+	err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		for _, s := range []string{
+			`INSERT INTO cargo_phy.load_plan_confirmation (tenant_id,consolidation_id,booking_id,confirmation_no,capacity_version,allowance_g,uld_g,loose_g,
+            pieces,basis,confirmed_by,confirmed_at,entered_at) SELECT tenant_id,consolidation_id,booking_id,2,capacity_version,allowance_g,uld_g,loose_g,
+            pieces,basis,confirmed_by,now(),now() FROM cargo_phy.load_plan_confirmation WHERE tenant_id=$1 AND confirmation_no=1`,
+			`INSERT INTO cargo_phy.load_plan_confirmation_line (tenant_id,consolidation_id,booking_id,confirmation_no,line_no,allowance_g,uld_g,loose_g)
+            SELECT tenant_id,consolidation_id,booking_id,2,line_no,allowance_g,uld_g,loose_g FROM cargo_phy.load_plan_confirmation_line
+            WHERE tenant_id=$1 AND confirmation_no=1`,
+			`INSERT INTO cargo_phy.load_plan_confirmation_uld (tenant_id,consolidation_id,booking_id,confirmation_no,execution_id,completion_no,cargo_kg,
+            line_no,reweighing_no) SELECT tenant_id,consolidation_id,booking_id,2,execution_id,completion_no,cargo_kg,line_no,reweighing_no
+            FROM cargo_phy.load_plan_confirmation_uld WHERE tenant_id=$1 AND confirmation_no=1`,
+			`INSERT INTO cargo_phy.load_plan_confirmation_house (tenant_id,consolidation_id,booking_id,confirmation_no,shipment_id,entry_no,link_no,line_no,
+            planned_packs,uld_packs,loose_packs,loose_g) SELECT tenant_id,consolidation_id,booking_id,2,shipment_id,entry_no,link_no,line_no,planned_packs,
+            uld_packs,loose_packs,loose_g FROM cargo_phy.load_plan_confirmation_house WHERE tenant_id=$1 AND confirmation_no=1`,
+		} {
+			if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	var rowErr *pgconn.PgError
+	if !errors.As(err, &rowErr) || rowErr.ConstraintName != "load_plan_confirmation_uld_rules" {
+		t.Fatalf("a confirmation counting a PMC whose weighing no longer covers it, past PHY: %v", err)
+	}
 	weighed := back.Add(time.Hour)
 	if r := ok(t, 10)(f.module.RecordULDReweighing(ctx, f.reweigh("rwg-1", "X-B1", 9, 400, weighed))); r.ItemNo != 1 {
 		t.Fatalf("the re-weighing's receipt: %+v", r)
@@ -81,6 +125,7 @@ func TestPacksAreTakenBackFromAULDTheAirlineHoldsOnPostgres(t *testing.T) {
 		ConsolidationID: "C-1", ExpectedRevision: 4, OccurredAt: weighed}); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("reconciled with the re-weighing's variance open: %v", err)
 	}
+	rawReconcile("with the re-weighing's variance open")
 	if p = f.loadPlan(t); !strings.Contains(strings.Join(p.Blocks, "; "), "re-weighing 1 of the ULD of unit 1 finds 275 kg of cargo against 200 kg expected") {
 		t.Fatalf("the plan with the variance open: %+v", p.Blocks)
 	}
@@ -117,6 +162,15 @@ func TestPacksAreTakenBackFromAULDTheAirlineHoldsOnPostgres(t *testing.T) {
 			t.Fatalf("SH-1's cartons taken back and tendered loose in the consolidation left nothing (八.10): %+v", h.TakenBack)
 		}
 	}
+	// V2.132: the ULD consolidation is reconciled now (the audit's TB-N2); take-backs and re-weighings stay recordable after
+	// it (the owner's sixteenth decision, 八.10a 1 corrected: a reconciliation is not reopened yet)
+	reconciled := confirmed.Add(time.Minute)
+	ok(t, 5)(f.module.ReconcileConsolidation(ctx, api.ReconcileConsolidation{CommandID: "reconcile-3", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ExpectedRevision: 4, OccurredAt: reconciled}))
+	late := reconciled.Add(time.Hour)
+	ok(t, 12)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "back-late", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B1",
+		ExpectedRevision: 11, LineNo: 1, Packs: 1, Reason: "OFFLOADED_BY_FORWARDER", GrossWeight: kgm(50), Evidence: evidence("back-late", late),
+		OccurredAt: late}))
 }
 
 // TestAULDIsTakenBackWholeOnPostgres: the airline offloads the first PMC and returns it (整板取回): the take-back reopens

@@ -83,8 +83,15 @@ func TestAULDsCostIsDividedOverItsCargoAndTheLooseOverTheLoose(t *testing.T) {
 			t.Fatalf("the PMC's line moved to %s: %v", to, err)
 		}
 	}
-	if err := p.ReviseCost(1, 1, SideInput{Amount: cny(200_000)}, "the carrier's credit note CN-1", policy(t), "ops-1", hour(5)); err != nil {
-		t.Fatalf("the carrier's credit, in its scope: %v", err)
+	if err := p.ReviseCost(1, 1, SideInput{Amount: cny(200_000)}, "the carrier's part credit", policy(t), "ops-1", hour(5)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("lowered with no credit note (八.10a 3): %v", err)
+	}
+	if err := p.ReviseCostCredited(1, 1, LineScope{UnitNo: 1}, SideInput{Amount: cny(200_000)}, "the carrier's part credit", "MU credit note CN-1",
+		policy(t), "ops-1", hour(5)); err != nil {
+		t.Fatalf("the carrier's part credit, in its scope: %v", err)
+	}
+	if err := p.ReviseCost(1, 2, SideInput{Amount: cny(210_000)}, "the airline's surcharge", policy(t), "ops-1", hour(5)); err != nil {
+		t.Fatalf("raised, no credit note: %v", err)
 	}
 }
 
@@ -157,8 +164,15 @@ func TestAULDsCostWithNoCargoLeftIsCreditedOrBorne(t *testing.T) {
 	if err := apportion(p, ApportionInput{Jobs: huJobs(), LineNos: []int{1}, Settings: defaults}, b, "acct-1", hour(6)); err != nil {
 		t.Fatalf("apportioned again at nothing: %v", err)
 	}
+	if refusal := p.CloseRefusal(RuleSettings{}, b); !strings.Contains(refusal, "reworked") {
+		t.Fatalf("not while the PMC is reworked (八.10a 4): %s", refusal)
+	}
+	if items := p.PendingItems(b); len(items) == 0 || items[0].Kind != pendingInWork || items[0].UnitNo != 1 {
+		t.Fatalf("the to-do list says so (the review of V2.132, M3): %+v", items)
+	}
+	b.ULDUnits[0].Status, b.ULDUnits[0].ExecutionState = "PLANNED", "" // the build-up given up
 	if refusal := p.CloseRefusal(RuleSettings{}, b); refusal != "" {
-		t.Fatalf("released, the pool closes: %s", refusal)
+		t.Fatalf("released, the PMC's build-up given up, the pool closes: %s", refusal)
 	}
 }
 
@@ -274,5 +288,164 @@ func TestALineOfAULDNoCargoLeftIsNotApportioned(t *testing.T) {
 	}
 	if err := p.ReviseCostInScope(2, 1, LineScope{UnitNo: 1}, SideInput{Amount: cny(100_000)}, "the PMC is unit 1", policy(t), "ops-1", hour(5)); err != nil {
 		t.Fatalf("a wrong unit corrected before its first apportionment: %v", err)
+	}
+}
+
+// The audit of V2.132 (checks 17, 19): a house with nothing left in a line's scope, its pieces taken back off it, has all
+// its share pending, whatever the method (a ULD line by SHIPMENT) and whatever measure PHY gives (a whole-consolidation
+// line by CHARGEABLE whose house's taken-back volume PHY reads as nothing). 八.10a 2: a ULD line by CHARGEABLE refuses a
+// part without volume.
+func TestAHouseWithNothingLeftHasAllItsSharePending(t *testing.T) {
+	b := scenario1()
+	p := pool(t, b)
+	recordIn(t, p, "BUP", cny(240_000), MethodShipment, LineScope{UnitNo: 1})
+	recordIn(t, p, "AIRFREIGHT", cny(300_000), MethodChargeable, LineScope{})
+	if err := apportion(p, ApportionInput{Jobs: huJobs()}, b, "ops-1", hour(4)); err != nil {
+		t.Fatal(err)
+	}
+	gone := scenario1()
+	hu1 := &gone.Houses[0] // every carton of HU1 taken back, loaded nowhere; PHY measures what left with its volume (W1)
+	hu1.ULDs, hu1.LoadedPacks, hu1.LoadedGrossWeight, hu1.LoadedVolume = nil, 0, kernel.Quantity{}, kernel.Quantity{}
+	hu1.TakenBack = &TakenBackFacts{Packs: 8, GrossWeight: kg(400), Volume: cmq(1_200_000), TakenBy: []string{"ops-1"}, LastAt: hour(5)}
+	hu1.UnitTakeBacks = []UnitTakeBackFacts{{UnitNo: 1, Packs: 8, GrossWeight: kg(400), Volume: cmq(1_200_000), TakenBy: []string{"ops-1"}, LastAt: hour(5)}}
+	_, uldLine, _ := p.SharesOfLine(1)
+	_, wholeLine, _ := p.SharesOfLine(2)
+	pending := map[int]int64{}
+	for _, f := range p.FormerShares(gone) {
+		if f.Share.ShipmentID == "HU1" {
+			pending[f.LineNo] = f.Share.Amount
+		}
+	}
+	if pending[1] != uldLine.Shares[0].Amount || pending[2] != wholeLine.Shares[0].Amount || pending[1] == 0 || pending[2] == 0 {
+		t.Fatalf("HU1's whole shares pending: %v; shares %d and %d", pending, uldLine.Shares[0].Amount, wholeLine.Shares[0].Amount)
+	}
+	// 八.10a 2
+	noVolume := scenario1()
+	noVolume.Houses[0].ULDs[0].LoadedVolume = kernel.Quantity{}
+	q := pool(t, noVolume)
+	recordIn(t, q, "BUP", cny(240_000), MethodChargeable, LineScope{UnitNo: 1})
+	if err := apportion(q, ApportionInput{Jobs: huJobs()}, noVolume, "ops-1", hour(4)); !errors.Is(err, ErrPoolNoBasis) || !strings.Contains(err.Error(), "no volume") {
+		t.Fatalf("a part without volume by CHARGEABLE: %v", err)
+	}
+}
+
+// 八.10 checks 22 and 23 (the audit of V2.132): HU1 on two PMCs. A take-back off PMC 1 is pending on its line alone, and
+// settled there with HU1's loss and the carrier's exception after the carrier's part credit (the line conserves); a later
+// take-back off PMC 2 makes PMC 2's line pending and leaves PMC 1's settled attribution as it was.
+func TestATakeBackOffAnotherULDDoesNotReviveASettledAmount(t *testing.T) {
+	two := func(onFirst, onSecond int64, backs ...UnitTakeBackFacts) CostBasis {
+		b := scenario1()
+		b.ULDUnits = append(b.ULDUnits, LoadUnitFacts{UnitNo: 2, TypeCode: "PMC", Status: LoadUnitClosed, ExecutionID: "X-2", ExecutionState: "CLOSED"})
+		hu1 := &b.Houses[0]
+		hu1.ULDs = []HouseUnitFacts{{UnitNo: 1, LoadedPacks: onFirst, LoadedGrossWeight: kg(onFirst * 50), LoadedVolume: cmq(onFirst * 150_000)},
+			{UnitNo: 2, LoadedPacks: onSecond, LoadedGrossWeight: kg(onSecond * 50), LoadedVolume: cmq(onSecond * 150_000)}}
+		hu1.LoadedPacks = onFirst + onSecond
+		hu1.LoadedGrossWeight, hu1.LoadedVolume = kg(hu1.LoadedPacks*50), cmq(hu1.LoadedPacks*150_000)
+		hu1.UnitTakeBacks = backs
+		b.Houses[1].ULDs = nil // PMC 1 is HU1's alone here; PMC 2 too
+		return b
+	}
+	b := two(4, 4)
+	p := pool(t, b)
+	recordIn(t, p, "BUP", cny(100_000), MethodGrossWeight, LineScope{UnitNo: 1})
+	recordIn(t, p, "BUP", cny(80_000), MethodGrossWeight, LineScope{UnitNo: 2})
+	if err := apportion(p, ApportionInput{Jobs: huJobs(), LineNos: []int{1, 2}}, b, "ops-1", hour(4)); err != nil {
+		t.Fatal(err)
+	}
+	back1 := UnitTakeBackFacts{UnitNo: 1, Packs: 2, GrossWeight: kg(100), Volume: cmq(300_000), TakenBy: []string{"ops-1"}, LastAt: hour(5)}
+	after1 := two(2, 4, back1)
+	former := p.FormerShares(after1)
+	if len(former) != 1 || former[0].LineNo != 1 || former[0].Share.Amount != 50_000 {
+		t.Fatalf("pending on PMC 1's line alone, half of it: %+v", former)
+	}
+	// the carrier credits 20,000 of PMC 1's freight; the part left is borne by HU1's loss and the carrier's exception
+	if err := p.ReviseCostCredited(1, 1, LineScope{UnitNo: 1}, SideInput{Amount: cny(80_000)}, "the carrier's part credit", "MU CN-3", policy(t),
+		"acct-1", hour(6)); err != nil {
+		t.Fatal(err)
+	}
+	pend := p.FormerShares(after1)
+	if len(pend) != 1 {
+		t.Fatalf("still pending after the credit: %+v", pend)
+	}
+	part := pend[0].Share.Amount
+	in := ApportionInput{Jobs: huJobs(), LineNos: []int{1}, Attributions: []AttributionInput{{LineNo: 1, ShipmentID: "HU1", Loss: part / 2,
+		Exception: part - part/2, Party: PartyCarrier, PartyReference: "MU claim 9", Voucher: "MU offload notice"}}}
+	if err := apportion(p, in, after1, "acct-1", hour(7)); err != nil {
+		t.Fatal(err)
+	}
+	_, la, _ := p.SharesOfLine(1)
+	var sum int64
+	for _, s := range la.Shares {
+		sum += s.Amount
+	}
+	for _, a := range la.Attributions {
+		sum += a.Loss + a.Exception
+	}
+	if sum+la.ToAllocate != 80_000 || len(la.Attributions) != 1 {
+		t.Fatalf("PMC 1's line conserves its 800.00: %d (%+v)", sum+la.ToAllocate, la)
+	}
+	settled := la.Attributions[0]
+	// a carton of HU1 off PMC 2 later: only PMC 2's line is pending; PMC 1's attribution stays as it was
+	back2 := UnitTakeBackFacts{UnitNo: 2, Packs: 1, GrossWeight: kg(50), Volume: cmq(150_000), TakenBy: []string{"ops-1"}, LastAt: hour(8)}
+	after2 := two(2, 3, back1, back2)
+	former = p.FormerShares(after2)
+	if len(former) != 1 || former[0].LineNo != 2 {
+		t.Fatalf("pending on PMC 2's line alone: %+v", former)
+	}
+	if _, la, _ = p.SharesOfLine(1); la.Attributions[0] != settled {
+		t.Fatalf("PMC 1's settled attribution changed: %+v", la.Attributions)
+	}
+}
+
+// The review of V2.132 (M2): on a whole-consolidation line, a house with 2 of its 8 cartons taken back and the other 6
+// only unloaded pends the 2 cartons' part, not its whole share (R1); a house taken back in full, attributed once, pends
+// nothing again at the next division (R2b).
+func TestAWholeLinePendsWhatWasTakenBackOnly(t *testing.T) {
+	b := scenario1()
+	p := pool(t, b)
+	recordIn(t, p, "DOCS", cny(300_000), MethodGrossWeight, LineScope{})
+	if err := apportion(p, ApportionInput{Jobs: huJobs()}, b, "ops-1", hour(4)); err != nil {
+		t.Fatal(err)
+	}
+	_, la, _ := p.SharesOfLine(1)
+	share := la.Shares[0].Amount
+	r1 := scenario1()
+	hu1 := &r1.Houses[0]
+	hu1.ULDs, hu1.LoadedPacks, hu1.LoadedGrossWeight, hu1.LoadedVolume = nil, 0, kernel.Quantity{}, kernel.Quantity{}
+	hu1.TakenBack = &TakenBackFacts{Packs: 2, GrossWeight: kg(100), TakenBy: []string{"ops-1"}, LastAt: hour(5)}
+	hu1.UnitTakeBacks = []UnitTakeBackFacts{{UnitNo: 1, Packs: 2, GrossWeight: kg(100), Volume: cmq(300_000), TakenBy: []string{"ops-1"}, LastAt: hour(5)}}
+	if f := p.FormerShares(r1); len(f) != 1 || f[0].Share.Amount != share/4 {
+		t.Fatalf("R1: a quarter of %d pending: %+v", share, f)
+	}
+	// R2b: all 8 taken back; HU1's whole part attributed as its loss, then the line divided again: nothing pends
+	r2 := scenario1()
+	hu1 = &r2.Houses[0]
+	hu1.ULDs, hu1.LoadedPacks, hu1.LoadedGrossWeight, hu1.LoadedVolume = nil, 0, kernel.Quantity{}, kernel.Quantity{}
+	hu1.TakenBack = &TakenBackFacts{Packs: 8, GrossWeight: kg(400), TakenBy: []string{"ops-1"}, LastAt: hour(5)}
+	hu1.UnitTakeBacks = []UnitTakeBackFacts{{UnitNo: 1, Packs: 8, GrossWeight: kg(400), Volume: cmq(1_200_000), TakenBy: []string{"ops-1"}, LastAt: hour(5)}}
+	f := p.FormerShares(r2)
+	if len(f) != 1 || f[0].Share.Amount != share {
+		t.Fatalf("R2b: the whole share pending first: %+v", f)
+	}
+	in := ApportionInput{Jobs: huJobs(), Attributions: []AttributionInput{{LineNo: 1, ShipmentID: "HU1", Loss: share, Voucher: "RN-8"}}}
+	if err := apportion(p, in, r2, "acct-1", hour(6)); err != nil {
+		t.Fatal(err)
+	}
+	if f = p.FormerShares(r2); len(f) != 0 {
+		t.Fatalf("R2b: pending again after its attribution: %+v", f)
+	}
+}
+
+// The review of V2.132 (M3): the pool does not close while any of its ULDs is reworked, also with no line of that ULD.
+func TestAPoolWaitsForAULDReworkedWithNoLineOfItsOwn(t *testing.T) {
+	b := scenario1()
+	p := pool(t, b)
+	recordIn(t, p, "AIRFREIGHT", cny(25_000), MethodGrossWeight, LineScope{Loose: true})
+	if err := apportion(p, ApportionInput{Jobs: huJobs()}, b, "ops-1", hour(4)); err != nil {
+		t.Fatal(err)
+	}
+	b.ULDUnits[0].Status, b.ULDUnits[0].ExecutionState = "IN_USE", "LOADING"
+	if refusal := p.CloseRefusal(RuleSettings{}, b); !strings.Contains(refusal, "ULD 1") {
+		t.Fatalf("the PMC reworked, the pool waits: %q", refusal)
 	}
 }

@@ -2,7 +2,8 @@
 // until the IDP identity platform is connected, tokens are HS256-signed with the key in IDP_CARGO_API_TOKEN_KEY
 // (base64, 32 bytes or more), for development and tests only: whoever holds the key can sign any tenant, actor and
 // permission, so the server starts only with -dev-tokens. -mint-token prints such a token and exits. -walk-stage4 walks
-// the owner's scenarios of stage 4 through a running cargo-api (V2.117), each in a tenant named after -tenant, and exits.
+// the owner's scenarios of stage 4 through a running cargo-api (V2.117), each in a tenant named after -tenant, and exits;
+// -walk-stage5 those of stage 5 (V2.132).
 package main
 
 import (
@@ -41,6 +42,7 @@ type options struct {
 	mintPermissions, mintRoles     string
 	mintTTL                        time.Duration
 	walkStage4                     string
+	walkStage5                     string
 }
 
 func parse(args []string) (options, error) {
@@ -62,6 +64,7 @@ func parse(args []string) (options, error) {
 	fs.StringVar(&o.mintRoles, "role", "", "-mint-token: comma-separated job roles whose default permissions the token carries (ops, warehouse, docs, finance, finance-manager, privacy, admin, consultant)")
 	fs.DurationVar(&o.mintTTL, "ttl", time.Hour, "-mint-token: lifetime")
 	fs.StringVar(&o.walkStage4, "walk-stage4", "", "walk the owner's stage 4 scenarios through the cargo-api at this URL, each in the tenant -tenant-<scenario>, and exit")
+	fs.StringVar(&o.walkStage5, "walk-stage5", "", "walk the owner's stage 5 scenarios through the cargo-api at this URL, each in the tenant -tenant-<scenario>, and exit")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -108,22 +111,32 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		_, err = fmt.Fprintln(stdout, token)
 		return err
 	}
-	if o.walkStage4 != "" {
+	walked := false
+	for _, stage := range []struct {
+		flag, base string
+		walks      []bootstrap.Stage4Walk
+	}{{"stage 4", o.walkStage4, bootstrap.Stage4}, {"stage 5", o.walkStage5, bootstrap.Stage5}} {
+		if stage.base == "" {
+			continue
+		}
 		if o.mintTenant == "" {
-			return errors.New("-walk-stage4 needs -tenant, the prefix of the scenarios' tenants")
+			return fmt.Errorf("-walk-%s needs -tenant, the prefix of the scenarios' tenants", strings.ReplaceAll(stage.flag, " ", ""))
 		}
 		var failed []string
-		for _, s := range bootstrap.Stage4 {
+		for _, s := range stage.walks {
 			tenant := o.mintTenant + "-" + s.Name
 			fmt.Fprintf(stdout, "== %s (tenant %s)\n", s.Name, tenant)
-			if err := s.Run(o.walkStage4, tenant, cfg, stdout); err != nil {
+			if err := s.Run(stage.base, tenant, cfg, stdout); err != nil {
 				fmt.Fprintf(stdout, "  !! %v\n", err)
 				failed = append(failed, s.Name)
 			}
 		}
 		if len(failed) > 0 {
-			return fmt.Errorf("stage 4 scenarios that did not hold: %v", failed)
+			return fmt.Errorf("%s scenarios that did not hold: %v", stage.flag, failed)
 		}
+		walked = true
+	}
+	if walked { // both stages when both are asked (the review of V2.132, L4)
 		return nil
 	}
 	if !o.devTokens {

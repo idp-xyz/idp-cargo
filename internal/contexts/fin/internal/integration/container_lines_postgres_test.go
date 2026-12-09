@@ -287,6 +287,7 @@ func TestAirLinesOfAULDAndTheLooseCargoOnPostgres(t *testing.T) {
 		"a share of the loose line that says not": {looseShare(a.ApportionmentNo+1, "NULL"), "pool_share_in_unit_of_line"},
 		"the loose line released with no credit": {fmt.Sprintf(bump, "P-AIR") + versionAs("RELEASED", "P-AIR", 2, 2, "NULL", "true"),
 			"pool_cost_version_credit_voucher"},
+		"the PMC's line lowered with no credit": {fmt.Sprintf(bump, "P-AIR") + version("P-AIR", 1, 2, "1", "false"), "pool_cost_version_credit_voucher"},
 	} {
 		if state, constraint := sqlState(u.rawRun(tc.sql)); state != "23514" || constraint != tc.check {
 			t.Errorf("%s: state %s constraint %s, want 23514 %s", name, state, constraint, tc.check)

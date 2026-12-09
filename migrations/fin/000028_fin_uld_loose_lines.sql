@@ -7,8 +7,9 @@
 --     a ULD's cost is not moved elsewhere to close the pool (八.8 3).
 --   A share says whether its house is in the scope (in_unit) exactly when its line's version names a unit or the loose
 --     cargo.
---   pool_cost_version.credit_voucher: the carrier's credit note a release names; an air pool's line of a ULD or of the
---     loose cargo released after its apportionment names one (八.8a 4). NULL on every earlier row.
+--   pool_cost_version.credit_voucher: the carrier's credit note a release or a lowering names; an air pool's line of a ULD
+--     or of the loose cargo released, or lowered, after its apportionment names one (八.8a 4, 八.10a 3). NULL on every
+--     earlier row.
 --   A line costing nothing (credited by the carrier) may be apportioned with no share, attribution or amount to allocate
 --     (八.8a 2): pool_line_shares_check redefined from its latest definition (000016).
 -- Two columns (no row is rewritten), three of 000024's functions redefined from their only definition (000024) and one of
@@ -16,8 +17,7 @@
 
 ALTER TABLE cargo_fin.pool_cost_version ADD COLUMN loose boolean NOT NULL DEFAULT false,
   ADD COLUMN credit_voucher text CHECK (length(btrim(credit_voucher)) BETWEEN 1 AND 500),
-  ADD CONSTRAINT pool_cost_version_loose CHECK (NOT loose OR load_unit_no IS NULL),
-  ADD CONSTRAINT pool_cost_version_credit_voucher_released CHECK (credit_voucher IS NULL OR status = 'RELEASED');
+  ADD CONSTRAINT pool_cost_version_loose CHECK (NOT loose OR load_unit_no IS NULL);
 
 -- A version names a container in a sea LCL pool or a ULD in an air pool, and the loose cargo in an air pool only; not on a
 -- line whose default method is CONTAINER_COUNT or TEU. An air pool's line apportioned once keeps its scope.
@@ -44,10 +44,11 @@ BEGIN
       RAISE EXCEPTION 'cargo_fin: line % of pool %/% has been apportioned and keeps its scope', NEW.line_no, NEW.tenant_id, NEW.pool_id
         USING ERRCODE = 'check_violation', CONSTRAINT = 'pool_cost_version_scope_kept';
     END IF;
-    -- 八.8a 4: released once apportioned, a ULD's or the loose cargo's line names the carrier's credit note
-    IF NEW.status = 'RELEASED' AND NEW.credit_voucher IS NULL AND (NEW.load_unit_no IS NOT NULL OR NEW.loose) AND EXISTS (SELECT 1
+    -- 八.8a 4, 八.10a 3: released, or lowered, once apportioned, a ULD's or the loose cargo's line names the carrier's credit note
+    IF (NEW.status = 'RELEASED' OR NEW.currency <> prev.currency OR NEW.amount_minor < prev.amount_minor) AND NEW.credit_voucher IS NULL
+       AND (NEW.load_unit_no IS NOT NULL OR NEW.loose) AND EXISTS (SELECT 1
          FROM cargo_fin.pool_apportionment_line al WHERE al.tenant_id = NEW.tenant_id AND al.pool_id = NEW.pool_id AND al.line_no = NEW.line_no) THEN
-      RAISE EXCEPTION 'cargo_fin: line % of pool %/% is released after its apportionment without the carrier''s credit note', NEW.line_no, NEW.tenant_id,
+      RAISE EXCEPTION 'cargo_fin: line % of pool %/% is released or lowered after its apportionment without the carrier''s credit note', NEW.line_no, NEW.tenant_id,
         NEW.pool_id USING ERRCODE = 'check_violation', CONSTRAINT = 'pool_cost_version_credit_voucher';
     END IF;
   END IF;

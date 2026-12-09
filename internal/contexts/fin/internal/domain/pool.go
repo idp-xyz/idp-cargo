@@ -819,6 +819,14 @@ func (p *ConsolCostPool) ReviseCostInUnit(lineNo, expected, unitNo int, in SideI
 // air consolidation's line apportioned once keeps its scope (验收标准 八.8 3: a ULD's cost is not moved to the whole
 // consolidation, or elsewhere, to close the pool): it is corrected by releasing it with a reason and recording another.
 func (p *ConsolCostPool) ReviseCostInScope(lineNo, expected int, scope LineScope, in SideInput, reason string, conv Converter, by string, at time.Time) error {
+	return p.ReviseCostCredited(lineNo, expected, scope, in, reason, "", conv, by, at)
+}
+
+// ReviseCostCredited is ReviseCostInScope naming the carrier's credit note (since V2.132): an air consolidation's line of a
+// ULD or of its loose cargo apportioned once is lowered only as the carrier's part credit, with its voucher (验收标准
+// 八.10a 3).
+func (p *ConsolCostPool) ReviseCostCredited(lineNo, expected int, scope LineScope, in SideInput, reason, voucher string, conv Converter, by string,
+	at time.Time) error {
 	if err := p.open(by, at); err != nil {
 		return err
 	}
@@ -844,11 +852,20 @@ func (p *ConsolCostPool) ReviseCostInScope(lineNo, expected int, scope LineScope
 		return fmt.Errorf("%w: creditor invoices of %v consume %d %s of cost line %d", ErrAccrualMatched, c.Creditors, c.Amount,
 			line.Versions[len(line.Versions)-1].Amount.Currency, lineNo)
 	}
+	last := line.Versions[len(line.Versions)-1]
+	lowered := in.Amount.Currency != last.Amount.Currency || in.Amount.Minor < last.Amount.Minor
+	if voucher != "" && !text(voucher) {
+		return fmt.Errorf("%w: a credit note of at most 500 characters", ErrInvalid)
+	}
+	if p.state.Mode == PoolModeAir && line.Scope().part() && p.apportionedOnce(lineNo) && lowered && voucher == "" {
+		return fmt.Errorf("%w: cost line %d of %s has been apportioned: lowering it is the carrier's part credit (验收标准 八.10a 3); name its credit note",
+			ErrInvalid, lineNo, line.Scope())
+	}
 	v, err := p.costVersion(expected+1, in, reason, conv, by, at)
 	if err != nil {
 		return err
 	}
-	v.LoadUnitNo, v.Loose = scope.UnitNo, scope.Loose
+	v.LoadUnitNo, v.Loose, v.CreditVoucher = scope.UnitNo, scope.Loose, voucher
 	line.Versions = append(line.Versions, v)
 	p.record(eventPoolCostRevised, at, lineNo)
 	return nil
@@ -1074,6 +1091,14 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 				}
 			}
 		}
+		if unitLine && method == MethodChargeable && p.state.Mode == PoolModeAir && remainder != 0 { // 八.10a 2: a part's chargeable weight needs its volume
+			for _, f := range taking {
+				if f.LoadedVolume.Amount <= 0 {
+					return Apportionment{}, fmt.Errorf("%w: line %d is divided by CHARGEABLE and house %s has no volume measured in %s (验收标准 八.10a 2): "+
+						"measure it, or divide the line by another method", ErrPoolNoBasis, no, f.ShipmentID, line.Scope())
+				}
+			}
+		}
 		if len(taking) == 0 {
 			// no house is live: the remainder is to be allocated on the line, with no share
 			if method == MethodManual {
@@ -1269,6 +1294,21 @@ func (p *ConsolCostPool) leftOn(lineNo int, basis CostBasis, shipment string) (F
 		return FormerHouseFacts{ShipmentID: shipment, End: EndTakenBack, EndedBy: t.CutBy, EndedAt: t.LastAt}, true
 	}
 	return FormerHouseFacts{}, false
+}
+
+// uldsInWork are the units of an air consolidation's ULDs being built up or reworked (IN_USE), in unit order (since
+// V2.132; 八.10a 4): the pool does not close meanwhile. A ULD given up or never built is PLANNED, a removed one not listed.
+func (p *ConsolCostPool) uldsInWork(basis CostBasis) []int {
+	var out []int
+	if p.state.Mode != PoolModeAir {
+		return out
+	}
+	for _, u := range basis.ULDUnits {
+		if u.Status == "IN_USE" {
+			out = append(out, u.UnitNo)
+		}
+	}
+	return out
 }
 
 // apportionedOnce says whether an apportionment of the pool divided the line (since V2.131).
@@ -1842,6 +1882,10 @@ func (p *ConsolCostPool) closeRefusal(rules RuleSettings, basis CostBasis) error
 	}
 	if err := inWork(basis); err != nil {
 		return err
+	}
+	if units := p.uldsInWork(basis); len(units) > 0 { // 八.10a 4: not while a ULD of the consolidation is built up or reworked
+		return fmt.Errorf("%w: ULD %d of the consolidation is being built up or reworked (验收标准 八.10a 4): close the pool once it is completed again or "+
+			"given up", ErrPoolNotClosable, units[0])
 	}
 	for _, l := range p.state.Lines {
 		if _, err := p.accrualRefusal(l); err != nil {
