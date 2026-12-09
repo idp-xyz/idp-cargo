@@ -277,3 +277,30 @@ func TestTwoReopensOfOneReconciliation(t *testing.T) {
 		t.Fatalf("published %d times", n)
 	}
 }
+
+// V2.135 (the review of V2.133, L4): the reconciliation's rules run when its version is written; a raw transaction that
+// writes the version while the root is still CLOSED, takes a ULD back, and only then sets the root RECONCILED is refused
+// at commit (consolidation_reconciled_at_commit). Written without the take-back, it commits.
+func TestAReconciliationIsCheckedAgainAtCommit(t *testing.T) {
+	f, _ := handedOverPMCs(t)
+	version := `INSERT INTO cargo_phy.consolidation_version (tenant_id,consolidation_id,version_no,change,state,origin_code,destination_code,origin_iata,
+        destination_iata,location_edition,planned_departure,house_cut_off,reason,written_by,written_at,entered_at)
+        SELECT tenant_id,consolidation_id,version_no+1,'RECONCILED','RECONCILED',origin_code,destination_code,origin_iata,destination_iata,
+          location_edition,planned_departure,house_cut_off,NULL,'raw-1',now(),now() FROM cargo_phy.consolidation_version
+        WHERE tenant_id=$1 AND consolidation_id='C-1' ORDER BY version_no DESC LIMIT 1`
+	takeBack := `INSERT INTO cargo_phy.build_up_takeback (tenant_id,execution_id,completion_no,reason,evidence_source,evidence_reference,
+        evidence_occurred_at,taken_back_by,taken_back_at,entered_at) VALUES ($1,'X-B1',1,'returned','PVG-TERMINAL','RET',now(),'ops-1',now(),now())`
+	reopen := `INSERT INTO cargo_phy.build_up_reopen (tenant_id,execution_id,completion_no,reason,reopened_by,reopened_at,entered_at,tag_reference,
+        tag_sha256,tag_occurred_at,closed_by,closed_at,closed_entered_at) SELECT tenant_id,execution_id,1,'returned','ops-1',now(),now(),
+        close_evidence_reference,close_evidence_sha256,close_evidence_occurred_at,closed_by,closed_at,closed_entered_at FROM cargo_phy.load_execution
+        WHERE tenant_id=$1 AND execution_id='X-B1'`
+	toLoading := `UPDATE cargo_phy.load_execution SET state='LOADING',closed_by=NULL,closed_at=NULL,closed_entered_at=NULL,close_evidence_source=NULL,
+        close_evidence_reference=NULL,close_evidence_sha256=NULL,close_evidence_occurred_at=NULL WHERE tenant_id=$1 AND execution_id='X-B1'`
+	root := `UPDATE cargo_phy.consolidation SET state='RECONCILED',current_version=current_version+1,revision=revision+1,updated_at=now()
+        WHERE tenant_id=$1 AND consolidation_id='C-1'`
+	f.refused(t, "a ULD taken back between the reconciliation's version and its root", "23514", "consolidation_reconciled_at_commit",
+		version, takeBack, reopen, toLoading, root)
+	if err := f.rawTx(t, version, root); err != nil {
+		t.Fatalf("the reconciliation as PHY writes it, version first: %v", err)
+	}
+}
