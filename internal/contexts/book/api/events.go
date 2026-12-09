@@ -17,6 +17,7 @@ const (
 	BookingDeclinedByCarrier     = "BookingDeclinedByCarrier.v1"
 	BookingCancellationRequested = "BookingCancellationRequested.v1"
 	CarrierBookingCancelled      = "CarrierBookingCancelled.v1"
+	CarrierReferenceWithdrawn    = "CarrierReferenceWithdrawn.v1" // V2.129
 	BookingCapacityAllocated     = "BookingCapacityAllocated.v1"
 	BookingCapacityReleased      = "BookingCapacityReleased.v1"
 )

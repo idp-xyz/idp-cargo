@@ -143,6 +143,10 @@ func TestLoadEvidenceOnPostgres(t *testing.T) {
 		{`INSERT INTO cargo_ful.shipment_load_evidence (tenant_id,shipment_id,evidence_no,digest,lots,receipt_complete,received_packs,received_weight,
             received_volume,tendered_packs,tendered_weight,tendered_volume,departed,arrived,offloaded,open_discrepancies,execution_status,recorded_by,
             recorded_at,entered_at,departed_final) VALUES ($1,'SH-1',9,repeat('a',64),0,false,0,0,0,0,0,0,0,0,0,0,'NOT_STARTED','x',now(),now(),0)`, "23514", ""},
+		{`INSERT INTO cargo_ful.shipment_load_evidence_uld (tenant_id,shipment_id,evidence_no,uld_no,execution_id,uld_number,tare_kg,nets_kg,gross_kg,
+            cargo_kg,chargeable_kg,weight_covers,uld_pieces,house_pieces,house_weight,handed_over) VALUES ($1,'SH-1',1,1,'X-1','PMC12345MU',110,10,500,380,
+            380,true,6,6,0,true)`,
+			"23514", "shipment_load_evidence_uld_written"}, // V2.130: a ULD added to an evidence version later
 		{"", "23514", "shipment_departed_final"}, // a departed shipment cancelled behind FUL's back, below
 	} {
 		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {

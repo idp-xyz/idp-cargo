@@ -260,8 +260,8 @@ func (h CancelConsolidation) Handle(ctx context.Context, c CancelConsolidationCo
 }
 
 // executions counts a consolidation's load executions that are not closed (a cancelled one is ended, not open, and one
-// in rework is open: it is neither sealed nor ended), the live packs its closed ones tendered, and the sealed stuffings
-// and those in rework, which a reopen waits for. Under the consolidation's FOR UPDATE lock they do not change, since
+// in rework is open: it is neither sealed nor ended), the live packs its closed ones tendered (a completed build-up is
+// not handed over yet), and the sealed stuffings, those in rework and the completed build-ups, which a reopen waits for. Under the consolidation's FOR UPDATE lock they do not change, since
 // every execution command locks it FOR SHARE first.
 func (d Deps) executions(ctx context.Context, tenant phy.TenantID, id phy.ConsolidationID) (open int, tendered int64, stuffed phy.Stuffed, err error) {
 	list, err := d.Executions.ByConsolidation(ctx, tenant, id)
@@ -269,14 +269,25 @@ func (d Deps) executions(ctx context.Context, tenant phy.TenantID, id phy.Consol
 		return 0, 0, phy.Stuffed{}, err
 	}
 	for _, x := range list {
+		kind := x.Execution.State().Kind
 		switch x.Execution.Current() {
 		case phy.ExecutionClosed:
-			tendered += x.Execution.Tendered()
+			if kind != phy.ExecutionBuildUp { // a completed ULD is not handed over yet (V2.123 hands it over)
+				tendered += x.Execution.Tendered()
+			}
 		case phy.ExecutionCancelled:
 		default:
 			open++
 		}
-		if x.Execution.State().Kind == phy.ExecutionStuffing {
+		if kind == phy.ExecutionBuildUp {
+			if x.Execution.Current() == phy.ExecutionClosed {
+				stuffed.Built++
+			}
+			if last := x.Execution.LastChange(); last.After(stuffed.Last) {
+				stuffed.Last = last
+			}
+		}
+		if kind == phy.ExecutionStuffing {
 			switch x.Execution.Current() {
 			case phy.ExecutionClosed:
 				stuffed.Sealed++
@@ -357,7 +368,17 @@ func (h ReconcileConsolidation) Handle(ctx context.Context, c ReconcileConsolida
 			}
 			open, discrepancies := 0, 0
 			for _, x := range list {
-				if s := x.Execution.Current(); s != phy.ExecutionClosed && s != phy.ExecutionCancelled {
+				s := x.Execution.Current()
+				// a completed ULD not handed over: reconciliation waits for its hand-over, as the database does
+				// (check_reopen_after_build_up)
+				waiting := s == phy.ExecutionClosed && x.Execution.State().Kind == phy.ExecutionBuildUp && !x.Execution.HandedOver()
+				if _, covers := x.Execution.EffectiveWeight(); !waiting && x.Execution.HandedOver() && x.Execution.Tendered() > 0 &&
+					(!covers || x.Execution.ReweighingOpen()) {
+					// packs taken back from a ULD the airline holds, not re-weighed yet, or its re-weighing's variance open
+					// (V2.125's review, L4; its verification, N2: a ULD emptied has nothing to weigh)
+					waiting = true
+				}
+				if s != phy.ExecutionClosed && s != phy.ExecutionCancelled || waiting {
 					open++
 				}
 				discrepancies += x.Execution.OpenDiscrepancies()

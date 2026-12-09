@@ -140,11 +140,25 @@ func (m *Module) LinkCarrierBooking(ctx context.Context, cmd api.LinkCarrierBook
 	var b domain.Booking
 	r, err := d.Change(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionLinkCarrierBooking, cmd.MovementID, cmd.ExpectedRevision, cmd.OccurredAt, cmd),
 		func(ctx context.Context, mv *domain.Movement) (err error) {
-			b, err = d.Bookings.Booking(ctx, domain.TenantID(cmd.TenantID), mv.Current().BookingID)
+			booking := cmd.BookingID
+			if booking == "" {
+				booking = mv.Current().BookingID
+			}
+			b, err = d.Bookings.Booking(ctx, domain.TenantID(cmd.TenantID), booking)
 			return err
 		},
 		func(_ context.Context, mv *domain.Movement) (int, string, error) {
 			return 0, "", mv.LinkBooking(b, cmd.ActorID, stored(cmd.OccurredAt))
+		})
+	return receipt(r, err)
+}
+
+func (m *Module) UnlinkCarrierBooking(ctx context.Context, cmd api.UnlinkCarrierBooking) (api.Receipt, error) {
+	d := m.deps(cmd.TenantID, cmd.CommandID)
+	r, err := d.Change(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionUnlinkCarrierBooking, cmd.MovementID, cmd.ExpectedRevision,
+		cmd.OccurredAt, cmd), nil,
+		func(_ context.Context, mv *domain.Movement) (int, string, error) {
+			return 0, "", mv.UnlinkBooking(cmd.BookingID, cmd.Reason, cmd.ActorID, stored(cmd.OccurredAt))
 		})
 	return receipt(r, err)
 }
@@ -218,7 +232,25 @@ func (m *Module) FinalizeAirDocFacts(ctx context.Context, cmd api.FinalizeAirDoc
 				if err != nil {
 					return err
 				}
+				if p.EvidenceDue, err = d.Plans.EvidenceDue(ctx, domain.TenantID(cmd.TenantID), h.ShipmentID); err != nil { // 八.6e 1
+					return err
+				}
 				plans = append(plans, p)
+			}
+			// every booking the master links still holds its MAWB (V2.129; 八.6b 2: one withdrawn is taken off first)
+			for _, l := range mv.Bookings() {
+				b, err := d.Bookings.Booking(ctx, domain.TenantID(cmd.TenantID), l.BookingID)
+				if err != nil {
+					return err
+				}
+				if !b.InForce || b.MAWB != mv.State().MAWB.Number { // in force too (八.6d 1; the review's M5)
+					return fmt.Errorf("%w: booking %s is not in force or no longer holds MAWB %s: take it off the movement first", domain.ErrNotFinalizable,
+						l.BookingID, mv.State().MAWB.Number)
+				}
+				if b.CapacityVersion != l.CapacityVersion { // the carrier's version in force (八.6d 2; the check of the corrections, N2)
+					return fmt.Errorf("%w: booking %s is at capacity version %d, the movement links %d: follow the booking's change first",
+						domain.ErrNotFinalizable, l.BookingID, b.CapacityVersion, l.CapacityVersion)
+				}
 			}
 			return nil
 		},
@@ -346,6 +378,17 @@ func docFactsView(tenant string, v domain.DocFactsVersion, current bool) api.Air
 		}
 		out.Houses = append(out.Houses, d)
 	}
+	for _, p := range f.FlightParts {
+		d := api.DocFlightPart{Houses: p.Houses, Pieces: p.Pieces, GrossWeight: grams(p.GrossWeightGrams), Volume: cubicCentimetres(p.VolumeCubicCentimetres)}
+		for _, s := range p.Flights {
+			d.Flights = append(d.Flights, api.DocFlight{Flight: s.Flight, From: docAirport(s.From), To: docAirport(s.To), ETD: s.ETD, ETA: s.ETA})
+		}
+		out.FlightParts = append(out.FlightParts, d)
+	}
+	for _, u := range f.ULDs {
+		out.ULDs = append(out.ULDs, api.DocULD{Number: u.Number, Type: u.Type, Tare: grams(u.TareGrams), GrossWeight: grams(u.GrossGrams), Pieces: u.Pieces,
+			Houses: u.Houses})
+	}
 	return out
 }
 
@@ -410,16 +453,23 @@ func view(mv *domain.Movement, revision int64, rule domain.Measure) api.AirMovem
 	if st.MAWB.Voided {
 		out.MAWBStatus = "VOIDED"
 	}
+	for _, b := range mv.Bookings() {
+		out.Bookings = append(out.Bookings, b.BookingID)
+	}
 	for i := len(st.Links) - 1; i >= 0; i-- {
 		l := st.Links[i]
-		for n, s := range l.Segments {
-			out.Flights = append(out.Flights, api.FlightSegment{Segment: n + 1, Flight: s.Flight, From: api.Airport{Code: s.From.Code, IATA: s.From.IATA},
-				To: api.Airport{Code: s.To.Code, IATA: s.To.IATA}, ETD: s.ETD, ETA: s.ETA, BookingID: l.BookingID, CapacityVersion: l.CapacityVersion,
-				Current: i == len(st.Links)-1})
+		latest, linked := mv.Linked(l.BookingID)
+		for _, line := range l.Lines {
+			for n, s := range line.Segments {
+				out.Flights = append(out.Flights, api.FlightSegment{Segment: n + 1, Flight: s.Flight, From: api.Airport{Code: s.From.Code, IATA: s.From.IATA},
+					To: api.Airport{Code: s.To.Code, IATA: s.To.IATA}, ETD: s.ETD, ETA: s.ETA, BookingID: l.BookingID, CapacityVersion: l.CapacityVersion,
+					Current: linked && latest.No == l.No, Line: line.No})
+			}
 		}
 	}
 	for _, e := range mv.Houses() {
-		h := api.House{EntryNo: e.No, ShipmentID: e.ShipmentID, HAWB: e.HAWB, FULRevision: e.FULRevision, PlanVersion: e.PlanVersion, Pieces: e.Facts.Pieces,
+		h := api.House{BookingID: e.BookingID, Line: e.Line, EntryNo: e.No, ShipmentID: e.ShipmentID, HAWB: e.HAWB, FULRevision: e.FULRevision,
+			PlanVersion: e.PlanVersion, Pieces: e.Facts.Pieces,
 			GrossWeight: e.Facts.GrossWeight, Volume: e.Facts.Volume, ChargeableWeight: kernel.Quantity{Unit: "GRM", Amount: e.Facts.ChargeableGrams},
 			ChargeableRule: e.Facts.Rule, Basis: e.Facts.Basis, EvidenceVersion: e.Facts.Evidence, SecurityStatus: e.Facts.Security,
 			Screenings: screenings(e.Facts.Screenings), Start: e.Start, AssociatedAt: e.At, WindowDrift: mv.WindowDrift(e)}
@@ -427,9 +477,19 @@ func view(mv *domain.Movement, revision int64, rule domain.Measure) api.AirMovem
 			h.Parts = append(h.Parts, api.HousePart{ObligationID: p.ObligationID, ObligationVersion: p.ObligationVersion, OrderID: p.OrderID, Packs: p.Packs,
 				PackageType: p.PackageType, GrossWeight: p.GrossWeight, Volume: p.Volume, GoodsDescription: p.GoodsDescription})
 		}
+		for _, u := range e.Facts.ULDs {
+			h.ULDs = append(h.ULDs, api.ULD(u))
+		}
 		out.Houses = append(out.Houses, h)
 	}
-	pieces, grams, cm3, chargeable := mv.Totals(rule)
+	w, held := mv.Weights(rule)
+	if held != nil {
+		out.WeightsHeld = held.Error()
+	}
+	for _, u := range w.ULDs {
+		out.ULDs = append(out.ULDs, api.MasterULD{ULD: api.ULD(u.HouseULD), Houses: u.Houses})
+	}
+	pieces, grams, cm3, chargeable := w.Pieces, w.Grams, w.CubicCm, w.Chargeable
 	out.Pieces, out.GrossWeight = pieces, kernel.Quantity{Unit: "GRM", Amount: grams}
 	if cm3 > 0 {
 		out.Volume = kernel.Quantity{Unit: "CMQ", Amount: cm3}

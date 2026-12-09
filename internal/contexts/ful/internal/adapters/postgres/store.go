@@ -138,6 +138,7 @@ type evidenceRow struct {
 	Offloaded          int64  `json:"offloaded"`
 	Security           string `json:"security"`
 	OpenDiscrepancies  int    `json:"open_discrepancies"`
+	OpenULDPacks       int64  `json:"open_uld_packs"`
 	Screenings         []struct {
 		LotID      string    `json:"lot_id"`
 		Outcome    string    `json:"outcome"`
@@ -166,6 +167,25 @@ type evidenceRow struct {
 		Arrived   int64  `json:"arrived"`
 		Offloaded int64  `json:"offloaded"`
 	} `json:"flights"`
+	ULDs []struct {
+		ExecutionID      string `json:"execution_id"`
+		Number           string `json:"uld_number"`
+		Type             string `json:"uld_type"`
+		Owner            string `json:"uld_owner"`
+		TareKg           int64  `json:"tare_kg"`
+		NetsKg           int64  `json:"nets_kg"`
+		GrossKg          int64  `json:"gross_kg"`
+		CargoKg          int64  `json:"cargo_kg"`
+		ChargeableKg     int64  `json:"chargeable_kg"`
+		WeightCovers     bool   `json:"weight_covers"`
+		Pieces           int64  `json:"uld_pieces"`
+		HousePieces      int64  `json:"house_pieces"`
+		HouseWeightUnit  string `json:"house_weight_unit"`
+		HouseWeightValue int64  `json:"house_weight"`
+		HouseVolumeUnit  string `json:"house_volume_unit"`
+		HouseVolumeValue int64  `json:"house_volume"`
+		HandedOver       bool   `json:"handed_over"`
+	} `json:"ulds"`
 	ExecutionStatus string    `json:"execution_status"`
 	DepartedFinal   int64     `json:"departed_final"`
 	RecordedBy      string    `json:"recorded_by"`
@@ -189,6 +209,13 @@ func (e evidenceRow) version() ful.EvidenceVersion {
 	for _, f := range e.Flights {
 		flights = append(flights, ful.Flight{Transport: f.Transport, Departed: f.Departed, Arrived: f.Arrived, Offloaded: f.Offloaded})
 	}
+	var ulds []ful.ULDLoad
+	for _, u := range e.ULDs {
+		ulds = append(ulds, ful.ULDLoad{ExecutionID: u.ExecutionID, Number: u.Number, Type: u.Type, Owner: u.Owner, TareKg: u.TareKg, NetsKg: u.NetsKg,
+			GrossKg: u.GrossKg, CargoKg: u.CargoKg, ChargeableKg: u.ChargeableKg, WeightCovers: u.WeightCovers, Pieces: u.Pieces, HousePieces: u.HousePieces,
+			HouseWeight: quantity(u.HouseWeightUnit, u.HouseWeightValue), HouseVolume: quantity(u.HouseVolumeUnit, u.HouseVolumeValue),
+			HandedOver: u.HandedOver})
+	}
 	return ful.EvidenceVersion{No: e.EvidenceNo, Digest: e.Digest, Execution: ful.ExecutionStatus(e.ExecutionStatus), Final: e.DepartedFinal, By: e.RecordedBy,
 		At: utc(e.RecordedAt), EnteredAt: utc(e.EnteredAt), Evidence: ful.LoadEvidence{Lots: e.Lots, ReceiptComplete: e.ReceiptComplete,
 			Received: ful.CargoScope{Packs: e.ReceivedPacks, GrossWeight: quantity(e.ReceivedWeightUnit, e.ReceivedWeight),
@@ -197,7 +224,7 @@ func (e evidenceRow) version() ful.EvidenceVersion {
 			Tendered: ful.CargoScope{Packs: e.TenderedPacks, GrossWeight: quantity(e.TenderedWeightUnit, e.TenderedWeight),
 				Volume: quantity(e.TenderedVolumeUnit, e.TenderedVolume)},
 			Departed: e.Departed, Arrived: e.Arrived, Offloaded: e.Offloaded, Security: ful.Security(e.Security),
-			OpenDiscrepancies: e.OpenDiscrepancies, Screenings: screenings, Stuffings: stuffings, Flights: flights}}
+			OpenDiscrepancies: e.OpenDiscrepancies, Screenings: screenings, Stuffings: stuffings, Flights: flights, ULDs: ulds, OpenULDPacks: e.OpenULDPacks}}
 }
 
 type linkRow struct {
@@ -313,6 +340,8 @@ func readShipment(ctx context.Context, q queryRower, tenant ful.TenantID, id ful
             'stuffings', (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.stuffing_no), '[]') FROM cargo_ful.shipment_load_evidence_stuffing x
               WHERE x.tenant_id=e.tenant_id AND x.shipment_id=e.shipment_id AND x.evidence_no=e.evidence_no),
             'flights', (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.flight_no), '[]') FROM cargo_ful.shipment_load_evidence_flight x
+              WHERE x.tenant_id=e.tenant_id AND x.shipment_id=e.shipment_id AND x.evidence_no=e.evidence_no),
+            'ulds', (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.uld_no), '[]') FROM cargo_ful.shipment_load_evidence_uld x
               WHERE x.tenant_id=e.tenant_id AND x.shipment_id=e.shipment_id AND x.evidence_no=e.evidence_no)) ORDER BY e.evidence_no), '[]')
           FROM cargo_ful.shipment_load_evidence e WHERE e.tenant_id=s.tenant_id AND e.shipment_id=s.shipment_id),
         (SELECT coalesce(json_agg(to_jsonb(l) || jsonb_build_object('legs',
@@ -529,13 +558,13 @@ func (s ShipmentStore) writeAdded(ctx context.Context, q bentopg.Executor, shipm
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_ful.shipment_load_evidence (tenant_id,shipment_id,evidence_no,digest,lots,receipt_complete,
             received_packs,received_weight_unit,received_weight,received_volume_unit,received_volume,consolidation_id,tendered_packs,
             tendered_weight_unit,tendered_weight,tendered_volume_unit,tendered_volume,departed,arrived,offloaded,security,open_discrepancies,
-            execution_status,recorded_by,recorded_at,entered_at,departed_final)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+            execution_status,recorded_by,recorded_at,entered_at,departed_final,open_uld_packs)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28)`,
 			string(st.TenantID), string(st.ShipmentID), v.No, v.Digest, e.Lots, e.ReceiptComplete, e.Received.Packs,
 			orNull(string(e.Received.GrossWeight.Unit)), e.Received.GrossWeight.Amount, orNull(string(e.Received.Volume.Unit)), e.Received.Volume.Amount,
 			orNull(e.ConsolidationID), e.Tendered.Packs, orNull(string(e.Tendered.GrossWeight.Unit)), e.Tendered.GrossWeight.Amount,
 			orNull(string(e.Tendered.Volume.Unit)), e.Tendered.Volume.Amount, e.Departed, e.Arrived, e.Offloaded, orNull(string(e.Security)),
-			e.OpenDiscrepancies, string(v.Execution), v.By, v.At, v.EnteredAt, v.Final); err != nil {
+			e.OpenDiscrepancies, string(v.Execution), v.By, v.At, v.EnteredAt, v.Final, e.OpenULDPacks); err != nil {
 			return err
 		}
 		for i, sc := range e.Screenings {
@@ -552,6 +581,16 @@ func (s ShipmentStore) writeAdded(ctx context.Context, q bentopg.Executor, shipm
 				string(st.TenantID), string(st.ShipmentID), v.No, i+1, sf.ExecutionID, sf.LoadUnitNo, sf.TypeCode, sf.Scope.Packs,
 				orNull(string(sf.Scope.GrossWeight.Unit)), sf.Scope.GrossWeight.Amount, orNull(string(sf.Scope.Volume.Unit)), sf.Scope.Volume.Amount,
 				sf.Lines, sf.Seal, orNull(sf.SealSHA256), sf.SealedAt); err != nil {
+				return err
+			}
+		}
+		for i, u := range e.ULDs { // V2.130
+			if _, err := q.Exec(ctx, `INSERT INTO cargo_ful.shipment_load_evidence_uld (tenant_id,shipment_id,evidence_no,uld_no,execution_id,uld_number,
+                uld_type,uld_owner,tare_kg,nets_kg,gross_kg,cargo_kg,chargeable_kg,weight_covers,uld_pieces,house_pieces,house_weight_unit,house_weight,
+                house_volume_unit,house_volume,handed_over) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+				string(st.TenantID), string(st.ShipmentID), v.No, i+1, u.ExecutionID, u.Number, orNull(u.Type), orNull(u.Owner), u.TareKg, u.NetsKg,
+				u.GrossKg, u.CargoKg, u.ChargeableKg, u.WeightCovers, u.Pieces, u.HousePieces, orNull(string(u.HouseWeight.Unit)),
+				u.HouseWeight.Amount, orNull(string(u.HouseVolume.Unit)), u.HouseVolume.Amount, u.HandedOver); err != nil {
 				return err
 			}
 		}

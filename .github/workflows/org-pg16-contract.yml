@@ -109,6 +109,7 @@ jobs:
           GRANT UPDATE (state,abandoned_by,abandon_reason,abandoned_at,abandon_entered_at,abandoned_on_behalf,revision,updated_at) ON cargo_ful.execution_operation TO cargo_app;
           GRANT UPDATE (state,attempt,command_id,payload,issued_by,issued_at,refusal,changed_at,entered_at) ON cargo_ful.execution_operation_step TO cargo_app;
           GRANT SELECT,INSERT ON cargo_ful.shipment_load_evidence_flight TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_ful.shipment_load_evidence_uld TO cargo_app;
           GRANT UPDATE (ended_by,ended_at,end_reason,end_entered_at) ON cargo_ful.shipment_consol_attachment TO cargo_app;
           GRANT SELECT,INSERT,UPDATE ON cargo_phy.consolidation,cargo_phy.consol_membership TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.consolidation_version,cargo_phy.membership_entry,cargo_phy.membership_entry_part,cargo_phy.command_receipt TO cargo_app;
@@ -121,8 +122,16 @@ jobs:
           GRANT UPDATE (state,started_by,started_at,started_entered_at,closed_by,closed_at,closed_entered_at,close_evidence_source,close_evidence_reference,close_evidence_sha256,close_evidence_occurred_at,cancelled_by,cancelled_at,cancelled_entered_at,cancel_reason,revision,updated_at) ON cargo_phy.load_execution TO cargo_app;
           GRANT UPDATE (release_evidence_source,release_evidence_reference,release_evidence_sha256,release_evidence_occurred_at,released_by,released_at,release_entered_at) ON cargo_phy.hold_entry TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.stuffing_rework,cargo_phy.cargo_lot_reopen TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_phy.lot_transfer TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.settings_change,cargo_phy.settings_change_entry,cargo_phy.settings_approval,cargo_phy.settings_cancellation TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.planned_load_unit_figure TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_phy.build_up_uld,cargo_phy.build_up_check,cargo_phy.build_up_weighing,cargo_phy.build_up_completion,cargo_phy.build_up_reopen TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_phy.build_up_unload_weighing TO cargo_app;
+          GRANT UPDATE (accepted_by,accepted_at,accept_entered_at,accept_reason) ON cargo_phy.build_up_weighing,cargo_phy.build_up_unload_weighing TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_phy.planned_load_unit_assignment,cargo_phy.load_plan_confirmation,cargo_phy.load_plan_confirmation_line,cargo_phy.load_plan_confirmation_uld,cargo_phy.load_plan_confirmation_house TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_phy.build_up_handover,cargo_phy.build_up_takeback TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_phy.build_up_reweighing TO cargo_app;
+          GRANT UPDATE (accepted_by,accepted_at,accept_entered_at,accept_reason) ON cargo_phy.build_up_reweighing TO cargo_app;
           GRANT UPDATE (ended_kind,ended_by,ended_at,ended_entered_at,new_seal_reference) ON cargo_phy.stuffing_rework TO cargo_app;
           GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_book TO cargo_app;
           GRANT UPDATE (status,current_request_version,current_capacity_version,consumer_id,withdraw_reason,withdrawn_by,withdrawn_at,revision,updated_at) ON cargo_book.carrier_booking TO cargo_app;

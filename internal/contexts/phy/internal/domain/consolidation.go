@@ -76,6 +76,7 @@ type Consolidation struct {
 	versions int   // versions already persisted
 	units    int   // load units already persisted
 	removed  []int // load units removed since then
+	assigned []int // ULDs assigned to a line since then, by unit number (V2.123)
 	pending  []Event
 }
 
@@ -213,11 +214,12 @@ func (c *Consolidation) overEnvelope(houses []CargoScope) string {
 	return ""
 }
 
-// Stuffed is what a consolidation's stuffings tell a reopen: how many containers are sealed, and the business
-// time of their latest change.
+// Stuffed is what a consolidation's stuffings and build-ups tell a reopen: how many containers are sealed and ULDs
+// built up, and the business time of their latest change.
 type Stuffed struct {
 	Sealed    int // containers sealed (CLOSED)
 	Reworking int // containers opened for rework (REWORK): they are not sealed, and not open for loading either
+	Built     int // ULDs whose build-up is completed (V2.122)
 	Last      time.Time
 }
 
@@ -237,8 +239,11 @@ func (c *Consolidation) Reopen(reason, by string, at time.Time, tendered int64, 
 	if stuffed.Reworking > 0 {
 		return fmt.Errorf("%w: %d containers are opened for rework; they are sealed again or given up first", ErrExecutionsClosed, stuffed.Reworking)
 	}
+	if stuffed.Built > 0 {
+		return fmt.Errorf("%w: %d ULDs are built up", ErrExecutionsClosed, stuffed.Built)
+	}
 	if at.Before(stuffed.Last) {
-		return fmt.Errorf("%w: a reopen is dated not before the stuffing it pauses", ErrInvalidChange)
+		return fmt.Errorf("%w: a reopen is dated not before the stuffing or build-up it pauses", ErrInvalidChange)
 	}
 	return c.change(ChangeReopened, reason, by, at)
 }
@@ -349,6 +354,9 @@ func (c *Consolidation) lastChange() time.Time {
 	last := c.Current().At
 	for _, u := range c.state.LoadUnits {
 		last = later(later(last, u.PlannedAt), u.RemovedAt)
+		for _, a := range u.Assignments {
+			last = later(last, a.At)
+		}
 	}
 	return last
 }
@@ -378,12 +386,16 @@ func (c *Consolidation) Stamp(entered time.Time) {
 			u.RemoveEnteredAt = entered.UTC()
 		}
 	}
+	c.StampAssignments(entered)
 }
 
 // RestoreConsolidation rebuilds a stored consolidation without emitting events.
 func RestoreConsolidation(st ConsolidationState) (*Consolidation, error) {
 	st.Versions = append([]Version(nil), st.Versions...)
 	st.LoadUnits = append([]PlannedLoadUnit(nil), st.LoadUnits...)
+	for i := range st.LoadUnits {
+		st.LoadUnits[i].Assignments = append([]ULDAssignment(nil), st.LoadUnits[i].Assignments...)
+	}
 	c := &Consolidation{state: st, versions: len(st.Versions), units: len(st.LoadUnits)}
 	if !validUnits(st) {
 		return nil, fmt.Errorf("%w: load units", ErrInvalidConsolidation)
@@ -446,5 +458,5 @@ func (c *Consolidation) AddedVersions() []Version {
 // Acknowledge is permitted only after the transaction holding the consolidation and its Outbox events commits.
 func (c *Consolidation) Acknowledge() {
 	c.pending = nil
-	c.versions, c.units, c.removed = len(c.state.Versions), len(c.state.LoadUnits), nil
+	c.versions, c.units, c.removed, c.assigned = len(c.state.Versions), len(c.state.LoadUnits), nil, nil
 }

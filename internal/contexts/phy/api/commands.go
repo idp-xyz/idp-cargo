@@ -138,6 +138,22 @@ type AttachHouse struct {
 	OccurredAt                 time.Time
 }
 
+// AttachSplitHouse attaches a shipment split from a house of a CLOSED air consolidation that plans ULDs (V2.127; 验收标准
+// 八.7a): the house was refreshed to what is loaded first, and the shipment plans exactly the packs that refresh gave up,
+// staying in the consolidation as a house of its own; FUL then links it to another booking's line. Refused
+// (ErrRejected) otherwise; the database admits one split from a refresh.
+type AttachSplitHouse struct {
+	CommandID                  string
+	TenantID                   string
+	ActorID                    string
+	ConsolidationID            string
+	ShipmentID                 string
+	FromShipmentID             string
+	FromEntryNo                int // the house's entry its refresh ended in the consolidation (八.6b 1)
+	ExpectedMembershipRevision int64
+	OccurredAt                 time.Time
+}
+
 // DetachHouse takes a house out of a consolidation with a reason; the history stays. The consolidation is OPEN, or
 // CLOSED of a sea kind and the house has no live packs in it: it was unloaded in a rework (V2.86), or it was never
 // loaded or taken out by ordinary reversals (V2.87), and the leaving is not dated before its latest reversal there. A
@@ -275,6 +291,7 @@ type Commands interface {
 	ReopenConsolidation(ctx context.Context, cmd ReopenConsolidation) (Receipt, error)
 	CancelConsolidation(ctx context.Context, cmd CancelConsolidation) (Receipt, error)
 	AttachHouse(ctx context.Context, cmd AttachHouse) (Receipt, error)
+	AttachSplitHouse(ctx context.Context, cmd AttachSplitHouse) (Receipt, error) // (V2.127)
 	DetachHouse(ctx context.Context, cmd DetachHouse) (Receipt, error)
 	TransferHouse(ctx context.Context, cmd TransferHouse) (Receipt, error)
 	RefreshHouseIntent(ctx context.Context, cmd RefreshHouseIntent) (Receipt, error)
@@ -306,6 +323,7 @@ const (
 	ActionCompleteReceipt                   = "CompleteReceipt"
 	ActionResolveCargoDiscrepancy           = "ResolveCargoDiscrepancy"
 	ActionCloseCargoLot                     = "CloseCargoLot"
+	ActionTransferLotPacks                  = "TransferLotPacks"  // V2.128; subject: the source lot
 	ActionOpenLoadExecution                 = "OpenLoadExecution" // subject: the execution's consolidation
 	ActionStartLoading                      = "StartLoading"
 	ActionRecordCargoLoaded                 = "RecordCargoLoaded"

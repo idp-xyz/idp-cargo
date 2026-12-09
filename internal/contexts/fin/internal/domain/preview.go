@@ -362,6 +362,9 @@ func (p *ConsolCostPool) fingerprintUnder(settingsVersion int, basis CostBasis, 
 		facts[fmt.Sprintf("unit.%d", u.UnitNo)] = fmt.Sprintf("type %q teu %d status %q stuffing %q state %q", u.TypeCode, u.TEUTenths, u.Status, u.ExecutionID,
 			u.ExecutionState)
 	}
+	for _, u := range basis.ULDUnits { // since V2.131
+		facts[fmt.Sprintf("uld.%d", u.UnitNo)] = fmt.Sprintf("type %q status %q build_up %q state %q", u.TypeCode, u.Status, u.ExecutionID, u.ExecutionState)
+	}
 	for _, l := range basis.PackingLists {
 		facts[fmt.Sprintf("packing.%d", l.UnitNo)] = fmt.Sprintf("stuffing %q state %q digest %q", l.ExecutionID, l.ExecutionState, l.Digest)
 		for _, r := range l.Reworks {
@@ -385,6 +388,27 @@ func (p *ConsolCostPool) fingerprintUnder(settingsVersion int, basis CostBasis, 
 		facts[fmt.Sprintf("house.%q", h.ShipmentID)] = fmt.Sprintf("job %q packs %d weight %s volume %s loaded_packs %d loaded_weight %s loaded_volume %s units %s",
 			jobs[h.ShipmentID], h.Packs, quantityText(h.GrossWeight), quantityText(h.Volume), h.LoadedPacks, quantityText(h.LoadedGrossWeight),
 			quantityText(h.LoadedVolume), strings.Join(units, ","))
+		var ulds, backs []string // since V2.131, only when there are: what is on each ULD and what came off each scope
+		for _, u := range h.ULDs {
+			ulds = append(ulds, fmt.Sprintf("%d:%d:%s:%s", u.UnitNo, u.LoadedPacks, quantityText(u.LoadedGrossWeight), quantityText(u.LoadedVolume)))
+		}
+		for _, b := range h.UnitTakeBacks {
+			backs = append(backs, fmt.Sprintf("%d:%d:%s:%s", b.UnitNo, b.Packs, quantityText(b.GrossWeight), quantityText(b.Volume)))
+		}
+		if len(ulds) > 0 {
+			facts[fmt.Sprintf("house.%q", h.ShipmentID)] += " ulds " + strings.Join(ulds, ",")
+		}
+		if len(backs) > 0 {
+			facts[fmt.Sprintf("house.%q", h.ShipmentID)] += " unit_backs " + strings.Join(backs, ",")
+		}
+		var looseLoads []string // a loose tender delivered, or not, between a preview and its submission (the check of V2.131)
+		for _, l := range h.LooseLoads {
+			looseLoads = append(looseLoads, fmt.Sprintf("%s:%s:%d:%s:%s", l.ExecutionID, l.State, l.LoadedPacks, quantityText(l.LoadedGrossWeight),
+				quantityText(l.LoadedVolume)))
+		}
+		if len(looseLoads) > 0 {
+			facts[fmt.Sprintf("house.%q", h.ShipmentID)] += " loose " + strings.Join(looseLoads, ",")
+		}
 		if t := h.TakenBack; t != nil { // since V2.113: a take-back after the preview changes what it must attribute
 			facts[fmt.Sprintf("house.%q", h.ShipmentID)] += fmt.Sprintf(" taken_back %d:%s:%s by %s last %s cut %q %s", t.Packs, quantityText(t.GrossWeight),
 				quantityText(t.Volume), strings.Join(t.TakenBy, ","), t.LastAt.UTC().Format(time.RFC3339Nano), t.CutBy, t.CutAt.UTC().Format(time.RFC3339Nano))

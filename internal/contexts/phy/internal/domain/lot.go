@@ -90,17 +90,24 @@ func (c Condition) valid() bool {
 	return c == ConditionGood || c == ConditionDamaged || c == ConditionWet || c == ConditionOpened
 }
 
-// ReceiptLine is one immutable receipt of packs into the lot.
+// ReceiptLine is one immutable receipt of packs into the lot. A lot opened by a transfer of packs from another lot
+// (V2.128, 验收标准 八.7c) has the transfer as its first line: TransferFrom names the source lot and TransferNo its
+// transfer out; it is not a physical receipt.
 type ReceiptLine struct {
-	No          int
-	Packs       int64
-	PackageType string
-	Condition   Condition
-	Evidence    Evidence
-	By          string
-	At          time.Time
-	EnteredAt   time.Time
+	No           int
+	Packs        int64
+	PackageType  string
+	Condition    Condition
+	Evidence     Evidence
+	By           string
+	At           time.Time
+	EnteredAt    time.Time
+	TransferFrom CargoLotID
+	TransferNo   int
 }
+
+// Transferred reports whether the line is a transfer in from another lot.
+func (r ReceiptLine) Transferred() bool { return r.TransferFrom != "" }
 
 // Method of a measurement.
 type Method string
@@ -110,11 +117,19 @@ const (
 	MethodDimensioner    Method = "DIMENSIONER"
 	MethodCFSTally       Method = "CFS_TALLY"
 	MethodTerminalWeight Method = "TERMINAL_WEIGHT"
+	// MethodDerived is a source lot's measure of what stays after a transfer: its latest measurement less the
+	// weighing of the packs that moved (V2.128); MethodCarried is a lot opened by a transfer of all the source held,
+	// carrying the source's latest measurement. Neither is a weighing; PHY writes them, no command gives them.
+	MethodDerived Method = "DERIVED"
+	MethodCarried Method = "CARRIED"
 )
 
-func (m Method) valid() bool {
+// measured reports whether the method is a measurement of the cargo itself.
+func (m Method) measured() bool {
 	return m == MethodScale || m == MethodDimensioner || m == MethodCFSTally || m == MethodTerminalWeight
 }
+
+func (m Method) valid() bool { return m.measured() || m == MethodDerived || m == MethodCarried }
 
 // PackageGroup is a count of packages of one type and size, in millimetres.
 type PackageGroup struct {
@@ -136,6 +151,7 @@ type Measurement struct {
 	By          string
 	At          time.Time
 	EnteredAt   time.Time
+	TransferNo  int // a DERIVED measurement's transfer out of the lot
 }
 
 // Outcome of a screening.
@@ -167,6 +183,10 @@ type Screening struct {
 	By        string
 	At        time.Time
 	EnteredAt time.Time
+	// InheritedFromLot and InheritedFromNo name the source lot's screening a lot opened by a transfer carries
+	// (V2.128, 八.7c 4): the cartons keep their screening, whatever its outcome.
+	InheritedFromLot CargoLotID
+	InheritedFromNo  int
 }
 
 // DiscrepancyKind is a kind of difference against the plan.
@@ -265,7 +285,8 @@ type CargoLotState struct {
 	ClosedBy           string
 	ClosedAt           time.Time
 	ClosedEnteredAt    time.Time
-	Reopens            []LotReopen // each time the lot was closed and opened again, in order
+	Reopens            []LotReopen   // each time the lot was closed and opened again, in order
+	Transfers          []LotTransfer // packs transferred out to lots of other shipments, in order (V2.128)
 }
 
 // CargoLot is the aggregate root of a house's cargo at a facility: one lot per shipment and facility in force.
@@ -273,6 +294,7 @@ type CargoLot struct {
 	state    CargoLotState
 	stored   [4]int // lines, measurements, screenings, discrepancies persisted
 	reopens  int    // reopens persisted
+	moved    int    // transfers out persisted
 	resolved []int  // persisted discrepancies resolved since, by index
 	pending  []Event
 }
@@ -328,7 +350,7 @@ func (l *CargoLot) Measure(m Measurement, by string, at time.Time) error {
 	case m.Volume != (kernel.Quantity{}) && (!m.Volume.Unit.Valid() || m.Volume.Amount < 1 ||
 		(expected.Volume.Unit != "" && m.Volume.Unit != expected.Volume.Unit)):
 		return fmt.Errorf("%w: volume in the plan's unit", ErrInvalidReceipt)
-	case !m.Method.valid():
+	case !m.Method.measured():
 		return fmt.Errorf("%w: method", ErrInvalidReceipt)
 	case !m.Evidence.valid(at):
 		return ErrInvalidEvidence
@@ -402,12 +424,7 @@ func (l *CargoLot) CompleteUnder(i LoadIntent, tol ReceivingTolerances, by strin
 			Observed: observed, Unit: unit, RaisedAt: at.UTC()})
 		l.record(eventCargoDiscrepancyRecorded, at, len(l.state.Discrepancies))
 	}
-	received, damaged := l.Received(), int64(0)
-	for _, line := range l.state.Lines {
-		if line.Condition != ConditionGood {
-			damaged += line.Packs
-		}
-	}
+	received, damaged := l.Holds(), l.damagedHeld() // net of the cartons transferred out (八.7d 1)
 	switch {
 	case received < i.Scope.Packs:
 		raise(DiscrepancyShort, i.Scope.Packs, received, "PCS")
@@ -446,8 +463,8 @@ func (l *CargoLot) Resolve(no int, r Resolution, reference, reason string, i Loa
 	switch r {
 	case ResolvedByReplan:
 		if (d.Kind != DiscrepancyShort && d.Kind != DiscrepancyOver) || i.ShipmentID != l.state.ShipmentID || i.Status != IntentPlanned ||
-			i.Scope.Packs != l.Received() {
-			return fmt.Errorf("%w: FUL's plan does not equal the %d packs received", ErrNotResolvable, l.Received())
+			i.Scope.Packs != l.Holds() {
+			return fmt.Errorf("%w: FUL's plan does not equal the %d packs the lot holds", ErrNotResolvable, l.Holds())
 		}
 	case ResolvedByAccepted:
 		if !text(reason) {
@@ -484,14 +501,16 @@ func (l *CargoLot) Close(loaded, shipmentLoaded int64, i LoadIntent, by string, 
 		return ErrInvalidIntent
 	}
 	cancelled := i.Status == IntentCancelled && shipmentLoaded == 0
-	if l.state.State != LotReceived && !(l.state.State == LotReceiving && cancelled && loaded == 0) {
+	// a lot a transfer emptied while receiving closes with nothing to complete (the check of the corrections, N3)
+	emptied := l.state.State == LotReceiving && len(l.state.Transfers) > 0 && l.Holds() == 0 && loaded == 0
+	if l.state.State != LotReceived && !(l.state.State == LotReceiving && cancelled && loaded == 0) && !emptied {
 		return ErrInvalidTransition
 	}
 	if l.OpenDiscrepancies() > 0 {
 		return ErrOpenDiscrepancy
 	}
 	accounted := (i.Status == IntentPlanned && shipmentLoaded == i.Scope.Packs) || cancelled
-	if received := l.Received(); loaded != received && !(loaded < received && accounted) {
+	if received := l.Holds(); loaded != received && !(loaded < received && accounted) {
 		return fmt.Errorf("%w: %d received, %d loaded; FUL plans %d of the shipment (%s), %d loaded", ErrUnaccounted, received, loaded,
 			i.Scope.Packs, i.Status, shipmentLoaded)
 	}
@@ -545,7 +564,7 @@ func (l *CargoLot) Reopens() []LotReopen { return append([]LotReopen(nil), l.sta
 // AddedReopens returns the reopens written since the lot was loaded.
 func (l *CargoLot) AddedReopens() []LotReopen { return l.state.Reopens[l.reopens:] }
 
-// Received returns the packs received.
+// Received returns the packs of the lot's receipt lines, a transfer in included.
 func (l *CargoLot) Received() int64 {
 	var n int64
 	for _, line := range l.state.Lines {
@@ -554,12 +573,61 @@ func (l *CargoLot) Received() int64 {
 	return n
 }
 
-// Measured returns the latest measurement version.
+// Holds returns the packs the lot holds: its receipt lines' less its transfers out (V2.128). Its latest
+// measurement is of what it holds.
+func (l *CargoLot) Holds() int64 {
+	n := l.Received()
+	for _, x := range l.state.Transfers {
+		n -= x.Packs
+	}
+	return n
+}
+
+// Transfers returns the lot's transfers out, in order.
+func (l *CargoLot) Transfers() []LotTransfer { return append([]LotTransfer(nil), l.state.Transfers...) }
+
+// AddedTransfers returns the transfers out written since the lot was loaded.
+func (l *CargoLot) AddedTransfers() []LotTransfer { return l.state.Transfers[l.moved:] }
+
+// Measured returns the latest measurement version of what the lot holds: none when every measurement is older than a
+// transfer that took all it held (八.7d 1).
 func (l *CargoLot) Measured() (Measurement, bool) {
 	if len(l.state.Measurements) == 0 {
 		return Measurement{}, false
 	}
-	return l.state.Measurements[len(l.state.Measurements)-1], true
+	m := l.state.Measurements[len(l.state.Measurements)-1]
+	if m.No <= l.emptiedAfter() {
+		return Measurement{}, false
+	}
+	return m, true
+}
+
+// emptiedAfter is the latest measurement version a transfer taking all the lot held left behind; 0 when none did.
+func (l *CargoLot) emptiedAfter() int {
+	cut := 0
+	for _, x := range l.state.Transfers {
+		if l.wholeTransfer(x) {
+			cut = max(cut, x.MeasurementNo)
+		}
+	}
+	return cut
+}
+
+// wholeTransfer reports whether a transfer took all the lot then held: its receipt lines up to the count the transfer
+// recorded, less the transfers before it.
+func (l *CargoLot) wholeTransfer(x LotTransfer) bool {
+	var held int64
+	for _, line := range l.state.Lines {
+		if line.No <= x.ReceiptLines {
+			held += line.Packs
+		}
+	}
+	for _, y := range l.state.Transfers {
+		if y.No < x.No {
+			held -= y.Packs
+		}
+	}
+	return x.Packs == held
 }
 
 // Screened returns the latest screening outcome; empty when none was recorded.
@@ -594,6 +662,9 @@ func (l *CargoLot) lastChange() time.Time {
 	for _, x := range l.state.Discrepancies {
 		last = later(later(last, x.RaisedAt), x.ResolvedAt)
 	}
+	for _, x := range l.state.Transfers {
+		last = later(last, x.At)
+	}
 	return last
 }
 
@@ -612,6 +683,7 @@ const (
 	eventCargoDiscrepancyResolved = "CargoDiscrepancyResolved.v1"
 	eventCargoLotClosed           = "CargoLotClosed.v1"
 	eventCargoLotReopened         = "CargoLotReopened.v1"
+	eventCargoLotPacksTransferred = "CargoLotPacksTransferred.v1"
 )
 
 // Stamp records when PHY entered what was added, completed, resolved or closed since the lot was loaded (T1).
@@ -641,6 +713,9 @@ func (l *CargoLot) Stamp(entered time.Time) {
 		stamp(&st.Discrepancies[i].EnteredAt, st.Discrepancies[i].RaisedAt)
 		stamp(&st.Discrepancies[i].ResolutionEnteredAt, st.Discrepancies[i].ResolvedAt)
 	}
+	for i := range st.Transfers {
+		stamp(&st.Transfers[i].EnteredAt, st.Transfers[i].At)
+	}
 }
 
 // RestoreCargoLot rebuilds a stored lot without emitting events.
@@ -650,7 +725,9 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 	st.Screenings = append([]Screening(nil), st.Screenings...)
 	st.Discrepancies = append([]Discrepancy(nil), st.Discrepancies...)
 	st.Reopens = append([]LotReopen(nil), st.Reopens...)
-	l := &CargoLot{state: st, stored: [4]int{len(st.Lines), len(st.Measurements), len(st.Screenings), len(st.Discrepancies)}, reopens: len(st.Reopens)}
+	st.Transfers = append([]LotTransfer(nil), st.Transfers...)
+	l := &CargoLot{state: st, stored: [4]int{len(st.Lines), len(st.Measurements), len(st.Screenings), len(st.Discrepancies)}, reopens: len(st.Reopens),
+		moved: len(st.Transfers)}
 	bad := func(what string) (*CargoLot, error) { return nil, fmt.Errorf("%w: %s", ErrInvalidLot, what) }
 	if !identifier(string(st.TenantID)) || !identifier(string(st.LotID)) || !identifier(string(st.ShipmentID)) || !st.Facility.valid() ||
 		!st.Mode.Valid() || !st.Expected.Scope.valid() || len(st.Lines) == 0 {
@@ -670,18 +747,47 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 	default:
 		return bad("state")
 	}
+	opened := st.Lines[0].TransferFrom // the source lot of a lot opened by a transfer
 	for i, x := range st.Lines {
-		if x.No != i+1 || x.Packs < 1 || !packageType(x.PackageType) || !x.Condition.valid() || blank(x.By) {
+		// a lot opened by a transfer has it as its first line, and the moved cartons not in good condition on the second
+		second := i == 1 && x.Transferred() && x.TransferFrom == opened && x.TransferNo == st.Lines[0].TransferNo && x.Condition != ConditionGood &&
+			st.Lines[0].Condition == ConditionGood
+		if x.No != i+1 || x.Packs < 1 || !packageType(x.PackageType) || !x.Condition.valid() || blank(x.By) ||
+			(x.TransferFrom == "") != (x.TransferNo == 0) || x.TransferNo < 0 || (i > 0 && x.Transferred() && !second) || x.TransferFrom == st.LotID {
 			return bad(fmt.Sprintf("line %d", i+1))
 		}
 	}
+	var out int64
+	for i, x := range st.Transfers {
+		out += x.Packs
+		if x.No != i+1 || x.Packs < 1 || !identifier(string(x.ToLotID)) || x.ToLotID == st.LotID || !identifier(string(x.ToShipmentID)) ||
+			x.ToShipmentID == st.ShipmentID || !text(x.LabelReference) || blank(x.By) || x.At.IsZero() || x.Damaged < 0 || x.Damaged > x.Packs ||
+			(x.Damaged > 0) != (x.DamagedCondition != "") || x.DamagedCondition == ConditionGood || (x.DamagedCondition != "" && !x.DamagedCondition.valid()) ||
+			!packageType(x.PackageType) || x.ReceiptLines < 1 || x.ReceiptLines > len(st.Lines) || x.MeasurementNo < 0 ||
+			x.MeasurementNo > len(st.Measurements) || x.ScreeningNo < 0 || x.ScreeningNo > len(st.Screenings) {
+			return bad(fmt.Sprintf("transfer %d", i+1))
+		}
+	}
+	derived := map[int]bool{}
+	if out > l.Received() {
+		return bad("transfers out")
+	}
 	for i, x := range st.Measurements {
-		if x.No != i+1 || x.GrossWeight.Amount < 1 || !x.Method.valid() || blank(x.By) {
+		if x.No != i+1 || x.GrossWeight.Amount < 1 || !x.Method.valid() || blank(x.By) || (x.Method == MethodDerived) != (x.TransferNo > 0) ||
+			x.TransferNo > len(st.Transfers) || (x.Method == MethodCarried && (opened == "" || x.No != 1)) || derived[x.TransferNo] {
 			return bad(fmt.Sprintf("measurement %d", i+1))
+		}
+		if x.Method == MethodDerived {
+			derived[x.TransferNo] = true // one per transfer (八.7d 2)
+			// of a transfer of part of what the lot held, from a measure it had, after it (the check of the corrections, N4)
+			if tr := st.Transfers[x.TransferNo-1]; l.wholeTransfer(tr) || tr.MeasurementNo < 1 || x.No <= tr.MeasurementNo {
+				return bad(fmt.Sprintf("measurement %d", i+1))
+			}
 		}
 	}
 	for i, x := range st.Screenings {
-		if x.No != i+1 || !x.Outcome.valid() || st.Mode != ModeAir || blank(x.By) {
+		if x.No != i+1 || !x.Outcome.valid() || st.Mode != ModeAir || blank(x.By) || (x.InheritedFromLot == "") != (x.InheritedFromNo == 0) ||
+			(x.InheritedFromLot != "" && (x.InheritedFromLot != opened || i > 0)) {
 			return bad(fmt.Sprintf("screening %d", i+1))
 		}
 	}
@@ -707,6 +813,7 @@ func (l *CargoLot) State() CargoLotState {
 	st.Screenings = append([]Screening(nil), st.Screenings...)
 	st.Discrepancies = append([]Discrepancy(nil), st.Discrepancies...)
 	st.Reopens = append([]LotReopen(nil), st.Reopens...)
+	st.Transfers = append([]LotTransfer(nil), st.Transfers...)
 	return st
 }
 
@@ -743,4 +850,5 @@ func (l *CargoLot) Acknowledge() {
 	l.pending, l.resolved = nil, nil
 	l.stored = [4]int{len(l.state.Lines), len(l.state.Measurements), len(l.state.Screenings), len(l.state.Discrepancies)}
 	l.reopens = len(l.state.Reopens)
+	l.moved = len(l.state.Transfers)
 }

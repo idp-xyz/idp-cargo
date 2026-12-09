@@ -283,9 +283,9 @@ func (d Deps) ReleaseJobAccrual(ctx context.Context, c Command, lineNo, expected
 }
 
 // ReleasePoolAccrual releases what no creditor invoice will consume of a pool cost line.
-func (d Deps) ReleasePoolAccrual(ctx context.Context, c Command, lineNo, expected int, reason string) (Receipt, error) {
+func (d Deps) ReleasePoolAccrual(ctx context.Context, c Command, lineNo, expected int, reason, voucher string) (Receipt, error) {
 	return d.changePool(ctx, c, nil, func(_ context.Context, pool *fin.ConsolCostPool, _ *fin.FinancePolicy) (Receipt, error) {
-		return Receipt{Version: expected + 1}, pool.ReleaseCost(lineNo, expected, reason, c.Scope.ActorID, c.OccurredAt)
+		return Receipt{Version: expected + 1}, pool.ReleaseCostCredited(lineNo, expected, reason, voucher, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 

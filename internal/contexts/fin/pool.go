@@ -25,24 +25,27 @@ func (m *Module) RecordConsolCost(ctx context.Context, cmd api.RecordConsolCost)
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).RecordPoolCost(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordConsolCost,
 		cmd.PoolID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), application.PoolCostAsk{ChargeCode: cmd.ChargeCode, Description: cmd.Description,
 		SupplierRef: cmd.SupplierRef, Method: cmd.Method, Cost: domain.SideInput{PartyID: cmd.Cost.PartyID, Amount: cmd.Cost.Amount}, Reason: cmd.Reason,
-		LoadUnitNo: cmd.LoadUnitNo})
+		LoadUnitNo: cmd.LoadUnitNo, Loose: cmd.Loose})
 	return receipt(r, err)
 }
 
 func (m *Module) ReviseConsolCost(ctx context.Context, cmd api.ReviseConsolCost) (api.Receipt, error) {
+	if cmd.Loose && !cmd.MoveToLoadUnit { // the review of V2.131: not silently ignored
+		return receipt(application.Receipt{}, fmt.Errorf("%w: Loose moves the line to the loose cargo only with MoveToLoadUnit", domain.ErrInvalid))
+	}
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).RevisePoolCost(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReviseConsolCost,
 		cmd.PoolID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), application.RevisePoolCostAsk{LineNo: cmd.LineNo, Expected: cmd.ExpectedVersion,
-		Value: domain.SideInput{PartyID: cmd.Value.PartyID, Amount: cmd.Value.Amount}, Reason: cmd.Reason, MoveTo: moveTo(cmd)})
+		Value: domain.SideInput{PartyID: cmd.Value.PartyID, Amount: cmd.Value.Amount}, Reason: cmd.Reason, MoveTo: moveTo(cmd), CreditVoucher: cmd.CreditVoucher})
 	return receipt(r, err)
 }
 
-// moveTo is the container a revision moves its line to (since V2.104), nil when it keeps the line's.
-func moveTo(cmd api.ReviseConsolCost) *int {
+// moveTo is the scope a revision moves its line to (since V2.104 a container; since V2.131 a ULD or the loose cargo),
+// nil when it keeps the line's.
+func moveTo(cmd api.ReviseConsolCost) *domain.LineScope {
 	if !cmd.MoveToLoadUnit {
 		return nil
 	}
-	n := cmd.LoadUnitNo
-	return &n
+	return &domain.LineScope{UnitNo: cmd.LoadUnitNo, Loose: cmd.Loose}
 }
 
 func (m *Module) PreviewConsolCostApportionment(ctx context.Context, cmd api.PreviewConsolCostApportionment) (api.Receipt, error) {
@@ -101,11 +104,12 @@ func poolView(p *domain.ConsolCostPool, revision int64) api.ConsolCostPool {
 		line := api.PoolCostLine{LineNo: l.No, ChargeCode: l.ChargeCode, Description: l.Description, SupplierRef: l.SupplierRef, Method: l.Method,
 			Source: source, BasisID: l.BasisID, BasisLineNo: l.BasisLineNo,
 			RecordedAt: l.At, EnteredAt: l.EnteredAt, Status: p.LineStatus(l.No), Matched: kernel.Money{Currency: currency, Minor: c.Amount},
-			MatchedLocal: local(c.Local), Cost: kernel.Money{Currency: currency, Minor: cost}, CostLocal: local(costLocal), LoadUnitNo: l.LoadUnitNo()}
+			MatchedLocal: local(c.Local), Cost: kernel.Money{Currency: currency, Minor: cost}, CostLocal: local(costLocal), LoadUnitNo: l.LoadUnitNo(),
+			Loose: l.Scope().Loose}
 		for _, v := range l.Versions {
 			line.Versions = append(line.Versions, api.PoolCostVersion{Version: v.No, CreditorPartyID: v.CreditorPartyID,
 				CreditorRevision: v.CreditorRevision, Amount: v.Amount, Local: local(v.Local), Status: v.Status, Reason: v.Reason, RecordedAt: v.At,
-				EnteredAt: v.EnteredAt, LoadUnitNo: v.LoadUnitNo})
+				EnteredAt: v.EnteredAt, LoadUnitNo: v.LoadUnitNo, Loose: v.Loose, CreditVoucher: v.CreditVoucher})
 		}
 		out.Lines = append(out.Lines, line)
 	}

@@ -22,6 +22,8 @@ type uldStub struct {
 	f      *fixture
 	t      *testing.T
 	booked bool
+	// lowerDeckKg is the booking's total-gross limit on the lower deck too (0: none), for a ULD whose position waits
+	lowerDeckKg int64
 }
 
 func (s uldStub) ResolveULDLimits(ctx context.Context, q api.ResolveULDLimits) (api.PlannedULD, error) {
@@ -62,6 +64,10 @@ func (s uldStub) ResolveULDLimits(ctx context.Context, q api.ResolveULDLimits) (
 			api.ULDFigure{Source: "AIRLINE", Figure: "MAX_GROSS_KG", Scope: "MAIN_DECK", Value: 6804, Reference: "v2", Verified: true},
 			api.ULDFigure{Source: "BOOKING", Figure: "MAX_GROSS_KG", Scope: "MAIN_DECK", Value: 6800, Reference: "v1/line1", Verified: true, Basis: "主舱板位 B77F"},
 			api.ULDFigure{Source: "BOOKING", Figure: "MAX_CARGO_KG", Scope: "MAIN_DECK", Value: 6680, Reference: "v1/line1", Verified: true})
+		if s.lowerDeckKg > 0 {
+			out.Figures = append(out.Figures, api.ULDFigure{Source: "BOOKING", Figure: "MAX_GROSS_KG", Scope: "LOWER_DECK", Value: s.lowerDeckKg,
+				Reference: "v1/line1", Verified: true, Basis: "下舱板位 B77F"})
+		}
 	}
 	return out, nil
 }

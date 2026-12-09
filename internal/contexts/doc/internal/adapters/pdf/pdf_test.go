@@ -293,3 +293,40 @@ func TestAirWaybillBytesAreUnchanged(t *testing.T) {
 		}
 	}
 }
+
+// V2.129, V2.130 (验收标准 八.6c): a master lists its ULDs with their tare and the gross weighed with them, apart from
+// its gross weight, which is the cargo's, and the cargo of each routing; a master with neither keeps its bytes.
+func TestAMasterListsItsULDsAndTheCargoOfEachRouting(t *testing.T) {
+	r := house(0)
+	r.Doc.Kind, r.Doc.Number, r.Doc.MAWB = string(doc.KindMAWB), "781-12345675", ""
+	r.Doc.Cargo = doc.Cargo{Pieces: 18, GrossGrams: 1_200_000, VolumeCm3: 6_000_000, ChargeableGrams: 1_400_000, Lines: []doc.CargoLine{
+		{HAWB: "SHA0000001", Pieces: 10, GrossGrams: 700_000, GoodsDescription: "PARTS"}, {HAWB: "SHA0000002", Pieces: 8, GrossGrams: 500_000,
+			GoodsDescription: "PARTS"}}}
+	before, err := Renderer{}.Render(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Doc.ULDs = []doc.ULD{{Number: "PMC12345MU", Type: "PMC", TareGrams: 110_000, GrossGrams: 1_120_000, Pieces: 14, Houses: []string{"SHA0000001",
+		"SHA0000002"}}}
+	r.Doc.FlightParts = []doc.FlightPart{
+		{Flights: []doc.Flight{{Flight: "MU587", From: doc.Airport{IATA: "PVG"}, To: doc.Airport{IATA: "JFK"}, ETD: t0}}, Houses: []string{"SHA0000001"},
+			Pieces: 10, GrossGrams: 700_000, VolumeCm3: 3_000_000},
+		{Flights: []doc.Flight{{Flight: "MU5041", From: doc.Airport{IATA: "PVG"}, To: doc.Airport{IATA: "JFK"}, ETD: t0.Add(24 * time.Hour)}},
+			Houses: []string{"SHA0000002"}, Pieces: 8, GrossGrams: 500_000, VolumeCm3: 3_000_000}}
+	pdf, err := Renderer{}.Render(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	structure(t, pdf)
+	s := string(pdf)
+	for _, want := range []string{"(1200)", "(ULD PMC12345MU PMC  tare 110 kg  gross 1120 kg  SLAC 14 pcs  HAWB SHA0000001, SHA0000002)", "SHIPPER'S LOAD AND COUNT \\(SLAC\\)",
+		"(MU587 PVG-JFK 2026-11-11: 10 pcs  700 kg  3.000 M3  HAWB SHA0000001)", "(MU5041 PVG-JFK 2026-11-12: 8 pcs  500 kg  3.000 M3  HAWB SHA0000002)"} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	r.Doc.ULDs, r.Doc.FlightParts = nil, nil
+	if again, _ := (Renderer{}).Render(r); !bytes.Equal(before, again) {
+		t.Fatal("a master with no ULD and one routing renders to other bytes")
+	}
+}

@@ -41,6 +41,22 @@ type LinkCarrierBooking struct {
 	ActorID          string
 	MovementID       string
 	ExpectedRevision int64
+	// BookingID (V2.129; 八.6a) names another booking of the consolidation holding the movement's MAWB, which the
+	// movement then links too, or a linked one whose newer capacity it takes; empty: the MAWB's booking.
+	BookingID  string `json:",omitempty"`
+	OccurredAt time.Time
+}
+
+// UnlinkCarrierBooking takes a booking off the movement (V2.129; 八.6b 2: before its MAWB number is withdrawn), with a
+// reason, once no live house is on it. The booking that gave the movement its MAWB stays.
+type UnlinkCarrierBooking struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	MovementID       string
+	ExpectedRevision int64
+	BookingID        string
+	Reason           string
 	OccurredAt       time.Time
 }
 
@@ -144,6 +160,7 @@ type Receipt struct {
 type Commands interface {
 	OpenAirMovement(ctx context.Context, cmd OpenAirMovement) (Receipt, error)
 	LinkCarrierBooking(ctx context.Context, cmd LinkCarrierBooking) (Receipt, error)
+	UnlinkCarrierBooking(ctx context.Context, cmd UnlinkCarrierBooking) (Receipt, error) // V2.129
 	RegisterHawbSeries(ctx context.Context, cmd RegisterHawbSeries) (Receipt, error)
 	AssociateHouseWaybill(ctx context.Context, cmd AssociateHouseWaybill) (Receipt, error)
 	RefreshHouseWaybillFacts(ctx context.Context, cmd RefreshHouseWaybillFacts) (Receipt, error)
@@ -156,6 +173,7 @@ type Commands interface {
 const (
 	ActionOpenAirMovement            = "OpenAirMovement"
 	ActionLinkCarrierBooking         = "LinkCarrierBooking"
+	ActionUnlinkCarrierBooking       = "UnlinkCarrierBooking"
 	ActionRegisterHawbSeries         = "RegisterHawbSeries" // subject: the legal entity
 	ActionAssociateHouseWaybill      = "AssociateHouseWaybill"
 	ActionRefreshHouseWaybillFacts   = "RefreshHouseWaybillFacts"

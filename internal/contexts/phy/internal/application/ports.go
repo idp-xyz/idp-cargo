@@ -70,6 +70,7 @@ const (
 	ActionCompleteReceipt                   Action = "CompleteReceipt"
 	ActionResolveCargoDiscrepancy           Action = "ResolveCargoDiscrepancy"
 	ActionCloseCargoLot                     Action = "CloseCargoLot"
+	ActionTransferLotPacks                  Action = "TransferLotPacks" // V2.128; subject: the source lot
 	ActionOpenLoadExecution                 Action = "OpenLoadExecution"
 	ActionStartLoading                      Action = "StartLoading"
 	ActionRecordCargoLoaded                 Action = "RecordCargoLoaded"
@@ -263,6 +264,9 @@ type ExecutionStore interface {
 	// HouseRework returns the latest rework of a sealed container of the consolidation in which the house was unloaded,
 	// by the time PHY entered its reversals (V2.86); false when it was unloaded in none.
 	HouseRework(context.Context, phy.TenantID, phy.ConsolidationID, phy.ShipmentID) (phy.ReworkRef, bool, error)
+	// HouseOffULDWeighingOpen is whether a weighing of the house's packs unloaded from the consolidation's ULDs is a
+	// discrepancy not accepted (V2.126)
+	HouseOffULDWeighingOpen(context.Context, phy.TenantID, phy.ConsolidationID, phy.ShipmentID) (bool, error)
 	// HouseReworkSince is HouseRework over the reversals PHY entered at or after the time given.
 	HouseReworkSince(context.Context, phy.TenantID, phy.ConsolidationID, phy.ShipmentID, time.Time) (phy.ReworkRef, bool, error)
 	// HouseLastReversal returns the business time of the house's latest reversal, of any kind, in any execution of the
@@ -327,6 +331,8 @@ type Deps struct {
 	Window         kernel.RecordWindow
 	// Settings keeps PHY's settings (V2.120); nil answers the defaults to a check and refuses a settings command.
 	Settings SettingsStore
+	// LoadPlans keeps the bookings' load plan confirmations (V2.123); a delivery's gate reads them (V2.124).
+	LoadPlans LoadPlanStore
 	// Attempts is how many times a command that fails with phy.ErrRetryable is run in all; 0 is the default of 6, 1
 	// runs it once, with no retry, and a negative number is read as 1. Backoff is the first wait between attempts,
 	// doubled for each next one (no wait is longer than a second) with up to its own length added at random; 0 or less

@@ -106,6 +106,7 @@ type CarrierBooking struct {
 	SupersededCapacity    []int
 	References            []CarrierReference // live ones
 	MAWBNumber            string             // the live MAWB_NUMBER reference of an AIR_CONSOL booking
+	MAWBSharedWith        []string           // the other live bookings sharing it, by id (V2.127; 八.6b 2)
 	ConfirmationLevel     string
 	AwaitingCarrierSince  time.Time // when the pending request or cancellation was sent; zero when nothing is pending
 }
@@ -123,7 +124,8 @@ type ListCapacityForConsumer struct {
 }
 
 // FindBookingByCarrierReference asks which live booking of a carrier holds a reference, such as a MAWB
-// number. A reference no live booking holds yields ErrNotFound.
+// number. A reference no live booking holds yields ErrNotFound. A MAWB number shared by bookings of one air
+// consolidation (V2.127) yields the first of them by id; ListCapacityForConsumer lists them all.
 type FindBookingByCarrierReference struct {
 	TenantID       string
 	CarrierPartyID string

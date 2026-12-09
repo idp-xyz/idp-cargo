@@ -88,6 +88,10 @@ func (m *Module) GetPhysicalCostBasis(ctx context.Context, q api.GetPhysicalCost
 			}
 			house.TakenBack = t
 		}
+		if st.Kind == domain.KindAirConsol { // per ULD and loose (V2.131)
+			house.UnitTakeBacks = unitTakeBacks(all, h.ShipmentID)
+		}
+		house.OffULDWeighingOpen = domain.HouseOffULDWeighingOpen(all, h.ShipmentID)
 		if h.Unloaded {
 			unit, asker := reworkOf(executions, string(h.Reversal.ExecutionID), h.Reversal.No)
 			house.UnloadedBy = api.HouseUnloadedBy{ExecutionID: string(h.Reversal.ExecutionID), ReworkNo: h.Reversal.No, UnitNo: unit, AskedBy: asker}
@@ -98,6 +102,10 @@ func (m *Module) GetPhysicalCostBasis(ctx context.Context, q api.GetPhysicalCost
 			x := r.Execution
 			packs, w, v := x.HouseMeasureAllotted(h.ShipmentID, byID, allotment)
 			house.LoadedPacks += packs
+			if st.Kind == domain.KindAirConsol && x.State().Kind == domain.ExecutionTender && packs > 0 { // the loose cargo (V2.131)
+				house.LooseLoads = append(house.LooseLoads, api.HouseLooseLoad{ExecutionID: string(x.State().ExecutionID), State: string(x.State().State),
+					LoadedPacks: packs, LoadedGrossWeight: w, LoadedVolume: v})
+			}
 			// A stuffing that is not cancelled keeps its unit (the database refuses to remove it) and a cancelled one
 			// has
 			// no live packs, so every unit with packs of a house is a live one.
@@ -150,7 +158,11 @@ func (m *Module) GetPhysicalCostBasis(ctx context.Context, q api.GetPhysicalCost
 		return cmp.Or(a.UnitNo-b.UnitNo, strings.Compare(a.ExecutionID, b.ExecutionID))
 	})
 	for _, f := range former {
-		out.FormerHouses = append(out.FormerHouses, formerHouse(f, executions))
+		left := formerHouse(f, executions)
+		if st.Kind == domain.KindAirConsol { // what it had taken back per ULD before it left (V2.131)
+			left.UnitTakeBacks = unitTakeBacks(all, f.ShipmentID)
+		}
+		out.FormerHouses = append(out.FormerHouses, left)
 	}
 	for _, u := range c.LiveLoadUnits() {
 		out.LoadUnits = append(out.LoadUnits, loadUnit(u, uses))
@@ -161,6 +173,20 @@ func (m *Module) GetPhysicalCostBasis(ctx context.Context, q api.GetPhysicalCost
 // formerHouse tells how a house left the consolidation and its rework: the entry's, else the one the reversal lines
 // name, with the unit and the asker as the stuffing's reworks give them (a stuffing given up is among the executions as
 // well).
+// unitTakeBacks are a house's take-backs per execution of the consolidation's executions (V2.131).
+func unitTakeBacks(all []*domain.LoadExecution, shipment domain.ShipmentID) []api.HouseUnitTakeBack {
+	var out []api.HouseUnitTakeBack
+	for _, u := range domain.HouseUnitTakeBacks(all, shipment) {
+		b := api.HouseUnitTakeBack{UnitNo: u.UnitNo, ExecutionID: string(u.ExecutionID), Packs: u.Packs, GrossWeight: kernel.Quantity{Unit: "GRM", Amount: u.Grams},
+			TakenBy: u.TakenBy, LastAt: u.LastAt}
+		if u.VolumeKnown {
+			b.Volume = kernel.Quantity{Unit: "CMQ", Amount: u.CubicCm}
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
 func formerHouse(f application.FormerHouse, executions []application.ExecutionRead) api.FormerHouse {
 	e := f.Entry
 	out := api.FormerHouse{ShipmentID: string(f.ShipmentID), End: string(e.End), TransferredTo: string(f.To), Reason: string(e.Reason), ReasonText: e.ReasonText,

@@ -77,6 +77,11 @@ func (p *ConsolCostPool) PendingItemsUnder(rules RuleSettings, basis CostBasis) 
 			"%s is in rework, so no apportionment is previewed, submitted or closed: ask operations to seal the container again or to give its stuffing "+
 				"up in PHY (OPERATIONS), then preview and submit the apportionments again (FINANCE)", unitName(basis, no))})
 	}
+	for _, no := range p.uldsInWork(basis) { // 八.10a 4 (the review of V2.132, M3): what the close refuses, listed
+		out = append(out, PendingItem{Kind: pendingInWork, UnitNo: no, Actor: ActorOperations, Message: fmt.Sprintf(
+			"ULD %d is being built up or reworked, so the pool is not closed: ask operations to complete its build-up again or to give it up in PHY "+
+				"(OPERATIONS)", no)})
+	}
 	after := ""
 	if len(working) > 0 {
 		after = "once the container is sealed again or given up, "
@@ -163,7 +168,7 @@ func (p *ConsolCostPool) PendingItemsUnder(rules RuleSettings, basis CostBasis) 
 // that unloaded the house and the one who ended its place in the consolidation (as the submission refuses them). Under
 // F8 DEFAULT_TO_REMAINING (since V2.98) it says what a preview that states nothing for the house will do.
 func (p *ConsolCostPool) formerShareItem(rules RuleSettings, base PendingItem, s Share, basis CostBasis, closed bool, after string) PendingItem {
-	f, _ := basis.Left(s.ShipmentID)
+	f, _ := p.leftOn(base.LineNo, basis, s.ShipmentID)
 	base.ShipmentID, base.Amount, base.Local = s.ShipmentID, s.Amount, s.Local
 	who := "Whoever ended its place in the consolidation (" + f.EndedBy + ")"
 	if f.ReworkAskedBy != "" {
@@ -177,7 +182,7 @@ func (p *ConsolCostPool) formerShareItem(rules RuleSettings, base PendingItem, s
 	}
 	base.Message = fmt.Sprintf("house %s left the consolidation (%s) and holds a former share of %s on line %d, which is the loss it bears unless it is "+
 		"attributed otherwise; to attribute it, %s%s (FINANCE). %s cannot submit it.", s.ShipmentID, f.End, money(base.Currency, s.Amount), base.LineNo, after, way, who)
-	if t := basis.takenBack(s.ShipmentID); f.End == EndTakenBack && t != nil { // since V2.113: the house is still in the consolidation
+	if t := p.takenBackOn(base.LineNo, basis, s.ShipmentID); f.End == EndTakenBack && t != nil { // since V2.113: the house is still in the consolidation
 		who = "Whoever took the pieces back (" + strings.Join(t.TakenBy, ", ") + ")"
 		if f.EndedBy != "" {
 			who += " and whoever cut the house to the pieces that flew (" + f.EndedBy + ")"

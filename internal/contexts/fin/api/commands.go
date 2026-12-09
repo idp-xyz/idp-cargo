@@ -544,6 +544,11 @@ type RecordConsolCost struct {
 	Reason           string
 	OccurredAt       time.Time
 	LoadUnitNo       int `json:",omitempty"` // left out of the request hash when 0, so earlier commands hash as they did
+	// Loose (since V2.131; 验收标准 八.8 1) records the line for the loose cargo of an air consolidation: divided over what
+	// each house has loaded in loose tenders; with no LoadUnitNo. Since V2.131 LoadUnitNo may name an air consolidation's
+	// ULD: divided over the houses' parts on it once its build-up is completed. A line of an air consolidation apportioned
+	// once keeps its scope (八.8 3).
+	Loose bool `json:",omitempty"`
 }
 
 // ReviseConsolCost writes the next version of a pool cost line with a reason; the line keeps its creditor unless
@@ -563,6 +568,10 @@ type ReviseConsolCost struct {
 	// without it the line keeps its container. Both are left out of the request hash when unset.
 	MoveToLoadUnit bool `json:",omitempty"`
 	LoadUnitNo     int  `json:",omitempty"`
+	Loose          bool `json:",omitempty"` // with MoveToLoadUnit, to the loose cargo (since V2.131)
+	// CreditVoucher (since V2.132) is the carrier's credit note: required to lower an air consolidation's line of a ULD or of
+	// its loose cargo once apportioned (验收标准 八.10a 3).
+	CreditVoucher string `json:",omitempty"`
 }
 
 // ManualShare is a hand-given share of one house shipment, in the line's currency.

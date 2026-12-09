@@ -365,6 +365,20 @@ type WithdrawDraftBooking struct {
 	OccurredAt       time.Time
 }
 
+// WithdrawMAWB takes the booking's MAWB number off it, with a reason (V2.129; 验收标准 八.6b 2), while other bookings of
+// its consolidation share it: the booking may then move or change route on its own. A booking alone keeps its MAWB. The
+// platform's one-step release of a booking from its master reaches it only, after AIR took the booking off the movement
+// (八.6d 1).
+type WithdrawMAWB struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	BookingID        string
+	ExpectedRevision int64
+	Reason           string
+	OccurredAt       time.Time
+}
+
 // ReassignBookingCapacity moves a confirmed booking's capacity to another consolidation, with a reason (the
 // consolidation was replaced). BOOK does not verify the consumer; its owner links itself.
 type ReassignBookingCapacity struct {
@@ -402,6 +416,7 @@ type Commands interface {
 	RecordCancellationConfirmed(ctx context.Context, cmd RecordCancellationConfirmed) (Receipt, error)
 	WithdrawDraftBooking(ctx context.Context, cmd WithdrawDraftBooking) (Receipt, error)
 	ReassignBookingCapacity(ctx context.Context, cmd ReassignBookingCapacity) (Receipt, error)
+	WithdrawMAWB(ctx context.Context, cmd WithdrawMAWB) (Receipt, error) // V2.129
 }
 
 // Actions an Authorizer decides on: the command names above.
@@ -421,6 +436,7 @@ const (
 	ActionRecordCancellationConfirmed  = "RecordCancellationConfirmed"
 	ActionWithdrawDraftBooking         = "WithdrawDraftBooking"
 	ActionReassignBookingCapacity      = "ReassignBookingCapacity"
+	ActionWithdrawMAWB                 = "WithdrawMAWB"
 )
 
 // Authorizer decides whether a verified actor may perform an action on a booking. The identity and policy

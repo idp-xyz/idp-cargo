@@ -333,7 +333,8 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 		t.Fatalf("recorded although refused: %v", err)
 	}
 
-	// the carrier delays BK-1's flight by two days and a half: BOOK, AIR, then FUL for the houses on AM-1 (SH-A and SH-C),
+	// the carrier delays BK-1's flight by two days and a half: BOOK, AIR, then FUL for the houses on AM-1 (SH-A and SH-C), and
+	// AIR refreshes them on the booking's new version (V2.129; 八.6d 2),
 	// whose departure is now outside their windows (a final movement is found as an open one: documents_integration_test)
 	later := d.departs.Add(60 * time.Hour)
 	kg := kernel.Quantity{Unit: "KGM", Amount: 1000}
@@ -342,7 +343,8 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 			StorageID: "mail/delay.eml", MediaType: "message/rfc822", CapturedAt: d.hours(20)}},
 		Lines: []bookapi.CapacityLine{{Capacity: bookapi.Capacity{Pieces: 20, GrossWeight: kg}, Legs: []bookapi.ConfirmedLeg{{Loading: iataCode("PVG"),
 			Discharge: iataCode("JFK"), Flight: "MU587", ETD: later, ETA: later.Add(14 * time.Hour)}}}}, OccurredAt: d.hours(20)}); err != nil ||
-		o.State != fulapi.OperationDone || steps(o) != "BOOK:RecordCarrierChange:DONE AIR:LinkCarrierBooking:DONE FUL:LinkCarrierCapacity:DONE FUL:LinkCarrierCapacity:DONE" {
+		o.State != fulapi.OperationDone || steps(o) != "BOOK:RecordCarrierChange:DONE AIR:LinkCarrierBooking:DONE FUL:LinkCarrierCapacity:DONE "+
+		"FUL:LinkCarrierCapacity:DONE AIR:RefreshHouseWaybillFacts:DONE AIR:RefreshHouseWaybillFacts:DONE" { // AIR takes each house's line (V2.129)
 		t.Fatalf("the booking change: %v %s %+v", err, steps(o), o)
 	}
 	waiting, err := d.ful.ListDateChangesAwaitingCustomer(ctx, fulapi.ListDateChangesAwaitingCustomer{TenantID: d.tenant})

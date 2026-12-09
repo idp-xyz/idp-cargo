@@ -157,6 +157,7 @@ type CloseCargoLot struct {
 const (
 	ExecutionTender   = "TENDER"
 	ExecutionStuffing = "STUFFING"
+	ExecutionBuildUp  = "BUILD_UP" // V2.122: the build-up of a planned ULD; handed over whole from V2.123
 
 	EvidenceSeal = "SEAL"
 )
@@ -215,9 +216,9 @@ type OpenLoadExecution struct {
 	ActorID         string
 	ExecutionID     string
 	ConsolidationID string
-	Kind            string // ExecutionTender or ExecutionStuffing
+	Kind            string // ExecutionTender, ExecutionStuffing or ExecutionBuildUp (V2.122)
 	Facility        Facility
-	LoadUnitNo      int // the planned container a STUFFING fills
+	LoadUnitNo      int // the planned container a STUFFING fills, the planned ULD a BUILD_UP fills
 	OccurredAt      time.Time
 }
 
@@ -260,7 +261,11 @@ type RecordCargoUnloaded struct {
 	Packs            int64
 	Reason           string
 	Evidence         Evidence
-	OccurredAt       time.Time
+	// GrossWeight (V2.122) is the unloaded packs' weight as weighed, in the line's unit: packs unloaded from a ULD need it,
+	// unless they are the whole of a line weighed by itself; the whole of a line closes with its weight within PHY's
+	// weighing tolerance. Not given for a tender or a stuffing.
+	GrossWeight kernel.Quantity `json:",omitzero"`
+	OccurredAt  time.Time
 }
 
 // PlaceLoadExecutionOnHold holds an execution: DG_QUERY, CUSTOMS_HOLD, OVERWEIGHT or DAMAGE, with evidence.
@@ -421,6 +426,8 @@ type PhysicalCommands interface {
 	CompleteReceipt(ctx context.Context, cmd CompleteReceipt) (Receipt, error)
 	ResolveCargoDiscrepancy(ctx context.Context, cmd ResolveCargoDiscrepancy) (Receipt, error)
 	CloseCargoLot(ctx context.Context, cmd CloseCargoLot) (Receipt, error)
+	TransferLotPacks(ctx context.Context, cmd TransferLotPacks) (Receipt, error) // V2.128
+	CheckLotTransfer(ctx context.Context, q CheckLotTransfer) error              // V2.128 (八.7d 3)
 	OpenLoadExecution(ctx context.Context, cmd OpenLoadExecution) (Receipt, error)
 	StartLoading(ctx context.Context, cmd StartLoading) (Receipt, error)
 	RecordCargoLoaded(ctx context.Context, cmd RecordCargoLoaded) (Receipt, error)
@@ -444,6 +451,81 @@ type ReceiptLine struct {
 	Evidence    Evidence
 	ReceivedAt  time.Time // business time
 	EnteredAt   time.Time // when PHY recorded it (T1)
+	// TransferFromLotID and TransferNo name the source lot and its transfer out when the line is the transfer that
+	// opened the lot (V2.128), not a physical receipt.
+	TransferFromLotID string `json:",omitempty"`
+	TransferNo        int    `json:",omitempty"`
+}
+
+// LotTransfer is a transfer of packs out of a lot to the lot of another shipment (V2.128; 验收标准 八.7c), with the
+// reference of the new labels.
+type LotTransfer struct {
+	TransferNo       int
+	ToLotID          string
+	ToShipmentID     string
+	Packs            int64
+	DamagedPacks     int64  `json:",omitempty"`
+	DamagedCondition string `json:",omitempty"`
+	PackageType      string
+	LabelReference   string
+	Evidence         Evidence
+	TransferredAt    time.Time
+	EnteredAt        time.Time
+}
+
+// Weighing is the weighing of the cartons a transfer moves.
+type Weighing struct {
+	GrossWeight   kernel.Quantity
+	Volume        kernel.Quantity // zero when not measured
+	PackageGroups []PackageGroup
+	Method        string
+	Evidence      Evidence
+}
+
+// TransferLotPacks moves received packs of a lot that are not loaded to a new lot ToLotID of another shipment FUL plans,
+// at the same facility (V2.128; 验收标准 八.7c): a re-plan's received cartons are not received again. The cartons are
+// weighed (Weighing) unless all the lot holds moves, which carries its measure; the source lot's measure of what stays
+// is derived from the two weighings. The new lot inherits the source's latest screening, whatever its outcome.
+type TransferLotPacks struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	LotID            string // the source lot
+	ExpectedRevision int64
+	ToLotID          string
+	ToShipmentID     string
+	Packs            int64
+	// DamagedPacks of the cartons that move are not in good condition, as DamagedCondition (DAMAGED when empty); it must
+	// be stated (0 included) when the lot holds cartons not in good condition (八.7d 1)
+	DamagedPacks     *int64
+	DamagedCondition string
+	PackageType      string // empty: the type of the lot's first line
+	Weighing         *Weighing
+	LabelReference   string
+	Evidence         Evidence
+	OccurredAt       time.Time
+}
+
+// CheckLotTransfer asks whether a transfer the one-step is about to make would be accepted, by the same rule, without
+// writing it (V2.128; 验收标准 八.7d 3): with the new shipment's plan (ToPlanPacks of ObligationID) and the source
+// shipment's after the cut (SourcePlanPacks) the one-step will make. A refusal is ErrRejected with the reason.
+type CheckLotTransfer struct {
+	TenantID         string
+	ActorID          string
+	LotID            string
+	ToLotID          string
+	ToShipmentID     string
+	ToPlanPacks      int64
+	SourcePlanPacks  int64
+	ObligationID     string
+	Packs            int64
+	DamagedPacks     *int64
+	DamagedCondition string
+	PackageType      string
+	Weighing         *Weighing
+	LabelReference   string
+	Evidence         Evidence
+	OccurredAt       time.Time
 }
 
 // Measurement is one immutable measurement version of a lot.
@@ -452,10 +534,11 @@ type Measurement struct {
 	GrossWeight   kernel.Quantity
 	Volume        kernel.Quantity
 	PackageGroups []PackageGroup
-	Method        string
+	Method        string // DERIVED and CARRIED after a transfer (V2.128)
 	Evidence      Evidence
 	MeasuredAt    time.Time
 	EnteredAt     time.Time
+	TransferNo    int `json:",omitempty"` // a DERIVED measurement's transfer out
 }
 
 // Screening is an immutable screening result.
@@ -468,6 +551,9 @@ type Screening struct {
 	Evidence   Evidence
 	RecordedAt time.Time
 	EnteredAt  time.Time
+	// InheritedFromLotID and InheritedFromNo name the source lot's screening a lot opened by a transfer carries (V2.128).
+	InheritedFromLotID string `json:",omitempty"`
+	InheritedFromNo    int    `json:",omitempty"`
 }
 
 // LotReopen records that a closed lot was opened again by the unloading of its house from a container in rework
@@ -516,7 +602,8 @@ type CargoLot struct {
 	ExpectedPacks       int64
 	ExpectedGrossWeight kernel.Quantity
 	ExpectedVolume      kernel.Quantity
-	ReceivedPacks       int64
+	ReceivedPacks       int64 // its receipt lines', a transfer in included
+	HeldPacks           int64 // what it holds: received less transferred out (V2.128)
 	LoadedPacks         int64
 	Screening           string // the latest outcome; empty when none was recorded
 	Lines               []ReceiptLine
@@ -525,7 +612,8 @@ type CargoLot struct {
 	Discrepancies       []Discrepancy
 	CompletedAt         time.Time
 	ClosedAt            time.Time
-	Reopens             []LotReopen // each time the lot was closed and opened again, in order
+	Reopens             []LotReopen   // each time the lot was closed and opened again, in order
+	Transfers           []LotTransfer // packs transferred out, in order (V2.128)
 }
 
 // LoadLine is one immutable line of a lot's packs tendered under a house's membership entry; LivePacks,
@@ -555,10 +643,13 @@ type Reversal struct {
 	Packs       int64
 	GrossWeight kernel.Quantity
 	Volume      kernel.Quantity
-	Reason      string
-	Evidence    Evidence
-	ReversedAt  time.Time
-	EnteredAt   time.Time
+	Weighed     kernel.Quantity `json:",omitzero"` // a ULD's unloaded packs as weighed (V2.122)
+	// Weighing is the whole of a ULD's line unloaded, weighed against the weight it carried (V2.122): nil when not
+	Weighing   *UnloadWeighing `json:",omitempty"`
+	Reason     string
+	Evidence   Evidence
+	ReversedAt time.Time
+	EnteredAt  time.Time
 }
 
 // Hold is a hold placed on an execution, and its release.
@@ -642,7 +733,7 @@ type LoadExecution struct {
 	Facility        Facility
 	LoadUnitNo      int // the container a STUFFING fills (PHY V0.3)
 	State           string
-	TenderedPacks   int64
+	TenderedPacks   int64 // a tender's or stuffing's live packs; a build-up's none: its packs are staged until handed over (V2.124)
 	OpenedAt        time.Time
 	StartedAt       time.Time
 	ClosedAt        time.Time
@@ -658,12 +749,20 @@ type LoadExecution struct {
 	Holds           []Hold
 	CarrierEvidence []CarrierEvidence
 	Discrepancies   []LoadingDiscrepancy
+	// BuildUp is a BUILD_UP's records (V2.122), nil for another kind.
+	BuildUp *BuildUp `json:",omitempty"`
 }
 
 // GetCargoLot asks for a cargo lot.
 type GetCargoLot struct {
 	TenantID string
 	LotID    string
+}
+
+// ListShipmentCargoLots asks for a shipment's cargo lots, closed ones included, by lot id (V2.128).
+type ListShipmentCargoLots struct {
+	TenantID   string
+	ShipmentID string
 }
 
 // GetLoadExecution asks for a load execution.
@@ -673,7 +772,8 @@ type GetLoadExecution struct {
 }
 
 // ListOpenDiscrepancies asks for open discrepancies of cargo lots and load executions, as a work list: of one
-// consolidation (its executions and the lots of its live houses), of one shipment, or of the tenant. Limit is 1
+// consolidation (its executions and the lots of its live houses), of one shipment (since V2.132 with an offload the
+// carrier reported for the master of an execution that carries it, which names no house), or of the tenant. Limit is 1
 // to 200; zero means 50.
 type ListOpenDiscrepancies struct {
 	TenantID        string
@@ -751,14 +851,38 @@ type TenderEvidence struct {
 	Offloaded       int64
 	// Flights (V2.111) are the shipment's departed, arrived and offloaded pieces on each flight or voyage, in the order
 	// first reported; Departed, Arrived and Offloaded are their sums. A flight is its transport as reported, an air flight
-	// with its date (MU587/02DEC).
-	Flights           []FlightPieces
-	Lines             []LoadLine
-	ClosedAt          time.Time
-	CloseEvidence     Evidence
-	Reworks           []Rework // of a stuffing, with the broken seals; a stuffing in REWORK has no close evidence
+	// with its date (MU587/02DEC). Offloaded counts offloads per flight: the same pieces offloaded from two flights count
+	// twice (V2.124).
+	Flights       []FlightPieces
+	Lines         []LoadLine
+	ClosedAt      time.Time
+	CloseEvidence Evidence
+	HandedOverAt  time.Time `json:",omitzero"` // a BUILD_UP's hand-over to the airline (V2.124); zero before it
+	// ULD is a handed-over BUILD_UP's ULD as the master takes it (V2.130; 验收标准 八.6, 八.6c 1); nil otherwise.
+	ULD               *TenderULD `json:",omitempty"`
+	Reworks           []Rework   // of a stuffing, with the broken seals; a stuffing in REWORK has no close evidence
 	CarrierEvidence   []CarrierEvidence
 	OpenDiscrepancies []LoadingDiscrepancy
+}
+
+// TenderULD is a completed ULD (V2.130; 八.6e): its number, type and owner, its tare and nets, the gross weighed with them
+// and the cargo weight in force (the latest re-weighing, else the completion's weighing), its chargeable weight on that
+// weighing (the gross less the deducted tare and the nets), whether that weighing covers its content (no packs came off
+// after it, no re-weighing's variance open), and its live pieces of every house. Absent while the ULD is being built,
+// reopened or reworked.
+type TenderULD struct {
+	Number       string
+	Type         string
+	Owner        string
+	TareKg       int64
+	NetsKg       int64
+	GrossKg      int64
+	CargoKg      int64
+	ChargeableKg int64
+	WeightCovers bool
+	Pieces       int64
+	CompletionNo int
+	ReweighingNo int `json:",omitempty"`
 }
 
 // FlightPieces are a shipment's pieces on one flight or voyage of a tender, as the carrier's evidence shows them.
@@ -791,6 +915,7 @@ type PhysicalLoadEvidenceQueries interface {
 type PhysicalQueries interface {
 	PhysicalLoadEvidenceQueries
 	GetCargoLot(ctx context.Context, q GetCargoLot) (CargoLot, error)
+	ListShipmentCargoLots(ctx context.Context, q ListShipmentCargoLots) ([]CargoLot, error) // V2.128
 	GetLoadExecution(ctx context.Context, q GetLoadExecution) (LoadExecution, error)
 	ListOpenDiscrepancies(ctx context.Context, q ListOpenDiscrepancies) ([]OpenDiscrepancy, error)
 }
@@ -831,9 +956,17 @@ type HouseCostBasis struct {
 	// The loaded measures above are already without it. Nil for every other house. It is part of no digest and does not
 	// change Revision.
 	TakenBack *HouseTakenBack `json:",omitempty"`
+	// OffULDWeighingOpen (V2.126) is whether a weighing of the house's packs unloaded from the consolidation's ULDs is a
+	// discrepancy not accepted: a re-plan of the house waits for it.
+	OffULDWeighingOpen bool `json:",omitempty"`
 	// Units is what of the house is loaded in each load unit, in unit order: one entry for every unit whose stuffing
 	// holds live packs of the house. A house loaded only by tenders has none.
 	Units []HouseUnitLoad
+	// UnitTakeBacks (V2.131) are the house's take-backs per execution, in an air consolidation: FIN's lines of one ULD and
+	// of the loose cargo read what came off their own scope. Empty when nothing was taken back.
+	UnitTakeBacks []HouseUnitTakeBack `json:",omitempty"`
+	// LooseLoads (V2.131) are the house's packs in each loose tender of an air consolidation, in execution order.
+	LooseLoads []HouseLooseLoad `json:",omitempty"`
 }
 
 // HouseTakenBack is what of a live house was taken back from the carrier after the tenders (V2.113): the packs, their
@@ -878,6 +1011,30 @@ type HouseUnloadedBy struct {
 type HouseUnitLoad struct {
 	UnitNo            int
 	ExecutionID       string
+	LoadedPacks       int64
+	LoadedGrossWeight kernel.Quantity
+	LoadedVolume      kernel.Quantity
+}
+
+// HouseUnitTakeBack is what of a house was taken back from the carrier off one execution of an air consolidation
+// (V2.131; 验收标准 八.8 2, 5): the unit (0 for a loose tender), the execution, the packs and their own weight (GRM) and
+// volume (CMQ; zero when a reversal records none), as loaded: never what remains on the unit.
+type HouseUnitTakeBack struct {
+	UnitNo      int
+	ExecutionID string
+	Packs       int64
+	GrossWeight kernel.Quantity
+	Volume      kernel.Quantity
+	TakenBy     []string  // who recorded them (八.8a 1)
+	LastAt      time.Time // the business time of the latest
+}
+
+// HouseLooseLoad is what of a house is loaded in one loose tender of an air consolidation (V2.131; 验收标准 八.8 1, 八.8a 3):
+// the tender, its state (only a CLOSED tender has delivered its cargo; one still loading or on hold makes the loose cargo's
+// cost wait), and the house's live packs, weight and volume in it.
+type HouseLooseLoad struct {
+	ExecutionID       string
+	State             string
 	LoadedPacks       int64
 	LoadedGrossWeight kernel.Quantity
 	LoadedVolume      kernel.Quantity
@@ -952,6 +1109,9 @@ type FormerHouse struct {
 	ReworkNo          int
 	ReworkUnitNo      int
 	ReworkAskedBy     string
+	// UnitTakeBacks (V2.131) are what of the house was taken back per unit before it left, in an air consolidation: a line
+	// of a ULD emptied before it was ever apportioned is borne by the houses that left it (验收标准 八.8 3).
+	UnitTakeBacks []HouseUnitTakeBack `json:",omitempty"`
 }
 
 // GivenUpStuffing is a stuffing of the consolidation in state CANCELLED (given up with no packs left) that has at least
@@ -1026,4 +1186,19 @@ type UnitPackingLine struct {
 // PhysicalCostBasisQueries is PhysicalCostBasis v1, which FIN reads.
 type PhysicalCostBasisQueries interface {
 	GetPhysicalCostBasis(ctx context.Context, q GetPhysicalCostBasis) (PhysicalCostBasis, error)
+}
+
+// UnloadWeighing is the whole of a ULD's line unloaded weighed against the weight it carried, in grams, with PHY's
+// tolerance in force; beyond it a discrepancy (Variance), accepted with a reason (estimated: the line's weight was
+// apportioned by pieces).
+type UnloadWeighing struct {
+	ExpectedGrams   int64
+	WeighedGrams    int64
+	ToleranceGrams  int64
+	SettingsVersion int
+	Estimated       bool
+	Variance        bool
+	AcceptedBy      string
+	AcceptedAt      time.Time
+	AcceptReason    string
 }

@@ -72,6 +72,19 @@ type PlannedULD struct {
 	AirlinePartyID  string
 	AirlineVersion  int
 	Figures         []ULDFigure
+	// Assignments are the ULD's assignments to a line of its booking since it was planned (V2.123), the latest in force.
+	Assignments []ULDAssignment
+}
+
+// ULDAssignment is a ULD assigned to a line of a booking's capacity version.
+type ULDAssignment struct {
+	No              int
+	BookingID       string
+	CapacityVersion int
+	CapacityLine    int
+	By              string
+	At              time.Time
+	EnteredAt       time.Time
 }
 
 // ULDFigure is one figure of a ULD from a source (the reference data's names: MAX_GROSS_KG, TARE_KG, VOLUME_CM3,
@@ -189,6 +202,9 @@ type MembershipEntry struct {
 	// left a CLOSED consolidation by a detach or a transfer (V2.86); empty and 0 otherwise.
 	ReworkExecutionID string
 	ReworkNo          int
+	// SplitFromShipmentID and SplitFromEntryNo (V2.127) name the house and entry a split shipment came from.
+	SplitFromShipmentID string `json:",omitempty"`
+	SplitFromEntryNo    int    `json:",omitempty"`
 }
 
 // ConsolMembership is ConsolMembership v1 (relationship 8, PHY -> FUL): a shipment's membership on its main

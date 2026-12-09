@@ -40,7 +40,10 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Query(r, k, read(m, "GetAirMovement", "An air movement: its flights, houses and MAWB"), s.GetAirMovement)
 	httpapi.Query(r, k, read("/v1/air-movements", "FindAirMovementByMAWB", "A movement by its MAWB number (?mawb=)"), s.FindAirMovementByMAWB)
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/air-movement", "FindAirMovementByConsolidation", "The consolidation's air movement in force (open or final)"), s.FindAirMovementByConsolidation)
-	httpapi.Command(r, k, cmd(m+"/link-carrier-booking", "LinkCarrierBooking", "Take the booking's newer capacity"), s.LinkCarrierBooking)
+	httpapi.Command(r, k, cmd(m+"/link-carrier-booking", "LinkCarrierBooking",
+		"Take a booking's newer capacity, or link another booking holding the MAWB (V2.129)"), s.LinkCarrierBooking)
+	httpapi.Command(r, k, cmd(m+"/unlink-carrier-booking", "UnlinkCarrierBooking", "Take a booking with no house on it off the movement (V2.129)"),
+		s.UnlinkCarrierBooking)
 	httpapi.Command(r, k, cmd(m+"/house-waybills", "AssociateHouseWaybill", "Associate a house and draw its HAWB"), s.AssociateHouseWaybill)
 	httpapi.Command(r, k, cmd(m+"/house-waybills/{shipment_id}/refresh", "RefreshHouseWaybillFacts", "Refresh a house from FUL's latest plan"), s.RefreshHouseWaybillFacts)
 	httpapi.Command(r, k, cmd(m+"/house-waybills/{shipment_id}/end", "EndHouseWaybillAssociation", "End a house FUL reports detached"), s.EndHouseWaybillAssociation)

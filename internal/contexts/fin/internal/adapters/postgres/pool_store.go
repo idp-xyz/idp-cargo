@@ -56,6 +56,8 @@ type (
 		At               time.Time `json:"recorded_at"`
 		EnteredAt        time.Time `json:"entered_at"`
 		LoadUnitNo       *int      `json:"load_unit_no"` // since V2.104; NULL is the whole consolidation
+		Loose            bool      `json:"loose"`        // since V2.131
+		CreditVoucher    *string   `json:"credit_voucher"`
 	}
 	apportionmentRow struct {
 		No            int       `json:"apportionment_no"`
@@ -257,7 +259,8 @@ func scanPool(row pgx.Row, tenant fin.TenantID) (*fin.ConsolCostPool, int64, err
 		st.Lines[v.LineNo-1].Versions = append(st.Lines[v.LineNo-1].Versions, fin.PoolCostVersion{No: v.No, CreditorPartyID: deref(v.CreditorPartyID),
 			CreditorRevision: v.CreditorRevision, Amount: kernel.Money{Currency: kernel.CurrencyCode(v.Currency), Minor: v.Amount}, Local: v.Local,
 			FX: fxOf(v.RateEntryNo, v.RateType, v.Rate, v.Scale, v.FromDigits, v.ToDigits, v.RateSource), Status: v.Status, Reason: deref(v.Reason),
-			By: v.By, At: utc(v.At), EnteredAt: utc(v.EnteredAt), LoadUnitNo: deref(v.LoadUnitNo)})
+			By: v.By, At: utc(v.At), EnteredAt: utc(v.EnteredAt), LoadUnitNo: deref(v.LoadUnitNo), Loose: v.Loose,
+			CreditVoucher: deref(v.CreditVoucher)})
 	}
 	for _, a := range ar {
 		st.Apportionments = append(st.Apportionments, fin.Apportionment{No: a.No, BasisRevision: a.BasisRevision, Stage: a.Stage, By: a.By, At: utc(a.At),
@@ -518,10 +521,10 @@ func writePool(ctx context.Context, q bentopg.Executor, p *fin.ConsolCostPool) e
 		if v.LoadUnitNo > 0 {
 			unitNo = v.LoadUnitNo
 		}
-		args = append(args, v.Status, orNull(v.Reason), v.By, v.At, v.EnteredAt, unitNo)
+		args = append(args, v.Status, orNull(v.Reason), v.By, v.At, v.EnteredAt, unitNo, v.Loose, orNull(v.CreditVoucher))
 		if err := exec(`INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,creditor_party_id,creditor_revision,currency,
-            amount_minor,local_minor,rate_entry_no,rate_type,rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at,load_unit_no)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`, args...); err != nil {
+            amount_minor,local_minor,rate_entry_no,rate_type,rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at,load_unit_no,
+            loose,credit_voucher) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`, args...); err != nil {
 			return err
 		}
 	}

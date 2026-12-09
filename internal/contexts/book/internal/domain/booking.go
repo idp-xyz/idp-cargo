@@ -204,15 +204,29 @@ type BookingState struct {
 	WithdrawReason string
 	WithdrawnBy    string
 	WithdrawnAt    time.Time
+	// Withdrawals are the carrier references taken off the booking (V2.129; 验收标准 八.6b 2: a MAWB shared with other
+	// bookings of its consolidation, before the booking moves or changes route on its own).
+	Withdrawals []ReferenceWithdrawal
+}
+
+// ReferenceWithdrawal is a carrier reference taken off a booking, with the reason.
+type ReferenceWithdrawal struct {
+	No        int
+	Reference Reference
+	Reason    string
+	By        string
+	At        time.Time
+	EnteredAt time.Time
 }
 
 // Booking is the aggregate root (CarrierBooking). Requests, submissions, responses, capacity versions and
 // allocation versions are only added; the status follows the steps, and every step's business time lies
 // at or after the previous one.
 type Booking struct {
-	state   BookingState
-	stored  counts // what was persisted when the booking was loaded
-	pending []Event
+	state       BookingState
+	stored      counts // what was persisted when the booking was loaded
+	withdrawals int    // withdrawals persisted
+	pending     []Event
 }
 
 type counts struct{ requests, submissions, responses, capacities, allocations int }
@@ -244,6 +258,7 @@ const (
 	eventDeclined              = "BookingDeclinedByCarrier.v1"
 	eventCancellationRequested = "BookingCancellationRequested.v1"
 	eventCancelled             = "CarrierBookingCancelled.v1"
+	eventReferenceWithdrawn    = "CarrierReferenceWithdrawn.v1" // V2.129
 	eventAllocated             = "BookingCapacityAllocated.v1"
 	eventReleased              = "BookingCapacityReleased.v1"
 )
@@ -665,8 +680,69 @@ func (b *Booking) allocations() int {
 	return n
 }
 
-// MAWB returns the MAWB number the carrier stated for the booking, if any.
+// MAWB returns the MAWB number the carrier stated for the booking, if any and not withdrawn since (V2.129).
 func (b *Booking) MAWB() string {
+	for _, r := range b.state.Responses {
+		for _, ref := range r.References {
+			if ref.Type == ReferenceMAWBNumber && !b.withdrawn(ref) {
+				return ref.Value
+			}
+		}
+	}
+	return ""
+}
+
+func (b *Booking) withdrawn(ref Reference) bool {
+	for _, w := range b.state.Withdrawals {
+		if w.Reference == ref {
+			return true
+		}
+	}
+	return false
+}
+
+// WithdrawMAWB takes the booking's MAWB number off it, with a reason (V2.129; 八.6b 2): the booking, in force, then no
+// longer shares its consolidation's MAWB and may move or change route on its own. Whether others share it is the
+// caller's to check (BOOK's lists); the database checks it too.
+func (b *Booking) WithdrawMAWB(reason, by string, at time.Time) error {
+	mawb := b.MAWB()
+	switch {
+	case b.state.Status != StatusConfirmed && b.state.Status != StatusChangeRequested:
+		return ErrInvalidTransition
+	case mawb == "":
+		return fmt.Errorf("%w: booking %s holds no MAWB number", ErrInvalidChange, b.state.BookingID)
+	case !text(reason, maxText):
+		return fmt.Errorf("%w: a reason", ErrInvalidChange)
+	}
+	if err := b.changeable(by, at); err != nil {
+		return err
+	}
+	b.state.Withdrawals = append(b.state.Withdrawals, ReferenceWithdrawal{No: len(b.state.Withdrawals) + 1,
+		Reference: Reference{Type: ReferenceMAWBNumber, Value: mawb}, Reason: reason, By: by, At: at.UTC()})
+	b.record(eventReferenceWithdrawn, at, b.Request().No, 0, nil)
+	return nil
+}
+
+// AddedWithdrawals returns the withdrawals written since the booking was loaded.
+func (b *Booking) AddedWithdrawals() []ReferenceWithdrawal {
+	return b.state.Withdrawals[b.withdrawals:]
+}
+
+// mawbs counts the distinct MAWB numbers the carrier stated that were not withdrawn since (V2.129).
+func (b *Booking) mawbs() int {
+	seen := map[string]bool{}
+	for _, r := range b.state.Responses {
+		for _, ref := range r.References {
+			if ref.Type == ReferenceMAWBNumber && !b.withdrawn(ref) {
+				seen[ref.Value] = true
+			}
+		}
+	}
+	return len(seen)
+}
+
+// statedMAWB returns the first MAWB number the carrier stated, withdrawn or not.
+func (b *Booking) statedMAWB() string {
 	for _, r := range b.state.Responses {
 		for _, ref := range r.References {
 			if ref.Type == ReferenceMAWBNumber {
@@ -675,18 +751,6 @@ func (b *Booking) MAWB() string {
 		}
 	}
 	return ""
-}
-
-func (b *Booking) mawbs() int {
-	seen := map[string]bool{}
-	for _, r := range b.state.Responses {
-		for _, ref := range r.References {
-			if ref.Type == ReferenceMAWBNumber {
-				seen[ref.Value] = true
-			}
-		}
-	}
-	return len(seen)
 }
 
 // References returns the distinct references the carrier stated, with the step that first stated each.
@@ -734,6 +798,9 @@ func (b *Booking) lastChange() time.Time {
 	for _, a := range b.state.Allocations {
 		last = later(last, a.At)
 	}
+	for _, w := range b.state.Withdrawals {
+		last = later(last, w.At)
+	}
 	return last
 }
 
@@ -759,6 +826,9 @@ func (b *Booking) Stamp(entered time.Time) {
 	}
 	for i := b.stored.allocations; i < len(b.state.Allocations); i++ {
 		b.state.Allocations[i].EnteredAt = entered
+	}
+	for i := b.withdrawals; i < len(b.state.Withdrawals); i++ {
+		b.state.Withdrawals[i].EnteredAt = entered
 	}
 }
 
@@ -803,7 +873,14 @@ func RestoreBooking(st BookingState) (*Booking, error) {
 	st.Responses = append([]Response(nil), st.Responses...)
 	st.Capacities = append([]CapacityVersion(nil), st.Capacities...)
 	st.Allocations = append([]Allocation(nil), st.Allocations...)
-	b := &Booking{state: st, stored: counts{len(st.Requests), len(st.Submissions), len(st.Responses), len(st.Capacities), len(st.Allocations)}}
+	st.Withdrawals = append([]ReferenceWithdrawal(nil), st.Withdrawals...)
+	b := &Booking{state: st, stored: counts{len(st.Requests), len(st.Submissions), len(st.Responses), len(st.Capacities), len(st.Allocations)},
+		withdrawals: len(st.Withdrawals)}
+	for i, w := range st.Withdrawals {
+		if w.No != i+1 || w.Reference.Type != ReferenceMAWBNumber || !text(w.Reason, maxText) || blank(w.By) || w.At.IsZero() {
+			return nil, fmt.Errorf("%w: withdrawal %d", ErrInvalidBooking, i+1)
+		}
+	}
 	if err := b.validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidBooking, err)
 	}
@@ -866,7 +943,7 @@ func (b *Booking) validate() error {
 	if st.Status != status {
 		return fmt.Errorf("status %s, but the steps make it %s", st.Status, status)
 	}
-	if b.mawbs() > 1 || (st.Kind == KindAirConsol && len(st.Capacities) > 0 && b.MAWB() == "") {
+	if b.mawbs() > 1 || (st.Kind == KindAirConsol && len(st.Capacities) > 0 && b.statedMAWB() == "") {
 		return ErrMAWB
 	}
 	versions := map[int]int{}
@@ -901,6 +978,7 @@ func (b *Booking) State() BookingState {
 	st.Responses = append([]Response(nil), st.Responses...)
 	st.Capacities = append([]CapacityVersion(nil), st.Capacities...)
 	st.Allocations = append([]Allocation(nil), st.Allocations...)
+	st.Withdrawals = append([]ReferenceWithdrawal(nil), st.Withdrawals...)
 	return st
 }
 
@@ -923,6 +1001,7 @@ func (b *Booking) Added() (requests []Request, submissions []Submission, respons
 func (b *Booking) Acknowledge() {
 	b.pending = nil
 	b.stored = counts{len(b.state.Requests), len(b.state.Submissions), len(b.state.Responses), len(b.state.Capacities), len(b.state.Allocations)}
+	b.withdrawals = len(b.state.Withdrawals)
 }
 
 func utc(t time.Time) time.Time {

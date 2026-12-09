@@ -101,9 +101,14 @@ func TestALineOfOneContainerWaitsForItToBeSealedAndIsRefusedWhatItCannotBe(t *te
 			t.Errorf("container %d: %v", n, err)
 		}
 	}
+	// since V2.131 an air consolidation's line may belong to one of its ULDs, or to its loose cargo; a sea one has no loose cargo
 	air := pool(t, airBasis())
-	if err := air.RecordCostInUnit("AIRFREIGHT", "", "", MethodChargeable, 1, SideInput{Amount: usd(1)}, "r", policy(t), "ops-1", hour(3)); !errors.Is(err, ErrInvalid) {
-		t.Errorf("air: %v", err)
+	if err := air.RecordCostInUnit("AIRFREIGHT", "", "", MethodChargeable, 1, SideInput{Amount: usd(1)}, "r", policy(t), "ops-1", hour(3)); err != nil {
+		t.Errorf("air, a ULD: %v", err)
+	}
+	if err := p.RecordCostInScope("SEAFREIGHT", "", "", MethodPieces, LineScope{Loose: true}, SideInput{Amount: usd(1)}, "r", policy(t), "ops-1",
+		hour(3)); !errors.Is(err, ErrInvalid) {
+		t.Errorf("sea, the loose cargo: %v", err)
 	}
 }
 

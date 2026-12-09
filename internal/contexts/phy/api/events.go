@@ -38,9 +38,26 @@ const (
 	LoadExecutionCancelled      = "LoadExecutionCancelled.v1"
 	LoadExecutionReworkOpened   = "LoadExecutionReworkOpened.v1"
 	CargoLotReopened            = "CargoLotReopened.v1"
+	CargoLotPacksTransferred    = "CargoLotPacksTransferred.v1" // V2.128: packs moved to a lot of another shipment
 	CarrierLoadEvidenceRecorded = "CarrierLoadEvidenceRecorded.v1"
 	LoadingDiscrepancyRecorded  = "LoadingDiscrepancyRecorded.v1"
 	LoadingDiscrepancyResolved  = "LoadingDiscrepancyResolved.v1"
+	// a build-up's records (V2.122): the item is the ULD record, check or weighing; a weighing beyond the tolerance has
+	// the reason WEIGHT_DISCREPANCY, a failed check FAILED; the completion is LoadExecutionClosed
+	BuildUpULDRecorded          = "BuildUpULDRecorded.v1"
+	ServiceabilityCheckRecorded = "ServiceabilityCheckRecorded.v1"
+	BuildUpWeighed              = "BuildUpWeighed.v1"
+	BuildUpWeighingAccepted     = "BuildUpWeighingAccepted.v1"
+	BuildUpReopened             = "BuildUpReopened.v1"        // the item is the completion reopened
+	UnloadWeighingAccepted      = "UnloadWeighingAccepted.v1" // the item is the reversal
+	// a booking's load plan confirmed (V2.123): the subject is the consolidation, the item the confirmation's number and
+	// the reason the booking
+	LoadPlanConfirmed     = "LoadPlanConfirmed.v1"
+	LoadUnitAssigned      = "LoadUnitAssigned.v1"      // a ULD assigned to a line of its booking: the item is the unit, the reason the booking
+	ULDHandedOver         = "ULDHandedOver.v1"         // the item is the load unit (V2.124)
+	ULDTakenBack          = "ULDTakenBack.v1"          // the item is the completion whose hand-over it ended (V2.125)
+	ULDReweighed          = "ULDReweighed.v1"          // the item is the re-weighing (V2.125)
+	ULDReweighingAccepted = "ULDReweighingAccepted.v1" // the item is the re-weighing (V2.125)
 )
 
 // EventPayload is the JSON payload of every PHY event: identifiers only, never names, addresses, contacts, goods

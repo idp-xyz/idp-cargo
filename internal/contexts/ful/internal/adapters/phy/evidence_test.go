@@ -126,3 +126,44 @@ func TestFlightsAreKeptWhenTheCarriageWasSplitOrOffloaded(t *testing.T) {
 		t.Fatalf("split over two tenders: %+v %v", got.Flights, err)
 	}
 }
+
+// V2.122: a completed build-up of the consolidation is not handed over yet: FUL does not count its packs as tendered.
+func TestABuildUpIsNotTendered(t *testing.T) {
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	got := phyapi.PhysicalLoadEvidence{TenantID: "T", ShipmentID: "SH-1", Tenders: []phyapi.TenderEvidence{
+		{ExecutionID: "X-1", ConsolidationID: "C-1", Kind: phyapi.ExecutionTender, State: phyapi.ExecutionClosed, LoadedPacks: 2, GrossWeight: kg(100)},
+		{ExecutionID: "X-B", ConsolidationID: "C-1", Kind: phyapi.ExecutionBuildUp, State: phyapi.ExecutionClosed, LoadUnitNo: 1, LoadUnitType: "PMC",
+			LoadedPacks: 4, GrossWeight: kg(200)},
+	}}
+	e, err := Evidence{PHY: evidenceStub{got: got}}.Evidence(context.Background(), "T", "SH-1", "C-1", true)
+	if err != nil || e.Tendered.Packs != 2 || e.Tendered.GrossWeight != kg(100) || len(e.Stuffings) != 0 {
+		t.Fatalf("tendered %+v, stuffings %+v (%v)", e.Tendered, e.Stuffings, err)
+	}
+	// V2.123: handed to the airline whole, its packs are tendered, and the carrier's evidence on it counts
+	got.Tenders[1].HandedOverAt = time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	got.Tenders[1].Offloaded = 4
+	got.Tenders[1].Flights = []phyapi.FlightPieces{{Transport: "MU587/02DEC", Offloaded: 4}}
+	e, err = Evidence{PHY: evidenceStub{got: got}}.Evidence(context.Background(), "T", "SH-1", "C-1", true)
+	if err != nil || e.Tendered.Packs != 6 || e.Tendered.GrossWeight != kg(300) || e.Offloaded != 4 {
+		t.Fatalf("a ULD handed over: tendered %+v, offloaded %d (%v)", e.Tendered, e.Offloaded, err)
+	}
+}
+
+// V2.130 (八.6e): a completed ULD is relayed for AIR's master before its hand-over, a share that rounds to zero without
+// its unit (the review's M1); packs on a ULD being built are counted apart, never loose.
+func TestCompletedULDsAndPacksOnOpenOnesAreRelayed(t *testing.T) {
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	got := phyapi.PhysicalLoadEvidence{TenantID: "T", ShipmentID: "SH-1", Tenders: []phyapi.TenderEvidence{
+		{ExecutionID: "X-B", ConsolidationID: "C-1", Kind: phyapi.ExecutionBuildUp, State: phyapi.ExecutionClosed, LoadUnitNo: 1, LoadUnitType: "PMC",
+			LoadedPacks: 1, GrossWeight: kg(50), Volume: kernel.Quantity{Unit: "MTQ", Amount: 0}, ULD: &phyapi.TenderULD{Number: "PMC12345MU",
+				Type: "PMC", Owner: "AIRLINE", TareKg: 110, NetsKg: 15, GrossKg: 425, CargoKg: 300, ChargeableKg: 300, WeightCovers: true, Pieces: 6,
+				CompletionNo: 1}},
+		{ExecutionID: "X-C", ConsolidationID: "C-1", Kind: phyapi.ExecutionBuildUp, State: phyapi.ExecutionLoading, LoadUnitNo: 2, LoadUnitType: "PMC",
+			LoadedPacks: 3, GrossWeight: kg(150)},
+	}}
+	e, err := Evidence{PHY: evidenceStub{got: got}}.Evidence(context.Background(), "T", "SH-1", "C-1", true)
+	if err != nil || len(e.ULDs) != 1 || e.ULDs[0].HousePieces != 1 || e.ULDs[0].HouseVolume != (kernel.Quantity{}) || e.ULDs[0].HouseWeight != kg(50) ||
+		e.OpenULDPacks != 3 || e.Tendered.Packs != 0 {
+		t.Fatalf("the ULDs %+v, open %d, tendered %+v (%v)", e.ULDs, e.OpenULDPacks, e.Tendered, err)
+	}
+}

@@ -76,6 +76,7 @@ type fulStub struct {
 	sea       map[string]bool  // shipments planned by SEA, LCL, from Shanghai to Hamburg
 	asked     map[int][]string // per close attempt
 	delay     time.Duration
+	splitFrom map[string]string // a shipment split from a house carries the house's obligation (V2.127)
 }
 
 func (f *fulStub) GetLoadIntent(ctx context.Context, q fulapi.GetShipmentPlanSnapshot) (fulapi.LoadIntent, error) {
@@ -103,20 +104,35 @@ func (f *fulStub) GetLoadIntent(ctx context.Context, q fulapi.GetShipmentPlanSna
 		packs = p
 	}
 	kg := kernel.Quantity{Unit: "KGM", Amount: 50 * packs}
+	obligation := "OB-" + q.ShipmentID
+	if from := f.splitFrom[q.ShipmentID]; from != "" {
+		obligation = "OB-" + from
+	}
 	if f.sea[q.ShipmentID] {
 		return fulapi.LoadIntent{TenantID: q.TenantID, ShipmentID: q.ShipmentID, Revision: int64(plan + 1), Status: status, PlanVersion: plan,
 			ConfirmedVersion: plan, CustomerPartyID: "P-1", LegalEntityID: "LE", TransportMode: fulapi.ModeSea, ContainerMode: fulapi.ContainerLCL,
 			Origin: unlocode("CNSHG"), Destination: unlocode("DEHAM"), LocationEdition: "TEST-EDITION",
 			DepartureWindow: kernel.ValidityInterval{From: f.at.Add(48 * time.Hour), Until: f.at.Add(120 * time.Hour)}, Packs: packs, GrossWeight: kg,
-			Parts: []fulapi.LoadIntentPart{{ObligationID: "OB-" + q.ShipmentID, ObligationVersion: 1, OrderID: "O-1", Packs: packs, PackageType: "CT", GrossWeight: kg}},
+			Parts: []fulapi.LoadIntentPart{{ObligationID: obligation, ObligationVersion: 1, OrderID: "O-1", Packs: packs, PackageType: "CT", GrossWeight: kg}},
 			Stage: fulapi.StageMain, ConsolidationID: f.allocated[q.ShipmentID]}, nil
 	}
 	return fulapi.LoadIntent{TenantID: q.TenantID, ShipmentID: q.ShipmentID, Revision: int64(plan + 1), Status: status, PlanVersion: plan,
 		ConfirmedVersion: plan, CustomerPartyID: "P-1", LegalEntityID: "LE", TransportMode: fulapi.ModeAir, Origin: unlocode("CNPVG"),
 		Destination: unlocode("USJFK"), OriginIATA: "PVG", DestinationIATA: "JFK", LocationEdition: "TEST-EDITION",
 		DepartureWindow: kernel.ValidityInterval{From: f.at.Add(48 * time.Hour), Until: f.at.Add(120 * time.Hour)}, Packs: packs, GrossWeight: kg,
-		Parts: []fulapi.LoadIntentPart{{ObligationID: "OB-" + q.ShipmentID, ObligationVersion: 1, OrderID: "O-1", Packs: packs, PackageType: "CT", GrossWeight: kg}},
+		Parts: []fulapi.LoadIntentPart{{ObligationID: obligation, ObligationVersion: 1, OrderID: "O-1", Packs: packs, PackageType: "CT", GrossWeight: kg}},
 		Stage: fulapi.StageMain, ConsolidationID: f.allocated[q.ShipmentID]}, nil
+}
+
+// split makes a shipment the rest of a house cut: it carries the house's obligation, for the packs given.
+func (f *fulStub) split(shipment, from string, packs int64) {
+	f.mu.Lock()
+	if f.splitFrom == nil {
+		f.splitFrom = map[string]string{}
+	}
+	f.splitFrom[shipment] = from
+	f.mu.Unlock()
+	f.replan(shipment, packs)
 }
 
 // replan changes a shipment's plan as FUL would: a new plan version with the packs given.
@@ -167,6 +183,7 @@ type fixture struct {
 	ful    *fulStub
 	tenant string
 	at     time.Time
+	plans  *planStub // a booking's load plan sources (V2.123), when the module was given them
 }
 
 func newFixture(t *testing.T) *fixture {

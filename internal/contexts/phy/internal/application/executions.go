@@ -17,12 +17,13 @@ type OpenLoadExecutionCommand struct {
 	ConsolidationID phy.ConsolidationID
 	Kind            phy.ExecutionKind
 	Facility        phy.Facility
-	LoadUnitNo      int `json:",omitzero"` // the unit a STUFFING fills; left out of the hash of a tender, as before
+	LoadUnitNo      int `json:",omitzero"` // the unit a STUFFING or a BUILD_UP fills; left out of the hash of a tender, as before
 	OccurredAt      time.Time
 }
 
-// OpenLoadExecution opens a tender of a consolidation, or the stuffing of one of its planned containers, under the
-// consolidation's FOR SHARE lock. Two stuffings of one unit opened at once meet the database's one-per-unit index.
+// OpenLoadExecution opens a tender of a consolidation, the stuffing of one of its planned containers or the build-up of
+// one of its planned ULDs (V2.122), under the consolidation's FOR SHARE lock. Two opened on one unit at once meet the
+// database's one-per-unit index.
 type OpenLoadExecution struct{ Deps }
 
 func (h OpenLoadExecution) Handle(ctx context.Context, c OpenLoadExecutionCommand) (Receipt, error) {
@@ -39,7 +40,7 @@ func (h OpenLoadExecution) Handle(ctx context.Context, c OpenLoadExecutionComman
 			return Receipt{}, nil, err
 		}
 		var x *phy.LoadExecution
-		if c.Kind == phy.ExecutionStuffing {
+		if c.Kind == phy.ExecutionStuffing || c.Kind == phy.ExecutionBuildUp {
 			uses, err := h.Executions.UnitUses(txCtx, c.Scope.TenantID, c.ConsolidationID)
 			if err != nil {
 				return Receipt{}, nil, err
@@ -49,8 +50,13 @@ func (h OpenLoadExecution) Handle(ctx context.Context, c OpenLoadExecutionComman
 			if err != nil {
 				return Receipt{}, nil, err
 			}
-			x, err = phy.OpenStuffingAfter(c.Scope.TenantID, c.ExecutionID, consol, c.LoadUnitNo, c.Facility, taken, cancelled[c.LoadUnitNo],
-				c.Scope.ActorID, c.OccurredAt)
+			if c.Kind == phy.ExecutionBuildUp {
+				x, err = phy.OpenBuildUp(c.Scope.TenantID, c.ExecutionID, consol, c.LoadUnitNo, c.Facility, taken, cancelled[c.LoadUnitNo],
+					c.Scope.ActorID, c.OccurredAt)
+			} else {
+				x, err = phy.OpenStuffingAfter(c.Scope.TenantID, c.ExecutionID, consol, c.LoadUnitNo, c.Facility, taken, cancelled[c.LoadUnitNo],
+					c.Scope.ActorID, c.OccurredAt)
+			}
 			if err != nil {
 				return Receipt{}, nil, err
 			}
@@ -124,11 +130,27 @@ type RecordCargoLoadedCommand struct {
 // waiting: a busy one makes the attempt a retryable conflict, with nothing written, and the command path runs the
 // command again (Deps.retrying); the conflict reaches the caller only when the stuffing stayed busy through every
 // attempt, and the caller then tries again.
-type RecordCargoLoaded struct{ Deps }
+//
+// A load onto a build-up whose unit is planned against a booking reads the house's link to a booking first, once the
+// command is authorized and before PHY's transaction (Plans; V2.123, 验收标准 八.3a 4): a house linked to another
+// booking is refused. Without Plans the check is not made (the load plan's confirmation still makes it).
+type RecordCargoLoaded struct {
+	Deps
+	Plans LoadPlanSources
+}
 
 func (h RecordCargoLoaded) Handle(ctx context.Context, c RecordCargoLoadedCommand) (Receipt, error) {
-	return h.executeAlso(ctx, c.ExecutionCommand, c, ActionRecordCargoLoaded, func(txCtx context.Context, consol *phy.Consolidation,
-		x *phy.LoadExecution) (int, []ExecutionRead, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionRecordCargoLoaded,
+		c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	link, linked, err := h.uldBookingLink(ctx, h.Plans, c.Scope.TenantID, c.ExecutionID, c.LotID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		consol *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
 		tenant := c.Scope.TenantID
 		seen, _, err := h.Lots.Read(txCtx, tenant, c.LotID)
 		if err != nil {
@@ -157,6 +179,11 @@ func (h RecordCargoLoaded) Handle(ctx context.Context, c RecordCargoLoadedComman
 		houseLoaded, err := h.Executions.HouseLoaded(txCtx, tenant, consol.ID(), lot.Shipment())
 		if err != nil {
 			return 0, nil, err
+		}
+		if link != nil && lot.Shipment() == linked {
+			if err = phy.CheckULDBooking(consol, x, linked, *link); err != nil {
+				return 0, nil, err
+			}
 		}
 		line := phy.LoadLine{Packs: c.Packs, GrossWeight: c.GrossWeight, Volume: c.Volume, Evidence: c.Evidence}
 		var watch *limitsWatch
@@ -202,6 +229,9 @@ type RecordCargoUnloadedCommand struct {
 	Packs    int64
 	Reason   phy.ReversalReason
 	Evidence phy.Evidence
+	// GrossWeight (V2.122) is the unloaded packs' weight as weighed, which a ULD's line needs (UnloadWeighed); left out
+	// of the hash when zero, so a tender's or stuffing's command hashes as before.
+	GrossWeight kernel.Quantity `json:",omitzero"`
 }
 
 // RecordCargoUnloaded reverses packs of a load line. After the execution, the house's membership ledger is
@@ -211,8 +241,25 @@ type RecordCargoUnloadedCommand struct {
 type RecordCargoUnloaded struct{ Deps }
 
 func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCommand) (Receipt, error) {
-	return h.executeAlso(ctx, c.ExecutionCommand, c, ActionRecordCargoUnloaded, func(txCtx context.Context, consol *phy.Consolidation,
-		x *phy.LoadExecution) (int, []ExecutionRead, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionRecordCargoUnloaded,
+		c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	// packs weighed off a ULD: PHY's weighing tolerance in force (phy.P3, phy.P4), read in a transaction of its own before
+	// the execution is locked, so that the settings' lock is never taken after it
+	var tol phy.WeighingTolerance
+	if c.GrossWeight != (kernel.Quantity{}) {
+		if err = h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+			got, _, err := h.TolerancesNow(txCtx, c.Scope.TenantID, entered)
+			tol = phy.WeighingTolerance{BasisPoints: got.BuildUpPercent, FloorKg: got.BuildUpFloorKg, Version: got.Version}
+			return err
+		}); err != nil {
+			return Receipt{}, err
+		}
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		consol *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
 		lines := x.Lines()
 		if c.LineNo < 1 || c.LineNo > len(lines) {
 			return 0, nil, phy.ErrInvalidLoad
@@ -231,7 +278,12 @@ func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCo
 				return 0, nil, err
 			}
 		}
-		if err = x.Unload(c.LineNo, c.Packs, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt); err != nil {
+		if c.GrossWeight != (kernel.Quantity{}) {
+			err = x.UnloadWeighed(c.LineNo, c.Packs, c.GrossWeight, tol, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
+		} else {
+			err = x.Unload(c.LineNo, c.Packs, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
+		}
+		if err != nil {
 			return 0, nil, err
 		}
 		if watch == nil {
@@ -292,14 +344,34 @@ type CloseLoadExecutionCommand struct {
 
 // CloseLoadExecution closes a tender with the receipt of the airline terminal or the co-loader's CFS, or seals a
 // stuffing while its consolidation, locked FOR SHARE, is CLOSED.
-type CloseLoadExecution struct{ Deps }
+//
+// A tender of an air consolidation that plans a ULD closes (its loose cargo delivered) only when the load plan of each
+// booking of its houses is confirmed as it stands (V2.124; 验收标准 八.3, 八.3b): the bookings and links are read first
+// (Sources), the plans checked in the transaction. A consolidation of loose cargo only closes its tenders as before.
+type CloseLoadExecution struct {
+	Deps
+	Sources LoadPlanSources
+}
 
 func (h CloseLoadExecution) Handle(ctx context.Context, c CloseLoadExecutionCommand) (Receipt, error) {
-	return h.execute(ctx, c.ExecutionCommand, c, ActionCloseLoadExecution, func(_ context.Context, consol *phy.Consolidation, x *phy.LoadExecution) (int, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionCloseLoadExecution,
+		c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	gate, err := h.prepareGate(ctx, h.Sources, c.Scope.TenantID, c.ExecutionID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		consol *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
 		if x.State().Kind == phy.ExecutionStuffing {
-			return 0, x.Seal(consol, c.Evidence, c.Scope.ActorID, c.OccurredAt)
+			return 0, nil, x.Seal(consol, c.Evidence, c.Scope.ActorID, c.OccurredAt)
 		}
-		return 0, x.Close(c.Evidence, c.Scope.ActorID, c.OccurredAt)
+		if err := h.checkGate(txCtx, c.Scope.TenantID, consol, x, gate, c.OccurredAt); err != nil {
+			return 0, nil, err
+		}
+		return 0, nil, x.Close(c.Evidence, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 

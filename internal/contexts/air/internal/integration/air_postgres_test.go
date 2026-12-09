@@ -77,6 +77,13 @@ type world struct {
 	at       time.Time
 	bookings map[string]bookapi.CarrierBooking
 	plans    map[string]fulapi.AirOperationPlan
+	due      map[string]bool // FUL's evidence behind PHY's (V2.130)
+}
+
+func (w *world) GetAirEvidenceCurrency(_ context.Context, q fulapi.GetShipmentPlanSnapshot) (fulapi.OceanEvidenceCurrency, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return fulapi.OceanEvidenceCurrency{TenantID: q.TenantID, ShipmentID: q.ShipmentID, NewVersionDue: w.due[q.ShipmentID]}, nil
 }
 
 func (w *world) GetCarrierBooking(_ context.Context, q bookapi.GetCarrierBooking) (bookapi.CarrierBooking, error) {

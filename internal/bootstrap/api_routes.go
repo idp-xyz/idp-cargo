@@ -104,6 +104,9 @@ func (p oneStepRoutes) RegisterHTTP(r *httpapi.Routes) {
 		"Move a house to another consolidation in one step, its house bill number kept; each step needs its own permission"), oneStep(p.o, (*OneStep).ChangeConsolidation))
 	httpapi.Command(r, fulKinds, op("/v1/operations/follow-booking-change", "FollowBookingChangeInOneStep",
 		"Record the carrier's change of a booking and follow it: BOOK, then AIR or SEA, then FUL for every house; each step needs its own permission"), oneStep(p.o, (*OneStep).FollowBookingChange))
+	httpapi.Command(r, fulKinds, op("/v1/operations/release-booking-from-master", "ReleaseBookingInOneStep",
+		"Release a booking from its consolidation's master: AIR takes it off the movement, then BOOK withdraws its shared MAWB number (V2.129)"),
+		oneStep(p.o, (*OneStep).ReleaseBooking))
 	httpapi.Command(r, fulKinds, op("/v1/operations/short-ship", "ShortShipInOneStep",
 		"Short-ship a house before the tender in one step: it keeps the pieces that stay, the rest becomes a shipment of its own attached to another consolidation"),
 		oneStep(p.o, (*OneStep).ShortShip))
@@ -181,7 +184,7 @@ var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauth
 	Conflict: orgapi.ErrConflict, IdempotencyConflict: orgapi.ErrIdempotencyConflict, Rejected: orgapi.ErrRejected}
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes.
-const APIVersion = "2.121"
+const APIVersion = "2.132"
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {

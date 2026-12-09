@@ -20,6 +20,8 @@ const bc = "phy"
 type Service interface {
 	api.Commands
 	api.PhysicalCommands
+	api.BuildUpCommands
+	api.LoadPlans
 	api.Queries
 	api.SettingsCommands
 	api.SettingsQueries
@@ -56,6 +58,8 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(c+"/load-units", "PlanLoadUnit", "Plan a load unit (a container, a ULD)"), s.PlanLoadUnit)
 	httpapi.Command(r, k, cmd(c+"/load-units/{unit_no}/remove", "RemovePlannedLoadUnit", "Remove a planned load unit"), s.RemovePlannedLoadUnit)
 	httpapi.Command(r, k, cmd(c+"/houses", "AttachHouse", "Attach a house (then record it in FUL)"), s.AttachHouse)
+	httpapi.Command(r, k, cmd(c+"/houses/split", "AttachSplitHouse",
+		"Attach a shipment split from a house of a CLOSED consolidation that plans ULDs, for the packs its refresh gave up (V2.127)"), s.AttachSplitHouse)
 	httpapi.Command(r, k, cmd(h+"/detach", "DetachHouse", "Detach a house (then record it in FUL)"), s.DetachHouse)
 	httpapi.Command(r, k, cmd(h+"/transfer", "TransferHouse", "Transfer a house to another consolidation (then record it in FUL)"), s.TransferHouse)
 	httpapi.Command(r, k, cmd(h+"/refresh", "RefreshHouseIntent", "Refresh a house's intent from FUL's latest plan"), s.RefreshHouseIntent)
@@ -64,10 +68,14 @@ func Register(r *httpapi.Routes, s Service) {
 	// cargo lots: receiving at the warehouse
 	httpapi.Command(r, k, cmd(lot+"/receipts", "ReceiveCargo", "Receive cargo into a lot (If-Match \"0\" for a new lot)"), s.ReceiveCargo)
 	httpapi.Query(r, k, read(lot, "GetCargoLot", "A cargo lot: received, measured, screened, discrepancies"), s.GetCargoLot)
+	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/cargo-lots", "ListShipmentCargoLots", "A shipment's cargo lots (V2.128)"),
+		s.ListShipmentCargoLots)
 	httpapi.Command(r, k, cmd(lot+"/measurements", "RecordCargoMeasurement", "Record the measured weight and volume"), s.RecordCargoMeasurement)
 	httpapi.Command(r, k, cmd(lot+"/screenings", "RecordScreeningResult", "Record a security screening result"), s.RecordScreeningResult)
 	httpapi.Command(r, k, cmd(lot+"/complete", "CompleteReceipt", "Complete the receipt"), s.CompleteReceipt)
 	httpapi.Command(r, k, cmd(lot+"/discrepancies/{discrepancy_no}/resolve", "ResolveCargoDiscrepancy", "Resolve a receiving discrepancy"), s.ResolveCargoDiscrepancy)
+	httpapi.Command(r, k, cmd(lot+"/transfers", "TransferLotPacks",
+		"Move received packs not loaded to a new lot of another shipment, weighed unless the whole lot moves (V2.128)"), s.TransferLotPacks)
 	httpapi.Command(r, k, cmd(lot+"/close", "CloseCargoLot", "Close the lot once all its packs are loaded"), s.CloseCargoLot)
 
 	// load executions: stuffing a container, building a ULD
@@ -84,6 +92,43 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(x+"/rework/unload", "UnloadHouseForRework", "Unload a whole house in a rework"), s.UnloadHouseForRework)
 	httpapi.Command(r, k, cmd(x+"/carrier-evidence", "RecordCarrierLoadEvidence", "Record the carrier's evidence of the load"), s.RecordCarrierLoadEvidence)
 	httpapi.Command(r, k, cmd(x+"/discrepancies/{discrepancy_no}/resolve", "ResolveLoadingDiscrepancy", "Resolve a loading discrepancy"), s.ResolveLoadingDiscrepancy)
+	// a ULD's build-up (V2.122): opened as a load execution of kind BUILD_UP on a planned ULD, loaded as above, closed by its
+	// completion (or refused with every reason it stays a draft)
+	act := func(path, calls, action, summary string) httpapi.Op {
+		o := cmd(path, calls, summary)
+		o.Action = action
+		return o
+	}
+	httpapi.Command(r, k, act(x+"/build-up/uld", "RecordBuildUpULD", api.ActionRecordBuildUp,
+		"Record the ULD being built: its number, owner, tare, nets, straps and dunnage, a marked maximum gross"), s.RecordBuildUpULD)
+	httpapi.Command(r, k, act(x+"/build-up/checks", "RecordServiceabilityCheck", api.ActionRecordBuildUp,
+		"Record the ULD's serviceability check, with its evidence"), s.RecordServiceabilityCheck)
+	httpapi.Command(r, k, act(x+"/build-up/weighings", "WeighBuildUp", api.ActionRecordBuildUp,
+		"Record a weighing of the built ULD (a weight discrepancy beyond PHY's tolerance)"), s.WeighBuildUp)
+	httpapi.Command(r, k, act(x+"/build-up/weighings/{weighing_no}/accept", "AcceptBuildUpWeighing", api.ActionAcceptBuildUpWeighing,
+		"Accept the latest weighing's weight discrepancy with a reason"), s.AcceptBuildUpWeighing)
+	httpapi.Command(r, k, act(x+"/build-up/complete", "CompleteBuildUp", api.ActionCompleteBuildUp,
+		"Complete the build-up: the contour, position, seal and tag; refused with every reason it stays a draft"), s.CompleteBuildUp)
+	httpapi.Command(r, k, act(x+"/build-up/reopen", "ReopenBuildUp", api.ActionReopenBuildUp,
+		"Reopen a completed ULD not handed over, to rework it; weighed and completed again"), s.ReopenBuildUp)
+	httpapi.Command(r, k, act(x+"/build-up/unloads/{reversal_no}/accept", "AcceptUnloadWeighing", api.ActionAcceptBuildUpWeighing,
+		"Accept the weighing discrepancy of a line unloaded from the ULD, with a reason"), s.AcceptUnloadWeighing)
+	// a booking's load plan (V2.123): what blocks it and what deserves attention; its confirmation
+	httpapi.Query(r, k, read(c+"/load-plans/{booking_id}", "GetBookingLoadPlan",
+		"A booking's load plan: its ULDs, houses and occupancy against what it confirms; what blocks it; its latest confirmation"), s.GetBookingLoadPlan)
+	httpapi.Command(r, k, act(c+"/load-plans/{booking_id}/confirm", "ConfirmBookingLoadPlan", api.ActionConfirmLoadPlan,
+		"Confirm a booking's load plan; refused with every reason that blocks it"), s.ConfirmBookingLoadPlan)
+	httpapi.Command(r, k, act(c+"/load-units/{unit_no}/assign", "AssignULD", "PlanLoadUnit",
+		"Assign a planned ULD to a line of its booking's capacity in force, after the airline changed the booking"), s.AssignULD)
+	httpapi.Command(r, k, act(x+"/build-up/hand-over", "HandOverULD", api.ActionHandOverULD,
+		"Hand a completed ULD to the airline, its booking's load plan confirmed as it stands"), s.HandOverULD)
+	// after the hand-over (V2.125): a ULD returned whole; the airline's re-weighing of a ULD it holds and its acceptance
+	httpapi.Command(r, k, act(x+"/build-up/take-back", "TakeBackULD", api.ActionTakeBackULD,
+		"Record a ULD handed over and returned whole; it is reopened, weighed and completed again before it is handed over again"), s.TakeBackULD)
+	httpapi.Command(r, k, act(x+"/build-up/reweighings", "RecordULDReweighing", api.ActionRecordBuildUp,
+		"Record the airline's re-weighing of a ULD it holds; it becomes the ULD's effective weight"), s.RecordULDReweighing)
+	httpapi.Command(r, k, act(x+"/build-up/reweighings/{reweighing_no}/accept", "AcceptULDReweighing", api.ActionAcceptBuildUpWeighing,
+		"Accept a re-weighing's variance with a reason"), s.AcceptULDReweighing)
 	httpapi.Query(r, k, read("/v1/discrepancies", "ListOpenDiscrepancies", "Open discrepancies of a consolidation or a shipment"), s.ListOpenDiscrepancies)
 
 	// PHY's settings (V2.120): the tolerances of its weighing checks; proposing, cancelling and approving by name only

@@ -31,7 +31,7 @@ func (p Plans) Plan(ctx context.Context, tenant air.TenantID, shipment string) (
 		Mode: got.TransportMode, Origin: got.Origin, Destination: got.Destination, Window: got.AgreedWindow, Pieces: got.Packs,
 		GrossWeight: got.GrossWeight, Volume: got.Volume, ConsolidationID: got.ConsolidationID, EvidenceVersion: got.EvidenceVersion,
 		MeasuredBasis: got.MeasuredBasis, MeasuredPieces: got.MeasuredPacks, MeasuredWeight: got.MeasuredGrossWeight, MeasuredVolume: got.MeasuredVolume,
-		Security: got.SecurityStatus}
+		Security: got.SecurityStatus, BookingID: got.CarrierBookingID, CapacityVersion: got.CarrierCapacityVersion, Line: got.CarrierLine}
 	for _, part := range got.Parts {
 		out.Parts = append(out.Parts, air.Part{ObligationID: part.ObligationID, ObligationVersion: part.ObligationVersion, OrderID: part.OrderID,
 			Packs: part.Packs, PackageType: part.PackageType, GrossWeight: part.GrossWeight, Volume: part.Volume, GoodsDescription: part.GoodsDescription})
@@ -40,7 +40,24 @@ func (p Plans) Plan(ctx context.Context, tenant air.TenantID, shipment string) (
 		out.Screenings = append(out.Screenings, air.Screening{LotID: s.LotID, Outcome: s.Outcome, Screener: s.Screener, Method: s.Method,
 			Reference: s.Reference, ScreenedAt: s.ScreenedAt.UTC()})
 	}
+	for _, u := range got.ULDs { // V2.130: the completed ULDs with packs of the house
+		out.ULDs = append(out.ULDs, air.HouseULD(u))
+	}
+	out.OpenULDPieces = got.OpenULDPieces
 	return out, nil
+}
+
+// EvidenceDue answers whether FUL would record a new evidence version of the shipment now: its latest is not PHY's
+// current one (V2.130; 八.6e 1).
+func (p Plans) EvidenceDue(ctx context.Context, tenant air.TenantID, shipment string) (bool, error) {
+	got, err := p.FUL.GetAirEvidenceCurrency(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: string(tenant), ShipmentID: shipment})
+	if err != nil {
+		return false, foreign(err, shipment)
+	}
+	if got.TenantID != string(tenant) || got.ShipmentID != shipment {
+		return false, fmt.Errorf("%w: FUL answered for another shipment", app.ErrUnknownShipment)
+	}
+	return got.NewVersionDue, nil
 }
 
 // foreign turns an error of FUL into AIR's: a shipment FUL does not know, or a question FUL rejects, is an unknown

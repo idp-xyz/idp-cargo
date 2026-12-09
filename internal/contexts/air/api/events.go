@@ -7,6 +7,7 @@ const Source = "idp-cargo.air"
 const (
 	AirMovementOpened            = "AirMovementOpened.v1"
 	FlightSegmentsLinked         = "FlightSegmentsLinked.v1"
+	CarrierBookingUnlinked       = "CarrierBookingUnlinked.v1" // V2.129
 	MawbAssigned                 = "MawbAssigned.v1"
 	MawbVoided                   = "MawbVoided.v1"
 	HouseWaybillAssociated       = "HouseWaybillAssociated.v1"

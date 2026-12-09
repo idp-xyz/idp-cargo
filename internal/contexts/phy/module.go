@@ -36,12 +36,13 @@ type Module struct {
 	auth      api.Authorizer
 	clock     bento.SystemClock
 	window    kernel.RecordWindow
-	locations application.Locations // nil until wired
-	equipment application.Equipment // nil until wired
-	ulds      application.ULDLimits // nil until wired (V2.121)
-	attempts  int                   // 0: the default of the command path
-	backoff   time.Duration         // 0: the default of the command path
-	retrySet  bool                  // WithConflictRetry was given
+	locations application.Locations       // nil until wired
+	equipment application.Equipment       // nil until wired
+	ulds      application.ULDLimits       // nil until wired (V2.121)
+	plans     application.LoadPlanSources // nil until wired (V2.123)
+	attempts  int                         // 0: the default of the command path
+	backoff   time.Duration               // 0: the default of the command path
+	retrySet  bool                        // WithConflictRetry was given
 }
 
 // Option configures a Module.
@@ -193,6 +194,15 @@ func (m *Module) AttachHouse(ctx context.Context, cmd api.AttachHouse) (api.Rece
 	return toReceipt(r, err)
 }
 
+func (m *Module) AttachSplitHouse(ctx context.Context, cmd api.AttachSplitHouse) (api.Receipt, error) {
+	r, err := application.AttachSplitHouse{Deps: m.deps(cmd.TenantID, cmd.CommandID), Intents: m.intents}.Handle(ctx,
+		application.AttachSplitHouseCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID),
+			ConsolidationID: domain.ConsolidationID(cmd.ConsolidationID), ShipmentID: domain.ShipmentID(cmd.ShipmentID),
+			FromShipmentID: domain.ShipmentID(cmd.FromShipmentID), FromEntryNo: cmd.FromEntryNo, ExpectedMembership: cmd.ExpectedMembershipRevision,
+			OccurredAt: stored(cmd.OccurredAt)})
+	return toReceipt(r, err)
+}
+
 func (m *Module) DetachHouse(ctx context.Context, cmd api.DetachHouse) (api.Receipt, error) {
 	r, err := application.DetachHouse{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx,
 		application.DetachHouseCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID),
@@ -286,9 +296,14 @@ func loadUnit(u domain.PlannedLoadUnit, uses map[int]application.UnitUse) api.Pl
 	if p := u.ULD; p != nil {
 		out.TypeCode = p.Type
 		out.ULD = &api.PlannedULD{Deck: p.Deck, Contour: p.Contour, Edition: p.Edition, BookingID: p.BookingID, CapacityVersion: p.CapacityVersion,
-			CapacityLine: p.CapacityLine, AirlinePartyID: p.AirlinePartyID, AirlineVersion: p.AirlineVersion, Figures: []api.ULDFigure{}}
+			CapacityLine: p.CapacityLine, AirlinePartyID: p.AirlinePartyID, AirlineVersion: p.AirlineVersion, Figures: []api.ULDFigure{},
+			Assignments: []api.ULDAssignment{}}
 		for _, f := range p.Figures {
 			out.ULD.Figures = append(out.ULD.Figures, api.ULDFigure(f))
+		}
+		for _, a := range u.Assignments {
+			out.ULD.Assignments = append(out.ULD.Assignments, api.ULDAssignment{No: a.No, BookingID: a.BookingID, CapacityVersion: a.CapacityVersion,
+				CapacityLine: a.CapacityLine, By: a.By, At: a.At, EnteredAt: a.EnteredAt})
 		}
 	}
 	if use, ok := uses[u.No]; ok && u.Status == domain.UnitPlanned {
@@ -351,6 +366,7 @@ func entry(e domain.Entry) api.MembershipEntry {
 		FULRevision: e.FULRevision, PlanVersion: e.PlanVersion, Packs: e.Scope.Packs, GrossWeight: e.Scope.GrossWeight, Volume: e.Scope.Volume,
 		AttachedAt: e.At, EnteredAt: e.EnteredAt, End: string(e.End), Reason: string(e.Reason), EndedAt: e.EndedAt, SuccessorNo: e.Successor,
 		ReworkExecutionID: string(e.ReworkExecutionID), ReworkNo: e.ReworkNo}
+	out.SplitFromShipmentID, out.SplitFromEntryNo = string(e.SplitFromShipment), e.SplitFromEntry
 	for _, p := range e.Parts {
 		out.Parts = append(out.Parts, api.EntryPart{ObligationID: p.ObligationID, ObligationVersion: p.ObligationVersion, OrderID: p.OrderID,
 			Packs: p.Packs, PackageType: p.PackageType, GrossWeight: p.GrossWeight, Volume: p.Volume})
@@ -378,6 +394,7 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		Clock:          m.clock,
 		Window:         m.window,
 		Settings:       postgres.SettingsStore{DB: m.db},
+		LoadPlans:      postgres.LoadPlanStore{DB: m.db},
 		Attempts:       m.attempts,
 		Backoff:        m.backoff,
 	}

@@ -57,7 +57,8 @@ type FlightSegment struct {
 	ETA             time.Time
 	BookingID       string
 	CapacityVersion int
-	Current         bool
+	Current         bool // the current capacity version of its booking
+	Line            int  `json:",omitempty"` // the booking's line (V2.129)
 }
 
 // HousePart is a part of a COM obligation the house carries, with its order.
@@ -87,6 +88,9 @@ type Screening struct {
 // plan version or from PHY's measures FUL relayed (Basis, with FUL's EvidenceVersion and the SecurityStatus),
 // with the documented chargeable weight (in grams) and the rule it was computed by. Parts stay as planned.
 type House struct {
+	// BookingID and Line are the booking line the house flies on (V2.129); empty when FUL links it to none.
+	BookingID        string `json:",omitempty"`
+	Line             int    `json:",omitempty"`
 	EntryNo          int
 	ShipmentID       string
 	HAWB             string
@@ -102,6 +106,7 @@ type House struct {
 	SecurityStatus   string // "", SecurityPending, SecurityCleared or SecurityFailed
 	Screenings       []Screening
 	Parts            []HousePart
+	ULDs             []ULD `json:",omitempty"` // the ULDs with packs of the house (V2.130)
 	Start            string
 	AssociatedAt     time.Time
 	End              string // empty while live
@@ -130,12 +135,45 @@ type AirMovement struct {
 	BookingID              string
 	CapacityVersion        int
 	Flights                []FlightSegment // current first, then superseded
-	Houses                 []House         // live
-	Pieces                 int64
-	GrossWeight            kernel.Quantity
-	Volume                 kernel.Quantity
-	ChargeableWeight       kernel.Quantity
-	DocFactsVersion        int // the latest AirDocFacts version; 0 before the first finalization. Current while State is FINAL.
+	// Bookings are the bookings the movement links now, the MAWB's first (V2.129; 八.6a).
+	Bookings         []string `json:",omitempty"`
+	Houses           []House  // live
+	Pieces           int64
+	GrossWeight      kernel.Quantity // the cargo's only: the ULDs' cargo weights and the loose cargo's gross (V2.130; 八.6c 1)
+	Volume           kernel.Quantity
+	ChargeableWeight kernel.Quantity
+	DocFactsVersion  int // the latest AirDocFacts version; 0 before the first finalization. Current while State is FINAL.
+	// ULDs are the master's ULDs, each with its tare and the gross weighed with it, never added to GrossWeight (V2.130).
+	ULDs []MasterULD `json:",omitempty"`
+	// WeightsHeld says why the master's weights cannot be relied on (Finalize refuses meanwhile); empty when they can.
+	WeightsHeld string `json:",omitempty"`
+}
+
+// ULD is a handed-over ULD with packs of a house, as AIR froze it with the house's measures (V2.130): its number,
+// type and owner, its tare and nets, the gross weighed with them and its cargo weight in force (kilograms), its
+// chargeable weight, whether that weight covers its content, its live pieces, and the house's pieces, weight and
+// volume on it.
+type ULD struct {
+	ExecutionID  string
+	Number       string
+	Type         string `json:",omitempty"`
+	Owner        string `json:",omitempty"`
+	TareKg       int64
+	NetsKg       int64
+	GrossKg      int64
+	CargoKg      int64
+	ChargeableKg int64
+	WeightCovers bool
+	Pieces       int64
+	HousePieces  int64
+	HouseWeight  kernel.Quantity
+	HouseVolume  kernel.Quantity
+}
+
+// MasterULD is a ULD of the master with its houses (HAWBs); HousePieces are theirs on it.
+type MasterULD struct {
+	ULD
+	Houses []string
 }
 
 // AirDocFacts statuses: FINAL while the version is the movement's latest and the movement has not changed since;
@@ -193,6 +231,31 @@ type AirDocFacts struct {
 	ChargeableRule         string
 	SecurityStatus         string // SecuritySPX
 	Houses                 []DocHouse
+	// FlightParts list each routing's cargo when the master's flies on more than one (V2.129; 八.6c 2); empty otherwise.
+	FlightParts []DocFlightPart `json:",omitempty"`
+	// ULDs are the master's ULDs, each with its tare and the gross weighed with it, never added to GrossWeight, which is
+	// the cargo's (V2.130; 八.6c 1); empty for a master with none.
+	ULDs []DocULD `json:",omitempty"`
+}
+
+// DocFlightPart is the cargo of a master flying on one routing: its flights, houses (HAWBs), pieces and weights.
+type DocFlightPart struct {
+	Flights     []DocFlight
+	Houses      []string
+	Pieces      int64
+	GrossWeight kernel.Quantity // GRM
+	Volume      kernel.Quantity // CMQ
+}
+
+// DocULD is a ULD of a finalized master: its number and type, its tare and the gross weighed with it, its houses
+// (HAWBs) and their pieces on it.
+type DocULD struct {
+	Number      string
+	Type        string          `json:",omitempty"`
+	Tare        kernel.Quantity // GRM
+	GrossWeight kernel.Quantity // GRM, with the tare and nets
+	Pieces      int64
+	Houses      []string
 }
 
 // DocFlight is a flight of the finalized movement, with the airline's estimates.

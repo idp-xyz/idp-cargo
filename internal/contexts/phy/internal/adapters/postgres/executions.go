@@ -15,6 +15,7 @@ import (
 	bentorepo "go.idp.xyz/idp-bento-go/repository"
 	app "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/application"
 	phy "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // ExecutionStore loads and writes load executions. Load locks the execution row FOR UPDATE.
@@ -70,15 +71,32 @@ type loadLineRow struct {
 
 type reversalRow struct {
 	evidenceRow
-	ReversalNo  int       `json:"reversal_no"`
-	LineNo      int       `json:"line_no"`
-	Packs       int64     `json:"packs"`
-	GrossWeight int64     `json:"gross_weight"`
-	Volume      *int64    `json:"volume"`
-	Reason      string    `json:"reason"`
-	ReversedBy  string    `json:"reversed_by"`
-	ReversedAt  time.Time `json:"reversed_at"`
-	EnteredAt   time.Time `json:"entered_at"`
+	ReversalNo  int                `json:"reversal_no"`
+	LineNo      int                `json:"line_no"`
+	Packs       int64              `json:"packs"`
+	GrossWeight int64              `json:"gross_weight"`
+	Volume      *int64             `json:"volume"`
+	Weighed     *int64             `json:"weighed_weight"`
+	Reason      string             `json:"reason"`
+	ReversedBy  string             `json:"reversed_by"`
+	ReversedAt  time.Time          `json:"reversed_at"`
+	EnteredAt   time.Time          `json:"entered_at"`
+	Unload      *unloadWeighingRow `json:"unload"` // the whole of a ULD's line unloaded, weighed against its weight (V2.122)
+}
+
+type unloadWeighingRow struct {
+	ExpectedG       int64     `json:"expected_g"`
+	WeighedG        int64     `json:"weighed_g"`
+	ToleranceBP     int64     `json:"tolerance_bp"`
+	FloorKg         int64     `json:"tolerance_floor_kg"`
+	SettingsVersion int       `json:"settings_version"`
+	ToleranceG      int64     `json:"tolerance_g"`
+	Estimated       bool      `json:"estimated"`
+	Variance        bool      `json:"variance"`
+	AcceptedBy      string    `json:"accepted_by"`
+	AcceptedAt      time.Time `json:"accepted_at"`
+	AcceptEnteredAt time.Time `json:"accept_entered_at"`
+	AcceptReason    string    `json:"accept_reason"`
 }
 
 type holdRow struct {
@@ -152,7 +170,9 @@ type loadingDiscrepancyRow struct {
 
 const executionSelect = `SELECT row_to_json(x),
     (SELECT coalesce(json_agg(c ORDER BY c.line_no), '[]') FROM cargo_phy.load_line c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
-    (SELECT coalesce(json_agg(c ORDER BY c.reversal_no), '[]') FROM cargo_phy.reversal_line c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
+    (SELECT coalesce(json_agg(to_jsonb(c) || jsonb_build_object('unload', (SELECT to_jsonb(u) FROM cargo_phy.build_up_unload_weighing u
+        WHERE u.tenant_id=c.tenant_id AND u.execution_id=c.execution_id AND u.reversal_no=c.reversal_no)) ORDER BY c.reversal_no), '[]')
+      FROM cargo_phy.reversal_line c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
     (SELECT coalesce(json_agg(c ORDER BY c.hold_no), '[]') FROM cargo_phy.hold_entry c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
     (SELECT coalesce(json_agg(c ORDER BY c.evidence_no), '[]') FROM cargo_phy.carrier_load_evidence c
       WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
@@ -217,6 +237,14 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 		if x.Volume != nil {
 			r.Volume = quantity(volumes[x.LineNo], *x.Volume)
 		}
+		if x.Weighed != nil {
+			r.Weighed = quantity(weights[x.LineNo], *x.Weighed)
+		}
+		if u := x.Unload; u != nil {
+			r.Weighing = phy.UnloadWeighing{ExpectedGrams: u.ExpectedG, WeighedGrams: u.WeighedG, ToleranceGrams: u.ToleranceG, ToleranceBP: u.ToleranceBP,
+				FloorKg: u.FloorKg, SettingsVersion: u.SettingsVersion, Estimated: u.Estimated, Variance: u.Variance, AcceptedBy: u.AcceptedBy,
+				AcceptedAt: utc(u.AcceptedAt), AcceptEnteredAt: utc(u.AcceptEnteredAt), AcceptReason: u.AcceptReason}
+		}
 		st.Reversals = append(st.Reversals, r)
 	}
 	for _, x := range holds {
@@ -236,6 +264,9 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 			EvidenceNo: x.EvidenceNo, ShipmentID: phy.ShipmentID(x.ShipmentID), Expected: x.ExpectedPieces, Observed: x.ObservedPieces,
 			RaisedAt: utc(x.RaisedAt), EnteredAt: utc(x.EnteredAt), Resolution: phy.Resolution(x.Resolution), Reference: x.ResolutionReference,
 			Text: x.ResolutionText, ResolvedBy: x.ResolvedBy, ResolvedAt: utc(x.ResolvedAt), ResolutionEnteredAt: utc(x.ResolutionEnteredAt)})
+	}
+	if err = readBuildUp(ctx, q, &st); err != nil {
+		return nil, 0, err
 	}
 	x, err := phy.RestoreLoadExecution(st)
 	return x, root.Revision, err
@@ -478,6 +509,18 @@ func (s ExecutionStore) HouseTakenBack(ctx context.Context, tenant phy.TenantID,
 	return n, err
 }
 
+// HouseOffULDWeighingOpen returns whether a weighing of the house's packs unloaded from the consolidation's ULDs is a
+// discrepancy not accepted (cargo_phy.off_uld_weighing_open, V2.126).
+func (s ExecutionStore) HouseOffULDWeighingOpen(ctx context.Context, tenant phy.TenantID, c phy.ConsolidationID, shipment phy.ShipmentID) (bool, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return false, err
+	}
+	var open bool
+	err = q.QueryRow(ctx, `SELECT cargo_phy.off_uld_weighing_open($1,$2,$3)`, string(tenant), string(c), string(shipment)).Scan(&open)
+	return open, err
+}
+
 // HouseRework returns the latest rework in which the house was unloaded from a container of the consolidation: the
 // latest by the time PHY entered the reversals, then their business time, then the rework's number and the execution.
 func (s ExecutionStore) HouseRework(ctx context.Context, tenant phy.TenantID, c phy.ConsolidationID, shipment phy.ShipmentID) (phy.ReworkRef, bool, error) {
@@ -553,6 +596,17 @@ func (s ExecutionStore) Insert(ctx context.Context, x *phy.LoadExecution) (int64
 // Save writes the execution's state and what was added, released or resolved since it was loaded, if the
 // stored revision is still the expected one.
 func (s ExecutionStore) Save(ctx context.Context, x *phy.LoadExecution, expected int64) (int64, error) {
+	revision, err := s.save(ctx, x, expected)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23514" && (pgErr.ConstraintName == "build_up_handover_load_plan" ||
+		pgErr.ConstraintName == "load_execution_tender_load_plan") {
+		// the database's gate of a delivery (V2.124; the review of V2.124, L1): as PHY's own refusal
+		return 0, fmt.Errorf("%w: %s", phy.ErrLoadPlanNotConfirmed, pgErr.Message)
+	}
+	return revision, err
+}
+
+func (s ExecutionStore) save(ctx context.Context, x *phy.LoadExecution, expected int64) (int64, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return 0, err
@@ -563,6 +617,10 @@ func (s ExecutionStore) Save(ctx context.Context, x *phy.LoadExecution, expected
 	// (check_load_execution_change); its ending is written after the change that ends it, which it is checked against
 	// at commit (check_stuffing_rework_agrees).
 	if err = insertReworks(ctx, q, x); err != nil {
+		return 0, err
+	}
+	// a build-up's records and its completion likewise come before the change (check_build_up_execution)
+	if err = writeBuildUp(ctx, q, x); err != nil {
 		return 0, err
 	}
 	var revision int64
@@ -644,12 +702,31 @@ func insertExecutionFacts(ctx context.Context, q bentopg.Executor, x *phy.LoadEx
 		if r.Volume.Unit != "" {
 			volume = r.Volume.Amount
 		}
+		var weighed any // a ULD's packs as weighed (V2.122); NULL for every other reversal
+		if r.Weighed != (kernel.Quantity{}) {
+			weighed = r.Weighed.Amount
+		}
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,volume,reason,
-            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,reversed_by,reversed_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			tenant, id, r.No, r.LineNo, r.Packs, r.GrossWeight.Amount, volume, string(r.Reason), ev.Source, ev.Reference, orNull(ev.SHA256),
-			ev.OccurredAt, r.By, r.At, r.EnteredAt); err != nil {
+			ev.OccurredAt, r.By, r.At, r.EnteredAt, weighed); err != nil {
 			return err
+		}
+		if err := insertUnloadWeighing(ctx, q, tenant, id, r); err != nil {
+			return err
+		}
+	}
+	for _, r := range c.AcceptedUnloads {
+		w := r.Weighing
+		tag, err := q.Exec(ctx, `UPDATE cargo_phy.build_up_unload_weighing SET accepted_by=$4,accepted_at=$5,accept_entered_at=$6,accept_reason=$7
+            WHERE tenant_id=$1 AND execution_id=$2 AND reversal_no=$3 AND accepted_at IS NULL`, tenant, id, r.No, w.AcceptedBy, w.AcceptedAt,
+			w.AcceptEnteredAt, w.AcceptReason)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("%w: the unload weighing of reversal %d of %s", bentorepo.ErrConflict, r.No, id)
 		}
 	}
 	for _, h := range c.Holds {
@@ -740,7 +817,10 @@ func (s Discrepancies) ListOpen(ctx context.Context, tenant phy.TenantID, f app.
           'PCS', d.raised_at
         FROM cargo_phy.loading_discrepancy d JOIN cargo_phy.load_execution x ON x.tenant_id=d.tenant_id AND x.execution_id=d.execution_id
         WHERE d.tenant_id=$1 AND d.resolved_at IS NULL) o
-      WHERE ($2='' OR o.consolidation_id=$2) AND ($3='' OR o.shipment_id=$3)
+      WHERE ($2='' OR o.consolidation_id=$2) AND ($3='' OR o.shipment_id=$3
+        -- an offload the airline reported for the master names no house: it is each house's on that execution (V2.132)
+        OR o.shipment_id='' AND o.kind='OFFLOADED' AND o.execution_id<>'' AND EXISTS (SELECT 1 FROM cargo_phy.load_line ln
+          WHERE ln.tenant_id=$1 AND ln.execution_id=o.execution_id AND ln.shipment_id=$3))
       ORDER BY o.raised_at, o.lot_id, o.execution_id, o.discrepancy_no LIMIT $4`,
 		string(tenant), string(f.ConsolidationID), string(f.ShipmentID), f.Limit)
 	if err != nil {
@@ -760,4 +840,19 @@ func (s Discrepancies) ListOpen(ctx context.Context, tenant phy.TenantID, f app.
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+// insertUnloadWeighing writes the weighing of the whole of a ULD's line unloaded against the weight it carried, when
+// there is one (V2.122), after its reversal.
+func insertUnloadWeighing(ctx context.Context, q bentopg.Executor, tenant, id string, r phy.Reversal) error {
+	w := r.Weighing
+	if !w.Recorded() {
+		return nil
+	}
+	_, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_unload_weighing (tenant_id,execution_id,reversal_no,expected_g,weighed_g,tolerance_bp,
+        tolerance_floor_kg,settings_version,tolerance_g,estimated,variance,accepted_by,accepted_at,accept_entered_at,accept_reason)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, tenant, id, r.No, w.ExpectedGrams, w.WeighedGrams, w.ToleranceBP, w.FloorKg,
+		w.SettingsVersion, w.ToleranceGrams, w.Estimated, w.Variance, orNull(w.AcceptedBy), orNull(w.AcceptedAt), orNull(w.AcceptEnteredAt),
+		orNull(w.AcceptReason))
+	return err
 }

@@ -3,6 +3,7 @@
 package integration
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -227,30 +228,102 @@ INSERT INTO cargo_fin.pool_apportionment_share ` + columns + ` VALUES ($1,'P-K',
 	}
 }
 
-func TestALineOfOneContainerNeedsASeaLCLPoolOnPostgres(t *testing.T) {
+// V2.131 (验收标准 八.8): an air consolidation's lines of one ULD and of its loose cargo on PostgreSQL: SH-A's 4 packs are on
+// the PMC (unit 1, completed), SH-B's 2 loose. Through FIN, then the database's rules of fin/000028 by raw writes.
+func TestAirLinesOfAULDAndTheLooseCargoOnPostgres(t *testing.T) {
 	u := containerWorld(t, true)
 	f := u.fixture
-	// an air pool of its own, opened as FIN opens one: the database refuses a version of its line in a container
-	f.w.costBases["CONSOL-AIR"] = airConsol(f, "CONSOL-AIR")
+	b := airConsol(f, "CONSOL-AIR")
+	b.LoadUnits = []phyapi.PlannedLoadUnit{{UnitNo: 1, Kind: phyapi.LoadUnitULD, TypeCode: "PMC", Status: phyapi.UnitStatusClosed, ExecutionID: "X-1",
+		ExecutionState: "CLOSED"}}
+	b.Houses[0].Units = []phyapi.HouseUnitLoad{{UnitNo: 1, ExecutionID: "X-1", LoadedPacks: 4, LoadedGrossWeight: kg(300), LoadedVolume: cc(1_200_000)}}
+	b.Houses[1].LooseLoads = []phyapi.HouseLooseLoad{{ExecutionID: "X-T", State: "CLOSED", LoadedPacks: 2, LoadedGrossWeight: kg(100), LoadedVolume: cc(1_200_000)}}
+	f.w.costBases["CONSOL-AIR"] = b
 	u.must(f.module.OpenConsolCostPool(u.ctx, api.OpenConsolCostPool{CommandID: "air-pool", TenantID: f.tenant, ActorID: "fin-1", PoolID: "P-AIR",
 		ConsolidationID: "CONSOL-AIR", OccurredAt: f.hours(2)}))
-	if p := u.ap.pool("P-AIR"); p.Mode != "AIR" {
-		t.Fatalf("pool P-AIR is %s", p.Mode)
+	air := u
+	air.pool = "P-AIR"
+	u.must(api.Receipt{}, air.recordIn("air-uld", "AIR_FREIGHT", api.MethodChargeable, 1, 2_400))
+	_, err := f.module.RecordConsolCost(u.ctx, api.RecordConsolCost{CommandID: "air-loose", TenantID: f.tenant, ActorID: "fin-1", PoolID: "P-AIR",
+		ExpectedRevision: air.revision(), ChargeCode: "AIR_FREIGHT", Method: api.MethodGrossWeight, Cost: api.ChargeSide{PartyID: "airline-mu", Amount: cny(500)},
+		Reason: "the loose freight", OccurredAt: f.hours(3), Loose: true})
+	u.must(api.Receipt{}, err)
+	if l := air.ap.pool("P-AIR").Lines; l[0].LoadUnitNo != 1 || l[0].Loose || !l[1].Loose || !l[1].Versions[0].Loose || l[1].LoadUnitNo != 0 {
+		t.Fatalf("the lines read back: %+v", l)
 	}
-	// FIN refuses a line of one container on that pool, naming the way out
-	_, err := f.module.RecordConsolCost(u.ctx, api.RecordConsolCost{CommandID: "air-unit", TenantID: f.tenant, ActorID: "fin-1", PoolID: "P-AIR",
-		ExpectedRevision: u.ap.pool("P-AIR").Revision, ChargeCode: "AIR_FREIGHT", Method: api.MethodChargeable, Cost: api.ChargeSide{Amount: cny(100)},
-		Reason: "x", OccurredAt: f.hours(3), LoadUnitNo: 1})
-	u.refusedWith("FIN on an air pool", err, "record it for the whole consolidation")
-	sql := `UPDATE cargo_fin.consol_cost_pool SET revision=revision+1 WHERE tenant_id=$1 AND pool_id='P-AIR';
-INSERT INTO cargo_fin.pool_cost_line (tenant_id,pool_id,line_no,charge_code,method,recorded_by,recorded_at,entered_at) VALUES ($1,'P-AIR',1,'X','PIECES','x',now(),now());
-INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,creditor_revision,currency,amount_minor,local_minor,status,recorded_by,
-            recorded_at,entered_at,load_unit_no) VALUES ($1,'P-AIR',1,1,0,'CNY',0,0,'ACCRUED','x',now(),now(),1)`
-	if state, constraint := sqlState(u.rawRun(sql)); state != "23514" || constraint != "pool_cost_version_unit_sea" {
-		t.Errorf("an air pool's line in a container: state %s constraint %s, want 23514 pool_cost_version_unit_sea", state, constraint)
+	a := air.apportion("air-apportion", 4, nil)
+	air.checkUnitLine("the PMC", a, 1, unitShare{"A", 300_000, 2_400, true, true}, unitShare{"B", 0, 0, false, false})
+	air.checkUnitLine("the loose cargo", a, 2, unitShare{"A", 0, 0, false, false}, unitShare{"B", 100_000, 500, true, true})
+	// 八.8 3: the PMC's line, apportioned, keeps its scope
+	_, err = f.module.ReviseConsolCost(u.ctx, api.ReviseConsolCost{CommandID: "air-move", TenantID: f.tenant, ActorID: "fin-1", PoolID: "P-AIR",
+		ExpectedRevision: air.revision(), LineNo: 1, ExpectedVersion: 1, Value: api.ChargeSide{Amount: cny(2_400)}, Reason: "to close the pool",
+		MoveToLoadUnit: true, OccurredAt: f.hours(5)})
+	u.refusedWith("the PMC's line moved to the whole consolidation", err, "keeps its scope")
+
+	const bump = `UPDATE cargo_fin.consol_cost_pool SET revision=revision+1 WHERE tenant_id=$1 AND pool_id='%s';
+`
+	line := func(pool string, no int) string {
+		return fmt.Sprintf(bump, pool) + fmt.Sprintf(`INSERT INTO cargo_fin.pool_cost_line (tenant_id,pool_id,line_no,charge_code,method,recorded_by,recorded_at,entered_at)
+            VALUES ($1,'%s',%d,'X','PIECES','x',now(),now());
+`, pool, no)
 	}
-	// the same line of the whole consolidation is accepted
-	if err := u.rawRun(strings.Replace(sql, "now(),now(),1)", "now(),now(),NULL)", 1)); err != nil {
-		t.Fatalf("the whole consolidation: %v", err)
+	versionAs := func(status, pool string, no, v int, unit, loose string) string {
+		reason := "NULL" // a revision states one
+		if v > 1 {
+			reason = "'the carrier''s credit'"
+		}
+		return fmt.Sprintf(`INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,creditor_revision,currency,amount_minor,local_minor,status,
+            reason,recorded_by,recorded_at,entered_at,load_unit_no,loose) VALUES ($1,'%s',%d,%d,0,'CNY',0,0,'%s',%s,'x',now(),now(),%s,%s)`, pool, no, v,
+			status, reason, unit, loose)
 	}
+	version := func(pool string, no, v int, unit, loose string) string {
+		return versionAs("ACCRUED", pool, no, v, unit, loose)
+	}
+	for name, tc := range map[string]struct{ sql, check string }{
+		"the loose cargo of a sea pool":           {line("P-K", 9) + version("P-K", 9, 1, "NULL", "true"), "pool_cost_version_loose_air"},
+		"the loose cargo of a unit":               {line("P-AIR", 3) + version("P-AIR", 3, 1, "1", "true"), "pool_cost_version_loose"},
+		"the apportioned PMC's line moved":        {fmt.Sprintf(bump, "P-AIR") + version("P-AIR", 1, 2, "NULL", "false"), "pool_cost_version_scope_kept"},
+		"the apportioned loose line to the PMC":   {fmt.Sprintf(bump, "P-AIR") + version("P-AIR", 2, 2, "1", "false"), "pool_cost_version_scope_kept"},
+		"a share of the loose line that says not": {looseShare(a.ApportionmentNo+1, "NULL"), "pool_share_in_unit_of_line"},
+		"the loose line released with no credit": {fmt.Sprintf(bump, "P-AIR") + versionAs("RELEASED", "P-AIR", 2, 2, "NULL", "true"),
+			"pool_cost_version_credit_voucher"},
+		"the PMC's line lowered with no credit": {fmt.Sprintf(bump, "P-AIR") + version("P-AIR", 1, 2, "1", "false"), "pool_cost_version_credit_voucher"},
+	} {
+		if state, constraint := sqlState(u.rawRun(tc.sql)); state != "23514" || constraint != tc.check {
+			t.Errorf("%s: state %s constraint %s, want 23514 %s", name, state, constraint, tc.check)
+		}
+	}
+	// 八.8a 4, 2: the PMC taken back whole and SH-A's cartons loaded loose; the carrier credits it all: released with its
+	// credit note (refused without; the database keeps the release in the line's scope), the PMC's line is apportioned again
+	// at nothing, with no house, and the database takes it
+	release := api.ReleasePoolAccrual{CommandID: "air-release", TenantID: f.tenant, ActorID: "fin-2", PoolID: "P-AIR", ExpectedRevision: air.revision(),
+		LineNo: 1, ExpectedVersion: 1, Reason: "the airline did not fly the PMC", OccurredAt: f.hours(6)}
+	_, err = f.module.ReleasePoolAccrual(u.ctx, release)
+	u.refusedWith("released with no credit note", err, "credit note")
+	release.CreditVoucher = "MU credit note CN-2"
+	u.must(f.module.ReleasePoolAccrual(u.ctx, release))
+	emptied := airConsol(f, "CONSOL-AIR")
+	emptied.Revision = 8
+	emptied.LoadUnits = []phyapi.PlannedLoadUnit{{UnitNo: 1, Kind: phyapi.LoadUnitULD, TypeCode: "PMC", Status: phyapi.UnitStatusInUse, ExecutionID: "X-1",
+		ExecutionState: "LOADING"}}
+	emptied.Houses[0].LooseLoads = []phyapi.HouseLooseLoad{{ExecutionID: "X-T", State: "CLOSED", LoadedPacks: 4, LoadedGrossWeight: kg(300), LoadedVolume: cc(1_200_000)}}
+	emptied.Houses[0].UnitTakeBacks = []phyapi.HouseUnitTakeBack{{UnitNo: 1, ExecutionID: "X-1", Packs: 4, GrossWeight: kg(300), TakenBy: []string{"ops-1"},
+		LastAt: f.hours(5)}}
+	emptied.Houses[1].LooseLoads = b.Houses[1].LooseLoads
+	f.w.costBases["CONSOL-AIR"] = emptied
+	again := air.apportion("air-again", 7, []int{1})
+	if len(again.Lines) != 1 || len(again.Lines[0].Shares) != 0 || again.Lines[0].Amount != cny(0) {
+		t.Fatalf("the PMC's line at nothing: %+v", again.Lines)
+	}
+}
+
+// looseShare is an apportionment of P-AIR's loose line (line 2, version 1) with SH-B's share saying in as given.
+func looseShare(no int, in string) string {
+	return fmt.Sprintf(`UPDATE cargo_fin.consol_cost_pool SET revision=revision+1 WHERE tenant_id=$1 AND pool_id='P-AIR';
+INSERT INTO cargo_fin.pool_apportionment (tenant_id,pool_id,apportionment_no,basis_revision,stage,made_by,made_at,entered_at)
+            VALUES ($1,'P-AIR',%[1]d,7,'ACTUAL','x',now(),now());
+INSERT INTO cargo_fin.pool_apportionment_line (tenant_id,pool_id,apportionment_no,line_no,line_version,method,amount_minor,local_minor)
+            VALUES ($1,'P-AIR',%[1]d,2,1,'GROSS_WEIGHT',50000,50000);
+INSERT INTO cargo_fin.pool_apportionment_share (tenant_id,pool_id,apportionment_no,line_no,share_no,shipment_id,job_id,used,quantity,unit,amount_minor,
+            local_minor,in_unit) VALUES ($1,'P-AIR',%[1]d,2,1,'SH-B','JOB-B',true,100000,'GRM',50000,50000,%[2]s)`, no, in)
 }

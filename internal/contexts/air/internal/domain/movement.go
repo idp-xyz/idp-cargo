@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -40,8 +41,7 @@ type Booking struct {
 	Edition         string
 	MAWB            string
 	CapacityVersion int
-	Lines           int
-	Segments        []Segment // the legs of its one capacity line
+	Lines           []BookingLine // its confirmed lines with their flights (V2.129: one or more)
 }
 
 // Link is one immutable link to a capacity version of the booking, with its flights; the latest is current.
@@ -50,7 +50,7 @@ type Link struct {
 	BookingID       string
 	BookingRevision int64
 	CapacityVersion int
-	Segments        []Segment
+	Lines           []LinkLine // its lines with their flights (V2.129)
 	By              string
 	At              time.Time
 	EnteredAt       time.Time
@@ -80,6 +80,17 @@ type Plan struct {
 	MeasuredVolume  kernel.Quantity
 	Security        string
 	Screenings      []Screening // the lots' latest screening results
+	// BookingID, CapacityVersion and Line are the booking line FUL links the house's main carriage to (V2.129); empty
+	// when FUL links it to none.
+	BookingID       string
+	CapacityVersion int
+	Line            int
+	// ULDs are the completed ULDs with packs of the house, from FUL's latest evidence (V2.130); OpenULDPieces its pieces
+	// on ULDs being built, reopened or reworked (八.6e 1).
+	ULDs          []HouseULD
+	OpenULDPieces int64
+	// EvidenceDue is set by Finalize's read: FUL's latest evidence of the house is behind PHY's (八.6e 1).
+	EvidenceDue bool
 	// Measure is the rule in force the house's chargeable weight is computed by (V2.118), set by whoever reads the plan.
 	Measure Measure
 }
@@ -96,6 +107,8 @@ type Facts struct {
 	Security        string      // the security state FUL relayed with them
 	Screenings      []Screening // the screening evidence FUL relayed with them
 	Parts           []Part
+	ULDs            []HouseULD // the completed ULDs with packs of the house, frozen with its measures (V2.130)
+	OpenULDPieces   int64      // its pieces on ULDs being built, reopened or reworked (八.6e 1)
 }
 
 // Start and end kinds of an entry.
@@ -111,23 +124,28 @@ const (
 // Entry is one immutable house air waybill entry; only its end is written later, once. A refresh ends one entry
 // and starts the next with the same HAWB.
 type Entry struct {
-	No           int
-	ShipmentID   string
-	HAWB         string
-	FULRevision  int64
-	PlanVersion  int
-	Window       kernel.ValidityInterval
-	Facts        Facts
-	Start        string
-	Predecessor  int
-	By           string
-	At           time.Time
-	EnteredAt    time.Time
-	End          string
-	EndedBy      string
-	EndedAt      time.Time
-	EndEnteredAt time.Time
-	Successor    int
+	No          int
+	ShipmentID  string
+	HAWB        string
+	FULRevision int64
+	PlanVersion int
+	Window      kernel.ValidityInterval
+	Facts       Facts
+	// BookingID, CapacityVersion and Line are the booking line the house flies on (V2.129, from FUL's link); empty for a
+	// house FUL linked to no line, which flies on the MAWB booking's first line.
+	BookingID       string
+	CapacityVersion int
+	Line            int
+	Start           string
+	Predecessor     int
+	By              string
+	At              time.Time
+	EnteredAt       time.Time
+	End             string
+	EndedBy         string
+	EndedAt         time.Time
+	EndEnteredAt    time.Time
+	Successor       int
 }
 
 // Live reports whether the entry has not ended.
@@ -146,6 +164,7 @@ type MovementState struct {
 	State           State
 	MAWB            MAWB
 	Links           []Link
+	Unlinks         []Unlink // bookings taken off the movement (V2.129)
 	Entries         []Entry
 	DocFacts        []DocFactsVersion
 	CancelReason    string
@@ -157,6 +176,7 @@ type MovementState struct {
 type Movement struct {
 	state   MovementState
 	links   int
+	unlinks int
 	entries int
 	docs    int
 	ended   []int
@@ -187,6 +207,7 @@ const (
 	eventRefreshed  = "HouseWaybillFactsRefreshed.v1"
 	eventEnded      = "HouseWaybillAssociationEnded.v1"
 	eventCancelled  = "AirMovementCancelled.v1"
+	eventUnlinked   = "CarrierBookingUnlinked.v1"
 	eventFinalized  = "AirDocFactsFinalized.v1"
 	eventSuperseded = "AirDocFactsSuperseded.v1"
 )
@@ -223,12 +244,20 @@ func (b Booking) check(consolidation string) error {
 		return bad("booking, capacity version, legal entity and airline codes")
 	case !ValidMAWB(b.MAWB) || b.MAWB[:3] != b.Airline.AWBPrefix:
 		return bad("a MAWB number of the airline's prefix")
-	case b.Lines != 1:
-		return bad("one capacity line; a split booking is not carried in V0.1")
+	case len(b.Lines) < 1 || len(b.Lines) > 20:
+		return bad("one to twenty capacity lines")
 	case !b.Origin.valid() || !b.Destination.valid() || b.Origin.Code == b.Destination.Code || !editionForm.MatchString(b.Edition):
 		return bad("a resolved airport route")
 	}
-	return checkSegments(b.Segments, b.Origin, b.Destination, b.Airline.Designator)
+	for i, l := range b.Lines {
+		if l.No != i+1 {
+			return bad(fmt.Sprintf("line %d numbered in order", i+1))
+		}
+		if err := checkSegments(l.Segments, b.Origin, b.Destination, b.Airline.Designator); err != nil {
+			return fmt.Errorf("%w (line %d)", err, l.No)
+		}
+	}
+	return nil
 }
 
 func checkSegments(segments []Segment, origin, destination Airport, designator string) error {
@@ -255,8 +284,9 @@ func checkSegments(segments []Segment, origin, destination Airport, designator s
 	return nil
 }
 
-// LinkBooking takes a newer capacity version of the movement's booking: same booking, airline, consolidation,
-// route and MAWB; the flights are replaced and the old ones kept. Houses stay as they are.
+// LinkBooking takes a newer capacity version of a booking the movement links, or links another booking of the
+// consolidation holding its MAWB (V2.129; 八.6a): same airline, consolidation, route, legal entity and MAWB; a booking's
+// flights are replaced and the old ones kept. Houses stay as they are.
 func (m *Movement) LinkBooking(b Booking, by string, at time.Time) error {
 	if !m.open() {
 		return ErrInvalidTransition
@@ -264,32 +294,37 @@ func (m *Movement) LinkBooking(b Booking, by string, at time.Time) error {
 	if err := b.check(m.state.ConsolidationID); err != nil {
 		return err
 	}
-	current := m.Current()
+	current, linked := m.Linked(b.BookingID)
 	switch {
-	case b.BookingID != current.BookingID:
-		return fmt.Errorf("%w: another booking is another movement", ErrInvalidBooking)
-	case b.CapacityVersion <= current.CapacityVersion:
+	case linked && b.CapacityVersion <= current.CapacityVersion:
 		return fmt.Errorf("%w: capacity version %d is linked already", ErrInvalidChange, current.CapacityVersion)
 	case b.MAWB != m.state.MAWB.Number || b.Airline.PartyID != m.state.Airline.PartyID || b.Origin.Code != m.state.Origin.Code ||
 		b.Destination.Code != m.state.Destination.Code || b.LegalEntityID != m.state.LegalEntityID:
 		return fmt.Errorf("%w: another MAWB, airline, route or legal entity is another movement", ErrInvalidBooking)
 	}
+	// a newer version may drop a house's line: the house then flies on no line of the movement until FUL links it on the
+	// new version and AIR refreshes it; Finalize refuses it meanwhile (八.6d 2; the check of the corrections, N1)
 	if err := m.changeable(by, at); err != nil {
 		return err
 	}
 	m.reopen(at)
 	m.addLink(b, by, at)
 	m.record(eventLinked, at, "", 0, "")
+	m.pending[len(m.pending)-1].BookingID, m.pending[len(m.pending)-1].CapacityVersion = b.BookingID, b.CapacityVersion // the booking linked
 	return nil
 }
 
 func (m *Movement) addLink(b Booking, by string, at time.Time) {
-	segments := append([]Segment(nil), b.Segments...)
-	for i := range segments {
-		segments[i].ETD, segments[i].ETA = segments[i].ETD.UTC(), utc(segments[i].ETA)
+	var lines []LinkLine
+	for _, l := range b.Lines {
+		segments := append([]Segment(nil), l.Segments...)
+		for i := range segments {
+			segments[i].ETD, segments[i].ETA = segments[i].ETD.UTC(), utc(segments[i].ETA)
+		}
+		lines = append(lines, LinkLine{No: l.No, Segments: segments})
 	}
 	m.state.Links = append(m.state.Links, Link{No: len(m.state.Links) + 1, BookingID: b.BookingID, BookingRevision: b.Revision,
-		CapacityVersion: b.CapacityVersion, Segments: segments, By: by, At: at.UTC()})
+		CapacityVersion: b.CapacityVersion, Lines: lines, By: by, At: at.UTC()})
 }
 
 // admits checks a house's plan against the movement.
@@ -303,6 +338,21 @@ func (m *Movement) admits(p Plan) error {
 			p.Origin.Code, p.Destination.Code)
 	case !identifier(p.ShipmentID) || p.Revision < 1 || p.PlanVersion < 1 || p.Pieces < 1 || len(p.Parts) == 0:
 		return fmt.Errorf("%w: plan of %s", ErrInvalidChange, p.ShipmentID)
+	}
+	if p.BookingID != "" { // the house flies on a line of a booking the movement links (V2.129)
+		l, ok := m.Linked(p.BookingID)
+		if !ok {
+			return fmt.Errorf("%w: %s is on booking %s, which the movement does not link", ErrInvalidBooking, p.ShipmentID, p.BookingID)
+		}
+		// the house by booking, capacity version and line, as FUL links it (八.6d 2)
+		if l.CapacityVersion != p.CapacityVersion {
+			return fmt.Errorf("%w: %s is on %s v%d; the movement links v%d: link the booking's version first", ErrInvalidBooking, p.ShipmentID,
+				p.BookingID, p.CapacityVersion, l.CapacityVersion)
+		}
+		if _, ok = l.line(p.Line); !ok {
+			return fmt.Errorf("%w: %s is on line %d of %s v%d, which has no such line: link the house to a line of it in FUL first", ErrInvalidBooking,
+				p.ShipmentID, p.Line, p.BookingID, p.CapacityVersion)
+		}
 	}
 	return nil
 }
@@ -327,6 +377,27 @@ func facts(p Plan) (Facts, error) {
 			return Facts{}, fmt.Errorf("%w: goods description of %s", ErrInvalidChange, p.ShipmentID)
 		}
 	}
+	seen := map[string]bool{}
+	var onULDs, gramsOn, cm3On int64
+	if p.OpenULDPieces < 0 {
+		return Facts{}, fmt.Errorf("%w: pieces of %s on open ULDs", ErrInvalidChange, p.ShipmentID)
+	}
+	f.OpenULDPieces = p.OpenULDPieces
+	for _, u := range p.ULDs { // one row a ULD, its pieces, weight and volume within the house's
+		if u.HouseWeight.Amount == 0 { // a share that rounds to zero has no unit (the review's M1)
+			u.HouseWeight = kernel.Quantity{}
+		}
+		if u.HouseVolume.Amount == 0 {
+			u.HouseVolume = kernel.Quantity{}
+		}
+		if !u.valid() || seen[u.ExecutionID] {
+			return Facts{}, fmt.Errorf("%w: ULD %s of %s", ErrInvalidChange, u.Number, p.ShipmentID)
+		}
+		g, _ := Grams(u.HouseWeight)
+		v, _ := CubicCentimetres(u.HouseVolume)
+		seen[u.ExecutionID], onULDs, gramsOn, cm3On = true, onULDs+u.HousePieces, gramsOn+g, cm3On+v
+		f.ULDs = append(f.ULDs, u)
+	}
 	if p.MeasuredBasis != "" {
 		if !basisValid(p.MeasuredBasis) || p.MeasuredBasis == BasisPlanned || p.EvidenceVersion < 1 || p.MeasuredPieces < 1 {
 			return Facts{}, fmt.Errorf("%w: measures of %s", ErrInvalidChange, p.ShipmentID)
@@ -339,6 +410,9 @@ func facts(p Plan) (Facts, error) {
 	if f.Volume.Amount == 0 {
 		f.Volume = kernel.Quantity{}
 	}
+	if onULDs > f.Pieces || (len(f.ULDs) > 0 && f.Basis == BasisPlanned) { // pieces on open ULDs: Weights refuses them (八.6e 1)
+		return Facts{}, fmt.Errorf("%w: %s has %d pieces on ULDs of its %d %s", ErrInvalidChange, p.ShipmentID, onULDs, f.Pieces, f.Basis)
+	}
 	grams, err := Grams(f.GrossWeight)
 	if err != nil {
 		return Facts{}, err
@@ -349,6 +423,9 @@ func facts(p Plan) (Facts, error) {
 	}
 	if grams < 1 {
 		return Facts{}, fmt.Errorf("%w: a house needs its gross weight", ErrInvalidChange)
+	}
+	if gramsOn > grams || cm3On > cm3 && cm3 > 0 {
+		return Facts{}, fmt.Errorf("%w: %s has more weight or volume on ULDs than its own", ErrInvalidChange, p.ShipmentID)
 	}
 	var ok bool
 	if f.ChargeableGrams, ok = p.Measure.Chargeable(grams, cm3); !ok {
@@ -362,7 +439,7 @@ func facts(p Plan) (Facts, error) {
 // longer in force is refreshed onto the rule in force (V2.118), so that a master and its houses are under one rule.
 func sameMeasures(a, b Facts) bool {
 	return a.Pieces == b.Pieces && a.GrossWeight == b.GrossWeight && a.Volume == b.Volume && a.Basis == b.Basis && a.Security == b.Security &&
-		a.Rule == b.Rule && sameScreenings(a.Screenings, b.Screenings)
+		a.Rule == b.Rule && sameScreenings(a.Screenings, b.Screenings) && slices.Equal(a.ULDs, b.ULDs) && a.OpenULDPieces == b.OpenULDPieces
 }
 
 // Associate associates a house that FUL reports attached to the consolidation, with its HAWB number.
@@ -405,7 +482,8 @@ func (m *Movement) Refresh(p Plan, by string, at time.Time) error {
 	if err != nil {
 		return err
 	}
-	if p.PlanVersion == m.state.Entries[i].PlanVersion && sameMeasures(f, m.state.Entries[i].Facts) && sameWindow(p.Window, m.state.Entries[i].Window) {
+	if e := m.state.Entries[i]; p.PlanVersion == e.PlanVersion && sameMeasures(f, e.Facts) && sameWindow(p.Window, e.Window) &&
+		p.BookingID == e.BookingID && p.Line == e.Line && p.CapacityVersion == e.CapacityVersion {
 		return ErrNothingToRefresh
 	}
 	if err = m.changeable(by, at); err != nil {
@@ -480,8 +558,8 @@ func (m *Movement) live(shipment string) (int, error) {
 func (m *Movement) addEntry(p Plan, hawb string, f Facts, start string, predecessor int, by string, at time.Time) int {
 	no := len(m.state.Entries) + 1
 	m.state.Entries = append(m.state.Entries, Entry{No: no, ShipmentID: p.ShipmentID, HAWB: hawb, FULRevision: p.Revision, PlanVersion: p.PlanVersion,
-		Window: kernel.ValidityInterval{From: p.Window.From.UTC(), Until: utc(p.Window.Until)}, Facts: f, Start: start, Predecessor: predecessor,
-		By: by, At: at.UTC()})
+		Window: kernel.ValidityInterval{From: p.Window.From.UTC(), Until: utc(p.Window.Until)}, Facts: f, BookingID: p.BookingID,
+		CapacityVersion: p.CapacityVersion, Line: p.Line, Start: start, Predecessor: predecessor, By: by, At: at.UTC()})
 	return no
 }
 
@@ -505,6 +583,9 @@ func (m *Movement) lastChange() time.Time {
 	for _, l := range m.state.Links {
 		last = later(last, l.At)
 	}
+	for _, u := range m.state.Unlinks {
+		last = later(last, u.At)
+	}
 	for _, e := range m.state.Entries {
 		last = later(later(last, e.At), e.EndedAt)
 	}
@@ -521,12 +602,10 @@ func (m *Movement) record(kind string, at time.Time, shipment string, entry int,
 		CapacityVersion: current.CapacityVersion, Reason: reason})
 }
 
-// Current returns the current booking link.
+// Current returns the current link of the booking that gave the movement its MAWB.
 func (m *Movement) Current() Link {
-	if len(m.state.Links) == 0 {
-		return Link{}
-	}
-	return m.state.Links[len(m.state.Links)-1]
+	l, _ := m.Linked(m.state.MAWB.BookingID)
+	return l
 }
 
 // Houses returns the live entries.
@@ -543,15 +622,8 @@ func (m *Movement) Houses() []Entry {
 // Totals returns the master totals of the live houses, in grams and cubic centimetres, and the master
 // chargeable weight computed on them under the rule.
 func (m *Movement) Totals(rule Measure) (pieces, grams, cm3, chargeable int64) {
-	for _, e := range m.Houses() {
-		g, _ := Grams(e.Facts.GrossWeight)
-		v, _ := CubicCentimetres(e.Facts.Volume)
-		pieces, grams, cm3 = pieces+e.Facts.Pieces, grams+g, cm3+v
-	}
-	if pieces > 0 {
-		chargeable, _ = rule.Chargeable(grams, cm3) // zero past the largest figure: no master is that heavy
-	}
-	return pieces, grams, cm3, chargeable
+	w, _ := m.Weights(rule) // the figures as they stand; Finalize refuses those that cannot be relied on (V2.130)
+	return w.Pieces, w.Grams, w.CubicCm, w.Chargeable
 }
 
 // sameWindow reports whether FUL's window is the one the entry froze: the window the customer agreed to changes when
@@ -563,7 +635,7 @@ func sameWindow(a, b kernel.ValidityInterval) bool {
 // WindowDrift reports whether a house's departure window (the one the customer agreed to, since V2.110) no longer
 // contains the current first flight's ETD.
 func (m *Movement) WindowDrift(e Entry) bool {
-	segments := m.Current().Segments
+	segments := m.flightsOf(e) // the house's own line (V2.129)
 	return len(segments) > 0 && !e.Window.Contains(segments[0].ETD)
 }
 
@@ -571,6 +643,9 @@ func (m *Movement) WindowDrift(e Entry) bool {
 func (m *Movement) Stamp(entered time.Time) {
 	for i := m.links; i < len(m.state.Links); i++ {
 		m.state.Links[i].EnteredAt = entered.UTC()
+	}
+	for i := m.unlinks; i < len(m.state.Unlinks); i++ {
+		m.state.Unlinks[i].EnteredAt = entered.UTC()
 	}
 	for i := range m.state.Entries {
 		e := &m.state.Entries[i]
@@ -589,9 +664,10 @@ func (m *Movement) Stamp(entered time.Time) {
 // RestoreMovement rebuilds a stored movement without emitting events.
 func RestoreMovement(st MovementState) (*Movement, error) {
 	st.Links = append([]Link(nil), st.Links...)
+	st.Unlinks = append([]Unlink(nil), st.Unlinks...)
 	st.Entries = append([]Entry(nil), st.Entries...)
 	st.DocFacts = append([]DocFactsVersion(nil), st.DocFacts...)
-	m := &Movement{state: st, links: len(st.Links), entries: len(st.Entries), docs: len(st.DocFacts)}
+	m := &Movement{state: st, links: len(st.Links), unlinks: len(st.Unlinks), entries: len(st.Entries), docs: len(st.DocFacts)}
 	if err := m.validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidMovement, err)
 	}
@@ -614,14 +690,35 @@ func (m *Movement) validate() error {
 	case len(st.Links) == 0:
 		return fmt.Errorf("no booking link")
 	}
+	// a booking's capacity versions in order, the same again only after it was taken off; the MAWB's booking first (V2.129)
+	latest, lastLink := map[string]int{}, map[string]int{}
 	for i, l := range st.Links {
-		if l.No != i+1 || l.BookingID != st.Links[0].BookingID || (i > 0 && l.CapacityVersion <= st.Links[i-1].CapacityVersion) ||
-			checkSegments(l.Segments, st.Origin, st.Destination, st.Airline.Designator) != nil {
+		relinked := false
+		for _, u := range st.Unlinks {
+			relinked = relinked || (u.BookingID == l.BookingID && u.LinkNo == lastLink[l.BookingID] && u.LinkNo > 0)
+		}
+		if l.No != i+1 || (i == 0 && l.BookingID != st.MAWB.BookingID) || l.CapacityVersion < latest[l.BookingID] ||
+			(l.CapacityVersion == latest[l.BookingID] && !relinked) || len(l.Lines) == 0 {
 			return fmt.Errorf("link %d", i+1)
+		}
+		latest[l.BookingID], lastLink[l.BookingID] = l.CapacityVersion, l.No
+		for j, x := range l.Lines {
+			if x.No != j+1 || checkSegments(x.Segments, st.Origin, st.Destination, st.Airline.Designator) != nil {
+				return fmt.Errorf("link %d line %d", i+1, j+1)
+			}
+		}
+	}
+	for i, u := range st.Unlinks {
+		if u.BookingID == st.MAWB.BookingID || u.LinkNo < 1 || u.LinkNo > len(st.Links) || st.Links[u.LinkNo-1].BookingID != u.BookingID ||
+			!text(u.Reason) || blank(u.By) || u.At.IsZero() {
+			return fmt.Errorf("unlink %d", i+1)
 		}
 	}
 	live := map[string]bool{}
 	for i, e := range st.Entries {
+		if (e.BookingID == "") != (e.Line == 0) || (e.BookingID != "" && (e.Line < 1 || e.CapacityVersion < 1)) {
+			return fmt.Errorf("entry %d booking line", i+1)
+		}
 		if e.No != i+1 || !identifier(e.ShipmentID) || !ValidHAWB(e.HAWB) || e.FULRevision < 1 || e.PlanVersion < 1 || e.Facts.Pieces < 1 ||
 			e.Facts.ChargeableGrams < 1 || blank(e.By) || e.At.IsZero() || !basisValid(e.Facts.Basis) || e.Facts.Evidence < 0 ||
 			(e.Facts.Basis != BasisPlanned && e.Facts.Evidence < 1) || !securityValid(e.Facts.Security) {
@@ -675,6 +772,7 @@ func (m *Movement) validate() error {
 func (m *Movement) State() MovementState {
 	st := m.state
 	st.Links = append([]Link(nil), st.Links...)
+	st.Unlinks = append([]Unlink(nil), st.Unlinks...)
 	st.Entries = append([]Entry(nil), st.Entries...)
 	st.DocFacts = append([]DocFactsVersion(nil), st.DocFacts...)
 	return st
@@ -699,7 +797,7 @@ func (m *Movement) AddedDocFacts() []DocFactsVersion { return m.state.DocFacts[m
 // Acknowledge is permitted only after the transaction holding the movement and its Outbox events commits.
 func (m *Movement) Acknowledge() {
 	m.pending, m.ended = nil, nil
-	m.links, m.entries, m.docs = len(m.state.Links), len(m.state.Entries), len(m.state.DocFacts)
+	m.links, m.unlinks, m.entries, m.docs = len(m.state.Links), len(m.state.Unlinks), len(m.state.Entries), len(m.state.DocFacts)
 }
 
 func utc(t time.Time) time.Time {

@@ -29,17 +29,19 @@ func (b Bookings) Booking(ctx context.Context, tenant air.TenantID, id string) (
 		got.Status == bookapi.StatusCancellationRequested)
 	out := air.Booking{BookingID: got.BookingID, Revision: got.Revision, AirConsol: got.Kind == bookapi.KindAirConsol, InForce: inForce,
 		ConsumerID: got.ConsumerID, LegalEntityID: got.LegalEntityID, Edition: got.Request.LocationEdition, MAWB: got.MAWBNumber,
-		CapacityVersion: got.Capacity.Version, Lines: len(got.Capacity.Lines),
-		Airline: air.Airline{PartyID: got.CarrierPartyID, PartyRevision: got.CarrierPartyRevision, Designator: got.CarrierIATADesignator, AWBPrefix: got.CarrierAWBPrefix}}
+		CapacityVersion: got.Capacity.Version,
+		Airline:         air.Airline{PartyID: got.CarrierPartyID, PartyRevision: got.CarrierPartyRevision, Designator: got.CarrierIATADesignator, AWBPrefix: got.CarrierAWBPrefix}}
 	if legs := got.Request.Legs; len(legs) > 0 {
 		out.Origin = air.Airport{Code: legs[0].Loading.Code, IATA: legs[0].Loading.IATA}
 		out.Destination = air.Airport{Code: legs[len(legs)-1].Discharge.Code, IATA: legs[len(legs)-1].Discharge.IATA}
 	}
-	if len(got.Capacity.Lines) > 0 {
-		for _, l := range got.Capacity.Lines[0].Legs {
-			out.Segments = append(out.Segments, air.Segment{Flight: l.Flight, From: air.Airport{Code: l.Loading.Code, IATA: l.Loading.IATA},
+	for _, line := range got.Capacity.Lines { // every confirmed line with its flights (V2.129)
+		bl := air.BookingLine{No: line.Line}
+		for _, l := range line.Legs {
+			bl.Segments = append(bl.Segments, air.Segment{Flight: l.Flight, From: air.Airport{Code: l.Loading.Code, IATA: l.Loading.IATA},
 				To: air.Airport{Code: l.Discharge.Code, IATA: l.Discharge.IATA}, ETD: l.ETD, ETA: l.ETA})
 		}
+		out.Lines = append(out.Lines, bl)
 	}
 	return out, nil
 }

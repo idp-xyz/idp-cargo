@@ -25,8 +25,8 @@ var (
 
 func booking(version int, etd time.Time) Booking {
 	return Booking{BookingID: "BK-1", Revision: int64(version + 2), AirConsol: true, InForce: true, ConsumerID: "C-1", LegalEntityID: "LE",
-		Airline: mu, Origin: pvg, Destination: jfk, Edition: "E1", MAWB: "781-12345675", CapacityVersion: version, Lines: 1,
-		Segments: []Segment{{Flight: "MU587", From: pvg, To: jfk, ETD: etd, ETA: etd.Add(14 * time.Hour)}}}
+		Airline: mu, Origin: pvg, Destination: jfk, Edition: "E1", MAWB: "781-12345675", CapacityVersion: version,
+		Lines: []BookingLine{{No: 1, Segments: []Segment{{Flight: "MU587", From: pvg, To: jfk, ETD: etd, ETA: etd.Add(14 * time.Hour)}}}}}
 }
 
 func plan(shipment string, version int) Plan {
@@ -75,13 +75,14 @@ func TestOpenAndLinkFromTheBooking(t *testing.T) {
 	for name, tc := range map[string]func(*Booking){
 		"not in force":          func(b *Booking) { b.InForce = false },
 		"another consolidation": func(b *Booking) { b.ConsumerID = "C-2" },
-		"split booking":         func(b *Booking) { b.Lines = 2 },
+		"lines out of order":    func(b *Booking) { b.Lines[0].No = 2 },
+		"no line":               func(b *Booking) { b.Lines = nil },
 		"other prefix":          func(b *Booking) { b.MAWB = "999-12345675" },
-		"flight of another":     func(b *Booking) { b.Segments[0].Flight = "CA981" },
-		"flights to elsewhere":  func(b *Booking) { b.Segments[0].To = anc },
+		"flight of another":     func(b *Booking) { b.Lines[0].Segments[0].Flight = "CA981" },
+		"flights to elsewhere":  func(b *Booking) { b.Lines[0].Segments[0].To = anc },
 	} {
 		b := booking(1, etd)
-		b.Segments = append([]Segment(nil), b.Segments...)
+		b.Lines = []BookingLine{{No: 1, Segments: append([]Segment(nil), b.Lines[0].Segments...)}}
 		tc(&b)
 		if _, err := OpenMovement("T", "AM-1", "C-1", b, "ops-1", t0); !errors.Is(err, ErrInvalidBooking) {
 			t.Errorf("%s: %v", name, err)
@@ -89,7 +90,8 @@ func TestOpenAndLinkFromTheBooking(t *testing.T) {
 	}
 	m := opened(t)
 	via := booking(2, etd.Add(24*time.Hour))
-	via.Segments = []Segment{{Flight: "MU587", From: pvg, To: anc, ETD: etd.Add(24 * time.Hour)}, {Flight: "MU7001", From: anc, To: jfk, ETD: etd.Add(34 * time.Hour)}}
+	via.Lines = []BookingLine{{No: 1, Segments: []Segment{{Flight: "MU587", From: pvg, To: anc, ETD: etd.Add(24 * time.Hour)},
+		{Flight: "MU7001", From: anc, To: jfk, ETD: etd.Add(34 * time.Hour)}}}}
 	if err := m.LinkBooking(booking(1, etd), "ops-1", t0.Add(time.Hour)); !errors.Is(err, ErrInvalidChange) {
 		t.Fatalf("the same capacity version again: %v", err)
 	}
@@ -101,7 +103,7 @@ func TestOpenAndLinkFromTheBooking(t *testing.T) {
 	if err := m.LinkBooking(via, "ops-1", t0.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if c := m.Current(); c.CapacityVersion != 2 || len(c.Segments) != 2 || len(m.State().Links) != 2 {
+	if c := m.Current(); c.CapacityVersion != 2 || len(c.First()) != 2 || len(m.State().Links) != 2 {
 		t.Fatalf("relinked: %+v", c)
 	}
 	if _, err := RestoreMovement(m.State()); err != nil {

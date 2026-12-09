@@ -47,6 +47,9 @@ type entryRow struct {
 	EndedAt         time.Time `json:"ended_at"`
 	EndEnteredAt    time.Time `json:"end_entered_at"`
 	SuccessorNo     int       `json:"successor_no"`
+	SplitFromShip   string    `json:"split_from_shipment_id"`
+	SplitFromEntry  int       `json:"split_from_entry_no"`
+	AfterClose      bool      `json:"refreshed_after_close"`
 	ReworkExecution string    `json:"end_rework_execution_id"`
 	ReworkNo        int       `json:"end_rework_no"`
 }
@@ -76,7 +79,7 @@ func utc(t time.Time) time.Time {
 
 func (e entryRow) entry(parts []partRow) phy.Entry {
 	out := phy.Entry{No: e.EntryNo, ConsolidationID: phy.ConsolidationID(e.ConsolidationID), Start: phy.StartKind(e.StartKind),
-		Predecessor: e.PredecessorNo, FULRevision: e.FULRevision, PlanVersion: e.PlanVersion,
+		Predecessor: e.PredecessorNo, SplitFromShipment: phy.ShipmentID(e.SplitFromShip), SplitFromEntry: e.SplitFromEntry, AfterClose: e.AfterClose, FULRevision: e.FULRevision, PlanVersion: e.PlanVersion,
 		Scope: phy.CargoScope{Packs: e.Packs, GrossWeight: quantity(e.GrossWeightUnit, e.GrossWeight), Volume: quantity(e.VolumeUnit, e.Volume)},
 		By:    e.AttachedBy, At: utc(e.AttachedAt), EnteredAt: utc(e.EnteredAt), End: phy.EndKind(e.EndKind), Reason: phy.Reason(e.EndReason),
 		ReasonText: e.EndText, EndedBy: e.EndedBy, EndedAt: utc(e.EndedAt), EndEnteredAt: utc(e.EndEnteredAt), Successor: e.SuccessorNo,
@@ -211,13 +214,14 @@ func (s MembershipStore) Save(ctx context.Context, m *phy.Membership, expected i
 	for _, e := range m.AddedEntries() {
 		if _, err = q.Exec(ctx, `INSERT INTO cargo_phy.membership_entry (tenant_id,shipment_id,stage,entry_no,consolidation_id,start_kind,
             predecessor_no,ful_revision,plan_version,packs,gross_weight_unit,gross_weight,volume_unit,volume,attached_by,attached_at,entered_at,
-            end_kind,end_reason,end_text,ended_by,ended_at,end_entered_at,successor_no,end_rework_execution_id,end_rework_no)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+            end_kind,end_reason,end_text,ended_by,ended_at,end_entered_at,successor_no,end_rework_execution_id,end_rework_no,split_from_shipment_id,
+            split_from_entry_no,refreshed_after_close) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,
+            $26,$27,$28,$29)`,
 			string(st.TenantID), string(st.ShipmentID), st.Stage, e.No, string(e.ConsolidationID), string(e.Start), orNull(e.Predecessor),
 			e.FULRevision, e.PlanVersion, e.Scope.Packs, string(e.Scope.GrossWeight.Unit), e.Scope.GrossWeight.Amount,
 			orNull(string(e.Scope.Volume.Unit)), orNull(e.Scope.Volume.Amount), e.By, e.At, e.EnteredAt, orNull(string(e.End)),
 			orNull(string(e.Reason)), orNull(e.ReasonText), orNull(e.EndedBy), orNull(e.EndedAt), orNull(e.EndEnteredAt), orNull(e.Successor),
-			orNull(string(e.ReworkExecutionID)), orNull(e.ReworkNo)); err != nil {
+			orNull(string(e.ReworkExecutionID)), orNull(e.ReworkNo), orNull(string(e.SplitFromShipment)), orNull(e.SplitFromEntry), e.AfterClose); err != nil {
 			return 0, entryError(err)
 		}
 		for i, p := range e.Parts {

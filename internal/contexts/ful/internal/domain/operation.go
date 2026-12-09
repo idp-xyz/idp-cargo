@@ -39,11 +39,19 @@ const (
 	// OperationReplanOffloaded does the same after the airline offloaded pieces and the forwarder took them back
 	// (V2.115): PHY refreshes the house in its closed consolidation and the offload is accepted.
 	OperationReplanOffloaded OperationKind = "REPLAN_OFFLOADED"
+	// OperationReleaseBooking releases a booking from its consolidation's master (V2.129; 验收标准 八.6d 1): AIR takes it off
+	// the movement, then BOOK withdraws its MAWB number, which other bookings of the consolidation still hold.
+	OperationReleaseBooking OperationKind = "RELEASE_BOOKING"
 )
 
 func (k OperationKind) valid() bool {
 	return k == OperationAttach || k == OperationChangeConsolidation || k == OperationBookingChange || k == OperationShortShip ||
-		k == OperationReplanOffloaded
+		k == OperationReplanOffloaded || k == OperationReleaseBooking
+}
+
+// namesBooking reports whether the kind acts on a booking, which it names.
+func (k OperationKind) namesBooking() bool {
+	return k == OperationBookingChange || k == OperationReleaseBooking
 }
 
 // split is whether the operation splits a house.
@@ -171,8 +179,8 @@ func StartOperation(tenant TenantID, id OperationID, r OperationRequest, by stri
 		r.ToConsolidation != "" && (!(r.Kind == OperationChangeConsolidation || r.Kind.split()) || !identifier(r.ToConsolidation) ||
 			r.ToConsolidation == r.ConsolidationID || r.ConsolidationID == ""):
 		return nil, fmt.Errorf("%w: a change of consolidation names the other consolidation, a split may, no other kind does", ErrInvalidOperation)
-	case (r.Kind == OperationBookingChange) != (r.BookingID != ""), r.BookingID != "" && !identifier(r.BookingID):
-		return nil, fmt.Errorf("%w: a booking change, and only it, names the booking", ErrInvalidOperation)
+	case r.Kind.namesBooking() != (r.BookingID != ""), r.BookingID != "" && !identifier(r.BookingID):
+		return nil, fmt.Errorf("%w: a booking change or release, and only they, name the booking", ErrInvalidOperation)
 	case len(r.Steps) == 0 || len(r.Steps) > 200:
 		return nil, fmt.Errorf("%w: 1 to 200 steps", ErrInvalidOperation)
 	}

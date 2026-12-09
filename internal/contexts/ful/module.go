@@ -375,6 +375,9 @@ func (m *Module) GetAirOperationPlan(ctx context.Context, q api.GetShipmentPlanS
 	if a, ok := shipment.Attachment(domain.StageMain); ok && a.ConsolidationID == intent.ConsolidationID {
 		plan.MembershipRevision = a.MembershipRevision
 	}
+	if l, ok := shipment.CurrentLink(); ok && l.ConsolidationID == intent.ConsolidationID && intent.ConsolidationID != "" {
+		plan.CarrierBookingID, plan.CarrierCapacityVersion, plan.CarrierLine = l.BookingID, l.CapacityVersion, l.Line
+	}
 	plan.ExecutionStatus = string(shipment.Execution())
 	if v, ok := shipment.LatestEvidence(); ok {
 		plan.EvidenceVersion, plan.SecurityStatus = v.No, string(v.Evidence.Security)
@@ -382,8 +385,15 @@ func (m *Module) GetAirOperationPlan(ctx context.Context, q api.GetShipmentPlanS
 			plan.Screenings = append(plan.Screenings, api.SecurityScreening{LotID: s.LotID, Outcome: s.Outcome, Screener: s.Screener, Method: s.Method,
 				Reference: s.Reference, ScreenedAt: s.ScreenedAt})
 		}
-		if basis, measured, ok := shipment.Measured(); ok {
+		if basis, measured, ok := shipment.MasterMeasured(); ok { // with the completed ULDs not handed over yet (V2.130)
 			plan.MeasuredBasis, plan.MeasuredPacks, plan.MeasuredGrossWeight, plan.MeasuredVolume = basis, measured.Packs, measured.GrossWeight, measured.Volume
+		}
+		ulds, open := shipment.MasterULDs(intent.ConsolidationID) // the ULDs for AIR's master, on measures (V2.130)
+		plan.OpenULDPieces = open
+		for _, u := range ulds {
+			plan.ULDs = append(plan.ULDs, api.HouseULD{ExecutionID: u.ExecutionID, Number: u.Number, Type: u.Type, Owner: u.Owner, TareKg: u.TareKg,
+				NetsKg: u.NetsKg, GrossKg: u.GrossKg, CargoKg: u.CargoKg, ChargeableKg: u.ChargeableKg, WeightCovers: u.WeightCovers, Pieces: u.Pieces,
+				HousePieces: u.HousePieces, HouseWeight: u.HouseWeight, HouseVolume: u.HouseVolume})
 		}
 	}
 	return plan, nil
@@ -434,6 +444,11 @@ func (m *Module) GetOceanEvidenceCurrency(ctx context.Context, q api.GetShipment
 	}
 	return api.OceanEvidenceCurrency{TenantID: q.TenantID, ShipmentID: q.ShipmentID, Revision: got.Revision, Status: string(got.Status),
 		EvidenceVersion: got.EvidenceVersion, NewVersionDue: got.NewVersionDue}, nil
+}
+
+// GetAirEvidenceCurrency is GetOceanEvidenceCurrency for AIR's master (V2.130; 八.6e 1): the question is the same.
+func (m *Module) GetAirEvidenceCurrency(ctx context.Context, q api.GetShipmentPlanSnapshot) (api.OceanEvidenceCurrency, error) {
+	return m.GetOceanEvidenceCurrency(ctx, q)
 }
 
 func (m *Module) GetShipmentPlanSnapshot(ctx context.Context, q api.GetShipmentPlanSnapshot) (api.ShipmentPlanSnapshot, error) {

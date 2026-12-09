@@ -140,11 +140,16 @@ type Reversal struct {
 	Packs       int64
 	GrossWeight kernel.Quantity
 	Volume      kernel.Quantity
-	Reason      ReversalReason
-	Evidence    Evidence
-	By          string
-	At          time.Time
-	EnteredAt   time.Time
+	// Weighed (V2.122) is the unloaded packs' weight as weighed, on a ULD's line (the line's unit; zero elsewhere, and
+	// on a whole line weighed by itself, whose weight is reused): the reversal takes it, or, unloading the whole line,
+	// the line's live weight, the weighing kept against it (Weighing) when the two differ.
+	Weighed   kernel.Quantity
+	Weighing  UnloadWeighing
+	Reason    ReversalReason
+	Evidence  Evidence
+	By        string
+	At        time.Time
+	EnteredAt time.Time
 }
 
 // HoldReason is why loading stops.
@@ -280,6 +285,7 @@ type LoadExecutionState struct {
 	Holds            []Hold
 	CarrierEvidence  []CarrierEvidence
 	Discrepancies    []LoadingDiscrepancy
+	BuildUp          BuildUp // a build-up's own records (V2.122)
 }
 
 // LoadExecution is the aggregate root of one loading or tender of a consolidation's houses.
@@ -290,7 +296,13 @@ type LoadExecution struct {
 	released []int  // persisted holds released since, by index
 	resolved []int  // persisted discrepancies resolved since, by index
 	ended    []int  // persisted reworks ended since, by index
-	pending  []Event
+	bu       [8]int // a build-up's ULDs, checks, weighings, completions, reopenings, hand-overs, take-backs, re-weighings persisted
+	accepted []int  // persisted weighings accepted since, by index
+	// acceptedUnloads are persisted reversals whose unload weighing was accepted since, by index (V2.122)
+	acceptedUnloads []int
+	// acceptedReweighings are persisted re-weighings whose variance was accepted since, by index (V2.125)
+	acceptedReweighings []int
+	pending             []Event
 }
 
 // Event types of load executions, as package api publishes them.
@@ -308,6 +320,16 @@ const (
 	eventCarrierLoadEvidenceRecorded = "CarrierLoadEvidenceRecorded.v1"
 	eventLoadingDiscrepancyRecorded  = "LoadingDiscrepancyRecorded.v1"
 	eventLoadingDiscrepancyResolved  = "LoadingDiscrepancyResolved.v1"
+	eventBuildUpULDRecorded          = "BuildUpULDRecorded.v1"
+	eventServiceabilityCheckRecorded = "ServiceabilityCheckRecorded.v1"
+	eventBuildUpWeighed              = "BuildUpWeighed.v1"
+	eventBuildUpWeighingAccepted     = "BuildUpWeighingAccepted.v1"
+	eventBuildUpReopened             = "BuildUpReopened.v1"
+	eventUnloadWeighingAccepted      = "UnloadWeighingAccepted.v1"
+	eventULDHandedOver               = "ULDHandedOver.v1"
+	eventULDTakenBack                = "ULDTakenBack.v1"
+	eventULDReweighed                = "ULDReweighed.v1"
+	eventULDReweighingAccepted       = "ULDReweighingAccepted.v1"
 )
 
 var transportForm = regexp.MustCompile(`^[0-9A-Z][0-9A-Z /._-]{0,34}$`)
@@ -322,7 +344,7 @@ func OpenLoadExecution(tenant TenantID, id LoadExecutionID, c *Consolidation, ki
 		return nil, ErrInvalidExecution
 	}
 	if kind != ExecutionTender {
-		return nil, fmt.Errorf("%w: kind %q; a STUFFING opens on its load unit, BUILD_UP comes with ULD load units", ErrInvalidExecution, kind)
+		return nil, fmt.Errorf("%w: kind %q; a STUFFING and a BUILD_UP open on their load unit", ErrInvalidExecution, kind)
 	}
 	if k := c.State().Kind; k != KindAirConsol && k != KindSeaLCLCoload {
 		return nil, ErrKindNotTendered
@@ -435,11 +457,11 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 	if s := c.Current().State; s != StateOpen && s != StateClosed {
 		return ErrInvalidTransition
 	}
-	if x.state.Kind == ExecutionStuffing && c.Current().State != StateClosed {
+	if x.onUnit() && c.Current().State != StateClosed {
 		return fmt.Errorf("%w: it is %s", ErrNotFrozen, c.Current().State)
 	}
-	if x.state.Kind == ExecutionStuffing && at.Before(c.lastChange()) {
-		return fmt.Errorf("%w: a stuffed line is dated not before the consolidation's latest change", ErrInvalidChange)
+	if x.onUnit() && at.Before(c.lastChange()) {
+		return fmt.Errorf("%w: a stuffed or built-up line is dated not before the consolidation's latest change", ErrInvalidChange)
 	}
 	if !entry.Live() || entry.ConsolidationID != x.state.ConsolidationID {
 		return fmt.Errorf("%w: %s in %s", ErrNotAttached, lot.Shipment(), x.state.ConsolidationID)
@@ -453,7 +475,7 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 	if !in.Evidence.valid(at) {
 		return ErrInvalidEvidence
 	}
-	received := lot.Received()
+	received := lot.Holds()
 	if lotLoaded.Packs < 0 || shipmentLoaded < 0 || lotLoaded.Packs+in.Packs > received || shipmentLoaded+in.Packs > entry.Scope.Packs {
 		return fmt.Errorf("%w: %d more packs of lot %s, %d of %d received loaded; house %s plans %d, %d loaded", ErrConservation, in.Packs,
 			lot.ID(), lotLoaded.Packs, received, lot.Shipment(), entry.Scope.Packs, shipmentLoaded)
@@ -475,7 +497,9 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 		if !ok {
 			return fmt.Errorf("%w: lot %s; measure it or give the line's weight", ErrNoMeasurement, lot.ID())
 		}
-		last := lotLoaded.Packs+in.Packs == received
+		// after a transfer out, lines loaded before it carry shares of an older measure: the line takes its share of the
+		// latest by what the lot holds, not the remainder (八.7d 5)
+		last := lotLoaded.Packs+in.Packs == received && len(lot.state.Transfers) == 0
 		line.GrossWeight = kernel.Quantity{Unit: m.GrossWeight.Unit, Amount: apportion(m.GrossWeight.Amount, lotLoaded.GrossWeight, in.Packs, received, last)}
 		if m.Volume != (kernel.Quantity{}) {
 			line.Volume = kernel.Quantity{Unit: m.Volume.Unit, Amount: apportion(m.Volume.Amount, lotLoaded.Volume, in.Packs, received, last)}
@@ -660,7 +684,7 @@ func (x *LoadExecution) unitCargo(lots map[CargoLotID]*CargoLot, a Allotment) (g
 		}
 		lot, ok := lots[line.LotID]
 		if ok {
-			if _, measured := lot.Measured(); measured && lot.Received() > 0 {
+			if _, measured := lot.Measured(); measured && lot.Holds() > 0 {
 				s := byLot[line.LotID]
 				if s == nil {
 					s = &lotShare{}
@@ -688,7 +712,7 @@ func (x *LoadExecution) unitCargo(lots map[CargoLotID]*CargoLot, a Allotment) (g
 		m, _ := lots[id].Measured()
 		w, v, known := a.part(x.state.ExecutionID, id)
 		if !known {
-			w, v = lotPart(m, lots[id].Received(), s.measuredPacks, s.weights, s.volumes, s.apportioned)
+			w, v = lotPart(m, lots[id].Holds(), s.measuredPacks, s.weights, s.volumes, s.apportioned)
 		}
 		add(&grams, w, toGrams)
 		if m.Volume != (kernel.Quantity{}) {
@@ -721,6 +745,13 @@ func share(total, packs, all int64) int64 {
 // co-loader's CFS after an offload or a cancellation). A closed lot's packs stay as loaded. Reversing every live
 // pack of the line takes its live weight and volume; fewer take their share, rounded down.
 func (x *LoadExecution) Unload(lineNo int, packs int64, reason ReversalReason, evidence Evidence, lot *CargoLot, by string, at time.Time) error {
+	if x.state.Kind == ExecutionBuildUp {
+		return x.UnloadWeighed(lineNo, packs, kernel.Quantity{}, WeighingTolerance{}, reason, evidence, lot, by, at)
+	}
+	return x.unload(lineNo, packs, reason, evidence, lot, by, at)
+}
+
+func (x *LoadExecution) unload(lineNo int, packs int64, reason ReversalReason, evidence Evidence, lot *CargoLot, by string, at time.Time) error {
 	switch x.state.State {
 	case ExecutionLoading, ExecutionOnHold:
 	case ExecutionRework:
@@ -728,6 +759,9 @@ func (x *LoadExecution) Unload(lineNo int, packs int64, reason ReversalReason, e
 	case ExecutionClosed:
 		if x.state.Kind == ExecutionStuffing {
 			return fmt.Errorf("%w: a sealed container is opened for rework first (OpenStuffingForRework) and then unloaded by whole houses", ErrNotLoading)
+		}
+		if x.state.Kind == ExecutionBuildUp && !x.HandedOver() {
+			return fmt.Errorf("%w: a completed ULD is reopened (ReopenBuildUp) to be unloaded; once handed over, packs are taken back from it", ErrNotLoading)
 		}
 		if reason != ReversalOffloadedByForwarder {
 			return fmt.Errorf("%w: after the tender only packs taken back from the carrier (%s)", ErrNotLoading, ReversalOffloadedByForwarder)
@@ -737,6 +771,27 @@ func (x *LoadExecution) Unload(lineNo int, packs int64, reason ReversalReason, e
 	}
 	if lineNo < 1 || lineNo > len(x.state.Lines) || !reason.valid() {
 		return fmt.Errorf("%w: line %d, reason %q", ErrInvalidLoad, lineNo, reason)
+	}
+	if x.state.Kind == ExecutionBuildUp && reason == ReversalOffloadedByForwarder {
+		// packs are taken back only from a line that went to the airline with a hand-over (V2.126's review of the rework,
+		// M5): what was loaded after it, never handed over, comes off as UNSTUFFED or MISLOADED
+		went := false
+		for _, h := range x.state.BuildUp.HandOvers {
+			went = went || !h.At.Before(x.state.Lines[lineNo-1].At)
+		}
+		if !went {
+			return fmt.Errorf("%w: line %d never went to the airline: its packs come off as %s or %s, not taken back (%s)", ErrInvalidLoad, lineNo,
+				ReversalUnstuffed, ReversalMisloaded, ReversalOffloadedByForwarder)
+		}
+	}
+	if x.state.Kind == ExecutionBuildUp && reason != ReversalOffloadedByForwarder {
+		// packs that went to the airline with a hand-over come off only as taken back (the review of V2.126, M1)
+		for _, h := range x.state.BuildUp.HandOvers {
+			if !h.At.Before(x.state.Lines[lineNo-1].At) {
+				return fmt.Errorf("%w: line %d went to the airline with the hand-over of completion %d: its packs come off as taken back (%s)",
+					ErrInvalidLoad, lineNo, h.CompletionNo, ReversalOffloadedByForwarder)
+			}
+		}
 	}
 	if lot == nil || lot.ID() != x.state.Lines[lineNo-1].LotID {
 		return fmt.Errorf("%w: line %d is of lot %s", ErrInvalidLoad, lineNo, x.state.Lines[lineNo-1].LotID)
@@ -782,8 +837,71 @@ func (x *LoadExecution) reverse(lineNo int, packs int64, reason ReversalReason, 
 // TakenBack is whether reversal r of the execution is a take-back from the carrier after the tender (V2.112): packs
 // taken back (OFFLOADED_BY_FORWARDER) entered once the execution's tender was closed, as cargo_phy.packs_taken_back
 // counts them.
+//
+// A ULD's (V2.125): packs taken back (OFFLOADED_BY_FORWARDER) after its first hand-over, while the airline held it or once
+// it was returned.
 func (x *LoadExecution) TakenBack(r Reversal) bool {
+	if x.state.Kind == ExecutionBuildUp {
+		b := x.state.BuildUp
+		return r.Reason == ReversalOffloadedByForwarder && len(b.HandOvers) > 0 && !r.EnteredAt.Before(b.HandOvers[0].EnteredAt)
+	}
 	return r.Reason == ReversalOffloadedByForwarder && x.state.State == ExecutionClosed && !r.EnteredAt.Before(x.state.ClosedEnteredAt)
+}
+
+// netOff counts, per lot of the house, the packs of the reversals counted that left the consolidation's executions xs:
+// of each lot, up to the drop of the house's live packs from just before the lot's first such reversal to now (packs
+// loaded again, or moved, did not leave). It answers them, the packs counted and each lot's first such reversal's entry.
+func netOff(xs []*LoadExecution, shipment ShipmentID, counts func(*LoadExecution, Reversal) bool) (gone, counted map[CargoLotID]int64,
+	first map[CargoLotID]time.Time) {
+	gone, counted, first = map[CargoLotID]int64{}, map[CargoLotID]int64{}, map[CargoLotID]time.Time{}
+	for _, x := range xs {
+		for _, r := range x.state.Reversals {
+			if l := x.state.Lines[r.LineNo-1]; l.ShipmentID == shipment && counts(x, r) {
+				counted[l.LotID] += r.Packs
+				if f, ok := first[l.LotID]; !ok || r.EnteredAt.Before(f) {
+					first[l.LotID] = r.EnteredAt
+				}
+			}
+		}
+	}
+	before, now := map[CargoLotID]int64{}, map[CargoLotID]int64{}
+	for _, x := range xs {
+		for _, l := range x.state.Lines {
+			f, ok := first[l.LotID]
+			if l.ShipmentID != shipment || !ok {
+				continue
+			}
+			live, _, _ := x.lineLive(l.No)
+			now[l.LotID] += live
+			if l.EnteredAt.Before(f) {
+				p := l.Packs
+				for _, r := range x.state.Reversals {
+					if r.LineNo == l.No && r.EnteredAt.Before(f) {
+						p -= r.Packs
+					}
+				}
+				before[l.LotID] += p
+			}
+		}
+	}
+	for lot, n := range counted {
+		gone[lot] = min(n, max(before[lot]-now[lot], 0))
+	}
+	return gone, counted, first
+}
+
+// HouseOffULDWeighingOpen reports whether a weighing of the house's packs unloaded from the ULDs of executions xs is a
+// discrepancy not accepted: a re-plan of the house waits for it (V2.126's review, M2), as
+// cargo_phy.off_uld_weighing_open does.
+func HouseOffULDWeighingOpen(xs []*LoadExecution, shipment ShipmentID) bool {
+	for _, x := range xs {
+		for _, r := range x.state.Reversals {
+			if x.state.Kind == ExecutionBuildUp && x.state.Lines[r.LineNo-1].ShipmentID == shipment && r.Weighing.Open() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // TakeBack is a take-back from the carrier of packs of a house (V2.113): the reversal and its execution.
@@ -797,26 +915,68 @@ type TakeBack struct {
 // weight in grams and the volume in cubic centimetres as the house's loaded measure counts them (HouseMeasureAllotted
 // over every execution, with the allotment of the lots): the measure as if they had not happened less the measure now.
 // The volume is zero when either measure's volume is not known. Nothing when nothing was taken back.
+//
+// Packs taken back and loaded again in the consolidation did not leave it (验收标准 八.10: 取回的货在原集拼改走散货，不
+// 重复计重; V2.125's review, M3 and its verification, N1): of each lot, the packs taken back count up to the drop of the
+// house's live packs in the consolidation from just before the lot's first take-back to now. The measure undoes the
+// take-backs and leaves out the packs taken back and loaded again (from the lot's lines entered after its first
+// take-back, the latest first). Nothing is answered when no pack taken back left.
 func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment ShipmentID) (backs []TakeBack, packs, grams, cubicCm int64) {
-	without := make([]*LoadExecution, len(xs))
-	for i, x := range xs {
-		without[i] = x
-		var taken bool
+	for _, x := range xs {
 		for _, r := range x.state.Reversals {
 			if x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment {
-				backs, packs, taken = append(backs, TakeBack{ExecutionID: x.state.ExecutionID, Reversal: r}), packs+r.Packs, true
+				backs = append(backs, TakeBack{ExecutionID: x.state.ExecutionID, Reversal: r})
 			}
-		}
-		if taken {
-			c := &LoadExecution{state: x.state}
-			c.state.Reversals = slices.DeleteFunc(slices.Clone(x.state.Reversals), func(r Reversal) bool {
-				return x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment
-			})
-			without[i] = c
 		}
 	}
 	if len(backs) == 0 {
 		return nil, 0, 0, 0
+	}
+	gone, taken, first := netOff(xs, shipment, (*LoadExecution).TakenBack)
+	for _, n := range gone {
+		packs += n
+	}
+	if packs == 0 {
+		return nil, 0, 0, 0
+	}
+	without := make([]*LoadExecution, len(xs))
+	type reload struct {
+		x, line int
+		at      time.Time
+	}
+	var reloads []reload
+	for i, x := range xs {
+		c := &LoadExecution{state: x.state}
+		c.state.Reversals = slices.DeleteFunc(slices.Clone(x.state.Reversals), func(r Reversal) bool {
+			return x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment
+		})
+		without[i] = c
+		for _, l := range x.state.Lines {
+			if f, ok := first[l.LotID]; ok && l.ShipmentID == shipment && l.EnteredAt.After(f) {
+				reloads = append(reloads, reload{i, l.No, l.EnteredAt})
+			}
+		}
+	}
+	slices.SortStableFunc(reloads, func(a, b reload) int { return b.at.Compare(a.at) })
+	extra := map[CargoLotID]int64{}
+	for lot, n := range taken {
+		extra[lot] = n - gone[lot]
+	}
+	for _, r := range reloads {
+		c := without[r.x]
+		l := c.state.Lines[r.line-1]
+		live, w, v := c.lineLive(r.line)
+		take := min(live, extra[l.LotID])
+		if take < 1 {
+			continue
+		}
+		extra[l.LotID] -= take
+		rv := Reversal{No: len(c.state.Reversals) + 1, LineNo: r.line, Packs: take, GrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: w},
+			Volume: kernel.Quantity{Unit: l.Volume.Unit, Amount: v}}
+		if take < live {
+			rv.GrossWeight.Amount, rv.Volume.Amount = share(w, take, live), share(v, take, live)
+		}
+		c.state.Reversals = append(c.state.Reversals, rv)
 	}
 	slices.SortStableFunc(backs, func(a, b TakeBack) int { return a.Reversal.EnteredAt.Compare(b.Reversal.EnteredAt) })
 	measure := func(xs []*LoadExecution) (int64, int64, bool) {
@@ -824,15 +984,20 @@ func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment
 		var weight WeightSum
 		var volume VolumeSum
 		known := true
+		var live int64
 		for _, x := range xs {
 			p, w, v := x.HouseMeasureAllotted(shipment, lots, allotment)
 			weight.Add(w)
 			if p > 0 && v == (kernel.Quantity{}) { // a volume not known for a line of the house
 				known = false
 			}
+			live += p
 			volume.Add(v)
 		}
 		g, _ := toGrams(weight.Quantity())
+		if live == 0 { // nothing of the house is loaded: its loaded volume is none, and known (the review of V2.132, W1)
+			return g, 0, true
+		}
 		cc, ok := toCubicCm(volume.Quantity())
 		return g, cc, known && ok
 	}
@@ -843,6 +1008,63 @@ func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment
 		cubicCm = max(ccWas-ccNow, 0)
 	}
 	return backs, packs, grams, cubicCm
+}
+
+// UnitTakeBack is what of a house was taken back from the carrier off one execution after its tender (V2.131; 验收标准
+// 八.8 2, 5): the unit it was loaded in (0 for a loose tender), the packs, and their own measures as the reversals
+// record them (the weight weighed when it was, else the line's; the line's volume, unknown when a reversal has none),
+// so that what remains on the unit is never their measure. Packs taken back and loaded again elsewhere still left this
+// unit.
+type UnitTakeBack struct {
+	UnitNo      int
+	ExecutionID LoadExecutionID
+	Packs       int64
+	Grams       int64
+	CubicCm     int64
+	VolumeKnown bool
+	TakenBy     []string  // who recorded the take-backs, in first order (验收标准 八.8a 1: the unit's own record)
+	LastAt      time.Time // the business time of the latest
+}
+
+// HouseUnitTakeBacks are a house's take-backs per execution of the consolidation's executions xs, in unit and
+// execution order; none when nothing of it was taken back.
+func HouseUnitTakeBacks(xs []*LoadExecution, shipment ShipmentID) []UnitTakeBack {
+	var out []UnitTakeBack
+	for _, x := range xs {
+		t := UnitTakeBack{UnitNo: x.state.LoadUnitNo, ExecutionID: x.state.ExecutionID, VolumeKnown: true}
+		for _, r := range x.state.Reversals {
+			if !x.TakenBack(r) || x.state.Lines[r.LineNo-1].ShipmentID != shipment {
+				continue
+			}
+			weight := r.GrossWeight
+			if r.Weighed != (kernel.Quantity{}) {
+				weight = r.Weighed
+			}
+			g, _ := toGrams(weight)
+			cc, ok := toCubicCm(r.Volume)
+			t.Packs, t.Grams, t.CubicCm = t.Packs+r.Packs, t.Grams+g, t.CubicCm+cc
+			t.VolumeKnown = t.VolumeKnown && ok && r.Volume.Amount > 0
+			if !slices.Contains(t.TakenBy, r.By) {
+				t.TakenBy = append(t.TakenBy, r.By)
+			}
+			if r.At.After(t.LastAt) {
+				t.LastAt = r.At
+			}
+		}
+		if t.Packs > 0 {
+			if !t.VolumeKnown {
+				t.CubicCm = 0
+			}
+			out = append(out, t)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b UnitTakeBack) int {
+		if a.UnitNo != b.UnitNo {
+			return a.UnitNo - b.UnitNo
+		}
+		return strings.Compare(string(a.ExecutionID), string(b.ExecutionID))
+	})
+	return out
 }
 
 // lineLive returns a line's live packs, gross weight and volume after its reversals.
@@ -946,6 +1168,9 @@ func (x *LoadExecution) Close(evidence Evidence, by string, at time.Time) error 
 	if x.state.Kind == ExecutionStuffing {
 		return fmt.Errorf("%w: a stuffing closes with the container's seal", ErrInvalidExecution)
 	}
+	if x.state.Kind == ExecutionBuildUp {
+		return fmt.Errorf("%w: a build-up closes by its completion (CompleteBuildUp)", ErrInvalidExecution)
+	}
 	return x.close(evidence, by, at)
 }
 
@@ -1043,16 +1268,23 @@ func (x *LoadExecution) close(evidence Evidence, by string, at time.Time) error 
 // consolidation's versions: one dated before a later reopen of the consolidation is accepted. The event carries the
 // load unit as its item, as the opening's does.
 func (x *LoadExecution) Cancel(reason, by string, at time.Time) error {
-	if x.state.Kind != ExecutionStuffing {
-		return fmt.Errorf("%w: only a stuffing is given up; a tender is closed with its receipt", ErrInvalidExecution)
+	if !x.onUnit() {
+		return fmt.Errorf("%w: only a stuffing or a build-up is given up; a tender is closed with its receipt", ErrInvalidExecution)
 	}
 	switch x.state.State {
 	case ExecutionOpen, ExecutionLoading, ExecutionOnHold, ExecutionRework:
 	default:
-		return fmt.Errorf("%w: a stuffing is given up while OPEN, LOADING, ON_HOLD or in REWORK, this one is %s", ErrInvalidTransition, x.state.State)
+		return fmt.Errorf("%w: a stuffing or a build-up is given up while OPEN, LOADING, ON_HOLD (or a stuffing in REWORK), this one is %s",
+			ErrInvalidTransition, x.state.State)
 	}
 	if live := x.Tendered(); live > 0 {
 		return fmt.Errorf("%w: %d packs are still loaded; unload them before the stuffing is given up", ErrInvalidExecution, live)
+	}
+	for _, r := range x.state.Reversals {
+		if r.Weighing.Open() {
+			return fmt.Errorf("%w: the packs unloaded in reversal %d weigh beyond the tolerance; accept it with a reason before the ULD is given up "+
+				"(the review of V2.122, N1)", ErrInvalidExecution, r.No)
+		}
 	}
 	if !text(reason) {
 		return fmt.Errorf("%w: giving up a stuffing needs a reason (500 characters)", ErrInvalidExecution)
@@ -1186,6 +1418,9 @@ func (x *LoadExecution) RecordCarrierEvidence(e CarrierEvidence, by string, at t
 	}
 	if x.state.State != ExecutionClosed {
 		return 0, false, fmt.Errorf("%w: carrier evidence follows the tender", ErrInvalidTransition)
+	}
+	if x.state.Kind == ExecutionBuildUp && !x.HandedOver() {
+		return 0, false, fmt.Errorf("%w: a built ULD takes the carrier's evidence once it is handed over", ErrInvalidTransition)
 	}
 	if !e.Fact.valid() || e.Pieces < 1 || !transportForm.MatchString(e.Transport) || (e.GrossWeight != (kernel.Quantity{}) &&
 		(!e.GrossWeight.Unit.Valid() || e.GrossWeight.Amount < 1)) {
@@ -1341,7 +1576,7 @@ func (x *LoadExecution) lastChange() time.Time {
 		last = later(last, v.At)
 	}
 	for _, v := range st.Reversals {
-		last = later(last, v.At)
+		last = later(later(last, v.At), v.Weighing.AcceptedAt)
 	}
 	for _, v := range st.Holds {
 		last = later(later(last, v.At), v.ReleasedAt)
@@ -1355,7 +1590,38 @@ func (x *LoadExecution) lastChange() time.Time {
 	for _, v := range st.Reworks {
 		last = later(later(last, v.AskedAt), v.EndedAt)
 	}
+	for _, v := range st.BuildUp.ULDs {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.Checks {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.Weighings {
+		last = later(later(last, v.At), v.AcceptedAt)
+	}
+	for _, v := range st.BuildUp.Completions {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.Reopens {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.HandOvers {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.TakeBacks {
+		last = later(last, v.At)
+	}
+	for _, v := range st.BuildUp.Reweighings {
+		last = later(later(last, v.At), v.AcceptedAt)
+	}
 	return last
+}
+
+// buildUpCounts are how many ULD records, checks, weighings, completions, reopenings, hand-overs, take-backs and
+// re-weighings a build-up holds.
+func buildUpCounts(b BuildUp) [8]int {
+	return [8]int{len(b.ULDs), len(b.Checks), len(b.Weighings), len(b.Completions), len(b.Reopens), len(b.HandOvers), len(b.TakeBacks),
+		len(b.Reweighings)}
 }
 
 func (x *LoadExecution) record(kind string, at time.Time, shipment ShipmentID, lot CargoLotID, item int, reason string) {
@@ -1385,6 +1651,7 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 	}
 	for i := range st.Reversals {
 		stamp(&st.Reversals[i].EnteredAt, st.Reversals[i].At)
+		stamp(&st.Reversals[i].Weighing.AcceptEnteredAt, st.Reversals[i].Weighing.AcceptedAt)
 	}
 	for i := range st.Holds {
 		stamp(&st.Holds[i].EnteredAt, st.Holds[i].At)
@@ -1397,6 +1664,33 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 		stamp(&st.Discrepancies[i].EnteredAt, st.Discrepancies[i].RaisedAt)
 		stamp(&st.Discrepancies[i].ResolutionEnteredAt, st.Discrepancies[i].ResolvedAt)
 	}
+	b := &st.BuildUp
+	for i := range b.ULDs {
+		stamp(&b.ULDs[i].EnteredAt, b.ULDs[i].At)
+	}
+	for i := range b.Checks {
+		stamp(&b.Checks[i].EnteredAt, b.Checks[i].At)
+	}
+	for i := range b.Weighings {
+		stamp(&b.Weighings[i].EnteredAt, b.Weighings[i].At)
+		stamp(&b.Weighings[i].AcceptEnteredAt, b.Weighings[i].AcceptedAt)
+	}
+	for i := range b.Completions {
+		stamp(&b.Completions[i].EnteredAt, b.Completions[i].At)
+	}
+	for i := range b.Reopens {
+		stamp(&b.Reopens[i].EnteredAt, b.Reopens[i].At)
+	}
+	for i := range b.HandOvers {
+		stamp(&b.HandOvers[i].EnteredAt, b.HandOvers[i].At)
+	}
+	for i := range b.TakeBacks {
+		stamp(&b.TakeBacks[i].EnteredAt, b.TakeBacks[i].At)
+	}
+	for i := range b.Reweighings {
+		stamp(&b.Reweighings[i].EnteredAt, b.Reweighings[i].At)
+		stamp(&b.Reweighings[i].AcceptEnteredAt, b.Reweighings[i].AcceptedAt)
+	}
 }
 
 // RestoreLoadExecution rebuilds a stored execution without emitting events.
@@ -1407,14 +1701,47 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 	st.CarrierEvidence = append([]CarrierEvidence(nil), st.CarrierEvidence...)
 	st.Discrepancies = append([]LoadingDiscrepancy(nil), st.Discrepancies...)
 	st.Reworks = append([]Rework(nil), st.Reworks...)
+	st.BuildUp = st.BuildUp.clone()
 	x := &LoadExecution{state: st, stored: [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)},
-		reworks: len(st.Reworks)}
+		reworks: len(st.Reworks), bu: buildUpCounts(st.BuildUp)}
 	bad := func(what string) (*LoadExecution, error) { return nil, fmt.Errorf("%w: %s", ErrInvalidExecution, what) }
 	if !identifier(string(st.TenantID)) || !identifier(string(st.ExecutionID)) || !identifier(string(st.ConsolidationID)) ||
-		(st.Kind != ExecutionTender && st.Kind != ExecutionStuffing) || (st.Kind == ExecutionStuffing) != (st.LoadUnitNo > 0) ||
-		st.LoadUnitNo < 0 || (st.Kind == ExecutionStuffing && st.Mode != ModeSea) || !st.Mode.Valid() || !st.Facility.valid() ||
+		(st.Kind != ExecutionTender && st.Kind != ExecutionStuffing && st.Kind != ExecutionBuildUp) || (st.Kind != ExecutionTender) != (st.LoadUnitNo > 0) ||
+		st.LoadUnitNo < 0 || (st.Kind == ExecutionStuffing && st.Mode != ModeSea) || (st.Kind == ExecutionBuildUp && st.Mode != ModeAir) ||
+		!st.Mode.Valid() || !st.Facility.valid() ||
 		blank(st.OpenedBy) || st.OpenedAt.IsZero() {
 		return bad("identity")
+	}
+	_, completed := st.BuildUp.Completed()
+	b := st.BuildUp
+	if st.Kind == ExecutionBuildUp && (st.State == ExecutionClosed) != completed ||
+		st.Kind == ExecutionBuildUp && st.State == ExecutionClosed && st.CloseEvidence.Source != EvidenceULDTag ||
+		len(b.Reopens) > len(b.Completions) || len(b.Completions) > len(b.Reopens)+1 ||
+		st.Kind != ExecutionBuildUp && (len(b.ULDs) > 0 || len(b.Checks) > 0 || len(b.Weighings) > 0 || len(b.Completions) > 0) {
+		return bad("a build-up's records and its completions")
+	}
+	for i, c := range b.Completions {
+		if c.No != i+1 || i < len(b.Reopens) && b.Reopens[i].No != c.No {
+			return bad("a build-up's completions and their reopenings in order")
+		}
+	}
+	for i, h := range b.HandOvers {
+		if h.CompletionNo < 1 || h.CompletionNo > len(b.Completions) || i > 0 && h.CompletionNo <= b.HandOvers[i-1].CompletionNo {
+			return bad("a ULD's hand-overs, each of a completion in order")
+		}
+	}
+	for i, tb := range b.TakeBacks {
+		// a take-back ends a hand-over and reopens its completion (V2.125)
+		if !slices.ContainsFunc(b.HandOvers, func(h ULDHandOver) bool { return h.CompletionNo == tb.CompletionNo }) || tb.CompletionNo > len(b.Reopens) ||
+			i > 0 && tb.CompletionNo <= b.TakeBacks[i-1].CompletionNo {
+			return bad("a ULD's take-backs, each of a hand-over, its completion reopened")
+		}
+	}
+	for i, r := range b.Reweighings {
+		if r.No != i+1 || !slices.ContainsFunc(b.HandOvers, func(h ULDHandOver) bool { return h.CompletionNo == r.CompletionNo }) ||
+			r.ReversalsSeen > len(st.Reversals) || i > 0 && r.CompletionNo < b.Reweighings[i-1].CompletionNo {
+			return bad("a ULD's re-weighings, each of a completion handed over")
+		}
 	}
 	if st.Kind == ExecutionStuffing && st.State == ExecutionClosed && st.CloseEvidence.Source != EvidenceSeal {
 		return bad("a stuffing closed without its seal")
@@ -1442,14 +1769,16 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 			return bad("rework")
 		}
 	case ExecutionCancelled:
-		if st.Kind != ExecutionStuffing || closed || len(st.CarrierEvidence) > 0 || len(st.Discrepancies) > 0 ||
+		// a stuffing or a build-up given up (a build-up's without a completion in force: V2.124 found it refused since V2.122)
+		if st.Kind == ExecutionTender || closed || len(st.CarrierEvidence) > 0 || len(st.Discrepancies) > 0 || completed ||
 			(started && st.CancelledAt.Before(st.StartedAt)) || st.CancelledAt.Before(st.OpenedAt) {
 			return bad("cancelled")
 		}
 	default:
 		return bad("state")
 	}
-	if len(st.CarrierEvidence) > 0 && st.State != ExecutionClosed {
+	// a ULD taken back whole (V2.125) keeps the carrier's evidence of its earlier hand-over while it is reworked
+	if len(st.CarrierEvidence) > 0 && st.State != ExecutionClosed && len(st.BuildUp.TakeBacks) == 0 {
 		return bad("carrier evidence before the tender closed")
 	}
 	if err := restoreReworks(st); err != nil {
@@ -1569,6 +1898,7 @@ func (x *LoadExecution) State() LoadExecutionState {
 	st.CarrierEvidence = append([]CarrierEvidence(nil), st.CarrierEvidence...)
 	st.Discrepancies = append([]LoadingDiscrepancy(nil), st.Discrepancies...)
 	st.Reworks = append([]Rework(nil), st.Reworks...)
+	st.BuildUp = st.BuildUp.clone()
 	return st
 }
 
@@ -1590,6 +1920,21 @@ type ExecutionChanges struct {
 	Resolved      []LoadingDiscrepancy
 	Reworks       []Rework // opened since the execution was loaded
 	EndedReworks  []Rework // stored reworks that ended since
+	// a build-up's (V2.122): the ULDs, checks, weighings, completions and reopenings recorded since, and the stored
+	// weighings accepted since
+	BuildUpULDs []BuildUpULD
+	Checks      []ServiceabilityCheck
+	Weighings   []BuildUpWeighing
+	Accepted    []BuildUpWeighing
+	// AcceptedUnloads are stored reversals whose unload weighing was accepted since
+	AcceptedUnloads []Reversal
+	Completions     []BuildUpCompletion
+	Reopens         []BuildUpReopen
+	HandOvers       []ULDHandOver // (V2.124)
+	// (V2.125) the take-backs and re-weighings recorded since, and the stored re-weighings accepted since
+	TakeBacks           []ULDTakeBack
+	Reweighings         []ULDReweighing
+	AcceptedReweighings []ULDReweighing
 }
 
 // Added returns what was written since the execution was loaded.
@@ -1607,15 +1952,29 @@ func (x *LoadExecution) Added() ExecutionChanges {
 	for _, i := range x.ended {
 		c.EndedReworks = append(c.EndedReworks, st.Reworks[i])
 	}
+	b := st.BuildUp
+	c.BuildUpULDs, c.Checks, c.Weighings = b.ULDs[x.bu[0]:], b.Checks[x.bu[1]:], b.Weighings[x.bu[2]:]
+	for _, i := range x.accepted {
+		c.Accepted = append(c.Accepted, b.Weighings[i])
+	}
+	for _, i := range x.acceptedUnloads {
+		c.AcceptedUnloads = append(c.AcceptedUnloads, st.Reversals[i])
+	}
+	c.Completions, c.Reopens, c.HandOvers = b.Completions[x.bu[3]:], b.Reopens[x.bu[4]:], b.HandOvers[x.bu[5]:]
+	c.TakeBacks, c.Reweighings = b.TakeBacks[x.bu[6]:], b.Reweighings[x.bu[7]:]
+	for _, i := range x.acceptedReweighings {
+		c.AcceptedReweighings = append(c.AcceptedReweighings, b.Reweighings[i])
+	}
 	return c
 }
 
 // Acknowledge is permitted only after the transaction holding the execution and its Outbox events commits.
 func (x *LoadExecution) Acknowledge() {
 	st := x.state
-	x.pending, x.released, x.resolved, x.ended = nil, nil, nil, nil
+	x.pending, x.released, x.resolved, x.ended, x.accepted, x.acceptedUnloads, x.acceptedReweighings = nil, nil, nil, nil, nil, nil, nil
 	x.stored = [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)}
 	x.reworks = len(st.Reworks)
+	x.bu = buildUpCounts(st.BuildUp)
 }
 
 // HousePieces are a house's pieces in a tender as the carrier's evidence shows them.
@@ -1634,7 +1993,9 @@ type FlightPieces struct {
 }
 
 // HousePieces attributes the carrier's evidence to a house of the tender: its pieces on each flight or voyage added up
-// (HouseFlights).
+// (HouseFlights). Offloaded counts offloads per flight: pieces offloaded from one flight and then from the next count
+// twice, so it may exceed the live packs (a ULD offloaded whole twice); what still waits is each flight's figure
+// (V2.124; the review of the earlier hand-over, L1).
 func (x *LoadExecution) HousePieces(shipment ShipmentID) HousePieces {
 	var out HousePieces
 	for _, f := range x.HouseFlights(shipment) {
@@ -1643,6 +2004,34 @@ func (x *LoadExecution) HousePieces(shipment ShipmentID) HousePieces {
 		out.Offloaded += f.Offloaded
 	}
 	return out
+}
+
+// handedOverBy is when the latest hand-over not after at happened (zero: none).
+func (x *LoadExecution) handedOverBy(at time.Time) time.Time {
+	var t time.Time
+	for _, h := range x.state.BuildUp.HandOvers {
+		if !h.At.After(at) {
+			t = later(t, h.At)
+		}
+	}
+	return t
+}
+
+// tenderedAt is the packs the execution held at business time at, of the house shipment or of every house (""): its
+// lines loaded by then less the packs reversed by then (an execution's facts are dated in the order they happen).
+func (x *LoadExecution) tenderedAt(at time.Time, shipment ShipmentID) int64 {
+	var n int64
+	for _, l := range x.state.Lines {
+		if !l.At.After(at) && (shipment == "" || l.ShipmentID == shipment) {
+			n += l.Packs
+		}
+	}
+	for _, r := range x.state.Reversals {
+		if !r.At.After(at) && (shipment == "" || x.state.Lines[r.LineNo-1].ShipmentID == shipment) {
+			n -= r.Packs
+		}
+	}
+	return n
 }
 
 // HouseFlights attributes the carrier's evidence to a house of the tender, flight by flight in the carrier's order (by
@@ -1680,6 +2069,7 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 	firsts := map[string]first{}
 	var transports []string
 	largest := map[key]int64{}
+	offAt := map[string]time.Time{} // when the master's largest offload on a flight was reported (V2.125)
 	for _, e := range x.state.CarrierEvidence {
 		if f, seen := firsts[e.Transport]; !seen {
 			transports = append(transports, e.Transport)
@@ -1688,6 +2078,9 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 			firsts[e.Transport] = first{e.Evidence.OccurredAt, f.no}
 		}
 		k := key{e.Fact, e.ShipmentID, e.Transport}
+		if e.Fact == CarrierOffloaded && e.ShipmentID == "" && e.Pieces > largest[k] {
+			offAt[e.Transport] = later(e.Evidence.OccurredAt, x.handedOverBy(e.At)) // when it happened, not before the hand-over
+		}
 		largest[k] = max(largest[k], e.Pieces)
 	}
 	slices.SortStableFunc(transports, func(a, b string) int {
@@ -1708,6 +2101,7 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 		}
 	}
 	tendered := x.Tendered()
+	wholeULD := x.state.Kind == ExecutionBuildUp
 	departed, arrived, offloaded := map[ShipmentID]int64{}, map[ShipmentID]int64{}, map[ShipmentID]int64{}
 	out := map[ShipmentID][]FlightPieces{}
 	index := map[ShipmentID]map[string]int{}
@@ -1775,6 +2169,14 @@ func (x *LoadExecution) flights() map[ShipmentID][]FlightPieces {
 			}
 			arr = max(0, min(arr, live[h]-arrived[h]))
 			off := own(CarrierOffloaded, h)
+			if m := master(CarrierOffloaded); wholeULD && m > 0 && m >= x.tenderedAt(offAt[t], "") {
+				// the airline offloads a ULD whole: a report for the master covering what the ULD held when it was reported
+				// offloads every house on it, a report naming the house counting no less (V2.124; the review of the earlier
+				// hand-over, L2; packs taken back later do not change it, L3)
+				// the packs the house had on the ULD then (V2.125's review, H1 and M1: no master offload covers nothing, and a
+				// house loaded later was not on it)
+				off = max(off, x.tenderedAt(offAt[t], h)-departed[h]-dep[h])
+			}
 			departed[h], arrived[h], offloaded[h] = departed[h]+dep[h], arrived[h]+arr, offloaded[h]+off
 			add(h, t, HousePieces{Departed: dep[h], Arrived: arr, Offloaded: off})
 		}
@@ -1922,7 +2324,7 @@ func (x *LoadExecution) houseMeasure(shipment ShipmentID, lots map[CargoLotID]*C
 		packs += live
 		lot, ok := lots[line.LotID]
 		_, measured := lot.Measured()
-		if ok && measured && lot.Received() > 0 {
+		if ok && measured && lot.Holds() > 0 {
 			if byLot[line.LotID] == nil {
 				byLot[line.LotID], order = &lotShare{}, append(order, line.LotID)
 			}
@@ -1950,7 +2352,7 @@ func (x *LoadExecution) houseMeasure(shipment ShipmentID, lots map[CargoLotID]*C
 			w, v, known = a.part(x.state.ExecutionID, id)
 		}
 		if !known {
-			w, v = lotPart(m, lot.Received(), s.measuredPacks, s.weights, s.volumes, s.apportioned)
+			w, v = lotPart(m, lot.Holds(), s.measuredPacks, s.weights, s.volumes, s.apportioned)
 		}
 		weight.Add(w)
 		addVolume(v)

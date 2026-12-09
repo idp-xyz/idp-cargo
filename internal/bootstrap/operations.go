@@ -42,6 +42,7 @@ import (
 type (
 	OneStepPHY interface {
 		AttachHouse(context.Context, phyapi.AttachHouse) (phyapi.Receipt, error)
+		AttachSplitHouse(context.Context, phyapi.AttachSplitHouse) (phyapi.Receipt, error) // V2.127
 		TransferHouse(context.Context, phyapi.TransferHouse) (phyapi.Receipt, error)
 		GetConsolMembership(context.Context, phyapi.GetConsolMembership) (phyapi.ConsolMembership, error)
 		GetConsolidation(context.Context, phyapi.GetConsolidation) (phyapi.Consolidation, error)
@@ -49,6 +50,10 @@ type (
 		RefreshHouseIntent(context.Context, phyapi.RefreshHouseIntent) (phyapi.Receipt, error)
 		ResolveLoadingDiscrepancy(context.Context, phyapi.ResolveLoadingDiscrepancy) (phyapi.Receipt, error)
 		ListOpenDiscrepancies(context.Context, phyapi.ListOpenDiscrepancies) ([]phyapi.OpenDiscrepancy, error)
+		ListShipmentCargoLots(context.Context, phyapi.ListShipmentCargoLots) ([]phyapi.CargoLot, error) // V2.128
+		GetCargoLot(context.Context, phyapi.GetCargoLot) (phyapi.CargoLot, error)                       // V2.128
+		TransferLotPacks(context.Context, phyapi.TransferLotPacks) (phyapi.Receipt, error)              // V2.128
+		CheckLotTransfer(context.Context, phyapi.CheckLotTransfer) error                                // V2.128 (八.7d 3)
 		GetLoadExecution(context.Context, phyapi.GetLoadExecution) (phyapi.LoadExecution, error)
 		GetPhysicalCostBasis(context.Context, phyapi.GetPhysicalCostBasis) (phyapi.PhysicalCostBasis, error)
 	}
@@ -68,6 +73,8 @@ type (
 		LinkCarrierBooking(context.Context, airapi.LinkCarrierBooking) (airapi.Receipt, error)
 		GetAirMovement(context.Context, airapi.GetAirMovement) (airapi.AirMovement, error)
 		RefreshHouseWaybillFacts(context.Context, airapi.RefreshHouseWaybillFacts) (airapi.Receipt, error)
+		GetHawbSeries(context.Context, airapi.GetHawbSeries) (airapi.HawbSeries, error)            // V2.127's review, M1
+		UnlinkCarrierBooking(context.Context, airapi.UnlinkCarrierBooking) (airapi.Receipt, error) // V2.129 (八.6d 1)
 		airapi.ConsolidationMovementQueries
 	}
 	OneStepSEA interface {
@@ -81,6 +88,7 @@ type (
 	OneStepBOOK interface {
 		RecordCarrierChange(context.Context, bookapi.RecordCarrierChange) (bookapi.Receipt, error)
 		GetCarrierBooking(context.Context, bookapi.GetCarrierBooking) (bookapi.CarrierBooking, error)
+		WithdrawMAWB(context.Context, bookapi.WithdrawMAWB) (bookapi.Receipt, error) // V2.129 (八.6d 1)
 	}
 	// OneStepCOM reserves an obligation for the shipment a split makes (V2.115).
 	OneStepCOM interface {
@@ -234,7 +242,9 @@ type FollowBookingChangeInOneStep struct {
 // discrepancies of the house are accepted (Reason); AIR or SEA refreshes the house bill; then PHY, FUL and AIR or SEA
 // attach the new shipment to ToConsolidationID. Before the tender (ShortShip) the consolidation is open; after an
 // offload (ReplanOffloaded) it is closed and the forwarder has taken the pieces back from the carrier first (PHY's
-// RecordCargoUnloaded, OFFLOADED_BY_FORWARDER).
+// RecordCargoUnloaded, OFFLOADED_BY_FORWARDER), or, in a consolidation that plans ULDs (V2.126; 验收标准 八.7b), the
+// house keeps at least what is loaded and part or all of the rest moves, with no airline report; the airline's offloads
+// are accepted only when something was taken back.
 type SplitHouseInOneStep struct {
 	CommandID         string
 	TenantID          string
@@ -254,7 +264,28 @@ type SplitHouseInOneStep struct {
 	RestPacks       int64
 	RestGrossWeight kernel.Quantity
 	RestVolume      kernel.Quantity
-	OccurredAt      time.Time
+	// ToBookingID and ToCapacityLine (V2.127; 验收标准 八.7a) link the new shipment to another booking's line. With
+	// ToConsolidationID the house's own (a CLOSED air consolidation that plans ULDs), the new shipment stays in it as a
+	// house of its own (PHY's AttachSplitHouse), under the consolidation's master with a house bill of its own.
+	ToBookingID    string
+	ToCapacityLine int
+	// ReceivedPacksMoving (V2.128; 验收标准 八.7c) is how many of the pieces that move were received: they move from the
+	// house's lot FromLotID to the new shipment's lot NewLotID at its facility, under the new labels (LabelReference,
+	// LabelEvidence), weighed (Weighing) unless all the lot holds moves; the rest are short, which the new shipment
+	// expects. In a consolidation that plans ULDs the pieces that move are received ones up to what the lot holds free,
+	// the rest short ones up to what the house is short.
+	ReceivedPacksMoving int64
+	// ReceivedDamaged of the received pieces that move are not in good condition, as ReceivedDamagedCondition (DAMAGED
+	// when empty); stated (0 included) when the lot holds such cartons (八.7d 1)
+	ReceivedDamaged          *int64
+	ReceivedDamagedCondition string
+	ReceivedPackageType      string // empty: the lot's first line's
+	FromLotID                string
+	NewLotID                 string
+	Weighing                 *phyapi.Weighing
+	LabelReference           string
+	LabelEvidence            phyapi.Evidence
+	OccurredAt               time.Time
 }
 
 func (o *OneStep) ShortShip(ctx context.Context, r SplitHouseInOneStep) (fulapi.ExecutionOperation, error) {
@@ -297,12 +328,34 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: kind,
 		sha:           requestSHA(kind, r.ShipmentID, r.ObligationID, fmt.Sprint(r.ObligationVersion), part, r.NewShipmentID, r.ToConsolidationID, r.Reason),
 		consolidation: from, to: r.ToConsolidationID, shipments: []string{r.ShipmentID, r.NewShipmentID}}
+	if r.ToConsolidationID == from { // V2.127: split within the consolidation; FUL records a target only when it is another
+		op.to = ""
+	}
+	if r.ToBookingID != "" || r.ToCapacityLine != 0 { // V2.127: part of the request, as old requests hash as before
+		op.sha = requestSHA(kind, r.ShipmentID, r.ObligationID, fmt.Sprint(r.ObligationVersion), part, r.NewShipmentID, r.ToConsolidationID, r.Reason,
+			r.ToBookingID, fmt.Sprint(r.ToCapacityLine))
+	}
+	if r.ReceivedPacksMoving != 0 { // V2.128: part of the request, as old requests hash as before
+		lot, err := canonical(struct {
+			Received               int64
+			Damaged                *int64
+			DamagedAs, PackageType string
+			From, To, Label        string
+			Weighing               *phyapi.Weighing
+			Evidence               phyapi.Evidence
+		}{r.ReceivedPacksMoving, r.ReceivedDamaged, r.ReceivedDamagedCondition, r.ReceivedPackageType, r.FromLotID, r.NewLotID, r.LabelReference, r.Weighing, r.LabelEvidence})
+		if err != nil {
+			return fulapi.ExecutionOperation{}, err
+		}
+		op.sha = requestSHA(kind, op.sha, lot)
+	}
 	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
 		mode, err := o.mode(ctx, r.TenantID, from)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := o.splittable(ctx, r, kind, from); err != nil {
+		offULDs, takenBack, err := o.splittable(ctx, r, kind, from)
+		if err != nil {
 			return nil, nil, err
 		}
 		steps := []fulapi.OperationStepPlan{{Module: "FUL", Command: "ChangeShipmentPart", Subject: r.ShipmentID},
@@ -310,12 +363,18 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 			{Module: "FUL", Command: "CreateShipmentFromObligation", Subject: r.NewShipmentID}, {Module: "FUL", Command: "AmendShipmentPlan", Subject: r.NewShipmentID},
 			{Module: "FUL", Command: "ConfirmShipmentPlan", Subject: r.NewShipmentID}, {Module: "PHY", Command: "RefreshHouseIntent", Subject: r.ShipmentID},
 			{Module: "FUL", Command: "RecordConsolAttachment", Subject: r.ShipmentID}}
+		if r.ReceivedPacksMoving > 0 { // V2.128: the received cartons move to the new shipment's lot once FUL plans it
+			steps = slices.Insert(steps, 6, fulapi.OperationStepPlan{Module: "PHY", Command: "TransferLotPacks", Subject: r.FromLotID})
+		}
 		if kind == fulapi.OperationReplanOffloaded {
 			open, err := o.phy.ListOpenDiscrepancies(ctx, phyapi.ListOpenDiscrepancies{TenantID: r.TenantID, ConsolidationID: from, ShipmentID: r.ShipmentID, Limit: 50})
 			if err != nil {
 				return nil, nil, err
 			}
 			for _, d := range open {
+				if offULDs && !takenBack {
+					break // nothing taken back: the airline's offloads stay open (V2.126's review of the rework, M4)
+				}
 				subject := fmt.Sprintf("%s/%d", d.ExecutionID, d.DiscrepancyNo)
 				if d.Kind == phyapi.LoadOffloaded && len(subject) > 128 {
 					return nil, nil, fmt.Errorf("%w: load execution %s's id is too long for a step's subject", ErrOneStepRequest, d.ExecutionID)
@@ -324,7 +383,8 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 					steps = append(steps, fulapi.OperationStepPlan{Module: "PHY", Command: "ResolveLoadingDiscrepancy", Subject: subject})
 				}
 			}
-			if steps[len(steps)-1].Command != "ResolveLoadingDiscrepancy" {
+			if steps[len(steps)-1].Command != "ResolveLoadingDiscrepancy" && !offULDs {
+				// a consolidation that plans ULDs (V2.126, 八.7b) re-plans what is not loaded, with no airline offload report
 				return nil, nil, fmt.Errorf("%w: house %s has no open offload in %s", ErrOneStepRequest, r.ShipmentID, from)
 			}
 			// FUL, holding the evidence of the tender, takes PHY's evidence again (the pieces taken back no longer
@@ -356,8 +416,27 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 		} else if other != mode {
 			return nil, nil, fmt.Errorf("%w: consolidation %s is %s, %s %s", ErrOneStepRequest, r.ToConsolidationID, other, from, mode)
 		}
-		steps = append(steps, fulapi.OperationStepPlan{Module: "PHY", Command: "AttachHouse", Subject: r.NewShipmentID},
+		attach, subject := "AttachHouse", r.NewShipmentID
+		if r.ToConsolidationID == from {
+			// V2.127: it stays in the consolidation, on another booking, split from the entry the refresh of this
+			// operation ends: the house's live entry now, named in the step's subject (八.6b 1; the plan is made once)
+			m, err := o.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+			if err != nil {
+				return nil, nil, err
+			}
+			if !m.Live || m.Entry.ConsolidationID != from {
+				return nil, nil, fmt.Errorf("%w: house %s is not live in %s", ErrOneStepRequest, r.ShipmentID, from)
+			}
+			attach, subject = "AttachSplitHouse", fmt.Sprintf("%s/%d", r.NewShipmentID, m.Entry.EntryNo)
+			if len(subject) > 128 {
+				return nil, nil, fmt.Errorf("%w: shipment %s's id is too long for a step's subject", ErrOneStepRequest, r.NewShipmentID)
+			}
+		}
+		steps = append(steps, fulapi.OperationStepPlan{Module: "PHY", Command: attach, Subject: subject},
 			fulapi.OperationStepPlan{Module: "FUL", Command: "RecordConsolAttachment", Subject: r.NewShipmentID})
+		if r.ToBookingID != "" {
+			steps = append(steps, fulapi.OperationStepPlan{Module: "FUL", Command: "LinkCarrierCapacity", Subject: r.NewShipmentID})
+		}
 		if to, err := o.movement(ctx, mode, r.TenantID, r.ToConsolidationID); err != nil {
 			return nil, nil, err
 		} else if to != "" {
@@ -430,6 +509,26 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 			rev, err := o.membershipRevision(ctx, r.TenantID, r.NewShipmentID)
 			return phyapi.AttachHouse{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ConsolidationID: r.ToConsolidationID, ShipmentID: r.NewShipmentID,
 				ExpectedMembershipRevision: rev, OccurredAt: r.OccurredAt}, err
+		case "TransferLotPacks":
+			lot, err := o.phy.GetCargoLot(ctx, phyapi.GetCargoLot{TenantID: r.TenantID, LotID: r.FromLotID})
+			return phyapi.TransferLotPacks{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, LotID: r.FromLotID, ExpectedRevision: lot.Revision,
+				ToLotID: r.NewLotID, ToShipmentID: r.NewShipmentID, Packs: r.ReceivedPacksMoving, DamagedPacks: r.ReceivedDamaged,
+				DamagedCondition: r.ReceivedDamagedCondition,
+				PackageType:      r.ReceivedPackageType, Weighing: r.Weighing, LabelReference: r.LabelReference,
+				Evidence: r.LabelEvidence, OccurredAt: r.OccurredAt}, err
+		case "AttachSplitHouse":
+			rev, err := o.membershipRevision(ctx, r.TenantID, r.NewShipmentID)
+			cut := strings.LastIndex(s.Subject, "/")
+			no, perr := strconv.Atoi(s.Subject[cut+1:])
+			if cut < 0 || perr != nil {
+				return nil, fmt.Errorf("%w: step subject %q names no entry", ErrOneStepRequest, s.Subject)
+			}
+			return phyapi.AttachSplitHouse{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ConsolidationID: from, ShipmentID: r.NewShipmentID,
+				FromShipmentID: r.ShipmentID, FromEntryNo: no, ExpectedMembershipRevision: rev, OccurredAt: r.OccurredAt}, err
+		case "LinkCarrierCapacity":
+			rev, err := o.shipmentRevision(ctx, r.TenantID, r.NewShipmentID)
+			return fulapi.LinkCarrierCapacity{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ShipmentID: r.NewShipmentID, ExpectedRevision: rev,
+				BookingID: r.ToBookingID, Line: r.ToCapacityLine, OccurredAt: r.OccurredAt}, err
 		}
 		return o.associateCommand(ctx, s, id, r.TenantID, r.ActorID, r.NewShipmentID, "", r.OccurredAt)
 	}
@@ -442,65 +541,201 @@ var errStepDone = errors.New("bootstrap: the step is done already")
 // splittable checks, before anything is recorded, what a split needs (V2.115 review): the house plans the obligation at
 // the version, keeps fewer of its pieces but some, and the pieces that move are stated when it plans part of a larger
 // obligation; the new shipment is unknown to FUL; before the tender the consolidation is open, after an offload it is
-// a closed air consolidation where the pieces were taken back from the carrier and the house's loaded pieces are what
-// it keeps; the consolidation the rest goes to is open.
-func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, from string) error {
+// a closed air consolidation where the pieces were taken back from the carrier, or (V2.126; 验收标准 八.7b) one that plans
+// ULDs, where what is not loaded may be re-planned, and the house's loaded pieces are what it keeps; the consolidation
+// the rest goes to is open. It answers whether the consolidation plans ULDs (no airline offload report is then needed).
+func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, from string) (offULDs, takenBack bool, err error) {
 	p, err := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
 	if err != nil {
-		return err
+		return false, false, err
 	}
 	i := slices.IndexFunc(p.Parts, func(x fulapi.PlannedPart) bool {
 		return x.ObligationID == r.ObligationID && x.ObligationVersion == r.ObligationVersion
 	})
 	if i < 0 {
-		return fmt.Errorf("%w: house %s does not plan obligation %s at version %d", ErrOneStepRequest, r.ShipmentID, r.ObligationID, r.ObligationVersion)
+		return false, false, fmt.Errorf("%w: house %s does not plan obligation %s at version %d", ErrOneStepRequest, r.ShipmentID, r.ObligationID, r.ObligationVersion)
 	}
 	plannedPart := p.Parts[i]
 	moving := plannedPart.Packs - r.Packs
 	switch {
 	case r.Packs <= 0 || moving <= 0:
-		return fmt.Errorf("%w: house %s keeps some of its %d pieces of %s, and fewer", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs, r.ObligationID)
+		return false, false, fmt.Errorf("%w: house %s keeps some of its %d pieces of %s, and fewer", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs, r.ObligationID)
 	case r.RestPacks != 0 && r.RestPacks != moving:
-		return fmt.Errorf("%w: the pieces that move are the house's %d less the %d it keeps", ErrOneStepRequest, plannedPart.Packs, r.Packs)
+		return false, false, fmt.Errorf("%w: the pieces that move are the house's %d less the %d it keeps", ErrOneStepRequest, plannedPart.Packs, r.Packs)
 	case r.RestPacks == 0 && plannedPart.Packs != plannedPart.ObligationPacks:
-		return fmt.Errorf("%w: house %s plans %d of the %d pieces of %s: state the pieces that move", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs,
+		return false, false, fmt.Errorf("%w: house %s plans %d of the %d pieces of %s: state the pieces that move", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs,
 			plannedPart.ObligationPacks, r.ObligationID)
 	}
 	if _, err := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.NewShipmentID}); err == nil {
-		return fmt.Errorf("%w: shipment %s exists already", ErrOneStepRequest, r.NewShipmentID)
+		return false, false, fmt.Errorf("%w: shipment %s exists already", ErrOneStepRequest, r.NewShipmentID)
 	} else if !errors.Is(err, fulapi.ErrNotFound) {
-		return err
+		return false, false, err
 	}
 	c, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: from})
+	if err != nil {
+		return false, false, err
+	}
+	// a consolidation that plans ULDs, for a short-shipment as for a re-plan after an offload (八.7d 3; the review of
+	// V2.128, H3): the pieces that move are checked against the house's lots
+	for _, u := range c.LoadUnits {
+		offULDs = offULDs || u.Kind == phyapi.LoadUnitULD
+	}
+	switch {
+	case kind == fulapi.OperationShortShip && c.State != phyapi.StateOpen:
+		return false, false, fmt.Errorf("%w: consolidation %s is %s: a short-shipment is before the tender, while it is open", ErrOneStepRequest, from, c.State)
+	case kind == fulapi.OperationReplanOffloaded && (c.Kind != phyapi.KindAirConsol || c.State != phyapi.StateClosed):
+		return false, false, fmt.Errorf("%w: consolidation %s is %s %s: a re-plan after an offload is of a closed air consolidation", ErrOneStepRequest, from, c.Kind, c.State)
+	case kind == fulapi.OperationReplanOffloaded:
+		basis, err := o.phy.GetPhysicalCostBasis(ctx, phyapi.GetPhysicalCostBasis{TenantID: r.TenantID, ConsolidationID: from})
+		if err != nil {
+			return false, false, err
+		}
+		h := slices.IndexFunc(basis.Houses, func(x phyapi.HouseCostBasis) bool { return x.ShipmentID == r.ShipmentID })
+		// a consolidation that plans ULDs (V2.126; 验收标准 八.7b): what is not loaded may be re-planned, whatever it went
+		// through, with no airline report; its weighings off the ULDs settled first (the review of V2.126, M2)
+		if h >= 0 && basis.Houses[h].OffULDWeighingOpen {
+			return false, false, fmt.Errorf("%w: a weighing of house %s's packs off a ULD is a discrepancy not accepted: accept it first", ErrOneStepRequest,
+				r.ShipmentID)
+		}
+		if h < 0 || basis.Houses[h].TakenBack == nil && !offULDs {
+			return false, false, fmt.Errorf("%w: no pieces of house %s were taken back from the carrier: record the take-back first", ErrOneStepRequest, r.ShipmentID)
+		}
+		// a consolidation that plans ULDs keeps at least what is loaded (八.7b 2; the review of the rework, M3)
+		if loaded, keeps := basis.Houses[h].LoadedPacks, p.Packs-moving; !offULDs && loaded != keeps || offULDs && loaded > keeps {
+			return false, false, fmt.Errorf("%w: house %s has %d pieces loaded, and would keep %d", ErrOneStepRequest, r.ShipmentID, loaded, keeps)
+		}
+		takenBack = basis.Houses[h].TakenBack != nil
+	}
+	switch {
+	case r.ToConsolidationID == from && (kind != fulapi.OperationReplanOffloaded || !offULDs || r.ToBookingID == "" || r.ToCapacityLine < 1):
+		// (a short-shipment of an open one attaches the rest elsewhere: the check of the corrections, N2)
+		// V2.127 (八.7a): split within the consolidation, to another booking's line, only in one that plans ULDs
+		return false, false, fmt.Errorf("%w: the rest stays in %s only on another booking's line of a consolidation that plans ULDs", ErrOneStepRequest, from)
+	case r.ToBookingID != "" && r.ToCapacityLine < 1:
+		return false, false, fmt.Errorf("%w: the line of booking %s the rest is linked to", ErrOneStepRequest, r.ToBookingID)
+	case r.ToBookingID != "" && r.ToConsolidationID == "":
+		// the review of V2.127, L1: a booking is linked only to a rest attached to its consolidation
+		return false, false, fmt.Errorf("%w: booking %s is named with no consolidation for the rest", ErrOneStepRequest, r.ToBookingID)
+	}
+	if r.ToBookingID != "" { // 验收标准 八.6b 4: what BOOK and AIR would refuse half-way is refused before anything is recorded
+		if err := o.splitTargetReady(ctx, r, from); err != nil {
+			return false, false, err
+		}
+	}
+	if r.ToConsolidationID != "" && r.ToConsolidationID != from {
+		to, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: r.ToConsolidationID})
+		if err != nil {
+			return false, false, err
+		}
+		if to.State != phyapi.StateOpen {
+			return false, false, fmt.Errorf("%w: consolidation %s is %s: the rest goes to an open consolidation", ErrOneStepRequest, r.ToConsolidationID, to.State)
+		}
+	}
+	if err := o.lotsMovable(ctx, r, offULDs, moving); err != nil {
+		return false, false, err
+	}
+	return offULDs, takenBack, nil
+}
+
+// lotsMovable checks the pieces that move against the house's lots (V2.128; 验收标准 八.7c 2): the received ones are held
+// free (not loaded) by the lot named, which is the house's and not closed, and weighed unless all it holds moves; the
+// rest are short ones, no more than the house plans beyond what its lots hold. In a consolidation that plans ULDs it
+// always applies; elsewhere (stage 3 and 4) only when received pieces are named.
+func (o *OneStep) lotsMovable(ctx context.Context, r SplitHouseInOneStep, offULDs bool, moving int64) error {
+	if !offULDs && r.ReceivedPacksMoving == 0 {
+		return nil
+	}
+	if r.ReceivedPacksMoving < 0 || r.ReceivedPacksMoving > moving {
+		return fmt.Errorf("%w: %d of the %d pieces that move are received", ErrOneStepRequest, r.ReceivedPacksMoving, moving)
+	}
+	lots, err := o.phy.ListShipmentCargoLots(ctx, phyapi.ListShipmentCargoLots{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+	if err != nil {
+		return err
+	}
+	p, err := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+	if err != nil {
+		return err
+	}
+	var held int64
+	for _, l := range lots {
+		held += l.HeldPacks
+	}
+	if short := max(p.Packs-held, 0); moving-r.ReceivedPacksMoving > short {
+		return fmt.Errorf("%w: %d of the pieces that move are short, house %s is short of %d: name the received ones and their lot", ErrOneStepRequest,
+			moving-r.ReceivedPacksMoving, r.ShipmentID, short)
+	}
+	if r.ReceivedPacksMoving == 0 {
+		return nil
+	}
+	if i := slices.IndexFunc(lots, func(l phyapi.CargoLot) bool { return l.LotID == r.FromLotID }); i < 0 {
+		return fmt.Errorf("%w: lot %s is no lot of house %s", ErrOneStepRequest, r.FromLotID, r.ShipmentID)
+	}
+	// the transfer itself is checked by PHY's own rule, on the plans this operation will make (八.7d 3): the new
+	// shipment plans the pieces that move of the obligation, the house the rest
+	err = o.phy.CheckLotTransfer(ctx, phyapi.CheckLotTransfer{TenantID: r.TenantID, ActorID: r.ActorID, LotID: r.FromLotID, ToLotID: r.NewLotID,
+		ToShipmentID: r.NewShipmentID, ToPlanPacks: moving, SourcePlanPacks: p.Packs - moving, ObligationID: r.ObligationID, Packs: r.ReceivedPacksMoving,
+		DamagedPacks: r.ReceivedDamaged, DamagedCondition: r.ReceivedDamagedCondition, PackageType: r.ReceivedPackageType, Weighing: r.Weighing, LabelReference: r.LabelReference, Evidence: r.LabelEvidence,
+		OccurredAt: r.OccurredAt})
+	if errors.Is(err, phyapi.ErrRejected) {
+		return fmt.Errorf("%w: %w", ErrOneStepRequest, err)
+	}
+	return err
+}
+
+// splitTargetReady checks the booking the rest is linked to (V2.127's review, M1 and M2; 八.6b 2 and 4): a booking of
+// the target consolidation, CONFIRMED or CHANGE_REQUESTED, with the line named. Within the house's own consolidation it
+// is another booking than the house's, holding the consolidation's MAWB, which AIR's movement there has (open, its legal
+// entity with a HAWB series), so that the rest flies on capacity booked under the master it is manifested under.
+func (o *OneStep) splitTargetReady(ctx context.Context, r SplitHouseInOneStep, from string) error {
+	b, err := o.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: r.TenantID, BookingID: r.ToBookingID})
+	if err != nil {
+		return err
+	}
+	line := false
+	for _, l := range b.Capacity.Lines {
+		line = line || l.Line == r.ToCapacityLine
+	}
+	switch {
+	case b.ConsumerKind != bookapi.ConsumerConsolidation || b.ConsumerID != r.ToConsolidationID:
+		return fmt.Errorf("%w: booking %s is not consolidation %s's", ErrOneStepRequest, r.ToBookingID, r.ToConsolidationID)
+	case b.Status != bookapi.StatusConfirmed && b.Status != bookapi.StatusChangeRequested:
+		return fmt.Errorf("%w: booking %s is %s, not confirmed", ErrOneStepRequest, r.ToBookingID, b.Status)
+	case !line:
+		return fmt.Errorf("%w: booking %s has no line %d in force", ErrOneStepRequest, r.ToBookingID, r.ToCapacityLine)
+	}
+	if r.ToConsolidationID != from { // another consolidation's master, when it has one, links the booking (the review of V2.129, L3)
+		m, err := o.air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: r.TenantID, ConsolidationID: r.ToConsolidationID})
+		switch {
+		case errors.Is(err, airapi.ErrNotFound):
+			return nil
+		case err != nil:
+			return err
+		case !slices.Contains(m.Bookings, r.ToBookingID):
+			return fmt.Errorf("%w: air movement %s does not link booking %s: link it first", ErrOneStepRequest, m.MovementID, r.ToBookingID)
+		}
+		return nil
+	}
+	x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+	if err != nil {
+		return err
+	}
+	if n := len(x.Links); n > 0 && x.Links[n-1].BookingID == r.ToBookingID {
+		return fmt.Errorf("%w: house %s is on booking %s already: the rest goes to another booking", ErrOneStepRequest, r.ShipmentID, r.ToBookingID)
+	}
+	m, err := o.air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: r.TenantID, ConsolidationID: from})
 	if err != nil {
 		return err
 	}
 	switch {
-	case kind == fulapi.OperationShortShip && c.State != phyapi.StateOpen:
-		return fmt.Errorf("%w: consolidation %s is %s: a short-shipment is before the tender, while it is open", ErrOneStepRequest, from, c.State)
-	case kind == fulapi.OperationReplanOffloaded && (c.Kind != phyapi.KindAirConsol || c.State != phyapi.StateClosed):
-		return fmt.Errorf("%w: consolidation %s is %s %s: a re-plan after an offload is of a closed air consolidation", ErrOneStepRequest, from, c.Kind, c.State)
-	case kind == fulapi.OperationReplanOffloaded:
-		basis, err := o.phy.GetPhysicalCostBasis(ctx, phyapi.GetPhysicalCostBasis{TenantID: r.TenantID, ConsolidationID: from})
-		if err != nil {
-			return err
-		}
-		h := slices.IndexFunc(basis.Houses, func(x phyapi.HouseCostBasis) bool { return x.ShipmentID == r.ShipmentID })
-		if h < 0 || basis.Houses[h].TakenBack == nil {
-			return fmt.Errorf("%w: no pieces of house %s were taken back from the carrier: record the take-back first", ErrOneStepRequest, r.ShipmentID)
-		}
-		if loaded, keeps := basis.Houses[h].LoadedPacks, p.Packs-moving; loaded != keeps {
-			return fmt.Errorf("%w: house %s has %d pieces loaded, and would keep %d", ErrOneStepRequest, r.ShipmentID, loaded, keeps)
-		}
+	case m.State == airapi.StateCancelled: // a FINAL one AIR opens again for the new house (the check of the corrections, C2)
+		return fmt.Errorf("%w: air movement %s is %s", ErrOneStepRequest, m.MovementID, m.State)
+	case m.MAWB == "" || b.MAWBNumber != m.MAWB:
+		return fmt.Errorf("%w: booking %s does not hold %s's MAWB %s", ErrOneStepRequest, r.ToBookingID, from, m.MAWB)
+	case !slices.Contains(m.Bookings, r.ToBookingID): // V2.129: AIR flies the house on the booking's line
+		return fmt.Errorf("%w: air movement %s does not link booking %s: link it first", ErrOneStepRequest, m.MovementID, r.ToBookingID)
 	}
-	if r.ToConsolidationID != "" {
-		to, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: r.ToConsolidationID})
-		if err != nil {
-			return err
-		}
-		if to.State != phyapi.StateOpen {
-			return fmt.Errorf("%w: consolidation %s is %s: the rest goes to an open consolidation", ErrOneStepRequest, r.ToConsolidationID, to.State)
-		}
+	if _, err = o.air.GetHawbSeries(ctx, airapi.GetHawbSeries{TenantID: r.TenantID, LegalEntityID: m.OperatingLegalEntityID}); err != nil {
+		return fmt.Errorf("%w: legal entity %s has no HAWB series: %w", ErrOneStepRequest, m.OperatingLegalEntityID, err)
 	}
 	return nil
 }
@@ -616,6 +851,69 @@ func (o *OneStep) ChangeConsolidation(ctx context.Context, r ChangeConsolidation
 	return o.run(ctx, op)
 }
 
+// ReleaseBookingInOneStep releases a booking from its consolidation's master (V2.129; 验收标准 八.6d 1): AIR takes it off the
+// movement, refused while a house is on it, then BOOK withdraws its MAWB number, which other bookings of the consolidation
+// still hold. A booking alone keeps its MAWB. The withdrawal is reached only so; the booking may then move or change route
+// on its own.
+type ReleaseBookingInOneStep struct {
+	CommandID  string
+	TenantID   string
+	ActorID    string
+	BookingID  string
+	Reason     string
+	OccurredAt time.Time
+}
+
+func (o *OneStep) ReleaseBooking(ctx context.Context, r ReleaseBookingInOneStep) (fulapi.ExecutionOperation, error) {
+	if strings.TrimSpace(r.Reason) == "" || utf8.RuneCountInString(r.Reason) > 500 {
+		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: the reason (at most 500 characters)", ErrOneStepRequest)
+	}
+	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationReleaseBooking,
+		sha: requestSHA(fulapi.OperationReleaseBooking, r.BookingID, r.Reason), booking: r.BookingID}
+	b, err := o.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: r.TenantID, BookingID: r.BookingID})
+	if err != nil {
+		return fulapi.ExecutionOperation{}, err
+	}
+	op.consolidation = b.ConsumerID
+	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
+		switch {
+		case b.MAWBNumber == "" || len(b.MAWBSharedWith) == 0:
+			return nil, nil, fmt.Errorf("%w: booking %s holds MAWB %q alone: a booking alone keeps it", ErrOneStepRequest, r.BookingID, b.MAWBNumber)
+		case b.Status != bookapi.StatusConfirmed && b.Status != bookapi.StatusChangeRequested: // what BOOK's withdrawal takes (N3)
+			return nil, nil, fmt.Errorf("%w: booking %s is %s", ErrOneStepRequest, r.BookingID, b.Status)
+		}
+		var steps []fulapi.OperationStepPlan
+		m, err := o.air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: r.TenantID, ConsolidationID: b.ConsumerID})
+		switch {
+		case errors.Is(err, airapi.ErrNotFound):
+		case err != nil:
+			return nil, nil, err
+		case m.BookingID == r.BookingID: // the MAWB's own booking stays on its master (N3)
+			return nil, nil, fmt.Errorf("%w: booking %s gave air movement %s its MAWB", ErrOneStepRequest, r.BookingID, m.MovementID)
+		case slices.Contains(m.Bookings, r.BookingID):
+			for _, h := range m.Houses {
+				if h.BookingID == r.BookingID {
+					return nil, nil, fmt.Errorf("%w: house %s flies on booking %s: link it to another booking first", ErrOneStepRequest, h.ShipmentID,
+						r.BookingID)
+				}
+			}
+			steps = append(steps, fulapi.OperationStepPlan{Module: "AIR", Command: "UnlinkCarrierBooking", Subject: m.MovementID})
+		}
+		return append(steps, fulapi.OperationStepPlan{Module: "BOOK", Command: "WithdrawMAWB", Subject: r.BookingID}), nil, nil
+	}
+	op.prepare = func(ctx context.Context, s fulapi.OperationStepPlan, id string) (any, error) {
+		if s.Command == "UnlinkCarrierBooking" {
+			rev, err := o.movementRevision(ctx, "AIR", r.TenantID, s.Subject)
+			return airapi.UnlinkCarrierBooking{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: s.Subject, ExpectedRevision: rev,
+				BookingID: r.BookingID, Reason: r.Reason, OccurredAt: r.OccurredAt}, err
+		}
+		b, err := o.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: r.TenantID, BookingID: r.BookingID})
+		return bookapi.WithdrawMAWB{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, BookingID: r.BookingID, ExpectedRevision: b.Revision,
+			Reason: r.Reason, OccurredAt: r.OccurredAt}, err
+	}
+	return o.run(ctx, op)
+}
+
 func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChangeInOneStep) (fulapi.ExecutionOperation, error) {
 	change, err := canonical(struct {
 		Reason string
@@ -650,13 +948,37 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 			return nil, nil, err
 		}
 		var houses []string
+		airLinked := false
 		if movement != "" {
 			booking, line, live, err := o.movementOf(ctx, mode, r.TenantID, movement)
 			if err != nil {
 				return nil, nil, err
 			}
-			if booking == r.BookingID {
-				steps, houses, movementLine = append(steps, fulapi.OperationStepPlan{Module: mode, Command: "LinkCarrierBooking", Subject: movement}), live, line
+			linked := booking == r.BookingID
+			if !linked && mode == "AIR" { // another booking the master links under its MAWB (V2.129; 八.6a)
+				mv, err := o.air.GetAirMovement(ctx, airapi.GetAirMovement{TenantID: r.TenantID, MovementID: movement})
+				if err != nil {
+					return nil, nil, err
+				}
+				linked = slices.Contains(mv.Bookings, r.BookingID)
+			}
+			airLinked = linked
+			if linked {
+				steps, movementLine = append(steps, fulapi.OperationStepPlan{Module: mode, Command: "LinkCarrierBooking", Subject: movement}), line
+				// a movement house goes with the booking unless its main carriage is on another booking of this
+				// consolidation (a split, V2.127; the review's M3); one linked in another consolidation it moved from
+				// goes with it (the check of the corrections, C3)
+				for _, h := range live {
+					x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: h})
+					if err != nil {
+						return nil, nil, err
+					}
+					n := len(x.Links)
+					if n > 0 && x.Links[n-1].ConsolidationID == op.consolidation && x.Links[n-1].BookingID == r.BookingID ||
+						booking == r.BookingID && (n == 0 || x.Links[n-1].ConsolidationID != op.consolidation) { // unlinked houses fly the MAWB's booking
+						houses = append(houses, h)
+					}
+				}
 			}
 		}
 		c, err := o.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: r.TenantID, ConsolidationID: op.consolidation})
@@ -682,6 +1004,22 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 			}
 			steps = append(steps, fulapi.OperationStepPlan{Module: "FUL", Command: "LinkCarrierCapacity", Subject: s})
 		}
+		if mode == "AIR" && airLinked { // AIR takes each house's new line (V2.129; 八.6d 2: a house by booking, version and line)
+			mv, err := o.air.GetAirMovement(ctx, airapi.GetAirMovement{TenantID: r.TenantID, MovementID: movement})
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, h := range mv.Houses {
+				if !slices.Contains(houses, h.ShipmentID) {
+					continue
+				}
+				subject := movement + "/" + h.ShipmentID
+				if len(subject) > 128 {
+					return nil, nil, fmt.Errorf("%w: movement %s and house %s are too long for a step's subject", ErrOneStepRequest, movement, h.ShipmentID)
+				}
+				steps = append(steps, fulapi.OperationStepPlan{Module: "AIR", Command: "RefreshHouseWaybillFacts", Subject: subject})
+			}
+		}
 		return steps, houses, nil
 	}
 	op.prepare = func(ctx context.Context, s fulapi.OperationStepPlan, id string) (any, error) {
@@ -693,7 +1031,12 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 		case s.Command == "LinkCarrierBooking" && s.Module == "AIR":
 			rev, err := o.movementRevision(ctx, "AIR", r.TenantID, s.Subject)
 			return airapi.LinkCarrierBooking{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: s.Subject, ExpectedRevision: rev,
-				OccurredAt: r.OccurredAt}, err
+				BookingID: r.BookingID, OccurredAt: r.OccurredAt}, err
+		case s.Command == "RefreshHouseWaybillFacts": // movement/house (V2.129)
+			movement, house, _ := strings.Cut(s.Subject, "/")
+			rev, err := o.movementRevision(ctx, "AIR", r.TenantID, movement)
+			return airapi.RefreshHouseWaybillFacts{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: movement, ExpectedRevision: rev,
+				ShipmentID: house, OccurredAt: r.OccurredAt}, err
 		case s.Command == "LinkCarrierBooking":
 			rev, err := o.movementRevision(ctx, "SEA", r.TenantID, s.Subject)
 			return seaapi.LinkCarrierBooking{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: s.Subject, ExpectedRevision: rev,
@@ -839,6 +1182,12 @@ func (o *OneStep) send(ctx context.Context, s fulapi.ExecutionOperationStep, pay
 	case "PHY:AttachHouse":
 		var c phyapi.AttachHouse
 		return call(&c, func() error { _, err := o.phy.AttachHouse(ctx, c); return err })
+	case "PHY:TransferLotPacks": // V2.128
+		var c phyapi.TransferLotPacks
+		return call(&c, func() error { _, err := o.phy.TransferLotPacks(ctx, c); return err })
+	case "PHY:AttachSplitHouse": // V2.127
+		var c phyapi.AttachSplitHouse
+		return call(&c, func() error { _, err := o.phy.AttachSplitHouse(ctx, c); return err })
 	case "PHY:TransferHouse":
 		var c phyapi.TransferHouse
 		return call(&c, func() error { _, err := o.phy.TransferHouse(ctx, c); return err })
@@ -866,6 +1215,12 @@ func (o *OneStep) send(ctx context.Context, s fulapi.ExecutionOperationStep, pay
 	case "SEA:LinkCarrierBooking":
 		var c seaapi.LinkCarrierBooking
 		return call(&c, func() error { _, err := o.sea.LinkCarrierBooking(ctx, c); return err })
+	case "AIR:UnlinkCarrierBooking": // V2.129
+		var c airapi.UnlinkCarrierBooking
+		return call(&c, func() error { _, err := o.air.UnlinkCarrierBooking(ctx, c); return err })
+	case "BOOK:WithdrawMAWB": // V2.129
+		var c bookapi.WithdrawMAWB
+		return call(&c, func() error { _, err := o.book.WithdrawMAWB(ctx, c); return err })
 	case "BOOK:RecordCarrierChange":
 		var c bookapi.RecordCarrierChange
 		return call(&c, func() error { _, err := o.book.RecordCarrierChange(ctx, c); return err })
