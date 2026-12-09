@@ -137,7 +137,8 @@ func (d *planDay) input(b BookingCapacity, links map[ShipmentID]HouseLink) LoadP
 	}
 	for _, l := range d.lots {
 		m, _ := l.Measured()
-		in.Lots = append(in.Lots, LoadPlanLot{ID: l.ID(), ShipmentID: l.Shipment(), Received: l.Received(), Weight: m.GrossWeight, MeasurementNo: m.No})
+		in.Lots = append(in.Lots, LoadPlanLot{ID: l.ID(), ShipmentID: l.Shipment(), Received: l.Received(), Weight: m.GrossWeight, MeasurementNo: m.No,
+			StoredNo: l.LatestMeasurementNo()})
 	}
 	return in
 }

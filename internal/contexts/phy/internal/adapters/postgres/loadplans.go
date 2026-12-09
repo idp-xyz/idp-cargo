@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
+	bentorepo "go.idp.xyz/idp-bento-go/repository"
 	app "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/application"
 	phy "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
 )
@@ -131,6 +134,11 @@ func (s LoadPlanStore) Insert(ctx context.Context, p *phy.LoadPlanConfirmation) 
 	for _, l := range p.Lots { // V2.135 (HO-N1): each loose lot's measurement, which the database's gates compare
 		if _, err = q.Exec(ctx, `INSERT INTO cargo_phy.load_plan_confirmation_lot (tenant_id,consolidation_id,booking_id,confirmation_no,lot_id,
               measurement_no) VALUES ($1,$2,$3,$4,$5,$6)`, tenant, consolidation, p.BookingID, p.No, string(l.LotID), l.MeasurementNo); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.ConstraintName == "load_plan_confirmation_lot_rules" {
+				// a re-measure committed since the plan was checked (the review of V2.135, L4): check it again
+				return fmt.Errorf("%w: lot %s was measured again while the plan was confirmed", bentorepo.ErrConflict, l.LotID)
+			}
 			return err
 		}
 	}

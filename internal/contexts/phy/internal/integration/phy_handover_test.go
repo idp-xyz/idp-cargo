@@ -363,6 +363,18 @@ func TestTheDatabaseGateSeesARemeasureAndAHold(t *testing.T) {
           evidence_occurred_at,measured_by,measured_at,(SELECT p.entered_at - interval '1 second' FROM cargo_phy.load_plan_confirmation p
           WHERE p.tenant_id=$1 AND p.confirmation_no=1),NULL FROM cargo_phy.measurement_version WHERE tenant_id=$1 AND lot_id='L-2'
         ORDER BY version_no DESC LIMIT 1`
+	// the review of V2.135, L5: a confirmation written past PHY without its loose lots' rows is refused at commit
+	copyOf := func(table, columns string) string {
+		return `INSERT INTO cargo_phy.` + table + ` (tenant_id,consolidation_id,booking_id,confirmation_no,` + columns + `) SELECT tenant_id,consolidation_id,
+          booking_id,2,` + columns + ` FROM cargo_phy.` + table + ` WHERE tenant_id=$1 AND confirmation_no=1`
+	}
+	if got := write(copyOf("load_plan_confirmation", "capacity_version,allowance_g,uld_g,loose_g,pieces,basis,confirmed_by,confirmed_at,entered_at"),
+		copyOf("load_plan_confirmation_line", "line_no,allowance_g,uld_g,loose_g"),
+		copyOf("load_plan_confirmation_uld", "execution_id,completion_no,cargo_kg,line_no,reweighing_no"),
+		copyOf("load_plan_confirmation_house", "shipment_id,entry_no,link_no,line_no,planned_packs,uld_packs,loose_packs,loose_g")); got !=
+		"23514 load_plan_confirmation_lots" {
+		t.Errorf("a confirmation without its loose lots' rows: %q", got)
+	}
 	if got := write(remeasured, closeTender); got != "23514 load_execution_tender_load_plan" {
 		t.Errorf("the tender closed after a re-measure entered as of before the confirmation: %q", got)
 	}

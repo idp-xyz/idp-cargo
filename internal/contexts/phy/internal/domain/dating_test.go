@@ -31,3 +31,27 @@ func TestATakeBackIsDatedAfterTheHandOver(t *testing.T) {
 		t.Fatalf("a carton loaded after the return taken back: %v", err)
 	}
 }
+
+// V2.135 (the review's H1): a lot a whole transfer emptied, receiving cartons again, has no measure in force but keeps its
+// stored measurement version, which a confirmation records for the database's gates.
+func TestALotEmptiedByATransferKeepsItsStoredMeasurementNumber(t *testing.T) {
+	at := t0.Add(5 * time.Hour)
+	eight := intent("SH-1", 1)
+	eight.Scope.Packs, eight.Scope.GrossWeight = 14, kg(700)
+	src, err := ReceiveCargo("T", "L-1", warehouse, eight, cartons(6, ConditionGood, t0.Add(time.Hour)), "ops", t0.Add(time.Hour))
+	if err != nil || src.Measure(scale(300, t0.Add(2*time.Hour)), "ops", t0.Add(2*time.Hour)) != nil {
+		t.Fatal(err)
+	}
+	whole := moving(6, nil, at)
+	whole.SourceIntent.Scope.Packs, whole.SourceEntryPacks = 8, 14
+	if _, err := TransferPacks(src, whole, 0, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	later := at.Add(time.Hour)
+	if err := src.Receive(cartons(2, ConditionGood, later), "ops", later); err != nil {
+		t.Fatalf("more cartons received after the whole transfer: %v", err)
+	}
+	if m, ok := src.Measured(); ok || m.No != 0 || src.LatestMeasurementNo() != 1 {
+		t.Fatalf("the measure in force %+v %v, the stored version %d", m, ok, src.LatestMeasurementNo())
+	}
+}

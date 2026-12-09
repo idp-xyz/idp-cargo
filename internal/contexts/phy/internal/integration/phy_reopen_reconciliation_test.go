@@ -301,6 +301,6 @@ func TestAReconciliationIsCheckedAgainAtCommit(t *testing.T) {
 	f.refused(t, "a ULD taken back between the reconciliation's version and its root", "23514", "consolidation_reconciled_at_commit",
 		version, takeBack, reopen, toLoading, root)
 	if err := f.rawTx(t, version, root); err != nil {
-		t.Fatalf("the reconciliation as PHY writes it, version first: %v", err)
+		t.Fatalf("the reconciliation written version first (PHY writes the root first; both are checked at commit): %v", err)
 	}
 }

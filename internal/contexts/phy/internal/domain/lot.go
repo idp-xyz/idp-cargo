@@ -602,6 +602,16 @@ func (l *CargoLot) Measured() (Measurement, bool) {
 	return m, true
 }
 
+// LatestMeasurementNo is the number of the lot's latest measurement version as stored, 0 when it was never measured: the
+// number the database's load plan gates compare (V2.135, HO-N1; the review's H1), which Measured hides once a transfer
+// took all the lot held.
+func (l *CargoLot) LatestMeasurementNo() int {
+	if n := len(l.state.Measurements); n > 0 {
+		return l.state.Measurements[n-1].No
+	}
+	return 0
+}
+
 // emptiedAfter is the latest measurement version a transfer taking all the lot held left behind; 0 when none did.
 func (l *CargoLot) emptiedAfter() int {
 	cut := 0

@@ -88,6 +88,9 @@ type LoadPlanLot struct {
 	Received      int64
 	Weight        kernel.Quantity // zero when not measured
 	MeasurementNo int
+	// StoredNo is the lot's latest measurement version as stored (0: none), which a confirmation records for the
+	// database's gates (V2.135, HO-N1): MeasurementNo, the measure in force, is 0 once a transfer took all the lot held.
+	StoredNo int
 }
 
 // LoadPlanInput is what CheckLoadPlan reads: the consolidation, its live houses' entries, its executions, the houses'
@@ -190,8 +193,8 @@ type LoadPlanCheck struct {
 	Lots []ConfirmedLot
 }
 
-// ConfirmedLot is a lot a confirmation's houses have loose, at its latest measurement number (0: none), which the
-// database's gates compare with the lot's measurement then (V2.135, HO-N1).
+// ConfirmedLot is a lot a confirmation's houses have loose, at its latest stored measurement number (0: none), which
+// the database's gates compare with the lot's measurement then (V2.135, HO-N1).
 type ConfirmedLot struct {
 	LotID         CargoLotID
 	MeasurementNo int
@@ -490,7 +493,7 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 	for _, l := range in.Lots {
 		if looseLots[l.ID] {
 			facts = append(facts, fmt.Sprintf("lot|%s|%d", l.ID, l.MeasurementNo))
-			out.Lots = append(out.Lots, ConfirmedLot{LotID: l.ID, MeasurementNo: l.MeasurementNo})
+			out.Lots = append(out.Lots, ConfirmedLot{LotID: l.ID, MeasurementNo: l.StoredNo})
 		}
 	}
 	if len(out.Houses) == 0 && len(out.ULDs) == 0 && b.InForce {

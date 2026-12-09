@@ -15,9 +15,10 @@
 --                                                 force, and no ULD the airline holds with packs taken back not re-weighed or its
 --                                                 variance open: the rules of 000006 and 000016 run when the version is written,
 --                                                 and a raw transaction could change the facts after it (the review of V2.133, L4)
--- TB-L1's third point (a reversal on a held ULD against "any" hand-over at or before it, 000017) is not changed: one
--- execution's hand-overs are in time order, so a hand-over at or after the line's load and not after the reversal exists
--- exactly when the latest hand-over not after the reversal is at or after the load.
+--   cargo_phy.check_build_up_addition()          latest in 000017: while the airline holds a ULD, packs taken back from it are
+--                                                 dated not before the hand-over of its completion in force (TB-L1's third point;
+--                                                 the review's M2: an earlier hand-over, before a take-back and a new completion, no
+--                                                 longer passes)
 
 -- 000016's, with the take-back's dating (RP-L11, TB-L1).
 CREATE OR REPLACE FUNCTION cargo_phy.check_build_up_takeback() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -43,6 +44,89 @@ BEGIN
           (SELECT max(w.accepted_at) FROM cargo_phy.build_up_unload_weighing w WHERE w.tenant_id = NEW.tenant_id AND w.execution_id = NEW.execution_id)) THEN
     RAISE EXCEPTION 'cargo_phy: load execution %/% is no ULD the airline holds, of a CLOSED consolidation, to take back now', NEW.tenant_id,
       NEW.execution_id USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_takeback_rules';
+  END IF;
+  RETURN NEW;
+END $fn$;
+
+-- 000017's, with packs taken back from a held ULD dated against the hand-over in force (TB-L1).
+CREATE OR REPLACE FUNCTION cargo_phy.check_build_up_addition() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  x cargo_phy.load_execution;
+  l cargo_phy.load_line;
+  s text;
+  live_packs bigint;
+  live_weight bigint;
+BEGIN
+  SELECT * INTO x FROM cargo_phy.load_execution WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id;
+  IF x.kind IS DISTINCT FROM 'BUILD_UP' THEN
+    IF (to_jsonb(NEW)->>'weighed_weight') IS NOT NULL THEN -- only a reversal has the column
+      RAISE EXCEPTION 'cargo_phy: only a ULD''s unloaded packs are weighed on their reversal (%/%)', NEW.tenant_id, NEW.execution_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_weighed';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF TG_TABLE_NAME = 'carrier_load_evidence' THEN
+    -- V2.124: the carrier's evidence follows a ULD once its completion in force is handed over, not dated before it
+    IF NOT cargo_phy.build_up_completed(NEW.tenant_id, NEW.execution_id) OR NOT EXISTS (SELECT 1 FROM cargo_phy.build_up_handover h
+         WHERE h.tenant_id = NEW.tenant_id AND h.execution_id = NEW.execution_id AND h.handed_over_at <= NEW.recorded_at
+           AND h.completion_no = (SELECT max(d.completion_no) FROM cargo_phy.build_up_completion d WHERE d.tenant_id = NEW.tenant_id
+             AND d.execution_id = NEW.execution_id)) THEN
+      RAISE EXCEPTION 'cargo_phy: build-up %/% takes carrier evidence once its ULD is handed over, dated not before', NEW.tenant_id, NEW.execution_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'carrier_load_evidence_build_up';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (x.state = 'CLOSED' OR cargo_phy.build_up_completed(NEW.tenant_id, NEW.execution_id))
+     AND NOT (TG_TABLE_NAME = 'reversal_line' AND x.state = 'CLOSED' AND cargo_phy.build_up_held(NEW.tenant_id, NEW.execution_id)) THEN
+    RAISE EXCEPTION 'cargo_phy: build-up %/% is completed; nothing is added to it unless it is reopened (%)', NEW.tenant_id, NEW.execution_id, TG_TABLE_NAME
+      USING ERRCODE = 'check_violation', CONSTRAINT = TG_TABLE_NAME || '_build_up';
+  END IF;
+  IF TG_TABLE_NAME = 'reversal_line' THEN
+    -- V2.125: packs are taken back only from a ULD handed over, not before its first hand-over; while the airline holds it,
+    -- only taken back
+    IF NEW.reason = 'OFFLOADED_BY_FORWARDER' AND NOT EXISTS (SELECT 1 FROM cargo_phy.build_up_handover h JOIN cargo_phy.load_line v
+         ON v.tenant_id = h.tenant_id AND v.execution_id = h.execution_id AND v.line_no = NEW.line_no
+         WHERE h.tenant_id = NEW.tenant_id AND h.execution_id = NEW.execution_id AND h.handed_over_at <= NEW.reversed_at
+         AND h.handed_over_at >= v.loaded_at) THEN
+      RAISE EXCEPTION 'cargo_phy: packs are taken back from ULD %/% only once it was handed over', NEW.tenant_id, NEW.execution_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_build_up_taken_back';
+    END IF;
+    -- V2.135 (TB-L1; the review's M2): while the airline holds the ULD, packs are taken back from it not before the
+    -- hand-over of its completion in force
+    IF NEW.reason = 'OFFLOADED_BY_FORWARDER' AND x.state = 'CLOSED' AND cargo_phy.build_up_held(NEW.tenant_id, NEW.execution_id)
+       AND NEW.reversed_at < (SELECT h.handed_over_at FROM cargo_phy.build_up_handover h WHERE h.tenant_id = NEW.tenant_id
+         AND h.execution_id = NEW.execution_id AND h.completion_no = (SELECT max(d.completion_no) FROM cargo_phy.build_up_completion d
+           WHERE d.tenant_id = NEW.tenant_id AND d.execution_id = NEW.execution_id)) THEN
+      RAISE EXCEPTION 'cargo_phy: packs are taken back from ULD %/% not before the hand-over in force', NEW.tenant_id, NEW.execution_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_build_up_taken_back';
+    END IF;
+    -- V2.126's review, M1: packs that went to the airline with a hand-over come off only as taken back
+    IF NEW.reason <> 'OFFLOADED_BY_FORWARDER' AND EXISTS (SELECT 1 FROM cargo_phy.build_up_handover h JOIN cargo_phy.load_line v
+         ON v.tenant_id = h.tenant_id AND v.execution_id = h.execution_id WHERE h.tenant_id = NEW.tenant_id AND h.execution_id = NEW.execution_id
+         AND v.line_no = NEW.line_no AND h.handed_over_at >= v.loaded_at) THEN
+      RAISE EXCEPTION 'cargo_phy: packs of ULD %/% line % went to the airline; they come off only as taken back', NEW.tenant_id, NEW.execution_id,
+        NEW.line_no USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_build_up_taken_back';
+    END IF;
+    SELECT * INTO l FROM cargo_phy.load_line WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id AND line_no = NEW.line_no;
+    SELECT l.packs - coalesce(sum(r.packs), 0), l.gross_weight - coalesce(sum(r.gross_weight), 0) INTO live_packs, live_weight
+      FROM cargo_phy.reversal_line r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id AND r.line_no = NEW.line_no;
+    IF (CASE WHEN NEW.weighed_weight IS NULL THEN NEW.packs <> live_packs OR l.basis <> 'MEASURED' OR NEW.gross_weight <> live_weight
+               OR EXISTS (SELECT 1 FROM cargo_phy.reversal_line r WHERE r.tenant_id = NEW.tenant_id AND r.execution_id = NEW.execution_id
+                 AND r.line_no = NEW.line_no)
+             WHEN NEW.packs < live_packs THEN NEW.gross_weight <> NEW.weighed_weight OR NEW.weighed_weight >= live_weight
+             ELSE NEW.packs <> live_packs OR NEW.gross_weight <> live_weight END) THEN
+      RAISE EXCEPTION 'cargo_phy: packs unloaded from ULD %/% are weighed: a part takes its weight and leaves the rest, the whole line its live weight '
+        '(unweighed only the whole of a line measured by itself, nothing off it yet)', NEW.tenant_id, NEW.execution_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_build_up_weighed';
+    END IF;
+  END IF;
+  IF TG_TABLE_NAME = 'load_line' THEN
+    SELECT state INTO s FROM cargo_phy.consolidation WHERE tenant_id = NEW.tenant_id AND consolidation_id = x.consolidation_id FOR SHARE;
+    IF s IS DISTINCT FROM 'CLOSED' OR NEW.loaded_at < (SELECT max(v.written_at) FROM cargo_phy.consolidation_version v
+         WHERE v.tenant_id = NEW.tenant_id AND v.consolidation_id = x.consolidation_id) THEN
+      RAISE EXCEPTION 'cargo_phy: consolidation %/% is %; its ULDs are built up once it is CLOSED, after its latest version', NEW.tenant_id,
+        x.consolidation_id, s USING ERRCODE = 'check_violation', CONSTRAINT = 'load_line_build_up_frozen';
+    END IF;
   END IF;
   RETURN NEW;
 END $fn$;
@@ -131,16 +215,32 @@ CREATE TABLE cargo_phy.load_plan_confirmation_lot (
  FOREIGN KEY (tenant_id, consolidation_id, booking_id, confirmation_no)
    REFERENCES cargo_phy.load_plan_confirmation (tenant_id, consolidation_id, booking_id, confirmation_no)
 );
-INSERT INTO cargo_phy.load_plan_confirmation_lot (tenant_id, consolidation_id, booking_id, confirmation_no, lot_id, measurement_no)
-  SELECT DISTINCT p.tenant_id, p.consolidation_id, p.booking_id, p.confirmation_no, l.lot_id,
-    coalesce((SELECT max(m.version_no) FROM cargo_phy.measurement_version m WHERE m.tenant_id = l.tenant_id AND m.lot_id = l.lot_id
-      AND m.entered_at <= p.entered_at), 0)
-  FROM cargo_phy.load_plan_confirmation p
-  JOIN cargo_phy.load_plan_confirmation_house o ON o.tenant_id = p.tenant_id AND o.consolidation_id = p.consolidation_id
-    AND o.booking_id = p.booking_id AND o.confirmation_no = p.confirmation_no
-  JOIN cargo_phy.load_line l ON l.tenant_id = p.tenant_id AND l.shipment_id = o.shipment_id
-  JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id AND x.consolidation_id = p.consolidation_id
-    AND x.kind = 'TENDER' AND x.state <> 'CANCELLED';
+-- The backfill runs bound to each tenant in turn, so that a migrator that does not bypass row-level security sees each
+-- tenant's rows (the review's M1; as rate/000006): load_plan_confirmation is not forced for its owner while its tenants
+-- are listed.
+ALTER TABLE cargo_phy.load_plan_confirmation NO FORCE ROW LEVEL SECURITY;
+DO $backfill$
+DECLARE
+  t text;
+  bound text := current_setting('app.tenant_id', true);
+BEGIN
+  FOR t IN SELECT DISTINCT tenant_id FROM cargo_phy.load_plan_confirmation ORDER BY 1 LOOP
+    PERFORM set_config('app.tenant_id', t, true);
+    INSERT INTO cargo_phy.load_plan_confirmation_lot (tenant_id, consolidation_id, booking_id, confirmation_no, lot_id, measurement_no)
+      SELECT DISTINCT p.tenant_id, p.consolidation_id, p.booking_id, p.confirmation_no, l.lot_id,
+        coalesce((SELECT max(m.version_no) FROM cargo_phy.measurement_version m WHERE m.tenant_id = l.tenant_id AND m.lot_id = l.lot_id
+          AND m.entered_at <= p.entered_at), 0)
+      FROM cargo_phy.load_plan_confirmation p
+      JOIN cargo_phy.load_plan_confirmation_house o ON o.tenant_id = p.tenant_id AND o.consolidation_id = p.consolidation_id
+        AND o.booking_id = p.booking_id AND o.confirmation_no = p.confirmation_no
+      JOIN cargo_phy.load_line l ON l.tenant_id = p.tenant_id AND l.shipment_id = o.shipment_id
+      JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id AND x.consolidation_id = p.consolidation_id
+        AND x.kind = 'TENDER' AND x.state <> 'CANCELLED'
+      WHERE p.tenant_id = t;
+  END LOOP;
+  PERFORM set_config('app.tenant_id', coalesce(bound, ''), true);
+END $backfill$;
+ALTER TABLE cargo_phy.load_plan_confirmation FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.load_plan_confirmation_lot ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.load_plan_confirmation_lot FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON cargo_phy.load_plan_confirmation_lot USING (tenant_id = current_setting('app.tenant_id', true))

@@ -52,7 +52,7 @@ func (d Deps) loadPlanInput(ctx context.Context, tenant phy.TenantID, consol *ph
 			in.CargoLots[r.Lot.ID()] = r.Lot
 			m, _ := r.Lot.Measured()
 			in.Lots = append(in.Lots, phy.LoadPlanLot{ID: r.Lot.ID(), ShipmentID: r.Lot.Shipment(), Received: r.Lot.Holds(), Weight: m.GrossWeight,
-				MeasurementNo: m.No})
+				MeasurementNo: m.No, StoredNo: r.Lot.LatestMeasurementNo()})
 		}
 	}
 	xs, err := d.Executions.ByConsolidation(ctx, tenant, consol.ID())
