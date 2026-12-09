@@ -128,7 +128,7 @@ jobs:
           GRANT SELECT,INSERT ON cargo_phy.build_up_uld,cargo_phy.build_up_check,cargo_phy.build_up_weighing,cargo_phy.build_up_completion,cargo_phy.build_up_reopen TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.build_up_unload_weighing TO cargo_app;
           GRANT UPDATE (accepted_by,accepted_at,accept_entered_at,accept_reason) ON cargo_phy.build_up_weighing,cargo_phy.build_up_unload_weighing TO cargo_app;
-          GRANT SELECT,INSERT ON cargo_phy.planned_load_unit_assignment,cargo_phy.load_plan_confirmation,cargo_phy.load_plan_confirmation_line,cargo_phy.load_plan_confirmation_uld,cargo_phy.load_plan_confirmation_house TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_phy.planned_load_unit_assignment,cargo_phy.load_plan_confirmation,cargo_phy.load_plan_confirmation_line,cargo_phy.load_plan_confirmation_uld,cargo_phy.load_plan_confirmation_house,cargo_phy.load_plan_confirmation_lot TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.build_up_handover,cargo_phy.build_up_takeback TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.build_up_reweighing TO cargo_app;
           GRANT UPDATE (accepted_by,accepted_at,accept_entered_at,accept_reason) ON cargo_phy.build_up_reweighing TO cargo_app;

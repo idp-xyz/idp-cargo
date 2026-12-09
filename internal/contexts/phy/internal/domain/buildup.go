@@ -810,6 +810,8 @@ func (x *LoadExecution) TakeBackULD(c *Consolidation, reason string, evidence Ev
 		return fmt.Errorf("%w: only a ULD handed over is taken back from the airline", ErrInvalidTransition)
 	case c.Current().State != StateClosed:
 		return fmt.Errorf("%w: the consolidation is %s; a ULD of a CLOSED one is taken back", ErrInvalidTransition, c.Current().State)
+	case !at.After(h.At): // V2.135 (RP-L11): what is loaded at the instant of the hand-over went to the airline with it
+		return fmt.Errorf("%w: a take-back is dated after the hand-over it ends, not at its instant", ErrInvalidChange)
 	case !text(reason):
 		return fmt.Errorf("%w: a take-back gives its reason (500 characters)", ErrInvalidBuildUp)
 	case !evidence.valid(at) || evidence.OccurredAt.Before(h.At):

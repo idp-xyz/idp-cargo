@@ -351,6 +351,37 @@ func TestTheDatabaseGateSeesARemeasureAndAHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// V2.135 (HO-N1): the confirmation records L-2's measurement; a re-measure whose entry is dated before the confirmation's
+	// (as one committed concurrently with it could be) is seen by its number, not passed by its time
+	if got := write(`SELECT 1/count(*)::int FROM cargo_phy.load_plan_confirmation_lot WHERE tenant_id=$1 AND lot_id='L-2' AND confirmation_no=1
+        AND measurement_no=1`); got != "" {
+		t.Errorf("confirmation 1 records L-2 at measurement 1: %q", got)
+	}
+	remeasured := `INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,volume_unit,volume,method,
+        evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,measured_by,measured_at,entered_at,transfer_no)
+        SELECT tenant_id,lot_id,version_no+1,gross_weight_unit,gross_weight+10,volume_unit,volume,method,evidence_source,'RAW',evidence_sha256,
+          evidence_occurred_at,measured_by,measured_at,(SELECT p.entered_at - interval '1 second' FROM cargo_phy.load_plan_confirmation p
+          WHERE p.tenant_id=$1 AND p.confirmation_no=1),NULL FROM cargo_phy.measurement_version WHERE tenant_id=$1 AND lot_id='L-2'
+        ORDER BY version_no DESC LIMIT 1`
+	// the review of V2.135, L5: a confirmation written past PHY without its loose lots' rows is refused at commit
+	copyOf := func(table, columns string) string {
+		return `INSERT INTO cargo_phy.` + table + ` (tenant_id,consolidation_id,booking_id,confirmation_no,` + columns + `) SELECT tenant_id,consolidation_id,
+          booking_id,2,` + columns + ` FROM cargo_phy.` + table + ` WHERE tenant_id=$1 AND confirmation_no=1`
+	}
+	if got := write(copyOf("load_plan_confirmation", "capacity_version,allowance_g,uld_g,loose_g,pieces,basis,confirmed_by,confirmed_at,entered_at"),
+		copyOf("load_plan_confirmation_line", "line_no,allowance_g,uld_g,loose_g"),
+		copyOf("load_plan_confirmation_uld", "execution_id,completion_no,cargo_kg,line_no,reweighing_no"),
+		copyOf("load_plan_confirmation_house", "shipment_id,entry_no,link_no,line_no,planned_packs,uld_packs,loose_packs,loose_g")); got !=
+		"23514 load_plan_confirmation_lots" {
+		t.Errorf("a confirmation without its loose lots' rows: %q", got)
+	}
+	if got := write(remeasured, closeTender); got != "23514 load_execution_tender_load_plan" {
+		t.Errorf("the tender closed after a re-measure entered as of before the confirmation: %q", got)
+	}
+	if got := write(`INSERT INTO cargo_phy.load_plan_confirmation_lot (tenant_id,consolidation_id,booking_id,confirmation_no,lot_id,measurement_no)
+        SELECT tenant_id,consolidation_id,booking_id,confirmation_no,'L-1',0 FROM cargo_phy.load_plan_confirmation WHERE tenant_id=$1 AND confirmation_no=1`); got != "23514 load_plan_confirmation_lot_rules" {
+		t.Errorf("a lot added to a confirmation written before: %q", got)
+	}
 	again := at.Add(10 * time.Minute)
 	ok(t, lot.Revision+1)(f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "measure-again", TenantID: f.tenant, ActorID: "ops-1",
 		LotID: "L-2", ExpectedRevision: lot.Revision, GrossWeight: kgm(310), Volume: kernel.Quantity{Unit: "MTQ", Amount: 1}, Method: api.MethodScale,

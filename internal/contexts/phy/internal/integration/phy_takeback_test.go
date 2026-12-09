@@ -241,6 +241,13 @@ func TestAULDIsTakenBackWholeOnPostgres(t *testing.T) {
 		t.Fatalf("handed over again: %+v %+v", x.BuildUp.HandOvers, x.BuildUp.Effective)
 	}
 	ok(t, 15)(f.module.RecordCarrierLoadEvidence(ctx, f.carrierReport("fsu-dep-2", "X-B1", 14, api.CarrierDeparted, 5, "MU589/03DEC", again)))
+	// V2.135 (TB-L1; the review's M2): the airline holds the PMC on its second hand-over; packs taken back from it past PHY
+	// are dated not before that hand-over, though one before it (the first) is earlier still
+	between := "'" + at.Add(30*time.Minute).Format(time.RFC3339Nano) + "'"
+	f.refused(t, "packs taken back dated between the two hand-overs", "23514", "reversal_line_build_up_taken_back",
+		`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,evidence_reference,
+          evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) SELECT $1,'X-B1',(SELECT max(r.reversal_no)+1 FROM cargo_phy.reversal_line r
+          WHERE r.tenant_id=$1 AND r.execution_id='X-B1'),1,1,50,'OFFLOADED_BY_FORWARDER','x','x',`+between+`,'ops-1',`+between+`,now(),50`)
 }
 
 // TestULDTakeBackDatabaseRules writes take-backs, re-weighings and reversals past PHY, each refused by its rule, and
@@ -306,6 +313,7 @@ func TestULDTakeBackDatabaseRules(t *testing.T) {
           'ops-1',now(),now(),%d)`, packs, weight, weight)
 	}
 	beforeHandOver := "'" + f.at.Add(4*time.Hour+30*time.Minute).Format(time.RFC3339Nano) + "'"
+	handOverAt := "'" + f.at.Add(5*time.Hour).Format(time.RFC3339Nano) + "'"
 	takenEarly := `INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,
           evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at,weighed_weight) VALUES ($1,'X-B1',1,1,2,100,'OFFLOADED_BY_FORWARDER',
           'x','x',` + beforeHandOver + `,'ops-1',` + beforeHandOver + `,now(),100)`
@@ -315,6 +323,8 @@ func TestULDTakeBackDatabaseRules(t *testing.T) {
 	}{
 		"a take-back without its reopening":      {[]string{takeBack("X-B1", "now()")}, "23514 build_up_takeback_reopened"},
 		"a take-back dated before the hand-over": {[]string{takeBack("X-B1", beforeHandOver)}, "23514 build_up_takeback_rules"},
+		// V2.135 (RP-L11): not at the hand-over's instant either
+		"a take-back at the hand-over's instant": {[]string{takeBack("X-B1", handOverAt), reopen, toLoading}, "23514 build_up_takeback_rules"},
 		"a take-back's receipt before the hand-over": {[]string{strings.Replace(takeBack("X-B1", "now()"), "'RET',now()", "'RET',"+beforeHandOver, 1), reopen,
 			toLoading}, "23514 build_up_takeback_rules"},
 		"packs taken back dated before the hand-over": {[]string{takenEarly}, "23514 reversal_line_build_up_taken_back"},
@@ -336,6 +346,11 @@ func TestULDTakeBackDatabaseRules(t *testing.T) {
 	// one at 400 kg (a variance) and its acceptance
 	if err := run(fmt.Sprintf(takenBack(2, 100), "OFFLOADED_BY_FORWARDER")); err != nil {
 		t.Fatalf("2 cartons taken back from a ULD the airline holds: %v", err)
+	}
+	// V2.135 (TB-L1): a take-back is not dated before the packs taken back off the ULD (nor the acceptances of its weighings)
+	if got := refused(run(takeBack("X-B1", "'"+f.at.Add(6*time.Hour).Format(time.RFC3339Nano)+"'"), reopen, toLoading)); !matches(got,
+		"23514 build_up_takeback_rules") {
+		t.Errorf("a take-back dated before the packs taken back: refused as %q", got)
 	}
 	if err := run(reweighing(1, 1, 325, 200_000, false, open)); err != nil {
 		t.Fatalf("a re-weighing as PHY writes it: %v", err)
