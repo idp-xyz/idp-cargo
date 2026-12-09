@@ -122,7 +122,8 @@ type PoolCostAsk struct {
 	Method      string
 	Cost        fin.SideInput
 	Reason      string
-	LoadUnitNo  int // since V2.104: one container of the consolidation, 0 the whole consolidation
+	LoadUnitNo  int  // since V2.104: one container of the consolidation, 0 the whole consolidation
+	Loose       bool // since V2.131: the loose cargo of an air consolidation
 }
 
 // RecordPoolCost adds a cost line of the whole consolidation: ORG confirms a creditor it names first (T3).
@@ -138,7 +139,8 @@ func (d Deps) RecordPoolCost(ctx context.Context, c Command, in PoolCostAsk) (Re
 			c.OccurredAt)
 		return err
 	}, func(_ context.Context, pool *fin.ConsolCostPool, p *fin.FinancePolicy) (Receipt, error) {
-		err := pool.RecordCostInUnit(in.ChargeCode, in.Description, in.SupplierRef, in.Method, in.LoadUnitNo, in.Cost, in.Reason, p, c.Scope.ActorID, c.OccurredAt)
+		err := pool.RecordCostInScope(in.ChargeCode, in.Description, in.SupplierRef, in.Method, fin.LineScope{UnitNo: in.LoadUnitNo, Loose: in.Loose}, in.Cost,
+			in.Reason, p, c.Scope.ActorID, c.OccurredAt)
 		return Receipt{Version: len(pool.State().Lines)}, err
 	})
 }
@@ -149,9 +151,9 @@ type RevisePoolCostAsk struct {
 	Expected int
 	Value    fin.SideInput
 	Reason   string
-	// MoveTo names the container the line belongs to from this version on (since V2.104; 0 the whole consolidation);
-	// nil keeps its container.
-	MoveTo *int
+	// MoveTo names the scope the line belongs to from this version on (since V2.104 a container, 0 the whole
+	// consolidation; since V2.131 a ULD or the loose cargo); nil keeps its scope.
+	MoveTo *fin.LineScope
 }
 
 // RevisePoolCost writes the next version of a cost line: ORG confirms a creditor it names (T3).
@@ -175,7 +177,7 @@ func (d Deps) RevisePoolCost(ctx context.Context, c Command, in RevisePoolCostAs
 	}, func(_ context.Context, pool *fin.ConsolCostPool, p *fin.FinancePolicy) (Receipt, error) {
 		var err error
 		if in.MoveTo != nil {
-			err = pool.ReviseCostInUnit(in.LineNo, in.Expected, *in.MoveTo, in.Value, in.Reason, p, c.Scope.ActorID, c.OccurredAt)
+			err = pool.ReviseCostInScope(in.LineNo, in.Expected, *in.MoveTo, in.Value, in.Reason, p, c.Scope.ActorID, c.OccurredAt)
 		} else {
 			err = pool.ReviseCost(in.LineNo, in.Expected, in.Value, in.Reason, p, c.Scope.ActorID, c.OccurredAt)
 		}

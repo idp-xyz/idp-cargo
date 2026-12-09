@@ -1092,6 +1092,11 @@ GitHub Actions, `ubuntu-24.04` runner, workflow `org-pg16-contract.yml`, on ever
   - Finalize waits for PHY's current, settled facts: FUL's evidence of every house current with PHY's, no pieces on a ULD being built or reopened (never counted loose), every ULD's pieces those of its houses on the master, its weighing covering its content, one routing a ULD.
   - The MAWB PDF lists the ULDs (SHIPPER'S LOAD AND COUNT) and each routing's cargo; a master with neither keeps its bytes (template IDP-AWB-V1).
   - Direct writes: a ULD row added to an evidence version or a house entry written earlier.
+- V2.131: stage 5's costs by ULD and by loose cargo (验收标准_阶段5_打板与ULD.md 八.8, 八.8a: the owner's fourteenth decision; 三 3; 六 scenario 1). Migration `fin/000028`.
+  - An air consolidation's pool line may belong to one of its ULDs (`load_unit_no`), divided over the houses' parts on it once its build-up is completed, or to its loose cargo (`loose`), divided over what each house has delivered in closed loose tenders (a loose tender loading or on hold makes it wait); CHARGEABLE measures each house's part, never its whole HAWB (the PMC's BUP 2,400 → 1,371.43 / 1,028.57 by 400 : 300).
+  - PHY reports each house's take-backs per ULD and loose tender (who, when, the cargo's own measures; also of houses that left): a house left a ULD's or the loose cargo's line when it had pieces taken back off it, even loaded loose again, and is attributed there once (its loss or the consolidation's exception cost, under F8), never on another scope's line.
+  - A line apportioned once keeps its scope; a ULD with no cargo left is apportioned whatever its state, its cost borne by the houses that left it (also when emptied before the line was ever apportioned) or credited by the carrier: revised, or released with the carrier's credit note (`CreditVoucher`) and apportioned again at nothing; nothing undecided closes.
+  - Direct writes: the loose cargo outside an air pool or with a unit; an apportioned air line's scope changed; an apportioned ULD or loose line released without a credit note; a share of a ULD or loose line that does not say whether its house is in the scope; a line at nothing with no share that never cost anything.
 
 Bento testkit contracts:
 

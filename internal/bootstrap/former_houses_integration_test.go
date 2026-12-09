@@ -3,6 +3,7 @@
 package bootstrap
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -131,7 +132,7 @@ func TestAHouseTransferredAfterAReworkIsAFormerHouseOfItsConsolidationWithEveryC
 	h := b.FormerHouses[0]
 	want := phyapi.FormerHouse{ShipmentID: "SH-H03", End: phyapi.FormerTransferred, TransferredTo: "C-2", Reason: phyapi.ReasonWrongConsol, EndedBy: "ops-9", EndedAt: d.hours(26),
 		EndedEnteredAt: h.EndedEnteredAt, ReworkFrom: phyapi.ReworkFromEntry, ReworkExecutionID: "X-1", ReworkNo: 1, ReworkUnitNo: 1, ReworkAskedBy: "ops-1"}
-	if h != want || !h.EndedEnteredAt.After(h.EndedAt) {
+	if !reflect.DeepEqual(h, want) || !h.EndedEnteredAt.After(h.EndedAt) { // a sea consolidation: no take-backs per unit (V2.131)
 		t.Fatalf("the former house %+v, want %+v", h, want)
 	}
 	c2, err := d.phy.GetPhysicalCostBasis(d.ctx, phyapi.GetPhysicalCostBasis{TenantID: d.tenant, ConsolidationID: "C-2"})

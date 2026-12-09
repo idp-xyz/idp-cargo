@@ -92,7 +92,7 @@ func (m *Module) ReleaseJobAccrual(ctx context.Context, cmd api.ReleaseJobAccrua
 
 func (m *Module) ReleasePoolAccrual(ctx context.Context, cmd api.ReleasePoolAccrual) (api.Receipt, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).ReleasePoolAccrual(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReleasePoolAccrual,
-		cmd.PoolID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.LineNo, cmd.ExpectedVersion, cmd.Reason)
+		cmd.PoolID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.LineNo, cmd.ExpectedVersion, cmd.Reason, cmd.CreditVoucher)
 	return receipt(r, err)
 }
 

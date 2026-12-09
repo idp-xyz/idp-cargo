@@ -226,6 +226,9 @@ type ReleasePoolAccrual struct {
 	ExpectedVersion  int
 	Reason           string
 	OccurredAt       time.Time
+	// CreditVoucher (since V2.131) is the carrier's credit note: required to release an air consolidation's line of a ULD
+	// or of its loose cargo once apportioned (验收标准 八.8a 4).
+	CreditVoucher string `json:",omitempty"`
 }
 
 // CloseConsolCostPool closes a pool whose costs are final (FIN_POOL_NOT_CLOSABLE otherwise): every line matched final

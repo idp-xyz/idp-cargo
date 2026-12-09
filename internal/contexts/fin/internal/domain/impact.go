@@ -138,7 +138,7 @@ func (p *ConsolCostPool) PreviewChecks(now, after RuleSettings, basis CostBasis,
 	}
 	for _, la := range v.Lines {
 		for _, a := range la.Attributions {
-			f, former := basis.Left(a.ShipmentID)
+			f, former := p.leftOn(la.LineNo, basis, a.ShipmentID)
 			if a.Carried || !former {
 				continue
 			}

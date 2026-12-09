@@ -1005,6 +1005,63 @@ func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment
 	return backs, packs, grams, cubicCm
 }
 
+// UnitTakeBack is what of a house was taken back from the carrier off one execution after its tender (V2.131; 验收标准
+// 八.8 2, 5): the unit it was loaded in (0 for a loose tender), the packs, and their own measures as the reversals
+// record them (the weight weighed when it was, else the line's; the line's volume, unknown when a reversal has none),
+// so that what remains on the unit is never their measure. Packs taken back and loaded again elsewhere still left this
+// unit.
+type UnitTakeBack struct {
+	UnitNo      int
+	ExecutionID LoadExecutionID
+	Packs       int64
+	Grams       int64
+	CubicCm     int64
+	VolumeKnown bool
+	TakenBy     []string  // who recorded the take-backs, in first order (验收标准 八.8a 1: the unit's own record)
+	LastAt      time.Time // the business time of the latest
+}
+
+// HouseUnitTakeBacks are a house's take-backs per execution of the consolidation's executions xs, in unit and
+// execution order; none when nothing of it was taken back.
+func HouseUnitTakeBacks(xs []*LoadExecution, shipment ShipmentID) []UnitTakeBack {
+	var out []UnitTakeBack
+	for _, x := range xs {
+		t := UnitTakeBack{UnitNo: x.state.LoadUnitNo, ExecutionID: x.state.ExecutionID, VolumeKnown: true}
+		for _, r := range x.state.Reversals {
+			if !x.TakenBack(r) || x.state.Lines[r.LineNo-1].ShipmentID != shipment {
+				continue
+			}
+			weight := r.GrossWeight
+			if r.Weighed != (kernel.Quantity{}) {
+				weight = r.Weighed
+			}
+			g, _ := toGrams(weight)
+			cc, ok := toCubicCm(r.Volume)
+			t.Packs, t.Grams, t.CubicCm = t.Packs+r.Packs, t.Grams+g, t.CubicCm+cc
+			t.VolumeKnown = t.VolumeKnown && ok && r.Volume.Amount > 0
+			if !slices.Contains(t.TakenBy, r.By) {
+				t.TakenBy = append(t.TakenBy, r.By)
+			}
+			if r.At.After(t.LastAt) {
+				t.LastAt = r.At
+			}
+		}
+		if t.Packs > 0 {
+			if !t.VolumeKnown {
+				t.CubicCm = 0
+			}
+			out = append(out, t)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b UnitTakeBack) int {
+		if a.UnitNo != b.UnitNo {
+			return a.UnitNo - b.UnitNo
+		}
+		return strings.Compare(string(a.ExecutionID), string(b.ExecutionID))
+	})
+	return out
+}
+
 // lineLive returns a line's live packs, gross weight and volume after its reversals.
 func (x *LoadExecution) lineLive(lineNo int) (packs, weight, volume int64) {
 	line := x.state.Lines[lineNo-1]

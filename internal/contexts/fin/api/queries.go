@@ -582,7 +582,9 @@ type PoolCostVersion struct {
 	Reason           string
 	RecordedAt       time.Time
 	EnteredAt        time.Time
-	LoadUnitNo       int // since V2.104: the container this version belongs to, 0 the whole consolidation
+	LoadUnitNo       int    // since V2.104: the container this version belongs to, 0 the whole consolidation
+	Loose            bool   `json:",omitempty"` // since V2.131: the version belongs to the loose cargo of an air consolidation
+	CreditVoucher    string `json:",omitempty"` // since V2.131: the carrier's credit note its release names
 }
 
 // PoolCostLine is one cost of the whole consolidation: a charge code, the supplier's reference (the MAWB, the
@@ -609,6 +611,9 @@ type PoolCostLine struct {
 	// LoadUnitNo is the container of the consolidation the line belongs to now (since V2.104), 0 the whole consolidation:
 	// its latest version's.
 	LoadUnitNo int
+	// Loose is set when the line belongs to the loose cargo of an air consolidation now (since V2.131); LoadUnitNo may name
+	// an air consolidation's ULD.
+	Loose bool `json:",omitempty"`
 }
 
 // PoolShare is one house job's share of a pool cost line under an apportionment: the basis quantity it was weighted

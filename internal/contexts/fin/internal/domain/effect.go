@@ -292,7 +292,7 @@ func (p *ConsolCostPool) houseEffects(houses []HouseEffect, reasons []ReasonEffe
 		for _, live := range basis.Houses {
 			h.Live = h.Live || live.ShipmentID == shipment
 		}
-		f, former := basis.Left(shipment)
+		f, former := p.leftOn(nl.LineNo, basis, shipment)
 		h.Former = former
 		houses = append(houses, h)
 		r := ReasonEffect{LineNo: nl.LineNo, ShipmentID: shipment, Former: former, End: f.End, EndReason: f.Reason, EndedBy: f.EndedBy, EndedAt: f.EndedAt,

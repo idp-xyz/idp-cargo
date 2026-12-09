@@ -58,6 +58,14 @@ func TestPacksAreTakenBackFromAULDTheAirlineHolds(t *testing.T) {
 	if u, _ := x1.CompletedULD(); u.WeightCovers {
 		t.Fatal("the master takes a weighing that packs came off after")
 	}
+	// V2.131 (八.8 2): FIN reads them off the PMC's unit, at their own weight, not at what remains on it
+	if got := HouseUnitTakeBacks([]*LoadExecution{d.xs["X-2"], x1}, "SH-1"); len(got) != 1 || got[0].UnitNo != 1 || got[0].Packs != 2 ||
+		got[0].Grams != 700_000 || got[0].ExecutionID != "X-1" {
+		t.Fatalf("SH-1's take-backs by unit: %+v", got)
+	}
+	if got := HouseUnitTakeBacks([]*LoadExecution{d.xs["X-2"], x1}, "SH-2"); len(got) != 0 {
+		t.Fatalf("SH-2 had nothing taken back: %+v", got)
+	}
 	check := CheckLoadPlan(d.input(bk1, nil))
 	blocked(t, check, "packs were taken back from the ULD of unit 1, which the airline holds: its re-weighing is recorded",
 		"house SH-1: 2 of its 6 packs are on no ULD and not loose")

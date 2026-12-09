@@ -961,6 +961,11 @@ type HouseCostBasis struct {
 	// Units is what of the house is loaded in each load unit, in unit order: one entry for every unit whose stuffing
 	// holds live packs of the house. A house loaded only by tenders has none.
 	Units []HouseUnitLoad
+	// UnitTakeBacks (V2.131) are the house's take-backs per execution, in an air consolidation: FIN's lines of one ULD and
+	// of the loose cargo read what came off their own scope. Empty when nothing was taken back.
+	UnitTakeBacks []HouseUnitTakeBack `json:",omitempty"`
+	// LooseLoads (V2.131) are the house's packs in each loose tender of an air consolidation, in execution order.
+	LooseLoads []HouseLooseLoad `json:",omitempty"`
 }
 
 // HouseTakenBack is what of a live house was taken back from the carrier after the tenders (V2.113): the packs, their
@@ -1005,6 +1010,30 @@ type HouseUnloadedBy struct {
 type HouseUnitLoad struct {
 	UnitNo            int
 	ExecutionID       string
+	LoadedPacks       int64
+	LoadedGrossWeight kernel.Quantity
+	LoadedVolume      kernel.Quantity
+}
+
+// HouseUnitTakeBack is what of a house was taken back from the carrier off one execution of an air consolidation
+// (V2.131; 验收标准 八.8 2, 5): the unit (0 for a loose tender), the execution, the packs and their own weight (GRM) and
+// volume (CMQ; zero when a reversal records none), as loaded: never what remains on the unit.
+type HouseUnitTakeBack struct {
+	UnitNo      int
+	ExecutionID string
+	Packs       int64
+	GrossWeight kernel.Quantity
+	Volume      kernel.Quantity
+	TakenBy     []string  // who recorded them (八.8a 1)
+	LastAt      time.Time // the business time of the latest
+}
+
+// HouseLooseLoad is what of a house is loaded in one loose tender of an air consolidation (V2.131; 验收标准 八.8 1, 八.8a 3):
+// the tender, its state (only a CLOSED tender has delivered its cargo; one still loading or on hold makes the loose cargo's
+// cost wait), and the house's live packs, weight and volume in it.
+type HouseLooseLoad struct {
+	ExecutionID       string
+	State             string
 	LoadedPacks       int64
 	LoadedGrossWeight kernel.Quantity
 	LoadedVolume      kernel.Quantity
@@ -1079,6 +1108,9 @@ type FormerHouse struct {
 	ReworkNo          int
 	ReworkUnitNo      int
 	ReworkAskedBy     string
+	// UnitTakeBacks (V2.131) are what of the house was taken back per unit before it left, in an air consolidation: a line
+	// of a ULD emptied before it was ever apportioned is borne by the houses that left it (验收标准 八.8 3).
+	UnitTakeBacks []HouseUnitTakeBack `json:",omitempty"`
 }
 
 // GivenUpStuffing is a stuffing of the consolidation in state CANCELLED (given up with no packs left) that has at least

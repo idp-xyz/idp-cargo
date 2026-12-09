@@ -109,6 +109,36 @@ type HouseFacts struct {
 	// of its air consolidation: the part of a share for them is a former share (takenBackPart). The loaded measures are
 	// already without them.
 	TakenBack *TakenBackFacts
+	// ULDs (since V2.131) are what of the house is loaded on each ULD of an air consolidation, in unit order: a line of
+	// one ULD reads them (验收标准 八.8 1). Units stay the containers', which the container methods read.
+	ULDs []HouseUnitFacts
+	// UnitTakeBacks (since V2.131) are the house's take-backs per unit it came off (0: loose tenders), with their own
+	// measures: a line of one ULD, or of the loose cargo, reads what came off its own scope (八.8 2, 5).
+	UnitTakeBacks []UnitTakeBackFacts
+	// LooseLoads (since V2.131) are the house's packs in each loose tender of an air consolidation: a line of the loose
+	// cargo reads the delivered ones (八.8 1, 八.8a 3).
+	LooseLoads []LooseLoadFacts
+}
+
+// UnitTakeBackFacts is what of a house was taken back from the carrier off one unit (0: loose tenders) of an air
+// consolidation, as loaded: the packs, their weight and volume (zero when not known).
+type UnitTakeBackFacts struct {
+	UnitNo      int
+	Packs       int64
+	GrossWeight kernel.Quantity
+	Volume      kernel.Quantity
+	TakenBy     []string  // who recorded them (八.8a 1: the unit's own record)
+	LastAt      time.Time // the business time of the latest
+}
+
+// LooseLoadFacts is what of a house is loaded in one loose tender of an air consolidation (since V2.131): the tender, its
+// state, the house's live packs, weight and volume in it. Only a CLOSED tender has delivered its cargo (八.8a 3).
+type LooseLoadFacts struct {
+	ExecutionID       string
+	State             string
+	LoadedPacks       int64
+	LoadedGrossWeight kernel.Quantity
+	LoadedVolume      kernel.Quantity
 }
 
 // TakenBackFacts is what PHY reports taken back from the carrier of a live house (since V2.113): the packs, their gross
@@ -200,6 +230,8 @@ type FormerHouseFacts struct {
 	ReworkNo          int
 	ReworkUnitNo      int
 	ReworkAskedBy     string
+	// UnitTakeBacks (since V2.131) are what of the house was taken back per unit before it left, in an air consolidation.
+	UnitTakeBacks []UnitTakeBackFacts
 }
 
 // GivenUpStuffingFacts is a stuffing of the consolidation given up after a rework, with its reworks as PHY reads them
@@ -225,6 +257,9 @@ type CostBasis struct {
 	PackingLists           []UnitPackingListFacts
 	FormerHouses           []FormerHouseFacts
 	GivenUpStuffings       []GivenUpStuffingFacts
+	// ULDUnits (since V2.131) are an air consolidation's ULDs not removed, in unit order: a ULD is CLOSED once its
+	// build-up is completed, when who is on it is known (八.6e 2).
+	ULDUnits []LoadUnitFacts
 }
 
 // UnitsInRework is the numbers of the load units whose stuffing is in REWORK, in order, each once.
@@ -261,7 +296,38 @@ type PoolCostVersion struct {
 	// LoadUnitNo is the container of the consolidation this version of the line belongs to (since V2.104), 0 for the whole
 	// consolidation: a line of one container is divided over the houses loaded in it, by what each has in it. A version
 	// carries it so that moving a line to another container is a revision with a reason, and supersedes its previews.
+	// Since V2.131 it may name an air consolidation's ULD.
 	LoadUnitNo int
+	// Loose (since V2.131) is set when the version belongs to the loose cargo of an air consolidation: divided over what
+	// each house has loaded in loose tenders (验收标准 八.8 1). It names no load unit.
+	Loose bool
+	// CreditVoucher (since V2.131) is the carrier's credit note a release names: releasing an air consolidation's line of a
+	// ULD or of its loose cargo once apportioned is the carrier's credit (八.8a 4).
+	CreditVoucher string
+}
+
+// Scope is what the version belongs to.
+func (v PoolCostVersion) Scope() LineScope { return LineScope{UnitNo: v.LoadUnitNo, Loose: v.Loose} }
+
+// LineScope is what of the consolidation a pool line belongs to (since V2.131; 验收标准 八.8 1): the whole consolidation
+// (the zero value, CONSOL), one load unit (a sea container, since V2.104, or an air ULD), or the loose cargo of an air
+// consolidation (LOOSE).
+type LineScope struct {
+	UnitNo int
+	Loose  bool
+}
+
+// part says whether the scope is a part of the consolidation's cargo, not all of it.
+func (s LineScope) part() bool { return s.UnitNo > 0 || s.Loose }
+
+func (s LineScope) String() string {
+	switch {
+	case s.Loose:
+		return "the loose cargo"
+	case s.UnitNo > 0:
+		return fmt.Sprintf("load unit %d", s.UnitNo)
+	}
+	return "the whole consolidation"
 }
 
 // MaxLoadUnitNo is the highest container number a cost line may name.
@@ -291,6 +357,14 @@ func (l PoolCostLine) LoadUnitNo() int {
 		return 0
 	}
 	return l.Versions[len(l.Versions)-1].LoadUnitNo
+}
+
+// Scope is what the line belongs to now (its latest version's, since V2.131).
+func (l PoolCostLine) Scope() LineScope {
+	if len(l.Versions) == 0 {
+		return LineScope{}
+	}
+	return l.Versions[len(l.Versions)-1].Scope()
 }
 
 // Share is one house job's share of a pool cost line under an apportionment: the basis quantity it was weighted by
@@ -326,7 +400,7 @@ type UnitMove struct{ To []int }
 // unitsOf is the containers a house has packs loaded in, in unit order (empty, not nil, when none).
 func unitsOf(h HouseFacts) []int {
 	out := []int{}
-	for _, u := range h.Units {
+	for _, u := range append(slices.Clone(h.Units), h.ULDs...) { // an air consolidation's ULDs too (since V2.131)
 		if u.LoadedPacks > 0 {
 			out = append(out, u.UnitNo)
 		}
@@ -629,31 +703,39 @@ func (p *ConsolCostPool) costVersion(no int, in SideInput, reason string, conv C
 // comes later); the creditor may not be known yet. Method is the line's default apportionment method.
 func (p *ConsolCostPool) RecordCost(code, description, supplierRef, method string, in SideInput, reason string, conv Converter, by string,
 	at time.Time) error {
-	return p.RecordCostInUnit(code, description, supplierRef, method, 0, in, reason, conv, by, at)
+	return p.RecordCostInScope(code, description, supplierRef, method, LineScope{}, in, reason, conv, by, at)
 }
 
 // unitRefusal refuses a container number a line of this pool cannot carry with this method (since V2.104): the
 // container of a sea LCL consolidation in the forwarder's own containers, numbered from 1, and not divided by
 // CONTAINER_COUNT or TEU, which within one container give every house the same share.
-func (p *ConsolCostPool) unitRefusal(unitNo int, method string) error {
+func (p *ConsolCostPool) scopeRefusal(s LineScope, method string) error {
 	switch {
-	case unitNo == 0:
+	case s.UnitNo < 0 || s.UnitNo > MaxLoadUnitNo || (s.Loose && s.UnitNo != 0):
+		return fmt.Errorf("%w: a cost line belongs to the whole consolidation (0), to one of its load units, numbered 1 to %d, or to its loose cargo", ErrInvalid,
+			MaxLoadUnitNo)
+	case !s.part():
 		return nil
-	case unitNo < 0 || unitNo > MaxLoadUnitNo:
-		return fmt.Errorf("%w: a cost line belongs to the whole consolidation (0) or to one of its containers, numbered 1 to %d", ErrInvalid, MaxLoadUnitNo)
-	case p.state.Mode != PoolModeSeaLCL:
-		return fmt.Errorf("%w: a cost line belongs to one container only in a sea LCL consolidation in the forwarder's own containers; record it for the whole consolidation (container 0)",
-			ErrInvalid)
+	case s.Loose && p.state.Mode != PoolModeAir:
+		return fmt.Errorf("%w: a cost line belongs to the loose cargo only in an air consolidation", ErrInvalid)
 	case method == MethodContainerCount || method == MethodTEU:
-		return fmt.Errorf("%w: a cost line of container %d is not divided by %s, which within one container gives every house the same share; divide it by SHIPMENT for equal shares, or by CHARGEABLE, GROSS_WEIGHT, VOLUME or PIECES",
-			ErrInvalid, unitNo, method)
+		return fmt.Errorf("%w: a cost line of %s is not divided by %s, which within it gives every house the same share; divide it by SHIPMENT for equal shares, or by CHARGEABLE, GROSS_WEIGHT, VOLUME or PIECES",
+			ErrInvalid, s, method)
 	}
 	return nil
 }
 
-// RecordCostInUnit is RecordCost for a line of one container of the consolidation (since V2.104; 0 is the whole
-// consolidation). Only the houses loaded in that container take part in its apportionments.
+// RecordCostInUnit is RecordCost for a line of one load unit of the consolidation (since V2.104; 0 is the whole
+// consolidation). Only the houses loaded in that unit take part in its apportionments.
 func (p *ConsolCostPool) RecordCostInUnit(code, description, supplierRef, method string, unitNo int, in SideInput, reason string, conv Converter,
+	by string, at time.Time) error {
+	return p.RecordCostInScope(code, description, supplierRef, method, LineScope{UnitNo: unitNo}, in, reason, conv, by, at)
+}
+
+// RecordCostInScope is RecordCost for a line of a scope of the consolidation (since V2.131; 验收标准 八.8 1): the whole
+// consolidation, one load unit (a sea container or an air ULD), or an air consolidation's loose cargo. Only the houses
+// with cargo in the scope take part in its apportionments, by what each has there.
+func (p *ConsolCostPool) RecordCostInScope(code, description, supplierRef, method string, scope LineScope, in SideInput, reason string, conv Converter,
 	by string, at time.Time) error {
 	if err := p.open(by, at); err != nil {
 		return err
@@ -664,14 +746,14 @@ func (p *ConsolCostPool) RecordCostInUnit(code, description, supplierRef, method
 	case !validLineMethod(method):
 		return fmt.Errorf("%w: apportionment method %q", ErrInvalid, method)
 	}
-	if err := p.unitRefusal(unitNo, method); err != nil {
+	if err := p.scopeRefusal(scope, method); err != nil {
 		return err
 	}
 	v, err := p.costVersion(1, in, "", conv, by, at)
 	if err != nil {
 		return err
 	}
-	v.LoadUnitNo = unitNo
+	v.LoadUnitNo, v.Loose = scope.UnitNo, scope.Loose
 	line := PoolCostLine{No: len(p.state.Lines) + 1, ChargeCode: code, Description: description, SupplierRef: supplierRef, Method: method,
 		By: by, At: at.UTC(), Versions: []PoolCostVersion{v}}
 	p.state.Lines = append(p.state.Lines, line)
@@ -719,17 +801,24 @@ func (p *ConsolCostPool) RecordEstimate(basisID string, lines []EstimateLine, me
 // once creditor invoices consume part of it, the new version stays in their currency and not below what they consume.
 // The line stays in its container.
 func (p *ConsolCostPool) ReviseCost(lineNo, expected int, in SideInput, reason string, conv Converter, by string, at time.Time) error {
-	unitNo := 0
+	var scope LineScope
 	if lineNo >= 1 && lineNo <= len(p.state.Lines) {
-		unitNo = p.state.Lines[lineNo-1].LoadUnitNo()
+		scope = p.state.Lines[lineNo-1].Scope()
 	}
-	return p.ReviseCostInUnit(lineNo, expected, unitNo, in, reason, conv, by, at)
+	return p.ReviseCostInScope(lineNo, expected, scope, in, reason, conv, by, at)
 }
 
 // ReviseCostInUnit is ReviseCost that also names the container the line belongs to from this version on (since V2.104;
 // 0 is the whole consolidation): moving a line to another container, or to the whole consolidation, is a revision with
 // a reason, so that the line has to be apportioned again.
 func (p *ConsolCostPool) ReviseCostInUnit(lineNo, expected, unitNo int, in SideInput, reason string, conv Converter, by string, at time.Time) error {
+	return p.ReviseCostInScope(lineNo, expected, LineScope{UnitNo: unitNo}, in, reason, conv, by, at)
+}
+
+// ReviseCostInScope is ReviseCost that also names the scope the line belongs to from this version on (since V2.131). An
+// air consolidation's line apportioned once keeps its scope (验收标准 八.8 3: a ULD's cost is not moved to the whole
+// consolidation, or elsewhere, to close the pool): it is corrected by releasing it with a reason and recording another.
+func (p *ConsolCostPool) ReviseCostInScope(lineNo, expected int, scope LineScope, in SideInput, reason string, conv Converter, by string, at time.Time) error {
 	if err := p.open(by, at); err != nil {
 		return err
 	}
@@ -737,8 +826,12 @@ func (p *ConsolCostPool) ReviseCostInUnit(lineNo, expected, unitNo int, in SideI
 		return fmt.Errorf("%w: a revision names a cost line of the pool and a reason", ErrInvalid)
 	}
 	line := &p.state.Lines[lineNo-1]
-	if err := p.unitRefusal(unitNo, line.Method); err != nil {
+	if err := p.scopeRefusal(scope, line.Method); err != nil {
 		return err
+	}
+	if now := line.Scope(); scope != now && p.state.Mode == PoolModeAir && p.apportionedOnce(lineNo) {
+		return fmt.Errorf("%w: cost line %d of %s has been apportioned and keeps its scope (验收标准 八.8 3); release it with a reason and record the cost for %s",
+			ErrInvalid, lineNo, now, scope)
 	}
 	if expected != len(line.Versions) {
 		return fmt.Errorf("%w: cost line %d is at version %d", ErrCostVersion, lineNo, len(line.Versions))
@@ -755,7 +848,7 @@ func (p *ConsolCostPool) ReviseCostInUnit(lineNo, expected, unitNo int, in SideI
 	if err != nil {
 		return err
 	}
-	v.LoadUnitNo = unitNo
+	v.LoadUnitNo, v.Loose = scope.UnitNo, scope.Loose
 	line.Versions = append(line.Versions, v)
 	p.record(eventPoolCostRevised, at, lineNo)
 	return nil
@@ -765,13 +858,24 @@ func (p *ConsolCostPool) ReviseCostInUnit(lineNo, expected, unitNo int, in SideI
 // command is authorized on its own): the next version is RELEASED with amount zero in the line's currency, and the
 // line's cost is what invoices matched. A line matched final or released already is refused.
 func (p *ConsolCostPool) ReleaseCost(lineNo, expected int, reason string, by string, at time.Time) error {
+	return p.ReleaseCostCredited(lineNo, expected, reason, "", by, at)
+}
+
+// ReleaseCostCredited is ReleaseCost naming the carrier's credit note (since V2.131): an air consolidation's line of a ULD
+// or of its loose cargo apportioned once is released only as the carrier's credit, with its voucher (验收标准 八.8a 4: a
+// ULD's cost is not released to be recorded again for the whole consolidation).
+func (p *ConsolCostPool) ReleaseCostCredited(lineNo, expected int, reason, voucher string, by string, at time.Time) error {
 	if err := p.open(by, at); err != nil {
 		return err
 	}
-	if lineNo < 1 || lineNo > len(p.state.Lines) || !text(reason) {
+	if lineNo < 1 || lineNo > len(p.state.Lines) || !text(reason) || (voucher != "" && !text(voucher)) {
 		return fmt.Errorf("%w: a release names a cost line of the pool and a reason", ErrInvalid)
 	}
 	line := &p.state.Lines[lineNo-1]
+	if s := line.Scope(); p.state.Mode == PoolModeAir && s.part() && p.apportionedOnce(lineNo) && voucher == "" {
+		return fmt.Errorf("%w: cost line %d of %s has been apportioned: releasing it is the carrier's credit (验收标准 八.8a 4); name its credit note", ErrInvalid,
+			lineNo, s)
+	}
 	if expected != len(line.Versions) {
 		return fmt.Errorf("%w: cost line %d is at version %d", ErrCostVersion, lineNo, len(line.Versions))
 	}
@@ -780,7 +884,8 @@ func (p *ConsolCostPool) ReleaseCost(lineNo, expected int, reason string, by str
 	}
 	last := line.Versions[len(line.Versions)-1]
 	v := PoolCostVersion{No: expected + 1, CreditorPartyID: last.CreditorPartyID, CreditorRevision: last.CreditorRevision,
-		Amount: kernel.Money{Currency: last.Amount.Currency}, Status: StatusReleased, Reason: reason, By: by, At: at.UTC(), LoadUnitNo: last.LoadUnitNo}
+		Amount: kernel.Money{Currency: last.Amount.Currency}, Status: StatusReleased, Reason: reason, By: by, At: at.UTC(), LoadUnitNo: last.LoadUnitNo,
+		Loose: last.Loose, CreditVoucher: voucher}
 	line.Versions = append(line.Versions, v)
 	p.pending = append(p.pending, Event{Type: eventAccrualReleased, At: at.UTC(), TenantID: p.state.TenantID, SubjectID: p.state.PoolID,
 		LegalEntityID: p.state.LegalEntityID, Version: v.No, ShipmentID: p.state.ConsolidationID, LineNo: lineNo})
@@ -870,7 +975,7 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 	// consolidation is not loaded. A line of one container (since V2.104) takes the houses loaded in it, by what each has
 	// in it, and needs the container sealed: finance may leave houses of the container out, and no other house takes part.
 	leftOut := map[int]map[string]bool{}
-	inUnit := map[int]map[string]HouseFacts{} // per line of one container, the houses loaded in it, with their facts in it
+	inUnit := map[int]map[string]HouseFacts{} // per line of a part (a unit or the loose cargo), the houses in it, with their facts in it
 	stage := BasisActual
 	for _, no := range lineNos {
 		line := p.state.Lines[no-1]
@@ -878,16 +983,16 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 		if in.Method != "" {
 			method = in.Method
 		}
-		if unitNo := line.LoadUnitNo(); unitNo > 0 {
-			if err := p.unitRefusal(unitNo, method); err != nil {
+		if scope := line.Scope(); scope.part() {
+			if err := p.scopeRefusal(scope, method); err != nil {
 				return Apportionment{}, err
 			}
-			if err := unitBasisRefusal(basis, no, unitNo); err != nil {
+			if err := scopeBasisRefusal(basis, no, scope); err != nil {
 				return Apportionment{}, err
 			}
 			inUnit[no] = map[string]HouseFacts{}
 			for _, h := range houses {
-				if f, ok := unitFacts(h, unitNo); ok {
+				if f, ok := scopeFacts(h, scope); ok {
 					inUnit[no][h.ShipmentID] = f
 				}
 			}
@@ -905,7 +1010,7 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 				}
 			}
 			if len(inUnit[no]) > 0 && len(out) == len(inUnit[no]) {
-				return Apportionment{}, fmt.Errorf("%w: every house loaded in container %d is left out of line %d; leave fewer out, or ask for all", ErrInvalid, unitNo, no)
+				return Apportionment{}, fmt.Errorf("%w: every house loaded in %s is left out of line %d; leave fewer out, or ask for all", ErrInvalid, scope, no)
 			}
 			leftOut[no] = out
 			continue
@@ -977,7 +1082,8 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 				}
 				la.Reason = in.Reason
 			}
-			if len(la.Attributions) == 0 && remainder == 0 {
+			if _, held, apportioned := p.SharesOfLine(no); len(la.Attributions) == 0 && remainder == 0 && (!apportioned || held.Amount == 0 && held.Local == 0) {
+				// one in force at another amount (the carrier credited it all, 八.8 3) is replaced by this one at nothing
 				return Apportionment{}, fmt.Errorf("%w: cost line %d costs nothing and no house is live: it needs no apportionment and does not hold back the close; "+
 					"preview the other lines", ErrInvalid, no)
 			}
@@ -1030,7 +1136,9 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 		}
 		k := 0 // the next house that takes part
 		for i, h := range houses {
-			share := Share{No: i + 1, ShipmentID: h.ShipmentID, JobID: jobs[i], TakenBack: takenBackQuantity(method, p.state.Mode, rule, h)}
+			// what was taken back off the line's scope (since V2.131; the whole house's for a line of the whole consolidation)
+			share := Share{No: i + 1, ShipmentID: h.ShipmentID, JobID: jobs[i], TakenBack: takenBackQuantity(method, p.state.Mode, rule,
+				scopeView(h, line.Scope()))}
 			takes := !notUsed[h.ShipmentID]
 			if unitLine {
 				_, in := inUnit[no][h.ShipmentID]
@@ -1097,7 +1205,15 @@ func (p *ConsolCostPool) inForceForItsUnit(lineNo int) bool {
 	if !ok {
 		return true
 	}
-	return la.LineVersion >= 1 && la.LineVersion <= len(line.Versions) && line.Versions[la.LineVersion-1].LoadUnitNo == line.LoadUnitNo()
+	return la.LineVersion >= 1 && la.LineVersion <= len(line.Versions) && line.Versions[la.LineVersion-1].Scope() == line.Scope()
+}
+
+// scopeText names where a line belongs (since V2.131): a container's words for a unit, as before.
+func scopeText(s LineScope) string {
+	if s.Loose {
+		return s.String()
+	}
+	return unitText(s.UnitNo)
 }
 
 // unitText names where a line belongs: the whole consolidation, or one of its containers.
@@ -1121,6 +1237,218 @@ func unitFacts(h HouseFacts, unitNo int) (HouseFacts, bool) {
 		}
 	}
 	return HouseFacts{}, false
+}
+
+// scopeOfLine is the scope the line belongs to now (since V2.131); the whole consolidation for a line the pool has not.
+func (p *ConsolCostPool) scopeOfLine(lineNo int) LineScope {
+	if lineNo < 1 || lineNo > len(p.state.Lines) {
+		return LineScope{}
+	}
+	return p.state.Lines[lineNo-1].Scope()
+}
+
+// takenBackOn is what PHY reports taken back of a live house off the line's scope (since V2.131; 八.8a 1): off its ULD,
+// or off loose tenders, at the cargo's own measures, by its own record; the house's whole for a line of the whole
+// consolidation (V2.113). Nil when nothing.
+func (p *ConsolCostPool) takenBackOn(lineNo int, basis CostBasis, shipment string) *TakenBackFacts {
+	for _, h := range basis.Houses {
+		if h.ShipmentID == shipment {
+			return scopeTakenBack(h, p.scopeOfLine(lineNo))
+		}
+	}
+	return nil
+}
+
+// leftOn is basis.Left for one line (since V2.131): a house that left the consolidation, or one with pieces taken back
+// off the line's scope (a take-back off another ULD, or off loose tenders, is not this line's).
+func (p *ConsolCostPool) leftOn(lineNo int, basis CostBasis, shipment string) (FormerHouseFacts, bool) {
+	if f, ok := basis.Former(shipment); ok {
+		return f, true
+	}
+	if t := p.takenBackOn(lineNo, basis, shipment); t != nil {
+		return FormerHouseFacts{ShipmentID: shipment, End: EndTakenBack, EndedBy: t.CutBy, EndedAt: t.LastAt}, true
+	}
+	return FormerHouseFacts{}, false
+}
+
+// apportionedOnce says whether an apportionment of the pool divided the line (since V2.131).
+func (p *ConsolCostPool) apportionedOnce(lineNo int) bool {
+	for _, a := range p.state.Apportionments {
+		for _, la := range a.Lines {
+			if la.LineNo == lineNo {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// scopeFacts is a house's facts in a part of the consolidation (since V2.131; 验收标准 八.8 1): in one load unit (a sea
+// container's stuffing, or an air ULD's build-up), or in the loose cargo (what it has loaded in loose tenders: its
+// loaded measures less its parts in units), with what was taken back off that part; and whether it has packs there.
+// The whole consolidation is the house itself.
+func scopeFacts(h HouseFacts, s LineScope) (HouseFacts, bool) {
+	switch {
+	case s.Loose:
+		return looseFacts(h)
+	case s.UnitNo > 0:
+		if f, ok := unitFacts(h, s.UnitNo); ok {
+			return f, true
+		}
+		for _, u := range h.ULDs {
+			if u.UnitNo == s.UnitNo && u.LoadedPacks > 0 {
+				f := h
+				f.Packs, f.GrossWeight, f.Volume = u.LoadedPacks, u.LoadedGrossWeight, u.LoadedVolume
+				f.LoadedPacks, f.LoadedGrossWeight, f.LoadedVolume = u.LoadedPacks, u.LoadedGrossWeight, u.LoadedVolume
+				f.Units, f.ULDs, f.TakenBack = nil, []HouseUnitFacts{u}, scopeTakenBack(h, s)
+				return f, true
+			}
+		}
+		return HouseFacts{}, false
+	}
+	return h, true
+}
+
+// looseFacts is what a house has delivered loose in an air consolidation: its packs in loose tenders that are CLOSED
+// (八.8 1, 八.8a 3: cargo unloaded from a ULD and awaiting, held, still loading or taken back is not loose).
+func looseFacts(h HouseFacts) (HouseFacts, bool) {
+	var packs, g, cc int64
+	volumeKnown := true
+	for _, l := range h.LooseLoads {
+		if l.State != LoadUnitClosed || l.LoadedPacks < 1 {
+			continue
+		}
+		lg, _ := grams(l.LoadedGrossWeight)
+		lc, err := cubicCm(l.LoadedVolume)
+		packs, g, cc = packs+l.LoadedPacks, g+lg, cc+lc
+		volumeKnown = volumeKnown && err == nil && l.LoadedVolume.Amount > 0
+	}
+	if packs < 1 {
+		return HouseFacts{}, false
+	}
+	f := h
+	f.Units, f.ULDs, f.LooseLoads, f.TakenBack = nil, nil, nil, scopeTakenBack(h, LineScope{Loose: true})
+	f.Packs, f.LoadedPacks = packs, packs
+	f.GrossWeight, f.LoadedGrossWeight, f.Volume, f.LoadedVolume = kernel.Quantity{}, kernel.Quantity{}, kernel.Quantity{}, kernel.Quantity{}
+	if g > 0 {
+		f.GrossWeight = kernel.Quantity{Unit: "GRM", Amount: g}
+		f.LoadedGrossWeight = f.GrossWeight
+	}
+	if volumeKnown && cc > 0 {
+		f.Volume = kernel.Quantity{Unit: "CMQ", Amount: cc}
+		f.LoadedVolume = f.Volume
+	}
+	return f, true
+}
+
+// scopeView is the house as a line of its scope sees it, also when it has nothing left there (its take-backs off the
+// part are then what it had): what takenBackQuantity measures against (since V2.131).
+func scopeView(h HouseFacts, s LineScope) HouseFacts {
+	if !s.part() {
+		return h
+	}
+	if f, ok := scopeFacts(h, s); ok {
+		return f
+	}
+	f := h
+	f.Packs, f.LoadedPacks = 0, 0
+	f.GrossWeight, f.LoadedGrossWeight, f.Volume, f.LoadedVolume = kernel.Quantity{}, kernel.Quantity{}, kernel.Quantity{}, kernel.Quantity{}
+	f.Units, f.ULDs, f.TakenBack = nil, nil, scopeTakenBack(h, s)
+	return f
+}
+
+// scopeTakenBack is what of the house was taken back off the scope (since V2.131; 八.8 2, 5): off its unit, or off
+// loose tenders, at the cargo's own measures; the house's whole take-back for the whole consolidation. Nil when none.
+func scopeTakenBack(h HouseFacts, s LineScope) *TakenBackFacts {
+	if !s.part() {
+		return h.TakenBack
+	}
+	var t TakenBackFacts
+	var g, cc int64
+	volumeKnown := true
+	for _, b := range h.UnitTakeBacks {
+		if (s.Loose && b.UnitNo == 0) || (!s.Loose && b.UnitNo == s.UnitNo) {
+			bg, _ := grams(b.GrossWeight)
+			bc, err := cubicCm(b.Volume)
+			t.Packs, g, cc = t.Packs+b.Packs, g+bg, cc+bc
+			volumeKnown = volumeKnown && err == nil && b.Volume.Amount > 0
+			for _, by := range b.TakenBy { // the scope's own record: who, and when the latest (八.8a 1)
+				if !slices.Contains(t.TakenBy, by) {
+					t.TakenBy = append(t.TakenBy, by)
+				}
+			}
+			if b.LastAt.After(t.LastAt) {
+				t.LastAt = b.LastAt.UTC()
+			}
+		}
+	}
+	if t.Packs == 0 {
+		return nil
+	}
+	t.GrossWeight = kernel.Quantity{Unit: "GRM", Amount: g}
+	if volumeKnown {
+		t.Volume = kernel.Quantity{Unit: "CMQ", Amount: cc}
+	}
+	if h.TakenBack != nil { // the cut to what flew is the house's
+		t.CutBy, t.CutAt = h.TakenBack.CutBy, h.TakenBack.CutAt
+	}
+	return &t
+}
+
+// scopeBasisRefusal refuses to divide a line of a part of the consolidation until PHY's basis knows what is there
+// (since V2.131): a sea container sealed (unitBasisRefusal); an air ULD's build-up completed (八.6e 2); the loose cargo
+// of an air consolidation as loaded.
+func scopeBasisRefusal(basis CostBasis, lineNo int, s LineScope) error {
+	switch {
+	case !s.part():
+		return nil
+	case s.Loose && basis.Kind != "AIR_CONSOL":
+		return fmt.Errorf("%w: line %d belongs to the loose cargo, and consolidation %s is %s, not an air consolidation", ErrInvalid, lineNo, basis.ConsolidationID,
+			basis.Kind)
+	case s.Loose:
+		for _, h := range basis.Houses { // 八.8a 3: the loose cargo's cost waits for its delivery
+			for _, l := range h.LooseLoads {
+				if l.LoadedPacks > 0 && l.State != LoadUnitClosed {
+					return fmt.Errorf("%w: line %d belongs to the loose cargo, and loose tender %s, with packs of house %s, is %s, not delivered: the loose "+
+						"cargo's cost waits for its delivery; apportion the other lines (name them)", ErrPoolNoBasis, lineNo, l.ExecutionID, h.ShipmentID, l.State)
+				}
+			}
+		}
+		return nil
+	case basis.Kind == "AIR_CONSOL" && !slices.ContainsFunc(basis.Houses, func(h HouseFacts) bool { _, in := scopeFacts(h, s); return in }) &&
+		cargoLeft(basis, s):
+		// 八.8a 2: a ULD whose cargo left it, none left on it, in whatever state: its cost is credited or borne by who left it. A
+		// ULD never built, or a unit the consolidation never had, is refused below (the check of V2.131's corrections)
+		return nil
+	case basis.Kind == "AIR_CONSOL":
+		k := slices.IndexFunc(basis.ULDUnits, func(u LoadUnitFacts) bool { return u.UnitNo == s.UnitNo })
+		switch {
+		case k < 0:
+			return fmt.Errorf("%w: line %d belongs to ULD %d, which consolidation %s does not have; release the line with a reason and record it for one of its ULDs",
+				ErrInvalid, lineNo, s.UnitNo, basis.ConsolidationID)
+		case basis.ULDUnits[k].Status != LoadUnitClosed:
+			return fmt.Errorf("%w: line %d belongs to ULD %d, which is %s and not completed: who is on it is known once its build-up is completed; complete it first, or apportion the other lines (name them)",
+				ErrPoolNoBasis, lineNo, s.UnitNo, basis.ULDUnits[k].Status)
+		}
+		return nil
+	}
+	return unitBasisRefusal(basis, lineNo, s.UnitNo)
+}
+
+// cargoLeft says whether cargo was taken back off the scope: some live house, or one that left the consolidation, has a
+// take-back off it (since V2.131).
+func cargoLeft(basis CostBasis, s LineScope) bool {
+	for _, h := range basis.Houses {
+		if scopeTakenBack(h, s) != nil {
+			return true
+		}
+	}
+	for _, f := range basis.FormerHouses {
+		if scopeTakenBack(HouseFacts{ShipmentID: f.ShipmentID, UnitTakeBacks: f.UnitTakeBacks}, s) != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // unitBasisRefusal refuses to divide a line of one container until PHY's basis has that container sealed (since
@@ -1604,6 +1932,11 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 	case la.Amount != cost || la.Local != local:
 		return pendingLineNotApportioned, fmt.Errorf("%w: cost line %d was apportioned at %d (%d local); its final cost is %d (%d local)", ErrPoolNotClosable, l.No, la.Amount,
 			la.Local, cost, local)
+	case (la.ToAllocate != 0 || la.ToAllocateLocal != 0) && l.Scope().part() && p.state.Mode == PoolModeAir:
+		// 八.8 3: a ULD's cost, or the loose cargo's, stays there; it is credited by the carrier or borne by the houses that left
+		return pendingToBeAllocated, fmt.Errorf("%w: cost line %d has %d to be allocated, as no house is loaded in %s; attribute it as a loss or an exception cost "+
+			"of the houses that left it, or record the carrier's credit (revise the line, or release it), and apportion it again", ErrPoolNotClosable, l.No,
+			la.ToAllocate, l.Scope())
 	case (la.ToAllocate != 0 || la.ToAllocateLocal != 0) && l.LoadUnitNo() > 0:
 		return pendingToBeAllocated, fmt.Errorf("%w: cost line %d has %d to be allocated, as no house is loaded in container %d; attribute it as a loss or an exception cost "+
 			"of a house that left the container, or move the line to another container or to the whole consolidation (a revision), and apportion it again",
@@ -1621,20 +1954,29 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 	}
 	// a line of one container (since V2.104) is compared with what is in that container now, and with the container it
 	// belongs to now: a line moved to another container is apportioned again
-	unitNo := 0
+	var scope LineScope
 	if la.LineVersion >= 1 && la.LineVersion <= len(l.Versions) {
-		unitNo = l.Versions[la.LineVersion-1].LoadUnitNo
+		scope = l.Versions[la.LineVersion-1].Scope()
 	}
-	if unitNo != l.LoadUnitNo() {
+	if scope != l.Scope() {
 		return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d was apportioned for %s and belongs to %s now; apportion it again", ErrPoolNotClosable, l.No,
-			unitText(unitNo), unitText(l.LoadUnitNo()))
+			scopeText(scope), scopeText(l.Scope()))
 	}
-	if unitNo > 0 {
-		if err := unitBasisRefusal(basis, l.No, unitNo); err != nil {
+	if scope.part() {
+		if err := scopeBasisRefusal(basis, l.No, scope); err != nil {
 			return pendingLineNotOnBasis, fmt.Errorf("%w: %w", ErrPoolNotClosable, err)
 		}
 	}
-	if (unitNo == 0 && a.Stage != BasisActual) || len(la.Shares) != len(houses) || !usedLoaded(la.Shares, houses) {
+	if scope.part() && len(la.Shares) == 0 { // no house was in the scope: what it cost is attributed, or credited (since V2.131)
+		for _, h := range houses {
+			if _, in := scopeFacts(h, scope); in {
+				return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d belongs to %s, where house %s has been loaded since it was apportioned; apportion it again",
+					ErrPoolNotClosable, l.No, scopeText(scope), h.ShipmentID)
+			}
+		}
+		return "", nil
+	}
+	if (!scope.part() && a.Stage != BasisActual) || len(la.Shares) != len(houses) || !usedLoaded(la.Shares, houses) {
 		return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d is not apportioned on the current loaded basis", ErrPoolNotClosable, l.No)
 	}
 	var taking []HouseFacts // the houses the apportionment used, with their facts in the line's container for a line of one
@@ -1642,11 +1984,11 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 		if la.Shares[i].ShipmentID != h.ShipmentID {
 			return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d is not apportioned on the current loaded basis (house %s)", ErrPoolNotClosable, l.No, h.ShipmentID)
 		}
-		if unitNo > 0 {
-			f, in := unitFacts(h, unitNo)
+		if scope.part() {
+			f, in := scopeFacts(h, scope)
 			if s := la.Shares[i]; s.InUnit == nil || *s.InUnit != in || (s.Used && !in) {
-				return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d belongs to container %d, and what is loaded in it has changed since it was apportioned (house %s); apportion it again",
-					ErrPoolNotClosable, l.No, unitNo, h.ShipmentID)
+				return pendingLineNotOnBasis, fmt.Errorf("%w: cost line %d belongs to %s, and what is loaded there has changed since it was apportioned (house %s); apportion it again",
+					ErrPoolNotClosable, l.No, scopeText(scope), h.ShipmentID)
 			}
 			if la.Shares[i].Used {
 				taking = append(taking, f)

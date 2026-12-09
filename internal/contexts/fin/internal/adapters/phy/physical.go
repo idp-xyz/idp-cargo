@@ -40,11 +40,20 @@ func (p Physical) CostBasis(ctx context.Context, tenant fin.TenantID, consolidat
 		facts := fin.HouseFacts{ShipmentID: h.ShipmentID, Packs: h.Packs, GrossWeight: h.GrossWeight, Volume: h.Volume,
 			LoadedPacks: h.LoadedPacks, LoadedGrossWeight: h.LoadedGrossWeight, LoadedVolume: h.LoadedVolume, LastLoadedAt: h.LastLoadedAt}
 		for _, u := range h.Units {
-			if uld[u.UnitNo] {
+			f := fin.HouseUnitFacts{UnitNo: u.UnitNo, LoadedPacks: u.LoadedPacks, LoadedGrossWeight: u.LoadedGrossWeight, LoadedVolume: u.LoadedVolume}
+			if uld[u.UnitNo] { // a line of one ULD reads them (V2.131); the container methods read the containers only
+				facts.ULDs = append(facts.ULDs, f)
 				continue
 			}
-			facts.Units = append(facts.Units, fin.HouseUnitFacts{UnitNo: u.UnitNo, LoadedPacks: u.LoadedPacks, LoadedGrossWeight: u.LoadedGrossWeight,
-				LoadedVolume: u.LoadedVolume})
+			facts.Units = append(facts.Units, f)
+		}
+		for _, b := range h.UnitTakeBacks { // V2.131: what came off each ULD, and off loose tenders (0)
+			facts.UnitTakeBacks = append(facts.UnitTakeBacks, fin.UnitTakeBackFacts{UnitNo: b.UnitNo, Packs: b.Packs, GrossWeight: b.GrossWeight,
+				Volume: b.Volume, TakenBy: append([]string(nil), b.TakenBy...), LastAt: b.LastAt.UTC()})
+		}
+		for _, l := range h.LooseLoads { // V2.131: the loose cargo by tender
+			facts.LooseLoads = append(facts.LooseLoads, fin.LooseLoadFacts{ExecutionID: l.ExecutionID, State: l.State, LoadedPacks: l.LoadedPacks,
+				LoadedGrossWeight: l.LoadedGrossWeight, LoadedVolume: l.LoadedVolume})
 		}
 		if t := h.TakenBack; t != nil { // pieces taken back from the carrier after the tender (PHY V2.113)
 			facts.TakenBack = &fin.TakenBackFacts{Packs: t.Packs, GrossWeight: t.GrossWeight, Volume: t.Volume, TakenBy: append([]string(nil), t.TakenBy...),
@@ -56,6 +65,10 @@ func (p Physical) CostBasis(ctx context.Context, tenant fin.TenantID, consolidat
 	// containers only; an air consolidation's planned ULDs (V2.121) take no part in FIN's figures before its costs are
 	// apportioned by ULD.
 	for _, u := range b.LoadUnits {
+		if u.Status != phyapi.UnitStatusRemoved && u.Kind == phyapi.LoadUnitULD { // a line of one ULD reads them (V2.131)
+			out.ULDUnits = append(out.ULDUnits, fin.LoadUnitFacts{UnitNo: u.UnitNo, TypeCode: u.TypeCode, Status: u.Status, ExecutionID: u.ExecutionID,
+				ExecutionState: u.ExecutionState, ExecutionRevision: u.ExecutionRevision})
+		}
 		if u.Status == phyapi.UnitStatusRemoved || u.Kind == phyapi.LoadUnitULD {
 			continue
 		}
@@ -80,9 +93,14 @@ func (p Physical) CostBasis(ctx context.Context, tenant fin.TenantID, consolidat
 		out.GivenUpStuffings = append(out.GivenUpStuffings, facts)
 	}
 	for _, f := range b.FormerHouses {
-		out.FormerHouses = append(out.FormerHouses, fin.FormerHouseFacts{ShipmentID: f.ShipmentID, End: f.End, TransferredTo: f.TransferredTo,
+		facts := fin.FormerHouseFacts{ShipmentID: f.ShipmentID, End: f.End, TransferredTo: f.TransferredTo,
 			Reason: f.Reason, EndedBy: f.EndedBy, EndedAt: f.EndedAt, EndedEnteredAt: f.EndedEnteredAt, ReworkFrom: f.ReworkFrom, ReworkExecutionID: f.ReworkExecutionID,
-			ReworkNo: f.ReworkNo, ReworkUnitNo: f.ReworkUnitNo, ReworkAskedBy: f.ReworkAskedBy})
+			ReworkNo: f.ReworkNo, ReworkUnitNo: f.ReworkUnitNo, ReworkAskedBy: f.ReworkAskedBy}
+		for _, u := range f.UnitTakeBacks { // V2.131
+			facts.UnitTakeBacks = append(facts.UnitTakeBacks, fin.UnitTakeBackFacts{UnitNo: u.UnitNo, Packs: u.Packs, GrossWeight: u.GrossWeight, Volume: u.Volume,
+				TakenBy: append([]string(nil), u.TakenBy...), LastAt: u.LastAt.UTC()})
+		}
+		out.FormerHouses = append(out.FormerHouses, facts)
 	}
 	return out, nil
 }
