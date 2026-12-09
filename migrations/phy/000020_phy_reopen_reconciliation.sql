@@ -13,7 +13,10 @@
 --   consolidation_version_change_check, consolidation_version_state (latest in 000002) and consolidation_version_reason
 --   (latest in 000005): the new change, which leaves the state CLOSED and carries a reason.
 -- The root's state is its latest version's at commit (consolidation_current_version, 000001), so a root back to CLOSED
--- has a RECONCILIATION_REOPENED version, the only one that may follow a RECONCILED one.
+-- has a RECONCILIATION_REOPENED version, the only one that may follow a RECONCILED one. That check ran only when the root
+-- was written; a version written without its root is now checked at commit too (consolidation_version_current, the
+-- review of V2.133, H1), so versions cannot follow a RECONCILED one while the root stays RECONCILED. A partial index
+-- finds the reopens for the operator's to-dos (the review's M1).
 
 ALTER TABLE cargo_phy.consolidation_version
   DROP CONSTRAINT consolidation_version_change_check,
@@ -83,3 +86,12 @@ BEGIN
   END IF;
   RETURN NEW;
 END $fn$;
+
+-- The review of V2.133, H1: every version written is checked at commit against its root, as the root's own writes are
+-- (000001's function, unchanged): its root's current version and state are the latest version's.
+CREATE CONSTRAINT TRIGGER consolidation_version_current AFTER INSERT ON cargo_phy.consolidation_version
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_consolidation_current();
+
+-- The review of V2.133, M1: the reopens of a tenant, for the operator's to-dos (ListReopenedReconciliations).
+CREATE INDEX consolidation_version_reconciliation_reopened ON cargo_phy.consolidation_version (tenant_id, consolidation_id, version_no)
+  WHERE change = 'RECONCILIATION_REOPENED';

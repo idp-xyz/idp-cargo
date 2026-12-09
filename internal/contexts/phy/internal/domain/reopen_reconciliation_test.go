@@ -30,10 +30,12 @@ func TestAReconciliationIsReopenedAndReconciledAgain(t *testing.T) {
 	}
 	reopened := reconciled.Add(time.Hour)
 	for name, try := range map[string]func() error{
-		"no reason":             func() error { return c.ReopenReconciliation(" ", "ops-2", reopened) },
-		"a reason too long":     func() error { return c.ReopenReconciliation(strings.Repeat("x", 501), "ops-2", reopened) },
-		"nobody":                func() error { return c.ReopenReconciliation("the PMC comes back", " ", reopened) },
-		"before reconciliation": func() error { return c.ReopenReconciliation("the PMC comes back", "ops-2", reconciled.Add(-time.Minute)) },
+		"no reason":         func() error { return c.ReopenReconciliation(" ", "ops-2", reopened) },
+		"a reason too long": func() error { return c.ReopenReconciliation(strings.Repeat("x", 501), "ops-2", reopened) },
+		"nobody":            func() error { return c.ReopenReconciliation("the PMC comes back", " ", reopened) },
+		"before reconciliation": func() error {
+			return c.ReopenReconciliation("the PMC comes back", "ops-2", reconciled.Add(-time.Minute))
+		},
 	} {
 		if err := try(); !errors.Is(err, ErrInvalidChange) {
 			t.Errorf("%s: %v", name, err)

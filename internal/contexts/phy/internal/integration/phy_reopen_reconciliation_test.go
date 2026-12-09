@@ -122,14 +122,14 @@ func TestAReconciliationIsReopenedForAULDTheAirlineReturnsOnPostgres(t *testing.
 	if _, err := f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-2", again)); err != nil {
 		t.Fatal(err)
 	}
-	ok(t, 14)(f.module.HandOverULD(ctx, f.handOver("hand-again", "X-B1", 13, again)))
 
-	// the next reconciliation checks what the first did: the loose tender is open
+	// the next reconciliation checks what the first did: the loose tender open and the PMC completed, not handed over,
+	// which counts as open until it is; then the PMC alone (the review of V2.133, L1)
 	revision := f.consolidation(t, "C-1").Revision
 	later := again.Add(time.Hour)
 	_, err = f.module.ReconcileConsolidation(ctx, api.ReconcileConsolidation{CommandID: "reconcile-2", TenantID: f.tenant, ActorID: "ops-1",
 		ConsolidationID: "C-1", ExpectedRevision: revision, OccurredAt: later})
-	f.refusedCommand(t, "reconciled again with the loose tender open", err, api.ErrRejected, "1 load executions not closed")
+	f.refusedCommand(t, "reconciled again with the loose tender open", err, api.ErrRejected, "2 load executions not closed")
 	ok(t, 4)(f.module.CloseLoadExecution(ctx, api.CloseLoadExecution{CommandID: "close-x-t", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-T",
 		ExpectedRevision: 3, Evidence: api.Evidence{Source: "PVG-TERMINAL", Reference: "JJD-1", OccurredAt: later}, OccurredAt: later}))
 	open, err := f.module.ListOpenDiscrepancies(ctx, api.ListOpenDiscrepancies{TenantID: f.tenant, ConsolidationID: "C-1"})
@@ -143,6 +143,16 @@ func TestAReconciliationIsReopenedForAULDTheAirlineReturnsOnPostgres(t *testing.
 			Resolution: api.ResolvedByAccepted, Reason: "the PMC came back and flies on the next flight", OccurredAt: later}); err != nil {
 			t.Fatalf("resolve %+v: %v", d, err)
 		}
+	}
+	_, err = f.module.ReconcileConsolidation(ctx, api.ReconcileConsolidation{CommandID: "reconcile-2b", TenantID: f.tenant, ActorID: "ops-1",
+		ConsolidationID: "C-1", ExpectedRevision: revision, OccurredAt: later})
+	f.refusedCommand(t, "reconciled again with the PMC not handed over", err, api.ErrRejected, "1 load executions not closed, 0 discrepancies open")
+	pmc := f.execution(t, "X-B1")
+	if len(pmc.BuildUp.HandOvers) != 1 {
+		t.Fatalf("the PMC's hand-overs before the second: %+v", pmc.BuildUp.HandOvers)
+	}
+	if _, err := f.module.HandOverULD(ctx, f.handOver("hand-again", "X-B1", pmc.Revision, later)); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := f.module.ReconcileConsolidation(ctx, api.ReconcileConsolidation{CommandID: "reconcile-3", TenantID: f.tenant, ActorID: "ops-1",
 		ConsolidationID: "C-1", ExpectedRevision: revision, OccurredAt: later}); err != nil {
@@ -208,9 +218,22 @@ func TestReopenReconciliationDatabaseRules(t *testing.T) {
 		version("RECONCILIATION_REOPENED", "OPEN", "'raw'"))
 	f.refused(t, "a reopen without its reason", "23514", "consolidation_version_reason", root("CLOSED"),
 		version("RECONCILIATION_REOPENED", "CLOSED", "NULL"))
+	// the review of V2.133, H1: versions written without their root are checked against it at commit
+	f.refused(t, "a reopen version alone, the root left RECONCILED", "23514", "consolidation_current_version",
+		version("RECONCILIATION_REOPENED", "CLOSED", "'raw'"))
+	f.refused(t, "a reopen, an amendment and a reconciliation, the root left RECONCILED", "23514", "consolidation_current_version",
+		version("RECONCILIATION_REOPENED", "CLOSED", "'raw'"), version("AMENDED", "CLOSED", "'raw'"), version("RECONCILED", "RECONCILED", "NULL"))
 	if c := f.consolidation(t, "C-1"); c.State != api.StateReconciled || c.Revision != 5 {
 		t.Fatalf("a refused write changed it: %s %d", c.State, c.Revision)
 	}
+	// the review's L5: a CANCELLED root still never changes
+	f.create(t, "C-X")
+	ok(t, 2)(f.module.CancelConsolidation(ctx, api.CancelConsolidation{CommandID: "cancel-x", TenantID: f.tenant, ActorID: "ops-1", ConsolidationID: "C-X",
+		ExpectedRevision: 1, Reason: "no cargo", OccurredAt: f.at.Add(time.Hour)}))
+	f.refused(t, "a CANCELLED root changed", "23001", "never once cancelled",
+		`UPDATE cargo_phy.consolidation SET revision=revision+1 WHERE tenant_id=$1 AND consolidation_id='C-X'`)
+	f.refused(t, "a CANCELLED root back to CLOSED", "23001", "never once cancelled",
+		`UPDATE cargo_phy.consolidation SET state='CLOSED',current_version=current_version+1,revision=revision+1 WHERE tenant_id=$1 AND consolidation_id='C-X'`)
 	// written as PHY writes it; then a second reopen follows no reconciliation
 	if err := f.rawTx(t, root("CLOSED"), version("RECONCILIATION_REOPENED", "CLOSED", "'raw'")); err != nil {
 		t.Fatalf("the reopen as PHY writes it: %v", err)

@@ -451,7 +451,7 @@ func (s ConsolidationStore) ListOpen(ctx context.Context, tenant phy.TenantID, f
 // ListReopenedReconciliations lists the OPEN or CLOSED consolidations with a version RECONCILIATION_REOPENED, each with
 // its latest one, the earliest reopen first (V2.133). Such a version follows a RECONCILED one only, and a consolidation
 // reconciled again is RECONCILED, so a consolidation listed is not reconciled since. The search starts from the
-// reopens, which are few.
+// reopens, found by their partial index (phy/000020).
 func (s ConsolidationStore) ListReopenedReconciliations(ctx context.Context, tenant phy.TenantID, f app.ReopenedFilter) ([]app.ReopenedReconciliation, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
