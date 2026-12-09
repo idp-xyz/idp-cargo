@@ -27,7 +27,9 @@ type splitPHY struct {
 	consolidation phyapi.Consolidation
 	lots          []phyapi.CargoLot // HL2's: L-HL2 holds 3 of its 4 pieces, all loaded (1 short), unless a test says otherwise
 	checked       []phyapi.CheckLotTransfer
-	refuse        error // PHY's answer to a transfer check
+	refuse        error     // PHY's answer to a transfer check
+	lastUnload    time.Time // HL2's latest unload in the consolidation (V2.134)
+	entryVersion  int64     // the obligation version the house's live entry plans; 0 means 1 (V2.134)
 }
 
 func (p *splitPHY) CheckLotTransfer(_ context.Context, q phyapi.CheckLotTransfer) error {
@@ -46,13 +48,14 @@ func (p *splitPHY) GetConsolMembership(_ context.Context, q phyapi.GetConsolMemb
 	m := phyapi.ConsolMembership{ShipmentID: q.ShipmentID, Live: true, Revision: 2}
 	m.Consolidation.ConsolidationID = p.consolidation.ConsolidationID
 	m.Entry.ConsolidationID, m.Entry.EntryNo = p.consolidation.ConsolidationID, 1
+	m.Entry.Parts = []phyapi.EntryPart{{ObligationID: "OB-" + q.ShipmentID, ObligationVersion: max(p.entryVersion, 1)}}
 	return m, nil
 }
 func (p *splitPHY) GetConsolidation(context.Context, phyapi.GetConsolidation) (phyapi.Consolidation, error) {
 	return p.consolidation, nil
 }
 func (p *splitPHY) GetPhysicalCostBasis(context.Context, phyapi.GetPhysicalCostBasis) (phyapi.PhysicalCostBasis, error) {
-	return phyapi.PhysicalCostBasis{Houses: []phyapi.HouseCostBasis{{ShipmentID: "HL2", Packs: 4, LoadedPacks: 3}}}, nil
+	return phyapi.PhysicalCostBasis{Houses: []phyapi.HouseCostBasis{{ShipmentID: "HL2", Packs: 4, LoadedPacks: 3, LastUnloadedAt: p.lastUnload}}}, nil
 }
 func (p *splitPHY) ListOpenDiscrepancies(context.Context, phyapi.ListOpenDiscrepancies) ([]phyapi.OpenDiscrepancy, error) {
 	return nil, nil
@@ -89,7 +92,9 @@ type splitAIR struct{ OneStepAIR }
 func (splitAIR) FindAirMovementByConsolidation(context.Context, airapi.FindAirMovementByConsolidation) (airapi.AirMovement, error) {
 	// FINAL, as after the tender: AIR opens it again for the new house (the check of the corrections, C2)
 	return airapi.AirMovement{MovementID: "AM-L", State: airapi.StateFinal, MAWB: "781-12345675", OperatingLegalEntityID: "LE",
-		Bookings: []string{"BK-L1", "BK-L2", "BK-OWN-MAWB", "BK-L3"}, Houses: []airapi.House{{ShipmentID: "HL2-2", BookingID: "BK-L2"}}}, nil
+		Bookings: []string{"BK-L1", "BK-L2", "BK-OWN-MAWB", "BK-L3"}, Houses: []airapi.House{{ShipmentID: "HL2-2", BookingID: "BK-L2"}},
+		Flights: []airapi.FlightSegment{{BookingID: "BK-L1", CapacityVersion: 1, Current: true}, {BookingID: "BK-L2", CapacityVersion: 1, Current: true},
+			{BookingID: "BK-OWN-MAWB", CapacityVersion: 1, Current: true}, {BookingID: "BK-L3", CapacityVersion: 1, Current: true}}}, nil
 }
 func (splitAIR) GetHawbSeries(context.Context, airapi.GetHawbSeries) (airapi.HawbSeries, error) {
 	return airapi.HawbSeries{LegalEntityID: "LE"}, nil
@@ -101,13 +106,16 @@ func (splitAIR) GetAirMovement(context.Context, airapi.GetAirMovement) (airapi.A
 
 type splitBOOK struct {
 	OneStepBOOK
-	reads []string
+	reads    []string
+	versions map[string]int // a booking's capacity version in force; 1 when not named (V2.134)
+	changed  time.Time      // every booking's latest change (V2.134)
 }
 
 func (b *splitBOOK) GetCarrierBooking(_ context.Context, q bookapi.GetCarrierBooking) (bookapi.CarrierBooking, error) {
 	b.reads = append(b.reads, q.BookingID)
 	v := bookapi.CarrierBooking{BookingID: q.BookingID, ConsumerKind: bookapi.ConsumerConsolidation, ConsumerID: "C-L1", Status: bookapi.StatusConfirmed,
 		MAWBNumber: "781-12345675"}
+	v.Capacity.Version, v.LastChangedAt = max(b.versions[q.BookingID], 1), b.changed
 	v.Capacity.Lines = []bookapi.CapacityLineView{{Line: 1}}
 	switch q.BookingID {
 	case "BK-OF-C9":
@@ -184,6 +192,45 @@ func TestTheSplitsTargetIsCheckedBeforeAnythingIsRecorded(t *testing.T) {
 	}
 }
 
+// V2.134 (RP-L10): a re-plan dated before the house's latest unload in a consolidation that plans ULDs is refused before
+// anything is recorded, as PHY's refresh would refuse it after FUL's first steps; one dated after it is planned.
+func TestAReplanDatedBeforeTheHousesLatestUnloadIsRefusedFirst(t *testing.T) {
+	r := splitRequest("OP-1", "C-L1", "BK-L2", 1)
+	o, ful, _ := splitOneStep()
+	o.phy.(*splitPHY).lastUnload = r.OccurredAt.Add(time.Minute)
+	if _, err := o.ReplanOffloaded(splitCtx(), r); !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "latest unload") || ful.started != nil {
+		t.Fatalf("dated before the latest unload: %v, started %v", err, plannedSteps(ful))
+	}
+	o, ful, _ = splitOneStep()
+	o.phy.(*splitPHY).lastUnload = r.OccurredAt.Add(-time.Minute)
+	if _, err := o.ReplanOffloaded(splitCtx(), r); !errors.Is(err, errSplitPlanned) {
+		t.Fatalf("dated after the latest unload: %v, %v", err, plannedSteps(ful))
+	}
+}
+
+// V2.134 (SP-C4, MS-SP): a split is refused before anything is recorded while PHY's entry of the house plans another
+// obligation version than FUL's, and while the master links the target booking at another capacity version than BOOK's
+// in force; each answer says what to do first.
+func TestASplitWaitsForPHYsEntryAndTheMastersLinkOfTheBooking(t *testing.T) {
+	r := splitRequest("OP-1", "C-L1", "BK-L2", 1)
+	o, ful, _ := splitOneStep()
+	o.phy.(*splitPHY).entryVersion = 2
+	if _, err := o.ReplanOffloaded(splitCtx(), r); !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "refresh the house first") ||
+		ful.started != nil {
+		t.Fatalf("PHY's entry on another obligation version: %v, started %v", err, plannedSteps(ful))
+	}
+	o, ful, book := splitOneStep()
+	book.versions = map[string]int{"BK-L2": 2}
+	if _, err := o.ReplanOffloaded(splitCtx(), r); !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "follow the booking change first") ||
+		ful.started != nil {
+		t.Fatalf("the master on BK-L2's version 1, BOOK's 2: %v, started %v", err, plannedSteps(ful))
+	}
+	o, ful, _ = splitOneStep()
+	if _, err := o.ReplanOffloaded(splitCtx(), r); !errors.Is(err, errSplitPlanned) {
+		t.Fatalf("all in force: %v, %v", err, plannedSteps(ful))
+	}
+}
+
 // A carrier change of the movement's booking takes the houses linked to it and one moved in from another consolidation,
 // not one split off to another booking of this one.
 func TestABookingChangeLeavesTheSplitHouseOnItsBooking(t *testing.T) {
@@ -196,6 +243,18 @@ func TestABookingChangeLeavesTheSplitHouseOnItsBooking(t *testing.T) {
 	if !slices.Contains(got, "FUL:LinkCarrierCapacity(HL2)") || slices.Contains(got, "FUL:LinkCarrierCapacity(HL2-2)") ||
 		!slices.Contains(got, "FUL:LinkCarrierCapacity(HL3)") {
 		t.Fatalf("HL2 and HL3 follow BK-L1, HL2-2 stays on BK-L2: %v", got)
+	}
+}
+
+// V2.134 (MS-FB): a booking change whose new version drops the line a house is on is refused before anything is
+// recorded, as FUL would refuse the house's link after BOOK and AIR ran.
+func TestABookingChangeDroppingAHousesLineIsRefusedFirst(t *testing.T) {
+	o, ful, _ := splitOneStep()
+	ful.execs["HL2"] = fulapi.ShipmentExecution{ShipmentID: "HL2", Links: []fulapi.CapacityLink{{BookingID: "BK-L1", Line: 2, ConsolidationID: "C-L1"}}}
+	_, err := o.FollowBookingChange(splitCtx(), FollowBookingChangeInOneStep{CommandID: "OP-8", TenantID: "T", ActorID: "ops", BookingID: "BK-L1",
+		Reason: "SCHEDULE_CHANGE", Lines: []bookapi.CapacityLine{{}}, OccurredAt: time.Now()})
+	if !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "drops") || ful.started != nil {
+		t.Fatalf("HL2's line 2 dropped: %v, started %v", err, plannedSteps(ful))
 	}
 }
 
@@ -264,5 +323,14 @@ func TestABookingIsReleasedFromItsMasterInOneStep(t *testing.T) {
 	}
 	if got := plannedSteps(ful); len(got) != 2 || got[0] != "AIR:UnlinkCarrierBooking(AM-L)" || got[1] != "BOOK:WithdrawMAWB(BK-L3)" {
 		t.Fatalf("AIR takes it off, then BOOK withdraws: %v", got)
+	}
+	// V2.134 (MS-RT): a release dated before the booking's latest change is refused before AIR takes it off
+	o, ful, book := splitOneStep()
+	at := time.Now()
+	book.changed = at.Add(time.Minute)
+	if _, err := o.ReleaseBooking(splitCtx(), ReleaseBookingInOneStep{CommandID: "OP-R-4", TenantID: "T", ActorID: "ops", BookingID: "BK-L3",
+		Reason: "it leaves the master", OccurredAt: at}); !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "latest change") ||
+		ful.started != nil {
+		t.Fatalf("released before the booking's latest change: %v, started %v", err, plannedSteps(ful))
 	}
 }

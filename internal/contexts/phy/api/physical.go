@@ -944,6 +944,9 @@ type HouseCostBasis struct {
 	LoadedGrossWeight  kernel.Quantity
 	LoadedVolume       kernel.Quantity
 	LastLoadedAt       time.Time // business time of the latest live load line
+	// LastUnloadedAt (V2.134) is the business time of the house's latest reversal in the consolidation, for any reason;
+	// zero when none. A refresh after an offload is not dated before it, which the one-step re-plan checks first (RP-L10).
+	LastUnloadedAt time.Time `json:",omitzero"`
 	// UnloadedBy is the rework that last unloaded the house from a container of this consolidation since its latest
 	// entry began (V2.95), read in the basis's snapshot with the reversal lines that name the rework of a former house.
 	// It is the zero value (ReworkNo 0) when no rework unloaded it. It says nothing of where the house is loaded now: a

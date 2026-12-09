@@ -109,6 +109,8 @@ type CarrierBooking struct {
 	MAWBSharedWith        []string           // the other live bookings sharing it, by id (V2.127; 八.6b 2)
 	ConfirmationLevel     string
 	AwaitingCarrierSince  time.Time // when the pending request or cancellation was sent; zero when nothing is pending
+	// LastChangedAt (V2.134) is the business time of the booking's latest change, which a command's is not before.
+	LastChangedAt time.Time
 }
 
 // GetCarrierBooking asks for a booking. TenantID must come from a verified principal.

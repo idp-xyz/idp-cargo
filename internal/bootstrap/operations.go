@@ -557,6 +557,18 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 	}
 	plannedPart := p.Parts[i]
 	moving := plannedPart.Packs - r.Packs
+	// PHY's live entry of the house plans the same obligation version, which its refresh and the split's attach read; a
+	// newer version FUL plans and PHY has not been refreshed with stops half-way otherwise (V2.134, SP-C4)
+	ms, err := o.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+	if err != nil {
+		return false, false, err
+	}
+	if !ms.Live || !slices.ContainsFunc(ms.Entry.Parts, func(x phyapi.EntryPart) bool {
+		return x.ObligationID == r.ObligationID && x.ObligationVersion == int64(r.ObligationVersion)
+	}) {
+		return false, false, fmt.Errorf("%w: PHY's entry of house %s does not plan obligation %s at version %d: refresh the house first", ErrOneStepRequest,
+			r.ShipmentID, r.ObligationID, r.ObligationVersion)
+	}
 	switch {
 	case r.Packs <= 0 || moving <= 0:
 		return false, false, fmt.Errorf("%w: house %s keeps some of its %d pieces of %s, and fewer", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs, r.ObligationID)
@@ -596,6 +608,11 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 		if h >= 0 && basis.Houses[h].OffULDWeighingOpen {
 			return false, false, fmt.Errorf("%w: a weighing of house %s's packs off a ULD is a discrepancy not accepted: accept it first", ErrOneStepRequest,
 				r.ShipmentID)
+		}
+		// not dated before the house's latest unload there, which PHY's refresh refuses after FUL's first steps (V2.134, RP-L10)
+		if h >= 0 && offULDs && r.OccurredAt.Before(basis.Houses[h].LastUnloadedAt) {
+			return false, false, fmt.Errorf("%w: the re-plan is dated before house %s's latest unload in %s, %s", ErrOneStepRequest, r.ShipmentID, from,
+				basis.Houses[h].LastUnloadedAt.Format(time.RFC3339))
 		}
 		if h < 0 || basis.Houses[h].TakenBack == nil && !offULDs {
 			return false, false, fmt.Errorf("%w: no pieces of house %s were taken back from the carrier: record the take-back first", ErrOneStepRequest, r.ShipmentID)
@@ -713,7 +730,7 @@ func (o *OneStep) splitTargetReady(ctx context.Context, r SplitHouseInOneStep, f
 		case !slices.Contains(m.Bookings, r.ToBookingID):
 			return fmt.Errorf("%w: air movement %s does not link booking %s: link it first", ErrOneStepRequest, m.MovementID, r.ToBookingID)
 		}
-		return nil
+		return linkedInForce(m, b)
 	}
 	x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
 	if err != nil {
@@ -734,8 +751,28 @@ func (o *OneStep) splitTargetReady(ctx context.Context, r SplitHouseInOneStep, f
 	case !slices.Contains(m.Bookings, r.ToBookingID): // V2.129: AIR flies the house on the booking's line
 		return fmt.Errorf("%w: air movement %s does not link booking %s: link it first", ErrOneStepRequest, m.MovementID, r.ToBookingID)
 	}
+	if err := linkedInForce(m, b); err != nil {
+		return err
+	}
 	if _, err = o.air.GetHawbSeries(ctx, airapi.GetHawbSeries{TenantID: r.TenantID, LegalEntityID: m.OperatingLegalEntityID}); err != nil {
 		return fmt.Errorf("%w: legal entity %s has no HAWB series: %w", ErrOneStepRequest, m.OperatingLegalEntityID, err)
+	}
+	return nil
+}
+
+// linkedInForce checks that the movement's current flights of the booking are of its capacity version in force, as AIR
+// checks when the house is associated on the booking's line (V2.134, MS-SP): a change of the booking not followed yet
+// is followed first.
+func linkedInForce(m airapi.AirMovement, b bookapi.CarrierBooking) error {
+	linked := 0
+	for _, s := range m.Flights {
+		if s.BookingID == b.BookingID && s.Current && s.CapacityVersion > linked {
+			linked = s.CapacityVersion
+		}
+	}
+	if linked != b.Capacity.Version {
+		return fmt.Errorf("%w: air movement %s links booking %s at capacity version %d, BOOK's in force is %d: follow the booking change first",
+			ErrOneStepRequest, m.MovementID, b.BookingID, linked, b.Capacity.Version)
 	}
 	return nil
 }
@@ -881,6 +918,9 @@ func (o *OneStep) ReleaseBooking(ctx context.Context, r ReleaseBookingInOneStep)
 			return nil, nil, fmt.Errorf("%w: booking %s holds MAWB %q alone: a booking alone keeps it", ErrOneStepRequest, r.BookingID, b.MAWBNumber)
 		case b.Status != bookapi.StatusConfirmed && b.Status != bookapi.StatusChangeRequested: // what BOOK's withdrawal takes (N3)
 			return nil, nil, fmt.Errorf("%w: booking %s is %s", ErrOneStepRequest, r.BookingID, b.Status)
+		case r.OccurredAt.Before(b.LastChangedAt): // BOOK refuses the withdrawal so at its step (V2.134, MS-RT)
+			return nil, nil, fmt.Errorf("%w: the release is dated before booking %s's latest change, %s", ErrOneStepRequest, r.BookingID,
+				b.LastChangedAt.Format(time.RFC3339))
 		}
 		var steps []fulapi.OperationStepPlan
 		m, err := o.air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: r.TenantID, ConsolidationID: b.ConsumerID})
@@ -999,8 +1039,12 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 			if err != nil {
 				return nil, nil, err
 			}
-			if lineOf(x, r.BookingID, movementLine, len(r.Lines)) == 0 {
+			switch line := lineOf(x, r.BookingID, movementLine, len(r.Lines)); {
+			case line == 0:
 				return nil, nil, fmt.Errorf("%w: house %s has no line on booking %s: link it to its line first", ErrOneStepRequest, s, r.BookingID)
+			case line > len(r.Lines): // FUL refuses it after BOOK and AIR ran (V2.134, MS-FB)
+				return nil, nil, fmt.Errorf("%w: house %s is on line %d of booking %s, which the new version (%d lines) drops: link the house to one of its "+
+					"lines first", ErrOneStepRequest, s, line, r.BookingID, len(r.Lines))
 			}
 			steps = append(steps, fulapi.OperationStepPlan{Module: "FUL", Command: "LinkCarrierCapacity", Subject: s})
 		}

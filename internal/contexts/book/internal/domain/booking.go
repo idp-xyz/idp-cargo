@@ -784,6 +784,9 @@ func (b *Booking) changeable(by string, at time.Time) error {
 	return nil
 }
 
+// LastChange is the business time of the booking's latest change, which a command's is not before (V2.134).
+func (b *Booking) LastChange() time.Time { return b.lastChange() }
+
 func (b *Booking) lastChange() time.Time {
 	last := b.state.WithdrawnAt
 	for _, r := range b.state.Requests {
