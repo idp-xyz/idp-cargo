@@ -3,7 +3,9 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // The review of V2.127 (M1, M2, M3, L1; 验收标准 八.6b 2 and 4), from its probes: the plans the one-step makes, with the
@@ -22,6 +25,21 @@ var errSplitPlanned = errors.New("test: plan captured")
 type splitPHY struct {
 	OneStepPHY
 	consolidation phyapi.Consolidation
+	lots          []phyapi.CargoLot // HL2's: L-HL2 holds 3 of its 4 pieces, all loaded (1 short), unless a test says otherwise
+	checked       []phyapi.CheckLotTransfer
+	refuse        error // PHY's answer to a transfer check
+}
+
+func (p *splitPHY) CheckLotTransfer(_ context.Context, q phyapi.CheckLotTransfer) error {
+	p.checked = append(p.checked, q)
+	return p.refuse
+}
+
+func (p *splitPHY) ListShipmentCargoLots(context.Context, phyapi.ListShipmentCargoLots) ([]phyapi.CargoLot, error) {
+	if p.lots == nil {
+		return []phyapi.CargoLot{{LotID: "L-HL2", ShipmentID: "HL2", State: "RECEIVED", HeldPacks: 3, LoadedPacks: 3}}, nil
+	}
+	return p.lots, nil
 }
 
 func (p *splitPHY) GetConsolMembership(_ context.Context, q phyapi.GetConsolMembership) (phyapi.ConsolMembership, error) {
@@ -175,5 +193,50 @@ func TestABookingChangeLeavesTheSplitHouseOnItsBooking(t *testing.T) {
 	if !slices.Contains(got, "FUL:LinkCarrierCapacity(HL2)") || slices.Contains(got, "FUL:LinkCarrierCapacity(HL2-2)") ||
 		!slices.Contains(got, "FUL:LinkCarrierCapacity(HL3)") {
 		t.Fatalf("HL2 and HL3 follow BK-L1, HL2-2 stays on BK-L2: %v", got)
+	}
+}
+
+// V2.128 (验收标准 八.7c 2, 八.7d 3): in a consolidation that plans ULDs the pieces that move are received ones and short
+// ones, checked against the house's lots; the transfer of the received ones is checked by PHY's own rule, on the plans
+// the operation will make, before anything is recorded; a short-shipment of an open one is checked the same way.
+func TestThePiecesThatMoveAreCheckedAgainstTheHousesLots(t *testing.T) {
+	free := []phyapi.CargoLot{{LotID: "L-HL2", ShipmentID: "HL2", State: "RECEIVED", HeldPacks: 4, LoadedPacks: 3}} // all received, 1 free
+	weighing := &phyapi.Weighing{GrossWeight: kernel.Quantity{Unit: "KGM", Amount: 50}, Method: "SCALE"}
+	moved := func(r SplitHouseInOneStep, received int64, w *phyapi.Weighing) SplitHouseInOneStep {
+		r.ReceivedPacksMoving, r.FromLotID, r.NewLotID, r.LabelReference, r.Weighing = received, "L-HL2", "L-HL2-2", "LBL-HL2-2", w
+		return r
+	}
+	o, ful, _ := splitOneStep()
+	o.phy.(*splitPHY).lots = free
+	if _, err := o.ReplanOffloaded(splitCtx(), splitRequest("OP-8", "C-L1", "BK-L2", 1)); !errors.Is(err, ErrOneStepRequest) || ful.started != nil {
+		t.Fatalf("a received piece moved as short: %v, started %v", err, plannedSteps(ful))
+	}
+	o, ful, _ = splitOneStep()
+	o.phy.(*splitPHY).lots, o.phy.(*splitPHY).refuse = free, fmt.Errorf("%w: weigh them", phyapi.ErrRejected)
+	if _, err := o.ReplanOffloaded(splitCtx(), moved(splitRequest("OP-9", "C-L1", "BK-L2", 1), 1, nil)); !errors.Is(err, ErrOneStepRequest) ||
+		ful.started != nil {
+		t.Fatalf("a transfer PHY refuses: %v, started %v", err, plannedSteps(ful))
+	}
+	o, ful, _ = splitOneStep()
+	phy := o.phy.(*splitPHY)
+	phy.lots = free
+	if _, err := o.ReplanOffloaded(splitCtx(), moved(splitRequest("OP-11", "C-L1", "BK-L2", 1), 1, weighing)); !errors.Is(err, errSplitPlanned) {
+		t.Fatalf("a free received piece: %v", err)
+	}
+	if q := phy.checked; len(q) != 1 || q[0].LotID != "L-HL2" || q[0].ToLotID != "L-HL2-2" || q[0].Packs != 1 || q[0].ToPlanPacks != 1 ||
+		q[0].SourcePlanPacks != 3 || q[0].ObligationID != "OB-HL2" {
+		t.Fatalf("PHY checks the transfer on the plans to be made: %+v", q)
+	}
+	got := plannedSteps(ful)
+	if i := slices.Index(got, "PHY:TransferLotPacks(L-HL2)"); i < 0 || got[i+1] != "PHY:RefreshHouseIntent(HL2)" {
+		t.Fatalf("the transfer before the refresh: %v", got)
+	}
+	// the review of V2.128, H3: a short-shipment of an open consolidation that plans ULDs is checked the same way
+	o, ful, _ = splitOneStep()
+	open := o.phy.(*splitPHY)
+	open.lots, open.consolidation.State = free, phyapi.StateOpen
+	short := splitRequest("OP-12", "", "", 0)
+	if _, err := o.ShortShip(splitCtx(), short); !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "are short") || ful.started != nil {
+		t.Fatalf("a received piece short-shipped as short: %v, started %v", err, plannedSteps(ful))
 	}
 }

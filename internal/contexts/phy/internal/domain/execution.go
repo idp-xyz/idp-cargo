@@ -475,7 +475,7 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 	if !in.Evidence.valid(at) {
 		return ErrInvalidEvidence
 	}
-	received := lot.Received()
+	received := lot.Holds()
 	if lotLoaded.Packs < 0 || shipmentLoaded < 0 || lotLoaded.Packs+in.Packs > received || shipmentLoaded+in.Packs > entry.Scope.Packs {
 		return fmt.Errorf("%w: %d more packs of lot %s, %d of %d received loaded; house %s plans %d, %d loaded", ErrConservation, in.Packs,
 			lot.ID(), lotLoaded.Packs, received, lot.Shipment(), entry.Scope.Packs, shipmentLoaded)
@@ -497,7 +497,9 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 		if !ok {
 			return fmt.Errorf("%w: lot %s; measure it or give the line's weight", ErrNoMeasurement, lot.ID())
 		}
-		last := lotLoaded.Packs+in.Packs == received
+		// after a transfer out, lines loaded before it carry shares of an older measure: the line takes its share of the
+		// latest by what the lot holds, not the remainder (八.7d 5)
+		last := lotLoaded.Packs+in.Packs == received && len(lot.state.Transfers) == 0
 		line.GrossWeight = kernel.Quantity{Unit: m.GrossWeight.Unit, Amount: apportion(m.GrossWeight.Amount, lotLoaded.GrossWeight, in.Packs, received, last)}
 		if m.Volume != (kernel.Quantity{}) {
 			line.Volume = kernel.Quantity{Unit: m.Volume.Unit, Amount: apportion(m.Volume.Amount, lotLoaded.Volume, in.Packs, received, last)}
@@ -682,7 +684,7 @@ func (x *LoadExecution) unitCargo(lots map[CargoLotID]*CargoLot, a Allotment) (g
 		}
 		lot, ok := lots[line.LotID]
 		if ok {
-			if _, measured := lot.Measured(); measured && lot.Received() > 0 {
+			if _, measured := lot.Measured(); measured && lot.Holds() > 0 {
 				s := byLot[line.LotID]
 				if s == nil {
 					s = &lotShare{}
@@ -710,7 +712,7 @@ func (x *LoadExecution) unitCargo(lots map[CargoLotID]*CargoLot, a Allotment) (g
 		m, _ := lots[id].Measured()
 		w, v, known := a.part(x.state.ExecutionID, id)
 		if !known {
-			w, v = lotPart(m, lots[id].Received(), s.measuredPacks, s.weights, s.volumes, s.apportioned)
+			w, v = lotPart(m, lots[id].Holds(), s.measuredPacks, s.weights, s.volumes, s.apportioned)
 		}
 		add(&grams, w, toGrams)
 		if m.Volume != (kernel.Quantity{}) {
@@ -2260,7 +2262,7 @@ func (x *LoadExecution) houseMeasure(shipment ShipmentID, lots map[CargoLotID]*C
 		packs += live
 		lot, ok := lots[line.LotID]
 		_, measured := lot.Measured()
-		if ok && measured && lot.Received() > 0 {
+		if ok && measured && lot.Holds() > 0 {
 			if byLot[line.LotID] == nil {
 				byLot[line.LotID], order = &lotShare{}, append(order, line.LotID)
 			}
@@ -2288,7 +2290,7 @@ func (x *LoadExecution) houseMeasure(shipment ShipmentID, lots map[CargoLotID]*C
 			w, v, known = a.part(x.state.ExecutionID, id)
 		}
 		if !known {
-			w, v = lotPart(m, lot.Received(), s.measuredPacks, s.weights, s.volumes, s.apportioned)
+			w, v = lotPart(m, lot.Holds(), s.measuredPacks, s.weights, s.volumes, s.apportioned)
 		}
 		weight.Add(w)
 		addVolume(v)

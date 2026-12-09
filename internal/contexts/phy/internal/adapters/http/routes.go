@@ -68,10 +68,14 @@ func Register(r *httpapi.Routes, s Service) {
 	// cargo lots: receiving at the warehouse
 	httpapi.Command(r, k, cmd(lot+"/receipts", "ReceiveCargo", "Receive cargo into a lot (If-Match \"0\" for a new lot)"), s.ReceiveCargo)
 	httpapi.Query(r, k, read(lot, "GetCargoLot", "A cargo lot: received, measured, screened, discrepancies"), s.GetCargoLot)
+	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/cargo-lots", "ListShipmentCargoLots", "A shipment's cargo lots (V2.128)"),
+		s.ListShipmentCargoLots)
 	httpapi.Command(r, k, cmd(lot+"/measurements", "RecordCargoMeasurement", "Record the measured weight and volume"), s.RecordCargoMeasurement)
 	httpapi.Command(r, k, cmd(lot+"/screenings", "RecordScreeningResult", "Record a security screening result"), s.RecordScreeningResult)
 	httpapi.Command(r, k, cmd(lot+"/complete", "CompleteReceipt", "Complete the receipt"), s.CompleteReceipt)
 	httpapi.Command(r, k, cmd(lot+"/discrepancies/{discrepancy_no}/resolve", "ResolveCargoDiscrepancy", "Resolve a receiving discrepancy"), s.ResolveCargoDiscrepancy)
+	httpapi.Command(r, k, cmd(lot+"/transfers", "TransferLotPacks",
+		"Move received packs not loaded to a new lot of another shipment, weighed unless the whole lot moves (V2.128)"), s.TransferLotPacks)
 	httpapi.Command(r, k, cmd(lot+"/close", "CloseCargoLot", "Close the lot once all its packs are loaded"), s.CloseCargoLot)
 
 	// load executions: stuffing a container, building a ULD

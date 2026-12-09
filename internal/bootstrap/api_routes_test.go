@@ -102,6 +102,7 @@ var covered = []coverage{
 	}, internal: map[string]string{
 		"GetPhysicalLoadEvidence": "FUL's read of the verified load evidence",
 		"GetPhysicalCostBasis":    "FIN's read of the actuals it apportions by",
+		"CheckLotTransfer":        "the one-step's check of a transfer before it starts (V2.128)",
 	}},
 	{context: "book", module: (*book.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[bookapi.Commands](), reflect.TypeFor[bookapi.Queries]()}},
 	{context: "air", module: (*air.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[airapi.Commands](), reflect.TypeFor[airapi.Queries](),

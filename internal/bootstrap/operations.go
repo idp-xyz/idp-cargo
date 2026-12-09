@@ -50,6 +50,10 @@ type (
 		RefreshHouseIntent(context.Context, phyapi.RefreshHouseIntent) (phyapi.Receipt, error)
 		ResolveLoadingDiscrepancy(context.Context, phyapi.ResolveLoadingDiscrepancy) (phyapi.Receipt, error)
 		ListOpenDiscrepancies(context.Context, phyapi.ListOpenDiscrepancies) ([]phyapi.OpenDiscrepancy, error)
+		ListShipmentCargoLots(context.Context, phyapi.ListShipmentCargoLots) ([]phyapi.CargoLot, error) // V2.128
+		GetCargoLot(context.Context, phyapi.GetCargoLot) (phyapi.CargoLot, error)                       // V2.128
+		TransferLotPacks(context.Context, phyapi.TransferLotPacks) (phyapi.Receipt, error)              // V2.128
+		CheckLotTransfer(context.Context, phyapi.CheckLotTransfer) error                                // V2.128 (八.7d 3)
 		GetLoadExecution(context.Context, phyapi.GetLoadExecution) (phyapi.LoadExecution, error)
 		GetPhysicalCostBasis(context.Context, phyapi.GetPhysicalCostBasis) (phyapi.PhysicalCostBasis, error)
 	}
@@ -263,7 +267,23 @@ type SplitHouseInOneStep struct {
 	// house of its own (PHY's AttachSplitHouse), under the consolidation's master with a house bill of its own.
 	ToBookingID    string
 	ToCapacityLine int
-	OccurredAt     time.Time
+	// ReceivedPacksMoving (V2.128; 验收标准 八.7c) is how many of the pieces that move were received: they move from the
+	// house's lot FromLotID to the new shipment's lot NewLotID at its facility, under the new labels (LabelReference,
+	// LabelEvidence), weighed (Weighing) unless all the lot holds moves; the rest are short, which the new shipment
+	// expects. In a consolidation that plans ULDs the pieces that move are received ones up to what the lot holds free,
+	// the rest short ones up to what the house is short.
+	ReceivedPacksMoving int64
+	// ReceivedDamaged of the received pieces that move are not in good condition, as ReceivedDamagedCondition (DAMAGED
+	// when empty); stated (0 included) when the lot holds such cartons (八.7d 1)
+	ReceivedDamaged          *int64
+	ReceivedDamagedCondition string
+	ReceivedPackageType      string // empty: the lot's first line's
+	FromLotID                string
+	NewLotID                 string
+	Weighing                 *phyapi.Weighing
+	LabelReference           string
+	LabelEvidence            phyapi.Evidence
+	OccurredAt               time.Time
 }
 
 func (o *OneStep) ShortShip(ctx context.Context, r SplitHouseInOneStep) (fulapi.ExecutionOperation, error) {
@@ -313,6 +333,20 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 		op.sha = requestSHA(kind, r.ShipmentID, r.ObligationID, fmt.Sprint(r.ObligationVersion), part, r.NewShipmentID, r.ToConsolidationID, r.Reason,
 			r.ToBookingID, fmt.Sprint(r.ToCapacityLine))
 	}
+	if r.ReceivedPacksMoving != 0 { // V2.128: part of the request, as old requests hash as before
+		lot, err := canonical(struct {
+			Received               int64
+			Damaged                *int64
+			DamagedAs, PackageType string
+			From, To, Label        string
+			Weighing               *phyapi.Weighing
+			Evidence               phyapi.Evidence
+		}{r.ReceivedPacksMoving, r.ReceivedDamaged, r.ReceivedDamagedCondition, r.ReceivedPackageType, r.FromLotID, r.NewLotID, r.LabelReference, r.Weighing, r.LabelEvidence})
+		if err != nil {
+			return fulapi.ExecutionOperation{}, err
+		}
+		op.sha = requestSHA(kind, op.sha, lot)
+	}
 	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
 		mode, err := o.mode(ctx, r.TenantID, from)
 		if err != nil {
@@ -327,6 +361,9 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 			{Module: "FUL", Command: "CreateShipmentFromObligation", Subject: r.NewShipmentID}, {Module: "FUL", Command: "AmendShipmentPlan", Subject: r.NewShipmentID},
 			{Module: "FUL", Command: "ConfirmShipmentPlan", Subject: r.NewShipmentID}, {Module: "PHY", Command: "RefreshHouseIntent", Subject: r.ShipmentID},
 			{Module: "FUL", Command: "RecordConsolAttachment", Subject: r.ShipmentID}}
+		if r.ReceivedPacksMoving > 0 { // V2.128: the received cartons move to the new shipment's lot once FUL plans it
+			steps = slices.Insert(steps, 6, fulapi.OperationStepPlan{Module: "PHY", Command: "TransferLotPacks", Subject: r.FromLotID})
+		}
 		if kind == fulapi.OperationReplanOffloaded {
 			open, err := o.phy.ListOpenDiscrepancies(ctx, phyapi.ListOpenDiscrepancies{TenantID: r.TenantID, ConsolidationID: from, ShipmentID: r.ShipmentID, Limit: 50})
 			if err != nil {
@@ -470,6 +507,13 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 			rev, err := o.membershipRevision(ctx, r.TenantID, r.NewShipmentID)
 			return phyapi.AttachHouse{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, ConsolidationID: r.ToConsolidationID, ShipmentID: r.NewShipmentID,
 				ExpectedMembershipRevision: rev, OccurredAt: r.OccurredAt}, err
+		case "TransferLotPacks":
+			lot, err := o.phy.GetCargoLot(ctx, phyapi.GetCargoLot{TenantID: r.TenantID, LotID: r.FromLotID})
+			return phyapi.TransferLotPacks{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, LotID: r.FromLotID, ExpectedRevision: lot.Revision,
+				ToLotID: r.NewLotID, ToShipmentID: r.NewShipmentID, Packs: r.ReceivedPacksMoving, DamagedPacks: r.ReceivedDamaged,
+				DamagedCondition: r.ReceivedDamagedCondition,
+				PackageType:      r.ReceivedPackageType, Weighing: r.Weighing, LabelReference: r.LabelReference,
+				Evidence: r.LabelEvidence, OccurredAt: r.OccurredAt}, err
 		case "AttachSplitHouse":
 			rev, err := o.membershipRevision(ctx, r.TenantID, r.NewShipmentID)
 			cut := strings.LastIndex(s.Subject, "/")
@@ -529,6 +573,11 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 	if err != nil {
 		return false, false, err
 	}
+	// a consolidation that plans ULDs, for a short-shipment as for a re-plan after an offload (八.7d 3; the review of
+	// V2.128, H3): the pieces that move are checked against the house's lots
+	for _, u := range c.LoadUnits {
+		offULDs = offULDs || u.Kind == phyapi.LoadUnitULD
+	}
 	switch {
 	case kind == fulapi.OperationShortShip && c.State != phyapi.StateOpen:
 		return false, false, fmt.Errorf("%w: consolidation %s is %s: a short-shipment is before the tender, while it is open", ErrOneStepRequest, from, c.State)
@@ -542,9 +591,6 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 		h := slices.IndexFunc(basis.Houses, func(x phyapi.HouseCostBasis) bool { return x.ShipmentID == r.ShipmentID })
 		// a consolidation that plans ULDs (V2.126; 验收标准 八.7b): what is not loaded may be re-planned, whatever it went
 		// through, with no airline report; its weighings off the ULDs settled first (the review of V2.126, M2)
-		for _, u := range c.LoadUnits {
-			offULDs = offULDs || u.Kind == phyapi.LoadUnitULD
-		}
 		if h >= 0 && basis.Houses[h].OffULDWeighingOpen {
 			return false, false, fmt.Errorf("%w: a weighing of house %s's packs off a ULD is a discrepancy not accepted: accept it first", ErrOneStepRequest,
 				r.ShipmentID)
@@ -559,7 +605,8 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 		takenBack = basis.Houses[h].TakenBack != nil
 	}
 	switch {
-	case r.ToConsolidationID == from && (!offULDs || r.ToBookingID == "" || r.ToCapacityLine < 1):
+	case r.ToConsolidationID == from && (kind != fulapi.OperationReplanOffloaded || !offULDs || r.ToBookingID == "" || r.ToCapacityLine < 1):
+		// (a short-shipment of an open one attaches the rest elsewhere: the check of the corrections, N2)
 		// V2.127 (八.7a): split within the consolidation, to another booking's line, only in one that plans ULDs
 		return false, false, fmt.Errorf("%w: the rest stays in %s only on another booking's line of a consolidation that plans ULDs", ErrOneStepRequest, from)
 	case r.ToBookingID != "" && r.ToCapacityLine < 1:
@@ -582,7 +629,55 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 			return false, false, fmt.Errorf("%w: consolidation %s is %s: the rest goes to an open consolidation", ErrOneStepRequest, r.ToConsolidationID, to.State)
 		}
 	}
+	if err := o.lotsMovable(ctx, r, offULDs, moving); err != nil {
+		return false, false, err
+	}
 	return offULDs, takenBack, nil
+}
+
+// lotsMovable checks the pieces that move against the house's lots (V2.128; 验收标准 八.7c 2): the received ones are held
+// free (not loaded) by the lot named, which is the house's and not closed, and weighed unless all it holds moves; the
+// rest are short ones, no more than the house plans beyond what its lots hold. In a consolidation that plans ULDs it
+// always applies; elsewhere (stage 3 and 4) only when received pieces are named.
+func (o *OneStep) lotsMovable(ctx context.Context, r SplitHouseInOneStep, offULDs bool, moving int64) error {
+	if !offULDs && r.ReceivedPacksMoving == 0 {
+		return nil
+	}
+	if r.ReceivedPacksMoving < 0 || r.ReceivedPacksMoving > moving {
+		return fmt.Errorf("%w: %d of the %d pieces that move are received", ErrOneStepRequest, r.ReceivedPacksMoving, moving)
+	}
+	lots, err := o.phy.ListShipmentCargoLots(ctx, phyapi.ListShipmentCargoLots{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+	if err != nil {
+		return err
+	}
+	p, err := o.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
+	if err != nil {
+		return err
+	}
+	var held int64
+	for _, l := range lots {
+		held += l.HeldPacks
+	}
+	if short := max(p.Packs-held, 0); moving-r.ReceivedPacksMoving > short {
+		return fmt.Errorf("%w: %d of the pieces that move are short, house %s is short of %d: name the received ones and their lot", ErrOneStepRequest,
+			moving-r.ReceivedPacksMoving, r.ShipmentID, short)
+	}
+	if r.ReceivedPacksMoving == 0 {
+		return nil
+	}
+	if i := slices.IndexFunc(lots, func(l phyapi.CargoLot) bool { return l.LotID == r.FromLotID }); i < 0 {
+		return fmt.Errorf("%w: lot %s is no lot of house %s", ErrOneStepRequest, r.FromLotID, r.ShipmentID)
+	}
+	// the transfer itself is checked by PHY's own rule, on the plans this operation will make (八.7d 3): the new
+	// shipment plans the pieces that move of the obligation, the house the rest
+	err = o.phy.CheckLotTransfer(ctx, phyapi.CheckLotTransfer{TenantID: r.TenantID, ActorID: r.ActorID, LotID: r.FromLotID, ToLotID: r.NewLotID,
+		ToShipmentID: r.NewShipmentID, ToPlanPacks: moving, SourcePlanPacks: p.Packs - moving, ObligationID: r.ObligationID, Packs: r.ReceivedPacksMoving,
+		DamagedPacks: r.ReceivedDamaged, DamagedCondition: r.ReceivedDamagedCondition, PackageType: r.ReceivedPackageType, Weighing: r.Weighing, LabelReference: r.LabelReference, Evidence: r.LabelEvidence,
+		OccurredAt: r.OccurredAt})
+	if errors.Is(err, phyapi.ErrRejected) {
+		return fmt.Errorf("%w: %w", ErrOneStepRequest, err)
+	}
+	return err
 }
 
 // splitTargetReady checks the booking the rest is linked to (V2.127's review, M1 and M2; 八.6b 2 and 4): a booking of
@@ -978,6 +1073,9 @@ func (o *OneStep) send(ctx context.Context, s fulapi.ExecutionOperationStep, pay
 	case "PHY:AttachHouse":
 		var c phyapi.AttachHouse
 		return call(&c, func() error { _, err := o.phy.AttachHouse(ctx, c); return err })
+	case "PHY:TransferLotPacks": // V2.128
+		var c phyapi.TransferLotPacks
+		return call(&c, func() error { _, err := o.phy.TransferLotPacks(ctx, c); return err })
 	case "PHY:AttachSplitHouse": // V2.127
 		var c phyapi.AttachSplitHouse
 		return call(&c, func() error { _, err := o.phy.AttachSplitHouse(ctx, c); return err })

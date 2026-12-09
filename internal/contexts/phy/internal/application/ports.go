@@ -70,6 +70,7 @@ const (
 	ActionCompleteReceipt                   Action = "CompleteReceipt"
 	ActionResolveCargoDiscrepancy           Action = "ResolveCargoDiscrepancy"
 	ActionCloseCargoLot                     Action = "CloseCargoLot"
+	ActionTransferLotPacks                  Action = "TransferLotPacks" // V2.128; subject: the source lot
 	ActionOpenLoadExecution                 Action = "OpenLoadExecution"
 	ActionStartLoading                      Action = "StartLoading"
 	ActionRecordCargoLoaded                 Action = "RecordCargoLoaded"

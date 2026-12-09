@@ -134,7 +134,7 @@ func AllotLots(xs []*LoadExecution, lots map[CargoLotID]*CargoLot) Allotment {
 			if live == 0 || !known {
 				continue
 			}
-			if _, measured := lot.Measured(); !measured || lot.Received() <= 0 {
+			if _, measured := lot.Measured(); !measured || lot.Holds() <= 0 {
 				continue
 			}
 			t := byLot[line.LotID]
@@ -167,7 +167,7 @@ func AllotLots(xs []*LoadExecution, lots map[CargoLotID]*CargoLot) Allotment {
 		}
 		lot := lots[id]
 		m, _ := lot.Measured()
-		weight, volume := lotPart(m, lot.Received(), t.measuredPacks, t.weights, t.volumes, packs)
+		weight, volume := lotPart(m, lot.Holds(), t.measuredPacks, t.weights, t.volumes, packs)
 		slices.SortFunc(t.takes, func(a, b take) int {
 			if a.x.state.LoadUnitNo != b.x.state.LoadUnitNo {
 				return a.x.state.LoadUnitNo - b.x.state.LoadUnitNo

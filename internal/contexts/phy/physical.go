@@ -41,6 +41,47 @@ func (m *Module) RecordCargoMeasurement(ctx context.Context, cmd api.RecordCargo
 	return toReceipt(r, err)
 }
 
+// deref is the value of an optional count; 0 when absent.
+func deref(n *int64) int64 {
+	if n == nil {
+		return 0
+	}
+	return *n
+}
+
+// weighing is an API weighing as PHY's measurement; nil when none.
+func weighing(w *api.Weighing) *domain.Measurement {
+	if w == nil {
+		return nil
+	}
+	m := &domain.Measurement{GrossWeight: w.GrossWeight, Volume: w.Volume, Method: domain.Method(w.Method), Evidence: evidence(w.Evidence)}
+	for _, g := range w.PackageGroups {
+		m.Groups = append(m.Groups, domain.PackageGroup{Count: g.Count, PackageType: g.PackageType, LengthMM: g.LengthMM, WidthMM: g.WidthMM,
+			HeightMM: g.HeightMM})
+	}
+	return m
+}
+
+func (m *Module) TransferLotPacks(ctx context.Context, cmd api.TransferLotPacks) (api.Receipt, error) {
+	r, err := application.TransferLotPacks{Deps: m.deps(cmd.TenantID, cmd.CommandID), Intents: m.intents}.Handle(ctx,
+		application.TransferLotPacksCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), FromLotID: domain.CargoLotID(cmd.LotID),
+			ExpectedRevision: cmd.ExpectedRevision, ToLotID: domain.CargoLotID(cmd.ToLotID), ToShipmentID: domain.ShipmentID(cmd.ToShipmentID),
+			Packs: cmd.Packs, Damaged: deref(cmd.DamagedPacks), DamagedCondition: domain.Condition(cmd.DamagedCondition),
+			DamagedStated: cmd.DamagedPacks != nil, PackageType: cmd.PackageType, Weighing: weighing(cmd.Weighing),
+			LabelReference: cmd.LabelReference, Evidence: evidence(cmd.Evidence), OccurredAt: stored(cmd.OccurredAt)})
+	return toReceipt(r, err)
+}
+
+func (m *Module) CheckLotTransfer(ctx context.Context, q api.CheckLotTransfer) error {
+	err := m.reads(q.TenantID).CheckTransfer(ctx, m.intents, application.CheckLotTransfer{Scope: scope(q.TenantID, q.ActorID),
+		FromLotID: domain.CargoLotID(q.LotID), ToLotID: domain.CargoLotID(q.ToLotID), ToShipmentID: domain.ShipmentID(q.ToShipmentID),
+		ToPlanPacks: q.ToPlanPacks, SourcePlanPacks: q.SourcePlanPacks, ObligationID: q.ObligationID, Packs: q.Packs,
+		Damaged: deref(q.DamagedPacks), DamagedCondition: domain.Condition(q.DamagedCondition), DamagedStated: q.DamagedPacks != nil,
+		PackageType: q.PackageType, Weighing: weighing(q.Weighing), LabelReference: q.LabelReference,
+		Evidence: evidence(q.Evidence), OccurredAt: stored(q.OccurredAt)})
+	return classify(err)
+}
+
 func (m *Module) RecordScreeningResult(ctx context.Context, cmd api.RecordScreeningResult) (api.Receipt, error) {
 	r, err := application.RecordScreeningResult{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx,
 		application.RecordScreeningResultCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), LotID: domain.CargoLotID(cmd.LotID),
@@ -170,6 +211,18 @@ func (m *Module) GetCargoLot(ctx context.Context, q api.GetCargoLot) (api.CargoL
 	return lotView(r), nil
 }
 
+func (m *Module) ListShipmentCargoLots(ctx context.Context, q api.ListShipmentCargoLots) ([]api.CargoLot, error) {
+	list, err := m.reads(q.TenantID).ShipmentLots(ctx, domain.TenantID(q.TenantID), domain.ShipmentID(q.ShipmentID))
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.CargoLot, 0, len(list))
+	for _, r := range list {
+		out = append(out, lotView(r))
+	}
+	return out, nil
+}
+
 func (m *Module) GetLoadExecution(ctx context.Context, q api.GetLoadExecution) (api.LoadExecution, error) {
 	r, err := m.reads(q.TenantID).Execution(ctx, domain.TenantID(q.TenantID), domain.LoadExecutionID(q.ExecutionID))
 	if err != nil {
@@ -205,10 +258,11 @@ func (m *Module) GetPhysicalLoadEvidence(ctx context.Context, q api.GetPhysicalL
 	for _, r := range lots {
 		byID[r.Lot.ID()] = r.Lot
 		v := lotView(r)
+		// what the lot holds now: received less transferred out, its measure of that, none when it holds nothing (八.7d 1)
 		e := api.LotEvidence{LotID: v.LotID, Revision: v.Revision, Facility: v.Facility, State: v.State, Completed: r.Lot.Completed(),
-			ReceivedPacks: v.ReceivedPacks, LoadedPacks: v.LoadedPacks}
-		if n := len(v.Measurements); n > 0 {
-			e.Measurement = v.Measurements[n-1]
+			ReceivedPacks: v.HeldPacks, LoadedPacks: v.LoadedPacks}
+		if latest, ok := r.Lot.Measured(); ok && v.HeldPacks > 0 {
+			e.Measurement = v.Measurements[latest.No-1]
 		}
 		if n := len(v.Screenings); n > 0 {
 			e.Screening = v.Screenings[n-1]
@@ -218,7 +272,7 @@ func (m *Module) GetPhysicalLoadEvidence(ctx context.Context, q api.GetPhysicalL
 				e.OpenDiscrepancies = append(e.OpenDiscrepancies, d)
 			}
 		}
-		out.ReceivedPacks += v.ReceivedPacks
+		out.ReceivedPacks += v.HeldPacks
 		out.Lots = append(out.Lots, e)
 	}
 	// The executions with lines of the shipment are every execution that can hold live packs of its lots: the lot's
@@ -272,15 +326,15 @@ func lotView(r application.LotRead) api.CargoLot {
 	out := api.CargoLot{TenantID: string(st.TenantID), LotID: string(st.LotID), Revision: r.Revision, ShipmentID: string(st.ShipmentID),
 		Facility: api.Facility{Location: st.Facility.Location, Code: st.Facility.Code}, Mode: string(st.Mode), State: string(st.State),
 		ExpectedFULRevision: st.Expected.Revision, ExpectedPlanVersion: st.Expected.PlanVersion, ExpectedPacks: st.Expected.Scope.Packs,
-		ExpectedGrossWeight: st.Expected.Scope.GrossWeight, ExpectedVolume: st.Expected.Scope.Volume, ReceivedPacks: r.Lot.Received(),
+		ExpectedGrossWeight: st.Expected.Scope.GrossWeight, ExpectedVolume: st.Expected.Scope.Volume, ReceivedPacks: r.Lot.Received(), HeldPacks: r.Lot.Holds(),
 		LoadedPacks: r.Loaded, Screening: string(r.Lot.Screened()), CompletedAt: st.CompletedAt, ClosedAt: st.ClosedAt}
 	for _, x := range st.Lines {
 		out.Lines = append(out.Lines, api.ReceiptLine{LineNo: x.No, Packs: x.Packs, PackageType: x.PackageType, Condition: string(x.Condition),
-			Evidence: evidenceView(x.Evidence), ReceivedAt: x.At, EnteredAt: x.EnteredAt})
+			Evidence: evidenceView(x.Evidence), ReceivedAt: x.At, EnteredAt: x.EnteredAt, TransferFromLotID: string(x.TransferFrom), TransferNo: x.TransferNo})
 	}
 	for _, x := range st.Measurements {
 		ms := api.Measurement{Version: x.No, GrossWeight: x.GrossWeight, Volume: x.Volume, Method: string(x.Method), Evidence: evidenceView(x.Evidence),
-			MeasuredAt: x.At, EnteredAt: x.EnteredAt}
+			MeasuredAt: x.At, EnteredAt: x.EnteredAt, TransferNo: x.TransferNo}
 		for _, g := range x.Groups {
 			ms.PackageGroups = append(ms.PackageGroups, api.PackageGroup{Count: g.Count, PackageType: g.PackageType, LengthMM: g.LengthMM,
 				WidthMM: g.WidthMM, HeightMM: g.HeightMM})
@@ -289,7 +343,13 @@ func lotView(r application.LotRead) api.CargoLot {
 	}
 	for _, x := range st.Screenings {
 		out.Screenings = append(out.Screenings, api.Screening{ResultNo: x.No, Outcome: string(x.Outcome), Screener: x.Screener, Method: x.Method,
-			Reference: x.Reference, Evidence: evidenceView(x.Evidence), RecordedAt: x.At, EnteredAt: x.EnteredAt})
+			Reference: x.Reference, Evidence: evidenceView(x.Evidence), RecordedAt: x.At, EnteredAt: x.EnteredAt,
+			InheritedFromLotID: string(x.InheritedFromLot), InheritedFromNo: x.InheritedFromNo})
+	}
+	for _, x := range st.Transfers {
+		out.Transfers = append(out.Transfers, api.LotTransfer{TransferNo: x.No, ToLotID: string(x.ToLotID), ToShipmentID: string(x.ToShipmentID),
+			Packs: x.Packs, DamagedPacks: x.Damaged, DamagedCondition: string(x.DamagedCondition), PackageType: x.PackageType, LabelReference: x.LabelReference, Evidence: evidenceView(x.Evidence),
+			TransferredAt: x.At, EnteredAt: x.EnteredAt})
 	}
 	for _, x := range st.Reopens {
 		out.Reopens = append(out.Reopens, api.LotReopen{ReopenNo: x.No, ExecutionID: string(x.ExecutionID), ReworkNo: x.ReworkNo, ReversalNo: x.ReversalNo,
@@ -371,7 +431,7 @@ func reworkViews(list []domain.Rework) []api.Rework {
 
 // physicalRejection reports whether err is a business rule of cargo lots or load executions.
 func physicalRejection(err error) bool {
-	for _, kind := range []error{domain.ErrKindNotStuffed, domain.ErrNotFrozen, domain.ErrLoadUnitInUse, domain.ErrInvalidLot, domain.ErrLotInForce, domain.ErrInvalidEvidence, domain.ErrInvalidReceipt, domain.ErrNoMeasurement,
+	for _, kind := range []error{domain.ErrKindNotStuffed, domain.ErrNotFrozen, domain.ErrLoadUnitInUse, domain.ErrInvalidLot, domain.ErrInvalidTransfer, domain.ErrLotInForce, domain.ErrInvalidEvidence, domain.ErrInvalidReceipt, domain.ErrNoMeasurement,
 		domain.ErrOpenDiscrepancy, domain.ErrUnaccounted, domain.ErrScreeningForAir, domain.ErrNotResolvable, domain.ErrLiveLoadLines,
 		domain.ErrConservation, domain.ErrExecutionsClosed, domain.ErrNotReconciled, domain.ErrInvalidExecution, domain.ErrKindNotTendered,
 		domain.ErrNotLoading, domain.ErrInvalidLoad, domain.ErrOnHold, domain.ErrHoldNotReleasable, domain.ErrInvalidCarrier,

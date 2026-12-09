@@ -81,6 +81,19 @@ func (r Reads) Open(ctx context.Context, tenant phy.TenantID, f ListFilter) ([]S
 	return out, err
 }
 
+// ShipmentLots reads a shipment's cargo lots, by lot id, in one transaction (V2.128); each lot is read by its own query.
+func (r Reads) ShipmentLots(ctx context.Context, tenant phy.TenantID, shipment phy.ShipmentID) ([]LotRead, error) {
+	if tenant == "" || shipment == "" {
+		return nil, ErrInvalidQuery
+	}
+	var out []LotRead
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		out, err = r.Lots.ByShipment(txCtx, tenant, shipment)
+		return err
+	})
+	return out, err
+}
+
 // Lot reads a cargo lot with its live loaded packs.
 func (r Reads) Lot(ctx context.Context, tenant phy.TenantID, id phy.CargoLotID) (LotRead, error) {
 	if tenant == "" || id == "" {

@@ -426,6 +426,8 @@ type PhysicalCommands interface {
 	CompleteReceipt(ctx context.Context, cmd CompleteReceipt) (Receipt, error)
 	ResolveCargoDiscrepancy(ctx context.Context, cmd ResolveCargoDiscrepancy) (Receipt, error)
 	CloseCargoLot(ctx context.Context, cmd CloseCargoLot) (Receipt, error)
+	TransferLotPacks(ctx context.Context, cmd TransferLotPacks) (Receipt, error) // V2.128
+	CheckLotTransfer(ctx context.Context, q CheckLotTransfer) error              // V2.128 (八.7d 3)
 	OpenLoadExecution(ctx context.Context, cmd OpenLoadExecution) (Receipt, error)
 	StartLoading(ctx context.Context, cmd StartLoading) (Receipt, error)
 	RecordCargoLoaded(ctx context.Context, cmd RecordCargoLoaded) (Receipt, error)
@@ -449,6 +451,81 @@ type ReceiptLine struct {
 	Evidence    Evidence
 	ReceivedAt  time.Time // business time
 	EnteredAt   time.Time // when PHY recorded it (T1)
+	// TransferFromLotID and TransferNo name the source lot and its transfer out when the line is the transfer that
+	// opened the lot (V2.128), not a physical receipt.
+	TransferFromLotID string `json:",omitempty"`
+	TransferNo        int    `json:",omitempty"`
+}
+
+// LotTransfer is a transfer of packs out of a lot to the lot of another shipment (V2.128; 验收标准 八.7c), with the
+// reference of the new labels.
+type LotTransfer struct {
+	TransferNo       int
+	ToLotID          string
+	ToShipmentID     string
+	Packs            int64
+	DamagedPacks     int64  `json:",omitempty"`
+	DamagedCondition string `json:",omitempty"`
+	PackageType      string
+	LabelReference   string
+	Evidence         Evidence
+	TransferredAt    time.Time
+	EnteredAt        time.Time
+}
+
+// Weighing is the weighing of the cartons a transfer moves.
+type Weighing struct {
+	GrossWeight   kernel.Quantity
+	Volume        kernel.Quantity // zero when not measured
+	PackageGroups []PackageGroup
+	Method        string
+	Evidence      Evidence
+}
+
+// TransferLotPacks moves received packs of a lot that are not loaded to a new lot ToLotID of another shipment FUL plans,
+// at the same facility (V2.128; 验收标准 八.7c): a re-plan's received cartons are not received again. The cartons are
+// weighed (Weighing) unless all the lot holds moves, which carries its measure; the source lot's measure of what stays
+// is derived from the two weighings. The new lot inherits the source's latest screening, whatever its outcome.
+type TransferLotPacks struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	LotID            string // the source lot
+	ExpectedRevision int64
+	ToLotID          string
+	ToShipmentID     string
+	Packs            int64
+	// DamagedPacks of the cartons that move are not in good condition, as DamagedCondition (DAMAGED when empty); it must
+	// be stated (0 included) when the lot holds cartons not in good condition (八.7d 1)
+	DamagedPacks     *int64
+	DamagedCondition string
+	PackageType      string // empty: the type of the lot's first line
+	Weighing         *Weighing
+	LabelReference   string
+	Evidence         Evidence
+	OccurredAt       time.Time
+}
+
+// CheckLotTransfer asks whether a transfer the one-step is about to make would be accepted, by the same rule, without
+// writing it (V2.128; 验收标准 八.7d 3): with the new shipment's plan (ToPlanPacks of ObligationID) and the source
+// shipment's after the cut (SourcePlanPacks) the one-step will make. A refusal is ErrRejected with the reason.
+type CheckLotTransfer struct {
+	TenantID         string
+	ActorID          string
+	LotID            string
+	ToLotID          string
+	ToShipmentID     string
+	ToPlanPacks      int64
+	SourcePlanPacks  int64
+	ObligationID     string
+	Packs            int64
+	DamagedPacks     *int64
+	DamagedCondition string
+	PackageType      string
+	Weighing         *Weighing
+	LabelReference   string
+	Evidence         Evidence
+	OccurredAt       time.Time
 }
 
 // Measurement is one immutable measurement version of a lot.
@@ -457,10 +534,11 @@ type Measurement struct {
 	GrossWeight   kernel.Quantity
 	Volume        kernel.Quantity
 	PackageGroups []PackageGroup
-	Method        string
+	Method        string // DERIVED and CARRIED after a transfer (V2.128)
 	Evidence      Evidence
 	MeasuredAt    time.Time
 	EnteredAt     time.Time
+	TransferNo    int `json:",omitempty"` // a DERIVED measurement's transfer out
 }
 
 // Screening is an immutable screening result.
@@ -473,6 +551,9 @@ type Screening struct {
 	Evidence   Evidence
 	RecordedAt time.Time
 	EnteredAt  time.Time
+	// InheritedFromLotID and InheritedFromNo name the source lot's screening a lot opened by a transfer carries (V2.128).
+	InheritedFromLotID string `json:",omitempty"`
+	InheritedFromNo    int    `json:",omitempty"`
 }
 
 // LotReopen records that a closed lot was opened again by the unloading of its house from a container in rework
@@ -521,7 +602,8 @@ type CargoLot struct {
 	ExpectedPacks       int64
 	ExpectedGrossWeight kernel.Quantity
 	ExpectedVolume      kernel.Quantity
-	ReceivedPacks       int64
+	ReceivedPacks       int64 // its receipt lines', a transfer in included
+	HeldPacks           int64 // what it holds: received less transferred out (V2.128)
 	LoadedPacks         int64
 	Screening           string // the latest outcome; empty when none was recorded
 	Lines               []ReceiptLine
@@ -530,7 +612,8 @@ type CargoLot struct {
 	Discrepancies       []Discrepancy
 	CompletedAt         time.Time
 	ClosedAt            time.Time
-	Reopens             []LotReopen // each time the lot was closed and opened again, in order
+	Reopens             []LotReopen   // each time the lot was closed and opened again, in order
+	Transfers           []LotTransfer // packs transferred out, in order (V2.128)
 }
 
 // LoadLine is one immutable line of a lot's packs tendered under a house's membership entry; LivePacks,
@@ -676,6 +759,12 @@ type GetCargoLot struct {
 	LotID    string
 }
 
+// ListShipmentCargoLots asks for a shipment's cargo lots, closed ones included, by lot id (V2.128).
+type ListShipmentCargoLots struct {
+	TenantID   string
+	ShipmentID string
+}
+
 // GetLoadExecution asks for a load execution.
 type GetLoadExecution struct {
 	TenantID    string
@@ -803,6 +892,7 @@ type PhysicalLoadEvidenceQueries interface {
 type PhysicalQueries interface {
 	PhysicalLoadEvidenceQueries
 	GetCargoLot(ctx context.Context, q GetCargoLot) (CargoLot, error)
+	ListShipmentCargoLots(ctx context.Context, q ListShipmentCargoLots) ([]CargoLot, error) // V2.128
 	GetLoadExecution(ctx context.Context, q GetLoadExecution) (LoadExecution, error)
 	ListOpenDiscrepancies(ctx context.Context, q ListOpenDiscrepancies) ([]OpenDiscrepancy, error)
 }

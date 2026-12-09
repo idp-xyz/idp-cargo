@@ -435,7 +435,7 @@ type BuildUpLot struct {
 // BuildUpLotOf is a lot's facts for a build-up.
 func BuildUpLotOf(l *CargoLot) BuildUpLot {
 	s := l.Screened()
-	return BuildUpLot{Received: l.Received(), Cleared: s == ScreeningPassed || s == ScreeningNotRequired}
+	return BuildUpLot{Received: l.Holds(), Cleared: s == ScreeningPassed || s == ScreeningNotRequired}
 }
 
 // LiveLots are the lots with live packs on the execution.

@@ -323,6 +323,7 @@ const (
 	ActionCompleteReceipt                   = "CompleteReceipt"
 	ActionResolveCargoDiscrepancy           = "ResolveCargoDiscrepancy"
 	ActionCloseCargoLot                     = "CloseCargoLot"
+	ActionTransferLotPacks                  = "TransferLotPacks"  // V2.128; subject: the source lot
 	ActionOpenLoadExecution                 = "OpenLoadExecution" // subject: the execution's consolidation
 	ActionStartLoading                      = "StartLoading"
 	ActionRecordCargoLoaded                 = "RecordCargoLoaded"

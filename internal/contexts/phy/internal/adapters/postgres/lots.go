@@ -65,6 +65,26 @@ type receiptLineRow struct {
 	ReceivedBy  string    `json:"received_by"`
 	ReceivedAt  time.Time `json:"received_at"`
 	EnteredAt   time.Time `json:"entered_at"`
+	TransferLot string    `json:"transfer_lot_id"`
+	TransferNo  int       `json:"transfer_no"`
+}
+
+type lotTransferRow struct {
+	evidenceRow
+	TransferNo     int       `json:"transfer_no"`
+	ToLotID        string    `json:"to_lot_id"`
+	ToShipmentID   string    `json:"to_shipment_id"`
+	Packs          int64     `json:"packs"`
+	Damaged        int64     `json:"damaged_packs"`
+	DamagedAs      string    `json:"damaged_condition"`
+	PackageType    string    `json:"package_type"`
+	ReceiptLines   int       `json:"receipt_lines"`
+	MeasurementNo  int       `json:"measurement_no"`
+	ScreeningNo    int       `json:"screening_no"`
+	LabelReference string    `json:"label_reference"`
+	TransferredBy  string    `json:"transferred_by"`
+	TransferredAt  time.Time `json:"transferred_at"`
+	EnteredAt      time.Time `json:"entered_at"`
 }
 
 type measurementRow struct {
@@ -78,6 +98,7 @@ type measurementRow struct {
 	MeasuredBy      string    `json:"measured_by"`
 	MeasuredAt      time.Time `json:"measured_at"`
 	EnteredAt       time.Time `json:"entered_at"`
+	TransferNo      int       `json:"transfer_no"`
 }
 
 type groupRow struct {
@@ -99,6 +120,8 @@ type screeningRow struct {
 	RecordedBy         string    `json:"recorded_by"`
 	RecordedAt         time.Time `json:"recorded_at"`
 	EnteredAt          time.Time `json:"entered_at"`
+	InheritedFromLot   string    `json:"inherited_from_lot_id"`
+	InheritedFromNo    int       `json:"inherited_from_no"`
 }
 
 type lotReopenRow struct {
@@ -138,14 +161,15 @@ const lotSelect = `SELECT row_to_json(l),
     (SELECT coalesce(json_agg(x ORDER BY x.result_no), '[]') FROM cargo_phy.screening_result x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     (SELECT coalesce(json_agg(x ORDER BY x.discrepancy_no), '[]') FROM cargo_phy.cargo_discrepancy x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     (SELECT coalesce(json_agg(x ORDER BY x.reopen_no), '[]') FROM cargo_phy.cargo_lot_reopen x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
+    (SELECT coalesce(json_agg(x ORDER BY x.transfer_no), '[]') FROM cargo_phy.lot_transfer x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     cargo_phy.live_packs_of_lot(l.tenant_id, l.lot_id)
   FROM cargo_phy.cargo_lot l`
 
 // scanLot rebuilds a lot from a lotSelect row.
 func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, error) {
-	var rootJSON, lineJSON, measureJSON, groupJSON, screenJSON, discrepancyJSON, reopenJSON []byte
+	var rootJSON, lineJSON, measureJSON, groupJSON, screenJSON, discrepancyJSON, reopenJSON, transferJSON []byte
 	var loaded int64
-	if err := row.Scan(&rootJSON, &lineJSON, &measureJSON, &groupJSON, &screenJSON, &discrepancyJSON, &reopenJSON, &loaded); err != nil {
+	if err := row.Scan(&rootJSON, &lineJSON, &measureJSON, &groupJSON, &screenJSON, &discrepancyJSON, &reopenJSON, &transferJSON, &loaded); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return app.LotRead{}, fmt.Errorf("%w: cargo lot %s", bentorepo.ErrNotFound, id)
 		}
@@ -158,9 +182,10 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 	var screens []screeningRow
 	var discrepancies []cargoDiscrepancyRow
 	var reopens []lotReopenRow
+	var transfers []lotTransferRow
 	if err := errors.Join(json.Unmarshal(rootJSON, &root), json.Unmarshal(lineJSON, &lines), json.Unmarshal(measureJSON, &measures),
 		json.Unmarshal(groupJSON, &groups), json.Unmarshal(screenJSON, &screens), json.Unmarshal(discrepancyJSON, &discrepancies),
-		json.Unmarshal(reopenJSON, &reopens)); err != nil {
+		json.Unmarshal(reopenJSON, &reopens), json.Unmarshal(transferJSON, &transfers)); err != nil {
 		return app.LotRead{}, err
 	}
 	st := phy.CargoLotState{TenantID: tenant, LotID: id, ShipmentID: phy.ShipmentID(root.ShipmentID),
@@ -172,11 +197,18 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 		ClosedBy: root.ClosedBy, ClosedAt: utc(root.ClosedAt), ClosedEnteredAt: utc(root.ClosedEnteredAt)}
 	for _, x := range lines {
 		st.Lines = append(st.Lines, phy.ReceiptLine{No: x.LineNo, Packs: x.Packs, PackageType: x.PackageType, Condition: phy.Condition(x.Condition),
-			Evidence: x.evidence(), By: x.ReceivedBy, At: utc(x.ReceivedAt), EnteredAt: utc(x.EnteredAt)})
+			Evidence: x.evidence(), By: x.ReceivedBy, At: utc(x.ReceivedAt), EnteredAt: utc(x.EnteredAt), TransferFrom: phy.CargoLotID(x.TransferLot),
+			TransferNo: x.TransferNo})
+	}
+	for _, x := range transfers {
+		st.Transfers = append(st.Transfers, phy.LotTransfer{No: x.TransferNo, ToLotID: phy.CargoLotID(x.ToLotID), ToShipmentID: phy.ShipmentID(x.ToShipmentID),
+			Packs: x.Packs, Damaged: x.Damaged, DamagedCondition: phy.Condition(x.DamagedAs), PackageType: x.PackageType, ReceiptLines: x.ReceiptLines, MeasurementNo: x.MeasurementNo,
+			ScreeningNo: x.ScreeningNo, LabelReference: x.LabelReference, Evidence: x.evidence(), By: x.TransferredBy, At: utc(x.TransferredAt),
+			EnteredAt: utc(x.EnteredAt)})
 	}
 	for _, x := range measures {
 		m := phy.Measurement{No: x.VersionNo, GrossWeight: quantity(x.GrossWeightUnit, x.GrossWeight), Volume: quantity(x.VolumeUnit, x.Volume),
-			Method: phy.Method(x.Method), Evidence: x.evidence(), By: x.MeasuredBy, At: utc(x.MeasuredAt), EnteredAt: utc(x.EnteredAt)}
+			Method: phy.Method(x.Method), Evidence: x.evidence(), By: x.MeasuredBy, At: utc(x.MeasuredAt), EnteredAt: utc(x.EnteredAt), TransferNo: x.TransferNo}
 		for _, g := range groups {
 			if g.VersionNo == x.VersionNo {
 				m.Groups = append(m.Groups, phy.PackageGroup{Count: g.PackageCount, PackageType: g.PackageType, LengthMM: g.LengthMM,
@@ -187,7 +219,8 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 	}
 	for _, x := range screens {
 		st.Screenings = append(st.Screenings, phy.Screening{No: x.ResultNo, Outcome: phy.Outcome(x.Outcome), Screener: x.Screener, Method: x.Method,
-			Reference: x.ScreeningReference, Evidence: x.evidence(), By: x.RecordedBy, At: utc(x.RecordedAt), EnteredAt: utc(x.EnteredAt)})
+			Reference: x.ScreeningReference, Evidence: x.evidence(), By: x.RecordedBy, At: utc(x.RecordedAt), EnteredAt: utc(x.EnteredAt),
+			InheritedFromLot: phy.CargoLotID(x.InheritedFromLot), InheritedFromNo: x.InheritedFromNo})
 	}
 	for _, x := range discrepancies {
 		st.Discrepancies = append(st.Discrepancies, phy.Discrepancy{No: x.DiscrepancyNo, Kind: phy.DiscrepancyKind(x.Kind), Expected: x.ExpectedAmount,
@@ -376,22 +409,36 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 	st := l.State()
 	tenant, lot := string(st.TenantID), string(st.LotID)
 	lines, measurements, screenings, discrepancies, resolved := l.Added()
+	// a transfer out is written before the DERIVED measurement naming it (and before the new lot's line, which the
+	// caller inserts after this lot is saved)
+	for _, x := range l.AddedTransfers() {
+		ev := x.Evidence
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.lot_transfer (tenant_id,lot_id,transfer_no,to_lot_id,to_shipment_id,packs,label_reference,
+            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,transferred_by,transferred_at,entered_at,damaged_packs,damaged_condition,package_type,
+            receipt_lines,measurement_no,screening_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+			tenant, lot, x.No, string(x.ToLotID), string(x.ToShipmentID), x.Packs, x.LabelReference, ev.Source, ev.Reference, orNull(ev.SHA256),
+			ev.OccurredAt, x.By, x.At, x.EnteredAt, x.Damaged, orNull(string(x.DamagedCondition)), x.PackageType, x.ReceiptLines, orNull(x.MeasurementNo),
+			orNull(x.ScreeningNo)); err != nil {
+			return err
+		}
+	}
 	for _, x := range lines {
 		ev := x.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.receipt_line (tenant_id,lot_id,line_no,packs,package_type,condition,evidence_source,
-            evidence_reference,evidence_sha256,evidence_occurred_at,received_by,received_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+            evidence_reference,evidence_sha256,evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 			tenant, lot, x.No, x.Packs, x.PackageType, string(x.Condition), ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At,
-			x.EnteredAt); err != nil {
+			x.EnteredAt, orNull(string(x.TransferFrom)), orNull(x.TransferNo)); err != nil {
 			return err
 		}
 	}
 	for _, x := range measurements {
 		ev := x.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,volume_unit,
-            volume,method,evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,measured_by,measured_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+            volume,method,evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,measured_by,measured_at,entered_at,transfer_no)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			tenant, lot, x.No, string(x.GrossWeight.Unit), x.GrossWeight.Amount, orNull(string(x.Volume.Unit)), orNull(x.Volume.Amount), string(x.Method),
-			ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At, x.EnteredAt); err != nil {
+			ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At, x.EnteredAt, orNull(x.TransferNo)); err != nil {
 			return err
 		}
 		for i, g := range x.Groups {
@@ -405,10 +452,10 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 	for _, x := range screenings {
 		ev := x.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.screening_result (tenant_id,lot_id,result_no,outcome,screener,method,screening_reference,
-            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,recorded_by,recorded_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,recorded_by,recorded_at,entered_at,inherited_from_lot_id,
+            inherited_from_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			tenant, lot, x.No, string(x.Outcome), x.Screener, x.Method, x.Reference, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt,
-			x.By, x.At, x.EnteredAt); err != nil {
+			x.By, x.At, x.EnteredAt, orNull(string(x.InheritedFromLot)), orNull(x.InheritedFromNo)); err != nil {
 			return err
 		}
 	}

@@ -161,8 +161,18 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 		"house_cut_off": ts(departs.Add(12 * time.Hour)), "occurred_at": w.hours(21)})
 	op := w.oneStep(ops, "/v1/operations/replan-offloaded", "OP-REPLAN-HL1", M{"shipment_id": "HL1", "obligation_id": "OB-HL1", "obligation_version": 1,
 		"packs": 4, "gross_weight": kgm(200), "new_shipment_id": "HL1-2", "rest_packs": 2, "rest_gross_weight": kgm(100), "to_consolidation_id": "C-L2",
-		"reason": "2 cartons taken back from the PMC go on another master", "occurred_at": w.hours(21)})
+		"reason": "2 cartons taken back from the PMC go on another master", "occurred_at": w.hours(21),
+		// V2.128 (八.7c): received, they move to HL1-2's lot under new labels, weighed
+		"received_packs_moving": 2, "from_lot_id": "L-HL1", "new_lot_id": "L-HL1-2", "label_reference": "LBL-HL1-2",
+		"label_evidence": evidenceAt("WMS", "RELABEL-HL1-2", w.hours(21)),
+		"weighing":       M{"gross_weight": kgm(98), "method": "SCALE", "evidence": evidenceAt("WMS", "WEIGH-HL1-2", w.hours(21))}})
 	w.check("the 2 cartons re-planned in one step", dig(op, "state") == "DONE", "%v at step %v", dig(op, "state"), dig(op, "next_step"))
+	src, moved2 := w.get(ops, "/v1/cargo-lots/L-HL1"), w.get(ops, "/v1/cargo-lots/L-HL1-2")
+	measures := items(src, "measurements")
+	w.check("the 2 cartons move to L-HL1-2, weighed, not received again (八.7c)", number(src, "received_packs") == 6 && number(src, "held_packs") == 4 &&
+		number(moved2, "held_packs") == 2 && dig(moved2, "lines", 0, "transfer_from_lot_id") == "L-HL1" &&
+		number(moved2, "measurements", 0, "gross_weight", "amount") == 98 && len(measures) > 0 && dig(measures[len(measures)-1], "method") == "DERIVED" &&
+		dig(moved2, "screening") == dig(src, "screening"), "%v / %v", src, moved2)
 	hl1 := w.get(ops, "/v1/shipments/HL1/consol-membership")
 	w.check("HL1 keeps the 4 on the PMC in C-L1", dig(hl1, "consolidation", "consolidation_id") == "C-L1" && number(hl1, "entry", "packs") == 4, "%v", hl1)
 	hl12 := w.get(ops, "/v1/shipments/HL1-2/consol-membership")
@@ -194,7 +204,10 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	w.post(ops, "/v1/hawb-series/LE", "", M{"template": "SHL{seq:7}", "first_number": 10, "occurred_at": w.hours(23)}) // the new house's number
 	split := w.oneStep(ops, "/v1/operations/replan-offloaded", "OP-SPLIT-HL2", M{"shipment_id": "HL2", "obligation_id": "OB-HL2", "obligation_version": 1,
 		"packs": 3, "gross_weight": kgm(150), "new_shipment_id": "HL2-2", "rest_packs": 1, "rest_gross_weight": kgm(50), "to_consolidation_id": "C-L1",
-		"to_booking_id": "BK-L2", "to_capacity_line": 1, "reason": "1 carton taken back goes on BK-L2", "occurred_at": w.hours(23)})
+		"to_booking_id": "BK-L2", "to_capacity_line": 1, "reason": "1 carton taken back goes on BK-L2", "occurred_at": w.hours(23),
+		"received_packs_moving": 1, "from_lot_id": "L-HL2", "new_lot_id": "L-HL2-2", "label_reference": "LBL-HL2-2",
+		"label_evidence": evidenceAt("WMS", "RELABEL-HL2-2", w.hours(23)),
+		"weighing":       M{"gross_weight": kgm(51), "method": "SCALE", "evidence": evidenceAt("WMS", "WEIGH-HL2-2", w.hours(23))}})
 	w.check("1 carton split off in one step", dig(split, "state") == "DONE", "%v at step %v", dig(split, "state"), dig(split, "next_step"))
 	hl22 := w.get(ops, "/v1/shipments/HL2-2/consol-membership")
 	w.check("HL2-2 stays in C-L1, split from HL2", dig(hl22, "consolidation", "consolidation_id") == "C-L1" && number(hl22, "entry", "packs") == 1 &&

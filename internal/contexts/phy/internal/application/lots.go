@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	bentorepo "go.idp.xyz/idp-bento-go/repository"
 	phy "go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
 )
 
@@ -458,4 +459,198 @@ func (h CloseCargoLot) Handle(ctx context.Context, c CloseCargoLotCommand) (Rece
 		}
 		return 0, l.Close(loaded.Packs, house, intent, c.Scope.ActorID, c.OccurredAt)
 	})
+}
+
+type TransferLotPacksCommand struct {
+	CommandID        string
+	Scope            Scope
+	FromLotID        phy.CargoLotID
+	ExpectedRevision int64
+	ToLotID          phy.CargoLotID
+	ToShipmentID     phy.ShipmentID
+	Packs            int64
+	Damaged          int64
+	DamagedCondition phy.Condition
+	DamagedStated    bool
+	PackageType      string
+	Weighing         *phy.Measurement
+	LabelReference   string
+	Evidence         phy.Evidence
+	OccurredAt       time.Time
+}
+
+// TransferLotPacks moves received packs that are not loaded from a house's lot to a new lot of another shipment FUL plans
+// (V2.128, 验收标准 八.7c: a re-plan's received cartons are not received again), read before PHY's transaction (T3). The
+// source lot is locked FOR UPDATE; a partial transfer changes its measure (DERIVED), so the stuffings loading or on hold
+// with live packs of it are then locked and checked, as a receipt does (see limits.go). The source is saved first (its
+// transfer row, which the new lot's first line and its DERIVED measurement name), then the new lot inserted.
+type TransferLotPacks struct {
+	Deps
+	Intents LoadIntents
+}
+
+func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand) (Receipt, error) {
+	if h.Intents == nil {
+		return Receipt{}, ErrMissingDependency
+	}
+	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
+	if err != nil || replayed {
+		return stored, err
+	}
+	if err = h.authorizeLot(ctx, c.Scope, ActionTransferLotPacks, c.FromLotID); err != nil {
+		return Receipt{}, err
+	}
+	intent, err := h.Intents.LoadIntent(ctx, c.Scope.TenantID, c.ToShipmentID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	var source phy.LoadIntent // the source shipment's plan, read before PHY's transaction (T3)
+	var shipment phy.ShipmentID
+	if err = h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		l, _, err := h.Lots.Read(txCtx, c.Scope.TenantID, c.FromLotID)
+		if err == nil {
+			shipment = l.Shipment()
+			source, err = h.Intents.LoadIntent(ctx, c.Scope.TenantID, shipment)
+		}
+		return err
+	}); err != nil {
+		return Receipt{}, err
+	}
+	return h.write(ctx, c.Scope, c.CommandID, hash, func(txCtx context.Context) (Receipt, aggregate, error) {
+		tenant := c.Scope.TenantID
+		src, revision, err := h.Lots.Load(txCtx, tenant, c.FromLotID)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		if revision != c.ExpectedRevision {
+			return Receipt{}, nil, phy.ErrConflict
+		}
+		watch, err := h.watchLimits(txCtx, tenant, nil, src, nil, false)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		loaded, err := h.Lots.Loaded(txCtx, tenant, c.FromLotID, "")
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		entry, err := h.livePacks(txCtx, tenant, shipment)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		dst, err := phy.TransferPacks(src, phy.LotTransferRequest{ToLotID: c.ToLotID, Intent: intent, Packs: c.Packs, Damaged: c.Damaged,
+			DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, PackageType: c.PackageType, Weighing: c.Weighing,
+			LabelReference: c.LabelReference, Evidence: c.Evidence, SourceIntent: source, SourceEntryPacks: entry}, loaded.Packs, c.Scope.ActorID,
+			c.OccurredAt)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		held, err := watch.hold(txCtx, c.Evidence, c.Scope.ActorID, c.OccurredAt)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		src.Stamp(entered)
+		dst.Stamp(entered)
+		if revision, err = h.Lots.Save(txCtx, src, revision); err != nil {
+			return Receipt{}, nil, err
+		}
+		if _, err = h.Lots.Insert(txCtx, dst); err != nil {
+			return Receipt{}, nil, err
+		}
+		changed := group{src, dst}
+		for _, o := range held {
+			o.Execution.Stamp(entered)
+			if _, err = h.Executions.Save(txCtx, o.Execution, o.Revision); err != nil {
+				return Receipt{}, nil, err
+			}
+			changed = append(changed, o.Execution)
+		}
+		return Receipt{LotID: c.FromLotID, NewRevision: revision, ItemNo: len(src.Transfers())}, changed, nil
+	})
+}
+
+// CheckLotTransfer is a transfer the one-step is about to make, checked by the same rule without writing it (八.7d 3):
+// the new shipment's plan and the source's after the cut are the ones the one-step will make.
+type CheckLotTransfer struct {
+	Scope            Scope
+	FromLotID        phy.CargoLotID
+	ToLotID          phy.CargoLotID
+	ToShipmentID     phy.ShipmentID
+	ToPlanPacks      int64
+	SourcePlanPacks  int64
+	ObligationID     string
+	Packs            int64
+	Damaged          int64
+	DamagedCondition phy.Condition
+	DamagedStated    bool
+	PackageType      string
+	Weighing         *phy.Measurement
+	LabelReference   string
+	Evidence         phy.Evidence
+	OccurredAt       time.Time
+}
+
+// CheckTransfer runs CheckLotTransfer on a read copy of the lot: the source's FUL plan now, cut as asked, and the new
+// shipment's planned as asked, on the source's route, window and units; the new lot's id unknown.
+func (r Reads) CheckTransfer(ctx context.Context, intents LoadIntents, c CheckLotTransfer) error {
+	if intents == nil {
+		return ErrMissingDependency
+	}
+	var src *phy.CargoLot
+	var loaded, entry int64
+	if err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		l, _, err := r.Lots.Read(txCtx, c.Scope.TenantID, c.FromLotID)
+		if err != nil {
+			return err
+		}
+		if _, _, err = r.Lots.Read(txCtx, c.Scope.TenantID, c.ToLotID); err == nil {
+			return fmt.Errorf("%w: lot %s exists already", phy.ErrInvalidTransfer, c.ToLotID)
+		} else if !errors.Is(err, bentorepo.ErrNotFound) {
+			return err
+		}
+		load, err := r.Lots.Loaded(txCtx, c.Scope.TenantID, c.FromLotID, "")
+		if err != nil {
+			return err
+		}
+		src, loaded = l, load.Packs
+		entry, err = livePacks(txCtx, r.Memberships, c.Scope.TenantID, l.Shipment())
+		return err
+	}); err != nil {
+		return err
+	}
+	source, err := intents.LoadIntent(ctx, c.Scope.TenantID, src.Shipment())
+	if err != nil {
+		return err
+	}
+	target := source
+	target.ShipmentID, target.Scope.Packs, target.Parts = c.ToShipmentID, c.ToPlanPacks, nil
+	for _, p := range source.Parts {
+		if p.ObligationID == c.ObligationID {
+			target.Parts = append(target.Parts, p)
+		}
+	}
+	source.Scope.Packs = c.SourcePlanPacks
+	_, err = phy.TransferPacks(src, phy.LotTransferRequest{ToLotID: c.ToLotID, Intent: target, Packs: c.Packs, Damaged: c.Damaged,
+		DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, PackageType: c.PackageType, Weighing: c.Weighing,
+		LabelReference: c.LabelReference, Evidence: c.Evidence, SourceIntent: source, SourceEntryPacks: entry}, loaded, c.Scope.ActorID, c.OccurredAt)
+	return err
+}
+
+// livePacks is the packs the shipment's live membership entry plans; 0 when it has none (N1: a transfer belongs to the
+// re-plan of a house of a consolidation).
+func (d Deps) livePacks(ctx context.Context, tenant phy.TenantID, shipment phy.ShipmentID) (int64, error) {
+	return livePacks(ctx, d.Memberships, tenant, shipment)
+}
+
+func livePacks(ctx context.Context, memberships MembershipStore, tenant phy.TenantID, shipment phy.ShipmentID) (int64, error) {
+	m, _, err := memberships.Read(ctx, tenant, shipment)
+	if errors.Is(err, bentorepo.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if e, ok := m.Live(); ok {
+		return e.Scope.Packs, nil
+	}
+	return 0, nil
 }

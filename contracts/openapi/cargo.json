@@ -9732,6 +9732,10 @@
           "facility": {
             "$ref": "#/components/schemas/phy.Facility"
           },
+          "held_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/phy.ReceiptLine"
@@ -9785,6 +9789,12 @@
           },
           "tenant_id": {
             "type": "string"
+          },
+          "transfers": {
+            "items": {
+              "$ref": "#/components/schemas/phy.LotTransfer"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -10732,6 +10742,50 @@
         },
         "type": "object"
       },
+      "phy.LotTransfer": {
+        "additionalProperties": false,
+        "properties": {
+          "damaged_condition": {
+            "type": "string"
+          },
+          "damaged_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/phy.Evidence"
+          },
+          "label_reference": {
+            "type": "string"
+          },
+          "package_type": {
+            "type": "string"
+          },
+          "packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "to_lot_id": {
+            "type": "string"
+          },
+          "to_shipment_id": {
+            "type": "string"
+          },
+          "transfer_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "transferred_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "phy.Measurement": {
         "additionalProperties": false,
         "properties": {
@@ -10757,6 +10811,10 @@
               "$ref": "#/components/schemas/phy.PackageGroup"
             },
             "type": "array"
+          },
+          "transfer_no": {
+            "format": "int64",
+            "type": "integer"
           },
           "version": {
             "format": "int64",
@@ -11395,6 +11453,13 @@
           "received_at": {
             "format": "date-time",
             "type": "string"
+          },
+          "transfer_from_lot_id": {
+            "type": "string"
+          },
+          "transfer_no": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -11506,6 +11571,13 @@
           },
           "evidence": {
             "$ref": "#/components/schemas/phy.Evidence"
+          },
+          "inherited_from_lot_id": {
+            "type": "string"
+          },
+          "inherited_from_no": {
+            "format": "int64",
+            "type": "integer"
           },
           "method": {
             "type": "string"
@@ -11827,6 +11899,30 @@
           "weighed_grams": {
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "phy.Weighing": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence": {
+            "$ref": "#/components/schemas/phy.Evidence"
+          },
+          "gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "method": {
+            "type": "string"
+          },
+          "package_groups": {
+            "items": {
+              "$ref": "#/components/schemas/phy.PackageGroup"
+            },
+            "type": "array"
+          },
+          "volume": {
+            "$ref": "#/components/schemas/kernel.Quantity"
           }
         },
         "type": "object"
@@ -13168,7 +13264,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.127"
+    "version": "2.128"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -16182,6 +16278,135 @@
         ],
         "x-calls": "RecordScreeningResult",
         "x-permission": "phy:RecordScreeningResult"
+      }
+    },
+    "/v1/cargo-lots/{lot_id}/transfers": {
+      "post": {
+        "operationId": "phy.TransferLotPacks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lot_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "damaged_condition": {
+                    "type": "string"
+                  },
+                  "damaged_packs": {
+                    "anyOf": [
+                      {
+                        "format": "int64",
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "evidence": {
+                    "$ref": "#/components/schemas/phy.Evidence"
+                  },
+                  "label_reference": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "package_type": {
+                    "type": "string"
+                  },
+                  "packs": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "to_lot_id": {
+                    "type": "string"
+                  },
+                  "to_shipment_id": {
+                    "type": "string"
+                  },
+                  "weighing": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/phy.Weighing"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Move received packs not loaded to a new lot of another shipment, weighed unless the whole lot moves (V2.128)",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "TransferLotPacks",
+        "x-permission": "phy:TransferLotPacks"
       }
     },
     "/v1/carrier-documents": {
@@ -32412,8 +32637,20 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "from_lot_id": {
+                    "type": "string"
+                  },
                   "gross_weight": {
                     "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "label_evidence": {
+                    "$ref": "#/components/schemas/phy.Evidence"
+                  },
+                  "label_reference": {
+                    "type": "string"
+                  },
+                  "new_lot_id": {
+                    "type": "string"
                   },
                   "new_shipment_id": {
                     "type": "string"
@@ -32435,6 +32672,27 @@
                   },
                   "reason": {
                     "type": "string"
+                  },
+                  "received_damaged": {
+                    "anyOf": [
+                      {
+                        "format": "int64",
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "received_damaged_condition": {
+                    "type": "string"
+                  },
+                  "received_package_type": {
+                    "type": "string"
+                  },
+                  "received_packs_moving": {
+                    "format": "int64",
+                    "type": "integer"
                   },
                   "rest_gross_weight": {
                     "$ref": "#/components/schemas/kernel.Quantity"
@@ -32461,6 +32719,16 @@
                   },
                   "volume": {
                     "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "weighing": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/phy.Weighing"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "type": "object"
@@ -32518,8 +32786,20 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "from_lot_id": {
+                    "type": "string"
+                  },
                   "gross_weight": {
                     "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "label_evidence": {
+                    "$ref": "#/components/schemas/phy.Evidence"
+                  },
+                  "label_reference": {
+                    "type": "string"
+                  },
+                  "new_lot_id": {
+                    "type": "string"
                   },
                   "new_shipment_id": {
                     "type": "string"
@@ -32541,6 +32821,27 @@
                   },
                   "reason": {
                     "type": "string"
+                  },
+                  "received_damaged": {
+                    "anyOf": [
+                      {
+                        "format": "int64",
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "received_damaged_condition": {
+                    "type": "string"
+                  },
+                  "received_package_type": {
+                    "type": "string"
+                  },
+                  "received_packs_moving": {
+                    "format": "int64",
+                    "type": "integer"
                   },
                   "rest_gross_weight": {
                     "$ref": "#/components/schemas/kernel.Quantity"
@@ -32567,6 +32868,16 @@
                   },
                   "volume": {
                     "$ref": "#/components/schemas/kernel.Quantity"
+                  },
+                  "weighing": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/phy.Weighing"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "type": "object"
@@ -38664,6 +38975,58 @@
         ],
         "x-calls": "LinkCarrierCapacity",
         "x-permission": "ful:LinkCarrierCapacity"
+      }
+    },
+    "/v1/shipments/{shipment_id}/cargo-lots": {
+      "get": {
+        "operationId": "phy.ListShipmentCargoLots",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shipment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/phy.CargoLot"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A shipment's cargo lots (V2.128)",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ListShipmentCargoLots",
+        "x-permission": "phy:Read"
       }
     },
     "/v1/shipments/{shipment_id}/confirm": {

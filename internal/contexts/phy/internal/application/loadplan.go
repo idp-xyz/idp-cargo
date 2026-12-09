@@ -51,7 +51,7 @@ func (d Deps) loadPlanInput(ctx context.Context, tenant phy.TenantID, consol *ph
 		for _, r := range lots {
 			in.CargoLots[r.Lot.ID()] = r.Lot
 			m, _ := r.Lot.Measured()
-			in.Lots = append(in.Lots, phy.LoadPlanLot{ID: r.Lot.ID(), ShipmentID: r.Lot.Shipment(), Received: r.Lot.Received(), Weight: m.GrossWeight,
+			in.Lots = append(in.Lots, phy.LoadPlanLot{ID: r.Lot.ID(), ShipmentID: r.Lot.Shipment(), Received: r.Lot.Holds(), Weight: m.GrossWeight,
 				MeasurementNo: m.No})
 		}
 	}

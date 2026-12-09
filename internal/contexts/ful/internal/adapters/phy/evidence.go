@@ -50,10 +50,16 @@ func (e Evidence) Evidence(ctx context.Context, tenant ful.TenantID, shipment fu
 	if got.TenantID != string(tenant) || got.ShipmentID != string(shipment) {
 		return ful.LoadEvidence{}, fmt.Errorf("%w: PHY answered for another shipment", app.ErrEvidenceUnavailable)
 	}
-	out := ful.LoadEvidence{ConsolidationID: consolidation, ReceiptComplete: len(got.Lots) > 0}
+	out := ful.LoadEvidence{ConsolidationID: consolidation, ReceiptComplete: true}
 	var receivedWeight, receivedVolume, tenderedWeight, tenderedVolume total
 	cleared, failed := 0, false
 	for _, lot := range got.Lots {
+		if lot.ReceivedPacks == 0 {
+			// a lot holding nothing: transfers emptied it (V2.128; a lot opens with a receipt), its cartons are another
+			// shipment's now; only its open discrepancies count (the check of the corrections, N3)
+			out.OpenDiscrepancies += len(lot.OpenDiscrepancies)
+			continue
+		}
 		out.Lots++
 		out.Received.Packs += lot.ReceivedPacks
 		out.ReceiptComplete = out.ReceiptComplete && lot.Completed
@@ -81,6 +87,7 @@ func (e Evidence) Evidence(ctx context.Context, tenant ful.TenantID, shipment fu
 			cleared++
 		}
 	}
+	out.ReceiptComplete = out.ReceiptComplete && out.Lots > 0
 	for _, t := range got.Tenders {
 		out.OpenDiscrepancies += len(t.OpenDiscrepancies)
 		if consolidation == "" || t.ConsolidationID != consolidation || t.State != phyapi.ExecutionClosed ||
