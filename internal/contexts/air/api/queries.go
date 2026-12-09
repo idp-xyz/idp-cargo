@@ -57,7 +57,8 @@ type FlightSegment struct {
 	ETA             time.Time
 	BookingID       string
 	CapacityVersion int
-	Current         bool
+	Current         bool // the current capacity version of its booking
+	Line            int  `json:",omitempty"` // the booking's line (V2.129)
 }
 
 // HousePart is a part of a COM obligation the house carries, with its order.
@@ -87,6 +88,9 @@ type Screening struct {
 // plan version or from PHY's measures FUL relayed (Basis, with FUL's EvidenceVersion and the SecurityStatus),
 // with the documented chargeable weight (in grams) and the rule it was computed by. Parts stay as planned.
 type House struct {
+	// BookingID and Line are the booking line the house flies on (V2.129); empty when FUL links it to none.
+	BookingID        string `json:",omitempty"`
+	Line             int    `json:",omitempty"`
 	EntryNo          int
 	ShipmentID       string
 	HAWB             string
@@ -130,12 +134,14 @@ type AirMovement struct {
 	BookingID              string
 	CapacityVersion        int
 	Flights                []FlightSegment // current first, then superseded
-	Houses                 []House         // live
-	Pieces                 int64
-	GrossWeight            kernel.Quantity
-	Volume                 kernel.Quantity
-	ChargeableWeight       kernel.Quantity
-	DocFactsVersion        int // the latest AirDocFacts version; 0 before the first finalization. Current while State is FINAL.
+	// Bookings are the bookings the movement links now, the MAWB's first (V2.129; 八.6a).
+	Bookings         []string `json:",omitempty"`
+	Houses           []House  // live
+	Pieces           int64
+	GrossWeight      kernel.Quantity
+	Volume           kernel.Quantity
+	ChargeableWeight kernel.Quantity
+	DocFactsVersion  int // the latest AirDocFacts version; 0 before the first finalization. Current while State is FINAL.
 }
 
 // AirDocFacts statuses: FINAL while the version is the movement's latest and the movement has not changed since;

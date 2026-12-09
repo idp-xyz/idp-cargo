@@ -200,6 +200,20 @@ func (m *Module) WithdrawDraftBooking(ctx context.Context, cmd api.WithdrawDraft
 		func(b *domain.Booking) error { return b.WithdrawDraft(cmd.Reason, cmd.ActorID, stored(cmd.OccurredAt)) })
 }
 
+func (m *Module) WithdrawMAWB(ctx context.Context, cmd api.WithdrawMAWB) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).Change(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionWithdrawMAWB,
+		cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd),
+		func(ctx context.Context, b *domain.Booking) error { // only while others share it (八.6b 2); the database checks it again
+			ids, err := m.reads(cmd.TenantID).SharingMAWB(ctx, domain.TenantID(cmd.TenantID), b.ID())
+			if err == nil && len(ids) == 0 {
+				err = fmt.Errorf("%w: booking %s, MAWB %q", application.ErrMAWBNotShared, b.ID(), b.MAWB())
+			}
+			return err
+		},
+		func(b *domain.Booking) error { return b.WithdrawMAWB(cmd.Reason, cmd.ActorID, stored(cmd.OccurredAt)) })
+	return receipt(r, err)
+}
+
 func (m *Module) ReassignBookingCapacity(ctx context.Context, cmd api.ReassignBookingCapacity) (api.Receipt, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).Change(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReassignBookingCapacity,
 		cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd),
@@ -496,7 +510,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrInvalidChange), errors.Is(err, domain.ErrCarrierCodes), errors.Is(err, domain.ErrExceedsRequest),
 		errors.Is(err, domain.ErrMAWB), errors.Is(err, application.ErrInvalidQuery), errors.Is(err, application.ErrCarrierNotConfirmed),
 		errors.Is(err, application.ErrLocationRefused), errors.Is(err, application.ErrReferenceInUse), errors.Is(err, kernel.ErrOutsideRecordWindow),
-		errors.Is(err, application.ErrMAWBShared),
+		errors.Is(err, application.ErrMAWBShared), errors.Is(err, application.ErrMAWBNotShared),
 		errors.Is(err, kernel.ErrUnitMismatch):
 		kind = api.ErrRejected
 	default:

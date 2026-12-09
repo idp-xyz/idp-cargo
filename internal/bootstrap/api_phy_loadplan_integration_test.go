@@ -199,6 +199,10 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	w.post(ops, "/v1/bookings/BK-L2/confirmation", `"2"`, M{"answer": M{"channel": "EMAIL", "evidence": evidence, "references": []M{{"type": "MAWB_NUMBER",
 		"value": "781-12345675"}}}, "lines": []M{{"capacity": capacity2,
 		"legs": []M{airLeg("MU587", departs)}}}, "occurred_at": w.hours(22)})
+	// V2.129 (八.6a): the master links BK-L2 too, under the same MAWB
+	w.post(ops, "/v1/air-movements/AM-L/link-carrier-booking", "GET /v1/air-movements/AM-L", M{"booking_id": "BK-L2", "occurred_at": w.hours(22)})
+	am := w.get(ops, "/v1/air-movements/AM-L")
+	w.check("AM-L links BK-L and BK-L2 under one MAWB", fmt.Sprint(am["bookings"]) == "[BK-L BK-L2]", "%v", am["bookings"])
 	w.post(ops, tender+"/unloaded", "GET "+tender, M{"line_no": 1, "packs": 1, "reason": "OFFLOADED_BY_FORWARDER",
 		"evidence": evidenceAt("PVG-TERMINAL", "BACK-HL2", w.hours(23)), "occurred_at": w.hours(23)})
 	w.post(ops, "/v1/hawb-series/LE", "", M{"template": "SHL{seq:7}", "first_number": 10, "occurred_at": w.hours(23)}) // the new house's number
@@ -215,8 +219,8 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 	x22 := w.get(ops, "/v1/shipments/HL2-2/execution")
 	links, _ := x22["links"].([]any)
 	w.check("HL2-2 is linked to BK-L2's line", len(links) > 0 && dig(links[len(links)-1], "booking_id") == "BK-L2", "%v", x22["links"])
-	w.check("HL2-2 has a HAWB of its own under AM-L", dig(houseOf(w.get(ops, "/v1/air-movements/AM-L"), "HL2-2"), "hawb") != nil, "%v",
-		houseOf(w.get(ops, "/v1/air-movements/AM-L"), "HL2-2"))
+	w.check("HL2-2 has a HAWB of its own under AM-L, on BK-L2's line", dig(houseOf(w.get(ops, "/v1/air-movements/AM-L"), "HL2-2"), "hawb") != nil &&
+		dig(houseOf(w.get(ops, "/v1/air-movements/AM-L"), "HL2-2"), "booking_id") == "BK-L2", "%v", houseOf(w.get(ops, "/v1/air-movements/AM-L"), "HL2-2"))
 	// the review of V2.127 (M3): the carrier changes BK-L; its houses follow it, HL2-2 stays on BK-L2
 	followed := w.oneStep(ops, "/v1/operations/follow-booking-change", "OP-BK-L-CHANGE", M{"booking_id": "BK-L", "reason": "SCHEDULE_CHANGE",
 		"answer": M{"channel": "EMAIL", "evidence": evidence}, "lines": []M{{"capacity": capacity, "legs": []M{airLeg("MU587", departs)}}},

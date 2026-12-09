@@ -375,6 +375,9 @@ func (m *Module) GetAirOperationPlan(ctx context.Context, q api.GetShipmentPlanS
 	if a, ok := shipment.Attachment(domain.StageMain); ok && a.ConsolidationID == intent.ConsolidationID {
 		plan.MembershipRevision = a.MembershipRevision
 	}
+	if l, ok := shipment.CurrentLink(); ok && l.ConsolidationID == intent.ConsolidationID && intent.ConsolidationID != "" {
+		plan.CarrierBookingID, plan.CarrierCapacityVersion, plan.CarrierLine = l.BookingID, l.CapacityVersion, l.Line
+	}
 	plan.ExecutionStatus = string(shipment.Execution())
 	if v, ok := shipment.LatestEvidence(); ok {
 		plan.EvidenceVersion, plan.SecurityStatus = v.No, string(v.Evidence.Security)

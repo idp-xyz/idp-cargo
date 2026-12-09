@@ -149,6 +149,12 @@
           "booking_id": {
             "type": "string"
           },
+          "bookings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "capacity_version": {
             "format": "int64",
             "type": "integer"
@@ -361,6 +367,10 @@
           "from": {
             "$ref": "#/components/schemas/air.Airport"
           },
+          "line": {
+            "format": "int64",
+            "type": "integer"
+          },
           "segment": {
             "format": "int64",
             "type": "integer"
@@ -407,6 +417,9 @@
           "basis": {
             "type": "string"
           },
+          "booking_id": {
+            "type": "string"
+          },
           "chargeable_rule": {
             "type": "string"
           },
@@ -437,6 +450,10 @@
           },
           "hawb": {
             "type": "string"
+          },
+          "line": {
+            "format": "int64",
+            "type": "integer"
           },
           "parts": {
             "items": {
@@ -13264,7 +13281,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.128"
+    "version": "2.129"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -13989,6 +14006,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "booking_id": {
+                    "type": "string"
+                  },
                   "occurred_at": {
                     "format": "date-time",
                     "type": "string"
@@ -14030,12 +14050,104 @@
             "description": "a problem"
           }
         },
-        "summary": "Take the booking's newer capacity",
+        "summary": "Take a booking's newer capacity, or link another booking holding the MAWB (V2.129)",
         "tags": [
           "air"
         ],
         "x-calls": "LinkCarrierBooking",
         "x-permission": "air:LinkCarrierBooking"
+      }
+    },
+    "/v1/air-movements/{movement_id}/unlink-carrier-booking": {
+      "post": {
+        "operationId": "air.UnlinkCarrierBooking",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "movement_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "booking_id": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/air.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Take a booking with no house on it off the movement (V2.129)",
+        "tags": [
+          "air"
+        ],
+        "x-calls": "UnlinkCarrierBooking",
+        "x-permission": "air:UnlinkCarrierBooking"
       }
     },
     "/v1/booking-references": {
@@ -32615,6 +32727,72 @@
           "platform"
         ],
         "x-calls": "FollowBookingChangeInOneStep"
+      }
+    },
+    "/v1/operations/release-booking-from-master": {
+      "post": {
+        "operationId": "platform.ReleaseBookingInOneStep",
+        "parameters": [
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "booking_id": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ful.ExecutionOperation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Release a booking from its consolidation's master: AIR takes it off the movement, then BOOK withdraws its shared MAWB number (V2.129)",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ReleaseBookingInOneStep"
       }
     },
     "/v1/operations/replan-offloaded": {

@@ -88,7 +88,8 @@ type splitAIR struct{ OneStepAIR }
 
 func (splitAIR) FindAirMovementByConsolidation(context.Context, airapi.FindAirMovementByConsolidation) (airapi.AirMovement, error) {
 	// FINAL, as after the tender: AIR opens it again for the new house (the check of the corrections, C2)
-	return airapi.AirMovement{MovementID: "AM-L", State: airapi.StateFinal, MAWB: "781-12345675", OperatingLegalEntityID: "LE"}, nil
+	return airapi.AirMovement{MovementID: "AM-L", State: airapi.StateFinal, MAWB: "781-12345675", OperatingLegalEntityID: "LE",
+		Bookings: []string{"BK-L1", "BK-L2", "BK-OWN-MAWB", "BK-L3"}, Houses: []airapi.House{{ShipmentID: "HL2-2", BookingID: "BK-L2"}}}, nil
 }
 func (splitAIR) GetHawbSeries(context.Context, airapi.GetHawbSeries) (airapi.HawbSeries, error) {
 	return airapi.HawbSeries{LegalEntityID: "LE"}, nil
@@ -113,6 +114,8 @@ func (b *splitBOOK) GetCarrierBooking(_ context.Context, q bookapi.GetCarrierBoo
 		v.ConsumerID = "C-9"
 	case "BK-OWN-MAWB":
 		v.MAWBNumber = "781-99999990"
+	case "BK-L2", "BK-L3":
+		v.MAWBSharedWith = []string{"BK-L1"}
 	}
 	return v, nil
 }
@@ -238,5 +241,28 @@ func TestThePiecesThatMoveAreCheckedAgainstTheHousesLots(t *testing.T) {
 	short := splitRequest("OP-12", "", "", 0)
 	if _, err := o.ShortShip(splitCtx(), short); !errors.Is(err, ErrOneStepRequest) || !strings.Contains(err.Error(), "are short") || ful.started != nil {
 		t.Fatalf("a received piece short-shipped as short: %v, started %v", err, plannedSteps(ful))
+	}
+}
+
+// V2.129's review (八.6d 1): releasing a booking from its master takes it off AIR's movement, then withdraws its MAWB in
+// BOOK; refused for a booking that holds the MAWB alone, or with a house on it.
+func TestABookingIsReleasedFromItsMasterInOneStep(t *testing.T) {
+	release := func(id, booking string) (*splitFUL, error) {
+		o, ful, _ := splitOneStep()
+		_, err := o.ReleaseBooking(splitCtx(), ReleaseBookingInOneStep{CommandID: id, TenantID: "T", ActorID: "ops", BookingID: booking,
+			Reason: "it leaves the master", OccurredAt: time.Now()})
+		return ful, err
+	}
+	for name, booking := range map[string]string{"holding the MAWB alone": "BK-L1", "with a house on it": "BK-L2"} {
+		if ful, err := release("OP-R-"+booking, booking); !errors.Is(err, ErrOneStepRequest) || ful.started != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	ful, err := release("OP-R-3", "BK-L3")
+	if !errors.Is(err, errSplitPlanned) {
+		t.Fatalf("BK-L3 released: %v", err)
+	}
+	if got := plannedSteps(ful); len(got) != 2 || got[0] != "AIR:UnlinkCarrierBooking(AM-L)" || got[1] != "BOOK:WithdrawMAWB(BK-L3)" {
+		t.Fatalf("AIR takes it off, then BOOK withdraws: %v", got)
 	}
 }

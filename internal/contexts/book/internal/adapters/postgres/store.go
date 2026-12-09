@@ -127,6 +127,15 @@ type (
 		Value     string `json:"value"`
 		FirstStep int    `json:"first_step"`
 	}
+	withdrawalRow struct {
+		No          int       `json:"withdrawal_no"`
+		Type        string    `json:"ref_type"`
+		Value       string    `json:"value"`
+		Reason      string    `json:"reason"`
+		WithdrawnBy string    `json:"withdrawn_by"`
+		WithdrawnAt time.Time `json:"withdrawn_at"`
+		EnteredAt   time.Time `json:"entered_at"`
+	}
 	capacityRow struct {
 		VersionNo       int    `json:"version_no"`
 		Reason          string `json:"reason"`
@@ -218,7 +227,7 @@ func readBooking(ctx context.Context, q queryRower, tenant book.TenantID, id boo
 	var validUntil, withdrawnAt *time.Time
 	var designator, prefix, rebooks, withdrawReason, withdrawnBy *string
 	var revision int64
-	var blobs [14][]byte
+	var blobs [15][]byte
 	err := q.QueryRow(ctx, `SELECT b.kind, b.status, b.legal_entity_id, b.carrier_party_id, b.carrier_party_revision, b.carrier_role,
         b.carrier_role_valid_from, b.carrier_role_valid_until, b.carrier_role_evidence, b.carrier_iata_designator, b.carrier_awb_prefix,
         b.consumer_kind, b.consumer_id, b.rebooks_booking_id, b.withdraw_reason, b.withdrawn_by, b.withdrawn_at, b.revision, `+
@@ -228,12 +237,13 @@ func readBooking(ctx context.Context, q queryRower, tenant book.TenantID, id boo
 		child("capacity_version", "x.version_no")+`, `+child("capacity_line", "x.version_no, x.line_no")+`, `+
 		child("capacity_equipment", "x.version_no, x.line_no, x.size_type")+`, `+child("capacity_leg", "x.version_no, x.line_no, x.leg_no")+`, `+
 		child("capacity_cut_off", "x.version_no, x.line_no, x.leg_no, x.kind")+`, `+child("capacity_allocation", "x.allocation_no, x.version_no")+`, `+
-		child("booking_request_uld", "x.version_no, x.uld_type, x.deck, x.contour")+`, `+child("capacity_uld", "x.version_no, x.line_no, x.uld_type, x.deck, x.contour")+`
+		child("booking_request_uld", "x.version_no, x.uld_type, x.deck, x.contour")+`, `+child("capacity_uld", "x.version_no, x.line_no, x.uld_type, x.deck, x.contour")+`, `+
+		child("booking_reference_withdrawal", "x.withdrawal_no")+`
       FROM cargo_book.carrier_booking b WHERE b.tenant_id=$1 AND b.booking_id=$2`, string(tenant), string(id)).Scan(
 		&kind, &status, &st.LegalEntityID, &st.Carrier.PartyID, &st.Carrier.PartyRevision, &carrierRole, &st.Carrier.ValidFrom, &validUntil,
 		&st.Carrier.RoleEvidence, &designator, &prefix, &st.ConsumerKind, &st.ConsumerID, &rebooks, &withdrawReason, &withdrawnBy, &withdrawnAt,
 		&revision, &blobs[0], &blobs[1], &blobs[2], &blobs[3], &blobs[4], &blobs[5], &blobs[6], &blobs[7], &blobs[8], &blobs[9], &blobs[10], &blobs[11],
-		&blobs[12], &blobs[13])
+		&blobs[12], &blobs[13], &blobs[14])
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, fmt.Errorf("%w: booking %s", bentorepo.ErrNotFound, id)
 	}
@@ -255,9 +265,10 @@ func readBooking(ctx context.Context, q queryRower, tenant book.TenantID, id boo
 		allocs     []allocationRow
 		reqULDs    []uldRow
 		lineULDs   []uldRow
+		withdrawn  []withdrawalRow
 	)
 	targets := []any{&requests, &reqLegs, &reqEquip, &submits, &responses, &references, &capacities, &lines, &lineEquip, &legs, &cutOffs, &allocs,
-		&reqULDs, &lineULDs}
+		&reqULDs, &lineULDs, &withdrawn}
 	for i, target := range targets {
 		if err = json.Unmarshal(blobs[i], target); err != nil {
 			return nil, 0, err
@@ -352,6 +363,10 @@ func readBooking(ctx context.Context, q queryRower, tenant book.TenantID, id boo
 		st.Allocations = append(st.Allocations, book.Allocation{No: a.AllocationNo, Version: a.VersionNo, CapacityVersion: a.Capacity,
 			ConsumerKind: a.ConsumerKind, ConsumerID: a.ConsumerID, Status: book.AllocationStatus(a.Status), Reason: a.Reason, By: a.WrittenBy,
 			At: utc(a.WrittenAt), EnteredAt: utc(a.EnteredAt)})
+	}
+	for _, w := range withdrawn {
+		st.Withdrawals = append(st.Withdrawals, book.ReferenceWithdrawal{No: w.No, Reference: book.Reference{Type: book.ReferenceType(w.Type),
+			Value: w.Value}, Reason: w.Reason, By: w.WithdrawnBy, At: utc(w.WithdrawnAt), EnteredAt: utc(w.EnteredAt)})
 	}
 	b, err := book.RestoreBooking(st)
 	return b, revision, err
@@ -506,6 +521,17 @@ func (s BookingStore) writeAdded(ctx context.Context, q bentopg.Executor, b *boo
 			return fmt.Errorf("%w: %s %s", app.ErrReferenceInUse, ref.Type, ref.Value)
 		}
 		if err != nil {
+			return err
+		}
+	}
+	for _, w := range b.AddedWithdrawals() { // V2.129: the reference stops being live with it
+		if err := exec(`INSERT INTO cargo_book.booking_reference_withdrawal (tenant_id,booking_id,withdrawal_no,ref_type,value,reason,withdrawn_by,
+            withdrawn_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, w.No, string(w.Reference.Type), w.Reference.Value, w.Reason, w.By, w.At,
+			w.EnteredAt); err != nil {
+			return err
+		}
+		if err := exec(`UPDATE cargo_book.carrier_reference SET live=false WHERE tenant_id=$1 AND booking_id=$2 AND ref_type=$3 AND value=$4 AND live`,
+			string(w.Reference.Type), w.Reference.Value); err != nil {
 			return err
 		}
 	}

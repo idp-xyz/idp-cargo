@@ -55,7 +55,8 @@ func TestTheModelEmitsThePublishedEventTypes(t *testing.T) {
 	booking := func(v int) domain.Booking {
 		return domain.Booking{BookingID: "BK-1", Revision: 3, AirConsol: true, InForce: true, ConsumerID: "C-1", LegalEntityID: "LE",
 			Airline: domain.Airline{PartyID: "MU", PartyRevision: 1, Designator: "MU", AWBPrefix: "781"}, Origin: pvg, Destination: jfk, Edition: "E1",
-			MAWB: "781-12345675", CapacityVersion: v, Lines: 1, Segments: []domain.Segment{{Flight: "MU587", From: pvg, To: jfk, ETD: at.Add(72 * time.Hour)}}}
+			MAWB: "781-12345675", CapacityVersion: v, Lines: []domain.BookingLine{{No: 1,
+				Segments: []domain.Segment{{Flight: "MU587", From: pvg, To: jfk, ETD: at.Add(72 * time.Hour)}}}}}
 	}
 	plan := func(v int, consol, status string) domain.Plan {
 		kg := kernel.Quantity{Unit: "KGM", Amount: 100}

@@ -508,4 +508,61 @@ func TestBookingsOfOneConsolidationShareTheMAWB(t *testing.T) {
 	if !errors.As(err, &pgErr) || pgErr.Code+" "+pgErr.ConstraintName != "23514 carrier_booking_shared_mawb" {
 		t.Fatalf("B-2 moved to C-9 past BOOK: %v", err)
 	}
+	// V2.129 (八.6b 2): the MAWB is withdrawn from B-2, which then moves to C-9; B-1, alone, keeps it, through BOOK and past it
+	withdraw := func(command, booking string, revision int64) error {
+		_, err := f.module.WithdrawMAWB(ctx, api.WithdrawMAWB{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", BookingID: booking,
+			ExpectedRevision: revision, Reason: "B-2 leaves for C-9", OccurredAt: f.at.Add(4 * time.Hour)})
+		return err
+	}
+	if err = withdraw("withdraw-B-2", "B-2", b2.Revision); err != nil {
+		t.Fatal(err)
+	}
+	b1, err = f.module.GetCarrierBooking(ctx, api.GetCarrierBooking{TenantID: f.tenant, BookingID: "B-1"})
+	if err != nil || len(b1.MAWBSharedWith) != 0 {
+		t.Fatalf("B-1 holds the MAWB alone: %+v %v", b1.MAWBSharedWith, err)
+	}
+	if b2, err = f.module.GetCarrierBooking(ctx, api.GetCarrierBooking{TenantID: f.tenant, BookingID: "B-2"}); err != nil || b2.MAWBNumber != "" {
+		t.Fatalf("B-2 holds no MAWB: %q %v", b2.MAWBNumber, err)
+	}
+	if _, err = f.module.ReassignBookingCapacity(ctx, api.ReassignBookingCapacity{CommandID: "reassign-B-2-after", TenantID: f.tenant, ActorID: "ops-1",
+		BookingID: "B-2", ExpectedRevision: b2.Revision, ConsolidationID: "C-9", Reason: "space", OccurredAt: f.at.Add(5 * time.Hour)}); err != nil {
+		t.Fatalf("B-2, its MAWB withdrawn, moves to C-9: %v", err)
+	}
+	if err = withdraw("withdraw-B-1", "B-1", b1.Revision); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("B-1's MAWB withdrawn while it holds it alone: %v", err)
+	}
+	// past BOOK (八.6d 1): B-1's MAWB does not stop being live with no withdrawal, nor by a withdrawal while B-1 holds it alone
+	for name, c := range map[string]struct {
+		sqls       []string
+		constraint string
+	}{
+		"switched off with no withdrawal": {[]string{`UPDATE cargo_book.carrier_reference SET live=false WHERE tenant_id=$1 AND booking_id='B-1' AND live`},
+			"23001 carrier_reference_mawb_kept"},
+		"withdrawn alone": {[]string{`INSERT INTO cargo_book.booking_reference_withdrawal (tenant_id,booking_id,withdrawal_no,ref_type,value,reason,
+              withdrawn_by,withdrawn_at,entered_at) VALUES ($1,'B-1',1,'MAWB_NUMBER','781-12345675','raw','ops-1',now(),now())`,
+			`UPDATE cargo_book.carrier_reference SET live=false WHERE tenant_id=$1 AND booking_id='B-1' AND live`},
+			"23514 booking_reference_withdrawal_rules"},
+	} {
+		err = f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			for _, s := range c.sqls {
+				if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if !errors.As(err, &pgErr) || pgErr.Code+" "+pgErr.ConstraintName != c.constraint {
+			t.Fatalf("B-1's MAWB %s, past BOOK: %v", name, err)
+		}
+	}
+	// the review's M3: B-2, its MAWB withdrawn and moved to C-9, is given a new MAWB by the carrier
+	b2 = f.get(t, "B-2")
+	if _, err = f.module.RecordCarrierChange(ctx, api.RecordCarrierChange{CommandID: "change-B-2-mawb", TenantID: f.tenant, ActorID: "ops-2",
+		BookingID: "B-2", ExpectedRevision: b2.Revision, Reason: api.CapacityScheduleChange, Answer: f.answer(6, api.CarrierReference{
+			Type: api.ReferenceMAWBNumber, Value: "781-23456786"}), Lines: f.lines(20, f.etd), OccurredAt: f.at.Add(6 * time.Hour)}); err != nil {
+		t.Fatalf("a new MAWB for B-2 after the withdrawal: %v", err)
+	}
+	if b2 = f.get(t, "B-2"); b2.MAWBNumber != "781-23456786" {
+		t.Fatalf("B-2 holds its new MAWB: %q", b2.MAWBNumber)
+	}
 }

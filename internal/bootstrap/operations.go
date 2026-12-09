@@ -73,7 +73,8 @@ type (
 		LinkCarrierBooking(context.Context, airapi.LinkCarrierBooking) (airapi.Receipt, error)
 		GetAirMovement(context.Context, airapi.GetAirMovement) (airapi.AirMovement, error)
 		RefreshHouseWaybillFacts(context.Context, airapi.RefreshHouseWaybillFacts) (airapi.Receipt, error)
-		GetHawbSeries(context.Context, airapi.GetHawbSeries) (airapi.HawbSeries, error) // V2.127's review, M1
+		GetHawbSeries(context.Context, airapi.GetHawbSeries) (airapi.HawbSeries, error)            // V2.127's review, M1
+		UnlinkCarrierBooking(context.Context, airapi.UnlinkCarrierBooking) (airapi.Receipt, error) // V2.129 (八.6d 1)
 		airapi.ConsolidationMovementQueries
 	}
 	OneStepSEA interface {
@@ -87,6 +88,7 @@ type (
 	OneStepBOOK interface {
 		RecordCarrierChange(context.Context, bookapi.RecordCarrierChange) (bookapi.Receipt, error)
 		GetCarrierBooking(context.Context, bookapi.GetCarrierBooking) (bookapi.CarrierBooking, error)
+		WithdrawMAWB(context.Context, bookapi.WithdrawMAWB) (bookapi.Receipt, error) // V2.129 (八.6d 1)
 	}
 	// OneStepCOM reserves an obligation for the shipment a split makes (V2.115).
 	OneStepCOM interface {
@@ -701,7 +703,16 @@ func (o *OneStep) splitTargetReady(ctx context.Context, r SplitHouseInOneStep, f
 	case !line:
 		return fmt.Errorf("%w: booking %s has no line %d in force", ErrOneStepRequest, r.ToBookingID, r.ToCapacityLine)
 	}
-	if r.ToConsolidationID != from {
+	if r.ToConsolidationID != from { // another consolidation's master, when it has one, links the booking (the review of V2.129, L3)
+		m, err := o.air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: r.TenantID, ConsolidationID: r.ToConsolidationID})
+		switch {
+		case errors.Is(err, airapi.ErrNotFound):
+			return nil
+		case err != nil:
+			return err
+		case !slices.Contains(m.Bookings, r.ToBookingID):
+			return fmt.Errorf("%w: air movement %s does not link booking %s: link it first", ErrOneStepRequest, m.MovementID, r.ToBookingID)
+		}
 		return nil
 	}
 	x, err := o.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: r.TenantID, ShipmentID: r.ShipmentID})
@@ -720,6 +731,8 @@ func (o *OneStep) splitTargetReady(ctx context.Context, r SplitHouseInOneStep, f
 		return fmt.Errorf("%w: air movement %s is %s", ErrOneStepRequest, m.MovementID, m.State)
 	case m.MAWB == "" || b.MAWBNumber != m.MAWB:
 		return fmt.Errorf("%w: booking %s does not hold %s's MAWB %s", ErrOneStepRequest, r.ToBookingID, from, m.MAWB)
+	case !slices.Contains(m.Bookings, r.ToBookingID): // V2.129: AIR flies the house on the booking's line
+		return fmt.Errorf("%w: air movement %s does not link booking %s: link it first", ErrOneStepRequest, m.MovementID, r.ToBookingID)
 	}
 	if _, err = o.air.GetHawbSeries(ctx, airapi.GetHawbSeries{TenantID: r.TenantID, LegalEntityID: m.OperatingLegalEntityID}); err != nil {
 		return fmt.Errorf("%w: legal entity %s has no HAWB series: %w", ErrOneStepRequest, m.OperatingLegalEntityID, err)
@@ -838,6 +851,69 @@ func (o *OneStep) ChangeConsolidation(ctx context.Context, r ChangeConsolidation
 	return o.run(ctx, op)
 }
 
+// ReleaseBookingInOneStep releases a booking from its consolidation's master (V2.129; 验收标准 八.6d 1): AIR takes it off the
+// movement, refused while a house is on it, then BOOK withdraws its MAWB number, which other bookings of the consolidation
+// still hold. A booking alone keeps its MAWB. The withdrawal is reached only so; the booking may then move or change route
+// on its own.
+type ReleaseBookingInOneStep struct {
+	CommandID  string
+	TenantID   string
+	ActorID    string
+	BookingID  string
+	Reason     string
+	OccurredAt time.Time
+}
+
+func (o *OneStep) ReleaseBooking(ctx context.Context, r ReleaseBookingInOneStep) (fulapi.ExecutionOperation, error) {
+	if strings.TrimSpace(r.Reason) == "" || utf8.RuneCountInString(r.Reason) > 500 {
+		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: the reason (at most 500 characters)", ErrOneStepRequest)
+	}
+	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationReleaseBooking,
+		sha: requestSHA(fulapi.OperationReleaseBooking, r.BookingID, r.Reason), booking: r.BookingID}
+	b, err := o.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: r.TenantID, BookingID: r.BookingID})
+	if err != nil {
+		return fulapi.ExecutionOperation{}, err
+	}
+	op.consolidation = b.ConsumerID
+	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
+		switch {
+		case b.MAWBNumber == "" || len(b.MAWBSharedWith) == 0:
+			return nil, nil, fmt.Errorf("%w: booking %s holds MAWB %q alone: a booking alone keeps it", ErrOneStepRequest, r.BookingID, b.MAWBNumber)
+		case b.Status != bookapi.StatusConfirmed && b.Status != bookapi.StatusChangeRequested: // what BOOK's withdrawal takes (N3)
+			return nil, nil, fmt.Errorf("%w: booking %s is %s", ErrOneStepRequest, r.BookingID, b.Status)
+		}
+		var steps []fulapi.OperationStepPlan
+		m, err := o.air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: r.TenantID, ConsolidationID: b.ConsumerID})
+		switch {
+		case errors.Is(err, airapi.ErrNotFound):
+		case err != nil:
+			return nil, nil, err
+		case m.BookingID == r.BookingID: // the MAWB's own booking stays on its master (N3)
+			return nil, nil, fmt.Errorf("%w: booking %s gave air movement %s its MAWB", ErrOneStepRequest, r.BookingID, m.MovementID)
+		case slices.Contains(m.Bookings, r.BookingID):
+			for _, h := range m.Houses {
+				if h.BookingID == r.BookingID {
+					return nil, nil, fmt.Errorf("%w: house %s flies on booking %s: link it to another booking first", ErrOneStepRequest, h.ShipmentID,
+						r.BookingID)
+				}
+			}
+			steps = append(steps, fulapi.OperationStepPlan{Module: "AIR", Command: "UnlinkCarrierBooking", Subject: m.MovementID})
+		}
+		return append(steps, fulapi.OperationStepPlan{Module: "BOOK", Command: "WithdrawMAWB", Subject: r.BookingID}), nil, nil
+	}
+	op.prepare = func(ctx context.Context, s fulapi.OperationStepPlan, id string) (any, error) {
+		if s.Command == "UnlinkCarrierBooking" {
+			rev, err := o.movementRevision(ctx, "AIR", r.TenantID, s.Subject)
+			return airapi.UnlinkCarrierBooking{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: s.Subject, ExpectedRevision: rev,
+				BookingID: r.BookingID, Reason: r.Reason, OccurredAt: r.OccurredAt}, err
+		}
+		b, err := o.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: r.TenantID, BookingID: r.BookingID})
+		return bookapi.WithdrawMAWB{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, BookingID: r.BookingID, ExpectedRevision: b.Revision,
+			Reason: r.Reason, OccurredAt: r.OccurredAt}, err
+	}
+	return o.run(ctx, op)
+}
+
 func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChangeInOneStep) (fulapi.ExecutionOperation, error) {
 	change, err := canonical(struct {
 		Reason string
@@ -872,12 +948,22 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 			return nil, nil, err
 		}
 		var houses []string
+		airLinked := false
 		if movement != "" {
 			booking, line, live, err := o.movementOf(ctx, mode, r.TenantID, movement)
 			if err != nil {
 				return nil, nil, err
 			}
-			if booking == r.BookingID {
+			linked := booking == r.BookingID
+			if !linked && mode == "AIR" { // another booking the master links under its MAWB (V2.129; 八.6a)
+				mv, err := o.air.GetAirMovement(ctx, airapi.GetAirMovement{TenantID: r.TenantID, MovementID: movement})
+				if err != nil {
+					return nil, nil, err
+				}
+				linked = slices.Contains(mv.Bookings, r.BookingID)
+			}
+			airLinked = linked
+			if linked {
 				steps, movementLine = append(steps, fulapi.OperationStepPlan{Module: mode, Command: "LinkCarrierBooking", Subject: movement}), line
 				// a movement house goes with the booking unless its main carriage is on another booking of this
 				// consolidation (a split, V2.127; the review's M3); one linked in another consolidation it moved from
@@ -887,7 +973,9 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 					if err != nil {
 						return nil, nil, err
 					}
-					if n := len(x.Links); n == 0 || x.Links[n-1].ConsolidationID != op.consolidation || x.Links[n-1].BookingID == r.BookingID {
+					n := len(x.Links)
+					if n > 0 && x.Links[n-1].ConsolidationID == op.consolidation && x.Links[n-1].BookingID == r.BookingID ||
+						booking == r.BookingID && (n == 0 || x.Links[n-1].ConsolidationID != op.consolidation) { // unlinked houses fly the MAWB's booking
 						houses = append(houses, h)
 					}
 				}
@@ -916,6 +1004,22 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 			}
 			steps = append(steps, fulapi.OperationStepPlan{Module: "FUL", Command: "LinkCarrierCapacity", Subject: s})
 		}
+		if mode == "AIR" && airLinked { // AIR takes each house's new line (V2.129; 八.6d 2: a house by booking, version and line)
+			mv, err := o.air.GetAirMovement(ctx, airapi.GetAirMovement{TenantID: r.TenantID, MovementID: movement})
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, h := range mv.Houses {
+				if !slices.Contains(houses, h.ShipmentID) {
+					continue
+				}
+				subject := movement + "/" + h.ShipmentID
+				if len(subject) > 128 {
+					return nil, nil, fmt.Errorf("%w: movement %s and house %s are too long for a step's subject", ErrOneStepRequest, movement, h.ShipmentID)
+				}
+				steps = append(steps, fulapi.OperationStepPlan{Module: "AIR", Command: "RefreshHouseWaybillFacts", Subject: subject})
+			}
+		}
 		return steps, houses, nil
 	}
 	op.prepare = func(ctx context.Context, s fulapi.OperationStepPlan, id string) (any, error) {
@@ -927,7 +1031,12 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 		case s.Command == "LinkCarrierBooking" && s.Module == "AIR":
 			rev, err := o.movementRevision(ctx, "AIR", r.TenantID, s.Subject)
 			return airapi.LinkCarrierBooking{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: s.Subject, ExpectedRevision: rev,
-				OccurredAt: r.OccurredAt}, err
+				BookingID: r.BookingID, OccurredAt: r.OccurredAt}, err
+		case s.Command == "RefreshHouseWaybillFacts": // movement/house (V2.129)
+			movement, house, _ := strings.Cut(s.Subject, "/")
+			rev, err := o.movementRevision(ctx, "AIR", r.TenantID, movement)
+			return airapi.RefreshHouseWaybillFacts{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: movement, ExpectedRevision: rev,
+				ShipmentID: house, OccurredAt: r.OccurredAt}, err
 		case s.Command == "LinkCarrierBooking":
 			rev, err := o.movementRevision(ctx, "SEA", r.TenantID, s.Subject)
 			return seaapi.LinkCarrierBooking{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, MovementID: s.Subject, ExpectedRevision: rev,
@@ -1106,6 +1215,12 @@ func (o *OneStep) send(ctx context.Context, s fulapi.ExecutionOperationStep, pay
 	case "SEA:LinkCarrierBooking":
 		var c seaapi.LinkCarrierBooking
 		return call(&c, func() error { _, err := o.sea.LinkCarrierBooking(ctx, c); return err })
+	case "AIR:UnlinkCarrierBooking": // V2.129
+		var c airapi.UnlinkCarrierBooking
+		return call(&c, func() error { _, err := o.air.UnlinkCarrierBooking(ctx, c); return err })
+	case "BOOK:WithdrawMAWB": // V2.129
+		var c bookapi.WithdrawMAWB
+		return call(&c, func() error { _, err := o.book.WithdrawMAWB(ctx, c); return err })
 	case "BOOK:RecordCarrierChange":
 		var c bookapi.RecordCarrierChange
 		return call(&c, func() error { _, err := o.book.RecordCarrierChange(ctx, c); return err })

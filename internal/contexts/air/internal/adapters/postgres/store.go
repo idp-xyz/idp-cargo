@@ -44,6 +44,7 @@ type (
 	}
 	segmentRow struct {
 		LinkNo    int       `json:"link_no"`
+		LineNo    int       `json:"line_no"`
 		SegmentNo int       `json:"segment_no"`
 		Flight    string    `json:"flight"`
 		FromCode  string    `json:"from_code"`
@@ -53,34 +54,45 @@ type (
 		ETD       time.Time `json:"etd"`
 		ETA       time.Time `json:"eta"`
 	}
+	unlinkRow struct {
+		BookingID  string    `json:"booking_id"`
+		LinkNo     int       `json:"link_no"`
+		Reason     string    `json:"reason"`
+		UnlinkedBy string    `json:"unlinked_by"`
+		UnlinkedAt time.Time `json:"unlinked_at"`
+		EnteredAt  time.Time `json:"entered_at"`
+	}
 	entryRow struct {
-		EntryNo         int       `json:"entry_no"`
-		ShipmentID      string    `json:"shipment_id"`
-		HAWB            string    `json:"hawb"`
-		FULRevision     int64     `json:"ful_revision"`
-		PlanVersion     int       `json:"plan_version"`
-		WindowFrom      time.Time `json:"window_from"`
-		WindowUntil     time.Time `json:"window_until"`
-		Pieces          int64     `json:"pieces"`
-		GrossWeightUnit string    `json:"gross_weight_unit"`
-		GrossWeight     int64     `json:"gross_weight"`
-		VolumeUnit      string    `json:"volume_unit"`
-		Volume          int64     `json:"volume"`
-		ChargeableGrams int64     `json:"chargeable_grams"`
-		ChargeableRule  string    `json:"chargeable_rule"`
-		Basis           string    `json:"basis"`
-		EvidenceVersion int       `json:"evidence_version"`
-		SecurityStatus  string    `json:"security_status"`
-		StartKind       string    `json:"start_kind"`
-		PredecessorNo   int       `json:"predecessor_no"`
-		AssociatedBy    string    `json:"associated_by"`
-		AssociatedAt    time.Time `json:"associated_at"`
-		EnteredAt       time.Time `json:"entered_at"`
-		EndKind         string    `json:"end_kind"`
-		EndedBy         string    `json:"ended_by"`
-		EndedAt         time.Time `json:"ended_at"`
-		EndEnteredAt    time.Time `json:"end_entered_at"`
-		SuccessorNo     int       `json:"successor_no"`
+		CarrierBookingID       string    `json:"carrier_booking_id"`
+		CarrierCapacityVersion int       `json:"carrier_capacity_version"`
+		CarrierLine            int       `json:"carrier_line"`
+		EntryNo                int       `json:"entry_no"`
+		ShipmentID             string    `json:"shipment_id"`
+		HAWB                   string    `json:"hawb"`
+		FULRevision            int64     `json:"ful_revision"`
+		PlanVersion            int       `json:"plan_version"`
+		WindowFrom             time.Time `json:"window_from"`
+		WindowUntil            time.Time `json:"window_until"`
+		Pieces                 int64     `json:"pieces"`
+		GrossWeightUnit        string    `json:"gross_weight_unit"`
+		GrossWeight            int64     `json:"gross_weight"`
+		VolumeUnit             string    `json:"volume_unit"`
+		Volume                 int64     `json:"volume"`
+		ChargeableGrams        int64     `json:"chargeable_grams"`
+		ChargeableRule         string    `json:"chargeable_rule"`
+		Basis                  string    `json:"basis"`
+		EvidenceVersion        int       `json:"evidence_version"`
+		SecurityStatus         string    `json:"security_status"`
+		StartKind              string    `json:"start_kind"`
+		PredecessorNo          int       `json:"predecessor_no"`
+		AssociatedBy           string    `json:"associated_by"`
+		AssociatedAt           time.Time `json:"associated_at"`
+		EnteredAt              time.Time `json:"entered_at"`
+		EndKind                string    `json:"end_kind"`
+		EndedBy                string    `json:"ended_by"`
+		EndedAt                time.Time `json:"ended_at"`
+		EndEnteredAt           time.Time `json:"end_entered_at"`
+		SuccessorNo            int       `json:"successor_no"`
 	}
 	partRow struct {
 		EntryNo           int    `json:"entry_no"`
@@ -180,17 +192,18 @@ func readMovement(ctx context.Context, q queryRower, tenant air.TenantID, id air
 	var cancelReason, cancelledBy *string
 	var cancelledAt *time.Time
 	var revision int64
-	var links, segments, entries, parts, screenings, docs []byte
+	var links, segments, unlinks, entries, parts, screenings, docs []byte
 	err := q.QueryRow(ctx, `SELECT m.consolidation_id, m.operating_legal_entity_id, m.airline_party_id, m.airline_party_revision, m.airline_designator,
         m.awb_prefix, m.origin_code, m.origin_iata, m.destination_code, m.destination_iata, m.location_edition, m.state, m.mawb_number, m.mawb_status,
         m.mawb_booking_id, m.mawb_capacity_version, m.cancel_reason, m.cancelled_by, m.cancelled_at, m.revision, `+
-		child("booking_link", "x.link_no")+`, `+child("flight_segment", "x.link_no, x.segment_no")+`, `+child("house_waybill", "x.entry_no")+`, `+
+		child("booking_link", "x.link_no")+`, `+child("flight_segment", "x.link_no, x.line_no, x.segment_no")+`, `+child("booking_unlink", "x.unlink_no")+`, `+
+		child("house_waybill", "x.entry_no")+`, `+
 		child("house_waybill_part", "x.entry_no, x.part_no")+`, `+child("house_waybill_screening", "x.entry_no, x.screening_no")+`, `+
 		child("air_doc_facts_version", "x.version_no")+`
       FROM cargo_air.air_movement m WHERE m.tenant_id=$1 AND m.movement_id=$2`, string(tenant), string(id)).Scan(
 		&st.ConsolidationID, &st.LegalEntityID, &st.Airline.PartyID, &st.Airline.PartyRevision, &st.Airline.Designator, &st.Airline.AWBPrefix,
 		&originCode, &originIATA, &destCode, &destIATA, &st.Edition, &state, &st.MAWB.Number, &mawbStatus, &st.MAWB.BookingID, &st.MAWB.CapacityVersion,
-		&cancelReason, &cancelledBy, &cancelledAt, &revision, &links, &segments, &entries, &parts, &screenings, &docs)
+		&cancelReason, &cancelledBy, &cancelledAt, &revision, &links, &segments, &unlinks, &entries, &parts, &screenings, &docs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, fmt.Errorf("%w: movement %s", bentorepo.ErrNotFound, id)
 	}
@@ -199,11 +212,13 @@ func readMovement(ctx context.Context, q queryRower, tenant air.TenantID, id air
 	}
 	var lr []linkRow
 	var sr []segmentRow
+	var ur []unlinkRow
 	var er []entryRow
 	var pr []partRow
 	var xr []screeningRow
 	var dr []docFactsRow
-	if err = errors.Join(json.Unmarshal(links, &lr), json.Unmarshal(segments, &sr), json.Unmarshal(entries, &er), json.Unmarshal(parts, &pr),
+	if err = errors.Join(json.Unmarshal(links, &lr), json.Unmarshal(segments, &sr), json.Unmarshal(unlinks, &ur), json.Unmarshal(entries, &er),
+		json.Unmarshal(parts, &pr),
 		json.Unmarshal(screenings, &xr), json.Unmarshal(docs, &dr)); err != nil {
 		return nil, 0, err
 	}
@@ -216,18 +231,28 @@ func readMovement(ctx context.Context, q queryRower, tenant air.TenantID, id air
 		link := air.Link{No: l.LinkNo, BookingID: l.BookingID, BookingRevision: l.BookingRevision, CapacityVersion: l.CapacityVersion, By: l.LinkedBy,
 			At: utc(l.LinkedAt), EnteredAt: utc(l.EnteredAt)}
 		for _, g := range sr {
-			if g.LinkNo == l.LinkNo {
-				link.Segments = append(link.Segments, air.Segment{Flight: g.Flight, From: airport(g.FromCode, g.FromIATA), To: airport(g.ToCode, g.ToIATA),
-					ETD: utc(g.ETD), ETA: utc(g.ETA)})
+			if g.LinkNo != l.LinkNo {
+				continue
 			}
+			if n := len(link.Lines); n == 0 || link.Lines[n-1].No != g.LineNo {
+				link.Lines = append(link.Lines, air.LinkLine{No: g.LineNo})
+			}
+			line := &link.Lines[len(link.Lines)-1]
+			line.Segments = append(line.Segments, air.Segment{Flight: g.Flight, From: airport(g.FromCode, g.FromIATA), To: airport(g.ToCode, g.ToIATA),
+				ETD: utc(g.ETD), ETA: utc(g.ETA)})
 		}
 		st.Links = append(st.Links, link)
+	}
+	for _, u := range ur {
+		st.Unlinks = append(st.Unlinks, air.Unlink{BookingID: u.BookingID, LinkNo: u.LinkNo, Reason: u.Reason, By: u.UnlinkedBy, At: utc(u.UnlinkedAt),
+			EnteredAt: utc(u.EnteredAt)})
 	}
 	for _, e := range er {
 		entry := air.Entry{No: e.EntryNo, ShipmentID: e.ShipmentID, HAWB: e.HAWB, FULRevision: e.FULRevision, PlanVersion: e.PlanVersion,
 			Window: kernel.ValidityInterval{From: utc(e.WindowFrom), Until: utc(e.WindowUntil)},
 			Facts: air.Facts{Pieces: e.Pieces, GrossWeight: quantity(e.GrossWeightUnit, e.GrossWeight), Volume: quantity(e.VolumeUnit, e.Volume),
 				ChargeableGrams: e.ChargeableGrams, Rule: e.ChargeableRule, Basis: e.Basis, Evidence: e.EvidenceVersion, Security: e.SecurityStatus},
+			BookingID: e.CarrierBookingID, CapacityVersion: e.CarrierCapacityVersion, Line: e.CarrierLine,
 			Start: e.StartKind, Predecessor: e.PredecessorNo, By: e.AssociatedBy, At: utc(e.AssociatedAt), EnteredAt: utc(e.EnteredAt), End: e.EndKind,
 			EndedBy: e.EndedBy, EndedAt: utc(e.EndedAt), EndEnteredAt: utc(e.EndEnteredAt), Successor: e.SuccessorNo}
 		for _, p := range pr {
@@ -334,24 +359,34 @@ func (s MovementStore) writeAdded(ctx context.Context, q bentopg.Executor, m *ai
             entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, l.No, l.BookingID, l.BookingRevision, l.CapacityVersion, l.By, l.At, l.EnteredAt); err != nil {
 			return err
 		}
-		for i, g := range l.Segments {
-			if err := exec(`INSERT INTO cargo_air.flight_segment (tenant_id,movement_id,link_no,segment_no,flight,from_code,from_iata,to_code,to_iata,etd,eta)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, l.No, i+1, g.Flight, g.From.Code.Code, g.From.IATA, g.To.Code.Code, g.To.IATA, g.ETD,
-				orNull(g.ETA)); err != nil {
-				return err
+		for _, line := range l.Lines {
+			for i, g := range line.Segments {
+				if err := exec(`INSERT INTO cargo_air.flight_segment (tenant_id,movement_id,link_no,line_no,segment_no,flight,from_code,from_iata,to_code,
+                    to_iata,etd,eta) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, l.No, line.No, i+1, g.Flight, g.From.Code.Code, g.From.IATA,
+					g.To.Code.Code, g.To.IATA, g.ETD, orNull(g.ETA)); err != nil {
+					return err
+				}
 			}
+		}
+	}
+	for i, u := range m.AddedUnlinks() {
+		no := len(st.Unlinks) - len(m.AddedUnlinks()) + i + 1
+		if err := exec(`INSERT INTO cargo_air.booking_unlink (tenant_id,movement_id,unlink_no,booking_id,link_no,reason,unlinked_by,unlinked_at,entered_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, no, u.BookingID, u.LinkNo, u.Reason, u.By, u.At, u.EnteredAt); err != nil {
+			return err
 		}
 	}
 	for _, e := range entries {
 		f := e.Facts
 		err := exec(`INSERT INTO cargo_air.house_waybill (tenant_id,movement_id,entry_no,shipment_id,hawb,ful_revision,plan_version,window_from,window_until,
             pieces,gross_weight_unit,gross_weight,volume_unit,volume,chargeable_grams,chargeable_rule,basis,start_kind,predecessor_no,associated_by,
-            associated_at,entered_at,end_kind,ended_by,ended_at,end_entered_at,successor_no,evidence_version,security_status)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
+            associated_at,entered_at,end_kind,ended_by,ended_at,end_entered_at,successor_no,evidence_version,security_status,carrier_booking_id,
+            carrier_capacity_version,carrier_line)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)`,
 			e.No, e.ShipmentID, e.HAWB, e.FULRevision, e.PlanVersion, e.Window.From, orNull(e.Window.Until), f.Pieces, string(f.GrossWeight.Unit),
 			f.GrossWeight.Amount, orNull(string(f.Volume.Unit)), orNull(f.Volume.Amount), f.ChargeableGrams, f.Rule, f.Basis, e.Start, orNull(e.Predecessor),
 			e.By, e.At, e.EnteredAt, orNull(e.End), orNull(e.EndedBy), orNull(e.EndedAt), orNull(e.EndEnteredAt), orNull(e.Successor), f.Evidence,
-			orNull(f.Security))
+			orNull(f.Security), orNull(e.BookingID), orNull(e.CapacityVersion), orNull(e.Line))
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && (pgErr.ConstraintName == "house_waybill_one_live" || pgErr.ConstraintName == "house_waybill_live_hawb") {
 			return fmt.Errorf("%w: %s is associated with another movement", air.ErrAlreadyAssociated, e.ShipmentID)

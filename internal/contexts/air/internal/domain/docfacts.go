@@ -45,13 +45,26 @@ type DocFacts struct {
 	Destination            DocAirport  `json:"destination"`
 	LocationEdition        string      `json:"location_edition"`
 	Flights                []DocFlight `json:"flights"`
+	// FlightParts (V2.129; 八.6c 2) list, when the cargo flies on more than one routing, each routing's flights with the
+	// pieces and weights of the houses on it; omitted for a master on one routing, so earlier versions keep their bytes.
+	FlightParts            []DocFlightPart `json:"flight_parts,omitempty"`
+	Pieces                 int64           `json:"pieces"`
+	GrossWeightGrams       int64           `json:"gross_weight_grams"`
+	VolumeCubicCentimetres int64           `json:"volume_cubic_centimetres"`
+	ChargeableGrams        int64           `json:"chargeable_grams"`
+	ChargeableRule         string          `json:"chargeable_rule"`
+	SecurityStatus         string          `json:"security_status"`
+	Houses                 []DocHouse      `json:"houses"`
+}
+
+// DocFlightPart is the cargo of a master flying on one routing: its flights, and its houses' pieces and weights (八.6c 2).
+// It carries no chargeable weight: the master's is the rule applied to all its cargo, which parts would not add up to.
+type DocFlightPart struct {
+	Flights                []DocFlight `json:"flights"`
+	Houses                 []string    `json:"houses"` // HAWBs
 	Pieces                 int64       `json:"pieces"`
 	GrossWeightGrams       int64       `json:"gross_weight_grams"`
 	VolumeCubicCentimetres int64       `json:"volume_cubic_centimetres"`
-	ChargeableGrams        int64       `json:"chargeable_grams"`
-	ChargeableRule         string      `json:"chargeable_rule"`
-	SecurityStatus         string      `json:"security_status"`
-	Houses                 []DocHouse  `json:"houses"`
 }
 
 type DocAirline struct {
@@ -163,7 +176,8 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 			return fmt.Errorf("%w: STALE_HOUSE: FUL no longer reports %s %s as AIR froze it (%v); once FUL's plan is confirmed, refresh the house, or end its association",
 				ErrNotFinalizable, h.HAWB, h.ShipmentID, err)
 		}
-		if f, err := facts(p); err != nil || p.PlanVersion != h.PlanVersion || !sameMeasures(f, h.Facts) || !sameWindow(p.Window, h.Window) {
+		if f, err := facts(p); err != nil || p.PlanVersion != h.PlanVersion || !sameMeasures(f, h.Facts) || !sameWindow(p.Window, h.Window) ||
+			!m.sameLine(h, p) { // the booking line it flies on too (V2.129; 八.6d 2)
 			return fmt.Errorf("%w: STALE_HOUSE: FUL reports newer facts of %s %s; refresh it first", ErrNotFinalizable, h.HAWB, h.ShipmentID)
 		}
 		f := h.Facts
@@ -209,6 +223,23 @@ func (m *Movement) Finalize(current []Plan, by string, at time.Time) error {
 
 func docAirport(a Airport) DocAirport { return DocAirport{Code: a.Code.Code, IATA: a.IATA} }
 
+func docFlights(segments []Segment) []DocFlight {
+	var out []DocFlight
+	for _, s := range segments {
+		out = append(out, DocFlight{Flight: s.Flight, From: docAirport(s.From), To: docAirport(s.To), ETD: s.ETD.UTC(), ETA: utc(s.ETA)})
+	}
+	return out
+}
+
+// routingKey identifies a routing by its flights and departures.
+func routingKey(segments []Segment) string {
+	var b strings.Builder
+	for _, s := range segments {
+		fmt.Fprintf(&b, "%s/%s/%s/%d;", s.Flight, s.From.Code.Code, s.To.Code.Code, s.ETD.Unix())
+	}
+	return b.String()
+}
+
 // docFacts builds the content of a version from the movement as it stands, the master's chargeable weight under the
 // rule its houses' facts are under.
 func (m *Movement) docFacts(version int, rule Measure) DocFacts {
@@ -220,11 +251,37 @@ func (m *Movement) docFacts(version int, rule Measure) DocFacts {
 		MAWB: st.MAWB.Number, MAWBSource: MAWBSourceBooking, BookingID: link.BookingID, CapacityVersion: link.CapacityVersion,
 		Origin: docAirport(st.Origin), Destination: docAirport(st.Destination), LocationEdition: st.Edition, Pieces: pieces, GrossWeightGrams: grams,
 		VolumeCubicCentimetres: cm3, ChargeableGrams: chargeable, ChargeableRule: rule.Code, SecurityStatus: SecuritySPX}
-	for _, s := range link.Segments {
-		f.Flights = append(f.Flights, DocFlight{Flight: s.Flight, From: docAirport(s.From), To: docAirport(s.To), ETD: s.ETD.UTC(), ETA: utc(s.ETA)})
-	}
 	houses := m.Houses()
 	slices.SortFunc(houses, func(a, b Entry) int { return strings.Compare(a.HAWB, b.HAWB) }) // a stable order across versions
+	// the master names the first-leg flight: the earliest first leg among the routings that carry houses, else the MAWB
+	// booking's first line; each routing's cargo is listed apart when there are several (八.6c 2)
+	var parts []DocFlightPart
+	routing := map[string]int{}
+	for _, h := range houses {
+		segments := m.flightsOf(h)
+		if len(segments) == 0 { // a house on no line of the movement: stale, which Finalize refuses first
+			continue
+		}
+		key := routingKey(segments)
+		i, ok := routing[key]
+		if !ok {
+			i, routing[key] = len(parts), len(parts)
+			parts = append(parts, DocFlightPart{Flights: docFlights(segments)})
+		}
+		g, _ := Grams(h.Facts.GrossWeight)
+		v, _ := CubicCentimetres(h.Facts.Volume)
+		p := &parts[i]
+		p.Houses, p.Pieces, p.GrossWeightGrams, p.VolumeCubicCentimetres = append(p.Houses, h.HAWB), p.Pieces+h.Facts.Pieces, p.GrossWeightGrams+g,
+			p.VolumeCubicCentimetres+v
+	}
+	slices.SortStableFunc(parts, func(a, b DocFlightPart) int { return a.Flights[0].ETD.Compare(b.Flights[0].ETD) })
+	f.Flights = docFlights(link.First())
+	if len(parts) > 0 {
+		f.Flights = parts[0].Flights // the earliest first leg
+	}
+	if len(parts) > 1 {
+		f.FlightParts = parts
+	}
 	for _, h := range houses {
 		g, _ := Grams(h.Facts.GrossWeight)
 		v, _ := CubicCentimetres(h.Facts.Volume)

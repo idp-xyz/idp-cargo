@@ -31,7 +31,7 @@ func (p Plans) Plan(ctx context.Context, tenant air.TenantID, shipment string) (
 		Mode: got.TransportMode, Origin: got.Origin, Destination: got.Destination, Window: got.AgreedWindow, Pieces: got.Packs,
 		GrossWeight: got.GrossWeight, Volume: got.Volume, ConsolidationID: got.ConsolidationID, EvidenceVersion: got.EvidenceVersion,
 		MeasuredBasis: got.MeasuredBasis, MeasuredPieces: got.MeasuredPacks, MeasuredWeight: got.MeasuredGrossWeight, MeasuredVolume: got.MeasuredVolume,
-		Security: got.SecurityStatus}
+		Security: got.SecurityStatus, BookingID: got.CarrierBookingID, CapacityVersion: got.CarrierCapacityVersion, Line: got.CarrierLine}
 	for _, part := range got.Parts {
 		out.Parts = append(out.Parts, air.Part{ObligationID: part.ObligationID, ObligationVersion: part.ObligationVersion, OrderID: part.OrderID,
 			Packs: part.Packs, PackageType: part.PackageType, GrossWeight: part.GrossWeight, Volume: part.Volume, GoodsDescription: part.GoodsDescription})

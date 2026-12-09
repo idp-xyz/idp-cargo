@@ -180,6 +180,11 @@ type AirOperationPlan struct {
 	ConsolidationID    string // empty when FUL records no attachment on the stage
 	MembershipEntryNo  int
 	MembershipRevision int64
+	// CarrierBookingID, CarrierCapacityVersion and CarrierLine are the booking line FUL links the shipment's main carriage
+	// to now (V2.129: AIR flies the house on it); empty when it is linked to none, or to a booking of another consolidation.
+	CarrierBookingID       string `json:",omitempty"`
+	CarrierCapacityVersion int    `json:",omitempty"`
+	CarrierLine            int    `json:",omitempty"`
 	// FUL V0.4, from PHY's verified evidence
 	EvidenceVersion     int
 	ExecutionStatus     string // NOT_STARTED, PARTIALLY_DEPARTED, DEPARTED, PARTIALLY_ARRIVED, ARRIVED

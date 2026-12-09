@@ -313,6 +313,7 @@ const (
 	OperationChangeConsolidation = "CHANGE_CONSOLIDATION"
 	OperationBookingChange       = "BOOKING_CHANGE"
 	OperationShortShip           = "SHORT_SHIP"       // since V2.115
+	OperationReleaseBooking      = "RELEASE_BOOKING"  // since V2.129 (八.6d 1)
 	OperationReplanOffloaded     = "REPLAN_OFFLOADED" // since V2.115
 
 	OperationRunning   = "RUNNING"
