@@ -186,6 +186,15 @@ type LoadPlanCheck struct {
 	Hints           []string
 	Latest          time.Time
 	Basis           string
+	// Lots are the lots the booking's houses have loose, with their latest measurement (V2.135, HO-N1), by lot id.
+	Lots []ConfirmedLot
+}
+
+// ConfirmedLot is a lot a confirmation's houses have loose, at its latest measurement number (0: none), which the
+// database's gates compare with the lot's measurement then (V2.135, HO-N1).
+type ConfirmedLot struct {
+	LotID         CargoLotID
+	MeasurementNo int
 }
 
 // CheckLoadPlan checks a booking's load plan (验收标准 八.3, 八.3a, 八.3b): it never fails; what keeps the plan from
@@ -481,6 +490,7 @@ func CheckLoadPlan(in LoadPlanInput) LoadPlanCheck {
 	for _, l := range in.Lots {
 		if looseLots[l.ID] {
 			facts = append(facts, fmt.Sprintf("lot|%s|%d", l.ID, l.MeasurementNo))
+			out.Lots = append(out.Lots, ConfirmedLot{LotID: l.ID, MeasurementNo: l.MeasurementNo})
 		}
 	}
 	if len(out.Houses) == 0 && len(out.ULDs) == 0 && b.InForce {
@@ -732,6 +742,7 @@ type LoadPlanConfirmation struct {
 	Lines           []ConfirmedLine
 	ULDs            []ConfirmedULD
 	Houses          []ConfirmedHouse
+	Lots            []ConfirmedLot // V2.135 (HO-N1)
 	By              string
 	At              time.Time
 	EnteredAt       time.Time
@@ -760,7 +771,7 @@ func ConfirmLoadPlan(tenant TenantID, c *Consolidation, check LoadPlanCheck, pre
 	}
 	p := &LoadPlanConfirmation{TenantID: tenant, ConsolidationID: c.ID(), BookingID: check.BookingID, No: no, CapacityVersion: check.CapacityVersion,
 		AllowanceGrams: check.AllowanceGrams, ULDGrams: check.ULDGrams, LooseGrams: check.LooseGrams, Pieces: check.Pieces, Basis: check.Basis, By: by,
-		At: at.UTC()}
+		At: at.UTC(), Lots: append([]ConfirmedLot(nil), check.Lots...)}
 	used := map[int]bool{}
 	for _, u := range check.ULDs {
 		used[u.Line] = true

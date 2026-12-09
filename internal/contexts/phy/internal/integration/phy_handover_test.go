@@ -351,6 +351,25 @@ func TestTheDatabaseGateSeesARemeasureAndAHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// V2.135 (HO-N1): the confirmation records L-2's measurement; a re-measure whose entry is dated before the confirmation's
+	// (as one committed concurrently with it could be) is seen by its number, not passed by its time
+	if got := write(`SELECT 1/count(*)::int FROM cargo_phy.load_plan_confirmation_lot WHERE tenant_id=$1 AND lot_id='L-2' AND confirmation_no=1
+        AND measurement_no=1`); got != "" {
+		t.Errorf("confirmation 1 records L-2 at measurement 1: %q", got)
+	}
+	remeasured := `INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,volume_unit,volume,method,
+        evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,measured_by,measured_at,entered_at,transfer_no)
+        SELECT tenant_id,lot_id,version_no+1,gross_weight_unit,gross_weight+10,volume_unit,volume,method,evidence_source,'RAW',evidence_sha256,
+          evidence_occurred_at,measured_by,measured_at,(SELECT p.entered_at - interval '1 second' FROM cargo_phy.load_plan_confirmation p
+          WHERE p.tenant_id=$1 AND p.confirmation_no=1),NULL FROM cargo_phy.measurement_version WHERE tenant_id=$1 AND lot_id='L-2'
+        ORDER BY version_no DESC LIMIT 1`
+	if got := write(remeasured, closeTender); got != "23514 load_execution_tender_load_plan" {
+		t.Errorf("the tender closed after a re-measure entered as of before the confirmation: %q", got)
+	}
+	if got := write(`INSERT INTO cargo_phy.load_plan_confirmation_lot (tenant_id,consolidation_id,booking_id,confirmation_no,lot_id,measurement_no)
+        SELECT tenant_id,consolidation_id,booking_id,confirmation_no,'L-1',0 FROM cargo_phy.load_plan_confirmation WHERE tenant_id=$1 AND confirmation_no=1`); got != "23514 load_plan_confirmation_lot_rules" {
+		t.Errorf("a lot added to a confirmation written before: %q", got)
+	}
 	again := at.Add(10 * time.Minute)
 	ok(t, lot.Revision+1)(f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "measure-again", TenantID: f.tenant, ActorID: "ops-1",
 		LotID: "L-2", ExpectedRevision: lot.Revision, GrossWeight: kgm(310), Volume: kernel.Quantity{Unit: "MTQ", Amount: 1}, Method: api.MethodScale,

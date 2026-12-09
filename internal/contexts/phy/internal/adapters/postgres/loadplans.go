@@ -128,5 +128,11 @@ func (s LoadPlanStore) Insert(ctx context.Context, p *phy.LoadPlanConfirmation) 
 			return err
 		}
 	}
+	for _, l := range p.Lots { // V2.135 (HO-N1): each loose lot's measurement, which the database's gates compare
+		if _, err = q.Exec(ctx, `INSERT INTO cargo_phy.load_plan_confirmation_lot (tenant_id,consolidation_id,booking_id,confirmation_no,lot_id,
+              measurement_no) VALUES ($1,$2,$3,$4,$5,$6)`, tenant, consolidation, p.BookingID, p.No, string(l.LotID), l.MeasurementNo); err != nil {
+			return err
+		}
+	}
 	return nil
 }

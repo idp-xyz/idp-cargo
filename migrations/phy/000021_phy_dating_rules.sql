@@ -7,6 +7,9 @@
 --                                                 and unload weighings (TB-L1)
 --   cargo_phy.check_load_plan_confirmation_uld()  latest in 000016: a ULD row is confirmed not before the acceptance of the
 --                                                 re-weighing it counts and of the ULD's unload weighings (TB-L1)
+--   load_plan_confirmation_lot (new) and cargo_phy.load_plan_confirmation_holds() (latest in 000016): each loose lot's
+--                                                 measurement number recorded with the confirmation and compared by the gates
+--                                                 (HO-N1)
 --   consolidation_reconciled_at_commit (new)      a consolidation RECONCILED at commit has every load execution closed or
 --                                                 cancelled, every completed ULD holding cargo handed over in its completion in
 --                                                 force, and no ULD the airline holds with packs taken back not re-weighed or its
@@ -112,3 +115,115 @@ BEGIN
 END $fn$;
 CREATE CONSTRAINT TRIGGER consolidation_reconciled_at_commit AFTER INSERT OR UPDATE ON cargo_phy.consolidation
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_consolidation_reconciled();
+
+-- HO-N1 (V2.124): each loose lot's measurement number is recorded with the confirmation, and the gates compare it with the
+-- lot's latest measurement, not entry times, which a re-measure committed concurrently with the confirmation could pass.
+-- Confirmations written before are given their loose lots' latest measurement entered not after them, the comparison the
+-- gates made until now.
+CREATE TABLE cargo_phy.load_plan_confirmation_lot (
+ tenant_id text NOT NULL,
+ consolidation_id text NOT NULL,
+ booking_id text NOT NULL,
+ confirmation_no integer NOT NULL,
+ lot_id text NOT NULL,
+ measurement_no integer NOT NULL CHECK (measurement_no >= 0),
+ PRIMARY KEY (tenant_id, consolidation_id, booking_id, confirmation_no, lot_id),
+ FOREIGN KEY (tenant_id, consolidation_id, booking_id, confirmation_no)
+   REFERENCES cargo_phy.load_plan_confirmation (tenant_id, consolidation_id, booking_id, confirmation_no)
+);
+INSERT INTO cargo_phy.load_plan_confirmation_lot (tenant_id, consolidation_id, booking_id, confirmation_no, lot_id, measurement_no)
+  SELECT DISTINCT p.tenant_id, p.consolidation_id, p.booking_id, p.confirmation_no, l.lot_id,
+    coalesce((SELECT max(m.version_no) FROM cargo_phy.measurement_version m WHERE m.tenant_id = l.tenant_id AND m.lot_id = l.lot_id
+      AND m.entered_at <= p.entered_at), 0)
+  FROM cargo_phy.load_plan_confirmation p
+  JOIN cargo_phy.load_plan_confirmation_house o ON o.tenant_id = p.tenant_id AND o.consolidation_id = p.consolidation_id
+    AND o.booking_id = p.booking_id AND o.confirmation_no = p.confirmation_no
+  JOIN cargo_phy.load_line l ON l.tenant_id = p.tenant_id AND l.shipment_id = o.shipment_id
+  JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id AND x.consolidation_id = p.consolidation_id
+    AND x.kind = 'TENDER' AND x.state <> 'CANCELLED';
+ALTER TABLE cargo_phy.load_plan_confirmation_lot ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cargo_phy.load_plan_confirmation_lot FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON cargo_phy.load_plan_confirmation_lot USING (tenant_id = current_setting('app.tenant_id', true))
+  WITH CHECK (tenant_id = current_setting('app.tenant_id', true));
+CREATE TRIGGER load_plan_confirmation_lot_immutable BEFORE UPDATE OR DELETE ON cargo_phy.load_plan_confirmation_lot
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.reject_row_change();
+
+-- A lot's row is written with its confirmation, of a lot of one of its houses, at the lot's latest measurement (0: none).
+CREATE FUNCTION cargo_phy.check_load_plan_confirmation_lot() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = NEW.tenant_id AND p.consolidation_id = NEW.consolidation_id
+       AND p.booking_id = NEW.booking_id AND p.confirmation_no = NEW.confirmation_no AND p.xmin = pg_current_xact_id()::xid)
+     OR NOT EXISTS (SELECT 1 FROM cargo_phy.cargo_lot k JOIN cargo_phy.load_plan_confirmation_house o ON o.tenant_id = k.tenant_id
+       AND o.shipment_id = k.shipment_id WHERE k.tenant_id = NEW.tenant_id AND k.lot_id = NEW.lot_id AND o.consolidation_id = NEW.consolidation_id
+       AND o.booking_id = NEW.booking_id AND o.confirmation_no = NEW.confirmation_no)
+     OR NEW.measurement_no <> coalesce((SELECT max(m.version_no) FROM cargo_phy.measurement_version m WHERE m.tenant_id = NEW.tenant_id
+       AND m.lot_id = NEW.lot_id), 0) THEN
+    RAISE EXCEPTION 'cargo_phy: lot %/% is recorded with its confirmation, of one of its houses, at its latest measurement', NEW.tenant_id, NEW.lot_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'load_plan_confirmation_lot_rules';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER load_plan_confirmation_lot_rules BEFORE INSERT ON cargo_phy.load_plan_confirmation_lot
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_load_plan_confirmation_lot();
+
+-- At commit, a confirmation written now has a row for every lot its houses have loose (live packs on a tender of the
+-- consolidation).
+CREATE FUNCTION cargo_phy.check_load_plan_confirmation_lots() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation_house o JOIN cargo_phy.load_line l ON l.tenant_id = o.tenant_id AND l.shipment_id = o.shipment_id
+       JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id AND x.consolidation_id = o.consolidation_id
+       WHERE o.tenant_id = NEW.tenant_id AND o.consolidation_id = NEW.consolidation_id AND o.booking_id = NEW.booking_id
+         AND o.confirmation_no = NEW.confirmation_no AND x.kind = 'TENDER' AND x.state <> 'CANCELLED'
+         AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id AND r.execution_id = l.execution_id
+           AND r.line_no = l.line_no), 0)
+         AND NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation_lot c WHERE c.tenant_id = o.tenant_id AND c.consolidation_id = o.consolidation_id
+           AND c.booking_id = o.booking_id AND c.confirmation_no = o.confirmation_no AND c.lot_id = l.lot_id)) THEN
+    RAISE EXCEPTION 'cargo_phy: confirmation %/%/%/% records the measurement of every lot its houses have loose', NEW.tenant_id, NEW.consolidation_id,
+      NEW.booking_id, NEW.confirmation_no USING ERRCODE = 'check_violation', CONSTRAINT = 'load_plan_confirmation_lots';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER load_plan_confirmation_lots AFTER INSERT ON cargo_phy.load_plan_confirmation
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_load_plan_confirmation_lots();
+
+-- 000016's, comparing each loose lot's latest measurement with the one its confirmation recorded (HO-N1).
+CREATE OR REPLACE FUNCTION cargo_phy.load_plan_confirmation_holds(p_tenant text, p_consolidation text, p_booking text, p_no integer) RETURNS boolean
+  LANGUAGE sql STABLE AS $fn$
+  SELECT p_no = (SELECT max(p.confirmation_no) FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = p_tenant
+      AND p.consolidation_id = p_consolidation AND p.booking_id = p_booking)
+    AND cargo_phy.load_plan_confirmation_why(p_tenant, p_consolidation, p_booking, p_no) IS NULL
+    AND NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation_uld u JOIN cargo_phy.load_execution x ON x.tenant_id = u.tenant_id
+        AND x.execution_id = u.execution_id
+      WHERE u.tenant_id = p_tenant AND u.consolidation_id = p_consolidation AND u.booking_id = p_booking AND u.confirmation_no = p_no
+        AND (x.state <> 'CLOSED' OR NOT cargo_phy.build_up_completed(x.tenant_id, x.execution_id)
+          OR u.completion_no <> (SELECT max(d.completion_no) FROM cargo_phy.build_up_completion d WHERE d.tenant_id = x.tenant_id
+            AND d.execution_id = x.execution_id)
+          OR NOT EXISTS (SELECT 1 FROM cargo_phy.uld_effective(x.tenant_id, x.execution_id) e WHERE e.completion_no = u.completion_no
+            AND e.reweighing_no IS NOT DISTINCT FROM u.reweighing_no AND e.covers)
+          OR EXISTS (SELECT 1 FROM cargo_phy.unit_booking(x.tenant_id, x.consolidation_id, x.load_unit_no) b WHERE b.booking_id IS NOT NULL
+            AND (b.booking_id <> p_booking OR b.capacity_line <> u.line_no OR b.capacity_version IS DISTINCT FROM (SELECT p.capacity_version
+              FROM cargo_phy.load_plan_confirmation p WHERE p.tenant_id = p_tenant AND p.consolidation_id = p_consolidation
+              AND p.booking_id = p_booking AND p.confirmation_no = p_no)))))
+    AND NOT EXISTS (SELECT 1 FROM cargo_phy.load_plan_confirmation_house o
+      WHERE o.tenant_id = p_tenant AND o.consolidation_id = p_consolidation AND o.booking_id = p_booking AND o.confirmation_no = p_no
+        AND (NOT EXISTS (SELECT 1 FROM cargo_phy.membership_entry e WHERE e.tenant_id = p_tenant AND e.shipment_id = o.shipment_id
+              AND e.consolidation_id = p_consolidation AND e.end_kind IS NULL AND e.entry_no = o.entry_no AND e.packs = o.planned_packs)
+          OR o.uld_packs <> (SELECT s.packs FROM cargo_phy.shipment_live(p_tenant, p_consolidation, o.shipment_id, 'BUILD_UP') s)
+          OR o.loose_packs <> (SELECT s.packs FROM cargo_phy.shipment_live(p_tenant, p_consolidation, o.shipment_id, 'TENDER') s)
+          OR EXISTS (SELECT 1 FROM cargo_phy.load_line l JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id
+              WHERE l.tenant_id = p_tenant AND x.consolidation_id = p_consolidation AND l.shipment_id = o.shipment_id AND x.kind = 'TENDER'
+                AND x.state <> 'CANCELLED'
+                AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id
+                  AND r.execution_id = l.execution_id AND r.line_no = l.line_no), 0)
+                AND coalesce((SELECT max(m.version_no) FROM cargo_phy.measurement_version m WHERE m.tenant_id = l.tenant_id
+                  AND m.lot_id = l.lot_id), 0) <> coalesce((SELECT c.measurement_no FROM cargo_phy.load_plan_confirmation_lot c
+                    WHERE c.tenant_id = p_tenant AND c.consolidation_id = p_consolidation AND c.booking_id = p_booking AND c.confirmation_no = p_no
+                    AND c.lot_id = l.lot_id), -1))))
+    AND NOT EXISTS (SELECT 1 FROM cargo_phy.hold_entry h JOIN cargo_phy.load_execution x ON x.tenant_id = h.tenant_id AND x.execution_id = h.execution_id
+      WHERE h.tenant_id = p_tenant AND x.consolidation_id = p_consolidation AND h.released_at IS NULL AND x.state <> 'CANCELLED'
+        AND EXISTS (SELECT 1 FROM cargo_phy.load_line l JOIN cargo_phy.load_plan_confirmation_house o ON o.tenant_id = l.tenant_id
+            AND o.shipment_id = l.shipment_id AND o.consolidation_id = p_consolidation AND o.booking_id = p_booking AND o.confirmation_no = p_no
+          WHERE l.tenant_id = h.tenant_id AND l.execution_id = h.execution_id
+            AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id
+              AND r.execution_id = l.execution_id AND r.line_no = l.line_no), 0)))
+$fn$;
