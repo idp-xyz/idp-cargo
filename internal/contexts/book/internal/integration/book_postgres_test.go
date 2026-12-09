@@ -566,3 +566,32 @@ func TestBookingsOfOneConsolidationShareTheMAWB(t *testing.T) {
 		t.Fatalf("B-2 holds its new MAWB: %q", b2.MAWBNumber)
 	}
 }
+
+// V2.136 (SP-C6): a booking's route for a shared MAWB is its latest request the carrier did not refuse. B-1, alone under
+// the MAWB, asks to go to LAX and the carrier refuses; B-2, of the same consolidation and route, then shares the MAWB.
+func TestARefusedChangeDoesNotMoveTheBookingsRoute(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	for _, id := range []string{"B-1", "B-2"} {
+		f.draft(t, id, "C-1")
+	}
+	if _, err := f.module.RecordCarrierConfirmation(ctx, f.confirm("B-1", "781-12345675", 2)); err != nil {
+		t.Fatal(err)
+	}
+	lax := api.Request{Legs: []api.RequestedLeg{{Loading: unlocode("CNPVG"), Discharge: unlocode("USLAX"), Flight: "MU583",
+		DepartureDate: f.etd.Format(time.DateOnly)}}, Capacity: api.Capacity{Pieces: 20, GrossWeight: kernel.Quantity{Unit: "KGM", Amount: 1000}}}
+	if _, err := f.module.RequestBookingChange(ctx, api.RequestBookingChange{CommandID: "change-B-1", TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-1",
+		ExpectedRevision: f.get(t, "B-1").Revision, Request: lax, Reason: "to LAX", Channel: api.ChannelCarrierPortal, Evidence: f.evidence(3),
+		OccurredAt: f.at.Add(3 * time.Hour)}); err != nil {
+		t.Fatalf("B-1, alone under the MAWB, asks to go to LAX: %v", err)
+	}
+	if _, err := f.module.RecordChangeRefused(ctx, api.RecordChangeRefused{CommandID: "refused-B-1", TenantID: f.tenant, ActorID: "ops-2", BookingID: "B-1",
+		ExpectedRevision: f.get(t, "B-1").Revision, Answer: f.answer(4), OccurredAt: f.at.Add(4 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	b2 := f.confirm("B-2", "781-12345675", 2)
+	b2.OccurredAt = f.at.Add(5 * time.Hour)
+	if _, err := f.module.RecordCarrierConfirmation(ctx, b2); err != nil {
+		t.Fatalf("B-2 shares the MAWB with B-1, whose change to LAX was refused: %v", err)
+	}
+}
