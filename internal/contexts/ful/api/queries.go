@@ -508,6 +508,7 @@ type ExecutionOperation struct {
 	ConsolidationID   string
 	ToConsolidationID string
 	BookingID         string
+	ToBookingID       string `json:",omitempty"` // a split's target booking (V2.136, SP-L2)
 	Shipments         []string
 	Steps             []ExecutionOperationStep
 	NextStep          int

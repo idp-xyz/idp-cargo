@@ -131,7 +131,8 @@ func (w *world) booking(id, consolidation, mawb string, capacity int, etd time.T
 	w.bookings[id] = bookapi.CarrierBooking{BookingID: id, Revision: int64(capacity + 2), Kind: bookapi.KindAirConsol, Status: bookapi.StatusConfirmed,
 		LegalEntityID: "LE", CarrierPartyID: "MU", CarrierPartyRevision: 5, CarrierRole: "CARRIER", CarrierIATADesignator: "MU", CarrierAWBPrefix: "781",
 		ConsumerKind: bookapi.ConsumerConsolidation, ConsumerID: consolidation, MAWBNumber: mawb,
-		Request: bookapi.RequestVersion{Version: 1, LocationEdition: "TEST-EDITION", Legs: []bookapi.ResolvedLeg{{Loading: airport("CNPVG", "PVG"), Discharge: airport("USJFK", "JFK")}}},
+		Request:        bookapi.RequestVersion{Version: 1, LocationEdition: "TEST-EDITION", Legs: []bookapi.ResolvedLeg{{Loading: airport("CNPVG", "PVG"), Discharge: airport("USJFK", "JFK")}}},
+		RequestInForce: bookapi.RequestVersion{Version: 1, LocationEdition: "TEST-EDITION", Legs: []bookapi.ResolvedLeg{{Loading: airport("CNPVG", "PVG"), Discharge: airport("USJFK", "JFK")}}},
 		Capacity: bookapi.CapacityVersion{Version: capacity, Lines: []bookapi.CapacityLineView{{Line: 1, Legs: []bookapi.CapacityLeg{{Loading: airport("CNPVG", "PVG"),
 			Discharge: airport("USJFK", "JFK"), Flight: "MU587", ETD: etd, ETA: etd.Add(14 * time.Hour)}}}}}}
 }

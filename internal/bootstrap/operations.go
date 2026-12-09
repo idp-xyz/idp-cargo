@@ -327,7 +327,7 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 	}
 	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: kind,
 		sha:           requestSHA(kind, r.ShipmentID, r.ObligationID, fmt.Sprint(r.ObligationVersion), part, r.NewShipmentID, r.ToConsolidationID, r.Reason),
-		consolidation: from, to: r.ToConsolidationID, shipments: []string{r.ShipmentID, r.NewShipmentID}}
+		consolidation: from, to: r.ToConsolidationID, toBooking: r.ToBookingID, shipments: []string{r.ShipmentID, r.NewShipmentID}}
 	if r.ToConsolidationID == from { // V2.127: split within the consolidation; FUL records a target only when it is another
 		op.to = ""
 	}
@@ -790,6 +790,7 @@ type operation struct {
 	consolidation     string
 	to                string
 	booking           string
+	toBooking         string // a split's target booking (V2.136, SP-L2)
 	shipments         []string
 	// plan plans the steps at the first sending, and for a booking change the shipments it acts on (nil: shipments)
 	plan    func(context.Context) ([]fulapi.OperationStepPlan, []string, error)
@@ -1142,7 +1143,7 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 			}
 		}
 		if _, err = o.ful.StartExecutionOperation(record, fulapi.StartExecutionOperation{CommandID: o.commandID(op, "start"), TenantID: op.tenant,
-			ActorID: op.actor, OperationID: op.id, Kind: op.kind, RequestSHA256: op.sha, ConsolidationID: op.consolidation, ToConsolidationID: op.to,
+			ActorID: op.actor, OperationID: op.id, Kind: op.kind, RequestSHA256: op.sha, ConsolidationID: op.consolidation, ToConsolidationID: op.to, ToBookingID: op.toBooking,
 			BookingID: op.booking, Shipments: op.shipments, Steps: steps, OccurredAt: op.at}); err != nil {
 			return fulapi.ExecutionOperation{}, err
 		}

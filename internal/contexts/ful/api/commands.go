@@ -347,6 +347,7 @@ type StartExecutionOperation struct {
 	ConsolidationID   string
 	ToConsolidationID string
 	BookingID         string
+	ToBookingID       string // a split's: the booking the rest is linked to, in the same consolidation or another (V2.136)
 	Shipments         []string
 	Steps             []OperationStepPlan
 	OccurredAt        time.Time

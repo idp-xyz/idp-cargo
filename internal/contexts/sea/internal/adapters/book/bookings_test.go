@@ -36,8 +36,9 @@ func confirmed() bookapi.CarrierBooking {
 	port := func(code string) bookapi.ResolvedLocation { return bookapi.ResolvedLocation{Code: unlocode(code)} }
 	return bookapi.CarrierBooking{TenantID: "T", BookingID: "BK-1", Revision: 3, Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusConfirmed,
 		LegalEntityID: "LE", CarrierPartyID: "line-1", CarrierPartyRevision: 5, CarrierRole: "CARRIER", ConsumerKind: bookapi.ConsumerConsolidation,
-		ConsumerID: "C-1",
-		Request:    bookapi.RequestVersion{Version: 1, LocationEdition: "E1", Legs: []bookapi.ResolvedLeg{{Loading: port("CNSHG"), Discharge: port("DEHAM")}}},
+		ConsumerID:     "C-1",
+		Request:        bookapi.RequestVersion{Version: 1, LocationEdition: "E1", Legs: []bookapi.ResolvedLeg{{Loading: port("CNSHG"), Discharge: port("DEHAM")}}},
+		RequestInForce: bookapi.RequestVersion{Version: 1, LocationEdition: "E1", Legs: []bookapi.ResolvedLeg{{Loading: port("CNSHG"), Discharge: port("DEHAM")}}},
 		Capacity: bookapi.CapacityVersion{Version: 2, Lines: []bookapi.CapacityLineView{{Line: 1, Legs: []bookapi.CapacityLeg{{Loading: port("CNSHG"),
 			Discharge: port("DEHAM"), Vessel: " EVER GIVEN ", VesselIMO: "9811000", Voyage: "0123W", ETD: etd, ETA: etd.Add(30 * 24 * time.Hour),
 			CutOffs: []bookapi.CutOff{{Kind: bookapi.CutOffVGM, At: etd.Add(-48*time.Hour + 100*time.Nanosecond), TimeZone: "Asia/Shanghai",

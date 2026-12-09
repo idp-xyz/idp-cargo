@@ -401,7 +401,9 @@ func (s *Shipment) MasterMeasured() (string, CargoScope, bool) {
 		}
 		vol := m.Volume
 		switch {
-		case !volumeKnown || u.HouseVolume == (kernel.Quantity{}): // a volume unknown stays so; a share without volume adds none
+		case !volumeKnown: // a volume unknown stays so
+		case u.HouseVolume == (kernel.Quantity{}): // a share without volume makes the volume unknown, never added as none (V2.136, UW-1; 八.8 2)
+			vol, volumeKnown = kernel.Quantity{}, false
 		default:
 			if vol, err = m.Volume.Add(u.HouseVolume); err != nil {
 				return "", CargoScope{}, false

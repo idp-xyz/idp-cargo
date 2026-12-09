@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	numberingpg "go.idp.xyz/idp-platform-go/numbering/postgres"
@@ -100,6 +101,9 @@ func run() error {
 	// PostgreSQL Simple Protocol is needed for carefully versioned multi-statement DDL.
 	// No user input or variables are interpolated into the migration SQL.
 	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	// A migration's notices (a count, holders to settle by hand) are printed with the run's output (the re-check of V2.136,
+	// R-M1): pgx drops them when nothing receives them.
+	cfg.ConnConfig.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) { fmt.Printf("NOTICE: %s\n", n.Message) }
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

@@ -566,3 +566,96 @@ func TestBookingsOfOneConsolidationShareTheMAWB(t *testing.T) {
 		t.Fatalf("B-2 holds its new MAWB: %q", b2.MAWBNumber)
 	}
 }
+
+// V2.136 (SP-C6; the owner's eighteenth decision; the review of V2.136, H2 and M1): a booking's route in force is the
+// route of the request its capacity in force answers. B-1, alone under the MAWB, asks to go to LAX: while it waits, B-2
+// (JFK) may not join the MAWB. The carrier refuses: B-2 joins; B-1 may then change on its route in force, not to LAX (a
+// rejection, not a database error); a carrier's schedule change is checked against the route in force, not the request
+// it refused.
+func TestARefusedChangeDoesNotMoveTheBookingsRoute(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	for _, id := range []string{"B-1", "B-2"} {
+		f.draft(t, id, "C-1")
+	}
+	if _, err := f.module.RecordCarrierConfirmation(ctx, f.confirm("B-1", "781-12345675", 2)); err != nil {
+		t.Fatal(err)
+	}
+	request := func(discharge, flight string, pieces int64) api.Request {
+		return api.Request{Legs: []api.RequestedLeg{{Loading: unlocode("CNPVG"), Discharge: unlocode(discharge), Flight: flight,
+			DepartureDate: f.etd.Format(time.DateOnly)}}, Capacity: api.Capacity{Pieces: pieces, GrossWeight: kernel.Quantity{Unit: "KGM", Amount: pieces * 50}}}
+	}
+	change := func(command string, r api.Request, hours float64) error {
+		_, err := f.module.RequestBookingChange(ctx, api.RequestBookingChange{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-1",
+			ExpectedRevision: f.get(t, "B-1").Revision, Request: r, Reason: "change", Channel: api.ChannelCarrierPortal, Evidence: f.evidence(hours),
+			OccurredAt: f.at.Add(time.Duration(hours * float64(time.Hour)))})
+		return err
+	}
+	if err := change("change-B-1", request("USLAX", "MU583", 20), 3); err != nil {
+		t.Fatalf("B-1, alone under the MAWB, asks to go to LAX: %v", err)
+	}
+	b2 := f.confirm("B-2", "781-12345675", 2)
+	b2.OccurredAt = f.at.Add(3 * time.Hour)
+	if _, err := f.module.RecordCarrierConfirmation(ctx, b2); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("B-2 joins the MAWB while B-1 waits for the carrier on LAX: %v", err)
+	}
+	if _, err := f.module.RecordChangeRefused(ctx, api.RecordChangeRefused{CommandID: "refused-B-1", TenantID: f.tenant, ActorID: "ops-2", BookingID: "B-1",
+		ExpectedRevision: f.get(t, "B-1").Revision, Answer: f.answer(4), OccurredAt: f.at.Add(4 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.get(t, "B-1"); b.RequestInForce.Version != 1 || b.Request.Version != 2 {
+		t.Fatalf("B-1's request in force and latest: %d, %d", b.RequestInForce.Version, b.Request.Version)
+	}
+	b2.CommandID, b2.OccurredAt = "confirm-B-2-again", f.at.Add(5*time.Hour)
+	if _, err := f.module.RecordCarrierConfirmation(ctx, b2); err != nil {
+		t.Fatalf("B-2 shares the MAWB with B-1, whose change to LAX was refused: %v", err)
+	}
+	// H2 (a): B-1 changes on its route in force; to LAX it is rejected by BOOK
+	if err := change("change-B-1-lax-again", request("USLAX", "MU583", 20), 6); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("B-1 asks LAX again while sharing B-2's MAWB: %v", err)
+	}
+	// H2 (b): the carrier's own change is checked against the route in force
+	carrierChange := func(command string, lines []api.CapacityLine, hours float64) error {
+		_, err := f.module.RecordCarrierChange(ctx, api.RecordCarrierChange{CommandID: command, TenantID: f.tenant, ActorID: "ops-2", BookingID: "B-1",
+			ExpectedRevision: f.get(t, "B-1").Revision, Reason: api.CapacityScheduleChange, Answer: f.answer(hours), Lines: lines,
+			OccurredAt: f.at.Add(time.Duration(hours * float64(time.Hour)))})
+		return err
+	}
+	lax := f.lines(20, f.etd)
+	lax[0].Legs[0].Discharge, lax[0].Legs[0].Flight = unlocode("USLAX"), "MU583"
+	if err := carrierChange("carrier-lax", lax, 7); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a carrier's change to the route of the request it refused: %v", err)
+	}
+	if err := carrierChange("carrier-jfk", f.lines(20, f.etd.Add(24*time.Hour)), 7); err != nil {
+		t.Fatalf("a carrier's schedule change on the route in force: %v", err)
+	}
+	if err := change("change-B-1-jfk", request("USJFK", "MU587", 18), 8); err != nil {
+		t.Fatalf("B-1 changes on its route in force while sharing: %v", err)
+	}
+	// past BOOK (the re-check of V2.136): a leg added to B-1's request in force, and an answer making the refused request the
+	// one in force, are refused at commit
+	raw := func(stmt string) string {
+		t.Helper()
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error { _, err := e.Exec(ctx, stmt, f.tenant); return err })
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			return pgErr.Code + " " + pgErr.ConstraintName
+		}
+		if err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	if got := raw(`INSERT INTO cargo_book.booking_request_leg (tenant_id,booking_id,version_no,leg_no,loading_code,discharge_code,flight)
+        SELECT tenant_id,booking_id,1,2,'USJFK','USLAX','MU999' FROM cargo_book.carrier_booking WHERE tenant_id=$1 AND booking_id='B-1'`); got != "23514 booking_request_leg_with_version" {
+		t.Errorf("a leg added to B-1's request in force: %q", got)
+	}
+	if got := raw(`INSERT INTO cargo_book.carrier_response (tenant_id,booking_id,step_no,kind,answers_request_version,channel,evidence_sha256,
+        evidence_storage_id,evidence_media_type,evidence_captured_at,verification_level,carrier_time,recorded_by,recorded_at,entered_at,capacity_version)
+        SELECT b.tenant_id,b.booking_id,(SELECT max(s.step_no)+1 FROM (SELECT step_no FROM cargo_book.carrier_response WHERE tenant_id=$1 AND booking_id='B-1'
+          UNION ALL SELECT step_no FROM cargo_book.booking_submission WHERE tenant_id=$1 AND booking_id='B-1') s),'CHANGE_CONFIRMED',2,'EMAIL',
+          repeat('a',64),'raw','message/rfc822',now(),'OPERATOR_ENTERED_WITH_EVIDENCE',now(),'ops-2',now(),now(),b.current_capacity_version
+        FROM cargo_book.carrier_booking b WHERE b.tenant_id=$1 AND b.booking_id='B-1'`); got != "23514 carrier_booking_shared_mawb" {
+		t.Errorf("an answer putting B-1's refused LAX request in force: %q", got)
+	}
+}

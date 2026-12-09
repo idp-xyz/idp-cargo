@@ -28,10 +28,10 @@ func (b Bookings) Booking(ctx context.Context, tenant air.TenantID, id string) (
 	inForce := got.Capacity.Version > 0 && (got.Status == bookapi.StatusConfirmed || got.Status == bookapi.StatusChangeRequested ||
 		got.Status == bookapi.StatusCancellationRequested)
 	out := air.Booking{BookingID: got.BookingID, Revision: got.Revision, AirConsol: got.Kind == bookapi.KindAirConsol, InForce: inForce,
-		ConsumerID: got.ConsumerID, LegalEntityID: got.LegalEntityID, Edition: got.Request.LocationEdition, MAWB: got.MAWBNumber,
+		ConsumerID: got.ConsumerID, LegalEntityID: got.LegalEntityID, Edition: got.RequestInForce.LocationEdition, MAWB: got.MAWBNumber,
 		CapacityVersion: got.Capacity.Version,
 		Airline:         air.Airline{PartyID: got.CarrierPartyID, PartyRevision: got.CarrierPartyRevision, Designator: got.CarrierIATADesignator, AWBPrefix: got.CarrierAWBPrefix}}
-	if legs := got.Request.Legs; len(legs) > 0 {
+	if legs := got.RequestInForce.Legs; len(legs) > 0 { // the route in force, not a request pending or refused (V2.136)
 		out.Origin = air.Airport{Code: legs[0].Loading.Code, IATA: legs[0].Loading.IATA}
 		out.Destination = air.Airport{Code: legs[len(legs)-1].Discharge.Code, IATA: legs[len(legs)-1].Discharge.IATA}
 	}

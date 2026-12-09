@@ -203,6 +203,15 @@ func TestTheMasterMeasuresTakeCompletedULDsBeforeTheirHandOver(t *testing.T) {
 	if _, m, _ := s.Measured(); m.Packs != 4 {
 		t.Fatalf("what is tendered stays the tender's: %+v", m)
 	}
+	// V2.136 (UW-1; 八.8 2): a share on the PMC stated without volume makes the volume unknown, not 800 as if it had none
+	e.ULDs[0].HouseVolume = kernel.Quantity{}
+	if _, err := s.RecordEvidence(e, "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	if _, m, _ := s.MasterMeasured(); m.Packs != 6 || m.GrossWeight != kg(300) || m.Volume != (kernel.Quantity{}) {
+		t.Fatalf("a share without volume: %+v", m)
+	}
+	e.ULDs[0].HouseVolume = m3(400)
 	e.Tendered, e.ULDs[0].HandedOver = CargoScope{Packs: 6, GrossWeight: kg(300), Volume: m3(1200)}, true
 	if _, err := s.RecordEvidence(e, "ops", at); err != nil {
 		t.Fatal(err)
