@@ -49,6 +49,34 @@ var (
 // Consumption is what the live matches of creditor invoices not cancelled consumed of one accrual: the amount in the
 // accrual's currency, the local amount at their ACCOUNTING rates, whether one of them is final, whether one comes from
 // an invoice disputed or with a variance not yet approved (Held), and the invoices' creditors.
+// Change types of a cost version after the first (V2.137; the owner's seventeenth decision): FIN derives them from the
+// version before; DATA_CORRECTION is stated (our own entry error). A final match is shown as ACCRUAL_TO_ACTUAL_ADJUSTMENT.
+const (
+	ChangeAmountIncrease  = "AMOUNT_INCREASE"
+	ChangeAmountDecrease  = "AMOUNT_DECREASE"
+	ChangeAmountUnchanged = "AMOUNT_UNCHANGED"
+	ChangeCurrency        = "CURRENCY_CHANGE"
+	ChangeDataCorrection  = "DATA_CORRECTION"
+	ChangeCancellation    = "CHARGE_CANCELLATION"
+	ChangeAccrualToActual = "ACCRUAL_TO_ACTUAL_ADJUSTMENT"
+)
+
+// changeType is a revision's change type from the version before (prev) to the new amount: DATA_CORRECTION when stated,
+// else by its currency and amount. The database checks the same (fin/000029, cost_change_type).
+func changeType(prev, next kernel.Money, correction bool) string {
+	switch {
+	case correction:
+		return ChangeDataCorrection
+	case next.Currency != prev.Currency:
+		return ChangeCurrency
+	case next.Minor > prev.Minor:
+		return ChangeAmountIncrease
+	case next.Minor < prev.Minor:
+		return ChangeAmountDecrease
+	}
+	return ChangeAmountUnchanged
+}
+
 type Consumption struct {
 	Amount    int64
 	Local     int64

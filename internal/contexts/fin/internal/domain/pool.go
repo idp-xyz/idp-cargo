@@ -301,6 +301,9 @@ type PoolCostVersion struct {
 	// Loose (since V2.131) is set when the version belongs to the loose cargo of an air consolidation: divided over what
 	// each house has loaded in loose tenders (验收标准 八.8 1). It names no load unit.
 	Loose bool
+	// ChangeType (since V2.137) is the version's change from the one before; empty for a first version and for versions
+	// written before V2.137.
+	ChangeType string
 	// CreditVoucher (since V2.131) is the carrier's credit note a release names: releasing an air consolidation's line of a
 	// ULD or of its loose cargo once apportioned is the carrier's credit (八.8a 4).
 	CreditVoucher string
@@ -827,6 +830,15 @@ func (p *ConsolCostPool) ReviseCostInScope(lineNo, expected int, scope LineScope
 // 八.10a 3).
 func (p *ConsolCostPool) ReviseCostCredited(lineNo, expected int, scope LineScope, in SideInput, reason, voucher string, conv Converter, by string,
 	at time.Time) error {
+	return p.ReviseCostAs(lineNo, expected, scope, in, reason, voucher, false, conv, by, at)
+}
+
+// ReviseCostAs is ReviseCostCredited stating whether the revision corrects our own entry (DATA_CORRECTION; V2.137). Since
+// the owner's seventeenth decision no carrier's document is asked before the carrier's invoice: a line consumed by one is
+// not lowered below it nor moved to another currency (the invoice is cancelled and recorded again instead); voucher stays
+// as a reference when given.
+func (p *ConsolCostPool) ReviseCostAs(lineNo, expected int, scope LineScope, in SideInput, reason, voucher string, correction bool, conv Converter,
+	by string, at time.Time) error {
 	if err := p.open(by, at); err != nil {
 		return err
 	}
@@ -853,19 +865,14 @@ func (p *ConsolCostPool) ReviseCostCredited(lineNo, expected int, scope LineScop
 			line.Versions[len(line.Versions)-1].Amount.Currency, lineNo)
 	}
 	last := line.Versions[len(line.Versions)-1]
-	lowered := in.Amount.Currency != last.Amount.Currency || in.Amount.Minor < last.Amount.Minor
 	if voucher != "" && !text(voucher) {
 		return fmt.Errorf("%w: a credit note of at most 500 characters", ErrInvalid)
-	}
-	if p.state.Mode == PoolModeAir && line.Scope().part() && p.apportionedOnce(lineNo) && lowered && voucher == "" {
-		return fmt.Errorf("%w: cost line %d of %s has been apportioned: lowering it is the carrier's part credit (验收标准 八.10a 3); name its credit note",
-			ErrInvalid, lineNo, line.Scope())
 	}
 	v, err := p.costVersion(expected+1, in, reason, conv, by, at)
 	if err != nil {
 		return err
 	}
-	v.LoadUnitNo, v.Loose, v.CreditVoucher = scope.UnitNo, scope.Loose, voucher
+	v.LoadUnitNo, v.Loose, v.CreditVoucher, v.ChangeType = scope.UnitNo, scope.Loose, voucher, changeType(last.Amount, in.Amount, correction)
 	line.Versions = append(line.Versions, v)
 	p.record(eventPoolCostRevised, at, lineNo)
 	return nil
@@ -889,10 +896,6 @@ func (p *ConsolCostPool) ReleaseCostCredited(lineNo, expected int, reason, vouch
 		return fmt.Errorf("%w: a release names a cost line of the pool and a reason", ErrInvalid)
 	}
 	line := &p.state.Lines[lineNo-1]
-	if s := line.Scope(); p.state.Mode == PoolModeAir && s.part() && p.apportionedOnce(lineNo) && voucher == "" {
-		return fmt.Errorf("%w: cost line %d of %s has been apportioned: releasing it is the carrier's credit (验收标准 八.8a 4); name its credit note", ErrInvalid,
-			lineNo, s)
-	}
 	if expected != len(line.Versions) {
 		return fmt.Errorf("%w: cost line %d is at version %d", ErrCostVersion, lineNo, len(line.Versions))
 	}
@@ -902,7 +905,7 @@ func (p *ConsolCostPool) ReleaseCostCredited(lineNo, expected int, reason, vouch
 	last := line.Versions[len(line.Versions)-1]
 	v := PoolCostVersion{No: expected + 1, CreditorPartyID: last.CreditorPartyID, CreditorRevision: last.CreditorRevision,
 		Amount: kernel.Money{Currency: last.Amount.Currency}, Status: StatusReleased, Reason: reason, By: by, At: at.UTC(), LoadUnitNo: last.LoadUnitNo,
-		Loose: last.Loose, CreditVoucher: voucher}
+		Loose: last.Loose, CreditVoucher: voucher, ChangeType: ChangeCancellation}
 	line.Versions = append(line.Versions, v)
 	p.pending = append(p.pending, Event{Type: eventAccrualReleased, At: at.UTC(), TenantID: p.state.TenantID, SubjectID: p.state.PoolID,
 		LegalEntityID: p.state.LegalEntityID, Version: v.No, ShipmentID: p.state.ConsolidationID, LineNo: lineNo})

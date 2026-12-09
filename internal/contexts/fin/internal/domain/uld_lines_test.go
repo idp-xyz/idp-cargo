@@ -83,12 +83,13 @@ func TestAULDsCostIsDividedOverItsCargoAndTheLooseOverTheLoose(t *testing.T) {
 			t.Fatalf("the PMC's line moved to %s: %v", to, err)
 		}
 	}
-	if err := p.ReviseCost(1, 1, SideInput{Amount: cny(200_000)}, "the carrier's part credit", policy(t), "ops-1", hour(5)); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("lowered with no credit note (八.10a 3): %v", err)
+	// V2.137 (the owner's seventeenth decision, replacing 八.10a 3): before the carrier's invoice, lowered with a reason alone,
+	// in its scope, as an AMOUNT_DECREASE
+	if err := p.ReviseCost(1, 1, SideInput{Amount: cny(200_000)}, "the carrier's part credit", policy(t), "ops-1", hour(5)); err != nil {
+		t.Fatalf("lowered before the carrier's invoice: %v", err)
 	}
-	if err := p.ReviseCostCredited(1, 1, LineScope{UnitNo: 1}, SideInput{Amount: cny(200_000)}, "the carrier's part credit", "MU credit note CN-1",
-		policy(t), "ops-1", hour(5)); err != nil {
-		t.Fatalf("the carrier's part credit, in its scope: %v", err)
+	if v := p.State().Lines[0].Versions[1]; v.ChangeType != ChangeAmountDecrease || v.LoadUnitNo != 1 {
+		t.Fatalf("the lowering: %+v", v)
 	}
 	if err := p.ReviseCost(1, 2, SideInput{Amount: cny(210_000)}, "the airline's surcharge", policy(t), "ops-1", hour(5)); err != nil {
 		t.Fatalf("raised, no credit note: %v", err)
@@ -155,11 +156,12 @@ func TestAULDsCostWithNoCargoLeftIsCreditedOrBorne(t *testing.T) {
 		strings.Contains(err.Error(), "whole consolidation") {
 		t.Fatalf("the close: %v", err)
 	}
-	if err := p.ReleaseCost(1, 1, "the carrier did not fly the PMC", "acct-1", hour(5)); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("released with no credit note (八.8a 4): %v", err)
-	}
-	if err := p.ReleaseCostCredited(1, 1, "the carrier did not fly the PMC", "MU credit note CN-2", "acct-1", hour(5)); err != nil {
+	// V2.137 (the seventeenth decision, replacing 八.8a 4): released before the carrier's invoice with a reason alone
+	if err := p.ReleaseCost(1, 1, "the carrier did not fly the PMC", "acct-1", hour(5)); err != nil {
 		t.Fatal(err)
+	}
+	if v := p.State().Lines[0].Versions[1]; v.ChangeType != ChangeCancellation {
+		t.Fatalf("the release: %+v", v)
 	}
 	if err := apportion(p, ApportionInput{Jobs: huJobs(), LineNos: []int{1}, Settings: defaults}, b, "acct-1", hour(6)); err != nil {
 		t.Fatalf("apportioned again at nothing: %v", err)
