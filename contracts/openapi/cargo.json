@@ -3777,6 +3777,28 @@
         },
         "type": "object"
       },
+      "fin.AccrualAdjustment": {
+        "additionalProperties": false,
+        "properties": {
+          "invoice_id": {
+            "type": "string"
+          },
+          "invoice_line_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": {
+            "type": "string"
+          },
+          "variance": {
+            "$ref": "#/components/schemas/kernel.Money"
+          },
+          "variance_local": {
+            "$ref": "#/components/schemas/kernel.Money"
+          }
+        },
+        "type": "object"
+      },
       "fin.AccrualRef": {
         "additionalProperties": false,
         "properties": {
@@ -4275,6 +4297,16 @@
             },
             "type": "array"
           },
+          "cost_adjustment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/fin.AccrualAdjustment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cost_matched": {
             "$ref": "#/components/schemas/kernel.Money"
           },
@@ -4508,6 +4540,18 @@
         },
         "type": "object"
       },
+      "fin.CorrectionDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "fin.CreditAccount": {
         "additionalProperties": false,
         "properties": {
@@ -4669,6 +4713,9 @@
           "awaiting_approval": {
             "type": "boolean"
           },
+          "cancel_kind": {
+            "type": "string"
+          },
           "cancel_reason": {
             "type": "string"
           },
@@ -4678,6 +4725,16 @@
           },
           "cancelled_by": {
             "type": "string"
+          },
+          "correction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/fin.CorrectionDocument"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "creditor_party_id": {
             "type": "string"
@@ -7209,6 +7266,16 @@
       "fin.PoolCostLine": {
         "additionalProperties": false,
         "properties": {
+          "adjustment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/fin.AccrualAdjustment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "basis_id": {
             "type": "string"
           },
@@ -7279,6 +7346,9 @@
         "properties": {
           "amount": {
             "$ref": "#/components/schemas/kernel.Money"
+          },
+          "change_type": {
+            "type": "string"
           },
           "credit_voucher": {
             "type": "string"
@@ -7772,6 +7842,9 @@
         "properties": {
           "amount": {
             "$ref": "#/components/schemas/kernel.Money"
+          },
+          "change_type": {
+            "type": "string"
           },
           "converted_at": {
             "format": "date-time",
@@ -13499,7 +13572,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.136"
+    "version": "2.137"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -22284,6 +22357,19 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "correction": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/fin.CorrectionDocument"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
                   "occurred_at": {
                     "format": "date-time",
                     "type": "string"
@@ -24011,6 +24097,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "data_correction": {
+                    "type": "boolean"
+                  },
                   "expected_side_version": {
                     "format": "int64",
                     "type": "integer"
@@ -27047,6 +27136,9 @@
                 "properties": {
                   "credit_voucher": {
                     "type": "string"
+                  },
+                  "data_correction": {
+                    "type": "boolean"
                   },
                   "expected_version": {
                     "format": "int64",
