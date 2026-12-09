@@ -10,6 +10,7 @@ import (
 // decided them), each in a tenant of its own; the trial environment runs them (cargo-api -walk-stage5).
 var Stage5 = []Stage4Walk{
 	{"s1-uld-and-costs", (*Walk).stage5Scenario1},
+	{"s2-reopen-reconciliation", (*Walk).stage5Scenario2},
 }
 
 // receiveMeasured receives a house's cartons counted, weighed with their volume (a part's chargeable weight needs it, 验收标准
@@ -159,4 +160,120 @@ func (w *Walk) stage5Scenario1() {
 	// 八.8 3: the PMC's line, apportioned, keeps its ULD
 	w.refused("板费分摊之后不能改成整票费用", fin, pool+"/costs/1/revise", "GET "+pool, M{"expected_version": 1, "value": M{"amount": jcny(240_000)},
 		"reason": "to close the pool", "move_to_load_unit": true, "load_unit_no": 0, "occurred_at": w.hours(21)}, 422)
+}
+
+// Scenario 2 (V2.133, 验收标准_阶段5之后_重开对账 R3, R8): C-R1 books one PMC; HR1's 4 cartons (200 kg) and HR2's 2
+// (100 kg) are built on PMC23456MU, weighed at 425 kg, handed over, and the consolidation reconciled. The airline then
+// offloads the PMC and returns it: a RECONCILED consolidation takes no ULD back. Its reconciliation is reopened (a role
+// that only reads may not), which the operator's to-dos list; the PMC is taken back, one of HR1's cartons comes off it
+// and is re-planned in one step on C-R2 as HR1-2; the PMC is weighed at 375 kg, completed, confirmed and handed over
+// again, and C-R1 reconciled again.
+func (w *Walk) stage5Scenario2() {
+	ops, wh, fin := w.as("otto", "ops"), w.as("walt", "warehouse"), w.as("finn", "finance")
+	departs := w.departs()
+	houses := []airHouse{{"HR1", "party-a", 4, 200, 500_000, 48 * time.Hour, "C-R1"}, {"HR2", "party-b", 2, 100, 300_000, 48 * time.Hour, "C-R1"}}
+	w.stage5Org()
+	for _, h := range houses {
+		w.plannedAirHouse(h, 1)
+	}
+	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-R1", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE",
+		"origin": iataAt("PVG"), "destination": iataAt("JFK"), "planned_departure": departs.Format(time.RFC3339),
+		"house_cut_off": departs.Add(-12 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(8)})
+	evidence := M{"sha256": strings.Repeat("7d", 32), "storage_id": "mail/BK-R1.eml", "media_type": "message/rfc822", "captured_at": w.hours(9)}
+	capacity := M{"pieces": 6, "gross_weight": kgm(300), "ulds": []M{{"type": "PMC", "count": 1, "deck": "MAIN_DECK", "max_gross_kg": 6800,
+		"max_cargo_kg": 6680, "contour": "Q7", "basis": "主舱板位 B77F"}}}
+	w.post(ops, "/v1/bookings", "", M{"booking_id": "BK-R1", "kind": "AIR_CONSOL", "legal_entity_id": "LE", "carrier_party_id": "airline-mu",
+		"consolidation_id": "C-R1", "request": M{"legs": []M{{"loading": iataAt("PVG"), "discharge": iataAt("JFK"), "flight": "MU587",
+			"departure_date": departs.Format(time.DateOnly)}}, "capacity": capacity}, "occurred_at": w.hours(9)})
+	w.post(ops, "/v1/bookings/BK-R1/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": evidence, "occurred_at": w.hours(9)})
+	w.post(ops, "/v1/bookings/BK-R1/confirmation", `"2"`, M{"answer": M{"channel": "EMAIL", "evidence": evidence, "references": []M{{"type": "MAWB_NUMBER",
+		"value": "781-23456786"}}}, "lines": []M{{"capacity": capacity, "legs": []M{airLeg("MU587", departs)}}}, "occurred_at": w.hours(10)})
+	w.post(ops, "/v1/air-movements", "", M{"movement_id": "AM-R1", "consolidation_id": "C-R1", "booking_id": "BK-R1", "occurred_at": w.hours(10)})
+	for i, h := range houses {
+		w.oneStep(ops, "/v1/operations/attach-house", "OP-ATTACH-"+h.id, M{"consolidation_id": "C-R1", "shipment_id": h.id,
+			"house_bill": fmt.Sprintf("SHR%07d", i+1), "occurred_at": w.hours(11)})
+		w.receiveMeasured(wh, "L-"+h.id, h, []int64{600_000, 300_000}[i], 12)
+	}
+	w.post(ops, "/v1/consolidations/C-R1/load-units", "GET /v1/consolidations/C-R1", M{"kind": "ULD", "type_code": "PMC", "deck": "MAIN_DECK",
+		"occurred_at": w.hours(12)})
+	w.post(ops, "/v1/consolidations/C-R1/close", "GET /v1/consolidations/C-R1", M{"occurred_at": w.hours(13)})
+
+	// the PMC built up with both houses, weighed at 425 kg, completed, confirmed, handed over; C-R1 reconciled
+	origin := dig(w.get(ops, "/v1/consolidations/C-R1"), "current", "origin")
+	x, plan := "/v1/load-executions/X-R1", "/v1/consolidations/C-R1/load-plans/BK-R1"
+	w.post(ops, "/v1/load-executions", "", M{"execution_id": "X-R1", "consolidation_id": "C-R1", "kind": "BUILD_UP", "facility": M{"location": origin,
+		"code": "SHA-WH1"}, "load_unit_no": 1, "occurred_at": w.hours(14)})
+	w.post(ops, x+"/start", `"1"`, M{"occurred_at": w.hours(14)})
+	for _, h := range houses {
+		w.post(ops, x+"/loaded", "GET "+x, M{"lot_id": "L-" + h.id, "packs": h.packs, "evidence": evidenceAt("WMS", "BUILD-"+h.id, w.hours(14)),
+			"occurred_at": w.hours(14)})
+	}
+	w.post(ops, x+"/build-up/uld", "GET "+x, M{"uld_number": "PMC23456MU", "owner": "AIRLINE", "tare_kg": 110, "nets_kg": 15, "marked_max_gross_kg": 6800,
+		"occurred_at": w.hours(14)})
+	w.post(ops, x+"/build-up/checks", "GET "+x, M{"passed": true, "evidence": evidenceAt("WMS", "SVC-R1", w.hours(14)), "occurred_at": w.hours(14)})
+	complete := func(gross int64, hour int) {
+		w.post(ops, x+"/build-up/weighings", "GET "+x, M{"gross_kg": gross, "scale": "SHA-WH1 platform scale",
+			"ticket": evidenceAt("SCALE-3", fmt.Sprintf("WT-R1-%d", hour), w.hours(hour)), "occurred_at": w.hours(hour)})
+		w.post(ops, x+"/build-up/complete", "GET "+x, M{"contour_passed": true, "contour": "Q7", "position_pending": true, "tag_destination": "JFK",
+			"tag": evidenceAt("PHOTO", fmt.Sprintf("TAG-R1-%d", hour), w.hours(hour)), "occurred_at": w.hours(hour)})
+		w.post(ops, plan+"/confirm", "", M{"occurred_at": w.hours(hour)})
+		w.post(ops, x+"/build-up/hand-over", "GET "+x, M{"evidence": evidenceAt("PVG-TERMINAL", fmt.Sprintf("ULD-RCV-R1-%d", hour), w.hours(hour+1)),
+			"occurred_at": w.hours(hour + 1)})
+	}
+	complete(425, 15)
+	consol := "/v1/consolidations/C-R1"
+	w.post(ops, consol+"/reconcile", "GET "+consol, M{"occurred_at": w.hours(17)})
+	w.check("C-R1 交板后对账通过", dig(w.get(ops, consol), "state") == "RECONCILED", "%v", dig(w.get(ops, consol), "state"))
+
+	// the airline offloads the PMC and returns it: a RECONCILED consolidation takes no ULD back
+	w.carrier("X-R1", "OFFLOADED", "", 6, w.flight("MU587", departs), 18)
+	takeBack := M{"reason": "the flight is cancelled; the PMC comes back", "evidence": evidenceAt("PVG-TERMINAL", "RET-R1", w.hours(19)),
+		"occurred_at": w.hours(19)}
+	w.refused("已对账的集拼不能整板取回", ops, x+"/build-up/take-back", "GET "+x, takeBack, 422)
+	reopen := M{"reason": "the airline returns PMC23456MU; one of HR1's cartons goes on another master", "occurred_at": w.hours(19)}
+	w.refused("只读的岗位不能重开对账", fin, consol+"/reopen-reconciliation", "GET "+consol, reopen, 403)
+	w.post(ops, consol+"/reopen-reconciliation", "GET "+consol, reopen)
+	c := w.get(ops, consol)
+	versions := items(c, "versions")
+	w.check("重开对账：C-R1 回到已关闭，记下原因", c["state"] == "CLOSED" && len(versions) > 0 &&
+		dig(versions[len(versions)-1], "change") == "RECONCILIATION_REOPENED" && dig(versions[len(versions)-1], "reason") == reopen["reason"], "%v", c)
+	waiting := func() (n int) {
+		for _, i := range items(w.get(ops, "/v1/to-dos?consolidation_id=C-R1"), "items") {
+			if dig(i, "kind") == "RECONCILIATION_REOPENED" && dig(i, "blocking") == true {
+				n++
+			}
+		}
+		return n
+	}
+	w.check("待办：C-R1 对账已重开，未再对账（阻断）", waiting() == 1, "%v", w.get(ops, "/v1/to-dos?consolidation_id=C-R1"))
+
+	// CLOSED again: the PMC is taken back, one of HR1's cartons comes off it and is re-planned in one step on C-R2
+	w.post(ops, x+"/build-up/take-back", "GET "+x, takeBack)
+	w.post(ops, x+"/unloaded", "GET "+x, M{"line_no": 1, "packs": 1, "reason": "OFFLOADED_BY_FORWARDER", "gross_weight": kgm(50),
+		"evidence": evidenceAt("PVG-TERMINAL", "BACK-R1", w.hours(20)), "occurred_at": w.hours(20)})
+	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-R2", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE",
+		"origin": iataAt("PVG"), "destination": iataAt("JFK"), "planned_departure": departs.Add(24 * time.Hour).Format(time.RFC3339),
+		"house_cut_off": departs.Add(12 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(20)})
+	op := w.oneStep(ops, "/v1/operations/replan-offloaded", "OP-REPLAN-HR1", M{"shipment_id": "HR1", "obligation_id": "OB-HR1", "obligation_version": 1,
+		"packs": 3, "gross_weight": kgm(150), "new_shipment_id": "HR1-2", "rest_packs": 1, "rest_gross_weight": kgm(50), "to_consolidation_id": "C-R2",
+		"reason": "a carton off the returned PMC goes on another master", "occurred_at": w.hours(20),
+		"received_packs_moving": 1, "from_lot_id": "L-HR1", "new_lot_id": "L-HR1-2", "label_reference": "LBL-HR1-2",
+		"label_evidence": evidenceAt("WMS", "RELABEL-HR1-2", w.hours(20)),
+		"weighing": M{"gross_weight": kgm(49), "volume": M{"unit": "CMQ", "amount": 150_000}, "method": "SCALE",
+			"evidence": evidenceAt("WMS", "WEIGH-HR1-2", w.hours(20))}})
+	hr12 := w.get(ops, "/v1/shipments/HR1-2/consol-membership")
+	w.check("HR1 的一件改配到 C-R2（HR1-2），HR1 留 3 件在板上", dig(op, "state") == "DONE" && dig(hr12, "consolidation", "consolidation_id") == "C-R2" &&
+		number(w.get(ops, "/v1/shipments/HR1/consol-membership"), "entry", "packs") == 3, "%v at %v; %v", dig(op, "state"), dig(op, "next_step"), hr12)
+
+	// the PMC weighed at 375 kg, completed, confirmed and handed over again; C-R1 reconciled again
+	complete(375, 21)
+	w.post(ops, consol+"/reconcile", "GET "+consol, M{"occurred_at": w.hours(23)})
+	c = w.get(ops, consol)
+	var changes []string
+	for _, v := range items(c, "versions") {
+		changes = append(changes, fmt.Sprint(dig(v, "change")))
+	}
+	w.check("C-R1 再对账通过：历史是 对账、重开对账、对账", c["state"] == "RECONCILED" &&
+		strings.HasSuffix(strings.Join(changes, " "), "RECONCILED RECONCILIATION_REOPENED RECONCILED"), "%v", changes)
+	w.check("再对账后待办消失", waiting() == 0, "%v", w.get(ops, "/v1/to-dos?consolidation_id=C-R1"))
 }

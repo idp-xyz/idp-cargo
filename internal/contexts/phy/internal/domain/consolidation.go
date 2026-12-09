@@ -17,6 +17,8 @@ const (
 	ChangeReopened   Change = "REOPENED"
 	ChangeCancelled  Change = "CANCELLED"
 	ChangeReconciled Change = "RECONCILED"
+	// ChangeReconciliationReopened takes a RECONCILED consolidation back to CLOSED (V2.133).
+	ChangeReconciliationReopened Change = "RECONCILIATION_REOPENED"
 )
 
 // state returns the state a change leaves, given the state before.
@@ -24,7 +26,7 @@ func (c Change) state(before State) (State, bool) {
 	switch c {
 	case ChangeCreated, ChangeReopened:
 		return StateOpen, true
-	case ChangeClosed:
+	case ChangeClosed, ChangeReconciliationReopened:
 		return StateClosed, true
 	case ChangeCancelled:
 		return StateCancelled, true
@@ -37,7 +39,7 @@ func (c Change) state(before State) (State, bool) {
 }
 
 func (c Change) needsReason() bool {
-	return c == ChangeAmended || c == ChangeReopened || c == ChangeCancelled
+	return c == ChangeAmended || c == ChangeReopened || c == ChangeCancelled || c == ChangeReconciliationReopened
 }
 
 // Version is one immutable version of a consolidation: the route, the planned departure and house cut-off as
@@ -248,6 +250,17 @@ func (c *Consolidation) Reopen(reason, by string, at time.Time, tendered int64, 
 	return c.change(ChangeReopened, reason, by, at)
 }
 
+// ReopenReconciliation takes a RECONCILED consolidation back to CLOSED, with a reason (V2.133; the owner's decisions of
+// 2026-12-09, 验收标准_阶段5之后_重开对账 R1): whoever reconciles may reopen, at any time and more than once. Nothing else is
+// checked: a CLOSED consolidation's own rules then govern what may be done again (a ULD taken back whole, a house
+// refreshed or re-planned, a container opened for rework), and the next reconciliation checks what the first did.
+func (c *Consolidation) ReopenReconciliation(reason, by string, at time.Time) error {
+	if c.state.State != StateReconciled {
+		return fmt.Errorf("%w: the consolidation is %s; a RECONCILED one has its reconciliation reopened", ErrInvalidTransition, c.state.State)
+	}
+	return c.change(ChangeReconciliationReopened, reason, by, at)
+}
+
 // Cancel cancels an OPEN consolidation without houses and without a load execution in progress, with a reason.
 func (c *Consolidation) Cancel(reason, by string, at time.Time, liveHouses, openExecutions int) error {
 	if c.state.State != StateOpen {
@@ -368,7 +381,7 @@ func (c *Consolidation) add(v Version) {
 	c.state.State = v.State
 	types := map[Change]string{ChangeCreated: eventConsolidationCreated, ChangeAmended: eventConsolidationAmended,
 		ChangeClosed: eventConsolidationClosed, ChangeReopened: eventConsolidationReopened, ChangeCancelled: eventConsolidationCancelled,
-		ChangeReconciled: eventConsolidationReconciled}
+		ChangeReconciled: eventConsolidationReconciled, ChangeReconciliationReopened: eventConsolidationReconciliationReopened}
 	c.pending = append(c.pending, Event{Type: types[v.Change], At: v.At, TenantID: c.state.TenantID, SubjectID: string(c.state.ConsolidationID),
 		ConsolidationID: c.state.ConsolidationID, Version: v.No})
 }
@@ -430,6 +443,8 @@ func transition(from State, change Change) bool {
 		return from == StateOpen
 	case ChangeReopened, ChangeReconciled:
 		return from == StateClosed
+	case ChangeReconciliationReopened:
+		return from == StateReconciled
 	}
 	return false
 }

@@ -55,6 +55,8 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(c+"/reopen", "ReopenConsolidation", "Reopen it"), s.ReopenConsolidation)
 	httpapi.Command(r, k, cmd(c+"/cancel", "CancelConsolidation", "Cancel it"), s.CancelConsolidation)
 	httpapi.Command(r, k, cmd(c+"/reconcile", "ReconcileConsolidation", "Reconcile it once its executions are closed"), s.ReconcileConsolidation)
+	httpapi.Command(r, k, cmd(c+"/reopen-reconciliation", "ReopenReconciliation",
+		"Reopen its reconciliation, with a reason: RECONCILED back to CLOSED, to be reconciled again (V2.133)"), s.ReopenReconciliation)
 	httpapi.Command(r, k, cmd(c+"/load-units", "PlanLoadUnit", "Plan a load unit (a container, a ULD)"), s.PlanLoadUnit)
 	httpapi.Command(r, k, cmd(c+"/load-units/{unit_no}/remove", "RemovePlannedLoadUnit", "Remove a planned load unit"), s.RemovePlannedLoadUnit)
 	httpapi.Command(r, k, cmd(c+"/houses", "AttachHouse", "Attach a house (then record it in FUL)"), s.AttachHouse)

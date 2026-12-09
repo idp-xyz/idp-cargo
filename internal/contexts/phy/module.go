@@ -178,6 +178,14 @@ func (m *Module) ReopenConsolidation(ctx context.Context, cmd api.ReopenConsolid
 	return toReceipt(r, err)
 }
 
+func (m *Module) ReopenReconciliation(ctx context.Context, cmd api.ReopenReconciliation) (api.Receipt, error) {
+	r, err := application.ReopenReconciliation{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx,
+		application.ReopenReconciliationCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID),
+			ConsolidationID: domain.ConsolidationID(cmd.ConsolidationID), ExpectedRevision: cmd.ExpectedRevision, Reason: cmd.Reason,
+			OccurredAt: stored(cmd.OccurredAt)})
+	return toReceipt(r, err)
+}
+
 func (m *Module) CancelConsolidation(ctx context.Context, cmd api.CancelConsolidation) (api.Receipt, error) {
 	r, err := application.CancelConsolidation{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx,
 		application.CancelConsolidationCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID),
@@ -350,6 +358,20 @@ func (m *Module) ListOpenConsolidations(ctx context.Context, q api.ListOpenConso
 			Kind: string(s.State.Kind), OperatingLegalEntityID: s.State.OperatingLegalEntityID, Origin: v.Route.Origin, Destination: v.Route.Destination,
 			OriginIATA: v.Route.OriginIATA, DestinationIATA: v.Route.DestinationIATA, PlannedDeparture: v.PlannedDeparture, HouseCutOff: v.HouseCutOff,
 			LiveHouses: s.LiveHouses})
+	}
+	return out, nil
+}
+
+func (m *Module) ListReopenedReconciliations(ctx context.Context, q api.ListReopenedReconciliations) ([]api.ReopenedReconciliation, error) {
+	list, err := m.reads(q.TenantID).ReopenedReconciliations(ctx, domain.TenantID(q.TenantID), application.ReopenedFilter{
+		ConsolidationID: domain.ConsolidationID(q.ConsolidationID), ShipmentID: domain.ShipmentID(q.ShipmentID), Limit: q.Limit})
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.ReopenedReconciliation, 0, len(list))
+	for _, r := range list {
+		out = append(out, api.ReopenedReconciliation{ConsolidationID: string(r.ConsolidationID), State: string(r.State), Version: r.Version.No,
+			Reason: r.Version.Reason, ReopenedBy: r.Version.By, ReopenedAt: r.Version.At})
 	}
 	return out, nil
 }

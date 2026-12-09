@@ -24,6 +24,7 @@ type benchWorld struct {
 	consolidation phyapi.Consolidation
 	membership    map[string]string // shipment: its live consolidation
 	discrepancies []phyapi.OpenDiscrepancy
+	reopened      []phyapi.ReopenedReconciliation
 	operations    []fulapi.ExecutionOperation
 	dates         []fulapi.DateChangeAwaitingCustomer
 	bookings      []bookapi.CarrierBooking
@@ -54,6 +55,11 @@ func (b *benchWorld) GetPhysicalCostBasis(context.Context, phyapi.GetPhysicalCos
 func (b *benchWorld) ListOpenDiscrepancies(_ context.Context, q phyapi.ListOpenDiscrepancies) ([]phyapi.OpenDiscrepancy, error) {
 	return slices.DeleteFunc(slices.Clone(b.discrepancies), func(d phyapi.OpenDiscrepancy) bool {
 		return (q.ConsolidationID != "" && d.ConsolidationID != q.ConsolidationID) || (q.ShipmentID != "" && d.ShipmentID != q.ShipmentID)
+	}), nil
+}
+func (b *benchWorld) ListReopenedReconciliations(_ context.Context, q phyapi.ListReopenedReconciliations) ([]phyapi.ReopenedReconciliation, error) {
+	return slices.DeleteFunc(slices.Clone(b.reopened), func(r phyapi.ReopenedReconciliation) bool {
+		return (q.ConsolidationID != "" && r.ConsolidationID != q.ConsolidationID) || (q.ShipmentID != "" && b.membership[q.ShipmentID] != r.ConsolidationID)
 	}), nil
 }
 func (b *benchWorld) GetShipmentExecution(_ context.Context, q fulapi.GetShipmentExecution) (fulapi.ShipmentExecution, error) {
@@ -248,6 +254,46 @@ func TestTheToDosByShipmentAndOfTheTenant(t *testing.T) {
 		q.TenantID, q.ActorID = "T", "ops-1"
 		if _, err := w.ListToDos(ops, q); !errors.Is(err, fulapi.ErrRejected) {
 			t.Errorf("%+v: %v", q, err)
+		}
+	}
+}
+
+// A consolidation whose reconciliation was reopened is the operator's blocking to-do until it is reconciled again, with
+// who reopened it and why, and where to reconcile it: of the tenant, of the consolidation and of a house of it, and not
+// of a shipment in no consolidation (V2.133, 验收标准_阶段5之后_重开对账 R5).
+func TestAReopenedReconciliationWaitsForTheNextOne(t *testing.T) {
+	reopened := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeAir},
+		membership: map[string]string{"SH-A": "C-1"},
+		reopened: []phyapi.ReopenedReconciliation{{ConsolidationID: "C-1", State: phyapi.StateClosed, Version: 7, Reason: "the PMC comes back",
+			ReopenedBy: "ops-2", ReopenedAt: reopened}}}
+	w := b.bench(t)
+	ops := benchAs("ops-1", Roles["ops"]...)
+	for name, q := range map[string]ListToDos{"the tenant": {}, "C-1": {ConsolidationID: "C-1"}, "SH-A in C-1": {ShipmentID: "SH-A"},
+		"SH-Q in no consolidation": {ShipmentID: "SH-Q"}} {
+		q.TenantID, q.ActorID = "T", "ops-1"
+		l, err := w.ListToDos(ops, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []ToDo
+		for _, i := range l.Items {
+			if i.Kind == "RECONCILIATION_REOPENED" {
+				found = append(found, i)
+			}
+		}
+		if name == "SH-Q in no consolidation" {
+			if len(found) != 0 {
+				t.Errorf("%s: %+v", name, found)
+			}
+			continue
+		}
+		if len(found) != 1 {
+			t.Fatalf("%s: %+v", name, l.Items)
+		}
+		if i := found[0]; i.Module != "PHY" || i.Role != RoleOps || !i.Blocking || i.ConsolidationID != "C-1" || !i.Since.Equal(reopened) ||
+			i.Why != "its reconciliation was reopened (ops-2): the PMC comes back" || i.Where != "POST /v1/consolidations/C-1/reconcile" {
+			t.Errorf("%s: %+v", name, i)
 		}
 	}
 }
