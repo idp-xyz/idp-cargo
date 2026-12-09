@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,6 +115,44 @@ func TestOneMasterLinksTwoBookingsOnPostgres(t *testing.T) {
 		if !errors.As(err, &pgErr) || pgErr.Code+" "+pgErr.ConstraintName != c.constraint {
 			t.Fatalf("%s past AIR: %v", name, err)
 		}
+	}
+	// V2.134 (the audit of V2.132, check 25; V2.124 M1): a house's ULDs are written with its live entry, and an entry ended
+	// in the same transaction is not live at commit. SH-8, a copy of SH-1's entry on tendered measures, with a ULD row:
+	// refused when the entry is ended before the commit; checked at once and rolled back when it is not.
+	sh8 := []string{`INSERT INTO cargo_air.house_waybill (` + cols + `,carrier_booking_id,carrier_capacity_version,carrier_line) SELECT tenant_id,movement_id,
+        (SELECT max(entry_no)+1 FROM cargo_air.house_waybill WHERE tenant_id=$1 AND movement_id='AM-1'),'SH-8','SHA0000008',ful_revision,plan_version,
+        window_from,window_until,pieces,gross_weight_unit,gross_weight,volume_unit,volume,chargeable_grams,chargeable_rule,'TENDERED',start_kind,predecessor_no,
+        associated_by,associated_at,entered_at,greatest(evidence_version,1),security_status,carrier_booking_id,carrier_capacity_version,carrier_line
+        FROM cargo_air.house_waybill WHERE tenant_id=$1 AND movement_id='AM-1' AND shipment_id='SH-1' AND ended_at IS NULL`,
+		`INSERT INTO cargo_air.house_waybill_uld (tenant_id,movement_id,entry_no,uld_no,execution_id,uld_number,tare_kg,nets_kg,gross_kg,cargo_kg,
+        chargeable_kg,weight_covers,uld_pieces,house_pieces,house_weight) SELECT tenant_id,movement_id,entry_no,1,'X-1','PMC12345MU',110,10,500,380,380,
+        true,6,1,0 FROM cargo_air.house_waybill WHERE tenant_id=$1 AND movement_id='AM-1' AND shipment_id='SH-8' AND ended_at IS NULL`}
+	end8 := `UPDATE cargo_air.house_waybill SET end_kind='DETACHED',ended_by='raw-1',ended_at=associated_at,end_entered_at=now()
+        WHERE tenant_id=$1 AND movement_id='AM-1' AND shipment_id='SH-8' AND ended_at IS NULL`
+	errRollback := errors.New("rolled back")
+	run := func(statements []string, rollback bool) error {
+		return f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			for _, s := range statements {
+				var args []any
+				if strings.Contains(s, "$1") {
+					args = append(args, f.tenant)
+				}
+				if _, err := e.Exec(ctx, s, args...); err != nil {
+					return err
+				}
+			}
+			if rollback {
+				return errRollback
+			}
+			return nil
+		})
+	}
+	if err := run(append(append([]string{}, sh8...), end8), false); !errors.As(err, &pgErr) ||
+		pgErr.Code+" "+pgErr.ConstraintName != "23514 house_waybill_uld_with_entry" {
+		t.Fatalf("a house's ULD row with its entry ended in the same transaction, past AIR: %v", err)
+	}
+	if err := run(append(append([]string{}, sh8...), "SET CONSTRAINTS cargo_air.house_waybill_uld_with_entry IMMEDIATE"), true); !errors.Is(err, errRollback) {
+		t.Fatalf("the same ULD row with its entry live: %v", err)
 	}
 	unlink := func(command string, revision int64, booking string) (api.Receipt, error) {
 		return f.module.UnlinkCarrierBooking(ctx, api.UnlinkCarrierBooking{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", MovementID: "AM-1",

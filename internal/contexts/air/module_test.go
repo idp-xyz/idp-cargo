@@ -73,6 +73,11 @@ func TestTheModelEmitsThePublishedEventTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	second := booking(1) // V2.134 (MS-ET): a second booking under the master, linked and released
+	second.BookingID = "BK-2"
+	if err = errors.Join(m.LinkBooking(second, "ops", at), m.UnlinkBooking("BK-2", "space released", "ops", at)); err != nil {
+		t.Fatal(err)
+	}
 	if err = errors.Join(m.LinkBooking(booking(2), "ops", at), m.Associate(plan(1, "C-1", "PLANNED"), "H1", "ops", at), m.Refresh(measured, "ops", at),
 		m.Finalize([]domain.Plan{measured}, "ops", at), m.EndAssociation(plan(2, "C-2", "PLANNED"), "ops", at), m.Cancel("no cargo", "ops", at)); err != nil {
 		t.Fatal(err)
@@ -83,7 +88,7 @@ func TestTheModelEmitsThePublishedEventTypes(t *testing.T) {
 	}
 	published := map[string]bool{api.AirMovementOpened: true, api.FlightSegmentsLinked: true, api.MawbAssigned: true, api.MawbVoided: true,
 		api.HouseWaybillAssociated: true, api.HouseWaybillFactsRefreshed: true, api.HouseWaybillAssociationEnded: true, api.AirMovementCancelled: true,
-		api.HawbSeriesRegistered: true, api.AirDocFactsFinalized: true, api.AirDocFactsSuperseded: true}
+		api.HawbSeriesRegistered: true, api.AirDocFactsFinalized: true, api.AirDocFactsSuperseded: true, api.CarrierBookingUnlinked: true}
 	emitted := map[string]bool{}
 	for _, e := range append(m.Pending(), s.Pending()...) {
 		if !published[e.Type] {

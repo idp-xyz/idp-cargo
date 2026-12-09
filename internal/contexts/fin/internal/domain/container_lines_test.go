@@ -356,3 +356,34 @@ func TestAHouseThatChangedContainerIsRecordedWithWhereItIsNow(t *testing.T) {
 		t.Fatalf("in no container: %+v", m)
 	}
 }
+
+// V2.134 (CS-2; V2.131 changed lineRefusal for sea lines): a sea line of container 1 once no house is loaded in it any more
+// (HS1 and HS3 moved to container 2): the line apportioned before does not close on what is in the container now; borne
+// in full by the houses that left it, it closes.
+func TestASeaContainerLineEmptiedClosesOnceItsAmountIsBorne(t *testing.T) {
+	b := containerBasis()
+	p := pool(t, b)
+	recordUnitCost(t, p, 1, usd(13_000), MethodPieces)
+	if err := apportion(p, ApportionInput{Jobs: threeJobs()}, b, "ops-1", hour(4)); err != nil {
+		t.Fatal(err)
+	}
+	emptied := copyOf(b)
+	emptied.Revision++
+	emptied.Houses[0].Units = []HouseUnitFacts{{UnitNo: 2, LoadedPacks: 10}}
+	emptied.Houses[2].Units = []HouseUnitFacts{{UnitNo: 2, LoadedPacks: 8}}
+	houses, gone := housesInOrder(emptied)
+	if _, err := p.lineRefusal(p.State().Lines[0], emptied, houses, gone); err == nil {
+		t.Fatal("closed with container 1 emptied and its line apportioned to the houses that left it")
+	}
+	in := ApportionInput{Jobs: threeJobs(), Attributions: []AttributionInput{{LineNo: 1, ShipmentID: "HS1", Loss: 10_000, Voucher: "V-1"},
+		{LineNo: 1, ShipmentID: "HS3", Exception: 3_000, Party: PartyCarrier, PartyReference: "claim 1", Voucher: "V-2"}}}
+	if err := apportion(p, in, emptied, "acct-1", hour(6)); err != nil {
+		t.Fatal(err)
+	}
+	if _, la, _ := p.SharesOfLine(1); la.ToAllocate != 0 || len(la.Attributions) != 2 {
+		t.Fatalf("borne by the houses that left: %+v", la)
+	}
+	if _, err := p.lineRefusal(p.State().Lines[0], emptied, houses, gone); err != nil {
+		t.Fatalf("nothing undecided: %v", err)
+	}
+}
