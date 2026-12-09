@@ -225,6 +225,34 @@ func (h ReopenConsolidation) Handle(ctx context.Context, c ReopenConsolidationCo
 		})
 }
 
+type ReopenReconciliationCommand struct {
+	CommandID        string
+	Scope            Scope
+	ConsolidationID  phy.ConsolidationID
+	ExpectedRevision int64
+	Reason           string
+	OccurredAt       time.Time
+}
+
+// ReopenReconciliation takes a RECONCILED consolidation back to CLOSED with a reason (V2.133, 验收标准_阶段5之后_重开对账
+// R1): it asks for the same permission set as the reconciliation, and checks nothing of the executions, since a CLOSED
+// consolidation's own rules govern what is done next and the next reconciliation checks it all again.
+type ReopenReconciliation struct{ Deps }
+
+func (h ReopenReconciliation) Handle(ctx context.Context, c ReopenReconciliationCommand) (Receipt, error) {
+	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
+	if err != nil || replayed {
+		return stored, err
+	}
+	if err = h.authorize(ctx, c.Scope, ActionReopenReconciliation, c.ConsolidationID); err != nil {
+		return Receipt{}, err
+	}
+	return h.changeConsolidation(ctx, c.Scope, c.CommandID, hash, entered, c.ConsolidationID, c.ExpectedRevision,
+		func(_ context.Context, consol *phy.Consolidation) error {
+			return consol.ReopenReconciliation(c.Reason, c.Scope.ActorID, c.OccurredAt)
+		})
+}
+
 type CancelConsolidationCommand struct {
 	CommandID        string
 	Scope            Scope

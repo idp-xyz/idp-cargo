@@ -31,7 +31,7 @@ const (
 // change, and why. The original plan stays visible after a rollover.
 type ConsolidationVersion struct {
 	Version          int
-	Change           string // CREATED, AMENDED, CLOSED, REOPENED, CANCELLED, RECONCILED
+	Change           string // CREATED, AMENDED, CLOSED, REOPENED, CANCELLED, RECONCILED, RECONCILIATION_REOPENED (V2.133)
 	State            string
 	Origin           kernel.LocationCode
 	Destination      kernel.LocationCode
@@ -263,6 +263,27 @@ type ConsolidationSummary struct {
 	LiveHouses             int
 }
 
+// ListReopenedReconciliations asks for the consolidations whose reconciliation was reopened and that are not reconciled
+// again (V2.133, 验收标准_阶段5之后_重开对账 R5), as a work list: of one consolidation, else of those a shipment is a live
+// house of, else of the tenant. Limit is 1 to 200; zero means 50.
+type ListReopenedReconciliations struct {
+	TenantID        string
+	ConsolidationID string
+	ShipmentID      string
+	Limit           int
+}
+
+// ReopenedReconciliation is a row of ListReopenedReconciliations: the consolidation, its state (CLOSED, or OPEN when it
+// was reopened since) and its latest reopen of the reconciliation.
+type ReopenedReconciliation struct {
+	ConsolidationID string
+	State           string
+	Version         int
+	Reason          string
+	ReopenedBy      string
+	ReopenedAt      time.Time
+}
+
 // ConsolMembershipQueries is ConsolMembership v1, which FUL reads (relationship 8).
 type ConsolMembershipQueries interface {
 	GetConsolMembership(ctx context.Context, q GetConsolMembership) (ConsolMembership, error)
@@ -275,5 +296,6 @@ type Queries interface {
 	PhysicalCostBasisQueries
 	GetConsolidation(ctx context.Context, q GetConsolidation) (Consolidation, error)
 	ListOpenConsolidations(ctx context.Context, q ListOpenConsolidations) ([]ConsolidationSummary, error)
+	ListReopenedReconciliations(ctx context.Context, q ListReopenedReconciliations) ([]ReopenedReconciliation, error) // (V2.133)
 	PhysicalQueries
 }

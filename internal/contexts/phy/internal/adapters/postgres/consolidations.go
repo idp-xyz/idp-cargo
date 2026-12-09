@@ -448,6 +448,46 @@ func (s ConsolidationStore) ListOpen(ctx context.Context, tenant phy.TenantID, f
 	return out, rows.Err()
 }
 
+// ListReopenedReconciliations lists the OPEN or CLOSED consolidations with a version RECONCILIATION_REOPENED, each with
+// its latest one, the earliest reopen first (V2.133). Such a version follows a RECONCILED one only, and a consolidation
+// reconciled again is RECONCILED, so a consolidation listed is not reconciled since. The search starts from the
+// reopens, found by their partial index (phy/000020).
+func (s ConsolidationStore) ListReopenedReconciliations(ctx context.Context, tenant phy.TenantID, f app.ReopenedFilter) ([]app.ReopenedReconciliation, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT r.consolidation_id, r.state, r.version FROM (
+        SELECT DISTINCT ON (v.consolidation_id) v.consolidation_id, c.state, row_to_json(v) AS version, v.written_at
+          FROM cargo_phy.consolidation_version v JOIN cargo_phy.consolidation c
+            ON c.tenant_id=v.tenant_id AND c.consolidation_id=v.consolidation_id
+          WHERE v.tenant_id=$1 AND v.change='RECONCILIATION_REOPENED' AND c.state IN ('OPEN','CLOSED')
+            AND ($2='' OR v.consolidation_id=$2)
+            AND ($3='' OR EXISTS (SELECT 1 FROM cargo_phy.membership_entry e WHERE e.tenant_id=v.tenant_id
+              AND e.consolidation_id=v.consolidation_id AND e.shipment_id=$3 AND e.ended_at IS NULL))
+          ORDER BY v.consolidation_id, v.version_no DESC) r
+      ORDER BY r.written_at, r.consolidation_id LIMIT $4`,
+		string(tenant), string(f.ConsolidationID), string(f.ShipmentID), f.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []app.ReopenedReconciliation
+	for rows.Next() {
+		var id, state string
+		var versionJSON []byte
+		if err = rows.Scan(&id, &state, &versionJSON); err != nil {
+			return nil, err
+		}
+		var v versionRow
+		if err = json.Unmarshal(versionJSON, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, app.ReopenedReconciliation{ConsolidationID: phy.ConsolidationID(id), State: phy.State(state), Version: v.version()})
+	}
+	return out, rows.Err()
+}
+
 // orNull returns nil for a zero value, so that the column stores NULL.
 func orNull[T comparable](v T) any {
 	var zero T

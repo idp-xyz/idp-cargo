@@ -101,9 +101,10 @@ var covered = []coverage{
 	{context: "phy", module: (*phy.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[phyapi.Commands](), reflect.TypeFor[phyapi.PhysicalCommands](), reflect.TypeFor[phyapi.BuildUpCommands](), reflect.TypeFor[phyapi.LoadPlans](), reflect.TypeFor[phyapi.Queries](), reflect.TypeFor[phyapi.SettingsCommands](), reflect.TypeFor[phyapi.SettingsQueries](),
 	}, internal: map[string]string{
-		"GetPhysicalLoadEvidence": "FUL's read of the verified load evidence",
-		"GetPhysicalCostBasis":    "FIN's read of the actuals it apportions by",
-		"CheckLotTransfer":        "the one-step's check of a transfer before it starts (V2.128)",
+		"GetPhysicalLoadEvidence":     "FUL's read of the verified load evidence",
+		"GetPhysicalCostBasis":        "FIN's read of the actuals it apportions by",
+		"CheckLotTransfer":            "the one-step's check of a transfer before it starts (V2.128)",
+		"ListReopenedReconciliations": "the workbench's to-dos: a consolidation whose reconciliation was reopened (V2.133)",
 	}},
 	{context: "book", module: (*book.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[bookapi.Commands](), reflect.TypeFor[bookapi.Queries]()},
 		internal: map[string]string{"WithdrawMAWB": "the release of a booking from its master reaches it only (V2.129; 八.6d 1)"}},

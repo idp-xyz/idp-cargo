@@ -82,6 +82,7 @@ type (
 		GetConsolMembership(context.Context, phyapi.GetConsolMembership) (phyapi.ConsolMembership, error)
 		GetPhysicalCostBasis(context.Context, phyapi.GetPhysicalCostBasis) (phyapi.PhysicalCostBasis, error)
 		ListOpenDiscrepancies(context.Context, phyapi.ListOpenDiscrepancies) ([]phyapi.OpenDiscrepancy, error)
+		ListReopenedReconciliations(context.Context, phyapi.ListReopenedReconciliations) ([]phyapi.ReopenedReconciliation, error) // (V2.133)
 	}
 	WorkbenchFUL interface {
 		GetShipmentExecution(context.Context, fulapi.GetShipmentExecution) (fulapi.ShipmentExecution, error)
@@ -674,6 +675,18 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 					fmt.Sprintf("POST /v1/cargo-lots/%s/discrepancies/%d/resolve", d.LotID, d.DiscrepancyNo)
 			}
 			add(t)
+		}
+		// a consolidation whose reconciliation was reopened waits for the next one (V2.133, 验收标准_阶段5之后_重开对账 R5)
+		reopened, err := w.phy.ListReopenedReconciliations(ctx, phyapi.ListReopenedReconciliations{TenantID: q.TenantID,
+			ConsolidationID: consolidation, ShipmentID: filter.ShipmentID, Limit: listLimit})
+		if err != nil {
+			return nil, err
+		}
+		r.limit("PHY reopened reconciliations", len(reopened), listLimit)
+		for _, c := range reopened {
+			add(ToDo{Module: "PHY", Kind: "RECONCILIATION_REOPENED", Role: RoleOps, ConsolidationID: c.ConsolidationID, Subject: c.ConsolidationID,
+				Since: c.ReopenedAt, Blocking: true, Why: "its reconciliation was reopened (" + c.ReopenedBy + "): " + c.Reason,
+				Where: fmt.Sprintf("POST /v1/consolidations/%s/reconcile", c.ConsolidationID)})
 		}
 	}
 	if r.can("FUL") {

@@ -246,12 +246,14 @@ const (
 	eventConsolidationReopened   = "ConsolidationReopened.v1"
 	eventConsolidationCancelled  = "ConsolidationCancelled.v1"
 	eventConsolidationReconciled = "ConsolidationReconciled.v1"
-	eventLoadUnitPlanned         = "LoadUnitPlanned.v1"
-	eventLoadUnitRemoved         = "LoadUnitRemoved.v1"
-	eventHouseAttached           = "HouseAttached.v1"
-	eventHouseDetached           = "HouseDetached.v1"
-	eventHouseTransferred        = "HouseTransferred.v1"
-	eventHouseIntentRefreshed    = "HouseIntentRefreshed.v1"
+	// eventConsolidationReconciliationReopened: a RECONCILED consolidation is CLOSED again (V2.133); its reason stays out.
+	eventConsolidationReconciliationReopened = "ConsolidationReconciliationReopened.v1"
+	eventLoadUnitPlanned                     = "LoadUnitPlanned.v1"
+	eventLoadUnitRemoved                     = "LoadUnitRemoved.v1"
+	eventHouseAttached                       = "HouseAttached.v1"
+	eventHouseDetached                       = "HouseDetached.v1"
+	eventHouseTransferred                    = "HouseTransferred.v1"
+	eventHouseIntentRefreshed                = "HouseIntentRefreshed.v1"
 )
 
 // Event carries identifiers only; the Outbox adapter maps it to a Bento envelope. SubjectID is the

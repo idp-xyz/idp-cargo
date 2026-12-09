@@ -55,6 +55,7 @@ const (
 	ActionAmendConsolidation                Action = "AmendConsolidation"
 	ActionCloseConsolidation                Action = "CloseConsolidation"
 	ActionReopenConsolidation               Action = "ReopenConsolidation"
+	ActionReopenReconciliation              Action = "ReopenReconciliation" // (V2.133)
 	ActionCancelConsolidation               Action = "CancelConsolidation"
 	ActionAttachHouse                       Action = "AttachHouse"
 	ActionDetachHouse                       Action = "DetachHouse"
@@ -148,6 +149,22 @@ type ListFilter struct {
 	Limit          int
 }
 
+// ReopenedFilter selects the consolidations whose reconciliation was reopened and that are not reconciled again
+// (V2.133): of one consolidation, of those a shipment is a live house of, or of the tenant.
+type ReopenedFilter struct {
+	ConsolidationID phy.ConsolidationID
+	ShipmentID      phy.ShipmentID
+	Limit           int
+}
+
+// ReopenedReconciliation is a consolidation not reconciled again since its reconciliation was reopened, with that reopen:
+// the latest version RECONCILIATION_REOPENED.
+type ReopenedReconciliation struct {
+	ConsolidationID phy.ConsolidationID
+	State           phy.State
+	Version         phy.Version
+}
+
 // ConsolidationStore loads and writes consolidations. Load locks the row FOR UPDATE, for commands that change
 // the consolidation; LoadShared locks it FOR SHARE, for house commands; Read takes no lock.
 type ConsolidationStore interface {
@@ -161,6 +178,7 @@ type ConsolidationStore interface {
 	// shipment's cancellation, by shipment. It takes no lock.
 	FormerHouses(context.Context, phy.TenantID, phy.ConsolidationID) ([]FormerHouse, error)
 	ListOpen(context.Context, phy.TenantID, ListFilter) ([]Summary, error)
+	ListReopenedReconciliations(context.Context, phy.TenantID, ReopenedFilter) ([]ReopenedReconciliation, error) // (V2.133)
 }
 
 // MembershipStore loads and writes membership ledgers. Load locks the ledger FOR UPDATE and returns a new,

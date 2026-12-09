@@ -81,6 +81,24 @@ func (r Reads) Open(ctx context.Context, tenant phy.TenantID, f ListFilter) ([]S
 	return out, err
 }
 
+// ReopenedReconciliations lists the consolidations not reconciled again since their reconciliation was reopened, the
+// earliest reopen first (V2.133, 验收标准_阶段5之后_重开对账 R5). Limit is 1 to 200; zero means 50.
+func (r Reads) ReopenedReconciliations(ctx context.Context, tenant phy.TenantID, f ReopenedFilter) ([]ReopenedReconciliation, error) {
+	if f.Limit == 0 {
+		f.Limit = 50
+	}
+	if tenant == "" || f.Limit < 1 || f.Limit > 200 {
+		return nil, ErrInvalidQuery
+	}
+	var out []ReopenedReconciliation
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		var err error
+		out, err = r.Consolidations.ListReopenedReconciliations(txCtx, tenant, f)
+		return err
+	})
+	return out, err
+}
+
 // ShipmentLots reads a shipment's cargo lots, by lot id, in one transaction (V2.128); each lot is read by its own query.
 func (r Reads) ShipmentLots(ctx context.Context, tenant phy.TenantID, shipment phy.ShipmentID) ([]LotRead, error) {
 	if tenant == "" || shipment == "" {

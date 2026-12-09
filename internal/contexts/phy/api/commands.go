@@ -87,6 +87,19 @@ type CloseConsolidation struct {
 	OccurredAt       time.Time
 }
 
+// ReopenReconciliation takes a RECONCILED consolidation back to CLOSED with a reason (V2.133): the reason is required
+// (500 characters) and the business time is not before the consolidation's latest change. It may be asked at any time
+// and more than once; the consolidation is then reconciled again with the same checks.
+type ReopenReconciliation struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ConsolidationID  string
+	ExpectedRevision int64
+	Reason           string
+	OccurredAt       time.Time
+}
+
 // ReopenConsolidation reopens a CLOSED consolidation with a reason (OD-5).
 type ReopenConsolidation struct {
 	CommandID        string
@@ -297,6 +310,7 @@ type Commands interface {
 	RefreshHouseIntent(ctx context.Context, cmd RefreshHouseIntent) (Receipt, error)
 	EndMembershipForCancelledShipment(ctx context.Context, cmd EndMembershipForCancelledShipment) (Receipt, error)
 	ReconcileConsolidation(ctx context.Context, cmd ReconcileConsolidation) (Receipt, error)
+	ReopenReconciliation(ctx context.Context, cmd ReopenReconciliation) (Receipt, error) // (V2.133)
 	PlanLoadUnit(ctx context.Context, cmd PlanLoadUnit) (Receipt, error)
 	RemovePlannedLoadUnit(ctx context.Context, cmd RemovePlannedLoadUnit) (Receipt, error)
 	PhysicalCommands
@@ -308,6 +322,7 @@ const (
 	ActionAmendConsolidation                = "AmendConsolidation"
 	ActionCloseConsolidation                = "CloseConsolidation"
 	ActionReopenConsolidation               = "ReopenConsolidation"
+	ActionReopenReconciliation              = "ReopenReconciliation" // (V2.133)
 	ActionCancelConsolidation               = "CancelConsolidation"
 	ActionAttachHouse                       = "AttachHouse"
 	ActionDetachHouse                       = "DetachHouse"
