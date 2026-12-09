@@ -1112,6 +1112,14 @@ GitHub Actions, `ubuntu-24.04` runner, workflow `org-pg16-contract.yml`, on ever
   - The one-step operations refuse before anything is recorded what a later step would refuse half-way: a re-plan dated before the house's latest unload (PHY's cost basis gains `LastUnloadedAt`), PHY's entry on another obligation version than FUL's, the master linking the target booking at another capacity version than BOOK's, a release dated before the booking's latest change (BOOK's view gains `LastChangedAt`), a booking change dropping a house's line.
   - An offload the airline reports for a whole ULD, naming no house, is listed for the houses on the ULD at its hand-over, not one unloaded before it (the review of V2.132, L2).
   - FIN names an air consolidation's load unit a ULD; a ULD line to be allocated asks to be apportioned again once cargo is back in it (CS-6). API 2.134.
+- V2.135: PHY's database dating and race rules (验收标准_阶段5收尾_低项.md 一, V2.135). `phy/000021`, generated from the latest definitions.
+  - A take-back is dated after the hand-over it ends, not at its instant (RP-L11), and not before the execution's reversals and the acceptances of its weighings; a confirmation's ULD row not before the acceptance of what it counts (TB-L1).
+  - A consolidation RECONCILED at commit is checked again against its executions and ULDs (the review of V2.133, L4).
+  - Each loose lot's measurement number is recorded with the load plan's confirmation (`load_plan_confirmation_lot`), and the database's gates compare numbers rather than entry times (HO-N1); confirmations written before are backfilled.
+- V2.136: BOOK's and FUL's corrections (验收标准_阶段5收尾_低项.md 一, V2.136). `book/000004`, `ful/000017`.
+  - A booking's route, which the bookings sharing a MAWB agree on, is its latest request the carrier did not refuse (SP-C6).
+  - A split names the booking its rest is linked to, within the consolidation too (`to_booking_id`; SP-L2).
+  - A house's share on a completed ULD stated without volume makes the master's volume unknown rather than adding none (UW-1). API 2.136.
 
 Bento testkit contracts:
 
