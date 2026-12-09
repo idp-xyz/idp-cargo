@@ -129,8 +129,9 @@ func (w *world) booking(id, consolidation, vessel, imo, voyage string, capacity 
 	defer w.mu.Unlock()
 	w.bookings[id] = bookapi.CarrierBooking{BookingID: id, Revision: int64(capacity + 2), Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusConfirmed,
 		LegalEntityID: "LE", CarrierPartyID: "line-1", CarrierPartyRevision: 5, CarrierRole: "CARRIER", ConsumerKind: bookapi.ConsumerConsolidation,
-		ConsumerID: consolidation,
-		Request:    bookapi.RequestVersion{Version: 1, LocationEdition: "TEST-EDITION", Legs: []bookapi.ResolvedLeg{{Loading: port("CNSHG"), Discharge: port("DEHAM")}}},
+		ConsumerID:     consolidation,
+		Request:        bookapi.RequestVersion{Version: 1, LocationEdition: "TEST-EDITION", Legs: []bookapi.ResolvedLeg{{Loading: port("CNSHG"), Discharge: port("DEHAM")}}},
+		RequestInForce: bookapi.RequestVersion{Version: 1, LocationEdition: "TEST-EDITION", Legs: []bookapi.ResolvedLeg{{Loading: port("CNSHG"), Discharge: port("DEHAM")}}},
 		Capacity: bookapi.CapacityVersion{Version: capacity, Lines: []bookapi.CapacityLineView{{Line: 1, Legs: []bookapi.CapacityLeg{{Loading: port("CNSHG"),
 			Discharge: port("DEHAM"), Vessel: vessel, VesselIMO: imo, Voyage: voyage, ETD: etd, ETA: etd.Add(30 * 24 * time.Hour), CutOffs: []bookapi.CutOff{
 				{Kind: bookapi.CutOffVGM, At: etd.Add(-48 * time.Hour), TimeZone: "Asia/Shanghai"},

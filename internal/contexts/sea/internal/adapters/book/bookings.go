@@ -34,12 +34,12 @@ func (b Bookings) Booking(ctx context.Context, tenant sea.TenantID, id string) (
 	inForce := got.Capacity.Version > 0 && (got.Status == bookapi.StatusConfirmed || got.Status == bookapi.StatusChangeRequested ||
 		got.Status == bookapi.StatusCancellationRequested)
 	out := sea.Booking{BookingID: got.BookingID, Revision: got.Revision, Kind: kinds[got.Kind], InForce: inForce, LegalEntityID: got.LegalEntityID,
-		Edition: got.Request.LocationEdition, CapacityVersion: got.Capacity.Version, Lines: len(got.Capacity.Lines),
+		Edition: got.RequestInForce.LocationEdition, CapacityVersion: got.Capacity.Version, Lines: len(got.Capacity.Lines),
 		Carrier: sea.Carrier{PartyID: got.CarrierPartyID, PartyRevision: got.CarrierPartyRevision, Role: got.CarrierRole}}
 	if got.ConsumerKind == bookapi.ConsumerConsolidation { // capacity allocated to anything else is allocated to no consolidation
 		out.ConsumerID = got.ConsumerID
 	}
-	if legs := got.Request.Legs; len(legs) > 0 {
+	if legs := got.RequestInForce.Legs; len(legs) > 0 { // the route in force (V2.136; the owner's eighteenth decision)
 		out.Origin, out.Destination = legs[0].Loading.Code, legs[len(legs)-1].Discharge.Code
 	}
 	// the legs of every capacity line (since V2.105: a movement sails on one line), the first as Legs too

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	bentooutbox "go.idp.xyz/idp-bento-go/postgres/outbox"
 	bentorepo "go.idp.xyz/idp-bento-go/repository"
@@ -148,7 +149,8 @@ func (m *Module) RequestBookingChange(ctx context.Context, cmd api.RequestBookin
 			if resolved, err = d.ResolveRequest(ctx, b.Kind(), request(cmd.Request)); err != nil {
 				return err
 			}
-			if was := b.Request(); len(resolved.Legs) > 0 && (resolved.Legs[0].Loading.Code != was.Legs[0].Loading.Code ||
+			// the route in force (V2.136; the owner's eighteenth decision), not a request pending or refused
+			if was := b.RequestInForce(); len(resolved.Legs) > 0 && (resolved.Legs[0].Loading.Code != was.Legs[0].Loading.Code ||
 				resolved.Legs[len(resolved.Legs)-1].Discharge.Code != was.Legs[len(was.Legs)-1].Discharge.Code) {
 				return m.sharedMAWB(ctx, cmd.TenantID, b, "change its route")
 			}
@@ -337,6 +339,17 @@ func (m *Module) ListCutOffsDue(ctx context.Context, q api.ListCutOffsDue) ([]ap
 	return out, nil
 }
 
+// requestView is a request version as the view shows it: its figures and its legs.
+func requestView(req domain.Request) api.RequestVersion {
+	out := api.RequestVersion{Version: req.No, ForwarderReference: req.ForwarderReference, Capacity: capacityView(req.Capacity),
+		HandlingCodes: req.HandlingCodes, LocationEdition: req.LocationEdition, Reason: req.Reason, WrittenAt: req.At}
+	for _, l := range req.Legs {
+		out.Legs = append(out.Legs, api.ResolvedLeg{Loading: locView(l.Loading), Discharge: locView(l.Discharge), Flight: l.Flight,
+			Vessel: l.Vessel, Voyage: l.Voyage, DepartureDate: l.DepartureDate})
+	}
+	return out
+}
+
 // view is CarrierBooking v1.
 func view(r application.Booking) api.CarrierBooking {
 	b := r.Booking
@@ -346,14 +359,9 @@ func view(r application.Booking) api.CarrierBooking {
 		Status: string(st.Status), LegalEntityID: st.LegalEntityID, CarrierPartyID: st.Carrier.PartyID, CarrierPartyRevision: st.Carrier.PartyRevision,
 		CarrierRole: st.Carrier.Role, CarrierIATADesignator: st.Carrier.IATADesignator, CarrierAWBPrefix: st.Carrier.AWBPrefix,
 		ConsumerKind: st.ConsumerKind, Rebooks: string(st.Rebooks), MAWBNumber: b.MAWB(), AwaitingCarrierSince: b.PendingSince(), LastChangedAt: b.LastChange(),
-		Request: api.RequestVersion{Version: req.No, ForwarderReference: req.ForwarderReference, Capacity: capacityView(req.Capacity),
-			HandlingCodes: req.HandlingCodes, LocationEdition: req.LocationEdition, Reason: req.Reason, WrittenAt: req.At}}
+		Request: requestView(req), RequestInForce: requestView(b.RequestInForce())}
 	if !st.Status.Terminal() {
 		out.ConsumerID = st.ConsumerID
-	}
-	for _, l := range req.Legs {
-		out.Request.Legs = append(out.Request.Legs, api.ResolvedLeg{Loading: locView(l.Loading), Discharge: locView(l.Discharge), Flight: l.Flight,
-			Vessel: l.Vessel, Voyage: l.Voyage, DepartureDate: l.DepartureDate})
 	}
 	if c, ok := b.Capacity(); ok {
 		at, entered := b.ConfirmedAt()
@@ -511,12 +519,19 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrMAWB), errors.Is(err, application.ErrInvalidQuery), errors.Is(err, application.ErrCarrierNotConfirmed),
 		errors.Is(err, application.ErrLocationRefused), errors.Is(err, application.ErrReferenceInUse), errors.Is(err, kernel.ErrOutsideRecordWindow),
 		errors.Is(err, application.ErrMAWBShared), errors.Is(err, application.ErrMAWBNotShared),
-		errors.Is(err, kernel.ErrUnitMismatch):
+		errors.Is(err, kernel.ErrUnitMismatch), sharedMAWBRefused(err):
 		kind = api.ErrRejected
 	default:
 		return err
 	}
 	return fmt.Errorf("%w: %w", kind, err)
+}
+
+// sharedMAWBRefused is the database's refusal of a change that would leave the bookings sharing a MAWB on different routes
+// or masters (000003, 000004): BOOK's own refusal, which its checks did not foresee (the review of V2.136, H2).
+func sharedMAWBRefused(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23514" && pgErr.ConstraintName == "carrier_booking_shared_mawb"
 }
 
 // RegisterHTTP registers BOOK's inbound HTTP routes (since V2.108); the composition root calls it.

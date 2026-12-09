@@ -442,7 +442,7 @@ func (b *Booking) RecordCarrierChange(reason CapacityReason, a Answer, g Grant, 
 	if !reason.carrierChange() {
 		return fmt.Errorf("%w: a carrier change is a schedule change, rollover, reduction or split", ErrInvalidChange)
 	}
-	if _, err := b.grantReason(g, reason); err != nil {
+	if _, err := b.grantReasonFor(b.RequestInForce(), g, reason); err != nil { // the carrier changes what is in force (V2.136)
 		return err
 	}
 	r, err := b.respond(ResponseCarrierChanged, a, by, at)
@@ -577,7 +577,11 @@ func (b *Booking) respond(kind ResponseKind, a Answer, by string, at time.Time) 
 	if err = b.changeable(by, at); err != nil {
 		return nil, err
 	}
-	b.state.Responses = append(b.state.Responses, Response{Step: b.steps() + 1, Kind: kind, Answers: b.Request().No, References: refs,
+	answers := b.Request().No
+	if kind == ResponseCarrierChanged { // the carrier's own change answers the request in force, not one pending or refused (V2.136)
+		answers = b.RequestInForce().No
+	}
+	b.state.Responses = append(b.state.Responses, Response{Step: b.steps() + 1, Kind: kind, Answers: answers, References: refs,
 		ReasonCode: a.ReasonCode, ReasonText: a.ReasonText, Channel: a.Channel, Evidence: a.Evidence, CarrierTime: utc(a.CarrierTime),
 		By: by, At: at.UTC()})
 	b.state.Status = status
@@ -587,7 +591,11 @@ func (b *Booking) respond(kind ResponseKind, a Answer, by string, at time.Time) 
 // grantReason checks granted lines against the request in force and returns the capacity version's reason:
 // for a first confirmation INITIAL or PARTIAL_CONFIRMATION, otherwise the reason given.
 func (b *Booking) grantReason(g Grant, reason CapacityReason) (CapacityReason, error) {
-	request := b.Request()
+	return b.grantReasonFor(b.Request(), g, reason)
+}
+
+// grantReasonFor is grantReason against a given request: a carrier's own change is checked against the request in force.
+func (b *Booking) grantReasonFor(request Request, g Grant, reason CapacityReason) (CapacityReason, error) {
 	if err := checkLines(g.Lines, b.state.Kind, request, b.state.Carrier.IATADesignator); err != nil {
 		return "", err
 	}
@@ -835,8 +843,23 @@ func (b *Booking) Stamp(entered time.Time) {
 	}
 }
 
-// Request returns the current request version.
+// Request returns the current request version: the latest, answered or not.
 func (b *Booking) Request() Request { return b.state.Requests[len(b.state.Requests)-1] }
+
+// RequestInForce is the request the capacity in force answers (the owner's eighteenth decision, 2026-12-09): the request
+// answered by the response that wrote the current capacity version; before any capacity, the latest request. A request
+// the carrier refused, or has not answered yet, changes no route in force; the database's cargo_book.booking_route reads
+// the same (book/000004).
+func (b *Booking) RequestInForce() Request {
+	if c, ok := b.Capacity(); ok {
+		for i := len(b.state.Responses) - 1; i >= 0; i-- {
+			if r := b.state.Responses[i]; r.CapacityVersion == c.No && r.Answers >= 1 && r.Answers <= len(b.state.Requests) {
+				return b.state.Requests[r.Answers-1]
+			}
+		}
+	}
+	return b.Request()
+}
 
 // Capacity returns the current capacity version, if the carrier granted any.
 func (b *Booking) Capacity() (CapacityVersion, bool) {

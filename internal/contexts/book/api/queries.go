@@ -102,13 +102,16 @@ type CarrierBooking struct {
 	ConsumerID            string // empty once released
 	Rebooks               string
 	Request               RequestVersion
-	Capacity              CapacityVersion // zero before confirmation
-	SupersededCapacity    []int
-	References            []CarrierReference // live ones
-	MAWBNumber            string             // the live MAWB_NUMBER reference of an AIR_CONSOL booking
-	MAWBSharedWith        []string           // the other live bookings sharing it, by id (V2.127; 八.6b 2)
-	ConfirmationLevel     string
-	AwaitingCarrierSince  time.Time // when the pending request or cancellation was sent; zero when nothing is pending
+	// RequestInForce (V2.136; the owner's eighteenth decision) is the request the capacity in force answers, whose route is
+	// the booking's route in force; before any capacity, the latest request. Request is the latest, answered or not.
+	RequestInForce       RequestVersion
+	Capacity             CapacityVersion // zero before confirmation
+	SupersededCapacity   []int
+	References           []CarrierReference // live ones
+	MAWBNumber           string             // the live MAWB_NUMBER reference of an AIR_CONSOL booking
+	MAWBSharedWith       []string           // the other live bookings sharing it, by id (V2.127; 八.6b 2)
+	ConfirmationLevel    string
+	AwaitingCarrierSince time.Time // when the pending request or cancellation was sent; zero when nothing is pending
 	// LastChangedAt (V2.134) is the business time of the booking's latest change, which a command's is not before.
 	LastChangedAt time.Time
 }

@@ -567,8 +567,11 @@ func TestBookingsOfOneConsolidationShareTheMAWB(t *testing.T) {
 	}
 }
 
-// V2.136 (SP-C6): a booking's route for a shared MAWB is its latest request the carrier did not refuse. B-1, alone under
-// the MAWB, asks to go to LAX and the carrier refuses; B-2, of the same consolidation and route, then shares the MAWB.
+// V2.136 (SP-C6; the owner's eighteenth decision; the review of V2.136, H2 and M1): a booking's route in force is the
+// route of the request its capacity in force answers. B-1, alone under the MAWB, asks to go to LAX: while it waits, B-2
+// (JFK) may not join the MAWB. The carrier refuses: B-2 joins; B-1 may then change on its route in force, not to LAX (a
+// rejection, not a database error); a carrier's schedule change is checked against the route in force, not the request
+// it refused.
 func TestARefusedChangeDoesNotMoveTheBookingsRoute(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -578,20 +581,55 @@ func TestARefusedChangeDoesNotMoveTheBookingsRoute(t *testing.T) {
 	if _, err := f.module.RecordCarrierConfirmation(ctx, f.confirm("B-1", "781-12345675", 2)); err != nil {
 		t.Fatal(err)
 	}
-	lax := api.Request{Legs: []api.RequestedLeg{{Loading: unlocode("CNPVG"), Discharge: unlocode("USLAX"), Flight: "MU583",
-		DepartureDate: f.etd.Format(time.DateOnly)}}, Capacity: api.Capacity{Pieces: 20, GrossWeight: kernel.Quantity{Unit: "KGM", Amount: 1000}}}
-	if _, err := f.module.RequestBookingChange(ctx, api.RequestBookingChange{CommandID: "change-B-1", TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-1",
-		ExpectedRevision: f.get(t, "B-1").Revision, Request: lax, Reason: "to LAX", Channel: api.ChannelCarrierPortal, Evidence: f.evidence(3),
-		OccurredAt: f.at.Add(3 * time.Hour)}); err != nil {
+	request := func(discharge, flight string, pieces int64) api.Request {
+		return api.Request{Legs: []api.RequestedLeg{{Loading: unlocode("CNPVG"), Discharge: unlocode(discharge), Flight: flight,
+			DepartureDate: f.etd.Format(time.DateOnly)}}, Capacity: api.Capacity{Pieces: pieces, GrossWeight: kernel.Quantity{Unit: "KGM", Amount: pieces * 50}}}
+	}
+	change := func(command string, r api.Request, hours float64) error {
+		_, err := f.module.RequestBookingChange(ctx, api.RequestBookingChange{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-1",
+			ExpectedRevision: f.get(t, "B-1").Revision, Request: r, Reason: "change", Channel: api.ChannelCarrierPortal, Evidence: f.evidence(hours),
+			OccurredAt: f.at.Add(time.Duration(hours * float64(time.Hour)))})
+		return err
+	}
+	if err := change("change-B-1", request("USLAX", "MU583", 20), 3); err != nil {
 		t.Fatalf("B-1, alone under the MAWB, asks to go to LAX: %v", err)
+	}
+	b2 := f.confirm("B-2", "781-12345675", 2)
+	b2.OccurredAt = f.at.Add(3 * time.Hour)
+	if _, err := f.module.RecordCarrierConfirmation(ctx, b2); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("B-2 joins the MAWB while B-1 waits for the carrier on LAX: %v", err)
 	}
 	if _, err := f.module.RecordChangeRefused(ctx, api.RecordChangeRefused{CommandID: "refused-B-1", TenantID: f.tenant, ActorID: "ops-2", BookingID: "B-1",
 		ExpectedRevision: f.get(t, "B-1").Revision, Answer: f.answer(4), OccurredAt: f.at.Add(4 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	b2 := f.confirm("B-2", "781-12345675", 2)
-	b2.OccurredAt = f.at.Add(5 * time.Hour)
+	if b := f.get(t, "B-1"); b.RequestInForce.Version != 1 || b.Request.Version != 2 {
+		t.Fatalf("B-1's request in force and latest: %d, %d", b.RequestInForce.Version, b.Request.Version)
+	}
+	b2.CommandID, b2.OccurredAt = "confirm-B-2-again", f.at.Add(5*time.Hour)
 	if _, err := f.module.RecordCarrierConfirmation(ctx, b2); err != nil {
 		t.Fatalf("B-2 shares the MAWB with B-1, whose change to LAX was refused: %v", err)
+	}
+	// H2 (a): B-1 changes on its route in force; to LAX it is rejected by BOOK
+	if err := change("change-B-1-lax-again", request("USLAX", "MU583", 20), 6); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("B-1 asks LAX again while sharing B-2's MAWB: %v", err)
+	}
+	// H2 (b): the carrier's own change is checked against the route in force
+	carrierChange := func(command string, lines []api.CapacityLine, hours float64) error {
+		_, err := f.module.RecordCarrierChange(ctx, api.RecordCarrierChange{CommandID: command, TenantID: f.tenant, ActorID: "ops-2", BookingID: "B-1",
+			ExpectedRevision: f.get(t, "B-1").Revision, Reason: api.CapacityScheduleChange, Answer: f.answer(hours), Lines: lines,
+			OccurredAt: f.at.Add(time.Duration(hours * float64(time.Hour)))})
+		return err
+	}
+	lax := f.lines(20, f.etd)
+	lax[0].Legs[0].Discharge, lax[0].Legs[0].Flight = unlocode("USLAX"), "MU583"
+	if err := carrierChange("carrier-lax", lax, 7); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a carrier's change to the route of the request it refused: %v", err)
+	}
+	if err := carrierChange("carrier-jfk", f.lines(20, f.etd.Add(24*time.Hour)), 7); err != nil {
+		t.Fatalf("a carrier's schedule change on the route in force: %v", err)
+	}
+	if err := change("change-B-1-jfk", request("USJFK", "MU587", 18), 8); err != nil {
+		t.Fatalf("B-1 changes on its route in force while sharing: %v", err)
 	}
 }

@@ -1099,6 +1099,9 @@
           "request": {
             "$ref": "#/components/schemas/book.RequestVersion"
           },
+          "request_in_force": {
+            "$ref": "#/components/schemas/book.RequestVersion"
+          },
           "revision": {
             "format": "int64",
             "type": "integer"

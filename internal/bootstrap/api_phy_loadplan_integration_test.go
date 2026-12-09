@@ -252,6 +252,9 @@ func TestTheBookingsLoadPlanThroughTheAPIOnPostgres(t *testing.T) {
 		"label_evidence": evidenceAt("WMS", "RELABEL-HL2-2", w.hours(23)),
 		"weighing":       M{"gross_weight": kgm(51), "method": "SCALE", "evidence": evidenceAt("WMS", "WEIGH-HL2-2", w.hours(23))}})
 	w.check("1 carton split off in one step", dig(split, "state") == "DONE", "%v at step %v", dig(split, "state"), dig(split, "next_step"))
+	// V2.136 (SP-L2): FUL's record of the split names the booking its rest is linked to, the consolidation being the same
+	w.check("the split's record names BK-L2, no other consolidation", dig(split, "to_booking_id") == "BK-L2" && (dig(split, "to_consolidation_id") == nil || dig(split, "to_consolidation_id") == ""),
+		"%v / %v", dig(split, "to_booking_id"), dig(split, "to_consolidation_id"))
 	hl22 := w.get(ops, "/v1/shipments/HL2-2/consol-membership")
 	w.check("HL2-2 stays in C-L1, split from HL2", dig(hl22, "consolidation", "consolidation_id") == "C-L1" && number(hl22, "entry", "packs") == 1 &&
 		dig(hl22, "entry", "split_from_shipment_id") == "HL2", "%v", hl22)

@@ -1117,7 +1117,7 @@ GitHub Actions, `ubuntu-24.04` runner, workflow `org-pg16-contract.yml`, on ever
   - A consolidation RECONCILED at commit is checked again against its executions and ULDs (the review of V2.133, L4).
   - Each loose lot's measurement number is recorded with the load plan's confirmation (`load_plan_confirmation_lot`), and the database's gates compare numbers rather than entry times (HO-N1); confirmations written before are backfilled.
 - V2.136: BOOK's and FUL's corrections (验收标准_阶段5收尾_低项.md 一, V2.136). `book/000004`, `ful/000017`.
-  - A booking's route, which the bookings sharing a MAWB agree on, is its latest request the carrier did not refuse (SP-C6).
+  - A booking's route in force is the route of the request its capacity in force answers (the owner's eighteenth decision; SP-C6): BOOK's domain (`RequestInForce`), its view (`CarrierBooking.RequestInForce`, which AIR and SEA read) and the database (`booking_route`) read the same; a refused or pending request moves nothing. The bookings sharing a MAWB agree on it, none joins while one of them waits for the carrier on another route, and every carrier answer is checked at commit; holders that disagree are listed at upgrade.
   - A split names the booking its rest is linked to, within the consolidation too (`to_booking_id`; SP-L2).
   - A house's share on a completed ULD stated without volume makes the master's volume unknown rather than adding none (UW-1). API 2.136.
 
