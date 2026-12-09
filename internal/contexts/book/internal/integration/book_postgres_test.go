@@ -632,4 +632,30 @@ func TestARefusedChangeDoesNotMoveTheBookingsRoute(t *testing.T) {
 	if err := change("change-B-1-jfk", request("USJFK", "MU587", 18), 8); err != nil {
 		t.Fatalf("B-1 changes on its route in force while sharing: %v", err)
 	}
+	// past BOOK (the re-check of V2.136): a leg added to B-1's request in force, and an answer making the refused request the
+	// one in force, are refused at commit
+	raw := func(stmt string) string {
+		t.Helper()
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error { _, err := e.Exec(ctx, stmt, f.tenant); return err })
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			return pgErr.Code + " " + pgErr.ConstraintName
+		}
+		if err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	if got := raw(`INSERT INTO cargo_book.booking_request_leg (tenant_id,booking_id,version_no,leg_no,loading_code,discharge_code,flight)
+        SELECT tenant_id,booking_id,1,2,'USJFK','USLAX','MU999' FROM cargo_book.carrier_booking WHERE tenant_id=$1 AND booking_id='B-1'`); got != "23514 booking_request_leg_with_version" {
+		t.Errorf("a leg added to B-1's request in force: %q", got)
+	}
+	if got := raw(`INSERT INTO cargo_book.carrier_response (tenant_id,booking_id,step_no,kind,answers_request_version,channel,evidence_sha256,
+        evidence_storage_id,evidence_media_type,evidence_captured_at,verification_level,carrier_time,recorded_by,recorded_at,entered_at,capacity_version)
+        SELECT b.tenant_id,b.booking_id,(SELECT max(s.step_no)+1 FROM (SELECT step_no FROM cargo_book.carrier_response WHERE tenant_id=$1 AND booking_id='B-1'
+          UNION ALL SELECT step_no FROM cargo_book.booking_submission WHERE tenant_id=$1 AND booking_id='B-1') s),'CHANGE_CONFIRMED',2,'EMAIL',
+          repeat('a',64),'raw','message/rfc822',now(),'OPERATOR_ENTERED_WITH_EVIDENCE',now(),'ops-2',now(),now(),b.current_capacity_version
+        FROM cargo_book.carrier_booking b WHERE b.tenant_id=$1 AND b.booking_id='B-1'`); got != "23514 carrier_booking_shared_mawb" {
+		t.Errorf("an answer putting B-1's refused LAX request in force: %q", got)
+	}
 }

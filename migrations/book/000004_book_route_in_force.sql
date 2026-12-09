@@ -5,8 +5,9 @@
 -- (CarrierBooking.RequestInForce, which AIR reads) and this database read the same. The bookings sharing a MAWB agree on
 -- their routes in force, and none of them waits for the carrier on another route: no booking joins the sharing meanwhile,
 -- and no holder asks for another route (000003's rule, kept). Every answer of the carrier is checked at commit, a refusal
--- included. Redefines 000003's cargo_book.booking_route, cargo_book.mawb_holders_agree and cargo_book.check_shared_mawb;
--- 000001 through 000003 are otherwise unchanged.
+-- included; a request's legs are written with it. Redefines 000003's cargo_book.booking_route, cargo_book.mawb_holders_agree
+-- and cargo_book.check_shared_mawb; 000001 through 000003 are otherwise unchanged. Holders that disagree are listed as notices,
+-- which cargo-migrate prints.
 
 CREATE OR REPLACE FUNCTION cargo_book.booking_route(p_tenant text, p_booking text, OUT origin text, OUT destination text) LANGUAGE sql STABLE AS $fn$
   WITH v AS (SELECT coalesce(
@@ -78,6 +79,20 @@ END $fn$;
 -- Every answer of the carrier (a refusal, a change, a confirmation) is checked at commit as a change of the booking is.
 CREATE CONSTRAINT TRIGGER carrier_response_shared_mawb AFTER INSERT ON cargo_book.carrier_response DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION cargo_book.check_booking_shared_mawb();
+
+-- A request's legs are written with the request (the re-check of V2.136, R-P1; since 000001 a leg added later to the request
+-- in force moved its route with no check of the bookings sharing its MAWB). 000002 has the same rule for a request's ULDs.
+CREATE FUNCTION cargo_book.check_request_leg_with_version() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM cargo_book.booking_request_version v WHERE v.tenant_id = NEW.tenant_id AND v.booking_id = NEW.booking_id
+       AND v.version_no = NEW.version_no AND v.xmin = pg_current_xact_id()::xid) THEN
+    RAISE EXCEPTION 'cargo_book: the legs of booking %/% request % are written with it', NEW.tenant_id, NEW.booking_id, NEW.version_no
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'booking_request_leg_with_version';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER booking_request_leg_with_version AFTER INSERT ON cargo_book.booking_request_leg
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_book.check_request_leg_with_version();
 
 -- Holders that do not agree under the route in force (written before this rule) are listed for people to settle: their
 -- MAWB is withdrawn from all but one, or the carrier's answer recorded again. The listing runs bound to each tenant, with
