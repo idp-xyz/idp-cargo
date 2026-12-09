@@ -449,3 +449,34 @@ func TestAPoolWaitsForAULDReworkedWithNoLineOfItsOwn(t *testing.T) {
 		t.Fatalf("the PMC reworked, the pool waits: %q", refusal)
 	}
 }
+
+// V2.134 (CS-6; the review of V2.125, L5): the PMC's line apportioned with nothing on the PMC, all of it to be allocated;
+// HU1's cartons are built on the PMC again: the close says to apportion the line again (not to record a credit), and
+// names the PMC as a ULD.
+func TestAULDLineToBeAllocatedAsksToApportionAgainOnceCargoIsBack(t *testing.T) {
+	b := scenario1()
+	for i := range b.Houses[:2] {
+		b.Houses[i].ULDs = nil
+	}
+	b.Houses[0].LoadedPacks, b.Houses[0].LoadedGrossWeight, b.Houses[0].LoadedVolume = 0, kernel.Quantity{}, kernel.Quantity{}
+	b.Houses[1].LoadedPacks, b.Houses[1].LoadedGrossWeight, b.Houses[1].LoadedVolume = 2, kg(100), cmq(300_000)
+	p := pool(t, b)
+	recordIn(t, p, "AIRFREIGHT", cny(240_000), MethodChargeable, LineScope{UnitNo: 1})
+	defaults := RuleSettings{F8: F8DefaultToRemaining, F3: F3OnlyWhenAmountMoves}
+	if err := apportion(p, ApportionInput{Jobs: huJobs(), LineNos: []int{1}, Settings: defaults}, b, "acct-1", hour(4)); err != nil {
+		t.Fatal(err)
+	}
+	if _, la, _ := p.SharesOfLine(1); la.ToAllocate != 240_000 {
+		t.Fatalf("to be allocated: %+v", la)
+	}
+	back := copyOf(b)
+	back.Revision++
+	back.Houses[0].ULDs = []HouseUnitFacts{{UnitNo: 1, LoadedPacks: 8, LoadedGrossWeight: kg(400), LoadedVolume: cmq(1_200_000)}}
+	back.Houses[0].LoadedPacks, back.Houses[0].LoadedGrossWeight, back.Houses[0].LoadedVolume = 8, kg(400), cmq(1_200_000)
+	houses, gone := housesInOrder(back)
+	_, err := p.lineRefusal(p.State().Lines[0], back, houses, gone)
+	if err == nil || !strings.Contains(err.Error(), "loaded there again: apportion it again") || !strings.Contains(err.Error(), "ULD 1") ||
+		strings.Contains(err.Error(), "carrier's credit") {
+		t.Fatalf("the close with cargo back on the PMC: %v", err)
+	}
+}

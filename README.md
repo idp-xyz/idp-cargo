@@ -1107,6 +1107,11 @@ GitHub Actions, `ubuntu-24.04` runner, workflow `org-pg16-contract.yml`, on ever
   - The operator's to-dos list a consolidation not reconciled again since its reopen, blocking, with who reopened it and why (`RECONCILIATION_REOPENED`).
   - The database: a reconciled consolidation changes only back to CLOSED, by a version `RECONCILIATION_REOPENED` with a reason that follows a RECONCILED one; a cancelled one still never changes. Direct writes: each rule refused, and the reopen written as PHY writes it.
   - Stage 5's walk gains scenario 2 (`trial.sh stage5`): reconciled, the PMC returned and refused while reconciled, the reconciliation reopened (refused to a role that only reads), the PMC taken back, a carton re-planned in one step on another consolidation, the PMC handed over again, reconciled again.
+- V2.134: stage 5's test gaps and the one-step pre-checks (验收标准_阶段5收尾_低项.md 一, V2.134). No migration.
+  - The V2.132 audit's probes become repository tests (PHY P1–P6 and TB-M3; FIN F1, F2, F4). Direct writes: `load_plan_confirmation_holds` in the loose tender's gate after a partial take-back, `membership_entry_after_close`, AIR's ULD row with its entry ended in the same transaction, FIN's zero line with no earlier amount. AIR's event types include the unlink; a sea container line emptied closes once its amount is borne.
+  - The one-step operations refuse before anything is recorded what a later step would refuse half-way: a re-plan dated before the house's latest unload (PHY's cost basis gains `LastUnloadedAt`), PHY's entry on another obligation version than FUL's, the master linking the target booking at another capacity version than BOOK's, a release dated before the booking's latest change (BOOK's view gains `LastChangedAt`), a booking change dropping a house's line.
+  - An offload the airline reports for a whole ULD, naming no house, is listed for the houses on the ULD at its hand-over, not one unloaded before it (the review of V2.132, L2).
+  - FIN names an air consolidation's load unit a ULD; a ULD line to be allocated asks to be apportioned again once cargo is back in it (CS-6). API 2.134.
 
 Bento testkit contracts:
 

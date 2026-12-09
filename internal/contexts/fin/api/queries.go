@@ -582,7 +582,7 @@ type PoolCostVersion struct {
 	Reason           string
 	RecordedAt       time.Time
 	EnteredAt        time.Time
-	LoadUnitNo       int    // since V2.104: the container this version belongs to, 0 the whole consolidation
+	LoadUnitNo       int    // the load unit this version belongs to (a sea container since V2.104, an air ULD since V2.131), 0 the whole consolidation
 	Loose            bool   `json:",omitempty"` // since V2.131: the version belongs to the loose cargo of an air consolidation
 	CreditVoucher    string `json:",omitempty"` // since V2.131: the carrier's credit note its release names
 }
@@ -608,7 +608,8 @@ type PoolCostLine struct {
 	MatchedLocal kernel.Money
 	Cost         kernel.Money
 	CostLocal    kernel.Money
-	// LoadUnitNo is the container of the consolidation the line belongs to now (since V2.104), 0 the whole consolidation:
+	// LoadUnitNo is the load unit of the consolidation the line belongs to now (a sea container since V2.104, an air ULD
+	// since V2.131), 0 the whole consolidation:
 	// its latest version's.
 	LoadUnitNo int
 	// Loose is set when the line belongs to the loose cargo of an air consolidation now (since V2.131); LoadUnitNo may name

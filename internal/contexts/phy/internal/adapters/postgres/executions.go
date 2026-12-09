@@ -818,9 +818,15 @@ func (s Discrepancies) ListOpen(ctx context.Context, tenant phy.TenantID, f app.
         FROM cargo_phy.loading_discrepancy d JOIN cargo_phy.load_execution x ON x.tenant_id=d.tenant_id AND x.execution_id=d.execution_id
         WHERE d.tenant_id=$1 AND d.resolved_at IS NULL) o
       WHERE ($2='' OR o.consolidation_id=$2) AND ($3='' OR o.shipment_id=$3
-        -- an offload the airline reported for the master names no house: it is each house's on that execution (V2.132)
+        -- an offload the airline reported for the master names no house: it is each house's on that execution (V2.132), on
+        -- a ULD each house's that was on it when it was last handed over before the offload, not one unloaded before that
+        -- (V2.134; the review of V2.132, L2)
         OR o.shipment_id='' AND o.kind='OFFLOADED' AND o.execution_id<>'' AND EXISTS (SELECT 1 FROM cargo_phy.load_line ln
-          WHERE ln.tenant_id=$1 AND ln.execution_id=o.execution_id AND ln.shipment_id=$3))
+          LEFT JOIN LATERAL (SELECT max(h.handed_over_at) AS at FROM cargo_phy.build_up_handover h WHERE h.tenant_id=ln.tenant_id
+            AND h.execution_id=ln.execution_id AND h.handed_over_at <= o.raised_at) h ON true
+          WHERE ln.tenant_id=$1 AND ln.execution_id=o.execution_id AND ln.shipment_id=$3
+            AND (h.at IS NULL OR ln.loaded_at <= h.at AND ln.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r
+              WHERE r.tenant_id=ln.tenant_id AND r.execution_id=ln.execution_id AND r.line_no=ln.line_no AND r.reversed_at <= h.at), 0))))
       ORDER BY o.raised_at, o.lot_id, o.execution_id, o.discrepancy_no LIMIT $4`,
 		string(tenant), string(f.ConsolidationID), string(f.ShipmentID), f.Limit)
 	if err != nil {
