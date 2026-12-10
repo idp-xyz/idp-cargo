@@ -16,8 +16,10 @@
 --   * LT-5: a transfer names the re-plan operation it is a step of (lot_transfer.operation_id), and an operation has
 --     one transfer. That the operation is FUL's, of this house, is asked of FUL by the application: the database of
 --     one context does not read another's.
--- Rows written: load_line_allotment for the lines on board that were apportioned from a measure older than their lot's
--- latest (their lot measured again, or a transfer made, before V2.141). Rows changed: receipt_line.transfer_whole of the
+-- Rows written: load_line_allotment for the lines on board, apportioned from their lot's measure, that do not carry the
+-- share of its latest measure which V2.140 worked out for them at every reading (cargo_phy.lot_line_shares is that
+-- division): after the upgrade a line carries what the cost basis, the limits and the load evidence read for it before.
+-- Rows changed: receipt_line.transfer_whole of the
 -- transfer lines written before (by the same facts). Transfers written before keep no operation.
 
 CREATE TABLE cargo_phy.load_line_allotment (
@@ -484,9 +486,13 @@ BEGIN
 END $fn$;
 CREATE TRIGGER lot_transfer_operation BEFORE INSERT ON cargo_phy.lot_transfer FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_lot_transfer_operation();
 
--- The lines on board apportioned from an older measure than their lot's latest (the lot measured again, or a transfer
--- made, before V2.141) take their share of the latest, where cargo_phy.lot_line_shares answers; a line already at the
--- latest keeps its figure.
+-- Until V2.141 the cost basis, the limits and the load evidence read, for a line apportioned from its lot's measure, a
+-- division of the lot's latest measure made at every reading, and the ULD's expected gross the figure stored at load.
+-- The division is cargo_phy.lot_line_shares. Every such line on board that does not carry that share (its lot measured
+-- again or a transfer made since it was loaded, packs weighed for themselves loaded or unloaded since, more packs
+-- received, or the rounding) is given it, as allotment 1 at the lot's latest measurement, where the function answers:
+-- so a line carries after the upgrade what was read for it before. A ULD weighed and not completed whose line is given
+-- one is weighed again before its completion, as after any re-apportionment.
 ALTER TABLE cargo_phy.load_line NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.load_execution NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.reversal_line NO FORCE ROW LEVEL SECURITY;
@@ -507,8 +513,10 @@ BEGIN
         (SELECT count(*) FROM cargo_phy.reversal_line r WHERE r.tenant_id = t AND r.execution_id = s.execution_id), v.measured_at, now()
       FROM (SELECT DISTINCT l.lot_id FROM cargo_phy.load_line l WHERE l.tenant_id = t AND l.basis = 'APPORTIONED') lots,
         cargo_phy.lot_line_shares(t, lots.lot_id) s JOIN cargo_phy.load_line l ON l.tenant_id = t AND l.execution_id = s.execution_id
-          AND l.line_no = s.line_no JOIN cargo_phy.measurement_version v ON v.tenant_id = t AND v.lot_id = l.lot_id AND v.version_no = s.measurement_no
-      WHERE l.measurement_no < s.measurement_no;
+          AND l.line_no = s.line_no JOIN cargo_phy.measurement_version v ON v.tenant_id = t AND v.lot_id = l.lot_id AND v.version_no = s.measurement_no,
+        cargo_phy.load_line_now(t, s.execution_id, s.line_no) n
+      WHERE l.measurement_no < s.measurement_no OR (n.gross_weight_unit, n.gross_weight) IS DISTINCT FROM (s.gross_weight_unit, s.gross_weight)
+        OR (n.volume_unit, n.volume) IS DISTINCT FROM (s.volume_unit, s.volume);
   END LOOP;
   PERFORM set_config('app.tenant_id', coalesce(bound, ''), true);
 END $fill$;

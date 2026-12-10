@@ -11344,6 +11344,9 @@
           "label_reference": {
             "type": "string"
           },
+          "operation_id": {
+            "type": "string"
+          },
           "package_type": {
             "type": "string"
           },
@@ -12042,6 +12045,16 @@
           "transfer_no": {
             "format": "int64",
             "type": "integer"
+          },
+          "transfer_whole": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object"
