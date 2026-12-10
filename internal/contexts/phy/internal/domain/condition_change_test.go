@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -233,7 +234,7 @@ func TestATransferTakesTheLotsOnlyCombinationNotGood(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.ToLotID = "L-4"
-	if _, err = TransferPacks(two, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
+	if _, err = TransferPacks(two, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) || !strings.Contains(err.Error(), "[DAMAGED WET]") {
 		t.Fatalf("no combination named of two: %v", err)
 	}
 	r.DamagedCondition = ConditionDamaged

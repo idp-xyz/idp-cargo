@@ -76,8 +76,13 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, liveLoaded int64, by str
 				harmed = append(harmed, c.Condition)
 			}
 		}
-		if len(harmed) == 1 {
+		switch len(harmed) {
+		case 1:
 			r.DamagedCondition = harmed[0]
+		case 0:
+		default:
+			return nil, fmt.Errorf("%w: lot %s holds packs not in good condition as %v: name the one the %d that move are in", ErrInvalidTransfer,
+				src.state.LotID, harmed, r.Damaged)
 		}
 	}
 	if r.PackageType == "" {

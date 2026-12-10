@@ -14,22 +14,39 @@
 -- Before anything: a transfer written before V2.138 named one condition for all the packs it moved that were not good
 -- (DAMAGED when none was given), whatever the lot held. Counted by combination, such a lot could hold fewer than no packs
 -- of one. No row is changed to guess the true combination: the migration stops, naming the lots, for a person to decide
--- (the V2.138 review, H1).
+-- (the V2.138 review, H1). The guard reads bound to each tenant in turn, the two tables not forced for their owner while
+-- their tenants are listed, so that a migrator that does not bypass row-level security sees every row (the re-check, N1;
+-- as 000021); the ALTER TABLEs lock both tables until the migration commits, so nothing is written after the guard (N2).
+ALTER TABLE cargo_phy.receipt_line NO FORCE ROW LEVEL SECURITY;
+ALTER TABLE cargo_phy.lot_transfer NO FORCE ROW LEVEL SECURITY;
 DO $guard$
 DECLARE
-  short text;
+  t text;
+  bound text := current_setting('app.tenant_id', true);
+  found text;
+  short text := '';
 BEGIN
-  SELECT string_agg(DISTINCT s.tenant_id || '/' || s.lot_id || ' ' || s.c || ' ' || s.n, '; ') INTO short
-  FROM (SELECT tenant_id, lot_id, c, sum(n) AS n FROM (
-          SELECT l.tenant_id, l.lot_id, l.condition AS c, l.packs AS n FROM cargo_phy.receipt_line l
-          UNION ALL SELECT x.tenant_id, x.lot_id, 'GOOD', -(x.packs - x.damaged_packs) FROM cargo_phy.lot_transfer x
-          UNION ALL SELECT x.tenant_id, x.lot_id, x.damaged_condition, -x.damaged_packs FROM cargo_phy.lot_transfer x WHERE x.damaged_packs > 0) u
-        GROUP BY tenant_id, lot_id, c HAVING sum(n) < 0) s;
-  IF short IS NOT NULL THEN
+  FOR t IN SELECT DISTINCT tenant_id FROM cargo_phy.receipt_line ORDER BY 1 LOOP
+    PERFORM set_config('app.tenant_id', t, true);
+    SELECT string_agg(DISTINCT s.tenant_id || '/' || s.lot_id || ' ' || s.c || ' ' || s.n, '; ') INTO found
+    FROM (SELECT tenant_id, lot_id, c, sum(n) AS n FROM (
+            SELECT l.tenant_id, l.lot_id, l.condition AS c, l.packs AS n FROM cargo_phy.receipt_line l WHERE l.tenant_id = t
+            UNION ALL SELECT x.tenant_id, x.lot_id, 'GOOD', -(x.packs - x.damaged_packs) FROM cargo_phy.lot_transfer x WHERE x.tenant_id = t
+            UNION ALL SELECT x.tenant_id, x.lot_id, x.damaged_condition, -x.damaged_packs FROM cargo_phy.lot_transfer x
+              WHERE x.tenant_id = t AND x.damaged_packs > 0) u
+          GROUP BY tenant_id, lot_id, c HAVING sum(n) < 0) s;
+    IF found IS NOT NULL THEN
+      short := short || CASE WHEN short = '' THEN '' ELSE '; ' END || found;
+    END IF;
+  END LOOP;
+  PERFORM set_config('app.tenant_id', coalesce(bound, ''), true);
+  IF short <> '' THEN
     RAISE EXCEPTION 'cargo_phy: lots whose transfers moved packs in a condition they did not hold, to be decided before 000022: %', short
       USING ERRCODE = 'check_violation';
   END IF;
 END $guard$;
+ALTER TABLE cargo_phy.receipt_line FORCE ROW LEVEL SECURITY;
+ALTER TABLE cargo_phy.lot_transfer FORCE ROW LEVEL SECURITY;
 
 CREATE FUNCTION cargo_phy.condition_valid(c text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $fn$
   SELECT c IN ('GOOD','DAMAGED','OPENED','WET','DAMAGED+OPENED','DAMAGED+WET','OPENED+WET','DAMAGED+OPENED+WET')
