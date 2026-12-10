@@ -290,7 +290,8 @@ func TestADeliveryAfterALotIsMeasuredAgain(t *testing.T) {
 	}
 	ok(t, 4)(f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-2", again.Add(time.Minute))))
 	ok(t, 8)(f.module.HandOverULD(ctx, f.handOver("hand-1", "X-B1", 7, again.Add(2*time.Minute))))
-	ok(t, 4)(f.module.CloseLoadExecution(ctx, closing("close-1", 3, again.Add(2*time.Minute))))
+	// the loose tender's line took its share of the lot's new measure (V2.141): its record moved by one revision
+	ok(t, 5)(f.module.CloseLoadExecution(ctx, closing("close-1", 4, again.Add(2*time.Minute))))
 }
 
 // The review of V2.124 (H2): a hold counts only where the booking still has live packs. SH-2's PMC is held for damage,
@@ -394,13 +395,14 @@ func TestTheDatabaseGateSeesARemeasureAndAHold(t *testing.T) {
 	}
 	ok(t, 4)(f.module.ConfirmBookingLoadPlan(ctx, f.confirmPlan("confirm-2", again.Add(time.Minute))))
 	held := again.Add(2 * time.Minute)
-	ok(t, 4)(f.module.PlaceLoadExecutionOnHold(ctx, api.PlaceLoadExecutionOnHold{CommandID: "hold-x-t", TenantID: f.tenant, ActorID: "ops-1",
-		ExecutionID: "X-T", ExpectedRevision: 3, Reason: api.HoldDamage, Text: "a carton is crushed", Evidence: evidence("hold-x-t", held), OccurredAt: held}))
+	// the loose tender's line took its share of the lot's new measure (V2.141): X-T is at revision 4
+	ok(t, 5)(f.module.PlaceLoadExecutionOnHold(ctx, api.PlaceLoadExecutionOnHold{CommandID: "hold-x-t", TenantID: f.tenant, ActorID: "ops-1",
+		ExecutionID: "X-T", ExpectedRevision: 4, Reason: api.HoldDamage, Text: "a carton is crushed", Evidence: evidence("hold-x-t", held), OccurredAt: held}))
 	if got := write(handOver); got != "23514 build_up_handover_load_plan" {
 		t.Errorf("a hand-over with the loose cartons held: %q", got)
 	}
-	ok(t, 5)(f.module.ReleaseLoadExecutionHold(ctx, api.ReleaseLoadExecutionHold{CommandID: "release-x-t", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-T",
-		ExpectedRevision: 4, HoldNo: 1, Evidence: evidence("release-x-t", held), OccurredAt: held}))
+	ok(t, 6)(f.module.ReleaseLoadExecutionHold(ctx, api.ReleaseLoadExecutionHold{CommandID: "release-x-t", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-T",
+		ExpectedRevision: 5, HoldNo: 1, Evidence: evidence("release-x-t", held), OccurredAt: held}))
 	if got := write(handOver, closeTender); got != "" {
 		t.Errorf("written once the hold is released: %q", got)
 	}

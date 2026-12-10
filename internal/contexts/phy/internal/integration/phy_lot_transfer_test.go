@@ -43,13 +43,13 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 			OccurredAt: move}
 	}
 	weighed := &api.Weighing{GrossWeight: kgm(98), Method: api.MethodScale, Evidence: evidence("weigh-SH-1B", move)}
-	if _, err := f.module.TransferLotPacks(ctx, transfer("move-unweighed", 2, nil)); !errors.Is(err, api.ErrRejected) {
+	if _, err := f.transferLot(ctx, transfer("move-unweighed", 2, nil)); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("part of the lot moved unweighed: %v", err)
 	}
-	if _, err := f.module.TransferLotPacks(ctx, transfer("move-7", 7, weighed)); !errors.Is(err, api.ErrRejected) {
+	if _, err := f.transferLot(ctx, transfer("move-7", 7, weighed)); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("7 of 6 packs moved: %v", err)
 	}
-	ok(t, 4)(f.module.TransferLotPacks(ctx, transfer("move-2", 2, weighed)))
+	ok(t, 4)(f.transferLot(ctx, transfer("move-2", 2, weighed)))
 	src, dst := f.lot(t, "L-SH-1"), f.lot(t, "L-SH-1B")
 	last := src.Measurements[len(src.Measurements)-1]
 	if src.ReceivedPacks != 6 || src.HeldPacks != 4 || len(src.Transfers) != 1 || src.Transfers[0].ToLotID != "L-SH-1B" || last.Method != "DERIVED" ||
@@ -82,11 +82,12 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 					[]any{f.tenant, packs}},
 				{`INSERT INTO cargo_phy.lot_transfer (tenant_id,lot_id,transfer_no,to_lot_id,to_shipment_id,packs,label_reference,evidence_source,
                   evidence_reference,evidence_occurred_at,transferred_by,transferred_at,entered_at,package_type,receipt_lines,measurement_no,
-                  screening_no) VALUES ($1,'L-SH-1',2,'L-SH-1C','SH-1C',$2::bigint,'LBL','WMS','RAW',now(),'ops-1',now(),$3::timestamptz,'CT',1,
-                  $4,1)`, []any{f.tenant, packs, entered, measured}},
+                  screening_no,operation_id) VALUES ($1,'L-SH-1',2,'L-SH-1C','SH-1C',$2::bigint,'LBL','WMS','RAW',now(),'ops-1',now(),$3::timestamptz,'CT',1,
+                  $4,1,'OP-RAW')`, []any{f.tenant, packs, entered, measured}},
 				{`INSERT INTO cargo_phy.receipt_line (tenant_id,lot_id,line_no,packs,package_type,condition,evidence_source,evidence_reference,
-                  evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no)
-                  VALUES ($1,'L-SH-1C',1,$2::bigint,'CT','GOOD','WMS','RAW',now(),'ops-1',now(),now(),'L-SH-1',2)`, []any{f.tenant, packs}},
+                  evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no,transfer_whole)
+                  VALUES ($1,'L-SH-1C',1,$2::bigint,'CT','GOOD','WMS','RAW',now(),'ops-1',now(),now(),'L-SH-1',2,
+                  cargo_phy.lot_transfer_whole($1,'L-SH-1',2))`, []any{f.tenant, packs}},
 				{`INSERT INTO cargo_phy.screening_result (tenant_id,lot_id,result_no,outcome,screener,method,screening_reference,evidence_source,
                   evidence_reference,evidence_occurred_at,recorded_by,recorded_at,entered_at,inherited_from_lot_id,inherited_from_no)
                   VALUES ($1,'L-SH-1C',1,$2,'PVG','XRAY','SC-1','PVG-SECURITY','SC-1',now(),'ops-1',now(),now(),'L-SH-1',1)`, []any{f.tenant, outcome}},
@@ -131,7 +132,7 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 	ok(t, 1)(f.module.ReceiveCargo(ctx, f.receive("rcv-L-SH-3", "L-SH-3", "SH-3", 0, 4, api.ConditionGood, at)))
 	f.ful.split("SH-3B", "SH-3", 1)
 	f.ful.replan("SH-3", 3)
-	ok(t, 2)(f.module.TransferLotPacks(ctx, api.TransferLotPacks{CommandID: "move-SH-3", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-SH-3",
+	ok(t, 2)(f.transferLot(ctx, api.TransferLotPacks{CommandID: "move-SH-3", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-SH-3",
 		ExpectedRevision: 1, ToLotID: "L-SH-3B", ToShipmentID: "SH-3B", Packs: 1, Weighing: weighed, LabelReference: "LBL-SH-3B",
 		Evidence: evidence("relabel-SH-3", move), OccurredAt: move}))
 	err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
@@ -146,8 +147,8 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 	// the check of N1-N5: a second line, of 5 damaged cartons, written later naming SH-3's transfer, which moved 1 good one
 	err = f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 		_, err := e.Exec(ctx, `INSERT INTO cargo_phy.receipt_line (tenant_id,lot_id,line_no,packs,package_type,condition,evidence_source,evidence_reference,
-              evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no) VALUES ($1,'L-SH-3B',2,5,'CT','DAMAGED','WMS','RAW',now(),
-              'ops-1',now(),now(),'L-SH-3',1)`, f.tenant)
+              evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no,transfer_whole) VALUES ($1,'L-SH-3B',2,5,'CT','DAMAGED',
+              'WMS','RAW',now(),'ops-1',now(),now(),'L-SH-3',1,cargo_phy.lot_transfer_whole($1,'L-SH-3',1))`, f.tenant)
 		return err
 	})
 	if !errors.As(err, &pgErr) || pgErr.Code+" "+pgErr.ConstraintName != "23514 lot_opened_by_transfer" {

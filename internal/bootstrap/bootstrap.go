@@ -177,8 +177,11 @@ func (p *Platform) PHY(ful fulapi.LoadIntentQueries, auth phyapi.Authorizer, opt
 	if f, ok := ful.(shipmentExecutions); ok {
 		plans.ful = f
 	}
-	return phy.New(db, ful, auth, append([]phy.Option{phy.WithLocations(locations), phy.WithEquipment(equipment), phy.WithULDLimits(ulds),
-		phy.WithLoadPlanSource(plans)}, opts...)...)
+	wired := []phy.Option{phy.WithLocations(locations), phy.WithEquipment(equipment), phy.WithULDLimits(ulds), phy.WithLoadPlanSource(plans)}
+	if q, ok := ful.(fulapi.ExecutionOperationQueries); ok { // a transfer names its re-plan operation, which FUL records (V2.141)
+		wired = append(wired, phy.WithOperations(q))
+	}
+	return phy.New(db, ful, auth, append(wired, opts...)...)
 }
 
 // FULAndPHY assembles FUL and PHY, which read each other's query sides: PHY reads FUL's LoadIntent v1 before it

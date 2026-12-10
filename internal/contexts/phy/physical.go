@@ -63,12 +63,17 @@ func weighing(w *api.Weighing) *domain.Measurement {
 }
 
 func (m *Module) TransferLotPacks(ctx context.Context, cmd api.TransferLotPacks) (api.Receipt, error) {
-	r, err := application.TransferLotPacks{Deps: m.deps(cmd.TenantID, cmd.CommandID), Intents: m.intents}.Handle(ctx,
+	h := application.TransferLotPacks{Deps: m.deps(cmd.TenantID, cmd.CommandID), Intents: m.intents}
+	if m.operations != nil { // a nil interface, not a nil pointer in one: the handler answers the missing dependency
+		h.Operations = m.operations
+	}
+	r, err := h.Handle(ctx,
 		application.TransferLotPacksCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), FromLotID: domain.CargoLotID(cmd.LotID),
 			ExpectedRevision: cmd.ExpectedRevision, ToLotID: domain.CargoLotID(cmd.ToLotID), ToShipmentID: domain.ShipmentID(cmd.ToShipmentID),
 			Packs: cmd.Packs, Damaged: deref(cmd.DamagedPacks), DamagedCondition: domain.Condition(cmd.DamagedCondition),
 			DamagedStated: cmd.DamagedPacks != nil, PackageType: cmd.PackageType, Weighing: weighing(cmd.Weighing),
-			LabelReference: cmd.LabelReference, Evidence: evidence(cmd.Evidence), OccurredAt: stored(cmd.OccurredAt), Conditions: conditionCounts(cmd.Conditions)})
+			LabelReference: cmd.LabelReference, Evidence: evidence(cmd.Evidence), OccurredAt: stored(cmd.OccurredAt), Conditions: conditionCounts(cmd.Conditions),
+			OperationID: cmd.OperationID})
 	return toReceipt(r, err)
 }
 
@@ -402,8 +407,13 @@ func lotView(r application.LotRead) api.CargoLot {
 		ExpectedGrossWeight: st.Expected.Scope.GrossWeight, ExpectedVolume: st.Expected.Scope.Volume, ReceivedPacks: r.Lot.Received(), HeldPacks: r.Lot.Holds(),
 		LoadedPacks: r.Loaded, Screening: string(r.Lot.Screened()), CompletedAt: st.CompletedAt, ClosedAt: st.ClosedAt}
 	for _, x := range st.Lines {
-		out.Lines = append(out.Lines, api.ReceiptLine{LineNo: x.No, Packs: x.Packs, PackageType: x.PackageType, Condition: string(x.Condition),
-			Evidence: evidenceView(x.Evidence), ReceivedAt: x.At, EnteredAt: x.EnteredAt, TransferFromLotID: string(x.TransferFrom), TransferNo: x.TransferNo})
+		line := api.ReceiptLine{LineNo: x.No, Packs: x.Packs, PackageType: x.PackageType, Condition: string(x.Condition),
+			Evidence: evidenceView(x.Evidence), ReceivedAt: x.At, EnteredAt: x.EnteredAt, TransferFromLotID: string(x.TransferFrom), TransferNo: x.TransferNo}
+		if x.Transferred() {
+			whole := x.TransferWhole
+			line.TransferWhole = &whole
+		}
+		out.Lines = append(out.Lines, line)
 	}
 	for _, x := range st.Measurements {
 		ms := api.Measurement{Version: x.No, GrossWeight: x.GrossWeight, Volume: x.Volume, Method: string(x.Method), Evidence: evidenceView(x.Evidence),
@@ -422,7 +432,7 @@ func lotView(r application.LotRead) api.CargoLot {
 	for _, x := range st.Transfers {
 		out.Transfers = append(out.Transfers, api.LotTransfer{TransferNo: x.No, ToLotID: string(x.ToLotID), ToShipmentID: string(x.ToShipmentID),
 			Packs: x.Packs, DamagedPacks: x.Damaged, DamagedCondition: string(x.DamagedCondition), PackageType: x.PackageType, LabelReference: x.LabelReference, Evidence: evidenceView(x.Evidence),
-			TransferredAt: x.At, EnteredAt: x.EnteredAt, Conditions: conditionCountsView(x.Conditions)})
+			TransferredAt: x.At, EnteredAt: x.EnteredAt, Conditions: conditionCountsView(x.Conditions), OperationID: x.OperationID})
 	}
 	for _, c := range r.Lot.ConditionCounts() {
 		out.Conditions = append(out.Conditions, api.ConditionCount{Condition: string(c.Condition), Packs: c.Packs})
@@ -473,10 +483,15 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 	}
 	for _, l := range st.Lines {
 		packs, weight, volume := x.LineLive(l.No)
+		loadedWeight, loadedVolume, loadedNo := l.Loaded()
 		line := api.LoadLine{LineNo: l.No, ShipmentID: string(l.ShipmentID), LotID: string(l.LotID), EntryNo: l.EntryNo, Packs: l.Packs,
-			GrossWeight: l.GrossWeight, Volume: l.Volume, Basis: string(l.Basis), MeasurementNo: l.MeasurementNo, Conditions: conditionCountsView(l.Conditions), LivePacks: packs,
+			GrossWeight: loadedWeight, Volume: loadedVolume, Basis: string(l.Basis), MeasurementNo: loadedNo, Conditions: conditionCountsView(l.Conditions), LivePacks: packs,
 			LiveGrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: weight}, Evidence: evidenceView(l.Evidence), LoadedAt: l.At,
 			EnteredAt: l.EnteredAt, ConditionStatedBy: l.ConditionStatedBy}
+		for i, a := range l.Allotments {
+			line.Allotments = append(line.Allotments, api.LineAllotment{AllotmentNo: i + 1, MeasurementNo: a.MeasurementNo, Cause: a.Cause,
+				GrossWeight: a.GrossWeight, Volume: a.Volume, AllottedAt: a.At, EnteredAt: a.EnteredAt})
+		}
 		if len(l.Conditions) == 1 {
 			line.Condition = string(l.Conditions[0].Condition)
 		}

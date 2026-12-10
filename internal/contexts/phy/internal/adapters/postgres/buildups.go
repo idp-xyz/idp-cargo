@@ -46,6 +46,7 @@ type buildUpWeighingRow struct {
 	WeighingNo       int       `json:"weighing_no"`
 	LinesSeen        int       `json:"lines_seen"`
 	ReversalsSeen    int       `json:"reversals_seen"`
+	AllotmentsSeen   int       `json:"allotments_seen"` // (V2.141)
 	ULDRecordNo      int       `json:"uld_record_no"`
 	GrossKg          int64     `json:"gross_kg"`
 	Scale            string    `json:"scale"`
@@ -205,7 +206,7 @@ func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) 
 			EnteredAt: utc(r.EnteredAt)})
 	}
 	for _, r := range weighings {
-		b.Weighings = append(b.Weighings, phy.BuildUpWeighing{No: r.WeighingNo, LinesSeen: r.LinesSeen, ReversalsSeen: r.ReversalsSeen, ULDNo: r.ULDRecordNo,
+		b.Weighings = append(b.Weighings, phy.BuildUpWeighing{No: r.WeighingNo, LinesSeen: r.LinesSeen, ReversalsSeen: r.ReversalsSeen, AllotmentsSeen: r.AllotmentsSeen, ULDNo: r.ULDRecordNo,
 			GrossKg: r.GrossKg, Scale: r.Scale, Ticket: phy.Evidence{Source: r.TicketSource, Reference: r.TicketReference, SHA256: r.TicketSHA256,
 				OccurredAt: utc(r.TicketOccurredAt)}, ExpectedKg: (r.ExpectedG + 999) / 1000, ToleranceKg: r.ToleranceG / 1000, ExpectedGrams: r.ExpectedG,
 			ToleranceGrams: r.ToleranceG, ToleranceBP: r.ToleranceBP, FloorKg: r.FloorKg, Estimated: r.Estimated, Variance: r.Variance,
@@ -276,11 +277,11 @@ func writeBuildUp(ctx context.Context, q bentopg.Executor, x *phy.LoadExecution)
 		ev := w.Ticket
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_weighing (tenant_id,execution_id,weighing_no,lines_seen,reversals_seen,uld_record_no,
             gross_kg,scale,ticket_source,ticket_reference,ticket_sha256,ticket_occurred_at,expected_g,tolerance_bp,tolerance_floor_kg,settings_version,
-            tolerance_g,estimated,variance,weighed_by,weighed_at,entered_at,accepted_by,accepted_at,accept_entered_at,accept_reason)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+            tolerance_g,estimated,variance,weighed_by,weighed_at,entered_at,accepted_by,accepted_at,accept_entered_at,accept_reason,allotments_seen)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
 			tenant, id, w.No, w.LinesSeen, w.ReversalsSeen, w.ULDNo, w.GrossKg, w.Scale, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt,
 			w.ExpectedGrams, w.ToleranceBP, w.FloorKg, w.SettingsVersion, w.ToleranceGrams, w.Estimated, w.Variance, w.By, w.At, w.EnteredAt,
-			orNull(w.AcceptedBy), orNull(w.AcceptedAt), orNull(w.AcceptEnteredAt), orNull(w.AcceptReason)); err != nil {
+			orNull(w.AcceptedBy), orNull(w.AcceptedAt), orNull(w.AcceptEnteredAt), orNull(w.AcceptReason), w.AllotmentsSeen); err != nil {
 			return err
 		}
 	}

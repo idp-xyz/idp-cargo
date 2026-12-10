@@ -233,7 +233,7 @@ func TestATransferTakesTheLotsOnlyCombinationNotGood(t *testing.T) {
 	if err = errors.Join(two.Receive(cartons(1, ConditionWet, at), "ops", at), two.Receive(cartons(1, ConditionDamaged, at), "ops", at)); err != nil {
 		t.Fatal(err)
 	}
-	r.ToLotID = "L-4"
+	r.ToLotID, r.Operation.Lot = "L-4", "L-3"
 	if _, err = TransferPacks(two, r, LotLoad{Packs: 0}, "ops", move); !errors.Is(err, ErrInvalidTransfer) || !strings.Contains(err.Error(), "[DAMAGED WET]") {
 		t.Fatalf("no combination named of two: %v", err)
 	}

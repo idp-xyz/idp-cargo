@@ -521,7 +521,7 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 				ToLotID: r.NewLotID, ToShipmentID: r.NewShipmentID, Packs: r.ReceivedPacksMoving, DamagedPacks: r.ReceivedDamaged,
 				DamagedCondition: r.ReceivedDamagedCondition, Conditions: r.ReceivedConditions,
 				PackageType: r.ReceivedPackageType, Weighing: r.Weighing, LabelReference: r.LabelReference,
-				Evidence: r.LabelEvidence, OccurredAt: r.OccurredAt}, err
+				Evidence: r.LabelEvidence, OperationID: r.CommandID, OccurredAt: r.OccurredAt}, err // the operation's id is the request's (V2.141, LT-5)
 		case "AttachSplitHouse":
 			rev, err := o.membershipRevision(ctx, r.TenantID, r.NewShipmentID)
 			cut := strings.LastIndex(s.Subject, "/")

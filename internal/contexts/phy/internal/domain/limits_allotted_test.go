@@ -25,7 +25,7 @@ func twoContainers(t *testing.T) *Consolidation {
 
 // held checks the stuffings of all by the allotted figure and reports which of them the check holds.
 func held(c *Consolidation, all []*LoadExecution, l map[CargoLotID]*CargoLot) map[LoadExecutionID]bool {
-	a := AllotLots(all, l)
+	a := allotNow(all, l)
 	out := map[LoadExecutionID]bool{}
 	for _, x := range all {
 		out[x.ID()] = x.HoldIfOverLimitsAllotted(c, l, a, ev("W", t0.Add(5*time.Hour)), "ops", t0.Add(5*time.Hour))
@@ -59,15 +59,16 @@ func TestTheLimitCheckReadsMoreThanTheAllottedFigureNoLonger(t *testing.T) {
 		if name == "weight" && old2 != tc.oldReadsG || name == "capacity" && oldCm3 != 33333333 {
 			t.Errorf("%s: container 2 alone read %d g %d cm3", name, old2, oldCm3)
 		}
-		got, ok := x2.CheckLimits(c, l, AllotLots([]*LoadExecution{x1, x2}, l))
+		got, ok := x2.CheckLimits(c, l, allotNow([]*LoadExecution{x1, x2}, l))
 		if !ok || !got.Checked || got.CargoGrams != tc.wantG || got.CargoCubicCm != tc.wantCm3 || got.OverMaxGross || got.OverCapacity {
 			t.Errorf("%s: container 2 by the allotted figure: %+v, want %d g %d cm3 within the limits", name, got, tc.wantG, tc.wantCm3)
 		}
 		if h := held(c, []*LoadExecution{x1, x2}, l); h["X-1"] || h["X-2"] {
 			t.Errorf("%s: held %v; the allotted figures are within the limits", name, h)
 		}
-		if !x2.HoldIfOverLimits(c, l, ev("alone", t0.Add(5*time.Hour)), "ops", t0.Add(5*time.Hour)) {
-			t.Errorf("%s: the stuffing alone, the way of before, was held; the examples are meant to show the difference", name)
+		// since V2.141 the stuffing read alone carries the same figure: its line took its share when the lot was measured
+		if x2.HoldIfOverLimits(c, l, ev("alone", t0.Add(5*time.Hour)), "ops", t0.Add(5*time.Hour)) {
+			t.Errorf("%s: the stuffing read alone is held; its line carries the allotted figure", name)
 		}
 	}
 }
@@ -106,7 +107,7 @@ func TestTheLimitCheckReadsLessThanTheAllottedFigureNoLonger(t *testing.T) {
 			x2.Current() != ExecutionOnHold {
 			t.Errorf("%s: held %v, holds %+v; container 2 is over by the allotted figure", name, h, holds)
 		}
-		if got, _ := x2.CheckLimits(c, l, AllotLots([]*LoadExecution{x1, x2}, l)); got.CargoGrams != tc.g && name == "weight" || got.CargoCubicCm != tc.cm3 && name == "capacity" {
+		if got, _ := x2.CheckLimits(c, l, allotNow([]*LoadExecution{x1, x2}, l)); got.CargoGrams != tc.g && name == "weight" || got.CargoCubicCm != tc.cm3 && name == "capacity" {
 			t.Errorf("%s: container 2 reads %+v", name, got)
 		}
 	}
@@ -120,11 +121,11 @@ func TestTheLimitCheckOfAnUnconvertedUnit(t *testing.T) {
 	line := ownLine("L-U", 2, 100, kernel.Quantity{})
 	line.GrossWeight.Unit = "ONZ"
 	x := stuffedWith(t, "X-1", 1, []LoadLine{line, apportionedLine("L-U", 4)})
-	got, ok := x.CheckLimits(c, l, AllotLots([]*LoadExecution{x}, l))
+	got, ok := x.CheckLimits(c, l, allotNow([]*LoadExecution{x}, l))
 	if !ok || got.Checked || got.Unchecked != "ONZ" || got.OverMaxGross || got.OverCapacity {
 		t.Fatalf("check = %+v", got)
 	}
-	if !x.HoldIfOverLimitsAllotted(c, l, AllotLots([]*LoadExecution{x}, l), ev("W", t0.Add(5*time.Hour)), "ops", t0.Add(5*time.Hour)) ||
+	if !x.HoldIfOverLimitsAllotted(c, l, allotNow([]*LoadExecution{x}, l), ev("W", t0.Add(5*time.Hour)), "ops", t0.Add(5*time.Hour)) ||
 		x.State().Holds[0].Text != "unit 1 (22G1): limits not checked, a measure in ONZ" {
 		t.Fatalf("holds = %+v", x.State().Holds)
 	}
@@ -197,13 +198,13 @@ func TestOneStuffingPerLotReadsTheFigureOfBefore(t *testing.T) {
 	c := twoContainers(t)
 	check := func(label string, all []*LoadExecution, l map[CargoLotID]*CargoLot) {
 		t.Helper()
-		a := AllotLots(all, l)
+		a := allotNow(all, l)
 		for _, x := range all {
 			g, v, u := unitCargoOfV282(x, l)
 			if g2, v2, u2 := x.unitCargo(l, a); g != g2 || v != v2 || u != u2 {
 				t.Fatalf("%s: %s reads %d g %d cm3 %q, before %d g %d cm3 %q", label, x.ID(), g2, v2, u2, g, v, u)
 			}
-			if g2, v2, u2 := x.unitCargo(l, AllotLots([]*LoadExecution{x}, l)); g != g2 || v != v2 || u != u2 {
+			if g2, v2, u2 := x.unitCargo(l, allotNow([]*LoadExecution{x}, l)); g != g2 || v != v2 || u != u2 {
 				t.Fatalf("%s: %s alone reads %d g %d cm3 %q, before %d g %d cm3 %q", label, x.ID(), g2, v2, u2, g, v, u)
 			}
 		}
@@ -275,6 +276,7 @@ func TestOneStuffingPerLotReadsTheFigureOfBefore(t *testing.T) {
 	// And the decision itself: the stuffing of the 22G1 held at 28,230 kg and one gram over; as before.
 	l = measuredLot(t, "L-E", 6, 28231, 0, "")
 	x := stuffedWith(t, "X-1", 1, []LoadLine{apportionedLine("L-E", 6)})
+	allotNow([]*LoadExecution{x}, lots(l))
 	if !x.HoldIfOverLimits(c, lots(l), ev("W", t0.Add(5*time.Hour)), "ops", t0.Add(5*time.Hour)) ||
 		!strings.Contains(x.State().Holds[0].Text, "30481.000 kg over the default maximum gross 30480 kg") {
 		t.Fatalf("holds = %+v", x.State().Holds)
@@ -292,7 +294,7 @@ func TestTheLimitCheckSaysOverForASealedContainerThatIsNotHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := lots(lot)
-	before, ok := x.CheckLimits(c, l, AllotLots([]*LoadExecution{x}, l))
+	before, ok := x.CheckLimits(c, l, allotNow([]*LoadExecution{x}, l))
 	if !ok || !before.Checked || before.CargoGrams != 9000000 || before.GrossGrams != 11250000 || before.OverMaxGross || before.OverCapacity {
 		t.Fatalf("before: %+v", before)
 	}
@@ -302,7 +304,7 @@ func TestTheLimitCheckSaysOverForASealedContainerThatIsNotHeld(t *testing.T) {
 	if err := lot.Measure(scale(40000, at), "ops", at); err != nil {
 		t.Fatal(err)
 	}
-	a := AllotLots([]*LoadExecution{x}, l)
+	a := allotNow([]*LoadExecution{x}, l)
 	if x.HoldIfOverLimitsAllotted(c, l, a, ev("W-2", at), "ops", at) || len(x.State().Holds) != 0 || x.Current() != ExecutionClosed {
 		t.Fatalf("a sealed container is not held: %s %+v", x.Current(), x.State().Holds)
 	}
@@ -325,7 +327,7 @@ func TestTheLimitCheckSaysOverForASealedContainerThatIsNotHeld(t *testing.T) {
 			t.Fatal(err)
 		}
 		l2 := lots(lot2)
-		a2 := AllotLots([]*LoadExecution{y}, l2)
+		a2 := allotNow([]*LoadExecution{y}, l2)
 		if g, _ := y.CheckLimits(c2, l2, a2); g != got {
 			t.Errorf("%s: check %+v, sealed %+v", state, g, got)
 		}
@@ -337,10 +339,10 @@ func TestTheLimitCheckSaysOverForASealedContainerThatIsNotHeld(t *testing.T) {
 	}
 }
 
-// A receipt of more packs of a lot is followed by a limit check; this pins why. By exact arithmetic a receipt only
-// lowers the apportioned figures: the packs that do not complete the lot take their share of the measure over more
-// packs. Through the rounding of the largest-remainder division one unit of the measure can pass from one container to
-// another. A lot of 7 packs weighed at 4 kg, 3, 3 and 1 packs apportioned in three containers: the 7 packs complete the
+// Until V2.141 a receipt of more packs of a lot moved the apportioned figures as it was read, and through the rounding
+// of the largest-remainder division one unit of the measure could pass from one container to another. Since V2.141 the
+// lines carry what they took: a receipt moves nothing, and the figures below are those of the lot measured again after
+// it (LT-1, V2.125 L2: a line's weight changes only with its lot's measure). A lot of 7 packs weighed at 4 kg, 3, 3 and 1 packs apportioned in three containers: the 7 packs complete the
 // lot and take all 4 kg, 4 x 3/7 = 1.71, 1.71 and 0.57; the floors 1 + 1 + 0 leave 2 kg for the largest remainders
 // (.71, .71, .57): 2, 2 and 0 kg. An eighth pack is received: the 7 packs no longer complete the lot and take 4 x 7/8 =
 // 3.5, 3 kg rounded down, 3 x 3/7 = 1.29, 1.29 and 0.43: the floors 1 + 1 + 0 leave 1 kg, which goes to the smallest
@@ -362,6 +364,12 @@ func TestAReceiptCanMoveOneUnitOfTheMeasureIntoAnotherContainer(t *testing.T) {
 	}
 	if err := l.Receive(cartons(1, ConditionGood, t0.Add(3*time.Hour)), "ops", t0.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
+	}
+	carried := AllotLots(all, lots(l))
+	for i, x := range all {
+		if _, w, _ := x.HouseMeasureAllotted("SH-1", lots(l), carried); w.Amount != []int64{2, 2, 0}[i] {
+			t.Fatalf("the receipt alone moved container %d to %v", i+1, w)
+		}
 	}
 	if got := read(); got != [3]int64{1, 1, 1} || l.Received() != 8 {
 		t.Fatalf("8 packs received: %v, want [1 1 1]", got)
@@ -444,7 +452,7 @@ func TestAContainerExactlyAtItsLimitsIsNotOver(t *testing.T) {
 		"both one beyond the limit": {func() LoadLine { l := grams(28230001); l.Volume = cm3(33200001); return l }(), true, true},
 	} {
 		x := stuffedWith(t, "X-1", 1, []LoadLine{tc.line})
-		got, ok := x.CheckLimits(c, map[CargoLotID]*CargoLot{}, AllotLots([]*LoadExecution{x}, map[CargoLotID]*CargoLot{}))
+		got, ok := x.CheckLimits(c, map[CargoLotID]*CargoLot{}, allotNow([]*LoadExecution{x}, map[CargoLotID]*CargoLot{}))
 		if !ok || got.OverMaxGross != tc.overGross || got.OverCapacity != tc.overVolume {
 			t.Errorf("%s: %+v", name, got)
 		}
@@ -465,7 +473,7 @@ func TestAStuffingIsHeldWhenTheCommandRaisedItsCargo(t *testing.T) {
 	lot := measuredLot(t, "L-R", 6, 60000, 0, "")
 	l := lots(lot)
 	x1 := stuffedWith(t, "X-1", 1, []LoadLine{apportionedLine("L-R", 3)})
-	a := AllotLots([]*LoadExecution{x1}, l)
+	a := allotNow([]*LoadExecution{x1}, l)
 	if !x1.HoldIfOverLimitsAllotted(c, l, a, ev("W-1", at), "ops", at) {
 		t.Fatal("30,000 kg is over")
 	}
@@ -474,7 +482,7 @@ func TestAStuffingIsHeldWhenTheCommandRaisedItsCargo(t *testing.T) {
 	}
 	before, _ := x1.CheckLimits(c, l, a)
 	x2 := stuffedWith(t, "X-2", 2, []LoadLine{apportionedLine("L-R", 1)})
-	a = AllotLots([]*LoadExecution{x1, x2}, l)
+	a = allotNow([]*LoadExecution{x1, x2}, l)
 	if now, _ := x1.CheckLimits(c, l, a); now.CargoGrams != 30000000 || raised(before, now) {
 		t.Fatalf("container 1 after a pack elsewhere: %+v, before %+v", now, before)
 	}
@@ -482,7 +490,7 @@ func TestAStuffingIsHeldWhenTheCommandRaisedItsCargo(t *testing.T) {
 		t.Fatalf("held again though its figure stayed: %+v", x1.State().Holds)
 	}
 	x2 = stuffedWith(t, "X-2", 2, []LoadLine{apportionedLine("L-R", 1), ownLine("L-R", 2, 1000, kernel.Quantity{})})
-	a = AllotLots([]*LoadExecution{x1, x2}, l)
+	a = allotNow([]*LoadExecution{x1, x2}, l)
 	if now, _ := x1.CheckLimits(c, l, a); now.CargoGrams != 44250000 || !raised(before, now) {
 		t.Fatalf("container 1 after weighed packs elsewhere: %+v", now)
 	}
@@ -528,9 +536,9 @@ func TestAStuffingIsHeldOnlyForTheDimensionThatRaisedIntoExcess(t *testing.T) {
 		"unchecked before, over in weight and rose, now ok": {line(1000, 100, "ONZ"), line(28300001, 100, "GRM"), true, "tare and cargo 30550.001 kg over the default maximum gross"},
 	} {
 		x := stuffedWith(t, "X-1", 1, []LoadLine{tc.before})
-		before, _ := x.CheckLimits(c, none, AllotLots([]*LoadExecution{x}, none))
+		before, _ := x.CheckLimits(c, none, allotNow([]*LoadExecution{x}, none))
 		x = stuffedWith(t, "X-1", 1, []LoadLine{tc.after})
-		held := x.HoldIfRaisedOverLimits(c, none, AllotLots([]*LoadExecution{x}, none), before, ev("W", at), "ops", at)
+		held := x.HoldIfRaisedOverLimits(c, none, allotNow([]*LoadExecution{x}, none), before, ev("W", at), "ops", at)
 		if held != tc.held || (held && !strings.Contains(x.State().Holds[0].Text, tc.text)) {
 			t.Errorf("%s: held %v, holds %+v", name, held, x.State().Holds)
 		}

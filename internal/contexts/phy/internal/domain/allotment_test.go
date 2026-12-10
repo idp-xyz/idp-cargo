@@ -80,7 +80,7 @@ func (m measure) String() string { return fmt.Sprintf("%d packs, %v, %v", m.pack
 
 // measureAllotted is SH-1's measure in x as the cost basis and the shipment's physical facts read it: over all xs.
 func measureAllotted(x *LoadExecution, all []*LoadExecution, l map[CargoLotID]*CargoLot) measure {
-	packs, w, v := x.HouseMeasureAllotted("SH-1", l, AllotLots(all, l))
+	packs, w, v := x.HouseMeasureAllotted("SH-1", l, allotNow(all, l))
 	return measure{packs, w, v}
 }
 
@@ -471,4 +471,27 @@ func TestAllotmentCountsAnExecutionOnceAndSkipsNil(t *testing.T) {
 	if got := measureAllotted(a, []*LoadExecution{nil, a, nil, b}, lots(l)); got.weight != kg(300) {
 		t.Errorf("with nil elements = %v, want 300 kg", got)
 	}
+}
+
+// allotNow has every measured lot measured again at its figures and its lines on board take their share of that measure
+// (ReapportionLot), as a new measure does since V2.141, and reads what each execution then carries of each lot
+// (AllotLots): the division these tests state is made when a lot's measure changes, not on every read.
+func allotNow(xs []*LoadExecution, lots map[CargoLotID]*CargoLot) Allotment {
+	for _, lot := range lots {
+		m, ok := lot.Measured()
+		if !ok {
+			continue
+		}
+		at := lot.lastChange()
+		again := Measurement{GrossWeight: m.GrossWeight, Volume: m.Volume, Method: MethodScale, Evidence: m.Evidence}
+		again.Evidence.OccurredAt = at
+		if lot.State().State == LotClosed {
+			continue
+		}
+		if err := lot.Measure(again, "ops", at); err != nil {
+			panic(err)
+		}
+		ReapportionLot(lot, xs, AllotmentOfMeasurement, at)
+	}
+	return AllotLots(xs, lots)
 }

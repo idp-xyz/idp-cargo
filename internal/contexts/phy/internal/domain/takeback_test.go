@@ -111,13 +111,15 @@ func TestPacksAreTakenBackFromAULDTheAirlineHolds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = errors.Join(xt.Start("ops", at7), xt.Load(LoadLine{Packs: 2, Evidence: ev("LOOSE-1", at7)}, d.c, l1, d.houses["SH-1"], LotLoad{}, 0, "ops",
-		at7)); err != nil {
+	// (V2.141) the lot's 4 cartons on the PMC carry 1,300 kg, the 2 taken back having been weighed at 700 kg: loaded loose
+	// and completing the lot, the 2 take what is left of its 2,000 kg, the 700 kg they weighed, not a share by pieces
+	if err = errors.Join(xt.Start("ops", at7), xt.Load(LoadLine{Packs: 2, Evidence: ev("LOOSE-1", at7)}, d.c, l1, d.houses["SH-1"],
+		LotLoad{Packs: 4, GrossWeight: 1300}, 4, "ops", at7)); err != nil {
 		t.Fatal(err)
 	}
 	d.xs["X-T"] = xt
 	check = CheckLoadPlan(d.input(bk1, nil))
-	if len(check.Blocks) != 0 || check.ULDs[0].ReweighingNo != 1 || check.ULDs[0].CargoGrams != 1_400_000 || check.LooseGrams != 667_000 {
+	if len(check.Blocks) != 0 || check.ULDs[0].ReweighingNo != 1 || check.ULDs[0].CargoGrams != 1_400_000 || check.LooseGrams != 700_000 {
 		t.Fatalf("the plan after the re-weighing and the loose tender: %+v %+v %d", check.Blocks, check.ULDs, check.LooseGrams)
 	}
 	p2, err := ConfirmLoadPlan("T", d.c, check, p, "ops", at7)
@@ -309,7 +311,8 @@ func TestPacksTakenBackAndLoadedAgainDidNotLeave(t *testing.T) {
 		}
 		return xs
 	}
-	if backs, packs, grams, _ := HouseTakeBacks(all(), d.lots, "SH-1"); len(backs) != 1 || packs != 2 || grams != 667_000 {
+	// (V2.141) the 2 cartons were weighed at 700 kg as they came off: that is what was taken back, not a share by pieces
+	if backs, packs, grams, _ := HouseTakeBacks(all(), d.lots, "SH-1"); len(backs) != 1 || packs != 2 || grams != 700_000 {
 		t.Fatalf("2 cartons taken back: %d %d %d", len(backs), packs, grams)
 	}
 	xt, err := OpenLoadExecution("T", "X-T", d.c, ExecutionTender, warehouse, "ops", at7)

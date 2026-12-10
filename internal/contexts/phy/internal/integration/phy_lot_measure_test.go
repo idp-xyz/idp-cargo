@@ -157,20 +157,19 @@ func (s *splitRun) expect(name string, house figure, units map[int]figure) {
 // remaining packs, which complete it: 300 kg and 600 cm3, and 300 + 300 kg, 400 + 600 cm3.
 //
 // An 800 kg lot of 6 packs, 1,000 cm3, all apportioned, 4 packs in container 1 and 2 in container 2: V2.81 read 533 and
-// 266 kg and 666 and 333 cm3, the house at 799 kg and 999 cm3. The weight is 533.33 and 266.67 kg, floors 533
-// and 266, one
-// kg left for the larger remainder, the 2 packs' (.67): 533 + 267 kg. The volume is 666.67 and 333.33 cm3, the
-// one cm3 left
-// goes to the 4 packs' (.67): 667 + 333 cm3. Then, with all figures for 6 packs of 800 kg and 1,000 cm3:
-//   - 2 of container 1's 4 packs unloaded: 4 of 6 packs live take 800 x 4/6 = 533 kg (rounded down), 266.5 each, floors
-//     266 + 266, the kg left to the lower unit number on equal remainders (container 1): 267 + 266; 1,000 x
-//     4/6 = 666 cm3,
-//     333 each;
-//   - those 2 packs loaded into container 2: all 6 live again, container 1 holds 2 packs, container 2 holds 4:
-//     800 x 2/6
-//     = 266.67 and 533.33: 267 + 533 kg; 1,000 x 2/6 = 333.33 and 666.67: 333 + 667 cm3;
-//   - both containers sealed and the lot weighed again at 1,000 kg and 1,500 cm3: 333.33 + 666.67: 333 + 667 kg and
-//     500 + 1,000 cm3, which still add up to the lot, the stuffings' records not having moved.
+// 266 kg and 666 and 333 cm3, the house at 799 kg and 999 cm3. Since V2.141 a line takes its share when it is loaded
+// and keeps it until its lot is measured again: the 4 packs take 800 x 4/6 = 533.33, 533 kg and 666 cm3, and the 2
+// packs, which complete the lot, what is left: 267 kg and 334 cm3 (V2.82 to V2.140 divided again at every reading, 667
+// + 333 cm3). Then:
+//   - 2 of container 1's 4 packs unloaded, with half its line rounded down (266 kg, 333 cm3): container 1 keeps 267 kg
+//     and 333 cm3, and container 2, which the unload does not move, its 267 kg and 334 cm3: 534 kg and 667 cm3 (it read
+//     266 kg and 333 cm3 until V2.141, the 4 live packs taking 800 x 4/6 = 533 kg between them);
+//   - those 2 packs loaded into container 2: they complete the lot and take what is left, 800 - 534 = 266 kg and 1,000
+//   - 667 = 333 cm3: 267 + 533 kg, 333 + 667 cm3;
+//   - both containers sealed and the lot weighed again at 1,000 kg and 1,500 cm3: its three lines on board, of 2 packs
+//     each, take 333.33 kg each, the floors leave 1 kg for the lower unit number on equal remainders: 334 kg in
+//     container 1 and 333 + 333 in container 2 (333 + 667 until V2.141, divided by container), and 500 + 1,000 cm3, which
+//     still add up to the lot. The stuffings' records move by one revision each: their lines took their share.
 func TestALotsMeasureOverTwoContainersOnPostgres(t *testing.T) {
 	ctx := context.Background()
 
@@ -187,10 +186,10 @@ func TestALotsMeasureOverTwoContainersOnPostgres(t *testing.T) {
 	line := s.load("X-1", 4, 0, 0)
 	s.expect("800 kg: 4 packs in container 1", figure{4, 533, 666}, map[int]figure{1: {4, 533, 666}})
 	s.load("X-2", 2, 0, 0)
-	s.expect("800 kg: 4 + 2 packs", figure{6, 800, 1000}, map[int]figure{1: {4, 533, 667}, 2: {2, 267, 333}})
+	s.expect("800 kg: 4 + 2 packs", figure{6, 800, 1000}, map[int]figure{1: {4, 533, 666}, 2: {2, 267, 334}})
 
 	s.unload("X-1", line, 2)
-	s.expect("800 kg: 2 of container 1's packs unloaded", figure{4, 533, 666}, map[int]figure{1: {2, 267, 333}, 2: {2, 266, 333}})
+	s.expect("800 kg: 2 of container 1's packs unloaded", figure{4, 534, 667}, map[int]figure{1: {2, 267, 333}, 2: {2, 267, 334}})
 	s.load("X-2", 2, 0, 0)
 	s.expect("800 kg: the 2 packs loaded into container 2", figure{6, 800, 1000}, map[int]figure{1: {2, 267, 333}, 2: {4, 533, 667}})
 
@@ -200,10 +199,10 @@ func TestALotsMeasureOverTwoContainersOnPostgres(t *testing.T) {
 	ok(t, 4)(s.f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "measure-again", TenantID: s.f.tenant, ActorID: "ops-1",
 		LotID: "L-M", ExpectedRevision: 3, GrossWeight: kgm(1000), Volume: cmq(1500), Method: api.MethodScale, Evidence: evidence("measure-again", s.f.hoursIn(4)),
 		OccurredAt: s.f.hoursIn(4)}))
-	s.expect("1,000 kg after the seals", figure{6, 1000, 1500}, map[int]figure{1: {2, 333, 500}, 2: {4, 667, 1000}})
+	s.expect("1,000 kg after the seals", figure{6, 1000, 1500}, map[int]figure{1: {2, 334, 500}, 2: {4, 666, 1000}})
 	after := s.f.basis(t)
 	for i, u := range after.LoadUnits {
-		if u.Status != api.UnitStatusClosed || u.ExecutionRevision != s.rev[fmt.Sprint("X-", i+1)] {
+		if u.Status != api.UnitStatusClosed || u.ExecutionRevision != s.rev[fmt.Sprint("X-", i+1)]+1 {
 			t.Errorf("unit %d once sealed and the lot weighed again: %+v", i+1, u)
 		}
 	}
@@ -269,14 +268,15 @@ func TestOneExecutionPerLotReadsTheFiguresOfBeforeOnPostgres(t *testing.T) {
 	}
 }
 
-// TestASealedContainersFigureMovesWhenAnotherContainerLoads pins what the allotment makes of "sealed": a container's
-// figure for a lot is its part of the lot's measure as the lot is loaded now. A lot of 6 packs at 301 kg and 600 cm3, 5
-// packs in container 1, which is sealed: 301 x 5/6 = 250.83, so 250 kg. When container 2 takes the sixth pack the parts
-// are 250.83 and 50.17, the floors 250 + 50 leave 1 kg for the larger remainder (.83) and the sealed container reads
-// 251
-// kg, with the packing list's digest changed and the stuffing's revision where the seal left it. A later change of this
-// is a decision, not an accident.
-func TestASealedContainersFigureMovesWhenAnotherContainerLoads(t *testing.T) {
+// TestASealedContainersFigureStaysWhenAnotherContainerLoadsByShare pins what V2.141 makes of "sealed": a container's
+// figure for a lot is what its lines took when they were loaded, and it moves only when what is known of the lot's
+// weight changes (TestASealedContainerPushedOverIsNotHeldAndSaysSo). A lot of 6 packs at 301 kg and 600 cm3, 5 packs in
+// container 1, which is sealed: 301 x 5/6 = 250.83, so 250 kg. Container 2 takes the sixth pack by share: it completes
+// the lot and takes what is left, 51 kg; the sealed container reads 250 kg still, with its packing list's digest and
+// its revision where the seal left them. (V2.82 to V2.140 divided again at every reading: 251 + 50 kg, and the sealed
+// container's digest moved. That test said a later change of this would be a decision: it is the owner's, of
+// 2026-12-10.)
+func TestASealedContainersFigureStaysWhenAnotherContainerLoadsByShare(t *testing.T) {
 	s := newSplitRun(t, 301, 600)
 	s.open("X-1", 1)
 	s.open("X-2", 2)
@@ -285,12 +285,12 @@ func TestASealedContainersFigureMovesWhenAnotherContainerLoads(t *testing.T) {
 	s.expect("5 of 6 packs in the sealed container", figure{5, 250, 500}, map[int]figure{1: {5, 250, 500}})
 	before := s.f.basis(t)
 	s.load("X-2", 1, 0, 0)
-	s.expect("the sixth pack in container 2", figure{6, 301, 600}, map[int]figure{1: {5, 251, 500}, 2: {1, 50, 100}})
+	s.expect("the sixth pack in container 2", figure{6, 301, 600}, map[int]figure{1: {5, 250, 500}, 2: {1, 51, 100}})
 	after := s.f.basis(t)
 	if u := after.LoadUnits[0]; u.Status != api.UnitStatusClosed || u.ExecutionRevision != s.rev["X-1"] || u.ExecutionRevision != before.LoadUnits[0].ExecutionRevision {
-		t.Fatalf("the sealed container's record did not move: %+v", u)
+		t.Fatalf("the sealed container's record moved: %+v", u)
 	}
-	if before.PackingLists[0].Digest == after.PackingLists[0].Digest {
-		t.Fatal("the sealed container's packing list digest moves with its figure")
+	if before.PackingLists[0].Digest != after.PackingLists[0].Digest {
+		t.Fatal("the sealed container's packing list digest moved, and its figure did not")
 	}
 }

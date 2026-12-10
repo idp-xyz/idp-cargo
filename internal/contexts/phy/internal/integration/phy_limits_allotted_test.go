@@ -208,12 +208,14 @@ func TestALoadIntoAnotherContainerHoldsTheOneItPushesOver(t *testing.T) {
 	s.wantHeld("X-1", "51250.000")
 }
 
-// TestAnUnloadHoldsTheOtherContainerItPushesOver: a lot of 6 packs and 45,000 kg, 600 cm3, 2 packs weighed in container
-// 1 at 20,000 kg (100 cm3) and 4 apportioned in container 2, which complete the lot and take 45,000 - 20,000 = 25,000
-// kg, within the limits. The 2 weighed packs are unloaded: the 4 apportioned packs now take 45,000 x 4/6 = 30,000 kg,
-// with the tare 32,250 kg over the 30,480 kg. The unload's command holds container 2, by its actor and evidence;
-// container 1, unloaded from, holds nothing.
-func TestAnUnloadHoldsTheOtherContainerItPushesOver(t *testing.T) {
+// TestAnUnloadDoesNotMoveTheOtherContainer (V2.141; V2.125 L2): a lot of 6 packs and 45,000 kg, 600 cm3, 2 packs
+// weighed in container 1 at 20,000 kg (100 cm3) and 4 apportioned in container 2, which complete the lot and take
+// 45,000 - 20,000 = 25,000 kg, within the limits. The 2 weighed packs are unloaded: what they weighed stays known, the 4
+// apportioned packs keep their 25,000 kg (until V2.141 they read 45,000 x 4/6 = 30,000 kg and the unload held container
+// 2), container 2 is not written and nothing is held. The 2 packs are then loaded again weighed at 10,000 kg: that
+// says what the rest weighs (the owner's twenty-third decision), the 4 apportioned packs take 45,000 - 10,000 = 35,000
+// kg, with the tare 37,250 kg over the 30,480 kg, and the load's command holds container 2, by its actor and evidence.
+func TestAnUnloadDoesNotMoveTheOtherContainer(t *testing.T) {
 	s := newSplitRun(t, 45000, 600)
 	s.open("X-1", 1)
 	s.open("X-2", 2)
@@ -225,19 +227,38 @@ func TestAnUnloadHoldsTheOtherContainerItPushesOver(t *testing.T) {
 		ActorID: "unloader-1", ExecutionID: "X-1", ExpectedRevision: s.rev["X-1"], LineNo: line, Packs: 2, Reason: api.ReversalMisloaded,
 		Evidence: evidence("tally-unload", at), OccurredAt: at}))
 	s.rev["X-1"]++
+	s.wantHeld("X-2", "")
+	s.wantHeld("X-1", "")
+	if got := s.f.execution(t, "X-2"); got.Revision != s.rev["X-2"] || s.f.heldEvents(t, "") != 0 {
+		t.Errorf("container 2 after the unload from container 1: revision %d (want %d, not written), %d held events", got.Revision, s.rev["X-2"],
+			s.f.heldEvents(t, ""))
+	}
+	if l := s.limits(2); l.OverMaxGross || l.CargoGrams != 25000000 {
+		t.Errorf("limits of unit 2 after the unload: %+v", l)
+	}
+	s.expect("the weighed packs unloaded", figure{4, 25000, 500}, map[int]figure{2: {4, 25000, 500}})
+
+	again := s.f.hoursIn(6)
+	ok(t, s.rev["X-1"]+1)(s.f.module.RecordCargoLoaded(context.Background(), func() api.RecordCargoLoaded {
+		c := s.f.load("load-again", "X-1", s.rev["X-1"], "L-M", 2, again)
+		c.ActorID, c.GrossWeight, c.Volume, c.Evidence = "loader-1", kgm(10000), cmq(100), evidence("tally-again", again)
+		return c
+	}()))
+	s.rev["X-1"]++
 	s.rev["X-2"]++
-	s.wantHeld("X-2", "32250.000")
+	s.wantHeld("X-2", "37250.000")
 	s.wantHeld("X-1", "")
 	h := s.f.nthHold(t, "X-2", 1)
-	if h.By != "unloader-1" || h.Reference != "tally-unload" || !h.EvidenceAt.Equal(at) || !h.At.Equal(at) {
+	if h.By != "loader-1" || h.Reference != "tally-again" || !h.EvidenceAt.Equal(again) || !h.At.Equal(again) {
 		t.Errorf("the hold: %+v", h)
 	}
 	if n, all := s.f.heldEvents(t, "X-2"), s.f.heldEvents(t, ""); n != 1 || all != 1 {
 		t.Errorf("held events: %d for container 2, %d in all; want 1 and 1", n, all)
 	}
-	if l := s.limits(2); !l.OverMaxGross || l.CargoGrams != 30000000 {
+	if l := s.limits(2); !l.OverMaxGross || l.CargoGrams != 35000000 {
 		t.Errorf("limits of unit 2: %+v", l)
 	}
+	s.expect("the packs loaded again weighed at 10,000 kg", figure{6, 45000, 600}, map[int]figure{1: {2, 10000, 100}, 2: {4, 35000, 500}})
 }
 
 // TestALotMeasuredAgainHoldsTheContainersByTheAllottedFigure: a lot of 6 packs weighed at 50,000 kg with 3 apportioned
@@ -289,7 +310,8 @@ func TestALotMeasuredAgainHoldsTheContainersByTheAllottedFigure(t *testing.T) {
 
 // A sealed container is not held and not refused: the command that pushes it over its limits succeeds, the container
 // keeps no hold, and the packing list's Limits say it is over, with the digest of the packing list computed by the
-// unchanged canonical text. A lot of 6 packs and 50,000 kg, 600 cm3, 3 apportioned packs in container 1, which read
+// unchanged canonical text. Its lines take their share of what is now known of the lot (V2.141: the figure is stored on
+// the line, so the stuffing's record moves by one revision; until V2.141 it was worked out at every reading). A lot of 6 packs and 50,000 kg, 600 cm3, 3 apportioned packs in container 1, which read
 // 25,000 kg and is sealed.
 //   - Container 2 takes the other 3 weighed for themselves at 1,000 kg: the 3 apportioned packs take 49,000 kg, with
 //     the tare 51,250 kg over the 30,480 kg.
@@ -313,8 +335,9 @@ func TestASealedContainerPushedOverIsNotHeldAndSaysSo(t *testing.T) {
 		if l := after.Limits; l != (api.UnitLimitsCheck{Checked: true, CargoGrams: grams, CargoCubicCm: cubic, OverMaxGross: true}) {
 			t.Errorf("%s: limits of unit 1 after the push: %+v", name, l)
 		}
-		if got := s.f.execution(t, "X-1"); got.State != api.ExecutionClosed || len(got.Holds) != 0 || got.Revision != s.rev["X-1"] {
-			t.Errorf("%s: the sealed container is %s with %d holds at revision %d (want %d): not held, not written", name, got.State, len(got.Holds), got.Revision, s.rev["X-1"])
+		if got := s.f.execution(t, "X-1"); got.State != api.ExecutionClosed || len(got.Holds) != 0 || got.Revision != s.rev["X-1"]+1 {
+			t.Errorf("%s: the sealed container is %s with %d holds at revision %d (want %d): not held, its line re-apportioned", name, got.State,
+				len(got.Holds), got.Revision, s.rev["X-1"]+1)
 		}
 		if after.Digest != digestOf(after) {
 			t.Errorf("%s: the digest %s is not that of the canonical text, %s", name, after.Digest, digestOf(after))
@@ -419,13 +442,18 @@ func quickly[T any](t *testing.T, call func(context.Context) (T, error)) (T, err
 	return r, err
 }
 
-// TestALoadOrAnUnloadDoesNotWaitForAnotherStuffingsLock: a lot of 6 packs and 301 kg in two containers, 4 packs in
-// container 1 and 1 in container 2; 5 live packs take 301 x 5/6 = 250.83, 250 kg, 4 and 1 of them 200 and 50 kg.
-// Container 1's execution row is held on a second connection. A load into container 2 of the same lot takes the lot's
-// lock and then needs container 1, to check its limits: it answers the conflict at once and writes nothing (no line, no
-// hold, no event, no new revision), and once the lock is released the same command succeeds. The same for an unload
-// from container 2.
-func TestALoadOrAnUnloadDoesNotWaitForAnotherStuffingsLock(t *testing.T) {
+// TestOnlyALoadWeighedForItselfNeedsAnotherStuffingsLock: a lot of 6 packs and 301 kg in two containers, 4 packs in
+// container 1 (301 x 4/6 = 200.67, 200 kg) and 1 in container 2 (301 x 5/6 = 250 kg for the 5, less the 200: 50 kg).
+// Container 1's execution row is held on a second connection.
+//   - A load into container 2 of a pack weighed for itself takes the lot's lock and then needs container 1, whose line
+//     takes its share of the rest again and is checked against its limits: it answers the conflict at once, without
+//     waiting, and writes nothing (no line, no hold, no event, no new revision).
+//   - A load by share and an unload move nothing container 1 carries (V2.141; until then they locked it too, to check
+//     its limits): they commit while its row is held. The sixth pack completes the lot and takes 301 - 250 = 51 kg; the
+//     first pack of container 2 is then unloaded with its 50 kg.
+//   - Once the lock is released the weighed load succeeds: 51 kg weighed, and the 5 apportioned packs take the other
+//     250 kg, 200 and 50.
+func TestOnlyALoadWeighedForItselfNeedsAnotherStuffingsLock(t *testing.T) {
 	s := newSplitRun(t, 301, 600)
 	s.f.withoutRetry(t) // V2.84 retries a busy stuffing; this test is of the answer when no retry is allowed
 	s.open("X-1", 1)
@@ -436,57 +464,68 @@ func TestALoadOrAnUnloadDoesNotWaitForAnotherStuffingsLock(t *testing.T) {
 	_, release := s.f.holdRow(t, lockExecution, s.f.tenant, "X-1")
 
 	before := s.f.execution(t, "X-2")
+	weighed := func() api.RecordCargoLoaded {
+		c := s.f.load("load-weighed", "X-2", s.rev["X-2"], "L-M", 1, s.f.hoursIn(5))
+		c.GrossWeight, c.Volume = kgm(51), cmq(100)
+		return c
+	}
+	_, err := quickly(t, func(ctx context.Context) (api.Receipt, error) { return s.f.module.RecordCargoLoaded(ctx, weighed()) })
+	if !errors.Is(err, api.ErrConflict) || !strings.Contains(err.Error(), "X-1") {
+		t.Fatalf("a weighed load while the other container is busy: %v, want the conflict naming X-1", err)
+	}
+	after := s.f.execution(t, "X-2")
+	if after.Revision != before.Revision || len(after.Lines) != len(before.Lines) || len(after.Reversals) != len(before.Reversals) || len(after.Holds) != 0 ||
+		len(s.f.outboxTypes(t)) != events {
+		t.Fatalf("the refused command wrote: %+v, %d events (was %d)", after, len(s.f.outboxTypes(t)), events)
+	}
+	// by share, and an unload: container 1 is not needed
 	load := s.f.load("load-more", "X-2", s.rev["X-2"], "L-M", 1, s.f.hoursIn(5))
+	if _, err = quickly(t, func(ctx context.Context) (api.Receipt, error) { return s.f.module.RecordCargoLoaded(ctx, load) }); err != nil {
+		t.Fatalf("a load by share while the other container is busy: %v", err)
+	}
+	s.rev["X-2"]++
 	unload := api.RecordCargoUnloaded{CommandID: "unload-one", TenantID: s.f.tenant, ActorID: "ops-1", ExecutionID: "X-2", ExpectedRevision: s.rev["X-2"],
 		LineNo: line, Packs: 1, Reason: api.ReversalMisloaded, Evidence: evidence("tally", s.f.hoursIn(5)), OccurredAt: s.f.hoursIn(5)}
-	for name, run := range map[string]func() error{
-		"load": func() error {
-			_, err := quickly(t, func(ctx context.Context) (api.Receipt, error) { return s.f.module.RecordCargoLoaded(ctx, load) })
-			return err
-		},
-		"unload": func() error {
-			_, err := quickly(t, func(ctx context.Context) (api.Receipt, error) { return s.f.module.RecordCargoUnloaded(ctx, unload) })
-			return err
-		},
-	} {
-		if err := run(); !errors.Is(err, api.ErrConflict) || !strings.Contains(err.Error(), "X-1") {
-			t.Fatalf("%s while the other container is busy: %v, want the conflict naming X-1", name, err)
-		}
-		after := s.f.execution(t, "X-2")
-		if after.Revision != before.Revision || len(after.Lines) != len(before.Lines) || len(after.Reversals) != len(before.Reversals) || len(after.Holds) != 0 ||
-			len(s.f.outboxTypes(t)) != events {
-			t.Fatalf("%s: the refused command wrote: %+v, %d events (was %d)", name, after, len(s.f.outboxTypes(t)), events)
-		}
-		if got := s.f.execution(t, "X-1"); len(got.Holds) != 0 {
-			t.Fatalf("%s: container 1 holds %+v", name, got.Holds)
-		}
+	if _, err = quickly(t, func(ctx context.Context) (api.Receipt, error) { return s.f.module.RecordCargoUnloaded(ctx, unload) }); err != nil {
+		t.Fatalf("an unload while the other container is busy: %v", err)
+	}
+	s.rev["X-2"]++
+	if got := s.f.execution(t, "X-2"); got.Revision != before.Revision+2 || len(got.Holds) != 0 {
+		t.Fatalf("container 2 after the load and the unload: %+v", got)
 	}
 	release()
-	ok(t, before.Revision+1)(s.f.module.RecordCargoLoaded(context.Background(), load))
+	s.expect("after the load and the unload", figure{5, 251, 500}, map[int]figure{1: {4, 200, 400}, 2: {1, 51, 100}})
+	ok(t, s.rev["X-2"]+1)(s.f.module.RecordCargoLoaded(context.Background(), weighed()))
 	s.rev["X-2"]++
-	// The unload, after the load: its line is still there and the lock is free.
-	unload.ExpectedRevision = s.rev["X-2"]
-	ok(t, before.Revision+2)(s.f.module.RecordCargoUnloaded(context.Background(), unload))
-	s.rev["X-2"]++
-	s.expect("after the load and the unload", figure{5, 250, 500}, map[int]figure{1: {4, 200, 400}, 2: {1, 50, 100}})
+	s.expect("after the weighed load", figure{6, 301, 600}, map[int]figure{1: {4, 200, 400}, 2: {2, 101, 200}})
+	if got := s.f.execution(t, "X-1"); len(got.Holds) != 0 {
+		t.Fatalf("container 1 holds %+v", got.Holds)
+	}
 }
 
 // TestTwoLoadsOfOneLotQueuedBehindItsLock: two loads of one lot into the two containers, each queued behind a lock on
 // the lot's row held on a second connection, in each order. Each command holds its own execution row (and the house's
-// ledger) before it waits for the lot. A lot of 6 packs and 301 kg.
-//   - Neither container holds packs of the lot yet: the command that gets the lot first has no other stuffing to lock,
-//     commits, and the other, which sees its line, commits after it: 5 packs in container 1 and 1 in container 2 are
-//     301 x 5/6 = 250.83 and 50.17 kg, the floors 250 + 50 leave 1 kg for the larger remainder (.83): 251 + 50 kg,
-//     whichever container loaded first.
-//   - Each container holds 1 pack already, and takes 3 and 1 more: the command that gets the lot first needs the other
-//     container's lock, which the other command holds while it waits for the lot. It must not wait for it: it answers
-//     the conflict and writes nothing, the other commits, and the first, tried again, commits and sees the other's
-//     line: 4 and 2 packs complete the lot and take its 301 kg, 200.67 and 100.33, the floors 200 + 100 leave 1 kg for
-//     the larger remainder: 201 + 100 kg.
+// ledger) before it waits for the lot, and they get it in the order they queued. A lot of 6 packs and 301 kg. A line
+// takes its share when it is loaded (V2.141): the packs on board with it take the lot's measure in proportion, rounded
+// down, less what the lines on board carry already; the load that completes the lot takes what is left. So the kilo of
+// the rounding goes to the last load (until V2.141 the division was made again at every reading, 251 + 50 and 201 + 100
+// kg in either order).
+//   - Neither container holds packs of the lot yet, by share, 5 packs into container 1 and 1 into container 2. Container
+//     1 first: 301 x 5/6 = 250.83, 250 kg, then 51 kg. Container 2 first: 301 x 1/6 = 50.17, 50 kg, then 251 kg.
+//   - Each container holds 1 pack already (50 kg each: 301 x 1/6 = 50, 301 x 2/6 = 100 less 50), and takes 3 and 1 more
+//     by share: neither command needs the other's container, both commit. Container 1 first: 301 x 5/6 = 250 less 100,
+//     150 kg, then 301 - 250 = 51 kg: 200 + 101 kg. Container 2 first: 301 x 3/6 = 150 less 100, 50 kg, then 301 - 150 =
+//     151 kg: 201 + 100 kg.
+//   - The same with the 3 and the 1 pack weighed for themselves, at 150 and 51 kg: the command that gets the lot first
+//     needs the other container, whose line takes its share of the rest again, and the other command holds its row
+//     while it waits for the lot. It must not wait for it: it answers the conflict and writes nothing, the other
+//     commits, and the first, tried again, commits: the 2 apportioned packs take 301 - 201 = 100 kg, 50 each: 200 + 101
+//     kg in either order.
 func TestTwoLoadsOfOneLotQueuedBehindItsLock(t *testing.T) {
-	for _, prior := range []bool{false, true} {
+	for _, tc := range []struct{ prior, weighed bool }{{false, false}, {true, false}, {true, true}} {
+		prior := tc.prior
 		for _, order := range [][2]string{{"X-1", "X-2"}, {"X-2", "X-1"}} {
-			t.Run(fmt.Sprint("prior ", prior, ", ", order[0], " first"), func(t *testing.T) {
+			t.Run(fmt.Sprint("prior ", prior, ", weighed ", tc.weighed, ", ", order[0], " first"), func(t *testing.T) {
 				s := newSplitRun(t, 301, 600)
 				s.f.withoutRetry(t) // V2.84 retries the conflict itself (TestTwoLoadsOfOneLotRetryTheConflictThemselves)
 				s.open("X-1", 1)
@@ -498,7 +537,11 @@ func TestTwoLoadsOfOneLotQueuedBehindItsLock(t *testing.T) {
 					packs = map[string]int64{"X-1": 3, "X-2": 1}
 				}
 				cmd := func(x string) api.RecordCargoLoaded {
-					return s.f.load("load-"+x, x, s.rev[x], "L-M", packs[x], s.f.hoursIn(5))
+					c := s.f.load("load-"+x, x, s.rev[x], "L-M", packs[x], s.f.hoursIn(5))
+					if tc.weighed {
+						c.GrossWeight, c.Volume = kgm(map[string]int64{"X-1": 150, "X-2": 51}[x]), cmq(100*packs[x])
+					}
+					return c
 				}
 				revision := map[string]int64{"X-1": s.rev["X-1"], "X-2": s.rev["X-2"]}
 				pid, release := s.f.holdRow(t, `SELECT 1 FROM cargo_phy.cargo_lot WHERE tenant_id=$1 AND lot_id='L-M' FOR UPDATE`, s.f.tenant)
@@ -522,18 +565,30 @@ func TestTwoLoadsOfOneLotQueuedBehindItsLock(t *testing.T) {
 						t.Fatalf("%s: %v", x, err)
 					}
 				}
-				if want := map[bool]int{false: 0, true: 1}[prior]; len(failed) != want || len(committed) != 2-want {
+				if want := map[bool]int{false: 0, true: 1}[tc.weighed]; len(failed) != want || len(committed) != 2-want {
 					t.Fatalf("committed %v, conflict %v; want %d conflicts", committed, failed, want)
 				}
 				for _, x := range failed {
+					if x != order[0] {
+						t.Fatalf("%s answered the conflict; the first to get the lot, %s, was to", x, order[0])
+					}
+					// the other command left this container's line at the 50 kg it carried, its share still: not written
 					if got := s.f.execution(t, x); got.Revision != revision[x] || len(got.Holds) != 0 {
 						t.Fatalf("the refused load wrote: %+v", got)
 					}
 					ok(t, revision[x]+1)(s.f.module.RecordCargoLoaded(context.Background(), cmd(x)))
 				}
-				if prior {
+				first := order[0] == "X-1"
+				switch {
+				case tc.weighed:
+					s.expect("both loads committed", figure{6, 301, 600}, map[int]figure{1: {4, 200, 400}, 2: {2, 101, 200}})
+				case prior && first:
+					s.expect("both loads committed", figure{6, 301, 600}, map[int]figure{1: {4, 200, 400}, 2: {2, 101, 200}})
+				case prior:
 					s.expect("both loads committed", figure{6, 301, 600}, map[int]figure{1: {4, 201, 400}, 2: {2, 100, 200}})
-				} else {
+				case first:
+					s.expect("both loads committed", figure{6, 301, 600}, map[int]figure{1: {5, 250, 500}, 2: {1, 51, 100}})
+				default:
 					s.expect("both loads committed", figure{6, 301, 600}, map[int]figure{1: {5, 251, 500}, 2: {1, 50, 100}})
 				}
 				s.wantHeld("X-1", "")

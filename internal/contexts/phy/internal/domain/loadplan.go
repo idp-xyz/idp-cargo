@@ -214,9 +214,10 @@ type ConfirmedLot struct {
 //     house on a ULD of another line, blocks.
 //  4. Per house, never summed first: planned = on the booking's ULDs + loose + pending; any pending pack blocks.
 //  5. One weight basis, the cargo weight: a ULD counts its completion in force's weighed cargo weight, and one with
-//     cargo and no completion in force blocks (shown estimated); loose cargo its live lines' weight (a line apportioned
-//     from a measure that is no longer its lot's latest blocks); pending packs an estimate. Each line's load above its
-//     weight blocks with the excess; a line carrying cargo that states no weight blocks.
+//     cargo and no completion in force blocks (shown estimated); loose cargo its live lines' weight (since V2.141 a line
+//     carries its share of its lot's latest measure, taken again whenever the lot is measured: no line is at an older
+//     one); pending packs an estimate. Each line's load above its weight blocks with the excess; a line carrying cargo
+//     that states no weight blocks.
 //  6. Per line, ULDs of a type above what it confirms block; each ULD's weighed cargo and gross within the line's
 //     per-ULD limits for its type and deck in force (every deck while its position waits).
 //  7. Pieces and volume are hints, per line, over and under, each only when the line states it; so is a ULD whose lots'
@@ -643,9 +644,22 @@ func reworkedCargo(x *LoadExecution, linesGrams int64) int64 {
 			grams, seen = r.CargoKg*1000, r.ReversalsSeen
 		}
 	}
-	grams -= x.cameOffSince(seen)
+	// what came off the lines the weighing saw, as weighed; the lines loaded since by what they carry now, their own
+	// reversals in it already (the V2.141 review's L1: a line's figure in force is after its allotment's reversals)
+	for _, r := range x.state.Reversals[min(seen, len(x.state.Reversals)):] {
+		if r.LineNo > lines {
+			continue
+		}
+		w := r.GrossWeight
+		if r.Weighed != (kernel.Quantity{}) {
+			w = r.Weighed
+		}
+		g, _ := toGrams(w)
+		grams -= g
+	}
 	for _, l := range x.state.Lines[min(lines, len(x.state.Lines)):] {
-		g, _ := toGrams(l.GrossWeight)
+		_, w, _ := x.lineLive(l.No)
+		g, _ := toGrams(kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: w})
 		grams += g
 	}
 	return max(grams, 0)

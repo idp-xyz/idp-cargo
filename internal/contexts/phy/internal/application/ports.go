@@ -35,6 +35,7 @@ var (
 	ErrMissingDependency   = errors.New("phy application: required dependency missing")
 	ErrInvalidQuery        = errors.New("phy application: invalid query")
 	ErrUnknownShipment     = errors.New("phy application: FUL does not know the shipment")
+	ErrUnknownOperation    = errors.New("phy application: FUL records no such re-plan operation with this transfer as its step") // V2.141
 	ErrLocationRefused     = errors.New("phy application: the location reference data does not resolve the location for the transport mode")
 	ErrEquipmentRefused    = errors.New("phy application: PHY_EQUIPMENT_UNKNOWN: the equipment reference data does not know the type")
 	// ErrULDRefused is a ULD's limits refused (V2.121): a type the reference data does not know, or a booking's entries the
@@ -319,6 +320,8 @@ type ExecutionStore interface {
 	ByShipment(context.Context, phy.TenantID, phy.ShipmentID) ([]ExecutionRead, error)
 	WithLiveLot(context.Context, phy.TenantID, phy.CargoLotID) ([]phy.LoadExecutionID, error)
 	StuffingsWithLiveLot(context.Context, phy.TenantID, phy.CargoLotID) ([]phy.LoadExecutionID, error)
+	// HoldingLot returns every execution with live packs of the lot, whatever its kind and state (V2.141).
+	HoldingLot(context.Context, phy.TenantID, phy.CargoLotID) ([]phy.LoadExecutionID, error)
 	// WithLiveLots returns the executions in any state with live packs of any of the lots, by execution id.
 	WithLiveLots(context.Context, phy.TenantID, []phy.CargoLotID) ([]phy.LoadExecutionID, error)
 	// LockWithoutWaiting locks the executions FOR UPDATE and never waits for a lock another transaction holds: if any
@@ -364,6 +367,14 @@ type Authorization interface {
 // transactions; an unknown shipment is ErrUnknownShipment.
 type LoadIntents interface {
 	LoadIntent(ctx context.Context, tenant phy.TenantID, shipment phy.ShipmentID) (phy.LoadIntent, error)
+}
+
+// TransferOperations reads what FUL records of the re-plan operation a transfer names (V2.141; LT-5), outside PHY's
+// transactions: the operation whose transfer step, of the lot, is issued for the command. An operation that does not
+// exist, is not a re-plan with such a step issued for this command, or whose cut of the house or new shipment are not
+// done, is ErrUnknownOperation.
+type TransferOperations interface {
+	TransferOperation(ctx context.Context, tenant phy.TenantID, operationID, commandID string, lot phy.CargoLotID) (phy.TransferOperation, error)
 }
 
 // ResolvedLocation is a location resolved against the location reference data (F2): its UN/LOCODE, for AIR
@@ -717,7 +728,8 @@ func (d Deps) changeExecutionAlso(ctx context.Context, s Scope, commandID, hash 
 			return Receipt{}, nil, err
 		}
 		// a statement of a line's combinations, a correction and its review record no event (V2.139, V2.140)
-		if added := x.Added(); len(x.Pending()) > 0 || len(added.Stated) > 0 || len(added.Corrections) > 0 || len(added.ReviewedCorrections) > 0 {
+		if added := x.Added(); len(x.Pending()) > 0 || len(added.Stated) > 0 || len(added.Corrections) > 0 || len(added.ReviewedCorrections) > 0 ||
+			len(added.Allotted) > 0 {
 			x.Stamp(entered)
 			if revision, err = d.Executions.Save(txCtx, x, revision); err != nil {
 				return Receipt{}, nil, err
@@ -725,7 +737,7 @@ func (d Deps) changeExecutionAlso(ctx context.Context, s Scope, commandID, hash 
 		}
 		changed := group{x}
 		for _, o := range others {
-			if len(o.Execution.Pending()) == 0 {
+			if len(o.Execution.Pending()) == 0 && len(o.Execution.Added().Allotted) == 0 { // held, or re-apportioned (V2.141)
 				continue
 			}
 			o.Execution.Stamp(entered)

@@ -50,15 +50,12 @@ func (h ReceiveCargo) Handle(ctx context.Context, c ReceiveCargoCommand) (Receip
 				if st.ShipmentID != c.ShipmentID || st.Facility != c.Facility {
 					return 0, nil, fmt.Errorf("%w: lot %s holds %s at %s %s", phy.ErrInvalidLot, c.LotID, st.ShipmentID, st.Facility.Location.Code, st.Facility.Code)
 				}
-				watch, err := h.watchLimits(txCtx, c.Scope.TenantID, nil, l, nil, false)
-				if err != nil {
-					return 0, nil, err
-				}
+				// more packs received move nothing a container carries of the lot (V2.141): its lines take their share
+				// again when the lot is measured, so no stuffing is locked or checked here
 				if err = l.Receive(c.Line, c.Scope.ActorID, c.OccurredAt); err != nil {
 					return 0, nil, err
 				}
-				held, err := watch.hold(txCtx, c.Line.Evidence, c.Scope.ActorID, c.OccurredAt)
-				return len(l.State().Lines), held, err
+				return len(l.State().Lines), nil, nil
 			})
 	}
 	intent, err := h.Intents.LoadIntent(ctx, c.Scope.TenantID, c.ShipmentID)
@@ -164,26 +161,28 @@ func (h RecordCargoMeasurement) Handle(ctx context.Context, c RecordCargoMeasure
 					return Receipt{}, nil, fmt.Errorf("%w: the stuffings loading lot %s changed; try again", phy.ErrRetryable, c.LotID)
 				}
 			}
+			// the lot's lines on board take their share of the new measure (V2.141), before the limits are checked on it
+			allotted, err := h.reapportionLot(txCtx, tenant, l, executions, phy.AllotmentOfMeasurement, c.OccurredAt)
+			if err != nil {
+				return Receipt{}, nil, err
+			}
+			var held []ExecutionRead
 			if len(executions) > 0 {
 				all := make([]*phy.LoadExecution, len(executions))
 				for i, r := range executions {
 					all[i] = r.Execution
 				}
-				held, err := h.holdOverLimits(txCtx, tenant, consols, executions, all, l, c.Measurement.Evidence, c.Scope.ActorID, c.OccurredAt)
-				if err != nil {
+				if held, err = h.holdOverLimits(txCtx, tenant, consols, executions, all, l, c.Measurement.Evidence, c.Scope.ActorID, c.OccurredAt); err != nil {
 					return Receipt{}, nil, err
 				}
-				for _, r := range held {
-					r.Execution.Stamp(entered)
-					if _, err = h.Executions.Save(txCtx, r.Execution, r.Revision); err != nil {
-						return Receipt{}, nil, err
-					}
-					changed = append(changed, r.Execution)
-				}
 			}
+			// the lot first: an allotment is written with the measurement it is of
 			l.Stamp(entered)
-			revision, err = h.Lots.Save(txCtx, l, revision)
-			return Receipt{LotID: c.LotID, NewRevision: revision, ItemNo: len(l.State().Measurements)}, changed, err
+			if revision, err = h.Lots.Save(txCtx, l, revision); err != nil {
+				return Receipt{}, nil, err
+			}
+			saved, err := h.saveOnce(txCtx, entered, allotted, held)
+			return Receipt{LotID: c.LotID, NewRevision: revision, ItemNo: len(l.State().Measurements)}, append(changed, saved...), err
 		})
 	})
 }
@@ -613,21 +612,25 @@ type TransferLotPacksCommand struct {
 	Weighing         *phy.Measurement
 	LabelReference   string
 	Evidence         phy.Evidence
+	OperationID      string // since V2.141 (LT-5): the re-plan operation the transfer is a step of
 	OccurredAt       time.Time
 }
 
 // TransferLotPacks moves received packs that are not loaded from a house's lot to a new lot of another shipment FUL plans
 // (V2.128, 验收标准 八.7c: a re-plan's received cartons are not received again), read before PHY's transaction (T3). The
+// transfer names the re-plan operation it is a step of (V2.141; LT-5), which FUL is asked for, before the transaction
+// too: the cut of the house's plan it follows is that operation's, and an operation has one transfer. The
 // source lot is locked FOR UPDATE; a partial transfer changes its measure (DERIVED), so the stuffings loading or on hold
 // with live packs of it are then locked and checked, as a receipt does (see limits.go). The source is saved first (its
 // transfer row, which the new lot's first line and its DERIVED measurement name), then the new lot inserted.
 type TransferLotPacks struct {
 	Deps
-	Intents LoadIntents
+	Intents    LoadIntents
+	Operations TransferOperations
 }
 
 func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand) (Receipt, error) {
-	if h.Intents == nil {
+	if h.Intents == nil || h.Operations == nil {
 		return Receipt{}, ErrMissingDependency
 	}
 	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
@@ -635,6 +638,13 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		return stored, err
 	}
 	if err = h.authorizeLot(ctx, c.Scope, ActionTransferLotPacks, c.FromLotID); err != nil {
+		return Receipt{}, err
+	}
+	if c.OperationID == "" {
+		return Receipt{}, fmt.Errorf("%w: a transfer names the re-plan operation it is a step of", phy.ErrInvalidTransfer)
+	}
+	operation, err := h.Operations.TransferOperation(ctx, c.Scope.TenantID, c.OperationID, c.CommandID, c.FromLotID)
+	if err != nil {
 		return Receipt{}, err
 	}
 	intent, err := h.Intents.LoadIntent(ctx, c.Scope.TenantID, c.ToShipmentID)
@@ -662,7 +672,7 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		if revision != c.ExpectedRevision {
 			return Receipt{}, nil, phy.ErrConflict
 		}
-		watch, err := h.watchLimits(txCtx, tenant, nil, src, nil, false)
+		watch, err := h.watchLimits(txCtx, tenant, nil, src, nil, false, true)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
@@ -676,8 +686,15 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		}
 		dst, err := phy.TransferPacks(src, phy.LotTransferRequest{ToLotID: c.ToLotID, Intent: intent, Packs: c.Packs, Damaged: c.Damaged,
 			DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, Conditions: c.Conditions, PackageType: c.PackageType,
-			Weighing: c.Weighing, LabelReference: c.LabelReference, Evidence: c.Evidence, SourceIntent: source, SourceEntryPacks: entry}, loaded,
+			Weighing: c.Weighing, LabelReference: c.LabelReference, Evidence: c.Evidence, Operation: operation, SourceIntent: source,
+			SourceEntryPacks: entry}, loaded,
 			c.Scope.ActorID, c.OccurredAt)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		// the source's lines on board take their share of the measure the transfer derived (V2.141; LT-1), before the
+		// limits are checked on it
+		allotted, err := h.reapportionLot(txCtx, tenant, src, watch.others, phy.AllotmentOfMeasurement, c.OccurredAt)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
@@ -693,15 +710,11 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		if _, err = h.Lots.Insert(txCtx, dst); err != nil {
 			return Receipt{}, nil, err
 		}
-		changed := group{src, dst}
-		for _, o := range held {
-			o.Execution.Stamp(entered)
-			if _, err = h.Executions.Save(txCtx, o.Execution, o.Revision); err != nil {
-				return Receipt{}, nil, err
-			}
-			changed = append(changed, o.Execution)
+		saved, err := h.saveOnce(txCtx, entered, allotted, held)
+		if err != nil {
+			return Receipt{}, nil, err
 		}
-		return Receipt{LotID: c.FromLotID, NewRevision: revision, ItemNo: len(src.Transfers())}, changed, nil
+		return Receipt{LotID: c.FromLotID, NewRevision: revision, ItemNo: len(src.Transfers())}, append(group{src, dst}, saved...), nil
 	})
 }
 
@@ -768,9 +781,12 @@ func (r Reads) CheckTransfer(ctx context.Context, intents LoadIntents, c CheckLo
 		}
 	}
 	source.Scope.Packs = c.SourcePlanPacks
+	// the operation is the one the one-step is about to record (V2.141): it will cut this house for the new shipment
+	operation := phy.TransferOperation{ID: "TO-BE-RECORDED", Shipment: src.Shipment(), NewShipment: c.ToShipmentID, Lot: src.ID()}
 	_, err = phy.TransferPacks(src, phy.LotTransferRequest{ToLotID: c.ToLotID, Intent: target, Packs: c.Packs, Damaged: c.Damaged,
 		DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, Conditions: c.Conditions, PackageType: c.PackageType, Weighing: c.Weighing,
-		LabelReference: c.LabelReference, Evidence: c.Evidence, SourceIntent: source, SourceEntryPacks: entry}, loaded, c.Scope.ActorID, c.OccurredAt)
+		LabelReference: c.LabelReference, Evidence: c.Evidence, Operation: operation, SourceIntent: source, SourceEntryPacks: entry}, loaded,
+		c.Scope.ActorID, c.OccurredAt)
 	return err
 }
 

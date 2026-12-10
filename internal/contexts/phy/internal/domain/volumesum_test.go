@@ -103,7 +103,7 @@ func TestAHouseMeasureConvertsVolumesOfDifferentUnits(t *testing.T) {
 					t.Errorf("HouseMeasure %v, allotted %v", one, got)
 				}
 			}
-			grams, cubic, unchecked := x.unitCargo(l, AllotLots([]*LoadExecution{x}, l))
+			grams, cubic, unchecked := x.unitCargo(l, allotNow([]*LoadExecution{x}, l))
 			if grams != 300000 || cubic != tc.cm3s || unchecked != "" {
 				t.Errorf("the check reads %d g and %d cm3 (%q), want 300,000 g and %d cm3", grams, cubic, unchecked, tc.cm3s)
 			}
@@ -151,7 +151,7 @@ func TestAVolumeInAnUnconvertedUnitIsNeverAVolume(t *testing.T) {
 	if got := measureAllotted(x, []*LoadExecution{x}, l); got != (measure{6, kg(300), qty("XYZ", 5)}) {
 		t.Errorf("house = %v, want 6 packs, 300 KGM and 5 XYZ", got)
 	}
-	if _, _, unchecked := x.unitCargo(l, AllotLots([]*LoadExecution{x}, l)); unchecked != "XYZ" {
+	if _, _, unchecked := x.unitCargo(l, allotNow([]*LoadExecution{x}, l)); unchecked != "XYZ" {
 		t.Errorf("the check says %q, want the unit XYZ not converted", unchecked)
 	}
 }
@@ -192,7 +192,7 @@ func TestAHouseInOneVolumeUnitIsMeasuredAsBefore(t *testing.T) {
 		if gp, gw, gv := x.HouseMeasure("SH-1", all); (measure{gp, gw, gv}) != (measure{wp, ww, wv}) {
 			t.Fatalf("case %d (%s, %v): %v, before %v", i, unit, lines, measure{gp, gw, gv}, measure{wp, ww, wv})
 		}
-		if gp, gw, gv := x.HouseMeasureAllotted("SH-1", all, AllotLots([]*LoadExecution{x}, all)); (measure{gp, gw, gv}) != (measure{wp, ww, wv}) {
+		if gp, gw, gv := x.HouseMeasureAllotted("SH-1", all, allotNow([]*LoadExecution{x}, all)); (measure{gp, gw, gv}) != (measure{wp, ww, wv}) {
 			t.Fatalf("case %d allotted (%s, %v): %v, before %v", i, unit, lines, measure{gp, gw, gv}, measure{wp, ww, wv})
 		}
 	}
@@ -231,7 +231,7 @@ func TestTheLimitCheckReadsAnAllottedPartInTheUnitItIsGivenIn(t *testing.T) {
 		a := stuffedWith(t, "X-A", 1, []LoadLine{ownLine("L-V", 2, 100, qty("CMQ", 500001))})
 		b := stuffedWith(t, "X-B", 2, []LoadLine{apportionedLine("L-V", 4)})
 		all := []*LoadExecution{a, b}
-		allot := AllotLots(all, l)
+		allot := allotNow(all, l)
 		for x, want := range map[*LoadExecution]int64{a: 500001, b: 1499999} {
 			got, ok := x.CheckLimits(c, l, allot)
 			if !ok || !got.Checked || got.CargoCubicCm != want {
@@ -251,7 +251,7 @@ func TestTheLimitCheckReadsAnAllottedPartInTheUnitItIsGivenIn(t *testing.T) {
 		a := stuffedWith(t, "X-A", 1, []LoadLine{ownIn("KGM", "L-T", 2, 1000)})
 		b := stuffedWith(t, "X-B", 2, []LoadLine{apportionedLine("L-T", 4)})
 		all := []*LoadExecution{a, b}
-		allot := AllotLots(all, l)
+		allot := allotNow(all, l)
 		for x, want := range map[*LoadExecution]int64{a: 1000000, b: 2000000} {
 			got, ok := x.CheckLimits(c, l, allot)
 			if !ok || !got.Checked || got.CargoGrams != want {

@@ -67,6 +67,7 @@ type receiptLineRow struct {
 	EnteredAt   time.Time `json:"entered_at"`
 	TransferLot string    `json:"transfer_lot_id"`
 	TransferNo  int       `json:"transfer_no"`
+	Whole       *bool     `json:"transfer_whole"` // since V2.141
 }
 
 // conditionChangeRow is a lot_condition_change row (V2.138).
@@ -123,6 +124,7 @@ type lotTransferRow struct {
 	MeasurementNo  int       `json:"measurement_no"`
 	ScreeningNo    int       `json:"screening_no"`
 	LabelReference string    `json:"label_reference"`
+	OperationID    string    `json:"operation_id"` // since V2.141
 	TransferredBy  string    `json:"transferred_by"`
 	TransferredAt  time.Time `json:"transferred_at"`
 	EnteredAt      time.Time `json:"entered_at"`
@@ -246,13 +248,13 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 	for _, x := range lines {
 		st.Lines = append(st.Lines, phy.ReceiptLine{No: x.LineNo, Packs: x.Packs, PackageType: x.PackageType, Condition: phy.Condition(x.Condition),
 			Evidence: x.evidence(), By: x.ReceivedBy, At: utc(x.ReceivedAt), EnteredAt: utc(x.EnteredAt), TransferFrom: phy.CargoLotID(x.TransferLot),
-			TransferNo: x.TransferNo})
+			TransferNo: x.TransferNo, TransferWhole: x.Whole != nil && *x.Whole})
 	}
 	for _, x := range transfers {
 		st.Transfers = append(st.Transfers, phy.LotTransfer{No: x.TransferNo, ToLotID: phy.CargoLotID(x.ToLotID), ToShipmentID: phy.ShipmentID(x.ToShipmentID),
 			Packs: x.Packs, Damaged: x.Damaged, DamagedCondition: phy.Condition(x.DamagedAs), PackageType: x.PackageType, ReceiptLines: x.ReceiptLines, MeasurementNo: x.MeasurementNo,
 			ScreeningNo: x.ScreeningNo, LabelReference: x.LabelReference, Evidence: x.evidence(), By: x.TransferredBy, At: utc(x.TransferredAt),
-			EnteredAt: utc(x.EnteredAt)})
+			EnteredAt: utc(x.EnteredAt), OperationID: x.OperationID})
 		for _, p := range x.Conditions {
 			n := len(st.Transfers) - 1
 			st.Transfers[n].Conditions = append(st.Transfers[n].Conditions, phy.ConditionCount{Condition: phy.Condition(p.Condition), Packs: p.Packs})
@@ -367,13 +369,37 @@ func (s LotStore) Loaded(ctx context.Context, tenant phy.TenantID, id phy.CargoL
 	if err = rows.Err(); err != nil {
 		return phy.LotLoad{}, err
 	}
-	err = q.QueryRow(ctx, `WITH reversed AS (SELECT execution_id, line_no, sum(packs) AS packs, sum(gross_weight) AS weight, sum(volume) AS volume
-          FROM cargo_phy.reversal_line WHERE tenant_id=$1 GROUP BY execution_id, line_no)
-      SELECT coalesce(sum(l.packs - coalesce(r.packs, 0)), 0)::bigint, coalesce(sum(l.gross_weight - coalesce(r.weight, 0)), 0)::bigint,
-        coalesce(sum(CASE WHEN l.volume_unit = $3 THEN l.volume - coalesce(r.volume, 0) END), 0)::bigint
-      FROM cargo_phy.load_line l LEFT JOIN reversed r ON r.execution_id=l.execution_id AND r.line_no=l.line_no
-      WHERE l.tenant_id=$1 AND l.lot_id=$2`, string(tenant), string(id), string(volumeUnit)).Scan(&load.Packs, &load.GrossWeight, &load.Volume)
-	return load, err
+	// by the figures the lines carry now (V2.141: cargo_phy.load_line_now), line by line, each in its own unit, those
+	// measured for themselves apart from those apportioned from the lot's measure
+	lines, err := q.Query(ctx, `SELECT l.basis, n.packs, n.gross_weight_unit, n.gross_weight, coalesce(n.volume_unit, ''), coalesce(n.volume, 0)
+      FROM cargo_phy.load_line l, cargo_phy.load_line_now(l.tenant_id, l.execution_id, l.line_no) n
+      WHERE l.tenant_id=$1 AND l.lot_id=$2 AND n.packs > 0 ORDER BY l.execution_id, l.line_no`, string(tenant), string(id))
+	if err != nil {
+		return phy.LotLoad{}, err
+	}
+	defer lines.Close()
+	load.Measured, load.Apportioned = []phy.LineFigure{}, []phy.LineFigure{}
+	for lines.Next() {
+		var basis, weightUnit, unit string
+		var packs, weight, volume int64
+		if err = lines.Scan(&basis, &packs, &weightUnit, &weight, &unit, &volume); err != nil {
+			return phy.LotLoad{}, err
+		}
+		f := phy.LineFigure{GrossWeight: quantity(weightUnit, weight), Volume: quantity(unit, volume)}
+		load.Packs, load.GrossWeight = load.Packs+packs, load.GrossWeight+weight
+		if unit == string(volumeUnit) {
+			load.Volume += volume
+		}
+		if basis != string(phy.BasisApportioned) {
+			load.MeasuredPacks, load.MeasuredGrossWeight, load.Measured = load.MeasuredPacks+packs, load.MeasuredGrossWeight+weight, append(load.Measured, f)
+			if unit == string(volumeUnit) {
+				load.MeasuredVolume += volume
+			}
+			continue
+		}
+		load.Apportioned = append(load.Apportioned, f)
+	}
+	return load, lines.Err()
 }
 
 // LockShipments locks the shipments' lots FOR SHARE, in lot order, so that no discrepancy opens meanwhile.
@@ -618,10 +644,10 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 		ev := x.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.lot_transfer (tenant_id,lot_id,transfer_no,to_lot_id,to_shipment_id,packs,label_reference,
             evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,transferred_by,transferred_at,entered_at,damaged_packs,damaged_condition,package_type,
-            receipt_lines,measurement_no,screening_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+            receipt_lines,measurement_no,screening_no,operation_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
 			tenant, lot, x.No, string(x.ToLotID), string(x.ToShipmentID), x.Packs, x.LabelReference, ev.Source, ev.Reference, orNull(ev.SHA256),
 			ev.OccurredAt, x.By, x.At, x.EnteredAt, x.Damaged, orNull(string(x.DamagedCondition)), x.PackageType, x.ReceiptLines, orNull(x.MeasurementNo),
-			orNull(x.ScreeningNo)); err != nil {
+			orNull(x.ScreeningNo), orNull(x.OperationID)); err != nil {
 			return err
 		}
 		for _, p := range x.Conditions { // since V2.139, by combination
@@ -634,10 +660,10 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 	for _, x := range lines {
 		ev := x.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.receipt_line (tenant_id,lot_id,line_no,packs,package_type,condition,evidence_source,
-            evidence_reference,evidence_sha256,evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+            evidence_reference,evidence_sha256,evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no,transfer_whole)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			tenant, lot, x.No, x.Packs, x.PackageType, string(x.Condition), ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At,
-			x.EnteredAt, orNull(string(x.TransferFrom)), orNull(x.TransferNo)); err != nil {
+			x.EnteredAt, orNull(string(x.TransferFrom)), orNull(x.TransferNo), wholeOrNull(x)); err != nil {
 			return err
 		}
 	}
@@ -722,4 +748,12 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 		}
 	}
 	return nil
+}
+
+// wholeOrNull is a transfer line's transfer_whole, NULL for a physical receipt.
+func wholeOrNull(x phy.ReceiptLine) any {
+	if !x.Transferred() {
+		return nil
+	}
+	return x.TransferWhole
 }
