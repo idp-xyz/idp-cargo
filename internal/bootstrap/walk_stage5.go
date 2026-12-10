@@ -161,6 +161,23 @@ func (w *Walk) stage5Scenario1() {
 	// 八.8 3: the PMC's line, apportioned, keeps its ULD
 	w.refused("板费分摊之后不能改成整票费用", fin, pool+"/costs/1/revise", "GET "+pool, M{"expected_version": 1, "value": M{"amount": jcny(240_000)},
 		"reason": "to close the pool", "move_to_load_unit": true, "load_unit_no": 0, "occurred_at": w.hours(21)}, 422)
+
+	// V2.140 (the owner's twentieth decision 4, twenty-second decision 1): at destination one of HU1's cartons on the PMC is
+	// found wet; the change names the PMC's line and says it was found after the hand-over
+	lot := "/v1/cargo-lots/L-HU1"
+	w.refused("板上只有 8 件完好，不能记 9 件受潮", ops, lot+"/condition-changes", "GET "+lot, M{"packs": 9, "from": "GOOD", "to": "WET",
+		"found_at": "JFK, on arrival", "evidence": evidenceAt("JFK-HANDLER", "IRR-U1", w.hours(22)), "execution_id": "X-U1", "line_no": 1,
+		"occurred_at": w.hours(22)}, 422)
+	w.post(ops, lot+"/condition-changes", "GET "+lot, M{"packs": 1, "from": "GOOD", "to": "WET", "found_at": "JFK, on arrival",
+		"evidence": evidenceAt("JFK-HANDLER", "IRR-U1", w.hours(22)), "execution_id": "X-U1", "line_no": 1, "occurred_at": w.hours(22)})
+	changes := items(w.get(ops, lot), "condition_changes")
+	var onLine []string
+	for _, c := range items(w.get(ops, x), "lines", 0, "conditions") {
+		onLine = append(onLine, fmt.Sprintf("%v %v", dig(c, "condition"), dig(c, "packs")))
+	}
+	w.check("交板后在目的港发现板上 1 件受潮：记在这块板的这条行上，标明是交接后发现的", len(changes) == 1 && dig(changes[0], "execution_id") == "X-U1" &&
+		number(changes[0], "line_no") == 1 && dig(changes[0], "found_after_hand_over") == true && strings.Join(onLine, ", ") == "GOOD 7, WET 1",
+		"%v %v", changes, onLine)
 }
 
 // Scenario 2 (V2.133, 验收标准_阶段5之后_重开对账 R3, R8): C-R1 books one PMC; HR1's 4 cartons (200 kg) and HR2's 2
