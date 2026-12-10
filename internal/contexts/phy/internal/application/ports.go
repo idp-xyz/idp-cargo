@@ -695,7 +695,7 @@ func (d Deps) changeExecutionAlso(ctx context.Context, s Scope, commandID, hash 
 		if err != nil {
 			return Receipt{}, nil, err
 		}
-		if len(x.Pending()) > 0 {
+		if len(x.Pending()) > 0 || len(x.Added().Stated) > 0 { // a statement of a line's combination records no event (V2.139)
 			x.Stamp(entered)
 			if revision, err = d.Executions.Save(txCtx, x, revision); err != nil {
 				return Receipt{}, nil, err

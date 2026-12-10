@@ -204,6 +204,9 @@ CREATE CONSTRAINT TRIGGER load_line_statement_loads AFTER INSERT ON cargo_phy.lo
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_lot_condition_loads();
 CREATE CONSTRAINT TRIGGER lot_transfer_condition_loads AFTER INSERT ON cargo_phy.lot_transfer_condition DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_lot_condition_loads();
+-- a transfer's combinations, whenever written, match its lines (named to fire before the count and load checks)
+CREATE CONSTRAINT TRIGGER lot_transfer_condition_check AFTER INSERT ON cargo_phy.lot_transfer_condition DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_lot_transfer();
 CREATE CONSTRAINT TRIGGER lot_transfer_condition_row_packs AFTER INSERT ON cargo_phy.lot_transfer_condition DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_lot_condition_packs();
 CREATE CONSTRAINT TRIGGER lot_transfer_loads AFTER INSERT ON cargo_phy.lot_transfer DEFERRABLE INITIALLY DEFERRED
