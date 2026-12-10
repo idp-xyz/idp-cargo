@@ -16,6 +16,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/adapters/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/internal/domain"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // V2.139 (验收标准_阶段5收尾_状况组合.md 三 7; the owner, 2026-12-10): the rules written both in PHY's domain and in the
@@ -100,9 +101,11 @@ func deref[T any](p *T) T {
 // V2.139 (三 7; the review's M4): the same inputs to PHY's domain and to the database, each accepting or refusing alike.
 // L-1 holds GOOD 4 (2 loaded on X-1, stating so), DAMAGED 2, WET 1 and DAMAGED+WET 1; L-2 holds GOOD 4 and WET 1, 3 of its
 // packs loaded on X-1's line 2, which states no combination (written so by the migrator, as lines loaded before V2.139
-// are). Each candidate transfer, change of condition in effect, statement and load is asked of the domain, which records
-// nothing (the transfer's pre-check; the others on objects read from the store), and written raw to the database in a
-// transaction whose deferred checks are run, then rolled back.
+// are); L-3 holds GOOD 2 and WET 3, 2 good and 1 wet of them on X-1's line 3 (loaded good, one found wet on board:
+// V2.140). Each candidate transfer, change of condition in effect (on board too), statement (by combination too), load,
+// unload by combination and confirmed correction is asked of the domain, which records nothing (the transfer's
+// pre-check; the others on objects read from the store), and written raw to the database in a transaction whose deferred
+// checks are run, then rolled back.
 func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -143,6 +146,15 @@ func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
 	}
 	ok(t, 2)(f.module.RecordConditionChange(ctx, api.RecordConditionChange{CommandID: "wet-2", TenantID: f.tenant, ActorID: "wh-1", LotID: "L-2",
 		ExpectedRevision: 1, Packs: 1, From: api.ConditionGood, To: "WET", FoundAt: "WH-1", Evidence: evidence("wet-2", at), OccurredAt: at}))
+	// L-3 (V2.140): 3 good and 2 wet received, the 3 good on line 3, one of them found wet on board
+	f.ful.replan("SH-3", 5)
+	ok(t, 1)(f.module.AttachHouse(ctx, f.attach("attach-SH-3", "C-1", "SH-3", 0)))
+	ok(t, 1)(f.module.ReceiveCargo(ctx, f.receive("rcv-3", "L-3", "SH-3", 0, 3, api.ConditionGood, at)))
+	ok(t, 2)(f.module.ReceiveCargo(ctx, f.receive("rcv-3w", "L-3", "SH-3", 1, 2, "WET", at)))
+	ok(t, 5)(f.module.RecordCargoLoaded(ctx, load("load-3", 4, "L-3", 3, api.ConditionGood)))
+	ok(t, 3)(f.module.RecordConditionChange(ctx, api.RecordConditionChange{CommandID: "wet-3", TenantID: f.tenant, ActorID: "wh-1", LotID: "L-3",
+		ExpectedRevision: 2, Packs: 1, From: api.ConditionGood, To: "WET", FoundAt: "PVG terminal", Evidence: evidence("wet-3", at), OccurredAt: at,
+		ExecutionID: "X-1", LineNo: 3}))
 
 	tenant, late := domain.TenantID(f.tenant), at.Add(time.Hour)
 	ev := domain.Evidence{Source: "WMS", Reference: "CMP-1", OccurredAt: late}
@@ -197,10 +209,47 @@ func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
 		}
 		return x
 	}
-	stateAsked := func(c string) func(context.Context) error {
+	parts := func(in []api.ConditionCount) []domain.ConditionCount {
+		var out []domain.ConditionCount
+		for _, p := range in {
+			out = append(out, domain.ConditionCount{Condition: domain.Condition(p.Condition), Packs: p.Packs})
+		}
+		return out
+	}
+	statedAsked := func(in ...api.ConditionCount) func(context.Context) error {
 		return func(ctx context.Context) error {
 			l, loaded := read(ctx, "L-2")
-			return execution(ctx).StateLineCondition(2, []domain.ConditionCount{{Condition: domain.Condition(c), Packs: 3}}, l, loaded, "ops-1", late)
+			return execution(ctx).StateLineCondition(2, parts(in), l, loaded, "ops-1", late)
+		}
+	}
+	stateAsked := func(c string) func(context.Context) error {
+		return statedAsked(api.ConditionCount{Condition: c, Packs: 3})
+	}
+	// V2.140: a change of condition on board, an unload naming combinations, a correction confirmed by another person
+	boardAsked := func(lot string, line int, packs int64, from, to string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			l, _ := read(ctx, lot)
+			_, err := l.RecordConditionChangeOnBoard(packs, domain.Condition(from), domain.Condition(to), "PVG terminal", ev, domain.LineHolds{
+				ExecutionID: "X-1", LineNo: line, LotID: l.ID(), Packs: execution(ctx).LineHolds(line, domain.Condition(from))}, "wh-1", late)
+			return err
+		}
+	}
+	lotOf := map[int]string{1: "L-1", 2: "L-2", 3: "L-3"}
+	unloadAsked := func(line int, packs int64, in ...api.ConditionCount) func(context.Context) error {
+		return func(ctx context.Context) error {
+			l, _ := read(ctx, lotOf[line])
+			return execution(ctx).UnloadNaming(parts(in), line, packs, kernel.Quantity{}, domain.WeighingTolerance{}, domain.ReversalMisloaded, ev, l, "ops-1", late)
+		}
+	}
+	correctedAsked := func(line int, packs int64, from, to string) func(context.Context) error {
+		return func(ctx context.Context) error {
+			l, loaded := read(ctx, lotOf[line])
+			x := execution(ctx)
+			no, err := x.CorrectLineCondition(line, packs, domain.Condition(from), domain.Condition(to), "counted again", l, loaded, "ops-1", late)
+			if err != nil {
+				return err
+			}
+			return x.ReviewLineCorrection(no, true, "", l, loaded, "ops-2", late)
 		}
 	}
 	loadAsked := func(lot string, packs int64, c string) func(context.Context) error {
@@ -229,9 +278,36 @@ func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
             evidence_source,evidence_reference,evidence_occurred_at,recorded_by,recorded_at,entered_at) VALUES ($1,'%s',%d,%d,'%s','%s','WH-1','WMS','RAW',
             now(),'wh-1',now(),now())`, lot, no, packs, from, to)}
 	}
-	statementRow := func(c string) []string {
-		return []string{fmt.Sprintf(`INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,packs,stated_by,stated_at,entered_at)
-            VALUES ($1,'X-1',2,'%s',3,'ops-1',now(),now())`, c)}
+	statedRows := func(in ...api.ConditionCount) []string {
+		var out []string
+		for _, p := range in {
+			out = append(out, fmt.Sprintf(`INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,packs,stated_by,stated_at,
+                entered_at) VALUES ($1,'X-1',2,'%s',%d,'ops-1',now(),'2026-12-10T00:00:00Z')`, p.Condition, p.Packs))
+		}
+		return out
+	}
+	statementRow := func(c string) []string { return statedRows(api.ConditionCount{Condition: c, Packs: 3}) }
+	bump := `UPDATE cargo_phy.load_execution SET revision = revision + 1 WHERE tenant_id = $1 AND execution_id = 'X-1'`
+	boardRow := func(lot string, no, line int, packs int64, from, to string) []string {
+		return []string{fmt.Sprintf(`INSERT INTO cargo_phy.lot_condition_change (tenant_id,lot_id,change_no,packs,from_condition,to_condition,found_at,
+            evidence_source,evidence_reference,evidence_occurred_at,recorded_by,recorded_at,entered_at,execution_id,line_no,found_after_handover)
+            VALUES ($1,'%s',%d,%d,'%s','%s','PVG terminal','WMS','RAW',now(),'wh-1',now(),now(),'X-1',%d,false)`, lot, no, packs, from, to, line)}
+	}
+	unloadRows := func(line int, packs int64, in ...api.ConditionCount) []string {
+		out := []string{bump, fmt.Sprintf(`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,
+            evidence_source,evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-1',1,%d,%d,%d,'MISLOADED','WMS','RAW',
+            now(),'ops-1',now(),now())`, line, packs, 50*packs)}
+		for _, p := range in {
+			out = append(out, fmt.Sprintf(`INSERT INTO cargo_phy.reversal_line_condition (tenant_id,execution_id,reversal_no,condition,packs)
+                VALUES ($1,'X-1',1,'%s',%d) ON CONFLICT DO NOTHING`, p.Condition, p.Packs))
+		}
+		return out
+	}
+	correctedRows := func(line int, packs int64, from, to string) []string {
+		return []string{bump, fmt.Sprintf(`INSERT INTO cargo_phy.load_line_correction (tenant_id,execution_id,correction_no,line_no,packs,from_condition,
+            to_condition,reason,recorded_by,recorded_at,entered_at) VALUES ($1,'X-1',1,%d,%d,'%s','%s','counted again','ops-1',now(),now())`, line, packs,
+			from, to), `UPDATE cargo_phy.load_line_correction SET reviewed_by='ops-2',reviewed_at=now(),review_entered_at=now(),rejected=false
+            WHERE tenant_id=$1 AND execution_id='X-1' AND correction_no=1`}
 	}
 	loadRow := func(lot string, packs int64, c string) []string {
 		condition := "NULL"
@@ -240,7 +316,7 @@ func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
 		}
 		return []string{`UPDATE cargo_phy.load_execution SET revision = revision + 1 WHERE tenant_id = $1 AND execution_id = 'X-1'`,
 			fmt.Sprintf(`INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,gross_weight_unit,
-            gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition) SELECT tenant_id,execution_id,3,
+            gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition) SELECT tenant_id,execution_id,4,
             consolidation_id,shipment_id,lot_id,entry_no,%d,gross_weight_unit,%d,'MEASURED',evidence_source,'RAW',evidence_occurred_at,loaded_by,now(),now(),%s
             FROM cargo_phy.load_line WHERE tenant_id = $1 AND execution_id = 'X-1' AND lot_id = '%s'`, packs, 50*packs, condition, lot)}
 	}
@@ -271,7 +347,8 @@ func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
 	c := func(condition string, packs int64) api.ConditionCount {
 		return api.ConditionCount{Condition: condition, Packs: packs}
 	}
-	counts := "lot_condition_packs lot_condition_loads lot_condition_unstated_loads"
+	counts := "lot_condition_packs lot_condition_loads lot_condition_unstated_loads load_line_conditions_whole lot_condition_change_line " +
+		"reversal_line_condition_stated load_line_condition_unstated"
 	accepted := 0
 	for _, tc := range []struct {
 		name    string
@@ -310,6 +387,30 @@ func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
 		{"L-2: the wet one loaded, a line stating none", loadAsked("L-2", 1, "WET"), loadRow("L-2", 1, "WET"), counts},
 		{"L-2: 2 wet loaded, 1 held", loadAsked("L-2", 2, "WET"), loadRow("L-2", 2, "WET"), counts},
 		{"L-2: 2 good loaded, a line stating none", loadAsked("L-2", 2, "GOOD"), loadRow("L-2", 2, "GOOD"), counts},
+		// V2.140: line 1 holds GOOD 2 of L-1; line 2 states none (L-2); line 3 holds GOOD 2 and WET 1 of L-3 (GOOD 2, WET 3)
+		{"X-1/2 stated 2 good and the wet one", statedAsked(c("GOOD", 2), c("WET", 1)), statedRows(c("GOOD", 2), c("WET", 1)), counts},
+		{"X-1/2 stated 1 good and 2 wet, 1 held", statedAsked(c("GOOD", 1), c("WET", 2)), statedRows(c("GOOD", 1), c("WET", 2)), counts},
+		{"X-1/2 stated of 2 of its 3 packs", statedAsked(c("GOOD", 2)), statedRows(c("GOOD", 2)), counts},
+		{"X-1/1: 2 good found wet on board", boardAsked("L-1", 1, 2, "GOOD", "WET"), boardRow("L-1", 1, 1, 2, "GOOD", "WET"), counts},
+		{"X-1/1: 3 good found wet on board, the line holds 2", boardAsked("L-1", 1, 3, "GOOD", "WET"), boardRow("L-1", 1, 1, 3, "GOOD", "WET"), counts},
+		{"X-1/1: a wet one found damaged too on board, the line holds none", boardAsked("L-1", 1, 1, "WET", "DAMAGED+WET"),
+			boardRow("L-1", 1, 1, 1, "WET", "DAMAGED+WET"), counts},
+		{"X-1/2: a good one found wet on board, the line stating none", boardAsked("L-2", 2, 1, "GOOD", "WET"), boardRow("L-2", 2, 2, 1, "GOOD", "WET"),
+			counts},
+		{"X-1/1: a pack off a line of one combination", unloadAsked(1, 1), unloadRows(1, 1), counts},
+		{"X-1/1: a pack off named wet, the line holds none", unloadAsked(1, 1, c("WET", 1)), unloadRows(1, 1, c("WET", 1)), counts},
+		{"X-1/3: 2 packs off a line of two combinations, none named", unloadAsked(3, 2), unloadRows(3, 2), counts},
+		{"X-1/3: 2 packs off, a good and the wet one", unloadAsked(3, 2, c("GOOD", 1), c("WET", 1)), unloadRows(3, 2, c("GOOD", 1), c("WET", 1)), counts},
+		{"X-1/3: 2 packs off named wet, the line holds 1", unloadAsked(3, 2, c("WET", 2)), unloadRows(3, 2, c("WET", 2)), counts},
+		{"X-1/3: the whole line off", unloadAsked(3, 3), unloadRows(3, 3), counts},
+		{"X-1/2: a pack off a line stating none, named good", unloadAsked(2, 1, c("GOOD", 1)), unloadRows(2, 1, c("GOOD", 1)), counts},
+		{"X-1/3: a good one corrected to wet", correctedAsked(3, 1, "GOOD", "WET"), correctedRows(3, 1, "GOOD", "WET"), counts},
+		{"X-1/3: 2 good corrected to wet, the lot holding 3", correctedAsked(3, 2, "GOOD", "WET"), correctedRows(3, 2, "GOOD", "WET"), counts},
+		{"X-1/3: 2 wet corrected to good, the line holds 1", correctedAsked(3, 2, "WET", "GOOD"), correctedRows(3, 2, "WET", "GOOD"), counts},
+		{"X-1/3: a good one corrected to damaged, the lot holding none", correctedAsked(3, 1, "GOOD", "DAMAGED"), correctedRows(3, 1, "GOOD", "DAMAGED"),
+			counts},
+		{"X-1/2: a correction of a line stating none", correctedAsked(2, 1, "GOOD", "WET"), correctedRows(2, 1, "GOOD", "WET"),
+			counts + " load_line_correction_stated"},
 	} {
 		d, db := domainSays(tc.domain), databaseSays(tc.raw)
 		if d != nil && !errors.Is(d, api.ErrRejected) && !isDomainRefusal(d) {
@@ -329,8 +430,8 @@ func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
 			accepted++
 		}
 	}
-	if accepted != 12 {
-		t.Fatalf("the domain accepted %d of the candidates, want 12", accepted)
+	if accepted != 19 {
+		t.Fatalf("the domain accepted %d of the candidates, want 19", accepted)
 	}
 
 	// past PHY, transfers whose lines are not what they record (the review's H1, L2, L3)
