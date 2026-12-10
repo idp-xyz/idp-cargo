@@ -200,6 +200,23 @@ func TestTheOwnersTwoBoxesRunThroughTheAPIAlone(t *testing.T) {
 		"cost": M{"party_id": "line-1", "amount": jcny(30_000)}, "reason": "storage of box B until EVER GLORY", "occurred_at": time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)})
 	preview := f.post(fin, "/v1/fin/pools/P-1/previews", "GET /v1/fin/pools/P-1", M{"line_nos": []int{4}, "occurred_at": time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)})
 	f.post(manager, fmt.Sprintf("/v1/fin/pools/P-1/previews/%v/submit", preview["version"]), "GET /v1/fin/pools/P-1", M{"occurred_at": time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)})
+	// V2.137: the release requests' routes read the line and the request from the path: a sea pool's line needs no second
+	// person, and the pool has no release request 1
+	at := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
+	for _, c := range []struct {
+		path, says string
+		body       M
+	}{
+		{"/v1/fin/pools/P-1/costs/4/release-requests", "cost line 4 needs no confirmation", M{"expected_version": 1, "reason": "the line waived it", "occurred_at": at}},
+		{"/v1/fin/pools/P-1/release-requests/1/confirm", "no release request 1", M{"occurred_at": at}},
+	} {
+		f.keys++
+		raw, _ := json.Marshal(c.body)
+		r := f.c.do("POST", c.path, fin, string(raw), "Idempotency-Key", fmt.Sprintf("k-%d", f.keys), "If-Match", f.etag(fin, "/v1/fin/pools/P-1"))
+		if r.status < 400 || r.status >= 500 || !strings.Contains(fmt.Sprint(r.body), c.says) {
+			f.t.Fatalf("%s: %d %v", c.path, r.status, r.body)
+		}
+	}
 	f.bears("after the roll", map[string]int64{"H01": 106_000, "H02": 156_000, "H03": 56_000, "H04": 186_000, "H05": 96_000})
 	var revenue, cost int64
 	for _, h := range houses {
