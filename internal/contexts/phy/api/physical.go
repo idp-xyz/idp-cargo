@@ -786,8 +786,16 @@ const (
 	ConditionChangeRejected       = "REJECTED"
 )
 
-// LoadLine is one immutable line of a lot's packs tendered under a house's membership entry; LivePacks,
-// LiveGrossWeight and LiveVolume are what its reversals leave.
+// LoadLine is one line of a lot's packs tendered under a house's membership entry. Packs, GrossWeight, Volume and
+// MeasurementNo are what it was loaded with and never change. LivePacks, LiveGrossWeight and LiveVolume are what it
+// carries now: the one figure every reader takes (a ULD's expected gross and its weighing, the load plan, the cost
+// basis, the packing list, the limits).
+//
+// Since V2.141 a line apportioned from its lot's measure takes its share when it is loaded and again only when what is
+// known of its lot's weight changes: the lot is measured again, a transfer out of the lot derives its measure, or packs
+// of the lot are loaded weighed for themselves. Allotments are those re-apportionments, in order, the last in force;
+// none for a line still at what it was loaded with. Another execution's unload, take-back or load by share, and a
+// receipt of more packs, do not change a line.
 type LoadLine struct {
 	LineNo        int
 	ShipmentID    string
@@ -797,7 +805,9 @@ type LoadLine struct {
 	GrossWeight   kernel.Quantity
 	Volume        kernel.Quantity
 	Basis         string // MEASURED or APPORTIONED
-	MeasurementNo int    // the lot's measurement version apportioned from
+	MeasurementNo int    // the lot's measurement version apportioned from when it was loaded
+	// Allotments (since V2.141): see above.
+	Allotments []LineAllotment `json:",omitempty"`
 	// Condition (since V2.139) is the combination its packs on board are in, when they are in one; Conditions (since
 	// V2.140) are its packs on board by combination. Both empty for an older line none was stated for.
 	Condition  string           `json:",omitempty"`
@@ -811,6 +821,24 @@ type LoadLine struct {
 	Evidence          Evidence
 	LoadedAt          time.Time
 	EnteredAt         time.Time
+}
+
+// Causes of a line's re-apportionment (V2.141).
+const (
+	AllotmentOfMeasurement = "MEASUREMENT"  // its lot measured again, or a transfer out of it deriving its measure
+	AllotmentOfWeighedLine = "WEIGHED_LINE" // packs of its lot loaded weighed for themselves
+)
+
+// LineAllotment is one re-apportionment of a load line (V2.141): the measurement version of its lot it took its share
+// of, why, and the weight and volume of its packs on board then.
+type LineAllotment struct {
+	AllotmentNo   int
+	MeasurementNo int
+	Cause         string
+	GrossWeight   kernel.Quantity
+	Volume        kernel.Quantity `json:",omitzero"`
+	AllottedAt    time.Time
+	EnteredAt     time.Time
 }
 
 // Reversal reverses packs of a load line.

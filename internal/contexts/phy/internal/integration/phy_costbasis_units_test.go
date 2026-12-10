@@ -233,9 +233,11 @@ func TestTheCostBasisShowsEachHouseInEachUnit(t *testing.T) {
 			t.Fatalf("unit 2 after %s: %+v, want revision %d", name, u, revision[2])
 		}
 	}
+	// the pack unloaded takes half its line's 267 kg and 666,667 cm3 rounded down, the line keeps 134 kg and 333,334
+	// cm3 (V2.141; until then the 5 packs on board were divided again: 133 kg and 333,333 cm3)
 	unload("unload-1", 1)
 	check("one pack of C out of unit 2", map[string][]entry{"SH-A": {{1, 6, 312, 800_000}}, "SH-B": {{2, 6, 288, 200_000}},
-		"SH-C": {{1, 4, 533, 1_333_333}, {2, 1, 133, 333_333}}})
+		"SH-C": {{1, 4, 533, 1_333_333}, {2, 1, 134, 333_334}}})
 	unload("unload-2", 1)
 	check("all of C out of unit 2", map[string][]entry{"SH-A": {{1, 6, 312, 800_000}}, "SH-B": {{2, 6, 288, 200_000}},
 		"SH-C": {{1, 4, 533, 1_333_333}}})
@@ -382,13 +384,14 @@ func TestAUnitsPackingListHasADigestOfWhatItHolds(t *testing.T) {
 	}
 }
 
-// TestAPackingListChangesWithoutTheStuffingRevisionMoving shows why the digest exists: a lot measured again after the
-// seal, and more packs received of a lot after some were loaded, change what a unit holds as the cost basis reads it
-// without moving the stuffing's revision. The digest moves.
-func TestAPackingListChangesWithoutTheStuffingRevisionMoving(t *testing.T) {
+// TestAPackingListMovesWithItsStuffingsRecord: until V2.141 a lot measured again after the seal, and more packs
+// received of a lot after some were loaded, changed what a unit holds as the cost basis reads it without moving the
+// stuffing's revision, and only the digest told. Since V2.141 a line carries its share: a measurement writes it on the
+// line, so the stuffing's revision moves with the digest, and a receipt changes neither.
+func TestAPackingListMovesWithItsStuffingsRecord(t *testing.T) {
 	ctx := context.Background()
 	// A's lot (6 packs, 312 kg and 800,000 cm3) is loaded whole into unit 1 and the container sealed (revision 4: open,
-	// start, one load, the seal); A is measured again at 360 kg: the lot's own record moves, the stuffing's does not.
+	// start, one load, the seal); A is measured again at 360 kg: its line takes the new measure, the stuffing is at 5.
 	f := threeHousesInTwoUnits(t)
 	at := f.hoursIn(4)
 	x := xid(1)
@@ -406,15 +409,16 @@ func TestAPackingListChangesWithoutTheStuffingRevisionMoving(t *testing.T) {
 	after := f.basis(t)
 	if u, l := after.LoadUnits[0], after.PackingLists[0]; l.Lines[0].LoadedGrossWeight != kgm(360) || after.Houses[0].Units[0].LoadedGrossWeight != kgm(360) {
 		t.Fatalf("the weight read after the lot is measured again: %+v %+v", u, l)
-	} else if u.ExecutionRevision != 4 || u.ExecutionState != api.ExecutionClosed {
-		t.Fatalf("the stuffing's record does not move when its lot is measured again: %+v", u)
+	} else if u.ExecutionRevision != 5 || u.ExecutionState != api.ExecutionClosed {
+		t.Fatalf("the stuffing's record moves by one revision when its lot is measured again, and stays sealed: %+v", u)
 	}
 	if before.PackingLists[0].Digest == after.PackingLists[0].Digest {
 		t.Fatal("the digest moves when a lot is measured again")
 	}
 
-	// a lot of 4 packs received and weighed at 400 kg but not completed: 2 packs loaded read 2/4 of it, 200 kg; 2 packs
-	// more received make it 6 packs and the 2 loaded read 2/6, 133 kg, with the stuffing at the same revision (3)
+	// a lot of 4 packs received and weighed at 400 kg but not completed: 2 packs loaded take 2/4 of it, 200 kg; 2 packs
+	// more received make it 6 packs and the 2 loaded keep their 200 kg until the lot is measured (they read 2/6, 133 kg,
+	// until V2.141), with the stuffing at the same revision (3) and the same digest
 	g := newFixture(t)
 	g.ful.sea["SH-S1"] = true
 	g.createSea(t, "C-S", api.KindSeaLCLOwn)
@@ -440,11 +444,17 @@ func TestAPackingListChangesWithoutTheStuffingRevisionMoving(t *testing.T) {
 	more.Facility = cfsShanghai
 	ok(t, 3)(g.module.ReceiveCargo(ctx, more))
 	second := g.basis(t)
-	if l := second.PackingLists[0]; l.Lines[0].LoadedGrossWeight != kgm(133) || second.LoadUnits[0].ExecutionRevision != 3 {
+	if l := second.PackingLists[0]; l.Lines[0].LoadedGrossWeight != kgm(200) || second.LoadUnits[0].ExecutionRevision != 3 {
 		t.Fatalf("2 of 6 packs: %+v, unit %+v", l, second.LoadUnits[0])
 	}
-	if first.PackingLists[0].Digest == second.PackingLists[0].Digest {
-		t.Fatal("the digest moves when more packs are received of a lot")
+	if first.PackingLists[0].Digest != second.PackingLists[0].Digest {
+		t.Fatal("the digest moved when more packs were received of a lot, and nothing the unit holds did")
+	}
+	ok(t, 4)(g.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "measure-6", TenantID: g.tenant, ActorID: "ops-1", LotID: "L-R",
+		ExpectedRevision: 3, GrossWeight: kgm(400), Volume: cmq(600_000), Method: api.MethodScale, Evidence: evidence("measure-6", at), OccurredAt: at}))
+	third := g.basis(t)
+	if l := third.PackingLists[0]; l.Lines[0].LoadedGrossWeight != kgm(133) || third.LoadUnits[0].ExecutionRevision != 4 || l.Digest == second.PackingLists[0].Digest {
+		t.Fatalf("2 of 6 packs once the lot is measured for the 6: %+v, unit %+v", l, third.LoadUnits[0])
 	}
 }
 

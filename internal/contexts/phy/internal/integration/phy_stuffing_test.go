@@ -505,7 +505,10 @@ func TestStuffingOpeningRulesInTheDatabase(t *testing.T) {
 	}
 }
 
-// A lot weighed again re-checks only stuffings: it neither locks nor waits for a tender with its packs.
+// A lot weighed again does not wait for a tender with its packs. Until V2.141 it neither locked nor wrote it; since
+// then the tender's line takes its share of the new measure, which is written on the line, so the measurement needs the
+// tender: it is refused at once while the tender is busy, naming it, and succeeds once it is free, the tender's 3 packs
+// of 6 then carrying 310 x 3/6 = 155 kg at one revision more.
 func TestWeighingDoesNotWaitForTenders(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -535,16 +538,27 @@ func TestWeighingDoesNotWaitForTenders(t *testing.T) {
 		})
 	}()
 	<-locked
-	defer func() {
-		close(release)
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	}()
-	timed, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
+	var once sync.Once
+	free := func() {
+		once.Do(func() {
+			close(release)
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	defer free()
+	f.withoutRetry(t)
 	weigh.CommandID, weigh.ExpectedRevision, weigh.GrossWeight = "weigh-again", 2, kgm(310)
-	if r, err := f.module.RecordCargoMeasurement(timed, weigh); err != nil || r.NewRevision != 3 {
-		t.Fatalf("weighed again while the tender is locked: %+v %v", r, err)
+	if _, err := quickly(t, func(ctx context.Context) (api.Receipt, error) { return f.module.RecordCargoMeasurement(ctx, weigh) }); !errors.Is(err, api.ErrConflict) ||
+		!strings.Contains(err.Error(), "X-1 is busy") {
+		t.Fatalf("weighed again while the tender is locked: %v, want the conflict naming X-1 at once", err)
+	}
+	free()
+	if r, err := f.module.RecordCargoMeasurement(ctx, weigh); err != nil || r.NewRevision != 3 {
+		t.Fatalf("weighed again once the tender is free: %+v %v", r, err)
+	}
+	if x := f.execution(t, "X-1"); x.Revision != 4 || len(x.Lines) != 1 || x.Lines[0].LiveGrossWeight != kgm(155) || x.Lines[0].GrossWeight != kgm(150) || len(x.Lines[0].Allotments) != 1 {
+		t.Fatalf("the tender after the measurement: revision %d, lines %+v; want revision 4 and 155 kg", x.Revision, x.Lines)
 	}
 }

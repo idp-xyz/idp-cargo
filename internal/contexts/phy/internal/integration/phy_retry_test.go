@@ -86,12 +86,6 @@ func (allowAll) RequireLotAction(context.Context, application.Scope, application
 	return nil
 }
 
-type noIntents struct{}
-
-func (noIntents) LoadIntent(context.Context, phy.TenantID, phy.ShipmentID) (phy.LoadIntent, error) {
-	return phy.LoadIntent{}, errors.New("the retry tests receive more packs of a lot that exists: FUL is not asked")
-}
-
 // retryDeps is the Deps of one command of the fixture's tenant, with the attempts and the first wait given.
 func (f *fixture) retryDeps(t *testing.T, commandID string, attempts int, backoff time.Duration) (application.Deps, *attemptLog) {
 	t.Helper()
@@ -148,8 +142,12 @@ func busyRun(t *testing.T) *splitRun {
 	return s
 }
 
-// A retried command: a load of 2 packs into container 2 (which locks the lot and then needs container 1, the busy one)
-// and a receipt of 1 more pack of the lot (which does the same); written says how much of the command is stored.
+// A retried command: a load of 2 packs into container 2 weighed for themselves (which locks the lot and then needs
+// container 1, the busy one, whose line takes its share of the rest again); written says how much of the command is
+// stored. Until V2.141 a load by share and a receipt needed the other containers of the lot as well; they move nothing
+// of them now and lock none (TestOnlyALoadWeighedForItselfNeedsAnotherStuffingsLock). The 2 packs weigh 20,000 kg:
+// container 1's 3 packs take (50,000 - 20,000) x 3/4 = 22,500 kg, under its limits, so no hold is placed and the load's
+// is the only event.
 type retried struct {
 	name    string
 	run     func(ctx context.Context, s *splitRun, d application.Deps, expected int64) error
@@ -161,31 +159,15 @@ type retried struct {
 
 func retriedCommands() []retried {
 	return []retried{
-		{name: "a load", stale: 1, reads: 2,
+		{name: "a weighed load", stale: 1, reads: 2,
 			run: func(ctx context.Context, s *splitRun, d application.Deps, expected int64) error {
 				_, err := application.RecordCargoLoaded{Deps: d}.Handle(ctx, application.RecordCargoLoadedCommand{
 					ExecutionCommand: application.ExecutionCommand{CommandID: "retried", Scope: s.scopeOf(), ExecutionID: "X-2", ExpectedRevision: expected,
-						OccurredAt: s.f.hoursIn(5)}, LotID: "L-M", Packs: 2, Evidence: s.evidenceOf("retried", 5)})
+						OccurredAt: s.f.hoursIn(5)}, LotID: "L-M", Packs: 2, GrossWeight: kgm(20000), Volume: cmq(200), Evidence: s.evidenceOf("retried", 5)})
 				return err
 			},
 			current: func(s *splitRun) int64 { return s.rev["X-2"] },
 			written: func(t *testing.T, s *splitRun) int { return len(s.f.execution(t, "X-2").Lines) }},
-		{name: "a receipt", stale: 1, reads: 1,
-			run: func(ctx context.Context, s *splitRun, d application.Deps, expected int64) error {
-				_, err := application.ReceiveCargo{Deps: d, Intents: noIntents{}}.Handle(ctx, application.ReceiveCargoCommand{
-					CommandID: "retried", Scope: s.scopeOf(), LotID: "L-M", ShipmentID: "SH-M", Facility: phy.Facility{Location: cfsShanghai.Location, Code: cfsShanghai.Code},
-					ExpectedRevision: expected, Line: phy.ReceiptLine{Packs: 1, PackageType: "CT", Condition: phy.ConditionGood, Evidence: s.evidenceOf("retried", 5)},
-					OccurredAt: s.f.hoursIn(5)})
-				return err
-			},
-			current: func(s *splitRun) int64 { return s.lot },
-			written: func(t *testing.T, s *splitRun) int {
-				lot, err := s.f.module.GetCargoLot(context.Background(), api.GetCargoLot{TenantID: s.f.tenant, LotID: "L-M"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return len(lot.Lines)
-			}},
 	}
 }
 
@@ -200,7 +182,7 @@ func waitUntil(t *testing.T, what string, ok func() bool) {
 }
 
 // TestABusyStuffingIsRetriedUntilItIsFree: container 1's row is held on a second connection and a load into container
-// 2, or a receipt of the lot, finds it busy. The command is run again, with 50 ms first, and when the row is released
+// 2 weighed for themselves finds it busy. The command is run again, with 50 ms first, and when the row is released
 // after the second attempt has been made the command succeeds: the caller never sees a conflict, and exactly one line,
 // one event and one receipt are stored. With the waits of 50 ms doubling six attempts last 1.5 s at least, so the
 // release (made as soon as the second attempt is seen) comes before the last one. The second attempt may already find
@@ -395,13 +377,13 @@ func TestAMeasurementWithAStaleRevisionIsNotRetried(t *testing.T) {
 	}
 }
 
-// TestTwoLoadsOfOneLotRetryTheConflictThemselves is TestTwoLoadsOfOneLotQueuedBehindItsLock's second case (each
-// container holds 1 pack already, and takes 3 and 1 more) with the module as it is by default: the command that gets
-// the lot first needs the container the other command holds, answers the conflict inside and is tried again after the
-// other committed, so both commands return success and neither caller sees a conflict. A lot of 6 packs and 301 kg: 4
-// and 2 packs complete the lot and take its 301 kg, 200.67 and 100.33, the floors 200 + 100 leave 1 kg for the larger
-// remainder: 201 + 100 kg, whichever container loaded first. Each load is stored once (container 1 has the line of its
-// first pack and of its 3 more, container 2 two lines).
+// TestTwoLoadsOfOneLotRetryTheConflictThemselves is TestTwoLoadsOfOneLotQueuedBehindItsLock's third case (each
+// container holds 1 pack already, and takes 3 and 1 more weighed for themselves, at 150 and 51 kg) with the module as
+// it is by default: the command that gets the lot first needs the container the other command holds, answers the
+// conflict inside and is tried again after the other committed, so both commands return success and neither caller sees
+// a conflict. A lot of 6 packs and 301 kg: the 2 apportioned packs take 301 - 201 = 100 kg, 50 each: 200 + 101 kg,
+// whichever container loaded first. Each load is stored once (container 1 has the line of its first pack and of its 3
+// more, container 2 two lines).
 func TestTwoLoadsOfOneLotRetryTheConflictThemselves(t *testing.T) {
 	for _, order := range [][2]string{{"X-1", "X-2"}, {"X-2", "X-1"}} {
 		t.Run(order[0]+" first", func(t *testing.T) {
@@ -412,7 +394,9 @@ func TestTwoLoadsOfOneLotRetryTheConflictThemselves(t *testing.T) {
 			s.load("X-2", 1, 0, 0)
 			packs := map[string]int64{"X-1": 3, "X-2": 1}
 			cmd := func(x string) api.RecordCargoLoaded {
-				return s.f.load("load-"+x, x, s.rev[x], "L-M", packs[x], s.f.hoursIn(5))
+				c := s.f.load("load-"+x, x, s.rev[x], "L-M", packs[x], s.f.hoursIn(5))
+				c.GrossWeight, c.Volume = kgm(map[string]int64{"X-1": 150, "X-2": 51}[x]), cmq(100*packs[x])
+				return c
 			}
 			pid, release := s.f.holdRow(t, `SELECT 1 FROM cargo_phy.cargo_lot WHERE tenant_id=$1 AND lot_id='L-M' FOR UPDATE`, s.f.tenant)
 			results := map[string]chan error{order[0]: make(chan error, 1), order[1]: make(chan error, 1)}
@@ -431,7 +415,7 @@ func TestTwoLoadsOfOneLotRetryTheConflictThemselves(t *testing.T) {
 			}
 			s.rev["X-1"]++
 			s.rev["X-2"]++
-			s.expect("both loads committed", figure{6, 301, 600}, map[int]figure{1: {4, 201, 400}, 2: {2, 100, 200}})
+			s.expect("both loads committed", figure{6, 301, 600}, map[int]figure{1: {4, 200, 400}, 2: {2, 101, 200}})
 			for x, lines := range map[string]int{"X-1": 2, "X-2": 2} {
 				if got := len(s.f.execution(t, x).Lines); got != lines {
 					t.Errorf("%s has %d lines, want %d", x, got, lines)
@@ -441,7 +425,7 @@ func TestTwoLoadsOfOneLotRetryTheConflictThemselves(t *testing.T) {
 	}
 }
 
-// TestACommandBetweenAttemptsHoldsNothing: a load, or a receipt, has found the stuffing busy, its first attempt's
+// TestACommandBetweenAttemptsHoldsNothing: a weighed load has found the stuffing busy, its first attempt's
 // transaction has ended and it waits two seconds at least for the second. During the wait every row the attempt locked
 // is free to another connection, which takes each at once with NOWAIT: the execution it addresses, the lot, the house's
 // membership ledger and the consolidation (FOR UPDATE, the strongest of the locks the command took), and the

@@ -18,8 +18,14 @@ import (
 )
 
 // These tests are the corrections of V2.83 after its independent review: the stuffings a command did not address are
-// held only when the command raised their cargo, a receipt is checked as well, the other stuffings are locked without
-// waiting but a sealed one never, and a house with lines in two weight units is published by its amounts added.
+// held only when the command raised their cargo, the other stuffings are locked without waiting, and a house with
+// lines in two weight units is published by its amounts added.
+//
+// V2.141 stores a line's share on the line: it moves when what is known of its lot's weight changes (the lot measured
+// again, a transfer deriving its measure, packs of the lot loaded weighed for themselves) and at no other time. A
+// receipt, an unload and a load by share move nothing another container carries, so they hold and lock no other
+// container; the cases of V2.83 that were of a receipt or an unload are told here of the measurement or the weighed load
+// that follows it.
 
 // newRunOf is newSplitRun with units containers of the 22G1 type, a house that plans planned packs, and a lot L-M of
 // received packs weighed at kilos and volume (volume.Amount 0: none), completed or still receiving. The lot is at
@@ -160,16 +166,18 @@ func TestAReleasedHoldDoesNotComeBackFromAnotherContainersLoad(t *testing.T) {
 
 // TestAReleasedHoldDoesNotComeBackFromAnUnload: the same for an unload, the stuffing unloaded from included. A lot of 6
 // packs and 100,000 kg, 3 apportioned packs in container 1: 50,000 kg, held and released.
-//   - Container 2 takes 2 apportioned packs: 5 of 6 packs take 83,333 kg, 3/5 of it 49,999.8, 2/5 33,333.2, the floors
-//     49,999 + 33,333 leave 1 kg for the larger remainder (.8): 50,000 + 33,333. Container 1 is where it was, not held.
-//   - One of container 2's packs is unloaded: 4 of 6 take 66,666 kg, 49,999.5 and 16,666.5, the floors leave 1 kg,
-//     equal remainders go to the lower unit: 50,000 + 16,666. Container 1 is where it was, not held.
-//   - One of container 1's own packs is unloaded: 3 of 6 take 50,000 kg, 2/3 of it 33,333: container 1 fell and is over
-//     still (35,583 kg with the tare), but it is not held again.
+//   - Container 2 takes 2 apportioned packs: 5 of 6 packs take 83,333 kg, less the 50,000 on board: 33,333 kg. Container
+//     1 is where it was, not held.
+//   - One of container 2's packs is unloaded, with half its line's weight. Container 1 is where it was, not held.
+//   - One of container 1's own packs is unloaded, with a third of its line's 50,000 kg rounded down, 16,666: container 1
+//     fell to 33,334 kg and is over still (35,584 kg with the tare), but it is not held again. (Until V2.141 the division
+//     was made again at every reading and gave 33,333 kg.)
 //
-// And an unload that does raise a figure holds: 2 packs weighed at 40,000 kg in container 2, 3 apportioned in container
-// 1, which take (100,000 - 40,000) x 3/4 = 45,000 kg, held and released. The weighed packs are unloaded: the 3
-// apportioned packs take 100,000 x 3/6 = 50,000 kg, container 1 is held again by the actor and evidence of the unload.
+// And an unload raises no figure (V2.141; until then the unload of packs weighed for themselves raised what the others
+// read, and held): 2 packs weighed at 40,000 kg in container 2, 3 apportioned in container 1, which take (100,000 -
+// 40,000) x 3/4 = 45,000 kg, held and released. The weighed packs are unloaded: container 1 keeps its 45,000 kg and is
+// not held again. They are loaded again (container 2's own hold released), weighed at 20,000 kg: the 3 apportioned
+// packs take (100,000 - 20,000) x 3/4 = 60,000 kg, and container 1 is held again by the actor of that load.
 func TestAReleasedHoldDoesNotComeBackFromAnUnload(t *testing.T) {
 	s := newSplitRun(t, 100000, 600)
 	s.open("X-1", 1)
@@ -186,7 +194,7 @@ func TestAReleasedHoldDoesNotComeBackFromAnUnload(t *testing.T) {
 	}
 	s.unload("X-1", line1, 1)
 	s.holds("X-1", api.ExecutionLoading, 1)
-	if l := s.limits(1); l.CargoGrams != 33333000 || !l.OverMaxGross {
+	if l := s.limits(1); l.CargoGrams != 33334000 || !l.OverMaxGross {
 		t.Errorf("container 1 reads %+v; it fell and is over still", l)
 	}
 
@@ -197,27 +205,34 @@ func TestAReleasedHoldDoesNotComeBackFromAnUnload(t *testing.T) {
 	s.loadAs("ops-1", "X-1", "L-M", 3, 0, 0, 4)
 	s.holds("X-1", api.ExecutionOnHold, 1)
 	s.release("X-1", 1)
+	s.release("X-2", 1)
 	at := s.f.hoursIn(5)
 	cur := s.f.execution(t, "X-2").Revision
 	ok(t, cur+1)(s.f.module.RecordCargoUnloaded(context.Background(), api.RecordCargoUnloaded{CommandID: "unload-by-3", TenantID: s.f.tenant, ActorID: "unloader-3",
 		ExecutionID: "X-2", ExpectedRevision: cur, LineNo: weighed, Packs: 2, Reason: api.ReversalMisloaded, Evidence: evidence("tally-3", at), OccurredAt: at}))
+	s.holds("X-1", api.ExecutionLoading, 1)
+	if l := s.limits(1); l.CargoGrams != 45000000 || !l.OverMaxGross {
+		t.Errorf("container 1 after the unload of the weighed packs reads %+v; want its 45,000 kg still", l)
+	}
+	s.loadAs("loader-3", "X-2", "L-M", 2, 20000, 100, 6)
 	s.holds("X-1", api.ExecutionOnHold, 2)
-	if h := s.f.nthHold(t, "X-1", 2); h.By != "unloader-3" || h.Reference != "tally-3" || s.limits(1).CargoGrams != 50000000 {
+	if h := s.f.nthHold(t, "X-1", 2); h.By != "loader-3" || !strings.Contains(h.Text, "tare and cargo 62250.000 kg") || s.limits(1).CargoGrams != 60000000 {
 		t.Errorf("the second hold: %+v, figure %+v", h, s.limits(1))
 	}
 }
 
-// TestAReceiptHoldsAContainerItPushesOverAndNotOneItDoesNot is F4. A lot of 38 packs weighed at 200 kg and 213 m3 (MTQ,
-// the plan's volume unit is free) and 1 pack of a second lot weighed for itself at 1 kg and 16,500,000 cm3, in
-// container 1; 3, 5 and 5 packs of the first lot are apportioned in containers 1, 2 and 3 (container 1 last: with 3 and
-// 5 packs loaded the tie of the remainders would give it 17 m3 already). The 13 apportioned packs take 213 x 13/38 =
-// 72.9 m3, rounded down to 72, divided 72 x 3/13 = 16.6, 72 x 5/13 = 27.7 twice: the floors 16 + 27 + 27 leave 2 m3 for
-// the larger remainders (.69 twice): 16, 28 and 28 m3. Container 1 reads 16 + 16.5 = 32.5 m3 of the 33.2 m3 of a 22G1.
-// A 39th pack is received: 213 x 13/39 = 71 m3, 16.4, 27.3 twice, the floors 16 + 27 + 27 leave 1 m3 for the larger
-// remainder (.38 against .31): 17, 27 and 27 m3. Container 1 reads 33.5 m3, over the capacity, and is held by the
-// command of the receipt, as the review said one unit of the measure is a cubic metre when the lot's volume is in MTQ.
-// Containers 2 and 3 fell and are not held.
-func TestAReceiptHoldsAContainerItPushesOver(t *testing.T) {
+// TestAReceiptMovesNoContainerAndTheMeasurementAfterItHolds is F4 of V2.83, told of the measurement since V2.141. A lot
+// of 38 packs weighed at 200 kg and 213 m3 (MTQ, the plan's volume unit is free) and 1 pack of a second lot weighed for
+// itself at 1 kg and 16,500,000 cm3, in container 1; 5, 5 and 3 packs of the first lot are apportioned in containers 2,
+// 3 and 1, each taking its share as it is loaded: 213 x 5/38 = 28.0, 28 m3; 213 x 10/38 = 56.05, 56 less 28: 28 m3; 213
+// x 13/38 = 72.9, 72 less 56: 16 m3. Container 1 reads 16 + 16.5 = 32.5 m3 of the 33.2 m3 of a 22G1.
+// A 39th pack is received: no container moves, none is written, none is held (until V2.141 the division was made again
+// at every reading, and the receipt held container 1).
+// The lot is then measured, at the same 200 kg and 213 m3 for its 39 packs: the 13 packs take 213 x 13/39 = 71 m3,
+// 16.4, 27.3 twice, the floors 16 + 27 + 27 leave 1 m3 for the larger remainder (.38 against .31): 17, 27 and 27 m3.
+// Container 1 reads 33.5 m3, over the capacity, and is held by the command of the measurement, as the review said one
+// unit of the measure is a cubic metre when the lot's volume is in MTQ. Containers 2 and 3 fell and are not held.
+func TestAReceiptMovesNoContainerAndTheMeasurementAfterItHolds(t *testing.T) {
 	s := newRunOf(t, 3, 40, 38, 200, kernel.Quantity{Unit: "MTQ", Amount: 213}, false)
 	s.open("X-1", 1)
 	s.open("X-2", 2)
@@ -237,30 +252,48 @@ func TestAReceiptHoldsAContainerItPushesOver(t *testing.T) {
 	more := s.f.receive("rcv-more", "L-M", "SH-M", 2, 1, api.ConditionGood, at)
 	more.Facility, more.ActorID = cfsShanghai, "receiver-1"
 	events := s.f.heldEvents(t, "")
+	revisions := map[string]int64{}
+	for _, x := range []string{"X-1", "X-2", "X-3"} {
+		revisions[x] = s.f.execution(t, x).Revision
+	}
 	r := ok(t, 3)(s.f.module.ReceiveCargo(context.Background(), more))
 	if r.ItemNo != 2 {
 		t.Fatalf("receipt: %+v", r)
 	}
+	for _, x := range []string{"X-1", "X-2", "X-3"} {
+		s.holds(x, api.ExecutionLoading, 0)
+		if got := s.f.execution(t, x).Revision; got != revisions[x] {
+			t.Errorf("%s is at revision %d after the receipt, was %d: a receipt writes no container", x, got, revisions[x])
+		}
+	}
+	if a, b, c := s.limits(1), s.limits(2), s.limits(3); a.CargoCubicCm != 32500000 || b.CargoCubicCm != 28000000 || c.CargoCubicCm != 28000000 || a.OverCapacity {
+		t.Fatalf("limits after the receipt: %+v %+v %+v", a, b, c)
+	}
+	ok(t, 4)(s.f.module.RecordCargoMeasurement(context.Background(), api.RecordCargoMeasurement{CommandID: "measure-39", TenantID: s.f.tenant,
+		ActorID: "weigher-1", LotID: "L-M", ExpectedRevision: 3, GrossWeight: kgm(200), Volume: kernel.Quantity{Unit: "MTQ", Amount: 213},
+		Method: api.MethodScale, Evidence: evidence("measure-39", at), OccurredAt: at}))
 	s.holds("X-1", api.ExecutionOnHold, 1)
 	s.holds("X-2", api.ExecutionLoading, 0)
 	s.holds("X-3", api.ExecutionLoading, 0)
 	h := s.f.nthHold(t, "X-1", 1)
 	if age := time.Since(h.EnteredAt); h.EnteredAt.IsZero() || age < 0 || age > 5*time.Minute {
-		t.Errorf("the hold was entered at %v: it is stamped with the time the receipt was entered", h.EnteredAt)
+		t.Errorf("the hold was entered at %v: it is stamped with the time the measurement was entered", h.EnteredAt)
 	}
-	if h.By != "receiver-1" || h.Reference != "rcv-more" || !h.EvidenceAt.Equal(at) || !strings.Contains(h.Text, "cargo 33.500000 m3 over the default capacity 33.200000 m3") ||
+	if h.By != "weigher-1" || h.Reference != "measure-39" || !h.EvidenceAt.Equal(at) || !strings.Contains(h.Text, "cargo 33.500000 m3 over the default capacity 33.200000 m3") ||
 		s.f.heldEvents(t, "") != events+1 {
 		t.Errorf("the hold: %+v", h)
 	}
 	if a, b := s.limits(1), s.limits(2); a.CargoCubicCm != 33500000 || !a.OverCapacity || b.CargoCubicCm != 27000000 {
-		t.Errorf("limits after the receipt: %+v %+v", a, b)
+		t.Errorf("limits after the measurement: %+v %+v", a, b)
 	}
 }
 
-// A receipt does not hold again a container whose hold a person released and whose figure it lowered: a lot of 6 packs
-// and 100,000 kg, 3 apportioned packs in container 1 (50,000 kg, held, released); a seventh pack is received and the 3
-// packs take 100,000 x 3/7 = 42,857 kg, over still.
-func TestAReceiptDoesNotHoldAgainAContainerWhoseFigureFell(t *testing.T) {
+// A receipt moves no container and does not hold again a container whose hold a person released: a lot of 6 packs and
+// 100,000 kg, 3 apportioned packs in container 1 (50,000 kg, held, released); a seventh pack is received and the 3
+// packs keep their 50,000 kg (V2.141; until then they read 100,000 x 3/7 = 42,857 kg at once). The lot is then measured
+// at the same 100,000 kg for its 7 packs: they take the 42,857 kg, over still, and the measurement holds the container
+// again, as a measurement does whenever a container is over (V2.83).
+func TestAReceiptMovesNoContainerWhoseHoldWasReleased(t *testing.T) {
 	s := newRunOf(t, 2, 12, 6, 100000, kernel.Quantity{Unit: "CMQ", Amount: 600}, false)
 	s.open("X-1", 1)
 	s.open("X-2", 2)
@@ -271,8 +304,15 @@ func TestAReceiptDoesNotHoldAgainAContainerWhoseFigureFell(t *testing.T) {
 	more.Facility = cfsShanghai
 	ok(t, 3)(s.f.module.ReceiveCargo(context.Background(), more))
 	s.holds("X-1", api.ExecutionLoading, 1)
+	if l := s.limits(1); l.CargoGrams != 50000000 || !l.OverMaxGross {
+		t.Errorf("container 1 after the receipt reads %+v", l)
+	}
+	at := s.f.hoursIn(5)
+	ok(t, 4)(s.f.module.RecordCargoMeasurement(context.Background(), api.RecordCargoMeasurement{CommandID: "measure-7", TenantID: s.f.tenant, ActorID: "ops-1",
+		LotID: "L-M", ExpectedRevision: 3, GrossWeight: kgm(100000), Volume: cmq(600), Method: api.MethodScale, Evidence: evidence("measure-7", at), OccurredAt: at}))
+	s.holds("X-1", api.ExecutionOnHold, 2)
 	if l := s.limits(1); l.CargoGrams != 42857000 || !l.OverMaxGross {
-		t.Errorf("container 1 reads %+v", l)
+		t.Errorf("container 1 after the measurement reads %+v", l)
 	}
 }
 
@@ -511,32 +551,36 @@ func TestALoadIntoAContainerThatHoldsTheLotAlreadyHoldsItOnce(t *testing.T) {
 	}
 }
 
-// TestAReceiptDoesNotHoldAgainAContainerOverInWeightWhoseVolumeRoseByRounding is G2 of the second review. A lot of 7
-// packs weighed at 420,000 kg and 4 cm3, 3, 3 and 1 apportioned packs in three containers: the 7 packs complete the
-// lot, so the weight is divided 180,000 + 180,000 + 60,000 kg and the volume 4 x 3/7 = 1.71, 1.71 and 0.57, floors 1 +
-// 1 + 0, two cm3 left for the largest remainders: 2 + 2 + 0. Container 3 is over in weight, held by its own load and
-// released by a person. An eighth pack is received: the 7 packs take 420,000 x 7/8 = 367,500 kg, 157,500 + 157,500 +
-// 52,500, and 3 cm3, 1 + 1 + 1. Container 3's weight fell, to 52,500 kg, over still, and its volume rose by 1 cm3: it
-// is not held again, for the dimension it is over in did not rise. (Held for any rise, as in the second version of the
-// rule, it would be.)
-func TestAReceiptDoesNotHoldAgainAContainerOverInWeightWhoseVolumeRoseByRounding(t *testing.T) {
-	s := newRunOf(t, 3, 12, 7, 420000, kernel.Quantity{Unit: "CMQ", Amount: 4}, false)
+// TestAContainerOverInWeightWhoseVolumeRoseByRoundingIsNotHeldAgain is G2 of the second review of V2.83, told of a
+// load weighed for itself since V2.141 (it was of a receipt, which moves no container now). A lot of 8 packs weighed at
+// 420,000 kg and 4 cm3, 1, 3 and 3 apportioned packs in containers 3, 1 and 2, each taking its share as it is loaded:
+// 420,000 x 1/8 = 52,500 kg and 4 x 1/8 = 0.5, 0 cm3; 420,000 x 4/8 less 52,500 = 157,500 kg and 2 cm3; 420,000 x 7/8
+// less 210,000 = 157,500 kg and 3 less 2 = 1 cm3. Container 3 is over in weight, held by its own load and released by
+// a person. The eighth pack is loaded into a fourth container weighed for itself at 70,000 kg and 1 cm3: the 7 packs
+// take the other 350,000 kg, 50,000 + 150,000 + 150,000, and 3 cm3, 0.43, 1.29 and 1.29, the floors 0 + 1 + 1 leave 1
+// cm3 for the largest remainder: 1 + 1 + 1. Container 3's weight fell, to 50,000 kg, over still, and its volume rose by
+// 1 cm3: it is not held again, for the dimension it is over in did not rise. (Held for any rise, as in the second
+// version of the rule, it would be.)
+func TestAContainerOverInWeightWhoseVolumeRoseByRoundingIsNotHeldAgain(t *testing.T) {
+	s := newRunOf(t, 4, 12, 8, 420000, kernel.Quantity{Unit: "CMQ", Amount: 4}, false)
 	s.open("X-1", 1)
 	s.open("X-2", 2)
 	s.open("X-3", 3)
+	s.open("X-4", 4)
+	s.loadAs("ops-1", "X-3", "L-M", 1, 0, 0, 4)
 	s.loadAs("ops-1", "X-1", "L-M", 3, 0, 0, 4)
 	s.loadAs("ops-1", "X-2", "L-M", 3, 0, 0, 4)
-	s.loadAs("ops-1", "X-3", "L-M", 1, 0, 0, 4)
 	s.holds("X-3", api.ExecutionOnHold, 1)
-	if l := s.limits(3); l.CargoGrams != 60000000 || l.CargoCubicCm != 0 {
-		t.Fatalf("container 3 before the receipt: %+v", l)
+	if l := s.limits(3); l.CargoGrams != 52500000 || l.CargoCubicCm != 0 {
+		t.Fatalf("container 3 before the weighed load: %+v", l)
 	}
 	s.release("X-3", 1)
-	more := s.f.receive("rcv-more", "L-M", "SH-M", 2, 1, api.ConditionGood, s.f.hoursIn(5))
-	more.Facility = cfsShanghai
-	ok(t, 3)(s.f.module.ReceiveCargo(context.Background(), more))
-	if l := s.limits(3); l.CargoGrams != 52500000 || l.CargoCubicCm != 1 || !l.OverMaxGross {
-		t.Errorf("container 3 after the receipt: %+v", l)
+	s.loadAs("ops-1", "X-4", "L-M", 1, 70000, 1, 5)
+	if l := s.limits(3); l.CargoGrams != 50000000 || l.CargoCubicCm != 1 || !l.OverMaxGross {
+		t.Errorf("container 3 after the weighed load: %+v", l)
 	}
 	s.holds("X-3", api.ExecutionLoading, 1)
+	if a, b := s.limits(1), s.limits(2); a.CargoGrams != 150000000 || b.CargoGrams != 150000000 || a.CargoCubicCm != 1 || b.CargoCubicCm != 1 {
+		t.Errorf("containers 1 and 2 after the weighed load: %+v %+v", a, b)
+	}
 }

@@ -25,6 +25,15 @@ const (
 	AllotmentOfWeighedLine = "WEIGHED_LINE" // packs of the lot loaded weighed for themselves
 )
 
+// Loaded is what the line was loaded with: its weight, volume and the measurement of its lot they were apportioned from
+// (0 for a line measured for itself), whatever it took since.
+func (l LoadLine) Loaded() (weight, volume kernel.Quantity, measurementNo int) {
+	if len(l.Allotments) == 0 {
+		return l.GrossWeight, l.Volume, l.MeasurementNo
+	}
+	return l.LoadedGrossWeight, l.LoadedVolume, l.LoadedMeasurementNo
+}
+
 // LineAllotment is one re-apportionment of a line: the measurement of its lot it took its share of, the weight and
 // volume of its packs on board then, and how many reversals the execution held then (those came off before; the ones
 // recorded after take theirs off the allotted figure).

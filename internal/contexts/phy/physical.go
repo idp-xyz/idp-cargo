@@ -473,10 +473,15 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 	}
 	for _, l := range st.Lines {
 		packs, weight, volume := x.LineLive(l.No)
+		loadedWeight, loadedVolume, loadedNo := l.Loaded()
 		line := api.LoadLine{LineNo: l.No, ShipmentID: string(l.ShipmentID), LotID: string(l.LotID), EntryNo: l.EntryNo, Packs: l.Packs,
-			GrossWeight: l.GrossWeight, Volume: l.Volume, Basis: string(l.Basis), MeasurementNo: l.MeasurementNo, Conditions: conditionCountsView(l.Conditions), LivePacks: packs,
+			GrossWeight: loadedWeight, Volume: loadedVolume, Basis: string(l.Basis), MeasurementNo: loadedNo, Conditions: conditionCountsView(l.Conditions), LivePacks: packs,
 			LiveGrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: weight}, Evidence: evidenceView(l.Evidence), LoadedAt: l.At,
 			EnteredAt: l.EnteredAt, ConditionStatedBy: l.ConditionStatedBy}
+		for i, a := range l.Allotments {
+			line.Allotments = append(line.Allotments, api.LineAllotment{AllotmentNo: i + 1, MeasurementNo: a.MeasurementNo, Cause: a.Cause,
+				GrossWeight: a.GrossWeight, Volume: a.Volume, AllottedAt: a.At, EnteredAt: a.EnteredAt})
+		}
 		if len(l.Conditions) == 1 {
 			line.Condition = string(l.Conditions[0].Condition)
 		}

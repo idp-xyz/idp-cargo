@@ -1144,11 +1144,12 @@ func TestTwoHousesUnloadedAtOnceAreSerialised(t *testing.T) {
 
 // TestAContainerInReworkIsReadAndNeverLockedByTheCommandsOfAnotherContainer: H02 has 4 packs in X-1, which is in
 // rework, and 2 in X-2, which is loading; the lot's measure is divided over both. X-1's row is held on a second
-// connection, and an unload, a load and a measurement of the lot, all of which read the lot's other executions for the
-// allotment and lock the other stuffings that are LOADING or ON_HOLD, answer at once: a stuffing in REWORK is read and
-// never locked (it only loses cargo, and it is held by nothing), as a sealed one is. The two containers' figures for
-// H02 add up to the lot's latest measure, the one in rework included; and the house of the lot that is not unloaded,
-// H02, is why unloading H02 from X-1 is refused.
+// connection, and an unload and a load by share of the lot into X-2 answer at once: they move nothing X-1 carries and
+// do not lock it. A measurement of the lot does not wait either, but it is refused while X-1 is busy (V2.141: X-1's
+// line takes its share of the new measure, which is written on the line, in rework as when sealed; until then the
+// share was worked out at every reading and a stuffing in REWORK was never locked), and succeeds once it is free. The
+// two containers' figures for H02 add up to the lot's latest measure, the one in rework included; and the house of the
+// lot that is not unloaded, H02, is why unloading H02 from X-1 is refused.
 func TestAContainerInReworkIsReadAndNeverLockedByTheCommandsOfAnotherContainer(t *testing.T) {
 	ctx := context.Background()
 	f := reworkDay(t)
@@ -1174,13 +1175,20 @@ func TestAContainerInReworkIsReadAndNeverLockedByTheCommandsOfAnotherContainer(t
 	}); err != nil {
 		t.Fatalf("a load while the container in rework is locked: %v", err)
 	}
-	if _, err := quickly(t, func(ctx context.Context) (api.Receipt, error) {
+	weigh := func(ctx context.Context) (api.Receipt, error) {
 		return f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "x2-weigh", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-H02", ExpectedRevision: 3,
 			GrossWeight: kgm(310), Volume: cmq(15_000_000), Method: api.MethodScale, Evidence: evidence("x2-weigh", f.hoursIn(7)), OccurredAt: f.hoursIn(7)})
-	}); err != nil {
-		t.Fatalf("a measurement while the container in rework is locked: %v", err)
+	}
+	if _, err := quickly(t, weigh); !errors.Is(err, api.ErrConflict) || !strings.Contains(err.Error(), "X-1 is busy") {
+		t.Fatalf("a measurement while the container in rework is locked: %v, want the conflict naming X-1 at once", err)
 	}
 	release()
+	if _, err := weigh(ctx); err != nil {
+		t.Fatalf("the measurement once the container in rework is free: %v", err)
+	}
+	if x := f.execution(t, "X-1"); x.State != api.ExecutionRework || x.Revision != 7 {
+		t.Fatalf("the container in rework after the measurement: %s at revision %d, want REWORK at 7 (its line took its share)", x.State, x.Revision)
+	}
 	b := f.basis(t)
 	h02 := f.house(t, b, "H02")
 	if len(h02.Units) != 2 || h02.Units[0].LoadedPacks != 4 || h02.Units[1].LoadedPacks != 2 || h02.LoadedGrossWeight != kgm(310) ||
@@ -1191,7 +1199,7 @@ func TestAContainerInReworkIsReadAndNeverLockedByTheCommandsOfAnotherContainer(t
 		t.Fatalf("310 kg over 4 and 2 packs by the largest remainder (206.67 and 103.33): %+v", h02.Units)
 	}
 	// the house H01 of X-1 leaves, and the figures of H02 do not move
-	ok(t, 7)(f.module.UnloadHouseForRework(ctx, f.unloadHouse("u-h01", "X-1", 6, "H01", f.hoursIn(8))))
+	ok(t, 8)(f.module.UnloadHouseForRework(ctx, f.unloadHouse("u-h01", "X-1", 7, "H01", f.hoursIn(8))))
 	if again := f.house(t, f.basis(t), "H02"); again.Units[0].LoadedGrossWeight != kgm(207) || again.Units[1].LoadedGrossWeight != kgm(103) {
 		t.Fatalf("H02 after H01 left: %+v", again.Units)
 	}
