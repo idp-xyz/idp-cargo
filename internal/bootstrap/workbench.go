@@ -85,6 +85,7 @@ type (
 		ListReopenedReconciliations(context.Context, phyapi.ListReopenedReconciliations) ([]phyapi.ReopenedReconciliation, error) // (V2.133)
 		ListConditionChangesToSettle(context.Context, phyapi.ListConditionChangesToSettle) ([]phyapi.ConditionToSettle, error)    // (V2.138)
 		ListUnstatedLoadLines(context.Context, phyapi.ListUnstatedLoadLines) ([]phyapi.UnstatedLoadLine, error)                   // (V2.139)
+		ListLineCorrectionsToReview(context.Context, phyapi.ListLineCorrectionsToReview) ([]phyapi.LineCorrectionToReview, error) // (V2.140)
 	}
 	WorkbenchFUL interface {
 		GetShipmentExecution(context.Context, fulapi.GetShipmentExecution) (fulapi.ShipmentExecution, error)
@@ -697,8 +698,8 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		}
 		r.limit("PHY changes of condition", len(changes), listLimit)
 		// a line loaded before V2.139 on a lot holding packs in two or more combinations states none: the lot takes no
-		// transfer until it is stated (V2.139; the owner's twentieth decision, 3); a line holding packs of two or more is
-		// stated by combination from V2.140 (the twenty-first decision, 1); not blocking
+		// transfer until it is stated, by combination when it holds packs of two or more (V2.139, V2.140; the owner's
+		// twentieth decision 3, twenty-first decision 1); not blocking
 		unstated, err := w.phy.ListUnstatedLoadLines(ctx, phyapi.ListUnstatedLoadLines{TenantID: q.TenantID, ConsolidationID: consolidation,
 			ShipmentID: settle.ShipmentID, Limit: listLimit})
 		if err != nil {
@@ -708,9 +709,24 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		for _, l := range unstated {
 			add(ToDo{Module: "PHY", Kind: "LOAD_CONDITION_MISSING", Role: RoleOps, ConsolidationID: l.ConsolidationID, ShipmentID: l.ShipmentID,
 				Subject: fmt.Sprintf("%s/%d", l.ExecutionID, l.LineNo), Why: fmt.Sprintf("%d live packs of lot %s loaded before V2.139 state no combination; "+
-					"the lot holds packs in %v and takes no transfer until the line states the one they are in (a line holding packs of two or more is stated "+
-					"by combination from V2.140)", l.LivePacks, l.LotID, l.Conditions),
+					"the lot holds packs in %v and takes no transfer until the line states how many of its packs are in each", l.LivePacks, l.LotID,
+					l.Conditions),
 				Where: fmt.Sprintf("POST /v1/load-executions/%s/lines/%d/condition", l.ExecutionID, l.LineNo)})
+		}
+		// a correction of what a load line holds waits for another person's review (V2.140; the owner's twenty-first
+		// decision, 2); not blocking
+		corrections, err := w.phy.ListLineCorrectionsToReview(ctx, phyapi.ListLineCorrectionsToReview{TenantID: q.TenantID, ConsolidationID: consolidation,
+			ShipmentID: settle.ShipmentID, Limit: listLimit})
+		if err != nil {
+			return nil, err
+		}
+		r.limit("PHY corrections of load lines", len(corrections), listLimit)
+		for _, k := range corrections {
+			add(ToDo{Module: "PHY", Kind: "LOAD_CONDITION_CORRECTION", Role: RoleOps, ConsolidationID: k.ConsolidationID, ShipmentID: k.ShipmentID,
+				Subject: fmt.Sprintf("%s/%d", k.ExecutionID, k.CorrectionNo), Since: k.RecordedAt,
+				Why: fmt.Sprintf("%s corrects line %d of lot %s: %d packs recorded %s are %s (%s); another person confirms or rejects it", k.RecordedBy,
+					k.LineNo, k.LotID, k.Packs, k.From, k.To, k.Reason),
+				Where: fmt.Sprintf("POST /v1/load-executions/%s/corrections/%d/review", k.ExecutionID, k.CorrectionNo)})
 		}
 		for _, c := range changes {
 			t := ToDo{Module: "PHY", ConsolidationID: consolidation, ShipmentID: c.ShipmentID, Subject: fmt.Sprintf("%s/%d", c.LotID, c.ChangeNo),

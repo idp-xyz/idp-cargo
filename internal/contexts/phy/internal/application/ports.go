@@ -79,7 +79,9 @@ const (
 	ActionStartLoading                      Action = "StartLoading"
 	ActionRecordCargoLoaded                 Action = "RecordCargoLoaded"
 	ActionRecordCargoUnloaded               Action = "RecordCargoUnloaded"
-	ActionStateLoadLineCondition            Action = "StateLoadLineCondition" // since V2.139
+	ActionStateLoadLineCondition            Action = "StateLoadLineCondition"   // since V2.139
+	ActionCorrectLoadLineCondition          Action = "CorrectLoadLineCondition" // since V2.140
+	ActionReviewLoadLineCorrection          Action = "ReviewLoadLineCorrection" // since V2.140
 	ActionPlaceLoadExecutionOnHold          Action = "PlaceLoadExecutionOnHold"
 	ActionReleaseLoadExecutionHold          Action = "ReleaseLoadExecutionHold"
 	ActionCloseLoadExecution                Action = "CloseLoadExecution"
@@ -212,6 +214,24 @@ type LotStore interface {
 	ConditionChangesToSettle(context.Context, phy.TenantID, ReopenedFilter) ([]ConditionToSettle, error)
 	// UnstatedLoadLines lists the live load lines that state no combination on lots holding packs in two or more (V2.139).
 	UnstatedLoadLines(context.Context, phy.TenantID, ReopenedFilter) ([]UnstatedLoadLine, error)
+	// LineCorrectionsToReview lists the corrections of load lines waiting for another person's review (V2.140).
+	LineCorrectionsToReview(context.Context, phy.TenantID, ReopenedFilter) ([]LineCorrectionToReview, error)
+}
+
+// LineCorrectionToReview is a correction of what a load line holds, waiting for another person's review (V2.140; the
+// owner's twenty-first decision, 2).
+type LineCorrectionToReview struct {
+	ExecutionID     phy.LoadExecutionID
+	CorrectionNo    int
+	LineNo          int
+	ConsolidationID phy.ConsolidationID
+	LotID           phy.CargoLotID
+	ShipmentID      phy.ShipmentID
+	Packs           int64
+	From, To        phy.Condition
+	Reason          string
+	RecordedBy      string
+	RecordedAt      time.Time
 }
 
 // UnstatedLoadLine is a live load line loaded before V2.139 that states no combination, on a lot holding packs in two
@@ -696,7 +716,8 @@ func (d Deps) changeExecutionAlso(ctx context.Context, s Scope, commandID, hash 
 		if err != nil {
 			return Receipt{}, nil, err
 		}
-		if len(x.Pending()) > 0 || len(x.Added().Stated) > 0 { // a statement of a line's combination records no event (V2.139)
+		// a statement of a line's combinations, a correction and its review record no event (V2.139, V2.140)
+		if added := x.Added(); len(x.Pending()) > 0 || len(added.Stated) > 0 || len(added.Corrections) > 0 || len(added.ReviewedCorrections) > 0 {
 			x.Stamp(entered)
 			if revision, err = d.Executions.Save(txCtx, x, revision); err != nil {
 				return Receipt{}, nil, err

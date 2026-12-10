@@ -145,9 +145,14 @@ func TestChangesOfConditionOnPostgres(t *testing.T) {
 	// a confirmation of packs no longer held (the update's own commit check; the re-check, N3): the lot holds 1 damaged and
 	// wet carton; change 4 (dried) waits and change 5 takes the carton to DAMAGED+OPENED+WET, both committed; then change 4
 	// is confirmed
-	if err := f.rawTx(t, insert(4, 1, "DAMAGED+WET", "DAMAGED", "", ""), insert(5, 1, "DAMAGED+WET", "DAMAGED+OPENED+WET", "", "")); err != nil {
+	// (two transactions, as two commands: a change waiting for its review is recorded of packs the lot could give then,
+	// which the database checks too since V2.140)
+	if err := errors.Join(f.rawTx(t, insert(4, 1, "DAMAGED+WET", "DAMAGED", "", "")),
+		f.rawTx(t, insert(5, 1, "DAMAGED+WET", "DAMAGED+OPENED+WET", "", ""))); err != nil {
 		t.Fatalf("changes 4 and 5: %v", err)
 	}
+	f.refused(t, "a change waiting for its review of packs the lot no longer holds", "23514", "lot_condition_change_free",
+		insert(6, 1, "DAMAGED+WET", "DAMAGED", "", ""))
 	f.refused(t, "a confirmation of packs no longer held", "23514", "lot_condition_packs",
 		`UPDATE cargo_phy.lot_condition_change SET reviewed_by='y',reviewed_at=now(),review_entered_at=now(),rejected=false WHERE tenant_id=$1 AND change_no=4`)
 }

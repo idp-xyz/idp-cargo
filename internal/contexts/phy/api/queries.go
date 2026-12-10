@@ -338,6 +338,32 @@ type UnstatedLoadLine struct {
 	Conditions      []string
 }
 
+// ListLineCorrectionsToReview asks for the corrections of what load lines hold that wait for another person's review
+// (V2.140): the workbench's to-dos, which do not block. Of one consolidation, else of one shipment, else of the tenant,
+// the oldest first. Limit is 1 to 200; zero means 50.
+type ListLineCorrectionsToReview struct {
+	TenantID        string
+	ConsolidationID string
+	ShipmentID      string
+	Limit           int
+}
+
+// LineCorrectionToReview is a row of ListLineCorrectionsToReview.
+type LineCorrectionToReview struct {
+	ExecutionID     string
+	CorrectionNo    int
+	LineNo          int
+	ConsolidationID string
+	LotID           string
+	ShipmentID      string
+	Packs           int64
+	From            string
+	To              string
+	Reason          string
+	RecordedBy      string
+	RecordedAt      time.Time
+}
+
 // ConsolMembershipQueries is ConsolMembership v1, which FUL reads (relationship 8).
 type ConsolMembershipQueries interface {
 	GetConsolMembership(ctx context.Context, q GetConsolMembership) (ConsolMembership, error)
@@ -353,5 +379,6 @@ type Queries interface {
 	ListReopenedReconciliations(ctx context.Context, q ListReopenedReconciliations) ([]ReopenedReconciliation, error) // (V2.133)
 	ListConditionChangesToSettle(ctx context.Context, q ListConditionChangesToSettle) ([]ConditionToSettle, error)    // (V2.138)
 	ListUnstatedLoadLines(ctx context.Context, q ListUnstatedLoadLines) ([]UnstatedLoadLine, error)                   // (V2.139)
+	ListLineCorrectionsToReview(ctx context.Context, q ListLineCorrectionsToReview) ([]LineCorrectionToReview, error) // (V2.140)
 	PhysicalQueries
 }

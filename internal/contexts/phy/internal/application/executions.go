@@ -233,6 +233,9 @@ type RecordCargoUnloadedCommand struct {
 	// GrossWeight (V2.122) is the unloaded packs' weight as weighed, which a ULD's line needs (UnloadWeighed); left out
 	// of the hash when zero, so a tender's or stuffing's command hashes as before.
 	GrossWeight kernel.Quantity `json:",omitzero"`
+	// Conditions (V2.140) name how many of the packs unloaded are in each combination, which a part of a line holding
+	// two or more needs; left out of the hash when none.
+	Conditions []phy.ConditionCount `json:",omitempty"`
 }
 
 // RecordCargoUnloaded reverses packs of a load line. After the execution, the house's membership ledger is
@@ -279,7 +282,9 @@ func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCo
 				return 0, nil, err
 			}
 		}
-		if c.GrossWeight != (kernel.Quantity{}) {
+		if len(c.Conditions) > 0 {
+			err = x.UnloadNaming(c.Conditions, c.LineNo, c.Packs, c.GrossWeight, tol, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
+		} else if c.GrossWeight != (kernel.Quantity{}) {
 			err = x.UnloadWeighed(c.LineNo, c.Packs, c.GrossWeight, tol, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
 		} else {
 			err = x.Unload(c.LineNo, c.Packs, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
@@ -295,11 +300,13 @@ func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCo
 	})
 }
 
-// StateLoadLineConditionCommand gives a line loaded before V2.139 the combination its packs are in (V2.139).
+// StateLoadLineConditionCommand gives a line loaded before V2.139 the combinations its packs on board are in (V2.139):
+// Condition for all of them, or Conditions by combination (V2.140; left out of the hash when none).
 type StateLoadLineConditionCommand struct {
 	ExecutionCommand
-	LineNo    int
-	Condition phy.Condition
+	LineNo     int
+	Condition  phy.Condition
+	Conditions []phy.ConditionCount `json:",omitempty"`
 }
 
 // StateLoadLineCondition gives a line loaded before V2.139 its combination, once (the owner's twentieth decision, 3). The
@@ -326,8 +333,90 @@ func (h StateLoadLineCondition) Handle(ctx context.Context, c StateLoadLineCondi
 		if err != nil {
 			return 0, nil, err
 		}
-		return c.LineNo, nil, x.StateLineCondition(c.LineNo, c.Condition, lot, load, c.Scope.ActorID, c.OccurredAt)
+		parts := c.Conditions
+		if live, _, _ := x.LineLive(c.LineNo); len(parts) == 0 {
+			parts = []phy.ConditionCount{{Condition: c.Condition, Packs: live}}
+		} else if c.Condition != "" {
+			return 0, nil, fmt.Errorf("%w: a line's packs are stated in one combination, or by combination, not both", phy.ErrInvalidLoad)
+		}
+		return c.LineNo, nil, x.StateLineCondition(c.LineNo, parts, lot, load, c.Scope.ActorID, c.OccurredAt)
 	})
+}
+
+// CorrectLoadLineConditionCommand corrects what a load line holds (V2.140): Packs of line LineNo recorded as From are To.
+type CorrectLoadLineConditionCommand struct {
+	ExecutionCommand
+	LineNo   int
+	Packs    int64
+	From, To phy.Condition
+	Reason   string
+}
+
+// CorrectLoadLineCondition records a correction of a line that states its combinations (the owner's twenty-first
+// decision, 2); the receipt's item is its number. It waits for another person's review. The line's lot is locked after
+// the execution, as an unload locks it, and its live load read under that lock.
+type CorrectLoadLineCondition struct{ Deps }
+
+func (h CorrectLoadLineCondition) Handle(ctx context.Context, c CorrectLoadLineConditionCommand) (Receipt, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionCorrectLoadLineCondition,
+		c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		_ *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
+		lot, load, err := h.lineLot(txCtx, c.Scope.TenantID, x, c.LineNo)
+		if err != nil {
+			return 0, nil, err
+		}
+		no, err := x.CorrectLineCondition(c.LineNo, c.Packs, c.From, c.To, c.Reason, lot, load, c.Scope.ActorID, c.OccurredAt)
+		return no, nil, err
+	})
+}
+
+// ReviewLoadLineCorrectionCommand reviews a correction of what a load line holds (V2.140).
+type ReviewLoadLineCorrectionCommand struct {
+	ExecutionCommand
+	CorrectionNo int
+	Confirm      bool
+	Note         string
+}
+
+// ReviewLoadLineCorrection confirms or rejects a correction, by another person than the one who recorded it.
+type ReviewLoadLineCorrection struct{ Deps }
+
+func (h ReviewLoadLineCorrection) Handle(ctx context.Context, c ReviewLoadLineCorrectionCommand) (Receipt, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionReviewLoadLineCorrection,
+		c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		_ *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
+		corrections := x.LineCorrections()
+		if c.CorrectionNo < 1 || c.CorrectionNo > len(corrections) {
+			return 0, nil, phy.ErrInvalidLoad
+		}
+		lot, load, err := h.lineLot(txCtx, c.Scope.TenantID, x, corrections[c.CorrectionNo-1].LineNo)
+		if err != nil {
+			return 0, nil, err
+		}
+		return c.CorrectionNo, nil, x.ReviewLineCorrection(c.CorrectionNo, c.Confirm, c.Note, lot, load, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
+// lineLot locks the lot of a line of x, after the execution, and reads its live load under that lock.
+func (d Deps) lineLot(ctx context.Context, tenant phy.TenantID, x *phy.LoadExecution, lineNo int) (*phy.CargoLot, phy.LotLoad, error) {
+	lines := x.Lines()
+	if lineNo < 1 || lineNo > len(lines) {
+		return nil, phy.LotLoad{}, phy.ErrInvalidLoad
+	}
+	lot, _, err := d.Lots.Load(ctx, tenant, lines[lineNo-1].LotID)
+	if err != nil {
+		return nil, phy.LotLoad{}, err
+	}
+	load, err := d.Lots.Loaded(ctx, tenant, lot.ID(), "")
+	return lot, load, err
 }
 
 type PlaceLoadExecutionOnHoldCommand struct {

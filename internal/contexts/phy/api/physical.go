@@ -158,6 +158,12 @@ type RecordConditionChange struct {
 	FoundAt          string
 	Evidence         Evidence
 	OccurredAt       time.Time
+	// ExecutionID and LineNo (since V2.140; the owner's twentieth decision, 4) name the load line whose packs on board
+	// changed: the line's packs and the lot's move together. It is recorded while the lot is open, whoever holds the
+	// cargo; the change shows whether it was found after the execution left our hands (the twenty-second decision, 1).
+	// Without them the change takes packs certainly not loaded.
+	ExecutionID string `json:",omitempty"`
+	LineNo      int    `json:",omitempty"`
 }
 
 // ReviewConditionChange confirms, or rejects with a note, a change of condition that takes an anomaly away, by another
@@ -303,9 +309,11 @@ type RecordCargoLoaded struct {
 	Condition string `json:",omitempty"`
 }
 
-// StateLoadLineCondition gives a line loaded before V2.139 the combination its packs are in, once (V2.139; the owner's
-// twentieth decision, 3): a lot holding packs in two or more takes no transfer while its loaded packs state none
-// (PHY_CONDITION_UNSTATED). The line's live packs stay within what its lot holds in that combination.
+// StateLoadLineCondition gives a line loaded before V2.139 the combinations its packs on board are in, once (V2.139; the
+// owner's twentieth decision, 3): a lot holding packs in two or more takes no transfer while its loaded packs state none
+// (PHY_CONDITION_UNSTATED). Condition states all of them in one combination; Conditions (since V2.140; the twenty-first
+// decision, 1) state them by combination, adding up to the line's packs on board. Each stays within what the lot holds
+// in that combination. A wrong statement is corrected (CorrectLoadLineCondition).
 type StateLoadLineCondition struct {
 	CommandID        string
 	TenantID         string
@@ -313,7 +321,39 @@ type StateLoadLineCondition struct {
 	ExecutionID      string
 	ExpectedRevision int64
 	LineNo           int
-	Condition        string
+	Condition        string           `json:",omitempty"`
+	Conditions       []ConditionCount `json:",omitempty"`
+	OccurredAt       time.Time
+}
+
+// CorrectLoadLineCondition corrects what a load line that states its combinations holds (V2.140; the owner's twenty-first
+// decision, 2): Packs of the line recorded as From are To, for the Reason given. The lot's counts do not move. It takes
+// effect once another person confirmed it (ReviewLoadLineCorrection); the receipt's ItemNo is the correction's number.
+type CorrectLoadLineCondition struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ExecutionID      string
+	ExpectedRevision int64
+	LineNo           int
+	Packs            int64
+	From             string
+	To               string
+	Reason           string
+	OccurredAt       time.Time
+}
+
+// ReviewLoadLineCorrection confirms, or rejects with a note, a correction of what a load line holds, by another person
+// than the one who recorded it (PHY_CONDITION_REVIEWER) (V2.140).
+type ReviewLoadLineCorrection struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ExecutionID      string
+	ExpectedRevision int64
+	CorrectionNo     int
+	Confirm          bool
+	Note             string
 	OccurredAt       time.Time
 }
 
@@ -332,7 +372,10 @@ type RecordCargoUnloaded struct {
 	// unless they are the whole of a line weighed by itself; the whole of a line closes with its weight within PHY's
 	// weighing tolerance. Not given for a tender or a stuffing.
 	GrossWeight kernel.Quantity `json:",omitzero"`
-	OccurredAt  time.Time
+	// Conditions (since V2.140) name how many of the packs unloaded are in each combination: a part of a line that holds
+	// two or more needs them; the whole line, or packs of a line in one combination, do not.
+	Conditions []ConditionCount `json:",omitempty"`
+	OccurredAt time.Time
 }
 
 // PlaceLoadExecutionOnHold holds an execution: DG_QUERY, CUSTOMS_HOLD, OVERWEIGHT or DAMAGE, with evidence.
@@ -503,6 +546,8 @@ type PhysicalCommands interface {
 	RecordCargoLoaded(ctx context.Context, cmd RecordCargoLoaded) (Receipt, error)
 	RecordCargoUnloaded(ctx context.Context, cmd RecordCargoUnloaded) (Receipt, error)
 	StateLoadLineCondition(ctx context.Context, cmd StateLoadLineCondition) (Receipt, error)
+	CorrectLoadLineCondition(ctx context.Context, cmd CorrectLoadLineCondition) (Receipt, error) // (V2.140)
+	ReviewLoadLineCorrection(ctx context.Context, cmd ReviewLoadLineCorrection) (Receipt, error) // (V2.140)
 	PlaceLoadExecutionOnHold(ctx context.Context, cmd PlaceLoadExecutionOnHold) (Receipt, error)
 	ReleaseLoadExecutionHold(ctx context.Context, cmd ReleaseLoadExecutionHold) (Receipt, error)
 	CloseLoadExecution(ctx context.Context, cmd CloseLoadExecution) (Receipt, error)
@@ -727,6 +772,11 @@ type ConditionChange struct {
 	ClaimNote      string    `json:",omitempty"`
 	ClaimBy        string    `json:",omitempty"`
 	ClaimAt        time.Time `json:",omitempty"`
+	// A change of packs on board (since V2.140) names their load line; FoundAfterHandOver says whether it was found once
+	// the execution had left our hands (the ULD handed over, the container sealed, the tender received).
+	ExecutionID        string `json:",omitempty"`
+	LineNo             int    `json:",omitempty"`
+	FoundAfterHandOver *bool  `json:",omitempty"`
 }
 
 // The states of a change of condition (V2.138).
@@ -748,7 +798,10 @@ type LoadLine struct {
 	Volume        kernel.Quantity
 	Basis         string // MEASURED or APPORTIONED
 	MeasurementNo int    // the lot's measurement version apportioned from
-	Condition     string `json:",omitempty"` // since V2.139: the combination its packs are in; empty for an older line none was stated for
+	// Condition (since V2.139) is the combination its packs on board are in, when they are in one; Conditions (since
+	// V2.140) are its packs on board by combination. Both empty for an older line none was stated for.
+	Condition  string           `json:",omitempty"`
+	Conditions []ConditionCount `json:",omitempty"`
 	// ConditionStatedBy and ConditionStatedAt are who stated an older line's combination, and when (V2.139)
 	ConditionStatedBy string     `json:",omitempty"`
 	ConditionStatedAt *time.Time `json:",omitempty"`
@@ -769,11 +822,30 @@ type Reversal struct {
 	Volume      kernel.Quantity
 	Weighed     kernel.Quantity `json:",omitzero"` // a ULD's unloaded packs as weighed (V2.122)
 	// Weighing is the whole of a ULD's line unloaded, weighed against the weight it carried (V2.122): nil when not
-	Weighing   *UnloadWeighing `json:",omitempty"`
+	Weighing *UnloadWeighing `json:",omitempty"`
+	// Conditions (since V2.140) are the packs it took off its line by combination; none for a line that states none.
+	Conditions []ConditionCount `json:",omitempty"`
 	Reason     string
 	Evidence   Evidence
 	ReversedAt time.Time
 	EnteredAt  time.Time
+}
+
+// LineCorrection is a correction of what a load line holds by combination (V2.140): AWAITING_REVIEW, IN_EFFECT once
+// another person confirmed it, or REJECTED.
+type LineCorrection struct {
+	CorrectionNo int
+	LineNo       int
+	Packs        int64
+	From         string
+	To           string
+	Reason       string
+	RecordedBy   string
+	RecordedAt   time.Time
+	State        string
+	ReviewedBy   string    `json:",omitempty"`
+	ReviewedAt   time.Time `json:",omitempty"`
+	ReviewNote   string    `json:",omitempty"`
 }
 
 // Hold is a hold placed on an execution, and its release.
@@ -870,6 +942,7 @@ type LoadExecution struct {
 	Reworks         []Rework
 	Lines           []LoadLine
 	Reversals       []Reversal
+	Corrections     []LineCorrection `json:",omitempty"` // (V2.140)
 	Holds           []Hold
 	CarrierEvidence []CarrierEvidence
 	Discrepancies   []LoadingDiscrepancy

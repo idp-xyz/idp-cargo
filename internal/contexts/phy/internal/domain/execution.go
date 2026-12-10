@@ -126,10 +126,14 @@ type LoadLine struct {
 	ConditionStatedAt       time.Time
 	ConditionStateEnteredAt time.Time
 	ConditionStatedPacks    int64
-	Evidence                Evidence
-	By                      string
-	At                      time.Time
-	EnteredAt               time.Time
+	// Conditions are the line's packs on board by combination (V2.140), in the combinations' order: what it was loaded
+	// or stated in, less what was unloaded by combination, moved by changes of condition on board and by confirmed
+	// corrections; none for a line that states no combination.
+	Conditions []ConditionCount
+	Evidence   Evidence
+	By         string
+	At         time.Time
+	EnteredAt  time.Time
 }
 
 // ReversalReason is why loaded packs come out again.
@@ -155,13 +159,15 @@ type Reversal struct {
 	// Weighed (V2.122) is the unloaded packs' weight as weighed, on a ULD's line (the line's unit; zero elsewhere, and
 	// on a whole line weighed by itself, whose weight is reused): the reversal takes it, or, unloading the whole line,
 	// the line's live weight, the weighing kept against it (Weighing) when the two differ.
-	Weighed   kernel.Quantity
-	Weighing  UnloadWeighing
-	Reason    ReversalReason
-	Evidence  Evidence
-	By        string
-	At        time.Time
-	EnteredAt time.Time
+	Weighed  kernel.Quantity
+	Weighing UnloadWeighing
+	// Conditions (V2.140) are the packs the reversal took off its line by combination; none for a line that states none.
+	Conditions []ConditionCount
+	Reason     ReversalReason
+	Evidence   Evidence
+	By         string
+	At         time.Time
+	EnteredAt  time.Time
 }
 
 // HoldReason is why loading stops.
@@ -292,12 +298,14 @@ type LoadExecutionState struct {
 	CancelEnteredAt  time.Time
 	CancelReason     string
 	Reworks          []Rework // the reworks of a stuffing, numbered from 1; the last is open exactly when the state is REWORK
-	Lines            []LoadLine
-	Reversals        []Reversal
-	Holds            []Hold
-	CarrierEvidence  []CarrierEvidence
-	Discrepancies    []LoadingDiscrepancy
-	BuildUp          BuildUp // a build-up's own records (V2.122)
+	// Corrections are the corrections of what its lines hold by combination, numbered from 1 (V2.140)
+	Corrections     []LineCorrection
+	Lines           []LoadLine
+	Reversals       []Reversal
+	Holds           []Hold
+	CarrierEvidence []CarrierEvidence
+	Discrepancies   []LoadingDiscrepancy
+	BuildUp         BuildUp // a build-up's own records (V2.122)
 }
 
 // LoadExecution is the aggregate root of one loading or tender of a consolidation's houses.
@@ -307,10 +315,15 @@ type LoadExecution struct {
 	reworks  int    // reworks persisted
 	released []int  // persisted holds released since, by index
 	stated   []int  // persisted lines whose combination was stated since, by index (V2.139)
-	resolved []int  // persisted discrepancies resolved since, by index
-	ended    []int  // persisted reworks ended since, by index
-	bu       [8]int // a build-up's ULDs, checks, weighings, completions, reopenings, hand-overs, take-backs, re-weighings persisted
-	accepted []int  // persisted weighings accepted since, by index
+	// corrections persisted, and the persisted ones reviewed since, by index (V2.140); naming is how an unload names the
+	// combinations of the packs it takes off a line that holds two or more
+	corrections int
+	reviewed    []int
+	naming      []ConditionCount
+	resolved    []int  // persisted discrepancies resolved since, by index
+	ended       []int  // persisted reworks ended since, by index
+	bu          [8]int // a build-up's ULDs, checks, weighings, completions, reopenings, hand-overs, take-backs, re-weighings persisted
+	accepted    []int  // persisted weighings accepted since, by index
 	// acceptedUnloads are persisted reversals whose unload weighing was accepted since, by index (V2.122)
 	acceptedUnloads []int
 	// acceptedReweighings are persisted re-weighings whose variance was accepted since, by index (V2.125)
@@ -510,7 +523,8 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 	if err != nil {
 		return err
 	}
-	line := LoadLine{ShipmentID: lot.Shipment(), LotID: lot.ID(), EntryNo: entry.No, Packs: in.Packs, Condition: condition, Evidence: in.Evidence}
+	line := LoadLine{ShipmentID: lot.Shipment(), LotID: lot.ID(), EntryNo: entry.No, Packs: in.Packs, Condition: condition, Evidence: in.Evidence,
+		Conditions: []ConditionCount{{condition, in.Packs}}}
 	line.Evidence.OccurredAt = line.Evidence.OccurredAt.UTC()
 	if in.GrossWeight != (kernel.Quantity{}) {
 		weight, volume := entry.Scope.GrossWeight.Unit, entry.Scope.Volume.Unit
@@ -836,6 +850,9 @@ func (x *LoadExecution) unload(lineNo int, packs int64, reason ReversalReason, e
 	if !evidence.valid(at) {
 		return ErrInvalidEvidence
 	}
+	if _, err := x.offLine(lineNo, packs, x.naming); err != nil { // by combination (V2.140)
+		return err
+	}
 	if err := x.changeable(by, at); err != nil {
 		return err
 	}
@@ -859,6 +876,11 @@ func (x *LoadExecution) reverse(lineNo int, packs int64, reason ReversalReason, 
 		if line.Volume != (kernel.Quantity{}) {
 			r.Volume.Amount = share(volume, packs, live)
 		}
+	}
+	// the packs come off by combination (V2.140); the caller has checked those named
+	r.Conditions, _ = x.offLine(lineNo, packs, x.naming)
+	for _, p := range r.Conditions {
+		x.state.Lines[lineNo-1].Conditions = withCount(x.state.Lines[lineNo-1].Conditions, p.Condition, -p.Packs)
 	}
 	x.state.Reversals = append(x.state.Reversals, r)
 	x.record(eventCargoUnloaded, at, line.ShipmentID, line.LotID, r.No, string(reason))
@@ -1680,6 +1702,10 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 		stamp(&st.Lines[i].EnteredAt, st.Lines[i].At)
 		stamp(&st.Lines[i].ConditionStateEnteredAt, st.Lines[i].ConditionStatedAt)
 	}
+	for i := range st.Corrections {
+		stamp(&st.Corrections[i].EnteredAt, st.Corrections[i].At)
+		stamp(&st.Corrections[i].ReviewEnteredAt, st.Corrections[i].ReviewedAt)
+	}
 	for i := range st.Reversals {
 		stamp(&st.Reversals[i].EnteredAt, st.Reversals[i].At)
 		stamp(&st.Reversals[i].Weighing.AcceptEnteredAt, st.Reversals[i].Weighing.AcceptedAt)
@@ -1728,13 +1754,14 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 	st.Lines = append([]LoadLine(nil), st.Lines...)
 	st.Reversals = append([]Reversal(nil), st.Reversals...)
+	st.Corrections = append([]LineCorrection(nil), st.Corrections...)
 	st.Holds = append([]Hold(nil), st.Holds...)
 	st.CarrierEvidence = append([]CarrierEvidence(nil), st.CarrierEvidence...)
 	st.Discrepancies = append([]LoadingDiscrepancy(nil), st.Discrepancies...)
 	st.Reworks = append([]Rework(nil), st.Reworks...)
 	st.BuildUp = st.BuildUp.clone()
 	x := &LoadExecution{state: st, stored: [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)},
-		reworks: len(st.Reworks), bu: buildUpCounts(st.BuildUp)}
+		reworks: len(st.Reworks), bu: buildUpCounts(st.BuildUp), corrections: len(st.Corrections)}
 	bad := func(what string) (*LoadExecution, error) { return nil, fmt.Errorf("%w: %s", ErrInvalidExecution, what) }
 	if !identifier(string(st.TenantID)) || !identifier(string(st.ExecutionID)) || !identifier(string(st.ConsolidationID)) ||
 		(st.Kind != ExecutionTender && st.Kind != ExecutionStuffing && st.Kind != ExecutionBuildUp) || (st.Kind != ExecutionTender) != (st.LoadUnitNo > 0) ||
@@ -1831,13 +1858,10 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 		if live < 0 || weight < 0 || volume < 0 {
 			return bad(fmt.Sprintf("line %d reversed beyond its packs", line.No))
 		}
-		// a line's combination (V2.139), stated when loaded or once after, of all its packs live then (the V2.139 review's L4)
-		stated := line.ConditionStatedBy != ""
-		if (line.Condition != "" && !line.Condition.valid()) || stated != !line.ConditionStatedAt.IsZero() || stated != (line.ConditionStatedPacks != 0) ||
-			(stated && (line.Condition == "" || line.ConditionStatedAt.Before(line.At) || line.ConditionStatedPacks < live ||
-				line.ConditionStatedPacks > line.Packs)) {
-			return bad(fmt.Sprintf("line %d's combination", line.No))
-		}
+	}
+	// the lines' packs by combination and their corrections (V2.139, V2.140)
+	if err := x.linesWhole(); err != nil {
+		return bad(err.Error())
 	}
 	if st.State == ExecutionCancelled && x.Tendered() > 0 {
 		return bad("cancelled with live packs")
@@ -1933,6 +1957,7 @@ func (x *LoadExecution) State() LoadExecutionState {
 	st := x.state
 	st.Lines = append([]LoadLine(nil), st.Lines...)
 	st.Reversals = append([]Reversal(nil), st.Reversals...)
+	st.Corrections = append([]LineCorrection(nil), st.Corrections...)
 	st.Holds = append([]Hold(nil), st.Holds...)
 	st.CarrierEvidence = append([]CarrierEvidence(nil), st.CarrierEvidence...)
 	st.Discrepancies = append([]LoadingDiscrepancy(nil), st.Discrepancies...)
@@ -1968,10 +1993,13 @@ type ExecutionChanges struct {
 	// AcceptedUnloads are stored reversals whose unload weighing was accepted since
 	AcceptedUnloads []Reversal
 	// Stated are stored lines whose combination was stated since (V2.139)
-	Stated      []LoadLine
-	Completions []BuildUpCompletion
-	Reopens     []BuildUpReopen
-	HandOvers   []ULDHandOver // (V2.124)
+	Stated []LoadLine
+	// Corrections were recorded since, ReviewedCorrections are stored ones reviewed since (V2.140)
+	Corrections         []LineCorrection
+	ReviewedCorrections []LineCorrection
+	Completions         []BuildUpCompletion
+	Reopens             []BuildUpReopen
+	HandOvers           []ULDHandOver // (V2.124)
 	// (V2.125) the take-backs and re-weighings recorded since, and the stored re-weighings accepted since
 	TakeBacks           []ULDTakeBack
 	Reweighings         []ULDReweighing
@@ -2004,6 +2032,10 @@ func (x *LoadExecution) Added() ExecutionChanges {
 	for _, i := range x.stated {
 		c.Stated = append(c.Stated, st.Lines[i])
 	}
+	c.Corrections = st.Corrections[x.corrections:]
+	for _, i := range x.reviewed {
+		c.ReviewedCorrections = append(c.ReviewedCorrections, st.Corrections[i])
+	}
 	c.Completions, c.Reopens, c.HandOvers = b.Completions[x.bu[3]:], b.Reopens[x.bu[4]:], b.HandOvers[x.bu[5]:]
 	c.TakeBacks, c.Reweighings = b.TakeBacks[x.bu[6]:], b.Reweighings[x.bu[7]:]
 	for _, i := range x.acceptedReweighings {
@@ -2016,6 +2048,7 @@ func (x *LoadExecution) Added() ExecutionChanges {
 func (x *LoadExecution) Acknowledge() {
 	st := x.state
 	x.pending, x.released, x.resolved, x.ended, x.accepted, x.acceptedUnloads, x.acceptedReweighings, x.stated = nil, nil, nil, nil, nil, nil, nil, nil
+	x.reviewed, x.corrections = nil, len(st.Corrections)
 	x.stored = [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)}
 	x.reworks = len(st.Reworks)
 	x.bu = buildUpCounts(st.BuildUp)

@@ -200,7 +200,7 @@ func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
 	stateAsked := func(c string) func(context.Context) error {
 		return func(ctx context.Context) error {
 			l, loaded := read(ctx, "L-2")
-			return execution(ctx).StateLineCondition(2, domain.Condition(c), l, loaded, "ops-1", late)
+			return execution(ctx).StateLineCondition(2, []domain.ConditionCount{{Condition: domain.Condition(c), Packs: 3}}, l, loaded, "ops-1", late)
 		}
 	}
 	loadAsked := func(lot string, packs int64, c string) func(context.Context) error {

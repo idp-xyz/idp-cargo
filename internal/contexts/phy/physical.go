@@ -128,7 +128,7 @@ func (m *Module) RecordConditionChange(ctx context.Context, cmd api.RecordCondit
 	r, err := application.RecordConditionChange{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.RecordConditionChangeCommand{
 		CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), LotID: domain.CargoLotID(cmd.LotID), ExpectedRevision: cmd.ExpectedRevision,
 		Packs: cmd.Packs, From: domain.Condition(cmd.From), To: domain.Condition(cmd.To), FoundAt: cmd.FoundAt, Evidence: evidence(cmd.Evidence),
-		OccurredAt: stored(cmd.OccurredAt)})
+		OccurredAt: stored(cmd.OccurredAt), ExecutionID: domain.LoadExecutionID(cmd.ExecutionID), LineNo: cmd.LineNo})
 	return toReceipt(r, err)
 }
 
@@ -186,7 +186,7 @@ func (m *Module) RecordCargoUnloaded(ctx context.Context, cmd api.RecordCargoUnl
 	r, err := application.RecordCargoUnloaded{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.RecordCargoUnloadedCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
 		LineNo:           cmd.LineNo, Packs: cmd.Packs, Reason: domain.ReversalReason(cmd.Reason), Evidence: evidence(cmd.Evidence),
-		GrossWeight: cmd.GrossWeight})
+		GrossWeight: cmd.GrossWeight, Conditions: conditionCounts(cmd.Conditions)})
 	return toReceipt(r, err)
 }
 
@@ -194,7 +194,23 @@ func (m *Module) RecordCargoUnloaded(ctx context.Context, cmd api.RecordCargoUnl
 func (m *Module) StateLoadLineCondition(ctx context.Context, cmd api.StateLoadLineCondition) (api.Receipt, error) {
 	r, err := application.StateLoadLineCondition{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.StateLoadLineConditionCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
-		LineNo:           cmd.LineNo, Condition: domain.Condition(cmd.Condition)})
+		LineNo:           cmd.LineNo, Condition: domain.Condition(cmd.Condition), Conditions: conditionCounts(cmd.Conditions)})
+	return toReceipt(r, err)
+}
+
+// CorrectLoadLineCondition records a correction of what a load line holds (V2.140).
+func (m *Module) CorrectLoadLineCondition(ctx context.Context, cmd api.CorrectLoadLineCondition) (api.Receipt, error) {
+	r, err := application.CorrectLoadLineCondition{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.CorrectLoadLineConditionCommand{
+		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
+		LineNo:           cmd.LineNo, Packs: cmd.Packs, From: domain.Condition(cmd.From), To: domain.Condition(cmd.To), Reason: cmd.Reason})
+	return toReceipt(r, err)
+}
+
+// ReviewLoadLineCorrection confirms or rejects a correction of what a load line holds (V2.140).
+func (m *Module) ReviewLoadLineCorrection(ctx context.Context, cmd api.ReviewLoadLineCorrection) (api.Receipt, error) {
+	r, err := application.ReviewLoadLineCorrection{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.ReviewLoadLineCorrectionCommand{
+		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
+		CorrectionNo:     cmd.CorrectionNo, Confirm: cmd.Confirm, Note: cmd.Note})
 	return toReceipt(r, err)
 }
 
@@ -423,6 +439,11 @@ func lotView(r application.LotRead) api.CargoLot {
 			FoundAt: x.FoundAt, Evidence: evidenceView(x.Evidence), RecordedBy: x.By, RecordedAt: x.At, State: state, ReviewedBy: x.ReviewedBy,
 			ReviewedAt: x.ReviewedAt, ReviewNote: x.ReviewNote, AwaitingClaim: x.AwaitingClaim(), ClaimDecision: x.ClaimDecision,
 			ClaimReference: x.ClaimReference, ClaimNote: x.ClaimNote, ClaimBy: x.ClaimBy, ClaimAt: x.ClaimAt})
+		if x.OnBoard() { // of packs on a load line (V2.140)
+			after := x.AfterHandOver
+			c := &out.ConditionChanges[len(out.ConditionChanges)-1]
+			c.ExecutionID, c.LineNo, c.FoundAfterHandOver = string(x.ExecutionID), x.LineNo, &after
+		}
 	}
 	for _, x := range st.Reopens {
 		out.Reopens = append(out.Reopens, api.LotReopen{ReopenNo: x.No, ExecutionID: string(x.ExecutionID), ReworkNo: x.ReworkNo, ReversalNo: x.ReversalNo,
@@ -453,9 +474,12 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 	for _, l := range st.Lines {
 		packs, weight, volume := x.LineLive(l.No)
 		line := api.LoadLine{LineNo: l.No, ShipmentID: string(l.ShipmentID), LotID: string(l.LotID), EntryNo: l.EntryNo, Packs: l.Packs,
-			GrossWeight: l.GrossWeight, Volume: l.Volume, Basis: string(l.Basis), MeasurementNo: l.MeasurementNo, Condition: string(l.Condition), LivePacks: packs,
+			GrossWeight: l.GrossWeight, Volume: l.Volume, Basis: string(l.Basis), MeasurementNo: l.MeasurementNo, Conditions: conditionCountsView(l.Conditions), LivePacks: packs,
 			LiveGrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: weight}, Evidence: evidenceView(l.Evidence), LoadedAt: l.At,
 			EnteredAt: l.EnteredAt, ConditionStatedBy: l.ConditionStatedBy}
+		if len(l.Conditions) == 1 {
+			line.Condition = string(l.Conditions[0].Condition)
+		}
 		if !l.ConditionStatedAt.IsZero() {
 			at := l.ConditionStatedAt
 			line.ConditionStatedAt = &at
@@ -467,13 +491,26 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 	}
 	for _, v := range st.Reversals {
 		r := api.Reversal{ReversalNo: v.No, LineNo: v.LineNo, Packs: v.Packs, GrossWeight: v.GrossWeight, Volume: v.Volume, Weighed: v.Weighed,
-			Reason: string(v.Reason), Evidence: evidenceView(v.Evidence), ReversedAt: v.At, EnteredAt: v.EnteredAt}
+			Reason: string(v.Reason), Evidence: evidenceView(v.Evidence), ReversedAt: v.At, EnteredAt: v.EnteredAt,
+			Conditions: conditionCountsView(v.Conditions)}
 		if w := v.Weighing; w.Recorded() {
 			r.Weighing = &api.UnloadWeighing{ExpectedGrams: w.ExpectedGrams, WeighedGrams: w.WeighedGrams, ToleranceGrams: w.ToleranceGrams,
 				SettingsVersion: w.SettingsVersion, Estimated: w.Estimated, Variance: w.Variance, AcceptedBy: w.AcceptedBy, AcceptedAt: w.AcceptedAt,
 				AcceptReason: w.AcceptReason}
 		}
 		out.Reversals = append(out.Reversals, r)
+	}
+	for _, k := range st.Corrections { // corrections of what its lines hold (V2.140)
+		state := api.ConditionChangeAwaitingReview
+		switch {
+		case k.InEffect():
+			state = api.ConditionChangeInEffect
+		case k.Rejected:
+			state = api.ConditionChangeRejected
+		}
+		out.Corrections = append(out.Corrections, api.LineCorrection{CorrectionNo: k.No, LineNo: k.LineNo, Packs: k.Packs, From: string(k.From),
+			To: string(k.To), Reason: k.Reason, RecordedBy: k.By, RecordedAt: k.At, State: state, ReviewedBy: k.ReviewedBy, ReviewedAt: k.ReviewedAt,
+			ReviewNote: k.ReviewNote})
 	}
 	for _, h := range st.Holds {
 		hold := api.Hold{HoldNo: h.No, Reason: string(h.Reason), LotID: string(h.LotID), Text: h.Text, Evidence: evidenceView(h.Evidence),

@@ -91,6 +91,10 @@ type conditionChangeRow struct {
 	ClaimBy         *string    `json:"claim_by"`
 	ClaimAt         *time.Time `json:"claim_at"`
 	ClaimEnteredAt  *time.Time `json:"claim_entered_at"`
+	// a change of packs on board names their line (V2.140)
+	ExecutionID   *string `json:"execution_id"`
+	LineNo        *int    `json:"line_no"`
+	AfterHandOver *bool   `json:"found_after_handover"`
 }
 
 func (x conditionChangeRow) change() phy.ConditionChange {
@@ -98,7 +102,8 @@ func (x conditionChangeRow) change() phy.ConditionChange {
 		Evidence: x.evidence(), By: x.RecordedBy, At: utc(x.RecordedAt), EnteredAt: utc(x.EnteredAt), ReviewedBy: deref(x.ReviewedBy),
 		ReviewedAt: utc(deref(x.ReviewedAt)), ReviewEnteredAt: utc(deref(x.ReviewEnteredAt)), Rejected: deref(x.Rejected), ReviewNote: deref(x.ReviewNote),
 		ClaimDecision: deref(x.ClaimDecision), ClaimReference: deref(x.ClaimReference), ClaimNote: deref(x.ClaimNote), ClaimBy: deref(x.ClaimBy),
-		ClaimAt: utc(deref(x.ClaimAt)), ClaimEnteredAt: utc(deref(x.ClaimEnteredAt))}
+		ClaimAt: utc(deref(x.ClaimAt)), ClaimEnteredAt: utc(deref(x.ClaimEnteredAt)), ExecutionID: phy.LoadExecutionID(deref(x.ExecutionID)),
+		LineNo: deref(x.LineNo), AfterHandOver: deref(x.AfterHandOver)}
 }
 
 type lotTransferRow struct {
@@ -472,6 +477,47 @@ func (s LotStore) UnstatedLoadLines(ctx context.Context, tenant phy.TenantID, f 
 	return out, rows.Err()
 }
 
+// onBoardOnly is whether a change of packs on board was found after its execution left our hands; NULL for a change that
+// names no line.
+func onBoardOnly(x phy.ConditionChange) any {
+	if !x.OnBoard() {
+		return nil
+	}
+	return x.AfterHandOver
+}
+
+// LineCorrectionsToReview lists the corrections of load lines waiting for another person's review (V2.140), of one
+// consolidation, else of one shipment, else of the tenant, the oldest first.
+func (s LotStore) LineCorrectionsToReview(ctx context.Context, tenant phy.TenantID, f app.ReopenedFilter) ([]app.LineCorrectionToReview, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT k.execution_id, k.correction_no, k.line_no, l.consolidation_id, l.lot_id, l.shipment_id, k.packs, k.from_condition,
+        k.to_condition, k.reason, k.recorded_by, k.recorded_at
+      FROM cargo_phy.load_line_correction k JOIN cargo_phy.load_line l ON l.tenant_id=k.tenant_id AND l.execution_id=k.execution_id AND l.line_no=k.line_no
+      WHERE k.tenant_id=$1 AND k.reviewed_at IS NULL AND ($2='' OR l.shipment_id=$2) AND ($3='' OR l.consolidation_id=$3)
+      ORDER BY k.recorded_at, k.execution_id, k.correction_no LIMIT $4`, string(tenant), string(f.ShipmentID), string(f.ConsolidationID), f.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []app.LineCorrectionToReview
+	for rows.Next() {
+		var x app.LineCorrectionToReview
+		var execution, consolidation, lot, shipment, from, to string
+		if err = rows.Scan(&execution, &x.CorrectionNo, &x.LineNo, &consolidation, &lot, &shipment, &x.Packs, &from, &to, &x.Reason, &x.RecordedBy,
+			&x.RecordedAt); err != nil {
+			return nil, err
+		}
+		x.ExecutionID, x.ConsolidationID, x.LotID, x.ShipmentID = phy.LoadExecutionID(execution), phy.ConsolidationID(consolidation), phy.CargoLotID(lot),
+			phy.ShipmentID(shipment)
+		x.From, x.To, x.RecordedAt = phy.Condition(from), phy.Condition(to), utc(x.RecordedAt)
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
 func (s LotStore) OpenDiscrepancies(ctx context.Context, tenant phy.TenantID, shipments []phy.ShipmentID) (int, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
@@ -647,10 +693,10 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 	for _, x := range added {
 		ev := x.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.lot_condition_change (tenant_id,lot_id,change_no,packs,from_condition,to_condition,found_at,
-            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,recorded_by,recorded_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,recorded_by,recorded_at,entered_at,execution_id,line_no,
+            found_after_handover) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 			tenant, lot, x.No, x.Packs, string(x.From), string(x.To), x.FoundAt, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At,
-			x.EnteredAt); err != nil {
+			x.EnteredAt, orNull(string(x.ExecutionID)), orNull(x.LineNo), onBoardOnly(x)); err != nil {
 			return err
 		}
 		settled = append(settled, x) // a change reviewed or decided in the command that recorded it (none does now) is written as settled

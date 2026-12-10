@@ -53,6 +53,25 @@ type ConditionChange struct {
 	ClaimBy        string
 	ClaimAt        time.Time
 	ClaimEnteredAt time.Time
+	// A change of packs on board (V2.140; the owner's twentieth decision, 4) names their load line; AfterHandOver says
+	// that it was found once the execution had left our hands: the ULD handed over, the container sealed, the tender
+	// received (the twenty-second decision, 1).
+	ExecutionID   LoadExecutionID
+	LineNo        int
+	AfterHandOver bool
+}
+
+// OnBoard reports whether the change is of packs on a load line.
+func (c ConditionChange) OnBoard() bool { return c.ExecutionID != "" }
+
+// LineHolds is the load line a change of packs on board names, as the execution holds it now: how many of its packs on
+// board are in the combination the change takes, and whether the execution had left our hands when the change was found.
+type LineHolds struct {
+	ExecutionID   LoadExecutionID
+	LineNo        int
+	LotID         CargoLotID
+	Packs         int64
+	AfterHandOver bool
 }
 
 // NeedsReview reports whether the change takes an anomaly away (it is in effect only once confirmed).
@@ -81,9 +100,26 @@ func (l *CargoLot) ConditionChanges() []ConditionChange {
 // from that the lot holds now become to, found at foundAt, with evidence. A change that takes an anomaly away waits for
 // another person's review; any other is in effect at once (CargoConditionChanged).
 //
-// Until V2.140 a change takes packs that are not loaded (load is the lot's live load): what is on a ULD keeps the
-// combination its line states.
+// It takes packs that are certainly not loaded (load is the lot's live load); a change of packs on board names their
+// line (RecordConditionChangeOnBoard).
 func (l *CargoLot) RecordConditionChange(packs int64, from, to Condition, foundAt string, ev Evidence, load LotLoad, by string, at time.Time) (int, error) {
+	return l.recordConditionChange(packs, from, to, foundAt, ev, l.changeFreeOf(from, load), nil, by, at)
+}
+
+// RecordConditionChangeOnBoard records a change of condition of packs on a load line (V2.140; the owner's twentieth
+// decision, 4): the line holds them in the combination from, as board says; the line's packs and the lot's move
+// together. It is recorded while the lot is open, whoever holds the cargo (the twenty-second decision, 1).
+func (l *CargoLot) RecordConditionChangeOnBoard(packs int64, from, to Condition, foundAt string, ev Evidence, board LineHolds, by string,
+	at time.Time) (int, error) {
+	if board.ExecutionID == "" || board.LineNo < 1 || board.LotID != l.state.LotID {
+		return 0, fmt.Errorf("%w: a change on board names a load line of lot %s", ErrInvalidReceipt, l.state.LotID)
+	}
+	return l.recordConditionChange(packs, from, to, foundAt, ev, board.Packs, &board, by, at)
+}
+
+// recordConditionChange records a change of packs of which the lot, or the line named, holds free so many.
+func (l *CargoLot) recordConditionChange(packs int64, from, to Condition, foundAt string, ev Evidence, free int64, board *LineHolds, by string,
+	at time.Time) (int, error) {
 	if err := l.changeable(by, at); err != nil {
 		return 0, err
 	}
@@ -98,10 +134,16 @@ func (l *CargoLot) RecordConditionChange(packs int64, from, to Condition, foundA
 	case !ev.valid(at):
 		return 0, ErrInvalidEvidence
 	}
-	if free := l.changeFreeOf(from, load); packs > free {
+	if packs > free && board != nil {
+		return 0, fmt.Errorf("%w: %d packs %s; line %d of %s holds %d so", ErrConditionPacks, packs, from, board.LineNo, board.ExecutionID, free)
+	}
+	if packs > free {
 		return 0, fmt.Errorf("%w: %d packs %s; lot %s holds %d so certainly not loaded", ErrConditionPacks, packs, from, l.state.LotID, free)
 	}
 	c := ConditionChange{No: len(l.state.ConditionChanges) + 1, Packs: packs, From: from, To: to, FoundAt: foundAt, Evidence: ev, By: by, At: at.UTC()}
+	if board != nil {
+		c.ExecutionID, c.LineNo, c.AfterHandOver = board.ExecutionID, board.LineNo, board.AfterHandOver
+	}
 	l.state.ConditionChanges = append(l.state.ConditionChanges, c)
 	if c.InEffect() {
 		l.record(eventCargoConditionChanged, at, c.No)
@@ -113,6 +155,16 @@ func (l *CargoLot) RecordConditionChange(packs int64, from, to Condition, foundA
 // person than the one who recorded it; a confirmed change takes effect if the lot still holds its packs in its
 // combination.
 func (l *CargoLot) ReviewConditionChange(no int, confirm bool, note string, load LotLoad, by string, at time.Time) error {
+	return l.reviewConditionChange(no, confirm, note, load, nil, by, at)
+}
+
+// ReviewConditionChangeOnBoard is ReviewConditionChange of a change of packs on board: confirmed, it takes effect if its
+// line still holds its packs in its combination (board).
+func (l *CargoLot) ReviewConditionChangeOnBoard(no int, confirm bool, note string, board LineHolds, by string, at time.Time) error {
+	return l.reviewConditionChange(no, confirm, note, LotLoad{}, &board, by, at)
+}
+
+func (l *CargoLot) reviewConditionChange(no int, confirm bool, note string, load LotLoad, board *LineHolds, by string, at time.Time) error {
 	if err := l.changeable(by, at); err != nil {
 		return err
 	}
@@ -120,6 +172,10 @@ func (l *CargoLot) ReviewConditionChange(no int, confirm bool, note string, load
 		return fmt.Errorf("%w: lot %s has no change of condition %d", ErrInvalidReceipt, l.state.LotID, no)
 	}
 	c := &l.state.ConditionChanges[no-1]
+	if c.OnBoard() != (board != nil) || (board != nil && (board.ExecutionID != c.ExecutionID || board.LineNo != c.LineNo)) {
+		return fmt.Errorf("%w: change of condition %d of lot %s is reviewed with the load line it names, if it names one", ErrInvalidReceipt, no,
+			l.state.LotID)
+	}
 	switch {
 	case !c.AwaitingReview():
 		return fmt.Errorf("%w: change of condition %d of lot %s waits for no review", ErrInvalidChange, no, l.state.LotID)
@@ -130,7 +186,10 @@ func (l *CargoLot) ReviewConditionChange(no int, confirm bool, note string, load
 	case l.state.State == LotClosed && confirm:
 		return fmt.Errorf("%w: lot %s", ErrLotClosed, l.state.LotID)
 	}
-	if confirm {
+	if confirm && board != nil && c.Packs > board.Packs {
+		return fmt.Errorf("%w: %d packs %s; line %d of %s holds %d so now", ErrConditionPacks, c.Packs, c.From, c.LineNo, c.ExecutionID, board.Packs)
+	}
+	if confirm && board == nil {
 		if free := l.changeFreeOf(c.From, load); c.Packs > free {
 			return fmt.Errorf("%w: %d packs %s; lot %s holds %d so certainly not loaded now", ErrConditionPacks, c.Packs, c.From, l.state.LotID, free)
 		}
@@ -183,7 +242,8 @@ func (l *CargoLot) AddedConditionChanges() (added, settled []ConditionChange) {
 func (l *CargoLot) conditionChangesWhole() error {
 	for i, c := range l.state.ConditionChanges {
 		if c.No != i+1 || c.Packs < 1 || !c.From.valid() || !c.To.valid() || c.From == c.To || (!c.ReviewedAt.IsZero() && !c.NeedsReview()) ||
-			(c.ClaimAt.IsZero() != (c.ClaimDecision == "")) || (c.ClaimDecision != "" && (!c.InEffect() || !c.Adds())) {
+			(c.ClaimAt.IsZero() != (c.ClaimDecision == "")) || (c.ClaimDecision != "" && (!c.InEffect() || !c.Adds())) ||
+			(c.ExecutionID == "") != (c.LineNo == 0) || c.LineNo < 0 || (c.AfterHandOver && !c.OnBoard()) {
 			return fmt.Errorf("%w: change of condition %d", ErrInvalidLot, i+1)
 		}
 	}

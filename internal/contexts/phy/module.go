@@ -395,6 +395,22 @@ func (m *Module) ListConditionChangesToSettle(ctx context.Context, q api.ListCon
 	return out, nil
 }
 
+// ListLineCorrectionsToReview lists the corrections of load lines waiting for another person's review (V2.140).
+func (m *Module) ListLineCorrectionsToReview(ctx context.Context, q api.ListLineCorrectionsToReview) ([]api.LineCorrectionToReview, error) {
+	list, err := m.reads(q.TenantID).LineCorrectionsToReview(ctx, domain.TenantID(q.TenantID), application.ReopenedFilter{
+		ConsolidationID: domain.ConsolidationID(q.ConsolidationID), ShipmentID: domain.ShipmentID(q.ShipmentID), Limit: q.Limit})
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.LineCorrectionToReview, 0, len(list))
+	for _, x := range list {
+		out = append(out, api.LineCorrectionToReview{ExecutionID: string(x.ExecutionID), CorrectionNo: x.CorrectionNo, LineNo: x.LineNo,
+			ConsolidationID: string(x.ConsolidationID), LotID: string(x.LotID), ShipmentID: string(x.ShipmentID), Packs: x.Packs, From: string(x.From),
+			To: string(x.To), Reason: x.Reason, RecordedBy: x.RecordedBy, RecordedAt: x.RecordedAt})
+	}
+	return out, nil
+}
+
 // ListUnstatedLoadLines lists the live load lines that state no combination on lots holding packs in two or more (V2.139).
 func (m *Module) ListUnstatedLoadLines(ctx context.Context, q api.ListUnstatedLoadLines) ([]api.UnstatedLoadLine, error) {
 	list, err := m.reads(q.TenantID).UnstatedLoadLines(ctx, domain.TenantID(q.TenantID), application.ReopenedFilter{
