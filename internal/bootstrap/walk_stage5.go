@@ -258,13 +258,18 @@ func (w *Walk) stage5Scenario2() {
 	op := w.oneStep(ops, "/v1/operations/replan-offloaded", "OP-REPLAN-HR1", M{"shipment_id": "HR1", "obligation_id": "OB-HR1", "obligation_version": 1,
 		"packs": 3, "gross_weight": kgm(150), "new_shipment_id": "HR1-2", "rest_packs": 1, "rest_gross_weight": kgm(50), "to_consolidation_id": "C-R2",
 		"reason": "a carton off the returned PMC goes on another master", "occurred_at": w.hours(20),
-		"received_packs_moving": 1, "from_lot_id": "L-HR1", "new_lot_id": "L-HR1-2", "label_reference": "LBL-HR1-2",
+		"received_packs_moving": 1, "received_conditions": []M{{"condition": "GOOD", "packs": 1}}, // by combination since V2.139
+		"from_lot_id": "L-HR1", "new_lot_id": "L-HR1-2", "label_reference": "LBL-HR1-2",
 		"label_evidence": evidenceAt("WMS", "RELABEL-HR1-2", w.hours(20)),
 		"weighing": M{"gross_weight": kgm(49), "volume": M{"unit": "CMQ", "amount": 150_000}, "method": "SCALE",
 			"evidence": evidenceAt("WMS", "WEIGH-HR1-2", w.hours(20))}})
 	hr12 := w.get(ops, "/v1/shipments/HR1-2/consol-membership")
 	w.check("HR1 的一件改配到 C-R2（HR1-2），HR1 留 3 件在板上", dig(op, "state") == "DONE" && dig(hr12, "consolidation", "consolidation_id") == "C-R2" &&
 		number(w.get(ops, "/v1/shipments/HR1/consol-membership"), "entry", "packs") == 3, "%v at %v; %v", dig(op, "state"), dig(op, "next_step"), hr12)
+	moved := items(w.get(ops, "/v1/cargo-lots/L-HR1-2"), "conditions")
+	transfers := items(w.get(ops, "/v1/cargo-lots/L-HR1"), "transfers")
+	w.check("转到 HR1-2 的一件按组合写明：完好 1 件（V2.139）", len(moved) == 1 && dig(moved[0], "condition") == "GOOD" && number(moved[0], "packs") == 1 &&
+		len(transfers) == 1 && len(items(transfers[0], "conditions")) == 1, "%v %v", moved, transfers)
 
 	// the PMC weighed at 375 kg, completed, confirmed and handed over again; C-R1 reconciled again
 	complete(375, 21)
