@@ -2,7 +2,6 @@ package domain
 
 import (
 	"errors"
-	"slices"
 	"testing"
 	"time"
 
@@ -50,7 +49,7 @@ func TestHouseTakeBacksMeasuresWhatLeftAfterTheTender(t *testing.T) {
 		t.Fatal(err)
 	}
 	before.Stamp(at.Add(time.Hour))
-	if backs, _, _, _ := HouseTakeBacks([]*LoadExecution{before}, map[CargoLotID]*CargoLot{lot2.ID(): lot2}, "SH-1"); len(backs) != 0 || !slices.Equal(backs, nil) {
+	if backs, _, _, _ := HouseTakeBacks([]*LoadExecution{before}, map[CargoLotID]*CargoLot{lot2.ID(): lot2}, "SH-1"); len(backs) != 0 {
 		t.Fatalf("taken off before the tender closed: %v", backs)
 	}
 }

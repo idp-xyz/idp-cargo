@@ -107,6 +107,7 @@ var covered = []coverage{
 		"ListReopenedReconciliations":  "the workbench's to-dos: a consolidation whose reconciliation was reopened (V2.133)",
 		"ListConditionChangesToSettle": "the workbench's to-dos: a change of condition waiting for a review or a claim decision (V2.138)",
 		"ListUnstatedLoadLines":        "the workbench's to-dos: a line loaded before V2.139 that states no combination (V2.139)",
+		"ListLineCorrectionsToReview":  "the workbench's to-dos: a correction of a load line waiting for its review (V2.140)",
 	}},
 	{context: "book", module: (*book.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[bookapi.Commands](), reflect.TypeFor[bookapi.Queries]()},
 		internal: map[string]string{"WithdrawMAWB": "the release of a booking from its master reaches it only (V2.129; 八.6d 1)"}},

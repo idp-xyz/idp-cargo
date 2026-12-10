@@ -49,29 +49,64 @@ type executionRow struct {
 	CloseEvidenceSHA256     string    `json:"close_evidence_sha256"`
 	CloseEvidenceOccurredAt time.Time `json:"close_evidence_occurred_at"`
 	Revision                int64     `json:"revision"`
+	// Corrections are the corrections of what its lines hold by combination (V2.140)
+	Corrections []correctionRow `json:"corrections"`
+}
+
+type correctionRow struct {
+	CorrectionNo    int        `json:"correction_no"`
+	LineNo          int        `json:"line_no"`
+	Packs           int64      `json:"packs"`
+	From            string     `json:"from_condition"`
+	To              string     `json:"to_condition"`
+	Reason          string     `json:"reason"`
+	RecordedBy      string     `json:"recorded_by"`
+	RecordedAt      time.Time  `json:"recorded_at"`
+	EnteredAt       time.Time  `json:"entered_at"`
+	ReviewedBy      *string    `json:"reviewed_by"`
+	ReviewedAt      *time.Time `json:"reviewed_at"`
+	ReviewEnteredAt *time.Time `json:"review_entered_at"`
+	Rejected        *bool      `json:"rejected"`
+	ReviewNote      *string    `json:"review_note"`
+}
+
+// conditionCountRow is packs of a combination, of a line on board or taken off it by a reversal (V2.140).
+type conditionCountRow struct {
+	Condition string `json:"condition"`
+	Packs     int64  `json:"packs"`
+}
+
+func conditionCounts(rows []conditionCountRow) []phy.ConditionCount {
+	var out []phy.ConditionCount
+	for _, r := range rows {
+		out = append(out, phy.ConditionCount{Condition: phy.Condition(r.Condition), Packs: r.Packs})
+	}
+	return out
 }
 
 type loadLineRow struct {
 	evidenceRow
-	LineNo          int        `json:"line_no"`
-	ShipmentID      string     `json:"shipment_id"`
-	LotID           string     `json:"lot_id"`
-	EntryNo         int        `json:"entry_no"`
-	Packs           int64      `json:"packs"`
-	GrossWeightUnit string     `json:"gross_weight_unit"`
-	GrossWeight     int64      `json:"gross_weight"`
-	VolumeUnit      string     `json:"volume_unit"`
-	Volume          int64      `json:"volume"`
-	Basis           string     `json:"basis"`
-	MeasurementNo   int        `json:"measurement_no"`
-	Condition       *string    `json:"condition"` // since V2.139: the line's, or the statement's for an older line
-	StatedBy        *string    `json:"condition_stated_by"`
-	StatedAt        *time.Time `json:"condition_stated_at"`
-	StateEnteredAt  *time.Time `json:"condition_state_entered_at"`
-	StatedPacks     *int64     `json:"condition_stated_packs"`
-	LoadedBy        string     `json:"loaded_by"`
-	LoadedAt        time.Time  `json:"loaded_at"`
-	EnteredAt       time.Time  `json:"entered_at"`
+	LineNo          int     `json:"line_no"`
+	ShipmentID      string  `json:"shipment_id"`
+	LotID           string  `json:"lot_id"`
+	EntryNo         int     `json:"entry_no"`
+	Packs           int64   `json:"packs"`
+	GrossWeightUnit string  `json:"gross_weight_unit"`
+	GrossWeight     int64   `json:"gross_weight"`
+	VolumeUnit      string  `json:"volume_unit"`
+	Volume          int64   `json:"volume"`
+	Basis           string  `json:"basis"`
+	MeasurementNo   int     `json:"measurement_no"`
+	Condition       *string `json:"condition"` // since V2.139: the combination the line was loaded in
+	// Conditions are the line's packs on board by combination (V2.140; cargo_phy.load_line_conditions)
+	Conditions     []conditionCountRow `json:"conditions"`
+	StatedBy       *string             `json:"condition_stated_by"`
+	StatedAt       *time.Time          `json:"condition_stated_at"`
+	StateEnteredAt *time.Time          `json:"condition_state_entered_at"`
+	StatedPacks    *int64              `json:"condition_stated_packs"`
+	LoadedBy       string              `json:"loaded_by"`
+	LoadedAt       time.Time           `json:"loaded_at"`
+	EnteredAt      time.Time           `json:"entered_at"`
 }
 
 type reversalRow struct {
@@ -87,6 +122,8 @@ type reversalRow struct {
 	ReversedAt  time.Time          `json:"reversed_at"`
 	EnteredAt   time.Time          `json:"entered_at"`
 	Unload      *unloadWeighingRow `json:"unload"` // the whole of a ULD's line unloaded, weighed against its weight (V2.122)
+	// Conditions are the packs it took off its line by combination (V2.140)
+	Conditions []conditionCountRow `json:"conditions"`
 }
 
 type unloadWeighingRow struct {
@@ -173,12 +210,24 @@ type loadingDiscrepancyRow struct {
 	ResolutionEnteredAt time.Time `json:"resolution_entered_at"`
 }
 
-const executionSelect = `SELECT row_to_json(x),
-    (SELECT coalesce(json_agg(to_jsonb(c) || jsonb_build_object('condition', coalesce(c.condition, s.condition), 'condition_stated_by', s.stated_by,
-        'condition_stated_at', s.stated_at, 'condition_state_entered_at', s.entered_at, 'condition_stated_packs', s.packs) ORDER BY c.line_no), '[]') FROM cargo_phy.load_line c LEFT JOIN cargo_phy.load_line_condition s ON s.tenant_id=c.tenant_id
-        AND s.execution_id=c.execution_id AND s.line_no=c.line_no WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
+const conditionOrder = `ARRAY['GOOD','DAMAGED','OPENED','WET','DAMAGED+OPENED','DAMAGED+WET','OPENED+WET','DAMAGED+OPENED+WET']`
+
+// a line's statement (V2.139) is one or more rows written together since V2.140: its author and times, and the packs
+// stated in all; its packs on board by combination come from cargo_phy.load_line_conditions
+const executionSelect = `SELECT to_jsonb(x) || jsonb_build_object('corrections', (SELECT coalesce(json_agg(k ORDER BY k.correction_no), '[]')
+      FROM cargo_phy.load_line_correction k WHERE k.tenant_id=x.tenant_id AND k.execution_id=x.execution_id)),
+    (SELECT coalesce(json_agg(to_jsonb(c) || jsonb_build_object('condition_stated_by', s.stated_by, 'condition_stated_at', s.stated_at,
+        'condition_state_entered_at', s.entered_at, 'condition_stated_packs', s.packs, 'conditions', (SELECT coalesce(json_agg(
+          json_build_object('condition', k.condition, 'packs', k.packs) ORDER BY array_position(` + conditionOrder + `, k.condition)), '[]')
+          FROM cargo_phy.load_line_conditions(c.tenant_id, c.execution_id, c.line_no) k)) ORDER BY c.line_no), '[]')
+      FROM cargo_phy.load_line c LEFT JOIN LATERAL (SELECT min(s.stated_by) AS stated_by, min(s.stated_at) AS stated_at, min(s.entered_at) AS entered_at,
+        sum(s.packs)::bigint AS packs FROM cargo_phy.load_line_condition s WHERE s.tenant_id=c.tenant_id AND s.execution_id=c.execution_id
+        AND s.line_no=c.line_no) s ON true WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
     (SELECT coalesce(json_agg(to_jsonb(c) || jsonb_build_object('unload', (SELECT to_jsonb(u) FROM cargo_phy.build_up_unload_weighing u
-        WHERE u.tenant_id=c.tenant_id AND u.execution_id=c.execution_id AND u.reversal_no=c.reversal_no)) ORDER BY c.reversal_no), '[]')
+        WHERE u.tenant_id=c.tenant_id AND u.execution_id=c.execution_id AND u.reversal_no=c.reversal_no), 'conditions', (SELECT coalesce(json_agg(
+          json_build_object('condition', k.condition, 'packs', k.packs) ORDER BY array_position(` + conditionOrder + `, k.condition)), '[]')
+          FROM cargo_phy.reversal_line_condition k WHERE k.tenant_id=c.tenant_id AND k.execution_id=c.execution_id AND k.reversal_no=c.reversal_no))
+        ORDER BY c.reversal_no), '[]')
       FROM cargo_phy.reversal_line c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
     (SELECT coalesce(json_agg(c ORDER BY c.hold_no), '[]') FROM cargo_phy.hold_entry c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
     (SELECT coalesce(json_agg(c ORDER BY c.evidence_no), '[]') FROM cargo_phy.carrier_load_evidence c
@@ -187,6 +236,49 @@ const executionSelect = `SELECT row_to_json(x),
       WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
     (SELECT coalesce(json_agg(c ORDER BY c.rework_no), '[]') FROM cargo_phy.stuffing_rework c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id)
   FROM cargo_phy.load_execution x WHERE x.tenant_id=$1 AND x.execution_id=$2`
+
+// writeReversalConditions writes the packs a reversal took off its line by combination (V2.140). Where nothing is to be
+// named (the whole line, or a line of one combination) the database has written them itself with the reversal
+// (reversal_line_takes_off): those must be the domain's, or the save fails (the V2.140 review's L2); else the domain's
+// are written.
+func writeReversalConditions(ctx context.Context, q bentopg.Executor, tenant, id string, r phy.Reversal) error {
+	rows, err := q.Query(ctx, `SELECT condition, packs FROM cargo_phy.reversal_line_condition WHERE tenant_id=$1 AND execution_id=$2 AND reversal_no=$3`,
+		tenant, id, r.No)
+	if err != nil {
+		return err
+	}
+	written := map[phy.Condition]int64{}
+	for rows.Next() {
+		var c string
+		var n int64
+		if err = rows.Scan(&c, &n); err != nil {
+			rows.Close()
+			return err
+		}
+		written[phy.Condition(c)] = n
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if len(written) > 0 {
+		same := len(written) == len(r.Conditions)
+		for _, p := range r.Conditions {
+			same = same && written[p.Condition] == p.Packs
+		}
+		if !same {
+			return fmt.Errorf("%w: reversal %d of %s takes %v off its line, the database %v", bentorepo.ErrConflict, r.No, id, r.Conditions, written)
+		}
+		return nil
+	}
+	for _, p := range r.Conditions {
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.reversal_line_condition (tenant_id,execution_id,reversal_no,condition,packs)
+            VALUES ($1,$2,$3,$4,$5)`, tenant, id, r.No, string(p.Condition), p.Packs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id phy.LoadExecutionID) (*phy.LoadExecution, int64, error) {
 	var rootJSON, lineJSON, reversalJSON, holdJSON, carrierJSON, discrepancyJSON, reworkJSON []byte
@@ -233,7 +325,13 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 			EntryNo: x.EntryNo, Packs: x.Packs, GrossWeight: quantity(x.GrossWeightUnit, x.GrossWeight), Volume: quantity(x.VolumeUnit, x.Volume),
 			Basis: phy.Basis(x.Basis), MeasurementNo: x.MeasurementNo, Evidence: x.evidence(), By: x.LoadedBy, At: utc(x.LoadedAt),
 			EnteredAt: utc(x.EnteredAt), Condition: phy.Condition(deref(x.Condition)), ConditionStatedBy: deref(x.StatedBy),
-			ConditionStatedAt: utc(deref(x.StatedAt)), ConditionStateEnteredAt: utc(deref(x.StateEnteredAt)), ConditionStatedPacks: deref(x.StatedPacks)})
+			ConditionStatedAt: utc(deref(x.StatedAt)), ConditionStateEnteredAt: utc(deref(x.StateEnteredAt)), ConditionStatedPacks: deref(x.StatedPacks),
+			Conditions: conditionCounts(x.Conditions)})
+	}
+	for _, k := range root.Corrections {
+		st.Corrections = append(st.Corrections, phy.LineCorrection{No: k.CorrectionNo, LineNo: k.LineNo, Packs: k.Packs, From: phy.Condition(k.From),
+			To: phy.Condition(k.To), Reason: k.Reason, By: k.RecordedBy, At: utc(k.RecordedAt), EnteredAt: utc(k.EnteredAt), ReviewedBy: deref(k.ReviewedBy),
+			ReviewedAt: utc(deref(k.ReviewedAt)), ReviewEnteredAt: utc(deref(k.ReviewEnteredAt)), Rejected: deref(k.Rejected), ReviewNote: deref(k.ReviewNote)})
 	}
 	weights := map[int]string{}
 	for _, l := range st.Lines {
@@ -241,7 +339,8 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 	}
 	for _, x := range reversals {
 		r := phy.Reversal{No: x.ReversalNo, LineNo: x.LineNo, Packs: x.Packs, GrossWeight: quantity(weights[x.LineNo], x.GrossWeight),
-			Reason: phy.ReversalReason(x.Reason), Evidence: x.evidence(), By: x.ReversedBy, At: utc(x.ReversedAt), EnteredAt: utc(x.EnteredAt)}
+			Reason: phy.ReversalReason(x.Reason), Evidence: x.evidence(), By: x.ReversedBy, At: utc(x.ReversedAt), EnteredAt: utc(x.EnteredAt),
+			Conditions: conditionCounts(x.Conditions)}
 		if x.Volume != nil {
 			r.Volume = quantity(volumes[x.LineNo], *x.Volume)
 		}
@@ -705,11 +804,34 @@ func insertExecutionFacts(ctx context.Context, q bentopg.Executor, x *phy.LoadEx
 			return err
 		}
 	}
-	for _, l := range c.Stated { // a line loaded before V2.139 given its combination (V2.139)
-		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,packs,stated_by,stated_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tenant, id, l.No, string(l.Condition), l.ConditionStatedPacks, l.ConditionStatedBy, l.ConditionStatedAt,
-			l.ConditionStateEnteredAt); err != nil {
+	for _, l := range c.Stated { // a line loaded before V2.139 given its combinations (V2.139; by combination since V2.140)
+		for _, p := range l.Conditions {
+			if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,packs,stated_by,stated_at,
+                entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tenant, id, l.No, string(p.Condition), p.Packs, l.ConditionStatedBy, l.ConditionStatedAt,
+				l.ConditionStateEnteredAt); err != nil {
+				return err
+			}
+		}
+	}
+	for _, k := range c.Corrections { // corrections of what its lines hold, and the reviews of stored ones (V2.140)
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line_correction (tenant_id,execution_id,correction_no,line_no,packs,from_condition,
+            to_condition,reason,recorded_by,recorded_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, tenant, id, k.No, k.LineNo, k.Packs,
+			string(k.From), string(k.To), k.Reason, k.By, k.At, k.EnteredAt); err != nil {
 			return err
+		}
+	}
+	for _, k := range append(append([]phy.LineCorrection(nil), c.ReviewedCorrections...), c.Corrections...) {
+		if k.ReviewedAt.IsZero() {
+			continue
+		}
+		tag, err := q.Exec(ctx, `UPDATE cargo_phy.load_line_correction SET reviewed_by=$4,reviewed_at=$5,review_entered_at=$6,rejected=$7,review_note=$8
+            WHERE tenant_id=$1 AND execution_id=$2 AND correction_no=$3 AND reviewed_at IS NULL`, tenant, id, k.No, k.ReviewedBy, k.ReviewedAt,
+			k.ReviewEnteredAt, k.Rejected, orNull(k.ReviewNote))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("%w: the review of correction %d of %s", bentorepo.ErrConflict, k.No, id)
 		}
 	}
 	for _, r := range c.Reversals {
@@ -730,6 +852,9 @@ func insertExecutionFacts(ctx context.Context, q bentopg.Executor, x *phy.LoadEx
 			return err
 		}
 		if err := insertUnloadWeighing(ctx, q, tenant, id, r); err != nil {
+			return err
+		}
+		if err := writeReversalConditions(ctx, q, tenant, id, r); err != nil {
 			return err
 		}
 	}

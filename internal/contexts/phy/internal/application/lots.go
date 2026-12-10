@@ -409,6 +409,34 @@ type RecordConditionChangeCommand struct {
 	FoundAt          string
 	Evidence         phy.Evidence
 	OccurredAt       time.Time
+	// ExecutionID and LineNo (V2.140) name the load line whose packs on board changed; left out of the hash when none.
+	ExecutionID phy.LoadExecutionID `json:",omitempty"`
+	LineNo      int                 `json:",omitempty"`
+}
+
+// lineHolds is the line a change of condition on board names, as its execution holds it now (V2.140): the execution is
+// locked after the lot without waiting (ErrRetryable when another command holds it), as the lot's other handlers lock
+// executions, and read under that lock.
+func (d Deps) lineHolds(ctx context.Context, tenant phy.TenantID, id phy.LoadExecutionID, lineNo int, from phy.Condition, found time.Time) (phy.LineHolds, error) {
+	// an execution that does not exist is no busy one (the V2.140 review's L3)
+	if _, err := d.Executions.Consolidation(ctx, tenant, id); errors.Is(err, bentorepo.ErrNotFound) {
+		return phy.LineHolds{}, fmt.Errorf("%w: no load execution %s", phy.ErrInvalidLoad, id)
+	} else if err != nil {
+		return phy.LineHolds{}, err
+	}
+	if err := d.Executions.LockWithoutWaiting(ctx, tenant, []phy.LoadExecutionID{id}); err != nil {
+		return phy.LineHolds{}, err
+	}
+	x, _, err := d.Executions.Read(ctx, tenant, id)
+	if err != nil {
+		return phy.LineHolds{}, err
+	}
+	lines := x.Lines()
+	if lineNo < 1 || lineNo > len(lines) {
+		return phy.LineHolds{}, fmt.Errorf("%w: load execution %s has no line %d", phy.ErrInvalidLoad, id, lineNo)
+	}
+	return phy.LineHolds{ExecutionID: id, LineNo: lineNo, LotID: lines[lineNo-1].LotID, Packs: x.LineHolds(lineNo, from),
+		AfterHandOver: x.LeftOurHandsBy(found)}, nil
 }
 
 // RecordConditionChange records a change of condition; the receipt's version is its number.
@@ -423,6 +451,13 @@ func (h RecordConditionChange) Handle(ctx context.Context, c RecordConditionChan
 		return Receipt{}, err
 	}
 	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(txCtx context.Context, l *phy.CargoLot) (int, error) {
+		if c.ExecutionID != "" || c.LineNo != 0 { // of packs on board (V2.140)
+			board, err := h.lineHolds(txCtx, c.Scope.TenantID, c.ExecutionID, c.LineNo, c.From, c.OccurredAt)
+			if err != nil {
+				return 0, err
+			}
+			return l.RecordConditionChangeOnBoard(c.Packs, c.From, c.To, c.FoundAt, c.Evidence, board, c.Scope.ActorID, c.OccurredAt)
+		}
 		load, err := h.Lots.Loaded(txCtx, c.Scope.TenantID, c.LotID, "")
 		if err != nil {
 			return 0, err
@@ -455,6 +490,14 @@ func (h ReviewConditionChange) Handle(ctx context.Context, c ReviewConditionChan
 		return Receipt{}, err
 	}
 	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(txCtx context.Context, l *phy.CargoLot) (int, error) {
+		if changes := l.ConditionChanges(); c.ChangeNo >= 1 && c.ChangeNo <= len(changes) && changes[c.ChangeNo-1].OnBoard() {
+			change := changes[c.ChangeNo-1]
+			board, err := h.lineHolds(txCtx, c.Scope.TenantID, change.ExecutionID, change.LineNo, change.From, change.At)
+			if err != nil {
+				return 0, err
+			}
+			return c.ChangeNo, l.ReviewConditionChangeOnBoard(c.ChangeNo, c.Confirm, c.Note, board, c.Scope.ActorID, c.OccurredAt)
+		}
 		load, err := h.Lots.Loaded(txCtx, c.Scope.TenantID, c.LotID, "")
 		if err != nil {
 			return 0, err

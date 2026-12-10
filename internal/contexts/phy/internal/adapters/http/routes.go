@@ -92,7 +92,11 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(x+"/loaded", "RecordCargoLoaded", "Record packs of a lot loaded"), s.RecordCargoLoaded)
 	httpapi.Command(r, k, cmd(x+"/unloaded", "RecordCargoUnloaded", "Record packs of a line unloaded"), s.RecordCargoUnloaded)
 	httpapi.Command(r, k, cmd(x+"/lines/{line_no}/condition", "StateLoadLineCondition",
-		"State the combination of a line loaded before V2.139 (its lot takes no transfer until then)"), s.StateLoadLineCondition)
+		"State the combinations of a line loaded before V2.139 (its lot takes no transfer until then)"), s.StateLoadLineCondition)
+	httpapi.Command(r, k, cmd(x+"/lines/{line_no}/corrections", "CorrectLoadLineCondition",
+		"Correct the combination a line's packs are recorded in (another person reviews it)"), s.CorrectLoadLineCondition)
+	httpapi.Command(r, k, cmd(x+"/corrections/{correction_no}/review", "ReviewLoadLineCorrection",
+		"Confirm or reject a correction of a line's combinations, by another person"), s.ReviewLoadLineCorrection)
 	httpapi.Command(r, k, cmd(x+"/holds", "PlaceLoadExecutionOnHold", "Place it on hold"), s.PlaceLoadExecutionOnHold)
 	httpapi.Command(r, k, cmd(x+"/holds/{hold_no}/release", "ReleaseLoadExecutionHold", "Release a hold"), s.ReleaseLoadExecutionHold)
 	httpapi.Command(r, k, cmd(x+"/close", "CloseLoadExecution", "Close it: the container sealed, the ULD built (then FUL takes the evidence)"), s.CloseLoadExecution)

@@ -206,7 +206,7 @@ func TestALineLoadedBeforeV2139IsStatedOnceOnPostgres(t *testing.T) {
             VALUES ($1,'X-1',%d,'%s',%d,'x',%s,now())`, line, condition, packs, at)
 	}
 	f.refused(t, "a statement beyond what the lot holds in it", "23514", "lot_condition_loads", statement(2, 1, "GOOD", "now()"))
-	f.refused(t, "a line stated twice", "23505", "load_line_condition_once", statement(1, 3, "WET", "now()"))
+	f.refused(t, "a line stated again", "23514", "load_line_condition_unstated", statement(1, 3, "WET", "now()"))
 	f.refused(t, "a statement of part of the line", "23514", "load_line_statement_whole", statement(2, 2, "WET", "now()"))
 	f.refused(t, "a statement dated before its line", "23514", "load_line_statement_whole", statement(2, 1, "WET", "'2000-01-01T00:00:00Z'"))
 	f.refused(t, "a change confirmed taking packs maybe loaded", "23514", "lot_condition_unstated_loads",

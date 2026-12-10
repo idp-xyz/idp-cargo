@@ -444,6 +444,12 @@ func TestSealingOnPostgres(t *testing.T) {
         FROM cargo_phy.load_line WHERE tenant_id=$1 AND execution_id='X-S1' AND line_no=1`, f.tenant); err != nil {
 		t.Fatal(err)
 	}
+	// with the triggers off, the packs it takes off the line's combination are written by hand too (V2.140)
+	if _, err = tx.Exec(ctx, `INSERT INTO cargo_phy.reversal_line_condition (tenant_id,execution_id,reversal_no,condition,packs)
+        SELECT tenant_id,execution_id,1,condition,packs FROM cargo_phy.load_line WHERE tenant_id=$1 AND execution_id='X-S1' AND line_no=1`,
+		f.tenant); err != nil {
+		t.Fatal(err)
+	}
 	if err = tx.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}

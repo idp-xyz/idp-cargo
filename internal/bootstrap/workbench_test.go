@@ -26,6 +26,7 @@ type benchWorld struct {
 	discrepancies []phyapi.OpenDiscrepancy
 	reopened      []phyapi.ReopenedReconciliation
 	unstated      []phyapi.UnstatedLoadLine
+	corrections   []phyapi.LineCorrectionToReview
 	operations    []fulapi.ExecutionOperation
 	dates         []fulapi.DateChangeAwaitingCustomer
 	bookings      []bookapi.CarrierBooking
@@ -66,6 +67,11 @@ func (b *benchWorld) ListReopenedReconciliations(_ context.Context, q phyapi.Lis
 func (b *benchWorld) ListUnstatedLoadLines(_ context.Context, q phyapi.ListUnstatedLoadLines) ([]phyapi.UnstatedLoadLine, error) {
 	return slices.DeleteFunc(slices.Clone(b.unstated), func(l phyapi.UnstatedLoadLine) bool {
 		return (q.ConsolidationID != "" && l.ConsolidationID != q.ConsolidationID) || (q.ShipmentID != "" && l.ShipmentID != q.ShipmentID)
+	}), nil
+}
+func (b *benchWorld) ListLineCorrectionsToReview(_ context.Context, q phyapi.ListLineCorrectionsToReview) ([]phyapi.LineCorrectionToReview, error) {
+	return slices.DeleteFunc(slices.Clone(b.corrections), func(k phyapi.LineCorrectionToReview) bool {
+		return (q.ConsolidationID != "" && k.ConsolidationID != q.ConsolidationID) || (q.ShipmentID != "" && k.ShipmentID != q.ShipmentID)
 	}), nil
 }
 func (b *benchWorld) ListConditionChangesToSettle(_ context.Context, q phyapi.ListConditionChangesToSettle) ([]phyapi.ConditionToSettle, error) {
@@ -340,8 +346,46 @@ func TestALineThatStatesNoCombinationIsListedToBeStated(t *testing.T) {
 		}
 		if i := found[0]; i.Module != "PHY" || i.Role != RoleOps || i.Blocking || i.ConsolidationID != "C-1" || i.ShipmentID != "SH-A" ||
 			i.Subject != "X-1/2" || i.Why != "3 live packs of lot L-A loaded before V2.139 state no combination; the lot holds packs in [GOOD WET] and "+
-			"takes no transfer until the line states the one they are in (a line holding packs of two or more is stated by combination from V2.140)" ||
-			i.Where != "POST /v1/load-executions/X-1/lines/2/condition" {
+			"takes no transfer until the line states how many of its packs are in each" || i.Where != "POST /v1/load-executions/X-1/lines/2/condition" {
+			t.Errorf("%s: %+v", name, i)
+		}
+	}
+}
+
+// A correction of what a load line holds waits for another person's review: the operator's to-do, not blocking, of the
+// tenant, of the consolidation and of the line's house (V2.140; the owner's twenty-first decision, 2).
+func TestACorrectionOfALoadLineWaitsForItsReview(t *testing.T) {
+	recorded := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeAir},
+		membership: map[string]string{"SH-A": "C-1", "SH-B": "C-1"},
+		corrections: []phyapi.LineCorrectionToReview{{ExecutionID: "X-1", CorrectionNo: 2, LineNo: 1, ConsolidationID: "C-1", LotID: "L-A", ShipmentID: "SH-A",
+			Packs: 1, From: "GOOD", To: "WET", Reason: "counted again on the pallet", RecordedBy: "ops-2", RecordedAt: recorded}}}
+	w := b.bench(t)
+	ops := benchAs("ops-1", Roles["ops"]...)
+	for name, q := range map[string]ListToDos{"the tenant": {}, "C-1": {ConsolidationID: "C-1"}, "SH-A": {ShipmentID: "SH-A"}, "SH-B": {ShipmentID: "SH-B"}} {
+		q.TenantID, q.ActorID = "T", "ops-1"
+		l, err := w.ListToDos(ops, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []ToDo
+		for _, i := range l.Items {
+			if i.Kind == "LOAD_CONDITION_CORRECTION" {
+				found = append(found, i)
+			}
+		}
+		if name == "SH-B" {
+			if len(found) != 0 {
+				t.Errorf("%s: %+v", name, found)
+			}
+			continue
+		}
+		if len(found) != 1 {
+			t.Fatalf("%s: %+v", name, l.Items)
+		}
+		if i := found[0]; i.Module != "PHY" || i.Role != RoleOps || i.Blocking || i.ConsolidationID != "C-1" || i.ShipmentID != "SH-A" ||
+			i.Subject != "X-1/2" || !i.Since.Equal(recorded) || i.Where != "POST /v1/load-executions/X-1/corrections/2/review" ||
+			i.Why != "ops-2 corrects line 1 of lot L-A: 1 packs recorded GOOD are WET (counted again on the pallet); another person confirms or rejects it" {
 			t.Errorf("%s: %+v", name, i)
 		}
 	}

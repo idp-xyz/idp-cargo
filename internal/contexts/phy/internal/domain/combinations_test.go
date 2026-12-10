@@ -120,21 +120,22 @@ func TestAnOldLineIsStatedOnceOfAllItsPacks(t *testing.T) {
 		"3 wet, the lot holding 2":           {ConditionWet, later, ErrConservation},
 		"not a combination":                  {"WET+DAMAGED", later, ErrInvalidLoad},
 	} {
-		if err := x.StateLineCondition(1, c.condition, lot, load, "ops-1", c.at); !errors.Is(err, c.err) {
+		if err := x.StateLineCondition(1, []ConditionCount{{c.condition, 3}}, lot, load, "ops-1", c.at); !errors.Is(err, c.err) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	last := x.lastChange()
-	if err := x.StateLineCondition(1, ConditionGood, lot, load, "ops-1", later); err != nil {
+	if err := x.StateLineCondition(1, []ConditionCount{{ConditionGood, 3}}, lot, load, "ops-1", later); err != nil {
 		t.Fatal(err)
 	}
 	if !x.lastChange().Equal(last) { // the re-check's N1: physical facts dated before the statement still enter
 		t.Fatalf("the statement moved the execution's last change to %v", x.lastChange())
 	}
-	if l := x.State().Lines[0]; l.Condition != ConditionGood || l.ConditionStatedPacks != 3 || !l.ConditionStatedAt.Equal(later) {
+	if l := x.State().Lines[0]; l.Condition != "" || conditionsText(l.Conditions) != "GOOD 3" || l.ConditionStatedPacks != 3 ||
+		!l.ConditionStatedAt.Equal(later) {
 		t.Fatalf("stated: %+v", l)
 	}
-	if err := x.StateLineCondition(1, ConditionGood, lot, load, "ops-1", later); !errors.Is(err, ErrInvalidChange) {
+	if err := x.StateLineCondition(1, []ConditionCount{{ConditionGood, 3}}, lot, load, "ops-1", later); !errors.Is(err, ErrInvalidChange) {
 		t.Fatalf("stated twice: %v", err)
 	}
 	if _, err := RestoreLoadExecution(x.State()); err != nil {
@@ -145,7 +146,8 @@ func TestAnOldLineIsStatedOnceOfAllItsPacks(t *testing.T) {
 		"fewer than on board":      func(l *LoadLine) { l.ConditionStatedPacks = 2 },
 		"before its line":          func(l *LoadLine) { l.ConditionStatedAt = t0 },
 		"by nobody":                func(l *LoadLine) { l.ConditionStatedBy = "" },
-		"no combination":           func(l *LoadLine) { l.Condition = "" },
+		"no combination":           func(l *LoadLine) { l.Conditions = nil },
+		"not adding up":            func(l *LoadLine) { l.Conditions = []ConditionCount{{ConditionGood, 2}} },
 	} {
 		st := x.State()
 		st.Lines = slices.Clone(st.Lines)
