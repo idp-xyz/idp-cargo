@@ -76,7 +76,7 @@ func (e Evidence) valid(at time.Time) bool {
 		(e.SHA256 == "" || hexForm.MatchString(e.SHA256)) && !e.OccurredAt.IsZero() && !e.OccurredAt.After(at)
 }
 
-// Condition of received packs.
+// Condition of received packs: GOOD or a combination of anomalies (since V2.138; condition.go).
 type Condition string
 
 const (
@@ -85,10 +85,6 @@ const (
 	ConditionWet     Condition = "WET"
 	ConditionOpened  Condition = "OPENED"
 )
-
-func (c Condition) valid() bool {
-	return c == ConditionGood || c == ConditionDamaged || c == ConditionWet || c == ConditionOpened
-}
 
 // ReceiptLine is one immutable receipt of packs into the lot. A lot opened by a transfer of packs from another lot
 // (V2.128, 验收标准 八.7c) has the transfer as its first line: TransferFrom names the source lot and TransferNo its
@@ -287,6 +283,8 @@ type CargoLotState struct {
 	ClosedEnteredAt    time.Time
 	Reopens            []LotReopen   // each time the lot was closed and opened again, in order
 	Transfers          []LotTransfer // packs transferred out to lots of other shipments, in order (V2.128)
+	// ConditionChanges are the changes of condition recorded on the lot's packs, in order (V2.138).
+	ConditionChanges []ConditionChange
 }
 
 // CargoLot is the aggregate root of a house's cargo at a facility: one lot per shipment and facility in force.
@@ -297,6 +295,8 @@ type CargoLot struct {
 	moved    int    // transfers out persisted
 	resolved []int  // persisted discrepancies resolved since, by index
 	pending  []Event
+	changes  int   // condition changes persisted (V2.138)
+	settled  []int // persisted condition changes reviewed or given a claim decision since, by number
 }
 
 // ReceiveCargo opens a lot for a shipment FUL reports PLANNED, with its first receipt line. Cargo may arrive
@@ -675,6 +675,9 @@ func (l *CargoLot) lastChange() time.Time {
 	for _, x := range l.state.Transfers {
 		last = later(last, x.At)
 	}
+	for _, x := range l.state.ConditionChanges {
+		last = later(later(later(last, x.At), x.ReviewedAt), x.ClaimAt)
+	}
 	return last
 }
 
@@ -694,6 +697,7 @@ const (
 	eventCargoLotClosed           = "CargoLotClosed.v1"
 	eventCargoLotReopened         = "CargoLotReopened.v1"
 	eventCargoLotPacksTransferred = "CargoLotPacksTransferred.v1"
+	eventCargoConditionChanged    = "CargoConditionChanged.v1" // since V2.138: a change in effect
 )
 
 // Stamp records when PHY entered what was added, completed, resolved or closed since the lot was loaded (T1).
@@ -726,6 +730,12 @@ func (l *CargoLot) Stamp(entered time.Time) {
 	for i := range st.Transfers {
 		stamp(&st.Transfers[i].EnteredAt, st.Transfers[i].At)
 	}
+	for i := range st.ConditionChanges {
+		c := &st.ConditionChanges[i]
+		stamp(&c.EnteredAt, c.At)
+		stamp(&c.ReviewEnteredAt, c.ReviewedAt)
+		stamp(&c.ClaimEnteredAt, c.ClaimAt)
+	}
 }
 
 // RestoreCargoLot rebuilds a stored lot without emitting events.
@@ -736,8 +746,12 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 	st.Discrepancies = append([]Discrepancy(nil), st.Discrepancies...)
 	st.Reopens = append([]LotReopen(nil), st.Reopens...)
 	st.Transfers = append([]LotTransfer(nil), st.Transfers...)
+	st.ConditionChanges = append([]ConditionChange(nil), st.ConditionChanges...)
 	l := &CargoLot{state: st, stored: [4]int{len(st.Lines), len(st.Measurements), len(st.Screenings), len(st.Discrepancies)}, reopens: len(st.Reopens),
-		moved: len(st.Transfers)}
+		moved: len(st.Transfers), changes: len(st.ConditionChanges)}
+	if err := l.conditionChangesWhole(); err != nil {
+		return nil, err
+	}
 	bad := func(what string) (*CargoLot, error) { return nil, fmt.Errorf("%w: %s", ErrInvalidLot, what) }
 	if !identifier(string(st.TenantID)) || !identifier(string(st.LotID)) || !identifier(string(st.ShipmentID)) || !st.Facility.valid() ||
 		!st.Mode.Valid() || !st.Expected.Scope.valid() || len(st.Lines) == 0 {
@@ -824,6 +838,7 @@ func (l *CargoLot) State() CargoLotState {
 	st.Discrepancies = append([]Discrepancy(nil), st.Discrepancies...)
 	st.Reopens = append([]LotReopen(nil), st.Reopens...)
 	st.Transfers = append([]LotTransfer(nil), st.Transfers...)
+	st.ConditionChanges = append([]ConditionChange(nil), st.ConditionChanges...)
 	return st
 }
 
@@ -861,4 +876,5 @@ func (l *CargoLot) Acknowledge() {
 	l.stored = [4]int{len(l.state.Lines), len(l.state.Measurements), len(l.state.Screenings), len(l.state.Discrepancies)}
 	l.reopens = len(l.state.Reopens)
 	l.moved = len(l.state.Transfers)
+	l.changes, l.settled = len(l.state.ConditionChanges), nil
 }

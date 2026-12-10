@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -213,15 +214,20 @@ func TestMovedCartonsKeepTheirConditionVolumeAndWeight(t *testing.T) {
 	if _, err = TransferPacks(src, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("3 cartons not in good condition, 2 held: %v", err)
 	}
-	// the check's C6: 3 move, 2 of them damaged: a good line and a damaged line
+	// since V2.138 a transfer does not change a condition: the lot holds its 2 cartons DAMAGED, not WET
 	r.Damaged, r.DamagedCondition = 2, ConditionWet
+	if _, err = TransferPacks(src, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) || !strings.Contains(err.Error(), "2 packs WET") {
+		t.Fatalf("damaged cartons moved as wet: %v", err)
+	}
+	// the check's C6: 3 move, 2 of them damaged: a good line and a damaged line
+	r.DamagedCondition = ConditionDamaged
 	dst, err := TransferPacks(src, r, 0, "ops", move)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := dst.State().Lines; len(l) != 2 || l[0].Condition != ConditionGood || l[0].Packs != 1 || l[1].Condition != ConditionWet || l[1].Packs != 2 ||
+	if l := dst.State().Lines; len(l) != 2 || l[0].Condition != ConditionGood || l[0].Packs != 1 || l[1].Condition != ConditionDamaged || l[1].Packs != 2 ||
 		l[1].TransferNo != 1 || src.damagedHeld() != 0 || dst.damagedHeld() != 2 {
-		t.Fatalf("1 good and 2 wet: %+v, the source holds %d not in good condition", l, src.damagedHeld())
+		t.Fatalf("1 good and 2 damaged: %+v, the source holds %d not in good condition", l, src.damagedHeld())
 	}
 	if _, err = RestoreCargoLot(dst.State()); err != nil {
 		t.Fatalf("the new lot restored: %v", err)
