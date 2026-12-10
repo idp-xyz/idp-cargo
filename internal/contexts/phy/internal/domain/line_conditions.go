@@ -305,7 +305,8 @@ func samePerson(a, b string) bool { return strings.Trim(a, " ") == strings.Trim(
 
 // linesWhole checks restored lines' combinations and corrections: a line that states its combinations holds each once,
 // with packs, adding up to its packs on board; one that states none holds none; corrections numbered from 1, of lines
-// that state theirs, reviewed by another person.
+// that state theirs, reviewed by another person. Their free text is only required to be there: the database's CHECKs
+// judge its length and blanks, and a row they took is read back (the re-check's N2).
 func (x *LoadExecution) linesWhole() error {
 	for _, line := range x.state.Lines {
 		live, _, _ := x.lineLive(line.No)
@@ -321,8 +322,8 @@ func (x *LoadExecution) linesWhole() error {
 	for i, c := range x.state.Corrections {
 		reviewed := !c.ReviewedAt.IsZero()
 		if c.No != i+1 || c.LineNo < 1 || c.LineNo > len(x.state.Lines) || !x.state.Lines[c.LineNo-1].StatesConditions() || c.Packs < 1 || !c.From.valid() ||
-			!c.To.valid() || c.From == c.To || !text(c.Reason) || blank(c.By) || c.At.IsZero() || reviewed != (c.ReviewedBy != "") ||
-			(reviewed && (samePerson(c.ReviewedBy, c.By) || c.ReviewedAt.Before(c.At))) || (c.Rejected && (!reviewed || !text(c.ReviewNote))) ||
+			!c.To.valid() || c.From == c.To || c.Reason == "" || c.By == "" || c.At.IsZero() || reviewed != (c.ReviewedBy != "") ||
+			(reviewed && (samePerson(c.ReviewedBy, c.By) || c.ReviewedAt.Before(c.At))) || (c.Rejected && (!reviewed || c.ReviewNote == "")) ||
 			(c.ReviewNote != "" && !reviewed) {
 			return fmt.Errorf("correction %d", i+1)
 		}

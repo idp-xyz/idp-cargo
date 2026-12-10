@@ -182,10 +182,9 @@ END $fn$;
 
 -- A reversal's packs by combination are written with it, in its transaction (the V2.140 review's H1: rows added to an
 -- earlier reversal would rewrite its line), of a line that states its combinations, and add up to no more than the
--- reversal. They add up to exactly its packs because the line's check at commit holds (load_line_conditions_whole): a
--- stated line's combinations add up to its packs on board only if every reversal written since took all its packs off
--- them, none taking more than its own. The trigger is created after the rows written below for the reversals recorded
--- before.
+-- reversal; at commit they add up to exactly its packs (reversal_line_condition_whole; the re-check's N1: the line's
+-- own check does not force it when the line is first stated in the reversal's transaction). The trigger is created
+-- after the rows written below for the reversals recorded before.
 CREATE FUNCTION cargo_phy.check_reversal_line_condition() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   r cargo_phy.reversal_line;
@@ -297,6 +296,16 @@ BEGIN
   IF FOUND THEN
     RAISE EXCEPTION 'cargo_phy: load line %/%/% would hold a combination below zero, or its combinations would not add up to its packs on board',
       NEW.tenant_id, bad.execution_id, bad.line_no USING ERRCODE = 'check_violation', CONSTRAINT = 'load_line_conditions_whole';
+  END IF;
+  -- a reversal that takes packs off its line by combination takes all its packs so (one written before its line was
+  -- stated takes none)
+  SELECT r.execution_id, r.reversal_no INTO bad FROM cargo_phy.reversal_line r JOIN cargo_phy.load_line l ON l.tenant_id = r.tenant_id
+      AND l.execution_id = r.execution_id AND l.line_no = r.line_no
+    WHERE l.tenant_id = NEW.tenant_id AND l.lot_id = lot AND r.packs <> (SELECT sum(c.packs) FROM cargo_phy.reversal_line_condition c
+      WHERE c.tenant_id = r.tenant_id AND c.execution_id = r.execution_id AND c.reversal_no = r.reversal_no) LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'cargo_phy: the packs reversal %/%/% takes off its line by combination do not add up to its packs', NEW.tenant_id,
+      bad.execution_id, bad.reversal_no USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_condition_whole';
   END IF;
   -- a lot loaded beyond all it holds breaks its conservation, which 000002's and 000019's rules name; this check names a
   -- combination loaded beyond what the lot holds in it while its packs are whole

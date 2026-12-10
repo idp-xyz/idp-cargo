@@ -376,6 +376,12 @@ func TestAnOldLineIsStatedByCombinationOnPostgres(t *testing.T) {
 		`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,evidence_reference,
             evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-1',1,3,1,50,'MISLOADED','x','x',now(),'x',now(),now())`,
 		`INSERT INTO cargo_phy.reversal_line_condition (tenant_id,execution_id,reversal_no,condition,packs) VALUES ($1,'X-1',1,'GOOD',1)`)
+	// the re-check's N1: line 3 (2 packs) stated of 1 good pack in the transaction of a reversal of both: the line's
+	// combinations add up to its packs on board (none), but the reversal takes 1 pack off them and reverses 2
+	f.refused(t, "a reversal taking fewer packs off its line's combinations than it reverses", "23514", "reversal_line_condition_whole",
+		`UPDATE cargo_phy.load_execution SET revision = revision + 1 WHERE tenant_id = $1 AND execution_id = 'X-1'`, row(3, "GOOD", 1),
+		`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,evidence_reference,
+            evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-1',1,3,2,100,'MISLOADED','x','x',now(),'x',now(),now())`)
 	// a carton comes off line 3 while it states none, then the line is stated: packs are not named off that earlier
 	// reversal afterwards (the review's H1)
 	ok(t, 8)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "off-3", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-1",
