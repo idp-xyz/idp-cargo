@@ -1065,10 +1065,11 @@ func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment
 			back := x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment
 			// a take-back before the line's last allotment is left out of the allotted figure (V2.141): as if it had not
 			// happened, the line carries what it took too
-			if l := &c.state.Lines[r.LineNo-1]; back && r.No <= l.allottedAfter() && r.GrossWeight.Unit == l.GrossWeight.Unit {
-				l.GrossWeight.Amount += r.GrossWeight.Amount
-				if r.Volume.Unit == l.Volume.Unit {
-					l.Volume.Amount += r.Volume.Amount
+			// (in grams or cubic centimetres when the line has changed its unit since: the re-check of V2.141's review, N1)
+			if l := &c.state.Lines[r.LineNo-1]; back && r.No <= l.allottedAfter() {
+				l.GrossWeight = added(l.GrossWeight, r.GrossWeight, toGrams, "GRM")
+				if r.Volume != (kernel.Quantity{}) {
+					l.Volume = added(l.Volume, r.Volume, toCubicCm, "CMQ")
 				}
 			}
 			return back

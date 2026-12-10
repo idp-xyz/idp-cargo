@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 
+	phymodule "go.idp.xyz/idp-cargo/internal/contexts/phy"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	"go.idp.xyz/idp-cargo/internal/kernel"
 )
@@ -464,5 +465,164 @@ func TestNoAllotmentOfALineWithNothingOnBoard(t *testing.T) {
 		allot("X-2", 100, 1))
 	if err := f.rawTx(t, measure, allot("X-1", 440, 0)); err != nil {
 		t.Fatalf("the same without the empty line's allotment: %v", err)
+	}
+}
+
+// lineShares reads what each line on board by share of the lot carries, as the executions' views give it, and what
+// cargo_phy.lot_line_shares divides for it: weight and volume with their units, by "execution/line".
+func (f *fixture) lineShares(t *testing.T, lot string, xs ...string) (domain, database map[string]string) {
+	t.Helper()
+	domain, database = map[string]string{}, map[string]string{}
+	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		rows, err := e.Query(ctx, `SELECT execution_id, line_no, gross_weight, gross_weight_unit, coalesce(volume, 0), coalesce(volume_unit, '')
+            FROM cargo_phy.lot_line_shares($1, $2)`, f.tenant, lot)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var x, wu, vu string
+			var no int
+			var w, v int64
+			if err = rows.Scan(&x, &no, &w, &wu, &v, &vu); err != nil {
+				return err
+			}
+			database[fmt.Sprint(x, "/", no)] = fmt.Sprint(w, " ", wu, ", ", v, " ", vu)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range xs {
+		for _, l := range f.execution(t, x).Lines {
+			if l.LotID == lot && l.Basis == "APPORTIONED" && l.LivePacks > 0 {
+				domain[fmt.Sprint(x, "/", l.LineNo)] = fmt.Sprint(l.LiveGrossWeight.Amount, " ", l.LiveGrossWeight.Unit, ", ", l.LiveVolume.Amount, " ", l.LiveVolume.Unit)
+			}
+		}
+	}
+	return domain, database
+}
+
+// The re-check of V2.141's review, N2: the domain and the database agree where units are mixed, on PostgreSQL. A lot
+// of 7 packs, 1,000 kg and 2 MTQ: 3 packs and 1 pack by share in containers 1 and 2 (no cubic metre to take: 2 x 3/7
+// and 2 x 4/7 less it, rounded down). A pack weighed for itself at 123 kg and 77,000 CMQ goes into container 3: the
+// lot's volume is worked out in cubic centimetres, (2,000,000 - 77,000) x 4/6 = 1,282,000 cm3 over 3 and 1 packs. Another
+// pack weighed at 50 kg and 2 FTQ (56,633.69, 56,634 cm3) follows. The lot is then measured with volumes in MTQ, in CMQ,
+// with none (the weighed lines keep theirs), and with one again: every command's allotments pass the database's own
+// division at commit, and after each the lines carry what cargo_phy.lot_line_shares divides, units included.
+func TestTheDomainAndTheDatabaseAgreeOnSharesInMixedVolumeUnits(t *testing.T) {
+	ctx := context.Background()
+	s := newRunOf(t, 3, 12, 7, 1000, kernel.Quantity{Unit: "MTQ", Amount: 2}, false)
+	f := s.f
+	for i := 1; i <= 3; i++ {
+		s.open(fmt.Sprint("X-", i), i)
+	}
+	agree := func(when string, lines int) map[string]string {
+		t.Helper()
+		domain, database := f.lineShares(t, "L-M", "X-1", "X-2", "X-3")
+		if len(database) != lines || fmt.Sprint(database) != fmt.Sprint(domain) {
+			t.Fatalf("%s: the lines carry %v, the database divides %v", when, domain, database)
+		}
+		return domain
+	}
+	s.loadAs("ops-1", "X-1", "L-M", 3, 0, 0, 4)
+	s.loadAs("ops-1", "X-2", "L-M", 1, 0, 0, 4)
+	s.loadAs("ops-1", "X-3", "L-M", 1, 123, 77000, 4)
+	if got := agree("a pack weighed with its volume in CMQ", 2); got["X-1/1"] != "438 KGM, 961500 CMQ" || got["X-2/1"] != "146 KGM, 320500 CMQ" {
+		t.Fatalf("after the pack weighed with its volume in CMQ: %v", got)
+	}
+	feet := f.load("load-feet", "X-3", f.execution(t, "X-3").Revision, "L-M", 1, f.hoursIn(4))
+	feet.GrossWeight, feet.Volume = kgm(50), kernel.Quantity{Unit: "FTQ", Amount: 2}
+	if _, err := f.module.RecordCargoLoaded(ctx, feet); err != nil {
+		t.Fatalf("a pack weighed with its volume in FTQ: %v", err)
+	}
+	// (2,000,000 - 77,000 - 56,634) x 4/5 = 1,493,092.8, 1,493,092 cm3: 1,119,819 + 373,273; (1000 - 173) x 4/5 = 661.6, 661 kg
+	if got := agree("a pack weighed with its volume in FTQ", 2); got["X-1/1"] != "496 KGM, 1119819 CMQ" || got["X-2/1"] != "165 KGM, 373273 CMQ" {
+		t.Fatalf("after the pack weighed with its volume in FTQ: %v", got)
+	}
+	revision := int64(2)
+	for i, m := range []struct {
+		kilos  int64
+		volume kernel.Quantity
+	}{{1000, kernel.Quantity{Unit: "MTQ", Amount: 3}}, {997, cmq(2500001)}, {998, kernel.Quantity{}}, {999, kernel.Quantity{Unit: "MTQ", Amount: 1}},
+		{1001, kernel.Quantity{Unit: "DMQ", Amount: 2345}}, {173, cmq(133634)}, {100, cmq(1)}} {
+		at, command := f.hoursIn(7), fmt.Sprint("measure-", i)
+		if _, err := f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", LotID: "L-M",
+			ExpectedRevision: revision, GrossWeight: kgm(m.kilos), Volume: m.volume, Method: api.MethodScale, Evidence: evidence(command, at),
+			OccurredAt: at}); err != nil {
+			t.Fatalf("measured at %d kg and %v: %v", m.kilos, m.volume, err)
+		}
+		revision++
+		got := agree(fmt.Sprintf("measured at %d kg and %v", m.kilos, m.volume), 2)
+		if m.volume == (kernel.Quantity{}) && (!strings.HasSuffix(got["X-1/1"], ", 0 ") || !strings.HasSuffix(got["X-2/1"], ", 0 ")) {
+			t.Errorf("measured with no volume: the lines by share carry %v, want no volume", got)
+		}
+	}
+}
+
+// And in mixed weight units. The house is attached under a plan in KGM; FUL then plans in LBR, and the lot received
+// after it is measured in pounds: 7 packs, 2,000 LBR (907,184.74, 907,185 g) and 1,000 cm3. 3 packs and 1 pack by share
+// in containers 1 and 2 carry pounds. A pack weighed for itself, in the house entry's kilograms, 123 KGM, goes into
+// container 3: the rest is worked out in grams, (907,185 - 123,000) x 4/6 = 522,790 g, 392,092.5 + 130,697.5, the gram
+// left to the lower unit number (and (1,000 - 77) x 4/6 = 615 cm3, 461.25 + 153.75: 461 + 154). The lot is then measured again in pounds, at weights that convert with remainders.
+func TestTheDomainAndTheDatabaseAgreeOnSharesInMixedWeightUnits(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	u := &unitFUL{fulStub: f.ful}
+	module, err := phymodule.New(f.db, u, policy{}, phymodule.WithLocations(locationStub{}), phymodule.WithEquipment(equipmentStub{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.module = module
+	f.ful.sea["SH-M"] = true
+	f.ful.packs["SH-M"] = 12
+	f.createSea(t, "C-S", api.KindSeaLCLOwn)
+	for i := 1; i <= 3; i++ {
+		ok(t, int64(i)+1)(f.module.PlanLoadUnit(ctx, f.planUnit(fmt.Sprint("plan-", i), "C-S", int64(i), "22G1")))
+	}
+	if _, err = f.module.AttachHouse(ctx, f.attach("attach", "C-S", "SH-M", 0)); err != nil {
+		t.Fatal(err)
+	}
+	f.ful.allocate("SH-M", "C-S")
+	ok(t, 5)(f.module.CloseConsolidation(ctx, f.closeCmd("close", "C-S", 4)))
+	u.set("LBR")
+	at := f.hoursIn(3)
+	rcv := f.receive("rcv", "L-M", "SH-M", 0, 7, api.ConditionGood, at)
+	rcv.Facility = cfsShanghai
+	ok(t, 1)(f.module.ReceiveCargo(ctx, rcv))
+	pounds := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "LBR", Amount: n} }
+	measure := func(command string, expected, lb int64, at time.Time) {
+		t.Helper()
+		if _, err := f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", LotID: "L-M",
+			ExpectedRevision: expected, GrossWeight: pounds(lb), Volume: cmq(1000), Method: api.MethodScale, Evidence: evidence(command, at),
+			OccurredAt: at}); err != nil {
+			t.Fatalf("measured at %d lb: %v", lb, err)
+		}
+	}
+	measure("measure", 1, 2000, at)
+	s := &splitRun{t: t, f: f, rev: map[string]int64{}, lot: 2}
+	for i := 1; i <= 3; i++ {
+		s.open(fmt.Sprint("X-", i), i)
+	}
+	agree := func(when string) map[string]string {
+		t.Helper()
+		domain, database := f.lineShares(t, "L-M", "X-1", "X-2", "X-3")
+		if len(database) != 2 || fmt.Sprint(database) != fmt.Sprint(domain) {
+			t.Fatalf("%s: the lines carry %v, the database divides %v", when, domain, database)
+		}
+		return domain
+	}
+	s.loadAs("ops-1", "X-1", "L-M", 3, 0, 0, 4)
+	s.loadAs("ops-1", "X-2", "L-M", 1, 0, 0, 4)
+	if got := agree("by share, in pounds"); got["X-1/1"] != "857 LBR, 428 CMQ" || got["X-2/1"] != "285 LBR, 143 CMQ" {
+		t.Fatalf("by share, in pounds: %v", got)
+	}
+	s.loadAs("ops-1", "X-3", "L-M", 1, 123, 77, 4)
+	if got := agree("a pack weighed in kilograms"); got["X-1/1"] != "392093 GRM, 461 CMQ" || got["X-2/1"] != "130697 GRM, 154 CMQ" {
+		t.Fatalf("after the pack weighed in kilograms: %v", got)
+	}
+	for i, lb := range []int64{2001, 1999, 272, 271, 300, 100000} {
+		measure(fmt.Sprint("measure-", i), int64(2+i), lb, f.hoursIn(7))
+		agree(fmt.Sprintf("measured at %d lb", lb))
 	}
 }
