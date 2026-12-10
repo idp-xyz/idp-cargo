@@ -165,7 +165,7 @@ func (h RecordCargoMeasurement) Handle(ctx context.Context, c RecordCargoMeasure
 				}
 			}
 			// the lot's lines on board take their share of the new measure (V2.141), before the limits are checked on it
-			allotted, err := h.reapportionLot(txCtx, tenant, l, executions, c.OccurredAt)
+			allotted, err := h.reapportionLot(txCtx, tenant, l, executions, phy.AllotmentOfMeasurement, c.OccurredAt)
 			if err != nil {
 				return Receipt{}, nil, err
 			}
@@ -685,7 +685,7 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		}
 		// the source's lines on board take their share of the measure the transfer derived (V2.141; LT-1), before the
 		// limits are checked on it
-		allotted, err := h.reapportionLot(txCtx, tenant, src, watch.others, c.OccurredAt)
+		allotted, err := h.reapportionLot(txCtx, tenant, src, watch.others, phy.AllotmentOfMeasurement, c.OccurredAt)
 		if err != nil {
 			return Receipt{}, nil, err
 		}

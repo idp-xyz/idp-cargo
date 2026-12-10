@@ -11,17 +11,26 @@ import (
 
 // The weight a load line carries (V2.141; 验收标准_阶段5收尾_状况组合.md 八; LT-1, V2.125 L2; the owner's twenty-second
 // decision, 2). A line measured for itself carries what it was loaded at. A line apportioned from its lot's measure
-// takes its share once, when it is loaded, and again only when the lot's measure changes: the lot measured again, or a
-// transfer out deriving its measure. Then every line of the lot on board that is apportioned takes its share of the
-// new measure (ReapportionLot). Nothing another execution loads, unloads or takes back moves it. Every reader (a ULD's
-// expected gross and its weighing, the load plan, the cost basis, the load evidence, the container limits) reads that one
-// figure.
+// takes its share once, when it is loaded, and again only when what is known of the lot's weight changes: the lot
+// measured again, a transfer out deriving its measure, or packs of the lot loaded weighed for themselves, which says what
+// the rest weighs (the owner's twenty-third decision: a container holding the rest may be pushed over its limits, and is
+// held). Then every line of the lot on board that is apportioned takes its share (ReapportionLot). An unload, a
+// take-back, a load by share and a receipt move nothing of another execution: what a line weighed for itself took stays
+// known when it comes off. Every reader (a ULD's expected gross and its weighing, the load plan, the cost basis, the
+// load evidence, the container limits) reads that one figure.
+
+// What causes a re-apportionment.
+const (
+	AllotmentOfMeasurement = "MEASUREMENT"  // the lot measured again, or a transfer deriving its measure
+	AllotmentOfWeighedLine = "WEIGHED_LINE" // packs of the lot loaded weighed for themselves
+)
 
 // LineAllotment is one re-apportionment of a line: the measurement of its lot it took its share of, the weight and
 // volume of its packs on board then, and how many reversals the execution held then (those came off before; the ones
 // recorded after take theirs off the allotted figure).
 type LineAllotment struct {
 	MeasurementNo int
+	Cause         string
 	GrossWeight   kernel.Quantity
 	Volume        kernel.Quantity
 	ReversalsSeen int
@@ -49,14 +58,14 @@ func (x *LoadExecution) allotments() int {
 }
 
 // ReapportionLot gives the lines of lot on board that are apportioned from its measure their share of its latest
-// measure, at the time given (the measurement's, or the transfer's): over the executions xs, which are all that hold
-// live packs of the lot. The lot's measure less what its live lines measured for themselves took, as the share of its
+// measure, at the time given (the measurement's, the transfer's, or the weighed line's) and for the cause given: over
+// the executions xs, which are all that hold live packs of the lot. The lot's measure less what its live lines measured for themselves took, as the share of its
 // packs held and not measured for themselves that the apportioned packs on board are, or all of it when they complete
 // the lot (apportioned, lotPart), is divided over the lines by their packs on board by the largest remainder, ties to
 // the lower load unit number, then the lower execution id, then the lower line. It answers the executions it changed,
 // which the caller saves. A lot with no measure, holding nothing, or with no apportioned line on board changes nothing;
-// a line already at the lot's latest measure is left.
-func ReapportionLot(lot *CargoLot, xs []*LoadExecution, at time.Time) []*LoadExecution {
+// a line already at the lot's latest measure that carries its share is left.
+func ReapportionLot(lot *CargoLot, xs []*LoadExecution, cause string, at time.Time) []*LoadExecution {
 	m, measured := lot.Measured()
 	if !measured || lot.Holds() <= 0 {
 		return nil
@@ -69,7 +78,6 @@ func ReapportionLot(lot *CargoLot, xs []*LoadExecution, at time.Time) []*LoadExe
 	var takes []take
 	var measuredPacks int64
 	var weights, volumes []kernel.Quantity
-	stale := false
 	counted := map[LoadExecutionID]bool{}
 	for _, x := range xs {
 		if x == nil || counted[x.state.ExecutionID] {
@@ -88,10 +96,9 @@ func ReapportionLot(lot *CargoLot, xs []*LoadExecution, at time.Time) []*LoadExe
 				continue
 			}
 			takes = append(takes, take{x, line.No, live})
-			stale = stale || line.MeasurementNo != m.No
 		}
 	}
-	if len(takes) == 0 || !stale {
+	if len(takes) == 0 {
 		return nil
 	}
 	slices.SortFunc(takes, func(a, b take) int {
@@ -113,10 +120,16 @@ func ReapportionLot(lot *CargoLot, xs []*LoadExecution, at time.Time) []*LoadExe
 	var changed []*LoadExecution
 	for i, k := range takes {
 		l := &k.x.state.Lines[k.line-1]
-		a := LineAllotment{MeasurementNo: m.No, GrossWeight: kernel.Quantity{Unit: weight.Unit, Amount: ws[i]}, ReversalsSeen: len(k.x.state.Reversals),
-			At: at.UTC()}
+		a := LineAllotment{MeasurementNo: m.No, Cause: cause, GrossWeight: kernel.Quantity{Unit: weight.Unit, Amount: ws[i]},
+			ReversalsSeen: len(k.x.state.Reversals), At: at.UTC()}
 		if volume.Unit != "" {
 			a.Volume = kernel.Quantity{Unit: volume.Unit, Amount: vs[i]}
+		}
+		// a line at the lot's latest measure that carries its share already is left
+		_, w, v := k.x.lineLive(k.line)
+		if l.MeasurementNo == m.No && (kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: w}) == a.GrossWeight &&
+			(a.Volume == (kernel.Quantity{}) && l.Volume == (kernel.Quantity{}) || (kernel.Quantity{Unit: l.Volume.Unit, Amount: v}) == a.Volume) {
+			continue
 		}
 		if len(l.Allotments) == 0 {
 			l.LoadedGrossWeight, l.LoadedVolume, l.LoadedMeasurementNo = l.GrossWeight, l.Volume, l.MeasurementNo
@@ -146,8 +159,8 @@ func (x *LoadExecution) allotmentsWhole() error {
 		}
 		no, seen := l.LoadedMeasurementNo, 0
 		for _, a := range l.Allotments {
-			if l.Basis != BasisApportioned || a.MeasurementNo <= no || a.ReversalsSeen < seen || a.ReversalsSeen > len(x.state.Reversals) ||
-				a.GrossWeight.Amount < 0 || a.Volume.Amount < 0 || a.At.IsZero() {
+			if l.Basis != BasisApportioned || a.MeasurementNo < no || a.ReversalsSeen < seen || a.ReversalsSeen > len(x.state.Reversals) ||
+				a.GrossWeight.Amount < 0 || a.Volume.Amount < 0 || a.At.IsZero() || (a.Cause != AllotmentOfMeasurement && a.Cause != AllotmentOfWeighedLine) {
 				return fmt.Errorf("line %d's allotments", l.No)
 			}
 			no, seen = a.MeasurementNo, a.ReversalsSeen

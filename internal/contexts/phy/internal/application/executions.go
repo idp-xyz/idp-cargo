@@ -196,11 +196,30 @@ func (h RecordCargoLoaded) Handle(ctx context.Context, c RecordCargoLoadedComman
 		if err = x.Load(line, consol, lot, live, lotLoaded, houseLoaded, c.Scope.ActorID, c.OccurredAt); err != nil {
 			return 0, nil, err
 		}
+		// packs weighed for themselves say what the rest of the lot weighs: its lines on board that are apportioned take
+		// their share of it (V2.141; the owner's twenty-third decision), in this stuffing and in every other execution,
+		// before the limits are checked
+		var allotted []ExecutionRead
+		if c.GrossWeight != (kernel.Quantity{}) {
+			held := []ExecutionRead{{Execution: x}}
+			if watch != nil {
+				held = append(held, watch.others...)
+			}
+			if allotted, err = h.reapportionLot(txCtx, tenant, lot, held, phy.AllotmentOfWeighedLine, c.OccurredAt); err != nil {
+				return 0, nil, err
+			}
+			allotted = slices.DeleteFunc(allotted, func(r ExecutionRead) bool { return r.Execution == x }) // the command saves its own
+		}
 		if watch == nil {
-			return len(x.Lines()), nil, nil
+			return len(x.Lines()), allotted, nil
 		}
 		others, err := watch.hold(txCtx, c.Evidence, c.Scope.ActorID, c.OccurredAt)
-		return len(x.Lines()), others, err
+		for _, o := range others {
+			if !slices.ContainsFunc(allotted, func(r ExecutionRead) bool { return r.Execution == o.Execution }) {
+				allotted = append(allotted, o)
+			}
+		}
+		return len(x.Lines()), allotted, err
 	})
 }
 

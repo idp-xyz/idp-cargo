@@ -168,13 +168,14 @@ func (w *limitsWatch) hold(ctx context.Context, evidence phy.Evidence, by string
 	return held, nil
 }
 
-// reapportionLot has the lines on board of the lot take their share of its measure, which the command just changed
-// (V2.141; LT-1, V2.125 L2): the lot measured again, or a transfer out deriving its measure. The caller holds the lot's
+// reapportionLot has the lines on board of the lot take their share of its measure after the command changed what is
+// known of its weight (V2.141; LT-1, V2.125 L2; the owner's twenty-third decision): the lot measured again, a transfer out
+// deriving its measure, or packs of it loaded weighed for themselves. The caller holds the lot's
 // lock. Every execution with live packs of the lot is locked without waiting (ErrRetryable when another command holds
 // one), as the lot's handlers lock executions, unless the caller holds it already (held, whose objects are used), and
 // read under that lock. It answers the executions it changed, held ones on their own objects, to be stamped and saved
 // with the command's.
-func (d Deps) reapportionLot(ctx context.Context, tenant phy.TenantID, lot *phy.CargoLot, held []ExecutionRead, at time.Time) ([]ExecutionRead, error) {
+func (d Deps) reapportionLot(ctx context.Context, tenant phy.TenantID, lot *phy.CargoLot, held []ExecutionRead, cause string, at time.Time) ([]ExecutionRead, error) {
 	ids, err := d.Executions.HoldingLot(ctx, tenant, lot.ID())
 	if err != nil {
 		return nil, err
@@ -203,7 +204,7 @@ func (d Deps) reapportionLot(ctx context.Context, tenant phy.TenantID, lot *phy.
 		xs[i] = r.Execution
 	}
 	var changed []ExecutionRead
-	for _, x := range phy.ReapportionLot(lot, xs, at) {
+	for _, x := range phy.ReapportionLot(lot, xs, cause, at) {
 		changed = append(changed, all[slices.Index(xs, x)])
 	}
 	return changed, nil

@@ -491,7 +491,7 @@ func allotNow(xs []*LoadExecution, lots map[CargoLotID]*CargoLot) Allotment {
 		if err := lot.Measure(again, "ops", at); err != nil {
 			panic(err)
 		}
-		ReapportionLot(lot, xs, at)
+		ReapportionLot(lot, xs, AllotmentOfMeasurement, at)
 	}
 	return AllotLots(xs, lots)
 }

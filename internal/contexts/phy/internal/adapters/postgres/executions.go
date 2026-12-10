@@ -73,6 +73,7 @@ type correctionRow struct {
 // allotmentRow is a load_line_allotment row (V2.141).
 type allotmentRow struct {
 	MeasurementNo   int       `json:"measurement_no"`
+	Cause           string    `json:"cause"`
 	GrossWeightUnit string    `json:"gross_weight_unit"`
 	GrossWeight     int64     `json:"gross_weight"`
 	VolumeUnit      *string   `json:"volume_unit"`
@@ -234,7 +235,7 @@ const executionSelect = `SELECT to_jsonb(x) || jsonb_build_object('corrections',
         'condition_state_entered_at', s.entered_at, 'condition_stated_packs', s.packs, 'conditions', (SELECT coalesce(json_agg(
           json_build_object('condition', k.condition, 'packs', k.packs) ORDER BY array_position(` + conditionOrder + `, k.condition)), '[]')
           FROM cargo_phy.load_line_conditions(c.tenant_id, c.execution_id, c.line_no) k), 'allotments', (SELECT coalesce(json_agg(a
-          ORDER BY a.measurement_no), '[]') FROM cargo_phy.load_line_allotment a WHERE a.tenant_id=c.tenant_id AND a.execution_id=c.execution_id
+          ORDER BY a.allotment_no), '[]') FROM cargo_phy.load_line_allotment a WHERE a.tenant_id=c.tenant_id AND a.execution_id=c.execution_id
           AND a.line_no=c.line_no)) ORDER BY c.line_no), '[]')
       FROM cargo_phy.load_line c LEFT JOIN LATERAL (SELECT min(s.stated_by) AS stated_by, min(s.stated_at) AS stated_at, min(s.entered_at) AS entered_at,
         sum(s.packs)::bigint AS packs FROM cargo_phy.load_line_condition s WHERE s.tenant_id=c.tenant_id AND s.execution_id=c.execution_id
@@ -347,7 +348,7 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 		if l := &st.Lines[len(st.Lines)-1]; len(x.Allotments) > 0 {
 			l.LoadedGrossWeight, l.LoadedVolume, l.LoadedMeasurementNo = l.GrossWeight, l.Volume, l.MeasurementNo
 			for _, a := range x.Allotments {
-				l.Allotments = append(l.Allotments, phy.LineAllotment{MeasurementNo: a.MeasurementNo, GrossWeight: quantity(a.GrossWeightUnit, a.GrossWeight),
+				l.Allotments = append(l.Allotments, phy.LineAllotment{MeasurementNo: a.MeasurementNo, Cause: a.Cause, GrossWeight: quantity(a.GrossWeightUnit, a.GrossWeight),
 					Volume: quantity(deref(a.VolumeUnit), deref(a.Volume)), ReversalsSeen: a.ReversalsSeen, At: utc(a.AllottedAt), EnteredAt: utc(a.EnteredAt)})
 			}
 			last := l.Allotments[len(l.Allotments)-1]
@@ -865,9 +866,10 @@ func insertExecutionFacts(ctx context.Context, q bentopg.Executor, x *phy.LoadEx
 		if a.Volume.Unit != "" {
 			volume, unit = a.Volume.Amount, string(a.Volume.Unit)
 		}
-		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line_allotment (tenant_id,execution_id,line_no,measurement_no,gross_weight_unit,
-            gross_weight,volume_unit,volume,reversals_seen,allotted_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, tenant, id, l.No,
-			a.MeasurementNo, string(a.GrossWeight.Unit), a.GrossWeight.Amount, unit, volume, a.ReversalsSeen, a.At, a.EnteredAt); err != nil {
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line_allotment (tenant_id,execution_id,line_no,allotment_no,measurement_no,cause,
+            gross_weight_unit,gross_weight,volume_unit,volume,reversals_seen,allotted_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+			tenant, id, l.No, len(l.Allotments), a.MeasurementNo, a.Cause, string(a.GrossWeight.Unit), a.GrossWeight.Amount, unit, volume, a.ReversalsSeen,
+			a.At, a.EnteredAt); err != nil {
 			return err
 		}
 	}

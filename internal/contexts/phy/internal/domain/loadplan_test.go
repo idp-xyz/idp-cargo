@@ -323,7 +323,7 @@ func TestALooseLotMeasuredAgain(t *testing.T) {
 	for _, x := range d.xs {
 		all = append(all, x)
 	}
-	if changed := ReapportionLot(d.lots["L-2"], all, at5); len(changed) != 1 {
+	if changed := ReapportionLot(d.lots["L-2"], all, AllotmentOfMeasurement, at5); len(changed) != 1 {
 		t.Fatalf("re-apportioned: %d executions", len(changed))
 	}
 	now := CheckLoadPlan(d.input(bk1, nil))

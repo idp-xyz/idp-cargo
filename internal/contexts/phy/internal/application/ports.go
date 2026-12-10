@@ -719,7 +719,8 @@ func (d Deps) changeExecutionAlso(ctx context.Context, s Scope, commandID, hash 
 			return Receipt{}, nil, err
 		}
 		// a statement of a line's combinations, a correction and its review record no event (V2.139, V2.140)
-		if added := x.Added(); len(x.Pending()) > 0 || len(added.Stated) > 0 || len(added.Corrections) > 0 || len(added.ReviewedCorrections) > 0 {
+		if added := x.Added(); len(x.Pending()) > 0 || len(added.Stated) > 0 || len(added.Corrections) > 0 || len(added.ReviewedCorrections) > 0 ||
+			len(added.Allotted) > 0 {
 			x.Stamp(entered)
 			if revision, err = d.Executions.Save(txCtx, x, revision); err != nil {
 				return Receipt{}, nil, err
@@ -727,7 +728,7 @@ func (d Deps) changeExecutionAlso(ctx context.Context, s Scope, commandID, hash 
 		}
 		changed := group{x}
 		for _, o := range others {
-			if len(o.Execution.Pending()) == 0 {
+			if len(o.Execution.Pending()) == 0 && len(o.Execution.Added().Allotted) == 0 { // held, or re-apportioned (V2.141)
 				continue
 			}
 			o.Execution.Stamp(entered)

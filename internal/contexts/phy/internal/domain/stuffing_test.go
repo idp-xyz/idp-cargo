@@ -237,7 +237,7 @@ func TestStuffingRemeasuredOverTheLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the line takes its share of the new measure (V2.141), as the command does before it checks the limits
-	if changed := ReapportionLot(lot, []*LoadExecution{x}, at); len(changed) != 1 || x.State().Lines[0].GrossWeight != kg(30600) ||
+	if changed := ReapportionLot(lot, []*LoadExecution{x}, AllotmentOfMeasurement, at); len(changed) != 1 || x.State().Lines[0].GrossWeight != kg(30600) ||
 		x.State().Lines[0].LoadedGrossWeight != kg(9000) {
 		t.Fatalf("re-apportioned: %+v", x.State().Lines[0])
 	}
