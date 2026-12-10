@@ -265,6 +265,7 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 	switch {
 	case r.Weighing != nil:
 		weighed.No, weighed.By, weighed.At, weighed.EnteredAt, weighed.TransferNo = 1, by, at.UTC(), time.Time{}, 0
+		weighed.ReceiptLines = len(dst.state.Lines) // the cartons that moved are what it weighed (V2.142)
 		weighed.Groups = append([]PackageGroup(nil), weighed.Groups...)
 		weighed.Evidence.OccurredAt = weighed.Evidence.OccurredAt.UTC()
 		dst.state.Measurements = []Measurement{weighed}
@@ -272,6 +273,7 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 	case measured: // all src held moves, unweighed: its measure goes with it
 		carried := latest
 		carried.No, carried.Method, carried.By, carried.At, carried.EnteredAt, carried.TransferNo = 1, MethodCarried, by, at.UTC(), time.Time{}, 0
+		carried.ReceiptLines = len(dst.state.Lines)
 		carried.Groups = append([]PackageGroup(nil), latest.Groups...)
 		dst.state.Measurements = []Measurement{carried}
 		dst.record(eventCargoMeasured, at, 1)
@@ -299,7 +301,8 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 	src.record(eventCargoLotPacksTransferred, at, no)
 	if derived.Method == MethodDerived {
 		derived.No, derived.By, derived.At, derived.TransferNo = len(st.Measurements)+1, by, at.UTC(), no
-		derived.Evidence = weighed.Evidence // derived from the weighing of the cartons that moved
+		derived.ReceiptLines = latest.ReceiptLines // of what stays of the packs the source's measure was of (V2.142)
+		derived.Evidence = weighed.Evidence        // derived from the weighing of the cartons that moved
 		st.Measurements = append(st.Measurements, derived)
 		src.record(eventCargoMeasured, at, derived.No)
 	}
