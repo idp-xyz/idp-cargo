@@ -479,19 +479,58 @@ type LotLoad struct {
 	MeasuredPacks       int64
 	MeasuredGrossWeight int64
 	MeasuredVolume      int64
+	// Measured and Apportioned, when given (the store gives them), are the live lines' figures line by line, each in its
+	// own unit: what the sums above are of. A line in another unit than the lot's measure is then converted as the
+	// division of the measure converts it (taken); without them the sums are read as in the measure's unit.
+	Measured    []LineFigure
+	Apportioned []LineFigure
 }
 
-// takes is what packs more apportioned packs take of a lot's measure total, held being the packs the lot holds: the
-// measure less what the lines measured for themselves took (measured, never below zero), as the share of the packs not
-// measured for themselves that the apportioned packs on board with the new ones are, rounded down, or all of it when
-// they complete the lot; less what the apportioned lines on board carry already (carried less measured), never below
-// zero.
-func (l LotLoad) takes(total, measured, carried, packs, held int64) int64 {
-	left := max(total-measured, 0)
-	if rest, mine := held-l.MeasuredPacks, l.Packs-l.MeasuredPacks+packs; mine < rest {
-		left = share(left, mine, rest)
+// LineFigure is the weight and volume a live line carries.
+type LineFigure struct{ GrossWeight, Volume kernel.Quantity }
+
+// takes is what packs more apportioned packs take of a lot's measure m, held being the packs the lot holds: the measure
+// less what the lines measured for themselves took (never below zero), as the share of the packs not measured for
+// themselves that the apportioned packs on board with the new ones are, rounded down, or all of it when they complete
+// the lot (lotPart, as ReapportionLot divides it); less what the apportioned lines on board carry already, never below
+// zero. In the measure's unit, or in grams and cubic centimetres when a line is in another unit.
+func (l LotLoad) takes(m Measurement, packs, held int64) (weight, volume kernel.Quantity) {
+	measuredW, measuredV := []kernel.Quantity{{Unit: m.GrossWeight.Unit, Amount: l.MeasuredGrossWeight}},
+		[]kernel.Quantity{{Unit: m.Volume.Unit, Amount: l.MeasuredVolume}}
+	carriedW, carriedV := []kernel.Quantity{{Unit: m.GrossWeight.Unit, Amount: l.GrossWeight - l.MeasuredGrossWeight}},
+		[]kernel.Quantity{{Unit: m.Volume.Unit, Amount: l.Volume - l.MeasuredVolume}}
+	if l.Measured != nil || l.Apportioned != nil {
+		measuredW, measuredV, carriedW, carriedV = nil, nil, nil, nil
+		for _, f := range l.Measured {
+			measuredW, measuredV = append(measuredW, f.GrossWeight), append(measuredV, f.Volume)
+		}
+		for _, f := range l.Apportioned {
+			carriedW, carriedV = append(carriedW, f.GrossWeight), append(carriedV, f.Volume)
+		}
 	}
-	return max(left-(carried-measured), 0)
+	w, v := lotPart(m, held, l.MeasuredPacks, measuredW, measuredV, l.Packs-l.MeasuredPacks+packs)
+	return left(w, carriedW, toGrams, "GRM"), left(v, carriedV, toCubicCm, "CMQ")
+}
+
+// left is total less what the lines carry, never below zero: in total's unit when every line that carries anything is
+// in it, else in the base unit, each converted first (rounding up); when one cannot be converted the amounts are taken
+// off as they are.
+func left(total kernel.Quantity, carried []kernel.Quantity, convert func(kernel.Quantity) (int64, bool), base kernel.UnitCode) kernel.Quantity {
+	same, ok := true, true
+	var sum, converted int64
+	for _, q := range carried {
+		if q.Amount == 0 {
+			continue
+		}
+		same = same && q.Unit == total.Unit
+		sum = addCapped(sum, q.Amount)
+		c, convertible := convert(q)
+		ok, converted = ok && convertible, addCapped(converted, c)
+	}
+	if t, convertible := convert(total); !same && ok && convertible {
+		return kernel.Quantity{Unit: base, Amount: max(t-converted, 0)}
+	}
+	return kernel.Quantity{Unit: total.Unit, Amount: max(total.Amount-sum, 0)}
 }
 
 // Unstated is how many of the live loaded packs are of lines that state no combination.
@@ -574,11 +613,10 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 		// themselves that the apportioned packs on board with this line are (all of it when they complete the lot), less
 		// what the apportioned lines on board carry already. The lines on board are at the lot's latest measure: they are
 		// re-apportioned whenever it changes (ReapportionLot).
-		line.GrossWeight = kernel.Quantity{Unit: m.GrossWeight.Unit, Amount: lotLoaded.takes(m.GrossWeight.Amount, lotLoaded.MeasuredGrossWeight,
-			lotLoaded.GrossWeight, in.Packs, received)}
+		weight, volume := lotLoaded.takes(m, in.Packs, received)
+		line.GrossWeight = weight
 		if m.Volume != (kernel.Quantity{}) {
-			line.Volume = kernel.Quantity{Unit: m.Volume.Unit, Amount: lotLoaded.takes(m.Volume.Amount, lotLoaded.MeasuredVolume, lotLoaded.Volume, in.Packs,
-				received)}
+			line.Volume = volume
 		}
 		line.Basis, line.MeasurementNo = BasisApportioned, m.No
 	}

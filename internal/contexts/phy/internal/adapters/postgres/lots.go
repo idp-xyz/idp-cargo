@@ -367,16 +367,37 @@ func (s LotStore) Loaded(ctx context.Context, tenant phy.TenantID, id phy.CargoL
 	if err = rows.Err(); err != nil {
 		return phy.LotLoad{}, err
 	}
-	// by the figures the lines carry now (V2.141: cargo_phy.load_line_now), and the part of them measured for themselves
-	err = q.QueryRow(ctx, `SELECT coalesce(sum(n.packs), 0)::bigint, coalesce(sum(n.gross_weight), 0)::bigint,
-        coalesce(sum(CASE WHEN n.volume_unit = $3 THEN n.volume END), 0)::bigint,
-        coalesce(sum(n.packs) FILTER (WHERE l.basis <> 'APPORTIONED'), 0)::bigint,
-        coalesce(sum(n.gross_weight) FILTER (WHERE l.basis <> 'APPORTIONED'), 0)::bigint,
-        coalesce(sum(CASE WHEN n.volume_unit = $3 THEN n.volume END) FILTER (WHERE l.basis <> 'APPORTIONED'), 0)::bigint
+	// by the figures the lines carry now (V2.141: cargo_phy.load_line_now), line by line, each in its own unit, those
+	// measured for themselves apart from those apportioned from the lot's measure
+	lines, err := q.Query(ctx, `SELECT l.basis, n.packs, n.gross_weight_unit, n.gross_weight, coalesce(n.volume_unit, ''), coalesce(n.volume, 0)
       FROM cargo_phy.load_line l, cargo_phy.load_line_now(l.tenant_id, l.execution_id, l.line_no) n
-      WHERE l.tenant_id=$1 AND l.lot_id=$2`, string(tenant), string(id), string(volumeUnit)).Scan(&load.Packs, &load.GrossWeight, &load.Volume,
-		&load.MeasuredPacks, &load.MeasuredGrossWeight, &load.MeasuredVolume)
-	return load, err
+      WHERE l.tenant_id=$1 AND l.lot_id=$2 AND n.packs > 0 ORDER BY l.execution_id, l.line_no`, string(tenant), string(id))
+	if err != nil {
+		return phy.LotLoad{}, err
+	}
+	defer lines.Close()
+	load.Measured, load.Apportioned = []phy.LineFigure{}, []phy.LineFigure{}
+	for lines.Next() {
+		var basis, weightUnit, unit string
+		var packs, weight, volume int64
+		if err = lines.Scan(&basis, &packs, &weightUnit, &weight, &unit, &volume); err != nil {
+			return phy.LotLoad{}, err
+		}
+		f := phy.LineFigure{GrossWeight: quantity(weightUnit, weight), Volume: quantity(unit, volume)}
+		load.Packs, load.GrossWeight = load.Packs+packs, load.GrossWeight+weight
+		if unit == string(volumeUnit) {
+			load.Volume += volume
+		}
+		if basis != string(phy.BasisApportioned) {
+			load.MeasuredPacks, load.MeasuredGrossWeight, load.Measured = load.MeasuredPacks+packs, load.MeasuredGrossWeight+weight, append(load.Measured, f)
+			if unit == string(volumeUnit) {
+				load.MeasuredVolume += volume
+			}
+			continue
+		}
+		load.Apportioned = append(load.Apportioned, f)
+	}
+	return load, lines.Err()
 }
 
 // LockShipments locks the shipments' lots FOR SHARE, in lot order, so that no discrepancy opens meanwhile.
