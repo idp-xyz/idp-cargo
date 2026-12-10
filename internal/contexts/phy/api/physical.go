@@ -535,8 +535,9 @@ type LotTransfer struct {
 	ToLotID          string
 	ToShipmentID     string
 	Packs            int64
-	DamagedPacks     int64  `json:",omitempty"`
-	DamagedCondition string `json:",omitempty"`
+	DamagedPacks     int64            `json:",omitempty"`
+	DamagedCondition string           `json:",omitempty"`
+	Conditions       []ConditionCount `json:",omitempty"` // since V2.139: the packs that moved by combination
 	PackageType      string
 	LabelReference   string
 	Evidence         Evidence

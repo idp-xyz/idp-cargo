@@ -125,6 +125,14 @@ func TestCargoLotsAndTenderOnPostgres(t *testing.T) {
 			OccurredAt: at.Add(20 * time.Minute)}))
 	}
 
+	// repacked, the damaged carton is good again (V2.138: another person confirms it), so L-2 is tendered in one
+	// combination on one line (V2.139: a line is of one combination)
+	repack := at.Add(30 * time.Minute)
+	ok(t, 8)(f.module.RecordConditionChange(ctx, api.RecordConditionChange{CommandID: "repacked", TenantID: f.tenant, ActorID: "wh-1", LotID: "L-2",
+		ExpectedRevision: 7, Packs: 1, From: api.ConditionDamaged, To: api.ConditionGood, FoundAt: "WH-1, repacked", Evidence: evidence("repacked", repack),
+		OccurredAt: repack}))
+	ok(t, 9)(f.module.ReviewConditionChange(ctx, api.ReviewConditionChange{CommandID: "repacked-review", TenantID: f.tenant, ActorID: "ops-2", LotID: "L-2",
+		ExpectedRevision: 8, ChangeNo: 1, Confirm: true, OccurredAt: repack}))
 	at = f.at.Add(4 * time.Hour)
 	f.tender(t, "X-1", "C-1", at)
 	if line := ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-1", "X-1", 2, "L-1", 6, at))); line.ItemNo != 1 || line.ConsolidationID != "C-1" {
@@ -169,8 +177,8 @@ func TestCargoLotsAndTenderOnPostgres(t *testing.T) {
 		t.Fatalf("reconciled: %+v", c.Current)
 	}
 	for i, lot := range []string{"L-1", "L-2"} {
-		ok(t, []int64{5, 8}[i])(f.module.CloseCargoLot(ctx, api.CloseCargoLot{CommandID: "close-" + lot, TenantID: f.tenant, ActorID: "ops-1", LotID: lot,
-			ExpectedRevision: []int64{4, 7}[i], OccurredAt: at}))
+		ok(t, []int64{5, 10}[i])(f.module.CloseCargoLot(ctx, api.CloseCargoLot{CommandID: "close-" + lot, TenantID: f.tenant, ActorID: "ops-1", LotID: lot,
+			ExpectedRevision: []int64{4, 9}[i], OccurredAt: at}))
 	}
 
 	x, err := f.module.GetLoadExecution(ctx, api.GetLoadExecution{TenantID: f.tenant, ExecutionID: "X-1"})

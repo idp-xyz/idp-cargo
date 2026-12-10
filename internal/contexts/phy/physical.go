@@ -72,6 +72,15 @@ func (m *Module) TransferLotPacks(ctx context.Context, cmd api.TransferLotPacks)
 	return toReceipt(r, err)
 }
 
+// conditionCountsView are the domain's counts by combination in the API's terms (V2.139).
+func conditionCountsView(in []domain.ConditionCount) []api.ConditionCount {
+	var out []api.ConditionCount
+	for _, c := range in {
+		out = append(out, api.ConditionCount{Condition: string(c.Condition), Packs: c.Packs})
+	}
+	return out
+}
+
 // conditionCounts are the API's counts by combination in the domain's terms (V2.139).
 func conditionCounts(in []api.ConditionCount) []domain.ConditionCount {
 	var out []domain.ConditionCount
@@ -397,7 +406,7 @@ func lotView(r application.LotRead) api.CargoLot {
 	for _, x := range st.Transfers {
 		out.Transfers = append(out.Transfers, api.LotTransfer{TransferNo: x.No, ToLotID: string(x.ToLotID), ToShipmentID: string(x.ToShipmentID),
 			Packs: x.Packs, DamagedPacks: x.Damaged, DamagedCondition: string(x.DamagedCondition), PackageType: x.PackageType, LabelReference: x.LabelReference, Evidence: evidenceView(x.Evidence),
-			TransferredAt: x.At, EnteredAt: x.EnteredAt})
+			TransferredAt: x.At, EnteredAt: x.EnteredAt, Conditions: conditionCountsView(x.Conditions)})
 	}
 	for _, c := range r.Lot.ConditionCounts() {
 		out.Conditions = append(out.Conditions, api.ConditionCount{Condition: string(c.Condition), Packs: c.Packs})
