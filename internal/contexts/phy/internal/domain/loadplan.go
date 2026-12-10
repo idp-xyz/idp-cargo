@@ -214,9 +214,10 @@ type ConfirmedLot struct {
 //     house on a ULD of another line, blocks.
 //  4. Per house, never summed first: planned = on the booking's ULDs + loose + pending; any pending pack blocks.
 //  5. One weight basis, the cargo weight: a ULD counts its completion in force's weighed cargo weight, and one with
-//     cargo and no completion in force blocks (shown estimated); loose cargo its live lines' weight (a line apportioned
-//     from a measure that is no longer its lot's latest blocks); pending packs an estimate. Each line's load above its
-//     weight blocks with the excess; a line carrying cargo that states no weight blocks.
+//     cargo and no completion in force blocks (shown estimated); loose cargo its live lines' weight (since V2.141 a line
+//     carries its share of its lot's latest measure, taken again whenever the lot is measured: no line is at an older
+//     one); pending packs an estimate. Each line's load above its weight blocks with the excess; a line carrying cargo
+//     that states no weight blocks.
 //  6. Per line, ULDs of a type above what it confirms block; each ULD's weighed cargo and gross within the line's
 //     per-ULD limits for its type and deck in force (every deck while its position waits).
 //  7. Pieces and volume are hints, per line, over and under, each only when the line states it; so is a ULD whose lots'

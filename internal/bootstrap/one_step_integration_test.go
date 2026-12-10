@@ -491,6 +491,52 @@ func TestAHouseIsShortShippedInOneStepWithEveryContext(t *testing.T) {
 	}
 }
 
+// V2.141 (LT-5), with every context: SH-B's 6 cartons are received and weighed at 300 kg, and the house is short-shipped
+// in one step with 2 of them moving to SH-B2's lot, weighed at 100 kg. The transfer is the operation's own step: PHY
+// asks FUL for the operation the command names, finds its cut of SH-B and its new shipment done and this command issued
+// for the lot, and records the operation on the transfer; the new lot's line says the transfer took part of what the
+// source held (LT-3). A transfer of the same lot sent past the operation, naming it, is refused: its step is done.
+func TestReceivedCartonsMoveWithAShortShipmentInOneStepWithEveryContext(t *testing.T) {
+	d := newOneStepDay(t, "one-step-short-received")
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	d.must(d.phy.ReceiveCargo(d.ctx, phyapi.ReceiveCargo{CommandID: "rcv-L-B", TenantID: d.tenant, ActorID: "wh-1", LotID: "L-B", ShipmentID: "SH-B",
+		Facility: d.origin(), Packs: 6, PackageType: "CT", Condition: phyapi.ConditionGood, Evidence: d.evidence("WMS", "GRN-B", 13), OccurredAt: d.hours(13)}))
+	d.must(d.phy.RecordCargoMeasurement(d.ctx, phyapi.RecordCargoMeasurement{CommandID: "weigh-L-B", TenantID: d.tenant, ActorID: "wh-1", LotID: "L-B",
+		ExpectedRevision: 1, GrossWeight: kg(300), Method: phyapi.MethodScale, Evidence: d.evidence("SCALE-3", "W-L-B", 13), OccurredAt: d.hours(13)}))
+	o, err := d.runner().ShortShip(d.ops, SplitHouseInOneStep{CommandID: "OP-SHORT-RCV", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-B",
+		ObligationID: "OB-B", ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-B2", ToConsolidationID: "C-2",
+		Reason: "2 cartons go on the next flight", ReceivedPacksMoving: 2, FromLotID: "L-B", NewLotID: "L-B2", LabelReference: "LBL-SH-B2",
+		LabelEvidence: d.evidence("WMS", "RELABEL-B2", 14), Weighing: &phyapi.Weighing{GrossWeight: kg(100), Method: phyapi.MethodScale,
+			Evidence: d.evidence("SCALE-3", "W-L-B2", 14)}, OccurredAt: d.hours(14)})
+	if err != nil || o.State != fulapi.OperationDone || !strings.Contains(steps(o), "PHY:TransferLotPacks:DONE PHY:RefreshHouseIntent:DONE") {
+		t.Fatalf("the short-shipment with received cartons: %v %s", err, steps(o))
+	}
+	src, err := d.phy.GetCargoLot(d.ctx, phyapi.GetCargoLot{TenantID: d.tenant, LotID: "L-B"})
+	if err != nil || len(src.Transfers) != 1 || src.Transfers[0].OperationID != "OP-SHORT-RCV" || src.Transfers[0].Packs != 2 || src.HeldPacks != 4 {
+		t.Fatalf("the source lot names the operation of its transfer: %+v %v", src, err)
+	}
+	dst, err := d.phy.GetCargoLot(d.ctx, phyapi.GetCargoLot{TenantID: d.tenant, LotID: "L-B2"})
+	if err != nil || dst.ShipmentID != "SH-B2" || dst.HeldPacks != 2 || len(dst.Lines) != 1 || dst.Lines[0].TransferWhole == nil || *dst.Lines[0].TransferWhole ||
+		dst.Measurements[0].GrossWeight != kg(100) {
+		t.Fatalf("the new lot: %+v %v", dst, err)
+	}
+	// past the operation: another transfer of the lot naming it
+	_, err = d.phy.TransferLotPacks(d.ctx, phyapi.TransferLotPacks{CommandID: "past-the-operation", TenantID: d.tenant, ActorID: "ops-1", LotID: "L-B",
+		ExpectedRevision: src.Revision, ToLotID: "L-B3", ToShipmentID: "SH-B2", Packs: 1, LabelReference: "LBL-X",
+		Weighing: &phyapi.Weighing{GrossWeight: kg(50), Method: phyapi.MethodScale, Evidence: d.evidence("SCALE-3", "W-X", 15)},
+		Evidence: d.evidence("WMS", "RELABEL-X", 15), OperationID: "OP-SHORT-RCV", OccurredAt: d.hours(15)})
+	if !errors.Is(err, phyapi.ErrRejected) || !strings.Contains(err.Error(), "no transfer of lot L-B issued as command past-the-operation") {
+		t.Fatalf("a second transfer naming the operation, past it: %v", err)
+	}
+	_, err = d.phy.TransferLotPacks(d.ctx, phyapi.TransferLotPacks{CommandID: "no-operation", TenantID: d.tenant, ActorID: "ops-1", LotID: "L-B",
+		ExpectedRevision: src.Revision, ToLotID: "L-B3", ToShipmentID: "SH-B2", Packs: 1, LabelReference: "LBL-X",
+		Weighing: &phyapi.Weighing{GrossWeight: kg(50), Method: phyapi.MethodScale, Evidence: d.evidence("SCALE-3", "W-X", 15)},
+		Evidence: d.evidence("WMS", "RELABEL-X", 15), OccurredAt: d.hours(15)})
+	if !errors.Is(err, phyapi.ErrRejected) || !strings.Contains(err.Error(), "names the re-plan operation") {
+		t.Fatalf("a transfer that names no operation: %v", err)
+	}
+}
+
 func (d *oneStepDay) plan(shipment string) fulapi.ShipmentPlanSnapshotV2 {
 	d.t.Helper()
 	p, err := d.ful.GetShipmentPlanSnapshotV2(d.ctx, fulapi.GetShipmentPlanSnapshot{TenantID: d.tenant, ShipmentID: shipment})

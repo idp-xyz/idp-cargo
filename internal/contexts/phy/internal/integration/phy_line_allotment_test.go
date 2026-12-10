@@ -292,3 +292,87 @@ func TestATransferNamesItsOperationAndSaysWhetherItTookAll(t *testing.T) {
 		t.Fatalf("the source after both transfers: %+v", src)
 	}
 }
+
+// 验收标准 八 (V2.141) 7: the domain and the database work out a line's share alike. A lot of 7 packs received in three
+// containers: 3 packs by share in container 1 (one of them unloaded later), two lines of 1 pack by share in container 2,
+// 1 pack weighed for itself at 123 kg and 77 cm3 in container 3, 1 pack not loaded. The lot is then measured again and
+// again, at weights and volumes that divide with remainders, ties and nothing to divide: every measurement is the real
+// command, whose allotments the database checks against its own division at commit (load_line_allotment_share), and
+// after each the figure every line carries is compared with cargo_phy.lot_line_shares, line by line.
+func TestTheDomainAndTheDatabaseAgreeOnALinesShare(t *testing.T) {
+	ctx := context.Background()
+	s := newRunOf(t, 3, 12, 7, 1000, cmq(1000), false)
+	f := s.f
+	for i := 1; i <= 3; i++ {
+		s.open(fmt.Sprint("X-", i), i)
+	}
+	line := s.loadAs("ops-1", "X-1", "L-M", 3, 0, 0, 4)
+	s.loadAs("ops-1", "X-2", "L-M", 1, 0, 0, 4)
+	s.loadAs("ops-1", "X-2", "L-M", 1, 0, 0, 4)
+	s.loadAs("ops-1", "X-3", "L-M", 1, 123, 77, 4)
+	type share struct{ kilos, cm3 int64 }
+	agree := func(when string) map[string]share {
+		t.Helper()
+		database := map[string]share{}
+		if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			rows, err := e.Query(ctx, `SELECT execution_id, line_no, gross_weight, coalesce(volume, 0) FROM cargo_phy.lot_line_shares($1, 'L-M')`, f.tenant)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var x string
+				var no int
+				var sh share
+				if err = rows.Scan(&x, &no, &sh.kilos, &sh.cm3); err != nil {
+					return err
+				}
+				database[fmt.Sprint(x, "/", no)] = sh
+			}
+			return rows.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		domain := map[string]share{}
+		for _, x := range []string{"X-1", "X-2", "X-3"} {
+			for _, l := range f.execution(t, x).Lines {
+				if l.Basis == "APPORTIONED" && l.LivePacks > 0 {
+					domain[fmt.Sprint(x, "/", l.LineNo)] = share{l.LiveGrossWeight.Amount, l.LiveVolume.Amount}
+				}
+			}
+		}
+		if len(database) != 3 || fmt.Sprint(database) != fmt.Sprint(domain) {
+			t.Fatalf("%s: the lines carry %v, the database divides %v", when, domain, database)
+		}
+		return domain
+	}
+	// the weighed load re-apportioned the lines on board: (1000 - 123) x 5/6 = 730.83, 730 kg over 3 + 1 + 1 packs, 438 +
+	// 146 + 146; (1000 - 77) x 5/6 = 769.17, 769 cm3: 461.4 + 153.8 + 153.8, the floors leave 2 cm3 for the larger remainders
+	if got := agree("after the weighed load"); got["X-1/1"] != (share{438, 461}) || got["X-2/1"] != (share{146, 154}) || got["X-2/2"] != (share{146, 154}) {
+		t.Fatalf("after the weighed load: %v", got)
+	}
+	current, off := f.execution(t, "X-1").Revision, f.hoursIn(6) // the weighed load moved container 1's record
+	ok(t, current+1)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "unload", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-1",
+		ExpectedRevision: current, LineNo: line, Packs: 1, Reason: api.ReversalMisloaded, Evidence: evidence("tally", off), OccurredAt: off}))
+	revision := int64(2)
+	for i, m := range []share{{997, 1003}, {998, 1001}, {999, 1000}, {1000, 999}, {1001, 78}, {124, 77}, {123, 77}, {130, 5000}, {7, 7}, {100000, 123456}} {
+		at := f.hoursIn(7)
+		command := fmt.Sprint("measure-", i)
+		if _, err := f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", LotID: "L-M",
+			ExpectedRevision: revision, GrossWeight: kgm(m.kilos), Volume: cmq(m.cm3), Method: api.MethodScale, Evidence: evidence(command, at),
+			OccurredAt: at}); err != nil {
+			t.Fatalf("measured at %d kg and %d cm3: %v", m.kilos, m.cm3, err)
+		}
+		revision++
+		got := agree(fmt.Sprintf("measured at %d kg and %d cm3", m.kilos, m.cm3))
+		// the 4 packs on board by share take (measure - weighed line) x 4/6, rounded down, never below zero
+		var kilos, cm3 int64
+		for _, sh := range got {
+			kilos, cm3 = kilos+sh.kilos, cm3+sh.cm3
+		}
+		if want := (share{max(m.kilos-123, 0) * 4 / 6, max(m.cm3-77, 0) * 4 / 6}); (share{kilos, cm3}) != want {
+			t.Errorf("measured at %d kg and %d cm3: the lines by share carry %d kg and %d cm3 in all, want %d and %d", m.kilos, m.cm3, kilos, cm3, want.kilos,
+				want.cm3)
+		}
+	}
+}
