@@ -83,6 +83,7 @@ type (
 		GetPhysicalCostBasis(context.Context, phyapi.GetPhysicalCostBasis) (phyapi.PhysicalCostBasis, error)
 		ListOpenDiscrepancies(context.Context, phyapi.ListOpenDiscrepancies) ([]phyapi.OpenDiscrepancy, error)
 		ListReopenedReconciliations(context.Context, phyapi.ListReopenedReconciliations) ([]phyapi.ReopenedReconciliation, error) // (V2.133)
+		ListConditionChangesToSettle(context.Context, phyapi.ListConditionChangesToSettle) ([]phyapi.ConditionToSettle, error)    // (V2.138)
 	}
 	WorkbenchFUL interface {
 		GetShipmentExecution(context.Context, fulapi.GetShipmentExecution) (fulapi.ShipmentExecution, error)
@@ -683,6 +684,32 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 			return nil, err
 		}
 		r.limit("PHY reopened reconciliations", len(reopened), listLimit)
+		// a change of condition waits for another person's review, or for a claim decision; neither blocks (V2.138; the
+		// owner's seventeenth decision D, twentieth decision 1, 2)
+		settle := phyapi.ListConditionChangesToSettle{TenantID: q.TenantID, ConsolidationID: consolidation, Limit: listLimit}
+		if consolidation == "" {
+			settle.ShipmentID = q.ShipmentID
+		}
+		changes, err := w.phy.ListConditionChangesToSettle(ctx, settle)
+		if err != nil {
+			return nil, err
+		}
+		r.limit("PHY changes of condition", len(changes), listLimit)
+		for _, c := range changes {
+			t := ToDo{Module: "PHY", ConsolidationID: consolidation, ShipmentID: c.ShipmentID, Subject: fmt.Sprintf("%s/%d", c.LotID, c.ChangeNo),
+				Since: c.RecordedAt, Role: RoleOps}
+			if c.Awaiting == phyapi.AwaitingConditionReview {
+				t.Kind, t.Role = "CONDITION_REVIEW", RoleWarehouse
+				t.Why = fmt.Sprintf("%d packs %s recorded as %s by %s, found at %s: another person confirms or rejects it", c.Packs, c.From, c.To,
+					c.RecordedBy, c.FoundAt)
+				t.Where = fmt.Sprintf("POST /v1/cargo-lots/%s/condition-changes/%d/review", c.LotID, c.ChangeNo)
+			} else {
+				t.Kind = "CONDITION_CLAIM"
+				t.Why = fmt.Sprintf("%d packs %s found %s at %s (%s): decide whether to claim", c.Packs, c.From, c.To, c.FoundAt, c.RecordedBy)
+				t.Where = fmt.Sprintf("POST /v1/cargo-lots/%s/condition-changes/%d/claim", c.LotID, c.ChangeNo)
+			}
+			add(t)
+		}
 		for _, c := range reopened {
 			add(ToDo{Module: "PHY", Kind: "RECONCILIATION_REOPENED", Role: RoleOps, ConsolidationID: c.ConsolidationID, Subject: c.ConsolidationID,
 				Since: c.ReopenedAt, Blocking: true, Why: "its reconciliation was reopened (" + c.ReopenedBy + "): " + c.Reason,

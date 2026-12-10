@@ -105,6 +105,31 @@ func (m *Module) ResolveCargoDiscrepancy(ctx context.Context, cmd api.ResolveCar
 	return toReceipt(r, err)
 }
 
+// RecordConditionChange records a change of condition of a lot's packs (V2.138).
+func (m *Module) RecordConditionChange(ctx context.Context, cmd api.RecordConditionChange) (api.Receipt, error) {
+	r, err := application.RecordConditionChange{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.RecordConditionChangeCommand{
+		CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), LotID: domain.CargoLotID(cmd.LotID), ExpectedRevision: cmd.ExpectedRevision,
+		Packs: cmd.Packs, From: domain.Condition(cmd.From), To: domain.Condition(cmd.To), FoundAt: cmd.FoundAt, Evidence: evidence(cmd.Evidence),
+		OccurredAt: stored(cmd.OccurredAt)})
+	return toReceipt(r, err)
+}
+
+// ReviewConditionChange confirms or rejects a change of condition that takes an anomaly away (V2.138).
+func (m *Module) ReviewConditionChange(ctx context.Context, cmd api.ReviewConditionChange) (api.Receipt, error) {
+	r, err := application.ReviewConditionChange{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.ReviewConditionChangeCommand{
+		CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), LotID: domain.CargoLotID(cmd.LotID), ExpectedRevision: cmd.ExpectedRevision,
+		ChangeNo: cmd.ChangeNo, Confirm: cmd.Confirm, Note: cmd.Note, OccurredAt: stored(cmd.OccurredAt)})
+	return toReceipt(r, err)
+}
+
+// RecordConditionClaim records the claim decision on a change of condition that adds an anomaly (V2.138).
+func (m *Module) RecordConditionClaim(ctx context.Context, cmd api.RecordConditionClaim) (api.Receipt, error) {
+	r, err := application.RecordConditionClaim{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.RecordConditionClaimCommand{
+		CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), LotID: domain.CargoLotID(cmd.LotID), ExpectedRevision: cmd.ExpectedRevision,
+		ChangeNo: cmd.ChangeNo, Decision: cmd.Decision, Reference: cmd.Reference, Note: cmd.Note, OccurredAt: stored(cmd.OccurredAt)})
+	return toReceipt(r, err)
+}
+
 func (m *Module) CloseCargoLot(ctx context.Context, cmd api.CloseCargoLot) (api.Receipt, error) {
 	r, err := application.CloseCargoLot{Deps: m.deps(cmd.TenantID, cmd.CommandID), Intents: m.intents}.Handle(ctx,
 		application.CloseCargoLotCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), LotID: domain.CargoLotID(cmd.LotID),
@@ -356,6 +381,22 @@ func lotView(r application.LotRead) api.CargoLot {
 			Packs: x.Packs, DamagedPacks: x.Damaged, DamagedCondition: string(x.DamagedCondition), PackageType: x.PackageType, LabelReference: x.LabelReference, Evidence: evidenceView(x.Evidence),
 			TransferredAt: x.At, EnteredAt: x.EnteredAt})
 	}
+	for _, c := range r.Lot.ConditionCounts() {
+		out.Conditions = append(out.Conditions, api.ConditionCount{Condition: string(c.Condition), Packs: c.Packs})
+	}
+	for _, x := range st.ConditionChanges {
+		state := api.ConditionChangeInEffect
+		switch {
+		case x.AwaitingReview():
+			state = api.ConditionChangeAwaitingReview
+		case x.Rejected:
+			state = api.ConditionChangeRejected
+		}
+		out.ConditionChanges = append(out.ConditionChanges, api.ConditionChange{ChangeNo: x.No, Packs: x.Packs, From: string(x.From), To: string(x.To),
+			FoundAt: x.FoundAt, Evidence: evidenceView(x.Evidence), RecordedBy: x.By, RecordedAt: x.At, State: state, ReviewedBy: x.ReviewedBy,
+			ReviewedAt: x.ReviewedAt, ReviewNote: x.ReviewNote, AwaitingClaim: x.AwaitingClaim(), ClaimDecision: x.ClaimDecision,
+			ClaimReference: x.ClaimReference, ClaimNote: x.ClaimNote, ClaimBy: x.ClaimBy, ClaimAt: x.ClaimAt})
+	}
 	for _, x := range st.Reopens {
 		out.Reopens = append(out.Reopens, api.LotReopen{ReopenNo: x.No, ExecutionID: string(x.ExecutionID), ReworkNo: x.ReworkNo, ReversalNo: x.ReversalNo,
 			ClosedBy: x.ClosedBy, ClosedAt: x.ClosedAt, ReopenedBy: x.ReopenedBy, ReopenedAt: x.ReopenedAt, EnteredAt: x.ReopenedEnteredAt})
@@ -436,7 +477,7 @@ func reworkViews(list []domain.Rework) []api.Rework {
 
 // physicalRejection reports whether err is a business rule of cargo lots or load executions.
 func physicalRejection(err error) bool {
-	for _, kind := range []error{domain.ErrKindNotStuffed, domain.ErrNotFrozen, domain.ErrLoadUnitInUse, domain.ErrInvalidLot, domain.ErrInvalidTransfer, domain.ErrLotInForce, domain.ErrInvalidEvidence, domain.ErrInvalidReceipt, domain.ErrNoMeasurement,
+	for _, kind := range []error{domain.ErrConditionReviewer, domain.ErrConditionPacks, domain.ErrKindNotStuffed, domain.ErrNotFrozen, domain.ErrLoadUnitInUse, domain.ErrInvalidLot, domain.ErrInvalidTransfer, domain.ErrLotInForce, domain.ErrInvalidEvidence, domain.ErrInvalidReceipt, domain.ErrNoMeasurement,
 		domain.ErrOpenDiscrepancy, domain.ErrUnaccounted, domain.ErrScreeningForAir, domain.ErrNotResolvable, domain.ErrLiveLoadLines,
 		domain.ErrConservation, domain.ErrExecutionsClosed, domain.ErrNotReconciled, domain.ErrInvalidExecution, domain.ErrKindNotTendered,
 		domain.ErrNotLoading, domain.ErrInvalidLoad, domain.ErrOnHold, domain.ErrHoldNotReleasable, domain.ErrInvalidCarrier,

@@ -140,6 +140,56 @@ type ResolveCargoDiscrepancy struct {
 	OccurredAt       time.Time
 }
 
+// RecordConditionChange records a change of condition of packs of an open lot (V2.138; the owner's seventeenth decision D
+// and twentieth decision): Packs of the combination From that the lot holds become To, found at FoundAt (where they were
+// found so, not where it was caused), with evidence. A condition is GOOD or a combination of DAMAGED, OPENED and WET in
+// that order joined by "+" (as "DAMAGED+WET"). A change that takes any anomaly away waits for another person's review
+// (ReviewConditionChange); one that only adds anomalies is in effect at once and waits for a claim decision
+// (RecordConditionClaim), a to-do that does not block. The receipt's Version is the change's number.
+type RecordConditionChange struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	LotID            string
+	ExpectedRevision int64
+	Packs            int64
+	From             string
+	To               string
+	FoundAt          string
+	Evidence         Evidence
+	OccurredAt       time.Time
+}
+
+// ReviewConditionChange confirms, or rejects with a note, a change of condition that takes an anomaly away, by another
+// person than the one who recorded it (PHY_CONDITION_REVIEWER); a confirmed change takes effect (V2.138).
+type ReviewConditionChange struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	LotID            string
+	ExpectedRevision int64
+	ChangeNo         int
+	Confirm          bool
+	Note             string `json:",omitempty"`
+	OccurredAt       time.Time
+}
+
+// RecordConditionClaim records the claim decision on a change of condition in effect that adds an anomaly (V2.138):
+// CLAIM with the claim's Reference, or NO_CLAIM with the reason in Note. Its to-do is gone; the decision stays in the
+// lot's history.
+type RecordConditionClaim struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	LotID            string
+	ExpectedRevision int64
+	ChangeNo         int
+	Decision         string
+	Reference        string `json:",omitempty"`
+	Note             string `json:",omitempty"`
+	OccurredAt       time.Time
+}
+
 // CloseCargoLot closes a received lot without open discrepancies once every received pack is loaded, or the
 // packs not loaded are accounted for by FUL: its plan of the shipment equals what was loaded, or the shipment
 // is cancelled and nothing of it is loaded.
@@ -425,6 +475,9 @@ type PhysicalCommands interface {
 	RecordScreeningResult(ctx context.Context, cmd RecordScreeningResult) (Receipt, error)
 	CompleteReceipt(ctx context.Context, cmd CompleteReceipt) (Receipt, error)
 	ResolveCargoDiscrepancy(ctx context.Context, cmd ResolveCargoDiscrepancy) (Receipt, error)
+	RecordConditionChange(ctx context.Context, cmd RecordConditionChange) (Receipt, error)
+	ReviewConditionChange(ctx context.Context, cmd ReviewConditionChange) (Receipt, error)
+	RecordConditionClaim(ctx context.Context, cmd RecordConditionClaim) (Receipt, error)
 	CloseCargoLot(ctx context.Context, cmd CloseCargoLot) (Receipt, error)
 	TransferLotPacks(ctx context.Context, cmd TransferLotPacks) (Receipt, error) // V2.128
 	CheckLotTransfer(ctx context.Context, q CheckLotTransfer) error              // V2.128 (八.7d 3)
@@ -614,7 +667,48 @@ type CargoLot struct {
 	ClosedAt            time.Time
 	Reopens             []LotReopen   // each time the lot was closed and opened again, in order
 	Transfers           []LotTransfer // packs transferred out, in order (V2.128)
+	// Conditions are the packs it holds by condition combination, the changes in effect counted (V2.138); their sum is
+	// HeldPacks.
+	Conditions []ConditionCount `json:",omitempty"`
+	// ConditionChanges are the changes of condition recorded on its packs, in order (V2.138).
+	ConditionChanges []ConditionChange `json:",omitempty"`
 }
+
+// ConditionCount is how many packs a lot holds in one condition combination (V2.138).
+type ConditionCount struct {
+	Condition string
+	Packs     int64
+}
+
+// ConditionChange is a change of condition of a lot's packs (V2.138). State is IN_EFFECT, AWAITING_REVIEW or REJECTED;
+// AwaitingClaim is set while a change in effect that adds an anomaly waits for its claim decision.
+type ConditionChange struct {
+	ChangeNo       int
+	Packs          int64
+	From           string
+	To             string
+	FoundAt        string
+	Evidence       Evidence
+	RecordedBy     string
+	RecordedAt     time.Time
+	State          string
+	ReviewedBy     string    `json:",omitempty"`
+	ReviewedAt     time.Time `json:",omitempty"`
+	ReviewNote     string    `json:",omitempty"`
+	AwaitingClaim  bool      `json:",omitempty"`
+	ClaimDecision  string    `json:",omitempty"`
+	ClaimReference string    `json:",omitempty"`
+	ClaimNote      string    `json:",omitempty"`
+	ClaimBy        string    `json:",omitempty"`
+	ClaimAt        time.Time `json:",omitempty"`
+}
+
+// The states of a change of condition (V2.138).
+const (
+	ConditionChangeInEffect       = "IN_EFFECT"
+	ConditionChangeAwaitingReview = "AWAITING_REVIEW"
+	ConditionChangeRejected       = "REJECTED"
+)
 
 // LoadLine is one immutable line of a lot's packs tendered under a house's membership entry; LivePacks,
 // LiveGrossWeight and LiveVolume are what its reversals leave.

@@ -62,6 +62,9 @@ func (b *benchWorld) ListReopenedReconciliations(_ context.Context, q phyapi.Lis
 		return (q.ConsolidationID != "" && r.ConsolidationID != q.ConsolidationID) || (q.ShipmentID != "" && b.membership[q.ShipmentID] != r.ConsolidationID)
 	}), nil
 }
+func (b *benchWorld) ListConditionChangesToSettle(_ context.Context, q phyapi.ListConditionChangesToSettle) ([]phyapi.ConditionToSettle, error) {
+	return nil, nil
+}
 func (b *benchWorld) GetShipmentExecution(_ context.Context, q fulapi.GetShipmentExecution) (fulapi.ShipmentExecution, error) {
 	return fulapi.ShipmentExecution{ShipmentID: q.ShipmentID}, nil
 }

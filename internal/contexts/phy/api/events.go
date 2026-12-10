@@ -41,6 +41,7 @@ const (
 	LoadExecutionReworkOpened   = "LoadExecutionReworkOpened.v1"
 	CargoLotReopened            = "CargoLotReopened.v1"
 	CargoLotPacksTransferred    = "CargoLotPacksTransferred.v1" // V2.128: packs moved to a lot of another shipment
+	CargoConditionChanged       = "CargoConditionChanged.v1"    // V2.138: a change of condition of a lot's packs in effect
 	CarrierLoadEvidenceRecorded = "CarrierLoadEvidenceRecorded.v1"
 	LoadingDiscrepancyRecorded  = "LoadingDiscrepancyRecorded.v1"
 	LoadingDiscrepancyResolved  = "LoadingDiscrepancyResolved.v1"

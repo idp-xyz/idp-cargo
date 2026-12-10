@@ -284,6 +284,37 @@ type ReopenedReconciliation struct {
 	ReopenedAt      time.Time
 }
 
+// ListConditionChangesToSettle asks for the changes of condition waiting for another person's review or for a claim
+// decision (V2.138), as a work list: of the lots of one consolidation's live houses, else of one shipment, else of the
+// tenant, the earliest first. Limit is 1 to 200; zero means 50.
+type ListConditionChangesToSettle struct {
+	TenantID        string
+	ConsolidationID string
+	ShipmentID      string
+	Limit           int
+}
+
+// ConditionToSettle is a row of ListConditionChangesToSettle: the lot and its shipment, the change, and what it waits for
+// (REVIEW or CLAIM).
+type ConditionToSettle struct {
+	LotID      string
+	ShipmentID string
+	ChangeNo   int
+	Packs      int64
+	From       string
+	To         string
+	FoundAt    string
+	RecordedBy string
+	RecordedAt time.Time
+	Awaiting   string
+}
+
+// What a change of condition waits for (V2.138).
+const (
+	AwaitingConditionReview = "REVIEW"
+	AwaitingConditionClaim  = "CLAIM"
+)
+
 // ConsolMembershipQueries is ConsolMembership v1, which FUL reads (relationship 8).
 type ConsolMembershipQueries interface {
 	GetConsolMembership(ctx context.Context, q GetConsolMembership) (ConsolMembership, error)
@@ -297,5 +328,6 @@ type Queries interface {
 	GetConsolidation(ctx context.Context, q GetConsolidation) (Consolidation, error)
 	ListOpenConsolidations(ctx context.Context, q ListOpenConsolidations) ([]ConsolidationSummary, error)
 	ListReopenedReconciliations(ctx context.Context, q ListReopenedReconciliations) ([]ReopenedReconciliation, error) // (V2.133)
+	ListConditionChangesToSettle(ctx context.Context, q ListConditionChangesToSettle) ([]ConditionToSettle, error)    // (V2.138)
 	PhysicalQueries
 }

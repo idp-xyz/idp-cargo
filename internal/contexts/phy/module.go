@@ -376,6 +376,25 @@ func (m *Module) ListReopenedReconciliations(ctx context.Context, q api.ListReop
 	return out, nil
 }
 
+// ListConditionChangesToSettle lists the changes of condition waiting for a review or a claim decision (V2.138).
+func (m *Module) ListConditionChangesToSettle(ctx context.Context, q api.ListConditionChangesToSettle) ([]api.ConditionToSettle, error) {
+	list, err := m.reads(q.TenantID).ConditionChangesToSettle(ctx, domain.TenantID(q.TenantID), application.ReopenedFilter{
+		ConsolidationID: domain.ConsolidationID(q.ConsolidationID), ShipmentID: domain.ShipmentID(q.ShipmentID), Limit: q.Limit})
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.ConditionToSettle, 0, len(list))
+	for _, x := range list {
+		awaiting := api.AwaitingConditionClaim
+		if x.Review {
+			awaiting = api.AwaitingConditionReview
+		}
+		out = append(out, api.ConditionToSettle{LotID: string(x.LotID), ShipmentID: string(x.ShipmentID), ChangeNo: x.Change.No, Packs: x.Change.Packs,
+			From: string(x.Change.From), To: string(x.Change.To), FoundAt: x.Change.FoundAt, RecordedBy: x.Change.By, RecordedAt: x.Change.At, Awaiting: awaiting})
+	}
+	return out, nil
+}
+
 func version(v domain.Version) api.ConsolidationVersion {
 	return api.ConsolidationVersion{Version: v.No, Change: string(v.Change), State: string(v.State), Origin: v.Route.Origin,
 		Destination: v.Route.Destination, OriginIATA: v.Route.OriginIATA, DestinationIATA: v.Route.DestinationIATA,

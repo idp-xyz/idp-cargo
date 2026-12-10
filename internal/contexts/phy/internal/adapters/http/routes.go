@@ -76,6 +76,11 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(lot+"/screenings", "RecordScreeningResult", "Record a security screening result"), s.RecordScreeningResult)
 	httpapi.Command(r, k, cmd(lot+"/complete", "CompleteReceipt", "Complete the receipt"), s.CompleteReceipt)
 	httpapi.Command(r, k, cmd(lot+"/discrepancies/{discrepancy_no}/resolve", "ResolveCargoDiscrepancy", "Resolve a receiving discrepancy"), s.ResolveCargoDiscrepancy)
+	httpapi.Command(r, k, cmd(lot+"/condition-changes", "RecordConditionChange", "Record a change of condition of packs"), s.RecordConditionChange)
+	httpapi.Command(r, k, cmd(lot+"/condition-changes/{change_no}/review", "ReviewConditionChange",
+		"Confirm or reject a change of condition that takes an anomaly away (another person)"), s.ReviewConditionChange)
+	httpapi.Command(r, k, cmd(lot+"/condition-changes/{change_no}/claim", "RecordConditionClaim", "Record the claim decision on a change of condition"),
+		s.RecordConditionClaim)
 	httpapi.Command(r, k, cmd(lot+"/transfers", "TransferLotPacks",
 		"Move received packs not loaded to a new lot of another shipment, weighed unless the whole lot moves (V2.128)"), s.TransferLotPacks)
 	httpapi.Command(r, k, cmd(lot+"/close", "CloseCargoLot", "Close the lot once all its packs are loaded"), s.CloseCargoLot)

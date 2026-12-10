@@ -496,3 +496,12 @@ func orNull[T comparable](v T) any {
 	}
 	return v
 }
+
+// deref is the value p points at, or the zero value for nil (V2.138).
+func deref[T any](p *T) T {
+	var zero T
+	if p == nil {
+		return zero
+	}
+	return *p
+}
