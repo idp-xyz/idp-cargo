@@ -10,8 +10,15 @@
 --     saw, and one made before its lines were re-apportioned is stale;
 --   * at commit of a measurement of a lot, or of a line of it weighed for itself, every line of the lot on board that is
 --     apportioned is at the lot's latest measurement, with the share it gives it (cargo_phy.lot_line_shares).
+--   * LT-3: a transfer's lines in the new lot say whether the transfer took all the source then held
+--     (receipt_line.transfer_whole), checked at commit against the source's facts (cargo_phy.lot_transfer_whole), so
+--     the new lot alone tells whether it may carry the source's measure;
+--   * LT-5: a transfer names the re-plan operation it is a step of (lot_transfer.operation_id), and an operation has
+--     one transfer. That the operation is FUL's, of this house, is asked of FUL by the application: the database of
+--     one context does not read another's.
 -- Rows written: load_line_allotment for the lines on board that were apportioned from a measure older than their lot's
--- latest (their lot measured again, or a transfer made, before V2.141).
+-- latest (their lot measured again, or a transfer made, before V2.141). Rows changed: receipt_line.transfer_whole of the
+-- transfer lines written before (by the same facts). Transfers written before keep no operation.
 
 CREATE TABLE cargo_phy.load_line_allotment (
  tenant_id text NOT NULL,
@@ -441,6 +448,42 @@ BEGIN
   RETURN NULL;
 END $fn$;
 
+-- LT-3. Whether a transfer took all its source then held: its receipt lines up to the count the transfer recorded, less
+-- the transfers before it (as cargo_phy.lot_transfer_measure_fault counts it). NULL for no such transfer.
+CREATE FUNCTION cargo_phy.lot_transfer_whole(p_tenant text, p_lot text, p_no integer) RETURNS boolean LANGUAGE sql STABLE AS $fn$
+  SELECT x.packs = (SELECT coalesce(sum(l.packs), 0) FROM cargo_phy.receipt_line l WHERE l.tenant_id = x.tenant_id AND l.lot_id = x.lot_id
+      AND l.line_no <= x.receipt_lines)
+    - (SELECT coalesce(sum(y.packs), 0) FROM cargo_phy.lot_transfer y WHERE y.tenant_id = x.tenant_id AND y.lot_id = x.lot_id
+      AND y.transfer_no < x.transfer_no)
+  FROM cargo_phy.lot_transfer x WHERE x.tenant_id = p_tenant AND x.lot_id = p_lot AND x.transfer_no = p_no
+$fn$;
+ALTER TABLE cargo_phy.receipt_line ADD COLUMN transfer_whole boolean;
+
+-- At commit, a transfer's line says of its transfer what the source's facts say.
+CREATE FUNCTION cargo_phy.check_transfer_line_whole() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NEW.transfer_lot_id IS NOT NULL
+     AND NEW.transfer_whole IS DISTINCT FROM cargo_phy.lot_transfer_whole(NEW.tenant_id, NEW.transfer_lot_id, NEW.transfer_no) THEN
+    RAISE EXCEPTION 'cargo_phy: line % of cargo lot %/% says its transfer % all its source held, which the source''s lines and transfers do not say',
+      NEW.line_no, NEW.tenant_id, NEW.lot_id, CASE WHEN NEW.transfer_whole THEN 'took' ELSE 'did not take' END
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'receipt_line_transfer_whole_fact';
+  END IF;
+  RETURN NULL;
+END $fn$;
+
+-- LT-5. A transfer names the re-plan operation it is a step of; an operation has one transfer.
+ALTER TABLE cargo_phy.lot_transfer ADD COLUMN operation_id text CHECK (operation_id IS NULL OR btrim(operation_id) <> '');
+CREATE UNIQUE INDEX lot_transfer_one_per_operation ON cargo_phy.lot_transfer (tenant_id, operation_id);
+CREATE FUNCTION cargo_phy.check_lot_transfer_operation() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NEW.operation_id IS NULL THEN
+    RAISE EXCEPTION 'cargo_phy: transfer %/%/% names no re-plan operation', NEW.tenant_id, NEW.lot_id, NEW.transfer_no
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'lot_transfer_operation';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER lot_transfer_operation BEFORE INSERT ON cargo_phy.lot_transfer FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_lot_transfer_operation();
+
 -- The lines on board apportioned from an older measure than their lot's latest (the lot measured again, or a transfer
 -- made, before V2.141) take their share of the latest, where cargo_phy.lot_line_shares answers; a line already at the
 -- latest keeps its figure.
@@ -469,6 +512,12 @@ BEGIN
   END LOOP;
   PERFORM set_config('app.tenant_id', coalesce(bound, ''), true);
 END $fill$;
+-- the transfer lines written before say what their transfers' facts say (LT-3); a receipt line is immutable otherwise
+ALTER TABLE cargo_phy.receipt_line DISABLE TRIGGER receipt_line_immutable;
+UPDATE cargo_phy.receipt_line l SET transfer_whole = cargo_phy.lot_transfer_whole(l.tenant_id, l.transfer_lot_id, l.transfer_no)
+  WHERE l.transfer_lot_id IS NOT NULL;
+ALTER TABLE cargo_phy.receipt_line ENABLE TRIGGER receipt_line_immutable;
+ALTER TABLE cargo_phy.receipt_line ADD CONSTRAINT receipt_line_transfer_whole CHECK ((transfer_lot_id IS NULL) = (transfer_whole IS NULL));
 ALTER TABLE cargo_phy.load_line FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.load_execution FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.reversal_line FORCE ROW LEVEL SECURITY;
@@ -485,3 +534,5 @@ CREATE CONSTRAINT TRIGGER measurement_version_reapportions AFTER INSERT ON cargo
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_lot_line_allotments();
 CREATE CONSTRAINT TRIGGER load_line_weighed_reapportions AFTER INSERT ON cargo_phy.load_line DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW WHEN (NEW.basis <> 'APPORTIONED') EXECUTE FUNCTION cargo_phy.check_lot_line_allotments();
+CREATE CONSTRAINT TRIGGER receipt_line_transfer_whole_fact AFTER INSERT ON cargo_phy.receipt_line DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_transfer_line_whole();

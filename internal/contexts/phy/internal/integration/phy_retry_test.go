@@ -104,7 +104,7 @@ func (f *fixture) retryDeps(t *testing.T, commandID string, attempts int, backof
 func (f *fixture) withoutRetry(t *testing.T) {
 	t.Helper()
 	module, err := phymodule.New(f.db, f.ful, policy{}, phymodule.WithLocations(locationStub{}), phymodule.WithEquipment(equipmentStub{}),
-		phymodule.WithConflictRetry(1, 0))
+		phymodule.WithOperations(f.ful), phymodule.WithConflictRetry(1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -38,6 +38,7 @@ func moving(packs int64, weighing *Measurement, at time.Time) LotTransferRequest
 	s := intent("SH-1", 2)
 	s.Scope.Packs, s.Scope.GrossWeight = 12, kg(600)
 	return LotTransferRequest{ToLotID: "L-2", Intent: i, Packs: packs, Weighing: weighing, LabelReference: "LBL-SH-1B", Evidence: ev("RELABEL", at),
+		Operation:    TransferOperation{ID: "OP-1", Shipment: "SH-1", NewShipment: i.ShipmentID, Lot: "L-1"},
 		SourceIntent: s, SourceEntryPacks: 20} // PHY's entry of SH-1 still plans 20: the refresh follows the transfer
 }
 

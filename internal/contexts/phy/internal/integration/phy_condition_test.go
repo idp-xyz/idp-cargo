@@ -125,8 +125,8 @@ func TestChangesOfConditionOnPostgres(t *testing.T) {
 	// a transfer of a combination the lot does not hold, the lot's packs whole
 	f.refused(t, "a transfer of a combination not held", "23514", "lot_condition_packs",
 		`INSERT INTO cargo_phy.lot_transfer (tenant_id,lot_id,transfer_no,to_lot_id,to_shipment_id,packs,label_reference,evidence_source,evidence_reference,
-            evidence_occurred_at,transferred_by,transferred_at,entered_at,damaged_packs,damaged_condition,package_type,receipt_lines)
-            VALUES ($1,'L-1',1,'L-1B','SH-1B',1,'LBL-1','WMS','R-1',now(),'x',now(),now(),1,'DAMAGED','CT',3)`)
+            evidence_occurred_at,transferred_by,transferred_at,entered_at,damaged_packs,damaged_condition,package_type,receipt_lines,operation_id)
+            VALUES ($1,'L-1',1,'L-1B','SH-1B',1,'LBL-1','WMS','R-1',now(),'x',now(),now(),1,'DAMAGED','CT',3,'OP-RAW')`)
 	closeLot := `UPDATE cargo_phy.cargo_lot SET state='CLOSED',closed_by='x',closed_at=now(),closed_entered_at=now(),revision=revision+1
         WHERE tenant_id=$1 AND lot_id='L-1'`
 	f.refused(t, "a change of a closed lot", "23514", "lot_condition_change_open_lot", closeLot, insert(3, 1, "GOOD", "OPENED", "", ""))

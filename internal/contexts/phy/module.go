@@ -30,23 +30,34 @@ import (
 // Module wires PHY's use cases to PostgreSQL through IDP-Bento-Go, to FUL's LoadIntent v1 and to the
 // location and equipment reference data.
 type Module struct {
-	db        *bentopg.DB
-	outbox    *bentooutbox.Store
-	intents   application.LoadIntents
-	auth      api.Authorizer
-	clock     bento.SystemClock
-	window    kernel.RecordWindow
-	locations application.Locations       // nil until wired
-	equipment application.Equipment       // nil until wired
-	ulds      application.ULDLimits       // nil until wired (V2.121)
-	plans     application.LoadPlanSources // nil until wired (V2.123)
-	attempts  int                         // 0: the default of the command path
-	backoff   time.Duration               // 0: the default of the command path
-	retrySet  bool                        // WithConflictRetry was given
+	db         *bentopg.DB
+	outbox     *bentooutbox.Store
+	intents    application.LoadIntents
+	operations application.TransferOperations // nil until wired (V2.141): a transfer is then refused
+	auth       api.Authorizer
+	clock      bento.SystemClock
+	window     kernel.RecordWindow
+	locations  application.Locations       // nil until wired
+	equipment  application.Equipment       // nil until wired
+	ulds       application.ULDLimits       // nil until wired (V2.121)
+	plans      application.LoadPlanSources // nil until wired (V2.123)
+	attempts   int                         // 0: the default of the command path
+	backoff    time.Duration               // 0: the default of the command path
+	retrySet   bool                        // WithConflictRetry was given
 }
 
 // Option configures a Module.
 type Option func(*Module)
+
+// WithOperations wires FUL's record of one-step operations (V2.141; LT-5): a transfer of a lot's packs names the
+// re-plan operation it is a step of, and PHY asks FUL for it. Without it TransferLotPacks is refused.
+func WithOperations(q fulapi.ExecutionOperationQueries) Option {
+	return func(m *Module) {
+		if q != nil {
+			m.operations = fulacl.TransferOperations{FUL: q}
+		}
+	}
+}
 
 // WithRecordWindow sets how far a command's business time may lie before the time PHY records it (T1). The
 // default is kernel.DefaultRecordWindow.
@@ -534,7 +545,8 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrInvalidReason), errors.Is(err, domain.ErrNothingToRefresh), errors.Is(err, domain.ErrShipmentNotCancelled),
 		errors.Is(err, domain.ErrMemberStale), errors.Is(err, domain.ErrMemberNotAllocated), errors.Is(err, application.ErrInvalidQuery),
 		physicalRejection(err),
-		errors.Is(err, application.ErrUnknownShipment), errors.Is(err, application.ErrLocationRefused), errors.Is(err, kernel.ErrOutsideRecordWindow),
+		errors.Is(err, application.ErrUnknownShipment), errors.Is(err, application.ErrUnknownOperation), errors.Is(err, application.ErrLocationRefused),
+		errors.Is(err, kernel.ErrOutsideRecordWindow),
 		errors.Is(err, settings.ErrRefused):
 		kind = api.ErrRejected
 	default:

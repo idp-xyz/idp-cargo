@@ -612,21 +612,25 @@ type TransferLotPacksCommand struct {
 	Weighing         *phy.Measurement
 	LabelReference   string
 	Evidence         phy.Evidence
+	OperationID      string // since V2.141 (LT-5): the re-plan operation the transfer is a step of
 	OccurredAt       time.Time
 }
 
 // TransferLotPacks moves received packs that are not loaded from a house's lot to a new lot of another shipment FUL plans
 // (V2.128, 验收标准 八.7c: a re-plan's received cartons are not received again), read before PHY's transaction (T3). The
+// transfer names the re-plan operation it is a step of (V2.141; LT-5), which FUL is asked for, before the transaction
+// too: the cut of the house's plan it follows is that operation's, and an operation has one transfer. The
 // source lot is locked FOR UPDATE; a partial transfer changes its measure (DERIVED), so the stuffings loading or on hold
 // with live packs of it are then locked and checked, as a receipt does (see limits.go). The source is saved first (its
 // transfer row, which the new lot's first line and its DERIVED measurement name), then the new lot inserted.
 type TransferLotPacks struct {
 	Deps
-	Intents LoadIntents
+	Intents    LoadIntents
+	Operations TransferOperations
 }
 
 func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand) (Receipt, error) {
-	if h.Intents == nil {
+	if h.Intents == nil || h.Operations == nil {
 		return Receipt{}, ErrMissingDependency
 	}
 	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
@@ -634,6 +638,13 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		return stored, err
 	}
 	if err = h.authorizeLot(ctx, c.Scope, ActionTransferLotPacks, c.FromLotID); err != nil {
+		return Receipt{}, err
+	}
+	if c.OperationID == "" {
+		return Receipt{}, fmt.Errorf("%w: a transfer names the re-plan operation it is a step of", phy.ErrInvalidTransfer)
+	}
+	operation, err := h.Operations.TransferOperation(ctx, c.Scope.TenantID, c.OperationID, c.CommandID, c.FromLotID)
+	if err != nil {
 		return Receipt{}, err
 	}
 	intent, err := h.Intents.LoadIntent(ctx, c.Scope.TenantID, c.ToShipmentID)
@@ -675,7 +686,8 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		}
 		dst, err := phy.TransferPacks(src, phy.LotTransferRequest{ToLotID: c.ToLotID, Intent: intent, Packs: c.Packs, Damaged: c.Damaged,
 			DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, Conditions: c.Conditions, PackageType: c.PackageType,
-			Weighing: c.Weighing, LabelReference: c.LabelReference, Evidence: c.Evidence, SourceIntent: source, SourceEntryPacks: entry}, loaded,
+			Weighing: c.Weighing, LabelReference: c.LabelReference, Evidence: c.Evidence, Operation: operation, SourceIntent: source,
+			SourceEntryPacks: entry}, loaded,
 			c.Scope.ActorID, c.OccurredAt)
 		if err != nil {
 			return Receipt{}, nil, err
@@ -769,9 +781,12 @@ func (r Reads) CheckTransfer(ctx context.Context, intents LoadIntents, c CheckLo
 		}
 	}
 	source.Scope.Packs = c.SourcePlanPacks
+	// the operation is the one the one-step is about to record (V2.141): it will cut this house for the new shipment
+	operation := phy.TransferOperation{ID: "TO-BE-RECORDED", Shipment: src.Shipment(), NewShipment: c.ToShipmentID, Lot: src.ID()}
 	_, err = phy.TransferPacks(src, phy.LotTransferRequest{ToLotID: c.ToLotID, Intent: target, Packs: c.Packs, Damaged: c.Damaged,
 		DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, Conditions: c.Conditions, PackageType: c.PackageType, Weighing: c.Weighing,
-		LabelReference: c.LabelReference, Evidence: c.Evidence, SourceIntent: source, SourceEntryPacks: entry}, loaded, c.Scope.ActorID, c.OccurredAt)
+		LabelReference: c.LabelReference, Evidence: c.Evidence, Operation: operation, SourceIntent: source, SourceEntryPacks: entry}, loaded,
+		c.Scope.ActorID, c.OccurredAt)
 	return err
 }
 

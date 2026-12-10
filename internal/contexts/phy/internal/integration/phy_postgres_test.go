@@ -77,6 +77,50 @@ type fulStub struct {
 	asked     map[int][]string // per close attempt
 	delay     time.Duration
 	splitFrom map[string]string // a shipment split from a house carries the house's obligation (V2.127)
+	// issued is, per new shipment, the lot and command its re-plan operation's transfer step is issued for (V2.141)
+	issued map[string][2]string
+}
+
+// GetExecutionOperation answers the re-plan operation "OP-<shipment>" that split the shipment from a house (split), as
+// FUL records it once the platform issued its transfer step (issue): its cut of the house and its new shipment done,
+// the transfer of the lot issued for the command (V2.141; LT-5).
+func (f *fulStub) GetExecutionOperation(_ context.Context, q fulapi.GetExecutionOperation) (fulapi.ExecutionOperation, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	shipment := strings.TrimPrefix(q.OperationID, "OP-")
+	from, step := f.splitFrom[shipment], f.issued[shipment]
+	if from == "" || shipment == q.OperationID {
+		return fulapi.ExecutionOperation{}, fulapi.ErrNotFound
+	}
+	return fulapi.ExecutionOperation{TenantID: q.TenantID, OperationID: q.OperationID, Kind: fulapi.OperationShortShip, State: fulapi.OperationRunning,
+		Shipments: []string{from, shipment}, Steps: []fulapi.ExecutionOperationStep{
+			{No: 1, Module: "FUL", Command: "ChangeShipmentPart", Subject: from, State: fulapi.StepDone},
+			{No: 2, Module: "FUL", Command: "CreateShipmentFromObligation", Subject: shipment, State: fulapi.StepDone},
+			{No: 3, Module: "PHY", Command: "TransferLotPacks", Subject: step[0], State: fulapi.StepIssued, CommandID: step[1]}}, NextStep: 3}, nil
+}
+
+func (f *fulStub) ListExecutionOperations(context.Context, fulapi.ListExecutionOperations) ([]fulapi.ExecutionOperation, error) {
+	return nil, nil
+}
+
+// issue has the operation that split the shipment issue its transfer step, of the lot, as the command.
+func (f *fulStub) issue(shipment, lot, command string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.issued == nil {
+		f.issued = map[string][2]string{}
+	}
+	f.issued[shipment] = [2]string{lot, command}
+}
+
+// transferLot sends a transfer as the platform does: the step of the operation "OP-<new shipment>" (unless the command
+// names another), issued for this command.
+func (f *fixture) transferLot(ctx context.Context, cmd api.TransferLotPacks) (api.Receipt, error) {
+	if cmd.OperationID == "" {
+		cmd.OperationID = "OP-" + cmd.ToShipmentID
+	}
+	f.ful.issue(cmd.ToShipmentID, cmd.LotID, cmd.CommandID)
+	return f.module.TransferLotPacks(ctx, cmd)
 }
 
 func (f *fulStub) GetLoadIntent(ctx context.Context, q fulapi.GetShipmentPlanSnapshot) (fulapi.LoadIntent, error) {
@@ -192,7 +236,8 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{db: testDB(t), at: at, tenant: "cargo-phy-" + time.Now().UTC().Format("20060102T150405.000000000"),
 		ful: &fulStub{at: at, plan: map[string]int{}, packs: map[string]int64{}, status: map[string]string{}, allocated: map[string]string{},
 			sea: map[string]bool{}, asked: map[int][]string{}}}
-	module, err := phymodule.New(f.db, f.ful, policy{}, phymodule.WithLocations(locationStub{}), phymodule.WithEquipment(equipmentStub{}))
+	module, err := phymodule.New(f.db, f.ful, policy{}, phymodule.WithLocations(locationStub{}), phymodule.WithEquipment(equipmentStub{}),
+		phymodule.WithOperations(f.ful))
 	if err != nil {
 		t.Fatal(err)
 	}

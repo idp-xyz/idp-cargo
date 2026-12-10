@@ -40,6 +40,19 @@ type LotTransfer struct {
 	ReceiptLines  int
 	MeasurementNo int
 	ScreeningNo   int
+	// OperationID (since V2.141; LT-5) is the re-plan operation the transfer is a step of; empty for a transfer recorded
+	// before. An operation has one transfer.
+	OperationID string
+}
+
+// TransferOperation is what FUL records of the re-plan operation a transfer names (V2.141; LT-5): the operation, the
+// house it cut (its step that changed the house's part is done), the shipment it created for what it cut (that step
+// done too), and the lot its own transfer step, issued for this command, moves packs out of.
+type TransferOperation struct {
+	ID          string
+	Shipment    ShipmentID
+	NewShipment ShipmentID
+	Lot         CargoLotID
 }
 
 // LotTransferRequest is what moves: Packs of the source lot to a new lot ToLotID of the shipment FUL plans in
@@ -62,6 +75,10 @@ type LotTransferRequest struct {
 	Weighing       *Measurement
 	LabelReference string
 	Evidence       Evidence
+	// Operation (since V2.141; LT-5) is the re-plan operation the transfer is a step of, as FUL records it: the cut of
+	// the source's plan that the transfer follows is that operation's, not one made for another reason. It cut this
+	// lot's house and created the shipment that takes the packs, which plans what the operation cut: no more move.
+	Operation TransferOperation
 	// SourceIntent is FUL's plan of the source lot's shipment now, and SourceEntryPacks the packs PHY's live entry of it
 	// plans, which the re-plan refreshes only after the transfer: a transfer belongs to a re-plan, which cut the source's
 	// plan by at least the packs that move first (八.7d 4; against the entry, the check of the corrections, N1).
@@ -168,12 +185,18 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 			return nil, fmt.Errorf("%w: %d packs %s move; lot %s holds %d so not loaded", ErrInvalidTransfer, p.Packs, p.Condition, st.LotID, free)
 		}
 	}
-	switch {
+	switch op := r.Operation; {
+	case !identifier(op.ID):
+		return nil, fmt.Errorf("%w: a transfer names the re-plan operation it is a step of", ErrInvalidTransfer)
+	case op.Shipment != st.ShipmentID || op.NewShipment != i.ShipmentID || op.Lot != st.LotID:
+		return nil, fmt.Errorf("%w: operation %s cut %s for %s and moves packs of lot %s, not %s for %s of lot %s", ErrInvalidTransfer, op.ID, op.Shipment,
+			op.NewShipment, op.Lot, st.ShipmentID, i.ShipmentID, st.LotID)
 	case s.ShipmentID != st.ShipmentID || s.Status != IntentPlanned || !s.Scope.valid() || s.Scope.Packs > r.SourceEntryPacks-r.Packs:
 		return nil, fmt.Errorf("%w: FUL plans %d packs of %s, its entry in PHY %d: a transfer follows a re-plan that cut at least the %d that move",
 			ErrInvalidTransfer, s.Scope.Packs, st.ShipmentID, r.SourceEntryPacks, r.Packs)
 	case r.Packs > i.Scope.Packs:
-		return nil, fmt.Errorf("%w: %d packs move, FUL plans %d of %s", ErrInvalidTransfer, r.Packs, i.Scope.Packs, i.ShipmentID)
+		return nil, fmt.Errorf("%w: %d packs move, FUL plans %d of %s, all that operation %s cut", ErrInvalidTransfer, r.Packs, i.Scope.Packs, i.ShipmentID,
+			r.Operation.ID)
 	case !obligationsOf(s, i):
 		return nil, fmt.Errorf("%w: %s plans no obligation %s plans", ErrInvalidTransfer, i.ShipmentID, st.ShipmentID)
 	}
@@ -236,7 +259,7 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 	for _, part := range parts {
 		n := len(dst.state.Lines) + 1
 		dst.state.Lines = append(dst.state.Lines, ReceiptLine{No: n, Packs: part.Packs, PackageType: r.PackageType, Condition: part.Condition,
-			Evidence: ev, By: by, At: at.UTC(), TransferFrom: st.LotID, TransferNo: no})
+			Evidence: ev, By: by, At: at.UTC(), TransferFrom: st.LotID, TransferNo: no, TransferWhole: whole})
 		dst.record(eventCargoReceived, at, n)
 	}
 	switch {
@@ -265,7 +288,7 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 	}
 	st.Transfers = append(st.Transfers, LotTransfer{No: no, ToLotID: r.ToLotID, ToShipmentID: i.ShipmentID, Packs: r.Packs, Damaged: r.Damaged,
 		DamagedCondition: r.DamagedCondition, Conditions: parts, PackageType: r.PackageType, LabelReference: r.LabelReference, Evidence: ev, By: by, At: at.UTC(), ReceiptLines: before.ReceiptLines,
-		MeasurementNo: before.MeasurementNo, ScreeningNo: before.ScreeningNo})
+		MeasurementNo: before.MeasurementNo, ScreeningNo: before.ScreeningNo, OperationID: r.Operation.ID})
 	// a shortfall the transfer leaves on a completed lot is recorded (八.7d 4): FUL plans more than it holds
 	if st.State == LotReceived && s.Scope.Packs > src.Holds() && !src.openPacksDiscrepancy() {
 		st.Discrepancies = append(st.Discrepancies, Discrepancy{No: len(st.Discrepancies) + 1, Kind: DiscrepancyShort, Expected: s.Scope.Packs,

@@ -89,18 +89,21 @@ const (
 
 // ReceiptLine is one immutable receipt of packs into the lot. A lot opened by a transfer of packs from another lot
 // (V2.128, 验收标准 八.7c) has the transfer as its first line: TransferFrom names the source lot and TransferNo its
-// transfer out; it is not a physical receipt.
+// transfer out; it is not a physical receipt. TransferWhole (since V2.141; LT-3) says the transfer took all the source
+// then held: only then may the new lot carry the source's measure (CARRIED), which the lot can tell on its own when it is
+// restored, as the database tells it from the source.
 type ReceiptLine struct {
-	No           int
-	Packs        int64
-	PackageType  string
-	Condition    Condition
-	Evidence     Evidence
-	By           string
-	At           time.Time
-	EnteredAt    time.Time
-	TransferFrom CargoLotID
-	TransferNo   int
+	No            int
+	Packs         int64
+	PackageType   string
+	Condition     Condition
+	Evidence      Evidence
+	By            string
+	At            time.Time
+	EnteredAt     time.Time
+	TransferFrom  CargoLotID
+	TransferNo    int
+	TransferWhole bool
 }
 
 // Transferred reports whether the line is a transfer in from another lot.
@@ -779,7 +782,8 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 		moved := i > 0 && x.Transferred() && x.TransferFrom == opened && x.TransferNo == st.Lines[0].TransferNo && st.Lines[i-1].Transferred() &&
 			slices.Index(Conditions, x.Condition) > slices.Index(Conditions, st.Lines[i-1].Condition)
 		if x.No != i+1 || x.Packs < 1 || !packageType(x.PackageType) || !x.Condition.valid() || blank(x.By) ||
-			(x.TransferFrom == "") != (x.TransferNo == 0) || x.TransferNo < 0 || (i > 0 && x.Transferred() && !moved) || x.TransferFrom == st.LotID {
+			(x.TransferFrom == "") != (x.TransferNo == 0) || x.TransferNo < 0 || (i > 0 && x.Transferred() && !moved) || x.TransferFrom == st.LotID ||
+			(x.TransferWhole && !x.Transferred()) || (x.Transferred() && x.TransferWhole != st.Lines[0].TransferWhole) {
 			return bad(fmt.Sprintf("line %d", i+1))
 		}
 	}
@@ -791,7 +795,8 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 			(len(x.Conditions) == 0 && (x.Damaged > 0) != (x.DamagedCondition != "")) || !transferConditionsWhole(x) ||
 			x.DamagedCondition == ConditionGood || (x.DamagedCondition != "" && !x.DamagedCondition.valid()) ||
 			!packageType(x.PackageType) || x.ReceiptLines < 1 || x.ReceiptLines > len(st.Lines) || x.MeasurementNo < 0 ||
-			x.MeasurementNo > len(st.Measurements) || x.ScreeningNo < 0 || x.ScreeningNo > len(st.Screenings) {
+			x.MeasurementNo > len(st.Measurements) || x.ScreeningNo < 0 || x.ScreeningNo > len(st.Screenings) ||
+			(x.OperationID != "" && !identifier(x.OperationID)) {
 			return bad(fmt.Sprintf("transfer %d", i+1))
 		}
 	}
@@ -801,7 +806,8 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 	}
 	for i, x := range st.Measurements {
 		if x.No != i+1 || x.GrossWeight.Amount < 1 || !x.Method.valid() || blank(x.By) || (x.Method == MethodDerived) != (x.TransferNo > 0) ||
-			x.TransferNo > len(st.Transfers) || (x.Method == MethodCarried && (opened == "" || x.No != 1)) || derived[x.TransferNo] {
+			x.TransferNo > len(st.Transfers) || (x.Method == MethodCarried && (opened == "" || x.No != 1 || !st.Lines[0].TransferWhole)) ||
+			derived[x.TransferNo] {
 			return bad(fmt.Sprintf("measurement %d", i+1))
 		}
 		if x.Method == MethodDerived {

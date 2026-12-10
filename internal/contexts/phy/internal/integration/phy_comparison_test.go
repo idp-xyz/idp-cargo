@@ -491,15 +491,15 @@ func (f *fixture) rawTransferAs(lot string, lines, rows []api.ConditionCount, fi
             transport_mode,'RECEIVING',1,1,%d,'KGM',%d FROM cargo_phy.cargo_lot WHERE tenant_id=$1 AND lot_id='%s'`, packs, 50*packs, lot),
 		fmt.Sprintf(`INSERT INTO cargo_phy.lot_transfer (tenant_id,lot_id,transfer_no,to_lot_id,to_shipment_id,packs,damaged_packs,damaged_condition,
             label_reference,evidence_source,evidence_reference,evidence_occurred_at,transferred_by,transferred_at,entered_at,package_type,receipt_lines,
-            measurement_no,screening_no) SELECT $1,'%s',1,'L-T','SH-T',%d,%d,%s,'LBL-T','WMS','RAW',now(),'ops-1',now(),now(),'CT',count(*),NULL,NULL
-            FROM cargo_phy.receipt_line WHERE tenant_id=$1 AND lot_id='%s'`, lot, packs, damaged, named, lot),
+            measurement_no,screening_no,operation_id) SELECT $1,'%s',1,'L-T','SH-T',%d,%d,%s,'LBL-T','WMS','RAW',now(),'ops-1',now(),now(),'CT',count(*),NULL,
+            NULL,'OP-RAW' FROM cargo_phy.receipt_line WHERE tenant_id=$1 AND lot_id='%s'`, lot, packs, damaged, named, lot),
 		`INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,method,evidence_source,evidence_reference,
             evidence_occurred_at,measured_by,measured_at,entered_at) VALUES ($1,'L-T',1,'KGM',49,'SCALE','WMS','RAW',now(),'ops-1',now(),now())`,
 	}
 	for i, l := range lines {
 		out = append(out, fmt.Sprintf(`INSERT INTO cargo_phy.receipt_line (tenant_id,lot_id,line_no,packs,package_type,condition,evidence_source,
-            evidence_reference,evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no) VALUES ($1,'L-T',%d,%d,'CT','%s','WMS',
-            'RAW',now(),'ops-1',now(),now(),'%s',1)`, first+i, l.Packs, l.Condition, lot))
+            evidence_reference,evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no,transfer_whole) VALUES ($1,'L-T',%d,%d,
+            'CT','%s','WMS','RAW',now(),'ops-1',now(),now(),'%s',1,cargo_phy.lot_transfer_whole($1,'%s',1))`, first+i, l.Packs, l.Condition, lot, lot))
 	}
 	for _, r := range rows {
 		out = append(out, fmt.Sprintf(`INSERT INTO cargo_phy.lot_transfer_condition (tenant_id,lot_id,transfer_no,condition,packs) VALUES ($1,'%s',1,'%s',%d)`,

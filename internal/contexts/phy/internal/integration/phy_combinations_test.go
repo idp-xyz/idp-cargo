@@ -68,11 +68,11 @@ func TestTransfersAndLoadsByCombinationOnPostgres(t *testing.T) {
 			ToShipmentID: "SH-1B", Packs: packs, Conditions: parts, LabelReference: "LBL-SH-1B", Evidence: evidence("relabel-"+id, move), OccurredAt: move,
 			Weighing: &api.Weighing{GrossWeight: kgm(200), Method: api.MethodScale, Evidence: evidence("weigh-"+id, move)}}
 	}
-	if _, err := f.module.TransferLotPacks(ctx, transfer("move-wet", api.ConditionCount{Condition: api.ConditionGood, Packs: 1},
+	if _, err := f.transferLot(ctx, transfer("move-wet", api.ConditionCount{Condition: api.ConditionGood, Packs: 1},
 		api.ConditionCount{Condition: api.ConditionDamaged, Packs: 1}, api.ConditionCount{Condition: "WET", Packs: 1})); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("the loaded wet carton moved: %v", err)
 	}
-	ok(t, 6)(f.module.TransferLotPacks(ctx, transfer("move", api.ConditionCount{Condition: api.ConditionGood, Packs: 2},
+	ok(t, 6)(f.transferLot(ctx, transfer("move", api.ConditionCount{Condition: api.ConditionGood, Packs: 2},
 		api.ConditionCount{Condition: api.ConditionDamaged, Packs: 1}, api.ConditionCount{Condition: "DAMAGED+WET", Packs: 1})))
 	src, dst := f.lot(t, "L-1"), f.lot(t, "L-1B")
 	if got := fmt.Sprint(src.Conditions); got != "[{GOOD 2} {WET 1}]" || len(src.Transfers) != 1 || src.Transfers[0].DamagedCondition != "" ||

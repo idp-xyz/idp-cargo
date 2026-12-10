@@ -63,12 +63,17 @@ func weighing(w *api.Weighing) *domain.Measurement {
 }
 
 func (m *Module) TransferLotPacks(ctx context.Context, cmd api.TransferLotPacks) (api.Receipt, error) {
-	r, err := application.TransferLotPacks{Deps: m.deps(cmd.TenantID, cmd.CommandID), Intents: m.intents}.Handle(ctx,
+	h := application.TransferLotPacks{Deps: m.deps(cmd.TenantID, cmd.CommandID), Intents: m.intents}
+	if m.operations != nil { // a nil interface, not a nil pointer in one: the handler answers the missing dependency
+		h.Operations = m.operations
+	}
+	r, err := h.Handle(ctx,
 		application.TransferLotPacksCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), FromLotID: domain.CargoLotID(cmd.LotID),
 			ExpectedRevision: cmd.ExpectedRevision, ToLotID: domain.CargoLotID(cmd.ToLotID), ToShipmentID: domain.ShipmentID(cmd.ToShipmentID),
 			Packs: cmd.Packs, Damaged: deref(cmd.DamagedPacks), DamagedCondition: domain.Condition(cmd.DamagedCondition),
 			DamagedStated: cmd.DamagedPacks != nil, PackageType: cmd.PackageType, Weighing: weighing(cmd.Weighing),
-			LabelReference: cmd.LabelReference, Evidence: evidence(cmd.Evidence), OccurredAt: stored(cmd.OccurredAt), Conditions: conditionCounts(cmd.Conditions)})
+			LabelReference: cmd.LabelReference, Evidence: evidence(cmd.Evidence), OccurredAt: stored(cmd.OccurredAt), Conditions: conditionCounts(cmd.Conditions),
+			OperationID: cmd.OperationID})
 	return toReceipt(r, err)
 }
 

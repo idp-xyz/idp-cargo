@@ -67,6 +67,7 @@ type receiptLineRow struct {
 	EnteredAt   time.Time `json:"entered_at"`
 	TransferLot string    `json:"transfer_lot_id"`
 	TransferNo  int       `json:"transfer_no"`
+	Whole       *bool     `json:"transfer_whole"` // since V2.141
 }
 
 // conditionChangeRow is a lot_condition_change row (V2.138).
@@ -123,6 +124,7 @@ type lotTransferRow struct {
 	MeasurementNo  int       `json:"measurement_no"`
 	ScreeningNo    int       `json:"screening_no"`
 	LabelReference string    `json:"label_reference"`
+	OperationID    string    `json:"operation_id"` // since V2.141
 	TransferredBy  string    `json:"transferred_by"`
 	TransferredAt  time.Time `json:"transferred_at"`
 	EnteredAt      time.Time `json:"entered_at"`
@@ -246,13 +248,13 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 	for _, x := range lines {
 		st.Lines = append(st.Lines, phy.ReceiptLine{No: x.LineNo, Packs: x.Packs, PackageType: x.PackageType, Condition: phy.Condition(x.Condition),
 			Evidence: x.evidence(), By: x.ReceivedBy, At: utc(x.ReceivedAt), EnteredAt: utc(x.EnteredAt), TransferFrom: phy.CargoLotID(x.TransferLot),
-			TransferNo: x.TransferNo})
+			TransferNo: x.TransferNo, TransferWhole: x.Whole != nil && *x.Whole})
 	}
 	for _, x := range transfers {
 		st.Transfers = append(st.Transfers, phy.LotTransfer{No: x.TransferNo, ToLotID: phy.CargoLotID(x.ToLotID), ToShipmentID: phy.ShipmentID(x.ToShipmentID),
 			Packs: x.Packs, Damaged: x.Damaged, DamagedCondition: phy.Condition(x.DamagedAs), PackageType: x.PackageType, ReceiptLines: x.ReceiptLines, MeasurementNo: x.MeasurementNo,
 			ScreeningNo: x.ScreeningNo, LabelReference: x.LabelReference, Evidence: x.evidence(), By: x.TransferredBy, At: utc(x.TransferredAt),
-			EnteredAt: utc(x.EnteredAt)})
+			EnteredAt: utc(x.EnteredAt), OperationID: x.OperationID})
 		for _, p := range x.Conditions {
 			n := len(st.Transfers) - 1
 			st.Transfers[n].Conditions = append(st.Transfers[n].Conditions, phy.ConditionCount{Condition: phy.Condition(p.Condition), Packs: p.Packs})
@@ -642,10 +644,10 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 		ev := x.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.lot_transfer (tenant_id,lot_id,transfer_no,to_lot_id,to_shipment_id,packs,label_reference,
             evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,transferred_by,transferred_at,entered_at,damaged_packs,damaged_condition,package_type,
-            receipt_lines,measurement_no,screening_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+            receipt_lines,measurement_no,screening_no,operation_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
 			tenant, lot, x.No, string(x.ToLotID), string(x.ToShipmentID), x.Packs, x.LabelReference, ev.Source, ev.Reference, orNull(ev.SHA256),
 			ev.OccurredAt, x.By, x.At, x.EnteredAt, x.Damaged, orNull(string(x.DamagedCondition)), x.PackageType, x.ReceiptLines, orNull(x.MeasurementNo),
-			orNull(x.ScreeningNo)); err != nil {
+			orNull(x.ScreeningNo), orNull(x.OperationID)); err != nil {
 			return err
 		}
 		for _, p := range x.Conditions { // since V2.139, by combination
@@ -658,10 +660,10 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 	for _, x := range lines {
 		ev := x.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.receipt_line (tenant_id,lot_id,line_no,packs,package_type,condition,evidence_source,
-            evidence_reference,evidence_sha256,evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+            evidence_reference,evidence_sha256,evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no,transfer_whole)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			tenant, lot, x.No, x.Packs, x.PackageType, string(x.Condition), ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At,
-			x.EnteredAt, orNull(string(x.TransferFrom)), orNull(x.TransferNo)); err != nil {
+			x.EnteredAt, orNull(string(x.TransferFrom)), orNull(x.TransferNo), wholeOrNull(x)); err != nil {
 			return err
 		}
 	}
@@ -746,4 +748,12 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 		}
 	}
 	return nil
+}
+
+// wholeOrNull is a transfer line's transfer_whole, NULL for a physical receipt.
+func wholeOrNull(x phy.ReceiptLine) any {
+	if !x.Transferred() {
+		return nil
+	}
+	return x.TransferWhole
 }

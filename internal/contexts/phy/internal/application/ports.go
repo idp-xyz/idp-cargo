@@ -35,6 +35,7 @@ var (
 	ErrMissingDependency   = errors.New("phy application: required dependency missing")
 	ErrInvalidQuery        = errors.New("phy application: invalid query")
 	ErrUnknownShipment     = errors.New("phy application: FUL does not know the shipment")
+	ErrUnknownOperation    = errors.New("phy application: FUL records no such re-plan operation with this transfer as its step") // V2.141
 	ErrLocationRefused     = errors.New("phy application: the location reference data does not resolve the location for the transport mode")
 	ErrEquipmentRefused    = errors.New("phy application: PHY_EQUIPMENT_UNKNOWN: the equipment reference data does not know the type")
 	// ErrULDRefused is a ULD's limits refused (V2.121): a type the reference data does not know, or a booking's entries the
@@ -366,6 +367,14 @@ type Authorization interface {
 // transactions; an unknown shipment is ErrUnknownShipment.
 type LoadIntents interface {
 	LoadIntent(ctx context.Context, tenant phy.TenantID, shipment phy.ShipmentID) (phy.LoadIntent, error)
+}
+
+// TransferOperations reads what FUL records of the re-plan operation a transfer names (V2.141; LT-5), outside PHY's
+// transactions: the operation whose transfer step, of the lot, is issued for the command. An operation that does not
+// exist, is not a re-plan with such a step issued for this command, or whose cut of the house or new shipment are not
+// done, is ErrUnknownOperation.
+type TransferOperations interface {
+	TransferOperation(ctx context.Context, tenant phy.TenantID, operationID, commandID string, lot phy.CargoLotID) (phy.TransferOperation, error)
 }
 
 // ResolvedLocation is a location resolved against the location reference data (F2): its UN/LOCODE, for AIR
