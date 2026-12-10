@@ -157,7 +157,7 @@ BEGIN
        NEW.requested_by, NEW.requested_at, NEW.entered_at) IS DISTINCT FROM (OLD.tenant_id, OLD.pool_id, OLD.request_no, OLD.line_no,
        OLD.line_version, OLD.reason, OLD.credit_voucher, OLD.requested_by, OLD.requested_at, OLD.entered_at) THEN
     RAISE EXCEPTION 'cargo_fin: release request %/%/% is confirmed once, and nothing else of it changes', OLD.tenant_id, OLD.pool_id, OLD.request_no
-      USING ERRCODE = 'restrict_violation';
+      USING ERRCODE = 'restrict_violation', CONSTRAINT = 'pool_release_request_confirmed_once';
   END IF;
   RETURN NEW;
 END $fn$;

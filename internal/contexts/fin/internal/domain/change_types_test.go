@@ -133,9 +133,9 @@ func TestACancellationNamesItsKindAndTheCarriersDocumentByTheTaxDocument(t *test
 
 // The owner's nineteenth decision, M1 (V2.137): a carried attribution follows the carrier's final invoice by its ratio,
 // whatever F9 says, from where it was stated. H03's loss 200.00 and exception cost 300.00 are stated at the accrual of
-// CNY 3,000.00; the final invoice is 2,700.00 (both scaled by 0.9 under KEEP_AMOUNT); restated at that final cost as 180.00
+// CNY 3,000.00; the final invoice is 2,700.00 (both scaled by 0.9 under KEEP_AMOUNT); restated at that final cost as 170.00
 // and 270.00, the invoice is cancelled and another closes the line at 2,400.00: the attribution follows 2,400 / 2,700 (it
-// was stated at a final cost already), not 2,400 / 3,000.
+// was stated at a final cost already: 151.11 and 240.00), not 2,400 / 3,000 (136.00 and 216.00).
 func TestACarriedAttributionFollowsTheFinalInvoiceByItsRatio(t *testing.T) {
 	p := stated(t, cny(300_000), 20_000, 30_000)
 	final := func(amount int64) { p.Matched(map[int]Consumption{1: {Amount: amount, Local: amount, Final: true}}) }
@@ -156,7 +156,7 @@ func TestACarriedAttributionFollowsTheFinalInvoiceByItsRatio(t *testing.T) {
 				said = r.Says
 			}
 		}
-		if !x.Carried || !x.ByRatio || x.Loss != loss || x.Exception != exception || !strings.Contains(said, "rescaled to the carrier's final invoice") {
+		if !x.Carried || !x.ByRatio || x.Loss != loss || x.Exception != exception || !strings.Contains(said, "the carrier's final invoice by its ratio") {
 			t.Fatalf("%s: %+v %q", name, x, said)
 		}
 		if err := p.Submit(lastPreview(p), SubmitInput{Basis: b, Jobs: boxAJobs()}, "fin-1", hour(h)); err != nil {
@@ -166,11 +166,55 @@ func TestACarriedAttributionFollowsTheFinalInvoiceByItsRatio(t *testing.T) {
 	final(270_000)
 	carried("the final invoice at 2,700.00 under KEEP_AMOUNT", 40, 18_000, 27_000)
 	carried("once more, not scaled twice", 41, 18_000, 27_000)
-	restated := attribution(1, "H03", 18_000, 27_000, PartyWarehouse)
+	restated := attribution(1, "H03", 17_000, 27_000, PartyWarehouse)
 	restated.Reason = "confirmed at the carrier's invoice"
 	if err := attributedUnder(RuleSettings{}, p, "ops-2", "fin-1", 42, restated); err != nil {
 		t.Fatal(err)
 	}
 	final(240_000)
-	carried("another final invoice, at 2,400.00", 43, 16_000, 24_000)
+	carried("another final invoice, at 2,400.00", 43, 15_111, 24_000)
+}
+
+// The review's re-check, N1: a line in another currency partly matched at an accounting rate other than its accrual's
+// (so its local cost is not the version's) when H03's loss of USD 100.00 is stated, then raised by hand from USD 1,000.00
+// to 1,200.00, then closed by the final invoice at 1,100.00. The attribution was not stated at a final cost: F9 takes the
+// change by hand and the ratio the carrier's part. KEEP_AMOUNT 100.00 x 1,100 / 1,200 = 91.67; KEEP_RATIO 100.00 x 1,100 /
+// 1,000 = 110.00; RECONFIRM asks for it again.
+func TestAPartlyMatchedForeignLineFollowsTheFinalInvoiceFromItsAccrual(t *testing.T) {
+	for _, c := range []struct {
+		rules RuleSettings
+		loss  int64
+	}{{RuleSettings{}, 9_167}, {RuleSettings{F9: F9KeepRatio}, 11_000}, {RuleSettings{F9: F9Reconfirm}, 0}} {
+		p := pool(t, boxA())
+		recordCost(t, p, "OCEAN_FREIGHT", usd(100_000), MethodChargeable)
+		if err := apportion(p, ApportionInput{Jobs: boxAJobs()}, boxA(), "fin-1", hour(4)); err != nil {
+			t.Fatal(err)
+		}
+		v1 := p.State().Lines[0].Versions[0]
+		p.Matched(map[int]Consumption{1: {Amount: 60_000, Local: v1.Local*6/10 + 5_000}}) // partly matched at another rate
+		if err := attributedUnder(c.rules, p, "ops-2", "fin-1", 30, attribution(1, "H03", 10_000, 0, "")); err != nil {
+			t.Fatal(err)
+		}
+		if _, la := latest(t, p, 1); la.Amount != 100_000 || la.Local == v1.Local {
+			t.Fatalf("stated at %d (%d local), the version's local %d", la.Amount, la.Local, v1.Local)
+		}
+		if err := p.ReviseCost(1, 1, SideInput{Amount: usd(120_000)}, "the carrier's surcharge, by hand", policy(t), "fin-1", hour(31)); err != nil {
+			t.Fatal(err)
+		}
+		v2 := p.State().Lines[0].Versions[1]
+		p.Matched(map[int]Consumption{1: {Amount: 110_000, Local: v2.Local * 11 / 12, Final: true}})
+		err := attributedUnder(c.rules, p, "ops-2", "fin-1", 32)
+		if c.rules.F9 == F9Reconfirm {
+			if !errors.Is(err, ErrAttributionReconfirm) {
+				t.Fatalf("RECONFIRM: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", c.rules.F9, err)
+		}
+		if _, la := latest(t, p, 1); la.Attributions[0].Loss != c.loss || !la.Attributions[0].ByRatio {
+			t.Fatalf("%q: %+v", c.rules.F9, la.Attributions[0])
+		}
+	}
 }

@@ -93,6 +93,20 @@ func TestAReleaseOfAnEmptiedULDsLineIsAskedForAndConfirmedByAnother(t *testing.T
 	if _, err := p.ConfirmRelease(2, "acct-3", hour(7)); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("confirmed twice: %v", err)
 	}
+	// a request open when the carrier's final invoice closes its line is no longer listed (its confirmation would be refused)
+	q, b2 := emptiedPMC(t)
+	if _, err := q.RequestRelease(1, 1, "the carrier did not fly the PMC", "", b2, "acct-1", hour(5)); err != nil {
+		t.Fatal(err)
+	}
+	q.Matched(map[int]Consumption{1: {Amount: 240_000, Local: 240_000, Final: true}})
+	for _, i := range q.PendingItems(b2) {
+		if i.Kind == pendingReleaseToConfirm {
+			t.Fatalf("a request of a closed line listed: %+v", i)
+		}
+	}
+	if _, err := q.ConfirmRelease(1, "acct-2", hour(6)); !errors.Is(err, ErrAccrualClosed) {
+		t.Fatalf("confirmed on a closed line: %v", err)
+	}
 	requests, confirmed := p.AddedReleaseRequests()
 	if len(requests) != 2 || len(confirmed) != 0 {
 		t.Fatalf("what is written: %+v %+v", requests, confirmed)

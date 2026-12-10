@@ -381,7 +381,7 @@ INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,cr
 		"a request out of turn":                       {ask2(5, ""), "23514", "pool_release_request_order"},
 		"a request written confirmed":                 {ask2(2, ",'x',now(),now()"), "23514", "pool_release_request_order"},
 		"a confirmed request confirmed again": {`UPDATE cargo_fin.pool_cost_release_request SET confirmed_by='z' WHERE tenant_id=$1 AND pool_id='P-AIR'
-            AND request_no=1`, "23001", ""},
+            AND request_no=1`, "23001", "pool_release_request_confirmed_once"},
 		"a request's reason rewritten": {`UPDATE cargo_fin.pool_cost_release_request SET reason='another' WHERE tenant_id=$1 AND pool_id='P-AIR'
             AND request_no=1`, "42501", ""},
 		"a request removed":                   {`DELETE FROM cargo_fin.pool_cost_release_request WHERE tenant_id=$1`, "42501", ""},

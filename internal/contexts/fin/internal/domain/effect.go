@@ -325,8 +325,8 @@ func (p *ConsolCostPool) attributionSays(nl LineApportionment, x Attribution, wa
 	case x.ByDefault:
 		return "attributed by default (F8 DEFAULT_TO_REMAINING): loss 0 and exception cost 0, no party and no voucher"
 	case x.ByRatio && p.consumed[nl.LineNo].Final:
-		return fmt.Sprintf("carried and rescaled to the carrier's final invoice: the amounts stated follow the line's actual cost by its ratio to the accrual, "+
-			"whatever F9 says, so that %s are these", amounts)
+		return fmt.Sprintf("carried and rescaled to the line's actual cost: the carrier's final invoice by its ratio to the accrual, whatever F9 says "+
+			"(and F9 for a change made by hand before it), so that %s are these", amounts)
 	case x.ByRatio:
 		return fmt.Sprintf("carried and rescaled (F9 KEEP_RATIO): the amounts stated are scaled to the line's cost now, so that %s are these", amounts)
 	case x.Carried:

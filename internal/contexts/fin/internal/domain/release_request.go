@@ -125,11 +125,13 @@ func (p *ConsolCostPool) ConfirmRelease(no int, by string, at time.Time) (int, e
 	return len(line.Versions), nil
 }
 
-// openReleaseRequests are the requests waiting for their confirmation whose line is still at the version asked for.
+// openReleaseRequests are the requests waiting for their confirmation whose line is still at the version asked for and
+// not closed since (a final match closes it: the confirmation would be refused).
 func (p *ConsolCostPool) openReleaseRequests() []ReleaseRequest {
 	var out []ReleaseRequest
 	for _, r := range p.state.ReleaseRequests {
-		if r.Open() && len(p.state.Lines[r.LineNo-1].Versions) == r.LineVersion {
+		status := p.LineStatus(r.LineNo)
+		if r.Open() && len(p.state.Lines[r.LineNo-1].Versions) == r.LineVersion && status != StatusMatched && status != StatusReleased {
 			out = append(out, r)
 		}
 	}

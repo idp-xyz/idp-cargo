@@ -498,6 +498,7 @@ type finalPart struct {
 	closed                bool  // a live final match closes the line now
 	accrued, accruedLocal int64 // the accrual it closed: the line's latest version
 	thenFinal             bool  // the attribution was stated at a final cost already: all its change since is the carrier's
+	handChanged           bool  // a person changed the accrual since the attribution was stated
 }
 
 // finalPartOf reads what a final match changed of line no since an attribution was stated at then.
@@ -508,24 +509,27 @@ func (p *ConsolCostPool) finalPartOf(no int, then stating) finalPart {
 		return finalPart{}
 	}
 	f := finalPart{closed: true, accrued: v.Amount.Minor, accruedLocal: v.Local}
-	if then.version >= 1 && then.version <= len(versions) {
-		at := versions[then.version-1] // a line's cost below or above the accrual it apportioned was a final cost already
-		f.thenFinal = at.Status != StatusReleased && (then.amount != at.Amount.Minor || then.local != at.Local)
+	if then.version < 1 || then.version > len(versions) { // no version to read (no command writes one): the cost stated stands for it
+		f.handChanged = f.accrued != then.amount || f.accruedLocal != then.local
+		return f
 	}
+	// a cost above or below the accrual the stating apportionment divided was a final cost already; by its amount alone, as
+	// a partial match at an accounting rate other than the accrual's moves the local cost and never the amount
+	at := versions[then.version-1]
+	f.thenFinal = at.Status != StatusReleased && then.amount != at.Amount.Minor
+	// a person changed the accrual since: the version the final match closed is not, in its amounts, the one stated against
+	f.handChanged = !f.thenFinal && (v.Amount.Minor != at.Amount.Minor || v.Local != at.Local)
 	return f
 }
 
 // byHand reports whether a person changed the line's cost since the attribution was stated at then, its cost now being
-// cost: the change F9 governs. Without a final match since, every change is; with one, the change up to the accrual it
-// closed.
+// cost: the change F9 governs. Without a final match since, every change is; with one, the change of the accrual it
+// closed from the one the attribution was stated against.
 func (f finalPart) byHand(then stating, cost, local int64) bool {
-	switch {
-	case !f.closed:
+	if !f.closed {
 		return cost != then.amount || local != then.local
-	case f.thenFinal:
-		return false
 	}
-	return f.accrued != then.amount || f.accruedLocal != then.local
+	return f.handChanged
 }
 
 // carry is what an apportionment of a line takes of an attribution in force that nobody states again (F9, since
