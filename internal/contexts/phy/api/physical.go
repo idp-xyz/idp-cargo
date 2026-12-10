@@ -145,7 +145,7 @@ type ResolveCargoDiscrepancy struct {
 // found so, not where it was caused), with evidence. A condition is GOOD or a combination of DAMAGED, OPENED and WET in
 // that order joined by "+" (as "DAMAGED+WET"). A change that takes any anomaly away waits for another person's review
 // (ReviewConditionChange); one that only adds anomalies is in effect at once and waits for a claim decision
-// (RecordConditionClaim), a to-do that does not block. The receipt's Version is the change's number.
+// (RecordConditionClaim), a to-do that does not block. The receipt's ItemNo is the change's number.
 type RecordConditionChange struct {
 	CommandID        string
 	TenantID         string
