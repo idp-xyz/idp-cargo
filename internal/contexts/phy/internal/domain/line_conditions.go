@@ -244,7 +244,7 @@ func (x *LoadExecution) ReviewLineCorrection(no int, confirm bool, note string, 
 	switch {
 	case !c.AwaitingReview():
 		return fmt.Errorf("%w: correction %d waits for no review", ErrInvalidChange, no)
-	case strings.TrimSpace(by) == strings.TrimSpace(c.By):
+	case samePerson(by, c.By):
 		return fmt.Errorf("%w: %s recorded correction %d", ErrConditionReviewer, by, no)
 	case !confirm && !text(note), note != "" && !text(note):
 		return fmt.Errorf("%w: a rejection gives its reason (at most 500 characters)", ErrInvalidLoad)
@@ -270,16 +270,38 @@ func (x *LoadExecution) ReviewLineCorrection(no int, confirm bool, note string, 
 	return nil
 }
 
-// LeftOurHandsBy reports whether the execution had left our hands at the time given (the owner's twenty-second decision,
-// 1): a ULD handed over to the airline (the hand-over of its completion in force), a container sealed or a tender
-// received (closed), not later than at.
+// LeftOurHandsBy reports whether the execution was out of our hands at the time given (the owner's twenty-second
+// decision, 1: a change found then shows in whose hands the cargo was), by its history and not only its state now (the
+// V2.140 review's M1): a ULD from a hand-over to the airline until that completion is taken back; a container from its
+// seal until it is opened for rework, and from its seal in force; a tender from its receipt.
 func (x *LoadExecution) LeftOurHandsBy(at time.Time) bool {
-	if x.state.Kind == ExecutionBuildUp {
-		h, ok := x.state.BuildUp.HandedOver()
-		return ok && !at.Before(h.At)
+	st := x.state
+	if st.Kind == ExecutionBuildUp {
+		for _, h := range st.BuildUp.HandOvers {
+			if at.Before(h.At) {
+				continue
+			}
+			back := false
+			for _, tb := range st.BuildUp.TakeBacks {
+				back = back || (tb.CompletionNo == h.CompletionNo && !at.Before(tb.At))
+			}
+			if !back {
+				return true
+			}
+		}
+		return false
 	}
-	return x.state.State == ExecutionClosed && !x.state.ClosedAt.IsZero() && !at.Before(x.state.ClosedAt)
+	for _, r := range st.Reworks { // sealed until it was opened for this rework
+		if !r.BrokenSealedAt.IsZero() && !at.Before(r.BrokenSealedAt) && at.Before(r.AskedAt) {
+			return true
+		}
+	}
+	return st.State == ExecutionClosed && !st.ClosedAt.IsZero() && !at.Before(st.ClosedAt)
 }
+
+// samePerson reports whether two actors are one, as the database compares them: surrounding spaces aside (the V2.140
+// review's L5).
+func samePerson(a, b string) bool { return strings.Trim(a, " ") == strings.Trim(b, " ") }
 
 // linesWhole checks restored lines' combinations and corrections: a line that states its combinations holds each once,
 // with packs, adding up to its packs on board; one that states none holds none; corrections numbered from 1, of lines
@@ -300,7 +322,7 @@ func (x *LoadExecution) linesWhole() error {
 		reviewed := !c.ReviewedAt.IsZero()
 		if c.No != i+1 || c.LineNo < 1 || c.LineNo > len(x.state.Lines) || !x.state.Lines[c.LineNo-1].StatesConditions() || c.Packs < 1 || !c.From.valid() ||
 			!c.To.valid() || c.From == c.To || !text(c.Reason) || blank(c.By) || c.At.IsZero() || reviewed != (c.ReviewedBy != "") ||
-			(reviewed && (strings.TrimSpace(c.ReviewedBy) == strings.TrimSpace(c.By) || c.ReviewedAt.Before(c.At))) || (c.Rejected && (!reviewed || !text(c.ReviewNote))) ||
+			(reviewed && (samePerson(c.ReviewedBy, c.By) || c.ReviewedAt.Before(c.At))) || (c.Rejected && (!reviewed || !text(c.ReviewNote))) ||
 			(c.ReviewNote != "" && !reviewed) {
 			return fmt.Errorf("correction %d", i+1)
 		}

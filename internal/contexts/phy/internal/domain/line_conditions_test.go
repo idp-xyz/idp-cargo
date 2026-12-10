@@ -156,10 +156,12 @@ func TestACorrectionOfALineIsConfirmedByAnotherPerson(t *testing.T) {
 		at      time.Time
 		err     error
 	}{
-		"by its recorder":             {"ops-1", true, "", later, ErrConditionReviewer},
-		"by its recorder, spaced":     {" ops-1 ", true, "", later, ErrConditionReviewer},
-		"a rejection with no reason":  {"ops-2", false, "", later, ErrInvalidLoad},
-		"dated before the correction": {"ops-2", true, "", at.Add(-time.Minute), ErrInvalidChange},
+		"by its recorder":         {"ops-1", true, "", later, ErrConditionReviewer},
+		"by its recorder, spaced": {" ops-1 ", true, "", later, ErrConditionReviewer},
+		// the database compares the two with spaces aside, and only spaces (the review's L5)
+		"a rejection by a name that differs by a tab": {"ops-1\t", false, "", later, ErrInvalidLoad},
+		"a rejection with no reason":                  {"ops-2", false, "", later, ErrInvalidLoad},
+		"dated before the correction":                 {"ops-2", true, "", at.Add(-time.Minute), ErrInvalidChange},
 	} {
 		if err := x.ReviewLineCorrection(1, c.confirm, c.note, lot, load, c.by, c.at); !errors.Is(err, c.err) {
 			t.Errorf("%s: %v", name, err)
@@ -294,5 +296,43 @@ func TestAnExecutionLeavesOurHandsWhenItCloses(t *testing.T) {
 	if l := x.State().Lines[0]; conditionsText(l.Conditions) != "GOOD 6" || x.LineHolds(1, ConditionGood) != 6 || x.LineHolds(1, ConditionWet) != 0 ||
 		x.LineHolds(9, ConditionGood) != 0 {
 		t.Fatalf("a line loaded holds its packs in its combination: %+v", l.Conditions)
+	}
+}
+
+// The V2.140 review's M1: whether an execution was out of our hands at a time is read from its history, not only from
+// its state now. A ULD handed over at 5h and taken back at 6h was out of our hands at 5h30, and is not at 6h30; a
+// container sealed at 4h, opened for rework at 5h and sealed again at 7h was out of our hands at 4h30 and at 7h30, not
+// at 5h30.
+func TestWhoseHandsAnExecutionWasInIsReadFromItsHistory(t *testing.T) {
+	d, _ := handedOverDay(t)
+	x := d.xs["X-1"]
+	mid := at5.Add(30 * time.Minute)
+	if x.LeftOurHandsBy(at5.Add(-time.Minute)) || !x.LeftOurHandsBy(mid) {
+		t.Fatalf("a ULD handed over at 5h: before %v, at 5h30 %v", x.LeftOurHandsBy(at5.Add(-time.Minute)), x.LeftOurHandsBy(mid))
+	}
+	if err := x.TakeBackULD(d.c, "the flight is cancelled", ev("RET-1", at6), "ops", at6); err != nil {
+		t.Fatal(err)
+	}
+	if !x.LeftOurHandsBy(mid) || x.LeftOurHandsBy(at6.Add(30*time.Minute)) {
+		t.Fatalf("taken back at 6h: at 5h30 %v, at 6h30 %v", x.LeftOurHandsBy(mid), x.LeftOurHandsBy(at6.Add(30*time.Minute)))
+	}
+	y := sealedYard(t)
+	sealed := t0.Add(4*time.Hour + 30*time.Minute)
+	if !y.x.LeftOurHandsBy(sealed) {
+		t.Fatal("a container sealed at 4h, asked for 4h30")
+	}
+	if err := y.x.OpenForRework(y.c, "drop a house", "ops-asker", reworkAt); err != nil {
+		t.Fatal(err)
+	}
+	if !y.x.LeftOurHandsBy(sealed) || y.x.LeftOurHandsBy(reworkAt.Add(30*time.Minute)) {
+		t.Fatalf("in rework since 5h: at 4h30 %v, at 5h30 %v", y.x.LeftOurHandsBy(sealed), y.x.LeftOurHandsBy(reworkAt.Add(30*time.Minute)))
+	}
+	y.unload(t, "SH-2")
+	if err := y.x.Seal(y.c, seal("SEAL-2", resealAt), "ops-reseal", resealAt); err != nil {
+		t.Fatal(err)
+	}
+	if !y.x.LeftOurHandsBy(sealed) || y.x.LeftOurHandsBy(reworkAt.Add(30*time.Minute)) || !y.x.LeftOurHandsBy(resealAt.Add(30*time.Minute)) {
+		t.Fatalf("sealed again at 7h: at 4h30 %v, at 5h30 %v, at 7h30 %v", y.x.LeftOurHandsBy(sealed), y.x.LeftOurHandsBy(reworkAt.Add(30*time.Minute)),
+			y.x.LeftOurHandsBy(resealAt.Add(30*time.Minute)))
 	}
 }

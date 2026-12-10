@@ -155,8 +155,9 @@ BEGIN
   RETURN NEW;
 END $fn$;
 
--- A line loaded before V2.139 is stated by combination (the twenty-first decision, 1): its rows written together, of 1
--- to its packs on board each; they add up to them at commit (load_line_conditions_whole).
+-- A line loaded before V2.139 is stated by combination (the twenty-first decision, 1): its rows written together, in
+-- one transaction (the V2.140 review's H1: a row added later would rewrite the line with no correction), of 1 to its
+-- packs on board each; they add up to them at commit (load_line_conditions_whole).
 DROP INDEX cargo_phy.load_line_condition_once;
 CREATE OR REPLACE FUNCTION cargo_phy.check_load_line_statement() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -165,7 +166,8 @@ BEGIN
   SELECT * INTO l FROM cargo_phy.load_line WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id AND line_no = NEW.line_no;
   IF l.condition IS NOT NULL OR EXISTS (SELECT 1 FROM cargo_phy.load_line_condition s WHERE s.tenant_id = NEW.tenant_id
        AND s.execution_id = NEW.execution_id AND s.line_no = NEW.line_no
-       AND (s.stated_by, s.stated_at, s.entered_at) IS DISTINCT FROM (NEW.stated_by, NEW.stated_at, NEW.entered_at)) THEN
+       AND ((s.stated_by, s.stated_at, s.entered_at) IS DISTINCT FROM (NEW.stated_by, NEW.stated_at, NEW.entered_at)
+         OR s.xmin <> pg_current_xact_id()::xid)) THEN
     RAISE EXCEPTION 'cargo_phy: load line %/%/% states its combination already', NEW.tenant_id, NEW.execution_id, NEW.line_no
       USING ERRCODE = 'check_violation', CONSTRAINT = 'load_line_condition_unstated';
   END IF;
@@ -178,22 +180,30 @@ BEGIN
   RETURN NEW;
 END $fn$;
 
--- A reversal's packs by combination are of a line that states its combinations, and add up to no more than the reversal.
+-- A reversal's packs by combination are written with it, in its transaction (the V2.140 review's H1: rows added to an
+-- earlier reversal would rewrite its line), of a line that states its combinations, and add up to no more than the
+-- reversal. They add up to exactly its packs because the line's check at commit holds (load_line_conditions_whole): a
+-- stated line's combinations add up to its packs on board only if every reversal written since took all its packs off
+-- them, none taking more than its own. The trigger is created after the rows written below for the reversals recorded
+-- before.
 CREATE FUNCTION cargo_phy.check_reversal_line_condition() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   r cargo_phy.reversal_line;
 BEGIN
-  SELECT * INTO r FROM cargo_phy.reversal_line WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id AND reversal_no = NEW.reversal_no;
-  IF NOT EXISTS (SELECT 1 FROM cargo_phy.load_line l WHERE l.tenant_id = r.tenant_id AND l.execution_id = r.execution_id AND l.line_no = r.line_no
-       AND (l.condition IS NOT NULL OR EXISTS (SELECT 1 FROM cargo_phy.load_line_condition s WHERE s.tenant_id = l.tenant_id
-      AND s.execution_id = l.execution_id AND s.line_no = l.line_no))) OR NEW.packs > r.packs THEN
-    RAISE EXCEPTION 'cargo_phy: reversal %/%/% takes % packs % off a line that states no combination, or more than it reverses', NEW.tenant_id,
-      NEW.execution_id, NEW.reversal_no, NEW.packs, NEW.condition USING ERRCODE = 'check_violation', CONSTRAINT = 'reversal_line_condition_stated';
+  -- the reversal's xmin is read from the table: a row variable carries the columns, not the system ones
+  SELECT * INTO r FROM cargo_phy.reversal_line v WHERE v.tenant_id = NEW.tenant_id AND v.execution_id = NEW.execution_id
+    AND v.reversal_no = NEW.reversal_no AND v.xmin = pg_current_xact_id()::xid;
+  IF r.reversal_no IS NULL OR NOT EXISTS (SELECT 1 FROM cargo_phy.load_line l WHERE l.tenant_id = r.tenant_id AND l.execution_id = r.execution_id
+       AND l.line_no = r.line_no AND (l.condition IS NOT NULL OR EXISTS (SELECT 1 FROM cargo_phy.load_line_condition s WHERE s.tenant_id = l.tenant_id
+      AND s.execution_id = l.execution_id AND s.line_no = l.line_no)))
+     OR NEW.packs + coalesce((SELECT sum(c.packs) FROM cargo_phy.reversal_line_condition c WHERE c.tenant_id = NEW.tenant_id
+       AND c.execution_id = NEW.execution_id AND c.reversal_no = NEW.reversal_no), 0) > r.packs THEN
+    RAISE EXCEPTION 'cargo_phy: reversal %/%/% takes % packs % off a line that states no combination, in another transaction than its own, or more '
+      'than it reverses', NEW.tenant_id, NEW.execution_id, NEW.reversal_no, NEW.packs, NEW.condition USING ERRCODE = 'check_violation',
+      CONSTRAINT = 'reversal_line_condition_stated';
   END IF;
   RETURN NEW;
 END $fn$;
-CREATE TRIGGER reversal_line_condition_stated BEFORE INSERT ON cargo_phy.reversal_line_condition FOR EACH ROW
-  EXECUTE FUNCTION cargo_phy.check_reversal_line_condition();
 
 -- A load line's packs on board by combination; no row for a line that states none.
 CREATE FUNCTION cargo_phy.load_line_conditions(p_tenant text, p_execution text, p_line integer) RETURNS TABLE (condition text, packs bigint)
@@ -229,7 +239,7 @@ BEGIN
     RETURN NULL; -- the line states none
   END IF;
   SELECT l.packs - coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id AND r.execution_id = l.execution_id
-      AND r.line_no = l.line_no AND r.reversal_no <> NEW.reversal_no), 0) INTO before
+      AND r.line_no = l.line_no AND r.reversal_no < NEW.reversal_no), 0) INTO before
     FROM cargo_phy.load_line l WHERE l.tenant_id = NEW.tenant_id AND l.execution_id = NEW.execution_id AND l.line_no = NEW.line_no;
   IF NEW.packs = before THEN
     INSERT INTO cargo_phy.reversal_line_condition (tenant_id, execution_id, reversal_no, condition, packs)
@@ -351,7 +361,9 @@ BEGIN
 END $fn$;
 
 -- The reversals recorded before, of lines that state one combination, take their packs off it: of a line loaded since
--- V2.139, all of them; of an older line, those entered after its statement (which was of its packs on board then).
+-- V2.139, all of them; of an older line, those that came after its statement, which was of its packs on board then:
+-- the reversals before which the line held no more than the statement's packs, by their numbers and not by any clock
+-- (the V2.140 review's L1).
 ALTER TABLE cargo_phy.reversal_line NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.load_line NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.load_line_condition NO FORCE ROW LEVEL SECURITY;
@@ -368,7 +380,9 @@ BEGIN
       FROM cargo_phy.reversal_line r JOIN cargo_phy.load_line l ON l.tenant_id = r.tenant_id AND l.execution_id = r.execution_id
         AND l.line_no = r.line_no LEFT JOIN cargo_phy.load_line_condition s ON s.tenant_id = l.tenant_id AND s.execution_id = l.execution_id
         AND s.line_no = l.line_no
-      WHERE r.tenant_id = t AND (l.condition IS NOT NULL OR (s.condition IS NOT NULL AND r.entered_at > s.entered_at));
+      WHERE r.tenant_id = t AND (l.condition IS NOT NULL OR (s.condition IS NOT NULL AND l.packs - coalesce((SELECT sum(e.packs)
+          FROM cargo_phy.reversal_line e WHERE e.tenant_id = r.tenant_id AND e.execution_id = r.execution_id AND e.line_no = r.line_no
+          AND e.reversal_no < r.reversal_no), 0) <= s.packs));
   END LOOP;
   PERFORM set_config('app.tenant_id', coalesce(bound, ''), true);
 END $fill$;
@@ -376,7 +390,9 @@ ALTER TABLE cargo_phy.reversal_line FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.load_line FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.load_line_condition FORCE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.reversal_line_condition FORCE ROW LEVEL SECURITY;
--- from here on a reversal takes its packs off its line's combinations as it is written
+-- from here on a reversal's packs by combination are written with it, by the database itself where nothing is to be named
+CREATE TRIGGER reversal_line_condition_stated BEFORE INSERT ON cargo_phy.reversal_line_condition FOR EACH ROW
+  EXECUTE FUNCTION cargo_phy.check_reversal_line_condition();
 CREATE TRIGGER reversal_line_takes_off AFTER INSERT ON cargo_phy.reversal_line FOR EACH ROW EXECUTE FUNCTION cargo_phy.reversal_line_takes_off();
 -- the checks at commit, created after those rows; the reversal's is named to fire after the reversal's own rules
 CREATE CONSTRAINT TRIGGER reversal_line_whole_conditions AFTER INSERT ON cargo_phy.reversal_line DEFERRABLE INITIALLY DEFERRED

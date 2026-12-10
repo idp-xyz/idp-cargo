@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 )
 
@@ -57,6 +58,31 @@ func TestConditionsOnBoardOnPostgres(t *testing.T) {
 		f.countsAgree(t, "L-1")
 	}
 	whole("[{GOOD 6} {WET 2}]", "[[{GOOD 4}] [{WET 1}]]")
+	// the review's L4: two reversals of line 1 written in one statement, 1 pack and then the 3 left: the database takes each
+	// off the line's combination by the reversals before it (rolled back)
+	errRollback := errors.New("rolled back")
+	var two error
+	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		for _, s := range []string{`UPDATE cargo_phy.load_execution SET revision = revision + 1 WHERE tenant_id = $1 AND execution_id = 'X-1'`,
+			`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,evidence_reference,
+                evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-1',1,1,1,50,'MISLOADED','x','x',now(),'x',now(),now()),
+                ($1,'X-1',2,1,3,150,'MISLOADED','x','x',now(),'x',now(),now())`} {
+			if _, two = e.Exec(ctx, s, f.tenant); two != nil {
+				return errRollback
+			}
+		}
+		if _, two = e.Exec(ctx, `SET CONSTRAINTS ALL IMMEDIATE`); two == nil {
+			var parts string
+			two = e.QueryRow(ctx, `SELECT string_agg(reversal_no || ' ' || condition || ' ' || packs, ', ' ORDER BY reversal_no)
+                FROM cargo_phy.reversal_line_condition WHERE tenant_id = $1 AND execution_id = 'X-1'`, f.tenant).Scan(&parts)
+			if two == nil && parts != "1 GOOD 1, 2 GOOD 3" {
+				two = fmt.Errorf("the packs taken off: %s", parts)
+			}
+		}
+		return errRollback
+	}); !errors.Is(err, errRollback) || two != nil {
+		t.Fatalf("two reversals of one line in one statement: %v %v", err, two)
+	}
 	change := func(id string, revision, packs int64, from, to string, line int) api.RecordConditionChange {
 		c := api.RecordConditionChange{CommandID: id, TenantID: f.tenant, ActorID: "wh-1", LotID: "L-1", ExpectedRevision: revision, Packs: packs, From: from,
 			To: to, FoundAt: "PVG terminal, on the pallet", Evidence: evidence(id, at), OccurredAt: at}
@@ -71,6 +97,11 @@ func TestConditionsOnBoardOnPostgres(t *testing.T) {
 	}
 	if _, err := f.module.RecordConditionChange(ctx, change("wet-line-2", 3, 1, api.ConditionGood, "WET", 2)); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("a good carton of line 2, which holds none: %v", err)
+	}
+	missing := change("wet-nowhere", 3, 1, api.ConditionGood, "WET", 1)
+	missing.ExecutionID = "X-none"
+	if _, err := f.module.RecordConditionChange(ctx, missing); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a change on a line of an execution that does not exist (the review's L3): %v", err)
 	}
 	// all the lot's free cartons: 2 good and 1 wet; with no line named a change takes only those
 	if _, err := f.module.RecordConditionChange(ctx, change("wet-free-3", 3, 3, api.ConditionGood, "WET", 0)); !errors.Is(err, api.ErrRejected) {
@@ -332,6 +363,10 @@ func TestAnOldLineIsStatedByCombinationOnPostgres(t *testing.T) {
 		t.Fatalf("line 3 loaded before V2.139: %v", err)
 	}
 	f.refused(t, "a statement of part of the line's packs", "23514", "load_line_conditions_whole", row(3, "GOOD", 1))
+	f.refused(t, "a row added to line 1's statement, copying its author and times (the review's H1)", "23514", "load_line_condition_unstated",
+		`INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,packs,stated_by,stated_at,entered_at)
+            SELECT tenant_id,execution_id,line_no,'WET',1,stated_by,stated_at,entered_at FROM cargo_phy.load_line_condition
+            WHERE tenant_id=$1 AND execution_id='X-1' AND line_no=1 LIMIT 1`)
 	f.refused(t, "a statement of more than the line's packs in all", "23514", "load_line_conditions_whole", row(3, "GOOD", 2), row(3, "DAMAGED", 1))
 	f.refused(t, "a row of more packs than the line holds", "23514", "load_line_statement_whole", row(3, "GOOD", 3))
 	f.refused(t, "a row of no packs", "23514", "load_line_condition_packs_check", row(3, "GOOD", 0))
@@ -341,8 +376,14 @@ func TestAnOldLineIsStatedByCombinationOnPostgres(t *testing.T) {
 		`INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,evidence_reference,
             evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-1',1,3,1,50,'MISLOADED','x','x',now(),'x',now(),now())`,
 		`INSERT INTO cargo_phy.reversal_line_condition (tenant_id,execution_id,reversal_no,condition,packs) VALUES ($1,'X-1',1,'GOOD',1)`)
-	if err = f.rawTx(t, row(3, "GOOD", 2)); err != nil {
+	// a carton comes off line 3 while it states none, then the line is stated: packs are not named off that earlier
+	// reversal afterwards (the review's H1)
+	ok(t, 8)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "off-3", TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-1",
+		ExpectedRevision: 7, LineNo: 3, Packs: 1, Reason: api.ReversalMisloaded, Evidence: evidence("off-3", at), OccurredAt: at}))
+	if err = f.rawTx(t, row(3, "GOOD", 1)); err != nil {
 		t.Fatalf("a statement as PHY writes it: %v", err)
 	}
+	f.refused(t, "packs named off a reversal of an earlier transaction", "23514", "reversal_line_condition_stated",
+		`INSERT INTO cargo_phy.reversal_line_condition (tenant_id,execution_id,reversal_no,condition,packs) VALUES ($1,'X-1',1,'GOOD',1)`)
 	f.countsAgree(t, "L-1")
 }

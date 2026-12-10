@@ -418,6 +418,12 @@ type RecordConditionChangeCommand struct {
 // locked after the lot without waiting (ErrRetryable when another command holds it), as the lot's other handlers lock
 // executions, and read under that lock.
 func (d Deps) lineHolds(ctx context.Context, tenant phy.TenantID, id phy.LoadExecutionID, lineNo int, from phy.Condition, found time.Time) (phy.LineHolds, error) {
+	// an execution that does not exist is no busy one (the V2.140 review's L3)
+	if _, err := d.Executions.Consolidation(ctx, tenant, id); errors.Is(err, bentorepo.ErrNotFound) {
+		return phy.LineHolds{}, fmt.Errorf("%w: no load execution %s", phy.ErrInvalidLoad, id)
+	} else if err != nil {
+		return phy.LineHolds{}, err
+	}
 	if err := d.Executions.LockWithoutWaiting(ctx, tenant, []phy.LoadExecutionID{id}); err != nil {
 		return phy.LineHolds{}, err
 	}

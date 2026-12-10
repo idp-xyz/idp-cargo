@@ -237,6 +237,49 @@ const executionSelect = `SELECT to_jsonb(x) || jsonb_build_object('corrections',
     (SELECT coalesce(json_agg(c ORDER BY c.rework_no), '[]') FROM cargo_phy.stuffing_rework c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id)
   FROM cargo_phy.load_execution x WHERE x.tenant_id=$1 AND x.execution_id=$2`
 
+// writeReversalConditions writes the packs a reversal took off its line by combination (V2.140). Where nothing is to be
+// named (the whole line, or a line of one combination) the database has written them itself with the reversal
+// (reversal_line_takes_off): those must be the domain's, or the save fails (the V2.140 review's L2); else the domain's
+// are written.
+func writeReversalConditions(ctx context.Context, q bentopg.Executor, tenant, id string, r phy.Reversal) error {
+	rows, err := q.Query(ctx, `SELECT condition, packs FROM cargo_phy.reversal_line_condition WHERE tenant_id=$1 AND execution_id=$2 AND reversal_no=$3`,
+		tenant, id, r.No)
+	if err != nil {
+		return err
+	}
+	written := map[phy.Condition]int64{}
+	for rows.Next() {
+		var c string
+		var n int64
+		if err = rows.Scan(&c, &n); err != nil {
+			rows.Close()
+			return err
+		}
+		written[phy.Condition(c)] = n
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if len(written) > 0 {
+		same := len(written) == len(r.Conditions)
+		for _, p := range r.Conditions {
+			same = same && written[p.Condition] == p.Packs
+		}
+		if !same {
+			return fmt.Errorf("%w: reversal %d of %s takes %v off its line, the database %v", bentorepo.ErrConflict, r.No, id, r.Conditions, written)
+		}
+		return nil
+	}
+	for _, p := range r.Conditions {
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.reversal_line_condition (tenant_id,execution_id,reversal_no,condition,packs)
+            VALUES ($1,$2,$3,$4,$5)`, tenant, id, r.No, string(p.Condition), p.Packs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id phy.LoadExecutionID) (*phy.LoadExecution, int64, error) {
 	var rootJSON, lineJSON, reversalJSON, holdJSON, carrierJSON, discrepancyJSON, reworkJSON []byte
 	err := q.QueryRow(ctx, executionSelect, string(tenant), string(id)).Scan(&rootJSON, &lineJSON, &reversalJSON, &holdJSON, &carrierJSON, &discrepancyJSON,
@@ -811,14 +854,8 @@ func insertExecutionFacts(ctx context.Context, q bentopg.Executor, x *phy.LoadEx
 		if err := insertUnloadWeighing(ctx, q, tenant, id, r); err != nil {
 			return err
 		}
-		// the packs it took off its line by combination (V2.140): the database writes them itself where nothing is to be
-		// named (the whole line, or a line of one combination: reversal_line_takes_off), so only those it has not
-		for _, p := range r.Conditions {
-			if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.reversal_line_condition (tenant_id,execution_id,reversal_no,condition,packs)
-                VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,execution_id,reversal_no,condition) DO NOTHING`, tenant, id, r.No, string(p.Condition),
-				p.Packs); err != nil {
-				return err
-			}
+		if err := writeReversalConditions(ctx, q, tenant, id, r); err != nil {
+			return err
 		}
 	}
 	for _, r := range c.AcceptedUnloads {
