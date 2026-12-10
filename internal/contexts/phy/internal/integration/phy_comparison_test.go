@@ -337,7 +337,9 @@ func TestTheDomainAndTheDatabaseAgreeOnWhatACombinationTakes(t *testing.T) {
 	for name, statements := range map[string][]string{
 		"lines in a combination the transfer did not move": f.rawTransfer("L-1", []api.ConditionCount{c("GOOD", 2), c("WET", 1)},
 			[]api.ConditionCount{c("GOOD", 2), c("DAMAGED", 1)}, 1),
-		"the new lot's lines not its first":                  f.rawTransfer("L-1", []api.ConditionCount{c("GOOD", 2)}, []api.ConditionCount{c("GOOD", 2)}, 2),
+		"the new lot's lines not its first": f.rawTransfer("L-1", []api.ConditionCount{c("GOOD", 2)}, []api.ConditionCount{c("GOOD", 2)}, 2),
+		"the new lot's lines out of the combinations' order": f.rawTransfer("L-1", []api.ConditionCount{c("WET", 1), c("GOOD", 1)},
+			[]api.ConditionCount{c("WET", 1), c("GOOD", 1)}, 1),
 		"a damaged condition not the one combination moved":  f.rawTransferNaming("L-1", []api.ConditionCount{c("GOOD", 1), c("DAMAGED", 1)}, "WET"),
 		"one damaged condition of two combinations not good": f.rawTransferNaming("L-1", []api.ConditionCount{c("DAMAGED", 1), c("WET", 1)}, "DAMAGED"),
 	} {

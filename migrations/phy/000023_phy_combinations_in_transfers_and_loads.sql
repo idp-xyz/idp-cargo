@@ -131,6 +131,11 @@ BEGIN
        AND tc.condition <> 'GOOD'))
      OR (SELECT min(l.line_no) <> 1 OR max(l.line_no) <> count(*) FROM cargo_phy.receipt_line l WHERE l.tenant_id = x.tenant_id
        AND l.transfer_lot_id = x.lot_id AND l.transfer_no = x.transfer_no)
+     OR EXISTS (SELECT 1 FROM cargo_phy.receipt_line a JOIN cargo_phy.receipt_line b ON b.tenant_id = a.tenant_id AND b.lot_id = a.lot_id
+       AND b.line_no = a.line_no + 1 AND b.transfer_lot_id = a.transfer_lot_id AND b.transfer_no = a.transfer_no
+       WHERE a.tenant_id = x.tenant_id AND a.transfer_lot_id = x.lot_id AND a.transfer_no = x.transfer_no
+       AND array_position(ARRAY['GOOD','DAMAGED','OPENED','WET','DAMAGED+OPENED','DAMAGED+WET','OPENED+WET','DAMAGED+OPENED+WET'], b.condition)
+         <= array_position(ARRAY['GOOD','DAMAGED','OPENED','WET','DAMAGED+OPENED','DAMAGED+WET','OPENED+WET','DAMAGED+OPENED+WET'], a.condition))
      OR d.shipment_id <> x.to_shipment_id
      OR (d.facility_location, d.facility_code, d.transport_mode) IS DISTINCT FROM (s.facility_location, s.facility_code, s.transport_mode)
      OR cargo_phy.live_packs_of_lot(s.tenant_id, s.lot_id) > cargo_phy.lot_held_packs(s.tenant_id, s.lot_id) THEN

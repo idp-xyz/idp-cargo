@@ -1602,8 +1602,8 @@ func (x *LoadExecution) changeable(by string, at time.Time) error {
 func (x *LoadExecution) lastChange() time.Time {
 	st := x.state
 	last := later(later(later(st.OpenedAt, st.StartedAt), st.ClosedAt), st.CancelledAt)
-	for _, v := range st.Lines {
-		last = later(later(last, v.At), v.ConditionStatedAt)
+	for _, v := range st.Lines { // a statement of an old line's combination is no physical fact: facts dated before it still enter
+		last = later(last, v.At)
 	}
 	for _, v := range st.Reversals {
 		last = later(later(last, v.At), v.Weighing.AcceptedAt)

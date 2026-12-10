@@ -124,8 +124,12 @@ func TestAnOldLineIsStatedOnceOfAllItsPacks(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	last := x.lastChange()
 	if err := x.StateLineCondition(1, ConditionGood, lot, load, "ops-1", later); err != nil {
 		t.Fatal(err)
+	}
+	if !x.lastChange().Equal(last) { // the re-check's N1: physical facts dated before the statement still enter
+		t.Fatalf("the statement moved the execution's last change to %v", x.lastChange())
 	}
 	if l := x.State().Lines[0]; l.Condition != ConditionGood || l.ConditionStatedPacks != 3 || !l.ConditionStatedAt.Equal(later) {
 		t.Fatalf("stated: %+v", l)
