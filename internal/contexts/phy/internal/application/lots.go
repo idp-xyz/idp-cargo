@@ -50,15 +50,12 @@ func (h ReceiveCargo) Handle(ctx context.Context, c ReceiveCargoCommand) (Receip
 				if st.ShipmentID != c.ShipmentID || st.Facility != c.Facility {
 					return 0, nil, fmt.Errorf("%w: lot %s holds %s at %s %s", phy.ErrInvalidLot, c.LotID, st.ShipmentID, st.Facility.Location.Code, st.Facility.Code)
 				}
-				watch, err := h.watchLimits(txCtx, c.Scope.TenantID, nil, l, nil, false)
-				if err != nil {
-					return 0, nil, err
-				}
+				// more packs received move nothing a container carries of the lot (V2.141): its lines take their share
+				// again when the lot is measured, so no stuffing is locked or checked here
 				if err = l.Receive(c.Line, c.Scope.ActorID, c.OccurredAt); err != nil {
 					return 0, nil, err
 				}
-				held, err := watch.hold(txCtx, c.Line.Evidence, c.Scope.ActorID, c.OccurredAt)
-				return len(l.State().Lines), held, err
+				return len(l.State().Lines), nil, nil
 			})
 	}
 	intent, err := h.Intents.LoadIntent(ctx, c.Scope.TenantID, c.ShipmentID)
@@ -664,7 +661,7 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		if revision != c.ExpectedRevision {
 			return Receipt{}, nil, phy.ErrConflict
 		}
-		watch, err := h.watchLimits(txCtx, tenant, nil, src, nil, false)
+		watch, err := h.watchLimits(txCtx, tenant, nil, src, nil, false, true)
 		if err != nil {
 			return Receipt{}, nil, err
 		}

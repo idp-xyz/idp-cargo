@@ -189,7 +189,7 @@ func (h RecordCargoLoaded) Handle(ctx context.Context, c RecordCargoLoadedComman
 		line := phy.LoadLine{Packs: c.Packs, GrossWeight: c.GrossWeight, Volume: c.Volume, Evidence: c.Evidence, Condition: c.Condition}
 		var watch *limitsWatch
 		if x.State().Kind == phy.ExecutionStuffing {
-			if watch, err = h.watchLimits(txCtx, tenant, consol, lot, x, true); err != nil {
+			if watch, err = h.watchLimits(txCtx, tenant, consol, lot, x, true, c.GrossWeight != (kernel.Quantity{})); err != nil {
 				return 0, nil, err
 			}
 		}
@@ -295,12 +295,8 @@ func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCo
 		if err != nil {
 			return 0, nil, err
 		}
-		var watch *limitsWatch
-		if x.State().Kind == phy.ExecutionStuffing {
-			if watch, err = h.watchLimits(txCtx, c.Scope.TenantID, consol, lot, x, false); err != nil {
-				return 0, nil, err
-			}
-		}
+		// an unload moves nothing another execution carries, and lowers what this one does (V2.141: what a line weighed
+		// for itself took stays known when it comes off): no stuffing is checked against its limits, none is locked
 		if len(c.Conditions) > 0 {
 			err = x.UnloadNaming(c.Conditions, c.LineNo, c.Packs, c.GrossWeight, tol, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
 		} else if c.GrossWeight != (kernel.Quantity{}) {
@@ -308,14 +304,7 @@ func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCo
 		} else {
 			err = x.Unload(c.LineNo, c.Packs, c.Reason, c.Evidence, lot, c.Scope.ActorID, c.OccurredAt)
 		}
-		if err != nil {
-			return 0, nil, err
-		}
-		if watch == nil {
-			return len(x.State().Reversals), nil, nil
-		}
-		others, err := watch.hold(txCtx, c.Evidence, c.Scope.ActorID, c.OccurredAt)
-		return len(x.State().Reversals), others, err
+		return len(x.State().Reversals), nil, err
 	})
 }
 

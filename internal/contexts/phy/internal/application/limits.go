@@ -74,8 +74,13 @@ type limitsWatch struct {
 // it, which holds it whenever it is over. consol is self's consolidation, locked by the caller; for a receipt it is nil
 // and the consolidations of the stuffings are read without a lock, which is enough for their units' limits (frozen when
 // the unit is planned).
+//
+// others says whether the command can move what another stuffing carries of the lot, which only a change of what is
+// known of the lot's weight does (V2.141: its measure, a transfer deriving it, packs loaded weighed for themselves): then
+// the other stuffings that hold it are locked without waiting and checked. A load by share locks and checks only the
+// stuffing it goes into.
 func (d Deps) watchLimits(ctx context.Context, tenant phy.TenantID, consol *phy.Consolidation, lot *phy.CargoLot, self *phy.LoadExecution,
-	always bool) (*limitsWatch, error) {
+	always, others bool) (*limitsWatch, error) {
 	w := &limitsWatch{d: d, tenant: tenant, consols: map[phy.ConsolidationID]*phy.Consolidation{}, lot: lot, self: self, always: always,
 		before: map[phy.LoadExecutionID]phy.LimitsCheck{}}
 	if consol != nil {
@@ -86,8 +91,10 @@ func (d Deps) watchLimits(ctx context.Context, tenant phy.TenantID, consol *phy.
 		selfID = self.ID()
 	}
 	var err error
-	if w.others, err = d.otherStuffings(ctx, tenant, lot.ID(), selfID); err != nil {
-		return nil, err
+	if others {
+		if w.others, err = d.otherStuffings(ctx, tenant, lot.ID(), selfID); err != nil {
+			return nil, err
+		}
 	}
 	for _, o := range w.others {
 		id := o.Execution.Consolidation()
