@@ -3,11 +3,17 @@
 package integration
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/api"
+	fin "go.idp.xyz/idp-cargo/internal/contexts/fin/internal/domain"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // V2.137, the owner's control 3 (answer to Q2, 验收标准_阶段5收尾_低项.md 二; the nineteenth decision, M1, 五): the
@@ -128,4 +134,69 @@ func TestTheChangeTypesThroughTheCommandsOnPostgres(t *testing.T) {
 		OccurredAt: u.hours(6)}
 	_, err := u.module.ReviseChargeSide(u.ctx, sell)
 	u.refusedWith("a data correction stated on a sell side", err, "cost side")
+}
+
+// V2.139 (验收标准_阶段5收尾_状况组合.md 三 7; the owner, 2026-12-10): FIN's derivation of a cost version's change type and
+// the database's (cost_change_type) agree. From a line at CNY 1,000.00, each candidate next version is offered with every
+// change type (and none) in a transaction rolled back: the database takes exactly the types FIN would name it by (the
+// derived one, or DATA_CORRECTION stated by a person, except on a release).
+func TestTheDomainAndTheDatabaseAgreeOnChangeTypes(t *testing.T) {
+	u := newUsedWorld(t)
+	u.record("cost-1", "AIR_FREIGHT", api.MethodChargeable, 100_000)
+	prev := kernel.Money{Currency: "CNY", Minor: 100_000}
+	types := []string{"", fin.ChangeAmountIncrease, fin.ChangeAmountDecrease, fin.ChangeAmountUnchanged, fin.ChangeCurrency, fin.ChangeDataCorrection,
+		fin.ChangeCancellation}
+	errRollback := errors.New("rolled back")
+	taken := 0
+	for _, c := range []struct {
+		next     kernel.Money
+		released bool
+	}{
+		{kernel.Money{Currency: "CNY", Minor: 120_000}, false},
+		{kernel.Money{Currency: "CNY", Minor: 90_000}, false},
+		{kernel.Money{Currency: "CNY", Minor: 100_000}, false},
+		{kernel.Money{Currency: "USD", Minor: 14_000}, false},
+		{kernel.Money{Currency: "USD", Minor: 100_000}, false},
+		{kernel.Money{Currency: "CNY", Minor: 0}, true},
+	} {
+		domainTakes := map[string]bool{fin.ChangeTypeOf(prev, c.next, c.released, false): true}
+		if !c.released {
+			domainTakes[fin.ChangeTypeOf(prev, c.next, false, true)] = true
+		}
+		status := "ACCRUED"
+		if c.released {
+			status = "RELEASED"
+		}
+		for _, ty := range types {
+			change := "NULL"
+			if ty != "" {
+				change = "'" + ty + "'"
+			}
+			var inner error
+			err := u.fixture.within(t, func(ctx context.Context, e bentopg.Executor) error {
+				_, inner = e.Exec(ctx, fmt.Sprintf(`INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,creditor_revision,currency,
+                    amount_minor,local_minor,status,reason,recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'%s',1,2,0,'%s',%d,%d,'%s','x','x',now(),
+                    now(),%s)`, u.pool, c.next.Currency, c.next.Minor, c.next.Minor, status, change), u.tenant)
+				return errRollback
+			})
+			if !errors.Is(err, errRollback) && inner == nil {
+				t.Fatalf("%v %s: %v", c.next, ty, err)
+			}
+			dbTakes := inner == nil
+			if dbTakes {
+				taken++
+			}
+			if inner != nil {
+				if state, constraint := sqlState(inner); state != "23514" || constraint != "cost_change_type" {
+					t.Fatalf("%v %s: refused for another rule: %v", c.next, ty, inner)
+				}
+			}
+			if dbTakes != domainTakes[ty] {
+				t.Errorf("%v (released %v) named %q: the database takes it %v, FIN %v", c.next, c.released, ty, dbTakes, domainTakes[ty])
+			}
+		}
+	}
+	if taken != 11 { // each revision its derived type or DATA_CORRECTION, the release only CHARGE_CANCELLATION
+		t.Fatalf("the database took %d versions, want 11", taken)
+	}
 }

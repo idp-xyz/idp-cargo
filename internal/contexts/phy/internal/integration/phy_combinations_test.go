@@ -79,6 +79,8 @@ func TestTransfersAndLoadsByCombinationOnPostgres(t *testing.T) {
 		t.Fatalf("the new lot: %s %+v", got, dst.Lines)
 	}
 
+	f.countsAgree(t, "L-1") // the domain's count is the database's, of the source and the new lot
+	f.countsAgree(t, "L-1B")
 	// the database's rules of phy/000023
 	f.refused(t, "a load line with no combination", "23514", "load_line_condition_stated",
 		`INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,gross_weight_unit,gross_weight,

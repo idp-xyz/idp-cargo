@@ -80,6 +80,7 @@ func TestChangesOfConditionOnPostgres(t *testing.T) {
 		c[1].State != api.ConditionChangeInEffect || c[1].ReviewedBy != "ops-2" || c[1].ReviewNote != "seen dry" || c[1].FoundAt == "" {
 		t.Fatalf("the changes read back: %+v", c)
 	}
+	f.countsAgree(t, "L-1") // V2.139: the domain's count is the database's
 	if events := f.outboxCount(t, api.CargoConditionChanged); events != 2 {
 		t.Fatalf("CargoConditionChanged.v1: %d", events)
 	}

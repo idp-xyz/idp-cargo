@@ -197,3 +197,7 @@ func transferConditionsWhole(x LotTransfer) bool {
 	}
 	return sum == x.Packs && harmed == x.Damaged
 }
+
+// Valid reports whether c is GOOD or a combination of anomalies written in their order (the comparison tests of V2.139
+// hold it against the database's cargo_phy.condition_valid).
+func (c Condition) Valid() bool { return c.valid() }
