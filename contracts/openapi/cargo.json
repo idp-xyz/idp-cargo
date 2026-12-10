@@ -11194,6 +11194,12 @@
       "phy.LotTransfer": {
         "additionalProperties": false,
         "properties": {
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ConditionCount"
+            },
+            "type": "array"
+          },
           "damaged_condition": {
             "type": "string"
           },
