@@ -302,8 +302,10 @@ func TestAirLinesOfAULDAndTheLooseCargoOnPostgres(t *testing.T) {
 			"cost_change_type"},
 		"the PMC's line lowered as an increase": {fmt.Sprintf(bump, "P-AIR") + versionTyped("ACCRUED", "P-AIR", 1, 2, "1", "false", "'AMOUNT_INCREASE'"),
 			"cost_change_type"},
-		"the PMC's line lowered as a correction of ours": {fmt.Sprintf(bump, "P-AIR") + versionTyped("ACCRUED", "P-AIR", 1, 2, "1", "false",
+		"the PMC's line lowered as a cancellation": {fmt.Sprintf(bump, "P-AIR") + versionTyped("ACCRUED", "P-AIR", 1, 2, "1", "false",
 			"'CHARGE_CANCELLATION'"), "cost_change_type"},
+		"the PMC's line written ahead of the version before it": {fmt.Sprintf(bump, "P-AIR") + versionTyped("ACCRUED", "P-AIR", 1, 3, "1", "false",
+			"'AMOUNT_UNCHANGED'"), "cost_change_type"},
 	} {
 		if state, constraint := sqlState(u.rawRun(tc.sql)); state != "23514" || constraint != tc.check {
 			t.Errorf("%s: state %s constraint %s, want 23514 %s", name, state, constraint, tc.check)

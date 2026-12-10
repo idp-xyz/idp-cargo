@@ -83,7 +83,7 @@ func (m *Module) CancelCreditorInvoice(ctx context.Context, cmd api.CancelCredit
 	if cmd.Correction != nil {
 		doc = domain.CorrectionDocument{Kind: cmd.Correction.Kind, Number: cmd.Correction.Number}
 	}
-	r, err := m.deps(cmd.TenantID, cmd.CommandID).CancelCreditorInvoiceAs(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).CancelCreditorInvoice(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
 		api.ActionCancelCreditorInvoice, cmd.InvoiceID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.Reason, cmd.Kind, doc)
 	return receipt(r, err)
 }

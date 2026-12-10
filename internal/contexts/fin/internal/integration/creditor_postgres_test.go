@@ -442,6 +442,23 @@ INSERT INTO cargo_fin.pool_apportionment_line (tenant_id,pool_id,apportionment_n
             VALUES ($1,'P-2',1,1,1,'MANUAL','x',9999,9999);
 INSERT INTO cargo_fin.pool_apportionment_share (tenant_id,pool_id,apportionment_no,line_no,share_no,shipment_id,job_id,quantity,unit,amount_minor,local_minor)
             VALUES ($1,'P-2',1,1,1,'SH-A','JOB-A',9999,NULL,9999,9999)`, "23514", "pool_apportionment_cost"},
+		// V2.137: an invoice inserted cancelled names its kind too; a job's cost side names its change, a sell side none
+		"an invoice inserted cancelled naming no kind": {`INSERT INTO cargo_fin.creditor_invoice (tenant_id,invoice_id,legal_entity_id,creditor_party_id,
+            creditor_revision,supplier_invoice_no,invoice_date,currency,total_minor,state,recorded_by,recorded_at,entered_at,cancel_reason,cancelled_by,cancelled_at,
+            cancel_entered_at) VALUES ($1,'CI-GONE','LE','airline-mu',4,'MU-9999',current_date,'USD',1,'CANCELLED','x',now(),now(),'x','x',now(),now())`,
+			"23514", "creditor_invoice_cancel_kind"},
+		"a job's cost side lowered named an increase": {`UPDATE cargo_fin.freight_job SET revision=revision+1 WHERE tenant_id=$1 AND job_id='JOB-C';
+INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_revision,currency,amount_minor,local_minor,rate_entry_no,rate_type,
+            rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'JOB-C',2,'COST',2,0,'USD',5000,35617,1,
+            'ESTIMATE',71234,4,2,2,'CFETS central parity','ACCRUED','x','x',now(),now(),'AMOUNT_INCREASE')`, "23514", "cost_change_type"},
+		"a job's cost side written ahead of the version before it": {`UPDATE cargo_fin.freight_job SET revision=revision+1 WHERE tenant_id=$1 AND job_id='JOB-C';
+INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_revision,currency,amount_minor,local_minor,rate_entry_no,rate_type,
+            rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'JOB-C',2,'COST',3,0,'USD',50000,356170,1,
+            'ESTIMATE',71234,4,2,2,'CFETS central parity','ACCRUED','x','x',now(),now(),'AMOUNT_UNCHANGED')`, "23514", "cost_change_type"},
+		"a sell side naming a change": {`UPDATE cargo_fin.freight_job SET revision=revision+1 WHERE tenant_id=$1 AND job_id='JOB-C';
+INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_id,party_revision,currency,amount_minor,local_minor,status,reason,
+            recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'JOB-C',9,'SELL',1,'party-a',1,'CNY',100,100,'ESTIMATED','x','x',now(),now(),
+            'AMOUNT_INCREASE')`, "23514", "charge_side_change_type_cost"},
 		"a supplier number twice": {`INSERT INTO cargo_fin.creditor_invoice (tenant_id,invoice_id,legal_entity_id,creditor_party_id,creditor_revision,
             supplier_invoice_no,invoice_date,currency,total_minor,state,recorded_by,recorded_at,entered_at) VALUES ($1,'CI-DUP','LE','airline-mu',4,'MU-0001',
             current_date,'USD',1,'RECORDED','x',now(),now())`, "23505", "creditor_invoice_number_once"},
@@ -716,6 +733,8 @@ INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version
 		"a data correction naming a document": {`UPDATE cargo_fin.creditor_invoice SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),
             cancel_entered_at=now(),revision=revision+1,cancel_kind='DATA_CORRECTION',correction_document_kind='CREDIT_NOTE',correction_document_no='CN 1'
             WHERE tenant_id=$1 AND invoice_id='CI-B1'`, "23514", "creditor_invoice_correction"},
+		"a carrier's document on an invoice not cancelled": {`UPDATE cargo_fin.creditor_invoice SET correction_document_kind='CREDIT_NOTE',
+            correction_document_no='CN 1',revision=revision+1 WHERE tenant_id=$1 AND invoice_id='CI-B1'`, "23514", "creditor_invoice_correction"},
 		"a kind on an invoice not cancelled": {`UPDATE cargo_fin.creditor_invoice SET cancel_kind='DATA_CORRECTION',revision=revision+1 WHERE tenant_id=$1
             AND invoice_id='CI-B1'`, "23514", "creditor_invoice_correction"},
 		"an accrual naming another creditor than its invoices": {`UPDATE cargo_fin.consol_cost_pool SET revision=revision+1 WHERE tenant_id=$1 AND pool_id='P-2';

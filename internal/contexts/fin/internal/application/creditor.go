@@ -253,12 +253,8 @@ func (d Deps) ResolveCreditorInvoiceDispute(ctx context.Context, c Command, reas
 
 // CancelCreditorInvoice cancels an invoice that nothing pays (read under its lock, which allocations take too); the
 // pools and jobs of its matches are locked and must be open.
-func (d Deps) CancelCreditorInvoice(ctx context.Context, c Command, reason string) (Receipt, error) {
-	return d.CancelCreditorInvoiceAs(ctx, c, reason, fin.CancelDataCorrection, fin.CorrectionDocument{})
-}
-
-// CancelCreditorInvoiceAs is CancelCreditorInvoice naming the cancellation's kind and the carrier's document (V2.137).
-func (d Deps) CancelCreditorInvoiceAs(ctx context.Context, c Command, reason, kind string, doc fin.CorrectionDocument) (Receipt, error) {
+// Since V2.137 it names the cancellation's kind and, for the carrier's correction, the carrier's document.
+func (d Deps) CancelCreditorInvoice(ctx context.Context, c Command, reason, kind string, doc fin.CorrectionDocument) (Receipt, error) {
 	if d.Payments == nil {
 		return Receipt{}, ErrMissingDependency
 	}
@@ -276,7 +272,7 @@ func (d Deps) CancelCreditorInvoiceAs(ctx context.Context, c Command, reason, ki
 		if err != nil {
 			return 0, err
 		}
-		return 0, inv.CancelAs(reason, kind, doc, targets, c.Scope.ActorID, c.OccurredAt)
+		return 0, inv.Cancel(reason, kind, doc, targets, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 

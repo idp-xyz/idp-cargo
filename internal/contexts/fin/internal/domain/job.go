@@ -439,10 +439,11 @@ func (j *FreightJob) ReviseSideAs(lineNo int, side string, expected int, in Side
 	if err != nil {
 		return err
 	}
-	if side == SideCost && len(*versions) > 0 { // a first cost version names no change
+	switch {
+	case correction && (side != SideCost || len(*versions) == 0):
+		return fmt.Errorf("%w: a data correction is stated only on a cost side's revision, correcting its version before", ErrInvalid)
+	case side == SideCost && len(*versions) > 0: // a first cost version names no change
 		v.ChangeType = changeType((*versions)[len(*versions)-1].Amount, in.Amount, correction)
-	} else if correction && side != SideCost {
-		return fmt.Errorf("%w: a data correction is stated on a cost side", ErrInvalid)
 	}
 	*versions = append(*versions, v)
 	j.recordLine(eventSideRevised, at, lineNo, side, v.No)

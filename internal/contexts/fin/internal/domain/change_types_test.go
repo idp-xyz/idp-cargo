@@ -67,6 +67,12 @@ func TestEveryRevisionOfAJobsCostSideNamesItsChangeType(t *testing.T) {
 		hour(4)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a data correction stated on a sell side: %v", err)
 	}
+	if err := j.RecordLine("DOC_FEE", "", &SideInput{PartyID: "party-a", Amount: cny(30_000)}, nil, "the document fee", p, "fin-1", hour(4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := j.ReviseSideAs(2, SideCost, 0, SideInput{Amount: cny(5_000)}, "courier", true, p, "fin-1", hour(4)); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a data correction stated on a first cost version: %v", err)
+	}
 	if err := j.ReleaseCost(1, 3, "the airline waived it", "fin-1", hour(5)); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +119,7 @@ func TestACancellationNamesItsKindAndTheCarriersDocumentByTheTaxDocument(t *test
 		}
 		c.SetPaid(0)
 		doc := CorrectionDocument{Kind: tc.doc, Number: tc.number}
-		err = c.CancelAs("the carrier withdrew it", tc.kind, doc, []AccrualTarget{poolAccrual()}, "ap-1", hour(5))
+		err = c.Cancel("the carrier withdrew it", tc.kind, doc, []AccrualTarget{poolAccrual()}, "ap-1", hour(5))
 		if tc.ok != (err == nil) || err != nil && !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", tc.name, err)
 			continue
@@ -121,11 +127,5 @@ func TestACancellationNamesItsKindAndTheCarriersDocumentByTheTaxDocument(t *test
 		if st := c.State(); tc.ok && (st.State != CreditorCancelled || st.CancelKind != tc.kind || st.Correction != doc) {
 			t.Errorf("%s: %+v", tc.name, st)
 		}
-	}
-	// Cancel is a data correction
-	c := recorded(t, CreditorLineInput{ChargeCode: "AIR_FREIGHT", Amount: 110_000})
-	c.SetPaid(0)
-	if err := c.Cancel("keyed twice", []AccrualTarget{poolAccrual()}, "ap-1", hour(5)); err != nil || c.State().CancelKind != CancelDataCorrection {
-		t.Fatalf("Cancel: %v %+v", err, c.State())
 	}
 }

@@ -468,13 +468,11 @@ func (c *CreditorInvoice) ResolveDispute(reason string, by string, at time.Time)
 // a final match of an accrual this one matched in part, since that match's variance counted this one
 // (FIN_FINAL_MATCH_BEHIND). An accrual released since consumes less: its cost is what is still matched. An invoice
 // that payments pay is not cancelled (FIN_INVOICE_PAID): their allocations are reversed first.
-func (c *CreditorInvoice) Cancel(reason string, targets []AccrualTarget, by string, at time.Time) error {
-	return c.CancelAs(reason, CancelDataCorrection, CorrectionDocument{}, targets, by, at)
-}
-
-// CancelAs is Cancel naming its kind (V2.137; the owner's seventeenth decision): a DATA_CORRECTION names no document; a
-// CARRIER_CORRECTION names the carrier's document, of a kind that fits the invoice's tax document kind, with its number.
-func (c *CreditorInvoice) CancelAs(reason, kind string, doc CorrectionDocument, targets []AccrualTarget, by string, at time.Time) error {
+//
+// Since V2.137 (the owner's seventeenth decision) it names its kind: a DATA_CORRECTION (our own entry error) names no
+// document; a CARRIER_CORRECTION names the carrier's document, of a kind that fits the invoice's tax document kind, with
+// its number.
+func (c *CreditorInvoice) Cancel(reason, kind string, doc CorrectionDocument, targets []AccrualTarget, by string, at time.Time) error {
 	switch {
 	case kind == CancelDataCorrection && doc == (CorrectionDocument{}):
 	case kind == CancelCarrierCorrection && documentNumber.MatchString(doc.Number) && doc.fits(c.state.TaxDocumentKind):

@@ -304,8 +304,9 @@ type PoolCostVersion struct {
 	// ChangeType (since V2.137) is the version's change from the one before; empty for a first version and for versions
 	// written before V2.137.
 	ChangeType string
-	// CreditVoucher (since V2.131) is the carrier's credit note a release names: releasing an air consolidation's line of a
-	// ULD or of its loose cargo once apportioned is the carrier's credit (八.8a 4).
+	// CreditVoucher (since V2.131) is the carrier's credit note a release or a lowering names. Required for an apportioned
+	// ULD or loose line from V2.131 (八.8a 4) and V2.132 (八.10a 3); optional since V2.137 (the owner's seventeenth decision:
+	// no carrier's document before the carrier's invoice), kept as a reference when given.
 	CreditVoucher string
 }
 

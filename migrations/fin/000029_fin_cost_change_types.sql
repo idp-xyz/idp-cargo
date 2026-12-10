@@ -8,8 +8,9 @@
 --   * a creditor invoice is cancelled as a DATA_CORRECTION (our entry error) or a CARRIER_CORRECTION (the carrier changed or
 --     cancelled its invoice), the latter with the carrier's document, its kind following the invoice's tax document kind:
 --     a special fapiao by a red-letter special fapiao, an ordinary fapiao by a red-letter ordinary fapiao, a foreign
---     invoice by a credit note, a corrected or a replacement invoice (cargo_fin.creditor_invoice_rules() redefined from
---     000007; invoices cancelled before keep no kind).
+--     invoice (or one with no tax document) by a credit note, a corrected or a replacement invoice
+--     (cargo_fin.creditor_invoice_rules() redefined from 000007 to let the new columns change; invoices cancelled before
+--     keep no kind).
 
 ALTER TABLE cargo_fin.pool_cost_version ADD COLUMN change_type text CHECK (change_type IN ('AMOUNT_INCREASE','AMOUNT_DECREASE','AMOUNT_UNCHANGED',
   'CURRENCY_CHANGE','DATA_CORRECTION','CHARGE_CANCELLATION'));
@@ -40,6 +41,10 @@ BEGIN
     ELSE
       SELECT v.currency, v.amount_minor INTO prev_currency, prev_amount FROM cargo_fin.charge_side_version v WHERE v.tenant_id = NEW.tenant_id
         AND v.job_id = NEW.job_id AND v.line_no = NEW.line_no AND v.side = NEW.side AND v.version_no = NEW.version_no - 1;
+    END IF;
+    IF NOT FOUND THEN -- written ahead of the version before it: there is nothing to derive its change from
+      RAISE EXCEPTION 'cargo_fin: % version % of line % is written before version %', TG_TABLE_NAME, NEW.version_no, NEW.line_no, NEW.version_no - 1
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'cost_change_type';
     END IF;
     expected := CASE WHEN NEW.status = 'RELEASED' THEN 'CHARGE_CANCELLATION' WHEN NEW.change_type = 'DATA_CORRECTION' THEN 'DATA_CORRECTION'
       WHEN NEW.currency <> prev_currency THEN 'CURRENCY_CHANGE' WHEN NEW.amount_minor > prev_amount THEN 'AMOUNT_INCREASE'
@@ -89,14 +94,17 @@ ALTER TABLE cargo_fin.creditor_invoice ADD COLUMN cancel_kind text CHECK (cancel
     'CREDIT_NOTE','CORRECTED_INVOICE','REPLACEMENT_INVOICE')),
   ADD COLUMN correction_document_no text CHECK (correction_document_no ~ '^[A-Za-z0-9]([A-Za-z0-9 ._:/#-]{0,62}[A-Za-z0-9._:/#-])?$'),
   ADD CONSTRAINT creditor_invoice_correction CHECK ((cancel_kind IS NULL OR state = 'CANCELLED')
-    AND (cancel_kind = 'CARRIER_CORRECTION') = (correction_document_kind IS NOT NULL)
+    AND (cancel_kind IS NOT DISTINCT FROM 'CARRIER_CORRECTION') = (correction_document_kind IS NOT NULL)
     AND (correction_document_kind IS NULL) = (correction_document_no IS NULL)
     AND (correction_document_kind IS NULL OR CASE tax_document_kind
       WHEN 'SPECIAL_FAPIAO' THEN correction_document_kind = 'RED_LETTER_SPECIAL_FAPIAO'
       WHEN 'ORDINARY_FAPIAO' THEN correction_document_kind = 'RED_LETTER_ORDINARY_FAPIAO'
       ELSE correction_document_kind IN ('CREDIT_NOTE','CORRECTED_INVOICE','REPLACEMENT_INVOICE') END));
+-- A cancellation names its kind, written by an update or an insert alike; NOT VALID because invoices cancelled before
+-- V2.137 name none (creditor_invoice_rules() refuses any change to a cancelled invoice, so they are never checked again).
+ALTER TABLE cargo_fin.creditor_invoice ADD CONSTRAINT creditor_invoice_cancel_kind CHECK (state <> 'CANCELLED' OR cancel_kind IS NOT NULL) NOT VALID;
 
--- 000007's, with the cancellation's kind and document changeable once, and a cancellation naming its kind.
+-- 000007's, with the cancellation's kind and document among the columns that change (once: a cancelled invoice never changes).
 CREATE OR REPLACE FUNCTION cargo_fin.creditor_invoice_rules() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   changeable text[] := ARRAY['state','matched_by','matched_at','match_entered_at','approval_required','threshold_no','approved_by','approval_reason',
@@ -117,11 +125,6 @@ BEGIN
      OR (NEW.matched_at IS NOT NULL AND OLD.matched_at IS NULL AND (OLD.state, NEW.state) <> ('RECORDED','MATCHED')) THEN
     RAISE EXCEPTION 'cargo_fin: creditor invoice %/% changes along its states only (% to %)', OLD.tenant_id, OLD.invoice_id, OLD.state, NEW.state
       USING ERRCODE = 'restrict_violation';
-  END IF;
-  -- V2.137 (the owner's seventeenth decision): a cancellation now names its kind, and a carrier's correction its document
-  IF NEW.state = 'CANCELLED' AND OLD.state <> 'CANCELLED' AND NEW.cancel_kind IS NULL THEN
-    RAISE EXCEPTION 'cargo_fin: creditor invoice %/% is cancelled as a data correction or as the carrier''s correction', OLD.tenant_id, OLD.invoice_id
-      USING ERRCODE = 'check_violation', CONSTRAINT = 'creditor_invoice_cancel_kind';
   END IF;
   RETURN NEW;
 END $fn$;
