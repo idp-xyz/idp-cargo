@@ -455,7 +455,11 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 		line := api.LoadLine{LineNo: l.No, ShipmentID: string(l.ShipmentID), LotID: string(l.LotID), EntryNo: l.EntryNo, Packs: l.Packs,
 			GrossWeight: l.GrossWeight, Volume: l.Volume, Basis: string(l.Basis), MeasurementNo: l.MeasurementNo, Condition: string(l.Condition), LivePacks: packs,
 			LiveGrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: weight}, Evidence: evidenceView(l.Evidence), LoadedAt: l.At,
-			EnteredAt: l.EnteredAt}
+			EnteredAt: l.EnteredAt, ConditionStatedBy: l.ConditionStatedBy}
+		if !l.ConditionStatedAt.IsZero() {
+			at := l.ConditionStatedAt
+			line.ConditionStatedAt = &at
+		}
 		if l.Volume.Unit != "" {
 			line.LiveVolume = kernel.Quantity{Unit: l.Volume.Unit, Amount: volume}
 		}

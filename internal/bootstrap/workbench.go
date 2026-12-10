@@ -697,7 +697,8 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		}
 		r.limit("PHY changes of condition", len(changes), listLimit)
 		// a line loaded before V2.139 on a lot holding packs in two or more combinations states none: the lot takes no
-		// transfer, nor a change of condition, until it is stated (V2.139; the owner's twentieth decision, 3); not blocking
+		// transfer until it is stated (V2.139; the owner's twentieth decision, 3); a line holding packs of two or more is
+		// stated by combination from V2.140 (the twenty-first decision, 1); not blocking
 		unstated, err := w.phy.ListUnstatedLoadLines(ctx, phyapi.ListUnstatedLoadLines{TenantID: q.TenantID, ConsolidationID: consolidation,
 			ShipmentID: settle.ShipmentID, Limit: listLimit})
 		if err != nil {
@@ -707,7 +708,8 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		for _, l := range unstated {
 			add(ToDo{Module: "PHY", Kind: "LOAD_CONDITION_MISSING", Role: RoleOps, ConsolidationID: l.ConsolidationID, ShipmentID: l.ShipmentID,
 				Subject: fmt.Sprintf("%s/%d", l.ExecutionID, l.LineNo), Why: fmt.Sprintf("%d live packs of lot %s loaded before V2.139 state no combination; "+
-					"the lot holds packs in %v and takes no transfer or change of condition until the line states one", l.LivePacks, l.LotID, l.Conditions),
+					"the lot holds packs in %v and takes no transfer until the line states the one they are in (a line holding packs of two or more is stated "+
+					"by combination from V2.140)", l.LivePacks, l.LotID, l.Conditions),
 				Where: fmt.Sprintf("POST /v1/load-executions/%s/lines/%d/condition", l.ExecutionID, l.LineNo)})
 		}
 		for _, c := range changes {

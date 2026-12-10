@@ -107,17 +107,24 @@ func (l *CargoLot) heldConditions() []Condition {
 	return out
 }
 
-// freeOf is how many packs of combination c the lot holds that are not loaded (V2.139), for a transfer or a change of
-// condition: as loadableOf, except that with two or more combinations held and loaded packs stating none (lines loaded
-// before V2.139) nobody can tell, and the lot answers ErrConditionUnstated until they are stated (the owner's twentieth
-// decision, 3: no transfer before; a change of condition, which takes free packs of a combination as a transfer does,
-// waits likewise).
+// freeOf is how many packs of combination c the lot holds that are not loaded (V2.139), for a transfer: as loadableOf,
+// except that with two or more combinations held and loaded packs stating none (lines loaded before V2.139) nobody can
+// tell, and the lot answers ErrConditionUnstated until they are stated (the owner's twentieth decision, 3). The database
+// checks the same (lot_condition_unstated_loads).
 func (l *CargoLot) freeOf(c Condition, load LotLoad) (int64, error) {
 	if held, unstated := l.heldConditions(), load.Unstated(); unstated > 0 && len(held) > 1 {
 		return 0, fmt.Errorf("%w: lot %s holds packs in %v and %d of its loaded packs state no combination: state it for their lines",
 			ErrConditionUnstated, l.state.LotID, held, unstated)
 	}
 	return l.loadableOf(c, load), nil
+}
+
+// changeFreeOf is how many packs of combination c a change of condition may take (V2.139; the owner's twenty-first
+// decision, 3): what the lot holds in c less its loads that state c and less all its loaded packs that state none, so
+// that it never takes a loaded pack whatever the old lines hold; not held back until they are stated. The database checks
+// the same when a change takes effect (lot_condition_unstated_loads).
+func (l *CargoLot) changeFreeOf(c Condition, load LotLoad) int64 {
+	return l.conditionPacks()[c] - load.ByCondition[c] - load.Unstated()
 }
 
 // loadableOf is how many packs of combination c a load may take: what the lot holds in c less its live load lines that
@@ -156,27 +163,29 @@ func (l *CargoLot) loadCondition(named Condition, packs int64, load LotLoad) (Co
 // packs stay within what its lot holds in that combination, loaded packs that state it included; nothing else of the
 // line changes.
 func (x *LoadExecution) StateLineCondition(lineNo int, c Condition, lot *CargoLot, load LotLoad, by string, at time.Time) error {
-	switch {
-	case blank(by) || at.IsZero():
-		return fmt.Errorf("%w: a statement names its author and time", ErrInvalidChange)
-	case lineNo < 1 || lineNo > len(x.state.Lines):
+	if lineNo < 1 || lineNo > len(x.state.Lines) {
 		return fmt.Errorf("%w: the execution has no line %d", ErrInvalidLoad, lineNo)
+	}
+	live, _, _ := x.lineLive(lineNo)
+	switch {
 	case x.state.Lines[lineNo-1].Condition != "":
 		return fmt.Errorf("%w: line %d is in %s", ErrInvalidChange, lineNo, x.state.Lines[lineNo-1].Condition)
 	case !c.valid():
 		return fmt.Errorf("%w: %q is not a condition (GOOD or a combination of DAMAGED, OPENED and WET)", ErrInvalidLoad, c)
 	case lot == nil || lot.ID() != x.state.Lines[lineNo-1].LotID:
 		return fmt.Errorf("%w: line %d is of lot %s", ErrInvalidLoad, lineNo, x.state.Lines[lineNo-1].LotID)
-	case at.Before(x.state.Lines[lineNo-1].At):
-		return fmt.Errorf("%w: a statement is not dated before its line", ErrInvalidChange)
+	case live < 1:
+		return fmt.Errorf("%w: line %d has no packs on board to state", ErrInvalidLoad, lineNo)
 	}
-	live, _, _ := x.lineLive(lineNo)
+	if err := x.changeable(by, at); err != nil { // not dated before the execution's last change, its line's included
+		return err
+	}
 	if held := lot.conditionPacks()[c]; load.ByCondition[c]+live > held {
 		return fmt.Errorf("%w: line %d's %d live packs %s with %d loaded so; lot %s holds %d so", ErrConservation, lineNo, live, c,
 			load.ByCondition[c], lot.ID(), held)
 	}
 	l := &x.state.Lines[lineNo-1]
-	l.Condition, l.ConditionStatedBy, l.ConditionStatedAt = c, by, at.UTC()
+	l.Condition, l.ConditionStatedBy, l.ConditionStatedAt, l.ConditionStatedPacks = c, by, at.UTC(), live
 	x.stated = append(x.stated, lineNo-1)
 	return nil
 }
@@ -199,7 +208,18 @@ func transferConditionsWhole(x LotTransfer) bool {
 			harmed += p.Packs
 		}
 	}
-	return sum == x.Packs && harmed == x.Damaged
+	named := ""
+	for _, p := range x.Conditions {
+		if p.Condition != ConditionGood && named == "" {
+			named = string(p.Condition)
+		} else if p.Condition != ConditionGood {
+			named = "several"
+		}
+	}
+	if named == "several" { // a transfer of two or more combinations not good names none of them alone
+		named = ""
+	}
+	return sum == x.Packs && harmed == x.Damaged && string(x.DamagedCondition) == named
 }
 
 // Valid reports whether c is GOOD or a combination of anomalies written in their order (the comparison tests of V2.139

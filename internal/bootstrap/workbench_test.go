@@ -340,7 +340,8 @@ func TestALineThatStatesNoCombinationIsListedToBeStated(t *testing.T) {
 		}
 		if i := found[0]; i.Module != "PHY" || i.Role != RoleOps || i.Blocking || i.ConsolidationID != "C-1" || i.ShipmentID != "SH-A" ||
 			i.Subject != "X-1/2" || i.Why != "3 live packs of lot L-A loaded before V2.139 state no combination; the lot holds packs in [GOOD WET] and "+
-			"takes no transfer or change of condition until the line states one" || i.Where != "POST /v1/load-executions/X-1/lines/2/condition" {
+			"takes no transfer until the line states the one they are in (a line holding packs of two or more is stated by combination from V2.140)" ||
+			i.Where != "POST /v1/load-executions/X-1/lines/2/condition" {
 			t.Errorf("%s: %+v", name, i)
 		}
 	}

@@ -68,6 +68,7 @@ type loadLineRow struct {
 	StatedBy        *string    `json:"condition_stated_by"`
 	StatedAt        *time.Time `json:"condition_stated_at"`
 	StateEnteredAt  *time.Time `json:"condition_state_entered_at"`
+	StatedPacks     *int64     `json:"condition_stated_packs"`
 	LoadedBy        string     `json:"loaded_by"`
 	LoadedAt        time.Time  `json:"loaded_at"`
 	EnteredAt       time.Time  `json:"entered_at"`
@@ -174,7 +175,7 @@ type loadingDiscrepancyRow struct {
 
 const executionSelect = `SELECT row_to_json(x),
     (SELECT coalesce(json_agg(to_jsonb(c) || jsonb_build_object('condition', coalesce(c.condition, s.condition), 'condition_stated_by', s.stated_by,
-        'condition_stated_at', s.stated_at, 'condition_state_entered_at', s.entered_at) ORDER BY c.line_no), '[]') FROM cargo_phy.load_line c LEFT JOIN cargo_phy.load_line_condition s ON s.tenant_id=c.tenant_id
+        'condition_stated_at', s.stated_at, 'condition_state_entered_at', s.entered_at, 'condition_stated_packs', s.packs) ORDER BY c.line_no), '[]') FROM cargo_phy.load_line c LEFT JOIN cargo_phy.load_line_condition s ON s.tenant_id=c.tenant_id
         AND s.execution_id=c.execution_id AND s.line_no=c.line_no WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
     (SELECT coalesce(json_agg(to_jsonb(c) || jsonb_build_object('unload', (SELECT to_jsonb(u) FROM cargo_phy.build_up_unload_weighing u
         WHERE u.tenant_id=c.tenant_id AND u.execution_id=c.execution_id AND u.reversal_no=c.reversal_no)) ORDER BY c.reversal_no), '[]')
@@ -232,7 +233,7 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 			EntryNo: x.EntryNo, Packs: x.Packs, GrossWeight: quantity(x.GrossWeightUnit, x.GrossWeight), Volume: quantity(x.VolumeUnit, x.Volume),
 			Basis: phy.Basis(x.Basis), MeasurementNo: x.MeasurementNo, Evidence: x.evidence(), By: x.LoadedBy, At: utc(x.LoadedAt),
 			EnteredAt: utc(x.EnteredAt), Condition: phy.Condition(deref(x.Condition)), ConditionStatedBy: deref(x.StatedBy),
-			ConditionStatedAt: utc(deref(x.StatedAt)), ConditionStateEnteredAt: utc(deref(x.StateEnteredAt))})
+			ConditionStatedAt: utc(deref(x.StatedAt)), ConditionStateEnteredAt: utc(deref(x.StateEnteredAt)), ConditionStatedPacks: deref(x.StatedPacks)})
 	}
 	weights := map[int]string{}
 	for _, l := range st.Lines {
@@ -705,8 +706,9 @@ func insertExecutionFacts(ctx context.Context, q bentopg.Executor, x *phy.LoadEx
 		}
 	}
 	for _, l := range c.Stated { // a line loaded before V2.139 given its combination (V2.139)
-		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,stated_by,stated_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7)`, tenant, id, l.No, string(l.Condition), l.ConditionStatedBy, l.ConditionStatedAt, l.ConditionStateEnteredAt); err != nil {
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,packs,stated_by,stated_at,entered_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tenant, id, l.No, string(l.Condition), l.ConditionStatedPacks, l.ConditionStatedBy, l.ConditionStatedAt,
+			l.ConditionStateEnteredAt); err != nil {
 			return err
 		}
 	}

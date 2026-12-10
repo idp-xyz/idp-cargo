@@ -98,12 +98,8 @@ func (l *CargoLot) RecordConditionChange(packs int64, from, to Condition, foundA
 	case !ev.valid(at):
 		return 0, ErrInvalidEvidence
 	}
-	free, err := l.freeOf(from, load)
-	if err != nil {
-		return 0, err
-	}
-	if packs > free {
-		return 0, fmt.Errorf("%w: %d packs %s; lot %s holds %d so not loaded", ErrConditionPacks, packs, from, l.state.LotID, free)
+	if free := l.changeFreeOf(from, load); packs > free {
+		return 0, fmt.Errorf("%w: %d packs %s; lot %s holds %d so certainly not loaded", ErrConditionPacks, packs, from, l.state.LotID, free)
 	}
 	c := ConditionChange{No: len(l.state.ConditionChanges) + 1, Packs: packs, From: from, To: to, FoundAt: foundAt, Evidence: ev, By: by, At: at.UTC()}
 	l.state.ConditionChanges = append(l.state.ConditionChanges, c)
@@ -135,12 +131,8 @@ func (l *CargoLot) ReviewConditionChange(no int, confirm bool, note string, load
 		return fmt.Errorf("%w: lot %s", ErrLotClosed, l.state.LotID)
 	}
 	if confirm {
-		free, err := l.freeOf(c.From, load)
-		if err != nil {
-			return err
-		}
-		if c.Packs > free {
-			return fmt.Errorf("%w: %d packs %s; lot %s holds %d so not loaded now", ErrConditionPacks, c.Packs, c.From, l.state.LotID, free)
+		if free := l.changeFreeOf(c.From, load); c.Packs > free {
+			return fmt.Errorf("%w: %d packs %s; lot %s holds %d so certainly not loaded now", ErrConditionPacks, c.Packs, c.From, l.state.LotID, free)
 		}
 	}
 	c.ReviewedBy, c.ReviewedAt, c.Rejected, c.ReviewNote = by, at.UTC(), !confirm, note

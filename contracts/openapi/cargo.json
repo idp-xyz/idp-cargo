@@ -10849,6 +10849,20 @@
           "condition": {
             "type": "string"
           },
+          "condition_stated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "condition_stated_by": {
+            "type": "string"
+          },
           "entered_at": {
             "format": "date-time",
             "type": "string"

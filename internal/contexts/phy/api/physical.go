@@ -739,22 +739,25 @@ const (
 // LoadLine is one immutable line of a lot's packs tendered under a house's membership entry; LivePacks,
 // LiveGrossWeight and LiveVolume are what its reversals leave.
 type LoadLine struct {
-	LineNo          int
-	ShipmentID      string
-	LotID           string
-	EntryNo         int
-	Packs           int64
-	GrossWeight     kernel.Quantity
-	Volume          kernel.Quantity
-	Basis           string // MEASURED or APPORTIONED
-	MeasurementNo   int    // the lot's measurement version apportioned from
-	Condition       string `json:",omitempty"` // since V2.139: the combination its packs are in; empty for an older line none was stated for
-	LivePacks       int64
-	LiveGrossWeight kernel.Quantity
-	LiveVolume      kernel.Quantity
-	Evidence        Evidence
-	LoadedAt        time.Time
-	EnteredAt       time.Time
+	LineNo        int
+	ShipmentID    string
+	LotID         string
+	EntryNo       int
+	Packs         int64
+	GrossWeight   kernel.Quantity
+	Volume        kernel.Quantity
+	Basis         string // MEASURED or APPORTIONED
+	MeasurementNo int    // the lot's measurement version apportioned from
+	Condition     string `json:",omitempty"` // since V2.139: the combination its packs are in; empty for an older line none was stated for
+	// ConditionStatedBy and ConditionStatedAt are who stated an older line's combination, and when (V2.139)
+	ConditionStatedBy string     `json:",omitempty"`
+	ConditionStatedAt *time.Time `json:",omitempty"`
+	LivePacks         int64
+	LiveGrossWeight   kernel.Quantity
+	LiveVolume        kernel.Quantity
+	Evidence          Evidence
+	LoadedAt          time.Time
+	EnteredAt         time.Time
 }
 
 // Reversal reverses packs of a load line.

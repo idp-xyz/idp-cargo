@@ -144,10 +144,16 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 		if sum != r.Packs || !packageType(r.PackageType) {
 			return nil, fmt.Errorf("%w: the combinations that move add up to %d of %d packs, of a package type", ErrInvalidTransfer, sum, r.Packs)
 		}
-		r.Damaged, r.DamagedCondition, r.DamagedStated = harmed, "", true
+		single := Condition("")
 		if len(named) == 1 {
-			r.DamagedCondition = named[0]
+			single = named[0]
 		}
+		// the damaged packs, stated too, are the combinations' (the V2.139 review's L1)
+		if (r.DamagedStated && r.Damaged != harmed) || (r.DamagedCondition != "" && r.DamagedCondition != single) {
+			return nil, fmt.Errorf("%w: %d packs not in good condition stated as %q; the combinations move %d, %v", ErrInvalidTransfer, r.Damaged,
+				r.DamagedCondition, harmed, named)
+		}
+		r.Damaged, r.DamagedCondition, r.DamagedStated = harmed, single, true
 	}
 	parts = slices.Clone(parts)
 	slices.SortFunc(parts, func(a, b ConditionCount) int {

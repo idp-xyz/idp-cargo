@@ -119,10 +119,13 @@ type LoadLine struct {
 	// for.
 	Condition Condition
 	// ConditionStatedBy, ConditionStatedAt and ConditionStateEnteredAt are the statement that gave a line loaded before
-	// V2.139 its combination, once (the owner's twentieth decision, 3); zero for a line that stated it when loaded.
+	// V2.139 its combination, once (the owner's twentieth decision, 3), of its ConditionStatedPacks live then (all of
+	// them until V2.140, which states a line by combination: the twenty-first decision, 1); zero for a line that stated
+	// it when loaded.
 	ConditionStatedBy       string
 	ConditionStatedAt       time.Time
 	ConditionStateEnteredAt time.Time
+	ConditionStatedPacks    int64
 	Evidence                Evidence
 	By                      string
 	At                      time.Time
@@ -1600,7 +1603,7 @@ func (x *LoadExecution) lastChange() time.Time {
 	st := x.state
 	last := later(later(later(st.OpenedAt, st.StartedAt), st.ClosedAt), st.CancelledAt)
 	for _, v := range st.Lines {
-		last = later(last, v.At)
+		last = later(later(last, v.At), v.ConditionStatedAt)
 	}
 	for _, v := range st.Reversals {
 		last = later(later(last, v.At), v.Weighing.AcceptedAt)
@@ -1824,8 +1827,16 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 		}
 	}
 	for _, line := range st.Lines {
-		if live, weight, volume := x.lineLive(line.No); live < 0 || weight < 0 || volume < 0 {
+		live, weight, volume := x.lineLive(line.No)
+		if live < 0 || weight < 0 || volume < 0 {
 			return bad(fmt.Sprintf("line %d reversed beyond its packs", line.No))
+		}
+		// a line's combination (V2.139), stated when loaded or once after, of all its packs live then (the V2.139 review's L4)
+		stated := line.ConditionStatedBy != ""
+		if (line.Condition != "" && !line.Condition.valid()) || stated != !line.ConditionStatedAt.IsZero() || stated != (line.ConditionStatedPacks != 0) ||
+			(stated && (line.Condition == "" || line.ConditionStatedAt.Before(line.At) || line.ConditionStatedPacks < live ||
+				line.ConditionStatedPacks > line.Packs)) {
+			return bad(fmt.Sprintf("line %d's combination", line.No))
 		}
 	}
 	if st.State == ExecutionCancelled && x.Tendered() > 0 {

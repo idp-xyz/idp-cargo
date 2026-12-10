@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // mixedLot is SH-1's lot of 16 good cartons, 1 damaged and 1 wet (the V2.138 review's M1 case), at the warehouse.
@@ -43,6 +45,18 @@ func TestATransferMovesItsPacksByCombination(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	// the damaged packs, stated too, are the combinations' (the V2.139 review's L1)
+	r.Conditions = []ConditionCount{{ConditionGood, 2}, {ConditionDamaged, 1}}
+	for name, d := range map[string]struct {
+		packs int64
+		as    Condition
+	}{"2 damaged of 1": {2, ""}, "the damaged one wet": {1, ConditionWet}} {
+		r.Damaged, r.DamagedCondition, r.DamagedStated = d.packs, d.as, true
+		if _, err := TransferPacks(src, r, LotLoad{}, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	r.Damaged, r.DamagedCondition, r.DamagedStated = 0, "", false
 	// the good cartons loaded are not free: 16 good, 16 loaded
 	r.Conditions = []ConditionCount{{ConditionGood, 1}, {ConditionDamaged, 1}, {ConditionWet, 1}}
 	if _, err := TransferPacks(src, r, LotLoad{Packs: 16, ByCondition: map[Condition]int64{ConditionGood: 16}}, "ops", move); !errors.Is(err, ErrConservation) &&
@@ -61,6 +75,16 @@ func TestATransferMovesItsPacksByCombination(t *testing.T) {
 		l[2].No != 3 || l[2].TransferNo != 1 {
 		t.Fatalf("the new lot's lines: %+v", l)
 	}
+	if _, err = RestoreCargoLot(dst.State()); err != nil { // a line per combination, in their order (the review's M4)
+		t.Fatalf("the new lot restored: %v", err)
+	}
+	st := dst.State()
+	st.Lines = slices.Clone(st.Lines)
+	st.Lines[1], st.Lines[2] = st.Lines[2], st.Lines[1]
+	st.Lines[1].No, st.Lines[2].No = 2, 3
+	if _, err = RestoreCargoLot(st); err == nil {
+		t.Fatal("the new lot restored with its lines out of the combinations' order")
+	}
 	x := src.Transfers()[0]
 	if x.Damaged != 2 || x.DamagedCondition != "" || !slices.Equal(x.Conditions, r.Conditions) {
 		t.Fatalf("the transfer recorded: %+v", x)
@@ -70,6 +94,61 @@ func TestATransferMovesItsPacksByCombination(t *testing.T) {
 	}
 	if _, err = RestoreCargoLot(src.State()); err != nil {
 		t.Fatalf("restored: %v", err)
+	}
+	// restored, a transfer of two combinations not good names neither alone (the V2.139 review's L2)
+	st = src.State()
+	st.Transfers = slices.Clone(st.Transfers)
+	st.Transfers[0].DamagedCondition = ConditionWet
+	if _, err = RestoreCargoLot(st); err == nil {
+		t.Fatal("restored naming WET alone")
+	}
+}
+
+// V2.139 (三 6; the owner's twentieth decision 3, twenty-first decision 1; the review's L4): an old line is stated once,
+// in one combination, of all its packs on board, not dated before the execution's last change; restored only so.
+func TestAnOldLineIsStatedOnceOfAllItsPacks(t *testing.T) {
+	lot, _ := conditionLot(t) // 6 good, 2 wet
+	x := stuffedWith(t, "X-O", 1, []LoadLine{ownLine(lot.ID(), 3, 150, kernel.Quantity{})})
+	load := LotLoad{Packs: 3}
+	later := t0.Add(5 * time.Hour)
+	for name, c := range map[string]struct {
+		condition Condition
+		at        time.Time
+		err       error
+	}{
+		"before the execution's last change": {ConditionGood, t0.Add(2 * time.Hour), ErrInvalidChange},
+		"3 wet, the lot holding 2":           {ConditionWet, later, ErrConservation},
+		"not a combination":                  {"WET+DAMAGED", later, ErrInvalidLoad},
+	} {
+		if err := x.StateLineCondition(1, c.condition, lot, load, "ops-1", c.at); !errors.Is(err, c.err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if err := x.StateLineCondition(1, ConditionGood, lot, load, "ops-1", later); err != nil {
+		t.Fatal(err)
+	}
+	if l := x.State().Lines[0]; l.Condition != ConditionGood || l.ConditionStatedPacks != 3 || !l.ConditionStatedAt.Equal(later) {
+		t.Fatalf("stated: %+v", l)
+	}
+	if err := x.StateLineCondition(1, ConditionGood, lot, load, "ops-1", later); !errors.Is(err, ErrInvalidChange) {
+		t.Fatalf("stated twice: %v", err)
+	}
+	if _, err := RestoreLoadExecution(x.State()); err != nil {
+		t.Fatalf("restored: %v", err)
+	}
+	for name, change := range map[string]func(*LoadLine){
+		"more packs than the line": func(l *LoadLine) { l.ConditionStatedPacks = 4 },
+		"fewer than on board":      func(l *LoadLine) { l.ConditionStatedPacks = 2 },
+		"before its line":          func(l *LoadLine) { l.ConditionStatedAt = t0 },
+		"by nobody":                func(l *LoadLine) { l.ConditionStatedBy = "" },
+		"no combination":           func(l *LoadLine) { l.Condition = "" },
+	} {
+		st := x.State()
+		st.Lines = slices.Clone(st.Lines)
+		change(&st.Lines[0])
+		if _, err := RestoreLoadExecution(st); err == nil {
+			t.Errorf("restored %s", name)
+		}
 	}
 }
 
@@ -105,7 +184,7 @@ func TestALoadAndAChangeTakeFreePacksOfACombination(t *testing.T) {
 		t.Fatalf("2 good of 1 free, 3 loaded stating none: %v", err)
 	}
 	// with two held, loading goes on as usual (the twentieth decision, 3): a combination bound by its stated loads, the
-	// lot's whole count by all; a change of condition waits for the statement as a transfer does
+	// lot's whole count by all
 	unstated := LotLoad{Packs: 5, ByCondition: map[Condition]int64{ConditionWet: 1}}
 	if c, err := one.loadCondition(ConditionWet, 1, unstated); err != nil || c != ConditionWet {
 		t.Fatalf("the second wet while 4 loaded state none: %q %v", c, err)
@@ -113,8 +192,15 @@ func TestALoadAndAChangeTakeFreePacksOfACombination(t *testing.T) {
 	if _, err := one.loadCondition(ConditionWet, 2, unstated); !errors.Is(err, ErrConservation) {
 		t.Fatalf("3 wet of 2: %v", err)
 	}
-	if _, err = one.RecordConditionChange(1, ConditionGood, ConditionWet, "WH-1", ev("PHOTO-8", at), unstated, "wh-1", at); !errors.Is(err, ErrConditionUnstated) {
-		t.Fatalf("a change while loaded packs state none: %v", err)
+	// a change of condition is not held back (the twenty-first decision, 3): it takes at most what the lot holds in its
+	// combination less the loads stating it and all loaded packs stating none, so never a loaded pack: of 6 good, 4 loaded
+	// stating none, 2
+	twin, _ := conditionLot(t)
+	if _, err = twin.RecordConditionChange(3, ConditionGood, ConditionWet, "WH-1", ev("PHOTO-8", at), unstated, "wh-1", at); !errors.Is(err, ErrConditionPacks) {
+		t.Fatalf("3 good of 2 certainly not loaded: %v", err)
+	}
+	if _, err = twin.RecordConditionChange(2, ConditionGood, ConditionWet, "WH-1", ev("PHOTO-8", at), unstated, "wh-1", at); err != nil {
+		t.Fatalf("2 good certainly not loaded: %v", err)
 	}
 	// a change of condition takes packs not loaded: of 6 good, 6 loaded
 	loaded := LotLoad{Packs: 6, ByCondition: map[Condition]int64{ConditionGood: 6}}
