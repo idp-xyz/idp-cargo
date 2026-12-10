@@ -398,6 +398,91 @@ func (h ResolveCargoDiscrepancy) Handle(ctx context.Context, c ResolveCargoDiscr
 	})
 }
 
+// RecordConditionChangeCommand records a change of condition of a lot's packs (V2.138).
+type RecordConditionChangeCommand struct {
+	CommandID        string
+	Scope            Scope
+	LotID            phy.CargoLotID
+	ExpectedRevision int64
+	Packs            int64
+	From, To         phy.Condition
+	FoundAt          string
+	Evidence         phy.Evidence
+	OccurredAt       time.Time
+}
+
+// RecordConditionChange records a change of condition; the receipt's version is its number.
+type RecordConditionChange struct{ Deps }
+
+func (h RecordConditionChange) Handle(ctx context.Context, c RecordConditionChangeCommand) (Receipt, error) {
+	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
+	if err != nil || replayed {
+		return stored, err
+	}
+	if err = h.authorizeLot(ctx, c.Scope, ActionRecordConditionChange, c.LotID); err != nil {
+		return Receipt{}, err
+	}
+	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(_ context.Context, l *phy.CargoLot) (int, error) {
+		return l.RecordConditionChange(c.Packs, c.From, c.To, c.FoundAt, c.Evidence, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
+// ReviewConditionChangeCommand reviews a change of condition that takes an anomaly away (V2.138).
+type ReviewConditionChangeCommand struct {
+	CommandID        string
+	Scope            Scope
+	LotID            phy.CargoLotID
+	ExpectedRevision int64
+	ChangeNo         int
+	Confirm          bool
+	Note             string
+	OccurredAt       time.Time
+}
+
+// ReviewConditionChange confirms or rejects a change of condition, by another person than the one who recorded it.
+type ReviewConditionChange struct{ Deps }
+
+func (h ReviewConditionChange) Handle(ctx context.Context, c ReviewConditionChangeCommand) (Receipt, error) {
+	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
+	if err != nil || replayed {
+		return stored, err
+	}
+	if err = h.authorizeLot(ctx, c.Scope, ActionReviewConditionChange, c.LotID); err != nil {
+		return Receipt{}, err
+	}
+	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(_ context.Context, l *phy.CargoLot) (int, error) {
+		return c.ChangeNo, l.ReviewConditionChange(c.ChangeNo, c.Confirm, c.Note, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
+// RecordConditionClaimCommand records the claim decision on a change of condition that adds an anomaly (V2.138).
+type RecordConditionClaimCommand struct {
+	CommandID        string
+	Scope            Scope
+	LotID            phy.CargoLotID
+	ExpectedRevision int64
+	ChangeNo         int
+	Decision         string
+	Reference, Note  string
+	OccurredAt       time.Time
+}
+
+// RecordConditionClaim records a claim decision; its to-do is gone.
+type RecordConditionClaim struct{ Deps }
+
+func (h RecordConditionClaim) Handle(ctx context.Context, c RecordConditionClaimCommand) (Receipt, error) {
+	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
+	if err != nil || replayed {
+		return stored, err
+	}
+	if err = h.authorizeLot(ctx, c.Scope, ActionRecordConditionClaim, c.LotID); err != nil {
+		return Receipt{}, err
+	}
+	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(_ context.Context, l *phy.CargoLot) (int, error) {
+		return c.ChangeNo, l.RecordConditionClaim(c.ChangeNo, c.Decision, c.Reference, c.Note, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
 type CloseCargoLotCommand struct {
 	CommandID        string
 	Scope            Scope

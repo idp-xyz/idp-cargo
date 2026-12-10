@@ -337,6 +337,9 @@ const (
 	ActionRecordScreeningResult             = "RecordScreeningResult"
 	ActionCompleteReceipt                   = "CompleteReceipt"
 	ActionResolveCargoDiscrepancy           = "ResolveCargoDiscrepancy"
+	ActionRecordConditionChange             = "RecordConditionChange" // since V2.138
+	ActionReviewConditionChange             = "ReviewConditionChange" // since V2.138
+	ActionRecordConditionClaim              = "RecordConditionClaim"  // since V2.138
 	ActionCloseCargoLot                     = "CloseCargoLot"
 	ActionTransferLotPacks                  = "TransferLotPacks"  // V2.128; subject: the source lot
 	ActionOpenLoadExecution                 = "OpenLoadExecution" // subject: the execution's consolidation

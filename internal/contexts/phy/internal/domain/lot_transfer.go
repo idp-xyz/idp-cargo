@@ -44,7 +44,8 @@ type LotTransferRequest struct {
 	ToLotID CargoLotID
 	Intent  LoadIntent
 	Packs   int64
-	// Damaged of the cartons that move are not in good condition, as DamagedCondition (DAMAGED when empty); DamagedStated
+	// Damaged of the cartons that move are not in good condition, as DamagedCondition, a combination the lot holds them in
+	// (since V2.138; empty: the lot's only combination not good, which it must name when it holds two); DamagedStated
 	// says the request states it, which it must when the source holds cartons not in good condition (N5).
 	Damaged          int64
 	DamagedCondition Condition
@@ -68,8 +69,21 @@ type LotTransferRequest struct {
 func TransferPacks(src *CargoLot, r LotTransferRequest, liveLoaded int64, by string, at time.Time) (*CargoLot, error) {
 	st, i, s := &src.state, r.Intent, r.SourceIntent
 	held := src.Holds()
-	if r.DamagedCondition == "" && r.Damaged > 0 {
-		r.DamagedCondition = ConditionDamaged
+	if r.DamagedCondition == "" && r.Damaged > 0 { // since V2.138: the lot's only combination not good, else it is named
+		var harmed []Condition
+		for _, c := range src.ConditionCounts() {
+			if c.Condition != ConditionGood {
+				harmed = append(harmed, c.Condition)
+			}
+		}
+		switch len(harmed) {
+		case 1:
+			r.DamagedCondition = harmed[0]
+		case 0:
+		default:
+			return nil, fmt.Errorf("%w: lot %s holds packs not in good condition as %v: name the one the %d that move are in", ErrInvalidTransfer,
+				src.state.LotID, harmed, r.Damaged)
+		}
 	}
 	if r.PackageType == "" {
 		r.PackageType = st.Lines[0].PackageType
@@ -99,6 +113,9 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, liveLoaded int64, by str
 	case r.Damaged > damaged, r.Packs-r.Damaged > held-damaged:
 		return nil, fmt.Errorf("%w: %d of %d packs not in good condition; lot %s holds %d so of %d", ErrInvalidTransfer, r.Damaged, r.Packs, st.LotID,
 			damaged, held)
+	case r.Damaged > src.conditionPacks()[r.DamagedCondition]: // since V2.138: in the combination named
+		return nil, fmt.Errorf("%w: %d packs %s move; lot %s holds %d so", ErrInvalidTransfer, r.Damaged, r.DamagedCondition, st.LotID,
+			src.conditionPacks()[r.DamagedCondition])
 	case s.ShipmentID != st.ShipmentID || s.Status != IntentPlanned || !s.Scope.valid() || s.Scope.Packs > r.SourceEntryPacks-r.Packs:
 		return nil, fmt.Errorf("%w: FUL plans %d packs of %s, its entry in PHY %d: a transfer follows a re-plan that cut at least the %d that move",
 			ErrInvalidTransfer, s.Scope.Packs, st.ShipmentID, r.SourceEntryPacks, r.Packs)
@@ -236,13 +253,10 @@ func obligationsOf(source, target LoadIntent) bool {
 // damagedHeld is the packs of the lot's lines not in good condition, less those transferred out so.
 func (l *CargoLot) damagedHeld() int64 {
 	var n int64
-	for _, line := range l.state.Lines {
-		if line.Condition != ConditionGood {
-			n += line.Packs
+	for c, packs := range l.conditionPacks() { // since V2.138 the condition changes in effect count
+		if c != ConditionGood {
+			n += packs
 		}
-	}
-	for _, x := range l.state.Transfers {
-		n -= x.Damaged
 	}
 	return n
 }

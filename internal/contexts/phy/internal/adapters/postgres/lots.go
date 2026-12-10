@@ -69,6 +69,38 @@ type receiptLineRow struct {
 	TransferNo  int       `json:"transfer_no"`
 }
 
+// conditionChangeRow is a lot_condition_change row (V2.138).
+type conditionChangeRow struct {
+	evidenceRow
+	ChangeNo        int        `json:"change_no"`
+	Packs           int64      `json:"packs"`
+	From            string     `json:"from_condition"`
+	To              string     `json:"to_condition"`
+	FoundAt         string     `json:"found_at"`
+	RecordedBy      string     `json:"recorded_by"`
+	RecordedAt      time.Time  `json:"recorded_at"`
+	EnteredAt       time.Time  `json:"entered_at"`
+	ReviewedBy      *string    `json:"reviewed_by"`
+	ReviewedAt      *time.Time `json:"reviewed_at"`
+	ReviewEnteredAt *time.Time `json:"review_entered_at"`
+	Rejected        *bool      `json:"rejected"`
+	ReviewNote      *string    `json:"review_note"`
+	ClaimDecision   *string    `json:"claim_decision"`
+	ClaimReference  *string    `json:"claim_reference"`
+	ClaimNote       *string    `json:"claim_note"`
+	ClaimBy         *string    `json:"claim_by"`
+	ClaimAt         *time.Time `json:"claim_at"`
+	ClaimEnteredAt  *time.Time `json:"claim_entered_at"`
+}
+
+func (x conditionChangeRow) change() phy.ConditionChange {
+	return phy.ConditionChange{No: x.ChangeNo, Packs: x.Packs, From: phy.Condition(x.From), To: phy.Condition(x.To), FoundAt: x.FoundAt,
+		Evidence: x.evidence(), By: x.RecordedBy, At: utc(x.RecordedAt), EnteredAt: utc(x.EnteredAt), ReviewedBy: deref(x.ReviewedBy),
+		ReviewedAt: utc(deref(x.ReviewedAt)), ReviewEnteredAt: utc(deref(x.ReviewEnteredAt)), Rejected: deref(x.Rejected), ReviewNote: deref(x.ReviewNote),
+		ClaimDecision: deref(x.ClaimDecision), ClaimReference: deref(x.ClaimReference), ClaimNote: deref(x.ClaimNote), ClaimBy: deref(x.ClaimBy),
+		ClaimAt: utc(deref(x.ClaimAt)), ClaimEnteredAt: utc(deref(x.ClaimEnteredAt))}
+}
+
 type lotTransferRow struct {
 	evidenceRow
 	TransferNo     int       `json:"transfer_no"`
@@ -162,14 +194,16 @@ const lotSelect = `SELECT row_to_json(l),
     (SELECT coalesce(json_agg(x ORDER BY x.discrepancy_no), '[]') FROM cargo_phy.cargo_discrepancy x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     (SELECT coalesce(json_agg(x ORDER BY x.reopen_no), '[]') FROM cargo_phy.cargo_lot_reopen x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     (SELECT coalesce(json_agg(x ORDER BY x.transfer_no), '[]') FROM cargo_phy.lot_transfer x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
+    (SELECT coalesce(json_agg(x ORDER BY x.change_no), '[]') FROM cargo_phy.lot_condition_change x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     cargo_phy.live_packs_of_lot(l.tenant_id, l.lot_id)
   FROM cargo_phy.cargo_lot l`
 
 // scanLot rebuilds a lot from a lotSelect row.
 func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, error) {
-	var rootJSON, lineJSON, measureJSON, groupJSON, screenJSON, discrepancyJSON, reopenJSON, transferJSON []byte
+	var rootJSON, lineJSON, measureJSON, groupJSON, screenJSON, discrepancyJSON, reopenJSON, transferJSON, changeJSON []byte
 	var loaded int64
-	if err := row.Scan(&rootJSON, &lineJSON, &measureJSON, &groupJSON, &screenJSON, &discrepancyJSON, &reopenJSON, &transferJSON, &loaded); err != nil {
+	if err := row.Scan(&rootJSON, &lineJSON, &measureJSON, &groupJSON, &screenJSON, &discrepancyJSON, &reopenJSON, &transferJSON, &changeJSON,
+		&loaded); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return app.LotRead{}, fmt.Errorf("%w: cargo lot %s", bentorepo.ErrNotFound, id)
 		}
@@ -183,9 +217,10 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 	var discrepancies []cargoDiscrepancyRow
 	var reopens []lotReopenRow
 	var transfers []lotTransferRow
+	var changes []conditionChangeRow
 	if err := errors.Join(json.Unmarshal(rootJSON, &root), json.Unmarshal(lineJSON, &lines), json.Unmarshal(measureJSON, &measures),
 		json.Unmarshal(groupJSON, &groups), json.Unmarshal(screenJSON, &screens), json.Unmarshal(discrepancyJSON, &discrepancies),
-		json.Unmarshal(reopenJSON, &reopens), json.Unmarshal(transferJSON, &transfers)); err != nil {
+		json.Unmarshal(reopenJSON, &reopens), json.Unmarshal(transferJSON, &transfers), json.Unmarshal(changeJSON, &changes)); err != nil {
 		return app.LotRead{}, err
 	}
 	st := phy.CargoLotState{TenantID: tenant, LotID: id, ShipmentID: phy.ShipmentID(root.ShipmentID),
@@ -205,6 +240,9 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 			Packs: x.Packs, Damaged: x.Damaged, DamagedCondition: phy.Condition(x.DamagedAs), PackageType: x.PackageType, ReceiptLines: x.ReceiptLines, MeasurementNo: x.MeasurementNo,
 			ScreeningNo: x.ScreeningNo, LabelReference: x.LabelReference, Evidence: x.evidence(), By: x.TransferredBy, At: utc(x.TransferredAt),
 			EnteredAt: utc(x.EnteredAt)})
+	}
+	for _, x := range changes {
+		st.ConditionChanges = append(st.ConditionChanges, x.change())
 	}
 	for _, x := range measures {
 		m := phy.Measurement{No: x.VersionNo, GrossWeight: quantity(x.GrossWeightUnit, x.GrossWeight), Volume: quantity(x.VolumeUnit, x.Volume),
@@ -313,6 +351,52 @@ func (s LotStore) LockShipments(ctx context.Context, tenant phy.TenantID, shipme
 	_, err = q.Exec(ctx, `SELECT 1 FROM cargo_phy.cargo_lot WHERE tenant_id=$1 AND shipment_id = ANY($2) ORDER BY lot_id FOR SHARE`,
 		string(tenant), ids(shipments))
 	return err
+}
+
+// ConditionChangesToSettle lists the changes of condition waiting for a review (one that takes an anomaly away, not
+// reviewed) or a claim decision (one in effect that adds an anomaly, not decided), the earliest first (V2.138), found by
+// their partial index (phy/000022).
+func (s LotStore) ConditionChangesToSettle(ctx context.Context, tenant phy.TenantID, f app.ReopenedFilter) ([]app.ConditionToSettle, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT l.shipment_id, row_to_json(x), x.needs_review AND x.reviewed_at IS NULL
+      FROM cargo_phy.lot_condition_change x JOIN cargo_phy.cargo_lot l ON l.tenant_id=x.tenant_id AND l.lot_id=x.lot_id
+      WHERE x.tenant_id=$1 AND x.claim_at IS NULL
+        AND (x.reviewed_at IS NULL OR (x.rejected IS FALSE AND cargo_phy.condition_removes(x.to_condition, x.from_condition)))
+        AND ((x.needs_review AND x.reviewed_at IS NULL)
+          OR (cargo_phy.condition_removes(x.to_condition, x.from_condition) AND (NOT x.needs_review OR x.rejected IS FALSE)))
+        AND ($2='' OR l.shipment_id=$2)
+        AND ($3='' OR EXISTS (SELECT 1 FROM cargo_phy.membership_entry e WHERE e.tenant_id=l.tenant_id AND e.consolidation_id=$3
+          AND e.shipment_id=l.shipment_id AND e.ended_at IS NULL))
+      ORDER BY x.recorded_at, x.lot_id, x.change_no LIMIT $4`, string(tenant), string(f.ShipmentID), string(f.ConsolidationID), f.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []app.ConditionToSettle
+	for rows.Next() {
+		var shipment string
+		var rowJSON []byte
+		var review bool
+		if err = rows.Scan(&shipment, &rowJSON, &review); err != nil {
+			return nil, err
+		}
+		var x conditionChangeRow
+		var lot struct {
+			LotID string `json:"lot_id"`
+		}
+		if err = errors.Join(json.Unmarshal(rowJSON, &x), json.Unmarshal(rowJSON, &lot)); err != nil {
+			return nil, err
+		}
+		c := x.change()
+		if !review && !c.AwaitingClaim() { // a change not reviewed that adds nothing and needs no review is not pending
+			continue
+		}
+		out = append(out, app.ConditionToSettle{LotID: phy.CargoLotID(lot.LotID), ShipmentID: phy.ShipmentID(shipment), Change: c, Review: review})
+	}
+	return out, rows.Err()
 }
 
 func (s LotStore) OpenDiscrepancies(ctx context.Context, tenant phy.TenantID, shipments []phy.ShipmentID) (int, error) {
@@ -477,6 +561,39 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 		}
 		if tag.RowsAffected() != 1 {
 			return fmt.Errorf("%w: discrepancy %d of lot %s", bentorepo.ErrConflict, x.No, lot)
+		}
+	}
+	// changes of condition (V2.138): new ones, then the review or claim decision of stored ones
+	added, settled := l.AddedConditionChanges()
+	for _, x := range added {
+		ev := x.Evidence
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.lot_condition_change (tenant_id,lot_id,change_no,packs,from_condition,to_condition,found_at,
+            evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,recorded_by,recorded_at,entered_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+			tenant, lot, x.No, x.Packs, string(x.From), string(x.To), x.FoundAt, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At,
+			x.EnteredAt); err != nil {
+			return err
+		}
+		settled = append(settled, x) // a change reviewed or decided in the command that recorded it (none does now) is written as settled
+	}
+	for _, x := range settled {
+		if x.ReviewedAt.IsZero() && x.ClaimAt.IsZero() {
+			continue
+		}
+		var reviewedBy, reviewedAt, reviewEntered, rejected, note any
+		if !x.ReviewedAt.IsZero() {
+			reviewedBy, reviewedAt, reviewEntered, rejected, note = x.ReviewedBy, x.ReviewedAt, x.ReviewEnteredAt, x.Rejected, orNull(x.ReviewNote)
+		}
+		tag, err := q.Exec(ctx, `UPDATE cargo_phy.lot_condition_change SET reviewed_by=coalesce(reviewed_by,$4),reviewed_at=coalesce(reviewed_at,$5),
+            review_entered_at=coalesce(review_entered_at,$6),rejected=coalesce(rejected,$7),review_note=coalesce(review_note,$8),
+            claim_decision=$9,claim_reference=$10,claim_note=$11,claim_by=$12,claim_at=$13,claim_entered_at=$14
+            WHERE tenant_id=$1 AND lot_id=$2 AND change_no=$3`, tenant, lot, x.No, reviewedBy, reviewedAt, reviewEntered, rejected, note,
+			orNull(x.ClaimDecision), orNull(x.ClaimReference), orNull(x.ClaimNote), orNull(x.ClaimBy), orNull(x.ClaimAt), orNull(x.ClaimEnteredAt))
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf("%w: change of condition %d of lot %s", bentorepo.ErrConflict, x.No, lot)
 		}
 	}
 	return nil

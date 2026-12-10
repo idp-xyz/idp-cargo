@@ -11,6 +11,7 @@ import (
 var Stage5 = []Stage4Walk{
 	{"s1-uld-and-costs", (*Walk).stage5Scenario1},
 	{"s2-reopen-reconciliation", (*Walk).stage5Scenario2},
+	{"s3-condition-changes", (*Walk).stage5Scenario3},
 }
 
 // receiveMeasured receives a house's cartons counted, weighed with their volume (a part's chargeable weight needs it, 验收标准
@@ -276,4 +277,56 @@ func (w *Walk) stage5Scenario2() {
 	w.check("C-R1 再对账通过：历史是 对账、重开对账、对账", c["state"] == "RECONCILED" &&
 		strings.HasSuffix(strings.Join(changes, " "), "RECONCILED RECONCILIATION_REOPENED RECONCILED"), "%v", changes)
 	w.check("再对账后待办消失", waiting() == 0, "%v", w.get(ops, "/v1/to-dos?consolidation_id=C-R1"))
+}
+
+// Scenario 3 (V2.138, 验收标准_阶段5收尾_状况组合.md 二; the owner's seventeenth decision D and twentieth decision): HC1's 4
+// cartons are received at the warehouse, 1 of them damaged and wet. The warehouse finds 2 good ones wet (in effect at once,
+// the operator to decide the claim) and records 1 wet one dry (another person confirms it; the warehouse that recorded it
+// may not). The to-dos list both, neither blocking, and are gone once settled.
+func (w *Walk) stage5Scenario3() {
+	ops, wh := w.as("otto", "ops"), w.as("walt", "warehouse")
+	departs := w.departs()
+	h := airHouse{"HC1", "party-a", 4, 200, 500_000, 48 * time.Hour, "C-C1"}
+	w.stage5Org()
+	w.plannedAirHouse(h, 1)
+	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-C1", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE",
+		"origin": iataAt("PVG"), "destination": iataAt("JFK"), "planned_departure": departs.Format(time.RFC3339),
+		"house_cut_off": departs.Add(-12 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(8)})
+	w.oneStep(ops, "/v1/operations/attach-house", "OP-ATTACH-HC1", M{"consolidation_id": "C-C1", "shipment_id": "HC1", "house_bill": "SHC0000001",
+		"occurred_at": w.hours(11)})
+	path := "/v1/cargo-lots/L-HC1"
+	facility := M{"location": dig(w.get(ops, "/v1/consolidations/C-C1"), "current", "origin"), "code": "SHA-WH1"}
+	w.post(wh, path+"/receipts", `"0"`, M{"shipment_id": "HC1", "facility": facility, "packs": 3, "package_type": "CT", "condition": "GOOD",
+		"evidence": evidenceAt("WMS", "GRN-HC1", w.hours(12)), "occurred_at": w.hours(12)})
+	w.post(wh, path+"/receipts", `"1"`, M{"shipment_id": "HC1", "facility": facility, "packs": 1, "package_type": "CT", "condition": "DAMAGED+WET",
+		"evidence": evidenceAt("WMS", "GRN-HC1-2", w.hours(12)), "occurred_at": w.hours(12)})
+	conditions := func() string {
+		var out []string
+		for _, c := range items(w.get(wh, path), "conditions") {
+			out = append(out, fmt.Sprintf("%v %v", dig(c, "condition"), dig(c, "packs")))
+		}
+		return strings.Join(out, ", ")
+	}
+	w.post(wh, path+"/condition-changes", `"2"`, M{"packs": 2, "from": "GOOD", "to": "WET", "found_at": "SHA-WH1 rack B4, at the morning count",
+		"evidence": evidenceAt("WMS-PHOTO", "IMG-HC1-1", w.hours(13)), "occurred_at": w.hours(13)})
+	w.check("收货 3 件完好、1 件湿且破损；2 件完好的发现受潮，马上生效", conditions() == "GOOD 1, WET 2, DAMAGED+WET 1", "%s", conditions())
+	w.post(wh, path+"/condition-changes", `"3"`, M{"packs": 1, "from": "WET", "to": "GOOD", "found_at": "SHA-WH1 rack B4, dried",
+		"evidence": evidenceAt("WMS-PHOTO", "IMG-HC1-2", w.hours(14)), "occurred_at": w.hours(14)})
+	waiting := func() map[string]bool {
+		out := map[string]bool{}
+		for _, i := range items(w.get(ops, "/v1/to-dos?shipment_id=HC1"), "items") {
+			if k, _ := dig(i, "kind").(string); strings.HasPrefix(k, "CONDITION_") {
+				out[k] = dig(i, "blocking") == true
+			}
+		}
+		return out
+	}
+	todo := waiting()
+	w.check("待办：受潮的待定是否索赔，晾干的待另一人复核，都不阻断；复核前件数不变", len(todo) == 2 && todo["CONDITION_CLAIM"] == false &&
+		todo["CONDITION_REVIEW"] == false && conditions() == "GOOD 1, WET 2, DAMAGED+WET 1", "%v %s", todo, conditions())
+	w.refused("记录的人不能自己复核", wh, path+"/condition-changes/2/review", `"4"`, M{"confirm": true, "occurred_at": w.hours(15)}, 422)
+	w.post(ops, path+"/condition-changes/2/review", `"4"`, M{"confirm": true, "note": "seen dry", "occurred_at": w.hours(15)})
+	w.post(ops, path+"/condition-changes/1/claim", `"5"`, M{"decision": "CLAIM", "reference": "CLM-HC1", "occurred_at": w.hours(15)})
+	w.check("另一人复核后 1 件回到完好；记下索赔后待办消失", conditions() == "GOOD 2, WET 1, DAMAGED+WET 1" && len(waiting()) == 0, "%s %v",
+		conditions(), waiting())
 }

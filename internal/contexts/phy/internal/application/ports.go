@@ -70,6 +70,9 @@ const (
 	ActionRecordScreeningResult             Action = "RecordScreeningResult"
 	ActionCompleteReceipt                   Action = "CompleteReceipt"
 	ActionResolveCargoDiscrepancy           Action = "ResolveCargoDiscrepancy"
+	ActionRecordConditionChange             Action = "RecordConditionChange" // since V2.138
+	ActionReviewConditionChange             Action = "ReviewConditionChange" // since V2.138
+	ActionRecordConditionClaim              Action = "RecordConditionClaim"  // since V2.138
 	ActionCloseCargoLot                     Action = "CloseCargoLot"
 	ActionTransferLotPacks                  Action = "TransferLotPacks" // V2.128; subject: the source lot
 	ActionOpenLoadExecution                 Action = "OpenLoadExecution"
@@ -204,6 +207,17 @@ type LotStore interface {
 	ByShipment(context.Context, phy.TenantID, phy.ShipmentID) ([]LotRead, error)
 	LockShipments(context.Context, phy.TenantID, []phy.ShipmentID) error
 	OpenDiscrepancies(context.Context, phy.TenantID, []phy.ShipmentID) (int, error)
+	// ConditionChangesToSettle lists the changes of condition waiting for a review or a claim decision (V2.138).
+	ConditionChangesToSettle(context.Context, phy.TenantID, ReopenedFilter) ([]ConditionToSettle, error)
+}
+
+// ConditionToSettle is a change of condition waiting for another person's review (Review) or, in effect and adding an
+// anomaly, for a claim decision (V2.138), with its lot's shipment.
+type ConditionToSettle struct {
+	LotID      phy.CargoLotID
+	ShipmentID phy.ShipmentID
+	Change     phy.ConditionChange
+	Review     bool
 }
 
 // LotRead is a stored lot with its revision and live loaded packs.

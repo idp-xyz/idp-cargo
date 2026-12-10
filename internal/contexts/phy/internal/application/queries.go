@@ -99,6 +99,25 @@ func (r Reads) ReopenedReconciliations(ctx context.Context, tenant phy.TenantID,
 	return out, err
 }
 
+// ConditionChangesToSettle lists the changes of condition waiting for a review or a claim decision (V2.138), of the lots
+// of one consolidation's live houses, else of one shipment, else of the tenant, the earliest first. Limit is 1 to 200;
+// zero means 50.
+func (r Reads) ConditionChangesToSettle(ctx context.Context, tenant phy.TenantID, f ReopenedFilter) ([]ConditionToSettle, error) {
+	if f.Limit == 0 {
+		f.Limit = 50
+	}
+	if tenant == "" || f.Limit < 1 || f.Limit > 200 {
+		return nil, ErrInvalidQuery
+	}
+	var out []ConditionToSettle
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		var err error
+		out, err = r.Lots.ConditionChangesToSettle(txCtx, tenant, f)
+		return err
+	})
+	return out, err
+}
+
 // ShipmentLots reads a shipment's cargo lots, by lot id, in one transaction (V2.128); each lot is read by its own query.
 func (r Reads) ShipmentLots(ctx context.Context, tenant phy.TenantID, shipment phy.ShipmentID) ([]LotRead, error) {
 	if tenant == "" || shipment == "" {
