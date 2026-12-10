@@ -238,8 +238,8 @@ func TestMovedCartonsKeepTheirConditionVolumeAndWeight(t *testing.T) {
 	if src.Holds() != 15 {
 		t.Fatalf("15 stay: %d", src.Holds())
 	}
-	// the review's M4: 15 held at 800 kg, 10 loaded before at 500 kg (shares of the old measure); the last 5 take their share
-	// of 800 kg by the 15 held, 266 kg, not the remainder
+	// the review's M4, as V2.141 settles it (LT-1): 15 held at 800 kg, 10 loaded before; they took their share of the derived
+	// measure when the transfer was made, 800 x 10/15 = 533 kg, so the last 5, completing the lot, take what is left, 267 kg
 	c := airConsol(t, "C-1")
 	mb, _ := NewMembership("T", "SH-1")
 	twelve := intent("SH-1", 2)
@@ -256,10 +256,10 @@ func TestMovedCartonsKeepTheirConditionVolumeAndWeight(t *testing.T) {
 		t.Fatal(err)
 	}
 	live, _ := mb.Live()
-	if err = x.Load(LoadLine{Packs: 5, Evidence: ev("ON", move)}, c, src, live, LotLoad{Packs: 10, GrossWeight: 500}, 10, "ops", move); err != nil {
+	if err = x.Load(LoadLine{Packs: 5, Evidence: ev("ON", move)}, c, src, live, LotLoad{Packs: 10, GrossWeight: 533}, 10, "ops", move); err != nil {
 		t.Fatal(err)
 	}
-	if got := x.State().Lines[0].GrossWeight; got != kg(266) {
+	if got := x.State().Lines[0].GrossWeight; got != kg(267) {
 		t.Fatalf("the last 5 after the transfer: %+v", got)
 	}
 }

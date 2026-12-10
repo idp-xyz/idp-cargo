@@ -236,6 +236,11 @@ func TestStuffingRemeasuredOverTheLimits(t *testing.T) {
 	if err := lot.Measure(scale(34000, at), "ops", at); err != nil {
 		t.Fatal(err)
 	}
+	// the line takes its share of the new measure (V2.141), as the command does before it checks the limits
+	if changed := ReapportionLot(lot, []*LoadExecution{x}, at); len(changed) != 1 || x.State().Lines[0].GrossWeight != kg(30600) ||
+		x.State().Lines[0].LoadedGrossWeight != kg(9000) {
+		t.Fatalf("re-apportioned: %+v", x.State().Lines[0])
+	}
 	// 9 of 10 cartons of 34,000 kg is 30,600 kg; with the tare 32,850 kg, over 30,480 kg.
 	if !x.HoldIfOverLimits(c, map[CargoLotID]*CargoLot{lot.ID(): lot}, ev("W-2", at), "ops", at) || x.Current() != ExecutionOnHold ||
 		!strings.Contains(x.State().Holds[0].Text, "32850.000 kg") || x.State().Holds[0].Evidence.Reference != "W-2" {
@@ -254,8 +259,13 @@ func TestStuffingWithMeasuredAndApportionedLines(t *testing.T) {
 	if err := stuff(x, c, LoadLine{Packs: 1, GrossWeight: kg(1), Evidence: ev("TALLY-1", at)}, lot, entry, LotLoad{}, 0, at); err != nil {
 		t.Fatal(err)
 	}
-	if err := stuff(x, c, LoadLine{Packs: 8, Evidence: ev("TALLY-2", at)}, lot, entry, LotLoad{Packs: 1, GrossWeight: 1}, 1, at); err != nil {
+	// the line takes its share when it is loaded (V2.141): 33,999 kg over the 9 cartons not weighed for themselves, 8 of them
+	if err := stuff(x, c, LoadLine{Packs: 8, Evidence: ev("TALLY-2", at)}, lot, entry, LotLoad{Packs: 1, GrossWeight: 1, MeasuredPacks: 1,
+		MeasuredGrossWeight: 1}, 1, at); err != nil {
 		t.Fatal(err)
+	}
+	if got := x.State().Lines[1].GrossWeight; got != kg(30221) {
+		t.Fatalf("the 8 cartons take %v, want 30,221 kg (33,999 x 8/9 rounded down)", got)
 	}
 	_, published, _ := x.HouseMeasure("SH-1", map[CargoLotID]*CargoLot{lot.ID(): lot})
 	if x.Current() != ExecutionOnHold || !strings.Contains(x.State().Holds[0].Text, decimal((published.Amount+2250)*1000, 3)+" kg") {

@@ -66,8 +66,9 @@ func TestTheLimitCheckReadsMoreThanTheAllottedFigureNoLonger(t *testing.T) {
 		if h := held(c, []*LoadExecution{x1, x2}, l); h["X-1"] || h["X-2"] {
 			t.Errorf("%s: held %v; the allotted figures are within the limits", name, h)
 		}
-		if !x2.HoldIfOverLimits(c, l, ev("alone", t0.Add(5*time.Hour)), "ops", t0.Add(5*time.Hour)) {
-			t.Errorf("%s: the stuffing alone, the way of before, was held; the examples are meant to show the difference", name)
+		// since V2.141 the stuffing read alone carries the same figure: its line took its share when the lot was measured
+		if x2.HoldIfOverLimits(c, l, ev("alone", t0.Add(5*time.Hour)), "ops", t0.Add(5*time.Hour)) {
+			t.Errorf("%s: the stuffing read alone is held; its line carries the allotted figure", name)
 		}
 	}
 }
@@ -275,6 +276,7 @@ func TestOneStuffingPerLotReadsTheFigureOfBefore(t *testing.T) {
 	// And the decision itself: the stuffing of the 22G1 held at 28,230 kg and one gram over; as before.
 	l = measuredLot(t, "L-E", 6, 28231, 0, "")
 	x := stuffedWith(t, "X-1", 1, []LoadLine{apportionedLine("L-E", 6)})
+	allotNow([]*LoadExecution{x}, lots(l))
 	if !x.HoldIfOverLimits(c, lots(l), ev("W", t0.Add(5*time.Hour)), "ops", t0.Add(5*time.Hour)) ||
 		!strings.Contains(x.State().Holds[0].Text, "30481.000 kg over the default maximum gross 30480 kg") {
 		t.Fatalf("holds = %+v", x.State().Holds)
@@ -337,10 +339,10 @@ func TestTheLimitCheckSaysOverForASealedContainerThatIsNotHeld(t *testing.T) {
 	}
 }
 
-// A receipt of more packs of a lot is followed by a limit check; this pins why. By exact arithmetic a receipt only
-// lowers the apportioned figures: the packs that do not complete the lot take their share of the measure over more
-// packs. Through the rounding of the largest-remainder division one unit of the measure can pass from one container to
-// another. A lot of 7 packs weighed at 4 kg, 3, 3 and 1 packs apportioned in three containers: the 7 packs complete the
+// Until V2.141 a receipt of more packs of a lot moved the apportioned figures as it was read, and through the rounding
+// of the largest-remainder division one unit of the measure could pass from one container to another. Since V2.141 the
+// lines carry what they took: a receipt moves nothing, and the figures below are those of the lot measured again after
+// it (LT-1, V2.125 L2: a line's weight changes only with its lot's measure). A lot of 7 packs weighed at 4 kg, 3, 3 and 1 packs apportioned in three containers: the 7 packs complete the
 // lot and take all 4 kg, 4 x 3/7 = 1.71, 1.71 and 0.57; the floors 1 + 1 + 0 leave 2 kg for the largest remainders
 // (.71, .71, .57): 2, 2 and 0 kg. An eighth pack is received: the 7 packs no longer complete the lot and take 4 x 7/8 =
 // 3.5, 3 kg rounded down, 3 x 3/7 = 1.29, 1.29 and 0.43: the floors 1 + 1 + 0 leave 1 kg, which goes to the smallest
@@ -362,6 +364,12 @@ func TestAReceiptCanMoveOneUnitOfTheMeasureIntoAnotherContainer(t *testing.T) {
 	}
 	if err := l.Receive(cartons(1, ConditionGood, t0.Add(3*time.Hour)), "ops", t0.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
+	}
+	carried := AllotLots(all, lots(l))
+	for i, x := range all {
+		if _, w, _ := x.HouseMeasureAllotted("SH-1", lots(l), carried); w.Amount != []int64{2, 2, 0}[i] {
+			t.Fatalf("the receipt alone moved container %d to %v", i+1, w)
+		}
 	}
 	if got := read(); got != [3]int64{1, 1, 1} || l.Received() != 8 {
 		t.Fatalf("8 packs received: %v, want [1 1 1]", got)

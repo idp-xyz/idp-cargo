@@ -318,6 +318,14 @@ func TestALooseLotMeasuredAgain(t *testing.T) {
 	if err := d.lots["L-2"].Measure(scale(3100, at5), "ops", at5); err != nil {
 		t.Fatal(err)
 	}
+	// its tendered cartons take their share of the new measure (V2.141), as the command does
+	var all []*LoadExecution
+	for _, x := range d.xs {
+		all = append(all, x)
+	}
+	if changed := ReapportionLot(d.lots["L-2"], all, at5); len(changed) != 1 {
+		t.Fatalf("re-apportioned: %d executions", len(changed))
+	}
 	now := CheckLoadPlan(d.input(bk1, nil))
 	blocked(t, now, "line 1 of the booking carries 6200 kg against the 6000 kg it confirms: 200 kg over")
 	if now.LooseGrams != 3_100_000 || p.Holds(now) {

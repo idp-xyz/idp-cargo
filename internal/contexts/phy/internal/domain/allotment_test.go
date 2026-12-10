@@ -482,8 +482,8 @@ func allotNow(xs []*LoadExecution, lots map[CargoLotID]*CargoLot) Allotment {
 		if !ok {
 			continue
 		}
-		at := later(m.At, t0.Add(9*time.Hour))
-		again := Measurement{GrossWeight: m.GrossWeight, Volume: m.Volume, Method: m.Method, Evidence: m.Evidence}
+		at := lot.lastChange()
+		again := Measurement{GrossWeight: m.GrossWeight, Volume: m.Volume, Method: MethodScale, Evidence: m.Evidence}
 		again.Evidence.OccurredAt = at
 		if lot.State().State == LotClosed {
 			continue
