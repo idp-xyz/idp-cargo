@@ -168,6 +168,67 @@ func (w *limitsWatch) hold(ctx context.Context, evidence phy.Evidence, by string
 	return held, nil
 }
 
+// reapportionLot has the lines on board of the lot take their share of its measure, which the command just changed
+// (V2.141; LT-1, V2.125 L2): the lot measured again, or a transfer out deriving its measure. The caller holds the lot's
+// lock. Every execution with live packs of the lot is locked without waiting (ErrRetryable when another command holds
+// one), as the lot's handlers lock executions, unless the caller holds it already (held, whose objects are used), and
+// read under that lock. It answers the executions it changed, held ones on their own objects, to be stamped and saved
+// with the command's.
+func (d Deps) reapportionLot(ctx context.Context, tenant phy.TenantID, lot *phy.CargoLot, held []ExecutionRead, at time.Time) ([]ExecutionRead, error) {
+	ids, err := d.Executions.HoldingLot(ctx, tenant, lot.ID())
+	if err != nil {
+		return nil, err
+	}
+	all := slices.Clone(held)
+	var rest []phy.LoadExecutionID
+	for _, id := range ids {
+		if !slices.ContainsFunc(held, func(r ExecutionRead) bool { return r.Execution.ID() == id }) {
+			rest = append(rest, id)
+		}
+	}
+	if len(rest) > 0 {
+		if err = d.Executions.LockWithoutWaiting(ctx, tenant, rest); err != nil {
+			return nil, err
+		}
+		for _, id := range rest {
+			x, revision, err := d.Executions.Load(ctx, tenant, id)
+			if err != nil {
+				return nil, err
+			}
+			all = append(all, ExecutionRead{Execution: x, Revision: revision})
+		}
+	}
+	xs := make([]*phy.LoadExecution, len(all))
+	for i, r := range all {
+		xs[i] = r.Execution
+	}
+	var changed []ExecutionRead
+	for _, x := range phy.ReapportionLot(lot, xs, at) {
+		changed = append(changed, all[slices.Index(xs, x)])
+	}
+	return changed, nil
+}
+
+// saveOnce stamps and saves the executions of the lists, each once (by execution id), and answers them as aggregates.
+func (d Deps) saveOnce(ctx context.Context, entered time.Time, lists ...[]ExecutionRead) (group, error) {
+	var saved group
+	seen := map[phy.LoadExecutionID]bool{}
+	for _, list := range lists {
+		for _, r := range list {
+			if seen[r.Execution.ID()] {
+				continue
+			}
+			seen[r.Execution.ID()] = true
+			r.Execution.Stamp(entered)
+			if _, err := d.Executions.Save(ctx, r.Execution, r.Revision); err != nil {
+				return nil, err
+			}
+			saved = append(saved, r.Execution)
+		}
+	}
+	return saved, nil
+}
+
 // otherStuffings locks the other LOADING or ON_HOLD stuffings with live packs of the lot, without waiting, and reads
 // them, under the lot's lock the caller holds. A CLOSED stuffing is not among them: it is never written.
 func (d Deps) otherStuffings(ctx context.Context, tenant phy.TenantID, lot phy.CargoLotID, self phy.LoadExecutionID) ([]ExecutionRead, error) {

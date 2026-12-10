@@ -319,6 +319,8 @@ type ExecutionStore interface {
 	ByShipment(context.Context, phy.TenantID, phy.ShipmentID) ([]ExecutionRead, error)
 	WithLiveLot(context.Context, phy.TenantID, phy.CargoLotID) ([]phy.LoadExecutionID, error)
 	StuffingsWithLiveLot(context.Context, phy.TenantID, phy.CargoLotID) ([]phy.LoadExecutionID, error)
+	// HoldingLot returns every execution with live packs of the lot, whatever its kind and state (V2.141).
+	HoldingLot(context.Context, phy.TenantID, phy.CargoLotID) ([]phy.LoadExecutionID, error)
 	// WithLiveLots returns the executions in any state with live packs of any of the lots, by execution id.
 	WithLiveLots(context.Context, phy.TenantID, []phy.CargoLotID) ([]phy.LoadExecutionID, error)
 	// LockWithoutWaiting locks the executions FOR UPDATE and never waits for a lock another transaction holds: if any

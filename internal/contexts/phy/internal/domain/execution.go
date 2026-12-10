@@ -126,6 +126,15 @@ type LoadLine struct {
 	ConditionStatedAt       time.Time
 	ConditionStateEnteredAt time.Time
 	ConditionStatedPacks    int64
+	// Allotments (V2.141; LT-1, V2.125 L2) are the re-apportionments of a line apportioned from its lot's measure, in
+	// order: each time the lot was measured again or a transfer derived its measure, the line's packs on board then took
+	// their share of the new measure. GrossWeight, Volume and MeasurementNo are the figure in force, the last
+	// allotment's when there is one; LoadedGrossWeight, LoadedVolume and LoadedMeasurementNo keep what the line was
+	// loaded at (zero for a line never re-apportioned).
+	Allotments          []LineAllotment
+	LoadedGrossWeight   kernel.Quantity
+	LoadedVolume        kernel.Quantity
+	LoadedMeasurementNo int
 	// Conditions are the line's packs on board by combination (V2.140), in the combinations' order: what it was loaded
 	// or stated in, less what was unloaded by combination, moved by changes of condition on board and by confirmed
 	// corrections; none for a line that states no combination.
@@ -315,6 +324,7 @@ type LoadExecution struct {
 	reworks  int    // reworks persisted
 	released []int  // persisted holds released since, by index
 	stated   []int  // persisted lines whose combination was stated since, by index (V2.139)
+	allotted []int  // lines re-apportioned since, by index (V2.141)
 	// corrections persisted, and the persisted ones reviewed since, by index (V2.140); naming is how an unload names the
 	// combinations of the packs it takes off a line that holds two or more
 	corrections int
@@ -464,6 +474,24 @@ type LotLoad struct {
 	// ByCondition is the live loaded packs by the combination their lines state (since V2.139); the rest of Packs are of
 	// lines loaded before V2.139 that state none (the owner's twentieth decision, 3).
 	ByCondition map[Condition]int64
+	// MeasuredPacks, MeasuredGrossWeight and MeasuredVolume (V2.141) are the part of Packs, GrossWeight and Volume that
+	// lines measured for themselves carry; the rest is of the lines apportioned from the lot's measure.
+	MeasuredPacks       int64
+	MeasuredGrossWeight int64
+	MeasuredVolume      int64
+}
+
+// takes is what packs more apportioned packs take of a lot's measure total, held being the packs the lot holds: the
+// measure less what the lines measured for themselves took (measured, never below zero), as the share of the packs not
+// measured for themselves that the apportioned packs on board with the new ones are, rounded down, or all of it when
+// they complete the lot; less what the apportioned lines on board carry already (carried less measured), never below
+// zero.
+func (l LotLoad) takes(total, measured, carried, packs, held int64) int64 {
+	left := max(total-measured, 0)
+	if rest, mine := held-l.MeasuredPacks, l.Packs-l.MeasuredPacks+packs; mine < rest {
+		left = share(left, mine, rest)
+	}
+	return max(left-(carried-measured), 0)
 }
 
 // Unstated is how many of the live loaded packs are of lines that state no combination.
@@ -541,12 +569,16 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 		if !ok {
 			return fmt.Errorf("%w: lot %s; measure it or give the line's weight", ErrNoMeasurement, lot.ID())
 		}
-		// after a transfer out, lines loaded before it carry shares of an older measure: the line takes its share of the
-		// latest by what the lot holds, not the remainder (八.7d 5)
-		last := lotLoaded.Packs+in.Packs == received && len(lot.state.Transfers) == 0
-		line.GrossWeight = kernel.Quantity{Unit: m.GrossWeight.Unit, Amount: apportion(m.GrossWeight.Amount, lotLoaded.GrossWeight, in.Packs, received, last)}
+		// the line takes what its packs add to the apportioned packs' share of the lot's measure (V2.141): the measure less
+		// what the lines on board measured for themselves took, as the share of the lot's packs not measured for
+		// themselves that the apportioned packs on board with this line are (all of it when they complete the lot), less
+		// what the apportioned lines on board carry already. The lines on board are at the lot's latest measure: they are
+		// re-apportioned whenever it changes (ReapportionLot).
+		line.GrossWeight = kernel.Quantity{Unit: m.GrossWeight.Unit, Amount: lotLoaded.takes(m.GrossWeight.Amount, lotLoaded.MeasuredGrossWeight,
+			lotLoaded.GrossWeight, in.Packs, received)}
 		if m.Volume != (kernel.Quantity{}) {
-			line.Volume = kernel.Quantity{Unit: m.Volume.Unit, Amount: apportion(m.Volume.Amount, lotLoaded.Volume, in.Packs, received, last)}
+			line.Volume = kernel.Quantity{Unit: m.Volume.Unit, Amount: lotLoaded.takes(m.Volume.Amount, lotLoaded.MeasuredVolume, lotLoaded.Volume, in.Packs,
+				received)}
 		}
 		line.Basis, line.MeasurementNo = BasisApportioned, m.No
 	}
@@ -769,15 +801,6 @@ func (x *LoadExecution) unitCargo(lots map[CargoLotID]*CargoLot, a Allotment) (g
 // LastChange is the business time of the execution's latest change.
 func (x *LoadExecution) LastChange() time.Time { return x.lastChange() }
 
-// apportion is the part of a lot's measure that packs of received take: their share rounded down, or, for the
-// packs that complete the lot, what the live lines leave of it (never less than zero).
-func apportion(total, live, packs, received int64, last bool) int64 {
-	if last {
-		return max(total-live, 0)
-	}
-	return share(total, packs, received)
-}
-
 // share is total's part for packs of all, rounded down.
 func share(total, packs, all int64) int64 {
 	v := new(big.Int).Mul(big.NewInt(total), big.NewInt(packs))
@@ -999,8 +1022,18 @@ func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment
 	var reloads []reload
 	for i, x := range xs {
 		c := &LoadExecution{state: x.state}
+		c.state.Lines = slices.Clone(x.state.Lines)
 		c.state.Reversals = slices.DeleteFunc(slices.Clone(x.state.Reversals), func(r Reversal) bool {
-			return x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment
+			back := x.TakenBack(r) && x.state.Lines[r.LineNo-1].ShipmentID == shipment
+			// a take-back before the line's last allotment is left out of the allotted figure (V2.141): as if it had not
+			// happened, the line carries what it took too
+			if l := &c.state.Lines[r.LineNo-1]; back && r.No <= l.allottedAfter() && r.GrossWeight.Unit == l.GrossWeight.Unit {
+				l.GrossWeight.Amount += r.GrossWeight.Amount
+				if r.Volume.Unit == l.Volume.Unit {
+					l.Volume.Amount += r.Volume.Amount
+				}
+			}
+			return back
 		})
 		without[i] = c
 		for _, l := range x.state.Lines {
@@ -1023,7 +1056,8 @@ func HouseTakeBacks(xs []*LoadExecution, lots map[CargoLotID]*CargoLot, shipment
 			continue
 		}
 		extra[l.LotID] -= take
-		rv := Reversal{No: len(c.state.Reversals) + 1, LineNo: r.line, Packs: take, GrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: w},
+		// numbered after every reversal recorded, so that it takes its weight off the line's figure in force
+		rv := Reversal{No: len(xs[r.x].state.Reversals) + len(c.state.Reversals) + 1, LineNo: r.line, Packs: take, GrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: w},
 			Volume: kernel.Quantity{Unit: l.Volume.Unit, Amount: v}}
 		if take < live {
 			rv.GrossWeight.Amount, rv.Volume.Amount = share(w, take, live), share(v, take, live)
@@ -1119,13 +1153,20 @@ func HouseUnitTakeBacks(xs []*LoadExecution, shipment ShipmentID) []UnitTakeBack
 	return out
 }
 
-// lineLive returns a line's live packs, gross weight and volume after its reversals.
+// lineLive returns a line's live packs, gross weight and volume after its reversals. A line re-apportioned (V2.141)
+// carries the weight and volume of its packs on board at its last allotment: the reversals recorded since take theirs
+// off it, those before it are in it already.
 func (x *LoadExecution) lineLive(lineNo int) (packs, weight, volume int64) {
 	line := x.state.Lines[lineNo-1]
 	packs, weight, volume = line.Packs, line.GrossWeight.Amount, line.Volume.Amount
+	seen := line.allottedAfter()
 	for _, r := range x.state.Reversals {
-		if r.LineNo == lineNo {
-			packs, weight, volume = packs-r.Packs, weight-r.GrossWeight.Amount, volume-r.Volume.Amount
+		if r.LineNo != lineNo {
+			continue
+		}
+		packs -= r.Packs
+		if r.No > seen {
+			weight, volume = weight-r.GrossWeight.Amount, volume-r.Volume.Amount
 		}
 	}
 	return packs, weight, volume
@@ -1701,6 +1742,9 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 	for i := range st.Lines {
 		stamp(&st.Lines[i].EnteredAt, st.Lines[i].At)
 		stamp(&st.Lines[i].ConditionStateEnteredAt, st.Lines[i].ConditionStatedAt)
+		for j := range st.Lines[i].Allotments {
+			stamp(&st.Lines[i].Allotments[j].EnteredAt, st.Lines[i].Allotments[j].At)
+		}
 	}
 	for i := range st.Corrections {
 		stamp(&st.Corrections[i].EnteredAt, st.Corrections[i].At)
@@ -1863,6 +1907,9 @@ func RestoreLoadExecution(st LoadExecutionState) (*LoadExecution, error) {
 	if err := x.linesWhole(); err != nil {
 		return bad(err.Error())
 	}
+	if err := x.allotmentsWhole(); err != nil { // (V2.141)
+		return bad(err.Error())
+	}
 	if st.State == ExecutionCancelled && x.Tendered() > 0 {
 		return bad("cancelled with live packs")
 	}
@@ -1994,6 +2041,8 @@ type ExecutionChanges struct {
 	AcceptedUnloads []Reversal
 	// Stated are stored lines whose combination was stated since (V2.139)
 	Stated []LoadLine
+	// Allotted are lines re-apportioned since, each with its new allotment last (V2.141)
+	Allotted []LoadLine
 	// Corrections were recorded since, ReviewedCorrections are stored ones reviewed since (V2.140)
 	Corrections         []LineCorrection
 	ReviewedCorrections []LineCorrection
@@ -2032,6 +2081,9 @@ func (x *LoadExecution) Added() ExecutionChanges {
 	for _, i := range x.stated {
 		c.Stated = append(c.Stated, st.Lines[i])
 	}
+	for _, i := range x.allotted {
+		c.Allotted = append(c.Allotted, st.Lines[i])
+	}
 	c.Corrections = st.Corrections[x.corrections:]
 	for _, i := range x.reviewed {
 		c.ReviewedCorrections = append(c.ReviewedCorrections, st.Corrections[i])
@@ -2048,7 +2100,7 @@ func (x *LoadExecution) Added() ExecutionChanges {
 func (x *LoadExecution) Acknowledge() {
 	st := x.state
 	x.pending, x.released, x.resolved, x.ended, x.accepted, x.acceptedUnloads, x.acceptedReweighings, x.stated = nil, nil, nil, nil, nil, nil, nil, nil
-	x.reviewed, x.corrections = nil, len(st.Corrections)
+	x.reviewed, x.corrections, x.allotted = nil, len(st.Corrections), nil
 	x.stored = [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)}
 	x.reworks = len(st.Reworks)
 	x.bu = buildUpCounts(st.BuildUp)

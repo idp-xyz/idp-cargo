@@ -70,6 +70,18 @@ type correctionRow struct {
 	ReviewNote      *string    `json:"review_note"`
 }
 
+// allotmentRow is a load_line_allotment row (V2.141).
+type allotmentRow struct {
+	MeasurementNo   int       `json:"measurement_no"`
+	GrossWeightUnit string    `json:"gross_weight_unit"`
+	GrossWeight     int64     `json:"gross_weight"`
+	VolumeUnit      *string   `json:"volume_unit"`
+	Volume          *int64    `json:"volume"`
+	ReversalsSeen   int       `json:"reversals_seen"`
+	AllottedAt      time.Time `json:"allotted_at"`
+	EnteredAt       time.Time `json:"entered_at"`
+}
+
 // conditionCountRow is packs of a combination, of a line on board or taken off it by a reversal (V2.140).
 type conditionCountRow struct {
 	Condition string `json:"condition"`
@@ -99,14 +111,16 @@ type loadLineRow struct {
 	MeasurementNo   int     `json:"measurement_no"`
 	Condition       *string `json:"condition"` // since V2.139: the combination the line was loaded in
 	// Conditions are the line's packs on board by combination (V2.140; cargo_phy.load_line_conditions)
-	Conditions     []conditionCountRow `json:"conditions"`
-	StatedBy       *string             `json:"condition_stated_by"`
-	StatedAt       *time.Time          `json:"condition_stated_at"`
-	StateEnteredAt *time.Time          `json:"condition_state_entered_at"`
-	StatedPacks    *int64              `json:"condition_stated_packs"`
-	LoadedBy       string              `json:"loaded_by"`
-	LoadedAt       time.Time           `json:"loaded_at"`
-	EnteredAt      time.Time           `json:"entered_at"`
+	Conditions []conditionCountRow `json:"conditions"`
+	// Allotments are the line's re-apportionments, in order (V2.141)
+	Allotments     []allotmentRow `json:"allotments"`
+	StatedBy       *string        `json:"condition_stated_by"`
+	StatedAt       *time.Time     `json:"condition_stated_at"`
+	StateEnteredAt *time.Time     `json:"condition_state_entered_at"`
+	StatedPacks    *int64         `json:"condition_stated_packs"`
+	LoadedBy       string         `json:"loaded_by"`
+	LoadedAt       time.Time      `json:"loaded_at"`
+	EnteredAt      time.Time      `json:"entered_at"`
 }
 
 type reversalRow struct {
@@ -219,7 +233,9 @@ const executionSelect = `SELECT to_jsonb(x) || jsonb_build_object('corrections',
     (SELECT coalesce(json_agg(to_jsonb(c) || jsonb_build_object('condition_stated_by', s.stated_by, 'condition_stated_at', s.stated_at,
         'condition_state_entered_at', s.entered_at, 'condition_stated_packs', s.packs, 'conditions', (SELECT coalesce(json_agg(
           json_build_object('condition', k.condition, 'packs', k.packs) ORDER BY array_position(` + conditionOrder + `, k.condition)), '[]')
-          FROM cargo_phy.load_line_conditions(c.tenant_id, c.execution_id, c.line_no) k)) ORDER BY c.line_no), '[]')
+          FROM cargo_phy.load_line_conditions(c.tenant_id, c.execution_id, c.line_no) k), 'allotments', (SELECT coalesce(json_agg(a
+          ORDER BY a.measurement_no), '[]') FROM cargo_phy.load_line_allotment a WHERE a.tenant_id=c.tenant_id AND a.execution_id=c.execution_id
+          AND a.line_no=c.line_no)) ORDER BY c.line_no), '[]')
       FROM cargo_phy.load_line c LEFT JOIN LATERAL (SELECT min(s.stated_by) AS stated_by, min(s.stated_at) AS stated_at, min(s.entered_at) AS entered_at,
         sum(s.packs)::bigint AS packs FROM cargo_phy.load_line_condition s WHERE s.tenant_id=c.tenant_id AND s.execution_id=c.execution_id
         AND s.line_no=c.line_no) s ON true WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
@@ -327,6 +343,16 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 			EnteredAt: utc(x.EnteredAt), Condition: phy.Condition(deref(x.Condition)), ConditionStatedBy: deref(x.StatedBy),
 			ConditionStatedAt: utc(deref(x.StatedAt)), ConditionStateEnteredAt: utc(deref(x.StateEnteredAt)), ConditionStatedPacks: deref(x.StatedPacks),
 			Conditions: conditionCounts(x.Conditions)})
+		// re-apportioned (V2.141): the figure in force is the last allotment's; what the line was loaded at is kept beside
+		if l := &st.Lines[len(st.Lines)-1]; len(x.Allotments) > 0 {
+			l.LoadedGrossWeight, l.LoadedVolume, l.LoadedMeasurementNo = l.GrossWeight, l.Volume, l.MeasurementNo
+			for _, a := range x.Allotments {
+				l.Allotments = append(l.Allotments, phy.LineAllotment{MeasurementNo: a.MeasurementNo, GrossWeight: quantity(a.GrossWeightUnit, a.GrossWeight),
+					Volume: quantity(deref(a.VolumeUnit), deref(a.Volume)), ReversalsSeen: a.ReversalsSeen, At: utc(a.AllottedAt), EnteredAt: utc(a.EnteredAt)})
+			}
+			last := l.Allotments[len(l.Allotments)-1]
+			l.GrossWeight, l.Volume, l.MeasurementNo = last.GrossWeight, last.Volume, last.MeasurementNo
+		}
 	}
 	for _, k := range root.Corrections {
 		st.Corrections = append(st.Corrections, phy.LineCorrection{No: k.CorrectionNo, LineNo: k.LineNo, Packs: k.Packs, From: phy.Condition(k.From),
@@ -504,6 +530,26 @@ func (s ExecutionStore) list(ctx context.Context, tenant phy.TenantID, sql strin
 // WithLiveLot returns the LOADING or ON_HOLD executions with live packs of a lot, by execution id.
 func (s ExecutionStore) WithLiveLot(ctx context.Context, tenant phy.TenantID, lot phy.CargoLotID) ([]phy.LoadExecutionID, error) {
 	return s.withLiveLot(ctx, tenant, lot, "")
+}
+
+// HoldingLot returns every execution with live packs of a lot, whatever its kind and state, by execution id (V2.141:
+// the lines on board that take their share of the lot's new measure).
+func (s ExecutionStore) HoldingLot(ctx context.Context, tenant phy.TenantID, lot phy.CargoLotID) ([]phy.LoadExecutionID, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT l.execution_id FROM cargo_phy.load_line l, cargo_phy.load_line_now(l.tenant_id, l.execution_id, l.line_no) n
+      WHERE l.tenant_id=$1 AND l.lot_id=$2 GROUP BY l.execution_id HAVING sum(n.packs) > 0 ORDER BY l.execution_id`, string(tenant), string(lot))
+	if err != nil {
+		return nil, err
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	out := make([]phy.LoadExecutionID, len(list))
+	for i, id := range list {
+		out[i] = phy.LoadExecutionID(id)
+	}
+	return out, err
 }
 
 // StuffingsWithLiveLot returns the LOADING or ON_HOLD stuffings with live packs of a lot, by execution id.
@@ -811,6 +857,18 @@ func insertExecutionFacts(ctx context.Context, q bentopg.Executor, x *phy.LoadEx
 				l.ConditionStateEnteredAt); err != nil {
 				return err
 			}
+		}
+	}
+	for _, l := range c.Allotted { // lines re-apportioned at their lot's new measure (V2.141): each one's last allotment is the new one
+		a := l.Allotments[len(l.Allotments)-1]
+		var volume, unit any
+		if a.Volume.Unit != "" {
+			volume, unit = a.Volume.Amount, string(a.Volume.Unit)
+		}
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line_allotment (tenant_id,execution_id,line_no,measurement_no,gross_weight_unit,
+            gross_weight,volume_unit,volume,reversals_seen,allotted_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, tenant, id, l.No,
+			a.MeasurementNo, string(a.GrossWeight.Unit), a.GrossWeight.Amount, unit, volume, a.ReversalsSeen, a.At, a.EnteredAt); err != nil {
+			return err
 		}
 	}
 	for _, k := range c.Corrections { // corrections of what its lines hold, and the reviews of stored ones (V2.140)

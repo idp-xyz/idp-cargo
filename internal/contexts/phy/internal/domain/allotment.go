@@ -3,7 +3,6 @@ package domain
 import (
 	"math/big"
 	"slices"
-	"strings"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
 )
@@ -90,38 +89,15 @@ func lotPart(m Measurement, received, measuredPacks int64, weights, volumes []ke
 	return kernel.Quantity{Unit: mw.Unit, Amount: w}, kernel.Quantity{Unit: mv.Unit, Amount: v}
 }
 
-// AllotLots divides each measured lot's measure over the executions of xs that hold live packs of it:
-//  1. lines measured for themselves count as measured, in whichever execution they are;
-//  2. the lot's remaining measure is its latest measurement less what all those lines took, never below zero (a line in
-//     another unit than the lot's measure is converted first, see taken), and its remaining packs are its packs
-//     received less the packs of those lines;
-//  3. the apportioned live packs of all the executions together take of the remaining measure their share of the
-//     remaining packs, all of it when they complete the lot (one execution alone: exactly HouseMeasure's rule);
-//  4. that amount is divided over the executions by their apportioned live packs by the largest remainder, so that
-//     the parts add up to it exactly; equal remainders go to the lower load unit number, then the lower execution id.
-//
-// Weight and volume are each divided so. A lot with no measurement or no packs received has nothing to allot. The
-// result does not depend on the order of xs. An execution passed twice counts once (by execution id) and a nil element
-// is skipped; no caller does either.
-//
-// A container's part of a lot is its part of the lot's measure as the lot is loaded now, not a figure fixed when the
-// container is sealed: it changes when another container loads or unloads packs of the lot, when packs of it are
-// measured for themselves elsewhere, and when the lot is measured again. A lot of 6 packs weighed at 301 kg with 5
-// packs in a sealed container 1 gives it 301 x 5/6 = 250.83 rounded down to 250 kg; when container 2 loads the sixth
-// pack the parts are 250.83 and 50.17, the floors 250 + 50 leave 1 kg for the larger remainder (.83): 251 + 50, and the
-// sealed container's figure, and its packing list's digest, have moved.
+// AllotLots is what the apportioned live packs of each execution of xs take of each measured lot's measure: since V2.141
+// the sum of the figures their lines carry (LT-1, V2.125 L2), not a division made on every read. A line took its share
+// when it was loaded, and takes it again only when its lot is measured again or a transfer derives its measure
+// (ReapportionLot); so a container's or a ULD's part of a lot does not move when another loads, unloads or takes back
+// packs of it. Lines in different units are added in grams or cubic centimetres. A lot with no measurement or holding
+// nothing has nothing allotted. An execution passed twice counts once (by execution id) and a nil element is skipped;
+// no caller does either.
 func AllotLots(xs []*LoadExecution, lots map[CargoLotID]*CargoLot) Allotment {
-	type take struct {
-		x     *LoadExecution
-		packs int64
-	}
-	type lotTotals struct {
-		measuredPacks    int64
-		weights, volumes []kernel.Quantity // what the lines measured for themselves took, each in its own unit
-		takes            []take
-	}
-	byLot := map[CargoLotID]*lotTotals{}
-	var order []CargoLotID
+	out := Allotment{parts: map[allotKey]allotPart{}}
 	counted := map[LoadExecutionID]bool{}
 	for _, x := range xs {
 		if x == nil || counted[x.state.ExecutionID] {
@@ -131,60 +107,39 @@ func AllotLots(xs []*LoadExecution, lots map[CargoLotID]*CargoLot) Allotment {
 		for _, line := range x.state.Lines {
 			live, w, v := x.lineLive(line.No)
 			lot, known := lots[line.LotID]
-			if live == 0 || !known {
+			if live == 0 || !known || line.Basis != BasisApportioned {
 				continue
 			}
 			if _, measured := lot.Measured(); !measured || lot.Holds() <= 0 {
 				continue
 			}
-			t := byLot[line.LotID]
-			if t == nil {
-				t = &lotTotals{}
-				byLot[line.LotID], order = t, append(order, line.LotID)
+			key := allotKey{x.state.ExecutionID, line.LotID}
+			p := out.parts[key]
+			p.weight = added(p.weight, kernel.Quantity{Unit: line.GrossWeight.Unit, Amount: w}, toGrams, "GRM")
+			if line.Volume.Unit != "" {
+				p.volume = added(p.volume, kernel.Quantity{Unit: line.Volume.Unit, Amount: v}, toCubicCm, "CMQ")
 			}
-			if line.Basis != BasisApportioned {
-				t.measuredPacks = t.measuredPacks + live
-				t.weights = append(t.weights, kernel.Quantity{Unit: line.GrossWeight.Unit, Amount: w})
-				t.volumes = append(t.volumes, kernel.Quantity{Unit: line.Volume.Unit, Amount: v})
-				continue
-			}
-			if i := slices.IndexFunc(t.takes, func(k take) bool { return k.x.state.ExecutionID == x.state.ExecutionID }); i >= 0 {
-				t.takes[i].packs += live
-			} else {
-				t.takes = append(t.takes, take{x, live})
-			}
-		}
-	}
-	out := Allotment{parts: map[allotKey]allotPart{}}
-	for _, id := range order {
-		t := byLot[id]
-		var packs int64
-		for _, k := range t.takes {
-			packs += k.packs
-		}
-		if packs == 0 {
-			continue
-		}
-		lot := lots[id]
-		m, _ := lot.Measured()
-		weight, volume := lotPart(m, lot.Holds(), t.measuredPacks, t.weights, t.volumes, packs)
-		slices.SortFunc(t.takes, func(a, b take) int {
-			if a.x.state.LoadUnitNo != b.x.state.LoadUnitNo {
-				return a.x.state.LoadUnitNo - b.x.state.LoadUnitNo
-			}
-			return strings.Compare(string(a.x.state.ExecutionID), string(b.x.state.ExecutionID))
-		})
-		weights, volumes := make([]int64, len(t.takes)), make([]int64, len(t.takes))
-		for i, k := range t.takes {
-			weights[i], volumes[i] = k.packs, k.packs
-		}
-		weights, volumes = divide(weight.Amount, weights), divide(volume.Amount, volumes)
-		for i, k := range t.takes {
-			out.parts[allotKey{k.x.state.ExecutionID, id}] = allotPart{kernel.Quantity{Unit: weight.Unit, Amount: weights[i]},
-				kernel.Quantity{Unit: volume.Unit, Amount: volumes[i]}}
+			out.parts[key] = p
 		}
 	}
 	return out
+}
+
+// added is a plus b: in their unit when they share it (or one is empty), else in the base unit, each converted first
+// (rounding up, as the limits check does); when one cannot be converted the amounts are added as they are, in a's unit.
+func added(a, b kernel.Quantity, convert func(kernel.Quantity) (int64, bool), base kernel.UnitCode) kernel.Quantity {
+	switch {
+	case a == (kernel.Quantity{}):
+		return b
+	case a.Unit == b.Unit:
+		return kernel.Quantity{Unit: a.Unit, Amount: addCapped(a.Amount, b.Amount)}
+	}
+	x, ok1 := convert(a)
+	y, ok2 := convert(b)
+	if !ok1 || !ok2 {
+		return kernel.Quantity{Unit: a.Unit, Amount: addCapped(a.Amount, b.Amount)}
+	}
+	return kernel.Quantity{Unit: base, Amount: addCapped(x, y)}
 }
 
 // divide splits total over parts in proportion to their sizes by the largest remainder: each takes its share rounded

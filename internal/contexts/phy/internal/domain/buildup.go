@@ -79,9 +79,12 @@ type ServiceabilityCheck struct {
 // reason or not. It counts what it weighed: the lines and reversals of the execution and the ULD record in force then;
 // one that changed since is stale.
 type BuildUpWeighing struct {
-	No              int
-	LinesSeen       int
-	ReversalsSeen   int
+	No            int
+	LinesSeen     int
+	ReversalsSeen int
+	// AllotmentsSeen (V2.141) counts the re-apportionments of the execution's lines the weighing saw: a line
+	// re-apportioned since changes the expected gross, and the weighing is stale (the owner's twenty-second decision, 2)
+	AllotmentsSeen  int
 	ULDNo           int
 	GrossKg         int64
 	Scale           string
@@ -509,7 +512,8 @@ func (x *LoadExecution) WeighBuildUp(grossKg int64, scale string, ticket Evidenc
 		diff = -diff
 	}
 	ticket.OccurredAt = ticket.OccurredAt.UTC()
-	w := BuildUpWeighing{No: len(x.state.BuildUp.Weighings) + 1, LinesSeen: len(x.state.Lines), ReversalsSeen: len(x.state.Reversals), ULDNo: u.No, GrossKg: grossKg, Scale: scale, Ticket: ticket, ExpectedKg: (expected + 999) / 1000,
+	w := BuildUpWeighing{No: len(x.state.BuildUp.Weighings) + 1, LinesSeen: len(x.state.Lines), ReversalsSeen: len(x.state.Reversals),
+		AllotmentsSeen: x.allotments(), ULDNo: u.No, GrossKg: grossKg, Scale: scale, Ticket: ticket, ExpectedKg: (expected + 999) / 1000,
 		ToleranceKg: tolerance / 1000, ExpectedGrams: expected, ToleranceGrams: tolerance, ToleranceBP: tol.BasisPoints, FloorKg: tol.FloorKg, Estimated: estimated, Variance: diff > tolerance, SettingsVersion: tol.Version, By: by, At: at.UTC()}
 	x.state.BuildUp.Weighings = append(x.state.BuildUp.Weighings, w)
 	reason := ""
@@ -669,6 +673,8 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, lo
 		why = append(why, "the ULD is not weighed")
 	case w.LinesSeen != len(x.state.Lines) || w.ReversalsSeen != len(x.state.Reversals) || w.ULDNo != u.No:
 		why = append(why, fmt.Sprintf("weighing %d was made before the ULD's load or record changed; weigh it again", w.No))
+	case w.AllotmentsSeen != x.allotments():
+		why = append(why, fmt.Sprintf("weighing %d was made before its lines took their share of their lots' new measure; weigh it again", w.No))
 	case w.Open():
 		estimate := ""
 		if w.Estimated {

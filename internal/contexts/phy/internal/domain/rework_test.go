@@ -709,7 +709,7 @@ func TestEverythingElseIsRefusedInRework(t *testing.T) {
 		t.Fatal("a container in rework is not held")
 	}
 	// the container's limits are worked out as for any other
-	check, ok := y.x.CheckLimits(y.c, map[CargoLotID]*CargoLot{"L-1": y.lot["SH-1"], "L-2": y.lot["SH-2"]}, AllotLots([]*LoadExecution{y.x}, map[CargoLotID]*CargoLot{"L-1": y.lot["SH-1"], "L-2": y.lot["SH-2"]}))
+	check, ok := y.x.CheckLimits(y.c, map[CargoLotID]*CargoLot{"L-1": y.lot["SH-1"], "L-2": y.lot["SH-2"]}, allotNow([]*LoadExecution{y.x}, map[CargoLotID]*CargoLot{"L-1": y.lot["SH-1"], "L-2": y.lot["SH-2"]}))
 	if !ok || !check.Checked || check.CargoGrams != 6_000_000 {
 		t.Fatalf("limits: %+v %v", check, ok)
 	}

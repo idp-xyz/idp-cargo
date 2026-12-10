@@ -164,26 +164,28 @@ func (h RecordCargoMeasurement) Handle(ctx context.Context, c RecordCargoMeasure
 					return Receipt{}, nil, fmt.Errorf("%w: the stuffings loading lot %s changed; try again", phy.ErrRetryable, c.LotID)
 				}
 			}
+			// the lot's lines on board take their share of the new measure (V2.141), before the limits are checked on it
+			allotted, err := h.reapportionLot(txCtx, tenant, l, executions, c.OccurredAt)
+			if err != nil {
+				return Receipt{}, nil, err
+			}
+			var held []ExecutionRead
 			if len(executions) > 0 {
 				all := make([]*phy.LoadExecution, len(executions))
 				for i, r := range executions {
 					all[i] = r.Execution
 				}
-				held, err := h.holdOverLimits(txCtx, tenant, consols, executions, all, l, c.Measurement.Evidence, c.Scope.ActorID, c.OccurredAt)
-				if err != nil {
+				if held, err = h.holdOverLimits(txCtx, tenant, consols, executions, all, l, c.Measurement.Evidence, c.Scope.ActorID, c.OccurredAt); err != nil {
 					return Receipt{}, nil, err
 				}
-				for _, r := range held {
-					r.Execution.Stamp(entered)
-					if _, err = h.Executions.Save(txCtx, r.Execution, r.Revision); err != nil {
-						return Receipt{}, nil, err
-					}
-					changed = append(changed, r.Execution)
-				}
 			}
+			// the lot first: an allotment is written with the measurement it is of
 			l.Stamp(entered)
-			revision, err = h.Lots.Save(txCtx, l, revision)
-			return Receipt{LotID: c.LotID, NewRevision: revision, ItemNo: len(l.State().Measurements)}, changed, err
+			if revision, err = h.Lots.Save(txCtx, l, revision); err != nil {
+				return Receipt{}, nil, err
+			}
+			saved, err := h.saveOnce(txCtx, entered, allotted, held)
+			return Receipt{LotID: c.LotID, NewRevision: revision, ItemNo: len(l.State().Measurements)}, append(changed, saved...), err
 		})
 	})
 }
@@ -681,6 +683,12 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
+		// the source's lines on board take their share of the measure the transfer derived (V2.141; LT-1), before the
+		// limits are checked on it
+		allotted, err := h.reapportionLot(txCtx, tenant, src, watch.others, c.OccurredAt)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
 		held, err := watch.hold(txCtx, c.Evidence, c.Scope.ActorID, c.OccurredAt)
 		if err != nil {
 			return Receipt{}, nil, err
@@ -693,15 +701,11 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		if _, err = h.Lots.Insert(txCtx, dst); err != nil {
 			return Receipt{}, nil, err
 		}
-		changed := group{src, dst}
-		for _, o := range held {
-			o.Execution.Stamp(entered)
-			if _, err = h.Executions.Save(txCtx, o.Execution, o.Revision); err != nil {
-				return Receipt{}, nil, err
-			}
-			changed = append(changed, o.Execution)
+		saved, err := h.saveOnce(txCtx, entered, allotted, held)
+		if err != nil {
+			return Receipt{}, nil, err
 		}
-		return Receipt{LotID: c.FromLotID, NewRevision: revision, ItemNo: len(src.Transfers())}, changed, nil
+		return Receipt{LotID: c.FromLotID, NewRevision: revision, ItemNo: len(src.Transfers())}, append(group{src, dst}, saved...), nil
 	})
 }
 

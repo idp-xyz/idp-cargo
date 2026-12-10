@@ -367,12 +367,15 @@ func (s LotStore) Loaded(ctx context.Context, tenant phy.TenantID, id phy.CargoL
 	if err = rows.Err(); err != nil {
 		return phy.LotLoad{}, err
 	}
-	err = q.QueryRow(ctx, `WITH reversed AS (SELECT execution_id, line_no, sum(packs) AS packs, sum(gross_weight) AS weight, sum(volume) AS volume
-          FROM cargo_phy.reversal_line WHERE tenant_id=$1 GROUP BY execution_id, line_no)
-      SELECT coalesce(sum(l.packs - coalesce(r.packs, 0)), 0)::bigint, coalesce(sum(l.gross_weight - coalesce(r.weight, 0)), 0)::bigint,
-        coalesce(sum(CASE WHEN l.volume_unit = $3 THEN l.volume - coalesce(r.volume, 0) END), 0)::bigint
-      FROM cargo_phy.load_line l LEFT JOIN reversed r ON r.execution_id=l.execution_id AND r.line_no=l.line_no
-      WHERE l.tenant_id=$1 AND l.lot_id=$2`, string(tenant), string(id), string(volumeUnit)).Scan(&load.Packs, &load.GrossWeight, &load.Volume)
+	// by the figures the lines carry now (V2.141: cargo_phy.load_line_now), and the part of them measured for themselves
+	err = q.QueryRow(ctx, `SELECT coalesce(sum(n.packs), 0)::bigint, coalesce(sum(n.gross_weight), 0)::bigint,
+        coalesce(sum(CASE WHEN n.volume_unit = $3 THEN n.volume END), 0)::bigint,
+        coalesce(sum(n.packs) FILTER (WHERE l.basis <> 'APPORTIONED'), 0)::bigint,
+        coalesce(sum(n.gross_weight) FILTER (WHERE l.basis <> 'APPORTIONED'), 0)::bigint,
+        coalesce(sum(CASE WHEN n.volume_unit = $3 THEN n.volume END) FILTER (WHERE l.basis <> 'APPORTIONED'), 0)::bigint
+      FROM cargo_phy.load_line l, cargo_phy.load_line_now(l.tenant_id, l.execution_id, l.line_no) n
+      WHERE l.tenant_id=$1 AND l.lot_id=$2`, string(tenant), string(id), string(volumeUnit)).Scan(&load.Packs, &load.GrossWeight, &load.Volume,
+		&load.MeasuredPacks, &load.MeasuredGrossWeight, &load.MeasuredVolume)
 	return load, err
 }
 
