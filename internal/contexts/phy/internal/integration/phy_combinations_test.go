@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,8 +99,8 @@ func TestTransfersAndLoadsByCombinationOnPostgres(t *testing.T) {
 
 // V2.139 (三 6; the owner's twentieth decision, 3): a line loaded before V2.139 states no combination (made so here by the
 // migrator, as such lines are). While its lot holds one combination the line is that one; once the lot holds two, the
-// line is listed to be stated and the lot's free packs cannot be told (a change of the other combination waits); stated,
-// once, within what the lot holds, the lot is whole again.
+// line is listed to be stated. Loading goes on as usual meanwhile, but the lot's free packs by combination cannot be told:
+// a change of condition waits, as a transfer does. Stated, once, within what the lot holds, the lot is whole again.
 func TestALineLoadedBeforeV2139IsStatedOnceOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -110,9 +111,9 @@ func TestALineLoadedBeforeV2139IsStatedOnceOnPostgres(t *testing.T) {
 	at := f.at.Add(time.Hour)
 	f.create(t, "C-1")
 	ok(t, 1)(f.module.AttachHouse(ctx, f.attach("attach-SH-1", "C-1", "SH-1", 0)))
-	ok(t, 1)(f.module.ReceiveCargo(ctx, f.receive("rcv-1", "L-1", "SH-1", 0, 4, api.ConditionGood, at)))
+	ok(t, 1)(f.module.ReceiveCargo(ctx, f.receive("rcv-1", "L-1", "SH-1", 0, 5, api.ConditionGood, at)))
 	ok(t, 2)(f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "measure-1", TenantID: f.tenant, ActorID: "ops-1",
-		LotID: "L-1", ExpectedRevision: 1, GrossWeight: kgm(200), Method: api.MethodScale, Evidence: evidence("measure-1", at), OccurredAt: at}))
+		LotID: "L-1", ExpectedRevision: 1, GrossWeight: kgm(250), Method: api.MethodScale, Evidence: evidence("measure-1", at), OccurredAt: at}))
 	f.tender(t, "X-1", "C-1", at)
 	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-1", "X-1", 2, "L-1", 3, at)))
 	tx, err := conn.Begin(ctx)
@@ -140,33 +141,52 @@ func TestALineLoadedBeforeV2139IsStatedOnceOnPostgres(t *testing.T) {
 		return api.RecordConditionChange{CommandID: id, TenantID: f.tenant, ActorID: "wh-1", LotID: "L-1", ExpectedRevision: revision, Packs: 1,
 			From: from, To: to, FoundAt: "WH-1", Evidence: evidence(id, at), OccurredAt: at}
 	}
-	// the one carton not loaded found wet: the lot holds two combinations, and the old line states none
+	// a carton not loaded found wet: the lot holds two combinations, and the old line states none
 	ok(t, 3)(f.module.RecordConditionChange(ctx, change("wet", 2, api.ConditionGood, "WET")))
-	if l := unstated(); len(l) != 1 || l[0].ExecutionID != "X-1" || l[0].LineNo != 1 || l[0].LivePacks != 3 || fmt.Sprint(l[0].Conditions) != "[GOOD WET]" {
+	if l := unstated(); len(l) != 1 || l[0].ExecutionID != "X-1" || l[0].LineNo != 1 || l[0].ConsolidationID != "C-1" || l[0].LivePacks != 3 || fmt.Sprint(l[0].Conditions) != "[GOOD WET]" {
 		t.Fatalf("the line to state: %+v", l)
 	}
-	if _, err = f.module.RecordConditionChange(ctx, change("wetter", 3, "WET", "DAMAGED+WET")); !errors.Is(err, api.ErrRejected) {
+	wet := f.load("load-wet", "X-1", 3, "L-1", 1, at)
+	wet.Condition = "WET"
+	ok(t, 4)(f.module.RecordCargoLoaded(ctx, wet)) // loading goes on as usual
+	if _, err = f.module.RecordConditionChange(ctx, change("damaged-early", 3, api.ConditionGood, api.ConditionDamaged)); !errors.Is(err, api.ErrRejected) ||
+		!strings.Contains(err.Error(), "state no combination") {
 		t.Fatalf("a change while loaded packs state no combination: %v", err)
 	}
 	state := func(id string, expected int64, condition string) api.StateLoadLineCondition {
 		return api.StateLoadLineCondition{CommandID: id, TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-1", ExpectedRevision: expected, LineNo: 1,
 			Condition: condition, OccurredAt: at}
 	}
-	if _, err = f.module.StateLoadLineCondition(ctx, state("state-wet", 3, "WET")); !errors.Is(err, api.ErrRejected) {
+	if _, err = f.module.StateLoadLineCondition(ctx, state("state-wet", 4, "WET")); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("3 live packs stated wet, the lot holding 1 so: %v", err)
 	}
-	ok(t, 4)(f.module.StateLoadLineCondition(ctx, state("state-good", 3, api.ConditionGood)))
-	if _, err = f.module.StateLoadLineCondition(ctx, state("state-again", 4, api.ConditionGood)); !errors.Is(err, api.ErrRejected) {
+	ok(t, 5)(f.module.StateLoadLineCondition(ctx, state("state-good", 4, api.ConditionGood)))
+	if _, err = f.module.StateLoadLineCondition(ctx, state("state-again", 5, api.ConditionGood)); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("stated twice: %v", err)
 	}
 	if l := unstated(); len(l) != 0 {
 		t.Fatalf("listed once stated: %+v", l)
 	}
-	if x, err := f.module.GetLoadExecution(ctx, api.GetLoadExecution{TenantID: f.tenant, ExecutionID: "X-1"}); err != nil || x.Lines[0].Condition != api.ConditionGood {
+	if x, err := f.module.GetLoadExecution(ctx, api.GetLoadExecution{TenantID: f.tenant, ExecutionID: "X-1"}); err != nil || x.Lines[0].Condition != api.ConditionGood ||
+		x.Lines[1].Condition != "WET" {
 		t.Fatalf("the line read back: %+v %v", x.Lines, err)
 	}
-	ok(t, 4)(f.module.RecordConditionChange(ctx, change("wetter", 3, "WET", "DAMAGED+WET")))
-	// past PHY: a second statement of the line; a statement beyond what the lot holds in its combination (an old line again)
+	ok(t, 4)(f.module.RecordConditionChange(ctx, change("damaged", 3, api.ConditionGood, api.ConditionDamaged)))
+	f.countsAgree(t, "L-1")
+	// past PHY: a second statement of the line; a statement beyond what the lot holds in its combination (the wet line
+	// made old too: 3 good held, 3 loaded so)
+	tx, err = conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err == nil {
+		_, err = tx.Exec(ctx, `UPDATE cargo_phy.load_line SET condition = NULL WHERE tenant_id = $1 AND execution_id = 'X-1' AND line_no = 2`, f.tenant)
+	}
+	if err = errors.Join(err, tx.Commit(ctx)); err != nil {
+		t.Fatalf("the wet line made old: %v", err)
+	}
+	f.refused(t, "a statement beyond what the lot holds in it", "23514", "lot_condition_loads",
+		`INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,stated_by,stated_at,entered_at) VALUES ($1,'X-1',2,'GOOD','x',now(),now())`)
 	f.refused(t, "a line stated twice", "23505", "load_line_condition_pkey",
 		`INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,stated_by,stated_at,entered_at) VALUES ($1,'X-1',1,'GOOD','x',now(),now())`)
 	f.refused(t, "a statement removed", "42501", "", `DELETE FROM cargo_phy.load_line_condition WHERE tenant_id=$1`)

@@ -404,8 +404,9 @@ func (m *Module) ListUnstatedLoadLines(ctx context.Context, q api.ListUnstatedLo
 	}
 	out := make([]api.UnstatedLoadLine, 0, len(list))
 	for _, x := range list {
-		l := api.UnstatedLoadLine{ExecutionID: string(x.ExecutionID), LineNo: x.LineNo, LotID: string(x.LotID), ShipmentID: string(x.ShipmentID),
-			LivePacks: x.LivePacks}
+		l := api.UnstatedLoadLine{ExecutionID: string(x.ExecutionID), LineNo: x.LineNo, ConsolidationID: string(x.ConsolidationID), LotID: string(x.LotID),
+			ShipmentID: string(x.ShipmentID),
+			LivePacks:  x.LivePacks}
 		for _, c := range x.Conditions {
 			l.Conditions = append(l.Conditions, string(c))
 		}

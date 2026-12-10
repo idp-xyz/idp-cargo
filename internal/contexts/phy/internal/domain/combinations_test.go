@@ -101,6 +101,21 @@ func TestALoadAndAChangeTakeFreePacksOfACombination(t *testing.T) {
 	if free, err := good.freeOf(ConditionGood, LotLoad{Packs: 3}); err != nil || free != 1 {
 		t.Fatalf("free of one combination: %d %v", free, err)
 	}
+	if _, err := good.loadCondition("", 2, LotLoad{Packs: 3}); !errors.Is(err, ErrConservation) {
+		t.Fatalf("2 good of 1 free, 3 loaded stating none: %v", err)
+	}
+	// with two held, loading goes on as usual (the twentieth decision, 3): a combination bound by its stated loads, the
+	// lot's whole count by all; a change of condition waits for the statement as a transfer does
+	unstated := LotLoad{Packs: 5, ByCondition: map[Condition]int64{ConditionWet: 1}}
+	if c, err := one.loadCondition(ConditionWet, 1, unstated); err != nil || c != ConditionWet {
+		t.Fatalf("the second wet while 4 loaded state none: %q %v", c, err)
+	}
+	if _, err := one.loadCondition(ConditionWet, 2, unstated); !errors.Is(err, ErrConservation) {
+		t.Fatalf("3 wet of 2: %v", err)
+	}
+	if _, err = one.RecordConditionChange(1, ConditionGood, ConditionWet, "WH-1", ev("PHOTO-8", at), unstated, "wh-1", at); !errors.Is(err, ErrConditionUnstated) {
+		t.Fatalf("a change while loaded packs state none: %v", err)
+	}
 	// a change of condition takes packs not loaded: of 6 good, 6 loaded
 	loaded := LotLoad{Packs: 6, ByCondition: map[Condition]int64{ConditionGood: 6}}
 	if _, err = one.RecordConditionChange(1, ConditionGood, ConditionWet, "WH-1", ev("PHOTO-9", at), loaded, "wh-1", at); !errors.Is(err, ErrConditionPacks) {

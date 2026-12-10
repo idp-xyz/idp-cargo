@@ -329,12 +329,13 @@ type ListUnstatedLoadLines struct {
 // UnstatedLoadLine is a row of ListUnstatedLoadLines: the line, its lot and shipment, its live packs, and the
 // combinations its lot holds packs in.
 type UnstatedLoadLine struct {
-	ExecutionID string
-	LineNo      int
-	LotID       string
-	ShipmentID  string
-	LivePacks   int64
-	Conditions  []string
+	ExecutionID     string
+	LineNo          int
+	ConsolidationID string
+	LotID           string
+	ShipmentID      string
+	LivePacks       int64
+	Conditions      []string
 }
 
 // ConsolMembershipQueries is ConsolMembership v1, which FUL reads (relationship 8).

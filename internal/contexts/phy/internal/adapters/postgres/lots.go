@@ -435,10 +435,11 @@ func (s LotStore) UnstatedLoadLines(ctx context.Context, tenant phy.TenantID, f 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `SELECT l.execution_id, l.line_no, l.lot_id, l.shipment_id,
+	rows, err := q.Query(ctx, `SELECT l.execution_id, l.line_no, l.consolidation_id, l.lot_id, l.shipment_id,
         l.packs - coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id=l.tenant_id AND r.execution_id=l.execution_id
           AND r.line_no=l.line_no), 0),
-        (SELECT array_agg(p.condition ORDER BY p.condition) FROM cargo_phy.lot_condition_packs(l.tenant_id, l.lot_id) p WHERE p.packs > 0)
+        (SELECT array_agg(p.condition ORDER BY array_position(ARRAY['GOOD','DAMAGED','OPENED','WET','DAMAGED+OPENED','DAMAGED+WET','OPENED+WET',
+          'DAMAGED+OPENED+WET'], p.condition)) FROM cargo_phy.lot_condition_packs(l.tenant_id, l.lot_id) p WHERE p.packs > 0)
       FROM cargo_phy.load_line l
       WHERE l.tenant_id=$1 AND l.condition IS NULL
         AND NOT EXISTS (SELECT 1 FROM cargo_phy.load_line_condition s WHERE s.tenant_id=l.tenant_id AND s.execution_id=l.execution_id AND s.line_no=l.line_no)
@@ -454,12 +455,13 @@ func (s LotStore) UnstatedLoadLines(ctx context.Context, tenant phy.TenantID, f 
 	var out []app.UnstatedLoadLine
 	for rows.Next() {
 		var x app.UnstatedLoadLine
-		var execution, lot, shipment string
+		var execution, consolidation, lot, shipment string
 		var conditions []string
-		if err = rows.Scan(&execution, &x.LineNo, &lot, &shipment, &x.LivePacks, &conditions); err != nil {
+		if err = rows.Scan(&execution, &x.LineNo, &consolidation, &lot, &shipment, &x.LivePacks, &conditions); err != nil {
 			return nil, err
 		}
-		x.ExecutionID, x.LotID, x.ShipmentID = phy.LoadExecutionID(execution), phy.CargoLotID(lot), phy.ShipmentID(shipment)
+		x.ExecutionID, x.ConsolidationID, x.LotID, x.ShipmentID = phy.LoadExecutionID(execution), phy.ConsolidationID(consolidation), phy.CargoLotID(lot),
+			phy.ShipmentID(shipment)
 		for _, c := range conditions {
 			x.Conditions = append(x.Conditions, phy.Condition(c))
 		}

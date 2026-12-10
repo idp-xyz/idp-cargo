@@ -217,12 +217,13 @@ type LotStore interface {
 // UnstatedLoadLine is a live load line loaded before V2.139 that states no combination, on a lot holding packs in two
 // or more: its lot takes no transfer until it is stated (the owner's twentieth decision, 3).
 type UnstatedLoadLine struct {
-	ExecutionID phy.LoadExecutionID
-	LineNo      int
-	LotID       phy.CargoLotID
-	ShipmentID  phy.ShipmentID
-	LivePacks   int64
-	Conditions  []phy.Condition
+	ExecutionID     phy.LoadExecutionID
+	LineNo          int
+	ConsolidationID phy.ConsolidationID
+	LotID           phy.CargoLotID
+	ShipmentID      phy.ShipmentID
+	LivePacks       int64
+	Conditions      []phy.Condition
 }
 
 // ConditionToSettle is a change of condition waiting for another person's review (Review) or, in effect and adding an
