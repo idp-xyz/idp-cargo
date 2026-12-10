@@ -495,7 +495,7 @@ func TestAHouseIsShortShippedInOneStepWithEveryContext(t *testing.T) {
 // in one step with 2 of them moving to SH-B2's lot, weighed at 100 kg. The transfer is the operation's own step: PHY
 // asks FUL for the operation the command names, finds its cut of SH-B and its new shipment done and this command issued
 // for the lot, and records the operation on the transfer; the new lot's line says the transfer took part of what the
-// source held (LT-3). A transfer of the same lot sent past the operation, naming it, is refused: its step is done.
+// source held (LT-3). A transfer of the same lot sent past the operation, naming it, is refused: the operation is done.
 func TestReceivedCartonsMoveWithAShortShipmentInOneStepWithEveryContext(t *testing.T) {
 	d := newOneStepDay(t, "one-step-short-received")
 	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
@@ -525,7 +525,7 @@ func TestReceivedCartonsMoveWithAShortShipmentInOneStepWithEveryContext(t *testi
 		ExpectedRevision: src.Revision, ToLotID: "L-B3", ToShipmentID: "SH-B2", Packs: 1, LabelReference: "LBL-X",
 		Weighing: &phyapi.Weighing{GrossWeight: kg(50), Method: phyapi.MethodScale, Evidence: d.evidence("SCALE-3", "W-X", 15)},
 		Evidence: d.evidence("WMS", "RELABEL-X", 15), OperationID: "OP-SHORT-RCV", OccurredAt: d.hours(15)})
-	if !errors.Is(err, phyapi.ErrRejected) || !strings.Contains(err.Error(), "no transfer of lot L-B issued as command past-the-operation") {
+	if !errors.Is(err, phyapi.ErrRejected) || !strings.Contains(err.Error(), "operation OP-SHORT-RCV: it is DONE") {
 		t.Fatalf("a second transfer naming the operation, past it: %v", err)
 	}
 	_, err = d.phy.TransferLotPacks(d.ctx, phyapi.TransferLotPacks{CommandID: "no-operation", TenantID: d.tenant, ActorID: "ops-1", LotID: "L-B",
