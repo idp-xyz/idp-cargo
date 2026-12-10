@@ -44,7 +44,8 @@ type LotTransferRequest struct {
 	ToLotID CargoLotID
 	Intent  LoadIntent
 	Packs   int64
-	// Damaged of the cartons that move are not in good condition, as DamagedCondition (DAMAGED when empty); DamagedStated
+	// Damaged of the cartons that move are not in good condition, as DamagedCondition, a combination the lot holds them in
+	// (since V2.138; empty: the lot's only combination not good, which it must name when it holds two); DamagedStated
 	// says the request states it, which it must when the source holds cartons not in good condition (N5).
 	Damaged          int64
 	DamagedCondition Condition
@@ -68,8 +69,16 @@ type LotTransferRequest struct {
 func TransferPacks(src *CargoLot, r LotTransferRequest, liveLoaded int64, by string, at time.Time) (*CargoLot, error) {
 	st, i, s := &src.state, r.Intent, r.SourceIntent
 	held := src.Holds()
-	if r.DamagedCondition == "" && r.Damaged > 0 {
-		r.DamagedCondition = ConditionDamaged
+	if r.DamagedCondition == "" && r.Damaged > 0 { // since V2.138: the lot's only combination not good, else it is named
+		var harmed []Condition
+		for _, c := range src.ConditionCounts() {
+			if c.Condition != ConditionGood {
+				harmed = append(harmed, c.Condition)
+			}
+		}
+		if len(harmed) == 1 {
+			r.DamagedCondition = harmed[0]
+		}
 	}
 	if r.PackageType == "" {
 		r.PackageType = st.Lines[0].PackageType

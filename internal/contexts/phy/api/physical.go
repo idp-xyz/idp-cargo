@@ -548,8 +548,10 @@ type TransferLotPacks struct {
 	ToLotID          string
 	ToShipmentID     string
 	Packs            int64
-	// DamagedPacks of the cartons that move are not in good condition, as DamagedCondition (DAMAGED when empty); it must
-	// be stated (0 included) when the lot holds cartons not in good condition (八.7d 1)
+	// DamagedPacks of the cartons that move are not in good condition, as DamagedCondition: since V2.138 a combination the
+	// lot holds them in (a transfer changes no condition), empty for the lot's only one not good. It must be stated (0
+	// included) when the lot holds cartons not in good condition (八.7d 1). Until V2.139 the cartons not good that move
+	// are of one combination: a lot holding two moves them once transfers take a count per combination.
 	DamagedPacks     *int64
 	DamagedCondition string
 	PackageType      string // empty: the type of the lot's first line

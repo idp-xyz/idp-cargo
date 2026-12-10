@@ -116,6 +116,33 @@ func TestChangesOfConditionOnPostgres(t *testing.T) {
 		`UPDATE cargo_phy.lot_condition_change SET claim_decision='NO_CLAIM',claim_reference=NULL,claim_note='x' WHERE tenant_id=$1 AND change_no=1`)
 	f.refused(t, "a change rewritten", "42501", "", `UPDATE cargo_phy.lot_condition_change SET packs=1 WHERE tenant_id=$1 AND change_no=1`)
 	f.refused(t, "a change removed", "42501", "", `DELETE FROM cargo_phy.lot_condition_change WHERE tenant_id=$1`)
+	// the V2.138 review, L1: the rules without a raw write before
+	f.refused(t, "evidence after the change", "23514", "lot_condition_change_evidence_time",
+		`INSERT INTO cargo_phy.lot_condition_change (tenant_id,lot_id,change_no,packs,from_condition,to_condition,found_at,evidence_source,
+            evidence_reference,evidence_occurred_at,recorded_by,recorded_at,entered_at) VALUES ($1,'L-1',3,1,'GOOD','OPENED','x','WMS','R-1',
+            now() + interval '1 hour','x',now(),now())`)
+	// a confirmation after another change took the packs: the lot holds 1 damaged and wet carton; change 3 (dried) waits,
+	// change 4 takes the carton to DAMAGED+OPENED+WET, then change 3 is confirmed
+	f.refused(t, "a confirmation of packs no longer held", "23514", "lot_condition_packs", insert(3, 1, "DAMAGED+WET", "DAMAGED", "", ""),
+		insert(4, 1, "DAMAGED+WET", "DAMAGED+OPENED+WET", "", ""),
+		`UPDATE cargo_phy.lot_condition_change SET reviewed_by='y',reviewed_at=now(),review_entered_at=now(),rejected=false WHERE tenant_id=$1 AND change_no=3`)
+	// a transfer of a combination the lot does not hold, the lot's packs whole
+	f.refused(t, "a transfer of a combination not held", "23514", "lot_condition_packs",
+		`INSERT INTO cargo_phy.lot_transfer (tenant_id,lot_id,transfer_no,to_lot_id,to_shipment_id,packs,label_reference,evidence_source,evidence_reference,
+            evidence_occurred_at,transferred_by,transferred_at,entered_at,damaged_packs,damaged_condition,package_type,receipt_lines)
+            VALUES ($1,'L-1',1,'L-1B','SH-1B',1,'LBL-1','WMS','R-1',now(),'x',now(),now(),1,'DAMAGED','CT',3)`)
+	closeLot := `UPDATE cargo_phy.cargo_lot SET state='CLOSED',closed_by='x',closed_at=now(),closed_entered_at=now(),revision=revision+1
+        WHERE tenant_id=$1 AND lot_id='L-1'`
+	f.refused(t, "a change of a closed lot", "23514", "lot_condition_change_open_lot", closeLot, insert(3, 1, "GOOD", "OPENED", "", ""))
+	f.refused(t, "a confirmation on a closed lot", "23514", "lot_condition_change_open_lot", insert(3, 1, "WET", "GOOD", "", ""), closeLot,
+		`UPDATE cargo_phy.lot_condition_change SET reviewed_by='y',reviewed_at=now(),review_entered_at=now(),rejected=false WHERE tenant_id=$1 AND change_no=3`)
+	f.refused(t, "a claim before its review", "23514", "lot_condition_change_claim", insert(3, 1, "WET", "DAMAGED", "", ""),
+		`UPDATE cargo_phy.lot_condition_change SET reviewed_by='y',reviewed_at=now() + interval '1 hour',review_entered_at=now(),rejected=false
+            WHERE tenant_id=$1 AND change_no=3`,
+		`UPDATE cargo_phy.lot_condition_change SET claim_decision='NO_CLAIM',claim_note='x',claim_by='y',claim_at=now(),claim_entered_at=now()
+            WHERE tenant_id=$1 AND change_no=3`)
+	f.refused(t, "a review by the recorder, spaced", "23514", "lot_condition_change_reviewer", insert(3, 1, "WET", "GOOD", "", ""),
+		`UPDATE cargo_phy.lot_condition_change SET reviewed_by='x ',reviewed_at=now(),review_entered_at=now(),rejected=false WHERE tenant_id=$1 AND change_no=3`)
 	if err := f.rawTx(t, insert(3, 1, "GOOD", "OPENED", "", "")); err != nil {
 		t.Fatalf("a change as PHY writes it: %v", err)
 	}

@@ -699,7 +699,7 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 			t := ToDo{Module: "PHY", ConsolidationID: consolidation, ShipmentID: c.ShipmentID, Subject: fmt.Sprintf("%s/%d", c.LotID, c.ChangeNo),
 				Since: c.RecordedAt, Role: RoleOps}
 			if c.Awaiting == phyapi.AwaitingConditionReview {
-				t.Kind, t.Role = "CONDITION_REVIEW", RoleWarehouse
+				t.Kind = "CONDITION_REVIEW" // the operators' list: another person than the warehouse that usually records it
 				t.Why = fmt.Sprintf("%d packs %s recorded as %s by %s, found at %s: another person confirms or rejects it", c.Packs, c.From, c.To,
 					c.RecordedBy, c.FoundAt)
 				t.Where = fmt.Sprintf("POST /v1/cargo-lots/%s/condition-changes/%d/review", c.LotID, c.ChangeNo)

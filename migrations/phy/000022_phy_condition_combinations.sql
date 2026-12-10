@@ -11,6 +11,26 @@
 --     that adds an anomaly takes one claim decision (CLAIM with the claim's reference, or NO_CLAIM with the reason).
 -- 000001 through 000021 are unchanged.
 
+-- Before anything: a transfer written before V2.138 named one condition for all the packs it moved that were not good
+-- (DAMAGED when none was given), whatever the lot held. Counted by combination, such a lot could hold fewer than no packs
+-- of one. No row is changed to guess the true combination: the migration stops, naming the lots, for a person to decide
+-- (the V2.138 review, H1).
+DO $guard$
+DECLARE
+  short text;
+BEGIN
+  SELECT string_agg(DISTINCT s.tenant_id || '/' || s.lot_id || ' ' || s.c || ' ' || s.n, '; ') INTO short
+  FROM (SELECT tenant_id, lot_id, c, sum(n) AS n FROM (
+          SELECT l.tenant_id, l.lot_id, l.condition AS c, l.packs AS n FROM cargo_phy.receipt_line l
+          UNION ALL SELECT x.tenant_id, x.lot_id, 'GOOD', -(x.packs - x.damaged_packs) FROM cargo_phy.lot_transfer x
+          UNION ALL SELECT x.tenant_id, x.lot_id, x.damaged_condition, -x.damaged_packs FROM cargo_phy.lot_transfer x WHERE x.damaged_packs > 0) u
+        GROUP BY tenant_id, lot_id, c HAVING sum(n) < 0) s;
+  IF short IS NOT NULL THEN
+    RAISE EXCEPTION 'cargo_phy: lots whose transfers moved packs in a condition they did not hold, to be decided before 000022: %', short
+      USING ERRCODE = 'check_violation';
+  END IF;
+END $guard$;
+
 CREATE FUNCTION cargo_phy.condition_valid(c text) RETURNS boolean LANGUAGE sql IMMUTABLE AS $fn$
   SELECT c IN ('GOOD','DAMAGED','OPENED','WET','DAMAGED+OPENED','DAMAGED+WET','OPENED+WET','DAMAGED+OPENED+WET')
 $fn$;
@@ -59,12 +79,12 @@ CREATE TABLE cargo_phy.lot_condition_change (
  CONSTRAINT lot_condition_change_review CHECK ((reviewed_at IS NULL) = (reviewed_by IS NULL) AND (reviewed_at IS NULL) = (review_entered_at IS NULL)
    AND (reviewed_at IS NULL) = (rejected IS NULL) AND (reviewed_at IS NULL OR (needs_review AND reviewed_at >= recorded_at))
    AND (rejected IS NOT TRUE OR review_note IS NOT NULL) AND (review_note IS NULL OR reviewed_at IS NOT NULL)),
- CONSTRAINT lot_condition_change_reviewer CHECK (reviewed_by IS DISTINCT FROM recorded_by),
+ CONSTRAINT lot_condition_change_reviewer CHECK (btrim(reviewed_by) IS DISTINCT FROM btrim(recorded_by)),
  -- a claim decision: on a change in effect that adds an anomaly; CLAIM with its reference, NO_CLAIM with the reason
  CONSTRAINT lot_condition_change_claim CHECK ((claim_at IS NULL) = (claim_decision IS NULL) AND (claim_at IS NULL) = (claim_by IS NULL)
    AND (claim_at IS NULL) = (claim_entered_at IS NULL)
    AND (claim_decision IS NULL OR (cargo_phy.condition_removes(to_condition, from_condition)
-     AND (NOT needs_review OR rejected IS FALSE) AND claim_at >= recorded_at))
+     AND (NOT needs_review OR rejected IS FALSE) AND claim_at >= recorded_at AND (NOT needs_review OR claim_at >= reviewed_at)))
    AND (claim_decision IS DISTINCT FROM 'CLAIM' OR claim_reference IS NOT NULL)
    AND (claim_decision IS DISTINCT FROM 'NO_CLAIM' OR (claim_reference IS NULL AND claim_note IS NOT NULL))
    AND (claim_decision IS NOT NULL OR (claim_reference IS NULL AND claim_note IS NULL)))

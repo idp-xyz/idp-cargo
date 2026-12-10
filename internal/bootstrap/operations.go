@@ -275,8 +275,9 @@ type SplitHouseInOneStep struct {
 	// expects. In a consolidation that plans ULDs the pieces that move are received ones up to what the lot holds free,
 	// the rest short ones up to what the house is short.
 	ReceivedPacksMoving int64
-	// ReceivedDamaged of the received pieces that move are not in good condition, as ReceivedDamagedCondition (DAMAGED
-	// when empty); stated (0 included) when the lot holds such cartons (八.7d 1)
+	// ReceivedDamaged of the received pieces that move are not in good condition, as ReceivedDamagedCondition (since V2.138
+	// a combination the lot holds them in; empty: its only one not good); stated (0 included) when the lot holds such
+	// cartons (八.7d 1)
 	ReceivedDamaged          *int64
 	ReceivedDamagedCondition string
 	ReceivedPackageType      string // empty: the lot's first line's

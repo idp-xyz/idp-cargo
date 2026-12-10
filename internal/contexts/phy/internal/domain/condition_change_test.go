@@ -198,3 +198,46 @@ func TestAChangeOfConditionAddsAtOnceAndTakesAwayOnceReviewed(t *testing.T) {
 		t.Fatal("a combination below zero restored")
 	}
 }
+
+// The V2.138 review, L3: a transfer that names no condition for its cartons not good takes the lot's only combination not
+// good (WET here, where DAMAGED was taken before V2.138); a lot holding two must name one (until V2.139 a transfer moves
+// those of one combination: M1).
+func TestATransferTakesTheLotsOnlyCombinationNotGood(t *testing.T) {
+	at := t0.Add(time.Hour)
+	i := intent("SH-1", 1)
+	i.Scope.Packs, i.Scope.GrossWeight = 20, kg(1000)
+	src, err := ReceiveCargo("T", "L-1", warehouse, i, cartons(16, ConditionGood, at), "ops", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = src.Receive(cartons(2, ConditionWet, at), "ops", at); err != nil {
+		t.Fatal(err)
+	}
+	move := at.Add(time.Hour)
+	w := scale(100, move)
+	r := moving(2, &w, move)
+	r.Damaged, r.DamagedStated = 1, true
+	dst, err := TransferPacks(src, r, 0, "ops", move)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := dst.State().Lines; len(l) != 2 || l[1].Condition != ConditionWet || l[1].Packs != 1 {
+		t.Fatalf("the moved wet carton: %+v", l)
+	}
+	// another lot holding WET and DAMAGED: the transfer names one
+	two, err := ReceiveCargo("T", "L-3", warehouse, i, cartons(16, ConditionGood, at), "ops", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = errors.Join(two.Receive(cartons(1, ConditionWet, at), "ops", at), two.Receive(cartons(1, ConditionDamaged, at), "ops", at)); err != nil {
+		t.Fatal(err)
+	}
+	r.ToLotID = "L-4"
+	if _, err = TransferPacks(two, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
+		t.Fatalf("no combination named of two: %v", err)
+	}
+	r.DamagedCondition = ConditionDamaged
+	if _, err = TransferPacks(two, r, 0, "ops", move); err != nil {
+		t.Fatalf("named: %v", err)
+	}
+}
