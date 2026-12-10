@@ -214,4 +214,22 @@ func TestALineLoadedBeforeV2139IsStatedOnceOnPostgres(t *testing.T) {
             evidence_occurred_at,recorded_by,recorded_at,entered_at) VALUES ($1,'L-1',4,2,'DAMAGED','GOOD','WH-1','WMS','RAW',now(),'wh-1',now(),now())`,
 		`UPDATE cargo_phy.lot_condition_change SET reviewed_by='y',reviewed_at=now(),review_entered_at=now(),rejected=false WHERE tenant_id=$1 AND change_no=4`)
 	f.refused(t, "a statement removed", "42501", "", `DELETE FROM cargo_phy.load_line_condition WHERE tenant_id=$1`)
+	// the wet line, now stating none, is listed while its lot is open, and not once it is closed: a closed lot takes no
+	// transfer (written so by the migrator; the upgrade's data held 56 such closed lots)
+	if l := unstated(); len(l) != 1 || l[0].LineNo != 2 {
+		t.Fatalf("the wet line to state: %+v", l)
+	}
+	if tx, err = conn.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err == nil {
+		_, err = tx.Exec(ctx, `UPDATE cargo_phy.cargo_lot SET state = 'CLOSED', closed_by = 'ops-1', closed_at = now(), closed_entered_at = now()
+            WHERE tenant_id = $1 AND lot_id = 'L-1'`, f.tenant)
+	}
+	if err = errors.Join(err, tx.Commit(ctx)); err != nil {
+		t.Fatalf("the lot closed: %v", err)
+	}
+	if l := unstated(); len(l) != 0 {
+		t.Fatalf("a closed lot's line listed: %+v", l)
+	}
 }

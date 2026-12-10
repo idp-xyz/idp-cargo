@@ -447,6 +447,8 @@ func (s LotStore) UnstatedLoadLines(ctx context.Context, tenant phy.TenantID, f 
         AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id=l.tenant_id AND r.execution_id=l.execution_id
           AND r.line_no=l.line_no), 0)
         AND (SELECT count(*) FROM cargo_phy.lot_condition_packs(l.tenant_id, l.lot_id) p WHERE p.packs > 0) > 1
+        -- a closed lot takes no transfer: its old lines are not to be stated
+        AND EXISTS (SELECT 1 FROM cargo_phy.cargo_lot c WHERE c.tenant_id=l.tenant_id AND c.lot_id=l.lot_id AND c.state <> 'CLOSED')
       ORDER BY l.execution_id, l.line_no LIMIT $4`, string(tenant), string(f.ShipmentID), string(f.ConsolidationID), f.Limit)
 	if err != nil {
 		return nil, err
