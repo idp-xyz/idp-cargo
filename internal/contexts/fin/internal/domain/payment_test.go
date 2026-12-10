@@ -141,11 +141,11 @@ func TestPaidInvoiceIsNotCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.SetPaid(10_000)
-	if err := c.Cancel("withdrawn", []AccrualTarget{job}, "ap-1", hour(6)); !errors.Is(err, ErrInvoicePaid) {
+	if err := c.Cancel("withdrawn", CancelDataCorrection, CorrectionDocument{}, []AccrualTarget{job}, "ap-1", hour(6)); !errors.Is(err, ErrInvoicePaid) {
 		t.Fatalf("a paid invoice cancelled: %v", err)
 	}
 	c.SetPaid(0)
-	if err := c.Cancel("withdrawn", []AccrualTarget{job}, "ap-1", hour(6)); err != nil {
+	if err := c.Cancel("withdrawn", CancelDataCorrection, CorrectionDocument{}, []AccrualTarget{job}, "ap-1", hour(6)); err != nil {
 		t.Fatal(err)
 	}
 }

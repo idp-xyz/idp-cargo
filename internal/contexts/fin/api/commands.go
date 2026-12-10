@@ -193,6 +193,9 @@ type ReviseChargeSide struct {
 	Value               ChargeSide
 	Reason              string
 	OccurredAt          time.Time
+	// DataCorrection (since V2.137) states that a cost side's revision corrects our own entry; otherwise FIN names the change
+	// by its amount and currency (AMOUNT_INCREASE, AMOUNT_DECREASE, AMOUNT_UNCHANGED, CURRENCY_CHANGE).
+	DataCorrection bool `json:",omitempty"`
 }
 
 // CancelFreightJob cancels an open job with a reason, such as a cancelled shipment; its applied quotes become free
@@ -569,9 +572,12 @@ type ReviseConsolCost struct {
 	MoveToLoadUnit bool `json:",omitempty"`
 	LoadUnitNo     int  `json:",omitempty"`
 	Loose          bool `json:",omitempty"` // with MoveToLoadUnit, to the loose cargo (since V2.131)
-	// CreditVoucher (since V2.132) is the carrier's credit note: required to lower an air consolidation's line of a ULD or of
-	// its loose cargo once apportioned (验收标准 八.10a 3).
+	// CreditVoucher (since V2.132) is the carrier's credit note. Since V2.137 (the owner's seventeenth decision) no carrier's
+	// document is asked before the carrier's invoice; it is kept as a reference when given.
 	CreditVoucher string `json:",omitempty"`
+	// DataCorrection (since V2.137) states that the revision corrects our own entry; otherwise FIN names the change by its
+	// amount and currency (AMOUNT_INCREASE, AMOUNT_DECREASE, AMOUNT_UNCHANGED, CURRENCY_CHANGE).
+	DataCorrection bool `json:",omitempty"`
 }
 
 // ManualShare is a hand-given share of one house shipment, in the line's currency.
@@ -969,6 +975,8 @@ type Commands interface {
 	CancelCreditorInvoice(ctx context.Context, cmd CancelCreditorInvoice) (Receipt, error)
 	ReleaseJobAccrual(ctx context.Context, cmd ReleaseJobAccrual) (Receipt, error)
 	ReleasePoolAccrual(ctx context.Context, cmd ReleasePoolAccrual) (Receipt, error)
+	RequestPoolAccrualRelease(ctx context.Context, cmd RequestPoolAccrualRelease) (Receipt, error)
+	ConfirmPoolAccrualRelease(ctx context.Context, cmd ConfirmPoolAccrualRelease) (Receipt, error)
 	CloseConsolCostPool(ctx context.Context, cmd CloseConsolCostPool) (Receipt, error)
 	ReopenConsolCostPool(ctx context.Context, cmd ReopenConsolCostPool) (Receipt, error)
 	RecordCreditorPayment(ctx context.Context, cmd RecordCreditorPayment) (Receipt, error)
@@ -1034,6 +1042,8 @@ const (
 	ActionCancelCreditorInvoice         = "CancelCreditorInvoice"
 	ActionReleaseJobAccrual             = "ReleaseJobAccrual"
 	ActionReleasePoolAccrual            = "ReleasePoolAccrual"
+	ActionRequestPoolAccrualRelease     = "RequestPoolAccrualRelease" // since V2.137
+	ActionConfirmPoolAccrualRelease     = "ConfirmPoolAccrualRelease" // since V2.137
 	ActionCloseConsolCostPool           = "CloseConsolCostPool"
 	ActionReopenConsolCostPool          = "ReopenConsolCostPool"
 

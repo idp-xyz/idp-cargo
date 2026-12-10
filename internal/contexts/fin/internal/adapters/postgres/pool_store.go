@@ -58,6 +58,8 @@ type (
 		LoadUnitNo       *int      `json:"load_unit_no"` // since V2.104; NULL is the whole consolidation
 		Loose            bool      `json:"loose"`        // since V2.131
 		CreditVoucher    *string   `json:"credit_voucher"`
+		ChangeType       *string   `json:"change_type"`        // since V2.137
+		ReleaseRequestNo *int      `json:"release_request_no"` // since V2.137
 	}
 	apportionmentRow struct {
 		No            int       `json:"apportionment_no"`
@@ -139,6 +141,19 @@ type (
 		InUnit     *bool  `json:"in_unit,omitempty"`    // since V2.104, on a line of one container
 		LeftTo     []int  `json:"left_to_units"`        // since V2.104: a house that changed container (null for every other share)
 	}
+	releaseRequestRow struct { // since V2.137
+		No               int        `json:"request_no"`
+		LineNo           int        `json:"line_no"`
+		LineVersion      int        `json:"line_version"`
+		Reason           string     `json:"reason"`
+		CreditVoucher    *string    `json:"credit_voucher"`
+		RequestedBy      string     `json:"requested_by"`
+		RequestedAt      time.Time  `json:"requested_at"`
+		EnteredAt        time.Time  `json:"entered_at"`
+		ConfirmedBy      *string    `json:"confirmed_by"`
+		ConfirmedAt      *time.Time `json:"confirmed_at"`
+		ConfirmEnteredAt *time.Time `json:"confirm_entered_at"`
+	}
 	closureRow struct {
 		No              int        `json:"closure_no"`
 		By              string     `json:"closed_by"`
@@ -176,7 +191,7 @@ func poolChildren() string {
 		children("pool_apportionment", key, "c.apportionment_no") + `,` + children("pool_apportionment_preview", key, "c.preview_no") + `,` + children("pool_apportionment_line", key, "c.apportionment_no, c.line_no") + `,` +
 		children("pool_apportionment_share", key, "c.apportionment_no, c.line_no, c.share_no") + `,` +
 		children("pool_apportionment_attribution", key, "c.apportionment_no, c.line_no, c.shipment_id") + `,` +
-		children("consol_cost_pool_closure", key, "c.closure_no") + `,` + measureRules
+		children("consol_cost_pool_closure", key, "c.closure_no") + `,` + children("pool_cost_release_request", key, "c.request_no") + `,` + measureRules
 }
 
 // measureRules are the reference data's measure rules (since V2.118), read with the pool in its transaction: the rules
@@ -215,9 +230,9 @@ func scanPool(row pgx.Row, tenant fin.TenantID) (*fin.ConsolCostPool, int64, err
 	st := fin.PoolState{TenantID: tenant}
 	var currency string
 	var revision int64
-	var lines, versions, apportionments, previews, apportionedLines, shares, attributions, closures, rules []byte
+	var lines, versions, apportionments, previews, apportionedLines, shares, attributions, closures, requests, rules []byte
 	err := row.Scan(&st.PoolID, &st.ConsolidationID, &st.LegalEntityID, &st.Mode, &currency, &st.BookCode, &st.State, &st.OpenedBy, &st.OpenedAt,
-		&st.EnteredAt, &revision, &lines, &versions, &apportionments, &previews, &apportionedLines, &shares, &attributions, &closures, &rules)
+		&st.EnteredAt, &revision, &lines, &versions, &apportionments, &previews, &apportionedLines, &shares, &attributions, &closures, &requests, &rules)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -234,9 +249,16 @@ func scanPool(row pgx.Row, tenant fin.TenantID) (*fin.ConsolCostPool, int64, err
 	var sr []shareRow
 	var xr []attributionRow
 	var cr []closureRow
+	var rr []releaseRequestRow
 	if err = errors.Join(json.Unmarshal(lines, &lr), json.Unmarshal(versions, &vr), json.Unmarshal(apportionments, &ar),
-		json.Unmarshal(previews, &pr), json.Unmarshal(apportionedLines, &alr), json.Unmarshal(shares, &sr), json.Unmarshal(attributions, &xr), json.Unmarshal(closures, &cr)); err != nil {
+		json.Unmarshal(previews, &pr), json.Unmarshal(apportionedLines, &alr), json.Unmarshal(shares, &sr), json.Unmarshal(attributions, &xr), json.Unmarshal(closures, &cr),
+		json.Unmarshal(requests, &rr)); err != nil {
 		return nil, 0, err
+	}
+	for _, r := range rr {
+		st.ReleaseRequests = append(st.ReleaseRequests, fin.ReleaseRequest{No: r.No, LineNo: r.LineNo, LineVersion: r.LineVersion, Reason: r.Reason,
+			CreditVoucher: deref(r.CreditVoucher), RequestedBy: r.RequestedBy, RequestedAt: utc(r.RequestedAt), EnteredAt: utc(r.EnteredAt),
+			ConfirmedBy: deref(r.ConfirmedBy), ConfirmedAt: utc(deref(r.ConfirmedAt)), ConfirmEnteredAt: utc(deref(r.ConfirmEnteredAt))})
 	}
 	for _, c := range cr {
 		st.Closures = append(st.Closures, fin.PoolClosure{No: c.No, By: c.By, At: utc(c.At), EnteredAt: utc(c.EnteredAt), ReopenedBy: deref(c.ReopenedBy),
@@ -260,7 +282,7 @@ func scanPool(row pgx.Row, tenant fin.TenantID) (*fin.ConsolCostPool, int64, err
 			CreditorRevision: v.CreditorRevision, Amount: kernel.Money{Currency: kernel.CurrencyCode(v.Currency), Minor: v.Amount}, Local: v.Local,
 			FX: fxOf(v.RateEntryNo, v.RateType, v.Rate, v.Scale, v.FromDigits, v.ToDigits, v.RateSource), Status: v.Status, Reason: deref(v.Reason),
 			By: v.By, At: utc(v.At), EnteredAt: utc(v.EnteredAt), LoadUnitNo: deref(v.LoadUnitNo), Loose: v.Loose,
-			CreditVoucher: deref(v.CreditVoucher)})
+			CreditVoucher: deref(v.CreditVoucher), ChangeType: deref(v.ChangeType), ReleaseRequestNo: deref(v.ReleaseRequestNo)})
 	}
 	for _, a := range ar {
 		st.Apportionments = append(st.Apportionments, fin.Apportionment{No: a.No, BasisRevision: a.BasisRevision, Stage: a.Stage, By: a.By, At: utc(a.At),
@@ -514,6 +536,21 @@ func writePool(ctx context.Context, q bentopg.Executor, p *fin.ConsolCostPool) e
 			return err
 		}
 	}
+	// release requests (since V2.137) before the versions: a release version reads the request it answers, confirmed
+	requests, confirmed := p.AddedReleaseRequests()
+	for _, r := range requests {
+		if err := exec(`INSERT INTO cargo_fin.pool_cost_release_request (tenant_id,pool_id,request_no,line_no,line_version,reason,credit_voucher,requested_by,
+            requested_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, r.No, r.LineNo, r.LineVersion, r.Reason, orNull(r.CreditVoucher), r.RequestedBy,
+			r.RequestedAt, r.EnteredAt); err != nil {
+			return err
+		}
+	}
+	for _, r := range confirmed {
+		if err := exec(`UPDATE cargo_fin.pool_cost_release_request SET confirmed_by=$4,confirmed_at=$5,confirm_entered_at=$6
+            WHERE tenant_id=$1 AND pool_id=$2 AND request_no=$3`, r.No, r.ConfirmedBy, r.ConfirmedAt, r.ConfirmEnteredAt); err != nil {
+			return err
+		}
+	}
 	for i, v := range versions {
 		args := append([]any{lineOf[i], v.No, orNull(v.CreditorPartyID), v.CreditorRevision, string(v.Amount.Currency), v.Amount.Minor, v.Local},
 			fxArgs(v.FX)...)
@@ -521,10 +558,12 @@ func writePool(ctx context.Context, q bentopg.Executor, p *fin.ConsolCostPool) e
 		if v.LoadUnitNo > 0 {
 			unitNo = v.LoadUnitNo
 		}
-		args = append(args, v.Status, orNull(v.Reason), v.By, v.At, v.EnteredAt, unitNo, v.Loose, orNull(v.CreditVoucher))
+		args = append(args, v.Status, orNull(v.Reason), v.By, v.At, v.EnteredAt, unitNo, v.Loose, orNull(v.CreditVoucher), orNull(v.ChangeType),
+			orNull(v.ReleaseRequestNo))
 		if err := exec(`INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,creditor_party_id,creditor_revision,currency,
             amount_minor,local_minor,rate_entry_no,rate_type,rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at,load_unit_no,
-            loose,credit_voucher) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`, args...); err != nil {
+            loose,credit_voucher,change_type,release_request_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,
+            $26)`, args...); err != nil {
 			return err
 		}
 	}

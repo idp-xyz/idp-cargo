@@ -58,6 +58,7 @@ type SideVersion struct {
 	InvoiceID     string
 	InvoiceLineNo int
 	ConvertedAt   time.Time // when its rate was applied, for an estimate a credit note returned at its earlier conversion; zero otherwise
+	ChangeType    string    // a cost side's change from the version before (V2.137); empty for a first version, a sell side, and before
 	By            string
 	At            time.Time
 	EnteredAt     time.Time
@@ -394,6 +395,12 @@ func (j *FreightJob) RecordLine(code, description string, sell, cost *SideInput,
 // ReviseSide writes the next version of a line's sell or cost side with a reason; expected version 0 adds the
 // side a line lacks. A sell side stays non-negative unless the line is a quote's discount.
 func (j *FreightJob) ReviseSide(lineNo int, side string, expected int, in SideInput, reason string, conv Converter, by string, at time.Time) error {
+	return j.ReviseSideAs(lineNo, side, expected, in, reason, false, conv, by, at)
+}
+
+// ReviseSideAs is ReviseSide stating whether a cost side's revision corrects our own entry (DATA_CORRECTION; V2.137).
+func (j *FreightJob) ReviseSideAs(lineNo int, side string, expected int, in SideInput, reason string, correction bool, conv Converter, by string,
+	at time.Time) error {
 	if err := j.open(by, at); err != nil {
 		return err
 	}
@@ -432,6 +439,12 @@ func (j *FreightJob) ReviseSide(lineNo int, side string, expected int, in SideIn
 	if err != nil {
 		return err
 	}
+	switch {
+	case correction && (side != SideCost || len(*versions) == 0):
+		return fmt.Errorf("%w: a data correction is stated only on a cost side's revision, correcting its version before", ErrInvalid)
+	case side == SideCost && len(*versions) > 0: // a first cost version names no change
+		v.ChangeType = changeType((*versions)[len(*versions)-1].Amount, in.Amount, correction)
+	}
 	*versions = append(*versions, v)
 	j.recordLine(eventSideRevised, at, lineNo, side, v.No)
 	return nil
@@ -456,7 +469,7 @@ func (j *FreightJob) ReleaseCost(lineNo, expected int, reason string, by string,
 	}
 	last := line.Cost[len(line.Cost)-1]
 	v := SideVersion{Side: SideCost, No: expected + 1, PartyID: last.PartyID, PartyRevision: last.PartyRevision,
-		Amount: kernel.Money{Currency: last.Amount.Currency}, Status: StatusReleased, Reason: reason, By: by, At: at.UTC()}
+		Amount: kernel.Money{Currency: last.Amount.Currency}, Status: StatusReleased, Reason: reason, By: by, At: at.UTC(), ChangeType: ChangeCancellation}
 	line.Cost = append(line.Cost, v)
 	j.recordLine(eventAccrualReleased, at, lineNo, SideCost, v.No)
 	return nil

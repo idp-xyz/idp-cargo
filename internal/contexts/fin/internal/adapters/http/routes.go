@@ -142,6 +142,10 @@ func registerPoolsAndSettings(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, cmd(pool+"/costs", "RecordConsolCost", "Record a cost line (of the consolidation or one container)"), s.RecordConsolCost)
 	httpapi.Command(r, k, cmd(pool+"/costs/{line_no}/revise", "ReviseConsolCost", "Revise a cost line, with a reason"), s.ReviseConsolCost)
 	httpapi.Command(r, k, cmd(pool+"/costs/{line_no}/release-accrual", "ReleasePoolAccrual", "Release a line's accrual"), s.ReleasePoolAccrual)
+	httpapi.Command(r, k, cmd(pool+"/costs/{line_no}/release-requests", "RequestPoolAccrualRelease",
+		"Ask for a line's release for another finance user to confirm (an apportioned ULD or loose line with no cargo left)"), s.RequestPoolAccrualRelease)
+	httpapi.Command(r, k, cmd(pool+"/release-requests/{request_no}/confirm", "ConfirmPoolAccrualRelease",
+		"Confirm a release another finance user asked for"), s.ConfirmPoolAccrualRelease)
 	httpapi.Command(r, k, cmd(pool+"/previews", "PreviewConsolCostApportionment", "Preview an apportionment of lines"), s.PreviewConsolCostApportionment)
 	httpapi.Query(r, k, cost(read(pool+"/previews/{preview_no}/effect", "GetConsolCostPreviewEffect", "What a preview would change: fin:ReadProfit")), s.GetConsolCostPreviewEffect)
 	httpapi.Command(r, k, cmd(pool+"/previews/{preview_no}/submit", "SubmitConsolCostApportionment", "Submit a preview (by another person when the settings ask it)"), s.SubmitConsolCostApportionment)

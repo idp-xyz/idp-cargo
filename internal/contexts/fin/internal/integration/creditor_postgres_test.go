@@ -306,10 +306,15 @@ func TestCreditorInvoicesOnPostgres(t *testing.T) {
 		ExpectedRevision: a.pool("P-1").Revision, Reason: "MU withdrew its second invoice", OccurredAt: a.hours(11)}))
 	a.must(f.module.DisputeCreditorInvoice(ctx, dispute("dispute-mu2-again", "CI-MU-2", 11)))
 	_, err = f.module.CancelCreditorInvoice(ctx, api.CancelCreditorInvoice{CommandID: "cancel-mu1", TenantID: f.tenant, ActorID: "ap-1", InvoiceID: "CI-MU-1",
-		ExpectedRevision: a.invoice("CI-MU-1").Revision, Reason: "x", OccurredAt: a.hours(11)})
+		ExpectedRevision: a.invoice("CI-MU-1").Revision, Reason: "x", OccurredAt: a.hours(11), Kind: api.CancelDataCorrection})
 	a.rejected("a matched invoice cancelled", err, "dispute")
 	a.must(f.module.CancelCreditorInvoice(ctx, api.CancelCreditorInvoice{CommandID: "cancel-mu2", TenantID: f.tenant, ActorID: "ap-1", InvoiceID: "CI-MU-2",
-		ExpectedRevision: a.invoice("CI-MU-2").Revision, Reason: "withdrawn by MU", OccurredAt: a.hours(11)}))
+		ExpectedRevision: a.invoice("CI-MU-2").Revision, Reason: "withdrawn by MU", OccurredAt: a.hours(11), Kind: api.CancelCarrierCorrection,
+		Correction: &api.CorrectionDocument{Kind: api.CorrectionCreditNote, Number: "MU-CN-2"}}))
+	if v := a.invoice("CI-MU-2"); v.State != api.CreditorCancelled || v.CancelKind != api.CancelCarrierCorrection || v.Correction == nil ||
+		*v.Correction != (api.CorrectionDocument{Kind: api.CorrectionCreditNote, Number: "MU-CN-2"}) {
+		t.Fatalf("CI-MU-2 cancelled as MU's correction: %+v", v)
+	}
 	if pl = a.pool("P-1").Lines[0]; pl.Status != api.StatusPartlyMatched || pl.Matched != usd(60_000) {
 		t.Fatalf("P-1 line 1 open again: %+v", pl)
 	}
@@ -414,13 +419,13 @@ INSERT INTO cargo_fin.creditor_invoice_dispute (tenant_id,invoice_id,dispute_no,
             'ACCOUNTING',72000,4,2,2,'monthly rate 2026-11',10000,71234,6000,43200,41000,295966)`, "23514", "creditor_invoice_consistent"},
 		"a cost side revised below its matches": {`UPDATE cargo_fin.freight_job SET revision=revision+1 WHERE tenant_id=$1 AND job_id='JOB-C';
 INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_revision,currency,amount_minor,local_minor,rate_entry_no,rate_type,
-            rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at) VALUES ($1,'JOB-C',2,'COST',2,0,'USD',5000,35617,1,
-            'ESTIMATE',71234,4,2,2,'CFETS central parity','ACCRUED','x','x',now(),now())`, "23514", "accrual_consumption_consistent"},
+            rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'JOB-C',2,'COST',2,0,'USD',5000,35617,1,
+            'ESTIMATE',71234,4,2,2,'CFETS central parity','ACCRUED','x','x',now(),now(),'AMOUNT_DECREASE')`, "23514", "accrual_consumption_consistent"},
 		"a job with matched costs cancelled": {`UPDATE cargo_fin.freight_job SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),
             cancel_entered_at=now(),revision=revision+1 WHERE tenant_id=$1 AND job_id='JOB-C'`, "23514", "accrual_consumption_consistent"},
 		"a version after a release": {`UPDATE cargo_fin.freight_job SET revision=revision+1 WHERE tenant_id=$1 AND job_id='JOB-B';
 INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_id,party_revision,currency,amount_minor,local_minor,status,reason,
-            recorded_by,recorded_at,entered_at) VALUES ($1,'JOB-B',1,'COST',3,'trucker',4,'CNY',1000,1000,'ACCRUED','x','x',now(),now())`,
+            recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'JOB-B',1,'COST',3,'trucker',4,'CNY',1000,1000,'ACCRUED','x','x',now(),now(),'AMOUNT_INCREASE')`,
 			"23514", "accrual_consumption_consistent"},
 		"a release with an amount": {`INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_revision,currency,amount_minor,
             local_minor,status,reason,recorded_by,recorded_at,entered_at) VALUES ($1,'JOB-C',2,'COST',2,0,'USD',5,36,'RELEASED','x','x',now(),now())`,
@@ -437,6 +442,23 @@ INSERT INTO cargo_fin.pool_apportionment_line (tenant_id,pool_id,apportionment_n
             VALUES ($1,'P-2',1,1,1,'MANUAL','x',9999,9999);
 INSERT INTO cargo_fin.pool_apportionment_share (tenant_id,pool_id,apportionment_no,line_no,share_no,shipment_id,job_id,quantity,unit,amount_minor,local_minor)
             VALUES ($1,'P-2',1,1,1,'SH-A','JOB-A',9999,NULL,9999,9999)`, "23514", "pool_apportionment_cost"},
+		// V2.137: an invoice inserted cancelled names its kind too; a job's cost side names its change, a sell side none
+		"an invoice inserted cancelled naming no kind": {`INSERT INTO cargo_fin.creditor_invoice (tenant_id,invoice_id,legal_entity_id,creditor_party_id,
+            creditor_revision,supplier_invoice_no,invoice_date,currency,total_minor,state,recorded_by,recorded_at,entered_at,cancel_reason,cancelled_by,cancelled_at,
+            cancel_entered_at) VALUES ($1,'CI-GONE','LE','airline-mu',4,'MU-9999',current_date,'USD',1,'CANCELLED','x',now(),now(),'x','x',now(),now())`,
+			"23514", "creditor_invoice_cancel_kind"},
+		"a job's cost side lowered named an increase": {`UPDATE cargo_fin.freight_job SET revision=revision+1 WHERE tenant_id=$1 AND job_id='JOB-C';
+INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_revision,currency,amount_minor,local_minor,rate_entry_no,rate_type,
+            rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'JOB-C',2,'COST',2,0,'USD',5000,35617,1,
+            'ESTIMATE',71234,4,2,2,'CFETS central parity','ACCRUED','x','x',now(),now(),'AMOUNT_INCREASE')`, "23514", "cost_change_type"},
+		"a job's cost side written ahead of the version before it": {`UPDATE cargo_fin.freight_job SET revision=revision+1 WHERE tenant_id=$1 AND job_id='JOB-C';
+INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_revision,currency,amount_minor,local_minor,rate_entry_no,rate_type,
+            rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'JOB-C',2,'COST',3,0,'USD',50000,356170,1,
+            'ESTIMATE',71234,4,2,2,'CFETS central parity','ACCRUED','x','x',now(),now(),'AMOUNT_UNCHANGED')`, "23514", "cost_change_type"},
+		"a sell side naming a change": {`UPDATE cargo_fin.freight_job SET revision=revision+1 WHERE tenant_id=$1 AND job_id='JOB-C';
+INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_id,party_revision,currency,amount_minor,local_minor,status,reason,
+            recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'JOB-C',9,'SELL',1,'party-a',1,'CNY',100,100,'ESTIMATED','x','x',now(),now(),
+            'AMOUNT_INCREASE')`, "23514", "charge_side_change_type_cost"},
 		"a supplier number twice": {`INSERT INTO cargo_fin.creditor_invoice (tenant_id,invoice_id,legal_entity_id,creditor_party_id,creditor_revision,
             supplier_invoice_no,invoice_date,currency,total_minor,state,recorded_by,recorded_at,entered_at) VALUES ($1,'CI-DUP','LE','airline-mu',4,'MU-0001',
             current_date,'USD',1,'RECORDED','x',now(),now())`, "23505", "creditor_invoice_number_once"},
@@ -637,7 +659,7 @@ func TestReviewFindingsOnPostgres(t *testing.T) {
 	a.must(f.module.DisputeCreditorInvoice(ctx, api.DisputeCreditorInvoice{CommandID: "dispute-b1", TenantID: f.tenant, ActorID: "ap-1", InvoiceID: "CI-B1",
 		ExpectedRevision: a.invoice("CI-B1").Revision, Reason: "withdrawn", OccurredAt: a.hours(7)}))
 	_, err := f.module.CancelCreditorInvoice(ctx, api.CancelCreditorInvoice{CommandID: "cancel-b1", TenantID: f.tenant, ActorID: "ap-1", InvoiceID: "CI-B1",
-		ExpectedRevision: a.invoice("CI-B1").Revision, Reason: "withdrawn", OccurredAt: a.hours(7)})
+		ExpectedRevision: a.invoice("CI-B1").Revision, Reason: "withdrawn", OccurredAt: a.hours(7), Kind: api.CancelDataCorrection})
 	a.rejected("cancelled behind a final match", err, "FIN_FINAL_MATCH_BEHIND")
 
 	// 1,234,567.89 USD accrued and 354,665.27 matched in part: the open part's local amount rounds once, as in Go
@@ -694,14 +716,32 @@ INSERT INTO cargo_fin.pool_cost_line (tenant_id,pool_id,line_no,charge_code,meth
 UPDATE cargo_fin.freight_job SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),cancel_entered_at=now(),revision=revision+1
             WHERE tenant_id=$1 AND job_id='JOB-C';
 INSERT INTO cargo_fin.charge_side_version (tenant_id,job_id,line_no,side,version_no,party_revision,currency,amount_minor,local_minor,status,reason,
-            recorded_by,recorded_at,entered_at) VALUES ($1,'JOB-C',1,'COST',2,0,'CNY',0,0,'RELEASED','x','x',now(),now())`,
+            recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'JOB-C',1,'COST',2,0,'CNY',0,0,'RELEASED','x','x',now(),now(),'CHARGE_CANCELLATION')`,
 			"23514", "accrual_consumption_consistent"},
 		"a cancellation behind a final match": {`UPDATE cargo_fin.creditor_invoice SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),
-            cancel_entered_at=now(),revision=revision+1 WHERE tenant_id=$1 AND invoice_id='CI-B1'`, "23514", "creditor_cancel_behind_final"},
+            cancel_entered_at=now(),revision=revision+1,cancel_kind='DATA_CORRECTION' WHERE tenant_id=$1 AND invoice_id='CI-B1'`, "23514", "creditor_cancel_behind_final"},
+		// V2.137 (the owner's seventeenth decision): a cancellation names its kind, a carrier's correction its document, of a
+		// kind fitting the invoice's tax document (CI-B1 has none: a credit note, a corrected or a replacement invoice)
+		"a cancellation naming no kind": {`UPDATE cargo_fin.creditor_invoice SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),
+            cancel_entered_at=now(),revision=revision+1 WHERE tenant_id=$1 AND invoice_id='CI-B1'`, "23514", "creditor_invoice_cancel_kind"},
+		"a carrier's correction with no document": {`UPDATE cargo_fin.creditor_invoice SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),
+            cancel_entered_at=now(),revision=revision+1,cancel_kind='CARRIER_CORRECTION' WHERE tenant_id=$1 AND invoice_id='CI-B1'`, "23514",
+			"creditor_invoice_correction"},
+		"a red-letter fapiao for an invoice with no fapiao": {`UPDATE cargo_fin.creditor_invoice SET state='CANCELLED',cancel_reason='x',cancelled_by='x',
+            cancelled_at=now(),cancel_entered_at=now(),revision=revision+1,cancel_kind='CARRIER_CORRECTION',correction_document_kind='RED_LETTER_SPECIAL_FAPIAO',
+            correction_document_no='25312000000098765432' WHERE tenant_id=$1 AND invoice_id='CI-B1'`, "23514", "creditor_invoice_correction"},
+		"a data correction naming a document": {`UPDATE cargo_fin.creditor_invoice SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),
+            cancel_entered_at=now(),revision=revision+1,cancel_kind='DATA_CORRECTION',correction_document_kind='CREDIT_NOTE',correction_document_no='CN 1'
+            WHERE tenant_id=$1 AND invoice_id='CI-B1'`, "23514", "creditor_invoice_correction"},
+		"a carrier's document on an invoice not cancelled": {`UPDATE cargo_fin.creditor_invoice SET correction_document_kind='CREDIT_NOTE',
+            correction_document_no='CN 1',revision=revision+1 WHERE tenant_id=$1 AND invoice_id='CI-B1'`, "23514", "creditor_invoice_correction"},
+		"a kind on an invoice not cancelled": {`UPDATE cargo_fin.creditor_invoice SET cancel_kind='DATA_CORRECTION',revision=revision+1 WHERE tenant_id=$1
+            AND invoice_id='CI-B1'`, "23514", "creditor_invoice_correction"},
 		"an accrual naming another creditor than its invoices": {`UPDATE cargo_fin.consol_cost_pool SET revision=revision+1 WHERE tenant_id=$1 AND pool_id='P-2';
 INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,creditor_party_id,creditor_revision,currency,amount_minor,local_minor,
-            rate_entry_no,rate_type,rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at) VALUES ($1,'P-2',1,2,
-            'trucker',4,'USD',123456789,` + strconv.FormatInt(p2Local, 10) + `,1,'ESTIMATE',71234,4,2,2,'CFETS central parity','ACCRUED','x','x',now(),now())`,
+            rate_entry_no,rate_type,rate,scale,from_digits,to_digits,rate_source,status,reason,recorded_by,recorded_at,entered_at,change_type) VALUES ($1,'P-2',1,2,
+            'trucker',4,'USD',123456789,` + strconv.FormatInt(p2Local, 10) + `,1,'ESTIMATE',71234,4,2,2,'CFETS central parity','ACCRUED','x','x',now(),now(),
+            'AMOUNT_UNCHANGED')`,
 			"23514", "accrual_consumption_consistent"},
 	} {
 		statements := strings.Split(tc.sql, ";\n")

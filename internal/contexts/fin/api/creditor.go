@@ -198,7 +198,30 @@ type CancelCreditorInvoice struct {
 	ExpectedRevision int64
 	Reason           string
 	OccurredAt       time.Time
+	// Kind (since V2.137; the owner's seventeenth decision) is why: DATA_CORRECTION (our own entry error) or CARRIER_CORRECTION
+	// (the carrier changed or cancelled the invoice), the latter with Correction, the carrier's document, whose kind follows
+	// the invoice's tax document kind: SPECIAL_FAPIAO by RED_LETTER_SPECIAL_FAPIAO, ORDINARY_FAPIAO by
+	// RED_LETTER_ORDINARY_FAPIAO, a foreign invoice (or none) by CREDIT_NOTE, CORRECTED_INVOICE or REPLACEMENT_INVOICE.
+	Kind       string              `json:",omitempty"`
+	Correction *CorrectionDocument `json:",omitempty"`
 }
+
+// CorrectionDocument is the carrier's document correcting or cancelling its invoice (V2.137).
+type CorrectionDocument struct {
+	Kind   string
+	Number string
+}
+
+// Cancellation kinds and correction document kinds (V2.137).
+const (
+	CancelDataCorrection              = "DATA_CORRECTION"
+	CancelCarrierCorrection           = "CARRIER_CORRECTION"
+	CorrectionRedLetterSpecialFapiao  = "RED_LETTER_SPECIAL_FAPIAO"
+	CorrectionRedLetterOrdinaryFapiao = "RED_LETTER_ORDINARY_FAPIAO"
+	CorrectionCreditNote              = "CREDIT_NOTE"
+	CorrectionCorrectedInvoice        = "CORRECTED_INVOICE"
+	CorrectionReplacementInvoice      = "REPLACEMENT_INVOICE"
+)
 
 // ReleaseJobAccrual releases what no creditor invoice will consume of a job's cost side, with a reason: the side's
 // next version is RELEASED with amount zero, and its cost is what invoices matched. ExpectedSideVersion is the cost
@@ -226,9 +249,40 @@ type ReleasePoolAccrual struct {
 	ExpectedVersion  int
 	Reason           string
 	OccurredAt       time.Time
-	// CreditVoucher (since V2.131) is the carrier's credit note: required to release an air consolidation's line of a ULD
-	// or of its loose cargo once apportioned (验收标准 八.8a 4).
+	// CreditVoucher (since V2.131) is the carrier's credit note. Since V2.137 (the owner's seventeenth decision) no carrier's
+	// document is asked before the carrier's invoice; it is kept as a reference when given.
 	CreditVoucher string `json:",omitempty"`
+}
+
+// RequestPoolAccrualRelease asks for the release of an air consolidation's line of a ULD or of the loose cargo that was
+// apportioned and whose scope holds no cargo now (since V2.137; the owner's nineteenth decision, M2, keeping 验收标准 八.8):
+// ReleasePoolAccrual refuses such a line (FIN_RELEASE_TO_CONFIRM), and another finance user confirms the request
+// (ConfirmPoolAccrualRelease). The receipt's Version is the request's number. A line whose release needs no confirmation
+// is refused here: release it directly.
+type RequestPoolAccrualRelease struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	PoolID           string
+	ExpectedRevision int64
+	LineNo           int
+	ExpectedVersion  int
+	Reason           string
+	OccurredAt       time.Time
+	CreditVoucher    string `json:",omitempty"`
+}
+
+// ConfirmPoolAccrualRelease writes the release a request asked for (since V2.137), by another finance user than the one
+// who asked (FIN_RELEASE_CONFIRMER), while the line is at the version asked for (else ask again). The receipt's Version
+// is the line's new version.
+type ConfirmPoolAccrualRelease struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	PoolID           string
+	ExpectedRevision int64
+	RequestNo        int
+	OccurredAt       time.Time
 }
 
 // CloseConsolCostPool closes a pool whose costs are final (FIN_POOL_NOT_CLOSABLE otherwise): every line matched final
@@ -317,6 +371,8 @@ type CreditorInvoice struct {
 	ApprovedAt        time.Time
 	Disputes          []CreditorInvoiceDispute
 	CancelReason      string
+	CancelKind        string              `json:",omitempty"` // since V2.137
+	Correction        *CorrectionDocument `json:",omitempty"` // since V2.137: the carrier's document of a CARRIER_CORRECTION
 	CancelledBy       string
 	CancelledAt       time.Time
 	// Paid is what live allocations of creditor payments pay of it, Open the rest (FIN V0.6).

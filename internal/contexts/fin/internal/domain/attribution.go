@@ -466,6 +466,7 @@ func (alsoReconfirm) Is(target error) bool { return target == ErrAttributionReco
 type stating struct {
 	amount, local int64
 	row           Attribution
+	version       int // the line's version the stating apportionment divided (since V2.137)
 }
 
 // statingOf finds where the attribution in force of a house on a line was stated: the latest apportionment of the line
@@ -481,36 +482,98 @@ func (p *ConsolCostPool) statingOf(lineNo int, shipment string, inForce LineAppo
 			k := slices.IndexFunc(la.Attributions, func(x Attribution) bool { return x.ShipmentID == shipment })
 			switch {
 			case k < 0:
-				return stating{inForce.Amount, inForce.Local, held}
+				return stating{inForce.Amount, inForce.Local, held, inForce.LineVersion}
 			case !la.Attributions[k].Carried:
-				return stating{la.Amount, la.Local, la.Attributions[k]}
+				return stating{la.Amount, la.Local, la.Attributions[k], la.LineVersion}
 			}
 		}
 	}
-	return stating{inForce.Amount, inForce.Local, held}
+	return stating{inForce.Amount, inForce.Local, held, inForce.LineVersion}
+}
+
+// finalPart is what a final match changed of a line's cost (since V2.137; the owner's nineteenth decision, M1): the
+// carrier's final invoice turned the line's accrual into its actual cost, and a carried attribution follows that change by
+// its ratio whatever F9 says; F9 governs only what a person changed of the cost by hand.
+type finalPart struct {
+	closed                bool  // a live final match closes the line now
+	accrued, accruedLocal int64 // the accrual it closed: the line's latest version
+	thenFinal             bool  // the attribution was stated at a final cost already: all its change since is the carrier's
+	handChanged           bool  // a person changed the accrual since the attribution was stated
+}
+
+// finalPartOf reads what a final match changed of line no since an attribution was stated at then.
+func (p *ConsolCostPool) finalPartOf(no int, then stating) finalPart {
+	versions := p.state.Lines[no-1].Versions
+	v := versions[len(versions)-1]
+	if !p.consumed[no].Final || v.Status == StatusReleased {
+		return finalPart{}
+	}
+	f := finalPart{closed: true, accrued: v.Amount.Minor, accruedLocal: v.Local}
+	if then.version < 1 || then.version > len(versions) { // no version to read (no command writes one): the cost stated stands for it
+		f.handChanged = f.accrued != then.amount || f.accruedLocal != then.local
+		return f
+	}
+	// a cost above or below the accrual the stating apportionment divided was a final cost already; by its amount alone, as
+	// a partial match at an accounting rate other than the accrual's moves the local cost and never the amount
+	at := versions[then.version-1]
+	f.thenFinal = at.Status != StatusReleased && then.amount != at.Amount.Minor
+	// a person changed the accrual since: the version the final match closed is not, in its amounts, the one stated against
+	f.handChanged = !f.thenFinal && (v.Amount.Minor != at.Amount.Minor || v.Local != at.Local)
+	return f
+}
+
+// byHand reports whether a person changed the line's cost since the attribution was stated at then, its cost now being
+// cost: the change F9 governs. Without a final match since, every change is; with one, the change of the accrual it
+// closed from the one the attribution was stated against.
+func (f finalPart) byHand(then stating, cost, local int64) bool {
+	if !f.closed {
+		return cost != then.amount || local != then.local
+	}
+	return f.handChanged
 }
 
 // carry is what an apportionment of a line takes of an attribution in force that nobody states again (F9, since
 // V2.98). Whatever the setting, an attribution is carried while the line's cost, in its currency and in the functional
-// currency, is what it was when the attribution was stated. When the cost changed, KEEP_AMOUNT carries its amounts as
-// they are; KEEP_RATIO takes the loss and the exception cost each as the amount stated times the line's cost now over
-// its cost then, to the nearest minor unit (a half away from zero), always from the apportionment that stated it and
-// never from an earlier rescale, so that a line back at its cost then gives the amounts stated; RECONFIRM refuses. The
-// local amounts are divided by the caller as for any attribution.
-func (p *ConsolCostPool) carry(rules RuleSettings, lineNo int, currency kernel.CurrencyCode, held Attribution, then stating, changed bool, cost, local int64) (Attribution, error) {
+// currency, is what it was when the attribution was stated. When a person changed the cost, KEEP_AMOUNT carries its
+// amounts as they are; KEEP_RATIO takes the loss and the exception cost each as the amount stated times the line's cost
+// now over its cost then, to the nearest minor unit (a half away from zero), always from the apportionment that stated it
+// and never from an earlier rescale, so that a line back at its cost then gives the amounts stated; RECONFIRM refuses.
+// When the carrier's final invoice changed it (since V2.137; the owner's nineteenth decision, M1), the change from the
+// accrual it closed to the actual cost is carried by its ratio whatever F9 says: the amounts F9 gives at the accrual
+// (as stated, under KEEP_AMOUNT, or scaled to it, under KEEP_RATIO), times the cost now over the accrual, again from the
+// apportionment that stated them. The local amounts are divided by the caller as for any attribution.
+func (p *ConsolCostPool) carry(rules RuleSettings, lineNo int, currency kernel.CurrencyCode, held Attribution, then stating, changed bool, cost, local int64,
+	final finalPart) (Attribution, error) {
 	// the mark of a rescale belongs to the apportionment that rescales: a row carried by amount is not marked, whatever it was
 	held.Carried, held.ByRatio = true, false
 	functional := p.state.FunctionalCurrency
+	byHand := final.byHand(then, cost, local)
+	handCost, handLocal := cost, local // what the change by hand ends at: the accrual a final match closed since, or the cost now
+	if final.closed && !final.thenFinal {
+		handCost, handLocal = final.accrued, final.accruedLocal
+	}
 	switch {
-	case rules.F9 == F9Reconfirm && changed:
+	case rules.F9 == F9Reconfirm && byHand:
 		return Attribution{}, fmt.Errorf("%w: the cost of line %d was %s (%s local) when the attribution of house %s was stated and is %s (%s local) now, and F9 RECONFIRM asks for "+
 			"it to be confirmed again: state the attribution of house %s on line %d again in the preview of the line (a restatement equal to the one in force needs no reason, "+
 			"and is a confirmation like any other)", ErrAttributionReconfirm, lineNo, money(currency, then.amount), money(functional, then.local), held.ShipmentID,
-			money(currency, cost), money(functional, local), held.ShipmentID, lineNo)
-	case rules.F9 == F9KeepRatio && changed && (then.amount <= 0 || cost <= 0):
+			money(currency, handCost), money(functional, handLocal), held.ShipmentID, lineNo)
+	case rules.F9 == F9KeepRatio && byHand && (then.amount <= 0 || handCost <= 0):
 		return Attribution{}, fmt.Errorf("%w: the cost of line %d was %s when the attribution of house %s was stated and is %s now, and F9 KEEP_RATIO needs a cost above 0 on both: "+
 			"state the attribution of house %s on line %d again in the preview of the line", ErrAttributionReconfirm, lineNo, money(currency, then.amount), held.ShipmentID,
-			money(currency, cost), held.ShipmentID, lineNo)
+			money(currency, handCost), held.ShipmentID, lineNo)
+	case final.closed && changed:
+		// the carrier's final invoice: by its ratio, from the cost the amounts F9 gives stand at
+		from := final.accrued // KEEP_AMOUNT over a change by hand: the amounts stated stand at the accrual
+		if rules.F9 == F9KeepRatio || final.thenFinal || !byHand {
+			from = then.amount // scaled from the cost stated straight to the cost now (no rounding twice)
+		}
+		if from <= 0 || cost <= 0 {
+			return Attribution{}, fmt.Errorf("%w: the carrier's final invoice made the cost of line %d %s, from %s when the attribution of house %s was stated; its ratio needs a "+
+				"cost above 0 on both: state the attribution of house %s on line %d again in the preview of the line", ErrAttributionReconfirm, lineNo, money(currency, cost),
+				money(currency, from), held.ShipmentID, held.ShipmentID, lineNo)
+		}
+		held.Loss, held.Exception, held.ByRatio = scaled(then.row.Loss, from, cost), scaled(then.row.Exception, from, cost), from != cost
 	case rules.F9 == F9KeepRatio:
 		held.Loss, held.Exception, held.ByRatio = then.row.Loss, then.row.Exception, changed
 		if changed {
@@ -707,10 +770,13 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 				continue // the share follows the cargo that remains in the container: no attribution
 			}
 			var then stating
-			var changed bool
+			var changed, byHand bool
+			var final finalPart
 			if has {
 				then = p.statingOf(no, f.ShipmentID, la, held)
 				changed = cost != then.amount || local != then.local
+				final = p.finalPartOf(no, then)
+				byHand = final.byHand(then, cost, local)
 			}
 			equal := isStated && has && a.Loss == held.Loss && a.Exception == held.Exception && a.Party == held.Party &&
 				a.PartyReference == held.PartyReference && a.Voucher == held.Voucher
@@ -718,9 +784,9 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 			// before, so it is not carried over the part for them; a statement answers all that was taken back, and one equal to
 			// the attribution in force is recorded as stated (the part goes to the cargo that remains)
 			further := owes && has && f.End == EndTakenBack
-			// a statement equal to the attribution in force is the one in force, carried; only under F9 RECONFIRM, once the
-			// line's cost has changed, it is recorded as stated, a confirmation that is not a correction
-			restated := equal && ((changed && in.Settings.F9 == F9Reconfirm) || further)
+			// a statement equal to the attribution in force is the one in force, carried; only under F9 RECONFIRM, once a
+			// person has changed the line's cost, it is recorded as stated, a confirmation that is not a correction
+			restated := equal && ((byHand && in.Settings.F9 == F9Reconfirm) || further)
 			if equal && !restated {
 				isStated = false
 			}
@@ -739,7 +805,7 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 					"state again who bears all that was taken back: the house's loss and the consolidation's exception cost, with a voucher, in the preview of the line",
 					ErrAttributionMissing, no, f.ShipmentID, share.Amount, currency)
 			case !isStated && has:
-				row, err := p.carry(in.Settings, no, currency, held, then, changed, cost, local)
+				row, err := p.carry(in.Settings, no, currency, held, then, changed, cost, local, final)
 				if err != nil {
 					return nil, err
 				}

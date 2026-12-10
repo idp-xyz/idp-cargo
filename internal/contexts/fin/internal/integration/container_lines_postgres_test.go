@@ -4,6 +4,7 @@ package integration
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -267,14 +268,26 @@ func TestAirLinesOfAULDAndTheLooseCargoOnPostgres(t *testing.T) {
             VALUES ($1,'%s',%d,'X','PIECES','x',now(),now());
 `, pool, no)
 	}
-	versionAs := func(status, pool string, no, v int, unit, loose string) string {
+	// versionTyped writes a version at nothing naming the change type given (V2.137); versionAs names the one FIN derives:
+	// none for a first version, CHARGE_CANCELLATION for a release, AMOUNT_DECREASE for a revision (the lines are not at nothing)
+	versionTyped := func(status, pool string, no, v int, unit, loose, change string) string {
 		reason := "NULL" // a revision states one
 		if v > 1 {
 			reason = "'the carrier''s credit'"
 		}
 		return fmt.Sprintf(`INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,creditor_revision,currency,amount_minor,local_minor,status,
-            reason,recorded_by,recorded_at,entered_at,load_unit_no,loose) VALUES ($1,'%s',%d,%d,0,'CNY',0,0,'%s',%s,'x',now(),now(),%s,%s)`, pool, no, v,
-			status, reason, unit, loose)
+            reason,recorded_by,recorded_at,entered_at,load_unit_no,loose,change_type) VALUES ($1,'%s',%d,%d,0,'CNY',0,0,'%s',%s,'x',now(),now(),%s,%s,%s)`, pool,
+			no, v, status, reason, unit, loose, change)
+	}
+	versionAs := func(status, pool string, no, v int, unit, loose string) string {
+		change := "NULL"
+		switch {
+		case v > 1 && status == "RELEASED":
+			change = "'CHARGE_CANCELLATION'"
+		case v > 1:
+			change = "'AMOUNT_DECREASE'"
+		}
+		return versionTyped(status, pool, no, v, unit, loose, change)
 	}
 	version := func(pool string, no, v int, unit, loose string) string {
 		return versionAs("ACCRUED", pool, no, v, unit, loose)
@@ -285,23 +298,25 @@ func TestAirLinesOfAULDAndTheLooseCargoOnPostgres(t *testing.T) {
 		"the apportioned PMC's line moved":        {fmt.Sprintf(bump, "P-AIR") + version("P-AIR", 1, 2, "NULL", "false"), "pool_cost_version_scope_kept"},
 		"the apportioned loose line to the PMC":   {fmt.Sprintf(bump, "P-AIR") + version("P-AIR", 2, 2, "1", "false"), "pool_cost_version_scope_kept"},
 		"a share of the loose line that says not": {looseShare(a.ApportionmentNo+1, "NULL"), "pool_share_in_unit_of_line"},
-		"the loose line released with no credit": {fmt.Sprintf(bump, "P-AIR") + versionAs("RELEASED", "P-AIR", 2, 2, "NULL", "true"),
-			"pool_cost_version_credit_voucher"},
-		"the PMC's line lowered with no credit": {fmt.Sprintf(bump, "P-AIR") + version("P-AIR", 1, 2, "1", "false"), "pool_cost_version_credit_voucher"},
+		// V2.137: a version names its change type (the credit note 八.8a 4 and 八.10a 3 asked for is no longer required)
+		"the loose line released naming no change": {fmt.Sprintf(bump, "P-AIR") + versionTyped("RELEASED", "P-AIR", 2, 2, "NULL", "true", "NULL"),
+			"cost_change_type"},
+		"the PMC's line lowered as an increase": {fmt.Sprintf(bump, "P-AIR") + versionTyped("ACCRUED", "P-AIR", 1, 2, "1", "false", "'AMOUNT_INCREASE'"),
+			"cost_change_type"},
+		"the PMC's line lowered as a cancellation": {fmt.Sprintf(bump, "P-AIR") + versionTyped("ACCRUED", "P-AIR", 1, 2, "1", "false",
+			"'CHARGE_CANCELLATION'"), "cost_change_type"},
+		"the PMC's line written ahead of the version before it": {fmt.Sprintf(bump, "P-AIR") + versionTyped("ACCRUED", "P-AIR", 1, 3, "1", "false",
+			"'AMOUNT_UNCHANGED'"), "cost_change_type"},
 	} {
 		if state, constraint := sqlState(u.rawRun(tc.sql)); state != "23514" || constraint != tc.check {
 			t.Errorf("%s: state %s constraint %s, want 23514 %s", name, state, constraint, tc.check)
 		}
 	}
-	// 八.8a 4, 2: the PMC taken back whole and SH-A's cartons loaded loose; the carrier credits it all: released with its
-	// credit note (refused without; the database keeps the release in the line's scope), the PMC's line is apportioned again
-	// at nothing, with no house, and the database takes it
-	release := api.ReleasePoolAccrual{CommandID: "air-release", TenantID: f.tenant, ActorID: "fin-2", PoolID: "P-AIR", ExpectedRevision: air.revision(),
-		LineNo: 1, ExpectedVersion: 1, Reason: "the airline did not fly the PMC", OccurredAt: f.hours(6)}
-	_, err = f.module.ReleasePoolAccrual(u.ctx, release)
-	u.refusedWith("released with no credit note", err, "credit note")
-	release.CreditVoucher = "MU credit note CN-2"
-	u.must(f.module.ReleasePoolAccrual(u.ctx, release))
+	// 八.8a 2: the PMC taken back whole and SH-A's cartons loaded loose; the carrier credits it all before its invoice:
+	// released with a reason and no carrier's document (V2.137, the seventeenth decision, replacing 八.8a 4's credit note),
+	// by two finance users since the PMC's line was apportioned and no cargo is left on it (the nineteenth decision, M2,
+	// keeping 八.8): fin-2 asks, fin-1 confirms; the release is a CHARGE_CANCELLATION in the line's scope naming the request,
+	// and the PMC's line is apportioned again at nothing, with no house, and the database takes it
 	emptied := airConsol(f, "CONSOL-AIR")
 	emptied.Revision = 8
 	emptied.LoadUnits = []phyapi.PlannedLoadUnit{{UnitNo: 1, Kind: phyapi.LoadUnitULD, TypeCode: "PMC", Status: phyapi.UnitStatusInUse, ExecutionID: "X-1",
@@ -311,9 +326,81 @@ func TestAirLinesOfAULDAndTheLooseCargoOnPostgres(t *testing.T) {
 		LastAt: f.hours(5)}}
 	emptied.Houses[1].LooseLoads = b.Houses[1].LooseLoads
 	f.w.costBases["CONSOL-AIR"] = emptied
+	release := api.ReleasePoolAccrual{CommandID: "air-release", TenantID: f.tenant, ActorID: "fin-2", PoolID: "P-AIR", ExpectedRevision: air.revision(),
+		LineNo: 1, ExpectedVersion: 1, Reason: "the airline did not fly the PMC", OccurredAt: f.hours(6)}
+	_, err = f.module.ReleasePoolAccrual(u.ctx, release)
+	u.refusedWith("the emptied PMC's line released by one person", err, "FIN_RELEASE_TO_CONFIRM")
+	ask := api.RequestPoolAccrualRelease{CommandID: "air-ask", TenantID: f.tenant, ActorID: "fin-2", PoolID: "P-AIR", ExpectedRevision: air.revision(),
+		LineNo: 1, ExpectedVersion: 1, Reason: "the airline did not fly the PMC", OccurredAt: f.hours(6)}
+	if r := u.must(f.module.RequestPoolAccrualRelease(u.ctx, ask)); r.Version != 1 {
+		t.Fatalf("the request: %+v", r)
+	}
+	items, err := f.module.GetConsolCostPoolPendingItems(u.ctx, api.GetConsolCostPoolPendingItems{TenantID: f.tenant, PoolID: "P-AIR"})
+	if err != nil || !slices.ContainsFunc(items, func(i api.PoolPendingItem) bool { return i.Kind == api.PendingReleaseToConfirm && i.LineNo == 1 }) {
+		t.Fatalf("the request is not pending: %+v %v", items, err)
+	}
+	confirm := api.ConfirmPoolAccrualRelease{CommandID: "air-confirm-own", TenantID: f.tenant, ActorID: "fin-2", PoolID: "P-AIR", ExpectedRevision: air.revision(),
+		RequestNo: 1, OccurredAt: f.hours(6)}
+	_, err = f.module.ConfirmPoolAccrualRelease(u.ctx, confirm)
+	u.refusedWith("confirmed by the person who asked", err, "FIN_RELEASE_CONFIRMER")
+	confirm.CommandID, confirm.ActorID = "air-confirm", "fin-1"
+	if r := u.must(f.module.ConfirmPoolAccrualRelease(u.ctx, confirm)); r.Version != 2 {
+		t.Fatalf("the confirmation: %+v", r)
+	}
+	pool := u.ap.pool("P-AIR")
+	if v := pool.Lines[0].Versions; len(v) != 2 || v[1].ChangeType != api.ChangeCancellation || v[1].CreditVoucher != "" || v[1].LoadUnitNo != 1 ||
+		v[1].ReleaseRequestNo != 1 || v[1].Reason != "the airline did not fly the PMC" {
+		t.Fatalf("the release: %+v", v)
+	}
+	if r := pool.ReleaseRequests; len(r) != 1 || r[0].RequestedBy != "fin-2" || r[0].ConfirmedBy != "fin-1" || r[0].LineVersion != 1 {
+		t.Fatalf("the request read back: %+v", r)
+	}
 	again := air.apportion("air-again", 7, []int{1})
 	if len(again.Lines) != 1 || len(again.Lines[0].Shares) != 0 || again.Lines[0].Amount != cny(0) {
 		t.Fatalf("the PMC's line at nothing: %+v", again.Lines)
+	}
+	// the database's rules of a release request (fin/000029) by raw writes; request 2 asks for the loose line's release
+	ask2 := func(no int, extra string) string {
+		return fmt.Sprintf(bump, "P-AIR") + fmt.Sprintf(`INSERT INTO cargo_fin.pool_cost_release_request (tenant_id,pool_id,request_no,line_no,line_version,reason,
+            requested_by,requested_at,entered_at%s) VALUES ($1,'P-AIR',%d,2,1,'the carrier''s credit','w',now(),now()%s)`, map[bool]string{true: ",confirmed_by,confirmed_at,confirm_entered_at"}[extra != ""],
+			no, extra)
+	}
+	confirm2 := func(by string) string {
+		return fmt.Sprintf(`;
+UPDATE cargo_fin.pool_cost_release_request SET confirmed_by='%s',confirmed_at=now(),confirm_entered_at=now() WHERE tenant_id=$1 AND pool_id='P-AIR' AND request_no=2`, by)
+	}
+	releaseOf := func(by string) string {
+		return fmt.Sprintf(`;
+INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,creditor_party_id,creditor_revision,currency,amount_minor,local_minor,status,
+            reason,recorded_by,recorded_at,entered_at,load_unit_no,loose,change_type,release_request_no) SELECT $1,'P-AIR',2,2,v.creditor_party_id,v.creditor_revision,
+            'CNY',0,0,'RELEASED','the carrier''s credit','%s',now(),now(),NULL,true,'CHARGE_CANCELLATION',2 FROM cargo_fin.pool_cost_version v
+            WHERE v.tenant_id=$1 AND v.pool_id='P-AIR' AND v.line_no=2 AND v.version_no=1`, by)
+	}
+	for name, tc := range map[string]struct{ sql, state, check string }{
+		"a request confirmed by the person who asked": {ask2(2, "") + confirm2("w"), "23514", "pool_release_request_another"},
+		"a request out of turn":                       {ask2(5, ""), "23514", "pool_release_request_order"},
+		"a request written confirmed":                 {ask2(2, ",'x',now(),now()"), "23514", "pool_release_request_order"},
+		"a confirmed request confirmed again": {`UPDATE cargo_fin.pool_cost_release_request SET confirmed_by='z' WHERE tenant_id=$1 AND pool_id='P-AIR'
+            AND request_no=1`, "23001", "pool_release_request_confirmed_once"},
+		"a request's reason rewritten": {`UPDATE cargo_fin.pool_cost_release_request SET reason='another' WHERE tenant_id=$1 AND pool_id='P-AIR'
+            AND request_no=1`, "42501", ""},
+		"a request removed":                   {`DELETE FROM cargo_fin.pool_cost_release_request WHERE tenant_id=$1`, "42501", ""},
+		"a request confirmed with no release": {ask2(2, "") + confirm2("x"), "23514", "pool_release_request_answered"},
+		"a release naming an open request":    {ask2(2, "") + releaseOf("x"), "23514", "pool_release_request_answered"},
+		"a release by another than the confirmer": {ask2(2, "") + confirm2("y") + releaseOf("x"), "23514",
+			"pool_release_request_answered"},
+		"a request answered twice": {fmt.Sprintf(bump, "P-AIR") + `INSERT INTO cargo_fin.pool_cost_version (tenant_id,pool_id,line_no,version_no,creditor_revision,
+            currency,amount_minor,local_minor,status,reason,recorded_by,recorded_at,entered_at,load_unit_no,loose,change_type,release_request_no) VALUES ($1,'P-AIR',2,2,0,
+            'CNY',0,0,'RELEASED','the airline did not fly the PMC','fin-1',now(),now(),NULL,true,'CHARGE_CANCELLATION',1)`, "23505",
+			"pool_cost_version_release_request_once"},
+	} {
+		if state, constraint := sqlState(u.rawRun(tc.sql)); state != tc.state || constraint != tc.check {
+			t.Errorf("%s: state %s constraint %s, want %s %s", name, state, constraint, tc.state, tc.check)
+		}
+	}
+	// the control: the loose line's release asked for by w, confirmed by x and written by x as FIN writes it is taken
+	if err := u.rawRun(ask2(2, "") + confirm2("x") + releaseOf("x")); err != nil {
+		t.Fatalf("a release as FIN writes it: %v", err)
 	}
 }
 

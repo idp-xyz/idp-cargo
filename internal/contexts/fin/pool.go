@@ -35,7 +35,8 @@ func (m *Module) ReviseConsolCost(ctx context.Context, cmd api.ReviseConsolCost)
 	}
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).RevisePoolCost(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReviseConsolCost,
 		cmd.PoolID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), application.RevisePoolCostAsk{LineNo: cmd.LineNo, Expected: cmd.ExpectedVersion,
-		Value: domain.SideInput{PartyID: cmd.Value.PartyID, Amount: cmd.Value.Amount}, Reason: cmd.Reason, MoveTo: moveTo(cmd), CreditVoucher: cmd.CreditVoucher})
+		Value: domain.SideInput{PartyID: cmd.Value.PartyID, Amount: cmd.Value.Amount}, Reason: cmd.Reason, MoveTo: moveTo(cmd), CreditVoucher: cmd.CreditVoucher,
+		DataCorrection: cmd.DataCorrection})
 	return receipt(r, err)
 }
 
@@ -93,6 +94,10 @@ func poolView(p *domain.ConsolCostPool, revision int64) api.ConsolCostPool {
 		out.Closures = append(out.Closures, api.PoolClosure{ClosureNo: c.No, ClosedBy: c.By, ClosedAt: c.At, ReopenedBy: c.ReopenedBy,
 			ReopenReason: c.ReopenReason, ReopenedAt: c.ReopenedAt, SettingsVersion: c.SettingsVersion})
 	}
+	for _, r := range st.ReleaseRequests {
+		out.ReleaseRequests = append(out.ReleaseRequests, api.PoolReleaseRequest{RequestNo: r.No, LineNo: r.LineNo, LineVersion: r.LineVersion, Reason: r.Reason,
+			CreditVoucher: r.CreditVoucher, RequestedBy: r.RequestedBy, RequestedAt: r.RequestedAt, ConfirmedBy: r.ConfirmedBy, ConfirmedAt: r.ConfirmedAt})
+	}
 	for _, l := range st.Lines {
 		currency := l.Versions[len(l.Versions)-1].Amount.Currency
 		c := p.Consumed(l.No)
@@ -105,11 +110,12 @@ func poolView(p *domain.ConsolCostPool, revision int64) api.ConsolCostPool {
 			Source: source, BasisID: l.BasisID, BasisLineNo: l.BasisLineNo,
 			RecordedAt: l.At, EnteredAt: l.EnteredAt, Status: p.LineStatus(l.No), Matched: kernel.Money{Currency: currency, Minor: c.Amount},
 			MatchedLocal: local(c.Local), Cost: kernel.Money{Currency: currency, Minor: cost}, CostLocal: local(costLocal), LoadUnitNo: l.LoadUnitNo(),
-			Loose: l.Scope().Loose}
+			Loose: l.Scope().Loose, Adjustment: adjustmentView(c.FinalMatch, currency, st.FunctionalCurrency)}
 		for _, v := range l.Versions {
 			line.Versions = append(line.Versions, api.PoolCostVersion{Version: v.No, CreditorPartyID: v.CreditorPartyID,
 				CreditorRevision: v.CreditorRevision, Amount: v.Amount, Local: local(v.Local), Status: v.Status, Reason: v.Reason, RecordedAt: v.At,
-				EnteredAt: v.EnteredAt, LoadUnitNo: v.LoadUnitNo, Loose: v.Loose, CreditVoucher: v.CreditVoucher})
+				EnteredAt: v.EnteredAt, LoadUnitNo: v.LoadUnitNo, Loose: v.Loose, CreditVoucher: v.CreditVoucher,
+				ChangeType: v.ChangeType, ReleaseRequestNo: v.ReleaseRequestNo})
 		}
 		out.Lines = append(out.Lines, line)
 	}

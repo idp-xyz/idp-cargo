@@ -301,8 +301,15 @@ type PoolCostVersion struct {
 	// Loose (since V2.131) is set when the version belongs to the loose cargo of an air consolidation: divided over what
 	// each house has loaded in loose tenders (验收标准 八.8 1). It names no load unit.
 	Loose bool
-	// CreditVoucher (since V2.131) is the carrier's credit note a release names: releasing an air consolidation's line of a
-	// ULD or of its loose cargo once apportioned is the carrier's credit (八.8a 4).
+	// ChangeType (since V2.137) is the version's change from the one before; empty for a first version and for versions
+	// written before V2.137.
+	ChangeType string
+	// ReleaseRequestNo (since V2.137) is the release request a release confirmed by a second finance user answers; 0 for
+	// any other version.
+	ReleaseRequestNo int
+	// CreditVoucher (since V2.131) is the carrier's credit note a release or a lowering names. Required for an apportioned
+	// ULD or loose line from V2.131 (八.8a 4) and V2.132 (八.10a 3); optional since V2.137 (the owner's seventeenth decision:
+	// no carrier's document before the carrier's invoice), kept as a reference when given.
 	CreditVoucher string
 }
 
@@ -466,6 +473,8 @@ type PoolState struct {
 	Apportionments     []Apportionment
 	Previews           []ApportionmentPreview
 	Closures           []PoolClosure
+	// ReleaseRequests are the releases asked for that a second finance user confirms (since V2.137).
+	ReleaseRequests []ReleaseRequest
 	// Measures are the rules the CHARGEABLE method measures by (since V2.118), read with the pool; they are not
 	// part of it.
 	Measures Measures
@@ -589,6 +598,8 @@ type storedPool struct {
 	lines, apportionments, previews, closures int
 	versions                                  map[int]int
 	reopened                                  []int
+	requests                                  int   // release requests stored (since V2.137)
+	confirmed                                 []int // stored release requests confirmed since the pool was loaded
 }
 
 const (
@@ -656,6 +667,9 @@ func (p *ConsolCostPool) lastChange() time.Time {
 	}
 	for _, c := range p.state.Closures {
 		last = later(later(last, c.At), c.ReopenedAt)
+	}
+	for _, r := range p.state.ReleaseRequests {
+		last = later(later(last, r.RequestedAt), r.ConfirmedAt)
 	}
 	return last
 }
@@ -822,11 +836,19 @@ func (p *ConsolCostPool) ReviseCostInScope(lineNo, expected int, scope LineScope
 	return p.ReviseCostCredited(lineNo, expected, scope, in, reason, "", conv, by, at)
 }
 
-// ReviseCostCredited is ReviseCostInScope naming the carrier's credit note (since V2.132): an air consolidation's line of a
-// ULD or of its loose cargo apportioned once is lowered only as the carrier's part credit, with its voucher (验收标准
-// 八.10a 3).
+// ReviseCostCredited is ReviseCostInScope naming the carrier's credit note (since V2.132; optional since V2.137, which
+// replaced 验收标准 八.10a 3).
 func (p *ConsolCostPool) ReviseCostCredited(lineNo, expected int, scope LineScope, in SideInput, reason, voucher string, conv Converter, by string,
 	at time.Time) error {
+	return p.ReviseCostAs(lineNo, expected, scope, in, reason, voucher, false, conv, by, at)
+}
+
+// ReviseCostAs is ReviseCostCredited stating whether the revision corrects our own entry (DATA_CORRECTION; V2.137). Since
+// the owner's seventeenth decision no carrier's document is asked before the carrier's invoice: a line consumed by one is
+// not lowered below it nor moved to another currency (the invoice is cancelled and recorded again instead); voucher stays
+// as a reference when given.
+func (p *ConsolCostPool) ReviseCostAs(lineNo, expected int, scope LineScope, in SideInput, reason, voucher string, correction bool, conv Converter,
+	by string, at time.Time) error {
 	if err := p.open(by, at); err != nil {
 		return err
 	}
@@ -853,35 +875,31 @@ func (p *ConsolCostPool) ReviseCostCredited(lineNo, expected int, scope LineScop
 			line.Versions[len(line.Versions)-1].Amount.Currency, lineNo)
 	}
 	last := line.Versions[len(line.Versions)-1]
-	lowered := in.Amount.Currency != last.Amount.Currency || in.Amount.Minor < last.Amount.Minor
 	if voucher != "" && !text(voucher) {
 		return fmt.Errorf("%w: a credit note of at most 500 characters", ErrInvalid)
-	}
-	if p.state.Mode == PoolModeAir && line.Scope().part() && p.apportionedOnce(lineNo) && lowered && voucher == "" {
-		return fmt.Errorf("%w: cost line %d of %s has been apportioned: lowering it is the carrier's part credit (验收标准 八.10a 3); name its credit note",
-			ErrInvalid, lineNo, line.Scope())
 	}
 	v, err := p.costVersion(expected+1, in, reason, conv, by, at)
 	if err != nil {
 		return err
 	}
-	v.LoadUnitNo, v.Loose, v.CreditVoucher = scope.UnitNo, scope.Loose, voucher
+	v.LoadUnitNo, v.Loose, v.CreditVoucher, v.ChangeType = scope.UnitNo, scope.Loose, voucher, changeType(last.Amount, in.Amount, correction)
 	line.Versions = append(line.Versions, v)
 	p.record(eventPoolCostRevised, at, lineNo)
 	return nil
 }
 
-// ReleaseCost releases what no creditor invoice will consume of a cost line, with a reason (an approved act: the
+// releaseCost releases what no creditor invoice will consume of a cost line, with a reason (an approved act: the
 // command is authorized on its own): the next version is RELEASED with amount zero in the line's currency, and the
-// line's cost is what invoices matched. A line matched final or released already is refused.
-func (p *ConsolCostPool) ReleaseCost(lineNo, expected int, reason string, by string, at time.Time) error {
-	return p.ReleaseCostCredited(lineNo, expected, reason, "", by, at)
+// line's cost is what invoices matched. A line matched final or released already is refused. The command releases
+// through Release, which asks a second finance user for an apportioned ULD or loose line with no cargo left (V2.137).
+func (p *ConsolCostPool) releaseCost(lineNo, expected int, reason string, by string, at time.Time) error {
+	return p.releaseCredited(lineNo, expected, reason, "", by, at)
 }
 
-// ReleaseCostCredited is ReleaseCost naming the carrier's credit note (since V2.131): an air consolidation's line of a ULD
-// or of its loose cargo apportioned once is released only as the carrier's credit, with its voucher (验收标准 八.8a 4: a
-// ULD's cost is not released to be recorded again for the whole consolidation).
-func (p *ConsolCostPool) ReleaseCostCredited(lineNo, expected int, reason, voucher string, by string, at time.Time) error {
+// releaseCredited is releaseCost naming the carrier's credit note (since V2.131). Since V2.137 (the owner's seventeenth
+// decision, replacing 验收标准 八.8a 4) the note is optional: before the carrier's invoice a release needs its reason alone;
+// the version names CHARGE_CANCELLATION.
+func (p *ConsolCostPool) releaseCredited(lineNo, expected int, reason, voucher string, by string, at time.Time) error {
 	if err := p.open(by, at); err != nil {
 		return err
 	}
@@ -889,10 +907,6 @@ func (p *ConsolCostPool) ReleaseCostCredited(lineNo, expected int, reason, vouch
 		return fmt.Errorf("%w: a release names a cost line of the pool and a reason", ErrInvalid)
 	}
 	line := &p.state.Lines[lineNo-1]
-	if s := line.Scope(); p.state.Mode == PoolModeAir && s.part() && p.apportionedOnce(lineNo) && voucher == "" {
-		return fmt.Errorf("%w: cost line %d of %s has been apportioned: releasing it is the carrier's credit (验收标准 八.8a 4); name its credit note", ErrInvalid,
-			lineNo, s)
-	}
 	if expected != len(line.Versions) {
 		return fmt.Errorf("%w: cost line %d is at version %d", ErrCostVersion, lineNo, len(line.Versions))
 	}
@@ -902,7 +916,7 @@ func (p *ConsolCostPool) ReleaseCostCredited(lineNo, expected int, reason, vouch
 	last := line.Versions[len(line.Versions)-1]
 	v := PoolCostVersion{No: expected + 1, CreditorPartyID: last.CreditorPartyID, CreditorRevision: last.CreditorRevision,
 		Amount: kernel.Money{Currency: last.Amount.Currency}, Status: StatusReleased, Reason: reason, By: by, At: at.UTC(), LoadUnitNo: last.LoadUnitNo,
-		Loose: last.Loose, CreditVoucher: voucher}
+		Loose: last.Loose, CreditVoucher: voucher, ChangeType: ChangeCancellation}
 	line.Versions = append(line.Versions, v)
 	p.pending = append(p.pending, Event{Type: eventAccrualReleased, At: at.UTC(), TenantID: p.state.TenantID, SubjectID: p.state.PoolID,
 		LegalEntityID: p.state.LegalEntityID, Version: v.No, ShipmentID: p.state.ConsolidationID, LineNo: lineNo})
@@ -1983,7 +1997,8 @@ func (p *ConsolCostPool) lineRefusal(l PoolCostLine, basis CostBasis, houses []H
 	case (la.ToAllocate != 0 || la.ToAllocateLocal != 0) && l.Scope().part() && p.state.Mode == PoolModeAir:
 		// 八.8 3: a ULD's cost, or the loose cargo's, stays there; it is credited by the carrier or borne by the houses that left
 		return pendingToBeAllocated, fmt.Errorf("%w: cost line %d has %d to be allocated, as no house is loaded in %s; attribute it as a loss or an exception cost "+
-			"of the houses that left it, or record the carrier's credit (revise the line, or release it), and apportion it again", ErrPoolNotClosable, l.No,
+			"of the houses that left it, or record the carrier's credit (revise the line, or ask for its release for another finance user to confirm), and "+
+			"apportion it again", ErrPoolNotClosable, l.No,
 			la.ToAllocate, p.scopeText(l.Scope()))
 	case (la.ToAllocate != 0 || la.ToAllocateLocal != 0) && l.LoadUnitNo() > 0:
 		return pendingToBeAllocated, fmt.Errorf("%w: cost line %d has %d to be allocated, as no house is loaded in container %d; attribute it as a loss or an exception cost "+
@@ -2168,6 +2183,15 @@ func (p *ConsolCostPool) Stamp(entered time.Time) {
 			c.ReopenEnteredAt = e
 		}
 	}
+	for i := range st.ReleaseRequests {
+		r := &st.ReleaseRequests[i]
+		if r.EnteredAt.IsZero() {
+			r.EnteredAt = e
+		}
+		if !r.ConfirmedAt.IsZero() && r.ConfirmEnteredAt.IsZero() {
+			r.ConfirmEnteredAt = e
+		}
+	}
 }
 
 // RestorePool rebuilds a stored pool.
@@ -2176,7 +2200,14 @@ func RestorePool(st PoolState) (*ConsolCostPool, error) {
 	st.Apportionments = slices.Clone(st.Apportionments)
 	st.Closures = slices.Clone(st.Closures)
 	st.Previews = slices.Clone(st.Previews)
-	s := storedPool{lines: len(st.Lines), apportionments: len(st.Apportionments), previews: len(st.Previews), closures: len(st.Closures), versions: map[int]int{}}
+	st.ReleaseRequests = slices.Clone(st.ReleaseRequests)
+	s := storedPool{lines: len(st.Lines), apportionments: len(st.Apportionments), previews: len(st.Previews), closures: len(st.Closures), versions: map[int]int{},
+		requests: len(st.ReleaseRequests)}
+	for i, r := range st.ReleaseRequests {
+		if r.No != i+1 || r.LineNo < 1 || r.LineNo > len(st.Lines) || r.LineVersion < 1 || r.LineVersion > len(st.Lines[r.LineNo-1].Versions) {
+			return nil, fmt.Errorf("%w: release request %d of pool %s", ErrInvalid, i+1, st.PoolID)
+		}
+	}
 	for i, c := range st.Closures {
 		if c.No != i+1 || (i < len(st.Closures)-1 && c.ReopenedAt.IsZero()) {
 			return nil, fmt.Errorf("%w: closure %d of pool %s", ErrInvalid, i+1, st.PoolID)
@@ -2241,6 +2272,7 @@ func (p *ConsolCostPool) State() PoolState {
 		st.Previews[i].Lines = cloneLines(st.Previews[i].Lines)
 	}
 	st.Closures = slices.Clone(st.Closures)
+	st.ReleaseRequests = slices.Clone(st.ReleaseRequests)
 	return st
 }
 
@@ -2277,7 +2309,7 @@ func (p *ConsolCostPool) Pending() []Event { return append([]Event(nil), p.pendi
 func (p *ConsolCostPool) Acknowledge() {
 	p.pending = nil
 	p.storedPool = storedPool{lines: len(p.state.Lines), apportionments: len(p.state.Apportionments), previews: len(p.state.Previews),
-		closures: len(p.state.Closures), versions: map[int]int{}}
+		closures: len(p.state.Closures), versions: map[int]int{}, requests: len(p.state.ReleaseRequests)}
 	for _, l := range p.state.Lines {
 		p.storedPool.versions[l.No] = len(l.Versions)
 	}

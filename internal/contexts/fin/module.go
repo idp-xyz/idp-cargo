@@ -202,7 +202,7 @@ func (m *Module) RecordChargeLine(ctx context.Context, cmd api.RecordChargeLine)
 func (m *Module) ReviseChargeSide(ctx context.Context, cmd api.ReviseChargeSide) (api.Receipt, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).Revise(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReviseChargeSide, cmd.JobID,
 		cmd.ExpectedRevision, cmd.OccurredAt, cmd), application.ReviseInput{LineNo: cmd.LineNo, Side: cmd.Side, Expected: cmd.ExpectedSideVersion,
-		Value: domain.SideInput{PartyID: cmd.Value.PartyID, Amount: cmd.Value.Amount}, Reason: cmd.Reason})
+		Value: domain.SideInput{PartyID: cmd.Value.PartyID, Amount: cmd.Value.Amount}, Reason: cmd.Reason, DataCorrection: cmd.DataCorrection})
 	return receipt(r, err)
 }
 
@@ -357,12 +357,21 @@ func (m *Module) GetFreightJob(ctx context.Context, q api.GetFreightJob) (api.Fr
 	return jobView(j, revision), nil
 }
 
+// adjustmentView is an accrual's final match shown as ACCRUAL_TO_ACTUAL_ADJUSTMENT (V2.137), nil before one.
+func adjustmentView(f *domain.FinalMatch, currency, functional kernel.CurrencyCode) *api.AccrualAdjustment {
+	if f == nil {
+		return nil
+	}
+	return &api.AccrualAdjustment{Type: api.ChangeAccrualToActual, InvoiceID: f.InvoiceID, InvoiceLineNo: f.InvoiceLineNo,
+		Variance: kernel.Money{Currency: currency, Minor: f.Variance}, VarianceLocal: kernel.Money{Currency: functional, Minor: f.VarianceLocal}}
+}
+
 func sideViews(vs []domain.SideVersion, currency kernel.CurrencyCode) []api.SideVersion {
 	var out []api.SideVersion
 	for _, v := range vs {
 		out = append(out, api.SideVersion{Version: v.No, PartyID: v.PartyID, Amount: v.Amount, Local: kernel.Money{Currency: currency, Minor: v.Local},
 			Status: v.Status, Reason: v.Reason, InvoiceID: v.InvoiceID, InvoiceLineNo: v.InvoiceLineNo, ConvertedAt: v.ConvertedAt, RecordedBy: v.By,
-			RecordedAt: v.At, FX: fxView(v.FX)})
+			RecordedAt: v.At, FX: fxView(v.FX), ChangeType: v.ChangeType})
 	}
 	return out
 }
@@ -396,6 +405,7 @@ func jobView(j *domain.FreightJob, revision int64) api.FreightJob {
 			line.CostStatus = j.CostStatus(l.No)
 			line.CostMatched = kernel.Money{Currency: l.Cost[n-1].Amount.Currency, Minor: c.Amount}
 			line.CostMatchedLocal = kernel.Money{Currency: st.FunctionalCurrency, Minor: c.Local}
+			line.CostAdjustment = adjustmentView(c.FinalMatch, l.Cost[n-1].Amount.Currency, st.FunctionalCurrency)
 		}
 		out.Lines = append(out.Lines, line)
 	}
@@ -896,6 +906,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrThresholdProposed), errors.Is(err, domain.ErrThresholdApproval), errors.Is(err, domain.ErrAccrualMatched), errors.Is(err, domain.ErrPoolNotClosable), errors.Is(err, domain.ErrTargetClosed), errors.Is(err, domain.ErrPoolInWork),
 		errors.Is(err, domain.ErrPreviewStale), errors.Is(err, domain.ErrPreviewSubmitted), errors.Is(err, domain.ErrConfirmer), errors.Is(err, domain.ErrAttributionMissing), errors.Is(err, domain.ErrJobBearsPoolCost), errors.Is(err, domain.ErrAttributionConfirmer), errors.Is(err, domain.ErrAttributionReconfirm), errors.Is(err, domain.ErrOneStepRefused),
 		errors.Is(err, domain.ErrFinalBehind), errors.Is(err, domain.ErrNotPayable), errors.Is(err, domain.ErrInvoicePaid),
+		errors.Is(err, domain.ErrReleaseToConfirm), errors.Is(err, domain.ErrReleaseConfirmer),
 		errors.Is(err, domain.ErrReviewJobNotOpen), errors.Is(err, domain.ErrReviewNotLoss), errors.Is(err, domain.ErrReviewStale), errors.Is(err, domain.ErrReviewOpen),
 		errors.Is(err, domain.ErrReviewSameActor), errors.Is(err, domain.ErrReviewClockBehind), errors.Is(err, domain.ErrReviewResolved),
 		errors.Is(err, domain.ErrAfterTheFactReviewer), errors.Is(err, domain.ErrAfterTheFactReviewed), errors.Is(err, domain.ErrAfterTheFactBegun), errors.Is(err, domain.ErrAfterTheFactNotEnded),

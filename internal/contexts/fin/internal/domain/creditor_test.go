@@ -275,7 +275,7 @@ func TestApprovalDisputeAndCancel(t *testing.T) {
 	}
 
 	c = matched()
-	if err := c.Cancel("wrong", []AccrualTarget{pool}, "ap-1", hour(6)); !errors.Is(err, ErrInvalidTransition) {
+	if err := c.Cancel("wrong", CancelDataCorrection, CorrectionDocument{}, []AccrualTarget{pool}, "ap-1", hour(6)); !errors.Is(err, ErrInvalidTransition) {
 		t.Fatalf("a matched invoice cancelled: %v", err)
 	}
 	if err := c.Dispute("rate disputed", withClosed([]AccrualTarget{pool}, 0), "ap-1", hour(6)); !errors.Is(err, ErrTargetClosed) {
@@ -303,14 +303,14 @@ func TestApprovalDisputeAndCancel(t *testing.T) {
 	if _, disputes, resolved := restored.Added(); len(disputes) != 0 || len(resolved) != 1 || resolved[0].No != 2 {
 		t.Fatalf("a stored dispute resolved: %+v %+v", disputes, resolved)
 	}
-	if err = c.Cancel("the carrier withdrew the invoice", []AccrualTarget{pool}, "ap-1", hour(9)); !errors.Is(err, ErrInvalid) {
+	if err = c.Cancel("the carrier withdrew the invoice", CancelDataCorrection, CorrectionDocument{}, []AccrualTarget{pool}, "ap-1", hour(9)); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("cancelled while what is paid of it is not known: %v", err)
 	}
 	c.SetPaid(0)
-	if err = c.Cancel("the carrier withdrew the invoice", withClosed([]AccrualTarget{pool}, 0), "ap-1", hour(9)); !errors.Is(err, ErrTargetClosed) {
+	if err = c.Cancel("the carrier withdrew the invoice", CancelDataCorrection, CorrectionDocument{}, withClosed([]AccrualTarget{pool}, 0), "ap-1", hour(9)); !errors.Is(err, ErrTargetClosed) {
 		t.Fatalf("cancelled while the pool is closed: %v", err)
 	}
-	if err = c.Cancel("the carrier withdrew the invoice", []AccrualTarget{pool}, "ap-1", hour(9)); err != nil {
+	if err = c.Cancel("the carrier withdrew the invoice", CancelDataCorrection, CorrectionDocument{}, []AccrualTarget{pool}, "ap-1", hour(9)); err != nil {
 		t.Fatal(err)
 	}
 	if st := c.State(); st.State != CreditorCancelled || len(st.Disputes) != 2 || !st.Disputes[1].Open() {
@@ -448,16 +448,16 @@ func TestPoolMatchingAndClosing(t *testing.T) {
 	if err := p.ReviseCost(1, 1, SideInput{Amount: cny(90_000)}, "x", policy(t), "ops-1", hour(4)); !errors.Is(err, ErrAccrualClosed) {
 		t.Fatalf("revised once matched final: %v", err)
 	}
-	if err := p.ReleaseCost(1, 1, "x", "ops-1", hour(4)); !errors.Is(err, ErrAccrualClosed) {
+	if err := p.releaseCost(1, 1, "x", "ops-1", hour(4)); !errors.Is(err, ErrAccrualClosed) {
 		t.Fatalf("released once matched final: %v", err)
 	}
 	if err := apportion(p, ApportionInput{LineNos: []int{1, 2}, Jobs: jobs()}, airBasis(), "ops-1", hour(4)); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.ReleaseCost(2, 1, "the CFS waived its fee", "ops-1", hour(5)); err != nil {
+	if err := p.releaseCost(2, 1, "the CFS waived its fee", "ops-1", hour(5)); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.ReleaseCost(3, 1, "screened by the carrier", "ops-1", hour(5)); err != nil {
+	if err := p.releaseCost(3, 1, "screened by the carrier", "ops-1", hour(5)); err != nil {
 		t.Fatal(err)
 	}
 	if v := p.State().Lines[1].Versions[1]; v.Status != StatusReleased || v.Amount != cny(0) || v.CreditorPartyID != "CARRIER-1" || p.LineStatus(2) != StatusReleased {
@@ -577,12 +577,12 @@ func TestCancelBehindAFinalMatch(t *testing.T) {
 	c.SetPaid(0)
 	behind := job
 	behind.Consumed = Consumption{Amount: 95_000, Local: 684_000, Final: true}
-	if err := c.Cancel("withdrawn", []AccrualTarget{behind}, "ap-1", hour(7)); !errors.Is(err, ErrFinalBehind) {
+	if err := c.Cancel("withdrawn", CancelDataCorrection, CorrectionDocument{}, []AccrualTarget{behind}, "ap-1", hour(7)); !errors.Is(err, ErrFinalBehind) {
 		t.Fatalf("cancelled behind a final match: %v", err)
 	}
 	released := job
 	released.Status, released.Consumed = StatusReleased, Consumption{Amount: 60_000, Local: 432_000}
-	if err := c.Cancel("withdrawn", []AccrualTarget{released}, "ap-1", hour(7)); err != nil {
+	if err := c.Cancel("withdrawn", CancelDataCorrection, CorrectionDocument{}, []AccrualTarget{released}, "ap-1", hour(7)); err != nil {
 		t.Fatalf("cancelled on a released accrual: %v", err)
 	}
 }

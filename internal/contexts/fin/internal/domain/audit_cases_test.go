@@ -2,7 +2,8 @@ package domain
 
 // V2.134 (验收标准_阶段5收尾_低项 一 V2.134 1): the V2.132 audit's probes F1, F2 and F4, made repository tests (checks 22
 // and 23, V2.125 L6). F3 is not taken: V2.132's M2 decided that a whole line pends only what was taken back (R1, R2b).
-// F1 and F2 lower an apportioned ULD line with the carrier's credit note, as V2.132 requires; V2.136 changes that rule.
+// F1 and F2 lower an apportioned ULD line with the carrier's credit note, as V2.132 required; since V2.137 the note is
+// optional (the owner's seventeenth decision).
 
 import "testing"
 

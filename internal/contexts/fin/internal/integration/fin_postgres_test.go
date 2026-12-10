@@ -427,6 +427,11 @@ func TestFreightJobsAndCreditOnPostgres(t *testing.T) {
 		j.Lines[2].Cost[1].PartyID != "trucker" || j.Lines[2].Cost[1].Amount != cny(65_000) {
 		t.Fatalf("job: %+v %v", j, err)
 	}
+	// V2.137: a cost side's revision names its change (USD 950.00 to 960.00, CNY 600.00 to 650.00); a first version none
+	if c1, c3 := j.Lines[0].Cost, j.Lines[2].Cost; c1[0].ChangeType != "" || c1[1].ChangeType != api.ChangeAmountIncrease || c3[0].ChangeType != "" ||
+		c3[1].ChangeType != api.ChangeAmountIncrease || j.Lines[0].Sell[0].ChangeType != "" {
+		t.Fatalf("the change types: %+v %+v", c1, c3)
+	}
 	profit, err := f.module.GetJobProfit(ctx, api.GetJobProfit{TenantID: f.tenant, JobID: "JOB-A"})
 	if err != nil || profit.Revenue != cny(964_808) || profit.Cost != cny(748_846) || profit.Profit != cny(215_962) || len(profit.ByCode) != 3 {
 		t.Fatalf("profit: %+v %v", profit, err)

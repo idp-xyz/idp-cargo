@@ -636,6 +636,8 @@ type ReviseInput struct {
 	Expected int
 	Value    fin.SideInput
 	Reason   string
+	// DataCorrection states that a cost side's revision corrects our own entry (V2.137).
+	DataCorrection bool
 }
 
 // Revise writes the next version of a side: ORG confirms a party it names (T3).
@@ -665,7 +667,7 @@ func (d Deps) Revise(ctx context.Context, c Command, in ReviseInput) (Receipt, e
 		in.Value.PartyRevision, err = d.Directory.PartyInRole(ctx, c.Scope.TenantID, in.Value.PartyID, st.LegalEntityID, roles, c.OccurredAt)
 		return err
 	}, func(_ context.Context, j *fin.FreightJob, p *fin.FinancePolicy) (Receipt, error) {
-		err := j.ReviseSide(in.LineNo, in.Side, in.Expected, in.Value, in.Reason, p, c.Scope.ActorID, c.OccurredAt)
+		err := j.ReviseSideAs(in.LineNo, in.Side, in.Expected, in.Value, in.Reason, in.DataCorrection, p, c.Scope.ActorID, c.OccurredAt)
 		return Receipt{Version: in.Expected + 1}, err
 	})
 }
