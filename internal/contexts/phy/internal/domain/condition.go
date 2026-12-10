@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -76,6 +77,12 @@ func (l *CargoLot) conditionPacks() map[Condition]int64 {
 		n[line.Condition] += line.Packs
 	}
 	for _, x := range l.state.Transfers {
+		if len(x.Conditions) > 0 { // since V2.139, by combination
+			for _, p := range x.Conditions {
+				n[p.Condition] -= p.Packs
+			}
+			continue
+		}
 		n[ConditionGood] -= x.Packs - x.Damaged
 		if x.Damaged > 0 {
 			n[x.DamagedCondition] -= x.Damaged
@@ -88,4 +95,53 @@ func (l *CargoLot) conditionPacks() map[Condition]int64 {
 		}
 	}
 	return n
+}
+
+// heldConditions are the combinations the lot holds packs in, in Conditions' order.
+func (l *CargoLot) heldConditions() []Condition {
+	var out []Condition
+	for _, c := range l.ConditionCounts() {
+		out = append(out, c.Condition)
+	}
+	return out
+}
+
+// freeOf is how many packs of combination c the lot holds that are not loaded (V2.139): what it holds in c less its live
+// load lines in c. Packs loaded by lines that state no combination (loaded before V2.139) are the lot's one combination
+// when it holds one; with two or more nobody can tell, and the lot answers ErrConditionUnstated until they are stated
+// (the owner's twentieth decision, 3).
+func (l *CargoLot) freeOf(c Condition, load LotLoad) (int64, error) {
+	held, unstated := l.heldConditions(), load.Unstated()
+	if unstated > 0 && len(held) > 1 {
+		return 0, fmt.Errorf("%w: lot %s holds packs in %v and %d of its loaded packs state no combination: state it for their lines",
+			ErrConditionUnstated, l.state.LotID, held, unstated)
+	}
+	free := l.conditionPacks()[c] - load.ByCondition[c]
+	if unstated > 0 && len(held) == 1 && held[0] == c {
+		free -= unstated
+	}
+	return free, nil
+}
+
+// loadCondition is the combination a load of packs is in (V2.139; the owner's seventeenth decision C): the one named,
+// or the lot's one when it holds packs in one and none is named; the lot holds that many free in it.
+func (l *CargoLot) loadCondition(named Condition, packs int64, load LotLoad) (Condition, error) {
+	held := l.heldConditions()
+	c := named
+	switch {
+	case c == "" && len(held) == 1:
+		c = held[0]
+	case c == "":
+		return "", fmt.Errorf("%w: lot %s holds packs in %v: name the combination the %d loaded are in", ErrInvalidLoad, l.state.LotID, held, packs)
+	case !c.valid():
+		return "", fmt.Errorf("%w: %q is not a condition (GOOD or a combination of DAMAGED, OPENED and WET)", ErrInvalidLoad, c)
+	}
+	free, err := l.freeOf(c, load)
+	if err != nil {
+		return "", err
+	}
+	if packs > free {
+		return "", fmt.Errorf("%w: %d packs %s of lot %s, %d free in it", ErrConservation, packs, c, l.state.LotID, free)
+	}
+	return c, nil
 }

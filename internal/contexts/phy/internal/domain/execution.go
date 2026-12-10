@@ -114,10 +114,14 @@ type LoadLine struct {
 	Volume        kernel.Quantity
 	Basis         Basis
 	MeasurementNo int // the lot measurement apportioned from; 0 when measured for the line
-	Evidence      Evidence
-	By            string
-	At            time.Time
-	EnteredAt     time.Time
+	// Condition is the combination the line's packs are in (since V2.139; the owner's seventeenth decision C): named when
+	// the lot holds packs in two or more, else the lot's one; empty for a line loaded before V2.139 that none was stated
+	// for.
+	Condition Condition
+	Evidence  Evidence
+	By        string
+	At        time.Time
+	EnteredAt time.Time
 }
 
 // ReversalReason is why loaded packs come out again.
@@ -435,6 +439,18 @@ type LotLoad struct {
 	Packs       int64
 	GrossWeight int64
 	Volume      int64
+	// ByCondition is the live loaded packs by the combination their lines state (since V2.139); the rest of Packs are of
+	// lines loaded before V2.139 that state none (the owner's twentieth decision, 3).
+	ByCondition map[Condition]int64
+}
+
+// Unstated is how many of the live loaded packs are of lines that state no combination.
+func (l LotLoad) Unstated() int64 {
+	n := l.Packs
+	for _, p := range l.ByCondition {
+		n -= p
+	}
+	return max(n, 0)
 }
 
 // Load records packs of a lot loaded or tendered under the house's live membership entry in the execution's
@@ -480,7 +496,12 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 		return fmt.Errorf("%w: %d more packs of lot %s, %d of %d received loaded; house %s plans %d, %d loaded", ErrConservation, in.Packs,
 			lot.ID(), lotLoaded.Packs, received, lot.Shipment(), entry.Scope.Packs, shipmentLoaded)
 	}
-	line := LoadLine{ShipmentID: lot.Shipment(), LotID: lot.ID(), EntryNo: entry.No, Packs: in.Packs, Evidence: in.Evidence}
+	// the combination the packs are in (since V2.139): named when the lot holds two or more, within what it holds free in it
+	condition, err := lot.loadCondition(in.Condition, in.Packs, lotLoaded)
+	if err != nil {
+		return err
+	}
+	line := LoadLine{ShipmentID: lot.Shipment(), LotID: lot.ID(), EntryNo: entry.No, Packs: in.Packs, Condition: condition, Evidence: in.Evidence}
 	line.Evidence.OccurredAt = line.Evidence.OccurredAt.UTC()
 	if in.GrossWeight != (kernel.Quantity{}) {
 		weight, volume := entry.Scope.GrossWeight.Unit, entry.Scope.Volume.Unit

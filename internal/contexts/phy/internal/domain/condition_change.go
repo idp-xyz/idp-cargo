@@ -16,6 +16,9 @@ import (
 var (
 	// ErrConditionReviewer is the person who recorded a change of condition reviewing it.
 	ErrConditionReviewer = errors.New("phy: PHY_CONDITION_REVIEWER: the person who recorded a change of condition that takes an anomaly away does not review it; another person does")
+	// ErrConditionUnstated is a lot holding packs in two or more combinations with loaded packs whose lines state none
+	// (loaded before V2.139): it takes no transfer until they are stated (the owner's twentieth decision, 3).
+	ErrConditionUnstated = errors.New("phy: PHY_CONDITION_UNSTATED: loaded packs of a lot holding packs in two or more conditions state none")
 	// ErrConditionPacks is a change of more packs than the lot holds in its combination.
 	ErrConditionPacks = errors.New("phy: PHY_CONDITION_PACKS: the lot does not hold so many packs in that condition")
 )

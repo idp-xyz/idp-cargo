@@ -45,32 +45,32 @@ func moving(packs int64, weighing *Measurement, at time.Time) LotTransferRequest
 func TestReceivedCartonsMoveToTheNewShipmentsLot(t *testing.T) {
 	src, at := eighteenOfTwenty(t), t0.Add(5*time.Hour)
 	w := scale(290, at)
-	if _, err := TransferPacks(src, moving(6, nil, at), 10, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
+	if _, err := TransferPacks(src, moving(6, nil, at), LotLoad{Packs: 10}, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("part of the lot moves unweighed: %v", err)
 	}
-	if _, err := TransferPacks(src, moving(9, &w, at), 10, "ops", at); !errors.Is(err, ErrConservation) {
+	if _, err := TransferPacks(src, moving(9, &w, at), LotLoad{Packs: 10}, "ops", at); !errors.Is(err, ErrConservation) {
 		t.Fatalf("9 packs move, 8 are free: %v", err)
 	}
 	same := moving(6, &w, at)
 	same.Intent.ShipmentID = "SH-1"
-	if _, err := TransferPacks(src, same, 10, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
+	if _, err := TransferPacks(src, same, LotLoad{Packs: 10}, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("to the lot's own shipment: %v", err)
 	}
 	uncut := moving(6, &w, at) // 八.7d 4: SH-1 still plans 20, nothing was re-planned
 	uncut.SourceIntent.Scope.Packs = 20
-	if _, err := TransferPacks(src, uncut, 10, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
+	if _, err := TransferPacks(src, uncut, LotLoad{Packs: 10}, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("a transfer with no re-plan: %v", err)
 	}
 	other := moving(6, &w, at)
 	other.Intent.Parts[0].ObligationID = "OB-9"
-	if _, err := TransferPacks(src, other, 10, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
+	if _, err := TransferPacks(src, other, LotLoad{Packs: 10}, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("to a shipment of another obligation: %v", err)
 	}
 	heavy := scale(900, at)
-	if _, err := TransferPacks(src, moving(6, &heavy, at), 10, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
+	if _, err := TransferPacks(src, moving(6, &heavy, at), LotLoad{Packs: 10}, "ops", at); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("the moved cartons weigh all the lot's measure: %v", err)
 	}
-	dst, err := TransferPacks(src, moving(6, &w, at), 10, "ops", at)
+	dst, err := TransferPacks(src, moving(6, &w, at), LotLoad{Packs: 10}, "ops", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestReceivedCartonsMoveToTheNewShipmentsLot(t *testing.T) {
 	if s := dst.State().Screenings; len(s) != 1 || s[0].Outcome != ScreeningPassed || s[0].InheritedFromLot != "L-1" || s[0].InheritedFromNo != 1 {
 		t.Fatalf("the screening goes with the cartons: %+v", s)
 	}
-	if _, err := TransferPacks(src, moving(3, &w, at), 10, "ops", at); !errors.Is(err, ErrConservation) {
+	if _, err := TransferPacks(src, moving(3, &w, at), LotLoad{Packs: 10}, "ops", at); !errors.Is(err, ErrConservation) {
 		t.Fatalf("3 more move, 2 are free: %v", err)
 	}
 	// the house plans 12 now, which the lot holds: its short receipt is resolved by the re-plan
@@ -121,10 +121,10 @@ func TestAWholeLotMovesWithItsMeasureAndItsFailedScreening(t *testing.T) {
 	}
 	whole := moving(6, nil, at)
 	whole.SourceIntent.Scope.Packs, whole.SourceEntryPacks = 8, 14 // SH-1 keeps its 8 short
-	if _, err := TransferPacks(src, whole, 1, "ops", at); !errors.Is(err, ErrConservation) {
+	if _, err := TransferPacks(src, whole, LotLoad{Packs: 1}, "ops", at); !errors.Is(err, ErrConservation) {
 		t.Fatalf("a loaded pack does not move: %v", err)
 	}
-	dst, err := TransferPacks(src, whole, 0, "ops", at)
+	dst, err := TransferPacks(src, whole, LotLoad{Packs: 0}, "ops", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestAWholeLotMovesWithItsMeasureAndItsFailedScreening(t *testing.T) {
 func TestATransferredLotIsRestoredOnlyConsistent(t *testing.T) {
 	src, at := eighteenOfTwenty(t), t0.Add(5*time.Hour)
 	w := scale(290, at)
-	dst, err := TransferPacks(src, moving(6, &w, at), 10, "ops", at)
+	dst, err := TransferPacks(src, moving(6, &w, at), LotLoad{Packs: 10}, "ops", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,26 +202,26 @@ func TestMovedCartonsKeepTheirConditionVolumeAndWeight(t *testing.T) {
 	r := moving(2, &w, move)
 	r.Intent.Scope.Volume, r.SourceIntent.Scope.Volume = kernel.Quantity{Unit: "MTQ", Amount: 1}, kernel.Quantity{Unit: "MTQ", Amount: 9}
 	r.Damaged, r.DamagedStated = 2, true
-	if _, err = TransferPacks(src, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
+	if _, err = TransferPacks(src, r, LotLoad{Packs: 0}, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("the moved cartons weighed with no volume, the lot measured with one: %v", err)
 	}
 	r.Weighing.Volume = kernel.Quantity{Unit: "MTQ", Amount: 1}
 	r.DamagedStated = false
-	if _, err = TransferPacks(src, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
+	if _, err = TransferPacks(src, r, LotLoad{Packs: 0}, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("the lot holds damaged cartons and the request does not say which move: %v", err)
 	}
 	r.DamagedStated, r.Damaged, r.Packs = true, 3, 3
-	if _, err = TransferPacks(src, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
+	if _, err = TransferPacks(src, r, LotLoad{Packs: 0}, "ops", move); !errors.Is(err, ErrInvalidTransfer) {
 		t.Fatalf("3 cartons not in good condition, 2 held: %v", err)
 	}
 	// since V2.138 a transfer does not change a condition: the lot holds its 2 cartons DAMAGED, not WET
 	r.Damaged, r.DamagedCondition = 2, ConditionWet
-	if _, err = TransferPacks(src, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) || !strings.Contains(err.Error(), "2 packs WET") {
+	if _, err = TransferPacks(src, r, LotLoad{Packs: 0}, "ops", move); !errors.Is(err, ErrInvalidTransfer) || !strings.Contains(err.Error(), "2 packs WET") {
 		t.Fatalf("damaged cartons moved as wet: %v", err)
 	}
 	// the check's C6: 3 move, 2 of them damaged: a good line and a damaged line
 	r.DamagedCondition = ConditionDamaged
-	dst, err := TransferPacks(src, r, 0, "ops", move)
+	dst, err := TransferPacks(src, r, LotLoad{Packs: 0}, "ops", move)
 	if err != nil {
 		t.Fatal(err)
 	}

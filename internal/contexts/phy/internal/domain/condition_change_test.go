@@ -218,7 +218,7 @@ func TestATransferTakesTheLotsOnlyCombinationNotGood(t *testing.T) {
 	w := scale(100, move)
 	r := moving(2, &w, move)
 	r.Damaged, r.DamagedStated = 1, true
-	dst, err := TransferPacks(src, r, 0, "ops", move)
+	dst, err := TransferPacks(src, r, LotLoad{Packs: 0}, "ops", move)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,11 +234,11 @@ func TestATransferTakesTheLotsOnlyCombinationNotGood(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.ToLotID = "L-4"
-	if _, err = TransferPacks(two, r, 0, "ops", move); !errors.Is(err, ErrInvalidTransfer) || !strings.Contains(err.Error(), "[DAMAGED WET]") {
+	if _, err = TransferPacks(two, r, LotLoad{Packs: 0}, "ops", move); !errors.Is(err, ErrInvalidTransfer) || !strings.Contains(err.Error(), "[DAMAGED WET]") {
 		t.Fatalf("no combination named of two: %v", err)
 	}
 	r.DamagedCondition = ConditionDamaged
-	if _, err = TransferPacks(two, r, 0, "ops", move); err != nil {
+	if _, err = TransferPacks(two, r, LotLoad{Packs: 0}, "ops", move); err != nil {
 		t.Fatalf("named: %v", err)
 	}
 }

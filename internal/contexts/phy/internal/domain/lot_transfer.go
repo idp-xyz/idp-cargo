@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -25,12 +26,15 @@ type LotTransfer struct {
 	// of the corrections, N5): the new lot takes them on a line of their own.
 	Damaged          int64
 	DamagedCondition Condition
-	PackageType      string
-	LabelReference   string
-	Evidence         Evidence
-	By               string
-	At               time.Time
-	EnteredAt        time.Time
+	// Conditions (since V2.139) are the packs that moved by combination, GOOD included; empty for a transfer recorded
+	// before V2.139, whose packs not good moved in DamagedCondition.
+	Conditions     []ConditionCount
+	PackageType    string
+	LabelReference string
+	Evidence       Evidence
+	By             string
+	At             time.Time
+	EnteredAt      time.Time
 	// ReceiptLines, MeasurementNo and ScreeningNo are the source's state just before (八.7d 2): its receipt lines, its
 	// latest measurement version and its latest screening (0 for none). The database checks them against the facts.
 	ReceiptLines  int
@@ -50,10 +54,14 @@ type LotTransferRequest struct {
 	Damaged          int64
 	DamagedCondition Condition
 	DamagedStated    bool
-	PackageType      string // empty: the type of the source's first line
-	Weighing         *Measurement
-	LabelReference   string
-	Evidence         Evidence
+	// Conditions (since V2.139; the V2.138 review, M1) are how many of the packs that move are in each combination, GOOD
+	// included, adding up to Packs, each within what the lot holds free in it; given, they replace Damaged and
+	// DamagedCondition. The new lot takes a receipt line per combination.
+	Conditions     []ConditionCount
+	PackageType    string // empty: the type of the source's first line
+	Weighing       *Measurement
+	LabelReference string
+	Evidence       Evidence
 	// SourceIntent is FUL's plan of the source lot's shipment now, and SourceEntryPacks the packs PHY's live entry of it
 	// plans, which the re-plan refreshes only after the transfer: a transfer belongs to a re-plan, which cut the source's
 	// plan by at least the packs that move first (八.7d 4; against the entry, the check of the corrections, N1).
@@ -61,15 +69,16 @@ type LotTransferRequest struct {
 	SourceEntryPacks int64
 }
 
-// TransferPacks moves packs of src that are not loaded (liveLoaded counts the lot's live load lines) to a new lot of
+// TransferPacks moves packs of src that are not loaded (load is the lot's live load, by combination since V2.139) to a new lot of
 // another shipment at src's facility, and returns it. src records the transfer out and, when it was measured and
 // keeps packs, a DERIVED measurement of what stays: its latest less the weighing. The new lot opens RECEIVING with
 // the transfer as its first line, the weighing as its measurement (or src's latest, CARRIED, when all src held
 // moves unweighed) and, for AIR cargo, src's latest screening inherited.
-func TransferPacks(src *CargoLot, r LotTransferRequest, liveLoaded int64, by string, at time.Time) (*CargoLot, error) {
+func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string, at time.Time) (*CargoLot, error) {
+	liveLoaded := load.Packs
 	st, i, s := &src.state, r.Intent, r.SourceIntent
 	held := src.Holds()
-	if r.DamagedCondition == "" && r.Damaged > 0 { // since V2.138: the lot's only combination not good, else it is named
+	if len(r.Conditions) == 0 && r.DamagedCondition == "" && r.Damaged > 0 { // since V2.138: the lot's only combination not good, else it is named
 		var harmed []Condition
 		for _, c := range src.ConditionCounts() {
 			if c.Condition != ConditionGood {
@@ -102,20 +111,58 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, liveLoaded int64, by str
 	case !r.Evidence.valid(at):
 		return nil, ErrInvalidEvidence
 	}
-	damaged := src.damagedHeld()
+	// what moves, by combination (V2.139): the Conditions given, or Damaged in DamagedCondition and the rest GOOD
+	parts := r.Conditions
+	if len(parts) == 0 {
+		damaged := src.damagedHeld()
+		switch {
+		case !packageType(r.PackageType) || r.Damaged < 0 || r.Damaged > r.Packs || (r.Damaged > 0) != (r.DamagedCondition != "") ||
+			r.DamagedCondition == ConditionGood || (r.DamagedCondition != "" && !r.DamagedCondition.valid()):
+			return nil, fmt.Errorf("%w: the moved cartons' package type, and how many are not in good condition and how", ErrInvalidTransfer)
+		case damaged > 0 && !r.DamagedStated:
+			return nil, fmt.Errorf("%w: lot %s holds %d cartons not in good condition: state how many of those that move are", ErrInvalidTransfer, st.LotID,
+				damaged)
+		}
+		for _, p := range []ConditionCount{{ConditionGood, r.Packs - r.Damaged}, {r.DamagedCondition, r.Damaged}} {
+			if p.Packs > 0 {
+				parts = append(parts, p)
+			}
+		}
+	} else {
+		var sum, harmed int64
+		var named []Condition
+		seen := map[Condition]bool{}
+		for _, p := range parts {
+			if !p.Condition.valid() || p.Packs < 1 || seen[p.Condition] {
+				return nil, fmt.Errorf("%w: each combination that moves once, with its packs", ErrInvalidTransfer)
+			}
+			seen[p.Condition], sum = true, sum+p.Packs
+			if p.Condition != ConditionGood {
+				harmed, named = harmed+p.Packs, append(named, p.Condition)
+			}
+		}
+		if sum != r.Packs || !packageType(r.PackageType) {
+			return nil, fmt.Errorf("%w: the combinations that move add up to %d of %d packs, of a package type", ErrInvalidTransfer, sum, r.Packs)
+		}
+		r.Damaged, r.DamagedCondition, r.DamagedStated = harmed, "", true
+		if len(named) == 1 {
+			r.DamagedCondition = named[0]
+		}
+	}
+	parts = slices.Clone(parts)
+	slices.SortFunc(parts, func(a, b ConditionCount) int {
+		return slices.Index(Conditions, a.Condition) - slices.Index(Conditions, b.Condition)
+	})
+	for _, p := range parts { // each within what the lot holds free in it (INV-03; a transfer changes no condition)
+		free, err := src.freeOf(p.Condition, load)
+		if err != nil {
+			return nil, err
+		}
+		if p.Packs > free {
+			return nil, fmt.Errorf("%w: %d packs %s move; lot %s holds %d so not loaded", ErrInvalidTransfer, p.Packs, p.Condition, st.LotID, free)
+		}
+	}
 	switch {
-	case !packageType(r.PackageType) || r.Damaged < 0 || r.Damaged > r.Packs || (r.Damaged > 0) != (r.DamagedCondition != "") ||
-		r.DamagedCondition == ConditionGood || (r.DamagedCondition != "" && !r.DamagedCondition.valid()):
-		return nil, fmt.Errorf("%w: the moved cartons' package type, and how many are not in good condition and how", ErrInvalidTransfer)
-	case damaged > 0 && !r.DamagedStated:
-		return nil, fmt.Errorf("%w: lot %s holds %d cartons not in good condition: state how many of those that move are", ErrInvalidTransfer, st.LotID,
-			damaged)
-	case r.Damaged > damaged, r.Packs-r.Damaged > held-damaged:
-		return nil, fmt.Errorf("%w: %d of %d packs not in good condition; lot %s holds %d so of %d", ErrInvalidTransfer, r.Damaged, r.Packs, st.LotID,
-			damaged, held)
-	case r.Damaged > src.conditionPacks()[r.DamagedCondition]: // since V2.138: in the combination named
-		return nil, fmt.Errorf("%w: %d packs %s move; lot %s holds %d so", ErrInvalidTransfer, r.Damaged, r.DamagedCondition, st.LotID,
-			src.conditionPacks()[r.DamagedCondition])
 	case s.ShipmentID != st.ShipmentID || s.Status != IntentPlanned || !s.Scope.valid() || s.Scope.Packs > r.SourceEntryPacks-r.Packs:
 		return nil, fmt.Errorf("%w: FUL plans %d packs of %s, its entry in PHY %d: a transfer follows a re-plan that cut at least the %d that move",
 			ErrInvalidTransfer, s.Scope.Packs, st.ShipmentID, r.SourceEntryPacks, r.Packs)
@@ -179,17 +226,12 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, liveLoaded int64, by str
 	ev := r.Evidence
 	ev.OccurredAt = ev.OccurredAt.UTC()
 	no := len(st.Transfers) + 1
-	// the good cartons on the first line, those not in good condition on a line of their own (N5)
-	for _, part := range []struct {
-		packs     int64
-		condition Condition
-	}{{r.Packs - r.Damaged, ConditionGood}, {r.Damaged, r.DamagedCondition}} {
-		if part.packs > 0 {
-			n := len(dst.state.Lines) + 1
-			dst.state.Lines = append(dst.state.Lines, ReceiptLine{No: n, Packs: part.packs, PackageType: r.PackageType, Condition: part.condition,
-				Evidence: ev, By: by, At: at.UTC(), TransferFrom: st.LotID, TransferNo: no})
-			dst.record(eventCargoReceived, at, n)
-		}
+	// a line per combination that moves, GOOD first (N5; since V2.139 any number of combinations)
+	for _, part := range parts {
+		n := len(dst.state.Lines) + 1
+		dst.state.Lines = append(dst.state.Lines, ReceiptLine{No: n, Packs: part.Packs, PackageType: r.PackageType, Condition: part.Condition,
+			Evidence: ev, By: by, At: at.UTC(), TransferFrom: st.LotID, TransferNo: no})
+		dst.record(eventCargoReceived, at, n)
 	}
 	switch {
 	case r.Weighing != nil:
@@ -216,7 +258,7 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, liveLoaded int64, by str
 		before.MeasurementNo = latest.No
 	}
 	st.Transfers = append(st.Transfers, LotTransfer{No: no, ToLotID: r.ToLotID, ToShipmentID: i.ShipmentID, Packs: r.Packs, Damaged: r.Damaged,
-		DamagedCondition: r.DamagedCondition, PackageType: r.PackageType, LabelReference: r.LabelReference, Evidence: ev, By: by, At: at.UTC(), ReceiptLines: before.ReceiptLines,
+		DamagedCondition: r.DamagedCondition, Conditions: parts, PackageType: r.PackageType, LabelReference: r.LabelReference, Evidence: ev, By: by, At: at.UTC(), ReceiptLines: before.ReceiptLines,
 		MeasurementNo: before.MeasurementNo, ScreeningNo: before.ScreeningNo})
 	// a shortfall the transfer leaves on a completed lot is recorded (八.7d 4): FUL plans more than it holds
 	if st.State == LotReceived && s.Scope.Packs > src.Holds() && !src.openPacksDiscrepancy() {
