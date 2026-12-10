@@ -84,6 +84,7 @@ type (
 		ListOpenDiscrepancies(context.Context, phyapi.ListOpenDiscrepancies) ([]phyapi.OpenDiscrepancy, error)
 		ListReopenedReconciliations(context.Context, phyapi.ListReopenedReconciliations) ([]phyapi.ReopenedReconciliation, error) // (V2.133)
 		ListConditionChangesToSettle(context.Context, phyapi.ListConditionChangesToSettle) ([]phyapi.ConditionToSettle, error)    // (V2.138)
+		ListUnstatedLoadLines(context.Context, phyapi.ListUnstatedLoadLines) ([]phyapi.UnstatedLoadLine, error)                   // (V2.139)
 	}
 	WorkbenchFUL interface {
 		GetShipmentExecution(context.Context, fulapi.GetShipmentExecution) (fulapi.ShipmentExecution, error)
@@ -695,6 +696,20 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 			return nil, err
 		}
 		r.limit("PHY changes of condition", len(changes), listLimit)
+		// a line loaded before V2.139 on a lot holding packs in two or more combinations states none: the lot takes no
+		// transfer until it is stated (V2.139; the owner's twentieth decision, 3)
+		unstated, err := w.phy.ListUnstatedLoadLines(ctx, phyapi.ListUnstatedLoadLines{TenantID: q.TenantID, ConsolidationID: consolidation,
+			ShipmentID: settle.ShipmentID, Limit: listLimit})
+		if err != nil {
+			return nil, err
+		}
+		r.limit("PHY lines with no combination", len(unstated), listLimit)
+		for _, l := range unstated {
+			add(ToDo{Module: "PHY", Kind: "LOAD_CONDITION_MISSING", Role: RoleOps, ConsolidationID: consolidation, ShipmentID: l.ShipmentID,
+				Subject: fmt.Sprintf("%s/%d", l.ExecutionID, l.LineNo), Why: fmt.Sprintf("%d live packs of lot %s loaded before V2.139 state no combination; "+
+					"the lot holds packs in %v and takes no transfer until the line states one", l.LivePacks, l.LotID, l.Conditions),
+				Where: fmt.Sprintf("POST /v1/load-executions/%s/lines/%d/condition", l.ExecutionID, l.LineNo)})
+		}
 		for _, c := range changes {
 			t := ToDo{Module: "PHY", ConsolidationID: consolidation, ShipmentID: c.ShipmentID, Subject: fmt.Sprintf("%s/%d", c.LotID, c.ChangeNo),
 				Since: c.RecordedAt, Role: RoleOps}

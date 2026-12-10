@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Condition combinations (V2.138; 验收标准_阶段5收尾_状况组合.md 二 1, the owner's seventeenth and twentieth decisions): a
@@ -144,4 +145,34 @@ func (l *CargoLot) loadCondition(named Condition, packs int64, load LotLoad) (Co
 		return "", fmt.Errorf("%w: %d packs %s of lot %s, %d free in it", ErrConservation, packs, c, l.state.LotID, free)
 	}
 	return c, nil
+}
+
+// StateLineCondition gives a line loaded before V2.139 the combination its packs are in, once (the owner's twentieth
+// decision, 3: a lot holding packs in two or more takes no transfer while its loaded packs state none). The line's live
+// packs stay within what its lot holds in that combination, loaded packs that state it included; nothing else of the
+// line changes.
+func (x *LoadExecution) StateLineCondition(lineNo int, c Condition, lot *CargoLot, load LotLoad, by string, at time.Time) error {
+	switch {
+	case blank(by) || at.IsZero():
+		return fmt.Errorf("%w: a statement names its author and time", ErrInvalidChange)
+	case lineNo < 1 || lineNo > len(x.state.Lines):
+		return fmt.Errorf("%w: the execution has no line %d", ErrInvalidLoad, lineNo)
+	case x.state.Lines[lineNo-1].Condition != "":
+		return fmt.Errorf("%w: line %d is in %s", ErrInvalidChange, lineNo, x.state.Lines[lineNo-1].Condition)
+	case !c.valid():
+		return fmt.Errorf("%w: %q is not a condition (GOOD or a combination of DAMAGED, OPENED and WET)", ErrInvalidLoad, c)
+	case lot == nil || lot.ID() != x.state.Lines[lineNo-1].LotID:
+		return fmt.Errorf("%w: line %d is of lot %s", ErrInvalidLoad, lineNo, x.state.Lines[lineNo-1].LotID)
+	case at.Before(x.state.Lines[lineNo-1].At):
+		return fmt.Errorf("%w: a statement is not dated before its line", ErrInvalidChange)
+	}
+	live, _, _ := x.lineLive(lineNo)
+	if held := lot.conditionPacks()[c]; load.ByCondition[c]+live > held {
+		return fmt.Errorf("%w: line %d's %d live packs %s with %d loaded so; lot %s holds %d so", ErrConservation, lineNo, live, c,
+			load.ByCondition[c], lot.ID(), held)
+	}
+	l := &x.state.Lines[lineNo-1]
+	l.Condition, l.ConditionStatedBy, l.ConditionStatedAt = c, by, at.UTC()
+	x.stated = append(x.stated, lineNo-1)
+	return nil
 }

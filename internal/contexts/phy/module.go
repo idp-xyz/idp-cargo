@@ -395,6 +395,25 @@ func (m *Module) ListConditionChangesToSettle(ctx context.Context, q api.ListCon
 	return out, nil
 }
 
+// ListUnstatedLoadLines lists the live load lines that state no combination on lots holding packs in two or more (V2.139).
+func (m *Module) ListUnstatedLoadLines(ctx context.Context, q api.ListUnstatedLoadLines) ([]api.UnstatedLoadLine, error) {
+	list, err := m.reads(q.TenantID).UnstatedLoadLines(ctx, domain.TenantID(q.TenantID), application.ReopenedFilter{
+		ConsolidationID: domain.ConsolidationID(q.ConsolidationID), ShipmentID: domain.ShipmentID(q.ShipmentID), Limit: q.Limit})
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.UnstatedLoadLine, 0, len(list))
+	for _, x := range list {
+		l := api.UnstatedLoadLine{ExecutionID: string(x.ExecutionID), LineNo: x.LineNo, LotID: string(x.LotID), ShipmentID: string(x.ShipmentID),
+			LivePacks: x.LivePacks}
+		for _, c := range x.Conditions {
+			l.Conditions = append(l.Conditions, string(c))
+		}
+		out = append(out, l)
+	}
+	return out, nil
+}
+
 func version(v domain.Version) api.ConsolidationVersion {
 	return api.ConsolidationVersion{Version: v.No, Change: string(v.Change), State: string(v.State), Origin: v.Route.Origin,
 		Destination: v.Route.Destination, OriginIATA: v.Route.OriginIATA, DestinationIATA: v.Route.DestinationIATA,

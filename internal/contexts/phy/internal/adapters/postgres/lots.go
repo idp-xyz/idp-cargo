@@ -103,12 +103,16 @@ func (x conditionChangeRow) change() phy.ConditionChange {
 
 type lotTransferRow struct {
 	evidenceRow
-	TransferNo     int       `json:"transfer_no"`
-	ToLotID        string    `json:"to_lot_id"`
-	ToShipmentID   string    `json:"to_shipment_id"`
-	Packs          int64     `json:"packs"`
-	Damaged        int64     `json:"damaged_packs"`
-	DamagedAs      string    `json:"damaged_condition"`
+	TransferNo   int    `json:"transfer_no"`
+	ToLotID      string `json:"to_lot_id"`
+	ToShipmentID string `json:"to_shipment_id"`
+	Packs        int64  `json:"packs"`
+	Damaged      int64  `json:"damaged_packs"`
+	DamagedAs    string `json:"damaged_condition"`
+	Conditions   []struct {
+		Condition string `json:"condition"`
+		Packs     int64  `json:"packs"`
+	} `json:"conditions"` // since V2.139
 	PackageType    string    `json:"package_type"`
 	ReceiptLines   int       `json:"receipt_lines"`
 	MeasurementNo  int       `json:"measurement_no"`
@@ -193,7 +197,11 @@ const lotSelect = `SELECT row_to_json(l),
     (SELECT coalesce(json_agg(x ORDER BY x.result_no), '[]') FROM cargo_phy.screening_result x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     (SELECT coalesce(json_agg(x ORDER BY x.discrepancy_no), '[]') FROM cargo_phy.cargo_discrepancy x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     (SELECT coalesce(json_agg(x ORDER BY x.reopen_no), '[]') FROM cargo_phy.cargo_lot_reopen x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
-    (SELECT coalesce(json_agg(x ORDER BY x.transfer_no), '[]') FROM cargo_phy.lot_transfer x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
+    (SELECT coalesce(json_agg(jsonb_set(to_jsonb(x), '{conditions}', coalesce((SELECT jsonb_agg(jsonb_build_object('condition', tc.condition,
+        'packs', tc.packs) ORDER BY array_position(ARRAY['GOOD','DAMAGED','OPENED','WET','DAMAGED+OPENED','DAMAGED+WET','OPENED+WET',
+        'DAMAGED+OPENED+WET'], tc.condition)) FROM cargo_phy.lot_transfer_condition tc WHERE tc.tenant_id=x.tenant_id AND tc.lot_id=x.lot_id
+        AND tc.transfer_no=x.transfer_no), '[]'::jsonb)) ORDER BY x.transfer_no), '[]')
+      FROM cargo_phy.lot_transfer x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     (SELECT coalesce(json_agg(x ORDER BY x.change_no), '[]') FROM cargo_phy.lot_condition_change x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     cargo_phy.live_packs_of_lot(l.tenant_id, l.lot_id)
   FROM cargo_phy.cargo_lot l`
@@ -240,6 +248,10 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 			Packs: x.Packs, Damaged: x.Damaged, DamagedCondition: phy.Condition(x.DamagedAs), PackageType: x.PackageType, ReceiptLines: x.ReceiptLines, MeasurementNo: x.MeasurementNo,
 			ScreeningNo: x.ScreeningNo, LabelReference: x.LabelReference, Evidence: x.evidence(), By: x.TransferredBy, At: utc(x.TransferredAt),
 			EnteredAt: utc(x.EnteredAt)})
+		for _, p := range x.Conditions {
+			n := len(st.Transfers) - 1
+			st.Transfers[n].Conditions = append(st.Transfers[n].Conditions, phy.ConditionCount{Condition: phy.Condition(p.Condition), Packs: p.Packs})
+		}
 	}
 	for _, x := range changes {
 		st.ConditionChanges = append(st.ConditionChanges, x.change())
@@ -332,7 +344,24 @@ func (s LotStore) Loaded(ctx context.Context, tenant phy.TenantID, id phy.CargoL
 	if err != nil {
 		return phy.LotLoad{}, err
 	}
-	var load phy.LotLoad
+	load := phy.LotLoad{ByCondition: map[phy.Condition]int64{}}
+	rows, err := q.Query(ctx, `SELECT condition, packs FROM cargo_phy.lot_loaded_conditions($1, $2) WHERE condition IS NOT NULL`, string(tenant), string(id))
+	if err != nil {
+		return phy.LotLoad{}, err
+	}
+	for rows.Next() { // by the combination the lines state (since V2.139)
+		var c string
+		var n int64
+		if err = rows.Scan(&c, &n); err != nil {
+			rows.Close()
+			return phy.LotLoad{}, err
+		}
+		load.ByCondition[phy.Condition(c)] = n
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return phy.LotLoad{}, err
+	}
 	err = q.QueryRow(ctx, `WITH reversed AS (SELECT execution_id, line_no, sum(packs) AS packs, sum(gross_weight) AS weight, sum(volume) AS volume
           FROM cargo_phy.reversal_line WHERE tenant_id=$1 GROUP BY execution_id, line_no)
       SELECT coalesce(sum(l.packs - coalesce(r.packs, 0)), 0)::bigint, coalesce(sum(l.gross_weight - coalesce(r.weight, 0)), 0)::bigint,
@@ -395,6 +424,46 @@ func (s LotStore) ConditionChangesToSettle(ctx context.Context, tenant phy.Tenan
 			continue
 		}
 		out = append(out, app.ConditionToSettle{LotID: phy.CargoLotID(lot.LotID), ShipmentID: phy.ShipmentID(shipment), Change: c, Review: review})
+	}
+	return out, rows.Err()
+}
+
+// UnstatedLoadLines lists the live load lines that state no combination (loaded before V2.139, no statement) on lots
+// holding packs in two or more combinations, by execution and line (V2.139).
+func (s LotStore) UnstatedLoadLines(ctx context.Context, tenant phy.TenantID, f app.ReopenedFilter) ([]app.UnstatedLoadLine, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT l.execution_id, l.line_no, l.lot_id, l.shipment_id,
+        l.packs - coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id=l.tenant_id AND r.execution_id=l.execution_id
+          AND r.line_no=l.line_no), 0),
+        (SELECT array_agg(p.condition ORDER BY p.condition) FROM cargo_phy.lot_condition_packs(l.tenant_id, l.lot_id) p WHERE p.packs > 0)
+      FROM cargo_phy.load_line l
+      WHERE l.tenant_id=$1 AND l.condition IS NULL
+        AND NOT EXISTS (SELECT 1 FROM cargo_phy.load_line_condition s WHERE s.tenant_id=l.tenant_id AND s.execution_id=l.execution_id AND s.line_no=l.line_no)
+        AND ($2='' OR l.shipment_id=$2) AND ($3='' OR l.consolidation_id=$3)
+        AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id=l.tenant_id AND r.execution_id=l.execution_id
+          AND r.line_no=l.line_no), 0)
+        AND (SELECT count(*) FROM cargo_phy.lot_condition_packs(l.tenant_id, l.lot_id) p WHERE p.packs > 0) > 1
+      ORDER BY l.execution_id, l.line_no LIMIT $4`, string(tenant), string(f.ShipmentID), string(f.ConsolidationID), f.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []app.UnstatedLoadLine
+	for rows.Next() {
+		var x app.UnstatedLoadLine
+		var execution, lot, shipment string
+		var conditions []string
+		if err = rows.Scan(&execution, &x.LineNo, &lot, &shipment, &x.LivePacks, &conditions); err != nil {
+			return nil, err
+		}
+		x.ExecutionID, x.LotID, x.ShipmentID = phy.LoadExecutionID(execution), phy.CargoLotID(lot), phy.ShipmentID(shipment)
+		for _, c := range conditions {
+			x.Conditions = append(x.Conditions, phy.Condition(c))
+		}
+		out = append(out, x)
 	}
 	return out, rows.Err()
 }
@@ -504,6 +573,12 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 			ev.OccurredAt, x.By, x.At, x.EnteredAt, x.Damaged, orNull(string(x.DamagedCondition)), x.PackageType, x.ReceiptLines, orNull(x.MeasurementNo),
 			orNull(x.ScreeningNo)); err != nil {
 			return err
+		}
+		for _, p := range x.Conditions { // since V2.139, by combination
+			if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.lot_transfer_condition (tenant_id,lot_id,transfer_no,condition,packs) VALUES ($1,$2,$3,$4,$5)`,
+				tenant, lot, x.No, string(p.Condition), p.Packs); err != nil {
+				return err
+			}
 		}
 	}
 	for _, x := range lines {

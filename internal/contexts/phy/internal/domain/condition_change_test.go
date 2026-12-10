@@ -71,31 +71,31 @@ func TestAChangeOfConditionAddsAtOnceAndTakesAwayOnceReviewed(t *testing.T) {
 	found := "WH-1 aisle 3, at the weekly count"
 	for name, err := range map[string]error{
 		"no packs": func() error {
-			_, err := l.RecordConditionChange(0, ConditionGood, ConditionWet, found, ev("PHOTO-1", at), "wh-1", at)
+			_, err := l.RecordConditionChange(0, ConditionGood, ConditionWet, found, ev("PHOTO-1", at), LotLoad{}, "wh-1", at)
 			return err
 		}(),
 		"the same": func() error {
-			_, err := l.RecordConditionChange(1, ConditionWet, ConditionWet, found, ev("PHOTO-1", at), "wh-1", at)
+			_, err := l.RecordConditionChange(1, ConditionWet, ConditionWet, found, ev("PHOTO-1", at), LotLoad{}, "wh-1", at)
 			return err
 		}(),
 		"out of order": func() error {
-			_, err := l.RecordConditionChange(1, ConditionWet, "WET+DAMAGED", found, ev("PHOTO-1", at), "wh-1", at)
+			_, err := l.RecordConditionChange(1, ConditionWet, "WET+DAMAGED", found, ev("PHOTO-1", at), LotLoad{}, "wh-1", at)
 			return err
 		}(),
 		"found nowhere": func() error {
-			_, err := l.RecordConditionChange(1, ConditionWet, ConditionDamaged, "", ev("PHOTO-1", at), "wh-1", at)
+			_, err := l.RecordConditionChange(1, ConditionWet, ConditionDamaged, "", ev("PHOTO-1", at), LotLoad{}, "wh-1", at)
 			return err
 		}(),
 		"with no evidence": func() error {
-			_, err := l.RecordConditionChange(1, ConditionWet, ConditionDamaged, found, Evidence{}, "wh-1", at)
+			_, err := l.RecordConditionChange(1, ConditionWet, ConditionDamaged, found, Evidence{}, LotLoad{}, "wh-1", at)
 			return err
 		}(),
 		"before the lot": func() error {
-			_, err := l.RecordConditionChange(1, ConditionWet, ConditionDamaged, found, ev("PHOTO-1", t0), "wh-1", t0)
+			_, err := l.RecordConditionChange(1, ConditionWet, ConditionDamaged, found, ev("PHOTO-1", t0), LotLoad{}, "wh-1", t0)
 			return err
 		}(),
 		"more than it held": func() error {
-			_, err := l.RecordConditionChange(3, ConditionWet, "DAMAGED+WET", found, ev("PHOTO-1", at), "wh-1", at)
+			_, err := l.RecordConditionChange(3, ConditionWet, "DAMAGED+WET", found, ev("PHOTO-1", at), LotLoad{}, "wh-1", at)
 			return err
 		}(),
 	} {
@@ -103,11 +103,11 @@ func TestAChangeOfConditionAddsAtOnceAndTakesAwayOnceReviewed(t *testing.T) {
 			t.Errorf("%s: taken", name)
 		}
 	}
-	if _, err := l.RecordConditionChange(3, ConditionWet, "DAMAGED+WET", found, ev("PHOTO-1", at), "wh-1", at); !errors.Is(err, ErrConditionPacks) {
+	if _, err := l.RecordConditionChange(3, ConditionWet, "DAMAGED+WET", found, ev("PHOTO-1", at), LotLoad{}, "wh-1", at); !errors.Is(err, ErrConditionPacks) {
 		t.Fatalf("3 wet of 2: %v", err)
 	}
 	// 2 good cartons found wet: in effect at once, waiting for a claim decision
-	no, err := l.RecordConditionChange(2, ConditionGood, ConditionWet, found, ev("PHOTO-1", at), "wh-1", at)
+	no, err := l.RecordConditionChange(2, ConditionGood, ConditionWet, found, ev("PHOTO-1", at), LotLoad{}, "wh-1", at)
 	if err != nil || no != 1 {
 		t.Fatalf("the first change: %d %v", no, err)
 	}
@@ -118,35 +118,35 @@ func TestAChangeOfConditionAddsAtOnceAndTakesAwayOnceReviewed(t *testing.T) {
 		t.Fatalf("the event: %+v", p)
 	}
 	// 3 wet cartons dried to good: waiting for another person's review, the counts unchanged
-	if no, err = l.RecordConditionChange(3, ConditionWet, ConditionGood, found, ev("PHOTO-2", at), "wh-1", at); err != nil || no != 2 {
+	if no, err = l.RecordConditionChange(3, ConditionWet, ConditionGood, found, ev("PHOTO-2", at), LotLoad{}, "wh-1", at); err != nil || no != 2 {
 		t.Fatalf("the second change: %d %v", no, err)
 	}
 	if c := counts(l); c[ConditionGood] != 4 || c[ConditionWet] != 4 || !l.ConditionChanges()[1].AwaitingReview() {
 		t.Fatalf("while it waits: %+v", c)
 	}
-	if err = l.ReviewConditionChange(2, true, "", "wh-1", at); !errors.Is(err, ErrConditionReviewer) {
+	if err = l.ReviewConditionChange(2, true, "", LotLoad{}, "wh-1", at); !errors.Is(err, ErrConditionReviewer) {
 		t.Fatalf("reviewed by the person who recorded it: %v", err)
 	}
-	if err = l.ReviewConditionChange(1, true, "", "ops-2", at); err == nil {
+	if err = l.ReviewConditionChange(1, true, "", LotLoad{}, "ops-2", at); err == nil {
 		t.Fatal("a change that adds an anomaly reviewed")
 	}
-	if err = l.ReviewConditionChange(2, false, "", "ops-2", at); err == nil {
+	if err = l.ReviewConditionChange(2, false, "", LotLoad{}, "ops-2", at); err == nil {
 		t.Fatal("rejected with no reason")
 	}
-	if err = l.ReviewConditionChange(2, true, "seen dry", "ops-2", at.Add(time.Minute)); err != nil {
+	if err = l.ReviewConditionChange(2, true, "seen dry", LotLoad{}, "ops-2", at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if c := counts(l); c[ConditionGood] != 7 || c[ConditionWet] != 1 {
 		t.Fatalf("once confirmed: %+v", c)
 	}
-	if err = l.ReviewConditionChange(2, true, "", "ops-3", at.Add(time.Minute)); err == nil {
+	if err = l.ReviewConditionChange(2, true, "", LotLoad{}, "ops-3", at.Add(time.Minute)); err == nil {
 		t.Fatal("reviewed twice")
 	}
 	// a rejected change never takes effect
-	if no, err = l.RecordConditionChange(1, ConditionWet, ConditionGood, found, ev("PHOTO-3", at), "wh-1", at.Add(time.Minute)); err != nil {
+	if no, err = l.RecordConditionChange(1, ConditionWet, ConditionGood, found, ev("PHOTO-3", at), LotLoad{}, "wh-1", at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if err = l.ReviewConditionChange(no, false, "still damp", "ops-2", at.Add(time.Minute)); err != nil || counts(l)[ConditionWet] != 1 ||
+	if err = l.ReviewConditionChange(no, false, "still damp", LotLoad{}, "ops-2", at.Add(time.Minute)); err != nil || counts(l)[ConditionWet] != 1 ||
 		l.ConditionChanges()[no-1].InEffect() || l.ConditionChanges()[no-1].AwaitingReview() {
 		t.Fatalf("rejected: %v %+v", err, l.ConditionChanges()[no-1])
 	}
@@ -176,7 +176,7 @@ func TestAChangeOfConditionAddsAtOnceAndTakesAwayOnceReviewed(t *testing.T) {
 	if added, settled := l.AddedConditionChanges(); len(added) != 3 || len(settled) != 0 {
 		t.Fatalf("written: %d added, %d settled", len(added), len(settled))
 	}
-	if _, err = l.RecordConditionChange(1, ConditionGood, ConditionOpened, found, ev("PHOTO-4", at), "wh-1", at.Add(time.Minute)); err != nil {
+	if _, err = l.RecordConditionChange(1, ConditionGood, ConditionOpened, found, ev("PHOTO-4", at), LotLoad{}, "wh-1", at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	l.Acknowledge()

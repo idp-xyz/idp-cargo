@@ -280,13 +280,16 @@ type SplitHouseInOneStep struct {
 	// cartons (八.7d 1)
 	ReceivedDamaged          *int64
 	ReceivedDamagedCondition string
-	ReceivedPackageType      string // empty: the lot's first line's
-	FromLotID                string
-	NewLotID                 string
-	Weighing                 *phyapi.Weighing
-	LabelReference           string
-	LabelEvidence            phyapi.Evidence
-	OccurredAt               time.Time
+	// ReceivedConditions (since V2.139) are the received pieces that move by combination, GOOD included, adding up to
+	// ReceivedPacksMoving; given, they replace ReceivedDamaged and ReceivedDamagedCondition.
+	ReceivedConditions  []phyapi.ConditionCount `json:",omitempty"`
+	ReceivedPackageType string                  // empty: the lot's first line's
+	FromLotID           string
+	NewLotID            string
+	Weighing            *phyapi.Weighing
+	LabelReference      string
+	LabelEvidence       phyapi.Evidence
+	OccurredAt          time.Time
 }
 
 func (o *OneStep) ShortShip(ctx context.Context, r SplitHouseInOneStep) (fulapi.ExecutionOperation, error) {
@@ -344,7 +347,9 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 			From, To, Label        string
 			Weighing               *phyapi.Weighing
 			Evidence               phyapi.Evidence
-		}{r.ReceivedPacksMoving, r.ReceivedDamaged, r.ReceivedDamagedCondition, r.ReceivedPackageType, r.FromLotID, r.NewLotID, r.LabelReference, r.Weighing, r.LabelEvidence})
+			Conditions             []phyapi.ConditionCount `json:",omitempty"` // since V2.139
+		}{r.ReceivedPacksMoving, r.ReceivedDamaged, r.ReceivedDamagedCondition, r.ReceivedPackageType, r.FromLotID, r.NewLotID, r.LabelReference, r.Weighing, r.LabelEvidence,
+			r.ReceivedConditions})
 		if err != nil {
 			return fulapi.ExecutionOperation{}, err
 		}
@@ -514,8 +519,8 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 			lot, err := o.phy.GetCargoLot(ctx, phyapi.GetCargoLot{TenantID: r.TenantID, LotID: r.FromLotID})
 			return phyapi.TransferLotPacks{CommandID: id, TenantID: r.TenantID, ActorID: r.ActorID, LotID: r.FromLotID, ExpectedRevision: lot.Revision,
 				ToLotID: r.NewLotID, ToShipmentID: r.NewShipmentID, Packs: r.ReceivedPacksMoving, DamagedPacks: r.ReceivedDamaged,
-				DamagedCondition: r.ReceivedDamagedCondition,
-				PackageType:      r.ReceivedPackageType, Weighing: r.Weighing, LabelReference: r.LabelReference,
+				DamagedCondition: r.ReceivedDamagedCondition, Conditions: r.ReceivedConditions,
+				PackageType: r.ReceivedPackageType, Weighing: r.Weighing, LabelReference: r.LabelReference,
 				Evidence: r.LabelEvidence, OccurredAt: r.OccurredAt}, err
 		case "AttachSplitHouse":
 			rev, err := o.membershipRevision(ctx, r.TenantID, r.NewShipmentID)
@@ -692,7 +697,8 @@ func (o *OneStep) lotsMovable(ctx context.Context, r SplitHouseInOneStep, offULD
 	// shipment plans the pieces that move of the obligation, the house the rest
 	err = o.phy.CheckLotTransfer(ctx, phyapi.CheckLotTransfer{TenantID: r.TenantID, ActorID: r.ActorID, LotID: r.FromLotID, ToLotID: r.NewLotID,
 		ToShipmentID: r.NewShipmentID, ToPlanPacks: moving, SourcePlanPacks: p.Packs - moving, ObligationID: r.ObligationID, Packs: r.ReceivedPacksMoving,
-		DamagedPacks: r.ReceivedDamaged, DamagedCondition: r.ReceivedDamagedCondition, PackageType: r.ReceivedPackageType, Weighing: r.Weighing, LabelReference: r.LabelReference, Evidence: r.LabelEvidence,
+		DamagedPacks: r.ReceivedDamaged, DamagedCondition: r.ReceivedDamagedCondition, Conditions: r.ReceivedConditions, PackageType: r.ReceivedPackageType,
+		Weighing: r.Weighing, LabelReference: r.LabelReference, Evidence: r.LabelEvidence,
 		OccurredAt: r.OccurredAt})
 	if errors.Is(err, phyapi.ErrRejected) {
 		return fmt.Errorf("%w: %w", ErrOneStepRequest, err)

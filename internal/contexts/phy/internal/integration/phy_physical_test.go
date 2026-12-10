@@ -251,8 +251,8 @@ func TestConservationAndHoldsOnPostgres(t *testing.T) {
 		"lot keeps its shipment": {`UPDATE cargo_phy.cargo_lot SET expected_packs=9, state='RECEIVING', shipment_id='SH-9' WHERE tenant_id=$1`,
 			"42501|23001", ""},
 		"beyond received": {`INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,
-            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at)
-            VALUES ($1,'X-1',9,'C-1','SH-1','L-1',1,1,'KGM',1,'MEASURED','x','x',now(),'x',now(),now())`, "23514", "load_line_conservation"},
+            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition)
+            VALUES ($1,'X-1',9,'C-1','SH-1','L-1',1,1,'KGM',1,'MEASURED','x','x',now(),'x',now(),now(),'GOOD')`, "23514", "load_line_conservation"},
 		"leaves loaded": {`UPDATE cargo_phy.membership_entry SET end_kind='DETACHED', end_reason='SHUT_OUT', ended_by='x', ended_at=now(),
             end_entered_at=now() WHERE tenant_id=$1`, "23514", "membership_entry_loaded"},
 	} {

@@ -422,8 +422,12 @@ func (h RecordConditionChange) Handle(ctx context.Context, c RecordConditionChan
 	if err = h.authorizeLot(ctx, c.Scope, ActionRecordConditionChange, c.LotID); err != nil {
 		return Receipt{}, err
 	}
-	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(_ context.Context, l *phy.CargoLot) (int, error) {
-		return l.RecordConditionChange(c.Packs, c.From, c.To, c.FoundAt, c.Evidence, c.Scope.ActorID, c.OccurredAt)
+	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(txCtx context.Context, l *phy.CargoLot) (int, error) {
+		load, err := h.Lots.Loaded(txCtx, c.Scope.TenantID, c.LotID, "")
+		if err != nil {
+			return 0, err
+		}
+		return l.RecordConditionChange(c.Packs, c.From, c.To, c.FoundAt, c.Evidence, load, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 
@@ -450,8 +454,12 @@ func (h ReviewConditionChange) Handle(ctx context.Context, c ReviewConditionChan
 	if err = h.authorizeLot(ctx, c.Scope, ActionReviewConditionChange, c.LotID); err != nil {
 		return Receipt{}, err
 	}
-	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(_ context.Context, l *phy.CargoLot) (int, error) {
-		return c.ChangeNo, l.ReviewConditionChange(c.ChangeNo, c.Confirm, c.Note, c.Scope.ActorID, c.OccurredAt)
+	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(txCtx context.Context, l *phy.CargoLot) (int, error) {
+		load, err := h.Lots.Loaded(txCtx, c.Scope.TenantID, c.LotID, "")
+		if err != nil {
+			return 0, err
+		}
+		return c.ChangeNo, l.ReviewConditionChange(c.ChangeNo, c.Confirm, c.Note, load, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 

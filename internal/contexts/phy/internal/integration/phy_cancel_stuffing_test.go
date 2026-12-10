@@ -476,8 +476,8 @@ func TestACancelledStuffingDatabaseRules(t *testing.T) {
 		}
 	}
 	rejected("line", `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,gross_weight_unit,gross_weight,
-        basis,measurement_no,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at)
-        VALUES ($1,'X-S2',2,'C-S','SH-S2','L-S2',1,1,'KGM',1,'APPORTIONED',1,'x','x',now(),'x',now(),now())`)
+        basis,measurement_no,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition)
+        VALUES ($1,'X-S2',2,'C-S','SH-S2','L-S2',1,1,'KGM',1,'APPORTIONED',1,'x','x',now(),'x',now(),now(),'GOOD')`)
 	rejected("reversal", `INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,packs,gross_weight,reason,evidence_source,evidence_reference,
         evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-S2',2,1,1,1,'MISLOADED','x','x',now(),'x',now(),now())`)
 	rejected("hold", `INSERT INTO cargo_phy.hold_entry (tenant_id,execution_id,hold_no,reason,evidence_source,evidence_reference,evidence_occurred_at,placed_by,placed_at,
@@ -668,8 +668,8 @@ func TestTheDatabaseAloneKeepsALoadAndACancellationApart(t *testing.T) {
 		const cancel = `UPDATE cargo_phy.load_execution SET state='CANCELLED', cancelled_by='x', cancelled_at=now(), cancelled_entered_at=now(), cancel_reason='r'
             WHERE tenant_id=$1 AND execution_id='X-1'`
 		const load = `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,gross_weight_unit,gross_weight,
-            basis,measurement_no,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at)
-            VALUES ($1,'X-1',1,'C-S','SH-S1','L-S1',1,1,'KGM',50,'APPORTIONED',1,'x','x',$2,'x',$2,now())`
+            basis,measurement_no,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition)
+            VALUES ($1,'X-1',1,'C-S','SH-S1','L-S1',1,1,'KGM',50,'APPORTIONED',1,'x','x',$2,'x',$2,now(),'GOOD')`
 		first, second := load, cancel
 		if cancelFirst {
 			first, second = cancel, load

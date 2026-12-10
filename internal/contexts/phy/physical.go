@@ -68,8 +68,17 @@ func (m *Module) TransferLotPacks(ctx context.Context, cmd api.TransferLotPacks)
 			ExpectedRevision: cmd.ExpectedRevision, ToLotID: domain.CargoLotID(cmd.ToLotID), ToShipmentID: domain.ShipmentID(cmd.ToShipmentID),
 			Packs: cmd.Packs, Damaged: deref(cmd.DamagedPacks), DamagedCondition: domain.Condition(cmd.DamagedCondition),
 			DamagedStated: cmd.DamagedPacks != nil, PackageType: cmd.PackageType, Weighing: weighing(cmd.Weighing),
-			LabelReference: cmd.LabelReference, Evidence: evidence(cmd.Evidence), OccurredAt: stored(cmd.OccurredAt)})
+			LabelReference: cmd.LabelReference, Evidence: evidence(cmd.Evidence), OccurredAt: stored(cmd.OccurredAt), Conditions: conditionCounts(cmd.Conditions)})
 	return toReceipt(r, err)
+}
+
+// conditionCounts are the API's counts by combination in the domain's terms (V2.139).
+func conditionCounts(in []api.ConditionCount) []domain.ConditionCount {
+	var out []domain.ConditionCount
+	for _, c := range in {
+		out = append(out, domain.ConditionCount{Condition: domain.Condition(c.Condition), Packs: c.Packs})
+	}
+	return out
 }
 
 func (m *Module) CheckLotTransfer(ctx context.Context, q api.CheckLotTransfer) error {
@@ -77,7 +86,7 @@ func (m *Module) CheckLotTransfer(ctx context.Context, q api.CheckLotTransfer) e
 		FromLotID: domain.CargoLotID(q.LotID), ToLotID: domain.CargoLotID(q.ToLotID), ToShipmentID: domain.ShipmentID(q.ToShipmentID),
 		ToPlanPacks: q.ToPlanPacks, SourcePlanPacks: q.SourcePlanPacks, ObligationID: q.ObligationID, Packs: q.Packs,
 		Damaged: deref(q.DamagedPacks), DamagedCondition: domain.Condition(q.DamagedCondition), DamagedStated: q.DamagedPacks != nil,
-		PackageType: q.PackageType, Weighing: weighing(q.Weighing), LabelReference: q.LabelReference,
+		Conditions: conditionCounts(q.Conditions), PackageType: q.PackageType, Weighing: weighing(q.Weighing), LabelReference: q.LabelReference,
 		Evidence: evidence(q.Evidence), OccurredAt: stored(q.OccurredAt)})
 	return classify(err)
 }
@@ -159,7 +168,8 @@ func (m *Module) StartLoading(ctx context.Context, cmd api.StartLoading) (api.Re
 func (m *Module) RecordCargoLoaded(ctx context.Context, cmd api.RecordCargoLoaded) (api.Receipt, error) {
 	r, err := application.RecordCargoLoaded{Deps: m.deps(cmd.TenantID, cmd.CommandID), Plans: m.plans}.Handle(ctx, application.RecordCargoLoadedCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
-		LotID:            domain.CargoLotID(cmd.LotID), Packs: cmd.Packs, GrossWeight: cmd.GrossWeight, Volume: cmd.Volume, Evidence: evidence(cmd.Evidence)})
+		LotID:            domain.CargoLotID(cmd.LotID), Packs: cmd.Packs, GrossWeight: cmd.GrossWeight, Volume: cmd.Volume, Evidence: evidence(cmd.Evidence),
+		Condition: domain.Condition(cmd.Condition)})
 	return toReceipt(r, err)
 }
 
@@ -168,6 +178,14 @@ func (m *Module) RecordCargoUnloaded(ctx context.Context, cmd api.RecordCargoUnl
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
 		LineNo:           cmd.LineNo, Packs: cmd.Packs, Reason: domain.ReversalReason(cmd.Reason), Evidence: evidence(cmd.Evidence),
 		GrossWeight: cmd.GrossWeight})
+	return toReceipt(r, err)
+}
+
+// StateLoadLineCondition gives a line loaded before V2.139 its combination (V2.139).
+func (m *Module) StateLoadLineCondition(ctx context.Context, cmd api.StateLoadLineCondition) (api.Receipt, error) {
+	r, err := application.StateLoadLineCondition{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.StateLoadLineConditionCommand{
+		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
+		LineNo:           cmd.LineNo, Condition: domain.Condition(cmd.Condition)})
 	return toReceipt(r, err)
 }
 
@@ -426,7 +444,7 @@ func executionView(r application.ExecutionRead) api.LoadExecution {
 	for _, l := range st.Lines {
 		packs, weight, volume := x.LineLive(l.No)
 		line := api.LoadLine{LineNo: l.No, ShipmentID: string(l.ShipmentID), LotID: string(l.LotID), EntryNo: l.EntryNo, Packs: l.Packs,
-			GrossWeight: l.GrossWeight, Volume: l.Volume, Basis: string(l.Basis), MeasurementNo: l.MeasurementNo, LivePacks: packs,
+			GrossWeight: l.GrossWeight, Volume: l.Volume, Basis: string(l.Basis), MeasurementNo: l.MeasurementNo, Condition: string(l.Condition), LivePacks: packs,
 			LiveGrossWeight: kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: weight}, Evidence: evidenceView(l.Evidence), LoadedAt: l.At,
 			EnteredAt: l.EnteredAt}
 		if l.Volume.Unit != "" {
@@ -477,7 +495,7 @@ func reworkViews(list []domain.Rework) []api.Rework {
 
 // physicalRejection reports whether err is a business rule of cargo lots or load executions.
 func physicalRejection(err error) bool {
-	for _, kind := range []error{domain.ErrConditionReviewer, domain.ErrConditionPacks, domain.ErrKindNotStuffed, domain.ErrNotFrozen, domain.ErrLoadUnitInUse, domain.ErrInvalidLot, domain.ErrInvalidTransfer, domain.ErrLotInForce, domain.ErrInvalidEvidence, domain.ErrInvalidReceipt, domain.ErrNoMeasurement,
+	for _, kind := range []error{domain.ErrConditionReviewer, domain.ErrConditionPacks, domain.ErrConditionUnstated, domain.ErrKindNotStuffed, domain.ErrNotFrozen, domain.ErrLoadUnitInUse, domain.ErrInvalidLot, domain.ErrInvalidTransfer, domain.ErrLotInForce, domain.ErrInvalidEvidence, domain.ErrInvalidReceipt, domain.ErrNoMeasurement,
 		domain.ErrOpenDiscrepancy, domain.ErrUnaccounted, domain.ErrScreeningForAir, domain.ErrNotResolvable, domain.ErrLiveLoadLines,
 		domain.ErrConservation, domain.ErrExecutionsClosed, domain.ErrNotReconciled, domain.ErrInvalidExecution, domain.ErrKindNotTendered,
 		domain.ErrNotLoading, domain.ErrInvalidLoad, domain.ErrOnHold, domain.ErrHoldNotReleasable, domain.ErrInvalidCarrier,

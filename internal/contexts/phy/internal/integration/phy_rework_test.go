@@ -519,8 +519,8 @@ func TestReworkDatabaseRules(t *testing.T) {
 	// in REWORK a line, a hold, carrier evidence and a discrepancy are not accepted, and a reversal only whole and
 	// UNSTUFFED
 	f.refused(t, "a line in REWORK", "23514", "takes no load_line while REWORK", `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,
-        entry_no,packs,gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at)
-        SELECT tenant_id,execution_id,9,consolidation_id,shipment_id,lot_id,entry_no,1,gross_weight_unit,1,'MEASURED',evidence_source,'x',evidence_occurred_at,loaded_by,loaded_at,now()
+        entry_no,packs,gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition)
+        SELECT tenant_id,execution_id,9,consolidation_id,shipment_id,lot_id,entry_no,1,gross_weight_unit,1,'MEASURED',evidence_source,'x',evidence_occurred_at,loaded_by,loaded_at,now(),coalesce(condition,'GOOD')
         FROM cargo_phy.load_line WHERE tenant_id=$1 AND execution_id='X-1' AND line_no=2`)
 	f.refused(t, "a hold in REWORK", "23514", "takes no hold_entry while REWORK", `INSERT INTO cargo_phy.hold_entry (tenant_id,execution_id,hold_no,reason,evidence_source,evidence_reference,
         evidence_occurred_at,placed_by,placed_at,entered_at) VALUES ($1,'X-1',1,'DAMAGE','x','x',now(),'x',now(),now())`)

@@ -315,6 +315,28 @@ const (
 	AwaitingConditionClaim  = "CLAIM"
 )
 
+// ListUnstatedLoadLines asks for the live load lines loaded before V2.139 that state no combination, on lots holding
+// packs in two or more (V2.139; the owner's twentieth decision, 3): their lots take no transfer until they are stated
+// (StateLoadLineCondition). Of one consolidation, else of one shipment, else of the tenant. Limit is 1 to 200; zero
+// means 50.
+type ListUnstatedLoadLines struct {
+	TenantID        string
+	ConsolidationID string
+	ShipmentID      string
+	Limit           int
+}
+
+// UnstatedLoadLine is a row of ListUnstatedLoadLines: the line, its lot and shipment, its live packs, and the
+// combinations its lot holds packs in.
+type UnstatedLoadLine struct {
+	ExecutionID string
+	LineNo      int
+	LotID       string
+	ShipmentID  string
+	LivePacks   int64
+	Conditions  []string
+}
+
 // ConsolMembershipQueries is ConsolMembership v1, which FUL reads (relationship 8).
 type ConsolMembershipQueries interface {
 	GetConsolMembership(ctx context.Context, q GetConsolMembership) (ConsolMembership, error)
@@ -329,5 +351,6 @@ type Queries interface {
 	ListOpenConsolidations(ctx context.Context, q ListOpenConsolidations) ([]ConsolidationSummary, error)
 	ListReopenedReconciliations(ctx context.Context, q ListReopenedReconciliations) ([]ReopenedReconciliation, error) // (V2.133)
 	ListConditionChangesToSettle(ctx context.Context, q ListConditionChangesToSettle) ([]ConditionToSettle, error)    // (V2.138)
+	ListUnstatedLoadLines(ctx context.Context, q ListUnstatedLoadLines) ([]UnstatedLoadLine, error)                   // (V2.139)
 	PhysicalQueries
 }

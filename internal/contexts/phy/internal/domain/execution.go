@@ -118,10 +118,15 @@ type LoadLine struct {
 	// the lot holds packs in two or more, else the lot's one; empty for a line loaded before V2.139 that none was stated
 	// for.
 	Condition Condition
-	Evidence  Evidence
-	By        string
-	At        time.Time
-	EnteredAt time.Time
+	// ConditionStatedBy, ConditionStatedAt and ConditionStateEnteredAt are the statement that gave a line loaded before
+	// V2.139 its combination, once (the owner's twentieth decision, 3); zero for a line that stated it when loaded.
+	ConditionStatedBy       string
+	ConditionStatedAt       time.Time
+	ConditionStateEnteredAt time.Time
+	Evidence                Evidence
+	By                      string
+	At                      time.Time
+	EnteredAt               time.Time
 }
 
 // ReversalReason is why loaded packs come out again.
@@ -298,6 +303,7 @@ type LoadExecution struct {
 	stored   [5]int // lines, reversals, holds, carrier evidence, discrepancies persisted
 	reworks  int    // reworks persisted
 	released []int  // persisted holds released since, by index
+	stated   []int  // persisted lines whose combination was stated since, by index (V2.139)
 	resolved []int  // persisted discrepancies resolved since, by index
 	ended    []int  // persisted reworks ended since, by index
 	bu       [8]int // a build-up's ULDs, checks, weighings, completions, reopenings, hand-overs, take-backs, re-weighings persisted
@@ -1669,6 +1675,7 @@ func (x *LoadExecution) Stamp(entered time.Time) {
 	}
 	for i := range st.Lines {
 		stamp(&st.Lines[i].EnteredAt, st.Lines[i].At)
+		stamp(&st.Lines[i].ConditionStateEnteredAt, st.Lines[i].ConditionStatedAt)
 	}
 	for i := range st.Reversals {
 		stamp(&st.Reversals[i].EnteredAt, st.Reversals[i].At)
@@ -1949,9 +1956,11 @@ type ExecutionChanges struct {
 	Accepted    []BuildUpWeighing
 	// AcceptedUnloads are stored reversals whose unload weighing was accepted since
 	AcceptedUnloads []Reversal
-	Completions     []BuildUpCompletion
-	Reopens         []BuildUpReopen
-	HandOvers       []ULDHandOver // (V2.124)
+	// Stated are stored lines whose combination was stated since (V2.139)
+	Stated      []LoadLine
+	Completions []BuildUpCompletion
+	Reopens     []BuildUpReopen
+	HandOvers   []ULDHandOver // (V2.124)
 	// (V2.125) the take-backs and re-weighings recorded since, and the stored re-weighings accepted since
 	TakeBacks           []ULDTakeBack
 	Reweighings         []ULDReweighing
@@ -1981,6 +1990,9 @@ func (x *LoadExecution) Added() ExecutionChanges {
 	for _, i := range x.acceptedUnloads {
 		c.AcceptedUnloads = append(c.AcceptedUnloads, st.Reversals[i])
 	}
+	for _, i := range x.stated {
+		c.Stated = append(c.Stated, st.Lines[i])
+	}
 	c.Completions, c.Reopens, c.HandOvers = b.Completions[x.bu[3]:], b.Reopens[x.bu[4]:], b.HandOvers[x.bu[5]:]
 	c.TakeBacks, c.Reweighings = b.TakeBacks[x.bu[6]:], b.Reweighings[x.bu[7]:]
 	for _, i := range x.acceptedReweighings {
@@ -1992,7 +2004,7 @@ func (x *LoadExecution) Added() ExecutionChanges {
 // Acknowledge is permitted only after the transaction holding the execution and its Outbox events commits.
 func (x *LoadExecution) Acknowledge() {
 	st := x.state
-	x.pending, x.released, x.resolved, x.ended, x.accepted, x.acceptedUnloads, x.acceptedReweighings = nil, nil, nil, nil, nil, nil, nil
+	x.pending, x.released, x.resolved, x.ended, x.accepted, x.acceptedUnloads, x.acceptedReweighings, x.stated = nil, nil, nil, nil, nil, nil, nil, nil
 	x.stored = [5]int{len(st.Lines), len(st.Reversals), len(st.Holds), len(st.CarrierEvidence), len(st.Discrepancies)}
 	x.reworks = len(st.Reworks)
 	x.bu = buildUpCounts(st.BuildUp)

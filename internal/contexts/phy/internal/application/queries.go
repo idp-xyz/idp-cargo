@@ -118,6 +118,24 @@ func (r Reads) ConditionChangesToSettle(ctx context.Context, tenant phy.TenantID
 	return out, err
 }
 
+// UnstatedLoadLines lists the live load lines that state no combination on lots holding packs in two or more (V2.139),
+// of one consolidation, else of one shipment, else of the tenant. Limit is 1 to 200; zero means 50.
+func (r Reads) UnstatedLoadLines(ctx context.Context, tenant phy.TenantID, f ReopenedFilter) ([]UnstatedLoadLine, error) {
+	if f.Limit == 0 {
+		f.Limit = 50
+	}
+	if tenant == "" || f.Limit < 1 || f.Limit > 200 {
+		return nil, ErrInvalidQuery
+	}
+	var out []UnstatedLoadLine
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		var err error
+		out, err = r.Lots.UnstatedLoadLines(txCtx, tenant, f)
+		return err
+	})
+	return out, err
+}
+
 // ShipmentLots reads a shipment's cargo lots, by lot id, in one transaction (V2.128); each lot is read by its own query.
 func (r Reads) ShipmentLots(ctx context.Context, tenant phy.TenantID, shipment phy.ShipmentID) ([]LotRead, error) {
 	if tenant == "" || shipment == "" {

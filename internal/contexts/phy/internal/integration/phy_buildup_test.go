@@ -523,8 +523,8 @@ func TestBuildUpDatabaseRules(t *testing.T) {
           settings_version,tolerance_g,estimated,variance) VALUES ($1,'X-B1',1,300000,320000,200,5,0,6000,true,true)`
 	lineOfSH2 := func(basis string) string {
 		return `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,gross_weight_unit,
-          gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,measurement_no)
-          SELECT $1,'X-B1',2,'C-1','SH-2','L-2',1,6,'KGM',300,'` + basis + `','WMS','late',now(),'ops-1',now(),now(),NULL`
+          gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,measurement_no,condition)
+          SELECT $1,'X-B1',2,'C-1','SH-2','L-2',1,6,'KGM',300,'` + basis + `','WMS','late',now(),'ops-1',now(),now(),NULL,'GOOD'`
 	}
 	hold := `INSERT INTO cargo_phy.hold_entry (tenant_id,execution_id,hold_no,reason,hold_text,evidence_source,evidence_reference,evidence_occurred_at,
           placed_by,placed_at,entered_at) VALUES ($1,'X-B1',1,'DAMAGE','a crushed carton','WMS','H-1',now(),'ops-1',now(),now())`
@@ -576,7 +576,7 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 		// nothing comes onto a build-up once its completion is written, in the same transaction before the close
 		"a line after the completion": {[]string{completion(300, ""), `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,
           shipment_id,lot_id,entry_no,packs,gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,
-          entered_at) VALUES ($1,'X-B1',2,'C-1','SH-2','L-2',1,6,'KGM',300,'MEASURED','WMS','late',now(),'ops-1',now(),now())`}, "23514 load_line_build_up"},
+          entered_at,condition) VALUES ($1,'X-B1',2,'C-1','SH-2','L-2',1,6,'KGM',300,'MEASURED','WMS','late',now(),'ops-1',now(),now(),'GOOD')`}, "23514 load_line_build_up"},
 		"a reversal after the completion": {[]string{completion(300, ""), `INSERT INTO cargo_phy.reversal_line (tenant_id,execution_id,reversal_no,line_no,
           packs,gross_weight,reason,evidence_source,evidence_reference,evidence_occurred_at,reversed_by,reversed_at,entered_at) VALUES ($1,'X-B1',1,1,6,300,
           'MISLOADED','x','x',now(),'ops-1',now(),now())`}, "23514 reversal_line_build_up"},
@@ -690,8 +690,8 @@ func TestNoLineOntoAULDOfAReopenedConsolidation(t *testing.T) {
 	}
 	err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 		_, err := e.Exec(ctx, `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,
-            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at)
-            SELECT $1,'X-B2',1,'C-1','SH-2','L-2',1,1,'KGM',50,'MEASURED','WMS','late',now(),'ops-1',now(),now()`, f.tenant)
+            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition)
+            SELECT $1,'X-B2',1,'C-1','SH-2','L-2',1,1,'KGM',50,'MEASURED','WMS','late',now(),'ops-1',now(),now(),'GOOD'`, f.tenant)
 		return err
 	})
 	var pgErr *pgconn.PgError

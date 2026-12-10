@@ -121,6 +121,7 @@ type RecordCargoLoadedCommand struct {
 	GrossWeight kernel.Quantity `json:",omitzero"`
 	Volume      kernel.Quantity `json:",omitzero"`
 	Evidence    phy.Evidence
+	Condition   phy.Condition `json:",omitempty"` // since V2.139
 }
 
 // RecordCargoLoaded records packs of a lot loaded or tendered. After the execution, the house's membership ledger is
@@ -185,7 +186,7 @@ func (h RecordCargoLoaded) Handle(ctx context.Context, c RecordCargoLoadedComman
 				return 0, nil, err
 			}
 		}
-		line := phy.LoadLine{Packs: c.Packs, GrossWeight: c.GrossWeight, Volume: c.Volume, Evidence: c.Evidence}
+		line := phy.LoadLine{Packs: c.Packs, GrossWeight: c.GrossWeight, Volume: c.Volume, Evidence: c.Evidence, Condition: c.Condition}
 		var watch *limitsWatch
 		if x.State().Kind == phy.ExecutionStuffing {
 			if watch, err = h.watchLimits(txCtx, tenant, consol, lot, x, true); err != nil {
@@ -291,6 +292,41 @@ func (h RecordCargoUnloaded) Handle(ctx context.Context, c RecordCargoUnloadedCo
 		}
 		others, err := watch.hold(txCtx, c.Evidence, c.Scope.ActorID, c.OccurredAt)
 		return len(x.State().Reversals), others, err
+	})
+}
+
+// StateLoadLineConditionCommand gives a line loaded before V2.139 the combination its packs are in (V2.139).
+type StateLoadLineConditionCommand struct {
+	ExecutionCommand
+	LineNo    int
+	Condition phy.Condition
+}
+
+// StateLoadLineCondition gives a line loaded before V2.139 its combination, once (the owner's twentieth decision, 3). The
+// line's lot is locked after the execution, as an unload locks it, and its live load read under that lock.
+type StateLoadLineCondition struct{ Deps }
+
+func (h StateLoadLineCondition) Handle(ctx context.Context, c StateLoadLineConditionCommand) (Receipt, error) {
+	hash, entered, consolidation, stored, replayed, err := h.executionCommand(ctx, c.Scope, c.CommandID, c.OccurredAt, c, ActionStateLoadLineCondition,
+		c.ExecutionID)
+	if err != nil || replayed {
+		return stored, err
+	}
+	return h.changeExecutionAlso(ctx, c.Scope, c.CommandID, hash, entered, consolidation, c.ExecutionID, c.ExpectedRevision, func(txCtx context.Context,
+		_ *phy.Consolidation, x *phy.LoadExecution) (int, []ExecutionRead, error) {
+		lines := x.Lines()
+		if c.LineNo < 1 || c.LineNo > len(lines) {
+			return 0, nil, phy.ErrInvalidLoad
+		}
+		lot, _, err := h.Lots.Load(txCtx, c.Scope.TenantID, lines[c.LineNo-1].LotID)
+		if err != nil {
+			return 0, nil, err
+		}
+		load, err := h.Lots.Loaded(txCtx, c.Scope.TenantID, lot.ID(), "")
+		if err != nil {
+			return 0, nil, err
+		}
+		return c.LineNo, nil, x.StateLineCondition(c.LineNo, c.Condition, lot, load, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 

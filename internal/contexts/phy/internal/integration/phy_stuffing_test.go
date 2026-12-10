@@ -177,9 +177,9 @@ func TestStuffingWaitsForTheHousesToBeFrozen(t *testing.T) {
 	// The database refuses it too.
 	err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 		_, err := e.Exec(ctx, `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,
-            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at)
+            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition)
             SELECT tenant_id,execution_id,2,consolidation_id,shipment_id,lot_id,entry_no,1,gross_weight_unit,1,'MEASURED',evidence_source,
-              'x',evidence_occurred_at,loaded_by,loaded_at,now() FROM cargo_phy.load_line WHERE tenant_id=$1 AND execution_id='X-S1'`, f.tenant)
+              'x',evidence_occurred_at,loaded_by,loaded_at,now(),coalesce(condition,'GOOD') FROM cargo_phy.load_line WHERE tenant_id=$1 AND execution_id='X-S1'`, f.tenant)
 		return err
 	})
 	if sqlState(err) != "23514" || !strings.Contains(err.Error(), "stuffed once it is CLOSED") {
@@ -384,9 +384,9 @@ func TestSealingOnPostgres(t *testing.T) {
 	}
 	for name, tc := range map[string]struct{ sql, constraint string }{
 		"a line in the reopened period": {`INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,
-            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at)
+            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition)
             SELECT tenant_id,execution_id,2,consolidation_id,shipment_id,lot_id,entry_no,1,gross_weight_unit,1,'MEASURED',evidence_source,'x',
-              evidence_occurred_at,loaded_by,loaded_at + interval '75 minutes',now() FROM cargo_phy.load_line WHERE tenant_id=$1 AND execution_id='X-S1'`,
+              evidence_occurred_at,loaded_by,loaded_at + interval '75 minutes',now(),coalesce(condition,'GOOD') FROM cargo_phy.load_line WHERE tenant_id=$1 AND execution_id='X-S1'`,
 			"load_line_stuffing_frozen"},
 		"a seal in the reopened period": {`UPDATE cargo_phy.load_execution SET state='CLOSED', closed_by='x', closed_at=started_at + interval '2 hours',
             closed_entered_at=now(), close_evidence_source='SEAL', close_evidence_reference='S', close_evidence_occurred_at=started_at
