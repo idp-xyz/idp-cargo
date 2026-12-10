@@ -176,3 +176,24 @@ func (x *LoadExecution) StateLineCondition(lineNo int, c Condition, lot *CargoLo
 	x.stated = append(x.stated, lineNo-1)
 	return nil
 }
+
+// transferConditionsWhole reports whether a transfer's packs by combination (since V2.139) are whole: none recorded (a
+// transfer before V2.139), or each combination once with its packs, adding up to the transfer's, the packs not good
+// adding up to Damaged.
+func transferConditionsWhole(x LotTransfer) bool {
+	if len(x.Conditions) == 0 {
+		return true
+	}
+	var sum, harmed int64
+	seen := map[Condition]bool{}
+	for _, p := range x.Conditions {
+		if !p.Condition.valid() || p.Packs < 1 || seen[p.Condition] {
+			return false
+		}
+		seen[p.Condition], sum = true, sum+p.Packs
+		if p.Condition != ConditionGood {
+			harmed += p.Packs
+		}
+	}
+	return sum == x.Packs && harmed == x.Damaged
+}

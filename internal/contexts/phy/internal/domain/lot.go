@@ -786,7 +786,8 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 		out += x.Packs
 		if x.No != i+1 || x.Packs < 1 || !identifier(string(x.ToLotID)) || x.ToLotID == st.LotID || !identifier(string(x.ToShipmentID)) ||
 			x.ToShipmentID == st.ShipmentID || !text(x.LabelReference) || blank(x.By) || x.At.IsZero() || x.Damaged < 0 || x.Damaged > x.Packs ||
-			(x.Damaged > 0) != (x.DamagedCondition != "") || x.DamagedCondition == ConditionGood || (x.DamagedCondition != "" && !x.DamagedCondition.valid()) ||
+			(len(x.Conditions) == 0 && (x.Damaged > 0) != (x.DamagedCondition != "")) || !transferConditionsWhole(x) ||
+			x.DamagedCondition == ConditionGood || (x.DamagedCondition != "" && !x.DamagedCondition.valid()) ||
 			!packageType(x.PackageType) || x.ReceiptLines < 1 || x.ReceiptLines > len(st.Lines) || x.MeasurementNo < 0 ||
 			x.MeasurementNo > len(st.Measurements) || x.ScreeningNo < 0 || x.ScreeningNo > len(st.Screenings) {
 			return bad(fmt.Sprintf("transfer %d", i+1))
