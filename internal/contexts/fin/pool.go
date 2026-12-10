@@ -94,6 +94,10 @@ func poolView(p *domain.ConsolCostPool, revision int64) api.ConsolCostPool {
 		out.Closures = append(out.Closures, api.PoolClosure{ClosureNo: c.No, ClosedBy: c.By, ClosedAt: c.At, ReopenedBy: c.ReopenedBy,
 			ReopenReason: c.ReopenReason, ReopenedAt: c.ReopenedAt, SettingsVersion: c.SettingsVersion})
 	}
+	for _, r := range st.ReleaseRequests {
+		out.ReleaseRequests = append(out.ReleaseRequests, api.PoolReleaseRequest{RequestNo: r.No, LineNo: r.LineNo, LineVersion: r.LineVersion, Reason: r.Reason,
+			CreditVoucher: r.CreditVoucher, RequestedBy: r.RequestedBy, RequestedAt: r.RequestedAt, ConfirmedBy: r.ConfirmedBy, ConfirmedAt: r.ConfirmedAt})
+	}
 	for _, l := range st.Lines {
 		currency := l.Versions[len(l.Versions)-1].Amount.Currency
 		c := p.Consumed(l.No)
@@ -111,7 +115,7 @@ func poolView(p *domain.ConsolCostPool, revision int64) api.ConsolCostPool {
 			line.Versions = append(line.Versions, api.PoolCostVersion{Version: v.No, CreditorPartyID: v.CreditorPartyID,
 				CreditorRevision: v.CreditorRevision, Amount: v.Amount, Local: local(v.Local), Status: v.Status, Reason: v.Reason, RecordedAt: v.At,
 				EnteredAt: v.EnteredAt, LoadUnitNo: v.LoadUnitNo, Loose: v.Loose, CreditVoucher: v.CreditVoucher,
-				ChangeType: v.ChangeType})
+				ChangeType: v.ChangeType, ReleaseRequestNo: v.ReleaseRequestNo})
 		}
 		out.Lines = append(out.Lines, line)
 	}

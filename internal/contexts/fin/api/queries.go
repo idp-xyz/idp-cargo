@@ -588,6 +588,8 @@ type PoolCostVersion struct {
 	LoadUnitNo       int    // the load unit this version belongs to (a sea container since V2.104, an air ULD since V2.131), 0 the whole consolidation
 	Loose            bool   `json:",omitempty"` // since V2.131: the version belongs to the loose cargo of an air consolidation
 	CreditVoucher    string `json:",omitempty"` // since V2.131: the carrier's credit note its release or lowering names (optional since V2.137)
+	// ReleaseRequestNo (since V2.137) is the release request a release confirmed by a second finance user answers.
+	ReleaseRequestNo int `json:",omitempty"`
 	// ChangeType (since V2.137) is the version's change from the one before: AMOUNT_INCREASE, AMOUNT_DECREASE,
 	// AMOUNT_UNCHANGED, CURRENCY_CHANGE, DATA_CORRECTION (stated) or CHARGE_CANCELLATION (a release); empty for a first
 	// version and for versions written before V2.137.
@@ -624,6 +626,20 @@ type PoolCostLine struct {
 	Loose bool `json:",omitempty"`
 	// Adjustment (since V2.137) is the accrual-to-actual adjustment of the line once a final match closed it.
 	Adjustment *AccrualAdjustment `json:",omitempty"`
+}
+
+// PoolReleaseRequest is a release asked for by one finance user for another to confirm (since V2.137): the line and its
+// version it releases, the reason and credit note, who asked and when, and once confirmed who confirmed and when.
+type PoolReleaseRequest struct {
+	RequestNo     int
+	LineNo        int
+	LineVersion   int
+	Reason        string
+	CreditVoucher string `json:",omitempty"`
+	RequestedBy   string
+	RequestedAt   time.Time
+	ConfirmedBy   string    `json:",omitempty"`
+	ConfirmedAt   time.Time `json:",omitempty"`
 }
 
 // AccrualAdjustment is the final match that closed an accrual, shown as ACCRUAL_TO_ACTUAL_ADJUSTMENT (V2.137; the
@@ -816,6 +832,8 @@ type ConsolCostPool struct {
 	Apportionments     []PoolApportionment
 	Previews           []PoolPreview
 	Closures           []PoolClosure
+	// ReleaseRequests (since V2.137) are the releases asked for that a second finance user confirms, open or confirmed.
+	ReleaseRequests []PoolReleaseRequest `json:",omitempty"`
 	// Attributions say, per cost line apportioned, what its latest apportionment leaves out of the shares (FIN V2.93).
 	// A former share is told by PHY's basis, which the query reads as it reads WorkUnits.
 	Attributions []LineAttributions
@@ -899,6 +917,7 @@ const (
 	PendingReopenToAttribute  = "REOPEN_TO_ATTRIBUTE"
 	PendingLineNotApportioned = "LINE_NOT_APPORTIONED"
 	PendingLineNotOnBasis     = "LINE_NOT_ON_CURRENT_BASIS"
+	PendingReleaseToConfirm   = "RELEASE_TO_CONFIRM" // since V2.137: a release asked for that another finance user confirms
 	PendingCostNotFinal       = "COST_NOT_FINAL"
 	PendingInvoiceHeld        = "INVOICE_HELD"
 )

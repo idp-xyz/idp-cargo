@@ -283,10 +283,44 @@ func (d Deps) ReleaseJobAccrual(ctx context.Context, c Command, lineNo, expected
 	})
 }
 
-// ReleasePoolAccrual releases what no creditor invoice will consume of a pool cost line.
+// ReleasePoolAccrual releases what no creditor invoice will consume of a pool cost line. PHY answers the consolidation's
+// basis first (since V2.137): an apportioned ULD or loose line whose scope holds no cargo is asked for by one finance user
+// and confirmed by another (RequestPoolAccrualRelease, ConfirmPoolAccrualRelease), not released here.
 func (d Deps) ReleasePoolAccrual(ctx context.Context, c Command, lineNo, expected int, reason, voucher string) (Receipt, error) {
+	if d.Physical == nil {
+		return Receipt{}, ErrMissingDependency
+	}
+	var basis fin.CostBasis
+	return d.changePool(ctx, c, func(ctx context.Context, pool *fin.ConsolCostPool) (err error) {
+		basis, err = d.Physical.CostBasis(ctx, c.Scope.TenantID, pool.State().ConsolidationID)
+		return err
+	}, func(_ context.Context, pool *fin.ConsolCostPool, _ *fin.FinancePolicy) (Receipt, error) {
+		return Receipt{Version: expected + 1}, pool.Release(lineNo, expected, reason, voucher, basis, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
+// RequestPoolAccrualRelease asks for the release of a line whose release needs a second finance user (since V2.137), on
+// the basis PHY answers first; the receipt's version is the request's number.
+func (d Deps) RequestPoolAccrualRelease(ctx context.Context, c Command, lineNo, expected int, reason, voucher string) (Receipt, error) {
+	if d.Physical == nil {
+		return Receipt{}, ErrMissingDependency
+	}
+	var basis fin.CostBasis
+	return d.changePool(ctx, c, func(ctx context.Context, pool *fin.ConsolCostPool) (err error) {
+		basis, err = d.Physical.CostBasis(ctx, c.Scope.TenantID, pool.State().ConsolidationID)
+		return err
+	}, func(_ context.Context, pool *fin.ConsolCostPool, _ *fin.FinancePolicy) (Receipt, error) {
+		no, err := pool.RequestRelease(lineNo, expected, reason, voucher, basis, c.Scope.ActorID, c.OccurredAt)
+		return Receipt{Version: no}, err
+	})
+}
+
+// ConfirmPoolAccrualRelease writes the release a request asked for, by another finance user (since V2.137); the receipt's
+// version is the line's new version.
+func (d Deps) ConfirmPoolAccrualRelease(ctx context.Context, c Command, requestNo int) (Receipt, error) {
 	return d.changePool(ctx, c, nil, func(_ context.Context, pool *fin.ConsolCostPool, _ *fin.FinancePolicy) (Receipt, error) {
-		return Receipt{Version: expected + 1}, pool.ReleaseCostCredited(lineNo, expected, reason, voucher, c.Scope.ActorID, c.OccurredAt)
+		v, err := pool.ConfirmRelease(requestNo, c.Scope.ActorID, c.OccurredAt)
+		return Receipt{Version: v}, err
 	})
 }
 

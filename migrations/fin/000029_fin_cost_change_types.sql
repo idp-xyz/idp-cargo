@@ -11,6 +11,12 @@
 --     invoice (or one with no tax document) by a credit note, a corrected or a replacement invoice
 --     (cargo_fin.creditor_invoice_rules() redefined from 000007 to let the new columns change; invoices cancelled before
 --     keep no kind).
+-- The owner's nineteenth decision (2026-12-10; 验收标准_阶段5收尾_低项.md 五, M2): rule 八.8 is kept by a second person.
+--   * an air consolidation's line of a ULD or of the loose cargo, apportioned, whose scope holds no cargo, is released by
+--     two finance users: one asks (pool_cost_release_request), another confirms, and the release version names the
+--     request. FIN decides when a request is needed (PHY's cargo is not in this schema); the database keeps a request
+--     whole: confirmed once, by another person than the one who asked, answered by the release of the line's next version
+--     with the request's reason and credit note, by the confirmer, in the same transaction.
 
 ALTER TABLE cargo_fin.pool_cost_version ADD COLUMN change_type text CHECK (change_type IN ('AMOUNT_INCREASE','AMOUNT_DECREASE','AMOUNT_UNCHANGED',
   'CURRENCY_CHANGE','DATA_CORRECTION','CHARGE_CANCELLATION'));
@@ -103,6 +109,99 @@ ALTER TABLE cargo_fin.creditor_invoice ADD COLUMN cancel_kind text CHECK (cancel
 -- A cancellation names its kind, written by an update or an insert alike; NOT VALID because invoices cancelled before
 -- V2.137 name none (creditor_invoice_rules() refuses any change to a cancelled invoice, so they are never checked again).
 ALTER TABLE cargo_fin.creditor_invoice ADD CONSTRAINT creditor_invoice_cancel_kind CHECK (state <> 'CANCELLED' OR cancel_kind IS NOT NULL) NOT VALID;
+
+CREATE TABLE cargo_fin.pool_cost_release_request (
+  tenant_id text NOT NULL,
+  pool_id text NOT NULL,
+  request_no integer NOT NULL CHECK (request_no > 0),
+  line_no integer NOT NULL,
+  line_version integer NOT NULL,
+  reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 1 AND 500),
+  credit_voucher text CHECK (length(btrim(credit_voucher)) BETWEEN 1 AND 500),
+  requested_by text NOT NULL CHECK (length(btrim(requested_by)) BETWEEN 1 AND 128),
+  requested_at timestamptz NOT NULL,
+  entered_at timestamptz NOT NULL,
+  confirmed_by text CHECK (length(btrim(confirmed_by)) BETWEEN 1 AND 128),
+  confirmed_at timestamptz,
+  confirm_entered_at timestamptz,
+  PRIMARY KEY (tenant_id, pool_id, request_no),
+  FOREIGN KEY (tenant_id, pool_id, line_no, line_version) REFERENCES cargo_fin.pool_cost_version (tenant_id, pool_id, line_no, version_no),
+  CONSTRAINT pool_release_request_confirmed CHECK ((confirmed_by IS NULL) = (confirmed_at IS NULL) AND (confirmed_at IS NULL) = (confirm_entered_at IS NULL)
+    AND (confirmed_at IS NULL OR confirmed_at >= requested_at)),
+  CONSTRAINT pool_release_request_another CHECK (confirmed_by IS DISTINCT FROM requested_by)
+);
+ALTER TABLE cargo_fin.pool_cost_release_request ENABLE ROW LEVEL SECURITY;
+ALTER TABLE cargo_fin.pool_cost_release_request FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON cargo_fin.pool_cost_release_request USING (tenant_id = current_setting('app.tenant_id',true))
+  WITH CHECK (tenant_id = current_setting('app.tenant_id',true));
+
+-- A request is numbered from 1 without a gap in its pool; it is never removed, and only its confirmation is written, once.
+CREATE FUNCTION cargo_fin.pool_cost_release_request_rules() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'cargo_fin: % rows are never deleted', TG_TABLE_NAME USING ERRCODE = 'restrict_violation';
+  END IF;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.request_no <> 1 + coalesce((SELECT max(r.request_no) FROM cargo_fin.pool_cost_release_request r WHERE r.tenant_id = NEW.tenant_id
+         AND r.pool_id = NEW.pool_id), 0) THEN
+      RAISE EXCEPTION 'cargo_fin: release request % of pool %/% is not the next', NEW.request_no, NEW.tenant_id, NEW.pool_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'pool_release_request_order';
+    END IF;
+    IF NEW.confirmed_at IS NOT NULL THEN
+      RAISE EXCEPTION 'cargo_fin: release request % of pool %/% is asked for before it is confirmed', NEW.request_no, NEW.tenant_id, NEW.pool_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'pool_release_request_order';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.confirmed_at IS NOT NULL OR (NEW.tenant_id, NEW.pool_id, NEW.request_no, NEW.line_no, NEW.line_version, NEW.reason, NEW.credit_voucher,
+       NEW.requested_by, NEW.requested_at, NEW.entered_at) IS DISTINCT FROM (OLD.tenant_id, OLD.pool_id, OLD.request_no, OLD.line_no,
+       OLD.line_version, OLD.reason, OLD.credit_voucher, OLD.requested_by, OLD.requested_at, OLD.entered_at) THEN
+    RAISE EXCEPTION 'cargo_fin: release request %/%/% is confirmed once, and nothing else of it changes', OLD.tenant_id, OLD.pool_id, OLD.request_no
+      USING ERRCODE = 'restrict_violation';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER pool_cost_release_request_rules BEFORE INSERT OR UPDATE OR DELETE ON cargo_fin.pool_cost_release_request
+  FOR EACH ROW EXECUTE FUNCTION cargo_fin.pool_cost_release_request_rules();
+-- written with its pool (000006's check: the pool's row moved in the same transaction)
+CREATE CONSTRAINT TRIGGER pool_cost_release_request_with_pool AFTER INSERT OR UPDATE ON cargo_fin.pool_cost_release_request
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_fin.check_pool_record_at_commit();
+
+ALTER TABLE cargo_fin.pool_cost_version ADD COLUMN release_request_no integer,
+  ADD CONSTRAINT pool_cost_version_release_request FOREIGN KEY (tenant_id, pool_id, release_request_no)
+    REFERENCES cargo_fin.pool_cost_release_request (tenant_id, pool_id, request_no),
+  ADD CONSTRAINT pool_cost_version_release_request_once UNIQUE (tenant_id, pool_id, release_request_no);
+
+-- A version naming a request is the release it asked for: of the line's next version, confirmed (by the version's
+-- author, another person than the one who asked), with the request's reason and credit note.
+CREATE FUNCTION cargo_fin.check_cost_release_request() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  r cargo_fin.pool_cost_release_request%ROWTYPE;
+BEGIN
+  SELECT * INTO r FROM cargo_fin.pool_cost_release_request x WHERE x.tenant_id = NEW.tenant_id AND x.pool_id = NEW.pool_id
+    AND x.request_no = NEW.release_request_no;
+  IF NOT FOUND OR NEW.status <> 'RELEASED' OR r.line_no <> NEW.line_no OR r.line_version <> NEW.version_no - 1 OR r.confirmed_by IS NULL
+     OR r.confirmed_by <> NEW.recorded_by OR r.reason IS DISTINCT FROM NEW.reason OR r.credit_voucher IS DISTINCT FROM NEW.credit_voucher THEN
+    RAISE EXCEPTION 'cargo_fin: version % of line % of pool %/% is not the release that request % asked for, confirmed by its author', NEW.version_no,
+      NEW.line_no, NEW.tenant_id, NEW.pool_id, NEW.release_request_no USING ERRCODE = 'check_violation', CONSTRAINT = 'pool_release_request_answered';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER pool_cost_version_answers_request AFTER INSERT ON cargo_fin.pool_cost_version DEFERRABLE INITIALLY IMMEDIATE
+  FOR EACH ROW WHEN (NEW.release_request_no IS NOT NULL) EXECUTE FUNCTION cargo_fin.check_cost_release_request();
+
+-- At commit, a confirmed request is answered by its release.
+CREATE FUNCTION cargo_fin.check_release_request_answered() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NEW.confirmed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cargo_fin.pool_cost_version v WHERE v.tenant_id = NEW.tenant_id
+       AND v.pool_id = NEW.pool_id AND v.release_request_no = NEW.request_no) THEN
+    RAISE EXCEPTION 'cargo_fin: release request % of pool %/% is confirmed with no release', NEW.request_no, NEW.tenant_id, NEW.pool_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'pool_release_request_answered';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER pool_cost_release_request_answered AFTER UPDATE ON cargo_fin.pool_cost_release_request DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_fin.check_release_request_answered();
 
 -- 000007's, with the cancellation's kind and document among the columns that change (once: a cancelled invoice never changes).
 CREATE OR REPLACE FUNCTION cargo_fin.creditor_invoice_rules() RETURNS trigger LANGUAGE plpgsql AS $fn$

@@ -4445,6 +4445,12 @@
             },
             "type": "array"
           },
+          "release_requests": {
+            "items": {
+              "$ref": "#/components/schemas/fin.PoolReleaseRequest"
+            },
+            "type": "array"
+          },
           "revision": {
             "format": "int64",
             "type": "integer"
@@ -7381,6 +7387,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "release_request_no": {
+            "format": "int64",
+            "type": "integer"
+          },
           "status": {
             "type": "string"
           },
@@ -7464,6 +7474,44 @@
           "submitted_as": {
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "fin.PoolReleaseRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "confirmed_by": {
+            "type": "string"
+          },
+          "credit_voucher": {
+            "type": "string"
+          },
+          "line_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "line_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "request_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -27088,6 +27136,111 @@
         "x-permission": "fin:ReleasePoolAccrual"
       }
     },
+    "/v1/fin/pools/{pool_id}/costs/{line_no}/release-requests": {
+      "post": {
+        "operationId": "fin.RequestPoolAccrualRelease",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "line_no",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "credit_voucher": {
+                    "type": "string"
+                  },
+                  "expected_version": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Ask for a line's release for another finance user to confirm (an apportioned ULD or loose line with no cargo left)",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "RequestPoolAccrualRelease",
+        "x-permission": "fin:RequestPoolAccrualRelease"
+      }
+    },
     "/v1/fin/pools/{pool_id}/costs/{line_no}/revise": {
       "post": {
         "operationId": "fin.ReviseConsolCost",
@@ -27630,6 +27783,101 @@
         ],
         "x-calls": "RateConsolCostPool",
         "x-permission": "fin:RateConsolCostPool"
+      }
+    },
+    "/v1/fin/pools/{pool_id}/release-requests/{request_no}/confirm": {
+      "post": {
+        "operationId": "fin.ConfirmPoolAccrualRelease",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pool_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "request_no",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Confirm a release another finance user asked for",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ConfirmPoolAccrualRelease",
+        "x-permission": "fin:ConfirmPoolAccrualRelease"
       }
     },
     "/v1/fin/pools/{pool_id}/reopen": {

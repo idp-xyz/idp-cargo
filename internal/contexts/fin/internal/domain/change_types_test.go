@@ -42,7 +42,7 @@ func TestEveryRevisionOfAPoolCostNamesItsChangeType(t *testing.T) {
 	if v := p.State().Lines[0].Versions[0]; v.ChangeType != "" {
 		t.Fatalf("a first version names a change: %s", v.ChangeType)
 	}
-	if err := p.ReleaseCost(1, len(steps)+1, "the carrier did not fly it", "acct-1", hour(5)); err != nil {
+	if err := p.releaseCost(1, len(steps)+1, "the carrier did not fly it", "acct-1", hour(5)); err != nil {
 		t.Fatal(err)
 	}
 	if v := p.State().Lines[0].Versions[len(steps)+1]; v.ChangeType != ChangeCancellation || v.CreditVoucher != "" {

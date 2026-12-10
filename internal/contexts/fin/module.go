@@ -906,6 +906,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrThresholdProposed), errors.Is(err, domain.ErrThresholdApproval), errors.Is(err, domain.ErrAccrualMatched), errors.Is(err, domain.ErrPoolNotClosable), errors.Is(err, domain.ErrTargetClosed), errors.Is(err, domain.ErrPoolInWork),
 		errors.Is(err, domain.ErrPreviewStale), errors.Is(err, domain.ErrPreviewSubmitted), errors.Is(err, domain.ErrConfirmer), errors.Is(err, domain.ErrAttributionMissing), errors.Is(err, domain.ErrJobBearsPoolCost), errors.Is(err, domain.ErrAttributionConfirmer), errors.Is(err, domain.ErrAttributionReconfirm), errors.Is(err, domain.ErrOneStepRefused),
 		errors.Is(err, domain.ErrFinalBehind), errors.Is(err, domain.ErrNotPayable), errors.Is(err, domain.ErrInvoicePaid),
+		errors.Is(err, domain.ErrReleaseToConfirm), errors.Is(err, domain.ErrReleaseConfirmer),
 		errors.Is(err, domain.ErrReviewJobNotOpen), errors.Is(err, domain.ErrReviewNotLoss), errors.Is(err, domain.ErrReviewStale), errors.Is(err, domain.ErrReviewOpen),
 		errors.Is(err, domain.ErrReviewSameActor), errors.Is(err, domain.ErrReviewClockBehind), errors.Is(err, domain.ErrReviewResolved),
 		errors.Is(err, domain.ErrAfterTheFactReviewer), errors.Is(err, domain.ErrAfterTheFactReviewed), errors.Is(err, domain.ErrAfterTheFactBegun), errors.Is(err, domain.ErrAfterTheFactNotEnded),

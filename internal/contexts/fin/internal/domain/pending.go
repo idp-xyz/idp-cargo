@@ -28,12 +28,13 @@ const (
 	pendingReopenToAttribute  = "REOPEN_TO_ATTRIBUTE"
 	pendingLineNotApportioned = "LINE_NOT_APPORTIONED"
 	pendingLineNotOnBasis     = "LINE_NOT_ON_CURRENT_BASIS"
+	pendingReleaseToConfirm   = "RELEASE_TO_CONFIRM" // since V2.137
 	pendingCostNotFinal       = "COST_NOT_FINAL"
 	pendingInvoiceHeld        = "INVOICE_HELD"
 )
 
 var pendingOrder = []string{pendingInWork, pendingFormerShare, pendingToBeAllocated, pendingExceptionCause, pendingReopenToAttribute,
-	pendingLineNotApportioned, pendingLineNotOnBasis, pendingCostNotFinal, pendingInvoiceHeld}
+	pendingLineNotApportioned, pendingLineNotOnBasis, pendingReleaseToConfirm, pendingCostNotFinal, pendingInvoiceHeld}
 
 // PendingItem is one pending item of a pool. LineNo, ShipmentID and UnitNo say where it applies (zero or empty when it
 // does not apply to a line, a house or a container); Amount and Local are the amount it concerns in the line's currency
@@ -146,6 +147,13 @@ func (p *ConsolCostPool) PendingItemsUnder(rules RuleSettings, basis CostBasis) 
 					"line %d holds an exception cost of %s of house %s whose party is not established (voucher %s): once it is, %s (FINANCE); %s",
 					l.No, money(currency, x.Exception), x.ShipmentID, x.Voucher, way, hold)})
 		}
+	}
+	// a release asked for that another finance user confirms (since V2.137; the owner's nineteenth decision, M2): its line
+	// is still accrued, so COST_NOT_FINAL holds the close back too
+	for _, r := range p.openReleaseRequests() {
+		out = append(out, PendingItem{Kind: pendingReleaseToConfirm, LineNo: r.LineNo, Actor: ActorFinance, Message: fmt.Sprintf(
+			"release request %d of line %d, asked for by %s (%s), waits for another finance user to confirm it (ConfirmPoolAccrualRelease) (FINANCE)",
+			r.No, r.LineNo, r.RequestedBy, r.Reason)})
 	}
 	rank := func(kind string) int { return slices.Index(pendingOrder, kind) }
 	slices.SortStableFunc(out, func(a, b PendingItem) int {

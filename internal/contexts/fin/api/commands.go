@@ -975,6 +975,8 @@ type Commands interface {
 	CancelCreditorInvoice(ctx context.Context, cmd CancelCreditorInvoice) (Receipt, error)
 	ReleaseJobAccrual(ctx context.Context, cmd ReleaseJobAccrual) (Receipt, error)
 	ReleasePoolAccrual(ctx context.Context, cmd ReleasePoolAccrual) (Receipt, error)
+	RequestPoolAccrualRelease(ctx context.Context, cmd RequestPoolAccrualRelease) (Receipt, error)
+	ConfirmPoolAccrualRelease(ctx context.Context, cmd ConfirmPoolAccrualRelease) (Receipt, error)
 	CloseConsolCostPool(ctx context.Context, cmd CloseConsolCostPool) (Receipt, error)
 	ReopenConsolCostPool(ctx context.Context, cmd ReopenConsolCostPool) (Receipt, error)
 	RecordCreditorPayment(ctx context.Context, cmd RecordCreditorPayment) (Receipt, error)
@@ -1040,6 +1042,8 @@ const (
 	ActionCancelCreditorInvoice         = "CancelCreditorInvoice"
 	ActionReleaseJobAccrual             = "ReleaseJobAccrual"
 	ActionReleasePoolAccrual            = "ReleasePoolAccrual"
+	ActionRequestPoolAccrualRelease     = "RequestPoolAccrualRelease" // since V2.137
+	ActionConfirmPoolAccrualRelease     = "ConfirmPoolAccrualRelease" // since V2.137
 	ActionCloseConsolCostPool           = "CloseConsolCostPool"
 	ActionReopenConsolCostPool          = "ReopenConsolCostPool"
 

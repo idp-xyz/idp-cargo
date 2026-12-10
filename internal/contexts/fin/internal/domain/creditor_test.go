@@ -448,16 +448,16 @@ func TestPoolMatchingAndClosing(t *testing.T) {
 	if err := p.ReviseCost(1, 1, SideInput{Amount: cny(90_000)}, "x", policy(t), "ops-1", hour(4)); !errors.Is(err, ErrAccrualClosed) {
 		t.Fatalf("revised once matched final: %v", err)
 	}
-	if err := p.ReleaseCost(1, 1, "x", "ops-1", hour(4)); !errors.Is(err, ErrAccrualClosed) {
+	if err := p.releaseCost(1, 1, "x", "ops-1", hour(4)); !errors.Is(err, ErrAccrualClosed) {
 		t.Fatalf("released once matched final: %v", err)
 	}
 	if err := apportion(p, ApportionInput{LineNos: []int{1, 2}, Jobs: jobs()}, airBasis(), "ops-1", hour(4)); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.ReleaseCost(2, 1, "the CFS waived its fee", "ops-1", hour(5)); err != nil {
+	if err := p.releaseCost(2, 1, "the CFS waived its fee", "ops-1", hour(5)); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.ReleaseCost(3, 1, "screened by the carrier", "ops-1", hour(5)); err != nil {
+	if err := p.releaseCost(3, 1, "screened by the carrier", "ops-1", hour(5)); err != nil {
 		t.Fatal(err)
 	}
 	if v := p.State().Lines[1].Versions[1]; v.Status != StatusReleased || v.Amount != cny(0) || v.CreditorPartyID != "CARRIER-1" || p.LineStatus(2) != StatusReleased {

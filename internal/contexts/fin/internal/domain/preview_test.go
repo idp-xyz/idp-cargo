@@ -278,7 +278,7 @@ func TestTheCostLinesArePartOfTheFingerprint(t *testing.T) {
 		}
 	}
 	check("a release", func(q *ConsolCostPool) {
-		if err := q.ReleaseCost(1, 1, "no invoice will come", "ops-1", hour(4)); err != nil {
+		if err := q.releaseCost(1, 1, "no invoice will come", "ops-1", hour(4)); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -329,7 +329,7 @@ func TestASubmissionIsRefusedWhenWhatThePreviewReadHasChanged(t *testing.T) {
 			p.Matched(map[int]Consumption{1: {Amount: 95_000, Local: 95_000, Final: true}})
 		}, "line.1 changed"},
 		"a release": {func(p *ConsolCostPool) {
-			if err := p.ReleaseCost(1, 1, "no invoice will come", "ops-1", hour(4)); err != nil {
+			if err := p.releaseCost(1, 1, "no invoice will come", "ops-1", hour(4)); err != nil {
 				t.Fatal(err)
 			}
 		}, "line.1 changed"},
@@ -405,7 +405,7 @@ func TestAPoolIsFrozenWhileAContainerIsReworked(t *testing.T) {
 	if err := p.ReviseCost(1, 1, SideInput{PartyID: "CARRIER-1", PartyRevision: 3, Amount: cny(90_000)}, "re-quoted", policy(t), "ops-1", hour(5)); err != nil {
 		t.Fatalf("a revision while the pool is in work: %v", err)
 	}
-	if err := p.ReleaseCost(2, 1, "no invoice will come", "ops-1", hour(5)); err != nil {
+	if err := p.releaseCost(2, 1, "no invoice will come", "ops-1", hour(5)); err != nil {
 		t.Fatalf("a release while the pool is in work: %v", err)
 	}
 	// the freeze lifts with the reseal, and the preview made before it is stale

@@ -100,6 +100,20 @@ func (m *Module) ReleasePoolAccrual(ctx context.Context, cmd api.ReleasePoolAccr
 	return receipt(r, err)
 }
 
+// RequestPoolAccrualRelease asks for a release another finance user confirms (since V2.137).
+func (m *Module) RequestPoolAccrualRelease(ctx context.Context, cmd api.RequestPoolAccrualRelease) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).RequestPoolAccrualRelease(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
+		api.ActionRequestPoolAccrualRelease, cmd.PoolID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.LineNo, cmd.ExpectedVersion, cmd.Reason, cmd.CreditVoucher)
+	return receipt(r, err)
+}
+
+// ConfirmPoolAccrualRelease writes the release a request asked for, by another finance user (since V2.137).
+func (m *Module) ConfirmPoolAccrualRelease(ctx context.Context, cmd api.ConfirmPoolAccrualRelease) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).ConfirmPoolAccrualRelease(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
+		api.ActionConfirmPoolAccrualRelease, cmd.PoolID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.RequestNo)
+	return receipt(r, err)
+}
+
 func (m *Module) CloseConsolCostPool(ctx context.Context, cmd api.CloseConsolCostPool) (api.Receipt, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).ClosePool(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionCloseConsolCostPool,
 		cmd.PoolID, cmd.ExpectedRevision, cmd.OccurredAt, cmd))

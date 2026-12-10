@@ -348,7 +348,7 @@ func TestPendingItemsListACostNotFinalAndAnInvoiceHeld(t *testing.T) {
 	}
 	mustSay(t, "held", it.Message, "a creditor invoice matched to cost line 1 is disputed or awaits a variance approval", "settle the dispute or approve the variance", "FINANCE")
 	q := boxAPool(t)
-	if err := q.ReleaseCost(1, 1, "nothing will be invoiced", "ops-1", hour(5)); err != nil {
+	if err := q.releaseCost(1, 1, "nothing will be invoiced", "ops-1", hour(5)); err != nil {
 		t.Fatal(err)
 	}
 	// released, the accrual is final at nothing: only the apportionment at the old cost is left

@@ -254,6 +254,37 @@ type ReleasePoolAccrual struct {
 	CreditVoucher string `json:",omitempty"`
 }
 
+// RequestPoolAccrualRelease asks for the release of an air consolidation's line of a ULD or of the loose cargo that was
+// apportioned and whose scope holds no cargo now (since V2.137; the owner's nineteenth decision, M2, keeping 验收标准 八.8):
+// ReleasePoolAccrual refuses such a line (FIN_RELEASE_TO_CONFIRM), and another finance user confirms the request
+// (ConfirmPoolAccrualRelease). The receipt's Version is the request's number. A line whose release needs no confirmation
+// is refused here: release it directly.
+type RequestPoolAccrualRelease struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	PoolID           string
+	ExpectedRevision int64
+	LineNo           int
+	ExpectedVersion  int
+	Reason           string
+	OccurredAt       time.Time
+	CreditVoucher    string `json:",omitempty"`
+}
+
+// ConfirmPoolAccrualRelease writes the release a request asked for (since V2.137), by another finance user than the one
+// who asked (FIN_RELEASE_CONFIRMER), while the line is at the version asked for (else ask again). The receipt's Version
+// is the line's new version.
+type ConfirmPoolAccrualRelease struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	PoolID           string
+	ExpectedRevision int64
+	RequestNo        int
+	OccurredAt       time.Time
+}
+
 // CloseConsolCostPool closes a pool whose costs are final (FIN_POOL_NOT_CLOSABLE otherwise): every line matched final
 // or released, by invoices neither disputed nor awaiting approval, and apportioned at its final cost on PHY's current
 // basis with every house loaded, naming the live houses and their current quantities (a line of zero cost needs no
