@@ -413,7 +413,7 @@ func TestF9KeepRatioNeedsACostAboveZero(t *testing.T) {
 	// no cost then cannot be reached through a command (an attribution answers a former share, which is above 0); the
 	// rule is its own guard
 	held := Attribution{ShipmentID: "H03", Loss: 1}
-	_, err = p.carry(RuleSettings{F9: F9KeepRatio}, 1, "CNY", held, stating{amount: 0, local: 0, row: held}, true, 100, 100)
+	_, err = p.carry(RuleSettings{F9: F9KeepRatio}, 1, "CNY", held, stating{amount: 0, local: 0, row: held}, true, 100, 100, finalPart{})
 	refused(t, "no cost then", err, ErrAttributionReconfirm, "house H03", "CNY 0.00", "CNY 1.00")
 	// the cost back up, the attribution is carried by ratio from where it was stated
 	reviseTo(t, p, cny(600_000), 34)

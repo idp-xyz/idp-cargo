@@ -106,7 +106,8 @@ type ReasonEffect struct {
 	AttributionNote string
 	Carried         bool
 	// ByDefault says that nobody stated the attribution: F8 DEFAULT_TO_REMAINING made it (since V2.98). ByRatio says that
-	// it is carried with its loss and exception cost scaled by F9 KEEP_RATIO. Says tells in a sentence what that does.
+	// it is carried with its loss and exception cost scaled by F9 KEEP_RATIO, or (since V2.137) by the ratio of the carrier's
+	// final invoice to the accrual it closed. Says tells in a sentence what that does.
 	ByDefault bool
 	ByRatio   bool
 	Says      string
@@ -323,6 +324,9 @@ func (p *ConsolCostPool) attributionSays(nl LineApportionment, x Attribution, wa
 			"of %s goes to the cargo that remains (to be allocated when no house is live)", money(currency, was.amount))
 	case x.ByDefault:
 		return "attributed by default (F8 DEFAULT_TO_REMAINING): loss 0 and exception cost 0, no party and no voucher"
+	case x.ByRatio && p.consumed[nl.LineNo].Final:
+		return fmt.Sprintf("carried and rescaled to the carrier's final invoice: the amounts stated follow the line's actual cost by its ratio to the accrual, "+
+			"whatever F9 says, so that %s are these", amounts)
 	case x.ByRatio:
 		return fmt.Sprintf("carried and rescaled (F9 KEEP_RATIO): the amounts stated are scaled to the line's cost now, so that %s are these", amounts)
 	case x.Carried:

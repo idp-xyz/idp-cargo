@@ -6,6 +6,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -128,4 +129,48 @@ func TestACancellationNamesItsKindAndTheCarriersDocumentByTheTaxDocument(t *test
 			t.Errorf("%s: %+v", tc.name, st)
 		}
 	}
+}
+
+// The owner's nineteenth decision, M1 (V2.137): a carried attribution follows the carrier's final invoice by its ratio,
+// whatever F9 says, from where it was stated. H03's loss 200.00 and exception cost 300.00 are stated at the accrual of
+// CNY 3,000.00; the final invoice is 2,700.00 (both scaled by 0.9 under KEEP_AMOUNT); restated at that final cost as 180.00
+// and 270.00, the invoice is cancelled and another closes the line at 2,400.00: the attribution follows 2,400 / 2,700 (it
+// was stated at a final cost already), not 2,400 / 3,000.
+func TestACarriedAttributionFollowsTheFinalInvoiceByItsRatio(t *testing.T) {
+	p := stated(t, cny(300_000), 20_000, 30_000)
+	final := func(amount int64) { p.Matched(map[int]Consumption{1: {Amount: amount, Local: amount, Final: true}}) }
+	carried := func(name string, h int, loss, exception int64) {
+		t.Helper()
+		b := boxAAfter()
+		if err := p.Preview(ApportionInput{Jobs: boxAJobs()}, b, "ops-2", hour(h)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		x := p.State().Previews[lastPreview(p)-1].Lines[0].Attributions[0]
+		e, err := p.PreviewEffect(lastPreview(p), SubmitInput{Basis: b, Jobs: boxAJobs()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var said string
+		for _, r := range e.Reasons {
+			if r.ShipmentID == "H03" {
+				said = r.Says
+			}
+		}
+		if !x.Carried || !x.ByRatio || x.Loss != loss || x.Exception != exception || !strings.Contains(said, "rescaled to the carrier's final invoice") {
+			t.Fatalf("%s: %+v %q", name, x, said)
+		}
+		if err := p.Submit(lastPreview(p), SubmitInput{Basis: b, Jobs: boxAJobs()}, "fin-1", hour(h)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	final(270_000)
+	carried("the final invoice at 2,700.00 under KEEP_AMOUNT", 40, 18_000, 27_000)
+	carried("once more, not scaled twice", 41, 18_000, 27_000)
+	restated := attribution(1, "H03", 18_000, 27_000, PartyWarehouse)
+	restated.Reason = "confirmed at the carrier's invoice"
+	if err := attributedUnder(RuleSettings{}, p, "ops-2", "fin-1", 42, restated); err != nil {
+		t.Fatal(err)
+	}
+	final(240_000)
+	carried("another final invoice, at 2,400.00", 43, 16_000, 24_000)
 }
