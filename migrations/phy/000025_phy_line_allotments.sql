@@ -359,9 +359,10 @@ END $fn$;
 -- it (ReapportionLot): the measure less what the lines on board measured for themselves took (never below zero), as the
 -- share of the lot's packs held and not measured for themselves that the apportioned packs on board are, rounded down,
 -- or all of it when they complete the lot; divided over the lines by their packs on board by the largest remainder,
--- ties to the lower load unit number, then the lower execution id, then the lower line. No row when the lot has no
--- measure, holds nothing, or a line measured for itself is in another unit than the measure (PHY then works in grams
--- and cubic centimetres, which this function does not).
+-- ties to the lower load unit number, then the lower execution id, then the lower line. When a line measured for itself
+-- is in another unit than the measure, the subtraction is made in grams or cubic centimetres (cargo_phy.grams,
+-- cargo_phy.cubic_cm: rounded up, line by line) and the shares are in that unit; when one of them does not convert, the
+-- amounts are taken off as they are, as the domain does (taken). No row when the lot has no measure or holds nothing.
 CREATE FUNCTION cargo_phy.lot_line_shares(p_tenant text, p_lot text)
 RETURNS TABLE (execution_id text, line_no integer, measurement_no integer, gross_weight_unit text, gross_weight bigint, volume_unit text, volume bigint)
 LANGUAGE sql STABLE AS $fn$
@@ -371,17 +372,33 @@ LANGUAGE sql STABLE AS $fn$
     FROM cargo_phy.load_line l JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id,
       cargo_phy.load_line_now(l.tenant_id, l.execution_id, l.line_no) n
     WHERE l.tenant_id = p_tenant AND l.lot_id = p_lot AND n.packs > 0),
-  own AS (SELECT coalesce(sum(o.packs), 0) AS packs, coalesce(sum(o.w), 0) AS w, coalesce(sum(o.v), 0) AS v,
-      coalesce(bool_and((o.w = 0 OR o.wu = (SELECT gross_weight_unit FROM m)) AND (o.v = 0 OR o.vu IS NOT DISTINCT FROM (SELECT volume_unit FROM m))),
-        true) AS comparable
+  -- what the lines measured for themselves took: as they are, and in grams and cubic centimetres (rounded up, line by line)
+  own AS (SELECT coalesce(sum(o.packs), 0) AS packs,
+      coalesce(sum(o.w), 0)::numeric AS w_raw, coalesce(sum(cargo_phy.grams(o.wu, o.w)) FILTER (WHERE o.w <> 0), 0) AS w_base,
+      coalesce(bool_and(o.wu = (SELECT gross_weight_unit FROM m)) FILTER (WHERE o.w <> 0), true) AS w_same,
+      coalesce(bool_and(cargo_phy.grams(o.wu, o.w) IS NOT NULL) FILTER (WHERE o.w <> 0), true) AS w_converts,
+      coalesce(sum(o.v), 0)::numeric AS v_raw, coalesce(sum(cargo_phy.cubic_cm(o.vu, o.v)) FILTER (WHERE o.v <> 0), 0) AS v_base,
+      coalesce(bool_and(o.vu IS NOT DISTINCT FROM (SELECT volume_unit FROM m)) FILTER (WHERE o.v <> 0), true) AS v_same,
+      coalesce(bool_and(cargo_phy.cubic_cm(o.vu, o.v) IS NOT NULL) FILTER (WHERE o.v <> 0), true) AS v_converts
     FROM live o WHERE o.basis <> 'APPORTIONED'),
+  -- the measure less what they took, in the measure's unit when every such line is in it; else in grams or cubic
+  -- centimetres when the measure and every such line convert; else the amounts as they are (the domain's taken)
+  rest AS (SELECT m.version_no, cargo_phy.lot_held_packs(p_tenant, p_lot) - own.packs AS packs,
+      CASE WHEN own.w_same OR NOT own.w_converts OR cargo_phy.grams(m.gross_weight_unit, m.gross_weight) IS NULL THEN m.gross_weight_unit ELSE 'GRM' END AS wu,
+      greatest(CASE WHEN own.w_same OR NOT own.w_converts OR cargo_phy.grams(m.gross_weight_unit, m.gross_weight) IS NULL
+        THEN m.gross_weight - own.w_raw ELSE cargo_phy.grams(m.gross_weight_unit, m.gross_weight) - own.w_base END, 0) AS w,
+      CASE WHEN m.volume IS NULL THEN NULL
+        WHEN own.v_same OR NOT own.v_converts OR cargo_phy.cubic_cm(m.volume_unit, m.volume) IS NULL THEN m.volume_unit ELSE 'CMQ' END AS vu,
+      greatest(CASE WHEN m.volume IS NULL THEN 0
+        WHEN own.v_same OR NOT own.v_converts OR cargo_phy.cubic_cm(m.volume_unit, m.volume) IS NULL THEN m.volume - own.v_raw
+        ELSE cargo_phy.cubic_cm(m.volume_unit, m.volume) - own.v_base END, 0) AS v
+    FROM m, own),
   app AS (SELECT a.*, sum(a.packs) OVER () AS all_packs FROM live a WHERE a.basis = 'APPORTIONED'),
-  total AS (SELECT m.version_no, m.gross_weight_unit, m.volume_unit, t.all_packs,
-      CASE WHEN t.all_packs < t.rest THEN floor(t.w * t.all_packs / t.rest) ELSE t.w END AS w,
-      CASE WHEN t.all_packs < t.rest THEN floor(t.v * t.all_packs / t.rest) ELSE t.v END AS v
-    FROM m, own, LATERAL (SELECT cargo_phy.lot_held_packs(p_tenant, p_lot) - own.packs AS rest, greatest(m.gross_weight - own.w, 0)::numeric AS w,
-      greatest(coalesce(m.volume, 0) - own.v, 0)::numeric AS v, (SELECT max(a.all_packs) FROM app a)::numeric AS all_packs) t
-    WHERE own.comparable AND cargo_phy.lot_held_packs(p_tenant, p_lot) > 0 AND t.all_packs > 0),
+  total AS (SELECT rest.version_no, rest.wu AS gross_weight_unit, rest.vu AS volume_unit, t.all_packs,
+      CASE WHEN t.all_packs < rest.packs THEN floor(rest.w * t.all_packs / rest.packs) ELSE rest.w END AS w,
+      CASE WHEN t.all_packs < rest.packs THEN floor(rest.v * t.all_packs / rest.packs) ELSE rest.v END AS v
+    FROM rest, LATERAL (SELECT (SELECT max(a.all_packs) FROM app a)::numeric AS all_packs) t
+    WHERE cargo_phy.lot_held_packs(p_tenant, p_lot) > 0 AND t.all_packs > 0),
   parts AS (SELECT a.execution_id, a.line_no, total.version_no, total.gross_weight_unit, total.volume_unit, total.w AS tw, total.v AS tv,
       floor(total.w * a.packs / total.all_packs) AS w, floor(total.v * a.packs / total.all_packs) AS v,
       row_number() OVER (ORDER BY mod(total.w * a.packs, total.all_packs) DESC, a.unit_no, a.execution_id COLLATE "C", a.line_no) AS wr,
@@ -393,7 +410,7 @@ LANGUAGE sql STABLE AS $fn$
     FROM parts p
 $fn$;
 
--- An allotment is of a line apportioned from its lot's measure, numbered in order, at the lot's latest measurement, and
+-- An allotment is of a line apportioned from its lot's measure with packs on board (the review's M3), numbered in order, at the lot's latest measurement, and
 -- counts the execution's reversals. It is written in the transaction of what caused it, and only then: a measurement of
 -- the lot (MEASUREMENT), or a line of the lot weighed for itself (WEIGHED_LINE). The trigger is created after the rows
 -- written below for older measures.
@@ -403,6 +420,7 @@ DECLARE
 BEGIN
   SELECT * INTO l FROM cargo_phy.load_line WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id AND line_no = NEW.line_no;
   IF l.basis IS DISTINCT FROM 'APPORTIONED'
+     OR NOT coalesce((SELECT n.packs > 0 FROM cargo_phy.load_line_now(NEW.tenant_id, NEW.execution_id, NEW.line_no) n), false)
      OR NEW.allotment_no <> 1 + (SELECT count(*) FROM cargo_phy.load_line_allotment a WHERE a.tenant_id = NEW.tenant_id
        AND a.execution_id = NEW.execution_id AND a.line_no = NEW.line_no)
      OR NEW.measurement_no <> (SELECT max(v.version_no) FROM cargo_phy.measurement_version v WHERE v.tenant_id = NEW.tenant_id AND v.lot_id = l.lot_id)
@@ -420,7 +438,7 @@ END $fn$;
 
 -- At commit of a measurement of a lot, of a line of it weighed for itself, or of an allotment, every line of the lot on
 -- board that is apportioned is at the lot's latest measurement (LT-1) and carries the share cargo_phy.lot_line_shares
--- gives it, where that function answers.
+-- gives it.
 CREATE FUNCTION cargo_phy.check_lot_line_allotments() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   lot text := to_jsonb(NEW)->>'lot_id';
@@ -449,6 +467,69 @@ BEGIN
   END IF;
   RETURN NULL;
 END $fn$;
+
+-- A reversal's weight is in the unit its line carried when it was made (the review's M1): that of the line's last
+-- allotment that saw fewer reversals than its number, else the unit the line was loaded with. A line keeps its unit
+-- unless its lot comes to hold a line weighed in another unit, when its share is worked out in grams.
+CREATE FUNCTION cargo_phy.reversal_weight_unit(p_tenant text, p_execution text, p_line integer, p_reversal integer) RETURNS text LANGUAGE sql STABLE AS $fn$
+  SELECT coalesce((SELECT a.gross_weight_unit FROM cargo_phy.load_line_allotment a WHERE a.tenant_id = l.tenant_id AND a.execution_id = l.execution_id
+      AND a.line_no = l.line_no AND a.reversals_seen < p_reversal ORDER BY a.allotment_no DESC LIMIT 1), l.gross_weight_unit)
+    FROM cargo_phy.load_line l WHERE l.tenant_id = p_tenant AND l.execution_id = p_execution AND l.line_no = p_line
+$fn$;
+-- The weighing of a ULD's line unloaded whole, and what came off a ULD since a weighing, read a reversal's weight in
+-- that unit (they read it in the unit the line was loaded with).
+CREATE OR REPLACE FUNCTION cargo_phy.check_build_up_unload_weighing() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  x cargo_phy.load_execution;
+  r cargo_phy.reversal_line;
+  l cargo_phy.load_line;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'cargo_phy: unload weighing %/%/% cannot be deleted', OLD.tenant_id, OLD.execution_id, OLD.reversal_no USING ERRCODE = 'restrict_violation';
+  END IF;
+  SELECT * INTO x FROM cargo_phy.load_execution WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id FOR UPDATE;
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD.accepted_at IS NOT NULL OR NEW.accepted_at IS NULL
+       OR ((x.state NOT IN ('OPEN','LOADING','ON_HOLD') OR cargo_phy.build_up_completed(NEW.tenant_id, NEW.execution_id))
+         AND NOT (x.state = 'CLOSED' AND cargo_phy.build_up_held(NEW.tenant_id, NEW.execution_id))) OR NEW.accepted_at < (SELECT v.reversed_at FROM cargo_phy.reversal_line v
+            WHERE v.tenant_id = NEW.tenant_id AND v.execution_id = NEW.execution_id AND v.reversal_no = NEW.reversal_no)
+       OR to_jsonb(OLD) - ARRAY['accepted_by','accepted_at','accept_entered_at','accept_reason']
+          IS DISTINCT FROM to_jsonb(NEW) - ARRAY['accepted_by','accepted_at','accept_entered_at','accept_reason'] THEN
+      RAISE EXCEPTION 'cargo_phy: unload weighing %/%/% is accepted once while its ULD is being built or the airline holds it', NEW.tenant_id, NEW.execution_id, NEW.reversal_no
+        USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
+  SELECT * INTO r FROM cargo_phy.reversal_line WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id AND reversal_no = NEW.reversal_no;
+  SELECT * INTO l FROM cargo_phy.load_line WHERE tenant_id = NEW.tenant_id AND execution_id = NEW.execution_id AND line_no = r.line_no;
+  IF x.kind IS DISTINCT FROM 'BUILD_UP' OR r.weighed_weight IS NULL OR NEW.accepted_at IS NOT NULL
+     OR NOT EXISTS (SELECT 1 FROM cargo_phy.reversal_line v WHERE v.tenant_id = NEW.tenant_id AND v.execution_id = NEW.execution_id
+          AND v.reversal_no = NEW.reversal_no AND v.xmin = pg_current_xact_id()::xid)
+     OR l.packs <> (SELECT sum(v.packs) FROM cargo_phy.reversal_line v WHERE v.tenant_id = r.tenant_id AND v.execution_id = r.execution_id
+          AND v.line_no = r.line_no)
+     OR NEW.expected_g <> cargo_phy.grams(cargo_phy.reversal_weight_unit(r.tenant_id, r.execution_id, r.line_no, r.reversal_no), r.gross_weight)
+     OR NEW.weighed_g <> cargo_phy.grams(cargo_phy.reversal_weight_unit(r.tenant_id, r.execution_id, r.line_no, r.reversal_no), r.weighed_weight)
+     OR NEW.estimated <> (l.basis = 'APPORTIONED') THEN
+    RAISE EXCEPTION 'cargo_phy: unload weighing %/%/% is of the whole of a ULD''s line weighed in this transaction, its weights the reversal''s, written open',
+      NEW.tenant_id, NEW.execution_id, NEW.reversal_no USING ERRCODE = 'check_violation', CONSTRAINT = 'build_up_unload_weighing_rules';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE OR REPLACE FUNCTION cargo_phy.uld_came_off_g(p_tenant text, p_execution text, p_seen integer) RETURNS numeric LANGUAGE sql STABLE AS $fn$
+  SELECT coalesce(sum(cargo_phy.grams(cargo_phy.reversal_weight_unit(r.tenant_id, r.execution_id, r.line_no, r.reversal_no), coalesce(r.weighed_weight, r.gross_weight))), 0)
+    FROM cargo_phy.reversal_line r
+    JOIN cargo_phy.load_line l ON l.tenant_id = r.tenant_id AND l.execution_id = r.execution_id AND l.line_no = r.line_no
+  WHERE r.tenant_id = p_tenant AND r.execution_id = p_execution AND r.reversal_no > p_seen
+$fn$;
+-- A shipment's live packs and their weight read the figure each line carries (the review's L5; no rule reads the weight).
+CREATE OR REPLACE FUNCTION cargo_phy.shipment_live(p_tenant text, p_consolidation text, p_shipment text, p_kind text, OUT packs bigint, OUT grams numeric)
+  LANGUAGE sql STABLE AS $fn$
+  SELECT coalesce(sum(n.packs), 0)::bigint, coalesce(sum(cargo_phy.grams(n.gross_weight_unit, n.gross_weight)) FILTER (WHERE n.packs > 0), 0)
+    FROM cargo_phy.load_line l JOIN cargo_phy.load_execution x ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id,
+      cargo_phy.load_line_now(l.tenant_id, l.execution_id, l.line_no) n
+    WHERE l.tenant_id = p_tenant AND x.consolidation_id = p_consolidation AND l.shipment_id = p_shipment AND x.kind = p_kind
+      AND x.state <> 'CANCELLED'
+$fn$;
 
 -- LT-3. Whether a transfer took all its source then held: its receipt lines up to the count the transfer recorded, less
 -- the transfers before it (as cargo_phy.lot_transfer_measure_fault counts it). NULL for no such transfer.
@@ -490,7 +571,7 @@ CREATE TRIGGER lot_transfer_operation BEFORE INSERT ON cargo_phy.lot_transfer FO
 -- division of the lot's latest measure made at every reading, and the ULD's expected gross the figure stored at load.
 -- The division is cargo_phy.lot_line_shares. Every such line on board that does not carry that share (its lot measured
 -- again or a transfer made since it was loaded, packs weighed for themselves loaded or unloaded since, more packs
--- received, or the rounding) is given it, as allotment 1 at the lot's latest measurement, where the function answers:
+-- received, or the rounding) is given it, as allotment 1 at the lot's latest measurement:
 -- so a line carries after the upgrade what was read for it before. A ULD weighed and not completed whose line is given
 -- one is weighed again before its completion, as after any re-apportionment.
 ALTER TABLE cargo_phy.load_line NO FORCE ROW LEVEL SECURITY;

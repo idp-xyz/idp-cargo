@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
@@ -374,5 +375,94 @@ func TestTheDomainAndTheDatabaseAgreeOnALinesShare(t *testing.T) {
 			t.Errorf("measured at %d kg and %d cm3: the lines by share carry %d kg and %d cm3 in all, want %d and %d", m.kilos, m.cm3, kilos, cm3, want.kilos,
 				want.cm3)
 		}
+	}
+}
+
+// The review of V2.141, M1: a re-apportionment can change the unit a line carries (its lot comes to hold a line weighed
+// in another unit, and the rest is worked out in grams), and a reversal's weight is in the unit its line carried when it
+// was made. SH-2's 6 cartons weigh 300 KGM. 4 go on a PMC by share, 200 KGM; one is unloaded, weighed at 50 KGM. The
+// line is then given, by the migrator's hand (a house whose plan changes its weight unit is not set up here), the
+// allotment such a re-apportionment writes: 150,156 GRM for its 3 cartons, after 1 reversal. The 3 are unloaded whole,
+// weighed at 150,300 g: a weight in kilograms is refused, the unload weighing expects the 150,156 g of the line, which
+// the database reads in grams too (it read the reversal in the unit the line was loaded with, a thousand times as much,
+// and refused), and the first reversal stays 50 KGM, read back so.
+func TestAReversalIsInTheUnitItsLineCarriedThen(t *testing.T) {
+	ctx := context.Background()
+	f := buildUpDay(t, 0)
+	conn := f.migrator(t)
+	if conn == nil {
+		t.Skip("set IDP_CARGO_MIGRATOR_DSN: the allotment in grams is written by the migrator")
+	}
+	at := f.at.Add(5 * time.Hour)
+	f.openBuildUp(t, "X-B2", 2, "")
+	ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-b2", "X-B2", 2, "L-2", 4, f.at.Add(at4h))))
+	unload := func(command string, expected, packs int64, weighed kernel.Quantity) api.RecordCargoUnloaded {
+		return api.RecordCargoUnloaded{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", ExecutionID: "X-B2", ExpectedRevision: expected, LineNo: 1,
+			Packs: packs, Reason: "MISLOADED", GrossWeight: weighed, Evidence: evidence(command, at), OccurredAt: at}
+	}
+	ok(t, 4)(f.module.RecordCargoUnloaded(ctx, unload("unload-1", 3, 1, kgm(50))))
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err == nil {
+		_, err = tx.Exec(ctx, `INSERT INTO cargo_phy.load_line_allotment (tenant_id,execution_id,line_no,allotment_no,measurement_no,cause,
+            gross_weight_unit,gross_weight,reversals_seen,allotted_at,entered_at) VALUES ($1,'X-B2',1,1,1,'WEIGHED_LINE','GRM',150156,1,$2,now())`,
+			f.tenant, at)
+	}
+	if err = errors.Join(err, tx.Commit(ctx)); err != nil {
+		t.Fatalf("the allotment in grams: %v", err)
+	}
+	grams := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "GRM", Amount: n} }
+	x := f.execution(t, "X-B2")
+	if l := x.Lines[0]; l.LivePacks != 3 || l.LiveGrossWeight != grams(150156) || l.GrossWeight != kgm(200) || len(l.Allotments) != 1 ||
+		x.Reversals[0].GrossWeight != kgm(50) {
+		t.Fatalf("the PMC's line carrying grams: %+v, reversals %+v", l, x.Reversals)
+	}
+	if _, err := f.module.RecordCargoUnloaded(ctx, unload("unload-kg", 4, 3, kgm(150))); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("the rest unloaded weighed in kilograms, the line carrying grams: %v", err)
+	}
+	ok(t, 5)(f.module.RecordCargoUnloaded(ctx, unload("unload-rest", 4, 3, grams(150300))))
+	x = f.execution(t, "X-B2")
+	if r := x.Reversals; len(r) != 2 || r[0].GrossWeight != kgm(50) || r[0].Weighed != kgm(50) || r[1].GrossWeight != grams(150156) ||
+		r[1].Weighed != grams(150300) {
+		t.Fatalf("the reversals, each in the unit its line carried then: %+v", x.Reversals)
+	}
+	if w := x.Reversals[1].Weighing; w == nil || w.ExpectedGrams != 150_156 || w.WeighedGrams != 150_300 || w.Variance {
+		t.Fatalf("the unload weighing: %+v", x.Reversals[1].Weighing)
+	}
+	// what came off the PMC since no reversal: 50 kg and 150,300 g, 200,300 g
+	var cameOff, unit1, unit2 string
+	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		return e.QueryRow(ctx, `SELECT cargo_phy.uld_came_off_g($1,'X-B2',0)::text, cargo_phy.reversal_weight_unit($1,'X-B2',1,1),
+            cargo_phy.reversal_weight_unit($1,'X-B2',1,2)`, f.tenant).Scan(&cameOff, &unit1, &unit2)
+	}); err != nil || cameOff != "200300" || unit1 != "KGM" || unit2 != "GRM" {
+		t.Fatalf("what came off the PMC: %s g, reversal 1 in %s, reversal 2 in %s (%v); want 200300, KGM, GRM", cameOff, unit1, unit2, err)
+	}
+}
+
+// The review of V2.141, M3: no allotment for a line with nothing on board. A lot of 6 packs and 600 kg: 4 by share in
+// container 1, 1 by share in container 2, unloaded again. By hand, with a measurement at 660 kg and container 1's
+// share of it (440 kg), an allotment of container 2's empty line is refused.
+func TestNoAllotmentOfALineWithNothingOnBoard(t *testing.T) {
+	s := newSplitRun(t, 600, 600)
+	f := s.f
+	s.open("X-1", 1)
+	s.open("X-2", 2)
+	s.load("X-1", 4, 0, 0)
+	line := s.load("X-2", 1, 0, 0)
+	s.unload("X-2", line, 1)
+	measure := `INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,volume_unit,volume,method,
+        evidence_source,evidence_reference,evidence_occurred_at,measured_by,measured_at,entered_at) VALUES ($1,'L-M',2,'KGM',660,'CMQ',660,'SCALE','WMS',
+        'RAW',now(),'ops-1',now(),now())`
+	allot := func(x string, kilos, seen int64) string {
+		return fmt.Sprintf(`INSERT INTO cargo_phy.load_line_allotment (tenant_id,execution_id,line_no,allotment_no,measurement_no,cause,gross_weight_unit,
+            gross_weight,volume_unit,volume,reversals_seen,allotted_at,entered_at) VALUES ($1,'%s',1,1,2,'MEASUREMENT','KGM',%d,'CMQ',%d,%d,now(),now())`,
+			x, kilos, kilos, seen)
+	}
+	f.refused(t, "an allotment of a line with nothing on board", "23514", "load_line_allotment_of_measurement", measure, allot("X-1", 440, 0),
+		allot("X-2", 100, 1))
+	if err := f.rawTx(t, measure, allot("X-1", 440, 0)); err != nil {
+		t.Fatalf("the same without the empty line's allotment: %v", err)
 	}
 }

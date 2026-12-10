@@ -168,6 +168,16 @@ func (x *LoadExecution) allotmentsWhole() error {
 		}
 		no, seen := l.LoadedMeasurementNo, 0
 		for _, a := range l.Allotments {
+			// an allotment is of a line with packs on board then (the review's M3)
+			on := l.Packs
+			for _, r := range x.state.Reversals {
+				if r.LineNo == l.No && r.No <= a.ReversalsSeen {
+					on -= r.Packs
+				}
+			}
+			if on < 1 {
+				return fmt.Errorf("line %d's allotment when it had no pack on board", l.No)
+			}
 			if l.Basis != BasisApportioned || a.MeasurementNo < no || a.ReversalsSeen < seen || a.ReversalsSeen > len(x.state.Reversals) ||
 				a.GrossWeight.Amount < 0 || a.Volume.Amount < 0 || a.At.IsZero() || (a.Cause != AllotmentOfMeasurement && a.Cause != AllotmentOfWeighedLine) {
 				return fmt.Errorf("line %d's allotments", l.No)

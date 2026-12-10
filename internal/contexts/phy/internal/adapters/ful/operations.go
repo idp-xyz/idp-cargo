@@ -35,6 +35,10 @@ func (o TransferOperations) TransferOperation(ctx context.Context, tenant phy.Te
 	if got.TenantID != string(tenant) || got.OperationID != operationID {
 		return no("FUL answered for another operation")
 	}
+	// an abandoned operation's issued step stays issued in FUL's record: it moves nothing (the review's L3)
+	if got.State != fulapi.OperationRunning && got.State != fulapi.OperationStopped {
+		return no(fmt.Sprintf("it is %s", got.State))
+	}
 	if got.Kind != fulapi.OperationShortShip && got.Kind != fulapi.OperationReplanOffloaded {
 		return no(fmt.Sprintf("it is a %s, not a re-plan that splits a house", got.Kind))
 	}

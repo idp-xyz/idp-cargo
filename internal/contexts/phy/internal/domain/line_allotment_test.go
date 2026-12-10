@@ -281,6 +281,13 @@ func TestRestoredAllotmentsAreWhole(t *testing.T) {
 	if _, err := RestoreLoadExecution(base()); err != nil {
 		t.Fatalf("a line with its allotment: %v", err)
 	}
+	// the review's M3: no allotment of a line with no pack on board then
+	empty := base()
+	empty.Reversals = []Reversal{{No: 1, LineNo: 1, Packs: 4, GrossWeight: kg(400), Reason: ReversalMisloaded, By: "ops", At: t0.Add(4 * time.Hour)}}
+	empty.Lines[0].Allotments[0].ReversalsSeen = 1
+	if _, err := RestoreLoadExecution(empty); err == nil || !strings.Contains(err.Error(), "no pack on board") {
+		t.Errorf("an allotment of a line whose packs were all unloaded before it: %v", err)
+	}
 	for name, change := range map[string]func(l *LoadLine){
 		"a figure that is not the last allotment's": func(l *LoadLine) { l.GrossWeight = kg(400) },
 		"a measurement that is not the last one's":  func(l *LoadLine) { l.MeasurementNo = 1 },

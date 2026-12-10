@@ -335,9 +335,7 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 				OccurredAt: utc(x.SealOccurredAt)}, BrokenSealedBy: x.SealedBy, BrokenSealedAt: utc(x.SealedAt), BrokenSealedEnteredAt: utc(x.SealedEnteredAt),
 			End: phy.ReworkEnd(x.EndedKind), EndedBy: x.EndedBy, EndedAt: utc(x.EndedAt), EndedEnteredAt: utc(x.EndedEnteredAt), NewSeal: x.NewSealReference})
 	}
-	volumes := map[int]string{}
 	for _, x := range lines {
-		volumes[x.LineNo] = x.VolumeUnit
 		st.Lines = append(st.Lines, phy.LoadLine{No: x.LineNo, ShipmentID: phy.ShipmentID(x.ShipmentID), LotID: phy.CargoLotID(x.LotID),
 			EntryNo: x.EntryNo, Packs: x.Packs, GrossWeight: quantity(x.GrossWeightUnit, x.GrossWeight), Volume: quantity(x.VolumeUnit, x.Volume),
 			Basis: phy.Basis(x.Basis), MeasurementNo: x.MeasurementNo, Evidence: x.evidence(), By: x.LoadedBy, At: utc(x.LoadedAt),
@@ -360,11 +358,24 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 			To: phy.Condition(k.To), Reason: k.Reason, By: k.RecordedBy, At: utc(k.RecordedAt), EnteredAt: utc(k.EnteredAt), ReviewedBy: deref(k.ReviewedBy),
 			ReviewedAt: utc(deref(k.ReviewedAt)), ReviewEnteredAt: utc(deref(k.ReviewEnteredAt)), Rejected: deref(k.Rejected), ReviewNote: deref(k.ReviewNote)})
 	}
-	weights := map[int]string{}
-	for _, l := range st.Lines {
-		weights[l.No] = string(l.GrossWeight.Unit)
+	// a reversal's amounts are in the units its line carried when it was made (the V2.141 review's M1): those of the
+	// line's last allotment that saw fewer reversals than its number, else those the line was loaded with
+	unitsThen := func(lineNo, reversalNo int) (weight, volume string) {
+		if lineNo < 1 || lineNo > len(st.Lines) {
+			return "", ""
+		}
+		l := st.Lines[lineNo-1]
+		w, v, _ := l.Loaded()
+		for _, a := range l.Allotments {
+			if a.ReversalsSeen < reversalNo {
+				w, v = a.GrossWeight, a.Volume
+			}
+		}
+		return string(w.Unit), string(v.Unit)
 	}
 	for _, x := range reversals {
+		weightUnit, volumeUnit := unitsThen(x.LineNo, x.ReversalNo)
+		weights, volumes := map[int]string{x.LineNo: weightUnit}, map[int]string{x.LineNo: volumeUnit}
 		r := phy.Reversal{No: x.ReversalNo, LineNo: x.LineNo, Packs: x.Packs, GrossWeight: quantity(weights[x.LineNo], x.GrossWeight),
 			Reason: phy.ReversalReason(x.Reason), Evidence: x.evidence(), By: x.ReversedBy, At: utc(x.ReversedAt), EnteredAt: utc(x.EnteredAt),
 			Conditions: conditionCounts(x.Conditions)}

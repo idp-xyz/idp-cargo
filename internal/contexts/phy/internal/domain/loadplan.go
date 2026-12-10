@@ -644,9 +644,22 @@ func reworkedCargo(x *LoadExecution, linesGrams int64) int64 {
 			grams, seen = r.CargoKg*1000, r.ReversalsSeen
 		}
 	}
-	grams -= x.cameOffSince(seen)
+	// what came off the lines the weighing saw, as weighed; the lines loaded since by what they carry now, their own
+	// reversals in it already (the V2.141 review's L1: a line's figure in force is after its allotment's reversals)
+	for _, r := range x.state.Reversals[min(seen, len(x.state.Reversals)):] {
+		if r.LineNo > lines {
+			continue
+		}
+		w := r.GrossWeight
+		if r.Weighed != (kernel.Quantity{}) {
+			w = r.Weighed
+		}
+		g, _ := toGrams(w)
+		grams -= g
+	}
 	for _, l := range x.state.Lines[min(lines, len(x.state.Lines)):] {
-		g, _ := toGrams(l.GrossWeight)
+		_, w, _ := x.lineLive(l.No)
+		g, _ := toGrams(kernel.Quantity{Unit: l.GrossWeight.Unit, Amount: w})
 		grams += g
 	}
 	return max(grams, 0)
