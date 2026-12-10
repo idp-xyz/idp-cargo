@@ -16,6 +16,9 @@ import (
 var (
 	// ErrConditionReviewer is the person who recorded a change of condition reviewing it.
 	ErrConditionReviewer = errors.New("phy: PHY_CONDITION_REVIEWER: the person who recorded a change of condition that takes an anomaly away does not review it; another person does")
+	// ErrConditionUnstated is a lot holding packs in two or more combinations with loaded packs whose lines state none
+	// (loaded before V2.139): it takes no transfer until they are stated (the owner's twentieth decision, 3).
+	ErrConditionUnstated = errors.New("phy: PHY_CONDITION_UNSTATED: loaded packs of a lot holding packs in two or more conditions state none")
 	// ErrConditionPacks is a change of more packs than the lot holds in its combination.
 	ErrConditionPacks = errors.New("phy: PHY_CONDITION_PACKS: the lot does not hold so many packs in that condition")
 )
@@ -77,7 +80,10 @@ func (l *CargoLot) ConditionChanges() []ConditionChange {
 // RecordConditionChange records a change of condition of packs of an open lot and answers its number: packs of combination
 // from that the lot holds now become to, found at foundAt, with evidence. A change that takes an anomaly away waits for
 // another person's review; any other is in effect at once (CargoConditionChanged).
-func (l *CargoLot) RecordConditionChange(packs int64, from, to Condition, foundAt string, ev Evidence, by string, at time.Time) (int, error) {
+//
+// Until V2.140 a change takes packs that are not loaded (load is the lot's live load): what is on a ULD keeps the
+// combination its line states.
+func (l *CargoLot) RecordConditionChange(packs int64, from, to Condition, foundAt string, ev Evidence, load LotLoad, by string, at time.Time) (int, error) {
 	if err := l.changeable(by, at); err != nil {
 		return 0, err
 	}
@@ -92,8 +98,8 @@ func (l *CargoLot) RecordConditionChange(packs int64, from, to Condition, foundA
 	case !ev.valid(at):
 		return 0, ErrInvalidEvidence
 	}
-	if held := l.conditionPacks()[from]; packs > held {
-		return 0, fmt.Errorf("%w: %d packs %s; lot %s holds %d so", ErrConditionPacks, packs, from, l.state.LotID, held)
+	if free := l.changeFreeOf(from, load); packs > free {
+		return 0, fmt.Errorf("%w: %d packs %s; lot %s holds %d so certainly not loaded", ErrConditionPacks, packs, from, l.state.LotID, free)
 	}
 	c := ConditionChange{No: len(l.state.ConditionChanges) + 1, Packs: packs, From: from, To: to, FoundAt: foundAt, Evidence: ev, By: by, At: at.UTC()}
 	l.state.ConditionChanges = append(l.state.ConditionChanges, c)
@@ -106,7 +112,7 @@ func (l *CargoLot) RecordConditionChange(packs int64, from, to Condition, foundA
 // ReviewConditionChange confirms or rejects (with a note) a change of condition that takes an anomaly away, by another
 // person than the one who recorded it; a confirmed change takes effect if the lot still holds its packs in its
 // combination.
-func (l *CargoLot) ReviewConditionChange(no int, confirm bool, note, by string, at time.Time) error {
+func (l *CargoLot) ReviewConditionChange(no int, confirm bool, note string, load LotLoad, by string, at time.Time) error {
 	if err := l.changeable(by, at); err != nil {
 		return err
 	}
@@ -124,8 +130,10 @@ func (l *CargoLot) ReviewConditionChange(no int, confirm bool, note, by string, 
 	case l.state.State == LotClosed && confirm:
 		return fmt.Errorf("%w: lot %s", ErrLotClosed, l.state.LotID)
 	}
-	if held := l.conditionPacks()[c.From]; confirm && c.Packs > held {
-		return fmt.Errorf("%w: %d packs %s; lot %s holds %d so now", ErrConditionPacks, c.Packs, c.From, l.state.LotID, held)
+	if confirm {
+		if free := l.changeFreeOf(c.From, load); c.Packs > free {
+			return fmt.Errorf("%w: %d packs %s; lot %s holds %d so certainly not loaded now", ErrConditionPacks, c.Packs, c.From, l.state.LotID, free)
+		}
 	}
 	c.ReviewedBy, c.ReviewedAt, c.Rejected, c.ReviewNote = by, at.UTC(), !confirm, note
 	l.settled = append(l.settled, no)

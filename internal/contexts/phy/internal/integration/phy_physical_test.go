@@ -125,6 +125,14 @@ func TestCargoLotsAndTenderOnPostgres(t *testing.T) {
 			OccurredAt: at.Add(20 * time.Minute)}))
 	}
 
+	// repacked, the damaged carton is good again (V2.138: another person confirms it), so L-2 is tendered in one
+	// combination on one line (V2.139: a line is of one combination)
+	repack := at.Add(30 * time.Minute)
+	ok(t, 8)(f.module.RecordConditionChange(ctx, api.RecordConditionChange{CommandID: "repacked", TenantID: f.tenant, ActorID: "wh-1", LotID: "L-2",
+		ExpectedRevision: 7, Packs: 1, From: api.ConditionDamaged, To: api.ConditionGood, FoundAt: "WH-1, repacked", Evidence: evidence("repacked", repack),
+		OccurredAt: repack}))
+	ok(t, 9)(f.module.ReviewConditionChange(ctx, api.ReviewConditionChange{CommandID: "repacked-review", TenantID: f.tenant, ActorID: "ops-2", LotID: "L-2",
+		ExpectedRevision: 8, ChangeNo: 1, Confirm: true, OccurredAt: repack}))
 	at = f.at.Add(4 * time.Hour)
 	f.tender(t, "X-1", "C-1", at)
 	if line := ok(t, 3)(f.module.RecordCargoLoaded(ctx, f.load("load-1", "X-1", 2, "L-1", 6, at))); line.ItemNo != 1 || line.ConsolidationID != "C-1" {
@@ -169,8 +177,8 @@ func TestCargoLotsAndTenderOnPostgres(t *testing.T) {
 		t.Fatalf("reconciled: %+v", c.Current)
 	}
 	for i, lot := range []string{"L-1", "L-2"} {
-		ok(t, []int64{5, 8}[i])(f.module.CloseCargoLot(ctx, api.CloseCargoLot{CommandID: "close-" + lot, TenantID: f.tenant, ActorID: "ops-1", LotID: lot,
-			ExpectedRevision: []int64{4, 7}[i], OccurredAt: at}))
+		ok(t, []int64{5, 10}[i])(f.module.CloseCargoLot(ctx, api.CloseCargoLot{CommandID: "close-" + lot, TenantID: f.tenant, ActorID: "ops-1", LotID: lot,
+			ExpectedRevision: []int64{4, 9}[i], OccurredAt: at}))
 	}
 
 	x, err := f.module.GetLoadExecution(ctx, api.GetLoadExecution{TenantID: f.tenant, ExecutionID: "X-1"})
@@ -251,8 +259,8 @@ func TestConservationAndHoldsOnPostgres(t *testing.T) {
 		"lot keeps its shipment": {`UPDATE cargo_phy.cargo_lot SET expected_packs=9, state='RECEIVING', shipment_id='SH-9' WHERE tenant_id=$1`,
 			"42501|23001", ""},
 		"beyond received": {`INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,
-            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at)
-            VALUES ($1,'X-1',9,'C-1','SH-1','L-1',1,1,'KGM',1,'MEASURED','x','x',now(),'x',now(),now())`, "23514", "load_line_conservation"},
+            gross_weight_unit,gross_weight,basis,evidence_source,evidence_reference,evidence_occurred_at,loaded_by,loaded_at,entered_at,condition)
+            VALUES ($1,'X-1',9,'C-1','SH-1','L-1',1,1,'KGM',1,'MEASURED','x','x',now(),'x',now(),now(),'GOOD')`, "23514", "load_line_conservation"},
 		"leaves loaded": {`UPDATE cargo_phy.membership_entry SET end_kind='DETACHED', end_reason='SHUT_OUT', ended_by='x', ended_at=now(),
             end_entered_at=now() WHERE tenant_id=$1`, "23514", "membership_entry_loaded"},
 	} {

@@ -297,6 +297,18 @@ func TestThePiecesThatMoveAreCheckedAgainstTheHousesLots(t *testing.T) {
 	if i := slices.Index(got, "PHY:TransferLotPacks(L-HL2)"); i < 0 || got[i+1] != "PHY:RefreshHouseIntent(HL2)" {
 		t.Fatalf("the transfer before the refresh: %v", got)
 	}
+	// V2.139: the pieces that move by combination reach PHY's check as given
+	o, _, _ = splitOneStep()
+	phy = o.phy.(*splitPHY)
+	phy.lots = free
+	byCondition := moved(splitRequest("OP-13", "C-L1", "BK-L2", 1), 1, weighing)
+	byCondition.ReceivedConditions = []phyapi.ConditionCount{{Condition: "DAMAGED+WET", Packs: 1}}
+	if _, err := o.ReplanOffloaded(splitCtx(), byCondition); !errors.Is(err, errSplitPlanned) {
+		t.Fatalf("a free received piece by combination: %v", err)
+	}
+	if q := phy.checked; len(q) != 1 || len(q[0].Conditions) != 1 || q[0].Conditions[0] != byCondition.ReceivedConditions[0] {
+		t.Fatalf("PHY checks the transfer by combination: %+v", q)
+	}
 	// the review of V2.128, H3: a short-shipment of an open consolidation that plans ULDs is checked the same way
 	o, ful, _ = splitOneStep()
 	open := o.phy.(*splitPHY)

@@ -10846,6 +10846,23 @@
           "basis": {
             "type": "string"
           },
+          "condition": {
+            "type": "string"
+          },
+          "condition_stated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "condition_stated_by": {
+            "type": "string"
+          },
           "entered_at": {
             "format": "date-time",
             "type": "string"
@@ -11191,6 +11208,12 @@
       "phy.LotTransfer": {
         "additionalProperties": false,
         "properties": {
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/phy.ConditionCount"
+            },
+            "type": "array"
+          },
           "damaged_condition": {
             "type": "string"
           },
@@ -13710,7 +13733,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.138"
+    "version": "2.139"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -17165,6 +17188,12 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "conditions": {
+                    "items": {
+                      "$ref": "#/components/schemas/phy.ConditionCount"
+                    },
+                    "type": "array"
+                  },
                   "damaged_condition": {
                     "type": "string"
                   },
@@ -32036,6 +32065,104 @@
         "x-permission": "phy:ReleaseLoadExecutionHold"
       }
     },
+    "/v1/load-executions/{execution_id}/lines/{line_no}/condition": {
+      "post": {
+        "operationId": "phy.StateLoadLineCondition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "execution_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "line_no",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "condition": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "State the combination of a line loaded before V2.139 (its lot takes no transfer until then)",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "StateLoadLineCondition",
+        "x-permission": "phy:StateLoadLineCondition"
+      }
+    },
     "/v1/load-executions/{execution_id}/loaded": {
       "post": {
         "operationId": "phy.RecordCargoLoaded",
@@ -32073,6 +32200,9 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "condition": {
+                    "type": "string"
+                  },
                   "evidence": {
                     "$ref": "#/components/schemas/phy.Evidence"
                   },
@@ -33907,6 +34037,12 @@
                   "reason": {
                     "type": "string"
                   },
+                  "received_conditions": {
+                    "items": {
+                      "$ref": "#/components/schemas/phy.ConditionCount"
+                    },
+                    "type": "array"
+                  },
                   "received_damaged": {
                     "anyOf": [
                       {
@@ -34055,6 +34191,12 @@
                   },
                   "reason": {
                     "type": "string"
+                  },
+                  "received_conditions": {
+                    "items": {
+                      "$ref": "#/components/schemas/phy.ConditionCount"
+                    },
+                    "type": "array"
                   },
                   "received_damaged": {
                     "anyOf": [

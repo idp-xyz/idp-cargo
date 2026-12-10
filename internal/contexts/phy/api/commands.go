@@ -346,6 +346,7 @@ const (
 	ActionStartLoading                      = "StartLoading"
 	ActionRecordCargoLoaded                 = "RecordCargoLoaded"
 	ActionRecordCargoUnloaded               = "RecordCargoUnloaded"
+	ActionStateLoadLineCondition            = "StateLoadLineCondition" // since V2.139
 	ActionPlaceLoadExecutionOnHold          = "PlaceLoadExecutionOnHold"
 	ActionReleaseLoadExecutionHold          = "ReleaseLoadExecutionHold"
 	ActionCloseLoadExecution                = "CloseLoadExecution"

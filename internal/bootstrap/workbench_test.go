@@ -25,6 +25,7 @@ type benchWorld struct {
 	membership    map[string]string // shipment: its live consolidation
 	discrepancies []phyapi.OpenDiscrepancy
 	reopened      []phyapi.ReopenedReconciliation
+	unstated      []phyapi.UnstatedLoadLine
 	operations    []fulapi.ExecutionOperation
 	dates         []fulapi.DateChangeAwaitingCustomer
 	bookings      []bookapi.CarrierBooking
@@ -60,6 +61,11 @@ func (b *benchWorld) ListOpenDiscrepancies(_ context.Context, q phyapi.ListOpenD
 func (b *benchWorld) ListReopenedReconciliations(_ context.Context, q phyapi.ListReopenedReconciliations) ([]phyapi.ReopenedReconciliation, error) {
 	return slices.DeleteFunc(slices.Clone(b.reopened), func(r phyapi.ReopenedReconciliation) bool {
 		return (q.ConsolidationID != "" && r.ConsolidationID != q.ConsolidationID) || (q.ShipmentID != "" && b.membership[q.ShipmentID] != r.ConsolidationID)
+	}), nil
+}
+func (b *benchWorld) ListUnstatedLoadLines(_ context.Context, q phyapi.ListUnstatedLoadLines) ([]phyapi.UnstatedLoadLine, error) {
+	return slices.DeleteFunc(slices.Clone(b.unstated), func(l phyapi.UnstatedLoadLine) bool {
+		return (q.ConsolidationID != "" && l.ConsolidationID != q.ConsolidationID) || (q.ShipmentID != "" && l.ShipmentID != q.ShipmentID)
 	}), nil
 }
 func (b *benchWorld) ListConditionChangesToSettle(_ context.Context, q phyapi.ListConditionChangesToSettle) ([]phyapi.ConditionToSettle, error) {
@@ -296,6 +302,46 @@ func TestAReopenedReconciliationWaitsForTheNextOne(t *testing.T) {
 		}
 		if i := found[0]; i.Module != "PHY" || i.Role != RoleOps || !i.Blocking || i.ConsolidationID != "C-1" || !i.Since.Equal(reopened) ||
 			i.Why != "its reconciliation was reopened (ops-2): the PMC comes back" || i.Where != "POST /v1/consolidations/C-1/reconcile" {
+			t.Errorf("%s: %+v", name, i)
+		}
+	}
+}
+
+// A line loaded before V2.139 that states no combination, its lot holding packs in two or more, is the operator's to-do
+// until stated, not blocking (loading goes on): of the tenant (naming its consolidation), of the consolidation and of the
+// house it is loaded for, and not of another house (V2.139; the owner's twentieth decision, 3).
+func TestALineThatStatesNoCombinationIsListedToBeStated(t *testing.T) {
+	b := &benchWorld{consolidation: phyapi.Consolidation{ConsolidationID: "C-1", Mode: phyapi.ModeAir},
+		membership: map[string]string{"SH-A": "C-1", "SH-B": "C-1"},
+		unstated: []phyapi.UnstatedLoadLine{{ExecutionID: "X-1", LineNo: 2, ConsolidationID: "C-1", LotID: "L-A", ShipmentID: "SH-A", LivePacks: 3,
+			Conditions: []string{"GOOD", "WET"}}}}
+	w := b.bench(t)
+	ops := benchAs("ops-1", Roles["ops"]...)
+	for name, q := range map[string]ListToDos{"the tenant": {}, "C-1": {ConsolidationID: "C-1"}, "SH-A": {ShipmentID: "SH-A"}, "SH-B": {ShipmentID: "SH-B"}} {
+		q.TenantID, q.ActorID = "T", "ops-1"
+		l, err := w.ListToDos(ops, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var found []ToDo
+		for _, i := range l.Items {
+			if i.Kind == "LOAD_CONDITION_MISSING" {
+				found = append(found, i)
+			}
+		}
+		if name == "SH-B" {
+			if len(found) != 0 {
+				t.Errorf("%s: %+v", name, found)
+			}
+			continue
+		}
+		if len(found) != 1 {
+			t.Fatalf("%s: %+v", name, l.Items)
+		}
+		if i := found[0]; i.Module != "PHY" || i.Role != RoleOps || i.Blocking || i.ConsolidationID != "C-1" || i.ShipmentID != "SH-A" ||
+			i.Subject != "X-1/2" || i.Why != "3 live packs of lot L-A loaded before V2.139 state no combination; the lot holds packs in [GOOD WET] and "+
+			"takes no transfer until the line states the one they are in (a line holding packs of two or more is stated by combination from V2.140)" ||
+			i.Where != "POST /v1/load-executions/X-1/lines/2/condition" {
 			t.Errorf("%s: %+v", name, i)
 		}
 	}

@@ -219,3 +219,13 @@ func Exceeded(t *VarianceThreshold, variance, accrualLocal int64) bool {
 	}
 	return v.Cmp(limit) > 0
 }
+
+// ChangeTypeOf is the change type FIN names a cost version by, from the version before (prev) to the next (next, its
+// status): CHARGE_CANCELLATION for a release, else as changeType (the comparison tests of V2.139 hold it against the
+// database's cost_change_type).
+func ChangeTypeOf(prev, next kernel.Money, released, correction bool) string {
+	if released {
+		return ChangeCancellation
+	}
+	return changeType(prev, next, correction)
+}

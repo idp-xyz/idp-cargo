@@ -298,6 +298,23 @@ type RecordCargoLoaded struct {
 	Volume           kernel.Quantity
 	Evidence         Evidence
 	OccurredAt       time.Time
+	// Condition (since V2.139; the owner's seventeenth decision C) is the combination the packs are in: named when the lot
+	// holds packs in two or more, else the lot's one; within what the lot holds free in it.
+	Condition string `json:",omitempty"`
+}
+
+// StateLoadLineCondition gives a line loaded before V2.139 the combination its packs are in, once (V2.139; the owner's
+// twentieth decision, 3): a lot holding packs in two or more takes no transfer while its loaded packs state none
+// (PHY_CONDITION_UNSTATED). The line's live packs stay within what its lot holds in that combination.
+type StateLoadLineCondition struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	ExecutionID      string
+	ExpectedRevision int64
+	LineNo           int
+	Condition        string
+	OccurredAt       time.Time
 }
 
 // RecordCargoUnloaded reverses packs of a load line, while loading or on hold; the line stays.
@@ -485,6 +502,7 @@ type PhysicalCommands interface {
 	StartLoading(ctx context.Context, cmd StartLoading) (Receipt, error)
 	RecordCargoLoaded(ctx context.Context, cmd RecordCargoLoaded) (Receipt, error)
 	RecordCargoUnloaded(ctx context.Context, cmd RecordCargoUnloaded) (Receipt, error)
+	StateLoadLineCondition(ctx context.Context, cmd StateLoadLineCondition) (Receipt, error)
 	PlaceLoadExecutionOnHold(ctx context.Context, cmd PlaceLoadExecutionOnHold) (Receipt, error)
 	ReleaseLoadExecutionHold(ctx context.Context, cmd ReleaseLoadExecutionHold) (Receipt, error)
 	CloseLoadExecution(ctx context.Context, cmd CloseLoadExecution) (Receipt, error)
@@ -517,8 +535,9 @@ type LotTransfer struct {
 	ToLotID          string
 	ToShipmentID     string
 	Packs            int64
-	DamagedPacks     int64  `json:",omitempty"`
-	DamagedCondition string `json:",omitempty"`
+	DamagedPacks     int64            `json:",omitempty"`
+	DamagedCondition string           `json:",omitempty"`
+	Conditions       []ConditionCount `json:",omitempty"` // since V2.139: the packs that moved by combination
 	PackageType      string
 	LabelReference   string
 	Evidence         Evidence
@@ -550,15 +569,19 @@ type TransferLotPacks struct {
 	Packs            int64
 	// DamagedPacks of the cartons that move are not in good condition, as DamagedCondition: since V2.138 a combination the
 	// lot holds them in (a transfer changes no condition), empty for the lot's only one not good. It must be stated (0
-	// included) when the lot holds cartons not in good condition (八.7d 1). Until V2.139 the cartons not good that move
-	// are of one combination: a lot holding two moves them once transfers take a count per combination.
+	// included) when the lot holds cartons not in good condition (八.7d 1). It moves the cartons not good of one
+	// combination; Conditions (since V2.139) moves any.
 	DamagedPacks     *int64
 	DamagedCondition string
-	PackageType      string // empty: the type of the lot's first line
-	Weighing         *Weighing
-	LabelReference   string
-	Evidence         Evidence
-	OccurredAt       time.Time
+	// Conditions (since V2.139; the V2.138 review, M1) are how many of the packs that move are in each combination, GOOD
+	// included, adding up to Packs, each within what the lot holds not loaded in it; given, they replace DamagedPacks and
+	// DamagedCondition, and the new lot takes a receipt line per combination.
+	Conditions     []ConditionCount `json:",omitempty"`
+	PackageType    string           // empty: the type of the lot's first line
+	Weighing       *Weighing
+	LabelReference string
+	Evidence       Evidence
+	OccurredAt     time.Time
 }
 
 // CheckLotTransfer asks whether a transfer the one-step is about to make would be accepted, by the same rule, without
@@ -576,6 +599,7 @@ type CheckLotTransfer struct {
 	Packs            int64
 	DamagedPacks     *int64
 	DamagedCondition string
+	Conditions       []ConditionCount `json:",omitempty"` // since V2.139, as TransferLotPacks
 	PackageType      string
 	Weighing         *Weighing
 	LabelReference   string
@@ -715,21 +739,25 @@ const (
 // LoadLine is one immutable line of a lot's packs tendered under a house's membership entry; LivePacks,
 // LiveGrossWeight and LiveVolume are what its reversals leave.
 type LoadLine struct {
-	LineNo          int
-	ShipmentID      string
-	LotID           string
-	EntryNo         int
-	Packs           int64
-	GrossWeight     kernel.Quantity
-	Volume          kernel.Quantity
-	Basis           string // MEASURED or APPORTIONED
-	MeasurementNo   int    // the lot's measurement version apportioned from
-	LivePacks       int64
-	LiveGrossWeight kernel.Quantity
-	LiveVolume      kernel.Quantity
-	Evidence        Evidence
-	LoadedAt        time.Time
-	EnteredAt       time.Time
+	LineNo        int
+	ShipmentID    string
+	LotID         string
+	EntryNo       int
+	Packs         int64
+	GrossWeight   kernel.Quantity
+	Volume        kernel.Quantity
+	Basis         string // MEASURED or APPORTIONED
+	MeasurementNo int    // the lot's measurement version apportioned from
+	Condition     string `json:",omitempty"` // since V2.139: the combination its packs are in; empty for an older line none was stated for
+	// ConditionStatedBy and ConditionStatedAt are who stated an older line's combination, and when (V2.139)
+	ConditionStatedBy string     `json:",omitempty"`
+	ConditionStatedAt *time.Time `json:",omitempty"`
+	LivePacks         int64
+	LiveGrossWeight   kernel.Quantity
+	LiveVolume        kernel.Quantity
+	Evidence          Evidence
+	LoadedAt          time.Time
+	EnteredAt         time.Time
 }
 
 // Reversal reverses packs of a load line.

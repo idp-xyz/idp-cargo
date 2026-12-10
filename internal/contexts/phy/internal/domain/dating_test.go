@@ -44,7 +44,7 @@ func TestALotEmptiedByATransferKeepsItsStoredMeasurementNumber(t *testing.T) {
 	}
 	whole := moving(6, nil, at)
 	whole.SourceIntent.Scope.Packs, whole.SourceEntryPacks = 8, 14
-	if _, err := TransferPacks(src, whole, 0, "ops", at); err != nil {
+	if _, err := TransferPacks(src, whole, LotLoad{Packs: 0}, "ops", at); err != nil {
 		t.Fatal(err)
 	}
 	later := at.Add(time.Hour)

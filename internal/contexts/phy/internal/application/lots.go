@@ -422,8 +422,12 @@ func (h RecordConditionChange) Handle(ctx context.Context, c RecordConditionChan
 	if err = h.authorizeLot(ctx, c.Scope, ActionRecordConditionChange, c.LotID); err != nil {
 		return Receipt{}, err
 	}
-	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(_ context.Context, l *phy.CargoLot) (int, error) {
-		return l.RecordConditionChange(c.Packs, c.From, c.To, c.FoundAt, c.Evidence, c.Scope.ActorID, c.OccurredAt)
+	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(txCtx context.Context, l *phy.CargoLot) (int, error) {
+		load, err := h.Lots.Loaded(txCtx, c.Scope.TenantID, c.LotID, "")
+		if err != nil {
+			return 0, err
+		}
+		return l.RecordConditionChange(c.Packs, c.From, c.To, c.FoundAt, c.Evidence, load, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 
@@ -450,8 +454,12 @@ func (h ReviewConditionChange) Handle(ctx context.Context, c ReviewConditionChan
 	if err = h.authorizeLot(ctx, c.Scope, ActionReviewConditionChange, c.LotID); err != nil {
 		return Receipt{}, err
 	}
-	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(_ context.Context, l *phy.CargoLot) (int, error) {
-		return c.ChangeNo, l.ReviewConditionChange(c.ChangeNo, c.Confirm, c.Note, c.Scope.ActorID, c.OccurredAt)
+	return h.changeLot(ctx, c.Scope, c.CommandID, hash, entered, c.LotID, c.ExpectedRevision, func(txCtx context.Context, l *phy.CargoLot) (int, error) {
+		load, err := h.Lots.Loaded(txCtx, c.Scope.TenantID, c.LotID, "")
+		if err != nil {
+			return 0, err
+		}
+		return c.ChangeNo, l.ReviewConditionChange(c.ChangeNo, c.Confirm, c.Note, load, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 
@@ -557,6 +565,7 @@ type TransferLotPacksCommand struct {
 	Damaged          int64
 	DamagedCondition phy.Condition
 	DamagedStated    bool
+	Conditions       []phy.ConditionCount // since V2.139: the packs that move by combination, replacing Damaged
 	PackageType      string
 	Weighing         *phy.Measurement
 	LabelReference   string
@@ -623,9 +632,9 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 			return Receipt{}, nil, err
 		}
 		dst, err := phy.TransferPacks(src, phy.LotTransferRequest{ToLotID: c.ToLotID, Intent: intent, Packs: c.Packs, Damaged: c.Damaged,
-			DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, PackageType: c.PackageType, Weighing: c.Weighing,
-			LabelReference: c.LabelReference, Evidence: c.Evidence, SourceIntent: source, SourceEntryPacks: entry}, loaded.Packs, c.Scope.ActorID,
-			c.OccurredAt)
+			DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, Conditions: c.Conditions, PackageType: c.PackageType,
+			Weighing: c.Weighing, LabelReference: c.LabelReference, Evidence: c.Evidence, SourceIntent: source, SourceEntryPacks: entry}, loaded,
+			c.Scope.ActorID, c.OccurredAt)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
@@ -667,6 +676,7 @@ type CheckLotTransfer struct {
 	Damaged          int64
 	DamagedCondition phy.Condition
 	DamagedStated    bool
+	Conditions       []phy.ConditionCount // since V2.139: the packs that move by combination, replacing Damaged
 	PackageType      string
 	Weighing         *phy.Measurement
 	LabelReference   string
@@ -681,7 +691,8 @@ func (r Reads) CheckTransfer(ctx context.Context, intents LoadIntents, c CheckLo
 		return ErrMissingDependency
 	}
 	var src *phy.CargoLot
-	var loaded, entry int64
+	var loaded phy.LotLoad
+	var entry int64
 	if err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
 		l, _, err := r.Lots.Read(txCtx, c.Scope.TenantID, c.FromLotID)
 		if err != nil {
@@ -696,7 +707,7 @@ func (r Reads) CheckTransfer(ctx context.Context, intents LoadIntents, c CheckLo
 		if err != nil {
 			return err
 		}
-		src, loaded = l, load.Packs
+		src, loaded = l, load
 		entry, err = livePacks(txCtx, r.Memberships, c.Scope.TenantID, l.Shipment())
 		return err
 	}); err != nil {
@@ -715,7 +726,7 @@ func (r Reads) CheckTransfer(ctx context.Context, intents LoadIntents, c CheckLo
 	}
 	source.Scope.Packs = c.SourcePlanPacks
 	_, err = phy.TransferPacks(src, phy.LotTransferRequest{ToLotID: c.ToLotID, Intent: target, Packs: c.Packs, Damaged: c.Damaged,
-		DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, PackageType: c.PackageType, Weighing: c.Weighing,
+		DamagedCondition: c.DamagedCondition, DamagedStated: c.DamagedStated, Conditions: c.Conditions, PackageType: c.PackageType, Weighing: c.Weighing,
 		LabelReference: c.LabelReference, Evidence: c.Evidence, SourceIntent: source, SourceEntryPacks: entry}, loaded, c.Scope.ActorID, c.OccurredAt)
 	return err
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"slices"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -773,11 +774,12 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 	}
 	opened := st.Lines[0].TransferFrom // the source lot of a lot opened by a transfer
 	for i, x := range st.Lines {
-		// a lot opened by a transfer has it as its first line, and the moved cartons not in good condition on the second
-		second := i == 1 && x.Transferred() && x.TransferFrom == opened && x.TransferNo == st.Lines[0].TransferNo && x.Condition != ConditionGood &&
-			st.Lines[0].Condition == ConditionGood
+		// a lot opened by a transfer has its lines first: one per combination that moved, in the combinations' order (since
+		// V2.139; before, the good cartons and those not good on the second)
+		moved := i > 0 && x.Transferred() && x.TransferFrom == opened && x.TransferNo == st.Lines[0].TransferNo && st.Lines[i-1].Transferred() &&
+			slices.Index(Conditions, x.Condition) > slices.Index(Conditions, st.Lines[i-1].Condition)
 		if x.No != i+1 || x.Packs < 1 || !packageType(x.PackageType) || !x.Condition.valid() || blank(x.By) ||
-			(x.TransferFrom == "") != (x.TransferNo == 0) || x.TransferNo < 0 || (i > 0 && x.Transferred() && !second) || x.TransferFrom == st.LotID {
+			(x.TransferFrom == "") != (x.TransferNo == 0) || x.TransferNo < 0 || (i > 0 && x.Transferred() && !moved) || x.TransferFrom == st.LotID {
 			return bad(fmt.Sprintf("line %d", i+1))
 		}
 	}
@@ -786,7 +788,8 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 		out += x.Packs
 		if x.No != i+1 || x.Packs < 1 || !identifier(string(x.ToLotID)) || x.ToLotID == st.LotID || !identifier(string(x.ToShipmentID)) ||
 			x.ToShipmentID == st.ShipmentID || !text(x.LabelReference) || blank(x.By) || x.At.IsZero() || x.Damaged < 0 || x.Damaged > x.Packs ||
-			(x.Damaged > 0) != (x.DamagedCondition != "") || x.DamagedCondition == ConditionGood || (x.DamagedCondition != "" && !x.DamagedCondition.valid()) ||
+			(len(x.Conditions) == 0 && (x.Damaged > 0) != (x.DamagedCondition != "")) || !transferConditionsWhole(x) ||
+			x.DamagedCondition == ConditionGood || (x.DamagedCondition != "" && !x.DamagedCondition.valid()) ||
 			!packageType(x.PackageType) || x.ReceiptLines < 1 || x.ReceiptLines > len(st.Lines) || x.MeasurementNo < 0 ||
 			x.MeasurementNo > len(st.Measurements) || x.ScreeningNo < 0 || x.ScreeningNo > len(st.Screenings) {
 			return bad(fmt.Sprintf("transfer %d", i+1))

@@ -53,20 +53,25 @@ type executionRow struct {
 
 type loadLineRow struct {
 	evidenceRow
-	LineNo          int       `json:"line_no"`
-	ShipmentID      string    `json:"shipment_id"`
-	LotID           string    `json:"lot_id"`
-	EntryNo         int       `json:"entry_no"`
-	Packs           int64     `json:"packs"`
-	GrossWeightUnit string    `json:"gross_weight_unit"`
-	GrossWeight     int64     `json:"gross_weight"`
-	VolumeUnit      string    `json:"volume_unit"`
-	Volume          int64     `json:"volume"`
-	Basis           string    `json:"basis"`
-	MeasurementNo   int       `json:"measurement_no"`
-	LoadedBy        string    `json:"loaded_by"`
-	LoadedAt        time.Time `json:"loaded_at"`
-	EnteredAt       time.Time `json:"entered_at"`
+	LineNo          int        `json:"line_no"`
+	ShipmentID      string     `json:"shipment_id"`
+	LotID           string     `json:"lot_id"`
+	EntryNo         int        `json:"entry_no"`
+	Packs           int64      `json:"packs"`
+	GrossWeightUnit string     `json:"gross_weight_unit"`
+	GrossWeight     int64      `json:"gross_weight"`
+	VolumeUnit      string     `json:"volume_unit"`
+	Volume          int64      `json:"volume"`
+	Basis           string     `json:"basis"`
+	MeasurementNo   int        `json:"measurement_no"`
+	Condition       *string    `json:"condition"` // since V2.139: the line's, or the statement's for an older line
+	StatedBy        *string    `json:"condition_stated_by"`
+	StatedAt        *time.Time `json:"condition_stated_at"`
+	StateEnteredAt  *time.Time `json:"condition_state_entered_at"`
+	StatedPacks     *int64     `json:"condition_stated_packs"`
+	LoadedBy        string     `json:"loaded_by"`
+	LoadedAt        time.Time  `json:"loaded_at"`
+	EnteredAt       time.Time  `json:"entered_at"`
 }
 
 type reversalRow struct {
@@ -169,7 +174,9 @@ type loadingDiscrepancyRow struct {
 }
 
 const executionSelect = `SELECT row_to_json(x),
-    (SELECT coalesce(json_agg(c ORDER BY c.line_no), '[]') FROM cargo_phy.load_line c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
+    (SELECT coalesce(json_agg(to_jsonb(c) || jsonb_build_object('condition', coalesce(c.condition, s.condition), 'condition_stated_by', s.stated_by,
+        'condition_stated_at', s.stated_at, 'condition_state_entered_at', s.entered_at, 'condition_stated_packs', s.packs) ORDER BY c.line_no), '[]') FROM cargo_phy.load_line c LEFT JOIN cargo_phy.load_line_condition s ON s.tenant_id=c.tenant_id
+        AND s.execution_id=c.execution_id AND s.line_no=c.line_no WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
     (SELECT coalesce(json_agg(to_jsonb(c) || jsonb_build_object('unload', (SELECT to_jsonb(u) FROM cargo_phy.build_up_unload_weighing u
         WHERE u.tenant_id=c.tenant_id AND u.execution_id=c.execution_id AND u.reversal_no=c.reversal_no)) ORDER BY c.reversal_no), '[]')
       FROM cargo_phy.reversal_line c WHERE c.tenant_id=x.tenant_id AND c.execution_id=x.execution_id),
@@ -225,7 +232,8 @@ func readExecution(ctx context.Context, q queryRower, tenant phy.TenantID, id ph
 		st.Lines = append(st.Lines, phy.LoadLine{No: x.LineNo, ShipmentID: phy.ShipmentID(x.ShipmentID), LotID: phy.CargoLotID(x.LotID),
 			EntryNo: x.EntryNo, Packs: x.Packs, GrossWeight: quantity(x.GrossWeightUnit, x.GrossWeight), Volume: quantity(x.VolumeUnit, x.Volume),
 			Basis: phy.Basis(x.Basis), MeasurementNo: x.MeasurementNo, Evidence: x.evidence(), By: x.LoadedBy, At: utc(x.LoadedAt),
-			EnteredAt: utc(x.EnteredAt)})
+			EnteredAt: utc(x.EnteredAt), Condition: phy.Condition(deref(x.Condition)), ConditionStatedBy: deref(x.StatedBy),
+			ConditionStatedAt: utc(deref(x.StatedAt)), ConditionStateEnteredAt: utc(deref(x.StateEnteredAt)), ConditionStatedPacks: deref(x.StatedPacks)})
 	}
 	weights := map[int]string{}
 	for _, l := range st.Lines {
@@ -689,10 +697,18 @@ func insertExecutionFacts(ctx context.Context, q bentopg.Executor, x *phy.LoadEx
 		}
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line (tenant_id,execution_id,line_no,consolidation_id,shipment_id,lot_id,entry_no,packs,
             gross_weight_unit,gross_weight,volume_unit,volume,basis,measurement_no,evidence_source,evidence_reference,evidence_sha256,
-            evidence_occurred_at,loaded_by,loaded_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+            evidence_occurred_at,loaded_by,loaded_at,entered_at,condition) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
+            $21,$22)`,
 			tenant, id, l.No, string(st.ConsolidationID), string(l.ShipmentID), string(l.LotID), l.EntryNo, l.Packs, string(l.GrossWeight.Unit),
 			l.GrossWeight.Amount, orNull(string(l.Volume.Unit)), volume, string(l.Basis), orNull(l.MeasurementNo), ev.Source, ev.Reference,
-			orNull(ev.SHA256), ev.OccurredAt, l.By, l.At, l.EnteredAt); err != nil {
+			orNull(ev.SHA256), ev.OccurredAt, l.By, l.At, l.EnteredAt, orNull(string(l.Condition))); err != nil {
+			return err
+		}
+	}
+	for _, l := range c.Stated { // a line loaded before V2.139 given its combination (V2.139)
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.load_line_condition (tenant_id,execution_id,line_no,condition,packs,stated_by,stated_at,entered_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, tenant, id, l.No, string(l.Condition), l.ConditionStatedPacks, l.ConditionStatedBy, l.ConditionStatedAt,
+			l.ConditionStateEnteredAt); err != nil {
 			return err
 		}
 	}

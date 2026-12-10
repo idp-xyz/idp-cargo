@@ -79,6 +79,7 @@ const (
 	ActionStartLoading                      Action = "StartLoading"
 	ActionRecordCargoLoaded                 Action = "RecordCargoLoaded"
 	ActionRecordCargoUnloaded               Action = "RecordCargoUnloaded"
+	ActionStateLoadLineCondition            Action = "StateLoadLineCondition" // since V2.139
 	ActionPlaceLoadExecutionOnHold          Action = "PlaceLoadExecutionOnHold"
 	ActionReleaseLoadExecutionHold          Action = "ReleaseLoadExecutionHold"
 	ActionCloseLoadExecution                Action = "CloseLoadExecution"
@@ -209,6 +210,20 @@ type LotStore interface {
 	OpenDiscrepancies(context.Context, phy.TenantID, []phy.ShipmentID) (int, error)
 	// ConditionChangesToSettle lists the changes of condition waiting for a review or a claim decision (V2.138).
 	ConditionChangesToSettle(context.Context, phy.TenantID, ReopenedFilter) ([]ConditionToSettle, error)
+	// UnstatedLoadLines lists the live load lines that state no combination on lots holding packs in two or more (V2.139).
+	UnstatedLoadLines(context.Context, phy.TenantID, ReopenedFilter) ([]UnstatedLoadLine, error)
+}
+
+// UnstatedLoadLine is a live load line loaded before V2.139 that states no combination, on a lot holding packs in two
+// or more: its lot takes no transfer until it is stated (the owner's twentieth decision, 3).
+type UnstatedLoadLine struct {
+	ExecutionID     phy.LoadExecutionID
+	LineNo          int
+	ConsolidationID phy.ConsolidationID
+	LotID           phy.CargoLotID
+	ShipmentID      phy.ShipmentID
+	LivePacks       int64
+	Conditions      []phy.Condition
 }
 
 // ConditionToSettle is a change of condition waiting for another person's review (Review) or, in effect and adding an
@@ -681,7 +696,7 @@ func (d Deps) changeExecutionAlso(ctx context.Context, s Scope, commandID, hash 
 		if err != nil {
 			return Receipt{}, nil, err
 		}
-		if len(x.Pending()) > 0 {
+		if len(x.Pending()) > 0 || len(x.Added().Stated) > 0 { // a statement of a line's combination records no event (V2.139)
 			x.Stamp(entered)
 			if revision, err = d.Executions.Save(txCtx, x, revision); err != nil {
 				return Receipt{}, nil, err
