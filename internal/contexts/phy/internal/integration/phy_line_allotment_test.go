@@ -1,0 +1,294 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	bentopg "go.idp.xyz/idp-bento-go/postgres"
+
+	"go.idp.xyz/idp-cargo/internal/contexts/phy/api"
+	"go.idp.xyz/idp-cargo/internal/kernel"
+)
+
+// V2.141: a load line apportioned from its lot's measure carries one figure, written on the line: what it took when it
+// was loaded, or its last re-apportionment (验收标准_阶段5收尾_状况组合.md 八, V2.141; the owner's twenty-second and
+// twenty-third decisions).
+
+// The owner's twenty-second decision, 2, with the real commands: SH-1's 6 cartons of 300 kg are on a PMC of 110 kg with
+// 15 kg of nets, weighed at 425 kg. The lot is weighed again at 320 kg: the ULD's line takes it (the view shows the 300
+// kg it was loaded with, the 320 kg it carries and the allotment), the build-up's record moves by one revision, and its
+// completion is refused until the ULD is weighed again, against 445 kg. The database refuses a weighing that does not
+// count the allotment, by hand.
+func TestAULDIsWeighedAgainAfterItsLotIsMeasuredAgain(t *testing.T) {
+	ctx := context.Background()
+	f := buildUpDay(t, 0)
+	f.readyULD(t, "X-B1", "PMC12345MU", 425)
+	at := f.at.Add(at4h)
+	ok(t, 5)(f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "measure-again", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-1",
+		ExpectedRevision: 4, GrossWeight: kgm(320), Volume: kernel.Quantity{Unit: "MTQ", Amount: 1}, Method: api.MethodScale, Evidence: evidence("measure-again", at),
+		OccurredAt: at}))
+	x := f.execution(t, "X-B1")
+	if x.Revision != 7 || len(x.Lines) != 1 {
+		t.Fatalf("the build-up after the lot is measured again: revision %d, %d lines; want revision 7", x.Revision, len(x.Lines))
+	}
+	l := x.Lines[0]
+	if l.GrossWeight != kgm(300) || l.MeasurementNo != 1 || l.LiveGrossWeight != kgm(320) || len(l.Allotments) != 1 {
+		t.Fatalf("the line: loaded with %v at measurement %d, carries %v, allotments %+v", l.GrossWeight, l.MeasurementNo, l.LiveGrossWeight, l.Allotments)
+	}
+	if a := l.Allotments[0]; a.AllotmentNo != 1 || a.MeasurementNo != 2 || a.Cause != api.AllotmentOfMeasurement || a.GrossWeight != kgm(320) ||
+		!a.AllottedAt.Equal(at) || a.EnteredAt.IsZero() {
+		t.Fatalf("the allotment: %+v", a)
+	}
+	_, err := f.module.CompleteBuildUp(ctx, f.completeULD("complete-stale", "X-B1", 7))
+	if !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "took their share of their lots' new measure; weigh it again") {
+		t.Fatalf("completed on the weighing made before the lot was measured again: %v", err)
+	}
+	ok(t, 8)(f.module.WeighBuildUp(ctx, f.weighULD("weigh-again", "X-B1", 7, 445)))
+	// by hand: a third weighing that counts no allotment is refused, one that counts it is accepted
+	third := func(seen int) string {
+		return fmt.Sprintf(`INSERT INTO cargo_phy.build_up_weighing (tenant_id,execution_id,weighing_no,lines_seen,reversals_seen,uld_record_no,gross_kg,
+          scale,ticket_source,ticket_reference,ticket_occurred_at,expected_g,tolerance_bp,tolerance_floor_kg,settings_version,tolerance_g,estimated,variance,
+          weighed_by,weighed_at,entered_at,allotments_seen) SELECT tenant_id,execution_id,3,lines_seen,reversals_seen,uld_record_no,gross_kg,scale,
+          ticket_source,'RAW',ticket_occurred_at,expected_g,tolerance_bp,tolerance_floor_kg,settings_version,tolerance_g,estimated,variance,weighed_by,
+          weighed_at,now(),%d FROM cargo_phy.build_up_weighing WHERE tenant_id=$1 AND execution_id='X-B1' AND weighing_no=2`, seen)
+	}
+	f.refused(t, "a weighing that counts no allotment", "23514", "build_up_weighing_record", third(0))
+	if err = f.rawTx(t, third(1)); err != nil {
+		t.Fatalf("a weighing that counts the allotment, by hand: %v", err)
+	}
+	ok(t, 9)(f.module.CompleteBuildUp(ctx, f.completeULD("complete", "X-B1", 8)))
+	if w := f.execution(t, "X-B1").BuildUp.Weighings; len(w) != 3 || w[1].ExpectedKg != 445 || w[1].Variance {
+		t.Fatalf("the weighings: %+v", w)
+	}
+}
+
+// The rules of phy/000025 for an allotment, by hand. A lot of 6 packs, 600 kg and 600 cm3: 4 packs by share in
+// container 1 (400 kg), then 1 pack weighed for itself at 80 kg and 80 cm3 in container 2, which has container 1's line
+// take 520 x 4/5 = 416 kg (allotment 1, WEIGHED_LINE). Measured at 660 kg and 660 cm3 the line's share is 580 x 4/5 =
+// 464.
+func TestTheAllotmentRulesOfTheDatabase(t *testing.T) {
+	s := newSplitRun(t, 600, 600)
+	f := s.f
+	s.open("X-1", 1)
+	s.open("X-2", 2)
+	s.load("X-1", 4, 0, 0)
+	s.load("X-2", 1, 80, 80)
+	s.rev["X-1"]++
+	x := f.execution(t, "X-1")
+	if l := x.Lines[0]; x.Revision != s.rev["X-1"] || l.LiveGrossWeight != kgm(416) || l.LiveVolume != cmq(416) || len(l.Allotments) != 1 ||
+		l.Allotments[0].Cause != api.AllotmentOfWeighedLine || l.Allotments[0].MeasurementNo != 1 || l.GrossWeight != kgm(400) {
+		t.Fatalf("container 1 after the weighed load into container 2: revision %d, %+v", x.Revision, l)
+	}
+	measure := `INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,volume_unit,volume,method,
+        evidence_source,evidence_reference,evidence_occurred_at,measured_by,measured_at,entered_at) VALUES ($1,'L-M',2,'KGM',660,'CMQ',660,'SCALE','WMS',
+        'RAW',now(),'ops-1',now(),now())`
+	allot := func(x string, no, measurement int, cause string, kilos, cm3 int64, seen int) string {
+		return fmt.Sprintf(`INSERT INTO cargo_phy.load_line_allotment (tenant_id,execution_id,line_no,allotment_no,measurement_no,cause,gross_weight_unit,
+            gross_weight,volume_unit,volume,reversals_seen,allotted_at,entered_at) VALUES ($1,'%s',1,%d,%d,'%s','KGM',%d,'CMQ',%d,%d,now(),now())`,
+			x, no, measurement, cause, kilos, cm3, seen)
+	}
+	const written = "load_line_allotment_of_measurement"
+	f.refused(t, "an allotment of a measurement not made in its transaction", "23514", written, allot("X-1", 2, 1, "MEASUREMENT", 416, 416, 0))
+	f.refused(t, "an allotment for a weighed line not loaded in its transaction", "23514", written, allot("X-1", 2, 1, "WEIGHED_LINE", 416, 416, 0))
+	f.refused(t, "an allotment not numbered next", "23514", written, measure, allot("X-1", 3, 2, "MEASUREMENT", 464, 464, 0))
+	f.refused(t, "an allotment at an older measurement", "23514", written, measure, allot("X-1", 2, 1, "MEASUREMENT", 464, 464, 0))
+	f.refused(t, "an allotment that counts a reversal there is not", "23514", written, measure, allot("X-1", 2, 2, "MEASUREMENT", 464, 464, 1))
+	f.refused(t, "an allotment of a line weighed for itself", "23514", written, measure, allot("X-2", 1, 2, "MEASUREMENT", 80, 80, 0))
+	f.refused(t, "a measurement that leaves a line on board at the older measure", "23514", "load_line_allotment_due", measure)
+	f.refused(t, "an allotment that is not the line's share", "23514", "load_line_allotment_share", measure, allot("X-1", 2, 2, "MEASUREMENT", 465, 464, 0))
+	f.refused(t, "an allotment whose volume is not the line's share", "23514", "load_line_allotment_share", measure,
+		allot("X-1", 2, 2, "MEASUREMENT", 464, 463, 0))
+	for name, change := range map[string]string{
+		"changed": `UPDATE cargo_phy.load_line_allotment SET gross_weight=1 WHERE tenant_id=$1`,
+		"deleted": `DELETE FROM cargo_phy.load_line_allotment WHERE tenant_id=$1`,
+	} {
+		var pgErr *pgconn.PgError
+		if err := f.rawTx(t, change); !errors.As(err, &pgErr) {
+			t.Errorf("an allotment %s: %v, want a refusal", name, err)
+		}
+	}
+	// the measurement with the line's share is accepted, and read as the line's figure
+	if err := f.rawTx(t, measure, allot("X-1", 2, 2, "MEASUREMENT", 464, 464, 0)); err != nil {
+		t.Fatalf("the measurement with the line's share, by hand: %v", err)
+	}
+	l := f.execution(t, "X-1").Lines[0]
+	if l.LiveGrossWeight != kgm(464) || l.LiveVolume != cmq(464) || len(l.Allotments) != 2 || l.Allotments[1].Cause != api.AllotmentOfMeasurement ||
+		l.Allotments[1].MeasurementNo != 2 || l.GrossWeight != kgm(400) || l.MeasurementNo != 1 {
+		t.Fatalf("container 1's line after the measurement: %+v", l)
+	}
+	s.expect("after the measurement at 660 kg", figure{5, 544, 544}, map[int]figure{1: {4, 464, 464}, 2: {1, 80, 80}})
+}
+
+// The same through the commands: a line's history, an unload after an allotment, and a second measurement. A lot of 6
+// packs, 600 kg and 600 cm3, 4 packs by share in container 1 (400 kg). Measured at 660 kg: 440 kg. One pack unloaded
+// takes a quarter, 110 kg: 330 kg on board. Measured at 720 kg: the 3 packs take 360 kg, by an allotment that counts the
+// reversal. The 2 packs not loaded then go into container 2 by share and take what the measure leaves: 720 x 5/6 = 600
+// less 360 = 240 kg.
+func TestALinesAllotmentsThroughTheCommands(t *testing.T) {
+	ctx := context.Background()
+	s := newSplitRun(t, 600, 600)
+	f := s.f
+	s.open("X-1", 1)
+	s.open("X-2", 2)
+	line := s.load("X-1", 4, 0, 0)
+	again := func(command string, hour int, expected, kilos int64) {
+		t.Helper()
+		at := f.hoursIn(hour)
+		ok(t, expected+1)(f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: command, TenantID: f.tenant, ActorID: "weigher-1",
+			LotID: "L-M", ExpectedRevision: expected, GrossWeight: kgm(kilos), Volume: cmq(600), Method: api.MethodScale, Evidence: evidence(command, at),
+			OccurredAt: at}))
+		s.rev["X-1"]++
+	}
+	again("measure-2", 5, 3, 660)
+	s.expect("measured at 660 kg", figure{4, 440, 400}, map[int]figure{1: {4, 440, 400}})
+	at := f.hoursIn(6)
+	ok(t, s.rev["X-1"]+1)(f.module.RecordCargoUnloaded(ctx, api.RecordCargoUnloaded{CommandID: "unload", TenantID: f.tenant, ActorID: "ops-1",
+		ExecutionID: "X-1", ExpectedRevision: s.rev["X-1"], LineNo: line, Packs: 1, Reason: api.ReversalMisloaded, Evidence: evidence("tally", at), OccurredAt: at}))
+	s.rev["X-1"]++
+	s.expect("one pack unloaded", figure{3, 330, 300}, map[int]figure{1: {3, 330, 300}})
+	if r := f.execution(t, "X-1").Reversals; len(r) != 1 || r[0].GrossWeight != kgm(110) || r[0].Volume != cmq(100) {
+		t.Fatalf("the reversal takes a quarter of the figure in force: %+v", r)
+	}
+	again("measure-3", 6, 4, 720)
+	s.expect("measured at 720 kg", figure{3, 360, 300}, map[int]figure{1: {3, 360, 300}})
+	l := f.execution(t, "X-1").Lines[0]
+	if len(l.Allotments) != 2 || l.Allotments[0].GrossWeight != kgm(440) || l.Allotments[1].GrossWeight != kgm(360) || l.Allotments[1].MeasurementNo != 3 ||
+		l.GrossWeight != kgm(400) || l.LivePacks != 3 || l.LiveGrossWeight != kgm(360) {
+		t.Fatalf("the line's history: %+v", l)
+	}
+	s.load("X-2", 2, 0, 0)
+	s.expect("the 2 packs not loaded into container 2", figure{5, 600, 500}, map[int]figure{1: {3, 360, 300}, 2: {2, 240, 200}})
+}
+
+// LT-5 and LT-3 (V2.141) on PostgreSQL. SH-1's lot of 6 cartons, 300 kg; the re-plan operation OP-SH-1B cut SH-1 for
+// SH-1B (3 cartons).
+//   - A transfer that names no operation, one FUL does not know, one whose transfer step is issued for another command
+//     or for another lot, and one that cut the house for another shipment, are refused and write nothing.
+//   - The operation's own step moves 2 cartons, weighed: the transfer records the operation, the new lot's line says the
+//     transfer took part of what the source held, and the lot is restored so.
+//   - A second transfer of the same operation is refused by PHY (its step is issued for one command) and, by hand, by the
+//     database: an operation has one transfer. By hand as well: a transfer that names no operation; a transfer line
+//     that says its transfer took all the source held when it took part, or says nothing.
+//   - Another operation, OP-SH-1C, moves all the source still holds, unweighed: the new lot carries the source's measure
+//     and its line says the transfer took all.
+func TestATransferNamesItsOperationAndSaysWhetherItTookAll(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.create(t, "C-1")
+	ok(t, 1)(f.module.AttachHouse(ctx, f.attach("attach", "C-1", "SH-1", 0)))
+	at := f.hoursIn(3)
+	ok(t, 1)(f.module.ReceiveCargo(ctx, f.receive("rcv", "L-SH-1", "SH-1", 0, 6, api.ConditionGood, at)))
+	ok(t, 2)(f.module.RecordCargoMeasurement(ctx, api.RecordCargoMeasurement{CommandID: "weigh", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-SH-1",
+		ExpectedRevision: 1, GrossWeight: kgm(300), Method: api.MethodScale, Evidence: evidence("weigh", at), OccurredAt: at}))
+	f.ful.split("SH-1B", "SH-1", 3)
+	f.ful.replan("SH-1", 3)
+	move := f.hoursIn(4)
+	weighed := &api.Weighing{GrossWeight: kgm(98), Method: api.MethodScale, Evidence: evidence("weigh-moved", move)}
+	transfer := func(command, operation string) api.TransferLotPacks {
+		return api.TransferLotPacks{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", LotID: "L-SH-1", ExpectedRevision: 2, ToLotID: "L-SH-1B",
+			ToShipmentID: "SH-1B", Packs: 2, Weighing: weighed, LabelReference: "LBL-SH-1B", Evidence: evidence("relabel-"+command, move), OccurredAt: move,
+			OperationID: operation}
+	}
+	refused := func(name string, err error, words string) {
+		t.Helper()
+		if !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), words) {
+			t.Fatalf("%s: %v, want a refusal saying %q", name, err, words)
+		}
+		if lot := f.lot(t, "L-SH-1"); len(lot.Transfers) != 0 || lot.Revision != 2 {
+			t.Fatalf("%s: the refused transfer wrote: %+v", name, lot)
+		}
+	}
+	_, err := f.module.TransferLotPacks(ctx, transfer("no-operation", ""))
+	refused("a transfer that names no operation", err, "names the re-plan operation")
+	_, err = f.module.TransferLotPacks(ctx, transfer("unknown-operation", "OP-NONE"))
+	refused("a transfer naming an operation FUL does not know", err, "FUL does not know it")
+	f.ful.issue("SH-1B", "L-SH-1", "another-command")
+	_, err = f.module.TransferLotPacks(ctx, transfer("not-its-step", "OP-SH-1B"))
+	refused("a transfer that is not the operation's issued step", err, "no transfer of lot L-SH-1 issued as command not-its-step")
+	f.ful.issue("SH-1B", "L-OTHER", "other-lot")
+	_, err = f.module.TransferLotPacks(ctx, transfer("other-lot", "OP-SH-1B"))
+	refused("a transfer of a lot the operation's step does not move", err, "no transfer of lot L-SH-1 issued")
+	// an operation that cut the house for another shipment: OP-SH-1C's step issued for this command, the packs to SH-1B
+	f.ful.split("SH-1C", "SH-1", 1)
+	f.ful.replan("SH-1", 2)
+	f.ful.issue("SH-1C", "L-SH-1", "other-shipment")
+	_, err = f.module.TransferLotPacks(ctx, transfer("other-shipment", "OP-SH-1C"))
+	refused("a transfer to another shipment than the operation's", err, "operation OP-SH-1C cut SH-1 for SH-1C")
+
+	ok(t, 3)(f.transferLot(ctx, transfer("move", "")))
+	src, dst := f.lot(t, "L-SH-1"), f.lot(t, "L-SH-1B")
+	if len(src.Transfers) != 1 || src.Transfers[0].OperationID != "OP-SH-1B" || src.HeldPacks != 4 {
+		t.Fatalf("the source after the transfer: %+v", src)
+	}
+	if len(dst.Lines) != 1 || dst.Lines[0].TransferFromLotID != "L-SH-1" || dst.Lines[0].TransferWhole == nil || *dst.Lines[0].TransferWhole {
+		t.Fatalf("the new lot's line says the transfer took part: %+v", dst.Lines)
+	}
+	// the operation's step is done with: a second command of it is not its issued step
+	again := transfer("move-again", "OP-SH-1B")
+	again.ExpectedRevision, again.ToLotID, again.Packs = 3, "L-SH-1B2", 1
+	if _, err = f.module.TransferLotPacks(ctx, again); !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "issued as command move-again") {
+		t.Fatalf("a second transfer of the operation: %v", err)
+	}
+	// by hand: a second transfer of L-SH-1, of 1 carton weighed at 49 kg to a lot L-SH-1D of SH-1D
+	second := func(operation, whole string) []string {
+		return []string{
+			`INSERT INTO cargo_phy.cargo_lot (tenant_id,lot_id,shipment_id,facility_location,facility_code,transport_mode,state,expected_ful_revision,
+              expected_plan_version,expected_packs,expected_weight_unit,expected_gross_weight) SELECT tenant_id,'L-SH-1D','SH-1D',facility_location,
+              facility_code,transport_mode,'RECEIVING',1,1,1,'KGM',50 FROM cargo_phy.cargo_lot WHERE tenant_id=$1 AND lot_id='L-SH-1'`,
+			`INSERT INTO cargo_phy.lot_transfer (tenant_id,lot_id,transfer_no,to_lot_id,to_shipment_id,packs,label_reference,evidence_source,
+              evidence_reference,evidence_occurred_at,transferred_by,transferred_at,entered_at,package_type,receipt_lines,measurement_no,operation_id)
+              VALUES ($1,'L-SH-1',2,'L-SH-1D','SH-1D',1,'LBL','WMS','RAW',now(),'ops-1',now(),now(),'CT',1,2,` + operation + `)`,
+			`INSERT INTO cargo_phy.receipt_line (tenant_id,lot_id,line_no,packs,package_type,condition,evidence_source,evidence_reference,
+              evidence_occurred_at,received_by,received_at,entered_at,transfer_lot_id,transfer_no,transfer_whole)
+              VALUES ($1,'L-SH-1D',1,1,'CT','GOOD','WMS','RAW',now(),'ops-1',now(),now(),'L-SH-1',2,` + whole + `)`,
+			`INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,method,evidence_source,
+              evidence_reference,evidence_occurred_at,measured_by,measured_at,entered_at) VALUES ($1,'L-SH-1D',1,'KGM',49,'SCALE','WMS','RAW',now(),
+              'ops-1',now(),now())`,
+			`INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,method,evidence_source,
+              evidence_reference,evidence_occurred_at,measured_by,measured_at,entered_at,transfer_no) VALUES ($1,'L-SH-1',3,'KGM',153,'DERIVED','WMS',
+              'RAW',now(),'ops-1',now(),now(),2)`,
+		}
+	}
+	f.refused(t, "a transfer that names no operation, by hand", "23514", "lot_transfer_operation", second("NULL", "false")...)
+	f.refused(t, "a second transfer of one operation, by hand", "23505", "lot_transfer_one_per_operation", second("'OP-SH-1B'", "false")...)
+	f.refused(t, "a transfer line that says its transfer took all, when it took 1 of 4", "23514", "receipt_line_transfer_whole_fact",
+		second("'OP-RAW'", "true")...)
+	f.refused(t, "a transfer line that does not say whether its transfer took all", "23514", "receipt_line_transfer_whole", second("'OP-RAW'", "NULL")...)
+	// the same rows with the operation named and the line saying what is so are accepted: the refusals above were of
+	// what each changed (rolled back, so that the lot is as the commands left it)
+	rollback := errors.New("rolled back")
+	if err = f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		for _, s := range second("'OP-RAW'", "false") {
+			if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+				return err
+			}
+		}
+		if _, err := e.Exec(ctx, `SET CONSTRAINTS ALL IMMEDIATE`); err != nil {
+			return err
+		}
+		return rollback
+	}); !errors.Is(err, rollback) {
+		t.Fatalf("the second transfer written whole, by hand: %v", err)
+	}
+
+	// another operation moves all the source still holds, unweighed: its measure goes with it (FUL plans for SH-1 the 2
+	// cartons it expects still; its entry in PHY plans 6)
+	f.ful.split("SH-1C", "SH-1", 4)
+	all := api.TransferLotPacks{CommandID: "move-all", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-SH-1", ExpectedRevision: 3, ToLotID: "L-SH-1C",
+		ToShipmentID: "SH-1C", Packs: 4, LabelReference: "LBL-SH-1C", Evidence: evidence("relabel-all", move), OccurredAt: move}
+	ok(t, 4)(f.transferLot(ctx, all))
+	carried := f.lot(t, "L-SH-1C")
+	if len(carried.Lines) != 1 || carried.Lines[0].TransferWhole == nil || !*carried.Lines[0].TransferWhole || len(carried.Measurements) != 1 ||
+		carried.Measurements[0].Method != "CARRIED" || carried.Measurements[0].GrossWeight != kgm(202) {
+		t.Fatalf("the lot that took all its source held: %+v", carried)
+	}
+	if src = f.lot(t, "L-SH-1"); len(src.Transfers) != 2 || src.Transfers[1].OperationID != "OP-SH-1C" || src.HeldPacks != 0 {
+		t.Fatalf("the source after both transfers: %+v", src)
+	}
+}

@@ -571,6 +571,9 @@ type ReceiptLine struct {
 	// opened the lot (V2.128), not a physical receipt.
 	TransferFromLotID string `json:",omitempty"`
 	TransferNo        int    `json:",omitempty"`
+	// TransferWhole (since V2.141; LT-3), on a transfer's line, says whether the transfer took all the source lot then
+	// held: only then may the lot carry the source's measure (CARRIED). Nil on a physical receipt.
+	TransferWhole *bool `json:",omitempty"`
 }
 
 // LotTransfer is a transfer of packs out of a lot to the lot of another shipment (V2.128; 验收标准 八.7c), with the
@@ -588,6 +591,8 @@ type LotTransfer struct {
 	Evidence         Evidence
 	TransferredAt    time.Time
 	EnteredAt        time.Time
+	// OperationID (since V2.141; LT-5) is the re-plan operation the transfer was a step of; empty for a transfer made before.
+	OperationID string `json:",omitempty"`
 }
 
 // Weighing is the weighing of the cartons a transfer moves.

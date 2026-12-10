@@ -407,8 +407,13 @@ func lotView(r application.LotRead) api.CargoLot {
 		ExpectedGrossWeight: st.Expected.Scope.GrossWeight, ExpectedVolume: st.Expected.Scope.Volume, ReceivedPacks: r.Lot.Received(), HeldPacks: r.Lot.Holds(),
 		LoadedPacks: r.Loaded, Screening: string(r.Lot.Screened()), CompletedAt: st.CompletedAt, ClosedAt: st.ClosedAt}
 	for _, x := range st.Lines {
-		out.Lines = append(out.Lines, api.ReceiptLine{LineNo: x.No, Packs: x.Packs, PackageType: x.PackageType, Condition: string(x.Condition),
-			Evidence: evidenceView(x.Evidence), ReceivedAt: x.At, EnteredAt: x.EnteredAt, TransferFromLotID: string(x.TransferFrom), TransferNo: x.TransferNo})
+		line := api.ReceiptLine{LineNo: x.No, Packs: x.Packs, PackageType: x.PackageType, Condition: string(x.Condition),
+			Evidence: evidenceView(x.Evidence), ReceivedAt: x.At, EnteredAt: x.EnteredAt, TransferFromLotID: string(x.TransferFrom), TransferNo: x.TransferNo}
+		if x.Transferred() {
+			whole := x.TransferWhole
+			line.TransferWhole = &whole
+		}
+		out.Lines = append(out.Lines, line)
 	}
 	for _, x := range st.Measurements {
 		ms := api.Measurement{Version: x.No, GrossWeight: x.GrossWeight, Volume: x.Volume, Method: string(x.Method), Evidence: evidenceView(x.Evidence),
@@ -427,7 +432,7 @@ func lotView(r application.LotRead) api.CargoLot {
 	for _, x := range st.Transfers {
 		out.Transfers = append(out.Transfers, api.LotTransfer{TransferNo: x.No, ToLotID: string(x.ToLotID), ToShipmentID: string(x.ToShipmentID),
 			Packs: x.Packs, DamagedPacks: x.Damaged, DamagedCondition: string(x.DamagedCondition), PackageType: x.PackageType, LabelReference: x.LabelReference, Evidence: evidenceView(x.Evidence),
-			TransferredAt: x.At, EnteredAt: x.EnteredAt, Conditions: conditionCountsView(x.Conditions)})
+			TransferredAt: x.At, EnteredAt: x.EnteredAt, Conditions: conditionCountsView(x.Conditions), OperationID: x.OperationID})
 	}
 	for _, c := range r.Lot.ConditionCounts() {
 		out.Conditions = append(out.Conditions, api.ConditionCount{Condition: string(c.Condition), Packs: c.Packs})
