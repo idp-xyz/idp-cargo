@@ -134,11 +134,16 @@ END $fn$;
 CREATE TRIGGER lot_condition_change_rules BEFORE INSERT OR UPDATE OR DELETE ON cargo_phy.lot_condition_change
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.lot_condition_change_rules();
 
--- At commit, a lot whose changes or transfers were written holds no combination below zero.
+-- At commit, a lot whose changes or transfers were written holds no combination below zero. A lot that holds fewer than
+-- no packs at all breaks its conservation, which 000019's rules name (lot_transfer_conservation); this check names a
+-- combination short while the lot's packs are whole.
 CREATE FUNCTION cargo_phy.check_lot_condition_packs() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   bad record;
 BEGIN
+  IF cargo_phy.lot_held_packs(NEW.tenant_id, NEW.lot_id) < 0 THEN
+    RETURN NULL;
+  END IF;
   SELECT * INTO bad FROM cargo_phy.lot_condition_packs(NEW.tenant_id, NEW.lot_id) p WHERE p.packs < 0 LIMIT 1;
   IF FOUND THEN
     RAISE EXCEPTION 'cargo_phy: cargo lot %/% would hold % packs %', NEW.tenant_id, NEW.lot_id, bad.packs, bad.condition
