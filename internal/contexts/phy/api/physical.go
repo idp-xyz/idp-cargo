@@ -745,7 +745,8 @@ type CargoLot struct {
 	ReceivedPacks       int64 // its receipt lines', a transfer in included
 	HeldPacks           int64 // what it holds: received less transferred out (V2.128)
 	// MeasuredBeforeReceipt (since V2.142) says the lot received packs after its latest measurement: it is to be measured
-	// again before any of its packs is loaded by share.
+	// again before any of its packs is loaded by share, or moved to another lot (unless all it holds moves, weighed).
+	// Until then packs weighed for themselves are loaded, and the lines on board keep what they carry.
 	MeasuredBeforeReceipt bool `json:",omitempty"`
 	LoadedPacks           int64
 	Screening             string // the latest outcome; empty when none was recorded

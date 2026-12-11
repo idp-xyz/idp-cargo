@@ -91,3 +91,66 @@ func TestPacksReceivedAfterTheMeasurementAreNotLoadedByShare(t *testing.T) {
 		}
 	}
 }
+
+// The owner's twenty-fifth decision (the review of V2.142: H1, M1, M2): while a lot has received packs after its
+// measurement, nothing is divided by that measure. A lot of 10 cartons weighed at 1,000 kg, 2 more received.
+//   - Part of it does not move: no measure can be derived for what stays.
+//   - All of it does not move unweighed: the 1,000 kg are not of 12 cartons, and are not carried.
+//   - All of it moves weighed: the new lot's measure is the weighing, of its transfer's line.
+//   - A re-apportionment writes nothing: a line on board keeps what it carries.
+func TestWhileALotHasReceivedSinceItsMeasurementNothingIsDividedByIt(t *testing.T) {
+	at := t0.Add(5 * time.Hour)
+	received := func() *CargoLot {
+		t.Helper()
+		i := intent("SH-1", 1)
+		i.Scope.Packs, i.Scope.GrossWeight = 20, kg(1000)
+		lot, err := ReceiveCargo("T", "L-1", warehouse, i, cartons(10, ConditionGood, t0.Add(time.Hour)), "ops", t0.Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = errors.Join(lot.Measure(scale(1000, t0.Add(2*time.Hour)), "ops", t0.Add(2*time.Hour)),
+			lot.Receive(cartons(2, ConditionGood, t0.Add(3*time.Hour)), "ops", t0.Add(3*time.Hour))); err != nil {
+			t.Fatal(err)
+		}
+		return lot
+	}
+	weighed := scale(330, at)
+	lot := received()
+	if _, err := TransferPacks(lot, moving(3, &weighed, at), LotLoad{}, "ops", at); !errors.Is(err, ErrMeasuredBeforeReceipt) ||
+		len(lot.State().Transfers) != 0 || len(lot.State().Measurements) != 1 {
+		t.Fatalf("part of a lot measured before its latest receipt moved: %v, %+v", err, lot.State().Transfers)
+	}
+	all := func(weighing *Measurement) LotTransferRequest {
+		r := moving(12, weighing, at)
+		r.Intent.Scope.Packs, r.Intent.Scope.GrossWeight = 12, kg(1200)
+		r.SourceIntent.Scope.Packs = 8 // the house plans the 8 it expects still; its entry planned 20
+		return r
+	}
+	if _, err := TransferPacks(lot, all(nil), LotLoad{}, "ops", at); !errors.Is(err, ErrMeasuredBeforeReceipt) || len(lot.State().Transfers) != 0 {
+		t.Fatalf("all of the lot moved unweighed, carrying a measure that was of 10 of its 12 cartons: %v", err)
+	}
+	whole := scale(1210, at)
+	dst, err := TransferPacks(lot, all(&whole), LotLoad{}, "ops", at)
+	if err != nil {
+		t.Fatalf("all of the lot moved, weighed: %v", err)
+	}
+	if ms := dst.State().Measurements; len(ms) != 1 || ms[0].Method != MethodScale || ms[0].GrossWeight != kg(1210) || ms[0].ReceiptLines != 1 ||
+		dst.ReceivedSinceMeasured() || len(lot.State().Measurements) != 1 {
+		t.Fatalf("the new lot's measure is the weighing: %+v; the source's measurements %+v", ms, lot.State().Measurements)
+	}
+	// a line on board keeps what it carries
+	lot = received()
+	x := stuffedWith(t, "X-1", 1, []LoadLine{shareLine("L-1", 2, 200, 0), ownLine("L-1", 2, 150, cm3(0))})
+	if changed := ReapportionLot(lot, []*LoadExecution{x}, AllotmentOfWeighedLine, at); len(changed) != 0 || x.Lines()[0].GrossWeight != kg(200) ||
+		len(x.Lines()[0].Allotments) != 0 {
+		t.Fatalf("re-apportioned by a measure older than the lot's latest receipt: %d executions, %+v", len(changed), x.Lines()[0])
+	}
+	// measured again, the lines take their share: (1,300 - 150) x 2/10
+	again := at.Add(time.Hour)
+	if err = lot.Measure(scale(1300, again), "ops", again); err != nil {
+		t.Fatal(err)
+	}
+	if changed := ReapportionLot(lot, []*LoadExecution{x}, AllotmentOfMeasurement, again); len(changed) != 1 || x.Lines()[0].GrossWeight != kg(230) {
+		t.Fatalf("measured again: %d executions re-apportioned, the line carries %v (want 230 kg)", len(changed), x.Lines()[0].GrossWeight)
+	}
+}

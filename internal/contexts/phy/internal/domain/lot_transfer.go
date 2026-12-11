@@ -205,6 +205,13 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 	}
 	whole := r.Packs == held
 	latest, measured := src.Measured()
+	// while the source has received packs after its measurement, the measure is not of what it holds (V2.142; the
+	// owner's twenty-fifth decision): nothing is derived from it and it is not carried. All the lot holds may move when
+	// the cartons are weighed; anything else waits for the lot to be measured again.
+	if src.ReceivedSinceMeasured() && !(whole && r.Weighing != nil) {
+		return nil, fmt.Errorf("%w: lot %s received packs after its measurement %d: measure it again before moving packs of it (or move all it "+
+			"holds, weighed)", ErrMeasuredBeforeReceipt, st.LotID, latest.No)
+	}
 	var weighed Measurement
 	if r.Weighing != nil {
 		weighed = *r.Weighing
