@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Exception cases (V2.144): the rules of a case's events. The database holds the same rules (evt/000002); a test feeds
@@ -222,7 +223,7 @@ type Opening struct {
 // Open opens the case of a trigger at the business time at, by the actor.
 func Open(tenant string, o Opening, by string, at time.Time) (Case, error) {
 	switch {
-	case !identifier(tenant) || strings.TrimSpace(o.Key) == "" || len(o.Key) > 400:
+	case !identifier(tenant) || strings.TrimSpace(o.Key) == "" || utf8.RuneCountInString(o.Key) > 400:
 		return Case{}, fmt.Errorf("%w: tenant and trigger key", ErrInvalidCase)
 	case o.Kind != CaseOffload && o.Kind != CaseCapacityChange && o.Kind != CaseEvidenceConflict:
 		return Case{}, fmt.Errorf("%w: kind %q", ErrInvalidCase, o.Kind)

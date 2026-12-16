@@ -3,12 +3,15 @@ package bootstrap
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
@@ -116,13 +119,20 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
+	// a disagreement of a load is the consolidation's: a house's copy of the load's facts names the same event
+	consolidations := map[string]bool{}
+	for _, t := range triggers {
+		if t.Kind == evtapi.CaseEvidenceConflict {
+			consolidations[t.Code+"\x00"+t.Event] = true
+		}
+	}
 	out, err := x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: q.TenantID, ActorID: q.ActorID, ScopeKind: evtapi.SubjectConsolidation,
 		ScopeID: q.ConsolidationID, Triggers: triggers, OccurredAt: q.OccurredAt})
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
 	for _, h := range houses {
-		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt)
+		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt, consolidations)
 		if err != nil {
 			return evtapi.Reconciled{}, err
 		}
@@ -131,12 +141,15 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 	return out, nil
 }
 
-// refreshHouse reconciles a shipment's own cases (its conflicts) in its scope.
-func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipment string, at time.Time) (evtapi.Reconciled, error) {
-	triggers, err := x.viewTriggers(ctx, tenant, evtapi.SubjectShipment, shipment)
-	if err != nil {
+// refreshHouse reconciles a shipment's own cases (its conflicts) in its scope, leaving out the events its
+// consolidation's own view names. A shipment whose view cannot be made (no template for its mode) is not reconciled:
+// nothing is known of its disagreements.
+func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipment string, at time.Time, consolidations map[string]bool) (evtapi.Reconciled, error) {
+	triggers, ok, err := x.viewTriggers(ctx, tenant, evtapi.SubjectShipment, shipment)
+	if err != nil || !ok {
 		return evtapi.Reconciled{}, err
 	}
+	triggers = slices.DeleteFunc(triggers, func(t evtapi.Trigger) bool { return consolidations[t.Code+"\x00"+t.Event] })
 	return x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: evtapi.SubjectShipment, ScopeID: shipment,
 		Triggers: triggers, OccurredAt: at})
 }
@@ -157,7 +170,7 @@ func (x *ExceptionCases) RefreshShipment(ctx context.Context, q RefreshShipmentC
 	if _, _, err := x.sources.shipment(ctx, q.TenantID, q.ShipmentID); err != nil {
 		return evtapi.Reconciled{}, err
 	}
-	return x.refreshHouse(ctx, q.TenantID, q.ActorID, q.ShipmentID, q.OccurredAt)
+	return x.refreshHouse(ctx, q.TenantID, q.ActorID, q.ShipmentID, q.OccurredAt, nil)
 }
 
 func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id string) ([]evtapi.Trigger, []string, error) {
@@ -191,7 +204,7 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 	}
 	out = append(out, rollTriggers(id, c.movements, executions)...)
 	out = append(out, capacityTriggers(id, c.bookings, executions)...)
-	conflicts, err := x.viewTriggers(ctx, tenant, evtapi.SubjectConsolidation, id)
+	conflicts, _, err := x.viewTriggers(ctx, tenant, evtapi.SubjectConsolidation, id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -235,7 +248,15 @@ func offloadTriggers(consolidation string, executions []phyapi.LoadExecution, ho
 			if d.Kind != phyapi.LoadOffloaded {
 				continue
 			}
-			on := onLoadWhenRaised(x, d.RaisedAt)
+			// the pieces on the load when the offload happened, as the carrier reports it: an offload recorded after the
+			// pieces were taken back is of the pieces on the load then
+			happened := d.RaisedAt
+			for _, e := range x.CarrierEvidence {
+				if e.EvidenceNo == d.EvidenceNo && !e.Evidence.OccurredAt.IsZero() && e.Evidence.OccurredAt.Before(happened) {
+					happened = e.Evidence.OccurredAt
+				}
+			}
+			on := onLoadWhenRaised(x, happened)
 			houses := slices.Sorted(maps.Keys(on))
 			if d.ShipmentID != "" {
 				houses = []string{d.ShipmentID}
@@ -304,7 +325,8 @@ func rollTriggers(consolidation string, movements []seaapi.OceanMovement, execut
 			if f.Kind != seaapi.CarrierRolled {
 				continue
 			}
-			// what it is of: its container, a house's bill, or the master bill (every house of the movement)
+			// what it is of: its container (the houses in it), a house's bill, or the master bill (every house of the
+			// movement); what reports it later: the container, the bill it names, the bills of houses wholly in the container
 			var houses, containers, bills []string
 			for _, mv := range movements {
 				for _, h := range mv.Houses {
@@ -313,9 +335,9 @@ func rollTriggers(consolidation string, movements []seaapi.OceanMovement, execut
 						if !slices.Contains(houses, h.ShipmentID) {
 							houses = append(houses, h.ShipmentID)
 						}
-						bills = append(bills, h.HBL)
-						for _, c := range h.Containers {
-							containers = append(containers, c.ContainerNumber)
+						whole := len(h.Containers) > 0 && !slices.ContainsFunc(h.Containers, func(c seaapi.HouseContainer) bool { return !same(c.ContainerNumber, f.ContainerNumber) })
+						if in && whole {
+							bills = append(bills, h.HBL)
 						}
 					}
 				}
@@ -326,6 +348,7 @@ func rollTriggers(consolidation string, movements []seaapi.OceanMovement, execut
 			if f.BillNumber != "" {
 				bills = append(bills, f.BillNumber)
 			}
+			from := alphanumeric(transportOf("", f.Vessel, f.Voyage))
 			slices.Sort(houses)
 			named := func(container, bill string) bool {
 				return slices.ContainsFunc(containers, func(c string) bool { return same(c, container) }) ||
@@ -347,7 +370,7 @@ func rollTriggers(consolidation string, movements []seaapi.OceanMovement, execut
 			for _, mv := range movements {
 				for _, later := range mv.CarrierFacts {
 					if (later.Kind == seaapi.CarrierLoaded || later.Kind == seaapi.CarrierDeparted) && later.OccurredAt.After(f.OccurredAt) &&
-						named(later.ContainerNumber, later.BillNumber) {
+						named(later.ContainerNumber, later.BillNumber) && (from == "" || alphanumeric(transportOf("", later.Vessel, later.Voyage)) != from) {
 						t.Active, t.Resolution = false, fmt.Sprintf("reported %s on %s %s", strings.ToLower(strings.ReplaceAll(later.Kind, "_", " ")), later.Vessel, later.Voyage)
 					}
 				}
@@ -356,8 +379,8 @@ func rollTriggers(consolidation string, movements []seaapi.OceanMovement, execut
 						continue
 					}
 					for _, e := range v.Events {
-						if e.Kind == seaapi.EventLoaded && e.HappenedAt.After(f.OccurredAt) {
-							t.Active, t.Resolution = false, "the terminal reported the container on board"
+						if e.Kind == seaapi.EventLoaded && e.HappenedAt.After(f.OccurredAt) && mv.MovementID != m.MovementID {
+							t.Active, t.Resolution = false, "the terminal reported the container on board for movement "+mv.MovementID
 						}
 					}
 					for _, r := range v.Rolls {
@@ -400,7 +423,12 @@ func capacityTriggers(consolidation string, bookings []bookapi.CarrierBooking, e
 					current = e.Links[e.CurrentLink-1]
 				}
 				follows := current.BookingID != "" && (current.BookingID != b.BookingID || current.CapacityVersion >= v.Version)
-				w, o := awaits(e, b.BookingID) // an answer awaited on another booking is that booking's
+				// an answer awaited on a link to this booking, or on a link made since this change (the house moved because
+				// of it), is this change's; one on a link to another booking made before it is that booking's
+				w, o := awaits(e, b.BookingID)
+				if current.BookingID != b.BookingID && !current.LinkedAt.Before(cmp.Or(v.ConfirmedAt, v.RecordedAt)) {
+					w, o = awaits(e, "")
+				}
 				if !follows || w {
 					waiting = true
 				}
@@ -429,7 +457,7 @@ func capacityTriggers(consolidation string, bookings []bookapi.CarrierBooking, e
 
 // viewTriggers are the events a subject's view names as disagreeing with its own evidence. A subject with no
 // template has none.
-func (x *ExceptionCases) viewTriggers(ctx context.Context, tenant, kind, id string) ([]evtapi.Trigger, error) {
+func (x *ExceptionCases) viewTriggers(ctx context.Context, tenant, kind, id string) ([]evtapi.Trigger, bool, error) {
 	var view evtapi.MilestoneView
 	var err error
 	where := "GET /v1/shipments/" + id + "/milestones"
@@ -440,12 +468,22 @@ func (x *ExceptionCases) viewTriggers(ctx context.Context, tenant, kind, id stri
 		view, err = x.evt.GetShipmentMilestones(ctx, evtapi.GetShipmentMilestones{TenantID: tenant, ShipmentID: id})
 	}
 	if errors.Is(err, evtapi.ErrRejected) { // no template for its mode
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return conflictTriggers(view, where), nil
+	return conflictTriggers(view, where), true, nil
+}
+
+// keyPart is an event's label as a trigger key holds it: a label longer than 120 characters (an operator's long text
+// as a flight or voyage) is its first 80 and a digest of the whole.
+func keyPart(label string) string {
+	if utf8.RuneCountInString(label) <= 120 {
+		return label
+	}
+	sum := sha256.Sum256([]byte(label))
+	return string([]rune(label)[:80]) + "~" + hex.EncodeToString(sum[:8])
 }
 
 // conflictTriggers are a view's disagreements, one per milestone and event (十 1). A consolidation's are in its scope;
@@ -460,7 +498,8 @@ func conflictTriggers(view evtapi.MilestoneView, where string) []evtapi.Trigger 
 					since = e.RecordedAt
 				}
 			}
-			t := evtapi.Trigger{Key: fmt.Sprintf("EVT:%s:%s:%s:%s", view.SubjectKind, view.SubjectID, m.Code, d), Kind: evtapi.CaseEvidenceConflict,
+			t := evtapi.Trigger{Key: fmt.Sprintf("EVT:%s:%s:%s:%s", view.SubjectKind, view.SubjectID, m.Code, keyPart(d)), Kind: evtapi.CaseEvidenceConflict,
+				Code: m.Code, Event: d,
 				Severity: evtapi.SeverityLow, Role: caseRole, SubjectKind: view.SubjectKind, SubjectID: view.SubjectID, Since: since, Where: where, Active: true,
 				Why: fmt.Sprintf("sources disagree on %s of %s %s: %s", m.Code, strings.ToLower(view.SubjectKind), view.SubjectID, d)}
 			if view.SubjectKind == evtapi.SubjectConsolidation {

@@ -219,3 +219,59 @@ func TestTheToDosShowACaseInPlaceOfWhatItStandsFor(t *testing.T) {
 		t.Error("module PHY: the offload's discrepancy is listed")
 	}
 }
+
+// The re-check's corrections (V2.144): a roll is of its box, not of the other box of a house in two, nor ended by a
+// report on the vessel it was rolled from; an answer awaited on a link made since the change is the change's; an
+// offload recorded after the pieces were taken back is of the pieces on the load when it happened; a long label is
+// kept short in a key.
+func TestTheRecheckCorrections(t *testing.T) {
+	roll := seaapi.OceanCarrierFact{FactNo: 1, Kind: seaapi.CarrierRolled, ContainerNumber: "AAAU1111111", Vessel: "EVER GIVEN", Voyage: "012E", OccurredAt: evtHour(50)}
+	m := seaapi.OceanMovement{MovementID: "OM-1", CarrierFacts: []seaapi.OceanCarrierFact{roll},
+		Houses: []seaapi.House{{ShipmentID: "H01", HBL: "HBL-1", Containers: []seaapi.HouseContainer{{ContainerNumber: "AAAU1111111"}, {ContainerNumber: "BBBU2222222"}}}}}
+	later := func(kind, container, bill, vessel string) seaapi.OceanCarrierFact {
+		return seaapi.OceanCarrierFact{FactNo: 9, Kind: kind, ContainerNumber: container, BillNumber: bill, Vessel: vessel, Voyage: "012E", OccurredAt: evtHour(60)}
+	}
+	for name, c := range map[string]struct {
+		fact   seaapi.OceanCarrierFact
+		active bool
+	}{
+		"the other box of the house on board":             {later(seaapi.CarrierLoaded, "BBBU2222222", "", "EVER GIVEN"), true},
+		"the house's bill, of two boxes, departed":        {later(seaapi.CarrierDeparted, "", "HBL-1", "EVER GLORY"), true},
+		"the rolled box on the vessel it was rolled from": {later(seaapi.CarrierDeparted, "AAAU1111111", "", "EVER GIVEN"), true},
+		"the rolled box on the next vessel":               {later(seaapi.CarrierDeparted, "AAAU1111111", "", "EVER GLORY"), false},
+	} {
+		mv := m
+		mv.CarrierFacts = []seaapi.OceanCarrierFact{roll, c.fact}
+		if got := rollTriggers("C-1", []seaapi.OceanMovement{mv}, nil); got[0].Active != c.active {
+			t.Errorf("%s: %+v", name, got[0])
+		}
+	}
+	// SH-B moved to BK-2 because BK-1 was cut, and its customer has not answered
+	b := bookapi.CarrierBooking{BookingID: "BK-1", CapacityHistory: []bookapi.CapacityVersion{{Version: 1}, {Version: 2, Reason: bookapi.CapacityCarrierReduced,
+		ConfirmedAt: evtHour(30)}}}
+	executions := map[string]fulapi.ShipmentExecution{"SH-B": {Links: []fulapi.CapacityLink{{BookingID: "BK-1", CapacityVersion: 1, LinkedAt: evtHour(10)},
+		{BookingID: "BK-2", CapacityVersion: 1, LinkedAt: evtHour(31), OutsideWindow: true}}, CurrentLink: 2, AwaitingCustomer: true}}
+	if got := capacityTriggers("C-1", []bookapi.CarrierBooking{b}, executions); !got[0].Active || got[0].Severity != evtapi.SeverityHigh {
+		t.Errorf("moved because of the cut, not answered: %+v", got[0])
+	}
+	// the airline's offload of 2 of SH-A's, recorded after the 2 were taken back
+	x := phyapi.LoadExecution{ExecutionID: "X-1", State: phyapi.ExecutionClosed, Lines: loadLines("SH-A", 6),
+		Reversals:       []phyapi.Reversal{{LineNo: 1, Packs: 2, ReversedAt: evtHour(22)}},
+		CarrierEvidence: []phyapi.CarrierEvidence{carrier(4, phyapi.CarrierOffloaded, "SH-A", "MU587", 2, 20)},
+		Discrepancies:   []phyapi.LoadingDiscrepancy{{DiscrepancyNo: 1, Kind: phyapi.LoadOffloaded, ShipmentID: "SH-A", EvidenceNo: 4, Expected: 6, Observed: 2, RaisedAt: evtHour(23)}}}
+	got, err := offloadTriggers("C-1", []phyapi.LoadExecution{x}, func(string) (phyapi.PhysicalLoadEvidence, error) {
+		return phyapi.PhysicalLoadEvidence{Tenders: []phyapi.TenderEvidence{{ExecutionID: "X-1", Lines: loadLines("SH-A", 4), Departed: 4}}}, nil
+	})
+	if err != nil || !got[0].Active {
+		t.Errorf("an offload recorded after the take-back: %+v %v", got, err)
+	}
+	long := "on " + strings.Repeat("长江之星", 40)
+	if k := keyPart(long); len([]rune(k)) > 100 || keyPart(long) != k || keyPart("on MU587") != "on MU587" || keyPart(long+"x") == k {
+		t.Errorf("a long label in a key: %q", k)
+	}
+	c := conflictTriggers(evtapi.MilestoneView{SubjectKind: evtapi.SubjectShipment, SubjectID: "SH-1", Milestones: []evtapi.Milestone{{Code: evtapi.Departed,
+		Conflict: true, Disagreements: []string{long}}}}, "")
+	if c[0].Code != evtapi.Departed || c[0].Event != long || len([]rune(c[0].Key)) > 400 {
+		t.Errorf("a conflict's code and event: %+v", c[0])
+	}
+}

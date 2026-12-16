@@ -53,6 +53,8 @@ const (
 type Trigger struct {
 	Key             string
 	Kind            string
+	Code            string `json:",omitempty"` // a conflict's milestone
+	Event           string `json:",omitempty"` // a conflict's event, as the view names it
 	Severity        string
 	Role            string
 	SubjectKind     string

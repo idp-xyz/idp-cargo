@@ -198,7 +198,7 @@ func TestExceptionCasesOnPostgres(t *testing.T) {
 		SubjectID: "SH-9", Why: "two sources disagree on DELIVERED", Where: "GET /v1/shipments/SH-9/milestones", Since: time.Now().Add(-time.Hour), Active: true}
 	opened := f.reconcile(t, api.SubjectShipment, "SH-9", conflict).Opened
 	gone := f.reconcile(t, api.SubjectShipment, "SH-9")
-	if len(opened) != 1 || !slices.Equal(gone.Resolved, opened) || f.caseOf(t, opened[0]).Events[1].Reason != "the sources agree" {
+	if len(opened) != 1 || !slices.Equal(gone.Resolved, opened) || f.caseOf(t, opened[0]).Events[1].Reason != "the sources agree, or the evidence that disagreed was corrected or retracted" {
 		t.Fatalf("no longer found: %+v %+v", opened, gone)
 	}
 	if list, _ = f.module.ListExceptionCases(ctx, api.ListExceptionCases{TenantID: f.tenant, All: true}); len(list) != 3 {
@@ -355,40 +355,41 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 		want       string
 		statements []string
 	}{
-		"a case without its opening":           {"23514 exception_case_opened", []string{caseRow(k)}},
-		"a case whose id is not its key's":     {"23514 exception_case_id", []string{strings.Replace(caseRow(k), "'"+evt.CaseID(f.tenant, k)+"'", "'EC-0'", 1)}},
-		"two cases of one key":                 {"23505 exception_case_pkey", with(opened(k), caseRow(k))},
-		"opened with an assignee":              {"23514 case_event_first", []string{caseRow(k), event(k, 1, "OPENED", "platform", "otto", "LOW", "", ago(10))}},
-		"opened without a severity":            {"23514 case_event_severity", []string{caseRow(k), event(k, 1, "OPENED", "platform", "", "", "", ago(10))}},
-		"first a note":                         {"23514 case_event_first", []string{caseRow(k), event(k, 1, "NOTED", "otto", "", "", "x", ago(10))}},
-		"opened twice":                         {"23514 case_event_first", with(opened(k), event(k, 2, "OPENED", "platform", "", "LOW", "", ago(9)))},
-		"an event skipping a number":           {"23514 case_event_sequence", with(opened(k), event(k, 3, "NOTED", "otto", "", "", "x", ago(9)))},
-		"two events of one number":             {"23505 case_event_pkey", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "x", ago(9)), event(k, 2, "NOTED", "lee", "", "", "y", ago(9)))},
-		"an event after the resolution":        {"23514 case_event_closed", with(opened(k), event(k, 2, "RESOLVED", "platform", "", "", "departed", ago(9)), event(k, 3, "NOTED", "otto", "", "", "x", ago(8)))},
-		"an event after the cancellation":      {"23514 case_event_closed", with(opened(k), event(k, 2, "CANCELLED", "otto", "", "", "error", ago(9)), event(k, 3, "TAKEN", "lee", "lee", "", "", ago(8)))},
-		"dated before the event before it":     {"23514 case_event_time", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "x", ago(11)))},
-		"dated after it was recorded":          {"23514 case_event_not_ahead", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "x", "now() + interval '1 hour'"))},
-		"taken for another":                    {"23514 case_event_take", with(opened(k), event(k, 2, "TAKEN", "otto", "lee", "", "", ago(9)))},
-		"taken by its holder":                  {"23514 case_event_take", with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "TAKEN", "otto", "otto", "", "x", ago(8)))},
-		"taken from another without a reason":  {"23514 case_event_take", with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "TAKEN", "lee", "lee", "", "", ago(8)))},
-		"assigned without a reason":            {"23514 case_event_assign", with(opened(k), event(k, 2, "ASSIGNED", "otto", "lee", "", "", ago(9)))},
-		"assigned to its holder":               {"23514 case_event_assign", with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "ASSIGNED", "lee", "otto", "", "x", ago(8)))},
-		"assigned to no one":                   {"23514 case_event_assign", with(opened(k), event(k, 2, "ASSIGNED", "otto", "", "", "x", ago(9)))},
-		"a note without its text":              {"23514 case_event_text", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "", ago(9)))},
-		"resolved without the fact":            {"23514 case_event_text", with(opened(k), event(k, 2, "RESOLVED", "platform", "", "", "", ago(9)))},
-		"cancelled without a reason":           {"23514 case_event_text", with(opened(k), event(k, 2, "CANCELLED", "otto", "", "", "", ago(9)))},
-		"a note that assigns":                  {"23514 case_event_text", with(opened(k), event(k, 2, "NOTED", "otto", "lee", "", "x", ago(9)))},
-		"a raise that lowers":                  {"23514 case_event_raise", with(opened(k), event(k, 2, "SEVERITY_RAISED", "platform", "", "LOW", "", ago(9)))},
-		"a raise to the same":                  {"23514 case_event_raise", with(opened(k), event(k, 2, "SEVERITY_RAISED", "platform", "", "MEDIUM", "", ago(9)))},
-		"a note with a severity":               {"23514 case_event_severity", with(opened(k), event(k, 2, "NOTED", "otto", "", "HIGH", "x", ago(9)))},
-		"an event of a case that is not there": {"23503 case_event_of", []string{event(k, 1, "OPENED", "platform", "", "LOW", "", ago(10))}},
-		"an event without its actor":           {"23502 ", with(opened(k), event(k, 2, "NOTED", "", "", "", "x", ago(9)))},
-		"a case of another tenant":             {"42501 ", []string{strings.Replace(caseRow(k), "VALUES ($1,", "VALUES ($1 || '-other',", 1)}},
-		"a case changed":                       {"42501 ", with(opened(k), `UPDATE cargo_evt.exception_case SET why='x' WHERE tenant_id=$1`)},
-		"an actor of a tab":                    {"23514 case_event_actor", with(opened(k), event(k, 2, "NOTED", "\t", "", "", "x", ago(9)))},
-		"a reason of a newline":                {"23514 case_event_reason", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "\n", ago(9)))},
-		"an assignee of a tab":                 {"23514 case_event_assignee", with(opened(k), event(k, 2, "ASSIGNED", "otto", "\t", "", "x", ago(9)))},
-		"a house that is no one":               {"23514 exception_case_shipments", []string{strings.Replace(strings.Replace(caseRow(k), "since,entered_at)", "since,entered_at,shipments)", 1), "now(),now())", "now(),now(),ARRAY['SH-1',NULL])", 1)}},
+		"a case without its opening":                  {"23514 exception_case_opened", []string{caseRow(k)}},
+		"a case whose id is not its key's":            {"23514 exception_case_id", []string{strings.Replace(caseRow(k), "'"+evt.CaseID(f.tenant, k)+"'", "'EC-0'", 1)}},
+		"two cases of one key":                        {"23505 exception_case_pkey", with(opened(k), caseRow(k))},
+		"opened with an assignee":                     {"23514 case_event_first", []string{caseRow(k), event(k, 1, "OPENED", "platform", "otto", "LOW", "", ago(10))}},
+		"opened without a severity":                   {"23514 case_event_severity", []string{caseRow(k), event(k, 1, "OPENED", "platform", "", "", "", ago(10))}},
+		"first a note":                                {"23514 case_event_first", []string{caseRow(k), event(k, 1, "NOTED", "otto", "", "", "x", ago(10))}},
+		"opened twice":                                {"23514 case_event_first", with(opened(k), event(k, 2, "OPENED", "platform", "", "LOW", "", ago(9)))},
+		"an event skipping a number":                  {"23514 case_event_sequence", with(opened(k), event(k, 3, "NOTED", "otto", "", "", "x", ago(9)))},
+		"two events of one number":                    {"23505 case_event_pkey", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "x", ago(9)), event(k, 2, "NOTED", "lee", "", "", "y", ago(9)))},
+		"an event after the resolution":               {"23514 case_event_closed", with(opened(k), event(k, 2, "RESOLVED", "platform", "", "", "departed", ago(9)), event(k, 3, "NOTED", "otto", "", "", "x", ago(8)))},
+		"an event after the cancellation":             {"23514 case_event_closed", with(opened(k), event(k, 2, "CANCELLED", "otto", "", "", "error", ago(9)), event(k, 3, "TAKEN", "lee", "lee", "", "", ago(8)))},
+		"dated before the event before it":            {"23514 case_event_time", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "x", ago(11)))},
+		"taken for another":                           {"23514 case_event_take", with(opened(k), event(k, 2, "TAKEN", "otto", "lee", "", "", ago(9)))},
+		"taken by its holder":                         {"23514 case_event_take", with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "TAKEN", "otto", "otto", "", "x", ago(8)))},
+		"taken from another without a reason":         {"23514 case_event_take", with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "TAKEN", "lee", "lee", "", "", ago(8)))},
+		"assigned without a reason":                   {"23514 case_event_assign", with(opened(k), event(k, 2, "ASSIGNED", "otto", "lee", "", "", ago(9)))},
+		"assigned to its holder":                      {"23514 case_event_assign", with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "ASSIGNED", "lee", "otto", "", "x", ago(8)))},
+		"assigned to no one":                          {"23514 case_event_assign", with(opened(k), event(k, 2, "ASSIGNED", "otto", "", "", "x", ago(9)))},
+		"a note without its text":                     {"23514 case_event_text", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "", ago(9)))},
+		"resolved without the fact":                   {"23514 case_event_text", with(opened(k), event(k, 2, "RESOLVED", "platform", "", "", "", ago(9)))},
+		"cancelled without a reason":                  {"23514 case_event_text", with(opened(k), event(k, 2, "CANCELLED", "otto", "", "", "", ago(9)))},
+		"a note that assigns":                         {"23514 case_event_text", with(opened(k), event(k, 2, "NOTED", "otto", "lee", "", "x", ago(9)))},
+		"a raise that lowers":                         {"23514 case_event_raise", with(opened(k), event(k, 2, "SEVERITY_RAISED", "platform", "", "LOW", "", ago(9)))},
+		"a raise to the same":                         {"23514 case_event_raise", with(opened(k), event(k, 2, "SEVERITY_RAISED", "platform", "", "MEDIUM", "", ago(9)))},
+		"a note with a severity":                      {"23514 case_event_severity", with(opened(k), event(k, 2, "NOTED", "otto", "", "HIGH", "x", ago(9)))},
+		"an event of a case that is not there":        {"23503 case_event_of", []string{event(k, 1, "OPENED", "platform", "", "LOW", "", ago(10))}},
+		"an event without its actor":                  {"23502 ", with(opened(k), event(k, 2, "NOTED", "", "", "", "x", ago(9)))},
+		"a case of another tenant":                    {"42501 ", []string{strings.Replace(caseRow(k), "VALUES ($1,", "VALUES ($1 || '-other',", 1)}},
+		"a case changed":                              {"42501 ", with(opened(k), `UPDATE cargo_evt.exception_case SET why='x' WHERE tenant_id=$1`)},
+		"an actor of a tab":                           {"23514 case_event_actor", with(opened(k), event(k, 2, "NOTED", "\t", "", "", "x", ago(9)))},
+		"a reason of a no-break space":                {"23514 case_event_reason", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "\u00a0", ago(9)))},
+		"dated more than a day after it was recorded": {"23514 case_event_not_ahead", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "x", "now() + interval '25 hours'"))},
+		"a reason of a newline":                       {"23514 case_event_reason", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "\n", ago(9)))},
+		"an assignee of a tab":                        {"23514 case_event_assignee", with(opened(k), event(k, 2, "ASSIGNED", "otto", "\t", "", "x", ago(9)))},
+		"a house that is no one":                      {"23514 exception_case_shipments", []string{strings.Replace(strings.Replace(caseRow(k), "since,entered_at)", "since,entered_at,shipments)", 1), "now(),now())", "now(),now(),ARRAY['SH-1',NULL])", 1)}},
 		"a receipt of a case without its revision": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id)
             VALUES ($1,'raw-1',repeat('a',64),'Case','EC-1')`}},
 		"a receipt of evidence with a revision": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
@@ -443,7 +444,7 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 			case 0, 1, 2, 3:
 				e.Reason = "because"
 			case 4:
-				e.Reason = []string{"\t", "\n", " "}[r.Intn(3)] // text the store never writes: both refuse it
+				e.Reason = []string{"\t", "\n", " ", "\u00a0", "\u3000"}[r.Intn(5)] // text the store never writes: both refuse it
 			}
 			if r.Intn(12) == 0 {
 				e.Assignee = "\t"

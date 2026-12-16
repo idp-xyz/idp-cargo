@@ -4,24 +4,30 @@
 --   * a case's id is derived from its tenant and trigger key, and a key has one case;
 --   * its first event is OPENED, with its severity and no assignee, written with it; only the first;
 --   * events are numbered from 1 without gaps; nothing follows RESOLVED or CANCELLED; an event is not dated before the
---     event before it, nor more than the record window's skew (five minutes) after it was recorded;
+--     event before it, nor more than a day after it was recorded (the module's record window is the finer rule);
 --   * TAKEN: the actor takes it for themselves, does not hold it already, and states why when another holds it;
 --     ASSIGNED: to another than who holds it, with the reason; NOTED, RESOLVED and CANCELLED state their text and assign
 --     no one; SEVERITY_RAISED raises the severity; only OPENED and SEVERITY_RAISED state a severity.
 -- The domain holds the same rules (internal/contexts/evt/internal/domain/cases.go); a test feeds both the same events.
+
+-- Text is something other than white space, as the domain reads white space (Go's unicode.IsSpace), whatever the
+-- database's locale.
+CREATE FUNCTION cargo_evt.has_text(t text) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $fn$
+  SELECT t ~ '[^\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'
+$fn$;
 
 CREATE TABLE cargo_evt.exception_case (
  tenant_id text NOT NULL CHECK (length(btrim(tenant_id)) BETWEEN 1 AND 128),
  case_id text NOT NULL,
  trigger_key text NOT NULL CHECK (length(btrim(trigger_key)) BETWEEN 1 AND 400),
  kind text NOT NULL CHECK (kind IN ('OFFLOAD','CAPACITY_CHANGE','EVIDENCE_CONFLICT')),
- role text NOT NULL CHECK (role ~ '\S' AND length(role) <= 64),
+ role text NOT NULL CHECK (cargo_evt.has_text(role) AND length(role) <= 64),
  subject_kind text NOT NULL CHECK (subject_kind IN ('SHIPMENT','CONSOLIDATION')),
  subject_id text NOT NULL CHECK (length(btrim(subject_id)) BETWEEN 1 AND 64),
  consolidation_id text CHECK (length(btrim(consolidation_id)) BETWEEN 1 AND 64),
  shipments text[] NOT NULL DEFAULT '{}' CONSTRAINT exception_case_shipments CHECK (array_position(shipments, NULL) IS NULL),
- why text NOT NULL CHECK (why ~ '\S' AND length(why) <= 1000),
- where_to text NOT NULL CHECK (where_to ~ '\S' AND length(where_to) <= 200),
+ why text NOT NULL CHECK (cargo_evt.has_text(why) AND length(why) <= 1000),
+ where_to text NOT NULL CHECK (cargo_evt.has_text(where_to) AND length(where_to) <= 200),
  since timestamptz NOT NULL,
  entered_at timestamptz NOT NULL,
  PRIMARY KEY (tenant_id, case_id),
@@ -36,16 +42,16 @@ CREATE TABLE cargo_evt.case_event (
  case_id text NOT NULL,
  event_no integer NOT NULL CHECK (event_no >= 1),
  kind text NOT NULL CHECK (kind IN ('OPENED','TAKEN','ASSIGNED','NOTED','SEVERITY_RAISED','RESOLVED','CANCELLED')),
- actor text NOT NULL CONSTRAINT case_event_actor CHECK (actor ~ '\S' AND length(actor) <= 128),
- assignee text CONSTRAINT case_event_assignee CHECK (assignee ~ '\S' AND length(assignee) <= 128),
+ actor text NOT NULL CONSTRAINT case_event_actor CHECK (cargo_evt.has_text(actor) AND length(actor) <= 128),
+ assignee text CONSTRAINT case_event_assignee CHECK (cargo_evt.has_text(assignee) AND length(assignee) <= 128),
  severity text CHECK (severity IN ('LOW','MEDIUM','HIGH')),
- reason text CONSTRAINT case_event_reason CHECK (reason ~ '\S' AND length(reason) <= 1000),
+ reason text CONSTRAINT case_event_reason CHECK (cargo_evt.has_text(reason) AND length(reason) <= 1000),
  at timestamptz NOT NULL,
  entered_at timestamptz NOT NULL,
  PRIMARY KEY (tenant_id, case_id, event_no),
  CONSTRAINT case_event_of FOREIGN KEY (tenant_id, case_id) REFERENCES cargo_evt.exception_case (tenant_id, case_id),
- -- the record window's skew (kernel.RecordWindow): a clock up to five minutes ahead of the server's
- CONSTRAINT case_event_not_ahead CHECK (at <= entered_at + interval '5 minutes'),
+ -- a coarse guard: the module's record window (default five minutes of skew, configurable) is the finer rule
+ CONSTRAINT case_event_not_ahead CHECK (at <= entered_at + interval '1 day'),
  CONSTRAINT case_event_severity CHECK ((severity IS NOT NULL) = (kind IN ('OPENED','SEVERITY_RAISED')))
 );
 

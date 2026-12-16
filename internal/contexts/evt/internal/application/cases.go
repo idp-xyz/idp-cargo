@@ -244,7 +244,7 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 			}
 			reason := fmt.Sprintf("no longer found in %s %s", strings.ToLower(c.ScopeKind), c.ScopeID)
 			if k.Kind == evt.CaseEvidenceConflict {
-				reason = "the sources agree"
+				reason = "the sources agree, or the evidence that disagreed was corrected or retracted"
 			}
 			if err := add(k, evt.CaseEvent{Kind: evt.EventResolved, Actor: s.ActorID, At: maxTime(at, lastAt(k)), Reason: reason}); err != nil {
 				return err
