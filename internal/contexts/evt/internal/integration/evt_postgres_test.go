@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -78,6 +79,15 @@ func (s *sources) ConsolidationFacts(_ context.Context, _, id string) (api.Conso
 		return api.ConsolidationFacts{}, fmt.Errorf("%w: consolidation %s", api.ErrNotFound, id)
 	}
 	return f, nil
+}
+
+func (s *sources) SubjectProfile(ctx context.Context, tenant, kind, id string) (api.Profile, error) {
+	if kind == api.SubjectConsolidation {
+		f, err := s.ConsolidationFacts(ctx, tenant, id)
+		return api.Profile{Mode: f.Mode, CoLoad: f.CoLoad}, err
+	}
+	f, err := s.ShipmentFacts(ctx, tenant, id)
+	return api.Profile{Mode: f.Mode, ServiceScope: f.ServiceScope, CoLoad: f.CoLoad}, err
 }
 
 type allow struct{ deny string }
@@ -287,6 +297,11 @@ func TestEvidenceOnPostgres(t *testing.T) {
 	again.CommandID, again.NewID = "fix-2", "E-4"
 	_, err = f.module.SupersedeEvidence(ctx, again)
 	rejected(t, "evidence corrected twice", err, "EVT_EVIDENCE_SUPERSEDED")
+	// the fact first recorded, entered once more, is refused: its correction stands
+	once := f.record("rec-3", "E-5", 20)
+	once.Document.Reference = "MAIL-E-1"
+	_, err = f.module.RecordEvidence(ctx, once)
+	rejected(t, "a fact corrected since, entered again", err, "EVT_EVIDENCE_RECORDED_BEFORE")
 	// retracted: it was another shipment's
 	gone := api.SupersedeEvidence{CommandID: "gone-1", TenantID: f.tenant, ActorID: "ops-2", EvidenceID: "E-3", Reason: "it was another shipment's",
 		OccurredAt: f.hours(23)}
@@ -300,17 +315,49 @@ func TestEvidenceOnPostgres(t *testing.T) {
 		!list[1].Retracted {
 		t.Fatalf("the retracted evidence stays readable: %+v", list)
 	}
-	// the fact first recorded, entered once more, is refused: its correction stands
-	once := f.record("rec-3", "E-5", 20)
-	once.Document.Reference = "MAIL-E-1"
-	_, err = f.module.RecordEvidence(ctx, once)
-	rejected(t, "a fact corrected since, entered again", err, "EVT_EVIDENCE_RECORDED_BEFORE")
+	// the owner's twenty-seventh decision, 4: nothing stands of the fact any more (its correction was retracted), so it
+	// is recorded anew; entered once more it is that evidence; stated otherwise it is refused; retracted, it is
+	// recorded anew again
+	anew := f.record("rec-4", "E-6", 20)
+	anew.Document.Reference = "MAIL-E-1"
+	if r, err = f.module.RecordEvidence(ctx, anew); err != nil || r.EvidenceID != "E-6" {
+		t.Fatalf("recorded anew after the retraction: %+v %v", r, err)
+	}
+	dup := anew
+	dup.CommandID, dup.EvidenceID = "rec-5", "E-7"
+	if r, err = f.module.RecordEvidence(ctx, dup); err != nil || r.EvidenceID != "E-6" {
+		t.Fatalf("entered once more: %+v %v", r, err)
+	}
+	otherwise := anew
+	otherwise.CommandID, otherwise.EvidenceID, otherwise.Location = "rec-6", "E-8", "JFK"
+	_, err = f.module.RecordEvidence(ctx, otherwise)
+	rejected(t, "the same document and time, stating something else", err, "EVT_EVIDENCE_RECORDED_OTHERWISE")
+	if _, err = f.module.SupersedeEvidence(ctx, api.SupersedeEvidence{CommandID: "gone-3", TenantID: f.tenant, ActorID: "ops-2", EvidenceID: "E-6",
+		Reason: "retracted by mistake, to be entered again", OccurredAt: f.hours(23)}); err != nil {
+		t.Fatal(err)
+	}
+	third := anew
+	third.CommandID, third.EvidenceID = "rec-7", "E-9"
+	if r, err = f.module.RecordEvidence(ctx, third); err != nil || r.EvidenceID != "E-9" {
+		t.Fatalf("recorded anew a second time: %+v %v", r, err)
+	}
+	if m = f.milestone(t, "SH-1", api.DestinationReleased); m.Status != api.StatusAchieved || len(m.Evidence) != 1 || m.Evidence[0].EvidenceID != "E-9" {
+		t.Fatalf("the view after the fact was recorded anew: %+v", m)
+	}
+	// a mistake found ten days after the event: the correction's event time is not held to the seven days
+	late := api.SupersedeEvidence{CommandID: "fix-late", TenantID: f.tenant, ActorID: "ops-2", EvidenceID: "E-9", NewID: "E-10", Reason: "the release was last week's",
+		Correction: &api.Correction{EventAt: time.Now().Add(-10 * 24 * time.Hour), Document: api.Document{Source: "destination agent e-mail", Reference: "MAIL-LATE"}},
+		OccurredAt: f.hours(23)}
+	if r, err = f.module.SupersedeEvidence(ctx, late); err != nil || r.EvidenceID != "E-10" {
+		t.Fatalf("corrected to ten days ago: %+v %v", r, err)
+	}
 	missing := gone
 	missing.CommandID, missing.EvidenceID = "gone-2", "E-0"
 	if _, err = f.module.SupersedeEvidence(ctx, missing); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("evidence that does not exist: %v", err)
 	}
-	if ev := f.events(t); !slices.Equal(ev, []string{api.EvidenceRecorded, api.EvidenceSuperseded, api.EvidenceSuperseded}) {
+	if ev := f.events(t); !slices.Equal(ev, []string{api.EvidenceRecorded, api.EvidenceSuperseded, api.EvidenceSuperseded, api.EvidenceRecorded,
+		api.EvidenceSuperseded, api.EvidenceRecorded, api.EvidenceSuperseded}) {
 		t.Fatalf("events: %v", ev)
 	}
 }
@@ -334,7 +381,7 @@ func TestTheViewsOnPostgres(t *testing.T) {
 			t.Errorf("%s is %s, want %s", code, status[code], want)
 		}
 	}
-	if m := f.milestone(t, "SH-1", api.Departed); m.Derivation != api.Inherited || m.Pieces != 6 || len(m.Evidence) != 1 || m.Evidence[0].ConsolidationID != "C-1" ||
+	if m := f.milestone(t, "SH-1", api.Departed); m.Derivation != api.Inherited || m.Status != api.StatusAchieved || m.TotalPieces != 0 || len(m.Evidence) != 1 || m.Evidence[0].ConsolidationID != "C-1" ||
 		m.Evidence[0].Origin != api.OriginContext || m.Evidence[0].Source != "PHY" {
 		t.Errorf("the departure inherited from C-1: %+v", m)
 	}
@@ -374,7 +421,7 @@ func TestTheViewsOnPostgres(t *testing.T) {
 	}
 	// the ocean shipment that starts at a door and ends at a port
 	s, err := f.module.GetShipmentMilestones(ctx, api.GetShipmentMilestones{TenantID: f.tenant, ShipmentID: "SH-S"})
-	if err != nil || s.Template != api.TemplateOceanLCLExport || len(s.Milestones) != 21 {
+	if err != nil || s.Template != api.TemplateOceanLCLExport || len(s.Milestones) != 22 {
 		t.Fatalf("the ocean shipment's view: %+v %v", s, err)
 	}
 	if a, b := f.milestone(t, "SH-S", api.PickedUp), f.milestone(t, "SH-S", api.Delivered); a.Status != api.StatusPending || !a.Enterable ||
@@ -450,17 +497,36 @@ func TestEvidenceRacesOnPostgres(t *testing.T) {
 	}
 }
 
-// 验收标准 V2.143, 9: the database's rules, by hand.
+// 验收标准 V2.143, 9: the database's rules, by hand: each refused write is one a writer with the application role's
+// rights could try.
 func TestTheEvidenceRulesOfTheDatabase(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	if _, err := f.module.RecordEvidence(ctx, f.record("rec-1", "E-1", 20)); err != nil {
+	if _, err := f.module.RecordEvidence(ctx, f.record("rec-1", "E-1", 20)); err != nil { // of SH-1, released, by MAIL-E-1
 		t.Fatal(err)
 	}
-	evidence := func(id, subject, code, classifier, reference, supersedes string) string {
-		return fmt.Sprintf(`INSERT INTO cargo_evt.evidence (tenant_id,evidence_id,subject_kind,subject_id,code,classifier,event_at,document_source,
-            document_reference,dedup_key,supersedes,recorded_by,recorded_at,entered_at) VALUES ($1,'%s','SHIPMENT','%s','%s','%s',now() - interval '2 hours',
-            'e-mail','%s',encode(sha256('%s'::bytea),'hex'),%s,'raw',now(),now())`, id, subject, code, classifier, reference, id, supersedes)
+	// evidence writes a row of cargo_evt.evidence; set gives columns as SQL
+	evidence := func(id string, set map[string]string) string {
+		cols := map[string]string{"evidence_id": "'" + id + "'", "subject_kind": "'SHIPMENT'", "subject_id": "'SH-1'", "code": "'DESTINATION_RELEASED'",
+			"classifier": "'ACTUAL'", "event_at": "now() - interval '2 hours'", "document_source": "'e-mail'", "document_reference": "'R-" + id + "'",
+			"recorded_by": "'raw'", "recorded_at": "now()", "entered_at": "now()"}
+		for k, v := range set {
+			cols[k] = v
+		}
+		names := slices.Sorted(maps.Keys(cols))
+		values := make([]string, len(names))
+		for i, n := range names {
+			values[i] = cols[n]
+		}
+		return "INSERT INTO cargo_evt.evidence (tenant_id," + strings.Join(names, ",") + ") VALUES ($1," + strings.Join(values, ",") + ")"
+	}
+	corrects := func(id string) map[string]string { return map[string]string{"supersedes": "'" + id + "'"} }
+	with := func(m map[string]string, more ...string) map[string]string {
+		out := maps.Clone(m)
+		for i := 0; i < len(more); i += 2 {
+			out[more[i]] = more[i+1]
+		}
+		return out
 	}
 	supersession := func(id, by, at string) string {
 		return fmt.Sprintf(`INSERT INTO cargo_evt.evidence_supersession (tenant_id,evidence_id,new_evidence_id,reason,superseded_by,superseded_at,entered_at)
@@ -484,7 +550,12 @@ func TestTheEvidenceRulesOfTheDatabase(t *testing.T) {
 		}
 		return ""
 	}
-	good := evidence("E-2", "SH-1", api.DestinationReleased, "ACTUAL", "R-2", "'E-1'")
+	// the fact E-1 states, as a raw writer would state it again
+	same := map[string]string{"event_at": "'" + f.hours(20).Format(time.RFC3339Nano) + "'", "document_source": "'destination agent e-mail'",
+		"document_reference": "'MAIL-E-1'"}
+	// two rows in one statement, each the correction of the other
+	a, b := evidence("E-A", corrects("E-B")), evidence("E-B", corrects("E-A"))
+	each := a + ", " + b[strings.Index(b, " VALUES ")+len(" VALUES "):]
 	for name, tc := range map[string]struct {
 		want       string
 		statements []string
@@ -493,32 +564,54 @@ func TestTheEvidenceRulesOfTheDatabase(t *testing.T) {
 		// trigger (the migrator's attempt, below)
 		"evidence changed":                               {"42501 ", []string{`UPDATE cargo_evt.evidence SET note='x' WHERE tenant_id=$1`}},
 		"evidence deleted":                               {"42501 ", []string{`DELETE FROM cargo_evt.evidence WHERE tenant_id=$1`}},
-		"the same fact twice":                            {"23505 evidence_once", []string{evidence("E-2", "SH-1", api.DestinationReleased, "ACTUAL", "R-2", "NULL"), strings.Replace(evidence("E-3", "SH-1", api.DestinationReleased, "ACTUAL", "R-2", "NULL"), "sha256('E-3'", "sha256('E-2'", 1)}},
-		"a correction with no supersession":              {"23514 evidence_correction", []string{good}},
-		"a supersession naming evidence that names none": {"23514 evidence_correction", []string{evidence("E-2", "SH-1", api.DestinationReleased, "ACTUAL", "R-2", "NULL"), supersession("E-1", "'E-2'", "now()")}},
-		"a correction of another milestone":              {"23514 evidence_correction", []string{evidence("E-2", "SH-1", api.ArrivalNotified, "ACTUAL", "R-2", "'E-1'"), supersession("E-1", "'E-2'", "now()")}},
-		"a correction of another subject":                {"23514 evidence_correction", []string{evidence("E-2", "SH-S", api.DestinationReleased, "ACTUAL", "R-2", "'E-1'"), supersession("E-1", "'E-2'", "now()")}},
-		"a correction as an estimate":                    {"23514 evidence_correction", []string{evidence("E-2", "SH-1", api.DestinationReleased, "ESTIMATED", "R-2", "'E-1'"), supersession("E-1", "'E-2'", "now()")}},
+		"a row of another tenant":                        {"42501 ", []string{strings.Replace(evidence("E-2", nil), "VALUES ($1,", "VALUES ($1 || '-other',", 1)}},
+		"the same fact twice":                            {"23505 evidence_once", []string{evidence("E-2", nil), evidence("E-3", map[string]string{"document_reference": "'R-E-2'"})}},
+		"the fact E-1 states, again":                     {"23505 evidence_once", []string{evidence("E-2", same)}},
+		"a milestone that is not recorded here":          {"23514 evidence_code", []string{evidence("E-2", map[string]string{"code": "'DEPARTED'"})}},
+		"a correction with no supersession":              {"23514 evidence_correction", []string{evidence("E-2", corrects("E-1"))}},
+		"a supersession naming evidence that names none": {"23514 evidence_correction", []string{evidence("E-2", nil), supersession("E-1", "'E-2'", "now()")}},
+		"a correction of another milestone":              {"23514 evidence_correction", []string{evidence("E-2", with(corrects("E-1"), "code", "'ARRIVAL_NOTIFIED'")), supersession("E-1", "'E-2'", "now()")}},
+		"a correction of another subject":                {"23514 evidence_correction", []string{evidence("E-2", with(corrects("E-1"), "subject_id", "'SH-S'")), supersession("E-1", "'E-2'", "now()")}},
+		"a correction as an estimate":                    {"23514 evidence_correction", []string{evidence("E-2", with(corrects("E-1"), "classifier", "'ESTIMATED'")), supersession("E-1", "'E-2'", "now()")}},
+		"a correction recorded at another time than its supersession": {"23514 evidence_correction", []string{evidence("E-2", corrects("E-1")),
+			supersession("E-1", "'E-2'", "now() + interval '1 minute'")}},
+		"a correction and a retraction of one evidence":  {"23514 evidence_correction", []string{evidence("E-2", corrects("E-1")), supersession("E-1", "NULL", "now()")}},
+		"a supersession by the evidence itself":          {"23514 evidence_supersession_another", []string{supersession("E-1", "'E-1'", "now()")}},
 		"a supersession dated before the evidence":       {"23514 evidence_supersession_time", []string{supersession("E-1", "NULL", "now() - interval '3 days'")}},
 		"a supersession of evidence that is not there":   {"23503 evidence_supersession_of", []string{supersession("E-0", "NULL", "now()")}},
-		"evidence that supersedes itself":                {"23514 evidence_supersedes_another", []string{evidence("E-2", "SH-1", api.DestinationReleased, "ACTUAL", "R-2", "'E-2'")}},
-		"a fact that happened, dated after its record":   {"23514 evidence_actual_not_ahead", []string{strings.Replace(evidence("E-2", "SH-1", api.Collected, "ACTUAL", "R-2", "NULL"), "now() - interval '2 hours'", "now() + interval '2 hours'", 1)}},
-		"pieces with no total": {"23514 evidence_pieces", []string{strings.Replace(strings.Replace(evidence("E-2", "SH-1", api.Delivered, "ACTUAL", "R-2", "NULL"),
-			"dedup_key,supersedes", "dedup_key,pieces,supersedes", 1), ",'hex'),NULL", ",'hex'),2,NULL", 1)}},
+		"evidence that corrects itself":                  {"23514 evidence_names_recorded", []string{evidence("E-2", corrects("E-2"))}},
+		"two rows that correct each other":               {"23514 evidence_names_recorded", []string{each, supersession("E-A", "'E-B'", "now()"), supersession("E-B", "'E-A'", "now()")}},
+		"a fact that happened, dated after its record":   {"23514 evidence_actual_not_ahead", []string{evidence("E-2", map[string]string{"event_at": "now() + interval '2 hours'"})}},
+		"pieces with no total":                           {"23514 evidence_pieces", []string{evidence("E-2", map[string]string{"code": "'DELIVERED'", "pieces": "2"})}},
+		"more pieces than the total":                     {"23514 evidence_pieces", []string{evidence("E-2", map[string]string{"code": "'DELIVERED'", "pieces": "7", "total_pieces": "6"})}},
+		"a fact recorded anew while its evidence stands": {"23514 evidence_rerecord", []string{evidence("E-2", with(same, "rerecords", "'E-1'"))}},
+		"another fact recorded as E-1 anew":              {"23514 evidence_rerecord", []string{supersession("E-1", "NULL", "now()"), evidence("E-2", map[string]string{"rerecords": "'E-1'"})}},
+		"a correction that also records anew":            {"23514 evidence_correction_or_rerecord", []string{evidence("E-2", with(same, "rerecords", "'E-1'", "supersedes", "'E-1'"))}},
+		"evidence that records itself anew":              {"23514 evidence_names_recorded", []string{evidence("E-2", map[string]string{"rerecords": "'E-2'"})}},
 	} {
 		if got := raw(tc.statements...); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
 	}
 	// as EVT writes a correction, by hand: accepted; then nothing supersedes E-1 again, and a second correction of it is refused
-	if got := raw(good, supersession("E-1", "'E-2'", "now()")); got != "" {
+	if got := raw(evidence("E-2", corrects("E-1")), supersession("E-1", "'E-2'", "now()")); got != "" {
 		t.Fatalf("a correction with its supersession: %q", got)
 	}
 	if got := raw(supersession("E-1", "NULL", "now()")); got != "23505 evidence_supersession_pkey" {
 		t.Errorf("evidence superseded twice: %q", got)
 	}
-	if got := raw(evidence("E-4", "SH-1", api.DestinationReleased, "ACTUAL", "R-4", "'E-1'")); got != "23505 evidence_corrects_once" {
+	if got := raw(evidence("E-4", corrects("E-1"))); got != "23505 evidence_corrects_once" {
 		t.Errorf("evidence corrected twice: %q", got)
+	}
+	// as EVT records a fact anew, by hand: after E-2 is retracted nothing stands of E-1's fact; once
+	if got := raw(supersession("E-2", "NULL", "now()")); got != "" {
+		t.Fatalf("the correction retracted: %q", got)
+	}
+	if got := raw(evidence("E-5", with(same, "rerecords", "'E-1'"))); got != "" {
+		t.Fatalf("the fact recorded anew: %q", got)
+	}
+	if got := raw(evidence("E-6", with(same, "rerecords", "'E-1'"))); got != "23505 evidence_rerecords_once" && got != "23505 evidence_once" {
+		t.Errorf("the fact recorded anew twice: %q", got)
 	}
 	if got := raw(`UPDATE cargo_evt.evidence_supersession SET reason='x' WHERE tenant_id=$1`); got != "42501 " {
 		t.Errorf("a supersession changed by the application role: %q", got)

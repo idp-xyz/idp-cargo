@@ -2,9 +2,12 @@
 -- Tracking: the evidence an operator records of a shipment or a consolidation that no other context holds (a release at
 -- the destination as the agent reported it, a delivery), with the document that shows it. What the other contexts hold
 -- is read from them at every view and is not copied here. 验收标准_阶段6_跟踪与里程碑.md 六 (V2.143).
---   * evidence is insert-only; the same fact (subject, milestone, classifier, document, event time) is recorded once;
+--   * evidence is insert-only, of a milestone an operator records; the same fact (subject, milestone, classifier,
+--     document, event time) is recorded once, and again only to record anew a fact whose evidence was superseded
+--     (rerecords names that evidence, once);
 --   * evidence is corrected or retracted by a supersession, once; a correction is new evidence that names the evidence
---     it corrects, of the same subject, milestone and classifier, written in the supersession's transaction.
+--     it corrects, which was recorded before it, of the same subject, milestone and classifier, written in the
+--     supersession's transaction at the supersession's business time.
 -- No foreign key leaves cargo_evt: a subject is another context's shipment or consolidation id.
 CREATE SCHEMA IF NOT EXISTS cargo_evt;
 
@@ -13,7 +16,8 @@ CREATE TABLE cargo_evt.evidence (
  evidence_id text NOT NULL CHECK (length(btrim(evidence_id)) BETWEEN 1 AND 64),
  subject_kind text NOT NULL CHECK (subject_kind IN ('SHIPMENT','CONSOLIDATION')),
  subject_id text NOT NULL CHECK (length(btrim(subject_id)) BETWEEN 1 AND 64),
- code text NOT NULL CHECK (code ~ '^[A-Z][A-Z_]{1,39}$'),
+ code text NOT NULL CONSTRAINT evidence_code CHECK (code IN ('PICKED_UP','RECEIVED_FROM_FLIGHT','DEVANNED','DESTINATION_RELEASED',
+   'ARRIVAL_NOTIFIED','COLLECTED','OUT_FOR_DELIVERY','DELIVERED')),
  classifier text NOT NULL CHECK (classifier IN ('ACTUAL','ESTIMATED')),
  event_at timestamptz NOT NULL,
  document_source text NOT NULL CHECK (length(btrim(document_source)) BETWEEN 1 AND 200),
@@ -24,20 +28,26 @@ CREATE TABLE cargo_evt.evidence (
  pieces bigint,
  total_pieces bigint,
  note text CHECK (length(note) BETWEEN 1 AND 1000),
- dedup_key char(64) NOT NULL CHECK (dedup_key ~ '^[0-9a-f]{64}$'),
  supersedes text,
+ rerecords text,
  recorded_by text NOT NULL CHECK (length(btrim(recorded_by)) > 0),
  recorded_at timestamptz NOT NULL,
  entered_at timestamptz NOT NULL,
  PRIMARY KEY (tenant_id, evidence_id),
- CONSTRAINT evidence_once UNIQUE (tenant_id, dedup_key),
  CONSTRAINT evidence_pieces CHECK ((pieces IS NULL) = (total_pieces IS NULL) AND (pieces IS NULL OR (pieces > 0 AND pieces <= total_pieces))),
  CONSTRAINT evidence_actual_not_ahead CHECK (classifier <> 'ACTUAL' OR event_at <= recorded_at),
- CONSTRAINT evidence_supersedes_another CHECK (supersedes IS DISTINCT FROM evidence_id),
- CONSTRAINT evidence_supersedes_evidence FOREIGN KEY (tenant_id, supersedes) REFERENCES cargo_evt.evidence (tenant_id, evidence_id)
+ CONSTRAINT evidence_supersedes_another CHECK (supersedes IS DISTINCT FROM evidence_id AND rerecords IS DISTINCT FROM evidence_id),
+ CONSTRAINT evidence_correction_or_rerecord CHECK (supersedes IS NULL OR rerecords IS NULL),
+ CONSTRAINT evidence_supersedes_evidence FOREIGN KEY (tenant_id, supersedes) REFERENCES cargo_evt.evidence (tenant_id, evidence_id),
+ CONSTRAINT evidence_rerecords_evidence FOREIGN KEY (tenant_id, rerecords) REFERENCES cargo_evt.evidence (tenant_id, evidence_id)
 );
 CREATE INDEX evidence_of_subject ON cargo_evt.evidence (tenant_id, subject_kind, subject_id, evidence_id);
 CREATE UNIQUE INDEX evidence_corrects_once ON cargo_evt.evidence (tenant_id, supersedes) WHERE supersedes IS NOT NULL;
+CREATE UNIQUE INDEX evidence_rerecords_once ON cargo_evt.evidence (tenant_id, rerecords) WHERE rerecords IS NOT NULL;
+-- The same fact once: by its columns, not by a digest the writer computes. A correction (supersedes) is another fact
+-- than the evidence it corrects; a fact recorded anew (rerecords) is told from the superseded evidence it follows.
+CREATE UNIQUE INDEX evidence_once ON cargo_evt.evidence (tenant_id, subject_kind, subject_id, code, classifier, event_at, document_source,
+  document_reference, coalesce(supersedes, ''), coalesce(rerecords, ''));
 
 -- Evidence that no longer stands: corrected by new_evidence_id, or retracted (no new evidence). Once per evidence.
 CREATE TABLE cargo_evt.evidence_supersession (
@@ -74,9 +84,23 @@ CREATE TRIGGER evidence_immutable BEFORE UPDATE OR DELETE ON cargo_evt.evidence 
 CREATE TRIGGER evidence_supersession_immutable BEFORE UPDATE OR DELETE ON cargo_evt.evidence_supersession FOR EACH ROW
   EXECUTE FUNCTION cargo_evt.refuse_change();
 
+-- Evidence names evidence recorded before it: a row that corrects or re-records a row of its own statement is refused,
+-- so that no two rows name each other.
+CREATE FUNCTION cargo_evt.check_names_recorded() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF (NEW.supersedes IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cargo_evt.evidence WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.supersedes))
+     OR (NEW.rerecords IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cargo_evt.evidence WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.rerecords)) THEN
+    RAISE EXCEPTION 'cargo_evt: evidence %/% names evidence that is not recorded', NEW.tenant_id, NEW.evidence_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'evidence_names_recorded';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER evidence_names_recorded BEFORE INSERT ON cargo_evt.evidence FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_names_recorded();
+
 -- At commit: a correction and its supersession are one. Evidence that names the evidence it corrects is the new
 -- evidence of that evidence's supersession, of the same subject, milestone and classifier; a supersession that names new
--- evidence is of evidence that new evidence names; a supersession is not dated before the evidence it supersedes.
+-- evidence is of evidence that new evidence names, recorded at the supersession's business time; a supersession is of
+-- evidence the transaction can see and is not dated before it.
 CREATE FUNCTION cargo_evt.check_supersession() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   old cargo_evt.evidence;
@@ -97,8 +121,8 @@ BEGIN
     SELECT * INTO fresh FROM cargo_evt.evidence WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.new_evidence_id;
   END IF;
   SELECT * INTO old FROM cargo_evt.evidence WHERE tenant_id = s.tenant_id AND evidence_id = s.evidence_id;
-  IF s.evidence_id IS NULL OR s.new_evidence_id IS DISTINCT FROM fresh.evidence_id
-     OR (fresh.evidence_id IS NOT NULL AND (fresh.supersedes IS DISTINCT FROM s.evidence_id
+  IF s.evidence_id IS NULL OR old.evidence_id IS NULL OR s.new_evidence_id IS DISTINCT FROM fresh.evidence_id
+     OR (fresh.evidence_id IS NOT NULL AND (fresh.supersedes IS DISTINCT FROM s.evidence_id OR fresh.recorded_at IS DISTINCT FROM s.superseded_at
        OR (fresh.subject_kind, fresh.subject_id, fresh.code, fresh.classifier) IS DISTINCT FROM (old.subject_kind, old.subject_id, old.code, old.classifier))) THEN
     RAISE EXCEPTION 'cargo_evt: a correction of evidence %/% is new evidence of the same subject, milestone and classifier, written with its supersession',
       NEW.tenant_id, named USING ERRCODE = 'check_violation', CONSTRAINT = 'evidence_correction';
@@ -113,6 +137,27 @@ CREATE CONSTRAINT TRIGGER evidence_correction AFTER INSERT ON cargo_evt.evidence
   FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_supersession();
 CREATE CONSTRAINT TRIGGER evidence_supersession_correction AFTER INSERT ON cargo_evt.evidence_supersession DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_supersession();
+
+-- At commit: evidence that records a fact anew follows superseded evidence of the same fact.
+CREATE FUNCTION cargo_evt.check_rerecord() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  old cargo_evt.evidence;
+BEGIN
+  IF NEW.rerecords IS NULL THEN
+    RETURN NULL;
+  END IF;
+  SELECT * INTO old FROM cargo_evt.evidence WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.rerecords;
+  IF old.evidence_id IS NULL
+     OR NOT EXISTS (SELECT 1 FROM cargo_evt.evidence_supersession WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.rerecords)
+     OR (old.subject_kind, old.subject_id, old.code, old.classifier, old.event_at, old.document_source, old.document_reference)
+        IS DISTINCT FROM (NEW.subject_kind, NEW.subject_id, NEW.code, NEW.classifier, NEW.event_at, NEW.document_source, NEW.document_reference) THEN
+    RAISE EXCEPTION 'cargo_evt: evidence %/% records anew a fact whose evidence was superseded, the same fact', NEW.tenant_id, NEW.evidence_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'evidence_rerecord';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER evidence_rerecord AFTER INSERT ON cargo_evt.evidence DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_rerecord();
 
 DO $rls$
 DECLARE tbl text;

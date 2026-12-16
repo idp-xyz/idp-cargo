@@ -1,8 +1,6 @@
 package domain
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -60,6 +58,8 @@ type Recorded struct {
 	At          time.Time
 	EnteredAt   time.Time
 	Supersedes  string
+	// Rerecords names the retracted evidence that stated the same fact, when this records it again.
+	Rerecords string
 	// SupersededBy, Retracted and the reason are read from the supersession of this evidence, when there is one.
 	SupersededBy    string
 	Retracted       bool
@@ -77,13 +77,14 @@ type Supersession struct {
 	EnteredAt  time.Time
 }
 
-// Subject is what the handler learned of the subject from the other contexts: its template and, for a shipment, its
-// service scope.
+// Subject is what the handler learned of the subject from the other contexts: its template, for a shipment its
+// service scope, and whether its consolidation is a co-loader's.
 type Subject struct {
 	Kind     string
 	ID       string
 	Template Template
 	Scope    string
+	CoLoad   bool
 }
 
 // Record validates evidence an operator records of the subject at the business time at. The code is one its template
@@ -100,7 +101,9 @@ func Record(tenant string, s Subject, in Recorded, by string, at time.Time) (Rec
 		return Recorded{}, fmt.Errorf("%w: %s in %s", ErrNotEnterable, in.Code, s.Template.ID)
 	case s.Kind == SubjectConsolidation && e.Level != LevelConsolidation:
 		return Recorded{}, fmt.Errorf("%w: %s is a shipment's, recorded on the shipment", ErrNotEnterable, in.Code)
-	case s.Kind == SubjectShipment && !e.Applies(s.Scope):
+	case !e.OfKind(s.CoLoad):
+		return Recorded{}, fmt.Errorf("%w: %s does not apply to a consolidation of this kind (the forwarder's own container, or a co-loader's)", ErrNotEnterable, in.Code)
+	case s.Kind == SubjectShipment && !e.Applies(s.Scope, s.CoLoad):
 		return Recorded{}, fmt.Errorf("%w: %s does not apply to a shipment whose service is %s", ErrNotEnterable, in.Code, scopeName(s.Scope))
 	}
 	if in.Classifier == "" {
@@ -124,7 +127,7 @@ func Record(tenant string, s Subject, in Recorded, by string, at time.Time) (Rec
 	}
 	in.TenantID, in.SubjectKind, in.SubjectID, in.By, in.At = tenant, s.Kind, s.ID, by, at.UTC()
 	in.EventAt, in.EnteredAt = in.EventAt.UTC(), time.Time{}
-	in.SupersededBy, in.Retracted, in.SupersedeReason = "", false, ""
+	in.SupersededBy, in.Retracted, in.SupersedeReason, in.Rerecords = "", false, "", ""
 	return in, nil
 }
 
@@ -167,10 +170,18 @@ func Supersede(old Recorded, s Subject, newID string, correction *Recorded, reas
 	return &rec, out, nil
 }
 
-// DedupKey names a recorded fact: the same subject, milestone, classifier, document and event time is one fact,
-// however often it is entered. A correction is another fact than the evidence it corrects, whatever it states.
-func (r Recorded) DedupKey() string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{r.SubjectKind, r.SubjectID, r.Code, r.Classifier, r.Document.Source, r.Document.Reference,
-		r.EventAt.UTC().Format(time.RFC3339Nano), r.Supersedes}, "\x00")))
-	return hex.EncodeToString(sum[:])
+// SameFact reports whether two records are of one fact: the same subject, milestone, classifier, document and event
+// time, however often it is entered. A correction is another fact than the evidence it corrects, whatever it states.
+func (r Recorded) SameFact(o Recorded) bool {
+	return r.SubjectKind == o.SubjectKind && r.SubjectID == o.SubjectID && r.Code == o.Code && r.Classifier == o.Classifier &&
+		r.Document.Source == o.Document.Source && r.Document.Reference == o.Document.Reference && r.EventAt.Equal(o.EventAt) && r.Supersedes == o.Supersedes
 }
+
+// StatesAs reports whether two records of one fact state the same of it: the pieces, the transport, the place and
+// the document's digest. The note is the recorder's own.
+func (r Recorded) StatesAs(o Recorded) bool {
+	return r.Pieces == o.Pieces && r.TotalPieces == o.TotalPieces && r.Transport == o.Transport && r.Location == o.Location && r.Document.SHA256 == o.Document.SHA256
+}
+
+// Stands reports whether the evidence was neither corrected nor retracted.
+func (r Recorded) Stands() bool { return r.SupersededBy == "" && !r.Retracted }

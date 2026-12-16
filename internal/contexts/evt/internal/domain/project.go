@@ -19,6 +19,7 @@ type Item struct {
 	Location    string
 	Pieces      int64
 	TotalPieces int64
+	Part        string // the part of the whole the pieces are of; see parts
 	EvidenceID  string
 	By          string
 	DocumentSHA string
@@ -36,10 +37,17 @@ type InConsolidation struct {
 }
 
 // FromRecorded makes an item of recorded evidence.
+// A record that states pieces is a part of its own (a delivery of 4 of 6, another of 2): two records add up, also
+// when they are dated the same instant or name the same truck. A part entered twice from two documents counts twice
+// until one is retracted.
 func FromRecorded(r Recorded) Item {
-	return Item{Origin: OriginOperator, Source: r.Document.Source, Reference: r.Document.Reference, Code: r.Code, Classifier: r.Classifier,
+	i := Item{Origin: OriginOperator, Source: r.Document.Source, Reference: r.Document.Reference, Code: r.Code, Classifier: r.Classifier,
 		EventAt: r.EventAt.UTC(), RecordedAt: r.At.UTC(), Transport: r.Transport, Location: r.Location, Pieces: r.Pieces, TotalPieces: r.TotalPieces,
 		EvidenceID: r.ID, By: r.By, DocumentSHA: r.Document.SHA256, Note: r.Note}
+	if r.TotalPieces > 0 {
+		i.Part = "evidence " + r.ID
+	}
+	return i
 }
 
 // order sorts evidence in the one order every view lists it in, whatever order it came in: by event time, then by
@@ -47,7 +55,7 @@ func FromRecorded(r Recorded) Item {
 func order(a, b Item) int {
 	return cmp.Or(a.EventAt.Compare(b.EventAt), cmp.Compare(a.Origin, b.Origin), cmp.Compare(a.Source, b.Source), cmp.Compare(a.Reference, b.Reference),
 		cmp.Compare(a.EvidenceID, b.EvidenceID), cmp.Compare(a.Classifier, b.Classifier), cmp.Compare(a.Transport, b.Transport),
-		a.RecordedAt.Compare(b.RecordedAt), cmp.Compare(a.Pieces, b.Pieces), cmp.Compare(a.TotalPieces, b.TotalPieces))
+		a.RecordedAt.Compare(b.RecordedAt), cmp.Compare(a.Pieces, b.Pieces), cmp.Compare(a.TotalPieces, b.TotalPieces), cmp.Compare(a.Part, b.Part))
 }
 
 // latest is the item of the classifier recorded last (the plan or the estimate in force): by the time it was recorded,
@@ -66,53 +74,89 @@ func latest(items []Item, classifier string) (Item, bool) {
 	return out, found
 }
 
-// pieces adds up what actual evidence says of pieces: by event, the most any evidence states for it; the total is the
-// largest stated. stated is false when no evidence states pieces: the milestone is then whole. disagree
-// says two different sources state different pieces of the same total for one flight or voyage.
-func pieces(actual []Item) (got, total int64, stated, disagree bool) {
-	// one event is one flight or voyage, whoever reports it; evidence that names none (a delivery in two parts) is one
-	// event per time it happened
-	type key struct {
-		transport string
-		at        time.Time
+// event is what several pieces of evidence can be of at once: for evidence that states pieces, its part on its flight
+// or voyage (where it names no part: the flight or voyage; where it names neither: the time it happened); for evidence
+// that states none, the flight or voyage, or the milestone itself.
+type event struct {
+	whole     bool
+	part      string
+	transport string
+	at        time.Time
+}
+
+func eventOf(i Item) event {
+	switch {
+	case i.TotalPieces == 0:
+		return event{whole: true, transport: i.Transport}
+	case i.Part != "":
+		return event{part: i.Part, transport: i.Transport}
+	case i.Transport != "":
+		return event{transport: i.Transport}
 	}
-	most := map[key]Item{}
+	return event{at: i.EventAt}
+}
+
+// source is who says it: a context, or the source an operator's document names.
+type source struct{ origin, name string }
+
+// pieces adds up what actual evidence says of pieces. Of one event each source counts once, with the most it states,
+// and the event counts the most any source states; events add up, to the total at most, which is the largest stated.
+// stated is false when no evidence states pieces: the milestone is then whole. disagree says two sources state
+// different pieces of the same total for one event.
+func pieces(actual []Item) (got, total int64, stated, disagree bool) {
+	type count struct{ pieces, total int64 }
+	said := map[event]map[source]count{}
 	for _, i := range actual {
 		if i.TotalPieces == 0 {
 			continue
 		}
 		stated = true
 		total = max(total, i.TotalPieces)
-		k := key{transport: i.Transport}
-		if i.Transport == "" {
-			k.at = i.EventAt
+		k, s := eventOf(i), source{i.Origin, i.Source}
+		if said[k] == nil {
+			said[k] = map[source]count{}
 		}
-		if m, ok := most[k]; ok {
-			if m.TotalPieces == i.TotalPieces && m.Pieces != i.Pieces && (m.Origin != i.Origin || m.Source != i.Source) {
-				disagree = true
-			}
-			if i.Pieces <= m.Pieces {
-				continue
-			}
+		if c, seen := said[k][s]; !seen || i.Pieces > c.pieces || (i.Pieces == c.pieces && i.TotalPieces > c.total) {
+			said[k][s] = count{i.Pieces, i.TotalPieces}
 		}
-		most[k] = i
 	}
-	for _, m := range most {
-		got += m.Pieces
+	for _, sources := range said {
+		var most int64
+		for s, c := range sources {
+			most = max(most, c.pieces)
+			for o, d := range sources {
+				if s != o && c.total == d.total && c.pieces != d.pieces {
+					disagree = true
+				}
+			}
+		}
+		got += most
 	}
 	return min(got, total), total, stated, disagree
 }
 
-// timesDisagree reports whether two different sources state different times for one event that each says happened
-// whole: the same flight or voyage, or, of evidence that names none, the milestone itself. Evidence that states pieces
-// is of a part, and parts happen at their own times.
+// timesDisagree reports whether two different sources state different times for one event. A source that reports
+// twice does not disagree with itself: its earliest time is taken. Parts that are not one event (two deliveries, two
+// loads) happen at their own times.
 func timesDisagree(actual []Item) bool {
-	for n, a := range actual {
-		for _, b := range actual[n+1:] {
-			if a.TotalPieces == 0 && b.TotalPieces == 0 && a.Transport == b.Transport && (a.Origin != b.Origin || a.Source != b.Source) &&
-				!a.EventAt.Equal(b.EventAt) {
+	first := map[event]map[source]time.Time{}
+	for _, i := range actual {
+		k, s := eventOf(i), source{i.Origin, i.Source}
+		if first[k] == nil {
+			first[k] = map[source]time.Time{}
+		}
+		if t, seen := first[k][s]; !seen || i.EventAt.Before(t) {
+			first[k][s] = i.EventAt
+		}
+	}
+	for _, sources := range first {
+		var at time.Time
+		n := 0
+		for _, t := range sources {
+			if n > 0 && !t.Equal(at) {
 				return true
 			}
+			at, n = t, n+1
 		}
 	}
 	return false
@@ -141,7 +185,7 @@ func of(items []Item, code string) []Item {
 
 func view(i Item, consolidation string) Evidence {
 	return Evidence{Code: i.Code, Origin: i.Origin, Source: i.Source, Reference: i.Reference, Classifier: i.Classifier, EventAt: i.EventAt, RecordedAt: i.RecordedAt,
-		Transport: i.Transport, Location: i.Location, Pieces: i.Pieces, TotalPieces: i.TotalPieces, EvidenceID: i.EvidenceID, By: i.By,
+		Transport: i.Transport, Location: i.Location, Pieces: i.Pieces, TotalPieces: i.TotalPieces, Part: i.Part, EvidenceID: i.EvidenceID, By: i.By,
 		DocumentSHA: i.DocumentSHA, Note: i.Note, ConsolidationID: consolidation}
 }
 
@@ -177,21 +221,35 @@ func entry(m Milestone, own []Item) Milestone {
 	return m
 }
 
-// ProjectConsolidation is a consolidation's milestones: the entries of its level, from its own evidence.
-func ProjectConsolidation(t Template, items []Item) []Milestone {
+// ProjectConsolidation is a consolidation's milestones: the entries of its level, from its own evidence. An entry
+// that does not apply to a consolidation of its kind (coLoad: a co-loader's) is NOT_APPLICABLE and lists nothing.
+func ProjectConsolidation(t Template, coLoad bool, items []Item) []Milestone {
 	var out []Milestone
 	for n, e := range t.Entries {
 		if e.Level != LevelConsolidation {
 			continue
 		}
-		own := of(items, e.Code)
 		m := Milestone{Code: e.Code, Sequence: n + 1, Group: e.Group, Level: e.Level, Enterable: e.Enterable}
+		if !e.OfKind(coLoad) {
+			m.Status, m.Enterable = StatusNotApplicable, false
+			out = append(out, m)
+			continue
+		}
+		own := of(items, e.Code)
 		for _, i := range own {
 			m.Evidence = append(m.Evidence, view(i, ""))
 		}
 		out = append(out, entry(m, own))
 	}
 	return out
+}
+
+// Of is the shipment a view is of: its service scope, whether its consolidation is a co-loader's, and the milestones
+// counted for the shipment itself.
+type Of struct {
+	Scope   string
+	CoLoad  bool
+	Counted []string
 }
 
 // ProjectShipment is a shipment's milestones: every entry of the template, in its order.
@@ -207,20 +265,25 @@ func ProjectConsolidation(t Template, items []Item) []Milestone {
 //   - that a milestone of the consolidation's loads happened (Physical), from a consolidation the shipment has pieces
 //     loaded in: the one it is in now, and one it has left for what happened while it was in it. A house left in the
 //     warehouse did not depart with the flight;
-//   - of a milestone counted for the shipment itself (counted), nothing that says it happened: the shipment's own
+//   - of a milestone counted for the shipment itself (Counted), nothing that says it happened: the shipment's own
 //     facts say how far it is, also when they say nothing yet.
+//
+// Inherited evidence that states pieces (18 of the consolidation's 30 received from the flight) is of the
+// consolidation's pieces: nobody says whose they are, so the shipment's entry waits until they add up to the whole,
+// and is then achieved, without pieces of its own.
 //
 // The evidence used is listed, the consolidation's beside the shipment's own. Two different sources that state
 // different pieces, or different times, for one event disagree: Conflict.
 //
-// An entry that does not apply to the shipment's service scope is NOT_APPLICABLE and lists nothing.
-func ProjectShipment(t Template, scope string, counted []string, own []Item, consols []InConsolidation) []Milestone {
+// An entry that does not apply to the shipment's service scope, or to a consolidation of its kind, is NOT_APPLICABLE
+// and lists nothing.
+func ProjectShipment(t Template, s Of, own []Item, consols []InConsolidation) []Milestone {
 	consols = slices.Clone(consols)
 	slices.SortFunc(consols, func(a, b InConsolidation) int { return cmp.Or(a.From.Compare(b.From), cmp.Compare(a.ID, b.ID)) })
 	var out []Milestone
 	for n, e := range t.Entries {
 		m := Milestone{Code: e.Code, Sequence: n + 1, Group: e.Group, Level: e.Level, Enterable: e.Enterable, Derivation: Direct}
-		if !e.Applies(scope) {
+		if !e.Applies(s.Scope, s.CoLoad) {
 			m.Status, m.Derivation, m.Enterable = StatusNotApplicable, "", false
 			out = append(out, m)
 			continue
@@ -233,6 +296,7 @@ func ProjectShipment(t Template, scope string, counted []string, own []Item, con
 			out = append(out, entry(m, mine))
 			continue
 		}
+		counted := slices.Contains(s.Counted, e.Code)
 		var inherited []Item
 		for _, c := range consols {
 			for _, i := range of(c.Items, e.Code) {
@@ -240,7 +304,7 @@ func ProjectShipment(t Template, scope string, counted []string, own []Item, con
 				take := now
 				if i.Classifier == Actual && e.Physical {
 					during := !i.EventAt.Before(c.From) && i.EventAt.Before(c.Until)
-					take = (now || during) && c.Loaded && !slices.Contains(counted, e.Code)
+					take = (now || during) && c.Loaded && !counted
 				}
 				if take {
 					inherited = append(inherited, i)
@@ -254,11 +318,20 @@ func ProjectShipment(t Template, scope string, counted []string, own []Item, con
 			// own plan or estimate, where it has one, is kept beside it
 			m.Derivation = Inherited
 			m = entry(m, append(slices.Clone(inherited), only(mine, Planned)...))
+			if m.TotalPieces > 0 { // the consolidation's pieces, not the shipment's
+				if m.Pieces < m.TotalPieces {
+					m.Status, m.Actual = StatusPending, nil
+					if m.Estimated != nil {
+						m.Status = StatusEstimated
+					}
+				}
+				m.Pieces, m.TotalPieces = 0, 0
+			}
 			if est, ok := latest(mine, Estimated); ok && m.Actual == nil {
 				m.Estimated = at(est, true)
 				m.Status = StatusEstimated
 			}
-			if (len(inherited) == 0 && len(mine) > 0) || slices.Contains(counted, e.Code) {
+			if (len(inherited) == 0 && len(mine) > 0) || counted {
 				m.Derivation = Direct
 			}
 			out = append(out, m)

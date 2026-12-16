@@ -44,7 +44,7 @@ func (q Queries) standing(ctx context.Context, tenant, kind, subject string) ([]
 	}
 	var out []evt.Item
 	for _, r := range recorded {
-		if r.SupersededBy == "" && !r.Retracted {
+		if r.Stands() {
 			out = append(out, evt.FromRecorded(r))
 		}
 	}
@@ -56,7 +56,7 @@ func items(facts []api.Fact) []evt.Item {
 	out := make([]evt.Item, len(facts))
 	for i, f := range facts {
 		out[i] = evt.Item{Origin: evt.OriginContext, Source: f.Source, Reference: f.Reference, Code: f.Code, Classifier: f.Classifier, EventAt: f.At.UTC(),
-			RecordedAt: f.RecordedAt.UTC(), Transport: f.Transport, Location: f.Location, Pieces: f.Pieces, TotalPieces: f.TotalPieces}
+			RecordedAt: f.RecordedAt.UTC(), Transport: f.Transport, Location: f.Location, Pieces: f.Pieces, TotalPieces: f.TotalPieces, Part: f.Part}
 	}
 	return out
 }
@@ -110,7 +110,8 @@ func (q Queries) ShipmentMilestones(ctx context.Context, tenant, id string) (api
 			Items: facts[a.ConsolidationID]})
 	}
 	return api.MilestoneView{TenantID: tenant, SubjectKind: api.SubjectShipment, SubjectID: id, Template: t.ID, Mode: f.Mode, ServiceScope: f.ServiceScope,
-		Milestones: Milestones(evt.ProjectShipment(t, f.ServiceScope, f.Counted, own, consols))}, nil
+		CoLoad:     f.CoLoad,
+		Milestones: Milestones(evt.ProjectShipment(t, evt.Of{Scope: f.ServiceScope, CoLoad: f.CoLoad, Counted: f.Counted}, own, consols))}, nil
 }
 
 // ConsolidationMilestones is a consolidation's view.
@@ -131,7 +132,8 @@ func (q Queries) ConsolidationMilestones(ctx context.Context, tenant, id string)
 		return api.MilestoneView{}, err
 	}
 	return api.MilestoneView{TenantID: tenant, SubjectKind: api.SubjectConsolidation, SubjectID: id, Template: t.ID, Mode: f.Mode,
-		Milestones: Milestones(evt.ProjectConsolidation(t, append(own, items(f.Facts)...)))}, nil
+		CoLoad:     f.CoLoad,
+		Milestones: Milestones(evt.ProjectConsolidation(t, f.CoLoad, append(own, items(f.Facts)...)))}, nil
 }
 
 // EvidenceOf lists everything recorded here of a subject, superseded evidence included, in the order it was recorded.

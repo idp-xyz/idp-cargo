@@ -42,7 +42,7 @@ const (
 	Screened             = "SCREENED"               // air; PHY
 	Attached             = "ATTACHED"               // to its consolidation; PHY
 	BuiltUp              = "BUILT_UP"               // air, consolidation: its ULDs completed or its loose cargo tendered; PHY
-	HandedOver           = "HANDED_OVER"            // air, consolidation: to the airline; PHY
+	HandedOver           = "HANDED_OVER"            // consolidation: to the airline (air), to the co-loader's CFS (a sea co-load); PHY
 	Accepted             = "ACCEPTED"               // air, consolidation: RCS; PHY carrier evidence
 	Manifested           = "MANIFESTED"             // air, consolidation: MAN; PHY carrier evidence
 	EmptyPickedUp        = "EMPTY_PICKED_UP"        // sea, consolidation; SEA's container events
@@ -110,6 +110,7 @@ type Evidence struct {
 	Location    string `json:",omitempty"`
 	Pieces      int64  `json:",omitempty"`
 	TotalPieces int64  `json:",omitempty"`
+	Part        string `json:",omitempty"` // the part of the whole the pieces are of: a load, a receipt line, a recorded delivery
 	EvidenceID  string `json:",omitempty"`
 	By          string `json:",omitempty"`
 	DocumentSHA string `json:",omitempty"`
@@ -139,8 +140,8 @@ type Milestone struct {
 	// Pieces and TotalPieces are given when the evidence is of pieces: fewer than the total is PARTIALLY_ACHIEVED.
 	Pieces      int64 `json:",omitempty"`
 	TotalPieces int64 `json:",omitempty"`
-	// Conflict says the evidence disagrees on the pieces (two sources for the same flight or voyage, or the
-	// consolidation's against the shipment's own): every piece of evidence is listed, none is hidden.
+	// Conflict says two different sources disagree on one event: on the pieces of one part, or on when it happened.
+	// Every piece of evidence is listed, none is hidden.
 	Conflict bool       `json:",omitempty"`
 	Evidence []Evidence `json:",omitempty"`
 }

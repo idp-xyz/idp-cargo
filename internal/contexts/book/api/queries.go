@@ -73,6 +73,15 @@ type CapacityLineView struct {
 	CarrierReference string
 }
 
+// StatedReference is a reference the carrier stated, in a booking's view: with the business time of the answer that
+// first stated it and when BOOK recorded that answer (since V2.143, for the milestones).
+type StatedReference struct {
+	Type       string
+	Value      string
+	StatedAt   time.Time `json:",omitzero"`
+	RecordedAt time.Time `json:",omitzero"`
+}
+
 // CapacityVersion is an immutable capacity version.
 type CapacityVersion struct {
 	Version         int
@@ -111,9 +120,9 @@ type CarrierBooking struct {
 	// schedule first confirmed.
 	CapacityHistory      []CapacityVersion `json:",omitempty"`
 	SupersededCapacity   []int
-	References           []CarrierReference // live ones
-	MAWBNumber           string             // the live MAWB_NUMBER reference of an AIR_CONSOL booking
-	MAWBSharedWith       []string           // the other live bookings sharing it, by id (V2.127; 八.6b 2)
+	References           []StatedReference // live ones
+	MAWBNumber           string            // the live MAWB_NUMBER reference of an AIR_CONSOL booking
+	MAWBSharedWith       []string          // the other live bookings sharing it, by id (V2.127; 八.6b 2)
 	ConfirmationLevel    string
 	AwaitingCarrierSince time.Time // when the pending request or cancellation was sent; zero when nothing is pending
 	// LastChangedAt (V2.134) is the business time of the booking's latest change, which a command's is not before.

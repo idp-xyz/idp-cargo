@@ -54,7 +54,7 @@ const (
 	Screened             = "SCREENED"               // air; PHY
 	Attached             = "ATTACHED"               // to its consolidation; PHY
 	BuiltUp              = "BUILT_UP"               // air, consolidation: its ULDs completed or its loose cargo tendered; PHY
-	HandedOver           = "HANDED_OVER"            // air, consolidation: to the airline; PHY
+	HandedOver           = "HANDED_OVER"            // consolidation: to the airline (air), to the co-loader's CFS (a sea co-load); PHY
 	Accepted             = "ACCEPTED"               // air, consolidation: RCS; PHY carrier evidence
 	Manifested           = "MANIFESTED"             // air, consolidation: MAN; PHY carrier evidence
 	EmptyPickedUp        = "EMPTY_PICKED_UP"        // sea, consolidation; SEA's container events
@@ -122,6 +122,9 @@ type Fact struct {
 	Location    string `json:",omitempty"`
 	Pieces      int64  `json:",omitempty"`
 	TotalPieces int64  `json:",omitempty"`
+	// Part names the part of the whole a fact with pieces is of (a load of the consolidation, a receipt line): facts of
+	// one part on one flight or voyage, from whatever source, are one event and count once; parts add up.
+	Part string `json:",omitempty"`
 }
 
 // Attachment is an interval during which a shipment was in a consolidation; Until is zero while it is. Loaded says the
@@ -140,8 +143,11 @@ type ShipmentFacts struct {
 	Mode         string // ModeAir or ModeSea
 	ServiceScope string // DoorToDoor ... PortToPort; empty when the order states none: both ends as at a port
 	Packs        int64
-	Attachments  []Attachment
-	Facts        []Fact
+	// CoLoad says the consolidation the shipment is in is a co-loader's (the forwarder has no container of its own):
+	// the container milestones do not apply, and the tender to the co-loader's CFS does.
+	CoLoad      bool `json:",omitempty"`
+	Attachments []Attachment
+	Facts       []Fact
 	// Counted are the milestones of a consolidation that the contexts count for this shipment itself (an air
 	// shipment's pieces departed and arrived, by flight): its own facts say how far it is, also when they say nothing
 	// yet, and the consolidation's evidence that it happened is not the shipment's.
@@ -152,8 +158,16 @@ type ShipmentFacts struct {
 type ConsolidationFacts struct {
 	ConsolidationID string
 	Mode            string
+	CoLoad          bool     `json:",omitempty"` // a co-loader's consolidation: see ShipmentFacts.CoLoad
 	Shipments       []string // the houses in it now
 	Facts           []Fact
+}
+
+// Profile is what decides a subject's template and which of its entries apply.
+type Profile struct {
+	Mode         string
+	ServiceScope string // of a shipment
+	CoLoad       bool
 }
 
 // Sources gives EVT what the other contexts hold of a subject; the platform implements it. An unknown subject is
@@ -161,6 +175,8 @@ type ConsolidationFacts struct {
 type Sources interface {
 	ShipmentFacts(ctx context.Context, tenantID, shipmentID string) (ShipmentFacts, error)
 	ConsolidationFacts(ctx context.Context, tenantID, consolidationID string) (ConsolidationFacts, error)
+	// SubjectProfile answers a subject's profile alone, for a command: the facts are not read.
+	SubjectProfile(ctx context.Context, tenantID, subjectKind, subjectID string) (Profile, error)
 }
 
 // Document is the document that shows a recorded fact: where it came from, its reference and, where there is a file,
@@ -174,7 +190,10 @@ type Document struct {
 // RecordEvidence records a fact no context holds, of a shipment or a consolidation, with the document that shows it.
 // The subject must exist; the code must be one its template lets an operator record; EventAt is when the fact
 // happened, within the record window before the time it is recorded (T1) and not after OccurredAt. The same fact
-// recorded again (subject, code, document, event time) is answered with the evidence recorded first.
+// recorded again (subject, code, classifier, document, event time) is answered with the evidence recorded first when
+// it states the same (pieces, transport, location, the document's digest), and refused when it states otherwise:
+// that evidence is to be corrected. A fact whose evidence was corrected is not recorded again as it was: the
+// correction stands. A fact whose evidence was retracted may be recorded again (the owner's twenty-seventh decision).
 type RecordEvidence struct {
 	CommandID   string
 	TenantID    string
@@ -196,7 +215,9 @@ type RecordEvidence struct {
 
 // SupersedeEvidence corrects recorded evidence (Correction states the fact as it should read: its event time, pieces,
 // transport, location and document) or, with Correction nil, retracts it. Reason is required. The superseded evidence
-// stays readable and leaves every view; evidence is superseded once.
+// stays readable and leaves every view; evidence is superseded once. A correction's event time is not held to the
+// record window: evidence recorded in time may be corrected whenever the mistake is found (the owner's twenty-seventh
+// decision).
 type SupersedeEvidence struct {
 	CommandID  string
 	TenantID   string
@@ -245,6 +266,7 @@ type Evidence struct {
 	Location    string `json:",omitempty"`
 	Pieces      int64  `json:",omitempty"`
 	TotalPieces int64  `json:",omitempty"`
+	Part        string `json:",omitempty"` // the part of the whole the pieces are of: a load, a receipt line, a recorded delivery
 	EvidenceID  string `json:",omitempty"`
 	By          string `json:",omitempty"`
 	DocumentSHA string `json:",omitempty"`
@@ -274,8 +296,8 @@ type Milestone struct {
 	// Pieces and TotalPieces are given when the evidence is of pieces: fewer than the total is PARTIALLY_ACHIEVED.
 	Pieces      int64 `json:",omitempty"`
 	TotalPieces int64 `json:",omitempty"`
-	// Conflict says the evidence disagrees on the pieces (two sources for the same flight or voyage, or the
-	// consolidation's against the shipment's own): every piece of evidence is listed, none is hidden.
+	// Conflict says two different sources disagree on one event: on the pieces of one part, or on when it happened.
+	// Every piece of evidence is listed, none is hidden.
 	Conflict bool       `json:",omitempty"`
 	Evidence []Evidence `json:",omitempty"`
 }
@@ -288,6 +310,7 @@ type MilestoneView struct {
 	Template     string
 	Mode         string
 	ServiceScope string `json:",omitempty"`
+	CoLoad       bool   `json:",omitempty"` // a co-loader's consolidation: the container milestones do not apply
 	Milestones   []Milestone
 }
 

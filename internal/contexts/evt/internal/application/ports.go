@@ -27,9 +27,10 @@ var (
 	ErrUnknownSubject      = errors.New("evt application: EVT_SUBJECT_UNKNOWN: no context knows the shipment or consolidation")
 	ErrUnknownEvidence     = errors.New("evt application: no such evidence")
 	ErrNoTemplate          = errors.New("evt application: EVT_NO_TEMPLATE: no milestone template for the subject's transport mode")
-	ErrRecordedBefore      = errors.New("evt application: EVT_EVIDENCE_RECORDED_BEFORE: the same fact was recorded before and corrected or retracted since")
+	ErrRecordedBefore      = errors.New("evt application: EVT_EVIDENCE_RECORDED_BEFORE: the same fact was recorded before and corrected since: the correction stands")
 	ErrDuplicateID         = errors.New("evt application: the evidence id is taken")
-	ErrRecordedMeanwhile   = errors.New("evt application: the same fact was recorded by another command meanwhile; send the command again to be answered with it")
+	ErrRecordedOtherwise   = errors.New("evt application: EVT_EVIDENCE_RECORDED_OTHERWISE: the same fact is recorded already and states something else; correct that evidence")
+	ErrWrittenMeanwhile    = errors.New("evt application: another command wrote the same meanwhile; send the command again to be answered with it")
 )
 
 // Scope is the verified caller of a command.
@@ -53,7 +54,7 @@ type TxRunner interface {
 // ErrDuplicateID or evt.ErrSuperseded when the row is there already.
 type EvidenceStore interface {
 	Get(ctx context.Context, tenant, id string) (evt.Recorded, bool, error)
-	ByDedupKey(ctx context.Context, tenant, key string) (evt.Recorded, bool, error)
+	Stating(ctx context.Context, r evt.Recorded) ([]evt.Recorded, error)
 	OfSubject(ctx context.Context, tenant, kind, subject string) ([]evt.Recorded, error)
 	Insert(ctx context.Context, r evt.Recorded) error
 	Supersede(ctx context.Context, s evt.Supersession) error
@@ -154,30 +155,21 @@ func (d Deps) entered(ctx context.Context, s Scope, action, kind, subject string
 	return now, nil
 }
 
-// subject asks the other contexts for the subject: its template and, for a shipment, its service scope.
+// subject asks the other contexts for the subject: its template, for a shipment its service scope, and whether its
+// consolidation is a co-loader's.
 func (d Deps) subject(ctx context.Context, tenant, kind, id string) (evt.Subject, error) {
-	var mode, scope string
-	switch kind {
-	case api.SubjectShipment:
-		f, err := d.Sources.ShipmentFacts(ctx, tenant, id)
-		if err != nil {
-			return evt.Subject{}, unknown(err, kind, id)
-		}
-		mode, scope = f.Mode, f.ServiceScope
-	case api.SubjectConsolidation:
-		f, err := d.Sources.ConsolidationFacts(ctx, tenant, id)
-		if err != nil {
-			return evt.Subject{}, unknown(err, kind, id)
-		}
-		mode = f.Mode
-	default:
+	if kind != api.SubjectShipment && kind != api.SubjectConsolidation {
 		return evt.Subject{}, fmt.Errorf("%w: subject kind %q", evt.ErrInvalidEvidence, kind)
 	}
-	t, ok := evt.TemplateOf(mode)
-	if !ok {
-		return evt.Subject{}, fmt.Errorf("%w: %s %s is %q", ErrNoTemplate, kind, id, mode)
+	p, err := d.Sources.SubjectProfile(ctx, tenant, kind, id)
+	if err != nil {
+		return evt.Subject{}, unknown(err, kind, id)
 	}
-	return evt.Subject{Kind: kind, ID: id, Template: t, Scope: scope}, nil
+	t, ok := evt.TemplateOf(p.Mode)
+	if !ok {
+		return evt.Subject{}, fmt.Errorf("%w: %s %s is %q", ErrNoTemplate, kind, id, p.Mode)
+	}
+	return evt.Subject{Kind: kind, ID: id, Template: t, Scope: p.ServiceScope, CoLoad: p.CoLoad}, nil
 }
 
 func unknown(err error, kind, id string) error {
@@ -217,9 +209,27 @@ func (d Deps) commit(ctx context.Context, s Scope, commandID, hash string, write
 	return result, err
 }
 
-// Record records evidence of a subject. The same fact recorded before is answered with the evidence recorded first,
-// and nothing is written but the receipt; when that evidence was corrected or retracted since, the entry is refused:
-// the correction stands.
+// replaced reports whether evidence that does not stand has evidence standing in its place: its correction, or the
+// correction of that. Retracted evidence, and evidence whose corrections ended in a retraction, has none.
+func (d Deps) replaced(ctx context.Context, r evt.Recorded) (bool, error) {
+	for range 1000 {
+		if r.SupersededBy == "" {
+			return r.Stands(), nil
+		}
+		next, found, err := d.Evidence.Get(ctx, r.TenantID, r.SupersededBy)
+		if err != nil || !found {
+			return false, err
+		}
+		r = next
+	}
+	return true, nil
+}
+
+// Record records evidence of a subject. The same fact recorded before is answered with the evidence recorded first
+// when it states the same, and nothing is written but the receipt; when it states otherwise the entry is refused: that
+// evidence is to be corrected. When the evidence of the fact was corrected the entry is refused too: the correction
+// stands. When it was retracted, or its corrections were, the fact is recorded anew (the owner's twenty-seventh
+// decision, 4).
 func (d Deps) Record(ctx context.Context, c api.RecordEvidence) (Receipt, error) {
 	s := Scope{TenantID: c.TenantID, ActorID: c.ActorID}
 	hash, stored, replayed, err := d.begin(ctx, s, c.CommandID, c.OccurredAt, c)
@@ -248,13 +258,28 @@ func (d Deps) Record(ctx context.Context, c api.RecordEvidence) (Receipt, error)
 	}
 	rec.EnteredAt = now
 	return d.commit(ctx, s, c.CommandID, hash, func(txCtx context.Context) (string, []Event, error) {
-		if before, ok, err := d.Evidence.ByDedupKey(txCtx, c.TenantID, rec.DedupKey()); err != nil {
+		before, err := d.Evidence.Stating(txCtx, rec)
+		if err != nil {
 			return "", nil, err
-		} else if ok {
-			if before.SupersededBy != "" || before.Retracted {
-				return "", nil, fmt.Errorf("%w: evidence %s (%s)", ErrRecordedBefore, before.ID, before.SupersedeReason)
+		}
+		followed := map[string]bool{}
+		for _, b := range before {
+			followed[b.Rerecords] = true
+			switch replaced, err := d.replaced(txCtx, b); {
+			case err != nil:
+				return "", nil, err
+			case b.Stands() && !b.StatesAs(rec):
+				return "", nil, fmt.Errorf("%w: evidence %s", ErrRecordedOtherwise, b.ID)
+			case b.Stands():
+				return b.ID, nil, nil
+			case replaced:
+				return "", nil, fmt.Errorf("%w: evidence %s (%s)", ErrRecordedBefore, b.ID, b.SupersedeReason)
 			}
-			return before.ID, nil, nil
+		}
+		for _, b := range before { // recorded anew: it follows the last of them
+			if !followed[b.ID] {
+				rec.Rerecords = b.ID
+			}
 		}
 		if err := d.Evidence.Insert(txCtx, rec); err != nil {
 			return "", nil, err
@@ -299,11 +324,8 @@ func (d Deps) Supersede(ctx context.Context, c api.SupersedeEvidence) (Receipt, 
 	if err != nil {
 		return Receipt{}, err
 	}
-	if rec != nil && rec.Classifier == api.Actual {
-		if err = d.Window.Check(rec.EventAt, now); err != nil {
-			return Receipt{}, fmt.Errorf("%w: the fact happened %s, recorded %s", err, rec.EventAt.Format(time.RFC3339), now.Format(time.RFC3339))
-		}
-	}
+	// a correction's event time is not held to the record window: evidence recorded in time is corrected whenever the
+	// mistake is found (the owner's twenty-seventh decision, 4)
 	sup.EnteredAt = now
 	return d.commit(ctx, s, c.CommandID, hash, func(txCtx context.Context) (string, []Event, error) {
 		result := old.ID

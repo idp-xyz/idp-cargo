@@ -74,8 +74,65 @@ func TestRecordedEvidence(t *testing.T) {
 	again, _ := Record("T", airShipment(""), b, "ops-2", at.Add(time.Hour))
 	other := released(47)
 	later, _ := Record("T", airShipment(""), other, "ops-1", at)
-	if a.DedupKey() != again.DedupKey() || a.DedupKey() == later.DedupKey() || len(a.DedupKey()) != 64 {
-		t.Fatalf("the keys: %s %s %s", a.DedupKey(), again.DedupKey(), later.DedupKey())
+	if !a.SameFact(again) || !a.StatesAs(again) || a.SameFact(later) {
+		t.Fatalf("the same fact entered again, and another: %+v %+v %+v", a, again, later)
+	}
+	// the same document and time with other pieces is the same fact, stated otherwise
+	c := released(48)
+	c.Code, c.Pieces, c.TotalPieces = Delivered, 4, 6
+	four, _ := Record("T", airShipment(PortToDoor), c, "ops-1", at)
+	c.Pieces = 6
+	six, err := Record("T", airShipment(PortToDoor), c, "ops-1", at)
+	if err != nil || !four.SameFact(six) || four.StatesAs(six) || !four.Stands() {
+		t.Fatalf("4 of 6 and 6 of 6 by one document: %+v %+v %v", four, six, err)
+	}
+	// a correction is another fact than the evidence it corrects
+	fix := six
+	fix.Supersedes = "E-1"
+	if six.SameFact(fix) {
+		t.Fatal("a correction that states the same is the same fact")
+	}
+}
+
+// The owner's twenty-seventh decision, 1: a co-loader's consolidation has no container of the forwarder's. The empty
+// pick-up, the stuffing, the seal, the VGM and the gate-in do not apply to it, the tender to the co-loader's CFS does;
+// in the forwarder's own container it is the other way round.
+func TestACoLoadersConsolidation(t *testing.T) {
+	container := []string{EmptyPickedUp, Stuffed, Sealed, VGMSubmitted, GatedIn}
+	for _, coLoad := range []bool{false, true} {
+		for _, ms := range [][]Milestone{ProjectConsolidation(OceanLCLExport, coLoad, nil), ProjectShipment(OceanLCLExport, Of{CoLoad: coLoad}, nil, nil)} {
+			for _, code := range container {
+				if m := find(t, ms, code); (m.Status == StatusNotApplicable) != coLoad {
+					t.Errorf("co-load %v: %s is %s", coLoad, code, m.Status)
+				}
+			}
+			if m := find(t, ms, HandedOver); (m.Status == StatusNotApplicable) == coLoad {
+				t.Errorf("co-load %v: handed over is %s", coLoad, m.Status)
+			}
+			if m := find(t, ms, Departed); m.Status != StatusPending {
+				t.Errorf("co-load %v: departed is %s", coLoad, m.Status)
+			}
+		}
+	}
+	if len(ProjectConsolidation(OceanLCLExport, true, nil)) != 12 || len(ProjectShipment(OceanLCLExport, Of{}, nil, nil)) != 22 {
+		t.Error("the ocean template has 22 entries, 12 of them the consolidation's")
+	}
+	// the tender to the co-loader's CFS and the co-loader's report, of a house on that tender
+	own := []Item{fact("PHY", HandedOver, 30).of(6, 6), fact("SEA", Departed, 60).of(6, 6)}
+	ms := ProjectShipment(OceanLCLExport, Of{CoLoad: true, Counted: []string{HandedOver, Departed}}, own, nil)
+	if a, b := find(t, ms, HandedOver), find(t, ms, Departed); !is(a, StatusAchieved, Direct, hours(30)) || !is(b, StatusAchieved, Direct, hours(60)) {
+		t.Fatalf("a house in a co-load: %+v %+v", a, b)
+	}
+	// nothing is recorded of a milestone that does not apply to the kind
+	dev := Recorded{ID: "E-1", Code: Devanned, EventAt: hours(90), Document: Document{Source: "agent e-mail", Reference: "M-1"}}
+	coload := Subject{Kind: SubjectConsolidation, ID: "C-9", Template: OceanLCLExport, CoLoad: true}
+	if _, err := Record("T", coload, dev, "ops-1", hours(91)); err != nil {
+		t.Fatalf("unpacked at the destination, of a co-load: %v", err)
+	}
+	air := Subject{Kind: SubjectConsolidation, ID: "C-1", Template: AirExportConsol}
+	rcf := Recorded{ID: "E-2", Code: ReceivedFromFlight, EventAt: hours(90), Document: Document{Source: "airline", Reference: "RCF"}}
+	if _, err := Record("T", air, rcf, "ops-1", hours(91)); err != nil {
+		t.Fatalf("received from the flight: %v", err)
 	}
 }
 

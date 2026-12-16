@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
@@ -19,43 +21,56 @@ import (
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 )
 
-// EVT's sources (stage 6, V2.143; 验收标准_阶段6_跟踪与里程碑.md 三.3 and 四): what the other contexts hold that bears
-// on a milestone of a shipment or a consolidation, read from their own queries at every view and put into EVT's words.
-// EVT imports no other context and keeps no copy; the platform reads for it, as it does for the workbench. Nothing is
-// written, and nothing is worked out that a context does not itself say: a time is a context's time, pieces are a
-// context's count.
+// EVT's sources (stage 6, V2.143; 验收标准_阶段6_跟踪与里程碑.md 三.3, 四, 七 and 八): what the other contexts hold that
+// bears on a milestone of a shipment or a consolidation, read from their own queries at every view and put into EVT's
+// words. EVT imports no other context and keeps no copy; the platform reads for it, as it does for the workbench.
+// Nothing is written, and nothing is worked out that a context does not itself say: a time is a context's time, pieces
+// are a context's count.
 //
-// A consolidation's cargo is on its loads: a tender of loose cargo, a ULD's build-up, a container's stuffing. What
-// happens to a load (it is built up, sealed, gated in, departed) is a fact of that load: the consolidation's milestone
-// adds up the pieces of the loads it happened to, of the live pieces on all of them, and a shipment's milestone the
-// pieces the shipment has on those loads, of the pieces PHY holds of it. So a house in the container that sailed has
-// departed and one in the container that was rolled has not, whatever the consolidation's milestone says. What SEA
-// holds of a container and what PHY holds of its stuffing are of one load, the planned unit.
+// A consolidation's cargo is on its loads: a tender of loose cargo, a ULD's build-up, a container's stuffing, a tender
+// to a co-loader's CFS. What happens to a load (it is built up, sealed, gated in, departed) is a fact of that load, and
+// every such fact names its load as its part: the consolidation's milestone adds up the pieces of the loads it
+// happened to, of the planned pieces of the houses in it (or of the live pieces on its loads, when those are more),
+// and a shipment's milestone the pieces the shipment has on those loads, of its planned pieces (or of what PHY holds
+// of it, when that is more). So a house in the container that sailed has departed and one in the container that was
+// rolled has not; and a house that was received short, or left in the warehouse, keeps its milestone and its
+// consolidation's partly achieved (the owner's twenty-seventh decision, 3). What SEA holds of a container and what PHY
+// holds of its stuffing are of one load, the planned unit.
 //
 // Of a load:
 //
 //   - PHY: BUILT_UP and HANDED_OVER of a ULD's build-up (its completion in force, its hand-over not taken back) and of
-//     a closed tender of loose cargo; STUFFED and SEALED of a closed stuffing (its close, its seal); the carrier
-//     evidence (ACCEPTED, MANIFESTED, DEPARTED, ARRIVED, LOADED_ON_BOARD) by flight or voyage, the most the master's
-//     reports state, or the houses' own added up when they state more.
-//   - SEA, of the container on the unit: GATED_IN and LOADED_ON_BOARD (the terminal's events), VGM_SUBMITTED (its
-//     latest assertion), and the carrier's reports LOADED_ON_BOARD, DEPARTED and DISCHARGED (ARRIVED: the template's
-//     "arrived or discharged"): a report that names the container is of its unit, one that names a house's bill of the
-//     units that house is in, one that names the master bill of every container of the movement.
+//     a closed tender (of loose cargo to the airline; of a co-load's houses to the co-loader's CFS); STUFFED and SEALED
+//     of a closed stuffing (its close, its seal); the carrier evidence (ACCEPTED, MANIFESTED, DEPARTED, ARRIVED,
+//     LOADED_ON_BOARD) by flight or voyage, the most the master's reports state, or the houses' own added up when they
+//     state more.
+//   - SEA, of the container on the unit: GATED_IN (the latest gate-in not followed by a gate-out) and LOADED_ON_BOARD
+//     (the terminal's events), VGM_SUBMITTED (its latest assertion), and the carrier's reports LOADED_ON_BOARD,
+//     DEPARTED and DISCHARGED (ARRIVED: the template's "arrived or discharged"): a report that names a container of
+//     the movement is of its unit, one that names a house's bill of the units that house is in, one that names a
+//     master bill of the movement of every container of the movement; a report that names anything else (a container
+//     rolled to another movement since) is of no load. A co-load's movement has no containers: a report by the
+//     master bill is of every tender of the consolidation, one by a house's bill of the tenders that house is on.
 //
-// A load's fact counts for a shipment on it when it covers the whole load; where it covers a part (8 of a tender's 10
-// pieces accepted), nobody says whose pieces those are, and the shipment's own milestone waits. A flight's departure
-// and arrival are the exception: PHY attributes the pieces of each flight to the houses, and that count is used.
+// A transit (the owner's twenty-seventh decision, 2, until the carrier's reports carry the place): a departure, an
+// acceptance, a manifest and a loading on board count on the first leg of the capacity in force, an arrival on the
+// last; a report on a flight or voyage that is none of the booking's legs counts for both.
+//
+// A load's fact counts for a shipment on it when it covers the whole load, or names the shipment (the airline's RCS of
+// a house); where it covers a part and names nobody (8 of a tender's 10 pieces accepted), nobody says whose pieces
+// those are, and the shipment's own milestone waits. A flight's departure and arrival are the exception: PHY
+// attributes the pieces of each flight to the houses, and that count is used.
 //
 // Of a shipment besides:
 //
 //   - FUL: its mode and planned pieces; PLAN_CONFIRMED, each confirmation of its plan.
 //   - COM: the service scope its orders state, which decides the two ends: a door at the origin when any order starts
 //     at a door, a door at the destination when any ends at one.
-//   - PHY: RECEIVED, the receipt lines of its lots, by pieces of the planned pieces; SCREENED, a lot whose latest
-//     screening result is PASSED or NOT_REQUIRED, by the pieces the lot holds; ATTACHED and the intervals it was in
-//     each consolidation, from its membership history (an entry refreshed continues its interval), each with whether
-//     the shipment has live pieces on a load of that consolidation.
+//   - PHY: RECEIVED, the receipt lines of its lots, each its own part, as far as its lots still hold them (cartons
+//     transferred out to another shipment are that shipment's); SCREENED, a lot whose latest screening result is
+//     PASSED or NOT_REQUIRED, by the pieces the lot holds; ATTACHED and the intervals it was in each consolidation,
+//     from its membership history (an entry refreshed continues its interval), each with whether the shipment has live
+//     pieces on a load of that consolidation; whether the consolidation it is in is a co-loader's.
 //   - DOC: HOUSE_DOCUMENT_ISSUED, each issued version of its house document that is not cancelled.
 //
 // The milestones of the loads are counted for the shipment itself (Counted): the consolidation's own evidence of
@@ -127,25 +142,66 @@ const (
 	sourceDOC  = "DOC"
 )
 
-// ShipmentFacts answers what the contexts hold of a shipment. A shipment FUL does not know is EVT's ErrNotFound.
-func (s *EVTSources) ShipmentFacts(ctx context.Context, tenant, id string) (evtapi.ShipmentFacts, error) {
+// shipment reads a shipment's plan and, from its orders, its service scope. A shipment FUL does not know is EVT's
+// ErrNotFound.
+func (s *EVTSources) shipment(ctx context.Context, tenant, id string) (fulapi.ShipmentPlanSnapshotV2, string, error) {
 	plan, err := s.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: tenant, ShipmentID: id})
 	if errors.Is(err, fulapi.ErrNotFound) {
-		return evtapi.ShipmentFacts{}, fmt.Errorf("%w: %w", evtapi.ErrNotFound, err)
+		return plan, "", fmt.Errorf("%w: %w", evtapi.ErrNotFound, err)
 	}
 	if err != nil {
-		return evtapi.ShipmentFacts{}, err
+		return plan, "", err
 	}
-	out := evtapi.ShipmentFacts{ShipmentID: id, Mode: plan.TransportMode, Packs: plan.Packs, Facts: planFacts(plan)}
 	var movements []string
 	for _, order := range ordersOf(plan) {
 		o, err := s.com.GetCustomerOrder(ctx, comapi.GetCustomerOrder{TenantID: tenant, OrderID: order})
 		if err != nil {
-			return evtapi.ShipmentFacts{}, err
+			return plan, "", err
 		}
 		movements = append(movements, o.Transport.Movement)
 	}
-	out.ServiceScope = serviceScope(movements)
+	return plan, serviceScope(movements), nil
+}
+
+// membership reads a shipment's membership; found is false when it was never in a consolidation.
+func (s *EVTSources) membership(ctx context.Context, tenant, id string) (m phyapi.ConsolMembership, found bool, err error) {
+	m, err = s.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: tenant, ShipmentID: id})
+	if errors.Is(err, phyapi.ErrNotFound) {
+		return m, false, nil
+	}
+	return m, err == nil, err
+}
+
+// coLoad reports whether the consolidation a shipment is in now is a co-loader's.
+func coLoad(m phyapi.ConsolMembership, found bool) bool {
+	return found && m.Live && m.Consolidation.Kind == phyapi.KindSeaLCLCoload
+}
+
+// SubjectProfile answers what decides a subject's template and entries, without its facts.
+func (s *EVTSources) SubjectProfile(ctx context.Context, tenant, kind, id string) (evtapi.Profile, error) {
+	if kind == evtapi.SubjectConsolidation {
+		c, err := s.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: tenant, ConsolidationID: id})
+		if errors.Is(err, phyapi.ErrNotFound) {
+			return evtapi.Profile{}, fmt.Errorf("%w: %w", evtapi.ErrNotFound, err)
+		}
+		return evtapi.Profile{Mode: c.Mode, CoLoad: c.Kind == phyapi.KindSeaLCLCoload}, err
+	}
+	plan, scope, err := s.shipment(ctx, tenant, id)
+	if err != nil {
+		return evtapi.Profile{}, err
+	}
+	m, found, err := s.membership(ctx, tenant, id)
+	return evtapi.Profile{Mode: plan.TransportMode, ServiceScope: scope, CoLoad: coLoad(m, found)}, err
+}
+
+// ShipmentFacts answers what the contexts hold of a shipment. A shipment FUL does not know is EVT's ErrNotFound.
+func (s *EVTSources) ShipmentFacts(ctx context.Context, tenant, id string) (evtapi.ShipmentFacts, error) {
+	plan, scope, err := s.shipment(ctx, tenant, id)
+	if err != nil {
+		return evtapi.ShipmentFacts{}, err
+	}
+	out := evtapi.ShipmentFacts{ShipmentID: id, Mode: plan.TransportMode, ServiceScope: scope, Packs: plan.Packs, Facts: planFacts(plan),
+		Counted: countedOnLoads[plan.TransportMode]}
 	lots, err := s.phy.ListShipmentCargoLots(ctx, phyapi.ListShipmentCargoLots{TenantID: tenant, ShipmentID: id})
 	if err != nil {
 		return evtapi.ShipmentFacts{}, err
@@ -155,27 +211,24 @@ func (s *EVTSources) ShipmentFacts(ctx context.Context, tenant, id string) (evta
 	if err != nil {
 		return evtapi.ShipmentFacts{}, err
 	}
-	house := houseOnLoads(evidence, plan.Packs)
-	out.Facts = append(out.Facts, house.flights...)
-	out.Counted = countedOnLoads[plan.TransportMode]
-	for _, consolidation := range slices.Sorted(maps.Keys(house.loaded)) {
-		loads, err := s.loads(ctx, tenant, consolidation, plan.TransportMode)
+	house := houseOnLoads(id, evidence, plan.Packs)
+	for _, consolidation := range slices.Sorted(maps.Keys(house.pieces)) {
+		c, err := s.consolidation(ctx, tenant, consolidation)
 		if err != nil {
 			return evtapi.ShipmentFacts{}, err
 		}
-		out.Facts = append(out.Facts, house.factsOf(loads)...)
+		out.Facts = append(out.Facts, house.factsOf(consolidation, c)...)
 	}
-	membership, err := s.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: tenant, ShipmentID: id})
-	switch {
-	case errors.Is(err, phyapi.ErrNotFound): // never in a consolidation
-	case err != nil:
+	m, found, err := s.membership(ctx, tenant, id)
+	if err != nil {
 		return evtapi.ShipmentFacts{}, err
-	default:
-		attachments, attached := membershipFacts(membership)
+	}
+	if found {
+		attachments, attached := membershipFacts(m)
 		for i := range attachments {
-			attachments[i].Loaded = house.loaded[attachments[i].ConsolidationID]
+			attachments[i].Loaded = len(house.pieces[attachments[i].ConsolidationID]) > 0
 		}
-		out.Attachments, out.Facts = attachments, append(out.Facts, attached...)
+		out.Attachments, out.Facts, out.CoLoad = attachments, append(out.Facts, attached...), coLoad(m, found)
 	}
 	summaries, err := s.doc.ListDocumentsForShipment(ctx, docapi.ListDocumentsForShipment{TenantID: tenant, ShipmentID: id})
 	if err != nil {
@@ -196,105 +249,55 @@ func (s *EVTSources) ShipmentFacts(ctx context.Context, tenant, id string) (evta
 
 // ConsolidationFacts answers what the contexts hold of a consolidation. One PHY does not know is EVT's ErrNotFound.
 func (s *EVTSources) ConsolidationFacts(ctx context.Context, tenant, id string) (evtapi.ConsolidationFacts, error) {
-	c, err := s.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: tenant, ConsolidationID: id})
-	if errors.Is(err, phyapi.ErrNotFound) {
-		return evtapi.ConsolidationFacts{}, fmt.Errorf("%w: %w", evtapi.ErrNotFound, err)
-	}
+	c, err := s.consolidation(ctx, tenant, id)
 	if err != nil {
 		return evtapi.ConsolidationFacts{}, err
 	}
-	out := evtapi.ConsolidationFacts{ConsolidationID: id, Mode: c.Mode}
-	for _, m := range c.Members {
-		out.Shipments = append(out.Shipments, m.ShipmentID)
-	}
-	executions, movements, err := s.read(ctx, tenant, id, c.Mode)
-	if err != nil {
-		return evtapi.ConsolidationFacts{}, err
-	}
-	out.Facts = append(consolidationLoadFacts(loadsOf(executions, movements)), oceanFacts(movements)...)
-	bookings, err := s.book.ListCapacityForConsumer(ctx, bookapi.ListCapacityForConsumer{TenantID: tenant, ConsolidationID: id})
-	if err != nil {
-		return evtapi.ConsolidationFacts{}, err
-	}
-	out.Facts = append(out.Facts, bookingFacts(bookings)...)
+	out := evtapi.ConsolidationFacts{ConsolidationID: id, Mode: c.mode, CoLoad: c.coLoad, Shipments: c.members}
+	out.Facts = append(append(c.facts(), oceanFacts(c.movements)...), bookingFacts(c.bookings)...)
 	return out, nil
 }
 
-// read reads a consolidation's load executions and, of a sea consolidation, its ocean movements.
-func (s *EVTSources) read(ctx context.Context, tenant, consolidation, mode string) ([]phyapi.LoadExecution, []seaapi.OceanMovement, error) {
-	executions, err := s.phy.ListLoadExecutions(ctx, phyapi.ListLoadExecutions{TenantID: tenant, ConsolidationID: consolidation})
-	if err != nil || mode != phyapi.ModeSea {
-		return executions, nil, err
-	}
-	movements, err := s.sea.ListOceanMovementsByConsolidation(ctx, seaapi.ListOceanMovementsByConsolidation{TenantID: tenant, ConsolidationID: consolidation})
-	return executions, movements, err
+// consolidationRead is what was read of a consolidation: its mode and kind, the houses in it with their planned
+// pieces, its loads, its ocean movements and its bookings.
+type consolidationRead struct {
+	mode      string
+	coLoad    bool
+	members   []string
+	planned   int64 // the planned pieces of the houses in it
+	loads     []*load
+	movements []seaapi.OceanMovement
+	bookings  []bookapi.CarrierBooking
 }
 
-// loads reads a consolidation's loads.
-func (s *EVTSources) loads(ctx context.Context, tenant, consolidation, mode string) ([]*load, error) {
-	executions, movements, err := s.read(ctx, tenant, consolidation, mode)
-	return loadsOf(executions, movements), err
-}
-
-// part is pieces of a milestone that happened at one time, or on one flight or voyage, as one record of a context
-// says it.
-type part struct {
-	at        time.Time
-	recorded  time.Time
-	transport string
-	location  string
-	pieces    int64
-	reference string
-}
-
-// partFacts makes the facts of a milestone from its parts. Parts on one flight or voyage, or, where none is named, at
-// one time, are one event: their pieces are added up into one fact, at the earliest of their times, naming every
-// record. total is what the pieces are of; with none known, each event says the milestone whole.
-func partFacts(code, source string, total int64, parts []part) []evtapi.Fact {
-	type key struct {
-		transport string
-		at        time.Time
+// consolidation reads a consolidation from PHY, BOOK and, when it is a sea consolidation, SEA. One PHY does not know
+// is EVT's ErrNotFound.
+func (s *EVTSources) consolidation(ctx context.Context, tenant, id string) (consolidationRead, error) {
+	c, err := s.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: tenant, ConsolidationID: id})
+	if errors.Is(err, phyapi.ErrNotFound) {
+		return consolidationRead{}, fmt.Errorf("%w: %w", evtapi.ErrNotFound, err)
 	}
-	events := map[key]*part{}
-	references := map[key][]string{}
-	var keys []key
-	for _, p := range parts {
-		if p.at.IsZero() || p.pieces <= 0 {
-			continue
-		}
-		k := key{transport: p.transport}
-		if p.transport == "" {
-			k.at = p.at.UTC()
-		}
-		e, seen := events[k]
-		if !seen {
-			event := p
-			event.pieces = 0
-			e, events[k] = &event, &event
-			keys = append(keys, k)
-		}
-		e.pieces += p.pieces
-		if p.at.Before(e.at) {
-			e.at, e.location = p.at, p.location
-		}
-		if p.recorded.After(e.recorded) {
-			e.recorded = p.recorded
-		}
-		references[k] = append(references[k], p.reference)
+	if err != nil {
+		return consolidationRead{}, err
 	}
-	slices.SortFunc(keys, func(a, b key) int { return cmp.Or(cmp.Compare(a.transport, b.transport), a.at.Compare(b.at)) })
-	var out []evtapi.Fact
-	for _, k := range keys {
-		e := events[k]
-		slices.Sort(references[k])
-		f := evtapi.Fact{Code: code, Classifier: evtapi.Actual, At: e.at.UTC(), Source: source, Reference: strings.Join(slices.Compact(references[k]), "; "),
-			RecordedAt: e.recorded.UTC(), Transport: e.transport, Location: e.location}
-		if total > 0 {
-			f.Pieces, f.TotalPieces = min(e.pieces, total), total
-		}
-		out = append(out, f)
+	out := consolidationRead{mode: c.Mode, coLoad: c.Kind == phyapi.KindSeaLCLCoload}
+	for _, m := range c.Members {
+		out.members, out.planned = append(out.members, m.ShipmentID), out.planned+m.Packs
 	}
-	return out
+	executions, err := s.phy.ListLoadExecutions(ctx, phyapi.ListLoadExecutions{TenantID: tenant, ConsolidationID: id})
+	if err != nil {
+		return consolidationRead{}, err
+	}
+	if out.bookings, err = s.book.ListCapacityForConsumer(ctx, bookapi.ListCapacityForConsumer{TenantID: tenant, ConsolidationID: id}); err != nil {
+		return consolidationRead{}, err
+	}
+	if c.Mode == phyapi.ModeSea {
+		if out.movements, err = s.sea.ListOceanMovementsByConsolidation(ctx, seaapi.ListOceanMovementsByConsolidation{TenantID: tenant, ConsolidationID: id}); err != nil {
+			return consolidationRead{}, err
+		}
+	}
+	out.loads = loadsOf(executions, out.movements, legsOf(out.bookings))
+	return out, nil
 }
 
 func firstTime(times ...time.Time) time.Time {
@@ -356,9 +359,11 @@ func serviceScope(movements []string) string {
 	return evtapi.PortToPort
 }
 
-// lotFacts are RECEIVED and SCREENED of a shipment's lots. A receipt line is a receipt; a line transferred in from
-// another lot of the shipment is not one again, and one transferred in from another shipment's lot is this shipment's
-// receipt of those packs. total is the shipment's planned pieces.
+// lotFacts are RECEIVED and SCREENED of a shipment's lots. A receipt line is a receipt and a part of its own; a line
+// transferred in from another lot of the shipment is not one again, and one transferred in from another shipment's
+// lot is this shipment's receipt of those packs. Cartons transferred out to another shipment are no longer this
+// shipment's: the receipts count as far as its lots still hold them, the latest receipts giving way first. total is
+// the shipment's planned pieces; with none, a receipt says the milestone whole.
 func lotFacts(lots []phyapi.CargoLot, total int64) []evtapi.Fact {
 	mine := map[string]bool{}
 	var held int64
@@ -366,22 +371,43 @@ func lotFacts(lots []phyapi.CargoLot, total int64) []evtapi.Fact {
 		mine[l.LotID] = true
 		held += l.HeldPacks
 	}
-	var received, screened []part
+	var out []evtapi.Fact
 	for _, l := range lots {
 		for _, line := range l.Lines {
 			if line.TransferFromLotID != "" && mine[line.TransferFromLotID] {
 				continue
 			}
-			received = append(received, part{at: line.ReceivedAt, recorded: line.EnteredAt, pieces: line.Packs, location: l.Facility.Code,
-				reference: fmt.Sprintf("lot %s line %d", l.LotID, line.LineNo)})
-		}
-		if n := len(l.Screenings); n > 0 && (l.Screening == phyapi.ScreeningPassed || l.Screening == phyapi.ScreeningNotRequired) {
-			s := l.Screenings[n-1]
-			screened = append(screened, part{at: firstTime(s.Evidence.OccurredAt, s.RecordedAt), recorded: s.EnteredAt, pieces: l.HeldPacks, location: l.Facility.Code,
-				reference: fmt.Sprintf("lot %s screening %d %s", l.LotID, s.ResultNo, s.Outcome)})
+			out = append(out, evtapi.Fact{Code: evtapi.Received, Classifier: evtapi.Actual, At: line.ReceivedAt.UTC(), Source: sourcePHY,
+				Reference: fmt.Sprintf("lot %s line %d", l.LotID, line.LineNo), RecordedAt: line.EnteredAt.UTC(), Location: l.Facility.Code,
+				Pieces: line.Packs, TotalPieces: total, Part: fmt.Sprintf("lot %s line %d", l.LotID, line.LineNo)})
 		}
 	}
-	return append(partFacts(evtapi.Received, sourcePHY, total, received), partFacts(evtapi.Screened, sourcePHY, max(total, held), screened)...)
+	slices.SortStableFunc(out, func(a, b evtapi.Fact) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.Reference, b.Reference)) })
+	kept := out[:0]
+	for _, f := range out {
+		f.Pieces = min(f.Pieces, held)
+		if held -= f.Pieces; f.Pieces <= 0 {
+			continue
+		}
+		if total <= 0 {
+			f.Pieces, f.TotalPieces, f.Part = 0, 0, ""
+		}
+		kept = append(kept, f)
+	}
+	out = kept
+	held = 0
+	for _, l := range lots {
+		held += l.HeldPacks
+	}
+	for _, l := range lots {
+		if n := len(l.Screenings); n > 0 && l.HeldPacks > 0 && (l.Screening == phyapi.ScreeningPassed || l.Screening == phyapi.ScreeningNotRequired) {
+			s := l.Screenings[n-1]
+			out = append(out, evtapi.Fact{Code: evtapi.Screened, Classifier: evtapi.Actual, At: firstTime(s.Evidence.OccurredAt, s.RecordedAt).UTC(), Source: sourcePHY,
+				Reference: fmt.Sprintf("lot %s screening %d %s", l.LotID, s.ResultNo, s.Outcome), RecordedAt: s.EnteredAt.UTC(), Location: l.Facility.Code,
+				Pieces: l.HeldPacks, TotalPieces: max(total, held), Part: "lot " + l.LotID})
+		}
+	}
+	return out
 }
 
 // membershipFacts are the intervals a shipment was in each consolidation, and ATTACHED while it is in one: an entry
@@ -408,6 +434,77 @@ func membershipFacts(m phyapi.ConsolMembership) ([]evtapi.Attachment, []evtapi.F
 var carrierCodes = map[string]string{phyapi.CarrierAccepted: evtapi.Accepted, phyapi.CarrierManifested: evtapi.Manifested,
 	phyapi.CarrierDeparted: evtapi.Departed, phyapi.CarrierArrived: evtapi.Arrived, phyapi.CarrierLoadedOnBoard: evtapi.LoadedOnBoard}
 
+// oceanCodes are the milestones SEA's carrier reports bear on: a discharge is the template's "arrived or discharged".
+// A roll is no milestone.
+var oceanCodes = map[string]string{seaapi.CarrierLoaded: evtapi.LoadedOnBoard, seaapi.CarrierDeparted: evtapi.Departed, seaapi.CarrierDischarged: evtapi.Arrived}
+
+// countedOnLoads are the milestones of a consolidation's loads, which are counted for a shipment by the loads its
+// pieces are on, by mode.
+var countedOnLoads = map[string][]string{
+	evtapi.ModeAir: {evtapi.BuiltUp, evtapi.HandedOver, evtapi.Accepted, evtapi.Manifested, evtapi.Departed, evtapi.Arrived},
+	evtapi.ModeSea: {evtapi.HandedOver, evtapi.Stuffed, evtapi.Sealed, evtapi.VGMSubmitted, evtapi.GatedIn, evtapi.LoadedOnBoard, evtapi.Departed, evtapi.Arrived},
+}
+
+// legs are the legs of the capacity in force of a consolidation's bookings, a line each: the flight, or the vessel and
+// voyage, of each leg in order.
+type legs [][]string
+
+func legsOf(bookings []bookapi.CarrierBooking) legs {
+	var out legs
+	for _, b := range bookings {
+		for _, line := range b.Capacity.Lines {
+			var ids []string
+			for _, leg := range line.Legs {
+				ids = append(ids, transportOf(leg.Flight, leg.Vessel, leg.Voyage))
+			}
+			out = append(out, ids)
+		}
+	}
+	return out
+}
+
+func alphanumeric(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToUpper(r)
+		}
+		return -1
+	}, s)
+}
+
+// onLeg reports whether a carrier's report names the leg: the leg's flight alone or followed by its date ("MU587",
+// "MU587/01DEC"), or its vessel and voyage however they are spaced.
+func onLeg(transport, leg string) bool {
+	t, l := strings.ToUpper(strings.TrimSpace(transport)), strings.ToUpper(strings.TrimSpace(leg))
+	if l == "" || t == "" {
+		return false
+	}
+	if rest, ok := strings.CutPrefix(t, l); ok {
+		r, _ := utf8.DecodeRuneInString(rest)
+		if rest == "" || !(unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			return true
+		}
+	}
+	return alphanumeric(t) == alphanumeric(l)
+}
+
+// counts reports whether a carrier's report of the milestone on the flight or voyage counts for it: an arrival on a
+// last leg, anything else on a first leg, and any report on a flight or voyage that is none of the legs.
+func (l legs) counts(code, transport string) bool {
+	known, first, last := false, false, false
+	for _, line := range l {
+		for i, leg := range line {
+			if onLeg(transport, leg) {
+				known, first, last = true, first || i == 0, last || i == len(line)-1
+			}
+		}
+	}
+	if code == evtapi.Arrived {
+		return !known || last
+	}
+	return !known || first
+}
+
 // reported is when the carrier says a fact of a flight or voyage happened, as the earliest evidence of it in an
 // execution states it, and when PHY recorded that; of the fact on another flight when none names this one.
 func reported(evidence []phyapi.CarrierEvidence, fact, transport string) (at, recorded time.Time) {
@@ -427,35 +524,27 @@ func reported(evidence []phyapi.CarrierEvidence, fact, transport string) (at, re
 	return at, recorded
 }
 
-func livePacks(lines []phyapi.LoadLine) (n int64) {
-	for _, l := range lines {
-		n += l.LivePacks
-	}
-	return n
-}
-
-// countedOnLoads are the milestones of a consolidation's loads, which are counted for a shipment by the loads its
-// pieces are on, by mode.
-var countedOnLoads = map[string][]string{
-	evtapi.ModeAir: {evtapi.BuiltUp, evtapi.HandedOver, evtapi.Accepted, evtapi.Manifested, evtapi.Departed, evtapi.Arrived},
-	evtapi.ModeSea: {evtapi.Stuffed, evtapi.Sealed, evtapi.VGMSubmitted, evtapi.GatedIn, evtapi.LoadedOnBoard, evtapi.Departed, evtapi.Arrived},
-}
-
-// load is one load of a consolidation: a tender of loose cargo, a ULD's build-up, a container's stuffing, named by
-// its planned unit where it has one, with the live pieces PHY counts on it (none when PHY has no load of the unit) and
-// what happened to it.
+// load is one load of a consolidation: a tender, a ULD's build-up, a container's stuffing, named by its planned unit
+// where it has one, with the live pieces PHY counts on it by house (none when PHY has no load of the unit) and what
+// happened to it.
 type load struct {
-	key   string
-	live  int64
-	facts []loadFact
+	key    string
+	live   int64
+	houses map[string]int64
+	facts  []loadFact
 }
 
-// loadFact is a milestone that happened to a load, as a context says it: of all the load (whole), or of the pieces the
-// part states.
+// loadFact is a milestone that happened to a load, as a context says it: of all the load (whole), or of pieces of it,
+// of which houses those the carrier named.
 type loadFact struct {
 	code, source string
 	whole        bool
-	part
+	at, recorded time.Time
+	transport    string
+	location     string
+	pieces       int64
+	houses       map[string]int64
+	reference    string
 }
 
 func loadKey(execution string, unit int) string {
@@ -466,8 +555,8 @@ func loadKey(execution string, unit int) string {
 }
 
 // add records a fact of the load. A context says a fact of a load once: said again (the terminal's event and the
-// carrier's report of one container on board; two reports of one flight), the earlier time stands, the larger count,
-// and both records are named. PHY's carrier evidence is by flight or voyage, each its own pieces.
+// carrier's report of one container on board), the earlier time stands and both records are named. PHY's carrier
+// evidence is by flight or voyage, each its own pieces.
 func (l *load) add(f loadFact) {
 	if f.at.IsZero() {
 		return
@@ -490,19 +579,16 @@ func (l *load) add(f loadFact) {
 	l.facts = append(l.facts, f)
 }
 
-// oceanCodes are the milestones SEA's carrier reports bear on: a discharge is the template's "arrived or discharged".
-// A roll is no milestone.
-var oceanCodes = map[string]string{seaapi.CarrierLoaded: evtapi.LoadedOnBoard, seaapi.CarrierDeparted: evtapi.Departed, seaapi.CarrierDischarged: evtapi.Arrived}
-
 // loadsOf are a consolidation's loads with what happened to each, from its load executions that are not cancelled
-// and, of a sea consolidation, the containers and the carrier's reports of its ocean movements.
-func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement) []*load {
+// and, of a sea consolidation, the containers and the carrier's reports of its ocean movements. on are the legs of the
+// consolidation's bookings.
+func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement, on legs) []*load {
 	var out []*load
 	byKey := map[string]*load{}
 	get := func(key string) *load {
 		l, ok := byKey[key]
 		if !ok {
-			l = &load{key: key}
+			l = &load{key: key, houses: map[string]int64{}}
 			byKey[key], out = l, append(out, l)
 		}
 		return l
@@ -512,7 +598,12 @@ func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement
 			continue
 		}
 		l := get(loadKey(x.ExecutionID, x.LoadUnitNo))
-		live := livePacks(x.Lines)
+		var live int64
+		for _, line := range x.Lines {
+			if live += line.LivePacks; line.LivePacks > 0 {
+				l.houses[line.ShipmentID] += line.LivePacks
+			}
+		}
 		l.live += live
 		// the carrier's reports: of each fact on each flight or voyage, the most the master's reports state, or the
 		// houses' own added up when they state more (PHY's own reading of them)
@@ -521,7 +612,7 @@ func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement
 		numbers := map[event][]string{}
 		var events []event
 		for _, e := range x.CarrierEvidence {
-			if carrierCodes[e.Fact] == "" {
+			if carrierCodes[e.Fact] == "" || !on.counts(carrierCodes[e.Fact], e.Transport) {
 				continue
 			}
 			k := event{e.Fact, e.Transport}
@@ -544,12 +635,12 @@ func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement
 				ofHouses += n
 			}
 			at, recorded := reported(x.CarrierEvidence, k.fact, k.transport)
-			l.add(loadFact{code: carrierCodes[k.fact], source: sourcePHY, part: part{at: at, recorded: recorded, transport: k.transport,
-				pieces: max(master[k], ofHouses), reference: fmt.Sprintf("execution %s carrier evidence %s", x.ExecutionID, strings.Join(numbers[k], ", "))}})
+			l.add(loadFact{code: carrierCodes[k.fact], source: sourcePHY, at: at, recorded: recorded, transport: k.transport, pieces: max(master[k], ofHouses),
+				houses: houses[k], reference: fmt.Sprintf("execution %s carrier evidence %s", x.ExecutionID, strings.Join(numbers[k], ", "))})
 		}
 		whole := func(code string, at, recorded time.Time, reference string) {
-			l.add(loadFact{code: code, source: sourcePHY, whole: true, part: part{at: at, recorded: recorded, pieces: live, location: x.Facility.Code,
-				reference: fmt.Sprintf("execution %s %s", x.ExecutionID, reference)}})
+			l.add(loadFact{code: code, source: sourcePHY, whole: true, at: at, recorded: recorded, pieces: live, location: x.Facility.Code,
+				reference: fmt.Sprintf("execution %s %s", x.ExecutionID, reference)})
 		}
 		switch {
 		case x.Kind == phyapi.ExecutionBuildUp && x.BuildUp != nil && x.BuildUp.Completion != nil:
@@ -569,6 +660,7 @@ func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement
 			whole(evtapi.Sealed, firstTime(x.CloseEvidence.OccurredAt, x.ClosedAt), x.ClosedAt, strings.TrimSpace("seal "+x.CloseEvidence.Reference))
 		}
 	}
+	tenders := slices.Clone(out) // PHY's loads: what a co-load movement's reports are of
 	for _, m := range movements {
 		units := map[string]string{} // the load of each container of the movement
 		var all []string
@@ -577,16 +669,29 @@ func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement
 			units[v.ContainerNumber], all = key, append(all, key)
 			l := get(key)
 			said := func(code string, at, recorded time.Time, location, reference string) {
-				l.add(loadFact{code: code, source: sourceSEA, whole: true, part: part{at: at, recorded: recorded, pieces: l.live, location: location,
-					reference: fmt.Sprintf("container %s %s", v.ContainerNumber, reference)}})
+				l.add(loadFact{code: code, source: sourceSEA, whole: true, at: at, recorded: recorded, pieces: l.live, location: location,
+					reference: fmt.Sprintf("container %s %s", v.ContainerNumber, reference)})
 			}
-			for _, e := range v.Events {
+			// gated in: the latest gate-in not followed by a gate-out
+			events := slices.Clone(v.Events)
+			slices.SortStableFunc(events, func(a, b seaapi.ContainerEvent) int {
+				return cmp.Or(a.HappenedAt.Compare(b.HappenedAt), cmp.Compare(a.EventNo, b.EventNo))
+			})
+			var in *seaapi.ContainerEvent
+			for i, e := range events {
 				switch e.Kind {
 				case seaapi.EventGateIn:
-					said(evtapi.GatedIn, e.HappenedAt, e.RecordedAt, e.Location.Code, fmt.Sprintf("event %d %s", e.EventNo, e.Kind))
+					if in == nil {
+						in = &events[i]
+					}
+				case seaapi.EventGateOut:
+					in = nil
 				case seaapi.EventLoaded:
 					said(evtapi.LoadedOnBoard, e.HappenedAt, e.RecordedAt, e.Location.Code, fmt.Sprintf("event %d %s", e.EventNo, e.Kind))
 				}
+			}
+			if in != nil {
+				said(evtapi.GatedIn, in.HappenedAt, in.RecordedAt, in.Location.Code, fmt.Sprintf("event %d %s", in.EventNo, in.Kind))
 			}
 			if len(v.Assertions) > 0 && !v.Assertions[0].SubmittedAt.IsZero() { // latest first
 				a := v.Assertions[0]
@@ -594,27 +699,40 @@ func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement
 			}
 		}
 		for _, f := range m.CarrierFacts {
-			code := oceanCodes[f.Kind]
-			if code == "" {
+			code, transport := oceanCodes[f.Kind], transportOf("", f.Vessel, f.Voyage)
+			if code == "" || !on.counts(code, transport) {
 				continue
 			}
-			// the loads the report is of: its container's; its house's containers'; else (the master bill) every container's
-			of := all
-			if key, ok := units[f.ContainerNumber]; ok {
+			// the loads the report is of
+			var of []string
+			house := slices.IndexFunc(m.Houses, func(h seaapi.House) bool { return f.BillNumber != "" && strings.EqualFold(h.HBL, f.BillNumber) })
+			master := slices.ContainsFunc(m.MasterBills, func(b seaapi.MasterBill) bool { return f.BillNumber != "" && strings.EqualFold(b.Number, f.BillNumber) })
+			switch key, named := units[f.ContainerNumber]; {
+			case named:
 				of = []string{key}
-			} else if i := slices.IndexFunc(m.Houses, func(h seaapi.House) bool { return f.BillNumber != "" && h.HBL == f.BillNumber }); i >= 0 {
-				of = nil
-				for _, c := range m.Houses[i].Containers {
+			case len(m.Containers) > 0 && house >= 0:
+				for _, c := range m.Houses[house].Containers {
 					if key := loadKey("container "+c.ContainerNumber, c.LoadUnitNo); !slices.Contains(of, key) {
 						of = append(of, key)
+					}
+				}
+			case len(m.Containers) > 0 && master:
+				of = all
+			case len(m.Containers) == 0 && master: // a co-load: every tender
+				for _, l := range tenders {
+					of = append(of, l.key)
+				}
+			case len(m.Containers) == 0 && house >= 0: // a co-load: the tenders the house is on
+				for _, l := range tenders {
+					if l.houses[m.Houses[house].ShipmentID] > 0 {
+						of = append(of, l.key)
 					}
 				}
 			}
 			for _, key := range of {
 				l := get(key)
-				l.add(loadFact{code: code, source: sourceSEA, whole: true, part: part{at: f.OccurredAt, recorded: f.RecordedAt, pieces: l.live,
-					transport: transportOf("", f.Vessel, f.Voyage), reference: strings.TrimSpace(fmt.Sprintf("movement %s carrier fact %d %s %s", m.MovementID,
-						f.FactNo, f.Kind, cmp.Or(f.ContainerNumber, f.BillNumber)))}})
+				l.add(loadFact{code: code, source: sourceSEA, whole: true, at: f.OccurredAt, recorded: f.RecordedAt, pieces: l.live, transport: transport,
+					reference: strings.TrimSpace(fmt.Sprintf("movement %s carrier fact %d %s %s", m.MovementID, f.FactNo, f.Kind, cmp.Or(f.ContainerNumber, f.BillNumber)))})
 			}
 		}
 	}
@@ -639,117 +757,119 @@ func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement
 	return out
 }
 
-// loadCodes are the milestones of loads, in the templates' order.
-var loadCodes = []string{evtapi.BuiltUp, evtapi.HandedOver, evtapi.Accepted, evtapi.Manifested, evtapi.Stuffed, evtapi.Sealed, evtapi.VGMSubmitted,
-	evtapi.GatedIn, evtapi.LoadedOnBoard, evtapi.Departed, evtapi.Arrived}
+// fact is a load's fact as EVT's: of pieces of total, the load its part; without pieces when none are known.
+func (f loadFact) fact(l *load, pieces, total int64) evtapi.Fact {
+	out := evtapi.Fact{Code: f.code, Classifier: evtapi.Actual, At: f.at.UTC(), Source: f.source, Reference: f.reference, RecordedAt: f.recorded.UTC(),
+		Transport: f.transport, Location: f.location}
+	if pieces > 0 && total > 0 {
+		out.Pieces, out.TotalPieces, out.Part = min(pieces, total), total, l.key
+	}
+	return out
+}
 
-// loadFacts makes the facts of the loads' milestones for a subject: of each load's fact the pieces count says are the
-// subject's (none: the fact is not the subject's), of total.
-func loadFacts(loads []*load, total int64, count func(*load, loadFact) int64) []evtapi.Fact {
+// facts are a consolidation's milestones of its loads: of each load's fact the pieces it covers, of the planned pieces
+// of the houses in the consolidation, or of the live pieces on its loads when those are more. A fact of a container
+// PHY counts no pieces on (gated in before PHY has a stuffing of it) says the milestone without pieces.
+func (c consolidationRead) facts() []evtapi.Fact {
+	var live int64
+	for _, l := range c.loads {
+		live += l.live
+	}
+	total := max(c.planned, live)
 	var out []evtapi.Fact
-	for _, code := range loadCodes {
-		for _, source := range []string{sourcePHY, sourceSEA} {
-			var parts []part
-			for _, l := range loads {
-				for _, f := range l.facts {
-					if f.code != code || f.source != source {
-						continue
-					}
-					p := f.part
-					if p.pieces = count(l, f); p.pieces > 0 {
-						parts = append(parts, p)
-					}
-				}
-			}
-			out = append(out, partFacts(code, source, total, parts)...)
-		}
-	}
-	return out
-}
-
-// consolidationLoadFacts are a consolidation's milestones of its loads: the pieces of each load a fact covers, of the
-// live pieces on all its loads. A fact of a load PHY counts no pieces on (a container gated in that PHY has no
-// stuffing of) says the milestone without pieces.
-func consolidationLoadFacts(loads []*load) []evtapi.Fact {
-	var total int64
-	for _, l := range loads {
-		total += l.live
-	}
-	out := loadFacts(loads, total, func(l *load, f loadFact) int64 { return min(f.pieces, l.live) })
-	for _, l := range loads {
+	for _, l := range c.loads {
 		for _, f := range l.facts {
-			if l.live > 0 || f.source != sourceSEA {
-				continue
+			switch n := min(f.pieces, l.live); {
+			case n > 0:
+				out = append(out, f.fact(l, n, total))
+			case l.live == 0 && f.source == sourceSEA:
+				out = append(out, f.fact(l, 0, 0))
 			}
-			out = append(out, evtapi.Fact{Code: f.code, Classifier: evtapi.Actual, At: f.at.UTC(), Source: f.source, Reference: f.reference,
-				RecordedAt: f.recorded.UTC(), Transport: f.transport, Location: f.location})
 		}
 	}
 	return out
 }
 
-// onLoads is what PHY holds of a shipment's pieces on loads: the pieces it has live on each load, the consolidations
-// those loads are of, its own DEPARTED and ARRIVED by flight or voyage as PHY attributes them, and the pieces PHY holds
-// of it in all (those in its lots and those loaded; the planned pieces when PHY holds none), which its pieces are of.
+// onLoads is what PHY holds of a shipment's pieces on loads: the pieces it has live on each load of each
+// consolidation, its own DEPARTED and ARRIVED by flight or voyage as PHY attributes them in each execution, and the
+// pieces its milestones are of: its planned pieces, or what PHY holds of it (in its lots, on loads) when that is more.
 type onLoads struct {
-	pieces  map[string]map[string]int64 // by consolidation, by load
-	loaded  map[string]bool
-	flights []evtapi.Fact
-	total   int64
+	shipment string
+	pieces   map[string]map[string]int64 // by consolidation, by load
+	flights  map[string][]loadFact       // by consolidation; a fact's reference names its load
+	keys     map[string][]string         // the load of each of flights, in step
+	total    int64
 }
 
-func houseOnLoads(e phyapi.PhysicalLoadEvidence, planned int64) onLoads {
-	out := onLoads{pieces: map[string]map[string]int64{}, loaded: map[string]bool{}}
-	var departed, arrived []part
+func houseOnLoads(shipment string, e phyapi.PhysicalLoadEvidence, planned int64) onLoads {
+	out := onLoads{shipment: shipment, pieces: map[string]map[string]int64{}, flights: map[string][]loadFact{}, keys: map[string][]string{}}
 	var loaded int64
 	for _, t := range e.Tenders {
 		if t.State == phyapi.ExecutionCancelled {
 			continue
 		}
+		key := loadKey(t.ExecutionID, t.LoadUnitNo)
 		if live := livePacks(t.Lines); live > 0 {
 			if out.pieces[t.ConsolidationID] == nil {
 				out.pieces[t.ConsolidationID] = map[string]int64{}
 			}
-			out.pieces[t.ConsolidationID][loadKey(t.ExecutionID, t.LoadUnitNo)] += live
-			out.loaded[t.ConsolidationID] = true
+			out.pieces[t.ConsolidationID][key] += live
 			loaded += live
 		}
 		for _, f := range t.Flights {
-			reference := fmt.Sprintf("execution %s on %s", t.ExecutionID, f.Transport)
-			if at, recorded := reported(t.CarrierEvidence, phyapi.CarrierDeparted, f.Transport); f.Departed > 0 {
-				departed = append(departed, part{at: at, recorded: recorded, transport: f.Transport, pieces: f.Departed, reference: reference})
-			}
-			if at, recorded := reported(t.CarrierEvidence, phyapi.CarrierArrived, f.Transport); f.Arrived > 0 {
-				arrived = append(arrived, part{at: at, recorded: recorded, transport: f.Transport, pieces: f.Arrived, reference: reference})
+			for _, x := range []struct {
+				fact   string
+				pieces int64
+			}{{phyapi.CarrierDeparted, f.Departed}, {phyapi.CarrierArrived, f.Arrived}} {
+				if x.pieces <= 0 {
+					continue
+				}
+				at, recorded := reported(t.CarrierEvidence, x.fact, f.Transport)
+				out.flights[t.ConsolidationID] = append(out.flights[t.ConsolidationID], loadFact{code: carrierCodes[x.fact], source: sourcePHY, at: at,
+					recorded: recorded, transport: f.Transport, pieces: x.pieces, reference: fmt.Sprintf("execution %s on %s", t.ExecutionID, f.Transport)})
+				out.keys[t.ConsolidationID] = append(out.keys[t.ConsolidationID], key)
 			}
 		}
 	}
-	if out.total = max(e.ReceivedPacks, loaded); out.total == 0 {
-		out.total = planned
-	}
-	out.flights = append(partFacts(evtapi.Departed, sourcePHY, out.total, departed), partFacts(evtapi.Arrived, sourcePHY, out.total, arrived)...)
+	out.total = max(planned, e.ReceivedPacks, loaded)
 	return out
 }
 
-// factsOf are the shipment's milestones of the loads its pieces are on, among a consolidation's loads: a fact that
-// covers a load whole is of the shipment's pieces on it. PHY's reports of a departure and an arrival are left out: PHY
-// attributes those to the shipment by flight (flights).
-func (h onLoads) factsOf(loads []*load) []evtapi.Fact {
-	mine := map[string]int64{}
-	for _, on := range h.pieces {
-		for key, n := range on {
-			mine[key] += n
+func livePacks(lines []phyapi.LoadLine) (n int64) {
+	for _, l := range lines {
+		n += l.LivePacks
+	}
+	return n
+}
+
+// factsOf are the shipment's milestones of the loads its pieces are on, in a consolidation as read: PHY's count of
+// its pieces on each flight or voyage, where the leg counts; of the other facts of those loads, its pieces on the
+// load when the fact covers the load whole, the pieces the carrier named it for when it covers a part, and nothing
+// when a part names nobody.
+func (h onLoads) factsOf(consolidation string, c consolidationRead) []evtapi.Fact {
+	var out []evtapi.Fact
+	on := legsOf(c.bookings)
+	for i, f := range h.flights[consolidation] {
+		if !f.at.IsZero() && on.counts(f.code, f.transport) {
+			out = append(out, f.fact(&load{key: h.keys[consolidation][i]}, f.pieces, h.total))
 		}
 	}
-	return loadFacts(loads, h.total, func(l *load, f loadFact) int64 {
-		if f.source == sourcePHY && (f.code == evtapi.Departed || f.code == evtapi.Arrived) {
-			return 0
+	mine := h.pieces[consolidation]
+	for _, l := range c.loads {
+		for _, f := range l.facts {
+			if mine[l.key] <= 0 || (f.source == sourcePHY && (f.code == evtapi.Departed || f.code == evtapi.Arrived)) {
+				continue
+			}
+			n := mine[l.key]
+			if !f.whole && f.pieces < l.live {
+				n = min(f.houses[h.shipment], n)
+			}
+			if n > 0 {
+				out = append(out, f.fact(l, n, h.total))
+			}
 		}
-		if !f.whole && f.pieces < l.live {
-			return 0
-		}
-		return mine[l.key]
-	})
+	}
+	return out
 }
 
 func houseDocument(kind string) bool {

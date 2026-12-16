@@ -61,7 +61,7 @@ func TestTheTemplates(t *testing.T) {
 		ArrivalNotified, Collected, OutForDelivery, Delivered, HouseDocumentIssued, MasterNumberAssigned}; !slices.Equal(got, want) {
 		t.Errorf("air: %v", got)
 	}
-	if got, want := codes(OceanLCLExport), []string{PickedUp, PlanConfirmed, BookingConfirmed, Received, Attached, EmptyPickedUp,
+	if got, want := codes(OceanLCLExport), []string{PickedUp, PlanConfirmed, BookingConfirmed, Received, Attached, HandedOver, EmptyPickedUp,
 		Stuffed, Sealed, VGMSubmitted, GatedIn, LoadedOnBoard, Departed, Arrived, Devanned, DestinationReleased,
 		ArrivalNotified, Collected, OutForDelivery, Delivered, HouseDocumentIssued, MasterNumberAssigned}; !slices.Equal(got, want) {
 		t.Errorf("sea: %v", got)
@@ -74,14 +74,14 @@ func TestTheTemplates(t *testing.T) {
 		"":         {StatusNotApplicable, StatusNotApplicable, StatusNotApplicable},
 	} {
 		for _, tpl := range []Template{AirExportConsol, OceanLCLExport} {
-			ms := ProjectShipment(tpl, scope, nil, nil, nil)
+			ms := ProjectShipment(tpl, Of{Scope: scope, Counted: nil}, nil, nil)
 			got := [3]string{find(t, ms, PickedUp).Status, find(t, ms, OutForDelivery).Status, find(t, ms, Delivered).Status}
 			if got != want || find(t, ms, Collected).Status != StatusPending || len(ms) != len(tpl.Entries) {
 				t.Errorf("%s, scope %q: picked up, out for delivery, delivered are %v, want %v", tpl.ID, scope, got, want)
 			}
 		}
 	}
-	if m := find(t, ProjectShipment(AirExportConsol, PortToPort, nil, nil, nil), Delivered); m.Enterable || m.Derivation != "" {
+	if m := find(t, ProjectShipment(AirExportConsol, Of{Scope: PortToPort, Counted: nil}, nil, nil), Delivered); m.Enterable || m.Derivation != "" {
 		t.Errorf("a milestone that does not apply is not recorded: %+v", m)
 	}
 }
@@ -96,7 +96,7 @@ func TestAShipmentsMilestones(t *testing.T) {
 		{Origin: OriginContext, Source: "BOOK", Reference: "BK-1 capacity 1 ETD estimate", Code: Departed, Classifier: Estimated, EventAt: hours(20),
 			RecordedAt: hours(2)},
 	}}
-	ms := ProjectShipment(AirExportConsol, PortToDoor, nil, own, []InConsolidation{c1})
+	ms := ProjectShipment(AirExportConsol, Of{Scope: PortToDoor, Counted: nil}, own, []InConsolidation{c1})
 	for code, want := range map[string]struct {
 		status, derivation string
 		at                 time.Time
@@ -128,7 +128,7 @@ func TestAShipmentsMilestones(t *testing.T) {
 		}
 	}
 	// the consolidation's own view: its level only
-	cs := ProjectConsolidation(AirExportConsol, c1.Items)
+	cs := ProjectConsolidation(AirExportConsol, false, c1.Items)
 	if len(cs) != 9 || !is(find(t, cs, BookingConfirmed), StatusAchieved, "", hours(2)) || find(t, cs, Departed).Status != StatusEstimated {
 		t.Errorf("the consolidation's view: %d entries, %+v", len(cs), cs)
 	}
@@ -143,7 +143,7 @@ func TestAConsolidationsMilestoneCountsWhileTheShipmentWasInIt(t *testing.T) {
 		fact("BOOK", Arrived, 9).as(Estimated), fact("BOOK", BookingConfirmed, 2), fact("BOOK", MasterNumberAssigned, 8)}}
 	c2 := InConsolidation{ID: "C-2", From: hours(12), Loaded: true, Items: []Item{fact("PHY", Departed, 30).on("MU589"),
 		fact("BOOK", Arrived, 13).as(Estimated)}}
-	ms := ProjectShipment(AirExportConsol, "", nil, nil, []InConsolidation{c2, c1})
+	ms := ProjectShipment(AirExportConsol, Of{Scope: "", Counted: nil}, nil, []InConsolidation{c2, c1})
 	dep := find(t, ms, Departed)
 	if !is(dep, StatusAchieved, Inherited, hours(30)) || len(dep.Evidence) != 1 || dep.Evidence[0].ConsolidationID != "C-2" {
 		t.Errorf("departed: %+v", dep)
@@ -162,7 +162,7 @@ func TestAConsolidationsMilestoneCountsWhileTheShipmentWasInIt(t *testing.T) {
 	}
 	// its pieces still in C-1's load: built up with C-1 at hour 10, while it was in C-1; C-1's departure, after it left, is not its own
 	c1.Loaded = true
-	ms = ProjectShipment(AirExportConsol, "", nil, nil, []InConsolidation{c2, c1})
+	ms = ProjectShipment(AirExportConsol, Of{Scope: "", Counted: nil}, nil, []InConsolidation{c2, c1})
 	if m := find(t, ms, BuiltUp); !is(m, StatusAchieved, Inherited, hours(10)) {
 		t.Errorf("built up with C-1: %+v", m)
 	}
@@ -176,13 +176,13 @@ func TestAConsolidationsMilestoneCountsWhileTheShipmentWasInIt(t *testing.T) {
 func TestWhatHappensToTheLoadsIsInheritedByTheShipmentsInThem(t *testing.T) {
 	c := InConsolidation{ID: "C-S", From: hours(5), Items: []Item{fact("BOOK", BookingConfirmed, 2), fact("PHY", Stuffed, 10),
 		fact("SEA", Departed, 30).on("EVER GIVEN 012E"), fact("BOOK", Departed, 2).as(Estimated)}}
-	ms := ProjectShipment(OceanLCLExport, "", nil, nil, []InConsolidation{c})
+	ms := ProjectShipment(OceanLCLExport, Of{Scope: "", Counted: nil}, nil, []InConsolidation{c})
 	if a, b, d := find(t, ms, BookingConfirmed), find(t, ms, Stuffed), find(t, ms, Departed); a.Status != StatusAchieved ||
 		b.Status != StatusPending || d.Status != StatusEstimated || len(d.Evidence) != 1 {
 		t.Fatalf("not loaded: booking %+v, stuffed %+v, departed %+v", a, b, d)
 	}
 	c.Loaded = true
-	ms = ProjectShipment(OceanLCLExport, "", nil, nil, []InConsolidation{c})
+	ms = ProjectShipment(OceanLCLExport, Of{Scope: "", Counted: nil}, nil, []InConsolidation{c})
 	if b, d := find(t, ms, Stuffed), find(t, ms, Departed); !is(b, StatusAchieved, Inherited, hours(10)) ||
 		!is(d, StatusAchieved, Inherited, hours(30)) {
 		t.Fatalf("loaded: stuffed %+v, departed %+v", b, d)
@@ -198,7 +198,7 @@ func TestAMilestoneCountedForTheShipmentItself(t *testing.T) {
 	c := InConsolidation{ID: "C-1", From: hours(5), Loaded: true, Items: []Item{fact("PHY", Departed, 20).on("MU587").of(12, 12),
 		fact("BOOK", Departed, 2).as(Planned), fact("BOOK", Departed, 3).as(Estimated), fact("PHY", Accepted, 18)}}
 	own := []Item{fact("PHY", Departed, 20).on("MU587").of(4, 6)}
-	ms := ProjectShipment(AirExportConsol, "", counted, own, []InConsolidation{c})
+	ms := ProjectShipment(AirExportConsol, Of{Scope: "", Counted: counted}, own, []InConsolidation{c})
 	dep := find(t, ms, Departed)
 	if !is(dep, StatusPartiallyAchieved, Direct, hours(20)) || dep.Pieces != 4 || dep.TotalPieces != 6 || dep.Conflict || len(dep.Evidence) != 3 ||
 		dep.Planned == nil || !dep.Planned.Equal(hours(2)) || dep.Estimated == nil || !dep.Estimated.Equal(hours(3)) {
@@ -208,11 +208,11 @@ func TestAMilestoneCountedForTheShipmentItself(t *testing.T) {
 		t.Fatalf("a milestone not counted is inherited: %+v", m)
 	}
 	own = append(own, fact("PHY", Departed, 44).on("MU589").of(2, 6))
-	if dep = find(t, ProjectShipment(AirExportConsol, "", counted, own, []InConsolidation{c}), Departed); !is(dep, StatusAchieved, Direct,
+	if dep = find(t, ProjectShipment(AirExportConsol, Of{Scope: "", Counted: counted}, own, []InConsolidation{c}), Departed); !is(dep, StatusAchieved, Direct,
 		hours(20)) || dep.Pieces != 6 || dep.Conflict {
 		t.Fatalf("the other 2 on the next flight: %+v", dep)
 	}
-	dep = find(t, ProjectShipment(AirExportConsol, "", counted, nil, []InConsolidation{c}), Departed)
+	dep = find(t, ProjectShipment(AirExportConsol, Of{Scope: "", Counted: counted}, nil, []InConsolidation{c}), Departed)
 	if !is(dep, StatusEstimated, Direct, time.Time{}) || len(dep.Evidence) != 2 || dep.Planned == nil {
 		t.Fatalf("none of its pieces flew: %+v", dep)
 	}
@@ -223,14 +223,14 @@ func TestAMilestoneCountedForTheShipmentItself(t *testing.T) {
 // disagree with itself, and parts of a milestone happen at their own times.
 func TestTwoSourcesThatDisagreeAreSaid(t *testing.T) {
 	// one flight, the same total, different pieces: the larger count is shown
-	cs := find(t, ProjectConsolidation(AirExportConsol, []Item{fact("PHY", Departed, 20).on("MU587").of(10, 12),
+	cs := find(t, ProjectConsolidation(AirExportConsol, false, []Item{fact("PHY", Departed, 20).on("MU587").of(10, 12),
 		fact("SEA", Departed, 21).on("MU587").of(12, 12)}), Departed)
 	if !cs.Conflict || cs.Pieces != 12 || cs.Status != StatusAchieved || !cs.Actual.Equal(hours(20)) || len(cs.Evidence) != 2 {
 		t.Fatalf("two sources of one flight: %+v", cs)
 	}
 	// one voyage, two times
 	voyage := []Item{fact("SEA", Departed, 30).on("EVER GIVEN 012E"), fact("PHY", Departed, 33).on("EVER GIVEN 012E")}
-	if m := find(t, ProjectConsolidation(OceanLCLExport, voyage), Departed); !m.Conflict || !m.Actual.Equal(hours(30)) || len(m.Evidence) != 2 {
+	if m := find(t, ProjectConsolidation(OceanLCLExport, false, voyage), Departed); !m.Conflict || !m.Actual.Equal(hours(30)) || len(m.Evidence) != 2 {
 		t.Fatalf("two sources, two times for one voyage: %+v", m)
 	}
 	for name, items := range map[string][]Item{
@@ -238,26 +238,44 @@ func TestTwoSourcesThatDisagreeAreSaid(t *testing.T) {
 		"two voyages":           {fact("SEA", Departed, 30).on("EVER GIVEN 012E"), fact("PHY", Departed, 33).on("EVER GLORY 044W")},
 		"two sources, one time": {fact("SEA", Departed, 30).on("EVER GIVEN 012E"), fact("PHY", Departed, 30).on("EVER GIVEN 012E")},
 	} {
-		if m := find(t, ProjectConsolidation(OceanLCLExport, items), Departed); m.Conflict {
+		if m := find(t, ProjectConsolidation(OceanLCLExport, false, items), Departed); m.Conflict {
 			t.Errorf("%s: %+v", name, m)
 		}
 	}
 	// a release the agent's e-mail dates at hour 60 and the broker's call at hour 66
 	mail, call := entered("E-1", DestinationReleased, 60), entered("E-2", DestinationReleased, 66)
 	call.Source = "broker's call"
-	if m := find(t, ProjectShipment(AirExportConsol, "", nil, []Item{mail, call}, nil), DestinationReleased); !m.Conflict || !m.Actual.Equal(hours(60)) {
+	if m := find(t, ProjectShipment(AirExportConsol, Of{Scope: "", Counted: nil}, []Item{mail, call}, nil), DestinationReleased); !m.Conflict || !m.Actual.Equal(hours(60)) {
 		t.Fatalf("two documents of one release: %+v", m)
 	}
 	// the house's own receipt from the flight and the consolidation's, from two sources at two times
 	c := InConsolidation{ID: "C-1", From: hours(5), Loaded: true, Items: []Item{entered("E-C", ReceivedFromFlight, 60)}}
 	page := entered("E-H", ReceivedFromFlight, 62)
 	page.Source = "airline tracking page"
-	if m := find(t, ProjectShipment(AirExportConsol, "", nil, []Item{page}, []InConsolidation{c}), ReceivedFromFlight); !m.Conflict ||
+	if m := find(t, ProjectShipment(AirExportConsol, Of{Scope: "", Counted: nil}, []Item{page}, []InConsolidation{c}), ReceivedFromFlight); !m.Conflict ||
 		!is(m, StatusAchieved, Direct, hours(62)) || len(m.Evidence) != 2 {
 		t.Fatalf("the house's receipt and the consolidation's: %+v", m)
 	}
+	// PHY and SEA of one box on one voyage, each with its pieces, at two times: a disagreement; of two boxes: none
+	box := func(source, unit string, h int) Item {
+		i := fact(source, Departed, h).on("EVER GIVEN 012E").of(18, 30)
+		i.Part = unit
+		return i
+	}
+	if m := find(t, ProjectConsolidation(OceanLCLExport, false, []Item{box("PHY", "unit 1", 48), box("SEA", "unit 1", 72)}), Departed); !m.Conflict || m.Pieces != 18 {
+		t.Fatalf("one box, two sources, two times: %+v", m)
+	}
+	if m := find(t, ProjectConsolidation(OceanLCLExport, false, []Item{box("PHY", "unit 1", 48), box("SEA", "unit 2", 72)}), Departed); m.Conflict || m.Pieces != 30 {
+		t.Fatalf("two boxes: %+v", m)
+	}
+	// which report came first does not decide whether two sources disagree on pieces
+	three := []Item{fact("PHY", Departed, 20).on("MU587").of(12, 12), fact("PHY", Departed, 21).on("MU587").of(10, 12).ref("an earlier count"),
+		fact("SEA", Departed, 20).on("MU587").of(12, 12)}
+	if m := find(t, ProjectConsolidation(AirExportConsol, false, three), Departed); m.Conflict {
+		t.Fatalf("a source that raised its own count agrees with the other: %+v", m)
+	}
 	// a delivery in two parts is no disagreement
-	if m := find(t, ProjectShipment(AirExportConsol, PortToDoor, nil, []Item{entered("E-1", Delivered, 100).of(3, 6), func() Item {
+	if m := find(t, ProjectShipment(AirExportConsol, Of{Scope: PortToDoor, Counted: nil}, []Item{entered("E-1", Delivered, 100).of(3, 6), func() Item {
 		i := entered("E-2", Delivered, 124).of(3, 6)
 		i.Source = "driver's POD"
 		return i
@@ -266,26 +284,54 @@ func TestTwoSourcesThatDisagreeAreSaid(t *testing.T) {
 	}
 }
 
-// A delivery in two parts adds up; the same part reported twice (the same time) counts once.
+// A delivery in parts adds up: each record that states pieces is a part of its own, also two dated the same instant
+// (a day keyed without the hour) or naming the same truck. A part entered twice from two documents counts twice, until
+// one is retracted; the count never passes the total.
 func TestADeliveryInPartsAddsUp(t *testing.T) {
-	first := entered("E-1", Delivered, 100).of(3, 6)
-	m := find(t, ProjectShipment(OceanLCLExport, PortToDoor, nil, []Item{first}, nil), Delivered)
-	if !is(m, StatusPartiallyAchieved, Direct, hours(100)) || m.Pieces != 3 || m.TotalPieces != 6 || m.Conflict {
-		t.Fatalf("3 of 6 delivered: %+v", m)
+	first := FromRecorded(Recorded{ID: "E-1", Code: Delivered, Classifier: Actual, EventAt: hours(100), At: hours(101), Pieces: 4, TotalPieces: 6,
+		Document: Document{Source: "POD", Reference: "POD-1"}, Transport: "truck 沪A12345", By: "ops-1"})
+	m := find(t, ProjectShipment(OceanLCLExport, Of{Scope: PortToDoor}, []Item{first}, nil), Delivered)
+	if !is(m, StatusPartiallyAchieved, Direct, hours(100)) || m.Pieces != 4 || m.TotalPieces != 6 || m.Conflict || m.Evidence[0].Part != "evidence E-1" {
+		t.Fatalf("4 of 6 delivered: %+v", m)
 	}
-	again := entered("E-2", Delivered, 100).of(3, 6) // the same delivery, from another document
-	if m = find(t, ProjectShipment(OceanLCLExport, PortToDoor, nil, []Item{first, again}, nil), Delivered); m.Pieces != 3 {
-		t.Fatalf("the same part reported twice: %+v", m)
+	rest := FromRecorded(Recorded{ID: "E-2", Code: Delivered, Classifier: Actual, EventAt: hours(100), At: hours(101), Pieces: 2, TotalPieces: 6,
+		Document: Document{Source: "driver's POD", Reference: "POD-2"}, Transport: "truck 沪A12345", By: "ops-1"})
+	if m = find(t, ProjectShipment(OceanLCLExport, Of{Scope: PortToDoor}, []Item{first, rest}, nil), Delivered); !is(m, StatusAchieved, Direct, hours(100)) ||
+		m.Pieces != 6 || m.Conflict {
+		t.Fatalf("the other 2, dated the same instant, on the same truck, from another source: %+v", m)
 	}
-	rest := entered("E-3", Delivered, 124).of(3, 6)
-	if m = find(t, ProjectShipment(OceanLCLExport, PortToDoor, nil, []Item{first, again, rest}, nil), Delivered); !is(m, StatusAchieved, Direct,
-		hours(100)) || m.Pieces != 6 {
-		t.Fatalf("the rest delivered a day later: %+v", m)
+	again := FromRecorded(Recorded{ID: "E-3", Code: Delivered, Classifier: Actual, EventAt: hours(124), At: hours(125), Pieces: 4, TotalPieces: 6,
+		Document: Document{Source: "POD", Reference: "POD-3"}, By: "ops-1"})
+	if m = find(t, ProjectShipment(OceanLCLExport, Of{Scope: PortToDoor}, []Item{first, again}, nil), Delivered); m.Pieces != 6 || m.Status != StatusAchieved {
+		t.Fatalf("a part entered twice counts twice, to the total at most: %+v", m)
 	}
 	// evidence that states no pieces says the whole
-	if m = find(t, ProjectShipment(OceanLCLExport, PortToDoor, nil, []Item{entered("E-4", Delivered, 100)}, nil), Delivered); !is(m,
+	if m = find(t, ProjectShipment(OceanLCLExport, Of{Scope: PortToDoor}, []Item{entered("E-4", Delivered, 100)}, nil), Delivered); !is(m,
 		StatusAchieved, Direct, hours(100)) || m.TotalPieces != 0 {
 		t.Fatalf("delivered, no pieces stated: %+v", m)
+	}
+}
+
+// Evidence recorded for the consolidation with pieces (18 of the master's 30 received from the flight) is of the
+// consolidation's pieces: a house of 6 does not show 18/30 as its own. Its entry waits until the consolidation's parts
+// add up, and is then achieved without pieces.
+func TestTheConsolidationsPiecesAreNotTheHouses(t *testing.T) {
+	part := func(id string, h int, pieces int64) Item {
+		return FromRecorded(Recorded{ID: id, Code: ReceivedFromFlight, Classifier: Actual, EventAt: hours(h), At: hours(h), Pieces: pieces, TotalPieces: 30,
+			Document: Document{Source: "airline tracking page", Reference: "RCF-" + id}, By: "ops-1"})
+	}
+	c := InConsolidation{ID: "C-1", From: hours(5), Loaded: true, Items: []Item{part("E-1", 60, 18), fact("BOOK", ReceivedFromFlight, 2).as(Estimated)}}
+	m := find(t, ProjectShipment(AirExportConsol, Of{}, nil, []InConsolidation{c}), ReceivedFromFlight)
+	if !is(m, StatusEstimated, Inherited, time.Time{}) || m.Pieces != 0 || m.TotalPieces != 0 || len(m.Evidence) != 2 {
+		t.Fatalf("18 of the consolidation's 30: %+v", m)
+	}
+	if cm := find(t, ProjectConsolidation(AirExportConsol, false, c.Items), ReceivedFromFlight); cm.Status != StatusPartiallyAchieved || cm.Pieces != 18 {
+		t.Fatalf("the consolidation's own view: %+v", cm)
+	}
+	c.Items = append(c.Items, part("E-2", 66, 12))
+	if m = find(t, ProjectShipment(AirExportConsol, Of{}, nil, []InConsolidation{c}), ReceivedFromFlight); !is(m, StatusAchieved, Inherited, hours(60)) ||
+		m.TotalPieces != 0 || len(m.Evidence) != 3 {
+		t.Fatalf("all 30 received: %+v", m)
 	}
 }
 
@@ -293,16 +339,16 @@ func TestADeliveryInPartsAddsUp(t *testing.T) {
 // stands for it; with only an estimate of its own, the consolidation's actual still stands.
 func TestAShipmentsOwnEvidenceOfAConsolidationsMilestone(t *testing.T) {
 	c := InConsolidation{ID: "C-1", From: hours(5), Loaded: true, Items: []Item{entered("E-C", ReceivedFromFlight, 60)}}
-	m := find(t, ProjectShipment(AirExportConsol, "", nil, []Item{entered("E-H", ReceivedFromFlight, 62)}, []InConsolidation{c}), ReceivedFromFlight)
+	m := find(t, ProjectShipment(AirExportConsol, Of{Scope: "", Counted: nil}, []Item{entered("E-H", ReceivedFromFlight, 62)}, []InConsolidation{c}), ReceivedFromFlight)
 	if !is(m, StatusAchieved, Direct, hours(62)) || len(m.Evidence) != 2 {
 		t.Fatalf("the house's own receipt: %+v", m)
 	}
-	m = find(t, ProjectShipment(AirExportConsol, "", nil, []Item{entered("E-H", ReceivedFromFlight, 70).as(Estimated)}, []InConsolidation{c}),
+	m = find(t, ProjectShipment(AirExportConsol, Of{Scope: "", Counted: nil}, []Item{entered("E-H", ReceivedFromFlight, 70).as(Estimated)}, []InConsolidation{c}),
 		ReceivedFromFlight)
 	if !is(m, StatusAchieved, Inherited, hours(60)) {
 		t.Fatalf("an estimate of the house's and an actual of the consolidation's: %+v", m)
 	}
-	m = find(t, ProjectShipment(AirExportConsol, "", nil, []Item{entered("E-H", ReceivedFromFlight, 70).as(Estimated)}, nil), ReceivedFromFlight)
+	m = find(t, ProjectShipment(AirExportConsol, Of{Scope: "", Counted: nil}, []Item{entered("E-H", ReceivedFromFlight, 70).as(Estimated)}, nil), ReceivedFromFlight)
 	if m.Status != StatusEstimated || !m.Estimated.Equal(hours(70)) || m.Derivation != Direct {
 		t.Fatalf("an estimate of the house's alone: %+v", m)
 	}
@@ -320,8 +366,8 @@ func TestTheSameEvidenceInAnyOrderGivesTheSameView(t *testing.T) {
 			fact("BOOK", Arrived, 13).as(Estimated), fact("BOOK", Arrived, 12).as(Planned), fact("PHY", Accepted, 18),
 			fact("PHY", Accepted, 18).ref("another report")}},
 	}
-	want := ProjectShipment(AirExportConsol, DoorToDoor, nil, own, consols)
-	wantC := ProjectConsolidation(AirExportConsol, consols[1].Items)
+	want := ProjectShipment(AirExportConsol, Of{Scope: DoorToDoor, Counted: nil}, own, consols)
+	wantC := ProjectConsolidation(AirExportConsol, false, consols[1].Items)
 	r := rand.New(rand.NewSource(20261216))
 	for range 500 {
 		o, cs := slices.Clone(own), make([]InConsolidation, len(consols))
@@ -332,16 +378,16 @@ func TestTheSameEvidenceInAnyOrderGivesTheSameView(t *testing.T) {
 			cs[i] = c
 		}
 		r.Shuffle(len(cs), func(i, j int) { cs[i], cs[j] = cs[j], cs[i] })
-		if got := ProjectShipment(AirExportConsol, DoorToDoor, nil, o, cs); !reflect.DeepEqual(got, want) {
+		if got := ProjectShipment(AirExportConsol, Of{Scope: DoorToDoor, Counted: nil}, o, cs); !reflect.DeepEqual(got, want) {
 			t.Fatalf("another order of the same evidence gave another view:\n%+v\n%+v", got, want)
 		}
-		if got := ProjectConsolidation(AirExportConsol, cs[slices.IndexFunc(cs, func(c InConsolidation) bool { return c.ID == "C-2" })].Items); !reflect.DeepEqual(got,
+		if got := ProjectConsolidation(AirExportConsol, false, cs[slices.IndexFunc(cs, func(c InConsolidation) bool { return c.ID == "C-2" })].Items); !reflect.DeepEqual(got,
 			wantC) {
 			t.Fatalf("another order gave another view of the consolidation")
 		}
 	}
 	// the same item given twice counts once
-	if got := ProjectShipment(AirExportConsol, DoorToDoor, nil, append(slices.Clone(own), own...), consols); !reflect.DeepEqual(got, want) {
+	if got := ProjectShipment(AirExportConsol, Of{Scope: DoorToDoor, Counted: nil}, append(slices.Clone(own), own...), consols); !reflect.DeepEqual(got, want) {
 		t.Fatal("evidence given twice changed the view")
 	}
 }

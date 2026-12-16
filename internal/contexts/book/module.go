@@ -376,7 +376,7 @@ func view(r application.Booking) api.CarrierBooking {
 	if !st.Status.Terminal() {
 		for _, ref := range b.References() {
 			stated, recorded := b.AnsweredAt(ref.Step)
-			out.References = append(out.References, api.CarrierReference{Type: string(ref.Type), Value: ref.Value, StatedAt: stated, RecordedAt: recorded})
+			out.References = append(out.References, api.StatedReference{Type: string(ref.Type), Value: ref.Value, StatedAt: stated, RecordedAt: recorded})
 		}
 	}
 	return out

@@ -1,6 +1,7 @@
 // Package http is EVT's inbound HTTP adapter (V2.143): each route binds the body or the query string to EVT's own api
 // command or query, with the tenant and actor of the verified principal, and holds no business rules. EVT authorizes
-// its commands itself, before it replays one; the reads are "evt:Read".
+// its commands itself (a command id sent again is answered as before to its tenant, as the other contexts do: the
+// request's hash covers the actor); the reads are "evt:Read".
 package http
 
 import (

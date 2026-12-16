@@ -26,7 +26,7 @@ var _ app.EvidenceStore = EvidenceStore{}
 
 const selectEvidence = `SELECT e.evidence_id, e.subject_kind, e.subject_id, e.code, e.classifier, e.event_at, e.document_source, e.document_reference,
     coalesce(e.document_sha256, ''), coalesce(e.transport, ''), coalesce(e.location, ''), coalesce(e.pieces, 0), coalesce(e.total_pieces, 0),
-    coalesce(e.note, ''), coalesce(e.supersedes, ''), e.recorded_by, e.recorded_at, e.entered_at,
+    coalesce(e.note, ''), coalesce(e.supersedes, ''), coalesce(e.rerecords, ''), e.recorded_by, e.recorded_at, e.entered_at,
     s.evidence_id IS NOT NULL, coalesce(s.new_evidence_id, ''), coalesce(s.reason, '')
   FROM cargo_evt.evidence e LEFT JOIN cargo_evt.evidence_supersession s ON s.tenant_id = e.tenant_id AND s.evidence_id = e.evidence_id
   WHERE e.tenant_id = $1 AND `
@@ -35,7 +35,7 @@ func scan(tenant string, row pgx.Row) (evt.Recorded, error) {
 	r := evt.Recorded{TenantID: tenant}
 	var superseded bool
 	err := row.Scan(&r.ID, &r.SubjectKind, &r.SubjectID, &r.Code, &r.Classifier, &r.EventAt, &r.Document.Source, &r.Document.Reference, &r.Document.SHA256,
-		&r.Transport, &r.Location, &r.Pieces, &r.TotalPieces, &r.Note, &r.Supersedes, &r.By, &r.At, &r.EnteredAt, &superseded, &r.SupersededBy,
+		&r.Transport, &r.Location, &r.Pieces, &r.TotalPieces, &r.Note, &r.Supersedes, &r.Rerecords, &r.By, &r.At, &r.EnteredAt, &superseded, &r.SupersededBy,
 		&r.SupersedeReason)
 	r.EventAt, r.At, r.EnteredAt = r.EventAt.UTC(), r.At.UTC(), r.EnteredAt.UTC()
 	r.Retracted = superseded && r.SupersededBy == ""
@@ -58,16 +58,24 @@ func (s EvidenceStore) Get(ctx context.Context, tenant, id string) (evt.Recorded
 	return s.one(ctx, tenant, `e.evidence_id = $2`, id)
 }
 
-func (s EvidenceStore) ByDedupKey(ctx context.Context, tenant, key string) (evt.Recorded, bool, error) {
-	return s.one(ctx, tenant, `e.dedup_key = $2`, key)
+// Stating reads every record of the fact r is of, in the order they were entered: the evidence that stands, if any,
+// and the superseded evidence before it.
+func (s EvidenceStore) Stating(ctx context.Context, r evt.Recorded) ([]evt.Recorded, error) {
+	return s.list(ctx, r.TenantID, `e.subject_kind = $2 AND e.subject_id = $3 AND e.code = $4 AND e.classifier = $5 AND e.event_at = $6 AND e.document_source = $7
+        AND e.document_reference = $8 AND coalesce(e.supersedes, '') = $9 ORDER BY e.entered_at, e.evidence_id`,
+		r.SubjectKind, r.SubjectID, r.Code, r.Classifier, r.EventAt, r.Document.Source, r.Document.Reference, r.Supersedes)
 }
 
 func (s EvidenceStore) OfSubject(ctx context.Context, tenant, kind, subject string) ([]evt.Recorded, error) {
+	return s.list(ctx, tenant, `e.subject_kind = $2 AND e.subject_id = $3 ORDER BY e.entered_at, e.evidence_id`, kind, subject)
+}
+
+func (s EvidenceStore) list(ctx context.Context, tenant, where string, args ...any) ([]evt.Recorded, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, selectEvidence+`e.subject_kind = $2 AND e.subject_id = $3 ORDER BY e.entered_at, e.evidence_id`, tenant, kind, subject)
+	rows, err := q.Query(ctx, selectEvidence+where, append([]any{tenant}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -96,26 +104,26 @@ func violates(err error, code, constraint string) bool {
 	return errors.As(err, &pg) && pg.Code == code && pg.ConstraintName == constraint
 }
 
-// Insert writes evidence. An evidence id that is taken is ErrDuplicateID; the same fact recorded by a command that
-// committed meanwhile is ErrRecordedMeanwhile; a correction of evidence another command corrected meanwhile is
-// evt.ErrSuperseded.
+// Insert writes evidence. An evidence id that is taken is ErrDuplicateID; a correction or a new record of evidence
+// another command corrected or recorded anew meanwhile is evt.ErrSuperseded; the same fact recorded by a command that
+// committed meanwhile is ErrWrittenMeanwhile.
 func (s EvidenceStore) Insert(ctx context.Context, r evt.Recorded) error {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return err
 	}
 	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.evidence (tenant_id,evidence_id,subject_kind,subject_id,code,classifier,event_at,document_source,
-        document_reference,document_sha256,transport,location,pieces,total_pieces,note,dedup_key,supersedes,recorded_by,recorded_at,entered_at)
+        document_reference,document_sha256,transport,location,pieces,total_pieces,note,supersedes,rerecords,recorded_by,recorded_at,entered_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 		r.TenantID, r.ID, r.SubjectKind, r.SubjectID, r.Code, r.Classifier, r.EventAt, r.Document.Source, r.Document.Reference, null(r.Document.SHA256),
-		null(r.Transport), null(r.Location), null(r.Pieces), null(r.TotalPieces), null(r.Note), r.DedupKey(), null(r.Supersedes), r.By, r.At, r.EnteredAt)
+		null(r.Transport), null(r.Location), null(r.Pieces), null(r.TotalPieces), null(r.Note), null(r.Supersedes), null(r.Rerecords), r.By, r.At, r.EnteredAt)
 	switch {
 	case violates(err, "23505", "evidence_pkey"):
 		return app.ErrDuplicateID
 	case violates(err, "23505", "evidence_corrects_once"), violates(err, "23505", "evidence_once") && r.Supersedes != "":
 		return evt.ErrSuperseded // the same correction of the same evidence is the same fact: the other command's stands
-	case violates(err, "23505", "evidence_once"):
-		return app.ErrRecordedMeanwhile
+	case violates(err, "23505", "evidence_once"), violates(err, "23505", "evidence_rerecords_once"):
+		return app.ErrWrittenMeanwhile
 	}
 	return err
 }
@@ -160,6 +168,9 @@ func (s CommandReceipts) Save(ctx context.Context, tenant string, r app.Receipt)
 	}
 	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id) VALUES ($1,$2,$3,'Evidence',$4)`,
 		tenant, r.CommandID, r.RequestHash, r.EvidenceID)
+	if violates(err, "23505", "command_receipt_pkey") { // the same command, sent twice at once: the other one committed
+		return app.ErrWrittenMeanwhile
+	}
 	return err
 }
 

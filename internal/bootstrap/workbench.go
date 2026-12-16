@@ -472,7 +472,10 @@ func (w *Workbench) GetConsolidationWorkbench(ctx context.Context, q GetConsolid
 	}
 	r.limit("PHY discrepancies", len(out.Discrepancies), listLimit)
 	for _, b := range cr.bookings {
-		v := WorkbenchBooking{BookingID: b.BookingID, Kind: b.Kind, Status: b.Status, Revision: b.Revision, CapacityVersion: b.Capacity.Version, References: b.References}
+		v := WorkbenchBooking{BookingID: b.BookingID, Kind: b.Kind, Status: b.Status, Revision: b.Revision, CapacityVersion: b.Capacity.Version}
+		for _, ref := range b.References {
+			v.References = append(v.References, bookapi.CarrierReference{Type: ref.Type, Value: ref.Value})
+		}
 		for _, l := range b.Capacity.Lines {
 			v.Lines = append(v.Lines, WorkbenchCapacityLine{Line: l.Line, Pieces: l.Capacity.Pieces, GrossWeight: l.Capacity.GrossWeight, Volume: l.Capacity.Volume,
 				Equipment: l.Capacity.Equipment})
