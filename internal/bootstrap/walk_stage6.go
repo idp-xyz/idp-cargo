@@ -12,6 +12,7 @@ import (
 var Stage6 = []Stage4Walk{
 	{"air-milestones", (*Walk).airMilestones},
 	{"sea-milestones", (*Walk).seaMilestones},
+	{"sea-coload-milestones", (*Walk).seaCoLoadMilestones},
 }
 
 // milestones reads a subject's view and answers it with its milestones by code.
@@ -220,7 +221,8 @@ func (w *Walk) seaMilestones() {
 	etd := w.At.Add(78 * time.Hour)
 
 	view, c := w.milestones(ops, "/v1/consolidations/C-1/milestones")
-	w.check("1. C-1 的视图是海运出口拼箱模板，集拼自己的 11 步", view["template"] == "OCEAN_LCL_EXPORT" && len(c) == 11, "%v, %d 步", view["template"], len(c))
+	w.check("1. C-1 的视图是海运出口拼箱模板，集拼自己的 12 步；自己的箱，“交拼箱公司货站”不适用", view["template"] == "OCEAN_LCL_EXPORT" && len(c) == 12 &&
+		told(c["HANDED_OVER"]) == "NOT_APPLICABLE", "%v, %d 步, %s", view["template"], len(c), told(c["HANDED_OVER"]))
 	w.checkMilestones("   装箱封箱后：订舱确认、装箱 30/30、封箱 30/30、VGM 提交 30/30、主单号已达成；开航已预计；提空箱、进港未到", c, map[string]string{
 		"BOOKING_CONFIRMED": "ACHIEVED", "EMPTY_PICKED_UP": "PENDING", "STUFFED": "ACHIEVED 30/30", "SEALED": "ACHIEVED 30/30", "VGM_SUBMITTED": "ACHIEVED 30/30",
 		"GATED_IN": "PENDING", "LOADED_ON_BOARD": "PENDING", "DEPARTED": "ESTIMATED", "ARRIVED": "ESTIMATED", "DEVANNED": "PENDING",
@@ -278,7 +280,7 @@ func (w *Walk) seaMilestones() {
 	w.post(lead, "/v1/documents/DOC-HBL-H01/issue", "GET /v1/documents/DOC-HBL-H01", M{"credit_override_reason": "the controller approved the credit", "occurred_at": w.hours(36)})
 
 	view, h01 = w.milestones(dora, "/v1/shipments/SH-H01/milestones")
-	w.check("4. H01 的视图 21 步，订单没写服务范围", view["template"] == "OCEAN_LCL_EXPORT" && len(h01) == 21 && (view["service_scope"] == nil || view["service_scope"] == ""), "%v, %d 步, %v",
+	w.check("4. H01 的视图 22 步，订单没写服务范围", view["template"] == "OCEAN_LCL_EXPORT" && len(h01) == 22 && (view["service_scope"] == nil || view["service_scope"] == ""), "%v, %d 步, %v",
 		view["template"], len(h01), view["service_scope"])
 	w.checkMilestones("   H01：货到货站 6/6、并入拼箱；装箱、封箱、VGM、进港、装船、开航按它所在的箱 6/6；订舱、提空箱、主单号随集拼；提单已签发；上门提货、签收不适用", h01, map[string]string{
 		"PICKED_UP": "NOT_APPLICABLE", "PLAN_CONFIRMED": "ACHIEVED DIRECT", "BOOKING_CONFIRMED": "ACHIEVED INHERITED", "RECEIVED": "ACHIEVED 6/6 DIRECT",
@@ -305,4 +307,117 @@ func (w *Walk) seaMilestones() {
 		"COLLECTED": "ACHIEVED DIRECT"})
 	w.checkMilestones("   箱 B 里的 H04 也到港、拆箱了，自己的放行和提货还没有；它的提单没签发", h04, map[string]string{"ARRIVED": "ACHIEVED 6/6 DIRECT",
 		"DEVANNED": "ACHIEVED INHERITED", "DESTINATION_RELEASED": "PENDING DIRECT", "COLLECTED": "PENDING DIRECT", "HOUSE_DOCUMENT_ISSUED": "PENDING DIRECT"})
+}
+
+// The milestones of a co-loader's consolidation (the owner's twenty-seventh decision, 1): H01 (6 cartons) and H02 (4)
+// are tendered to the co-loader's CFS and sail under its bill; the forwarder has no container. The empty pick-up, the
+// stuffing, the seal, the VGM and the gate-in do not apply; the tender is "handed over"; on board, departed and
+// arrived are as the co-loader reports them.
+func (w *Walk) seaCoLoadMilestones() {
+	admin, ops, wh := w.as("ada", "admin"), w.as("otto", "ops"), w.as("walt", "warehouse")
+	w.say("阶段 6（V2.143）：交拼箱公司的海运集拼的里程碑")
+	etd := w.At.Add(78 * time.Hour)
+	packs := map[string]int64{"H01": 6, "H02": 4}
+	houses := []string{"H01", "H02"}
+	lower := strings.ToLower
+
+	w.post(admin, "/v1/legal-entities", "", M{"legal_entity_id": "LE", "registered_name": "上海货代有限公司", "jurisdiction": "CN", "evidence_ref": "licence", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/legal-entities/LE/verify", `"1"`, M{"occurred_at": w.hours(0)})
+	party := func(id, name, role string) {
+		w.post(admin, "/v1/parties", "", M{"party_id": id, "legal_name": name, "country_code": "CN", "occurred_at": w.hours(0)})
+		w.post(admin, "/v1/parties/"+id+"/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": w.hours(0)})
+		w.post(admin, "/v1/parties/"+id+"/roles", `"2"`, M{"legal_entity_id": "LE", "role_code": role, "valid_from": w.At.Add(-time.Hour).Format(time.RFC3339),
+			"evidence_ref": "contract", "occurred_at": w.hours(0)})
+	}
+	party("coloader-x", "Shanghai Consol Co", "CO_LOADER")
+	for _, h := range houses {
+		party("party-"+lower(h), "Customer "+h, "CUSTOMER")
+		q, o, ob, s := "Q-"+h, "O-"+h, "OB-"+h, "SH-"+h
+		w.post(ops, "/v1/quotes", "", M{"quote_id": q, "legal_entity_id": "LE", "customer_party_id": "party-" + lower(h), "currency": "USD",
+			"lines":      []M{{"charge_code": "OCEAN_FREIGHT", "sell": M{"currency": "USD", "minor": 60_000}, "cost": M{"currency": "USD", "minor": 0}}},
+			"valid_from": w.hours(0), "valid_until": w.At.Add(14 * 24 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(0)})
+		w.post(ops, "/v1/quotes/"+q+"/accept", `"1"`, M{"evidence_kind": "EMAIL", "evidence_ref": "mail", "occurred_at": w.hours(1)})
+		w.post(ops, "/v1/orders", "", M{"order_id": o, "quote_id": q, "customer_party_id": "party-" + lower(h), "transport": M{"mode": "SEA", "container_mode": "LCL"},
+			"lines": []M{{"description": "Cartons of furniture parts", "packs": packs[h], "package_type": "CT", "gross_weight": kgm(300)}}, "occurred_at": w.hours(2)})
+		w.post(ops, "/v1/orders/"+o+"/obligations", `"1"`, M{"line_no": 1, "obligation_id": ob, "packs": packs[h], "gross_weight": kgm(300), "occurred_at": w.hours(3)})
+		w.post(ops, "/v1/obligations/"+ob+"/reservations", "", M{"obligation_version": 1, "shipment_id": s, "occurred_at": w.hours(4)})
+		w.post(ops, "/v1/shipments", "", M{"shipment_id": s, "obligation_id": ob, "obligation_version": 1, "occurred_at": w.hours(5)})
+		w.post(ops, "/v1/shipments/"+s+"/plan", `"1"`, M{"transport_mode": "SEA", "container_mode": "LCL", "origin": loc("CNSHA"), "destination": loc("DEHAM"),
+			"departure_window": M{"from": etd.Add(-6 * time.Hour).Format(time.RFC3339), "until": etd.Add(48 * time.Hour).Format(time.RFC3339)}, "reason": "vessel booked",
+			"occurred_at": w.hours(6)})
+		w.post(ops, "/v1/shipments/"+s+"/confirm", `"2"`, M{"occurred_at": w.hours(7)})
+	}
+
+	// PHY: the co-load consolidation, its houses, the cartons received at the forwarder's CFS
+	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-1", "mode": "SEA", "kind": "SEA_LCL_COLOAD", "operating_legal_entity_id": "LE", "origin": loc("CNSHA"),
+		"destination": loc("DEHAM"), "planned_departure": etd.Format(time.RFC3339), "house_cut_off": etd.Add(-12 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(8)})
+	for _, h := range houses {
+		w.post(ops, "/v1/consolidations/C-1/houses", "", M{"shipment_id": "SH-" + h, "expected_membership_revision": 0, "occurred_at": w.hours(9)})
+		w.post(ops, "/v1/shipments/SH-"+h+"/consol-attachments", "GET /v1/shipments/SH-"+h, M{"consolidation_id": "C-1", "occurred_at": w.hours(9)})
+	}
+	cfs := M{"location": loc("CNSHG"), "code": "SHA-CFS1"}
+	for _, h := range houses {
+		lot := "/v1/cargo-lots/L-" + h
+		w.post(wh, lot+"/receipts", `"0"`, M{"shipment_id": "SH-" + h, "facility": cfs, "packs": packs[h], "package_type": "CT", "condition": "GOOD",
+			"evidence": evidenceAt("CFS-WMS", "GRN-"+h, w.hours(14)), "occurred_at": w.hours(14)})
+		w.post(wh, lot+"/measurements", `"1"`, M{"gross_weight": kgm(300), "volume": M{"unit": "CMQ", "amount": 5_000_000}, "method": "SCALE",
+			"evidence": evidenceAt("CFS-SCALE", "W-"+h, w.hours(14)), "occurred_at": w.hours(14)})
+		w.post(wh, lot+"/complete", `"2"`, M{"occurred_at": w.hours(14)})
+	}
+
+	// BOOK and SEA: the space bought from the co-loader, the movement under its bill
+	evidence := M{"sha256": strings.Repeat("6b", 32), "storage_id": "mail/coloader.eml", "media_type": "message/rfc822", "captured_at": w.hours(10)}
+	space := M{"gross_weight": kgm(600), "volume": M{"unit": "DMQ", "amount": 10_000}}
+	w.post(ops, "/v1/bookings", "", M{"booking_id": "BK-1", "kind": "SEA_LCL_CO_LOAD", "legal_entity_id": "LE", "carrier_party_id": "coloader-x", "consolidation_id": "C-1",
+		"request": M{"legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"), "departure_date": etd.Format(time.DateOnly)}}, "capacity": space}, "occurred_at": w.hours(10)})
+	w.post(ops, "/v1/bookings/BK-1/sent", `"1"`, M{"channel": "EMAIL", "evidence": evidence, "occurred_at": w.hours(10)})
+	w.post(ops, "/v1/bookings/BK-1/confirmation", `"2"`, M{"answer": M{"channel": "EMAIL", "evidence": evidence, "references": []M{{"type": "BOOKING_NUMBER", "value": "CO-BK-1"}}},
+		"lines": []M{{"capacity": space, "legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"), "vessel": "EVER GIVEN", "voyage": "0123W",
+			"etd": etd.Format(time.RFC3339), "eta": etd.Add(30 * 24 * time.Hour).Format(time.RFC3339)}}}}, "occurred_at": w.hours(11)})
+
+	view, c := w.milestones(ops, "/v1/consolidations/C-1/milestones")
+	w.check("1. 交拼箱公司的集拼：提空箱、装箱、封箱、VGM、进港五步不适用；“交拼箱公司货站”未到", view["co_load"] == true && len(c) == 12 &&
+		told(c["EMPTY_PICKED_UP"]) == "NOT_APPLICABLE" && told(c["STUFFED"]) == "NOT_APPLICABLE" && told(c["SEALED"]) == "NOT_APPLICABLE" &&
+		told(c["VGM_SUBMITTED"]) == "NOT_APPLICABLE" && told(c["GATED_IN"]) == "NOT_APPLICABLE" && told(c["HANDED_OVER"]) == "PENDING" &&
+		told(c["BOOKING_CONFIRMED"]) == "ACHIEVED" && told(c["DEPARTED"]) == "ESTIMATED", "%v, %d 步, %s %s %s", view["co_load"], len(c), told(c["STUFFED"]),
+		told(c["HANDED_OVER"]), told(c["DEPARTED"]))
+
+	// H01's cartons tendered to the co-loader's CFS; H02's wait in the warehouse
+	x := "/v1/load-executions/X-1"
+	w.post(ops, "/v1/consolidations/C-1/close", "GET /v1/consolidations/C-1", M{"occurred_at": w.hours(15)})
+	w.post(ops, "/v1/load-executions", "", M{"execution_id": "X-1", "consolidation_id": "C-1", "kind": "TENDER", "facility": M{"location": loc("CNSHG"), "code": "COLOADER-CFS"},
+		"occurred_at": w.hours(16)})
+	w.post(ops, x+"/start", `"1"`, M{"occurred_at": w.hours(16)})
+	w.post(ops, x+"/loaded", "GET "+x, M{"lot_id": "L-H01", "packs": 6, "evidence": evidenceAt("TRUCK-APP", "DLV-H01", w.hours(16)), "occurred_at": w.hours(16)})
+	w.post(ops, x+"/close", "GET "+x, M{"evidence": evidenceAt("COLOADER-CFS", "RCPT-X-1", w.hours(17)), "occurred_at": w.hours(17)})
+	_, c = w.milestones(ops, "/v1/consolidations/C-1/milestones")
+	_, h01 := w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	_, h02 := w.milestones(ops, "/v1/shipments/SH-H02/milestones")
+	w.check("2. H01 的 6 件交到拼箱公司货站，H02 的 4 件还在仓库：集拼 6/10 部分达成，H01 6/6 已达成，H02 未到", told(c["HANDED_OVER"]) == "PARTIALLY_ACHIEVED 6/10" &&
+		told(h01["HANDED_OVER"]) == "ACHIEVED 6/6 DIRECT" && told(h02["HANDED_OVER"]) == "PENDING DIRECT" && told(h01["STUFFED"]) == "NOT_APPLICABLE",
+		"集拼 %s, H01 %s, H02 %s", told(c["HANDED_OVER"]), told(h01["HANDED_OVER"]), told(h02["HANDED_OVER"]))
+
+	// the movement under the co-loader's bill; the co-loader reports the loading and the departure by its bill
+	w.post(ops, "/v1/ocean-movements", "", M{"movement_id": "OM-1", "consolidation_id": "C-1", "booking_id": "BK-1", "occurred_at": w.hours(18)})
+	w.post(ops, "/v1/ocean-movements/OM-1/master-bills", "GET /v1/ocean-movements/OM-1", M{"number": "cosu6400123450", "kind": "COLOAD_BILL",
+		"evidence": M{"sha256": strings.Repeat("9c", 32), "storage_id": "mail/coload-bill.pdf", "media_type": "application/pdf", "captured_at": w.hours(19)}, "occurred_at": w.hours(19)})
+	fact := func(kind string, happened int) {
+		w.post(ops, "/v1/ocean-movements/OM-1/carrier-facts", "GET /v1/ocean-movements/OM-1", M{"kind": kind, "bill_number": "COSU6400123450", "vessel": "EVER GIVEN",
+			"voyage": "0123W", "source": "co-loader's e-mail", "reference": kind + "-OM-1", "sha256": strings.Repeat("7d", 32), "happened_at": w.hours(happened),
+			"occurred_at": w.hours(happened)})
+	}
+	fact("LOADED_ON_BOARD", 30)
+	fact("DEPARTED", 33)
+	_, c = w.milestones(ops, "/v1/consolidations/C-1/milestones")
+	_, h01 = w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	_, h02 = w.milestones(ops, "/v1/shipments/SH-H02/milestones")
+	w.check("3. 拼箱公司按它的提单报装船、开航：交过去的 6 件算，集拼 6/10；H01 已开航，没交货的 H02 没有；主单号是拼箱公司的提单号",
+		told(c["LOADED_ON_BOARD"]) == "PARTIALLY_ACHIEVED 6/10" && told(c["DEPARTED"]) == "PARTIALLY_ACHIEVED 6/10" && told(h01["DEPARTED"]) == "ACHIEVED 6/6 DIRECT" &&
+			told(h02["DEPARTED"]) == "ESTIMATED DIRECT" && told(c["MASTER_NUMBER_ASSIGNED"]) == "ACHIEVED" && happenedAt(h01["DEPARTED"], "actual", w.At.Add(33*time.Hour)),
+		"集拼 %s %s, H01 %s, H02 %s, %s", told(c["LOADED_ON_BOARD"]), told(c["DEPARTED"]), told(h01["DEPARTED"]), told(h02["DEPARTED"]), told(c["MASTER_NUMBER_ASSIGNED"]))
+	w.post(ops, "/v1/evidence", "", w.evidenceBody("E-DEV", "CONSOLIDATION", "C-1", "DEVANNED", 45, "destination agent e-mail", "MAIL-DEV"))
+	_, h01 = w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	_, h02 = w.milestones(ops, "/v1/shipments/SH-H02/milestones")
+	w.check("4. 目的港拆箱录在集拼上：传给交了货的 H01，不传给没交货的 H02", told(h01["DEVANNED"]) == "ACHIEVED INHERITED" && told(h02["DEVANNED"]) == "PENDING INHERITED",
+		"H01 %s, H02 %s", told(h01["DEVANNED"]), told(h02["DEVANNED"]))
 }

@@ -1098,7 +1098,7 @@
           },
           "references": {
             "items": {
-              "$ref": "#/components/schemas/book.CarrierReference"
+              "$ref": "#/components/schemas/book.StatedReference"
             },
             "type": "array"
           },
@@ -1131,14 +1131,6 @@
       "book.CarrierReference": {
         "additionalProperties": false,
         "properties": {
-          "recorded_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "stated_at": {
-            "format": "date-time",
-            "type": "string"
-          },
           "type": {
             "type": "string"
           },
@@ -1403,6 +1395,26 @@
             "$ref": "#/components/schemas/kernel.LocationCode"
           },
           "iata": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "book.StatedReference": {
+        "additionalProperties": false,
+        "properties": {
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "stated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
             "type": "string"
           }
         },
@@ -3870,6 +3882,9 @@
           "origin": {
             "type": "string"
           },
+          "part": {
+            "type": "string"
+          },
           "pieces": {
             "format": "int64",
             "type": "integer"
@@ -3984,6 +3999,9 @@
       "evt.MilestoneView": {
         "additionalProperties": false,
         "properties": {
+          "co_load": {
+            "type": "boolean"
+          },
           "milestones": {
             "items": {
               "$ref": "#/components/schemas/evt.Milestone"
