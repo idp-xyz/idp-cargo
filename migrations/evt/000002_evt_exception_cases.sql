@@ -12,9 +12,9 @@
 
 -- Text is something other than white space, as the domain reads white space (Go's unicode.IsSpace), whatever the
 -- database's locale.
-CREATE FUNCTION cargo_evt.has_text(t text) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE AS $fn$
-  SELECT t ~ '[^\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]'
-$fn$;
+-- (a SQL-standard body, parsed once here: no session setting changes how it reads)
+CREATE FUNCTION cargo_evt.has_text(t text) RETURNS boolean LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+  RETURN t ~ '[^\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]';
 
 CREATE TABLE cargo_evt.exception_case (
  tenant_id text NOT NULL CHECK (length(btrim(tenant_id)) BETWEEN 1 AND 128),

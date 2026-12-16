@@ -131,12 +131,18 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
+	// every house is refreshed, also when one of them fails; the first failure is answered after the others
+	var failed error
 	for _, h := range houses {
 		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt, consolidations)
 		if err != nil {
-			return evtapi.Reconciled{}, err
+			failed = cmp.Or(failed, fmt.Errorf("house %s: %w", h, err))
+			continue
 		}
 		out.Opened, out.Raised, out.Resolved = append(out.Opened, r.Opened...), append(out.Raised, r.Raised...), append(out.Resolved, r.Resolved...)
+	}
+	if failed != nil {
+		return evtapi.Reconciled{}, failed
 	}
 	return out, nil
 }
@@ -250,11 +256,15 @@ func offloadTriggers(consolidation string, executions []phyapi.LoadExecution, ho
 			}
 			// the pieces on the load when the offload happened, as the carrier reports it: an offload recorded after the
 			// pieces were taken back is of the pieces on the load then
+			// (a time stated by the schedule or the day may lie before the load was closed: not before its close)
 			happened := d.RaisedAt
 			for _, e := range x.CarrierEvidence {
 				if e.EvidenceNo == d.EvidenceNo && !e.Evidence.OccurredAt.IsZero() && e.Evidence.OccurredAt.Before(happened) {
 					happened = e.Evidence.OccurredAt
 				}
+			}
+			if !x.ClosedAt.IsZero() && happened.Before(x.ClosedAt) && !x.ClosedAt.After(d.RaisedAt) {
+				happened = x.ClosedAt
 			}
 			on := onLoadWhenRaised(x, happened)
 			houses := slices.Sorted(maps.Keys(on))

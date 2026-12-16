@@ -265,6 +265,17 @@ func TestTheRecheckCorrections(t *testing.T) {
 	if err != nil || !got[0].Active {
 		t.Errorf("an offload recorded after the take-back: %+v %v", got, err)
 	}
+	// the airline states the day's flight time, before the lines were loaded: the pieces on the load at its close
+	y := phyapi.LoadExecution{ExecutionID: "X-2", State: phyapi.ExecutionClosed, ClosedAt: evtHour(19), Lines: loadLines("SH-A", 6),
+		CarrierEvidence: []phyapi.CarrierEvidence{carrier(1, phyapi.CarrierOffloaded, "SH-A", "MU587", 2, 10)},
+		Discrepancies:   []phyapi.LoadingDiscrepancy{{DiscrepancyNo: 1, Kind: phyapi.LoadOffloaded, ShipmentID: "SH-A", EvidenceNo: 1, Expected: 6, Observed: 4, RaisedAt: evtHour(23)}}}
+	y.Lines[0].LoadedAt = evtHour(15)
+	got, err = offloadTriggers("C-1", []phyapi.LoadExecution{y}, func(string) (phyapi.PhysicalLoadEvidence, error) {
+		return phyapi.PhysicalLoadEvidence{Tenders: []phyapi.TenderEvidence{{ExecutionID: "X-2", Lines: loadLines("SH-A", 6), Departed: 4}}}, nil
+	})
+	if err != nil || len(got) != 1 || !got[0].Active || fmt.Sprint(got[0].Shipments) != "[SH-A]" {
+		t.Errorf("an offload dated before the lines were loaded: %+v %v", got, err)
+	}
 	long := "on " + strings.Repeat("长江之星", 40)
 	if k := keyPart(long); len([]rune(k)) > 100 || keyPart(long) != k || keyPart("on MU587") != "on MU587" || keyPart(long+"x") == k {
 		t.Errorf("a long label in a key: %q", k)
