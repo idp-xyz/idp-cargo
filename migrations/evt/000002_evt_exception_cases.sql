@@ -26,7 +26,7 @@ CREATE TABLE cargo_evt.exception_case (
  entered_at timestamptz NOT NULL,
  PRIMARY KEY (tenant_id, case_id),
  CONSTRAINT exception_case_once UNIQUE (tenant_id, trigger_key),
- CONSTRAINT exception_case_id CHECK (case_id = 'EC-' || upper(substr(encode(sha256(convert_to(tenant_id || chr(0) || trigger_key, 'UTF8')), 'hex'), 1, 16)))
+ CONSTRAINT exception_case_id CHECK (case_id = 'EC-' || upper(substr(encode(sha256(convert_to(tenant_id || chr(31) || trigger_key, 'UTF8')), 'hex'), 1, 16)))
 );
 CREATE INDEX exception_case_of_consolidation ON cargo_evt.exception_case (tenant_id, consolidation_id) WHERE consolidation_id IS NOT NULL;
 CREATE INDEX exception_case_of_subject ON cargo_evt.exception_case (tenant_id, subject_kind, subject_id);
@@ -57,8 +57,9 @@ ALTER TABLE cargo_evt.command_receipt ADD CONSTRAINT command_receipt_result CHEC
 CREATE TRIGGER exception_case_immutable BEFORE UPDATE OR DELETE ON cargo_evt.exception_case FOR EACH ROW EXECUTE FUNCTION cargo_evt.refuse_change();
 CREATE TRIGGER case_event_immutable BEFORE UPDATE OR DELETE ON cargo_evt.case_event FOR EACH ROW EXECUTE FUNCTION cargo_evt.refuse_change();
 
--- An event follows the case's events (see the head of this file). Two writers of the same number meet at the primary
--- key; a number that follows one not yet committed finds no event before it.
+-- An event follows the case's events (see the head of this file), the events before its number: two writers of the same
+-- number are judged on the same events and meet at the primary key; a number that follows one not yet committed finds
+-- no event before it.
 CREATE FUNCTION cargo_evt.check_case_event() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   prev cargo_evt.case_event;
@@ -89,9 +90,9 @@ BEGIN
       USING ERRCODE = 'check_violation', CONSTRAINT = 'case_event_time';
   END IF;
   SELECT e.assignee INTO holder FROM cargo_evt.case_event e
-   WHERE e.tenant_id = NEW.tenant_id AND e.case_id = NEW.case_id AND e.kind IN ('TAKEN','ASSIGNED') ORDER BY e.event_no DESC LIMIT 1;
+   WHERE e.tenant_id = NEW.tenant_id AND e.case_id = NEW.case_id AND e.event_no < NEW.event_no AND e.kind IN ('TAKEN','ASSIGNED') ORDER BY e.event_no DESC LIMIT 1;
   SELECT (ranks ->> e.severity)::integer INTO rank_now FROM cargo_evt.case_event e
-   WHERE e.tenant_id = NEW.tenant_id AND e.case_id = NEW.case_id AND e.kind IN ('OPENED','SEVERITY_RAISED') ORDER BY e.event_no DESC LIMIT 1;
+   WHERE e.tenant_id = NEW.tenant_id AND e.case_id = NEW.case_id AND e.event_no < NEW.event_no AND e.kind IN ('OPENED','SEVERITY_RAISED') ORDER BY e.event_no DESC LIMIT 1;
   CASE NEW.kind
     WHEN 'OPENED' THEN
       why := 'a case is opened once, first'; con := 'case_event_first';

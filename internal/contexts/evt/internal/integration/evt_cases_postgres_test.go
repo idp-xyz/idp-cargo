@@ -1,0 +1,418 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	bentopg "go.idp.xyz/idp-bento-go/postgres"
+	"go.idp.xyz/idp-cargo/internal/contexts/evt/api"
+	evt "go.idp.xyz/idp-cargo/internal/contexts/evt/internal/domain"
+)
+
+// The exception cases of V2.144 on PostgreSQL: the platform's reconciliation and a person's handling, with the real
+// commands; the database's rules by hand; races; and the domain and the database judging the same events alike.
+
+func offloadTrigger(active bool) api.Trigger {
+	return api.Trigger{Key: "PHY:X-1:1", Kind: api.CaseOffload, Severity: api.SeverityHigh, Role: "ops", SubjectKind: api.SubjectConsolidation,
+		SubjectID: "C-1", ConsolidationID: "C-1", Shipments: []string{"SH-1"}, Why: "the airline carried 8 of 10 pieces", Since: time.Now().Add(-20 * time.Hour),
+		Where: "POST /v1/load-executions/X-1/discrepancies/1/resolve", Active: active, Resolution: map[bool]string{false: "the offloaded pieces departed"}[active]}
+}
+
+func changeTrigger(severity string) api.Trigger {
+	return api.Trigger{Key: "BOOK:BK-1:2", Kind: api.CaseCapacityChange, Severity: severity, Role: "ops", SubjectKind: api.SubjectConsolidation,
+		SubjectID: "C-1", ConsolidationID: "C-1", Shipments: []string{"SH-1"}, Why: "the carrier delayed MU587 a day", Since: time.Now().Add(-10 * time.Hour),
+		Where: "GET /v1/consolidations/C-1/workbench", Active: true}
+}
+
+func (f *fixture) reconcile(t *testing.T, scopeKind, scopeID string, triggers ...api.Trigger) api.Reconciled {
+	t.Helper()
+	out, err := f.module.ReconcileCases(context.Background(), api.ReconcileCases{TenantID: f.tenant, ActorID: "platform", ScopeKind: scopeKind, ScopeID: scopeID,
+		Triggers: triggers, OccurredAt: f.hours(21)})
+	if err != nil {
+		t.Fatalf("reconcile %s %s: %v", scopeKind, scopeID, err)
+	}
+	return out
+}
+
+func (f *fixture) caseOf(t *testing.T, id string) api.ExceptionCase {
+	t.Helper()
+	k, err := f.module.GetExceptionCase(context.Background(), api.GetExceptionCase{TenantID: f.tenant, CaseID: id})
+	if err != nil {
+		t.Fatalf("case %s: %v", id, err)
+	}
+	return k
+}
+
+// 验收标准 V2.144, 1 and 2.
+func TestExceptionCasesOnPostgres(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.reconcile(t, api.SubjectConsolidation, "C-1", offloadTrigger(true), changeTrigger(api.SeverityMedium),
+		api.Trigger{Key: "EVT:CONSOLIDATION:C-1:ARRIVED:x", Kind: api.CaseEvidenceConflict, Active: false, Resolution: "agree"})
+	if len(r.Opened) != 2 || len(r.Resolved) != 0 {
+		t.Fatalf("the first reconciliation: %+v", r)
+	}
+	offload, change := r.Opened[0], r.Opened[1]
+	if f.caseOf(t, offload).Kind != api.CaseOffload {
+		offload, change = change, offload
+	}
+	k := f.caseOf(t, offload)
+	if k.Status != api.CasePending || k.Severity != api.SeverityHigh || k.Revision != 1 || k.Events[0].Kind != api.EventOpened || k.Events[0].Actor != "platform" ||
+		k.ConsolidationID != "C-1" || !slices.Equal(k.Shipments, []string{"SH-1"}) || k.ClosedAt != nil {
+		t.Fatalf("the offload case: %+v", k)
+	}
+	// the same triggers again: nothing to do
+	if again := f.reconcile(t, api.SubjectConsolidation, "C-1", offloadTrigger(true), changeTrigger(api.SeverityMedium)); len(again.Opened)+len(again.Raised)+len(again.Resolved) != 0 {
+		t.Fatalf("the same triggers again: %+v", again)
+	}
+	list, err := f.module.ListExceptionCases(ctx, api.ListExceptionCases{TenantID: f.tenant, ConsolidationID: "C-1"})
+	if err != nil || len(list) != 2 {
+		t.Fatalf("the open cases of C-1: %d %v", len(list), err)
+	}
+	if list, _ = f.module.ListExceptionCases(ctx, api.ListExceptionCases{TenantID: f.tenant, ShipmentID: "SH-1", Role: "warehouse"}); len(list) != 0 {
+		t.Fatalf("the warehouse's cases of SH-1: %d", len(list))
+	}
+
+	// otto takes it, notes, assigns it to mia; lee takes it from mia
+	take := api.TakeCase{CommandID: "take-1", TenantID: f.tenant, ActorID: "otto", CaseID: offload, ExpectedRevision: 1, OccurredAt: f.hours(22)}
+	receipt, err := f.module.TakeCase(ctx, take)
+	if err != nil || receipt.NewRevision != 2 || receipt.CaseID != offload {
+		t.Fatalf("taken: %+v %v", receipt, err)
+	}
+	if again, err := f.module.TakeCase(ctx, take); err != nil || again != receipt {
+		t.Fatalf("the same command again: %+v %v", again, err)
+	}
+	changed := take
+	changed.Reason = "something else"
+	if _, err = f.module.TakeCase(ctx, changed); !errors.Is(err, api.ErrIdempotencyConflict) {
+		t.Fatalf("the command id with another payload: %v", err)
+	}
+	cancelSameID := api.CancelCase{CommandID: "take-1", TenantID: f.tenant, ActorID: "otto", CaseID: offload, ExpectedRevision: 1, OccurredAt: f.hours(22)}
+	if _, err = f.module.CancelCase(ctx, cancelSameID); !errors.Is(err, api.ErrIdempotencyConflict) {
+		t.Fatalf("the command id of a take, for a cancellation: %v", err)
+	}
+	stale := api.NoteCase{CommandID: "note-0", TenantID: f.tenant, ActorID: "otto", CaseID: offload, ExpectedRevision: 1, Note: "x", OccurredAt: f.hours(22)}
+	if _, err = f.module.NoteCase(ctx, stale); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("a note at a revision read before the take: %v", err)
+	}
+	steps := []func(rev int64) error{
+		func(rev int64) error {
+			_, err := f.module.NoteCase(ctx, api.NoteCase{CommandID: "note-1", TenantID: f.tenant, ActorID: "otto", CaseID: offload, ExpectedRevision: rev,
+				Note: "asked the airline for the next flight", OccurredAt: f.hours(23)})
+			return err
+		},
+		func(rev int64) error {
+			_, err := f.module.AssignCase(ctx, api.AssignCase{CommandID: "assign-1", TenantID: f.tenant, ActorID: "otto", CaseID: offload, ExpectedRevision: rev,
+				Assignee: "mia", Reason: "mia books the next flight", OccurredAt: f.hours(23)})
+			return err
+		},
+		func(rev int64) error {
+			_, err := f.module.TakeCase(ctx, api.TakeCase{CommandID: "take-2", TenantID: f.tenant, ActorID: "lee", CaseID: offload, ExpectedRevision: rev,
+				Reason: "mia is away today", OccurredAt: f.hours(24)})
+			return err
+		},
+	}
+	for i, step := range steps {
+		if err := step(int64(i + 2)); err != nil {
+			t.Fatalf("step %d: %v", i+1, err)
+		}
+	}
+	for name, tc := range map[string]struct {
+		call  func() error
+		words string
+	}{
+		"taken from lee without a reason": {func() error {
+			_, err := f.module.TakeCase(ctx, api.TakeCase{CommandID: "bad-1", TenantID: f.tenant, ActorID: "otto", CaseID: offload, ExpectedRevision: 5, OccurredAt: f.hours(24)})
+			return err
+		}, "EVT_CASE_CHANGE_REFUSED"},
+		"assigned without a reason": {func() error {
+			_, err := f.module.AssignCase(ctx, api.AssignCase{CommandID: "bad-2", TenantID: f.tenant, ActorID: "lee", CaseID: offload, ExpectedRevision: 5, Assignee: "otto",
+				OccurredAt: f.hours(24)})
+			return err
+		}, "EVT_CASE_CHANGE_REFUSED"},
+		"cancelled without a reason": {func() error {
+			_, err := f.module.CancelCase(ctx, api.CancelCase{CommandID: "bad-3", TenantID: f.tenant, ActorID: "lee", CaseID: offload, ExpectedRevision: 5, Reason: " ",
+				OccurredAt: f.hours(24)})
+			return err
+		}, "EVT_CASE_CHANGE_REFUSED"},
+		"dated before the case's last event": {func() error {
+			_, err := f.module.NoteCase(ctx, api.NoteCase{CommandID: "bad-4", TenantID: f.tenant, ActorID: "lee", CaseID: offload, ExpectedRevision: 5, Note: "x",
+				OccurredAt: f.hours(21)})
+			return err
+		}, "EVT_CASE_CHANGE_REFUSED"},
+		"a case of eight days ago": {func() error {
+			_, err := f.module.NoteCase(ctx, api.NoteCase{CommandID: "bad-5", TenantID: f.tenant, ActorID: "lee", CaseID: offload, ExpectedRevision: 5, Note: "x",
+				OccurredAt: time.Now().Add(-8 * 24 * time.Hour)})
+			return err
+		}, "outside the window"},
+	} {
+		rejected(t, name, tc.call(), tc.words)
+	}
+	if _, err = f.module.NoteCase(ctx, api.NoteCase{CommandID: "bad-6", TenantID: f.tenant, ActorID: "lee", CaseID: "EC-0000", ExpectedRevision: 1, Note: "x",
+		OccurredAt: f.hours(24)}); !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("a case that does not exist: %v", err)
+	}
+	if _, err = f.module.NoteCase(ctx, api.NoteCase{CommandID: "bad-7", TenantID: f.tenant, ActorID: "nobody", CaseID: offload, ExpectedRevision: 5, Note: "x",
+		OccurredAt: f.hours(24)}); !errors.Is(err, api.ErrUnauthorized) {
+		t.Errorf("an actor not allowed: %v", err)
+	}
+	if k = f.caseOf(t, offload); k.Status != api.CaseInProgress || k.Assignee != "lee" || k.Revision != 5 {
+		t.Fatalf("held by lee: %+v", k)
+	}
+
+	// the carrier's change now exceeds a customer's window: raised; the pieces departed: the offload case resolved
+	r = f.reconcile(t, api.SubjectConsolidation, "C-1", offloadTrigger(false), changeTrigger(api.SeverityHigh))
+	if !slices.Equal(r.Resolved, []string{offload}) || !slices.Equal(r.Raised, []string{change}) {
+		t.Fatalf("raised and resolved: %+v", r)
+	}
+	if k = f.caseOf(t, offload); k.Status != api.CaseResolved || k.ClosedAt == nil || k.Events[5].Reason != "the offloaded pieces departed" || k.Assignee != "lee" {
+		t.Fatalf("resolved: %+v", k)
+	}
+	if c := f.caseOf(t, change); c.Severity != api.SeverityHigh || c.Events[1].Kind != api.EventSeverityRaised {
+		t.Fatalf("raised: %+v", c)
+	}
+	// a resolved case's trigger active again opens nothing: one case per occurrence
+	if again := f.reconcile(t, api.SubjectConsolidation, "C-1", offloadTrigger(true), changeTrigger(api.SeverityMedium)); len(again.Opened)+len(again.Raised)+len(again.Resolved) != 0 {
+		t.Fatalf("a closed case's trigger again: %+v", again)
+	}
+	// the change cancelled: raised in error; then a reconciliation of C-1 that no longer finds anything resolves nothing closed
+	if _, err = f.module.CancelCase(ctx, api.CancelCase{CommandID: "cancel-1", TenantID: f.tenant, ActorID: "otto", CaseID: change, ExpectedRevision: 2,
+		Reason: "the carrier withdrew the change the same hour", OccurredAt: f.hours(24)}); err != nil {
+		t.Fatal(err)
+	}
+	// a case whose occurrence is no longer found in its scope is resolved as such
+	conflict := api.Trigger{Key: "EVT:SHIPMENT:SH-9:DELIVERED:abc", Kind: api.CaseEvidenceConflict, Severity: api.SeverityLow, Role: "ops", SubjectKind: api.SubjectShipment,
+		SubjectID: "SH-9", Why: "two sources disagree on DELIVERED", Where: "GET /v1/shipments/SH-9/milestones", Since: time.Now().Add(-time.Hour), Active: true}
+	opened := f.reconcile(t, api.SubjectShipment, "SH-9", conflict).Opened
+	gone := f.reconcile(t, api.SubjectShipment, "SH-9")
+	if len(opened) != 1 || !slices.Equal(gone.Resolved, opened) || !strings.Contains(f.caseOf(t, opened[0]).Events[1].Reason, "no longer found in shipment SH-9") {
+		t.Fatalf("no longer found: %+v %+v", opened, gone)
+	}
+	if list, _ = f.module.ListExceptionCases(ctx, api.ListExceptionCases{TenantID: f.tenant, All: true}); len(list) != 3 {
+		t.Fatalf("all the cases: %d", len(list))
+	}
+	if list, _ = f.module.ListExceptionCases(ctx, api.ListExceptionCases{TenantID: f.tenant}); len(list) != 0 {
+		t.Fatalf("open cases left: %+v", list)
+	}
+	var kinds []string
+	for _, e := range f.events(t) {
+		if strings.HasPrefix(e, "ExceptionCase") {
+			kinds = append(kinds, strings.TrimSuffix(strings.TrimPrefix(e, "ExceptionCase"), ".v1"))
+		}
+	}
+	if fmt.Sprint(kinds) != "[Opened Opened Changed Changed Changed Changed Closed Changed Closed Opened Closed]" {
+		t.Fatalf("the cases' events in the Outbox: %v", kinds)
+	}
+}
+
+// Two people take a case read at the same revision: one holds it, the other is told it changed. A reconciliation that
+// races a person's change of a case is run again and does what is left.
+func TestExceptionCaseRaces(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	id := f.reconcile(t, api.SubjectConsolidation, "C-1", offloadTrigger(true)).Opened[0]
+	const n = 6
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = f.module.TakeCase(ctx, api.TakeCase{CommandID: fmt.Sprintf("take-%d", i), TenantID: f.tenant, ActorID: fmt.Sprintf("ops-%d", i), CaseID: id,
+				ExpectedRevision: 1, OccurredAt: f.hours(22)})
+		}()
+	}
+	wg.Wait()
+	won := 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			won++
+		case !errors.Is(err, api.ErrConflict):
+			t.Errorf("a take that lost: %v", err)
+		}
+	}
+	if k := f.caseOf(t, id); won != 1 || k.Revision != 2 {
+		t.Fatalf("%d takes won, revision %d", won, k.Revision)
+	}
+	for i := range n {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = f.module.NoteCase(ctx, api.NoteCase{CommandID: fmt.Sprintf("note-%d", i), TenantID: f.tenant, ActorID: "ops-x", CaseID: id,
+				ExpectedRevision: int64(2 + i), Note: "a note", OccurredAt: f.hours(23)})
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := f.module.ReconcileCases(ctx, api.ReconcileCases{TenantID: f.tenant, ActorID: "platform", ScopeKind: api.SubjectConsolidation,
+				ScopeID: "C-1", Triggers: []api.Trigger{offloadTrigger(i < n-1)}, OccurredAt: f.hours(21)}); err != nil {
+				t.Errorf("a reconciliation: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if k := f.caseOf(t, id); k.Status != api.CaseResolved {
+		t.Fatalf("resolved by the last reconciliation, whatever came between: %+v", k)
+	}
+}
+
+// 验收标准 V2.144, 4: the database's rules, by hand, and the domain and the database judging the same events alike.
+func TestTheCaseRulesOfTheDatabase(t *testing.T) {
+	f := newFixture(t)
+	raw := func(statements ...string) string {
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			for _, s := range statements {
+				if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) {
+			return pg.Code + " " + pg.ConstraintName
+		}
+		if err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	caseRow := func(key string) string {
+		return fmt.Sprintf(`INSERT INTO cargo_evt.exception_case (tenant_id,case_id,trigger_key,kind,role,subject_kind,subject_id,why,where_to,since,entered_at)
+            VALUES ($1,'%s','%s','OFFLOAD','ops','CONSOLIDATION','C-1','why','where',now(),now())`, evt.CaseID(f.tenant, key), key)
+	}
+	event := func(key string, no int, kind, actor, assignee, severity, reason string, at string) string {
+		q := func(s string) string {
+			if s == "" {
+				return "NULL"
+			}
+			return "'" + s + "'"
+		}
+		return fmt.Sprintf(`INSERT INTO cargo_evt.case_event (tenant_id,case_id,event_no,kind,actor,assignee,severity,reason,at,entered_at)
+            VALUES ($1,'%s',%d,'%s',%s,%s,%s,%s,%s,now())`, evt.CaseID(f.tenant, key), no, kind, q(actor), q(assignee), q(severity), q(reason), at)
+	}
+	ago := func(h int) string { return fmt.Sprintf("now() - interval '%d hours'", h) }
+	opened := func(key string) []string {
+		return []string{caseRow(key), event(key, 1, "OPENED", "platform", "", "MEDIUM", "", ago(10))}
+	}
+	with := func(base []string, more ...string) []string { return append(slices.Clone(base), more...) }
+	k := "K-1"
+	for name, tc := range map[string]struct {
+		want       string
+		statements []string
+	}{
+		"a case without its opening":           {"23514 exception_case_opened", []string{caseRow(k)}},
+		"a case whose id is not its key's":     {"23514 exception_case_id", []string{strings.Replace(caseRow(k), "'"+evt.CaseID(f.tenant, k)+"'", "'EC-0'", 1)}},
+		"two cases of one key":                 {"23505 exception_case_pkey", with(opened(k), caseRow(k))},
+		"opened with an assignee":              {"23514 case_event_first", []string{caseRow(k), event(k, 1, "OPENED", "platform", "otto", "LOW", "", ago(10))}},
+		"opened without a severity":            {"23514 case_event_severity", []string{caseRow(k), event(k, 1, "OPENED", "platform", "", "", "", ago(10))}},
+		"first a note":                         {"23514 case_event_first", []string{caseRow(k), event(k, 1, "NOTED", "otto", "", "", "x", ago(10))}},
+		"opened twice":                         {"23514 case_event_first", with(opened(k), event(k, 2, "OPENED", "platform", "", "LOW", "", ago(9)))},
+		"an event skipping a number":           {"23514 case_event_sequence", with(opened(k), event(k, 3, "NOTED", "otto", "", "", "x", ago(9)))},
+		"two events of one number":             {"23505 case_event_pkey", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "x", ago(9)), event(k, 2, "NOTED", "lee", "", "", "y", ago(9)))},
+		"an event after the resolution":        {"23514 case_event_closed", with(opened(k), event(k, 2, "RESOLVED", "platform", "", "", "departed", ago(9)), event(k, 3, "NOTED", "otto", "", "", "x", ago(8)))},
+		"an event after the cancellation":      {"23514 case_event_closed", with(opened(k), event(k, 2, "CANCELLED", "otto", "", "", "error", ago(9)), event(k, 3, "TAKEN", "lee", "lee", "", "", ago(8)))},
+		"dated before the event before it":     {"23514 case_event_time", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "x", ago(11)))},
+		"dated after it was recorded":          {"23514 case_event_not_ahead", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "x", "now() + interval '1 hour'"))},
+		"taken for another":                    {"23514 case_event_take", with(opened(k), event(k, 2, "TAKEN", "otto", "lee", "", "", ago(9)))},
+		"taken by its holder":                  {"23514 case_event_take", with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "TAKEN", "otto", "otto", "", "x", ago(8)))},
+		"taken from another without a reason":  {"23514 case_event_take", with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "TAKEN", "lee", "lee", "", "", ago(8)))},
+		"assigned without a reason":            {"23514 case_event_assign", with(opened(k), event(k, 2, "ASSIGNED", "otto", "lee", "", "", ago(9)))},
+		"assigned to its holder":               {"23514 case_event_assign", with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "ASSIGNED", "lee", "otto", "", "x", ago(8)))},
+		"assigned to no one":                   {"23514 case_event_assign", with(opened(k), event(k, 2, "ASSIGNED", "otto", "", "", "x", ago(9)))},
+		"a note without its text":              {"23514 case_event_text", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "", ago(9)))},
+		"resolved without the fact":            {"23514 case_event_text", with(opened(k), event(k, 2, "RESOLVED", "platform", "", "", "", ago(9)))},
+		"cancelled without a reason":           {"23514 case_event_text", with(opened(k), event(k, 2, "CANCELLED", "otto", "", "", "", ago(9)))},
+		"a note that assigns":                  {"23514 case_event_text", with(opened(k), event(k, 2, "NOTED", "otto", "lee", "", "x", ago(9)))},
+		"a raise that lowers":                  {"23514 case_event_raise", with(opened(k), event(k, 2, "SEVERITY_RAISED", "platform", "", "LOW", "", ago(9)))},
+		"a raise to the same":                  {"23514 case_event_raise", with(opened(k), event(k, 2, "SEVERITY_RAISED", "platform", "", "MEDIUM", "", ago(9)))},
+		"a note with a severity":               {"23514 case_event_severity", with(opened(k), event(k, 2, "NOTED", "otto", "", "HIGH", "x", ago(9)))},
+		"an event of a case that is not there": {"23503 case_event_of", []string{event(k, 1, "OPENED", "platform", "", "LOW", "", ago(10))}},
+		"an event without its actor":           {"23502 ", with(opened(k), event(k, 2, "NOTED", "", "", "", "x", ago(9)))},
+		"a case of another tenant":             {"42501 ", []string{strings.Replace(caseRow(k), "VALUES ($1,", "VALUES ($1 || '-other',", 1)}},
+		"a case changed":                       {"42501 ", with(opened(k), `UPDATE cargo_evt.exception_case SET why='x' WHERE tenant_id=$1`)},
+		"an event deleted":                     {"42501 ", with(opened(k), `DELETE FROM cargo_evt.case_event WHERE tenant_id=$1`)},
+	} {
+		if got := raw(tc.statements...); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+	if got := raw(with(opened(k), event(k, 2, "TAKEN", "otto", "otto", "", "", ago(9)), event(k, 3, "ASSIGNED", "otto", "lee", "", "x", ago(8)),
+		event(k, 4, "TAKEN", "mia", "mia", "", "lee is away", ago(7)), event(k, 5, "SEVERITY_RAISED", "platform", "", "HIGH", "", ago(6)),
+		event(k, 6, "RESOLVED", "platform", "", "", "departed", ago(5)))...); got != "" {
+		t.Fatalf("a case's life, by hand: %q", got)
+	}
+
+	// the same random events, judged by the domain and by the database
+	r := rand.New(rand.NewSource(20261216))
+	people := []string{"otto", "lee", "mia", ""}
+	kinds := []string{evt.EventTaken, evt.EventTaken, evt.EventAssigned, evt.EventNoted, evt.EventSeverityRaised, evt.EventResolved, evt.EventCancelled, evt.EventOpened}
+	severities := []string{"LOW", "MEDIUM", "HIGH", ""}
+	agree, accepted := 0, 0
+	base := time.Now().Add(-12 * time.Hour).Truncate(time.Hour).UTC()
+	stamp := func(at time.Time) string { return "'" + at.Format(time.RFC3339) + "'" }
+	for run := range 60 {
+		key := fmt.Sprintf("R-%d", run)
+		if got := raw(caseRow(key), event(key, 1, "OPENED", "platform", "", "MEDIUM", "", stamp(base))); got != "" {
+			t.Fatal(got)
+		}
+		c := evt.Case{TenantID: f.tenant, ID: evt.CaseID(f.tenant, key), Events: []evt.CaseEvent{{No: 1, Kind: evt.EventOpened, Actor: "platform", Severity: "MEDIUM", At: base}}}
+		hour := 0
+		for range 12 {
+			switch {
+			case r.Intn(6) == 0 && hour > 0:
+				hour-- // an event dated before the last one, now and then
+			case r.Intn(3) > 0 && hour < 11:
+				hour++
+			}
+			e := evt.CaseEvent{Kind: kinds[r.Intn(len(kinds))], Actor: people[r.Intn(len(people))], At: base.Add(time.Duration(hour) * time.Hour)}
+			switch e.Kind {
+			case evt.EventTaken:
+				e.Assignee = e.Actor
+				if r.Intn(5) == 0 {
+					e.Assignee = people[r.Intn(3)]
+				}
+			case evt.EventAssigned:
+				e.Assignee = people[r.Intn(len(people))]
+			case evt.EventSeverityRaised, evt.EventOpened:
+				e.Severity = severities[r.Intn(len(severities))]
+			}
+			if r.Intn(3) > 0 {
+				e.Reason = "because"
+			}
+			if r.Intn(8) == 0 && e.Kind != evt.EventSeverityRaised && e.Kind != evt.EventOpened {
+				e.Severity = severities[r.Intn(3)]
+			}
+			next, derr := c.Next(e)
+			if e.Actor == "" { // NOT NULL in the database: the domain refuses it as well
+				if derr == nil {
+					t.Fatalf("the domain accepts an event without its actor: %+v", e)
+				}
+				continue
+			}
+			got := raw(event(key, len(c.Events)+1, e.Kind, e.Actor, e.Assignee, e.Severity, e.Reason, stamp(e.At)))
+			if (derr == nil) != (got == "") {
+				t.Fatalf("run %d, event %+v after %+v: the domain says %v, the database %q", run, e, c.Events, derr, got)
+			}
+			agree++
+			if derr == nil {
+				accepted++
+				c.Events = append(c.Events, next)
+			}
+		}
+	}
+	if accepted < 60 || agree-accepted < 60 {
+		t.Fatalf("the random events: %d judged, %d accepted: not enough of each", agree, accepted)
+	}
+	t.Logf("%d events judged alike, %d of them accepted", agree, accepted)
+}

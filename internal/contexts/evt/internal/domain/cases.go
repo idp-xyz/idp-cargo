@@ -79,7 +79,7 @@ type Case struct {
 
 // CaseID is the id of the case of a trigger key: the same key, the same id.
 func CaseID(tenant, key string) string {
-	sum := sha256.Sum256([]byte(tenant + "\x00" + key))
+	sum := sha256.Sum256([]byte(tenant + "\x1f" + key))
 	return "EC-" + strings.ToUpper(hex.EncodeToString(sum[:8]))
 }
 
