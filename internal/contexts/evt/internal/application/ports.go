@@ -40,10 +40,12 @@ type Scope struct {
 	ActorID  string
 }
 
-// Receipt is a committed command's result.
+// Receipt is a committed command's result: the evidence written, or the case changed and its revision after it.
 type Receipt struct {
 	CommandID   string
 	EvidenceID  string
+	CaseID      string
+	Revision    int
 	RequestHash string
 }
 
@@ -75,6 +77,7 @@ type Event struct {
 	EvidenceID    string
 	Code          string
 	NewEvidenceID string
+	EventNo       int // of a case's event
 	At            time.Time
 }
 
@@ -99,6 +102,7 @@ type Deps struct {
 	Clock    Clock
 	Window   kernel.RecordWindow
 	Sources  api.Sources
+	Cases    CaseStore // the exception cases' commands only
 }
 
 func (d Deps) check(ctx context.Context, s Scope, commandID string, at time.Time) error {
@@ -181,7 +185,8 @@ func unknown(err error, kind, id string) error {
 }
 
 // commit writes within one transaction, unless a concurrent replay stored the receipt meanwhile.
-func (d Deps) commit(ctx context.Context, s Scope, commandID, hash string, write func(context.Context) (string, []Event, error)) (Receipt, error) {
+func (d Deps) commit(ctx context.Context, s Scope, commandID, hash string, write func(context.Context) (string, []Event, error),
+	shape ...func(*Receipt)) (Receipt, error) {
 	var result Receipt
 	err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
 		r, ok, err := d.Receipts.Find(txCtx, s.TenantID, commandID)
@@ -205,6 +210,9 @@ func (d Deps) commit(ctx context.Context, s Scope, commandID, hash string, write
 			}
 		}
 		result = Receipt{CommandID: commandID, EvidenceID: id, RequestHash: hash}
+		for _, f := range shape {
+			f(&result)
+		}
 		return d.Receipts.Save(txCtx, s.TenantID, result)
 	})
 	return result, err

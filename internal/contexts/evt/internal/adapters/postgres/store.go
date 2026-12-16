@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -163,10 +164,17 @@ func (s CommandReceipts) Find(ctx context.Context, tenant, id string) (app.Recei
 		return app.Receipt{}, false, err
 	}
 	r := app.Receipt{CommandID: id}
-	err = q.QueryRow(ctx, `SELECT request_sha256,result_id FROM cargo_evt.command_receipt WHERE tenant_id=$1 AND command_id=$2`, tenant, id).
-		Scan(&r.RequestHash, &r.EvidenceID)
+	var kind, result string
+	var revision *int
+	err = q.QueryRow(ctx, `SELECT request_sha256,result_type,result_id,result_revision FROM cargo_evt.command_receipt WHERE tenant_id=$1 AND command_id=$2`,
+		tenant, id).Scan(&r.RequestHash, &kind, &result, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.Receipt{}, false, nil
+	}
+	if kind == "Case" && revision != nil {
+		r.CaseID, r.Revision = result, *revision
+	} else {
+		r.EvidenceID = result
 	}
 	return r, err == nil, err
 }
@@ -176,8 +184,12 @@ func (s CommandReceipts) Save(ctx context.Context, tenant string, r app.Receipt)
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id) VALUES ($1,$2,$3,'Evidence',$4)`,
-		tenant, r.CommandID, r.RequestHash, r.EvidenceID)
+	kind, result, revision := "Evidence", r.EvidenceID, any(nil)
+	if r.CaseID != "" {
+		kind, result, revision = "Case", r.CaseID, r.Revision
+	}
+	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
+        VALUES ($1,$2,$3,$4,$5,$6)`, tenant, r.CommandID, r.RequestHash, kind, result, revision)
 	if violates(err, "23505", "command_receipt_pkey") { // the same command, sent twice at once: the other one committed
 		return app.ErrWrittenMeanwhile
 	}
@@ -203,9 +215,10 @@ func (o Outbox) EnqueueEVTEvent(ctx context.Context, e app.Event) error {
 // evidence, so a retried command yields the same event ID. All events of a subject share its partition.
 func EVTEnvelope(commandID string, e app.Event, recordedAt time.Time) (eventing.Envelope, error) {
 	subject := e.SubjectKind + ":" + e.SubjectID
-	digest := sha256.Sum256([]byte(commandID + "\x00" + e.Type + "\x00" + e.TenantID + "\x00" + subject + "\x00" + e.EvidenceID + "\x00" + e.NewEvidenceID))
+	digest := sha256.Sum256([]byte(commandID + "\x00" + e.Type + "\x00" + e.TenantID + "\x00" + subject + "\x00" + e.EvidenceID + "\x00" + e.NewEvidenceID +
+		"\x00" + strconv.Itoa(e.EventNo)))
 	payload, err := json.Marshal(api.EventPayload{TenantID: e.TenantID, SubjectKind: e.SubjectKind, SubjectID: e.SubjectID, EvidenceID: e.EvidenceID,
-		Code: e.Code, NewEvidenceID: e.NewEvidenceID})
+		Code: e.Code, NewEvidenceID: e.NewEvidenceID, EventNo: e.EventNo})
 	if err != nil {
 		return eventing.Envelope{}, err
 	}

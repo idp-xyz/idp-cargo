@@ -298,8 +298,12 @@ type Milestone struct {
 	TotalPieces int64 `json:",omitempty"`
 	// Conflict says two different sources disagree on one event: on the pieces of one part, or on when it happened.
 	// Every piece of evidence is listed, none is hidden.
-	Conflict bool       `json:",omitempty"`
-	Evidence []Evidence `json:",omitempty"`
+	Conflict bool `json:",omitempty"`
+	// Disagreements name the events the subject's own evidence is part of a disagreement on (V2.144): "the milestone",
+	// "on <flight or voyage>", "part <load or record>", "part <load> on <flight>", "at <time>", or "whole before parts".
+	// A house's entry that disagrees only through its consolidation's evidence names none: the consolidation's own does.
+	Disagreements []string   `json:",omitempty"`
+	Evidence      []Evidence `json:",omitempty"`
 }
 
 // MilestoneView is the milestones of a shipment or a consolidation, in the template's order.

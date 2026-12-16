@@ -1,9 +1,11 @@
 package domain
 
 import (
+	"fmt"
 	"math/rand"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -416,5 +418,34 @@ func TestTheSameEvidenceInAnyOrderGivesTheSameView(t *testing.T) {
 	// the same item given twice counts once
 	if got := ProjectShipment(AirExportConsol, Of{Scope: DoorToDoor, Counted: nil}, append(slices.Clone(own), own...), consols); !reflect.DeepEqual(got, want) {
 		t.Fatal("evidence given twice changed the view")
+	}
+}
+
+// The owner's twenty-ninth decision, 1: a view names the events its own evidence disagrees on. A consolidation's
+// disagreement is the consolidation's: a house that inherits it shows the conflict and names nothing; a house whose
+// own evidence disagrees names the event.
+func TestTheDisagreementsAViewNames(t *testing.T) {
+	c := InConsolidation{ID: "C-1", From: hours(5), Loaded: true, Items: []Item{fact("PHY", Departed, 20).on("MU587"), fact("SEA", Departed, 21).on("MU587"),
+		fact("PHY", Departed, 44).on("MU589")}}
+	cs := find(t, ProjectConsolidation(AirExportConsol, false, c.Items), Departed)
+	if !cs.Conflict || len(cs.Disagreements) != 1 || !strings.HasPrefix(cs.Disagreements[0], "on ") || !strings.HasSuffix(cs.Disagreements[0], "MU587") {
+		t.Fatalf("the consolidation's: %+v", cs)
+	}
+	house := find(t, ProjectShipment(AirExportConsol, Of{}, nil, []InConsolidation{c}), Departed)
+	if !house.Conflict || len(house.Disagreements) != 0 {
+		t.Fatalf("a house that inherits it: %+v", house)
+	}
+	// the house's own receipt from the flight against the consolidation's, two sources, two times
+	rc := InConsolidation{ID: "C-1", From: hours(5), Loaded: true, Items: []Item{entered("E-C", ReceivedFromFlight, 60)}}
+	page := entered("E-H", ReceivedFromFlight, 62)
+	page.Source = "airline tracking page"
+	m := find(t, ProjectShipment(AirExportConsol, Of{}, []Item{page}, []InConsolidation{rc}), ReceivedFromFlight)
+	if !m.Conflict || fmt.Sprint(m.Disagreements) != "[the milestone]" {
+		t.Fatalf("the house's own against the consolidation's: %+v", m)
+	}
+	// a new flight that agrees changes nothing of what disagrees
+	more := append(slices.Clone(c.Items), fact("PHY", Departed, 68).on("MU591"))
+	if again := find(t, ProjectConsolidation(AirExportConsol, false, more), Departed); !slices.Equal(again.Disagreements, cs.Disagreements) {
+		t.Fatalf("another flight: %v, was %v", again.Disagreements, cs.Disagreements)
 	}
 }

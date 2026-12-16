@@ -65,6 +65,23 @@ func TestTheDomainsTermsAreTheAPIs(t *testing.T) {
 		{api.Inherited, domain.Inherited},
 		{api.OriginContext, domain.OriginContext},
 		{api.OriginOperator, domain.OriginOperator},
+		{api.CaseOffload, domain.CaseOffload},
+		{api.CaseCapacityChange, domain.CaseCapacityChange},
+		{api.CaseEvidenceConflict, domain.CaseEvidenceConflict},
+		{api.SeverityLow, domain.SeverityLow},
+		{api.SeverityMedium, domain.SeverityMedium},
+		{api.SeverityHigh, domain.SeverityHigh},
+		{api.CasePending, domain.CasePending},
+		{api.CaseInProgress, domain.CaseInProgress},
+		{api.CaseResolved, domain.CaseResolved},
+		{api.CaseCancelled, domain.CaseCancelled},
+		{api.EventOpened, domain.EventOpened},
+		{api.EventTaken, domain.EventTaken},
+		{api.EventAssigned, domain.EventAssigned},
+		{api.EventNoted, domain.EventNoted},
+		{api.EventSeverityRaised, domain.EventSeverityRaised},
+		{api.EventResolved, domain.EventResolved},
+		{api.EventCancelled, domain.EventCancelled},
 	} {
 		if pair[0] != pair[1] {
 			t.Errorf("the api says %q, the domain %q", pair[0], pair[1])
