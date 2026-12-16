@@ -675,6 +675,10 @@ type Measurement struct {
 	MeasuredAt    time.Time
 	EnteredAt     time.Time
 	TransferNo    int `json:",omitempty"` // a DERIVED measurement's transfer out
+	// ReceiptLines (since V2.142) is how many of the lot's receipt lines the measurement is of: those it had then. When
+	// the lot has received more lines since its latest measurement (CargoLot.MeasuredBeforeReceipt), no pack of it is
+	// loaded by share until it is measured again (PHY_LOT_MEASURED_BEFORE_RECEIPT); packs weighed for themselves are.
+	ReceiptLines int
 }
 
 // Screening is an immutable screening result.
@@ -740,16 +744,20 @@ type CargoLot struct {
 	ExpectedVolume      kernel.Quantity
 	ReceivedPacks       int64 // its receipt lines', a transfer in included
 	HeldPacks           int64 // what it holds: received less transferred out (V2.128)
-	LoadedPacks         int64
-	Screening           string // the latest outcome; empty when none was recorded
-	Lines               []ReceiptLine
-	Measurements        []Measurement
-	Screenings          []Screening
-	Discrepancies       []Discrepancy
-	CompletedAt         time.Time
-	ClosedAt            time.Time
-	Reopens             []LotReopen   // each time the lot was closed and opened again, in order
-	Transfers           []LotTransfer // packs transferred out, in order (V2.128)
+	// MeasuredBeforeReceipt (since V2.142) says the lot received packs after its latest measurement: it is to be measured
+	// again before any of its packs is loaded by share, or moved to another lot (unless all it holds moves, weighed).
+	// Until then packs weighed for themselves are loaded, and the lines on board keep what they carry.
+	MeasuredBeforeReceipt bool `json:",omitempty"`
+	LoadedPacks           int64
+	Screening             string // the latest outcome; empty when none was recorded
+	Lines                 []ReceiptLine
+	Measurements          []Measurement
+	Screenings            []Screening
+	Discrepancies         []Discrepancy
+	CompletedAt           time.Time
+	ClosedAt              time.Time
+	Reopens               []LotReopen   // each time the lot was closed and opened again, in order
+	Transfers             []LotTransfer // packs transferred out, in order (V2.128)
 	// Conditions are the packs it holds by condition combination, the changes in effect counted (V2.138); their sum is
 	// HeldPacks.
 	Conditions []ConditionCount `json:",omitempty"`

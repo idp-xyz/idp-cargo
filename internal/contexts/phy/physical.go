@@ -405,7 +405,8 @@ func lotView(r application.LotRead) api.CargoLot {
 		Facility: api.Facility{Location: st.Facility.Location, Code: st.Facility.Code}, Mode: string(st.Mode), State: string(st.State),
 		ExpectedFULRevision: st.Expected.Revision, ExpectedPlanVersion: st.Expected.PlanVersion, ExpectedPacks: st.Expected.Scope.Packs,
 		ExpectedGrossWeight: st.Expected.Scope.GrossWeight, ExpectedVolume: st.Expected.Scope.Volume, ReceivedPacks: r.Lot.Received(), HeldPacks: r.Lot.Holds(),
-		LoadedPacks: r.Loaded, Screening: string(r.Lot.Screened()), CompletedAt: st.CompletedAt, ClosedAt: st.ClosedAt}
+		LoadedPacks: r.Loaded, Screening: string(r.Lot.Screened()), CompletedAt: st.CompletedAt, ClosedAt: st.ClosedAt,
+		MeasuredBeforeReceipt: r.Lot.ReceivedSinceMeasured()}
 	for _, x := range st.Lines {
 		line := api.ReceiptLine{LineNo: x.No, Packs: x.Packs, PackageType: x.PackageType, Condition: string(x.Condition),
 			Evidence: evidenceView(x.Evidence), ReceivedAt: x.At, EnteredAt: x.EnteredAt, TransferFromLotID: string(x.TransferFrom), TransferNo: x.TransferNo}
@@ -416,7 +417,7 @@ func lotView(r application.LotRead) api.CargoLot {
 		out.Lines = append(out.Lines, line)
 	}
 	for _, x := range st.Measurements {
-		ms := api.Measurement{Version: x.No, GrossWeight: x.GrossWeight, Volume: x.Volume, Method: string(x.Method), Evidence: evidenceView(x.Evidence),
+		ms := api.Measurement{Version: x.No, GrossWeight: x.GrossWeight, Volume: x.Volume, Method: string(x.Method), Evidence: evidenceView(x.Evidence), ReceiptLines: x.ReceiptLines,
 			MeasuredAt: x.At, EnteredAt: x.EnteredAt, TransferNo: x.TransferNo}
 		for _, g := range x.Groups {
 			ms.PackageGroups = append(ms.PackageGroups, api.PackageGroup{Count: g.Count, PackageType: g.PackageType, LengthMM: g.LengthMM,
@@ -560,7 +561,7 @@ func reworkViews(list []domain.Rework) []api.Rework {
 
 // physicalRejection reports whether err is a business rule of cargo lots or load executions.
 func physicalRejection(err error) bool {
-	for _, kind := range []error{domain.ErrConditionReviewer, domain.ErrConditionPacks, domain.ErrConditionUnstated, domain.ErrKindNotStuffed, domain.ErrNotFrozen, domain.ErrLoadUnitInUse, domain.ErrInvalidLot, domain.ErrInvalidTransfer, domain.ErrLotInForce, domain.ErrInvalidEvidence, domain.ErrInvalidReceipt, domain.ErrNoMeasurement,
+	for _, kind := range []error{domain.ErrConditionReviewer, domain.ErrConditionPacks, domain.ErrConditionUnstated, domain.ErrKindNotStuffed, domain.ErrNotFrozen, domain.ErrLoadUnitInUse, domain.ErrInvalidLot, domain.ErrInvalidTransfer, domain.ErrLotInForce, domain.ErrInvalidEvidence, domain.ErrInvalidReceipt, domain.ErrNoMeasurement, domain.ErrMeasuredBeforeReceipt,
 		domain.ErrOpenDiscrepancy, domain.ErrUnaccounted, domain.ErrScreeningForAir, domain.ErrNotResolvable, domain.ErrLiveLoadLines,
 		domain.ErrConservation, domain.ErrExecutionsClosed, domain.ErrNotReconciled, domain.ErrInvalidExecution, domain.ErrKindNotTendered,
 		domain.ErrNotLoading, domain.ErrInvalidLoad, domain.ErrOnHold, domain.ErrHoldNotReleasable, domain.ErrInvalidCarrier,

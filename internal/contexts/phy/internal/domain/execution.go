@@ -608,6 +608,12 @@ func (x *LoadExecution) Load(in LoadLine, c *Consolidation, lot *CargoLot, entry
 		if !ok {
 			return fmt.Errorf("%w: lot %s; measure it or give the line's weight", ErrNoMeasurement, lot.ID())
 		}
+		// a measurement is of the packs received until then (V2.142; the owner's twenty-fourth decision): packs received
+		// after it have no share of it to take
+		if lot.ReceivedSinceMeasured() {
+			return fmt.Errorf("%w: lot %s received packs after its measurement %d; measure it again, or weigh these packs for themselves",
+				ErrMeasuredBeforeReceipt, lot.ID(), m.No)
+		}
 		// the line takes what its packs add to the apportioned packs' share of the lot's measure (V2.141): the measure less
 		// what the lines on board measured for themselves took, as the share of the lot's packs not measured for
 		// themselves that the apportioned packs on board with this line are (all of it when they complete the lot), less

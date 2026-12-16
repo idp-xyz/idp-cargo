@@ -142,6 +142,7 @@ type measurementRow struct {
 	MeasuredAt      time.Time `json:"measured_at"`
 	EnteredAt       time.Time `json:"entered_at"`
 	TransferNo      int       `json:"transfer_no"`
+	ReceiptLines    int       `json:"receipt_lines"` // since V2.142
 }
 
 type groupRow struct {
@@ -265,7 +266,8 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 	}
 	for _, x := range measures {
 		m := phy.Measurement{No: x.VersionNo, GrossWeight: quantity(x.GrossWeightUnit, x.GrossWeight), Volume: quantity(x.VolumeUnit, x.Volume),
-			Method: phy.Method(x.Method), Evidence: x.evidence(), By: x.MeasuredBy, At: utc(x.MeasuredAt), EnteredAt: utc(x.EnteredAt), TransferNo: x.TransferNo}
+			Method: phy.Method(x.Method), Evidence: x.evidence(), By: x.MeasuredBy, At: utc(x.MeasuredAt), EnteredAt: utc(x.EnteredAt), TransferNo: x.TransferNo,
+			ReceiptLines: x.ReceiptLines}
 		for _, g := range groups {
 			if g.VersionNo == x.VersionNo {
 				m.Groups = append(m.Groups, phy.PackageGroup{Count: g.PackageCount, PackageType: g.PackageType, LengthMM: g.LengthMM,
@@ -670,10 +672,10 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 	for _, x := range measurements {
 		ev := x.Evidence
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,volume_unit,
-            volume,method,evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,measured_by,measured_at,entered_at,transfer_no)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+            volume,method,evidence_source,evidence_reference,evidence_sha256,evidence_occurred_at,measured_by,measured_at,entered_at,transfer_no,
+            receipt_lines) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
 			tenant, lot, x.No, string(x.GrossWeight.Unit), x.GrossWeight.Amount, orNull(string(x.Volume.Unit)), orNull(x.Volume.Amount), string(x.Method),
-			ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At, x.EnteredAt, orNull(x.TransferNo)); err != nil {
+			ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At, x.EnteredAt, orNull(x.TransferNo), x.ReceiptLines); err != nil {
 			return err
 		}
 		for i, g := range x.Groups {

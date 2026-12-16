@@ -74,7 +74,14 @@ func (x *LoadExecution) allotments() int {
 // the lower load unit number, then the lower execution id, then the lower line. It answers the executions it changed,
 // which the caller saves. A lot with no measure, holding nothing, or with no apportioned line on board changes nothing;
 // a line already at the lot's latest measure that carries its share is left.
+//
+// While the lot has received packs after its latest measurement, its measure is not of what it holds and nothing is
+// divided by it (V2.142; the owner's twenty-fifth decision): the lines keep what they carry, and take their share when
+// the lot is measured again.
 func ReapportionLot(lot *CargoLot, xs []*LoadExecution, cause string, at time.Time) []*LoadExecution {
+	if lot.ReceivedSinceMeasured() {
+		return nil
+	}
 	m, measured := lot.Measured()
 	if !measured || lot.Holds() <= 0 {
 		return nil

@@ -102,8 +102,11 @@ func TestLinesOnBoardTakeTheirShareOfTheMeasureATransferDerives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m, ok := lot.Measured(); !ok || m.Method != MethodDerived || m.GrossWeight != kg(670) || m.No != 2 {
+	if m, ok := lot.Measured(); !ok || m.Method != MethodDerived || m.GrossWeight != kg(670) || m.No != 2 || m.ReceiptLines != 1 {
 		t.Fatalf("the measure of what stays: %+v", m)
+	}
+	if ms := dst.State().Measurements; len(ms) != 1 || ms[0].ReceiptLines != 1 || dst.ReceivedSinceMeasured() {
+		t.Fatalf("the new lot's measure is of its transfer's line (V2.142): %+v", ms)
 	}
 	// LT-3: the new lot's line says the transfer took part of what the source held
 	if l := dst.State().Lines; len(l) != 1 || l[0].TransferWhole || l[0].TransferFrom != "L-1" {

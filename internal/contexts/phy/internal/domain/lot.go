@@ -27,21 +27,23 @@ const (
 )
 
 var (
-	ErrInvalidLot       = errors.New("phy: invalid cargo lot")
-	ErrLotClosed        = errors.New("phy: the cargo lot is closed; its packs stay as loaded")
-	ErrLotInForce       = errors.New("phy: the shipment has a cargo lot in force at the facility")
-	ErrInvalidEvidence  = errors.New("phy: a physical fact needs its evidence: source, reference and time, with a SHA-256 of the raw payload where there is one")
-	ErrInvalidReceipt   = errors.New("phy: invalid receipt, measurement or screening")
-	ErrNoMeasurement    = errors.New("phy: the lot has no measurement")
-	ErrOpenDiscrepancy  = errors.New("phy: the lot has an open discrepancy")
-	ErrUnaccounted      = errors.New("phy: received packs are neither loaded nor accounted for by FUL's plan")
-	ErrScreeningForAir  = errors.New("phy: screening results are recorded for AIR cargo only")
-	ErrNotResolvable    = errors.New("phy: the discrepancy cannot be resolved so")
-	ErrLiveLoadLines    = errors.New("phy: the house has live load lines in the consolidation; unload them first")
-	ErrConservation     = errors.New("phy: CONSERVATION_VIOLATION: loaded packs would exceed received packs or the plan")
-	ErrExecutionsClosed = errors.New("phy: a load execution of the consolidation is closed; it cannot reopen")
-	ErrNotReconciled    = errors.New("phy: the consolidation's houses are not reconciled")
-	ErrLotTenderPending = errors.New("phy: the lot's packs are tendered to the airline in a consolidation not reconciled yet; the airline may still offload them, so the lot closes once the consolidation is reconciled")
+	ErrInvalidLot      = errors.New("phy: invalid cargo lot")
+	ErrLotClosed       = errors.New("phy: the cargo lot is closed; its packs stay as loaded")
+	ErrLotInForce      = errors.New("phy: the shipment has a cargo lot in force at the facility")
+	ErrInvalidEvidence = errors.New("phy: a physical fact needs its evidence: source, reference and time, with a SHA-256 of the raw payload where there is one")
+	ErrInvalidReceipt  = errors.New("phy: invalid receipt, measurement or screening")
+	ErrNoMeasurement   = errors.New("phy: the lot has no measurement")
+	// ErrMeasuredBeforeReceipt (V2.142): the lot received packs after its latest measurement; none is loaded by share of it.
+	ErrMeasuredBeforeReceipt = errors.New("phy: PHY_LOT_MEASURED_BEFORE_RECEIPT: the lot's measurement is older than its latest receipt")
+	ErrOpenDiscrepancy       = errors.New("phy: the lot has an open discrepancy")
+	ErrUnaccounted           = errors.New("phy: received packs are neither loaded nor accounted for by FUL's plan")
+	ErrScreeningForAir       = errors.New("phy: screening results are recorded for AIR cargo only")
+	ErrNotResolvable         = errors.New("phy: the discrepancy cannot be resolved so")
+	ErrLiveLoadLines         = errors.New("phy: the house has live load lines in the consolidation; unload them first")
+	ErrConservation          = errors.New("phy: CONSERVATION_VIOLATION: loaded packs would exceed received packs or the plan")
+	ErrExecutionsClosed      = errors.New("phy: a load execution of the consolidation is closed; it cannot reopen")
+	ErrNotReconciled         = errors.New("phy: the consolidation's houses are not reconciled")
+	ErrLotTenderPending      = errors.New("phy: the lot's packs are tendered to the airline in a consolidation not reconciled yet; the airline may still offload them, so the lot closes once the consolidation is reconciled")
 )
 
 // Facility is a place cargo is received or tendered at: the UN/LOCODE of the place and the facility's code
@@ -152,6 +154,10 @@ type Measurement struct {
 	At          time.Time
 	EnteredAt   time.Time
 	TransferNo  int // a DERIVED measurement's transfer out of the lot
+	// ReceiptLines (since V2.142; the owner's twenty-fourth decision) is how many receipt lines the lot had when it was
+	// measured: a measurement is of the packs received until then. Packs received after the lot's latest measurement
+	// are not loaded by share until it is measured again (ReceivedSinceMeasured).
+	ReceiptLines int
 }
 
 // Outcome of a screening.
@@ -368,6 +374,7 @@ func (l *CargoLot) Measure(m Measurement, by string, at time.Time) error {
 		return err
 	}
 	m.No, m.By, m.At, m.EnteredAt, m.Groups = len(l.state.Measurements)+1, by, at.UTC(), time.Time{}, append([]PackageGroup(nil), m.Groups...)
+	m.ReceiptLines = len(l.state.Lines)
 	m.Evidence.OccurredAt = m.Evidence.OccurredAt.UTC()
 	l.state.Measurements = append(l.state.Measurements, m)
 	l.record(eventCargoMeasured, at, m.No)
@@ -616,6 +623,16 @@ func (l *CargoLot) LatestMeasurementNo() int {
 	return 0
 }
 
+// ReceivedSinceMeasured reports whether the lot received packs after its latest measurement (V2.142; the owner's
+// twenty-fourth decision), by the order the two were recorded in, not by their business times: its measure is then of
+// fewer packs than it holds, and no pack is loaded by share of it until the lot is measured again. A lot with no measure
+// in force (never measured, or emptied by a transfer of all it held since) answers false: it has no measure to share
+// (the re-check of V2.142's review, N2).
+func (l *CargoLot) ReceivedSinceMeasured() bool {
+	m, ok := l.Measured()
+	return ok && m.ReceiptLines < len(l.state.Lines)
+}
+
 // emptiedAfter is the latest measurement version a transfer taking all the lot held left behind; 0 when none did.
 func (l *CargoLot) emptiedAfter() int {
 	cut := 0
@@ -799,6 +816,14 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 			(x.OperationID != "" && !identifier(x.OperationID)) {
 			return bad(fmt.Sprintf("transfer %d", i+1))
 		}
+	}
+	covered := 1
+	for i, x := range st.Measurements {
+		// a measurement is of the receipt lines the lot had then: at least one, no fewer than the one before, no more than it has
+		if x.ReceiptLines < covered || x.ReceiptLines > len(st.Lines) {
+			return bad(fmt.Sprintf("measurement %d's receipt lines", i+1))
+		}
+		covered = x.ReceiptLines
 	}
 	derived := map[int]bool{}
 	if out > l.Received() {
