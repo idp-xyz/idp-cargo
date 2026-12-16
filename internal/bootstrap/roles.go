@@ -26,8 +26,9 @@ import (
 //     operation someone else asked for, not done and not being sent, when that person is away (the owner's decision of 2026-12-02).
 //   - PHY's settings (since V2.120), the tolerances of its weighing checks: the supervisor and the consultant propose a
 //     change ("phy:ConfigureSettings"), the administrator approves it ("phy:ApproveSettings"), both by name only.
-//   - Tracking (since V2.143): the operator and the supervisor record, correct and retract evidence ("evt:*"); the
-//     warehouse, the documentation and the finance staff read the milestones ("evt:Read").
+//   - Tracking (since V2.143): the operator and the supervisor record, correct and retract evidence, and (since V2.144)
+//     refresh, take, assign, note and cancel exception cases ("evt:*"); the warehouse, the documentation and the finance
+//     staff read the milestones and the cases ("evt:Read").
 //   - The airline ULD data (since V2.119): the operator and the supervisor propose a version of an airline's figures,
 //     the supervisor and the administrator verify or reject it, never the one who proposed it.
 var Roles = map[string][]string{
