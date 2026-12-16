@@ -82,15 +82,18 @@ DECLARE
   old cargo_evt.evidence;
   fresh cargo_evt.evidence;
   s cargo_evt.evidence_supersession;
+  named text; -- the evidence corrected, as the new row names it
 BEGIN
   IF TG_TABLE_NAME = 'evidence' THEN
     IF NEW.supersedes IS NULL THEN
       RETURN NULL;
     END IF;
-    SELECT * INTO s FROM cargo_evt.evidence_supersession WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.supersedes;
+    named := NEW.supersedes;
+    SELECT * INTO s FROM cargo_evt.evidence_supersession WHERE tenant_id = NEW.tenant_id AND evidence_id = named;
     fresh := NEW;
   ELSE
     s := NEW;
+    named := NEW.evidence_id;
     SELECT * INTO fresh FROM cargo_evt.evidence WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.new_evidence_id;
   END IF;
   SELECT * INTO old FROM cargo_evt.evidence WHERE tenant_id = s.tenant_id AND evidence_id = s.evidence_id;
@@ -98,7 +101,7 @@ BEGIN
      OR (fresh.evidence_id IS NOT NULL AND (fresh.supersedes IS DISTINCT FROM s.evidence_id
        OR (fresh.subject_kind, fresh.subject_id, fresh.code, fresh.classifier) IS DISTINCT FROM (old.subject_kind, old.subject_id, old.code, old.classifier))) THEN
     RAISE EXCEPTION 'cargo_evt: a correction of evidence %/% is new evidence of the same subject, milestone and classifier, written with its supersession',
-      NEW.tenant_id, coalesce(s.evidence_id, NEW.supersedes) USING ERRCODE = 'check_violation', CONSTRAINT = 'evidence_correction';
+      NEW.tenant_id, named USING ERRCODE = 'check_violation', CONSTRAINT = 'evidence_correction';
   END IF;
   IF s.superseded_at < old.recorded_at THEN
     RAISE EXCEPTION 'cargo_evt: the supersession of evidence %/% is dated before it', s.tenant_id, s.evidence_id
