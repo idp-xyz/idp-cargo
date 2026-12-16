@@ -170,9 +170,9 @@ func Supersede(old Recorded, s Subject, newID string, correction *Recorded, reas
 }
 
 // DedupKey names a recorded fact: the same subject, milestone, classifier, document and event time is one fact,
-// however often it is entered.
+// however often it is entered. A correction is another fact than the evidence it corrects, whatever it states.
 func (r Recorded) DedupKey() string {
 	sum := sha256.Sum256([]byte(strings.Join([]string{r.SubjectKind, r.SubjectID, r.Code, r.Classifier, r.Document.Source, r.Document.Reference,
-		r.EventAt.UTC().Format(time.RFC3339Nano)}, "\x00")))
+		r.EventAt.UTC().Format(time.RFC3339Nano), r.Supersedes}, "\x00")))
 	return hex.EncodeToString(sum[:])
 }

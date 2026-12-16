@@ -227,6 +227,7 @@ type Commands interface {
 // Evidence is a fact behind a milestone as the view lists it: read from a context (Origin CONTEXT: Source is the
 // context) or recorded here (Origin OPERATOR: EvidenceID, By, Document).
 type Evidence struct {
+	Code        string
 	Origin      string
 	Source      string
 	Reference   string

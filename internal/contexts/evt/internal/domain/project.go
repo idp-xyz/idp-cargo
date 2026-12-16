@@ -148,7 +148,7 @@ func of(items []Item, code string) []Item {
 }
 
 func view(i Item, consolidation string) api.Evidence {
-	return api.Evidence{Origin: i.Origin, Source: i.Source, Reference: i.Reference, Classifier: i.Classifier, EventAt: i.EventAt, RecordedAt: i.RecordedAt,
+	return api.Evidence{Code: i.Code, Origin: i.Origin, Source: i.Source, Reference: i.Reference, Classifier: i.Classifier, EventAt: i.EventAt, RecordedAt: i.RecordedAt,
 		Transport: i.Transport, Location: i.Location, Pieces: i.Pieces, TotalPieces: i.TotalPieces, EvidenceID: i.EvidenceID, By: i.By,
 		DocumentSHA: i.DocumentSHA, Note: i.Note, ConsolidationID: consolidation}
 }

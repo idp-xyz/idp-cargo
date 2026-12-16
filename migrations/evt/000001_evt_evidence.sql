@@ -1,0 +1,124 @@
+-- IDP-Cargo EVT V0.1 (V2.143) / PostgreSQL 16. Run only as the migrator role, never at service start.
+-- Tracking: the evidence an operator records of a shipment or a consolidation that no other context holds (a release at
+-- the destination as the agent reported it, a delivery), with the document that shows it. What the other contexts hold
+-- is read from them at every view and is not copied here. 验收标准_阶段6_跟踪与里程碑.md 六 (V2.143).
+--   * evidence is insert-only; the same fact (subject, milestone, classifier, document, event time) is recorded once;
+--   * evidence is corrected or retracted by a supersession, once; a correction is new evidence that names the evidence
+--     it corrects, of the same subject, milestone and classifier, written in the supersession's transaction.
+-- No foreign key leaves cargo_evt: a subject is another context's shipment or consolidation id.
+CREATE SCHEMA IF NOT EXISTS cargo_evt;
+
+CREATE TABLE cargo_evt.evidence (
+ tenant_id text NOT NULL CHECK (length(btrim(tenant_id)) BETWEEN 1 AND 128),
+ evidence_id text NOT NULL CHECK (length(btrim(evidence_id)) BETWEEN 1 AND 64),
+ subject_kind text NOT NULL CHECK (subject_kind IN ('SHIPMENT','CONSOLIDATION')),
+ subject_id text NOT NULL CHECK (length(btrim(subject_id)) BETWEEN 1 AND 64),
+ code text NOT NULL CHECK (code ~ '^[A-Z][A-Z_]{1,39}$'),
+ classifier text NOT NULL CHECK (classifier IN ('ACTUAL','ESTIMATED')),
+ event_at timestamptz NOT NULL,
+ document_source text NOT NULL CHECK (length(btrim(document_source)) BETWEEN 1 AND 200),
+ document_reference text NOT NULL CHECK (length(btrim(document_reference)) BETWEEN 1 AND 200),
+ document_sha256 char(64) CHECK (document_sha256 ~ '^[0-9a-f]{64}$'),
+ transport text CHECK (length(transport) BETWEEN 1 AND 200),
+ location text CHECK (length(location) BETWEEN 1 AND 200),
+ pieces bigint,
+ total_pieces bigint,
+ note text CHECK (length(note) BETWEEN 1 AND 1000),
+ dedup_key char(64) NOT NULL CHECK (dedup_key ~ '^[0-9a-f]{64}$'),
+ supersedes text,
+ recorded_by text NOT NULL CHECK (length(btrim(recorded_by)) > 0),
+ recorded_at timestamptz NOT NULL,
+ entered_at timestamptz NOT NULL,
+ PRIMARY KEY (tenant_id, evidence_id),
+ CONSTRAINT evidence_once UNIQUE (tenant_id, dedup_key),
+ CONSTRAINT evidence_pieces CHECK ((pieces IS NULL) = (total_pieces IS NULL) AND (pieces IS NULL OR (pieces > 0 AND pieces <= total_pieces))),
+ CONSTRAINT evidence_actual_not_ahead CHECK (classifier <> 'ACTUAL' OR event_at <= recorded_at),
+ CONSTRAINT evidence_supersedes_another CHECK (supersedes IS DISTINCT FROM evidence_id),
+ CONSTRAINT evidence_supersedes_evidence FOREIGN KEY (tenant_id, supersedes) REFERENCES cargo_evt.evidence (tenant_id, evidence_id)
+);
+CREATE INDEX evidence_of_subject ON cargo_evt.evidence (tenant_id, subject_kind, subject_id, evidence_id);
+CREATE UNIQUE INDEX evidence_corrects_once ON cargo_evt.evidence (tenant_id, supersedes) WHERE supersedes IS NOT NULL;
+
+-- Evidence that no longer stands: corrected by new_evidence_id, or retracted (no new evidence). Once per evidence.
+CREATE TABLE cargo_evt.evidence_supersession (
+ tenant_id text NOT NULL,
+ evidence_id text NOT NULL,
+ new_evidence_id text,
+ reason text NOT NULL CHECK (length(btrim(reason)) BETWEEN 1 AND 1000),
+ superseded_by text NOT NULL CHECK (length(btrim(superseded_by)) > 0),
+ superseded_at timestamptz NOT NULL,
+ entered_at timestamptz NOT NULL,
+ PRIMARY KEY (tenant_id, evidence_id),
+ CONSTRAINT evidence_supersession_of FOREIGN KEY (tenant_id, evidence_id) REFERENCES cargo_evt.evidence (tenant_id, evidence_id),
+ CONSTRAINT evidence_supersession_by FOREIGN KEY (tenant_id, new_evidence_id) REFERENCES cargo_evt.evidence (tenant_id, evidence_id),
+ CONSTRAINT evidence_supersession_another CHECK (new_evidence_id IS DISTINCT FROM evidence_id)
+);
+CREATE UNIQUE INDEX evidence_supersession_new_once ON cargo_evt.evidence_supersession (tenant_id, new_evidence_id) WHERE new_evidence_id IS NOT NULL;
+
+CREATE TABLE cargo_evt.command_receipt (
+ tenant_id text NOT NULL,
+ command_id text NOT NULL,
+ request_sha256 char(64) NOT NULL CHECK (request_sha256 ~ '^[0-9a-f]{64}$'),
+ result_type text NOT NULL CHECK (result_type = 'Evidence'),
+ result_id text NOT NULL,
+ completed_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY (tenant_id, command_id)
+);
+
+-- Evidence and its supersessions are never changed or deleted.
+CREATE FUNCTION cargo_evt.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  RAISE EXCEPTION 'cargo_evt: % rows are immutable', TG_TABLE_NAME USING ERRCODE = 'check_violation', CONSTRAINT = 'evidence_immutable';
+END $fn$;
+CREATE TRIGGER evidence_immutable BEFORE UPDATE OR DELETE ON cargo_evt.evidence FOR EACH ROW EXECUTE FUNCTION cargo_evt.refuse_change();
+CREATE TRIGGER evidence_supersession_immutable BEFORE UPDATE OR DELETE ON cargo_evt.evidence_supersession FOR EACH ROW
+  EXECUTE FUNCTION cargo_evt.refuse_change();
+
+-- At commit: a correction and its supersession are one. Evidence that names the evidence it corrects is the new
+-- evidence of that evidence's supersession, of the same subject, milestone and classifier; a supersession that names new
+-- evidence is of evidence that new evidence names; a supersession is not dated before the evidence it supersedes.
+CREATE FUNCTION cargo_evt.check_supersession() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  old cargo_evt.evidence;
+  fresh cargo_evt.evidence;
+  s cargo_evt.evidence_supersession;
+BEGIN
+  IF TG_TABLE_NAME = 'evidence' THEN
+    IF NEW.supersedes IS NULL THEN
+      RETURN NULL;
+    END IF;
+    SELECT * INTO s FROM cargo_evt.evidence_supersession WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.supersedes;
+    fresh := NEW;
+  ELSE
+    s := NEW;
+    SELECT * INTO fresh FROM cargo_evt.evidence WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.new_evidence_id;
+  END IF;
+  SELECT * INTO old FROM cargo_evt.evidence WHERE tenant_id = s.tenant_id AND evidence_id = s.evidence_id;
+  IF s.evidence_id IS NULL OR s.new_evidence_id IS DISTINCT FROM fresh.evidence_id
+     OR (fresh.evidence_id IS NOT NULL AND (fresh.supersedes IS DISTINCT FROM s.evidence_id
+       OR (fresh.subject_kind, fresh.subject_id, fresh.code, fresh.classifier) IS DISTINCT FROM (old.subject_kind, old.subject_id, old.code, old.classifier))) THEN
+    RAISE EXCEPTION 'cargo_evt: a correction of evidence %/% is new evidence of the same subject, milestone and classifier, written with its supersession',
+      NEW.tenant_id, coalesce(s.evidence_id, NEW.supersedes) USING ERRCODE = 'check_violation', CONSTRAINT = 'evidence_correction';
+  END IF;
+  IF s.superseded_at < old.recorded_at THEN
+    RAISE EXCEPTION 'cargo_evt: the supersession of evidence %/% is dated before it', s.tenant_id, s.evidence_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'evidence_supersession_time';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER evidence_correction AFTER INSERT ON cargo_evt.evidence DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_supersession();
+CREATE CONSTRAINT TRIGGER evidence_supersession_correction AFTER INSERT ON cargo_evt.evidence_supersession DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_supersession();
+
+DO $rls$
+DECLARE tbl text;
+BEGIN
+  FOREACH tbl IN ARRAY ARRAY['evidence','evidence_supersession','command_receipt'] LOOP
+    EXECUTE format('ALTER TABLE cargo_evt.%I ENABLE ROW LEVEL SECURITY', tbl);
+    EXECUTE format('ALTER TABLE cargo_evt.%I FORCE ROW LEVEL SECURITY', tbl);
+    EXECUTE format(
+      'CREATE POLICY tenant_isolation ON cargo_evt.%I USING (tenant_id = current_setting(''app.tenant_id'',true)) WITH CHECK (tenant_id = current_setting(''app.tenant_id'',true))', tbl
+    );
+  END LOOP;
+END $rls$;
