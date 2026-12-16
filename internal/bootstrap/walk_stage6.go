@@ -1,0 +1,308 @@
+package bootstrap
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Stage6 are the walks of stage 6 through the API alone (验收标准_阶段6_跟踪与里程碑.md 六), each in a tenant of its own;
+// the trial environment runs them (cargo-api -walk-stage6). Since V2.143: the milestones of both templates, as EVT
+// reads them from the other contexts' facts and from the evidence an operator records.
+var Stage6 = []Stage4Walk{
+	{"air-milestones", (*Walk).airMilestones},
+	{"sea-milestones", (*Walk).seaMilestones},
+}
+
+// milestones reads a subject's view and answers it with its milestones by code.
+func (w *Walk) milestones(tok, path string) (map[string]any, map[string]any) {
+	view := w.get(tok, path)
+	by := map[string]any{}
+	for _, m := range items(view, "milestones") {
+		by[fmt.Sprint(dig(m, "code"))] = m
+	}
+	return view, by
+}
+
+// told is a milestone as a person reads it: its status, its pieces of the total where it counts them, how a shipment
+// comes by it, and whether its sources disagree: "PARTIALLY_ACHIEVED 4/6 DIRECT".
+func told(m any) string {
+	out := fmt.Sprint(dig(m, "status"))
+	if total := number(m, "total_pieces"); total > 0 {
+		out += fmt.Sprintf(" %d/%d", number(m, "pieces"), total)
+	}
+	if d, _ := dig(m, "derivation").(string); d != "" {
+		out += " " + strings.TrimSuffix(d, "_FROM_CONSOLIDATION")
+	}
+	if dig(m, "conflict") == true {
+		out += " CONFLICT"
+	}
+	return out
+}
+
+// tells checks a view's milestones against what each is to tell, and answers what differs.
+func tells(by map[string]any, want map[string]string) (bool, string) {
+	var differs []string
+	for _, code := range sortedKeys(want) {
+		if got := told(by[code]); got != want[code] {
+			differs = append(differs, fmt.Sprintf("%s: %s, want %s", code, got, want[code]))
+		}
+	}
+	return len(differs) == 0, strings.Join(differs, "; ")
+}
+
+func (w *Walk) checkMilestones(point string, by map[string]any, want map[string]string) {
+	ok, differs := tells(by, want)
+	w.check(point, ok, "%s", differs)
+}
+
+// happenedAt is whether a milestone's time of a kind ("planned", "estimated", "actual") is the instant.
+func happenedAt(m any, kind string, want time.Time) bool {
+	s, _ := dig(m, kind).(string)
+	t, err := time.Parse(time.RFC3339, s)
+	return err == nil && t.Equal(want)
+}
+
+// evidenceBody is evidence an operator records of a subject: the fact at the hour, recorded at that hour, with its
+// document.
+func (w *Walk) evidenceBody(id, kind, subject, code string, hour int, source, reference string) M {
+	return M{"evidence_id": id, "subject_kind": kind, "subject_id": subject, "code": code, "event_at": w.hours(hour),
+		"document": M{"source": source, "reference": reference}, "occurred_at": w.hours(hour)}
+}
+
+// The air export consolidation's milestones (V2.143): HA1, door to door, and HA2, whose order states no movement, in
+// C-A1. The airline flies 8 of the 10 cartons on the first flight and HA1's other 2 on the next; the operator records
+// what no part of the system holds, corrects and retracts it.
+func (w *Walk) airMilestones() {
+	ops, wh, admin := w.as("otto", "ops"), w.as("walt", "warehouse"), w.as("ada", "admin")
+	w.say("阶段 6（V2.143）：空运出口集拼的里程碑")
+	w.movement = map[string]string{"HA1": "DOOR_TO_DOOR"}
+	w.airWorld(true, airHouses[:2]...)
+	first, second := w.flight("MU587", w.departs()), w.flight("MU587", w.departs().Add(24*time.Hour))
+
+	view, ha1 := w.milestones(ops, "/v1/shipments/HA1/milestones")
+	w.check("1. HA1 的视图是空运出口集拼模板，20 步，服务范围门到门", view["template"] == "AIR_EXPORT_CONSOL" && view["service_scope"] == "DOOR_TO_DOOR" &&
+		len(ha1) == 20, "%v %v, %d 步", view["template"], view["service_scope"], len(ha1))
+	w.checkMilestones("   收货后：计划确认、订舱确认（集拼）、货到仓库 6/6、安检 6/6、并入集拼、主单号已达成；起飞已预计；其余未到", ha1, map[string]string{
+		"PICKED_UP": "PENDING DIRECT", "PLAN_CONFIRMED": "ACHIEVED DIRECT", "BOOKING_CONFIRMED": "ACHIEVED INHERITED", "RECEIVED": "ACHIEVED 6/6 DIRECT",
+		"SCREENED": "ACHIEVED 6/6 DIRECT", "ATTACHED": "ACHIEVED DIRECT", "BUILT_UP": "PENDING DIRECT", "DEPARTED": "ESTIMATED DIRECT",
+		"ARRIVED": "ESTIMATED DIRECT", "DELIVERED": "PENDING DIRECT", "HOUSE_DOCUMENT_ISSUED": "PENDING DIRECT", "MASTER_NUMBER_ASSIGNED": "ACHIEVED INHERITED"})
+	w.check("   起飞的计划和预计时间都是订舱确认的航班时刻", happenedAt(ha1["DEPARTED"], "planned", w.departs()) && happenedAt(ha1["DEPARTED"], "estimated", w.departs()) &&
+		happenedAt(ha1["PLAN_CONFIRMED"], "actual", w.At.Add(time.Hour)), "%v", ha1["DEPARTED"])
+	_, ha2 := w.milestones(ops, "/v1/shipments/HA2/milestones")
+	w.checkMilestones("2. HA2 的订单没写服务范围：上门提货、派送、签收不适用", ha2, map[string]string{"PICKED_UP": "NOT_APPLICABLE", "OUT_FOR_DELIVERY": "NOT_APPLICABLE",
+		"DELIVERED": "NOT_APPLICABLE", "COLLECTED": "PENDING DIRECT"})
+
+	// the operator records the pick-up at the shipper's door, with the trucker's note
+	pickUp := w.evidenceBody("E-PU", "SHIPMENT", "HA1", "PICKED_UP", 6, "trucker's POD", "PU-HA1")
+	pickUp["occurred_at"] = w.hours(13)
+	r := w.send(ops, "/v1/evidence", "", "walk-pick-up", pickUp)
+	again := w.send(ops, "/v1/evidence", "", "walk-pick-up", pickUp)
+	pickUp["event_at"] = w.hours(7)
+	other := w.send(ops, "/v1/evidence", "", "walk-pick-up", pickUp)
+	_, ha1 = w.milestones(wh, "/v1/shipments/HA1/milestones")
+	w.check("3. 操作员录入上门提货（附司机回单）：已达成，证据列出录入人和凭证；同一请求重发得到同一结果，换了内容被拒",
+		r.status == 201 && again.status == 201 && again.body["evidence_id"] == "E-PU" && other.status == 409 && told(ha1["PICKED_UP"]) == "ACHIEVED DIRECT" &&
+			dig(ha1["PICKED_UP"], "evidence", 0, "by") == "otto" && dig(ha1["PICKED_UP"], "evidence", 0, "reference") == "PU-HA1" &&
+			dig(ha1["PICKED_UP"], "evidence", 0, "origin") == "OPERATOR", "%d %d %d, %s, %v", r.status, again.status, other.status, told(ha1["PICKED_UP"]),
+		dig(ha1["PICKED_UP"], "evidence"))
+	for what, c := range map[string]struct {
+		tok    string
+		body   M
+		status int
+	}{
+		"仓库人员只能看不能录":      {wh, w.evidenceBody("E-X1", "SHIPMENT", "HA1", "COLLECTED", 13, "agent e-mail", "X1"), 403},
+		"系统里已有的事实（起飞）不能录": {ops, w.evidenceBody("E-X2", "SHIPMENT", "HA1", "DEPARTED", 13, "agent e-mail", "X2"), 422},
+		"HA2 不适用的上门提货不能录": {ops, w.evidenceBody("E-X3", "SHIPMENT", "HA2", "PICKED_UP", 13, "agent e-mail", "X3"), 422},
+		"货票的里程碑不能录在集拼上":   {ops, w.evidenceBody("E-X4", "CONSOLIDATION", "C-A1", "DELIVERED", 13, "agent e-mail", "X4"), 422},
+		"对象不存在":           {ops, w.evidenceBody("E-X5", "SHIPMENT", "NOPE", "COLLECTED", 13, "agent e-mail", "X5"), 404},
+		"没有凭证":            {ops, w.evidenceBody("E-X6", "SHIPMENT", "HA1", "COLLECTED", 13, "", ""), 422},
+	} {
+		w.refused(what, c.tok, "/v1/evidence", "", c.body, c.status)
+	}
+	denied := w.do("GET", "/v1/shipments/HA1/milestones", admin, "", "", nil)
+	listed := w.get(ops, "/v1/evidence?subject_kind=SHIPMENT&subject_id=HA1")
+	w.check("4. 该拒的都拒了，什么也没写；没有跟踪读取权限的人看不到视图", w.err == nil && denied.status == 403 && len(items(listed, "items")) == 1, "%d, %d 条证据",
+		denied.status, len(items(listed, "items")))
+
+	// the first day: tendered, 8 fly, 2 of HA1's offloaded
+	w.dayOne()
+	_, c := w.milestones(ops, "/v1/consolidations/C-A1/milestones")
+	w.check("5. 交运后集拼的视图 9 步：散货备妥、交航司 10/10；第一班起飞 8/10，部分达成", len(c) == 9 && told(c["BUILT_UP"]) == "ACHIEVED 10/10" &&
+		told(c["HANDED_OVER"]) == "ACHIEVED 10/10" && told(c["DEPARTED"]) == "PARTIALLY_ACHIEVED 8/10" && dig(c["DEPARTED"], "evidence", 0, "transport") == first,
+		"%d 步, %s, %s, %s, %v", len(c), told(c["BUILT_UP"]), told(c["HANDED_OVER"]), told(c["DEPARTED"]), dig(c["DEPARTED"], "evidence"))
+	_, ha1 = w.milestones(ops, "/v1/shipments/HA1/milestones")
+	_, ha2 = w.milestones(ops, "/v1/shipments/HA2/milestones")
+	w.check("6. 货票按自己的件数：HA1 起飞 4/6 部分达成，HA2 4/4 已达成；备妥和交航司按它的货所在的那次交运，6/6", told(ha1["DEPARTED"]) == "PARTIALLY_ACHIEVED 4/6 DIRECT" &&
+		told(ha2["DEPARTED"]) == "ACHIEVED 4/4 DIRECT" && told(ha1["BUILT_UP"]) == "ACHIEVED 6/6 DIRECT" && told(ha1["HANDED_OVER"]) == "ACHIEVED 6/6 DIRECT",
+		"HA1 %s, HA2 %s, %s, %s", told(ha1["DEPARTED"]), told(ha2["DEPARTED"]), told(ha1["BUILT_UP"]), told(ha1["HANDED_OVER"]))
+
+	// the first flight lands; the other 2 fly the next day and land
+	w.carrier("X-1", "ARRIVED", "", 8, first, 34)
+	w.carrier("X-1", "DEPARTED", "", 2, second, 36)
+	_, ha1 = w.milestones(ops, "/v1/shipments/HA1/milestones")
+	w.check("7. 第二班起飞后 HA1 起飞 6/6 已达成，实际时间是第一班；到达 4/6", told(ha1["DEPARTED"]) == "ACHIEVED 6/6 DIRECT" && happenedAt(ha1["DEPARTED"], "actual", w.At.Add(20*time.Hour)) &&
+		told(ha1["ARRIVED"]) == "PARTIALLY_ACHIEVED 4/6 DIRECT", "%s, %s", told(ha1["DEPARTED"]), told(ha1["ARRIVED"]))
+	w.carrier("X-1", "ARRIVED", "", 2, second, 42)
+	_, c = w.milestones(ops, "/v1/consolidations/C-A1/milestones")
+	w.check("   两班都到后集拼起飞、到达 10/10", told(c["DEPARTED"]) == "ACHIEVED 10/10" && told(c["ARRIVED"]) == "ACHIEVED 10/10", "%s, %s", told(c["DEPARTED"]), told(c["ARRIVED"]))
+
+	// the destination, as the agent reports it: recorded for the consolidation, then for the house
+	w.post(ops, "/v1/evidence", "", w.evidenceBody("E-RCF", "CONSOLIDATION", "C-A1", "RECEIVED_FROM_FLIGHT", 43, "airline tracking page", "RCF-78112345675"))
+	for _, e := range []struct {
+		id, code  string
+		hour      int
+		reference string
+	}{{"E-REL", "DESTINATION_RELEASED", 44, "MAIL-REL"}, {"E-NFD", "ARRIVAL_NOTIFIED", 44, "MAIL-NFD"}, {"E-OFD", "OUT_FOR_DELIVERY", 45, "MAIL-OFD"}} {
+		w.post(ops, "/v1/evidence", "", w.evidenceBody(e.id, "SHIPMENT", "HA1", e.code, e.hour, "destination agent e-mail", e.reference))
+	}
+	part := func(id string, hour int, pieces int64) {
+		body := w.evidenceBody(id, "SHIPMENT", "HA1", "DELIVERED", hour, "POD", "POD-"+id)
+		body["pieces"], body["total_pieces"] = pieces, 6
+		body["document"] = M{"source": "POD", "reference": "POD-" + id, "sha256": strings.Repeat("ab", 32)}
+		w.post(ops, "/v1/evidence", "", body)
+	}
+	part("E-D1", 46, 4)
+	_, ha1 = w.milestones(ops, "/v1/shipments/HA1/milestones")
+	_, ha2 = w.milestones(ops, "/v1/shipments/HA2/milestones")
+	w.checkMilestones("8. 目的站：集拼录的目的站收货传给两票货；HA1 放行、到货通知、派送已达成，签收 4/6 部分达成", ha1, map[string]string{
+		"RECEIVED_FROM_FLIGHT": "ACHIEVED INHERITED", "DESTINATION_RELEASED": "ACHIEVED DIRECT", "ARRIVAL_NOTIFIED": "ACHIEVED DIRECT",
+		"OUT_FOR_DELIVERY": "ACHIEVED DIRECT", "DELIVERED": "PARTIALLY_ACHIEVED 4/6 DIRECT", "COLLECTED": "PENDING DIRECT"})
+	w.check("   HA2 也收到了目的站收货", told(ha2["RECEIVED_FROM_FLIGHT"]) == "ACHIEVED INHERITED" &&
+		dig(ha2["RECEIVED_FROM_FLIGHT"], "evidence", 0, "consolidation_id") == "C-A1", "%s", told(ha2["RECEIVED_FROM_FLIGHT"]))
+	part("E-D2", 47, 2)
+	_, ha1 = w.milestones(ops, "/v1/shipments/HA1/milestones")
+	w.check("9. 另外 2 件签收后：签收 6/6 已达成，实际时间是第一次签收", told(ha1["DELIVERED"]) == "ACHIEVED 6/6 DIRECT" && happenedAt(ha1["DELIVERED"], "actual", w.At.Add(46*time.Hour)) &&
+		dig(ha1["DELIVERED"], "evidence", 0, "document_sha") != nil, "%s %v", told(ha1["DELIVERED"]), dig(ha1["DELIVERED"], "actual"))
+
+	// the same document entered again is the evidence recorded first; a correction and a retraction leave the old readable
+	same := w.post(ops, "/v1/evidence", "", w.evidenceBody("E-REL-AGAIN", "SHIPMENT", "HA1", "DESTINATION_RELEASED", 44, "destination agent e-mail", "MAIL-REL"))
+	w.post(ops, "/v1/evidence/E-REL/supersession", "", M{"new_id": "E-REL-2", "reason": "the agent wrote the wrong hour", "occurred_at": w.hours(47),
+		"correction": M{"event_at": w.hours(43), "document": M{"source": "destination agent e-mail", "reference": "MAIL-REL-FIX"}}})
+	w.post(ops, "/v1/evidence/E-NFD/supersession", "", M{"reason": "the notice was another shipment's", "occurred_at": w.hours(47)})
+	twice := w.refused("更正过的证据再更正", ops, "/v1/evidence/E-REL/supersession", "", M{"reason": "again", "occurred_at": w.hours(47)}, 422)
+	_, ha1 = w.milestones(ops, "/v1/shipments/HA1/milestones")
+	listed = w.get(ops, "/v1/evidence?subject_kind=SHIPMENT&subject_id=HA1")
+	var superseded, retracted int
+	for _, e := range items(listed, "items") {
+		if s, _ := dig(e, "superseded_by").(string); s != "" {
+			superseded++
+		}
+		if dig(e, "retracted") == true {
+			retracted++
+		}
+	}
+	w.check("10. 同一凭证重复录入只记一次；更正后放行时间按新证据，撤销后到货通知回到未到；原证据仍可查，更正过的不能再更正",
+		same["evidence_id"] == "E-REL" && happenedAt(ha1["DESTINATION_RELEASED"], "actual", w.At.Add(43*time.Hour)) && len(items(ha1["DESTINATION_RELEASED"], "evidence")) == 1 &&
+			told(ha1["ARRIVAL_NOTIFIED"]) == "PENDING DIRECT" && len(items(listed, "items")) == 7 && superseded == 1 && retracted == 1 &&
+			strings.Contains(fmt.Sprint(twice), "EVT_EVIDENCE_SUPERSEDED"), "%v, %s, %s, %d 条证据（%d 条被更正，%d 条被撤销）, %v", same["evidence_id"],
+		told(ha1["DESTINATION_RELEASED"]), told(ha1["ARRIVAL_NOTIFIED"]), len(items(listed, "items")), superseded, retracted, twice)
+
+	// two sources that give two times for the release: both listed, the disagreement said; retracting one ends it
+	call := w.evidenceBody("E-REL-CALL", "SHIPMENT", "HA1", "DESTINATION_RELEASED", 45, "broker's call", "CALL-1")
+	call["occurred_at"] = w.hours(47)
+	w.post(ops, "/v1/evidence", "", call)
+	_, ha1 = w.milestones(ops, "/v1/shipments/HA1/milestones")
+	disagree := told(ha1["DESTINATION_RELEASED"])
+	w.post(ops, "/v1/evidence/E-REL-CALL/supersession", "", M{"reason": "the broker meant another shipment", "occurred_at": w.hours(47)})
+	_, ha1 = w.milestones(ops, "/v1/shipments/HA1/milestones")
+	w.check("11. 两个来源对放行时间说法不一：两条都列出并标明冲突；撤销其中一条后冲突消失", disagree == "ACHIEVED DIRECT CONFLICT" &&
+		told(ha1["DESTINATION_RELEASED"]) == "ACHIEVED DIRECT", "%s, 然后 %s", disagree, told(ha1["DESTINATION_RELEASED"]))
+}
+
+// The ocean LCL export's milestones (V2.143): the two boxes of C-1 on EVER GIVEN. What SEA holds of the containers
+// (the empty pick-up, the gate-in, the VGM) is the consolidation's once both containers have it; the carrier's reports
+// are read as SEA holds them; the house bill's issue comes from DOC; the destination is recorded by the operator.
+func (w *Walk) seaMilestones() {
+	ops, dora, dan, lead := w.as("otto", "ops"), w.as("dora", "docs"), w.as("dan", "docs"), w.as("lee", "docs", "finance-manager")
+	w.say("阶段 6（V2.143）：海运出口拼箱的里程碑")
+	w.twoBoxes(nil)
+	etd := w.At.Add(78 * time.Hour)
+
+	view, c := w.milestones(ops, "/v1/consolidations/C-1/milestones")
+	w.check("1. C-1 的视图是海运出口拼箱模板，集拼自己的 11 步", view["template"] == "OCEAN_LCL_EXPORT" && len(c) == 11, "%v, %d 步", view["template"], len(c))
+	w.checkMilestones("   装箱封箱后：订舱确认、装箱 30/30、封箱 30/30、VGM 提交 30/30、主单号已达成；开航已预计；提空箱、进港未到", c, map[string]string{
+		"BOOKING_CONFIRMED": "ACHIEVED", "EMPTY_PICKED_UP": "PENDING", "STUFFED": "ACHIEVED 30/30", "SEALED": "ACHIEVED 30/30", "VGM_SUBMITTED": "ACHIEVED 30/30",
+		"GATED_IN": "PENDING", "LOADED_ON_BOARD": "PENDING", "DEPARTED": "ESTIMATED", "ARRIVED": "ESTIMATED", "DEVANNED": "PENDING",
+		"MASTER_NUMBER_ASSIGNED": "ACHIEVED"})
+	w.check("   开航的计划和预计时间是订舱确认的船期；提空箱、进港取自海运模块，这里不能录", happenedAt(c["DEPARTED"], "planned", etd) && happenedAt(c["DEPARTED"], "estimated", etd) &&
+		dig(c["EMPTY_PICKED_UP"], "enterable") != true && dig(c["GATED_IN"], "enterable") != true && dig(c["DEVANNED"], "enterable") == true, "%v", c["DEPARTED"])
+	w.refused("提空箱已由海运模块记录，这里不能录", ops, "/v1/evidence", "", w.evidenceBody("E-X1", "CONSOLIDATION", "C-1", "EMPTY_PICKED_UP", 21, "depot slip", "X1"), 422)
+
+	// the depot's slips of the empty containers, entered in SEA afterwards: one box, then both
+	empty := func(visit string, happened int) {
+		w.post(ops, "/v1/container-visits/"+visit+"/events", "GET /v1/container-visits/"+visit, M{"kind": "EMPTY_PICKED_UP", "location": "CNSHG",
+			"happened_at": w.hours(happened), "source": "depot", "reference": "EIR-" + visit, "occurred_at": w.hours(21)})
+	}
+	empty("CV-1", 13)
+	_, c = w.milestones(ops, "/v1/consolidations/C-1/milestones")
+	one := told(c["EMPTY_PICKED_UP"])
+	empty("CV-2", 14)
+	_, c = w.milestones(ops, "/v1/consolidations/C-1/milestones")
+	w.check("2. 提空箱：一个箱提了还不算，两个箱都提了才算，时间是先提的那个", one == "PENDING" && told(c["EMPTY_PICKED_UP"]) == "ACHIEVED" &&
+		happenedAt(c["EMPTY_PICKED_UP"], "actual", w.At.Add(13*time.Hour)) && len(items(c["EMPTY_PICKED_UP"], "evidence")) == 2, "%s, 然后 %s", one, told(c["EMPTY_PICKED_UP"]))
+
+	// both boxes gated in and loaded; the line reports the departure and, at the other end, the discharge
+	w.loadOnBoard("CV-1", 30)
+	w.loadOnBoard("CV-2", 31)
+	fact := func(kind string, happened int, of M) {
+		body := M{"kind": kind, "vessel": "EVER GIVEN", "voyage": "0123W", "source": "line's tracking page", "reference": kind + "-OM-1", "sha256": strings.Repeat("7d", 32),
+			"happened_at": w.hours(happened), "occurred_at": w.hours(happened)}
+		for k, v := range of {
+			body[k] = v
+		}
+		w.post(ops, "/v1/ocean-movements/OM-1/carrier-facts", "GET /v1/ocean-movements/OM-1", body)
+	}
+	fact("DEPARTED", 33, M{"container_number": "CSQU3054383"})
+	_, c = w.milestones(ops, "/v1/consolidations/C-1/milestones")
+	_, h01 := w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	_, h04 := w.milestones(ops, "/v1/shipments/SH-H04/milestones")
+	w.checkMilestones("3. 两个箱进港、装船 30/30；船公司只报了箱 A 开航：集拼开航 18/30 部分达成，到港仍是预计", c, map[string]string{"GATED_IN": "ACHIEVED 30/30",
+		"LOADED_ON_BOARD": "ACHIEVED 30/30", "DEPARTED": "PARTIALLY_ACHIEVED 18/30", "ARRIVED": "ESTIMATED"})
+	w.check("   箱 A 里的 H01 已开航 6/6，箱 B 里的 H04 还没有；证据来自海运模块，带船名航次", told(h01["DEPARTED"]) == "ACHIEVED 6/6 DIRECT" &&
+		told(h04["DEPARTED"]) == "ESTIMATED DIRECT" && told(h04["LOADED_ON_BOARD"]) == "ACHIEVED 6/6 DIRECT" && dig(c["DEPARTED"], "evidence", 0, "source") == "SEA" &&
+		dig(c["DEPARTED"], "evidence", 0, "transport") == "EVER GIVEN 0123W" && happenedAt(c["DEPARTED"], "actual", w.At.Add(33*time.Hour)),
+		"H01 %s, H04 %s, %v", told(h01["DEPARTED"]), told(h04["DEPARTED"]), dig(c["DEPARTED"], "evidence"))
+	fact("DEPARTED", 34, M{"container_number": "TEMU1234565", "reference": "DEPARTED-OM-1-B"})
+	_, c = w.milestones(ops, "/v1/consolidations/C-1/milestones")
+	w.check("   箱 B 也报开航后集拼开航 30/30", told(c["DEPARTED"]) == "ACHIEVED 30/30", "%s", told(c["DEPARTED"]))
+
+	// the house bill of H01: drafted, approved by a colleague, issued
+	w.post(ops, "/v1/ocean-movements/OM-1/finalize-doc-facts", "GET /v1/ocean-movements/OM-1", M{"occurred_at": w.hours(34)})
+	w.post(dora, "/v1/issuance-authorities", "", M{"authority_id": "AUTH-HBL", "legal_entity_id": "LE", "kind": "HBL", "issue_place": "CNSHG",
+		"qualification": "HBL authority", "validity": M{"from": w.hours(0), "until": nil}, "evidence_ref": "contracts/AUTH-HBL", "occurred_at": w.hours(35)})
+	w.post(dora, "/v1/documents", "", M{"document_id": "DOC-HBL-H01", "kind": "HBL", "movement_id": "OM-1", "shipment_id": "SH-H01", "payment_indicator": "PREPAID",
+		"release": "EXPRESS", "occurred_at": w.hours(35)})
+	w.post(dan, "/v1/documents/DOC-HBL-H01/approve", "GET /v1/documents/DOC-HBL-H01", M{"occurred_at": w.hours(35)})
+	w.post(dora, "/v1/orders/O-H01/party-locks", "GET /v1/orders/O-H01", M{"holder_id": "DOC-HBL-H01", "occurred_at": w.hours(35)})
+	w.post(lead, "/v1/documents/DOC-HBL-H01/issue", "GET /v1/documents/DOC-HBL-H01", M{"credit_override_reason": "the controller approved the credit", "occurred_at": w.hours(36)})
+
+	view, h01 = w.milestones(dora, "/v1/shipments/SH-H01/milestones")
+	w.check("4. H01 的视图 21 步，订单没写服务范围", view["template"] == "OCEAN_LCL_EXPORT" && len(h01) == 21 && (view["service_scope"] == nil || view["service_scope"] == ""), "%v, %d 步, %v",
+		view["template"], len(h01), view["service_scope"])
+	w.checkMilestones("   H01：货到货站 6/6、并入拼箱；装箱、封箱、VGM、进港、装船、开航按它所在的箱 6/6；订舱、提空箱、主单号随集拼；提单已签发；上门提货、签收不适用", h01, map[string]string{
+		"PICKED_UP": "NOT_APPLICABLE", "PLAN_CONFIRMED": "ACHIEVED DIRECT", "BOOKING_CONFIRMED": "ACHIEVED INHERITED", "RECEIVED": "ACHIEVED 6/6 DIRECT",
+		"ATTACHED": "ACHIEVED DIRECT", "EMPTY_PICKED_UP": "ACHIEVED INHERITED", "STUFFED": "ACHIEVED 6/6 DIRECT", "SEALED": "ACHIEVED 6/6 DIRECT",
+		"VGM_SUBMITTED": "ACHIEVED 6/6 DIRECT", "GATED_IN": "ACHIEVED 6/6 DIRECT", "LOADED_ON_BOARD": "ACHIEVED 6/6 DIRECT", "DEPARTED": "ACHIEVED 6/6 DIRECT",
+		"ARRIVED": "ESTIMATED DIRECT", "HOUSE_DOCUMENT_ISSUED": "ACHIEVED DIRECT", "MASTER_NUMBER_ASSIGNED": "ACHIEVED INHERITED", "DELIVERED": "NOT_APPLICABLE"})
+	w.check("   提单签发的证据来自单证模块，时间是签发时间", dig(h01["HOUSE_DOCUMENT_ISSUED"], "evidence", 0, "source") == "DOC" &&
+		happenedAt(h01["HOUSE_DOCUMENT_ISSUED"], "actual", w.At.Add(36*time.Hour)), "%v", dig(h01["HOUSE_DOCUMENT_ISSUED"], "evidence"))
+
+	// the other end: discharged as the line reports; unpacked, released, notified and collected as the agent reports
+	fact("DISCHARGED", 44, M{"bill_number": "LINU2611000457"})
+	w.post(ops, "/v1/evidence", "", w.evidenceBody("E-DEV", "CONSOLIDATION", "C-1", "DEVANNED", 45, "destination agent e-mail", "MAIL-DEV"))
+	for _, e := range []struct {
+		id, code string
+		hour     int
+	}{{"E-REL", "DESTINATION_RELEASED", 46}, {"E-NFD", "ARRIVAL_NOTIFIED", 46}, {"E-COL", "COLLECTED", 47}} {
+		w.post(ops, "/v1/evidence", "", w.evidenceBody(e.id, "SHIPMENT", "SH-H01", e.code, e.hour, "destination agent e-mail", "MAIL-"+e.id))
+	}
+	w.refused("到港的货票不录签收", ops, "/v1/evidence", "", w.evidenceBody("E-X2", "SHIPMENT", "SH-H01", "DELIVERED", 47, "POD", "X2"), 422)
+	_, h01 = w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	_, h04 = w.milestones(ops, "/v1/shipments/SH-H04/milestones")
+	w.checkMilestones("5. 目的港：船公司按主单报卸船（两个箱）；拆箱是集拼录的，传给箱里有货的货票；H01 放行、到货通知、提货已达成", h01, map[string]string{
+		"ARRIVED": "ACHIEVED 6/6 DIRECT", "DEVANNED": "ACHIEVED INHERITED", "DESTINATION_RELEASED": "ACHIEVED DIRECT", "ARRIVAL_NOTIFIED": "ACHIEVED DIRECT",
+		"COLLECTED": "ACHIEVED DIRECT"})
+	w.checkMilestones("   箱 B 里的 H04 也到港、拆箱了，自己的放行和提货还没有；它的提单没签发", h04, map[string]string{"ARRIVED": "ACHIEVED 6/6 DIRECT",
+		"DEVANNED": "ACHIEVED INHERITED", "DESTINATION_RELEASED": "PENDING DIRECT", "COLLECTED": "PENDING DIRECT", "HOUSE_DOCUMENT_ISSUED": "PENDING DIRECT"})
+}

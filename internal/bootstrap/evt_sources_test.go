@@ -21,8 +21,8 @@ var evtDay = time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
 
 func evtHour(n int) time.Time { return evtDay.Add(time.Duration(n) * time.Hour) }
 
-// said prints facts as "CODE classifier @hour pieces/total transport [reference]", one a line, to compare.
-func said(facts []evtapi.Fact) string {
+// saidFacts prints facts as "CODE classifier @hour pieces/total transport [reference]", one a line, to compare.
+func saidFacts(facts []evtapi.Fact) string {
 	out := ""
 	for _, f := range facts {
 		out += fmt.Sprintf("%s %s @%g %d/%d %q [%s]\n", f.Code, f.Classifier, f.At.Sub(evtDay).Hours(), f.Pieces, f.TotalPieces, f.Transport, f.Reference)
@@ -32,7 +32,7 @@ func said(facts []evtapi.Fact) string {
 
 func sameFacts(t *testing.T, name string, got []evtapi.Fact, want string) {
 	t.Helper()
-	if s := said(got); s != want {
+	if s := saidFacts(got); s != want {
 		t.Errorf("%s:\n%swant:\n%s", name, s, want)
 	}
 }
@@ -138,22 +138,26 @@ func TestAHousesOwnDepartureAndArrival(t *testing.T) {
 		{ExecutionID: "X-3", ConsolidationID: "C-0", State: phyapi.ExecutionCancelled, Lines: lines(3), Flights: []phyapi.FlightPieces{{Transport: "MU001", Departed: 3}}},
 		{ExecutionID: "X-4", ConsolidationID: "C-9", State: phyapi.ExecutionClosed, Lines: lines(0)},
 	}}
-	facts, loaded := houseLoadFacts(e, 6)
-	sameFacts(t, "the house's flights", facts, `DEPARTED ACTUAL @20 4/6 "MU587" [execution X-1 on MU587; execution X-2 on MU587]
+	house := houseOnLoads(e, 6)
+	sameFacts(t, "the house's flights", house.flights, `DEPARTED ACTUAL @20 4/6 "MU587" [execution X-1 on MU587; execution X-2 on MU587]
 DEPARTED ACTUAL @44 2/6 "MU589" [execution X-2 on MU589]
 ARRIVED ACTUAL @34 3/6 "MU587" [execution X-1 on MU587]
 `)
-	if len(loaded) != 1 || !loaded["C-1"] {
-		t.Errorf("the consolidations it has pieces loaded in: %v", loaded)
+	if len(house.loaded) != 1 || !house.loaded["C-1"] || fmt.Sprint(house.pieces) != "map[C-1:map[execution X-1:3 execution X-2:3]]" || house.total != 6 {
+		t.Errorf("the loads it has pieces on: %v %v of %d", house.loaded, house.pieces, house.total)
 	}
 	// PHY holds 5 of the 6 planned: the pieces are of what it holds
 	e.ReceivedPacks, e.Tenders = 5, e.Tenders[:1]
-	if facts, _ = houseLoadFacts(e, 6); len(facts) != 2 || facts[0].Pieces != 3 || facts[0].TotalPieces != 5 {
-		t.Errorf("3 of the 5 it holds: %+v", facts)
+	if house = houseOnLoads(e, 6); len(house.flights) != 2 || house.flights[0].Pieces != 3 || house.flights[0].TotalPieces != 5 {
+		t.Errorf("3 of the 5 it holds: %+v", house.flights)
 	}
 	e.ReceivedPacks = 0
-	if facts, _ = houseLoadFacts(e, 6); facts[0].TotalPieces != 3 {
-		t.Errorf("nothing in its lots: of the pieces on its loads: %+v", facts)
+	if house = houseOnLoads(e, 6); house.flights[0].TotalPieces != 3 {
+		t.Errorf("nothing in its lots: of the pieces on its loads: %+v", house.flights)
+	}
+	e.Tenders = nil
+	if house = houseOnLoads(e, 6); house.total != 6 || len(house.flights) != 0 || len(house.loaded) != 0 {
+		t.Errorf("PHY holds nothing of it: of the planned pieces: %+v", house)
 	}
 }
 
@@ -184,7 +188,7 @@ func TestAConsolidationsLoads(t *testing.T) {
 		{ExecutionID: "T-2", Kind: phyapi.ExecutionTender, State: phyapi.ExecutionCancelled, Lines: lines(9), ClosedAt: evtHour(1)},
 		{ExecutionID: "T-3", Kind: phyapi.ExecutionTender, State: phyapi.ExecutionLoading, Lines: lines(2)},
 	}
-	sameFacts(t, "an air consolidation's loads", executionFacts(air), `BUILT_UP ACTUAL @10 6/14 "" [execution U-1 completion 2]
+	sameFacts(t, "an air consolidation's loads", consolidationLoadFacts(loadsOf(air, nil)), `BUILT_UP ACTUAL @10 6/14 "" [execution U-1 completion 2]
 BUILT_UP ACTUAL @11 5/14 "" [execution U-2 completion 1]
 BUILT_UP ACTUAL @13 1/14 "" [execution T-1 closed]
 HANDED_OVER ACTUAL @12 7/14 "" [execution T-1 tendered RCPT-7; execution U-1 hand-over of completion 2]
@@ -194,12 +198,24 @@ DEPARTED ACTUAL @20 9/14 "MU587" [execution U-1 carrier evidence 2, 3; execution
 	sea := []phyapi.LoadExecution{{ExecutionID: "S-1", Kind: phyapi.ExecutionStuffing, State: phyapi.ExecutionClosed, Lines: lines(7, 3), ClosedAt: evtHour(30),
 		CloseEvidence: phyapi.Evidence{Source: phyapi.EvidenceSeal, Reference: "SL123", OccurredAt: evtHour(29)}},
 		{ExecutionID: "S-2", Kind: phyapi.ExecutionStuffing, State: phyapi.ExecutionRework, Lines: lines(4)}}
-	sameFacts(t, "a sea consolidation's loads", executionFacts(sea), `STUFFED ACTUAL @30 10/14 "" [execution S-1 closed]
+	sameFacts(t, "a sea consolidation's loads", consolidationLoadFacts(loadsOf(sea, nil)), `STUFFED ACTUAL @30 10/14 "" [execution S-1 closed]
 SEALED ACTUAL @29 10/14 "" [execution S-1 seal SL123]
 `)
-	if got := executionFacts(nil); len(got) != 0 {
+	if got := consolidationLoadFacts(loadsOf(nil, nil)); len(got) != 0 {
 		t.Errorf("no executions: %+v", got)
 	}
+	// a house with 6 pieces in U-1 and 2 in T-3: built up and handed over with U-1; the 6 of U-1's pieces the airline
+	// accepted are all U-1's, so the house's 6 are accepted; nothing of T-3 yet. PHY's own count of its flights is not
+	// taken from the loads.
+	house := onLoads{pieces: map[string]map[string]int64{"C-1": {"execution U-1": 6, "execution T-3": 2}}, total: 8}
+	sameFacts(t, "a house on U-1 and T-3", house.factsOf(loadsOf(air, nil)), `BUILT_UP ACTUAL @10 6/8 "" [execution U-1 completion 2]
+HANDED_OVER ACTUAL @12 6/8 "" [execution U-1 hand-over of completion 2]
+ACCEPTED ACTUAL @14 6/8 "MU587" [execution U-1 carrier evidence 1]
+`)
+	// a house on U-2, of whose 5 pieces the airline's reports cover 3: nobody says whose, so nothing of the house's is
+	// said accepted or departed by the load
+	house = onLoads{pieces: map[string]map[string]int64{"C-1": {"execution U-2": 2}}, total: 2}
+	sameFacts(t, "a house on U-2", house.factsOf(loadsOf(air, nil)), "BUILT_UP ACTUAL @11 2/2 \"\" [execution U-2 completion 1]\n")
 }
 
 // A booking confirmed at hour 2 on MU587, changed at hour 9 to MU589: confirmed at hour 2; planned by the first
@@ -224,43 +240,94 @@ MASTER_NUMBER_ASSIGNED ACTUAL @2 0/0 "" [booking BK-1 MAWB 781-12345675]
 `)
 }
 
-// A consolidation's ocean movement with two containers: the empty pick-up, the gate-in and the VGM are the
-// consolidation's once both containers have them; the carrier's reports and the master bill in force are read as they
-// stand, and a roll is no milestone.
-func TestAnOceanMovementsMilestones(t *testing.T) {
+// A sea consolidation of two boxes: unit 1 (18 pieces, stuffing S-1, container MSKU1111111) and unit 2 (12 pieces,
+// S-2, MSKU2222222). What SEA holds of a container is of its unit: both are gated in and have their VGM; the line
+// reports the first on board and departed by its number, and the second rolled. The consolidation has departed 18 of
+// 30; a house in the first box has departed, one in the second has not. The empty pick-up is the consolidation's once
+// both boxes have it, and the master bill in force is read as it stands.
+func TestASeaConsolidationsBoxes(t *testing.T) {
 	event := func(no int, kind string, h int) seaapi.ContainerEvent {
 		return seaapi.ContainerEvent{EventNo: no, Kind: kind, HappenedAt: evtHour(h), RecordedAt: evtHour(h + 1)}
 	}
-	one := seaapi.ContainerVisit{ContainerNumber: "MSKU1111111", Events: []seaapi.ContainerEvent{event(3, seaapi.EventGateIn, 40), event(2, seaapi.EventEmptyPickedUp, 12),
-		event(1, seaapi.EventEmptyPickedUp, 10)}, Assertions: []seaapi.VgmAssertion{{Version: 2, SubmittedAt: evtHour(36)}, {Version: 1, SubmittedAt: evtHour(33)}}}
-	two := seaapi.ContainerVisit{ContainerNumber: "MSKU2222222", Events: []seaapi.ContainerEvent{event(1, seaapi.EventEmptyPickedUp, 11)}}
+	stuffing := func(id string, unit int, live int64) phyapi.LoadExecution {
+		return phyapi.LoadExecution{ExecutionID: id, Kind: phyapi.ExecutionStuffing, State: phyapi.ExecutionClosed, LoadUnitNo: unit, ClosedAt: evtHour(30),
+			Lines: []phyapi.LoadLine{{LineNo: 1, Packs: live, LivePacks: live}}, CloseEvidence: phyapi.Evidence{Reference: "SL-" + id, OccurredAt: evtHour(29)}}
+	}
+	executions := []phyapi.LoadExecution{stuffing("S-1", 1, 18), stuffing("S-2", 2, 12), {ExecutionID: "S-0", State: phyapi.ExecutionCancelled, LoadUnitNo: 1,
+		Lines: []phyapi.LoadLine{{LivePacks: 9}}}}
+	one := seaapi.ContainerVisit{ContainerNumber: "MSKU1111111", LoadUnitNo: 1, Events: []seaapi.ContainerEvent{event(4, seaapi.EventLoaded, 49), event(3, seaapi.EventGateIn, 40),
+		event(2, seaapi.EventEmptyPickedUp, 12), event(1, seaapi.EventEmptyPickedUp, 10)},
+		Assertions: []seaapi.VgmAssertion{{Version: 2, SubmittedAt: evtHour(36)}, {Version: 1, SubmittedAt: evtHour(33)}}}
+	two := seaapi.ContainerVisit{ContainerNumber: "MSKU2222222", LoadUnitNo: 2, Events: []seaapi.ContainerEvent{event(1, seaapi.EventGateIn, 41)},
+		Assertions: []seaapi.VgmAssertion{{Version: 1, SubmittedAt: evtHour(37)}}}
 	m := seaapi.OceanMovement{MovementID: "OM-1", Containers: []seaapi.ContainerVisit{one, two},
+		Houses: []seaapi.House{{ShipmentID: "SH-B", HBL: "HBL-B", Containers: []seaapi.HouseContainer{{ContainerNumber: "MSKU2222222", LoadUnitNo: 2}}}},
 		CarrierFacts: []seaapi.OceanCarrierFact{{FactNo: 1, Kind: seaapi.CarrierLoaded, ContainerNumber: "MSKU1111111", Vessel: "EVER GIVEN", Voyage: "012E", OccurredAt: evtHour(50)},
 			{FactNo: 2, Kind: seaapi.CarrierRolled, ContainerNumber: "MSKU2222222", OccurredAt: evtHour(50)},
-			{FactNo: 3, Kind: seaapi.CarrierDeparted, BillNumber: "MB-1", Vessel: "EVER GIVEN", Voyage: "012E", OccurredAt: evtHour(55)},
-			{FactNo: 4, Kind: seaapi.CarrierDischarged, ContainerNumber: "MSKU1111111", Vessel: "EVER GIVEN", Voyage: "012E", OccurredAt: evtHour(400)}},
+			{FactNo: 3, Kind: seaapi.CarrierDeparted, ContainerNumber: "MSKU1111111", Vessel: "EVER GIVEN", Voyage: "012E", OccurredAt: evtHour(55)}},
 		MasterBills: []seaapi.MasterBill{{BillNo: 2, Number: "MB-1", Status: seaapi.MasterBillCurrent, RecordedAt: evtHour(45)}, {BillNo: 1, Number: "MB-0", Status: "SUPERSEDED", RecordedAt: evtHour(44)}}}
-	sameFacts(t, "one container behind", oceanFacts([]seaapi.OceanMovement{m}), `LOADED_ON_BOARD ACTUAL @50 0/0 "EVER GIVEN 012E" [movement OM-1 carrier fact 1 LOADED_ON_BOARD MSKU1111111]
-DEPARTED ACTUAL @55 0/0 "EVER GIVEN 012E" [movement OM-1 carrier fact 3 DEPARTED MB-1]
-ARRIVED ACTUAL @400 0/0 "EVER GIVEN 012E" [movement OM-1 carrier fact 4 DISCHARGED MSKU1111111]
-MASTER_NUMBER_ASSIGNED ACTUAL @45 0/0 "" [movement OM-1 master bill MB-1]
+	movements := []seaapi.OceanMovement{m}
+	sameFacts(t, "the consolidation's boxes", consolidationLoadFacts(loadsOf(executions, movements)), `STUFFED ACTUAL @30 30/30 "" [execution S-1 closed; execution S-2 closed]
+SEALED ACTUAL @29 30/30 "" [execution S-1 seal SL-S-1; execution S-2 seal SL-S-2]
+VGM_SUBMITTED ACTUAL @36 18/30 "" [container MSKU1111111 VGM version 2]
+VGM_SUBMITTED ACTUAL @37 12/30 "" [container MSKU2222222 VGM version 1]
+GATED_IN ACTUAL @40 18/30 "" [container MSKU1111111 event 3 GATE_IN_TERMINAL]
+GATED_IN ACTUAL @41 12/30 "" [container MSKU2222222 event 1 GATE_IN_TERMINAL]
+LOADED_ON_BOARD ACTUAL @49 18/30 "EVER GIVEN 012E" [container MSKU1111111 event 4 LOADED_ON_BOARD; movement OM-1 carrier fact 1 LOADED_ON_BOARD MSKU1111111]
+DEPARTED ACTUAL @55 18/30 "EVER GIVEN 012E" [movement OM-1 carrier fact 3 DEPARTED MSKU1111111]
+`)
+	sameFacts(t, "not of one box", oceanFacts(movements), "MASTER_NUMBER_ASSIGNED ACTUAL @45 0/0 \"\" [movement OM-1 master bill MB-1]\n")
+	a := onLoads{pieces: map[string]map[string]int64{"C-1": {"unit 1": 6}}, total: 6}
+	b := onLoads{pieces: map[string]map[string]int64{"C-1": {"unit 2": 6}}, total: 6}
+	sameFacts(t, "a house in the first box", a.factsOf(loadsOf(executions, movements)), `STUFFED ACTUAL @30 6/6 "" [execution S-1 closed]
+SEALED ACTUAL @29 6/6 "" [execution S-1 seal SL-S-1]
+VGM_SUBMITTED ACTUAL @36 6/6 "" [container MSKU1111111 VGM version 2]
+GATED_IN ACTUAL @40 6/6 "" [container MSKU1111111 event 3 GATE_IN_TERMINAL]
+LOADED_ON_BOARD ACTUAL @49 6/6 "EVER GIVEN 012E" [container MSKU1111111 event 4 LOADED_ON_BOARD; movement OM-1 carrier fact 1 LOADED_ON_BOARD MSKU1111111]
+DEPARTED ACTUAL @55 6/6 "EVER GIVEN 012E" [movement OM-1 carrier fact 3 DEPARTED MSKU1111111]
+`)
+	sameFacts(t, "a house in the box that was rolled", b.factsOf(loadsOf(executions, movements)), `STUFFED ACTUAL @30 6/6 "" [execution S-2 closed]
+SEALED ACTUAL @29 6/6 "" [execution S-2 seal SL-S-2]
+VGM_SUBMITTED ACTUAL @37 6/6 "" [container MSKU2222222 VGM version 1]
+GATED_IN ACTUAL @41 6/6 "" [container MSKU2222222 event 1 GATE_IN_TERMINAL]
+`)
+	// the second box picked up too, and the line reports the discharge by the master bill (both boxes) and, of the
+	// house SH-B's bill, a departure (its box)
+	movements[0].Containers[1].Events = append(movements[0].Containers[1].Events, event(2, seaapi.EventEmptyPickedUp, 11))
+	movements[0].CarrierFacts = []seaapi.OceanCarrierFact{{FactNo: 4, Kind: seaapi.CarrierDischarged, BillNumber: "MB-1", Vessel: "EVER GIVEN", Voyage: "012E", OccurredAt: evtHour(400)},
+		{FactNo: 5, Kind: seaapi.CarrierDeparted, BillNumber: "HBL-B", Vessel: "EVER GLORY", Voyage: "044W", OccurredAt: evtHour(200)}}
+	sameFacts(t, "both picked up", oceanFacts(movements), `MASTER_NUMBER_ASSIGNED ACTUAL @45 0/0 "" [movement OM-1 master bill MB-1]
 EMPTY_PICKED_UP ACTUAL @10 0/0 "" [container MSKU1111111 event 1 EMPTY_PICKED_UP]
-EMPTY_PICKED_UP ACTUAL @11 0/0 "" [container MSKU2222222 event 1 EMPTY_PICKED_UP]
+EMPTY_PICKED_UP ACTUAL @11 0/0 "" [container MSKU2222222 event 2 EMPTY_PICKED_UP]
 `)
-	m.Containers[1].Events = append(m.Containers[1].Events, event(2, seaapi.EventGateIn, 41), event(3, seaapi.EventLoaded, 49))
-	m.Containers[1].Assertions = []seaapi.VgmAssertion{{Version: 1, SubmittedAt: evtHour(37)}}
-	m.CarrierFacts, m.MasterBills = nil, nil
-	sameFacts(t, "both containers", oceanFacts([]seaapi.OceanMovement{m}), `EMPTY_PICKED_UP ACTUAL @10 0/0 "" [container MSKU1111111 event 1 EMPTY_PICKED_UP]
-EMPTY_PICKED_UP ACTUAL @11 0/0 "" [container MSKU2222222 event 1 EMPTY_PICKED_UP]
-GATED_IN ACTUAL @40 0/0 "" [container MSKU1111111 event 3 GATE_IN_TERMINAL]
-GATED_IN ACTUAL @41 0/0 "" [container MSKU2222222 event 2 GATE_IN_TERMINAL]
-VGM_SUBMITTED ACTUAL @36 0/0 "" [container MSKU1111111 VGM version 2]
-VGM_SUBMITTED ACTUAL @37 0/0 "" [container MSKU2222222 VGM version 1]
-LOADED_ON_BOARD ACTUAL @49 0/0 "" [container MSKU2222222 event 3 LOADED_ON_BOARD]
+	sameFacts(t, "a house in the second box, later", onlyCodes(b.factsOf(loadsOf(executions, movements)), evtapi.Departed, evtapi.Arrived),
+		`DEPARTED ACTUAL @200 6/6 "EVER GLORY 044W" [movement OM-1 carrier fact 5 DEPARTED HBL-B]
+ARRIVED ACTUAL @400 6/6 "EVER GIVEN 012E" [movement OM-1 carrier fact 4 DISCHARGED MB-1]
 `)
+	// PHY reports the first box on board too, in its own words for the voyage: the box counts once
+	executions[0].CarrierEvidence = []phyapi.CarrierEvidence{carrier(1, phyapi.CarrierLoadedOnBoard, "", "EVER GIVEN/012E", 18, 48)}
+	movements[0].CarrierFacts = []seaapi.OceanCarrierFact{{FactNo: 1, Kind: seaapi.CarrierLoaded, ContainerNumber: "MSKU1111111", Vessel: "EVER GIVEN", Voyage: "012E", OccurredAt: evtHour(50)}}
+	sameFacts(t, "PHY and SEA of one box on board", onlyCodes(consolidationLoadFacts(loadsOf(executions, movements)), evtapi.LoadedOnBoard),
+		`LOADED_ON_BOARD ACTUAL @48 18/30 "EVER GIVEN/012E" [execution S-1 carrier evidence 1]
+LOADED_ON_BOARD ACTUAL @49 18/30 "EVER GIVEN/012E" [container MSKU1111111 event 4 LOADED_ON_BOARD; movement OM-1 carrier fact 1 LOADED_ON_BOARD MSKU1111111]
+`)
+	// a container PHY has no stuffing of: gated in, without pieces
+	sameFacts(t, "no stuffing", onlyCodes(consolidationLoadFacts(loadsOf(nil, movements)), evtapi.GatedIn),
+		"GATED_IN ACTUAL @40 0/0 \"\" [container MSKU1111111 event 3 GATE_IN_TERMINAL]\nGATED_IN ACTUAL @41 0/0 \"\" [container MSKU2222222 event 1 GATE_IN_TERMINAL]\n")
 	if got := oceanFacts(nil); len(got) != 0 {
 		t.Errorf("no movement: %+v", got)
 	}
+}
+
+func onlyCodes(facts []evtapi.Fact, codes ...string) (out []evtapi.Fact) {
+	for _, f := range facts {
+		for _, c := range codes {
+			if f.Code == c {
+				out = append(out, f)
+			}
+		}
+	}
+	return out
 }
 
 func TestAHouseDocumentsIssues(t *testing.T) {

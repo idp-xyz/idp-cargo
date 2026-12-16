@@ -32,6 +32,8 @@ type Walk struct {
 	Out    io.Writer // the checks as they are made, for a person to read; nil: none
 	Keys   string    // the prefix of the walk's Idempotency-Keys
 
+	movement map[string]string // the service scope a house's order states, by house (V2.143); none: the order states none
+
 	n      int
 	err    error
 	tokens map[string]string

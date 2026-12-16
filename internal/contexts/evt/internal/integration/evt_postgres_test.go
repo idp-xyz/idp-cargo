@@ -106,7 +106,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{db: testDB(t), at: at, tenant: "cargo-evt-" + time.Now().UTC().Format("20060102T150405.000000000"), src: &sources{}}
 	f.src.shipments = map[string]api.ShipmentFacts{
 		"SH-1": {ShipmentID: "SH-1", Mode: api.ModeAir, ServiceScope: api.PortToDoor, Packs: 6,
-			Attachments: []api.Attachment{{ConsolidationID: "C-1", From: f.hours(5)}},
+			Attachments: []api.Attachment{{ConsolidationID: "C-1", From: f.hours(5), Loaded: true}},
 			Facts: []api.Fact{{Code: api.PlanConfirmed, Classifier: api.Actual, At: f.hours(1), Source: "FUL", Reference: "plan 1", RecordedAt: f.hours(1)},
 				{Code: api.Received, Classifier: api.Actual, At: f.hours(3), Source: "PHY", Reference: "L-1 line 1", RecordedAt: f.hours(3), Pieces: 6, TotalPieces: 6}}},
 		"SH-S": {ShipmentID: "SH-S", Mode: api.ModeSea, ServiceScope: api.DoorToPort, Packs: 4, Attachments: []api.Attachment{{ConsolidationID: "C-S", From: f.hours(5)}}},
