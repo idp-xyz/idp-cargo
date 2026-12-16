@@ -145,11 +145,6 @@ func TestExceptionCasesOnPostgres(t *testing.T) {
 				OccurredAt: f.hours(24)})
 			return err
 		}, "EVT_CASE_CHANGE_REFUSED"},
-		"dated before the case's last event": {func() error {
-			_, err := f.module.NoteCase(ctx, api.NoteCase{CommandID: "bad-4", TenantID: f.tenant, ActorID: "lee", CaseID: offload, ExpectedRevision: 5, Note: "x",
-				OccurredAt: f.hours(21)})
-			return err
-		}, "EVT_CASE_CHANGE_REFUSED"},
 		"a case of eight days ago": {func() error {
 			_, err := f.module.NoteCase(ctx, api.NoteCase{CommandID: "bad-5", TenantID: f.tenant, ActorID: "lee", CaseID: offload, ExpectedRevision: 5, Note: "x",
 				OccurredAt: time.Now().Add(-8 * 24 * time.Hour)})
@@ -186,7 +181,15 @@ func TestExceptionCasesOnPostgres(t *testing.T) {
 		t.Fatalf("a closed case's trigger again: %+v", again)
 	}
 	// the change cancelled: raised in error; then a reconciliation of C-1 that no longer finds anything resolves nothing closed
-	if _, err = f.module.CancelCase(ctx, api.CancelCase{CommandID: "cancel-1", TenantID: f.tenant, ActorID: "otto", CaseID: change, ExpectedRevision: 2,
+	// a note dated before the case's last event (a clock behind the refresh's) is recorded at that event's time
+	if _, err = f.module.NoteCase(ctx, api.NoteCase{CommandID: "note-behind", TenantID: f.tenant, ActorID: "otto", CaseID: change, ExpectedRevision: 2,
+		Note: "the carrier is asked to withdraw it", OccurredAt: f.hours(20)}); err != nil {
+		t.Fatalf("a note dated before the raise: %v", err)
+	}
+	if c := f.caseOf(t, change); !c.Events[2].At.Equal(c.Events[1].At) {
+		t.Fatalf("dated at the raise: %+v", c.Events)
+	}
+	if _, err = f.module.CancelCase(ctx, api.CancelCase{CommandID: "cancel-1", TenantID: f.tenant, ActorID: "otto", CaseID: change, ExpectedRevision: 3,
 		Reason: "the carrier withdrew the change the same hour", OccurredAt: f.hours(24)}); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +198,7 @@ func TestExceptionCasesOnPostgres(t *testing.T) {
 		SubjectID: "SH-9", Why: "two sources disagree on DELIVERED", Where: "GET /v1/shipments/SH-9/milestones", Since: time.Now().Add(-time.Hour), Active: true}
 	opened := f.reconcile(t, api.SubjectShipment, "SH-9", conflict).Opened
 	gone := f.reconcile(t, api.SubjectShipment, "SH-9")
-	if len(opened) != 1 || !slices.Equal(gone.Resolved, opened) || !strings.Contains(f.caseOf(t, opened[0]).Events[1].Reason, "no longer found in shipment SH-9") {
+	if len(opened) != 1 || !slices.Equal(gone.Resolved, opened) || f.caseOf(t, opened[0]).Events[1].Reason != "the sources agree" {
 		t.Fatalf("no longer found: %+v %+v", opened, gone)
 	}
 	if list, _ = f.module.ListExceptionCases(ctx, api.ListExceptionCases{TenantID: f.tenant, All: true}); len(list) != 3 {
@@ -210,7 +213,7 @@ func TestExceptionCasesOnPostgres(t *testing.T) {
 			kinds = append(kinds, strings.TrimSuffix(strings.TrimPrefix(e, "ExceptionCase"), ".v1"))
 		}
 	}
-	if fmt.Sprint(kinds) != "[Opened Opened Changed Changed Changed Changed Closed Changed Closed Opened Closed]" {
+	if fmt.Sprint(kinds) != "[Opened Opened Changed Changed Changed Changed Closed Changed Changed Closed Opened Closed]" {
 		t.Fatalf("the cases' events in the Outbox: %v", kinds)
 	}
 }
@@ -263,6 +266,47 @@ func TestExceptionCaseRaces(t *testing.T) {
 	wg.Wait()
 	if k := f.caseOf(t, id); k.Status != api.CaseResolved {
 		t.Fatalf("resolved by the last reconciliation, whatever came between: %+v", k)
+	}
+	// the same, dated now on both sides (the review's H4): people's notes and a refresh that resolves, at once; and a
+	// person's clock two minutes ahead of the server
+	trigger := offloadTrigger(true)
+	trigger.Key = "PHY:X-2:1"
+	now := func() time.Time { return time.Now() }
+	opened, err := f.module.ReconcileCases(ctx, api.ReconcileCases{TenantID: f.tenant, ActorID: "platform", ScopeKind: api.SubjectConsolidation, ScopeID: "C-1",
+		Triggers: []api.Trigger{offloadTrigger(false), trigger}, OccurredAt: now()})
+	if err != nil || len(opened.Opened) != 1 {
+		t.Fatalf("opened now: %+v %v", opened, err)
+	}
+	second := opened.Opened[0]
+	ahead := api.TakeCase{CommandID: "take-ahead", TenantID: f.tenant, ActorID: "ops-a", CaseID: second, ExpectedRevision: 1, OccurredAt: now().Add(2 * time.Minute)}
+	if _, err := f.module.TakeCase(ctx, ahead); err != nil {
+		t.Fatalf("a take dated two minutes ahead: %v", err)
+	}
+	for i := range n {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			k, err := f.module.GetExceptionCase(ctx, api.GetExceptionCase{TenantID: f.tenant, CaseID: second})
+			if err == nil {
+				_, err = f.module.NoteCase(ctx, api.NoteCase{CommandID: fmt.Sprintf("note-now-%d", i), TenantID: f.tenant, ActorID: "ops-a", CaseID: second,
+					ExpectedRevision: k.Revision, Note: "a note", OccurredAt: now()})
+			}
+			if err != nil && !errors.Is(err, api.ErrConflict) && !strings.Contains(err.Error(), "EVT_CASE_CLOSED") {
+				t.Errorf("a note now: %v", err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if _, err := f.module.ReconcileCases(ctx, api.ReconcileCases{TenantID: f.tenant, ActorID: "platform", ScopeKind: api.SubjectConsolidation,
+				ScopeID: "C-1", Triggers: []api.Trigger{offloadTrigger(false), func() api.Trigger { tr := trigger; tr.Active = i < n-1; return tr }()},
+				OccurredAt: now()}); err != nil {
+				t.Errorf("a refresh now: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if k := f.caseOf(t, second); k.Status != api.CaseResolved {
+		t.Fatalf("resolved now: %+v", k)
 	}
 }
 
@@ -341,7 +385,15 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 		"an event without its actor":           {"23502 ", with(opened(k), event(k, 2, "NOTED", "", "", "", "x", ago(9)))},
 		"a case of another tenant":             {"42501 ", []string{strings.Replace(caseRow(k), "VALUES ($1,", "VALUES ($1 || '-other',", 1)}},
 		"a case changed":                       {"42501 ", with(opened(k), `UPDATE cargo_evt.exception_case SET why='x' WHERE tenant_id=$1`)},
-		"an event deleted":                     {"42501 ", with(opened(k), `DELETE FROM cargo_evt.case_event WHERE tenant_id=$1`)},
+		"an actor of a tab":                    {"23514 case_event_actor", with(opened(k), event(k, 2, "NOTED", "\t", "", "", "x", ago(9)))},
+		"a reason of a newline":                {"23514 case_event_reason", with(opened(k), event(k, 2, "NOTED", "otto", "", "", "\n", ago(9)))},
+		"an assignee of a tab":                 {"23514 case_event_assignee", with(opened(k), event(k, 2, "ASSIGNED", "otto", "\t", "", "x", ago(9)))},
+		"a house that is no one":               {"23514 exception_case_shipments", []string{strings.Replace(strings.Replace(caseRow(k), "since,entered_at)", "since,entered_at,shipments)", 1), "now(),now())", "now(),now(),ARRAY['SH-1',NULL])", 1)}},
+		"a receipt of a case without its revision": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id)
+            VALUES ($1,'raw-1',repeat('a',64),'Case','EC-1')`}},
+		"a receipt of evidence with a revision": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
+            VALUES ($1,'raw-2',repeat('a',64),'Evidence','E-1',2)`}},
+		"an event deleted": {"42501 ", with(opened(k), `DELETE FROM cargo_evt.case_event WHERE tenant_id=$1`)},
 	} {
 		if got := raw(tc.statements...); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
@@ -387,8 +439,14 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 			case evt.EventSeverityRaised, evt.EventOpened:
 				e.Severity = severities[r.Intn(len(severities))]
 			}
-			if r.Intn(3) > 0 {
+			switch r.Intn(6) {
+			case 0, 1, 2, 3:
 				e.Reason = "because"
+			case 4:
+				e.Reason = []string{"\t", "\n", " "}[r.Intn(3)] // text the store never writes: both refuse it
+			}
+			if r.Intn(12) == 0 {
+				e.Assignee = "\t"
 			}
 			if r.Intn(8) == 0 && e.Kind != evt.EventSeverityRaised && e.Kind != evt.EventOpened {
 				e.Severity = severities[r.Intn(3)]

@@ -20,6 +20,7 @@ type Item struct {
 	Pieces      int64
 	TotalPieces int64
 	Part        string // the part of the whole the pieces are of; see parts
+	Inherited   bool   // a consolidation's evidence a shipment's entry lists
 	EvidenceID  string
 	By          string
 	DocumentSHA string
@@ -99,22 +100,65 @@ func eventOf(i Item) event {
 // source is who says it: a context, or the source an operator's document names.
 type source struct{ origin, name string }
 
+// label names an event in a disagreement.
+func (k event) label() string {
+	switch {
+	case k.whole && k.transport == "":
+		return "the milestone"
+	case k.part != "" && k.transport != "":
+		return "part " + k.part + " on " + k.transport
+	case k.part != "":
+		return "part " + k.part
+	case k.transport != "":
+		return "on " + k.transport
+	}
+	return "at " + k.at.UTC().Format(time.RFC3339Nano)
+}
+
+// disagreements are the events sources disagree on, each with whether the subject's own evidence is part of it.
+type disagreements map[string]bool
+
+func (d disagreements) add(label string, own bool) { d[label] = d[label] || own }
+
+func (d disagreements) merge(o disagreements) disagreements {
+	for l, own := range o {
+		d.add(l, own)
+	}
+	return d
+}
+
+// owned are the labels of the disagreements the subject's own evidence is part of, sorted.
+func (d disagreements) owned() []string {
+	var out []string
+	for l, own := range d {
+		if own {
+			out = append(out, l)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // pieces adds up what actual evidence says of pieces. Evidence that names its part (a load, a recorded delivery) is
 // of that part: a source's counts of it on its flights or voyages add up (8 of a tender on one flight, 2 on the next),
 // and the part counts the most any source says of it. Evidence that names no part is of its flight or voyage, or of
 // the time it happened, each source once with the most it states. Parts add up, to the total at most, which is the
 // largest stated. Evidence that states no pieces, dated not before the last part, says the milestone whole (a final
 // proof of delivery after one of 4 of 6); dated before a part it contradicts that part. stated is false when no
-// evidence states pieces: the milestone is then whole. disagree says two sources state different pieces of the same
-// total for one part, or evidence said the milestone whole before a part of it happened.
-func pieces(actual []Item) (got, total int64, stated, disagree bool) {
+// evidence states pieces: the milestone is then whole. The disagreements: two sources that state different pieces of
+// the same total for one part, and evidence that said the milestone whole before a part of it happened.
+func pieces(actual []Item) (got, total int64, stated bool, disagree disagreements) {
 	type count struct {
 		on    map[string]int64 // by flight or voyage
 		total int64
 	}
+	disagree = disagreements{}
 	said := map[event]map[source]*count{}
+	ownOf := map[event]bool{}
 	var whole, part time.Time // the latest of each
+	anyOwn := false
 	for _, i := range actual {
+		anyOwn = anyOwn || !i.Inherited
 		if i.TotalPieces == 0 {
 			if i.EventAt.After(whole) {
 				whole = i.EventAt
@@ -130,6 +174,7 @@ func pieces(actual []Item) (got, total int64, stated, disagree bool) {
 		if i.Part != "" {
 			k.transport = ""
 		}
+		ownOf[k] = ownOf[k] || !i.Inherited
 		if said[k] == nil {
 			said[k] = map[source]*count{}
 		}
@@ -140,7 +185,7 @@ func pieces(actual []Item) (got, total int64, stated, disagree bool) {
 		}
 		c.on[i.Transport], c.total = max(c.on[i.Transport], i.Pieces), max(c.total, i.TotalPieces)
 	}
-	for _, sources := range said {
+	for k, sources := range said {
 		var most int64
 		sums := map[source]int64{}
 		for s, c := range sources {
@@ -152,7 +197,7 @@ func pieces(actual []Item) (got, total int64, stated, disagree bool) {
 		for s, c := range sources {
 			for o, d := range sources {
 				if s != o && c.total == d.total && sums[s] != sums[o] {
-					disagree = true
+					disagree.add(k.label(), ownOf[k])
 				}
 			}
 		}
@@ -161,20 +206,23 @@ func pieces(actual []Item) (got, total int64, stated, disagree bool) {
 	switch {
 	case !stated || whole.IsZero():
 	case whole.Before(part) && got < total:
-		disagree = true
+		disagree.add("whole before parts", anyOwn)
 	case !whole.Before(part):
 		got = total
 	}
 	return min(got, total), total, stated, disagree
 }
 
-// timesDisagree reports whether two different sources state different times for one event. A source that reports
-// twice does not disagree with itself: its earliest time is taken. Parts that are not one event (two deliveries, two
-// loads) happen at their own times.
-func timesDisagree(actual []Item) bool {
+// timesDisagree are the events two different sources state different times for. A source that reports twice does not
+// disagree with itself: its earliest time is taken. Parts that are not one event (two deliveries, two loads) happen at
+// their own times.
+func timesDisagree(actual []Item) disagreements {
+	out := disagreements{}
 	first := map[event]map[source]time.Time{}
+	ownOf := map[event]bool{}
 	for _, i := range actual {
 		k, s := eventOf(i), source{i.Origin, i.Source}
+		ownOf[k] = ownOf[k] || !i.Inherited
 		if first[k] == nil {
 			first[k] = map[source]time.Time{}
 		}
@@ -182,17 +230,18 @@ func timesDisagree(actual []Item) bool {
 			first[k][s] = i.EventAt
 		}
 	}
-	for _, sources := range first {
+	for k, sources := range first {
 		var at time.Time
 		n := 0
 		for _, t := range sources {
 			if n > 0 && !t.Equal(at) {
-				return true
+				out.add(k.label(), ownOf[k])
+				break
 			}
 			at, n = t, n+1
 		}
 	}
-	return false
+	return out
 }
 
 func only(items []Item, classifier string) []Item {
@@ -230,6 +279,12 @@ func at(i Item, ok bool) *time.Time {
 	return &t
 }
 
+func mergeLabels(a, b []string) []string {
+	out := append(slices.Clone(a), b...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // entry fills a milestone from the evidence in force for it (own) and the evidence listed with it.
 func entry(m Milestone, own []Item) Milestone {
 	m.Planned, m.Estimated = at(latest(own, Planned)), at(latest(own, Estimated))
@@ -244,7 +299,9 @@ func entry(m Milestone, own []Item) Milestone {
 	first := actual[0].EventAt // own is in order: the earliest evidence that it happened
 	m.Actual = &first
 	got, total, stated, disagree := pieces(actual)
-	m.Status, m.Conflict = StatusAchieved, m.Conflict || disagree || timesDisagree(actual)
+	disagree.merge(timesDisagree(actual))
+	m.Status, m.Conflict = StatusAchieved, m.Conflict || len(disagree) > 0
+	m.Disagreements = mergeLabels(m.Disagreements, disagree.owned())
 	if stated {
 		m.Pieces, m.TotalPieces = got, total
 		if got < total {
@@ -340,6 +397,7 @@ func ProjectShipment(t Template, s Of, own []Item, consols []InConsolidation) []
 					take = (now || during) && c.Loaded && !counted
 				}
 				if take {
+					i.Inherited = true
 					inherited = append(inherited, i)
 					m.Evidence = append(m.Evidence, view(i, c.ID))
 				}
@@ -378,7 +436,9 @@ func ProjectShipment(t Template, s Of, own []Item, consols []InConsolidation) []
 			m.Estimated = at(est, true)
 		}
 		// the shipment's own evidence and the consolidation's, of one event, from two sources, at two times
-		m.Conflict = m.Conflict || timesDisagree(append(only(inherited, Actual), only(mine, Actual)...))
+		if both := timesDisagree(append(only(inherited, Actual), only(mine, Actual)...)); len(both) > 0 {
+			m.Conflict, m.Disagreements = true, mergeLabels(m.Disagreements, both.owned())
+		}
 		out = append(out, m)
 	}
 	return out

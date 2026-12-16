@@ -4,7 +4,7 @@
 --   * a case's id is derived from its tenant and trigger key, and a key has one case;
 --   * its first event is OPENED, with its severity and no assignee, written with it; only the first;
 --   * events are numbered from 1 without gaps; nothing follows RESOLVED or CANCELLED; an event is not dated before the
---     event before it, nor after it was recorded;
+--     event before it, nor more than the record window's skew (five minutes) after it was recorded;
 --   * TAKEN: the actor takes it for themselves, does not hold it already, and states why when another holds it;
 --     ASSIGNED: to another than who holds it, with the reason; NOTED, RESOLVED and CANCELLED state their text and assign
 --     no one; SEVERITY_RAISED raises the severity; only OPENED and SEVERITY_RAISED state a severity.
@@ -15,13 +15,13 @@ CREATE TABLE cargo_evt.exception_case (
  case_id text NOT NULL,
  trigger_key text NOT NULL CHECK (length(btrim(trigger_key)) BETWEEN 1 AND 400),
  kind text NOT NULL CHECK (kind IN ('OFFLOAD','CAPACITY_CHANGE','EVIDENCE_CONFLICT')),
- role text NOT NULL CHECK (length(btrim(role)) BETWEEN 1 AND 64),
+ role text NOT NULL CHECK (role ~ '\S' AND length(role) <= 64),
  subject_kind text NOT NULL CHECK (subject_kind IN ('SHIPMENT','CONSOLIDATION')),
  subject_id text NOT NULL CHECK (length(btrim(subject_id)) BETWEEN 1 AND 64),
  consolidation_id text CHECK (length(btrim(consolidation_id)) BETWEEN 1 AND 64),
- shipments text[] NOT NULL DEFAULT '{}',
- why text NOT NULL CHECK (length(btrim(why)) BETWEEN 1 AND 1000),
- where_to text NOT NULL CHECK (length(btrim(where_to)) BETWEEN 1 AND 200),
+ shipments text[] NOT NULL DEFAULT '{}' CONSTRAINT exception_case_shipments CHECK (array_position(shipments, NULL) IS NULL),
+ why text NOT NULL CHECK (why ~ '\S' AND length(why) <= 1000),
+ where_to text NOT NULL CHECK (where_to ~ '\S' AND length(where_to) <= 200),
  since timestamptz NOT NULL,
  entered_at timestamptz NOT NULL,
  PRIMARY KEY (tenant_id, case_id),
@@ -36,15 +36,16 @@ CREATE TABLE cargo_evt.case_event (
  case_id text NOT NULL,
  event_no integer NOT NULL CHECK (event_no >= 1),
  kind text NOT NULL CHECK (kind IN ('OPENED','TAKEN','ASSIGNED','NOTED','SEVERITY_RAISED','RESOLVED','CANCELLED')),
- actor text NOT NULL CHECK (length(btrim(actor)) BETWEEN 1 AND 128),
- assignee text CHECK (length(btrim(assignee)) BETWEEN 1 AND 128),
+ actor text NOT NULL CONSTRAINT case_event_actor CHECK (actor ~ '\S' AND length(actor) <= 128),
+ assignee text CONSTRAINT case_event_assignee CHECK (assignee ~ '\S' AND length(assignee) <= 128),
  severity text CHECK (severity IN ('LOW','MEDIUM','HIGH')),
- reason text CHECK (length(btrim(reason)) BETWEEN 1 AND 1000),
+ reason text CONSTRAINT case_event_reason CHECK (reason ~ '\S' AND length(reason) <= 1000),
  at timestamptz NOT NULL,
  entered_at timestamptz NOT NULL,
  PRIMARY KEY (tenant_id, case_id, event_no),
  CONSTRAINT case_event_of FOREIGN KEY (tenant_id, case_id) REFERENCES cargo_evt.exception_case (tenant_id, case_id),
- CONSTRAINT case_event_not_ahead CHECK (at <= entered_at),
+ -- the record window's skew (kernel.RecordWindow): a clock up to five minutes ahead of the server's
+ CONSTRAINT case_event_not_ahead CHECK (at <= entered_at + interval '5 minutes'),
  CONSTRAINT case_event_severity CHECK ((severity IS NOT NULL) = (kind IN ('OPENED','SEVERITY_RAISED')))
 );
 
@@ -52,7 +53,7 @@ CREATE TABLE cargo_evt.case_event (
 ALTER TABLE cargo_evt.command_receipt ADD COLUMN result_revision integer;
 ALTER TABLE cargo_evt.command_receipt DROP CONSTRAINT command_receipt_result_type_check;
 ALTER TABLE cargo_evt.command_receipt ADD CONSTRAINT command_receipt_result CHECK (
-  (result_type = 'Evidence' AND result_revision IS NULL) OR (result_type = 'Case' AND result_revision >= 2));
+  (result_type = 'Evidence' AND result_revision IS NULL) OR (result_type = 'Case' AND result_revision IS NOT NULL AND result_revision >= 2));
 
 CREATE TRIGGER exception_case_immutable BEFORE UPDATE OR DELETE ON cargo_evt.exception_case FOR EACH ROW EXECUTE FUNCTION cargo_evt.refuse_change();
 CREATE TRIGGER case_event_immutable BEFORE UPDATE OR DELETE ON cargo_evt.case_event FOR EACH ROW EXECUTE FUNCTION cargo_evt.refuse_change();

@@ -863,14 +863,20 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		}
 	}
 	if w.evt != nil && r.can("EVT") {
+		var houses []string
+		if cr != nil {
+			for _, m := range cr.c.Members {
+				houses = append(houses, m.ShipmentID)
+			}
+		}
 		var err error
-		if items, err = w.withCases(r, q, consolidation, items); err != nil {
+		if items, err = w.withCases(r, q, consolidation, houses, items); err != nil {
 			return nil, err
 		}
 	}
 	items = slices.DeleteFunc(items, func(t ToDo) bool {
 		return (q.Module != "" && t.Module != q.Module) || (q.Role != "" && t.Role != q.Role) ||
-			(q.ShipmentID != "" && t.ShipmentID != "" && t.ShipmentID != q.ShipmentID && !slices.Contains(t.Shipments, q.ShipmentID))
+			(q.ShipmentID != "" && (t.ShipmentID != "" || len(t.Shipments) > 0) && t.ShipmentID != q.ShipmentID && !slices.Contains(t.Shipments, q.ShipmentID))
 	})
 	slices.SortStableFunc(items, func(a, b ToDo) int {
 		if a.Blocking != b.Blocking {
@@ -887,8 +893,8 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 // withCases adds EVT's open exception cases of the consolidation, else of the shipment, else of the tenant, and leaves
 // out the to-dos an open case stands for: PHY's OFFLOADED discrepancy of an offload case, FUL's pieces awaiting a
 // flight of its houses, and FUL's dates awaiting a customer of the houses of a capacity change.
-func (w *Workbench) withCases(r *reading, q ListToDos, consolidation string, items []ToDo) ([]ToDo, error) {
-	filter := evtapi.ListExceptionCases{TenantID: q.TenantID, ConsolidationID: consolidation, Limit: listLimit}
+func (w *Workbench) withCases(r *reading, q ListToDos, consolidation string, houses []string, items []ToDo) ([]ToDo, error) {
+	filter := evtapi.ListExceptionCases{TenantID: q.TenantID, ConsolidationID: consolidation, Houses: houses, Limit: listLimit}
 	if consolidation == "" {
 		filter.ShipmentID = q.ShipmentID
 	}
@@ -901,12 +907,17 @@ func (w *Workbench) withCases(r *reading, q ListToDos, consolidation string, ite
 	discrepancies := map[string]bool{}
 	offloaded, changed := map[string]bool{}, map[string]bool{}
 	for _, c := range cases {
+		// a case leaves out what it stands for only where it is listed itself: not in a list of another module or role
+		shown := (q.Module == "" || q.Module == "EVT") && (q.Role == "" || q.Role == c.Role)
 		t := ToDo{Module: "EVT", Kind: c.Kind, Severity: c.Severity, Status: c.Status, Assignee: c.Assignee, Role: c.Role, ConsolidationID: c.ConsolidationID,
 			Shipments: c.Shipments, Subject: c.CaseID, Why: c.Why, Where: c.Where, Since: c.Since, Blocking: c.Severity == evtapi.SeverityHigh}
 		if c.SubjectKind == evtapi.SubjectShipment {
 			t.ShipmentID, t.Shipments = c.SubjectID, nil
 		}
 		items = append(items, t)
+		if !shown {
+			continue
+		}
 		for _, h := range c.Shipments {
 			switch c.Kind {
 			case evtapi.CaseOffload:

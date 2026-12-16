@@ -2,8 +2,11 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/evt/api"
@@ -90,12 +93,13 @@ func (s CaseStore) ByKeys(ctx context.Context, tenant string, keys []string) ([]
 	return s.cases(ctx, tenant, `c.trigger_key = ANY($2) ORDER BY c.case_id`, keys)
 }
 
-// OfScope reads a scope's cases: a consolidation's (its houses' included), or those of a shipment in no consolidation.
+// OfScope reads a scope's cases: a consolidation's (its offloads, its capacity changes, its own conflicts), or a
+// shipment's own (its conflicts), wherever the shipment is (V2.144; the owner's twenty-ninth decision, 1).
 func (s CaseStore) OfScope(ctx context.Context, tenant, kind, id string) ([]evt.Case, error) {
 	if kind == api.SubjectConsolidation {
 		return s.cases(ctx, tenant, `c.consolidation_id = $2 ORDER BY c.case_id`, id)
 	}
-	return s.cases(ctx, tenant, `c.consolidation_id IS NULL AND c.subject_kind = 'SHIPMENT' AND c.subject_id = $2 ORDER BY c.case_id`, id)
+	return s.cases(ctx, tenant, `c.subject_kind = 'SHIPMENT' AND c.subject_id = $2 ORDER BY c.case_id`, id)
 }
 
 // List reads cases: of a consolidation, of a shipment (as its subject or among its houses), of a role; open ones only
@@ -104,7 +108,10 @@ func (s CaseStore) List(ctx context.Context, tenant string, f api.ListExceptionC
 	var where []string
 	args := []any{}
 	arg := func(v any) string { args = append(args, v); return fmt.Sprintf("$%d", len(args)+1) }
-	if f.ConsolidationID != "" {
+	switch {
+	case f.ConsolidationID != "" && len(f.Houses) > 0:
+		where = append(where, fmt.Sprintf("(c.consolidation_id = %s OR (c.subject_kind = 'SHIPMENT' AND c.subject_id = ANY(%s)))", arg(f.ConsolidationID), arg(f.Houses)))
+	case f.ConsolidationID != "":
 		where = append(where, "c.consolidation_id = "+arg(f.ConsolidationID))
 	}
 	if f.ShipmentID != "" {
@@ -163,8 +170,12 @@ func (s CaseStore) Append(ctx context.Context, tenant, caseID string, e evt.Case
 	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.case_event (tenant_id,case_id,event_no,kind,actor,assignee,severity,reason,at,entered_at)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, tenant, caseID, e.No, e.Kind, e.Actor, nullText(e.Assignee), nullText(e.Severity), nullText(e.Reason),
 		e.At, e.EnteredAt)
-	if violates(err, "23505", "case_event_pkey") {
+	var pg *pgconn.PgError
+	switch {
+	case violates(err, "23505", "case_event_pkey"):
 		return fmt.Errorf("%w: case %s, event %d", app.ErrCaseRevision, caseID, e.No)
+	case errors.As(err, &pg) && pg.Code == "23514" && strings.HasPrefix(pg.ConstraintName, "case_event_"):
+		return fmt.Errorf("%w: %s", evt.ErrCaseChange, pg.Message) // the domain's rules, held by the database too
 	}
 	return err
 }

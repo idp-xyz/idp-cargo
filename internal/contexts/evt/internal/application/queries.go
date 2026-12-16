@@ -66,7 +66,8 @@ func Milestones(ms []evt.Milestone) []api.Milestone {
 	out := make([]api.Milestone, len(ms))
 	for i, m := range ms {
 		out[i] = api.Milestone{Code: m.Code, Sequence: m.Sequence, Group: m.Group, Level: m.Level, Status: m.Status, Derivation: m.Derivation,
-			Enterable: m.Enterable, Planned: m.Planned, Estimated: m.Estimated, Actual: m.Actual, Pieces: m.Pieces, TotalPieces: m.TotalPieces, Conflict: m.Conflict}
+			Enterable: m.Enterable, Planned: m.Planned, Estimated: m.Estimated, Actual: m.Actual, Pieces: m.Pieces, TotalPieces: m.TotalPieces, Conflict: m.Conflict,
+			Disagreements: m.Disagreements}
 		for _, e := range m.Evidence {
 			out[i].Evidence = append(out[i].Evidence, api.Evidence(e))
 		}

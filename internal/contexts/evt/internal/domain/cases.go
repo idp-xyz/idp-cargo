@@ -156,6 +156,9 @@ func (c Case) Next(e CaseEvent) (CaseEvent, error) {
 	if blank(e.Actor) || e.At.IsZero() {
 		return refuse("an event names its actor and time")
 	}
+	if e.Reason != "" && blank(e.Reason) || e.Assignee != "" && blank(e.Assignee) {
+		return refuse("a reason or an assignee is text, or nothing")
+	}
 	if e.No == 1 {
 		if e.Kind != EventOpened || severityRank(e.Severity) == 0 || e.Assignee != "" {
 			return refuse("a case is opened first, with its severity")

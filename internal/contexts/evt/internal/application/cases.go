@@ -67,7 +67,11 @@ func (d Deps) change(ctx context.Context, c caseCommand, event func(evt.Case, ti
 		case int64(k.Revision()) != c.ExpectedRevision:
 			return "", nil, fmt.Errorf("%w: case %s is at revision %d, not %d", ErrCaseRevision, k.ID, k.Revision(), c.ExpectedRevision)
 		}
-		e, err := k.Next(event(k, now))
+		// a case's events are in the order they were recorded: a change dated before the case's last event (an automatic
+		// one recorded at the server's time, a person's clock a little behind) is dated at that event
+		proposed := event(k, now)
+		proposed.At = maxTime(proposed.At, lastAt(k))
+		e, err := k.Next(proposed)
 		if err != nil {
 			return "", nil, err
 		}
@@ -148,14 +152,14 @@ func (d Deps) ReconcileCases(ctx context.Context, c api.ReconcileCases) (api.Rec
 	if c.ScopeKind != api.SubjectConsolidation && c.ScopeKind != api.SubjectShipment || strings.TrimSpace(c.ScopeID) == "" {
 		return api.Reconciled{}, fmt.Errorf("%w: the scope of a reconciliation is a consolidation or a shipment", evt.ErrInvalidCase)
 	}
-	now, err := d.entered(ctx, s, api.ActionRefreshCases, c.ScopeKind, c.ScopeID, c.OccurredAt)
-	if err != nil {
+	if _, err := d.entered(ctx, s, api.ActionRefreshCases, c.ScopeKind, c.ScopeID, c.OccurredAt); err != nil {
 		return api.Reconciled{}, err
 	}
 	at := stamp(c.OccurredAt)
 	var out api.Reconciled
+	var err error
 	for attempt := 0; ; attempt++ {
-		out, err = d.reconcile(ctx, s, c, at, now)
+		out, err = d.reconcile(ctx, s, c, at)
 		if attempt < 2 && (errors.Is(err, ErrCaseRevision) || errors.Is(err, ErrWrittenMeanwhile)) {
 			continue
 		}
@@ -163,7 +167,7 @@ func (d Deps) ReconcileCases(ctx context.Context, c api.ReconcileCases) (api.Rec
 	}
 }
 
-func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at, now time.Time) (api.Reconciled, error) {
+func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at time.Time) (api.Reconciled, error) {
 	var out api.Reconciled
 	err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
 		out = api.Reconciled{}
@@ -183,6 +187,8 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at, 
 		if err != nil {
 			return err
 		}
+		// the time it is recorded: after the reads, so that no event read is recorded after it
+		now := d.Clock.Now().UTC().Truncate(time.Microsecond)
 		add := func(k evt.Case, e evt.CaseEvent) error {
 			e, err := k.Next(e)
 			if err != nil {
@@ -236,8 +242,11 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at, 
 			if found[k.Key] || k.Closed() {
 				continue
 			}
-			if err := add(k, evt.CaseEvent{Kind: evt.EventResolved, Actor: s.ActorID, At: maxTime(at, lastAt(k)),
-				Reason: fmt.Sprintf("no longer found in %s %s", strings.ToLower(c.ScopeKind), c.ScopeID)}); err != nil {
+			reason := fmt.Sprintf("no longer found in %s %s", strings.ToLower(c.ScopeKind), c.ScopeID)
+			if k.Kind == evt.CaseEvidenceConflict {
+				reason = "the sources agree"
+			}
+			if err := add(k, evt.CaseEvent{Kind: evt.EventResolved, Actor: s.ActorID, At: maxTime(at, lastAt(k)), Reason: reason}); err != nil {
 				return err
 			}
 			out.Resolved = append(out.Resolved, k.ID)

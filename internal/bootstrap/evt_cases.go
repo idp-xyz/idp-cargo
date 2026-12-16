@@ -3,8 +3,6 @@ package bootstrap
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -18,30 +16,38 @@ import (
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 )
 
-// The exception cases' triggers (stage 6, V2.144; 验收标准_阶段6_跟踪与里程碑.md 六 V2.144 and 九, the owner's
-// twenty-eighth decision): what the platform finds in the contexts' facts that something went wrong, put into EVT's
-// words, one trigger per occurrence, with whether it still waits for something; EVT opens, raises and resolves the
-// cases (ReconcileCases). Nothing is written in another context. The refresh is run for a consolidation (its houses
-// included) or a shipment in none, by a person now, by the worker on events and on schedule from V2.145.
+// The exception cases' triggers (stage 6, V2.144; 验收标准_阶段6_跟踪与里程碑.md 六 V2.144, 九 and 十, the owner's
+// twenty-eighth and twenty-ninth decisions): what the platform finds in the contexts' facts that something went wrong,
+// put into EVT's words, one trigger per occurrence, with whether it still waits for something; EVT opens, raises and
+// resolves the cases (ReconcileCases). Nothing is written in another context. The refresh is run for a consolidation
+// (its houses included) or a shipment in none, by a person now, by the worker on events and on schedule from V2.145.
 //
-//   - OFFLOAD (甩货或短装, HIGH): PHY's loading discrepancy OFFLOADED of an execution (the carrier carried fewer pieces
-//     than tendered): of the house it names, else of every house on the execution. It waits until PHY's discrepancy has
-//     its resolution, or the pieces left on the execution of each of those houses have all departed (PHY's count of
-//     the house on the execution), whichever comes first (九 3). SEA's carrier report ROLLED of a container: of the houses
-//     in it (or the house whose bill it names); it waits until the container is reported on board or departed after,
-//     or was moved to another movement.
-//   - CAPACITY_CHANGE (改期或改配, MEDIUM; HIGH when a house's link to the booking departs outside the window its
-//     customer agreed): a capacity version of a booking allocated to the consolidation that the carrier changed
-//     (schedule change, rollover, reduction, split; not a change the forwarder asked for): of the consolidation's houses
-//     FUL links to the booking. It waits until each of them follows it (its current link is to the booking at that
-//     version or a later one, or to another booking) and none awaits its customer's answer.
-//   - EVIDENCE_CONFLICT (LOW): a milestone the view of the consolidation, or of a house in it, marks as disagreeing; the
-//     occurrence is the evidence listed (another disagreement is another case). It waits until the view no longer
-//     marks it so.
+//   - OFFLOAD (甩货或短装, HIGH): PHY's loading discrepancy OFFLOADED of an execution: of the house it names, else of
+//     every house that was on the execution when it was raised. It waits until PHY's discrepancy has its resolution,
+//     or each of those houses has departed, on the execution, all the pieces it had on it when the discrepancy was
+//     raised, whichever comes first (九 3). Pieces taken back to be re-planned have not departed: the case waits for
+//     PHY's conclusion (the re-plan accepts the offload).
+//   - CAPACITY_CHANGE (改期或改配, MEDIUM; HIGH when a house's link departs outside the window its customer agreed and
+//     the customer has not accepted it):
+//       - a capacity version of a booking allocated to the consolidation that the carrier changed (schedule change,
+//         rollover, reduction, split; not a change the forwarder asked for): of the consolidation's houses FUL links to
+//         the booking. It waits until each of them follows it (its current link is to the booking at that version or a
+//         later one, or to another booking) and none awaits its customer's answer on its link to this booking;
+//       - SEA's carrier report ROLLED (甩柜, 十 2): of the houses in the container, of the house whose bill it names, or,
+//         by the master bill, of every house of the movement. It waits until the container (or a bill of those houses,
+//         or the master bill) is reported on board or departed after, or the container was moved to another movement
+//         and none of those houses awaits its customer's answer.
+//   - EVIDENCE_CONFLICT (LOW, 十 1): an event a view's milestone names as disagreeing with the subject's own evidence
+//     part of it (the milestone, a flight or voyage, a load, a time): of that subject only (a house whose entry
+//     disagrees only through its consolidation's evidence has none), wherever the house goes. It waits until the view
+//     no longer names it: the sources agree.
 //
-// A load's discrepancy of LOAD_CONFLICT (more pieces reported than tendered) is no case: it stays PHY's to-do.
+// A load's discrepancy of LOAD_CONFLICT (more pieces reported than tendered) is no case: it stays PHY's to-do. An
+// offload reported by two parties is two discrepancies in PHY, and two cases; a roll recorded both as SEA's report and
+// as BOOK's rollover is two cases (十 2).
 
 // The modules' queries the triggers read besides EVT's sources.
 type (
@@ -88,38 +94,76 @@ type (
 	}
 )
 
-// RefreshConsolidation finds a consolidation's triggers and has EVT reconcile its cases.
+// authorize checks "evt:RefreshCases" before anything is read.
+func authorizeRefresh(ctx context.Context, tenant, actor string) error {
+	if err := identity.Authorize(ctx, "evt", tenant, actor, evtapi.ActionRefreshCases); err != nil {
+		return fmt.Errorf("%w: %w", evtapi.ErrUnauthorized, err)
+	}
+	return nil
+}
+
+// RefreshConsolidation finds a consolidation's triggers and has EVT reconcile its cases: the consolidation's own, and
+// each house's conflicts in the house's scope.
 func (x *ExceptionCases) RefreshConsolidation(ctx context.Context, q RefreshConsolidationCases) (evtapi.Reconciled, error) {
-	triggers, err := x.consolidationTriggers(ctx, q.TenantID, q.ConsolidationID)
+	if err := authorizeRefresh(ctx, q.TenantID, q.ActorID); err != nil {
+		return evtapi.Reconciled{}, err
+	}
+	return x.refreshConsolidation(ctx, q)
+}
+
+func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshConsolidationCases) (evtapi.Reconciled, error) {
+	triggers, houses, err := x.consolidationTriggers(ctx, q.TenantID, q.ConsolidationID)
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
-	return x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: q.TenantID, ActorID: q.ActorID, ScopeKind: evtapi.SubjectConsolidation,
+	out, err := x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: q.TenantID, ActorID: q.ActorID, ScopeKind: evtapi.SubjectConsolidation,
 		ScopeID: q.ConsolidationID, Triggers: triggers, OccurredAt: q.OccurredAt})
+	if err != nil {
+		return evtapi.Reconciled{}, err
+	}
+	for _, h := range houses {
+		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt)
+		if err != nil {
+			return evtapi.Reconciled{}, err
+		}
+		out.Opened, out.Raised, out.Resolved = append(out.Opened, r.Opened...), append(out.Raised, r.Raised...), append(out.Resolved, r.Resolved...)
+	}
+	return out, nil
+}
+
+// refreshHouse reconciles a shipment's own cases (its conflicts) in its scope.
+func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipment string, at time.Time) (evtapi.Reconciled, error) {
+	triggers, err := x.viewTriggers(ctx, tenant, evtapi.SubjectShipment, shipment)
+	if err != nil {
+		return evtapi.Reconciled{}, err
+	}
+	return x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: evtapi.SubjectShipment, ScopeID: shipment,
+		Triggers: triggers, OccurredAt: at})
 }
 
 // RefreshShipment refreshes the consolidation a shipment is in, or, when it is in none, the shipment's own cases.
 func (x *ExceptionCases) RefreshShipment(ctx context.Context, q RefreshShipmentCases) (evtapi.Reconciled, error) {
+	if err := authorizeRefresh(ctx, q.TenantID, q.ActorID); err != nil {
+		return evtapi.Reconciled{}, err
+	}
 	m, found, err := x.sources.membership(ctx, q.TenantID, q.ShipmentID)
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
 	if found && m.Live {
-		return x.RefreshConsolidation(ctx, RefreshConsolidationCases{CommandID: q.CommandID, TenantID: q.TenantID, ActorID: q.ActorID,
+		return x.refreshConsolidation(ctx, RefreshConsolidationCases{CommandID: q.CommandID, TenantID: q.TenantID, ActorID: q.ActorID,
 			ConsolidationID: m.Consolidation.ConsolidationID, OccurredAt: q.OccurredAt})
 	}
-	triggers, err := x.viewTriggers(ctx, q.TenantID, evtapi.SubjectShipment, q.ShipmentID, "")
-	if err != nil {
+	if _, _, err := x.sources.shipment(ctx, q.TenantID, q.ShipmentID); err != nil {
 		return evtapi.Reconciled{}, err
 	}
-	return x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: q.TenantID, ActorID: q.ActorID, ScopeKind: evtapi.SubjectShipment,
-		ScopeID: q.ShipmentID, Triggers: triggers, OccurredAt: q.OccurredAt})
+	return x.refreshHouse(ctx, q.TenantID, q.ActorID, q.ShipmentID, q.OccurredAt)
 }
 
-func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id string) ([]evtapi.Trigger, error) {
+func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id string) ([]evtapi.Trigger, []string, error) {
 	c, err := x.sources.consolidation(ctx, tenant, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	evidence := map[string]phyapi.PhysicalLoadEvidence{}
 	houseEvidence := func(h string) (phyapi.PhysicalLoadEvidence, error) {
@@ -132,9 +176,8 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 	}
 	out, err := offloadTriggers(id, c.executions, houseEvidence)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out = append(out, rollTriggers(id, c.movements)...)
 	executions := map[string]fulapi.ShipmentExecution{}
 	for _, h := range c.members {
 		e, err := x.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: tenant, ShipmentID: h})
@@ -142,27 +185,44 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 			continue
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		executions[h] = e
 	}
+	out = append(out, rollTriggers(id, c.movements, executions)...)
 	out = append(out, capacityTriggers(id, c.bookings, executions)...)
-	conflicts, err := x.viewTriggers(ctx, tenant, evtapi.SubjectConsolidation, id, id)
+	conflicts, err := x.viewTriggers(ctx, tenant, evtapi.SubjectConsolidation, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	out = append(out, conflicts...)
-	for _, h := range c.members {
-		conflicts, err := x.viewTriggers(ctx, tenant, evtapi.SubjectShipment, h, id)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, conflicts...)
-	}
-	return out, nil
+	return append(out, conflicts...), c.members, nil
 }
 
 const caseRole = RoleOps
+
+// onLoadWhenRaised are the pieces each house had on an execution when a discrepancy was raised: its lines loaded by then,
+// less what was taken off them by then.
+func onLoadWhenRaised(x phyapi.LoadExecution, raised time.Time) map[string]int64 {
+	out := map[string]int64{}
+	house := map[int]string{}
+	for _, l := range x.Lines {
+		house[l.LineNo] = l.ShipmentID
+		if !l.LoadedAt.After(raised) {
+			out[l.ShipmentID] += l.Packs
+		}
+	}
+	for _, r := range x.Reversals {
+		if r.ReversedAt.Before(raised) {
+			out[house[r.LineNo]] -= r.Packs
+		}
+	}
+	for h, n := range out {
+		if n <= 0 {
+			delete(out, h)
+		}
+	}
+	return out
+}
 
 // offloadTriggers are the OFFLOADED discrepancies of a consolidation's load executions.
 func offloadTriggers(consolidation string, executions []phyapi.LoadExecution, houseEvidence func(string) (phyapi.PhysicalLoadEvidence, error)) ([]evtapi.Trigger, error) {
@@ -175,42 +235,37 @@ func offloadTriggers(consolidation string, executions []phyapi.LoadExecution, ho
 			if d.Kind != phyapi.LoadOffloaded {
 				continue
 			}
-			houses := []string{d.ShipmentID}
-			if d.ShipmentID == "" {
-				houses = nil
-				for _, l := range x.Lines {
-					if l.LivePacks > 0 && !slices.Contains(houses, l.ShipmentID) {
-						houses = append(houses, l.ShipmentID)
-					}
-				}
-				slices.Sort(houses)
+			on := onLoadWhenRaised(x, d.RaisedAt)
+			houses := slices.Sorted(maps.Keys(on))
+			if d.ShipmentID != "" {
+				houses = []string{d.ShipmentID}
 			}
 			t := evtapi.Trigger{Key: fmt.Sprintf("PHY:%s:%d", x.ExecutionID, d.DiscrepancyNo), Kind: evtapi.CaseOffload, Severity: evtapi.SeverityHigh,
 				Role: caseRole, SubjectKind: evtapi.SubjectConsolidation, SubjectID: consolidation, ConsolidationID: consolidation, Shipments: houses,
 				Since: d.RaisedAt, Where: fmt.Sprintf("POST /v1/load-executions/%s/discrepancies/%d/resolve", x.ExecutionID, d.DiscrepancyNo),
-				Why: fmt.Sprintf("the carrier carried %d of the %d pieces tendered in %s", d.Observed, d.Expected, x.ExecutionID)}
+				Why: fmt.Sprintf("the carrier offloaded %d of the %d pieces tendered in %s", d.Observed, d.Expected, x.ExecutionID)}
 			if d.ShipmentID != "" {
-				t.Why = fmt.Sprintf("the carrier offloaded %d pieces of %s from %s", d.Observed, d.ShipmentID, x.ExecutionID)
+				t.Why = fmt.Sprintf("the carrier offloaded %d of %s's %d pieces in %s", d.Observed, d.ShipmentID, d.Expected, x.ExecutionID)
 			}
-			switch {
-			case d.Resolution != "":
+			if d.Resolution != "" {
 				t.Resolution = strings.TrimSpace("PHY resolved the discrepancy: " + d.Resolution + " " + d.Reason)
-			default:
-				departed := true
-				for _, h := range houses {
-					e, err := houseEvidence(h)
-					if err != nil {
-						return nil, err
-					}
-					i := slices.IndexFunc(e.Tenders, func(t phyapi.TenderEvidence) bool { return t.ExecutionID == x.ExecutionID })
-					if i >= 0 && e.Tenders[i].Departed < livePacks(e.Tenders[i].Lines) {
-						departed = false
-					}
+				out = append(out, t)
+				continue
+			}
+			departed := true
+			for _, h := range houses {
+				e, err := houseEvidence(h)
+				if err != nil {
+					return nil, err
 				}
-				t.Active = !departed
-				if departed {
-					t.Resolution = "the pieces left on the load departed"
+				i := slices.IndexFunc(e.Tenders, func(t phyapi.TenderEvidence) bool { return t.ExecutionID == x.ExecutionID })
+				if i < 0 || e.Tenders[i].Departed < on[h] {
+					departed = false
 				}
+			}
+			t.Active = !departed
+			if departed {
+				t.Resolution = "the pieces on the load when it was raised all departed"
 			}
 			out = append(out, t)
 		}
@@ -218,39 +273,86 @@ func offloadTriggers(consolidation string, executions []phyapi.LoadExecution, ho
 	return out, nil
 }
 
-// rollTriggers are the carrier's reports that it rolled a container.
-func rollTriggers(consolidation string, movements []seaapi.OceanMovement) []evtapi.Trigger {
+// awaits reports whether a house awaits its customer's answer on its current link, and whether that link departs
+// outside its customer's window unaccepted; of its current link to the booking when one is named.
+func awaits(e fulapi.ShipmentExecution, booking string) (waiting, outside bool) {
+	if e.CurrentLink <= 0 || e.CurrentLink > len(e.Links) {
+		return false, false
+	}
+	c := e.Links[e.CurrentLink-1]
+	if booking != "" && c.BookingID != booking {
+		return false, false
+	}
+	accepted := false
+	for _, a := range c.Answers {
+		if a.Counts {
+			accepted = a.Answer == fulapi.AnswerAccepted
+		}
+	}
+	return e.AwaitingCustomer, e.AwaitingCustomer || (c.OutsideWindow && !accepted)
+}
+
+// rollTriggers are the carrier's reports that it rolled a container, or the cargo of a bill (十 2: 改期或改配).
+func rollTriggers(consolidation string, movements []seaapi.OceanMovement, executions map[string]fulapi.ShipmentExecution) []evtapi.Trigger {
 	var out []evtapi.Trigger
+	same := func(a, b string) bool { return a != "" && strings.EqualFold(a, b) }
 	for _, m := range movements {
+		master := func(bill string) bool {
+			return slices.ContainsFunc(m.MasterBills, func(b seaapi.MasterBill) bool { return same(b.Number, bill) })
+		}
 		for _, f := range m.CarrierFacts {
 			if f.Kind != seaapi.CarrierRolled {
 				continue
 			}
-			var houses []string
+			// what it is of: its container, a house's bill, or the master bill (every house of the movement)
+			var houses, containers, bills []string
 			for _, mv := range movements {
 				for _, h := range mv.Houses {
-					in := slices.ContainsFunc(h.Containers, func(c seaapi.HouseContainer) bool {
-						return f.ContainerNumber != "" && strings.EqualFold(c.ContainerNumber, f.ContainerNumber)
-					})
-					if (in || (f.BillNumber != "" && strings.EqualFold(h.HBL, f.BillNumber))) && !slices.Contains(houses, h.ShipmentID) {
-						houses = append(houses, h.ShipmentID)
+					in := slices.ContainsFunc(h.Containers, func(c seaapi.HouseContainer) bool { return same(c.ContainerNumber, f.ContainerNumber) })
+					if mv.MovementID == m.MovementID && master(f.BillNumber) || in || same(h.HBL, f.BillNumber) {
+						if !slices.Contains(houses, h.ShipmentID) {
+							houses = append(houses, h.ShipmentID)
+						}
+						bills = append(bills, h.HBL)
+						for _, c := range h.Containers {
+							containers = append(containers, c.ContainerNumber)
+						}
 					}
 				}
 			}
+			if f.ContainerNumber != "" {
+				containers = append(containers, f.ContainerNumber)
+			}
+			if f.BillNumber != "" {
+				bills = append(bills, f.BillNumber)
+			}
 			slices.Sort(houses)
-			t := evtapi.Trigger{Key: fmt.Sprintf("SEA:%s:%d", m.MovementID, f.FactNo), Kind: evtapi.CaseOffload, Severity: evtapi.SeverityHigh, Role: caseRole,
-				SubjectKind: evtapi.SubjectConsolidation, SubjectID: consolidation, ConsolidationID: consolidation, Shipments: houses, Since: f.OccurredAt,
-				Why:   strings.TrimSpace(fmt.Sprintf("the carrier rolled %s from %s %s", cmp.Or(f.ContainerNumber, f.BillNumber), f.Vessel, f.Voyage)),
-				Where: "GET /v1/ocean-movements/" + m.MovementID, Active: true}
+			named := func(container, bill string) bool {
+				return slices.ContainsFunc(containers, func(c string) bool { return same(c, container) }) ||
+					slices.ContainsFunc(bills, func(b string) bool { return same(b, bill) })
+			}
+			t := evtapi.Trigger{Key: fmt.Sprintf("SEA:%s:%d", m.MovementID, f.FactNo), Kind: evtapi.CaseCapacityChange, Severity: evtapi.SeverityMedium,
+				Role: caseRole, SubjectKind: evtapi.SubjectConsolidation, SubjectID: consolidation, ConsolidationID: consolidation, Shipments: houses,
+				Since: f.OccurredAt, Where: "GET /v1/ocean-movements/" + m.MovementID, Active: true,
+				Why: strings.TrimSpace(fmt.Sprintf("the carrier rolled %s from %s %s", cmp.Or(f.ContainerNumber, f.BillNumber), f.Vessel, f.Voyage))}
+			waiting := false
+			for _, h := range houses {
+				w, outside := awaits(executions[h], "")
+				waiting = waiting || w
+				if outside {
+					t.Severity = evtapi.SeverityHigh
+				}
+			}
+			moved := ""
 			for _, mv := range movements {
 				for _, later := range mv.CarrierFacts {
 					if (later.Kind == seaapi.CarrierLoaded || later.Kind == seaapi.CarrierDeparted) && later.OccurredAt.After(f.OccurredAt) &&
-						f.ContainerNumber != "" && strings.EqualFold(later.ContainerNumber, f.ContainerNumber) {
-						t.Active, t.Resolution = false, fmt.Sprintf("the container was reported %s on %s %s", strings.ToLower(later.Kind), later.Vessel, later.Voyage)
+						named(later.ContainerNumber, later.BillNumber) {
+						t.Active, t.Resolution = false, fmt.Sprintf("reported %s on %s %s", strings.ToLower(strings.ReplaceAll(later.Kind, "_", " ")), later.Vessel, later.Voyage)
 					}
 				}
 				for _, v := range mv.Containers {
-					if f.ContainerNumber == "" || !strings.EqualFold(v.ContainerNumber, f.ContainerNumber) {
+					if !named(v.ContainerNumber, "") {
 						continue
 					}
 					for _, e := range v.Events {
@@ -259,11 +361,14 @@ func rollTriggers(consolidation string, movements []seaapi.OceanMovement) []evta
 						}
 					}
 					for _, r := range v.Rolls {
-						if !r.At.Before(f.OccurredAt) && t.Active {
-							t.Active, t.Resolution = false, "the container was moved to movement "+r.ToMovementID
+						if !r.At.Before(f.OccurredAt) {
+							moved = r.ToMovementID
 						}
 					}
 				}
+			}
+			if t.Active && moved != "" && !waiting {
+				t.Active, t.Resolution = false, "the container was moved to movement "+moved+" and no customer's answer is awaited"
 			}
 			out = append(out, t)
 		}
@@ -295,12 +400,11 @@ func capacityTriggers(consolidation string, bookings []bookapi.CarrierBooking, e
 					current = e.Links[e.CurrentLink-1]
 				}
 				follows := current.BookingID != "" && (current.BookingID != b.BookingID || current.CapacityVersion >= v.Version)
-				if !follows || e.AwaitingCustomer {
+				w, o := awaits(e, b.BookingID) // an answer awaited on another booking is that booking's
+				if !follows || w {
 					waiting = true
 				}
-				if e.AwaitingCustomer || (current.BookingID == b.BookingID && current.OutsideWindow) {
-					outside = true
-				}
+				outside = outside || o
 			}
 			t := evtapi.Trigger{Key: fmt.Sprintf("BOOK:%s:%d", b.BookingID, v.Version), Kind: evtapi.CaseCapacityChange, Severity: evtapi.SeverityMedium,
 				Role: caseRole, SubjectKind: evtapi.SubjectConsolidation, SubjectID: consolidation, ConsolidationID: consolidation, Shipments: houses,
@@ -323,8 +427,9 @@ func capacityTriggers(consolidation string, bookings []bookapi.CarrierBooking, e
 	return out
 }
 
-// viewTriggers are the milestones of a subject's view that sources disagree on. A subject with no template has none.
-func (x *ExceptionCases) viewTriggers(ctx context.Context, tenant, kind, id, consolidation string) ([]evtapi.Trigger, error) {
+// viewTriggers are the events a subject's view names as disagreeing with its own evidence. A subject with no
+// template has none.
+func (x *ExceptionCases) viewTriggers(ctx context.Context, tenant, kind, id string) ([]evtapi.Trigger, error) {
 	var view evtapi.MilestoneView
 	var err error
 	where := "GET /v1/shipments/" + id + "/milestones"
@@ -340,38 +445,31 @@ func (x *ExceptionCases) viewTriggers(ctx context.Context, tenant, kind, id, con
 	if err != nil {
 		return nil, err
 	}
-	return conflictTriggers(view, consolidation, where), nil
+	return conflictTriggers(view, where), nil
 }
 
-// conflictTriggers are a view's milestones marked as disagreeing: the occurrence is the evidence that stood then.
-func conflictTriggers(view evtapi.MilestoneView, consolidation, where string) []evtapi.Trigger {
+// conflictTriggers are a view's disagreements, one per milestone and event (十 1). A consolidation's are in its scope;
+// a shipment's in the shipment's, wherever it goes.
+func conflictTriggers(view evtapi.MilestoneView, where string) []evtapi.Trigger {
 	var out []evtapi.Trigger
 	for _, m := range view.Milestones {
-		if !m.Conflict {
-			continue
-		}
-		var said []string
-		var since time.Time
-		for _, e := range m.Evidence {
-			if e.Classifier != evtapi.Actual {
-				continue
+		for _, d := range m.Disagreements {
+			var since time.Time
+			for _, e := range m.Evidence {
+				if e.Classifier == evtapi.Actual && e.RecordedAt.After(since) {
+					since = e.RecordedAt
+				}
 			}
-			said = append(said, strings.Join([]string{e.Origin, e.Source, e.Reference, e.EvidenceID, e.Part, e.Transport, e.EventAt.UTC().Format(time.RFC3339Nano),
-				fmt.Sprint(e.Pieces, "/", e.TotalPieces)}, "|"))
-			if e.RecordedAt.After(since) {
-				since = e.RecordedAt
+			t := evtapi.Trigger{Key: fmt.Sprintf("EVT:%s:%s:%s:%s", view.SubjectKind, view.SubjectID, m.Code, d), Kind: evtapi.CaseEvidenceConflict,
+				Severity: evtapi.SeverityLow, Role: caseRole, SubjectKind: view.SubjectKind, SubjectID: view.SubjectID, Since: since, Where: where, Active: true,
+				Why: fmt.Sprintf("sources disagree on %s of %s %s: %s", m.Code, strings.ToLower(view.SubjectKind), view.SubjectID, d)}
+			if view.SubjectKind == evtapi.SubjectConsolidation {
+				t.ConsolidationID = view.SubjectID
+			} else {
+				t.Shipments = []string{view.SubjectID}
 			}
+			out = append(out, t)
 		}
-		slices.Sort(said)
-		sum := sha256.Sum256([]byte(strings.Join(said, "\n")))
-		t := evtapi.Trigger{Key: fmt.Sprintf("EVT:%s:%s:%s:%s", view.SubjectKind, view.SubjectID, m.Code, hex.EncodeToString(sum[:6])),
-			Kind: evtapi.CaseEvidenceConflict, Severity: evtapi.SeverityLow, Role: caseRole, SubjectKind: view.SubjectKind, SubjectID: view.SubjectID,
-			ConsolidationID: consolidation, Since: since, Where: where, Active: true,
-			Why: fmt.Sprintf("sources disagree on %s of %s %s", m.Code, strings.ToLower(view.SubjectKind), view.SubjectID)}
-		if view.SubjectKind == evtapi.SubjectShipment {
-			t.Shipments = []string{view.SubjectID}
-		}
-		out = append(out, t)
 	}
 	return out
 }

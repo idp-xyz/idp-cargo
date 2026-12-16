@@ -425,9 +425,9 @@ func (w *Walk) seaCoLoadMilestones() {
 		"H01 %s, H02 %s", told(h01["DEVANNED"]), told(h02["DEVANNED"]))
 }
 
-// cases reads a consolidation's exception cases (all, or open only) as "KIND SEVERITY STATUS [houses]", by kind.
-func (w *Walk) cases(tok, consolidation string, all bool) (map[string]map[string]any, []string) {
-	path := "/v1/exception-cases?consolidation_id=" + consolidation
+// cases reads the exception cases of a query (all, or open only) as "KIND SEVERITY STATUS [houses]", by kind.
+func (w *Walk) cases(tok, query string, all bool) (map[string]map[string]any, []string) {
+	path := "/v1/exception-cases?" + query
 	if all {
 		path += "&all=true"
 	}
@@ -462,7 +462,7 @@ func (w *Walk) exceptionCases() {
 		"lines": []M{{"capacity": M{"pieces": 10, "gross_weight": kgm(500)}, "legs": []M{airLeg("MU587", w.departs().Add(24*time.Hour))}}}, "occurred_at": w.hours(13)})
 	before, _ := w.toDos(ops, "consolidation_id=C-A1")
 	r := refresh(ops, "/v1/consolidations/C-A1", 13)
-	_, open := w.cases(ops, "C-A1", false)
+	_, open := w.cases(ops, "consolidation_id=C-A1", false)
 	after, list := w.toDos(ops, "consolidation_id=C-A1")
 	w.check("1. 航司推迟航班、货票跟上后刷新：开一个改期改配案，HA2 超出客户窗口所以为高；开案前待办是“等客户答复”，开案后只显示这个案",
 		len(items(r, "opened")) == 1 && fmt.Sprint(open) == "[CAPACITY_CHANGE HIGH PENDING [HA1 HA2]]" && slices.Contains(before, "FUL:DATE_CHANGE_AWAITING_CUSTOMER:HA2") &&
@@ -472,7 +472,7 @@ func (w *Walk) exceptionCases() {
 	w.post(ops, "/v1/shipments/HA2/date-answers", "GET /v1/shipments/HA2", M{"link_no": number(ha2, "current_link"), "answer": "ACCEPTED",
 		"evidence_ref": "mail/ha2-accepts-the-next-day.eml", "occurred_at": w.hours(14)})
 	r = refresh(ops, "/v1/consolidations/C-A1", 14)
-	all, _ := w.cases(ops, "C-A1", true)
+	all, _ := w.cases(ops, "consolidation_id=C-A1", true)
 	change := all["CAPACITY_CHANGE"]
 	w.check("2. HA2 的客户接受新日期后再刷新：案自动解决，写明等来的事实", len(items(r, "resolved")) == 1 && change["status"] == "RESOLVED" &&
 		strings.Contains(fmt.Sprint(dig(change, "events", 1, "reason")), "no customer's answer is awaited"), "%v, %v", r, change)
@@ -481,7 +481,7 @@ func (w *Walk) exceptionCases() {
 	w.dayOne()
 	before, _ = w.toDos(ops, "consolidation_id=C-A1")
 	r = refresh(ops, "/v1/shipments/HA1", 21) // a house's refresh is its consolidation's
-	_, open = w.cases(ops, "C-A1", false)
+	_, open = w.cases(ops, "consolidation_id=C-A1", false)
 	after, _ = w.toDos(ops, "consolidation_id=C-A1")
 	whToDos, _ := w.toDos(wh, "consolidation_id=C-A1&role=warehouse")
 	w.check("3. 甩货后刷新：开一个甩货案，高；待办里集拼模块的差异和货票模块的“待起飞”换成这个案；仓库的待办里没有它",
@@ -490,7 +490,7 @@ func (w *Walk) exceptionCases() {
 			slices.ContainsFunc(before, func(s string) bool { return strings.HasPrefix(s, "PHY:OFFLOADED") }) && slices.Contains(after, "EVT:OFFLOAD:") &&
 			!slices.ContainsFunc(whToDos, func(s string) bool { return strings.HasPrefix(s, "EVT:") }),
 		"%v, %v, 之前 %v, 之后 %v, 仓库 %v", r, open, before, after, whToDos)
-	all, _ = w.cases(ops, "C-A1", false)
+	all, _ = w.cases(ops, "consolidation_id=C-A1", false)
 	id := fmt.Sprint(all["OFFLOAD"]["case_id"])
 	c := "/v1/exception-cases/" + id
 	denied := w.send(wh, c+"/take", "GET "+c, w.key(), M{"occurred_at": w.hours(22)})
@@ -525,18 +525,19 @@ func (w *Walk) exceptionCases() {
 		w.post(ops, "/v1/evidence", "", body)
 	}
 	r = refresh(ops, "/v1/shipments/HA2", 46)
-	all, _ = w.cases(ops, "C-A1", false)
+	all, _ = w.cases(ops, "shipment_id=HA2", false) // a house's own conflict follows the house: it is listed by the house
 	conflict := all["EVIDENCE_CONFLICT"]
 	cc := "/v1/exception-cases/" + fmt.Sprint(conflict["case_id"])
 	noReason = w.refused("不写原因取消", ops, cc+"/cancel", "GET "+cc, M{"occurred_at": w.hours(46)}, 422)
 	w.post(ops, cc+"/cancel", "GET "+cc, M{"reason": "the broker's call was about another shipment; it is retracted", "occurred_at": w.hours(46)})
 	w.post(ops, "/v1/evidence/E-CALL/supersession", "", M{"reason": "about another shipment", "occurred_at": w.hours(47)})
 	again := refresh(ops, "/v1/consolidations/C-A1", 47)
-	_, open = w.cases(ops, "C-A1", false)
-	_, everything := w.cases(ops, "C-A1", true)
+	_, open = w.cases(ops, "shipment_id=HA2", false)
+	_, everything := w.cases(ops, "shipment_id=HA2", true)
+	toDos, _ := w.toDos(ops, "consolidation_id=C-A1&module=EVT")
 	w.check("6. 两个来源对 HA2 的放行时间说法不一：开一个证据冲突案，低；取消要写原因；撤销那条证据后再刷新不会重开",
 		len(items(r, "opened")) == 1 && conflict["severity"] == "LOW" && fmt.Sprint(conflict["shipments"]) == "[HA2]" &&
 			strings.Contains(fmt.Sprint(noReason), "EVT_CASE_CHANGE_REFUSED") && len(items(again, "opened"))+len(items(again, "resolved")) == 0 && len(open) == 0 &&
-			fmt.Sprint(everything) == "[CAPACITY_CHANGE HIGH RESOLVED [HA1 HA2] EVIDENCE_CONFLICT LOW CANCELLED [HA2] OFFLOAD HIGH RESOLVED [HA1]]",
-		"%v, %v, %v, 再刷新 %v, 未结 %v, 全部 %v", r, conflict, noReason, again, open, everything)
+			fmt.Sprint(everything) == "[CAPACITY_CHANGE HIGH RESOLVED [HA1 HA2] EVIDENCE_CONFLICT LOW CANCELLED [HA2]]" && len(toDos) == 0,
+		"%v, %v, %v, 再刷新 %v, 未结 %v, 全部 %v, 待办 %v", r, conflict, noReason, again, open, everything, toDos)
 }

@@ -191,6 +191,9 @@ type (
 		Role            string
 		All             bool
 		Limit           int
+		// Houses, the platform's alone (not a parameter of the route): with ConsolidationID, also the cases of these
+		// shipments as their subject (their conflicts, which follow them, V2.144).
+		Houses []string `json:"-"`
 	}
 )
 
