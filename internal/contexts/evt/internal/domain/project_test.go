@@ -327,6 +327,11 @@ func TestADeliveryInPartsAddsUp(t *testing.T) {
 		StatusAchieved, Direct, hours(100)) || m.TotalPieces != 0 {
 		t.Fatalf("delivered, no pieces stated: %+v", m)
 	}
+	// "delivered", without pieces, and a day later a proof of delivery of 4 of 6: the two contradict each other
+	if m = find(t, ProjectShipment(OceanLCLExport, Of{Scope: PortToDoor}, []Item{entered("E-6", Delivered, 90), first}, nil), Delivered); m.Status != StatusPartiallyAchieved ||
+		m.Pieces != 4 || !m.Conflict {
+		t.Fatalf("said whole before a part of it happened: %+v", m)
+	}
 	// 4 of 6, then the final proof of delivery, which states no pieces: delivered
 	if m = find(t, ProjectShipment(OceanLCLExport, Of{Scope: PortToDoor}, []Item{first, entered("E-5", Delivered, 130)}, nil), Delivered); !is(m,
 		StatusAchieved, Direct, hours(100)) || m.Pieces != 6 || m.TotalPieces != 6 {

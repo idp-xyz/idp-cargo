@@ -263,17 +263,20 @@ func (d Deps) Record(ctx context.Context, c api.RecordEvidence) (Receipt, error)
 		if err != nil {
 			return "", nil, err
 		}
-		followed := map[string]bool{}
-		for _, b := range before {
-			followed[b.Rerecords] = true
-			switch replaced, err := d.replaced(txCtx, b); {
-			case err != nil:
-				return "", nil, err
+		for _, b := range before { // evidence of the fact that stands: it is the answer, or it states otherwise
+			switch {
 			case b.Stands() && !b.StatesAs(rec):
 				return "", nil, fmt.Errorf("%w: evidence %s", ErrRecordedOtherwise, b.ID)
 			case b.Stands():
 				return b.ID, nil, nil
-			case replaced:
+			}
+		}
+		followed := map[string]bool{}
+		for _, b := range before {
+			followed[b.Rerecords] = true
+			if replaced, err := d.replaced(txCtx, b); err != nil {
+				return "", nil, err
+			} else if replaced {
 				return "", nil, fmt.Errorf("%w: evidence %s (%s)", ErrRecordedBefore, b.ID, b.SupersedeReason)
 			}
 		}

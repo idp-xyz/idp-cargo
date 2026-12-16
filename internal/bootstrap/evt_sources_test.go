@@ -289,8 +289,35 @@ ARRIVED ACTUAL @44 6/18 "KE2/02DEC" <execution T-1> [execution T-1 carrier evide
 	house := houseOnLoads("SH-A", phyapi.PhysicalLoadEvidence{ReceivedPacks: 6, Tenders: []phyapi.TenderEvidence{{ExecutionID: "T-1", ConsolidationID: "C-1",
 		State: phyapi.ExecutionClosed, Lines: loadLines("SH-A", 6), CarrierEvidence: x.CarrierEvidence,
 		Flights: []phyapi.FlightPieces{{Transport: "KE1/01DEC", Departed: 6, Arrived: 6}}}}}, 6)
-	sameFacts(t, "the house on both legs", onlyCodes(house.factsOf("C-1", c), evtapi.Departed, evtapi.Arrived), `DEPARTED ACTUAL @20 6/6 "KE1/01DEC" <execution T-1> [execution T-1 carrier evidence 1]
+	sameFacts(t, "the house on both legs", onlyCodes(house.factsOf("C-1", c), evtapi.Departed, evtapi.Arrived), `DEPARTED ACTUAL @20 6/6 "KE1/01DEC" <execution T-1> [execution T-1 on KE1/01DEC]
 ARRIVED ACTUAL @44 6/6 "KE2/02DEC" <execution T-1> [execution T-1 carrier evidence 4]
+`)
+	// before the last leg's arrival is reported the house has not arrived, although PHY counts it arrived at the transit point
+	early := x
+	early.CarrierEvidence = x.CarrierEvidence[:3]
+	before := consolidationRead{planned: 18, bookings: []bookapi.CarrierBooking{booking}, loads: loadsOf([]phyapi.LoadExecution{early, ground}, nil, on)}
+	if got := onlyCodes(house.factsOf("C-1", before), evtapi.Arrived); len(got) != 0 {
+		t.Errorf("arrived at the transit point only: %s", saidFacts(got))
+	}
+	// a tender of SH-1 (6) and SH-2 (6) in the same transit that does not fly whole: 10 on the first day's KE1 (2 of
+	// SH-1's offloaded), 2 on the next day's; they arrive on KE2 10 and then 2, and no arrival at the transit point is
+	// reported. PHY's own count of each house on each flight stands (as PHY attributes it, by the reviewer's probe).
+	split := phyapi.LoadExecution{ExecutionID: "X-1", Kind: phyapi.ExecutionTender, State: phyapi.ExecutionClosed, ClosedAt: evtHour(10),
+		Lines: append(loadLines("SH-1", 6), loadLines("SH-2", 6)...),
+		CarrierEvidence: []phyapi.CarrierEvidence{carrier(1, phyapi.CarrierDeparted, "", "KE1/02DEC", 10, 20), carrier(2, phyapi.CarrierOffloaded, "SH-1", "KE1/02DEC", 2, 20),
+			carrier(3, phyapi.CarrierDeparted, "", "KE1/03DEC", 2, 44), carrier(4, phyapi.CarrierArrived, "", "KE2/03DEC", 10, 50), carrier(5, phyapi.CarrierArrived, "", "KE2/04DEC", 2, 70)}}
+	sc := consolidationRead{planned: 12, bookings: []bookapi.CarrierBooking{booking}, loads: loadsOf([]phyapi.LoadExecution{split}, nil, on)}
+	sameFacts(t, "a split tender in a transit", onlyCodes(sc.facts(), evtapi.Departed, evtapi.Arrived), `DEPARTED ACTUAL @20 10/12 "KE1/02DEC" <execution X-1> [execution X-1 carrier evidence 1]
+DEPARTED ACTUAL @44 2/12 "KE1/03DEC" <execution X-1> [execution X-1 carrier evidence 3]
+ARRIVED ACTUAL @50 10/12 "KE2/03DEC" <execution X-1> [execution X-1 carrier evidence 4]
+ARRIVED ACTUAL @70 2/12 "KE2/04DEC" <execution X-1> [execution X-1 carrier evidence 5]
+`)
+	sh1 := houseOnLoads("SH-1", phyapi.PhysicalLoadEvidence{ReceivedPacks: 6, Tenders: []phyapi.TenderEvidence{{ExecutionID: "X-1", ConsolidationID: "C-1",
+		State: phyapi.ExecutionClosed, Lines: loadLines("SH-1", 6), CarrierEvidence: split.CarrierEvidence, Flights: []phyapi.FlightPieces{
+			{Transport: "KE1/02DEC", Departed: 4, Offloaded: 2}, {Transport: "KE1/03DEC", Departed: 2}, {Transport: "KE2/04DEC", Arrived: 6}}}}}, 6)
+	sameFacts(t, "SH-1 of the split tender", onlyCodes(sh1.factsOf("C-1", sc), evtapi.Departed, evtapi.Arrived), `DEPARTED ACTUAL @20 4/6 "KE1/02DEC" <execution X-1> [execution X-1 on KE1/02DEC]
+DEPARTED ACTUAL @44 2/6 "KE1/03DEC" <execution X-1> [execution X-1 on KE1/03DEC]
+ARRIVED ACTUAL @70 6/6 "KE2/04DEC" <execution X-1> [execution X-1 on KE2/04DEC]
 `)
 	// the same reports with no booking that names the legs: every report counts, but the load is there once for each
 	// milestone, by the earliest report (the transit point's arrival; the per-leg version will carry the place)

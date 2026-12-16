@@ -5,6 +5,8 @@
 --   * evidence is insert-only, of a milestone an operator records; the same fact (subject, milestone, classifier,
 --     document, event time) is recorded once, and again only to record anew a fact whose evidence was retracted, or
 --     corrected by evidence that was (rerecords names that evidence, once);
+--   * of one fact at most one piece of evidence stands (is not superseded), whether it was recorded as evidence of its
+--     own or as the correction of other evidence; writers of one fact wait for one another;
 --   * evidence is corrected or retracted by a supersession, once; a correction is new evidence that names the evidence
 --     it corrects, which was recorded before it, of the same subject, milestone and classifier, written in the
 --     supersession's transaction at the supersession's business time.
@@ -96,6 +98,35 @@ BEGIN
   RETURN NEW;
 END $fn$;
 CREATE TRIGGER evidence_names_recorded BEFORE INSERT ON cargo_evt.evidence FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_names_recorded();
+
+-- One standing statement of a fact. A writer of a fact takes the fact's lock until its transaction ends, so that the
+-- check at commit sees every other writer's committed rows; the check refuses evidence that stands beside other
+-- standing evidence of the same subject, milestone, classifier, event time and document.
+CREATE FUNCTION cargo_evt.lock_fact() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(concat_ws(chr(31), 'cargo_evt.evidence', NEW.tenant_id, NEW.subject_kind, NEW.subject_id, NEW.code,
+    NEW.classifier, extract(epoch FROM NEW.event_at)::text, NEW.document_source, NEW.document_reference), 0));
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER evidence_fact_lock BEFORE INSERT ON cargo_evt.evidence FOR EACH ROW EXECUTE FUNCTION cargo_evt.lock_fact();
+
+CREATE FUNCTION cargo_evt.check_one_stands() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF EXISTS (SELECT 1 FROM cargo_evt.evidence_supersession x WHERE x.tenant_id = NEW.tenant_id AND x.evidence_id = NEW.evidence_id) THEN
+    RETURN NULL;
+  END IF;
+  IF EXISTS (SELECT 1 FROM cargo_evt.evidence o
+      WHERE o.tenant_id = NEW.tenant_id AND o.evidence_id <> NEW.evidence_id
+        AND (o.subject_kind, o.subject_id, o.code, o.classifier, o.event_at, o.document_source, o.document_reference)
+          = (NEW.subject_kind, NEW.subject_id, NEW.code, NEW.classifier, NEW.event_at, NEW.document_source, NEW.document_reference)
+        AND NOT EXISTS (SELECT 1 FROM cargo_evt.evidence_supersession x WHERE x.tenant_id = o.tenant_id AND x.evidence_id = o.evidence_id)) THEN
+    RAISE EXCEPTION 'cargo_evt: other evidence of the fact of evidence %/% stands', NEW.tenant_id, NEW.evidence_id
+      USING ERRCODE = 'unique_violation', CONSTRAINT = 'evidence_one_stands';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER evidence_one_stands AFTER INSERT ON cargo_evt.evidence DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_one_stands();
 
 -- At commit: a correction and its supersession are one. Evidence that names the evidence it corrects is the new
 -- evidence of that evidence's supersession, of the same subject, milestone and classifier; a supersession that names new

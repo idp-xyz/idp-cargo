@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -138,6 +139,15 @@ func (s EvidenceStore) Supersede(ctx context.Context, x evt.Supersession) error 
         VALUES ($1,$2,$3,$4,$5,$6,$7)`, x.TenantID, x.EvidenceID, null(x.NewID), x.Reason, x.By, x.At, x.EnteredAt)
 	if violates(err, "23505", "evidence_supersession_pkey") {
 		return evt.ErrSuperseded
+	}
+	return err
+}
+
+// Classify puts a refusal the database makes when a command's transaction commits into the application's words: other
+// evidence of the fact was committed meanwhile.
+func Classify(err error) error {
+	if violates(err, "23505", "evidence_one_stands") {
+		return fmt.Errorf("%w: %w", app.ErrWrittenMeanwhile, err)
 	}
 	return err
 }

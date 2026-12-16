@@ -125,6 +125,7 @@ func wrap(err error) error {
 	if err == nil {
 		return nil
 	}
+	err = postgres.Classify(err)
 	var kind error
 	switch {
 	case errors.Is(err, application.ErrUnauthenticated):

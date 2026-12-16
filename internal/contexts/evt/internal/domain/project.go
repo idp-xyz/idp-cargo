@@ -103,20 +103,26 @@ type source struct{ origin, name string }
 // of that part: a source's counts of it on its flights or voyages add up (8 of a tender on one flight, 2 on the next),
 // and the part counts the most any source says of it. Evidence that names no part is of its flight or voyage, or of
 // the time it happened, each source once with the most it states. Parts add up, to the total at most, which is the
-// largest stated. Evidence that states no pieces beside evidence that does says the milestone whole (a final proof of
-// delivery after one of 4 of 6). stated is false when no evidence states pieces: the milestone is then whole. disagree
-// says two sources state different pieces of the same total for one part.
+// largest stated. Evidence that states no pieces, dated not before the last part, says the milestone whole (a final
+// proof of delivery after one of 4 of 6); dated before a part it contradicts that part. stated is false when no
+// evidence states pieces: the milestone is then whole. disagree says two sources state different pieces of the same
+// total for one part, or evidence said the milestone whole before a part of it happened.
 func pieces(actual []Item) (got, total int64, stated, disagree bool) {
 	type count struct {
 		on    map[string]int64 // by flight or voyage
 		total int64
 	}
 	said := map[event]map[source]*count{}
-	whole := false
+	var whole, part time.Time // the latest of each
 	for _, i := range actual {
 		if i.TotalPieces == 0 {
-			whole = true
+			if i.EventAt.After(whole) {
+				whole = i.EventAt
+			}
 			continue
+		}
+		if i.EventAt.After(part) {
+			part = i.EventAt
 		}
 		stated = true
 		total = max(total, i.TotalPieces)
@@ -152,7 +158,11 @@ func pieces(actual []Item) (got, total int64, stated, disagree bool) {
 		}
 		got += most
 	}
-	if stated && whole {
+	switch {
+	case !stated || whole.IsZero():
+	case whole.Before(part) && got < total:
+		disagree = true
+	case !whole.Before(part):
 		got = total
 	}
 	return min(got, total), total, stated, disagree
