@@ -134,13 +134,15 @@ func wrap(err error) error {
 		kind = api.ErrUnauthorized
 	case errors.Is(err, application.ErrIdempotencyConflict):
 		kind = api.ErrIdempotencyConflict
-	case errors.Is(err, application.ErrUnknownEvidence), errors.Is(err, application.ErrUnknownSubject), errors.Is(err, api.ErrNotFound):
+	case errors.Is(err, application.ErrUnknownEvidence), errors.Is(err, application.ErrUnknownSubject), errors.Is(err, api.ErrNotFound),
+		errors.Is(err, application.ErrUnknownCase):
 		kind = api.ErrNotFound
-	case errors.Is(err, application.ErrDuplicateID), errors.Is(err, application.ErrWrittenMeanwhile):
+	case errors.Is(err, application.ErrDuplicateID), errors.Is(err, application.ErrWrittenMeanwhile), errors.Is(err, application.ErrCaseRevision):
 		kind = api.ErrConflict
 	case errors.Is(err, domain.ErrInvalidEvidence), errors.Is(err, domain.ErrNotEnterable), errors.Is(err, domain.ErrSuperseded),
 		errors.Is(err, application.ErrNoTemplate), errors.Is(err, application.ErrRecordedBefore), errors.Is(err, application.ErrRecordedOtherwise), errors.Is(err, application.ErrRecordedAlready), errors.Is(err, application.ErrInvalidQuery),
-		errors.Is(err, kernel.ErrOutsideRecordWindow):
+		errors.Is(err, kernel.ErrOutsideRecordWindow), errors.Is(err, domain.ErrInvalidCase), errors.Is(err, domain.ErrCaseClosed),
+		errors.Is(err, domain.ErrCaseChange):
 		kind = api.ErrRejected
 	default:
 		return err

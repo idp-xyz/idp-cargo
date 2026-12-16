@@ -17,6 +17,8 @@ const bc = "evt"
 type Service interface {
 	api.Commands
 	api.Queries
+	api.CaseCommands
+	api.CaseQueries
 }
 
 // Kinds maps EVT's error kinds to statuses.
@@ -42,4 +44,15 @@ func Register(r *httpapi.Routes, s Service) {
 		"A shipment's milestones: planned, estimated and actual, with the evidence"), s.GetShipmentMilestones)
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/milestones", "GetConsolidationMilestones",
 		"A consolidation's milestones: planned, estimated and actual, with the evidence"), s.GetConsolidationMilestones)
+
+	// exception cases (V2.144): opened and resolved by the platform's refresh, handled here
+	const c = "/v1/exception-cases/{case_id}"
+	httpapi.Query(r, k, read("/v1/exception-cases", "ListExceptionCases",
+		"The exception cases of a consolidation or a shipment: open ones unless all, of a role, the latest opened first"), s.ListExceptionCases)
+	httpapi.Query(r, k, read(c, "GetExceptionCase", "An exception case: what it is of, its severity and status, who holds it, its events"),
+		s.GetExceptionCase)
+	httpapi.Command(r, k, cmd(c+"/take", "TakeCase", "Take a case; from another holder, with the reason"), s.TakeCase)
+	httpapi.Command(r, k, cmd(c+"/assign", "AssignCase", "Assign a case to another person, with the reason"), s.AssignCase)
+	httpapi.Command(r, k, cmd(c+"/notes", "NoteCase", "Note the handling of a case"), s.NoteCase)
+	httpapi.Command(r, k, cmd(c+"/cancel", "CancelCase", "Cancel a case raised in error, with the reason"), s.CancelCase)
 }
