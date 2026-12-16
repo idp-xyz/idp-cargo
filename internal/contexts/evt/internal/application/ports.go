@@ -29,6 +29,7 @@ var (
 	ErrNoTemplate          = errors.New("evt application: EVT_NO_TEMPLATE: no milestone template for the subject's transport mode")
 	ErrRecordedBefore      = errors.New("evt application: EVT_EVIDENCE_RECORDED_BEFORE: the same fact was recorded before and corrected or retracted since")
 	ErrDuplicateID         = errors.New("evt application: the evidence id is taken")
+	ErrRecordedMeanwhile   = errors.New("evt application: the same fact was recorded by another command meanwhile; send the command again to be answered with it")
 )
 
 // Scope is the verified caller of a command.

@@ -11,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -385,6 +386,67 @@ func TestTheViewsOnPostgres(t *testing.T) {
 	}
 	if _, err = f.module.GetShipmentMilestones(ctx, api.GetShipmentMilestones{TenantID: f.tenant, ShipmentID: "SH-R"}); !errors.Is(err, api.ErrRejected) {
 		t.Errorf("the view of a rail shipment: %v", err)
+	}
+}
+
+// Commands racing: the same document entered by eight people at once is recorded once, and each is answered with that
+// evidence, at once or when the command is sent again; evidence corrected by eight people at once is corrected once.
+func TestEvidenceRacesOnPostgres(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	const n = 8
+	answers := make([]string, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := f.record(fmt.Sprintf("race-%d", i), fmt.Sprintf("E-R%d", i), 20)
+			c.Document.Reference = "MAIL-RACE"
+			r, err := f.module.RecordEvidence(ctx, c)
+			if errors.Is(err, api.ErrConflict) { // recorded by another meanwhile: the same command again is answered with it
+				r, err = f.module.RecordEvidence(ctx, c)
+			}
+			if err != nil {
+				answers[i] = "error: " + err.Error()
+				return
+			}
+			answers[i] = r.EvidenceID
+		}()
+	}
+	wg.Wait()
+	for _, a := range answers {
+		if a != answers[0] || strings.HasPrefix(a, "error") {
+			t.Fatalf("the answers of the eight: %v", answers)
+		}
+	}
+	if rows := f.count(t, `SELECT count(*) FROM cargo_evt.evidence WHERE tenant_id=$1`); rows != 1 {
+		t.Fatalf("%d evidence rows, want 1", rows)
+	}
+	first := answers[0]
+	outcomes := make([]error, n)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, outcomes[i] = f.module.SupersedeEvidence(ctx, api.SupersedeEvidence{CommandID: fmt.Sprintf("fix-%d", i), TenantID: f.tenant, ActorID: "ops-2",
+				EvidenceID: first, NewID: fmt.Sprintf("E-F%d", i), Reason: "the agent wrote the wrong hour", OccurredAt: f.hours(22),
+				Correction: &api.Correction{EventAt: f.hours(18 - i%2), Document: api.Document{Source: "destination agent e-mail", Reference: "MAIL-FIX"}}})
+		}()
+	}
+	wg.Wait()
+	done := 0
+	for _, err := range outcomes {
+		switch {
+		case err == nil:
+			done++
+		case !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "EVT_EVIDENCE_SUPERSEDED"):
+			t.Errorf("a correction that lost: %v", err)
+		}
+	}
+	if rows := f.count(t, `SELECT count(*) FROM cargo_evt.evidence_supersession WHERE tenant_id=$1`); done != 1 || rows != 1 ||
+		f.count(t, `SELECT count(*) FROM cargo_evt.evidence WHERE tenant_id=$1`) != 2 {
+		t.Fatalf("%d corrections done, %d supersession rows; want one of each and two evidence rows", done, rows)
 	}
 }
 

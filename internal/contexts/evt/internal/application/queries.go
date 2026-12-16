@@ -51,10 +51,25 @@ func (q Queries) standing(ctx context.Context, tenant, kind, subject string) ([]
 	return out, nil
 }
 
+// items makes the projection's items of the contexts' facts.
 func items(facts []api.Fact) []evt.Item {
 	out := make([]evt.Item, len(facts))
 	for i, f := range facts {
-		out[i] = evt.FromFact(f)
+		out[i] = evt.Item{Origin: evt.OriginContext, Source: f.Source, Reference: f.Reference, Code: f.Code, Classifier: f.Classifier, EventAt: f.At.UTC(),
+			RecordedAt: f.RecordedAt.UTC(), Transport: f.Transport, Location: f.Location, Pieces: f.Pieces, TotalPieces: f.TotalPieces}
+	}
+	return out
+}
+
+// Milestones are the domain's milestones in the api's words.
+func Milestones(ms []evt.Milestone) []api.Milestone {
+	out := make([]api.Milestone, len(ms))
+	for i, m := range ms {
+		out[i] = api.Milestone{Code: m.Code, Sequence: m.Sequence, Group: m.Group, Level: m.Level, Status: m.Status, Derivation: m.Derivation,
+			Enterable: m.Enterable, Planned: m.Planned, Estimated: m.Estimated, Actual: m.Actual, Pieces: m.Pieces, TotalPieces: m.TotalPieces, Conflict: m.Conflict}
+		for _, e := range m.Evidence {
+			out[i].Evidence = append(out[i].Evidence, api.Evidence(e))
+		}
 	}
 	return out
 }
@@ -95,7 +110,7 @@ func (q Queries) ShipmentMilestones(ctx context.Context, tenant, id string) (api
 			Items: facts[a.ConsolidationID]})
 	}
 	return api.MilestoneView{TenantID: tenant, SubjectKind: api.SubjectShipment, SubjectID: id, Template: t.ID, Mode: f.Mode, ServiceScope: f.ServiceScope,
-		Milestones: evt.ProjectShipment(t, f.ServiceScope, f.Counted, own, consols)}, nil
+		Milestones: Milestones(evt.ProjectShipment(t, f.ServiceScope, f.Counted, own, consols))}, nil
 }
 
 // ConsolidationMilestones is a consolidation's view.
@@ -116,7 +131,7 @@ func (q Queries) ConsolidationMilestones(ctx context.Context, tenant, id string)
 		return api.MilestoneView{}, err
 	}
 	return api.MilestoneView{TenantID: tenant, SubjectKind: api.SubjectConsolidation, SubjectID: id, Template: t.ID, Mode: f.Mode,
-		Milestones: evt.ProjectConsolidation(t, append(own, items(f.Facts)...))}, nil
+		Milestones: Milestones(evt.ProjectConsolidation(t, append(own, items(f.Facts)...)))}, nil
 }
 
 // EvidenceOf lists everything recorded here of a subject, superseded evidence included, in the order it was recorded.

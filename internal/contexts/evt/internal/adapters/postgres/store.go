@@ -96,7 +96,9 @@ func violates(err error, code, constraint string) bool {
 	return errors.As(err, &pg) && pg.Code == code && pg.ConstraintName == constraint
 }
 
-// Insert writes evidence. An evidence id that is taken is ErrDuplicateID.
+// Insert writes evidence. An evidence id that is taken is ErrDuplicateID; the same fact recorded by a command that
+// committed meanwhile is ErrRecordedMeanwhile; a correction of evidence another command corrected meanwhile is
+// evt.ErrSuperseded.
 func (s EvidenceStore) Insert(ctx context.Context, r evt.Recorded) error {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
@@ -107,8 +109,13 @@ func (s EvidenceStore) Insert(ctx context.Context, r evt.Recorded) error {
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 		r.TenantID, r.ID, r.SubjectKind, r.SubjectID, r.Code, r.Classifier, r.EventAt, r.Document.Source, r.Document.Reference, null(r.Document.SHA256),
 		null(r.Transport), null(r.Location), null(r.Pieces), null(r.TotalPieces), null(r.Note), r.DedupKey(), null(r.Supersedes), r.By, r.At, r.EnteredAt)
-	if violates(err, "23505", "evidence_pkey") {
+	switch {
+	case violates(err, "23505", "evidence_pkey"):
 		return app.ErrDuplicateID
+	case violates(err, "23505", "evidence_corrects_once"), violates(err, "23505", "evidence_once") && r.Supersedes != "":
+		return evt.ErrSuperseded // the same correction of the same evidence is the same fact: the other command's stands
+	case violates(err, "23505", "evidence_once"):
+		return app.ErrRecordedMeanwhile
 	}
 	return err
 }

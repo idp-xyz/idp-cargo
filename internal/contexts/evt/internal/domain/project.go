@@ -4,13 +4,11 @@ import (
 	"cmp"
 	"slices"
 	"time"
-
-	"go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 )
 
 // Item is one piece of evidence the projection weighs: a fact read from a context, or evidence recorded here.
 type Item struct {
-	Origin      string // api.OriginContext or api.OriginOperator
+	Origin      string // OriginContext or OriginOperator
 	Source      string
 	Reference   string
 	Code        string
@@ -37,14 +35,9 @@ type InConsolidation struct {
 	Items  []Item
 }
 
-// FromFact and FromRecorded make items of a context's fact and of recorded evidence.
-func FromFact(f api.Fact) Item {
-	return Item{Origin: api.OriginContext, Source: f.Source, Reference: f.Reference, Code: f.Code, Classifier: f.Classifier, EventAt: f.At.UTC(),
-		RecordedAt: f.RecordedAt.UTC(), Transport: f.Transport, Location: f.Location, Pieces: f.Pieces, TotalPieces: f.TotalPieces}
-}
-
+// FromRecorded makes an item of recorded evidence.
 func FromRecorded(r Recorded) Item {
-	return Item{Origin: api.OriginOperator, Source: r.Document.Source, Reference: r.Document.Reference, Code: r.Code, Classifier: r.Classifier,
+	return Item{Origin: OriginOperator, Source: r.Document.Source, Reference: r.Document.Reference, Code: r.Code, Classifier: r.Classifier,
 		EventAt: r.EventAt.UTC(), RecordedAt: r.At.UTC(), Transport: r.Transport, Location: r.Location, Pieces: r.Pieces, TotalPieces: r.TotalPieces,
 		EvidenceID: r.ID, By: r.By, DocumentSHA: r.Document.SHA256, Note: r.Note}
 }
@@ -146,8 +139,8 @@ func of(items []Item, code string) []Item {
 	return slices.CompactFunc(out, func(a, b Item) bool { return order(a, b) == 0 })
 }
 
-func view(i Item, consolidation string) api.Evidence {
-	return api.Evidence{Code: i.Code, Origin: i.Origin, Source: i.Source, Reference: i.Reference, Classifier: i.Classifier, EventAt: i.EventAt, RecordedAt: i.RecordedAt,
+func view(i Item, consolidation string) Evidence {
+	return Evidence{Code: i.Code, Origin: i.Origin, Source: i.Source, Reference: i.Reference, Classifier: i.Classifier, EventAt: i.EventAt, RecordedAt: i.RecordedAt,
 		Transport: i.Transport, Location: i.Location, Pieces: i.Pieces, TotalPieces: i.TotalPieces, EvidenceID: i.EvidenceID, By: i.By,
 		DocumentSHA: i.DocumentSHA, Note: i.Note, ConsolidationID: consolidation}
 }
@@ -161,38 +154,38 @@ func at(i Item, ok bool) *time.Time {
 }
 
 // entry fills a milestone from the evidence in force for it (own) and the evidence listed with it.
-func entry(m api.Milestone, own []Item) api.Milestone {
-	m.Planned, m.Estimated = at(latest(own, api.Planned)), at(latest(own, api.Estimated))
-	actual := only(own, api.Actual)
+func entry(m Milestone, own []Item) Milestone {
+	m.Planned, m.Estimated = at(latest(own, Planned)), at(latest(own, Estimated))
+	actual := only(own, Actual)
 	if len(actual) == 0 {
-		m.Status = api.StatusPending
+		m.Status = StatusPending
 		if m.Estimated != nil {
-			m.Status = api.StatusEstimated
+			m.Status = StatusEstimated
 		}
 		return m
 	}
 	first := actual[0].EventAt // own is in order: the earliest evidence that it happened
 	m.Actual = &first
 	got, total, stated, disagree := pieces(actual)
-	m.Status, m.Conflict = api.StatusAchieved, m.Conflict || disagree || timesDisagree(actual)
+	m.Status, m.Conflict = StatusAchieved, m.Conflict || disagree || timesDisagree(actual)
 	if stated {
 		m.Pieces, m.TotalPieces = got, total
 		if got < total {
-			m.Status = api.StatusPartiallyAchieved
+			m.Status = StatusPartiallyAchieved
 		}
 	}
 	return m
 }
 
 // ProjectConsolidation is a consolidation's milestones: the entries of its level, from its own evidence.
-func ProjectConsolidation(t Template, items []Item) []api.Milestone {
-	var out []api.Milestone
+func ProjectConsolidation(t Template, items []Item) []Milestone {
+	var out []Milestone
 	for n, e := range t.Entries {
-		if e.Level != api.LevelConsolidation {
+		if e.Level != LevelConsolidation {
 			continue
 		}
 		own := of(items, e.Code)
-		m := api.Milestone{Code: e.Code, Sequence: n + 1, Group: e.Group, Level: e.Level, Enterable: e.Enterable}
+		m := Milestone{Code: e.Code, Sequence: n + 1, Group: e.Group, Level: e.Level, Enterable: e.Enterable}
 		for _, i := range own {
 			m.Evidence = append(m.Evidence, view(i, ""))
 		}
@@ -221,14 +214,14 @@ func ProjectConsolidation(t Template, items []Item) []api.Milestone {
 // different pieces, or different times, for one event disagree: Conflict.
 //
 // An entry that does not apply to the shipment's service scope is NOT_APPLICABLE and lists nothing.
-func ProjectShipment(t Template, scope string, counted []string, own []Item, consols []InConsolidation) []api.Milestone {
+func ProjectShipment(t Template, scope string, counted []string, own []Item, consols []InConsolidation) []Milestone {
 	consols = slices.Clone(consols)
 	slices.SortFunc(consols, func(a, b InConsolidation) int { return cmp.Or(a.From.Compare(b.From), cmp.Compare(a.ID, b.ID)) })
-	var out []api.Milestone
+	var out []Milestone
 	for n, e := range t.Entries {
-		m := api.Milestone{Code: e.Code, Sequence: n + 1, Group: e.Group, Level: e.Level, Enterable: e.Enterable, Derivation: api.Direct}
+		m := Milestone{Code: e.Code, Sequence: n + 1, Group: e.Group, Level: e.Level, Enterable: e.Enterable, Derivation: Direct}
 		if !e.Applies(scope) {
-			m.Status, m.Derivation, m.Enterable = api.StatusNotApplicable, "", false
+			m.Status, m.Derivation, m.Enterable = StatusNotApplicable, "", false
 			out = append(out, m)
 			continue
 		}
@@ -236,7 +229,7 @@ func ProjectShipment(t Template, scope string, counted []string, own []Item, con
 		for _, i := range mine {
 			m.Evidence = append(m.Evidence, view(i, ""))
 		}
-		if e.Level != api.LevelConsolidation {
+		if e.Level != LevelConsolidation {
 			out = append(out, entry(m, mine))
 			continue
 		}
@@ -245,7 +238,7 @@ func ProjectShipment(t Template, scope string, counted []string, own []Item, con
 			for _, i := range of(c.Items, e.Code) {
 				now := c.Until.IsZero()
 				take := now
-				if i.Classifier == api.Actual && e.Physical {
+				if i.Classifier == Actual && e.Physical {
 					during := !i.EventAt.Before(c.From) && i.EventAt.Before(c.Until)
 					take = (now || during) && c.Loaded && !slices.Contains(counted, e.Code)
 				}
@@ -256,30 +249,30 @@ func ProjectShipment(t Template, scope string, counted []string, own []Item, con
 			}
 		}
 		slices.SortFunc(inherited, order)
-		if len(only(mine, api.Actual)) == 0 {
+		if len(only(mine, Actual)) == 0 {
 			// nothing of the shipment's own says it happened: the consolidation's evidence stands, and the shipment's
 			// own plan or estimate, where it has one, is kept beside it
-			m.Derivation = api.Inherited
-			m = entry(m, append(slices.Clone(inherited), only(mine, api.Planned)...))
-			if est, ok := latest(mine, api.Estimated); ok && m.Actual == nil {
+			m.Derivation = Inherited
+			m = entry(m, append(slices.Clone(inherited), only(mine, Planned)...))
+			if est, ok := latest(mine, Estimated); ok && m.Actual == nil {
 				m.Estimated = at(est, true)
-				m.Status = api.StatusEstimated
+				m.Status = StatusEstimated
 			}
 			if (len(inherited) == 0 && len(mine) > 0) || slices.Contains(counted, e.Code) {
-				m.Derivation = api.Direct
+				m.Derivation = Direct
 			}
 			out = append(out, m)
 			continue
 		}
 		m = entry(m, mine)
-		if p, ok := latest(inherited, api.Planned); ok && m.Planned == nil {
+		if p, ok := latest(inherited, Planned); ok && m.Planned == nil {
 			m.Planned = at(p, true)
 		}
-		if est, ok := latest(inherited, api.Estimated); ok && m.Estimated == nil {
+		if est, ok := latest(inherited, Estimated); ok && m.Estimated == nil {
 			m.Estimated = at(est, true)
 		}
 		// the shipment's own evidence and the consolidation's, of one event, from two sources, at two times
-		m.Conflict = m.Conflict || timesDisagree(append(only(inherited, api.Actual), only(mine, api.Actual)...))
+		m.Conflict = m.Conflict || timesDisagree(append(only(inherited, Actual), only(mine, Actual)...))
 		out = append(out, m)
 	}
 	return out

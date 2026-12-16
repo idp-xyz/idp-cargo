@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 )
 
 var (
@@ -96,24 +94,24 @@ func Record(tenant string, s Subject, in Recorded, by string, at time.Time) (Rec
 	switch {
 	case !identifier(tenant) || !identifier(in.ID) || !identifier(s.ID) || strings.TrimSpace(by) == "" || at.IsZero():
 		return Recorded{}, fmt.Errorf("%w: tenant, evidence id, subject and actor", ErrInvalidEvidence)
-	case s.Kind != api.SubjectShipment && s.Kind != api.SubjectConsolidation:
+	case s.Kind != SubjectShipment && s.Kind != SubjectConsolidation:
 		return Recorded{}, fmt.Errorf("%w: subject kind %q", ErrInvalidEvidence, s.Kind)
 	case !known || !e.Enterable:
 		return Recorded{}, fmt.Errorf("%w: %s in %s", ErrNotEnterable, in.Code, s.Template.ID)
-	case s.Kind == api.SubjectConsolidation && e.Level != api.LevelConsolidation:
+	case s.Kind == SubjectConsolidation && e.Level != LevelConsolidation:
 		return Recorded{}, fmt.Errorf("%w: %s is a shipment's, recorded on the shipment", ErrNotEnterable, in.Code)
-	case s.Kind == api.SubjectShipment && !e.Applies(s.Scope):
+	case s.Kind == SubjectShipment && !e.Applies(s.Scope):
 		return Recorded{}, fmt.Errorf("%w: %s does not apply to a shipment whose service is %s", ErrNotEnterable, in.Code, scopeName(s.Scope))
 	}
 	if in.Classifier == "" {
-		in.Classifier = api.Actual
+		in.Classifier = Actual
 	}
 	switch {
-	case in.Classifier != api.Actual && in.Classifier != api.Estimated:
+	case in.Classifier != Actual && in.Classifier != Estimated:
 		return Recorded{}, fmt.Errorf("%w: classifier %q", ErrInvalidEvidence, in.Classifier)
 	case in.EventAt.IsZero():
 		return Recorded{}, fmt.Errorf("%w: when the fact happened", ErrInvalidEvidence)
-	case in.Classifier == api.Actual && in.EventAt.After(at):
+	case in.Classifier == Actual && in.EventAt.After(at):
 		return Recorded{}, fmt.Errorf("%w: a fact that happened is not dated after it is recorded", ErrInvalidEvidence)
 	case !text(in.Document.Source, maxText) || !text(in.Document.Reference, maxText):
 		return Recorded{}, fmt.Errorf("%w: the document that shows it: its source and reference", ErrInvalidEvidence)

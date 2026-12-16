@@ -135,7 +135,7 @@ func wrap(err error) error {
 		kind = api.ErrIdempotencyConflict
 	case errors.Is(err, application.ErrUnknownEvidence), errors.Is(err, application.ErrUnknownSubject), errors.Is(err, api.ErrNotFound):
 		kind = api.ErrNotFound
-	case errors.Is(err, application.ErrDuplicateID):
+	case errors.Is(err, application.ErrDuplicateID), errors.Is(err, application.ErrRecordedMeanwhile):
 		kind = api.ErrConflict
 	case errors.Is(err, domain.ErrInvalidEvidence), errors.Is(err, domain.ErrNotEnterable), errors.Is(err, domain.ErrSuperseded),
 		errors.Is(err, application.ErrNoTemplate), errors.Is(err, application.ErrRecordedBefore), errors.Is(err, application.ErrInvalidQuery),

@@ -5,33 +5,31 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 )
 
 func airShipment(scope string) Subject {
-	return Subject{Kind: api.SubjectShipment, ID: "SH-1", Template: AirExportConsol, Scope: scope}
+	return Subject{Kind: SubjectShipment, ID: "SH-1", Template: AirExportConsol, Scope: scope}
 }
 
 func released(h int) Recorded {
-	return Recorded{ID: "E-1", Code: api.DestinationReleased, EventAt: hours(h), Document: Document{Source: "agent e-mail", Reference: "MAIL-1"}}
+	return Recorded{ID: "E-1", Code: DestinationReleased, EventAt: hours(h), Document: Document{Source: "agent e-mail", Reference: "MAIL-1"}}
 }
 
 // 验收标准 V2.143, 5: what an operator may record, of which subject.
 func TestRecordedEvidence(t *testing.T) {
 	at := hours(50)
-	got, err := Record("T", airShipment(api.PortToDoor), released(48), "ops-1", at)
-	if err != nil || got.Classifier != api.Actual || got.SubjectKind != api.SubjectShipment || got.SubjectID != "SH-1" || got.By != "ops-1" ||
+	got, err := Record("T", airShipment(PortToDoor), released(48), "ops-1", at)
+	if err != nil || got.Classifier != Actual || got.SubjectKind != SubjectShipment || got.SubjectID != "SH-1" || got.By != "ops-1" ||
 		!got.At.Equal(at) || got.TenantID != "T" {
 		t.Fatalf("a release at the destination as the agent reported it: %+v %v", got, err)
 	}
 	// a shipment's own evidence of a consolidation's milestone that is recorded here
 	rcf := released(48)
-	rcf.Code = api.ReceivedFromFlight
+	rcf.Code = ReceivedFromFlight
 	if _, err = Record("T", airShipment(""), rcf, "ops-1", at); err != nil {
 		t.Fatalf("a receipt from the flight recorded for the house: %v", err)
 	}
-	consolidation := Subject{Kind: api.SubjectConsolidation, ID: "C-1", Template: AirExportConsol}
+	consolidation := Subject{Kind: SubjectConsolidation, ID: "C-1", Template: AirExportConsol}
 	if _, err = Record("T", consolidation, rcf, "ops-1", at); err != nil {
 		t.Fatalf("and for the consolidation: %v", err)
 	}
@@ -40,12 +38,12 @@ func TestRecordedEvidence(t *testing.T) {
 		change  func(*Recorded)
 		want    error
 	}{
-		"a milestone another context holds":         {airShipment(""), func(r *Recorded) { r.Code = api.Departed }, ErrNotEnterable},
-		"a milestone of the other template":         {airShipment(""), func(r *Recorded) { r.Code = api.GatedIn }, ErrNotEnterable},
+		"a milestone another context holds":         {airShipment(""), func(r *Recorded) { r.Code = Departed }, ErrNotEnterable},
+		"a milestone of the other template":         {airShipment(""), func(r *Recorded) { r.Code = GatedIn }, ErrNotEnterable},
 		"an unknown milestone":                      {airShipment(""), func(r *Recorded) { r.Code = "LANDED" }, ErrNotEnterable},
 		"a shipment's milestone on a consolidation": {consolidation, func(*Recorded) {}, ErrNotEnterable},
-		"a delivery, the service ending at a port":  {airShipment(api.DoorToPort), func(r *Recorded) { r.Code = api.Delivered }, ErrNotEnterable},
-		"a pick-up, the service starting at a port": {airShipment(api.PortToDoor), func(r *Recorded) { r.Code = api.PickedUp }, ErrNotEnterable},
+		"a delivery, the service ending at a port":  {airShipment(DoorToPort), func(r *Recorded) { r.Code = Delivered }, ErrNotEnterable},
+		"a pick-up, the service starting at a port": {airShipment(PortToDoor), func(r *Recorded) { r.Code = PickedUp }, ErrNotEnterable},
 		"a fact dated after it is recorded":         {airShipment(""), func(r *Recorded) { r.EventAt = at.Add(time.Minute) }, ErrInvalidEvidence},
 		"no time":                                   {airShipment(""), func(r *Recorded) { r.EventAt = time.Time{} }, ErrInvalidEvidence},
 		"no document":                               {airShipment(""), func(r *Recorded) { r.Document.Reference = " " }, ErrInvalidEvidence},
@@ -53,7 +51,7 @@ func TestRecordedEvidence(t *testing.T) {
 		"a digest that is not one":                  {airShipment(""), func(r *Recorded) { r.Document.SHA256 = "ABC" }, ErrInvalidEvidence},
 		"pieces with no total":                      {airShipment(""), func(r *Recorded) { r.Pieces = 2 }, ErrInvalidEvidence},
 		"more pieces than the total":                {airShipment(""), func(r *Recorded) { r.Pieces, r.TotalPieces = 7, 6 }, ErrInvalidEvidence},
-		"a classifier that is neither":              {airShipment(""), func(r *Recorded) { r.Classifier = api.Planned }, ErrInvalidEvidence},
+		"a classifier that is neither":              {airShipment(""), func(r *Recorded) { r.Classifier = Planned }, ErrInvalidEvidence},
 		"no evidence id":                            {airShipment(""), func(r *Recorded) { r.ID = "" }, ErrInvalidEvidence},
 		"a subject kind that is neither":            {Subject{Kind: "BOOKING", ID: "B-1", Template: AirExportConsol}, func(*Recorded) {}, ErrInvalidEvidence},
 	} {
@@ -65,7 +63,7 @@ func TestRecordedEvidence(t *testing.T) {
 	}
 	// an estimate may lie ahead
 	ahead := released(60)
-	ahead.Classifier, ahead.Code = api.Estimated, api.Collected
+	ahead.Classifier, ahead.Code = Estimated, Collected
 	if _, err = Record("T", airShipment(""), ahead, "ops-1", at); err != nil {
 		t.Fatalf("an estimate of a pick-up ahead: %v", err)
 	}
@@ -84,11 +82,11 @@ func TestRecordedEvidence(t *testing.T) {
 // 验收标准 V2.143, 6: evidence is corrected or retracted by a new record that names it, once.
 func TestEvidenceIsSupersededNotChanged(t *testing.T) {
 	at := hours(50)
-	s := airShipment(api.PortToDoor)
+	s := airShipment(PortToDoor)
 	old, _ := Record("T", s, released(48), "ops-1", at)
-	fix := Recorded{EventAt: hours(46), Document: Document{Source: "agent e-mail", Reference: "MAIL-2"}, Code: api.Delivered, Classifier: api.Estimated}
+	fix := Recorded{EventAt: hours(46), Document: Document{Source: "agent e-mail", Reference: "MAIL-2"}, Code: Delivered, Classifier: Estimated}
 	rec, sup, err := Supersede(old, s, "E-2", &fix, "the agent wrote the wrong day", "ops-2", at.Add(time.Hour))
-	if err != nil || rec == nil || rec.ID != "E-2" || rec.Supersedes != "E-1" || rec.Code != api.DestinationReleased || rec.Classifier != api.Actual ||
+	if err != nil || rec == nil || rec.ID != "E-2" || rec.Supersedes != "E-1" || rec.Code != DestinationReleased || rec.Classifier != Actual ||
 		!rec.EventAt.Equal(hours(46)) || sup.EvidenceID != "E-1" || sup.NewID != "E-2" || sup.By != "ops-2" {
 		t.Fatalf("a correction keeps the milestone and the classifier: %+v %+v %v", rec, sup, err)
 	}
