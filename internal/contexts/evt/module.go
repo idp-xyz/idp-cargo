@@ -138,7 +138,7 @@ func wrap(err error) error {
 	case errors.Is(err, application.ErrDuplicateID), errors.Is(err, application.ErrWrittenMeanwhile):
 		kind = api.ErrConflict
 	case errors.Is(err, domain.ErrInvalidEvidence), errors.Is(err, domain.ErrNotEnterable), errors.Is(err, domain.ErrSuperseded),
-		errors.Is(err, application.ErrNoTemplate), errors.Is(err, application.ErrRecordedBefore), errors.Is(err, application.ErrRecordedOtherwise), errors.Is(err, application.ErrInvalidQuery),
+		errors.Is(err, application.ErrNoTemplate), errors.Is(err, application.ErrRecordedBefore), errors.Is(err, application.ErrRecordedOtherwise), errors.Is(err, application.ErrRecordedAlready), errors.Is(err, application.ErrInvalidQuery),
 		errors.Is(err, kernel.ErrOutsideRecordWindow):
 		kind = api.ErrRejected
 	default:

@@ -274,6 +274,23 @@ func TestTwoSourcesThatDisagreeAreSaid(t *testing.T) {
 	if m := find(t, ProjectConsolidation(AirExportConsol, false, three), Departed); m.Conflict {
 		t.Fatalf("a source that raised its own count agrees with the other: %+v", m)
 	}
+	// one box reported by PHY on a feeder and by SEA on the vessel: the box is there once, and each source says so
+	feeder := fact("PHY", Departed, 52).on("FEEDER 7").of(18, 30)
+	feeder.Part = "unit 1"
+	if m := find(t, ProjectConsolidation(OceanLCLExport, false, []Item{feeder, box("SEA", "unit 1", 55)}), Departed); m.Conflict || m.Pieces != 18 ||
+		m.Status != StatusPartiallyAchieved {
+		t.Fatalf("one box on two transports by two sources: %+v", m)
+	}
+	// a tender of 10: 8 on one flight and 2 on the next, by one source, add up
+	flight := func(transport string, h int, pieces int64) Item {
+		i := fact("PHY", Departed, h).on(transport).of(pieces, 10)
+		i.Part = "execution X-1"
+		return i
+	}
+	if m := find(t, ProjectConsolidation(AirExportConsol, false, []Item{flight("MU587", 20, 8), flight("MU589", 44, 2)}), Departed); m.Pieces != 10 ||
+		m.Status != StatusAchieved || m.Conflict {
+		t.Fatalf("one tender on two flights: %+v", m)
+	}
 	// a delivery in two parts is no disagreement
 	if m := find(t, ProjectShipment(AirExportConsol, Of{Scope: PortToDoor, Counted: nil}, []Item{entered("E-1", Delivered, 100).of(3, 6), func() Item {
 		i := entered("E-2", Delivered, 124).of(3, 6)
@@ -309,6 +326,11 @@ func TestADeliveryInPartsAddsUp(t *testing.T) {
 	if m = find(t, ProjectShipment(OceanLCLExport, Of{Scope: PortToDoor}, []Item{entered("E-4", Delivered, 100)}, nil), Delivered); !is(m,
 		StatusAchieved, Direct, hours(100)) || m.TotalPieces != 0 {
 		t.Fatalf("delivered, no pieces stated: %+v", m)
+	}
+	// 4 of 6, then the final proof of delivery, which states no pieces: delivered
+	if m = find(t, ProjectShipment(OceanLCLExport, Of{Scope: PortToDoor}, []Item{first, entered("E-5", Delivered, 130)}, nil), Delivered); !is(m,
+		StatusAchieved, Direct, hours(100)) || m.Pieces != 6 || m.TotalPieces != 6 {
+		t.Fatalf("4 of 6 and then the rest, without pieces: %+v", m)
 	}
 }
 

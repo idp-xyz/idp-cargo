@@ -3,8 +3,8 @@
 -- the destination as the agent reported it, a delivery), with the document that shows it. What the other contexts hold
 -- is read from them at every view and is not copied here. 验收标准_阶段6_跟踪与里程碑.md 六 (V2.143).
 --   * evidence is insert-only, of a milestone an operator records; the same fact (subject, milestone, classifier,
---     document, event time) is recorded once, and again only to record anew a fact whose evidence was superseded
---     (rerecords names that evidence, once);
+--     document, event time) is recorded once, and again only to record anew a fact whose evidence was retracted, or
+--     corrected by evidence that was (rerecords names that evidence, once);
 --   * evidence is corrected or retracted by a supersession, once; a correction is new evidence that names the evidence
 --     it corrects, which was recorded before it, of the same subject, milestone and classifier, written in the
 --     supersession's transaction at the supersession's business time.
@@ -138,20 +138,29 @@ CREATE CONSTRAINT TRIGGER evidence_correction AFTER INSERT ON cargo_evt.evidence
 CREATE CONSTRAINT TRIGGER evidence_supersession_correction AFTER INSERT ON cargo_evt.evidence_supersession DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_supersession();
 
--- At commit: evidence that records a fact anew follows superseded evidence of the same fact.
+-- At commit: evidence that records a fact anew follows evidence of the same fact that was evidence of its own (no
+-- correction) and that nothing stands in the place of: it was retracted, or its corrections ended in a retraction.
 CREATE FUNCTION cargo_evt.check_rerecord() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   old cargo_evt.evidence;
+  cur text;
+  nxt text;
+  seen boolean;
 BEGIN
   IF NEW.rerecords IS NULL THEN
     RETURN NULL;
   END IF;
   SELECT * INTO old FROM cargo_evt.evidence WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.rerecords;
-  IF old.evidence_id IS NULL
-     OR NOT EXISTS (SELECT 1 FROM cargo_evt.evidence_supersession WHERE tenant_id = NEW.tenant_id AND evidence_id = NEW.rerecords)
+  cur := NEW.rerecords;
+  LOOP -- follow the corrections to their end: a retraction, or evidence that stands
+    SELECT true, x.new_evidence_id INTO seen, nxt FROM cargo_evt.evidence_supersession x WHERE x.tenant_id = NEW.tenant_id AND x.evidence_id = cur;
+    EXIT WHEN seen IS NOT TRUE OR nxt IS NULL;
+    cur := nxt;
+  END LOOP;
+  IF old.evidence_id IS NULL OR old.supersedes IS NOT NULL OR seen IS NOT TRUE
      OR (old.subject_kind, old.subject_id, old.code, old.classifier, old.event_at, old.document_source, old.document_reference)
         IS DISTINCT FROM (NEW.subject_kind, NEW.subject_id, NEW.code, NEW.classifier, NEW.event_at, NEW.document_source, NEW.document_reference) THEN
-    RAISE EXCEPTION 'cargo_evt: evidence %/% records anew a fact whose evidence was superseded, the same fact', NEW.tenant_id, NEW.evidence_id
+    RAISE EXCEPTION 'cargo_evt: evidence %/% records anew the fact of evidence of its own that nothing stands in the place of', NEW.tenant_id, NEW.evidence_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'evidence_rerecord';
   END IF;
   RETURN NULL;

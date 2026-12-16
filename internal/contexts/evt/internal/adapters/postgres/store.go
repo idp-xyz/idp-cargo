@@ -58,12 +58,12 @@ func (s EvidenceStore) Get(ctx context.Context, tenant, id string) (evt.Recorded
 	return s.one(ctx, tenant, `e.evidence_id = $2`, id)
 }
 
-// Stating reads every record of the fact r is of, in the order they were entered: the evidence that stands, if any,
-// and the superseded evidence before it.
+// Stating reads every record of the fact r is of, corrections that state it included, in the order they were entered:
+// the evidence that stands, if any, and the superseded evidence.
 func (s EvidenceStore) Stating(ctx context.Context, r evt.Recorded) ([]evt.Recorded, error) {
 	return s.list(ctx, r.TenantID, `e.subject_kind = $2 AND e.subject_id = $3 AND e.code = $4 AND e.classifier = $5 AND e.event_at = $6 AND e.document_source = $7
-        AND e.document_reference = $8 AND coalesce(e.supersedes, '') = $9 ORDER BY e.entered_at, e.evidence_id`,
-		r.SubjectKind, r.SubjectID, r.Code, r.Classifier, r.EventAt, r.Document.Source, r.Document.Reference, r.Supersedes)
+        AND e.document_reference = $8 ORDER BY e.entered_at, e.evidence_id`,
+		r.SubjectKind, r.SubjectID, r.Code, r.Classifier, r.EventAt, r.Document.Source, r.Document.Reference)
 }
 
 func (s EvidenceStore) OfSubject(ctx context.Context, tenant, kind, subject string) ([]evt.Recorded, error) {

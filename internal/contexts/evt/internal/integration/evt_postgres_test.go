@@ -351,13 +351,41 @@ func TestEvidenceOnPostgres(t *testing.T) {
 	if r, err = f.module.SupersedeEvidence(ctx, late); err != nil || r.EvidenceID != "E-10" {
 		t.Fatalf("corrected to ten days ago: %+v %v", r, err)
 	}
+	// a fact whose standing evidence is a correction is that evidence when it is entered again; and evidence is not
+	// corrected into a fact that other evidence already states
+	collected := func(command, id, reference string, hour int) api.RecordEvidence {
+		c := f.record(command, id, hour)
+		c.Code, c.Document.Reference = api.Collected, reference
+		return c
+	}
+	if _, err = f.module.RecordEvidence(ctx, collected("col-1", "E-20", "MAIL-C", 20)); err != nil {
+		t.Fatal(err)
+	}
+	to21 := api.SupersedeEvidence{CommandID: "col-fix", TenantID: f.tenant, ActorID: "ops-2", EvidenceID: "E-20", NewID: "E-21", Reason: "an hour later",
+		Correction: &api.Correction{EventAt: f.hours(21), Document: api.Document{Source: "destination agent e-mail", Reference: "MAIL-C"}}, OccurredAt: f.hours(23)}
+	if _, err = f.module.SupersedeEvidence(ctx, to21); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = f.module.RecordEvidence(ctx, collected("col-2", "E-22", "MAIL-C", 21)); err != nil || r.EvidenceID != "E-21" {
+		t.Fatalf("the corrected fact entered again: %+v %v", r, err)
+	}
+	if _, err = f.module.RecordEvidence(ctx, collected("col-3", "E-23", "MAIL-D", 19)); err != nil {
+		t.Fatal(err)
+	}
+	into := to21
+	into.CommandID, into.EvidenceID, into.NewID = "col-fix-2", "E-23", "E-24"
+	_, err = f.module.SupersedeEvidence(ctx, into)
+	rejected(t, "evidence corrected into what other evidence states", err, "EVT_EVIDENCE_RECORDED_ALREADY")
+	if m = f.milestone(t, "SH-1", api.Collected); len(m.Evidence) != 2 {
+		t.Fatalf("collected: the correction and the other record, each once: %+v", m)
+	}
 	missing := gone
 	missing.CommandID, missing.EvidenceID = "gone-2", "E-0"
 	if _, err = f.module.SupersedeEvidence(ctx, missing); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("evidence that does not exist: %v", err)
 	}
 	if ev := f.events(t); !slices.Equal(ev, []string{api.EvidenceRecorded, api.EvidenceSuperseded, api.EvidenceSuperseded, api.EvidenceRecorded,
-		api.EvidenceSuperseded, api.EvidenceRecorded, api.EvidenceSuperseded}) {
+		api.EvidenceSuperseded, api.EvidenceRecorded, api.EvidenceSuperseded, api.EvidenceRecorded, api.EvidenceSuperseded, api.EvidenceRecorded}) {
 		t.Fatalf("events: %v", ev)
 	}
 }
@@ -588,6 +616,13 @@ func TestTheEvidenceRulesOfTheDatabase(t *testing.T) {
 		"another fact recorded as E-1 anew":              {"23514 evidence_rerecord", []string{supersession("E-1", "NULL", "now()"), evidence("E-2", map[string]string{"rerecords": "'E-1'"})}},
 		"a correction that also records anew":            {"23514 evidence_correction_or_rerecord", []string{evidence("E-2", with(same, "rerecords", "'E-1'", "supersedes", "'E-1'"))}},
 		"evidence that records itself anew":              {"23514 evidence_names_recorded", []string{evidence("E-2", map[string]string{"rerecords": "'E-2'"})}},
+		"a fact recorded anew while its correction stands": {"23514 evidence_rerecord", []string{evidence("E-2", corrects("E-1")), supersession("E-1", "'E-2'", "now()"),
+			evidence("E-3", with(same, "rerecords", "'E-1'"))}},
+		"a retracted correction's fact recorded anew, naming the correction": {"23514 evidence_rerecord", []string{evidence("E-2", corrects("E-1")),
+			supersession("E-1", "'E-2'", "now()"), supersession("E-2", "NULL", "now()"),
+			evidence("E-3", map[string]string{"document_reference": "'R-E-2'", "rerecords": "'E-2'"})}},
+		"a supersession whose evidence the check cannot see": {"23514 evidence_correction", []string{supersession("E-1", "NULL", "now()"),
+			`SELECT set_config('app.tenant_id', $1 || '-elsewhere', true)`}},
 	} {
 		if got := raw(tc.statements...); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)

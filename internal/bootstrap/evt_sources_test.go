@@ -2,6 +2,8 @@ package bootstrap
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,9 +55,15 @@ func loadLines(house string, live ...int64) (out []phyapi.LoadLine) {
 	return out
 }
 
+// sameFacts compares facts with what they are to say, whatever their order: a view sorts them itself.
 func sameFacts(t *testing.T, name string, got []evtapi.Fact, want string) {
 	t.Helper()
-	if s := saidFacts(got); s != want {
+	sorted := func(s string) string {
+		lines := strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+		slices.Sort(lines)
+		return strings.Join(lines, "\n")
+	}
+	if s := saidFacts(got); sorted(s) != sorted(want) {
 		t.Errorf("%s:\n%swant:\n%s", name, s, want)
 	}
 }
@@ -276,12 +284,23 @@ func TestATransitCountsTheFirstDepartureAndTheLastArrival(t *testing.T) {
 	sameFacts(t, "6 of 18 flew both legs", onlyCodes(c.facts(), evtapi.Departed, evtapi.Arrived), `DEPARTED ACTUAL @20 6/18 "KE1/01DEC" <execution T-1> [execution T-1 carrier evidence 1]
 ARRIVED ACTUAL @44 6/18 "KE2/02DEC" <execution T-1> [execution T-1 carrier evidence 4]
 `)
+	// PHY counts a house's pieces departed and arrived once, on the first flight that reports them: in a transit the
+	// house's departure and arrival follow its load's facts, on the leg that counts
 	house := houseOnLoads("SH-A", phyapi.PhysicalLoadEvidence{ReceivedPacks: 6, Tenders: []phyapi.TenderEvidence{{ExecutionID: "T-1", ConsolidationID: "C-1",
 		State: phyapi.ExecutionClosed, Lines: loadLines("SH-A", 6), CarrierEvidence: x.CarrierEvidence,
-		Flights: []phyapi.FlightPieces{{Transport: "KE1/01DEC", Departed: 6, Arrived: 6}, {Transport: "KE2/02DEC", Departed: 6, Arrived: 6}}}}}, 6)
-	sameFacts(t, "the house on both legs", onlyCodes(house.factsOf("C-1", c), evtapi.Departed, evtapi.Arrived), `DEPARTED ACTUAL @20 6/6 "KE1/01DEC" <execution T-1> [execution T-1 on KE1/01DEC]
-ARRIVED ACTUAL @44 6/6 "KE2/02DEC" <execution T-1> [execution T-1 on KE2/02DEC]
+		Flights: []phyapi.FlightPieces{{Transport: "KE1/01DEC", Departed: 6, Arrived: 6}}}}}, 6)
+	sameFacts(t, "the house on both legs", onlyCodes(house.factsOf("C-1", c), evtapi.Departed, evtapi.Arrived), `DEPARTED ACTUAL @20 6/6 "KE1/01DEC" <execution T-1> [execution T-1 carrier evidence 1]
+ARRIVED ACTUAL @44 6/6 "KE2/02DEC" <execution T-1> [execution T-1 carrier evidence 4]
 `)
+	// the same reports with no booking that names the legs: every report counts, but the load is there once for each
+	// milestone, by the earliest report (the transit point's arrival; the per-leg version will carry the place)
+	unbooked := consolidationRead{planned: 18, loads: loadsOf([]phyapi.LoadExecution{x, ground}, nil, nil)}
+	sameFacts(t, "no booking", onlyCodes(unbooked.facts(), evtapi.Departed, evtapi.Arrived), `DEPARTED ACTUAL @20 6/18 "KE1/01DEC" <execution T-1> [execution T-1 carrier evidence 1]
+ARRIVED ACTUAL @23 6/18 "KE1/01DEC" <execution T-1> [execution T-1 carrier evidence 2]
+`)
+	if !onLeg("MU0587/01DEC", "MU587") || !onLeg("mu587", "MU0587") || onLeg("MU5870", "MU587") || onLeg("MU58", "MU587") {
+		t.Error("a flight number with or without its leading zero is one flight; another number is another")
+	}
 }
 
 // A booking confirmed at hour 2 on MU587, changed at hour 9 to MU589: confirmed at hour 2; planned by the first
@@ -388,9 +407,18 @@ DEPARTED ACTUAL @200 6/6 "EVER GLORY 044W" <unit 2> [movement OM-1 carrier fact 
 		`LOADED_ON_BOARD ACTUAL @48 18/30 "EVER GIVEN/012E" <unit 1> [execution S-1 carrier evidence 1]
 LOADED_ON_BOARD ACTUAL @49 18/30 "EVER GIVEN/012E" <unit 1> [container MSKU1111111 event 6 LOADED_ON_BOARD; movement OM-1 carrier fact 1 LOADED_ON_BOARD MSKU1111111]
 `)
-	// a container PHY has no stuffing of: gated in, without pieces
+	// the first box reported by PHY on a feeder too, which the booking does not name: the box is there once
+	executions[0].CarrierEvidence = []phyapi.CarrierEvidence{carrier(1, phyapi.CarrierDeparted, "", "FEEDER 7", 18, 52), carrier(2, phyapi.CarrierDeparted, "", "EVER GIVEN/012E", 18, 56)}
+	movements[0].CarrierFacts = []seaapi.OceanCarrierFact{{FactNo: 3, Kind: seaapi.CarrierDeparted, ContainerNumber: "MSKU1111111", Vessel: "EVER GIVEN", Voyage: "012E", OccurredAt: evtHour(55)}}
+	sameFacts(t, "one box on a feeder and on the vessel", onlyCodes(read().facts(), evtapi.Departed), `DEPARTED ACTUAL @52 18/30 "FEEDER 7" <unit 1> [execution S-1 carrier evidence 1]
+DEPARTED ACTUAL @55 18/30 "EVER GIVEN/012E" <unit 1> [movement OM-1 carrier fact 3 DEPARTED MSKU1111111]
+`)
+	// a container PHY has no stuffing of, in a consolidation with no pieces known at all: gated in, without pieces
 	sameFacts(t, "no stuffing", onlyCodes((consolidationRead{loads: loadsOf(nil, movements, nil)}).facts(), evtapi.GatedIn),
 		"GATED_IN ACTUAL @46 0/0 \"\" <> [container MSKU1111111 event 5 GATE_IN_TERMINAL]\n")
+	if got := onlyCodes((consolidationRead{planned: 30, loads: loadsOf(nil, movements, nil)}).facts(), evtapi.GatedIn); len(got) != 0 {
+		t.Errorf("a container PHY has no stuffing of, beside planned pieces: %s", saidFacts(got))
+	}
 	if got := oceanFacts(nil); len(got) != 0 {
 		t.Errorf("no movement: %+v", got)
 	}

@@ -171,10 +171,10 @@ func Supersede(old Recorded, s Subject, newID string, correction *Recorded, reas
 }
 
 // SameFact reports whether two records are of one fact: the same subject, milestone, classifier, document and event
-// time, however often it is entered. A correction is another fact than the evidence it corrects, whatever it states.
+// time, however often it is entered, as evidence of its own or as the correction of other evidence.
 func (r Recorded) SameFact(o Recorded) bool {
 	return r.SubjectKind == o.SubjectKind && r.SubjectID == o.SubjectID && r.Code == o.Code && r.Classifier == o.Classifier &&
-		r.Document.Source == o.Document.Source && r.Document.Reference == o.Document.Reference && r.EventAt.Equal(o.EventAt) && r.Supersedes == o.Supersedes
+		r.Document.Source == o.Document.Source && r.Document.Reference == o.Document.Reference && r.EventAt.Equal(o.EventAt)
 }
 
 // StatesAs reports whether two records of one fact state the same of it: the pieces, the transport, the place and

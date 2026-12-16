@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -59,7 +60,9 @@ import (
 // A load's fact counts for a shipment on it when it covers the whole load, or names the shipment (the airline's RCS of
 // a house); where it covers a part and names nobody (8 of a tender's 10 pieces accepted), nobody says whose pieces
 // those are, and the shipment's own milestone waits. A flight's departure and arrival are the exception: PHY
-// attributes the pieces of each flight to the houses, and that count is used.
+// attributes the pieces of each flight to the houses, and that count is used; in a transit, where PHY counts a
+// house's pieces once, on the first flight, they follow the load's facts like the others. Of one milestone a load
+// counts its pieces once, however many flights or voyages report it.
 //
 // Of a shipment besides:
 //
@@ -472,10 +475,13 @@ func alphanumeric(s string) string {
 	}, s)
 }
 
+var flightZeros = regexp.MustCompile(`^([A-Z][A-Z0-9]|[0-9][A-Z])0+([1-9])`)
+
 // onLeg reports whether a carrier's report names the leg: the leg's flight alone or followed by its date ("MU587",
-// "MU587/01DEC"), or its vessel and voyage however they are spaced.
+// "MU0587", "MU587/01DEC"), or its vessel and voyage however they are spaced.
 func onLeg(transport, leg string) bool {
 	t, l := strings.ToUpper(strings.TrimSpace(transport)), strings.ToUpper(strings.TrimSpace(leg))
+	t, l = flightZeros.ReplaceAllString(t, "$1$2"), flightZeros.ReplaceAllString(l, "$1$2")
 	if l == "" || t == "" {
 		return false
 	}
@@ -486,6 +492,11 @@ func onLeg(transport, leg string) bool {
 		}
 	}
 	return alphanumeric(t) == alphanumeric(l)
+}
+
+// transit reports whether a line of the capacity in force has more than one leg.
+func (l legs) transit() bool {
+	return slices.ContainsFunc(l, func(line []string) bool { return len(line) > 1 })
 }
 
 // counts reports whether a carrier's report of the milestone on the flight or voyage counts for it: an arrival on a
@@ -749,7 +760,9 @@ func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement
 					voyages = append(voyages, g.transport)
 				}
 			}
-			if len(voyages) == 1 {
+			if alike := slices.IndexFunc(voyages, func(v string) bool { return alphanumeric(v) == alphanumeric(f.transport) }); alike >= 0 {
+				l.facts[i].transport = voyages[alike]
+			} else if len(voyages) == 1 {
 				l.facts[i].transport = voyages[0]
 			}
 		}
@@ -767,9 +780,31 @@ func (f loadFact) fact(l *load, pieces, total int64) evtapi.Fact {
 	return out
 }
 
+// counted makes the facts of a load for a subject: count says how many of the subject's pieces a fact is of; of one
+// milestone a context's facts of the load count limit pieces at most, the earliest first (a load reported on two
+// flights or voyages is not there twice).
+func (l *load) counted(limit, total int64, count func(loadFact) int64) []evtapi.Fact {
+	facts := slices.Clone(l.facts)
+	slices.SortStableFunc(facts, func(a, b loadFact) int { return a.at.Compare(b.at) })
+	type said struct{ code, source string }
+	left := map[said]int64{}
+	var out []evtapi.Fact
+	for _, f := range facts {
+		k := said{f.code, f.source}
+		if _, seen := left[k]; !seen {
+			left[k] = limit
+		}
+		n := min(count(f), left[k])
+		if left[k] -= n; n > 0 {
+			out = append(out, f.fact(l, n, total))
+		}
+	}
+	return out
+}
+
 // facts are a consolidation's milestones of its loads: of each load's fact the pieces it covers, of the planned pieces
-// of the houses in the consolidation, or of the live pieces on its loads when those are more. A fact of a container
-// PHY counts no pieces on (gated in before PHY has a stuffing of it) says the milestone without pieces.
+// of the houses in the consolidation, or of the live pieces on its loads when those are more. Where no pieces are
+// known at all (nothing planned, nothing loaded), SEA's fact of a container says the milestone without pieces.
 func (c consolidationRead) facts() []evtapi.Fact {
 	var live int64
 	for _, l := range c.loads {
@@ -778,11 +813,9 @@ func (c consolidationRead) facts() []evtapi.Fact {
 	total := max(c.planned, live)
 	var out []evtapi.Fact
 	for _, l := range c.loads {
+		out = append(out, l.counted(l.live, total, func(f loadFact) int64 { return f.pieces })...)
 		for _, f := range l.facts {
-			switch n := min(f.pieces, l.live); {
-			case n > 0:
-				out = append(out, f.fact(l, n, total))
-			case l.live == 0 && f.source == sourceSEA:
+			if total == 0 && f.source == sourceSEA {
 				out = append(out, f.fact(l, 0, 0))
 			}
 		}
@@ -842,32 +875,34 @@ func livePacks(lines []phyapi.LoadLine) (n int64) {
 	return n
 }
 
-// factsOf are the shipment's milestones of the loads its pieces are on, in a consolidation as read: PHY's count of
-// its pieces on each flight or voyage, where the leg counts; of the other facts of those loads, its pieces on the
-// load when the fact covers the load whole, the pieces the carrier named it for when it covers a part, and nothing
-// when a part names nobody.
+// factsOf are the shipment's milestones of the loads its pieces are on, in a consolidation as read. Of a load's fact:
+// its pieces on the load when the fact covers the load whole, the pieces the carrier named it for when it covers a
+// part, and nothing when a part names nobody. A flight's departure and arrival are PHY's own count of its pieces on
+// each flight; but PHY counts a house's pieces departed and arrived once, on the first flight that reports them, so
+// in a transit (a line of the capacity in force has more than one leg) they are taken from the load's facts like the
+// others, on the leg that counts.
 func (h onLoads) factsOf(consolidation string, c consolidationRead) []evtapi.Fact {
 	var out []evtapi.Fact
-	on := legsOf(c.bookings)
+	transit := legsOf(c.bookings).transit()
 	for i, f := range h.flights[consolidation] {
-		if !f.at.IsZero() && on.counts(f.code, f.transport) {
+		if !f.at.IsZero() && !transit {
 			out = append(out, f.fact(&load{key: h.keys[consolidation][i]}, f.pieces, h.total))
 		}
 	}
 	mine := h.pieces[consolidation]
 	for _, l := range c.loads {
-		for _, f := range l.facts {
-			if mine[l.key] <= 0 || (f.source == sourcePHY && (f.code == evtapi.Departed || f.code == evtapi.Arrived)) {
-				continue
-			}
-			n := mine[l.key]
-			if !f.whole && f.pieces < l.live {
-				n = min(f.houses[h.shipment], n)
-			}
-			if n > 0 {
-				out = append(out, f.fact(l, n, h.total))
-			}
+		if mine[l.key] <= 0 {
+			continue
 		}
+		out = append(out, l.counted(mine[l.key], h.total, func(f loadFact) int64 {
+			switch {
+			case f.source == sourcePHY && (f.code == evtapi.Departed || f.code == evtapi.Arrived) && !transit:
+				return 0
+			case !f.whole && f.pieces < l.live:
+				return f.houses[h.shipment]
+			}
+			return mine[l.key]
+		})...)
 	}
 	return out
 }

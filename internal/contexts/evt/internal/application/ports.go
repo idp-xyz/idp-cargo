@@ -29,6 +29,7 @@ var (
 	ErrNoTemplate          = errors.New("evt application: EVT_NO_TEMPLATE: no milestone template for the subject's transport mode")
 	ErrRecordedBefore      = errors.New("evt application: EVT_EVIDENCE_RECORDED_BEFORE: the same fact was recorded before and corrected since: the correction stands")
 	ErrDuplicateID         = errors.New("evt application: the evidence id is taken")
+	ErrRecordedAlready     = errors.New("evt application: EVT_EVIDENCE_RECORDED_ALREADY: the fact as corrected is recorded already")
 	ErrRecordedOtherwise   = errors.New("evt application: EVT_EVIDENCE_RECORDED_OTHERWISE: the same fact is recorded already and states something else; correct that evidence")
 	ErrWrittenMeanwhile    = errors.New("evt application: another command wrote the same meanwhile; send the command again to be answered with it")
 )
@@ -276,8 +277,8 @@ func (d Deps) Record(ctx context.Context, c api.RecordEvidence) (Receipt, error)
 				return "", nil, fmt.Errorf("%w: evidence %s (%s)", ErrRecordedBefore, b.ID, b.SupersedeReason)
 			}
 		}
-		for _, b := range before { // recorded anew: it follows the last of them
-			if !followed[b.ID] {
+		for _, b := range before { // recorded anew: it follows the last record of the fact that was evidence of its own
+			if !followed[b.ID] && b.Supersedes == "" {
 				rec.Rerecords = b.ID
 			}
 		}
@@ -330,6 +331,16 @@ func (d Deps) Supersede(ctx context.Context, c api.SupersedeEvidence) (Receipt, 
 	return d.commit(ctx, s, c.CommandID, hash, func(txCtx context.Context) (string, []Event, error) {
 		result := old.ID
 		if rec != nil {
+			// a correction that states what other evidence already says would leave the fact recorded twice
+			stating, err := d.Evidence.Stating(txCtx, *rec)
+			if err != nil {
+				return "", nil, err
+			}
+			for _, b := range stating {
+				if b.Stands() && b.ID != old.ID {
+					return "", nil, fmt.Errorf("%w: evidence %s; retract %s instead", ErrRecordedAlready, b.ID, old.ID)
+				}
+			}
 			rec.EnteredAt = now
 			if err := d.Evidence.Insert(txCtx, *rec); err != nil {
 				return "", nil, err

@@ -99,38 +99,61 @@ func eventOf(i Item) event {
 // source is who says it: a context, or the source an operator's document names.
 type source struct{ origin, name string }
 
-// pieces adds up what actual evidence says of pieces. Of one event each source counts once, with the most it states,
-// and the event counts the most any source states; events add up, to the total at most, which is the largest stated.
-// stated is false when no evidence states pieces: the milestone is then whole. disagree says two sources state
-// different pieces of the same total for one event.
+// pieces adds up what actual evidence says of pieces. Evidence that names its part (a load, a recorded delivery) is
+// of that part: a source's counts of it on its flights or voyages add up (8 of a tender on one flight, 2 on the next),
+// and the part counts the most any source says of it. Evidence that names no part is of its flight or voyage, or of
+// the time it happened, each source once with the most it states. Parts add up, to the total at most, which is the
+// largest stated. Evidence that states no pieces beside evidence that does says the milestone whole (a final proof of
+// delivery after one of 4 of 6). stated is false when no evidence states pieces: the milestone is then whole. disagree
+// says two sources state different pieces of the same total for one part.
 func pieces(actual []Item) (got, total int64, stated, disagree bool) {
-	type count struct{ pieces, total int64 }
-	said := map[event]map[source]count{}
+	type count struct {
+		on    map[string]int64 // by flight or voyage
+		total int64
+	}
+	said := map[event]map[source]*count{}
+	whole := false
 	for _, i := range actual {
 		if i.TotalPieces == 0 {
+			whole = true
 			continue
 		}
 		stated = true
 		total = max(total, i.TotalPieces)
 		k, s := eventOf(i), source{i.Origin, i.Source}
+		if i.Part != "" {
+			k.transport = ""
+		}
 		if said[k] == nil {
-			said[k] = map[source]count{}
+			said[k] = map[source]*count{}
 		}
-		if c, seen := said[k][s]; !seen || i.Pieces > c.pieces || (i.Pieces == c.pieces && i.TotalPieces > c.total) {
-			said[k][s] = count{i.Pieces, i.TotalPieces}
+		c := said[k][s]
+		if c == nil {
+			c = &count{on: map[string]int64{}}
+			said[k][s] = c
 		}
+		c.on[i.Transport], c.total = max(c.on[i.Transport], i.Pieces), max(c.total, i.TotalPieces)
 	}
 	for _, sources := range said {
 		var most int64
+		sums := map[source]int64{}
 		for s, c := range sources {
-			most = max(most, c.pieces)
+			for _, n := range c.on {
+				sums[s] += n
+			}
+			most = max(most, sums[s])
+		}
+		for s, c := range sources {
 			for o, d := range sources {
-				if s != o && c.total == d.total && c.pieces != d.pieces {
+				if s != o && c.total == d.total && sums[s] != sums[o] {
 					disagree = true
 				}
 			}
 		}
 		got += most
+	}
+	if stated && whole {
+		got = total
 	}
 	return min(got, total), total, stated, disagree
 }

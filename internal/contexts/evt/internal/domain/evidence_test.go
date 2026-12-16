@@ -86,11 +86,11 @@ func TestRecordedEvidence(t *testing.T) {
 	if err != nil || !four.SameFact(six) || four.StatesAs(six) || !four.Stands() {
 		t.Fatalf("4 of 6 and 6 of 6 by one document: %+v %+v %v", four, six, err)
 	}
-	// a correction is another fact than the evidence it corrects
+	// a correction that states what other evidence states is of the same fact
 	fix := six
 	fix.Supersedes = "E-1"
-	if six.SameFact(fix) {
-		t.Fatal("a correction that states the same is the same fact")
+	if !six.SameFact(fix) {
+		t.Fatal("a correction that states the same is another fact")
 	}
 }
 
