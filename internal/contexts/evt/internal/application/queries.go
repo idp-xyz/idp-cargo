@@ -91,10 +91,11 @@ func (q Queries) ShipmentMilestones(ctx context.Context, tenant, id string) (api
 			}
 			facts[a.ConsolidationID] = append(rec, items(c.Facts)...)
 		}
-		consols = append(consols, evt.InConsolidation{ID: a.ConsolidationID, From: a.From.UTC(), Until: a.Until.UTC(), Items: facts[a.ConsolidationID]})
+		consols = append(consols, evt.InConsolidation{ID: a.ConsolidationID, From: a.From.UTC(), Until: a.Until.UTC(), Loaded: a.Loaded,
+			Items: facts[a.ConsolidationID]})
 	}
 	return api.MilestoneView{TenantID: tenant, SubjectKind: api.SubjectShipment, SubjectID: id, Template: t.ID, Mode: f.Mode, ServiceScope: f.ServiceScope,
-		Milestones: evt.ProjectShipment(t, f.ServiceScope, own, consols)}, nil
+		Milestones: evt.ProjectShipment(t, f.ServiceScope, f.Counted, own, consols)}, nil
 }
 
 // ConsolidationMilestones is a consolidation's view.

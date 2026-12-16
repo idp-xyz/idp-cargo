@@ -13,6 +13,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/contexts/com"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc"
+	"go.idp.xyz/idp-cargo/internal/contexts/evt"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin"
 	"go.idp.xyz/idp-cargo/internal/contexts/ful"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
@@ -32,13 +33,13 @@ import (
 
 // apiRegistrars are the registrars the API serves, in the order they register.
 func apiRegistrars(r *rate.Module, s *sea.Module, f *fin.Module, o *org.Module, c *com.Module, u *ful.Module, y *phy.Module,
-	b *book.Module, a *air.Module, d *doc.Module, onboarding *Onboarding, oneStep *OneStep, workbench *Workbench) []transport.Registrar {
-	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, platformRoutes{onboarding}, oneStepRoutes{oneStep}, workbenchRoutes{workbench}}
+	b *book.Module, a *air.Module, d *doc.Module, e *evt.Module, onboarding *Onboarding, oneStep *OneStep, workbench *Workbench) []transport.Registrar {
+	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, e, platformRoutes{onboarding}, oneStepRoutes{oneStep}, workbenchRoutes{workbench}}
 }
 
 // APIRoutes answers the API's route table.
 func APIRoutes() []httpapi.Op {
-	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)...)
+	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)...)
 }
 
 // platformRoutes are the routes of what only the platform composes: a customer's onboarding, which ORG records and FIN
@@ -184,7 +185,7 @@ var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauth
 	Conflict: orgapi.ErrConflict, IdempotencyConflict: orgapi.ErrIdempotencyConflict, Rejected: orgapi.ErrRejected}
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes.
-const APIVersion = "2.142"
+const APIVersion = "2.143"
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {

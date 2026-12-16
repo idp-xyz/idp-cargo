@@ -88,6 +88,7 @@ func Register(r *httpapi.Routes, s Service) {
 	// load executions: stuffing a container, building a ULD
 	httpapi.Command(r, k, created(cmd("/v1/load-executions", "OpenLoadExecution", "Open a stuffing or build-up of a load unit")), s.OpenLoadExecution)
 	httpapi.Query(r, k, read(x, "GetLoadExecution", "A load execution: its lines, holds, seal and evidence"), s.GetLoadExecution)
+	httpapi.Query(r, k, read("/v1/load-executions", "ListLoadExecutions", "The load executions of a consolidation (V2.143)"), s.ListLoadExecutions)
 	httpapi.Command(r, k, cmd(x+"/start", "StartLoading", "Start loading"), s.StartLoading)
 	httpapi.Command(r, k, cmd(x+"/loaded", "RecordCargoLoaded", "Record packs of a lot loaded"), s.RecordCargoLoaded)
 	httpapi.Command(r, k, cmd(x+"/unloaded", "RecordCargoUnloaded", "Record packs of a line unloaded"), s.RecordCargoUnloaded)

@@ -104,8 +104,12 @@ type CarrierBooking struct {
 	Request               RequestVersion
 	// RequestInForce (V2.136; the owner's eighteenth decision) is the request the capacity in force answers, whose route is
 	// the booking's route in force; before any capacity, the latest request. Request is the latest, answered or not.
-	RequestInForce       RequestVersion
-	Capacity             CapacityVersion // zero before confirmation
+	RequestInForce RequestVersion
+	Capacity       CapacityVersion // zero before confirmation
+	// CapacityHistory is every capacity version the carrier granted, in order, the one in force last (since V2.143,
+	// for the milestones): each with its lines and legs and the times of the answer that wrote it. Version 1 is the
+	// schedule first confirmed.
+	CapacityHistory      []CapacityVersion `json:",omitempty"`
 	SupersededCapacity   []int
 	References           []CarrierReference // live ones
 	MAWBNumber           string             // the live MAWB_NUMBER reference of an AIR_CONSOL booking

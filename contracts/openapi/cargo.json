@@ -1043,6 +1043,12 @@
           "capacity": {
             "$ref": "#/components/schemas/book.CapacityVersion"
           },
+          "capacity_history": {
+            "items": {
+              "$ref": "#/components/schemas/book.CapacityVersion"
+            },
+            "type": "array"
+          },
           "carrier_awb_prefix": {
             "type": "string"
           },
@@ -1125,6 +1131,14 @@
       "book.CarrierReference": {
         "additionalProperties": false,
         "properties": {
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "stated_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "type": {
             "type": "string"
           },
@@ -3773,6 +3787,238 @@
           "version": {
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "evt.Correction": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/evt.Document"
+          },
+          "event_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "total_pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "transport": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "evt.Document": {
+        "additionalProperties": false,
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "evt.Evidence": {
+        "additionalProperties": false,
+        "properties": {
+          "by": {
+            "type": "string"
+          },
+          "classifier": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "consolidation_id": {
+            "type": "string"
+          },
+          "document_sha": {
+            "type": "string"
+          },
+          "event_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "evidence_id": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "retracted": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "supersede_reason": {
+            "type": "string"
+          },
+          "superseded_by": {
+            "type": "string"
+          },
+          "total_pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "transport": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "evt.Milestone": {
+        "additionalProperties": false,
+        "properties": {
+          "actual": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "code": {
+            "type": "string"
+          },
+          "conflict": {
+            "type": "boolean"
+          },
+          "derivation": {
+            "type": "string"
+          },
+          "enterable": {
+            "type": "boolean"
+          },
+          "estimated": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/evt.Evidence"
+            },
+            "type": "array"
+          },
+          "group": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "planned": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sequence": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "total_pieces": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "evt.MilestoneView": {
+        "additionalProperties": false,
+        "properties": {
+          "milestones": {
+            "items": {
+              "$ref": "#/components/schemas/evt.Milestone"
+            },
+            "type": "array"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "service_scope": {
+            "type": "string"
+          },
+          "subject_id": {
+            "type": "string"
+          },
+          "subject_kind": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "evt.Receipt": {
+        "additionalProperties": false,
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "evidence_id": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -8475,6 +8721,24 @@
         },
         "type": "object"
       },
+      "ful.PlanConfirmation": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "plan_version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "ful.PlannedPart": {
         "additionalProperties": false,
         "properties": {
@@ -8614,6 +8878,12 @@
       "ful.ShipmentPlanSnapshotV2": {
         "additionalProperties": false,
         "properties": {
+          "confirmations": {
+            "items": {
+              "$ref": "#/components/schemas/ful.PlanConfirmation"
+            },
+            "type": "array"
+          },
           "confirmed_version": {
             "format": "int64",
             "type": "integer"
@@ -13872,7 +14142,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.142"
+    "version": "2.143"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -19495,6 +19765,49 @@
         "x-permission": "phy:RemovePlannedLoadUnit"
       }
     },
+    "/v1/consolidations/{consolidation_id}/milestones": {
+      "get": {
+        "operationId": "evt.GetConsolidationMilestones",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "consolidation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.MilestoneView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A consolidation's milestones: planned, estimated and actual, with the evidence",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "GetConsolidationMilestones",
+        "x-permission": "evt:Read"
+      }
+    },
     "/v1/consolidations/{consolidation_id}/ocean-movement": {
       "get": {
         "operationId": "sea.FindOceanMovementByConsolidation",
@@ -22390,6 +22703,247 @@
         ],
         "x-calls": "RenderDocumentVersion",
         "x-permission": "doc:Read"
+      }
+    },
+    "/v1/evidence": {
+      "get": {
+        "operationId": "evt.ListEvidence",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "subject_kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "subject_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/evt.Evidence"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Everything recorded here of a subject, superseded evidence included",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "ListEvidence",
+        "x-permission": "evt:Read"
+      },
+      "post": {
+        "operationId": "evt.RecordEvidence",
+        "parameters": [
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "classifier": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "document": {
+                    "$ref": "#/components/schemas/evt.Document"
+                  },
+                  "event_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "evidence_id": {
+                    "type": "string"
+                  },
+                  "location": {
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "pieces": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "subject_id": {
+                    "type": "string"
+                  },
+                  "subject_kind": {
+                    "type": "string"
+                  },
+                  "total_pieces": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "transport": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.Receipt"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Record a fact of a shipment or a consolidation that no other part of the system holds, with its document",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "RecordEvidence",
+        "x-permission": "evt:RecordEvidence"
+      }
+    },
+    "/v1/evidence/{evidence_id}/supersession": {
+      "post": {
+        "operationId": "evt.SupersedeEvidence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evidence_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "correction": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/evt.Correction"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "new_id": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.Receipt"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Correct or retract recorded evidence, with the reason",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "SupersedeEvidence",
+        "x-permission": "evt:SupersedeEvidence"
       }
     },
     "/v1/fin/billing-profiles/{debtor_party_id}": {
@@ -30433,6 +30987,55 @@
       }
     },
     "/v1/load-executions": {
+      "get": {
+        "operationId": "phy.ListLoadExecutions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "consolidation_id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/phy.LoadExecution"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The load executions of a consolidation (V2.143)",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ListLoadExecutions",
+        "x-permission": "phy:Read"
+      },
       "post": {
         "operationId": "phy.OpenLoadExecution",
         "parameters": [
@@ -41373,6 +41976,49 @@
         ],
         "x-calls": "RecordVerifiedLoadEvidence",
         "x-permission": "ful:RecordVerifiedLoadEvidence"
+      }
+    },
+    "/v1/shipments/{shipment_id}/milestones": {
+      "get": {
+        "operationId": "evt.GetShipmentMilestones",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shipment_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.MilestoneView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A shipment's milestones: planned, estimated and actual, with the evidence",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "GetShipmentMilestones",
+        "x-permission": "evt:Read"
       }
     },
     "/v1/shipments/{shipment_id}/obligations": {

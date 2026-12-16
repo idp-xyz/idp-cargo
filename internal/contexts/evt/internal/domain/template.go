@@ -5,12 +5,14 @@ package domain
 import "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 
 // Entry is one milestone of a template. Level says whose it is: a consolidation's entry is inherited by the shipments
-// in it. Enterable says an operator may record evidence of it; DoorOrigin and DoorDestination restrict it to shipments
-// whose service starts or ends at a door.
+// in it. Physical says it happens to the consolidation's loads: a shipment inherits that it happened only while it
+// has pieces in them. Enterable says an operator may record evidence of it; DoorOrigin and DoorDestination restrict
+// it to shipments whose service starts or ends at a door.
 type Entry struct {
 	Code            string
 	Level           string
 	Group           string
+	Physical        bool
 	Enterable       bool
 	DoorOrigin      bool
 	DoorDestination bool
@@ -29,6 +31,13 @@ func ship(code string) Entry {
 func consol(code string) Entry {
 	return Entry{Code: code, Level: api.LevelConsolidation, Group: api.GroupTimeline}
 }
+
+// load is a consolidation's milestone that happens to its loads.
+func load(code string) Entry {
+	e := consol(code)
+	e.Physical = true
+	return e
+}
 func (e Entry) entered() Entry { e.Enterable = true; return e }
 func (e Entry) origin() Entry  { e.DoorOrigin = true; return e }
 func (e Entry) door() Entry    { e.DoorDestination = true; return e }
@@ -41,16 +50,16 @@ var (
 	// AirExportConsol is the air export consolidation's template.
 	AirExportConsol = Template{ID: api.TemplateAirExportConsol, Mode: api.ModeAir, Entries: []Entry{
 		ship(api.PickedUp).entered().origin(), ship(api.PlanConfirmed), consol(api.BookingConfirmed), ship(api.Received), ship(api.Screened),
-		ship(api.Attached), consol(api.BuiltUp), consol(api.HandedOver), consol(api.Accepted), consol(api.Manifested), consol(api.Departed),
-		consol(api.Arrived), consol(api.ReceivedFromFlight).entered(), ship(api.DestinationReleased).entered(), ship(api.ArrivalNotified).entered(),
+		ship(api.Attached), load(api.BuiltUp), load(api.HandedOver), load(api.Accepted), load(api.Manifested), load(api.Departed),
+		load(api.Arrived), load(api.ReceivedFromFlight).entered(), ship(api.DestinationReleased).entered(), ship(api.ArrivalNotified).entered(),
 		ship(api.Collected).entered(), ship(api.OutForDelivery).entered().door(), ship(api.Delivered).entered().door(),
 		ship(api.HouseDocumentIssued).document(), consol(api.MasterNumberAssigned).document(),
 	}}
 	// OceanLCLExport is the ocean LCL export's template.
 	OceanLCLExport = Template{ID: api.TemplateOceanLCLExport, Mode: api.ModeSea, Entries: []Entry{
 		ship(api.PickedUp).entered().origin(), ship(api.PlanConfirmed), consol(api.BookingConfirmed), ship(api.Received), ship(api.Attached),
-		consol(api.EmptyPickedUp).entered(), consol(api.Stuffed), consol(api.Sealed), consol(api.VGMSubmitted), consol(api.GatedIn).entered(),
-		consol(api.LoadedOnBoard), consol(api.Departed), consol(api.Arrived), consol(api.Devanned).entered(), ship(api.DestinationReleased).entered(),
+		consol(api.EmptyPickedUp), load(api.Stuffed), load(api.Sealed), load(api.VGMSubmitted), load(api.GatedIn),
+		load(api.LoadedOnBoard), load(api.Departed), load(api.Arrived), load(api.Devanned).entered(), ship(api.DestinationReleased).entered(),
 		ship(api.ArrivalNotified).entered(), ship(api.Collected).entered(), ship(api.OutForDelivery).entered().door(),
 		ship(api.Delivered).entered().door(), ship(api.HouseDocumentIssued).document(), consol(api.MasterNumberAssigned).document(),
 	}}

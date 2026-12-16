@@ -16,6 +16,8 @@ import (
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/evt"
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin"
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/ful"
@@ -111,6 +113,7 @@ var covered = []coverage{
 	}},
 	{context: "book", module: (*book.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[bookapi.Commands](), reflect.TypeFor[bookapi.Queries]()},
 		internal: map[string]string{"WithdrawMAWB": "the release of a booking from its master reaches it only (V2.129; 八.6d 1)"}},
+	{context: "evt", module: (*evt.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[evtapi.Commands](), reflect.TypeFor[evtapi.Queries]()}},
 	{context: "air", module: (*air.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[airapi.Commands](), reflect.TypeFor[airapi.Queries](),
 		reflect.TypeFor[airapi.ConsolidationMovementQueries](),
 		reflect.TypeFor[airapi.AirDocFactsQueries]()}},

@@ -57,11 +57,11 @@ const (
 	HandedOver           = "HANDED_OVER"            // air, consolidation: to the airline; PHY
 	Accepted             = "ACCEPTED"               // air, consolidation: RCS; PHY carrier evidence
 	Manifested           = "MANIFESTED"             // air, consolidation: MAN; PHY carrier evidence
-	EmptyPickedUp        = "EMPTY_PICKED_UP"        // sea, consolidation (recorded here)
+	EmptyPickedUp        = "EMPTY_PICKED_UP"        // sea, consolidation; SEA's container events
 	Stuffed              = "STUFFED"                // sea, consolidation; PHY
 	Sealed               = "SEALED"                 // sea, consolidation; PHY
 	VGMSubmitted         = "VGM_SUBMITTED"          // sea, consolidation; SEA
-	GatedIn              = "GATED_IN"               // sea, consolidation (recorded here)
+	GatedIn              = "GATED_IN"               // sea, consolidation; SEA's container events
 	LoadedOnBoard        = "LOADED_ON_BOARD"        // sea, consolidation; carrier evidence
 	Departed             = "DEPARTED"               // consolidation, by flight or voyage; carrier evidence
 	Arrived              = "ARRIVED"                // consolidation, by flight or voyage; carrier evidence
@@ -124,11 +124,14 @@ type Fact struct {
 	TotalPieces int64  `json:",omitempty"`
 }
 
-// Attachment is an interval during which a shipment was in a consolidation; Until is zero while it is.
+// Attachment is an interval during which a shipment was in a consolidation; Until is zero while it is. Loaded says the
+// shipment has pieces in a load of the consolidation now (a tender, a ULD, a container): what happens to the
+// consolidation's loads happens to a shipment with pieces in them, and to no other.
 type Attachment struct {
 	ConsolidationID string
 	From            time.Time
 	Until           time.Time `json:",omitzero"`
+	Loaded          bool
 }
 
 // ShipmentFacts is what the other contexts hold of a shipment.
@@ -139,6 +142,10 @@ type ShipmentFacts struct {
 	Packs        int64
 	Attachments  []Attachment
 	Facts        []Fact
+	// Counted are the milestones of a consolidation that the contexts count for this shipment itself (an air
+	// shipment's pieces departed and arrived, by flight): its own facts say how far it is, also when they say nothing
+	// yet, and the consolidation's evidence that it happened is not the shipment's.
+	Counted []string `json:",omitempty"`
 }
 
 // ConsolidationFacts is what the other contexts hold of a consolidation.

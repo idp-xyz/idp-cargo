@@ -883,8 +883,13 @@ func (b *Booking) ConfirmedAt() (time.Time, time.Time) {
 	if !ok {
 		return time.Time{}, time.Time{}
 	}
+	return b.AnsweredAt(c.Response)
+}
+
+// AnsweredAt returns the business and recording times of the response at a step; zero when the step is no response.
+func (b *Booking) AnsweredAt(step int) (time.Time, time.Time) {
 	for _, r := range b.state.Responses {
-		if r.Step == c.Response {
+		if r.Step == step {
 			return r.At, r.EnteredAt
 		}
 	}

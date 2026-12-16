@@ -157,6 +157,10 @@ const (
 type CarrierReference struct {
 	Type  string
 	Value string
+	// In a booking's view (since V2.143, for the milestones): the business time of the answer that first stated the
+	// reference, and when BOOK recorded that answer. Not read in a command.
+	StatedAt   time.Time `json:",omitzero"`
+	RecordedAt time.Time `json:",omitzero"`
 }
 
 // Answer is what the carrier said, as the operator records it: the channel, the evidence (required), the

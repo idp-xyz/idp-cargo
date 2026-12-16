@@ -86,6 +86,16 @@ type ShipmentPlanSnapshotV2 struct {
 	DestinationIATA string
 	LocationEdition string
 	EnteredAt       time.Time
+	// Confirmations are the plan's confirmations, in order (since V2.143, for the milestones): the plan version each
+	// confirmed, when (business time) and when FUL recorded it (T1).
+	Confirmations []PlanConfirmation `json:",omitempty"`
+}
+
+// PlanConfirmation is one confirmation of a shipment's plan.
+type PlanConfirmation struct {
+	PlanVersion int
+	ConfirmedAt time.Time
+	EnteredAt   time.Time
 }
 
 // GetShipmentPlanSnapshot asks for a shipment's current plan. TenantID must come from a verified

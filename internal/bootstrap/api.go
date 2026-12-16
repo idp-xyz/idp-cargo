@@ -45,7 +45,8 @@ func (c APIConfig) verifier() identity.HS256Verifier {
 // contact transfer register and onboardings, with the platform's onboarding commands (V2.106); COM's orders and FUL's
 // shipments (V2.107); PHY's consolidations, cargo lots and load executions (V2.107); BOOK's bookings and AIR's movements
 // (V2.108); DOC's transport documents, carrier documents and dispatches (V2.108); FIN's policy, jobs,
-// receivables, payables, credit and fapiao (V2.108).
+// receivables, payables, credit and fapiao (V2.108); EVT's evidence and milestones, with what the other contexts hold,
+// which the platform reads for it (V2.143).
 func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	switch {
 	case len(cfg.TokenKey) < 32 || cfg.TokenIssuer == "" || cfg.TokenAudience == "":
@@ -93,6 +94,15 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 		return nil, err
 	}
 	snapshots.Bind(doc)
+	// EVT reads what the other contexts hold of a shipment or a consolidation through the platform (V2.143)
+	sources, err := NewEVTSources(phy, ful, com, book, sea, doc)
+	if err != nil {
+		return nil, err
+	}
+	evt, err := p.EVT(sources, permissions{})
+	if err != nil {
+		return nil, err
+	}
 	onboarding, err := NewOnboarding(org, fin, sea)
 	if err != nil {
 		return nil, err
@@ -109,7 +119,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, onboarding, oneStep, workbench)...)
+	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, onboarding, oneStep, workbench)...)
 }
 
 // APIServer is an http.Server for the API's handler with Cargo's timeouts; its requests run under base.
@@ -245,6 +255,11 @@ func (permissions) AuthorizeAirAction(ctx context.Context, tenant, actor, action
 
 func (permissions) AuthorizeBookingAction(ctx context.Context, tenant, actor, action, _ string) error {
 	return identity.Authorize(ctx, "book", tenant, actor, action)
+}
+
+// AuthorizeEvidenceAction covers EVT's commands (V2.143): "evt:RecordEvidence" and "evt:SupersedeEvidence".
+func (permissions) AuthorizeEvidenceAction(ctx context.Context, tenant, actor, action, _, _ string) error {
+	return identity.Authorize(ctx, "evt", tenant, actor, action)
 }
 
 // AuthorizeSeaAction covers SEA's commands and the two reads SEA itself authorizes: a VGM signatory's name

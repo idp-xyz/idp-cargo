@@ -304,6 +304,19 @@ func (m *Module) GetLoadExecution(ctx context.Context, q api.GetLoadExecution) (
 	return executionView(r), nil
 }
 
+// ListLoadExecutions answers a consolidation's load executions, by execution id (V2.143).
+func (m *Module) ListLoadExecutions(ctx context.Context, q api.ListLoadExecutions) ([]api.LoadExecution, error) {
+	list, err := m.reads(q.TenantID).ExecutionsOf(ctx, domain.TenantID(q.TenantID), domain.ConsolidationID(q.ConsolidationID))
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.LoadExecution, 0, len(list))
+	for _, r := range list {
+		out = append(out, executionView(r))
+	}
+	return out, nil
+}
+
 func (m *Module) ListOpenDiscrepancies(ctx context.Context, q api.ListOpenDiscrepancies) ([]api.OpenDiscrepancy, error) {
 	list, err := m.reads(q.TenantID).OpenDiscrepancies(ctx, domain.TenantID(q.TenantID), application.DiscrepancyFilter{
 		ConsolidationID: domain.ConsolidationID(q.ConsolidationID), ShipmentID: domain.ShipmentID(q.ShipmentID), Limit: q.Limit})

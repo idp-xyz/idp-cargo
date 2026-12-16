@@ -1016,6 +1016,13 @@ type GetLoadExecution struct {
 	ExecutionID string
 }
 
+// ListLoadExecutions asks for the load executions of a consolidation (since V2.143), cancelled ones included, by
+// execution id. A consolidation with none, or one PHY does not know, yields none.
+type ListLoadExecutions struct {
+	TenantID        string
+	ConsolidationID string
+}
+
 // ListOpenDiscrepancies asks for open discrepancies of cargo lots and load executions, as a work list: of one
 // consolidation (its executions and the lots of its live houses), of one shipment (since V2.132 with an offload the
 // carrier reported for the master of an execution that carries it, which names no house), or of the tenant. Limit is 1
@@ -1162,6 +1169,7 @@ type PhysicalQueries interface {
 	GetCargoLot(ctx context.Context, q GetCargoLot) (CargoLot, error)
 	ListShipmentCargoLots(ctx context.Context, q ListShipmentCargoLots) ([]CargoLot, error) // V2.128
 	GetLoadExecution(ctx context.Context, q GetLoadExecution) (LoadExecution, error)
+	ListLoadExecutions(ctx context.Context, q ListLoadExecutions) ([]LoadExecution, error) // V2.143
 	ListOpenDiscrepancies(ctx context.Context, q ListOpenDiscrepancies) ([]OpenDiscrepancy, error)
 }
 
