@@ -333,6 +333,12 @@ func (d Deps) Supersede(ctx context.Context, c api.SupersedeEvidence) (Receipt, 
 	sup.EnteredAt = now
 	return d.commit(ctx, s, c.CommandID, hash, func(txCtx context.Context) (string, []Event, error) {
 		result := old.ID
+		// the evidence as it is now: another command may have superseded it since it was read
+		if current, found, err := d.Evidence.Get(txCtx, c.TenantID, old.ID); err != nil {
+			return "", nil, err
+		} else if !found || !current.Stands() {
+			return "", nil, fmt.Errorf("%w: %s", evt.ErrSuperseded, old.ID)
+		}
 		if rec != nil {
 			// a correction that states what other evidence already says would leave the fact recorded twice
 			stating, err := d.Evidence.Stating(txCtx, *rec)
@@ -340,7 +346,10 @@ func (d Deps) Supersede(ctx context.Context, c api.SupersedeEvidence) (Receipt, 
 				return "", nil, err
 			}
 			for _, b := range stating {
-				if b.Stands() && b.ID != old.ID {
+				switch {
+				case b.Supersedes == old.ID: // another command corrected the evidence meanwhile, committing after the read above
+					return "", nil, fmt.Errorf("%w: %s", evt.ErrSuperseded, old.ID)
+				case b.Stands() && b.ID != old.ID:
 					return "", nil, fmt.Errorf("%w: evidence %s; retract %s instead", ErrRecordedAlready, b.ID, old.ID)
 				}
 			}
