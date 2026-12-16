@@ -138,6 +138,23 @@ func TestWhileALotHasReceivedSinceItsMeasurementNothingIsDividedByIt(t *testing.
 		dst.ReceivedSinceMeasured() || len(lot.State().Measurements) != 1 {
 		t.Fatalf("the new lot's measure is the weighing: %+v; the source's measurements %+v", ms, lot.State().Measurements)
 	}
+	// the re-check's N2: the source, emptied, has no measure in force; cartons received after are of a lot not measured,
+	// and part of them moves weighed as from any lot never measured
+	if err = lot.Receive(cartons(4, ConditionGood, at.Add(time.Hour)), "ops", at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, measured := lot.Measured(); measured || lot.ReceivedSinceMeasured() {
+		t.Fatalf("a lot emptied by a transfer and received again: measured %v, received since its measurement %v; want neither", measured,
+			lot.ReceivedSinceMeasured())
+	}
+	later := at.Add(2 * time.Hour)
+	two := scale(100, later)
+	r := moving(2, &two, later)
+	r.ToLotID, r.Intent.ShipmentID, r.Operation = "L-3", "SH-1C", TransferOperation{ID: "OP-2", Shipment: "SH-1", NewShipment: "SH-1C", Lot: "L-1"}
+	r.SourceIntent.Scope.Packs = 6
+	if _, err = TransferPacks(lot, r, LotLoad{}, "ops", later); err != nil {
+		t.Fatalf("2 of the 4 cartons received by the emptied lot moved, weighed: %v", err)
+	}
 	// a line on board keeps what it carries
 	lot = received()
 	x := stuffedWith(t, "X-1", 1, []LoadLine{shareLine("L-1", 2, 200, 0), ownLine("L-1", 2, 150, cm3(0))})

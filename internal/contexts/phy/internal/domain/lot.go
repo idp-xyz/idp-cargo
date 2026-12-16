@@ -625,11 +625,12 @@ func (l *CargoLot) LatestMeasurementNo() int {
 
 // ReceivedSinceMeasured reports whether the lot received packs after its latest measurement (V2.142; the owner's
 // twenty-fourth decision), by the order the two were recorded in, not by their business times: its measure is then of
-// fewer packs than it holds, and no pack is loaded by share of it until the lot is measured again. A lot never measured
-// answers false (it has no measure to share).
+// fewer packs than it holds, and no pack is loaded by share of it until the lot is measured again. A lot with no measure
+// in force (never measured, or emptied by a transfer of all it held since) answers false: it has no measure to share
+// (the re-check of V2.142's review, N2).
 func (l *CargoLot) ReceivedSinceMeasured() bool {
-	n := len(l.state.Measurements)
-	return n > 0 && l.state.Measurements[n-1].ReceiptLines < len(l.state.Lines)
+	m, ok := l.Measured()
+	return ok && m.ReceiptLines < len(l.state.Lines)
 }
 
 // emptiedAfter is the latest measurement version a transfer taking all the lot held left behind; 0 when none did.

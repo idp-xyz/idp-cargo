@@ -156,6 +156,12 @@ func TestTheDatabaseRulesOfAMeasurementAndItsReceiptLines(t *testing.T) {
 	accepted("a line weighed for itself, the line on board left as it is", line("X-2", 1, "MEASURED", "NULL"))
 	f.refused(t, "an allotment by a measure older than the lot's latest receipt", "23514", "load_line_allotment_of_measurement",
 		line("X-2", 1, "MEASURED", "NULL"), strings.Replace(allot(1, 1, 150), "'MEASUREMENT'", "'WEIGHED_LINE'", 1))
+	// the re-check's N1: a measurement and the line's share of it, then a receipt line in the same transaction, which
+	// would leave the allotment unchecked and the lot measured before its latest receipt
+	f.refused(t, "an allotment in a transaction that ends with a receipt after the measurement", "23514", "load_line_allotment_of_measurement",
+		measure(2, 660, "2"), allot(1, 2, 165), `INSERT INTO cargo_phy.receipt_line (tenant_id,lot_id,line_no,packs,package_type,condition,
+            evidence_source,evidence_reference,evidence_occurred_at,received_by,received_at,entered_at) VALUES ($1,'L-M',3,1,'CT','GOOD','WMS','RAW',
+            now(),'ops-1',now(),now())`)
 	f.refused(t, "a measurement of no receipt line", "23514", "", measure(2, 660, "0"))
 }
 

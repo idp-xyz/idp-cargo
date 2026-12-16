@@ -133,6 +133,13 @@ BEGIN
   -- while the lot has received packs after its latest measurement, its measure is not of what it holds: nothing is
   -- divided by it, and the lines keep what they carry until it is measured again (V2.142)
   IF cargo_phy.lot_measure_stale(NEW.tenant_id, lot) THEN
+    -- nor is an allotment left by a transaction that ends so (written while the lot was measured, a receipt after it)
+    IF EXISTS (SELECT 1 FROM cargo_phy.load_line_allotment a JOIN cargo_phy.load_line l ON l.tenant_id = a.tenant_id
+         AND l.execution_id = a.execution_id AND l.line_no = a.line_no
+         WHERE l.tenant_id = NEW.tenant_id AND l.lot_id = lot AND a.xmin = pg_current_xact_id()::xid) THEN
+      RAISE EXCEPTION 'cargo_phy: an allotment of a line of lot %/% is written in a transaction that leaves the lot measured before its latest '
+        'receipt', NEW.tenant_id, lot USING ERRCODE = 'check_violation', CONSTRAINT = 'load_line_allotment_of_measurement';
+    END IF;
     RETURN NULL;
   END IF;
   SELECT l.execution_id, l.line_no INTO bad FROM cargo_phy.load_line l, cargo_phy.load_line_now(l.tenant_id, l.execution_id, l.line_no) n
