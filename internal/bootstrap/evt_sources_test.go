@@ -319,6 +319,18 @@ ARRIVED ACTUAL @70 2/12 "KE2/04DEC" <execution X-1> [execution X-1 carrier evide
 DEPARTED ACTUAL @44 2/6 "KE1/03DEC" <execution X-1> [execution X-1 on KE1/03DEC]
 ARRIVED ACTUAL @70 6/6 "KE2/04DEC" <execution X-1> [execution X-1 on KE2/04DEC]
 `)
+	// the same tender when the first 10 are reported arrived at the transit point and all 12 arrive at the destination
+	// in one report: PHY puts SH-1's 4 on the first leg and its other 2 on the last; the 4 follow the load, on the same
+	// flight as the 2, and the two are one count (PHY's attribution as the reviewer's probe printed it)
+	joined := split
+	joined.CarrierEvidence = []phyapi.CarrierEvidence{carrier(1, phyapi.CarrierDeparted, "", "KE1/02DEC", 10, 20), carrier(2, phyapi.CarrierOffloaded, "SH-1", "KE1/02DEC", 2, 20),
+		carrier(3, phyapi.CarrierArrived, "", "KE1/02DEC", 10, 23), carrier(4, phyapi.CarrierDeparted, "", "KE1/03DEC", 2, 44), carrier(5, phyapi.CarrierArrived, "", "KE2/03DEC", 12, 60)}
+	jc := consolidationRead{planned: 12, bookings: []bookapi.CarrierBooking{booking}, loads: loadsOf([]phyapi.LoadExecution{joined}, nil, on)}
+	sh1 = houseOnLoads("SH-1", phyapi.PhysicalLoadEvidence{ReceivedPacks: 6, Tenders: []phyapi.TenderEvidence{{ExecutionID: "X-1", ConsolidationID: "C-1",
+		State: phyapi.ExecutionClosed, Lines: loadLines("SH-1", 6), CarrierEvidence: joined.CarrierEvidence, Flights: []phyapi.FlightPieces{
+			{Transport: "KE1/02DEC", Departed: 4, Arrived: 4, Offloaded: 2}, {Transport: "KE1/03DEC", Departed: 2}, {Transport: "KE2/03DEC", Arrived: 2}}}}}, 6)
+	sameFacts(t, "SH-1, 4 by the load and 2 by PHY on one flight", onlyCodes(sh1.factsOf("C-1", jc), evtapi.Arrived),
+		"ARRIVED ACTUAL @60 6/6 \"KE2/03DEC\" <execution X-1> [execution X-1 on KE2/03DEC; execution X-1 carrier evidence 5]\n")
 	// the same reports with no booking that names the legs: every report counts, but the load is there once for each
 	// milestone, by the earliest report (the transit point's arrival; the per-leg version will carry the place)
 	unbooked := consolidationRead{planned: 18, loads: loadsOf([]phyapi.LoadExecution{x, ground}, nil, nil)}

@@ -881,12 +881,15 @@ func (h onLoads) factsOf(consolidation string, c consolidationRead) []evtapi.Fac
 	var out []evtapi.Fact
 	on := legsOf(c.bookings)
 	type milestone struct{ load, code string }
+	type flight struct{ load, code, transport string }
 	elsewhere := map[milestone]int64{} // PHY's count on flights whose leg does not count for the milestone
+	counted := map[flight]int{}        // PHY's count on a flight whose leg counts: where its fact is in out
 	for i, f := range h.flights[consolidation] {
 		key := h.keys[consolidation][i]
 		switch {
 		case f.at.IsZero():
 		case on.counts(f.code, f.transport):
+			counted[flight{key, f.code, f.transport}] = len(out)
 			out = append(out, f.fact(&load{key: key}, f.pieces, h.total))
 		default:
 			elsewhere[milestone{key, f.code}] += f.pieces
@@ -922,12 +925,24 @@ func (h onLoads) factsOf(consolidation string, c consolidationRead) []evtapi.Fac
 			if covered < l.live {
 				n = min(n, named)
 			}
-			if n > 0 && last != nil {
+			switch i, same := counted[flight{l.key, code, lastTransport(last)}]; {
+			case n <= 0 || last == nil:
+			case same: // PHY counts other pieces of the house on that flight already: the two are one count
+				out[i].Pieces = min(out[i].Pieces+n, h.total)
+				out[i].Reference += "; " + last.reference
+			default:
 				out = append(out, last.fact(l, n, h.total))
 			}
 		}
 	}
 	return out
+}
+
+func lastTransport(f *loadFact) string {
+	if f == nil {
+		return ""
+	}
+	return f.transport
 }
 
 func houseDocument(kind string) bool {

@@ -112,6 +112,10 @@ CREATE TRIGGER evidence_fact_lock BEFORE INSERT ON cargo_evt.evidence FOR EACH R
 
 CREATE FUNCTION cargo_evt.check_one_stands() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
+  IF NOT EXISTS (SELECT 1 FROM cargo_evt.evidence o WHERE o.tenant_id = NEW.tenant_id AND o.evidence_id = NEW.evidence_id) THEN
+    RAISE EXCEPTION 'cargo_evt: the check of evidence %/% cannot see it', NEW.tenant_id, NEW.evidence_id
+      USING ERRCODE = 'unique_violation', CONSTRAINT = 'evidence_one_stands';
+  END IF;
   IF EXISTS (SELECT 1 FROM cargo_evt.evidence_supersession x WHERE x.tenant_id = NEW.tenant_id AND x.evidence_id = NEW.evidence_id) THEN
     RETURN NULL;
   END IF;

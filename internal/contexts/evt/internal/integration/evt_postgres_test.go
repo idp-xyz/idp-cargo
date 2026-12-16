@@ -700,6 +700,8 @@ func TestTheEvidenceRulesOfTheDatabase(t *testing.T) {
 			evidence("E-3", map[string]string{"document_reference": "'R-E-2'", "rerecords": "'E-2'"})}},
 		"a second standing statement of E-1's fact, as the correction of other evidence": {"23505 evidence_one_stands", []string{evidence("E-2", nil),
 			evidence("E-3", with(same, "supersedes", "'E-2'")), supersession("E-2", "'E-3'", "now()")}},
+		"evidence the check of the standing statements cannot see": {"23505 evidence_one_stands", []string{evidence("E-2", nil),
+			`SELECT set_config('app.tenant_id', $1 || '-elsewhere', true)`}},
 		"a supersession whose evidence the check cannot see": {"23514 evidence_correction", []string{supersession("E-1", "NULL", "now()"),
 			`SELECT set_config('app.tenant_id', $1 || '-elsewhere', true)`}},
 	} {
