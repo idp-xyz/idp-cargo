@@ -199,6 +199,19 @@ func (r Reads) Execution(ctx context.Context, tenant phy.TenantID, id phy.LoadEx
 	return out, err
 }
 
+// ExecutionsOf reads a consolidation's load executions, by execution id, in one transaction.
+func (r Reads) ExecutionsOf(ctx context.Context, tenant phy.TenantID, id phy.ConsolidationID) ([]ExecutionRead, error) {
+	if tenant == "" || id == "" {
+		return nil, ErrInvalidQuery
+	}
+	var out []ExecutionRead
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		out, err = r.Executions.ByConsolidation(txCtx, tenant, id)
+		return err
+	})
+	return out, err
+}
+
 // Evidence reads a shipment's lots, the load executions with lines of it and, for stuffings, the limits of the
 // units they fill, in one transaction (read committed: each read sees what was committed when it ran).
 func (r Reads) Evidence(ctx context.Context, tenant phy.TenantID, shipment phy.ShipmentID) ([]LotRead, []ExecutionRead,

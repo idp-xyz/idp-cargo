@@ -1,0 +1,45 @@
+// Package http is EVT's inbound HTTP adapter (V2.143): each route binds the body or the query string to EVT's own api
+// command or query, with the tenant and actor of the verified principal, and holds no business rules. EVT authorizes
+// its commands itself (a command id sent again is answered as before to its tenant, as the other contexts do: the
+// request's hash covers the actor); the reads are "evt:Read".
+package http
+
+import (
+	"net/http"
+
+	"go.idp.xyz/idp-cargo/internal/contexts/evt/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
+)
+
+const bc = "evt"
+
+// Service is what the routes call.
+type Service interface {
+	api.Commands
+	api.Queries
+}
+
+// Kinds maps EVT's error kinds to statuses.
+var Kinds = httpapi.Errors{Unauthenticated: api.ErrUnauthenticated, Unauthorized: api.ErrUnauthorized, NotFound: api.ErrNotFound,
+	Conflict: api.ErrConflict, IdempotencyConflict: api.ErrIdempotencyConflict, Rejected: api.ErrRejected}
+
+// Register registers EVT's routes.
+func Register(r *httpapi.Routes, s Service) {
+	k := Kinds
+	cmd := func(path, calls, summary string) httpapi.Op {
+		return httpapi.Op{Method: "POST", Path: path, Context: bc, Calls: calls, Action: calls, Summary: summary}
+	}
+	read := func(path, calls, summary string) httpapi.Op {
+		return httpapi.Op{Method: "GET", Path: path, Context: bc, Calls: calls, Summary: summary}
+	}
+	record := cmd("/v1/evidence", "RecordEvidence", "Record a fact of a shipment or a consolidation that no other part of the system holds, with its document")
+	record.Status = http.StatusCreated
+	httpapi.Command(r, k, record, s.RecordEvidence)
+	httpapi.Command(r, k, cmd("/v1/evidence/{evidence_id}/supersession", "SupersedeEvidence", "Correct or retract recorded evidence, with the reason"),
+		s.SupersedeEvidence)
+	httpapi.Query(r, k, read("/v1/evidence", "ListEvidence", "Everything recorded here of a subject, superseded evidence included"), s.ListEvidence)
+	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/milestones", "GetShipmentMilestones",
+		"A shipment's milestones: planned, estimated and actual, with the evidence"), s.GetShipmentMilestones)
+	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/milestones", "GetConsolidationMilestones",
+		"A consolidation's milestones: planned, estimated and actual, with the evidence"), s.GetConsolidationMilestones)
+}

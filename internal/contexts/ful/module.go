@@ -492,6 +492,9 @@ func (m *Module) GetShipmentPlanSnapshotV2(ctx context.Context, q api.GetShipmen
 	if n := len(st.Confirmations); n > 0 {
 		snapshot.ConfirmedVersion = st.Confirmations[n-1].PlanNo
 	}
+	for _, c := range st.Confirmations {
+		snapshot.Confirmations = append(snapshot.Confirmations, api.PlanConfirmation{PlanVersion: c.PlanNo, ConfirmedAt: c.At, EnteredAt: c.EnteredAt})
+	}
 	for _, p := range shipment.Parts() {
 		snapshot.Parts = append(snapshot.Parts, api.PlannedPart{ObligationID: string(p.ObligationID), ObligationVersion: p.ObligationVersion,
 			OrderID: p.OrderID, Packs: p.Part.Packs, GrossWeight: p.Part.GrossWeight, Volume: p.Part.Volume,

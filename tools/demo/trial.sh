@@ -18,8 +18,10 @@
 # tenants in $TRIAL_DIR/stage4/<tenant>/<role>.token, to open their workbenches and to-do lists on /docs.
 # "stage5" (V2.132) does the same with the owner's stage 5 scenarios (验收标准_阶段5_打板与ULD.md), in
 # $TRIAL_DIR/stage5/<tenant>/<role>.token.
+# "stage6" (V2.143) does the same with the walks of stage 6 (验收标准_阶段6_跟踪与里程碑.md): the milestones of an air
+# consolidation and of an ocean LCL consolidation, in $TRIAL_DIR/stage6/<tenant>/<role>.token.
 #
-# Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5]
+# Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5|stage6]
 set -euo pipefail
 
 dir=${TRIAL_DIR:-/home/tops/idp-cargo-tools/trial}
@@ -67,7 +69,7 @@ go build -o "$dir/bin/cargo-migrate" ./cmd/cargo-migrate
 
 if [ "$action" = tokens ]; then mint_tokens; echo "trial: tokens in $dir/tokens/<role>.token"; exit 0; fi
 
-if [ "$action" = stage4 ] || [ "$action" = stage5 ]; then
+if [ "$action" = stage4 ] || [ "$action" = stage5 ] || [ "$action" = stage6 ]; then
   curl -fsS "http://$addr/readyz" >/dev/null 2>&1 || { echo "trial: no server on $addr; run tools/demo/trial.sh first" >&2; exit 1; }
   export IDP_CARGO_API_TOKEN_KEY=$(cat "$dir/token.key")
   run=$action-$(date -u +%m%d%H%M)

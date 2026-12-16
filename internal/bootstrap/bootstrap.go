@@ -23,6 +23,8 @@ import (
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/evt"
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin"
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/ful"
@@ -223,6 +225,17 @@ func (c *phyQueries) GetPhysicalLoadEvidence(ctx context.Context, q phyapi.GetPh
 		return phyapi.PhysicalLoadEvidence{}, errors.New("bootstrap: PHY is not assembled")
 	}
 	return c.phy.GetPhysicalLoadEvidence(ctx, q)
+}
+
+// EVT assembles the EVT bounded context (V2.143): the evidence recorded of a shipment or a consolidation that no other
+// context holds, and the milestones read from it and from what the other contexts hold, which sources answers. EVT
+// imports no other context.
+func (p *Platform) EVT(sources evtapi.Sources, auth evtapi.Authorizer, opts ...evt.Option) (*evt.Module, error) {
+	db, err := p.newDB()
+	if err != nil {
+		return nil, err
+	}
+	return evt.New(db, sources, auth, opts...)
 }
 
 // BOOK assembles the BOOK bounded context. org confirms carriers through its query side (relationship 30);

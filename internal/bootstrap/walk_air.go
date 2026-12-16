@@ -74,9 +74,13 @@ func (w *Walk) airWorld(series bool, houses ...airHouse) {
 		w.post(admin, "/v1/parties/"+p.id+"/roles", revision, M{"legal_entity_id": "LE", "role_code": p.role, "valid_from": ts(w.At.Add(-time.Hour)), "evidence_ref": "contract",
 			"occurred_at": w.hours(0)})
 		if p.role == "SHIPPER" || p.role == "CONSIGNEE" {
-			w.post(ops, "/v1/parties/"+p.id+"/addresses", `"0"`, M{"address_id": "HQ", "address": M{"short_code": "HQ", "purposes": []string{"OFFICE"}, "name": p.name,
+			purposes := []string{"OFFICE"}
+			if len(w.movement) > 0 { // an order that starts or ends at a door needs the door: the shipper's pick-up, the consignee's delivery address
+				purposes = append(purposes, map[string]string{"SHIPPER": "PICKUP", "CONSIGNEE": "DELIVERY"}[p.role])
+			}
+			w.post(ops, "/v1/parties/"+p.id+"/addresses", `"0"`, M{"address_id": "HQ", "address": M{"short_code": "HQ", "purposes": purposes, "name": p.name,
 				"lines": []string{"1 Harbour Road"}, "city": map[string]string{"CN": "Shanghai", "US": "New York"}[p.country], "country_code": p.country},
-				"default_for": []string{"OFFICE"}})
+				"default_for": purposes})
 		}
 	}
 
@@ -153,7 +157,11 @@ func (w *Walk) plannedAirHouse(h airHouse, hour int) {
 		"lines":      []M{{"charge_code": "AIR_FREIGHT", "sell": jcny(h.revenue), "cost": jcny(0)}},
 		"valid_from": w.hours(0), "valid_until": w.At.Add(14 * 24 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(hour)})
 	w.post(ops, "/v1/quotes/"+q+"/accept", `"1"`, M{"evidence_kind": "EMAIL", "evidence_ref": "mail", "occurred_at": w.hours(hour)})
-	w.post(ops, "/v1/orders", "", M{"order_id": o, "quote_id": q, "customer_party_id": h.customer, "transport": M{"mode": "AIR"},
+	transport := M{"mode": "AIR"}
+	if m := w.movement[h.id]; m != "" {
+		transport["movement"] = m
+	}
+	w.post(ops, "/v1/orders", "", M{"order_id": o, "quote_id": q, "customer_party_id": h.customer, "transport": transport,
 		"lines": []M{{"description": "Cartons of electronics", "packs": h.packs, "package_type": "CT", "gross_weight": kgm(h.kg)}}, "occurred_at": w.hours(hour)})
 	w.post(ops, "/v1/orders/"+o+"/obligations", `"1"`, M{"line_no": 1, "obligation_id": ob, "packs": h.packs, "gross_weight": kgm(h.kg), "occurred_at": w.hours(hour)})
 	for _, p := range [][2]string{{"SHIPPER", "shipper-co"}, {"CONSIGNEE", "consignee-us"}} {

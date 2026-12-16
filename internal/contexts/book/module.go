@@ -364,20 +364,10 @@ func view(r application.Booking) api.CarrierBooking {
 		out.ConsumerID = st.ConsumerID
 	}
 	if c, ok := b.Capacity(); ok {
-		at, entered := b.ConfirmedAt()
-		out.Capacity = api.CapacityVersion{Version: c.No, Reason: string(c.Reason), LocationEdition: c.LocationEdition, ConfirmedAt: at, RecordedAt: entered}
-		for _, line := range c.Lines {
-			lv := api.CapacityLineView{Line: line.No, Capacity: capacityView(line.Capacity), CarrierReference: line.CarrierReference}
-			for _, g := range line.Legs {
-				leg := api.CapacityLeg{Loading: locView(g.Loading), Discharge: locView(g.Discharge), Flight: g.Flight, Vessel: g.Vessel,
-					VesselIMO: g.VesselIMO, Voyage: g.Voyage, ETD: g.ETD, ETA: g.ETA}
-				for _, k := range g.CutOffs {
-					leg.CutOffs = append(leg.CutOffs, cutOffView(k))
-				}
-				lv.Legs = append(lv.Legs, leg)
-			}
-			out.Capacity.Lines = append(out.Capacity.Lines, lv)
+		for _, v := range st.Capacities {
+			out.CapacityHistory = append(out.CapacityHistory, capacityVersionView(b, v))
 		}
+		out.Capacity = capacityVersionView(b, c)
 		for i := 1; i < c.No; i++ {
 			out.SupersededCapacity = append(out.SupersededCapacity, i)
 		}
@@ -385,7 +375,8 @@ func view(r application.Booking) api.CarrierBooking {
 	}
 	if !st.Status.Terminal() {
 		for _, ref := range b.References() {
-			out.References = append(out.References, api.CarrierReference{Type: string(ref.Type), Value: ref.Value})
+			stated, recorded := b.AnsweredAt(ref.Step)
+			out.References = append(out.References, api.StatedReference{Type: string(ref.Type), Value: ref.Value, StatedAt: stated, RecordedAt: recorded})
 		}
 	}
 	return out
@@ -536,3 +527,22 @@ func sharedMAWBRefused(err error) bool {
 
 // RegisterHTTP registers BOOK's inbound HTTP routes (since V2.108); the composition root calls it.
 func (m *Module) RegisterHTTP(r *httpapi.Routes) { bookhttp.Register(r, m) }
+
+// capacityVersionView is a capacity version with its lines and legs and the times of the answer that wrote it.
+func capacityVersionView(b *domain.Booking, c domain.CapacityVersion) api.CapacityVersion {
+	at, entered := b.AnsweredAt(c.Response)
+	out := api.CapacityVersion{Version: c.No, Reason: string(c.Reason), LocationEdition: c.LocationEdition, ConfirmedAt: at, RecordedAt: entered}
+	for _, line := range c.Lines {
+		lv := api.CapacityLineView{Line: line.No, Capacity: capacityView(line.Capacity), CarrierReference: line.CarrierReference}
+		for _, g := range line.Legs {
+			leg := api.CapacityLeg{Loading: locView(g.Loading), Discharge: locView(g.Discharge), Flight: g.Flight, Vessel: g.Vessel,
+				VesselIMO: g.VesselIMO, Voyage: g.Voyage, ETD: g.ETD, ETA: g.ETA}
+			for _, k := range g.CutOffs {
+				leg.CutOffs = append(leg.CutOffs, cutOffView(k))
+			}
+			lv.Legs = append(lv.Legs, leg)
+		}
+		out.Lines = append(out.Lines, lv)
+	}
+	return out
+}

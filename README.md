@@ -90,6 +90,14 @@ internal/contexts/book/         BOOK bounded context (Carrier Booking); in V0.1 
   internal/adapters/org/        the carrier's role and airline codes from ORG (anticorruption layer)
   internal/adapters/reference/  legs resolved against the location reference data
   internal/integration/         PG16 tests with stand-ins for ORG, including bookings racing for one MAWB number
+internal/contexts/evt/          EVT bounded context (Tracking, V2.143): the evidence recorded of a shipment or a consolidation that no other context holds, and the milestones read from it and from the other contexts' facts
+  module.go                     assembles EVT; what the other contexts hold of a subject is passed in as api.Sources (EVT imports no other context)
+  api/                          EVT's contract: evidence commands, the milestone views, the Sources port, events, error kinds, Authorizer port
+  internal/domain/              the milestone templates (air export consolidation, ocean LCL export), recorded evidence and its supersession, the projection of facts into milestones
+  internal/application/         command and query use cases and their ports
+  internal/adapters/postgres/   evidence, supersessions, receipts and Outbox in cargo_evt
+  internal/adapters/http/       EVT's routes
+  internal/integration/         PG16 tests with a stand-in for the other contexts' facts, and the database's rules written by hand
 internal/bootstrap/             composition root: one connection pool, a Bento transaction owner per context and for the relay
 internal/kernel/                value objects shared by every context (ValidityInterval, Money, Quantity, LocationCode); standard library only
 internal/reference/             read-only reference data: api (the Locations contract contexts use) and locations (cargo_ref)
@@ -102,6 +110,7 @@ migrations/ful/                 FUL migrations 000001–000004
 migrations/phy/                 PHY migrations, starting with 000001_phy_consolidation_membership
 migrations/book/                BOOK migrations, starting with 000001_book_carrier_bookings
 migrations/air/                 AIR migrations, starting with 000001_air_movement_waybills
+migrations/evt/                 EVT migrations, starting with 000001_evt_evidence
 migrations/sea/                 SEA migrations: 000001_sea_ocean_movement_house_bills, 000002_sea_container_visits
 migrations/ref/                 reference data: location tables and the S1 location subset
 migrations/manifest/            order in which the contexts' migrations run
