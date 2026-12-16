@@ -13,6 +13,7 @@ import (
 	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
@@ -59,7 +60,7 @@ const (
 
 // The modules the to-dos come from, and the roles, that the list may be filtered by.
 var (
-	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN"}
+	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN", "EVT"}
 	toDoRoles   = []string{RoleOps, RoleDocs, RoleFinance, RoleWarehouse}
 )
 
@@ -113,6 +114,10 @@ type (
 		GetConsolProfit(context.Context, finapi.GetConsolProfit) (finapi.ConsolProfit, error)
 		GetConsolCostPoolPendingItems(context.Context, finapi.GetConsolCostPoolPendingItems) ([]finapi.PoolPendingItem, error)
 	}
+	// WorkbenchEVT is EVT's open exception cases (V2.144).
+	WorkbenchEVT interface {
+		ListExceptionCases(context.Context, evtapi.ListExceptionCases) ([]evtapi.ExceptionCase, error)
+	}
 )
 
 // Workbench composes the workbench and the to-do list.
@@ -124,7 +129,15 @@ type Workbench struct {
 	sea  WorkbenchSEA
 	doc  WorkbenchDOC
 	fin  WorkbenchFIN
+	evt  WorkbenchEVT // nil: no exception cases
 	now  func() time.Time
+}
+
+// WithCases has the to-do lists show EVT's open exception cases, each in place of the to-dos it stands for (V2.144;
+// the owner's twenty-eighth decision, 1).
+func (w *Workbench) WithCases(evt WorkbenchEVT) *Workbench {
+	w.evt = evt
+	return w
 }
 
 // NewWorkbench composes the modules the workbench reads.
@@ -278,6 +291,9 @@ type ToDoList struct {
 type ToDo struct {
 	Module          string
 	Kind            string
+	Severity        string `json:",omitempty"` // an exception case's (V2.144)
+	Status          string `json:",omitempty"` // an exception case's: PENDING or IN_PROGRESS
+	Assignee        string `json:",omitempty"` // who holds an exception case
 	Role            string
 	ConsolidationID string
 	ShipmentID      string
@@ -846,6 +862,12 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 			return nil, err
 		}
 	}
+	if w.evt != nil && r.can("EVT") {
+		var err error
+		if items, err = w.withCases(r, q, consolidation, items); err != nil {
+			return nil, err
+		}
+	}
 	items = slices.DeleteFunc(items, func(t ToDo) bool {
 		return (q.Module != "" && t.Module != q.Module) || (q.Role != "" && t.Role != q.Role) ||
 			(q.ShipmentID != "" && t.ShipmentID != "" && t.ShipmentID != q.ShipmentID && !slices.Contains(t.Shipments, q.ShipmentID))
@@ -860,6 +882,56 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		return strings.Compare(a.Module+"\x00"+a.ShipmentID+"\x00"+a.Subject, b.Module+"\x00"+b.ShipmentID+"\x00"+b.Subject)
 	})
 	return items, nil
+}
+
+// withCases adds EVT's open exception cases of the consolidation, else of the shipment, else of the tenant, and leaves
+// out the to-dos an open case stands for: PHY's OFFLOADED discrepancy of an offload case, FUL's pieces awaiting a
+// flight of its houses, and FUL's dates awaiting a customer of the houses of a capacity change.
+func (w *Workbench) withCases(r *reading, q ListToDos, consolidation string, items []ToDo) ([]ToDo, error) {
+	filter := evtapi.ListExceptionCases{TenantID: q.TenantID, ConsolidationID: consolidation, Limit: listLimit}
+	if consolidation == "" {
+		filter.ShipmentID = q.ShipmentID
+	}
+	cases, err := w.evt.ListExceptionCases(r.ctx, filter)
+	if err != nil {
+		r.failed("EVT", err)
+		return items, nil
+	}
+	r.limit("EVT exception cases", len(cases), listLimit)
+	discrepancies := map[string]bool{}
+	offloaded, changed := map[string]bool{}, map[string]bool{}
+	for _, c := range cases {
+		t := ToDo{Module: "EVT", Kind: c.Kind, Severity: c.Severity, Status: c.Status, Assignee: c.Assignee, Role: c.Role, ConsolidationID: c.ConsolidationID,
+			Shipments: c.Shipments, Subject: c.CaseID, Why: c.Why, Where: c.Where, Since: c.Since, Blocking: c.Severity == evtapi.SeverityHigh}
+		if c.SubjectKind == evtapi.SubjectShipment {
+			t.ShipmentID, t.Shipments = c.SubjectID, nil
+		}
+		items = append(items, t)
+		for _, h := range c.Shipments {
+			switch c.Kind {
+			case evtapi.CaseOffload:
+				offloaded[h] = true
+			case evtapi.CaseCapacityChange:
+				changed[h] = true
+			}
+		}
+		if rest, ok := strings.CutPrefix(c.Key, "PHY:"); ok && c.Kind == evtapi.CaseOffload {
+			if i := strings.LastIndex(rest, ":"); i > 0 {
+				discrepancies[rest[:i]+"/"+rest[i+1:]] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(items, func(t ToDo) bool {
+		switch {
+		case t.Module == "PHY" && t.Kind == phyapi.LoadOffloaded:
+			return discrepancies[t.Subject]
+		case t.Module == "FUL" && t.Kind == "PIECES_AWAITING_FLIGHT":
+			return offloaded[t.ShipmentID]
+		case t.Module == "FUL" && t.Kind == "DATE_CHANGE_AWAITING_CUSTOMER":
+			return changed[t.ShipmentID]
+		}
+		return false
+	}), nil
 }
 
 // consolidationToDos are the items of one consolidation: SEA's and DOC's of each movement, FIN's of its pool, and the

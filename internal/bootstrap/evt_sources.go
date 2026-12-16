@@ -272,6 +272,8 @@ type consolidationRead struct {
 	loads     []*load
 	movements []seaapi.OceanMovement
 	bookings  []bookapi.CarrierBooking
+	// executions are its load executions as PHY answers them (the exception cases read their discrepancies, V2.144)
+	executions []phyapi.LoadExecution
 }
 
 // consolidation reads a consolidation from PHY, BOOK and, when it is a sea consolidation, SEA. One PHY does not know
@@ -300,7 +302,7 @@ func (s *EVTSources) consolidation(ctx context.Context, tenant, id string) (cons
 			return consolidationRead{}, err
 		}
 	}
-	out.loads = loadsOf(executions, out.movements, legsOf(out.bookings))
+	out.loads, out.executions = loadsOf(executions, out.movements, legsOf(out.bookings)), executions
 	return out, nil
 }
 

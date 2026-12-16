@@ -103,6 +103,10 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	cases, err := NewExceptionCases(sources, ful, evt)
+	if err != nil {
+		return nil, err
+	}
 	onboarding, err := NewOnboarding(org, fin, sea)
 	if err != nil {
 		return nil, err
@@ -115,11 +119,12 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	workbench.WithCases(evt)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err
 	}
-	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, onboarding, oneStep, workbench)...)
+	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cases, onboarding, oneStep, workbench)...)
 }
 
 // APIServer is an http.Server for the API's handler with Cargo's timeouts; its requests run under base.
