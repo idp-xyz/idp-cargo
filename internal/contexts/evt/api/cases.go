@@ -14,9 +14,15 @@ import (
 
 // Kinds of exception case.
 const (
-	CaseOffload          = "OFFLOAD"           // 甩货或短装: the carrier carried fewer pieces than tendered, or rolled a container
-	CaseCapacityChange   = "CAPACITY_CHANGE"   // 改期或改配: the carrier changed a booking's schedule or capacity
+	CaseOffload          = "OFFLOAD"           // 甩货或短装: the carrier carried fewer pieces than tendered
+	CaseCapacityChange   = "CAPACITY_CHANGE"   // 改期或改配: the carrier changed a booking's schedule or capacity, or rolled a container
 	CaseEvidenceConflict = "EVIDENCE_CONFLICT" // two sources disagree on a milestone
+	// V2.145, the time checks (the thirtieth decision): a cut-off near (MEDIUM) or passed (HIGH) without its evidence; a
+	// milestone past its time and tolerance with nothing of it recorded (MEDIUM); a booking waiting for the carrier's
+	// answer longer than the setting (MEDIUM)
+	CaseDeadline          = "DEADLINE"
+	CaseOverdue           = "OVERDUE"
+	CaseBookingUnanswered = "BOOKING_UNANSWERED"
 )
 
 // Severities, fixed by kind (the twenty-eighth decision, 4): an offload is HIGH; a capacity change MEDIUM, HIGH when a
@@ -45,6 +51,7 @@ const (
 	EventSeverityRaised = "SEVERITY_RAISED" // the platform found it worse
 	EventResolved       = "RESOLVED"        // the fact waited for, in its words
 	EventCancelled      = "CANCELLED"       // raised in error, with the reason
+	EventDuePassed      = "DUE_PASSED"      // past its handling limit (V2.145), once
 )
 
 // Trigger is an occurrence the platform found of a kind of case, in one scope: its key names the occurrence (an
@@ -79,6 +86,9 @@ type ReconcileCases struct {
 	ScopeID    string
 	Triggers   []Trigger
 	OccurredAt time.Time
+	// Kinds are the kinds of case the triggers are of (V2.145): the scope's open cases of another kind are left as they
+	// are, not resolved as no longer found. Empty: every kind.
+	Kinds []string
 }
 
 // Reconciled is what a reconciliation did, by case.
@@ -86,6 +96,11 @@ type Reconciled struct {
 	Opened   []string
 	Raised   []string
 	Resolved []string
+	Due      []string `json:",omitempty"` // marked past their handling limit (V2.145)
+	// NoTimeChecks says the platform's refresh checked no time (V2.145, 十二): it is dated more than the record window's
+	// skew before now (a look back, or a client's clock behind), so the cut-offs, overdue milestones and unanswered
+	// bookings were not judged and their cases are as they were
+	NoTimeChecks bool `json:",omitempty"`
 }
 
 // TakeCase, AssignCase, NoteCase and CancelCase change a case at the revision the caller read (its number of events).
@@ -158,10 +173,13 @@ type CaseEvent struct {
 
 // ExceptionCase is a case as it stands, with its events.
 type ExceptionCase struct {
-	TenantID        string
-	CaseID          string
-	Revision        int64
-	Key             string
+	TenantID string
+	CaseID   string
+	Revision int64
+	Key      string
+	// Occurrence is which time the same thing happened (V2.145, 十二 1): after a case the platform resolved, the same
+	// thing happening again is the next occurrence's case; after one a person cancelled, nothing
+	Occurrence      int
 	Kind            string
 	Severity        string // as it stands: raised, never lowered
 	Status          string
@@ -176,7 +194,11 @@ type ExceptionCase struct {
 	Since           time.Time
 	OpenedAt        time.Time
 	ClosedAt        *time.Time `json:",omitempty"`
-	Events          []CaseEvent
+	// DueAt is when it is to be handled by (V2.145): the opening plus the kind's handling limit in force then; DuePassed
+	// says it was marked past it (its DUE_PASSED event).
+	DueAt     *time.Time `json:",omitempty"`
+	DuePassed bool       `json:",omitempty"`
+	Events    []CaseEvent
 }
 
 // GetExceptionCase asks for a case; ListExceptionCases for the cases of a consolidation (those of its houses

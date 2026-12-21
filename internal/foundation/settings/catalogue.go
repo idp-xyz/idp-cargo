@@ -46,12 +46,14 @@ type Hierarchy func(Scope) (Chain, error)
 // currency of the scope it is given at, in minor units, which may be given at the Kinds of scope only, because the same
 // number means something else in another currency. LooserWhenHigher says that a higher amount lets more through, so
 // raising it is a loosening. Unit names another unit in messages (V2.120, PHY's tolerances: "basis points", "kilograms"),
-// and Max bounds it (0: MaxParam); the least is 1 either way.
+// and Max bounds it (0: MaxParam); the least is 1 either way. LooserWhenLower says the opposite: a lower figure lets more
+// through (V2.145, EVT's lead before a cut-off: a shorter lead warns later), so lowering it loosens.
 type Param struct {
 	Name             string
 	TitleZH, TitleEN string
 	Kinds            []string
 	LooserWhenHigher bool
+	LooserWhenLower  bool
 	Unit             string
 	Max              int64
 }
@@ -189,6 +191,9 @@ func (c *Catalogue) Check() error {
 			if v.Param != nil && (v.Param.Name == "" || len(v.Param.Kinds) == 0 || v.Param.Max < 0 || v.Param.Max > MaxParam) {
 				return fmt.Errorf("settings: the parameter of %s %s needs a name, a scope and a range within 1 to %d", it.Key, v.ID, MaxParam)
 			}
+			if v.Param != nil && v.Param.LooserWhenHigher && v.Param.LooserWhenLower {
+				return fmt.Errorf("settings: the parameter of %s %s is looser one way only", it.Key, v.ID)
+			}
 		}
 	}
 	return nil
@@ -254,6 +259,9 @@ func (c *Catalogue) Version() string {
 				fmt.Fprintf(&b, " param=%s kinds=%s looser_when_higher=%t", v.Param.Name, strings.Join(v.Param.Kinds, ","), v.Param.LooserWhenHigher)
 				if v.Param.Unit != "" || v.Param.Max != 0 {
 					fmt.Fprintf(&b, " unit=%s max=%d", v.Param.Unit, v.Param.Max)
+				}
+				if v.Param.LooserWhenLower { // only when set, so that the catalogues before V2.145 keep their versions
+					b.WriteString(" looser_when_lower=true")
 				}
 			}
 		}

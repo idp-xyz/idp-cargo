@@ -10,6 +10,7 @@ import (
 
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
@@ -103,7 +104,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	cases, err := NewExceptionCases(sources, ful, evt)
+	cases, err := NewExceptionCases(sources, ful, evt, book)
 	if err != nil {
 		return nil, err
 	}
@@ -262,8 +263,14 @@ func (permissions) AuthorizeBookingAction(ctx context.Context, tenant, actor, ac
 	return identity.Authorize(ctx, "book", tenant, actor, action)
 }
 
-// AuthorizeEvidenceAction covers EVT's commands (V2.143): "evt:RecordEvidence" and "evt:SupersedeEvidence".
+// AuthorizeEvidenceAction covers EVT's commands (V2.143): "evt:RecordEvidence" and "evt:SupersedeEvidence", the cases'
+// (V2.144), and EVT's settings (V2.145), "evt:ConfigureSettings" and "evt:ApproveSettings", granted by name only: the
+// operator's "evt:*" never lets them change what the time checks warn of.
 func (permissions) AuthorizeEvidenceAction(ctx context.Context, tenant, actor, action, _, _ string) error {
+	switch action {
+	case evtapi.ActionConfigureSettings, evtapi.ActionApproveSettings: // EVT's settings (V2.145): by name only, as PHY's
+		return identity.AuthorizeNamed(ctx, "evt", tenant, actor, action)
+	}
 	return identity.Authorize(ctx, "evt", tenant, actor, action)
 }
 

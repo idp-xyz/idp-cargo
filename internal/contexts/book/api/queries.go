@@ -152,11 +152,14 @@ type FindBookingByCarrierReference struct {
 }
 
 // ListBookingsAwaitingCarrier asks for bookings whose request, change or cancellation was sent before
-// SentBefore and is not yet answered, oldest first, for the operator's work list. Limit 1 to 200; 0 is 50.
+// SentBefore and is not yet answered, oldest first, for the operator's work list. Limit 1 to 200; 0 is 50. ConsumerID,
+// when given, keeps the bookings of that consumer (a consolidation) only (since V2.145, the exception cases' check of a
+// booking long unanswered).
 type ListBookingsAwaitingCarrier struct {
 	TenantID   string
 	SentBefore time.Time
 	Limit      int
+	ConsumerID string
 }
 
 // ListCutOffsDue asks for cut-offs of current capacity versions of bookings still in force that fall in

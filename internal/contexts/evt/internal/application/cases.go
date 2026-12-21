@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -152,6 +153,11 @@ func (d Deps) ReconcileCases(ctx context.Context, c api.ReconcileCases) (api.Rec
 	if c.ScopeKind != api.SubjectConsolidation && c.ScopeKind != api.SubjectShipment || strings.TrimSpace(c.ScopeID) == "" {
 		return api.Reconciled{}, fmt.Errorf("%w: the scope of a reconciliation is a consolidation or a shipment", evt.ErrInvalidCase)
 	}
+	for _, t := range c.Triggers {
+		if len(c.Kinds) > 0 && !slices.Contains(c.Kinds, t.Kind) {
+			return api.Reconciled{}, fmt.Errorf("%w: trigger %s is of kind %s, not one of the kinds judged", evt.ErrInvalidCase, t.Key, t.Kind)
+		}
+	}
 	if _, err := d.entered(ctx, s, api.ActionRefreshCases, c.ScopeKind, c.ScopeID, c.OccurredAt); err != nil {
 		return api.Reconciled{}, err
 	}
@@ -179,11 +185,18 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 		if err != nil {
 			return err
 		}
-		byKey := map[string]evt.Case{}
+		byKey := map[string]evt.Case{} // the latest occurrence of each key
 		for _, k := range existing {
-			byKey[k.Key] = k
+			if prev, ok := byKey[k.Key]; !ok || k.Occurrence > prev.Occurrence {
+				byKey[k.Key] = k
+			}
 		}
 		scoped, err := d.Cases.OfScope(txCtx, s.TenantID, c.ScopeKind, c.ScopeID)
+		if err != nil {
+			return err
+		}
+		// the handling limits in force at the reconciliation's time (V2.145), read in shared mode under the settings lock
+		cfg, _, err := d.settingsAt(txCtx, s.TenantID, at)
 		if err != nil {
 			return err
 		}
@@ -205,9 +218,15 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 			found[t.Key] = true
 			k, known := byKey[t.Key]
 			switch {
-			case !known && t.Active:
+			case t.Active && (!known || k.Follows()): // the first occurrence, or the next after one the platform resolved (十二 1)
+				occurrence := 1
+				if known {
+					occurrence = k.Occurrence + 1
+				}
+				limit, _, _ := Minutes(cfg, LimitSettings[t.Kind])
 				k, err := evt.Open(s.TenantID, evt.Opening{Key: t.Key, Kind: t.Kind, Severity: t.Severity, Role: t.Role, SubjectKind: t.SubjectKind,
-					SubjectID: t.SubjectID, ConsolidationID: t.ConsolidationID, Shipments: t.Shipments, Why: t.Why, Where: t.Where, Since: t.Since}, s.ActorID, at)
+					SubjectID: t.SubjectID, ConsolidationID: t.ConsolidationID, Shipments: t.Shipments, Why: t.Why, Where: t.Where, Since: t.Since,
+					Limit: limit, Occurrence: occurrence}, s.ActorID, at)
 				if err != nil {
 					return err
 				}
@@ -237,14 +256,39 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 				out.Raised = append(out.Raised, k.ID)
 			}
 		}
-		// the scope's open cases whose occurrence the platform no longer finds there
+		// the scope's open cases past their handling limit at the reconciliation's time, marked once (V2.145)
+		resolved := map[string]bool{}
+		for _, id := range out.Resolved {
+			resolved[id] = true
+		}
 		for _, k := range scoped {
-			if found[k.Key] || k.Closed() {
+			if k.Closed() || resolved[k.ID] || k.DueAt.IsZero() || at.Before(k.DueAt) || k.DuePassed() || !found[k.Key] {
+				continue
+			}
+			k, ok, err := d.Cases.Get(txCtx, s.TenantID, k.ID) // its events as they stand after the raises above
+			if err != nil || !ok {
+				return cmp.Or(err, ErrUnknownCase)
+			}
+			if err := add(k, evt.CaseEvent{Kind: evt.EventDuePassed, Actor: s.ActorID, At: maxTime(k.DueAt, lastAt(k))}); err != nil {
+				return err
+			}
+			out.Due = append(out.Due, k.ID)
+		}
+		// the scope's open cases whose occurrence the platform no longer finds there, of the kinds judged
+		for _, k := range scoped {
+			if found[k.Key] || k.Closed() || len(c.Kinds) > 0 && !slices.Contains(c.Kinds, k.Kind) {
 				continue
 			}
 			reason := fmt.Sprintf("no longer found in %s %s", strings.ToLower(c.ScopeKind), c.ScopeID)
-			if k.Kind == evt.CaseEvidenceConflict {
+			switch k.Kind {
+			case evt.CaseEvidenceConflict:
 				reason = "the sources agree, or the evidence that disagreed was corrected or retracted"
+			case evt.CaseDeadline: // V2.145: a trigger of the time checks is found again only as it was
+				reason = "the cut-off moved, the booking is no longer the consolidation's, or the cut-off is no longer checked"
+			case evt.CaseOverdue:
+				reason = "the milestone's time moved, or it is no longer checked"
+			case evt.CaseBookingUnanswered:
+				reason = "the carrier answered, the request was sent again, or the wait is no longer checked"
 			}
 			if err := add(k, evt.CaseEvent{Kind: evt.EventResolved, Actor: s.ActorID, At: maxTime(at, lastAt(k)), Reason: reason}); err != nil {
 				return err
@@ -256,7 +300,7 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 	if err != nil {
 		return api.Reconciled{}, err
 	}
-	for _, l := range []*[]string{&out.Opened, &out.Raised, &out.Resolved} {
+	for _, l := range []*[]string{&out.Opened, &out.Raised, &out.Resolved, &out.Due} {
 		slices.Sort(*l)
 	}
 	return out, nil

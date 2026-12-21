@@ -313,7 +313,7 @@ func (m *Module) FindBookingByCarrierReference(ctx context.Context, q api.FindBo
 }
 
 func (m *Module) ListBookingsAwaitingCarrier(ctx context.Context, q api.ListBookingsAwaitingCarrier) ([]api.BookingSummary, error) {
-	list, err := m.reads(q.TenantID).Awaiting(ctx, domain.TenantID(q.TenantID), q.SentBefore, q.Limit)
+	list, err := m.reads(q.TenantID).Awaiting(ctx, domain.TenantID(q.TenantID), q.SentBefore, q.Limit, q.ConsumerID)
 	if err != nil {
 		return nil, classify(err)
 	}

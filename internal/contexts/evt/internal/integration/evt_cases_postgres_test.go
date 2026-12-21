@@ -4,6 +4,8 @@ package integration
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -176,8 +178,9 @@ func TestExceptionCasesOnPostgres(t *testing.T) {
 	if c := f.caseOf(t, change); c.Severity != api.SeverityHigh || c.Events[1].Kind != api.EventSeverityRaised {
 		t.Fatalf("raised: %+v", c)
 	}
-	// a resolved case's trigger active again opens nothing: one case per occurrence
-	if again := f.reconcile(t, api.SubjectConsolidation, "C-1", offloadTrigger(true), changeTrigger(api.SeverityMedium)); len(again.Opened)+len(again.Raised)+len(again.Resolved) != 0 {
+	// a resolved case's trigger still resolved changes nothing, and a severity is not lowered (a resolved case's trigger
+	// active again is its next occurrence: TestTheNextOccurrence)
+	if again := f.reconcile(t, api.SubjectConsolidation, "C-1", offloadTrigger(false), changeTrigger(api.SeverityMedium)); len(again.Opened)+len(again.Raised)+len(again.Resolved) != 0 {
 		t.Fatalf("a closed case's trigger again: %+v", again)
 	}
 	// the change cancelled: raised in error; then a reconciliation of C-1 that no longer finds anything resolves nothing closed
@@ -332,8 +335,8 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 		return ""
 	}
 	caseRow := func(key string) string {
-		return fmt.Sprintf(`INSERT INTO cargo_evt.exception_case (tenant_id,case_id,trigger_key,kind,role,subject_kind,subject_id,why,where_to,since,entered_at)
-            VALUES ($1,'%s','%s','OFFLOAD','ops','CONSOLIDATION','C-1','why','where',now(),now())`, evt.CaseID(f.tenant, key), key)
+		return fmt.Sprintf(`INSERT INTO cargo_evt.exception_case (tenant_id,case_id,trigger_key,occurrence,kind,role,subject_kind,subject_id,why,where_to,since,entered_at)
+            VALUES ($1,'%s','%s',1,'OFFLOAD','ops','CONSOLIDATION','C-1','why','where',now(),now())`, evt.CaseID(f.tenant, key), key)
 	}
 	event := func(key string, no int, kind, actor, assignee, severity, reason string, at string) string {
 		q := func(s string) string {
@@ -342,14 +345,30 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 			}
 			return "'" + s + "'"
 		}
+		id := evt.CaseID(f.tenant, key)
+		if base, ok := strings.CutSuffix(key, "#2"); ok {
+			id = evt.OccurrenceID(f.tenant, base, 2)
+		}
 		return fmt.Sprintf(`INSERT INTO cargo_evt.case_event (tenant_id,case_id,event_no,kind,actor,assignee,severity,reason,at,entered_at)
-            VALUES ($1,'%s',%d,'%s',%s,%s,%s,%s,%s,now())`, evt.CaseID(f.tenant, key), no, kind, q(actor), q(assignee), q(severity), q(reason), at)
+            VALUES ($1,'%s',%d,'%s',%s,%s,%s,%s,%s,now())`, id, no, kind, q(actor), q(assignee), q(severity), q(reason), at)
 	}
 	ago := func(h int) string { return fmt.Sprintf("now() - interval '%d hours'", h) }
 	opened := func(key string) []string {
 		return []string{caseRow(key), event(key, 1, "OPENED", "platform", "", "MEDIUM", "", ago(10))}
 	}
+	// a case with a handling limit due at a time (V2.145)
+	dueRow := func(key, due string) string {
+		return strings.Replace(strings.Replace(caseRow(key), "since,entered_at)", "since,entered_at,due_at)", 1), "now(),now())", "now(),now(),"+due+")", 1)
+	}
+	openedDue := func(key, due string) []string {
+		return []string{dueRow(key, due), event(key, 1, "OPENED", "platform", "", "MEDIUM", "", ago(10))}
+	}
 	with := func(base []string, more ...string) []string { return append(slices.Clone(base), more...) }
+	// a key's second occurrence; its events are written as event(key+"#2", ...)
+	second := func(key string) string {
+		return fmt.Sprintf(`INSERT INTO cargo_evt.exception_case (tenant_id,case_id,trigger_key,occurrence,kind,role,subject_kind,subject_id,why,where_to,since,entered_at)
+            VALUES ($1,'%s','%s',2,'OFFLOAD','ops','CONSOLIDATION','C-1','why','where',now(),now())`, evt.OccurrenceID(f.tenant, key, 2), key)
+	}
 	k := "K-1"
 	for name, tc := range map[string]struct {
 		want       string
@@ -395,6 +414,32 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 		"a receipt of evidence with a revision": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
             VALUES ($1,'raw-2',repeat('a',64),'Evidence','E-1',2)`}},
 		"an event deleted": {"42501 ", with(opened(k), `DELETE FROM cargo_evt.case_event WHERE tenant_id=$1`)},
+		// V2.145: the time checks' kinds, the handling limit and its mark, a settings command's receipt
+		"a kind that is not one": {"23514 exception_case_kind_check", with([]string{strings.Replace(caseRow(k), "'OFFLOAD'", "'LATE'", 1)})},
+		// a key's next occurrence (十二 1): only after the one before was resolved
+		"a second occurrence while the first is open": {"23514 exception_case_follows", with(opened(k), second(k), event(k+"#2", 1, "OPENED", "platform", "", "MEDIUM", "", ago(8)))},
+		"a second occurrence after a cancellation": {"23514 exception_case_follows", with(opened(k), event(k, 2, "CANCELLED", "otto", "", "", "raised in error", ago(9)), second(k),
+			event(k+"#2", 1, "OPENED", "platform", "", "MEDIUM", "", ago(8)))},
+		"a second occurrence with no first": {"23514 exception_case_follows", []string{second(k), event(k+"#2", 1, "OPENED", "platform", "", "MEDIUM", "", ago(8))}},
+		"an occurrence of 0": {"23514 exception_case_occurrence", []string{strings.Replace(strings.Replace(caseRow(k), "',1,'OFFLOAD'", "',0,'OFFLOAD'", 1),
+			"'"+evt.CaseID(f.tenant, k)+"'", "'"+occurrenceZero(f.tenant, k)+"'", 1)}},
+		"a second occurrence under the first's id": {"23514 exception_case_id", with(opened(k), event(k, 2, "RESOLVED", "platform", "", "", "departed", ago(9)),
+			strings.Replace(caseRow(k), "',1,'OFFLOAD'", "',2,'OFFLOAD'", 1))},
+		"marked with no limit":        {"23514 case_event_due", with(opened(k), event(k, 2, "DUE_PASSED", "platform", "", "", "", ago(9)))},
+		"marked before it is due":     {"23514 case_event_due", with(openedDue(k, ago(5)), event(k, 2, "DUE_PASSED", "platform", "", "", "", ago(6)))},
+		"marked twice":                {"23514 case_event_due", with(openedDue(k, ago(5)), event(k, 2, "DUE_PASSED", "platform", "", "", "", ago(5)), event(k, 3, "DUE_PASSED", "platform", "", "", "", ago(4)))},
+		"a mark that assigns":         {"23514 case_event_due", with(openedDue(k, ago(5)), event(k, 2, "DUE_PASSED", "platform", "otto", "", "", ago(4)))},
+		"a mark with a severity":      {"23514 case_event_severity", with(openedDue(k, ago(5)), event(k, 2, "DUE_PASSED", "platform", "", "HIGH", "", ago(4)))},
+		"due at its opening":          {"23514 case_event_due", openedDue(k, ago(10))},
+		"marked after its resolution": {"23514 case_event_closed", with(openedDue(k, ago(5)), event(k, 2, "RESOLVED", "platform", "", "", "x", ago(6)), event(k, 3, "DUE_PASSED", "platform", "", "", "", ago(4)))},
+		"a receipt of evidence with a settings version": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_settings_version)
+            VALUES ($1,'raw-3',repeat('a',64),'Evidence','E-1',1)`}},
+		"a settings receipt without its records": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id)
+            VALUES ($1,'raw-4',repeat('a',64),'EvtSettings','CH-1')`}},
+		"a settings receipt of four records": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
+            VALUES ($1,'raw-5',repeat('a',64),'EvtSettings','CH-1',4)`}},
+		"a settings version of 0": {"23514 command_receipt_settings_version", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision,result_settings_version)
+            VALUES ($1,'raw-6',repeat('a',64),'EvtSettings','CH-1',2,0)`}},
 	} {
 		if got := raw(tc.statements...); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
@@ -405,21 +450,36 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 		event(k, 6, "RESOLVED", "platform", "", "", "departed", ago(5)))...); got != "" {
 		t.Fatalf("a case's life, by hand: %q", got)
 	}
+	if got := raw(with([]string{strings.Replace(dueRow("K-2", ago(6)), "'OFFLOAD'", "'DEADLINE'", 1), event("K-2", 1, "OPENED", "platform", "", "MEDIUM", "", ago(10))},
+		event("K-2", 2, "SEVERITY_RAISED", "platform", "", "HIGH", "missed", ago(7)), event("K-2", 3, "DUE_PASSED", "platform", "", "", "", ago(6)),
+		event("K-2", 4, "NOTED", "otto", "", "", "the carrier accepts it late", ago(5)), event("K-2", 5, "RESOLVED", "platform", "", "", "handed over", ago(4)))...); got != "" {
+		t.Fatalf("a cut-off's case past its limit, by hand: %q", got)
+	}
+	if got := raw(with(opened("K-3"), event("K-3", 2, "RESOLVED", "platform", "", "", "departed", ago(9)), second("K-3"),
+		event("K-3#2", 1, "OPENED", "platform", "", "HIGH", "", ago(8)))...); got != "" {
+		t.Fatalf("a second occurrence after a resolution, by hand: %q", got)
+	}
 
 	// the same random events, judged by the domain and by the database
 	r := rand.New(rand.NewSource(20261216))
 	people := []string{"otto", "lee", "mia", ""}
-	kinds := []string{evt.EventTaken, evt.EventTaken, evt.EventAssigned, evt.EventNoted, evt.EventSeverityRaised, evt.EventResolved, evt.EventCancelled, evt.EventOpened}
+	kinds := []string{evt.EventTaken, evt.EventTaken, evt.EventAssigned, evt.EventNoted, evt.EventSeverityRaised, evt.EventResolved, evt.EventCancelled, evt.EventOpened,
+		evt.EventDuePassed, evt.EventDuePassed}
 	severities := []string{"LOW", "MEDIUM", "HIGH", ""}
-	agree, accepted := 0, 0
+	agree, accepted, marks, refusedMarks := 0, 0, 0, 0
 	base := time.Now().Add(-12 * time.Hour).Truncate(time.Hour).UTC()
 	stamp := func(at time.Time) string { return "'" + at.Format(time.RFC3339) + "'" }
 	for run := range 60 {
 		key := fmt.Sprintf("R-%d", run)
-		if got := raw(caseRow(key), event(key, 1, "OPENED", "platform", "", "MEDIUM", "", stamp(base))); got != "" {
+		c := evt.Case{TenantID: f.tenant, ID: evt.CaseID(f.tenant, key), Events: []evt.CaseEvent{{No: 1, Kind: evt.EventOpened, Actor: "platform", Severity: "MEDIUM", At: base}}}
+		row := caseRow(key)
+		if run%2 == 1 { // half the cases have a handling limit, due after one to eight hours
+			c.DueAt = base.Add(time.Duration(1+r.Intn(8)) * time.Hour)
+			row = dueRow(key, stamp(c.DueAt))
+		}
+		if got := raw(row, event(key, 1, "OPENED", "platform", "", "MEDIUM", "", stamp(base))); got != "" {
 			t.Fatal(got)
 		}
-		c := evt.Case{TenantID: f.tenant, ID: evt.CaseID(f.tenant, key), Events: []evt.CaseEvent{{No: 1, Kind: evt.EventOpened, Actor: "platform", Severity: "MEDIUM", At: base}}}
 		hour := 0
 		for range 12 {
 			switch {
@@ -429,6 +489,12 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 				hour++
 			}
 			e := evt.CaseEvent{Kind: kinds[r.Intn(len(kinds))], Actor: people[r.Intn(len(people))], At: base.Add(time.Duration(hour) * time.Hour)}
+			if e.Kind == evt.EventDuePassed && !c.DueAt.IsZero() && r.Intn(3) > 0 { // most marks of a case with a limit come once it is due
+				if h := int(c.DueAt.Sub(base) / time.Hour); h > hour {
+					hour = h
+				}
+				e.At, e.Actor = base.Add(time.Duration(hour)*time.Hour), "platform"
+			}
 			switch e.Kind {
 			case evt.EventTaken:
 				e.Assignee = e.Actor
@@ -449,6 +515,9 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 			if r.Intn(12) == 0 {
 				e.Assignee = "\t"
 			}
+			if e.Kind == evt.EventDuePassed && r.Intn(2) == 0 {
+				e.Reason = "" // a mark states no text, or one
+			}
 			if r.Intn(8) == 0 && e.Kind != evt.EventSeverityRaised && e.Kind != evt.EventOpened {
 				e.Severity = severities[r.Intn(3)]
 			}
@@ -468,10 +537,112 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 				accepted++
 				c.Events = append(c.Events, next)
 			}
+			if e.Kind == evt.EventDuePassed && derr == nil {
+				marks++
+			} else if e.Kind == evt.EventDuePassed {
+				refusedMarks++
+			}
 		}
 	}
-	if accepted < 60 || agree-accepted < 60 {
-		t.Fatalf("the random events: %d judged, %d accepted: not enough of each", agree, accepted)
+	if accepted < 60 || agree-accepted < 60 || marks < 5 || refusedMarks < 5 {
+		t.Fatalf("the random events: %d judged, %d accepted, %d marks accepted, %d refused: not enough of each", agree, accepted, marks, refusedMarks)
 	}
-	t.Logf("%d events judged alike, %d of them accepted", agree, accepted)
+	t.Logf("%d events judged alike, %d of them accepted; %d marks past the limit accepted, %d refused", agree, accepted, marks, refusedMarks)
+}
+
+// 十二 1 (V2.145): a case the platform resolved is followed by the next occurrence's case when the same thing happens
+// again; one a person cancelled is not; one open is not doubled. A reconciliation of some kinds leaves the others alone.
+func TestTheNextOccurrence(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	change := changeTrigger(api.SeverityMedium)
+	first := f.reconcile(t, api.SubjectConsolidation, "C-1", change)
+	if len(first.Opened) != 1 {
+		t.Fatalf("opened: %+v", first)
+	}
+	done := change
+	done.Active, done.Resolution = false, "the houses follow version 2"
+	if r := f.reconcile(t, api.SubjectConsolidation, "C-1", done); len(r.Resolved) != 1 {
+		t.Fatalf("resolved: %+v", r)
+	}
+	again := f.reconcile(t, api.SubjectConsolidation, "C-1", change)
+	if len(again.Opened) != 1 || again.Opened[0] == first.Opened[0] {
+		t.Fatalf("the next occurrence: %+v after %+v", again, first)
+	}
+	next := f.caseOf(t, again.Opened[0])
+	if next.Occurrence != 2 || next.Key != change.Key || next.Status != api.CasePending || f.caseOf(t, first.Opened[0]).Status != api.CaseResolved {
+		t.Fatalf("the second occurrence: %+v", next)
+	}
+	if r := f.reconcile(t, api.SubjectConsolidation, "C-1", change); len(r.Opened)+len(r.Resolved)+len(r.Raised) != 0 {
+		t.Fatalf("an open case is not doubled: %+v", r)
+	}
+	if _, err := f.module.CancelCase(ctx, api.CancelCase{CommandID: "cancel-next", TenantID: f.tenant, ActorID: "otto", CaseID: next.CaseID,
+		ExpectedRevision: 1, Reason: "the carrier's change was sent in error", OccurredAt: f.hours(21)}); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.reconcile(t, api.SubjectConsolidation, "C-1", change); len(r.Opened) != 0 {
+		t.Fatalf("after a person's cancellation, nothing: %+v", r)
+	}
+	// a reconciliation of the time checks' kinds only leaves an offload alone; a trigger of another kind is refused
+	offload := api.Trigger{Key: "PHY:X-1:1", Kind: api.CaseOffload, Severity: api.SeverityHigh, Role: "ops", SubjectKind: api.SubjectConsolidation,
+		SubjectID: "C-1", ConsolidationID: "C-1", Why: "the airline carried 8 of 10 pieces", Where: "PHY", Since: f.hours(20), Active: true}
+	opened := f.reconcile(t, api.SubjectConsolidation, "C-1", offload)
+	timeKinds := []string{api.CaseDeadline, api.CaseOverdue, api.CaseBookingUnanswered}
+	r, err := f.module.ReconcileCases(ctx, api.ReconcileCases{TenantID: f.tenant, ActorID: "platform", ScopeKind: api.SubjectConsolidation, ScopeID: "C-1",
+		OccurredAt: f.hours(21), Kinds: timeKinds})
+	if err != nil || len(r.Resolved) != 0 || f.caseOf(t, opened.Opened[0]).Status != api.CasePending {
+		t.Fatalf("other kinds left alone: %+v %v", r, err)
+	}
+	if _, err := f.module.ReconcileCases(ctx, api.ReconcileCases{TenantID: f.tenant, ActorID: "platform", ScopeKind: api.SubjectConsolidation, ScopeID: "C-1",
+		OccurredAt: f.hours(21), Kinds: timeKinds, Triggers: []api.Trigger{offload}}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a trigger of a kind not judged: %v", err)
+	}
+}
+
+// occurrenceZero is the id the database's check derives for an occurrence 0, so that only the occurrence's own check
+// refuses such a row.
+func occurrenceZero(tenant, key string) string {
+	sum := sha256.Sum256([]byte(tenant + "\x1f" + key + "\x1f0"))
+	return "EC-" + strings.ToUpper(hex.EncodeToString(sum[:8]))
+}
+
+// 十二 1 under races (V2.145): six refreshes find the same thing again at once after its case was resolved; one opens the
+// key's next occurrence, the others find it open; none fails.
+func TestTheNextOccurrenceRaces(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	change := changeTrigger(api.SeverityMedium)
+	f.reconcile(t, api.SubjectConsolidation, "C-1", change)
+	done := change
+	done.Active, done.Resolution = false, "the houses follow version 2"
+	f.reconcile(t, api.SubjectConsolidation, "C-1", done)
+	var wg sync.WaitGroup
+	opened := make([][]string, 6)
+	errs := make([]error, 6)
+	for i := range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := f.module.ReconcileCases(ctx, api.ReconcileCases{TenantID: f.tenant, ActorID: "platform", ScopeKind: api.SubjectConsolidation, ScopeID: "C-1",
+				Triggers: []api.Trigger{change}, OccurredAt: f.hours(21)})
+			opened[i], errs[i] = r.Opened, err
+		}()
+	}
+	wg.Wait()
+	var all []string
+	for i := range 6 {
+		if errs[i] != nil {
+			t.Fatalf("refresh %d: %v", i, errs[i])
+		}
+		all = append(all, opened[i]...)
+	}
+	if len(all) != 1 {
+		t.Fatalf("one next occurrence opened: %v", all)
+	}
+	if k := f.caseOf(t, all[0]); k.Occurrence != 2 || k.Status != api.CasePending {
+		t.Fatalf("the next occurrence: %+v", k)
+	}
+	if n := f.count(t, `SELECT count(*) FROM cargo_evt.exception_case WHERE tenant_id = $1 AND trigger_key = 'BOOK:BK-1:2'`); n != 2 {
+		t.Fatalf("cases of the key: %d", n)
+	}
 }

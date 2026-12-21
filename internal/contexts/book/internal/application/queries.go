@@ -22,7 +22,7 @@ type BookingQueries interface {
 	ForConsumer(ctx context.Context, tenant book.TenantID, consumerKind, consumerID string) ([]book.BookingID, error)
 	ByReference(ctx context.Context, tenant book.TenantID, carrierParty string, ref book.Reference) (book.BookingID, bool, error)
 	SharingMAWB(ctx context.Context, tenant book.TenantID, booking book.BookingID) ([]book.BookingID, error)
-	Awaiting(ctx context.Context, tenant book.TenantID, sentBefore time.Time, limit int) ([]book.BookingID, error)
+	Awaiting(ctx context.Context, tenant book.TenantID, sentBefore time.Time, limit int, consumer string) ([]book.BookingID, error)
 	CutOffsDue(ctx context.Context, tenant book.TenantID, from, until time.Time, limit int) ([]CutOffDue, error)
 }
 
@@ -107,7 +107,7 @@ func (r Reads) ByReference(ctx context.Context, tenant book.TenantID, carrier st
 }
 
 // Awaiting lists bookings waiting for the carrier since before an instant, oldest first.
-func (r Reads) Awaiting(ctx context.Context, tenant book.TenantID, sentBefore time.Time, limit int) ([]Booking, error) {
+func (r Reads) Awaiting(ctx context.Context, tenant book.TenantID, sentBefore time.Time, limit int, consumer string) ([]Booking, error) {
 	if limit == 0 {
 		limit = 50
 	}
@@ -115,7 +115,7 @@ func (r Reads) Awaiting(ctx context.Context, tenant book.TenantID, sentBefore ti
 		return nil, ErrInvalidQuery
 	}
 	return r.list(ctx, tenant, func(txCtx context.Context) ([]book.BookingID, error) {
-		return r.Lists.Awaiting(txCtx, tenant, sentBefore, limit)
+		return r.Lists.Awaiting(txCtx, tenant, sentBefore, limit, consumer)
 	})
 }
 

@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func offloadOpening() Opening {
@@ -92,5 +93,69 @@ func TestACasesLife(t *testing.T) {
 		if _, err := Open("T", op, "platform", hours(21)); err == nil {
 			t.Errorf("%s: opened", name)
 		}
+	}
+}
+
+// A handling limit (V2.145): the due time is the opening plus the limit in force then; DUE_PASSED marks the case once,
+// not before it is due, and only a case with a limit; the time checks' kinds open as the others.
+func TestACaseDueAndTheTimeChecksKinds(t *testing.T) {
+	o := offloadOpening()
+	o.Limit = 4 * time.Hour
+	k, err := Open("T", o, "platform", hours(21))
+	if err != nil || !k.DueAt.Equal(hours(25)) || k.DuePassed() {
+		t.Fatalf("opened with a limit: %+v %v", k, err)
+	}
+	due := CaseEvent{Kind: EventDuePassed, Actor: "platform", At: hours(25)}
+	if _, err := k.Next(CaseEvent{Kind: EventDuePassed, Actor: "platform", At: hours(24)}); !errors.Is(err, ErrCaseChange) {
+		t.Errorf("marked before it is due: %v", err)
+	}
+	if _, err := k.Next(CaseEvent{Kind: EventDuePassed, Actor: "platform", Assignee: "otto", At: hours(25)}); !errors.Is(err, ErrCaseChange) {
+		t.Errorf("a mark that assigns: %v", err)
+	}
+	e, err := k.Next(due)
+	if err != nil {
+		t.Fatalf("marked when due: %v", err)
+	}
+	k.Events = append(k.Events, e)
+	if !k.DuePassed() || k.Status() != CasePending || k.Severity() != SeverityHigh {
+		t.Fatalf("marked: %+v", k)
+	}
+	if _, err := k.Next(CaseEvent{Kind: EventDuePassed, Actor: "platform", At: hours(26)}); !errors.Is(err, ErrCaseChange) {
+		t.Errorf("marked twice: %v", err)
+	}
+	e, err = k.Next(CaseEvent{Kind: EventResolved, Actor: "platform", Reason: "the pieces departed", At: hours(27)})
+	if err != nil {
+		t.Fatalf("resolved after its mark: %v", err)
+	}
+	k.Events = append(k.Events, e)
+	if _, err := Restore(k); err != nil {
+		t.Errorf("restored: %v", err)
+	}
+	// no limit: no mark
+	plain, _ := Open("T", offloadOpening(), "platform", hours(21))
+	if _, err := plain.Next(CaseEvent{Kind: EventDuePassed, Actor: "platform", At: hours(40)}); !errors.Is(err, ErrCaseChange) || !plain.DueAt.IsZero() {
+		t.Errorf("a case without a limit marked: %v", err)
+	}
+	// a stored case due before its opening does not restore
+	bad := k
+	bad.DueAt = hours(20)
+	if _, err := Restore(bad); err == nil {
+		t.Error("a case due before its opening restored")
+	}
+	o.Limit = -time.Minute
+	if _, err := Open("T", o, "platform", hours(21)); !errors.Is(err, ErrInvalidCase) {
+		t.Errorf("a negative limit: %v", err)
+	}
+	for _, kind := range []string{CaseDeadline, CaseOverdue, CaseBookingUnanswered} {
+		o := offloadOpening()
+		o.Kind, o.Severity = kind, SeverityMedium
+		if _, err := Open("T", o, "platform", hours(21)); err != nil {
+			t.Errorf("%s: %v", kind, err)
+		}
+	}
+	o = offloadOpening()
+	o.Kind = "LATE"
+	if _, err := Open("T", o, "platform", hours(21)); !errors.Is(err, ErrInvalidCase) {
+		t.Errorf("an unknown kind: %v", err)
 	}
 }

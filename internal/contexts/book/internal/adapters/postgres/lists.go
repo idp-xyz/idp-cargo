@@ -48,11 +48,12 @@ func (s BookingStore) SharingMAWB(ctx context.Context, tenant book.TenantID, boo
 }
 
 // Awaiting lists bookings the carrier has yet to answer whose last submission was sent before an instant.
-func (s BookingStore) Awaiting(ctx context.Context, tenant book.TenantID, sentBefore time.Time, limit int) ([]book.BookingID, error) {
+func (s BookingStore) Awaiting(ctx context.Context, tenant book.TenantID, sentBefore time.Time, limit int, consumer string) ([]book.BookingID, error) {
 	return s.ids(ctx, `SELECT b.booking_id FROM cargo_book.carrier_booking b
       JOIN LATERAL (SELECT max(sent_at) AS sent_at FROM cargo_book.booking_submission s WHERE s.tenant_id=b.tenant_id AND s.booking_id=b.booking_id) s ON true
       WHERE b.tenant_id=$1 AND b.status IN ('REQUESTED','ACKNOWLEDGED','CHANGE_REQUESTED','CANCELLATION_REQUESTED') AND s.sent_at < $2
-      ORDER BY s.sent_at, b.booking_id LIMIT $3`, string(tenant), sentBefore, limit)
+        AND ($4 = '' OR b.consumer_id = $4)
+      ORDER BY s.sent_at, b.booking_id LIMIT $3`, string(tenant), sentBefore, limit, consumer)
 }
 
 func (s BookingStore) ids(ctx context.Context, sql string, args ...any) ([]book.BookingID, error) {
