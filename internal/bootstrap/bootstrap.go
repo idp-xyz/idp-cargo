@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.idp.xyz/idp-bento-go/eventing"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	bentooutbox "go.idp.xyz/idp-bento-go/postgres/outbox"
 	"go.idp.xyz/idp-cargo/internal/contexts/air"
@@ -433,7 +434,10 @@ func (p *Platform) Measures() (measures.Directory, error) {
 
 // RelayConfig configures the Outbox relay that publishes to an HTTP sink.
 type RelayConfig struct {
-	SinkURL        string
+	SinkURL string // the webhook each event is posted to; empty: none (since V2.146)
+	// Publishers receive each event after the webhook, in order (V2.146: the exception cases' refresh); a failure of
+	// one is the delivery's failure, delivered again later
+	Publishers     []eventing.Publisher
 	Batch          int
 	LeaseFor       time.Duration
 	PublishTimeout time.Duration
@@ -456,11 +460,31 @@ func (p *Platform) Relay(cfg RelayConfig) (messaging.Relay, error) {
 		return messaging.Relay{}, err
 	}
 	return messaging.Relay{
-		Outbox: store, Publisher: messaging.Webhook{URL: cfg.SinkURL}, Clock: bento.SystemClock{},
+		Outbox: store, Publisher: publishers(cfg), Clock: bento.SystemClock{},
 		Batch: cfg.Batch, LeaseFor: cfg.LeaseFor, PublishTimeout: cfg.PublishTimeout,
 		MaxAttempts: cfg.MaxAttempts, MaxFailures: cfg.MaxFailures,
 		RetryBase: cfg.RetryBase, RetryMax: cfg.RetryMax, IdleWait: cfg.IdleWait, Logger: cfg.Logger,
 	}, nil
+}
+
+// publishers is the relay's publisher: the webhook, when a sink is given, then the others, in order.
+func publishers(cfg RelayConfig) eventing.Publisher {
+	var all []eventing.Publisher
+	if cfg.SinkURL != "" {
+		all = append(all, messaging.Webhook{URL: cfg.SinkURL})
+	}
+	all = append(all, cfg.Publishers...)
+	if len(all) == 1 {
+		return all[0]
+	}
+	return eventing.PublisherFunc(func(ctx context.Context, e eventing.Envelope) error {
+		for _, p := range all {
+			if err := p.Publish(ctx, e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // newDB creates a new transaction owner on the shared pool.

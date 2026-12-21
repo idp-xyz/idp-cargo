@@ -8,13 +8,24 @@ import (
 	"net/http"
 	"time"
 
+	airmodule "go.idp.xyz/idp-cargo/internal/contexts/air"
+	bookmodule "go.idp.xyz/idp-cargo/internal/contexts/book"
+	commodule "go.idp.xyz/idp-cargo/internal/contexts/com"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
+	docmodule "go.idp.xyz/idp-cargo/internal/contexts/doc"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
+	evtmodule "go.idp.xyz/idp-cargo/internal/contexts/evt"
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
+	finmodule "go.idp.xyz/idp-cargo/internal/contexts/fin"
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
+	fulmodule "go.idp.xyz/idp-cargo/internal/contexts/ful"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
+	orgmodule "go.idp.xyz/idp-cargo/internal/contexts/org"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
+	phymodule "go.idp.xyz/idp-cargo/internal/contexts/phy"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
+	ratemodule "go.idp.xyz/idp-cargo/internal/contexts/rate"
+	seamodule "go.idp.xyz/idp-cargo/internal/contexts/sea"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 	transport "go.idp.xyz/idp-cargo/internal/transport/http"
@@ -55,59 +66,11 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	case cfg.MarginFloorBP < 0 || cfg.MarginFloorBP > 10_000 || cfg.RateCardDiscountBP < 0 || cfg.RateCardDiscountBP > 10_000:
 		return nil, errors.New("bootstrap: the margin floor and rate card discount are 0 to 10,000 basis points")
 	}
-	org, err := p.ORG(permissions{})
+	c, err := p.contexts(margins{floor: cfg.MarginFloorBP, discount: cfg.RateCardDiscountBP})
 	if err != nil {
 		return nil, err
 	}
-	rate, err := p.RATE(org, permissions{}, margins{floor: cfg.MarginFloorBP, discount: cfg.RateCardDiscountBP})
-	if err != nil {
-		return nil, err
-	}
-	com, err := p.COM(org, rate, permissions{})
-	if err != nil {
-		return nil, err
-	}
-	ful, phy, err := p.FULAndPHY(com, permissions{}, permissions{})
-	if err != nil {
-		return nil, err
-	}
-	book, err := p.BOOK(org, permissions{})
-	if err != nil {
-		return nil, err
-	}
-	sea, err := p.SEA(book, ful, permissions{})
-	if err != nil {
-		return nil, err
-	}
-	air, err := p.AIR(book, ful, permissions{})
-	if err != nil {
-		return nil, err
-	}
-	// FIN asks DOC for the house bill a debit note is on; DOC asks FIN for a customer's credit status before issuing.
-	// FIN is made with DOC's snapshots unbound and they are bound once DOC is made (since V2.108).
-	snapshots := &DocumentSnapshots{}
-	fin, err := p.FIN(org, rate, ful, snapshots, phy, permissions{})
-	if err != nil {
-		return nil, err
-	}
-	doc, err := p.DOC(air, sea, com, org, fin, permissions{})
-	if err != nil {
-		return nil, err
-	}
-	snapshots.Bind(doc)
-	// EVT reads what the other contexts hold of a shipment or a consolidation through the platform (V2.143)
-	sources, err := NewEVTSources(phy, ful, com, book, sea, doc)
-	if err != nil {
-		return nil, err
-	}
-	evt, err := p.EVT(sources, permissions{})
-	if err != nil {
-		return nil, err
-	}
-	cases, err := NewExceptionCases(sources, ful, evt, book)
-	if err != nil {
-		return nil, err
-	}
+	org, rate, com, ful, phy, book, sea, air, fin, doc, evt, cases := c.org, c.rate, c.com, c.ful, c.phy, c.book, c.sea, c.air, c.fin, c.doc, c.evt, c.cases
 	onboarding, err := NewOnboarding(org, fin, sea)
 	if err != nil {
 		return nil, err
@@ -329,4 +292,82 @@ type margins struct{ floor, discount int }
 func (m margins) MarginFloorBP(context.Context, string, string) (int, error) { return m.floor, nil }
 func (m margins) RateCardDiscountBP(context.Context, string, string) (int, error) {
 	return m.discount, nil
+}
+
+// contexts are the contexts the API serves and the worker refreshes the exception cases with (since V2.146), each
+// authorized by the principal of its caller's context (identity.Authorize), with the platform's sources of EVT and its
+// exception cases.
+type contexts struct {
+	org     *orgmodule.Module
+	rate    *ratemodule.Module
+	com     *commodule.Module
+	ful     *fulmodule.Module
+	phy     *phymodule.Module
+	book    *bookmodule.Module
+	sea     *seamodule.Module
+	air     *airmodule.Module
+	fin     *finmodule.Module
+	doc     *docmodule.Module
+	evt     *evtmodule.Module
+	sources *EVTSources
+	cases   *ExceptionCases
+}
+
+// contexts assembles them; m is RATE's margin policy (none for the worker, which prices nothing).
+func (p *Platform) contexts(m margins) (contexts, error) {
+	org, err := p.ORG(permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	rate, err := p.RATE(org, permissions{}, m)
+	if err != nil {
+		return contexts{}, err
+	}
+	com, err := p.COM(org, rate, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	ful, phy, err := p.FULAndPHY(com, permissions{}, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	book, err := p.BOOK(org, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	sea, err := p.SEA(book, ful, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	air, err := p.AIR(book, ful, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	// FIN asks DOC for the house bill a debit note is on; DOC asks FIN for a customer's credit status before issuing.
+	// FIN is made with DOC's snapshots unbound and they are bound once DOC is made (since V2.108).
+	snapshots := &DocumentSnapshots{}
+	fin, err := p.FIN(org, rate, ful, snapshots, phy, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	doc, err := p.DOC(air, sea, com, org, fin, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	snapshots.Bind(doc)
+	// EVT reads what the other contexts hold of a shipment or a consolidation through the platform (V2.143)
+	sources, err := NewEVTSources(phy, ful, com, book, sea, doc)
+	if err != nil {
+		return contexts{}, err
+	}
+	evt, err := p.EVT(sources, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	cases, err := NewExceptionCases(sources, ful, evt, book)
+	if err != nil {
+		return contexts{}, err
+	}
+	return contexts{org: org, rate: rate, com: com, ful: ful, phy: phy, book: book, sea: sea, air: air, fin: fin, doc: doc, evt: evt, sources: sources,
+		cases: cases}, nil
 }
