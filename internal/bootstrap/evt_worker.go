@@ -1,0 +1,309 @@
+package bootstrap
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"go.idp.xyz/idp-bento-go/eventing"
+	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
+	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
+	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
+	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
+	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
+	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
+)
+
+// The worker's refresh of the exception cases (V2.146; 验收标准_阶段6_跟踪与里程碑.md 六 V2.145 2, the design's 三 3):
+//   - an event a module published names consolidations and shipments (casesOf); the worker records the event and watches
+//     those subjects (EVT's record, evt/000004), then refreshes them at its clock: each refresh scope once (a house in a
+//     consolidation is its consolidation's refresh). An event recorded already is not refreshed again. A refresh that
+//     fails is logged, not answered: the schedule refreshes the subject again; only a failure to record answers an
+//     error, and the relay delivers the event again later (the review of V2.146: a refresh never makes the delivery
+//     fail, and runs before the webhook, whose rejection cannot skip it);
+//   - on the schedule (Sweep), each tenant's watched subjects are refreshed at the worker's clock, each refresh scope
+//     once a round, and a subject is done, and no longer watched, when it no longer is, was cancelled, or every timeline
+//     step of its view is achieved or not applicable and no case of it is open. A later event watches it again.
+// The worker acts as WorkerActor, with "evt:RefreshCases" and "evt:Read" in the event's tenant.
+
+// WorkerActor is who the worker's refreshes are recorded as.
+const WorkerActor = "cargo-worker"
+
+// CaseWorker refreshes the exception cases for the worker.
+type CaseWorker struct {
+	cases  *ExceptionCases
+	evt    caseWorkerEVT
+	book   caseWorkerBOOK
+	now    func() time.Time
+	logger *slog.Logger
+}
+
+type caseWorkerEVT interface {
+	evtapi.CaseWatch
+	GetConsolidationMilestones(context.Context, evtapi.GetConsolidationMilestones) (evtapi.MilestoneView, error)
+	GetShipmentMilestones(context.Context, evtapi.GetShipmentMilestones) (evtapi.MilestoneView, error)
+	ListExceptionCases(context.Context, evtapi.ListExceptionCases) ([]evtapi.ExceptionCase, error)
+}
+
+type caseWorkerBOOK interface {
+	GetCarrierBooking(context.Context, bookapi.GetCarrierBooking) (bookapi.CarrierBooking, error)
+}
+
+// CaseWorker assembles the worker's refresh from the platform's contexts.
+func (p *Platform) CaseWorker(logger *slog.Logger) (*CaseWorker, error) {
+	c, err := p.contexts(margins{})
+	if err != nil {
+		return nil, err
+	}
+	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default())}, nil
+}
+
+// as is the worker's principal in a tenant.
+func (w *CaseWorker) as(ctx context.Context, tenant string) context.Context {
+	return identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: WorkerActor,
+		Permissions: []string{"evt:" + evtapi.ActionRefreshCases, "evt:Read"}})
+}
+
+// payload holds the ids an event's payload may name.
+type payload struct {
+	SubjectID           string `json:"subject_id"`
+	SubjectKind         string `json:"subject_kind"`
+	ConsolidationID     string `json:"consolidation_id"`
+	FromConsolidationID string `json:"from_consolidation_id"`
+	ShipmentID          string `json:"shipment_id"`
+	ConsumerID          string `json:"consumer_id"`
+	BookingID           string `json:"booking_id"`
+}
+
+// maxSubjectID is the longest id EVT's record holds (evt/000004).
+const maxSubjectID = 128
+
+// casesOf answers the subjects an event names: the consolidations its payload names (and the one a house left) and the
+// shipment it names; FUL's subject when the event is a shipment's; a booking's consolidation (its consumer, else, when
+// the payload names none, the booking to read it from); EVT's evidence its subject. The contexts whose facts no trigger
+// reads (COM, ORG, RATE, FIN) and EVT's own case events name nothing.
+func casesOf(e eventing.Envelope) (subjects []evtapi.WatchedSubject, booking string) {
+	var p payload
+	if json.Unmarshal(e.Payload, &p) != nil {
+		return nil, ""
+	}
+	add := func(kind string, ids ...string) {
+		for _, id := range ids {
+			id = strings.TrimSpace(id)
+			s := evtapi.WatchedSubject{Kind: kind, ID: id}
+			if id != "" && len(id) <= maxSubjectID && !slices.Contains(subjects, s) {
+				subjects = append(subjects, s)
+			}
+		}
+	}
+	switch e.Source {
+	case phyapi.Source, seaapi.Source, airapi.Source:
+		add(evtapi.SubjectConsolidation, p.ConsolidationID, p.FromConsolidationID)
+		add(evtapi.SubjectShipment, p.ShipmentID)
+	case docapi.Source: // a house's document names its consolidation when issued; the house's refresh finds its own
+		add(evtapi.SubjectShipment, p.ShipmentID)
+		if len(subjects) == 0 {
+			add(evtapi.SubjectConsolidation, p.ConsolidationID)
+		}
+	case fulapi.Source:
+		add(evtapi.SubjectConsolidation, p.ConsolidationID)
+		if strings.HasPrefix(string(e.Type), "Shipment") { // a shipment's events; an operation's subject is the operation
+			add(evtapi.SubjectShipment, p.SubjectID)
+		}
+	case bookapi.Source:
+		add(evtapi.SubjectConsolidation, p.ConsumerID)
+		if len(subjects) == 0 {
+			return nil, strings.TrimSpace(p.BookingID)
+		}
+	case evtapi.Source:
+		if strings.HasPrefix(string(e.Type), "ExceptionCase") { // its own: no loop
+			return nil, ""
+		}
+		switch p.SubjectKind {
+		case evtapi.SubjectConsolidation, evtapi.SubjectShipment:
+			add(p.SubjectKind, p.SubjectID)
+		}
+	}
+	return subjects, ""
+}
+
+// subjectsOf answers an event's subjects, reading a booking's consolidation when its payload names none.
+func (w *CaseWorker) subjectsOf(ctx context.Context, e eventing.Envelope) ([]evtapi.WatchedSubject, error) {
+	subjects, booking := casesOf(e)
+	if booking == "" {
+		return subjects, nil
+	}
+	b, err := w.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: e.Scope, BookingID: booking})
+	if errors.Is(err, bookapi.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil || b.ConsumerID == "" || len(b.ConsumerID) > maxSubjectID {
+		return nil, err
+	}
+	return []evtapi.WatchedSubject{{Kind: evtapi.SubjectConsolidation, ID: b.ConsumerID}}, nil
+}
+
+// refreshed is a subject's refresh in a call: how it stands, when its scope was refreshed (each scope at its own time,
+// the worker's clock just before it), and whether that refresh succeeded.
+type refreshed struct {
+	standing
+	at time.Time
+	ok bool
+}
+
+// refreshScopes refreshes the scopes of some subjects in a tenant, each scope once and each at the worker's clock when
+// its turn comes, and answers each subject's refresh and the first failure; a subject's failure does not stop the
+// others. A cancelled subject's open cases are resolved, the subject being cancelled; a subject gone has nothing to
+// refresh.
+func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects []evtapi.WatchedSubject) (map[evtapi.WatchedSubject]refreshed, error) {
+	ctx = w.as(ctx, tenant)
+	out := map[evtapi.WatchedSubject]refreshed{}
+	scopes := map[evtapi.WatchedSubject]refreshed{}
+	var failed error
+	for _, s := range subjects {
+		st, err := w.cases.standing(ctx, tenant, s)
+		if err != nil {
+			failed = cmp.Or(failed, fmt.Errorf("%s %s: %w", strings.ToLower(s.Kind), s.ID, err))
+			continue
+		}
+		at := w.now().UTC().Truncate(time.Microsecond)
+		switch {
+		case st.gone:
+			out[s] = refreshed{st, at, true}
+			continue
+		case st.cancelled: // its own cases, whatever consolidation it was in
+			st.scope = s
+		}
+		if r, done := scopes[st.scope]; done {
+			out[s] = refreshed{st, r.at, r.ok}
+			continue
+		}
+		switch {
+		case st.cancelled:
+			err = w.cases.CloseCancelled(ctx, tenant, WorkerActor, s, at)
+		case st.scope.Kind == evtapi.SubjectConsolidation:
+			_, err = w.cases.RefreshConsolidation(ctx, RefreshConsolidationCases{TenantID: tenant, ActorID: WorkerActor, ConsolidationID: st.scope.ID, OccurredAt: at})
+		default:
+			_, err = w.cases.RefreshShipment(ctx, RefreshShipmentCases{TenantID: tenant, ActorID: WorkerActor, ShipmentID: st.scope.ID, OccurredAt: at})
+		}
+		if err != nil {
+			failed = cmp.Or(failed, fmt.Errorf("refresh of %s %s: %w", strings.ToLower(st.scope.Kind), st.scope.ID, err))
+		}
+		scopes[st.scope] = refreshed{st, at, err == nil}
+		out[s] = scopes[st.scope]
+	}
+	return out, failed
+}
+
+// Publish records an event and refreshes its subjects once (eventing.Publisher): the relay calls it for each event
+// delivered, before the webhook. Only a failure to record is answered. The refresh takes at most half the time left to
+// the delivery (the relay's publish timeout), so that the webhook after it keeps the other half.
+func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
+	if e.Scope == "" {
+		return nil
+	}
+	subjects, err := w.subjectsOf(w.as(ctx, e.Scope), e)
+	if err != nil || len(subjects) == 0 {
+		return err
+	}
+	done, err := w.evt.EventRefreshed(ctx, evtapi.EventRefreshed{TenantID: e.Scope, EventID: string(e.ID)})
+	if err != nil || done {
+		return err
+	}
+	at := w.now().UTC().Truncate(time.Microsecond)
+	if err := w.evt.NoteEventRefreshed(ctx, evtapi.NoteEventRefreshed{TenantID: e.Scope, EventID: string(e.ID), Source: e.Source,
+		EventType: string(e.Type), Subjects: subjects, At: at}); err != nil {
+		return err
+	}
+	refreshCtx := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		refreshCtx, cancel = context.WithDeadline(ctx, time.Now().Add(time.Until(deadline)/2))
+		defer cancel()
+	}
+	if _, err := w.refreshScopes(refreshCtx, e.Scope, subjects); err != nil {
+		w.logger.Error("exception cases: an event's refresh failed; the schedule refreshes it again", "tenant", e.Scope, "event", e.ID,
+			"type", e.Type, "error", err)
+	}
+	return nil
+}
+
+// Sweep refreshes at the worker's clock every subject it watches, in every tenant it checks, each refresh scope once,
+// and records the subjects done: only after their scope's refresh succeeded, dated at that refresh (EVT keeps watching a
+// subject an event was refreshed for after it). A failure is logged and the others refreshed; the first is answered.
+func (w *CaseWorker) Sweep(ctx context.Context) error {
+	tenants, err := w.evt.ListCheckTenants(ctx)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, tenant := range tenants {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		subjects, err := w.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
+		if err != nil {
+			failed = cmp.Or(failed, err)
+			continue
+		}
+		results, err := w.refreshScopes(ctx, tenant, subjects)
+		if err != nil {
+			w.logger.Error("exception cases: a watched subject's refresh failed", "tenant", tenant, "error", err)
+			failed = cmp.Or(failed, err)
+		}
+		for _, s := range subjects {
+			r, found := results[s]
+			if !found || !r.ok {
+				continue
+			}
+			finished, err := w.done(w.as(ctx, tenant), tenant, s, r.standing)
+			if err == nil && finished {
+				err = w.evt.NoteSubjectDone(ctx, evtapi.NoteSubjectDone{TenantID: tenant, Subject: s, At: r.at})
+			}
+			if err != nil {
+				w.logger.Error("exception cases: a watched subject's check failed", "tenant", tenant, "kind", s.Kind, "id", s.ID, "error", err)
+				failed = cmp.Or(failed, err)
+			}
+		}
+	}
+	return failed
+}
+
+// done reports whether a subject needs no more checking: it no longer is, it was cancelled, or every timeline step of
+// its view is achieved or not applicable and no case of it is open.
+func (w *CaseWorker) done(ctx context.Context, tenant string, s evtapi.WatchedSubject, st standing) (bool, error) {
+	if st.gone || st.cancelled {
+		return true, nil
+	}
+	var view evtapi.MilestoneView
+	var err error
+	filter := evtapi.ListExceptionCases{TenantID: tenant, Limit: 1}
+	if s.Kind == evtapi.SubjectConsolidation {
+		view, err = w.evt.GetConsolidationMilestones(ctx, evtapi.GetConsolidationMilestones{TenantID: tenant, ConsolidationID: s.ID})
+		filter.ConsolidationID = s.ID
+	} else {
+		view, err = w.evt.GetShipmentMilestones(ctx, evtapi.GetShipmentMilestones{TenantID: tenant, ShipmentID: s.ID})
+		filter.ShipmentID = s.ID
+	}
+	if errors.Is(err, evtapi.ErrRejected) { // no template for its mode: nothing is checked of it
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, m := range view.Milestones {
+		if m.Group == evtapi.GroupTimeline && m.Status != evtapi.StatusAchieved && m.Status != evtapi.StatusNotApplicable {
+			return false, nil
+		}
+	}
+	open, err := w.evt.ListExceptionCases(ctx, filter)
+	return err == nil && len(open) == 0, err
+}

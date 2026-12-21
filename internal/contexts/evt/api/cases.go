@@ -89,6 +89,9 @@ type ReconcileCases struct {
 	// Kinds are the kinds of case the triggers are of (V2.145): the scope's open cases of another kind are left as they
 	// are, not resolved as no longer found. Empty: every kind.
 	Kinds []string
+	// CloseReason, given with no triggers (V2.146), resolves every open case of the scope with it: the scope was
+	// cancelled, nothing of it is waited for.
+	CloseReason string `json:",omitempty"`
 }
 
 // Reconciled is what a reconciliation did, by case.

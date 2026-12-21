@@ -152,6 +152,11 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 	// every house is refreshed, also when one of them fails; the first failure is answered after the others
 	var failed error
 	for _, h := range houses {
+		// a house cancelled while still a member is not refreshed: its own cases were closed when it was found cancelled
+		// (V2.146) and would open again
+		if st, err := x.standing(ctx, q.TenantID, evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: h}); err == nil && st.cancelled {
+			continue
+		}
 		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt, consolidations, cfg, kinds, views[h])
 		if err != nil {
 			failed = cmp.Or(failed, fmt.Errorf("house %s: %w", h, err))
@@ -288,6 +293,58 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 
 // errNoCutOffs says a consolidation's triggers were found without its cut-offs: a house's view failed.
 var errNoCutOffs = errors.New("bootstrap: a house's view failed: the cut-offs are not judged")
+
+// standing is how a watched subject stands for the worker (V2.146): the scope its refresh is (a house in a consolidation
+// is its consolidation's refresh), and whether it no longer is or was cancelled, each read of the subject itself.
+type standing struct {
+	scope     evtapi.WatchedSubject
+	gone      bool
+	cancelled bool
+}
+
+func (x *ExceptionCases) standing(ctx context.Context, tenant string, s evtapi.WatchedSubject) (standing, error) {
+	out := standing{scope: s}
+	if s.Kind == evtapi.SubjectConsolidation {
+		c, err := x.sources.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: tenant, ConsolidationID: s.ID})
+		switch {
+		case errors.Is(err, phyapi.ErrNotFound):
+			out.gone = true
+			return out, nil
+		case err != nil:
+			return out, err
+		}
+		out.cancelled = c.State == phyapi.StateCancelled
+		return out, nil
+	}
+	plan, err := x.sources.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: tenant, ShipmentID: s.ID})
+	switch {
+	case errors.Is(err, fulapi.ErrNotFound):
+		out.gone = true
+		return out, nil
+	case err != nil:
+		return out, err
+	}
+	out.cancelled = plan.Status == fulapi.StatusCancelled
+	m, found, err := x.sources.membership(ctx, tenant, s.ID)
+	if err != nil {
+		return out, err
+	}
+	if found && m.Live {
+		out.scope = evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: m.Consolidation.ConsolidationID}
+	}
+	return out, nil
+}
+
+// CloseCancelled resolves the open cases of a cancelled consolidation or shipment (V2.146): the subject being cancelled,
+// nothing of it is waited for.
+func (x *ExceptionCases) CloseCancelled(ctx context.Context, tenant, actor string, s evtapi.WatchedSubject, at time.Time) error {
+	if err := authorizeRefresh(ctx, tenant, actor); err != nil {
+		return err
+	}
+	_, err := x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: s.Kind, ScopeID: s.ID, OccurredAt: at,
+		CloseReason: "the " + strings.ToLower(s.Kind) + " was cancelled"})
+	return err
+}
 
 // houseView is a house's milestones read once in a refresh, and where they are read.
 type houseView struct {

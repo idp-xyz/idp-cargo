@@ -59,7 +59,7 @@ func (w *Walk) airWorld(series bool, houses ...airHouse) {
 	w.post(admin, "/v1/legal-entities/LE/verify", `"1"`, M{"occurred_at": w.hours(0)})
 	parties := []struct{ id, name, country, role string }{{"shipper-co", "Shanghai Shipper Co", "CN", "SHIPPER"},
 		{"consignee-us", "New York Consignee Inc", "US", "CONSIGNEE"}, {"airline-mu", "China Eastern Airlines", "CN", "CARRIER"}}
-	for _, h := range append(houses, lateHouse) {
+	for _, h := range append(slices.Clone(houses), lateHouse) { // a copy: houses may be a slice of airHouses, which an append would overwrite
 		parties = append(parties, struct{ id, name, country, role string }{h.customer, "Customer of " + h.id, "CN", "CUSTOMER"})
 	}
 	for _, p := range parties {

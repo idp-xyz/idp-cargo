@@ -1,5 +1,7 @@
-// cargo-worker relays committed Outbox events to an HTTP sink. Delivery is at least once: consumers
-// must deduplicate by event ID.
+// cargo-worker relays committed Outbox events to an HTTP sink and, since V2.146, refreshes the exception cases the
+// events name (验收标准_阶段6_跟踪与里程碑.md 六 V2.145 2): each event once, at the worker's clock; and on a schedule,
+// every consolidation or shipment an event named, until it is done. Delivery is at least once: consumers must
+// deduplicate by event ID (the case refresh does, by EVT's record).
 package main
 
 import (
@@ -13,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"go.idp.xyz/idp-bento-go/eventing"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/bootstrap"
 )
@@ -26,7 +29,10 @@ func main() {
 
 func run() error {
 	schema := flag.String("schema", bentopg.DefaultSchema, "Bento schema that holds the outbox")
-	sink := flag.String("sink", "", "HTTP endpoint that receives each event envelope as a JSON POST")
+	sink := flag.String("sink", "", "HTTP endpoint that receives each event envelope as a JSON POST; empty: none")
+	refreshCases := flag.Bool("refresh-cases", true, "refresh the exception cases each event names, and on the schedule")
+	checkEvery := flag.Duration("check-every", 5*time.Minute,
+		"how often the exception cases of the subjects events named are checked at the worker's clock (the design's \"every few minutes\"); 0: never")
 	batch := flag.Int("batch", 10, "deliveries claimed per round")
 	lease := flag.Duration("lease", time.Minute, "lease on a claimed batch; an unsettled delivery is re-claimed after it expires")
 	poll := flag.Duration("poll", time.Second, "wait between claims while the outbox is idle")
@@ -37,8 +43,11 @@ func run() error {
 	sinkTimeout := flag.Duration("sink-timeout", 5*time.Second, "timeout for one sink request")
 	flag.Parse()
 	dsn := os.Getenv("IDP_CARGO_POSTGRES_DSN")
-	if dsn == "" || *sink == "" {
-		return errors.New("IDP_CARGO_POSTGRES_DSN and -sink are required")
+	if dsn == "" || *sink == "" && !*refreshCases {
+		return errors.New("IDP_CARGO_POSTGRES_DSN, and -sink or -refresh-cases, are required")
+	}
+	if *checkEvery < 0 {
+		return errors.New("-check-every is not negative")
 	}
 	// A batch is sent one delivery at a time under one lease. If the lease can end before the last
 	// delivery is sent, another worker re-claims deliveries that are still queued here.
@@ -54,8 +63,17 @@ func run() error {
 		return err
 	}
 	defer platform.Close()
+	var worker *bootstrap.CaseWorker
+	var publishers []eventing.Publisher
+	if *refreshCases {
+		if worker, err = platform.CaseWorker(logger); err != nil {
+			return err
+		}
+		publishers = append(publishers, worker)
+	}
 	relay, err := platform.Relay(bootstrap.RelayConfig{
 		SinkURL:        *sink,
+		Publishers:     publishers,
 		Batch:          *batch,
 		LeaseFor:       *lease,
 		PublishTimeout: *sinkTimeout,
@@ -69,10 +87,30 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger.Info("relaying outbox", "schema", *schema, "sink", *sink, "lease", *lease)
+	logger.Info("relaying outbox", "schema", *schema, "sink", *sink, "refresh-cases", *refreshCases, "check-every", *checkEvery, "lease", *lease)
+	if worker != nil && *checkEvery > 0 {
+		go schedule(ctx, worker, *checkEvery, logger)
+	}
 	if err = relay.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	logger.Info("stopped")
 	return nil
+}
+
+// schedule checks the watched subjects' exception cases at once and then every interval until ctx ends; a round's
+// failure is logged.
+func schedule(ctx context.Context, worker *bootstrap.CaseWorker, every time.Duration, logger *slog.Logger) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		if err := worker.Sweep(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("exception cases: the scheduled check failed", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
