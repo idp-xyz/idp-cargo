@@ -86,6 +86,9 @@ type ReconcileCases struct {
 	ScopeID    string
 	Triggers   []Trigger
 	OccurredAt time.Time
+	// Kinds are the kinds of case the triggers are of (V2.145): the scope's open cases of another kind are left as they
+	// are, not resolved as no longer found. Empty: every kind.
+	Kinds []string
 }
 
 // Reconciled is what a reconciliation did, by case.
@@ -166,10 +169,13 @@ type CaseEvent struct {
 
 // ExceptionCase is a case as it stands, with its events.
 type ExceptionCase struct {
-	TenantID        string
-	CaseID          string
-	Revision        int64
-	Key             string
+	TenantID string
+	CaseID   string
+	Revision int64
+	Key      string
+	// Occurrence is which time the same thing happened (V2.145, 十二 1): after a case the platform resolved, the same
+	// thing happening again is the next occurrence's case; after one a person cancelled, nothing
+	Occurrence      int
 	Kind            string
 	Severity        string // as it stands: raised, never lowered
 	Status          string

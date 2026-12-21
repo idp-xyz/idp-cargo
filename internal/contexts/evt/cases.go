@@ -79,7 +79,7 @@ func (m *Module) ListExceptionCases(ctx context.Context, q api.ListExceptionCase
 
 // caseView is a case as the api shows it.
 func caseView(k domain.Case) api.ExceptionCase {
-	out := api.ExceptionCase{TenantID: k.TenantID, CaseID: k.ID, Revision: int64(k.Revision()), Key: k.Key, Kind: k.Kind, Severity: k.Severity(),
+	out := api.ExceptionCase{TenantID: k.TenantID, CaseID: k.ID, Revision: int64(k.Revision()), Key: k.Key, Occurrence: k.Occurrence, Kind: k.Kind, Severity: k.Severity(),
 		Status: k.Status(), Assignee: k.Assignee(), Role: k.Role, SubjectKind: k.SubjectKind, SubjectID: k.SubjectID, ConsolidationID: k.ConsolidationID,
 		Shipments: slices.Clone(k.Shipments), Why: k.Why, Where: k.Where, Since: k.Since, OpenedAt: k.OpenedAt()}
 	if at, closed := k.ClosedAt(); closed {

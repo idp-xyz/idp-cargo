@@ -657,4 +657,15 @@ func (w *Walk) timeChecks() {
 	w.check("6. 主管把提前量改成 1 小时是放宽：要等批准，主管自己不能批，管理员批准后生效；再刷新，截止不再临近，截止案自动解决",
 		number(shorter, "settings_version") == 0 && own.status == 403 && number(approved, "settings_version") == 2 && k["status"] == "RESOLVED" &&
 			strings.Contains(fmt.Sprint(dig(k, "events", len(items(k, "events"))-1, "reason")), "no longer near"), "%v, %d, %v, %v, %v", shorter, own.status, approved, r, k)
+
+	// the lead back to 30 hours: the same cut-off near again is its next case (十二 1); a refresh dated hours back checks
+	// no time and leaves the time checks' cases alone
+	w.post(lee, "/v1/evt-settings-changes", "", change("TIME-3", entry("evt.LeadCargoAcceptance", "AHEAD", 1800)))
+	r = refresh("/v1/consolidations/C-T1", 4*time.Minute)
+	cases, _ = w.cases(ops, "consolidation_id=C-T1", false)
+	back := w.post(ops, "/v1/consolidations/C-T1/exception-cases/refresh", "", M{"occurred_at": w.hours(40)})
+	_, still := w.cases(ops, "consolidation_id=C-T1", false)
+	w.check("7. 提前量改回 30 小时：同一个截止又临近，开这个截止的第二个案（前一个留着）；往回补刷新（8 小时前）不做定时检查，已有的案不动",
+		len(items(r, "opened")) == 1 && number(cases["DEADLINE"], "occurrence") == 2 && cases["DEADLINE"]["case_id"] != deadline["case_id"] &&
+			len(items(back, "opened"))+len(items(back, "resolved")) == 0 && len(still) == 2, "%v, %v, %v, %v", r, cases["DEADLINE"], back, still)
 }

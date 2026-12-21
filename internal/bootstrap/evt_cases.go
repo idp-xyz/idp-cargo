@@ -20,6 +20,7 @@ import (
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // The exception cases' triggers (stage 6, V2.144; 验收标准_阶段6_跟踪与里程碑.md 六 V2.144, 九 and 十, the owner's
@@ -75,6 +76,7 @@ type ExceptionCases struct {
 	ful     ExceptionCasesFUL
 	evt     ExceptionCasesEVT
 	book    ExceptionCasesBOOK
+	now     func() time.Time // the time checks' "now": a refresh dated before it by more than the skew checks no time
 }
 
 // NewExceptionCases assembles the exception cases' refresh.
@@ -82,7 +84,7 @@ func NewExceptionCases(sources *EVTSources, ful ExceptionCasesFUL, evt Exception
 	if sources == nil || ful == nil || evt == nil || book == nil {
 		return nil, errors.New("bootstrap: the exception cases need EVT's sources, FUL, EVT and BOOK")
 	}
-	return &ExceptionCases{sources: sources, ful: ful, evt: evt, book: book}, nil
+	return &ExceptionCases{sources: sources, ful: ful, evt: evt, book: book, now: time.Now}, nil
 }
 
 // RefreshConsolidationCases and RefreshShipmentCases ask for a refresh of a scope's cases.
@@ -121,11 +123,11 @@ func (x *ExceptionCases) RefreshConsolidation(ctx context.Context, q RefreshCons
 }
 
 func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshConsolidationCases) (evtapi.Reconciled, error) {
-	cfg, err := x.settingsAt(ctx, q.TenantID, q.ActorID, q.OccurredAt)
+	cfg, kinds, err := x.timeChecks(ctx, q.TenantID, q.ActorID, q.OccurredAt)
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
-	triggers, houses, err := x.consolidationTriggers(ctx, q.TenantID, q.ConsolidationID, cfg, q.OccurredAt)
+	triggers, houses, views, err := x.consolidationTriggers(ctx, q.TenantID, q.ConsolidationID, cfg, q.OccurredAt)
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
@@ -137,14 +139,14 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 		}
 	}
 	out, err := x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: q.TenantID, ActorID: q.ActorID, ScopeKind: evtapi.SubjectConsolidation,
-		ScopeID: q.ConsolidationID, Triggers: triggers, OccurredAt: q.OccurredAt})
+		ScopeID: q.ConsolidationID, Triggers: triggers, OccurredAt: q.OccurredAt, Kinds: kinds})
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
 	// every house is refreshed, also when one of them fails; the first failure is answered after the others
 	var failed error
 	for _, h := range houses {
-		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt, consolidations, cfg)
+		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt, consolidations, cfg, kinds, views[h])
 		if err != nil {
 			failed = cmp.Or(failed, fmt.Errorf("house %s: %w", h, err))
 			continue
@@ -162,15 +164,19 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 // events its consolidation's own view names. A shipment whose view cannot be made (no template for its mode) is not
 // reconciled: nothing is known of its disagreements.
 func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipment string, at time.Time, consolidations map[string]bool,
-	cfg evtSettings) (evtapi.Reconciled, error) {
-	view, where, ok, err := x.view(ctx, tenant, evtapi.SubjectShipment, shipment)
-	if err != nil || !ok {
-		return evtapi.Reconciled{}, err
+	cfg evtSettings, kinds []string, read *houseView) (evtapi.Reconciled, error) {
+	if read == nil {
+		view, where, ok, err := x.view(ctx, tenant, evtapi.SubjectShipment, shipment)
+		if err != nil || !ok {
+			return evtapi.Reconciled{}, err
+		}
+		read = &houseView{view, where}
 	}
+	view, where := read.view, read.where
 	triggers := slices.DeleteFunc(conflictTriggers(view, where), func(t evtapi.Trigger) bool { return consolidations[t.Code+"\x00"+t.Event] })
-	triggers = append(triggers, overdueTriggers(view, where, cfg, at)...)
+	triggers = append(triggers, overdueTriggers(view, where, nil, cfg, at)...)
 	return x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: evtapi.SubjectShipment, ScopeID: shipment,
-		Triggers: triggers, OccurredAt: at})
+		Triggers: triggers, OccurredAt: at, Kinds: kinds})
 }
 
 // RefreshShipment refreshes the consolidation a shipment is in, or, when it is in none, the shipment's own cases.
@@ -189,17 +195,18 @@ func (x *ExceptionCases) RefreshShipment(ctx context.Context, q RefreshShipmentC
 	if _, _, err := x.sources.shipment(ctx, q.TenantID, q.ShipmentID); err != nil {
 		return evtapi.Reconciled{}, err
 	}
-	cfg, err := x.settingsAt(ctx, q.TenantID, q.ActorID, q.OccurredAt)
+	cfg, kinds, err := x.timeChecks(ctx, q.TenantID, q.ActorID, q.OccurredAt)
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
-	return x.refreshHouse(ctx, q.TenantID, q.ActorID, q.ShipmentID, q.OccurredAt, nil, cfg)
+	return x.refreshHouse(ctx, q.TenantID, q.ActorID, q.ShipmentID, q.OccurredAt, nil, cfg, kinds, nil)
 }
 
-func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id string, cfg evtSettings, at time.Time) ([]evtapi.Trigger, []string, error) {
+func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id string, cfg evtSettings, at time.Time) ([]evtapi.Trigger, []string,
+	map[string]*houseView, error) {
 	c, err := x.sources.consolidation(ctx, tenant, id)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	evidence := map[string]phyapi.PhysicalLoadEvidence{}
 	houseEvidence := func(h string) (phyapi.PhysicalLoadEvidence, error) {
@@ -212,39 +219,71 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 	}
 	out, err := offloadTriggers(id, c.executions, houseEvidence)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	executions := map[string]fulapi.ShipmentExecution{}
+	linked := map[string]string{} // each house's booking, by its current link
 	for _, h := range c.members {
 		e, err := x.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: tenant, ShipmentID: h})
 		if errors.Is(err, fulapi.ErrNotFound) {
 			continue
 		}
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		executions[h] = e
+		if e.CurrentLink > 0 && e.CurrentLink <= len(e.Links) && e.Links[e.CurrentLink-1].BookingID != "" {
+			linked[h] = e.Links[e.CurrentLink-1].BookingID
+		}
 	}
 	out = append(out, rollTriggers(id, c.movements, executions)...)
 	out = append(out, capacityTriggers(id, c.bookings, executions)...)
+	// the houses' views: their own conflicts and steps (refreshHouse) and the cut-offs of their bookings
+	houses, views := map[string]*houseView{}, map[string]evtapi.MilestoneView{}
+	for _, h := range c.members {
+		v, where, ok, err := x.view(ctx, tenant, evtapi.SubjectShipment, h)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("house %s: %w", h, err)
+		}
+		if ok {
+			houses[h], views[h] = &houseView{v, where}, v
+		}
+	}
 	view, where, ok, err := x.view(ctx, tenant, evtapi.SubjectConsolidation, id)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if ok {
 		out = append(out, conflictTriggers(view, where)...)
-		out = append(out, overdueTriggers(view, where, cfg, at)...)
-		out = append(out, deadlineTriggers(id, c.bookings, view, cfg, at)...)
+		out = append(out, overdueTriggers(view, where, c.members, cfg, at)...)
+		out = append(out, deadlineTriggers(id, c.bookings, view, views, linked, cfg, at)...)
 	}
 	if value, _ := cfg.minutes(evtapi.SettingBookingUnanswered); value == evtapi.SettingAfter {
 		awaiting, err := x.book.ListBookingsAwaitingCarrier(ctx, bookapi.ListBookingsAwaitingCarrier{TenantID: tenant, SentBefore: at, Limit: 200,
 			ConsumerID: id})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		out = append(out, unansweredTriggers(id, awaiting, cfg, at)...)
+		out = append(out, unansweredTriggers(id, awaiting, c.members, cfg, at)...)
 	}
-	return out, c.members, nil
+	return out, c.members, houses, nil
+}
+
+// houseView is a house's milestones read once in a refresh, and where they are read.
+type houseView struct {
+	view  evtapi.MilestoneView
+	where string
+}
+
+// timeChecks answers the settings a refresh checks the time with, and the kinds of case it judges: all, when it is
+// dated now (within the record window's skew); when it looks back further, none of the time checks (十二), whose cases
+// it leaves as they are.
+func (x *ExceptionCases) timeChecks(ctx context.Context, tenant, actor string, at time.Time) (evtSettings, []string, error) {
+	if at.Before(x.now().Add(-kernel.DefaultRecordWindow.Skew)) {
+		return evtSettings{}, []string{evtapi.CaseOffload, evtapi.CaseCapacityChange, evtapi.CaseEvidenceConflict}, nil
+	}
+	cfg, err := x.settingsAt(ctx, tenant, actor, at)
+	return cfg, nil, err
 }
 
 const caseRole = RoleOps

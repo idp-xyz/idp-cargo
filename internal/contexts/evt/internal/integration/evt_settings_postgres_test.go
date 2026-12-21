@@ -229,6 +229,28 @@ func TestEvtSettingsDatabaseRules(t *testing.T) {
 			"SET CONSTRAINTS cargo_evt.settings_change_entries IMMEDIATE", entry("R1", 3, "TENANT", limit, "WITHIN", "100")}, "23514 settings_change_entries"},
 		"a cancellation of a change set in force": {[]string{`INSERT INTO cargo_evt.settings_cancellation (tenant_id,change_id,cancelled_by,cancelled_at,reason)
             VALUES ($1,'T1','sup',now(),'too late')`}, "23514 settings_cancellation_in_force"},
+		// the rules phy/000011 had no raw test of, in EVT's copy (the review of V2.145, L1)
+		"an item twice in one change set": {[]string{change("R1", false), entry("R1", 1, "TENANT", departed, "AFTER", "60"), entry("R1", 2, "TENANT", departed, "AFTER", "30")},
+			"23505 settings_entry_once"},
+		"a proposal an hour ahead of the database's clock": {[]string{strings.Replace(change("R1", false), "now(),now()", "now() + interval '1 hour',now() + interval '1 hour'", 1),
+			entry("R1", 1, "TENANT", departed, "AFTER", "60")}, "23514 settings_time_window"},
+		"a proposal before the tenant's latest": {[]string{strings.Replace(change("R1", false), "now(),now()", "now() - interval '50 seconds',now()", 1),
+			entry("R1", 1, "TENANT", departed, "AFTER", "60")}, "23514 settings_time_monotone"},
+		"an effective time before the proposal": {[]string{strings.Replace(change("R1", false), "now(),now()", "now(),now() - interval '1 hour'", 1)},
+			"23514 settings_change_effective"},
+		"an effective time a year and two days on": {[]string{strings.Replace(change("R1", false), "now(),now()", "now(),now() + interval '368 days'", 1)},
+			"23514 settings_change_effective_limit"},
+		"an automatic approval written after its change set": {[]string{approval("L1", "sup", true)}, "23514 settings_approval_with_change"},
+		"an approval of a cancelled change set": {[]string{`INSERT INTO cargo_evt.settings_cancellation (tenant_id,change_id,cancelled_by,cancelled_at,reason)
+            VALUES ($1,'L1','sup',now(),'not needed')`, approval("L1", "admin", false)}, "23514 settings_approval_cancelled"},
+		"a refusal of an approved change set": {[]string{`INSERT INTO cargo_evt.settings_cancellation (tenant_id,change_id,cancelled_by,cancelled_at,reason,kind,cancelled_role)
+            VALUES ($1,'T1','admin',now(),'no','REFUSED','APPROVER')`}, "23514 settings_refusal_approved"},
+		"a refusal by a configurer": {[]string{`INSERT INTO cargo_evt.settings_cancellation (tenant_id,change_id,cancelled_by,cancelled_at,reason,kind,cancelled_role)
+            VALUES ($1,'L1','sup',now(),'no','REFUSED','CONFIGURER')`}, "23514 settings_refusal_by_approver"},
+		"a cancellation before the proposal": {[]string{`INSERT INTO cargo_evt.settings_cancellation (tenant_id,change_id,cancelled_by,cancelled_at,reason)
+            VALUES ($1,'L1','sup',now() - interval '1 day','too early')`}, "23514 settings_cancellation_after_proposal"},
+		"an approval before the proposal": {[]string{strings.Replace(approval("L1", "admin", false), "'admin',now(),", "'admin',now() - interval '1 day',", 1)},
+			"23514 settings_approval_after_proposal"},
 		"another tenant's change set": {[]string{`INSERT INTO cargo_evt.settings_change (tenant_id,change_id,reason,proposed_by,proposed_at,effective_at,loosening)
           VALUES ($1 || '-other','X','r','sup',now(),now(),false)`}, "42501"},
 	} {

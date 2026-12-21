@@ -14,7 +14,9 @@
 -- the loosening flag judged with each value's direction (settings_param_direction).
 --
 -- The cases of the time checks: exception_case's kinds gain DEADLINE, OVERDUE and BOOKING_UNANSWERED, and the table gains
--- due_at (the handling limit's due time, fixed at the opening; NULL: none); case_event's kinds gain DUE_PASSED.
+-- due_at (the handling limit's due time, fixed at the opening; NULL: none); case_event's kinds gain DUE_PASSED. A case's
+-- occurrence (the owner's thirty-first decision 1, after the review): a key's next case only after one resolved
+-- (exception_case_follows; exception_case_once and exception_case_id redefined with the occurrence).
 -- check_case_event (000002's, redefined whole here) adds: an opening is dated before the case's due time; DUE_PASSED is
 -- of a case with a due time, not dated before it, once, assigning no one (constraint case_event_due).
 --
@@ -418,6 +420,33 @@ ALTER TABLE cargo_evt.exception_case DROP CONSTRAINT exception_case_kind_check,
 ALTER TABLE cargo_evt.case_event DROP CONSTRAINT case_event_kind_check,
   ADD CONSTRAINT case_event_kind_check
     CHECK (kind IN ('OPENED','TAKEN','ASSIGNED','NOTED','SEVERITY_RAISED','RESOLVED','CANCELLED','DUE_PASSED'));
+
+-- A case's occurrence (the owner's thirty-first decision 1): a key's cases are numbered from 1; the next is opened only
+-- after the one before was resolved (by the platform: the thing waited for happened), never after one cancelled (raised
+-- in error) nor while one is open. The first occurrence's id is 000002's; a later one's hashes its number too. The cases
+-- written before have occurrence 1.
+ALTER TABLE cargo_evt.exception_case ADD COLUMN occurrence integer NOT NULL DEFAULT 1 CONSTRAINT exception_case_occurrence CHECK (occurrence >= 1);
+ALTER TABLE cargo_evt.exception_case ALTER COLUMN occurrence DROP DEFAULT;
+ALTER TABLE cargo_evt.exception_case DROP CONSTRAINT exception_case_once,
+  ADD CONSTRAINT exception_case_once UNIQUE (tenant_id, trigger_key, occurrence),
+  DROP CONSTRAINT exception_case_id,
+  ADD CONSTRAINT exception_case_id CHECK (case_id = 'EC-' || upper(substr(encode(sha256(convert_to(
+    CASE WHEN occurrence = 1 THEN tenant_id || chr(31) || trigger_key ELSE tenant_id || chr(31) || trigger_key || chr(31) || occurrence::text END,
+    'UTF8')), 'hex'), 1, 16)));
+
+CREATE FUNCTION cargo_evt.check_case_follows() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NEW.occurrence > 1 AND NOT EXISTS (
+       SELECT 1 FROM cargo_evt.exception_case p
+         JOIN LATERAL (SELECT e.kind FROM cargo_evt.case_event e WHERE e.tenant_id = p.tenant_id AND e.case_id = p.case_id
+                       ORDER BY e.event_no DESC LIMIT 1) last ON true
+        WHERE p.tenant_id = NEW.tenant_id AND p.trigger_key = NEW.trigger_key AND p.occurrence = NEW.occurrence - 1 AND last.kind = 'RESOLVED') THEN
+    RAISE EXCEPTION 'cargo_evt: case %/% is occurrence % of its key: the one before is not resolved', NEW.tenant_id, NEW.case_id, NEW.occurrence
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'exception_case_follows';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER exception_case_follows BEFORE INSERT ON cargo_evt.exception_case FOR EACH ROW EXECUTE FUNCTION cargo_evt.check_case_follows();
 
 -- 000002's check of an event, whole, with the due time's two rules.
 CREATE OR REPLACE FUNCTION cargo_evt.check_case_event() RETURNS trigger LANGUAGE plpgsql AS $fn$

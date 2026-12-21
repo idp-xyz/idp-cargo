@@ -67,9 +67,12 @@ type CaseEvent struct {
 
 // Case is an exception case: what it is of, as it was opened, and its events.
 type Case struct {
-	TenantID        string
-	ID              string
-	Key             string
+	TenantID string
+	ID       string
+	Key      string
+	// Occurrence is which time the same thing happened (V2.145; the owner's thirty-first decision 1): a case the
+	// platform resolved is followed by the next occurrence when the same thing happens again; one cancelled is not.
+	Occurrence      int
 	Kind            string
 	Role            string
 	SubjectKind     string
@@ -85,11 +88,24 @@ type Case struct {
 	Events []CaseEvent
 }
 
-// CaseID is the id of the case of a trigger key: the same key, the same id.
+// CaseID is the id of the first case of a trigger key: the same key, the same id.
 func CaseID(tenant, key string) string {
 	sum := sha256.Sum256([]byte(tenant + "\x1f" + key))
 	return "EC-" + strings.ToUpper(hex.EncodeToString(sum[:8]))
 }
+
+// OccurrenceID is the id of a key's case of an occurrence: the first's is CaseID's.
+func OccurrenceID(tenant, key string, occurrence int) string {
+	if occurrence <= 1 {
+		return CaseID(tenant, key)
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x1f%s\x1f%d", tenant, key, occurrence)))
+	return "EC-" + strings.ToUpper(hex.EncodeToString(sum[:8]))
+}
+
+// Follows reports whether a key's next occurrence may be opened after this case: it was resolved by the platform (the
+// thing waited for happened), not cancelled by a person (raised in error) and not open.
+func (c Case) Follows() bool { return c.Status() == CaseResolved }
 
 // Revision is the number of the case's events.
 func (c Case) Revision() int { return len(c.Events) }
@@ -239,6 +255,7 @@ type Opening struct {
 	Why, Where                string
 	Since                     time.Time
 	Limit                     time.Duration // the kind's handling limit in force at the opening; 0: none
+	Occurrence                int           // which time the same thing happened; 0 is the first
 }
 
 // Open opens the case of a trigger at the business time at, by the actor.
@@ -252,10 +269,10 @@ func Open(tenant string, o Opening, by string, at time.Time) (Case, error) {
 		return Case{}, fmt.Errorf("%w: subject", ErrInvalidCase)
 	case strings.TrimSpace(o.Role) == "" || !text(o.Why, maxNote) || !text(o.Where, maxText) || o.Since.IsZero():
 		return Case{}, fmt.Errorf("%w: role, why, where and since", ErrInvalidCase)
-	case o.Limit < 0:
-		return Case{}, fmt.Errorf("%w: a handling limit", ErrInvalidCase)
+	case o.Limit < 0 || o.Occurrence < 0:
+		return Case{}, fmt.Errorf("%w: a handling limit, an occurrence", ErrInvalidCase)
 	}
-	c := Case{TenantID: tenant, ID: CaseID(tenant, o.Key), Key: o.Key, Kind: o.Kind, Role: o.Role, SubjectKind: o.SubjectKind, SubjectID: o.SubjectID,
+	c := Case{TenantID: tenant, ID: OccurrenceID(tenant, o.Key, o.Occurrence), Key: o.Key, Occurrence: max(o.Occurrence, 1), Kind: o.Kind, Role: o.Role, SubjectKind: o.SubjectKind, SubjectID: o.SubjectID,
 		ConsolidationID: o.ConsolidationID, Shipments: slices.Clone(o.Shipments), Why: o.Why, Where: o.Where, Since: o.Since.UTC()}
 	slices.Sort(c.Shipments)
 	c.Shipments = slices.Compact(c.Shipments)

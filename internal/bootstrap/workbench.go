@@ -922,7 +922,7 @@ func (w *Workbench) withCases(r *reading, q ListToDos, consolidation string, hou
 		shown := (q.Module == "" || q.Module == "EVT") && (q.Role == "" || q.Role == c.Role)
 		t := ToDo{Module: "EVT", Kind: c.Kind, Severity: c.Severity, Status: c.Status, Assignee: c.Assignee, Role: c.Role, ConsolidationID: c.ConsolidationID,
 			Shipments: c.Shipments, Subject: c.CaseID, Why: c.Why, Where: c.Where, Since: c.Since, Blocking: c.Severity == evtapi.SeverityHigh,
-			DueAt: c.DueAt, DuePassed: c.DuePassed}
+			DueAt: c.DueAt, DuePassed: c.DuePassed || c.DueAt != nil && !w.now().Before(*c.DueAt)} // due now, or marked so by a refresh
 		if c.SubjectKind == evtapi.SubjectShipment {
 			t.ShipmentID, t.Shipments = c.SubjectID, nil
 		}

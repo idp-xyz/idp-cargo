@@ -4308,6 +4308,10 @@
           "kind": {
             "type": "string"
           },
+          "occurrence": {
+            "format": "int64",
+            "type": "integer"
+          },
           "opened_at": {
             "format": "date-time",
             "type": "string"

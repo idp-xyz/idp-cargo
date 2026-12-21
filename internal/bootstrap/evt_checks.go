@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,14 +11,15 @@ import (
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 )
 
-// The time checks of the exception cases (V2.145; the owner's thirtieth decision, 验收标准_阶段6_跟踪与里程碑.md 十一),
-// found at a refresh's time (its OccurredAt: the worker's "now", V2.146) with EVT's settings in force then. An item not
-// set triggers nothing (the twenty-sixth decision 2):
+// The time checks of the exception cases (V2.145; the owner's thirtieth and thirty-first decisions,
+// 验收标准_阶段6_跟踪与里程碑.md 十一 and 十二), found at a refresh's time (its OccurredAt: the worker's "now", V2.146) with
+// EVT's settings in force then; a refresh dated more than the record window's skew before now (a look back) judges none of
+// them and leaves their cases as they are. An item not set triggers nothing (the twenty-sixth decision 2):
 //   - DEADLINE: a cut-off of the first leg of a consolidation's booking in force, of the five kinds with a milestone that
-//     meets it (evtapi.CutOffMilestones), whose lead is set. It waits while that milestone is not achieved in the
-//     consolidation's view (nor not applicable, as a co-load's own containers): from the lead before the cut-off (AHEAD)
-//     or from the cut-off (WHEN_MISSED); MEDIUM before the cut-off, HIGH once it has passed, the same case raised (十一 1).
-//     A cut-off moved is another key: the case of the old one is resolved, as no longer found.
+//     meets it (evtapi.CutOffMilestones), whose lead is set. It waits while that milestone is not achieved for the houses
+//     of the booking (deadlineTriggers; nor not applicable, as a co-load's own containers): from the lead before the
+//     cut-off (AHEAD) or from the cut-off (WHEN_MISSED); MEDIUM before the cut-off, HIGH once it has passed, the same case
+//     raised (十一 1). A cut-off moved is another key: the case of the old one is resolved, as no longer found.
 //   - OVERDUE: an entry of a view with a time, its estimate else its plan, whose tolerance is set, of which nothing is
 //     recorded (pending or estimated; partly achieved is not overdue: offloads and capacity changes cover it, 十一 3),
 //     after the time and the tolerance; a consolidation's entries in its view, a shipment's own entries in the
@@ -76,10 +78,22 @@ func unansweredKey(booking string, since time.Time) string {
 	return fmt.Sprintf("BOOK:%s:UNANSWERED:%d", booking, since.UTC().Unix())
 }
 
-// deadlineTriggers are the cut-offs of a consolidation's bookings checked at a time.
-func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, view evtapi.MilestoneView, cfg evtSettings, at time.Time) []evtapi.Trigger {
+// deadlineTriggers are the cut-offs of a consolidation's bookings checked at a time. A booking's cut-off is met when its
+// milestone is achieved, or does not apply, in the view of every house whose current link is to that booking (十二 2:
+// by booking; security screening is a house's step); a booking no house is linked to is judged by the consolidation's
+// view, a step of a house by its houses. Partly achieved is not met: a house short of its planned pieces keeps the case
+// until its plan or its pieces are made good (the twenty-seventh decision 3).
+func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, view evtapi.MilestoneView, houses map[string]evtapi.MilestoneView,
+	linked map[string]string, cfg evtSettings, at time.Time) []evtapi.Trigger {
 	var out []evtapi.Trigger
 	for _, b := range bookings {
+		var of []string // the houses of the booking
+		for h, booking := range linked {
+			if booking == b.BookingID {
+				of = append(of, h)
+			}
+		}
+		slices.Sort(of)
 		for _, line := range b.Capacity.Lines {
 			if len(line.Legs) == 0 {
 				continue
@@ -99,17 +113,17 @@ func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, v
 				default:
 					continue
 				}
-				m, found := statusOf(view, check.Milestone)
-				if !found || m.Status == evtapi.StatusNotApplicable {
+				met, pending, applies := cutOffMet(check.Milestone, view, houses, of)
+				if !applies {
 					continue
 				}
 				t := evtapi.Trigger{Key: cutOffKey(b.BookingID, co.Kind, line.Line, co.At), Kind: evtapi.CaseDeadline,
 					Severity: evtapi.SeverityMedium, Role: caseRole, SubjectKind: evtapi.SubjectConsolidation, SubjectID: consolidation,
-					ConsolidationID: consolidation, Since: from, Where: "GET /v1/consolidations/" + consolidation + "/milestones",
-					Why: fmt.Sprintf("the %s cut-off of booking %s line %d is at %s and %s is not recorded", co.Kind, b.BookingID, line.Line, stamp(co.At),
-						check.Milestone)}
+					ConsolidationID: consolidation, Shipments: pending, Since: from, Where: "GET /v1/consolidations/" + consolidation + "/milestones",
+					Why: fmt.Sprintf("the %s cut-off of booking %s line %d is at %s and %s is not recorded%s", co.Kind, b.BookingID, line.Line, stamp(co.At),
+						check.Milestone, ofHouses(pending))}
 				switch {
-				case m.Status == evtapi.StatusAchieved:
+				case met:
 					t.Resolution = check.Milestone + " is recorded"
 				case at.Before(from):
 					t.Resolution = "the cut-off is no longer near: it is at " + stamp(co.At)
@@ -117,8 +131,8 @@ func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, v
 					t.Active = true
 					if !at.Before(co.At) {
 						t.Severity = evtapi.SeverityHigh
-						t.Why = fmt.Sprintf("the %s cut-off of booking %s line %d passed at %s and %s is not recorded", co.Kind, b.BookingID, line.Line,
-							stamp(co.At), check.Milestone)
+						t.Why = fmt.Sprintf("the %s cut-off of booking %s line %d passed at %s and %s is not recorded%s", co.Kind, b.BookingID, line.Line,
+							stamp(co.At), check.Milestone, ofHouses(pending))
 					}
 				}
 				out = append(out, t)
@@ -128,8 +142,45 @@ func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, v
 	return out
 }
 
+func ofHouses(houses []string) string {
+	if len(houses) == 0 {
+		return ""
+	}
+	return " for " + strings.Join(houses, ", ")
+}
+
+// cutOffMet judges a cut-off's milestone: for the houses given (else every house of the consolidation for a house's
+// step), each house's own view; with none, the consolidation's view. It answers whether it is met, the houses it is not
+// met for, and whether it applies at all.
+func cutOffMet(code string, consolidation evtapi.MilestoneView, houses map[string]evtapi.MilestoneView, of []string) (met bool, pending []string, applies bool) {
+	if len(of) == 0 {
+		if m, found := statusOf(consolidation, code); found && m.Level == evtapi.LevelConsolidation {
+			return m.Status == evtapi.StatusAchieved, nil, m.Status != evtapi.StatusNotApplicable
+		}
+		for h := range houses { // a house's step of a booking no house is linked to: the consolidation's houses
+			of = append(of, h)
+		}
+		slices.Sort(of)
+	}
+	for _, h := range of {
+		v, ok := houses[h]
+		if !ok {
+			continue // a house whose view cannot be made (no template): nothing known of it
+		}
+		m, found := statusOf(v, code)
+		if !found || m.Status == evtapi.StatusNotApplicable {
+			continue
+		}
+		applies = true
+		if m.Status != evtapi.StatusAchieved {
+			pending = append(pending, h)
+		}
+	}
+	return applies && len(pending) == 0, pending, applies
+}
+
 // overdueTriggers are a view's entries past their time and tolerance at a time, of the view's own subject.
-func overdueTriggers(view evtapi.MilestoneView, where string, cfg evtSettings, at time.Time) []evtapi.Trigger {
+func overdueTriggers(view evtapi.MilestoneView, where string, members []string, cfg evtSettings, at time.Time) []evtapi.Trigger {
 	level := evtapi.LevelShipment
 	if view.SubjectKind == evtapi.SubjectConsolidation {
 		level = evtapi.LevelConsolidation
@@ -154,7 +205,7 @@ func overdueTriggers(view evtapi.MilestoneView, where string, cfg evtSettings, a
 			Why: fmt.Sprintf("%s of %s %s was due at %s and nothing of it is recorded %s after", m.Code, strings.ToLower(view.SubjectKind), view.SubjectID,
 				stamp(*due), tolerance)}
 		if view.SubjectKind == evtapi.SubjectConsolidation {
-			t.ConsolidationID = view.SubjectID
+			t.ConsolidationID, t.Shipments = view.SubjectID, members
 		} else {
 			t.Shipments = []string{view.SubjectID}
 		}
@@ -174,7 +225,7 @@ func overdueTriggers(view evtapi.MilestoneView, where string, cfg evtSettings, a
 }
 
 // unansweredTriggers are a consolidation's bookings waiting for the carrier's answer, checked at a time.
-func unansweredTriggers(consolidation string, awaiting []bookapi.BookingSummary, cfg evtSettings, at time.Time) []evtapi.Trigger {
+func unansweredTriggers(consolidation string, awaiting []bookapi.BookingSummary, members []string, cfg evtSettings, at time.Time) []evtapi.Trigger {
 	value, wait := cfg.minutes(evtapi.SettingBookingUnanswered)
 	if value != evtapi.SettingAfter {
 		return nil
@@ -187,7 +238,7 @@ func unansweredTriggers(consolidation string, awaiting []bookapi.BookingSummary,
 		late := b.PendingSince.Add(wait)
 		t := evtapi.Trigger{Key: unansweredKey(b.BookingID, b.PendingSince), Kind: evtapi.CaseBookingUnanswered,
 			Severity: evtapi.SeverityMedium, Role: caseRole, SubjectKind: evtapi.SubjectConsolidation, SubjectID: consolidation, ConsolidationID: consolidation,
-			Since: late, Where: "GET /v1/bookings/" + b.BookingID,
+			Shipments: members, Since: late, Where: "GET /v1/bookings/" + b.BookingID,
 			Why: fmt.Sprintf("booking %s (%s) has waited for the carrier's answer since %s, longer than %s", b.BookingID, b.Status, stamp(b.PendingSince), wait)}
 		if at.After(late) {
 			t.Active = true
