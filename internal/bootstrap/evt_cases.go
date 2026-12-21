@@ -152,6 +152,11 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 	// every house is refreshed, also when one of them fails; the first failure is answered after the others
 	var failed error
 	for _, h := range houses {
+		// a house cancelled while still a member is not refreshed: its own cases were closed when it was found cancelled
+		// (V2.146) and would open again
+		if st, err := x.standing(ctx, q.TenantID, evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: h}); err == nil && st.cancelled {
+			continue
+		}
 		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt, consolidations, cfg, kinds, views[h])
 		if err != nil {
 			failed = cmp.Or(failed, fmt.Errorf("house %s: %w", h, err))
