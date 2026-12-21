@@ -3,6 +3,8 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -108,15 +110,28 @@ func TestDeadlineTriggers(t *testing.T) {
 	if g := got[accept1]; !g.Active || fmt.Sprint(g.Shipments) != "[SH-B]" {
 		t.Fatalf("a member not linked: %+v", g)
 	}
-	// a house linked to another booking is not this one's; a consolidation with no houses is judged by its own view
-	if got := deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1}, consolidation, houses, map[string]link{"SH-A": {"BK-9", 1}, "SH-B": {"BK-9", 1}}, members,
-		cfg, evtHour(31)); len(got) != 0 {
+	// a house linked to another booking of the consolidation is not this one's; a consolidation with no houses is judged
+	// by its own view
+	if got := deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1, bk2}, consolidation, houses, map[string]link{"SH-A": {"BK-2", 1}, "SH-B": {"BK-2", 1}},
+		members, cfg, evtHour(31)); slices.ContainsFunc(got, func(g evtapi.Trigger) bool { return strings.HasPrefix(g.Key, "BOOK:BK-1:") }) {
 		t.Errorf("a line with no cargo of its own: %+v", got)
 	}
 	if got := by(deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1}, consolidation, nil, nil, nil, cfg, evtHour(31))); !got[accept1].Active ||
 		got[accept1].Shipments != nil || len(got) != 1 {
 		t.Errorf("no houses: %+v", got)
 	}
+	// a house still linked to a booking released (the review's N5): it goes with the consolidation's bookings; a house
+	// linked to a line the booking no longer has: with each of its lines
+	houses["SH-A"] = house("SH-A", evtapi.StatusPending, evtapi.StatusAchieved)
+	if g := by(deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1}, consolidation, houses, map[string]link{"SH-A": {"BK-OLD", 1}, "SH-B": {"BK-9", 1}}, members,
+		cfg, evtHour(31)))[accept1]; !g.Active || fmt.Sprint(g.Shipments) != "[SH-A SH-B]" {
+		t.Fatalf("a booking replaced: %+v", g)
+	}
+	if g := by(deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1}, consolidation, houses, map[string]link{"SH-A": {"BK-1", 7}, "SH-B": {"BK-2", 1}},
+		[]string{"SH-A"}, cfg, evtHour(31)))[accept1]; !g.Active || fmt.Sprint(g.Shipments) != "[SH-A]" {
+		t.Fatalf("a line no longer in the booking: %+v", g)
+	}
+	houses["SH-A"] = house("SH-A", evtapi.StatusAchieved, evtapi.StatusAchieved)
 	// a booking of two lines (the review's N1): each line by its own houses
 	split := bookapi.CarrierBooking{BookingID: "BK-S", Capacity: bookapi.CapacityVersion{Version: 1, Lines: []bookapi.CapacityLineView{
 		{Line: 1, Legs: []bookapi.CapacityLeg{{Flight: "MU587", CutOffs: []bookapi.CutOff{{Kind: "CARGO_ACCEPTANCE", At: cutOff}}}}},

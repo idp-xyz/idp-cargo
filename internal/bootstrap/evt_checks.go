@@ -80,14 +80,22 @@ func unansweredKey(booking string, since time.Time) string {
 
 // deadlineTriggers are the cut-offs of a consolidation's bookings checked at a time. A booking line's cut-off is met when
 // its milestone is achieved, or does not apply, in the view of every house of that line (十二 2: by booking, and by its
-// line; security screening is a house's step): the houses whose current link is to the booking and the line (line 0: a
-// booking of one line), and the members linked to no booking, which go with any of the consolidation's bookings. A line
+// line; security screening is a house's step): the houses whose current link is to the booking and the line (a line the
+// booking's capacity no longer has: any of its lines), and the members linked to no booking, which go with any of the
+// consolidation's bookings (a link to a booking that is no longer one of them, as one replaced, counts as none). A line
 // with none of them has no cargo to meet it: not checked; a consolidation with no houses at all is judged by its own
 // view. Partly achieved is not met: a house short of its planned pieces keeps the case until its plan or its pieces are
 // made good (the twenty-seventh decision 3).
 func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, view evtapi.MilestoneView, houses map[string]evtapi.MilestoneView,
 	links map[string]link, members []string, cfg evtSettings, at time.Time) []evtapi.Trigger {
 	var out []evtapi.Trigger
+	lines := map[string]map[int]bool{} // the lines of each booking's capacity in force
+	for _, b := range bookings {
+		lines[b.BookingID] = map[int]bool{}
+		for _, l := range b.Capacity.Lines {
+			lines[b.BookingID][l.Line] = true
+		}
+	}
 	for _, b := range bookings {
 		for _, line := range b.Capacity.Lines {
 			if len(line.Legs) == 0 {
@@ -96,7 +104,10 @@ func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, v
 			var of []string // the houses of the line
 			for _, h := range members {
 				l, ok := links[h]
-				if !ok || l.booking == b.BookingID && (l.line == line.Line || l.line == 0 && len(b.Capacity.Lines) == 1) {
+				switch {
+				case !ok || lines[l.booking] == nil: // linked to no booking of the consolidation's
+					of = append(of, h)
+				case l.booking == b.BookingID && (l.line == line.Line || !lines[b.BookingID][l.line]):
 					of = append(of, h)
 				}
 			}
