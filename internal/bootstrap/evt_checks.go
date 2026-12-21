@@ -78,24 +78,30 @@ func unansweredKey(booking string, since time.Time) string {
 	return fmt.Sprintf("BOOK:%s:UNANSWERED:%d", booking, since.UTC().Unix())
 }
 
-// deadlineTriggers are the cut-offs of a consolidation's bookings checked at a time. A booking's cut-off is met when its
-// milestone is achieved, or does not apply, in the view of every house whose current link is to that booking (十二 2:
-// by booking; security screening is a house's step); a booking no house is linked to is judged by the consolidation's
-// view, a step of a house by its houses. Partly achieved is not met: a house short of its planned pieces keeps the case
-// until its plan or its pieces are made good (the twenty-seventh decision 3).
+// deadlineTriggers are the cut-offs of a consolidation's bookings checked at a time. A booking line's cut-off is met when
+// its milestone is achieved, or does not apply, in the view of every house of that line (十二 2: by booking, and by its
+// line; security screening is a house's step): the houses whose current link is to the booking and the line (line 0: a
+// booking of one line), and the members linked to no booking, which go with any of the consolidation's bookings. A line
+// with none of them has no cargo to meet it: not checked; a consolidation with no houses at all is judged by its own
+// view. Partly achieved is not met: a house short of its planned pieces keeps the case until its plan or its pieces are
+// made good (the twenty-seventh decision 3).
 func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, view evtapi.MilestoneView, houses map[string]evtapi.MilestoneView,
-	linked map[string]string, cfg evtSettings, at time.Time) []evtapi.Trigger {
+	links map[string]link, members []string, cfg evtSettings, at time.Time) []evtapi.Trigger {
 	var out []evtapi.Trigger
 	for _, b := range bookings {
-		var of []string // the houses of the booking
-		for h, booking := range linked {
-			if booking == b.BookingID {
-				of = append(of, h)
-			}
-		}
-		slices.Sort(of)
 		for _, line := range b.Capacity.Lines {
 			if len(line.Legs) == 0 {
+				continue
+			}
+			var of []string // the houses of the line
+			for _, h := range members {
+				l, ok := links[h]
+				if !ok || l.booking == b.BookingID && (l.line == line.Line || l.line == 0 && len(b.Capacity.Lines) == 1) {
+					of = append(of, h)
+				}
+			}
+			slices.Sort(of)
+			if len(of) == 0 && len(members) > 0 {
 				continue
 			}
 			for _, co := range line.Legs[0].CutOffs { // the origin's cut-offs: the milestones that meet them are the origin's
@@ -149,18 +155,21 @@ func ofHouses(houses []string) string {
 	return " for " + strings.Join(houses, ", ")
 }
 
-// cutOffMet judges a cut-off's milestone: for the houses given (else every house of the consolidation for a house's
-// step), each house's own view; with none, the consolidation's view. It answers whether it is met, the houses it is not
-// met for, and whether it applies at all.
+// link is a house's current link: its booking and the booking's line.
+type link struct {
+	booking string
+	line    int
+}
+
+// cutOffMet judges a cut-off's milestone: for the houses given, each house's own view; with none (a consolidation with
+// no houses), the consolidation's view. It answers whether it is met, the houses it is not met for, and whether it
+// applies at all.
 func cutOffMet(code string, consolidation evtapi.MilestoneView, houses map[string]evtapi.MilestoneView, of []string) (met bool, pending []string, applies bool) {
 	if len(of) == 0 {
 		if m, found := statusOf(consolidation, code); found && m.Level == evtapi.LevelConsolidation {
 			return m.Status == evtapi.StatusAchieved, nil, m.Status != evtapi.StatusNotApplicable
 		}
-		for h := range houses { // a house's step of a booking no house is linked to: the consolidation's houses
-			of = append(of, h)
-		}
-		slices.Sort(of)
+		return false, nil, false
 	}
 	for _, h := range of {
 		v, ok := houses[h]

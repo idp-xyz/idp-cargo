@@ -97,6 +97,10 @@ type Reconciled struct {
 	Raised   []string
 	Resolved []string
 	Due      []string `json:",omitempty"` // marked past their handling limit (V2.145)
+	// NoTimeChecks says the platform's refresh checked no time (V2.145, 十二): it is dated more than the record window's
+	// skew before now (a look back, or a client's clock behind), so the cut-offs, overdue milestones and unanswered
+	// bookings were not judged and their cases are as they were
+	NoTimeChecks bool `json:",omitempty"`
 }
 
 // TakeCase, AssignCase, NoteCase and CancelCase change a case at the revision the caller read (its number of events).

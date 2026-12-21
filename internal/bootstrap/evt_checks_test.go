@@ -53,12 +53,13 @@ func TestDeadlineTriggers(t *testing.T) {
 	bk2 := booking("BK-2", "MU589", evtHour(54), "CARGO_ACCEPTANCE")
 	houses := map[string]evtapi.MilestoneView{"SH-A": house("SH-A", evtapi.StatusAchieved, evtapi.StatusAchieved),
 		"SH-B": house("SH-B", evtapi.StatusPending, evtapi.StatusPending)}
-	linked := map[string]string{"SH-A": "BK-1", "SH-B": "BK-2"}
+	linked := map[string]link{"SH-A": {"BK-1", 1}, "SH-B": {"BK-2", 0}} // line 0: a booking of one line
+	members := []string{"SH-A", "SH-B"}
 	cfg := settingsOf(minutesSetting(evtapi.SettingLeadCargoAcceptance, evtapi.SettingAhead, 240),
 		minutesSetting(evtapi.SettingLeadSecurityScreening, evtapi.SettingWhenMissed, 0),
 		minutesSetting(evtapi.SettingLeadManifest, evtapi.SettingAhead, 60)) // the second leg's: not checked
 	both := []bookapi.CarrierBooking{bk1, bk2}
-	if got := deadlineTriggers("C-1", both, consolidation, houses, linked, settingsOf(), evtHour(29)); len(got) != 0 {
+	if got := deadlineTriggers("C-1", both, consolidation, houses, linked, members, settingsOf(), evtHour(29)); len(got) != 0 {
 		t.Errorf("nothing set, nothing checked: %+v", got)
 	}
 	by := func(got []evtapi.Trigger) map[string]evtapi.Trigger {
@@ -71,39 +72,63 @@ func TestDeadlineTriggers(t *testing.T) {
 	accept1, screen1 := cutOffKey("BK-1", "CARGO_ACCEPTANCE", 1, cutOff), cutOffKey("BK-1", "SECURITY_SCREENING", 1, cutOff)
 	accept2 := cutOffKey("BK-2", "CARGO_ACCEPTANCE", 1, evtHour(54))
 	// BK-1's one house handed over and screened: met, though the consolidation's hand-over is partial (the reviewer's M1)
-	got := by(deadlineTriggers("C-1", both, consolidation, houses, linked, cfg, evtHour(31)))
+	got := by(deadlineTriggers("C-1", both, consolidation, houses, linked, members, cfg, evtHour(31)))
 	if len(got) != 3 || got[accept1].Active || got[accept1].Resolution != "HANDED_OVER is recorded" || got[screen1].Active || got[accept2].Active {
 		t.Fatalf("BK-1 met by its house: %+v", got)
 	}
 	// BK-2's house not handed over: within BK-2's lead, MEDIUM, for SH-B; once passed, HIGH
-	got = by(deadlineTriggers("C-1", both, consolidation, houses, linked, cfg, evtHour(51)))
+	got = by(deadlineTriggers("C-1", both, consolidation, houses, linked, members, cfg, evtHour(51)))
 	if g := got[accept2]; !g.Active || g.Severity != evtapi.SeverityMedium || fmt.Sprint(g.Shipments) != "[SH-B]" || !g.Since.Equal(evtHour(50)) ||
 		g.Kind != evtapi.CaseDeadline || g.SubjectID != "C-1" {
 		t.Fatalf("BK-2 within its lead: %+v", g)
 	}
-	if g := by(deadlineTriggers("C-1", both, consolidation, houses, linked, cfg, evtHour(54)))[accept2]; !g.Active || g.Severity != evtapi.SeverityHigh {
+	if g := by(deadlineTriggers("C-1", both, consolidation, houses, linked, members, cfg, evtHour(54)))[accept2]; !g.Active || g.Severity != evtapi.SeverityHigh {
 		t.Fatalf("BK-2 passed: %+v", g)
 	}
 	// the screening of BK-1's house not done, an hour past the cut-off: HIGH (the reviewer's H1)
 	houses["SH-A"] = house("SH-A", evtapi.StatusAchieved, evtapi.StatusPending)
-	if g := by(deadlineTriggers("C-1", both, consolidation, houses, linked, cfg, evtHour(31)))[screen1]; !g.Active || g.Severity != evtapi.SeverityHigh ||
+	if g := by(deadlineTriggers("C-1", both, consolidation, houses, linked, members, cfg, evtHour(31)))[screen1]; !g.Active || g.Severity != evtapi.SeverityHigh ||
 		fmt.Sprint(g.Shipments) != "[SH-A]" {
 		t.Fatalf("screening missed: %+v", g)
 	}
 	// a short receipt: partly handed over is not met (十二 2)
 	houses["SH-A"] = house("SH-A", evtapi.StatusPartiallyAchieved, evtapi.StatusAchieved)
-	if g := by(deadlineTriggers("C-1", both, consolidation, houses, linked, cfg, evtHour(31)))[accept1]; !g.Active {
+	if g := by(deadlineTriggers("C-1", both, consolidation, houses, linked, members, cfg, evtHour(31)))[accept1]; !g.Active {
 		t.Fatalf("partly handed over: %+v", g)
 	}
-	// a booking no house is linked to: the consolidation's view for its own step, its houses for theirs
-	unlinked := map[string]string{}
-	got = by(deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1}, consolidation, houses, unlinked, cfg, evtHour(31)))
-	if len(got) != 2 || !got[accept1].Active || got[accept1].Shipments != nil || !got[screen1].Active || fmt.Sprint(got[screen1].Shipments) != "[SH-B]" {
+	// members linked to no booking go with every booking (the review's N2): here both, for BK-1
+	got = by(deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1}, consolidation, houses, map[string]link{}, members, cfg, evtHour(31)))
+	if len(got) != 2 || !got[accept1].Active || fmt.Sprint(got[accept1].Shipments) != "[SH-A SH-B]" || !got[screen1].Active ||
+		fmt.Sprint(got[screen1].Shipments) != "[SH-B]" {
 		t.Fatalf("no house linked: %+v", got)
+	}
+	// one house linked and handed over, another not linked and not: not met, for the one not linked
+	houses["SH-A"] = house("SH-A", evtapi.StatusAchieved, evtapi.StatusAchieved)
+	got = by(deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1}, consolidation, houses, map[string]link{"SH-A": {"BK-1", 1}}, members, cfg, evtHour(31)))
+	if g := got[accept1]; !g.Active || fmt.Sprint(g.Shipments) != "[SH-B]" {
+		t.Fatalf("a member not linked: %+v", g)
+	}
+	// a house linked to another booking is not this one's; a consolidation with no houses is judged by its own view
+	if got := deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1}, consolidation, houses, map[string]link{"SH-A": {"BK-9", 1}, "SH-B": {"BK-9", 1}}, members,
+		cfg, evtHour(31)); len(got) != 0 {
+		t.Errorf("a line with no cargo of its own: %+v", got)
+	}
+	if got := by(deadlineTriggers("C-1", []bookapi.CarrierBooking{bk1}, consolidation, nil, nil, nil, cfg, evtHour(31))); !got[accept1].Active ||
+		got[accept1].Shipments != nil || len(got) != 1 {
+		t.Errorf("no houses: %+v", got)
+	}
+	// a booking of two lines (the review's N1): each line by its own houses
+	split := bookapi.CarrierBooking{BookingID: "BK-S", Capacity: bookapi.CapacityVersion{Version: 1, Lines: []bookapi.CapacityLineView{
+		{Line: 1, Legs: []bookapi.CapacityLeg{{Flight: "MU587", CutOffs: []bookapi.CutOff{{Kind: "CARGO_ACCEPTANCE", At: cutOff}}}}},
+		{Line: 2, Legs: []bookapi.CapacityLeg{{Flight: "MU589", CutOffs: []bookapi.CutOff{{Kind: "CARGO_ACCEPTANCE", At: evtHour(54)}}}}}}}}
+	got = by(deadlineTriggers("C-1", []bookapi.CarrierBooking{split}, consolidation, houses, map[string]link{"SH-A": {"BK-S", 1}, "SH-B": {"BK-S", 2}}, members,
+		cfg, evtHour(31)))
+	if g := got[cutOffKey("BK-S", "CARGO_ACCEPTANCE", 1, cutOff)]; g.Active || len(got) != 2 {
+		t.Fatalf("line 1 by its house: %+v", got)
 	}
 	// a cut-off moved is another key
 	moved := booking("BK-1", "MU587", evtHour(50), "CARGO_ACCEPTANCE")
-	if got := deadlineTriggers("C-1", []bookapi.CarrierBooking{moved}, consolidation, houses, linked, cfg, evtHour(31)); got[0].Active ||
+	if got := deadlineTriggers("C-1", []bookapi.CarrierBooking{moved}, consolidation, houses, linked, members, cfg, evtHour(31)); got[0].Active ||
 		got[0].Key == accept1 {
 		t.Errorf("moved later: %+v", got[0])
 	}
@@ -114,8 +139,9 @@ func TestDeadlineTriggers(t *testing.T) {
 		{Code: evtapi.GatedIn, Level: evtapi.LevelConsolidation, Status: evtapi.StatusNotApplicable}}}
 	cy := booking("BK-3", "", cutOff, "CY_FULL_CONTAINER")
 	cyCfg := settingsOf(minutesSetting(evtapi.SettingLeadCYFullContainer, evtapi.SettingAhead, 60))
-	for name, linked := range map[string]map[string]string{"linked": {"SH-S": "BK-3"}, "not linked": {}} {
-		if got := deadlineTriggers("C-2", []bookapi.CarrierBooking{cy}, sea, map[string]evtapi.MilestoneView{"SH-S": coLoad}, linked, cyCfg, evtHour(31)); len(got) != 0 {
+	for name, linked := range map[string]map[string]link{"linked": {"SH-S": {"BK-3", 1}}, "not linked": {}} {
+		if got := deadlineTriggers("C-2", []bookapi.CarrierBooking{cy}, sea, map[string]evtapi.MilestoneView{"SH-S": coLoad}, linked, []string{"SH-S"}, cyCfg,
+			evtHour(31)); len(got) != 0 {
 			t.Errorf("not applicable, %s: %+v", name, got)
 		}
 	}

@@ -128,6 +128,12 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 		return evtapi.Reconciled{}, err
 	}
 	triggers, houses, views, err := x.consolidationTriggers(ctx, q.TenantID, q.ConsolidationID, cfg, q.OccurredAt)
+	if errors.Is(err, errNoCutOffs) { // the cut-offs' cases are left as they are; the house's failure is answered below
+		if kinds == nil {
+			kinds = allKinds
+		}
+		kinds, err = without(kinds, evtapi.CaseDeadline), nil
+	}
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
@@ -157,6 +163,7 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 	if failed != nil {
 		return evtapi.Reconciled{}, failed
 	}
+	out.NoTimeChecks = !slices.Contains(kinds, evtapi.CaseOverdue) && kinds != nil
 	return out, nil
 }
 
@@ -199,7 +206,9 @@ func (x *ExceptionCases) RefreshShipment(ctx context.Context, q RefreshShipmentC
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
-	return x.refreshHouse(ctx, q.TenantID, q.ActorID, q.ShipmentID, q.OccurredAt, nil, cfg, kinds, nil)
+	out, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, q.ShipmentID, q.OccurredAt, nil, cfg, kinds, nil)
+	out.NoTimeChecks = err == nil && kinds != nil
+	return out, err
 }
 
 func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id string, cfg evtSettings, at time.Time) ([]evtapi.Trigger, []string,
@@ -222,7 +231,7 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 		return nil, nil, nil, err
 	}
 	executions := map[string]fulapi.ShipmentExecution{}
-	linked := map[string]string{} // each house's booking, by its current link
+	linked := map[string]link{} // each house's booking and line, by its current link
 	for _, h := range c.members {
 		e, err := x.ful.GetShipmentExecution(ctx, fulapi.GetShipmentExecution{TenantID: tenant, ShipmentID: h})
 		if errors.Is(err, fulapi.ErrNotFound) {
@@ -233,17 +242,20 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 		}
 		executions[h] = e
 		if e.CurrentLink > 0 && e.CurrentLink <= len(e.Links) && e.Links[e.CurrentLink-1].BookingID != "" {
-			linked[h] = e.Links[e.CurrentLink-1].BookingID
+			linked[h] = link{e.Links[e.CurrentLink-1].BookingID, e.Links[e.CurrentLink-1].Line}
 		}
 	}
 	out = append(out, rollTriggers(id, c.movements, executions)...)
 	out = append(out, capacityTriggers(id, c.bookings, executions)...)
 	// the houses' views: their own conflicts and steps (refreshHouse) and the cut-offs of their bookings
+	// (a house whose view fails is refreshed after the others and answers its failure; without it no cut-off is judged)
 	houses, views := map[string]*houseView{}, map[string]evtapi.MilestoneView{}
+	var viewFailed error
 	for _, h := range c.members {
 		v, where, ok, err := x.view(ctx, tenant, evtapi.SubjectShipment, h)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("house %s: %w", h, err)
+			viewFailed = cmp.Or(viewFailed, err)
+			continue
 		}
 		if ok {
 			houses[h], views[h] = &houseView{v, where}, v
@@ -256,7 +268,9 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 	if ok {
 		out = append(out, conflictTriggers(view, where)...)
 		out = append(out, overdueTriggers(view, where, c.members, cfg, at)...)
-		out = append(out, deadlineTriggers(id, c.bookings, view, views, linked, cfg, at)...)
+		if viewFailed == nil {
+			out = append(out, deadlineTriggers(id, c.bookings, view, views, linked, c.members, cfg, at)...)
+		}
 	}
 	if value, _ := cfg.minutes(evtapi.SettingBookingUnanswered); value == evtapi.SettingAfter {
 		awaiting, err := x.book.ListBookingsAwaitingCarrier(ctx, bookapi.ListBookingsAwaitingCarrier{TenantID: tenant, SentBefore: at, Limit: 200,
@@ -266,13 +280,27 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 		}
 		out = append(out, unansweredTriggers(id, awaiting, c.members, cfg, at)...)
 	}
+	if viewFailed != nil {
+		return out, c.members, houses, errNoCutOffs
+	}
 	return out, c.members, houses, nil
 }
+
+// errNoCutOffs says a consolidation's triggers were found without its cut-offs: a house's view failed.
+var errNoCutOffs = errors.New("bootstrap: a house's view failed: the cut-offs are not judged")
 
 // houseView is a house's milestones read once in a refresh, and where they are read.
 type houseView struct {
 	view  evtapi.MilestoneView
 	where string
+}
+
+// allKinds are every kind of case; without leaves one out.
+var allKinds = []string{evtapi.CaseOffload, evtapi.CaseCapacityChange, evtapi.CaseEvidenceConflict, evtapi.CaseDeadline, evtapi.CaseOverdue,
+	evtapi.CaseBookingUnanswered}
+
+func without(kinds []string, kind string) []string {
+	return slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return k == kind })
 }
 
 // timeChecks answers the settings a refresh checks the time with, and the kinds of case it judges: all, when it is

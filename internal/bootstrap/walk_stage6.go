@@ -665,7 +665,8 @@ func (w *Walk) timeChecks() {
 	cases, _ = w.cases(ops, "consolidation_id=C-T1", false)
 	back := w.post(ops, "/v1/consolidations/C-T1/exception-cases/refresh", "", M{"occurred_at": w.hours(40)})
 	_, still := w.cases(ops, "consolidation_id=C-T1", false)
-	w.check("7. 提前量改回 30 小时：同一个截止又临近，开这个截止的第二个案（前一个留着）；往回补刷新（8 小时前）不做定时检查，已有的案不动",
+	w.check("7. 提前量改回 30 小时：同一个截止又临近，开这个截止的第二个案（前一个留着）；往回补刷新（8 小时前）不做定时检查并在回答里说明，已有的案不动",
 		len(items(r, "opened")) == 1 && number(cases["DEADLINE"], "occurrence") == 2 && cases["DEADLINE"]["case_id"] != deadline["case_id"] &&
-			len(items(back, "opened"))+len(items(back, "resolved")) == 0 && len(still) == 2, "%v, %v, %v, %v", r, cases["DEADLINE"], back, still)
+			len(items(back, "opened"))+len(items(back, "resolved")) == 0 && back["no_time_checks"] == true && r["no_time_checks"] == nil && len(still) == 2,
+		"%v, %v, %v, %v", r, cases["DEADLINE"], back, still)
 }

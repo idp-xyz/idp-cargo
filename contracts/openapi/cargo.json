@@ -4495,6 +4495,9 @@
             },
             "type": "array"
           },
+          "no_time_checks": {
+            "type": "boolean"
+          },
           "opened": {
             "items": {
               "type": "string"
