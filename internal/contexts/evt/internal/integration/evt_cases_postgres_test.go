@@ -349,6 +349,13 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 	opened := func(key string) []string {
 		return []string{caseRow(key), event(key, 1, "OPENED", "platform", "", "MEDIUM", "", ago(10))}
 	}
+	// a case with a handling limit due at a time (V2.145)
+	dueRow := func(key, due string) string {
+		return strings.Replace(strings.Replace(caseRow(key), "since,entered_at)", "since,entered_at,due_at)", 1), "now(),now())", "now(),now(),"+due+")", 1)
+	}
+	openedDue := func(key, due string) []string {
+		return []string{dueRow(key, due), event(key, 1, "OPENED", "platform", "", "MEDIUM", "", ago(10))}
+	}
 	with := func(base []string, more ...string) []string { return append(slices.Clone(base), more...) }
 	k := "K-1"
 	for name, tc := range map[string]struct {
@@ -395,6 +402,23 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 		"a receipt of evidence with a revision": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
             VALUES ($1,'raw-2',repeat('a',64),'Evidence','E-1',2)`}},
 		"an event deleted": {"42501 ", with(opened(k), `DELETE FROM cargo_evt.case_event WHERE tenant_id=$1`)},
+		// V2.145: the time checks' kinds, the handling limit and its mark, a settings command's receipt
+		"a kind that is not one":      {"23514 exception_case_kind_check", with([]string{strings.Replace(caseRow(k), "'OFFLOAD'", "'LATE'", 1)})},
+		"marked with no limit":        {"23514 case_event_due", with(opened(k), event(k, 2, "DUE_PASSED", "platform", "", "", "", ago(9)))},
+		"marked before it is due":     {"23514 case_event_due", with(openedDue(k, ago(5)), event(k, 2, "DUE_PASSED", "platform", "", "", "", ago(6)))},
+		"marked twice":                {"23514 case_event_due", with(openedDue(k, ago(5)), event(k, 2, "DUE_PASSED", "platform", "", "", "", ago(5)), event(k, 3, "DUE_PASSED", "platform", "", "", "", ago(4)))},
+		"a mark that assigns":         {"23514 case_event_due", with(openedDue(k, ago(5)), event(k, 2, "DUE_PASSED", "platform", "otto", "", "", ago(4)))},
+		"a mark with a severity":      {"23514 case_event_severity", with(openedDue(k, ago(5)), event(k, 2, "DUE_PASSED", "platform", "", "HIGH", "", ago(4)))},
+		"due at its opening":          {"23514 case_event_due", openedDue(k, ago(10))},
+		"marked after its resolution": {"23514 case_event_closed", with(openedDue(k, ago(5)), event(k, 2, "RESOLVED", "platform", "", "", "x", ago(6)), event(k, 3, "DUE_PASSED", "platform", "", "", "", ago(4)))},
+		"a receipt of evidence with a settings version": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_settings_version)
+            VALUES ($1,'raw-3',repeat('a',64),'Evidence','E-1',1)`}},
+		"a settings receipt without its records": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id)
+            VALUES ($1,'raw-4',repeat('a',64),'EvtSettings','CH-1')`}},
+		"a settings receipt of four records": {"23514 command_receipt_result", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
+            VALUES ($1,'raw-5',repeat('a',64),'EvtSettings','CH-1',4)`}},
+		"a settings version of 0": {"23514 command_receipt_settings_version", []string{`INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision,result_settings_version)
+            VALUES ($1,'raw-6',repeat('a',64),'EvtSettings','CH-1',2,0)`}},
 	} {
 		if got := raw(tc.statements...); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
@@ -405,21 +429,32 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 		event(k, 6, "RESOLVED", "platform", "", "", "departed", ago(5)))...); got != "" {
 		t.Fatalf("a case's life, by hand: %q", got)
 	}
+	if got := raw(with([]string{strings.Replace(dueRow("K-2", ago(6)), "'OFFLOAD'", "'DEADLINE'", 1), event("K-2", 1, "OPENED", "platform", "", "MEDIUM", "", ago(10))},
+		event("K-2", 2, "SEVERITY_RAISED", "platform", "", "HIGH", "missed", ago(7)), event("K-2", 3, "DUE_PASSED", "platform", "", "", "", ago(6)),
+		event("K-2", 4, "NOTED", "otto", "", "", "the carrier accepts it late", ago(5)), event("K-2", 5, "RESOLVED", "platform", "", "", "handed over", ago(4)))...); got != "" {
+		t.Fatalf("a cut-off's case past its limit, by hand: %q", got)
+	}
 
 	// the same random events, judged by the domain and by the database
 	r := rand.New(rand.NewSource(20261216))
 	people := []string{"otto", "lee", "mia", ""}
-	kinds := []string{evt.EventTaken, evt.EventTaken, evt.EventAssigned, evt.EventNoted, evt.EventSeverityRaised, evt.EventResolved, evt.EventCancelled, evt.EventOpened}
+	kinds := []string{evt.EventTaken, evt.EventTaken, evt.EventAssigned, evt.EventNoted, evt.EventSeverityRaised, evt.EventResolved, evt.EventCancelled, evt.EventOpened,
+		evt.EventDuePassed, evt.EventDuePassed}
 	severities := []string{"LOW", "MEDIUM", "HIGH", ""}
-	agree, accepted := 0, 0
+	agree, accepted, marks, refusedMarks := 0, 0, 0, 0
 	base := time.Now().Add(-12 * time.Hour).Truncate(time.Hour).UTC()
 	stamp := func(at time.Time) string { return "'" + at.Format(time.RFC3339) + "'" }
 	for run := range 60 {
 		key := fmt.Sprintf("R-%d", run)
-		if got := raw(caseRow(key), event(key, 1, "OPENED", "platform", "", "MEDIUM", "", stamp(base))); got != "" {
+		c := evt.Case{TenantID: f.tenant, ID: evt.CaseID(f.tenant, key), Events: []evt.CaseEvent{{No: 1, Kind: evt.EventOpened, Actor: "platform", Severity: "MEDIUM", At: base}}}
+		row := caseRow(key)
+		if run%2 == 1 { // half the cases have a handling limit, due after one to eight hours
+			c.DueAt = base.Add(time.Duration(1+r.Intn(8)) * time.Hour)
+			row = dueRow(key, stamp(c.DueAt))
+		}
+		if got := raw(row, event(key, 1, "OPENED", "platform", "", "MEDIUM", "", stamp(base))); got != "" {
 			t.Fatal(got)
 		}
-		c := evt.Case{TenantID: f.tenant, ID: evt.CaseID(f.tenant, key), Events: []evt.CaseEvent{{No: 1, Kind: evt.EventOpened, Actor: "platform", Severity: "MEDIUM", At: base}}}
 		hour := 0
 		for range 12 {
 			switch {
@@ -429,6 +464,12 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 				hour++
 			}
 			e := evt.CaseEvent{Kind: kinds[r.Intn(len(kinds))], Actor: people[r.Intn(len(people))], At: base.Add(time.Duration(hour) * time.Hour)}
+			if e.Kind == evt.EventDuePassed && !c.DueAt.IsZero() && r.Intn(3) > 0 { // most marks of a case with a limit come once it is due
+				if h := int(c.DueAt.Sub(base) / time.Hour); h > hour {
+					hour = h
+				}
+				e.At, e.Actor = base.Add(time.Duration(hour)*time.Hour), "platform"
+			}
 			switch e.Kind {
 			case evt.EventTaken:
 				e.Assignee = e.Actor
@@ -449,6 +490,9 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 			if r.Intn(12) == 0 {
 				e.Assignee = "\t"
 			}
+			if e.Kind == evt.EventDuePassed && r.Intn(2) == 0 {
+				e.Reason = "" // a mark states no text, or one
+			}
 			if r.Intn(8) == 0 && e.Kind != evt.EventSeverityRaised && e.Kind != evt.EventOpened {
 				e.Severity = severities[r.Intn(3)]
 			}
@@ -468,10 +512,15 @@ func TestTheCaseRulesOfTheDatabase(t *testing.T) {
 				accepted++
 				c.Events = append(c.Events, next)
 			}
+			if e.Kind == evt.EventDuePassed && derr == nil {
+				marks++
+			} else if e.Kind == evt.EventDuePassed {
+				refusedMarks++
+			}
 		}
 	}
-	if accepted < 60 || agree-accepted < 60 {
-		t.Fatalf("the random events: %d judged, %d accepted: not enough of each", agree, accepted)
+	if accepted < 60 || agree-accepted < 60 || marks < 5 || refusedMarks < 5 {
+		t.Fatalf("the random events: %d judged, %d accepted, %d marks accepted, %d refused: not enough of each", agree, accepted, marks, refusedMarks)
 	}
-	t.Logf("%d events judged alike, %d of them accepted", agree, accepted)
+	t.Logf("%d events judged alike, %d of them accepted; %d marks past the limit accepted, %d refused", agree, accepted, marks, refusedMarks)
 }

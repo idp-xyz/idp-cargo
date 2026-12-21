@@ -174,8 +174,11 @@ func (s CommandReceipts) Find(ctx context.Context, tenant, id string) (app.Recei
 	switch {
 	case kind == "Case" && revision != nil:
 		r.CaseID, r.Revision = result, *revision
-	case kind == "EvtSettings" && revision != nil && version != nil:
-		r.SettingsChangeID, r.Revision, r.SettingsVersion = result, *revision, *version
+	case kind == "EvtSettings" && revision != nil:
+		r.SettingsChangeID, r.Revision = result, *revision
+		if version != nil {
+			r.SettingsVersion = *version
+		}
 	default:
 		r.EvidenceID = result
 	}
@@ -192,7 +195,10 @@ func (s CommandReceipts) Save(ctx context.Context, tenant string, r app.Receipt)
 	case r.CaseID != "":
 		kind, result, revision = "Case", r.CaseID, r.Revision
 	case r.SettingsChangeID != "":
-		kind, result, revision, version = "EvtSettings", r.SettingsChangeID, r.Revision, r.SettingsVersion
+		kind, result, revision = "EvtSettings", r.SettingsChangeID, r.Revision
+		if r.SettingsVersion > 0 { // a command that made no version has none
+			version = r.SettingsVersion
+		}
 	}
 	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision,
         result_settings_version) VALUES ($1,$2,$3,$4,$5,$6,$7)`, tenant, r.CommandID, r.RequestHash, kind, result, revision, version)
