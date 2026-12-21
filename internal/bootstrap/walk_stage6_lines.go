@@ -150,10 +150,11 @@ func (w *Walk) airLine() {
 // seaLine: C-1's two boxes booked on EVER GIVEN; the line rolls box B (H04, H05) at the terminal; the forwarder books
 // EVER GLORY a week later and moves the box and its houses there; H05's customer, outside its window, accepts the later
 // vessel; both vessels sail and discharge; the destination agent reports the devanning, the release and the notices,
-// and each of the five houses is collected.
+// each of the five houses is collected, and H05, port to door, delivered.
 func (w *Walk) seaLine() {
 	ops := w.as("otto", "ops")
 	w.say("阶段 6（V2.147）：海运拼箱被甩柜后改到下一航次，走到提货")
+	w.movement = map[string]string{"H05": "PORT_TO_DOOR"}
 	w.twoBoxes(map[string]time.Duration{"H04": 14 * 24 * time.Hour})
 	for i, visit := range []string{"CV-1", "CV-2"} {
 		w.post(ops, "/v1/container-visits/"+visit+"/events", "GET /v1/container-visits/"+visit, M{"kind": "EMPTY_PICKED_UP", "location": "CNSHG",
@@ -224,14 +225,22 @@ func (w *Walk) seaLine() {
 		w.record("E-NFD-"+h, "SHIPMENT", "SH-"+h, "ARRIVAL_NOTIFIED", 44)
 		w.record("E-COL-"+h, "SHIPMENT", "SH-"+h, "COLLECTED", 45)
 	}
-	cases = w.refreshCases("/v1/consolidations/C-1", 45)
+	w.record("E-OFD-H05", "SHIPMENT", "SH-H05", "OUT_FOR_DELIVERY", 45)
+	w.record("E-DLV-H05", "SHIPMENT", "SH-H05", "DELIVERED", 46)
+	cases = w.refreshCases("/v1/consolidations/C-1", 46)
+	_, v05 = w.milestones(ops, "/v1/shipments/SH-H05/milestones")
+	_, v04 := w.milestones(ops, "/v1/shipments/SH-H04/milestones")
+	w.checkMilestones("6. 目的港：H05 港到门，提货后派送、签收已达成", v05, map[string]string{"COLLECTED": "ACHIEVED DIRECT", "OUT_FOR_DELIVERY": "ACHIEVED DIRECT",
+		"DELIVERED": "ACHIEVED DIRECT"})
+	w.check("   H04 港到港，派送、签收不适用", told(v04["DELIVERED"]) == "NOT_APPLICABLE" && told(v04["OUT_FOR_DELIVERY"]) == "NOT_APPLICABLE", "%s, %s",
+		told(v04["DELIVERED"]), told(v04["OUT_FOR_DELIVERY"]))
 	views := map[string][]string{}
 	for _, s := range []string{"consolidations/C-1", "shipments/SH-H01", "shipments/SH-H02", "shipments/SH-H03", "shipments/SH-H04", "shipments/SH-H05"} {
 		if _, v := w.milestones(ops, "/v1/"+s+"/milestones"); len(unfinished(v)) > 0 {
 			views[s] = unfinished(v)
 		}
 	}
-	w.check("6. 两条船都卸船，拆箱、放行、到货通知、提货都有了：集拼和五票货的时间线上每一步都已达成或不适用；没有未结的异常案",
+	w.check("7. 两条船都卸船，拆箱、放行、到货通知、提货都有了，H05 签收了：集拼和五票货的时间线上每一步都已达成或不适用；没有未结的异常案",
 		len(views) == 0 && len(cases) == 0, "%v, %v", views, cases)
 }
 
