@@ -269,8 +269,15 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 				continue
 			}
 			reason := fmt.Sprintf("no longer found in %s %s", strings.ToLower(c.ScopeKind), c.ScopeID)
-			if k.Kind == evt.CaseEvidenceConflict {
+			switch k.Kind {
+			case evt.CaseEvidenceConflict:
 				reason = "the sources agree, or the evidence that disagreed was corrected or retracted"
+			case evt.CaseDeadline: // V2.145: a trigger of the time checks is found again only as it was
+				reason = "the cut-off moved, the booking is no longer the consolidation's, or the cut-off is no longer checked"
+			case evt.CaseOverdue:
+				reason = "the milestone's time moved, or it is no longer checked"
+			case evt.CaseBookingUnanswered:
+				reason = "the carrier answered, the request was sent again, or the wait is no longer checked"
 			}
 			if err := add(k, evt.CaseEvent{Kind: evt.EventResolved, Actor: s.ActorID, At: maxTime(at, lastAt(k)), Reason: reason}); err != nil {
 				return err

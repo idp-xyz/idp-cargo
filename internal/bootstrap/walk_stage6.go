@@ -16,6 +16,7 @@ var Stage6 = []Stage4Walk{
 	{"sea-milestones", (*Walk).seaMilestones},
 	{"sea-coload-milestones", (*Walk).seaCoLoadMilestones},
 	{"exception-cases", (*Walk).exceptionCases},
+	{"time-checks", (*Walk).timeChecks},
 }
 
 // milestones reads a subject's view and answers it with its milestones by code.
@@ -78,7 +79,7 @@ func (w *Walk) evidenceBody(id, kind, subject, code string, hour int, source, re
 // C-A1. The airline flies 8 of the 10 cartons on the first flight and HA1's other 2 on the next; the operator records
 // what no part of the system holds, corrects and retracts it.
 func (w *Walk) airMilestones() {
-	ops, wh, admin := w.as("otto", "ops"), w.as("walt", "warehouse"), w.as("ada", "admin")
+	ops, wh, privacy := w.as("otto", "ops"), w.as("walt", "warehouse"), w.as("pia", "privacy") // the privacy officer holds no evt:Read (the administrator does since V2.145, for EVT's settings)
 	w.say("阶段 6（V2.143）：空运出口集拼的里程碑")
 	w.movement = map[string]string{"HA1": "DOOR_TO_DOOR"}
 	w.airWorld(true, airHouses[:2]...)
@@ -124,7 +125,7 @@ func (w *Walk) airMilestones() {
 	} {
 		w.refused(what, c.tok, "/v1/evidence", "", c.body, c.status)
 	}
-	denied := w.do("GET", "/v1/shipments/HA1/milestones", admin, "", "", nil)
+	denied := w.do("GET", "/v1/shipments/HA1/milestones", privacy, "", "", nil)
 	listed := w.get(ops, "/v1/evidence?subject_kind=SHIPMENT&subject_id=HA1")
 	w.check("4. 该拒的都拒了，什么也没写；没有跟踪读取权限的人看不到视图", w.err == nil && denied.status == 403 && len(items(listed, "items")) == 1, "%d, %d 条证据",
 		denied.status, len(items(listed, "items")))
@@ -540,4 +541,120 @@ func (w *Walk) exceptionCases() {
 			strings.Contains(fmt.Sprint(noReason), "EVT_CASE_CHANGE_REFUSED") && len(items(again, "opened"))+len(items(again, "resolved")) == 0 && len(open) == 0 &&
 			fmt.Sprint(everything) == "[CAPACITY_CHANGE HIGH RESOLVED [HA1 HA2] EVIDENCE_CONFLICT LOW CANCELLED [HA2]]" && len(toDos) == 0,
 		"%v, %v, %v, 再刷新 %v, 未结 %v, 全部 %v, 待办 %v", r, conflict, noReason, again, open, everything, toDos)
+}
+
+// The time checks (V2.145; 验收标准_阶段6_跟踪与里程碑.md 六 V2.145 and 十一): nothing is checked until the supervisor sets
+// a number; then a cut-off near without its milestone is a case, MEDIUM, in place of BOOK's to-do of that cut-off, and
+// marked past its handling limit; a booking long unanswered is a case in place of BOOK's to-do; an arrival notice
+// estimated hours ago and not recorded is overdue, resolved when it is recorded; a shorter lead loosens, so the
+// administrator approves it, and the cut-off is no longer near. The checks run at the refresh's time: now.
+func (w *Walk) timeChecks() {
+	ops, lee, ada := w.as("otto", "ops"), w.as("lee", "ops-supervisor"), w.as("ada", "admin")
+	w.say("阶段 6（V2.145）：定时检查")
+	w.airWorld(true, airHouses[:1]...)
+	now := func(after time.Duration) string { return time.Now().UTC().Add(after).Format(time.RFC3339Nano) }
+	refresh := func(path string, after time.Duration) map[string]any {
+		return w.post(ops, path+"/exception-cases/refresh", "", M{"occurred_at": now(after)})
+	}
+	// C-T1: a booking confirmed with the airline's cut-offs 25 hours from now, and another sent 8 hours ago, unanswered
+	departs := time.Now().UTC().Add(30 * time.Hour).Truncate(time.Minute)
+	cutOff := departs.Add(-5 * time.Hour)
+	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-T1", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE", "origin": iataAt("PVG"),
+		"destination": iataAt("JFK"), "planned_departure": departs.Format(time.RFC3339), "house_cut_off": departs.Add(-12 * time.Hour).Format(time.RFC3339),
+		"occurred_at": w.hours(30)})
+	evidence := M{"sha256": strings.Repeat("7c", 32), "storage_id": "mail/BK-T1.eml", "media_type": "message/rfc822", "captured_at": w.hours(30)}
+	for _, b := range []struct {
+		id   string
+		hour int
+	}{{"BK-T1", 30}, {"BK-T2", 40}} {
+		w.post(ops, "/v1/bookings", "", M{"booking_id": b.id, "kind": "AIR_CONSOL", "legal_entity_id": "LE", "carrier_party_id": "airline-mu", "consolidation_id": "C-T1",
+			"request": M{"legs": []M{{"loading": iataAt("PVG"), "discharge": iataAt("JFK"), "flight": "MU591", "departure_date": departs.Format(time.DateOnly)}},
+				"capacity": M{"pieces": 10, "gross_weight": kgm(500)}}, "occurred_at": w.hours(b.hour)})
+		w.post(ops, "/v1/bookings/"+b.id+"/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": evidence, "occurred_at": w.hours(b.hour)})
+	}
+	leg := airLeg("MU591", departs)
+	leg["cut_offs"] = []M{{"kind": "CARGO_ACCEPTANCE", "at": cutOff.Format(time.RFC3339), "time_zone": "Asia/Shanghai"},
+		{"kind": "DOCUMENTS", "at": cutOff.Format(time.RFC3339), "time_zone": "Asia/Shanghai"}}
+	w.post(ops, "/v1/bookings/BK-T1/confirmation", `"2"`, M{"answer": M{"channel": "EMAIL", "evidence": evidence,
+		"references": []M{{"type": "MAWB_NUMBER", "value": "781-34567890"}}}, "lines": []M{{"capacity": M{"pieces": 10, "gross_weight": kgm(500)},
+		"legs": []M{leg}}}, "occurred_at": w.hours(31)})
+	subjects := func(list []any, module, kind string) []string {
+		var out []string
+		for _, i := range list {
+			if dig(i, "module") == module && dig(i, "kind") == kind {
+				out = append(out, fmt.Sprint(dig(i, "subject")))
+			}
+		}
+		return out
+	}
+	r := refresh("/v1/consolidations/C-T1", 0)
+	_, before := w.toDos(ops, "consolidation_id=C-T1")
+	w.check("1. 没有设置时刷新不开案；待办照旧有收货截止、单证截止和等答复的订舱",
+		len(items(r, "opened")) == 0 && len(subjects(before, "BOOK", "CUT_OFF_DUE")) == 2 && fmt.Sprint(subjects(before, "BOOK", "AWAITING_CARRIER")) == "[BK-T2]",
+		"%v, %v", r, before)
+
+	change := func(id string, entries ...M) M {
+		return M{"change_id": id, "entries": entries, "reason": "the operators' agreed timings"}
+	}
+	entry := func(key, value string, minutes int) M {
+		e := M{"scope_kind": "TENANT", "key": key, "value": value}
+		if minutes > 0 {
+			e["param"] = minutes
+		}
+		return e
+	}
+	denied := w.send(ops, "/v1/evt-settings-changes", "", w.key(), change("OPS-1", entry("evt.LeadVGM", "AHEAD", 60)))
+	set := w.post(lee, "/v1/evt-settings-changes", "", change("TIME-1", entry("evt.LeadCargoAcceptance", "AHEAD", 1800),
+		entry("evt.OverdueArrivalNotified", "AFTER", 60), entry("evt.BookingUnanswered", "AFTER", 120), entry("evt.LimitDeadline", "WITHIN", 1)))
+	settings := w.get(ops, "/v1/evt-settings")
+	inForce := map[string]any{}
+	for _, it := range items(settings, "items") {
+		inForce[fmt.Sprint(dig(it, "key"))] = it
+	}
+	w.check("2. 操作员不能改规则设置；主管设了收货截止提前 30 小时、到货通知容忍 1 小时、订舱等答复 2 小时、截止案时限 1 分钟，都是收紧，当场生效",
+		denied.status == 403 && number(set, "settings_version") == 1 && number(settings, "version") == 1 && dig(inForce["evt.LeadCargoAcceptance"], "value") == "AHEAD" &&
+			dig(inForce["evt.LeadVGM"], "value") == "NOT_CHECKED" && dig(inForce["evt.LeadVGM"], "default") == true,
+		"%d, %v, %v", denied.status, set, settings)
+
+	r = refresh("/v1/consolidations/C-T1", time.Second)
+	cases, open := w.cases(ops, "consolidation_id=C-T1", false)
+	_, after := w.toDos(ops, "consolidation_id=C-T1")
+	deadline := cases["DEADLINE"]
+	w.check("3. 刷新：收货截止 25 小时后到、还没交航司，开截止案，中，1 分钟时限；订舱等了 8 小时，开久未答复案；待办里这两条换成案，单证截止照旧",
+		len(items(r, "opened")) == 2 && len(open) == 2 && deadline["severity"] == "MEDIUM" && deadline["due_at"] != nil && cases["BOOKING_UNANSWERED"]["severity"] == "MEDIUM" &&
+			len(subjects(after, "BOOK", "CUT_OFF_DUE")) == 1 && len(subjects(after, "BOOK", "AWAITING_CARRIER")) == 0 && len(subjects(after, "EVT", "DEADLINE")) == 1 &&
+			len(subjects(after, "EVT", "BOOKING_UNANSWERED")) == 1,
+		"%v, %v, %v", r, open, after)
+
+	r = refresh("/v1/consolidations/C-T1", 90*time.Second)
+	dc := "/v1/exception-cases/" + fmt.Sprint(deadline["case_id"])
+	k := w.get(ops, dc)
+	_, after = w.toDos(ops, "consolidation_id=C-T1")
+	marked := slices.ContainsFunc(after, func(i any) bool { return dig(i, "kind") == "DEADLINE" && dig(i, "due_passed") == true })
+	w.check("4. 一分半钟后再刷新：截止案过了处理时限，案上记一条“超时”，待办里标出",
+		len(items(r, "due")) == 1 && k["due_passed"] == true && dig(k, "events", len(items(k, "events"))-1, "kind") == "DUE_PASSED" && marked, "%v, %v, %v", r, k, after)
+
+	// HA1's arrival notice, estimated 8 hours ago and not recorded since; then recorded
+	estimate := w.evidenceBody("E-NFD-EST", "SHIPMENT", "HA1", "ARRIVAL_NOTIFIED", 40, "destination agent e-mail", "ETA-NFD")
+	estimate["classifier"] = "ESTIMATED"
+	w.post(ops, "/v1/evidence", "", estimate)
+	r = refresh("/v1/shipments/HA1", 2*time.Minute)
+	all, _ := w.cases(ops, "shipment_id=HA1", false)
+	overdue := all["OVERDUE"]
+	w.post(ops, "/v1/evidence", "", w.evidenceBody("E-NFD", "SHIPMENT", "HA1", "ARRIVAL_NOTIFIED", 47, "destination agent e-mail", "NFD-1"))
+	again := refresh("/v1/shipments/HA1", 2*time.Minute)
+	o := w.get(ops, "/v1/exception-cases/"+fmt.Sprint(overdue["case_id"]))
+	w.check("5. HA1 的到货通知预计 8 小时前、一直没录：开超期案，中，在货票上；录了到货通知再刷新，案自动解决",
+		len(items(r, "opened")) == 1 && overdue["severity"] == "MEDIUM" && overdue["subject_kind"] == "SHIPMENT" && len(items(again, "resolved")) == 1 &&
+			o["status"] == "RESOLVED" && strings.Contains(fmt.Sprint(dig(o, "events", 1, "reason")), "ARRIVAL_NOTIFIED is recorded"), "%v, %v, %v, %v", r, overdue, again, o)
+
+	// a shorter lead warns later: it loosens; the supervisor may not approve it, the administrator does
+	shorter := w.post(lee, "/v1/evt-settings-changes", "", change("TIME-2", entry("evt.LeadCargoAcceptance", "AHEAD", 60)))
+	own := w.send(lee, "/v1/evt-settings-changes/TIME-2/approve", "", w.key(), M{})
+	approved := w.post(ada, "/v1/evt-settings-changes/TIME-2/approve", "", M{})
+	r = refresh("/v1/consolidations/C-T1", 3*time.Minute)
+	k = w.get(ops, dc)
+	w.check("6. 主管把提前量改成 1 小时是放宽：要等批准，主管自己不能批，管理员批准后生效；再刷新，截止不再临近，截止案自动解决",
+		number(shorter, "settings_version") == 0 && own.status == 403 && number(approved, "settings_version") == 2 && k["status"] == "RESOLVED" &&
+			strings.Contains(fmt.Sprint(dig(k, "events", len(items(k, "events"))-1, "reason")), "no longer near"), "%v, %d, %v, %v, %v", shorter, own.status, approved, r, k)
 }

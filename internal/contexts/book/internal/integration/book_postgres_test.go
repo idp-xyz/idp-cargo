@@ -236,6 +236,12 @@ func TestAirBookingOnPostgres(t *testing.T) {
 	if err != nil || len(awaiting) != 1 || awaiting[0].BookingID != "B-1" {
 		t.Fatalf("awaiting: %+v %v", awaiting, err)
 	}
+	for consumer, want := range map[string]int{"C-1": 1, "C-2": 0} { // one consolidation's (V2.145)
+		if mine, err := f.module.ListBookingsAwaitingCarrier(ctx, api.ListBookingsAwaitingCarrier{TenantID: f.tenant, SentBefore: f.at.Add(90 * time.Minute),
+			ConsumerID: consumer}); err != nil || len(mine) != want {
+			t.Fatalf("awaiting for %s: %+v %v", consumer, mine, err)
+		}
+	}
 	bad := f.confirm("B-1", "781-12345674", 2)
 	bad.CommandID = "confirm-bad"
 	if _, err = f.module.RecordCarrierConfirmation(ctx, bad); !errors.Is(err, api.ErrRejected) {
