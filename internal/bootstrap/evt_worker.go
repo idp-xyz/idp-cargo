@@ -39,11 +39,12 @@ const WorkerActor = "cargo-worker"
 
 // CaseWorker refreshes the exception cases for the worker.
 type CaseWorker struct {
-	cases  *ExceptionCases
-	evt    caseWorkerEVT
-	book   caseWorkerBOOK
-	now    func() time.Time
-	logger *slog.Logger
+	cases   *ExceptionCases
+	evt     caseWorkerEVT
+	book    caseWorkerBOOK
+	now     func() time.Time
+	logger  *slog.Logger
+	tenants []string // the tenants it refreshes; none: every tenant (V2.147)
 }
 
 type caseWorkerEVT interface {
@@ -58,12 +59,21 @@ type caseWorkerBOOK interface {
 }
 
 // CaseWorker assembles the worker's refresh from the platform's contexts.
-func (p *Platform) CaseWorker(logger *slog.Logger) (*CaseWorker, error) {
+//
+// With tenants (V2.147) it refreshes the cases of those tenants alone, and passes the others' events and subjects over:
+// a trial environment whose walks refresh their own cases, at the hours they walk, runs it for the tenant tried by hand.
+// An event passed over is not refreshed later by a worker that serves its tenant, as the relay delivers it once.
+func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWorker, error) {
 	c, err := p.contexts(margins{})
 	if err != nil {
 		return nil, err
 	}
-	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default())}, nil
+	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants}, nil
+}
+
+// serves reports whether the worker refreshes the cases of a tenant.
+func (w *CaseWorker) serves(tenant string) bool {
+	return tenant != "" && (len(w.tenants) == 0 || slices.Contains(w.tenants, tenant))
 }
 
 // as is the worker's principal in a tenant.
@@ -207,7 +217,7 @@ func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects 
 // delivered, before the webhook. Only a failure to record is answered. The refresh takes at most half the time left to
 // the delivery (the relay's publish timeout), so that the webhook after it keeps the other half.
 func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
-	if e.Scope == "" {
+	if !w.serves(e.Scope) {
 		return nil
 	}
 	subjects, err := w.subjectsOf(w.as(ctx, e.Scope), e)
@@ -236,7 +246,7 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 	return nil
 }
 
-// Sweep refreshes at the worker's clock every subject it watches, in every tenant it checks, each refresh scope once,
+// Sweep refreshes at the worker's clock every subject it watches, in every tenant it checks and serves, each refresh scope once,
 // and records the subjects done: only after their scope's refresh succeeded, dated at that refresh (EVT keeps watching a
 // subject an event was refreshed for after it). A failure is logged and the others refreshed; the first is answered.
 func (w *CaseWorker) Sweep(ctx context.Context) error {
@@ -248,6 +258,9 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 	for _, tenant := range tenants {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if !w.serves(tenant) {
+			continue
 		}
 		subjects, err := w.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
 		if err != nil {

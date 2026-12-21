@@ -33,6 +33,7 @@ type Walk struct {
 	Keys   string    // the prefix of the walk's Idempotency-Keys
 
 	movement map[string]string // the service scope a house's order states, by house (V2.143); none: the order states none
+	transit  []string          // C-A1's flights through a transit point, as [first flight, the point's IATA code, onward flight] (V2.147); none: direct
 
 	n      int
 	err    error

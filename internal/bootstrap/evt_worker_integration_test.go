@@ -96,6 +96,23 @@ func TestTheWorkerRefreshesTheCasesOfEvents(t *testing.T) {
 	if len(events) < 20 {
 		t.Fatalf("the walk's events: %d", len(events))
 	}
+	// a worker that serves another tenant alone (V2.147, the trial's) passes this tenant's events over: nothing recorded,
+	// no case
+	elsewhere, err := p.CaseWorker(slog.New(slog.NewTextHandler(io.Discard, nil)), "trial-elsewhere")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range events {
+		if err := elsewhere.Publish(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if done, err := worker.evt.EventRefreshed(ctx, evtapi.EventRefreshed{TenantID: tenant, EventID: string(events[len(events)-1].ID)}); err != nil || done {
+		t.Fatalf("another tenant's worker recorded an event: %v %v", done, err)
+	}
+	if k, err := worker.evt.ListExceptionCases(ctx, evtapi.ListExceptionCases{TenantID: tenant, ConsolidationID: "C-A1", All: true}); err != nil || len(k) != 0 {
+		t.Fatalf("another tenant's worker refreshed: %+v %v", k, err)
+	}
 	for _, e := range events {
 		if err := worker.Publish(ctx, e); err != nil {
 			t.Fatalf("event %s %s: %v", e.Source, e.Type, err)
@@ -154,6 +171,18 @@ func TestTheWorkerRefreshesTheCasesOfEvents(t *testing.T) {
 	if again, _ := worker.evt.ListExceptionCases(ctx, evtapi.ListExceptionCases{TenantID: tenant, ConsolidationID: "C-A1", All: true}); len(again) != 1 ||
 		again[0].Revision != offload.Revision || count(records) != first || first == 0 {
 		t.Fatalf("an event delivered twice refreshed again: %+v, %d records after %d", again, count(records), first)
+	}
+
+	// another tenant's worker sweeps none of this tenant's subjects: none done, the case not marked
+	elsewhere.now = func() time.Time { return now.Add(2 * time.Minute) }
+	if err := elsewhere.Sweep(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(`SELECT count(*) FROM cargo_evt.subject_done WHERE tenant_id = $1`); n != 0 {
+		t.Fatalf("another tenant's worker swept: %d done", n)
+	}
+	if k, _ := worker.evt.ListExceptionCases(ctx, evtapi.ListExceptionCases{TenantID: tenant, ConsolidationID: "C-A1", All: true}); len(k) != 1 || k[0].DuePassed {
+		t.Fatalf("another tenant's worker marked the case: %+v", k)
 	}
 
 	// the schedule, two minutes on: the offload's case past its limit is marked; C-A1 is not done (its pieces fly
