@@ -9,6 +9,7 @@ import (
 
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	bentooutbox "go.idp.xyz/idp-bento-go/postgres/outbox"
+	bentorepo "go.idp.xyz/idp-bento-go/repository"
 	"go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	evthttp "go.idp.xyz/idp-cargo/internal/contexts/evt/internal/adapters/http"
 	"go.idp.xyz/idp-cargo/internal/contexts/evt/internal/adapters/postgres"
@@ -16,6 +17,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/contexts/evt/internal/domain"
 	"go.idp.xyz/idp-cargo/internal/foundation/bento"
 	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
+	"go.idp.xyz/idp-cargo/internal/foundation/settings"
 	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
@@ -77,12 +79,13 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		Clock:    m.clock,
 		Window:   m.window,
 		Sources:  m.sources,
+		Settings: postgres.SettingsStore{DB: m.db},
 	}
 }
 
 func (m *Module) queries(tenant string) application.Queries {
 	return application.Queries{Tx: bento.TenantTransactor{DB: m.db, Tenant: tenant, Snapshot: true}, Evidence: postgres.EvidenceStore{DB: m.db},
-		Sources: m.sources}
+		Sources: m.sources, Settings: postgres.SettingsStore{DB: m.db}, Clock: m.clock}
 }
 
 func (m *Module) RecordEvidence(ctx context.Context, cmd api.RecordEvidence) (api.Receipt, error) {
@@ -135,14 +138,15 @@ func wrap(err error) error {
 	case errors.Is(err, application.ErrIdempotencyConflict):
 		kind = api.ErrIdempotencyConflict
 	case errors.Is(err, application.ErrUnknownEvidence), errors.Is(err, application.ErrUnknownSubject), errors.Is(err, api.ErrNotFound),
-		errors.Is(err, application.ErrUnknownCase):
+		errors.Is(err, application.ErrUnknownCase), errors.Is(err, bentorepo.ErrNotFound):
 		kind = api.ErrNotFound
-	case errors.Is(err, application.ErrDuplicateID), errors.Is(err, application.ErrWrittenMeanwhile), errors.Is(err, application.ErrCaseRevision):
+	case errors.Is(err, application.ErrDuplicateID), errors.Is(err, application.ErrWrittenMeanwhile), errors.Is(err, application.ErrCaseRevision),
+		errors.Is(err, bentorepo.ErrAlreadyExists), errors.Is(err, settings.ErrDuplicate):
 		kind = api.ErrConflict
 	case errors.Is(err, domain.ErrInvalidEvidence), errors.Is(err, domain.ErrNotEnterable), errors.Is(err, domain.ErrSuperseded),
 		errors.Is(err, application.ErrNoTemplate), errors.Is(err, application.ErrRecordedBefore), errors.Is(err, application.ErrRecordedOtherwise), errors.Is(err, application.ErrRecordedAlready), errors.Is(err, application.ErrInvalidQuery),
 		errors.Is(err, kernel.ErrOutsideRecordWindow), errors.Is(err, domain.ErrInvalidCase), errors.Is(err, domain.ErrCaseClosed),
-		errors.Is(err, domain.ErrCaseChange):
+		errors.Is(err, domain.ErrCaseChange), errors.Is(err, settings.ErrRefused):
 		kind = api.ErrRejected
 	default:
 		return err

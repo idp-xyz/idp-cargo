@@ -3976,6 +3976,275 @@
         },
         "type": "object"
       },
+      "evt.EvtSetting": {
+        "additionalProperties": false,
+        "properties": {
+          "change_id": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "param": {
+            "anyOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "evt.EvtSettingEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "param": {
+            "anyOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope_id": {
+            "type": "string"
+          },
+          "scope_kind": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "evt.EvtSettingItem": {
+        "additionalProperties": false,
+        "properties": {
+          "default": {
+            "type": "string"
+          },
+          "default_param": {
+            "anyOf": [
+              {
+                "format": "int64",
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "explanation": {
+            "type": "string"
+          },
+          "internal_control": {
+            "type": "boolean"
+          },
+          "key": {
+            "type": "string"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_zh": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/evt.EvtSettingValue"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "evt.EvtSettingValue": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "param_max": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "param_unit": {
+            "type": "string"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_zh": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "evt.EvtSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "as_of": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/evt.EvtSetting"
+            },
+            "type": "array"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "evt.EvtSettingsCatalogue": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/evt.EvtSettingItem"
+            },
+            "type": "array"
+          },
+          "table": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "evt.EvtSettingsChange": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approved_by": {
+            "type": "string"
+          },
+          "auto_approved": {
+            "type": "boolean"
+          },
+          "cancel_reason": {
+            "type": "string"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cancelled_by": {
+            "type": "string"
+          },
+          "cancelled_role": {
+            "type": "string"
+          },
+          "change_id": {
+            "type": "string"
+          },
+          "effective_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/evt.EvtSettingEntry"
+            },
+            "type": "array"
+          },
+          "in_force_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "loosening": {
+            "type": "boolean"
+          },
+          "proposed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "proposed_by": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "evt.EvtSettingsReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "change_id": {
+            "type": "string"
+          },
+          "command_id": {
+            "type": "string"
+          },
+          "new_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "settings_version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "evt.ExceptionCase": {
         "additionalProperties": false,
         "properties": {
@@ -3998,6 +4267,20 @@
           },
           "consolidation_id": {
             "type": "string"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "due_passed": {
+            "type": "boolean"
           },
           "events": {
             "items": {
@@ -4188,6 +4471,12 @@
       "evt.Reconciled": {
         "additionalProperties": false,
         "properties": {
+          "due": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "opened": {
             "items": {
               "type": "string"
@@ -14328,7 +14617,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.144"
+    "version": "2.145"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -23199,6 +23488,427 @@
         ],
         "x-calls": "SupersedeEvidence",
         "x-permission": "evt:SupersedeEvidence"
+      }
+    },
+    "/v1/evt-settings": {
+      "get": {
+        "operationId": "evt.GetEvtSettings",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "as_of",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.EvtSettings"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "EVT's settings in force",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "GetEvtSettings",
+        "x-permission": "evt:Read"
+      }
+    },
+    "/v1/evt-settings-catalogue": {
+      "get": {
+        "operationId": "evt.GetEvtSettingsCatalogue",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.EvtSettingsCatalogue"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The catalogue of EVT's settings",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "GetEvtSettingsCatalogue",
+        "x-permission": "evt:Read"
+      }
+    },
+    "/v1/evt-settings-changes": {
+      "get": {
+        "operationId": "evt.ListEvtSettingsChanges",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/evt.EvtSettingsChange"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The changes of EVT's settings",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "ListEvtSettingsChanges",
+        "x-permission": "evt:Read"
+      },
+      "post": {
+        "operationId": "evt.ProposeEvtSettingsChange",
+        "parameters": [
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "change_id": {
+                    "type": "string"
+                  },
+                  "effective_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "entries": {
+                    "items": {
+                      "$ref": "#/components/schemas/evt.EvtSettingEntry"
+                    },
+                    "type": "array"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.EvtSettingsReceipt"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Propose a change of EVT's leads, tolerances and handling limits: evt:ConfigureSettings by name",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "ProposeEvtSettingsChange",
+        "x-permission": "evt:ConfigureSettings (granted by name only)"
+      }
+    },
+    "/v1/evt-settings-changes/{change_id}/approve": {
+      "post": {
+        "operationId": "evt.ApproveEvtSettingsChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.EvtSettingsReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Approve it (not by its proposer): evt:ApproveSettings by name",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "ApproveEvtSettingsChange",
+        "x-permission": "evt:ApproveSettings (granted by name only)"
+      }
+    },
+    "/v1/evt-settings-changes/{change_id}/cancel": {
+      "post": {
+        "operationId": "evt.CancelEvtSettingsChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.EvtSettingsReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Cancel it before it is in force: evt:ConfigureSettings or evt:ApproveSettings by name",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "CancelEvtSettingsChange",
+        "x-permission": "evt:ConfigureSettings (granted by name only)"
+      }
+    },
+    "/v1/evt-settings-changes/{change_id}/refuse": {
+      "post": {
+        "operationId": "evt.RefuseEvtSettingsChange",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "change_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/evt.EvtSettingsReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Refuse it: evt:ApproveSettings by name",
+        "tags": [
+          "evt"
+        ],
+        "x-calls": "RefuseEvtSettingsChange",
+        "x-permission": "evt:ApproveSettings (granted by name only)"
       }
     },
     "/v1/exception-cases": {

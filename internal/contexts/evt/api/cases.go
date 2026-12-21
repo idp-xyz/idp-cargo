@@ -14,9 +14,15 @@ import (
 
 // Kinds of exception case.
 const (
-	CaseOffload          = "OFFLOAD"           // 甩货或短装: the carrier carried fewer pieces than tendered, or rolled a container
-	CaseCapacityChange   = "CAPACITY_CHANGE"   // 改期或改配: the carrier changed a booking's schedule or capacity
+	CaseOffload          = "OFFLOAD"           // 甩货或短装: the carrier carried fewer pieces than tendered
+	CaseCapacityChange   = "CAPACITY_CHANGE"   // 改期或改配: the carrier changed a booking's schedule or capacity, or rolled a container
 	CaseEvidenceConflict = "EVIDENCE_CONFLICT" // two sources disagree on a milestone
+	// V2.145, the time checks (the thirtieth decision): a cut-off near (MEDIUM) or passed (HIGH) without its evidence; a
+	// milestone past its time and tolerance with nothing of it recorded (MEDIUM); a booking waiting for the carrier's
+	// answer longer than the setting (MEDIUM)
+	CaseDeadline          = "DEADLINE"
+	CaseOverdue           = "OVERDUE"
+	CaseBookingUnanswered = "BOOKING_UNANSWERED"
 )
 
 // Severities, fixed by kind (the twenty-eighth decision, 4): an offload is HIGH; a capacity change MEDIUM, HIGH when a
@@ -45,6 +51,7 @@ const (
 	EventSeverityRaised = "SEVERITY_RAISED" // the platform found it worse
 	EventResolved       = "RESOLVED"        // the fact waited for, in its words
 	EventCancelled      = "CANCELLED"       // raised in error, with the reason
+	EventDuePassed      = "DUE_PASSED"      // past its handling limit (V2.145), once
 )
 
 // Trigger is an occurrence the platform found of a kind of case, in one scope: its key names the occurrence (an
@@ -86,6 +93,7 @@ type Reconciled struct {
 	Opened   []string
 	Raised   []string
 	Resolved []string
+	Due      []string `json:",omitempty"` // marked past their handling limit (V2.145)
 }
 
 // TakeCase, AssignCase, NoteCase and CancelCase change a case at the revision the caller read (its number of events).
@@ -176,7 +184,11 @@ type ExceptionCase struct {
 	Since           time.Time
 	OpenedAt        time.Time
 	ClosedAt        *time.Time `json:",omitempty"`
-	Events          []CaseEvent
+	// DueAt is when it is to be handled by (V2.145): the opening plus the kind's handling limit in force then; DuePassed
+	// says it was marked past it (its DUE_PASSED event).
+	DueAt     *time.Time `json:",omitempty"`
+	DuePassed bool       `json:",omitempty"`
+	Events    []CaseEvent
 }
 
 // GetExceptionCase asks for a case; ListExceptionCases for the cases of a consolidation (those of its houses

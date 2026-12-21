@@ -15,6 +15,8 @@ type Queries struct {
 	Tx       TxRunner
 	Evidence EvidenceStore
 	Sources  api.Sources
+	Settings SettingsStore // EVT's settings (V2.145)
+	Clock    Clock
 }
 
 func (q Queries) check(ctx context.Context, tenant, id string) error {

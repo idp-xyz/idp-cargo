@@ -47,6 +47,9 @@ type Receipt struct {
 	CaseID      string
 	Revision    int
 	RequestHash string
+	// a settings command's (V2.145): the change set, its records (Revision) and the settings version an approval made
+	SettingsChangeID string
+	SettingsVersion  int
 }
 
 type TxRunner interface {
@@ -102,7 +105,8 @@ type Deps struct {
 	Clock    Clock
 	Window   kernel.RecordWindow
 	Sources  api.Sources
-	Cases    CaseStore // the exception cases' commands only
+	Cases    CaseStore     // the exception cases' commands only
+	Settings SettingsStore // EVT's settings (V2.145): its commands, and the handling limits of the cases opened
 }
 
 func (d Deps) check(ctx context.Context, s Scope, commandID string, at time.Time) error {

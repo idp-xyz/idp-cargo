@@ -16,9 +16,12 @@ import (
 
 // The terms of cases, as the api publishes them (terms_test holds them equal).
 const (
-	CaseOffload          = "OFFLOAD"
-	CaseCapacityChange   = "CAPACITY_CHANGE"
-	CaseEvidenceConflict = "EVIDENCE_CONFLICT"
+	CaseOffload           = "OFFLOAD"
+	CaseCapacityChange    = "CAPACITY_CHANGE"
+	CaseEvidenceConflict  = "EVIDENCE_CONFLICT"
+	CaseDeadline          = "DEADLINE"
+	CaseOverdue           = "OVERDUE"
+	CaseBookingUnanswered = "BOOKING_UNANSWERED"
 
 	SeverityLow    = "LOW"
 	SeverityMedium = "MEDIUM"
@@ -36,6 +39,7 @@ const (
 	EventSeverityRaised = "SEVERITY_RAISED"
 	EventResolved       = "RESOLVED"
 	EventCancelled      = "CANCELLED"
+	EventDuePassed      = "DUE_PASSED"
 )
 
 var (
@@ -75,7 +79,10 @@ type Case struct {
 	Why             string
 	Where           string
 	Since           time.Time
-	Events          []CaseEvent
+	// DueAt is when the case is to be handled by (V2.145): its opening plus the kind's handling limit in force then;
+	// zero when no limit was set.
+	DueAt  time.Time
+	Events []CaseEvent
 }
 
 // CaseID is the id of the case of a trigger key: the same key, the same id.
@@ -101,6 +108,11 @@ func (c Case) Status() string {
 		return CaseInProgress
 	}
 	return CasePending
+}
+
+// DuePassed reports whether the case was marked past its handling limit.
+func (c Case) DuePassed() bool {
+	return slices.ContainsFunc(c.Events, func(e CaseEvent) bool { return e.Kind == EventDuePassed })
 }
 
 // Closed reports whether the case was resolved or cancelled.
@@ -146,8 +158,9 @@ func (c Case) ClosedAt() (time.Time, bool) {
 // Next checks that an event may follow the case's events, and answers it numbered. The rules: the first event is
 // OPENED, with a severity and no assignee, and only the first; nothing follows RESOLVED or CANCELLED; TAKEN is by the
 // actor for the actor, who does not hold it already, with a reason when another holds it; ASSIGNED is to another than
-// who holds it, with a reason; NOTED, RESOLVED and CANCELLED state their text; SEVERITY_RAISED raises; an event is not
-// dated before the event before it; every event names its actor.
+// who holds it, with a reason; NOTED, RESOLVED and CANCELLED state their text; SEVERITY_RAISED raises; DUE_PASSED marks,
+// once, a case with a handling limit, not before its due time, and assigns no one; an event is not dated before the event
+// before it; every event names its actor. An opening is dated before the case's due time.
 func (c Case) Next(e CaseEvent) (CaseEvent, error) {
 	e.No = len(c.Events) + 1
 	refuse := func(why string) (CaseEvent, error) {
@@ -163,6 +176,9 @@ func (c Case) Next(e CaseEvent) (CaseEvent, error) {
 	if e.No == 1 {
 		if e.Kind != EventOpened || severityRank(e.Severity) == 0 || e.Assignee != "" {
 			return refuse("a case is opened first, with its severity")
+		}
+		if !c.DueAt.IsZero() && !c.DueAt.After(e.At) {
+			return refuse("a case is due after its opening")
 		}
 		return e, nil
 	}
@@ -201,6 +217,10 @@ func (c Case) Next(e CaseEvent) (CaseEvent, error) {
 		if severityRank(e.Severity) <= severityRank(c.Severity()) || e.Assignee != "" {
 			return refuse("a severity is only raised")
 		}
+	case EventDuePassed:
+		if c.DueAt.IsZero() || e.At.Before(c.DueAt) || c.DuePassed() || e.Assignee != "" {
+			return refuse("a case with a handling limit is marked once, not before it is due")
+		}
 	default:
 		return refuse("not an event of a case")
 	}
@@ -218,6 +238,7 @@ type Opening struct {
 	Shipments                 []string
 	Why, Where                string
 	Since                     time.Time
+	Limit                     time.Duration // the kind's handling limit in force at the opening; 0: none
 }
 
 // Open opens the case of a trigger at the business time at, by the actor.
@@ -225,17 +246,22 @@ func Open(tenant string, o Opening, by string, at time.Time) (Case, error) {
 	switch {
 	case !identifier(tenant) || strings.TrimSpace(o.Key) == "" || utf8.RuneCountInString(o.Key) > 400:
 		return Case{}, fmt.Errorf("%w: tenant and trigger key", ErrInvalidCase)
-	case o.Kind != CaseOffload && o.Kind != CaseCapacityChange && o.Kind != CaseEvidenceConflict:
+	case !slices.Contains([]string{CaseOffload, CaseCapacityChange, CaseEvidenceConflict, CaseDeadline, CaseOverdue, CaseBookingUnanswered}, o.Kind):
 		return Case{}, fmt.Errorf("%w: kind %q", ErrInvalidCase, o.Kind)
 	case o.SubjectKind != SubjectShipment && o.SubjectKind != SubjectConsolidation || !identifier(o.SubjectID):
 		return Case{}, fmt.Errorf("%w: subject", ErrInvalidCase)
 	case strings.TrimSpace(o.Role) == "" || !text(o.Why, maxNote) || !text(o.Where, maxText) || o.Since.IsZero():
 		return Case{}, fmt.Errorf("%w: role, why, where and since", ErrInvalidCase)
+	case o.Limit < 0:
+		return Case{}, fmt.Errorf("%w: a handling limit", ErrInvalidCase)
 	}
 	c := Case{TenantID: tenant, ID: CaseID(tenant, o.Key), Key: o.Key, Kind: o.Kind, Role: o.Role, SubjectKind: o.SubjectKind, SubjectID: o.SubjectID,
 		ConsolidationID: o.ConsolidationID, Shipments: slices.Clone(o.Shipments), Why: o.Why, Where: o.Where, Since: o.Since.UTC()}
 	slices.Sort(c.Shipments)
 	c.Shipments = slices.Compact(c.Shipments)
+	if o.Limit > 0 {
+		c.DueAt = at.UTC().Add(o.Limit)
+	}
 	first, err := c.Next(CaseEvent{Kind: EventOpened, Actor: by, Severity: o.Severity, At: at.UTC()})
 	if err != nil {
 		return Case{}, err

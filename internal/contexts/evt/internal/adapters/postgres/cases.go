@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -20,7 +21,7 @@ type CaseStore struct{ DB *bentopg.DB }
 var _ app.CaseStore = CaseStore{}
 
 const selectCase = `SELECT c.case_id, c.trigger_key, c.kind, c.role, c.subject_kind, c.subject_id, coalesce(c.consolidation_id, ''), c.shipments, c.why,
-    c.where_to, c.since FROM cargo_evt.exception_case c WHERE c.tenant_id = $1 AND `
+    c.where_to, c.since, c.due_at FROM cargo_evt.exception_case c WHERE c.tenant_id = $1 AND `
 
 // cases reads the cases a condition selects, with their events, in the order the condition gives.
 func (s CaseStore) cases(ctx context.Context, tenant, where string, args ...any) ([]evt.Case, error) {
@@ -35,12 +36,16 @@ func (s CaseStore) cases(ctx context.Context, tenant, where string, args ...any)
 	var out []evt.Case
 	for rows.Next() {
 		k := evt.Case{TenantID: tenant}
+		var due *time.Time
 		if err := rows.Scan(&k.ID, &k.Key, &k.Kind, &k.Role, &k.SubjectKind, &k.SubjectID, &k.ConsolidationID, &k.Shipments, &k.Why, &k.Where,
-			&k.Since); err != nil {
+			&k.Since, &due); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		k.Since = k.Since.UTC()
+		if due != nil {
+			k.DueAt = due.UTC()
+		}
 		out = append(out, k)
 	}
 	rows.Close()
@@ -149,9 +154,13 @@ func (s CaseStore) Insert(ctx context.Context, k evt.Case) error {
 	if shipments == nil {
 		shipments = []string{}
 	}
+	var due any
+	if !k.DueAt.IsZero() {
+		due = k.DueAt
+	}
 	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.exception_case (tenant_id,case_id,trigger_key,kind,role,subject_kind,subject_id,consolidation_id,shipments,why,
-        where_to,since,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, k.TenantID, k.ID, k.Key, k.Kind, k.Role, k.SubjectKind, k.SubjectID,
-		nullText(k.ConsolidationID), shipments, k.Why, k.Where, k.Since, k.Events[0].EnteredAt)
+        where_to,since,entered_at,due_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, k.TenantID, k.ID, k.Key, k.Kind, k.Role, k.SubjectKind,
+		k.SubjectID, nullText(k.ConsolidationID), shipments, k.Why, k.Where, k.Since, k.Events[0].EnteredAt, due)
 	if violates(err, "23505", "exception_case_pkey") || violates(err, "23505", "exception_case_once") {
 		return app.ErrWrittenMeanwhile
 	}

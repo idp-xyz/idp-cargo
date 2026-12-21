@@ -85,6 +85,10 @@ func caseView(k domain.Case) api.ExceptionCase {
 	if at, closed := k.ClosedAt(); closed {
 		out.ClosedAt = &at
 	}
+	if !k.DueAt.IsZero() {
+		due := k.DueAt
+		out.DueAt, out.DuePassed = &due, k.DuePassed()
+	}
 	for _, e := range k.Events {
 		out.Events = append(out.Events, api.CaseEvent{No: e.No, Kind: e.Kind, Actor: e.Actor, Assignee: e.Assignee, Severity: e.Severity, Reason: e.Reason,
 			At: e.At, EnteredAt: e.EnteredAt})

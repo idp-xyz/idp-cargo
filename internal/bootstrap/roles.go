@@ -28,7 +28,9 @@ import (
 //     change ("phy:ConfigureSettings"), the administrator approves it ("phy:ApproveSettings"), both by name only.
 //   - Tracking (since V2.143): the operator and the supervisor record, correct and retract evidence, and (since V2.144)
 //     refresh, take, assign, note and cancel exception cases ("evt:*"); the warehouse, the documentation and the finance
-//     staff read the milestones and the cases ("evt:Read").
+//     staff read the milestones and the cases ("evt:Read"). EVT's settings (since V2.145), the leads, tolerances and
+//     handling limits of the time checks: the supervisor alone proposes a change ("evt:ConfigureSettings", the owner's
+//     thirtieth decision 4), the administrator approves one that loosens ("evt:ApproveSettings"), both by name only.
 //   - The airline ULD data (since V2.119): the operator and the supervisor propose a version of an airline's figures,
 //     the supervisor and the administrator verify or reject it, never the one who proposed it.
 var Roles = map[string][]string{
@@ -39,7 +41,7 @@ var Roles = map[string][]string{
 	"ops-supervisor": {"org:Read", "org:AddPartyAddress", "org:ChangePartyAddress", "org:DeactivatePartyAddress", "org:SetDefaultPartyAddress",
 		"org:AddPartyContact", "org:ChangePartyContact", "org:DeactivatePartyContact", "org:SetDefaultPartyContact", "org:ReadPartyContacts",
 		"rate:*", "sea:*", "com:*", "com:ReadOrderContacts", "ful:*", "phy:*", "book:*", "air:*", "doc:Read", "fin:Read", "evt:*",
-		"ful:AbandonOthersExecutionOperation", "org:ProposeCarrierULDSpec", "org:VerifyCarrierULDSpec", "phy:ConfigureSettings"},
+		"ful:AbandonOthersExecutionOperation", "org:ProposeCarrierULDSpec", "org:VerifyCarrierULDSpec", "phy:ConfigureSettings", "evt:ConfigureSettings"},
 	"warehouse": {"org:Read", "sea:Read", "sea:RecordStuffingDone", "sea:RecordContainerSeal", "com:Read", "ful:Read", "phy:*", "book:Read", "air:Read", "doc:Read", "evt:Read"},
 	"docs": {"org:Read", "org:ReadPartyContacts", "org:ReserveContactTransfers", "org:ReleaseContactTransfers", "sea:Read",
 		"com:Read", "com:ReadOrderContacts", "com:LockOrderParties", "com:ReleaseOrderPartyLock", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:*", "evt:Read"},
@@ -48,7 +50,8 @@ var Roles = map[string][]string{
 		"fin:ApproveOwnCostVariance", "fin:ReviewAfterTheFact", "fin:ReviewSettingsExceptions"},
 	"privacy": {"org:Read", "org:ReadContactAccessLog", "org:ErasePartyContact", "org:RecordContactConsent", "org:RecordTransferSafeguard",
 		"org:ReadPartyContacts", "com:Read", "com:ReadContactAccessLog", "com:EraseOrderContacts", "com:ReadRestrictedOrderContacts", "doc:Read", "doc:ReadProvisionRecords"},
-	"admin":      {"org:*", "org:ConfirmOnboarding", "fin:ApproveSettings", "sea:ApproveSettings", "phy:ApproveSettings", "phy:Read", "com:Read", "com:SetOrderPolicy"},
+	"admin": {"org:*", "org:ConfirmOnboarding", "fin:ApproveSettings", "sea:ApproveSettings", "phy:ApproveSettings", "phy:Read", "com:Read", "com:SetOrderPolicy",
+		"evt:ApproveSettings", "evt:Read"},
 	"consultant": {"org:Read", "org:ReadOnboarding", "org:ProposeOnboarding", "fin:ConfigureSettings", "sea:ConfigureSettings", "phy:ConfigureSettings", "phy:Read"},
 }
 

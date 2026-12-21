@@ -165,15 +165,18 @@ func (s CommandReceipts) Find(ctx context.Context, tenant, id string) (app.Recei
 	}
 	r := app.Receipt{CommandID: id}
 	var kind, result string
-	var revision *int
-	err = q.QueryRow(ctx, `SELECT request_sha256,result_type,result_id,result_revision FROM cargo_evt.command_receipt WHERE tenant_id=$1 AND command_id=$2`,
-		tenant, id).Scan(&r.RequestHash, &kind, &result, &revision)
+	var revision, version *int
+	err = q.QueryRow(ctx, `SELECT request_sha256,result_type,result_id,result_revision,result_settings_version FROM cargo_evt.command_receipt
+        WHERE tenant_id=$1 AND command_id=$2`, tenant, id).Scan(&r.RequestHash, &kind, &result, &revision, &version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return app.Receipt{}, false, nil
 	}
-	if kind == "Case" && revision != nil {
+	switch {
+	case kind == "Case" && revision != nil:
 		r.CaseID, r.Revision = result, *revision
-	} else {
+	case kind == "EvtSettings" && revision != nil && version != nil:
+		r.SettingsChangeID, r.Revision, r.SettingsVersion = result, *revision, *version
+	default:
 		r.EvidenceID = result
 	}
 	return r, err == nil, err
@@ -184,12 +187,15 @@ func (s CommandReceipts) Save(ctx context.Context, tenant string, r app.Receipt)
 	if err != nil {
 		return err
 	}
-	kind, result, revision := "Evidence", r.EvidenceID, any(nil)
-	if r.CaseID != "" {
+	kind, result, revision, version := "Evidence", r.EvidenceID, any(nil), any(nil)
+	switch {
+	case r.CaseID != "":
 		kind, result, revision = "Case", r.CaseID, r.Revision
+	case r.SettingsChangeID != "":
+		kind, result, revision, version = "EvtSettings", r.SettingsChangeID, r.Revision, r.SettingsVersion
 	}
-	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
-        VALUES ($1,$2,$3,$4,$5,$6)`, tenant, r.CommandID, r.RequestHash, kind, result, revision)
+	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision,
+        result_settings_version) VALUES ($1,$2,$3,$4,$5,$6,$7)`, tenant, r.CommandID, r.RequestHash, kind, result, revision, version)
 	if violates(err, "23505", "command_receipt_pkey") { // the same command, sent twice at once: the other one committed
 		return app.ErrWrittenMeanwhile
 	}

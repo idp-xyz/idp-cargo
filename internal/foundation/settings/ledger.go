@@ -401,7 +401,10 @@ func looser(it Item, value string, param *int64, cur Setting) bool {
 		return nr > cr
 	}
 	p := it.Values[nr].Param
-	return p != nil && p.LooserWhenHigher && param != nil && cur.Param != nil && *param > *cur.Param
+	if p == nil || param == nil || cur.Param == nil {
+		return false
+	}
+	return p.LooserWhenHigher && *param > *cur.Param || p.LooserWhenLower && *param < *cur.Param
 }
 
 // loosening answers what loosens in a set of entries against the state before it, or "" when nothing does. An entry

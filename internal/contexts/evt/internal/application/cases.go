@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -187,6 +188,11 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 		if err != nil {
 			return err
 		}
+		// the handling limits in force at the reconciliation's time (V2.145), read in shared mode under the settings lock
+		cfg, _, err := d.settingsAt(txCtx, s.TenantID, at)
+		if err != nil {
+			return err
+		}
 		// the time it is recorded: after the reads, so that no event read is recorded after it
 		now := d.Clock.Now().UTC().Truncate(time.Microsecond)
 		add := func(k evt.Case, e evt.CaseEvent) error {
@@ -206,8 +212,10 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 			k, known := byKey[t.Key]
 			switch {
 			case !known && t.Active:
+				limit, _, _ := Minutes(cfg, LimitSettings[t.Kind])
 				k, err := evt.Open(s.TenantID, evt.Opening{Key: t.Key, Kind: t.Kind, Severity: t.Severity, Role: t.Role, SubjectKind: t.SubjectKind,
-					SubjectID: t.SubjectID, ConsolidationID: t.ConsolidationID, Shipments: t.Shipments, Why: t.Why, Where: t.Where, Since: t.Since}, s.ActorID, at)
+					SubjectID: t.SubjectID, ConsolidationID: t.ConsolidationID, Shipments: t.Shipments, Why: t.Why, Where: t.Where, Since: t.Since,
+					Limit: limit}, s.ActorID, at)
 				if err != nil {
 					return err
 				}
@@ -237,6 +245,24 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 				out.Raised = append(out.Raised, k.ID)
 			}
 		}
+		// the scope's open cases past their handling limit at the reconciliation's time, marked once (V2.145)
+		resolved := map[string]bool{}
+		for _, id := range out.Resolved {
+			resolved[id] = true
+		}
+		for _, k := range scoped {
+			if k.Closed() || resolved[k.ID] || k.DueAt.IsZero() || at.Before(k.DueAt) || k.DuePassed() || !found[k.Key] {
+				continue
+			}
+			k, ok, err := d.Cases.Get(txCtx, s.TenantID, k.ID) // its events as they stand after the raises above
+			if err != nil || !ok {
+				return cmp.Or(err, ErrUnknownCase)
+			}
+			if err := add(k, evt.CaseEvent{Kind: evt.EventDuePassed, Actor: s.ActorID, At: maxTime(k.DueAt, lastAt(k))}); err != nil {
+				return err
+			}
+			out.Due = append(out.Due, k.ID)
+		}
 		// the scope's open cases whose occurrence the platform no longer finds there
 		for _, k := range scoped {
 			if found[k.Key] || k.Closed() {
@@ -256,7 +282,7 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 	if err != nil {
 		return api.Reconciled{}, err
 	}
-	for _, l := range []*[]string{&out.Opened, &out.Raised, &out.Resolved} {
+	for _, l := range []*[]string{&out.Opened, &out.Raised, &out.Resolved, &out.Due} {
 		slices.Sort(*l)
 	}
 	return out, nil
