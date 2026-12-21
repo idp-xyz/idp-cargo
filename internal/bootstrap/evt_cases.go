@@ -61,6 +61,11 @@ type (
 		GetShipmentMilestones(context.Context, evtapi.GetShipmentMilestones) (evtapi.MilestoneView, error)
 		GetConsolidationMilestones(context.Context, evtapi.GetConsolidationMilestones) (evtapi.MilestoneView, error)
 		ReconcileCases(context.Context, evtapi.ReconcileCases) (evtapi.Reconciled, error)
+		GetEvtSettings(context.Context, evtapi.GetEvtSettings) (evtapi.EvtSettings, error) // V2.145
+	}
+	// ExceptionCasesBOOK lists a consolidation's bookings waiting for the carrier (V2.145)
+	ExceptionCasesBOOK interface {
+		ListBookingsAwaitingCarrier(context.Context, bookapi.ListBookingsAwaitingCarrier) ([]bookapi.BookingSummary, error)
 	}
 )
 
@@ -69,14 +74,15 @@ type ExceptionCases struct {
 	sources *EVTSources
 	ful     ExceptionCasesFUL
 	evt     ExceptionCasesEVT
+	book    ExceptionCasesBOOK
 }
 
 // NewExceptionCases assembles the exception cases' refresh.
-func NewExceptionCases(sources *EVTSources, ful ExceptionCasesFUL, evt ExceptionCasesEVT) (*ExceptionCases, error) {
-	if sources == nil || ful == nil || evt == nil {
-		return nil, errors.New("bootstrap: the exception cases need EVT's sources, FUL and EVT")
+func NewExceptionCases(sources *EVTSources, ful ExceptionCasesFUL, evt ExceptionCasesEVT, book ExceptionCasesBOOK) (*ExceptionCases, error) {
+	if sources == nil || ful == nil || evt == nil || book == nil {
+		return nil, errors.New("bootstrap: the exception cases need EVT's sources, FUL, EVT and BOOK")
 	}
-	return &ExceptionCases{sources: sources, ful: ful, evt: evt}, nil
+	return &ExceptionCases{sources: sources, ful: ful, evt: evt, book: book}, nil
 }
 
 // RefreshConsolidationCases and RefreshShipmentCases ask for a refresh of a scope's cases.
@@ -115,7 +121,11 @@ func (x *ExceptionCases) RefreshConsolidation(ctx context.Context, q RefreshCons
 }
 
 func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshConsolidationCases) (evtapi.Reconciled, error) {
-	triggers, houses, err := x.consolidationTriggers(ctx, q.TenantID, q.ConsolidationID)
+	cfg, err := x.settingsAt(ctx, q.TenantID, q.ActorID, q.OccurredAt)
+	if err != nil {
+		return evtapi.Reconciled{}, err
+	}
+	triggers, houses, err := x.consolidationTriggers(ctx, q.TenantID, q.ConsolidationID, cfg, q.OccurredAt)
 	if err != nil {
 		return evtapi.Reconciled{}, err
 	}
@@ -134,12 +144,13 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 	// every house is refreshed, also when one of them fails; the first failure is answered after the others
 	var failed error
 	for _, h := range houses {
-		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt, consolidations)
+		r, err := x.refreshHouse(ctx, q.TenantID, q.ActorID, h, q.OccurredAt, consolidations, cfg)
 		if err != nil {
 			failed = cmp.Or(failed, fmt.Errorf("house %s: %w", h, err))
 			continue
 		}
 		out.Opened, out.Raised, out.Resolved = append(out.Opened, r.Opened...), append(out.Raised, r.Raised...), append(out.Resolved, r.Resolved...)
+		out.Due = append(out.Due, r.Due...)
 	}
 	if failed != nil {
 		return evtapi.Reconciled{}, failed
@@ -147,15 +158,17 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 	return out, nil
 }
 
-// refreshHouse reconciles a shipment's own cases (its conflicts) in its scope, leaving out the events its
-// consolidation's own view names. A shipment whose view cannot be made (no template for its mode) is not reconciled:
-// nothing is known of its disagreements.
-func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipment string, at time.Time, consolidations map[string]bool) (evtapi.Reconciled, error) {
-	triggers, ok, err := x.viewTriggers(ctx, tenant, evtapi.SubjectShipment, shipment)
+// refreshHouse reconciles a shipment's own cases (its conflicts, its own entries overdue) in its scope, leaving out the
+// events its consolidation's own view names. A shipment whose view cannot be made (no template for its mode) is not
+// reconciled: nothing is known of its disagreements.
+func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipment string, at time.Time, consolidations map[string]bool,
+	cfg evtSettings) (evtapi.Reconciled, error) {
+	view, where, ok, err := x.view(ctx, tenant, evtapi.SubjectShipment, shipment)
 	if err != nil || !ok {
 		return evtapi.Reconciled{}, err
 	}
-	triggers = slices.DeleteFunc(triggers, func(t evtapi.Trigger) bool { return consolidations[t.Code+"\x00"+t.Event] })
+	triggers := slices.DeleteFunc(conflictTriggers(view, where), func(t evtapi.Trigger) bool { return consolidations[t.Code+"\x00"+t.Event] })
+	triggers = append(triggers, overdueTriggers(view, where, cfg, at)...)
 	return x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: evtapi.SubjectShipment, ScopeID: shipment,
 		Triggers: triggers, OccurredAt: at})
 }
@@ -176,10 +189,14 @@ func (x *ExceptionCases) RefreshShipment(ctx context.Context, q RefreshShipmentC
 	if _, _, err := x.sources.shipment(ctx, q.TenantID, q.ShipmentID); err != nil {
 		return evtapi.Reconciled{}, err
 	}
-	return x.refreshHouse(ctx, q.TenantID, q.ActorID, q.ShipmentID, q.OccurredAt, nil)
+	cfg, err := x.settingsAt(ctx, q.TenantID, q.ActorID, q.OccurredAt)
+	if err != nil {
+		return evtapi.Reconciled{}, err
+	}
+	return x.refreshHouse(ctx, q.TenantID, q.ActorID, q.ShipmentID, q.OccurredAt, nil, cfg)
 }
 
-func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id string) ([]evtapi.Trigger, []string, error) {
+func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id string, cfg evtSettings, at time.Time) ([]evtapi.Trigger, []string, error) {
 	c, err := x.sources.consolidation(ctx, tenant, id)
 	if err != nil {
 		return nil, nil, err
@@ -210,11 +227,24 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 	}
 	out = append(out, rollTriggers(id, c.movements, executions)...)
 	out = append(out, capacityTriggers(id, c.bookings, executions)...)
-	conflicts, _, err := x.viewTriggers(ctx, tenant, evtapi.SubjectConsolidation, id)
+	view, where, ok, err := x.view(ctx, tenant, evtapi.SubjectConsolidation, id)
 	if err != nil {
 		return nil, nil, err
 	}
-	return append(out, conflicts...), c.members, nil
+	if ok {
+		out = append(out, conflictTriggers(view, where)...)
+		out = append(out, overdueTriggers(view, where, cfg, at)...)
+		out = append(out, deadlineTriggers(id, c.bookings, view, cfg, at)...)
+	}
+	if value, _ := cfg.minutes(evtapi.SettingBookingUnanswered); value == evtapi.SettingAfter {
+		awaiting, err := x.book.ListBookingsAwaitingCarrier(ctx, bookapi.ListBookingsAwaitingCarrier{TenantID: tenant, SentBefore: at, Limit: 200,
+			ConsumerID: id})
+		if err != nil {
+			return nil, nil, err
+		}
+		out = append(out, unansweredTriggers(id, awaiting, cfg, at)...)
+	}
+	return out, c.members, nil
 }
 
 const caseRole = RoleOps
@@ -465,9 +495,9 @@ func capacityTriggers(consolidation string, bookings []bookapi.CarrierBooking, e
 	return out
 }
 
-// viewTriggers are the events a subject's view names as disagreeing with its own evidence. A subject with no
-// template has none.
-func (x *ExceptionCases) viewTriggers(ctx context.Context, tenant, kind, id string) ([]evtapi.Trigger, bool, error) {
+// view reads a subject's milestones and where they are read; ok is false when its mode has no template (it has no
+// disagreements and nothing overdue).
+func (x *ExceptionCases) view(ctx context.Context, tenant, kind, id string) (evtapi.MilestoneView, string, bool, error) {
 	var view evtapi.MilestoneView
 	var err error
 	where := "GET /v1/shipments/" + id + "/milestones"
@@ -478,12 +508,12 @@ func (x *ExceptionCases) viewTriggers(ctx context.Context, tenant, kind, id stri
 		view, err = x.evt.GetShipmentMilestones(ctx, evtapi.GetShipmentMilestones{TenantID: tenant, ShipmentID: id})
 	}
 	if errors.Is(err, evtapi.ErrRejected) { // no template for its mode
-		return nil, false, nil
+		return evtapi.MilestoneView{}, "", false, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return evtapi.MilestoneView{}, "", false, err
 	}
-	return conflictTriggers(view, where), true, nil
+	return view, where, true, nil
 }
 
 // keyPart is an event's label as a trigger key holds it: a label longer than 120 characters (an operator's long text

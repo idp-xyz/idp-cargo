@@ -15708,6 +15708,13 @@
               "format": "int64",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "consumer_id",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

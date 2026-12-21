@@ -15,6 +15,78 @@ import (
 // approval; one that tightens or keeps is approved on the spot. The commands carry no business time: EVT records its
 // own clock, and a change set takes effect at an effective time not before the proposal and not more than 366 days after.
 
+// The items of EVT's settings (V2.145) and their values; every figure is minutes, 1 to SettingMaxMinutes (thirty days: a
+// bound of the input, not a preset).
+const (
+	// a lead before a cut-off: AHEAD warns that many minutes before it (a shorter lead loosens), WHEN_MISSED only once it
+	// has passed
+	SettingLeadCargoAcceptance   = "evt.LeadCargoAcceptance"
+	SettingLeadSecurityScreening = "evt.LeadSecurityScreening"
+	SettingLeadManifest          = "evt.LeadManifest"
+	SettingLeadCYFullContainer   = "evt.LeadCYFullContainer"
+	SettingLeadVGM               = "evt.LeadVGM"
+	// a tolerance after a milestone's time (its estimate, else its plan) before it is overdue
+	SettingOverdueAirDeparted         = "evt.OverdueAirDeparted"
+	SettingOverdueAirArrived          = "evt.OverdueAirArrived"
+	SettingOverdueSeaDeparted         = "evt.OverdueSeaDeparted"
+	SettingOverdueSeaArrived          = "evt.OverdueSeaArrived"
+	SettingOverduePickedUp            = "evt.OverduePickedUp"
+	SettingOverdueReceivedFromFlight  = "evt.OverdueReceivedFromFlight"
+	SettingOverdueDevanned            = "evt.OverdueDevanned"
+	SettingOverdueDestinationReleased = "evt.OverdueDestinationReleased"
+	SettingOverdueArrivalNotified     = "evt.OverdueArrivalNotified"
+	SettingOverdueCollected           = "evt.OverdueCollected"
+	SettingOverdueOutForDelivery      = "evt.OverdueOutForDelivery"
+	SettingOverdueDelivered           = "evt.OverdueDelivered"
+	// how long a booking may wait for the carrier's answer
+	SettingBookingUnanswered = "evt.BookingUnanswered"
+	// a handling limit of each kind of case
+	SettingLimitOffload           = "evt.LimitOffload"
+	SettingLimitCapacityChange    = "evt.LimitCapacityChange"
+	SettingLimitEvidenceConflict  = "evt.LimitEvidenceConflict"
+	SettingLimitDeadline          = "evt.LimitDeadline"
+	SettingLimitOverdue           = "evt.LimitOverdue"
+	SettingLimitBookingUnanswered = "evt.LimitBookingUnanswered"
+
+	SettingAhead, SettingWhenMissed, SettingNotChecked       = "AHEAD", "WHEN_MISSED", "NOT_CHECKED"
+	SettingAfter, SettingWithin, SettingNone                 = "AFTER", "WITHIN", "NONE"
+	SettingMaxMinutes                                  int64 = 43_200
+)
+
+// CutOffMilestones are the cut-off kinds checked (the thirtieth decision 2), each with the milestone that meets it and
+// the setting of its lead.
+var CutOffMilestones = map[string]struct{ Milestone, Setting string }{
+	"CARGO_ACCEPTANCE":   {HandedOver, SettingLeadCargoAcceptance},
+	"SECURITY_SCREENING": {Screened, SettingLeadSecurityScreening},
+	"MANIFEST":           {Manifested, SettingLeadManifest},
+	"CY_FULL_CONTAINER":  {GatedIn, SettingLeadCYFullContainer},
+	"VGM":                {VGMSubmitted, SettingLeadVGM},
+}
+
+// OverdueSetting answers the tolerance item of a milestone in a mode, if it has one: the departure and the arrival have
+// one by mode, the steps an operator records one each.
+func OverdueSetting(mode, code string) (string, bool) {
+	if code == Departed || code == Arrived {
+		key, ok := map[string]string{ModeAir + Departed: SettingOverdueAirDeparted, ModeAir + Arrived: SettingOverdueAirArrived,
+			ModeSea + Departed: SettingOverdueSeaDeparted, ModeSea + Arrived: SettingOverdueSeaArrived}[mode+code]
+		return key, ok
+	}
+	key, ok := map[string]string{PickedUp: SettingOverduePickedUp, ReceivedFromFlight: SettingOverdueReceivedFromFlight, Devanned: SettingOverdueDevanned,
+		DestinationReleased: SettingOverdueDestinationReleased, ArrivalNotified: SettingOverdueArrivalNotified, Collected: SettingOverdueCollected,
+		OutForDelivery: SettingOverdueOutForDelivery, Delivered: SettingOverdueDelivered}[code]
+	return key, ok
+}
+
+// LimitSettings is the handling limit of each kind of case.
+var LimitSettings = map[string]string{
+	CaseOffload:           SettingLimitOffload,
+	CaseCapacityChange:    SettingLimitCapacityChange,
+	CaseEvidenceConflict:  SettingLimitEvidenceConflict,
+	CaseDeadline:          SettingLimitDeadline,
+	CaseOverdue:           SettingLimitOverdue,
+	CaseBookingUnanswered: SettingLimitBookingUnanswered,
+}
+
 // The actions of EVT's settings, granted by name only: proposing and cancelling a change, approving or refusing one.
 const (
 	ActionConfigureSettings = "ConfigureSettings"

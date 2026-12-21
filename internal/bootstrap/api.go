@@ -10,10 +10,10 @@ import (
 
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
-	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
@@ -104,7 +104,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	cases, err := NewExceptionCases(sources, ful, evt)
+	cases, err := NewExceptionCases(sources, ful, evt, book)
 	if err != nil {
 		return nil, err
 	}

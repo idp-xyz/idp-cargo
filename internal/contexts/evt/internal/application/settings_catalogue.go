@@ -13,72 +13,40 @@ import (
 // preset: each item's default is its loosest value, "not set", under which nothing is checked. Each figure is minutes,
 // 1 to MaxMinutes (thirty days: a bound of the input, not a preset). The items, values and ranges are
 // migrations/evt/000003's too.
+// The items' keys and values are the api's (the platform reads the settings to find the time checks' triggers).
 const (
-	// a lead before a cut-off: AHEAD warns that many minutes before it (a longer lead is stricter), WHEN_MISSED only once
-	// it has passed
-	SettingLeadCargoAcceptance  = "evt.LeadCargoAcceptance"
-	SettingLeadSecurityScreened = "evt.LeadSecurityScreening"
-	SettingLeadManifest         = "evt.LeadManifest"
-	SettingLeadCYFullContainer  = "evt.LeadCYFullContainer"
-	SettingLeadVGM              = "evt.LeadVGM"
-	// a tolerance after a milestone's time (its estimate, else its plan) before it is overdue
-	SettingOverdueAirDeparted               = "evt.OverdueAirDeparted"
-	SettingOverdueAirArrived                = "evt.OverdueAirArrived"
-	SettingOverdueSeaDeparted               = "evt.OverdueSeaDeparted"
-	SettingOverdueSeaArrived                = "evt.OverdueSeaArrived"
-	SettingOverduePickedUp                  = "evt.OverduePickedUp"
-	SettingOverdueReceivedFromFlight        = "evt.OverdueReceivedFromFlight"
-	SettingOverdueDevanned                  = "evt.OverdueDevanned"
-	SettingOverdueDestinationReleased       = "evt.OverdueDestinationReleased"
-	SettingOverdueArrivalNotified           = "evt.OverdueArrivalNotified"
-	SettingOverdueCollected                 = "evt.OverdueCollected"
-	SettingOverdueOutForDelivery            = "evt.OverdueOutForDelivery"
-	SettingOverdueDelivered                 = "evt.OverdueDelivered"
-	SettingBookingUnanswered                = "evt.BookingUnanswered"
-	SettingLimitOffload                     = "evt.LimitOffload"
-	SettingLimitCapacityChange              = "evt.LimitCapacityChange"
-	SettingLimitEvidenceConflict            = "evt.LimitEvidenceConflict"
-	SettingLimitDeadline                    = "evt.LimitDeadline"
-	SettingLimitOverdue                     = "evt.LimitOverdue"
-	SettingLimitBookingUnanswered           = "evt.LimitBookingUnanswered"
-	ValueAhead, ValueWhenMissed             = "AHEAD", "WHEN_MISSED"
-	ValueNotChecked, ValueAfter             = "NOT_CHECKED", "AFTER"
-	ValueWithin, ValueNone                  = "WITHIN", "NONE"
-	MaxMinutes                        int64 = 43_200
+	SettingLeadCargoAcceptance        = api.SettingLeadCargoAcceptance
+	SettingLeadSecurityScreened       = api.SettingLeadSecurityScreening
+	SettingLeadManifest               = api.SettingLeadManifest
+	SettingLeadCYFullContainer        = api.SettingLeadCYFullContainer
+	SettingLeadVGM                    = api.SettingLeadVGM
+	SettingOverdueAirDeparted         = api.SettingOverdueAirDeparted
+	SettingOverdueAirArrived          = api.SettingOverdueAirArrived
+	SettingOverdueSeaDeparted         = api.SettingOverdueSeaDeparted
+	SettingOverdueSeaArrived          = api.SettingOverdueSeaArrived
+	SettingOverduePickedUp            = api.SettingOverduePickedUp
+	SettingOverdueReceivedFromFlight  = api.SettingOverdueReceivedFromFlight
+	SettingOverdueDevanned            = api.SettingOverdueDevanned
+	SettingOverdueDestinationReleased = api.SettingOverdueDestinationReleased
+	SettingOverdueArrivalNotified     = api.SettingOverdueArrivalNotified
+	SettingOverdueCollected           = api.SettingOverdueCollected
+	SettingOverdueOutForDelivery      = api.SettingOverdueOutForDelivery
+	SettingOverdueDelivered           = api.SettingOverdueDelivered
+	SettingBookingUnanswered          = api.SettingBookingUnanswered
+	SettingLimitOffload               = api.SettingLimitOffload
+	SettingLimitCapacityChange        = api.SettingLimitCapacityChange
+	SettingLimitEvidenceConflict      = api.SettingLimitEvidenceConflict
+	SettingLimitDeadline              = api.SettingLimitDeadline
+	SettingLimitOverdue               = api.SettingLimitOverdue
+	SettingLimitBookingUnanswered     = api.SettingLimitBookingUnanswered
+	ValueAhead, ValueWhenMissed       = api.SettingAhead, api.SettingWhenMissed
+	ValueNotChecked, ValueAfter       = api.SettingNotChecked, api.SettingAfter
+	ValueWithin, ValueNone            = api.SettingWithin, api.SettingNone
+	MaxMinutes                        = api.SettingMaxMinutes
 )
 
-// LeadSettings are the cut-off kinds checked (the owner's thirtieth decision 2), each with its setting.
-var LeadSettings = map[string]string{
-	"CARGO_ACCEPTANCE":   SettingLeadCargoAcceptance,
-	"SECURITY_SCREENING": SettingLeadSecurityScreened,
-	"MANIFEST":           SettingLeadManifest,
-	"CY_FULL_CONTAINER":  SettingLeadCYFullContainer,
-	"VGM":                SettingLeadVGM,
-}
-
-// OverdueSetting answers the tolerance item of a milestone in a mode, if it has one.
-func OverdueSetting(mode, code string) (string, bool) {
-	switch code {
-	case api.Departed, api.Arrived:
-		key := map[string]string{api.ModeAir + api.Departed: SettingOverdueAirDeparted, api.ModeAir + api.Arrived: SettingOverdueAirArrived,
-			api.ModeSea + api.Departed: SettingOverdueSeaDeparted, api.ModeSea + api.Arrived: SettingOverdueSeaArrived}[mode+code]
-		return key, key != ""
-	}
-	key, ok := map[string]string{api.PickedUp: SettingOverduePickedUp, api.ReceivedFromFlight: SettingOverdueReceivedFromFlight,
-		api.Devanned: SettingOverdueDevanned, api.DestinationReleased: SettingOverdueDestinationReleased, api.ArrivalNotified: SettingOverdueArrivalNotified,
-		api.Collected: SettingOverdueCollected, api.OutForDelivery: SettingOverdueOutForDelivery, api.Delivered: SettingOverdueDelivered}[code]
-	return key, ok
-}
-
-// LimitSettings are the handling limit of each kind of case.
-var LimitSettings = map[string]string{
-	api.CaseOffload:           SettingLimitOffload,
-	api.CaseCapacityChange:    SettingLimitCapacityChange,
-	api.CaseEvidenceConflict:  SettingLimitEvidenceConflict,
-	api.CaseDeadline:          SettingLimitDeadline,
-	api.CaseOverdue:           SettingLimitOverdue,
-	api.CaseBookingUnanswered: SettingLimitBookingUnanswered,
-}
+// LimitSettings is the handling limit of each kind of case.
+var LimitSettings = api.LimitSettings
 
 // EvtHierarchy: EVT's settings are the tenant's only.
 func EvtHierarchy(s settings.Scope) (settings.Chain, error) {
