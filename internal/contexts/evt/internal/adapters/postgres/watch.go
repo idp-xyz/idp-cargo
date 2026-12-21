@@ -28,6 +28,14 @@ func (s WatchStore) NoteEventRefreshed(ctx context.Context, n api.NoteEventRefre
             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`, n.TenantID, n.EventID, sub.Kind, sub.ID, n.Source, n.EventType, n.At); err != nil {
 			return err
 		}
+		// watched from now, unless it is watched already (its latest watch after its latest done)
+		if _, err = q.Exec(ctx, `INSERT INTO cargo_evt.subject_watch (tenant_id, subject_kind, subject_id, since)
+            SELECT $1, $2, $3, $4 WHERE
+              coalesce((SELECT max(w.since) FROM cargo_evt.subject_watch w WHERE w.tenant_id = $1 AND w.subject_kind = $2 AND w.subject_id = $3), '-infinity')
+              <= coalesce((SELECT max(d.done_at) FROM cargo_evt.subject_done d WHERE d.tenant_id = $1 AND d.subject_kind = $2 AND d.subject_id = $3), '-infinity')
+            ON CONFLICT DO NOTHING`, n.TenantID, sub.Kind, sub.ID, n.At); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -76,17 +84,17 @@ func (s WatchStore) CheckTenants(ctx context.Context) ([]string, error) {
 	return out, rows.Err()
 }
 
-// Watched lists a tenant's subjects named by an event refreshed after they were last done.
+// Watched lists a tenant's subjects watched: their latest watch after their latest done.
 func (s WatchStore) Watched(ctx context.Context, tenant string) ([]api.WatchedSubject, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `SELECT e.subject_kind, e.subject_id FROM cargo_evt.event_refreshed e WHERE e.tenant_id = $1
-      GROUP BY e.subject_kind, e.subject_id
-      HAVING max(e.refreshed_at) > coalesce((SELECT max(d.done_at) FROM cargo_evt.subject_done d
-        WHERE d.tenant_id = $1 AND d.subject_kind = e.subject_kind AND d.subject_id = e.subject_id), '-infinity')
-      ORDER BY e.subject_kind, e.subject_id`, tenant)
+	rows, err := q.Query(ctx, `SELECT w.subject_kind, w.subject_id FROM cargo_evt.subject_watch w WHERE w.tenant_id = $1
+      GROUP BY w.subject_kind, w.subject_id
+      HAVING max(w.since) > coalesce((SELECT max(d.done_at) FROM cargo_evt.subject_done d
+        WHERE d.tenant_id = $1 AND d.subject_kind = w.subject_kind AND d.subject_id = w.subject_id), '-infinity')
+      ORDER BY w.subject_kind, w.subject_id`, tenant)
 	if err != nil {
 		return nil, err
 	}

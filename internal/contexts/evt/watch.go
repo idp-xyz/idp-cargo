@@ -17,7 +17,7 @@ var _ api.CaseWatch = (*Module)(nil)
 func (m *Module) watch() postgres.WatchStore { return postgres.WatchStore{DB: m.db} }
 
 func validSubject(s api.WatchedSubject) bool {
-	return (s.Kind == api.SubjectShipment || s.Kind == api.SubjectConsolidation) && strings.TrimSpace(s.ID) != ""
+	return (s.Kind == api.SubjectShipment || s.Kind == api.SubjectConsolidation) && strings.TrimSpace(s.ID) != "" && len(s.ID) <= 128
 }
 
 // NoteEventRefreshed records an event refreshed for its subjects, in its tenant's transaction.

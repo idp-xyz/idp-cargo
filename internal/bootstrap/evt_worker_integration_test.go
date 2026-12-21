@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,12 @@ func TestTheWorkerRefreshesTheCasesOfEvents(t *testing.T) {
 	w.post(w.as("lee", "ops-supervisor"), "/v1/evt-settings-changes", "", M{"change_id": "LIMIT", "reason": "the operators' agreed limit",
 		"entries": []M{{"scope_kind": "TENANT", "key": evtapi.SettingLimitOffload, "value": evtapi.SettingWithin, "param": 1}}})
 	w.airWorld(true, airHouses[:2]...)
+	// a consolidation made and cancelled the same day
+	ops := w.as("otto", "ops")
+	departs := w.departs().Format(time.RFC3339)
+	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-X", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE",
+		"origin": iataAt("PVG"), "destination": iataAt("JFK"), "planned_departure": departs, "house_cut_off": departs, "occurred_at": w.hours(12)})
+	w.post(ops, "/v1/consolidations/C-X/cancel", "GET /v1/consolidations/C-X", M{"reason": "booked twice", "occurred_at": w.hours(12)})
 	w.dayOne()
 	if err := w.Done(); err != nil {
 		t.Log(out.String())
@@ -121,14 +128,20 @@ func TestTheWorkerRefreshesTheCasesOfEvents(t *testing.T) {
 		t.Fatalf("the tenant checked: %d", n)
 	}
 	first := count(records)
+	// BOOK's confirmation names no consolidation in its payload: its booking's is read (the review of V2.146, M3)
+	if n := count(`SELECT count(*) FROM cargo_evt.event_refreshed WHERE tenant_id = $1 AND source = 'idp-cargo.book' AND event_type = 'BookingConfirmed.v1'
+        AND subject_kind = 'CONSOLIDATION' AND subject_id = 'C-A1'`); n != 1 {
+		t.Fatalf("BK-1's confirmation refreshed C-A1: %d", n)
+	}
 	watched, err := worker.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
 	if err != nil || len(watched) == 0 {
 		t.Fatalf("the subjects watched: %+v %v", watched, err)
 	}
 	// the same events delivered again: none refreshed again (the case is as it was, nothing recorded twice)
 	for _, e := range events {
+		subjects, booking := casesOf(e) // a booking's events are recorded for its consolidation, which every booking here has
 		if done, err := worker.evt.EventRefreshed(ctx, evtapi.EventRefreshed{TenantID: tenant, EventID: string(e.ID)}); err != nil ||
-			done != (len(casesOf(e)) > 0) {
+			done != (len(subjects) > 0 || booking != "") {
 			t.Fatalf("event %s %s recorded: %v %v", e.Source, e.Type, done, err)
 		}
 	}
@@ -153,10 +166,13 @@ func TestTheWorkerRefreshesTheCasesOfEvents(t *testing.T) {
 		!k[0].DuePassed || k[0].Events[len(k[0].Events)-1].Kind != evtapi.EventDuePassed || k[0].Events[len(k[0].Events)-1].Actor != WorkerActor {
 		t.Fatalf("marked past its limit on the schedule: %+v", k)
 	}
+	// C-X, cancelled, is done; the others are not
 	after, _ := worker.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
-	if len(after) != len(watched) {
-		t.Fatalf("subjects not done dropped: %+v after %+v", after, watched)
+	if len(after) != len(watched)-1 || slices.Contains(after, evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: "C-X"}) ||
+		!slices.Contains(watched, evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: "C-X"}) {
+		t.Fatalf("the cancelled consolidation done, the others watched: %+v after %+v", after, watched)
 	}
+	watched = after
 
 	// a subject that no longer is: the event refreshes nothing, the schedule finds it done and stops checking it
 	gone := eventing.Envelope{ID: "worker-gone-1", Source: "idp-cargo.phy", Type: "ConsolidationCreated.v1", Scope: tenant,

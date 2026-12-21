@@ -98,18 +98,19 @@ func run() error {
 	return nil
 }
 
-// schedule checks the watched subjects' exception cases every interval until ctx ends; a round's failure is logged.
+// schedule checks the watched subjects' exception cases at once and then every interval until ctx ends; a round's
+// failure is logged.
 func schedule(ctx context.Context, worker *bootstrap.CaseWorker, every time.Duration, logger *slog.Logger) {
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
+		if err := worker.Sweep(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("exception cases: the scheduled check failed", "error", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			if err := worker.Sweep(ctx); err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("exception cases: the scheduled check failed", "error", err)
-			}
 		}
 	}
 }

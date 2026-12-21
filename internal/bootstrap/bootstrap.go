@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -435,7 +436,7 @@ func (p *Platform) Measures() (measures.Directory, error) {
 // RelayConfig configures the Outbox relay that publishes to an HTTP sink.
 type RelayConfig struct {
 	SinkURL string // the webhook each event is posted to; empty: none (since V2.146)
-	// Publishers receive each event after the webhook, in order (V2.146: the exception cases' refresh); a failure of
+	// Publishers receive each event before the webhook, in order (V2.146: the exception cases' refresh); a failure of
 	// one is the delivery's failure, delivered again later
 	Publishers     []eventing.Publisher
 	Batch          int
@@ -467,13 +468,13 @@ func (p *Platform) Relay(cfg RelayConfig) (messaging.Relay, error) {
 	}, nil
 }
 
-// publishers is the relay's publisher: the webhook, when a sink is given, then the others, in order.
+// publishers is the relay's publisher: the others, in order, then the webhook when a sink is given, so that the
+// webhook's rejection cannot skip them (the review of V2.146).
 func publishers(cfg RelayConfig) eventing.Publisher {
-	var all []eventing.Publisher
+	all := slices.Clone(cfg.Publishers)
 	if cfg.SinkURL != "" {
 		all = append(all, messaging.Webhook{URL: cfg.SinkURL})
 	}
-	all = append(all, cfg.Publishers...)
 	if len(all) == 1 {
 		return all[0]
 	}

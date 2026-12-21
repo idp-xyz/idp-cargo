@@ -289,6 +289,47 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 // errNoCutOffs says a consolidation's triggers were found without its cut-offs: a house's view failed.
 var errNoCutOffs = errors.New("bootstrap: a house's view failed: the cut-offs are not judged")
 
+// standing is how a watched subject stands for the worker (V2.146): the scope its refresh is (a house in a consolidation
+// is its consolidation's refresh), and whether it no longer is or was cancelled, each read of the subject itself.
+type standing struct {
+	scope     evtapi.WatchedSubject
+	gone      bool
+	cancelled bool
+}
+
+func (x *ExceptionCases) standing(ctx context.Context, tenant string, s evtapi.WatchedSubject) (standing, error) {
+	out := standing{scope: s}
+	if s.Kind == evtapi.SubjectConsolidation {
+		c, err := x.sources.phy.GetConsolidation(ctx, phyapi.GetConsolidation{TenantID: tenant, ConsolidationID: s.ID})
+		switch {
+		case errors.Is(err, phyapi.ErrNotFound):
+			out.gone = true
+			return out, nil
+		case err != nil:
+			return out, err
+		}
+		out.cancelled = c.State == phyapi.StateCancelled
+		return out, nil
+	}
+	plan, _, err := x.sources.shipment(ctx, tenant, s.ID)
+	switch {
+	case errors.Is(err, evtapi.ErrNotFound):
+		out.gone = true
+		return out, nil
+	case err != nil:
+		return out, err
+	}
+	out.cancelled = plan.Status == fulapi.StatusCancelled
+	m, found, err := x.sources.membership(ctx, tenant, s.ID)
+	if err != nil {
+		return out, err
+	}
+	if found && m.Live {
+		out.scope = evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: m.Consolidation.ConsolidationID}
+	}
+	return out, nil
+}
+
 // houseView is a house's milestones read once in a refresh, and where they are read.
 type houseView struct {
 	view  evtapi.MilestoneView
