@@ -50,6 +50,14 @@ func TestTheWorkersRecordOnPostgres(t *testing.T) {
 	if again, _ := f.module.ListWatchedSubjects(ctx, api.ListWatchedSubjects{TenantID: f.tenant}); len(again) != 2 {
 		t.Fatalf("watched again: %+v", again)
 	}
+	// a done mark dated before an event refreshed of the subject is not written: that event's facts were not judged
+	if err := f.module.NoteSubjectDone(ctx, api.NoteSubjectDone{TenantID: f.tenant, Subject: api.WatchedSubject{Kind: api.SubjectShipment, ID: "SH-1"},
+		At: at.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if still, _ := f.module.ListWatchedSubjects(ctx, api.ListWatchedSubjects{TenantID: f.tenant}); len(still) != 2 {
+		t.Fatalf("done before its last event: %+v", still)
+	}
 	if tenants, err := f.module.ListCheckTenants(ctx); err != nil || !strings.Contains(strings.Join(tenants, " "), f.tenant) {
 		t.Fatalf("checked: %v %v", tenants, err)
 	}

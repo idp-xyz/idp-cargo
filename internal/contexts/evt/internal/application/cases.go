@@ -153,6 +153,9 @@ func (d Deps) ReconcileCases(ctx context.Context, c api.ReconcileCases) (api.Rec
 	if c.ScopeKind != api.SubjectConsolidation && c.ScopeKind != api.SubjectShipment || strings.TrimSpace(c.ScopeID) == "" {
 		return api.Reconciled{}, fmt.Errorf("%w: the scope of a reconciliation is a consolidation or a shipment", evt.ErrInvalidCase)
 	}
+	if c.CloseReason != "" && (len(c.Triggers) > 0 || strings.TrimSpace(c.CloseReason) == "") {
+		return api.Reconciled{}, fmt.Errorf("%w: a scope closed has no triggers, and a reason", evt.ErrInvalidCase)
+	}
 	for _, t := range c.Triggers {
 		if len(c.Kinds) > 0 && !slices.Contains(c.Kinds, t.Kind) {
 			return api.Reconciled{}, fmt.Errorf("%w: trigger %s is of kind %s, not one of the kinds judged", evt.ErrInvalidCase, t.Key, t.Kind)
@@ -279,16 +282,9 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 			if found[k.Key] || k.Closed() || len(c.Kinds) > 0 && !slices.Contains(c.Kinds, k.Kind) {
 				continue
 			}
-			reason := fmt.Sprintf("no longer found in %s %s", strings.ToLower(c.ScopeKind), c.ScopeID)
-			switch k.Kind {
-			case evt.CaseEvidenceConflict:
-				reason = "the sources agree, or the evidence that disagreed was corrected or retracted"
-			case evt.CaseDeadline: // V2.145: a trigger of the time checks is found again only as it was
-				reason = "the cut-off moved, the booking is no longer the consolidation's, or the cut-off is no longer checked"
-			case evt.CaseOverdue:
-				reason = "the milestone's time moved, or it is no longer checked"
-			case evt.CaseBookingUnanswered:
-				reason = "the carrier answered, the request was sent again, or the wait is no longer checked"
+			reason := c.CloseReason // the scope was cancelled (V2.146)
+			if reason == "" {
+				reason = noLongerFound(k.Kind, c.ScopeKind, c.ScopeID)
 			}
 			if err := add(k, evt.CaseEvent{Kind: evt.EventResolved, Actor: s.ActorID, At: maxTime(at, lastAt(k)), Reason: reason}); err != nil {
 				return err
@@ -304,6 +300,21 @@ func (d Deps) reconcile(ctx context.Context, s Scope, c api.ReconcileCases, at t
 		slices.Sort(*l)
 	}
 	return out, nil
+}
+
+// noLongerFound is why a case of a kind is resolved when the platform no longer finds its trigger in its scope.
+func noLongerFound(kind, scopeKind, scopeID string) string {
+	switch kind {
+	case evt.CaseEvidenceConflict:
+		return "the sources agree, or the evidence that disagreed was corrected or retracted"
+	case evt.CaseDeadline: // V2.145: a trigger of the time checks is found again only as it was
+		return "the cut-off moved, the booking is no longer the consolidation's, or the cut-off is no longer checked"
+	case evt.CaseOverdue:
+		return "the milestone's time moved, or it is no longer checked"
+	case evt.CaseBookingUnanswered:
+		return "the carrier answered, the request was sent again, or the wait is no longer checked"
+	}
+	return fmt.Sprintf("no longer found in %s %s", strings.ToLower(scopeKind), scopeID)
 }
 
 func lastAt(k evt.Case) time.Time { return k.Events[len(k.Events)-1].At }

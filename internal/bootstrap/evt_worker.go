@@ -151,13 +151,22 @@ func (w *CaseWorker) subjectsOf(ctx context.Context, e eventing.Envelope) ([]evt
 	return []evtapi.WatchedSubject{{Kind: evtapi.SubjectConsolidation, ID: b.ConsumerID}}, nil
 }
 
-// refreshScopes refreshes the scopes of some subjects at a time in a tenant, each once, and answers each subject's
-// standing (gone, cancelled) and the first failure; a subject's failure does not stop the others.
-func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects []evtapi.WatchedSubject, at time.Time) (map[evtapi.WatchedSubject]standing,
-	error) {
+// refreshed is a subject's refresh in a call: how it stands, when its scope was refreshed (each scope at its own time,
+// the worker's clock just before it), and whether that refresh succeeded.
+type refreshed struct {
+	standing
+	at time.Time
+	ok bool
+}
+
+// refreshScopes refreshes the scopes of some subjects in a tenant, each scope once and each at the worker's clock when
+// its turn comes, and answers each subject's refresh and the first failure; a subject's failure does not stop the
+// others. A cancelled subject's open cases are resolved, the subject being cancelled; a subject gone has nothing to
+// refresh.
+func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects []evtapi.WatchedSubject) (map[evtapi.WatchedSubject]refreshed, error) {
 	ctx = w.as(ctx, tenant)
-	out := map[evtapi.WatchedSubject]standing{}
-	done := map[evtapi.WatchedSubject]bool{}
+	out := map[evtapi.WatchedSubject]refreshed{}
+	scopes := map[evtapi.WatchedSubject]refreshed{}
 	var failed error
 	for _, s := range subjects {
 		st, err := w.cases.standing(ctx, tenant, s)
@@ -165,25 +174,38 @@ func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects 
 			failed = cmp.Or(failed, fmt.Errorf("%s %s: %w", strings.ToLower(s.Kind), s.ID, err))
 			continue
 		}
-		out[s] = st
-		if st.gone || st.cancelled || done[st.scope] {
+		at := w.now().UTC().Truncate(time.Microsecond)
+		switch {
+		case st.gone:
+			out[s] = refreshed{st, at, true}
+			continue
+		case st.cancelled: // its own cases, whatever consolidation it was in
+			st.scope = s
+		}
+		if r, done := scopes[st.scope]; done {
+			out[s] = refreshed{st, r.at, r.ok}
 			continue
 		}
-		done[st.scope] = true
-		if st.scope.Kind == evtapi.SubjectConsolidation {
+		switch {
+		case st.cancelled:
+			err = w.cases.CloseCancelled(ctx, tenant, WorkerActor, s, at)
+		case st.scope.Kind == evtapi.SubjectConsolidation:
 			_, err = w.cases.RefreshConsolidation(ctx, RefreshConsolidationCases{TenantID: tenant, ActorID: WorkerActor, ConsolidationID: st.scope.ID, OccurredAt: at})
-		} else {
+		default:
 			_, err = w.cases.RefreshShipment(ctx, RefreshShipmentCases{TenantID: tenant, ActorID: WorkerActor, ShipmentID: st.scope.ID, OccurredAt: at})
 		}
 		if err != nil {
 			failed = cmp.Or(failed, fmt.Errorf("refresh of %s %s: %w", strings.ToLower(st.scope.Kind), st.scope.ID, err))
 		}
+		scopes[st.scope] = refreshed{st, at, err == nil}
+		out[s] = scopes[st.scope]
 	}
 	return out, failed
 }
 
 // Publish records an event and refreshes its subjects once (eventing.Publisher): the relay calls it for each event
-// delivered, before the webhook. Only a failure to record is answered.
+// delivered, before the webhook. Only a failure to record is answered. The refresh takes at most half the time left to
+// the delivery (the relay's publish timeout), so that the webhook after it keeps the other half.
 func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 	if e.Scope == "" {
 		return nil
@@ -201,7 +223,13 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 		EventType: string(e.Type), Subjects: subjects, At: at}); err != nil {
 		return err
 	}
-	if _, err := w.refreshScopes(ctx, e.Scope, subjects, at); err != nil {
+	refreshCtx := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		refreshCtx, cancel = context.WithDeadline(ctx, time.Now().Add(time.Until(deadline)/2))
+		defer cancel()
+	}
+	if _, err := w.refreshScopes(refreshCtx, e.Scope, subjects); err != nil {
 		w.logger.Error("exception cases: an event's refresh failed; the schedule refreshes it again", "tenant", e.Scope, "event", e.ID,
 			"type", e.Type, "error", err)
 	}
@@ -209,7 +237,8 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 }
 
 // Sweep refreshes at the worker's clock every subject it watches, in every tenant it checks, each refresh scope once,
-// and records the subjects done. A failure is logged and the others refreshed; the first failure is answered.
+// and records the subjects done: only after their scope's refresh succeeded, dated at that refresh (EVT keeps watching a
+// subject an event was refreshed for after it). A failure is logged and the others refreshed; the first is answered.
 func (w *CaseWorker) Sweep(ctx context.Context) error {
 	tenants, err := w.evt.ListCheckTenants(ctx)
 	if err != nil {
@@ -225,20 +254,19 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 			failed = cmp.Or(failed, err)
 			continue
 		}
-		at := w.now().UTC().Truncate(time.Microsecond)
-		standings, err := w.refreshScopes(ctx, tenant, subjects, at)
+		results, err := w.refreshScopes(ctx, tenant, subjects)
 		if err != nil {
 			w.logger.Error("exception cases: a watched subject's refresh failed", "tenant", tenant, "error", err)
 			failed = cmp.Or(failed, err)
 		}
 		for _, s := range subjects {
-			st, ok := standings[s]
-			if !ok {
+			r, found := results[s]
+			if !found || !r.ok {
 				continue
 			}
-			finished, err := w.done(w.as(ctx, tenant), tenant, s, st)
+			finished, err := w.done(w.as(ctx, tenant), tenant, s, r.standing)
 			if err == nil && finished {
-				err = w.evt.NoteSubjectDone(ctx, evtapi.NoteSubjectDone{TenantID: tenant, Subject: s, At: at})
+				err = w.evt.NoteSubjectDone(ctx, evtapi.NoteSubjectDone{TenantID: tenant, Subject: s, At: r.at})
 			}
 			if err != nil {
 				w.logger.Error("exception cases: a watched subject's check failed", "tenant", tenant, "kind", s.Kind, "id", s.ID, "error", err)

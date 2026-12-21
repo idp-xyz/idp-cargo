@@ -646,3 +646,22 @@ func TestTheNextOccurrenceRaces(t *testing.T) {
 		t.Fatalf("cases of the key: %d", n)
 	}
 }
+
+// V2.146: a cancelled scope's open cases are resolved with the reason; a closing with triggers is refused.
+func TestACancelledScopesCasesAreClosed(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	opened := f.reconcile(t, api.SubjectConsolidation, "C-1", changeTrigger(api.SeverityMedium))
+	r, err := f.module.ReconcileCases(ctx, api.ReconcileCases{TenantID: f.tenant, ActorID: "cargo-worker", ScopeKind: api.SubjectConsolidation, ScopeID: "C-1",
+		OccurredAt: f.hours(21), CloseReason: "the consolidation was cancelled"})
+	if err != nil || len(r.Resolved) != 1 || r.Resolved[0] != opened.Opened[0] {
+		t.Fatalf("closed: %+v %v", r, err)
+	}
+	if k := f.caseOf(t, opened.Opened[0]); k.Status != api.CaseResolved || k.Events[1].Reason != "the consolidation was cancelled" {
+		t.Fatalf("its reason: %+v", k)
+	}
+	if _, err := f.module.ReconcileCases(ctx, api.ReconcileCases{TenantID: f.tenant, ActorID: "cargo-worker", ScopeKind: api.SubjectConsolidation, ScopeID: "C-1",
+		OccurredAt: f.hours(21), CloseReason: "cancelled", Triggers: []api.Trigger{changeTrigger(api.SeverityMedium)}}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a closing with triggers: %v", err)
+	}
+}

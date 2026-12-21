@@ -51,14 +51,16 @@ func (s WatchStore) EventRefreshed(ctx context.Context, tenant, event string) (b
 	return found, err
 }
 
-// NoteSubjectDone records a subject done at a time.
+// NoteSubjectDone records a subject done at a time, unless an event of it was refreshed after that time.
 func (s WatchStore) NoteSubjectDone(ctx context.Context, tenant string, sub api.WatchedSubject, at time.Time) error {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.subject_done (tenant_id, subject_kind, subject_id, done_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-		tenant, sub.Kind, sub.ID, at)
+	// not when an event of it was refreshed after the time it is found done at: that event's facts were not judged
+	_, err = q.Exec(ctx, `INSERT INTO cargo_evt.subject_done (tenant_id, subject_kind, subject_id, done_at) SELECT $1, $2, $3, $4
+        WHERE NOT EXISTS (SELECT 1 FROM cargo_evt.event_refreshed e WHERE e.tenant_id = $1 AND e.subject_kind = $2 AND e.subject_id = $3
+          AND e.refreshed_at > $4) ON CONFLICT DO NOTHING`, tenant, sub.Kind, sub.ID, at)
 	return err
 }
 

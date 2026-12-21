@@ -311,9 +311,9 @@ func (x *ExceptionCases) standing(ctx context.Context, tenant string, s evtapi.W
 		out.cancelled = c.State == phyapi.StateCancelled
 		return out, nil
 	}
-	plan, _, err := x.sources.shipment(ctx, tenant, s.ID)
+	plan, err := x.sources.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: tenant, ShipmentID: s.ID})
 	switch {
-	case errors.Is(err, evtapi.ErrNotFound):
+	case errors.Is(err, fulapi.ErrNotFound):
 		out.gone = true
 		return out, nil
 	case err != nil:
@@ -328,6 +328,17 @@ func (x *ExceptionCases) standing(ctx context.Context, tenant string, s evtapi.W
 		out.scope = evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: m.Consolidation.ConsolidationID}
 	}
 	return out, nil
+}
+
+// CloseCancelled resolves the open cases of a cancelled consolidation or shipment (V2.146): the subject being cancelled,
+// nothing of it is waited for.
+func (x *ExceptionCases) CloseCancelled(ctx context.Context, tenant, actor string, s evtapi.WatchedSubject, at time.Time) error {
+	if err := authorizeRefresh(ctx, tenant, actor); err != nil {
+		return err
+	}
+	_, err := x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: s.Kind, ScopeID: s.ID, OccurredAt: at,
+		CloseReason: "the " + strings.ToLower(s.Kind) + " was cancelled"})
+	return err
 }
 
 // houseView is a house's milestones read once in a refresh, and where they are read.
