@@ -34,8 +34,12 @@ func (w *Walk) twoBoxes(window map[string]time.Duration) {
 		w.post(admin, "/v1/parties/"+id+"/roles", `"2"`, M{"legal_entity_id": "LE", "role_code": role, "valid_from": w.At.Add(-time.Hour).Format(time.RFC3339),
 			"evidence_ref": "contract", "occurred_at": w.hours(0)})
 		if role == "SHIPPER" || role == "CONSIGNEE" {
-			w.post(ops, "/v1/parties/"+id+"/addresses", `"0"`, M{"address_id": "HQ", "address": M{"short_code": "HQ", "purposes": []string{"OFFICE"}, "name": name,
-				"lines": []string{"1 Harbour Road"}, "city": map[string]string{"CN": "Shanghai", "DE": "Hamburg"}[country], "country_code": country}, "default_for": []string{"OFFICE"}})
+			purposes := []string{"OFFICE"}
+			if len(w.movement) > 0 { // an order that starts or ends at a door needs the door (V2.147, as the air world)
+				purposes = append(purposes, map[string]string{"SHIPPER": "PICKUP", "CONSIGNEE": "DELIVERY"}[role])
+			}
+			w.post(ops, "/v1/parties/"+id+"/addresses", `"0"`, M{"address_id": "HQ", "address": M{"short_code": "HQ", "purposes": purposes, "name": name,
+				"lines": []string{"1 Harbour Road"}, "city": map[string]string{"CN": "Shanghai", "DE": "Hamburg"}[country], "country_code": country}, "default_for": purposes})
 		}
 		switch role { // the registration codes a bill of lading prints: a Chinese shipper's customs code, the consignee's EORI
 		case "SHIPPER":
@@ -60,7 +64,11 @@ func (w *Walk) twoBoxes(window map[string]time.Duration) {
 			"lines":      []M{{"charge_code": "OCEAN_FREIGHT", "sell": M{"currency": "USD", "minor": 60_000}, "cost": M{"currency": "USD", "minor": 0}}},
 			"valid_from": w.hours(0), "valid_until": w.At.Add(14 * 24 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(0)})
 		w.post(ops, "/v1/quotes/"+q+"/accept", `"1"`, M{"evidence_kind": "EMAIL", "evidence_ref": "mail", "occurred_at": w.hours(1)})
-		w.post(ops, "/v1/orders", "", M{"order_id": o, "quote_id": q, "customer_party_id": "party-" + lower(h), "transport": M{"mode": "SEA", "container_mode": "LCL"},
+		transport := M{"mode": "SEA", "container_mode": "LCL"}
+		if m := w.movement[h]; m != "" {
+			transport["movement"] = m
+		}
+		w.post(ops, "/v1/orders", "", M{"order_id": o, "quote_id": q, "customer_party_id": "party-" + lower(h), "transport": transport,
 			"lines": []M{{"description": "Cartons of furniture parts", "packs": 6, "package_type": "CT", "gross_weight": kgm(300)}}, "occurred_at": w.hours(2)})
 		w.post(ops, "/v1/orders/"+o+"/obligations", `"1"`, M{"line_no": 1, "obligation_id": ob, "packs": 6, "gross_weight": kgm(300), "occurred_at": w.hours(3)})
 		for _, p := range [][2]string{{"SHIPPER", "shipper-" + lower(h)}, {"CONSIGNEE", "consignee-de"}} {

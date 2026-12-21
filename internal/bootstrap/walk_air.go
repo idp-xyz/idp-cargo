@@ -98,13 +98,21 @@ func (w *Walk) airWorld(series bool, houses ...airHouse) {
 		w.post(ops, "/v1/consolidations", "", M{"consolidation_id": c.id, "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE", "origin": iataAt("PVG"),
 			"destination": iataAt("JFK"), "planned_departure": ts(c.etd), "house_cut_off": ts(c.etd.Add(-12 * time.Hour)), "occurred_at": w.hours(8)})
 		evidence := M{"sha256": strings.Repeat("6b", 32), "storage_id": "mail/" + c.booking + ".eml", "media_type": "message/rfc822", "captured_at": w.hours(9)}
+		asked, legs := []M{{"loading": iataAt("PVG"), "discharge": iataAt("JFK"), "flight": c.flight, "departure_date": c.etd.Format(time.DateOnly)}}, []M{airLeg(c.flight, c.etd)}
+		if t := w.transit; len(t) == 3 && c.id == "C-A1" { // through the transit point: the first flight there, the onward flight the same day
+			onward := c.etd.Add(5 * time.Hour)
+			asked = []M{{"loading": iataAt("PVG"), "discharge": iataAt(t[1]), "flight": t[0], "departure_date": c.etd.Format(time.DateOnly)},
+				{"loading": iataAt(t[1]), "discharge": iataAt("JFK"), "flight": t[2], "departure_date": onward.Format(time.DateOnly)}}
+			legs = []M{{"loading": iataAt("PVG"), "discharge": iataAt(t[1]), "flight": t[0], "etd": ts(c.etd), "eta": ts(c.etd.Add(2 * time.Hour))},
+				{"loading": iataAt(t[1]), "discharge": iataAt("JFK"), "flight": t[2], "etd": ts(onward), "eta": ts(onward.Add(13 * time.Hour))}}
+		}
 		w.post(ops, "/v1/bookings", "", M{"booking_id": c.booking, "kind": "AIR_CONSOL", "legal_entity_id": "LE", "carrier_party_id": "airline-mu", "consolidation_id": c.id,
-			"request": M{"legs": []M{{"loading": iataAt("PVG"), "discharge": iataAt("JFK"), "flight": c.flight, "departure_date": c.etd.Format(time.DateOnly)}},
+			"request": M{"legs": asked,
 				"capacity": M{"pieces": c.pieces, "gross_weight": kgm(c.kg)}}, "occurred_at": w.hours(9)})
 		w.post(ops, "/v1/bookings/"+c.booking+"/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": evidence, "occurred_at": w.hours(9)})
 		w.post(ops, "/v1/bookings/"+c.booking+"/confirmation", `"2"`, M{"answer": M{"channel": "EMAIL", "evidence": evidence,
 			"references": []M{{"type": "MAWB_NUMBER", "value": c.mawb}}}, "lines": []M{{"capacity": M{"pieces": c.pieces, "gross_weight": kgm(c.kg)},
-			"legs": []M{airLeg(c.flight, c.etd)}}}, "occurred_at": w.hours(10)})
+			"legs": legs}}, "occurred_at": w.hours(10)})
 		w.post(ops, "/v1/air-movements", "", M{"movement_id": c.movement, "consolidation_id": c.id, "booking_id": c.booking, "occurred_at": w.hours(10)})
 	}
 	if series {

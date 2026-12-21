@@ -17,6 +17,9 @@ var Stage6 = []Stage4Walk{
 	{"sea-coload-milestones", (*Walk).seaCoLoadMilestones},
 	{"exception-cases", (*Walk).exceptionCases},
 	{"time-checks", (*Walk).timeChecks},
+	{"air-line", (*Walk).airLine},
+	{"sea-line", (*Walk).seaLine},
+	{"transit-line", (*Walk).transitLine},
 }
 
 // milestones reads a subject's view and answers it with its milestones by code.

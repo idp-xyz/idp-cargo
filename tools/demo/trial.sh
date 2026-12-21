@@ -19,7 +19,14 @@
 # "stage5" (V2.132) does the same with the owner's stage 5 scenarios (验收标准_阶段5_打板与ULD.md), in
 # $TRIAL_DIR/stage5/<tenant>/<role>.token.
 # "stage6" (V2.143) does the same with the walks of stage 6 (验收标准_阶段6_跟踪与里程碑.md): the milestones of an air
-# consolidation and of an ocean LCL consolidation, in $TRIAL_DIR/stage6/<tenant>/<role>.token.
+# consolidation and of an ocean LCL consolidation, in $TRIAL_DIR/stage6/<tenant>/<role>.token. Since V2.147 they end
+# with the three lines walked to the delivery (an air consolidation offloaded and re-planned, an LCL box rolled to the
+# next voyage, an air transit), which a second run replays in new tenants.
+#
+# Since V2.147 the script also starts cargo-worker next to the server (its pid and log under $TRIAL_DIR): it refreshes
+# the exception cases of the tenant "trial" on its events and every five minutes, so that what is tried by hand opens
+# and resolves its cases as it would in production. The walks refresh their own cases at the hours they walk, so the
+# worker leaves their tenants alone (-tenants trial); "stop" stops both.
 #
 # Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5|stage6]
 set -euo pipefail
@@ -34,17 +41,22 @@ mkdir -p "$dir/bin" "$dir/tokens"
 chmod 700 "$dir"
 umask 077
 
-stop_server() {
-  # only the process this script started, by its pid, and only while it is still the server it started
-  if [ -f "$dir/api.pid" ]; then
-    pid=$(cat "$dir/api.pid")
+stop_one() {
+  # only the process this script started, by its pid, and only while it is still the program it started
+  if [ -f "$dir/$1.pid" ]; then
+    pid=$(cat "$dir/$1.pid")
     exe=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
-    if [ "${exe% (deleted)}" = "$dir/bin/cargo-api" ]; then
+    if [ "${exe% (deleted)}" = "$dir/bin/$2" ]; then
       kill "$pid"
       for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
     fi
-    rm -f "$dir/api.pid"
+    rm -f "$dir/$1.pid"
   fi
+}
+
+stop_server() {
+  stop_one worker cargo-worker
+  stop_one api cargo-api
 }
 
 mint_tokens() {
@@ -66,6 +78,7 @@ esac
 
 go build -o "$dir/bin/cargo-api" ./cmd/cargo-api
 go build -o "$dir/bin/cargo-migrate" ./cmd/cargo-migrate
+go build -o "$dir/bin/cargo-worker" ./cmd/cargo-worker
 
 if [ "$action" = tokens ]; then mint_tokens; echo "trial: tokens in $dir/tokens/<role>.token"; exit 0; fi
 
@@ -101,6 +114,10 @@ for _ in $(seq 1 50); do
   kill -0 "$(cat "$dir/api.pid")" 2>/dev/null || { echo "trial: cargo-api stopped; see $dir/api.log" >&2; exit 1; }
   sleep 0.2
 done
+nohup "$dir/bin/cargo-worker" -tenants $tenant > "$dir/worker.log" 2>&1 < /dev/null &
+echo $! > "$dir/worker.pid"
+sleep 1
+kill -0 "$(cat "$dir/worker.pid")" 2>/dev/null || { echo "trial: cargo-worker stopped; see $dir/worker.log" >&2; exit 1; }
 
 # the forwarder's legal entity, the same commands on every run (a second run replays them)
 [ -s "$dir/seed-at" ] || date -u -d '1 hour ago' +%Y-%m-%dT%H:00:00Z > "$dir/seed-at"
@@ -115,3 +132,4 @@ call /v1/legal-entities/LE/verify trial-le-2 '"1"' '{"occurred_at":"'"$at"'"}' |
 
 echo "trial: the API's page http://$addr/docs (tenant $tenant, development tokens), its document http://$addr/docs/openapi.json"
 echo "trial: a token for each role in $dir/tokens/<role>.token ($roles); server pid $(cat "$dir/api.pid"), log $dir/api.log"
+echo "trial: cargo-worker refreshes the exception cases of the tenant $tenant; pid $(cat "$dir/worker.pid"), log $dir/worker.log"

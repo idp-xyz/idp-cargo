@@ -1,7 +1,8 @@
 // cargo-worker relays committed Outbox events to an HTTP sink and, since V2.146, refreshes the exception cases the
 // events name (验收标准_阶段6_跟踪与里程碑.md 六 V2.145 2): each event once, at the worker's clock; and on a schedule,
 // every consolidation or shipment an event named, until it is done. Delivery is at least once: consumers must
-// deduplicate by event ID (the case refresh does, by EVT's record).
+// deduplicate by event ID (the case refresh does, by EVT's record). Since V2.147 -tenants limits the refresh to some
+// tenants (the trial environment's worker serves the tenant tried by hand; its walks refresh their own cases).
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +33,7 @@ func run() error {
 	schema := flag.String("schema", bentopg.DefaultSchema, "Bento schema that holds the outbox")
 	sink := flag.String("sink", "", "HTTP endpoint that receives each event envelope as a JSON POST; empty: none")
 	refreshCases := flag.Bool("refresh-cases", true, "refresh the exception cases each event names, and on the schedule")
+	tenants := flag.String("tenants", "", "the tenants whose exception cases it refreshes, separated by commas; empty: every tenant. The others' events are relayed without a refresh")
 	checkEvery := flag.Duration("check-every", 5*time.Minute,
 		"how often the exception cases of the subjects events named are checked at the worker's clock (the design's \"every few minutes\"); 0: never")
 	batch := flag.Int("batch", 10, "deliveries claimed per round")
@@ -66,7 +69,13 @@ func run() error {
 	var worker *bootstrap.CaseWorker
 	var publishers []eventing.Publisher
 	if *refreshCases {
-		if worker, err = platform.CaseWorker(logger); err != nil {
+		var only []string
+		for _, t := range strings.Split(*tenants, ",") {
+			if t = strings.TrimSpace(t); t != "" {
+				only = append(only, t)
+			}
+		}
+		if worker, err = platform.CaseWorker(logger, only...); err != nil {
 			return err
 		}
 		publishers = append(publishers, worker)
@@ -87,7 +96,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger.Info("relaying outbox", "schema", *schema, "sink", *sink, "refresh-cases", *refreshCases, "check-every", *checkEvery, "lease", *lease)
+	logger.Info("relaying outbox", "schema", *schema, "sink", *sink, "refresh-cases", *refreshCases, "tenants", *tenants, "check-every", *checkEvery, "lease", *lease)
 	if worker != nil && *checkEvery > 0 {
 		go schedule(ctx, worker, *checkEvery, logger)
 	}
