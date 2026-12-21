@@ -605,3 +605,44 @@ func occurrenceZero(tenant, key string) string {
 	sum := sha256.Sum256([]byte(tenant + "\x1f" + key + "\x1f0"))
 	return "EC-" + strings.ToUpper(hex.EncodeToString(sum[:8]))
 }
+
+// 十二 1 under races (V2.145): six refreshes find the same thing again at once after its case was resolved; one opens the
+// key's next occurrence, the others find it open; none fails.
+func TestTheNextOccurrenceRaces(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	change := changeTrigger(api.SeverityMedium)
+	f.reconcile(t, api.SubjectConsolidation, "C-1", change)
+	done := change
+	done.Active, done.Resolution = false, "the houses follow version 2"
+	f.reconcile(t, api.SubjectConsolidation, "C-1", done)
+	var wg sync.WaitGroup
+	opened := make([][]string, 6)
+	errs := make([]error, 6)
+	for i := range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := f.module.ReconcileCases(ctx, api.ReconcileCases{TenantID: f.tenant, ActorID: "platform", ScopeKind: api.SubjectConsolidation, ScopeID: "C-1",
+				Triggers: []api.Trigger{change}, OccurredAt: f.hours(21)})
+			opened[i], errs[i] = r.Opened, err
+		}()
+	}
+	wg.Wait()
+	var all []string
+	for i := range 6 {
+		if errs[i] != nil {
+			t.Fatalf("refresh %d: %v", i, errs[i])
+		}
+		all = append(all, opened[i]...)
+	}
+	if len(all) != 1 {
+		t.Fatalf("one next occurrence opened: %v", all)
+	}
+	if k := f.caseOf(t, all[0]); k.Occurrence != 2 || k.Status != api.CasePending {
+		t.Fatalf("the next occurrence: %+v", k)
+	}
+	if n := f.count(t, `SELECT count(*) FROM cargo_evt.exception_case WHERE tenant_id = $1 AND trigger_key = 'BOOK:BK-1:2'`); n != 2 {
+		t.Fatalf("cases of the key: %d", n)
+	}
+}
