@@ -66,6 +66,16 @@ func statusOf(view evtapi.MilestoneView, code string) (evtapi.Milestone, bool) {
 
 func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
+// cutOffKey and unansweredKey are the trigger keys of a cut-off of a booking's first leg and of a booking's request
+// waiting for the carrier; the workbench names BOOK's to-dos by them, so that a case shown stands in their place.
+func cutOffKey(booking, kind string, line int, at time.Time) string {
+	return fmt.Sprintf("BOOK:%s:CUTOFF:%s:%d:%d", booking, kind, line, at.UTC().Unix())
+}
+
+func unansweredKey(booking string, since time.Time) string {
+	return fmt.Sprintf("BOOK:%s:UNANSWERED:%d", booking, since.UTC().Unix())
+}
+
 // deadlineTriggers are the cut-offs of a consolidation's bookings checked at a time.
 func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, view evtapi.MilestoneView, cfg evtSettings, at time.Time) []evtapi.Trigger {
 	var out []evtapi.Trigger
@@ -93,7 +103,7 @@ func deadlineTriggers(consolidation string, bookings []bookapi.CarrierBooking, v
 				if !found || m.Status == evtapi.StatusNotApplicable {
 					continue
 				}
-				t := evtapi.Trigger{Key: fmt.Sprintf("BOOK:%s:CUTOFF:%s:%d:%d", b.BookingID, co.Kind, line.Line, co.At.UTC().Unix()), Kind: evtapi.CaseDeadline,
+				t := evtapi.Trigger{Key: cutOffKey(b.BookingID, co.Kind, line.Line, co.At), Kind: evtapi.CaseDeadline,
 					Severity: evtapi.SeverityMedium, Role: caseRole, SubjectKind: evtapi.SubjectConsolidation, SubjectID: consolidation,
 					ConsolidationID: consolidation, Since: from, Where: "GET /v1/consolidations/" + consolidation + "/milestones",
 					Why: fmt.Sprintf("the %s cut-off of booking %s line %d is at %s and %s is not recorded", co.Kind, b.BookingID, line.Line, stamp(co.At),
@@ -175,7 +185,7 @@ func unansweredTriggers(consolidation string, awaiting []bookapi.BookingSummary,
 			continue
 		}
 		late := b.PendingSince.Add(wait)
-		t := evtapi.Trigger{Key: fmt.Sprintf("BOOK:%s:UNANSWERED:%d", b.BookingID, b.PendingSince.UTC().Unix()), Kind: evtapi.CaseBookingUnanswered,
+		t := evtapi.Trigger{Key: unansweredKey(b.BookingID, b.PendingSince), Kind: evtapi.CaseBookingUnanswered,
 			Severity: evtapi.SeverityMedium, Role: caseRole, SubjectKind: evtapi.SubjectConsolidation, SubjectID: consolidation, ConsolidationID: consolidation,
 			Since: late, Where: "GET /v1/bookings/" + b.BookingID,
 			Why: fmt.Sprintf("booking %s (%s) has waited for the carrier's answer since %s, longer than %s", b.BookingID, b.Status, stamp(b.PendingSince), wait)}

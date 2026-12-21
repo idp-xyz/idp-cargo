@@ -1556,6 +1556,20 @@
           "consolidation_id": {
             "type": "string"
           },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "due_passed": {
+            "type": "boolean"
+          },
           "kind": {
             "type": "string"
           },

@@ -303,6 +303,12 @@ type ToDo struct {
 	Where           string
 	Blocking        bool
 	Since           time.Time
+	// an exception case's handling limit (V2.145): when it is due, and whether it was marked past it
+	DueAt     *time.Time `json:",omitempty"`
+	DuePassed bool       `json:",omitempty"`
+	// key is the trigger key of the case that stands in this to-do's place, when it has one (BOOK's cut-off of a first
+	// leg and booking awaiting the carrier, V2.145)
+	key string
 }
 
 // reading is one request's reading: who reads, and what was left out, failed or cut.
@@ -842,7 +848,8 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		for _, b := range awaiting {
 			if mine(b.ConsumerID) {
 				add(ToDo{Module: "BOOK", Kind: "AWAITING_CARRIER", Role: RoleOps, ConsolidationID: b.ConsumerID, Subject: b.BookingID, Since: b.PendingSince,
-					Why: "the booking (" + b.Status + ") waits for the carrier's answer", Where: "GET /v1/bookings/" + b.BookingID})
+					Why: "the booking (" + b.Status + ") waits for the carrier's answer", Where: "GET /v1/bookings/" + b.BookingID,
+					key: unansweredKey(b.BookingID, b.PendingSince)})
 			}
 		}
 		due, err := w.book.ListCutOffsDue(ctx, bookapi.ListCutOffsDue{TenantID: q.TenantID, From: now, Until: now.Add(48 * time.Hour), Limit: listLimit})
@@ -852,8 +859,12 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		r.limit("BOOK cut-offs due", len(due), listLimit)
 		for _, d := range due {
 			if mine(d.ConsumerID) {
-				add(ToDo{Module: "BOOK", Kind: "CUT_OFF_DUE", Role: RoleOps, ConsolidationID: d.ConsumerID, Subject: d.BookingID,
-					Why: fmt.Sprintf("the %s cut-off of line %d is due at %s", d.CutOff.Kind, d.Line, d.CutOff.At.UTC().Format(time.RFC3339)), Where: "GET /v1/bookings/" + d.BookingID})
+				t := ToDo{Module: "BOOK", Kind: "CUT_OFF_DUE", Role: RoleOps, ConsolidationID: d.ConsumerID, Subject: d.BookingID,
+					Why: fmt.Sprintf("the %s cut-off of line %d is due at %s", d.CutOff.Kind, d.Line, d.CutOff.At.UTC().Format(time.RFC3339)), Where: "GET /v1/bookings/" + d.BookingID}
+				if d.Leg == 1 {
+					t.key = cutOffKey(d.BookingID, d.CutOff.Kind, d.Line, d.CutOff.At)
+				}
+				add(t)
 			}
 		}
 	}
@@ -904,13 +915,14 @@ func (w *Workbench) withCases(r *reading, q ListToDos, consolidation string, hou
 		return items, nil
 	}
 	r.limit("EVT exception cases", len(cases), listLimit)
-	discrepancies := map[string]bool{}
+	discrepancies, standsFor := map[string]bool{}, map[string]bool{}
 	offloaded, changed := map[string]bool{}, map[string]bool{}
 	for _, c := range cases {
 		// a case leaves out what it stands for only where it is listed itself: not in a list of another module or role
 		shown := (q.Module == "" || q.Module == "EVT") && (q.Role == "" || q.Role == c.Role)
 		t := ToDo{Module: "EVT", Kind: c.Kind, Severity: c.Severity, Status: c.Status, Assignee: c.Assignee, Role: c.Role, ConsolidationID: c.ConsolidationID,
-			Shipments: c.Shipments, Subject: c.CaseID, Why: c.Why, Where: c.Where, Since: c.Since, Blocking: c.Severity == evtapi.SeverityHigh}
+			Shipments: c.Shipments, Subject: c.CaseID, Why: c.Why, Where: c.Where, Since: c.Since, Blocking: c.Severity == evtapi.SeverityHigh,
+			DueAt: c.DueAt, DuePassed: c.DuePassed}
 		if c.SubjectKind == evtapi.SubjectShipment {
 			t.ShipmentID, t.Shipments = c.SubjectID, nil
 		}
@@ -926,6 +938,9 @@ func (w *Workbench) withCases(r *reading, q ListToDos, consolidation string, hou
 				changed[h] = true
 			}
 		}
+		if c.Kind == evtapi.CaseDeadline || c.Kind == evtapi.CaseBookingUnanswered {
+			standsFor[c.Key] = true // BOOK's cut-off due, BOOK's booking awaiting the carrier
+		}
 		if rest, ok := strings.CutPrefix(c.Key, "PHY:"); ok && c.Kind == evtapi.CaseOffload {
 			if i := strings.LastIndex(rest, ":"); i > 0 {
 				discrepancies[rest[:i]+"/"+rest[i+1:]] = true
@@ -934,6 +949,8 @@ func (w *Workbench) withCases(r *reading, q ListToDos, consolidation string, hou
 	}
 	return slices.DeleteFunc(items, func(t ToDo) bool {
 		switch {
+		case t.key != "" && standsFor[t.key]:
+			return true
 		case t.Module == "PHY" && t.Kind == phyapi.LoadOffloaded:
 			return discrepancies[t.Subject]
 		case t.Module == "FUL" && t.Kind == "PIECES_AWAITING_FLIGHT":
