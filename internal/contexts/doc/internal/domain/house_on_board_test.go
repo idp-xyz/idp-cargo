@@ -167,7 +167,7 @@ func TestAHouseBillIsIssuedOnlyWhenEveryContainerIsLoaded(t *testing.T) {
 func pending(t *testing.T, d *Document, f OceanFacts) map[string]PendingItem {
 	t.Helper()
 	out := map[string]PendingItem{}
-	for _, it := range d.PendingItems(f) {
+	for _, it := range d.PendingItems(f, false) {
 		if _, dup := out[it.Kind]; dup || it.DocumentID != "DOC-L" || it.ShipmentID != "SH-L" || it.Number != "SHAL0000001" || it.Message == "" {
 			t.Fatalf("a pending item: %+v", it)
 		}
@@ -220,6 +220,19 @@ func TestPendingItemsOfAHouseBill(t *testing.T) {
 	// built on the facts SEA has, with the container loaded: nothing
 	d = draftedFrom(t, loaded)
 	wantKinds(t, "nothing", pending(t, d, loaded), map[string]bool{})
+	// V2.158's review, N1: SEA's version 3 gives the bill the same content (the platform compares it as Issue does): not
+	// superseded, and the comparison is asked for only of a bill reading other facts than the latest
+	same := loaded
+	same.Version, same.SHA256 = 3, strings.Repeat("ab", 32)
+	if !d.SupersededInProgress(same) || d.SupersededInProgress(loaded) {
+		t.Fatal("the comparison is asked for of the bill reading version 2 when 3 is out, not when 2 is the latest")
+	}
+	if got := d.PendingItems(same, true); len(got) != 0 {
+		t.Fatalf("the same content: %+v", got)
+	}
+	if got := d.PendingItems(same, false); len(got) != 1 || got[0].Kind != PendingSourceSuperseded || !got[0].Blocking {
+		t.Fatalf("other content: %+v", got)
+	}
 
 	// an issued bill has the same items, none of them blocking, and is read by its valid version
 	if err := d.Issue(gateOf(loaded), "doc-1", t0); err != nil {
@@ -282,7 +295,7 @@ func TestPendingItemsOfAHouseBill(t *testing.T) {
 	if err = d.Cancel("withdrawn", "doc-1", t0.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if got := d.PendingItems(open); len(got) != 0 {
+	if got := d.PendingItems(open, false); len(got) != 0 {
 		t.Fatalf("cancelled: %+v", got)
 	}
 	if _, ok := d.PendingMovement(); ok {
@@ -292,7 +305,7 @@ func TestPendingItemsOfAHouseBill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := air.PendingMovement(); ok || len(air.PendingItems(open)) != 0 {
+	if _, ok := air.PendingMovement(); ok || len(air.PendingItems(open, false)) != 0 {
 		t.Fatal("an air waybill has no sea pending items")
 	}
 }

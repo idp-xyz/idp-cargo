@@ -206,6 +206,19 @@ func sourceOf(m *doc.Document, payment, handling, agent, movement, release strin
 	return src
 }
 
+// sameContent reports whether the content rebuilt from the latest facts and the current parties is the latest version's
+// apart from the facts' version; a content that cannot be built is not the same.
+func (d Deps) sameContent(ctx context.Context, c Command, m *doc.Document) (bool, error) {
+	content, err := d.build(ctx, c.Scope, m.ID(), sourceOf(m, "", "", "", "", "", 0), c.OccurredAt)
+	if errors.Is(err, doc.ErrMasterMismatch) || errors.Is(err, doc.ErrSourceNotFinal) || errors.Is(err, doc.ErrPartiesDiverge) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return doc.SameApartFromSourceVersion(content, m.Latest().Doc), nil
+}
+
 // Revise is a refresh of a draft or the opening of an amendment: the next version from the current sources.
 type Revise struct {
 	Reason       string
@@ -216,6 +229,9 @@ type Revise struct {
 	Release      string
 	Originals    int
 	Amendment    bool
+	// OnlyIfChanged writes no version when the content is the same apart from the facts' version (V2.158's review, M2):
+	// doc.ErrNothingToRefresh
+	OnlyIfChanged bool
 }
 
 func (d Deps) Revise(ctx context.Context, c Command, r Revise) (Receipt, error) {
@@ -239,6 +255,9 @@ func (d Deps) Revise(ctx context.Context, c Command, r Revise) (Receipt, error) 
 	}, func(_ context.Context, m *doc.Document) error {
 		if r.Amendment {
 			return m.OpenAmendment(content, r.Reason, c.Scope.ActorID, c.OccurredAt)
+		}
+		if r.OnlyIfChanged && doc.SameApartFromSourceVersion(content, m.Latest().Doc) {
+			return doc.ErrNothingToRefresh
 		}
 		return m.Refresh(content, r.Reason, c.Scope.ActorID, c.OccurredAt)
 	})
@@ -308,6 +327,17 @@ func (d Deps) Issue(ctx context.Context, c Command, overrideReason string, amend
 			}
 		} else if gate.Facts, err = d.Facts.Latest(ctx, c.Scope.TenantID, latest.Doc.Source.MovementID); err != nil {
 			return err
+		}
+		// a version built on an older version of the facts is issued as approved when the latest give the same content
+		// (V2.158's review, M2)
+		factsVersion := gate.Facts.Version
+		if m.State().Kind.SeaHouse() {
+			factsVersion = gate.Ocean.Version
+		}
+		if factsVersion != latest.Doc.Source.Version {
+			if gate.SameContent, err = d.sameContent(ctx, c, m); err != nil {
+				return err
+			}
 		}
 		issuer, err := d.Directory.Issuer(ctx, c.Scope.TenantID, m.State().LegalEntityID)
 		if err != nil {
@@ -443,6 +473,25 @@ type Reads struct {
 	Documents   DocumentStore
 	Authorities AuthorityStore
 	Ocean       Ocean
+	// Same compares a bill's content with the one the latest facts give (V2.158's review, N1); nil: never the same
+	Same func(ctx context.Context, tenant doc.TenantID, m *doc.Document) (bool, error)
+}
+
+// pendingItems answers a bill's pending items against the facts, its content compared when it reads older ones.
+func (r Reads) pendingItems(ctx context.Context, tenant doc.TenantID, m *doc.Document, facts doc.OceanFacts) ([]doc.PendingItem, error) {
+	same := false
+	if r.Same != nil && m.SupersededInProgress(facts) {
+		// a content that cannot be rebuilt now (COM or ORG not answering) is not the same: the bill stays superseded, and
+		// the list of the movement's other bills is answered (the second recheck, R1)
+		same, _ = r.Same(ctx, tenant, m)
+	}
+	return m.PendingItems(facts, same), nil
+}
+
+// SameContent reports whether the content rebuilt from the latest facts and the current parties is a document's latest
+// version apart from the facts' version (V2.158's review, N1): the pending items' reading of what Issue compares.
+func (d Deps) SameContent(ctx context.Context, tenant doc.TenantID, m *doc.Document) (bool, error) {
+	return d.sameContent(ctx, Command{Scope: Scope{TenantID: tenant}, OccurredAt: time.Now().UTC()}, m)
 }
 
 // PendingOfDocument lists the pending items of a sea house bill: the document is read in one snapshot and SEA's latest
@@ -463,7 +512,7 @@ func (r Reads) PendingOfDocument(ctx context.Context, tenant doc.TenantID, id do
 	if err != nil {
 		return nil, err
 	}
-	return m.PendingItems(facts), nil
+	return r.pendingItems(ctx, tenant, m, facts)
 }
 
 // PendingOfMovement lists the pending items of the sea house bills whose document names the movement, in the order of
@@ -498,7 +547,11 @@ func (r Reads) PendingOfMovement(ctx context.Context, tenant doc.TenantID, movem
 			return nil, err
 		}
 		if at, ok := m.PendingMovement(); ok && at == movement {
-			out = append(out, m.PendingItems(facts)...)
+			items, err := r.pendingItems(ctx, tenant, m, facts)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, items...)
 		}
 	}
 	return out, nil

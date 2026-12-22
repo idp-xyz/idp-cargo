@@ -87,6 +87,11 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	}
 	workbench.WithCases(evt)
 	workbench.WithCustoms(cus, com, ful)
+	inboxDB, err := p.newDB()
+	if err != nil {
+		return nil, err
+	}
+	workbench.WithInbox(InboxStore{DB: inboxDB}) // the failed subscriptions (V2.158)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err

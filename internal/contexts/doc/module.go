@@ -119,7 +119,8 @@ func (m *Module) DraftTransportDocument(ctx context.Context, cmd api.DraftTransp
 func (m *Module) RefreshDocumentDraft(ctx context.Context, cmd api.RefreshDocumentDraft) (api.Receipt, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).Revise(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRefreshDocumentDraft,
 		cmd.DocumentID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), application.Revise{Reason: cmd.Reason, Payment: cmd.PaymentIndicator,
-		Handling: cmd.HandlingInformation, AgentPartyID: cmd.AgentPartyID, MovementID: cmd.MovementID, Release: cmd.Release, Originals: cmd.Originals})
+		Handling: cmd.HandlingInformation, AgentPartyID: cmd.AgentPartyID, MovementID: cmd.MovementID, Release: cmd.Release, Originals: cmd.Originals,
+		OnlyIfChanged: cmd.OnlyIfChanged})
 	return receipt(r, err)
 }
 
@@ -344,7 +345,10 @@ func (m *Module) GetIssuanceAuthority(ctx context.Context, q api.GetIssuanceAuth
 
 func (m *Module) reads(tenant string) application.Reads {
 	return application.Reads{Tx: bento.TenantTransactor{DB: m.db, Tenant: tenant}, Documents: postgres.DocumentStore{DB: m.db},
-		Authorities: postgres.AuthorityStore{DB: m.db}, Ocean: m.ocean}
+		Authorities: postgres.AuthorityStore{DB: m.db}, Ocean: m.ocean,
+		Same: func(ctx context.Context, t domain.TenantID, d *domain.Document) (bool, error) {
+			return m.deps(tenant, "").SameContent(ctx, t, d)
+		}}
 }
 
 func (m *Module) GetPendingItemsOfMovement(ctx context.Context, q api.GetPendingItemsOfMovement) ([]api.PendingItem, error) {
@@ -413,6 +417,8 @@ func (a authorizer) RequireDocAction(ctx context.Context, s application.Scope, a
 func classify(err error) error {
 	var kind error
 	switch {
+	case errors.Is(err, domain.ErrNothingToRefresh): // before the rejections (V2.158's review, M2)
+		kind = api.ErrNothingToRefresh
 	case errors.Is(err, application.ErrUnauthenticated):
 		kind = api.ErrUnauthenticated
 	case errors.Is(err, application.ErrUnauthorized), errors.Is(err, bento.ErrTenantScopeConflict):

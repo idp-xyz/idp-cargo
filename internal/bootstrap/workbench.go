@@ -61,7 +61,7 @@ const (
 
 // The modules the to-dos come from, and the roles, that the list may be filtered by.
 var (
-	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN", "EVT", "CUS"}
+	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN", "EVT", "CUS", "PLATFORM"}
 	toDoRoles   = []string{RoleOps, RoleDocs, RoleFinance, RoleWarehouse}
 )
 
@@ -136,6 +136,7 @@ type Workbench struct {
 	cus        WorkbenchCUS
 	comOrders  WorkbenchCOMOrders
 	departures WorkbenchFULDepartures
+	inbox      WorkbenchInbox // V2.158; nil: none
 }
 
 // WithCases has the to-do lists show EVT's open exception cases, each in place of the to-dos it stands for (V2.144;
@@ -896,6 +897,9 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 			w.releaseToDos(r, q, scope, add)
 			w.screeningToDos(r, q, scope, add)
 		}
+	}
+	if cr == nil && consolidation == "" && q.ShipmentID == "" {
+		w.subscriptionToDos(r, q, add) // V2.158; 六之二 5: tenant-wide, to the roles that can act
 	}
 	if w.evt != nil && r.can("EVT") {
 		var houses []string

@@ -36,6 +36,19 @@ func (d *Document) PendingMovement() (movement string, ok bool) {
 
 // pendingVersion is the version a pending item is about: the draft or amendment's draft in progress, or the valid
 // issued version.
+// SupersededInProgress reports whether a bill not yet issued reads another version of the facts than the latest final
+// one of its movement, which still holds its house: whether its content is to be compared (V2.158's review, N1).
+func (d *Document) SupersededInProgress(f OceanFacts) bool {
+	v, ok := d.pendingVersion()
+	if !ok || d.state.State == StateIssued || !f.Final {
+		return false
+	}
+	if _, here := f.house(d.state.ShipmentID); !here {
+		return false
+	}
+	return f.Version != v.Doc.Source.Version || f.SHA256 != v.Doc.Source.SHA256
+}
+
 func (d *Document) pendingVersion() (Version, bool) {
 	if !d.state.Kind.SeaHouse() {
 		return Version{}, false
@@ -57,7 +70,10 @@ func (d *Document) pendingVersion() (Version, bool) {
 // facts state no loading at all). An issued bill has neither: SEA finalizing again is no reason to touch it, so it has
 // ISSUED_CONTENT_CHANGED only when what the facts now say of the house differs from what the bill states
 // (OceanFacts.HouseChanges), naming what. An issued bill's items never block: it has no issue waiting.
-func (d *Document) PendingItems(f OceanFacts) []PendingItem {
+//
+// sameContent: a bill not yet issued built on an older version of the facts whose content, rebuilt from the latest, is
+// the same apart from that version (V2.158's review, M2 and N1) is not superseded: it is issued as it is.
+func (d *Document) PendingItems(f OceanFacts, sameContent bool) []PendingItem {
 	v, ok := d.pendingVersion()
 	if !ok {
 		return nil
@@ -89,7 +105,7 @@ func (d *Document) PendingItems(f OceanFacts) []PendingItem {
 		return nil
 	}
 	var out []PendingItem
-	if f.Version != v.Doc.Source.Version || f.SHA256 != v.Doc.Source.SHA256 {
+	if (f.Version != v.Doc.Source.Version || f.SHA256 != v.Doc.Source.SHA256) && !sameContent {
 		out = append(out, item(PendingSourceSuperseded, fmt.Sprintf("the bill was built on SEA's facts version %d and SEA's latest final version is %d: "+
 			"whoever drafted the bill refreshes the draft", v.Doc.Source.Version, f.Version), true))
 	}

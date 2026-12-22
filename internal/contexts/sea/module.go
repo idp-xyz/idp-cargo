@@ -725,6 +725,9 @@ func (a authorizer) RequireSeaAction(ctx context.Context, s application.Scope, a
 // classify wraps known SEA, kernel and Bento causes in their api error kind and passes anything else through.
 func classify(err error) error {
 	var kind error
+	if errors.Is(err, domain.ErrNothingToRefresh) { // a rejection a subscriber tells apart (V2.158)
+		return fmt.Errorf("%w: %w", api.ErrNothingToRefresh, err)
+	}
 	switch {
 	case errors.Is(err, application.ErrUnauthenticated):
 		kind = api.ErrUnauthenticated

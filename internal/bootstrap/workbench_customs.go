@@ -6,10 +6,13 @@ import (
 	"slices"
 	"strings"
 
+	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
+	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 )
 
 // ToDoMissingCustomsCase is the to-do of a shipment still to depart whose order needs an export declaration (BROKER or
@@ -246,5 +249,75 @@ func (w *Workbench) screeningToDos(r *reading, q ListToDos, scope []string, add 
 		}
 		add(ToDo{Module: "CUS", Kind: ToDoScreeningHold, Role: RoleCompliance, Subject: c.CaseID, Where: "GET /v1/screening-cases/" + c.CaseID,
 			Why: fmt.Sprintf("screening case %s (%s %s): %s", c.CaseID, strings.ToLower(c.SubjectKind), c.SubjectID, state)})
+	}
+}
+
+// ToDoSubscriptionFailed is the to-do of an event a subscriber failed on (V2.158, 验收标准_阶段8 六 5; 六之二 5): the
+// subscriber, the event, the attempts and the last error, to the role that can set right what it refused. The worker
+// tries the event again on its schedule; the to-do goes when it succeeds.
+const ToDoSubscriptionFailed = "SUBSCRIPTION_FAILED"
+
+// WorkbenchInbox is the platform's inbox of the worker's subscriptions, as the to-dos read it.
+type WorkbenchInbox interface {
+	Failed(ctx context.Context, tenant string, subscribers []string, limit int) ([]InboxRow, error)
+}
+
+// WithInbox has the to-do lists show the subscriptions that failed (V2.158).
+func (w *Workbench) WithInbox(i WorkbenchInbox) *Workbench {
+	w.inbox = i
+	return w
+}
+
+// subscriberDesks are the roles the subscribers' failures go to, with what a person reads to see them.
+var subscriberDesks = []struct {
+	subscriber, role string
+	reads            func(r *reading) bool
+}{
+	{"phy.house-intent", RoleOps, func(r *reading) bool { return r.reads("FUL") && r.reads("PHY") }},
+	{"transport.house-facts", RoleOps, func(r *reading) bool { return r.reads("FUL") && (r.reads("AIR") || r.reads("SEA")) }},
+	{"doc.draft", RoleDocs, func(r *reading) bool { return r.reads("DOC") }},
+}
+
+// reads reports whether the person reads a module, without noting it omitted: a failed subscription of a module the
+// person does not read is not theirs.
+func (r *reading) reads(module string) bool { return r.allowed(module, identity.ActionRead) }
+
+// subscriptionToDos adds to the tenant-wide list the 50 latest events the subscribers whose contexts the person reads
+// failed on.
+func (w *Workbench) subscriptionToDos(r *reading, q ListToDos, add func(ToDo)) {
+	if w.inbox == nil {
+		return
+	}
+	roles := map[string]string{}
+	var subscribers []string
+	for _, d := range subscriberDesks {
+		if d.reads(r) {
+			roles[d.subscriber] = d.role
+			subscribers = append(subscribers, d.subscriber)
+		}
+	}
+	if len(subscribers) == 0 {
+		return
+	}
+	const limit = 50
+	rows, err := w.inbox.Failed(r.ctx, q.TenantID, subscribers, limit)
+	if err != nil {
+		r.failed("PLATFORM", err)
+		return
+	}
+	r.limit("failed subscriptions", len(rows), limit)
+	for _, x := range rows {
+		t := ToDo{Module: "PLATFORM", Kind: ToDoSubscriptionFailed, Role: roles[x.Subscriber], Subject: x.SubjectID, Since: x.FirstAt,
+			Why: fmt.Sprintf("subscriber %s failed %d times on %s event %s (%s): %s; the worker tries it again", x.Subscriber, x.Attempts,
+				x.Source, x.EventType, x.EventID, x.LastError)}
+		switch x.Source {
+		case fulapi.Source:
+			t.ShipmentID, t.Where = x.SubjectID, "GET /v1/shipments/"+x.SubjectID
+		case airapi.Source:
+			t.Where = "GET /v1/air-movements/" + x.SubjectID
+		case seaapi.Source:
+			t.Where = "GET /v1/ocean-movements/" + x.SubjectID
+		}
+		add(t)
 	}
 }

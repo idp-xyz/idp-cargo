@@ -119,6 +119,7 @@ migrations/book/                BOOK migrations, starting with 000001_book_carri
 migrations/air/                 AIR migrations, starting with 000001_air_movement_waybills
 migrations/evt/                 EVT migrations: 000001_evt_evidence, 000002_evt_exception_cases, 000003_evt_checks, 000004_evt_watch, 000005_evt_customs, 000006_evt_house_manifests
 migrations/cus/                 CUS migrations: 000001_cus_capability_cases, 000002_cus_declarations, 000003_cus_receipts, 000004_cus_house_manifests, 000005_cus_screening, 000006_cus_screening_gate
+migrations/platform/            the platform: 000001_platform_inbox (the events the worker's subscribers handled)
 migrations/sea/                 SEA migrations: 000001_sea_ocean_movement_house_bills, 000002_sea_container_visits
 migrations/ref/                 reference data: location tables and the S1 location subset
 migrations/manifest/            order in which the contexts' migrations run
