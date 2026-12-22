@@ -25,7 +25,10 @@ const (
 // none covered by another requested or issued record (FIN_FAPIAO_COVERS). The debtor holds a debtor role for the legal
 // entity in ORG and has a CN_ENTERPRISE billing profile whose current version still names it as ORG does
 // (FIN_BILLING_PROFILE_STALE); the record freezes that version's buyer data. A fapiao is in CNY, the legal entity's
-// functional currency (FIN_NOT_FAPIAOABLE otherwise, as for notes of another legal entity or debtor). Each note puts on
+// functional currency (FIN_NOT_FAPIAOABLE otherwise, as for notes of another legal entity or debtor). Since V2.165 a
+// refusal of a note no fapiao is due for (not CNY, not a Chinese enterprise buyer, not an issued note, disbursements
+// only) also carries FIN_FAPIAO_NOT_DUE, and a SPECIAL fapiao refused for exempt freight forwarding left on its notes
+// FIN_FAPIAO_SPECIAL_EXEMPT: the platform's subscriber reads them. Each note puts on
 // the fapiao its lines not reversed by credit notes, per tax treatment and rate, leaving its pass-through disbursements
 // off; a note with nothing else is FIN_NOT_FAPIAOABLE, and a SPECIAL fapiao takes no exempt international freight
 // forwarding. While the record is requested or issued, no credit note reverses a line of its notes that the fapiao
