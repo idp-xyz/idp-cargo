@@ -18,6 +18,7 @@ var Stage7 = []Stage4Walk{
 	{"house-manifest", (*Walk).houseManifest},
 	{"house-manifest-tracking", (*Walk).houseManifestTracking},
 	{"cargo-release", (*Walk).cargoRelease},
+	{"screening", (*Walk).screening},
 }
 
 // customsCases walks 验收标准_阶段7_报关与舱单.md 六 V2.148: the broker in ORG, who files on the orders, the legal entity's
@@ -548,4 +549,77 @@ func (w *Walk) cargoRelease() {
 	got = w.post(dora, rel2+"/authorize", "GET "+rel2, M{"agent_party_id": "agent-de", "release_to": "the holder of original 2", "channel": "PRINT_HANDOVER",
 		"occurred_at": now()})
 	w.check("一份正本在目的港交回：授权", got["phase"] == "AUTHORIZED", "%v", got)
+}
+
+// screening walks 二十一 (V2.155): two compliance people make a Chinese list active (not the one who imported it); a
+// party of the same name is held (HIGH), the operator cannot release it, one compliance person releases and another
+// reviews; a party matching without its suffix is held (MEDIUM) and its hit confirmed with its report; a foreign list
+// only hints; the compliance staff's to-do lists the holds.
+func (w *Walk) screening() {
+	admin, ops := w.as("ada", "admin"), w.as("otto", "ops")
+	comp1, comp2 := w.as("carla", "compliance"), w.as("chen", "compliance")
+	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+	w.post(admin, "/v1/legal-entities", "", M{"legal_entity_id": "LE", "registered_name": "上海货代有限公司", "jurisdiction": "CN", "evidence_ref": "licence", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/legal-entities/LE/verify", `"1"`, M{"occurred_at": w.hours(0)})
+	party := func(id, name, country, role string) {
+		w.post(admin, "/v1/parties", "", M{"party_id": id, "legal_name": name, "country_code": country, "occurred_at": w.hours(0)})
+		w.post(admin, "/v1/parties/"+id+"/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": w.hours(0)})
+		w.post(admin, "/v1/parties/"+id+"/roles", `"2"`, M{"legal_entity_id": "LE", "role_code": role, "valid_from": w.hours(0), "evidence_ref": "contract",
+			"occurred_at": w.hours(0)})
+	}
+	party("defense-x", "EXAMPLE DEFENSE LTD", "HK", "CONSIGNEE")
+	party("defense-y", "Example Defense Co., Ltd.", "HK", "CONSIGNEE")
+	party("hamburg", "Hamburg Import GmbH", "DE", "CONSIGNEE")
+	sha := strings.Repeat("ab", 32)
+
+	w.say("合规：导入不可靠实体清单，同一人不能核对；另一人核对后启用")
+	list := M{"kind": "CN_UNRELIABLE_ENTITY", "title": "不可靠实体清单", "source_url": "https://www.mofcom.gov.cn/unreliable-entity-list",
+		"retrieved_at": now(), "sha256": sha, "entries": []M{{"name": "Example Defense Ltd", "identifiers": []string{"HK-1234567"}, "country": "HK"},
+			{"name": "Some Other Aerospace Corp", "country": "US"}}, "occurred_at": now()}
+	w.refused("操作员导入名单", ops, "/v1/screening-lists/CN-UEL/versions", "", list, 403)
+	w.post(comp1, "/v1/screening-lists/CN-UEL/versions", "", list)
+	w.refused("导入的人自己核对", comp1, "/v1/screening-lists/CN-UEL/versions/1/verify", "", M{"occurred_at": now()}, 422)
+	w.post(comp2, "/v1/screening-lists/CN-UEL/versions/1/verify", "", M{"occurred_at": now()})
+	l := w.get(comp1, "/v1/screening-lists/CN-UEL")
+	w.check("名单第 1 版启用，记了来源和摘要，条目 2 条", dig(l, "versions", 0, "status") == "ACTIVE" && number(dig(l, "versions", 0).(map[string]any), "entries") == 2 &&
+		l["holds"] == true, "%v", l)
+
+	w.say("筛查：名称相同，高匹配，扣留；操作员不能放行；合规放行后要另一合规人员复核")
+	r := w.post(comp1, "/v1/parties/defense-x/screening", "", M{"reason": "a new consignee", "occurred_at": now()})
+	cid := fmt.Sprint(r["case_id"])
+	c := w.get(comp1, "/v1/screening-cases/"+cid)
+	w.check("高匹配：扣留", c["status"] == "HELD" && dig(c, "runs", 0, "matches", 0, "level") == "HIGH", "%v", c["status"])
+	todo := func() bool {
+		for _, i := range items(w.get(comp1, "/v1/to-dos?module=CUS"), "items") {
+			if dig(i, "kind") == ToDoScreeningHold && dig(i, "subject") == cid {
+				return true
+			}
+		}
+		return false
+	}
+	w.check("合规人员的待办有这个扣留", todo(), "%v", todo())
+	w.refused("操作员放行", ops, "/v1/screening-cases/"+cid+"/release", "GET /v1/screening-cases/"+cid, M{"reason": "x", "basis": "y", "occurred_at": now()}, 403)
+	w.post(comp1, "/v1/screening-cases/"+cid+"/release", "GET /v1/screening-cases/"+cid, M{"reason": "a namesake: registered elsewhere",
+		"basis": "Hong Kong companies registry extract", "occurred_at": now()})
+	w.refused("放行的人自己复核", comp1, "/v1/screening-cases/"+cid+"/review", "GET /v1/screening-cases/"+cid, M{"reason": "agreed", "occurred_at": now()}, 422)
+	reviewed := w.post(comp2, "/v1/screening-cases/"+cid+"/review", "GET /v1/screening-cases/"+cid, M{"reason": "agreed on the extract", "occurred_at": now()})
+	w.check("复核后放行", reviewed["status"] == "RELEASED", "%v", reviewed)
+
+	w.say("去掉公司后缀后相同：中匹配，扣留；确认命中，记下报告")
+	r = w.post(comp1, "/v1/parties/defense-y/screening", "", M{"reason": "a new consignee", "occurred_at": now()})
+	cy := fmt.Sprint(r["case_id"])
+	c = w.get(comp1, "/v1/screening-cases/"+cy)
+	w.check("中匹配：扣留", c["status"] == "HELD" && dig(c, "runs", 0, "matches", 0, "level") == "MEDIUM", "%v", c["status"])
+	confirmed := w.post(comp2, "/v1/screening-cases/"+cy+"/confirm", "GET /v1/screening-cases/"+cy, M{"reason": "the listed entity's subsidiary",
+		"report": "REPORTED", "report_detail": "MOFCOM report 2026-118", "occurred_at": now()})
+	w.check("确认命中：仍扣留，记了报告", confirmed["status"] == "CONFIRMED_HIT", "%v", confirmed)
+
+	w.say("外国名单只提示，不扣留")
+	us := M{"kind": "US_LIST", "title": "Entity List", "source_url": "https://www.bis.doc.gov/entity-list", "retrieved_at": now(), "sha256": sha,
+		"entries": []M{{"name": "Hamburg Import GmbH", "country": "DE"}}, "occurred_at": now()}
+	w.post(comp1, "/v1/screening-lists/US-EL/versions", "", us)
+	w.post(comp2, "/v1/screening-lists/US-EL/versions/1/verify", "", M{"occurred_at": now()})
+	r = w.post(comp1, "/v1/parties/hamburg/screening", "", M{"reason": "a new consignee", "occurred_at": now()})
+	c = w.get(comp1, "/v1/screening-cases/"+fmt.Sprint(r["case_id"]))
+	w.check("美国名单的高匹配只提示", c["status"] == "HINT" && dig(c, "runs", 0, "matches", 0, "holds") == false, "%v", c["status"])
 }
