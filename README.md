@@ -110,7 +110,7 @@ internal/kernel/                value objects shared by every context (ValidityI
 internal/reference/             read-only reference data: api (the Locations contract contexts use) and locations (cargo_ref)
 internal/foundation/bento/      context-agnostic IDP-Bento-Go adaptation (tenant-bound transactions, clock)
 internal/foundation/messaging/  reliable messaging: Outbox relay, HTTP webhook publisher
-migrations/org/                 immutable ORG migrations 000001–000014 (000014: the outcomes of the dispatches whose contacts the transfer register counts)
+migrations/org/                 immutable ORG migrations 000001–000015 (000014: the outcomes of the dispatches whose contacts the transfer register counts; 000015: its three-year purge)
 migrations/rate/                RATE migrations, starting with 000001_rate_quotes
 migrations/com/                 COM migrations 000001–000008
 migrations/ful/                 FUL migrations 000001–000004
@@ -119,7 +119,7 @@ migrations/book/                BOOK migrations, starting with 000001_book_carri
 migrations/air/                 AIR migrations, starting with 000001_air_movement_waybills
 migrations/evt/                 EVT migrations: 000001_evt_evidence, 000002_evt_exception_cases, 000003_evt_checks, 000004_evt_watch, 000005_evt_customs, 000006_evt_house_manifests
 migrations/cus/                 CUS migrations: 000001_cus_capability_cases, 000002_cus_declarations, 000003_cus_receipts, 000004_cus_house_manifests, 000005_cus_screening, 000006_cus_screening_gate
-migrations/platform/            the platform: 000001_platform_inbox (the events the worker's subscribers handled)
+migrations/platform/            the platform: 000001_platform_inbox (the events the worker's subscribers handled), 000002_platform_purge_log (the three-year purge's batches)
 migrations/sea/                 SEA migrations: 000001_sea_ocean_movement_house_bills, 000002_sea_container_visits
 migrations/ref/                 reference data: location tables and the S1 location subset
 migrations/manifest/            order in which the contexts' migrations run

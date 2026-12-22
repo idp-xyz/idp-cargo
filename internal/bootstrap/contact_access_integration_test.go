@@ -206,7 +206,7 @@ func TestContactConsentAndAccessLogWithRealContexts(t *testing.T) {
 	}
 	for name, tc := range map[string]struct{ sql, state string }{
 		"rewrite an ORG read":  {`UPDATE cargo_org.party_contact_access SET purpose='ACCOUNTS' WHERE tenant_id=$1`, "42501"},
-		"delete an ORG read":   {`DELETE FROM cargo_org.party_contact_access WHERE tenant_id=$1`, "42501"},
+		"delete an ORG read":   {`DELETE FROM cargo_org.party_contact_access WHERE tenant_id=$1`, "23001"}, // granted for the purge since V2.160; younger than three years
 		"rewrite a consent":    {`UPDATE cargo_org.party_contact_consent SET cross_border=false WHERE tenant_id=$1`, "42501"},
 		"a read for marketing": {`INSERT INTO cargo_org.party_contact_access (tenant_id,party_id,actor_id,action,purpose,contact_ids) VALUES ($1,'shipper-co','sql','ReadPartyContacts','MARKETING','{}')`, "23514"},
 		"a consent without its change record": {`INSERT INTO cargo_org.party_contact_consent (tenant_id,party_id,contact_id,revision,notice_version,provide_to_others,

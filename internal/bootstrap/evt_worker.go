@@ -70,6 +70,9 @@ type CaseWorker struct {
 	transfers  transferORG
 	dispatches transferDOC
 	expired    map[string]time.Time // when each tenant's expiry job last finished (V2.159, 七之二 4)
+	// V2.160: the three-year purge, and when each tenant's last finished
+	purge  *purgeSources
+	purged map[string]time.Time
 }
 
 type screener interface {
@@ -130,7 +133,8 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 		return nil, err
 	}
 	w := &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus,
-		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}, transfers: c.org, dispatches: c.doc}
+		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}, transfers: c.org, dispatches: c.doc,
+		purge: &purgeSources{com: c.com, org: c.org, sea: c.sea, doc: c.doc, log: PurgeLog{DB: db}}}
 	// the subscriptions (V2.158): a context follows another's events
 	now := func() time.Time { return w.now() } // the worker's clock as it is set
 	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, now), subscribeHouseFacts(c.ful, c.air, c.sea, now), subscribeDraftRefresh(c.air, c.sea, c.doc, now),
@@ -525,6 +529,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 		}
 		w.retrySubscriptions(ctx, tenant) // V2.158, 六之二 1: first, whatever the exception cases' read answers
 		w.expireTransfers(ctx, tenant)    // V2.159, 七 3
+		w.purgePersonalData(ctx, tenant)  // V2.160, 八
 		subjects, err := w.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
 		if err != nil {
 			failed = cmp.Or(failed, err)

@@ -51,10 +51,11 @@ type Option func(*Module)
 func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m.window = w } }
 
 var (
-	_ api.Commands       = (*Module)(nil)
-	_ api.Queries        = (*Module)(nil)
-	_ api.VgmQueries     = (*Module)(nil)
-	_ api.PendingQueries = (*Module)(nil)
+	_ api.Commands             = (*Module)(nil)
+	_ api.Queries              = (*Module)(nil)
+	_ api.VgmQueries           = (*Module)(nil)
+	_ api.SignatoryAccessPurge = (*Module)(nil)
+	_ api.PendingQueries       = (*Module)(nil)
 )
 
 // RegisterHTTP registers SEA's inbound HTTP routes; the composition root calls it.

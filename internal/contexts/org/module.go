@@ -50,6 +50,7 @@ var (
 	_ api.LegalEntityQueries              = (*Module)(nil)
 	_ api.ContactTransferRegisterCommands = (*Module)(nil)
 	_ api.ContactTransferOutcomes         = (*Module)(nil)
+	_ api.PersonalDataPurge               = (*Module)(nil)
 	_ api.ContactTransferRegisterQueries  = (*Module)(nil)
 )
 

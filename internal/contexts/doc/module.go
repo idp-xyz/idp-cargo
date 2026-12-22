@@ -65,6 +65,7 @@ var (
 	_ api.Queries                          = (*Module)(nil)
 	_ api.PendingQueries                   = (*Module)(nil)
 	_ api.DispatchFollowUp                 = (*Module)(nil)
+	_ api.DispatchPurge                    = (*Module)(nil)
 	_ api.TransportDocumentSnapshotQueries = (*Module)(nil)
 )
 
@@ -437,7 +438,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrIssuerNotVerified), errors.Is(err, domain.ErrInvalidAuthority), errors.Is(err, domain.ErrNumberIssued),
 		errors.Is(err, domain.ErrOriginalsOut), errors.Is(err, domain.ErrNoTemplate), errors.Is(err, domain.ErrScreeningHeld),
 		errors.Is(err, domain.ErrNotDispatchable), errors.Is(err, domain.ErrTransferBlocked), errors.Is(err, domain.ErrTransferNotReserved),
-		errors.Is(err, domain.ErrInvalidDispatch), errors.Is(err, domain.ErrCopyChanged), errors.Is(err, domain.ErrSelfVerification),
+		errors.Is(err, domain.ErrInvalidDispatch), errors.Is(err, domain.ErrCopyChanged), errors.Is(err, domain.ErrContactsPurged), errors.Is(err, domain.ErrSelfVerification),
 		errors.Is(err, application.ErrInvalidQuery), errors.Is(err, application.ErrInvalidCommand), errors.Is(err, application.ErrUnknownSource),
 		errors.Is(err, kernel.ErrOutsideRecordWindow), errors.Is(err, domain.ErrReleaseBlocked), errors.Is(err, domain.ErrReleaseInForce),
 		errors.Is(err, domain.ErrNoReleaseActive), errors.Is(err, domain.ErrReleaseClosed), errors.Is(err, domain.ErrInvalidRelease),

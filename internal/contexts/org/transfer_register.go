@@ -53,6 +53,36 @@ func (m *Module) RecordContactTransferOutcome(ctx context.Context, cmd api.Recor
 		OccurredAt: stamp(cmd.OccurredAt)})
 }
 
+// PurgeTransferRegister is the platform's (V2.160).
+func (m *Module) PurgeTransferRegister(ctx context.Context, q api.PurgePersonalData) (api.RegisterPurge, error) {
+	year, keys, err := application.PurgeTransferRegister{Tx: bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}, Store: postgres.TransferRegister{DB: m.db}}.
+		Handle(ctx, domain.TenantID(q.TenantID), q.Limit)
+	if err != nil {
+		return api.RegisterPurge{}, classify(err)
+	}
+	return api.RegisterPurge{Year: year, Keys: keys}, nil
+}
+
+// PurgeContactAccessLog is the platform's (V2.160): at most Limit (500) reads of contacts logged three years ago or more.
+func (m *Module) PurgeContactAccessLog(ctx context.Context, q api.PurgePersonalData) (int, error) {
+	if q.TenantID == "" {
+		return 0, classify(application.ErrUnauthenticated)
+	}
+	limit := q.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	var n int
+	err := (bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}).WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		n, err = postgres.ContactAccessLog{DB: m.db}.Purge(txCtx, domain.TenantID(q.TenantID), limit)
+		return err
+	})
+	if err != nil {
+		return 0, classify(err)
+	}
+	return n, nil
+}
+
 func outcomeView(v application.TransferOutcomeView) api.ContactTransferOutcome {
 	return api.ContactTransferOutcome{DispatchID: v.DispatchID, Year: v.Year, EnteredAt: v.EnteredAt, Held: v.Held, Outcome: v.Outcome, OutcomeNo: v.OutcomeNo}
 }
@@ -92,7 +122,8 @@ func (m *Module) GetContactTransferRegister(ctx context.Context, q api.GetContac
 	if err != nil {
 		return api.ContactTransferRegister{}, classify(err)
 	}
-	out := api.ContactTransferRegister{Year: v.Year, Revision: v.Revision, Persons: v.Persons, State: string(v.State), DispatchKeys: v.DispatchKeys}
+	out := api.ContactTransferRegister{Year: v.Year, Revision: v.Revision, Persons: v.Persons, State: string(v.State), DispatchKeys: v.DispatchKeys,
+		PurgedKeys: v.PurgedKeys}
 	if s := v.Safeguard; s != nil {
 		out.Safeguard = &api.TransferSafeguard{SafeguardID: s.SafeguardID, Kind: s.Kind, Reference: s.Reference, Validity: s.Validity}
 	}

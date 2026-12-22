@@ -132,7 +132,7 @@ func TestContactTransferRegisterOnPostgres(t *testing.T) {
 		"a release before the reservation, on ORG's clock": {`UPDATE cargo_org.contact_transfer_register SET revision=revision+1 WHERE tenant_id=$T;
             UPDATE cargo_org.contact_transfer_reservation SET released_by='sql',released_at=reserved_at,release_entered_at=entered_at-interval '1 second'
             WHERE tenant_id=$T AND dispatch_id='DSP-2'`, "23514"},
-		"a reservation deleted":   {`DELETE FROM cargo_org.contact_transfer_reservation WHERE tenant_id=$T`, "42501"},
+		"a reservation deleted":   {`DELETE FROM cargo_org.contact_transfer_reservation WHERE tenant_id=$T`, "23001"}, // the purge's grant since V2.160: the trigger refuses
 		"a release undone":        {`UPDATE cargo_org.contact_transfer_reservation SET released_at=NULL,released_by=NULL,release_entered_at=NULL WHERE tenant_id=$T AND dispatch_id='DSP-1'`, "23001"},
 		"a key rewritten":         {`UPDATE cargo_org.contact_transfer_reservation SET contact_key='ORG:zz' WHERE tenant_id=$T`, "42501"},
 		"a safeguard extended":    {`UPDATE cargo_org.contact_transfer_safeguard SET valid_until=NULL WHERE tenant_id=$T`, "42501"},
