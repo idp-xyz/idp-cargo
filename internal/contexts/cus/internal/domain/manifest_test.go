@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func manifestData() ManifestContent {
@@ -240,5 +241,22 @@ func TestAnL0ManifestTakenOver(t *testing.T) {
 	}
 	if answered.TakeOver(hours(3)) || answered.State().Level != L0 {
 		t.Fatal("one with a receipt taken over: another files it")
+	}
+}
+
+// The recheck of V2.153, N1: a time limit's source is clipped to what the database holds, so that long booking and
+// settings change ids never refuse a hand-over.
+func TestALongLimitSourceIsClipped(t *testing.T) {
+	m, _ := NewManifest("T", "HM-7", "DOC-7", "SH-7", "LE", L1, manifestData(), "platform", hours(1), hours(1))
+	if _, _, err := m.Prepare(manifestData(), "docs-1", hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	long := Deadline{At: hours(30), Source: "booking " + strings.Repeat("B", 128) + " line 1 leg 1 ETD, less 240 min (evt.HouseManifestAirLimit, change " +
+		strings.Repeat("C", 128) + ", settings version 12, not verified)"}
+	if err := m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), long, nil, "docs-1", hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if s := m.State().Submissions[0].Deadline.Source; utf8.RuneCountInString(s) != maxDeadlineSource || !strings.HasPrefix(s, "booking BBB") {
+		t.Fatalf("%d runes: %q", utf8.RuneCountInString(s), s)
 	}
 }

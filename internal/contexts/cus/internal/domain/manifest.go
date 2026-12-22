@@ -208,6 +208,15 @@ type Deadline struct {
 	Source string
 }
 
+// maxDeadlineSource is how long a recorded time limit's source may be (cus/000004).
+const maxDeadlineSource = 300
+
+// recorded is a time limit as a hand-over records it: its source clipped to what the database holds (a booking id and a
+// settings change id may be long; the recheck of V2.153, N1).
+func recorded(d Deadline) Deadline {
+	return Deadline{At: d.At.UTC(), Source: clip(d.Source, maxDeadlineSource)}
+}
+
 // ManifestVersion is a version of a house manifest: a draft taken from DOC, prepared and frozen, superseded by the next.
 type ManifestVersion struct {
 	No                int
@@ -552,7 +561,7 @@ func (m *Manifest) HandOver(id string, t Broker, capability int, pdfSHA256 strin
 	no := m.Latest().No
 	m.state.Submissions = append(m.state.Submissions, ManifestSubmission{Submission: Submission{SubmissionID: id, Version: no, BrokerPartyID: t.PartyID,
 		BrokerCustomsCode: t.CustomsCode, CapabilityVersion: capability, Status: SubmissionSent, PDFSHA256: pdfSHA256, SentBy: by, SentAt: at.UTC(),
-		EnteredAt: entered.UTC()}, Deadline: Deadline{At: deadline.At.UTC(), Source: deadline.Source}, Change: stated})
+		EnteredAt: entered.UTC()}, Deadline: recorded(deadline), Change: stated})
 	m.event(EventManifestSubmitted, at, no, id, nil)
 	return nil
 }
@@ -569,7 +578,7 @@ func (m *Manifest) Block(id, transmitter, reason string, deadline Deadline, by s
 	no := m.Latest().No
 	m.state.Submissions = append(m.state.Submissions, ManifestSubmission{Submission: Submission{SubmissionID: id, Version: no, BrokerPartyID: transmitter,
 		Status: SubmissionBlocked, BlockReason: clip(reason, 1000), SentBy: by, SentAt: at.UTC(), EnteredAt: entered.UTC()},
-		Deadline: Deadline{At: deadline.At.UTC(), Source: deadline.Source}})
+		Deadline: recorded(deadline)})
 	m.event(EventManifestBlocked, at, no, id, nil)
 	return nil
 }

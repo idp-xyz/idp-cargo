@@ -18,7 +18,7 @@ import (
 //     deleted it, the step waits for the next manifest's acceptance.
 //   - the cases (the house's scope, the documents staff's), of an L1 manifest not ended (one we hand over):
 //     MANIFEST_RETURNED (MEDIUM) of a hand-over customs returned, until customs answers one handed over after it;
-//     MANIFEST_DEADLINE, while customs never accepted it and no deletion of it is drafted, from its time limit less the
+//     MANIFEST_DEADLINE, while customs never accepted it and its latest version is no deletion, from its time limit less the
 //     lead of evt.LeadHouseManifest (MEDIUM; HIGH once the limit passed): the limit its first hand-over recorded (as CUS's
 //     art. 31 rule, 十八 1; the review of V2.153, L1), else counted at the refresh (manifestLimit), by air only once the
 //     tenant set evt.HouseManifestAirLimit. A change after the limit is the change application's (V2.152), not a case.
@@ -117,8 +117,9 @@ func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]
 			}
 			out = append(out, t)
 		}
-		deleting := slices.ContainsFunc(m.Versions, func(v cusapi.ManifestVersion) bool { return v.Purpose == cusapi.ManifestPurposeDelete })
-		if cfg == nil || deleting { // a manifest whose house is gone is deleted, not filed (the review of V2.153, M1)
+		// a manifest whose house is gone is deleted, not filed (the review of V2.153, M1); filed again when it came back (N2)
+		deleting := len(m.Versions) > 0 && m.Versions[len(m.Versions)-1].Purpose == cusapi.ManifestPurposeDelete
+		if cfg == nil || deleting {
 			continue
 		}
 		value, lead := cfg.minutes(evtapi.SettingLeadHouseManifest)

@@ -132,6 +132,11 @@ func TestHouseManifestTriggers(t *testing.T) {
 	if got, _ = r.triggers(ahead, at(10), later); len(got) != 0 {
 		t.Fatalf("a deletion drafted: %+v", got)
 	}
+	sent.Versions = append(sent.Versions, cusapi.ManifestVersion{Version: 3, Purpose: cusapi.ManifestPurposeFile}) // the house back under its master
+	r.manifests = []cusapi.HouseManifest{sent}
+	if got, _ = r.triggers(ahead, at(10), later); len(got) != 1 || !got[0].Active {
+		t.Fatalf("filed again after a deletion drafted: %+v", got)
+	}
 	fresh.Receipts = []cusapi.CustomsReceipt{{ReceiptID: "R-9", Kind: cusapi.ManifestReceiptAccepted, Status: cusapi.ReceiptStatusVerified, CustomsAt: at(11)}}
 	r.manifests = []cusapi.HouseManifest{fresh}
 	if got, _ = r.triggers(ahead, at(12), due); len(got) != 1 || got[0].Active || !strings.Contains(got[0].Resolution, "R-9") {

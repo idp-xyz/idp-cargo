@@ -216,12 +216,11 @@ func manifestLimit(ctx context.Context, phy CUSSourcesMembership, book CUSSource
 		if value != evtapi.SettingAhead || minutes <= 0 {
 			return time.Time{}, "", nil
 		}
-		set := "set by change " + cfg[evtapi.SettingHouseManifestAirLimit].ChangeID
+		set := "change " + cfg[evtapi.SettingHouseManifestAirLimit].ChangeID
 		if version > 0 {
 			set += fmt.Sprintf(", settings version %d", version)
 		}
-		before, rule = minutes, fmt.Sprintf("less %d minutes (the tenant's %s, %s, not verified)", int64(minutes/time.Minute),
-			evtapi.SettingHouseManifestAirLimit, set)
+		before, rule = minutes, fmt.Sprintf("less %d min (%s, %s, not verified)", int64(minutes/time.Minute), evtapi.SettingHouseManifestAirLimit, set)
 	default:
 		return time.Time{}, "", nil
 	}
