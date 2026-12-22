@@ -78,7 +78,7 @@ type world struct {
 	costBases  map[string]phyapi.PhysicalCostBasis           // consolidation -> PhysicalCostBasis v1
 	// memberships (V2.162): the consolidations a house was in, as PHY's ConsolMembership v1 tells them
 	memberships map[string][]string
-	suspended  bool
+	suspended   bool
 	// RATE's rated bases (V0.5 part 2): what the stand-in rates a shipment and a consolidation into, the bases it
 	// issued by id, the requests it was asked, and a refusal to answer with
 	shipmentLines []rateapi.PricingLine
