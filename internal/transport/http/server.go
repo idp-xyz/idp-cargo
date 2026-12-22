@@ -217,18 +217,26 @@ type seenKey struct{}
 // authenticate verifies the bearer token into the principal on the context (401 otherwise).
 func authenticate(v identity.Verifier, logger *slog.Logger, next nethttp.Handler) nethttp.Handler {
 	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
+		// V2.167 (验收标准_阶段9 二 5, 二之二 L5): each failed authentication logged, a missing token too, with a fixed
+		// category, the cause cut short and the request's correlation id; never the token
+		failed := func(category, cause string) {
+			if logger == nil {
+				return
+			}
+			if len(cause) > 200 {
+				cause = cause[:200] + "…"
+			}
+			logger.WarnContext(r.Context(), "authentication failed", "category", category, "cause", cause, "path", r.URL.Path, "remote", r.RemoteAddr)
+		}
 		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
+			failed("NO_BEARER_TOKEN", "")
 			httpapi.WriteProblem(w, r, nethttp.StatusUnauthorized, "UNAUTHENTICATED", "send a bearer token")
 			return
 		}
 		p, err := v.Verify(r.Context(), strings.TrimSpace(token))
 		if err != nil {
-			// V2.167 (验收标准_阶段9 二 5): each failed authentication logged with its cause, never the token
-			if logger != nil {
-				logger.Warn("authentication failed", "cause", strings.TrimPrefix(err.Error(), identity.ErrInvalidToken.Error()+": "),
-					"path", r.URL.Path, "remote", r.RemoteAddr)
-			}
+			failed("INVALID_TOKEN", strings.TrimPrefix(err.Error(), identity.ErrInvalidToken.Error()+": "))
 			httpapi.WriteProblem(w, r, nethttp.StatusUnauthorized, "UNAUTHENTICATED", "the bearer token is not valid")
 			return
 		}

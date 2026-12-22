@@ -62,6 +62,10 @@ var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$`)
 // permission: "*", "<context>:*" or "<context>:<Action>".
 var permission = regexp.MustCompile(`^(\*|[a-z]{2,8}:(\*|[A-Z][A-Za-z]{1,63}))$`)
 
+// ValidPermission reports whether a permission has the form a principal may hold: "*", "<context>:*" or
+// "<context>:<Action>" (V2.167's review, L3: the role policy is checked by it at start, as the tokens are at use).
+func ValidPermission(p string) bool { return permission.MatchString(p) }
+
 // Claims is the payload of a token HS256Verifier accepts.
 type Claims struct {
 	Issuer      string   `json:"iss"`

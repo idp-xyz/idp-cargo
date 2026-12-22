@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 	"os"
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // Roles are the default permission sets of a forwarder's jobs (the owner's decision of 2026-11-26 for stage 3), by
@@ -101,8 +103,22 @@ func RolePermissions(roles []string, extra []string) ([]string, error) {
 	return slices.Compact(out), nil
 }
 
-// permissionForm is a role's permission: "<context>:<Action>" or "<context>:*".
-var permissionForm = regexp.MustCompile(`^[a-z]+:([A-Z][A-Za-z]*|\*)$`)
+// policyPermission reports whether a policy's permission is "<context>:<Action>" or "<context>:*" of the form a
+// principal may hold and of a context the platform's roles name (V2.167's review, L3).
+func policyPermission(p string) bool {
+	module, _, ok := strings.Cut(p, ":")
+	if !ok || !identity.ValidPermission(p) {
+		return false
+	}
+	for _, perms := range Roles {
+		for _, q := range perms {
+			if strings.HasPrefix(q, module+":") {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // RolePolicy turns roles into permissions (V2.167; 验收标准_阶段9 二 3): the platform's roles, or those of a policy file,
 // until the identity platform's policy service is connected.
@@ -129,6 +145,9 @@ func LoadRolePolicy(path string) (RolePolicy, error) {
 	if err = dec.Decode(&file); err != nil {
 		return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s: %w", path, err)
 	}
+	if role, twice := roleNamedTwice(body); twice { // json keeps the last of two keys silently (L3)
+		return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s names role %q twice", path, role)
+	}
 	if len(file.Roles) == 0 {
 		return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s names no role", path)
 	}
@@ -137,15 +156,46 @@ func LoadRolePolicy(path string) (RolePolicy, error) {
 			return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s: role %q is a name with its permissions", path, role)
 		}
 		for _, p := range perms {
-			if !permissionForm.MatchString(p) {
-				return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s: role %s's permission %q is not <context>:<Action> or <context>:*", path, role, p)
+			if !policyPermission(p) {
+				return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s: role %s's permission %q is not <context>:<Action> or <context>:* of a Cargo context", path, role, p)
 			}
 		}
 	}
 	return RolePolicy{roles: file.Roles}, nil
 }
 
-var roleName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+// roleName is a role as identity platforms name them: letters, digits, dashes, dots and underscores (Entra's
+// "Cargo.Finance", Keycloak's "cargo_ops"; the review's L6).
+var roleName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,63}$`)
+
+// roleNamedTwice answers a role the file's "roles" object names twice.
+func roleNamedTwice(body []byte) (string, bool) {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(body, &top) != nil || top["roles"] == nil {
+		return "", false
+	}
+	dec := json.NewDecoder(bytes.NewReader(top["roles"]))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return "", false
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return "", false
+		}
+		role, _ := t.(string)
+		if seen[role] {
+			return role, true
+		}
+		seen[role] = true
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return "", false
+		}
+	}
+	return "", false
+}
 
 // Permissions answers the roles' permissions and the roles the policy does not know (they give none).
 func (p RolePolicy) Permissions(roles []string) (permissions, unknown []string) {

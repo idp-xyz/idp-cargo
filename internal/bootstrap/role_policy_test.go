@@ -37,9 +37,21 @@ func TestTheRolePolicy(t *testing.T) {
 		"no role":                `{"roles":{}}`,
 		"an unknown field":       `{"roles":{"clerk":["com:Read"]},"admins":["x"]}`,
 		"a role named oddly":     `{"roles":{"Clerk One":["com:Read"]}}`,
+		// V2.167's review, L3: checked as the tokens are at use, of a Cargo context, each role once
+		"a one-letter action": `{"roles":{"clerk":["org:A"]}}`,
+		"a context too long":  `{"roles":{"clerk":["abcdefghij:Read"]}}`,
+		"no such context":     `{"roles":{"clerk":["xyz:Read"]}}`,
+		"a role named twice":  `{"roles":{"clerk":["com:Read"],"clerk":["fin:*"]}}`,
 	} {
 		if _, err := LoadRolePolicy(write(strings.ReplaceAll(name, " ", "-")+".json", body)); err == nil {
 			t.Errorf("%s: taken", name)
 		}
+	}
+	// L6: the identity platforms' own role names
+	if policy, err = LoadRolePolicy(write("names.json", `{"roles":{"Cargo.Finance":["fin:*"],"cargo_ops":["com:*"]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if perms, _ = policy.Permissions([]string{"Cargo.Finance", "cargo_ops"}); !slices.Equal(perms, []string{"com:*", "fin:*"}) {
+		t.Fatalf("Entra's and Keycloak's role names: %v", perms)
 	}
 }

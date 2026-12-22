@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	airmodule "go.idp.xyz/idp-cargo/internal/contexts/air"
@@ -469,8 +470,9 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 // IdentityPlatformFromEnv is the identity platform's verifier (V2.167; 验收标准_阶段9 二) when IDP_CARGO_OIDC_ISSUER is set: its
 // tokens from that issuer for IDP_CARGO_OIDC_AUDIENCE, verified by the JWK set at IDP_CARGO_OIDC_JWKS_URL (https), the
 // tenant and the roles from the claims IDP_CARGO_OIDC_TENANT_CLAIM and IDP_CARGO_OIDC_ROLES_CLAIM (tenant_id and roles by
-// default), the roles' permissions from the policy file IDP_CARGO_POLICY_FILE or the platform's roles. Nil without one.
-func IdentityPlatformFromEnv(getenv func(string) string, logger *slog.Logger) (identity.Verifier, error) {
+// default), the roles' permissions from the policy file IDP_CARGO_POLICY_FILE or the platform's roles. Nil without one. The
+// JWK set is read at once and then in the background until ctx ends (验收标准_阶段9 二之二).
+func IdentityPlatformFromEnv(ctx context.Context, getenv func(string) string, logger *slog.Logger) (identity.Verifier, error) {
 	issuer := getenv("IDP_CARGO_OIDC_ISSUER")
 	if issuer == "" {
 		return nil, nil
@@ -486,9 +488,28 @@ func IdentityPlatformFromEnv(getenv func(string) string, logger *slog.Logger) (i
 			return nil, err
 		}
 	}
-	return identity.JWKSVerifier{Issuer: issuer, Audience: audience, Keys: &identity.HTTPJWKS{URL: jwks},
+	keys := &identity.HTTPJWKS{URL: jwks, Logger: logger}
+	go keys.Run(ctx)
+	var mu sync.Mutex
+	warned := map[string]time.Time{}
+	return identity.JWKSVerifier{Issuer: issuer, Audience: audience, Keys: keys,
 		TenantClaim: getenv("IDP_CARGO_OIDC_TENANT_CLAIM"), RolesClaim: getenv("IDP_CARGO_OIDC_ROLES_CLAIM"), Permissions: policy.Permissions,
-		Unknown: func(actor string, roles []string) {
-			logger.Warn("a token named roles the role policy does not know", "actor", actor, "roles", roles)
+		Unknown: func(actor string, roles []string) { // each role once an hour: platforms add their own roles to every token (L6)
+			mu.Lock()
+			defer mu.Unlock()
+			now := time.Now()
+			var fresh []string
+			for _, r := range roles {
+				if now.Sub(warned[r]) >= time.Hour {
+					warned[r] = now
+					fresh = append(fresh, r)
+				}
+			}
+			if len(warned) > 1000 {
+				clear(warned)
+			}
+			if len(fresh) > 0 {
+				logger.Warn("a token named roles the role policy does not know; they give no permission (each logged once an hour)", "actor", actor, "roles", fresh)
+			}
 		}}, nil
 }

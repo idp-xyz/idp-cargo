@@ -99,7 +99,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return err
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	idp, err := bootstrap.IdentityPlatformFromEnv(getenv, logger)
+	idp, err := bootstrap.IdentityPlatformFromEnv(ctx, getenv, logger)
 	if err != nil {
 		return err
 	}
@@ -191,7 +191,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(ln) }()
-	logger.Info("serving", "addr", ln.Addr().String(), "token_issuer", o.issuer, "token_audience", o.audience)
+	// what the server takes (the review's L7): the identity platform's tokens and, only with -dev-tokens, development ones
+	logger.Info("serving", "addr", ln.Addr().String(), "identity_platform", getenv("IDP_CARGO_OIDC_ISSUER"), "platform_audience", getenv("IDP_CARGO_OIDC_AUDIENCE"),
+		"platform_jwks", getenv("IDP_CARGO_OIDC_JWKS_URL"), "dev_tokens", o.devTokens)
+	if o.devTokens {
+		logger.Warn("development tokens are taken (-dev-tokens): never in production", "dev_issuer", o.issuer, "dev_audience", o.audience)
+	}
 	select {
 	case err = <-failed:
 		return err
