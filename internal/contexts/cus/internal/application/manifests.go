@@ -262,10 +262,20 @@ func (d Deps) HandOverHouseManifest(ctx context.Context, cmd api.HandOverHouseMa
 	if err != nil {
 		return Receipt{}, err
 	}
-	// the screening gate (V2.156, 二十三 3): the shipment's orders, unless the version asks customs to delete the manifest
-	if n := len(st.Versions); n > 0 && st.Versions[n-1].Purpose != cus.PurposeDelete && st.ShipmentID != "" {
-		if _, stored, replayed, err := d.begin(ctx, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, cmd); err != nil || replayed {
-			return stored, err
+	// the screening gate (V2.156, 二十三 3), when enabled: the shipment's orders, unless the version asks customs to delete
+	// the manifest; a replay answers what it recorded
+	on, err := d.gateEnabled(ctx, cmd.TenantID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if n := len(st.Versions); on && n > 0 && st.Versions[n-1].Purpose != cus.PurposeDelete && st.ShipmentID != "" {
+		if _, stored, replayed, err := d.begin(ctx, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, cmd); err != nil {
+			return Receipt{}, err
+		} else if replayed {
+			if stored.Blocked {
+				return stored, fmt.Errorf("%w: hand-over %s of house manifest %s", ErrFilingBlocked, stored.SubmissionID, stored.ManifestID)
+			}
+			return stored, nil
 		}
 		sh, err := d.Sources.Shipment(ctx, cmd.TenantID, st.ShipmentID)
 		if err != nil {

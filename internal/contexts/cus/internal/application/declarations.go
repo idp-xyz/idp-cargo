@@ -256,16 +256,24 @@ func (d Deps) HandOverDeclaration(ctx context.Context, cmd api.HandOverDeclarati
 	if err := d.declarationsReady(); err != nil {
 		return Receipt{}, err
 	}
-	// the screening gate (V2.156, 二十三 3): the shipment's orders, before the hand-over's transaction; a replay answers
-	// what it recorded
-	if _, stored, replayed, err := d.begin(ctx, s, cmd.CommandID, cmd); err != nil || replayed {
-		return stored, err
+	// the screening gate (V2.156, 二十三 3), when enabled: the shipment's orders, before the hand-over's transaction; a
+	// replay answers what it recorded (a hand-over recorded blocked as its refusal)
+	on, err := d.gateEnabled(ctx, s.TenantID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if on {
+		if _, stored, replayed, err := d.begin(ctx, s, cmd.CommandID, cmd); err != nil {
+			return Receipt{}, err
+		} else if replayed {
+			return blocked(stored)
+		}
 	}
 	_, cs, err := d.declarationOf(ctx, s.TenantID, cmd.DeclarationID)
 	if err != nil {
 		return Receipt{}, err
 	}
-	if cs.ShipmentID != "" {
+	if on && cs.ShipmentID != "" {
 		sh, err := d.Sources.Shipment(ctx, s.TenantID, cs.ShipmentID)
 		if err != nil {
 			return Receipt{}, err

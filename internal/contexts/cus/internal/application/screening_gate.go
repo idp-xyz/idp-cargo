@@ -179,6 +179,20 @@ func (d Deps) Clearance(ctx context.Context, tenant string, orders, parties []st
 	return out, nil
 }
 
+// gateEnabled reports whether the tenant's gate is enabled; screening not wired: not.
+func (d Deps) gateEnabled(ctx context.Context, tenant string) (bool, error) {
+	gates, ok := d.Screening.(ScreeningGateStore)
+	if d.Screening == nil || !ok || d.Tx == nil {
+		return false, nil
+	}
+	var versions []cus.GateVersion
+	err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		versions, err = gates.Gate(txCtx, tenant)
+		return err
+	})
+	return len(versions) > 0 && versions[len(versions)-1].Enabled, err
+}
+
 // gate refuses what the gate blocks for the orders (二十三 3): ErrScreeningHeld naming each subject and its case.
 func (d Deps) gate(ctx context.Context, tenant string, orders []string, what string, at time.Time) error {
 	c, err := d.Clearance(ctx, tenant, orders, nil, at)
