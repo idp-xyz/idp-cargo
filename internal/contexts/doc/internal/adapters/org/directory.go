@@ -23,8 +23,9 @@ type ORG interface {
 	orgapi.AddressBookQueries
 	orgapi.PartyIdentityQueries
 	orgapi.ContactTransferRegisterQueries
-	// RecordContactTransferOutcome, DOC's outcome told synchronously (V2.159, 七之二 2)
+	// DOC's outcome told synchronously (V2.159, 七之二 2), decided on ORG's latest
 	RecordContactTransferOutcome(ctx context.Context, cmd orgapi.RecordContactTransferOutcome) (orgapi.TransferReceipt, error)
+	GetContactTransferOutcome(ctx context.Context, q orgapi.GetContactTransferOutcome) (orgapi.ContactTransferOutcome, error)
 }
 
 // Directory reads ORG. Call it outside DOC's transactions.
@@ -59,18 +60,39 @@ func (d Directory) Country(ctx context.Context, tenant doc.TenantID, party strin
 	return got.CountryCode, nil
 }
 
-// RecordTransferOutcome records the outcome in ORG under DOC's command id: ORG refuses SENT and UNKNOWN once the
-// reservation is released, which DOC refuses too; a FAILED dispatch never reserved has nothing to release.
-func (d Directory) RecordTransferOutcome(ctx context.Context, tenant doc.TenantID, actor, dispatch, outcome, command string, at time.Time) error {
+// TransferOutcome reads ORG's latest outcome of a dispatch.
+func (d Directory) TransferOutcome(ctx context.Context, tenant doc.TenantID, dispatch string) (string, int, error) {
+	got, err := d.ORG.GetContactTransferOutcome(ctx, orgapi.GetContactTransferOutcome{TenantID: string(tenant), DispatchID: dispatch})
+	return got.Outcome, got.OutcomeNo, err
+}
+
+// RecordTransferOutcome records the outcome in ORG under DOC's command id, decided on ORG's latest outcome number:
+// ORG refuses SENT and UNKNOWN once the reservation is released, which DOC refuses too; another outcome recorded
+// meanwhile is a conflict; the same outcome recorded already is done; a FAILED dispatch never reserved has nothing to
+// release. A command id ORG holds for another request is checked against ORG's latest outcome (the recheck's N2).
+func (d Directory) RecordTransferOutcome(ctx context.Context, tenant doc.TenantID, actor, dispatch, outcome, command string, expected int, at time.Time) error {
 	_, err := d.ORG.RecordContactTransferOutcome(ctx, orgapi.RecordContactTransferOutcome{CommandID: "doc:" + command, TenantID: string(tenant), ActorID: actor,
-		DispatchID: dispatch, Outcome: outcome, OccurredAt: at})
+		DispatchID: dispatch, Outcome: outcome, ExpectedOutcomeNo: &expected, OccurredAt: at})
 	switch {
-	case err == nil, errors.Is(err, orgapi.ErrIdempotencyConflict):
+	case err == nil:
+		return nil
+	case errors.Is(err, orgapi.ErrIdempotencyConflict):
+		latest, _, rerr := d.TransferOutcome(ctx, tenant, dispatch)
+		if rerr != nil {
+			return rerr
+		}
+		if latest != outcome {
+			return fmt.Errorf("%w: ORG holds command %s for another request, and %s as the dispatch's outcome", doc.ErrInvalidDispatch, "doc:"+command, latest)
+		}
 		return nil
 	case errors.Is(err, orgapi.ErrDispatchNotReserved) && outcome == doc.DispatchFailed:
 		return nil
 	case errors.Is(err, orgapi.ErrDispatchNotReserved), errors.Is(err, orgapi.ErrReservationReleased):
 		return fmt.Errorf("%w: %v", doc.ErrTransferNotReserved, err.Error())
+	case errors.Is(err, orgapi.ErrConflict):
+		return fmt.Errorf("%w: ORG: %v", doc.ErrConflict, err.Error())
+	case errors.Is(err, orgapi.ErrUnauthorized), errors.Is(err, orgapi.ErrUnauthenticated):
+		return fmt.Errorf("%w: ORG: %v", app.ErrUnauthorized, err.Error())
 	case errors.Is(err, orgapi.ErrRejected):
 		return fmt.Errorf("%w: ORG: %v", doc.ErrInvalidDispatch, err.Error())
 	}

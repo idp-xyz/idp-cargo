@@ -302,7 +302,12 @@ func (d Deps) RecordOutcome(ctx context.Context, c Command, outcome, reference s
 		if err = now.RecordOutcome(outcome, reference, reserved, c.Scope.ActorID, c.OccurredAt); err != nil {
 			return Receipt{}, err
 		}
-		if err = d.Directory.RecordTransferOutcome(ctx, c.Scope.TenantID, c.Scope.ActorID, c.Subject, outcome, c.CommandID, c.OccurredAt); err != nil {
+		// decided on ORG's latest outcome: of two outcomes at once only one passes ORG (the recheck's N1)
+		_, no, err := d.Directory.TransferOutcome(ctx, c.Scope.TenantID, c.Subject)
+		if err != nil {
+			return Receipt{}, err
+		}
+		if err = d.Directory.RecordTransferOutcome(ctx, c.Scope.TenantID, c.Scope.ActorID, c.Subject, outcome, c.CommandID, no, c.OccurredAt); err != nil {
 			return Receipt{}, err
 		}
 	}

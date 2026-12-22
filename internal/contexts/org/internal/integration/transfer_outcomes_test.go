@@ -59,6 +59,11 @@ func TestTransferOutcomesOnPostgres(t *testing.T) {
 	if v := get("D-SENT"); v.Outcome != api.TransferSent || v.OutcomeNo != 1 || !v.Held || v.Year == 0 {
 		t.Fatalf("D-SENT: %+v", v)
 	}
+	// the recheck's N1: the same outcome again, under another command id (a retry whose first write elsewhere failed),
+	// is done, with no second row
+	if _, err = record("o-1-retry", "D-SENT", api.TransferSent); err != nil || get("D-SENT").OutcomeNo != 1 {
+		t.Fatalf("SENT again: %v, %+v", err, get("D-SENT"))
+	}
 	if err = release("D-SENT"); !errors.Is(err, api.ErrDispatchTransferred) || !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("a release after SENT: %v", err)
 	}
@@ -107,6 +112,9 @@ func TestTransferOutcomesOnPostgres(t *testing.T) {
 		if _, err = record("o-x-"+name, c.dispatch, c.outcome); !errors.Is(err, api.ErrRejected) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	if _, err = record("o-sent-expired", "D-HELD", api.TransferSent); !errors.Is(err, api.ErrReservationReleased) {
+		t.Fatalf("SENT after EXPIRED says the reservation was released (the recheck's N3): %v", err)
 	}
 	if _, err = record("o-8", "D-HELD", api.TransferFailed); err != nil {
 		t.Fatalf("FAILED after EXPIRED: %v", err)

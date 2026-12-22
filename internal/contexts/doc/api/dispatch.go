@@ -199,6 +199,7 @@ type DispatchOutcome struct {
 	Reference  string
 	RecordedBy string
 	RecordedAt time.Time
+	EnteredAt  time.Time // when DOC entered it, on its own clock (V2.159)
 }
 
 // DocumentDispatch is a dispatch with its provision records. CrossBorderKeys are the keys the API client reserves in

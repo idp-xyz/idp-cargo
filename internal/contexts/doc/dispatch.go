@@ -123,7 +123,8 @@ func dispatchView(x *domain.Dispatch, revision int64) api.DocumentDispatch {
 		out.Contacts = append(out.Contacts, v)
 	}
 	for _, o := range st.Outcomes {
-		out.Outcomes = append(out.Outcomes, api.DispatchOutcome{No: o.No, Outcome: o.Outcome, Reference: o.Reference, RecordedBy: o.By, RecordedAt: o.At})
+		out.Outcomes = append(out.Outcomes, api.DispatchOutcome{No: o.No, Outcome: o.Outcome, Reference: o.Reference, RecordedBy: o.By, RecordedAt: o.At,
+			EnteredAt: o.EnteredAt})
 	}
 	return out
 }

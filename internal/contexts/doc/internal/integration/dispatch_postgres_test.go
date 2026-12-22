@@ -39,14 +39,30 @@ func (w *world) RecordContactTransferOutcome(_ context.Context, c orgapi.RecordC
 	if w.outcomes == nil {
 		w.outcomes = map[string][]string{}
 	}
+	got := w.outcomes[c.DispatchID]
 	switch {
+	case len(got) > 0 && got[len(got)-1] == c.Outcome:
+		return orgapi.TransferReceipt{}, nil
+	case c.ExpectedOutcomeNo != nil && *c.ExpectedOutcomeNo != len(got):
+		return orgapi.TransferReceipt{}, orgapi.ErrConflict
 	case c.Outcome == "FAILED":
 		delete(w.reserved, c.DispatchID)
 	case len(w.reserved[c.DispatchID]) == 0:
 		return orgapi.TransferReceipt{}, orgapi.ErrReservationReleased
 	}
-	w.outcomes[c.DispatchID] = append(w.outcomes[c.DispatchID], c.Outcome)
+	w.outcomes[c.DispatchID] = append(got, c.Outcome)
 	return orgapi.TransferReceipt{}, nil
+}
+
+func (w *world) GetContactTransferOutcome(_ context.Context, q orgapi.GetContactTransferOutcome) (orgapi.ContactTransferOutcome, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	got := w.outcomes[q.DispatchID]
+	v := orgapi.ContactTransferOutcome{DispatchID: q.DispatchID, OutcomeNo: len(got), Held: len(w.reserved[q.DispatchID]) > 0}
+	if len(got) > 0 {
+		v.Outcome = got[len(got)-1]
+	}
+	return v, nil
 }
 
 func (w *world) GetContactTransferRegister(_ context.Context, q orgapi.GetContactTransferRegister) (orgapi.ContactTransferRegister, error) {
@@ -193,6 +209,10 @@ func TestDocumentDispatchOnPostgres(t *testing.T) {
 		bytes.Contains(copy2.PDF, []byte("NOT VALID")) || copy2.Dispatch.CopySHA256 != d2.CopySHA256 {
 		t.Fatalf("the agent's copy carries the consenting contact, as shipper and notify party, only: %v", err)
 	}
+	// the recheck's N1: ORG holds UNKNOWN from an attempt whose DOC write failed; the retry converges
+	f.w.mu.Lock()
+	f.w.outcomes = map[string][]string{"DSP-2": {"UNKNOWN"}}
+	f.w.mu.Unlock()
 	if _, err = outcome("unknown-2", "DSP-2", api.DispatchUnknown, "", 1, 6); err != nil {
 		t.Fatal(err)
 	}
@@ -217,10 +237,13 @@ func TestDocumentDispatchOnPostgres(t *testing.T) {
 		t.Fatalf("not known since an hour ago: %v", got)
 	}
 	if got := f.w.outcomes["DSP-2"]; !slices.Equal(got, []string{"UNKNOWN"}) {
-		t.Fatalf("DOC told ORG first (七之二 2): %v", got)
+		t.Fatalf("ORG's UNKNOWN once: %v", got)
 	}
 	if r, err = outcome("sent-2", "DSP-2", api.DispatchSent, "smtp:250 2.0.0 queued", 2, 7); err != nil || r.NewRevision != 3 {
 		t.Fatalf("sent: %+v %v", r, err)
+	}
+	if got := f.w.outcomes["DSP-2"]; !slices.Equal(got, []string{"UNKNOWN", "SENT"}) {
+		t.Fatalf("DOC told ORG SENT first (七之二 2), decided on its UNKNOWN: %v", got)
 	}
 	if got := unknown(f.hours(48)); len(got) != 0 {
 		t.Fatalf("sent at last: %v", got)

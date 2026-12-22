@@ -203,6 +203,7 @@ func (h MaintainTransferRegister) Handle(ctx context.Context, c TransferCommand)
 		entered := h.Clock.Now().UTC().Truncate(time.Microsecond)
 		at := c.OccurredAt.UTC().Truncate(time.Microsecond)
 		event := org.Event{At: at, TenantID: c.Scope.TenantID, EntryID: subject}
+		recorded := false // an outcome recorded already: no event
 		switch c.Action {
 		case ActionRecordTransferOutcome:
 			// under the year's lock, as a release: an outcome and a client's release do not pass each other (V2.159)
@@ -221,19 +222,37 @@ func (h MaintainTransferRegister) Handle(ctx context.Context, c TransferCommand)
 			if err != nil {
 				return err
 			}
+			if latest != "" && latest == c.Outcome {
+				// recorded already: a caller's retry, under another command id, converges (the recheck's N1)
+				persons, err := h.Store.Persons(txCtx, c.Scope.TenantID, year)
+				if err != nil {
+					return err
+				}
+				_, inForce, err := h.Store.Safeguard(txCtx, c.Scope.TenantID, entered)
+				if err != nil {
+					return err
+				}
+				state := h.Thresholds.State(persons, inForce)
+				recorded = true
+				result = TransferResult{Receipt: Receipt{CommandID: c.CommandID, ResultType: ResultTransferRegister, PartyID: org.PartyID(registerSubject + strconv.Itoa(year)),
+					NewRevision: revision, EntryID: subject, EntryVersion: int64(last), RequestHash: hash, Persons: persons, State: string(state)},
+					Year: year, Persons: persons, State: state}
+				break
+			}
 			if c.ExpectedOutcomeNo != nil && *c.ExpectedOutcomeNo != last {
 				return fmt.Errorf("%w: dispatch %s has outcome %d, not %d", org.ErrConflict, c.DispatchID, last, *c.ExpectedOutcomeNo)
 			}
-			if !outcomeFollows(latest, c.Outcome) {
-				return fmt.Errorf("%w: %s does not follow %s for dispatch %s", org.ErrInvalidTransfer, c.Outcome, cmp.Or(latest, "no outcome"), c.DispatchID)
-			}
 			if c.Outcome == TransferSent || c.Outcome == TransferUnknown {
+				// the reservation first: SENT after EXPIRED or FAILED says it was released (the recheck's N3)
 				if _, held, err := h.Store.DispatchKeys(txCtx, c.Scope.TenantID, c.DispatchID); err != nil {
 					return err
 				} else if len(held) == 0 {
 					return fmt.Errorf("%w: dispatch %s was recorded %s after its reservation was released: its persons are not counted", ErrReservationReleased,
 						c.DispatchID, c.Outcome)
 				}
+			}
+			if !outcomeFollows(latest, c.Outcome) {
+				return fmt.Errorf("%w: %s does not follow %s for dispatch %s", org.ErrInvalidTransfer, c.Outcome, cmp.Or(latest, "no outcome"), c.DispatchID)
 			}
 			if err = h.Store.InsertOutcome(txCtx, c.Scope.TenantID, c.DispatchID, last+1, c.Outcome, c.Scope.ActorID, at, entered); err != nil {
 				return err
@@ -357,6 +376,9 @@ func (h MaintainTransferRegister) Handle(ctx context.Context, c TransferCommand)
 			event.SubjectID, event.EntryVersion, event.Revision = registerSubject+strconv.Itoa(year), persons, revision
 			result = TransferResult{Receipt: Receipt{CommandID: c.CommandID, ResultType: ResultTransferRegister, PartyID: org.PartyID(event.SubjectID),
 				NewRevision: revision, RequestHash: hash, Persons: persons, State: string(state)}, Year: year, Persons: persons, State: state}
+		}
+		if recorded {
+			return h.Receipts.Save(txCtx, c.Scope.TenantID, result.Receipt)
 		}
 		if err = h.Outbox.EnqueueORGEvent(txCtx, event); err != nil {
 			return err

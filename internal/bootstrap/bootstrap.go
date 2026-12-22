@@ -358,6 +358,7 @@ type ORGForDOC interface {
 	orgapi.PartyIdentityQueries
 	orgapi.ContactTransferRegisterQueries
 	RecordContactTransferOutcome(ctx context.Context, cmd orgapi.RecordContactTransferOutcome) (orgapi.TransferReceipt, error) // V2.159, 七之二 2
+	GetContactTransferOutcome(ctx context.Context, q orgapi.GetContactTransferOutcome) (orgapi.ContactTransferOutcome, error)
 }
 
 // DOC assembles the DOC bounded context. air answers AirDocFacts v1 (relationship 11), com OrderParties v1, org

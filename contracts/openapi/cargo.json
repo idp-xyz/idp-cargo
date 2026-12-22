@@ -4861,6 +4861,10 @@
       "doc.DispatchOutcome": {
         "additionalProperties": false,
         "properties": {
+          "entered_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "no": {
             "format": "int64",
             "type": "integer"

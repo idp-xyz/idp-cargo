@@ -141,7 +141,7 @@ func (w *Workbench) dispatchToDos(r *reading, q ListToDos, now time.Time, add fu
 	for _, d := range found {
 		var since time.Time
 		if n := len(d.Outcomes); n > 0 {
-			since = d.Outcomes[n-1].RecordedAt
+			since = d.Outcomes[n-1].EnteredAt // DOC's clock, as the list selects (the recheck's N4)
 		}
 		add(ToDo{Module: "DOC", Kind: ToDoDispatchUnknown, Role: RoleDocs, Subject: d.DispatchID, Since: since,
 			Why: fmt.Sprintf("the outcome of dispatch %s of document %s (%s to the %s) has not been known since %s: find out whether it was sent and record it",

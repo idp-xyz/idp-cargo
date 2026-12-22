@@ -112,7 +112,7 @@ func (f *followUp) ListDispatchesOutcomeUnknown(_ context.Context, q docapi.List
 func TestADispatchOfUnknownOutcomeIsTheDocumentsTeamsToDo(t *testing.T) {
 	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
 	f := &followUp{found: []docapi.DocumentDispatch{{DispatchID: "DSP-1", DocumentID: "DOC-1", Channel: docapi.ChannelEmailPDF,
-		Recipient: docapi.Recipient{Role: docapi.RecipientDestinationAgent}, Outcomes: []docapi.DispatchOutcome{{No: 1, Outcome: "UNKNOWN", RecordedAt: at}}}}}
+		Recipient: docapi.Recipient{Role: docapi.RecipientDestinationAgent}, Outcomes: []docapi.DispatchOutcome{{No: 1, Outcome: "UNKNOWN", RecordedAt: at.Add(-time.Hour), EnteredAt: at}}}}}
 	w := (&benchWorld{}).bench(t).WithDispatches(f)
 	now := time.Now()
 	list := func(ctx context.Context, q ListToDos) []ToDo {
