@@ -89,12 +89,15 @@ CREATE FUNCTION cargo_fin.check_job_closure_at_commit() RETURNS trigger LANGUAGE
 DECLARE
   j cargo_fin.freight_job;
   last cargo_fin.job_closure;
+  turned boolean := false;
 BEGIN
+  IF TG_TABLE_NAME = 'freight_job' THEN -- OLD is a job's row only here
+    turned := OLD.state IS DISTINCT FROM NEW.state AND (OLD.state = 'CLOSED' OR NEW.state = 'CLOSED');
+  END IF;
   SELECT * INTO j FROM cargo_fin.freight_job WHERE tenant_id = NEW.tenant_id AND job_id = NEW.job_id;
   SELECT * INTO last FROM cargo_fin.job_closure c WHERE c.tenant_id = j.tenant_id AND c.job_id = j.job_id ORDER BY c.closure_no DESC LIMIT 1;
   IF (j.state = 'CLOSED') <> (last.kind IS NOT DISTINCT FROM 'CLOSE')
-     OR (TG_TABLE_NAME = 'freight_job' AND OLD.state IS DISTINCT FROM NEW.state AND (OLD.state = 'CLOSED' OR NEW.state = 'CLOSED')
-       AND NOT EXISTS (SELECT 1 FROM cargo_fin.job_closure c WHERE c.tenant_id = j.tenant_id AND c.job_id = j.job_id
+     OR (turned AND NOT EXISTS (SELECT 1 FROM cargo_fin.job_closure c WHERE c.tenant_id = j.tenant_id AND c.job_id = j.job_id
          AND c.closure_no = last.closure_no AND c.xmin = pg_current_xact_id()::xid)) THEN
     RAISE EXCEPTION 'cargo_fin: freight job %/% is % but its last closure is %', j.tenant_id, j.job_id, j.state, coalesce(last.kind, 'none')
       USING ERRCODE = 'check_violation', CONSTRAINT = 'freight_job_closure_state';
