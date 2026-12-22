@@ -10,8 +10,9 @@
 --     the outcome HELD exactly when a match holds, HINT when another matches, CLEAR with none;
 --   * decisions on the case's latest run: a RELEASE of a HELD run (not by the run's operator), a REVIEW of the release
 --     of a HIGH match by another person (not the operator, not before the release), a CONFIRM of a held run not released
---     with its report (REPORTED or NOT_REQUIRED and its detail); a confirmed hit is final: nothing is released or
---     reviewed after a confirmation (二十四, the owner's thirty-seventh decision 1).
+--     with its report (REPORTED or NOT_REQUIRED and its detail); a confirmed hit is final: no run holding on an entry once
+--     confirmed is released or reviewed, the entry held while listed though the subject no longer matches it
+--     (matched_on 'confirmed'; 二十四, the owner's thirty-seventh decision 1).
 -- Everything is immutable but a version's status and verification. Writers hold the list's or the case's row.
 -- 000001 to 000004 are unchanged. Locks: new tables; command_receipt's result type check is replaced (an ACCESS
 -- EXCLUSIVE lock on that table, briefly).
@@ -111,7 +112,7 @@ CREATE TABLE cargo_cus.screening_match (
  entity text NOT NULL CHECK (length(entity) BETWEEN 1 AND 100),
  level text NOT NULL CHECK (level IN ('HIGH','MEDIUM','LOW')),
  holds boolean NOT NULL,
- matched_on text NOT NULL CHECK (matched_on IN ('name','alias','identifier')),
+ matched_on text NOT NULL CHECK (matched_on IN ('name','alias','identifier','confirmed')),
  PRIMARY KEY (tenant_id, case_id, run_no, match_no),
  FOREIGN KEY (tenant_id, case_id, run_no) REFERENCES cargo_cus.screening_run (tenant_id, case_id, run_no),
  FOREIGN KEY (tenant_id, list_id, list_version, entry_no) REFERENCES cargo_cus.screening_list_entry (tenant_id, list_id, version, entry_no)
@@ -317,9 +318,12 @@ BEGIN
      OR (NEW.kind = 'REVIEW' AND (rel.decision_no IS NULL OR rel.decided_by = NEW.decided_by OR NEW.decided_at < rel.decided_at
        OR NOT EXISTS (SELECT 1 FROM cargo_cus.screening_match m WHERE m.tenant_id = NEW.tenant_id AND m.case_id = NEW.case_id AND m.run_no = NEW.run_no
          AND m.holds AND m.level = 'HIGH')))
-     -- a confirmed hit is final: nothing released or reviewed after a confirmation (the owner's thirty-seventh decision 1)
-     OR (NEW.kind IN ('RELEASE','REVIEW') AND EXISTS (SELECT 1 FROM cargo_cus.screening_decision d WHERE d.tenant_id = NEW.tenant_id
-       AND d.case_id = NEW.case_id AND d.kind = 'CONFIRM'))
+     -- a confirmed hit is final: no run holding on an entry once confirmed is released or reviewed (the owner's
+     -- thirty-seventh decision 1)
+     OR (NEW.kind IN ('RELEASE','REVIEW') AND EXISTS (SELECT 1 FROM cargo_cus.screening_match m WHERE m.tenant_id = NEW.tenant_id
+       AND m.case_id = NEW.case_id AND m.run_no = NEW.run_no AND m.holds AND m.entity IN (SELECT c.entity FROM cargo_cus.screening_match c
+         JOIN cargo_cus.screening_decision d ON d.tenant_id = c.tenant_id AND d.case_id = c.case_id AND d.run_no = c.run_no AND d.kind = 'CONFIRM'
+         WHERE c.tenant_id = NEW.tenant_id AND c.case_id = NEW.case_id AND c.holds)))
      -- a confirmation of a hold not released: not after a review, nor after the release of a run without a HIGH match
      OR (NEW.kind = 'CONFIRM' AND (EXISTS (SELECT 1 FROM cargo_cus.screening_decision d WHERE d.tenant_id = NEW.tenant_id AND d.case_id = NEW.case_id
        AND d.run_no = NEW.run_no AND d.kind = 'REVIEW') OR (rel.decision_no IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cargo_cus.screening_match m

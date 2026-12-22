@@ -263,4 +263,33 @@ func TestScreeningDecisionsFollowTheEntry(t *testing.T) {
 	if y.Status() != ScreeningConfirmed || !y.Holds() {
 		t.Fatalf("the identifier retired after the confirmation: %s", y.Status())
 	}
+	// the recheck of V2.155 (C1): renamed so that it no longer matches, the confirmed entry still listed holds it
+	f := ScreeningSubject{Kind: SubjectParty, ID: "P4", Name: "Falcon Dynamics Ltd"}
+	z, _ := NewScreeningCase("T", "SC-4", f, hours(1))
+	fl := versioned(1, ListEntry{Name: "Falcon Dynamics Limited"})
+	z.Screen(f, fl, "r", "w", hours(1), hours(1))
+	if err := z.Confirm("it is them", ReportMade, "MOFCOM ref 4", "comp-1", hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	renamed := f
+	renamed.Name = "Falkon Dynamix Trading"
+	z.Screen(renamed, fl, "ORG: legal name corrected", "w", hours(3), hours(3))
+	if r, _ := z.Latest(); z.Status() != ScreeningConfirmed || !z.Holds() || r.Matches[0].On != "confirmed" || r.Matches[0].Level != MatchMedium {
+		t.Fatalf("renamed after the confirmation: %s %+v", z.Status(), r.Matches)
+	}
+	// the recheck of V2.155 (C2): delisted, then another entity listed that the party matches: released by compliance
+	o := ScreeningSubject{Kind: SubjectParty, ID: "P5", Name: "Orion Tech Ltd"}
+	v, _ := NewScreeningCase("T", "SC-5", o, hours(1))
+	v.Screen(o, versioned(1, ListEntry{Name: "Orion Tech Limited"}), "r", "w", hours(1), hours(1))
+	if err := v.Confirm("it is them", ReportMade, "MOFCOM ref 5", "comp-1", hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	v.Screen(o, versioned(2, ListEntry{Name: "Other"}), "delisted", "w", hours(3), hours(3))
+	v.Screen(o, versioned(3, ListEntry{Name: "Other"}, ListEntry{Name: "ORION TECH CO"}), "another entity", "w", hours(4), hours(4))
+	if v.Status() != ScreeningHeld {
+		t.Fatalf("another entity after the delisting: %s", v.Status())
+	}
+	if err := v.Release("not the entity listed now", "registry extract", "comp-2", hours(5), hours(5)); err != nil || v.Status() != ScreeningReleased {
+		t.Fatalf("released: %s %v", v.Status(), err)
+	}
 }

@@ -27,6 +27,7 @@ type ScreeningStore interface {
 	LockList(ctx context.Context, tenant, id string) (*cus.ScreeningList, int64, error)
 	Lists(ctx context.Context, tenant string) ([]string, error)
 	ActiveLists(ctx context.Context, tenant string) ([]cus.ActiveList, error)
+	LockActiveRefs(ctx context.Context, tenant string) ([]cus.ListRef, error)
 	InsertList(ctx context.Context, l *cus.ScreeningList) error
 	SaveList(ctx context.Context, l *cus.ScreeningList, expected int64) (int64, error)
 	GetCase(ctx context.Context, tenant, id string) (*cus.ScreeningCase, int64, error)
@@ -130,11 +131,31 @@ func (d Deps) VerifyScreeningList(ctx context.Context, cmd api.VerifyScreeningLi
 }
 
 // screen screens subjects as the platform answered them against the active lists; one transaction, one receipt.
-func (d Deps) screen(ctx context.Context, s Scope, commandID, hash, reason string, at, entered time.Time, subjects []api.ScreeningSubjectFacts) (Receipt, error) {
+// listCache keeps the active lists, folded, for the screens of one batch while their versions stay the same (the recheck
+// of V2.155, C3).
+type listCache struct {
+	refs  []cus.ListRef
+	lists []cus.ActiveList
+}
+
+func (d Deps) screen(ctx context.Context, s Scope, commandID, hash, reason string, at, entered time.Time, subjects []api.ScreeningSubjectFacts,
+	cache *listCache) (Receipt, error) {
 	return d.commit(ctx, s, commandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
-		lists, err := d.Screening.ActiveLists(txCtx, s.TenantID)
+		refs, err := d.Screening.LockActiveRefs(txCtx, s.TenantID)
 		if err != nil {
 			return Receipt{}, nil, err
+		}
+		var lists []cus.ActiveList
+		if cache != nil && cache.lists != nil && slices.Equal(cache.refs, refs) {
+			lists = cache.lists
+		} else {
+			if lists, err = d.Screening.ActiveLists(txCtx, s.TenantID); err != nil {
+				return Receipt{}, nil, err
+			}
+			cus.PrepareLists(lists)
+			if cache != nil {
+				cache.refs, cache.lists = refs, lists
+			}
 		}
 		var touched []string
 		var events []cus.Event
@@ -201,7 +222,7 @@ func (d Deps) ScreenParty(ctx context.Context, cmd api.ScreenParty) (Receipt, er
 	if err != nil {
 		return Receipt{}, err
 	}
-	return d.screen(ctx, s, cmd.CommandID, hash, cmd.Reason, at, entered, []api.ScreeningSubjectFacts{f})
+	return d.screen(ctx, s, cmd.CommandID, hash, cmd.Reason, at, entered, []api.ScreeningSubjectFacts{f}, nil)
 }
 
 // ScreenOrder screens the addresses an order overrides.
@@ -238,7 +259,7 @@ func (d Deps) ScreenOrder(ctx context.Context, cmd api.ScreenOrder) (Receipt, er
 		}
 		fs = append(fs, f)
 	}
-	return d.screen(ctx, s, cmd.CommandID, hash, cmd.Reason, at, entered, fs)
+	return d.screen(ctx, s, cmd.CommandID, hash, cmd.Reason, at, entered, fs, nil)
 }
 
 // RescreenAll screens a batch of what is not screened against the lists' active versions (二十四 1; the review of V2.155,
@@ -267,6 +288,12 @@ func (d Deps) RescreenAll(ctx context.Context, cmd api.RescreenAll) (Receipt, st
 		limit = 100
 	}
 	reason := cmp.Or(strings.TrimSpace(cmd.Reason), "a rescreen")
+	// within half the time the caller gives (the relay's, for an event), the rest left for the next batch (the recheck of
+	// V2.155, C3)
+	deadline, timed := ctx.Deadline()
+	budget := time.Until(deadline)
+	late := func() bool { return timed && time.Until(deadline) < budget/2 }
+	var cache listCache
 	var done []string
 	var failed error
 	one := func(key string, f api.ScreeningSubjectFacts) {
@@ -274,7 +301,7 @@ func (d Deps) RescreenAll(ctx context.Context, cmd api.RescreenAll) (Receipt, st
 		hash, _, replayed, err := d.begin(ctx, s, id, struct{ Batch, Subject, Reason string }{cmd.CommandID, key, reason})
 		if err == nil && !replayed {
 			var r Receipt
-			if r, err = d.screen(ctx, s, id, hash, reason, at, entered, []api.ScreeningSubjectFacts{f}); err == nil && r.ScreeningID != "" {
+			if r, err = d.screen(ctx, s, id, hash, reason, at, entered, []api.ScreeningSubjectFacts{f}, &cache); err == nil && r.ScreeningID != "" {
 				done = append(done, r.ScreeningID)
 			}
 		}
@@ -299,13 +326,18 @@ func (d Deps) RescreenAll(ctx context.Context, cmd api.RescreenAll) (Receipt, st
 	}); err != nil {
 		return Receipt{}, "", false, err
 	}
+	stopped := false
 	for _, c := range stale {
+		if late() {
+			stopped = true
+			break
+		}
 		sub := c.State().Subject
 		one(sub.Kind+":"+sub.ID, api.ScreeningSubjectFacts{Kind: sub.Kind, ID: sub.ID, OrderID: sub.OrderID, Operator: sub.Operator, Name: sub.Name,
 			Aliases: sub.Aliases, Identifiers: sub.Identifiers, Country: sub.Country})
 	}
-	more, next := len(stale) == limit, cmd.After
-	if left := limit - len(stale); left > 0 {
+	more, next := len(stale) == limit || stopped, cmd.After
+	if left := limit - len(stale); left > 0 && !stopped {
 		ids, page, err := d.ScreeningSources.TradingParties(ctx, cmd.TenantID, cmd.After, left)
 		if err != nil {
 			return Receipt{}, "", false, err
@@ -317,7 +349,16 @@ func (d Deps) RescreenAll(ctx context.Context, cmd api.RescreenAll) (Receipt, st
 		}); err != nil {
 			return Receipt{}, "", false, err
 		}
-		for _, id := range ids {
+		for i, id := range ids {
+			if late() { // the rest of the page again, from the last party done
+				if i > 0 {
+					page = ids[i-1]
+				} else {
+					page = cmd.After
+				}
+				more = true
+				break
+			}
 			if slices.Contains(screened, id) {
 				continue
 			}

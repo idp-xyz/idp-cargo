@@ -409,7 +409,6 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 		if !w.serves(tenant) {
 			continue
 		}
-		w.rescreen(ctx, tenant)
 		subjects, err := w.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
 		if err != nil {
 			failed = cmp.Or(failed, err)
@@ -434,6 +433,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 				failed = cmp.Or(failed, err)
 			}
 		}
+		w.rescreen(ctx, tenant) // after the tenant's exception cases (the recheck of V2.155, L-d)
 	}
 	return failed
 }

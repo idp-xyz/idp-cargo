@@ -181,7 +181,8 @@ func TestScreeningDatabaseRulesV2155(t *testing.T) {
 		fmt.Sprintf(`INSERT INTO cargo_cus.screening_run (tenant_id,case_id,run_no,reason,subject_name,lists,outcome,screened_by,screened_at,entered_at)
           VALUES ($1,%s,2,'x','Example Defense Co','%s','HELD','x',now(),now())`, of("defense-y"), both),
 		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,entity,level,holds,matched_on)
-          VALUES ($1,%s,2,1,'CN-UEL',1,1,'CN-UEL/x','MEDIUM',true,'name')`, of("defense-y")),
+          SELECT $1,%s,2,1,'CN-UEL',1,1,entity,'MEDIUM',true,'confirmed' FROM cargo_cus.screening_match WHERE tenant_id=$1 AND case_id=%s
+          AND run_no=1 AND holds LIMIT 1`, of("defense-y"), of("defense-y")),
 		strings.Replace(decision(of("defense-y"), 2, "RELEASE", "chen", ""), "VALUES ($1,"+of("defense-y")+",2,1,", "VALUES ($1,"+of("defense-y")+",2,2,", 1))
 	raw("a run changed", "42501 ", `UPDATE cargo_cus.screening_run SET outcome='CLEAR' WHERE tenant_id=$1`)
 	raw("a decision deleted", "42501 ", `DELETE FROM cargo_cus.screening_decision WHERE tenant_id=$1`)

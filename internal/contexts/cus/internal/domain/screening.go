@@ -346,13 +346,19 @@ func joinDotted(w string) string {
 	return string(out)
 }
 
-func nameWords(s string) []string {
-	return strings.FieldsFunc(NormalizeName(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+// foldedName is a name folded once for matching (the recheck of V2.155, C3: a list version's entries are folded once per
+// screening, not at each comparison): its normalized form, its core words (past suffixes), the stripped form (core
+// joined, Chinese suffixes removed) and the Chinese characters of that.
+type foldedName struct {
+	norm     string
+	core     []string
+	stripped string
+	han      []rune
 }
 
-// coreWords are a name's words without its company suffixes, a trailing AND (of "& Co") and a leading THE.
-func coreWords(s string) []string {
-	words := nameWords(s)
+func fold(s string) foldedName {
+	n := NormalizeName(s)
+	words := strings.FieldsFunc(n, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 	for changed := true; changed && len(words) > 0; {
 		changed = false
 		if last := words[len(words)-1]; slices.Contains(suffixes, last) || last == "AND" {
@@ -362,12 +368,7 @@ func coreWords(s string) []string {
 	if len(words) > 1 && words[0] == "THE" {
 		words = words[1:]
 	}
-	return words
-}
-
-// strippedName removes the company suffixes and the punctuation and spaces of a normalized name.
-func strippedName(s string) string {
-	joined := strings.Join(coreWords(s), "")
+	joined := strings.Join(words, "")
 	for changed := true; changed; {
 		changed = false
 		for _, x := range suffixes {
@@ -376,8 +377,14 @@ func strippedName(s string) string {
 			}
 		}
 	}
-	return joined
+	return foldedName{norm: n, core: words, stripped: joined, han: []rune(chinese(joined))}
 }
+
+// coreWords are a name's words without its company suffixes, a trailing AND (of "& Co") and a leading THE.
+func coreWords(s string) []string { return fold(s).core }
+
+// strippedName removes the company suffixes and the punctuation and spaces of a normalized name.
+func strippedName(s string) string { return fold(s).stripped }
 
 func isLatin(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII })
@@ -385,17 +392,18 @@ func isLatin(s string) bool {
 
 // commonWord reports whether two names share, past their suffixes, a Latin word of three letters or more that is not a
 // common one, or four Chinese characters in a row that are not two common words.
-func commonWord(a, b string) bool {
-	wb := coreWords(b)
-	for _, x := range coreWords(a) {
-		if isLatin(x) && len(x) >= 3 && !slices.Contains(stopWords, x) && slices.Contains(wb, x) {
+func commonWord(a, b string) bool { return common(fold(a), fold(b)) }
+
+func common(a, b foldedName) bool {
+	for _, x := range a.core {
+		if isLatin(x) && len(x) >= 3 && !slices.Contains(stopWords, x) && slices.Contains(b.core, x) {
 			return true
 		}
 	}
-	ca, cb := []rune(chinese(strippedName(a))), chinese(strippedName(b))
-	for i := 0; i+4 <= len(ca); i++ {
-		if w := string(ca[i : i+4]); strings.Contains(cb, w) && !(slices.Contains(commonChinese, string(ca[i:i+2])) &&
-			slices.Contains(commonChinese, string(ca[i+2:i+4]))) {
+	cb := string(b.han)
+	for i := 0; i+4 <= len(a.han); i++ {
+		if w := string(a.han[i : i+4]); strings.Contains(cb, w) && !(slices.Contains(commonChinese, string(a.han[i:i+2])) &&
+			slices.Contains(commonChinese, string(a.han[i+2:i+4]))) {
 			return true
 		}
 	}
@@ -434,45 +442,80 @@ func normalizedID(s string) string {
 
 // EntityKey names an entry by what it says (its list, normalized name and identifiers), not by its place in the file:
 // a release and a confirmation follow it from one version to the next (the review of V2.155, M1).
-func EntityKey(listID string, e ListEntry) string {
-	ids := []string{}
+func EntityKey(listID string, e ListEntry) string { return prepareEntry(listID, e).key }
+
+// preparedEntry is an entry folded once: its name and aliases, its identifiers normalized, its EntityKey.
+type preparedEntry struct {
+	entry ListEntry
+	names []foldedName // the name, then the aliases
+	ids   []string
+	key   string
+}
+
+func prepareEntry(listID string, e ListEntry) preparedEntry {
+	p := preparedEntry{entry: e, names: []foldedName{fold(e.Name)}}
+	for _, a := range e.Aliases {
+		p.names = append(p.names, fold(a))
+	}
 	for _, x := range e.Identifiers {
 		if n := normalizedID(x); n != "" {
-			ids = append(ids, n)
+			p.ids = append(p.ids, n)
 		}
 	}
+	ids := slices.Clone(p.ids)
 	slices.Sort(ids)
-	sum := sha256.Sum256([]byte(NormalizeName(e.Name) + "\x00" + strings.Join(slices.Compact(ids), "\x00")))
-	return listID + "/" + hex.EncodeToString(sum[:8])
+	sum := sha256.Sum256([]byte(p.names[0].norm + "\x00" + strings.Join(slices.Compact(ids), "\x00")))
+	p.key = listID + "/" + hex.EncodeToString(sum[:8])
+	return p
+}
+
+// PrepareLists folds the entries of the active lists once, for every subject screened against them.
+func PrepareLists(lists []ActiveList) {
+	for i := range lists {
+		if lists[i].prepared == nil {
+			lists[i].prepared = make([]preparedEntry, len(lists[i].Version.Entries))
+			for j, e := range lists[i].Version.Entries {
+				lists[i].prepared[j] = prepareEntry(lists[i].ListID, e)
+			}
+		}
+	}
 }
 
 // MatchEntry matches a subject's names and identifiers against an entry: its level, and what matched; none: false.
 func MatchEntry(names, identifiers []string, e ListEntry) (string, string, bool) {
+	var fs []foldedName
+	for _, n := range names {
+		fs = append(fs, fold(n))
+	}
+	var ids []string
 	for _, id := range identifiers {
-		n := normalizedID(id)
-		for _, x := range e.Identifiers {
-			if n != "" && n == normalizedID(x) {
-				return MatchHigh, "identifier", true
-			}
+		ids = append(ids, normalizedID(id))
+	}
+	return match(fs, ids, prepareEntry("", e))
+}
+
+func match(names []foldedName, ids []string, e preparedEntry) (string, string, bool) {
+	for _, n := range ids {
+		if n != "" && slices.Contains(e.ids, n) {
+			return MatchHigh, "identifier", true
 		}
 	}
-	entryNames := append([]string{e.Name}, e.Aliases...)
 	level, on := "", ""
 	for _, n := range names {
-		if blank(n) {
+		if n.norm == "" {
 			continue
 		}
-		for i, x := range entryNames {
+		for i, x := range e.names {
 			what := "name"
 			if i > 0 {
 				what = "alias"
 			}
 			switch {
-			case NormalizeName(n) == NormalizeName(x):
+			case n.norm == x.norm:
 				return MatchHigh, what, true
-			case level != MatchMedium && strippedName(n) != "" && strippedName(n) == strippedName(x):
+			case level != MatchMedium && n.stripped != "" && n.stripped == x.stripped:
 				level, on = MatchMedium, what
-			case level == "" && commonWord(n, x):
+			case level == "" && common(n, x):
 				level, on = MatchLow, what
 			}
 		}
@@ -595,9 +638,10 @@ func (c *ScreeningCase) Events() []Event { return slices.Clone(c.pending) }
 
 // ActiveList is a list's active version, with its entries, a run screens against.
 type ActiveList struct {
-	ListID  string
-	Kind    ListKind
-	Version ListVersion
+	ListID   string
+	Kind     ListKind
+	Version  ListVersion
+	prepared []preparedEntry // PrepareLists
 }
 
 func sameStrings(a, b []string) bool { return slices.Equal(a, b) }
@@ -615,12 +659,39 @@ func (c *ScreeningCase) Screen(s ScreeningSubject, lists []ActiveList, reason, b
 	run := ScreeningRun{Reason: clip(strings.TrimSpace(reason), maxScreeningText), Name: strings.TrimSpace(s.Name), Aliases: slices.Clone(s.Aliases),
 		Identifiers: slices.Clone(s.Identifiers), Country: strings.ToUpper(strings.TrimSpace(s.Country)), Operator: strings.TrimSpace(s.Operator), Outcome: OutcomeClear,
 		By: by, At: at.UTC(), EnteredAt: entered.UTC()}
-	names := append([]string{run.Name}, run.Aliases...)
-	lows := 0
 	for _, l := range lists {
 		run.Lists = append(run.Lists, ListRef{ListID: l.ListID, Kind: l.Kind, Version: l.Version.No})
-		for _, e := range l.Version.Entries {
-			level, on, ok := MatchEntry(names, run.Identifiers, e)
+	}
+	// the same subject against the same versions records nothing: checked before any matching (the recheck of V2.155, C3)
+	if n := len(c.state.Runs); n > 0 {
+		last := c.state.Runs[n-1]
+		if last.Name == run.Name && sameStrings(last.Aliases, run.Aliases) && sameStrings(last.Identifiers, run.Identifiers) && last.Country == run.Country &&
+			last.Operator == run.Operator && slices.Equal(last.Lists, run.Lists) {
+			return false, nil
+		}
+		if at.Before(last.At) {
+			return false, fmt.Errorf("%w: a run is not dated before the last", ErrInvalidScreening)
+		}
+	}
+	PrepareLists(lists)
+	var names []foldedName
+	for _, n := range append([]string{run.Name}, run.Aliases...) {
+		names = append(names, fold(n))
+	}
+	var ids []string
+	for _, id := range run.Identifiers {
+		ids = append(ids, normalizedID(id))
+	}
+	// a confirmed entry still listed holds at the level it was confirmed at, whatever the subject's names now (the
+	// owner's thirty-seventh decision 1; the recheck of V2.155, C1): only its delisting ends the confirmation
+	confirmed := c.confirmedLevels()
+	lows := 0
+	for _, l := range lists {
+		for _, e := range l.prepared {
+			level, on, ok := match(names, ids, e)
+			if lv, was := confirmed[e.key]; was && (!ok || levelRank(level) < levelRank(lv)) {
+				level, on, ok = lv, "confirmed", true
+			}
 			if !ok {
 				continue
 			}
@@ -630,7 +701,7 @@ func (c *ScreeningCase) Screen(s ScreeningSubject, lists []ActiveList, reason, b
 				}
 				lows++
 			}
-			m := ScreenedMatch{No: len(run.Matches) + 1, ListID: l.ListID, Kind: l.Kind, Version: l.Version.No, EntryNo: e.No, Entity: EntityKey(l.ListID, e),
+			m := ScreenedMatch{No: len(run.Matches) + 1, ListID: l.ListID, Kind: l.Kind, Version: l.Version.No, EntryNo: e.entry.No, Entity: e.key,
 				Level: level, On: on, Holds: l.Kind.Holds() && level != MatchLow}
 			run.Matches = append(run.Matches, m)
 			switch {
@@ -639,16 +710,6 @@ func (c *ScreeningCase) Screen(s ScreeningSubject, lists []ActiveList, reason, b
 			case run.Outcome == OutcomeClear:
 				run.Outcome = OutcomeHint
 			}
-		}
-	}
-	if n := len(c.state.Runs); n > 0 {
-		last := c.state.Runs[n-1]
-		if last.Name == run.Name && sameStrings(last.Aliases, run.Aliases) && sameStrings(last.Identifiers, run.Identifiers) && last.Country == run.Country &&
-			last.Operator == run.Operator && slices.Equal(last.Lists, run.Lists) {
-			return false, nil
-		}
-		if at.Before(last.At) {
-			return false, fmt.Errorf("%w: a run is not dated before the last", ErrInvalidScreening)
 		}
 	}
 	c.state.Subject.Name, c.state.Subject.Aliases, c.state.Subject.Identifiers, c.state.Subject.Country = run.Name, run.Aliases, run.Identifiers, run.Country
@@ -702,6 +763,26 @@ func (c *ScreeningCase) confirmed() (entities []string, last int) {
 		}
 	}
 	return entities, last
+}
+
+// confirmedLevels answers the confirmed entries (by what they say) with the level each held at when confirmed.
+func (c *ScreeningCase) confirmedLevels() map[string]string {
+	out := map[string]string{}
+	for _, d := range c.state.Decisions {
+		if d.Kind != DecisionConfirm {
+			continue
+		}
+		for _, m := range c.state.Runs[d.RunNo-1].Matches {
+			if m.Holds && levelRank(m.Level) > levelRank(out[m.Entity]) {
+				out[m.Entity] = m.Level
+			}
+		}
+	}
+	return out
+}
+
+func levelRank(level string) int {
+	return map[string]int{MatchLow: 1, MatchMedium: 2, MatchHigh: 3}[level]
 }
 
 // released reports whether a run's hold is released: released (and reviewed by another, for a HIGH match), or its
@@ -773,7 +854,7 @@ func (c *ScreeningCase) decide(d ScreeningDecision, by string, at, entered time.
 // Release releases the latest run's hold with its reason and basis, by a compliance person who is not the order's
 // operator; a HIGH match then waits for another's review.
 func (c *ScreeningCase) Release(reason, basis, by string, at, entered time.Time) error {
-	if c.Status() != ScreeningHeld || c.anyConfirmed() {
+	if c.Status() != ScreeningHeld {
 		return ErrNotHeld
 	}
 	switch {
@@ -787,7 +868,7 @@ func (c *ScreeningCase) Release(reason, basis, by string, at, entered time.Time)
 
 // Review records another compliance person's review of a HIGH match's release.
 func (c *ScreeningCase) Review(reason, by string, at, entered time.Time) error {
-	if c.Status() != ScreeningPendingReview || c.anyConfirmed() {
+	if c.Status() != ScreeningPendingReview {
 		return ErrNotHeld
 	}
 	r, _ := c.Latest()
@@ -815,12 +896,6 @@ func (c *ScreeningCase) Confirm(reason, report, detail, by string, at, entered t
 	}
 	return c.decide(ScreeningDecision{Kind: DecisionConfirm, Reason: strings.TrimSpace(reason), Report: report, ReportDetail: strings.TrimSpace(detail)},
 		by, at, entered)
-}
-
-// anyConfirmed reports whether the case holds a confirmation: a confirmed hit is final, nothing is released or reviewed
-// after it (the owner's thirty-seventh decision 1).
-func (c *ScreeningCase) anyConfirmed() bool {
-	return slices.ContainsFunc(c.state.Decisions, func(d ScreeningDecision) bool { return d.Kind == DecisionConfirm })
 }
 
 func textOK(s string) bool { return !blank(s) && utf8.RuneCountInString(s) <= maxScreeningText }

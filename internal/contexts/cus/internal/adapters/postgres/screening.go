@@ -142,6 +142,36 @@ func (s ScreeningStore) Lists(ctx context.Context, tenant string) ([]string, err
 	return s.ids(ctx, `SELECT list_id FROM cargo_cus.screening_list WHERE tenant_id=$1 ORDER BY list_id`, tenant)
 }
 
+// LockActiveRefs holds the tenant's lists FOR SHARE (a verification, which holds a list's row, then waits for the screen
+// to commit, and a screen begun after it reads what it made active: the recheck of V2.155, L-b) and answers which
+// version of each list is active.
+func (s ScreeningStore) LockActiveRefs(ctx context.Context, tenant string) ([]cus.ListRef, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = q.Exec(ctx, `SELECT 1 FROM cargo_cus.screening_list WHERE tenant_id=$1 ORDER BY list_id FOR SHARE`, tenant); err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT l.list_id, l.kind, v.version FROM cargo_cus.screening_list l JOIN cargo_cus.screening_list_version v
+        ON v.tenant_id = l.tenant_id AND v.list_id = l.list_id AND v.status = 'ACTIVE' WHERE l.tenant_id=$1 ORDER BY l.list_id`, tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []cus.ListRef
+	for rows.Next() {
+		var r cus.ListRef
+		var kind string
+		if err = rows.Scan(&r.ListID, &kind, &r.Version); err != nil {
+			return nil, err
+		}
+		r.Kind = cus.ListKind(kind)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // ActiveLists reads every list's active version with its entries.
 func (s ScreeningStore) ActiveLists(ctx context.Context, tenant string) ([]cus.ActiveList, error) {
 	q, err := s.DB.ReadExecutor(ctx)
