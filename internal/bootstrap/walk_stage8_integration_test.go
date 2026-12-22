@@ -35,6 +35,7 @@ func TestStage8WalksRunThroughTheAPIAlone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			worker.WithERP(StubERP{}).WithEInvoice(StubEInvoice{}) // the trial's stubs (十三之二 3)
 			relay, err := p.Relay(RelayConfig{Publishers: []eventing.Publisher{worker}, Batch: 50, LeaseFor: 10 * time.Minute, PublishTimeout: 5 * time.Second,
 				MaxAttempts: 50, MaxFailures: 10, RetryBase: time.Second, RetryMax: time.Minute, IdleWait: time.Second, Logger: logger})
 			if err != nil {
