@@ -118,7 +118,7 @@ func (m *Module) ResolvePartyRole(ctx context.Context, q api.ResolvePartyRole) (
 		},
 		LegalName: party.Name(), CountryCode: party.Country(), RoleCode: string(role.Code),
 		Validity: role.Validity(), EvidenceRef: role.EvidenceRef,
-		EnglishName: party.EnglishName(), Identifiers: identifiersOf(party),
+		EnglishName: party.EnglishName(), Identifiers: identifiersOf(party, false),
 	}, nil
 }
 
