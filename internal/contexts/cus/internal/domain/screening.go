@@ -12,8 +12,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"golang.org/x/text/unicode/norm"
 )
 
 // CUS V2.155, screening (验收标准_阶段7_报关与舱单.md 六 "V2.153：筛查", 三 6, 二十一; the owner's thirty-third decision 7
@@ -297,12 +295,29 @@ var commonChinese = []string{"国际", "贸易", "科技", "技术", "电子", "
 	"服务", "制造", "设备", "机械", "材料", "工程", "研究", "中国", "深圳", "上海", "北京", "广州", "香港", "有限", "股份", "公司", "责任", "中心", "大学",
 	"学院", "信息", "网络", "能源", "智能", "系统", "航空", "电气", "通信", "供应", "链管"}
 
-// NormalizeName folds a name for matching: compatibility forms (full-width) and accents decomposed and the accents
-// dropped, traditional Chinese characters simplified, upper case, "&" read as AND, a dotted abbreviation joined
-// ("S.A." as SA), spaces collapsed.
+// latinBase maps the letters with accents of Latin-1 and Latin Extended-A to their base letters, in upper case (the
+// domain takes no dependency beyond the standard library and the kernel, §07: no Unicode normalization package).
+var latinBase = func() map[rune]string {
+	m := map[rune]string{}
+	for base, letters := range map[string]string{
+		"A": "ÀÁÂÃÄÅàáâãäåĀāĂăĄą", "AE": "Ææ", "C": "ÇçĆćĈĉĊċČč", "D": "ÐðĎďĐđ", "E": "ÈÉÊËèéêëĒēĔĕĖėĘęĚě", "G": "ĜĝĞğĠġĢģ",
+		"H": "ĤĥĦħ", "I": "ÌÍÎÏìíîïĨĩĪīĬĭĮįİı", "IJ": "Ĳĳ", "J": "Ĵĵ", "K": "Ķķĸ", "L": "ĹĺĻļĽľĿŀŁł", "N": "ÑñŃńŅņŇňŉŊŋ",
+		"O": "ÒÓÔÕÖØòóôõöøŌōŎŏŐő", "OE": "Œœ", "R": "ŔŕŖŗŘř", "S": "ŚśŜŝŞşŠšſ", "SS": "ß", "T": "ŢţŤťŦŧ", "TH": "Þþ",
+		"U": "ÙÚÛÜùúûüŨũŪūŬŭŮůŰűŲų", "W": "Ŵŵ", "Y": "ÝýÿŶŷŸ", "Z": "ŹźŻżŽž",
+	} {
+		for _, r := range letters {
+			m[r] = base
+		}
+	}
+	return m
+}()
+
+// NormalizeName folds a name for matching: full-width forms as half-width, the accents of Latin letters dropped (a
+// combining mark, or a precomposed letter), traditional Chinese characters simplified, upper case, "&" read as AND, a
+// dotted abbreviation joined ("S.A." as SA), spaces collapsed.
 func NormalizeName(s string) string {
 	var b strings.Builder
-	for _, r := range norm.NFKD.String(s) {
+	for _, r := range s {
 		switch {
 		case unicode.Is(unicode.Mn, r):
 			continue
@@ -311,6 +326,12 @@ func NormalizeName(s string) string {
 			continue
 		case r == '\u3000':
 			r = ' '
+		case r >= '\uff01' && r <= '\uff5e':
+			r -= 0xfee0
+		}
+		if base, ok := latinBase[r]; ok {
+			b.WriteString(base)
+			continue
 		}
 		if t, ok := simplified[r]; ok {
 			r = t
