@@ -16,7 +16,7 @@ func TestDisputedInvoicesOfAShipmentAndAConsolidation(t *testing.T) {
 	ctx, f := a.ctx, a.fixture
 	a.must(f.module.RecordCreditorInvoice(ctx, a.record("CI-TR", "trucker", "TR-9", 3, "CNY", line("PICKUP", 150_000), line("CFS_HANDLING", 50_000))))
 	a.must(f.module.MatchCreditorInvoice(ctx, a.match("CI-TR", "ap-1", 3, onJob("JOB-A", 1, 1, 150_000, true), onPool("P-1", 2, 2, 50_000, true))))
-	disputed := func(q api.ListDisputedCreditorInvoices) []api.CreditorInvoice {
+	disputed := func(q api.ListDisputedCreditorInvoices) []api.DisputedInvoice {
 		t.Helper()
 		q.TenantID = f.tenant
 		out, err := f.module.ListDisputedCreditorInvoices(ctx, q)
@@ -31,12 +31,20 @@ func TestDisputedInvoicesOfAShipmentAndAConsolidation(t *testing.T) {
 	a.must(f.module.DisputeCreditorInvoice(ctx, api.DisputeCreditorInvoice{CommandID: "dispute-tr", TenantID: f.tenant, ActorID: "ap-1", InvoiceID: "CI-TR",
 		ExpectedRevision: a.invoice("CI-TR").Revision, Reason: "waiting time not agreed", OccurredAt: a.hours(4)}))
 	for name, q := range map[string]api.ListDisputedCreditorInvoices{"its job's shipment": {ShipmentID: "SH-A"}, "its pool's consolidation": {ConsolidationID: "CONSOL-1"}} {
-		if got := disputed(q); len(got) != 1 || got[0].InvoiceID != "CI-TR" || len(got[0].Disputes) != 1 || got[0].Disputes[0].Reason != "waiting time not agreed" {
+		if got := disputed(q); len(got) != 1 || got[0].InvoiceID != "CI-TR" || len(got[0].OpenDisputes) != 1 || got[0].OpenDisputes[0].DisputeNo != 1 ||
+			len(got[0].Shipments) != 1 || got[0].Shipments[0] != "SH-A" || len(got[0].Consolidations) != 1 || got[0].Consolidations[0] != "CONSOL-1" {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
 	if got := disputed(api.ListDisputedCreditorInvoices{ShipmentID: "SH-B"}); len(got) != 0 {
 		t.Fatalf("another shipment: %+v", got)
+	}
+	if scopes, err := f.module.GetCreditorInvoiceScopes(ctx, api.GetCreditorInvoiceScopes{TenantID: f.tenant, InvoiceID: "CI-TR"}); err != nil ||
+		len(scopes.Shipments) != 1 || len(scopes.Consolidations) != 1 || scopes.Consolidations[0] != "CONSOL-1" {
+		t.Fatalf("the invoice's scopes: %+v %v", scopes, err)
+	}
+	if _, err := f.module.GetCreditorInvoiceScopes(ctx, api.GetCreditorInvoiceScopes{TenantID: f.tenant, InvoiceID: "CI-NONE"}); !errors.Is(err, api.ErrNotFound) {
+		t.Fatalf("an unknown invoice: %v", err)
 	}
 	if _, err := f.module.ListDisputedCreditorInvoices(ctx, api.ListDisputedCreditorInvoices{TenantID: f.tenant}); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("neither a shipment nor a consolidation: %v", err)

@@ -180,8 +180,11 @@ func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipme
 	cfg evtSettings, kinds []string, read *houseView) (evtapi.Reconciled, error) {
 	if read == nil {
 		view, where, ok, err := x.view(ctx, tenant, evtapi.SubjectShipment, shipment)
-		if err != nil || !ok {
+		if err != nil {
 			return evtapi.Reconciled{}, err
+		}
+		if !ok { // no timeline template (ROAD, RAIL): its cost disputes still (V2.164, 十二之二 3)
+			return evtapi.Reconciled{}, x.disputesOnly(ctx, tenant, actor, evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: shipment}, nil, at)
 		}
 		read = &houseView{view, where}
 	}
@@ -373,8 +376,11 @@ func (x *ExceptionCases) CloseCancelled(ctx context.Context, tenant, actor strin
 		return err
 	}
 	_, err := x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: s.Kind, ScopeID: s.ID, OccurredAt: at,
-		CloseReason: "the " + strings.ToLower(s.Kind) + " was cancelled"})
-	return err
+		CloseReason: "the " + strings.ToLower(s.Kind) + " was cancelled", Kinds: without(allKinds, evtapi.CaseCostDispute)})
+	if err != nil {
+		return err
+	}
+	return x.disputesOnly(ctx, tenant, actor, s, nil, at) // V2.164, 十二之二 2: FIN alone ends a dispute
 }
 
 // houseView is a house's milestones read once in a refresh, and where they are read.

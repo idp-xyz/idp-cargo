@@ -188,8 +188,9 @@ const maxSubjectID = 128
 
 // casesOf answers the subjects an event names: the consolidations its payload names (and the one a house left) and the
 // shipment it names; FUL's subject when the event is a shipment's; a booking's consolidation (its consumer, else, when
-// the payload names none, the booking to read it from); EVT's evidence its subject. The contexts whose facts no trigger
-// reads (COM, ORG, RATE, FIN) and EVT's own case events name nothing.
+// the payload names none, the booking to read it from); EVT's evidence its subject; since V2.164 a FIN job's close or
+// reopening its shipment (a creditor invoice's events are read in subjectsOf). The contexts whose facts no trigger reads
+// (COM, ORG, RATE) and EVT's own case events name nothing.
 func casesOf(e eventing.Envelope) (subjects []evtapi.WatchedSubject, booking string) {
 	var p payload
 	if json.Unmarshal(e.Payload, &p) != nil {

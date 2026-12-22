@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,14 +16,15 @@ import (
 //
 //   - CHARGES_SETTLED (the finance group, a shipment's): every freight job of the shipment not cancelled is CLOSED, at
 //     the latest close; reopened, the step is pending again; a shipment without a job has it pending;
-//   - COST_DISPUTE (MEDIUM, the finance team's): a creditor invoice DISPUTED with a match to the cost sides of the
-//     shipment's jobs (the house's case) or to the cost lines of the consolidation's pools (the consolidation's), one per
-//     invoice and dispute; it ends when FIN records the dispute resolved or the invoice cancelled, never by hand.
+//   - COST_DISPUTE (MEDIUM, the finance team's): a creditor invoice DISPUTED, one case per invoice and dispute, on the
+//     first consolidation of its pools, else the first shipment of its jobs, naming all its shipments (十二之二 1); it
+//     ends when FIN records the dispute resolved or the invoice cancelled, never by hand nor by its subject cancelled
+//     (十二之二 2), a shipment without a timeline template included (十二之二 3).
 
 // EVTSourcesFIN is FIN as EVT's sources read it.
 type EVTSourcesFIN interface {
 	ListJobsForShipment(ctx context.Context, q finapi.ListJobsForShipment) ([]finapi.FreightJob, error)
-	ListDisputedCreditorInvoices(ctx context.Context, q finapi.ListDisputedCreditorInvoices) ([]finapi.CreditorInvoice, error)
+	ListDisputedCreditorInvoices(ctx context.Context, q finapi.ListDisputedCreditorInvoices) ([]finapi.DisputedInvoice, error)
 }
 
 // WithFIN has EVT's sources read FIN (V2.164).
@@ -63,8 +65,21 @@ func (s *EVTSources) settledFacts(ctx context.Context, tenant, shipment string) 
 		Reference: "freight jobs " + strings.Join(closed, ", ") + " closed", RecordedAt: at.UTC()}}, nil
 }
 
-// disputeTriggers are the cost dispute cases of a shipment's jobs (scope the shipment) or of a consolidation's pools
-// (scope the consolidation): one per invoice in dispute and its open dispute.
+// disputeScope is where an invoice's dispute case is (十二之二 1): the first of the consolidations of its pools, else the
+// first of the shipments of its jobs.
+func disputeScope(inv finapi.DisputedInvoice) evtapi.WatchedSubject {
+	if len(inv.Consolidations) > 0 {
+		return evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: slices.Min(inv.Consolidations)}
+	}
+	if len(inv.Shipments) > 0 {
+		return evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: slices.Min(inv.Shipments)}
+	}
+	return evtapi.WatchedSubject{}
+}
+
+// disputeTriggers are the cost dispute cases whose scope is the subject (a shipment or a consolidation): one per invoice
+// in dispute with a match to it and per open dispute, the finance team's, naming every shipment of the invoice; its
+// text points to FIN, which alone tells the supplier and the reason (十二之二 4).
 func (s *EVTSources) disputeTriggers(ctx context.Context, tenant, kind, id string, houses []string) ([]evtapi.Trigger, error) {
 	if s.fin == nil {
 		return nil, nil
@@ -79,16 +94,22 @@ func (s *EVTSources) disputeTriggers(ctx context.Context, tenant, kind, id strin
 	}
 	var out []evtapi.Trigger
 	for _, inv := range invoices {
-		for _, d := range inv.Disputes {
-			if !d.ResolvedAt.IsZero() {
-				continue
+		if disputeScope(inv) != (evtapi.WatchedSubject{Kind: kind, ID: id}) {
+			continue // the case is the other subject's
+		}
+		shipments := slices.Clone(inv.Shipments)
+		for _, h := range houses {
+			if !slices.Contains(shipments, h) {
+				shipments = append(shipments, h)
 			}
+		}
+		for _, d := range inv.OpenDisputes {
 			t := evtapi.Trigger{Key: fmt.Sprintf("FIN:%s:DISPUTE:%d", inv.InvoiceID, d.DisputeNo), Kind: evtapi.CaseCostDispute,
-				Severity: evtapi.SeverityMedium, Role: RoleFinance, SubjectKind: kind, SubjectID: id, Since: d.At.UTC(),
+				Severity: evtapi.SeverityMedium, Role: RoleFinance, SubjectKind: kind, SubjectID: id, Since: d.At.UTC(), Shipments: shipments,
 				Where: "GET /v1/fin/creditor-invoices/" + inv.InvoiceID, Active: true,
-				Why: fmt.Sprintf("supplier %s's invoice %s (%s) is disputed: %s", inv.CreditorPartyID, inv.SupplierInvoiceNo, inv.InvoiceID, d.Reason)}
+				Why: fmt.Sprintf("creditor invoice %s is in dispute (dispute %d): see FIN for the supplier and the reason", inv.InvoiceID, d.DisputeNo)}
 			if kind == evtapi.SubjectConsolidation {
-				t.ConsolidationID, t.Shipments = id, houses
+				t.ConsolidationID = id
 			}
 			out = append(out, t)
 		}
@@ -96,60 +117,34 @@ func (s *EVTSources) disputeTriggers(ctx context.Context, tenant, kind, id strin
 	return out, nil
 }
 
+// disputesOnly reconciles a subject's cost dispute cases alone (十二之二 2, 3): a cancelled subject's, and a shipment's
+// without a timeline template; its other cases are left as they are.
+func (x *ExceptionCases) disputesOnly(ctx context.Context, tenant, actor string, s evtapi.WatchedSubject, houses []string, at time.Time) error {
+	triggers, err := x.sources.disputeTriggers(ctx, tenant, s.Kind, s.ID, houses)
+	if err != nil {
+		return err
+	}
+	_, err = x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: s.Kind, ScopeID: s.ID, Triggers: triggers,
+		OccurredAt: at, Kinds: []string{evtapi.CaseCostDispute}})
+	return err
+}
+
 // creditorEvents are FIN's events of a creditor invoice that open or end a cost dispute case.
 var creditorEvents = []string{finapi.CreditorInvoiceDisputed, finapi.CreditorInvoiceDisputeResolved, finapi.CreditorInvoiceCancelled}
 
-// creditorSubjects are the shipments and consolidations a creditor invoice's matches bear on: its jobs' shipments, its
-// pools' consolidations.
+// creditorSubjects is where a creditor invoice's dispute case is, the scope its matches bear on (十二之二 1).
 func creditorSubjects(ctx context.Context, fin caseWorkerFIN, tenant, invoice string) ([]evtapi.WatchedSubject, error) {
-	inv, err := fin.GetCreditorInvoice(ctx, finapi.GetCreditorInvoice{TenantID: tenant, InvoiceID: invoice})
+	inv, err := fin.GetCreditorInvoiceScopes(ctx, finapi.GetCreditorInvoiceScopes{TenantID: tenant, InvoiceID: invoice})
 	if err != nil {
 		return nil, err
 	}
-	var out []evtapi.WatchedSubject
-	add := func(kind, id string) {
-		s := evtapi.WatchedSubject{Kind: kind, ID: id}
-		if id != "" && len(id) <= maxSubjectID && !containsSubject(out, s) {
-			out = append(out, s)
-		}
+	if s := disputeScope(inv); s.ID != "" && len(s.ID) <= maxSubjectID {
+		return []evtapi.WatchedSubject{s}, nil
 	}
-	seen := map[string]bool{}
-	for _, m := range inv.Matches {
-		key := m.Target.Kind + "/" + m.Target.ID
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		switch m.Target.Kind {
-		case finapi.TargetJobCost:
-			j, err := fin.GetFreightJob(ctx, finapi.GetFreightJob{TenantID: tenant, JobID: m.Target.ID})
-			if err != nil {
-				return nil, err
-			}
-			add(evtapi.SubjectShipment, j.ShipmentID)
-		case finapi.TargetPoolCost:
-			p, err := fin.GetConsolCostPool(ctx, finapi.GetConsolCostPool{TenantID: tenant, PoolID: m.Target.ID})
-			if err != nil {
-				return nil, err
-			}
-			add(evtapi.SubjectConsolidation, p.ConsolidationID)
-		}
-	}
-	return out, nil
+	return nil, nil
 }
 
-func containsSubject(subjects []evtapi.WatchedSubject, s evtapi.WatchedSubject) bool {
-	for _, x := range subjects {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
-// caseWorkerFIN is FIN as the worker reads a creditor invoice's subjects.
+// caseWorkerFIN is FIN as the worker reads a creditor invoice's scope.
 type caseWorkerFIN interface {
-	GetCreditorInvoice(ctx context.Context, q finapi.GetCreditorInvoice) (finapi.CreditorInvoice, error)
-	GetFreightJob(ctx context.Context, q finapi.GetFreightJob) (finapi.FreightJob, error)
-	GetConsolCostPool(ctx context.Context, q finapi.GetConsolCostPool) (finapi.ConsolCostPool, error)
+	GetCreditorInvoiceScopes(ctx context.Context, q finapi.GetCreditorInvoiceScopes) (finapi.DisputedInvoice, error)
 }

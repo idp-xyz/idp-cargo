@@ -1463,7 +1463,8 @@ type Queries interface {
 	GetCreditorInvoice(ctx context.Context, q GetCreditorInvoice) (CreditorInvoice, error)
 	ListCreditorInvoices(ctx context.Context, q ListCreditorInvoices) ([]CreditorInvoice, error)
 	// ListDisputedCreditorInvoices (V2.164) lists the invoices DISPUTED with a match to a job or a pool.
-	ListDisputedCreditorInvoices(ctx context.Context, q ListDisputedCreditorInvoices) ([]CreditorInvoice, error)
+	ListDisputedCreditorInvoices(ctx context.Context, q ListDisputedCreditorInvoices) ([]DisputedInvoice, error)
+	GetCreditorInvoiceScopes(ctx context.Context, q GetCreditorInvoiceScopes) (DisputedInvoice, error)
 	ListOpenAccruals(ctx context.Context, q ListOpenAccruals) ([]OpenAccrual, error)
 	GetCreditorPayment(ctx context.Context, q GetCreditorPayment) (CreditorPayment, error)
 	ListCreditorPayments(ctx context.Context, q ListCreditorPayments) ([]CreditorPayment, error)

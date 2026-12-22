@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -10,12 +11,13 @@ import (
 	eventing "go.idp.xyz/idp-bento-go/eventing"
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 )
 
-// trackingFIN is FIN as tracking reads it, stood in: the jobs of SH-1, the invoices in dispute, the invoice CI-1.
+// trackingFIN is FIN as tracking reads it, stood in: the jobs of SH-1, the invoices in dispute by subject.
 type trackingFIN struct {
 	jobs     []finapi.FreightJob
-	disputed map[string][]finapi.CreditorInvoice // by shipment or consolidation
+	disputed []finapi.DisputedInvoice
 	asked    []finapi.ListDisputedCreditorInvoices
 }
 
@@ -23,30 +25,51 @@ func (f *trackingFIN) ListJobsForShipment(_ context.Context, _ finapi.ListJobsFo
 	return f.jobs, nil
 }
 
-func (f *trackingFIN) ListDisputedCreditorInvoices(_ context.Context, q finapi.ListDisputedCreditorInvoices) ([]finapi.CreditorInvoice, error) {
+func (f *trackingFIN) ListDisputedCreditorInvoices(_ context.Context, q finapi.ListDisputedCreditorInvoices) ([]finapi.DisputedInvoice, error) {
 	f.asked = append(f.asked, q)
-	return f.disputed[q.ShipmentID+q.ConsolidationID], nil
+	var out []finapi.DisputedInvoice
+	for _, d := range f.disputed {
+		if slices.Contains(d.Shipments, q.ShipmentID) || slices.Contains(d.Consolidations, q.ConsolidationID) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
 }
 
-func (f *trackingFIN) GetCreditorInvoice(_ context.Context, _ finapi.GetCreditorInvoice) (finapi.CreditorInvoice, error) {
-	return finapi.CreditorInvoice{InvoiceID: "CI-1", Matches: []finapi.CreditorInvoiceMatch{
-		{Target: finapi.AccrualRef{Kind: finapi.TargetJobCost, ID: "JOB-1", LineNo: 1}},
-		{Target: finapi.AccrualRef{Kind: finapi.TargetJobCost, ID: "JOB-1", LineNo: 2}},
-		{Target: finapi.AccrualRef{Kind: finapi.TargetPoolCost, ID: "P-1", LineNo: 1}}}}, nil
+func (f *trackingFIN) GetCreditorInvoiceScopes(_ context.Context, q finapi.GetCreditorInvoiceScopes) (finapi.DisputedInvoice, error) {
+	for _, d := range f.disputed {
+		if d.InvoiceID == q.InvoiceID {
+			return d, nil
+		}
+	}
+	return finapi.DisputedInvoice{}, finapi.ErrNotFound
 }
 
-func (f *trackingFIN) GetFreightJob(_ context.Context, q finapi.GetFreightJob) (finapi.FreightJob, error) {
-	return finapi.FreightJob{JobID: q.JobID, ShipmentID: "SH-1"}, nil
+// casesEVT is EVT as the refresh uses it, stood in: a shipment without a template, the reconciles asked for.
+type casesEVT struct {
+	reconciled []evtapi.ReconcileCases
 }
 
-func (f *trackingFIN) GetConsolCostPool(_ context.Context, q finapi.GetConsolCostPool) (finapi.ConsolCostPool, error) {
-	return finapi.ConsolCostPool{PoolID: q.PoolID, ConsolidationID: "C-1"}, nil
+func (e *casesEVT) GetShipmentMilestones(context.Context, evtapi.GetShipmentMilestones) (evtapi.MilestoneView, error) {
+	return evtapi.MilestoneView{}, evtapi.ErrRejected // no template for its mode (ROAD)
+}
+func (e *casesEVT) GetConsolidationMilestones(context.Context, evtapi.GetConsolidationMilestones) (evtapi.MilestoneView, error) {
+	return evtapi.MilestoneView{}, evtapi.ErrRejected
+}
+func (e *casesEVT) ReconcileCases(_ context.Context, q evtapi.ReconcileCases) (evtapi.Reconciled, error) {
+	e.reconciled = append(e.reconciled, q)
+	return evtapi.Reconciled{}, nil
+}
+func (e *casesEVT) GetEvtSettings(context.Context, evtapi.GetEvtSettings) (evtapi.EvtSettings, error) {
+	return evtapi.EvtSettings{}, nil
 }
 
-// 验收标准_阶段8 十二 (V2.164): CHARGES_SETTLED once the shipment's jobs not cancelled are all closed, at the latest close,
-// pending again when one is reopened; a cost dispute case per invoice and open dispute, the finance team's, in the scope
-// of the shipment or the consolidation; a creditor invoice's events refresh its jobs' shipments and its pools'
-// consolidations, a job's close or reopening its shipment.
+// 验收标准_阶段8 十二 and 十二之二 (V2.164): CHARGES_SETTLED once the shipment's jobs not cancelled are all closed, at the
+// latest close, pending again when one is reopened; a cost dispute case per invoice and open dispute, the finance
+// team's, on the first consolidation of the invoice's pools (else the first shipment of its jobs) alone, naming all its
+// shipments, its text pointing to FIN; a cancelled subject's other cases closed, its disputes left to FIN; a shipment
+// without a timeline template still has its disputes; a creditor invoice's events refresh the dispute's scope, a job's
+// close or reopening its shipment.
 func TestFINJoinsTracking(t *testing.T) {
 	at := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
 	fin := &trackingFIN{jobs: []finapi.FreightJob{
@@ -69,34 +92,52 @@ func TestFINJoinsTracking(t *testing.T) {
 		t.Fatalf("no job: %+v", facts)
 	}
 
-	fin.disputed = map[string][]finapi.CreditorInvoice{"C-1": {{InvoiceID: "CI-1", CreditorPartyID: "trucker", SupplierInvoiceNo: "TR-1",
-		Disputes: []finapi.CreditorInvoiceDispute{{DisputeNo: 1, Reason: "old", At: at, ResolvedAt: at.Add(time.Hour)}, {DisputeNo: 2, Reason: "wrong rate", At: at.Add(2 * time.Hour)}}}}}
+	// CI-1 is matched to C-2's and C-1's pools and to SH-2's job: its case is C-1's, naming SH-2 and C-1's houses
+	fin.disputed = []finapi.DisputedInvoice{{InvoiceID: "CI-1", OpenDisputes: []finapi.OpenDispute{{DisputeNo: 2, At: at.Add(2 * time.Hour)}},
+		Shipments: []string{"SH-2"}, Consolidations: []string{"C-1", "C-2"}}}
 	triggers, err := s.disputeTriggers(context.Background(), "T", evtapi.SubjectConsolidation, "C-1", []string{"SH-1"})
 	if err != nil || len(triggers) != 1 || triggers[0].Key != "FIN:CI-1:DISPUTE:2" || triggers[0].Kind != evtapi.CaseCostDispute ||
-		triggers[0].Role != RoleFinance || triggers[0].ConsolidationID != "C-1" || !triggers[0].Active || !strings.Contains(triggers[0].Why, "wrong rate") ||
-		fin.asked[0].ConsolidationID != "C-1" {
+		triggers[0].Role != RoleFinance || triggers[0].ConsolidationID != "C-1" || !slices.Equal(triggers[0].Shipments, []string{"SH-2", "SH-1"}) ||
+		strings.Contains(triggers[0].Why, "trucker") || !strings.Contains(triggers[0].Why, "see FIN") {
 		t.Fatalf("the consolidation's dispute: %+v %v", triggers, err)
 	}
-	if triggers, _ = s.disputeTriggers(context.Background(), "T", evtapi.SubjectShipment, "SH-1", nil); len(triggers) != 0 || fin.asked[1].ShipmentID != "SH-1" {
-		t.Fatalf("the shipment's: %+v", triggers)
+	for _, other := range []evtapi.WatchedSubject{{Kind: evtapi.SubjectConsolidation, ID: "C-2"}, {Kind: evtapi.SubjectShipment, ID: "SH-2"}} {
+		if got, _ := s.disputeTriggers(context.Background(), "T", other.Kind, other.ID, nil); len(got) != 0 {
+			t.Fatalf("%v holds the case too: %+v", other, got)
+		}
 	}
-
 	subjects, err := creditorSubjects(context.Background(), fin, "T", "CI-1")
-	if err != nil || len(subjects) != 2 || subjects[0] != (evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: "SH-1"}) ||
-		subjects[1] != (evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: "C-1"}) {
-		t.Fatalf("the invoice's subjects: %+v %v", subjects, err)
+	if err != nil || len(subjects) != 1 || subjects[0] != (evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: "C-1"}) {
+		t.Fatalf("the invoice's scope: %+v %v", subjects, err)
 	}
 	w := &CaseWorker{fin: fin}
 	payload, _ := json.Marshal(finapi.EventPayload{SubjectID: "CI-1"})
-	got, err := w.subjectsOf(context.Background(), eventing.Envelope{Source: finapi.Source, Type: finapi.CreditorInvoiceDisputed, Scope: "T", Payload: payload})
-	if err != nil || len(got) != 2 {
+	if got, err := w.subjectsOf(context.Background(), eventing.Envelope{Source: finapi.Source, Type: finapi.CreditorInvoiceDisputed, Scope: "T",
+		Payload: payload}); err != nil || len(got) != 1 || got[0].ID != "C-1" {
 		t.Fatalf("a dispute's subjects: %+v %v", got, err)
 	}
 	payload, _ = json.Marshal(finapi.EventPayload{SubjectID: "JOB-1", ShipmentID: "SH-1"})
 	if got, _ := casesOf(eventing.Envelope{Source: finapi.Source, Type: finapi.FreightJobReopened, Scope: "T", Payload: payload}); len(got) != 1 || got[0].ID != "SH-1" {
 		t.Fatalf("a job reopened: %+v", got)
 	}
-	if got, _ := casesOf(eventing.Envelope{Source: finapi.Source, Type: finapi.ChargeLineRecorded, Scope: "T", Payload: payload}); len(got) != 0 {
-		t.Fatalf("a charge line: %+v", got)
+
+	// SH-2 alone (its pools' consolidations gone): a ROAD shipment without a template; then cancelled
+	fin.disputed[0].Consolidations = nil
+	evt := &casesEVT{}
+	x := &ExceptionCases{sources: s, evt: evt, now: time.Now}
+	ctx := identity.WithPrincipal(context.Background(), identity.Principal{TenantID: "T", ActorID: "worker", Permissions: []string{"evt:" + evtapi.ActionRefreshCases}})
+	if _, err = x.refreshHouse(ctx, "T", "worker", "SH-2", at, nil, evtSettings{}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(evt.reconciled) != 1 || !slices.Equal(evt.reconciled[0].Kinds, []string{evtapi.CaseCostDispute}) || len(evt.reconciled[0].Triggers) != 1 {
+		t.Fatalf("a shipment without a template, its disputes: %+v", evt.reconciled)
+	}
+	evt.reconciled = nil
+	if err = x.CloseCancelled(ctx, "T", "worker", evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: "SH-2"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if len(evt.reconciled) != 2 || evt.reconciled[0].CloseReason == "" || slices.Contains(evt.reconciled[0].Kinds, evtapi.CaseCostDispute) ||
+		len(evt.reconciled[0].Kinds) == 0 || !slices.Equal(evt.reconciled[1].Kinds, []string{evtapi.CaseCostDispute}) || len(evt.reconciled[1].Triggers) != 1 {
+		t.Fatalf("a cancelled shipment: the others closed, the dispute left to FIN: %+v", evt.reconciled)
 	}
 }
