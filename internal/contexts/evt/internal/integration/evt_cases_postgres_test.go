@@ -665,3 +665,35 @@ func TestACancelledScopesCasesAreClosed(t *testing.T) {
 		t.Fatalf("a closing with triggers: %v", err)
 	}
 }
+
+// The owner's decision of 2026-12-22 (验收标准_阶段7 十四): the documentation staff take, assign, note and cancel their
+// own cases (role docs, the customs ones) alone; the operators every case.
+func TestTheDocumentationStaffHandleTheirOwnCases(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	hold := api.Trigger{Key: "CUS:CC-1:HOLD:HO-1", Kind: api.CaseCustomsHold, Severity: api.SeverityHigh, Role: "docs", SubjectKind: api.SubjectShipment,
+		SubjectID: "SH-1", Why: "customs holds HO-1", Since: time.Now().Add(-time.Hour), Where: "GET /v1/customs-cases/CC-1/receipts", Active: true}
+	r := f.reconcile(t, api.SubjectShipment, "SH-1", hold)
+	f.reconcile(t, api.SubjectConsolidation, "C-1", changeTrigger(api.SeverityMedium))
+	ops := f.reconcile(t, api.SubjectConsolidation, "C-1", changeTrigger(api.SeverityMedium))
+	list, err := f.module.ListExceptionCases(ctx, api.ListExceptionCases{TenantID: f.tenant, ConsolidationID: "C-1"})
+	if err != nil || len(r.Opened) != 1 || len(list) != 1 || len(ops.Opened) != 0 {
+		t.Fatalf("a docs case and an ops case: %+v %d %v", r, len(list), err)
+	}
+	take := func(command, actor, id string) error {
+		_, err := f.module.TakeCase(ctx, api.TakeCase{CommandID: command, TenantID: f.tenant, ActorID: actor, CaseID: id, ExpectedRevision: 1, OccurredAt: f.hours(22)})
+		return err
+	}
+	if err = take("docs-takes-ops", "docs", list[0].CaseID); !errors.Is(err, api.ErrUnauthorized) {
+		t.Fatalf("the documentation staff took an operator's case: %v", err)
+	}
+	if err = take("docs-takes-own", "docs", r.Opened[0]); err != nil {
+		t.Fatalf("the documentation staff took their own case: %v", err)
+	}
+	if err = take("ops-takes-ops", "otto", list[0].CaseID); err != nil {
+		t.Fatalf("an operator took an operator's case: %v", err)
+	}
+	if err = take("docs-takes-unknown", "docs", "EC-NONE"); !errors.Is(err, api.ErrUnauthorized) {
+		t.Fatalf("an unknown case: %v", err)
+	}
+}

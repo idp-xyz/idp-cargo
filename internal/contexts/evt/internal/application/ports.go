@@ -157,6 +157,11 @@ func (d Deps) entered(ctx context.Context, s Scope, action, kind, subject string
 	if err := d.Auth.RequireEvidenceAction(ctx, s, action, kind, subject); err != nil {
 		return time.Time{}, fmt.Errorf("%w: %v", ErrUnauthorized, err)
 	}
+	return d.recorded(at)
+}
+
+// recorded answers the time EVT records a command at, if its business time lies within the record window before.
+func (d Deps) recorded(at time.Time) (time.Time, error) {
 	now := d.Clock.Now().UTC().Truncate(time.Microsecond)
 	if err := d.Window.Check(at, now); err != nil {
 		return time.Time{}, fmt.Errorf("%w: business time %s, recorded %s", err, at.Format(time.RFC3339), now.Format(time.RFC3339))

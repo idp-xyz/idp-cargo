@@ -54,7 +54,10 @@ func (d Deps) change(ctx context.Context, c caseCommand, event func(evt.Case, ti
 	if err != nil || replayed {
 		return stored, err
 	}
-	now, err := d.entered(ctx, c.Scope, c.Action, api.SubjectCase, c.CaseID, c.OccurredAt)
+	if err = d.authorizeCase(ctx, c.Scope, c.Action, c.CaseID); err != nil {
+		return Receipt{}, err
+	}
+	now, err := d.recorded(c.OccurredAt)
 	if err != nil {
 		return Receipt{}, err
 	}
@@ -82,6 +85,31 @@ func (d Deps) change(ctx context.Context, c caseCommand, event func(evt.Case, ti
 		}
 		return k.ID, []Event{caseEvent(k, e)}, nil
 	}, func(r *Receipt) { r.CaseID, r.Revision, r.EvidenceID = r.EvidenceID, int(c.ExpectedRevision)+1, "" })
+}
+
+// authorizeCase lets the actor change a case: by the action's permission, on every case ("evt:TakeCase"); else by the
+// action's permission for the case's role ("evt:TakeCaseOfDocs": the owner's decision of 2026-12-22, the documentation
+// staff handle their own cases alone). A case's role never changes; an unknown case answers as the first refusal.
+func (d Deps) authorizeCase(ctx context.Context, s Scope, action, caseID string) error {
+	refused := d.Auth.RequireEvidenceAction(ctx, s, action, api.SubjectCase, caseID)
+	if refused == nil {
+		return nil
+	}
+	var role string
+	err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		k, found, err := d.Cases.Get(txCtx, s.TenantID, caseID)
+		if found {
+			role = k.Role
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if role == "" || d.Auth.RequireEvidenceAction(ctx, s, api.ActionOfRole(action, role), api.SubjectCase, caseID) != nil {
+		return fmt.Errorf("%w: %v", ErrUnauthorized, refused)
+	}
+	return nil
 }
 
 // caseEvent is the Outbox event of a case's event.

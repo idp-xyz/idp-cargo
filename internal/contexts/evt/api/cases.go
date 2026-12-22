@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -249,3 +250,12 @@ const (
 	ExceptionCaseChanged = "ExceptionCaseChanged.v1" // taken, assigned, noted, raised
 	ExceptionCaseClosed  = "ExceptionCaseClosed.v1"  // resolved or cancelled
 )
+
+// ActionOfRole names an action on the cases of a role (the owner's decision of 2026-12-22): "TakeCase" of "docs" is
+// "TakeCaseOfDocs", granted as "evt:TakeCaseOfDocs" to a role that handles its own cases alone.
+func ActionOfRole(action, role string) string {
+	if role == "" {
+		return action
+	}
+	return action + "Of" + strings.ToUpper(role[:1]) + role[1:]
+}
