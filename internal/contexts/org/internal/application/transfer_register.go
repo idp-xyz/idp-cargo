@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -19,12 +20,14 @@ const (
 	ActionReserveContactTransfers = "ReserveContactTransfers"
 	ActionReleaseContactTransfers = "ReleaseContactTransfers"
 	ActionRecordTransferSafeguard = "RecordTransferSafeguard"
+	ActionRecordTransferOutcome   = "RecordContactTransferOutcome" // V2.159
 )
 
 const (
 	eventTransfersReserved = "ContactTransfersReserved.v1"
 	eventTransfersReleased = "ContactTransfersReleased.v1"
 	eventSafeguardRecorded = "TransferSafeguardRecorded.v1"
+	eventOutcomeRecorded   = "ContactTransferOutcomeRecorded.v1"
 	registerSubject        = "contact-transfer-register:"
 )
 
@@ -47,6 +50,59 @@ type TransferStore interface {
 	Safeguard(ctx context.Context, tenant org.TenantID, at time.Time) (org.TransferSafeguard, bool, error)
 	InsertSafeguard(ctx context.Context, tenant org.TenantID, s org.TransferSafeguard) error
 	Revision(ctx context.Context, tenant org.TenantID, year int) (int64, error)
+	// the outcomes of a dispatch (V2.159): the year it reserved in (0: never), its latest outcome and its number
+	DispatchYear(ctx context.Context, tenant org.TenantID, dispatch string) (int, error)
+	LatestOutcome(ctx context.Context, tenant org.TenantID, dispatch string) (string, int, error)
+	InsertOutcome(ctx context.Context, tenant org.TenantID, dispatch string, no int, outcome, by string, at, entered time.Time) error
+	// OutcomeView answers what the register holds of a dispatch; HeldBefore, the dispatches entered before a time whose
+	// keys are in force and whose latest outcome is neither SENT nor UNKNOWN, oldest first.
+	OutcomeView(ctx context.Context, tenant org.TenantID, dispatch string) (TransferOutcomeView, error)
+	HeldBefore(ctx context.Context, tenant org.TenantID, before time.Time, limit int) ([]TransferOutcomeView, error)
+}
+
+// The outcomes the register records of a dispatch (V2.159).
+const (
+	TransferSent    = "SENT"
+	TransferUnknown = "UNKNOWN"
+	TransferFailed  = "FAILED"
+	TransferExpired = "EXPIRED"
+)
+
+// TransferOutcomes are the outcomes the register records of a dispatch (V2.159).
+var TransferOutcomes = []string{TransferSent, TransferUnknown, TransferFailed, TransferExpired}
+
+// ErrNeverReserved refuses an outcome of a dispatch that reserved nothing; ErrTransferredAbroad refuses the release
+// of a dispatch recorded SENT or UNKNOWN (V2.159). Both are refusals of the register (org.ErrInvalidTransfer).
+var (
+	ErrNeverReserved     = fmt.Errorf("%w: never reserved", org.ErrInvalidTransfer)
+	ErrTransferredAbroad = fmt.Errorf("%w: transferred abroad", org.ErrInvalidTransfer)
+	// ErrReservationReleased refuses SENT or UNKNOWN of a dispatch whose reservation was released (七之二 1)
+	ErrReservationReleased = fmt.Errorf("%w: reservation released", org.ErrInvalidTransfer)
+)
+
+// outcomeFollows reports whether an outcome may follow the latest (七之二 1): after UNKNOWN only SENT or FAILED, after
+// EXPIRED only FAILED, nothing after SENT or FAILED.
+func outcomeFollows(latest, next string) bool {
+	switch latest {
+	case "":
+		return true
+	case TransferUnknown:
+		return next == TransferSent || next == TransferFailed
+	case TransferExpired:
+		return next == TransferFailed
+	}
+	return false
+}
+
+// TransferOutcomeView is what the register holds of a dispatch (V2.159): the year it reserved in (0: never), when ORG
+// entered the reservation, whether its keys are in force, and its latest outcome.
+type TransferOutcomeView struct {
+	DispatchID string
+	Year       int
+	EnteredAt  time.Time
+	Held       bool
+	Outcome    string
+	OutcomeNo  int
 }
 
 // TransferCommand is one of the register's commands.
@@ -57,7 +113,10 @@ type TransferCommand struct {
 	DispatchID string                 `json:",omitempty"`
 	Keys       []string               `json:",omitempty"`
 	Safeguard  *org.TransferSafeguard `json:",omitempty"`
-	OccurredAt time.Time
+	Outcome    string                 `json:",omitempty"` // RecordContactTransferOutcome (V2.159)
+	// ExpectedOutcomeNo is the latest outcome number the caller decided on; nil: whichever (七之二 1)
+	ExpectedOutcomeNo *int `json:",omitempty"`
+	OccurredAt        time.Time
 }
 
 // TransferResult is what a register command did: the year, the persons counted after it and the state.
@@ -113,6 +172,10 @@ func (h MaintainTransferRegister) Handle(ctx context.Context, c TransferCommand)
 			return TransferResult{}, ErrInvalidCommand
 		}
 		subject = c.Safeguard.SafeguardID
+	case ActionRecordTransferOutcome:
+		if strings.TrimSpace(c.DispatchID) == "" || !slices.Contains(TransferOutcomes, c.Outcome) {
+			return TransferResult{}, fmt.Errorf("%w: an outcome names its dispatch and SENT, UNKNOWN, FAILED or EXPIRED", ErrInvalidCommand)
+		}
 	default:
 		return TransferResult{}, fmt.Errorf("%w: action %q", ErrInvalidCommand, c.Action)
 	}
@@ -140,7 +203,92 @@ func (h MaintainTransferRegister) Handle(ctx context.Context, c TransferCommand)
 		entered := h.Clock.Now().UTC().Truncate(time.Microsecond)
 		at := c.OccurredAt.UTC().Truncate(time.Microsecond)
 		event := org.Event{At: at, TenantID: c.Scope.TenantID, EntryID: subject}
+		recorded := false // an outcome recorded already: no event
 		switch c.Action {
+		case ActionRecordTransferOutcome:
+			// under the year's lock, as a release: an outcome and a client's release do not pass each other (V2.159)
+			year, err := h.Store.DispatchYear(txCtx, c.Scope.TenantID, c.DispatchID)
+			if err != nil {
+				return err
+			}
+			if year == 0 {
+				return fmt.Errorf("%w: dispatch %s never reserved", ErrNeverReserved, c.DispatchID)
+			}
+			revision, err := h.Store.Lock(txCtx, c.Scope.TenantID, year)
+			if err != nil {
+				return err
+			}
+			latest, last, err := h.Store.LatestOutcome(txCtx, c.Scope.TenantID, c.DispatchID)
+			if err != nil {
+				return err
+			}
+			if latest != "" && latest == c.Outcome {
+				// recorded already: a caller's retry, under another command id, converges (the recheck's N1)
+				persons, err := h.Store.Persons(txCtx, c.Scope.TenantID, year)
+				if err != nil {
+					return err
+				}
+				_, inForce, err := h.Store.Safeguard(txCtx, c.Scope.TenantID, entered)
+				if err != nil {
+					return err
+				}
+				state := h.Thresholds.State(persons, inForce)
+				recorded = true
+				result = TransferResult{Receipt: Receipt{CommandID: c.CommandID, ResultType: ResultTransferRegister, PartyID: org.PartyID(registerSubject + strconv.Itoa(year)),
+					NewRevision: revision, EntryID: subject, EntryVersion: int64(last), RequestHash: hash, Persons: persons, State: string(state)},
+					Year: year, Persons: persons, State: state}
+				break
+			}
+			if c.ExpectedOutcomeNo != nil && *c.ExpectedOutcomeNo != last {
+				return fmt.Errorf("%w: dispatch %s has outcome %d, not %d", org.ErrConflict, c.DispatchID, last, *c.ExpectedOutcomeNo)
+			}
+			if c.Outcome == TransferSent || c.Outcome == TransferUnknown {
+				// the reservation first: SENT after EXPIRED or FAILED says it was released (the recheck's N3)
+				if _, held, err := h.Store.DispatchKeys(txCtx, c.Scope.TenantID, c.DispatchID); err != nil {
+					return err
+				} else if len(held) == 0 {
+					return fmt.Errorf("%w: dispatch %s was recorded %s after its reservation was released: its persons are not counted", ErrReservationReleased,
+						c.DispatchID, c.Outcome)
+				}
+			}
+			if !outcomeFollows(latest, c.Outcome) {
+				return fmt.Errorf("%w: %s does not follow %s for dispatch %s", org.ErrInvalidTransfer, c.Outcome, cmp.Or(latest, "no outcome"), c.DispatchID)
+			}
+			if err = h.Store.InsertOutcome(txCtx, c.Scope.TenantID, c.DispatchID, last+1, c.Outcome, c.Scope.ActorID, at, entered); err != nil {
+				return err
+			}
+			persons, err := h.Store.Persons(txCtx, c.Scope.TenantID, year)
+			if err != nil {
+				return err
+			}
+			_, inForce, err := h.Store.Safeguard(txCtx, c.Scope.TenantID, entered)
+			if err != nil {
+				return err
+			}
+			if c.Outcome == TransferFailed || c.Outcome == TransferExpired { // not transferred: the dispatch's persons no longer count
+				released, err := h.Store.Release(txCtx, c.Scope.TenantID, year, c.DispatchID, c.Scope.ActorID, at, entered)
+				if err != nil {
+					return err
+				}
+				if released > 0 {
+					if persons, err = h.Store.Persons(txCtx, c.Scope.TenantID, year); err != nil {
+						return err
+					}
+					if err = h.Outbox.EnqueueORGEvent(txCtx, org.Event{Type: eventTransfersReleased, At: at, TenantID: c.Scope.TenantID, EntryID: subject,
+						SubjectID: registerSubject + strconv.Itoa(year), EntryVersion: persons, Revision: revision + 1}); err != nil {
+						return err
+					}
+				}
+			}
+			// every outcome moves the year's register on, under its lock (七之二 3)
+			if revision, err = h.Store.Advance(txCtx, c.Scope.TenantID, year, revision); err != nil {
+				return err
+			}
+			state := h.Thresholds.State(persons, inForce)
+			event.Type, event.SubjectID, event.EntryVersion, event.Revision = eventOutcomeRecorded, registerSubject+strconv.Itoa(year), int64(last+1), revision
+			result = TransferResult{Receipt: Receipt{CommandID: c.CommandID, ResultType: ResultTransferRegister, PartyID: org.PartyID(event.SubjectID),
+				NewRevision: revision, EntryID: subject, EntryVersion: int64(last + 1), RequestHash: hash, Persons: persons, State: string(state)},
+				Year: year, Persons: persons, State: state}
 		case ActionRecordTransferSafeguard:
 			s := *c.Safeguard
 			s.RecordedBy, s.RecordedAt, s.EnteredAt = c.Scope.ActorID, at, entered
@@ -168,6 +316,14 @@ func (h MaintainTransferRegister) Handle(ctx context.Context, c TransferCommand)
 			revision, err := h.Store.Lock(txCtx, c.Scope.TenantID, year)
 			if err != nil {
 				return err
+			}
+			if c.Action == ActionReleaseContactTransfers {
+				// a dispatch sent, or whose outcome is not known, keeps its reservation (V2.159): read under the year's lock
+				if outcome, _, err := h.Store.LatestOutcome(txCtx, c.Scope.TenantID, c.DispatchID); err != nil {
+					return err
+				} else if outcome == TransferSent || outcome == TransferUnknown {
+					return fmt.Errorf("%w: dispatch %s was recorded %s: its reservation stays", ErrTransferredAbroad, c.DispatchID, outcome)
+				}
 			}
 			persons, err := h.Store.Persons(txCtx, c.Scope.TenantID, year)
 			if err != nil {
@@ -220,6 +376,9 @@ func (h MaintainTransferRegister) Handle(ctx context.Context, c TransferCommand)
 			event.SubjectID, event.EntryVersion, event.Revision = registerSubject+strconv.Itoa(year), persons, revision
 			result = TransferResult{Receipt: Receipt{CommandID: c.CommandID, ResultType: ResultTransferRegister, PartyID: org.PartyID(event.SubjectID),
 				NewRevision: revision, RequestHash: hash, Persons: persons, State: string(state)}, Year: year, Persons: persons, State: state}
+		}
+		if recorded {
+			return h.Receipts.Save(txCtx, c.Scope.TenantID, result.Receipt)
 		}
 		if err = h.Outbox.EnqueueORGEvent(txCtx, event); err != nil {
 			return err
@@ -287,4 +446,41 @@ func (h ReadTransferRegister) Handle(ctx context.Context, tenant org.TenantID, y
 		return nil
 	})
 	return view, err
+}
+
+// ReadTransferOutcomes answers the platform's reads of the dispatches' outcomes (V2.159) in one snapshot.
+type ReadTransferOutcomes struct {
+	Tx    TxRunner
+	Store TransferStore
+}
+
+// Dispatch answers what the register holds of one dispatch.
+func (h ReadTransferOutcomes) Dispatch(ctx context.Context, tenant org.TenantID, dispatch string) (TransferOutcomeView, error) {
+	if h.Tx == nil || h.Store == nil {
+		return TransferOutcomeView{}, ErrMissingDependency
+	}
+	var v TransferOutcomeView
+	err := h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		var err error
+		v, err = h.Store.OutcomeView(txCtx, tenant, dispatch)
+		return err
+	})
+	return v, err
+}
+
+// HeldBefore lists the dispatches entered before a time that still hold their keys without being sent.
+func (h ReadTransferOutcomes) HeldBefore(ctx context.Context, tenant org.TenantID, before time.Time, limit int) ([]TransferOutcomeView, error) {
+	if h.Tx == nil || h.Store == nil {
+		return nil, ErrMissingDependency
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	var out []TransferOutcomeView
+	err := h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		var err error
+		out, err = h.Store.HeldBefore(txCtx, tenant, before.UTC(), limit)
+		return err
+	})
+	return out, err
 }

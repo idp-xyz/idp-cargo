@@ -199,6 +199,7 @@ type DispatchOutcome struct {
 	Reference  string
 	RecordedBy string
 	RecordedAt time.Time
+	EnteredAt  time.Time // when DOC entered it, on its own clock (V2.159)
 }
 
 // DocumentDispatch is a dispatch with its provision records. CrossBorderKeys are the keys the API client reserves in
@@ -230,6 +231,19 @@ type DocumentDispatch struct {
 type DispatchCopy struct {
 	Dispatch DocumentDispatch
 	PDF      []byte
+}
+
+// ListDispatchesOutcomeUnknown is the platform's (V2.159; not a route): the dispatches whose outcome is UNKNOWN, the
+// last recorded before Before, the earliest prepared first, at most Limit (100), for the documents team's to-do.
+type ListDispatchesOutcomeUnknown struct {
+	TenantID string
+	Before   time.Time
+	Limit    int
+}
+
+// DispatchFollowUp is the platform's reading of the dispatches to follow up (V2.159).
+type DispatchFollowUp interface {
+	ListDispatchesOutcomeUnknown(ctx context.Context, q ListDispatchesOutcomeUnknown) ([]DocumentDispatch, error)
 }
 
 // Dispatch queries.

@@ -227,6 +227,20 @@ func (s DispatchStore) List(ctx context.Context, tenant doc.TenantID, document d
 	return out, err
 }
 
+// Unknown lists the dispatches whose outcome is UNKNOWN, the last entered on DOC's clock before a time (V2.159, 七之二 4),
+// the earliest prepared first, at most limit.
+func (s DispatchStore) Unknown(ctx context.Context, tenant doc.TenantID, before time.Time, limit int) ([]*doc.Dispatch, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out, _, err := readDispatches(ctx, q, tenant, `x.dispatch_id IN (SELECT d.dispatch_id FROM cargo_doc.document_dispatch d
+        WHERE d.tenant_id=$1 AND d.state='UNKNOWN' AND (SELECT max(o.entered_at) FROM cargo_doc.dispatch_outcome o
+          WHERE o.tenant_id=d.tenant_id AND o.dispatch_id=d.dispatch_id) < $2
+        ORDER BY d.prepared_at, d.dispatch_id LIMIT $3)`, before, limit)
+	return out, err
+}
+
 // Provisions lists the dispatches prepared in [from, until).
 func (s DispatchStore) Provisions(ctx context.Context, tenant doc.TenantID, from, until time.Time) ([]*doc.Dispatch, error) {
 	q, err := s.DB.ReadExecutor(ctx)

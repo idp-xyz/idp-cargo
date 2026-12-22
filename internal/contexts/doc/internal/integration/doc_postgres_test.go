@@ -78,6 +78,7 @@ type world struct {
 	register  string              // the register's state; OK when empty
 	safeguard string              // the kind of safeguard in force, if any
 	reserved  map[string][]string // the keys ORG holds by dispatch
+	outcomes  map[string][]string // the outcomes DOC told ORG, by dispatch (V2.159)
 	crossNow  bool                // whether ORG's current consent of the shipper's contact covers going abroad
 	credit    map[string]string   // FIN's credit status by debtor; NO_ACCOUNT when absent
 }

@@ -92,6 +92,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 		return nil, err
 	}
 	workbench.WithInbox(InboxStore{DB: inboxDB}) // the failed subscriptions (V2.158)
+	workbench.WithDispatches(doc)                // the dispatches of unknown outcome (V2.159)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err
@@ -160,6 +161,9 @@ func authorizeHeld(ctx context.Context, bc, tenant, actor, action, proposeAction
 // carries a mark no token can carry, so no person's role holds it.
 func (permissions) AuthorizePartyAction(ctx context.Context, tenant, actor, action, _ string) error {
 	switch action {
+	case orgapi.ActionRecordContactTransferOutcome:
+		// DOC's outcome of a dispatch (V2.159): the worker's alone, by name
+		return identity.AuthorizeNamed(ctx, "org", tenant, actor, action)
 	case orgapi.ActionReadPartyContacts, orgapi.ActionErasePartyContact, orgapi.ActionReadContactAccessLog:
 		// a person's contact details, their erasure and the log of who read them (since V2.106): by name only, as a VGM
 		// signatory's name, so that "org:*" and "*" include no one's personal data

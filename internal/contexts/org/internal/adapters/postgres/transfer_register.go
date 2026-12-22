@@ -151,6 +151,100 @@ func (s TransferRegister) Release(ctx context.Context, tenant org.TenantID, year
 	return tag.RowsAffected(), nil
 }
 
+// DispatchYear answers the year a dispatch reserved in; 0 when it never did (V2.159).
+func (s TransferRegister) DispatchYear(ctx context.Context, tenant org.TenantID, dispatch string) (int, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var year int
+	err = q.QueryRow(ctx, `SELECT year FROM cargo_org.contact_transfer_dispatch WHERE tenant_id=$1 AND dispatch_id=$2`, string(tenant), dispatch).Scan(&year)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return year, err
+}
+
+// LatestOutcome answers a dispatch's latest outcome and its number; "" and 0 when none.
+func (s TransferRegister) LatestOutcome(ctx context.Context, tenant org.TenantID, dispatch string) (string, int, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return "", 0, err
+	}
+	var outcome string
+	var no int
+	err = q.QueryRow(ctx, `SELECT outcome, outcome_no FROM cargo_org.contact_transfer_outcome WHERE tenant_id=$1 AND dispatch_id=$2
+      ORDER BY outcome_no DESC LIMIT 1`, string(tenant), dispatch).Scan(&outcome, &no)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", 0, nil
+	}
+	return outcome, no, err
+}
+
+// InsertOutcome records a dispatch's outcome.
+func (s TransferRegister) InsertOutcome(ctx context.Context, tenant org.TenantID, dispatch string, no int, outcome, by string, at, entered time.Time) error {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7)`, string(tenant), dispatch, no, outcome, by, at, entered)
+	return err
+}
+
+const outcomeViewSQL = `SELECT d.dispatch_id, d.year, d.entered_at,
+      EXISTS (SELECT 1 FROM cargo_org.contact_transfer_reservation r WHERE r.tenant_id=d.tenant_id AND r.dispatch_id=d.dispatch_id AND r.released_at IS NULL) AS held,
+      coalesce(o.outcome,'') AS outcome, coalesce(o.outcome_no,0) AS outcome_no
+    FROM cargo_org.contact_transfer_dispatch d
+    LEFT JOIN LATERAL (SELECT outcome, outcome_no FROM cargo_org.contact_transfer_outcome o WHERE o.tenant_id=d.tenant_id AND o.dispatch_id=d.dispatch_id
+      ORDER BY outcome_no DESC LIMIT 1) o ON true`
+
+func scanOutcomeView(row pgx.Row) (app.TransferOutcomeView, error) {
+	var v app.TransferOutcomeView
+	err := row.Scan(&v.DispatchID, &v.Year, &v.EnteredAt, &v.Held, &v.Outcome, &v.OutcomeNo)
+	v.EnteredAt = v.EnteredAt.UTC()
+	return v, err
+}
+
+// OutcomeView answers what the register holds of a dispatch (V2.159); the zero view (year 0) when it never reserved.
+func (s TransferRegister) OutcomeView(ctx context.Context, tenant org.TenantID, dispatch string) (app.TransferOutcomeView, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return app.TransferOutcomeView{}, err
+	}
+	v, err := scanOutcomeView(q.QueryRow(ctx, outcomeViewSQL+` WHERE d.tenant_id=$1 AND d.dispatch_id=$2`, string(tenant), dispatch))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return app.TransferOutcomeView{DispatchID: dispatch}, nil
+	}
+	return v, err
+}
+
+// HeldBefore lists the dispatches ORG entered before a time whose keys are in force and whose latest outcome is
+// neither SENT nor UNKNOWN, oldest first (V2.159): from the reservations in force.
+func (s TransferRegister) HeldBefore(ctx context.Context, tenant org.TenantID, before time.Time, limit int) ([]app.TransferOutcomeView, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT * FROM (`+outcomeViewSQL+`
+      WHERE d.tenant_id=$1 AND d.entered_at < $2 AND d.dispatch_id IN (SELECT r.dispatch_id FROM cargo_org.contact_transfer_reservation r
+        WHERE r.tenant_id=$1 AND r.released_at IS NULL)) v
+      WHERE v.outcome NOT IN ('SENT','UNKNOWN') ORDER BY v.entered_at, v.dispatch_id LIMIT $3`, string(tenant), before, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []app.TransferOutcomeView
+	for rows.Next() {
+		v, err := scanOutcomeView(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func (s TransferRegister) Safeguard(ctx context.Context, tenant org.TenantID, at time.Time) (org.TransferSafeguard, bool, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {

@@ -138,6 +138,12 @@ type Directory interface {
 	Country(ctx context.Context, tenant doc.TenantID, party string) (string, error)
 	// Register reads the current year of ContactTransferRegister v1, with the keys a dispatch holds.
 	Register(ctx context.Context, tenant doc.TenantID, dispatch string) (doc.RegisterView, error)
+	// TransferOutcome reads ORG's latest outcome of a dispatch and its number (0: none); RecordTransferOutcome records
+	// one in ORG's register before DOC writes it (V2.159, 七之二 2), decided on that number (the recheck's N1):
+	// doc.ErrTransferNotReserved when ORG no longer holds the dispatch's reservation for SENT or UNKNOWN, doc.ErrConflict
+	// when another outcome was recorded meanwhile.
+	TransferOutcome(ctx context.Context, tenant doc.TenantID, dispatch string) (string, int, error)
+	RecordTransferOutcome(ctx context.Context, tenant doc.TenantID, actor, dispatch, outcome, command string, expected int, at time.Time) error
 	// Consents reads the current consent of a party's contacts in ORG's address book, by contact id, for the purpose
 	// DOCUMENTS with the actor's own authorization (ORG logs the read).
 	Consents(ctx context.Context, tenant doc.TenantID, actor, party string) (map[string]ORGConsent, error)
@@ -184,6 +190,8 @@ type DispatchStore interface {
 	Save(context.Context, *doc.Dispatch, int64) (int64, error)
 	List(ctx context.Context, tenant doc.TenantID, document doc.DocumentID) ([]*doc.Dispatch, error)
 	Provisions(ctx context.Context, tenant doc.TenantID, from, until time.Time) ([]*doc.Dispatch, error)
+	// Unknown lists the dispatches whose outcome is UNKNOWN, the last recorded before a time, oldest first (V2.159)
+	Unknown(ctx context.Context, tenant doc.TenantID, before time.Time, limit int) ([]*doc.Dispatch, error)
 }
 
 // Credit reads FIN's credit decision for the ordering parties of a house document's orders with the issuing legal

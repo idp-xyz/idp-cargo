@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -51,4 +52,13 @@ var (
 	ErrConflict            = errors.New("org: revision conflict")
 	ErrIdempotencyConflict = errors.New("org: command id reused with a different payload")
 	ErrRejected            = errors.New("org: rejected by business rules")
+)
+
+// The register's refusals the platform tells apart (V2.159): an outcome of a dispatch that reserved nothing, and the
+// release of a dispatch recorded SENT or UNKNOWN. Both are ErrRejected.
+var (
+	ErrDispatchNotReserved = fmt.Errorf("%w: ORG_DISPATCH_NOT_RESERVED", ErrRejected)
+	ErrDispatchTransferred = fmt.Errorf("%w: ORG_DISPATCH_TRANSFERRED", ErrRejected)
+	// ErrReservationReleased: SENT or UNKNOWN of a dispatch whose reservation was released (七之二 1)
+	ErrReservationReleased = fmt.Errorf("%w: ORG_RESERVATION_RELEASED", ErrRejected)
 )

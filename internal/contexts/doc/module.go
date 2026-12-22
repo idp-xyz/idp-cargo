@@ -64,6 +64,7 @@ var (
 	_ api.Commands                         = (*Module)(nil)
 	_ api.Queries                          = (*Module)(nil)
 	_ api.PendingQueries                   = (*Module)(nil)
+	_ api.DispatchFollowUp                 = (*Module)(nil)
 	_ api.TransportDocumentSnapshotQueries = (*Module)(nil)
 )
 
