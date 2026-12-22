@@ -83,7 +83,7 @@ func TestTheJobExpiresReservationsLeftUnsent(t *testing.T) {
 	reserved := orgapi.ContactTransferOutcome{Year: 2026, Held: true}
 	s := &settled{org: map[string]orgapi.ContactTransferOutcome{"D-PREP": reserved, "D-GONE": reserved, "D-MISSED": reserved,
 		"D-FAILED": {Year: 2026, Held: true, Outcome: "FAILED", OutcomeNo: 2}},
-		doc: map[string]string{"D-PREP": "PREPARED", "D-MISSED": "SENT", "D-FAILED": "FAILED"},
+		doc:  map[string]string{"D-PREP": "PREPARED", "D-MISSED": "SENT", "D-FAILED": "FAILED"},
 		held: []orgapi.ContactTransferOutcome{{DispatchID: "D-PREP"}, {DispatchID: "D-GONE"}, {DispatchID: "D-MISSED"}, {DispatchID: "D-FAILED", OutcomeNo: 2}}}
 	w := &CaseWorker{now: func() time.Time { return now }, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), transfers: s, dispatches: s}
 	w.expireTransfers(context.Background(), "T")

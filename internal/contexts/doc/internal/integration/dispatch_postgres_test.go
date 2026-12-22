@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
@@ -177,8 +178,30 @@ func TestDocumentDispatchOnPostgres(t *testing.T) {
 	if _, err = outcome("unknown-2", "DSP-2", api.DispatchUnknown, "", 1, 6); err != nil {
 		t.Fatal(err)
 	}
+	// V2.159 (验收标准_阶段8 七 3): the platform's list of the dispatches whose outcome is not known since before a time
+	unknown := func(before time.Time) []string {
+		t.Helper()
+		found, err := f.module.ListDispatchesOutcomeUnknown(ctx, api.ListDispatchesOutcomeUnknown{TenantID: f.tenant, Before: before})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, d := range found {
+			ids = append(ids, d.DispatchID)
+		}
+		return ids
+	}
+	if got := unknown(f.hours(6).Add(time.Minute)); !slices.Equal(got, []string{"DSP-2"}) {
+		t.Fatalf("not known since hour 6: %v", got)
+	}
+	if got := unknown(f.hours(6)); len(got) != 0 {
+		t.Fatalf("not known since before hour 6: %v", got)
+	}
 	if r, err = outcome("sent-2", "DSP-2", api.DispatchSent, "smtp:250 2.0.0 queued", 2, 7); err != nil || r.NewRevision != 3 {
 		t.Fatalf("sent: %+v %v", r, err)
+	}
+	if got := unknown(f.hours(48)); len(got) != 0 {
+		t.Fatalf("sent at last: %v", got)
 	}
 	if _, err = outcome("failed-2", "DSP-2", api.DispatchFailed, "bounce", 3, 8); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("an outcome after sent: %v", err)
