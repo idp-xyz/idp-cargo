@@ -58,6 +58,11 @@ type TransferStore interface {
 	// keys are in force and whose latest outcome is neither SENT nor UNKNOWN, oldest first.
 	OutcomeView(ctx context.Context, tenant org.TenantID, dispatch string) (TransferOutcomeView, error)
 	HeldBefore(ctx context.Context, tenant org.TenantID, before time.Time, limit int) ([]TransferOutcomeView, error)
+	// the three-year purge (V2.160): the oldest year holding a reservation entered three years ago or more (0: none),
+	// the purge of at most limit of them with its record, and the keys purged of a year so far
+	ExpiredYear(ctx context.Context, tenant org.TenantID) (int, error)
+	PurgeExpired(ctx context.Context, tenant org.TenantID, year, limit int) (int, error)
+	PurgedKeys(ctx context.Context, tenant org.TenantID, year int) (int64, error)
 }
 
 // The outcomes the register records of a dispatch (V2.159).
@@ -399,6 +404,7 @@ type TransferRegisterView struct {
 	State        org.TransferState
 	Safeguard    *org.TransferSafeguard
 	DispatchKeys []string
+	PurgedKeys   int64 // the keys of the year the three-year purge removed (V2.160)
 }
 
 // ReadTransferRegister answers GetContactTransferRegister in one snapshot.
@@ -427,6 +433,9 @@ func (h ReadTransferRegister) Handle(ctx context.Context, tenant org.TenantID, y
 			return err
 		}
 		if view.Persons, err = h.Store.Persons(txCtx, tenant, year); err != nil {
+			return err
+		}
+		if view.PurgedKeys, err = h.Store.PurgedKeys(txCtx, tenant, year); err != nil {
 			return err
 		}
 		s, inForce, err := h.Store.Safeguard(txCtx, tenant, now)
@@ -483,4 +492,45 @@ func (h ReadTransferOutcomes) HeldBefore(ctx context.Context, tenant org.TenantI
 		return err
 	})
 	return out, err
+}
+
+// PurgeTransferRegister is the platform's three-year purge of the register's contact keys (V2.160; 验收标准_阶段8 八):
+// in one transaction, the oldest year holding a reservation ORG entered three years ago or more, under that year's
+// lock: at most limit (500) of them deleted with the year's purge record, and the register moved on.
+type PurgeTransferRegister struct {
+	Tx    TxRunner
+	Store TransferStore
+}
+
+// Handle answers the year purged (0: nothing was due) and the keys.
+func (h PurgeTransferRegister) Handle(ctx context.Context, tenant org.TenantID, limit int) (int, int, error) {
+	if h.Tx == nil || h.Store == nil {
+		return 0, 0, ErrMissingDependency
+	}
+	if tenant == "" {
+		return 0, 0, ErrUnauthenticated
+	}
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	var year, keys int
+	err := h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		var err error
+		if year, err = h.Store.ExpiredYear(txCtx, tenant); err != nil || year == 0 {
+			return err
+		}
+		revision, err := h.Store.Lock(txCtx, tenant, year)
+		if err != nil {
+			return err
+		}
+		if keys, err = h.Store.PurgeExpired(txCtx, tenant, year, limit); err != nil || keys == 0 {
+			return err
+		}
+		_, err = h.Store.Advance(txCtx, tenant, year, revision)
+		return err
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return year, keys, nil
 }

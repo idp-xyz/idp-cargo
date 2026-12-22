@@ -45,6 +45,7 @@ var (
 	_ api.OrderPolicies          = (*Module)(nil)
 	_ api.OrderPartyCommands     = (*Module)(nil)
 	_ api.OrderPartyQueries      = (*Module)(nil)
+	_ api.ContactAccessPurge     = (*Module)(nil)
 	_ api.OrderContactRetention  = (*Module)(nil)
 	_ api.ContactAccessQueries   = (*Module)(nil)
 )

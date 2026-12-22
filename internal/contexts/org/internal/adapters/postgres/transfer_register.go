@@ -245,6 +245,73 @@ func (s TransferRegister) HeldBefore(ctx context.Context, tenant org.TenantID, b
 	return out, rows.Err()
 }
 
+// ExpiredYear answers the oldest year of the tenant holding a reservation ORG entered three years ago or more, on the
+// database's clock (V2.160); 0 when none.
+func (s TransferRegister) ExpiredYear(ctx context.Context, tenant org.TenantID) (int, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var year *int
+	if err = q.QueryRow(ctx, `SELECT min(year) FROM cargo_org.contact_transfer_reservation WHERE tenant_id=$1 AND entered_at < now() - interval '3 years'`,
+		string(tenant)).Scan(&year); err != nil || year == nil {
+		return 0, err
+	}
+	return *year, nil
+}
+
+// PurgeExpired deletes at most limit reservations of the year ORG entered three years ago or more, the oldest first,
+// after the year's purge record that names how many (V2.160); the caller holds the year's lock and moves it on.
+func (s TransferRegister) PurgeExpired(ctx context.Context, tenant org.TenantID, year, limit int) (int, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := q.Query(ctx, `SELECT dispatch_id, contact_key FROM cargo_org.contact_transfer_reservation WHERE tenant_id=$1 AND year=$2
+      AND entered_at < now() - interval '3 years' ORDER BY entered_at, dispatch_id, contact_key LIMIT $3`, string(tenant), year, limit)
+	if err != nil {
+		return 0, err
+	}
+	var dispatches, keys []string
+	for rows.Next() {
+		var d, k string
+		if err = rows.Scan(&d, &k); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		dispatches, keys = append(dispatches, d), append(keys, k)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil || len(keys) == 0 {
+		return 0, err
+	}
+	if _, err = q.Exec(ctx, `INSERT INTO cargo_org.contact_transfer_purge (tenant_id,year,purge_no,keys,purged_at)
+      VALUES ($1,$2,(SELECT coalesce(max(purge_no),0)+1 FROM cargo_org.contact_transfer_purge WHERE tenant_id=$1 AND year=$2),$3,now())`,
+		string(tenant), year, len(keys)); err != nil {
+		return 0, err
+	}
+	tag, err := q.Exec(ctx, `DELETE FROM cargo_org.contact_transfer_reservation r USING unnest($3::text[], $4::text[]) AS g(dispatch_id, contact_key)
+      WHERE r.tenant_id=$1 AND r.year=$2 AND r.dispatch_id=g.dispatch_id AND r.contact_key=g.contact_key`, string(tenant), year, dispatches, keys)
+	if err != nil {
+		return 0, err
+	}
+	if int(tag.RowsAffected()) != len(keys) {
+		return 0, fmt.Errorf("cargo_org: purged %d of %d keys of %d", tag.RowsAffected(), len(keys), year)
+	}
+	return len(keys), nil
+}
+
+// PurgedKeys answers the keys of a year the three-year purge removed (V2.160).
+func (s TransferRegister) PurgedKeys(ctx context.Context, tenant org.TenantID, year int) (int64, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var n int64
+	err = q.QueryRow(ctx, `SELECT coalesce(sum(keys),0) FROM cargo_org.contact_transfer_purge WHERE tenant_id=$1 AND year=$2`, string(tenant), year).Scan(&n)
+	return n, err
+}
+
 func (s TransferRegister) Safeguard(ctx context.Context, tenant org.TenantID, at time.Time) (org.TransferSafeguard, bool, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {

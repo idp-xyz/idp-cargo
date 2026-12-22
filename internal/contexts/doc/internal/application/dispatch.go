@@ -224,6 +224,9 @@ func (d Deps) DispatchCopy(ctx context.Context, s Scope, id string) ([]byte, *do
 		return nil, nil, err
 	}
 	st := x.State()
+	if x.Purged() {
+		return nil, nil, doc.ErrContactsPurged
+	}
 	if keys := x.CrossBorderKeys(); len(keys) > 0 {
 		register, err := d.Directory.Register(ctx, s.TenantID, id)
 		if err != nil {
@@ -345,6 +348,26 @@ func (r Reads) Dispatch(ctx context.Context, store DispatchStore, tenant doc.Ten
 }
 
 // Dispatches lists a document's dispatches.
+// PurgeContacts is the platform's three-year purge of the dispatches' contacts (V2.160), in one transaction, at most
+// limit dispatches (100).
+func (d Deps) PurgeContacts(ctx context.Context, tenant doc.TenantID, limit int) (int, int, error) {
+	if d.Tx == nil || d.Dispatches == nil {
+		return 0, 0, ErrMissingDependency
+	}
+	if tenant == "" {
+		return 0, 0, ErrUnauthenticated
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	var dispatches, contacts int
+	err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		dispatches, contacts, err = d.Dispatches.PurgeContacts(txCtx, tenant, limit)
+		return err
+	})
+	return dispatches, contacts, err
+}
+
 // Unknown answers the dispatches whose outcome is UNKNOWN, the last recorded before a time (V2.159), at most limit (100).
 func (r Reads) Unknown(ctx context.Context, store DispatchStore, tenant doc.TenantID, before time.Time, limit int) ([]*doc.Dispatch, error) {
 	if tenant == "" || before.IsZero() || store == nil {

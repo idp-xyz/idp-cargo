@@ -7,11 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
@@ -383,5 +385,94 @@ func TestDocumentDispatchOnPostgres(t *testing.T) {
 			t.Errorf("%s: %v (state %s), want %s %s", name, err, state, tc.state, tc.check)
 		}
 		t.Logf("%s refused: %v", name, err)
+	}
+	purgeDispatchContacts(t, f) // V2.160
+}
+
+// purgeDispatchContacts: 验收标准_阶段8_费用余下与后台作业.md 八 (V2.160). Nothing is purged before three years; the
+// database refuses a purge record of a younger dispatch, a contact deleted without its dispatch's purge, and a purge that
+// leaves some of them. DSP-1 and DSP-2 made four years old (as the migrator, past the triggers): a batch of one purges the
+// older's three contacts, which the dispatch then reports; no copy and no outcome after; the next batch the other.
+func purgeDispatchContacts(t *testing.T, f *fixture) {
+	t.Helper()
+	ctx := context.Background()
+	purge := func(limit int) api.PurgeResult {
+		t.Helper()
+		r, err := f.module.PurgeDispatchContacts(ctx, api.PurgeDispatchContacts{TenantID: f.tenant, Limit: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := purge(10); r != (api.PurgeResult{}) {
+		t.Fatalf("purged before three years: %+v", r)
+	}
+	raw := func(name, check string, statements ...string) {
+		t.Helper()
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			for _, sql := range statements {
+				if _, err := e.Exec(ctx, sql, f.tenant); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		var pgErr *pgconn.PgError
+		code := check == "" || check == "42501" // a code, not a constraint: "" the trigger's 23001
+		if !errors.As(err, &pgErr) || (!code && pgErr.ConstraintName != check) || (check == "" && pgErr.Code != "23001") || (check == "42501" && pgErr.Code != check) {
+			t.Errorf("%s: %v, want %s", name, err, check)
+		}
+	}
+	const record = `INSERT INTO cargo_doc.dispatch_contacts_purge (tenant_id,dispatch_id,contacts,purged_at) VALUES ($1,'DSP-1',0,now())`
+	raw("a purge of a dispatch entered today", "dispatch_contacts_purge_due", record)
+	raw("a contact deleted without its purge", "", `DELETE FROM cargo_doc.dispatch_contact WHERE tenant_id=$1 AND dispatch_id='DSP-1'`)
+	dsn := os.Getenv("IDP_CARGO_MIGRATOR_DSN")
+	if dsn == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("IDP_CARGO_MIGRATOR_DSN required in CI; skipping forbidden")
+		}
+		t.Log("IDP_CARGO_MIGRATOR_DSN not set: the purge of dispatches four years old is not tried")
+		return
+	}
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err == nil {
+		_, err = tx.Exec(ctx, `UPDATE cargo_doc.document_dispatch SET entered_at = entered_at - interval '4 years' - CASE dispatch_id WHEN 'DSP-1' THEN interval '1 day'
+            ELSE interval '0' END WHERE tenant_id=$1 AND dispatch_id IN ('DSP-1','DSP-2')`, f.tenant)
+	}
+	if err = errors.Join(err, tx.Commit(ctx)); err != nil {
+		t.Fatalf("dispatches four years old: %v", err)
+	}
+	raw("a purge leaving a contact", "dispatch_contacts_purged", record,
+		`DELETE FROM cargo_doc.dispatch_contact WHERE tenant_id=$1 AND dispatch_id='DSP-1' AND contact_no=1`)
+	if r := purge(1); r != (api.PurgeResult{Subjects: 1, Rows: 3}) {
+		t.Fatalf("the oldest dispatch's contacts: %+v", r)
+	}
+	d, err := f.module.GetDispatch(ctx, api.GetDispatch{TenantID: f.tenant, DispatchID: "DSP-1"})
+	if err != nil || d.ContactsPurgedAt == nil || d.ContactsPurged != 3 || len(d.Contacts) != 0 || len(d.CrossBorderKeys) != 0 || d.CopySHA256 == "" {
+		t.Fatalf("DSP-1 after the purge: %+v %v", d, err)
+	}
+	if _, err = f.module.GetDispatchCopy(ctx, api.GetDispatchCopy{TenantID: f.tenant, ActorID: "doc-1", DispatchID: "DSP-1"}); !errors.Is(err, api.ErrRejected) ||
+		!strings.Contains(err.Error(), "DOC_CONTACTS_PURGED") {
+		t.Fatalf("a copy after the purge: %v", err)
+	}
+	if _, err = f.module.RecordDispatchOutcome(ctx, api.RecordDispatchOutcome{CommandID: "late-outcome", TenantID: f.tenant, ActorID: "doc-1", DispatchID: "DSP-1",
+		ExpectedRevision: d.Revision, Outcome: api.DispatchFailed, Reference: "bounce", OccurredAt: time.Now()}); !errors.Is(err, api.ErrRejected) ||
+		!strings.Contains(err.Error(), "DOC_CONTACTS_PURGED") {
+		t.Fatalf("an outcome after the purge: %v", err)
+	}
+	raw("a purge record changed (no grant)", "42501", `UPDATE cargo_doc.dispatch_contacts_purge SET contacts=9 WHERE tenant_id=$1 AND dispatch_id='DSP-1'`)
+	if r := purge(10); r.Subjects != 1 || r.Rows == 0 {
+		t.Fatalf("the other: %+v", r)
+	}
+	if r := purge(10); r != (api.PurgeResult{}) {
+		t.Fatalf("nothing left: %+v", r)
 	}
 }

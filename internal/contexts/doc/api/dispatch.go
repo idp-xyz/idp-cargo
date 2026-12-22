@@ -225,6 +225,27 @@ type DocumentDispatch struct {
 	Contacts        []DispatchContact
 	CrossBorderKeys []string
 	Outcomes        []DispatchOutcome
+	// the three-year purge of its contacts (V2.160): Contacts and CrossBorderKeys are then empty
+	ContactsPurgedAt *time.Time `json:",omitempty"`
+	ContactsPurged   int        `json:",omitempty"`
+}
+
+// PurgeDispatchContacts is the platform's (V2.160; not a route): the contacts of at most Limit (100) dispatches DOC
+// entered three years ago or more are purged, the oldest first.
+type PurgeDispatchContacts struct {
+	TenantID string
+	Limit    int
+}
+
+// PurgeResult says what a purge removed: the subjects whose personal data went, and the rows.
+type PurgeResult struct {
+	Subjects int
+	Rows     int
+}
+
+// DispatchPurge is the platform's three-year purge of DOC's personal data (V2.160).
+type DispatchPurge interface {
+	PurgeDispatchContacts(ctx context.Context, q PurgeDispatchContacts) (PurgeResult, error)
 }
 
 // DispatchCopy is a dispatch's copy.

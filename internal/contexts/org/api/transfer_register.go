@@ -136,6 +136,26 @@ type ContactTransferRegister struct {
 	State        string
 	Safeguard    *TransferSafeguard
 	DispatchKeys []string
+	PurgedKeys   int64 `json:",omitempty"` // the year's keys the three-year purge removed (V2.160)
+}
+
+// PurgePersonalData is the platform's three-year purge (V2.160; 验收标准_阶段8 八; not a route): at most Limit rows
+// recorded, or entered, three years ago or more, on the database's clock.
+type PurgePersonalData struct {
+	TenantID string
+	Limit    int
+}
+
+// RegisterPurge says what a purge of the register removed: the year (0: nothing was due) and its keys.
+type RegisterPurge struct {
+	Year int
+	Keys int
+}
+
+// PersonalDataPurge is ORG's part of the purge (V2.160): the reads of contacts logged, and the register's contact keys.
+type PersonalDataPurge interface {
+	PurgeContactAccessLog(ctx context.Context, q PurgePersonalData) (int, error)
+	PurgeTransferRegister(ctx context.Context, q PurgePersonalData) (RegisterPurge, error)
 }
 
 type ContactTransferRegisterCommands interface {

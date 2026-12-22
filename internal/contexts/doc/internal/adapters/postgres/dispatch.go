@@ -53,6 +53,10 @@ func dispatchChild(table, order string) string {
 		` c WHERE c.tenant_id=x.tenant_id AND c.dispatch_id=x.dispatch_id)`
 }
 
+// dispatchPurge is the dispatch's three-year purge of its contacts (V2.160): when, how many.
+const dispatchPurge = `(SELECT p.purged_at FROM cargo_doc.dispatch_contacts_purge p WHERE p.tenant_id=x.tenant_id AND p.dispatch_id=x.dispatch_id),
+  (SELECT p.contacts FROM cargo_doc.dispatch_contacts_purge p WHERE p.tenant_id=x.tenant_id AND p.dispatch_id=x.dispatch_id)`
+
 const dispatchColumns = `x.dispatch_id,x.document_id,x.version_no,x.kind,x.version_status,x.recipient_party_id,x.recipient_country,x.recipient_role,
   x.ordering_party_id,x.channel,x.copy_sha256,x.template,x.register_year,x.register_state,x.prepared_by,x.prepared_at,x.entered_at,x.revision,`
 
@@ -62,9 +66,14 @@ func scanDispatch(row pgx.Row, tenant doc.TenantID) (*doc.Dispatch, int64, error
 	var ordering *string
 	var revision int64
 	var contacts, outcomes []byte
+	var purgedAt *time.Time
+	var purged *int
 	err := row.Scan(&st.DispatchID, &document, &st.Version, &kind, &st.VersionStatus, &st.Recipient.PartyID, &st.Recipient.Country, &st.Recipient.Role,
 		&ordering, &st.Channel, &st.CopySHA256, &st.Template, &st.RegisterYear, &st.RegisterState, &st.PreparedBy, &st.PreparedAt, &st.EnteredAt,
-		&revision, &contacts, &outcomes)
+		&revision, &contacts, &outcomes, &purgedAt, &purged)
+	if purgedAt != nil && purged != nil {
+		st.ContactsPurgedAt, st.ContactsPurged = purgedAt.UTC(), *purged
+	}
 	if err != nil {
 		return nil, 0, err
 	}
@@ -97,7 +106,7 @@ func scanDispatch(row pgx.Row, tenant doc.TenantID) (*doc.Dispatch, int64, error
 
 // readDispatches reads dispatches with their contacts and outcomes in one statement, one snapshot.
 func readDispatches(ctx context.Context, q bentopg.Querier, tenant doc.TenantID, where string, args ...any) ([]*doc.Dispatch, []int64, error) {
-	rows, err := q.Query(ctx, `SELECT `+dispatchColumns+dispatchChild("dispatch_contact", "contact_no")+`,`+dispatchChild("dispatch_outcome", "outcome_no")+`
+	rows, err := q.Query(ctx, `SELECT `+dispatchColumns+dispatchChild("dispatch_contact", "contact_no")+`,`+dispatchChild("dispatch_outcome", "outcome_no")+`,`+dispatchPurge+`
       FROM cargo_doc.document_dispatch x WHERE x.tenant_id=$1 AND `+where+` ORDER BY x.prepared_at, x.dispatch_id`, append([]any{string(tenant)}, args...)...)
 	if err != nil {
 		return nil, nil, err
@@ -239,6 +248,43 @@ func (s DispatchStore) Unknown(ctx context.Context, tenant doc.TenantID, before 
           WHERE o.tenant_id=d.tenant_id AND o.dispatch_id=d.dispatch_id) < $2
         ORDER BY d.prepared_at, d.dispatch_id LIMIT $3)`, before, limit)
 	return out, err
+}
+
+// PurgeContacts purges the contacts of at most limit dispatches DOC entered three years ago or more, the oldest first
+// (V2.160): the purge records first, which the database stamps and counts, then the contact rows, in the caller's
+// transaction. It answers the dispatches and the contacts purged.
+func (s DispatchStore) PurgeContacts(ctx context.Context, tenant doc.TenantID, limit int) (int, int, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	rows, err := q.Query(ctx, `INSERT INTO cargo_doc.dispatch_contacts_purge (tenant_id,dispatch_id,contacts,purged_at)
+      SELECT x.tenant_id, x.dispatch_id, 0, now() FROM cargo_doc.document_dispatch x WHERE x.tenant_id=$1 AND x.entered_at < now() - interval '3 years'
+        AND NOT EXISTS (SELECT 1 FROM cargo_doc.dispatch_contacts_purge p WHERE p.tenant_id=x.tenant_id AND p.dispatch_id=x.dispatch_id)
+        ORDER BY x.entered_at, x.dispatch_id LIMIT $2
+      RETURNING dispatch_id, contacts`, string(tenant), limit)
+	if err != nil {
+		return 0, 0, err
+	}
+	var ids []string
+	contacts := 0
+	for rows.Next() {
+		var id string
+		var n int
+		if err = rows.Scan(&id, &n); err != nil {
+			rows.Close()
+			return 0, 0, err
+		}
+		ids, contacts = append(ids, id), contacts+n
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil || len(ids) == 0 {
+		return 0, 0, err
+	}
+	if _, err = q.Exec(ctx, `DELETE FROM cargo_doc.dispatch_contact WHERE tenant_id=$1 AND dispatch_id = ANY($2)`, string(tenant), ids); err != nil {
+		return 0, 0, err
+	}
+	return len(ids), contacts, nil
 }
 
 // Provisions lists the dispatches prepared in [from, until).

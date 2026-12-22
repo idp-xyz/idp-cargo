@@ -19,6 +19,7 @@ var (
 	ErrTransferBlocked     = errors.New("doc: DOC_TRANSFER_BLOCKED: the tenant's register of persons whose contacts went abroad this year is blocked; a standard contract or certification lifts it")
 	ErrTransferNotReserved = errors.New("doc: DOC_TRANSFER_NOT_RESERVED: ORG's register does not hold the dispatch's cross-border contacts; the API client reserves them before sending")
 	ErrInvalidDispatch     = errors.New("doc: invalid dispatch")
+	ErrContactsPurged      = errors.New("doc: DOC_CONTACTS_PURGED: the dispatch's contacts were purged three years after it (V2.160): no copy is made and no outcome recorded")
 	ErrCopyChanged         = errors.New("doc: DOC_COPY_CHANGED: the copy can no longer be made as recorded: a contact on it changed, lost its consent or was erased since")
 )
 
@@ -250,6 +251,9 @@ type DispatchState struct {
 	PreparedAt    time.Time
 	EnteredAt     time.Time
 	Outcomes      []Outcome
+	// the three-year purge of its contacts (V2.160): when, and how many; zero when not purged
+	ContactsPurgedAt time.Time
+	ContactsPurged   int
 }
 
 // Dispatch is the aggregate root (DocumentDispatch).
@@ -332,6 +336,9 @@ func (x *Dispatch) Current() string {
 // cross-border contacts (reserved lists the keys ORG reports for the dispatch), FAILED with its evidence. PREPARED
 // and UNKNOWN take an outcome; SENT and FAILED are final.
 func (x *Dispatch) RecordOutcome(outcome, reference string, reserved []string, by string, at time.Time) error {
+	if x.Purged() {
+		return ErrContactsPurged
+	}
 	switch x.Current() {
 	case DispatchPrepared:
 	case DispatchUnknown:
@@ -425,3 +432,6 @@ func (x *Dispatch) Pending() []Event { return append([]Event(nil), x.pending...)
 
 // Acknowledge is permitted only after the transaction holding the dispatch and its Outbox events commits.
 func (x *Dispatch) Acknowledge() { x.pending, x.outcomes = nil, len(x.state.Outcomes) }
+
+// Purged reports whether the dispatch's contacts were purged (V2.160).
+func (x *Dispatch) Purged() bool { return !x.state.ContactsPurgedAt.IsZero() }

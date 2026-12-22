@@ -126,5 +126,18 @@ func dispatchView(x *domain.Dispatch, revision int64) api.DocumentDispatch {
 		out.Outcomes = append(out.Outcomes, api.DispatchOutcome{No: o.No, Outcome: o.Outcome, Reference: o.Reference, RecordedBy: o.By, RecordedAt: o.At,
 			EnteredAt: o.EnteredAt})
 	}
+	if x.Purged() {
+		at := st.ContactsPurgedAt
+		out.ContactsPurgedAt, out.ContactsPurged = &at, st.ContactsPurged
+	}
 	return out
+}
+
+// PurgeDispatchContacts is the platform's (V2.160).
+func (m *Module) PurgeDispatchContacts(ctx context.Context, q api.PurgeDispatchContacts) (api.PurgeResult, error) {
+	dispatches, contacts, err := m.deps(q.TenantID, "").PurgeContacts(ctx, domain.TenantID(q.TenantID), q.Limit)
+	if err != nil {
+		return api.PurgeResult{}, classify(err)
+	}
+	return api.PurgeResult{Subjects: dispatches, Rows: contacts}, nil
 }

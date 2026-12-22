@@ -192,6 +192,8 @@ type DispatchStore interface {
 	Provisions(ctx context.Context, tenant doc.TenantID, from, until time.Time) ([]*doc.Dispatch, error)
 	// Unknown lists the dispatches whose outcome is UNKNOWN, the last recorded before a time, oldest first (V2.159)
 	Unknown(ctx context.Context, tenant doc.TenantID, before time.Time, limit int) ([]*doc.Dispatch, error)
+	// PurgeContacts purges the contacts of at most limit dispatches entered three years ago or more (V2.160)
+	PurgeContacts(ctx context.Context, tenant doc.TenantID, limit int) (dispatches, contacts int, err error)
 }
 
 // Credit reads FIN's credit decision for the ordering parties of a house document's orders with the issuing legal
