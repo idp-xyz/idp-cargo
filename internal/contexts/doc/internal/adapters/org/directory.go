@@ -23,6 +23,8 @@ type ORG interface {
 	orgapi.AddressBookQueries
 	orgapi.PartyIdentityQueries
 	orgapi.ContactTransferRegisterQueries
+	// RecordContactTransferOutcome, DOC's outcome told synchronously (V2.159, 七之二 2)
+	RecordContactTransferOutcome(ctx context.Context, cmd orgapi.RecordContactTransferOutcome) (orgapi.TransferReceipt, error)
 }
 
 // Directory reads ORG. Call it outside DOC's transactions.
@@ -55,6 +57,24 @@ func (d Directory) Country(ctx context.Context, tenant doc.TenantID, party strin
 		return "", fmt.Errorf("%w: party %s has no registration country", app.ErrUnknownSource, party)
 	}
 	return got.CountryCode, nil
+}
+
+// RecordTransferOutcome records the outcome in ORG under DOC's command id: ORG refuses SENT and UNKNOWN once the
+// reservation is released, which DOC refuses too; a FAILED dispatch never reserved has nothing to release.
+func (d Directory) RecordTransferOutcome(ctx context.Context, tenant doc.TenantID, actor, dispatch, outcome, command string, at time.Time) error {
+	_, err := d.ORG.RecordContactTransferOutcome(ctx, orgapi.RecordContactTransferOutcome{CommandID: "doc:" + command, TenantID: string(tenant), ActorID: actor,
+		DispatchID: dispatch, Outcome: outcome, OccurredAt: at})
+	switch {
+	case err == nil, errors.Is(err, orgapi.ErrIdempotencyConflict):
+		return nil
+	case errors.Is(err, orgapi.ErrDispatchNotReserved) && outcome == doc.DispatchFailed:
+		return nil
+	case errors.Is(err, orgapi.ErrDispatchNotReserved), errors.Is(err, orgapi.ErrReservationReleased):
+		return fmt.Errorf("%w: %v", doc.ErrTransferNotReserved, err.Error())
+	case errors.Is(err, orgapi.ErrRejected):
+		return fmt.Errorf("%w: ORG: %v", doc.ErrInvalidDispatch, err.Error())
+	}
+	return err
 }
 
 func (d Directory) Register(ctx context.Context, tenant doc.TenantID, dispatch string) (doc.RegisterView, error) {

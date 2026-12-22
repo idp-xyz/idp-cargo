@@ -59,4 +59,6 @@ var (
 var (
 	ErrDispatchNotReserved = fmt.Errorf("%w: ORG_DISPATCH_NOT_RESERVED", ErrRejected)
 	ErrDispatchTransferred = fmt.Errorf("%w: ORG_DISPATCH_TRANSFERRED", ErrRejected)
+	// ErrReservationReleased: SENT or UNKNOWN of a dispatch whose reservation was released (七之二 1)
+	ErrReservationReleased = fmt.Errorf("%w: ORG_RESERVATION_RELEASED", ErrRejected)
 )

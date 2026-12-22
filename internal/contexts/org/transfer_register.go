@@ -49,7 +49,8 @@ func (m *Module) ReleaseContactTransfers(ctx context.Context, cmd api.ReleaseCon
 // RecordContactTransferOutcome is the platform's (V2.159): the worker records DOC's outcome of a dispatch.
 func (m *Module) RecordContactTransferOutcome(ctx context.Context, cmd api.RecordContactTransferOutcome) (api.TransferReceipt, error) {
 	return m.transfer(ctx, cmd.TenantID, cmd.CommandID, application.TransferCommand{CommandID: cmd.CommandID, Scope: bookScope(cmd.TenantID, cmd.ActorID),
-		Action: application.ActionRecordTransferOutcome, DispatchID: cmd.DispatchID, Outcome: cmd.Outcome, OccurredAt: stamp(cmd.OccurredAt)})
+		Action: application.ActionRecordTransferOutcome, DispatchID: cmd.DispatchID, Outcome: cmd.Outcome, ExpectedOutcomeNo: cmd.ExpectedOutcomeNo,
+		OccurredAt: stamp(cmd.OccurredAt)})
 }
 
 func outcomeView(v application.TransferOutcomeView) api.ContactTransferOutcome {

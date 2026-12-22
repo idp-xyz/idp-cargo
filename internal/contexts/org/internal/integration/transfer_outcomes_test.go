@@ -96,6 +96,38 @@ func TestTransferOutcomesOnPostgres(t *testing.T) {
 	if r, err = record("o-7", "D-HELD", api.TransferExpired); err != nil || r.Persons != 1 {
 		t.Fatalf("EXPIRED releases what only it held (d; a stays with D-SENT): %+v %v", r, err)
 	}
+	// 七之二 1: the outcomes follow each other; SENT and UNKNOWN only while the reservation is held; the caller's number
+	for name, c := range map[string]struct{ dispatch, outcome string }{
+		"FAILED after SENT":      {"D-SENT", api.TransferFailed},
+		"EXPIRED after SENT":     {"D-SENT", api.TransferExpired},
+		"SENT after FAILED":      {"D-UNK", api.TransferSent},
+		"SENT after EXPIRED":     {"D-HELD", api.TransferSent},
+		"SENT of a released one": {"D-FAIL", api.TransferSent},
+	} {
+		if _, err = record("o-x-"+name, c.dispatch, c.outcome); !errors.Is(err, api.ErrRejected) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err = record("o-8", "D-HELD", api.TransferFailed); err != nil {
+		t.Fatalf("FAILED after EXPIRED: %v", err)
+	}
+	reserve("D-LATE", "ORG:p:e")
+	if err = release("D-LATE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = record("o-9", "D-LATE", api.TransferUnknown); !errors.Is(err, api.ErrReservationReleased) {
+		t.Fatalf("UNKNOWN after the client released: %v", err)
+	}
+	reserve("D-RACE", "ORG:p:f")
+	stale := 0
+	if _, err = record("o-10", "D-RACE", api.TransferUnknown); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = module.RecordContactTransferOutcome(ctx, api.RecordContactTransferOutcome{CommandID: "o-11", TenantID: string(tenant), ActorID: "test-approved",
+		DispatchID: "D-RACE", Outcome: api.TransferFailed, ExpectedOutcomeNo: &stale, OccurredAt: now}); !errors.Is(err, api.ErrConflict) {
+		t.Fatalf("an outcome decided on no outcome, after UNKNOWN: %v", err)
+	}
+	reserve("D-RAW", "ORG:p:g")
 
 	constraint := func(err error) string {
 		var pg *pgconn.PgError
@@ -112,9 +144,17 @@ func TestTransferOutcomesOnPostgres(t *testing.T) {
 		"an outcome dated before the last": {`INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
             VALUES ($T,'D-SENT',2,'FAILED','sql',now() - interval '1 day',now())`, "23514 contact_transfer_outcome_next"},
 		"an outcome of no dispatch": {`INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
-            VALUES ($T,'D-NONE',1,'SENT','sql',now(),now())`, "23503 contact_transfer_outcome_tenant_id_dispatch_id_fkey"},
+            VALUES ($T,'D-NONE',1,'FAILED','sql',now(),now())`, "23503 contact_transfer_outcome_tenant_id_dispatch_id_fkey"},
 		"an outcome not known": {`INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
-            VALUES ($T,'D-SENT',2,'LOST','sql',now(),now())`, "23514 contact_transfer_outcome_outcome_check"},
+            VALUES ($T,'D-RAW',1,'LOST','sql',now(),now())`, "23514 contact_transfer_outcome_outcome_check"},
+		"FAILED after SENT, the register moved on": {`UPDATE cargo_org.contact_transfer_register SET revision=revision+1 WHERE tenant_id=$T;
+            INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
+            VALUES ($T,'D-SENT',2,'FAILED','sql',now(),now())`, "23514 contact_transfer_outcome_follows"},
+		"SENT of a released reservation": {`UPDATE cargo_org.contact_transfer_register SET revision=revision+1 WHERE tenant_id=$T;
+            INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
+            VALUES ($T,'D-LATE',1,'SENT','sql',now(),now())`, "23514 contact_transfer_outcome_follows"},
+		"an outcome outside the lock": {`INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
+            VALUES ($T,'D-RAW',1,'SENT','sql',now(),now())`, "23514 contact_transfer_outcome_under_lock"},
 		"a release after SENT": {`UPDATE cargo_org.contact_transfer_register SET revision=revision+1 WHERE tenant_id=$T;
             UPDATE cargo_org.contact_transfer_reservation SET released_by='sql',released_at=now(),release_entered_at=now()
             WHERE tenant_id=$T AND dispatch_id='D-SENT'`, "23514 contact_transfer_release_locked"},

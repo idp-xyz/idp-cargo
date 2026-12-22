@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -75,7 +76,23 @@ var TransferOutcomes = []string{TransferSent, TransferUnknown, TransferFailed, T
 var (
 	ErrNeverReserved     = fmt.Errorf("%w: never reserved", org.ErrInvalidTransfer)
 	ErrTransferredAbroad = fmt.Errorf("%w: transferred abroad", org.ErrInvalidTransfer)
+	// ErrReservationReleased refuses SENT or UNKNOWN of a dispatch whose reservation was released (七之二 1)
+	ErrReservationReleased = fmt.Errorf("%w: reservation released", org.ErrInvalidTransfer)
 )
+
+// outcomeFollows reports whether an outcome may follow the latest (七之二 1): after UNKNOWN only SENT or FAILED, after
+// EXPIRED only FAILED, nothing after SENT or FAILED.
+func outcomeFollows(latest, next string) bool {
+	switch latest {
+	case "":
+		return true
+	case TransferUnknown:
+		return next == TransferSent || next == TransferFailed
+	case TransferExpired:
+		return next == TransferFailed
+	}
+	return false
+}
 
 // TransferOutcomeView is what the register holds of a dispatch (V2.159): the year it reserved in (0: never), when ORG
 // entered the reservation, whether its keys are in force, and its latest outcome.
@@ -97,7 +114,9 @@ type TransferCommand struct {
 	Keys       []string               `json:",omitempty"`
 	Safeguard  *org.TransferSafeguard `json:",omitempty"`
 	Outcome    string                 `json:",omitempty"` // RecordContactTransferOutcome (V2.159)
-	OccurredAt time.Time
+	// ExpectedOutcomeNo is the latest outcome number the caller decided on; nil: whichever (七之二 1)
+	ExpectedOutcomeNo *int `json:",omitempty"`
+	OccurredAt        time.Time
 }
 
 // TransferResult is what a register command did: the year, the persons counted after it and the state.
@@ -198,9 +217,23 @@ func (h MaintainTransferRegister) Handle(ctx context.Context, c TransferCommand)
 			if err != nil {
 				return err
 			}
-			_, last, err := h.Store.LatestOutcome(txCtx, c.Scope.TenantID, c.DispatchID)
+			latest, last, err := h.Store.LatestOutcome(txCtx, c.Scope.TenantID, c.DispatchID)
 			if err != nil {
 				return err
+			}
+			if c.ExpectedOutcomeNo != nil && *c.ExpectedOutcomeNo != last {
+				return fmt.Errorf("%w: dispatch %s has outcome %d, not %d", org.ErrConflict, c.DispatchID, last, *c.ExpectedOutcomeNo)
+			}
+			if !outcomeFollows(latest, c.Outcome) {
+				return fmt.Errorf("%w: %s does not follow %s for dispatch %s", org.ErrInvalidTransfer, c.Outcome, cmp.Or(latest, "no outcome"), c.DispatchID)
+			}
+			if c.Outcome == TransferSent || c.Outcome == TransferUnknown {
+				if _, held, err := h.Store.DispatchKeys(txCtx, c.Scope.TenantID, c.DispatchID); err != nil {
+					return err
+				} else if len(held) == 0 {
+					return fmt.Errorf("%w: dispatch %s was recorded %s after its reservation was released: its persons are not counted", ErrReservationReleased,
+						c.DispatchID, c.Outcome)
+				}
 			}
 			if err = h.Store.InsertOutcome(txCtx, c.Scope.TenantID, c.DispatchID, last+1, c.Outcome, c.Scope.ActorID, at, entered); err != nil {
 				return err
@@ -222,14 +255,15 @@ func (h MaintainTransferRegister) Handle(ctx context.Context, c TransferCommand)
 					if persons, err = h.Store.Persons(txCtx, c.Scope.TenantID, year); err != nil {
 						return err
 					}
-					if revision, err = h.Store.Advance(txCtx, c.Scope.TenantID, year, revision); err != nil {
-						return err
-					}
 					if err = h.Outbox.EnqueueORGEvent(txCtx, org.Event{Type: eventTransfersReleased, At: at, TenantID: c.Scope.TenantID, EntryID: subject,
-						SubjectID: registerSubject + strconv.Itoa(year), EntryVersion: persons, Revision: revision}); err != nil {
+						SubjectID: registerSubject + strconv.Itoa(year), EntryVersion: persons, Revision: revision + 1}); err != nil {
 						return err
 					}
 				}
+			}
+			// every outcome moves the year's register on, under its lock (七之二 3)
+			if revision, err = h.Store.Advance(txCtx, c.Scope.TenantID, year, revision); err != nil {
+				return err
 			}
 			state := h.Thresholds.State(persons, inForce)
 			event.Type, event.SubjectID, event.EntryVersion, event.Revision = eventOutcomeRecorded, registerSubject+strconv.Itoa(year), int64(last+1), revision

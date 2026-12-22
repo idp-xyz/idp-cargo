@@ -159,6 +159,8 @@ func classify(err error) error {
 		kind = api.ErrDispatchNotReserved
 	case errors.Is(err, application.ErrTransferredAbroad):
 		kind = api.ErrDispatchTransferred
+	case errors.Is(err, application.ErrReservationReleased):
+		kind = api.ErrReservationReleased
 	case errors.Is(err, application.ErrUnauthenticated):
 		kind = api.ErrUnauthenticated
 	case errors.Is(err, application.ErrUnauthorized), errors.Is(err, domain.ErrCrossTenant), errors.Is(err, bento.ErrTenantScopeConflict):

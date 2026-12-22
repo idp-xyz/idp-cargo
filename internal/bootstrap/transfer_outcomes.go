@@ -74,15 +74,22 @@ func settleTransfer(ctx context.Context, doc transferDOC, org transferORG, tenan
 	if (outcome == orgapi.TransferExpired && (!expire || !held.Held)) || outcome == held.Outcome {
 		return nil
 	}
+	// decided on ORG's latest outcome: another recorded meanwhile wins (七之二 1). ORG refusing SENT or UNKNOWN of a
+	// reservation released is not ignored: the persons went abroad uncounted, the documents team's to-do says so
+	expected := held.OutcomeNo
 	_, err = org.RecordContactTransferOutcome(ctx, orgapi.RecordContactTransferOutcome{CommandID: command, TenantID: tenant, ActorID: WorkerActor,
-		DispatchID: dispatch, Outcome: outcome, OccurredAt: now().UTC().Truncate(time.Microsecond)})
-	return ignore(err, orgapi.ErrIdempotencyConflict, orgapi.ErrDispatchNotReserved)
+		DispatchID: dispatch, Outcome: outcome, ExpectedOutcomeNo: &expected, OccurredAt: now().UTC().Truncate(time.Microsecond)})
+	return ignore(err, orgapi.ErrIdempotencyConflict, orgapi.ErrDispatchNotReserved, orgapi.ErrConflict)
 }
 
-// expireTransfers is the schedule's job (七 3): the dispatches ORG entered 30 days ago or more that still hold their
-// keys without being recorded SENT or UNKNOWN, at most transfersPerRound a round, each settled from DOC's state.
+// expireTransfers is the schedule's job (七 3), once a day for each tenant (七之二 4): the dispatches ORG entered 30 days
+// ago or more that still hold their keys without being recorded SENT or UNKNOWN, at most transfersPerRound a round, each
+// settled from DOC's state. A round that read a full page runs again at the next check.
 func (w *CaseWorker) expireTransfers(ctx context.Context, tenant string) {
 	if w.transfers == nil || w.dispatches == nil {
+		return
+	}
+	if last, ok := w.expired[tenant]; ok && w.now().Sub(last) < 24*time.Hour {
 		return
 	}
 	actor := w.as(ctx, tenant)
@@ -100,6 +107,12 @@ func (w *CaseWorker) expireTransfers(ctx context.Context, tenant string) {
 		if err := settleTransfer(actor, w.dispatches, w.transfers, tenant, h.DispatchID, command, true, w.now); err != nil {
 			w.logger.Error("transfers: a reservation was not settled; the next round tries again", "tenant", tenant, "dispatch", h.DispatchID, "error", err)
 		}
+	}
+	if len(held) < transfersPerRound {
+		if w.expired == nil {
+			w.expired = map[string]time.Time{}
+		}
+		w.expired[tenant] = w.now()
 	}
 }
 

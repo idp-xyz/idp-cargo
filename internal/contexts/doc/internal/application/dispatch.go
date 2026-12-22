@@ -268,7 +268,9 @@ func (d Deps) DispatchCopy(ctx context.Context, s Scope, id string) ([]byte, *do
 }
 
 // RecordOutcome records a dispatch's outcome; SENT and UNKNOWN read ORG's register first (T3) to check it holds the
-// dispatch's cross-border contacts.
+// dispatch's cross-border contacts. A dispatch carrying contacts abroad has its outcome recorded in ORG before DOC writes
+// it (V2.159, 七之二 2), once DOC's own checks pass on the dispatch as it stands: a reservation released meanwhile is
+// refused there, and an ORG that recorded what DOC then fails to write over-counts, the safe side.
 func (d Deps) RecordOutcome(ctx context.Context, c Command, outcome, reference string) (Receipt, error) {
 	if d.Dispatches == nil || d.Directory == nil {
 		return Receipt{}, ErrMissingDependency
@@ -284,6 +286,25 @@ func (d Deps) RecordOutcome(ctx context.Context, c Command, outcome, reference s
 			return Receipt{}, err
 		}
 		reserved = register.DispatchKeys
+	}
+	var now *doc.Dispatch
+	var revision int64
+	if err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		now, revision, err = d.Dispatches.Read(txCtx, c.Scope.TenantID, c.Subject)
+		return err
+	}); err != nil {
+		return Receipt{}, err
+	}
+	if revision != c.ExpectedRevision {
+		return Receipt{}, doc.ErrConflict
+	}
+	if len(now.CrossBorderKeys()) > 0 {
+		if err = now.RecordOutcome(outcome, reference, reserved, c.Scope.ActorID, c.OccurredAt); err != nil {
+			return Receipt{}, err
+		}
+		if err = d.Directory.RecordTransferOutcome(ctx, c.Scope.TenantID, c.Scope.ActorID, c.Subject, outcome, c.CommandID, c.OccurredAt); err != nil {
+			return Receipt{}, err
+		}
 	}
 	return d.write(ctx, c, hash, "DocumentDispatch", func(txCtx context.Context) (Receipt, aggregate, error) {
 		x, revision, err := d.Dispatches.Load(txCtx, c.Scope.TenantID, c.Subject)

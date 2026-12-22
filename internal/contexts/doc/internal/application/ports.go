@@ -138,6 +138,9 @@ type Directory interface {
 	Country(ctx context.Context, tenant doc.TenantID, party string) (string, error)
 	// Register reads the current year of ContactTransferRegister v1, with the keys a dispatch holds.
 	Register(ctx context.Context, tenant doc.TenantID, dispatch string) (doc.RegisterView, error)
+	// RecordTransferOutcome records a dispatch's outcome in ORG's register before DOC writes it (V2.159, 七之二 2):
+	// doc.ErrTransferNotReserved when ORG no longer holds the dispatch's reservation for SENT or UNKNOWN.
+	RecordTransferOutcome(ctx context.Context, tenant doc.TenantID, actor, dispatch, outcome, command string, at time.Time) error
 	// Consents reads the current consent of a party's contacts in ORG's address book, by contact id, for the purpose
 	// DOCUMENTS with the actor's own authorization (ORG logs the read).
 	Consents(ctx context.Context, tenant doc.TenantID, actor, party string) (map[string]ORGConsent, error)

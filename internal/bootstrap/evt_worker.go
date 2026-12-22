@@ -69,6 +69,7 @@ type CaseWorker struct {
 	// V2.159: ORG's register and DOC's dispatches, which the schedule's job settles
 	transfers  transferORG
 	dispatches transferDOC
+	expired    map[string]time.Time // when each tenant's expiry job last finished (V2.159, 七之二 4)
 }
 
 type screener interface {

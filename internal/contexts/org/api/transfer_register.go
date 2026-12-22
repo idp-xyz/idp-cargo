@@ -62,7 +62,10 @@ type RecordContactTransferOutcome struct {
 	ActorID    string
 	DispatchID string
 	Outcome    string
-	OccurredAt time.Time
+	// ExpectedOutcomeNo is the latest outcome number the caller decided on (0: none yet); nil: whichever. Another is
+	// ErrConflict (七之二 1)
+	ExpectedOutcomeNo *int
+	OccurredAt        time.Time
 }
 
 // ReserveContactTransfers counts a dispatch's cross-border contact keys in the register of the year ORG records it

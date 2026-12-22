@@ -445,10 +445,18 @@ func TestTransportDocumentsWithEveryContext(t *testing.T) {
 		DispatchID: "DSP-AGENT-2", ContactKeys: d2.CrossBorderKeys, OccurredAt: hours(27)}); err != nil || reserved.Persons != 1 {
 		t.Fatalf("the same person again: %+v %v", reserved, err)
 	}
+	// DOC tells ORG the bounce, which releases the reservation (V2.159, 七之二 2): the client has nothing left to release
 	must("failed", outcome("bounced", "DSP-AGENT-2", docapi.DispatchFailed, 1, 27))
-	if reserved, err = orgModule.ReleaseContactTransfers(ctx, orgapi.ReleaseContactTransfers{CommandID: "release-agent-2", TenantID: tenant, ActorID: "doc-1",
-		DispatchID: "DSP-AGENT-2", OccurredAt: hours(27)}); err != nil || reserved.Persons != 1 {
-		t.Fatalf("release: %+v %v", reserved, err)
+	if _, err = orgModule.ReleaseContactTransfers(ctx, orgapi.ReleaseContactTransfers{CommandID: "release-agent-2", TenantID: tenant, ActorID: "doc-1",
+		DispatchID: "DSP-AGENT-2", OccurredAt: hours(27)}); !errors.Is(err, orgapi.ErrRejected) {
+		t.Fatalf("a release after DOC's FAILED: %v", err)
+	}
+	if register, err := orgModule.GetContactTransferRegister(ctx, orgapi.GetContactTransferRegister{TenantID: tenant}); err != nil || register.Persons != 1 {
+		t.Fatalf("the register after the bounce: %+v %v", register, err)
+	}
+	if _, err = orgModule.ReleaseContactTransfers(ctx, orgapi.ReleaseContactTransfers{CommandID: "release-agent", TenantID: tenant, ActorID: "doc-1",
+		DispatchID: "DSP-AGENT", OccurredAt: hours(27)}); !errors.Is(err, orgapi.ErrDispatchTransferred) {
+		t.Fatalf("a release of the dispatch DOC recorded SENT: %v", err)
 	}
 	if provisions, err := docModule.ListContactProvisions(ctx, docapi.ListContactProvisions{TenantID: tenant, ActorID: "privacy-officer", From: at,
 		Until: hours(48)}); err != nil || len(provisions) != 2 || provisions[0].State != docapi.DispatchSent || provisions[1].State != docapi.DispatchFailed {

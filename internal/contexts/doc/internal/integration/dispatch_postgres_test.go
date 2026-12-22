@@ -31,6 +31,24 @@ func (w *world) GetPartyIdentity(_ context.Context, q orgapi.GetPartyIdentity) (
 }
 
 // GetContactTransferRegister answers from the register state and the reservations the test sets.
+// RecordContactTransferOutcome fakes ORG's record of DOC's outcome (V2.159): SENT and UNKNOWN while the keys are held,
+// FAILED releasing them.
+func (w *world) RecordContactTransferOutcome(_ context.Context, c orgapi.RecordContactTransferOutcome) (orgapi.TransferReceipt, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.outcomes == nil {
+		w.outcomes = map[string][]string{}
+	}
+	switch {
+	case c.Outcome == "FAILED":
+		delete(w.reserved, c.DispatchID)
+	case len(w.reserved[c.DispatchID]) == 0:
+		return orgapi.TransferReceipt{}, orgapi.ErrReservationReleased
+	}
+	w.outcomes[c.DispatchID] = append(w.outcomes[c.DispatchID], c.Outcome)
+	return orgapi.TransferReceipt{}, nil
+}
+
 func (w *world) GetContactTransferRegister(_ context.Context, q orgapi.GetContactTransferRegister) (orgapi.ContactTransferRegister, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -191,11 +209,15 @@ func TestDocumentDispatchOnPostgres(t *testing.T) {
 		}
 		return ids
 	}
-	if got := unknown(f.hours(6).Add(time.Minute)); !slices.Equal(got, []string{"DSP-2"}) {
-		t.Fatalf("not known since hour 6: %v", got)
+	// on DOC's clock (七之二 4), not the business time the client gave
+	if got := unknown(time.Now().Add(time.Minute)); !slices.Equal(got, []string{"DSP-2"}) {
+		t.Fatalf("not known since a minute ahead: %v", got)
 	}
-	if got := unknown(f.hours(6)); len(got) != 0 {
-		t.Fatalf("not known since before hour 6: %v", got)
+	if got := unknown(time.Now().Add(-time.Hour)); len(got) != 0 {
+		t.Fatalf("not known since an hour ago: %v", got)
+	}
+	if got := f.w.outcomes["DSP-2"]; !slices.Equal(got, []string{"UNKNOWN"}) {
+		t.Fatalf("DOC told ORG first (七之二 2): %v", got)
 	}
 	if r, err = outcome("sent-2", "DSP-2", api.DispatchSent, "smtp:250 2.0.0 queued", 2, 7); err != nil || r.NewRevision != 3 {
 		t.Fatalf("sent: %+v %v", r, err)
