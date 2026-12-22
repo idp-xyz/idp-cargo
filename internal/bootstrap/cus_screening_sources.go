@@ -129,29 +129,3 @@ func (s *CUSSources) TradingParties(ctx context.Context, tenant, after string, l
 	}
 	return out, page.Next, nil
 }
-
-// orderScreeningRoles are the order's roles whose parties the gate screens (V2.156, 二十三 2).
-var orderScreeningRoles = []string{"SHIPPER", "CONSIGNEE", "NOTIFY_PARTY"}
-
-var _ cusapi.ScreeningOrderParties = (*CUSSources)(nil)
-
-// OrderPartiesForScreening answers the ORG parties an order names: its customer, shipper, consignee and notify party.
-func (s *CUSSources) OrderPartiesForScreening(ctx context.Context, tenant, order string) ([]string, error) {
-	o, err := s.com.GetOrderParties(ctx, comapi.GetOrderParties{TenantID: tenant, OrderID: order})
-	if errors.Is(err, comapi.ErrNotFound) {
-		return nil, fmt.Errorf("%w: order %s", cusapi.ErrNotFound, order)
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	if o.CustomerPartyID != "" {
-		out = append(out, o.CustomerPartyID)
-	}
-	for _, p := range o.Parties {
-		if p.PartyID != "" && slices.Contains(orderScreeningRoles, p.Role) && !slices.Contains(out, p.PartyID) {
-			out = append(out, p.PartyID)
-		}
-	}
-	return out, nil
-}

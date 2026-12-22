@@ -409,9 +409,3 @@ type ScreeningGateQueries interface {
 	GetScreeningGate(ctx context.Context, q GetScreeningGate) (ScreeningGate, error)
 	GetScreeningClearance(ctx context.Context, q GetScreeningClearance) (ScreeningClearance, error)
 }
-
-// ScreeningOrderParties is the platform's answer of an order's trading parties (V2.156): the ORG parties the order names
-// as shipper, consignee, customer and notify party.
-type ScreeningOrderParties interface {
-	OrderPartiesForScreening(ctx context.Context, tenantID, orderID string) ([]string, error)
-}

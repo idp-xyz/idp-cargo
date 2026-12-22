@@ -19,6 +19,7 @@ var Stage7 = []Stage4Walk{
 	{"house-manifest-tracking", (*Walk).houseManifestTracking},
 	{"cargo-release", (*Walk).cargoRelease},
 	{"screening", (*Walk).screening},
+	{"screening-gate", (*Walk).screeningGate},
 }
 
 // customsCases walks 验收标准_阶段7_报关与舱单.md 六 V2.148: the broker in ORG, who files on the orders, the legal entity's
@@ -147,7 +148,9 @@ func (w *Walk) customsDeclaration() {
 	sum := sha256.Sum256(raw)
 	w.check("报关资料 PDF：同一版本每次出的字节相同，摘要对得上", strings.HasPrefix(string(raw), "%PDF-1.4") && pdf["sha256"] == hex.EncodeToString(sum[:]) &&
 		w.get(docs, decl+"/versions/1/pdf")["sha256"] == pdf["sha256"], "%v", pdf["sha256"])
+	w.gateAt(docs, decl+"/hand-overs", "GET "+decl, M{"submission_id": "HO-0", "occurred_at": now()}, "O-H01")
 	w.post(docs, decl+"/hand-overs", "GET "+decl, M{"submission_id": "HO-1", "occurred_at": now()})
+	w.ungateAfter()
 	d := w.get(docs, decl)
 	w.check("已交给报关行：交接记下报关行、海关编码、申报能力版本和 PDF 摘要", d["status"] == "SUBMITTED" && dig(d, "hand_overs", 0, "pdf_sha256") == pdf["sha256"] &&
 		dig(d, "hand_overs", 0, "broker_customs_code") == "3101980001" && dig(d, "hand_overs", 0, "status") == "SENT", "%v", d["hand_overs"])
@@ -421,7 +424,9 @@ func (w *Walk) houseManifestTracking() {
 	w.check("H02 的分舱单 L1，数据不缺，进待办", m02 != nil && m02["level"] == "L1" && len(items(dig(m02, "versions", 0).(map[string]any), "problems")) == 0 &&
 		m02["needs_update"] == true, "%v %v", m02["level"], dig(m02, "versions", 0, "problems"))
 	w.post(dan, p02+"/prepare", "GET "+p02, M{"occurred_at": now()})
+	w.gateAt(docs, p02+"/hand-overs", "GET "+p02, M{"submission_id": "HMS-H02-0", "transmitter_party_id": "trans-hm", "occurred_at": now()}, "O-H02")
 	w.post(docs, p02+"/hand-overs", "GET "+p02, M{"submission_id": "HMS-H02-1", "transmitter_party_id": "trans-hm", "occurred_at": now()})
+	w.ungateAfter()
 	x := w.get(docs, p02)
 	w.check("交接：时限取订舱的开船时间往前 24 小时（没有截重箱时间），注明来源", strings.Contains(fmt.Sprint(dig(x, "hand_overs", 0, "deadline_source")), "BK-1") &&
 		strings.Contains(fmt.Sprint(dig(x, "hand_overs", 0, "deadline_source")), "Order 172"), "%v", dig(x, "hand_overs", 0))
@@ -648,4 +653,123 @@ func (w *Walk) screening() {
 		"basis": "the warehouse lease and the consignee's registry extract", "occurred_at": now()})
 	reviewed = w.post(comp2, "/v1/screening-cases/"+co+"/review", "GET /v1/screening-cases/"+co, M{"reason": "agreed", "occurred_at": now()})
 	w.check("另两位合规人员放行、复核", reviewed["status"] == "RELEASED", "%v", reviewed)
+}
+
+// screeningGate walks 二十三 (V2.156; the owner's thirty-sixth decision): before the gate is enabled a house bill is
+// issued though its consignee is listed (only a hint to the operations staff); a compliance person enables it (not the
+// operator); a bill whose parties were never screened, then whose consignee is held, is not issued, the refusal naming
+// the party and its case; released and reviewed, it is; the release case's screening condition reads the gate, and the
+// agent is screened at the authorization; disabling the gate states its reason.
+func (w *Walk) screeningGate() {
+	w.twoBoxes(nil)
+	admin, ops, dora, dan, lead := w.as("ada", "admin"), w.as("otto", "ops"), w.as("dora", "docs"), w.as("dan", "docs"), w.as("lee", "docs", "finance-manager")
+	comp1, comp2 := w.as("carla", "compliance"), w.as("chen", "compliance")
+	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+	w.say("单证：装船后 H01 的分单签发（筛查门没开：只筛不拦）")
+	w.loadOnBoard("CV-1", 30)
+	w.loadOnBoard("CV-2", 31)
+	w.post(ops, "/v1/ocean-movements/OM-1/finalize-doc-facts", "GET /v1/ocean-movements/OM-1", M{"occurred_at": w.hours(32)})
+	w.post(dora, "/v1/issuance-authorities", "", M{"authority_id": "AUTH-HBL", "legal_entity_id": "LE", "kind": "HBL", "issue_place": "CNSHG",
+		"qualification": "HBL authority", "validity": M{"from": w.hours(0), "until": nil}, "evidence_ref": "contracts/AUTH-HBL", "occurred_at": w.hours(32)})
+	draft := func(h string, hour int) {
+		id := "DOC-HBL-" + h
+		w.post(dora, "/v1/documents", "", M{"document_id": id, "kind": "HBL", "movement_id": "OM-1", "shipment_id": "SH-" + h, "payment_indicator": "PREPAID",
+			"release": "EXPRESS", "occurred_at": w.hours(hour)})
+		w.post(dan, "/v1/documents/"+id+"/approve", "GET /v1/documents/"+id, M{"occurred_at": w.hours(hour)})
+		w.post(dora, "/v1/orders/O-"+h+"/party-locks", "GET /v1/orders/O-"+h, M{"holder_id": id, "occurred_at": w.hours(hour)})
+	}
+	issue := M{"credit_override_reason": "the controller approved the credit", "occurred_at": now()}
+	draft("H01", 33)
+	w.post(lead, "/v1/documents/DOC-HBL-H01/issue", "GET /v1/documents/DOC-HBL-H01", issue)
+
+	w.say("合规：不可靠实体清单列了收货人的名称；筛查：扣留；操作员的待办里提示")
+	sha := strings.Repeat("ab", 32)
+	w.post(comp1, "/v1/screening-lists/CN-UEL/versions", "", M{"kind": "CN_UNRELIABLE_ENTITY", "title": "不可靠实体清单",
+		"source_url": "https://www.mofcom.gov.cn/unreliable-entity-list", "retrieved_at": now(), "sha256": sha,
+		"entries": []M{{"name": "Hamburg Import GmbH", "country": "DE"}}, "occurred_at": now()})
+	w.post(comp2, "/v1/screening-lists/CN-UEL/versions/1/verify", "", M{"occurred_at": now()})
+	held := w.post(comp1, "/v1/parties/consignee-de/screening", "", M{"reason": "the consignee", "occurred_at": now()})
+	cid := fmt.Sprint(held["case_id"])
+	hint := func() bool {
+		for _, i := range items(w.get(ops, "/v1/to-dos?module=CUS"), "items") {
+			if dig(i, "kind") == ToDoScreeningHint && dig(i, "subject") == "consignee-de" {
+				return true
+			}
+		}
+		return false
+	}
+	w.check("收货人扣留；操作员的待办提示：接单、订舱、收货照常，单证、报关、舱单、放货会被拦", held["status"] == "HELD" && hint(), "%v", held)
+
+	w.say("开启筛查门：操作员不能开；合规开启，留记录")
+	w.refused("操作员开启筛查门", ops, "/v1/screening-gate", "", M{"enabled": true, "occurred_at": now()}, 403)
+	w.post(comp1, "/v1/screening-gate", "", M{"enabled": true, "occurred_at": now()})
+	g := w.get(comp1, "/v1/screening-gate")
+	w.check("筛查门开着，第 1 版", g["enabled"] == true && dig(g, "versions", 0, "by") == "carla", "%v", g)
+
+	w.say("签发 H02 的分单：订单的交易方没筛过、收货人扣留，都拦，写明交易方和筛查案")
+	draft("H02", 34)
+	issue["occurred_at"] = now()
+	r := w.refused("交易方没筛过、收货人扣留时签发", lead, "/v1/documents/DOC-HBL-H02/issue", "GET /v1/documents/DOC-HBL-H02", issue, 422)
+	w.check("拦下：写明没筛过的交易方，和扣留的收货人及其筛查案", strings.Contains(fmt.Sprint(r), "was never screened") &&
+		strings.Contains(fmt.Sprint(r), "party consignee-de: screening case "+cid+" is HELD"), "%v", r)
+	w.post(comp1, "/v1/orders/O-H02/screening", "", M{"reason": "the house bill to issue", "occurred_at": now()})
+	r = w.refused("只剩收货人扣留时签发", lead, "/v1/documents/DOC-HBL-H02/issue", "GET /v1/documents/DOC-HBL-H02", issue, 422)
+	w.check("按订单筛过后：只拦扣留的收货人", !strings.Contains(fmt.Sprint(r), "was never screened") && strings.Contains(fmt.Sprint(r), cid), "%v", r)
+	w.post(comp1, "/v1/screening-cases/"+cid+"/release", "GET /v1/screening-cases/"+cid, M{"reason": "a namesake: another Hamburg Import",
+		"basis": "Handelsregister extract HRB 12345", "occurred_at": now()})
+	w.post(comp2, "/v1/screening-cases/"+cid+"/review", "GET /v1/screening-cases/"+cid, M{"reason": "agreed", "occurred_at": now()})
+	issue["occurred_at"] = now()
+	issued := w.post(lead, "/v1/documents/DOC-HBL-H02/issue", "GET /v1/documents/DOC-HBL-H02", issue)
+	w.check("合规放行、复核后签发", issued["revision"] != nil, "%v", issued)
+
+	w.say("放货案：筛查一项按订单的交易方算；授权时另查目的港代理")
+	w.post(admin, "/v1/parties", "", M{"party_id": "agent-de", "legal_name": "Hamburg Forwarding Agent GmbH", "country_code": "DE", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/parties/agent-de/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/parties/agent-de/roles", `"2"`, M{"legal_entity_id": "LE", "role_code": "OVERSEAS_AGENT", "valid_from": w.hours(0),
+		"evidence_ref": "agency agreement", "occurred_at": w.hours(0)})
+	w.post(ops, "/v1/orders/O-H02/export-customs", "GET /v1/orders/O-H02", M{"arrangement": "NONE", "occurred_at": w.hours(36)})
+	rel := "/v1/cargo-releases/REL-H02"
+	w.post(dora, "/v1/cargo-releases", "", M{"case_id": "REL-H02", "document_id": "DOC-HBL-H02", "occurred_at": now()})
+	w.post(lead, rel+"/credit-override", "GET "+rel, M{"reason": "the controller approved the credit", "occurred_at": now()})
+	checked := w.post(dora, rel+"/check", "GET "+rel, M{"occurred_at": now()})
+	c := w.get(dora, rel)
+	last := items(c, "checks")
+	screening := ""
+	if n := len(last); n > 0 {
+		for _, x := range items(last[n-1].(map[string]any), "conditions") {
+			if dig(x, "condition") == "SCREENING" {
+				screening = fmt.Sprint(dig(x, "result"))
+			}
+		}
+	}
+	w.check("筛查一项：订单的交易方都清了，通过", checked["phase"] == "READY" && screening == "PASSED", "%v %s", checked, screening)
+	r = w.refused("代理没筛过时授权", dora, rel+"/authorize", "GET "+rel, M{"agent_party_id": "agent-de", "channel": "EMAIL_PDF", "occurred_at": now()}, 422)
+	w.check("拦下：写明代理没筛过", strings.Contains(fmt.Sprint(r), "party agent-de was never screened"), "%v", r)
+	w.post(comp1, "/v1/parties/agent-de/screening", "", M{"reason": "the destination agent", "occurred_at": now()})
+	got := w.post(dora, rel+"/authorize", "GET "+rel, M{"agent_party_id": "agent-de", "channel": "EMAIL_PDF", "occurred_at": now()})
+	w.check("代理筛过后授权", got["phase"] == "AUTHORIZED", "%v", got)
+
+	w.say("关闭筛查门要写原因；开关都留记录")
+	w.refused("不写原因关闭", comp2, "/v1/screening-gate", "", M{"enabled": false, "occurred_at": now()}, 422)
+	w.post(comp2, "/v1/screening-gate", "", M{"enabled": false, "reason": "the pilot ends", "occurred_at": now()})
+	g = w.get(comp1, "/v1/screening-gate")
+	w.check("筛查门关了，第 2 版写了原因", g["enabled"] == false && len(items(g, "versions")) == 2 && dig(g, "versions", 1, "reason") == "the pilot ends", "%v", g)
+}
+
+// gate shows the screening gate at a hand-over (V2.156, 二十三 3): enabled by a compliance person, the hand-over of an
+// order whose parties were never screened is refused, naming them; screened with the order, it goes on (the caller
+// hands over); ungate disables the gate again with its reason, so the walk goes on as before.
+func (w *Walk) gateAt(tok, path, ifMatch string, body M, order string) {
+	comp := w.as("carla", "compliance")
+	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+	w.say("筛查门开着（V2.156）：订单的交易方没筛过，拦下，写明是谁；合规按订单筛过再交")
+	w.post(comp, "/v1/screening-gate", "", M{"enabled": true, "occurred_at": now()})
+	r := w.refused("交易方没筛过时交接", tok, path, ifMatch, body, 422)
+	w.check("拦下：写明没筛过的交易方", strings.Contains(fmt.Sprint(r), "was never screened"), "%v", r)
+	w.post(comp, "/v1/orders/"+order+"/screening", "", M{"reason": "the hand-over", "occurred_at": now()})
+}
+
+func (w *Walk) ungateAfter() {
+	w.post(w.as("chen", "compliance"), "/v1/screening-gate", "", M{"enabled": false, "reason": "the walk goes on without the gate",
+		"occurred_at": time.Now().UTC().Format(time.RFC3339Nano)})
 }

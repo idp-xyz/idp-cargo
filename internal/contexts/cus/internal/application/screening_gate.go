@@ -126,12 +126,8 @@ func (d Deps) Clearance(ctx context.Context, tenant string, orders, parties []st
 		add(f)
 		return nil
 	}
-	op, _ := d.ScreeningSources.(api.ScreeningOrderParties)
 	for _, o := range slices.Compact(slices.Sorted(slices.Values(orders))) {
-		if op == nil {
-			return api.ScreeningClearance{}, ErrMissingDependency
-		}
-		ids, err := op.OrderPartiesForScreening(ctx, tenant, o)
+		ids, err := d.ScreeningSources.OrderPartiesForScreening(ctx, tenant, o)
 		if err != nil {
 			return api.ScreeningClearance{}, err
 		}
