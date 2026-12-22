@@ -168,13 +168,37 @@ func LoadRolePolicy(path string) (RolePolicy, error) {
 // "Cargo.Finance", Keycloak's "cargo_ops"; the review's L6).
 var roleName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,63}$`)
 
-// roleNamedTwice answers a role the file's "roles" object names twice.
+// roleNamedTwice answers a role the file's "roles" object names twice, or "roles" when the file names its key twice in
+// any letter case (encoding/json would merge the objects; the recheck's L3).
 func roleNamedTwice(body []byte) (string, bool) {
-	var top map[string]json.RawMessage
-	if json.Unmarshal(body, &top) != nil || top["roles"] == nil {
+	top := json.NewDecoder(bytes.NewReader(body))
+	if t, err := top.Token(); err != nil || t != json.Delim('{') {
 		return "", false
 	}
-	dec := json.NewDecoder(bytes.NewReader(top["roles"]))
+	var roles json.RawMessage
+	keys := map[string]bool{}
+	for top.More() {
+		t, err := top.Token()
+		if err != nil {
+			return "", false
+		}
+		key, _ := t.(string)
+		if keys[strings.ToLower(key)] {
+			return key, true
+		}
+		keys[strings.ToLower(key)] = true
+		var value json.RawMessage
+		if top.Decode(&value) != nil {
+			return "", false
+		}
+		if strings.EqualFold(key, "roles") {
+			roles = value
+		}
+	}
+	if roles == nil {
+		return "", false
+	}
+	dec := json.NewDecoder(bytes.NewReader(roles))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
 		return "", false
 	}

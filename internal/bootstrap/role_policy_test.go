@@ -42,6 +42,8 @@ func TestTheRolePolicy(t *testing.T) {
 		"a context too long":  `{"roles":{"clerk":["abcdefghij:Read"]}}`,
 		"no such context":     `{"roles":{"clerk":["xyz:Read"]}}`,
 		"a role named twice":  `{"roles":{"clerk":["com:Read"],"clerk":["fin:*"]}}`,
+		"roles named twice":   `{"roles":{"clerk":["com:Read"]},"roles":{"clerk":["fin:*"]}}`,
+		"Roles and roles":     `{"Roles":{"clerk":["com:Read"]},"roles":{"clerk":["fin:*"]}}`,
 	} {
 		if _, err := LoadRolePolicy(write(strings.ReplaceAll(name, " ", "-")+".json", body)); err == nil {
 			t.Errorf("%s: taken", name)

@@ -99,7 +99,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return err
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	idp, err := bootstrap.IdentityPlatformFromEnv(ctx, getenv, logger)
+	idp, readKeys, err := bootstrap.IdentityPlatformFromEnv(getenv, logger)
 	if err != nil {
 		return err
 	}
@@ -188,6 +188,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	ln, err := net.Listen("tcp", o.addr)
 	if err != nil {
 		return err
+	}
+	if readKeys != nil { // the identity platform's JWK set, read now and then in the background while serving
+		go readKeys(ctx)
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- srv.Serve(ln) }()

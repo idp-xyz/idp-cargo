@@ -226,7 +226,8 @@ func authenticate(v identity.Verifier, logger *slog.Logger, next nethttp.Handler
 			if len(cause) > 200 {
 				cause = cause[:200] + "…"
 			}
-			logger.WarnContext(r.Context(), "authentication failed", "category", category, "cause", cause, "path", r.URL.Path, "remote", r.RemoteAddr)
+			logger.WarnContext(r.Context(), "authentication failed", "category", category, "cause", cause, "path", r.URL.Path, "remote", r.RemoteAddr,
+				"correlation_id", httpapi.CorrelationID(r.Context()))
 		}
 		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {

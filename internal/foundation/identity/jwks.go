@@ -120,7 +120,7 @@ func (v JWKSVerifier) Verify(ctx context.Context, token string) (Principal, erro
 	num := func(name string) (n int64, present, ok bool) {
 		raw, present := claims[name]
 		var f float64
-		if !present || json.Unmarshal(raw, &f) != nil || math.IsNaN(f) || math.Abs(f) > 1<<53 {
+		if !present || string(raw) == "null" || json.Unmarshal(raw, &f) != nil || math.IsNaN(f) || math.Abs(f) > 1<<53 {
 			return 0, present, false
 		}
 		return int64(f), true, true

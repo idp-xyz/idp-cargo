@@ -297,6 +297,7 @@ func TestTheJWKSetsReads(t *testing.T) {
 		"iat out of range": {map[string]any{"iat": -9.3e18, "exp": time.Now().Add(87600 * time.Hour).Unix()}, "", false},
 		"exp before iat":   {map[string]any{"iat": time.Now().Unix(), "exp": time.Now().Add(-time.Second).Unix()}, "", false},
 		"nbf not a number": {map[string]any{"nbf": "soon"}, "", false},
+		"nbf null":         {map[string]any{"nbf": nil}, "", false},
 		"an access token":  {nil, "at+jwt", true},
 		"another JWT type": {nil, "dpop+jwt", false},
 		"application type": {nil, "application/at+jwt", true},
