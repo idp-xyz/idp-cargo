@@ -32,8 +32,8 @@ func main() {
 func run() error {
 	schema := flag.String("schema", bentopg.DefaultSchema, "Bento schema that holds the outbox")
 	sink := flag.String("sink", "", "HTTP endpoint that receives each event envelope as a JSON POST; empty: none")
-	refreshCases := flag.Bool("refresh-cases", true, "refresh the exception cases each event names, and on the schedule")
-	tenants := flag.String("tenants", "", "the tenants whose exception cases it refreshes, separated by commas; empty: every tenant. The others' events are relayed without a refresh")
+	refreshCases := flag.Bool("refresh-cases", true, "refresh the exception cases each event names, and on the schedule; run the subscriptions (V2.158) and try their failed events again")
+	tenants := flag.String("tenants", "", "the tenants whose exception cases it refreshes and whose events its subscriptions handle, separated by commas; empty: every tenant. The others' events are relayed without a refresh or a subscription")
 	checkEvery := flag.Duration("check-every", 5*time.Minute,
 		"how often the exception cases of the subjects events named are checked at the worker's clock (the design's \"every few minutes\"); 0: never")
 	batch := flag.Int("batch", 10, "deliveries claimed per round")

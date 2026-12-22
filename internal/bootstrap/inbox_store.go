@@ -28,6 +28,7 @@ type InboxRow struct {
 	EventID    string
 	Source     string
 	EventType  string
+	SubjectID  string
 	Status     string
 	Attempts   int
 	LastError  string
@@ -63,7 +64,7 @@ func (s InboxStore) Done(ctx context.Context, tenant, subscriber, event string) 
 
 // Record writes the outcome of a subscriber's attempt: done, or failed with its error. A first attempt inserts the
 // row; a later one, of a FAILED row, counts one more attempt.
-func (s InboxStore) Record(ctx context.Context, tenant, subscriber, event, source, eventType string, failure error, at time.Time) error {
+func (s InboxStore) Record(ctx context.Context, tenant, subscriber, event, source, eventType, subject string, failure error, at time.Time) error {
 	status, last := inboxDone, any(nil)
 	if failure != nil {
 		msg := failure.Error()
@@ -77,30 +78,42 @@ func (s InboxStore) Record(ctx context.Context, tenant, subscriber, event, sourc
 	}
 	at = at.UTC().Truncate(time.Microsecond)
 	return s.tx(ctx, tenant, func(ctx context.Context, e bentopg.Executor) error {
-		_, err := e.Exec(ctx, `INSERT INTO cargo_platform.inbox (tenant_id,subscriber,event_id,source,event_type,status,attempts,last_error,first_at,last_at)
-            VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,$8)
+		_, err := e.Exec(ctx, `INSERT INTO cargo_platform.inbox (tenant_id,subscriber,event_id,source,event_type,subject_id,status,attempts,last_error,first_at,last_at)
+            VALUES ($1,$2,$3,$4,$5,$9,$6,1,$7,$8,$8)
             ON CONFLICT (tenant_id,subscriber,event_id) DO UPDATE SET status=EXCLUDED.status, attempts=cargo_platform.inbox.attempts+1,
               last_error=EXCLUDED.last_error, last_at=greatest(EXCLUDED.last_at, cargo_platform.inbox.last_at)
-            WHERE cargo_platform.inbox.status = 'FAILED'`, tenant, subscriber, event, source, eventType, status, last, at)
+            WHERE cargo_platform.inbox.status = 'FAILED'`, tenant, subscriber, event, source, eventType, status, last, at, subject)
 		return err
 	})
 }
 
-// Failed lists the tenant's subscriptions that failed last, the latest first, at most limit.
-func (s InboxStore) Failed(ctx context.Context, tenant string, limit int) ([]InboxRow, error) {
+// Failed lists the tenant's events the subscribers named failed on last, the latest first, at most limit.
+func (s InboxStore) Failed(ctx context.Context, tenant string, subscribers []string, limit int) ([]InboxRow, error) {
+	return s.failed(ctx, tenant, `subscriber = ANY($2) ORDER BY last_at DESC, subscriber, event_id LIMIT $3`, subscribers, limit)
+}
+
+// Due lists the tenant's failed rows due to be tried again at now, the longest waiting first, at most limit: a row
+// waits 1, 2, 4 ... minutes after its last attempt, at most an hour (六之二 1).
+func (s InboxStore) Due(ctx context.Context, tenant string, now time.Time, limit int) ([]InboxRow, error) {
+	return s.failed(ctx, tenant, `last_at + least(interval '1 hour', interval '1 minute' * power(2, least(attempts - 1, 6))) <= $2
+            ORDER BY last_at, subscriber, event_id LIMIT $3`, now.UTC(), limit)
+}
+
+func (s InboxStore) failed(ctx context.Context, tenant, where string, arg any, limit int) ([]InboxRow, error) {
 	var out []InboxRow
 	err := s.tx(ctx, tenant, func(ctx context.Context, e bentopg.Executor) error {
-		rows, err := e.Query(ctx, `SELECT subscriber,event_id,source,event_type,attempts,last_error,first_at,last_at FROM cargo_platform.inbox
-            WHERE tenant_id=$1 AND status='FAILED' ORDER BY last_at DESC, subscriber, event_id LIMIT $2`, tenant, limit)
+		rows, err := e.Query(ctx, `SELECT subscriber,event_id,source,event_type,subject_id,attempts,last_error,first_at,last_at FROM cargo_platform.inbox
+            WHERE tenant_id=$1 AND status='FAILED' AND `+where, tenant, arg, limit)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			r := InboxRow{TenantID: tenant, Status: inboxFailed}
-			if err = rows.Scan(&r.Subscriber, &r.EventID, &r.Source, &r.EventType, &r.Attempts, &r.LastError, &r.FirstAt, &r.LastAt); err != nil {
+			if err = rows.Scan(&r.Subscriber, &r.EventID, &r.Source, &r.EventType, &r.SubjectID, &r.Attempts, &r.LastError, &r.FirstAt, &r.LastAt); err != nil {
 				return err
 			}
+			r.FirstAt, r.LastAt = r.FirstAt.UTC(), r.LastAt.UTC()
 			out = append(out, r)
 		}
 		return rows.Err()

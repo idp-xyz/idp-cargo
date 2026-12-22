@@ -128,7 +128,8 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	w := &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus,
 		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}}
 	// the subscriptions (V2.158): a context follows another's events
-	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, w.now), subscribeHouseFacts(c.ful, c.air, c.sea, w.now), subscribeDraftRefresh(c.air, c.sea, c.doc, w.now)}
+	now := func() time.Time { return w.now() } // the worker's clock as it is set
+	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, now), subscribeHouseFacts(c.ful, c.air, c.sea, now), subscribeDraftRefresh(c.air, c.sea, c.doc, now)}
 	return w, nil
 }
 
@@ -281,8 +282,10 @@ func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects 
 }
 
 // Publish records an event and refreshes its subjects once (eventing.Publisher): the relay calls it for each event
-// delivered, before the webhook. Only a failure to record is answered. The refresh takes at most half the time left to
-// the delivery (the relay's publish timeout), so that the webhook after it keeps the other half.
+// delivered, before the webhook. Only a failure to record is answered: EVT's record of the refresh, or the inbox of the
+// subscriptions (V2.158, 六之二 1: a subscriber's failure is recorded and tried again on the schedule). The
+// subscriptions take at most 2 s and half the time left to the delivery (the relay's publish timeout), the refresh at
+// most half of what is left after them, so that the webhook keeps the rest.
 func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 	if !w.serves(e.Scope) {
 		return nil
@@ -290,7 +293,6 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 	w.reconcileManifests(ctx, e)
 	w.reviewReleases(ctx, e)
 	w.screen(ctx, e)
-	// the subscriptions (V2.158): a failure fails the delivery, which the relay delivers again
 	return errors.Join(w.subscribe(ctx, e), w.refreshEvent(ctx, e))
 }
 
@@ -542,6 +544,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 		w.rescreen(ctx, tenant) // after the tenant's exception cases (the recheck of V2.155, L-d)
 		w.sweepGate(ctx, tenant, subjects)
 		w.reviewAfterScreening(ctx, tenant)
+		w.retrySubscriptions(ctx, tenant) // V2.158, 六之二 1
 	}
 	return failed
 }

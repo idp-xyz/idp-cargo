@@ -1,6 +1,8 @@
 package domain
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -469,4 +471,19 @@ var toOrderForm = regexp.MustCompile(`^TO ORDER( OF \S.*)?$`)
 // holder, on one line of at most maxText characters with no control character.
 func toOrderText(s string) bool {
 	return utf8.RuneCountInString(s) <= maxText && toOrderForm.MatchString(s) && !strings.ContainsFunc(s, unicode.IsControl)
+}
+
+// SameApartFromSourceVersion reports whether two contents differ at most in the version of the movement's facts they
+// were built on (V2.158's review, M2): the same contract, movement and everything else.
+func SameApartFromSourceVersion(a, b Content) bool {
+	if a.Source.Contract != b.Source.Contract || a.Source.MovementID != b.Source.MovementID {
+		return false
+	}
+	a.Source.Version, a.Source.SHA256, b.Source.Version, b.Source.SHA256 = 0, "", 0, ""
+	x, err := json.Marshal(a)
+	if err != nil {
+		return false
+	}
+	y, err := json.Marshal(b)
+	return err == nil && bytes.Equal(x, y)
 }

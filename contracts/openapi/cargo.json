@@ -27163,6 +27163,9 @@
                     "format": "date-time",
                     "type": "string"
                   },
+                  "only_if_changed": {
+                    "type": "boolean"
+                  },
                   "originals": {
                     "format": "int64",
                     "type": "integer"

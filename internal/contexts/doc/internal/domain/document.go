@@ -272,6 +272,9 @@ type IssueGate struct {
 	IssuerVerified   bool // ORG reports the issuing legal entity VERIFIED at issue
 	AuthorityID      string
 	AuthorityVersion int64
+	// SameContent: the version reads an older version of the movement's facts, and the content rebuilt from the latest
+	// is the same apart from that version (V2.158's review, M2), so the version is issued as it was approved
+	SameContent bool
 }
 
 // houseDrifts reports whether the facts' house of the shipment departs outside the window the customer agreed to, with
@@ -423,11 +426,11 @@ func (d *Document) issue(g IssueGate, by string, at time.Time) error {
 	switch {
 	case !g.IssuerVerified:
 		return ErrIssuerNotVerified
-	case d.state.Kind.SeaHouse() && (g.Ocean.MovementID != src.MovementID || !g.Ocean.Final || g.Ocean.Version != src.Version || g.Ocean.SHA256 != src.SHA256):
+	case d.state.Kind.SeaHouse() && (g.Ocean.MovementID != src.MovementID || !g.Ocean.Final || ((g.Ocean.Version != src.Version || g.Ocean.SHA256 != src.SHA256) && !g.SameContent)):
 		return fmt.Errorf("%w: built on OceanDocFacts version %d, SEA's latest is %d (final %v)", ErrSourceStale, src.Version, g.Ocean.Version, g.Ocean.Final)
 	case d.state.Kind.SeaHouse() && notLoaded != nil:
 		return notLoaded
-	case !d.state.Kind.SeaHouse() && (!g.Facts.Final || g.Facts.MovementID != src.MovementID || g.Facts.Version != src.Version || g.Facts.SHA256 != src.SHA256):
+	case !d.state.Kind.SeaHouse() && (!g.Facts.Final || g.Facts.MovementID != src.MovementID || ((g.Facts.Version != src.Version || g.Facts.SHA256 != src.SHA256) && !g.SameContent)):
 		return fmt.Errorf("%w: built on AirDocFacts version %d, AIR's latest is %d (final %v)", ErrSourceStale, src.Version, g.Facts.Version, g.Facts.Final)
 	case d.state.Kind.House() && drifting:
 		return fmt.Errorf("%w: house %s", ErrDateChangeUnanswered, number)

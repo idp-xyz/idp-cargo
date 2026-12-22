@@ -6,12 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -23,10 +25,11 @@ import (
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 )
 
-// subscriptionWorld walks the sea world to H01's bill drafted on the voyage's first facts, the boxes then on board and
-// the facts finalized again (the worker does not run in a walk).
-func subscriptionWorld(t *testing.T) (*Platform, string) {
-	t.Helper()
+// 验收标准_阶段8 六 (V2.158): the sea world's H01 bill drafted on the voyage's first facts. The boxes on board and the
+// facts finalized again, the worker refreshes the draft from them, once (DOC's TestAnApprovedBillOutlivesFactsThatLeaveItAsItWas
+// covers facts that leave the bill as it was, 六之二 3). A FUL event of a house on a final voyage is handled with nothing
+// to do. The inbox keeps each DONE.
+func TestEventSubscriptionsV2158(t *testing.T) {
 	p := openPlatform(t)
 	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MarginFloorBP: 2000}
@@ -36,7 +39,27 @@ func subscriptionWorld(t *testing.T) (*Platform, string) {
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
+	worker, err := p.CaseWorker(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := p.contexts(margins{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	tenant := uniqueTenant("subscriptions-")
+	reader := identity.WithPrincipal(context.Background(), identity.Principal{TenantID: tenant, ActorID: "reader", Permissions: []string{"doc:Read", "sea:Read"}})
+	finalized := func(id string) eventing.Envelope {
+		payload, _ := json.Marshal(map[string]string{"subject_id": "OM-1"})
+		return eventing.Envelope{ID: eventing.EventID(id), Source: seaapi.Source, Type: seaapi.OceanDocFactsFinalized, Scope: tenant, Payload: payload}
+	}
+	draft := func(w *Walk) docapi.DocumentVersion {
+		v, err := m.doc.GetDocumentVersion(reader, docapi.GetDocumentVersion{TenantID: tenant, DocumentID: "DOC-HBL-H01"})
+		if err != nil {
+			w.fail(fmt.Errorf("H01's bill: %w", err))
+		}
+		return v
+	}
 	var out strings.Builder
 	if err := (Stage4Walk{Name: "subscriptions", run: func(w *Walk) {
 		w.twoBoxes(nil)
@@ -49,69 +72,45 @@ func subscriptionWorld(t *testing.T) (*Platform, string) {
 		w.loadOnBoard("CV-1", 30)
 		w.loadOnBoard("CV-2", 31)
 		w.post(ops, "/v1/ocean-movements/OM-1/finalize-doc-facts", "GET /v1/ocean-movements/OM-1", M{"occurred_at": w.hours(32)})
+		v := draft(w)
+		w.check("草稿还读航次第 1 版资料", v.Version == 1 && v.Doc.Source.Version == 1, "%d %d", v.Version, v.Doc.Source.Version)
+		worker.now = func() time.Time { return w.At.Add(32*time.Hour + 30*time.Minute) } // the walk's business time
+		w.check("后台程序按第 2 版刷新草稿", worker.subscribe(context.Background(), finalized("E-FIN-2")) == nil, "")
+		v = draft(w)
+		w.check("草稿第 2 版读航次第 2 版", v.Version == 2 && v.Doc.Source.Version == 2, "%d %d", v.Version, v.Doc.Source.Version)
+		w.check("同一事件再投不再刷新", worker.subscribe(context.Background(), finalized("E-FIN-2")) == nil && draft(w).Version == 2, "")
+
 	}}).Run(srv.URL, tenant, cfg, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
-	return p, tenant
-}
 
-// 验收标准_阶段8 六 (V2.158): on the voyage's facts finalized again the worker refreshes H01's draft from them, once; a FUL
-// event of a house on a final voyage is handled with nothing to do; the inbox keeps both DONE.
-func TestEventSubscriptionsV2158(t *testing.T) {
-	p, tenant := subscriptionWorld(t)
-	ctx := identity.WithPrincipal(context.Background(), identity.Principal{TenantID: tenant, ActorID: "reader", Permissions: []string{"doc:Read", "sea:Read"}})
-	m, err := p.contexts(margins{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	w, err := p.CaseWorker(slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	draft := func() docapi.DocumentVersion {
-		t.Helper()
-		v, err := m.doc.GetDocumentVersion(ctx, docapi.GetDocumentVersion{TenantID: tenant, DocumentID: "DOC-HBL-H01"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return v
-	}
-	facts, err := m.sea.GetOceanDocFacts(ctx, seaapi.GetOceanDocFacts{TenantID: tenant, MovementID: "OM-1"})
-	if err != nil || facts.Version != 2 {
-		t.Fatalf("the voyage's facts: %v %v", facts.Version, err)
-	}
-	if v := draft(); v.Doc.Source.Version != 1 {
-		t.Fatalf("H01's draft reads the voyage's version %d", v.Doc.Source.Version)
-	}
-	payload, _ := json.Marshal(map[string]string{"subject_id": "OM-1"})
-	finalized := eventing.Envelope{ID: "E-FIN-2", Source: seaapi.Source, Type: seaapi.OceanDocFactsFinalized, Scope: tenant, Payload: payload}
-	if err = w.subscribe(context.Background(), finalized); err != nil {
-		t.Fatal(err)
-	}
-	v := draft()
-	if v.Doc.Source.Version != 2 || v.Version != 2 {
-		t.Fatalf("H01's draft after the facts finalized again: version %d from the voyage's version %d", v.Version, v.Doc.Source.Version)
-	}
-	if err = w.subscribe(context.Background(), finalized); err != nil || draft().Version != 2 {
-		t.Fatalf("the event delivered again: %v, version %d", err, draft().Version)
-	}
 	evidence, _ := json.Marshal(map[string]string{"subject_id": "SH-H02"})
-	if err = w.subscribe(context.Background(), eventing.Envelope{ID: "E-EV-1", Source: fulapi.Source, Type: fulapi.ShipmentLoadEvidenceRecorded,
+	if err = worker.subscribe(context.Background(), eventing.Envelope{ID: "E-EV-1", Source: fulapi.Source, Type: fulapi.ShipmentLoadEvidenceRecorded,
 		Scope: tenant, Payload: evidence}); err != nil {
 		t.Fatal(err)
 	}
-	db, err := p.newDB()
-	if err != nil {
+	var rows []string
+	if err = inboxRows(p, tenant, &rows); err != nil {
 		t.Fatal(err)
 	}
-	var rows []string
-	err = (bento.TenantTransactor{DB: db, Tenant: tenant}).WithinTransaction(context.Background(), func(txCtx context.Context) error {
+	want := "doc.draft E-FIN-2 OM-1 DONE 1,transport.house-facts E-EV-1 SH-H02 DONE 1" // the load evidence is not the house intent's
+	if strings.Join(rows, ",") != want {
+		t.Fatalf("the inbox: %v, want %s", rows, want)
+	}
+}
+
+func inboxRows(p *Platform, tenant string, rows *[]string) error {
+	db, err := p.newDB()
+	if err != nil {
+		return err
+	}
+	return (bento.TenantTransactor{DB: db, Tenant: tenant}).WithinTransaction(context.Background(), func(txCtx context.Context) error {
 		e, err := db.RequireExecutor(txCtx)
 		if err != nil {
 			return err
 		}
-		r, err := e.Query(txCtx, `SELECT subscriber || ' ' || event_id || ' ' || status || ' ' || attempts FROM cargo_platform.inbox WHERE tenant_id=$1
-            ORDER BY subscriber, event_id`, tenant)
+		r, err := e.Query(txCtx, `SELECT subscriber || ' ' || event_id || ' ' || subject_id || ' ' || status || ' ' || attempts FROM cargo_platform.inbox
+            WHERE tenant_id=$1 ORDER BY subscriber, event_id`, tenant)
 		if err != nil {
 			return err
 		}
@@ -121,17 +120,68 @@ func TestEventSubscriptionsV2158(t *testing.T) {
 			if err = r.Scan(&s); err != nil {
 				return err
 			}
-			rows = append(rows, s)
+			*rows = append(*rows, s)
 		}
 		return r.Err()
 	})
-	want := "doc.draft E-FIN-2 DONE 1,transport.house-facts E-EV-1 DONE 1" // the load evidence is not the house intent's event
-	if err != nil || strings.Join(rows, ",") != want {
-		t.Fatalf("the inbox: %v %v, want %s", rows, err, want)
+}
+
+// 六之二 1 and 5: the store's failures: listed for the to-dos by subscriber, due to be tried again after their back-off,
+// done when tried again with success.
+func TestInboxStoreV2158(t *testing.T) {
+	p := openPlatform(t)
+	ctx := context.Background()
+	tenant := uniqueTenant("inbox-store-")
+	db, err := p.newDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := InboxStore{DB: db}
+	at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	if err = s.Record(ctx, tenant, "doc.draft", "E-1", seaapi.Source, seaapi.OceanDocFactsFinalized, "OM-1", errors.New("DOC refused"), at); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Record(ctx, tenant, "phy.house-intent", "E-2", fulapi.Source, fulapi.ShipmentPlanAmended, "SH-1", nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := s.Done(ctx, tenant, "phy.house-intent", "E-2"); !done || err != nil {
+		t.Fatalf("done: %v %v", done, err)
+	}
+	failed, err := s.Failed(ctx, tenant, []string{"doc.draft"}, 50)
+	if err != nil || len(failed) != 1 || failed[0].SubjectID != "OM-1" || failed[0].LastError != "DOC refused" || failed[0].Attempts != 1 {
+		t.Fatalf("the failures: %+v %v", failed, err)
+	}
+	if other, err := s.Failed(ctx, tenant, []string{"phy.house-intent"}, 50); err != nil || len(other) != 0 {
+		t.Fatalf("another subscriber's: %+v %v", other, err)
+	}
+	if due, err := s.Due(ctx, tenant, at.Add(59*time.Second), 50); err != nil || len(due) != 0 {
+		t.Fatalf("due within its minute: %+v %v", due, err)
+	}
+	if due, err := s.Due(ctx, tenant, at.Add(time.Minute), 50); err != nil || len(due) != 1 {
+		t.Fatalf("due after its minute: %+v %v", due, err)
+	}
+	if err = s.Record(ctx, tenant, "doc.draft", "E-1", seaapi.Source, seaapi.OceanDocFactsFinalized, "OM-1", errors.New("DOC refused again"), at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := s.Due(ctx, tenant, at.Add(2*time.Minute+59*time.Second), 50); err != nil || len(due) != 0 {
+		t.Fatalf("the second wait is two minutes: %+v %v", due, err)
+	}
+	if err = s.Record(ctx, tenant, "doc.draft", "E-1", seaapi.Source, seaapi.OceanDocFactsFinalized, "OM-1", nil, at.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if failed, err = s.Failed(ctx, tenant, []string{"doc.draft"}, 50); err != nil || len(failed) != 0 {
+		t.Fatalf("done on the third attempt: %+v %v", failed, err)
+	}
+	if err = s.Record(ctx, tenant, "phy.house-intent", "E-2", fulapi.Source, fulapi.ShipmentPlanAmended, "SH-1", errors.New("late"), at); err != nil {
+		t.Fatalf("a DONE row is left as it is: %v", err)
+	}
+	var rows []string
+	if err = inboxRows(p, tenant, &rows); err != nil || strings.Join(rows, ",") != "doc.draft E-1 OM-1 DONE 3,phy.house-intent E-2 SH-1 DONE 1" {
+		t.Fatalf("the inbox: %v %v", rows, err)
 	}
 }
 
-// 六 6: each rule of the inbox, written by hand on the application role; what the migrator may not do.
+// 六 6 and 六之二 8: each rule of the inbox, written by hand on the application role; what the migrator may not do.
 func TestInboxDatabaseRulesV2158(t *testing.T) {
 	p := openPlatform(t)
 	ctx := context.Background()
@@ -155,24 +205,35 @@ func TestInboxDatabaseRulesV2158(t *testing.T) {
 			return nil
 		})
 		var pg *pgconn.PgError
-		if !errors.As(err, &pg) || pg.Code+" "+pg.ConstraintName != want {
+		switch {
+		case want == "":
+			if err != nil {
+				t.Errorf("%s: %v, want it allowed", name, err)
+			}
+		case !errors.As(err, &pg) || pg.Code+" "+pg.ConstraintName != want:
 			t.Errorf("%s: %v, want %q", name, err, want)
 		}
 	}
 	row := func(subscriber, status, errText string) string {
-		return `INSERT INTO cargo_platform.inbox (tenant_id,subscriber,event_id,source,event_type,status,attempts,last_error,first_at,last_at)
-          VALUES ($1,'` + subscriber + `','E-1','idp-cargo.ful','ShipmentPlanAmended.v1','` + status + `',1,` + errText + `,now(),now())`
+		return `INSERT INTO cargo_platform.inbox (tenant_id,subscriber,event_id,source,event_type,subject_id,status,attempts,last_error,first_at,last_at)
+          VALUES ($1,'` + subscriber + `','E-1','idp-cargo.ful','ShipmentPlanAmended.v1','SH-1','` + status + `',1,` + errText + `,now(),now())`
 	}
+	const update = `UPDATE cargo_platform.inbox SET `
 	raw("the same subscriber and event twice", "23505 inbox_pkey", row("a.sub", "DONE", "NULL"), row("a.sub", "DONE", "NULL"))
 	raw("a failure without its error", "23514 inbox_error", row("a.sub", "FAILED", "NULL"))
+	raw("a failure tried again with success", "", strings.Replace(row("a.sub", "FAILED", "'x'"), "'E-1'", "'E-OK'", 1),
+		update+`status='DONE', attempts=2, last_error=NULL, last_at=now() + interval '1 minute' WHERE tenant_id=$1 AND event_id='E-OK'`)
 	raw("a DONE row tried again", "23514 inbox_change", row("a.sub", "DONE", "NULL"),
-		`UPDATE cargo_platform.inbox SET status='FAILED', attempts=2, last_error='x' WHERE tenant_id=$1`)
-	raw("attempts not by one", "23514 inbox_change", row("a.sub", "FAILED", "'x'"),
-		`UPDATE cargo_platform.inbox SET attempts=5 WHERE tenant_id=$1`)
+		update+`status='FAILED', attempts=2, last_error='x' WHERE tenant_id=$1 AND event_id='E-1'`)
+	raw("attempts not by one", "23514 inbox_change", row("a.sub", "FAILED", "'x'"), update+`attempts=5 WHERE tenant_id=$1 AND event_id='E-1'`)
+	raw("the last attempt moved back", "23514 inbox_change", row("a.sub", "FAILED", "'x'"),
+		update+`attempts=2, last_at=now() - interval '1 hour' WHERE tenant_id=$1 AND event_id='E-1'`)
+	raw("the subject changed (no grant)", "42501 ", row("a.sub", "FAILED", "'x'"), update+`attempts=2, subject_id='SH-2' WHERE tenant_id=$1 AND event_id='E-1'`)
+	raw("the event's type changed (no grant)", "42501 ", row("a.sub", "FAILED", "'x'"), update+`attempts=2, event_type='X.v1' WHERE tenant_id=$1 AND event_id='E-1'`)
 	raw("a subscriber's name", "23514 inbox_subscriber_check", row("A Sub", "DONE", "NULL"))
-	raw("another tenant's row", "42501 ", `INSERT INTO cargo_platform.inbox (tenant_id,subscriber,event_id,source,event_type,status,attempts,first_at,last_at)
-        SELECT 'elsewhere','a.sub','E-1','s','t','DONE',1,now(),now() WHERE $1::text IS NOT NULL`)
-	raw("a row deleted", "42501 ", row("a.sub", "DONE", "NULL"), `DELETE FROM cargo_platform.inbox WHERE tenant_id=$1`)
+	raw("another tenant's row", "42501 ", `INSERT INTO cargo_platform.inbox (tenant_id,subscriber,event_id,source,event_type,subject_id,status,attempts,first_at,last_at)
+        SELECT 'elsewhere','a.sub','E-1','s','t','','DONE',1,now(),now() WHERE $1::text IS NOT NULL`)
+	raw("a row deleted", "42501 ", row("a.sub", "DONE", "NULL"), `DELETE FROM cargo_platform.inbox WHERE tenant_id=$1 AND event_id='E-1'`)
 	if dsn := os.Getenv("IDP_CARGO_MIGRATOR_DSN"); dsn != "" {
 		conn, err := pgx.Connect(ctx, dsn)
 		if err != nil {
@@ -184,14 +245,24 @@ func TestInboxDatabaseRulesV2158(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(ctx)
-		if _, err = tx.Exec(ctx, `SELECT set_config('app.tenant_id',$1,true)`, tenant); err == nil {
-			if _, err = tx.Exec(ctx, row("a.sub", "DONE", "NULL"), tenant); err == nil {
-				_, err = tx.Exec(ctx, `DELETE FROM cargo_platform.inbox WHERE tenant_id=$1`, tenant)
+		migrator := func(name, constraint, change string) {
+			t.Helper()
+			_, err := tx.Exec(ctx, `SAVEPOINT s`)
+			if err == nil {
+				if _, err = tx.Exec(ctx, `SELECT set_config('app.tenant_id',$1,true)`, tenant); err == nil {
+					if _, err = tx.Exec(ctx, row("a.sub", "FAILED", "'x'"), tenant); err == nil {
+						_, err = tx.Exec(ctx, change, tenant)
+					}
+				}
 			}
+			var pg *pgconn.PgError
+			if !errors.As(err, &pg) || pg.ConstraintName != constraint {
+				t.Errorf("the migrator's %s: %v", name, err)
+			}
+			_, _ = tx.Exec(ctx, `ROLLBACK TO SAVEPOINT s`)
 		}
-		var pg *pgconn.PgError
-		if !errors.As(err, &pg) || pg.ConstraintName != "inbox_kept" {
-			t.Errorf("the migrator's delete: %v", err)
-		}
+		migrator("delete", "inbox_kept", `DELETE FROM cargo_platform.inbox WHERE tenant_id=$1 AND event_id='E-1'`)
+		migrator("change of the subject", "inbox_change", update+`attempts=2, subject_id='SH-2' WHERE tenant_id=$1 AND event_id='E-1'`)
+		migrator("change of the event's type", "inbox_change", update+`attempts=2, event_type='X.v1' WHERE tenant_id=$1 AND event_id='E-1'`)
 	}
 }

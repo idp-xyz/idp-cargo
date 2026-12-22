@@ -17,6 +17,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -84,7 +85,10 @@ type RefreshDocumentDraft struct {
 	MovementID          string
 	Release             string // an HBL: EXPRESS or ORIGINALS; a house sea waybill: SEA_WAYBILL; empty keeps the release
 	Originals           int    // 1 to 9 when Release is ORIGINALS; with an empty Release, a non-zero number replaces the count
-	OccurredAt          time.Time
+	// OnlyIfChanged writes no version when the latest facts and parties give the same content apart from the facts'
+	// version, and answers ErrNothingToRefresh; an approved draft then stays approved (V2.158's review, M2)
+	OnlyIfChanged bool
+	OccurredAt    time.Time
 }
 
 // ApproveTransportDocument approves the draft version, or an amendment's draft, once it is complete for its kind.
@@ -293,3 +297,7 @@ var (
 	ErrIdempotencyConflict = errors.New("doc: command id reused with a different payload")
 	ErrRejected            = errors.New("doc: rejected by business rules")
 )
+
+// ErrNothingToRefresh answers a refresh asked OnlyIfChanged whose content would be the same apart from the facts'
+// version (V2.158's review, M2); it is ErrRejected.
+var ErrNothingToRefresh = fmt.Errorf("%w: DOC_NOTHING_TO_REFRESH", ErrRejected)

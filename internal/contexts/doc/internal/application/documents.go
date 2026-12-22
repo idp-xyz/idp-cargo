@@ -206,6 +206,19 @@ func sourceOf(m *doc.Document, payment, handling, agent, movement, release strin
 	return src
 }
 
+// sameContent reports whether the content rebuilt from the latest facts and the current parties is the latest version's
+// apart from the facts' version; a content that cannot be built is not the same.
+func (d Deps) sameContent(ctx context.Context, c Command, m *doc.Document) (bool, error) {
+	content, err := d.build(ctx, c.Scope, m.ID(), sourceOf(m, "", "", "", "", "", 0), c.OccurredAt)
+	if errors.Is(err, doc.ErrMasterMismatch) || errors.Is(err, doc.ErrSourceNotFinal) || errors.Is(err, doc.ErrPartiesDiverge) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return doc.SameApartFromSourceVersion(content, m.Latest().Doc), nil
+}
+
 // Revise is a refresh of a draft or the opening of an amendment: the next version from the current sources.
 type Revise struct {
 	Reason       string
@@ -216,6 +229,9 @@ type Revise struct {
 	Release      string
 	Originals    int
 	Amendment    bool
+	// OnlyIfChanged writes no version when the content is the same apart from the facts' version (V2.158's review, M2):
+	// doc.ErrNothingToRefresh
+	OnlyIfChanged bool
 }
 
 func (d Deps) Revise(ctx context.Context, c Command, r Revise) (Receipt, error) {
@@ -239,6 +255,9 @@ func (d Deps) Revise(ctx context.Context, c Command, r Revise) (Receipt, error) 
 	}, func(_ context.Context, m *doc.Document) error {
 		if r.Amendment {
 			return m.OpenAmendment(content, r.Reason, c.Scope.ActorID, c.OccurredAt)
+		}
+		if r.OnlyIfChanged && doc.SameApartFromSourceVersion(content, m.Latest().Doc) {
+			return doc.ErrNothingToRefresh
 		}
 		return m.Refresh(content, r.Reason, c.Scope.ActorID, c.OccurredAt)
 	})
@@ -308,6 +327,17 @@ func (d Deps) Issue(ctx context.Context, c Command, overrideReason string, amend
 			}
 		} else if gate.Facts, err = d.Facts.Latest(ctx, c.Scope.TenantID, latest.Doc.Source.MovementID); err != nil {
 			return err
+		}
+		// a version built on an older version of the facts is issued as approved when the latest give the same content
+		// (V2.158's review, M2)
+		factsVersion := gate.Facts.Version
+		if m.State().Kind.SeaHouse() {
+			factsVersion = gate.Ocean.Version
+		}
+		if factsVersion != latest.Doc.Source.Version {
+			if gate.SameContent, err = d.sameContent(ctx, c, m); err != nil {
+				return err
+			}
 		}
 		issuer, err := d.Directory.Issuer(ctx, c.Scope.TenantID, m.State().LegalEntityID)
 		if err != nil {
