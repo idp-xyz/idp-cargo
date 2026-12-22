@@ -436,6 +436,12 @@ func jobView(j *domain.FreightJob, revision int64) api.FreightJob {
 	out := api.FreightJob{TenantID: string(st.TenantID), JobID: st.JobID, Revision: revision, LegalEntityID: st.LegalEntityID, ShipmentID: st.ShipmentID,
 		Kind: st.Kind, FunctionalCurrency: st.FunctionalCurrency, BookCode: st.BookCode, CustomerPartyID: st.CustomerPartyID, PlanVersion: st.PlanVersion,
 		State: st.State, OpenedAt: st.OpenedAt, CancelReason: st.CancelReason, CancelledAt: st.CancelledAt}
+	for _, r := range st.Recognitions { // V2.162
+		out.Recognitions = append(out.Recognitions, api.JobRecognition{No: r.No, On: r.On, Source: r.Source, Reason: r.Reason, RecordedBy: r.By, RecordedAt: r.At})
+	}
+	for _, c := range st.Closures {
+		out.Closures = append(out.Closures, api.JobClosure{No: c.No, Kind: c.Kind, Reason: c.Reason, RecordedBy: c.By, RecordedAt: c.At})
+	}
 	for _, b := range st.Bases {
 		purpose := b.Purpose
 		if purpose == "" {

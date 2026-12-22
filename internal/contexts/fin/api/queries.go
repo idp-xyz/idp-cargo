@@ -76,6 +76,7 @@ const (
 
 	JobOpen      = "OPEN"
 	JobCancelled = "CANCELLED"
+	JobClosed    = "CLOSED" // V2.162
 )
 
 // Sources and statuses of sides: a sell side ESTIMATED (WIP) or INVOICED (on a debit note), a cost side version
@@ -173,6 +174,28 @@ type FreightJob struct {
 	Bases              []AppliedBasis
 	Lines              []ChargeLine
 	Notes              []NoteSummary
+	// V2.162: the revenue recognition dates and the closures, in order; the latest date counts
+	Recognitions []JobRecognition `json:",omitempty"`
+	Closures     []JobClosure     `json:",omitempty"`
+}
+
+// JobRecognition is a revenue recognition date of a job (V2.162): DEPARTURE or MANUAL, with its reason.
+type JobRecognition struct {
+	No         int
+	On         string
+	Source     string
+	Reason     string `json:",omitempty"`
+	RecordedBy string
+	RecordedAt time.Time
+}
+
+// JobClosure is a closing (CLOSE) or a reopening (REOPEN, with its reason) of a job (V2.162).
+type JobClosure struct {
+	No         int
+	Kind       string
+	Reason     string `json:",omitempty"`
+	RecordedBy string
+	RecordedAt time.Time
 }
 
 // NoteSummary is a debit or credit note of a job.

@@ -9655,6 +9655,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "closures": {
+            "items": {
+              "$ref": "#/components/schemas/fin.JobClosure"
+            },
+            "type": "array"
+          },
           "customer_party_id": {
             "type": "string"
           },
@@ -9689,6 +9695,12 @@
           "plan_version": {
             "format": "int64",
             "type": "integer"
+          },
+          "recognitions": {
+            "items": {
+              "$ref": "#/components/schemas/fin.JobRecognition"
+            },
+            "type": "array"
           },
           "revision": {
             "format": "int64",
@@ -9822,6 +9834,55 @@
             "type": "string"
           },
           "receipt_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.JobClosure": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.JobRecognition": {
+        "additionalProperties": false,
+        "properties": {
+          "no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string"
+          },
+          "source": {
             "type": "string"
           }
         },
