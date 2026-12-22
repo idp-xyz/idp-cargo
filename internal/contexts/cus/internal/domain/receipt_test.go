@@ -419,11 +419,14 @@ func TestExporterCaseFilingsByNumber(t *testing.T) {
 	if err = cl.Record(slip("R-2", ReceiptAccepted, "220120261000000002", hours(1)), hours(2), hours(2)); err != nil {
 		t.Fatal(err)
 	}
-	if ev, ok := cl.Release(); ok {
-		t.Fatalf("released while the second declaration's document waits: %+v", ev)
+	if ev, ok := cl.Release(); !ok || ev.Version != 1 {
+		t.Fatalf("a document waiting for its second person moved the release: %+v", ev)
 	}
 	if err = cl.Verify("R-2", "docs-2", hours(2), hours(2)); err != nil {
 		t.Fatalf("the second number's acceptance: %v", err)
+	}
+	if _, ok := cl.Release(); ok {
+		t.Fatal("released while the second declaration is accepted only")
 	}
 	verified(t, cl, slip("R-3", ReceiptReleased, "220120261000000002", hours(2)), hours(3))
 	ev, ok := cl.Release()
@@ -438,5 +441,41 @@ func TestExporterCaseFilingsByNumber(t *testing.T) {
 	verified(t, cl, slip("R-5", ReceiptAccepted, "220120261000000003", hours(5)), hours(5))
 	if s, _ := cl.CaseStatus(); s == CaseReleased {
 		t.Fatal("a new filing released by the old slip")
+	}
+}
+
+// The recheck of V2.150: N1, an exporter's case counts only the numbers its receipts that count state; N2, a withdrawn
+// declaration the release rested on makes it be issued again without it.
+func TestReleaseRestsOnCountedFilings(t *testing.T) {
+	c, err := OpenCase(draft(FilerExporter), t0, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := RestoreClearance(c.State(), nil, nil, nil)
+	slip := func(id string, kind ReceiptKind, number string, customs time.Time) CustomsReceipt {
+		return CustomsReceipt{ReceiptID: id, Kind: kind, Source: SourceOfficialUpload, MessageID: "slip " + id, CustomsAt: customs, DeclarationNo: number,
+			EvidenceRef: id + ".pdf", EvidenceSHA256: evidence, RecordedBy: "docs-1"}
+	}
+	verified(t, cl, slip("R-1", ReceiptReleased, "220120261000000001", hours(1)), hours(1))
+	verified(t, cl, slip("R-2", ReceiptReleased, "220120261000000002", hours(1)), hours(1))
+	// N1: a document waiting for its second person, of a number not seen before, moves nothing
+	if err = cl.Record(slip("R-3", ReceiptAccepted, "220120261000000009", hours(2)), hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	// the second number released after the first: the release is issued again covering both
+	if ev, ok := cl.Release(); !ok || ev.Version != 3 || len(ev.DeclarationNumbers) != 2 || cl.Releases()[1].Status != ReleaseRevoked {
+		t.Fatalf("a document not verified took the release back, or the second release is not covered: %+v %v", ev, ok)
+	}
+	// N2: the second withdrawn: the release is issued again on the first alone
+	verified(t, cl, slip("R-4", ReceiptWithdrawalApproved, "220120261000000002", hours(3)), hours(3))
+	vs := cl.Releases()
+	if len(vs) != 5 || vs[3].Status != ReleaseRevoked || vs[3].ReceiptIDs[0] != "R-4" || vs[4].Status != ReleaseReleased ||
+		strings.Join(vs[4].ReceiptIDs, ",") != "R-1" || strings.Join(vs[4].DeclarationNumbers, ",") != "220120261000000001" {
+		t.Fatalf("after the withdrawal: %+v", vs)
+	}
+	// a clearance of the first moves the release onto nothing new: no version
+	verified(t, cl, slip("R-5", ReceiptCleared, "220120261000000001", hours(4)), hours(4))
+	if len(cl.Releases()) != 5 {
+		t.Fatalf("a clearance re-issued the release: %+v", cl.Releases()[5:])
 	}
 }

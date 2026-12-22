@@ -633,12 +633,12 @@ func (cl *Clearance) DeclarationFiling(declarationID string) FilingState {
 	return FilingState{}
 }
 
-// CaseFilings answers an exporter's case's filings, one per declaration number its receipts state (the customer's word
-// and disputed receipts aside), in the numbers' order (十二 2).
+// CaseFilings answers an exporter's case's filings, one per declaration number its receipts that count state, in the
+// numbers' order (十二 2; the recheck of V2.150, N1: a receipt waiting or not matched moves nothing).
 func (cl *Clearance) CaseFilings() []FilingState {
 	var numbers []string
 	for _, r := range cl.receipts {
-		if r.SubmissionID == "" && r.DeclarationNo != "" && r.Source != SourceCustomer && r.Status() != ReceiptDisputed {
+		if r.SubmissionID == "" && r.DeclarationNo != "" && r.Counts() {
 			numbers = append(numbers, r.DeclarationNo)
 		}
 	}
@@ -703,14 +703,30 @@ func (cl *Clearance) AfterHandOver(submission, why, by string, at, entered time.
 	return cl.follow(cause{submission: submission, why: why}, by, at, entered)
 }
 
-// follow issues the release evidence once the case is released and revokes it once it is not; when a receipt the
-// version in force rests on no longer counts and the case is still released, it is revoked and issued again on the
-// receipts that count. A version is dated by what moved it, never before the last one.
+// follow issues the release evidence once the case is released and revokes it once it is not. While the case is still
+// released, the version in force is revoked and issued again on the receipts that count when it no longer covers the
+// filings the case counts: a receipt it rests on no longer counts, its filing is no longer counted (withdrawn, or filed
+// again: the recheck of V2.150, N2), or a filing was released since (a clearance after a release changes nothing).
+// A version is dated by what moved it, never before the last one.
 func (cl *Clearance) follow(c cause, by string, at, entered time.Time) error {
 	status, held := cl.CaseStatus()
 	released := status == CaseReleased || status == CaseCleared
 	current, inForce := cl.Release()
-	stale := inForce && slices.ContainsFunc(current.ReceiptIDs, func(id string) bool { r, ok := cl.Receipt(id); return !ok || !r.Counts() })
+	counted := map[filingKey]bool{}
+	for _, st := range cl.filings() {
+		if st.SubmissionID != "" {
+			counted[filingKey{submission: st.SubmissionID}] = true
+		} else {
+			counted[filingKey{number: st.DeclarationNo}] = true
+		}
+	}
+	covered := map[filingKey]bool{}
+	stale := inForce && slices.ContainsFunc(current.ReceiptIDs, func(id string) bool {
+		r, ok := cl.Receipt(id)
+		covered[keyOf(r)] = ok
+		return !ok || !r.Counts() || !counted[keyOf(r)]
+	})
+	stale = stale || (inForce && len(covered) != len(counted)) // a filing released since the version: issued again with it
 	if released == inForce && !stale {
 		return nil
 	}
@@ -727,6 +743,9 @@ func (cl *Clearance) follow(c cause, by string, at, entered time.Time) error {
 		case c.receipt != nil && held:
 			ev.ReceiptIDs = []string{c.receipt.ReceiptID}
 			ev.Reason = fmt.Sprintf("held: receipt %s (%s) at %s", c.receipt.ReceiptID, c.receipt.Kind, c.receipt.CustomsAt.Format(time.RFC3339))
+		case c.receipt != nil && released:
+			ev.ReceiptIDs = []string{c.receipt.ReceiptID}
+			ev.Reason = fmt.Sprintf("receipt %s (%s) changed what the release rests on: issued again", c.receipt.ReceiptID, c.receipt.Kind)
 		case c.receipt != nil:
 			ev.ReceiptIDs = []string{c.receipt.ReceiptID}
 			ev.Reason = fmt.Sprintf("the case is no longer released: receipt %s (%s)", c.receipt.ReceiptID, c.receipt.Kind)
