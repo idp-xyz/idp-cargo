@@ -15,6 +15,7 @@ import (
 var Stage7 = []Stage4Walk{
 	{"customs-cases", (*Walk).customsCases},
 	{"customs-declaration", (*Walk).customsDeclaration},
+	{"house-manifest", (*Walk).houseManifest},
 }
 
 // customsCases walks 验收标准_阶段7_报关与舱单.md 六 V2.148: the broker in ORG, who files on the orders, the legal entity's
@@ -278,4 +279,47 @@ func (w *Walk) customsDeclaration() {
 	rejected = cases("DECLARATION_REJECTED")
 	w.check("重交的第 3 版被受理：“报关退单”异常自动结束", len(rejected) == 1 && dig(rejected[0], "status") == "RESOLVED" && w.get(docs, decl)["status"] == "ACCEPTED",
 		"%v", rejected)
+}
+
+// houseManifest walks 验收标准_阶段7_报关与舱单.md 六 V2.151 (V2.152, 十五 and 十六) on the sea world: H01's house bill
+// approved in DOC; its house manifest reconciled from it (the worker does so on DOC's events; here by hand), listed as a
+// to-do of the documents staff, with what its data lacks.
+func (w *Walk) houseManifest() {
+	w.twoBoxes(nil)
+	ops, docs, dan := w.as("otto", "ops"), w.as("dora", "docs"), w.as("dan", "docs")
+	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+	w.say("单证：H01 的分提单定稿")
+	w.post(ops, "/v1/ocean-movements/OM-1/finalize-doc-facts", "GET /v1/ocean-movements/OM-1", M{"occurred_at": w.hours(20)})
+	w.post(docs, "/v1/issuance-authorities", "", M{"authority_id": "AUTH-HBL", "legal_entity_id": "LE", "kind": "HBL", "issue_place": "CNSHG",
+		"qualification": "HBL authority", "validity": M{"from": w.hours(0), "until": nil}, "evidence_ref": "contracts/AUTH-HBL", "occurred_at": w.hours(20)})
+	w.post(docs, "/v1/documents", "", M{"document_id": "DOC-HBL-H01", "kind": "HBL", "movement_id": "OM-1", "shipment_id": "SH-H01", "payment_indicator": "PREPAID",
+		"release": "EXPRESS", "occurred_at": w.hours(20)})
+	before := w.post(docs, "/v1/documents/DOC-HBL-H01/house-manifests/reconcile", "", M{"occurred_at": now()})
+	w.check("分单还是草稿：不开分舱单", len(items(before, "manifests")) == 0, "%v", before)
+	w.post(dan, "/v1/documents/DOC-HBL-H01/approve", "GET /v1/documents/DOC-HBL-H01", M{"occurred_at": w.hours(21)})
+
+	w.say("分舱单：按核准的分单起草，待办提示单证员")
+	r := w.post(docs, "/v1/documents/DOC-HBL-H01/house-manifests/reconcile", "", M{"occurred_at": now()})
+	list := w.get(docs, "/v1/documents/DOC-HBL-H01/house-manifests")
+	m := items(list, "items")
+	var hm map[string]any
+	if len(m) == 1 {
+		hm, _ = m[0].(map[string]any)
+	}
+	w.check("一张分单一份分舱单：数据取自分单，L0（法人还没有分舱单申报能力，别人发）", len(items(r, "manifests")) == 1 && hm != nil && hm["level"] == "L0" &&
+		dig(hm, "versions", 0, "content", "house_number") != "" && dig(hm, "versions", 0, "content", "master_number") != "", "%v", list)
+	again := w.post(docs, "/v1/documents/DOC-HBL-H01/house-manifests/reconcile", "", M{"occurred_at": now()})
+	w.check("分单没变，再对一次不动", len(items(again, "manifests")) == 0, "%v", again)
+	problems := fmt.Sprint(dig(hm, "versions", 0, "problems"))
+	w.check("缺什么列出来：发货人的信用代码和单位电话、收货人的代码", strings.Contains(problems, "shipper.code") && strings.Contains(problems, "shipper.phone") &&
+		strings.Contains(problems, "consignee.code"), "%v", problems)
+	if hm != nil {
+		path := "/v1/house-manifests/" + fmt.Sprint(hm["manifest_id"])
+		w.refused("缺数据的分舱单定稿", dan, path+"/prepare", "GET "+path, M{"occurred_at": now()}, 422)
+		todo := false
+		for _, i := range items(w.get(docs, "/v1/to-dos?module=CUS"), "items") {
+			todo = todo || dig(i, "kind") == ToDoManifestToUpdate && dig(i, "subject") == hm["manifest_id"]
+		}
+		w.check("待办：L0 的分舱单不用我们交，不提示", !todo, "%v", todo)
+	}
 }

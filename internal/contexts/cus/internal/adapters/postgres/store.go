@@ -48,6 +48,16 @@ func Classify(err error) error {
 	case errors.Is(err, app.ErrCaseExists), errors.Is(err, app.ErrCaseIDTaken), errors.Is(err, app.ErrWrittenMeanwhile),
 		errors.Is(err, app.ErrDeclarationIDTaken), errors.Is(err, app.ErrReceiptIDTaken): // classified already
 		return err
+	case violates(err, "23505", "manifest_receipt_pkey"):
+		return fmt.Errorf("%w: %w", app.ErrReceiptIDTaken, err)
+	case violates(err, "23505", "manifest_submission_pkey"):
+		return fmt.Errorf("%w: %w", app.ErrDeclarationIDTaken, err)
+	case violates(err, "23505", "house_manifest_pkey"), violates(err, "23505", "house_manifest_one_open"), violates(err, "23505", "manifest_version_pkey"),
+		violates(err, "23505", "manifest_version_one_draft"), violates(err, "23505", "manifest_version_one_prepared"),
+		violates(err, "23514", "manifest_submission_pending"), violates(err, "23505", "manifest_receipt_message"),
+		violates(err, "23505", "manifest_receipt_check_pkey"), violates(err, "23514", "manifest_submission_transmitter_in_force"):
+		// written by another command meanwhile, or the capability changed meanwhile (V2.152)
+		return fmt.Errorf("%w: %w", app.ErrWrittenMeanwhile, err)
 	case violates(err, "23505", "customs_receipt_pkey"):
 		return fmt.Errorf("%w: %w", app.ErrReceiptIDTaken, err)
 	case violates(err, "23505", "customs_receipt_message"), violates(err, "23505", "receipt_check_pkey"),
@@ -422,6 +432,16 @@ func (s CommandReceipts) Find(ctx context.Context, tenant, id string) (app.Recei
 	case "Capability":
 		k, entity, _ := strings.Cut(result, ":")
 		r.Kind, r.LegalEntityID, r.Version = k, entity, int(*revision)
+	case "Manifest": // manifests|version|hand-over|receipt|blocked (V2.152)
+		parts := strings.SplitN(result, "|", 5)
+		if len(parts) != 5 {
+			return app.Receipt{}, false, fmt.Errorf("cus: receipt %s names %q", id, result)
+		}
+		v, err := strconv.Atoi(parts[1])
+		if err != nil {
+			return app.Receipt{}, false, err
+		}
+		r.ManifestID, r.Version, r.SubmissionID, r.ReceiptID, r.Blocked, r.Revision = parts[0], v, parts[2], parts[3], parts[4] == "B", *revision
 	case "CustomsReceipt": // case|receipt (V2.150)
 		caseID, receiptID, ok := strings.Cut(result, "|")
 		if !ok {
@@ -451,6 +471,12 @@ func (s CommandReceipts) Save(ctx context.Context, tenant string, r app.Receipt)
 	}
 	kind, result, revision := "Case", r.CaseID, r.Revision
 	switch {
+	case r.ManifestID != "" || r.CaseID == "" && r.Kind == "" && r.DeclarationID == "" && r.ReceiptID == "":
+		blocked := ""
+		if r.Blocked {
+			blocked = "B"
+		}
+		kind, result = "Manifest", strings.Join([]string{r.ManifestID, strconv.Itoa(r.Version), r.SubmissionID, r.ReceiptID, blocked}, "|")
 	case r.ReceiptID != "":
 		kind, result = "CustomsReceipt", r.CaseID+"|"+r.ReceiptID
 	case r.DeclarationID != "":
@@ -489,15 +515,18 @@ func (o Outbox) EnqueueCUSEvent(ctx context.Context, e cus.Event) error {
 // share the capability's.
 func CUSEnvelope(commandID string, e cus.Event, recordedAt time.Time) (eventing.Envelope, error) {
 	subject := "case:" + e.CaseID
-	if e.CaseID == "" {
+	switch {
+	case e.ManifestID != "": // a house manifest's (V2.152)
+		subject = "manifest:" + e.ManifestID
+	case e.CaseID == "":
 		subject = "capability:" + e.LegalEntityID + "/" + string(e.Kind)
 	}
 	digest := sha256.Sum256([]byte(commandID + "\x00" + e.Type + "\x00" + e.TenantID + "\x00" + subject + "\x00" + strconv.Itoa(e.Version) + "\x00" +
 		e.DocumentID + "\x00" + strconv.Itoa(e.DocumentVersion) + "\x00" + e.DeclarationID + "\x00" + e.SubmissionID + "\x00" + e.Outcome + "\x00" +
-		e.ReceiptID + "\x00" + e.ReceiptKind))
+		e.ReceiptID + "\x00" + e.ReceiptKind + "\x00" + e.ManifestID))
 	payload, err := json.Marshal(api.EventPayload{TenantID: e.TenantID, LegalEntityID: e.LegalEntityID, FilingKind: string(e.Kind), Version: e.Version,
 		CaseID: e.CaseID, ShipmentID: e.ShipmentID, DocumentID: e.DocumentID, DocumentVersion: e.DocumentVersion, DeclarationID: e.DeclarationID,
-		SubmissionID: e.SubmissionID, Outcome: e.Outcome, ReceiptID: e.ReceiptID, ReceiptKind: e.ReceiptKind})
+		SubmissionID: e.SubmissionID, Outcome: e.Outcome, ReceiptID: e.ReceiptID, ReceiptKind: e.ReceiptKind, ManifestID: e.ManifestID})
 	if err != nil {
 		return eventing.Envelope{}, err
 	}

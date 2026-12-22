@@ -46,4 +46,6 @@ type EventPayload struct {
 	// a receipt's events (V2.150) name it and its kind; a release evidence version's, the receipt that moved it
 	ReceiptID   string `json:"receipt_id,omitempty"`
 	ReceiptKind string `json:"receipt_kind,omitempty"`
+	// a house manifest's events (V2.152) name it; FilingKind is HOUSE_MANIFEST and Version the manifest version
+	ManifestID string `json:"manifest_id,omitempty"`
 }

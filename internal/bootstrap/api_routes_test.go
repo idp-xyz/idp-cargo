@@ -123,7 +123,7 @@ var covered = []coverage{
 		reflect.TypeFor[evtapi.SettingsCommands](), reflect.TypeFor[evtapi.SettingsQueries]()}},
 	{context: "cus", module: (*cus.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[cusapi.Commands](), reflect.TypeFor[cusapi.Queries](),
 		reflect.TypeFor[cusapi.DeclarationCommands](), reflect.TypeFor[cusapi.DeclarationQueries](), reflect.TypeFor[cusapi.ReceiptCommands](),
-		reflect.TypeFor[cusapi.ReceiptQueries]()},
+		reflect.TypeFor[cusapi.ReceiptQueries](), reflect.TypeFor[cusapi.ManifestCommands](), reflect.TypeFor[cusapi.ManifestQueries]()},
 		internal: map[string]string{"ListCustomsCasesOfShipments": "the workbench's to-dos: a shipment waiting for its customs case (V2.148)"}},
 	{context: "air", module: (*air.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[airapi.Commands](), reflect.TypeFor[airapi.Queries](),
 		reflect.TypeFor[airapi.ConsolidationMovementQueries](),

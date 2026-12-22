@@ -60,6 +60,9 @@ const (
 	IdentifierCNUSCC    = "CN_USCC"
 	IdentifierCNCustoms = "CN_CUSTOMS"
 	RoleCustomsBroker   = "CUSTOMS_BROKER"
+	// RoleManifestTransmitter is the ORG role a house manifest capability's L1 parties hold (V2.152, the thirty-fourth
+	// decision 1); an export declaration capability's hold RoleCustomsBroker.
+	RoleManifestTransmitter = "MANIFEST_TRANSMITTER"
 
 	ArrangementBroker   = "BROKER"
 	ArrangementExporter = "EXPORTER"

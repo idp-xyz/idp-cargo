@@ -90,10 +90,11 @@ func (s *sources) SubjectProfile(ctx context.Context, tenant, kind, id string) (
 	return api.Profile{Mode: f.Mode, ServiceScope: f.ServiceScope, CoLoad: f.CoLoad}, err
 }
 
+// allow lets every actor act but deny; docs acts only by the actions of the documentation staff's own cases ("OfDocs").
 type allow struct{ deny string }
 
-func (a allow) AuthorizeEvidenceAction(_ context.Context, _, actor, _, _, _ string) error {
-	if actor == a.deny {
+func (a allow) AuthorizeEvidenceAction(_ context.Context, _, actor, action, _, _ string) error {
+	if actor == a.deny || actor == "docs" && !strings.HasSuffix(action, "OfDocs") && action != api.ActionRecordEvidence {
 		return errors.New("not allowed")
 	}
 	return nil

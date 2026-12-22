@@ -2811,6 +2811,21 @@
         },
         "type": "object"
       },
+      "cus.ChangeApplication": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_ref": {
+            "type": "string"
+          },
+          "evidence_sha256": {
+            "type": "string"
+          },
+          "situation": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "cus.CustomsCase": {
         "additionalProperties": false,
         "properties": {
@@ -3582,6 +3597,297 @@
         },
         "type": "object"
       },
+      "cus.HouseManifest": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "document_id": {
+            "type": "string"
+          },
+          "end_reason": {
+            "type": "string"
+          },
+          "filing_status": {
+            "type": "string"
+          },
+          "hand_overs": {
+            "items": {
+              "$ref": "#/components/schemas/cus.ManifestHandOver"
+            },
+            "type": "array"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "manifest_id": {
+            "type": "string"
+          },
+          "master_number": {
+            "type": "string"
+          },
+          "needs_update": {
+            "type": "boolean"
+          },
+          "receipts": {
+            "items": {
+              "$ref": "#/components/schemas/cus.CustomsReceipt"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/cus.ManifestVersion"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "cus.ManifestContent": {
+        "additionalProperties": false,
+        "properties": {
+          "consignee": {
+            "$ref": "#/components/schemas/cus.ManifestParty"
+          },
+          "conveyance": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "document_id": {
+            "type": "string"
+          },
+          "document_kind": {
+            "type": "string"
+          },
+          "document_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "gross_kg": {
+            "type": "string"
+          },
+          "house_number": {
+            "type": "string"
+          },
+          "master_number": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "notify": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/cus.ManifestParty"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "package_type": {
+            "type": "string"
+          },
+          "packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "port_of_discharge": {
+            "type": "string"
+          },
+          "port_of_loading": {
+            "type": "string"
+          },
+          "shipper": {
+            "$ref": "#/components/schemas/cus.ManifestParty"
+          },
+          "voyage": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "cus.ManifestHandOver": {
+        "additionalProperties": false,
+        "properties": {
+          "block_reason": {
+            "type": "string"
+          },
+          "capability_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/cus.ChangeApplication"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deadline_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deadline_source": {
+            "type": "string"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/cus.HandOverOutcome"
+            },
+            "type": "array"
+          },
+          "pdf_sha256": {
+            "type": "string"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "sent_by": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "submission_id": {
+            "type": "string"
+          },
+          "transmitter_code": {
+            "type": "string"
+          },
+          "transmitter_party_id": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "cus.ManifestParty": {
+        "additionalProperties": false,
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "to_order": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "cus.ManifestResult": {
+        "additionalProperties": false,
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "manifest_id": {
+            "type": "string"
+          },
+          "manifests": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "new_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "receipt_id": {
+            "type": "string"
+          },
+          "submission_id": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "cus.ManifestVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "$ref": "#/components/schemas/cus.ManifestContent"
+          },
+          "drafted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "drafted_by": {
+            "type": "string"
+          },
+          "prepared_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "prepared_by": {
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "cus.Receipt": {
         "additionalProperties": false,
         "properties": {
@@ -3695,6 +4001,29 @@
             "type": "string"
           },
           "status": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "cus.RenderedManifest": {
+        "additionalProperties": false,
+        "properties": {
+          "manifest_id": {
+            "type": "string"
+          },
+          "pdf": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "sha256": {
             "type": "string"
           },
           "template": {
@@ -15734,7 +16063,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.151"
+    "version": "2.152"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -24738,6 +25067,135 @@
         ],
         "x-calls": "ListDocumentDispatches",
         "x-permission": "doc:Read"
+      }
+    },
+    "/v1/documents/{document_id}/house-manifests": {
+      "get": {
+        "operationId": "cus.ListHouseManifestsOfDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/cus.HouseManifest"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A house document's manifests",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "ListHouseManifestsOfDocument",
+        "x-permission": "cus:Read"
+      }
+    },
+    "/v1/documents/{document_id}/house-manifests/reconcile": {
+      "post": {
+        "operationId": "cus.ReconcileHouseManifests",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ManifestResult"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Bring a house document's manifests to DOC's data now: open one, draft its next version, or draft a deletion (the worker runs it on DOC's events)",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "ReconcileHouseManifests",
+        "x-permission": "cus:ReconcileHouseManifests"
       }
     },
     "/v1/documents/{document_id}/issue": {
@@ -34767,6 +35225,648 @@
         "x-calls": ""
       }
     },
+    "/v1/house-manifests/to-update": {
+      "get": {
+        "operationId": "cus.ListHouseManifestsToUpdate",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/cus.HouseManifest"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The house manifests with a draft to prepare and hand over",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "ListHouseManifestsToUpdate",
+        "x-permission": "cus:Read"
+      }
+    },
+    "/v1/house-manifests/{manifest_id}": {
+      "get": {
+        "operationId": "cus.GetHouseManifest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.HouseManifest"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A house manifest: its versions, hand-overs and receipts",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "GetHouseManifest",
+        "x-permission": "cus:Read"
+      }
+    },
+    "/v1/house-manifests/{manifest_id}/hand-overs": {
+      "post": {
+        "operationId": "cus.HandOverHouseManifest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "change": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/cus.ChangeApplication"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "submission_id": {
+                    "type": "string"
+                  },
+                  "transmitter_party_id": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ManifestResult"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Record the latest version handed over to a transmitter the house manifest capability lists, with the PDF's digest and the time limit",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "HandOverHouseManifest",
+        "x-permission": "cus:HandOverHouseManifest"
+      }
+    },
+    "/v1/house-manifests/{manifest_id}/prepare": {
+      "post": {
+        "operationId": "cus.PrepareHouseManifest",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ManifestResult"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Prepare the draft against DOC's data now; after the time limit, a change or a deletion states its change application",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "PrepareHouseManifest",
+        "x-permission": "cus:PrepareHouseManifest"
+      }
+    },
+    "/v1/house-manifests/{manifest_id}/receipts": {
+      "post": {
+        "operationId": "cus.RecordManifestReceipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "customs_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "evidence_ref": {
+                    "type": "string"
+                  },
+                  "evidence_sha256": {
+                    "type": "string"
+                  },
+                  "house_number": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "message_id": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "receipt_id": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "submission_id": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ManifestResult"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Record customs' receipt of a house manifest; a source's message recorded before answers its first receipt",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "RecordManifestReceipt",
+        "x-permission": "cus:RecordManifestReceipt"
+      }
+    },
+    "/v1/house-manifests/{manifest_id}/receipts/{receipt_id}/dispute": {
+      "post": {
+        "operationId": "cus.DisputeManifestReceipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ManifestResult"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Mark a receipt disputed, with the reason",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "DisputeManifestReceipt",
+        "x-permission": "cus:DisputeManifestReceipt"
+      }
+    },
+    "/v1/house-manifests/{manifest_id}/receipts/{receipt_id}/verification": {
+      "post": {
+        "operationId": "cus.VerifyManifestReceipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ManifestResult"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Verify a receipt: an official document by another person than who recorded it",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "VerifyManifestReceipt",
+        "x-permission": "cus:VerifyManifestReceipt"
+      }
+    },
+    "/v1/house-manifests/{manifest_id}/versions/{version}/pdf": {
+      "get": {
+        "operationId": "cus.RenderHouseManifestVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "manifest_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.RenderedManifest"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A version as the house manifest data PDF (base64)",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "RenderHouseManifestVersion",
+        "x-permission": "cus:Read"
+      }
+    },
     "/v1/house-waybills/{legal_entity_id}/{hawb}": {
       "get": {
         "operationId": "air.FindHouseWaybill",
@@ -37932,6 +39032,104 @@
         ],
         "x-calls": "RecordCargoUnloaded",
         "x-permission": "phy:RecordCargoUnloaded"
+      }
+    },
+    "/v1/manifest-hand-overs/{submission_id}/outcomes": {
+      "post": {
+        "operationId": "cus.RecordManifestOutcome",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "evidence_ref": {
+                    "type": "string"
+                  },
+                  "evidence_sha256": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ManifestResult"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Record what became of a hand-over with the transmitter",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "RecordManifestOutcome",
+        "x-permission": "cus:RecordManifestOutcome"
       }
     },
     "/v1/movements/{movement_id}/carrier-document": {

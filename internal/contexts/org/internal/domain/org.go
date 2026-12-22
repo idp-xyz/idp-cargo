@@ -27,6 +27,8 @@ const (
 	RoleShipper       RoleCode = "SHIPPER"
 	RoleConsignee     RoleCode = "CONSIGNEE"
 	RoleCustomsBroker RoleCode = "CUSTOMS_BROKER" // V2.148: a customs broker; never its customs registration (MD-20, CUS)
+	// V2.152: a manifest transmitter (舱单传输人); never its registration (CUS)
+	RoleManifestTransmitter RoleCode = "MANIFEST_TRANSMITTER"
 )
 
 type PartyStatus string
