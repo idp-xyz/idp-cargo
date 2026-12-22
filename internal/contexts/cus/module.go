@@ -13,6 +13,7 @@ import (
 	bentooutbox "go.idp.xyz/idp-bento-go/postgres/outbox"
 	"go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	cushttp "go.idp.xyz/idp-cargo/internal/contexts/cus/internal/adapters/http"
+	cuspdf "go.idp.xyz/idp-cargo/internal/contexts/cus/internal/adapters/pdf"
 	"go.idp.xyz/idp-cargo/internal/contexts/cus/internal/adapters/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/cus/internal/application"
 	"go.idp.xyz/idp-cargo/internal/contexts/cus/internal/domain"
@@ -24,12 +25,14 @@ import (
 // Module wires CUS's use cases to PostgreSQL through IDP-Bento-Go and to what the other contexts hold, which the
 // platform gives it as api.Sources: CUS imports no other context.
 type Module struct {
-	db      *bentopg.DB
-	outbox  *bentooutbox.Store
-	sources api.Sources
-	auth    api.Authorizer
-	clock   bento.SystemClock
-	window  kernel.RecordWindow
+	db       *bentopg.DB
+	outbox   *bentooutbox.Store
+	sources  api.Sources
+	decl     api.DeclarationSources // the sources when they also answer a declaration's (V2.149)
+	auth     api.Authorizer
+	clock    bento.SystemClock
+	window   kernel.RecordWindow
+	renderer cuspdf.Renderer
 }
 
 // Option configures a Module.
@@ -53,6 +56,7 @@ func New(db *bentopg.DB, sources api.Sources, auth api.Authorizer, opts ...Optio
 		return nil, err
 	}
 	m := &Module{db: db, outbox: outbox, sources: sources, auth: auth, window: kernel.DefaultRecordWindow}
+	m.decl, _ = sources.(api.DeclarationSources)
 	for _, opt := range opts {
 		opt(m)
 	}
@@ -79,12 +83,15 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		Clock:        m.clock,
 		Window:       m.window,
 		Sources:      m.sources,
+		Declarations: postgres.DeclarationStore{DB: m.db},
+		DeclSources:  m.decl,
+		Renderer:     m.renderer,
 	}
 }
 
 func (m *Module) queries(tenant string) application.Queries {
 	return application.Queries{Tx: bento.TenantTransactor{DB: m.db, Tenant: tenant, Snapshot: true}, Capabilities: postgres.CapabilityStore{DB: m.db},
-		Cases: postgres.CaseStore{DB: m.db}, Clock: m.clock}
+		Cases: postgres.CaseStore{DB: m.db}, Clock: m.clock, Declarations: postgres.DeclarationStore{DB: m.db}}
 }
 
 func (m *Module) RecordFilingCapability(ctx context.Context, cmd api.RecordFilingCapability) (api.Receipt, error) {
@@ -219,10 +226,11 @@ func wrap(err error) error {
 		kind = api.ErrUnauthorized
 	case errors.Is(err, application.ErrIdempotencyConflict):
 		kind = api.ErrIdempotencyConflict
-	case errors.Is(err, application.ErrUnknownCase), errors.Is(err, application.ErrUnknownSubject), errors.Is(err, api.ErrNotFound):
+	case errors.Is(err, application.ErrUnknownCase), errors.Is(err, application.ErrUnknownSubject), errors.Is(err, api.ErrNotFound),
+		errors.Is(err, application.ErrUnknownDeclaration):
 		kind = api.ErrNotFound
 	case errors.Is(err, application.ErrCaseExists), errors.Is(err, application.ErrCaseIDTaken), errors.Is(err, application.ErrRevision),
-		errors.Is(err, application.ErrWrittenMeanwhile):
+		errors.Is(err, application.ErrWrittenMeanwhile), errors.Is(err, application.ErrDeclarationIDTaken):
 		kind = api.ErrConflict
 	case application.IsRefusal(err), errors.Is(err, kernel.ErrOutsideRecordWindow):
 		kind = api.ErrRejected

@@ -2179,6 +2179,9 @@
           "status": {
             "type": "string"
           },
+          "terms": {
+            "$ref": "#/components/schemas/com.CommercialTerms"
+          },
           "transport": {
             "$ref": "#/components/schemas/com.Transport"
           }
@@ -2763,6 +2766,21 @@
         },
         "type": "object"
       },
+      "cus.Change": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "cus.CustomsCase": {
         "additionalProperties": false,
         "properties": {
@@ -2839,6 +2857,242 @@
         },
         "type": "object"
       },
+      "cus.DeclarationData": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "customs_of_exit": {
+            "type": "string"
+          },
+          "destination_country": {
+            "type": "string"
+          },
+          "freight": {
+            "type": "string"
+          },
+          "insurance": {
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/cus.GoodsLine"
+            },
+            "type": "array"
+          },
+          "marks": {
+            "type": "string"
+          },
+          "net_kg": {
+            "type": "string"
+          },
+          "overseas_consignee": {
+            "type": "string"
+          },
+          "overseas_consignee_aeo": {
+            "type": "string"
+          },
+          "package_type": {
+            "type": "string"
+          },
+          "production_unit_code": {
+            "type": "string"
+          },
+          "production_unit_name": {
+            "type": "string"
+          },
+          "total_amount": {
+            "type": "string"
+          },
+          "trade_country": {
+            "type": "string"
+          },
+          "trade_mode": {
+            "type": "string"
+          },
+          "transaction_mode": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "cus.DeclarationHeader": {
+        "additionalProperties": false,
+        "properties": {
+          "bill_number": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "conveyance": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "customs_of_exit": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "declaring_unit_code": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "declaring_unit_name": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "destination_country": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "exporter_code": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "exporter_name": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "freight": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "gross_kg": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "incoterms": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "insurance": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "marks": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "net_kg": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "overseas_consignee": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "overseas_consignee_aeo": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "package_type": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "packs": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "port_of_discharge": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "port_of_loading": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "production_unit_code": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "production_unit_name": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "total_amount": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "trade_country": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "trade_mode": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "transaction_mode": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "transport_mode": {
+            "$ref": "#/components/schemas/cus.Field"
+          },
+          "voyage": {
+            "$ref": "#/components/schemas/cus.Field"
+          }
+        },
+        "type": "object"
+      },
+      "cus.DeclarationReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "command_id": {
+            "type": "string"
+          },
+          "declaration_id": {
+            "type": "string"
+          },
+          "new_revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "submission_id": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "cus.DeclarationVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/cus.Change"
+            },
+            "type": "array"
+          },
+          "declaration_id": {
+            "type": "string"
+          },
+          "document": {
+            "$ref": "#/components/schemas/cus.SourceDocument"
+          },
+          "drafted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "drafted_by": {
+            "type": "string"
+          },
+          "header": {
+            "$ref": "#/components/schemas/cus.DeclarationHeader"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/cus.GoodsLine"
+            },
+            "type": "array"
+          },
+          "prepared_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "prepared_by": {
+            "type": "string"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "cus.Entrustment": {
         "additionalProperties": false,
         "properties": {
@@ -2876,6 +3130,47 @@
         },
         "type": "object"
       },
+      "cus.ExportDeclaration": {
+        "additionalProperties": false,
+        "properties": {
+          "case_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "declaration_id": {
+            "type": "string"
+          },
+          "hand_overs": {
+            "items": {
+              "$ref": "#/components/schemas/cus.HandOver"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/cus.VersionRow"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "cus.Exporter": {
         "additionalProperties": false,
         "properties": {
@@ -2891,6 +3186,18 @@
           "party_revision": {
             "format": "int64",
             "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "cus.Field": {
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -2940,6 +3247,142 @@
         },
         "type": "object"
       },
+      "cus.GoodsLine": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "elements": {
+            "type": "string"
+          },
+          "gross_kg": {
+            "type": "string"
+          },
+          "hs_code": {
+            "type": "string"
+          },
+          "legal_quantity": {
+            "type": "string"
+          },
+          "legal_unit": {
+            "type": "string"
+          },
+          "line_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "net_kg": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "quantity": {
+            "type": "string"
+          },
+          "source_of_goods": {
+            "type": "string"
+          },
+          "total": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "unit_price": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "cus.HandOver": {
+        "additionalProperties": false,
+        "properties": {
+          "block_reason": {
+            "type": "string"
+          },
+          "broker_customs_code": {
+            "type": "string"
+          },
+          "broker_party_id": {
+            "type": "string"
+          },
+          "capability_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "outcomes": {
+            "items": {
+              "$ref": "#/components/schemas/cus.HandOverOutcome"
+            },
+            "type": "array"
+          },
+          "pdf_sha256": {
+            "type": "string"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "sent_by": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "submission_id": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "cus.HandOverOutcome": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_ref": {
+            "type": "string"
+          },
+          "evidence_sha256": {
+            "type": "string"
+          },
+          "no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "cus.Receipt": {
         "additionalProperties": false,
         "properties": {
@@ -2958,6 +3401,48 @@
           "new_revision": {
             "format": "int64",
             "type": "integer"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "cus.RenderedDeclaration": {
+        "additionalProperties": false,
+        "properties": {
+          "declaration_id": {
+            "type": "string"
+          },
+          "pdf": {
+            "contentEncoding": "base64",
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "cus.SourceDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
           },
           "version": {
             "format": "int64",
@@ -2998,6 +3483,39 @@
             "type": "string"
           },
           "reference": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "cus.VersionRow": {
+        "additionalProperties": false,
+        "properties": {
+          "drafted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "drafted_by": {
+            "type": "string"
+          },
+          "prepared_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "prepared_by": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "status": {
             "type": "string"
           },
           "version": {
@@ -14944,7 +15462,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.148"
+    "version": "2.149"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -22100,6 +22618,139 @@
         "x-permission": "cus:CancelCustomsCase"
       }
     },
+    "/v1/customs-cases/{case_id}/declarations": {
+      "get": {
+        "operationId": "cus.ListDeclarationsOfCase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/cus.ExportDeclaration"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A case's declarations",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "ListDeclarationsOfCase",
+        "x-permission": "cus:Read"
+      },
+      "post": {
+        "operationId": "cus.DraftExportDeclaration",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "case_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/cus.DeclarationData"
+                  },
+                  "declaration_id": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.DeclarationReceipt"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Draft a declaration of a case in progress: the facts from the case, ORG, the order and the house document, the rest and the goods lines given",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "DraftExportDeclaration",
+        "x-permission": "cus:DraftExportDeclaration"
+      }
+    },
     "/v1/customs-cases/{case_id}/documents": {
       "post": {
         "operationId": "cus.AddSupportingDocument",
@@ -25173,6 +25824,428 @@
         ],
         "x-calls": "TakeCase",
         "x-permission": "evt:TakeCase"
+      }
+    },
+    "/v1/export-declarations/{declaration_id}": {
+      "get": {
+        "operationId": "cus.GetExportDeclaration",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "declaration_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ExportDeclaration"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A declaration: its versions and hand-overs",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "GetExportDeclaration",
+        "x-permission": "cus:Read"
+      }
+    },
+    "/v1/export-declarations/{declaration_id}/draft": {
+      "post": {
+        "operationId": "cus.SaveDeclarationDraft",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "declaration_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "data": {
+                    "$ref": "#/components/schemas/cus.DeclarationData"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.DeclarationReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Save the draft with the facts read again, or start the next version (with its reason)",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "SaveDeclarationDraft",
+        "x-permission": "cus:SaveDeclarationDraft"
+      }
+    },
+    "/v1/export-declarations/{declaration_id}/hand-overs": {
+      "post": {
+        "operationId": "cus.HandOverDeclaration",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "declaration_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "submission_id": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.DeclarationReceipt"
+                }
+              }
+            },
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Record the latest version handed over to the case's broker, with the PDF's digest; blocked when the capability does not allow it",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "HandOverDeclaration",
+        "x-permission": "cus:HandOverDeclaration"
+      }
+    },
+    "/v1/export-declarations/{declaration_id}/prepare": {
+      "post": {
+        "operationId": "cus.PrepareDeclarationVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "declaration_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.DeclarationReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Prepare the draft: refused when the facts changed or it is incomplete",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "PrepareDeclarationVersion",
+        "x-permission": "cus:PrepareDeclarationVersion"
+      }
+    },
+    "/v1/export-declarations/{declaration_id}/versions/{version}": {
+      "get": {
+        "operationId": "cus.GetDeclarationVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "declaration_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.DeclarationVersion"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A version (0: the latest): its content with each value's source, its changes from the one before, a draft's problems",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "GetDeclarationVersion",
+        "x-permission": "cus:Read"
+      }
+    },
+    "/v1/export-declarations/{declaration_id}/versions/{version}/pdf": {
+      "get": {
+        "operationId": "cus.RenderDeclarationVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "declaration_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.RenderedDeclaration"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "A version as the declaration data PDF handed to the broker (base64)",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "RenderDeclarationVersion",
+        "x-permission": "cus:Read"
       }
     },
     "/v1/filing-capabilities": {
@@ -32742,6 +33815,104 @@
         ],
         "x-calls": "ListJobsForShipment",
         "x-permission": "fin:ReadProfit"
+      }
+    },
+    "/v1/hand-overs/{submission_id}/outcomes": {
+      "post": {
+        "operationId": "cus.RecordHandOverOutcome",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "submission_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "evidence_ref": {
+                    "type": "string"
+                  },
+                  "evidence_sha256": {
+                    "type": "string"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "outcome": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.DeclarationReceipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Record what became of a hand-over: the broker's receipt, a failure, no answer, not received",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "RecordHandOverOutcome",
+        "x-permission": "cus:RecordHandOverOutcome"
       }
     },
     "/v1/hawb-series/{legal_entity_id}": {

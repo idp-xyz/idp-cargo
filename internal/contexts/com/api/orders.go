@@ -66,6 +66,9 @@ type CustomerOrder struct {
 	QuoteID               string
 	QuoteRevision         int64
 	Transport             Transport
+	// Terms are the commercial terms the order froze (C8): the Incoterms rule, edition and named place, the service level
+	// (in the order view since V2.149, for CUS's transaction mode).
+	Terms CommercialTerms
 	// ExportCustoms is who files the export declaration (V2.148); nil while the order records none.
 	ExportCustoms *ExportCustoms `json:",omitempty"`
 	Lines         []OrderLineView

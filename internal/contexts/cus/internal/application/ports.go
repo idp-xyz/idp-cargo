@@ -28,6 +28,9 @@ var (
 	ErrUnknownSubject      = errors.New("cus application: no such shipment, order, party or legal entity")
 	ErrCaseExists          = errors.New("cus application: CUS_CASE_EXISTS: the shipment has a customs case that is not cancelled")
 	ErrCaseIDTaken         = errors.New("cus application: CUS_CASE_ID_TAKEN: another case has the id")
+	ErrUnknownDeclaration  = errors.New("cus application: no such declaration, version or hand-over")
+	ErrDeclarationIDTaken  = errors.New("cus application: CUS_DECLARATION_ID_TAKEN: another declaration or hand-over has the id")
+	ErrFilingBlocked       = errors.New("cus application: CUS_FILING_BLOCKED: the export declaration capability does not allow the case's broker; the hand-over is recorded blocked")
 	ErrRevision            = errors.New("cus application: the case changed since the revision read")
 	ErrRefused             = errors.New("cus application: refused")
 	ErrWrittenMeanwhile    = errors.New("cus application: another command wrote the same meanwhile; send the command again to be answered with it")
@@ -39,7 +42,8 @@ type Scope struct {
 	ActorID  string
 }
 
-// Receipt is a committed command's result: a capability version, or a case and its revision.
+// Receipt is a committed command's result: a capability version, a case and its revision, or a declaration, its version,
+// the hand-over written and its revision (Blocked: the hand-over was refused and recorded BLOCKED).
 type Receipt struct {
 	CommandID     string
 	RequestHash   string
@@ -48,6 +52,9 @@ type Receipt struct {
 	Version       int
 	CaseID        string
 	Revision      int64
+	DeclarationID string
+	SubmissionID  string
+	Blocked       bool
 }
 
 type TxRunner interface {
@@ -84,6 +91,22 @@ type CaseStore interface {
 	Save(ctx context.Context, c *cus.Case, expected int64) (int64, error)
 }
 
+// DeclarationStore reads and writes declarations with their versions and hand-overs. Insert fails with
+// ErrDeclarationIDTaken when the id is taken; Save with ErrRevision when the declaration is no longer at expected.
+type DeclarationStore interface {
+	Get(ctx context.Context, tenant, id string) (*cus.Declaration, int64, error)
+	Lock(ctx context.Context, tenant, id string) (*cus.Declaration, int64, error)
+	OfSubmission(ctx context.Context, tenant, submissionID string) (string, error)
+	OfCase(ctx context.Context, tenant, caseID string) ([]string, error)
+	Insert(ctx context.Context, d *cus.Declaration) error
+	Save(ctx context.Context, d *cus.Declaration, expected int64) (int64, error)
+}
+
+// Renderer renders a declaration version as the declaration data PDF handed to the broker: the same bytes each time.
+type Renderer interface {
+	Render(d cus.DeclarationState, version int) (pdf []byte, template string, err error)
+}
+
 type Receipts interface {
 	Find(ctx context.Context, tenant, id string) (Receipt, bool, error)
 	Save(ctx context.Context, tenant string, r Receipt) error
@@ -111,6 +134,10 @@ type Deps struct {
 	Clock        Clock
 	Window       kernel.RecordWindow
 	Sources      api.Sources
+	// declarations (V2.149)
+	Declarations DeclarationStore
+	DeclSources  api.DeclarationSources
+	Renderer     Renderer
 }
 
 func (d Deps) check(ctx context.Context, s Scope, commandID string) error {

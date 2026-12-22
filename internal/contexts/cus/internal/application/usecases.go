@@ -328,6 +328,7 @@ type Queries struct {
 	Capabilities CapabilityStore
 	Cases        CaseStore
 	Clock        Clock
+	Declarations DeclarationStore // V2.149
 }
 
 func (q Queries) read(ctx context.Context, tenant string, f func(context.Context) error) error {
@@ -405,5 +406,8 @@ func (q Queries) CasesOfShipments(ctx context.Context, tenant string, shipments 
 // IsRefusal reports whether err is a refusal of the command's content (not a conflict, not a fault).
 func IsRefusal(err error) bool {
 	return errors.Is(err, ErrRefused) || errors.Is(err, cus.ErrInvalidCapability) || errors.Is(err, cus.ErrL2NotOffered) ||
-		errors.Is(err, cus.ErrInvalidCase) || errors.Is(err, cus.ErrCaseClosed) || errors.Is(err, cus.ErrNoEntrustment) || errors.Is(err, ErrInvalidQuery)
+		errors.Is(err, cus.ErrInvalidCase) || errors.Is(err, cus.ErrCaseClosed) || errors.Is(err, cus.ErrNoEntrustment) || errors.Is(err, ErrInvalidQuery) ||
+		errors.Is(err, cus.ErrInvalidDeclaration) || errors.Is(err, cus.ErrSourcesChanged) || errors.Is(err, cus.ErrIncomplete) ||
+		errors.Is(err, cus.ErrHandedOver) || errors.Is(err, cus.ErrNotPrepared) || errors.Is(err, cus.ErrOutcome) ||
+		errors.Is(err, cus.ErrCaseNotInProgress) || errors.Is(err, ErrFilingBlocked) || errors.Is(err, cus.ErrOutOfOrder)
 }
