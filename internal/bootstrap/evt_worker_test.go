@@ -39,6 +39,7 @@ func TestWhatAnEventRefreshes(t *testing.T) {
 		"AIR: a movement":                          {airapi.Source, "AirMovementCreated.v1", `{"subject_id":"AM-1","consolidation_id":"C-1","booking_id":"BK-1"}`, "[{CONSOLIDATION C-1}]", ""},
 		"DOC: a house document is the house's":     {docapi.Source, "TransportDocumentIssued.v1", `{"subject_id":"D-1","shipment_id":"SH-1","consolidation_id":"C-1"}`, "[{SHIPMENT SH-1}]", ""},
 		"DOC: a master document":                   {docapi.Source, "TransportDocumentIssued.v1", `{"subject_id":"D-2","consolidation_id":"C-1"}`, "[{CONSOLIDATION C-1}]", ""},
+		"CUS: a house manifest's receipt (V2.153)": {"idp-cargo.cus", "HouseManifestReceiptRecorded.v1", `{"filing_kind":"HOUSE_MANIFEST","shipment_id":"SH-1","manifest_id":"HM-1","receipt_id":"R-1"}`, "[{SHIPMENT SH-1}]", ""},
 		"EVT: evidence":                            {evtapi.Source, evtapi.EvidenceRecorded, `{"subject_kind":"SHIPMENT","subject_id":"SH-1","evidence_id":"E-1"}`, "[{SHIPMENT SH-1}]", ""},
 		"EVT: its own case event, no loop":         {evtapi.Source, evtapi.ExceptionCaseOpened, `{"subject_kind":"CASE","subject_id":"EC-1"}`, "[]", ""},
 		"FIN: no trigger reads FIN":                {"idp-cargo.fin", "DebitNoteIssued.v1", `{"consolidation_id":"C-1"}`, "[]", ""},

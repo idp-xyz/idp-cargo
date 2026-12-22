@@ -421,7 +421,7 @@ func TestTheViewsOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	v, err := f.module.GetShipmentMilestones(ctx, api.GetShipmentMilestones{TenantID: f.tenant, ShipmentID: "SH-1"})
-	if err != nil || v.Template != api.TemplateAirExportConsol || v.ServiceScope != api.PortToDoor || len(v.Milestones) != 22 || v.SubjectKind != api.SubjectShipment {
+	if err != nil || v.Template != api.TemplateAirExportConsol || v.ServiceScope != api.PortToDoor || len(v.Milestones) != 23 || v.SubjectKind != api.SubjectShipment {
 		t.Fatalf("the air shipment's view: %+v %v", v, err)
 	}
 	status := map[string]string{}
@@ -474,7 +474,7 @@ func TestTheViewsOnPostgres(t *testing.T) {
 	}
 	// the ocean shipment that starts at a door and ends at a port
 	s, err := f.module.GetShipmentMilestones(ctx, api.GetShipmentMilestones{TenantID: f.tenant, ShipmentID: "SH-S"})
-	if err != nil || s.Template != api.TemplateOceanLCLExport || len(s.Milestones) != 24 {
+	if err != nil || s.Template != api.TemplateOceanLCLExport || len(s.Milestones) != 25 {
 		t.Fatalf("the ocean shipment's view: %+v %v", s, err)
 	}
 	if a, b := f.milestone(t, "SH-S", api.PickedUp), f.milestone(t, "SH-S", api.Delivered); a.Status != api.StatusPending || !a.Enterable ||
