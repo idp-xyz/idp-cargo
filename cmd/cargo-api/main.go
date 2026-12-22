@@ -63,7 +63,7 @@ func parse(args []string) (options, error) {
 	fs.StringVar(&o.mintTenant, "tenant", "", "-mint-token: the tenant")
 	fs.StringVar(&o.mintActor, "actor", "", "-mint-token: the actor (subject)")
 	fs.StringVar(&o.mintPermissions, "permissions", "", "-mint-token: comma-separated permissions, such as rate:Read,rate:MaintainChargeCodes")
-	fs.StringVar(&o.mintRoles, "role", "", "-mint-token: comma-separated job roles whose default permissions the token carries (ops, warehouse, docs, finance, finance-manager, privacy, admin, consultant)")
+	fs.StringVar(&o.mintRoles, "role", "", "-mint-token: comma-separated job roles whose default permissions the token carries (ops, warehouse, docs, finance, finance-manager, privacy, admin, consultant, compliance)")
 	fs.DurationVar(&o.mintTTL, "ttl", time.Hour, "-mint-token: lifetime")
 	fs.StringVar(&o.walkStage4, "walk-stage4", "", "walk the owner's stage 4 scenarios through the cargo-api at this URL, each in the tenant -tenant-<scenario>, and exit")
 	fs.StringVar(&o.walkStage5, "walk-stage5", "", "walk the owner's stage 5 scenarios through the cargo-api at this URL, each in the tenant -tenant-<scenario>, and exit")
