@@ -17,6 +17,7 @@ var Stage7 = []Stage4Walk{
 	{"customs-declaration", (*Walk).customsDeclaration},
 	{"house-manifest", (*Walk).houseManifest},
 	{"house-manifest-tracking", (*Walk).houseManifestTracking},
+	{"cargo-release", (*Walk).cargoRelease},
 }
 
 // customsCases walks 验收标准_阶段7_报关与舱单.md 六 V2.148: the broker in ORG, who files on the orders, the legal entity's
@@ -441,4 +442,110 @@ func (w *Walk) houseManifestTracking() {
 	_, h02 := w.milestones(ops, "/v1/shipments/SH-H02/milestones")
 	w.check("退回：开案，中，单证处理；H02 的“分舱单已受理”未完成", len(back) == 1 && dig(back[0], "severity") == "MEDIUM" && dig(back[0], "role") == "docs" &&
 		dig(h02["HOUSE_MANIFEST_ACCEPTED"], "status") == "PENDING", "%v %v", back, h02["HOUSE_MANIFEST_ACCEPTED"])
+}
+
+// cargoRelease walks 二十 (V2.154) on the sea world: H01's HBL issued EXPRESS; its release case blocked while customs
+// is not known and FIN has no decision (DDD-030); the orders need no declaration and the credit overridden: ready;
+// authorized to the destination agent by the documentation staff, the instruction's PDF as recorded, sent; the agent's
+// release reported (DDD-031: the authorization is not the delivery); revoked late (DDD-032); checked again, closed.
+// H02's HBL issued as originals: released only once an original is surrendered (DDD-028).
+func (w *Walk) cargoRelease() {
+	w.twoBoxes(nil)
+	admin, ops, dora, dan, lead := w.as("ada", "admin"), w.as("otto", "ops"), w.as("dora", "docs"), w.as("dan", "docs"), w.as("lee", "docs", "finance-manager")
+	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+	sha := strings.Repeat("ab", 32)
+	conditions := func(c map[string]any) string {
+		checks := items(c, "checks")
+		if len(checks) == 0 {
+			return ""
+		}
+		var out []string
+		for _, x := range items(checks[len(checks)-1].(map[string]any), "conditions") {
+			out = append(out, fmt.Sprint(dig(x, "condition"))+" "+fmt.Sprint(dig(x, "result")))
+		}
+		return strings.Join(out, ", ")
+	}
+
+	w.say("单证：两个箱装船后，H01 的分单（电放）、H02 的分单（凭正本 3 份）签发；组织：目的港代理")
+	w.loadOnBoard("CV-1", 30)
+	w.loadOnBoard("CV-2", 31)
+	w.post(ops, "/v1/ocean-movements/OM-1/finalize-doc-facts", "GET /v1/ocean-movements/OM-1", M{"occurred_at": w.hours(32)})
+	w.post(dora, "/v1/issuance-authorities", "", M{"authority_id": "AUTH-HBL", "legal_entity_id": "LE", "kind": "HBL", "issue_place": "CNSHG",
+		"qualification": "HBL authority", "validity": M{"from": w.hours(0), "until": nil}, "evidence_ref": "contracts/AUTH-HBL", "occurred_at": w.hours(32)})
+	issue := func(h, release string, originals int, hour int) {
+		id := "DOC-HBL-" + h
+		body := M{"document_id": id, "kind": "HBL", "movement_id": "OM-1", "shipment_id": "SH-" + h, "payment_indicator": "PREPAID", "release": release,
+			"occurred_at": w.hours(hour)}
+		if originals > 0 {
+			body["originals"] = originals
+		}
+		w.post(dora, "/v1/documents", "", body)
+		w.post(dan, "/v1/documents/"+id+"/approve", "GET /v1/documents/"+id, M{"occurred_at": w.hours(hour)})
+		w.post(dora, "/v1/orders/O-"+h+"/party-locks", "GET /v1/orders/O-"+h, M{"holder_id": id, "occurred_at": w.hours(hour)})
+		w.post(lead, "/v1/documents/"+id+"/issue", "GET /v1/documents/"+id, M{"credit_override_reason": "the controller approved the credit",
+			"occurred_at": w.hours(hour + 1)})
+	}
+	issue("H01", "EXPRESS", 0, 33)
+	issue("H02", "ORIGINALS", 3, 34)
+	w.post(admin, "/v1/parties", "", M{"party_id": "agent-de", "legal_name": "Hamburg Forwarding Agent GmbH", "country_code": "DE", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/parties/agent-de/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/parties/agent-de/roles", `"2"`, M{"legal_entity_id": "LE", "role_code": "OVERSEAS_AGENT", "valid_from": w.hours(0),
+		"evidence_ref": "agency agreement", "occurred_at": w.hours(0)})
+
+	w.say("放货案：海关不知道（没有报关案、订单没写）、财务没有结论，受阻；授权被拒")
+	rel := "/v1/cargo-releases/REL-H01"
+	opened := w.post(dora, "/v1/cargo-releases", "", M{"case_id": "REL-H01", "document_id": "DOC-HBL-H01", "occurred_at": now()})
+	c := w.get(dora, rel)
+	w.check("四项逐项记：海关不知道、单证控制通过（电放，指名收货人）、信用不知道、筛查未启用；受阻（DDD-030）", opened["phase"] == "BLOCKED" &&
+		conditions(c) == "CUSTOMS UNKNOWN, DOCUMENT_CONTROL PASSED, CREDIT UNKNOWN, SCREENING NOT_ENABLED", "%v %s", opened, conditions(c))
+	authorize := M{"agent_party_id": "agent-de", "channel": "EMAIL_PDF", "occurred_at": now()}
+	w.refused("受阻时授权", dora, rel+"/authorize", "GET "+rel, authorize, 422)
+	w.refused("同一张分单再开一个案", dora, "/v1/cargo-releases", "", M{"case_id": "REL-H01-2", "document_id": "DOC-HBL-H01", "occurred_at": now()}, 422)
+
+	w.say("订单写明不用报关；财务没有结论，按签发的规则写原因放行信用；重查：可以授权")
+	w.post(ops, "/v1/orders/O-H01/export-customs", "GET /v1/orders/O-H01", M{"arrangement": "NONE", "occurred_at": w.hours(36)})
+	w.post(lead, rel+"/credit-override", "GET "+rel, M{"reason": "the controller approved the credit", "occurred_at": now()})
+	checked := w.post(dora, rel+"/check", "GET "+rel, M{"occurred_at": now()})
+	c = w.get(dora, rel)
+	w.check("重查：四项都过（筛查未启用），可以授权", checked["phase"] == "READY" && conditions(c) == "CUSTOMS PASSED, DOCUMENT_CONTROL PASSED, CREDIT PASSED, SCREENING NOT_ENABLED",
+		"%v %s", checked, conditions(c))
+
+	w.say("单证员授权放给指名收货人、指定目的港代理；放货指令按发送的做法记下，PDF 和记下的摘要一致")
+	w.refused("代理不是海外代理", dora, rel+"/authorize", "GET "+rel, M{"agent_party_id": "consignee-de", "channel": "EMAIL_PDF", "occurred_at": now()}, 422)
+	authorize["occurred_at"] = now()
+	got := w.post(dora, rel+"/authorize", "GET "+rel, authorize)
+	c = w.get(dora, rel)
+	pdf := w.get(dora, rel+"/sendings/1/pdf")
+	w.check("授权：整票，放给指名收货人；放货指令待发送，PDF 摘要和记下的一致", got["phase"] == "AUTHORIZED" && dig(c, "authorizations", 0, "release_to") != "" &&
+		dig(c, "sendings", 0, "kind") == "INSTRUCTION" && dig(c, "sendings", 0, "status") == "PREPARED" && pdf["sha256"] == dig(c, "sendings", 0, "pdf_sha256"),
+		"%v %v %v", got, dig(c, "sendings", 0), pdf["sha256"])
+	w.refused("授权在效时再授权", dora, rel+"/authorize", "GET "+rel, M{"agent_party_id": "agent-de", "channel": "EMAIL_PDF", "occurred_at": now()}, 422)
+	w.post(dora, rel+"/sendings/1/outcome", "GET "+rel, M{"outcome": "SENT", "reference": "mail 4711", "occurred_at": now()})
+
+	w.say("代理报告已放货（授权不等于交货，DDD-031）；之后撤销记作迟到的撤销（DDD-032）")
+	_, h01 := w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	w.check("授权不改时间线：目的港放货仍未完成", dig(h01["DESTINATION_RELEASED"], "status") == "PENDING", "%v", h01["DESTINATION_RELEASED"])
+	w.post(dora, rel+"/reports", "GET "+rel, M{"kind": "RELEASED", "delivered_to": "Hamburg Import GmbH", "reported_at": now(), "evidence_ref": "agent mail",
+		"evidence_sha256": sha, "occurred_at": now()})
+	revoked := w.post(dora, rel+"/revoke", "GET "+rel, M{"reason": "the consignee's bank called the payment back", "channel": "EMAIL_PDF", "occurred_at": now()})
+	c = w.get(dora, rel)
+	w.check("撤销：迟到的撤销照记，撤销通知待发送", revoked["phase"] == "REVOKED" && dig(c, "authorizations", 0, "late") == true &&
+		dig(c, "sendings", 1, "kind") == "REVOCATION", "%v %v", revoked, dig(c, "authorizations", 0))
+	w.post(dora, rel+"/check", "GET "+rel, M{"occurred_at": now()})
+	closed := w.post(dora, rel+"/close", "GET "+rel, M{"reason": "the consignee collected the cargo", "occurred_at": now()})
+	w.check("重查后结案", closed["phase"] == "CLOSED", "%v", closed)
+
+	w.say("H02 凭正本：正本没交回，单证控制不通过（DDD-028）；代理报告收回一份正本后可以授权")
+	w.post(ops, "/v1/orders/O-H02/export-customs", "GET /v1/orders/O-H02", M{"arrangement": "NONE", "occurred_at": w.hours(36)})
+	rel2 := "/v1/cargo-releases/REL-H02"
+	w.post(dora, "/v1/cargo-releases", "", M{"case_id": "REL-H02", "document_id": "DOC-HBL-H02", "occurred_at": now()})
+	w.post(lead, rel2+"/credit-override", "GET "+rel2, M{"reason": "the controller approved the credit", "occurred_at": now()})
+	w.post(dora, rel2+"/check", "GET "+rel2, M{"occurred_at": now()})
+	c = w.get(dora, rel2)
+	w.check("正本没收回：单证控制不通过，受阻", c["phase"] == "BLOCKED" && strings.Contains(conditions(c), "DOCUMENT_CONTROL FAILED"), "%s", conditions(c))
+	w.post(dora, rel2+"/reports", "GET "+rel2, M{"kind": "ORIGINAL_SURRENDERED", "original_serial": 2, "reported_at": now(), "evidence_ref": "agent scan of original 2",
+		"evidence_sha256": sha, "occurred_at": now()})
+	got = w.post(dora, rel2+"/authorize", "GET "+rel2, M{"agent_party_id": "agent-de", "release_to": "the holder of original 2", "channel": "PRINT_HANDOVER",
+		"occurred_at": now()})
+	w.check("一份正本在目的港交回：授权", got["phase"] == "AUTHORIZED", "%v", got)
 }
