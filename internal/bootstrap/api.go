@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	airmodule "go.idp.xyz/idp-cargo/internal/contexts/air"
@@ -463,4 +464,31 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	}
 	return contexts{org: org, rate: rate, com: com, ful: ful, phy: phy, book: book, sea: sea, air: air, fin: fin, doc: doc, evt: evt, sources: sources,
 		cases: cases, cus: cus}, nil
+}
+
+// IdentityPlatformFromEnv is the identity platform's verifier (V2.167; 验收标准_阶段9 二) when IDP_CARGO_OIDC_ISSUER is set: its
+// tokens from that issuer for IDP_CARGO_OIDC_AUDIENCE, verified by the JWK set at IDP_CARGO_OIDC_JWKS_URL (https), the
+// tenant and the roles from the claims IDP_CARGO_OIDC_TENANT_CLAIM and IDP_CARGO_OIDC_ROLES_CLAIM (tenant_id and roles by
+// default), the roles' permissions from the policy file IDP_CARGO_POLICY_FILE or the platform's roles. Nil without one.
+func IdentityPlatformFromEnv(getenv func(string) string, logger *slog.Logger) (identity.Verifier, error) {
+	issuer := getenv("IDP_CARGO_OIDC_ISSUER")
+	if issuer == "" {
+		return nil, nil
+	}
+	audience, jwks := getenv("IDP_CARGO_OIDC_AUDIENCE"), getenv("IDP_CARGO_OIDC_JWKS_URL")
+	if audience == "" || !strings.HasPrefix(jwks, "https://") {
+		return nil, errors.New("the identity platform needs IDP_CARGO_OIDC_AUDIENCE and an https IDP_CARGO_OIDC_JWKS_URL")
+	}
+	policy := DefaultRolePolicy()
+	if path := getenv("IDP_CARGO_POLICY_FILE"); path != "" {
+		var err error
+		if policy, err = LoadRolePolicy(path); err != nil {
+			return nil, err
+		}
+	}
+	return identity.JWKSVerifier{Issuer: issuer, Audience: audience, Keys: &identity.HTTPJWKS{URL: jwks},
+		TenantClaim: getenv("IDP_CARGO_OIDC_TENANT_CLAIM"), RolesClaim: getenv("IDP_CARGO_OIDC_ROLES_CLAIM"), Permissions: policy.Permissions,
+		Unknown: func(actor string, roles []string) {
+			logger.Warn("a token named roles the role policy does not know", "actor", actor, "roles", roles)
+		}}, nil
 }
