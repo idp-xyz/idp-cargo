@@ -3,6 +3,7 @@
 package bootstrap
 
 import (
+	"go.idp.xyz/idp-cargo/internal/foundation/evidence"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -40,8 +41,9 @@ func TestStage4ScenariosRunThroughTheAPIAlone(t *testing.T) {
 // alone, each person with the token of their job role; the walks the trial environment runs (cargo-api -walk-stage6).
 func TestStage6WalksRunThroughTheAPIAlone(t *testing.T) {
 	p := openPlatform(t)
+	// with an evidence store: the walks upload the carriers' e-mails, which BOOK checks (V2.161)
 	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MarginFloorBP: 2000}
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MarginFloorBP: 2000, Evidence: evidence.Dir{Root: t.TempDir()}}
 	h, err := p.API(cfg)
 	if err != nil {
 		t.Fatal(err)

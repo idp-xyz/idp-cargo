@@ -3,7 +3,7 @@
 # PostgreSQL 16 instance "trial" (port 25438). The script 1. brings the instance up, migrates it and grants the
 # application role; 2. writes a token key if there is none and mints a development token for each job role
 # (cargo-api -mint-token -role: ops, warehouse, docs, finance, finance-manager, privacy, admin, consultant, compliance), each for a
-# person of its own; 3. starts cargo-api -dev-tokens on 127.0.0.1:8097 against the instance, after stopping the one this
+# person of its own; 3. starts cargo-api -dev-tokens on 127.0.0.1:8097 against the instance (its evidence store a directory under $TRIAL_DIR, V2.161), after stopping the one this
 # script started; 4. registers and verifies the forwarder's legal entity LE (the same commands on every run, so a second
 # run changes nothing). Open http://127.0.0.1:8097/docs, press "Authorize" and paste a role's token: every route is
 # there to read and try.
@@ -109,7 +109,8 @@ tools/localpg/localpg.sh grants trial
 
 mint_tokens
 stop_server
-IDP_CARGO_API_TOKEN_KEY=$(cat "$dir/token.key") nohup "$dir/bin/cargo-api" -dev-tokens -addr $addr > "$dir/api.log" 2>&1 < /dev/null &
+mkdir -p "$dir/evidence" && chmod 700 "$dir/evidence"
+IDP_CARGO_API_TOKEN_KEY=$(cat "$dir/token.key") IDP_CARGO_EVIDENCE_DIR="$dir/evidence" nohup "$dir/bin/cargo-api" -dev-tokens -addr $addr > "$dir/api.log" 2>&1 < /dev/null &
 echo $! > "$dir/api.pid"
 for _ in $(seq 1 50); do
   curl -fsS "http://$addr/readyz" >/dev/null 2>&1 && break

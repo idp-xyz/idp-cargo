@@ -373,7 +373,7 @@ func (w *Walk) seaCoLoadMilestones() {
 	}
 
 	// BOOK and SEA: the space bought from the co-loader, the movement under its bill
-	evidence := M{"sha256": strings.Repeat("6b", 32), "storage_id": "mail/coloader.eml", "media_type": "message/rfc822", "captured_at": w.hours(10)}
+	evidence := w.mail("coloader", 10)
 	space := M{"gross_weight": kgm(600), "volume": M{"unit": "DMQ", "amount": 10_000}}
 	w.post(ops, "/v1/bookings", "", M{"booking_id": "BK-1", "kind": "SEA_LCL_CO_LOAD", "legal_entity_id": "LE", "carrier_party_id": "coloader-x", "consolidation_id": "C-1",
 		"request": M{"legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"), "departure_date": etd.Format(time.DateOnly)}}, "capacity": space}, "occurred_at": w.hours(10)})
@@ -461,9 +461,8 @@ func (w *Walk) exceptionCases() {
 
 	// the delay, followed in one step: HA2's 12-hour window is exceeded
 	w.oneStep(ops, "/v1/operations/follow-booking-change", "OP-DELAY", M{"booking_id": "BK-1", "reason": "SCHEDULE_CHANGE",
-		"answer": M{"channel": "EMAIL", "evidence": M{"sha256": strings.Repeat("5c", 32), "storage_id": "mail/delay.eml", "media_type": "message/rfc822",
-			"captured_at": w.hours(13)}},
-		"lines": []M{{"capacity": M{"pieces": 10, "gross_weight": kgm(500)}, "legs": []M{airLeg("MU587", w.departs().Add(24*time.Hour))}}}, "occurred_at": w.hours(13)})
+		"answer": M{"channel": "EMAIL", "evidence": w.mail("delay", 13)},
+		"lines":  []M{{"capacity": M{"pieces": 10, "gross_weight": kgm(500)}, "legs": []M{airLeg("MU587", w.departs().Add(24*time.Hour))}}}, "occurred_at": w.hours(13)})
 	before, _ := w.toDos(ops, "consolidation_id=C-A1")
 	r := refresh(ops, "/v1/consolidations/C-A1", 13)
 	_, open := w.cases(ops, "consolidation_id=C-A1", false)
@@ -565,7 +564,7 @@ func (w *Walk) timeChecks() {
 	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-T1", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE", "origin": iataAt("PVG"),
 		"destination": iataAt("JFK"), "planned_departure": departs.Format(time.RFC3339), "house_cut_off": departs.Add(-12 * time.Hour).Format(time.RFC3339),
 		"occurred_at": w.hours(30)})
-	evidence := M{"sha256": strings.Repeat("7c", 32), "storage_id": "mail/BK-T1.eml", "media_type": "message/rfc822", "captured_at": w.hours(30)}
+	evidence := w.mail("BK-T1", 30)
 	for _, b := range []struct {
 		id   string
 		hour int

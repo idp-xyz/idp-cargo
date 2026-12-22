@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -281,4 +282,47 @@ func number(v any, path ...any) int64 {
 func items(v any, path ...any) []any {
 	s, _ := dig(v, path...).([]any)
 	return s
+}
+
+// mail answers the evidence reference of an e-mail with the carrier about name, captured at the hour (V2.161;
+// 验收标准_阶段8 九 7): uploaded first, a small e-mail of its own, when the API has an evidence store; without one, a
+// reference recorded as given, as before.
+func (w *Walk) mail(name string, hour int) M {
+	fallback := M{"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(name))), "storage_id": "mail/" + name + ".eml", "media_type": "message/rfc822",
+		"captured_at": w.hours(hour)}
+	if w.err != nil {
+		return fallback
+	}
+	body := "From: bookings@carrier.example\r\nTo: ops@forwarder.example\r\nDate: " + w.At.Add(time.Duration(hour)*time.Hour).Format(time.RFC1123Z) +
+		"\r\nSubject: " + name + "\r\n\r\n" + name + " for tenant " + w.Tenant + ".\r\n"
+	req, err := http.NewRequest("POST", strings.TrimRight(w.Base, "/")+"/v1/evidence-files?module=BOOK", strings.NewReader(body))
+	if err != nil {
+		w.fail(err)
+		return fallback
+	}
+	req.Header.Set("Authorization", "Bearer "+w.as("otto", "ops"))
+	req.Header.Set("Content-Type", "message/rfc822")
+	client := w.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		w.fail(fmt.Errorf("walk: upload %s: %w", name, err))
+		return fallback
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusServiceUnavailable {
+		return fallback
+	}
+	var f struct {
+		StorageID string `json:"storage_id"`
+		SHA256    string `json:"sha256"`
+		MediaType string `json:"media_type"`
+	}
+	if err = json.NewDecoder(resp.Body).Decode(&f); err != nil || resp.StatusCode != http.StatusCreated {
+		w.fail(fmt.Errorf("walk: upload %s: %d %v", name, resp.StatusCode, err))
+		return fallback
+	}
+	return M{"sha256": f.SHA256, "storage_id": f.StorageID, "media_type": f.MediaType, "captured_at": w.hours(hour)}
 }

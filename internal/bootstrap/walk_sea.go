@@ -183,7 +183,7 @@ func (w *Walk) twoBoxes(window map[string]time.Duration) {
 // seaBooking books two boxes of a consolidation with the line, from its draft to the carrier's confirmation.
 func (w *Walk) seaBooking(id, consolidation, vessel, voyage string, etd time.Time, hour int) {
 	ops := w.as("otto", "ops")
-	evidence := M{"sha256": strings.Repeat("6b", 32), "storage_id": "mail/line.eml", "media_type": "message/rfc822", "captured_at": w.hours(hour)}
+	evidence := w.mail("line", hour)
 	w.post(ops, "/v1/bookings", "", M{"booking_id": id, "kind": "SEA_LCL_CONSOL_EQUIPMENT", "legal_entity_id": "LE", "carrier_party_id": "line-1", "consolidation_id": consolidation,
 		"request": M{"legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"), "departure_date": etd.Format(time.DateOnly)}},
 			"capacity": M{"equipment": []M{{"size_type": "22G1", "count": 2}}}}, "occurred_at": w.hours(hour)})

@@ -97,7 +97,7 @@ func (w *Walk) airWorld(series bool, houses ...airHouse) {
 	}{{"C-A1", "BK-1", "AM-1", "MU587", "781-12345675", departs, 10, 500}, {"C-A2", "BK-2", "AM-2", "MU589", "781-23456786", departs.Add(24 * time.Hour), 20, 1000}} {
 		w.post(ops, "/v1/consolidations", "", M{"consolidation_id": c.id, "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE", "origin": iataAt("PVG"),
 			"destination": iataAt("JFK"), "planned_departure": ts(c.etd), "house_cut_off": ts(c.etd.Add(-12 * time.Hour)), "occurred_at": w.hours(8)})
-		evidence := M{"sha256": strings.Repeat("6b", 32), "storage_id": "mail/" + c.booking + ".eml", "media_type": "message/rfc822", "captured_at": w.hours(9)}
+		evidence := w.mail(c.booking, 9)
 		asked, legs := []M{{"loading": iataAt("PVG"), "discharge": iataAt("JFK"), "flight": c.flight, "departure_date": c.etd.Format(time.DateOnly)}}, []M{airLeg(c.flight, c.etd)}
 		if t := w.transit; len(t) == 3 && c.id == "C-A1" { // through the transit point: the first flight there, the onward flight the same day
 			onward := c.etd.Add(5 * time.Hour)
@@ -523,9 +523,8 @@ func (w *Walk) scenario4() {
 	before := w.get(ops, "/v1/air-movements/AM-1")
 	change := func(id, reason string, kg int64, etd time.Time, hour int) map[string]any {
 		return w.oneStep(ops, "/v1/operations/follow-booking-change", id, M{"booking_id": "BK-1", "reason": reason,
-			"answer": M{"channel": "EMAIL", "evidence": M{"sha256": strings.Repeat("5c", 32), "storage_id": "mail/" + id + ".eml", "media_type": "message/rfc822",
-				"captured_at": w.hours(hour)}},
-			"lines": []M{{"capacity": M{"pieces": 10, "gross_weight": kgm(kg)}, "legs": []M{airLeg("MU587", etd)}}}, "occurred_at": w.hours(hour)})
+			"answer": M{"channel": "EMAIL", "evidence": w.mail(id, hour)},
+			"lines":  []M{{"capacity": M{"pieces": 10, "gross_weight": kgm(kg)}, "legs": []M{airLeg("MU587", etd)}}}, "occurred_at": w.hours(hour)})
 	}
 
 	// the delay: the flight a day later

@@ -35,13 +35,13 @@ const ActionUploadEvidence = "UploadEvidence"
 
 // EvidenceFile is a file registered.
 type EvidenceFile struct {
-	StorageID  string
-	Module     string
-	SHA256     string
-	MediaType  string
-	SizeBytes  int
-	UploadedBy string
-	UploadedAt time.Time
+	StorageID  string    `json:"storage_id"`
+	Module     string    `json:"module"`
+	SHA256     string    `json:"sha256"`
+	MediaType  string    `json:"media_type"`
+	SizeBytes  int       `json:"size_bytes"`
+	UploadedBy string    `json:"uploaded_by"`
+	UploadedAt time.Time `json:"uploaded_at"`
 }
 
 // EvidenceFiles registers the files and keeps their bytes in Store; a nil Store is no store configured.

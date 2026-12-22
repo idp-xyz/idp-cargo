@@ -27507,6 +27507,50 @@
         "x-permission": "evt:RecordEvidence"
       }
     },
+    "/v1/evidence-files": {
+      "post": {
+        "description": "A route written before V2.106: its body and response are described in the context's adapter and in docs/api.",
+        "operationId": "platform.post_v1_evidence-files",
+        "responses": {
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "tags": [
+          "platform"
+        ],
+        "x-calls": ""
+      }
+    },
+    "/v1/evidence-files/{storage_id}": {
+      "get": {
+        "description": "A route written before V2.106: its body and response are described in the context's adapter and in docs/api.",
+        "operationId": "platform.get_v1_evidence-files_{storage_id}",
+        "responses": {
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "tags": [
+          "platform"
+        ],
+        "x-calls": ""
+      }
+    },
     "/v1/evidence/{evidence_id}/supersession": {
       "post": {
         "operationId": "evt.SupersedeEvidence",
