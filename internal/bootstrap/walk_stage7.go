@@ -20,6 +20,8 @@ var Stage7 = []Stage4Walk{
 	{"cargo-release", (*Walk).cargoRelease},
 	{"screening", (*Walk).screening},
 	{"screening-gate", (*Walk).screeningGate},
+	{"sea-end-to-end", (*Walk).seaEndToEnd},
+	{"air-end-to-end", (*Walk).airEndToEnd},
 }
 
 // customsCases walks 验收标准_阶段7_报关与舱单.md 六 V2.148: the broker in ORG, who files on the orders, the legal entity's
