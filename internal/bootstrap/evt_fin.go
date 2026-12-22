@@ -119,14 +119,13 @@ func (s *EVTSources) disputeTriggers(ctx context.Context, tenant, kind, id strin
 
 // disputesOnly reconciles a subject's cost dispute cases alone (十二之二 2, 3): a cancelled subject's, and a shipment's
 // without a timeline template; its other cases are left as they are.
-func (x *ExceptionCases) disputesOnly(ctx context.Context, tenant, actor string, s evtapi.WatchedSubject, houses []string, at time.Time) error {
+func (x *ExceptionCases) disputesOnly(ctx context.Context, tenant, actor string, s evtapi.WatchedSubject, houses []string, at time.Time) (evtapi.Reconciled, error) {
 	triggers, err := x.sources.disputeTriggers(ctx, tenant, s.Kind, s.ID, houses)
 	if err != nil {
-		return err
+		return evtapi.Reconciled{}, err
 	}
-	_, err = x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: s.Kind, ScopeID: s.ID, Triggers: triggers,
+	return x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: s.Kind, ScopeID: s.ID, Triggers: triggers,
 		OccurredAt: at, Kinds: []string{evtapi.CaseCostDispute}})
-	return err
 }
 
 // creditorEvents are FIN's events of a creditor invoice that open or end a cost dispute case.

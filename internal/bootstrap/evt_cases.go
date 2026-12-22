@@ -184,7 +184,7 @@ func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipme
 			return evtapi.Reconciled{}, err
 		}
 		if !ok { // no timeline template (ROAD, RAIL): its cost disputes still (V2.164, 十二之二 3)
-			return evtapi.Reconciled{}, x.disputesOnly(ctx, tenant, actor, evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: shipment}, nil, at)
+			return x.disputesOnly(ctx, tenant, actor, evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: shipment}, nil, at) // what it did (N2)
 		}
 		read = &houseView{view, where}
 	}
@@ -380,7 +380,8 @@ func (x *ExceptionCases) CloseCancelled(ctx context.Context, tenant, actor strin
 	if err != nil {
 		return err
 	}
-	return x.disputesOnly(ctx, tenant, actor, s, nil, at) // V2.164, 十二之二 2: FIN alone ends a dispute
+	_, err = x.disputesOnly(ctx, tenant, actor, s, nil, at) // V2.164, 十二之二 2: FIN alone ends a dispute
+	return err
 }
 
 // houseView is a house's milestones read once in a refresh, and where they are read.
