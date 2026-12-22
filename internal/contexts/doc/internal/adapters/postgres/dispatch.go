@@ -266,6 +266,7 @@ func (s DispatchStore) PurgeContacts(ctx context.Context, tenant doc.TenantID, l
       SELECT x.tenant_id, x.dispatch_id, 0, now() FROM cargo_doc.document_dispatch x WHERE x.tenant_id=$1 AND x.entered_at < now() - interval '3 years'
         AND NOT EXISTS (SELECT 1 FROM cargo_doc.dispatch_contacts_purge p WHERE p.tenant_id=x.tenant_id AND p.dispatch_id=x.dispatch_id)
         ORDER BY x.entered_at, x.dispatch_id LIMIT $2 FOR NO KEY UPDATE OF x SKIP LOCKED
+      ON CONFLICT (tenant_id, dispatch_id) DO NOTHING
       RETURNING dispatch_id, contacts`, string(tenant), limit)
 	if err != nil {
 		return 0, 0, err
