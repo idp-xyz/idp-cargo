@@ -159,6 +159,12 @@ func (d Deps) screen(ctx context.Context, s Scope, commandID, hash, reason strin
 		}
 		var touched []string
 		var events []cus.Event
+		// the cases locked in their ids' order: two screens of the same parties in another order do not deadlock (the
+		// second recheck of V2.155)
+		subjects = slices.Clone(subjects)
+		slices.SortFunc(subjects, func(a, b api.ScreeningSubjectFacts) int {
+			return strings.Compare(screeningCaseID(s.TenantID, a.Kind, a.ID), screeningCaseID(s.TenantID, b.Kind, b.ID))
+		})
 		for _, f := range subjects {
 			subject := cus.ScreeningSubject{Kind: f.Kind, ID: f.ID, OrderID: f.OrderID, Operator: f.Operator, Name: f.Name, Aliases: f.Aliases,
 				Identifiers: f.Identifiers, Country: f.Country}
