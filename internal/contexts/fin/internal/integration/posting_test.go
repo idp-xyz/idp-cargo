@@ -158,7 +158,10 @@ func TestPostingInstructionsOnPostgres(t *testing.T) {
 			}
 			raw := func(name, want string, statement string) {
 				t.Helper()
-				err := f.within(t, func(ctx context.Context, e bentopg.Executor) error { _, err := e.Exec(ctx, statement, f.tenant); return err })
+				err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+					_, err := e.Exec(ctx, statement, f.tenant)
+					return err
+				})
 				if code, constraint := sqlState(err); code+" "+constraint != want {
 					t.Errorf("%s: %v, want %q", name, err, want)
 				}
