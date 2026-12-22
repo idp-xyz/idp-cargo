@@ -32,6 +32,7 @@ var (
 	ErrDeclarationIDTaken  = errors.New("cus application: CUS_DECLARATION_ID_TAKEN: another declaration or hand-over has the id")
 	ErrFilingBlocked       = errors.New("cus application: CUS_FILING_BLOCKED: the export declaration capability does not allow the case's broker; the hand-over is recorded blocked")
 	ErrUnknownReceipt      = errors.New("cus application: no such customs receipt")
+	ErrUnknownManifest     = errors.New("cus application: no such house manifest or hand-over")
 	ErrReceiptIDTaken      = errors.New("cus application: CUS_RECEIPT_ID_TAKEN: another receipt has the id")
 	ErrRevision            = errors.New("cus application: the case changed since the revision read")
 	ErrRefused             = errors.New("cus application: refused")
@@ -59,6 +60,7 @@ type Receipt struct {
 	SubmissionID  string
 	Blocked       bool
 	ReceiptID     string
+	ManifestID    string // a house manifest's command (V2.152)
 }
 
 type TxRunner interface {
@@ -118,6 +120,23 @@ type ClearanceStore interface {
 	SaveReleases(ctx context.Context, tenant, shipmentID string, releases []cus.ReleaseEvidence) error
 }
 
+// ManifestStore reads and writes house manifests (V2.152). Insert fails with ErrWrittenMeanwhile when the document
+// has an open manifest under the master already; Save with ErrRevision when the manifest is no longer at expected.
+type ManifestStore interface {
+	Get(ctx context.Context, tenant, id string) (*cus.Manifest, int64, error)
+	Lock(ctx context.Context, tenant, id string) (*cus.Manifest, int64, error)
+	OfDocument(ctx context.Context, tenant, documentID string) ([]string, error)
+	OfSubmission(ctx context.Context, tenant, submissionID string) (string, error)
+	ToUpdate(ctx context.Context, tenant string, limit int) ([]string, error)
+	Insert(ctx context.Context, m *cus.Manifest) error
+	Save(ctx context.Context, m *cus.Manifest, expected int64) (int64, error)
+}
+
+// ManifestRenderer renders a house manifest version as the house manifest data PDF handed to the transmitter.
+type ManifestRenderer interface {
+	RenderManifest(m cus.ManifestState, version int) (pdf []byte, template string, err error)
+}
+
 // Renderer renders a declaration version as the declaration data PDF handed to the broker: the same bytes each time.
 type Renderer interface {
 	Render(d cus.DeclarationState, version int) (pdf []byte, template string, err error)
@@ -156,6 +175,10 @@ type Deps struct {
 	Renderer     Renderer
 	// receipts and release evidence (V2.150)
 	Clearances ClearanceStore
+	// house manifests (V2.152)
+	Manifests        ManifestStore
+	ManifestSources  api.ManifestSources
+	ManifestRenderer ManifestRenderer
 }
 
 func (d Deps) check(ctx context.Context, s Scope, commandID string) error {
