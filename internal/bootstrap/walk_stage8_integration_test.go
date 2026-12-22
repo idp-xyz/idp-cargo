@@ -36,15 +36,16 @@ func TestStage8WalksRunThroughTheAPIAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			worker.WithERP(StubERP{}).WithEInvoice(StubEInvoice{}) // the trial's stubs (十三之二 3)
-			relay, err := p.Relay(RelayConfig{Publishers: []eventing.Publisher{worker}, Batch: 50, LeaseFor: 10 * time.Minute, PublishTimeout: 5 * time.Second,
+			relay, err := p.Relay(RelayConfig{Publishers: []eventing.Publisher{worker}, Batch: 500, LeaseFor: 30 * time.Minute, PublishTimeout: 2 * time.Second,
 				MaxAttempts: 50, MaxFailures: 10, RetryBase: time.Second, RetryMax: time.Minute, IdleWait: time.Second, Logger: logger})
 			if err != nil {
 				t.Fatal(err)
 			}
 			settle := func() {
 				ctx := context.Background()
+				// every event committed so far, the other tests' too (the worker passes over their tenants)
 				drain := func() {
-					for range 200 {
+					for {
 						if n, err := relay.RunOnce(ctx); err != nil || n == 0 {
 							if err != nil {
 								t.Logf("the relay: %v", err)
@@ -54,6 +55,10 @@ func TestStage8WalksRunThroughTheAPIAlone(t *testing.T) {
 					}
 				}
 				drain()
+				// the tenant's schedule, as Sweep runs it for a tenant with cases to check, then the watched subjects
+				worker.retrySubscriptions(ctx, tenant)
+				worker.recognizeRevenue(ctx, tenant)
+				worker.sendPostings(ctx, tenant)
 				if err := worker.Sweep(ctx); err != nil {
 					t.Logf("the worker's schedule: %v", err)
 				}
