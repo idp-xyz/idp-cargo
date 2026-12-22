@@ -18,14 +18,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/bootstrap"
-	"go.idp.xyz/idp-cargo/internal/foundation/evidence"
 )
 
 func main() {
@@ -99,7 +97,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 	cfg := bootstrap.APIConfig{TokenKey: key, TokenIssuer: o.issuer, TokenAudience: o.audience, MarginFloorBP: o.marginFloorBP,
 		RateCardDiscountBP: o.discountBP}
-	if cfg.Evidence, err = evidenceStore(getenv); err != nil {
+	if cfg.Evidence, err = bootstrap.EvidenceStoreFromEnv(getenv); err != nil {
 		return err
 	}
 	if o.mint {
@@ -199,28 +197,4 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 	logger.Info("stopped")
 	return nil
-}
-
-// evidenceStore reads the evidence store from the environment (V2.161; 验收标准_阶段8 九 1): IDP_CARGO_EVIDENCE_DIR, a
-// local directory (development, the trial), or IDP_CARGO_EVIDENCE_S3_ENDPOINT with _BUCKET, _REGION, _ACCESS_KEY and
-// _SECRET_KEY, an object store compatible with S3; neither, none (uploads answer that it is not configured).
-func evidenceStore(getenv func(string) string) (evidence.Store, error) {
-	dir, endpoint := getenv("IDP_CARGO_EVIDENCE_DIR"), getenv("IDP_CARGO_EVIDENCE_S3_ENDPOINT")
-	switch {
-	case dir != "" && endpoint != "":
-		return nil, errors.New("cargo-api: IDP_CARGO_EVIDENCE_DIR or IDP_CARGO_EVIDENCE_S3_ENDPOINT, not both")
-	case dir != "":
-		if !filepath.IsAbs(dir) {
-			return nil, errors.New("cargo-api: IDP_CARGO_EVIDENCE_DIR is an absolute path")
-		}
-		return evidence.Dir{Root: dir}, nil
-	case endpoint != "":
-		s := evidence.S3{Endpoint: endpoint, Bucket: getenv("IDP_CARGO_EVIDENCE_S3_BUCKET"), Region: getenv("IDP_CARGO_EVIDENCE_S3_REGION"),
-			AccessKey: getenv("IDP_CARGO_EVIDENCE_S3_ACCESS_KEY"), SecretKey: getenv("IDP_CARGO_EVIDENCE_S3_SECRET_KEY")}
-		if s.Bucket == "" || s.Region == "" || s.AccessKey == "" || s.SecretKey == "" {
-			return nil, errors.New("cargo-api: the S3 evidence store needs _BUCKET, _REGION, _ACCESS_KEY and _SECRET_KEY")
-		}
-		return s, nil
-	}
-	return nil, nil
 }
