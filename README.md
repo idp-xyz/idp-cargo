@@ -110,7 +110,7 @@ internal/kernel/                value objects shared by every context (ValidityI
 internal/reference/             read-only reference data: api (the Locations contract contexts use) and locations (cargo_ref)
 internal/foundation/bento/      context-agnostic IDP-Bento-Go adaptation (tenant-bound transactions, clock)
 internal/foundation/messaging/  reliable messaging: Outbox relay, HTTP webhook publisher
-migrations/org/                 immutable ORG migrations 000001–000010
+migrations/org/                 immutable ORG migrations 000001–000014 (000014: the outcomes of the dispatches whose contacts the transfer register counts)
 migrations/rate/                RATE migrations, starting with 000001_rate_quotes
 migrations/com/                 COM migrations 000001–000008
 migrations/ful/                 FUL migrations 000001–000004

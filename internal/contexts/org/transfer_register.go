@@ -46,6 +46,38 @@ func (m *Module) ReleaseContactTransfers(ctx context.Context, cmd api.ReleaseCon
 		Action: application.ActionReleaseContactTransfers, DispatchID: cmd.DispatchID, OccurredAt: stamp(cmd.OccurredAt)})
 }
 
+// RecordContactTransferOutcome is the platform's (V2.159): the worker records DOC's outcome of a dispatch.
+func (m *Module) RecordContactTransferOutcome(ctx context.Context, cmd api.RecordContactTransferOutcome) (api.TransferReceipt, error) {
+	return m.transfer(ctx, cmd.TenantID, cmd.CommandID, application.TransferCommand{CommandID: cmd.CommandID, Scope: bookScope(cmd.TenantID, cmd.ActorID),
+		Action: application.ActionRecordTransferOutcome, DispatchID: cmd.DispatchID, Outcome: cmd.Outcome, OccurredAt: stamp(cmd.OccurredAt)})
+}
+
+func outcomeView(v application.TransferOutcomeView) api.ContactTransferOutcome {
+	return api.ContactTransferOutcome{DispatchID: v.DispatchID, Year: v.Year, EnteredAt: v.EnteredAt, Held: v.Held, Outcome: v.Outcome, OutcomeNo: v.OutcomeNo}
+}
+
+func (m *Module) GetContactTransferOutcome(ctx context.Context, q api.GetContactTransferOutcome) (api.ContactTransferOutcome, error) {
+	v, err := application.ReadTransferOutcomes{Tx: bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}, Store: postgres.TransferRegister{DB: m.db}}.
+		Dispatch(ctx, domain.TenantID(q.TenantID), q.DispatchID)
+	if err != nil {
+		return api.ContactTransferOutcome{}, classify(err)
+	}
+	return outcomeView(v), nil
+}
+
+func (m *Module) ListHeldContactTransfers(ctx context.Context, q api.ListHeldContactTransfers) ([]api.ContactTransferOutcome, error) {
+	found, err := application.ReadTransferOutcomes{Tx: bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}, Store: postgres.TransferRegister{DB: m.db}}.
+		HeldBefore(ctx, domain.TenantID(q.TenantID), q.EnteredBefore, q.Limit)
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.ContactTransferOutcome, 0, len(found))
+	for _, v := range found {
+		out = append(out, outcomeView(v))
+	}
+	return out, nil
+}
+
 func (m *Module) RecordTransferSafeguard(ctx context.Context, cmd api.RecordTransferSafeguard) (api.TransferReceipt, error) {
 	return m.transfer(ctx, cmd.TenantID, cmd.CommandID, application.TransferCommand{CommandID: cmd.CommandID, Scope: bookScope(cmd.TenantID, cmd.ActorID),
 		Action: application.ActionRecordTransferSafeguard, OccurredAt: stamp(cmd.OccurredAt),

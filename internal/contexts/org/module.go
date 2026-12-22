@@ -49,6 +49,7 @@ var (
 	_ api.ContactAccessQueries            = (*Module)(nil)
 	_ api.LegalEntityQueries              = (*Module)(nil)
 	_ api.ContactTransferRegisterCommands = (*Module)(nil)
+	_ api.ContactTransferOutcomes         = (*Module)(nil)
 	_ api.ContactTransferRegisterQueries  = (*Module)(nil)
 )
 
@@ -154,6 +155,10 @@ func (a authorizer) RequirePartyAction(ctx context.Context, s application.Scope,
 func classify(err error) error {
 	var kind error
 	switch {
+	case errors.Is(err, application.ErrNeverReserved): // before ErrInvalidTransfer, which it wraps (V2.159)
+		kind = api.ErrDispatchNotReserved
+	case errors.Is(err, application.ErrTransferredAbroad):
+		kind = api.ErrDispatchTransferred
 	case errors.Is(err, application.ErrUnauthenticated):
 		kind = api.ErrUnauthenticated
 	case errors.Is(err, application.ErrUnauthorized), errors.Is(err, domain.ErrCrossTenant), errors.Is(err, bento.ErrTenantScopeConflict):

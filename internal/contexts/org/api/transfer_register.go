@@ -32,16 +32,38 @@ const (
 	ActionReserveContactTransfers = "ReserveContactTransfers"
 	ActionReleaseContactTransfers = "ReleaseContactTransfers"
 	ActionRecordTransferSafeguard = "RecordTransferSafeguard"
+	// ActionRecordContactTransferOutcome records DOC's outcome of a dispatch (V2.159): by name only, the worker's.
+	ActionRecordContactTransferOutcome = "RecordContactTransferOutcome"
+)
+
+// The outcomes of a dispatch the register records (V2.159; 验收标准_阶段8_费用余下与后台作业.md 七): DOC's, or EXPIRED
+// for a dispatch left PREPARED 30 days. After SENT or UNKNOWN the reservation is not released.
+const (
+	TransferSent    = "SENT"
+	TransferUnknown = "UNKNOWN"
+	TransferFailed  = "FAILED"
+	TransferExpired = "EXPIRED"
 )
 
 // ContactTransfersReserved, ContactTransfersReleased and TransferSafeguardRecorded name the register year as
 // contact-transfer-register:<year> (or :safeguards), the dispatch or safeguard as the entry and the persons counted
 // as the entry version; never a key.
 const (
-	ContactTransfersReserved  = "ContactTransfersReserved.v1"
-	ContactTransfersReleased  = "ContactTransfersReleased.v1"
-	TransferSafeguardRecorded = "TransferSafeguardRecorded.v1"
+	ContactTransfersReserved       = "ContactTransfersReserved.v1"
+	ContactTransfersReleased       = "ContactTransfersReleased.v1"
+	TransferSafeguardRecorded      = "TransferSafeguardRecorded.v1"
+	ContactTransferOutcomeRecorded = "ContactTransferOutcomeRecorded.v1" // V2.159
 )
+
+// RecordContactTransferOutcome records DOC's outcome of a dispatch the register holds, or EXPIRED (V2.159).
+type RecordContactTransferOutcome struct {
+	CommandID  string
+	TenantID   string
+	ActorID    string
+	DispatchID string
+	Outcome    string
+	OccurredAt time.Time
+}
 
 // ReserveContactTransfers counts a dispatch's cross-border contact keys in the register of the year ORG records it
 // in (China time), with the safeguard in force then; a key counted already that year is not counted again. Refused (ErrRejected) when the persons would reach
@@ -117,6 +139,40 @@ type ContactTransferRegisterCommands interface {
 	ReserveContactTransfers(ctx context.Context, cmd ReserveContactTransfers) (TransferReceipt, error)
 	ReleaseContactTransfers(ctx context.Context, cmd ReleaseContactTransfers) (TransferReceipt, error)
 	RecordTransferSafeguard(ctx context.Context, cmd RecordTransferSafeguard) (TransferReceipt, error)
+}
+
+// ContactTransferOutcome is what the register holds of a dispatch (V2.159): the year it reserved in (0: never), when
+// ORG entered the reservation, whether its keys are in force, and its latest outcome ("" when none).
+type ContactTransferOutcome struct {
+	DispatchID string
+	Year       int
+	EnteredAt  time.Time
+	Held       bool
+	Outcome    string
+	OutcomeNo  int
+}
+
+// GetContactTransferOutcome asks what the register holds of a dispatch.
+type GetContactTransferOutcome struct {
+	TenantID   string
+	DispatchID string
+}
+
+// ListHeldContactTransfers asks for the dispatches ORG entered before EnteredBefore whose keys are in force and whose
+// latest outcome is neither SENT nor UNKNOWN, oldest first, at most Limit (500).
+type ListHeldContactTransfers struct {
+	TenantID      string
+	EnteredBefore time.Time
+	Limit         int
+}
+
+// ContactTransferOutcomes is the platform's (not a route; V2.159): the worker records DOC's outcomes, and expires the
+// reservations of dispatches left unsent. Recording FAILED or EXPIRED releases the dispatch's reservation in the same
+// transaction; after SENT or UNKNOWN it is not released.
+type ContactTransferOutcomes interface {
+	RecordContactTransferOutcome(ctx context.Context, cmd RecordContactTransferOutcome) (TransferReceipt, error)
+	GetContactTransferOutcome(ctx context.Context, q GetContactTransferOutcome) (ContactTransferOutcome, error)
+	ListHeldContactTransfers(ctx context.Context, q ListHeldContactTransfers) ([]ContactTransferOutcome, error)
 }
 
 type ContactTransferRegisterQueries interface {
