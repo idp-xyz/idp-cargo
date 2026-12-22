@@ -76,6 +76,8 @@ type world struct {
 	documents  map[string]docapi.TransportDocumentSnapshot   // shipment -> valid house document, at its valid version
 	earlier    map[string][]docapi.TransportDocumentSnapshot // shipment -> earlier issued versions of that document, oldest first
 	costBases  map[string]phyapi.PhysicalCostBasis           // consolidation -> PhysicalCostBasis v1
+	// memberships (V2.162): the consolidations a house was in, as PHY's ConsolMembership v1 tells them
+	memberships map[string][]string
 	suspended  bool
 	// RATE's rated bases (V0.5 part 2): what the stand-in rates a shipment and a consolidation into, the bases it
 	// issued by id, the requests it was asked, and a refusal to answer with
@@ -119,6 +121,20 @@ func (w *world) RateShipmentEstimate(_ context.Context, c rateapi.RateShipmentEs
 func (w *world) RateConsolCost(_ context.Context, c rateapi.RateConsolCost) (rateapi.Receipt, error) {
 	return w.issue(rateapi.PricingBasis{TenantID: c.TenantID, BasisID: c.BasisID, Purpose: rateapi.BasisConsolCostEstimate, LegalEntityID: c.LegalEntityID,
 		SubjectKind: "CONSOLIDATION", SubjectID: c.ConsolidationID, SubjectVersion: c.ConsolidationRevision, SnapshotID: c.BasisID, Lines: w.consolLines}, c)
+}
+
+func (w *world) GetConsolMembership(_ context.Context, q phyapi.GetConsolMembership) (phyapi.ConsolMembership, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	consolidations, ok := w.memberships[q.ShipmentID]
+	if !ok {
+		return phyapi.ConsolMembership{}, fmt.Errorf("%w: stub", phyapi.ErrNotFound)
+	}
+	out := phyapi.ConsolMembership{TenantID: q.TenantID, ShipmentID: q.ShipmentID}
+	for i, c := range consolidations {
+		out.History = append(out.History, phyapi.MembershipEntry{EntryNo: i + 1, ConsolidationID: c})
+	}
+	return out, nil
 }
 
 func (w *world) GetPhysicalCostBasis(_ context.Context, q phyapi.GetPhysicalCostBasis) (phyapi.PhysicalCostBasis, error) {
@@ -258,7 +274,7 @@ func newFixture(t *testing.T) *fixture {
 			"trucker":    {PartyID: "trucker", Revision: 4, Status: "ACTIVE", LegalName: "上海乙运输有限公司", CountryCode: "CN"},
 		},
 		documents: map[string]docapi.TransportDocumentSnapshot{}, earlier: map[string][]docapi.TransportDocumentSnapshot{},
-		costBases: map[string]phyapi.PhysicalCostBasis{}}
+		costBases: map[string]phyapi.PhysicalCostBasis{}, memberships: map[string][]string{}}
 	f := &fixture{db: testDB(t), w: w, at: at, tenant: "cargo-fin-" + time.Now().UTC().Format("20060102T150405.000000000")}
 	m, err := finmodule.New(f.db, w, w, w, w, w, allow{})
 	if err != nil {

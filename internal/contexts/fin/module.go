@@ -41,18 +41,19 @@ import (
 // Module wires FIN's use cases to PostgreSQL through IDP-Bento-Go, to FUL's CostDriver v1, RATE's PricingBasis v1,
 // DOC's TransportDocumentSnapshot v1 and ORG's legal entities, party roles and party identity.
 type Module struct {
-	db        *bentopg.DB
-	outbox    *bentooutbox.Store
-	shipments application.Shipments
-	pricing   application.Pricing
-	rating    application.Rating
-	directory application.Directory
-	documents application.Documents
-	physical  application.Physical
-	auth      api.Authorizer
-	clock     clock
-	window    kernel.RecordWindow
-	numbers   *numbering.Sequences
+	db          *bentopg.DB
+	memberships application.Memberships
+	outbox      *bentooutbox.Store
+	shipments   application.Shipments
+	pricing     application.Pricing
+	rating      application.Rating
+	directory   application.Directory
+	documents   application.Documents
+	physical    application.Physical
+	auth        api.Authorizer
+	clock       clock
+	window      kernel.RecordWindow
+	numbers     *numbering.Sequences
 	// scanWindow is the jobs a loss-only page looks at (ListJobProfits).
 	scanWindow int
 }
@@ -110,6 +111,11 @@ func New(db *bentopg.DB, org orgacl.ORG, rate RATE, ful fulapi.CostDriverQueries
 		documents: docacl.Documents{DOC: doc}, physical: phyacl.Physical{PHY: phy}, auth: auth, window: kernel.DefaultRecordWindow, clock: bento.SystemClock{}, scanWindow: defaultScanWindow}
 	if m.numbers, err = numbering.NewSequences(db, "cargo_fin"); err != nil {
 		return nil, err
+	}
+	// PHY's memberships (V2.162, 十之二 4): the consolidations a house was in, whose pools a job's close waits for. The
+	// PHY module answers them; a PHY that does not (a test's) leaves the check to the shares the pools hold.
+	if ms, ok := phy.(phyacl.MembershipQueries); ok {
+		m.memberships = phyacl.Memberships{PHY: ms}
 	}
 	for _, opt := range opts {
 		opt(m)
@@ -218,6 +224,23 @@ func (m *Module) RecordRevenueRecognition(ctx context.Context, cmd api.RecordRev
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).RecordRecognition(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
 		api.ActionRecordRevenueRecognition, cmd.JobID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.RecognizedOn, domain.RecognitionDeparture, "")
 	return receipt(r, err)
+}
+
+// ListClosableJobs lists the jobs that may be closed (V2.162, 十之二 5).
+func (m *Module) ListClosableJobs(ctx context.Context, q api.ListClosableJobs) (api.ClosableJobs, error) {
+	limit := q.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	found, next, err := m.deps(q.TenantID, "").ClosableJobs(ctx, domain.TenantID(q.TenantID), q.LegalEntityID, q.After, limit)
+	if err != nil {
+		return api.ClosableJobs{}, classify(err)
+	}
+	out := api.ClosableJobs{Jobs: make([]api.ClosableJob, 0, len(found)), Next: next}
+	for _, j := range found {
+		out.Jobs = append(out.Jobs, api.ClosableJob{JobID: j.JobID, ShipmentID: j.ShipmentID, LegalEntityID: j.LegalEntityID, Revision: j.Revision})
+	}
+	return out, nil
 }
 
 // ListJobsAwaitingRecognition is the platform's (V2.162).
@@ -901,6 +924,8 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		DebtorReceipts: postgres.ReceiptStore{DB: m.db},
 		Pools:          postgres.PoolStore{DB: m.db},
 		Physical:       m.physical,
+		Memberships:    m.memberships,
+		Closing:        postgres.JobStore{DB: m.db},
 		Creditors:      postgres.CreditorStore{DB: m.db},
 		Payments:       postgres.PaymentStore{DB: m.db},
 		Fapiao:         postgres.FapiaoStore{DB: m.db},

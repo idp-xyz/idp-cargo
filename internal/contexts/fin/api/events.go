@@ -17,9 +17,14 @@ const (
 	ChargeLineRecorded   = "ChargeLineRecorded.v1"
 	ChargeSideRevised    = "ChargeSideRevised.v1"
 	FreightJobCancelled  = "FreightJobCancelled.v1"
-	CreditTermsSet       = "CreditTermsSet.v1"
-	CreditHoldPlaced     = "CreditHoldPlaced.v1"
-	CreditHoldReleased   = "CreditHoldReleased.v1"
+	// V2.162: a job's revenue recognition date recorded (Version the recognition's number), the job closed and reopened
+	// (Version the closure's number)
+	RevenueRecognitionRecorded = "RevenueRecognitionRecorded.v1"
+	FreightJobClosed           = "FreightJobClosed.v1"
+	FreightJobReopened         = "FreightJobReopened.v1"
+	CreditTermsSet             = "CreditTermsSet.v1"
+	CreditHoldPlaced           = "CreditHoldPlaced.v1"
+	CreditHoldReleased         = "CreditHoldReleased.v1"
 
 	ChargeTaxTreatmentSet   = "ChargeTaxTreatmentSet.v1"
 	InvoiceSeriesRegistered = "InvoiceSeriesRegistered.v1"

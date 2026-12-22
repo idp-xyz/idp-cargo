@@ -54,6 +54,12 @@ DECLARE
 BEGIN
   PERFORM 1 FROM cargo_fin.freight_job j WHERE j.tenant_id = NEW.tenant_id AND j.job_id = NEW.job_id FOR NO KEY UPDATE;
   IF TG_TABLE_NAME = 'job_recognition' THEN
+    -- 十之二 6 (L1): a closed job's recognition date is changed only after reopening it
+    PERFORM 1 FROM cargo_fin.freight_job j WHERE j.tenant_id = NEW.tenant_id AND j.job_id = NEW.job_id AND j.state = 'CLOSED';
+    IF FOUND THEN
+      RAISE EXCEPTION 'cargo_fin: job %/% is closed: its recognition date is changed after reopening it', NEW.tenant_id, NEW.job_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'job_recognition_open';
+    END IF;
     SELECT max(recognition_no), max(recorded_at) INTO n, last_at FROM cargo_fin.job_recognition WHERE tenant_id = NEW.tenant_id AND job_id = NEW.job_id;
     IF NEW.recognition_no <> coalesce(n, 0) + 1 OR NEW.recorded_at < last_at OR (NEW.source = 'DEPARTURE' AND NEW.recognition_no <> 1) THEN
       RAISE EXCEPTION 'cargo_fin: recognition % of job %/% follows the last (the departure''s only first)', NEW.recognition_no, NEW.tenant_id, NEW.job_id
@@ -105,15 +111,22 @@ BEGIN
   IF j.state = 'CLOSED' AND (
        NOT EXISTS (SELECT 1 FROM cargo_fin.job_recognition r WHERE r.tenant_id = j.tenant_id AND r.job_id = j.job_id)
        OR EXISTS (SELECT 1 FROM cargo_fin.charge_side_version v WHERE v.tenant_id = j.tenant_id AND v.job_id = j.job_id AND v.side = 'SELL'
-         AND v.status <> 'INVOICED' AND v.version_no = (SELECT max(w.version_no) FROM cargo_fin.charge_side_version w WHERE w.tenant_id = v.tenant_id
+         AND v.status <> 'INVOICED' AND v.amount_minor <> 0 AND v.version_no = (SELECT max(w.version_no) FROM cargo_fin.charge_side_version w WHERE w.tenant_id = v.tenant_id
            AND w.job_id = v.job_id AND w.line_no = v.line_no AND w.side = 'SELL'))
        OR EXISTS (SELECT 1 FROM cargo_fin.charge_side_version v WHERE v.tenant_id = j.tenant_id AND v.job_id = j.job_id AND v.side = 'COST'
          AND v.status <> 'RELEASED' AND v.version_no = (SELECT max(w.version_no) FROM cargo_fin.charge_side_version w WHERE w.tenant_id = v.tenant_id
            AND w.job_id = v.job_id AND w.line_no = v.line_no AND w.side = 'COST')
          AND NOT EXISTS (SELECT 1 FROM cargo_fin.creditor_invoice_match m JOIN cargo_fin.creditor_invoice i ON i.tenant_id = m.tenant_id AND i.invoice_id = m.invoice_id
            WHERE m.tenant_id = v.tenant_id AND m.target_kind = 'JOB_COST' AND m.job_id = v.job_id AND m.target_line = v.line_no AND m.final
-             AND i.state <> 'CANCELLED'))) THEN
-    RAISE EXCEPTION 'cargo_fin: freight job %/% is closed without its recognition date, a sell side invoiced or a cost side settled', j.tenant_id, j.job_id
+             AND i.state <> 'CANCELLED'))
+       -- 十之二 2: no invoice matched to its costs disputed or awaiting a variance approval
+       OR EXISTS (SELECT 1 FROM cargo_fin.creditor_invoice_match m JOIN cargo_fin.creditor_invoice i ON i.tenant_id = m.tenant_id AND i.invoice_id = m.invoice_id
+         WHERE m.tenant_id = j.tenant_id AND m.target_kind = 'JOB_COST' AND m.job_id = j.job_id
+           AND (i.state = 'DISPUTED' OR (i.state <> 'CANCELLED' AND i.approval_required AND i.approved_at IS NULL)))
+       -- 十之二 4: no share of the job, used or not, in a pool still open
+       OR EXISTS (SELECT 1 FROM cargo_fin.pool_apportionment_share sh JOIN cargo_fin.consol_cost_pool p ON p.tenant_id = sh.tenant_id AND p.pool_id = sh.pool_id
+         WHERE sh.tenant_id = j.tenant_id AND sh.job_id = j.job_id AND p.state <> 'CLOSED')) THEN
+    RAISE EXCEPTION 'cargo_fin: freight job %/% is closed without its recognition date, a sell side invoiced, a cost side settled or its pools closed', j.tenant_id, j.job_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'freight_job_closable';
   END IF;
   RETURN NULL;

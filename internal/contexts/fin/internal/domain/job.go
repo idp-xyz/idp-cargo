@@ -246,11 +246,11 @@ func (j *FreightJob) CostStatus(lineNo int) string {
 	return AccrualStatus(cost[len(cost)-1].Status, j.consumed[lineNo])
 }
 
+// lastChange is the business time of the job's latest change. Its recognition dates are not among its changes (十之二 6,
+// L2): the worker records the departure's at its own time, which would refuse a person's change dated a little before;
+// a recognition follows the one before it in time (RecordRecognition).
 func (j *FreightJob) lastChange() time.Time {
 	last := j.state.OpenedAt
-	for _, r := range j.state.Recognitions {
-		last = later(last, r.At)
-	}
 	for _, c := range j.state.Closures {
 		last = later(last, c.At)
 	}
@@ -644,11 +644,12 @@ func (j *FreightJob) EstimatedRevenue() map[string]int64 {
 	return out
 }
 
-// Exposure is a debtor's exposure on the job in the functional currency while the job is open: the sell not yet
-// billed (ESTIMATED sides, WIP) and what is open of its debit notes, their unreversed lines' local amount in
-// proportion to what receipts have not settled.
+// Exposure is a debtor's exposure on the job in the functional currency while the job is open or closed: the sell not
+// yet billed (ESTIMATED sides, WIP) and what is open of its debit notes, their unreversed lines' local amount in
+// proportion to what receipts have not settled. A closed job's debit notes are still owed (十之二 1); a cancelled job
+// counts nothing.
 func (j *FreightJob) Exposure(debtor string) (unbilled, billed int64) {
-	if j.state.State != JobOpen {
+	if j.state.State != JobOpen && j.state.State != JobClosed {
 		return 0, 0
 	}
 	for _, l := range j.state.Lines {
@@ -851,7 +852,8 @@ func (j *FreightJob) Pending() []Event { return append([]Event(nil), j.pending..
 // Acknowledge is permitted only after the transaction holding the job and its Outbox events commits.
 func (j *FreightJob) Acknowledge() {
 	j.pending, j.cancelled = nil, nil
-	j.stored = stored{bases: len(j.state.Bases), lines: len(j.state.Lines), notes: len(j.state.Notes), sell: map[int]int{}, cost: map[int]int{}}
+	j.stored = stored{bases: len(j.state.Bases), lines: len(j.state.Lines), notes: len(j.state.Notes), recognitions: len(j.state.Recognitions),
+		closures: len(j.state.Closures), sell: map[int]int{}, cost: map[int]int{}}
 	for _, l := range j.state.Lines {
 		j.stored.sell[l.No], j.stored.cost[l.No] = len(l.Sell), len(l.Cost)
 	}
@@ -878,6 +880,10 @@ func (j *FreightJob) RecordRecognition(on, source, reason, by string, at time.Ti
 		return fmt.Errorf("%w: the recognition date %q", ErrInvalid, on)
 	}
 	latest, recorded := j.Recognition()
+	if recorded && at.Before(latest.At) {
+		return fmt.Errorf("%w: a recognition date recorded at %s, before the one recorded at %s", ErrInvalid, at.UTC().Format(time.RFC3339),
+			latest.At.Format(time.RFC3339))
+	}
 	switch source {
 	case RecognitionDeparture:
 		if recorded {
@@ -900,19 +906,23 @@ func (j *FreightJob) RecordRecognition(on, source, reason, by string, at time.Ti
 	return nil
 }
 
-// Closable answers what keeps an OPEN job from closing (V2.162; 十 2): its recognition date, the sell sides not
-// invoiced, the cost sides neither matched nor released, and the open pools the caller names.
+// Closable answers what keeps an OPEN job from closing (V2.162; 十 2 and, after the review, 十之二): its recognition
+// date, the sell sides neither invoiced nor at zero, the cost sides neither matched nor released or held by an invoice
+// disputed or awaiting a variance approval (the matches are set before), and the open pools the caller names.
 func (j *FreightJob) Closable(openPools []string) []string {
 	var why []string
 	if _, ok := j.Recognition(); !ok {
 		why = append(why, "no revenue recognition date")
 	}
 	for _, l := range j.state.Lines {
-		if n := len(l.Sell); n > 0 && l.Sell[n-1].Status != StatusInvoiced {
+		if n := len(l.Sell); n > 0 && l.Sell[n-1].Status != StatusInvoiced && l.Sell[n-1].Amount.Minor != 0 {
 			why = append(why, fmt.Sprintf("line %d's sell side not invoiced", l.No))
 		}
 		if status := j.CostStatus(l.No); status != "" && status != StatusMatched && status != StatusReleased {
 			why = append(why, fmt.Sprintf("line %d's cost side %s", l.No, status))
+		}
+		if j.consumed[l.No].Held {
+			why = append(why, fmt.Sprintf("line %d's cost held: an invoice matched to it is disputed or awaits a variance approval", l.No))
 		}
 	}
 	for _, p := range openPools {

@@ -1442,6 +1442,8 @@ type Queries interface {
 	ListJobsForShipment(ctx context.Context, q ListJobsForShipment) ([]FreightJob, error)
 	GetCreditAccount(ctx context.Context, q GetCreditAccount) (CreditAccount, error)
 	ListCreditExposure(ctx context.Context, q ListCreditExposure) ([]CreditAccount, error)
+	// ListClosableJobs (V2.162) lists the OPEN jobs with a recognition date that meet every condition of their close.
+	ListClosableJobs(ctx context.Context, q ListClosableJobs) (ClosableJobs, error)
 	GetBillingProfile(ctx context.Context, q GetBillingProfile) (BillingProfile, error)
 	GetDebtorInvoice(ctx context.Context, q GetDebtorInvoice) (DebtorInvoice, error)
 	ListOpenDebtorItems(ctx context.Context, q ListOpenDebtorItems) ([]DebtorInvoice, error)
@@ -1708,4 +1710,28 @@ type FinSelfApprovalReviews struct {
 	AsOf     time.Time
 	Pending  []FinSelfApproval
 	Reviewed []FinSelfApprovalReview
+}
+
+// ListClosableJobs asks for a legal entity's OPEN jobs with a recognition date that meet every condition of their close
+// (V2.162; 验收标准_阶段8 十之二 5): Limit candidates (100 at most) by job id after After are read; Next is the last
+// one read when there may be more, to ask from.
+type ListClosableJobs struct {
+	TenantID      string
+	LegalEntityID string
+	After         string
+	Limit         int
+}
+
+// ClosableJobs are the jobs found closable and where to go on from.
+type ClosableJobs struct {
+	Jobs []ClosableJob
+	Next string
+}
+
+// ClosableJob is a job that may be closed, at its revision.
+type ClosableJob struct {
+	JobID         string
+	ShipmentID    string
+	LegalEntityID string
+	Revision      int64
 }

@@ -822,23 +822,95 @@ func (d Deps) RecordRecognition(ctx context.Context, c Command, on, source, reas
 	})
 }
 
-// CloseJob closes a job once it is closable (十 2): its pools are read under the job's lock.
+// CloseJob closes a job once it is closable (十 2 and 十之二): its pools are read under the job's lock.
 func (d Deps) CloseJob(ctx context.Context, c Command) (Receipt, error) {
 	return d.change(ctx, c, nil, func(txCtx context.Context, j *fin.FreightJob, _ *fin.FinancePolicy) (Receipt, error) {
-		var open []string
-		if d.Pools != nil {
-			held, err := d.Pools.HoldingsOfJob(txCtx, c.Scope.TenantID, c.Subject)
+		open, err := d.openPoolsOf(txCtx, c.Scope.TenantID, j)
+		if err != nil {
+			return Receipt{}, err
+		}
+		return Receipt{}, j.Close(open, c.Scope.ActorID, c.OccurredAt) // change has set the matches
+	})
+}
+
+// ClosableJob is a job that meets every condition of its close.
+type ClosableJob struct {
+	JobID, ShipmentID, LegalEntityID string
+	Revision                         int64
+}
+
+// ClosableJobs lists the OPEN jobs with a recognition date that meet every condition of their close (十之二 5), of a
+// legal entity when entity is not "": it reads limit candidates after after and answers those closable, with the last
+// candidate read when there may be more.
+func (d Deps) ClosableJobs(ctx context.Context, tenant fin.TenantID, entity, after string, limit int) (out []ClosableJob, next string, err error) {
+	if d.Closing == nil || d.Jobs == nil {
+		return nil, "", ErrMissingDependency
+	}
+	err = d.read(ctx, func(txCtx context.Context) error {
+		ids, err := d.Closing.Recognized(txCtx, tenant, entity, after, limit)
+		if err != nil {
+			return err
+		}
+		if len(ids) == limit {
+			next = ids[len(ids)-1]
+		}
+		for _, id := range ids {
+			j, revision, err := d.Jobs.Load(txCtx, tenant, id)
 			if err != nil {
-				return Receipt{}, err
+				return err
 			}
-			for _, h := range held {
-				if !h.Closed && !slices.Contains(open, h.PoolID) {
-					open = append(open, h.PoolID)
-				}
+			if err = d.matched(txCtx, tenant, fin.TargetJobCost, id, j.Matched); err != nil {
+				return err
+			}
+			open, err := d.openPoolsOf(txCtx, tenant, j)
+			if err != nil {
+				return err
+			}
+			if len(j.Closable(open)) == 0 {
+				st := j.State()
+				out = append(out, ClosableJob{JobID: st.JobID, ShipmentID: st.ShipmentID, LegalEntityID: st.LegalEntityID, Revision: revision})
 			}
 		}
-		return Receipt{}, j.Close(open, c.Scope.ActorID, c.OccurredAt)
+		return nil
 	})
+	return out, next, err
+}
+
+// openPoolsOf lists the pools still open that keep a job from closing (十之二 4): those holding a share of it, used or
+// not, or a loss, and those of the consolidations its house was in, as PHY's memberships tell them.
+func (d Deps) openPoolsOf(ctx context.Context, tenant fin.TenantID, j *fin.FreightJob) ([]string, error) {
+	var open []string
+	if d.Pools == nil {
+		return nil, nil
+	}
+	held, err := d.Pools.HoldingsOfJob(ctx, tenant, j.State().JobID)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range held {
+		if !h.Closed && !slices.Contains(open, h.PoolID) {
+			open = append(open, h.PoolID)
+		}
+	}
+	if d.Memberships == nil {
+		return open, nil
+	}
+	consolidations, err := d.Memberships.ConsolidationsOf(ctx, tenant, j.State().ShipmentID)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range consolidations {
+		pools, _, err := d.Pools.ForConsolidation(ctx, tenant, c)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range pools {
+			if p.State().State != fin.PoolClosed && !slices.Contains(open, p.State().PoolID) {
+				open = append(open, p.State().PoolID+" (consolidation "+c+")")
+			}
+		}
+	}
+	return open, nil
 }
 
 // ReopenJob reopens a closed job with a reason (十 3).

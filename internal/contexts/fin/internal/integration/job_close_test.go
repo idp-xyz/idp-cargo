@@ -131,3 +131,81 @@ func TestJobCloseOnPostgres(t *testing.T) {
         recorded_by,recorded_at,entered_at) VALUES ($1,'JOB-A',2,'2026-12-21','MANUAL','sql',now(),now())`)
 	raw("a closure rewritten", "42501 ", `UPDATE cargo_fin.job_closure SET reason='x' WHERE tenant_id=$1`)
 }
+
+// 十之二 (the review of V2.162): a job whose cost is held by an invoice awaiting its variance approval does not close
+// (H2), nor one whose house was in a consolidation with a pool open, as PHY's memberships tell it, or holding a share
+// in an open pool (M2); the jobs that may be closed are listed (M3); the database refuses a job closed with its cost
+// held or a share in an open pool, and a closed job's recognition date changed.
+func TestJobCloseWaitsForHeldCostsAndPools(t *testing.T) {
+	a := creditorWorld(t)
+	ctx, f := a.ctx, a.fixture
+	f.w.mu.Lock()
+	f.w.drivers["SH-D"] = withShipment(f.w.drivers["SH-A"], "SH-D")
+	f.w.memberships["SH-D"] = []string{"CONSOL-2"}
+	f.w.mu.Unlock()
+	a.must(f.module.OpenFreightJob(ctx, api.OpenFreightJob{CommandID: "open-d", TenantID: f.tenant, ActorID: "fin-1", JobID: "JOB-D", ShipmentID: "SH-D",
+		OccurredAt: a.hours(1)}))
+	a.must(f.module.RecordChargeLine(ctx, api.RecordChargeLine{CommandID: "delivery-d", TenantID: f.tenant, ActorID: "fin-1", JobID: "JOB-D", ExpectedRevision: 1,
+		ChargeCode: "DELIVERY", Cost: &api.ChargeSide{PartyID: "trucker", Amount: cny(30_000)}, Reason: "delivery", OccurredAt: a.hours(1)}))
+	// matched final 150.00 CNY above the accrual, beyond the threshold: the variance awaits an approval
+	a.must(f.module.RecordCreditorInvoice(ctx, a.record("CI-D", "trucker", "TR-D", 3, "CNY", line("DELIVERY", 45_000))))
+	a.must(f.module.MatchCreditorInvoice(ctx, a.match("CI-D", "ap-1", 3, onJob("JOB-D", 1, 1, 45_000, true))))
+	a.must(f.module.RecordCreditorInvoice(ctx, a.record("CI-B", "trucker", "TR-B", 3, "CNY", line("DELIVERY", 30_000))))
+	a.must(f.module.MatchCreditorInvoice(ctx, a.match("CI-B", "ap-1", 3, onJob("JOB-B", 1, 1, 30_000, true))))
+	for _, job := range []string{"JOB-B", "JOB-D"} {
+		a.must(f.module.RecordRevenueRecognition(ctx, api.RecordRevenueRecognition{CommandID: "rec-" + job, TenantID: f.tenant, ActorID: "worker", JobID: job,
+			ExpectedRevision: a.job(job).Revision, RecognizedOn: "2026-12-20", OccurredAt: a.hours(4)}))
+	}
+	closing := func(job, command string) error {
+		_, err := f.module.CloseFreightJob(ctx, api.CloseFreightJob{CommandID: command, TenantID: f.tenant, ActorID: "fin-1", JobID: job,
+			ExpectedRevision: a.job(job).Revision, OccurredAt: a.hours(5)})
+		return err
+	}
+	a.rejected("a cost held by its invoice", closing("JOB-D", "close-d1"), "held")
+	a.rejected("a pool holding the job's share open", closing("JOB-B", "close-b1"), "pool P-1 open")
+	raw := func(name, want string, statements ...string) {
+		t.Helper()
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			for _, sql := range statements {
+				if _, err := e.Exec(ctx, sql, f.tenant); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if code, constraint := sqlState(err); code+" "+constraint != want {
+			t.Errorf("%s: %v, want %q", name, err, want)
+		}
+	}
+	closeRaw := func(job string) []string {
+		return []string{`UPDATE cargo_fin.freight_job SET state='CLOSED', revision=revision+1 WHERE tenant_id=$1 AND job_id='` + job + `'`,
+			`INSERT INTO cargo_fin.job_closure (tenant_id,job_id,closure_no,kind,recorded_by,recorded_at,entered_at) VALUES ($1,'` + job + `',1,'CLOSE','sql',now(),now())`}
+	}
+	raw("a job closed with its cost held", "23514 freight_job_closable", closeRaw("JOB-D")...)
+	raw("a job closed with a share in an open pool", "23514 freight_job_closable", closeRaw("JOB-B")...)
+
+	a.must(f.module.ApproveCostVariance(ctx, api.ApproveCostVariance{CommandID: "approve-d", TenantID: f.tenant, ActorID: "controller", InvoiceID: "CI-D",
+		ExpectedRevision: a.invoice("CI-D").Revision, Reason: "waiting time agreed", OccurredAt: a.hours(5)}))
+	a.must(f.module.OpenConsolCostPool(ctx, api.OpenConsolCostPool{CommandID: "pool-2", TenantID: f.tenant, ActorID: "fin-1", PoolID: "P-2",
+		ConsolidationID: "CONSOL-2", OccurredAt: a.hours(5)}))
+	a.rejected("the pool of a consolidation the house was in open", closing("JOB-D", "close-d2"), "P-2 (consolidation CONSOL-2) open")
+	listed, err := f.module.ListClosableJobs(ctx, api.ListClosableJobs{TenantID: f.tenant, LegalEntityID: "LE"})
+	if err != nil || len(listed.Jobs) != 0 || listed.Next != "" {
+		t.Fatalf("nothing closable yet: %+v %v", listed, err)
+	}
+	f.w.mu.Lock()
+	f.w.memberships["SH-D"] = nil // the house left it, as PHY now tells (a stand-in for the pool closed)
+	f.w.mu.Unlock()
+	listed, err = f.module.ListClosableJobs(ctx, api.ListClosableJobs{TenantID: f.tenant, LegalEntityID: "LE"})
+	if err != nil || len(listed.Jobs) != 1 || listed.Jobs[0].JobID != "JOB-D" || listed.Jobs[0].Revision != a.job("JOB-D").Revision {
+		t.Fatalf("JOB-D closable: %+v %v", listed, err)
+	}
+	if page, err := f.module.ListClosableJobs(ctx, api.ListClosableJobs{TenantID: f.tenant, LegalEntityID: "LE", Limit: 1}); err != nil || page.Next == "" {
+		t.Fatalf("a page of one candidate: %+v %v", page, err)
+	}
+	if err = closing("JOB-D", "close-d3"); err != nil {
+		t.Fatal(err)
+	}
+	raw("a closed job's recognition date changed", "23514 job_recognition_open", `INSERT INTO cargo_fin.job_recognition (tenant_id,job_id,recognition_no,
+        recognized_on,source,reason,recorded_by,recorded_at,entered_at) VALUES ($1,'JOB-D',2,'2026-12-21','MANUAL','late','sql',now(),now())`)
+}

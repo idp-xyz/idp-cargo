@@ -50,6 +50,7 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, cmd(le+"/tax-treatments", "SetChargeTaxTreatment", "Set a charge code's tax treatment"), s.SetChargeTaxTreatment)
 	httpapi.Command(r, k, cmd(le+"/invoice-series", "RegisterInvoiceSeries", "Register the invoice number series"), s.RegisterInvoiceSeries)
 	httpapi.Query(r, k, read(le+"/credit-exposure", "ListCreditExposure", "Every debtor's credit exposure"), s.ListCreditExposure)
+	httpapi.Query(r, k, read(le+"/closable-jobs", "ListClosableJobs", "The jobs that may be closed, a page of candidates"), s.ListClosableJobs)
 	httpapi.Query(r, k, read(le+"/debit-notes-on-changed-documents", "ListDebitNotesOnChangedDocuments", "Open debit notes whose house document changed after"), s.ListDebitNotesOnChangedDocuments)
 
 	// a debtor: credit, open items, receipts, statement, fapiao

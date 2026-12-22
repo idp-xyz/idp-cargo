@@ -688,8 +688,11 @@ func (s JobStore) ForShipment(ctx context.Context, tenant fin.TenantID, shipment
 	return s.list(ctx, tenant, `j.shipment_id=$2`, shipment)
 }
 
+// OpenOf lists a legal entity's jobs that count in credit exposure: the OPEN ones and, since V2.162 (十之二 1), the
+// CLOSED ones with a debit note issued, whose unsettled part is still owed.
 func (s JobStore) OpenOf(ctx context.Context, tenant fin.TenantID, legalEntity, customer string) ([]*fin.FreightJob, error) {
-	out, _, err := s.list(ctx, tenant, `j.state='OPEN' AND j.legal_entity_id=$2 AND ($3::text = '' OR j.customer_party_id=$3)`, legalEntity, customer)
+	out, _, err := s.list(ctx, tenant, `(j.state='OPEN' OR (j.state='CLOSED' AND EXISTS (SELECT 1 FROM cargo_fin.debtor_invoice n WHERE n.tenant_id=j.tenant_id
+      AND n.job_id=j.job_id AND n.kind='DEBIT_NOTE' AND n.state='ISSUED'))) AND j.legal_entity_id=$2 AND ($3::text = '' OR j.customer_party_id=$3)`, legalEntity, customer)
 	return out, err
 }
 
@@ -794,6 +797,32 @@ func (s JobStore) AwaitingRecognition(ctx context.Context, tenant fin.TenantID, 
 			return nil, err
 		}
 		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// Recognized lists a tenant's OPEN jobs with a recognition date (of a legal entity when entity is not ""), by job id
+// after after, at most limit: the candidates to close (十之二 5).
+func (s JobStore) Recognized(ctx context.Context, tenant fin.TenantID, entity, after string, limit int) ([]string, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT j.job_id FROM cargo_fin.freight_job j WHERE j.tenant_id=$1 AND j.state='OPEN' AND j.job_id > $3
+        AND ($4 = '' OR j.legal_entity_id=$4)
+        AND EXISTS (SELECT 1 FROM cargo_fin.job_recognition r WHERE r.tenant_id=j.tenant_id AND r.job_id=j.job_id)
+      ORDER BY j.job_id LIMIT $2`, string(tenant), limit, after, entity)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
 	}
 	return out, rows.Err()
 }
