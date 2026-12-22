@@ -77,6 +77,11 @@ func TestTheDirectoryKeepsTheFiles(t *testing.T) {
 	if _, err = Key("t", "../x"); !errors.Is(err, ErrRefused) {
 		t.Fatalf("a storage id leaving the tenant: %v", err)
 	}
+	for _, tenant := range []string{"acme:cn", "ops@acme", "acme/cn", "../x"} {
+		if k, err := Key(tenant, "EV-1"); err != nil || strings.Count(k, "/") != 1 || strings.Contains(k, "..") {
+			t.Errorf("tenant %q: %q %v", tenant, k, err)
+		}
+	}
 }
 
 // The S3 store puts and gets by path, signed; a 404 is ErrNotFound.

@@ -12,7 +12,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -138,8 +137,9 @@ type EvidenceStore interface {
 	EvidenceFile(ctx context.Context, tenant, storageID string) (sha256, mediaType, module string, found bool, err error)
 }
 
-// ErrEvidenceUnknown refuses an evidence reference the store does not hold for BOOK as given (V2.161).
-var ErrEvidenceUnknown = fmt.Errorf("%w: BOOK_EVIDENCE_UNKNOWN", ErrRejected)
+// ErrEvidenceUnknown refuses an evidence reference the store does not hold for BOOK as given (V2.161); it comes wrapped
+// with ErrRejected, and its code reaches the HTTP problem (the review's M2).
+var ErrEvidenceUnknown = errors.New("book: BOOK_EVIDENCE_UNKNOWN: the evidence store holds no such file for BOOK with that SHA-256 and media type")
 
 // RecordBookingRequestSent records that the operator sent the current request through the carrier's channel.
 // It never confirms anything. In V0.1 a request carries no personal contacts (decision N1-BOOK OD-5, option C

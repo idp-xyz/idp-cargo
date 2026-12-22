@@ -83,19 +83,35 @@ func TestEvidenceFilesV2161(t *testing.T) {
 			w.check("拒绝："+name, status == c.status, "%d %s", status, b)
 		}
 		status, b, hd := send("GET", "/v1/evidence-files/"+f.StorageID, ops, "", nil)
-		w.check("ops 下载，原样", status == 200 && bytes.Equal(b, mail) && hd.Get("Content-Type") == "message/rfc822" && hd.Get("X-Content-SHA256") == f.SHA256,
-			"%d %v", status, hd)
+		w.check("ops 下载，原样", status == 200 && bytes.Equal(b, mail) && hd.Get("Content-Type") == "message/rfc822" && hd.Get("X-Content-SHA256") == f.SHA256 &&
+			hd.Get("X-Content-Type-Options") == "nosniff" && strings.HasSuffix(hd.Get("Content-Disposition"), `.eml"`), "%d %v", status, hd)
 		status, _, _ = send("GET", "/v1/evidence-files/"+f.StorageID, docs, "", nil)
 		w.check("能看订舱的单证员也能下载", status == 200, "%d", status)
 		status, _, _ = send("GET", "/v1/evidence-files/"+f.StorageID, privacy, "", nil)
 		w.check("看不了订舱的人查不到", status == 404, "%d", status)
 		status, _, _ = send("GET", "/v1/evidence-files/EV-00000000000000000000000000000000", ops, "", nil)
 		w.check("没有的编号查不到", status == 404, "%d", status)
-		if err := os.WriteFile(filepath.Join(root, tenant, f.StorageID), []byte("From: x\r\nDate: y\r\n\r\nchanged"), 0o600); err != nil {
+		key, _ := evidence.Key(tenant, f.StorageID)
+		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(key)), []byte("From: x\r\nDate: y\r\n\r\nchanged"), 0o600); err != nil {
 			w.fail(err)
 		}
 		status, _, _ = send("GET", "/v1/evidence-files/"+f.StorageID, ops, "", nil)
 		w.check("存储里的内容被改过，不给", status == 500, "%d", status)
+
+		// BOOK checks its references against the store (九 4), after authorizing the command (the review's M1), with its code
+		// on the problem (M2)
+		w.airWorld(false, airHouses...)
+		cancel := func(e M) M {
+			return M{"reason": "the shipper cancelled", "channel": "EMAIL", "evidence": e, "occurred_at": w.hours(20)}
+		}
+		bad := M{"sha256": strings.Repeat("ab", 32), "storage_id": "mail/never-uploaded.eml", "media_type": "message/rfc822", "captured_at": w.hours(20)}
+		w.refused("没有这个上传人权限的人先被拒", docs, "/v1/bookings/BK-2/cancellation-request", "GET /v1/bookings/BK-2", cancel(bad), 403)
+		refused := w.refused("没上传过的证据", ops, "/v1/bookings/BK-2/cancellation-request", "GET /v1/bookings/BK-2", cancel(bad), 422)
+		w.check("拒绝的代码是 BOOK_EVIDENCE_UNKNOWN", refused["code"] == "BOOK_EVIDENCE_UNKNOWN", "%v", refused)
+		other := w.mail("BK-2 cancelled", 20)
+		other["sha256"] = strings.Repeat("cd", 32)
+		w.refused("摘要对不上", ops, "/v1/bookings/BK-2/cancellation-request", "GET /v1/bookings/BK-2", cancel(other), 422)
+		w.post(ops, "/v1/bookings/BK-2/cancellation-request", "GET /v1/bookings/BK-2", cancel(w.mail("BK-2 cancelled", 20)))
 	}}).Run(srv.URL, tenant, cfg, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}

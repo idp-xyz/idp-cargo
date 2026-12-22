@@ -40,11 +40,15 @@ type Store interface {
 	Get(ctx context.Context, key string) ([]byte, error)
 }
 
-var keyPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}/[A-Za-z0-9._-]{1,128}$`)
+var keyPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,256}/[A-Za-z0-9._-]{1,128}$`)
 
-// Key is a file's key: the tenant and its storage id, each of letters, digits, dots, dashes and underscores.
+// Key is a file's key: the tenant, hexadecimal (any tenant id a token carries, the review's L3), and its storage id of
+// letters, digits, dots, dashes and underscores.
 func Key(tenant, storageID string) (string, error) {
-	k := tenant + "/" + storageID
+	if tenant == "" || len(tenant) > 128 {
+		return "", fmt.Errorf("%w: tenant %q", ErrRefused, tenant)
+	}
+	k := hex.EncodeToString([]byte(tenant)) + "/" + storageID
 	if !keyPattern.MatchString(k) || strings.Contains(k, "..") {
 		return "", fmt.Errorf("%w: key %q", ErrRefused, k)
 	}

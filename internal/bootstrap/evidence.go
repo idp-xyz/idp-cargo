@@ -171,6 +171,9 @@ func (f EvidenceFiles) Read(ctx context.Context, tenant string, x EvidenceFile) 
 	return body, nil
 }
 
+// evidenceExtensions name a downloaded file by its type.
+var evidenceExtensions = map[string]string{evidence.MediaPDF: ".pdf", evidence.MediaMail: ".eml", evidence.MediaPNG: ".png", evidence.MediaJPEG: ".jpg"}
+
 // evidenceRoutes are the evidence files' routes: an upload, whose body is the file, and a download.
 type evidenceRoutes struct {
 	files  *EvidenceFiles
@@ -204,8 +207,13 @@ func (e evidenceRoutes) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, evidence.MaxBytes))
-	if err != nil {
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
 		httpapi.WriteProblem(w, r, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", fmt.Sprintf("at most %d bytes", evidence.MaxBytes))
+		return
+	case err != nil: // the body did not arrive whole (the review's L1)
+		httpapi.WriteProblem(w, r, http.StatusBadRequest, "BODY_INCOMPLETE", "the file did not arrive whole")
 		return
 	}
 	x, err := e.files.Upload(r.Context(), p.TenantID, p.ActorID, module, media, body)
@@ -248,8 +256,10 @@ func (e evidenceRoutes) download(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", x.MediaType)
+	w.Header().Set("X-Content-Type-Options", "nosniff") // the review's L2
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-SHA256", x.SHA256)
-	w.Header().Set("Content-Disposition", `attachment; filename="`+x.StorageID+`"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+x.StorageID+evidenceExtensions[x.MediaType]+`"`)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }
