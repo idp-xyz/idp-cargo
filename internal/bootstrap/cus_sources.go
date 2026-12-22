@@ -45,6 +45,8 @@ type CUSSources struct {
 	com CUSSourcesCOM
 	org CUSSourcesORG
 	doc CUSSourcesDOC // nil: no house document is known
+	// house manifests' reads (V2.152, WithManifests); nil: none answered
+	manifests *manifestSources
 }
 
 var (

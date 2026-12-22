@@ -374,7 +374,7 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	if err != nil {
 		return contexts{}, err
 	}
-	cus, err := p.CUS(cusSources, permissions{})
+	cus, err := p.CUS(cusSources.WithManifests(doc, org, phy, book), permissions{})
 	if err != nil {
 		return contexts{}, err
 	}

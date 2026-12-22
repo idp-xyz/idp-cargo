@@ -46,6 +46,12 @@ type CaseWorker struct {
 	now     func() time.Time
 	logger  *slog.Logger
 	tenants []string // the tenants it refreshes; none: every tenant (V2.147)
+	// manifests reconciles a house document's manifests on DOC's events (V2.152, the thirty-fourth decision 4)
+	manifests manifestReconciler
+}
+
+type manifestReconciler interface {
+	ReconcileHouseManifests(context.Context, cusapi.ReconcileHouseManifests) (cusapi.ManifestResult, error)
 }
 
 type caseWorkerEVT interface {
@@ -69,7 +75,7 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	if err != nil {
 		return nil, err
 	}
-	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants}, nil
+	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus}, nil
 }
 
 // serves reports whether the worker refreshes the cases of a tenant.
@@ -80,7 +86,7 @@ func (w *CaseWorker) serves(tenant string) bool {
 // as is the worker's principal in a tenant.
 func (w *CaseWorker) as(ctx context.Context, tenant string) context.Context {
 	return identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: WorkerActor,
-		Permissions: []string{"evt:" + evtapi.ActionRefreshCases, "evt:Read"}})
+		Permissions: []string{"evt:" + evtapi.ActionRefreshCases, "evt:Read", "cus:" + cusapi.ActionReconcileHouseManifests}})
 }
 
 // payload holds the ids an event's payload may name.
@@ -223,6 +229,7 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 	if !w.serves(e.Scope) {
 		return nil
 	}
+	w.reconcileManifests(ctx, e)
 	subjects, err := w.subjectsOf(w.as(ctx, e.Scope), e)
 	if err != nil || len(subjects) == 0 {
 		return err
@@ -247,6 +254,22 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 			"type", e.Type, "error", err)
 	}
 	return nil
+}
+
+// reconcileManifests brings a house document's manifests to DOC's data on each of its events (V2.152, the thirty-fourth
+// decision 4): as a command named by the event, so that the event delivered again changes nothing. A failure is logged:
+// the documents staff can reconcile by hand.
+func (w *CaseWorker) reconcileManifests(ctx context.Context, e eventing.Envelope) {
+	var p docapi.EventPayload
+	// a DOC event's subject is its document (document_id names a dispatch's)
+	if w.manifests == nil || e.Source != docapi.Source || json.Unmarshal(e.Payload, &p) != nil || p.SubjectID == "" || !houseKind(p.Kind) {
+		return
+	}
+	_, err := w.manifests.ReconcileHouseManifests(w.as(ctx, e.Scope), cusapi.ReconcileHouseManifests{CommandID: "manifests:" + string(e.ID),
+		TenantID: e.Scope, ActorID: WorkerActor, DocumentID: p.SubjectID, OccurredAt: w.now().UTC().Truncate(time.Microsecond)})
+	if err != nil {
+		w.logger.Error("house manifests: an event's reconciliation failed", "tenant", e.Scope, "event", e.ID, "document", p.SubjectID, "error", err)
+	}
 }
 
 // Sweep refreshes at the worker's clock every subject it watches, in every tenant it checks and serves, each refresh scope once,

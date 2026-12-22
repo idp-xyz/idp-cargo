@@ -122,3 +122,39 @@ func (w *Workbench) customsToDos(r *reading, q ListToDos, scope []string, add fu
 		}
 	}
 }
+
+// ToDoManifestToUpdate is the to-do of a house manifest with a draft for the documents staff to prepare and hand over
+// to the transmitter: DOC's house document was approved, issued, amended or cancelled, or the house left its master
+// (V2.152, the thirty-fourth decision 4).
+const ToDoManifestToUpdate = "MANIFEST_TO_UPDATE"
+
+// WorkbenchManifests is CUS's read of the house manifests to update (V2.152), when the CUS the workbench reads has it.
+type WorkbenchManifests interface {
+	ListHouseManifestsToUpdate(context.Context, cusapi.ListHouseManifestsToUpdate) ([]cusapi.HouseManifest, error)
+}
+
+// manifestToDos adds a to-do for each house manifest with a draft (L1, open) of the scope (the consolidation's houses,
+// the shipment, or the tenant's when scope is nil). A failed read is named in Unavailable.
+func (w *Workbench) manifestToDos(r *reading, q ListToDos, scope []string, add func(ToDo)) {
+	cus, ok := w.cus.(WorkbenchManifests)
+	if !ok || (scope != nil && len(scope) == 0) {
+		return
+	}
+	const limit = 200
+	rows, err := cus.ListHouseManifestsToUpdate(r.ctx, cusapi.ListHouseManifestsToUpdate{TenantID: q.TenantID, Limit: limit})
+	if err != nil {
+		r.failed("CUS", err)
+		return
+	}
+	r.limit("CUS house manifests to update", len(rows), limit)
+	for _, m := range rows {
+		if scope != nil && !slices.Contains(scope, m.ShipmentID) {
+			continue
+		}
+		v := m.Versions[len(m.Versions)-1]
+		why := fmt.Sprintf("house manifest of %s under master %s: version %d drafted (%s) to prepare and hand over to the transmitter", m.DocumentID,
+			m.MasterNumber, v.Version, strings.ToLower(v.Purpose))
+		add(ToDo{Module: "CUS", Kind: ToDoManifestToUpdate, Role: RoleDocs, ShipmentID: m.ShipmentID, Subject: m.ManifestID,
+			Where: "GET /v1/house-manifests/" + m.ManifestID, Why: why})
+	}
+}

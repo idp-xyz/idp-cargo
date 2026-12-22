@@ -891,6 +891,7 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		}
 		if cr != nil || consolidation == "" {
 			w.customsToDos(r, q, scope, add)
+			w.manifestToDos(r, q, scope, add)
 		}
 	}
 	if w.evt != nil && r.can("EVT") {
