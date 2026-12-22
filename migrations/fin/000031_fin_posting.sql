@@ -118,8 +118,10 @@ DECLARE
   last cargo_fin.posting_instruction_status;
   entity text;
 BEGIN
-  SELECT legal_entity_id INTO entity FROM cargo_fin.posting_instruction WHERE tenant_id = NEW.tenant_id AND instruction_id = NEW.instruction_id
-    FOR NO KEY UPDATE;
+  -- one instruction's statuses at a time (an advisory lock: the application role updates no instruction, so it cannot
+  -- lock its row)
+  PERFORM pg_advisory_xact_lock(hashtext('cargo_fin.posting_instruction:' || NEW.tenant_id || ':' || NEW.instruction_id));
+  SELECT legal_entity_id INTO entity FROM cargo_fin.posting_instruction WHERE tenant_id = NEW.tenant_id AND instruction_id = NEW.instruction_id;
   SELECT * INTO last FROM cargo_fin.posting_instruction_status WHERE tenant_id = NEW.tenant_id AND instruction_id = NEW.instruction_id
     ORDER BY status_no DESC LIMIT 1;
   IF NEW.status_no <> coalesce(last.status_no, 0) + 1
