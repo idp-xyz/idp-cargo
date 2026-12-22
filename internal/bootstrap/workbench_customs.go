@@ -10,7 +10,6 @@ import (
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
-	"go.idp.xyz/idp-cargo/internal/foundation/inbox"
 )
 
 // ToDoMissingCustomsCase is the to-do of a shipment still to depart whose order needs an export declaration (BROKER or
@@ -259,7 +258,7 @@ const RoleAdmin = "admin"
 
 // WorkbenchInbox is the platform's inbox of the worker's subscriptions, as the to-dos read it.
 type WorkbenchInbox interface {
-	Failed(ctx context.Context, tenant string, limit int) ([]inbox.Row, error)
+	Failed(ctx context.Context, tenant string, limit int) ([]InboxRow, error)
 }
 
 // WithInbox has the to-do lists show the subscriptions that failed (V2.158).

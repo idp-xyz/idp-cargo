@@ -25,7 +25,6 @@ import (
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
-	"go.idp.xyz/idp-cargo/internal/foundation/inbox"
 )
 
 // The worker's refresh of the exception cases (V2.146; 验收标准_阶段6_跟踪与里程碑.md 六 V2.145 2, the design's 三 3):
@@ -127,7 +126,7 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 		return nil, err
 	}
 	w := &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus,
-		releases: c.doc, screens: c.cus, inbox: inbox.Store{DB: db}}
+		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}}
 	// the subscriptions (V2.158): a context follows another's events
 	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, w.now), subscribeHouseFacts(c.ful, c.air, c.sea, w.now), subscribeDraftRefresh(c.air, c.sea, c.doc, w.now)}
 	return w, nil

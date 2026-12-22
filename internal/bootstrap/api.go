@@ -30,7 +30,6 @@ import (
 	seamodule "go.idp.xyz/idp-cargo/internal/contexts/sea"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
-	"go.idp.xyz/idp-cargo/internal/foundation/inbox"
 	transport "go.idp.xyz/idp-cargo/internal/transport/http"
 )
 
@@ -92,7 +91,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	workbench.WithInbox(inbox.Store{DB: inboxDB}) // the failed subscriptions (V2.158)
+	workbench.WithInbox(InboxStore{DB: inboxDB}) // the failed subscriptions (V2.158)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err
