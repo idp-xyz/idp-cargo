@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // The screening gate (V2.156; 验收标准_阶段7_报关与舱单.md 六 "V2.154：筛查门", 二十三; the owner's thirty-sixth decision):
@@ -45,7 +46,7 @@ func NextGate(tenant string, last *GateVersion, enabled bool, reason, by string,
 		return GateVersion{}, nil, fmt.Errorf("%w: the gate is already %s", ErrInvalidGate, map[bool]string{true: "enabled", false: "disabled"}[enabled])
 	case !enabled && reason == "":
 		return GateVersion{}, nil, fmt.Errorf("%w: a disabling states its reason", ErrInvalidGate)
-	case len(reason) > maxScreeningText:
+	case utf8.RuneCountInString(reason) > maxScreeningText:
 		return GateVersion{}, nil, fmt.Errorf("%w: the reason is at most %d characters", ErrInvalidGate, maxScreeningText)
 	case last != nil && at.Before(last.At):
 		return GateVersion{}, nil, fmt.Errorf("%w: a version is not dated before the last", ErrInvalidGate)
@@ -61,6 +62,7 @@ func NextGate(tenant string, last *GateVersion, enabled bool, reason, by string,
 type GateClearance struct {
 	Kind    string
 	ID      string
+	OrderID string // an order's address: its order
 	CaseID  string // "" when never screened
 	Status  string // the case's status as screened now; NOT_SCREENED when never screened
 	Blocked bool
@@ -72,7 +74,7 @@ const NotScreened = "NOT_SCREENED"
 // Clear judges a subject while the gate is enabled: never screened (c nil), held; else screened again on its facts and
 // the active lists without recording (the case is the caller's copy), clear when it is CLEAR, HINT or RELEASED.
 func Clear(c *ScreeningCase, s ScreeningSubject, lists []ActiveList, at time.Time) (GateClearance, error) {
-	out := GateClearance{Kind: s.Kind, ID: s.ID, Status: NotScreened, Blocked: true}
+	out := GateClearance{Kind: s.Kind, ID: s.ID, OrderID: s.OrderID, Status: NotScreened, Blocked: true}
 	if c == nil {
 		return out, nil
 	}
@@ -94,8 +96,12 @@ func (c GateClearance) Why() string {
 	if c.Kind == SubjectOrderAddress {
 		what = "the order's address " + c.ID
 	}
-	if c.CaseID == "" {
-		return what + " was never screened"
+	if c.CaseID == "" { // how to screen it (the review of V2.156, M5)
+		route := "POST /v1/parties/" + c.ID + "/screening"
+		if c.Kind == SubjectOrderAddress {
+			route = "POST /v1/orders/" + c.OrderID + "/screening"
+		}
+		return what + " was never screened (" + route + ")"
 	}
 	return fmt.Sprintf("%s: screening case %s is %s", what, c.CaseID, c.Status)
 }

@@ -256,6 +256,10 @@ func (d Deps) HandOverDeclaration(ctx context.Context, cmd api.HandOverDeclarati
 	if err := d.declarationsReady(); err != nil {
 		return Receipt{}, err
 	}
+	// authorized before anything is read: no screening's status to whom may not hand it over (the review of V2.156, M1)
+	if err := d.authorize(ctx, s, api.ActionHandOverDeclaration, cmd.DeclarationID); err != nil {
+		return Receipt{}, err
+	}
 	// the screening gate (V2.156, 二十三 3), when enabled: the shipment's orders, before the hand-over's transaction; a
 	// replay answers what it recorded (a hand-over recorded blocked as its refusal)
 	on, err := d.gateEnabled(ctx, s.TenantID)
@@ -278,7 +282,7 @@ func (d Deps) HandOverDeclaration(ctx context.Context, cmd api.HandOverDeclarati
 		if err != nil {
 			return Receipt{}, err
 		}
-		if err = d.gate(ctx, s.TenantID, sh.OrderIDs, "declaration "+cmd.DeclarationID+" is not handed over", at); err != nil {
+		if err = d.gate(ctx, s.TenantID, cs.ShipmentID, sh.OrderIDs, "declaration "+cmd.DeclarationID+" is not handed over", at); err != nil {
 			return Receipt{}, err
 		}
 	}

@@ -108,7 +108,8 @@ func TestTheWorkerReviewsReleases(t *testing.T) {
 		event("E3", finapi.Source, finapi.CreditHoldPlaced, map[string]string{"debtor_party_id": "C-1"}),
 		event("E4", docapi.Source, docapi.CargoReleaseAuthorized, map[string]string{"shipment_id": "SH-3"}), // its own events: no loop
 		event("E5", finapi.Source, "DebitNoteIssued.v1", map[string]string{}),
-		event("E6", cusapi.Source, "FilingCapabilityRecorded.v1", map[string]string{}), // no shipment
+		event("E6", cusapi.Source, "FilingCapabilityRecorded.v1", map[string]string{}),                         // no shipment
+		event("E7", cusapi.Source, cusapi.ScreeningDecided, map[string]string{"subject_id": "screening:SC-1"}), // V2.156: the tenant's
 	} {
 		w.reviewReleases(context.Background(), e)
 	}
@@ -116,7 +117,7 @@ func TestTheWorkerReviewsReleases(t *testing.T) {
 	for _, c := range r.got {
 		got = append(got, c.CommandID+" "+c.ShipmentID+" "+c.ActorID)
 	}
-	want := []string{"releases:E1 SH-1 " + WorkerActor, "releases:E2 SH-2 " + WorkerActor, "releases:E3  " + WorkerActor}
+	want := []string{"releases:E1 SH-1 " + WorkerActor, "releases:E2 SH-2 " + WorkerActor, "releases:E3  " + WorkerActor, "releases:E7  " + WorkerActor}
 	if !slices.Equal(got, want) {
 		t.Fatalf("reviewed %v, want %v", got, want)
 	}

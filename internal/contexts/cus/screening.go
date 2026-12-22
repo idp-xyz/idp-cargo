@@ -255,3 +255,10 @@ func (m *Module) GetScreeningClearance(ctx context.Context, q api.GetScreeningCl
 	}
 	return c, nil
 }
+
+var _ api.ScreeningShipmentCommands = (*Module)(nil)
+
+// ScreenShipment is the platform's (not a route): the worker screens the shipments in flight once the gate is set.
+func (m *Module) ScreenShipment(ctx context.Context, cmd api.ScreenShipment) (api.ScreeningResult, error) {
+	return screeningResult(m.deps(cmd.TenantID, cmd.CommandID).ScreenShipment(ctx, cmd))
+}

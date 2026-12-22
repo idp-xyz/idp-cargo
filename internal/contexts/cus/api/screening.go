@@ -405,6 +405,27 @@ type ScreeningGateCommands interface {
 	SetScreeningGate(ctx context.Context, cmd SetScreeningGate) (ScreeningResult, error)
 }
 
+// ScreenShipment screens the parties and the addresses of a shipment's orders (the platform's, not a route: the worker
+// screens the shipments in flight once the gate is set, the review of V2.156 M5).
+type ScreenShipment struct {
+	CommandID  string
+	TenantID   string
+	ActorID    string
+	ShipmentID string
+	Reason     string
+	OccurredAt time.Time
+}
+
+type ScreeningShipmentCommands interface {
+	ScreenShipment(ctx context.Context, cmd ScreenShipment) (ScreeningResult, error)
+}
+
+// ScreeningDocumentParties answers the ORG parties a shipment's house documents print (shipper, consignee, notify
+// party): the platform's, for the gate at the hand-overs (the review of V2.156, M4).
+type ScreeningDocumentParties interface {
+	DocumentPartiesForScreening(ctx context.Context, tenantID, shipmentID string) ([]string, error)
+}
+
 type ScreeningGateQueries interface {
 	GetScreeningGate(ctx context.Context, q GetScreeningGate) (ScreeningGate, error)
 	GetScreeningClearance(ctx context.Context, q GetScreeningClearance) (ScreeningClearance, error)

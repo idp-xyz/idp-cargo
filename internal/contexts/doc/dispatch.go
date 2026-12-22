@@ -2,6 +2,9 @@ package doc
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"time"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/internal/adapters/postgres"
@@ -35,6 +38,19 @@ func (m *Module) RenderDocumentVersion(ctx context.Context, q api.RenderDocument
 	template, ok := m.renderer.Template(domain.Kind(in.Doc.Kind))
 	if !ok {
 		return api.RenderedDocument{}, classify(domain.ErrNoTemplate)
+	}
+	// an issued house document's PDF is not given while a party it prints is held: its data is still read (the owner's
+	// thirty-eighth decision)
+	if domain.Kind(in.Doc.Kind).House() && in.Status == domain.VersionIssued && m.screening != nil {
+		orders, parties := application.Gated(in.Doc)
+		enabled, blocked, err := m.screening.ScreeningClearance(ctx, q.TenantID, orders, parties, time.Now().UTC())
+		if err != nil {
+			return api.RenderedDocument{}, classify(err)
+		}
+		if enabled && len(blocked) > 0 {
+			return api.RenderedDocument{}, classify(fmt.Errorf("%w: the issued house document's PDF is not given: %s", domain.ErrScreeningHeld,
+				strings.Join(blocked, "; ")))
+		}
 	}
 	return api.RenderedDocument{DocumentID: q.DocumentID, Version: in.Version, Status: in.Status, Template: template, PDF: pdf, SHA256: sum}, nil
 }

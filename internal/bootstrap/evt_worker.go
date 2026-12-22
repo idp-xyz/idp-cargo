@@ -60,13 +60,22 @@ type CaseWorker struct {
 	screens       screener
 	mu            sync.Mutex
 	rescreenAfter map[string]string
+	gateSweeps    map[string]gateSweep
 }
 
 type screener interface {
 	ScreenParty(context.Context, cusapi.ScreenParty) (cusapi.ScreeningResult, error)
 	ScreenOrder(context.Context, cusapi.ScreenOrder) (cusapi.ScreeningResult, error)
 	RescreenAll(context.Context, cusapi.RescreenAll) (cusapi.ScreeningResult, error)
+	ScreenShipment(context.Context, cusapi.ScreenShipment) (cusapi.ScreeningResult, error)
 }
+
+// gateSweep is a tenant's sweep of its shipments in flight once its gate was set (the review of V2.156, M5): the event
+// that set it, and the last shipment screened.
+type gateSweep struct{ since, after string }
+
+// gateSweepBatch is the shipments a sweep screens of a tenant, in the order of their ids.
+const gateSweepBatch = 50
 
 // partyEvents are ORG's events that change what a party's screening reads.
 // (a merge's alias names the merge, not a party, and changes no party's names: not screened; the legal name corrected
@@ -321,6 +330,9 @@ func (w *CaseWorker) reviewReleases(ctx context.Context, e eventing.Envelope) {
 	}
 	shipment := ""
 	switch {
+	// screening changed (a run, a decision, the gate set): the tenant's live authorizations reviewed (the review of
+	// V2.156, M2)
+	case e.Source == cusapi.Source && (e.Type == cusapi.PartyScreened || e.Type == cusapi.ScreeningDecided || e.Type == cusapi.ScreeningGateSet):
 	case e.Source == cusapi.Source || e.Source == docapi.Source && strings.HasPrefix(string(e.Type), "TransportDocument"):
 		if json.Unmarshal(e.Payload, &p) != nil || p.ShipmentID == "" {
 			return
@@ -363,6 +375,12 @@ func (w *CaseWorker) screen(ctx context.Context, e eventing.Envelope) {
 	case e.Source == cusapi.Source && e.Type == cusapi.ScreeningGateSet: // V2.156, the thirty-sixth decision 1
 		_, err = w.screens.RescreenAll(scope, cusapi.RescreenAll{CommandID: id, TenantID: e.Scope, ActorID: WorkerActor,
 			Reason: "the screening gate set", Limit: rescreenOnEvent, OccurredAt: at})
+		w.mu.Lock() // the shipments in flight screened at the next sweeps (the review of V2.156, M5)
+		if w.gateSweeps == nil {
+			w.gateSweeps = map[string]gateSweep{}
+		}
+		w.gateSweeps[e.Scope] = gateSweep{since: string(e.ID)}
+		w.mu.Unlock()
 	default:
 		return
 	}
@@ -393,6 +411,43 @@ func (w *CaseWorker) rescreen(ctx context.Context, tenant string) {
 		w.rescreenAfter = map[string]string{}
 	}
 	w.rescreenAfter[tenant] = r.Next // "" once ORG's parties are all seen: the next sweep begins them again
+	w.mu.Unlock()
+}
+
+// sweepGate screens a batch of the tenant's shipments in flight (the ones EVT watches) after its gate was set: the parties
+// and the addresses of their orders, so that what the gate then blocks was screened (the review of V2.156, M5). Kept in
+// memory: a restarted worker does not finish it; a shipment never screened is refused naming how to screen it.
+func (w *CaseWorker) sweepGate(ctx context.Context, tenant string, subjects []evtapi.WatchedSubject) {
+	w.mu.Lock()
+	g, pending := w.gateSweeps[tenant]
+	w.mu.Unlock()
+	if !pending || w.screens == nil {
+		return
+	}
+	var ids []string
+	for _, s := range subjects {
+		if s.Kind == evtapi.SubjectShipment && s.ID > g.after && !slices.Contains(ids, s.ID) {
+			ids = append(ids, s.ID)
+		}
+	}
+	slices.Sort(ids)
+	if len(ids) > gateSweepBatch {
+		ids = ids[:gateSweepBatch]
+	}
+	for _, id := range ids {
+		_, err := w.screens.ScreenShipment(w.as(ctx, tenant), cusapi.ScreenShipment{CommandID: "gate-sweep:" + g.since + ":" + id, TenantID: tenant,
+			ActorID: WorkerActor, ShipmentID: id, Reason: "the screening gate set: a shipment in flight", OccurredAt: w.now().UTC().Truncate(time.Microsecond)})
+		if err != nil && !errors.Is(err, cusapi.ErrIdempotencyConflict) && !errors.Is(err, cusapi.ErrNotFound) {
+			w.logger.Error("screening: a shipment in flight's screening failed", "tenant", tenant, "shipment", id, "error", err)
+		}
+		g.after = id
+	}
+	w.mu.Lock()
+	if len(ids) < gateSweepBatch {
+		delete(w.gateSweeps, tenant)
+	} else {
+		w.gateSweeps[tenant] = g
+	}
 	w.mu.Unlock()
 }
 
@@ -437,6 +492,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 			}
 		}
 		w.rescreen(ctx, tenant) // after the tenant's exception cases (the recheck of V2.155, L-d)
+		w.sweepGate(ctx, tenant, subjects)
 	}
 	return failed
 }

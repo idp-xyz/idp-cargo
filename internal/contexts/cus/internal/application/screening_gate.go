@@ -86,12 +86,8 @@ func (d Deps) Clearance(ctx context.Context, tenant string, orders, parties []st
 		return api.ScreeningClearance{}, nil
 	}
 	var versions []cus.GateVersion
-	var lists []cus.ActiveList
 	err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
-		if versions, err = gates.Gate(txCtx, tenant); err != nil || len(versions) == 0 || !versions[len(versions)-1].Enabled {
-			return err
-		}
-		lists, err = d.Screening.ActiveLists(txCtx, tenant)
+		versions, err = gates.Gate(txCtx, tenant)
 		return err
 	})
 	if err != nil || len(versions) == 0 || !versions[len(versions)-1].Enabled {
@@ -149,7 +145,13 @@ func (d Deps) Clearance(ctx context.Context, tenant string, orders, parties []st
 			return api.ScreeningClearance{}, err
 		}
 	}
+	// the lists and the cases read in one transaction, the lists folded once (the review of V2.156, L2 and L3)
 	err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		lists, err := d.Screening.ActiveLists(txCtx, tenant)
+		if err != nil {
+			return err
+		}
+		cus.PrepareLists(lists)
 		for _, f := range subjects {
 			subject := cus.ScreeningSubject{Kind: f.Kind, ID: f.ID, OrderID: f.OrderID, Operator: f.Operator, Name: f.Name, Aliases: f.Aliases,
 				Identifiers: f.Identifiers, Country: f.Country}
@@ -193,9 +195,18 @@ func (d Deps) gateEnabled(ctx context.Context, tenant string) (bool, error) {
 	return len(versions) > 0 && versions[len(versions)-1].Enabled, err
 }
 
-// gate refuses what the gate blocks for the orders (二十三 3): ErrScreeningHeld naming each subject and its case.
-func (d Deps) gate(ctx context.Context, tenant string, orders []string, what string, at time.Time) error {
-	c, err := d.Clearance(ctx, tenant, orders, nil, at)
+// gate refuses what the gate blocks for the shipment's orders and the parties its house documents print (二十三 3; the
+// review of V2.156, M4): ErrScreeningHeld naming each subject and its case.
+func (d Deps) gate(ctx context.Context, tenant, shipment string, orders []string, what string, at time.Time) error {
+	var parties []string
+	if dp, ok := d.ScreeningSources.(api.ScreeningDocumentParties); ok && shipment != "" {
+		got, err := dp.DocumentPartiesForScreening(ctx, tenant, shipment)
+		if err != nil && !errors.Is(err, api.ErrNotFound) {
+			return err
+		}
+		parties = got
+	}
+	c, err := d.Clearance(ctx, tenant, orders, parties, at)
 	if err != nil {
 		return err
 	}
@@ -203,4 +214,54 @@ func (d Deps) gate(ctx context.Context, tenant string, orders []string, what str
 		return fmt.Errorf("%w: %s: %s", cus.ErrScreeningHeld, what, c.Why())
 	}
 	return nil
+}
+
+// ScreenShipment screens the parties and the addresses of a shipment's orders, in one command (the platform's: the
+// worker screens the shipments in flight once the gate is set, the review of V2.156 M5).
+func (d Deps) ScreenShipment(ctx context.Context, cmd api.ScreenShipment) (Receipt, error) {
+	if err := d.screeningReady(); err != nil {
+		return Receipt{}, err
+	}
+	s := Scope{cmd.TenantID, cmd.ActorID}
+	hash, stored, replayed, err := d.begin(ctx, s, cmd.CommandID, cmd)
+	if err != nil || replayed {
+		return stored, err
+	}
+	at := cmd.OccurredAt.UTC()
+	entered, err := d.entered(ctx, s, api.ActionScreenSubjects, cmd.ShipmentID, at)
+	if err != nil {
+		return Receipt{}, err
+	}
+	sh, err := d.Sources.Shipment(ctx, cmd.TenantID, cmd.ShipmentID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	var fs []api.ScreeningSubjectFacts
+	seen := map[string]bool{}
+	for _, o := range sh.OrderIDs {
+		addresses, err := d.ScreeningSources.OrderAddressesForScreening(ctx, cmd.TenantID, o)
+		if err != nil && !errors.Is(err, api.ErrNotFound) {
+			return Receipt{}, err
+		}
+		fs = append(fs, addresses...)
+		parties, err := d.ScreeningSources.OrderPartiesForScreening(ctx, cmd.TenantID, o)
+		if err != nil && !errors.Is(err, api.ErrNotFound) {
+			return Receipt{}, err
+		}
+		for _, id := range parties {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			f, err := d.ScreeningSources.PartyForScreening(ctx, cmd.TenantID, id)
+			if errors.Is(err, api.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return Receipt{}, err
+			}
+			fs = append(fs, f)
+		}
+	}
+	return d.screen(ctx, s, cmd.CommandID, hash, cmd.Reason, at, entered, fs, nil)
 }

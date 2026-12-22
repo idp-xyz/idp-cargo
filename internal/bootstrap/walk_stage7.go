@@ -707,6 +707,10 @@ func (w *Walk) screeningGate() {
 	g := w.get(comp1, "/v1/screening-gate")
 	w.check("筛查门开着，第 1 版", g["enabled"] == true && dig(g, "versions", 0, "by") == "carla", "%v", g)
 
+	w.say("收货人扣留时：开门前签发的 H01 分单不能出 PDF，数据照看（第三十八次决定）")
+	w.check("H01 分单出 PDF 被拦，写明收货人和筛查案；分单数据照看", w.status(dora, "/v1/documents/DOC-HBL-H01/versions/1/pdf") == 422 &&
+		w.get(dora, "/v1/documents/DOC-HBL-H01")["state"] == "ISSUED", "")
+
 	w.say("发送开门前签发的 H01 分单：收货人扣留，拦")
 	r := w.refused("收货人扣留时发送分单", dora, "/v1/dispatches", "", M{"dispatch_id": "DSP-H01-1", "document_id": "DOC-HBL-H01", "version": 0,
 		"recipient_party": "consignee-de", "recipient_role": "CONSIGNEE", "channel": "EMAIL_PDF", "occurred_at": now()}, 422)
@@ -770,6 +774,7 @@ func (w *Walk) gateAt(tok, path, ifMatch string, body M, order string) {
 	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 	w.say("筛查门开着（V2.156）：订单的交易方没筛过，拦下，写明是谁；合规按订单筛过再交")
 	w.post(comp, "/v1/screening-gate", "", M{"enabled": true, "occurred_at": now()})
+	w.refused("没有交接权限的人：先查权限，看不到筛查情况", w.as("walt", "warehouse"), path, ifMatch, body, 403)
 	r := w.refused("交易方没筛过时交接", tok, path, ifMatch, body, 422)
 	w.check("拦下：写明没筛过的交易方", strings.Contains(fmt.Sprint(r), "was never screened"), "%v", r)
 	w.post(comp, "/v1/orders/"+order+"/screening", "", M{"reason": "the hand-over", "occurred_at": now()})

@@ -68,12 +68,28 @@ func (d Deps) screened(ctx context.Context, tenant doc.TenantID, orders, parties
 }
 
 // orderIDs are the orders a document's version names.
-func orderIDs(v doc.Version) []string {
-	var out []string
-	for _, o := range v.Doc.Orders {
-		out = append(out, o.OrderID)
+func orderIDs(v doc.Version) []string { o, _ := Gated(v.Doc); return o }
+
+// Gated answers what the screening gate judges of a house version: the orders it names, and the parties it prints
+// (shipper, consignee, notify party), which may differ from the orders' parties now (the review of V2.156, M4).
+func Gated(c doc.Content) (orders, parties []string) {
+	for _, o := range c.Orders {
+		if !slices.Contains(orders, o.OrderID) {
+			orders = append(orders, o.OrderID)
+		}
 	}
-	return out
+	for _, p := range []*doc.Party{&c.Shipper, &c.Consignee, c.Notify} {
+		if p != nil && p.PartyID != "" && !slices.Contains(parties, p.PartyID) {
+			parties = append(parties, p.PartyID)
+		}
+	}
+	return orders, parties
+}
+
+// screenedVersion refuses what the gate blocks of a house version (ErrScreeningHeld).
+func (d Deps) screenedVersion(ctx context.Context, tenant doc.TenantID, v doc.Version, at time.Time, what string) error {
+	orders, parties := Gated(v.Doc)
+	return d.screened(ctx, tenant, orders, parties, at, what)
 }
 
 // ReleaseRendering is what the instruction and the notice print: the case, the authorization, the house document's
@@ -196,9 +212,16 @@ func (d Deps) releaseCheck(ctx context.Context, s Scope, m *doc.Document, v doc.
 		}
 	}
 	// screening: CUS's gate for the orders' trading parties and the addresses entered on them (V2.156, 二十三 3)
+	// with the parties the version prints and the agent of a live authorization (the review of V2.156, M2 and M4)
 	var clearance ScreeningClearance
 	if d.Screening != nil {
-		if clearance, err = d.Screening.Clearance(ctx, s.TenantID, orderIDs(v), nil, at); err != nil {
+		orders, parties := Gated(v.Doc)
+		if r != nil {
+			if a, ok := r.Live(at); ok && !slices.Contains(parties, a.AgentPartyID) {
+				parties = append(parties, a.AgentPartyID)
+			}
+		}
+		if clearance, err = d.Screening.Clearance(ctx, s.TenantID, orders, parties, at); err != nil {
 			return doc.ReleaseCheck{}, err
 		}
 	}

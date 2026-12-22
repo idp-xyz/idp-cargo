@@ -262,6 +262,10 @@ func (d Deps) HandOverHouseManifest(ctx context.Context, cmd api.HandOverHouseMa
 	if err != nil {
 		return Receipt{}, err
 	}
+	// authorized before anything is read (the review of V2.156, M1)
+	if err := d.authorize(ctx, Scope{cmd.TenantID, cmd.ActorID}, api.ActionHandOverHouseManifest, cmd.ManifestID); err != nil {
+		return Receipt{}, err
+	}
 	// the screening gate (V2.156, 二十三 3), when enabled: the shipment's orders, unless the version asks customs to delete
 	// the manifest; a replay answers what it recorded
 	on, err := d.gateEnabled(ctx, cmd.TenantID)
@@ -281,7 +285,7 @@ func (d Deps) HandOverHouseManifest(ctx context.Context, cmd api.HandOverHouseMa
 		if err != nil {
 			return Receipt{}, err
 		}
-		if err = d.gate(ctx, cmd.TenantID, sh.OrderIDs, "house manifest "+cmd.ManifestID+" is not handed over", cmd.OccurredAt.UTC()); err != nil {
+		if err = d.gate(ctx, cmd.TenantID, st.ShipmentID, sh.OrderIDs, "house manifest "+cmd.ManifestID+" is not handed over", cmd.OccurredAt.UTC()); err != nil {
 			return Receipt{}, err
 		}
 	}

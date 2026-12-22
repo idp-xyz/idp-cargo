@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	eventing "go.idp.xyz/idp-bento-go/eventing"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
 )
 
@@ -101,6 +103,11 @@ func (s *screened) ScreenOrder(_ context.Context, c cusapi.ScreenOrder) (cusapi.
 	return cusapi.ScreeningResult{}, nil
 }
 
+func (s *screened) ScreenShipment(_ context.Context, c cusapi.ScreenShipment) (cusapi.ScreeningResult, error) {
+	s.got = append(s.got, "shipment "+c.ShipmentID+" "+c.CommandID)
+	return cusapi.ScreeningResult{}, nil
+}
+
 func (s *screened) RescreenAll(_ context.Context, c cusapi.RescreenAll) (cusapi.ScreeningResult, error) {
 	s.got = append(s.got, "all "+c.CommandID)
 	return cusapi.ScreeningResult{}, nil
@@ -133,5 +140,21 @@ func TestTheWorkerScreens(t *testing.T) {
 		"all screen:E5", "all screen:E5b"}
 	if !slices.Equal(s.got, want) {
 		t.Fatalf("screened %v, want %v", s.got, want)
+	}
+	// V2.156 (the review's M5): after the gate set, the sweeps screen the shipments in flight in their ids' order
+	s.got = nil
+	var watched []evtapi.WatchedSubject
+	for i := range gateSweepBatch + 2 {
+		watched = append(watched, evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: fmt.Sprintf("SH-%03d", i)})
+	}
+	watched = append(watched, evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: "C-1"})
+	w.sweepGate(context.Background(), "T", watched)
+	w.sweepGate(context.Background(), "T", watched)
+	w.sweepGate(context.Background(), "T", watched)
+	if len(s.got) != gateSweepBatch+2 || s.got[0] != "shipment SH-000 gate-sweep:E5b:SH-000" || s.got[gateSweepBatch+1] != "shipment SH-051 gate-sweep:E5b:SH-051" {
+		t.Fatalf("the sweeps after the gate set: %d %v", len(s.got), s.got[:2])
+	}
+	if _, pending := w.gateSweeps["T"]; pending {
+		t.Fatal("the sweep done stays pending")
 	}
 }

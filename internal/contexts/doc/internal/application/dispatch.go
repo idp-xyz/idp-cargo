@@ -160,7 +160,7 @@ func (d Deps) PrepareDispatch(ctx context.Context, c Command, in DispatchInput) 
 	// CUS's screening gate (V2.156, the thirty-sixth decision 2): a house document is not sent while a party of its
 	// orders is held
 	if m.State().Kind.House() {
-		if err = d.screened(ctx, c.Scope.TenantID, orderIDs(v), nil, c.OccurredAt, "the house document is not sent"); err != nil {
+		if err = d.screenedVersion(ctx, c.Scope.TenantID, v, c.OccurredAt, "the house document is not sent"); err != nil {
 			return Receipt{}, err
 		}
 	}
@@ -239,6 +239,12 @@ func (d Deps) DispatchCopy(ctx context.Context, s Scope, id string) ([]byte, *do
 	if err != nil {
 		return nil, nil, err
 	}
+	// a dispatch's copy is not given while a party of the house document is held (the review of V2.156, M3)
+	if m.State().Kind.House() {
+		if err = d.screenedVersion(ctx, s.TenantID, v, time.Now().UTC(), "the house document's copy is not given"); err != nil {
+			return nil, nil, err
+		}
+	}
 	if template, ok := d.Renderer.Template(doc.Kind(v.Doc.Kind)); !ok || st.Template != template {
 		return nil, nil, fmt.Errorf("%w: rendered under template %s", doc.ErrCopyChanged, st.Template)
 	}
@@ -277,6 +283,29 @@ func (d Deps) RecordOutcome(ctx context.Context, c Command, outcome, reference s
 			return Receipt{}, err
 		}
 		reserved = register.DispatchKeys
+		// a house document is not recorded sent while a party it prints is held (the review of V2.156, M3)
+		var m *doc.Document
+		var no int
+		if err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+			x, _, err := d.Dispatches.Read(txCtx, c.Scope.TenantID, c.Subject)
+			if err != nil {
+				return err
+			}
+			no = x.State().Version
+			m, _, err = d.Documents.Read(txCtx, c.Scope.TenantID, x.State().DocumentID)
+			return err
+		}); err != nil {
+			return Receipt{}, err
+		}
+		if m.State().Kind.House() {
+			v, err := version(m, no)
+			if err != nil {
+				return Receipt{}, err
+			}
+			if err = d.screenedVersion(ctx, c.Scope.TenantID, v, c.OccurredAt, "the house document is not recorded sent"); err != nil {
+				return Receipt{}, err
+			}
+		}
 	}
 	return d.write(ctx, c, hash, "DocumentDispatch", func(txCtx context.Context) (Receipt, aggregate, error) {
 		x, revision, err := d.Dispatches.Load(txCtx, c.Scope.TenantID, c.Subject)

@@ -35,7 +35,7 @@ func TestTheScreeningGateTurns(t *testing.T) {
 func TestTheGateJudgesAsItStands(t *testing.T) {
 	cn := list(t, ListCNUnreliableEntity, ListEntry{Name: "Example Defense Ltd"})
 	if got, err := Clear(nil, ScreeningSubject{Kind: SubjectParty, ID: "P-1"}, []ActiveList{active(cn)}, hours(1)); err != nil || !got.Blocked ||
-		got.Status != NotScreened || got.Why() != "party P-1 was never screened" {
+		got.Status != NotScreened || got.Why() != "party P-1 was never screened (POST /v1/parties/P-1/screening)" {
 		t.Fatalf("never screened: %+v %v", got, err)
 	}
 	s := ScreeningSubject{Kind: SubjectParty, ID: "P-1", Name: "Ordinary Trading Ltd"}
