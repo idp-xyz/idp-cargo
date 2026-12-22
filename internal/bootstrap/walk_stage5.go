@@ -74,7 +74,7 @@ func (w *Walk) stage5Scenario1() {
 	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-U1", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE",
 		"origin": iataAt("PVG"), "destination": iataAt("JFK"), "planned_departure": departs.Format(time.RFC3339),
 		"house_cut_off": departs.Add(-12 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(8)})
-	evidence := M{"sha256": strings.Repeat("7c", 32), "storage_id": "mail/BK-U1.eml", "media_type": "message/rfc822", "captured_at": w.hours(9)}
+	evidence := w.mail("BK-U1", 9)
 	capacity := M{"pieces": 17, "gross_weight": kgm(850), "ulds": []M{{"type": "PMC", "count": 1, "deck": "MAIN_DECK", "max_gross_kg": 6800,
 		"max_cargo_kg": 6680, "contour": "Q7", "basis": "主舱板位 B77F"}}}
 	w.post(ops, "/v1/bookings", "", M{"booking_id": "BK-U1", "kind": "AIR_CONSOL", "legal_entity_id": "LE", "carrier_party_id": "airline-mu",
@@ -197,7 +197,7 @@ func (w *Walk) stage5Scenario2() {
 	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-R1", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE",
 		"origin": iataAt("PVG"), "destination": iataAt("JFK"), "planned_departure": departs.Format(time.RFC3339),
 		"house_cut_off": departs.Add(-12 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(8)})
-	evidence := M{"sha256": strings.Repeat("7d", 32), "storage_id": "mail/BK-R1.eml", "media_type": "message/rfc822", "captured_at": w.hours(9)}
+	evidence := w.mail("BK-R1", 9)
 	capacity := M{"pieces": 6, "gross_weight": kgm(300), "ulds": []M{{"type": "PMC", "count": 1, "deck": "MAIN_DECK", "max_gross_kg": 6800,
 		"max_cargo_kg": 6680, "contour": "Q7", "basis": "主舱板位 B77F"}}}
 	w.post(ops, "/v1/bookings", "", M{"booking_id": "BK-R1", "kind": "AIR_CONSOL", "legal_entity_id": "LE", "carrier_party_id": "airline-mu",

@@ -37,6 +37,7 @@ type Module struct {
 	clock     bento.SystemClock
 	window    kernel.RecordWindow
 	locations application.Locations
+	evidence  api.EvidenceStore // V2.161: nil, the references are recorded as given
 }
 
 // Option configures a Module.
@@ -44,6 +45,9 @@ type Option func(*Module)
 
 // WithRecordWindow sets how far a command's business time may lie before the time BOOK records it (T1).
 func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m.window = w } }
+
+// WithEvidence has BOOK check each evidence reference against the platform's evidence store (V2.161; 验收标准_阶段8 九 4).
+func WithEvidence(s api.EvidenceStore) Option { return func(m *Module) { m.evidence = s } }
 
 // WithLocations gives BOOK the location reference data legs are resolved against (F2); without it no
 // booking can be drafted.
@@ -107,42 +111,42 @@ func (m *Module) AmendBookingRequest(ctx context.Context, cmd api.AmendBookingRe
 }
 
 func (m *Module) RecordBookingRequestSent(ctx context.Context, cmd api.RecordBookingRequestSent) (api.Receipt, error) {
-	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordBookingRequestSent, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.simple(ctx, &cmd.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordBookingRequestSent, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordSent(domain.Channel(cmd.Channel), evidence(cmd.Evidence), cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) RecordCarrierAcknowledgement(ctx context.Context, cmd api.RecordCarrierAcknowledgement) (api.Receipt, error) {
-	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierAcknowledgement, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.simple(ctx, &cmd.Answer.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierAcknowledgement, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordAcknowledgement(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) RecordCarrierConfirmation(ctx context.Context, cmd api.RecordCarrierConfirmation) (api.Receipt, error) {
-	return m.granting(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierConfirmation, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.granting(ctx, &cmd.Answer.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierConfirmation, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		cmd.Lines, func(b *domain.Booking, g domain.Grant) error {
 			return b.RecordConfirmation(answer(cmd.Answer), g, cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) RecordCarrierRejection(ctx context.Context, cmd api.RecordCarrierRejection) (api.Receipt, error) {
-	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierRejection, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.simple(ctx, &cmd.Answer.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierRejection, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordRejection(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) RecordCarrierChange(ctx context.Context, cmd api.RecordCarrierChange) (api.Receipt, error) {
-	return m.granting(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierChange, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.granting(ctx, &cmd.Answer.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierChange, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		cmd.Lines, func(b *domain.Booking, g domain.Grant) error {
 			return b.RecordCarrierChange(domain.CapacityReason(cmd.Reason), answer(cmd.Answer), g, cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) RequestBookingChange(ctx context.Context, cmd api.RequestBookingChange) (api.Receipt, error) {
-	d := m.deps(cmd.TenantID, cmd.CommandID)
+	d := m.checking(m.deps(cmd.TenantID, cmd.CommandID), cmd.TenantID, &cmd.Evidence)
 	var resolved domain.Request
 	r, err := d.Change(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRequestBookingChange, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd),
 		func(ctx context.Context, b *domain.Booking) (err error) {
@@ -163,42 +167,42 @@ func (m *Module) RequestBookingChange(ctx context.Context, cmd api.RequestBookin
 }
 
 func (m *Module) RecordChangeConfirmed(ctx context.Context, cmd api.RecordChangeConfirmed) (api.Receipt, error) {
-	return m.granting(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordChangeConfirmed, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.granting(ctx, &cmd.Answer.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordChangeConfirmed, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		cmd.Lines, func(b *domain.Booking, g domain.Grant) error {
 			return b.RecordChangeConfirmed(answer(cmd.Answer), g, cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) RecordChangeRefused(ctx context.Context, cmd api.RecordChangeRefused) (api.Receipt, error) {
-	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordChangeRefused, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.simple(ctx, &cmd.Answer.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordChangeRefused, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordChangeRefused(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) RecordCarrierDecline(ctx context.Context, cmd api.RecordCarrierDecline) (api.Receipt, error) {
-	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierDecline, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.simple(ctx, &cmd.Answer.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierDecline, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordDecline(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) RequestBookingCancellation(ctx context.Context, cmd api.RequestBookingCancellation) (api.Receipt, error) {
-	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRequestBookingCancellation, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.simple(ctx, &cmd.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRequestBookingCancellation, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RequestCancellation(cmd.Reason, domain.Channel(cmd.Channel), evidence(cmd.Evidence), cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) RecordCancellationConfirmed(ctx context.Context, cmd api.RecordCancellationConfirmed) (api.Receipt, error) {
-	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCancellationConfirmed, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.simple(ctx, &cmd.Answer.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCancellationConfirmed, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordCancellationConfirmed(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
 		})
 }
 
 func (m *Module) WithdrawDraftBooking(ctx context.Context, cmd api.WithdrawDraftBooking) (api.Receipt, error) {
-	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionWithdrawDraftBooking, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+	return m.simple(ctx, nil, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionWithdrawDraftBooking, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error { return b.WithdrawDraft(cmd.Reason, cmd.ActorID, stored(cmd.OccurredAt)) })
 }
 
@@ -228,16 +232,16 @@ func (m *Module) ReassignBookingCapacity(ctx context.Context, cmd api.ReassignBo
 	return receipt(r, err)
 }
 
-func (m *Module) simple(ctx context.Context, id, tenant, actor, action, booking string, expected int64, at time.Time, payload any,
+func (m *Module) simple(ctx context.Context, ev *api.Evidence, id, tenant, actor, action, booking string, expected int64, at time.Time, payload any,
 	apply func(*domain.Booking) error) (api.Receipt, error) {
-	r, err := m.deps(tenant, id).Change(ctx, m.command(id, tenant, actor, action, booking, expected, at, payload), nil, apply)
+	r, err := m.checking(m.deps(tenant, id), tenant, ev).Change(ctx, m.command(id, tenant, actor, action, booking, expected, at, payload), nil, apply)
 	return receipt(r, err)
 }
 
 // granting runs a command whose carrier answer grants capacity: the lines' ports are resolved first (F2).
-func (m *Module) granting(ctx context.Context, id, tenant, actor, action, booking string, expected int64, at time.Time, payload any,
+func (m *Module) granting(ctx context.Context, ev *api.Evidence, id, tenant, actor, action, booking string, expected int64, at time.Time, payload any,
 	in []api.CapacityLine, apply func(*domain.Booking, domain.Grant) error) (api.Receipt, error) {
-	d := m.deps(tenant, id)
+	d := m.checking(m.deps(tenant, id), tenant, ev)
 	var g domain.Grant
 	r, err := d.Change(ctx, m.command(id, tenant, actor, action, booking, expected, at, payload),
 		func(ctx context.Context, b *domain.Booking) (err error) {
@@ -436,6 +440,31 @@ func lines(in []api.CapacityLine) []domain.Line {
 		out = append(out, line)
 	}
 	return out
+}
+
+// checking has the command check its evidence reference after it was found new and authorized (V2.161's review, M1).
+func (m *Module) checking(d application.Deps, tenant string, ev *api.Evidence) application.Deps {
+	if m.evidence != nil && ev != nil {
+		e := *ev
+		d.Check = func(ctx context.Context) error { return m.evidenceStored(ctx, tenant, e) }
+	}
+	return d
+}
+
+// evidenceStored refuses a reference the evidence store does not hold for BOOK with that SHA-256 and media type, when
+// BOOK has a store (V2.161).
+func (m *Module) evidenceStored(ctx context.Context, tenant string, e api.Evidence) error {
+	if m.evidence == nil {
+		return nil
+	}
+	sha, media, module, found, err := m.evidence.EvidenceFile(ctx, tenant, e.StorageID)
+	switch {
+	case err != nil:
+		return err
+	case !found, module != "BOOK", sha != e.SHA256, media != e.MediaType:
+		return fmt.Errorf("%w: %w: evidence %s", api.ErrRejected, api.ErrEvidenceUnknown, e.StorageID)
+	}
+	return nil
 }
 
 func evidence(e api.Evidence) domain.Evidence {

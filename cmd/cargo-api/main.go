@@ -97,6 +97,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 	cfg := bootstrap.APIConfig{TokenKey: key, TokenIssuer: o.issuer, TokenAudience: o.audience, MarginFloorBP: o.marginFloorBP,
 		RateCardDiscountBP: o.discountBP}
+	if cfg.Evidence, err = bootstrap.EvidenceStoreFromEnv(getenv); err != nil {
+		return err
+	}
 	if o.mint {
 		var perms, roles []string
 		if o.mintPermissions != "" {

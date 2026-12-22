@@ -105,6 +105,9 @@ type Deps struct {
 	Clock     Clock
 	Window    kernel.RecordWindow
 	Locations Locations
+	// Check runs after begin, for a command neither replayed nor refused authorization, before anything else
+	// (V2.161's review, M1): BOOK's check of the evidence references against the platform's store
+	Check func(context.Context) error
 }
 
 // Command is what every BOOK command states. Payload is the whole command as the caller sent it; its hash
@@ -218,6 +221,11 @@ func (d Deps) Change(ctx context.Context, c Command, prepare func(context.Contex
 	hash, entered, stored, replayed, err := d.begin(ctx, c)
 	if err != nil || replayed {
 		return stored, err
+	}
+	if d.Check != nil {
+		if err = d.Check(ctx); err != nil {
+			return Receipt{}, err
+		}
 	}
 	if prepare != nil {
 		var current *book.Booking
