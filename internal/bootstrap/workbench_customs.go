@@ -10,6 +10,7 @@ import (
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/inbox"
 )
 
 // ToDoMissingCustomsCase is the to-do of a shipment still to depart whose order needs an export declaration (BROKER or
@@ -246,5 +247,41 @@ func (w *Workbench) screeningToDos(r *reading, q ListToDos, scope []string, add 
 		}
 		add(ToDo{Module: "CUS", Kind: ToDoScreeningHold, Role: RoleCompliance, Subject: c.CaseID, Where: "GET /v1/screening-cases/" + c.CaseID,
 			Why: fmt.Sprintf("screening case %s (%s %s): %s", c.CaseID, strings.ToLower(c.SubjectKind), c.SubjectID, state)})
+	}
+}
+
+// ToDoSubscriptionFailed is the administrator's to-do of a subscription the relay keeps failing to handle (V2.158,
+// 验收标准_阶段8 六 5): the subscriber, the event and the last error.
+const ToDoSubscriptionFailed = "SUBSCRIPTION_FAILED"
+
+// RoleAdmin is the administrator's role on the to-do list (V2.158).
+const RoleAdmin = "admin"
+
+// WorkbenchInbox is the platform's inbox of the worker's subscriptions, as the to-dos read it.
+type WorkbenchInbox interface {
+	Failed(ctx context.Context, tenant string, limit int) ([]inbox.Row, error)
+}
+
+// WithInbox has the to-do lists show the subscriptions that failed (V2.158).
+func (w *Workbench) WithInbox(i WorkbenchInbox) *Workbench {
+	w.inbox = i
+	return w
+}
+
+// subscriptionToDos adds the 50 latest failed subscriptions to the tenant-wide list of a person who reads ORG.
+func (w *Workbench) subscriptionToDos(r *reading, q ListToDos, scope []string, add func(ToDo)) {
+	if w.inbox == nil || scope != nil || !r.can("ORG") {
+		return
+	}
+	const limit = 50
+	rows, err := w.inbox.Failed(r.ctx, q.TenantID, limit)
+	if err != nil {
+		r.failed("PLATFORM", err)
+		return
+	}
+	r.limit("failed subscriptions", len(rows), limit)
+	for _, x := range rows {
+		add(ToDo{Module: "PLATFORM", Kind: ToDoSubscriptionFailed, Role: RoleAdmin, Subject: x.Subscriber + ":" + x.EventID,
+			Why: fmt.Sprintf("subscriber %s failed %d times on %s event %s (%s): %s", x.Subscriber, x.Attempts, x.Source, x.EventType, x.EventID, x.LastError)})
 	}
 }

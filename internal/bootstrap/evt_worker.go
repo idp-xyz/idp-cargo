@@ -25,6 +25,7 @@ import (
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
+	"go.idp.xyz/idp-cargo/internal/foundation/inbox"
 )
 
 // The worker's refresh of the exception cases (V2.146; 验收标准_阶段6_跟踪与里程碑.md 六 V2.145 2, the design's 三 3):
@@ -61,6 +62,9 @@ type CaseWorker struct {
 	mu            sync.Mutex
 	rescreenAfter map[string]string
 	gateSweeps    map[string]gateSweep
+	// the subscriptions and the platform's inbox of what they handled (V2.158)
+	subscriptions []subscription
+	inbox         subscriptionInbox
 	// releaseReviews are the tenants whose release cases a sweep reviews, screening having changed: the first event since
 	releaseReviews map[string]string
 }
@@ -118,7 +122,15 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	if err != nil {
 		return nil, err
 	}
-	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus, releases: c.doc, screens: c.cus}, nil
+	db, err := p.newDB()
+	if err != nil {
+		return nil, err
+	}
+	w := &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus,
+		releases: c.doc, screens: c.cus, inbox: inbox.Store{DB: db}}
+	// the subscriptions (V2.158): a context follows another's events
+	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, w.now), subscribeHouseFacts(c.ful, c.air, c.sea, w.now), subscribeDraftRefresh(c.air, c.sea, c.doc, w.now)}
+	return w, nil
 }
 
 // serves reports whether the worker refreshes the cases of a tenant.
@@ -130,7 +142,10 @@ func (w *CaseWorker) serves(tenant string) bool {
 func (w *CaseWorker) as(ctx context.Context, tenant string) context.Context {
 	return identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: WorkerActor,
 		Permissions: []string{"evt:" + evtapi.ActionRefreshCases, "evt:Read", "cus:" + cusapi.ActionReconcileHouseManifests,
-			"doc:" + docapi.ActionReviewCargoReleases, "cus:" + cusapi.ActionScreenSubjects}})
+			"doc:" + docapi.ActionReviewCargoReleases, "cus:" + cusapi.ActionScreenSubjects,
+			// the subscriptions (V2.158)
+			"ful:Read", "phy:Read", "air:Read", "sea:Read", "doc:Read", "phy:" + phyapi.ActionRefreshHouseIntent,
+			"air:" + airapi.ActionRefreshHouseWaybillFacts, "sea:" + seaapi.ActionRefreshHouseBillFacts, "doc:" + docapi.ActionRefreshDocumentDraft}})
 }
 
 // payload holds the ids an event's payload may name.
@@ -276,6 +291,12 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 	w.reconcileManifests(ctx, e)
 	w.reviewReleases(ctx, e)
 	w.screen(ctx, e)
+	// the subscriptions (V2.158): a failure fails the delivery, which the relay delivers again
+	return errors.Join(w.subscribe(ctx, e), w.refreshEvent(ctx, e))
+}
+
+// refreshEvent refreshes the exception cases of the subjects the event names, once per event.
+func (w *CaseWorker) refreshEvent(ctx context.Context, e eventing.Envelope) error {
 	subjects, err := w.subjectsOf(w.as(ctx, e.Scope), e)
 	if err != nil || len(subjects) == 0 {
 		return err

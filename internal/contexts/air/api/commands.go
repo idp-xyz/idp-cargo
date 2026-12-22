@@ -15,6 +15,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -196,4 +197,7 @@ var (
 	ErrConflict            = errors.New("air: conflicts with the stored state")
 	ErrIdempotencyConflict = errors.New("air: command id reused with a different payload")
 	ErrRejected            = errors.New("air: rejected by business rules")
+	// ErrNothingToRefresh is the refusal of a refresh with nothing new (a rejection): a subscriber's refresh then is
+	// handled (V2.158).
+	ErrNothingToRefresh = fmt.Errorf("%w: AIR_NOTHING_TO_REFRESH", ErrRejected)
 )

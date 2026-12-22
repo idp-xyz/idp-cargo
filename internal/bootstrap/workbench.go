@@ -136,6 +136,7 @@ type Workbench struct {
 	cus        WorkbenchCUS
 	comOrders  WorkbenchCOMOrders
 	departures WorkbenchFULDepartures
+	inbox      WorkbenchInbox // V2.158; nil: none
 }
 
 // WithCases has the to-do lists show EVT's open exception cases, each in place of the to-dos it stands for (V2.144;
@@ -895,6 +896,7 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 			w.manifestToDos(r, q, scope, add)
 			w.releaseToDos(r, q, scope, add)
 			w.screeningToDos(r, q, scope, add)
+			w.subscriptionToDos(r, q, scope, add)
 		}
 	}
 	if w.evt != nil && r.can("EVT") {
