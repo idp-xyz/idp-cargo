@@ -12,6 +12,7 @@ import (
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/com"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/cus"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc"
 	"go.idp.xyz/idp-cargo/internal/contexts/evt"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin"
@@ -33,15 +34,15 @@ import (
 
 // apiRegistrars are the registrars the API serves, in the order they register.
 func apiRegistrars(r *rate.Module, s *sea.Module, f *fin.Module, o *org.Module, c *com.Module, u *ful.Module, y *phy.Module,
-	b *book.Module, a *air.Module, d *doc.Module, e *evt.Module, cases *ExceptionCases, onboarding *Onboarding, oneStep *OneStep,
+	b *book.Module, a *air.Module, d *doc.Module, e *evt.Module, k *cus.Module, cases *ExceptionCases, onboarding *Onboarding, oneStep *OneStep,
 	workbench *Workbench) []transport.Registrar {
-	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, e, platformRoutes{onboarding}, oneStepRoutes{oneStep}, workbenchRoutes{workbench},
+	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, e, k, platformRoutes{onboarding}, oneStepRoutes{oneStep}, workbenchRoutes{workbench},
 		exceptionCaseRoutes{cases}}
 }
 
 // APIRoutes answers the API's route table.
 func APIRoutes() []httpapi.Op {
-	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)...)
+	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)...)
 }
 
 // platformRoutes are the routes of what only the platform composes: a customer's onboarding, which ORG records and FIN
@@ -187,7 +188,7 @@ var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauth
 	Conflict: orgapi.ErrConflict, IdempotencyConflict: orgapi.ErrIdempotencyConflict, Rejected: orgapi.ErrRejected}
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes.
-const APIVersion = "2.145"
+const APIVersion = "2.148"
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {

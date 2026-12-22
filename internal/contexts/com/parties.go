@@ -29,6 +29,16 @@ func (m *Module) ChangeOrderTransport(ctx context.Context, cmd api.ChangeOrderTr
 	return toReceipt(receipt, err)
 }
 
+// SetOrderExportCustoms records who files the export declaration of the order's shipments (V2.148).
+func (m *Module) SetOrderExportCustoms(ctx context.Context, cmd api.SetOrderExportCustoms) (api.Receipt, error) {
+	receipt, err := application.SetOrderExportCustoms{Deps: m.deps(cmd.TenantID, cmd.CommandID), Directory: m.dir}.Handle(ctx, application.SetOrderExportCustomsCommand{
+		CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), OrderID: domain.OrderID(cmd.OrderID), ExpectedRevision: cmd.ExpectedRevision,
+		Customs: domain.ExportCustoms{Arrangement: domain.CustomsArrangement(cmd.Arrangement), BrokerPartyID: cmd.BrokerPartyID}, Reason: cmd.Reason,
+		OccurredAt: stored(cmd.OccurredAt),
+	})
+	return toReceipt(receipt, err)
+}
+
 func (m *Module) LockOrderParties(ctx context.Context, cmd api.LockOrderParties) (api.Receipt, error) {
 	receipt, err := application.LockOrderParties{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.PartyLockCommand{
 		CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), OrderID: domain.OrderID(cmd.OrderID),

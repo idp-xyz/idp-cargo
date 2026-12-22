@@ -60,6 +60,30 @@ func TestStage6WalksRunThroughTheAPIAlone(t *testing.T) {
 	}
 }
 
+// Stage 7, V2.148 onward (验收标准_阶段7_报关与舱单.md 六): customs through the API alone, each person with the token of
+// their job role; the walks the trial environment runs (cargo-api -walk-stage7).
+func TestStage7WalksRunThroughTheAPIAlone(t *testing.T) {
+	p := openPlatform(t)
+	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MarginFloorBP: 2000}
+	h, err := p.API(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	for _, s := range Stage7 {
+		t.Run(s.Name, func(t *testing.T) {
+			var out strings.Builder
+			err := s.Run(srv.URL, uniqueTenant("stage7-"+s.Name+"-"), cfg, &out)
+			t.Log("\n" + out.String())
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // The owner's stage 5 acceptance (验收标准_阶段5_打板与ULD.md 六 scenario 1, as 八 decided it): build-up, the load plan,
 // the master's weights and the costs by ULD and loose, through the API alone, each person with the token of their job
 // role; the walks the trial environment runs (cargo-api -walk-stage5).

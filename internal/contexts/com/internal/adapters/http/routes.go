@@ -25,6 +25,7 @@ type Service interface {
 	api.OrderPartyQueries
 	api.OrderContactRetention
 	api.ContactAccessQueries
+	api.ExportCustomsCommands
 }
 
 // Kinds maps COM's error kinds to statuses.
@@ -52,6 +53,7 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Query(r, k, op("GET", "/v1/orders/{order_id}/parties", "GetOrderParties", "", "The order's parties; with_contacts also needs com:ReadOrderContacts by name, and a purpose"), s.GetOrderParties)
 	httpapi.Command(r, k, op("POST", "/v1/orders/{order_id}/parties", "SetOrderParty", api.ActionSetOrderParty, "Set a party of the order (shipper, consignee, notify...)"), s.SetOrderParty)
 	httpapi.Command(r, k, op("POST", "/v1/orders/{order_id}/transport", "ChangeOrderTransport", api.ActionChangeOrderTransport, "Change the transport requested"), s.ChangeOrderTransport)
+	httpapi.Command(r, k, op("POST", "/v1/orders/{order_id}/export-customs", "SetOrderExportCustoms", api.ActionSetOrderExportCustoms, "Record who files the export declaration: BROKER, EXPORTER or NONE (V2.148)"), s.SetOrderExportCustoms)
 	httpapi.Command(r, k, op("POST", "/v1/orders/{order_id}/party-locks", "LockOrderParties", api.ActionLockOrderParties, "Lock the parties for a document (before DOC issues it)"), s.LockOrderParties)
 	httpapi.Command(r, k, op("POST", "/v1/orders/{order_id}/party-locks/release", "ReleaseOrderPartyLock", api.ActionReleaseOrderPartyLock, "Release a document's lock"), s.ReleaseOrderPartyLock)
 	httpapi.Command(r, k, op("POST", "/v1/orders/{order_id}/erase-contacts", "EraseOrderContacts", api.ActionEraseOrderContacts, "Erase the order's contacts once retention allows (by name only)"), s.EraseOrderContacts)

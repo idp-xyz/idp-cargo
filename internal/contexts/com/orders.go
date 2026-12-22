@@ -30,6 +30,10 @@ func (m *Module) GetCustomerOrder(ctx context.Context, q api.GetCustomerOrder) (
 		Transport:  api.Transport{Mode: string(t.Mode), Movement: string(t.Movement), ContainerMode: string(t.ContainerMode)},
 		RecordedBy: st.RecordedBy, RecordedAt: st.RecordedAt, CancelledBy: st.CancelledBy, CancelledAt: st.CancelledAt, ClosedBy: st.ClosedBy, ClosedAt: st.ClosedAt,
 		Lines: []api.OrderLineView{}, Obligations: []api.ObligationView{}, Reservations: []api.ReservationView{}}
+	if c, ok := order.ExportCustoms(); ok {
+		out.ExportCustoms = &api.ExportCustoms{Arrangement: string(c.Arrangement), BrokerPartyID: c.BrokerPartyID, Version: c.Version,
+			ChangedBy: c.ChangedBy, ChangedAt: c.ChangedAt}
+	}
 	versions := map[int]int64{}
 	for _, c := range st.LineChanges {
 		versions[c.LineNo] = c.Version

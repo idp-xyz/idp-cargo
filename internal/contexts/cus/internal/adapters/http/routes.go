@@ -1,0 +1,56 @@
+// Package http is CUS's inbound HTTP adapter (V2.148): each route binds the body or the query string to CUS's own api
+// command or query, with the tenant and actor of the verified principal, and holds no business rules. CUS authorizes
+// its commands itself; the reads are "cus:Read". Recording or suspending a filing capability is
+// "cus:ManageFilingCapability", granted by name only.
+package http
+
+import (
+	"net/http"
+
+	"go.idp.xyz/idp-cargo/internal/contexts/cus/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
+)
+
+const bc = "cus"
+
+// Service is what the routes call.
+type Service interface {
+	api.Commands
+	api.Queries
+}
+
+// Kinds maps CUS's error kinds to statuses.
+var Kinds = httpapi.Errors{Unauthenticated: api.ErrUnauthenticated, Unauthorized: api.ErrUnauthorized, NotFound: api.ErrNotFound,
+	Conflict: api.ErrConflict, IdempotencyConflict: api.ErrIdempotencyConflict, Rejected: api.ErrRejected}
+
+// Register registers CUS's routes.
+func Register(r *httpapi.Routes, s Service) {
+	k := Kinds
+	cmd := func(path, calls, action, summary string) httpapi.Op {
+		return httpapi.Op{Method: "POST", Path: path, Context: bc, Calls: calls, Action: action, Summary: summary}
+	}
+	read := func(path, calls, summary string) httpapi.Op {
+		return httpapi.Op{Method: "GET", Path: path, Context: bc, Calls: calls, Summary: summary}
+	}
+	named := func(o httpapi.Op) httpapi.Op { o.Named = true; return o }
+	created := func(o httpapi.Op) httpapi.Op { o.Status = http.StatusCreated; return o }
+
+	httpapi.Command(r, k, named(cmd("/v1/filing-capabilities", "RecordFilingCapability", api.ActionManageFilingCapability,
+		"Record a legal entity's filing capability for a kind of filing: L0, or L1 with its customs brokers (by name only)")), s.RecordFilingCapability)
+	httpapi.Command(r, k, named(cmd("/v1/filing-capabilities/suspend", "SuspendFilingCapability", api.ActionManageFilingCapability,
+		"Suspend a filing capability: L0 until a new version (by name only)")), s.SuspendFilingCapability)
+	httpapi.Query(r, k, read("/v1/filing-capabilities", "GetFilingCapability", "The capability in force at an instant and the level it gives"), s.GetFilingCapability)
+	httpapi.Query(r, k, read("/v1/filing-capabilities/versions", "ListFilingCapabilityVersions", "Every version of a capability"), s.ListFilingCapabilityVersions)
+
+	httpapi.Command(r, k, created(cmd("/v1/customs-cases", "OpenCustomsCase", api.ActionOpenCustomsCase,
+		"Open a shipment's customs case: who exports and who files, from the orders unless given")), s.OpenCustomsCase)
+	httpapi.Query(r, k, read("/v1/customs-cases/{case_id}", "GetCustomsCase", "A customs case: what it froze, entrustments, documents, status"), s.GetCustomsCase)
+	httpapi.Command(r, k, cmd("/v1/customs-cases/{case_id}/entrustments", "RecordEntrustment", api.ActionRecordEntrustment,
+		"Record the exporter's entrustment of the broker"), s.RecordEntrustment)
+	httpapi.Command(r, k, cmd("/v1/customs-cases/{case_id}/documents", "AddSupportingDocument", api.ActionAddSupportingDocument,
+		"Record a supporting document, or its next version"), s.AddSupportingDocument)
+	httpapi.Command(r, k, cmd("/v1/customs-cases/{case_id}/cancel", "CancelCustomsCase", api.ActionCancelCustomsCase, "Cancel a customs case"),
+		s.CancelCustomsCase)
+	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/customs-case", "FindCustomsCaseOfShipment", "A shipment's customs case that is not cancelled"),
+		s.FindCustomsCaseOfShipment)
+}

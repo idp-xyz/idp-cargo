@@ -26,6 +26,7 @@ const (
 	RoleOverseasAgent RoleCode = "OVERSEAS_AGENT"
 	RoleShipper       RoleCode = "SHIPPER"
 	RoleConsignee     RoleCode = "CONSIGNEE"
+	RoleCustomsBroker RoleCode = "CUSTOMS_BROKER" // V2.148: a customs broker; never its customs registration (MD-20, CUS)
 )
 
 type PartyStatus string

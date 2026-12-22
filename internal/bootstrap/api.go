@@ -12,6 +12,8 @@ import (
 	bookmodule "go.idp.xyz/idp-cargo/internal/contexts/book"
 	commodule "go.idp.xyz/idp-cargo/internal/contexts/com"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
+	cusmodule "go.idp.xyz/idp-cargo/internal/contexts/cus"
+	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	docmodule "go.idp.xyz/idp-cargo/internal/contexts/doc"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	evtmodule "go.idp.xyz/idp-cargo/internal/contexts/evt"
@@ -70,7 +72,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	org, rate, com, ful, phy, book, sea, air, fin, doc, evt, cases := c.org, c.rate, c.com, c.ful, c.phy, c.book, c.sea, c.air, c.fin, c.doc, c.evt, c.cases
+	org, rate, com, ful, phy, book, sea, air, fin, doc, evt, cases, cus := c.org, c.rate, c.com, c.ful, c.phy, c.book, c.sea, c.air, c.fin, c.doc, c.evt, c.cases, c.cus
 	onboarding, err := NewOnboarding(org, fin, sea)
 	if err != nil {
 		return nil, err
@@ -84,11 +86,12 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 		return nil, err
 	}
 	workbench.WithCases(evt)
+	workbench.WithCustoms(cus, com, ful)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err
 	}
-	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cases, onboarding, oneStep, workbench)...)
+	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench)...)
 }
 
 // APIServer is an http.Server for the API's handler with Cargo's timeouts; its requests run under base.
@@ -226,6 +229,16 @@ func (permissions) AuthorizeBookingAction(ctx context.Context, tenant, actor, ac
 	return identity.Authorize(ctx, "book", tenant, actor, action)
 }
 
+// AuthorizeCustomsAction covers CUS's commands (V2.148): "cus:OpenCustomsCase" and the case's, and recording or
+// suspending a filing capability, "cus:ManageFilingCapability", granted by name only: the operator's "cus:*" never
+// decides which brokers the tenant's data goes to.
+func (permissions) AuthorizeCustomsAction(ctx context.Context, tenant, actor, action, _ string) error {
+	if action == cusapi.ActionManageFilingCapability {
+		return identity.AuthorizeNamed(ctx, "cus", tenant, actor, action)
+	}
+	return identity.Authorize(ctx, "cus", tenant, actor, action)
+}
+
 // AuthorizeEvidenceAction covers EVT's commands (V2.143): "evt:RecordEvidence" and "evt:SupersedeEvidence", the cases'
 // (V2.144), and EVT's settings (V2.145), "evt:ConfigureSettings" and "evt:ApproveSettings", granted by name only: the
 // operator's "evt:*" never lets them change what the time checks warn of.
@@ -311,6 +324,7 @@ type contexts struct {
 	evt     *evtmodule.Module
 	sources *EVTSources
 	cases   *ExceptionCases
+	cus     *cusmodule.Module
 }
 
 // contexts assembles them; m is RATE's margin policy (none for the worker, which prices nothing).
@@ -368,6 +382,15 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	if err != nil {
 		return contexts{}, err
 	}
+	// CUS reads the shipment, its orders and the parties through the platform (V2.148)
+	cusSources, err := NewCUSSources(ful, com, org)
+	if err != nil {
+		return contexts{}, err
+	}
+	cus, err := p.CUS(cusSources, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
 	return contexts{org: org, rate: rate, com: com, ful: ful, phy: phy, book: book, sea: sea, air: air, fin: fin, doc: doc, evt: evt, sources: sources,
-		cases: cases}, nil
+		cases: cases, cus: cus}, nil
 }

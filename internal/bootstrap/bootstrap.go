@@ -23,6 +23,8 @@ import (
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/com"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/cus"
+	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/evt"
@@ -238,6 +240,16 @@ func (p *Platform) EVT(sources evtapi.Sources, auth evtapi.Authorizer, opts ...e
 		return nil, err
 	}
 	return evt.New(db, sources, auth, opts...)
+}
+
+// CUS assembles the CUS bounded context (V2.148): a legal entity's filing capability and a shipment's customs case,
+// with what FUL, COM and ORG hold, which sources answers. CUS imports no other context.
+func (p *Platform) CUS(sources cusapi.Sources, auth cusapi.Authorizer, opts ...cus.Option) (*cus.Module, error) {
+	db, err := p.newDB()
+	if err != nil {
+		return nil, err
+	}
+	return cus.New(db, sources, auth, opts...)
 }
 
 // BOOK assembles the BOOK bounded context. org confirms carriers through its query side (relationship 30);

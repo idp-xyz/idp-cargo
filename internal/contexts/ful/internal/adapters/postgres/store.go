@@ -778,3 +778,40 @@ func (s CommandReceipts) Save(ctx context.Context, tenant ful.TenantID, r app.Re
 
 // receiptOfOperation is the result type of a command on a one-step operation's record (V2.114).
 const receiptOfOperation = "ExecutionOperation"
+
+// ToDepart is a shipment ShipmentsToDepart lists.
+type ToDepart struct {
+	ShipmentID    string
+	LegalEntityID string
+	OrderIDs      []string
+}
+
+// ShipmentsToDepart lists the PLANNED shipments whose latest load evidence, if any, shows nothing departed, by id after
+// after, at most limit, with the orders of the obligations they plan now; of ids only, when it names any (V2.148).
+func (s ShipmentStore) ShipmentsToDepart(ctx context.Context, tenant ful.TenantID, ids []string, after string, limit int) ([]ToDepart, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT s.shipment_id, s.legal_entity_id,
+        coalesce((SELECT array_agg(DISTINCT o.order_id ORDER BY o.order_id) FROM cargo_ful.shipment_obligation o
+          WHERE o.tenant_id=s.tenant_id AND o.shipment_id=s.shipment_id AND o.released_at IS NULL), '{}')
+      FROM cargo_ful.shipment s
+      WHERE s.tenant_id=$1 AND s.status='PLANNED' AND s.shipment_id > $2 AND (cardinality($4::text[]) = 0 OR s.shipment_id = ANY($4))
+        AND coalesce((SELECT e.departed FROM cargo_ful.shipment_load_evidence e WHERE e.tenant_id=s.tenant_id AND e.shipment_id=s.shipment_id
+          ORDER BY e.evidence_no DESC LIMIT 1), 0) = 0
+      ORDER BY s.shipment_id LIMIT $3`, string(tenant), after, limit, append([]string{}, ids...))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ToDepart
+	for rows.Next() {
+		var r ToDepart
+		if err := rows.Scan(&r.ShipmentID, &r.LegalEntityID, &r.OrderIDs); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

@@ -102,6 +102,7 @@ var (
 	_ api.OceanOperationQueries     = (*Module)(nil)
 	_ api.CapacityCommands          = (*Module)(nil)
 	_ api.ExecutionQueries          = (*Module)(nil)
+	_ api.DepartureQueries          = (*Module)(nil)
 )
 
 // New assembles FUL. com answers which obligation versions a shipment may plan; the composition root
@@ -282,6 +283,32 @@ func flightPieces(flights []domain.Flight) []api.FlightPieces {
 		out = append(out, api.FlightPieces{Transport: f.Transport, Departed: f.Departed, Arrived: f.Arrived, Offloaded: f.Offloaded})
 	}
 	return out
+}
+
+// ListShipmentsToDepart answers the planned shipments of which nothing has departed yet, with their orders (V2.148).
+func (m *Module) ListShipmentsToDepart(ctx context.Context, q api.ListShipmentsToDepart) ([]api.ShipmentToDepart, error) {
+	if q.TenantID == "" {
+		return nil, api.ErrUnauthenticated
+	}
+	if q.Limit < 0 || q.Limit > 100 || len(q.After) > 128 || len(q.ShipmentIDs) > 100 {
+		return nil, fmt.Errorf("%w: limit is 1 to 100, after a shipment id", api.ErrRejected)
+	}
+	if q.Limit == 0 {
+		q.Limit = 100
+	}
+	var rows []postgres.ToDepart
+	err := (bento.TenantTransactor{DB: m.db, Tenant: q.TenantID, Snapshot: true}).WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		rows, err = postgres.ShipmentStore{DB: m.db}.ShipmentsToDepart(txCtx, domain.TenantID(q.TenantID), q.ShipmentIDs, q.After, q.Limit)
+		return err
+	})
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.ShipmentToDepart, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, api.ShipmentToDepart{ShipmentID: r.ShipmentID, LegalEntityID: r.LegalEntityID, OrderIDs: r.OrderIDs})
+	}
+	return out, nil
 }
 
 // ListPiecesAwaitingFlight answers the shipments with pieces offloaded and not departed since, for a work list (V2.111).

@@ -60,7 +60,7 @@ const (
 
 // The modules the to-dos come from, and the roles, that the list may be filtered by.
 var (
-	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN", "EVT"}
+	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN", "EVT", "CUS"}
 	toDoRoles   = []string{RoleOps, RoleDocs, RoleFinance, RoleWarehouse}
 )
 
@@ -131,6 +131,10 @@ type Workbench struct {
 	fin  WorkbenchFIN
 	evt  WorkbenchEVT // nil: no exception cases
 	now  func() time.Time
+	// the customs to-dos (V2.148); nil: none
+	cus        WorkbenchCUS
+	comOrders  WorkbenchCOMOrders
+	departures WorkbenchFULDepartures
 }
 
 // WithCases has the to-do lists show EVT's open exception cases, each in place of the to-dos it stands for (V2.144;
@@ -871,6 +875,22 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 	if cr != nil {
 		if err := w.consolidationToDos(r, q, cr, add); err != nil {
 			return nil, err
+		}
+	}
+	if w.cus != nil && r.can("CUS") {
+		// the shipments waiting for a customs case (V2.148): the consolidation's houses, the shipment, or the tenant's
+		var scope []string
+		switch {
+		case cr != nil:
+			scope = []string{}
+			for _, m := range cr.c.Members {
+				scope = append(scope, m.ShipmentID)
+			}
+		case q.ShipmentID != "":
+			scope = []string{q.ShipmentID}
+		}
+		if cr != nil || consolidation == "" {
+			w.customsToDos(r, q, scope, add)
 		}
 	}
 	if w.evt != nil && r.can("EVT") {

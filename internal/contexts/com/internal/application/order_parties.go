@@ -15,6 +15,7 @@ import (
 const (
 	ActionSetOrderParty         OrderAction = "SetOrderParty"
 	ActionChangeOrderTransport  OrderAction = "ChangeOrderTransport"
+	ActionSetOrderExportCustoms OrderAction = "SetOrderExportCustoms"
 	ActionReadOrderContacts     OrderAction = "ReadOrderContacts"
 	ActionLockOrderParties      OrderAction = "LockOrderParties"
 	ActionReleaseOrderPartyLock OrderAction = "ReleaseOrderPartyLock"
@@ -322,6 +323,65 @@ func (h ChangeOrderTransport) Handle(ctx context.Context, c ChangeOrderTransport
 		return order.ChangeTransport(c.Transport, c.Reason, c.Scope.ActorID, c.OccurredAt, entered)
 	})
 }
+
+type SetOrderExportCustomsCommand struct {
+	CommandID        string
+	Scope            Scope
+	OrderID          com.OrderID
+	ExpectedRevision int64
+	Customs          com.ExportCustoms
+	Reason           string
+	OccurredAt       time.Time
+}
+
+// SetOrderExportCustoms records who files the export declaration of the order's shipments (V2.148). A broker it names
+// is confirmed by ORG in the CUSTOMS_BROKER role for the order's legal entity, asked outside COM's transaction.
+type SetOrderExportCustoms struct {
+	Deps
+	Directory Directory
+}
+
+func (h SetOrderExportCustoms) Handle(ctx context.Context, c SetOrderExportCustomsCommand) (Receipt, error) {
+	hash, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
+	if err != nil || replayed {
+		return stored, err
+	}
+	entered, err := h.admit(c.OccurredAt)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if err = h.authorize(ctx, c.Scope, ActionSetOrderExportCustoms, c.OrderID); err != nil {
+		return Receipt{}, err
+	}
+	if c.Customs.BrokerPartyID != "" && c.Customs.Arrangement == com.CustomsByBroker {
+		if h.Directory == nil {
+			return Receipt{}, fmt.Errorf("%w: COM has no ORG directory for the broker", ErrMissingDependency)
+		}
+		var entity com.LegalEntityID
+		err = h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+			order, _, err := h.Orders.Load(txCtx, c.Scope.TenantID, c.OrderID)
+			if err == nil {
+				entity = order.State().Quote.LegalEntityID
+			}
+			return err
+		})
+		if err != nil {
+			return Receipt{}, err
+		}
+		if _, err = h.Directory.ConfirmedParty(ctx, c.Scope.TenantID, c.Customs.BrokerPartyID, roleCustomsBroker, entity, c.OccurredAt); err != nil {
+			return Receipt{}, err
+		}
+	}
+	return h.change(ctx, c.Scope, c.CommandID, hash, c.OrderID, func(order *com.CustomerOrder, revision int64) error {
+		if revision != c.ExpectedRevision {
+			return com.ErrConflict
+		}
+		return order.SetExportCustoms(c.Customs, c.Reason, c.Scope.ActorID, c.OccurredAt, entered)
+	})
+}
+
+// roleCustomsBroker is ORG's role of a customs broker (V2.148).
+const roleCustomsBroker = "CUSTOMS_BROKER"
 
 // PartyLockCommand locks or releases the order's parties for a transport document (C12, COM V0.9).
 type PartyLockCommand struct {

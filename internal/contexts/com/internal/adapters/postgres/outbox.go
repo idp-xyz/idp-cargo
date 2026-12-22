@@ -48,11 +48,14 @@ func COMEnvelope(commandID string, e com.Event, recordedAt time.Time) (eventing.
 	if e.HolderID != "" {
 		key += "\x00holder:" + e.HolderID
 	}
+	if e.CustomsVersion != 0 {
+		key += "\x00customs:" + strconv.FormatInt(e.CustomsVersion, 10)
+	}
 	digest := sha256.Sum256([]byte(key))
 	payload, err := json.Marshal(api.EventPayload{TenantID: string(e.TenantID), SubjectID: e.SubjectID,
 		ObligationID: string(e.ObligationID), ObligationVersion: e.ObligationVersion, ShipmentID: e.ShipmentID,
 		LineNo: e.LineNo, LineVersion: e.LineVersion, PartyRole: e.PartyRole, PartyVersion: e.PartyVersion, PartyKind: e.PartyKind,
-		Overridden: e.Overridden, TransportVersion: e.TransportVersion, HolderID: e.HolderID})
+		Overridden: e.Overridden, TransportVersion: e.TransportVersion, HolderID: e.HolderID, CustomsVersion: e.CustomsVersion})
 	if err != nil {
 		return eventing.Envelope{}, err
 	}
