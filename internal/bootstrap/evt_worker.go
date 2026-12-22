@@ -170,8 +170,19 @@ func (w *CaseWorker) WithEInvoice(p EInvoiceProvider) *CaseWorker {
 }
 
 // serves reports whether the worker refreshes the cases of a tenant.
+// A tenant named with a trailing "*" (V2.166) serves every tenant of that prefix: the trial's worker serves the stage 8
+// walks' tenants ("stage8-*"), whose steps wait for its subscriptions and its schedule.
 func (w *CaseWorker) serves(tenant string) bool {
-	return tenant != "" && (len(w.tenants) == 0 || slices.Contains(w.tenants, tenant))
+	if tenant == "" {
+		return false
+	}
+	if len(w.tenants) == 0 || slices.Contains(w.tenants, tenant) {
+		return true
+	}
+	return slices.ContainsFunc(w.tenants, func(t string) bool {
+		prefix, ok := strings.CutSuffix(t, "*")
+		return ok && prefix != "" && strings.HasPrefix(tenant, prefix)
+	})
 }
 
 // as is the worker's principal in a tenant.

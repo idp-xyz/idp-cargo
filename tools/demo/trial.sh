@@ -30,7 +30,9 @@
 # and resolves its cases as it would in production. The walks refresh their own cases at the hours they walk, so the
 # worker leaves their tenants alone (-tenants trial); "stop" stops both.
 #
-# Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5|stage6|stage7]
+# "stage8" (V2.166) does the same with the walks of stage 8 (验收标准_阶段8_费用余下与后台作业.md 十四), whose tenants the
+# trial's worker serves (stage8-*): their steps wait for its subscriptions and its schedule.
+# Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5|stage6|stage7|stage8]
 set -euo pipefail
 
 dir=${TRIAL_DIR:-/home/tops/idp-cargo-tools/trial}
@@ -84,7 +86,7 @@ go build -o "$dir/bin/cargo-worker" ./cmd/cargo-worker
 
 if [ "$action" = tokens ]; then mint_tokens; echo "trial: tokens in $dir/tokens/<role>.token"; exit 0; fi
 
-if [ "$action" = stage4 ] || [ "$action" = stage5 ] || [ "$action" = stage6 ] || [ "$action" = stage7 ]; then
+if [ "$action" = stage4 ] || [ "$action" = stage5 ] || [ "$action" = stage6 ] || [ "$action" = stage7 ] || [ "$action" = stage8 ]; then
   curl -fsS "http://$addr/readyz" >/dev/null 2>&1 || { echo "trial: no server on $addr; run tools/demo/trial.sh first" >&2; exit 1; }
   export IDP_CARGO_API_TOKEN_KEY=$(cat "$dir/token.key")
   run=$action-$(date -u +%m%d%H%M)
@@ -117,8 +119,10 @@ for _ in $(seq 1 50); do
   kill -0 "$(cat "$dir/api.pid")" 2>/dev/null || { echo "trial: cargo-api stopped; see $dir/api.log" >&2; exit 1; }
   sleep 0.2
 done
-# the stubs of the ERP and the e-invoice provider (V2.165; 验收标准_阶段8 十三之二 3), the trial's only
-nohup "$dir/bin/cargo-worker" -tenants $tenant -erp stub -einvoice stub > "$dir/worker.log" 2>&1 < /dev/null &
+# the trial's tenant and, since V2.166, the stage 8 walks' tenants, whose steps wait for the worker's subscriptions and its
+# schedule (checked every 30 seconds here); the other walks refresh their own cases. The stubs of the ERP and the
+# e-invoice provider (V2.165; 验收标准_阶段8 十三之二 3), the trial's only
+nohup "$dir/bin/cargo-worker" -tenants "$tenant,stage8-*" -check-every 30s -erp stub -einvoice stub > "$dir/worker.log" 2>&1 < /dev/null &
 echo $! > "$dir/worker.pid"
 sleep 1
 kill -0 "$(cat "$dir/worker.pid")" 2>/dev/null || { echo "trial: cargo-worker stopped; see $dir/worker.log" >&2; exit 1; }

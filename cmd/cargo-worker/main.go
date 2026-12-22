@@ -35,7 +35,7 @@ func run() error {
 	erp := flag.String("erp", "", "the ERP FIN's posting instructions are sent to: \"stub\" acknowledges each (the trial's, V2.163); empty: none, they stay pending")
 	einvoice := flag.String("einvoice", "", "the e-invoice provider each debit note's fapiao is asked of: \"stub\" issues each (the trial's, V2.165); empty: none, fapiao are recorded by hand")
 	refreshCases := flag.Bool("refresh-cases", true, "refresh the exception cases each event names, and on the schedule; run the subscriptions (V2.158) and try their failed events again")
-	tenants := flag.String("tenants", "", "the tenants whose exception cases it refreshes and whose events its subscriptions handle, separated by commas; empty: every tenant. The others' events are relayed without a refresh or a subscription")
+	tenants := flag.String("tenants", "", "the tenants whose exception cases it refreshes and whose events its subscriptions handle, separated by commas, a name ending in * every tenant of its prefix (V2.166); empty: every tenant. The others' events are relayed without a refresh or a subscription")
 	checkEvery := flag.Duration("check-every", 5*time.Minute,
 		"how often the exception cases of the subjects events named are checked at the worker's clock (the design's \"every few minutes\"), and the subscriptions' failed events tried again (V2.158); once a day, the reservations of dispatches left unsent 30 days expired (V2.159) and the personal data three years old purged (V2.160); 0: never, none of them")
 	batch := flag.Int("batch", 10, "deliveries claimed per round")

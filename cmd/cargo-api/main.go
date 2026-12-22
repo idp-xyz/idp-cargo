@@ -3,7 +3,8 @@
 // (base64, 32 bytes or more), for development and tests only: whoever holds the key can sign any tenant, actor and
 // permission, so the server starts only with -dev-tokens. -mint-token prints such a token and exits. -walk-stage4 walks
 // the owner's scenarios of stage 4 through a running cargo-api (V2.117), each in a tenant named after -tenant, and exits;
-// -walk-stage5 those of stage 5 (V2.132); -walk-stage6 the walks of stage 6 (V2.143); -walk-stage7 those of stage 7 (V2.148).
+// -walk-stage5 those of stage 5 (V2.132); -walk-stage6 the walks of stage 6 (V2.143); -walk-stage7 those of stage 7 (V2.148);
+// -walk-stage8 those of stage 8 (V2.166), whose steps wait for the worker serving their tenants.
 package main
 
 import (
@@ -45,6 +46,7 @@ type options struct {
 	walkStage5                     string
 	walkStage6                     string
 	walkStage7                     string
+	walkStage8                     string
 }
 
 func parse(args []string) (options, error) {
@@ -69,6 +71,7 @@ func parse(args []string) (options, error) {
 	fs.StringVar(&o.walkStage5, "walk-stage5", "", "walk the owner's stage 5 scenarios through the cargo-api at this URL, each in the tenant -tenant-<scenario>, and exit")
 	fs.StringVar(&o.walkStage6, "walk-stage6", "", "walk stage 6 (the milestones) through the cargo-api at this URL, each walk in the tenant -tenant-<walk>, and exit")
 	fs.StringVar(&o.walkStage7, "walk-stage7", "", "walk stage 7 (customs) through the cargo-api at this URL, each walk in the tenant -tenant-<walk>, and exit")
+	fs.StringVar(&o.walkStage8, "walk-stage8", "", "walk stage 8 (charges settled, postings, the ERP and e-invoices) through the cargo-api at this URL, each walk in the tenant -tenant-<walk>, which a worker serves, and exit")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -122,7 +125,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	for _, stage := range []struct {
 		flag, base string
 		walks      []bootstrap.Stage4Walk
-	}{{"stage 4", o.walkStage4, bootstrap.Stage4}, {"stage 5", o.walkStage5, bootstrap.Stage5}, {"stage 6", o.walkStage6, bootstrap.Stage6}, {"stage 7", o.walkStage7, bootstrap.Stage7}} {
+	}{{"stage 4", o.walkStage4, bootstrap.Stage4}, {"stage 5", o.walkStage5, bootstrap.Stage5}, {"stage 6", o.walkStage6, bootstrap.Stage6}, {"stage 7", o.walkStage7, bootstrap.Stage7}, {"stage 8", o.walkStage8, bootstrap.Stage8}} {
 		if stage.base == "" {
 			continue
 		}
