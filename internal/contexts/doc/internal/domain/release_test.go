@@ -199,3 +199,18 @@ func TestASpentReleaseAndALateReport(t *testing.T) {
 		t.Fatalf("a spent authorization closes without a revocation: %v", err)
 	}
 }
+
+// The recheck of V2.154 (N1): an authorization backdated into the time the one before was in force is refused, though
+// that one has expired by its entry.
+func TestABackdatedAuthorizationDoesNotOverlap(t *testing.T) {
+	r := openRelease(t, ReleaseExpress, releaseCheck())
+	if err := r.Authorize(releaseCheck(), "agent-1", "x", at(5), sending("agent-1"), "docs-1", at(2), at(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Check(releaseCheck(), "docs-1", at(4), at(6)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Authorize(releaseCheck(), "agent-1", "x", time.Time{}, sending("agent-1"), "docs-1", at(4), at(6)); !errors.Is(err, ErrReleaseInForce) {
+		t.Fatalf("backdated into authorization 1: %v", err)
+	}
+}

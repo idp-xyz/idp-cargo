@@ -513,6 +513,9 @@ func (r *ReleaseCase) Authorize(c ReleaseCheck, agent, releaseTo string, validUn
 	if _, ok := r.InForce(at); ok {
 		return ErrReleaseInForce
 	}
+	if _, ok := r.InForce(entered); ok { // nor at its entry: a backdated one does not overlap (the recheck of V2.154, N1)
+		return ErrReleaseInForce
+	}
 	switch {
 	case blank(agent) || !text(releaseTo):
 		return fmt.Errorf("%w: an authorization names the destination agent and to whom it releases", ErrInvalidRelease)
@@ -651,6 +654,9 @@ func (r *ReleaseCase) Close(reason, by string, at, entered time.Time) error {
 		return err
 	}
 	if _, ok := r.Live(at); ok {
+		return ErrReleaseInForce
+	}
+	if _, ok := r.Live(entered); ok {
 		return ErrReleaseInForce
 	}
 	if !text(reason) {

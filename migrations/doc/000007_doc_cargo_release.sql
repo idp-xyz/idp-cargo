@@ -15,8 +15,8 @@
 --   * the agent's reports: the cargo released under the latest authorization, not before it; an original surrendered at
 --     destination, of a document issued as originals, once per serial.
 -- Every record is immutable but the case's status and the sendings' status. Writers hold the case's row. "In force" is
--- judged at the later of the record's time and the database's clock, and no record is dated more than five minutes
--- ahead of it (the record window's skew; the review of V2.154, H2); an authorization the agent used (a release reported
+-- judged both at the record's time and at the database's clock, and no record is dated more than five minutes ahead of
+-- it (the record window's skew; the review of V2.154, H2, and its recheck, N1); an authorization the agent used (a release reported
 -- under it) is spent: the case closes without revoking it (二十二 1). The tables of 000001 through 000006 are not
 -- touched; only the receipt's list of result types is extended.
 
@@ -221,7 +221,7 @@ BEGIN
      OR NEW.revision <> OLD.revision + 1 OR (OLD.status = 'CLOSED' AND (NEW.status, NEW.close_reason, NEW.closed_by, NEW.closed_at)
        IS DISTINCT FROM (OLD.status, OLD.close_reason, OLD.closed_by, OLD.closed_at))
      OR (OLD.status = 'OPEN' AND NEW.status = 'CLOSED' AND (NEW.closed_at > statement_timestamp() + interval '5 minutes' OR last IS NOT NULL
-       AND cargo_doc.release_live(NEW.tenant_id, NEW.case_id, last, greatest(NEW.closed_at, statement_timestamp())))) THEN
+       AND (cargo_doc.release_live(NEW.tenant_id, NEW.case_id, last, NEW.closed_at) OR cargo_doc.release_live(NEW.tenant_id, NEW.case_id, last, statement_timestamp())))) THEN
     RAISE EXCEPTION 'cargo_doc: release case %/% changes only its revision, by one, and closes once while no authorization is in force',
       OLD.tenant_id, OLD.case_id USING ERRCODE = 'check_violation', CONSTRAINT = 'release_case_change';
   END IF;
@@ -299,7 +299,8 @@ BEGIN
       USING ERRCODE = 'check_violation', CONSTRAINT = 'release_authorization_next';
   END IF;
   PERFORM cargo_doc.release_not_ahead(NEW.authorized_at, 'an authorization');
-  IF last IS NOT NULL AND cargo_doc.release_in_force(NEW.tenant_id, NEW.case_id, last, greatest(NEW.authorized_at, statement_timestamp())) THEN
+  IF last IS NOT NULL AND (cargo_doc.release_in_force(NEW.tenant_id, NEW.case_id, last, NEW.authorized_at)
+     OR cargo_doc.release_in_force(NEW.tenant_id, NEW.case_id, last, statement_timestamp())) THEN
     RAISE EXCEPTION 'cargo_doc: release case %/% has authorization % in force', NEW.tenant_id, NEW.case_id, last
       USING ERRCODE = 'check_violation', CONSTRAINT = 'release_authorization_in_force';
   END IF;

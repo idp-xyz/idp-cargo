@@ -123,6 +123,23 @@ func TestCargoReleaseDatabaseRulesV2154(t *testing.T) {
 	raw("a check that skips one", "23514 release_check_next", check("REL-H02", h02+1)...)
 	raw("a check without its conditions", "23514 release_check_conditions", check("REL-H02", h02)[0])
 	raw("an authorization while one is in force", "23514 release_authorization_in_force", append(check("REL-H02", h02), authorization(2, h02))...)
+	// the recheck of V2.154 (N1): an authorization backdated into the time the one before was in force, now expired
+	dated := func(no int, at string) []string {
+		out := check("REL-N", no)
+		for i := range out {
+			out[i] = strings.Replace(out[i], "now(),now())", at+","+at+")", 1)
+		}
+		return out
+	}
+	expired := append([]string{`INSERT INTO cargo_doc.release_case (tenant_id,case_id,document_id,kind,shipment_id,legal_entity_id,release_type,original_count,
+        status,opened_by,opened_at,entered_at) VALUES ($1,'REL-N','DOC-HBL-H01','HBL','SH-H01','LE','EXPRESS',0,'OPEN','x',now() - interval '10 hours',
+        now() - interval '10 hours')`}, dated(1, "now() - interval '10 hours'")...)
+	expired = append(expired, `INSERT INTO cargo_doc.release_authorization (tenant_id,case_id,authorization_no,check_no,agent_party_id,release_to,authorized_by,
+        authorized_at,valid_until,entered_at) VALUES ($1,'REL-N',1,1,'agent-de','x','x',now() - interval '10 hours',now() - interval '1 hour',now() - interval '10 hours')`)
+	expired = append(expired, dated(2, "now() - interval '2 hours'")...)
+	raw("an authorization backdated into one expired since", "23514 release_authorization_in_force", append(expired,
+		`INSERT INTO cargo_doc.release_authorization (tenant_id,case_id,authorization_no,check_no,agent_party_id,release_to,authorized_by,
+          authorized_at,entered_at) VALUES ($1,'REL-N',2,2,'agent-de','x','x',now() - interval '2 hours',now())`)...)
 	raw("an authorization on a check that does not pass", "23514 release_authorization_check",
 		append(append(cloned(revoke), check("REL-H02", h02, "PASSED", "FAILED")...), authorization(2, h02))...)
 	raw("an authorization without its instruction", "23514 release_sent", append(append(cloned(revoke), check("REL-H02", h02)...), authorization(2, h02))...)
