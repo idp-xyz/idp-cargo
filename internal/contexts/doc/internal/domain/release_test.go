@@ -83,13 +83,20 @@ func TestTheReleaseCaseLifecycle(t *testing.T) {
 		t.Fatalf("after SENT: %v", err)
 	}
 	// DDD-031: the authorization is not the delivery; the agent's report is recorded as its fact
+	// conditions changed: a later check that does not pass; the agent's release reported since spends the authorization
+	// (二十二 1); then a late revocation (DDD-032), its notice prepared
+	if err = r.Check(releaseCheck("", "", ResultFailed), "worker", at(5), at(5)); err != nil || r.Phase(at(5)) != PhaseConditionsChanged {
+		t.Fatalf("conditions changed: %s %v", r.Phase(at(5)), err)
+	}
 	report := AgentReport{Kind: ReportReleased, DeliveredTo: "Hamburg Import GmbH", ReportedAt: at(5), EvidenceRef: "agent mail", EvidenceSHA256: strings.Repeat("cd", 32)}
 	if err = r.RecordReport(report, "docs-1", at(6), at(6)); err != nil {
 		t.Fatal(err)
 	}
-	// conditions changed: a later check that does not pass; then a late revocation (DDD-032), its notice prepared
-	if err = r.Check(releaseCheck("", "", ResultFailed), "worker", at(7), at(7)); err != nil || r.Phase(at(7)) != PhaseConditionsChanged {
-		t.Fatalf("conditions changed: %s %v", r.Phase(at(7)), err)
+	if r.Phase(at(6)) != PhaseAuthorized || !r.Used(1) {
+		t.Fatalf("spent: %s", r.Phase(at(6)))
+	}
+	if err = r.RecordReport(report, "docs-1", at(7), at(7)); !errors.Is(err, ErrInvalidRelease) {
+		t.Fatalf("the same release reported twice: %v", err)
 	}
 	if err = r.Revoke("credit frozen", sending("agent-1"), "docs-1", at(8), at(8)); err != nil {
 		t.Fatal(err)
@@ -153,5 +160,42 @@ func TestTheReleaseExpiresAndOriginalsAtDestination(t *testing.T) {
 	released := AgentReport{Kind: ReportReleased, DeliveredTo: "x", ReportedAt: at(5), EvidenceRef: "mail", EvidenceSHA256: strings.Repeat("cd", 32)}
 	if err := r.RecordReport(released, "docs-1", at(12), at(12)); !errors.Is(err, ErrInvalidRelease) {
 		t.Fatalf("a release reported before its authorization: %v", err)
+	}
+}
+
+// 二十二 1 and the review of V2.154 (H2, M4): an authorization is not in force before its time; a case whose release
+// the agent reported closes without a revocation; a release the agent made under an earlier authorization, reported
+// after its revocation, is recorded under it and makes that revocation late.
+func TestASpentReleaseAndALateReport(t *testing.T) {
+	r := openRelease(t, ReleaseExpress, releaseCheck())
+	if err := r.Authorize(releaseCheck(), "agent-1", "x", time.Time{}, sending("agent-1"), "docs-1", at(2), at(2)); err != nil {
+		t.Fatal(err)
+	}
+	if a := r.State().Authorizations[0]; a.InForce(at(1)) || !a.InForce(at(2)) {
+		t.Fatal("in force before its time")
+	}
+	if err := r.Revoke("the bank recalled", sending("agent-1"), "docs-1", at(3), at(3)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Authorize(releaseCheck(), "agent-1", "x", time.Time{}, sending("agent-1"), "docs-1", at(4), at(4)); err != nil {
+		t.Fatal(err)
+	}
+	late := AgentReport{Kind: ReportReleased, AuthorizationNo: 1, DeliveredTo: "x", ReportedAt: at(2), EvidenceRef: "agent mail", EvidenceSHA256: strings.Repeat("cd", 32)}
+	if err := r.RecordReport(late, "docs-1", at(5), at(5)); err != nil {
+		t.Fatal(err)
+	}
+	st := r.State()
+	if !r.LateRevocation(st.Authorizations[0]) || st.Authorizations[0].Revocation.Late || r.Used(2) {
+		t.Fatalf("the release under authorization 1 makes its revocation late: %+v", st.Reports)
+	}
+	if err := r.Close("x", "docs-1", at(6), at(6)); !errors.Is(err, ErrReleaseInForce) {
+		t.Fatalf("closed while authorization 2 is live: %v", err)
+	}
+	released := AgentReport{Kind: ReportReleased, DeliveredTo: "x", ReportedAt: at(6), EvidenceRef: "agent mail", EvidenceSHA256: strings.Repeat("cd", 32)}
+	if err := r.RecordReport(released, "docs-1", at(7), at(7)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close("the consignee collected", "docs-1", at(8), at(8)); err != nil || r.Phase(at(8)) != PhaseClosed {
+		t.Fatalf("a spent authorization closes without a revocation: %v", err)
 	}
 }

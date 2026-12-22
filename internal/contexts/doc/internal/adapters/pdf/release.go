@@ -58,7 +58,7 @@ func (Renderer) RenderRelease(r app.ReleaseRendering) ([]byte, string, error) {
 	line(10, "Destination agent (ORG party): "+a.AgentPartyID)
 	line(10, "Released to: "+a.ReleaseTo)
 	line(10, "Valid until: "+stamp(a.ValidUntil))
-	line(10, fmt.Sprintf("Authorized by %s at %s", a.By, stamp(a.At)))
+	line(10, "Authorized at "+stamp(a.At)) // no person's account: it may be an e-mail address (the review of V2.154, M1)
 	if c.Consignee.LegalName != "" {
 		line(9, fmt.Sprintf("Consignee on the document: %s (%s)", c.Consignee.LegalName, c.Consignee.CountryCode))
 	}
@@ -70,7 +70,7 @@ func (Renderer) RenderRelease(r app.ReleaseRendering) ([]byte, string, error) {
 		}
 	} else {
 		top -= 6
-		line(10, fmt.Sprintf("REVOKED by %s at %s", a.Revocation.By, stamp(a.Revocation.At)))
+		line(10, "REVOKED at "+stamp(a.Revocation.At))
 		line(10, "Reason: "+a.Revocation.Reason)
 		line(9, "Do not release the cargo under this authorization. Report any release already made.")
 	}

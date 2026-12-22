@@ -20496,6 +20496,10 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "authorization_no": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
                   "delivered_to": {
                     "type": "string"
                   },

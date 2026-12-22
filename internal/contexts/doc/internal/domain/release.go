@@ -139,9 +139,10 @@ type ReleaseAuthorization struct {
 	Revocation   *ReleaseRevocation
 }
 
-// InForce reports whether the authorization holds at a time: not revoked, before its cut-off.
+// InForce reports whether the authorization holds at a time: given by then, not revoked, before its cut-off (the
+// review of V2.154, H2).
 func (a ReleaseAuthorization) InForce(at time.Time) bool {
-	return a.Revocation == nil && (a.ValidUntil.IsZero() || at.Before(a.ValidUntil))
+	return a.Revocation == nil && !at.Before(a.At) && (a.ValidUntil.IsZero() || at.Before(a.ValidUntil))
 }
 
 // SendingOutcome is what became of a sending.
@@ -390,6 +391,30 @@ func (r *ReleaseCase) InForce(at time.Time) (ReleaseAuthorization, bool) {
 	return ReleaseAuthorization{}, false
 }
 
+// Used reports whether the agent reported the release under an authorization: it is spent (二十二 1).
+func (r *ReleaseCase) Used(no int) bool {
+	return slices.ContainsFunc(r.state.Reports, func(p AgentReport) bool { return p.Kind == ReportReleased && p.AuthorizationNo == no })
+}
+
+// Live answers the authorization in force at a time that the agent has not used yet: the one the review watches.
+func (r *ReleaseCase) Live(at time.Time) (ReleaseAuthorization, bool) {
+	if a, ok := r.InForce(at); ok && !r.Used(a.No) {
+		return a, true
+	}
+	return ReleaseAuthorization{}, false
+}
+
+// LateRevocation reports whether an authorization's revocation came after the agent's release: recorded so when it was
+// revoked, or a release reported since that the agent made before it (the review of V2.154, M4).
+func (r *ReleaseCase) LateRevocation(a ReleaseAuthorization) bool {
+	if a.Revocation == nil {
+		return false
+	}
+	return a.Revocation.Late || slices.ContainsFunc(r.state.Reports, func(p AgentReport) bool {
+		return p.Kind == ReportReleased && p.AuthorizationNo == a.No && !p.ReportedAt.After(a.Revocation.At)
+	})
+}
+
 // CreditOverridden answers the latest credit override, if any.
 func (r *ReleaseCase) CreditOverridden() (ReleaseCreditOverride, bool) {
 	if len(r.state.Overrides) == 0 {
@@ -418,7 +443,7 @@ func (r *ReleaseCase) Phase(at time.Time) string {
 	latest := r.Latest()
 	if a, ok := r.lastAuthorization(); ok {
 		switch {
-		case a.InForce(at) && latest.No > a.CheckNo && !latest.Clear():
+		case a.InForce(at) && !r.Used(a.No) && latest.No > a.CheckNo && !latest.Clear():
 			return PhaseConditionsChanged
 		case a.InForce(at):
 			return PhaseAuthorized
@@ -491,8 +516,8 @@ func (r *ReleaseCase) Authorize(c ReleaseCheck, agent, releaseTo string, validUn
 	switch {
 	case blank(agent) || !text(releaseTo):
 		return fmt.Errorf("%w: an authorization names the destination agent and to whom it releases", ErrInvalidRelease)
-	case !validUntil.IsZero() && !validUntil.After(at):
-		return fmt.Errorf("%w: the cut-off date is after the authorization", ErrInvalidRelease)
+	case !validUntil.IsZero() && (!validUntil.After(at) || !validUntil.After(entered)):
+		return fmt.Errorf("%w: the cut-off date is after the authorization and its entry", ErrInvalidRelease)
 	case instruction.RecipientPartyID != agent:
 		return fmt.Errorf("%w: the instruction goes to the destination agent", ErrInvalidRelease)
 	}
@@ -583,12 +608,23 @@ func (r *ReleaseCase) RecordReport(p AgentReport, by string, at, entered time.Ti
 	case p.ReportedAt.After(at):
 		return fmt.Errorf("%w: the agent's time is not after the report was recorded", ErrInvalidRelease)
 	}
-	p.AuthorizationNo, p.OriginalSerial = 0, max(p.OriginalSerial, 0)
+	p.OriginalSerial = max(p.OriginalSerial, 0)
 	switch p.Kind {
 	case ReportReleased:
+		// under the authorization named, else the latest: a release the agent made under an earlier one is recorded under
+		// it (the review of V2.154, M4)
 		a, ok := r.lastAuthorization()
+		if p.AuthorizationNo > 0 {
+			ok = p.AuthorizationNo <= len(r.state.Authorizations)
+			if ok {
+				a = &r.state.Authorizations[p.AuthorizationNo-1]
+			}
+		}
 		if !ok || !text(p.DeliveredTo) || p.ReportedAt.Before(a.At) {
-			return fmt.Errorf("%w: a release reported is under an authorization, not before it, and names to whom", ErrInvalidRelease)
+			return fmt.Errorf("%w: a release reported is under an authorization of the case, not before it, and names to whom", ErrInvalidRelease)
+		}
+		if slices.ContainsFunc(r.state.Reports, func(x AgentReport) bool { return x.Kind == ReportReleased && x.AuthorizationNo == a.No }) {
+			return fmt.Errorf("%w: the release under authorization %d was reported already", ErrInvalidRelease, a.No)
 		}
 		p.AuthorizationNo, p.OriginalSerial = a.No, 0
 	case ReportOriginalSurrendered:
@@ -598,7 +634,7 @@ func (r *ReleaseCase) RecordReport(p AgentReport, by string, at, entered time.Ti
 		case slices.Contains(r.SurrenderedAtDestination(), p.OriginalSerial):
 			return fmt.Errorf("%w: original %d was reported surrendered already", ErrInvalidRelease, p.OriginalSerial)
 		}
-		p.DeliveredTo = ""
+		p.DeliveredTo, p.AuthorizationNo = "", 0
 	default:
 		return fmt.Errorf("%w: report kind %q", ErrInvalidRelease, p.Kind)
 	}
@@ -609,12 +645,12 @@ func (r *ReleaseCase) RecordReport(p AgentReport, by string, at, entered time.Ti
 	return nil
 }
 
-// Close closes the case with its reason, while no authorization is in force.
+// Close closes the case with its reason, while no authorization is in force but one the agent used (二十二 1).
 func (r *ReleaseCase) Close(reason, by string, at, entered time.Time) error {
 	if err := r.acting(by, at, entered); err != nil {
 		return err
 	}
-	if _, ok := r.InForce(at); ok {
+	if _, ok := r.Live(at); ok {
 		return ErrReleaseInForce
 	}
 	if !text(reason) {

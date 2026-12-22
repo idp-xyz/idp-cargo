@@ -29,7 +29,8 @@ type ReleaseStore interface {
 	Save(ctx context.Context, r *doc.ReleaseCase, expected int64) (int64, error)
 	OfDocument(ctx context.Context, tenant doc.TenantID, document string) ([]string, error)
 	OfShipments(ctx context.Context, tenant doc.TenantID, shipments []string) ([]string, error)
-	// Authorized lists the open cases with an authorization (in force or not), at most limit.
+	// Authorized lists the open cases with a live authorization (in force, not used by the agent), the latest updated
+	// first, at most limit.
 	Authorized(ctx context.Context, tenant doc.TenantID, limit int) ([]string, error)
 }
 
@@ -100,9 +101,19 @@ func (d Deps) releaseCheck(ctx context.Context, s Scope, m *doc.Document, v doc.
 		}
 		add(doc.ConditionCustoms, result, basis)
 	}
-	// document control: the valid version as issued, and its originals
+	// document control: the valid version as issued, and its originals; a live authorization holds for the version it
+	// was checked on only (二十二 2)
 	c := v.Doc
+	var checkedOn int
+	if r != nil {
+		if a, ok := r.Live(at); ok {
+			checkedOn = r.State().Checks[a.CheckNo-1].Version
+		}
+	}
 	switch {
+	case checkedOn != 0 && checkedOn != v.No:
+		add(doc.ConditionDocumentControl, doc.ResultFailed, fmt.Sprintf("the house document was issued again (version %d) after the authorization on version %d: "+
+			"revoke it and authorize again", v.No, checkedOn))
 	case st.State == doc.StateCancelled:
 		add(doc.ConditionDocumentControl, doc.ResultFailed, "the house document is cancelled")
 	case st.State == doc.StateAmending:
@@ -194,6 +205,9 @@ func (d Deps) OpenRelease(ctx context.Context, c Command, document doc.DocumentI
 	if err != nil {
 		return Receipt{}, err
 	}
+	if st := m.State().State; st != doc.StateIssued && st != doc.StateSurrendered {
+		return Receipt{}, fmt.Errorf("%w: a release case is opened on an issued house document, not one %s", doc.ErrInvalidRelease, strings.ToLower(string(st)))
+	}
 	check, err := d.releaseCheck(ctx, c.Scope, m, v, nil, c.OccurredAt)
 	if err != nil {
 		return Receipt{}, err
@@ -280,7 +294,21 @@ func (d Deps) OverrideReleaseCredit(ctx context.Context, c Command, reason strin
 	if err := d.authorize(ctx, c.Scope, ActionOverrideCredit, c.Subject); err != nil {
 		return Receipt{}, err
 	}
-	return d.changeRelease(ctx, c, nil, func(r *doc.ReleaseCase, entered time.Time) error {
+	return d.changeRelease(ctx, c, func(ctx context.Context, r *doc.ReleaseCase) error {
+		// only while FIN has no decision: a hold is never overridden, an OK needs none (the review of V2.154, L3)
+		m, v, err := d.releaseDocument(ctx, c.Scope.TenantID, r.State().DocumentID)
+		if err != nil {
+			return err
+		}
+		check, err := d.releaseCheck(ctx, c.Scope, m, v, nil, c.OccurredAt)
+		if err != nil {
+			return err
+		}
+		if credit := check.Conditions[2]; credit.Result != doc.ResultUnknown {
+			return fmt.Errorf("%w: the credit condition is %s (%s): an override is for FIN's missing decision", doc.ErrInvalidRelease, credit.Result, credit.Basis)
+		}
+		return nil
+	}, func(r *doc.ReleaseCase, entered time.Time) error {
 		return r.OverrideCredit(reason, c.Scope.ActorID, c.OccurredAt, entered)
 	})
 }
@@ -349,12 +377,24 @@ func (d Deps) RevokeRelease(ctx context.Context, c Command, reason, channel stri
 		if err != nil {
 			return err
 		}
+		v = authorizedVersion(m, r, a, v) // the version the authorization was checked on (the review of V2.154, M6)
 		a.Revocation = &doc.ReleaseRevocation{Reason: strings.TrimSpace(reason), By: c.Scope.ActorID, At: c.OccurredAt.UTC()}
 		notice, err = d.sending(doc.SendingRevocation, r, a, m, v, channel)
 		return err
 	}, func(r *doc.ReleaseCase, entered time.Time) error {
 		return r.Revoke(reason, notice, c.Scope.ActorID, c.OccurredAt, entered)
 	})
+}
+
+// authorizedVersion is the document's version an authorization was checked on (else v).
+func authorizedVersion(m *doc.Document, r *doc.ReleaseCase, a doc.ReleaseAuthorization, v doc.Version) doc.Version {
+	want := r.State().Checks[a.CheckNo-1].Version
+	for _, x := range m.State().Versions {
+		if x.No == want {
+			return x
+		}
+	}
+	return v
 }
 
 // RecordReleaseSending records what became of a sending.
@@ -378,127 +418,121 @@ func (d Deps) CloseRelease(ctx context.Context, c Command, reason string) (Recei
 	})
 }
 
-// ReviewReleases checks again the shipment's open cases under an authorization in force and records a check when it no
-// longer passes (二十 7); a case of a cancelled document with none in force is closed. Subject is the shipment; none:
-// the tenant's open cases with an authorization (FIN's credit changes name a debtor, not a shipment), at most 200.
+// ReviewReleases checks again the shipment's open cases under a live authorization (not used by the agent) and records
+// a check when it no longer passes (二十 7); a case of a cancelled document with none live is closed. Subject is the
+// shipment; none: the tenant's cases with a live authorization (FIN's credit changes name a debtor, not a shipment),
+// at most 200. Each case is reviewed in a transaction of its own, under a command named by the review's and the case
+// (the review of V2.154, H1 and M3): one case failing leaves the others reviewed; the first failure is answered.
 func (d Deps) ReviewReleases(ctx context.Context, c Command) (Receipt, error) {
 	if err := d.releasesReady(); err != nil {
 		return Receipt{}, err
 	}
-	hash, entered, stored, replayed, err := d.begin(ctx, c)
-	if err != nil || replayed {
-		return stored, err
+	if err := ctx.Err(); err != nil {
+		return Receipt{}, err
 	}
-	type planned struct {
-		id    string
-		check *doc.ReleaseCheck
-		close bool
-	}
-	var plan []planned
-	err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
-		var ids []string
-		var err error
+	var ids []string
+	err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
 		if c.Subject == "" {
 			ids, err = d.Releases.Authorized(txCtx, c.Scope.TenantID, 200)
 		} else {
 			ids, err = d.Releases.OfShipments(txCtx, c.Scope.TenantID, []string{c.Subject})
 		}
-		if err != nil {
-			return err
-		}
-		for _, id := range ids {
-			r, _, err := d.Releases.Read(txCtx, c.Scope.TenantID, id)
-			if err != nil {
-				return err
-			}
-			if r.State().Status == doc.ReleaseCaseOpen {
-				plan = append(plan, planned{id: id})
-			}
-		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return Receipt{}, err
 	}
 	var touched []string
-	for i := range plan {
-		var r *doc.ReleaseCase
-		if err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
-			r, _, err = d.Releases.Read(txCtx, c.Scope.TenantID, plan[i].id)
-			return err
-		}); err != nil {
-			return Receipt{}, err
-		}
-		var m *doc.Document
-		if err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
-			m, _, err = d.Documents.Read(txCtx, c.Scope.TenantID, r.State().DocumentID)
-			return err
-		}); err != nil {
-			return Receipt{}, err
-		}
-		_, inForce := r.InForce(c.OccurredAt)
+	var failed error
+	for _, id := range ids {
+		changed, err := d.reviewRelease(ctx, c, id)
 		switch {
-		case m.State().State == doc.StateCancelled && !inForce:
-			plan[i].close = true
-		case inForce:
-			v, ok := m.Current()
-			if !ok {
-				continue
-			}
-			check, err := d.releaseCheck(ctx, c.Scope, m, v, r, c.OccurredAt)
-			if err != nil {
-				return Receipt{}, err
-			}
-			if !check.Clear() && r.Latest().Clear() { // only the change is recorded
-				plan[i].check = &check
-			}
+		case err != nil:
+			failed = cmpError(failed, fmt.Errorf("release case %s: %w", id, err))
+		case changed:
+			touched = append(touched, id)
 		}
 	}
-	return d.write(ctx, c, hash, "ReleaseCase", func(txCtx context.Context) (Receipt, aggregate, error) {
-		var events releaseEvents
-		for _, p := range plan {
-			if p.check == nil && !p.close {
-				continue
-			}
-			r, revision, err := d.Releases.Load(txCtx, c.Scope.TenantID, p.id)
-			if err != nil {
-				return Receipt{}, nil, err
-			}
-			if p.close {
-				err = r.Close("the house document is cancelled", c.Scope.ActorID, c.OccurredAt, entered)
-			} else {
-				err = r.Check(*p.check, c.Scope.ActorID, c.OccurredAt, entered)
-			}
-			if errors.Is(err, doc.ErrReleaseClosed) || errors.Is(err, doc.ErrReleaseInForce) {
-				continue // changed meanwhile: the next event reviews it again
-			}
-			if err != nil {
-				return Receipt{}, nil, err
-			}
-			if _, err = d.Releases.Save(txCtx, r, revision); err != nil {
-				return Receipt{}, nil, err
-			}
-			touched, events = append(touched, p.id), append(events, r)
+	return Receipt{CommandID: c.CommandID, SubjectID: strings.Join(touched, ","), NewRevision: 1}, failed
+}
+
+func cmpError(a, b error) error {
+	if a != nil {
+		return a
+	}
+	return b
+}
+
+// reviewRelease reviews one case: answers whether it recorded anything.
+func (d Deps) reviewRelease(ctx context.Context, review Command, id string) (bool, error) {
+	var r *doc.ReleaseCase
+	if err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		r, _, err = d.Releases.Read(txCtx, review.Scope.TenantID, id)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	if r.State().Status != doc.ReleaseCaseOpen {
+		return false, nil
+	}
+	var m *doc.Document
+	if err := d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		m, _, err = d.Documents.Read(txCtx, review.Scope.TenantID, r.State().DocumentID)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	_, live := r.Live(review.OccurredAt)
+	var check *doc.ReleaseCheck
+	closing := false
+	switch {
+	case m.State().State == doc.StateCancelled && !live:
+		closing = true
+	case live:
+		v, ok := m.Current()
+		if !ok {
+			return false, nil
 		}
-		return Receipt{SubjectID: strings.Join(touched, ",")}, events, nil
+		got, err := d.releaseCheck(ctx, review.Scope, m, v, r, review.OccurredAt)
+		if err != nil {
+			return false, err
+		}
+		if got.Clear() || !r.Latest().Clear() { // only the change is recorded
+			return false, nil
+		}
+		check = &got
+	default:
+		return false, nil
+	}
+	c := review
+	c.CommandID, c.Subject = review.CommandID+":"+id, id
+	c.Payload = struct {
+		Review string
+		Case   string
+	}{review.CommandID, id}
+	hash, entered, _, replayed, err := d.begin(ctx, c)
+	if err != nil || replayed {
+		return false, err
+	}
+	_, err = d.write(ctx, c, hash, "ReleaseCase", func(txCtx context.Context) (Receipt, aggregate, error) {
+		x, revision, err := d.Releases.Load(txCtx, c.Scope.TenantID, id)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		if closing {
+			err = x.Close("the house document is cancelled", c.Scope.ActorID, c.OccurredAt, entered)
+		} else {
+			err = x.Check(*check, c.Scope.ActorID, c.OccurredAt, entered)
+		}
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		if revision, err = d.Releases.Save(txCtx, x, revision); err != nil {
+			return Receipt{}, nil, err
+		}
+		return Receipt{SubjectID: id, NewRevision: revision}, x, nil
 	})
-}
-
-// releaseEvents is the events of the cases a review wrote.
-type releaseEvents []*doc.ReleaseCase
-
-func (e releaseEvents) Pending() []doc.Event {
-	var out []doc.Event
-	for _, r := range e {
-		out = append(out, r.Pending()...)
-	}
-	return out
-}
-
-func (e releaseEvents) Acknowledge() {
-	for _, r := range e {
-		r.Acknowledge()
-	}
+	return err == nil, err
 }
 
 // ReleaseCase reads a case.
@@ -561,14 +595,8 @@ func (d Deps) RenderReleaseSending(ctx context.Context, tenant doc.TenantID, id 
 	if err != nil {
 		return nil, "", err
 	}
-	if v.No != st.Checks[st.Authorizations[s.AuthorizationNo-1].CheckNo-1].Version { // the version the authorization was checked on
-		for _, x := range m.State().Versions {
-			if x.No == st.Checks[st.Authorizations[s.AuthorizationNo-1].CheckNo-1].Version {
-				v = x
-			}
-		}
-	}
 	a := st.Authorizations[s.AuthorizationNo-1]
+	v = authorizedVersion(m, r, a, v)
 	if s.Kind == doc.SendingInstruction {
 		a.Revocation = nil
 	} else if a.Revocation != nil {

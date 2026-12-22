@@ -14,8 +14,11 @@
 --     the channel's reference); a sending's status is its last outcome's;
 --   * the agent's reports: the cargo released under the latest authorization, not before it; an original surrendered at
 --     destination, of a document issued as originals, once per serial.
--- Every record is immutable but the case's status and the sendings' status. Writers hold the case's row. The tables of
--- 000001 through 000006 are not touched; only the receipt's list of result types is extended.
+-- Every record is immutable but the case's status and the sendings' status. Writers hold the case's row. "In force" is
+-- judged at the later of the record's time and the database's clock, and no record is dated more than five minutes
+-- ahead of it (the record window's skew; the review of V2.154, H2); an authorization the agent used (a release reported
+-- under it) is spent: the case closes without revoking it (二十二 1). The tables of 000001 through 000006 are not
+-- touched; only the receipt's list of result types is extended.
 
 CREATE TABLE cargo_doc.release_case (
  tenant_id text NOT NULL CHECK (length(btrim(tenant_id)) BETWEEN 1 AND 128),
@@ -161,6 +164,7 @@ CREATE TABLE cargo_doc.release_report (
    AND (kind = 'ORIGINAL_SURRENDERED') = (original_serial IS NOT NULL) AND reported_at <= recorded_at)
 );
 CREATE UNIQUE INDEX release_report_original_once ON cargo_doc.release_report (tenant_id, case_id, original_serial) WHERE kind = 'ORIGINAL_SURRENDERED';
+CREATE UNIQUE INDEX release_report_released_once ON cargo_doc.release_report (tenant_id, case_id, authorization_no) WHERE kind = 'RELEASED';
 
 DO $immutable$
 DECLARE tbl text;
@@ -174,15 +178,27 @@ END $immutable$;
 CREATE TRIGGER release_case_kept BEFORE DELETE ON cargo_doc.release_case FOR EACH ROW EXECUTE FUNCTION cargo_doc.reject_row_change();
 CREATE TRIGGER release_sending_kept BEFORE DELETE ON cargo_doc.release_sending FOR EACH ROW EXECUTE FUNCTION cargo_doc.reject_row_change();
 
--- An authorization in force at a time: not revoked, before its cut-off.
+-- An authorization in force at a time: given by then, not revoked, before its cut-off; live: in force, not used.
 CREATE FUNCTION cargo_doc.release_in_force(t text, c text, a integer, at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $fn$
   SELECT EXISTS (SELECT 1 FROM cargo_doc.release_authorization x WHERE x.tenant_id = t AND x.case_id = c AND x.authorization_no = a
-    AND (x.valid_until IS NULL OR x.valid_until > at)
+    AND x.authorized_at <= at AND (x.valid_until IS NULL OR x.valid_until > at)
     AND NOT EXISTS (SELECT 1 FROM cargo_doc.release_revocation r WHERE r.tenant_id = t AND r.case_id = c AND r.authorization_no = a))
 $fn$;
+CREATE FUNCTION cargo_doc.release_live(t text, c text, a integer, at timestamptz) RETURNS boolean LANGUAGE sql STABLE AS $fn$
+  SELECT cargo_doc.release_in_force(t, c, a, at) AND NOT EXISTS (SELECT 1 FROM cargo_doc.release_report p WHERE p.tenant_id = t AND p.case_id = c
+    AND p.kind = 'RELEASED' AND p.authorization_no = a)
+$fn$;
 
--- A case opens at revision 1 on an issued house document of its kind, OPEN; it changes only its status (OPEN to CLOSED,
--- once, while no authorization is in force then), its revision (by one) and updated_at.
+-- A record's time is not more than the record window's skew ahead of the database's clock.
+CREATE FUNCTION cargo_doc.release_not_ahead(at timestamptz, what text) RETURNS void LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF at > statement_timestamp() + interval '5 minutes' THEN
+    RAISE EXCEPTION 'cargo_doc: % is dated ahead of the database clock', what USING ERRCODE = 'check_violation', CONSTRAINT = 'release_time_ahead';
+  END IF;
+END $fn$;
+
+-- A case opens at revision 1 on an issued house document of its kind, legal entity and shipment, OPEN; it changes only
+-- its status (OPEN to CLOSED, once, while no authorization is live then), its revision (by one) and updated_at.
 CREATE FUNCTION cargo_doc.check_release_case() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   d cargo_doc.transport_document;
@@ -190,8 +206,9 @@ DECLARE
 BEGIN
   IF TG_OP = 'INSERT' THEN
     SELECT * INTO d FROM cargo_doc.transport_document WHERE tenant_id = NEW.tenant_id AND document_id = NEW.document_id;
+    PERFORM cargo_doc.release_not_ahead(NEW.opened_at, 'a release case');
     IF NEW.status <> 'OPEN' OR NEW.revision <> 1 OR d.kind IS DISTINCT FROM NEW.kind OR d.state NOT IN ('ISSUED','SURRENDERED')
-       OR d.legal_entity_id IS DISTINCT FROM NEW.legal_entity_id THEN
+       OR d.legal_entity_id IS DISTINCT FROM NEW.legal_entity_id OR d.shipment_id IS DISTINCT FROM NEW.shipment_id THEN
       RAISE EXCEPTION 'cargo_doc: release case %/% opens OPEN at revision 1 on an issued house document of its kind', NEW.tenant_id, NEW.case_id
         USING ERRCODE = 'check_violation', CONSTRAINT = 'release_case_opened';
     END IF;
@@ -203,7 +220,8 @@ BEGIN
       OLD.release_type, OLD.original_count, OLD.opened_by, OLD.opened_at, OLD.entered_at)
      OR NEW.revision <> OLD.revision + 1 OR (OLD.status = 'CLOSED' AND (NEW.status, NEW.close_reason, NEW.closed_by, NEW.closed_at)
        IS DISTINCT FROM (OLD.status, OLD.close_reason, OLD.closed_by, OLD.closed_at))
-     OR (OLD.status = 'OPEN' AND NEW.status = 'CLOSED' AND last IS NOT NULL AND cargo_doc.release_in_force(NEW.tenant_id, NEW.case_id, last, NEW.closed_at)) THEN
+     OR (OLD.status = 'OPEN' AND NEW.status = 'CLOSED' AND (NEW.closed_at > statement_timestamp() + interval '5 minutes' OR last IS NOT NULL
+       AND cargo_doc.release_live(NEW.tenant_id, NEW.case_id, last, greatest(NEW.closed_at, statement_timestamp())))) THEN
     RAISE EXCEPTION 'cargo_doc: release case %/% changes only its revision, by one, and closes once while no authorization is in force',
       OLD.tenant_id, OLD.case_id USING ERRCODE = 'check_violation', CONSTRAINT = 'release_case_change';
   END IF;
@@ -229,6 +247,7 @@ DECLARE
   last cargo_doc.release_check;
 BEGIN
   rc := cargo_doc.release_open(NEW.tenant_id, NEW.case_id);
+  PERFORM cargo_doc.release_not_ahead(NEW.checked_at, 'a check');
   SELECT * INTO last FROM cargo_doc.release_check WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id ORDER BY check_no DESC LIMIT 1;
   IF NEW.check_no <> coalesce(last.check_no, 0) + 1 OR NEW.checked_at < coalesce(last.checked_at, rc.opened_at) THEN
     RAISE EXCEPTION 'cargo_doc: check % of release case %/% follows the last, not dated before it', NEW.check_no, NEW.tenant_id, NEW.case_id
@@ -279,11 +298,12 @@ BEGIN
     RAISE EXCEPTION 'cargo_doc: authorization % of release case %/% follows the last', NEW.authorization_no, NEW.tenant_id, NEW.case_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'release_authorization_next';
   END IF;
-  IF last IS NOT NULL AND cargo_doc.release_in_force(NEW.tenant_id, NEW.case_id, last, NEW.authorized_at) THEN
+  PERFORM cargo_doc.release_not_ahead(NEW.authorized_at, 'an authorization');
+  IF last IS NOT NULL AND cargo_doc.release_in_force(NEW.tenant_id, NEW.case_id, last, greatest(NEW.authorized_at, statement_timestamp())) THEN
     RAISE EXCEPTION 'cargo_doc: release case %/% has authorization % in force', NEW.tenant_id, NEW.case_id, last
       USING ERRCODE = 'check_violation', CONSTRAINT = 'release_authorization_in_force';
   END IF;
-  IF k.check_no IS DISTINCT FROM NEW.check_no OR k.checked_at IS DISTINCT FROM NEW.authorized_at
+  IF k.check_no IS DISTINCT FROM NEW.check_no OR k.checked_at IS DISTINCT FROM NEW.authorized_at OR NEW.valid_until <= NEW.entered_at
      OR EXISTS (SELECT 1 FROM cargo_doc.release_check_condition x WHERE x.tenant_id = NEW.tenant_id AND x.case_id = NEW.case_id AND x.check_no = NEW.check_no
        AND x.result NOT IN ('PASSED','NOT_ENABLED'))
      OR (SELECT count(*) FROM cargo_doc.release_check_condition x WHERE x.tenant_id = NEW.tenant_id AND x.case_id = NEW.case_id
@@ -302,6 +322,7 @@ DECLARE
   a cargo_doc.release_authorization;
 BEGIN
   PERFORM cargo_doc.release_open(NEW.tenant_id, NEW.case_id);
+  PERFORM cargo_doc.release_not_ahead(NEW.revoked_at, 'a revocation');
   SELECT * INTO a FROM cargo_doc.release_authorization WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id ORDER BY authorization_no DESC LIMIT 1;
   IF a.authorization_no IS DISTINCT FROM NEW.authorization_no OR NEW.revoked_at < a.authorized_at
      OR NOT cargo_doc.release_in_force(NEW.tenant_id, NEW.case_id, NEW.authorization_no, NEW.revoked_at)
@@ -335,6 +356,7 @@ BEGIN
   SELECT * INTO r FROM cargo_doc.release_revocation WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id AND authorization_no = NEW.authorization_no;
   IF NEW.sending_no <> coalesce((SELECT max(sending_no) FROM cargo_doc.release_sending WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id), 0) + 1
      OR NEW.status <> 'PREPARED' OR NEW.recipient_party_id IS DISTINCT FROM a.agent_party_id
+     OR NEW.template IS DISTINCT FROM (ARRAY['IDP-REL-V1','IDP-REL-REVOKE-V1'])[(NEW.kind <> 'INSTRUCTION')::int + 1]
      OR (NEW.kind = 'INSTRUCTION' AND (NEW.prepared_at IS DISTINCT FROM a.authorized_at OR r.authorization_no IS NOT NULL
        OR EXISTS (SELECT 1 FROM cargo_doc.release_sending s WHERE s.tenant_id = NEW.tenant_id AND s.case_id = NEW.case_id
          AND s.authorization_no = NEW.authorization_no AND s.kind = 'INSTRUCTION')))
@@ -401,19 +423,21 @@ CREATE CONSTRAINT TRIGGER release_sending_status AFTER INSERT OR UPDATE ON cargo
 CREATE CONSTRAINT TRIGGER release_outcome_status AFTER INSERT ON cargo_doc.release_sending_outcome DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION cargo_doc.check_release_sending_status();
 
--- A report follows the last: the release under the latest authorization, not before it; an original of a document
--- issued as originals (once per serial, by its unique index).
+-- A report follows the last: the release under an authorization of the case, not before it (once each, by its unique
+-- index: an earlier one's late release is recorded under it, the review of V2.154 M4); an original of a document issued
+-- as originals (once per serial, by its unique index).
 CREATE FUNCTION cargo_doc.check_release_report() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   rc cargo_doc.release_case;
   a cargo_doc.release_authorization;
 BEGIN
   rc := cargo_doc.release_open(NEW.tenant_id, NEW.case_id);
-  SELECT * INTO a FROM cargo_doc.release_authorization WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id ORDER BY authorization_no DESC LIMIT 1;
+  PERFORM cargo_doc.release_not_ahead(NEW.recorded_at, 'a report');
+  SELECT * INTO a FROM cargo_doc.release_authorization WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id AND authorization_no = NEW.authorization_no;
   IF NEW.report_no <> coalesce((SELECT max(report_no) FROM cargo_doc.release_report WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id), 0) + 1
-     OR (NEW.kind = 'RELEASED' AND (a.authorization_no IS DISTINCT FROM NEW.authorization_no OR NEW.reported_at < a.authorized_at))
+     OR (NEW.kind = 'RELEASED' AND (a.authorization_no IS NULL OR NEW.reported_at < a.authorized_at))
      OR (NEW.kind = 'ORIGINAL_SURRENDERED' AND (rc.release_type <> 'ORIGINALS' OR NEW.original_serial > rc.original_count)) THEN
-    RAISE EXCEPTION 'cargo_doc: report % of release case %/% is the release under the latest authorization, or an original of the document',
+    RAISE EXCEPTION 'cargo_doc: report % of release case %/% is the release under an authorization of it, or an original of the document',
       NEW.report_no, NEW.tenant_id, NEW.case_id USING ERRCODE = 'check_violation', CONSTRAINT = 'release_report_of_case';
   END IF;
   RETURN NEW;

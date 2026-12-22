@@ -96,7 +96,7 @@ func (m *Module) RecordCargoReleaseSending(ctx context.Context, cmd api.RecordCa
 
 func (m *Module) RecordCargoReleaseReport(ctx context.Context, cmd api.RecordCargoReleaseReport) (api.ReleaseResult, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).RecordReleaseReport(ctx, m.releaseCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID,
-		api.ActionRecordCargoReleaseReport, cmd.CaseID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), domain.AgentReport{Kind: cmd.Kind,
+		api.ActionRecordCargoReleaseReport, cmd.CaseID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), domain.AgentReport{Kind: cmd.Kind, AuthorizationNo: cmd.AuthorizationNo,
 		OriginalSerial: cmd.OriginalSerial, DeliveredTo: cmd.DeliveredTo, ReportedAt: stored(cmd.ReportedAt), EvidenceRef: cmd.EvidenceRef,
 		EvidenceSHA256: cmd.EvidenceSHA256})
 	return m.released(ctx, cmd.TenantID, r, err)
@@ -215,7 +215,7 @@ func releaseView(x *domain.ReleaseCase, revision int64, now time.Time) api.Cargo
 		v := api.ReleaseAuthorizationView{No: a.No, CheckNo: a.CheckNo, AgentPartyID: a.AgentPartyID, ReleaseTo: a.ReleaseTo, ValidUntil: a.ValidUntil,
 			By: a.By, At: a.At}
 		if r := a.Revocation; r != nil {
-			v.RevokedAt, v.RevokedBy, v.RevokeReason, v.Late = r.At, r.By, r.Reason, r.Late
+			v.RevokedAt, v.RevokedBy, v.RevokeReason, v.Late = r.At, r.By, r.Reason, x.LateRevocation(a)
 		}
 		out.Authorizations = append(out.Authorizations, v)
 	}

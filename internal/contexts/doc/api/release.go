@@ -154,6 +154,7 @@ type RecordCargoReleaseReport struct {
 	CaseID           string
 	ExpectedRevision int64
 	Kind             string
+	AuthorizationNo  int    `json:",omitzero"` // RELEASED: the authorization the agent released under; none, the latest
 	OriginalSerial   int    `json:",omitzero"`
 	DeliveredTo      string `json:",omitzero"`
 	ReportedAt       time.Time

@@ -229,9 +229,11 @@ func (s ReleaseStore) OfShipments(ctx context.Context, tenant doc.TenantID, ship
 }
 
 func (s ReleaseStore) Authorized(ctx context.Context, tenant doc.TenantID, limit int) ([]string, error) {
+	// a live authorization: in force now and not used by the agent; the latest updated first (the review of V2.154, M2)
 	return s.ids(ctx, `SELECT c.case_id FROM cargo_doc.release_case c WHERE c.tenant_id=$1 AND c.status='OPEN'
-        AND EXISTS (SELECT 1 FROM cargo_doc.release_authorization a WHERE a.tenant_id = c.tenant_id AND a.case_id = c.case_id)
-        ORDER BY c.updated_at, c.case_id LIMIT $2`, string(tenant), limit)
+        AND EXISTS (SELECT 1 FROM cargo_doc.release_authorization a WHERE a.tenant_id = c.tenant_id AND a.case_id = c.case_id
+          AND cargo_doc.release_live(a.tenant_id, a.case_id, a.authorization_no, statement_timestamp()))
+        ORDER BY c.updated_at DESC, c.case_id LIMIT $2`, string(tenant), limit)
 }
 
 // Insert writes a new case at revision 1 with what it holds; another open case of the document is ErrReleaseCaseExists.
