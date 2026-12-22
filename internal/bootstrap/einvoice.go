@@ -116,7 +116,8 @@ func invoiceNote(ctx context.Context, fin fapiaoFIN, provider EInvoiceProvider, 
 	if errors.Is(err, finapi.ErrRejected) && (strings.Contains(err.Error(), "FIN_NOT_FAPIAOABLE") || strings.Contains(err.Error(), "FIN_FAPIAO_COVERS")) {
 		return nil
 	}
-	if err != nil {
+	// asked already, by this subscriber handling the event before at another time (as the other subscribers do, 六之二)
+	if err = ignore(err, finapi.ErrIdempotencyConflict); err != nil {
 		return err
 	}
 	record, err := fin.GetFapiaoRecord(ctx, finapi.GetFapiaoRecord{TenantID: tenant, FapiaoID: id})
@@ -130,10 +131,10 @@ func invoiceNote(ctx context.Context, fin fapiaoFIN, provider EInvoiceProvider, 
 	if !answer.Issued {
 		_, err = fin.RecordFapiaoFailed(ctx, finapi.RecordFapiaoFailed{CommandID: command + ":failed", TenantID: tenant, ActorID: WorkerActor, FapiaoID: id,
 			ExpectedRevision: record.Revision, Reason: "the e-invoice provider refused it: " + answer.Reason, OccurredAt: now()})
-		return err
+		return ignore(err, finapi.ErrIdempotencyConflict)
 	}
 	_, err = fin.RecordFapiaoIssued(ctx, finapi.RecordFapiaoIssued{CommandID: command + ":issued", TenantID: tenant, ActorID: WorkerActor, FapiaoID: id,
 		ExpectedRevision: record.Revision, Fapiao: finapi.FapiaoEvidence{Number: answer.Number, Date: answer.Date, EvidenceRef: answer.EvidenceRef},
 		OccurredAt: now()})
-	return err
+	return ignore(err, finapi.ErrIdempotencyConflict)
 }

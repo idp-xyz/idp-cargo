@@ -114,6 +114,11 @@ func TestADebitNoteIsInvoiced(t *testing.T) {
 	if err := invoiceNote(context.Background(), fin, StubEInvoice{Now: clock}, "T", "DN-1", "c4", clock); err != nil || len(fin.issued) != 0 {
 		t.Fatalf("a note on no fapiao: %v %+v", err, fin.issued)
 	}
+	fin.refuse = finapi.ErrIdempotencyConflict // asked before, at another time: the record is answered as it stands
+	fin.record.State, fin.issued = finapi.FapiaoRecordIssued, nil
+	if err := invoiceNote(context.Background(), fin, StubEInvoice{Now: clock}, "T", "DN-1", "c4", clock); err != nil || len(fin.issued) != 0 {
+		t.Fatalf("handled again: %v %+v", err, fin.issued)
+	}
 	fin.refuse = fmt.Errorf("%w: fin: FIN_BILLING_PROFILE_STALE", finapi.ErrRejected)
 	if err := invoiceNote(context.Background(), fin, StubEInvoice{Now: clock}, "T", "DN-1", "c5", clock); err == nil {
 		t.Fatal("a stale billing profile is the finance team's to set right")
