@@ -119,7 +119,7 @@ func manifestView(x *domain.Manifest, revision int64) api.HouseManifest {
 	for _, v := range st.Versions {
 		c := v.Content
 		mv := api.ManifestVersion{Version: v.No, Purpose: string(v.Purpose), Status: string(v.Status), SHA256: v.SHA256, Reason: v.Reason,
-			DeadlineAt: v.Deadline.At, DeadlineSource: v.Deadline.Source, DraftedBy: v.DraftedBy, DraftedAt: v.DraftedAt, PreparedBy: v.PreparedBy,
+			DraftedBy: v.DraftedBy, DraftedAt: v.DraftedAt, PreparedBy: v.PreparedBy,
 			PreparedAt: v.PreparedAt, Content: api.ManifestContent{DocumentKind: c.DocumentKind, Mode: c.Mode, HouseNumber: c.HouseNumber,
 				MasterNumber: c.MasterNumber, Shipper: manifestParty(c.Shipper), Consignee: manifestParty(c.Consignee), Packs: c.Packs, PackageType: c.PackageType,
 				GrossKg: domain.Kg(c.GrossGrams), Description: c.Description, PortOfLoading: c.PortOfLoading, PortOfDischarge: c.PortOfDischarge,
@@ -131,15 +131,15 @@ func manifestView(x *domain.Manifest, revision int64) api.HouseManifest {
 		if v.Purpose == domain.PurposeFile && v.Status == domain.VersionDraft {
 			mv.Problems = domain.ManifestProblems(c)
 		}
-		if v.Change != nil {
-			mv.Change = &api.ChangeApplication{Situation: v.Change.Situation, EvidenceRef: v.Change.EvidenceRef, EvidenceSHA256: v.Change.EvidenceSHA256}
-		}
 		out.Versions = append(out.Versions, mv)
 	}
 	for _, s := range st.Submissions {
 		h := api.ManifestHandOver{SubmissionID: s.SubmissionID, Version: s.Version, TransmitterPartyID: s.BrokerPartyID, TransmitterCode: s.BrokerCustomsCode,
 			CapabilityVersion: s.CapabilityVersion, Status: string(s.Status), PDFSHA256: s.PDFSHA256, BlockReason: s.BlockReason, DeadlineAt: s.Deadline.At,
 			DeadlineSource: s.Deadline.Source, SentBy: s.SentBy, SentAt: s.SentAt, Outcomes: []api.HandOverOutcome{}}
+		if s.Change != nil {
+			h.Change = &api.ChangeApplication{Situation: s.Change.Situation, EvidenceRef: s.Change.EvidenceRef, EvidenceSHA256: s.Change.EvidenceSHA256}
+		}
 		for _, o := range s.Outcomes {
 			h.Outcomes = append(h.Outcomes, api.HandOverOutcome{No: o.No, Outcome: string(o.Outcome), EvidenceRef: o.EvidenceRef, EvidenceSHA256: o.EvidenceSHA256,
 				Reason: o.Reason, RecordedBy: o.RecordedBy, RecordedAt: o.RecordedAt})

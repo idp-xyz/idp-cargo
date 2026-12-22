@@ -2,12 +2,15 @@
 -- House manifests (验收标准_阶段7_报关与舱单.md 六 V2.151, 三 4, 十五, 十六):
 --   * one per house document and the master it is under, open until customs deleted it or its house went before it was
 --     ever handed over (ENDED, with the reason); its versions are DOC's data, drafted to file or to delete, prepared and
---     frozen, superseded by the next prepared; a version after the first states its reason; a change or a deletion
---     prepared after the time limit of a house manifest handed over states its change application (Order 172, art. 31);
+--     frozen, superseded by the next prepared; a version after the first states its reason; L0 (another files it) becomes
+--     L1 while it was never handed over and has no receipt (the owner's decision, 十八 2);
 --   * a hand-over (L1) of the latest version, prepared, to a transmitter the house manifest capability lists, checked as
 --     a declaration's hand-over is (then and now, under the capability's shared lock), never of a version customs
---     returned; none sent while another waits (with the transmitter, and no receipt of it counts); outcomes as a declaration's, RETURNED by a return that
---     counts; one customs answered is not failed;
+--     returned (by a return that counts, not older than an acceptance that counts); none sent while another waits (with
+--     the transmitter, and no receipt of it counts); after the filing's time limit (the one its first hand-over recorded),
+--     at the later of its time and its entry, a change or a deletion of a filing handed over states its change
+--     application (Order 172, art. 31; the owner's decision, 十八 1); outcomes as a declaration's, RETURNED by a return
+--     that counts (the manifest's row held, as a check holds it); one customs answered is not failed;
 --   * customs' receipts of a hand-over (L1) or of the manifest (L0), immutable, one per source's message; their checks:
 --     verified (another person for an official document uploaded), not matched (at recording), disputed (not one that
 --     returned a hand-over or ended the manifest).
@@ -40,6 +43,7 @@ CREATE TABLE cargo_cus.house_manifest (
 -- One open house manifest of a house document under a master.
 CREATE UNIQUE INDEX house_manifest_one_open ON cargo_cus.house_manifest (tenant_id, document_id, master_number) WHERE status = 'OPEN';
 CREATE INDEX house_manifest_of_document ON cargo_cus.house_manifest (tenant_id, document_id);
+CREATE INDEX house_manifest_of_shipment ON cargo_cus.house_manifest (tenant_id, shipment_id);
 
 CREATE TABLE cargo_cus.manifest_version (
  tenant_id text NOT NULL,
@@ -50,11 +54,6 @@ CREATE TABLE cargo_cus.manifest_version (
  content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object'),
  sha256 char(64) CHECK (sha256 ~ '^[0-9a-f]{64}$'),
  reason text CHECK (length(btrim(reason)) BETWEEN 1 AND 500),
- deadline_at timestamptz,
- deadline_source text CHECK (length(btrim(deadline_source)) BETWEEN 1 AND 300),
- change_situation text CHECK (length(btrim(change_situation)) BETWEEN 1 AND 500),
- change_evidence_reference text CHECK (length(btrim(change_evidence_reference)) BETWEEN 1 AND 200),
- change_evidence_sha256 char(64) CHECK (change_evidence_sha256 ~ '^[0-9a-f]{64}$'),
  drafted_by text NOT NULL CHECK (length(btrim(drafted_by)) > 0),
  drafted_at timestamptz NOT NULL,
  draft_entered_at timestamptz NOT NULL,
@@ -64,11 +63,9 @@ CREATE TABLE cargo_cus.manifest_version (
  PRIMARY KEY (tenant_id, manifest_id, version),
  FOREIGN KEY (tenant_id, manifest_id) REFERENCES cargo_cus.house_manifest (tenant_id, manifest_id),
  CONSTRAINT manifest_version_reason CHECK (version = 1 OR reason IS NOT NULL),
+ CONSTRAINT manifest_version_first_files CHECK (version > 1 OR purpose = 'FILE'),
  CONSTRAINT manifest_version_prepared CHECK ((status = 'DRAFT') = (sha256 IS NULL) AND (sha256 IS NULL) = (prepared_by IS NULL)
-   AND (prepared_by IS NULL) = (prepared_at IS NULL) AND (prepared_at IS NULL) = (prepared_entered_at IS NULL)
-   AND (deadline_at IS NULL) = (deadline_source IS NULL) AND (status <> 'DRAFT' OR deadline_at IS NULL)),
- CONSTRAINT manifest_version_change CHECK ((change_situation IS NULL) = (change_evidence_reference IS NULL)
-   AND (change_situation IS NULL) = (change_evidence_sha256 IS NULL) AND (status <> 'DRAFT' OR change_situation IS NULL))
+   AND (prepared_by IS NULL) = (prepared_at IS NULL) AND (prepared_at IS NULL) = (prepared_entered_at IS NULL))
 );
 CREATE UNIQUE INDEX manifest_version_one_draft ON cargo_cus.manifest_version (tenant_id, manifest_id) WHERE status = 'DRAFT';
 CREATE UNIQUE INDEX manifest_version_one_prepared ON cargo_cus.manifest_version (tenant_id, manifest_id) WHERE status = 'PREPARED';
@@ -86,6 +83,9 @@ CREATE TABLE cargo_cus.manifest_submission (
  block_reason text CHECK (length(btrim(block_reason)) BETWEEN 1 AND 1000),
  deadline_at timestamptz,
  deadline_source text CHECK (length(btrim(deadline_source)) BETWEEN 1 AND 300),
+ change_situation text CHECK (length(btrim(change_situation)) BETWEEN 1 AND 500),
+ change_evidence_reference text CHECK (length(btrim(change_evidence_reference)) BETWEEN 1 AND 200),
+ change_evidence_sha256 char(64) CHECK (change_evidence_sha256 ~ '^[0-9a-f]{64}$'),
  sent_by text NOT NULL CHECK (length(btrim(sent_by)) > 0),
  sent_at timestamptz NOT NULL,
  entered_at timestamptz NOT NULL,
@@ -93,7 +93,9 @@ CREATE TABLE cargo_cus.manifest_submission (
  FOREIGN KEY (tenant_id, manifest_id, version) REFERENCES cargo_cus.manifest_version (tenant_id, manifest_id, version),
  CONSTRAINT manifest_submission_blocked CHECK ((status = 'BLOCKED') = (block_reason IS NOT NULL)
    AND (status = 'BLOCKED') = (transmitter_code IS NULL) AND (status = 'BLOCKED') = (capability_version IS NULL)
-   AND (status = 'BLOCKED') = (pdf_sha256 IS NULL) AND (deadline_at IS NULL) = (deadline_source IS NULL))
+   AND (status = 'BLOCKED') = (pdf_sha256 IS NULL) AND (deadline_at IS NULL) = (deadline_source IS NULL)),
+ CONSTRAINT manifest_submission_change CHECK ((change_situation IS NULL) = (change_evidence_reference IS NULL)
+   AND (change_situation IS NULL) = (change_evidence_sha256 IS NULL) AND (status <> 'BLOCKED' OR change_situation IS NULL))
 );
 
 CREATE TABLE cargo_cus.manifest_submission_outcome (
@@ -161,7 +163,8 @@ BEGIN
   END LOOP;
 END $immutable$;
 
--- A house manifest is opened at revision 1; it changes its revision by one, and is ended (with the reason) once.
+-- A house manifest is opened at revision 1; it changes its revision by one, and is ended (with the reason) once; open,
+-- never handed over and without receipts, L0 becomes L1 (the manifest's row is held by who writes either).
 CREATE FUNCTION cargo_cus.check_house_manifest() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
   PERFORM cargo_cus.require_read_committed();
@@ -172,19 +175,23 @@ BEGIN
     END IF;
     RETURN NEW;
   END IF;
-  IF (NEW.tenant_id, NEW.manifest_id, NEW.document_id, NEW.master_number, NEW.shipment_id, NEW.legal_entity_id, NEW.level, NEW.created_by, NEW.created_at,
-      NEW.entered_at) IS DISTINCT FROM (OLD.tenant_id, OLD.manifest_id, OLD.document_id, OLD.master_number, OLD.shipment_id, OLD.legal_entity_id, OLD.level,
+  IF (NEW.tenant_id, NEW.manifest_id, NEW.document_id, NEW.master_number, NEW.shipment_id, NEW.legal_entity_id, NEW.created_by, NEW.created_at,
+      NEW.entered_at) IS DISTINCT FROM (OLD.tenant_id, OLD.manifest_id, OLD.document_id, OLD.master_number, OLD.shipment_id, OLD.legal_entity_id,
       OLD.created_by, OLD.created_at, OLD.entered_at)
-     OR NEW.revision <> OLD.revision + 1 OR (OLD.status = 'ENDED' AND (NEW.status, NEW.end_reason) IS DISTINCT FROM (OLD.status, OLD.end_reason)) THEN
-    RAISE EXCEPTION 'cargo_cus: house manifest %/% changes only its revision, by one, and ends once', OLD.tenant_id, OLD.manifest_id
+     OR NEW.revision <> OLD.revision + 1 OR (OLD.status = 'ENDED' AND (NEW.status, NEW.end_reason) IS DISTINCT FROM (OLD.status, OLD.end_reason))
+     OR (NEW.level IS DISTINCT FROM OLD.level AND (OLD.level <> 'L0' OR NEW.level <> 'L1' OR OLD.status <> 'OPEN' OR NEW.status <> 'OPEN'
+       OR EXISTS (SELECT 1 FROM cargo_cus.manifest_submission s WHERE s.tenant_id = OLD.tenant_id AND s.manifest_id = OLD.manifest_id)
+       OR EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt r WHERE r.tenant_id = OLD.tenant_id AND r.manifest_id = OLD.manifest_id))) THEN
+    RAISE EXCEPTION 'cargo_cus: house manifest %/% changes only its revision, by one, ends once, and becomes L1 before it is handed over or answered',
+      OLD.tenant_id, OLD.manifest_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'house_manifest_change';
   END IF;
   RETURN NEW;
 END $fn$;
 CREATE TRIGGER house_manifest_checked BEFORE INSERT OR UPDATE ON cargo_cus.house_manifest FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_house_manifest();
 
--- At commit: a house manifest has its first version; one ended by customs' deletion has a counted DELETED receipt, and
--- one ended otherwise was never handed over (blocked or failed aside).
+-- At commit: a house manifest has its first version; one ended by customs' deletion has a counted DELETED receipt of
+-- the manifest (L0) or of a deletion's hand-over, and one ended otherwise was never handed over (blocked or failed aside).
 CREATE FUNCTION cargo_cus.check_house_manifest_at_commit() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   m cargo_cus.house_manifest;
@@ -194,6 +201,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_version v WHERE v.tenant_id = m.tenant_id AND v.manifest_id = m.manifest_id AND v.version = 1)
      OR (m.status = 'ENDED' AND NOT (
        EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt r WHERE r.tenant_id = m.tenant_id AND r.manifest_id = m.manifest_id AND r.kind = 'DELETED'
+         AND (r.submission_id IS NULL OR EXISTS (SELECT 1 FROM cargo_cus.manifest_submission s JOIN cargo_cus.manifest_version v ON v.tenant_id = s.tenant_id
+           AND v.manifest_id = s.manifest_id AND v.version = s.version WHERE s.tenant_id = r.tenant_id AND s.submission_id = r.submission_id
+           AND v.purpose = 'DELETE'))
          AND EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id = r.tenant_id AND k.receipt_id = r.receipt_id AND k.outcome = 'VERIFIED')
          AND NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id = r.tenant_id AND k.receipt_id = r.receipt_id AND k.outcome = 'DISPUTED'))
        OR NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_submission s WHERE s.tenant_id = m.tenant_id AND s.manifest_id = m.manifest_id
@@ -208,8 +218,7 @@ CREATE CONSTRAINT TRIGGER house_manifest_ended AFTER INSERT OR UPDATE ON cargo_c
 
 -- A version follows the last of an open manifest: the first a draft to file; a later one a draft, after the last was
 -- prepared (and not dated before it). Only a draft changes, into a prepared version not dated before it was drafted;
--- a prepared one is only superseded. A change or a deletion prepared after its time limit, of a manifest whose filing
--- was handed over, states its change application. Writers hold the manifest's row.
+-- a prepared one is only superseded. The first version files (a CHECK). Writers hold the manifest's row.
 CREATE FUNCTION cargo_cus.check_manifest_version() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   m cargo_cus.house_manifest;
@@ -229,21 +238,12 @@ BEGIN
   END IF;
   IF (NEW.tenant_id, NEW.manifest_id, NEW.version) IS DISTINCT FROM (OLD.tenant_id, OLD.manifest_id, OLD.version)
      OR NOT ((OLD.status = 'DRAFT' AND NEW.status IN ('DRAFT','PREPARED') AND m.status = 'OPEN' AND (NEW.prepared_at IS NULL OR NEW.prepared_at >= NEW.drafted_at))
-       OR (OLD.status = 'PREPARED' AND NEW.status = 'SUPERSEDED' AND (NEW.purpose, NEW.content, NEW.sha256, NEW.reason, NEW.deadline_at, NEW.deadline_source,
-         NEW.change_situation, NEW.change_evidence_reference, NEW.change_evidence_sha256, NEW.drafted_by, NEW.drafted_at, NEW.draft_entered_at,
-         NEW.prepared_by, NEW.prepared_at, NEW.prepared_entered_at) IS NOT DISTINCT FROM (OLD.purpose, OLD.content, OLD.sha256, OLD.reason,
-         OLD.deadline_at, OLD.deadline_source, OLD.change_situation, OLD.change_evidence_reference, OLD.change_evidence_sha256, OLD.drafted_by,
-         OLD.drafted_at, OLD.draft_entered_at, OLD.prepared_by, OLD.prepared_at, OLD.prepared_entered_at)))
+       OR (OLD.status = 'PREPARED' AND NEW.status = 'SUPERSEDED' AND (NEW.purpose, NEW.content, NEW.sha256, NEW.reason, NEW.drafted_by, NEW.drafted_at,
+         NEW.draft_entered_at, NEW.prepared_by, NEW.prepared_at, NEW.prepared_entered_at) IS NOT DISTINCT FROM (OLD.purpose, OLD.content, OLD.sha256,
+         OLD.reason, OLD.drafted_by, OLD.drafted_at, OLD.draft_entered_at, OLD.prepared_by, OLD.prepared_at, OLD.prepared_entered_at)))
      OR (OLD.status = 'DRAFT' AND NEW.status = 'PREPARED' AND (NEW.content, NEW.purpose) IS DISTINCT FROM (OLD.content, OLD.purpose)) THEN
     RAISE EXCEPTION 'cargo_cus: version % of house manifest %/% is % and does not become % so', OLD.version, OLD.tenant_id, OLD.manifest_id, OLD.status,
       NEW.status USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_version_frozen';
-  END IF;
-  IF OLD.status = 'DRAFT' AND NEW.status = 'PREPARED' AND NEW.change_situation IS NULL AND NEW.deadline_at IS NOT NULL AND NEW.prepared_at > NEW.deadline_at
-     AND EXISTS (SELECT 1 FROM cargo_cus.manifest_submission s JOIN cargo_cus.manifest_version v ON v.tenant_id = s.tenant_id
-       AND v.manifest_id = s.manifest_id AND v.version = s.version WHERE s.tenant_id = NEW.tenant_id AND s.manifest_id = NEW.manifest_id
-       AND s.status NOT IN ('BLOCKED','FAILED') AND v.purpose = 'FILE') THEN
-    RAISE EXCEPTION 'cargo_cus: version % of house manifest %/% is prepared after its time limit without the change application', NEW.version,
-      NEW.tenant_id, NEW.manifest_id USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_version_change_application';
   END IF;
   RETURN NEW;
 END $fn$;
@@ -266,9 +266,12 @@ END $fn$;
 CREATE CONSTRAINT TRIGGER manifest_versions_ordered AFTER INSERT OR UPDATE ON cargo_cus.manifest_version DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_manifest_versions();
 
--- A hand-over is of the latest version, prepared, of an open L1 manifest, never of a version customs returned, not
--- dated before the version was prepared nor before what became of an earlier hand-over. Sent, it is checked against the
--- house manifest capability of the manifest's legal entity as a declaration's hand-over is against its own.
+-- A hand-over is of the latest version, prepared, of an open L1 manifest, never of a version customs returned (a
+-- hand-over of it RETURNED, or with a return that counts not older than every acceptance of it that counts), not dated
+-- before the version was prepared nor before what became of an earlier hand-over. Sent after a filing was handed over,
+-- later than the filing's time limit (the first one a hand-over of it recorded, else its own) at its time or its entry,
+-- it states its change application. Sent, it is checked against the house manifest capability of the manifest's legal
+-- entity as a declaration's hand-over is against its own.
 CREATE FUNCTION cargo_cus.check_manifest_submission() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   m cargo_cus.house_manifest;
@@ -277,13 +280,22 @@ DECLARE
   v_now cargo_cus.filing_capability_version;
   t_now timestamptz;
   t_then timestamptz;
+  filing_limit timestamptz;
 BEGIN
   PERFORM cargo_cus.require_read_committed();
   SELECT * INTO m FROM cargo_cus.house_manifest WHERE tenant_id = NEW.tenant_id AND manifest_id = NEW.manifest_id FOR UPDATE;
   SELECT * INTO v FROM cargo_cus.manifest_version WHERE tenant_id = NEW.tenant_id AND manifest_id = NEW.manifest_id ORDER BY version DESC LIMIT 1;
   IF NEW.status NOT IN ('SENT','BLOCKED') OR m.status IS DISTINCT FROM 'OPEN' OR m.level IS DISTINCT FROM 'L1' OR v.version IS DISTINCT FROM NEW.version
      OR v.status IS DISTINCT FROM 'PREPARED' OR EXISTS (SELECT 1 FROM cargo_cus.manifest_submission e WHERE e.tenant_id = NEW.tenant_id
-       AND e.manifest_id = NEW.manifest_id AND e.version = NEW.version AND e.status = 'RETURNED') THEN
+       AND e.manifest_id = NEW.manifest_id AND e.version = NEW.version AND (e.status = 'RETURNED'
+         OR EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt rr WHERE rr.tenant_id = e.tenant_id AND rr.submission_id = e.submission_id AND rr.kind = 'RETURNED'
+           AND EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id = rr.tenant_id AND k.receipt_id = rr.receipt_id AND k.outcome = 'VERIFIED')
+           AND NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id = rr.tenant_id AND k.receipt_id = rr.receipt_id AND k.outcome = 'DISPUTED')
+           AND NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt ra WHERE ra.tenant_id = e.tenant_id AND ra.submission_id = e.submission_id
+             AND ra.kind = 'ACCEPTED' AND ra.customs_at > rr.customs_at
+             AND EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id = ra.tenant_id AND k.receipt_id = ra.receipt_id AND k.outcome = 'VERIFIED')
+             AND NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id = ra.tenant_id AND k.receipt_id = ra.receipt_id
+               AND k.outcome = 'DISPUTED'))))) THEN
     RAISE EXCEPTION 'cargo_cus: hand-over %/% is of the latest version, prepared and never returned, of an open L1 house manifest', NEW.tenant_id,
       NEW.submission_id USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_of_version';
   END IF;
@@ -301,6 +313,17 @@ BEGIN
            AND o.recorded_at > NEW.sent_at))) THEN
     RAISE EXCEPTION 'cargo_cus: hand-over %/% is dated before its version was prepared, or before what became of an earlier hand-over',
       NEW.tenant_id, NEW.submission_id USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_time';
+  END IF;
+  IF NEW.status = 'SENT' AND NEW.change_situation IS NULL AND EXISTS (SELECT 1 FROM cargo_cus.manifest_submission e JOIN cargo_cus.manifest_version ev
+       ON ev.tenant_id = e.tenant_id AND ev.manifest_id = e.manifest_id AND ev.version = e.version WHERE e.tenant_id = NEW.tenant_id
+       AND e.manifest_id = NEW.manifest_id AND e.status NOT IN ('BLOCKED','FAILED') AND ev.purpose = 'FILE') THEN
+    SELECT e.deadline_at INTO filing_limit FROM cargo_cus.manifest_submission e WHERE e.tenant_id = NEW.tenant_id AND e.manifest_id = NEW.manifest_id
+      AND e.status NOT IN ('BLOCKED','FAILED') AND e.deadline_at IS NOT NULL ORDER BY e.sent_at, e.submission_id LIMIT 1;
+    filing_limit := coalesce(filing_limit, NEW.deadline_at);
+    IF filing_limit IS NOT NULL AND greatest(NEW.sent_at, NEW.entered_at) > filing_limit THEN
+      RAISE EXCEPTION 'cargo_cus: hand-over %/% changes a filing after its time limit (%) without the change application', NEW.tenant_id,
+        NEW.submission_id, filing_limit USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_change_application';
+    END IF;
   END IF;
   IF NEW.status = 'SENT' THEN
     PERFORM pg_advisory_xact_lock_shared(hashtextextended(concat_ws(chr(31), 'cargo_cus.filing_capability', m.tenant_id, m.legal_entity_id, 'HOUSE_MANIFEST'), 0));
@@ -330,9 +353,11 @@ CREATE TRIGGER manifest_submission_checked BEFORE INSERT ON cargo_cus.manifest_s
 CREATE FUNCTION cargo_cus.check_manifest_submission_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
   IF (NEW.tenant_id, NEW.submission_id, NEW.manifest_id, NEW.version, NEW.transmitter_party_id, NEW.transmitter_code, NEW.capability_version, NEW.pdf_sha256,
-      NEW.block_reason, NEW.deadline_at, NEW.deadline_source, NEW.sent_by, NEW.sent_at, NEW.entered_at)
+      NEW.block_reason, NEW.deadline_at, NEW.deadline_source, NEW.change_situation, NEW.change_evidence_reference, NEW.change_evidence_sha256, NEW.sent_by,
+      NEW.sent_at, NEW.entered_at)
      IS DISTINCT FROM (OLD.tenant_id, OLD.submission_id, OLD.manifest_id, OLD.version, OLD.transmitter_party_id, OLD.transmitter_code, OLD.capability_version,
-      OLD.pdf_sha256, OLD.block_reason, OLD.deadline_at, OLD.deadline_source, OLD.sent_by, OLD.sent_at, OLD.entered_at) THEN
+      OLD.pdf_sha256, OLD.block_reason, OLD.deadline_at, OLD.deadline_source, OLD.change_situation, OLD.change_evidence_reference, OLD.change_evidence_sha256,
+      OLD.sent_by, OLD.sent_at, OLD.entered_at) THEN
     RAISE EXCEPTION 'cargo_cus: hand-over %/% changes only its status', OLD.tenant_id, OLD.submission_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_frozen';
   END IF;
@@ -342,7 +367,7 @@ CREATE TRIGGER manifest_submission_frozen BEFORE UPDATE ON cargo_cus.manifest_su
 
 -- An outcome follows the last of its hand-over, not dated before it; one customs answered (with receipts) is not
 -- failed nor found not received; RETURNED is written by a return of it that counts, not older than an acceptance of it
--- that counts.
+-- that counts. Writers hold the manifest's row first, as a check and a hand-over do.
 CREATE FUNCTION cargo_cus.check_manifest_outcome() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   s cargo_cus.manifest_submission;
@@ -350,6 +375,8 @@ DECLARE
   last integer;
 BEGIN
   PERFORM cargo_cus.require_read_committed();
+  PERFORM 1 FROM cargo_cus.house_manifest h WHERE h.tenant_id = NEW.tenant_id AND h.manifest_id = (SELECT e.manifest_id FROM cargo_cus.manifest_submission e
+    WHERE e.tenant_id = NEW.tenant_id AND e.submission_id = NEW.submission_id) FOR NO KEY UPDATE;
   SELECT * INTO s FROM cargo_cus.manifest_submission WHERE tenant_id = NEW.tenant_id AND submission_id = NEW.submission_id FOR NO KEY UPDATE;
   SELECT max(outcome_no) INTO last FROM cargo_cus.manifest_submission_outcome WHERE tenant_id = NEW.tenant_id AND submission_id = NEW.submission_id;
   IF NEW.outcome_no <> coalesce(last, 0) + 1 OR NEW.recorded_at < s.sent_at THEN

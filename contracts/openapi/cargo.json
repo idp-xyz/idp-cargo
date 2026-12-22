@@ -3735,6 +3735,16 @@
             "format": "int64",
             "type": "integer"
           },
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/cus.ChangeApplication"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "deadline_at": {
             "format": "date-time",
             "type": "string"
@@ -3836,25 +3846,8 @@
       "cus.ManifestVersion": {
         "additionalProperties": false,
         "properties": {
-          "change": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/cus.ChangeApplication"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "content": {
             "$ref": "#/components/schemas/cus.ManifestContent"
-          },
-          "deadline_at": {
-            "format": "date-time",
-            "type": "string"
-          },
-          "deadline_source": {
-            "type": "string"
           },
           "drafted_at": {
             "format": "date-time",
@@ -35372,6 +35365,16 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "change": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/cus.ChangeApplication"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "occurred_at": {
                     "format": "date-time",
                     "type": "string"
@@ -35464,16 +35467,6 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "change": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/cus.ChangeApplication"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
                   "occurred_at": {
                     "format": "date-time",
                     "type": "string"

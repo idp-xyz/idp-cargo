@@ -256,18 +256,20 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 	return nil
 }
 
-// reconcileManifests brings a house document's manifests to DOC's data on each of its events (V2.152, the thirty-fourth
-// decision 4): as a command named by the event, so that the event delivered again changes nothing. A failure is logged:
-// the documents staff can reconcile by hand.
+// reconcileManifests brings a house document's manifests to DOC's data on each event of its own (V2.152, the
+// thirty-fourth decision 4; not its dispatches'): as a command named by the event, dated at the worker's clock; the event
+// delivered again finds the command done (its id taken), which is not a failure (the review of V2.152, L9). A failure
+// is logged: the documents staff can reconcile by hand.
 func (w *CaseWorker) reconcileManifests(ctx context.Context, e eventing.Envelope) {
 	var p docapi.EventPayload
 	// a DOC event's subject is its document (document_id names a dispatch's)
-	if w.manifests == nil || e.Source != docapi.Source || json.Unmarshal(e.Payload, &p) != nil || p.SubjectID == "" || !houseKind(p.Kind) {
+	if w.manifests == nil || e.Source != docapi.Source || !strings.HasPrefix(string(e.Type), "TransportDocument") || json.Unmarshal(e.Payload, &p) != nil ||
+		p.SubjectID == "" || !houseKind(p.Kind) {
 		return
 	}
 	_, err := w.manifests.ReconcileHouseManifests(w.as(ctx, e.Scope), cusapi.ReconcileHouseManifests{CommandID: "manifests:" + string(e.ID),
 		TenantID: e.Scope, ActorID: WorkerActor, DocumentID: p.SubjectID, OccurredAt: w.now().UTC().Truncate(time.Microsecond)})
-	if err != nil {
+	if err != nil && !errors.Is(err, cusapi.ErrIdempotencyConflict) {
 		w.logger.Error("house manifests: an event's reconciliation failed", "tenant", e.Scope, "event", e.ID, "document", p.SubjectID, "error", err)
 	}
 }

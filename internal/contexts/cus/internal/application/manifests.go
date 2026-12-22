@@ -93,7 +93,12 @@ func (d Deps) ReconcileHouseManifests(ctx context.Context, cmd api.ReconcileHous
 		return Receipt{}, err
 	}
 	content := ComposeManifest(f)
-	live := !f.Cancelled && f.Version > 0
+	if !f.Cancelled && f.Version == 0 {
+		// no version approved or issued (a draft, or one refreshed back to a draft): not cancelled, the manifests are
+		// left as they are (the review of V2.152, H3); the hand-over reads DOC again and refuses old data
+		return d.commit(ctx, s, cmd.CommandID, hash, func(context.Context) (Receipt, []cus.Event, error) { return Receipt{}, nil, nil })
+	}
+	live := !f.Cancelled
 	return d.commit(ctx, s, cmd.CommandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
 		ids, err := d.Manifests.OfDocument(txCtx, cmd.TenantID, cmd.DocumentID)
 		if err != nil {
@@ -119,7 +124,10 @@ func (d Deps) ReconcileHouseManifests(ctx context.Context, cmd api.ReconcileHous
 			switch {
 			case live && master == content.MasterNumber:
 				found = true
+				// another files it until the capability lets us: then ours, while never handed over nor answered (十八 2)
+				takenOver := st.Level == cus.L0 && d.manifestLevel(txCtx, cmd.TenantID, st.LegalEntityID, at) == cus.L1 && m.TakeOver(at)
 				changed, err = m.Draft(content, cus.PurposeFile, fmt.Sprintf("DOC's house document %s version %d", f.DocumentID, f.Version), cmd.ActorID, at, entered)
+				changed = changed || takenOver
 			default:
 				why := "the house document is cancelled"
 				if live {
@@ -208,7 +216,7 @@ func change(c *api.ChangeApplication) *cus.ChangeApplication {
 	return &cus.ChangeApplication{Situation: c.Situation, EvidenceRef: c.EvidenceRef, EvidenceSHA256: c.EvidenceSHA256}
 }
 
-// PrepareHouseManifest freezes the draft against DOC's data now and the time limit.
+// PrepareHouseManifest freezes the draft against DOC's data now.
 func (d Deps) PrepareHouseManifest(ctx context.Context, cmd api.PrepareHouseManifest) (Receipt, error) {
 	if err := d.manifestsReady(); err != nil {
 		return Receipt{}, err
@@ -221,10 +229,6 @@ func (d Deps) PrepareHouseManifest(ctx context.Context, cmd api.PrepareHouseMani
 	if err != nil {
 		return Receipt{}, err
 	}
-	deadline, source, err := d.ManifestSources.ManifestDeadline(ctx, cmd.TenantID, st.ShipmentID, f.Mode)
-	if err != nil {
-		return Receipt{}, err
-	}
 	at := cmd.OccurredAt.UTC()
 	return d.changeManifest(ctx, cmd, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, api.ActionPrepareHouseManifest, cmd.ManifestID, cmd.ExpectedRevision, at,
 		func(_ context.Context, m *cus.Manifest, entered time.Time) (Receipt, error) {
@@ -232,7 +236,7 @@ func (d Deps) PrepareHouseManifest(ctx context.Context, cmd api.PrepareHouseMani
 			if m.Latest().Purpose == cus.PurposeDelete { // a deletion carries what it deletes, not DOC's data now
 				fresh = m.Latest().Content
 			}
-			changes, problems, err := m.Prepare(fresh, cus.Deadline{At: deadline, Source: source}, change(cmd.Change), cmd.ActorID, at, entered)
+			changes, problems, err := m.Prepare(fresh, cmd.ActorID, at, entered)
 			switch {
 			case len(changes) > 0:
 				return Receipt{}, fmt.Errorf("%w: %s", err, strings.Join(changes, "; "))
@@ -294,7 +298,7 @@ func (d Deps) HandOverHouseManifest(ctx context.Context, cmd api.HandOverHouseMa
 				return Receipt{}, err
 			}
 			sum := sha256.Sum256(pdf)
-			return out, m.HandOver(cmd.SubmissionID, t, then.Version, hex.EncodeToString(sum[:]), limit, cmd.ActorID, at, entered)
+			return out, m.HandOver(cmd.SubmissionID, t, then.Version, hex.EncodeToString(sum[:]), limit, change(cmd.Change), cmd.ActorID, at, entered)
 		})
 	if err == nil && r.Blocked {
 		return r, fmt.Errorf("%w: hand-over %s of house manifest %s", ErrFilingBlocked, r.SubmissionID, r.ManifestID)

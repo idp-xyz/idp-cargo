@@ -89,6 +89,8 @@ func TestManifestDeadline(t *testing.T) {
 			capacityBooking("B-2", leg(at.Add(60*time.Hour), cy(2)), leg(at.Add(90*time.Hour), cy(-30)))}, at.Add(-22 * time.Hour), "booking B-2 line 1 leg 1 CY_FULL_CONTAINER"},
 		{"no CY cut-off: the earliest departure", "SEA", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at.Add(72*time.Hour), doc)),
 			capacityBooking("B-2", leg(at.Add(48*time.Hour)))}, at.Add(24 * time.Hour), "booking B-2 line 1 leg 1 ETD"},
+		{"one line's cut-off, another's earlier departure", "SEA", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at.Add(120*time.Hour), cy(96))),
+			capacityBooking("B-2", leg(at.Add(48*time.Hour)))}, at.Add(24 * time.Hour), "booking B-2 line 1 leg 1 ETD"},
 		{"by air", "AIR", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at, cy(0)))}, time.Time{}, ""},
 		{"out of a consolidation", "SEA", false, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at, cy(0)))}, time.Time{}, ""},
 		{"no booking", "SEA", true, nil, time.Time{}, ""},
@@ -159,16 +161,18 @@ func (r *reconciled) ReconcileHouseManifests(_ context.Context, c cusapi.Reconci
 }
 
 // V2.152 (the thirty-fourth decision 4): the worker reconciles a house document's manifests on each of DOC's events of
-// it, as a command named by the event; never on another document's or another context's events.
+// it, as a command named by the event; never on another document's, a dispatch's, or another context's events.
 func TestTheWorkerReconcilesHouseManifests(t *testing.T) {
 	r := &reconciled{}
 	w := &CaseWorker{manifests: r, now: time.Now, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	event := func(id, source, kind string) eventing.Envelope {
-		p, _ := json.Marshal(docapi.EventPayload{TenantID: "T", SubjectID: "DOC-" + id, Kind: kind, DocumentID: "DISPATCH-1"})
-		return eventing.Envelope{ID: eventing.EventID(id), Source: source, Scope: "T", Payload: p}
+	event := func(id, source, kind string, of ...string) eventing.Envelope {
+		p, _ := json.Marshal(docapi.EventPayload{TenantID: "T", SubjectID: "DOC-" + id, Kind: kind})
+		kinds := append(of, docapi.TransportDocumentApproved)
+		return eventing.Envelope{ID: eventing.EventID(id), Source: source, Type: eventing.EventType(kinds[0]), Scope: "T", Payload: p}
 	}
-	for _, e := range []eventing.Envelope{event("E1", docapi.Source, docapi.KindHBL), event("E2", docapi.Source, docapi.KindHAWB),
-		event("E3", docapi.Source, docapi.KindHouseSeaWaybill), event("E4", docapi.Source, "MBL"), event("E5", "cus", docapi.KindHBL)} {
+	for _, e := range []eventing.Envelope{event("E1", docapi.Source, docapi.KindHBL), event("E2", docapi.Source, docapi.KindHAWB, docapi.TransportDocumentIssued),
+		event("E3", docapi.Source, docapi.KindHouseSeaWaybill, docapi.TransportDocumentCancelled), event("E4", docapi.Source, "MBL"),
+		event("E5", "cus", docapi.KindHBL), event("E6", docapi.Source, docapi.KindHBL, docapi.DocumentDispatched)} {
 		w.reconcileManifests(context.Background(), e)
 	}
 	var got []string

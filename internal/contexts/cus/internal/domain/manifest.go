@@ -55,6 +55,7 @@ const (
 	EventManifestReceiptVerified = "HouseManifestReceiptVerified.v1"
 	EventManifestReceiptDisputed = "HouseManifestReceiptDisputed.v1"
 	EventManifestEnded           = "HouseManifestEnded.v1"
+	EventManifestTakenOver       = "HouseManifestTakenOver.v1" // L0 become ours to file (L1)
 )
 
 var (
@@ -215,8 +216,6 @@ type ManifestVersion struct {
 	Content           ManifestContent
 	SHA256            string
 	Reason            string
-	Deadline          Deadline // in force when prepared
-	Change            *ChangeApplication
 	DraftedBy         string
 	DraftedAt         time.Time
 	DraftEnteredAt    time.Time
@@ -225,10 +224,12 @@ type ManifestVersion struct {
 	PreparedEnteredAt time.Time
 }
 
-// ManifestSubmission is a hand-over of a version to the transmitter, with the time limit it was handed over against.
+// ManifestSubmission is a hand-over of a version to the transmitter, with the time limit in force then and, for a
+// change or a deletion after the filing's time limit, its change application (the owner's decision, 十八 1).
 type ManifestSubmission struct {
 	Submission
 	Deadline Deadline
+	Change   *ChangeApplication
 }
 
 // ManifestState is a stored house manifest.
@@ -326,8 +327,8 @@ func (m *Manifest) open() error {
 }
 
 func (m *Manifest) event(kind string, at time.Time, version int, submission string, r *CustomsReceipt) {
-	e := Event{Type: kind, At: at.UTC(), TenantID: m.state.TenantID, LegalEntityID: m.state.LegalEntityID, ShipmentID: m.state.ShipmentID,
-		DocumentID: m.state.DocumentID, DeclarationID: m.state.ManifestID, Version: version, SubmissionID: submission}
+	e := Event{Type: kind, At: at.UTC(), TenantID: m.state.TenantID, LegalEntityID: m.state.LegalEntityID, Kind: HouseManifest, ShipmentID: m.state.ShipmentID,
+		DocumentID: m.state.DocumentID, ManifestID: m.state.ManifestID, Version: version, SubmissionID: submission}
 	if r != nil {
 		e.ReceiptID, e.ReceiptKind = r.ReceiptID, string(r.Kind)
 	}
@@ -422,10 +423,21 @@ func (m *Manifest) End(reason, by string, at time.Time) error {
 	return nil
 }
 
-// Prepare freezes the draft, given DOC's data now and the time limit in force: what changed in DOC since the draft
-// refuses it (ErrSourcesChanged), as do its problems (ErrIncomplete) for a filing; after the time limit, a change or a
-// deletion of a house manifest handed over states its change application. The version prepared before is superseded.
-func (m *Manifest) Prepare(fresh ManifestContent, deadline Deadline, change *ChangeApplication, by string, at, entered time.Time) ([]string, []string, error) {
+// TakeOver makes an L0 house manifest ours to file (L1) once the capability lets us: while it is open, was never handed
+// over and has no receipt (another files it then; the owner's decision, 十八 2). Answers whether it changed.
+func (m *Manifest) TakeOver(at time.Time) bool {
+	if m.state.Status != ManifestOpen || m.state.Level != L0 || len(m.state.Submissions) > 0 || len(m.state.Receipts) > 0 {
+		return false
+	}
+	m.state.Level = L1
+	m.event(EventManifestTakenOver, at, m.Latest().No, "", nil)
+	return true
+}
+
+// Prepare freezes the draft, given DOC's data now: what changed in DOC since the draft refuses it (ErrSourcesChanged),
+// as do its problems (ErrIncomplete) for a filing. The version prepared before is superseded. Whether a change is late
+// is the hand-over's (the owner's decision, 十八 1).
+func (m *Manifest) Prepare(fresh ManifestContent, by string, at, entered time.Time) ([]string, []string, error) {
 	if err := m.open(); err != nil {
 		return nil, nil, err
 	}
@@ -445,25 +457,13 @@ func (m *Manifest) Prepare(fresh ManifestContent, deadline Deadline, change *Cha
 	if problems := ManifestProblems(v.Content); v.Purpose == PurposeFile && len(problems) > 0 {
 		return nil, problems, ErrIncomplete
 	}
-	late := m.handedOver(PurposeFile) && !deadline.At.IsZero() && at.After(deadline.At)
-	if late {
-		if change == nil || blank(change.Situation) || blank(change.EvidenceRef) || !digest.MatchString(change.EvidenceSHA256) ||
-			utf8.RuneCountInString(change.Situation) > maxText || utf8.RuneCountInString(change.EvidenceRef) > 200 {
-			return nil, nil, ErrChangeApplication
-		}
-		c := ChangeApplication{Situation: strings.TrimSpace(change.Situation), EvidenceRef: strings.TrimSpace(change.EvidenceRef),
-			EvidenceSHA256: change.EvidenceSHA256}
-		v.Change = &c
-	} else {
-		v.Change = nil
-	}
 	for i := range m.state.Versions[:last] {
 		if m.state.Versions[i].Status == VersionPrepared {
 			m.state.Versions[i].Status = VersionSuperseded
 			m.supersededNow = m.state.Versions[i].No
 		}
 	}
-	v.Status, v.SHA256, v.Deadline = VersionPrepared, v.Content.Digest(), Deadline{At: deadline.At.UTC(), Source: deadline.Source}
+	v.Status, v.SHA256 = VersionPrepared, v.Content.Digest()
 	v.PreparedBy, v.PreparedAt, v.PreparedEnteredAt = by, at.UTC(), entered.UTC()
 	m.draftChanged = m.draftChanged || last < m.storedVersions
 	m.event(EventManifestPrepared, at, v.No, "", nil)
@@ -508,19 +508,51 @@ func (m *Manifest) handable(id, by string, at, entered time.Time) error {
 	return nil
 }
 
+// FilingLimit is the time limit of the house manifest's filing: the one its first hand-over that recorded one (neither
+// blocked nor failed) was handed over against, else now's; the house moving to another master does not move it (the
+// review of V2.152, H4; the owner's decision, 十八 1).
+func (m *Manifest) FilingLimit(now Deadline) Deadline {
+	for _, s := range m.state.Submissions {
+		if s.Status != SubmissionBlocked && s.Status != SubmissionFailed && !s.Deadline.At.IsZero() {
+			return s.Deadline
+		}
+	}
+	return now
+}
+
 // HandOver records the latest version, prepared, handed over to the transmitter the capability allows (checked by the
-// caller), with the PDF's digest and the time limit it is handed over against.
-func (m *Manifest) HandOver(id string, t Broker, capability int, pdfSHA256 string, deadline Deadline, by string, at, entered time.Time) error {
+// caller), with the PDF's digest and the time limit in force now. A change or a deletion of a filing handed over, sent
+// after the filing's time limit (at the later of its time and its entry), states its change application (Order 172,
+// article 31; the owner's decision, 十八 1).
+func (m *Manifest) HandOver(id string, t Broker, capability int, pdfSHA256 string, deadline Deadline, change *ChangeApplication, by string, at,
+	entered time.Time) error {
 	if err := m.handable(id, by, at, entered); err != nil {
 		return err
 	}
 	if !digest.MatchString(pdfSHA256) || t.PartyID == "" || !customsCode.MatchString(t.CustomsCode) || capability <= 0 {
 		return fmt.Errorf("%w: a hand-over names the transmitter, the capability version and the PDF's digest", ErrInvalidManifest)
 	}
+	var stated *ChangeApplication
+	if change != nil {
+		c := ChangeApplication{Situation: strings.TrimSpace(change.Situation), EvidenceRef: strings.TrimSpace(change.EvidenceRef),
+			EvidenceSHA256: change.EvidenceSHA256}
+		if c.Situation == "" || c.EvidenceRef == "" || !digest.MatchString(c.EvidenceSHA256) || utf8.RuneCountInString(c.Situation) > maxText ||
+			utf8.RuneCountInString(c.EvidenceRef) > 200 {
+			return ErrChangeApplication
+		}
+		stated = &c
+	}
+	limit, when := m.FilingLimit(deadline), at
+	if entered.After(when) {
+		when = entered
+	}
+	if stated == nil && m.handedOver(PurposeFile) && !limit.At.IsZero() && when.After(limit.At) {
+		return fmt.Errorf("%w (the filing's time limit %s: %s)", ErrChangeApplication, limit.At.UTC().Format(time.RFC3339), limit.Source)
+	}
 	no := m.Latest().No
 	m.state.Submissions = append(m.state.Submissions, ManifestSubmission{Submission: Submission{SubmissionID: id, Version: no, BrokerPartyID: t.PartyID,
 		BrokerCustomsCode: t.CustomsCode, CapabilityVersion: capability, Status: SubmissionSent, PDFSHA256: pdfSHA256, SentBy: by, SentAt: at.UTC(),
-		EnteredAt: entered.UTC()}, Deadline: Deadline{At: deadline.At.UTC(), Source: deadline.Source}})
+		EnteredAt: entered.UTC()}, Deadline: Deadline{At: deadline.At.UTC(), Source: deadline.Source}, Change: stated})
 	m.event(EventManifestSubmitted, at, no, id, nil)
 	return nil
 }
@@ -731,6 +763,18 @@ func (m *Manifest) DisputeReceipt(id, reason, by string, at, entered time.Time) 
 	r.Checks = append(r.Checks, ReceiptCheck{No: len(r.Checks) + 1, Outcome: CheckDisputed, Reason: reason, By: strings.TrimSpace(by), At: at.UTC(),
 		EnteredAt: entered.UTC()})
 	m.event(EventManifestReceiptDisputed, at, 0, r.SubmissionID, r)
+	if r.Kind != ManifestAccepted || r.SubmissionID == "" {
+		return nil
+	}
+	// an acceptance disputed: a return of the hand-over that counts, no longer older than an acceptance, returns it (as
+	// V2.150's clearance decides again; the review of V2.152, H2)
+	for _, e := range slices.Clone(m.state.Receipts) {
+		if e.SubmissionID == r.SubmissionID && e.Kind == ManifestReturned && e.Counts() {
+			if err := m.settle(e, by, at, entered); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -770,7 +814,8 @@ func (m *Manifest) settle(r CustomsReceipt, by string, at, entered time.Time) er
 		s.Status = SubmissionReturned
 		m.changedSub(i)
 		m.event(EventManifestOutcome, at, s.Version, s.SubmissionID, nil)
-	case r.Kind == ManifestDeleted && (m.state.Level == L0 || i >= 0 && m.state.Versions[m.state.Submissions[i].Version-1].Purpose == PurposeDelete):
+	case r.Kind == ManifestDeleted && m.state.Status == ManifestOpen &&
+		(m.state.Level == L0 || i >= 0 && m.state.Versions[m.state.Submissions[i].Version-1].Purpose == PurposeDelete):
 		m.state.Status, m.state.EndReason, m.ended = ManifestEnded, "deleted by customs: receipt "+r.ReceiptID, true
 		m.event(EventManifestEnded, at, m.Latest().No, r.SubmissionID, &r)
 	}

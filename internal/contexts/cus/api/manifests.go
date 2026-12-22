@@ -50,14 +50,13 @@ type ReconcileHouseManifests struct {
 }
 
 // PrepareHouseManifest freezes the draft against DOC's data now (CUS_SOURCES_CHANGED when it changed) and its problems
-// (CUS_DECLARATION_INCOMPLETE), with the change application a change or a deletion after the time limit states.
+// (CUS_DECLARATION_INCOMPLETE).
 type PrepareHouseManifest struct {
 	CommandID        string
 	TenantID         string
 	ActorID          string
 	ManifestID       string
 	ExpectedRevision int64
-	Change           *ChangeApplication `json:",omitzero"`
 	OccurredAt       time.Time
 }
 
@@ -70,6 +69,9 @@ type ChangeApplication struct {
 
 // HandOverHouseManifest records the latest version handed over to a transmitter the house manifest capability lists
 // (then and now), with the PDF's digest and the time limit; refused and recorded BLOCKED otherwise (CUS_FILING_BLOCKED).
+// A change or a deletion of a filing handed over, sent after the filing's time limit (the one its first hand-over
+// recorded; at the later of OccurredAt and its entry), states its change application (CUS_CHANGE_APPLICATION_REQUIRED;
+// the owner's decision, 十八 1).
 type HandOverHouseManifest struct {
 	CommandID          string
 	TenantID           string
@@ -78,6 +80,7 @@ type HandOverHouseManifest struct {
 	ExpectedRevision   int64
 	SubmissionID       string
 	TransmitterPartyID string
+	Change             *ChangeApplication `json:",omitzero"`
 	OccurredAt         time.Time
 }
 
@@ -182,20 +185,17 @@ type ManifestContent struct {
 
 // ManifestVersion is a version of a house manifest.
 type ManifestVersion struct {
-	Version        int
-	Purpose        string
-	Status         string
-	Content        ManifestContent
-	Problems       []string           `json:",omitzero"`
-	SHA256         string             `json:",omitzero"`
-	Reason         string             `json:",omitzero"`
-	DeadlineAt     time.Time          `json:",omitzero"`
-	DeadlineSource string             `json:",omitzero"`
-	Change         *ChangeApplication `json:",omitzero"`
-	DraftedBy      string
-	DraftedAt      time.Time
-	PreparedBy     string    `json:",omitzero"`
-	PreparedAt     time.Time `json:",omitzero"`
+	Version    int
+	Purpose    string
+	Status     string
+	Content    ManifestContent
+	Problems   []string `json:",omitzero"`
+	SHA256     string   `json:",omitzero"`
+	Reason     string   `json:",omitzero"`
+	DraftedBy  string
+	DraftedAt  time.Time
+	PreparedBy string    `json:",omitzero"`
+	PreparedAt time.Time `json:",omitzero"`
 }
 
 // ManifestHandOver is a hand-over of a house manifest version to a transmitter.
@@ -206,10 +206,11 @@ type ManifestHandOver struct {
 	TransmitterCode    string `json:",omitzero"`
 	CapabilityVersion  int    `json:",omitzero"`
 	Status             string
-	PDFSHA256          string    `json:"pdf_sha256,omitzero"`
-	BlockReason        string    `json:",omitzero"`
-	DeadlineAt         time.Time `json:",omitzero"`
-	DeadlineSource     string    `json:",omitzero"`
+	PDFSHA256          string             `json:"pdf_sha256,omitzero"`
+	BlockReason        string             `json:",omitzero"`
+	DeadlineAt         time.Time          `json:",omitzero"`
+	DeadlineSource     string             `json:",omitzero"`
+	Change             *ChangeApplication `json:",omitzero"`
 	SentBy             string
 	SentAt             time.Time
 	Outcomes           []HandOverOutcome

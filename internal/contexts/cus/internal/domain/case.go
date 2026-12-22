@@ -133,6 +133,7 @@ type Event struct {
 	Outcome         string
 	ReceiptID       string // a receipt's events (V2.150); a release evidence version's: Version is the evidence's version
 	ReceiptKind     string
+	ManifestID      string // a house manifest's events (V2.152): Version is the manifest version
 }
 
 // CapabilityEvent is the event of a capability version.

@@ -158,9 +158,10 @@ func (s *CUSSources) manifestParty(ctx context.Context, tenant string, p docapi.
 	return out, nil
 }
 
-// ManifestDeadline answers a sea manifest's time limit: the earliest CY cut-off on the first legs of the confirmed
-// bookings allocated to the shipment's consolidation, else their earliest departure, less 24 hours; so that with several
-// bookings the limit is never later than the house's own. None by air (V2.153) or with no booking.
+// ManifestDeadline answers a sea manifest's time limit: on the first leg of each line of the confirmed bookings allocated
+// to the shipment's consolidation, the CY cut-off, else the departure; the earliest of them less 24 hours, so that with
+// several bookings the limit is never later than the house's own (the review of V2.152, L10). None by air (V2.153) or
+// with no booking.
 func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mode string) (time.Time, string, error) {
 	if mode != "SEA" || s.manifests == nil || s.manifests.phy == nil || s.manifests.book == nil {
 		return time.Time{}, "", nil
@@ -177,31 +178,27 @@ func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mod
 		return time.Time{}, "", err
 	}
 	const rule = "less 24 hours (Order 172 article 21, a third party's copy, to be checked)"
-	var cutOff, etd time.Time
-	var cutOffSource, etdSource string
+	var earliest time.Time
+	var source string
 	for _, b := range bookings {
 		for _, l := range b.Capacity.Lines {
 			if len(l.Legs) == 0 {
 				continue
 			}
 			leg := l.Legs[0]
+			at, what := leg.ETD, "ETD (no CY cut-off)"
 			for _, co := range leg.CutOffs {
-				if co.Kind == manifestCutOff && !co.At.IsZero() && (cutOff.IsZero() || co.At.Before(cutOff)) {
-					cutOff, cutOffSource = co.At, fmt.Sprintf("booking %s line %d leg 1 %s %s, %s", b.BookingID, l.Line, manifestCutOff,
-						co.At.UTC().Format(time.RFC3339), rule)
+				if co.Kind == manifestCutOff && !co.At.IsZero() && (what != manifestCutOff || co.At.Before(at)) {
+					at, what = co.At, manifestCutOff
 				}
 			}
-			if !leg.ETD.IsZero() && (etd.IsZero() || leg.ETD.Before(etd)) {
-				etd, etdSource = leg.ETD, fmt.Sprintf("booking %s line %d leg 1 ETD %s (no CY cut-off), %s", b.BookingID, l.Line,
-					leg.ETD.UTC().Format(time.RFC3339), rule)
+			if !at.IsZero() && (earliest.IsZero() || at.Before(earliest)) {
+				earliest, source = at, fmt.Sprintf("booking %s line %d leg 1 %s %s, %s", b.BookingID, l.Line, what, at.UTC().Format(time.RFC3339), rule)
 			}
 		}
 	}
-	switch {
-	case !cutOff.IsZero():
-		return cutOff.Add(-24 * time.Hour).UTC(), cutOffSource, nil
-	case !etd.IsZero():
-		return etd.Add(-24 * time.Hour).UTC(), etdSource, nil
+	if earliest.IsZero() {
+		return time.Time{}, "", nil
 	}
-	return time.Time{}, "", nil
+	return earliest.Add(-24 * time.Hour).UTC(), source, nil
 }

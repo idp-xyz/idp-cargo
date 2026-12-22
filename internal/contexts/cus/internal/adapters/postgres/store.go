@@ -515,15 +515,18 @@ func (o Outbox) EnqueueCUSEvent(ctx context.Context, e cus.Event) error {
 // share the capability's.
 func CUSEnvelope(commandID string, e cus.Event, recordedAt time.Time) (eventing.Envelope, error) {
 	subject := "case:" + e.CaseID
-	if e.CaseID == "" {
+	switch {
+	case e.ManifestID != "": // a house manifest's (V2.152)
+		subject = "manifest:" + e.ManifestID
+	case e.CaseID == "":
 		subject = "capability:" + e.LegalEntityID + "/" + string(e.Kind)
 	}
 	digest := sha256.Sum256([]byte(commandID + "\x00" + e.Type + "\x00" + e.TenantID + "\x00" + subject + "\x00" + strconv.Itoa(e.Version) + "\x00" +
 		e.DocumentID + "\x00" + strconv.Itoa(e.DocumentVersion) + "\x00" + e.DeclarationID + "\x00" + e.SubmissionID + "\x00" + e.Outcome + "\x00" +
-		e.ReceiptID + "\x00" + e.ReceiptKind))
+		e.ReceiptID + "\x00" + e.ReceiptKind + "\x00" + e.ManifestID))
 	payload, err := json.Marshal(api.EventPayload{TenantID: e.TenantID, LegalEntityID: e.LegalEntityID, FilingKind: string(e.Kind), Version: e.Version,
 		CaseID: e.CaseID, ShipmentID: e.ShipmentID, DocumentID: e.DocumentID, DocumentVersion: e.DocumentVersion, DeclarationID: e.DeclarationID,
-		SubmissionID: e.SubmissionID, Outcome: e.Outcome, ReceiptID: e.ReceiptID, ReceiptKind: e.ReceiptKind})
+		SubmissionID: e.SubmissionID, Outcome: e.Outcome, ReceiptID: e.ReceiptID, ReceiptKind: e.ReceiptKind, ManifestID: e.ManifestID})
 	if err != nil {
 		return eventing.Envelope{}, err
 	}

@@ -38,9 +38,6 @@ func (Renderer) RenderManifest(m cus.ManifestState, no int) ([]byte, string, err
 	if v.Reason != "" {
 		r.wrap("原因 Reason: " + v.Reason)
 	}
-	if v.Change != nil {
-		r.wrap("变更申请 Change application (Order 172 art. 31): " + v.Change.Situation + "；凭证 " + v.Change.EvidenceRef)
-	}
 	r.line(size, fmt.Sprintf("分单 House document %s 第 %d 版", c.Document.DocumentID, c.Document.Version))
 	r.gap()
 	party := func(label string, p cus.ManifestParty) {

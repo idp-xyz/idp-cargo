@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -154,15 +155,18 @@ func TestHouseManifestsV2152(t *testing.T) {
 		}
 		return x
 	}
-	prepare := func(command, id string, change *cusapi.ChangeApplication) error {
+	prepare := func(command, id string) error {
 		_, err := m.PrepareHouseManifest(ctx, cusapi.PrepareHouseManifest{CommandID: command, TenantID: tenant, ActorID: "docs-2", ManifestID: id,
-			ExpectedRevision: get(id).Revision, Change: change, OccurredAt: now()})
+			ExpectedRevision: get(id).Revision, OccurredAt: now()})
+		return err
+	}
+	handOverWith := func(command, id, submission, transmitter string, change *cusapi.ChangeApplication) error {
+		_, err := m.HandOverHouseManifest(ctx, cusapi.HandOverHouseManifest{CommandID: command, TenantID: tenant, ActorID: "docs-1", ManifestID: id,
+			ExpectedRevision: get(id).Revision, SubmissionID: submission, TransmitterPartyID: transmitter, Change: change, OccurredAt: now()})
 		return err
 	}
 	handOver := func(command, id, submission, transmitter string) error {
-		_, err := m.HandOverHouseManifest(ctx, cusapi.HandOverHouseManifest{CommandID: command, TenantID: tenant, ActorID: "docs-1", ManifestID: id,
-			ExpectedRevision: get(id).Revision, SubmissionID: submission, TransmitterPartyID: transmitter, OccurredAt: now()})
-		return err
+		return handOverWith(command, id, submission, transmitter, nil)
 	}
 	receipt := func(command, id, submission, kind, house string) (cusapi.ManifestResult, error) {
 		r := cusapi.RecordManifestReceipt{CommandID: command, TenantID: tenant, ActorID: "docs-1", ManifestID: id, ReceiptID: "R-" + command,
@@ -180,7 +184,7 @@ func TestHouseManifestsV2152(t *testing.T) {
 		t.Fatalf("a house bill not approved: %+v", r)
 	}
 	w.docs.set("HBL-1", houseFacts("HBL-1", 1, "MB-1", 6))
-	w.docs.limit(now().Add(time.Hour))
+	w.docs.limit(now().Add(-time.Hour)) // the filing late already: no change application for the first filing
 	r := reconcile("rec-1", "HBL-1")
 	if len(r.Manifests) != 1 {
 		t.Fatalf("opened: %+v", r)
@@ -199,7 +203,7 @@ func TestHouseManifestsV2152(t *testing.T) {
 		t.Fatalf("the to-do: %d %v", len(todo), err)
 	}
 	// prepared and handed over; a second hand-over waits; filed by customs' acceptance
-	if err = prepare("prep-1", id, nil); err != nil {
+	if err = prepare("prep-1", id); err != nil {
 		t.Fatal(err)
 	}
 	if err = handOver("hand-1", id, "HMS-1", "trans-1"); err != nil {
@@ -224,27 +228,31 @@ func TestHouseManifestsV2152(t *testing.T) {
 		ExpectedRevision: x.Revision, Outcome: cusapi.OutcomeFailed, EvidenceRef: "x", Reason: "x", OccurredAt: now()}); !refused(err, "CUS_ANSWERED_BY_CUSTOMS") {
 		t.Fatalf("a hand-over customs answered failed: %v", err)
 	}
-	// DOC amends the house bill after the time limit: the next version, prepared with its change application
+	// DOC amends the house bill after the time limit: the next version prepared, and handed over with its change
+	// application (the owner's decision, 十八 1), the filing's limit kept though the house's limit is later now
 	w.docs.set("HBL-1", houseFacts("HBL-1", 2, "MB-1", 7))
-	w.docs.limit(now().Add(-time.Hour))
+	w.docs.limit(now().Add(48 * time.Hour))
 	reconcile("rec-2", "HBL-1")
 	if x = get(id); len(x.Versions) != 2 || x.Versions[1].Status != "DRAFT" || x.Versions[1].Content.Packs != 7 || !strings.Contains(x.Versions[1].Reason, "version 2") {
 		t.Fatalf("the next version: %+v", x.Versions)
 	}
-	if err = prepare("prep-2-late", id, nil); !refused(err, "CUS_CHANGE_APPLICATION_REQUIRED") {
-		t.Fatalf("a change after the limit without its application: %v", err)
-	}
-	app := &cusapi.ChangeApplication{Situation: "第 31 条：件数更正", EvidenceRef: "变更申请表.pdf", EvidenceSHA256: strings.Repeat("ab", 32)}
-	if err = prepare("prep-2", id, app); err != nil {
+	if err = prepare("prep-2", id); err != nil {
 		t.Fatal(err)
 	}
+	if err = handOver("hand-2-late", id, "HMS-L", "trans-1"); !refused(err, "CUS_CHANGE_APPLICATION_REQUIRED") {
+		t.Fatalf("a change after the filing's limit without its application: %v", err)
+	}
+	app := &cusapi.ChangeApplication{Situation: "第 31 条：件数更正", EvidenceRef: "变更申请表.pdf", EvidenceSHA256: strings.Repeat("ab", 32)}
 	w.docs.set("HBL-1", houseFacts("HBL-1", 3, "MB-1", 8))
-	if err = handOver("hand-stale", id, "HMS-S", "trans-1"); !refused(err, "CUS_SOURCES_CHANGED") {
+	if err = handOverWith("hand-stale", id, "HMS-S", "trans-1", app); !refused(err, "CUS_SOURCES_CHANGED") {
 		t.Fatalf("handed over against DOC's old data: %v", err)
 	}
 	w.docs.set("HBL-1", houseFacts("HBL-1", 2, "MB-1", 7))
-	if err = handOver("hand-2", id, "HMS-2", "trans-1"); err != nil {
+	if err = handOverWith("hand-2", id, "HMS-2", "trans-1", app); err != nil {
 		t.Fatal(err)
+	}
+	if x = get(id); x.HandOvers[1].Change == nil || x.HandOvers[1].Change.Situation != app.Situation || !x.HandOvers[1].DeadlineAt.After(now()) {
+		t.Fatalf("the hand-over with its application: %+v", x.HandOvers[1])
 	}
 	if _, err = receipt("ret-2", id, "HMS-2", cusapi.ManifestReceiptReturned, "HB-HBL-1"); err != nil {
 		t.Fatal(err)
@@ -252,20 +260,31 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if x = get(id); x.FilingStatus != cusapi.ManifestReturned || x.HandOvers[1].Status != cusapi.SubmissionReturned {
 		t.Fatalf("returned: %+v", x.HandOvers)
 	}
-	if err = handOver("hand-again", id, "HMS-A", "trans-1"); !refused(err, "CUS_VERSION_RETURNED") {
+	if err = handOverWith("hand-again", id, "HMS-A", "trans-1", app); !refused(err, "CUS_VERSION_RETURNED") {
 		t.Fatalf("the returned version again: %v", err)
 	}
-	// the house bill cancelled: a deletion drafted, prepared, handed over; customs deletes it: ended
+	// DOC refreshes the house bill back to a draft: no version approved, not cancelled: the manifest is left alone (H3)
+	w.docs.set("HBL-1", cusapi.HouseDocumentManifestFacts{DocumentID: "HBL-1", DocumentKind: "HBL", Mode: "SEA", ShipmentID: "SH-1", LegalEntityID: "LE"})
+	if r := reconcile("rec-draft", "HBL-1"); len(r.Manifests) != 0 {
+		t.Fatalf("a house bill back to a draft changed its manifest: %+v", r)
+	}
+	if x = get(id); x.Status != cusapi.ManifestOpen || len(x.Versions) != 2 {
+		t.Fatalf("left alone: %s, %d versions", x.Status, len(x.Versions))
+	}
+	// the house bill cancelled: a deletion drafted, prepared, handed over with its application; customs deletes it: ended
 	w.docs.set("HBL-1", cusapi.HouseDocumentManifestFacts{DocumentID: "HBL-1", Version: 2, DocumentKind: "HBL", Mode: "SEA", ShipmentID: "SH-1", LegalEntityID: "LE",
 		Cancelled: true})
 	reconcile("rec-3", "HBL-1")
 	if x = get(id); x.Versions[2].Purpose != cusapi.ManifestPurposeDelete {
 		t.Fatalf("the deletion drafted: %+v", x.Versions[2])
 	}
-	if err = prepare("prep-3", id, app); err != nil {
+	if err = prepare("prep-3", id); err != nil {
 		t.Fatal(err)
 	}
-	if err = handOver("hand-3", id, "HMS-3", "trans-1"); err != nil {
+	if err = handOver("hand-3-late", id, "HMS-3", "trans-1"); !refused(err, "CUS_CHANGE_APPLICATION_REQUIRED") {
+		t.Fatalf("a deletion after the filing's limit without its application: %v", err)
+	}
+	if err = handOverWith("hand-3", id, "HMS-3", "trans-1", app); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = receipt("del-3", id, "HMS-3", cusapi.ManifestReceiptDeleted, "HB-HBL-1"); err != nil {
@@ -286,7 +305,7 @@ func TestHouseManifestsV2152(t *testing.T) {
 	w.docs.set("HBL-3", houseFacts("HBL-3", 1, "MB-1", 3))
 	w.docs.limit(time.Time{})
 	id3 := reconcile("rec-6", "HBL-3").Manifests[0]
-	if err = prepare("prep-6", id3, nil); err != nil {
+	if err = prepare("prep-6", id3); err != nil {
 		t.Fatal(err)
 	}
 	if err = handOver("hand-blocked", id3, "HMS-B", "broker-1"); !refused(err, "CUS_FILING_BLOCKED") {
@@ -349,14 +368,35 @@ func TestHouseManifestsV2152(t *testing.T) {
 	raw("a version prepared without its digest", "23514 manifest_version_prepared", open, first,
 		`UPDATE cargo_cus.manifest_version SET status='PREPARED', prepared_by='x', prepared_at=now(), prepared_entered_at=now() WHERE tenant_id=$1 AND manifest_id='HM-X'`)
 	raw("a prepared version changed", "23514 manifest_version_frozen", `UPDATE cargo_cus.manifest_version SET content='{"x":1}' WHERE tenant_id=$1 AND manifest_id='$ID3'`)
-	raw("a change application half stated", "23514 manifest_version_change", open, first,
-		`UPDATE cargo_cus.manifest_version SET status='PREPARED', sha256='`+sha+`', prepared_by='x', prepared_at=now(), prepared_entered_at=now(),
-         change_situation='x' WHERE tenant_id=$1 AND manifest_id='HM-X'`)
-	raw("a change after the limit without its application", "23514 manifest_version_change_application", open, first, prepared,
+	// the review of V2.152: what the hand-over states, the first version, the level, a version returned, an end
+	filed := []string{open, first, prepared, ms + `($1,'HMS-X','HM-X',1,'trans-1','3101980002',1,'SENT','` + sha + `',NULL,now() - interval '1 hour','x','x',now(),now())`,
+		mr + `($1,'R-X','HM-X','HMS-X','ACCEPTED','TRANSMITTER','m-x',now(),'HB','x','` + sha + `',NULL,'x',now(),now())`,
+		mc + `($1,'R-X',1,'VERIFIED',NULL,'x',now(),now())`,
+		mv + `($1,'HM-X',2,'FILE','DRAFT','{}','x','x',now(),now())`,
+		`UPDATE cargo_cus.manifest_version SET status='SUPERSEDED' WHERE tenant_id=$1 AND manifest_id='HM-X' AND version=1`,
+		`UPDATE cargo_cus.manifest_version SET status='PREPARED', sha256='` + sha + `', prepared_by='x', prepared_at=now(), prepared_entered_at=now()
+         WHERE tenant_id=$1 AND manifest_id='HM-X' AND version=2`}
+	const withChange = `INSERT INTO cargo_cus.manifest_submission (tenant_id,submission_id,manifest_id,version,transmitter_party_id,transmitter_code,capability_version,
+        status,pdf_sha256,deadline_at,deadline_source,change_situation,change_evidence_reference,change_evidence_sha256,sent_by,sent_at,entered_at) VALUES `
+	raw("a change after the filing's limit without its application", "23514 manifest_submission_change_application", append(slices.Clone(filed),
+		ms+`($1,'HMS-Y','HM-X',2,'trans-1','3101980002',1,'SENT','`+sha+`',NULL,now() + interval '2 days','x','x',now(),now())`)...)
+	raw("a change application half stated", "23514 manifest_submission_change", append(slices.Clone(filed),
+		withChange+`($1,'HMS-Y','HM-X',2,'trans-1','3101980002',1,'SENT','`+sha+`',NULL,NULL,'第 31 条',NULL,NULL,'x',now(),now())`)...)
+	raw("the first version made a deletion", "23514 manifest_version_first_files", open, first,
+		`UPDATE cargo_cus.manifest_version SET purpose='DELETE' WHERE tenant_id=$1 AND manifest_id='HM-X' AND version=1`)
+	raw("an L0 manifest with a receipt made ours", "23514 house_manifest_change", hm+`($1,'HM-X','DOC-X','MB-X','SH-X','LE','L0','OPEN','x',now(),now(),now())`, first,
+		mr+`($1,'R-X','HM-X',NULL,'ACCEPTED','TRANSMITTER','m-x',now(),'HB','x','`+sha+`',NULL,'x',now(),now())`,
+		`UPDATE cargo_cus.house_manifest SET level='L1', revision=revision+1 WHERE tenant_id=$1 AND manifest_id='HM-X'`)
+	raw("a version whose return counts sent again before its outcome", "23514 manifest_submission_of_version", open, first, prepared,
 		ms+`($1,'HMS-X','HM-X',1,'trans-1','3101980002',1,'SENT','`+sha+`',NULL,NULL,NULL,'x',now(),now())`,
-		mv+`($1,'HM-X',2,'FILE','DRAFT','{}','x','x',now(),now())`,
-		`UPDATE cargo_cus.manifest_version SET status='PREPARED', sha256='`+sha+`', prepared_by='x', prepared_at=now(), prepared_entered_at=now(),
-         deadline_at=now() - interval '1 hour', deadline_source='x' WHERE tenant_id=$1 AND manifest_id='HM-X' AND version=2`)
+		mr+`($1,'R-X','HM-X','HMS-X','RETURNED','TRANSMITTER','m-x',now(),'HB','x','`+sha+`','收货人代码有误','x',now(),now())`,
+		mc+`($1,'R-X',1,'VERIFIED',NULL,'x',now(),now())`,
+		ms+`($1,'HMS-Y','HM-X',1,'trans-1','3101980002',1,'SENT','`+sha+`',NULL,NULL,NULL,'x',now(),now())`)
+	raw("ended by customs' deletion of a filing", "23514 house_manifest_ended", open, first, prepared,
+		ms+`($1,'HMS-X','HM-X',1,'trans-1','3101980002',1,'SENT','`+sha+`',NULL,NULL,NULL,'x',now(),now())`,
+		mr+`($1,'R-X','HM-X','HMS-X','DELETED','TRANSMITTER','m-x',now(),'HB','x','`+sha+`',NULL,'x',now(),now())`,
+		mc+`($1,'R-X',1,'VERIFIED',NULL,'x',now(),now())`,
+		`UPDATE cargo_cus.house_manifest SET status='ENDED', end_reason='deleted by customs: receipt R-X', revision=revision+1 WHERE tenant_id=$1 AND manifest_id='HM-X'`)
 	raw("a prepared version superseded with none later", "23514 manifest_versions_ordered",
 		`UPDATE cargo_cus.manifest_version SET status='SUPERSEDED' WHERE tenant_id=$1 AND manifest_id='$ID3'`)
 	raw("a hand-over of a draft", "23514 manifest_submission_of_version", open, first,
@@ -489,5 +529,44 @@ func TestHouseManifestRacesV2152(t *testing.T) {
 	x, err := m.GetHouseManifest(ctx, cusapi.GetHouseManifest{TenantID: tenant, ManifestID: id})
 	if handed != 1 || err != nil || len(x.HandOvers) != 1 {
 		t.Fatalf("%d handed over: %+v %v", handed, x.HandOvers, err)
+	}
+}
+
+// The owner's decision (十八 2): a house manifest opened while the house manifest capability was L0 becomes ours when
+// the house document is reconciled after the capability gives L1, and waits for the documents staff.
+func TestHouseManifestTakenOverV2152(t *testing.T) {
+	w := newManifestWorld(t)
+	ctx, tenant, m := w.ctx, w.tenant, w.cus
+	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
+	if _, err := m.RecordFilingCapability(ctx, cusapi.RecordFilingCapability{CommandID: "cap-l0", TenantID: tenant, ActorID: "admin-1", LegalEntityID: "LE",
+		FilingKind: cusapi.KindHouseManifest, Level: cusapi.LevelL0, Reason: "the transmitter's agreement lapsed"}); err != nil {
+		t.Fatal(err)
+	}
+	w.docs.set("HBL-T", houseFacts("HBL-T", 1, "MB-T", 4))
+	r, err := m.ReconcileHouseManifests(ctx, cusapi.ReconcileHouseManifests{CommandID: "rec-1", TenantID: tenant, ActorID: "worker", DocumentID: "HBL-T",
+		OccurredAt: time.Now().UTC()})
+	if err != nil || len(r.Manifests) != 1 {
+		t.Fatalf("opened: %+v %v", r, err)
+	}
+	id := r.Manifests[0]
+	if x, _ := m.GetHouseManifest(ctx, cusapi.GetHouseManifest{TenantID: tenant, ManifestID: id}); x.Level != cusapi.LevelL0 || x.NeedsUpdate {
+		t.Fatalf("L0: %+v", x)
+	}
+	if _, err = m.RecordFilingCapability(ctx, cusapi.RecordFilingCapability{CommandID: "cap-l1", TenantID: tenant, ActorID: "admin-1", LegalEntityID: "LE",
+		FilingKind: cusapi.KindHouseManifest, Level: cusapi.LevelL1, Reason: "the agreement renewed",
+		Brokers: []cusapi.CapabilityBroker{{PartyID: "trans-1", ValidFrom: at, EvidenceRef: "舱单传输人备案"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = m.ReconcileHouseManifests(ctx, cusapi.ReconcileHouseManifests{CommandID: "rec-2", TenantID: tenant, ActorID: "worker", DocumentID: "HBL-T",
+		OccurredAt: time.Now().UTC()}); err != nil || len(r.Manifests) != 1 {
+		t.Fatalf("taken over: %+v %v", r, err)
+	}
+	x, err := m.GetHouseManifest(ctx, cusapi.GetHouseManifest{TenantID: tenant, ManifestID: id})
+	if err != nil || x.Level != cusapi.LevelL1 || !x.NeedsUpdate {
+		t.Fatalf("ours to file: %+v %v", x, err)
+	}
+	todo, err := m.ListHouseManifestsToUpdate(ctx, cusapi.ListHouseManifestsToUpdate{TenantID: tenant})
+	if err != nil || len(todo) != 1 || todo[0].ManifestID != id {
+		t.Fatalf("the to-do: %d %v", len(todo), err)
 	}
 }
