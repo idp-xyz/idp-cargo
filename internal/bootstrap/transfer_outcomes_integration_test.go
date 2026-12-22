@@ -46,7 +46,9 @@ func TestORGSettlesTheReservationsV2159(t *testing.T) {
 	fake := &settled{doc: map[string]string{"D-SENT": docapi.DispatchSent, "D-PREP": docapi.DispatchPrepared}}
 	w.subscriptions = []subscription{subscribeTransferOutcomes(fake, m.org, func() time.Time { return w.now() })}
 	w.dispatches = fake
-	if err = w.subscribe(context.Background(), dispatchEvent("E-SENT", docapi.DocumentDispatched, "D-SENT")); err != nil {
+	sent := dispatchEvent("E-SENT", docapi.DocumentDispatched, "D-SENT")
+	sent.Scope = tenant
+	if err = w.subscribe(context.Background(), sent); err != nil {
 		t.Fatal(err)
 	}
 	var rows []string

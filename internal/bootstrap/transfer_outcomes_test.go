@@ -95,3 +95,48 @@ func TestTheJobExpiresReservationsLeftUnsent(t *testing.T) {
 		t.Fatalf("recorded %v, want %v (not the one FAILED already)", s.got, want)
 	}
 }
+
+// followUp fakes DOC's dispatches of unknown outcome.
+type followUp struct {
+	found  []docapi.DocumentDispatch
+	before time.Time
+}
+
+func (f *followUp) ListDispatchesOutcomeUnknown(_ context.Context, q docapi.ListDispatchesOutcomeUnknown) ([]docapi.DocumentDispatch, error) {
+	f.before = q.Before
+	return f.found, nil
+}
+
+// 七 3: a dispatch whose outcome has not been known for 7 days is the documents team's to-do, on the tenant-wide list of
+// a person who reads DOC, with where to record what came of it.
+func TestADispatchOfUnknownOutcomeIsTheDocumentsTeamsToDo(t *testing.T) {
+	at := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	f := &followUp{found: []docapi.DocumentDispatch{{DispatchID: "DSP-1", DocumentID: "DOC-1", Channel: docapi.ChannelEmailPDF,
+		Recipient: docapi.Recipient{Role: docapi.RecipientDestinationAgent}, Outcomes: []docapi.DispatchOutcome{{No: 1, Outcome: "UNKNOWN", RecordedAt: at}}}}}
+	w := (&benchWorld{}).bench(t).WithDispatches(f)
+	now := time.Now()
+	list := func(ctx context.Context, q ListToDos) []ToDo {
+		t.Helper()
+		l, err := w.ListToDos(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []ToDo
+		for _, x := range l.Items {
+			if x.Kind == ToDoDispatchUnknown {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	got := list(benchAs("docs-1", "doc:Read"), ListToDos{TenantID: "T", ActorID: "docs-1"})
+	if len(got) != 1 || got[0].Role != RoleDocs || got[0].Subject != "DSP-1" || got[0].Where != "GET /v1/dispatches/DSP-1" || !got[0].Since.Equal(at) {
+		t.Fatalf("the documents team's to-do: %+v", got)
+	}
+	if d := f.before.Sub(now.Add(-7 * 24 * time.Hour)); d < 0 || d > time.Minute {
+		t.Fatalf("listed those not known since %v", f.before)
+	}
+	if got = list(benchAs("ops-1", "ful:Read", "phy:Read"), ListToDos{TenantID: "T", ActorID: "ops-1"}); len(got) != 0 {
+		t.Fatalf("someone who does not read DOC: %+v", got)
+	}
+}
