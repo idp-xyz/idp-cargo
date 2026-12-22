@@ -148,8 +148,9 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	// the subscriptions (V2.158): a context follows another's events
 	now := func() time.Time { return w.now() } // the worker's clock as it is set
 	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, now), subscribeHouseFacts(c.ful, c.air, c.sea, now), subscribeDraftRefresh(c.air, c.sea, c.doc, now),
-		subscribeTransferOutcomes(c.doc, c.org, now), // V2.159
-		subscribePostings(c.fin, now)}                // V2.163
+		subscribeTransferOutcomes(c.doc, c.org, now),        // V2.159
+		subscribePostings(c.fin, now),                       // V2.163
+		subscribeFapiao(c.fin, StubEInvoice{Now: now}, now)} // V2.165: the stub until the provider is chosen (十三 2)
 	return w, nil
 }
 
@@ -169,7 +170,8 @@ func (w *CaseWorker) as(ctx context.Context, tenant string) context.Context {
 			"org:" + orgapi.ActionRecordContactTransferOutcome, // V2.159: by name only
 			"fin:" + finapi.ActionRecordRevenueRecognition,     // V2.162: by name only
 			"fin:Read", "fin:" + finapi.ActionGeneratePostingInstructions, "fin:" + finapi.ActionSendPostingInstruction, // V2.163: by name only
-			"fin:" + finapi.ActionAnswerPostingInstruction}})
+			"fin:" + finapi.ActionAnswerPostingInstruction,
+			"fin:" + finapi.ActionRequestFapiao, "fin:" + finapi.ActionRecordFapiaoIssued, "fin:" + finapi.ActionRecordFapiaoFailed}}) // V2.165
 }
 
 // payload holds the ids an event's payload may name.

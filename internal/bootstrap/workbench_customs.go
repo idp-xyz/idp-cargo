@@ -278,6 +278,7 @@ var subscriberDesks = []struct {
 	{"doc.draft", RoleDocs, func(r *reading) bool { return r.reads("DOC") }},
 	{"org.transfer-outcome", RoleDocs, func(r *reading) bool { return r.reads("DOC") }}, // V2.159
 	{"fin.posting", RoleFinance, func(r *reading) bool { return r.reads("FIN") }},       // V2.163
+	{"fin.fapiao", RoleFinance, func(r *reading) bool { return r.reads("FIN") }},        // V2.165
 }
 
 // reads reports whether the person reads a module, without noting it omitted: a failed subscription of a module the
