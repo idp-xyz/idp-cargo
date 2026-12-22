@@ -345,6 +345,10 @@ func noLongerFound(kind, scopeKind, scopeID string) string {
 		return "the hold is no longer customs' word that counts: its receipt disputed, or the customs case gone"
 	case evt.CaseDeclarationRejected:
 		return "the rejection no longer counts, or the declaration or its customs case is gone"
+	case evt.CaseManifestReturned: // V2.153
+		return "the return no longer counts, or the house manifest is gone"
+	case evt.CaseManifestDeadline:
+		return "the house manifest is gone, or its time limit no longer applies"
 	}
 	return fmt.Sprintf("no longer found in %s %s", strings.ToLower(scopeKind), scopeID)
 }

@@ -37,7 +37,7 @@ func TestEvtSettingsAndHandlingLimitsOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	settings, err := f.module.GetEvtSettings(ctx, api.GetEvtSettings{TenantID: f.tenant})
-	if err != nil || settings.Version != 0 || len(settings.Items) != 27 {
+	if err != nil || settings.Version != 0 || len(settings.Items) != 31 {
 		t.Fatalf("the defaults: %+v %v", settings, err)
 	}
 	for _, it := range settings.Items { // nothing preset: every item is "not set"
@@ -91,7 +91,7 @@ func TestEvtSettingsAndHandlingLimitsOnPostgres(t *testing.T) {
 		}
 	}
 	catalogue, err := f.module.GetEvtSettingsCatalogue(ctx, api.GetEvtSettingsCatalogue{TenantID: f.tenant})
-	if err != nil || len(catalogue.Items) != 27 || catalogue.Items[0].Default != api.SettingNotChecked || catalogue.Items[0].Values[0].ParamUnit != "minutes" ||
+	if err != nil || len(catalogue.Items) != 31 || catalogue.Items[0].Default != api.SettingNotChecked || catalogue.Items[0].Values[0].ParamUnit != "minutes" ||
 		catalogue.Items[0].Values[0].ParamMax != 43_200 || catalogue.Items[0].DefaultParam != nil {
 		t.Fatalf("the catalogue: %+v %v", catalogue, err)
 	}
@@ -229,6 +229,15 @@ func TestEvtSettingsDatabaseRules(t *testing.T) {
 			"SET CONSTRAINTS cargo_evt.settings_change_entries IMMEDIATE", entry("R1", 3, "TENANT", limit, "WITHIN", "100")}, "23514 settings_change_entries"},
 		"a cancellation of a change set in force": {[]string{`INSERT INTO cargo_evt.settings_cancellation (tenant_id,change_id,cancelled_by,cancelled_at,reason)
             VALUES ($1,'T1','sup',now(),'too late')`}, "23514 settings_cancellation_in_force"},
+		// V2.153's items (evt/000006): the air limit has no WHEN_MISSED; a limit begun tightens; their figures
+		"the air limit only once missed": {[]string{change("R1", false), entry("R1", 1, "TENANT", api.SettingHouseManifestAirLimit, "WHEN_MISSED", "NULL")},
+			"23514 settings_entry_value_known"},
+		"an air limit begun, stored as loosening": {[]string{change("R1", true), entry("R1", 1, "TENANT", api.SettingHouseManifestAirLimit, "AHEAD", "240")},
+			"23514 settings_change_loosening_flag"},
+		"a house manifest lead of no time": {[]string{change("R1", true), entry("R1", 1, "TENANT", api.SettingLeadHouseManifest, "AHEAD", "0")},
+			"23514 settings_entry_param"},
+		"a return case's limit without its figure": {[]string{change("R1", false), entry("R1", 1, "TENANT", api.SettingLimitManifestReturned, "WITHIN", "NULL")},
+			"23514 settings_entry_param"},
 		// the rules phy/000011 had no raw test of, in EVT's copy (the review of V2.145, L1)
 		"an item twice in one change set": {[]string{change("R1", false), entry("R1", 1, "TENANT", departed, "AFTER", "60"), entry("R1", 2, "TENANT", departed, "AFTER", "30")},
 			"23505 settings_entry_once"},

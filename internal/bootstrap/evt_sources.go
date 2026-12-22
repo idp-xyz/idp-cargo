@@ -122,6 +122,7 @@ type (
 		ListCustomsCasesOfShipments(context.Context, cusapi.ListCustomsCasesOfShipments) ([]cusapi.CaseOfShipment, error)
 		ListCustomsReceipts(context.Context, cusapi.ListCustomsReceipts) (cusapi.CaseReceipts, error)
 		ListDeclarationsOfCase(context.Context, cusapi.ListDeclarationsOfCase) ([]cusapi.ExportDeclaration, error)
+		ListHouseManifestsOfShipments(context.Context, cusapi.ListHouseManifestsOfShipments) ([]cusapi.HouseManifest, error) // V2.153
 	}
 )
 
@@ -233,6 +234,11 @@ func (s *EVTSources) ShipmentFacts(ctx context.Context, tenant, id string) (evta
 		}
 		out.Facts = append(out.Facts, c.facts()...)
 	}
+	manifests, err := s.manifestsOf(ctx, tenant, id) // V2.153: its house manifests' step
+	if err != nil {
+		return evtapi.ShipmentFacts{}, err
+	}
+	out.Facts = append(out.Facts, manifests.facts()...)
 	lots, err := s.phy.ListShipmentCargoLots(ctx, phyapi.ListShipmentCargoLots{TenantID: tenant, ShipmentID: id})
 	if err != nil {
 		return evtapi.ShipmentFacts{}, err

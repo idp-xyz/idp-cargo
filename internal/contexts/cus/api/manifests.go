@@ -248,6 +248,12 @@ type (
 		ManifestID string
 		Version    int
 	}
+	// ListHouseManifestsOfShipments asks for the house manifests of the shipments (at most 100), open or ended
+	// (V2.153: tracking's step and cases; the platform's, not routed).
+	ListHouseManifestsOfShipments struct {
+		TenantID    string
+		ShipmentIDs []string
+	}
 )
 
 // RenderedManifest is a version's house manifest data PDF and its SHA-256.
@@ -275,6 +281,7 @@ type ManifestQueries interface {
 	ListHouseManifestsOfDocument(ctx context.Context, q ListHouseManifestsOfDocument) ([]HouseManifest, error)
 	ListHouseManifestsToUpdate(ctx context.Context, q ListHouseManifestsToUpdate) ([]HouseManifest, error)
 	RenderHouseManifestVersion(ctx context.Context, q RenderHouseManifestVersion) (RenderedManifest, error)
+	ListHouseManifestsOfShipments(ctx context.Context, q ListHouseManifestsOfShipments) ([]HouseManifest, error)
 }
 
 // ManifestPartyFacts is a party as DOC's house document names it, with the identifiers it froze and, for an address

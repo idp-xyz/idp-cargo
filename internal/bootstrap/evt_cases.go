@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
+	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
@@ -192,6 +193,21 @@ func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipme
 		return evtapi.Reconciled{}, err
 	}
 	triggers = append(triggers, customs.triggers()...)
+	manifests, err := x.sources.manifestsOf(ctx, tenant, shipment) // V2.153: the house's house manifest cases
+	if err != nil {
+		return evtapi.Reconciled{}, err
+	}
+	checks := cfg
+	if kinds != nil && !slices.Contains(kinds, evtapi.CaseManifestDeadline) {
+		checks = nil
+	}
+	more, err := manifests.triggers(checks, at, func(m cusapi.HouseManifest) (time.Time, string, error) {
+		return manifestLimit(ctx, x.sources.phy, x.sources.book, tenant, shipment, manifestMode(m), cfg, 0)
+	})
+	if err != nil {
+		return evtapi.Reconciled{}, err
+	}
+	triggers = append(triggers, more...)
 	return x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: evtapi.SubjectShipment, ScopeID: shipment,
 		Triggers: triggers, OccurredAt: at, Kinds: kinds})
 }
@@ -359,7 +375,7 @@ type houseView struct {
 
 // allKinds are every kind of case; without leaves one out.
 var allKinds = []string{evtapi.CaseOffload, evtapi.CaseCapacityChange, evtapi.CaseEvidenceConflict, evtapi.CaseDeadline, evtapi.CaseOverdue,
-	evtapi.CaseBookingUnanswered, evtapi.CaseCustomsHold, evtapi.CaseDeclarationRejected}
+	evtapi.CaseBookingUnanswered, evtapi.CaseCustomsHold, evtapi.CaseDeclarationRejected, evtapi.CaseManifestReturned, evtapi.CaseManifestDeadline}
 
 func without(kinds []string, kind string) []string {
 	return slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return k == kind })
@@ -371,7 +387,7 @@ func without(kinds []string, kind string) []string {
 func (x *ExceptionCases) timeChecks(ctx context.Context, tenant, actor string, at time.Time) (evtSettings, []string, error) {
 	if at.Before(x.now().Add(-kernel.DefaultRecordWindow.Skew)) {
 		return evtSettings{}, []string{evtapi.CaseOffload, evtapi.CaseCapacityChange, evtapi.CaseEvidenceConflict, evtapi.CaseCustomsHold,
-			evtapi.CaseDeclarationRejected}, nil
+			evtapi.CaseDeclarationRejected, evtapi.CaseManifestReturned}, nil
 	}
 	cfg, err := x.settingsAt(ctx, tenant, actor, at)
 	return cfg, nil, err

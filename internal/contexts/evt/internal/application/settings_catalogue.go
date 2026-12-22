@@ -21,6 +21,8 @@ const (
 	SettingLeadCYFullContainer        = api.SettingLeadCYFullContainer
 	SettingLeadVGM                    = api.SettingLeadVGM
 	SettingLeadCustomsRelease         = api.SettingLeadCustomsRelease
+	SettingLeadHouseManifest          = api.SettingLeadHouseManifest
+	SettingHouseManifestAirLimit      = api.SettingHouseManifestAirLimit
 	SettingOverdueAirDeparted         = api.SettingOverdueAirDeparted
 	SettingOverdueAirArrived          = api.SettingOverdueAirArrived
 	SettingOverdueSeaDeparted         = api.SettingOverdueSeaDeparted
@@ -42,6 +44,8 @@ const (
 	SettingLimitBookingUnanswered     = api.SettingLimitBookingUnanswered
 	SettingLimitCustomsHold           = api.SettingLimitCustomsHold
 	SettingLimitDeclarationRejected   = api.SettingLimitDeclarationRejected
+	SettingLimitManifestReturned      = api.SettingLimitManifestReturned
+	SettingLimitManifestDeadline      = api.SettingLimitManifestDeadline
 	ValueAhead, ValueWhenMissed       = api.SettingAhead, api.SettingWhenMissed
 	ValueNotChecked, ValueAfter       = api.SettingNotChecked, api.SettingAfter
 	ValueWithin, ValueNone            = api.SettingWithin, api.SettingNone
@@ -102,6 +106,21 @@ func EvtSettingsCatalogue() *settings.Catalogue {
 		lead(SettingLeadCYFullContainer, "截重箱", "CY full container", "the gate-in"),
 		lead(SettingLeadVGM, "VGM 截止", "VGM", "the VGM submission"),
 		lead(SettingLeadCustomsRelease, "截关", "customs release", "the customs release (V2.151)"),
+		item(SettingLeadHouseManifest, "分舱单时限的提前量", "house manifest time limit lead",
+			"How long before a house manifest's time limit a case is opened while customs has not accepted it; the same case is raised to "+
+				"HIGH once the limit passes (V2.153). By sea the limit is the first leg's CY cut-off, else its departure, less 24 hours "+
+				"(Order 172 article 21, a third party's copy, to be checked); by air, the air time limit below. Not set: not checked.",
+			settings.Value{ID: ValueAhead, TitleZH: "时限前提前开案", TitleEN: "ahead of the limit",
+				Param: minutes("lead", "提前量（分钟）", "lead (minutes)", false)},
+			settings.Value{ID: ValueWhenMissed, TitleZH: "过了时限才开案", TitleEN: "only once passed"},
+			notChecked),
+		item(SettingHouseManifestAirLimit, "空运分舱单时限（未核实）", "air house manifest time limit (not verified)",
+			"How long before its first flight's departure an air house manifest must be filed: the tenant's own figure, none preset, as the "+
+				"rule (Order 172 article 21, its air part) is not verified (the owner's thirty-third decision 6, V2.153). Not set: an air "+
+				"house manifest has no time limit, no case, and no change application after it.",
+			settings.Value{ID: ValueAhead, TitleZH: "起飞前多少分钟", TitleEN: "before the departure",
+				Param: minutes("before", "起飞前（分钟）", "before departure (minutes)", false)},
+			settings.Value{ID: ValueNotChecked, TitleZH: "不设（未设）", TitleEN: "none (not set)"}),
 		overdue(SettingOverdueAirDeparted, "空运起飞", "air departure"),
 		overdue(SettingOverdueAirArrived, "空运到达", "air arrival"),
 		overdue(SettingOverdueSeaDeparted, "海运开航", "ocean departure"),
@@ -127,6 +146,8 @@ func EvtSettingsCatalogue() *settings.Catalogue {
 		limit(SettingLimitBookingUnanswered, "订舱久未答复案", "booking unanswered"),
 		limit(SettingLimitCustomsHold, "查验或扣货案", "customs inspection or hold"),
 		limit(SettingLimitDeclarationRejected, "报关退单案", "declaration rejected"),
+		limit(SettingLimitManifestReturned, "分舱单退回案", "house manifest returned"),
+		limit(SettingLimitManifestDeadline, "分舱单时限案", "house manifest time limit"),
 	}}
 }
 

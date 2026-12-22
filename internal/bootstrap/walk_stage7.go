@@ -16,6 +16,7 @@ var Stage7 = []Stage4Walk{
 	{"customs-cases", (*Walk).customsCases},
 	{"customs-declaration", (*Walk).customsDeclaration},
 	{"house-manifest", (*Walk).houseManifest},
+	{"house-manifest-tracking", (*Walk).houseManifestTracking},
 }
 
 // customsCases walks 验收标准_阶段7_报关与舱单.md 六 V2.148: the broker in ORG, who files on the orders, the legal entity's
@@ -322,4 +323,122 @@ func (w *Walk) houseManifest() {
 		}
 		w.check("待办：L0 的分舱单不用我们交，不提示", !todo, "%v", todo)
 	}
+}
+
+// houseManifestTracking walks 十七 (V2.153) on the sea world: H01's house manifest another files (L0, opened before the
+// capability), customs' acceptance recorded: H01's documents step 分舱单已受理; H02's ours (L1), ORG and its order giving
+// it complete data, handed over to the transmitter: its time limit near once the lead is set, a case; customs returns it,
+// a case; H01, answered, stays L0 once the capability is L1 (十八 2).
+func (w *Walk) houseManifestTracking() {
+	w.twoBoxes(nil)
+	admin, ops, docs, dan, lee := w.as("ada", "admin"), w.as("otto", "ops"), w.as("dora", "docs"), w.as("dan", "docs"), w.as("lee", "ops-supervisor")
+	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+	sha := strings.Repeat("ab", 32)
+	manifestOf := func(document string) (string, map[string]any) {
+		for _, it := range items(w.get(docs, "/v1/documents/"+document+"/house-manifests"), "items") {
+			if dig(it, "status") == "OPEN" {
+				return "/v1/house-manifests/" + fmt.Sprint(dig(it, "manifest_id")), it.(map[string]any)
+			}
+		}
+		return "", nil
+	}
+	cases := func(shipment, kind string) []any {
+		var out []any
+		for _, it := range items(w.get(ops, "/v1/exception-cases?shipment_id="+shipment+"&all=true"), "items") {
+			if dig(it, "kind") == kind {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	receipt := func(path, id, submission, kind, house, reason string) {
+		body := M{"receipt_id": id, "kind": kind, "source": "TRANSMITTER", "message_id": "MSG-" + id, "customs_at": now(), "house_number": house,
+			"evidence_ref": "transmitter mail " + id, "evidence_sha256": sha, "occurred_at": now()}
+		if submission != "" {
+			body["submission_id"] = submission
+		}
+		if reason != "" {
+			body["reason"] = reason
+		}
+		w.post(docs, path+"/receipts", "GET "+path, body)
+	}
+	bill := func(h string, hour int) {
+		id := "DOC-HBL-" + h
+		w.post(docs, "/v1/documents", "", M{"document_id": id, "kind": "HBL", "movement_id": "OM-1", "shipment_id": "SH-" + h, "payment_indicator": "PREPAID",
+			"release": "EXPRESS", "occurred_at": w.hours(hour)})
+		w.post(dan, "/v1/documents/"+id+"/approve", "GET /v1/documents/"+id, M{"occurred_at": w.hours(hour)})
+		w.post(docs, "/v1/documents/"+id+"/house-manifests/reconcile", "", M{"occurred_at": now()})
+	}
+
+	w.say("H01：法人还没有分舱单申报能力，分舱单别人发（L0）；记下海关受理，单证组“分舱单已受理”完成")
+	w.post(ops, "/v1/ocean-movements/OM-1/finalize-doc-facts", "GET /v1/ocean-movements/OM-1", M{"occurred_at": w.hours(20)})
+	w.post(docs, "/v1/issuance-authorities", "", M{"authority_id": "AUTH-HBL", "legal_entity_id": "LE", "kind": "HBL", "issue_place": "CNSHG",
+		"qualification": "HBL authority", "validity": M{"from": w.hours(0), "until": nil}, "evidence_ref": "contracts/AUTH-HBL", "occurred_at": w.hours(20)})
+	_, h01 := w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	w.check("单证组有“分舱单已受理”，还没完成", dig(h01["HOUSE_MANIFEST_ACCEPTED"], "status") == "PENDING" &&
+		dig(h01["HOUSE_MANIFEST_ACCEPTED"], "group") == "DOCUMENTS", "%v", h01["HOUSE_MANIFEST_ACCEPTED"])
+	bill("H01", 21)
+	p01, m01 := manifestOf("DOC-HBL-H01")
+	w.check("H01 的分舱单 L0", m01 != nil && m01["level"] == "L0", "%v", m01)
+	receipt(p01, "R-H01-ACC", "", "ACCEPTED", fmt.Sprint(dig(m01, "versions", 0, "content", "house_number")), "")
+	_, h01 = w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	w.check("海关受理（传输人转来）记下后，H01 的“分舱单已受理”完成", dig(h01["HOUSE_MANIFEST_ACCEPTED"], "status") == "ACHIEVED", "%v",
+		h01["HOUSE_MANIFEST_ACCEPTED"])
+
+	w.say("ORG：H02 发货人的信用代码和单位电话、收货人的注册号，订单按 ORG 重新取；舱单传输人；分舱单申报能力 L1")
+	w.post(admin, "/v1/parties/shipper-h02/identifiers", "GET /v1/parties/shipper-h02", M{"type": "CN_USCC", "country": "CN", "value": "91350100M000100Y43",
+		"evidence_ref": "national enterprise credit system"})
+	w.post(admin, "/v1/parties/consignee-de/identifiers", "GET /v1/parties/consignee-de", M{"type": "REGISTRATION", "country": "DE", "value": "HRB12345",
+		"evidence_ref": "Handelsregister"})
+	hq := w.get(ops, "/v1/parties/shipper-h02/addresses/HQ")
+	address := M{"phone": "+86 21 5555 0102"}
+	for _, k := range []string{"short_code", "purposes", "name", "lines", "city", "region", "postcode", "country_code"} {
+		if v := hq[k]; v != nil && v != "" {
+			address[k] = v
+		}
+	}
+	w.post(ops, "/v1/parties/shipper-h02/addresses/HQ/change", "GET /v1/parties/shipper-h02/addresses", M{"address": address, "reason": "the office's phone"})
+	for _, p := range [][2]string{{"SHIPPER", "shipper-h02"}, {"CONSIGNEE", "consignee-de"}} {
+		w.post(ops, "/v1/orders/O-H02/parties", "GET /v1/orders/O-H02", M{"party": M{"role": p[0], "party_id": p[1]},
+			"reason": "the codes and the phone a house manifest needs", "occurred_at": w.hours(19)})
+	}
+	w.post(admin, "/v1/parties", "", M{"party_id": "trans-hm", "legal_name": "上海舱单传输有限公司", "country_code": "CN", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/parties/trans-hm/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/parties/trans-hm/identifiers", `"2"`, M{"type": "CN_CUSTOMS", "country": "CN", "value": "3101980002", "evidence_ref": "海关备案"})
+	w.post(admin, "/v1/parties/trans-hm/roles", `"3"`, M{"legal_entity_id": "LE", "role_code": "MANIFEST_TRANSMITTER", "valid_from": w.hours(0),
+		"evidence_ref": "舱单传输协议", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/filing-capabilities", "", M{"legal_entity_id": "LE", "filing_kind": "HOUSE_MANIFEST", "level": "L1",
+		"brokers": []M{{"party_id": "trans-hm", "valid_from": w.hours(0), "evidence_ref": "舱单传输人备案", "evidence_sha256": sha}}})
+	w.post(docs, "/v1/documents/DOC-HBL-H01/house-manifests/reconcile", "", M{"occurred_at": now()})
+	_, m01 = manifestOf("DOC-HBL-H01")
+	w.check("H01 已记回执，说明别人在发：能力开了也保持 L0（十八 2）", m01 != nil && m01["level"] == "L0", "%v", m01["level"])
+
+	w.say("H02：我们发（L1），数据齐，定稿、交给传输人")
+	bill("H02", 22)
+	p02, m02 := manifestOf("DOC-HBL-H02")
+	w.check("H02 的分舱单 L1，数据不缺，进待办", m02 != nil && m02["level"] == "L1" && len(items(dig(m02, "versions", 0).(map[string]any), "problems")) == 0 &&
+		m02["needs_update"] == true, "%v %v", m02["level"], dig(m02, "versions", 0, "problems"))
+	w.post(dan, p02+"/prepare", "GET "+p02, M{"occurred_at": now()})
+	w.post(docs, p02+"/hand-overs", "GET "+p02, M{"submission_id": "HMS-H02-1", "transmitter_party_id": "trans-hm", "occurred_at": now()})
+	x := w.get(docs, p02)
+	w.check("交接：时限取订舱的开船时间往前 24 小时（没有截重箱时间），注明来源", strings.Contains(fmt.Sprint(dig(x, "hand_overs", 0, "deadline_source")), "BK-1") &&
+		strings.Contains(fmt.Sprint(dig(x, "hand_overs", 0, "deadline_source")), "Order 172"), "%v", dig(x, "hand_overs", 0))
+
+	w.say("时限：设提前 8 小时；刷新后报“分舱单时限”（中），交单证")
+	w.post(ops, "/v1/shipments/SH-H02/exception-cases/refresh", "", M{"occurred_at": now()})
+	w.check("没设提前量不报", len(cases("SH-H02", "MANIFEST_DEADLINE")) == 0, "%v", cases("SH-H02", "MANIFEST_DEADLINE"))
+	w.post(lee, "/v1/evt-settings-changes", "", M{"change_id": "HM-LEAD", "reason": "the documents staff's agreed lead",
+		"entries": []M{{"scope_kind": "TENANT", "key": "evt.LeadHouseManifest", "value": "AHEAD", "param": 480}}})
+	w.post(ops, "/v1/shipments/SH-H02/exception-cases/refresh", "", M{"occurred_at": now()})
+	due := cases("SH-H02", "MANIFEST_DEADLINE")
+	w.check("时限 6 小时后，提前量 8 小时：开案，中，单证处理", len(due) == 1 && dig(due[0], "severity") == "MEDIUM" && dig(due[0], "status") == "PENDING" &&
+		dig(due[0], "role") == "docs", "%v", due)
+
+	w.say("海关退回 H02：报“分舱单退回”（中）；“分舱单已受理”没完成")
+	receipt(p02, "R-H02-RET", "HMS-H02-1", "RETURNED", fmt.Sprint(dig(m02, "versions", 0, "content", "house_number")), "收货人代码有误")
+	w.post(ops, "/v1/shipments/SH-H02/exception-cases/refresh", "", M{"occurred_at": now()})
+	back := cases("SH-H02", "MANIFEST_RETURNED")
+	_, h02 := w.milestones(ops, "/v1/shipments/SH-H02/milestones")
+	w.check("退回：开案，中，单证处理；H02 的“分舱单已受理”未完成", len(back) == 1 && dig(back[0], "severity") == "MEDIUM" && dig(back[0], "role") == "docs" &&
+		dig(h02["HOUSE_MANIFEST_ACCEPTED"], "status") == "PENDING", "%v %v", back, h02["HOUSE_MANIFEST_ACCEPTED"])
 }

@@ -27,6 +27,9 @@ const (
 	// V2.151, export customs: a filing under inspection or held (HIGH), a declaration customs rejected (MEDIUM)
 	CaseCustomsHold         = "CUSTOMS_HOLD"
 	CaseDeclarationRejected = "DECLARATION_REJECTED"
+	// V2.153, house manifests: a hand-over customs returned (MEDIUM); the time limit near (MEDIUM) or passed (HIGH)
+	CaseManifestReturned = "MANIFEST_RETURNED"
+	CaseManifestDeadline = "MANIFEST_DEADLINE"
 )
 
 // Severities, fixed by kind (the twenty-eighth decision, 4): an offload is HIGH; a capacity change MEDIUM, HIGH when a

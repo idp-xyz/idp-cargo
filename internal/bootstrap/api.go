@@ -387,6 +387,7 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	if err != nil {
 		return contexts{}, err
 	}
+	cusSources.WithSettings(evt) // an air house manifest's time limit is EVT's setting (V2.153)
 	cases, err := NewExceptionCases(sources, ful, evt, book)
 	if err != nil {
 		return contexts{}, err

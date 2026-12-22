@@ -60,13 +60,13 @@ func TestTheTemplates(t *testing.T) {
 	}
 	if got, want := codes(AirExportConsol), []string{PickedUp, PlanConfirmed, BookingConfirmed, Received, Screened, Attached,
 		CustomsAccepted, CustomsReleased, BuiltUp, HandedOver, Accepted, Manifested, Departed, Arrived, ReceivedFromFlight, DestinationReleased,
-		ArrivalNotified, Collected, OutForDelivery, Delivered, HouseDocumentIssued, MasterNumberAssigned}; !slices.Equal(got, want) {
+		ArrivalNotified, Collected, OutForDelivery, Delivered, HouseDocumentIssued, HouseManifestAccepted, MasterNumberAssigned}; !slices.Equal(got, want) {
 		t.Errorf("air: %v", got)
 	}
 	if got, want := codes(OceanLCLExport), []string{PickedUp, PlanConfirmed, BookingConfirmed, Received, Attached, CustomsAccepted,
 		CustomsReleased, HandedOver, EmptyPickedUp,
 		Stuffed, Sealed, VGMSubmitted, GatedIn, LoadedOnBoard, Departed, Arrived, Devanned, DestinationReleased,
-		ArrivalNotified, Collected, OutForDelivery, Delivered, HouseDocumentIssued, MasterNumberAssigned}; !slices.Equal(got, want) {
+		ArrivalNotified, Collected, OutForDelivery, Delivered, HouseDocumentIssued, HouseManifestAccepted, MasterNumberAssigned}; !slices.Equal(got, want) {
 		t.Errorf("sea: %v", got)
 	}
 	for scope, want := range map[string][3]string{

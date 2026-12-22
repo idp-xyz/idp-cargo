@@ -89,8 +89,8 @@ func (w *Walk) airMilestones() {
 	first, second := w.flight("MU587", w.departs()), w.flight("MU587", w.departs().Add(24*time.Hour))
 
 	view, ha1 := w.milestones(ops, "/v1/shipments/HA1/milestones")
-	w.check("1. HA1 的视图是空运出口集拼模板，22 步（含 V2.151 的报关两步），服务范围门到门", view["template"] == "AIR_EXPORT_CONSOL" && view["service_scope"] == "DOOR_TO_DOOR" &&
-		len(ha1) == 22, "%v %v, %d 步", view["template"], view["service_scope"], len(ha1))
+	w.check("1. HA1 的视图是空运出口集拼模板，23 步（含 V2.151 的报关两步、V2.153 的“分舱单已受理”），服务范围门到门", view["template"] == "AIR_EXPORT_CONSOL" && view["service_scope"] == "DOOR_TO_DOOR" &&
+		len(ha1) == 23, "%v %v, %d 步", view["template"], view["service_scope"], len(ha1))
 	w.checkMilestones("   收货后：计划确认、订舱确认（集拼）、货到仓库 6/6、安检 6/6、并入集拼、主单号已达成；起飞已预计；其余未到", ha1, map[string]string{
 		"PICKED_UP": "PENDING DIRECT", "PLAN_CONFIRMED": "ACHIEVED DIRECT", "BOOKING_CONFIRMED": "ACHIEVED INHERITED", "RECEIVED": "ACHIEVED 6/6 DIRECT",
 		"SCREENED": "ACHIEVED 6/6 DIRECT", "ATTACHED": "ACHIEVED DIRECT", "BUILT_UP": "PENDING DIRECT", "DEPARTED": "ESTIMATED DIRECT",
@@ -287,7 +287,7 @@ func (w *Walk) seaMilestones() {
 	w.post(lead, "/v1/documents/DOC-HBL-H01/issue", "GET /v1/documents/DOC-HBL-H01", M{"credit_override_reason": "the controller approved the credit", "occurred_at": w.hours(36)})
 
 	view, h01 = w.milestones(dora, "/v1/shipments/SH-H01/milestones")
-	w.check("4. H01 的视图 24 步（含 V2.151 的报关两步），订单没写服务范围", view["template"] == "OCEAN_LCL_EXPORT" && len(h01) == 24 && (view["service_scope"] == nil || view["service_scope"] == ""), "%v, %d 步, %v",
+	w.check("4. H01 的视图 25 步（含 V2.151 的报关两步、V2.153 的“分舱单已受理”），订单没写服务范围", view["template"] == "OCEAN_LCL_EXPORT" && len(h01) == 25 && (view["service_scope"] == nil || view["service_scope"] == ""), "%v, %d 步, %v",
 		view["template"], len(h01), view["service_scope"])
 	w.checkMilestones("   H01：货到货站 6/6、并入拼箱；装箱、封箱、VGM、进港、装船、开航按它所在的箱 6/6；订舱、提空箱、主单号随集拼；提单已签发；上门提货、签收不适用", h01, map[string]string{
 		"PICKED_UP": "NOT_APPLICABLE", "PLAN_CONFIRMED": "ACHIEVED DIRECT", "BOOKING_CONFIRMED": "ACHIEVED INHERITED", "RECEIVED": "ACHIEVED 6/6 DIRECT",
