@@ -4,6 +4,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -66,5 +67,20 @@ func TestTheWorkerRecordsTheDepartureDateV2162(t *testing.T) {
 	worker.recognizeRevenue(context.Background(), tenant)
 	if job, _ := m.fin.GetFreightJob(reader, finapi.GetFreightJob{TenantID: tenant, JobID: "JOB-" + airHouses[0].id}); len(job.Recognitions) != 1 {
 		t.Fatalf("a second round: %+v", job.Recognitions)
+	}
+
+	// 十之二 (the recheck of V2.162, N1): the close and the closable list read PHY's memberships with the platform's PHY,
+	// outside FIN's transaction: the job is refused for what it lacks, not for a transaction
+	job, err := m.fin.GetFreightJob(reader, finapi.GetFreightJob{TenantID: tenant, JobID: "JOB-" + airHouses[0].id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.fin.CloseFreightJob(reader, finapi.CloseFreightJob{CommandID: "close-" + tenant, TenantID: tenant, ActorID: "reader", JobID: job.JobID,
+		ExpectedRevision: job.Revision, OccurredAt: time.Now()})
+	if !errors.Is(err, finapi.ErrRejected) || !strings.Contains(err.Error(), "FIN_JOB_NOT_CLOSABLE") {
+		t.Fatalf("closing a job not settled: %v", err)
+	}
+	if _, err = m.fin.ListClosableJobs(reader, finapi.ListClosableJobs{TenantID: tenant, LegalEntityID: job.LegalEntityID}); err != nil {
+		t.Fatalf("the closable jobs: %v", err)
 	}
 }

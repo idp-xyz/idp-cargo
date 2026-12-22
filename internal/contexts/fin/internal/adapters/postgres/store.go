@@ -1621,7 +1621,8 @@ func Conflict(err error) bool {
 		"invoice_series_consistent", "billing_profile_consistent", "debtor_receipt_consistent", "debtor_invoice_settlement_consistent",
 		"creditor_invoice_consistent", "creditor_match_consistent", "accrual_consumption_consistent", "creditor_invoice_targets_open",
 		"consol_cost_pool_closable", "consol_cost_pool_open", "pool_apportionment_cost", "creditor_payment_consistent", "creditor_invoice_paid_within",
-		"fapiao_record_consistent", "fapiao_covers_issued_notes", "fapiao_covers_debit_note":
+		"fapiao_record_consistent", "fapiao_covers_issued_notes", "fapiao_covers_debit_note",
+		"freight_job_closable", "freight_job_closure_state", "job_recognition_open": // V2.162: a pool or an invoice changed meanwhile
 		return true
 	}
 	return false

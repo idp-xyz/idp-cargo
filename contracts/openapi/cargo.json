@@ -7212,6 +7212,40 @@
         },
         "type": "object"
       },
+      "fin.ClosableJob": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.ClosableJobs": {
+        "additionalProperties": false,
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/fin.ClosableJob"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "fin.ConsolCostPool": {
         "additionalProperties": false,
         "properties": {
@@ -32633,6 +32667,64 @@
         ],
         "x-calls": "MarkAfterTheFactReviewed",
         "x-permission": "fin:MarkAfterTheFactReviewed"
+      }
+    },
+    "/v1/fin/legal-entities/{legal_entity_id}/closable-jobs": {
+      "get": {
+        "operationId": "fin.ListClosableJobs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legal_entity_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.ClosableJobs"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The jobs that may be closed, a page of candidates",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListClosableJobs",
+        "x-permission": "fin:Read"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/credit-exposure": {
