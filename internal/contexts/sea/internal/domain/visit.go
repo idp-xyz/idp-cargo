@@ -70,31 +70,13 @@ const (
 )
 
 var (
-	containerForm = regexp.MustCompile(`^[A-Z]{3}[UJZ][0-9]{7}$`)
-	sealForm      = regexp.MustCompile(`^[0-9A-Z]+([ /-][0-9A-Z]+)*$`)
-	otherRuns     = regexp.MustCompile(`[^0-9A-Z]+`)
-	asciiKey      = regexp.MustCompile(`^[0-9A-Z]+$`)
+	sealForm  = regexp.MustCompile(`^[0-9A-Z]+([ /-][0-9A-Z]+)*$`)
+	otherRuns = regexp.MustCompile(`[^0-9A-Z]+`)
+	asciiKey  = regexp.MustCompile(`^[0-9A-Z]+$`)
 )
 
-// ValidContainerNumber reports whether a container number is of ISO 6346: an owner code of three letters, the
-// equipment category U, J or Z, six digits and the check digit. Each letter stands for a number from 10 to 38 that
-// leaves out the multiples of 11; each of the first ten characters is weighted by a power of two, from 1 for the
-// first to 512 for the tenth; the check digit is the sum modulo 11, and 0 where that is 10.
-func ValidContainerNumber(s string) bool {
-	if !containerForm.MatchString(s) {
-		return false
-	}
-	sum := 0
-	for i := range 10 {
-		v := int(s[i] - '0')
-		if i < 4 {
-			v = int(s[i]-'A') + 10
-			v += (v - 1) / 10 // leaves out 11, 22 and 33
-		}
-		sum += v << i
-	}
-	return sum%11%10 == int(s[10]-'0')
-}
+// ValidContainerNumber reports whether a container number is of ISO 6346 (kernel.ValidContainerNumber, V2.169).
+func ValidContainerNumber(s string) bool { return kernel.ValidContainerNumber(s) }
 
 // Plate is a container's own tare and maximum gross mass in kilograms, from its CSC plate or as the carrier states
 // them; the load unit's limits in PHY are its type's defaults.

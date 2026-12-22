@@ -1,0 +1,333 @@
+package locations
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/csv"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Importing a UN/LOCODE release (V2.169; 验收标准_阶段9_试点前.md 四 1): the code list as the UNECE publishes it, in the
+// CSV layout of its machine-readable mirror (columns Change, Country, Location, Name, NameWoDiacritics, Subdivision,
+// Status, Function, Date, IATA, Coordinates, Remarks; github.com/datasets/un-locode data/code-list.csv), becomes a new
+// edition of the location directory in one transaction: every location with a code, a status and its function
+// classifiers; the aliases of a previous edition whose codes the release still has; and the IATA airport codes of the
+// locations with the airport function, from three sources only, never derived from a code's last three letters (a
+// location with the airport function need not have an IATA code; ref/000002's rule): the release's IATA column where it
+// is filled, the previous edition's codes whose airport the release keeps, and a mapping file of IATA code and
+// UN/LOCODE pairs its user takes from IATA's own data. A code two airports would take, or an airport two codes would
+// name, is left out and reported; so is a pair whose location the release lacks or gives no airport function. The
+// files are given by their user: the tool reads nothing from the network. The edition becomes current only when asked.
+
+// ImportSpec names the edition a release becomes.
+type ImportSpec struct {
+	Edition     string
+	Source      string
+	Published   time.Time
+	Note        string
+	Current     bool
+	AliasesFrom string    // the edition whose aliases and IATA codes are carried over; "" the current one
+	IATA        io.Reader // optional: lines "<IATA code>,<UN/LOCODE>" from IATA's data
+	IATASource  string    // where the IATA file came from (needed with it)
+}
+
+// ImportReport is what an import did.
+type ImportReport struct {
+	Edition        string
+	Digest         string
+	Locations      int
+	Airports       int // IATA codes loaded: from the column, carried over and from the file together
+	FromColumn     int // of them, those the release's IATA column gives
+	Carried        int // of them, those of the previous edition
+	FromFile       int // of them, those of the IATA file
+	Aliases        int
+	Skipped        int      // rows without a code, a status or the classifiers, or removed (Change X)
+	AmbiguousIATA  []string // IATA codes left out: two airports would take one, or an airport two codes would name
+	NotAnAirport   []string // pairs "<IATA>=<UN/LOCODE>" of the column or the file whose location is missing or no airport
+	CarriedDropped int      // a previous edition's IATA codes whose airport the release lacks
+	AliasesDropped int      // a previous edition's aliases whose codes the release lacks
+}
+
+var (
+	editionName = regexp.MustCompile(`^[A-Z0-9][A-Z0-9._-]{0,63}$`)
+	codePart    = regexp.MustCompile(`^[A-Z2-9]{3}$`)
+	statusCode  = regexp.MustCompile(`^[A-Z]{2}$`)
+	functions   = regexp.MustCompile(`^[-0-9B]{8}$`)
+	iataCode    = regexp.MustCompile(`^[A-Z]{3}$`)
+)
+
+type location struct {
+	code, name, country, functions, status string
+}
+
+// Beginner begins the import's transaction: the migrator's connection, or a transaction (a savepoint then).
+type Beginner interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+}
+
+// Import reads the release and writes the edition through the migrator's connection.
+func Import(ctx context.Context, conn Beginner, release io.Reader, spec ImportSpec) (ImportReport, error) {
+	switch {
+	case !editionName.MatchString(spec.Edition):
+		return ImportReport{}, fmt.Errorf("locations: the edition %q", spec.Edition)
+	case strings.TrimSpace(spec.Source) == "" || spec.Published.IsZero():
+		return ImportReport{}, errors.New("locations: an edition names its source and its publication date")
+	}
+	body, err := io.ReadAll(io.LimitReader(release, 256<<20))
+	if err != nil {
+		return ImportReport{}, err
+	}
+	sum := sha256.Sum256(body)
+	report := ImportReport{Edition: spec.Edition, Digest: "sha256:" + hex.EncodeToString(sum[:])}
+	locs, column, err := parseRelease(body, &report)
+	if err != nil {
+		return ImportReport{}, err
+	}
+	var file [][2]string
+	if spec.IATA != nil {
+		if strings.TrimSpace(spec.IATASource) == "" {
+			return ImportReport{}, errors.New("locations: an IATA file names its source")
+		}
+		if file, err = parseIATA(spec.IATA); err != nil {
+			return ImportReport{}, err
+		}
+	}
+	if len(locs) == 0 {
+		return ImportReport{}, errors.New("locations: the release has no location")
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return ImportReport{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err = tx.Exec(ctx, `INSERT INTO cargo_ref.location_edition (edition, source, source_digest, published, note, is_current) VALUES ($1,$2,$3,$4,$5,false)`,
+		spec.Edition, spec.Source, report.Digest, spec.Published, nullable(spec.Note)); err != nil {
+		return ImportReport{}, fmt.Errorf("locations: the edition: %w", err)
+	}
+	rows := make([][]any, 0, len(locs))
+	for _, l := range locs {
+		rows = append(rows, []any{spec.Edition, l.code, l.name, l.country, l.functions, l.status})
+	}
+	if _, err = tx.CopyFrom(ctx, pgx.Identifier{"cargo_ref", "location"}, []string{"edition", "unlocode", "name", "country_code", "functions", "status"},
+		pgx.CopyFromRows(rows)); err != nil {
+		return ImportReport{}, fmt.Errorf("locations: the locations: %w", err)
+	}
+	report.Locations = len(rows)
+	from := spec.AliasesFrom
+	if from == "" {
+		_ = tx.QueryRow(ctx, `SELECT edition FROM cargo_ref.location_edition WHERE is_current AND edition<>$1`, spec.Edition).Scan(&from)
+	}
+	var carried [][2]string
+	if from != "" {
+		rows, err := tx.Query(ctx, `SELECT iata, unlocode FROM cargo_ref.airport_code WHERE edition=$1 ORDER BY iata`, from)
+		if err != nil {
+			return ImportReport{}, err
+		}
+		for rows.Next() {
+			var p [2]string
+			if err = rows.Scan(&p[0], &p[1]); err != nil {
+				rows.Close()
+				return ImportReport{}, err
+			}
+			carried = append(carried, p)
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil {
+			return ImportReport{}, err
+		}
+	}
+	airports := airportCodes(locs, column, carried, file, &report)
+	for _, a := range airports {
+		src := strings.Join(a.sources, "; ")
+		src = strings.NewReplacer("COLUMN", "UN/LOCODE "+spec.Edition+": its IATA column", "CARRIED", "carried from "+from, "FILE", "IATA file: "+spec.IATASource).Replace(src)
+		if _, err = tx.Exec(ctx, `INSERT INTO cargo_ref.airport_code (edition, iata, unlocode, source) VALUES ($1,$2,$3,$4)`, spec.Edition, a.iata, a.code, src); err != nil {
+			return ImportReport{}, fmt.Errorf("locations: IATA %s: %w", a.iata, err)
+		}
+	}
+	report.Airports = len(airports)
+	if from != "" {
+		tag, err := tx.Exec(ctx, `INSERT INTO cargo_ref.location_alias (edition, mode, alias, unlocode, source)
+          SELECT $1, a.mode, a.alias, a.unlocode, a.source FROM cargo_ref.location_alias a
+          WHERE a.edition=$2 AND EXISTS (SELECT 1 FROM cargo_ref.location l WHERE l.edition=$1 AND l.unlocode=a.unlocode)
+            AND EXISTS (SELECT 1 FROM cargo_ref.location l WHERE l.edition=$1 AND l.unlocode=a.alias)`, spec.Edition, from)
+		if err != nil {
+			return ImportReport{}, fmt.Errorf("locations: the aliases of %s: %w", from, err)
+		}
+		report.Aliases = int(tag.RowsAffected())
+		var all int
+		if err = tx.QueryRow(ctx, `SELECT count(*) FROM cargo_ref.location_alias WHERE edition=$1`, from).Scan(&all); err != nil {
+			return ImportReport{}, err
+		}
+		report.AliasesDropped = all - report.Aliases
+	}
+	if spec.Current {
+		if _, err = tx.Exec(ctx, `UPDATE cargo_ref.location_edition SET is_current=false WHERE is_current AND edition<>$1`, spec.Edition); err != nil {
+			return ImportReport{}, err
+		}
+		if _, err = tx.Exec(ctx, `UPDATE cargo_ref.location_edition SET is_current=true WHERE edition=$1`, spec.Edition); err != nil {
+			return ImportReport{}, err
+		}
+	}
+	return report, tx.Commit(ctx)
+}
+
+func nullable(s string) any {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	return s
+}
+
+// parseRelease reads the code list: the locations, and the pairs of the IATA column ("<IATA>", "<UN/LOCODE>").
+func parseRelease(body []byte, report *ImportReport) ([]location, [][2]string, error) {
+	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))))
+	r.FieldsPerRecord = -1
+	header, err := r.Read()
+	if err != nil {
+		return nil, nil, fmt.Errorf("locations: the release's header: %w", err)
+	}
+	col := map[string]int{}
+	for i, h := range header {
+		col[strings.TrimSpace(h)] = i
+	}
+	for _, need := range []string{"Change", "Country", "Location", "Name", "Status", "Function", "IATA"} {
+		if _, ok := col[need]; !ok {
+			return nil, nil, fmt.Errorf("locations: the release has no %s column (the code-list.csv layout)", need)
+		}
+	}
+	field := func(rec []string, name string) string {
+		if i := col[name]; i < len(rec) {
+			return strings.TrimSpace(rec[i])
+		}
+		return ""
+	}
+	var out []location
+	var column [][2]string
+	seen := map[string]bool{}
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("locations: the release: %w", err)
+		}
+		country, loc, status, fn, name := field(rec, "Country"), field(rec, "Location"), field(rec, "Status"), field(rec, "Function"), field(rec, "Name")
+		code := country + loc
+		if field(rec, "Change") == "X" || len(country) != 2 || !codePart.MatchString(loc) || !statusCode.MatchString(status) || !functions.MatchString(fn) ||
+			name == "" || utf8.RuneCountInString(name) > 200 || seen[code] {
+			report.Skipped++
+			continue
+		}
+		seen[code] = true
+		out = append(out, location{code: code, name: name, country: country, functions: fn, status: status})
+		if iata := field(rec, "IATA"); iataCode.MatchString(iata) {
+			column = append(column, [2]string{iata, code})
+		}
+	}
+	return out, column, nil
+}
+
+// parseIATA reads an IATA file: lines "<IATA code>,<UN/LOCODE>", a header line allowed.
+func parseIATA(f io.Reader) ([][2]string, error) {
+	r := csv.NewReader(io.LimitReader(f, 16<<20))
+	r.FieldsPerRecord = -1
+	var out [][2]string
+	for line := 1; ; line++ {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("locations: the IATA file: %w", err)
+		}
+		if len(rec) < 2 {
+			return nil, fmt.Errorf("locations: the IATA file's line %d is not <IATA code>,<UN/LOCODE>", line)
+		}
+		iata, code := strings.TrimSpace(rec[0]), strings.TrimSpace(rec[1])
+		if line == 1 && !iataCode.MatchString(iata) {
+			continue // a header
+		}
+		if !iataCode.MatchString(iata) || len(code) != 5 || !codePart.MatchString(code[2:]) {
+			return nil, fmt.Errorf("locations: the IATA file's line %d is not <IATA code>,<UN/LOCODE>", line)
+		}
+		out = append(out, [2]string{iata, code})
+	}
+}
+
+type airport struct {
+	iata, code string
+	sources    []string
+}
+
+// airportCodes joins the pairs of the three sources: a pair whose location is an airport of the release, kept when its
+// code names no other airport and its airport no other code.
+func airportCodes(locs []location, column, carried, file [][2]string, report *ImportReport) []airport {
+	isAirport := map[string]bool{}
+	for _, l := range locs {
+		isAirport[l.code] = l.functions[3] == '4'
+	}
+	type key = [2]string
+	sources := map[key][]string{}
+	add := func(pairs [][2]string, source string) {
+		for _, p := range pairs {
+			if !isAirport[p[1]] {
+				if source == "CARRIED" {
+					report.CarriedDropped++
+				} else {
+					report.NotAnAirport = append(report.NotAnAirport, p[0]+"="+p[1])
+				}
+				continue
+			}
+			if !slices.Contains(sources[p], source) {
+				sources[p] = append(sources[p], source)
+			}
+		}
+	}
+	add(column, "COLUMN")
+	add(carried, "CARRIED")
+	add(file, "FILE")
+	byIATA, byCode := map[string]int{}, map[string]int{}
+	for p := range sources {
+		byIATA[p[0]]++
+		byCode[p[1]]++
+	}
+	var out []airport
+	ambiguous := map[string]bool{}
+	for p, src := range sources {
+		if byIATA[p[0]] > 1 || byCode[p[1]] > 1 {
+			ambiguous[p[0]] = true
+			continue
+		}
+		out = append(out, airport{iata: p[0], code: p[1], sources: src})
+		for _, s := range src {
+			switch s {
+			case "COLUMN":
+				report.FromColumn++
+			case "CARRIED":
+				report.Carried++
+			case "FILE":
+				report.FromFile++
+			}
+		}
+	}
+	for iata := range ambiguous {
+		report.AmbiguousIATA = append(report.AmbiguousIATA, iata)
+	}
+	sort.Strings(report.AmbiguousIATA)
+	sort.Strings(report.NotAnAirport)
+	sort.Slice(out, func(i, j int) bool { return out[i].iata < out[j].iata })
+	return out
+}
