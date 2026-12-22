@@ -38,6 +38,29 @@ type limiter struct {
 	mu     sync.Mutex
 	actor  map[string]*bucket
 	tenant map[string]*bucket
+	swept  time.Time
+}
+
+// sweep drops, once a minute at most, the buckets refilled whole: their keys come back full (the review's L2).
+func (l *limiter) sweep(now time.Time) {
+	if now.Sub(l.swept) < time.Minute {
+		return
+	}
+	l.swept = now
+	for _, s := range []struct {
+		buckets map[string]*bucket
+		rate    Rate
+	}{{l.actor, l.limit.PerActor}, {l.tenant, l.limit.PerTenant}} {
+		if s.rate.PerSecond <= 0 {
+			continue
+		}
+		full := time.Duration(float64(s.rate.Burst) / s.rate.PerSecond * float64(time.Second))
+		for k, b := range s.buckets {
+			if now.Sub(b.at) >= full {
+				delete(s.buckets, k)
+			}
+		}
+	}
 }
 
 // take takes a token of a key's bucket, answering how long until one is there when none is.
@@ -64,13 +87,7 @@ func (l *limiter) allow(p identity.Principal) time.Duration {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	if len(l.actor) > 10_000 { // drop the buckets full again: their keys come back full
-		for k, b := range l.actor {
-			if now.Sub(b.at) > 10*time.Minute {
-				delete(l.actor, k)
-			}
-		}
-	}
+	l.sweep(now)
 	key := p.TenantID + "\x00" + p.ActorID
 	if wait := take(l.actor, key, l.limit.PerActor, now); wait > 0 {
 		return wait // the tenant's bucket untouched

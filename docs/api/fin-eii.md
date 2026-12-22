@@ -22,6 +22,8 @@ a production interface. The test tenant `eii-test` is seeded by `tools/demo/eii-
 - Base path `/v1/fin/`. JSON, snake_case, UTF-8. A body is one object whose keys are unique and known: **an unknown key is
   refused** (`400 MALFORMED_REQUEST`, "unknown field"), at most 1 MiB, `Content-Type: application/json` (otherwise `415`).
 - `Authorization: Bearer <token>` on every call (`401 UNAUTHENTICATED` without a valid token).
+- Rate limits (V2.168): each actor of a tenant, and each tenant, has a budget of calls (by default 20 a second with bursts of 40 per actor, 200 a second with bursts of 400 per tenant). A call over it answers `429 RATE_LIMITED` with a `Retry-After` header in seconds: wait that long, then call again.
+- Reads of 100 items or more (a page of job profits, say) are recorded in the platform's read log: who read, which route, how many, and when. The items themselves are not recorded.
 - **The tenant and the actor come only from the token.** A body that names a tenant or a person (`tenant_id`, `actor_id`,
   `requested_by`, `resolved_by`, ...) is refused as an unknown field, and so is a **query parameter** the route does not
   define (`?tenant_id=`, `?actor_id=`, anything else): `400 MALFORMED_REQUEST`, and `detail` names the parameter. What a call may do is decided by the token's

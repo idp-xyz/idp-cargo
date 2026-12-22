@@ -49,8 +49,9 @@ type Config struct {
 	RateLimit RateLimit
 	// Now is the limits' clock; nil, the system's
 	Now func() time.Time
-	// ReadLog (V2.168) hears each query answering at least ReadsFrom items; nil, none
-	ReadLog   func(ctx context.Context, tenant, actor, route string, items int)
+	// ReadLog (V2.168, 验收标准_阶段9 三之二) hears each GET answering at least ReadsFrom items (1 at least), after the
+	// answer is written, from a queue; nil, none
+	ReadLog   ReadLogFunc
 	ReadsFrom int
 }
 
@@ -75,9 +76,6 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 	}
 	api := nethttp.NewServeMux()
 	routes := httpapi.NewRoutes(api, principals{})
-	if cfg.ReadLog != nil {
-		routes.WithReadLog(cfg.ReadsFrom, cfg.ReadLog)
-	}
 	for _, r := range registrars {
 		r.RegisterHTTP(routes)
 	}
@@ -105,7 +103,11 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 			_, _ = w.Write(cfg.OpenAPI)
 		})
 	}
-	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, limited(cfg.RateLimit, cfg.Now, routed(api))))
+	v1 := routed(api)
+	if cfg.ReadLog != nil {
+		v1 = newReadLogger(cfg.ReadsFrom, cfg.ReadLog, cfg.Logger, 1000).counted(v1)
+	}
+	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, limited(cfg.RateLimit, cfg.Now, v1)))
 	open.Handle("/", routed(nethttp.NewServeMux()))
 	return correlate(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open))), nil
 }

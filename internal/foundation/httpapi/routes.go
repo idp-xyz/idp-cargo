@@ -44,38 +44,6 @@ type Routes struct {
 	mux    *http.ServeMux
 	caller Caller
 	ops    []Op
-	// reads hears a query that answered at least readsFrom items (V2.168): who, which route, how many
-	reads     func(ctx context.Context, tenant, actor, route string, items int)
-	readsFrom int
-}
-
-// WithReadLog has the queries tell log of each answer of at least from items: the tenant, the actor, the route and how
-// many (V2.168; 验收标准_阶段9 三 3). The log's own failure is its own to report: the answer goes out.
-func (r *Routes) WithReadLog(from int, log func(ctx context.Context, tenant, actor, route string, items int)) {
-	r.reads, r.readsFrom = log, from
-}
-
-// items counts what an answer holds: a list's items, a map's entries, or the items of the lists a structure holds.
-func items(v reflect.Value) int {
-	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
-		if v.IsNil() {
-			return 0
-		}
-		v = v.Elem()
-	}
-	switch v.Kind() {
-	case reflect.Slice, reflect.Array, reflect.Map:
-		return v.Len()
-	case reflect.Struct:
-		n := 0
-		for i := range v.NumField() {
-			if f := v.Field(i); v.Type().Field(i).IsExported() && (f.Kind() == reflect.Slice || f.Kind() == reflect.Map) {
-				n += f.Len()
-			}
-		}
-		return n
-	}
-	return 0
 }
 
 // Caller tells a route who calls it and what the caller may do: the verified principal the transport put on the
@@ -336,11 +304,6 @@ func Query[Q, R any](r *Routes, kinds Errors, op Op, call func(context.Context, 
 		if err != nil {
 			Fail(w, req, kinds, err)
 			return
-		}
-		if r.reads != nil {
-			if n := items(reflect.ValueOf(out)); n >= r.readsFrom {
-				r.reads(req.Context(), tenant, actor, op.Method+" "+op.Path, n)
-			}
 		}
 		writeResult(w, http.StatusOK, reflect.ValueOf(out), "Revision")
 	})

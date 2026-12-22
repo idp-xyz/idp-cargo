@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -134,9 +135,10 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 		return nil, err
 	}
 	reads := ReadLog{DB: inboxDB}
-	readLog := func(ctx context.Context, tenant, actor, route string, items int) { // V2.168: the large reads (阶段9 三 3)
+	readLog := func(ctx context.Context, tenant, actor, route string, items int) { // V2.168: the large reads (阶段9 三 3, 三之二)
 		if err := reads.Record(ctx, tenant, actor, route, items); err != nil {
-			cfg.Logger.Error("the read log: a large read was not logged", "tenant", tenant, "route", route, "items", items, "error", err)
+			cfg.Logger.ErrorContext(ctx, "the read log: a large read was not written; it is logged here only", "tenant_id", tenant, "actor_id", actor,
+				"route", route, "items", items, "correlation_id", httpapi.CorrelationID(ctx), "error", err)
 		}
 	}
 	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi,
@@ -539,7 +541,8 @@ func RateLimitFromEnv(getenv func(string) string) (transport.RateLimit, error) {
 		rate, burst, ok := strings.Cut(v, ",")
 		r, err1 := strconv.ParseFloat(strings.TrimSpace(rate), 64)
 		b, err2 := strconv.Atoi(strings.TrimSpace(burst))
-		if !ok || err1 != nil || err2 != nil || r <= 0 || b < 1 {
+		// a finite rate from 0.01 to a million a second (the review's L1: NaN, Inf or 1e-12 would turn the limit off)
+		if !ok || err1 != nil || err2 != nil || !(r >= 0.01 && r <= 1e6) || b < 1 || b > 1e6 {
 			return transport.Rate{}, fmt.Errorf("%s is \"<per second>,<burst>\" or \"0\", not %q", name, v)
 		}
 		return transport.Rate{PerSecond: r, Burst: b}, nil

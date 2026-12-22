@@ -30,3 +30,7 @@ ALTER TABLE cargo_platform.read_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cargo_platform.read_log FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON cargo_platform.read_log USING (tenant_id = current_setting('app.tenant_id',true))
   WITH CHECK (tenant_id = current_setting('app.tenant_id',true));
+
+-- The worker logs the read log's purge in the purge log as context PLATFORM (V2.168's review, M1).
+ALTER TABLE cargo_platform.purge_run DROP CONSTRAINT purge_run_context_check;
+ALTER TABLE cargo_platform.purge_run ADD CONSTRAINT purge_run_context_check CHECK (context IN ('COM','ORG','SEA','DOC','PLATFORM'));

@@ -19,7 +19,7 @@ func TestTheRateLimitsFromTheEnvironment(t *testing.T) {
 		got.PerActor != (transport.Rate{}) || got.PerTenant != (transport.Rate{PerSecond: 50, Burst: 80}) {
 		t.Fatalf("set: %+v %v", got, err)
 	}
-	for _, bad := range []string{"20", "x,1", "20,0", "-1,5"} {
+	for _, bad := range []string{"20", "x,1", "20,0", "-1,5", "NaN,40", "Inf,40", "1e-12,40", "20,2000000"} { // L1
 		if _, err = RateLimitFromEnv(env(map[string]string{"IDP_CARGO_RATE_PER_ACTOR": bad})); err == nil || !strings.Contains(err.Error(), "IDP_CARGO_RATE_PER_ACTOR") {
 			t.Errorf("%q: %v", bad, err)
 		}

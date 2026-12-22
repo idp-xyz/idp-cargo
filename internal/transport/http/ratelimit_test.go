@@ -45,6 +45,15 @@ func TestTheRateLimits(t *testing.T) {
 	if got := call("T1", "alice").Code; got != nethttp.StatusOK {
 		t.Fatalf("a second later: %d", got)
 	}
+	// L2: a minute on, the buckets refilled whole are dropped, the tenant's too
+	l := &limiter{limit: RateLimit{PerActor: Rate{PerSecond: 2, Burst: 3}, PerTenant: Rate{PerSecond: 10, Burst: 4}}, now: clock,
+		actor: map[string]*bucket{}, tenant: map[string]*bucket{}}
+	l.allow(identity.Principal{TenantID: "T3", ActorID: "dora"})
+	now = now.Add(2 * time.Minute)
+	l.allow(identity.Principal{TenantID: "T4", ActorID: "erin"})
+	if len(l.actor) != 1 || len(l.tenant) != 1 || l.actor["T4\x00erin"] == nil {
+		t.Fatalf("after the sweep: %d actors, %d tenants", len(l.actor), len(l.tenant))
+	}
 	if limited(RateLimit{}, clock, ok) == nil {
 		t.Fatal("no limits")
 	}
