@@ -11,6 +11,7 @@ import (
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 )
@@ -18,9 +19,7 @@ import (
 // What the platform reads for CUS's house manifests (V2.152; 验收标准_阶段7_报关与舱单.md 十五, 十六): DOC's house
 // document, its latest approved or issued version as it froze the parties, the cargo, the ports and the conveyance; the
 // shipper's organization phone at the address book entry DOC froze (ORG; never a person's contact); and the time limit
-// of a sea manifest: its consolidation's booking's first leg's CY cut-off, else its departure, less 24 hours (Order 172
-// article 21, a third party's copy, to be checked; the thirty-fourth decision 3). An air manifest has none until a
-// tenant's setting (V2.153).
+// (manifestLimit): by sea from the bookings' CY cut-off, by air from the tenant's setting in EVT (V2.153).
 
 // The reads of house manifests' sources.
 type (
@@ -37,6 +36,9 @@ type (
 	CUSSourcesBookings interface {
 		ListCapacityForConsumer(context.Context, bookapi.ListCapacityForConsumer) ([]bookapi.CarrierBooking, error)
 	}
+	CUSSourcesSettings interface {
+		GetEvtSettings(context.Context, evtapi.GetEvtSettings) (evtapi.EvtSettings, error)
+	}
 )
 
 // manifestSources are the reads a house manifest takes; nil fields: none known.
@@ -45,11 +47,22 @@ type manifestSources struct {
 	org  CUSSourcesAddresses
 	phy  CUSSourcesMembership
 	book CUSSourcesBookings
+	// settings are EVT's, for an air manifest's time limit (V2.153; WithSettings once EVT is built); nil: none
+	settings CUSSourcesSettings
 }
 
 // WithManifests lets CUS's sources answer house manifests (V2.152).
 func (s *CUSSources) WithManifests(doc CUSSourcesTransportDocument, org CUSSourcesAddresses, phy CUSSourcesMembership, book CUSSourcesBookings) *CUSSources {
 	s.manifests = &manifestSources{doc: doc, org: org, phy: phy, book: book}
+	return s
+}
+
+// WithSettings lets CUS's sources read EVT's settings in force: an air house manifest's time limit (V2.153).
+func (s *CUSSources) WithSettings(evt CUSSourcesSettings) *CUSSources {
+	if s.manifests == nil {
+		s.manifests = &manifestSources{}
+	}
+	s.manifests.settings = evt
 	return s
 }
 
@@ -158,26 +171,61 @@ func (s *CUSSources) manifestParty(ctx context.Context, tenant string, p docapi.
 	return out, nil
 }
 
-// ManifestDeadline answers a sea manifest's time limit: on the first leg of each line of the confirmed bookings allocated
-// to the shipment's consolidation, the CY cut-off, else the departure; the earliest of them less 24 hours, so that with
-// several bookings the limit is never later than the house's own (the review of V2.152, L10). None by air (V2.153) or
-// with no booking.
+// ManifestDeadline answers a house manifest's time limit (manifestLimit), by air with EVT's setting in force now.
 func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mode string) (time.Time, string, error) {
-	if mode != "SEA" || s.manifests == nil || s.manifests.phy == nil || s.manifests.book == nil {
+	if s.manifests == nil || s.manifests.phy == nil || s.manifests.book == nil {
 		return time.Time{}, "", nil
 	}
-	m, err := s.manifests.phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: tenant, ShipmentID: shipment})
+	var air evtSettings
+	if mode == "AIR" {
+		if s.manifests.settings == nil {
+			return time.Time{}, "", nil
+		}
+		got, err := s.manifests.settings.GetEvtSettings(ctx, evtapi.GetEvtSettings{TenantID: tenant, ActorID: WorkerActor, AsOf: time.Now().UTC()})
+		if err != nil {
+			return time.Time{}, "", err
+		}
+		air = evtSettings{}
+		for _, it := range got.Items {
+			air[it.Key] = it
+		}
+	}
+	return manifestLimit(ctx, s.manifests.phy, s.manifests.book, tenant, shipment, mode, air)
+}
+
+// manifestLimit is a house manifest's time limit, counted from the confirmed bookings allocated to the shipment's
+// consolidation (none out of one, or with no booking): on the first leg of each of their lines, by sea the CY cut-off,
+// else the departure; by air the departure; the earliest of them, so that with several bookings the limit is never later
+// than the house's own (the review of V2.152, L10), less
+//   - by sea, 24 hours (Order 172 article 21, a third party's copy, to be checked; the thirty-fourth decision 3);
+//   - by air, the tenant's evt.HouseManifestAirLimit (V2.153: not verified, none preset, the thirty-third decision 6);
+//     none while it is not set.
+func manifestLimit(ctx context.Context, phy CUSSourcesMembership, book CUSSourcesBookings, tenant, shipment, mode string, cfg evtSettings) (time.Time, string, error) {
+	var before time.Duration
+	var rule string
+	switch mode {
+	case "SEA":
+		before, rule = 24*time.Hour, "less 24 hours (Order 172 article 21, a third party's copy, to be checked)"
+	case "AIR":
+		value, minutes := cfg.minutes(evtapi.SettingHouseManifestAirLimit)
+		if value != evtapi.SettingAhead || minutes <= 0 {
+			return time.Time{}, "", nil
+		}
+		before, rule = minutes, fmt.Sprintf("less %d minutes (the tenant's %s, not verified)", int64(minutes/time.Minute), evtapi.SettingHouseManifestAirLimit)
+	default:
+		return time.Time{}, "", nil
+	}
+	m, err := phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: tenant, ShipmentID: shipment})
 	if errors.Is(err, phyapi.ErrNotFound) || err == nil && !m.Live {
 		return time.Time{}, "", nil
 	}
 	if err != nil {
 		return time.Time{}, "", err
 	}
-	bookings, err := s.manifests.book.ListCapacityForConsumer(ctx, bookapi.ListCapacityForConsumer{TenantID: tenant, ConsolidationID: m.Consolidation.ConsolidationID})
+	bookings, err := book.ListCapacityForConsumer(ctx, bookapi.ListCapacityForConsumer{TenantID: tenant, ConsolidationID: m.Consolidation.ConsolidationID})
 	if err != nil {
 		return time.Time{}, "", err
 	}
-	const rule = "less 24 hours (Order 172 article 21, a third party's copy, to be checked)"
 	var earliest time.Time
 	var source string
 	for _, b := range bookings {
@@ -186,10 +234,13 @@ func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mod
 				continue
 			}
 			leg := l.Legs[0]
-			at, what := leg.ETD, "ETD (no CY cut-off)"
-			for _, co := range leg.CutOffs {
-				if co.Kind == manifestCutOff && !co.At.IsZero() && (what != manifestCutOff || co.At.Before(at)) {
-					at, what = co.At, manifestCutOff
+			at, what := leg.ETD, "ETD"
+			if mode == "SEA" {
+				what = "ETD (no CY cut-off)"
+				for _, co := range leg.CutOffs {
+					if co.Kind == manifestCutOff && !co.At.IsZero() && (what != manifestCutOff || co.At.Before(at)) {
+						at, what = co.At, manifestCutOff
+					}
 				}
 			}
 			if !at.IsZero() && (earliest.IsZero() || at.Before(earliest)) {
@@ -200,5 +251,5 @@ func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mod
 	if earliest.IsZero() {
 		return time.Time{}, "", nil
 	}
-	return earliest.Add(-24 * time.Hour).UTC(), source, nil
+	return earliest.Add(-before).UTC(), source, nil
 }

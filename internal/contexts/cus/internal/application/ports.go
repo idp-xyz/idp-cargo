@@ -128,6 +128,7 @@ type ManifestStore interface {
 	OfDocument(ctx context.Context, tenant, documentID string) ([]string, error)
 	OfSubmission(ctx context.Context, tenant, submissionID string) (string, error)
 	ToUpdate(ctx context.Context, tenant string, limit int) ([]string, error)
+	OfShipments(ctx context.Context, tenant string, shipments []string) ([]string, error)
 	Insert(ctx context.Context, m *cus.Manifest) error
 	Save(ctx context.Context, m *cus.Manifest, expected int64) (int64, error)
 }

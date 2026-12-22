@@ -64,8 +64,8 @@ func (m *Module) GetHouseManifest(ctx context.Context, q api.GetHouseManifest) (
 	return manifestView(x, revision), nil
 }
 
-func (m *Module) manifests(ctx context.Context, tenant, document string, limit int) ([]api.HouseManifest, error) {
-	xs, revisions, err := m.queries(tenant).ManifestsOf(ctx, tenant, document, limit)
+func (m *Module) manifests(ctx context.Context, tenant, document string, limit int, shipments []string) ([]api.HouseManifest, error) {
+	xs, revisions, err := m.queries(tenant).ManifestsOf(ctx, tenant, document, limit, shipments)
 	if err != nil {
 		return nil, wrap(err)
 	}
@@ -77,7 +77,15 @@ func (m *Module) manifests(ctx context.Context, tenant, document string, limit i
 }
 
 func (m *Module) ListHouseManifestsOfDocument(ctx context.Context, q api.ListHouseManifestsOfDocument) ([]api.HouseManifest, error) {
-	return m.manifests(ctx, q.TenantID, q.DocumentID, 0)
+	return m.manifests(ctx, q.TenantID, q.DocumentID, 0, nil)
+}
+
+// ListHouseManifestsOfShipments lists the shipments' house manifests, open or ended (V2.153).
+func (m *Module) ListHouseManifestsOfShipments(ctx context.Context, q api.ListHouseManifestsOfShipments) ([]api.HouseManifest, error) {
+	if q.ShipmentIDs == nil {
+		q.ShipmentIDs = []string{}
+	}
+	return m.manifests(ctx, q.TenantID, "", 0, q.ShipmentIDs)
 }
 
 // ListHouseManifestsToUpdate lists the house manifests with a draft for the documents staff (the to-do).
@@ -86,7 +94,7 @@ func (m *Module) ListHouseManifestsToUpdate(ctx context.Context, q api.ListHouse
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	return m.manifests(ctx, q.TenantID, "", limit)
+	return m.manifests(ctx, q.TenantID, "", limit, nil)
 }
 
 func (m *Module) RenderHouseManifestVersion(ctx context.Context, q api.RenderHouseManifestVersion) (api.RenderedManifest, error) {

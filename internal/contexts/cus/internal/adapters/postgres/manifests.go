@@ -203,6 +203,11 @@ func (s ManifestStore) ToUpdate(ctx context.Context, tenant string, limit int) (
         ORDER BY m.updated_at, m.manifest_id LIMIT $2`, tenant, limit)
 }
 
+func (s ManifestStore) OfShipments(ctx context.Context, tenant string, shipments []string) ([]string, error) {
+	return s.ids(ctx, `SELECT manifest_id FROM cargo_cus.house_manifest WHERE tenant_id=$1 AND shipment_id = ANY($2) ORDER BY created_at, manifest_id`,
+		tenant, shipments)
+}
+
 func (s ManifestStore) OfSubmission(ctx context.Context, tenant, submission string) (string, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {

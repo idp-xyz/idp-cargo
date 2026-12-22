@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -374,19 +375,26 @@ func (q Queries) Manifest(ctx context.Context, tenant, id string) (*cus.Manifest
 	return m, revision, err
 }
 
-// ManifestsOf reads the house manifests ids name, or a document's, or those waiting for an update.
-func (q Queries) ManifestsOf(ctx context.Context, tenant, document string, toUpdate int) ([]*cus.Manifest, []int64, error) {
+// ManifestsOf reads the house manifests a document has, or those waiting for an update (toUpdate > 0, at most that
+// many), or the shipments' (at most 100).
+func (q Queries) ManifestsOf(ctx context.Context, tenant, document string, toUpdate int, shipments []string) ([]*cus.Manifest, []int64, error) {
 	if q.Manifests == nil {
 		return nil, nil, ErrMissingDependency
+	}
+	if shipments != nil && (len(shipments) == 0 || len(shipments) > 100 || slices.Contains(shipments, "")) {
+		return nil, nil, fmt.Errorf("%w: 1 to 100 shipment ids", ErrInvalidQuery)
 	}
 	var out []*cus.Manifest
 	var revisions []int64
 	err := q.read(ctx, tenant, func(txCtx context.Context) error {
 		var ids []string
 		var err error
-		if toUpdate > 0 {
+		switch {
+		case shipments != nil:
+			ids, err = q.Manifests.OfShipments(txCtx, tenant, shipments)
+		case toUpdate > 0:
 			ids, err = q.Manifests.ToUpdate(txCtx, tenant, toUpdate)
-		} else {
+		default:
 			ids, err = q.Manifests.OfDocument(txCtx, tenant, document)
 		}
 		if err != nil {
