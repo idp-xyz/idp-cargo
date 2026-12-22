@@ -82,7 +82,7 @@ func TestFapiaoRecordsOnPostgres(t *testing.T) {
 	_, err = b.module.RequestFapiao(ctx, b.fapiao("FP-N", "agent-ny", api.FapiaoOrdinary, 6, "DN-2"))
 	rejected("a foreign debtor", err, "FIN_NOT_FAPIAOABLE")
 	_, err = b.module.RequestFapiao(ctx, b.fapiao("FP-D", "party-a", api.FapiaoOrdinary, 6, "DN-P"))
-	rejected("a disbursement only", err, "FIN_NOT_FAPIAOABLE")
+	rejected("a disbursement only", err, "FIN_FAPIAO_NOT_DUE")
 	_, err = b.module.RequestFapiao(ctx, b.fapiao("FP-D2", "party-a", api.FapiaoOrdinary, 6, "DN-1", "DN-P"))
 	rejected("a disbursement only beside another note", err, "puts nothing on a fapiao")
 	if _, err = b.module.RequestFapiao(ctx, b.fapiao("FP-X", "party-a", api.FapiaoOrdinary, 6, "DN-1", "DN-X")); !errors.Is(err, api.ErrNotFound) {
@@ -219,7 +219,7 @@ func TestFapiaoRecordsOnPostgres(t *testing.T) {
 	// a note credited in full is no longer one to put on a fapiao
 	credited(b.credit("CN-2", "DN-1", 10, 1))
 	_, err = b.module.RequestFapiao(ctx, b.fapiao("FP-4", "party-a", api.FapiaoOrdinary, 10, "DN-1"))
-	rejected("a cancelled note", err, "FIN_NOT_FAPIAOABLE")
+	rejected("a cancelled note", err, "FIN_FAPIAO_NOT_DUE")
 	if got := failed(); len(got) != 0 {
 		t.Fatalf("a note cancelled by credit notes is due no fapiao: %+v", got)
 	}

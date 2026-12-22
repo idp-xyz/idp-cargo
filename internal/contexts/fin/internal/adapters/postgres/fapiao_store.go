@@ -306,7 +306,6 @@ func (s FapiaoStore) Covering(ctx context.Context, tenant fin.TenantID, invoiceI
 	return id, err == nil, err
 }
 
-// OfDebtor lists a debtor's records with a legal entity, in the order requested.
 // FailedUncovered lists a tenant's FAILED fapiao records with a note still issued (not cancelled by credit notes) that
 // no later record covers (no REQUESTED or ISSUED record covers it now), oldest first, at most limit (V2.165, 十三之二 2:
 // the finance team's to-do).
@@ -349,6 +348,7 @@ func (s FapiaoStore) FailedUncovered(ctx context.Context, tenant fin.TenantID, l
 	return out, revisions, nil
 }
 
+// OfDebtor lists a debtor's records with a legal entity, in the order requested.
 func (s FapiaoStore) OfDebtor(ctx context.Context, tenant fin.TenantID, legalEntity, debtor string) ([]*fin.FapiaoRecord, []int64, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {

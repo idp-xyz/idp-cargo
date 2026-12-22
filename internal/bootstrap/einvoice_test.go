@@ -22,6 +22,7 @@ type invoicingFIN struct {
 	refuse   error
 	issueErr error
 	record   finapi.FapiaoRecord
+	others   []finapi.FapiaoRecord
 	asked    []finapi.RequestFapiao
 	issued   []finapi.RecordFapiaoIssued
 	failed   []finapi.RecordFapiaoFailed
@@ -46,6 +47,10 @@ func (f *invoicingFIN) RequestFapiao(_ context.Context, cmd finapi.RequestFapiao
 
 func (f *invoicingFIN) GetFapiaoRecord(_ context.Context, _ finapi.GetFapiaoRecord) (finapi.FapiaoRecord, error) {
 	return f.record, nil
+}
+
+func (f *invoicingFIN) ListFapiaoRecords(_ context.Context, _ finapi.ListFapiaoRecords) ([]finapi.FapiaoRecord, error) {
+	return f.others, nil
 }
 
 func (f *invoicingFIN) RecordFapiaoIssued(_ context.Context, cmd finapi.RecordFapiaoIssued) (finapi.Receipt, error) {
@@ -76,6 +81,9 @@ func (p refusingProvider) Issue(context.Context, string, finapi.FapiaoRecord) (E
 }
 
 func (p refusingProvider) Status(context.Context, string, finapi.FapiaoRecord) (EInvoiceAnswer, bool, error) {
+	if p.err != nil {
+		return EInvoiceAnswer{}, false, p.err
+	}
 	if p.holds != nil {
 		return *p.holds, true, nil
 	}
@@ -98,6 +106,9 @@ func TestADebitNoteIsInvoiced(t *testing.T) {
 	issuedEvent := eventing.Envelope{ID: "E-1", Source: finapi.Source, Type: finapi.DebtorInvoiceIssued, Scope: "T", Payload: payload}
 	if sub.wants(issuedEvent) {
 		t.Fatal("without a provider, no fapiao is asked for")
+	}
+	if err := sub.handle(context.Background(), issuedEvent); err == nil {
+		t.Fatal("a retry on the schedule without a provider keeps the row")
 	}
 	provider = StubEInvoice{Now: clock}
 	if !sub.wants(issuedEvent) {
@@ -142,18 +153,32 @@ func TestADebitNoteIsInvoiced(t *testing.T) {
 		t.Fatalf("an issued fapiao FIN refused: %v", err)
 	}
 	fin.refuse, fin.record.State = finapi.ErrIdempotencyConflict, finapi.FapiaoRecordFailed
-	if err = invoiceNote(context.Background(), fin, StubEInvoice{Now: clock}, "T", "DN-1", "c4", clock); err == nil || !strings.Contains(err.Error(), got.Number) {
+	holds := refusingProvider{holds: &EInvoiceAnswer{Issued: true, Number: got.Number, Date: got.Date}}
+	if err = invoiceNote(context.Background(), fin, holds, "T", "DN-1", "c4", clock); err == nil || !strings.Contains(err.Error(), got.Number) {
 		t.Fatalf("tried again, the number still named: %v", err)
 	}
-	if err = invoiceNote(context.Background(), fin, refusingProvider{}, "T", "DN-1", "c4", clock); err != nil {
-		t.Fatalf("a record failed that the provider never issued: %v", err)
+	fin.others = []finapi.FapiaoRecord{{FapiaoID: "FP-HAND", State: finapi.FapiaoRecordIssued, Issued: &finapi.FapiaoRecordEvidence{Number: got.Number}}}
+	if err = invoiceNote(context.Background(), fin, holds, "T", "DN-1", "c4", clock); err != nil {
+		t.Fatalf("the number recorded by hand on a new record: %v", err)
 	}
+	fin.others = nil
+	for _, p := range []EInvoiceProvider{refusingProvider{}, StubEInvoice{Now: clock}} { // the stub holds nothing it issued
+		if err = invoiceNote(context.Background(), fin, p, "T", "DN-1", "c4", clock); err != nil {
+			t.Fatalf("a record failed that the provider never issued: %v", err)
+		}
+	}
+	fin.record.Notes = []finapi.FapiaoCoveredNote{{InvoiceID: "DN-OTHER"}}
+	if err = invoiceNote(context.Background(), fin, StubEInvoice{Now: clock}, "T", "DN-1", "c4", clock); err == nil {
+		t.Fatal("a record of the name written otherwise, of another note")
+	}
+	fin.record.Notes = []finapi.FapiaoCoveredNote{{InvoiceID: "DN-1"}}
 
-	for refusal, due := range map[string]bool{
-		"FIN_NOT_FAPIAOABLE: a fapiao goes to a Chinese enterprise buyer with a billing profile":  false,
-		"FIN_NOT_FAPIAOABLE: nothing to put on a fapiao":                                          false,
-		"FIN_FAPIAO_COVERS: a fapiao record requested or issued covers the debit note":            false,
-		"FIN_NOT_FAPIAOABLE: the EXEMPT_INTL_FREIGHT_FORWARDING amounts come to -100, below zero": true,
+	for refusal, due := range map[string]bool{ // FIN's own texts (domain/fapiao.go)
+		"FIN_NOT_FAPIAOABLE: FIN_FAPIAO_NOT_DUE: debit note DN000003 puts nothing on a fapiao (pass-through disbursements stay off it)": false,
+		"FIN_NOT_FAPIAOABLE: FIN_FAPIAO_NOT_DUE: DN-1 is not an issued debit note of LE to party-a":                                     false,
+		"FIN_NOT_FAPIAOABLE: FIN_FAPIAO_NOT_DUE: a fapiao goes to a Chinese enterprise buyer with a billing profile":                    false,
+		"FIN_FAPIAO_COVERS: a fapiao record requested or issued covers the debit note":                                                  false,
+		"FIN_NOT_FAPIAOABLE: the EXEMPT_INTL_FREIGHT_FORWARDING amounts come to -100, below zero":                                       true,
 		"FIN_BILLING_PROFILE_STALE": true,
 	} {
 		fin.refuse = fmt.Errorf("%w: fin: %s", finapi.ErrRejected, refusal)

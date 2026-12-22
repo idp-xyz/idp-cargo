@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,10 +47,10 @@ type StubEInvoice struct {
 	Now func() time.Time
 }
 
-// Status answers what Issue answers: the stub issues every record it is asked for.
-func (s StubEInvoice) Status(ctx context.Context, tenant string, record finapi.FapiaoRecord) (EInvoiceAnswer, bool, error) {
-	a, err := s.Issue(ctx, tenant, record)
-	return a, err == nil, err
+// Status answers that the stub holds nothing: it keeps no record of what it issued (the recheck's R2), so a record FIN
+// holds FAILED is taken as never issued.
+func (s StubEInvoice) Status(context.Context, string, finapi.FapiaoRecord) (EInvoiceAnswer, bool, error) {
+	return EInvoiceAnswer{}, false, nil
 }
 
 func (s StubEInvoice) Issue(_ context.Context, tenant string, record finapi.FapiaoRecord) (EInvoiceAnswer, error) {
@@ -79,6 +80,7 @@ type fapiaoFIN interface {
 	GetDebtorInvoice(ctx context.Context, q finapi.GetDebtorInvoice) (finapi.DebtorInvoice, error)
 	RequestFapiao(ctx context.Context, cmd finapi.RequestFapiao) (finapi.Receipt, error)
 	GetFapiaoRecord(ctx context.Context, q finapi.GetFapiaoRecord) (finapi.FapiaoRecord, error)
+	ListFapiaoRecords(ctx context.Context, q finapi.ListFapiaoRecords) ([]finapi.FapiaoRecord, error)
 	RecordFapiaoIssued(ctx context.Context, cmd finapi.RecordFapiaoIssued) (finapi.Receipt, error)
 	RecordFapiaoFailed(ctx context.Context, cmd finapi.RecordFapiaoFailed) (finapi.Receipt, error)
 }
@@ -95,23 +97,24 @@ func subscribeFapiao(fin fapiaoFIN, provider func() EInvoiceProvider, now func()
 	return subscription{name: name, wants: func(e eventing.Envelope) bool {
 		return provider() != nil && e.Source == finapi.Source && e.Type == finapi.DebtorInvoiceIssued && subjectOf(e) != ""
 	}, handle: func(ctx context.Context, e eventing.Envelope) error {
-		return invoiceNote(ctx, fin, provider(), e.Scope, subjectOf(e), commandOf(name, e), now)
+		p := provider()
+		if p == nil { // a retry on the schedule, the worker started without a provider: the row waits (the recheck's R3)
+			return errors.New("no e-invoice provider: the worker runs without -einvoice")
+		}
+		return invoiceNote(ctx, fin, p, e.Scope, subjectOf(e), commandOf(name, e), now)
 	}}
 }
 
-// noFapiaoDue reports whether FIN's refusal says the note puts nothing on a fapiao (十三之二 4): not a Chinese
-// enterprise buyer, nothing but disbursements, not in CNY. A fapiao due that FIN cannot build (amounts below zero, above
-// the limit) is not: it fails the delivery, which the finance team's to-do shows.
+// noFapiaoDue reports whether FIN's refusal says no fapiao is due for the note (十三之二 4, by FIN's code
+// FIN_FAPIAO_NOT_DUE: not a Chinese enterprise buyer, nothing but disbursements, not an issued note, not in CNY), or
+// another record covers it (asked by hand). A fapiao due that FIN cannot build (amounts below zero, above the limit) is
+// not: it fails the delivery, which the finance team's to-do shows.
 func noFapiaoDue(err error) bool {
 	if !errors.Is(err, finapi.ErrRejected) {
 		return false
 	}
 	msg := err.Error()
-	if strings.Contains(msg, "FIN_FAPIAO_COVERS") {
-		return true // another record covers it (asked by hand)
-	}
-	return strings.Contains(msg, "FIN_NOT_FAPIAOABLE") && (strings.Contains(msg, "Chinese enterprise buyer") ||
-		strings.Contains(msg, "nothing to put on a fapiao") || strings.Contains(msg, "a fapiao is in CNY"))
+	return strings.Contains(msg, "FIN_FAPIAO_COVERS") || strings.Contains(msg, "FIN_FAPIAO_NOT_DUE")
 }
 
 // invoiceNote asks for a debit note's fapiao, has the provider issue it and records the answer (十三 3, 十三之二):
@@ -151,6 +154,9 @@ func invoiceNote(ctx context.Context, fin fapiaoFIN, provider EInvoiceProvider, 
 	if err != nil {
 		return err
 	}
+	if !slices.ContainsFunc(record.Notes, func(n finapi.FapiaoCoveredNote) bool { return n.InvoiceID == noteID }) {
+		return fmt.Errorf("fapiao record %s, written otherwise, does not cover debit note %s: the finance team asks for its fapiao by hand", id, noteID)
+	}
 	switch record.State {
 	case finapi.FapiaoRecordRequested:
 	case finapi.FapiaoRecordFailed:
@@ -158,11 +164,21 @@ func invoiceNote(ctx context.Context, fin fapiaoFIN, provider EInvoiceProvider, 
 		if err != nil {
 			return fmt.Errorf("the e-invoice provider: %w", err)
 		}
-		if found && held.Issued {
-			return fmt.Errorf("the e-invoice provider issued fapiao %s (%s) on record %s, which FIN holds FAILED: record it or red-letter it by hand",
-				held.Number, held.Date, id)
+		if !found || !held.Issued {
+			return nil
 		}
-		return nil
+		// done once FIN holds that number on a record of the note (recorded by hand, the recheck's R1)
+		records, err := fin.ListFapiaoRecords(ctx, finapi.ListFapiaoRecords{TenantID: tenant, LegalEntityID: note.LegalEntityID, DebtorPartyID: note.DebtorPartyID})
+		if err != nil {
+			return err
+		}
+		for _, r := range records {
+			if r.Issued != nil && r.Issued.Number == held.Number {
+				return nil
+			}
+		}
+		return fmt.Errorf("the e-invoice provider issued fapiao %s (%s) on record %s, which FIN holds FAILED: record it on a new record or red-letter it",
+			held.Number, held.Date, id)
 	default:
 		return nil // ISSUED, or red-lettered by hand
 	}
