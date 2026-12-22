@@ -27,6 +27,8 @@ func (m *Module) GetCustomerOrder(ctx context.Context, q api.GetCustomerOrder) (
 	out := api.CustomerOrder{OrderID: string(st.OrderID), Revision: revision, Status: string(st.Status), LegalEntityID: string(st.Quote.LegalEntityID),
 		CustomerPartyID: st.Customer.PartyID, CustomerPartyRevision: st.Customer.PartyRevision, CustomerLegalName: st.Customer.LegalName,
 		QuoteID: st.Quote.QuoteID, QuoteRevision: st.Quote.QuoteRevision,
+		Terms: api.CommercialTerms{IncotermsRule: st.Terms.IncotermsRule, IncotermsVersion: st.Terms.IncotermsVersion, NamedPlace: st.Terms.NamedPlace,
+			ServiceLevel: st.Terms.ServiceLevel},
 		Transport:  api.Transport{Mode: string(t.Mode), Movement: string(t.Movement), ContainerMode: string(t.ContainerMode)},
 		RecordedBy: st.RecordedBy, RecordedAt: st.RecordedAt, CancelledBy: st.CancelledBy, CancelledAt: st.CancelledAt, ClosedBy: st.ClosedBy, ClosedAt: st.ClosedAt,
 		Lines: []api.OrderLineView{}, Obligations: []api.ObligationView{}, Reservations: []api.ReservationView{}}

@@ -45,8 +45,14 @@ func nullTime(t time.Time) any {
 // Classify puts a refusal the database makes into the application's words.
 func Classify(err error) error {
 	switch {
-	case errors.Is(err, app.ErrCaseExists), errors.Is(err, app.ErrCaseIDTaken), errors.Is(err, app.ErrWrittenMeanwhile): // classified already
+	case errors.Is(err, app.ErrCaseExists), errors.Is(err, app.ErrCaseIDTaken), errors.Is(err, app.ErrWrittenMeanwhile),
+		errors.Is(err, app.ErrDeclarationIDTaken): // classified already
 		return err
+	case violates(err, "23505", "export_declaration_pkey"), violates(err, "23505", "filing_submission_pkey"):
+		return fmt.Errorf("%w: %w", app.ErrDeclarationIDTaken, err)
+	case violates(err, "23505", "declaration_version_pkey"), violates(err, "23505", "declaration_version_one_draft"),
+		violates(err, "23505", "filing_submission_one_live"), violates(err, "23514", "filing_submission_broker_in_force"):
+		return fmt.Errorf("%w: %w", app.ErrWrittenMeanwhile, err)
 	case violates(err, "23505", "customs_case_one_per_shipment"):
 		return fmt.Errorf("%w: %w", app.ErrCaseExists, err)
 	case violates(err, "23505", "customs_case_pkey"):
@@ -401,10 +407,21 @@ func (s CommandReceipts) Find(ctx context.Context, tenant, id string) (app.Recei
 	if revision == nil {
 		return app.Receipt{}, false, fmt.Errorf("cus: receipt %s has no revision", id)
 	}
-	if kind == "Capability" {
+	switch kind {
+	case "Capability":
 		k, entity, _ := strings.Cut(result, ":")
 		r.Kind, r.LegalEntityID, r.Version = k, entity, int(*revision)
-	} else {
+	case "Declaration", "Blocked": // declaration|version|hand-over
+		parts := strings.SplitN(result, "|", 3)
+		if len(parts) != 3 {
+			return app.Receipt{}, false, fmt.Errorf("cus: receipt %s names %q", id, result)
+		}
+		v, err := strconv.Atoi(parts[1])
+		if err != nil {
+			return app.Receipt{}, false, err
+		}
+		r.DeclarationID, r.Version, r.SubmissionID, r.Revision, r.Blocked = parts[0], v, parts[2], *revision, kind == "Blocked"
+	default:
 		r.CaseID, r.Revision = result, *revision
 	}
 	return r, true, nil
@@ -416,7 +433,13 @@ func (s CommandReceipts) Save(ctx context.Context, tenant string, r app.Receipt)
 		return err
 	}
 	kind, result, revision := "Case", r.CaseID, r.Revision
-	if r.CaseID == "" {
+	switch {
+	case r.DeclarationID != "":
+		kind, result = "Declaration", r.DeclarationID+"|"+strconv.Itoa(r.Version)+"|"+r.SubmissionID
+		if r.Blocked {
+			kind = "Blocked"
+		}
+	case r.CaseID == "":
 		kind, result, revision = "Capability", r.Kind+":"+r.LegalEntityID, int64(r.Version)
 	}
 	_, err = q.Exec(ctx, `INSERT INTO cargo_cus.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
@@ -451,9 +474,10 @@ func CUSEnvelope(commandID string, e cus.Event, recordedAt time.Time) (eventing.
 		subject = "capability:" + e.LegalEntityID + "/" + string(e.Kind)
 	}
 	digest := sha256.Sum256([]byte(commandID + "\x00" + e.Type + "\x00" + e.TenantID + "\x00" + subject + "\x00" + strconv.Itoa(e.Version) + "\x00" +
-		e.DocumentID + "\x00" + strconv.Itoa(e.DocumentVersion)))
+		e.DocumentID + "\x00" + strconv.Itoa(e.DocumentVersion) + "\x00" + e.DeclarationID + "\x00" + e.SubmissionID + "\x00" + e.Outcome))
 	payload, err := json.Marshal(api.EventPayload{TenantID: e.TenantID, LegalEntityID: e.LegalEntityID, FilingKind: string(e.Kind), Version: e.Version,
-		CaseID: e.CaseID, ShipmentID: e.ShipmentID, DocumentID: e.DocumentID, DocumentVersion: e.DocumentVersion})
+		CaseID: e.CaseID, ShipmentID: e.ShipmentID, DocumentID: e.DocumentID, DocumentVersion: e.DocumentVersion, DeclarationID: e.DeclarationID,
+		SubmissionID: e.SubmissionID, Outcome: e.Outcome})
 	if err != nil {
 		return eventing.Envelope{}, err
 	}

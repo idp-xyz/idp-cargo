@@ -17,6 +17,8 @@ const bc = "cus"
 type Service interface {
 	api.Commands
 	api.Queries
+	api.DeclarationCommands
+	api.DeclarationQueries
 }
 
 // Kinds maps CUS's error kinds to statuses.
@@ -53,4 +55,25 @@ func Register(r *httpapi.Routes, s Service) {
 		s.CancelCustomsCase)
 	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/customs-case", "FindCustomsCaseOfShipment", "A shipment's customs case that is not cancelled"),
 		s.FindCustomsCaseOfShipment)
+
+	// V2.149: export declaration data, prepared for the case's broker and handed over to it
+	const decl = "/v1/export-declarations/{declaration_id}"
+	httpapi.Command(r, k, created(cmd("/v1/customs-cases/{case_id}/declarations", "DraftExportDeclaration", api.ActionDraftExportDeclaration,
+		"Draft a declaration of a case in progress: the facts from the case, ORG, the order and the house document, the rest and the goods lines given")),
+		s.DraftExportDeclaration)
+	httpapi.Query(r, k, read("/v1/customs-cases/{case_id}/declarations", "ListDeclarationsOfCase", "A case's declarations"), s.ListDeclarationsOfCase)
+	httpapi.Command(r, k, cmd(decl+"/draft", "SaveDeclarationDraft", api.ActionSaveDeclarationDraft,
+		"Save the draft with the facts read again, or start the next version (with its reason)"), s.SaveDeclarationDraft)
+	httpapi.Command(r, k, cmd(decl+"/prepare", "PrepareDeclarationVersion", api.ActionPrepareDeclarationVersion,
+		"Prepare the draft: refused when the facts changed or it is incomplete"), s.PrepareDeclarationVersion)
+	httpapi.Command(r, k, created(cmd(decl+"/hand-overs", "HandOverDeclaration", api.ActionHandOverDeclaration,
+		"Record the latest version handed over to the case's broker, with the PDF's digest; blocked when the capability does not allow it")),
+		s.HandOverDeclaration)
+	httpapi.Command(r, k, cmd("/v1/hand-overs/{submission_id}/outcomes", "RecordHandOverOutcome", api.ActionRecordHandOverOutcome,
+		"Record what became of a hand-over: the broker's receipt, a failure, no answer, not received"), s.RecordHandOverOutcome)
+	httpapi.Query(r, k, read(decl, "GetExportDeclaration", "A declaration: its versions and hand-overs"), s.GetExportDeclaration)
+	httpapi.Query(r, k, read(decl+"/versions/{version}", "GetDeclarationVersion",
+		"A version (0: the latest): its content with each value's source, its changes from the one before, a draft's problems"), s.GetDeclarationVersion)
+	httpapi.Query(r, k, read(decl+"/versions/{version}/pdf", "RenderDeclarationVersion", "A version as the declaration data PDF handed to the broker (base64)"),
+		s.RenderDeclarationVersion)
 }

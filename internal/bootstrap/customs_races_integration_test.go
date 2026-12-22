@@ -39,7 +39,7 @@ func TestCustomsRacesV2148(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sources, err := NewCUSSources(fulModule, comModule, orgModule)
+	sources, err := NewCUSSources(fulModule, comModule, orgModule, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

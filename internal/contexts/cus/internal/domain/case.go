@@ -128,6 +128,9 @@ type Event struct {
 	ShipmentID      string
 	DocumentID      string
 	DocumentVersion int
+	DeclarationID   string // a declaration's events (V2.149): Version is the declaration version
+	SubmissionID    string
+	Outcome         string
 }
 
 // CapabilityEvent is the event of a capability version.

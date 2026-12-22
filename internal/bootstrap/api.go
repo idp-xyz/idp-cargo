@@ -383,7 +383,7 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 		return contexts{}, err
 	}
 	// CUS reads the shipment, its orders and the parties through the platform (V2.148)
-	cusSources, err := NewCUSSources(ful, com, org)
+	cusSources, err := NewCUSSources(ful, com, org, doc)
 	if err != nil {
 		return contexts{}, err
 	}
