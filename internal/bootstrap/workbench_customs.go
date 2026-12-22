@@ -323,6 +323,9 @@ func (w *Workbench) subscriptionToDos(r *reading, q ListToDos, add func(ToDo)) {
 		case docapi.Source: // a dispatch (V2.159)
 			t.Where = "GET /v1/dispatches/" + x.SubjectID
 		}
+		if x.Subscriber == "fin.fapiao" { // V2.165, 十三之二 2: the debit note
+			t.Where = "GET /v1/fin/debtor-invoices/" + x.SubjectID
+		}
 		if x.Subscriber == "fin.posting" && strings.Contains(x.LastError, "FIN_POSTING_KEY_MISSING") { // V2.163, 十一 2
 			t.Kind, t.Where = ToDoPostingKeyMissing, "POST /v1/fin/legal-entities/{legal_entity_id}/posting-keys"
 			t.Why = fmt.Sprintf("FIN's posting instruction of %s event %s waits for a posting key: %s; set it and the worker writes the instruction",

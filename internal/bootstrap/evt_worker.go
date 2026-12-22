@@ -76,9 +76,11 @@ type CaseWorker struct {
 	// V2.162: the departure's revenue recognition date, and where each tenant's walk stopped
 	recognitions     recognitionFIN
 	recognitionAfter map[string]string
-	// V2.163: FIN's posting instructions and the ERP they are sent to
+	// V2.163: FIN's posting instructions and the ERP they are sent to (none unless WithERP: 十三之二 3)
 	postings finapi.PostingInstructions
 	erp      ERP
+	// V2.165: the e-invoice provider (none unless WithEInvoice)
+	einvoice EInvoiceProvider
 	// V2.164: FIN as a creditor invoice's events name the subjects whose cost dispute cases they bear on
 	fin caseWorkerFIN
 }
@@ -143,15 +145,28 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	w := &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus,
 		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}, transfers: c.org, dispatches: c.doc,
 		purge: &purgeSources{com: c.com, org: c.org, sea: c.sea, doc: c.doc, log: PurgeLog{DB: db}}, recognitions: c.fin,
-		postings: c.fin, erp: StubERP{}, // V2.163: the stub until the ERP is connected (十一 4)
-		fin: c.fin} // V2.164
+		postings: c.fin, // V2.163; the ERP is WithERP's (十三之二 3)
+		fin:      c.fin} // V2.164
 	// the subscriptions (V2.158): a context follows another's events
 	now := func() time.Time { return w.now() } // the worker's clock as it is set
 	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, now), subscribeHouseFacts(c.ful, c.air, c.sea, now), subscribeDraftRefresh(c.air, c.sea, c.doc, now),
-		subscribeTransferOutcomes(c.doc, c.org, now),        // V2.159
-		subscribePostings(c.fin, now),                       // V2.163
-		subscribeFapiao(c.fin, StubEInvoice{Now: now}, now)} // V2.165: the stub until the provider is chosen (十三 2)
+		subscribeTransferOutcomes(c.doc, c.org, now),                               // V2.159
+		subscribePostings(c.fin, now),                                              // V2.163
+		subscribeFapiao(c.fin, func() EInvoiceProvider { return w.einvoice }, now)} // V2.165: WithEInvoice's provider
 	return w, nil
+}
+
+// WithERP has the worker send FIN's posting instructions to an ERP (V2.163); without one they stay PENDING (十三之二 3).
+func (w *CaseWorker) WithERP(erp ERP) *CaseWorker {
+	w.erp = erp
+	return w
+}
+
+// WithEInvoice has the worker ask a provider for each debit note's fapiao (V2.165); without one no fapiao is asked for
+// automatically (十三之二 3).
+func (w *CaseWorker) WithEInvoice(p EInvoiceProvider) *CaseWorker {
+	w.einvoice = p
+	return w
 }
 
 // serves reports whether the worker refreshes the cases of a tenant.

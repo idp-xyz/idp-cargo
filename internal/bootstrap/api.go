@@ -109,6 +109,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	workbench.WithInbox(InboxStore{DB: inboxDB}) // the failed subscriptions (V2.158)
 	workbench.WithDispatches(doc)                // the dispatches of unknown outcome (V2.159)
 	workbench.WithPostings(fin)                  // the instructions waiting for an open month (V2.163)
+	workbench.WithFapiao(fin)                    // the fapiao the provider refused (V2.165)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err

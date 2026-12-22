@@ -166,4 +166,10 @@ type FapiaoRecord struct {
 type (
 	GetFapiaoRecord   struct{ TenantID, FapiaoID string }
 	ListFapiaoRecords struct{ TenantID, LegalEntityID, DebtorPartyID string }
+	// ListFailedFapiaoRecords (V2.165) lists the FAILED records whose notes no later record covers: the finance team's
+	// to-do (the platform's; not a route).
+	ListFailedFapiaoRecords struct {
+		TenantID string
+		Limit    int
+	}
 )

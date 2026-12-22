@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/fin/internal/adapters/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/internal/application"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/internal/domain"
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -93,6 +94,27 @@ func (m *Module) GetFapiaoRecord(ctx context.Context, q api.GetFapiaoRecord) (ap
 	})
 	if err != nil {
 		return api.FapiaoRecord{}, classify(err)
+	}
+	return out, nil
+}
+
+// ListFailedFapiaoRecords lists the tenant's FAILED fapiao records whose notes no later record covers (V2.165).
+func (m *Module) ListFailedFapiaoRecords(ctx context.Context, q api.ListFailedFapiaoRecords) ([]api.FapiaoRecord, error) {
+	limit := q.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	d := m.deps(q.TenantID, "")
+	out := []api.FapiaoRecord{}
+	err := d.Reader(ctx, func(txCtx context.Context) error {
+		records, revisions, err := (postgres.FapiaoStore{DB: m.db}).FailedUncovered(txCtx, domain.TenantID(q.TenantID), limit)
+		for i, r := range records {
+			out = append(out, fapiaoView(r, revisions[i]))
+		}
+		return err
+	})
+	if err != nil {
+		return nil, classify(err)
 	}
 	return out, nil
 }

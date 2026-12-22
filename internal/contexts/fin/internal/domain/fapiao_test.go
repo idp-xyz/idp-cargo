@@ -224,3 +224,19 @@ func TestFapiaoLifecycle(t *testing.T) {
 		t.Fatalf("an issued record without its fapiao: %v", err)
 	}
 }
+
+// V2.165 (十三之二 1): a SPECIAL fapiao is refused with its own code while exempt freight forwarding is left on its notes,
+// and taken once the credit notes reversed the exempt amount to nothing.
+func TestASpecialFapiaoTakesNoExemptAmount(t *testing.T) {
+	in := fapiaoInput()
+	in.Type = FapiaoSpecial
+	if _, err := RequestFapiao("T", in, fapiaoNotes(), "bill-1", hour(30)); !errors.Is(err, ErrNotFapiaoable) ||
+		!strings.Contains(err.Error(), "FIN_FAPIAO_SPECIAL_EXEMPT") {
+		t.Fatalf("exempt freight left: %v", err)
+	}
+	notes := fapiaoNotes()
+	notes[1].Amounts[0].Local = 0 // the exempt freight credited in full
+	if r, err := RequestFapiao("T", in, notes, "bill-1", hour(30)); err != nil || r.State().Type != FapiaoSpecial {
+		t.Fatalf("nothing exempt left: %v", err)
+	}
+}

@@ -268,8 +268,10 @@ func RequestFapiao(tenant TenantID, in FapiaoInput, notes []FapiaoNote, by strin
 		switch {
 		case l.Gross < 0:
 			return nil, fmt.Errorf("%w: the %s amounts come to %d, below zero", ErrNotFapiaoable, l.Treatment, l.Gross)
-		case in.Type == FapiaoSpecial && l.Treatment == TaxExemptIntlFreight:
-			return nil, fmt.Errorf("%w: exempt international freight forwarding takes an ORDINARY fapiao only", ErrNotFapiaoable)
+		case in.Type == FapiaoSpecial && l.Treatment == TaxExemptIntlFreight && l.Gross != 0:
+			// V2.165 (十三之二 1): its own code, so that the platform asks for an ORDINARY one instead; an exempt amount the
+			// credit notes reversed in full puts nothing exempt on the fapiao
+			return nil, fmt.Errorf("%w: FIN_FAPIAO_SPECIAL_EXEMPT: exempt international freight forwarding takes an ORDINARY fapiao only", ErrNotFapiaoable)
 		}
 	}
 	if gross <= 0 {

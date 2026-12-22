@@ -32,6 +32,8 @@ func main() {
 func run() error {
 	schema := flag.String("schema", bentopg.DefaultSchema, "Bento schema that holds the outbox")
 	sink := flag.String("sink", "", "HTTP endpoint that receives each event envelope as a JSON POST; empty: none")
+	erp := flag.String("erp", "", "the ERP FIN's posting instructions are sent to: \"stub\" acknowledges each (the trial's, V2.163); empty: none, they stay pending")
+	einvoice := flag.String("einvoice", "", "the e-invoice provider each debit note's fapiao is asked of: \"stub\" issues each (the trial's, V2.165); empty: none, fapiao are recorded by hand")
 	refreshCases := flag.Bool("refresh-cases", true, "refresh the exception cases each event names, and on the schedule; run the subscriptions (V2.158) and try their failed events again")
 	tenants := flag.String("tenants", "", "the tenants whose exception cases it refreshes and whose events its subscriptions handle, separated by commas; empty: every tenant. The others' events are relayed without a refresh or a subscription")
 	checkEvery := flag.Duration("check-every", 5*time.Minute,
@@ -77,6 +79,20 @@ func run() error {
 		}
 		if worker, err = platform.CaseWorker(logger, only...); err != nil {
 			return err
+		}
+		switch *erp { // 验收标准_阶段8 十三之二 3: the stubs only where asked for
+		case "":
+		case "stub":
+			worker.WithERP(bootstrap.StubERP{})
+		default:
+			return fmt.Errorf("cargo-worker: -erp %q: only \"stub\" for now", *erp)
+		}
+		switch *einvoice {
+		case "":
+		case "stub":
+			worker.WithEInvoice(bootstrap.StubEInvoice{})
+		default:
+			return fmt.Errorf("cargo-worker: -einvoice %q: only \"stub\" for now", *einvoice)
 		}
 		publishers = append(publishers, worker)
 	}
