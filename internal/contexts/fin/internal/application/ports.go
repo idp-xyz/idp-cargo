@@ -460,6 +460,8 @@ type Deps struct {
 	Memberships Memberships
 	// Closing (V2.162) lists the jobs that may be closed: OPEN with a recognition date.
 	Closing ClosingCandidates
+	// Postings (V2.163) keeps the accounting periods, the posting keys and the posting instructions.
+	Postings PostingStore
 	// Creditors holds creditor invoices and answers what they consume of accruals; job and pool commands read it under
 	// their lock.
 	Creditors CreditorInvoiceStore

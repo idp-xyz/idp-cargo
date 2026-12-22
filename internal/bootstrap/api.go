@@ -108,6 +108,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	}
 	workbench.WithInbox(InboxStore{DB: inboxDB}) // the failed subscriptions (V2.158)
 	workbench.WithDispatches(doc)                // the dispatches of unknown outcome (V2.159)
+	workbench.WithPostings(fin)                  // the instructions waiting for an open month (V2.163)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err
@@ -321,6 +322,11 @@ func (permissions) AuthorizeFinAction(ctx context.Context, tenant, actor, action
 		if err := onlyThePlatform(ctx, "fin", action); err != nil {
 			return err
 		}
+		return identity.AuthorizeNamed(ctx, "fin", tenant, actor, action)
+	}
+	if action == finapi.ActionOpenAccountingPeriod || action == finapi.ActionCloseAccountingPeriod || action == finapi.ActionSetPostingKey ||
+		action == finapi.ActionGeneratePostingInstructions || action == finapi.ActionSendPostingInstruction || action == finapi.ActionAnswerPostingInstruction {
+		// V2.163 (验收标准_阶段8 十一): the finance manager's periods and keys, the worker's instructions; by name
 		return identity.AuthorizeNamed(ctx, "fin", tenant, actor, action)
 	}
 	if action == finapi.ActionChangeRevenueRecognition || action == finapi.ActionReopenFreightJob || action == finapi.ActionRecordRevenueRecognition {

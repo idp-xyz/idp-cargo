@@ -8,7 +8,7 @@
 --   * posting instructions: one per source (a debit note, a credit note, a creditor invoice's final match, a job's
 --     revenue recognition, a pool's closing balance), with their lines, kept as written; their statuses after them,
 --     forward only (PENDING, SENT with the open period it posts in, ACKNOWLEDGED or REJECTED with the ERP's answer).
--- The tables of 000001 to 000030 are not changed.
+-- The tables of 000001 to 000030 are not changed, apart from the kinds a command receipt names.
 
 CREATE TABLE cargo_fin.accounting_period (
  tenant_id text NOT NULL,
@@ -157,6 +157,13 @@ BEGIN
 END $fn$;
 CREATE CONSTRAINT TRIGGER posting_instruction_consistent AFTER INSERT ON cargo_fin.posting_instruction
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cargo_fin.check_posting_instruction_at_commit();
+
+-- the commands' receipts name the new subjects
+ALTER TABLE cargo_fin.command_receipt DROP CONSTRAINT command_receipt_result_type_check,
+  ADD CONSTRAINT command_receipt_result_type_check
+    CHECK (result_type IN ('FinancePolicy','FreightJob','CreditAccount','BillingProfile','DebtorReceipt','ConsolCostPool','CreditorInvoice',
+      'CreditorPayment','FapiaoRecord','FinSettings','CostReviewRequest','CostReviewResolution','AfterTheFactReview',
+      'AccountingPeriod','PostingKey','PostingInstruction'));
 
 CREATE INDEX posting_instruction_status_latest ON cargo_fin.posting_instruction_status (tenant_id, instruction_id, status_no DESC);
 

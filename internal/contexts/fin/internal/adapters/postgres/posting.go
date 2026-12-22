@@ -18,18 +18,8 @@ import (
 // transaction.
 type PostingStore struct{ DB *bentopg.DB }
 
-// Period is a legal entity's accounting period.
-type Period struct {
-	Period   string
-	State    string
-	OpenedBy string
-	OpenedAt time.Time
-	ClosedBy string
-	ClosedAt time.Time
-}
-
 // Periods lists a legal entity's periods in order.
-func (s PostingStore) Periods(ctx context.Context, tenant fin.TenantID, entity string) ([]Period, error) {
+func (s PostingStore) Periods(ctx context.Context, tenant fin.TenantID, entity string) ([]fin.AccountingPeriod, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return nil, err
@@ -40,9 +30,9 @@ func (s PostingStore) Periods(ctx context.Context, tenant fin.TenantID, entity s
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Period
+	var out []fin.AccountingPeriod
 	for rows.Next() {
-		var p Period
+		var p fin.AccountingPeriod
 		var closed *time.Time
 		if err = rows.Scan(&p.Period, &p.State, &p.OpenedBy, &p.OpenedAt, &p.ClosedBy, &closed); err != nil {
 			return nil, err
@@ -81,17 +71,8 @@ func (s PostingStore) ClosePeriod(ctx context.Context, tenant fin.TenantID, enti
 	return tag.RowsAffected() == 1, nil
 }
 
-// PostingKey is a subject's posting key, its latest version.
-type PostingKey struct {
-	Subject string
-	Version int
-	Key     string
-	SetBy   string
-	SetAt   time.Time
-}
-
 // Keys answers a legal entity's posting keys, the latest version of each subject.
-func (s PostingStore) Keys(ctx context.Context, tenant fin.TenantID, entity string) ([]PostingKey, error) {
+func (s PostingStore) Keys(ctx context.Context, tenant fin.TenantID, entity string) ([]fin.PostingKeyVersion, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return nil, err
@@ -102,9 +83,9 @@ func (s PostingStore) Keys(ctx context.Context, tenant fin.TenantID, entity stri
 		return nil, err
 	}
 	defer rows.Close()
-	var out []PostingKey
+	var out []fin.PostingKeyVersion
 	for rows.Next() {
-		var k PostingKey
+		var k fin.PostingKeyVersion
 		if err = rows.Scan(&k.Subject, &k.Version, &k.Key, &k.SetBy, &k.SetAt); err != nil {
 			return nil, err
 		}
@@ -128,23 +109,6 @@ func (s PostingStore) SetKey(ctx context.Context, tenant fin.TenantID, entity, s
       VALUES ($1,$2,$3,(SELECT coalesce(max(version_no),0)+1 FROM cargo_fin.posting_key WHERE tenant_id=$1 AND legal_entity_id=$2 AND subject=$3),$4,$5,$6)
       RETURNING version_no`, string(tenant), entity, subject, key, by, at).Scan(&n)
 	return n, err
-}
-
-// Instruction is a stored posting instruction with its lines and latest status.
-type Instruction struct {
-	ID            string
-	LegalEntityID string
-	Kind          string
-	SourceRef     string
-	BusinessDate  string
-	Currency      string
-	CreatedAt     time.Time
-	Lines         []fin.PostingLine
-	Status        string
-	StatusNo      int
-	Period        string
-	ERPReference  string
-	Reason        string
 }
 
 // Exists reports whether an instruction of the kind and source is stored.
@@ -191,7 +155,7 @@ func (s PostingStore) Posted(ctx context.Context, tenant fin.TenantID, kind, bas
 }
 
 // Insert stores an instruction with its lines and its first status, PENDING; its id is drawn.
-func (s PostingStore) Insert(ctx context.Context, tenant fin.TenantID, in Instruction) (string, error) {
+func (s PostingStore) Insert(ctx context.Context, tenant fin.TenantID, in fin.PostingInstruction) (string, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return "", err
@@ -202,7 +166,7 @@ func (s PostingStore) Insert(ctx context.Context, tenant fin.TenantID, in Instru
 	}
 	id := "PI-" + hex.EncodeToString(b)
 	if _, err = q.Exec(ctx, `INSERT INTO cargo_fin.posting_instruction (tenant_id,instruction_id,legal_entity_id,kind,source_ref,business_date,functional_currency,created_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,now())`, string(tenant), id, in.LegalEntityID, in.Kind, in.SourceRef, in.BusinessDate, in.Currency); err != nil {
+      VALUES ($1,$2,$3,$4,$5,$6,$7,now())`, string(tenant), id, in.LegalEntityID, in.Kind, in.SourceRef, in.BusinessDate, string(in.Currency)); err != nil {
 		return "", err
 	}
 	for i, l := range in.Lines {
@@ -239,7 +203,7 @@ const latestStatus = `JOIN LATERAL (SELECT * FROM cargo_fin.posting_instruction_
 
 // Instructions lists a legal entity's instructions (any entity when ""), those of a status when given, oldest first,
 // at most limit.
-func (s PostingStore) Instructions(ctx context.Context, tenant fin.TenantID, entity, status string, limit int) ([]Instruction, error) {
+func (s PostingStore) Instructions(ctx context.Context, tenant fin.TenantID, entity, status string, limit int) ([]fin.PostingInstruction, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return nil, err
@@ -251,7 +215,7 @@ func (s PostingStore) Instructions(ctx context.Context, tenant fin.TenantID, ent
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Instruction
+	var out []fin.PostingInstruction
 	for rows.Next() {
 		in, err := scanInstruction(rows)
 		if err != nil {
@@ -263,28 +227,29 @@ func (s PostingStore) Instructions(ctx context.Context, tenant fin.TenantID, ent
 }
 
 // Instruction answers one instruction; ok false when there is none.
-func (s PostingStore) Instruction(ctx context.Context, tenant fin.TenantID, id string) (Instruction, bool, error) {
+func (s PostingStore) Instruction(ctx context.Context, tenant fin.TenantID, id string) (fin.PostingInstruction, bool, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
-		return Instruction{}, false, err
+		return fin.PostingInstruction{}, false, err
 	}
 	in, err := scanInstruction(q.QueryRow(ctx, `SELECT `+instructionColumns+` FROM cargo_fin.posting_instruction i `+latestStatus+`
       WHERE i.tenant_id=$1 AND i.instruction_id=$2`, string(tenant), id))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Instruction{}, false, nil
+		return fin.PostingInstruction{}, false, nil
 	}
 	return in, err == nil, err
 }
 
-func scanInstruction(row pgx.Row) (Instruction, error) {
-	var in Instruction
+func scanInstruction(row pgx.Row) (fin.PostingInstruction, error) {
+	var in fin.PostingInstruction
 	var lines []byte
-	err := row.Scan(&in.ID, &in.LegalEntityID, &in.Kind, &in.SourceRef, &in.BusinessDate, &in.Currency, &in.CreatedAt, &in.Status, &in.StatusNo, &in.Period,
+	var currency string
+	err := row.Scan(&in.ID, &in.LegalEntityID, &in.Kind, &in.SourceRef, &in.BusinessDate, &currency, &in.CreatedAt, &in.Status, &in.StatusNo, &in.Period,
 		&in.ERPReference, &in.Reason, &lines)
 	if err != nil {
-		return Instruction{}, err
+		return fin.PostingInstruction{}, err
 	}
-	in.CreatedAt = in.CreatedAt.UTC()
+	in.CreatedAt, in.Currency = in.CreatedAt.UTC(), kernel.CurrencyCode(currency)
 	var ls []struct {
 		Subject    string `json:"subject"`
 		Key        string `json:"key"`
@@ -295,11 +260,24 @@ func scanInstruction(row pgx.Row) (Instruction, error) {
 		Reference  string `json:"reference"`
 	}
 	if err = json.Unmarshal(lines, &ls); err != nil {
-		return Instruction{}, err
+		return fin.PostingInstruction{}, err
 	}
 	for _, l := range ls {
 		in.Lines = append(in.Lines, fin.PostingLine{Subject: l.Subject, Key: l.Key, Side: l.Side, Functional: l.Functional, Reference: l.Reference,
 			Amount: kernel.Money{Currency: kernel.CurrencyCode(l.Currency), Minor: l.Amount}})
 	}
 	return in, nil
+}
+
+// AwaitingAnswer counts a legal entity's instructions SENT in a period and not answered: the period is not closed
+// while the ERP may still post in it.
+func (s PostingStore) AwaitingAnswer(ctx context.Context, tenant fin.TenantID, entity, period string) (int, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	err = q.QueryRow(ctx, `SELECT count(*) FROM cargo_fin.posting_instruction i `+latestStatus+`
+      WHERE i.tenant_id=$1 AND i.legal_entity_id=$2 AND s.status='SENT' AND s.period=$3`, string(tenant), entity, period).Scan(&n)
+	return n, err
 }

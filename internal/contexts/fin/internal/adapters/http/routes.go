@@ -83,6 +83,15 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, cmd(job+"/cancel", "CancelFreightJob", "Cancel the job"), s.CancelFreightJob)
 	// V2.162: the recognition date changed by hand and the reopening, the finance manager's by name; the close
 	named := func(o httpapi.Op) httpapi.Op { o.Named = true; return o }
+	// V2.163: the accounting periods and posting keys, the finance manager's by name; the posting instructions
+	httpapi.Command(r, k, named(created(cmd(le+"/accounting-periods", "OpenAccountingPeriod", "Open the next month"))), s.OpenAccountingPeriod)
+	httpapi.Command(r, k, named(cmd(le+"/accounting-periods/{period}/close", "CloseAccountingPeriod", "Close the month, the months before it closed")),
+		s.CloseAccountingPeriod)
+	httpapi.Query(r, k, read(le+"/accounting-periods", "ListAccountingPeriods", "The legal entity's months"), s.ListAccountingPeriods)
+	httpapi.Command(r, k, named(cmd(le+"/posting-keys", "SetPostingKey", "Set the next version of a posting subject's key")), s.SetPostingKey)
+	httpapi.Query(r, k, read(le+"/posting-keys", "ListPostingKeys", "The latest posting key of each subject"), s.ListPostingKeys)
+	httpapi.Query(r, k, read("/v1/fin/posting-instructions", "ListPostingInstructions", "The posting instructions, oldest first"), s.ListPostingInstructions)
+	httpapi.Query(r, k, read("/v1/fin/posting-instructions/{instruction_id}", "GetPostingInstruction", "A posting instruction"), s.GetPostingInstruction)
 	httpapi.Command(r, k, named(cmd(job+"/revenue-recognition", "ChangeRevenueRecognition", "Change the revenue recognition date, with a reason")),
 		s.ChangeRevenueRecognition)
 	httpapi.Command(r, k, cmd(job+"/close", "CloseFreightJob", "Close the job: recognized, invoiced, costs settled, pools closed"), s.CloseFreightJob)

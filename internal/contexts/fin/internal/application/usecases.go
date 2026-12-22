@@ -968,9 +968,12 @@ func (d Deps) openPoolsOf(ctx context.Context, tenant fin.TenantID, j *fin.Freig
 	return open, nil
 }
 
-// ReopenJob reopens a closed job with a reason (十 3).
+// ReopenJob reopens a closed job with a reason (十 3), unless the month it was closed in is closed (V2.163, 十一 1).
 func (d Deps) ReopenJob(ctx context.Context, c Command, reason string) (Receipt, error) {
-	return d.change(ctx, c, nil, func(_ context.Context, j *fin.FreightJob, _ *fin.FinancePolicy) (Receipt, error) {
+	return d.change(ctx, c, nil, func(txCtx context.Context, j *fin.FreightJob, _ *fin.FinancePolicy) (Receipt, error) {
+		if err := d.reopenable(txCtx, c.Scope.TenantID, j); err != nil { // V2.163: not in a closed month (十一 1)
+			return Receipt{}, err
+		}
 		return Receipt{}, j.Reopen(reason, c.Scope.ActorID, c.OccurredAt)
 	})
 }

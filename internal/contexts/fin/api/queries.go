@@ -1444,6 +1444,11 @@ type Queries interface {
 	ListCreditExposure(ctx context.Context, q ListCreditExposure) ([]CreditAccount, error)
 	// ListClosableJobs (V2.162) lists the OPEN jobs with a recognition date that meet every condition of their close.
 	ListClosableJobs(ctx context.Context, q ListClosableJobs) (ClosableJobs, error)
+	// V2.163: a legal entity's accounting periods and posting keys, and the posting instructions
+	ListAccountingPeriods(ctx context.Context, q ListAccountingPeriods) ([]AccountingPeriod, error)
+	ListPostingKeys(ctx context.Context, q ListPostingKeys) ([]PostingKey, error)
+	ListPostingInstructions(ctx context.Context, q ListPostingInstructions) ([]PostingInstruction, error)
+	GetPostingInstruction(ctx context.Context, q GetPostingInstruction) (PostingInstruction, error)
 	GetBillingProfile(ctx context.Context, q GetBillingProfile) (BillingProfile, error)
 	GetDebtorInvoice(ctx context.Context, q GetDebtorInvoice) (DebtorInvoice, error)
 	ListOpenDebtorItems(ctx context.Context, q ListOpenDebtorItems) ([]DebtorInvoice, error)
@@ -1735,3 +1740,84 @@ type ClosableJob struct {
 	LegalEntityID string
 	Revision      int64
 }
+
+// ListAccountingPeriods asks for a legal entity's months in order (V2.163).
+type ListAccountingPeriods struct{ TenantID, LegalEntityID string }
+
+// AccountingPeriod is a legal entity's month: OPEN or CLOSED, who opened and closed it and when.
+type AccountingPeriod struct {
+	Period   string
+	State    string
+	OpenedBy string
+	OpenedAt time.Time
+	ClosedBy string     `json:",omitempty"`
+	ClosedAt *time.Time `json:",omitempty"`
+}
+
+// Accounting period states.
+const (
+	PeriodOpen   = "OPEN"
+	PeriodClosed = "CLOSED"
+)
+
+// ListPostingKeys asks for a legal entity's posting keys, the latest version of each subject (V2.163).
+type ListPostingKeys struct{ TenantID, LegalEntityID string }
+
+// PostingKey is the latest version of a posting subject's key.
+type PostingKey struct {
+	Subject    string
+	Version    int
+	PostingKey string
+	SetBy      string
+	SetAt      time.Time
+}
+
+// ListPostingInstructions asks for the instructions of a legal entity (any when empty), of a status when given
+// (PENDING, SENT, ACKNOWLEDGED or REJECTED), oldest first, at most Limit (500).
+type ListPostingInstructions struct {
+	TenantID      string
+	LegalEntityID string
+	Status        string
+	Limit         int
+}
+
+// GetPostingInstruction asks for an instruction.
+type GetPostingInstruction struct{ TenantID, InstructionID string }
+
+// PostingInstruction is what FIN tells the ERP to post (V2.163; 验收标准_阶段8 十一 2): of a legal entity, a kind
+// (AR_INVOICE, AR_CREDIT, AP_MATCH, REVENUE_RECOGNITION, POOL_BALANCE), from a source, on a business date, in lines
+// by posting key in the functional currency; its latest status, the period it was sent in and the ERP's answer.
+type PostingInstruction struct {
+	InstructionID      string
+	LegalEntityID      string
+	Kind               string
+	SourceRef          string
+	BusinessDate       string
+	FunctionalCurrency kernel.CurrencyCode
+	CreatedAt          time.Time
+	Lines              []PostingLine
+	Status             string
+	StatusNo           int
+	Period             string `json:",omitempty"`
+	ERPReference       string `json:",omitempty"`
+	Reason             string `json:",omitempty"`
+}
+
+// PostingLine is a line of an instruction: the subject, the key it posts to, DEBIT or CREDIT, the amount (in its own
+// currency where the subject has one) and the functional amount.
+type PostingLine struct {
+	Subject    string
+	PostingKey string
+	Side       string
+	Amount     kernel.Money
+	Functional kernel.Money
+	Reference  string `json:",omitempty"`
+}
+
+// Posting instruction statuses.
+const (
+	PostingPending      = "PENDING"
+	PostingSent         = "SENT"
+	PostingAcknowledged = "ACKNOWLEDGED"
+	PostingRejected     = "REJECTED"
+)

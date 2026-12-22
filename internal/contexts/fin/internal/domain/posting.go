@@ -3,8 +3,10 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
 )
@@ -215,4 +217,89 @@ func Reversed(posted map[string]int64) Postings {
 		p.Add(subject, -n, kernel.Money{}, "")
 	}
 	return p
+}
+
+// Accounting periods and instruction statuses.
+const (
+	PeriodOpen          = "OPEN"
+	PeriodClosed        = "CLOSED"
+	PostingPending      = "PENDING"
+	PostingSent         = "SENT"
+	PostingAcknowledged = "ACKNOWLEDGED"
+	PostingRejected     = "REJECTED"
+)
+
+var (
+	// ErrNoOpenPeriod answers an instruction whose business month and every month after it are not open: it waits.
+	ErrNoOpenPeriod = errors.New("fin: FIN_NO_OPEN_PERIOD: no accounting period is open for the instruction's month or after it")
+	// ErrPeriodClosed refuses a job reopened in a closed month (十一 1).
+	ErrPeriodClosed = errors.New("fin: FIN_PERIOD_CLOSED: the accounting period is closed")
+	periodPattern   = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
+	subjectPattern  = regexp.MustCompile(`^(@(RECEIVABLE|PAYABLE|SUSPENSE|DEFERRED_REVENUE|DEFERRED_COST)|[A-Z0-9_]{1,64}:(REVENUE|COST))$`)
+	keyPattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+)
+
+// ValidPeriod, ValidSubject and ValidKey check a period (YYYY-MM), a posting subject and a posting key.
+func ValidPeriod(p string) bool  { return periodPattern.MatchString(p) }
+func ValidSubject(s string) bool { return subjectPattern.MatchString(s) }
+func ValidKey(k string) bool     { return keyPattern.MatchString(k) }
+
+// AccountingPeriod is a legal entity's month, OPEN or CLOSED.
+type AccountingPeriod struct {
+	Period   string
+	State    string
+	OpenedBy string
+	OpenedAt time.Time
+	ClosedBy string
+	ClosedAt time.Time
+}
+
+// PostingKeyVersion is a version of a subject's posting key.
+type PostingKeyVersion struct {
+	Subject string
+	Version int
+	Key     string
+	SetBy   string
+	SetAt   time.Time
+}
+
+// PostingInstruction is an instruction with its lines and its latest status.
+type PostingInstruction struct {
+	ID            string
+	LegalEntityID string
+	Kind          string
+	SourceRef     string
+	BusinessDate  string
+	Currency      kernel.CurrencyCode
+	CreatedAt     time.Time
+	Lines         []PostingLine
+	Status        string
+	StatusNo      int
+	Period        string
+	ERPReference  string
+	Reason        string
+}
+
+// PostingPeriod is the period an instruction of a business date posts in (十一 3): its month when open, else the first
+// open month after it; ErrNoOpenPeriod when there is none.
+func PostingPeriod(periods []AccountingPeriod, businessDate string) (string, error) {
+	if len(businessDate) < 7 || !ValidPeriod(businessDate[:7]) {
+		return "", fmt.Errorf("%w: the business date %q", ErrInvalid, businessDate)
+	}
+	month := businessDate[:7]
+	best := ""
+	for _, p := range periods {
+		if p.State == PeriodOpen && p.Period >= month && (best == "" || p.Period < best) {
+			best = p.Period
+		}
+	}
+	if best == "" {
+		return "", fmt.Errorf("%w: %s", ErrNoOpenPeriod, month)
+	}
+	return best, nil
+}
+
+// LocalDate is the date in UTC+8 the platform tells business days in (待会计确认, as the recognition date).
+func LocalDate(at time.Time) string {
+	return at.In(time.FixedZone("UTC+8", 8*3600)).Format(time.DateOnly)
 }
