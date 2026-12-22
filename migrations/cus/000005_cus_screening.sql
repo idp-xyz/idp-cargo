@@ -4,11 +4,14 @@
 --     numbered, IMPORTED with their source, digest and entries, made ACTIVE by another person than who imported them
 --     (the one active before SUPERSEDED in the same transaction); at most one IMPORTED and one ACTIVE; entries written
 --     with their version only;
---   * a case per subject (a party; an address an order overrides, with its order and its operator); runs numbered, each
---     with its matches against active versions (a match of a Chinese list at MEDIUM or HIGH holds); the outcome HELD
---     exactly when a match holds, HINT when another matches, CLEAR with none;
---   * decisions on the case's latest run: a RELEASE of a HELD run (not by the order's operator), a REVIEW of a release by
---     another person, a CONFIRM of a held run with its report (REPORTED or NOT_REQUIRED and its detail).
+--   * a case per subject (a party, with who last recorded its identifiers; an address an order overrides, with its order
+--     and who entered it: the run's operator); runs numbered, each reading every list's active version, verified ones
+--     only, with its matches (each naming its entry by what it says; a match of a Chinese list at MEDIUM or HIGH holds);
+--     the outcome HELD exactly when a match holds, HINT when another matches, CLEAR with none;
+--   * decisions on the case's latest run: a RELEASE of a HELD run (not by the run's operator), a REVIEW of the release
+--     of a HIGH match by another person (not the operator, not before the release), a CONFIRM of a held run not released
+--     with its report (REPORTED or NOT_REQUIRED and its detail); a confirmed hit is final: nothing is released or
+--     reviewed after a confirmation (二十四, the owner's thirty-seventh decision 1).
 -- Everything is immutable but a version's status and verification. Writers hold the list's or the case's row.
 -- 000001 to 000004 are unchanged. Locks: new tables; command_receipt's result type check is replaced (an ACCESS
 -- EXCLUSIVE lock on that table, briefly).
@@ -105,6 +108,7 @@ CREATE TABLE cargo_cus.screening_match (
  list_id text NOT NULL,
  list_version integer NOT NULL,
  entry_no integer NOT NULL,
+ entity text NOT NULL CHECK (length(entity) BETWEEN 1 AND 100),
  level text NOT NULL CHECK (level IN ('HIGH','MEDIUM','LOW')),
  holds boolean NOT NULL,
  matched_on text NOT NULL CHECK (matched_on IN ('name','alias','identifier')),
@@ -253,9 +257,11 @@ BEGIN
     WHERE r.tenant_id = NEW.tenant_id AND r.case_id = NEW.case_id ORDER BY r.run_no DESC LIMIT 1;
   SELECT * INTO l FROM cargo_cus.screening_list WHERE tenant_id = NEW.tenant_id AND list_id = NEW.list_id;
   IF latest IS DISTINCT FROM NEW.run_no OR mine IS NOT TRUE
+     OR NOT EXISTS (SELECT 1 FROM cargo_cus.screening_list_version v WHERE v.tenant_id = NEW.tenant_id AND v.list_id = NEW.list_id
+       AND v.version = NEW.list_version AND v.verified_by IS NOT NULL)
      OR NOT lists @> jsonb_build_array(jsonb_build_object('list_id', NEW.list_id, 'version', NEW.list_version))
      OR NEW.holds IS DISTINCT FROM (l.kind LIKE 'CN\_%' AND NEW.level IN ('MEDIUM','HIGH')) THEN
-    RAISE EXCEPTION 'cargo_cus: match % of run %/%/% is of the run''s lists, and holds exactly when a Chinese list matches at MEDIUM or HIGH',
+    RAISE EXCEPTION 'cargo_cus: match % of run %/%/% is of the run''s lists, verified, and holds exactly when a Chinese list matches at MEDIUM or HIGH',
       NEW.match_no, NEW.tenant_id, NEW.case_id, NEW.run_no USING ERRCODE = 'check_violation', CONSTRAINT = 'screening_match_of_run';
   END IF;
   RETURN NEW;
@@ -276,6 +282,14 @@ BEGIN
   IF r.outcome IS DISTINCT FROM want THEN
     RAISE EXCEPTION 'cargo_cus: run %/%/% is % but its matches make it %', r.tenant_id, r.case_id, r.run_no, r.outcome, want
       USING ERRCODE = 'check_violation', CONSTRAINT = 'screening_run_outcome';
+  END IF;
+  -- the run read every list's active version, and only verified versions (the review of V2.155, M6)
+  IF EXISTS (SELECT 1 FROM cargo_cus.screening_list_version v WHERE v.tenant_id = r.tenant_id AND v.status = 'ACTIVE'
+       AND NOT r.lists @> jsonb_build_array(jsonb_build_object('list_id', v.list_id, 'version', v.version)))
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(r.lists) x WHERE NOT EXISTS (SELECT 1 FROM cargo_cus.screening_list_version v
+       WHERE v.tenant_id = r.tenant_id AND v.list_id = x->>'list_id' AND v.version = (x->>'version')::integer AND v.verified_by IS NOT NULL)) THEN
+    RAISE EXCEPTION 'cargo_cus: run %/%/% reads every list''s active version, verified ones only', r.tenant_id, r.case_id, r.run_no
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'screening_run_lists';
   END IF;
   RETURN NULL;
 END $fn$;
@@ -299,8 +313,17 @@ BEGIN
      OR r.run_no IS DISTINCT FROM NEW.run_no OR r.outcome <> 'HELD' OR NEW.decided_at < r.screened_at
      OR EXISTS (SELECT 1 FROM cargo_cus.screening_decision d WHERE d.tenant_id = NEW.tenant_id AND d.case_id = NEW.case_id AND d.run_no = NEW.run_no
        AND (d.kind = NEW.kind OR d.kind = 'CONFIRM'))
-     OR (NEW.kind = 'RELEASE' AND NEW.decided_by IS NOT DISTINCT FROM r.operator)
-     OR (NEW.kind = 'REVIEW' AND (rel.decision_no IS NULL OR rel.decided_by = NEW.decided_by)) THEN
+     OR (NEW.kind IN ('RELEASE','REVIEW') AND NEW.decided_by IS NOT DISTINCT FROM r.operator)
+     OR (NEW.kind = 'REVIEW' AND (rel.decision_no IS NULL OR rel.decided_by = NEW.decided_by OR NEW.decided_at < rel.decided_at
+       OR NOT EXISTS (SELECT 1 FROM cargo_cus.screening_match m WHERE m.tenant_id = NEW.tenant_id AND m.case_id = NEW.case_id AND m.run_no = NEW.run_no
+         AND m.holds AND m.level = 'HIGH')))
+     -- a confirmed hit is final: nothing released or reviewed after a confirmation (the owner's thirty-seventh decision 1)
+     OR (NEW.kind IN ('RELEASE','REVIEW') AND EXISTS (SELECT 1 FROM cargo_cus.screening_decision d WHERE d.tenant_id = NEW.tenant_id
+       AND d.case_id = NEW.case_id AND d.kind = 'CONFIRM'))
+     -- a confirmation of a hold not released: not after a review, nor after the release of a run without a HIGH match
+     OR (NEW.kind = 'CONFIRM' AND (EXISTS (SELECT 1 FROM cargo_cus.screening_decision d WHERE d.tenant_id = NEW.tenant_id AND d.case_id = NEW.case_id
+       AND d.run_no = NEW.run_no AND d.kind = 'REVIEW') OR (rel.decision_no IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cargo_cus.screening_match m
+       WHERE m.tenant_id = NEW.tenant_id AND m.case_id = NEW.case_id AND m.run_no = NEW.run_no AND m.holds AND m.level = 'HIGH')))) THEN
     RAISE EXCEPTION 'cargo_cus: decision % (%) of screening case %/% does not follow', NEW.decision_no, NEW.kind, NEW.tenant_id, NEW.case_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'screening_decision_of_run';
   END IF;

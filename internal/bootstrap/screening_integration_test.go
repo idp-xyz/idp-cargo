@@ -82,16 +82,17 @@ func TestScreeningDatabaseRulesV2155(t *testing.T) {
 	entry := func(list string, no int) string {
 		return fmt.Sprintf(`INSERT INTO cargo_cus.screening_list_entry (tenant_id,list_id,version,entry_no,name) VALUES ($1,'%s',%d,1,'Example Defense Ltd')`, list, no)
 	}
-	// a case held on CN-UEL's first entry at HIGH, its operator named
-	held := func(id, operator string) []string {
+	// a case held on CN-UEL's first entry at a level, its operator named
+	heldAt := func(id, operator, level string) []string {
 		return []string{
 			fmt.Sprintf(`INSERT INTO cargo_cus.screening_case (tenant_id,case_id,subject_kind,subject_id,created_at) VALUES ($1,'%s','PARTY','%s',now())`, id, id),
 			fmt.Sprintf(`INSERT INTO cargo_cus.screening_run (tenant_id,case_id,run_no,reason,subject_name,operator,lists,outcome,screened_by,screened_at,entered_at)
               VALUES ($1,'%s',1,'x','Example Defense Ltd',%s,'[{"list_id":"CN-UEL","version":1}]','HELD','x',now(),now())`, id, operator),
-			fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,level,holds,matched_on)
-              VALUES ($1,'%s',1,1,'CN-UEL',1,1,'HIGH',true,'name')`, id),
+			fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,entity,level,holds,matched_on)
+              VALUES ($1,'%s',1,1,'CN-UEL',1,1,'CN-UEL/x','%s',true,'name')`, id, level),
 		}
 	}
+	held := func(id, operator string) []string { return heldAt(id, operator, "HIGH") }
 	decision := func(c string, no int, kind, by, extra string) string {
 		basis, report, detail := "NULL", "NULL", "NULL"
 		switch kind {
@@ -141,17 +142,17 @@ func TestScreeningDatabaseRulesV2155(t *testing.T) {
 	raw("a run dated before the last", "23514 screening_run_next", run(of("hamburg"), 2, "CLEAR", "[]", "now() - interval '1 day'"))
 	raw("a run held without a match that holds", "23514 screening_run_outcome", run(of("hamburg"), 2, "HELD", "[]", "now()"))
 	raw("a run clear with a match", "23514 screening_run_outcome", run(of("hamburg"), 2, "CLEAR", `[{"list_id":"US-EL","version":1}]`, "now()"),
-		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,level,holds,matched_on)
-          VALUES ($1,%s,2,1,'US-EL',1,1,'HIGH',false,'name')`, of("hamburg")))
+		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,entity,level,holds,matched_on)
+          VALUES ($1,%s,2,1,'US-EL',1,1,'US-EL/x','HIGH',false,'name')`, of("hamburg")))
 	raw("a foreign list's match that holds", "23514 screening_match_of_run", run(of("hamburg"), 2, "HELD", `[{"list_id":"US-EL","version":1}]`, "now()"),
-		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,level,holds,matched_on)
-          VALUES ($1,%s,2,1,'US-EL',1,1,'HIGH',true,'name')`, of("hamburg")))
+		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,entity,level,holds,matched_on)
+          VALUES ($1,%s,2,1,'US-EL',1,1,'US-EL/x','HIGH',true,'name')`, of("hamburg")))
 	raw("a match of a run written before", "23514 screening_match_of_run",
-		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,level,holds,matched_on)
-          VALUES ($1,%s,1,2,'US-EL',1,1,'LOW',false,'name')`, of("hamburg")))
+		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,entity,level,holds,matched_on)
+          VALUES ($1,%s,1,2,'US-EL',1,1,'US-EL/x','LOW',false,'name')`, of("hamburg")))
 	raw("a match of a list the run did not read", "23514 screening_match_of_run", run(of("hamburg"), 2, "HELD", `[{"list_id":"US-EL","version":1}]`, "now()"),
-		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,level,holds,matched_on)
-          VALUES ($1,%s,2,1,'CN-UEL',1,1,'HIGH',true,'name')`, of("hamburg")))
+		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,entity,level,holds,matched_on)
+          VALUES ($1,%s,2,1,'CN-UEL',1,1,'CN-UEL/x','HIGH',true,'name')`, of("hamburg")))
 
 	// decisions
 	raw("a release by the operator who entered the address", "23514 screening_decision_of_run", append(held("SC-Z", "'otto'"), decision("'SC-Z'", 1, "RELEASE", "otto", ""))...)
@@ -164,6 +165,24 @@ func TestScreeningDatabaseRulesV2155(t *testing.T) {
 	raw("a decision on a run not held", "23514 screening_decision_of_run", decision(of("hamburg"), 1, "RELEASE", "carla", ""))
 	raw("a second release of a run", "23514 screening_decision_of_run", decision(of("defense-x"), 3, "RELEASE", "chen", ""))
 	raw("a decision after a confirmed hit", "23514 screening_decision_of_run", decision(of("defense-y"), 2, "RELEASE", "chen", ""))
+	// the review of V2.155 and the thirty-seventh decision (二十四): lists verified and read whole; decisions tightened
+	both := `[{"list_id":"CN-UEL","version":1},{"list_id":"US-EL","version":1}]`
+	raw("a run that leaves out an active list", "23514 screening_run_lists", run(of("hamburg"), 2, "CLEAR", "[]", "now()"))
+	raw("a match of a version not verified", "23514 screening_match_of_run", version("CN-UEL", 2, "IMPORTED"), entry("CN-UEL", 2),
+		run(of("hamburg"), 2, "HELD", `[{"list_id":"CN-UEL","version":2},{"list_id":"US-EL","version":1}]`, "now()"),
+		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,entity,level,holds,matched_on)
+          VALUES ($1,%s,2,1,'CN-UEL',2,1,'CN-UEL/x','HIGH',true,'name')`, of("hamburg")))
+	raw("a review of a MEDIUM release", "23514 screening_decision_of_run", append(heldAt("SC-Z", "NULL", "MEDIUM"), decision("'SC-Z'", 1, "RELEASE", "carla", ""),
+		decision("'SC-Z'", 2, "REVIEW", "chen", ""))...)
+	raw("a review by the run's operator", "23514 screening_decision_of_run", append(held("SC-Z", "'otto'"), decision("'SC-Z'", 1, "RELEASE", "carla", ""),
+		decision("'SC-Z'", 2, "REVIEW", "otto", ""))...)
+	raw("a confirmation after a review", "23514 screening_decision_of_run", decision(of("defense-x"), 3, "CONFIRM", "chen", ""))
+	raw("a release after a confirmed hit, on a later run", "23514 screening_decision_of_run",
+		fmt.Sprintf(`INSERT INTO cargo_cus.screening_run (tenant_id,case_id,run_no,reason,subject_name,lists,outcome,screened_by,screened_at,entered_at)
+          VALUES ($1,%s,2,'x','Example Defense Co','%s','HELD','x',now(),now())`, of("defense-y"), both),
+		fmt.Sprintf(`INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,entity,level,holds,matched_on)
+          VALUES ($1,%s,2,1,'CN-UEL',1,1,'CN-UEL/x','MEDIUM',true,'name')`, of("defense-y")),
+		strings.Replace(decision(of("defense-y"), 2, "RELEASE", "chen", ""), "VALUES ($1,"+of("defense-y")+",2,1,", "VALUES ($1,"+of("defense-y")+",2,2,", 1))
 	raw("a run changed", "42501 ", `UPDATE cargo_cus.screening_run SET outcome='CLEAR' WHERE tenant_id=$1`)
 	raw("a decision deleted", "42501 ", `DELETE FROM cargo_cus.screening_decision WHERE tenant_id=$1`)
 	raw("an entry changed", "42501 ", `UPDATE cargo_cus.screening_list_entry SET name='x' WHERE tenant_id=$1`)
@@ -276,5 +295,27 @@ func TestScreeningRacesV2155(t *testing.T) {
 	})
 	if err != nil || runs != 2 {
 		t.Fatalf("the screens on the new version record one run: %d runs, %v", runs, err)
+	}
+	// 二十四 1: the rescreen in batches of two, each subject on its own, until nothing is left on version 1
+	next, batches := "", 0
+	for more := true; more && batches < 20; batches++ {
+		r, err := m.cus.RescreenAll(as("carla"), cusapi.RescreenAll{CommandID: fmt.Sprintf("rescreen-%d", batches), TenantID: tenant, ActorID: "carla",
+			Reason: "the list's version 2", After: next, Limit: 2, OccurredAt: time.Now().UTC()})
+		if err != nil {
+			t.Fatalf("batch %d: %v", batches, err)
+		}
+		next, more = r.Next, r.More
+	}
+	var stale int
+	err = (bento.TenantTransactor{DB: db, Tenant: tenant}).WithinTransaction(context.Background(), func(txCtx context.Context) error {
+		e, err := db.RequireExecutor(txCtx)
+		if err != nil {
+			return err
+		}
+		return e.QueryRow(txCtx, `SELECT count(*) FROM cargo_cus.screening_case c WHERE c.tenant_id=$1 AND NOT (SELECT r.lists FROM cargo_cus.screening_run r
+            WHERE r.tenant_id = c.tenant_id AND r.case_id = c.case_id ORDER BY r.run_no DESC LIMIT 1) @> '[{"list_id":"CN-UEL","version":2}]'`, tenant).Scan(&stale)
+	})
+	if err != nil || stale != 0 || batches < 2 {
+		t.Fatalf("after %d batches, %d cases still on version 1: %v", batches, stale, err)
 	}
 }

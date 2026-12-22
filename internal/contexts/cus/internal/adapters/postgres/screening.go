@@ -297,6 +297,7 @@ func (s ScreeningStore) readCase(ctx context.Context, q screeningQuerier, tenant
 		Kind    string `json:"kind"`
 		Version int    `json:"list_version"`
 		EntryNo int    `json:"entry_no"`
+		Entity  string `json:"entity"`
 		Level   string `json:"level"`
 		Holds   bool   `json:"holds"`
 		On      string `json:"matched_on"`
@@ -304,7 +305,7 @@ func (s ScreeningStore) readCase(ctx context.Context, q screeningQuerier, tenant
 	rows, err := q.Query(ctx, `SELECT r.run_no, r.reason, r.subject_name, r.subject_aliases, r.subject_identifiers, r.subject_country, r.operator, r.lists, r.outcome,
           r.screened_by, r.screened_at, r.entered_at,
           coalesce((SELECT json_agg(json_build_object('match_no', m.match_no, 'list_id', m.list_id, 'kind', l.kind, 'list_version', m.list_version,
-            'entry_no', m.entry_no, 'level', m.level, 'holds', m.holds, 'matched_on', m.matched_on) ORDER BY m.match_no)
+            'entry_no', m.entry_no, 'entity', m.entity, 'level', m.level, 'holds', m.holds, 'matched_on', m.matched_on) ORDER BY m.match_no)
             FROM cargo_cus.screening_match m JOIN cargo_cus.screening_list l ON l.tenant_id = m.tenant_id AND l.list_id = m.list_id
             WHERE m.tenant_id = r.tenant_id AND m.case_id = r.case_id AND m.run_no = r.run_no), '[]'::json)
         FROM cargo_cus.screening_run r WHERE r.tenant_id=$1 AND r.case_id=$2 ORDER BY r.run_no`, tenant, id)
@@ -331,7 +332,7 @@ func (s ScreeningStore) readCase(ctx context.Context, q screeningQuerier, tenant
 		}
 		for _, m := range ms {
 			r.Matches = append(r.Matches, cus.ScreenedMatch{No: m.No, ListID: m.ListID, Kind: cus.ListKind(m.Kind), Version: m.Version, EntryNo: m.EntryNo,
-				Level: m.Level, Holds: m.Holds, On: m.On})
+				Entity: m.Entity, Level: m.Level, Holds: m.Holds, On: m.On})
 		}
 		r.At, r.EnteredAt = r.At.UTC(), r.EnteredAt.UTC()
 		st.Subject.Name, st.Subject.Aliases, st.Subject.Identifiers, st.Subject.Country, st.Subject.Operator = r.Name, r.Aliases, r.Identifiers, r.Country,
@@ -394,18 +395,31 @@ func (s ScreeningStore) CasesOf(ctx context.Context, tenant string, parties, ord
         OR (subject_kind='ORDER_ADDRESS' AND order_id = ANY($3))) ORDER BY case_id`, tenant, parties, orders)
 }
 
-// HeldCases lists the cases whose latest run is HELD (released or not: the caller tells them apart), at most limit.
-func (s ScreeningStore) HeldCases(ctx context.Context, tenant string, limit int) ([]string, error) {
-	return s.ids(ctx, `SELECT c.case_id FROM cargo_cus.screening_case c WHERE c.tenant_id=$1 AND (SELECT r.outcome FROM cargo_cus.screening_run r
-        WHERE r.tenant_id = c.tenant_id AND r.case_id = c.case_id ORDER BY r.run_no DESC LIMIT 1) = 'HELD' ORDER BY c.updated_at DESC, c.case_id LIMIT $2`,
-		tenant, limit)
+// HeldCases lists, from after (a case id), the cases whose latest run is HELD (released or not: the caller tells them
+// apart), at most limit, by case id: the caller pages until it has what it keeps (the review of V2.155, M3).
+func (s ScreeningStore) HeldCases(ctx context.Context, tenant, after string, limit int) ([]string, error) {
+	return s.ids(ctx, `SELECT c.case_id FROM cargo_cus.screening_case c WHERE c.tenant_id=$1 AND c.case_id > $2 AND (SELECT r.outcome
+        FROM cargo_cus.screening_run r WHERE r.tenant_id = c.tenant_id AND r.case_id = c.case_id ORDER BY r.run_no DESC LIMIT 1) = 'HELD'
+        ORDER BY c.case_id LIMIT $3`, tenant, after, limit)
 }
 
-// RecentOrders lists the orders whose addresses were screened since a time.
-func (s ScreeningStore) RecentOrders(ctx context.Context, tenant string, since time.Time) ([]string, error) {
-	return s.ids(ctx, `SELECT DISTINCT c.order_id FROM cargo_cus.screening_case c WHERE c.tenant_id=$1 AND c.subject_kind='ORDER_ADDRESS'
-        AND EXISTS (SELECT 1 FROM cargo_cus.screening_run r WHERE r.tenant_id = c.tenant_id AND r.case_id = c.case_id AND r.screened_at >= $2) ORDER BY 1`,
-		tenant, since)
+// StaleCases lists, from after (a case id), the cases whose latest run read other versions than the lists' active
+// ones: a party's, or an order address's first screened since a time (the review of V2.155, H1 and M4), at most limit.
+func (s ScreeningStore) StaleCases(ctx context.Context, tenant, after string, since time.Time, limit int) ([]string, error) {
+	return s.ids(ctx, `WITH active AS (SELECT coalesce(jsonb_agg(jsonb_build_object('list_id', v.list_id, 'version', v.version)), '[]'::jsonb) AS refs
+          FROM cargo_cus.screening_list_version v WHERE v.tenant_id=$1 AND v.status='ACTIVE')
+        SELECT c.case_id FROM cargo_cus.screening_case c CROSS JOIN active a
+          CROSS JOIN LATERAL (SELECT r.lists FROM cargo_cus.screening_run r WHERE r.tenant_id = c.tenant_id AND r.case_id = c.case_id
+            ORDER BY r.run_no DESC LIMIT 1) l
+        WHERE c.tenant_id=$1 AND c.case_id > $2 AND (c.subject_kind = 'PARTY' OR c.created_at >= $3)
+          AND NOT (l.lists @> a.refs AND jsonb_array_length(l.lists) = jsonb_array_length(a.refs))
+        ORDER BY c.case_id LIMIT $4`, tenant, after, since, limit)
+}
+
+// ScreenedParties answers which of the parties have a case.
+func (s ScreeningStore) ScreenedParties(ctx context.Context, tenant string, parties []string) ([]string, error) {
+	return s.ids(ctx, `SELECT subject_id FROM cargo_cus.screening_case WHERE tenant_id=$1 AND subject_kind='PARTY' AND subject_id = ANY($2) ORDER BY 1`,
+		tenant, parties)
 }
 
 // InsertCase writes a new case with its runs.
@@ -466,8 +480,9 @@ func (s ScreeningStore) writeCase(ctx context.Context, q bentopg.Executor, c *cu
 			return Classify(err)
 		}
 		for _, m := range r.Matches {
-			if _, err = q.Exec(ctx, `INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,level,holds,matched_on)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, st.TenantID, st.CaseID, r.No, m.No, m.ListID, m.Version, m.EntryNo, m.Level, m.Holds, m.On); err != nil {
+			if _, err = q.Exec(ctx, `INSERT INTO cargo_cus.screening_match (tenant_id,case_id,run_no,match_no,list_id,list_version,entry_no,entity,level,holds,
+                matched_on) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, st.TenantID, st.CaseID, r.No, m.No, m.ListID, m.Version, m.EntryNo, m.Entity, m.Level,
+				m.Holds, m.On); err != nil {
 				return Classify(err)
 			}
 		}

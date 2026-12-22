@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
@@ -39,9 +40,38 @@ func (s *CUSSources) PartyForScreening(ctx context.Context, tenant, party string
 	if p.EnglishName != "" && p.EnglishName != p.LegalName {
 		out.Aliases = []string{p.EnglishName}
 	}
+	var last time.Time
 	for _, i := range p.Identifiers {
 		if i.Value != "" {
 			out.Identifiers = append(out.Identifiers, i.Value)
+		}
+		// who last recorded an identifier does not release the party's hold (the owner's thirty-seventh decision 3)
+		if i.RecordedBy != "" && !i.RecordedAt.Before(last) {
+			out.Operator, last = i.RecordedBy, i.RecordedAt
+		}
+	}
+	return out, nil
+}
+
+// orderScreeningRoles are the order's roles whose parties are screened with the order (二十四 1).
+var orderScreeningRoles = []string{"SHIPPER", "CONSIGNEE", "NOTIFY_PARTY"}
+
+// OrderPartiesForScreening answers the ORG parties an order names: its customer, shipper, consignee and notify party.
+func (s *CUSSources) OrderPartiesForScreening(ctx context.Context, tenant, order string) ([]string, error) {
+	o, err := s.com.GetOrderParties(ctx, comapi.GetOrderParties{TenantID: tenant, OrderID: order})
+	if errors.Is(err, comapi.ErrNotFound) {
+		return nil, fmt.Errorf("%w: order %s", cusapi.ErrNotFound, order)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	if o.CustomerPartyID != "" {
+		out = append(out, o.CustomerPartyID)
+	}
+	for _, p := range o.Parties {
+		if p.PartyID != "" && slices.Contains(orderScreeningRoles, p.Role) && !slices.Contains(out, p.PartyID) {
+			out = append(out, p.PartyID)
 		}
 	}
 	return out, nil

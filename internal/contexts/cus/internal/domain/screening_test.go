@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -140,5 +141,126 @@ func TestScreeningCases(t *testing.T) {
 	}
 	if err = x.Release("x", "y", "comp-2", hours(9), hours(9)); !errors.Is(err, ErrNotHeld) {
 		t.Fatalf("a confirmed hit released: %v", err)
+	}
+}
+
+// The review of V2.155 and the owner's thirty-seventh decision 2 (二十四 2): ordinary variants of a listed name match
+// HIGH or MEDIUM; traditional Chinese reads as simplified; ordinary names make no LOW match; an identifier too short or
+// a placeholder matches nothing, one behind a label matches.
+func TestScreeningMatchingCorrected(t *testing.T) {
+	for _, c := range []struct{ subject, entry, want string }{
+		{"Thales SA", "Thales S.A.", MatchHigh},
+		{"ACME N.V.", "ACME NV", MatchHigh},
+		{"Leonardo S.p.A.", "Leonardo SpA", MatchHigh},
+		{"ACME L.L.C.", "ACME LLC", MatchHigh},
+		{"Lockheed Martin Missiles & Fire Control", "Lockheed Martin Missiles and Fire Control", MatchHigh},
+		{"Société Générale", "Societe Generale", MatchHigh},
+		{"華為技術有限公司", "华为技术有限公司", MatchHigh},
+		{"Thales", "Thales S.A.", MatchMedium},
+		{"Rosoboronexport JSC", "Rosoboronexport", MatchMedium},
+		{"The Boeing Company", "Boeing Company", MatchMedium},
+		{"ACME CO., LTD.", "ACME", MatchMedium},
+		{"ＡＣＭＥ　ＬＩＭＩＴＥＤ", "ACME", MatchMedium},
+		{"華為技術", "华为技术有限公司", MatchMedium},
+		{"Raytheon Missiles & Defense", "RAYTHEON MISSILES AND DEFENSE", MatchHigh},
+		{"上海远洋货运代理有限公司", "北京航天科技有限公司", ""},
+		{"Shenzhen Bright Trading Co Ltd", "Shenzhen Hope Technology Co", ""},
+		{"Ocean And Sky Logistics", "Bread And Butter Ltd", ""},
+		{"有限公司", "某某有限公司", ""},
+	} {
+		level, _, ok := MatchEntry([]string{c.subject}, nil, ListEntry{No: 1, Name: c.entry})
+		if level != c.want || ok != (c.want != "") {
+			t.Errorf("%q vs %q: %q, want %q", c.subject, c.entry, level, c.want)
+		}
+	}
+	for _, c := range []struct{ subject, entry, want string }{
+		{"N/A", "NA", ""}, {"0", "0", ""}, {"00000000", "00000000", ""}, {"USCC: 91440300MA5ABCDE12", "91440300MA5ABCDE12", MatchHigh},
+	} {
+		level, _, _ := MatchEntry([]string{"Unrelated"}, []string{c.subject}, ListEntry{No: 1, Name: "Other Entity", Identifiers: []string{c.entry}})
+		if level != c.want {
+			t.Errorf("identifier %q vs %q: %q, want %q", c.subject, c.entry, level, c.want)
+		}
+	}
+	var entries []ListEntry
+	for i := range 1000 {
+		entries = append(entries, ListEntry{Name: fmt.Sprintf("某%04d科技有限公司", i)}, ListEntry{Name: fmt.Sprintf("Shenzhen Trading %04d Co", i)})
+	}
+	cn := list(t, ListCNUnreliableEntity, entries...)
+	c, _ := NewScreeningCase("T", "SC-9", ScreeningSubject{Kind: SubjectParty, ID: "P-9"}, hours(1))
+	if _, err := c.Screen(ScreeningSubject{Kind: SubjectParty, ID: "P-9", Name: "宁波远洋运输有限公司"}, []ActiveList{active(cn)}, "x", "w", hours(1), hours(1)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := c.Latest(); len(r.Matches) != 0 {
+		t.Fatalf("an ordinary name against 2000 ordinary entries: %d matches", len(r.Matches))
+	}
+	x, _ := NewScreeningCase("T", "SC-10", ScreeningSubject{Kind: SubjectParty, ID: "P-10"}, hours(1))
+	if _, err := x.Screen(ScreeningSubject{Kind: SubjectParty, ID: "P-10", Name: "Bright Trading 0001 Ltd"}, []ActiveList{active(cn)}, "x", "w", hours(1), hours(1)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := x.Latest(); len(r.Matches) > maxLowMatches {
+		t.Fatalf("LOW matches recorded: %d, at most %d", len(r.Matches), maxLowMatches)
+	}
+}
+
+// The owner's thirty-seventh decision 1 and the review of V2.155 (H2, M1): a release follows the entry by what it says,
+// not its place in the file; a confirmed hit is final while its entry matches, released by no one, even when an
+// identifier is retired; it ends only when the entry leaves the list.
+func TestScreeningDecisionsFollowTheEntry(t *testing.T) {
+	versioned := func(no int, entries ...ListEntry) []ActiveList {
+		for i := range entries {
+			entries[i].No = i + 1
+		}
+		return []ActiveList{{ListID: "CN-UEL", Kind: ListCNUnreliableEntity, Version: ListVersion{No: no, Entries: entries}}}
+	}
+	// M1: v2 lists another entity at the place of the released one
+	s := ScreeningSubject{Kind: SubjectParty, ID: "P3", Name: "Nova Systems Ltd"}
+	c, _ := NewScreeningCase("T", "SC-3", s, hours(1))
+	c.Screen(s, versioned(1, ListEntry{Name: "Alpha"}, ListEntry{Name: "Nova Systems Inc"}), "r", "w", hours(1), hours(1))
+	if err := c.Release("a US firm, ours is in HK", "registry extract", "comp-1", hours(2), hours(2)); err != nil || c.Status() != ScreeningReleased {
+		t.Fatalf("released: %s %v", c.Status(), err)
+	}
+	c.Screen(s, versioned(2, ListEntry{Name: "Alpha"}, ListEntry{Name: "Nova Systems Inc"}), "the same entry in v2", "w", hours(3), hours(3))
+	if c.Status() != ScreeningReleased {
+		t.Fatalf("the same entry in the next version: %s", c.Status())
+	}
+	c.Screen(s, versioned(3, ListEntry{Name: "Alpha"}, ListEntry{Name: "NOVA SYSTEMS LIMITED"}), "another entity at entry 2", "w", hours(4), hours(4))
+	if c.Status() != ScreeningHeld {
+		t.Fatalf("another entity at the released one's place: %s", c.Status())
+	}
+	// H2 (a): confirmed, then the next version lists the same entry
+	p := ScreeningSubject{Kind: SubjectParty, ID: "P1", Name: "ACME Trading Ltd"}
+	x, _ := NewScreeningCase("T", "SC-1", p, hours(1))
+	x.Screen(p, versioned(1, ListEntry{Name: "ACME Trading Limited"}), "r", "w", hours(1), hours(1))
+	if err := x.Confirm("it is them", ReportMade, "MOFCOM ref 1", "comp-1", hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	x.Screen(p, versioned(2, ListEntry{Name: "Other"}, ListEntry{Name: "ACME Trading Limited"}), "v2", "w", hours(3), hours(3))
+	if x.Status() != ScreeningConfirmed || !x.Holds() {
+		t.Fatalf("the confirmed entry in the next version: %s", x.Status())
+	}
+	if err := x.Release("not them", "y", "comp-2", hours(4), hours(4)); !errors.Is(err, ErrNotHeld) {
+		t.Fatalf("a confirmed hit released: %v", err)
+	}
+	x.Screen(p, versioned(3, ListEntry{Name: "Other"}), "delisted", "w", hours(5), hours(5))
+	if x.Status() != ScreeningClear {
+		t.Fatalf("the entry delisted: %s", x.Status())
+	}
+	// H2 (b): released at MEDIUM, confirmed at HIGH on an identifier, the identifier retired: still confirmed
+	q := ScreeningSubject{Kind: SubjectParty, ID: "P2", Name: "ACME Ltd"}
+	l := versioned(1, ListEntry{Name: "ACME Corp", Identifiers: []string{"91440300MA5ABCDE12"}})
+	y, _ := NewScreeningCase("T", "SC-2", q, hours(1))
+	y.Screen(q, l, "r", "w", hours(1), hours(1))
+	if err := y.Release("a different ACME", "basis", "comp-1", hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	q2 := q
+	q2.Identifiers = []string{"91440300MA5ABCDE12"}
+	y.Screen(q2, l, "ORG: identifier recorded", "w", hours(3), hours(3))
+	if err := y.Confirm("it is them", ReportMade, "MOFCOM ref 2", "comp-2", hours(4), hours(4)); err != nil {
+		t.Fatal(err)
+	}
+	y.Screen(q, l, "ORG: identifier retired", "w", hours(5), hours(5))
+	if y.Status() != ScreeningConfirmed || !y.Holds() {
+		t.Fatalf("the identifier retired after the confirmation: %s", y.Status())
 	}
 }

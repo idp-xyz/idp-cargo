@@ -1,6 +1,9 @@
 package domain
 
 import (
+	"crypto/sha256"
+	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
@@ -9,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // CUS V2.155, screening (验收标准_阶段7_报关与舱单.md 六 "V2.153：筛查", 三 6, 二十一; the owner's thirty-third decision 7
@@ -85,6 +90,7 @@ const (
 	EventScreeningDecided  = "ScreeningDecided.v1"
 	maxScreeningText       = 500
 	maxEntries             = 20000
+	maxLowMatches          = 20
 	screeningIdentifierLen = 64
 )
 
@@ -257,33 +263,111 @@ func (l *ScreeningList) Changed() ListChanged {
 
 func (l *ScreeningList) Events() []Event { return slices.Clone(l.pending) }
 
-// The matching (二十一 4).
+// The matching (二十一 4; corrected after the review, 二十四 2: the owner's thirty-seventh decision 2).
 
-var suffixes = []string{"股份有限公司", "有限责任公司", "有限公司", "集团", "公司", "LIMITED", "LTD", "COMPANY", "CO", "INCORPORATED", "INC", "CORPORATION",
-	"CORP", "GMBH", "AG", "LLC", "PLC", "SA", "SRL", "BV", "NV", "PTE", "PVT", "KK", "SAS", "SPA", "OY", "AB"}
+//go:embed opencc_tscharacters.txt
+var tsCharacters string
 
-// NormalizeName folds a name for matching: full-width to half-width, upper case, spaces collapsed.
+// simplified maps a traditional Chinese character to its simplified form (OpenCC's table, opencc_LICENSE.txt).
+var simplified = func() map[rune]rune {
+	m := map[rune]rune{}
+	for _, line := range strings.Split(tsCharacters, "\n") {
+		if r := []rune(line); len(r) == 2 && !strings.HasPrefix(line, "#") {
+			m[r[0]] = r[1]
+		}
+	}
+	return m
+}()
+
+var suffixes = []string{"股份有限公司", "有限责任公司", "责任有限公司", "有限公司", "股份公司", "集团", "公司", "LIMITED", "LTD", "LTDA", "COMPANY", "CO",
+	"INCORPORATED", "INC", "CORPORATION", "CORP", "GMBH", "AG", "KG", "KGAA", "LLC", "LLP", "LP", "PLC", "SA", "SAS", "SARL", "SRL", "SL", "SPA", "SE",
+	"BV", "NV", "PTE", "PVT", "KK", "OY", "AB", "AS", "ASA", "APS", "JSC", "PJSC", "OJSC", "CJSC", "OAO", "ZAO", "OOO", "TOO", "SDN", "BHD", "TBK", "CIA"}
+
+// stopWords are the words too common in company names to make a LOW match by themselves.
+var stopWords = []string{"THE", "AND", "OF", "FOR", "DE", "DES", "DU", "LA", "LE", "DI", "DEL", "ET", "INTERNATIONAL", "INTL", "GROUP", "HOLDING",
+	"HOLDINGS", "TRADING", "TRADE", "TRADERS", "TECHNOLOGY", "TECHNOLOGIES", "TECH", "INDUSTRIAL", "INDUSTRY", "INDUSTRIES", "LOGISTICS", "SHIPPING",
+	"IMPORT", "EXPORT", "ENTERPRISE", "ENTERPRISES", "SERVICE", "SERVICES", "DEVELOPMENT", "MANUFACTURING", "ELECTRONIC", "ELECTRONICS", "SYSTEM",
+	"SYSTEMS", "SOLUTIONS", "GLOBAL", "GENERAL", "NEW", "CENTER", "CENTRE", "RESEARCH", "INSTITUTE", "UNIVERSITY", "ENGINEERING", "EQUIPMENT",
+	"MACHINERY", "PRODUCTS", "MATERIALS", "SCIENCE", "SCIENCES", "CHINA", "CHINESE", "HONG", "KONG", "SHANGHAI", "SHENZHEN", "BEIJING", "GUANGZHOU",
+	"AMERICA", "AMERICAN", "EUROPE", "ASIA", "PACIFIC", "NATIONAL", "INVESTMENT", "MANAGEMENT", "AVIATION", "ENERGY", "INFORMATION", "NETWORK"}
+
+// commonChinese are two-character words too common in company names: a four-character run of two of them makes no
+// LOW match.
+var commonChinese = []string{"国际", "贸易", "科技", "技术", "电子", "实业", "发展", "进出", "出口", "进口", "物流", "工业", "集团", "控股", "投资", "管理",
+	"服务", "制造", "设备", "机械", "材料", "工程", "研究", "中国", "深圳", "上海", "北京", "广州", "香港", "有限", "股份", "公司", "责任", "中心", "大学",
+	"学院", "信息", "网络", "能源", "智能", "系统", "航空", "电气", "通信", "供应", "链管"}
+
+// NormalizeName folds a name for matching: compatibility forms (full-width) and accents decomposed and the accents
+// dropped, traditional Chinese characters simplified, upper case, "&" read as AND, a dotted abbreviation joined
+// ("S.A." as SA), spaces collapsed.
 func NormalizeName(s string) string {
 	var b strings.Builder
-	for _, r := range s {
+	for _, r := range norm.NFKD.String(s) {
 		switch {
+		case unicode.Is(unicode.Mn, r):
+			continue
+		case r == '&':
+			b.WriteString(" AND ")
+			continue
 		case r == '\u3000':
 			r = ' '
-		case r >= '\uff01' && r <= '\uff5e':
-			r -= 0xfee0
+		}
+		if t, ok := simplified[r]; ok {
+			r = t
 		}
 		b.WriteRune(unicode.ToUpper(r))
 	}
-	return strings.Join(strings.Fields(b.String()), " ")
+	words := strings.Fields(b.String())
+	for i, w := range words {
+		words[i] = joinDotted(w)
+	}
+	return strings.Join(words, " ")
+}
+
+// joinDotted joins a word of single letters each followed by a dot ("S.A.", "L.L.C", "U.S.A."); others stay.
+func joinDotted(w string) string {
+	rs := []rune(w)
+	var out []rune
+	for i := 0; i < len(rs); i++ {
+		if !unicode.IsLetter(rs[i]) {
+			return w
+		}
+		out = append(out, rs[i])
+		if i+1 < len(rs) {
+			if rs[i+1] != '.' {
+				return w
+			}
+			i++
+		}
+	}
+	if len(out) < 2 {
+		return w
+	}
+	return string(out)
+}
+
+func nameWords(s string) []string {
+	return strings.FieldsFunc(NormalizeName(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+// coreWords are a name's words without its company suffixes, a trailing AND (of "& Co") and a leading THE.
+func coreWords(s string) []string {
+	words := nameWords(s)
+	for changed := true; changed && len(words) > 0; {
+		changed = false
+		if last := words[len(words)-1]; slices.Contains(suffixes, last) || last == "AND" {
+			words, changed = words[:len(words)-1], true
+		}
+	}
+	if len(words) > 1 && words[0] == "THE" {
+		words = words[1:]
+	}
+	return words
 }
 
 // strippedName removes the company suffixes and the punctuation and spaces of a normalized name.
 func strippedName(s string) string {
-	words := strings.FieldsFunc(NormalizeName(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	for len(words) > 0 && slices.Contains(suffixes, words[len(words)-1]) {
-		words = words[:len(words)-1]
-	}
-	joined := strings.Join(words, "")
+	joined := strings.Join(coreWords(s), "")
 	for changed := true; changed; {
 		changed = false
 		for _, x := range suffixes {
@@ -299,19 +383,19 @@ func isLatin(s string) bool {
 	return !strings.ContainsFunc(s, func(r rune) bool { return r > unicode.MaxASCII })
 }
 
-// commonWord reports whether two names share a Latin word of three letters or more (not a suffix) or four Chinese
-// characters in a row.
+// commonWord reports whether two names share, past their suffixes, a Latin word of three letters or more that is not a
+// common one, or four Chinese characters in a row that are not two common words.
 func commonWord(a, b string) bool {
-	wa := strings.FieldsFunc(NormalizeName(a), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	wb := strings.FieldsFunc(NormalizeName(b), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-	for _, x := range wa {
-		if isLatin(x) && len(x) >= 3 && !slices.Contains(suffixes, x) && slices.Contains(wb, x) {
+	wb := coreWords(b)
+	for _, x := range coreWords(a) {
+		if isLatin(x) && len(x) >= 3 && !slices.Contains(stopWords, x) && slices.Contains(wb, x) {
 			return true
 		}
 	}
-	ca, cb := []rune(chinese(a)), chinese(b)
+	ca, cb := []rune(chinese(strippedName(a))), chinese(strippedName(b))
 	for i := 0; i+4 <= len(ca); i++ {
-		if strings.Contains(cb, string(ca[i:i+4])) {
+		if w := string(ca[i : i+4]); strings.Contains(cb, w) && !(slices.Contains(commonChinese, string(ca[i:i+2])) &&
+			slices.Contains(commonChinese, string(ca[i+2:i+4]))) {
 			return true
 		}
 	}
@@ -327,20 +411,47 @@ func chinese(s string) string {
 	}, s)
 }
 
+// placeholders are what is typed where an identifier is not known.
+var placeholders = []string{"NA", "NONE", "NIL", "NULL", "UNKNOWN", "TBA", "TBC", "TBD"}
+
+// normalizedID folds an identifier: past a label ("USCC: 914…"), letters and digits in upper case; "" when it is too
+// short to tell (under 5), a placeholder, or one character repeated.
 func normalizedID(s string) string {
-	return strings.Map(func(r rune) rune {
+	if i := strings.LastIndexAny(s, ":："); i >= 0 {
+		s = s[i+len(string([]rune(s[i:])[0])):]
+	}
+	n := strings.Map(func(r rune) rune {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			return unicode.ToUpper(r)
 		}
 		return -1
 	}, NormalizeName(s))
+	if utf8.RuneCountInString(n) < 5 || slices.Contains(placeholders, n) || strings.Count(n, n[:1]) == len(n) {
+		return ""
+	}
+	return n
+}
+
+// EntityKey names an entry by what it says (its list, normalized name and identifiers), not by its place in the file:
+// a release and a confirmation follow it from one version to the next (the review of V2.155, M1).
+func EntityKey(listID string, e ListEntry) string {
+	ids := []string{}
+	for _, x := range e.Identifiers {
+		if n := normalizedID(x); n != "" {
+			ids = append(ids, n)
+		}
+	}
+	slices.Sort(ids)
+	sum := sha256.Sum256([]byte(NormalizeName(e.Name) + "\x00" + strings.Join(slices.Compact(ids), "\x00")))
+	return listID + "/" + hex.EncodeToString(sum[:8])
 }
 
 // MatchEntry matches a subject's names and identifiers against an entry: its level, and what matched; none: false.
 func MatchEntry(names, identifiers []string, e ListEntry) (string, string, bool) {
 	for _, id := range identifiers {
+		n := normalizedID(id)
 		for _, x := range e.Identifiers {
-			if n := normalizedID(id); n != "" && n == normalizedID(x) {
+			if n != "" && n == normalizedID(x) {
 				return MatchHigh, "identifier", true
 			}
 		}
@@ -397,13 +508,14 @@ type ScreenedMatch struct {
 	Kind    ListKind
 	Version int
 	EntryNo int
+	Entity  string // EntityKey: the entry by what it says
 	Level   string
 	Holds   bool
 	On      string
 }
 
-// key is what a release covers: the list entry and the level.
-func (m ScreenedMatch) key() string { return fmt.Sprintf("%s/%d/%s", m.ListID, m.EntryNo, m.Level) }
+// key is what a release covers: the entry (by what it says) and the level.
+func (m ScreenedMatch) key() string { return m.Entity + "/" + m.Level }
 
 // ScreeningRun is a screening of the subject as it stood against the active versions.
 type ScreeningRun struct {
@@ -504,6 +616,7 @@ func (c *ScreeningCase) Screen(s ScreeningSubject, lists []ActiveList, reason, b
 		Identifiers: slices.Clone(s.Identifiers), Country: strings.ToUpper(strings.TrimSpace(s.Country)), Operator: strings.TrimSpace(s.Operator), Outcome: OutcomeClear,
 		By: by, At: at.UTC(), EnteredAt: entered.UTC()}
 	names := append([]string{run.Name}, run.Aliases...)
+	lows := 0
 	for _, l := range lists {
 		run.Lists = append(run.Lists, ListRef{ListID: l.ListID, Kind: l.Kind, Version: l.Version.No})
 		for _, e := range l.Version.Entries {
@@ -511,8 +624,14 @@ func (c *ScreeningCase) Screen(s ScreeningSubject, lists []ActiveList, reason, b
 			if !ok {
 				continue
 			}
-			m := ScreenedMatch{No: len(run.Matches) + 1, ListID: l.ListID, Kind: l.Kind, Version: l.Version.No, EntryNo: e.No, Level: level, On: on,
-				Holds: l.Kind.Holds() && level != MatchLow}
+			if level == MatchLow {
+				if lows >= maxLowMatches { // the review of V2.155, M2: at most 20 LOW matches recorded
+					continue
+				}
+				lows++
+			}
+			m := ScreenedMatch{No: len(run.Matches) + 1, ListID: l.ListID, Kind: l.Kind, Version: l.Version.No, EntryNo: e.No, Entity: EntityKey(l.ListID, e),
+				Level: level, On: on, Holds: l.Kind.Holds() && level != MatchLow}
 			run.Matches = append(run.Matches, m)
 			switch {
 			case m.Holds:
@@ -568,9 +687,26 @@ func holding(r ScreeningRun) (keys []string, high bool) {
 	return keys, high
 }
 
+// confirmed answers the entries (by what they say) of the holding matches of the runs a compliance person confirmed, and
+// the last such run: a confirmed hit is final (the owner's thirty-seventh decision 1).
+func (c *ScreeningCase) confirmed() (entities []string, last int) {
+	for _, d := range c.state.Decisions {
+		if d.Kind != DecisionConfirm {
+			continue
+		}
+		last = max(last, d.RunNo)
+		for _, m := range c.state.Runs[d.RunNo-1].Matches {
+			if m.Holds && !slices.Contains(entities, m.Entity) {
+				entities = append(entities, m.Entity)
+			}
+		}
+	}
+	return entities, last
+}
+
 // released reports whether a run's hold is released: released (and reviewed by another, for a HIGH match), or its
-// holding matches all released on an earlier run.
-func (c *ScreeningCase) released(r ScreeningRun) (bool, bool) {
+// holding matches all released on an earlier run since the last confirmation (none is carried past it).
+func (c *ScreeningCase) released(r ScreeningRun, after int) (bool, bool) {
 	keys, high := holding(r)
 	ds := c.decisionsOf(r.No)
 	var rel *ScreeningDecision
@@ -583,8 +719,8 @@ func (c *ScreeningCase) released(r ScreeningRun) (bool, bool) {
 		reviewed := slices.ContainsFunc(ds, func(d ScreeningDecision) bool { return d.Kind == DecisionReview && d.By != rel.By })
 		return !high || reviewed, high && !reviewed
 	}
-	for _, earlier := range c.state.Runs[:r.No-1] {
-		if ok, _ := c.released(earlier); ok && earlier.Outcome == OutcomeHeld {
+	for _, earlier := range c.state.Runs[after : r.No-1] {
+		if ok, _ := c.released(earlier, after); ok && earlier.Outcome == OutcomeHeld {
 			was, _ := holding(earlier)
 			if !slices.ContainsFunc(keys, func(k string) bool { return !slices.Contains(was, k) }) {
 				return true, false
@@ -594,19 +730,21 @@ func (c *ScreeningCase) released(r ScreeningRun) (bool, bool) {
 	return false, false
 }
 
-// Status is where the case stands: its latest run's outcome, unless held: released, pending review, confirmed or held.
+// Status is where the case stands: a confirmed hit while an entry it confirmed matches again; else its latest run's
+// outcome, unless held: released, pending review or held.
 func (c *ScreeningCase) Status() string {
 	r, ok := c.Latest()
 	if !ok {
 		return ScreeningClear
 	}
+	entities, last := c.confirmed()
+	if slices.ContainsFunc(r.Matches, func(m ScreenedMatch) bool { return slices.Contains(entities, m.Entity) }) {
+		return ScreeningConfirmed
+	}
 	if r.Outcome != OutcomeHeld {
 		return r.Outcome
 	}
-	if slices.ContainsFunc(c.decisionsOf(r.No), func(d ScreeningDecision) bool { return d.Kind == DecisionConfirm }) {
-		return ScreeningConfirmed
-	}
-	switch ok, pending := c.released(r); {
+	switch ok, pending := c.released(r, last); {
 	case ok:
 		return ScreeningReleased
 	case pending:
@@ -635,7 +773,7 @@ func (c *ScreeningCase) decide(d ScreeningDecision, by string, at, entered time.
 // Release releases the latest run's hold with its reason and basis, by a compliance person who is not the order's
 // operator; a HIGH match then waits for another's review.
 func (c *ScreeningCase) Release(reason, basis, by string, at, entered time.Time) error {
-	if c.Status() != ScreeningHeld {
+	if c.Status() != ScreeningHeld || c.anyConfirmed() {
 		return ErrNotHeld
 	}
 	switch {
@@ -649,10 +787,13 @@ func (c *ScreeningCase) Release(reason, basis, by string, at, entered time.Time)
 
 // Review records another compliance person's review of a HIGH match's release.
 func (c *ScreeningCase) Review(reason, by string, at, entered time.Time) error {
-	if c.Status() != ScreeningPendingReview {
+	if c.Status() != ScreeningPendingReview || c.anyConfirmed() {
 		return ErrNotHeld
 	}
 	r, _ := c.Latest()
+	if c.state.Subject.Operator != "" && strings.TrimSpace(by) == c.state.Subject.Operator {
+		return ErrOwnOperator
+	}
 	for _, d := range c.decisionsOf(r.No) {
 		if d.Kind == DecisionRelease && d.By == strings.TrimSpace(by) {
 			return ErrSameCompliance
@@ -674,6 +815,12 @@ func (c *ScreeningCase) Confirm(reason, report, detail, by string, at, entered t
 	}
 	return c.decide(ScreeningDecision{Kind: DecisionConfirm, Reason: strings.TrimSpace(reason), Report: report, ReportDetail: strings.TrimSpace(detail)},
 		by, at, entered)
+}
+
+// anyConfirmed reports whether the case holds a confirmation: a confirmed hit is final, nothing is released or reviewed
+// after it (the owner's thirty-seventh decision 1).
+func (c *ScreeningCase) anyConfirmed() bool {
+	return slices.ContainsFunc(c.state.Decisions, func(d ScreeningDecision) bool { return d.Kind == DecisionConfirm })
 }
 
 func textOK(s string) bool { return !blank(s) && utf8.RuneCountInString(s) <= maxScreeningText }

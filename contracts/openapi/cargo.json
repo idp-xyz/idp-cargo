@@ -4258,6 +4258,12 @@
           "list_id": {
             "type": "string"
           },
+          "more": {
+            "type": "boolean"
+          },
+          "next": {
+            "type": "string"
+          },
           "revision": {
             "format": "int64",
             "type": "integer"
@@ -12244,6 +12250,13 @@
           },
           "none": {
             "type": "boolean"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string"
           },
           "type": {
             "type": "string"
@@ -47617,7 +47630,7 @@
           "cus"
         ],
         "x-calls": "ListScreeningHolds",
-        "x-permission": "cus:Read"
+        "x-permission": "cus:ReadScreening (granted by name only)"
       }
     },
     "/v1/screening-cases/{case_id}": {
@@ -47668,7 +47681,7 @@
           "cus"
         ],
         "x-calls": "GetScreeningCase",
-        "x-permission": "cus:Read"
+        "x-permission": "cus:ReadScreening (granted by name only)"
       }
     },
     "/v1/screening-cases/{case_id}/confirm": {
@@ -47750,12 +47763,12 @@
             "description": "a problem"
           }
         },
-        "summary": "Confirm the hit with its report, or why none is needed (cus:ConfirmScreeningHit by name)",
+        "summary": "Confirm the hit with its report, or why none is needed: final while its entry is listed",
         "tags": [
           "cus"
         ],
         "x-calls": "ConfirmScreeningHit",
-        "x-permission": "cus:ConfirmScreeningHit"
+        "x-permission": "cus:ConfirmScreeningHit (granted by name only)"
       }
     },
     "/v1/screening-cases/{case_id}/release": {
@@ -47834,12 +47847,12 @@
             "description": "a problem"
           }
         },
-        "summary": "Release the hold with its reason and basis (cus:ReleaseScreeningHold by name; not the order's operator)",
+        "summary": "Release the hold with its reason and basis (not by the run's operator; nothing after a confirmed hit)",
         "tags": [
           "cus"
         ],
         "x-calls": "ReleaseScreeningHold",
-        "x-permission": "cus:ReleaseScreeningHold"
+        "x-permission": "cus:ReleaseScreeningHold (granted by name only)"
       }
     },
     "/v1/screening-cases/{case_id}/review": {
@@ -47915,12 +47928,12 @@
             "description": "a problem"
           }
         },
-        "summary": "Review a HIGH match's release, by another compliance person (cus:ReviewScreeningRelease by name)",
+        "summary": "Review a HIGH match's release, by another compliance person (not the run's operator)",
         "tags": [
           "cus"
         ],
         "x-calls": "ReviewScreeningRelease",
-        "x-permission": "cus:ReviewScreeningRelease"
+        "x-permission": "cus:ReviewScreeningRelease (granted by name only)"
       }
     },
     "/v1/screening-lists": {
@@ -47962,7 +47975,7 @@
           "cus"
         ],
         "x-calls": "ListScreeningLists",
-        "x-permission": "cus:Read"
+        "x-permission": "cus:ReadScreening (granted by name only)"
       }
     },
     "/v1/screening-lists/{list_id}": {
@@ -48013,7 +48026,7 @@
           "cus"
         ],
         "x-calls": "GetScreeningList",
-        "x-permission": "cus:Read"
+        "x-permission": "cus:ReadScreening (granted by name only)"
       }
     },
     "/v1/screening-lists/{list_id}/versions": {
@@ -48099,12 +48112,12 @@
             "description": "a problem"
           }
         },
-        "summary": "Import a version of a list, with its source, digest and entries (cus:ImportScreeningList by name)",
+        "summary": "Import a version of a list, with its source, digest and entries",
         "tags": [
           "cus"
         ],
         "x-calls": "ImportScreeningList",
-        "x-permission": "cus:ImportScreeningList"
+        "x-permission": "cus:ImportScreeningList (granted by name only)"
       }
     },
     "/v1/screening-lists/{list_id}/versions/{version}/verify": {
@@ -48177,12 +48190,12 @@
             "description": "a problem"
           }
         },
-        "summary": "Make the imported version active, by another compliance person (cus:VerifyScreeningList by name)",
+        "summary": "Make the imported version active, by another compliance person",
         "tags": [
           "cus"
         ],
         "x-calls": "VerifyScreeningList",
-        "x-permission": "cus:VerifyScreeningList"
+        "x-permission": "cus:VerifyScreeningList (granted by name only)"
       }
     },
     "/v1/screening/rescreen": {
@@ -48205,6 +48218,13 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "after": {
+                    "type": "string"
+                  },
+                  "limit": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
                   "occurred_at": {
                     "format": "date-time",
                     "type": "string"
@@ -48241,7 +48261,7 @@
             "description": "a problem"
           }
         },
-        "summary": "Screen again every trading party and the orders screened in the last 120 days (the worker does on a list's new version)",
+        "summary": "Screen a batch of what is not screened against the lists' active versions: the stale cases, then a page of the trading parties never screened; call again with next while more (the worker does on a list's new version and at each sweep)",
         "tags": [
           "cus"
         ],

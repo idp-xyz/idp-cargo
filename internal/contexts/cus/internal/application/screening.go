@@ -1,11 +1,13 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,8 +33,9 @@ type ScreeningStore interface {
 	LockCase(ctx context.Context, tenant, id string) (*cus.ScreeningCase, int64, error)
 	CaseOf(ctx context.Context, tenant, kind, subject string) (string, bool, error)
 	CasesOf(ctx context.Context, tenant string, parties, orders []string) ([]string, error)
-	HeldCases(ctx context.Context, tenant string, limit int) ([]string, error)
-	RecentOrders(ctx context.Context, tenant string, since time.Time) ([]string, error)
+	HeldCases(ctx context.Context, tenant, after string, limit int) ([]string, error)
+	StaleCases(ctx context.Context, tenant, after string, since time.Time, limit int) ([]string, error)
+	ScreenedParties(ctx context.Context, tenant string, parties []string) ([]string, error)
 	InsertCase(ctx context.Context, c *cus.ScreeningCase) error
 	SaveCase(ctx context.Context, c *cus.ScreeningCase, expected int64) (int64, error)
 }
@@ -154,7 +157,11 @@ func (d Deps) screen(ctx context.Context, s Scope, commandID, hash, reason strin
 					return Receipt{}, nil, err
 				}
 			}
-			ran, err := c.Screen(subject, append([]cus.ActiveList(nil), lists...), reason, s.ActorID, at, entered)
+			runAt := at // not before the case's last run (a screen dated ahead within the record window; the review of V2.155, H1)
+			if last, ok := c.Latest(); ok && last.At.After(runAt) {
+				runAt = last.At
+			}
+			ran, err := c.Screen(subject, append([]cus.ActiveList(nil), lists...), reason, s.ActorID, runAt, entered)
 			if err != nil {
 				return Receipt{}, nil, err
 			}
@@ -216,64 +223,116 @@ func (d Deps) ScreenOrder(ctx context.Context, cmd api.ScreenOrder) (Receipt, er
 	if err != nil {
 		return Receipt{}, err
 	}
-	return d.screen(ctx, s, cmd.CommandID, hash, cmd.Reason, at, entered, fs)
-}
-
-// RescreenAll screens again every trading party in force and the addresses of the orders screened in the last 120 days
-// (a list's new version, 二十一 3).
-func (d Deps) RescreenAll(ctx context.Context, cmd api.RescreenAll) (Receipt, error) {
-	if err := d.screeningReady(); err != nil {
-		return Receipt{}, err
-	}
-	s := Scope{cmd.TenantID, cmd.ActorID}
-	hash, stored, replayed, err := d.begin(ctx, s, cmd.CommandID, cmd)
-	if err != nil || replayed {
-		return stored, err
-	}
-	at := cmd.OccurredAt.UTC()
-	entered, err := d.entered(ctx, s, api.ActionScreenSubjects, "all", at)
+	// the parties the order names too (二十四 1: a notify party has no ORG role to be screened by)
+	parties, err := d.ScreeningSources.OrderPartiesForScreening(ctx, cmd.TenantID, cmd.OrderID)
 	if err != nil {
 		return Receipt{}, err
 	}
-	var subjects []api.ScreeningSubjectFacts
-	for after := ""; ; {
-		ids, next, err := d.ScreeningSources.TradingParties(ctx, cmd.TenantID, after, 200)
-		if err != nil {
-			return Receipt{}, err
-		}
-		for _, id := range ids {
-			f, err := d.ScreeningSources.PartyForScreening(ctx, cmd.TenantID, id)
-			if errors.Is(err, api.ErrNotFound) {
-				continue
-			}
-			if err != nil {
-				return Receipt{}, err
-			}
-			subjects = append(subjects, f)
-		}
-		if next == "" {
-			break
-		}
-		after = next
-	}
-	var orders []string
-	if err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
-		orders, err = d.Screening.RecentOrders(txCtx, cmd.TenantID, at.AddDate(0, 0, -api.ScreeningRescreenWindowDays))
-		return err
-	}); err != nil {
-		return Receipt{}, err
-	}
-	for _, o := range orders {
-		fs, err := d.ScreeningSources.OrderAddressesForScreening(ctx, cmd.TenantID, o)
+	for _, id := range parties {
+		f, err := d.ScreeningSources.PartyForScreening(ctx, cmd.TenantID, id)
 		if errors.Is(err, api.ErrNotFound) {
 			continue
 		}
 		if err != nil {
 			return Receipt{}, err
 		}
-		subjects = append(subjects, fs...)
+		fs = append(fs, f)
 	}
-	return d.screen(ctx, s, cmd.CommandID, hash, cmd.Reason, at, entered, subjects)
+	return d.screen(ctx, s, cmd.CommandID, hash, cmd.Reason, at, entered, fs)
+}
+
+// RescreenAll screens a batch of what is not screened against the lists' active versions (二十四 1; the review of V2.155,
+// H1, M4): first the cases whose latest run read other versions (a party's; an order address's first screened in the
+// last 120 days), screened again on the facts that run recorded; then, from after, a page of ORG's trading parties never
+// screened. Each subject under a command of its own (the batch's and the subject), in a transaction of its own: one
+// failing leaves the others screened; the first failure is answered with what was done.
+func (d Deps) RescreenAll(ctx context.Context, cmd api.RescreenAll) (Receipt, string, bool, error) {
+	if err := d.screeningReady(); err != nil {
+		return Receipt{}, "", false, err
+	}
+	s := Scope{cmd.TenantID, cmd.ActorID}
+	if err := d.check(ctx, s, cmd.CommandID); err != nil {
+		return Receipt{}, "", false, err
+	}
+	at := d.now()
+	if !cmd.OccurredAt.IsZero() {
+		at = cmd.OccurredAt.UTC()
+	}
+	entered, err := d.entered(ctx, s, api.ActionScreenSubjects, "all", at)
+	if err != nil {
+		return Receipt{}, "", false, err
+	}
+	limit := cmd.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	reason := cmp.Or(strings.TrimSpace(cmd.Reason), "a rescreen")
+	var done []string
+	var failed error
+	one := func(key string, f api.ScreeningSubjectFacts) {
+		id := cmd.CommandID + ":" + key
+		hash, _, replayed, err := d.begin(ctx, s, id, struct{ Batch, Subject, Reason string }{cmd.CommandID, key, reason})
+		if err == nil && !replayed {
+			var r Receipt
+			if r, err = d.screen(ctx, s, id, hash, reason, at, entered, []api.ScreeningSubjectFacts{f}); err == nil && r.ScreeningID != "" {
+				done = append(done, r.ScreeningID)
+			}
+		}
+		if err != nil && failed == nil {
+			failed = fmt.Errorf("screening %s: %w", key, err)
+		}
+	}
+	var stale []*cus.ScreeningCase
+	if err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+		ids, err := d.Screening.StaleCases(txCtx, cmd.TenantID, "", at.AddDate(0, 0, -api.ScreeningRescreenWindowDays), limit)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			c, _, err := d.Screening.GetCase(txCtx, cmd.TenantID, id)
+			if err != nil {
+				return err
+			}
+			stale = append(stale, c)
+		}
+		return nil
+	}); err != nil {
+		return Receipt{}, "", false, err
+	}
+	for _, c := range stale {
+		sub := c.State().Subject
+		one(sub.Kind+":"+sub.ID, api.ScreeningSubjectFacts{Kind: sub.Kind, ID: sub.ID, OrderID: sub.OrderID, Operator: sub.Operator, Name: sub.Name,
+			Aliases: sub.Aliases, Identifiers: sub.Identifiers, Country: sub.Country})
+	}
+	more, next := len(stale) == limit, cmd.After
+	if left := limit - len(stale); left > 0 {
+		ids, page, err := d.ScreeningSources.TradingParties(ctx, cmd.TenantID, cmd.After, left)
+		if err != nil {
+			return Receipt{}, "", false, err
+		}
+		var screened []string
+		if err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+			screened, err = d.Screening.ScreenedParties(txCtx, cmd.TenantID, ids)
+			return err
+		}); err != nil {
+			return Receipt{}, "", false, err
+		}
+		for _, id := range ids {
+			if slices.Contains(screened, id) {
+				continue
+			}
+			f, err := d.ScreeningSources.PartyForScreening(ctx, cmd.TenantID, id)
+			if errors.Is(err, api.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return Receipt{}, "", false, err
+			}
+			one(cus.SubjectParty+":"+id, f)
+		}
+		next, more = page, more || page != ""
+	}
+	return Receipt{Kind: "ScreeningCase", ScreeningID: strings.Join(done, ",")}, next, more, failed
 }
 
 // decideScreening runs a decision on a case at its revision.

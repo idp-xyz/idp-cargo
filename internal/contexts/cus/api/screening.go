@@ -120,11 +120,17 @@ type (
 		Reason     string
 		OccurredAt time.Time
 	}
+	// RescreenAll screens a batch of what is not screened against the lists' active versions (二十四 1): the cases whose
+	// latest run read other versions, then a page of ORG's trading parties never screened, from After; each subject in
+	// a transaction of its own; at most Limit (default and at most 100) subjects. Called again with the answer's Next
+	// while it answers More.
 	RescreenAll struct {
 		CommandID  string
 		TenantID   string
 		ActorID    string
 		Reason     string
+		After      string `json:",omitzero"`
+		Limit      int    `json:",omitzero"`
 		OccurredAt time.Time
 	}
 )
@@ -172,6 +178,9 @@ type ScreeningResult struct {
 	Revision  int64    `json:",omitzero"`
 	Status    string   `json:",omitzero"`
 	Cases     []string `json:",omitzero"`
+	// RescreenAll's: ORG's next page of trading parties, and whether more is to screen
+	Next string `json:",omitzero"`
+	More bool   `json:",omitzero"`
 }
 
 // ScreeningListVersionView is a list version, with its entries when asked.
@@ -307,6 +316,9 @@ type ScreeningSources interface {
 	PartyForScreening(ctx context.Context, tenantID, partyID string) (ScreeningSubjectFacts, error)
 	// OrderAddressesForScreening answers the addresses an order overrides, one subject each.
 	OrderAddressesForScreening(ctx context.Context, tenantID, orderID string) ([]ScreeningSubjectFacts, error)
+	// OrderPartiesForScreening answers the ORG parties an order names: its customer, shipper, consignee and notify party
+	// (二十四 1: a notify party is screened though ORG gives it no role).
+	OrderPartiesForScreening(ctx context.Context, tenantID, orderID string) ([]string, error)
 	// TradingParties answers the ids of the parties in force with a trading role (shipper, consignee, customer, notify,
 	// overseas agent), a page at a time from after.
 	TradingParties(ctx context.Context, tenantID, after string, limit int) (ids []string, next string, err error)

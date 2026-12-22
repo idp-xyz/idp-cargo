@@ -598,7 +598,8 @@ func (w *Walk) screening() {
 		return false
 	}
 	w.check("合规人员的待办有这个扣留", todo(), "%v", todo())
-	w.refused("操作员放行", ops, "/v1/screening-cases/"+cid+"/release", "GET /v1/screening-cases/"+cid, M{"reason": "x", "basis": "y", "occurred_at": now()}, 403)
+	w.check("操作员看不到筛查案的明细（只给合规岗位）", w.status(ops, "/v1/screening-cases/"+cid) == 403, "")
+	w.refused("操作员放行", ops, "/v1/screening-cases/"+cid+"/release", w.etag(comp1, "/v1/screening-cases/"+cid), M{"reason": "x", "basis": "y", "occurred_at": now()}, 403)
 	w.post(comp1, "/v1/screening-cases/"+cid+"/release", "GET /v1/screening-cases/"+cid, M{"reason": "a namesake: registered elsewhere",
 		"basis": "Hong Kong companies registry extract", "occurred_at": now()})
 	w.refused("放行的人自己复核", comp1, "/v1/screening-cases/"+cid+"/review", "GET /v1/screening-cases/"+cid, M{"reason": "agreed", "occurred_at": now()}, 422)
@@ -629,12 +630,16 @@ func (w *Walk) screening() {
 		"address": M{"override": M{"name": "Example Defense Ltd", "lines": []string{"Lager 7, Freihafen"}, "city": "Hamburg", "postcode": "20457",
 			"country_code": "DE"}, "reason": "the consignee's warehouse"}}, "reason": "the consignee's warehouse", "occurred_at": now()})
 	r = w.post(comp1, "/v1/orders/O-H02/screening", "", M{"reason": "an address entered on the order", "occurred_at": now()})
-	cases := items(r, "cases")
-	w.check("订单上手填的地址一个筛查案", len(cases) == 1, "%v", r)
-	if len(cases) != 1 {
+	co := ""
+	for _, x := range items(r, "cases") {
+		if got := w.get(comp1, "/v1/screening-cases/"+fmt.Sprint(x)); got["subject_id"] == "O-H02:CONSIGNEE:ADDRESS" {
+			co = fmt.Sprint(x)
+		}
+	}
+	w.check("按订单筛查：订单上的交易方和手填的地址各一个筛查案", len(items(r, "cases")) >= 2 && co != "", "%v", r)
+	if co == "" {
 		return
 	}
-	co := fmt.Sprint(cases[0])
 	c = w.get(comp1, "/v1/screening-cases/"+co)
 	w.check("收货人地址：高匹配，扣留，记了填地址的人", c["status"] == "HELD" && c["subject_id"] == "O-H02:CONSIGNEE:ADDRESS" &&
 		dig(c, "runs", 0, "operator") == "olga", "%v %v %v", c["status"], c["subject_id"], dig(c, "runs", 0, "operator"))

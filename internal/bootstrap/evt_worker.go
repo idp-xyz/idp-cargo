@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.idp.xyz/idp-bento-go/eventing"
@@ -53,9 +54,12 @@ type CaseWorker struct {
 	manifests manifestReconciler
 	// releases reviews the release cases on CUS's, DOC's and FIN's events (V2.154, 二十 7)
 	releases releaseReviewer
-	// screens screens the parties and the orders' addresses on ORG's and COM's events, and all again on a list's new
-	// version (V2.155, 二十一 3)
-	screens screener
+	// screens screens the parties and the orders' addresses on ORG's and COM's events, and a batch again on a list's new
+	// version and at each sweep (V2.155, 二十一 3, 二十四 1); rescreenAfter is where each tenant's sweep goes on in ORG's
+	// parties
+	screens       screener
+	mu            sync.Mutex
+	rescreenAfter map[string]string
 }
 
 type screener interface {
@@ -65,8 +69,14 @@ type screener interface {
 }
 
 // partyEvents are ORG's events that change what a party's screening reads.
+// (a merge's alias names the merge, not a party, and changes no party's names: not screened; the legal name corrected
+// is, the review of V2.155 H4)
 var partyEvents = []string{"BusinessPartyRegistered.v1", "BusinessPartyActivated.v1", "PartnerRoleApproved.v1", orgapi.PartyIdentifierRecorded,
-	orgapi.PartyIdentifierRetired, "PartyEnglishNameSet.v1", "PartnerAliasApplied.v1"}
+	orgapi.PartyIdentifierRetired, "PartyEnglishNameSet.v1", "PartyLegalNameCorrected.v1"}
+
+// rescreenOnEvent and rescreenOnSweep are the subjects a rescreen screens on a list's new version (within the relay's
+// time for an event) and at each sweep, until none is left (二十四 1; the review of V2.155, H1).
+const rescreenOnEvent, rescreenOnSweep = 10, 100
 
 type releaseReviewer interface {
 	ReviewCargoReleases(context.Context, docapi.ReviewCargoReleases) (docapi.ReleaseResult, error)
@@ -349,13 +359,38 @@ func (w *CaseWorker) screen(ctx context.Context, e eventing.Envelope) {
 			Reason: "COM: an order party set", OccurredAt: at})
 	case e.Source == cusapi.Source && e.Type == cusapi.ScreeningListVersionVerified:
 		_, err = w.screens.RescreenAll(scope, cusapi.RescreenAll{CommandID: id, TenantID: e.Scope, ActorID: WorkerActor,
-			Reason: "a list's new version made active", OccurredAt: at})
+			Reason: "a list's new version made active", Limit: rescreenOnEvent, OccurredAt: at})
 	default:
 		return
 	}
 	if err != nil && !errors.Is(err, cusapi.ErrIdempotencyConflict) && !errors.Is(err, cusapi.ErrNotFound) {
 		w.logger.Error("screening: an event's screening failed", "tenant", e.Scope, "event", e.ID, "type", e.Type, "error", err)
 	}
+}
+
+// rescreen screens a batch of the tenant's subjects not screened against the lists' active versions (二十四 1): the
+// stale cases, then a page of ORG's trading parties never screened, from where the last sweep stopped (kept in memory:
+// a restarted worker begins ORG's parties again, screening only those without a case). A failure is logged; the next
+// sweep tries again.
+func (w *CaseWorker) rescreen(ctx context.Context, tenant string) {
+	if w.screens == nil {
+		return
+	}
+	w.mu.Lock()
+	after := w.rescreenAfter[tenant]
+	w.mu.Unlock()
+	at := w.now().UTC().Truncate(time.Microsecond)
+	r, err := w.screens.RescreenAll(w.as(ctx, tenant), cusapi.RescreenAll{CommandID: "rescreen:" + at.Format(time.RFC3339Nano), TenantID: tenant,
+		ActorID: WorkerActor, Reason: "the sweep: not screened against the lists' active versions", After: after, Limit: rescreenOnSweep, OccurredAt: at})
+	if err != nil {
+		w.logger.Error("screening: a sweep's rescreen failed", "tenant", tenant, "error", err)
+	}
+	w.mu.Lock()
+	if w.rescreenAfter == nil {
+		w.rescreenAfter = map[string]string{}
+	}
+	w.rescreenAfter[tenant] = r.Next // "" once ORG's parties are all seen: the next sweep begins them again
+	w.mu.Unlock()
 }
 
 // Sweep refreshes at the worker's clock every subject it watches, in every tenant it checks and serves, each refresh scope once,
@@ -374,6 +409,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 		if !w.serves(tenant) {
 			continue
 		}
+		w.rescreen(ctx, tenant)
 		subjects, err := w.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
 		if err != nil {
 			failed = cmp.Or(failed, err)

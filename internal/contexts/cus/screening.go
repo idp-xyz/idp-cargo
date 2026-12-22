@@ -51,8 +51,16 @@ func (m *Module) ScreenOrder(ctx context.Context, cmd api.ScreenOrder) (api.Scre
 	return screeningResult(m.deps(cmd.TenantID, cmd.CommandID).ScreenOrder(ctx, cmd))
 }
 
+// RescreenAll screens a batch (二十四 1): what it screened, ORG's next page and whether more is to screen; a subject
+// that failed is answered as the error, the others screened.
 func (m *Module) RescreenAll(ctx context.Context, cmd api.RescreenAll) (api.ScreeningResult, error) {
-	return screeningResult(m.deps(cmd.TenantID, cmd.CommandID).RescreenAll(ctx, cmd))
+	r, next, more, err := m.deps(cmd.TenantID, cmd.CommandID).RescreenAll(ctx, cmd)
+	out, _ := screeningResult(r, nil)
+	out.CommandID, out.Next, out.More = cmd.CommandID, next, more
+	if err != nil {
+		return out, wrap(err)
+	}
+	return out, nil
 }
 
 func (m *Module) ReleaseScreeningHold(ctx context.Context, cmd api.ReleaseScreeningHold) (api.ScreeningResult, error) {
@@ -160,9 +168,31 @@ func (m *Module) ListScreeningHolds(ctx context.Context, q api.ListScreeningHold
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	return m.screeningCases(ctx, q.TenantID, func(ctx context.Context, s application.ScreeningStore) ([]string, error) {
-		return s.HeldCases(ctx, q.TenantID, limit)
-	}, func(c *domain.ScreeningCase) bool { return c.Holds() })
+	// page through the cases whose latest run is HELD until limit hold (released ones are told apart only by the domain;
+	// the review of V2.155, M3), at most ten pages
+	out := []api.ScreeningCase{}
+	for after, page := "", 0; page < 10 && len(out) < limit; page++ {
+		var last string
+		got, err := m.screeningCases(ctx, q.TenantID, func(ctx context.Context, s application.ScreeningStore) ([]string, error) {
+			ids, err := s.HeldCases(ctx, q.TenantID, after, limit)
+			if n := len(ids); n > 0 {
+				last = ids[n-1]
+			}
+			return ids, err
+		}, func(c *domain.ScreeningCase) bool { return c.Holds() })
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, got...)
+		if last == "" {
+			break
+		}
+		after = last
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 // ListScreeningOfSubjects answers the cases of parties and of orders' addresses.

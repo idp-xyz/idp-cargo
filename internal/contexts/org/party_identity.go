@@ -70,7 +70,8 @@ func identifiersOf(p *domain.BusinessParty) []api.PartyIdentifier {
 	}
 	out := make([]api.PartyIdentifier, len(ids))
 	for i, id := range ids {
-		out[i] = api.PartyIdentifier{Type: string(id.Type), Country: id.Country, Value: id.Value, None: id.None}
+		out[i] = api.PartyIdentifier{Type: string(id.Type), Country: id.Country, Value: id.Value, None: id.None, RecordedBy: id.RecordedBy,
+			RecordedAt: id.RecordedAt.UTC()}
 	}
 	return out
 }

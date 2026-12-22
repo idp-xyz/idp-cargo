@@ -1,6 +1,9 @@
 package api
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Identifier types of a party (MD-06; ORG V0.4; the IATA and SCAC carrier codes since ORG V0.6). ORG keeps the codes; qualifications such as an AEO
 // certificate belong to CUS and tax treatment to FIN.
@@ -47,6 +50,10 @@ type PartyIdentifier struct {
 	Country string
 	Value   string
 	None    bool
+	// who recorded it, and when (V2.155: screening does not let them release the party's hold, the owner's
+	// thirty-seventh decision 3)
+	RecordedBy string    `json:",omitzero"`
+	RecordedAt time.Time `json:",omitzero"`
 }
 
 // RecordPartyIdentifier gives a party an identifier, or records that it has none of that type in that

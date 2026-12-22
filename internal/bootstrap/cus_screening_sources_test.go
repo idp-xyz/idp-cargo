@@ -48,8 +48,9 @@ func (r screeningReads) ListParties(_ context.Context, q orgapi.ListParties) (or
 func TestWhatCUSScreens(t *testing.T) {
 	r := screeningReads{
 		party: orgapi.PartyIdentity{PartyID: "P-1", LegalName: "深圳示例科技有限公司", EnglishName: "Shenzhen Example Technology Co., Ltd.", CountryCode: "CN",
-			Identifiers: []orgapi.PartyIdentifier{{Type: "USCC", Value: "91440300MA5XXXXX0X"}, {Type: "EORI", None: true}}},
-		order: comapi.OrderParties{OrderID: "O-1", Parties: []comapi.OrderPartyView{
+			Identifiers: []orgapi.PartyIdentifier{{Type: "USCC", Value: "91440300MA5XXXXX0X", RecordedBy: "ada", RecordedAt: time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)},
+				{Type: "EORI", None: true, RecordedBy: "otto", RecordedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}}},
+		order: comapi.OrderParties{OrderID: "O-1", CustomerPartyID: "P-0", Parties: []comapi.OrderPartyView{
 			{Role: "SHIPPER", PartyID: "P-1", LegalName: "Shenzhen Example", Address: &comapi.FrozenAddress{Source: comapi.FromORG, Address: comapi.Address{Name: "x"}}},
 			{Role: "CONSIGNEE", PartyID: "P-2", LegalName: "Hamburg Import GmbH", Identifiers: []comapi.PartyIdentifier{{Value: "DE-1"}},
 				Address:  &comapi.FrozenAddress{Source: comapi.FromOrder, OverriddenBy: "otto", Address: comapi.Address{Name: "Hamburg Import c/o Lager 7", CountryCode: "DE"}},
@@ -62,7 +63,7 @@ func TestWhatCUSScreens(t *testing.T) {
 	ctx := context.Background()
 	p, err := s.PartyForScreening(ctx, "T", "P-1")
 	if err != nil || p.Kind != cusapi.SubjectParty || p.Name != r.party.LegalName || !slices.Equal(p.Aliases, []string{r.party.EnglishName}) ||
-		!slices.Equal(p.Identifiers, []string{"91440300MA5XXXXX0X"}) || p.Country != "CN" {
+		!slices.Equal(p.Identifiers, []string{"91440300MA5XXXXX0X"}) || p.Country != "CN" || p.Operator != "ada" {
 		t.Fatalf("the party: %+v %v", p, err)
 	}
 	if _, err = s.PartyForScreening(ctx, "T", "P-9"); !errors.Is(err, cusapi.ErrNotFound) {
@@ -78,6 +79,9 @@ func TestWhatCUSScreens(t *testing.T) {
 	}
 	if a[1].ID != "O-1:CONSIGNEE:DELIVERY" || a[1].Name != "Hamburg Import GmbH" || len(a[1].Aliases) != 0 {
 		t.Fatalf("the delivery address without a name: the party's: %+v", a[1])
+	}
+	if op, err := s.OrderPartiesForScreening(ctx, "T", "O-1"); err != nil || !slices.Equal(op, []string{"P-0", "P-1", "P-2"}) {
+		t.Fatalf("the order's parties: %v %v", op, err)
 	}
 	ids, next, err := s.TradingParties(ctx, "T", "", 10)
 	if err != nil || !slices.Equal(ids, []string{"P-1", "P-4"}) || next != "next" {
@@ -114,7 +118,9 @@ func TestTheWorkerScreens(t *testing.T) {
 	for _, e := range []eventing.Envelope{
 		event("E1", orgapi.Source, "BusinessPartyActivated.v1", map[string]string{"subject_id": "P-1"}),
 		event("E2", orgapi.Source, orgapi.PartyIdentifierRecorded, map[string]string{"subject_id": "P-1"}),
-		event("E3", orgapi.Source, orgapi.PartyAddressChanged, map[string]string{"subject_id": "P-1"}), // an address of ORG: not screened
+		event("E2b", orgapi.Source, "PartyLegalNameCorrected.v1", map[string]string{"subject_id": "P-2"}),
+		event("E2c", orgapi.Source, "PartnerAliasApplied.v1", map[string]string{"subject_id": "MERGE-1"}), // names the merge
+		event("E3", orgapi.Source, orgapi.PartyAddressChanged, map[string]string{"subject_id": "P-1"}),    // an address of ORG: not screened
 		event("E4", comapi.Source, comapi.OrderPartySet, map[string]string{"subject_id": "O-1"}),
 		event("E5", cusapi.Source, cusapi.ScreeningListVersionVerified, map[string]string{"subject_id": "screening-list:CN-UEL"}),
 		event("E6", comapi.Source, comapi.OrderPartiesLocked, map[string]string{"subject_id": "O-1"}),
@@ -122,7 +128,8 @@ func TestTheWorkerScreens(t *testing.T) {
 	} {
 		w.screen(context.Background(), e)
 	}
-	want := []string{"party P-1 screen:E1 " + WorkerActor, "party P-1 screen:E2 " + WorkerActor, "order O-1 screen:E4", "all screen:E5"}
+	want := []string{"party P-1 screen:E1 " + WorkerActor, "party P-1 screen:E2 " + WorkerActor, "party P-2 screen:E2b " + WorkerActor, "order O-1 screen:E4",
+		"all screen:E5"}
 	if !slices.Equal(s.got, want) {
 		t.Fatalf("screened %v, want %v", s.got, want)
 	}
