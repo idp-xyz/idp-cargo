@@ -341,6 +341,7 @@ type Queries struct {
 	Clock        Clock
 	Declarations DeclarationStore // V2.149
 	Clearances   ClearanceStore   // V2.150
+	Manifests    ManifestStore    // V2.152
 }
 
 func (q Queries) read(ctx context.Context, tenant string, f func(context.Context) error) error {
@@ -424,5 +425,7 @@ func IsRefusal(err error) bool {
 		errors.Is(err, cus.ErrCaseNotInProgress) || errors.Is(err, ErrFilingBlocked) || errors.Is(err, cus.ErrOutOfOrder) ||
 		errors.Is(err, cus.ErrInvalidReceipt) || errors.Is(err, cus.ErrReceiptSource) || errors.Is(err, cus.ErrNumbersDoNotMatch) ||
 		errors.Is(err, cus.ErrSecondPerson) || errors.Is(err, cus.ErrReceiptChecked) || errors.Is(err, cus.ErrReceiptActedOn) ||
-		errors.Is(err, cus.ErrCaseFiled) || errors.Is(err, cus.ErrAnswered) || errors.Is(err, cus.ErrVersionReturned)
+		errors.Is(err, cus.ErrCaseFiled) || errors.Is(err, cus.ErrAnswered) || errors.Is(err, cus.ErrVersionReturned) ||
+		errors.Is(err, cus.ErrInvalidManifest) || errors.Is(err, cus.ErrManifestEnded) || errors.Is(err, cus.ErrChangeApplication) ||
+		errors.Is(err, cus.ErrManifestPending) || errors.Is(err, cus.ErrManifestL0)
 }

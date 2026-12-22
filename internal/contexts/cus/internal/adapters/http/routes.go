@@ -21,6 +21,8 @@ type Service interface {
 	api.DeclarationQueries
 	api.ReceiptCommands
 	api.ReceiptQueries
+	api.ManifestCommands
+	api.ManifestQueries
 }
 
 // Kinds maps CUS's error kinds to statuses.
@@ -93,4 +95,30 @@ func Register(r *httpapi.Routes, s Service) {
 		"Mark a receipt disputed, with the reason: it no longer counts"), s.DisputeCustomsReceipt)
 	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/customs-release", "GetCustomsRelease",
 		"A shipment's customs release evidence: the version in force and every version"), s.GetCustomsRelease)
+
+	// V2.152: house manifests
+	const hm = "/v1/house-manifests/{manifest_id}"
+	httpapi.Command(r, k, cmd("/v1/documents/{document_id}/house-manifests/reconcile", "ReconcileHouseManifests", api.ActionReconcileHouseManifests,
+		"Bring a house document's manifests to DOC's data now: open one, draft its next version, or draft a deletion (the worker runs it on DOC's events)"),
+		s.ReconcileHouseManifests)
+	httpapi.Query(r, k, read("/v1/documents/{document_id}/house-manifests", "ListHouseManifestsOfDocument", "A house document's manifests"),
+		s.ListHouseManifestsOfDocument)
+	httpapi.Query(r, k, read("/v1/house-manifests/to-update", "ListHouseManifestsToUpdate", "The house manifests with a draft to prepare and hand over"),
+		s.ListHouseManifestsToUpdate)
+	httpapi.Query(r, k, read(hm, "GetHouseManifest", "A house manifest: its versions, hand-overs and receipts"), s.GetHouseManifest)
+	httpapi.Command(r, k, cmd(hm+"/prepare", "PrepareHouseManifest", api.ActionPrepareHouseManifest,
+		"Prepare the draft against DOC's data now; after the time limit, a change or a deletion states its change application"), s.PrepareHouseManifest)
+	httpapi.Command(r, k, created(cmd(hm+"/hand-overs", "HandOverHouseManifest", api.ActionHandOverHouseManifest,
+		"Record the latest version handed over to a transmitter the house manifest capability lists, with the PDF's digest and the time limit")),
+		s.HandOverHouseManifest)
+	httpapi.Command(r, k, cmd("/v1/manifest-hand-overs/{submission_id}/outcomes", "RecordManifestOutcome", api.ActionRecordManifestOutcome,
+		"Record what became of a hand-over with the transmitter"), s.RecordManifestOutcome)
+	httpapi.Command(r, k, created(cmd(hm+"/receipts", "RecordManifestReceipt", api.ActionRecordManifestReceipt,
+		"Record customs' receipt of a house manifest; a source's message recorded before answers its first receipt")), s.RecordManifestReceipt)
+	httpapi.Command(r, k, cmd(hm+"/receipts/{receipt_id}/verification", "VerifyManifestReceipt", api.ActionVerifyManifestReceipt,
+		"Verify a receipt: an official document by another person than who recorded it"), s.VerifyManifestReceipt)
+	httpapi.Command(r, k, cmd(hm+"/receipts/{receipt_id}/dispute", "DisputeManifestReceipt", api.ActionDisputeManifestReceipt,
+		"Mark a receipt disputed, with the reason"), s.DisputeManifestReceipt)
+	httpapi.Query(r, k, read(hm+"/versions/{version}/pdf", "RenderHouseManifestVersion", "A version as the house manifest data PDF (base64)"),
+		s.RenderHouseManifestVersion)
 }

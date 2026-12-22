@@ -29,6 +29,7 @@ type Module struct {
 	outbox   *bentooutbox.Store
 	sources  api.Sources
 	decl     api.DeclarationSources // the sources when they also answer a declaration's (V2.149)
+	manifest api.ManifestSources    // the sources when they also answer a house manifest's (V2.152)
 	auth     api.Authorizer
 	clock    bento.SystemClock
 	window   kernel.RecordWindow
@@ -57,6 +58,7 @@ func New(db *bentopg.DB, sources api.Sources, auth api.Authorizer, opts ...Optio
 	}
 	m := &Module{db: db, outbox: outbox, sources: sources, auth: auth, window: kernel.DefaultRecordWindow}
 	m.decl, _ = sources.(api.DeclarationSources)
+	m.manifest, _ = sources.(api.ManifestSources)
 	for _, opt := range opts {
 		opt(m)
 	}
@@ -87,12 +89,17 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		DeclSources:  m.decl,
 		Renderer:     m.renderer,
 		Clearances:   postgres.ClearanceStore{DB: m.db},
+		// house manifests (V2.152)
+		Manifests:        postgres.ManifestStore{DB: m.db},
+		ManifestSources:  m.manifest,
+		ManifestRenderer: m.renderer,
 	}
 }
 
 func (m *Module) queries(tenant string) application.Queries {
 	return application.Queries{Tx: bento.TenantTransactor{DB: m.db, Tenant: tenant, Snapshot: true}, Capabilities: postgres.CapabilityStore{DB: m.db},
-		Cases: postgres.CaseStore{DB: m.db}, Clock: m.clock, Declarations: postgres.DeclarationStore{DB: m.db}, Clearances: postgres.ClearanceStore{DB: m.db}}
+		Cases: postgres.CaseStore{DB: m.db}, Clock: m.clock, Declarations: postgres.DeclarationStore{DB: m.db}, Clearances: postgres.ClearanceStore{DB: m.db},
+		Manifests: postgres.ManifestStore{DB: m.db}}
 }
 
 func (m *Module) RecordFilingCapability(ctx context.Context, cmd api.RecordFilingCapability) (api.Receipt, error) {
@@ -228,7 +235,8 @@ func wrap(err error) error {
 	case errors.Is(err, application.ErrIdempotencyConflict):
 		kind = api.ErrIdempotencyConflict
 	case errors.Is(err, application.ErrUnknownCase), errors.Is(err, application.ErrUnknownSubject), errors.Is(err, api.ErrNotFound),
-		errors.Is(err, application.ErrUnknownDeclaration), errors.Is(err, application.ErrUnknownReceipt):
+		errors.Is(err, application.ErrUnknownDeclaration), errors.Is(err, application.ErrUnknownReceipt),
+		errors.Is(err, application.ErrUnknownManifest):
 		kind = api.ErrNotFound
 	case errors.Is(err, application.ErrCaseExists), errors.Is(err, application.ErrCaseIDTaken), errors.Is(err, application.ErrRevision),
 		errors.Is(err, application.ErrWrittenMeanwhile), errors.Is(err, application.ErrDeclarationIDTaken), errors.Is(err, application.ErrReceiptIDTaken),

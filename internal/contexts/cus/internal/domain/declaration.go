@@ -529,19 +529,26 @@ func (d *Declaration) Changed() (added []Version, draft *Version, superseded int
 // checked: the capability in force at Then(at, checked) lists it as valid then, and the one in force at checked lists it
 // as valid at checked (the rule a case opens by, re-checked at every hand-over: design 25 CapabilityRef).
 func BrokerInForce(then, current *CapabilityVersion, entity, broker string, at, checked time.Time) (Broker, error) {
-	if checked.IsZero() || then == nil || current == nil || then.Kind != ExportDeclaration || current.Kind != ExportDeclaration ||
+	return PartyInForce(ExportDeclaration, then, current, entity, broker, at, checked)
+}
+
+// PartyInForce is BrokerInForce for a kind of filing: a house manifest's transmitter (V2.152) by the house manifest
+// capability, as a declaration's broker by the export declaration capability.
+func PartyInForce(kind Kind, then, current *CapabilityVersion, entity, party string, at, checked time.Time) (Broker, error) {
+	name := map[Kind]string{ExportDeclaration: "export declaration", HouseManifest: "house manifest"}[kind]
+	if checked.IsZero() || then == nil || current == nil || then.Kind != kind || current.Kind != kind ||
 		then.LegalEntityID != entity || current.LegalEntityID != entity {
-		return Broker{}, fmt.Errorf("CUS_BROKER_NOT_IN_CAPABILITY: legal entity %s has no export declaration capability in force at L1", entity)
+		return Broker{}, fmt.Errorf("CUS_BROKER_NOT_IN_CAPABILITY: legal entity %s has no %s capability in force at L1", entity, name)
 	}
 	when := Then(at, checked)
-	b, ok := then.BrokerAt(broker, when)
+	b, ok := then.BrokerAt(party, when)
 	if !ok {
-		return Broker{}, fmt.Errorf("CUS_BROKER_NOT_IN_CAPABILITY: broker %s is not listed as valid by the export declaration capability in force at the case's time (version %d, %s)",
-			broker, then.Version, then.LevelAt(when))
+		return Broker{}, fmt.Errorf("CUS_BROKER_NOT_IN_CAPABILITY: %s is not listed as valid by the %s capability in force at the filing's time (version %d, %s)",
+			party, name, then.Version, then.LevelAt(when))
 	}
-	if _, ok := current.BrokerAt(broker, checked); !ok {
-		return Broker{}, fmt.Errorf("CUS_BROKER_NOT_IN_CAPABILITY: broker %s is not listed as valid by the export declaration capability in force now (version %d, %s)",
-			broker, current.Version, current.LevelAt(checked))
+	if _, ok := current.BrokerAt(party, checked); !ok {
+		return Broker{}, fmt.Errorf("CUS_BROKER_NOT_IN_CAPABILITY: %s is not listed as valid by the %s capability in force now (version %d, %s)",
+			party, name, current.Version, current.LevelAt(checked))
 	}
 	return b, nil
 }
