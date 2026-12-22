@@ -37,6 +37,7 @@ type Module struct {
 	clock     bento.SystemClock
 	window    kernel.RecordWindow
 	locations application.Locations
+	evidence  api.EvidenceStore // V2.161: nil, the references are recorded as given
 }
 
 // Option configures a Module.
@@ -44,6 +45,9 @@ type Option func(*Module)
 
 // WithRecordWindow sets how far a command's business time may lie before the time BOOK records it (T1).
 func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m.window = w } }
+
+// WithEvidence has BOOK check each evidence reference against the platform's evidence store (V2.161; 验收标准_阶段8 九 4).
+func WithEvidence(s api.EvidenceStore) Option { return func(m *Module) { m.evidence = s } }
 
 // WithLocations gives BOOK the location reference data legs are resolved against (F2); without it no
 // booking can be drafted.
@@ -107,6 +111,9 @@ func (m *Module) AmendBookingRequest(ctx context.Context, cmd api.AmendBookingRe
 }
 
 func (m *Module) RecordBookingRequestSent(ctx context.Context, cmd api.RecordBookingRequestSent) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordBookingRequestSent, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordSent(domain.Channel(cmd.Channel), evidence(cmd.Evidence), cmd.ActorID, stored(cmd.OccurredAt))
@@ -114,6 +121,9 @@ func (m *Module) RecordBookingRequestSent(ctx context.Context, cmd api.RecordBoo
 }
 
 func (m *Module) RecordCarrierAcknowledgement(ctx context.Context, cmd api.RecordCarrierAcknowledgement) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Answer.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierAcknowledgement, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordAcknowledgement(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
@@ -121,6 +131,9 @@ func (m *Module) RecordCarrierAcknowledgement(ctx context.Context, cmd api.Recor
 }
 
 func (m *Module) RecordCarrierConfirmation(ctx context.Context, cmd api.RecordCarrierConfirmation) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Answer.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.granting(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierConfirmation, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		cmd.Lines, func(b *domain.Booking, g domain.Grant) error {
 			return b.RecordConfirmation(answer(cmd.Answer), g, cmd.ActorID, stored(cmd.OccurredAt))
@@ -128,6 +141,9 @@ func (m *Module) RecordCarrierConfirmation(ctx context.Context, cmd api.RecordCa
 }
 
 func (m *Module) RecordCarrierRejection(ctx context.Context, cmd api.RecordCarrierRejection) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Answer.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierRejection, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordRejection(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
@@ -135,6 +151,9 @@ func (m *Module) RecordCarrierRejection(ctx context.Context, cmd api.RecordCarri
 }
 
 func (m *Module) RecordCarrierChange(ctx context.Context, cmd api.RecordCarrierChange) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Answer.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.granting(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierChange, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		cmd.Lines, func(b *domain.Booking, g domain.Grant) error {
 			return b.RecordCarrierChange(domain.CapacityReason(cmd.Reason), answer(cmd.Answer), g, cmd.ActorID, stored(cmd.OccurredAt))
@@ -142,6 +161,9 @@ func (m *Module) RecordCarrierChange(ctx context.Context, cmd api.RecordCarrierC
 }
 
 func (m *Module) RequestBookingChange(ctx context.Context, cmd api.RequestBookingChange) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	d := m.deps(cmd.TenantID, cmd.CommandID)
 	var resolved domain.Request
 	r, err := d.Change(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRequestBookingChange, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd),
@@ -163,6 +185,9 @@ func (m *Module) RequestBookingChange(ctx context.Context, cmd api.RequestBookin
 }
 
 func (m *Module) RecordChangeConfirmed(ctx context.Context, cmd api.RecordChangeConfirmed) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Answer.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.granting(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordChangeConfirmed, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		cmd.Lines, func(b *domain.Booking, g domain.Grant) error {
 			return b.RecordChangeConfirmed(answer(cmd.Answer), g, cmd.ActorID, stored(cmd.OccurredAt))
@@ -170,6 +195,9 @@ func (m *Module) RecordChangeConfirmed(ctx context.Context, cmd api.RecordChange
 }
 
 func (m *Module) RecordChangeRefused(ctx context.Context, cmd api.RecordChangeRefused) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Answer.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordChangeRefused, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordChangeRefused(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
@@ -177,6 +205,9 @@ func (m *Module) RecordChangeRefused(ctx context.Context, cmd api.RecordChangeRe
 }
 
 func (m *Module) RecordCarrierDecline(ctx context.Context, cmd api.RecordCarrierDecline) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Answer.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCarrierDecline, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordDecline(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
@@ -184,6 +215,9 @@ func (m *Module) RecordCarrierDecline(ctx context.Context, cmd api.RecordCarrier
 }
 
 func (m *Module) RequestBookingCancellation(ctx context.Context, cmd api.RequestBookingCancellation) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRequestBookingCancellation, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RequestCancellation(cmd.Reason, domain.Channel(cmd.Channel), evidence(cmd.Evidence), cmd.ActorID, stored(cmd.OccurredAt))
@@ -191,6 +225,9 @@ func (m *Module) RequestBookingCancellation(ctx context.Context, cmd api.Request
 }
 
 func (m *Module) RecordCancellationConfirmed(ctx context.Context, cmd api.RecordCancellationConfirmed) (api.Receipt, error) {
+	if err := m.evidenceStored(ctx, cmd.TenantID, cmd.Answer.Evidence); err != nil {
+		return api.Receipt{}, err
+	}
 	return m.simple(ctx, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCancellationConfirmed, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error {
 			return b.RecordCancellationConfirmed(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
@@ -436,6 +473,24 @@ func lines(in []api.CapacityLine) []domain.Line {
 		out = append(out, line)
 	}
 	return out
+}
+
+// evidenceStored refuses a reference the evidence store does not hold for BOOK with that SHA-256 and media type, when
+// BOOK has a store (V2.161).
+func (m *Module) evidenceStored(ctx context.Context, tenant string, e api.Evidence) error {
+	if m.evidence == nil {
+		return nil
+	}
+	sha, media, module, found, err := m.evidence.EvidenceFile(ctx, tenant, e.StorageID)
+	switch {
+	case err != nil:
+		return err
+	case !found:
+		return fmt.Errorf("%w: evidence %s is not stored", api.ErrEvidenceUnknown, e.StorageID)
+	case module != "BOOK" || sha != e.SHA256 || media != e.MediaType:
+		return fmt.Errorf("%w: evidence %s is stored for %s as %s, %s", api.ErrEvidenceUnknown, e.StorageID, module, media, sha)
+	}
+	return nil
 }
 
 func evidence(e api.Evidence) domain.Evidence {

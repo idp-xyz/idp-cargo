@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 
 	airmodule "go.idp.xyz/idp-cargo/internal/contexts/air"
 	bookmodule "go.idp.xyz/idp-cargo/internal/contexts/book"
+	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	commodule "go.idp.xyz/idp-cargo/internal/contexts/com"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	cusmodule "go.idp.xyz/idp-cargo/internal/contexts/cus"
@@ -29,6 +31,7 @@ import (
 	ratemodule "go.idp.xyz/idp-cargo/internal/contexts/rate"
 	seamodule "go.idp.xyz/idp-cargo/internal/contexts/sea"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/evidence"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 	transport "go.idp.xyz/idp-cargo/internal/transport/http"
 )
@@ -46,6 +49,9 @@ type APIConfig struct {
 	Logger             *slog.Logger
 	MarginFloorBP      int
 	RateCardDiscountBP int
+	// Evidence is the evidence store (V2.161): a local directory or S3; nil, the uploads and downloads answer that it is
+	// not configured and BOOK records evidence references as given
+	Evidence evidence.Store
 }
 
 func (c APIConfig) verifier() identity.HS256Verifier {
@@ -68,7 +74,16 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	case cfg.MarginFloorBP < 0 || cfg.MarginFloorBP > 10_000 || cfg.RateCardDiscountBP < 0 || cfg.RateCardDiscountBP > 10_000:
 		return nil, errors.New("bootstrap: the margin floor and rate card discount are 0 to 10,000 basis points")
 	}
-	c, err := p.contexts(margins{floor: cfg.MarginFloorBP, discount: cfg.RateCardDiscountBP})
+	evidenceDB, err := p.newDB()
+	if err != nil {
+		return nil, err
+	}
+	files := &EvidenceFiles{DB: evidenceDB, Store: cfg.Evidence} // V2.161
+	m := margins{floor: cfg.MarginFloorBP, discount: cfg.RateCardDiscountBP}
+	if cfg.Evidence != nil {
+		m.evidence = files
+	}
+	c, err := p.contexts(m)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +112,8 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench)...)
+	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,
+		evidenceRoutes{files: files, logger: cmp.Or(cfg.Logger, slog.Default())})...)
 }
 
 // APIServer is an http.Server for the API's handler with Cargo's timeouts; its requests run under base.
@@ -315,7 +331,12 @@ func (permissions) AuthorizeFinAction(ctx context.Context, tenant, actor, action
 }
 
 // margins is RATE's margin and discount policy, one for every legal entity.
-type margins struct{ floor, discount int }
+// margins are RATE's margin settings, and what else the contexts are assembled with: BOOK's evidence check (V2.161;
+// nil, none).
+type margins struct {
+	floor, discount int
+	evidence        bookapi.EvidenceStore
+}
 
 func (m margins) MarginFloorBP(context.Context, string, string) (int, error) { return m.floor, nil }
 func (m margins) RateCardDiscountBP(context.Context, string, string) (int, error) {
@@ -360,7 +381,11 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	if err != nil {
 		return contexts{}, err
 	}
-	book, err := p.BOOK(org, permissions{})
+	var bookOpts []bookmodule.Option
+	if m.evidence != nil {
+		bookOpts = append(bookOpts, bookmodule.WithEvidence(m.evidence))
+	}
+	book, err := p.BOOK(org, permissions{}, bookOpts...)
 	if err != nil {
 		return contexts{}, err
 	}

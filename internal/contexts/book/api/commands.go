@@ -12,6 +12,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -130,6 +131,15 @@ type Evidence struct {
 	MediaType  string // such as application/pdf
 	CapturedAt time.Time
 }
+
+// EvidenceStore is the platform's store of evidence files, as BOOK checks a reference against it (V2.161): the SHA-256,
+// media type and module of a stored file; found false when the store holds no such file.
+type EvidenceStore interface {
+	EvidenceFile(ctx context.Context, tenant, storageID string) (sha256, mediaType, module string, found bool, err error)
+}
+
+// ErrEvidenceUnknown refuses an evidence reference the store does not hold for BOOK as given (V2.161).
+var ErrEvidenceUnknown = fmt.Errorf("%w: BOOK_EVIDENCE_UNKNOWN", ErrRejected)
 
 // RecordBookingRequestSent records that the operator sent the current request through the carrier's channel.
 // It never confirms anything. In V0.1 a request carries no personal contacts (decision N1-BOOK OD-5, option C
