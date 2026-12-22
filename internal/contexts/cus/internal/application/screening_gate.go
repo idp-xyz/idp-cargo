@@ -151,7 +151,6 @@ func (d Deps) Clearance(ctx context.Context, tenant string, orders, parties []st
 		if err != nil {
 			return err
 		}
-		cus.PrepareLists(lists)
 		for _, f := range subjects {
 			subject := cus.ScreeningSubject{Kind: f.Kind, ID: f.ID, OrderID: f.OrderID, Operator: f.Operator, Name: f.Name, Aliases: f.Aliases,
 				Identifiers: f.Identifiers, Country: f.Country}
@@ -165,7 +164,7 @@ func (d Deps) Clearance(ctx context.Context, tenant string, orders, parties []st
 					return err
 				}
 			}
-			got, err := cus.Clear(c, subject, append([]cus.ActiveList(nil), lists...), at)
+			got, err := cus.Clear(c, subject, lists, at) // the shared lists: folded once, by the first subject that needs matching
 			if err != nil {
 				return err
 			}

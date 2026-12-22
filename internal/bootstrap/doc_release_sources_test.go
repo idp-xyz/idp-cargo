@@ -113,11 +113,14 @@ func TestTheWorkerReviewsReleases(t *testing.T) {
 	} {
 		w.reviewReleases(context.Background(), e)
 	}
+	w.reviewAfterScreening(context.Background(), "T") // E7 (screening changed): reviewed once at the sweep
+	w.reviewAfterScreening(context.Background(), "T")
 	var got []string
 	for _, c := range r.got {
 		got = append(got, c.CommandID+" "+c.ShipmentID+" "+c.ActorID)
 	}
-	want := []string{"releases:E1 SH-1 " + WorkerActor, "releases:E2 SH-2 " + WorkerActor, "releases:E3  " + WorkerActor, "releases:E7  " + WorkerActor}
+	want := []string{"releases:E1 SH-1 " + WorkerActor, "releases:E2 SH-2 " + WorkerActor, "releases:E3  " + WorkerActor,
+		"releases-screening:E7  " + WorkerActor}
 	if !slices.Equal(got, want) {
 		t.Fatalf("reviewed %v, want %v", got, want)
 	}

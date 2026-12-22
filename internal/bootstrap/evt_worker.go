@@ -61,6 +61,8 @@ type CaseWorker struct {
 	mu            sync.Mutex
 	rescreenAfter map[string]string
 	gateSweeps    map[string]gateSweep
+	// releaseReviews are the tenants whose release cases a sweep reviews, screening having changed: the first event since
+	releaseReviews map[string]string
 }
 
 type screener interface {
@@ -330,9 +332,18 @@ func (w *CaseWorker) reviewReleases(ctx context.Context, e eventing.Envelope) {
 	}
 	shipment := ""
 	switch {
-	// screening changed (a run, a decision, the gate set): the tenant's live authorizations reviewed (the review of
-	// V2.156, M2)
+	// screening changed (a run, a decision, the gate set): the tenant's live authorizations reviewed once at the next
+	// sweep, not at each of the runs a rescreen records (the review of V2.156, M2; its recheck, N1)
 	case e.Source == cusapi.Source && (e.Type == cusapi.PartyScreened || e.Type == cusapi.ScreeningDecided || e.Type == cusapi.ScreeningGateSet):
+		w.mu.Lock()
+		if w.releaseReviews == nil {
+			w.releaseReviews = map[string]string{}
+		}
+		if _, marked := w.releaseReviews[e.Scope]; !marked {
+			w.releaseReviews[e.Scope] = string(e.ID)
+		}
+		w.mu.Unlock()
+		return
 	case e.Source == cusapi.Source || e.Source == docapi.Source && strings.HasPrefix(string(e.Type), "TransportDocument"):
 		if json.Unmarshal(e.Payload, &p) != nil || p.ShipmentID == "" {
 			return
@@ -414,6 +425,23 @@ func (w *CaseWorker) rescreen(ctx context.Context, tenant string) {
 	w.mu.Unlock()
 }
 
+// reviewAfterScreening reviews the tenant's live release authorizations once after screening changed (the recheck of
+// V2.156, N1): as a command named by the first event since the last review.
+func (w *CaseWorker) reviewAfterScreening(ctx context.Context, tenant string) {
+	w.mu.Lock()
+	since, pending := w.releaseReviews[tenant]
+	delete(w.releaseReviews, tenant)
+	w.mu.Unlock()
+	if !pending || w.releases == nil {
+		return
+	}
+	_, err := w.releases.ReviewCargoReleases(w.as(ctx, tenant), docapi.ReviewCargoReleases{CommandID: "releases-screening:" + since, TenantID: tenant,
+		ActorID: WorkerActor, OccurredAt: w.now().UTC().Truncate(time.Microsecond)})
+	if err != nil && !errors.Is(err, docapi.ErrIdempotencyConflict) {
+		w.logger.Error("release cases: the review after screening changed failed", "tenant", tenant, "error", err)
+	}
+}
+
 // sweepGate screens a batch of the tenant's shipments in flight (the ones EVT watches) after its gate was set: the parties
 // and the addresses of their orders, so that what the gate then blocks was screened (the review of V2.156, M5). Kept in
 // memory: a restarted worker does not finish it; a shipment never screened is refused naming how to screen it.
@@ -493,6 +521,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 		}
 		w.rescreen(ctx, tenant) // after the tenant's exception cases (the recheck of V2.155, L-d)
 		w.sweepGate(ctx, tenant, subjects)
+		w.reviewAfterScreening(ctx, tenant)
 	}
 	return failed
 }
