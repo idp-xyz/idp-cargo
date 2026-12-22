@@ -14,6 +14,7 @@ import (
 	"go.idp.xyz/idp-bento-go/eventing"
 	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
+	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
@@ -117,6 +118,8 @@ func casesOf(e eventing.Envelope) (subjects []evtapi.WatchedSubject, booking str
 	switch e.Source {
 	case phyapi.Source, seaapi.Source, airapi.Source:
 		add(evtapi.SubjectConsolidation, p.ConsolidationID, p.FromConsolidationID)
+		add(evtapi.SubjectShipment, p.ShipmentID)
+	case cusapi.Source: // V2.151: a customs case's events name its shipment: its customs steps and cases
 		add(evtapi.SubjectShipment, p.ShipmentID)
 	case docapi.Source: // a house's document names its consolidation when issued; the house's refresh finds its own
 		add(evtapi.SubjectShipment, p.ShipmentID)

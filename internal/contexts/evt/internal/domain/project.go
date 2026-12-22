@@ -340,6 +340,7 @@ type Of struct {
 	Scope   string
 	CoLoad  bool
 	Counted []string
+	Customs bool // its orders say who files its export declaration (V2.151)
 }
 
 // ProjectShipment is a shipment's milestones: every entry of the template, in its order.
@@ -373,7 +374,7 @@ func ProjectShipment(t Template, s Of, own []Item, consols []InConsolidation) []
 	var out []Milestone
 	for n, e := range t.Entries {
 		m := Milestone{Code: e.Code, Sequence: n + 1, Group: e.Group, Level: e.Level, Enterable: e.Enterable, Derivation: Direct}
-		if !e.Applies(s.Scope, s.CoLoad) {
+		if !e.Applies(s.Scope, s.CoLoad, s.Customs) {
 			m.Status, m.Derivation, m.Enterable = StatusNotApplicable, "", false
 			out = append(out, m)
 			continue

@@ -85,6 +85,7 @@ type Subject struct {
 	Template Template
 	Scope    string
 	CoLoad   bool
+	Customs  bool // V2.151: its orders say who files its export declaration
 }
 
 // Record validates evidence an operator records of the subject at the business time at. The code is one its template
@@ -103,7 +104,7 @@ func Record(tenant string, s Subject, in Recorded, by string, at time.Time) (Rec
 		return Recorded{}, fmt.Errorf("%w: %s is a shipment's, recorded on the shipment", ErrNotEnterable, in.Code)
 	case !e.OfKind(s.CoLoad):
 		return Recorded{}, fmt.Errorf("%w: %s does not apply to a consolidation of this kind (the forwarder's own container, or a co-loader's)", ErrNotEnterable, in.Code)
-	case s.Kind == SubjectShipment && !e.Applies(s.Scope, s.CoLoad):
+	case s.Kind == SubjectShipment && !e.Applies(s.Scope, s.CoLoad, s.Customs):
 		return Recorded{}, fmt.Errorf("%w: %s does not apply to a shipment whose service is %s", ErrNotEnterable, in.Code, scopeName(s.Scope))
 	}
 	if in.Classifier == "" {

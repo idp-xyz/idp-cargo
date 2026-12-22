@@ -62,6 +62,9 @@ const (
 	Delivered            = "DELIVERED"              // door destination, by pieces (recorded here)
 	HouseDocumentIssued  = "HOUSE_DOCUMENT_ISSUED"  // documents: HAWB or house bill; DOC
 	MasterNumberAssigned = "MASTER_NUMBER_ASSIGNED" // documents, consolidation: MAWB or master bill number; AIR, SEA
+	// V2.151: export customs, of a shipment whose orders say who files it; CUS
+	CustomsAccepted = "CUSTOMS_ACCEPTED" // customs accepted its declaration: the first acceptance that counts
+	CustomsReleased = "CUSTOMS_RELEASED" // its release evidence is in force
 )
 
 // Classifiers of a fact or evidence.

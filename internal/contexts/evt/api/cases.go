@@ -23,6 +23,9 @@ const (
 	CaseDeadline          = "DEADLINE"
 	CaseOverdue           = "OVERDUE"
 	CaseBookingUnanswered = "BOOKING_UNANSWERED"
+	// V2.151, export customs: a filing under inspection or held (HIGH), a declaration customs rejected (MEDIUM)
+	CaseCustomsHold         = "CUSTOMS_HOLD"
+	CaseDeclarationRejected = "DECLARATION_REJECTED"
 )
 
 // Severities, fixed by kind (the twenty-eighth decision, 4): an offload is HIGH; a capacity change MEDIUM, HIGH when a

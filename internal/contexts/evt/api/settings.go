@@ -25,6 +25,7 @@ const (
 	SettingLeadManifest          = "evt.LeadManifest"
 	SettingLeadCYFullContainer   = "evt.LeadCYFullContainer"
 	SettingLeadVGM               = "evt.LeadVGM"
+	SettingLeadCustomsRelease    = "evt.LeadCustomsRelease" // V2.151: the customs release cut-off (截关)
 	// a tolerance after a milestone's time (its estimate, else its plan) before it is overdue
 	SettingOverdueAirDeparted         = "evt.OverdueAirDeparted"
 	SettingOverdueAirArrived          = "evt.OverdueAirArrived"
@@ -41,12 +42,14 @@ const (
 	// how long a booking may wait for the carrier's answer
 	SettingBookingUnanswered = "evt.BookingUnanswered"
 	// a handling limit of each kind of case
-	SettingLimitOffload           = "evt.LimitOffload"
-	SettingLimitCapacityChange    = "evt.LimitCapacityChange"
-	SettingLimitEvidenceConflict  = "evt.LimitEvidenceConflict"
-	SettingLimitDeadline          = "evt.LimitDeadline"
-	SettingLimitOverdue           = "evt.LimitOverdue"
-	SettingLimitBookingUnanswered = "evt.LimitBookingUnanswered"
+	SettingLimitOffload             = "evt.LimitOffload"
+	SettingLimitCapacityChange      = "evt.LimitCapacityChange"
+	SettingLimitEvidenceConflict    = "evt.LimitEvidenceConflict"
+	SettingLimitDeadline            = "evt.LimitDeadline"
+	SettingLimitOverdue             = "evt.LimitOverdue"
+	SettingLimitBookingUnanswered   = "evt.LimitBookingUnanswered"
+	SettingLimitCustomsHold         = "evt.LimitCustomsHold"         // V2.151
+	SettingLimitDeclarationRejected = "evt.LimitDeclarationRejected" // V2.151
 
 	SettingAhead, SettingWhenMissed, SettingNotChecked       = "AHEAD", "WHEN_MISSED", "NOT_CHECKED"
 	SettingAfter, SettingWithin, SettingNone                 = "AFTER", "WITHIN", "NONE"
@@ -61,6 +64,7 @@ var CutOffMilestones = map[string]struct{ Milestone, Setting string }{
 	"MANIFEST":           {Manifested, SettingLeadManifest},
 	"CY_FULL_CONTAINER":  {GatedIn, SettingLeadCYFullContainer},
 	"VGM":                {VGMSubmitted, SettingLeadVGM},
+	"CUSTOMS_RELEASE":    {CustomsReleased, SettingLeadCustomsRelease}, // V2.151: met when the release evidence is in force
 }
 
 // OverdueSetting answers the tolerance item of a milestone in a mode, if it has one: the departure and the arrival have
@@ -79,12 +83,14 @@ func OverdueSetting(mode, code string) (string, bool) {
 
 // LimitSettings is the handling limit of each kind of case.
 var LimitSettings = map[string]string{
-	CaseOffload:           SettingLimitOffload,
-	CaseCapacityChange:    SettingLimitCapacityChange,
-	CaseEvidenceConflict:  SettingLimitEvidenceConflict,
-	CaseDeadline:          SettingLimitDeadline,
-	CaseOverdue:           SettingLimitOverdue,
-	CaseBookingUnanswered: SettingLimitBookingUnanswered,
+	CaseOffload:             SettingLimitOffload,
+	CaseCapacityChange:      SettingLimitCapacityChange,
+	CaseEvidenceConflict:    SettingLimitEvidenceConflict,
+	CaseDeadline:            SettingLimitDeadline,
+	CaseOverdue:             SettingLimitOverdue,
+	CaseBookingUnanswered:   SettingLimitBookingUnanswered,
+	CaseCustomsHold:         SettingLimitCustomsHold,
+	CaseDeclarationRejected: SettingLimitDeclarationRejected,
 }
 
 // The actions of EVT's settings, granted by name only: proposing and cancelling a change, approving or refusing one.

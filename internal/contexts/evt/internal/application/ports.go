@@ -178,7 +178,7 @@ func (d Deps) subject(ctx context.Context, tenant, kind, id string) (evt.Subject
 	if !ok {
 		return evt.Subject{}, fmt.Errorf("%w: %s %s is %q", ErrNoTemplate, kind, id, p.Mode)
 	}
-	return evt.Subject{Kind: kind, ID: id, Template: t, Scope: p.ServiceScope, CoLoad: p.CoLoad}, nil
+	return evt.Subject{Kind: kind, ID: id, Template: t, Scope: p.ServiceScope, CoLoad: p.CoLoad, Customs: p.ExportCustoms}, nil
 }
 
 func unknown(err error, kind, id string) error {

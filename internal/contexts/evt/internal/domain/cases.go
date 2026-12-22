@@ -16,12 +16,14 @@ import (
 
 // The terms of cases, as the api publishes them (terms_test holds them equal).
 const (
-	CaseOffload           = "OFFLOAD"
-	CaseCapacityChange    = "CAPACITY_CHANGE"
-	CaseEvidenceConflict  = "EVIDENCE_CONFLICT"
-	CaseDeadline          = "DEADLINE"
-	CaseOverdue           = "OVERDUE"
-	CaseBookingUnanswered = "BOOKING_UNANSWERED"
+	CaseOffload             = "OFFLOAD"
+	CaseCapacityChange      = "CAPACITY_CHANGE"
+	CaseEvidenceConflict    = "EVIDENCE_CONFLICT"
+	CaseDeadline            = "DEADLINE"
+	CaseOverdue             = "OVERDUE"
+	CaseBookingUnanswered   = "BOOKING_UNANSWERED"
+	CaseCustomsHold         = "CUSTOMS_HOLD"
+	CaseDeclarationRejected = "DECLARATION_REJECTED"
 
 	SeverityLow    = "LOW"
 	SeverityMedium = "MEDIUM"
@@ -263,7 +265,8 @@ func Open(tenant string, o Opening, by string, at time.Time) (Case, error) {
 	switch {
 	case !identifier(tenant) || strings.TrimSpace(o.Key) == "" || utf8.RuneCountInString(o.Key) > 400:
 		return Case{}, fmt.Errorf("%w: tenant and trigger key", ErrInvalidCase)
-	case !slices.Contains([]string{CaseOffload, CaseCapacityChange, CaseEvidenceConflict, CaseDeadline, CaseOverdue, CaseBookingUnanswered}, o.Kind):
+	case !slices.Contains([]string{CaseOffload, CaseCapacityChange, CaseEvidenceConflict, CaseDeadline, CaseOverdue, CaseBookingUnanswered,
+		CaseCustomsHold, CaseDeclarationRejected}, o.Kind):
 		return Case{}, fmt.Errorf("%w: kind %q", ErrInvalidCase, o.Kind)
 	case o.SubjectKind != SubjectShipment && o.SubjectKind != SubjectConsolidation || !identifier(o.SubjectID):
 		return Case{}, fmt.Errorf("%w: subject", ErrInvalidCase)
