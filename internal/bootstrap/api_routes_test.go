@@ -147,6 +147,7 @@ var covered = []coverage{
 	}, internal: map[string]string{
 		"DeclareFinSingleAdministrator": "the platform's own declaration at an onboarding",
 		"GetCreditStatus":               "DOC's check of a customer's credit before it issues",
+		"ListDisputedCreditorInvoices":  "tracking's cost dispute cases (V2.164)",
 	}, legacy: map[string]string{
 		"GET /v1/fin/legal-entities/{legalEntityId}/job-profits": "ListJobProfits", "GET /v1/fin/jobs/{jobId}/profit": "GetJobProfit",
 		"POST /v1/fin/cost-review-requests": "RequestCostReview", "GET /v1/fin/cost-review-requests/{requestId}": "GetCostReviewRequest",
