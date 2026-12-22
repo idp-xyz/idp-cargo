@@ -13,9 +13,9 @@ import (
 // Export customs joined to tracking (V2.151; 验收标准_阶段7_报关与舱单.md 六 V2.150 7, 十三), read from CUS's queries at
 // every view and refresh, as the other contexts' facts are:
 //
-//   - CUSTOMS_ACCEPTED: the first acceptance that counts (verified, not disputed), at customs' time on it; with none, the
-//     first release or clearance that counts, which customs gives only to a declaration it accepted (an exporter's case
-//     is released on customs' document alone: the review of V2.151, M3);
+//   - CUSTOMS_ACCEPTED: the first acceptance, release or clearance that counts (verified, not disputed), at customs' time
+//     on it: customs releases and clears only a declaration it accepted, and an exporter's case is often released on
+//     customs' document alone (the review of V2.151, M3; the recheck, N1: across the case's filings, the earliest);
 //   - CUSTOMS_RELEASED: the shipment's release evidence in force, at the latest customs' time of the receipts it rests
 //     on, recorded when it was issued; revoked, the step is pending again;
 //   - the cases (the house's scope, the documents staff's): CUSTOMS_HOLD (HIGH) while a filing is held, one key per
@@ -75,10 +75,7 @@ func (c customsRead) facts() []evtapi.Fact {
 		}
 		return f
 	}
-	first := pick(cusapi.ReceiptAccepted)
-	if first == nil {
-		first = pick(cusapi.ReceiptReleased, cusapi.ReceiptCleared)
-	}
+	first := pick(cusapi.ReceiptAccepted, cusapi.ReceiptReleased, cusapi.ReceiptCleared) // the recheck of V2.151, N1
 	if first != nil {
 		out = append(out, evtapi.Fact{Code: evtapi.CustomsAccepted, Classifier: evtapi.Actual, At: first.CustomsAt.UTC(), Source: sourceCUS,
 			Reference: fmt.Sprintf("receipt %s (%s), declaration %s", first.ReceiptID, first.Kind, first.DeclarationNo), RecordedAt: first.ReceivedAt.UTC()})
