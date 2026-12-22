@@ -88,7 +88,7 @@ func (s ClearanceStore) Releases(ctx context.Context, tenant, shipmentID string)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `SELECT version, case_id, status, level, receipt_ids, declaration_numbers, reason, issued_by, issued_at, entered_at
+	rows, err := q.Query(ctx, `SELECT version, case_id, status, level, receipt_ids, submission_id, declaration_numbers, reason, issued_by, issued_at, entered_at
         FROM cargo_cus.release_evidence WHERE tenant_id=$1 AND shipment_id=$2 ORDER BY version`, tenant, shipmentID)
 	if err != nil {
 		return nil, err
@@ -98,12 +98,13 @@ func (s ClearanceStore) Releases(ctx context.Context, tenant, shipmentID string)
 	for rows.Next() {
 		var v cus.ReleaseEvidence
 		var status, level string
-		var reason *string
-		if err := rows.Scan(&v.Version, &v.CaseID, &status, &level, &v.ReceiptIDs, &v.DeclarationNumbers, &reason, &v.IssuedBy, &v.IssuedAt,
+		var reason, sub *string
+		if err := rows.Scan(&v.Version, &v.CaseID, &status, &level, &v.ReceiptIDs, &sub, &v.DeclarationNumbers, &reason, &v.IssuedBy, &v.IssuedAt,
 			&v.EnteredAt); err != nil {
 			return nil, err
 		}
 		v.Status, v.Level, v.Reason, v.IssuedAt, v.EnteredAt = cus.ReleaseStatus(status), cus.Level(level), deref(reason), v.IssuedAt.UTC(), v.EnteredAt.UTC()
+		v.SubmissionID = deref(sub)
 		out = append(out, v)
 	}
 	return out, rows.Err()
@@ -149,13 +150,16 @@ func (s ClearanceStore) SaveReleases(ctx context.Context, tenant, shipmentID str
 		return err
 	}
 	for _, v := range releases {
-		numbers := v.DeclarationNumbers
+		numbers, ids := v.DeclarationNumbers, v.ReceiptIDs
 		if numbers == nil {
 			numbers = []string{}
 		}
-		if _, err := q.Exec(ctx, `INSERT INTO cargo_cus.release_evidence (tenant_id,shipment_id,version,case_id,status,level,receipt_ids,declaration_numbers,
-              reason,issued_by,issued_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, tenant, shipmentID, v.Version, v.CaseID,
-			string(v.Status), string(v.Level), v.ReceiptIDs, numbers, null(v.Reason), v.IssuedBy, v.IssuedAt, v.EnteredAt); err != nil {
+		if ids == nil {
+			ids = []string{}
+		}
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_cus.release_evidence (tenant_id,shipment_id,version,case_id,status,level,receipt_ids,submission_id,
+              declaration_numbers,reason,issued_by,issued_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, tenant, shipmentID,
+			v.Version, v.CaseID, string(v.Status), string(v.Level), ids, null(v.SubmissionID), numbers, null(v.Reason), v.IssuedBy, v.IssuedAt, v.EnteredAt); err != nil {
 			return Classify(err)
 		}
 	}

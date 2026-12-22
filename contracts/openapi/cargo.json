@@ -2772,15 +2772,11 @@
           "case_id": {
             "type": "string"
           },
-          "filing": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/cus.Filing"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "filings": {
+            "items": {
+              "$ref": "#/components/schemas/cus.Filing"
+            },
+            "type": "array"
           },
           "held": {
             "type": "boolean"
@@ -3673,6 +3669,9 @@
             "type": "array"
           },
           "status": {
+            "type": "string"
+          },
+          "submission_id": {
             "type": "string"
           },
           "version": {

@@ -82,7 +82,7 @@ var (
 	ErrReceiptActedOn    = errors.New("cus: CUS_RECEIPT_ACTED_ON: the receipt returned its hand-over and is not disputed; hand the declaration over again")
 	ErrCaseFiled         = errors.New("cus: CUS_CASE_FILED: the case was handed over or has receipts; it is not cancelled")
 	ErrReceiptIDTaken    = errors.New("cus: CUS_RECEIPT_ID_TAKEN: another receipt has the id")
-	ErrCaseReleased      = errors.New("cus: CUS_CASE_RELEASED: the shipment's release evidence is in force; the case takes no new declaration")
+	ErrAnswered          = errors.New("cus: CUS_ANSWERED_BY_CUSTOMS: customs answered the hand-over (it has receipts); it is not failed nor found not received")
 
 	declarationNo = regexp.MustCompile(`^[0-9]{18}$`)
 	unifiedNo     = regexp.MustCompile(`^[0-9A-Z]{1,32}$`)
@@ -205,6 +205,7 @@ type ReleaseEvidence struct {
 	Status             ReleaseStatus
 	Level              Level
 	ReceiptIDs         []string
+	SubmissionID       string // a revoked version's: the hand-over that took it back (十二 1)
 	DeclarationNumbers []string
 	Reason             string
 	IssuedBy           string
@@ -220,7 +221,7 @@ func ReleaseInForce(versions []ReleaseEvidence) (ReleaseEvidence, bool) {
 	return ReleaseEvidence{}, false
 }
 
-// FilingState is what the receipts that count make of a filing: a hand-over, or an exporter's case.
+// FilingState is what the receipts that count make of a filing: a hand-over, or an exporter's case's declaration number.
 type FilingState struct {
 	SubmissionID  string
 	Status        string // "" when nothing was filed or answered
@@ -332,6 +333,16 @@ func (cl *Clearance) filingOf(submission string) (filing, bool) {
 	return filing{}, false
 }
 
+// filingKey names a filing: a broker case's hand-over, or an exporter's case's declaration number (十二 2).
+type filingKey struct{ submission, number string }
+
+func keyOf(r CustomsReceipt) filingKey {
+	if r.SubmissionID != "" {
+		return filingKey{submission: r.SubmissionID}
+	}
+	return filingKey{number: r.DeclarationNo}
+}
+
 func sameBill(a, b string) bool {
 	return strings.EqualFold(strings.Join(strings.Fields(a), ""), strings.Join(strings.Fields(b), ""))
 }
@@ -344,7 +355,7 @@ func (cl *Clearance) mismatches(r CustomsReceipt) []string {
 		out = append(out, fmt.Sprintf("bill number %q is not %q, of the version handed over", r.BillNo, f.bill))
 	}
 	for _, e := range cl.receipts {
-		if e.ReceiptID == r.ReceiptID || e.SubmissionID != r.SubmissionID || !e.Counts() {
+		if e.ReceiptID == r.ReceiptID || keyOf(e) != keyOf(r) || !e.Counts() {
 			continue
 		}
 		if r.UnifiedNo != "" && e.UnifiedNo != "" && e.UnifiedNo != r.UnifiedNo {
@@ -384,18 +395,25 @@ func (cl *Clearance) Record(r CustomsReceipt, at, entered time.Time) error {
 	if r.CustomsAt.After(r.ReceivedAt) {
 		return fmt.Errorf("%w: a receipt is not received before customs' time on it", ErrOutOfOrder)
 	}
-	since := cl.c.OpenedAt
+	if r.ReceivedAt.Before(cl.c.OpenedAt) {
+		return fmt.Errorf("%w: a receipt is not received before its case opened", ErrOutOfOrder)
+	}
 	if cl.c.Filer == FilerBroker {
 		f, ok := cl.filingOf(r.SubmissionID)
 		if !ok {
 			return fmt.Errorf("%w: hand-over %q", ErrReceiptSource, r.SubmissionID)
 		}
-		r.DeclarationID, since = f.decl.state.DeclarationID, f.sub.SentAt
-	} else if r.SubmissionID != "" || (r.Source != SourceOfficialUpload && r.Source != SourceCustomer) {
-		return ErrReceiptSource
-	}
-	if r.ReceivedAt.Before(since) {
-		return fmt.Errorf("%w: a receipt is not received before its hand-over was sent (its case opened)", ErrOutOfOrder)
+		if r.CustomsAt.Before(f.sub.SentAt) { // the review of V2.150, 5
+			return fmt.Errorf("%w: customs' time on a receipt is not before its hand-over was sent (%s)", ErrOutOfOrder, f.sub.SentAt.Format(time.RFC3339))
+		}
+		r.DeclarationID = f.decl.state.DeclarationID
+	} else {
+		if r.SubmissionID != "" || (r.Source != SourceOfficialUpload && r.Source != SourceCustomer) {
+			return ErrReceiptSource
+		}
+		if r.Source != SourceCustomer && r.DeclarationNo == "" { // 十二 2: each number is a filing
+			return fmt.Errorf("%w: customs' document of an exporter's case states the declaration's 18-digit number", ErrInvalidReceipt)
+		}
 	}
 	if r.Source != SourceCustomer {
 		check := ReceiptCheck{No: 1, Outcome: CheckVerified, By: r.RecordedBy, At: r.ReceivedAt, EnteredAt: r.EnteredAt}
@@ -478,14 +496,20 @@ func (cl *Clearance) returnedBy(id string) bool {
 	return false
 }
 
-// settle moves what a receipt just recorded, verified or disputed moves: a rejection or a withdrawal that counts, not
-// older than what customs accepted, released or cleared of its hand-over, returns the hand-over; the release evidence
+// Answered reports whether customs answered a hand-over: it has receipts. Such a hand-over is not failed, nor found not
+// received (the review of V2.150, 1).
+func (cl *Clearance) Answered(submission string) bool {
+	return slices.ContainsFunc(cl.receipts, func(r CustomsReceipt) bool { return r.SubmissionID == submission })
+}
+
+// settle moves what a receipt just recorded, verified or disputed moves: the hand-over it is of is returned once its
+// latest rejection or withdrawal that counts is not older than what customs accepted, released or cleared of it (looked
+// at again on every change of its receipts: a disputed acceptance lets an older rejection count); the release evidence
 // follows the case.
 func (cl *Clearance) settle(r CustomsReceipt, by string, at, entered time.Time) error {
-	if r.Counts() && (r.Kind == ReceiptRejected || r.Kind == ReceiptWithdrawalApproved) && r.SubmissionID != "" {
-		f, ok := cl.filingOf(r.SubmissionID)
-		if ok && f.sub.Status.Live() && !cl.supersededBy(r) {
-			if err := f.decl.Return(r.SubmissionID, r.ReceiptID, string(r.Kind), strings.TrimSpace(by), at, entered); err != nil {
+	if f, ok := cl.filingOf(r.SubmissionID); ok && f.sub.Status.Live() {
+		if last := cl.terminal(keyOf(r)); last != nil {
+			if err := f.decl.Return(r.SubmissionID, last.ReceiptID, string(last.Kind), strings.TrimSpace(by), at, entered); err != nil {
 				return err
 			}
 			if !slices.Contains(cl.changedDecls, f.decl) {
@@ -493,14 +517,31 @@ func (cl *Clearance) settle(r CustomsReceipt, by string, at, entered time.Time) 
 			}
 		}
 	}
-	return cl.follow(r, by, at, entered)
+	return cl.follow(cause{receipt: &r}, by, at, entered)
+}
+
+// terminal answers a filing's latest rejection or withdrawal that counts, when no acceptance, release or clearance of
+// it that counts is later by customs' time.
+func (cl *Clearance) terminal(k filingKey) *CustomsReceipt {
+	var last *CustomsReceipt
+	for i := range cl.receipts {
+		r := &cl.receipts[i]
+		if keyOf(*r) == k && r.Counts() && (r.Kind == ReceiptRejected || r.Kind == ReceiptWithdrawalApproved) &&
+			(last == nil || !r.CustomsAt.Before(last.CustomsAt)) {
+			last = r
+		}
+	}
+	if last == nil || cl.supersededBy(*last) {
+		return nil
+	}
+	return last
 }
 
 // supersededBy reports whether a receipt is older, by customs' time, than an acceptance, a release or a clearance of its
 // filing that counts: it is recorded, and moves nothing back.
 func (cl *Clearance) supersededBy(r CustomsReceipt) bool {
 	return slices.ContainsFunc(cl.receipts, func(e CustomsReceipt) bool {
-		return e.SubmissionID == r.SubmissionID && e.Counts() && rank(filingOf(e.Kind)) > 0 && e.CustomsAt.After(r.CustomsAt)
+		return keyOf(e) == keyOf(r) && e.Counts() && rank(filingOf(e.Kind)) > 0 && e.CustomsAt.After(r.CustomsAt)
 	})
 }
 
@@ -517,17 +558,15 @@ func filingOf(k ReceiptKind) string {
 }
 
 // fold makes a filing's state from its receipts that count: the highest of accepted, released and cleared, never
-// back; held while a hold or an inspection is later, by customs' time, than every release and clearance; returned by
-// the rejection or the withdrawal that returned its hand-over (an exporter's case: by the latest, when not older than
-// what customs accepted, released or cleared).
-func (cl *Clearance) fold(submission string, handedOver bool) FilingState {
-	st := FilingState{SubmissionID: submission}
+// back; held while a hold or an inspection is not followed, by customs' time, by a release or a clearance; returned by
+// the rejection or the withdrawal that returned its hand-over (an exporter's case's number: by its latest, when not
+// older than what customs accepted, released or cleared).
+func (cl *Clearance) fold(k filingKey, handedOver bool) FilingState {
+	st := FilingState{SubmissionID: k.submission, DeclarationNo: k.number}
 	top := 0
 	var released, held time.Time
-	var last *CustomsReceipt
-	for i := range cl.receipts {
-		r := cl.receipts[i]
-		if r.SubmissionID != submission || !r.Counts() {
+	for _, r := range cl.receipts {
+		if keyOf(r) != k || !r.Counts() {
 			continue
 		}
 		if st.UnifiedNo == "" {
@@ -548,37 +587,31 @@ func (cl *Clearance) fold(submission string, handedOver bool) FilingState {
 			}
 		case ReceiptAmendmentApproved, ReceiptAmendmentRefused:
 			st.Amendment = string(r.Kind)
-		case ReceiptRejected, ReceiptWithdrawalApproved:
-			if last == nil || !r.CustomsAt.Before(last.CustomsAt) {
-				last = &cl.receipts[i]
-			}
 		}
 	}
 	st.Status = map[int]string{1: FilingAccepted, 2: FilingReleased, 3: FilingCleared}[top]
 	if st.Status == "" && handedOver {
 		st.Status = FilingSubmitted
 	}
-	if st.HeldBy != "" && !held.After(released) && st.ReleasedBy != "" {
+	if st.HeldBy != "" && st.ReleasedBy != "" && released.After(held) { // a release after the hold lifts it (六 V2.150 3)
 		st.HeldBy = ""
 	}
 	st.Held = st.HeldBy != ""
-	terminal := func(k ReceiptKind) {
+	terminal := func(kind ReceiptKind) {
 		st.Status, st.Held, st.HeldBy = FilingRejected, false, ""
-		if k == ReceiptWithdrawalApproved {
+		if kind == ReceiptWithdrawalApproved {
 			st.Status = FilingWithdrawn
 		}
 	}
-	if submission != "" {
-		if f, ok := cl.filingOf(submission); ok && f.sub.Status == SubmissionReturned {
+	if k.submission != "" {
+		if f, ok := cl.filingOf(k.submission); ok && f.sub.Status == SubmissionReturned {
 			for _, o := range f.sub.Outcomes {
-				if o.Outcome == OutcomeReturned {
-					if r, found := cl.Receipt(o.EvidenceRef); found {
-						terminal(r.Kind)
-					}
+				if r, found := cl.Receipt(o.EvidenceRef); o.Outcome == OutcomeReturned && found {
+					terminal(r.Kind)
 				}
 			}
 		}
-	} else if last != nil && !cl.supersededBy(*last) {
+	} else if last := cl.terminal(k); last != nil {
 		terminal(last.Kind)
 	}
 	return st
@@ -593,42 +626,60 @@ func (cl *Clearance) DeclarationFiling(declarationID string) FilingState {
 		}
 		for i := len(d.state.Submissions) - 1; i >= 0; i-- {
 			if s := d.state.Submissions[i]; s.Status != SubmissionBlocked && s.Status != SubmissionFailed {
-				return cl.fold(s.SubmissionID, true)
+				return cl.fold(filingKey{submission: s.SubmissionID}, true)
 			}
 		}
 	}
 	return FilingState{}
 }
 
-// CaseFiling answers an exporter's case's own filing, as its receipts make it.
-func (cl *Clearance) CaseFiling() FilingState { return cl.fold("", false) }
+// CaseFilings answers an exporter's case's filings, one per declaration number its receipts state (the customer's word
+// and disputed receipts aside), in the numbers' order (十二 2).
+func (cl *Clearance) CaseFilings() []FilingState {
+	var numbers []string
+	for _, r := range cl.receipts {
+		if r.SubmissionID == "" && r.DeclarationNo != "" && r.Source != SourceCustomer && r.Status() != ReceiptDisputed {
+			numbers = append(numbers, r.DeclarationNo)
+		}
+	}
+	slices.Sort(numbers)
+	var out []FilingState
+	for _, n := range slices.Compact(numbers) {
+		out = append(out, cl.fold(filingKey{number: n}, false))
+	}
+	return out
+}
 
-// CaseStatus answers the case's status as its receipts make it: RELEASED when every declaration (an exporter's case:
-// the case itself), withdrawn ones aside, is released or cleared and none is held; CLEARED when every one is cleared;
-// else the stored status. Held reports a declaration held.
+// filings answers the filings the case's status counts: an exporter's case's numbers; a broker case's declarations
+// handed over (a hand-over neither blocked nor failed: 十二 1), withdrawn ones aside in both.
+func (cl *Clearance) filings() []FilingState {
+	var all []FilingState
+	if cl.c.Filer == FilerExporter {
+		all = cl.CaseFilings()
+	} else {
+		for _, d := range cl.decls {
+			if st := cl.DeclarationFiling(d.state.DeclarationID); st.Status != "" {
+				all = append(all, st)
+			}
+		}
+	}
+	return slices.DeleteFunc(all, func(st FilingState) bool { return st.Status == FilingWithdrawn })
+}
+
+// CaseStatus answers the case's status as its receipts make it: RELEASED when every filing it counts is released or
+// cleared and none is held; CLEARED when every one is cleared; else the stored status. Held reports a filing held.
 func (cl *Clearance) CaseStatus() (status CaseStatus, held bool) {
 	if cl.c.Status == CaseCancelled {
 		return CaseCancelled, false
 	}
-	var states []FilingState
-	if cl.c.Filer == FilerExporter {
-		states = append(states, cl.CaseFiling())
-	} else {
-		for _, d := range cl.decls {
-			states = append(states, cl.DeclarationFiling(d.state.DeclarationID))
-		}
-	}
-	lowest, counted := 3, 0
+	states := cl.filings()
+	lowest := 3
 	for _, st := range states {
-		if st.Status == FilingWithdrawn {
-			continue
-		}
-		counted++
 		held = held || st.Held
 		lowest = min(lowest, rank(st.Status))
 	}
 	switch {
-	case counted == 0 || held || lowest < 2:
+	case len(states) == 0 || held || lowest < 2:
 		return cl.c.Status, held
 	case lowest == 3:
 		return CaseCleared, false
@@ -639,57 +690,79 @@ func (cl *Clearance) CaseStatus() (status CaseStatus, held bool) {
 // Release answers the release evidence in force, if any.
 func (cl *Clearance) Release() (ReleaseEvidence, bool) { return ReleaseInForce(cl.releases) }
 
-// follow issues the release evidence once the case is released and revokes it once it is not, on the receipt that
-// moved it.
-func (cl *Clearance) follow(cause CustomsReceipt, by string, at, entered time.Time) error {
+// cause is what moved the release evidence: a receipt recorded, verified or disputed, or a hand-over sent or failed.
+type cause struct {
+	receipt    *CustomsReceipt
+	submission string
+	why        string
+}
+
+// AfterHandOver makes the release evidence follow a declaration's hand-over sent or failed (十二 1): the case then has a
+// filing more, or one less.
+func (cl *Clearance) AfterHandOver(submission, why, by string, at, entered time.Time) error {
+	return cl.follow(cause{submission: submission, why: why}, by, at, entered)
+}
+
+// follow issues the release evidence once the case is released and revokes it once it is not; when a receipt the
+// version in force rests on no longer counts and the case is still released, it is revoked and issued again on the
+// receipts that count. A version is dated by what moved it, never before the last one.
+func (cl *Clearance) follow(c cause, by string, at, entered time.Time) error {
 	status, held := cl.CaseStatus()
 	released := status == CaseReleased || status == CaseCleared
-	_, inForce := cl.Release()
-	if released == inForce {
+	current, inForce := cl.Release()
+	stale := inForce && slices.ContainsFunc(current.ReceiptIDs, func(id string) bool { r, ok := cl.Receipt(id); return !ok || !r.Counts() })
+	if released == inForce && !stale {
 		return nil
 	}
-	if n := len(cl.releases); n > 0 && at.Before(cl.releases[n-1].IssuedAt) {
-		return fmt.Errorf("%w: the release evidence's last version is dated %s", ErrOutOfOrder, cl.releases[n-1].IssuedAt.Format(time.RFC3339))
+	if n := len(cl.releases); n > 0 && at.Before(cl.releases[n-1].IssuedAt) { // the review of V2.150, 11
+		at = cl.releases[n-1].IssuedAt
 	}
-	ev := ReleaseEvidence{Version: len(cl.releases) + 1, CaseID: cl.c.CaseID, Level: cl.c.Level, IssuedBy: strings.TrimSpace(by), IssuedAt: at.UTC(),
-		EnteredAt: entered.UTC()}
-	kind := EventReleaseIssued
-	if released {
-		ev.Status = ReleaseReleased
-		var states []FilingState
-		if cl.c.Filer == FilerExporter {
-			states = append(states, cl.CaseFiling())
-		} else {
-			for _, d := range cl.decls {
-				states = append(states, cl.DeclarationFiling(d.state.DeclarationID))
-			}
+	if inForce {
+		ev := ReleaseEvidence{Status: ReleaseRevoked}
+		switch {
+		case c.receipt != nil && c.receipt.Status() == ReceiptDisputed:
+			r := *c.receipt
+			ev.ReceiptIDs = []string{r.ReceiptID}
+			ev.Reason = fmt.Sprintf("receipt %s (%s) disputed: %s", r.ReceiptID, r.Kind, r.Checks[len(r.Checks)-1].Reason)
+		case c.receipt != nil && held:
+			ev.ReceiptIDs = []string{c.receipt.ReceiptID}
+			ev.Reason = fmt.Sprintf("held: receipt %s (%s) at %s", c.receipt.ReceiptID, c.receipt.Kind, c.receipt.CustomsAt.Format(time.RFC3339))
+		case c.receipt != nil:
+			ev.ReceiptIDs = []string{c.receipt.ReceiptID}
+			ev.Reason = fmt.Sprintf("the case is no longer released: receipt %s (%s)", c.receipt.ReceiptID, c.receipt.Kind)
+		default:
+			ev.SubmissionID, ev.Reason = c.submission, c.why
 		}
-		for _, st := range states {
-			if st.Status == FilingWithdrawn {
-				continue
-			}
+		ev.Reason = clip(ev.Reason, maxCheckText)
+		cl.issue(ev, c, by, at, entered)
+	}
+	if released {
+		ev := ReleaseEvidence{Status: ReleaseReleased}
+		for _, st := range cl.filings() {
 			ev.ReceiptIDs = append(ev.ReceiptIDs, st.ReleasedBy)
 			if st.DeclarationNo != "" {
 				ev.DeclarationNumbers = append(ev.DeclarationNumbers, st.DeclarationNo)
 			}
 		}
-	} else {
-		kind, ev.Status, ev.ReceiptIDs = EventReleaseRevoked, ReleaseRevoked, []string{cause.ReceiptID}
-		switch {
-		case cause.Status() == ReceiptDisputed:
-			ev.Reason = fmt.Sprintf("receipt %s (%s) disputed: %s", cause.ReceiptID, cause.Kind, cause.Checks[len(cause.Checks)-1].Reason)
-		case held:
-			ev.Reason = fmt.Sprintf("held: receipt %s (%s) at %s", cause.ReceiptID, cause.Kind, cause.CustomsAt.Format(time.RFC3339))
-		default:
-			ev.Reason = fmt.Sprintf("the case is no longer released: receipt %s (%s)", cause.ReceiptID, cause.Kind)
-		}
-		ev.Reason = clip(ev.Reason, maxCheckText)
+		cl.issue(ev, c, by, at, entered)
 	}
-	cl.releases = append(cl.releases, ev)
-	e := Event{Type: kind, At: at.UTC(), TenantID: cl.c.TenantID, CaseID: cl.c.CaseID, ShipmentID: cl.c.ShipmentID, Version: ev.Version,
-		ReceiptID: cause.ReceiptID, ReceiptKind: string(cause.Kind)}
-	cl.pending = append(cl.pending, e)
 	return nil
+}
+
+// issue adds a release evidence version and its event.
+func (cl *Clearance) issue(ev ReleaseEvidence, c cause, by string, at, entered time.Time) {
+	ev.Version, ev.CaseID, ev.Level, ev.IssuedBy, ev.IssuedAt, ev.EnteredAt = len(cl.releases)+1, cl.c.CaseID, cl.c.Level, strings.TrimSpace(by),
+		at.UTC(), entered.UTC()
+	cl.releases = append(cl.releases, ev)
+	e := Event{Type: EventReleaseIssued, At: at.UTC(), TenantID: cl.c.TenantID, CaseID: cl.c.CaseID, ShipmentID: cl.c.ShipmentID, Version: ev.Version,
+		SubmissionID: c.submission}
+	if ev.Status == ReleaseRevoked {
+		e.Type = EventReleaseRevoked
+	}
+	if c.receipt != nil {
+		e.ReceiptID, e.ReceiptKind, e.SubmissionID = c.receipt.ReceiptID, string(c.receipt.Kind), c.receipt.SubmissionID
+	}
+	cl.pending = append(cl.pending, e)
 }
 
 func (cl *Clearance) event(kind string, r CustomsReceipt, at time.Time) {

@@ -18,6 +18,7 @@ var (
 	ErrOutcome            = errors.New("cus: CUS_OUTCOME: the hand-over does not take that outcome")
 	ErrCaseNotInProgress  = errors.New("cus: CUS_CASE_NOT_IN_PROGRESS: a declaration is drafted, changed and handed over in a case in progress (its broker entrusted, not cancelled)")
 	ErrOutOfOrder         = errors.New("cus: CUS_OUT_OF_ORDER: dated before what it follows")
+	ErrVersionReturned    = errors.New("cus: CUS_VERSION_RETURNED: customs returned this version (rejected, or its withdrawal approved); prepare the next one and hand that over")
 )
 
 type (
@@ -406,6 +407,10 @@ func (d *Declaration) handable(id, by string, at, entered time.Time) error {
 	}
 	if s, live := d.Live(); live {
 		return fmt.Errorf("%w: hand-over %s is %s", ErrHandedOver, s.SubmissionID, s.Status)
+	}
+	latest := d.Latest().No
+	if slices.ContainsFunc(d.state.Submissions, func(s Submission) bool { return s.Version == latest && s.Status == SubmissionReturned }) {
+		return ErrVersionReturned // 六 V2.150 3: 退单（出新版本再交）; the review of V2.150, 10
 	}
 	if slices.ContainsFunc(d.state.Submissions, func(s Submission) bool { return s.SubmissionID == id }) {
 		return fmt.Errorf("%w: hand-over %s exists", ErrInvalidDeclaration, id)

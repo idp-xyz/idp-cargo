@@ -59,8 +59,9 @@ func (m *Module) ListCustomsReceipts(ctx context.Context, q api.ListCustomsRecei
 	out := api.CaseReceipts{CaseID: q.CaseID, Status: string(status), Held: held, Receipts: []api.CustomsReceipt{},
 		ReleaseNow: releaseView(cl.Case().ShipmentID, cl.Releases(), cl.Receipts())}
 	if cl.Case().Filer == domain.FilerExporter {
-		f := filingView(cl.CaseFiling())
-		out.Filing = &f
+		for _, f := range cl.CaseFilings() {
+			out.Filings = append(out.Filings, filingView(f))
+		}
 	}
 	for _, r := range cl.Receipts() {
 		out.Receipts = append(out.Receipts, receiptView(r))
@@ -126,8 +127,8 @@ func releaseView(shipment string, versions []domain.ReleaseEvidence, receipts []
 		source[r.ReceiptID] = string(r.Source)
 	}
 	for _, v := range versions {
-		rv := api.ReleaseVersion{Version: v.Version, Status: string(v.Status), CaseID: v.CaseID, Level: string(v.Level), ReceiptIDs: slices.Clone(v.ReceiptIDs),
-			Sources: []string{}, DeclarationNumbers: append([]string{}, v.DeclarationNumbers...), Reason: v.Reason, IssuedBy: v.IssuedBy, IssuedAt: v.IssuedAt}
+		rv := api.ReleaseVersion{Version: v.Version, Status: string(v.Status), CaseID: v.CaseID, Level: string(v.Level), ReceiptIDs: append([]string{}, v.ReceiptIDs...),
+			SubmissionID: v.SubmissionID, Sources: []string{}, DeclarationNumbers: append([]string{}, v.DeclarationNumbers...), Reason: v.Reason, IssuedBy: v.IssuedBy, IssuedAt: v.IssuedAt}
 		for _, id := range v.ReceiptIDs {
 			if s := source[id]; s != "" && !slices.Contains(rv.Sources, s) {
 				rv.Sources = append(rv.Sources, s)

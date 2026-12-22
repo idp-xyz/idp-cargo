@@ -174,6 +174,7 @@ type ReleaseVersion struct {
 	CaseID             string
 	Level              string
 	ReceiptIDs         []string
+	SubmissionID       string `json:",omitzero"` // a revoked version's: the hand-over that took it back
 	Sources            []string
 	DeclarationNumbers []string
 	Reason             string `json:",omitzero"`
@@ -204,7 +205,7 @@ type CaseReceipts struct {
 	CaseID     string
 	Status     string
 	Held       bool
-	Filing     *Filing `json:",omitzero"` // an exporter's case's own
+	Filings    []Filing `json:",omitzero"` // an exporter's case's: one per declaration number (V2.150, 十二 2)
 	Receipts   []CustomsReceipt
 	ReleaseNow CustomsRelease
 }

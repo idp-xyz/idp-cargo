@@ -422,6 +422,12 @@ func (s CommandReceipts) Find(ctx context.Context, tenant, id string) (app.Recei
 	case "Capability":
 		k, entity, _ := strings.Cut(result, ":")
 		r.Kind, r.LegalEntityID, r.Version = k, entity, int(*revision)
+	case "CustomsReceipt": // case|receipt (V2.150)
+		caseID, receiptID, ok := strings.Cut(result, "|")
+		if !ok {
+			return app.Receipt{}, false, fmt.Errorf("cus: receipt %s names %q", id, result)
+		}
+		r.CaseID, r.ReceiptID, r.Revision = caseID, receiptID, *revision
 	case "Declaration", "Blocked": // declaration|version|hand-over
 		parts := strings.SplitN(result, "|", 3)
 		if len(parts) != 3 {
@@ -445,6 +451,8 @@ func (s CommandReceipts) Save(ctx context.Context, tenant string, r app.Receipt)
 	}
 	kind, result, revision := "Case", r.CaseID, r.Revision
 	switch {
+	case r.ReceiptID != "":
+		kind, result = "CustomsReceipt", r.CaseID+"|"+r.ReceiptID
 	case r.DeclarationID != "":
 		kind, result = "Declaration", r.DeclarationID+"|"+strconv.Itoa(r.Version)+"|"+r.SubmissionID
 		if r.Blocked {

@@ -65,6 +65,35 @@ func (d Deps) clearance(ctx context.Context, tenant, caseID, lockDecl string) (*
 	return cus.RestoreClearance(c.State(), decls, receipts, releases), revisions, nil
 }
 
+// followHandOver makes the release evidence follow a hand-over just written, when it is now in the status given (sent,
+// or failed): 十二 1. The declaration and the case are locked already.
+func (d Deps) followHandOver(ctx context.Context, decl *cus.Declaration, submission string, status cus.SubmissionStatus, why, by string,
+	at, entered time.Time) ([]cus.Event, error) {
+	if d.Clearances == nil {
+		return nil, nil
+	}
+	st := decl.State()
+	written := false
+	for _, s := range st.Submissions {
+		written = written || (s.SubmissionID == submission && s.Status == status)
+	}
+	if !written {
+		return nil, nil
+	}
+	cl, _, err := d.clearance(ctx, st.TenantID, st.CaseID, st.DeclarationID)
+	if err != nil {
+		return nil, err
+	}
+	if err = cl.AfterHandOver(submission, why, by, at, entered); err != nil {
+		return nil, err
+	}
+	_, _, releases, _ := cl.Changed()
+	if err = d.Clearances.SaveReleases(ctx, st.TenantID, st.ShipmentID, releases); err != nil {
+		return nil, err
+	}
+	return cl.Pending(), nil
+}
+
 // filed reports whether a case was handed over or has receipts, read in the command's transaction.
 func (d Deps) filed(ctx context.Context, tenant, caseID string) (bool, error) {
 	if d.Clearances == nil || d.Declarations == nil {

@@ -263,3 +263,180 @@ func TestExporterCaseRelease(t *testing.T) {
 		t.Fatalf("cleared: %s, %d versions", s, len(cl.Releases()))
 	}
 }
+
+// verified records a receipt and, when it waits for a second person, verifies it.
+func verified(t *testing.T, cl *Clearance, r CustomsReceipt, at time.Time) {
+	t.Helper()
+	if err := cl.Record(r, at, at); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := cl.Receipt(r.ReceiptID); got.Status() == ReceiptPending {
+		if err := cl.Verify(r.ReceiptID, "docs-2", at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := cl.Receipt(r.ReceiptID); !got.Counts() {
+		t.Fatalf("%s does not count: %s", r.ReceiptID, got.Status())
+	}
+}
+
+// The review of V2.150 and the owner's decisions of 2026-12-22 (十二): the release evidence follows every change of the
+// filings it rests on; a hand-over customs answered is not failed; a returned version is not handed over again; a
+// disputed acceptance lets an older rejection count; a hold is lifted by a release after it only.
+func TestReleaseFollowsFilings(t *testing.T) {
+	c, d1 := handedOver(t)
+	at := t0.Add(time.Hour)
+	d2, err := DraftDeclaration(c, "D-2", Compose(facts(), input()), "docs-1", at, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = d2.Prepare(Compose(facts(), input()), "docs-2", at, at); err != nil {
+		t.Fatal(err)
+	}
+	if err = d2.HandOver("S-2", Broker{PartyID: "B1", CustomsCode: "3101980001"}, 1, strings.Repeat("cd", 32), "docs-1", at, at); err != nil {
+		t.Fatal(err)
+	}
+	cl := RestoreClearance(c.State(), []*Declaration{d1, d2}, nil, nil)
+	of := func(id, sub string, kind ReceiptKind, customs time.Time) CustomsReceipt {
+		r := forwarded(id, kind, customs)
+		r.SubmissionID = sub
+		if sub == "S-2" && kind == ReceiptAccepted {
+			r.DeclarationNo = "220120261000022222"
+		}
+		if kind == ReceiptWithdrawalApproved {
+			r.Reason = "撤单"
+		}
+		return r
+	}
+	// a customs' time before the hand-over was sent
+	if err = cl.Record(of("R-0", "S-1", ReceiptAccepted, t0.Add(30*time.Minute)), hours(2), hours(2)); !errors.Is(err, ErrOutOfOrder) {
+		t.Fatalf("customs' time before the hand-over: %v", err)
+	}
+	verified(t, cl, of("R-1", "S-1", ReceiptAccepted, hours(2)), hours(2))
+	verified(t, cl, of("R-2", "S-1", ReceiptReleased, hours(3)), hours(3))
+	if _, ok := cl.Release(); ok {
+		t.Fatal("released while D-2 is handed over and not released")
+	}
+	if !cl.Answered("S-1") || cl.Answered("S-2") {
+		t.Fatal("answered")
+	}
+	// D-2 withdrawn: the case is released on D-1
+	verified(t, cl, of("R-3", "S-2", ReceiptAccepted, hours(2)), hours(3))
+	verified(t, cl, of("R-4", "S-2", ReceiptWithdrawalApproved, hours(3)), hours(3))
+	if f := cl.DeclarationFiling("D-2"); f.Status != FilingWithdrawn || d2.State().Submissions[0].Status != SubmissionReturned {
+		t.Fatalf("D-2 %+v", f)
+	}
+	if ev, ok := cl.Release(); !ok || ev.Version != 1 || strings.Join(ev.ReceiptIDs, ",") != "R-2" {
+		t.Fatalf("released on D-1: %+v", ev)
+	}
+	// the version customs returned is not handed over again; the next one is, and that revokes the release (十二 1)
+	if err = d2.HandOver("S-3", Broker{PartyID: "B1", CustomsCode: "3101980001"}, 1, strings.Repeat("cd", 32), "docs-1", hours(4), hours(4)); !errors.Is(err, ErrVersionReturned) {
+		t.Fatalf("a returned version handed over again: %v", err)
+	}
+	if err = d2.SaveDraft(Compose(facts(), input()), "filed again after the withdrawal", "docs-1", hours(4), hours(4)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = d2.Prepare(Compose(facts(), input()), "docs-2", hours(4), hours(4)); err != nil {
+		t.Fatal(err)
+	}
+	if err = d2.HandOver("S-3", Broker{PartyID: "B1", CustomsCode: "3101980001"}, 1, strings.Repeat("cd", 32), "docs-1", hours(4), hours(4)); err != nil {
+		t.Fatal(err)
+	}
+	if err = cl.AfterHandOver("S-3", "D-2 handed over again", "docs-1", hours(4), hours(4)); err != nil {
+		t.Fatal(err)
+	}
+	vs := cl.Releases()
+	if len(vs) != 2 || vs[1].Status != ReleaseRevoked || vs[1].SubmissionID != "S-3" || len(vs[1].ReceiptIDs) != 0 {
+		t.Fatalf("revoked by the hand-over: %+v", vs)
+	}
+	// that hand-over failed: the case is released on D-1 again
+	if err = d2.RecordOutcome("S-3", OutcomeFailed, "mail", "", "the broker's system refused it", "docs-1", hours(5), hours(5)); err != nil {
+		t.Fatal(err)
+	}
+	if err = cl.AfterHandOver("S-3", "S-3 failed", "docs-1", hours(5), hours(5)); err != nil {
+		t.Fatal(err)
+	}
+	if ev, ok := cl.Release(); !ok || ev.Version != 3 {
+		t.Fatalf("released again: %+v %v", ev, ok)
+	}
+	// a second release of D-1 counts too; the release the evidence rests on disputed: revoked, issued again on the other
+	verified(t, cl, of("R-5", "S-1", ReceiptReleased, hours(2)), hours(5))
+	if err = cl.Dispute("R-2", "the slip is of another declaration", "docs-3", hours(6), hours(6)); err != nil {
+		t.Fatal(err)
+	}
+	vs = cl.Releases()
+	if len(vs) != 5 || vs[3].Status != ReleaseRevoked || vs[3].ReceiptIDs[0] != "R-2" || vs[4].Status != ReleaseReleased || vs[4].ReceiptIDs[0] != "R-5" {
+		t.Fatalf("re-issued on the release that counts: %+v", vs[3:])
+	}
+	// dated not before the last version: a receipt received earlier than it still moves it
+	verified(t, cl, of("R-6", "S-1", ReceiptHeld, hours(4)), hours(5))
+	if vs = cl.Releases(); vs[5].Status != ReleaseRevoked || vs[5].IssuedAt.Before(vs[4].IssuedAt) {
+		t.Fatalf("dated: %+v", vs[5])
+	}
+	// a release at the hold's customs' time does not lift it; one after it does
+	verified(t, cl, of("R-7", "S-1", ReceiptReleased, hours(4)), hours(7))
+	if f := cl.DeclarationFiling("D-1"); !f.Held {
+		t.Fatal("a release at the hold's time lifted it")
+	}
+	verified(t, cl, of("R-8", "S-1", ReceiptReleased, hours(8)), hours(8))
+	if f := cl.DeclarationFiling("D-1"); f.Held {
+		t.Fatal("a release after the hold did not lift it")
+	}
+}
+
+// The review of V2.150, 8: a disputed acceptance lets an older rejection that counts return the hand-over.
+func TestDisputedAcceptanceLetsRejectionCount(t *testing.T) {
+	c, d := handedOver(t)
+	cl := RestoreClearance(c.State(), []*Declaration{d}, nil, nil)
+	verified(t, cl, forwarded("R-1", ReceiptAccepted, hours(3)), hours(3))
+	verified(t, cl, forwarded("R-2", ReceiptRejected, hours(2)), hours(4))
+	if d.State().Submissions[0].Status != SubmissionAcknowledged {
+		t.Fatal("an older rejection returned the hand-over")
+	}
+	if err := cl.Dispute("R-1", "the acceptance is of another declaration", "docs-3", hours(5), hours(5)); err != nil {
+		t.Fatal(err)
+	}
+	if s := d.State().Submissions[0]; s.Status != SubmissionReturned || s.Outcomes[len(s.Outcomes)-1].EvidenceRef != "R-2" {
+		t.Fatalf("the rejection once the acceptance is disputed: %+v", s)
+	}
+}
+
+// The owner's decision of 2026-12-22 (十二 2): an exporter's case counts one filing per declaration number.
+func TestExporterCaseFilingsByNumber(t *testing.T) {
+	c, err := OpenCase(draft(FilerExporter), t0, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := RestoreClearance(c.State(), nil, nil, nil)
+	slip := func(id string, kind ReceiptKind, number string, customs time.Time) CustomsReceipt {
+		return CustomsReceipt{ReceiptID: id, Kind: kind, Source: SourceOfficialUpload, MessageID: "slip " + id, CustomsAt: customs, DeclarationNo: number,
+			EvidenceRef: id + ".pdf", EvidenceSHA256: evidence, RecordedBy: "docs-1"}
+	}
+	if err = cl.Record(slip("R-0", ReceiptReleased, "", hours(1)), hours(1), hours(1)); !errors.Is(err, ErrInvalidReceipt) {
+		t.Fatalf("customs' document without its number: %v", err)
+	}
+	verified(t, cl, slip("R-1", ReceiptReleased, "220120261000000001", hours(1)), hours(1))
+	if err = cl.Record(slip("R-2", ReceiptAccepted, "220120261000000002", hours(1)), hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	if ev, ok := cl.Release(); ok {
+		t.Fatalf("released while the second declaration's document waits: %+v", ev)
+	}
+	if err = cl.Verify("R-2", "docs-2", hours(2), hours(2)); err != nil {
+		t.Fatalf("the second number's acceptance: %v", err)
+	}
+	verified(t, cl, slip("R-3", ReceiptReleased, "220120261000000002", hours(2)), hours(3))
+	ev, ok := cl.Release()
+	if fs := cl.CaseFilings(); !ok || len(fs) != 2 || strings.Join(ev.DeclarationNumbers, ",") != "220120261000000001,220120261000000002" {
+		t.Fatalf("released on both: %+v %+v", ev, fs)
+	}
+	// the first withdrawn, then filed again under a new number: the new filing is not released by the old slip
+	verified(t, cl, slip("R-4", ReceiptWithdrawalApproved, "220120261000000001", hours(4)), hours(4))
+	if _, ok = cl.Release(); !ok {
+		t.Fatal("a withdrawn filing took the release back")
+	}
+	verified(t, cl, slip("R-5", ReceiptAccepted, "220120261000000003", hours(5)), hours(5))
+	if s, _ := cl.CaseStatus(); s == CaseReleased {
+		t.Fatal("a new filing released by the old slip")
+	}
+}

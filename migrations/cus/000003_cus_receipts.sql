@@ -10,12 +10,17 @@
 --     hand-over (outcome RETURNED): it no longer holds its version, which may be followed by the next and handed over
 --     again; a receipt that returned a hand-over is not disputed;
 --   * the release evidence of a shipment is versions, never changed: released (on verified, undisputed release or
---     clearance receipts of its case) and revoked (with its reason) in turn;
---   * a case handed over or with receipts is not cancelled; a case whose shipment's release evidence is in force takes no
---     new declaration.
+--     clearance receipts of its case) and revoked (with its reason, on the receipt or the hand-over that took it back) in
+--     turn; a hand-over sent while it is in force revokes it in the same transaction (the owner's decision of 2026-12-22,
+--     十二 1);
+--   * a hand-over customs answered (with receipts) is not failed; a version customs returned is not handed over again;
+--   * an exporter's case's receipts, other than the customer's word, state the declaration's number: each number is a
+--     filing (十二 2);
+--   * a case handed over or with receipts is not cancelled.
 -- What only the domain keeps: which receipts move a hand-over's status (the highest of its acceptance, release and
--- clearance, never back), when a hold is lifted, and that the release evidence is issued exactly when every declaration
--- of the case (withdrawn ones aside) is released and none is held.
+-- clearance, never back), when a hold is lifted, and that the release evidence is issued exactly when every filing of
+-- the case (withdrawn ones aside) is released and none is held, re-issued when a receipt it rests on is disputed and
+-- another still releases, and issued again when the hand-over that revoked it fails.
 -- 000001 and 000002 are unchanged; check_submission_outcomes (000002's) is redefined here whole, with RETURNED.
 -- Locks: new tables; command_receipt's result type check, filing_submission's status check and submission_outcome's
 -- outcome check are replaced (an ACCESS EXCLUSIVE lock on each of those tables, briefly).
@@ -84,7 +89,8 @@ CREATE TABLE cargo_cus.release_evidence (
  case_id text NOT NULL,
  status text NOT NULL CHECK (status IN ('RELEASED','REVOKED')),
  level text NOT NULL CHECK (level IN ('L0','L1')),
- receipt_ids text[] NOT NULL CHECK (cardinality(receipt_ids) BETWEEN 1 AND 100),
+ receipt_ids text[] NOT NULL CHECK (cardinality(receipt_ids) <= 100),
+ submission_id text,
  declaration_numbers text[] NOT NULL DEFAULT '{}' CHECK (cardinality(declaration_numbers) <= 100),
  reason text CHECK (length(btrim(reason)) BETWEEN 1 AND 1000),
  issued_by text NOT NULL CHECK (length(btrim(issued_by)) > 0),
@@ -92,7 +98,11 @@ CREATE TABLE cargo_cus.release_evidence (
  entered_at timestamptz NOT NULL,
  PRIMARY KEY (tenant_id, shipment_id, version),
  FOREIGN KEY (tenant_id, case_id) REFERENCES cargo_cus.customs_case (tenant_id, case_id),
- CONSTRAINT release_evidence_reason CHECK ((status = 'REVOKED') = (reason IS NOT NULL))
+ FOREIGN KEY (tenant_id, submission_id) REFERENCES cargo_cus.filing_submission (tenant_id, submission_id),
+ CONSTRAINT release_evidence_reason CHECK ((status = 'REVOKED') = (reason IS NOT NULL)),
+ -- released on receipts; revoked on the receipts or the hand-over that took it back
+ CONSTRAINT release_evidence_cause CHECK ((status = 'RELEASED' AND cardinality(receipt_ids) >= 1 AND submission_id IS NULL)
+   OR (status = 'REVOKED' AND (cardinality(receipt_ids) >= 1 OR submission_id IS NOT NULL)))
 );
 
 DO $immutable$
@@ -104,8 +114,9 @@ BEGIN
 END $immutable$;
 
 -- A receipt is of a case not cancelled: of a broker case's hand-over (of one of its declarations, neither blocked nor
--- failed), or of an exporter's case itself, from an official document uploaded or the customer's word. It is not
--- received before customs' time, nor before its hand-over was sent (its case opened).
+-- failed: the hand-over's row is held, so that it is not failed meanwhile), or of an exporter's case itself, from an
+-- official document uploaded (stating the declaration's number) or the customer's word. It is not received before
+-- customs' time, nor before its case opened; customs' time on it is not before its hand-over was sent.
 CREATE FUNCTION cargo_cus.check_customs_receipt() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   c cargo_cus.customs_case;
@@ -115,18 +126,19 @@ BEGIN
   PERFORM cargo_cus.require_read_committed();
   SELECT * INTO c FROM cargo_cus.customs_case WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id FOR SHARE;
   IF NEW.submission_id IS NOT NULL THEN
-    SELECT * INTO s FROM cargo_cus.filing_submission WHERE tenant_id = NEW.tenant_id AND submission_id = NEW.submission_id;
+    SELECT * INTO s FROM cargo_cus.filing_submission WHERE tenant_id = NEW.tenant_id AND submission_id = NEW.submission_id FOR SHARE;
     SELECT * INTO d FROM cargo_cus.export_declaration WHERE tenant_id = NEW.tenant_id AND declaration_id = s.declaration_id;
   END IF;
   IF c.status IS DISTINCT FROM 'OPEN' AND c.status IS DISTINCT FROM 'IN_PROGRESS'
      OR (c.filer = 'BROKER' AND (NEW.submission_id IS NULL OR s.declaration_id IS DISTINCT FROM NEW.declaration_id
          OR d.case_id IS DISTINCT FROM NEW.case_id OR s.status IN ('BLOCKED','FAILED')))
-     OR (c.filer = 'EXPORTER' AND (NEW.submission_id IS NOT NULL OR NEW.source NOT IN ('OFFICIAL_UPLOAD','CUSTOMER'))) THEN
+     OR (c.filer = 'EXPORTER' AND (NEW.submission_id IS NOT NULL OR NEW.source NOT IN ('OFFICIAL_UPLOAD','CUSTOMER')
+         OR (NEW.source <> 'CUSTOMER' AND NEW.declaration_no IS NULL))) THEN
     RAISE EXCEPTION 'cargo_cus: receipt %/% is of a hand-over of case % (not blocked or failed), or of an exporter''s case from an official document or the customer',
       NEW.tenant_id, NEW.receipt_id, NEW.case_id USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_receipt_of_case';
   END IF;
-  IF NEW.customs_at > NEW.received_at OR NEW.received_at < coalesce(s.sent_at, c.opened_at) THEN
-    RAISE EXCEPTION 'cargo_cus: receipt %/% is received at or after customs'' time, and not before its hand-over was sent or its case opened',
+  IF NEW.customs_at > NEW.received_at OR NEW.received_at < c.opened_at OR NEW.customs_at < s.sent_at THEN
+    RAISE EXCEPTION 'cargo_cus: receipt %/% is received at or after customs'' time and not before its case opened; customs'' time is not before its hand-over was sent',
       NEW.tenant_id, NEW.receipt_id USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_receipt_time';
   END IF;
   RETURN NEW;
@@ -136,7 +148,8 @@ CREATE TRIGGER customs_receipt_checked BEFORE INSERT ON cargo_cus.customs_receip
 -- A check follows the last of its receipt, not dated before it nor before the receipt was received. The customer's word
 -- is never checked; nothing follows a dispute, and only a dispute follows a verification; the numbers not matching is
 -- the first check, by who recorded the receipt; a release, an inspection, a hold and any official document uploaded
--- are verified by another person; a receipt that returned a hand-over is not disputed.
+-- are verified by another person; a receipt that returned a hand-over is not disputed. Its writers hold the case's row,
+-- as the writers of a returned hand-over and of the release evidence do.
 CREATE FUNCTION cargo_cus.check_receipt_check() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   r cargo_cus.customs_receipt;
@@ -144,6 +157,7 @@ DECLARE
 BEGIN
   PERFORM cargo_cus.require_read_committed();
   SELECT * INTO r FROM cargo_cus.customs_receipt WHERE tenant_id = NEW.tenant_id AND receipt_id = NEW.receipt_id;
+  PERFORM 1 FROM cargo_cus.customs_case WHERE tenant_id = r.tenant_id AND case_id = r.case_id FOR NO KEY UPDATE;
   SELECT * INTO last FROM cargo_cus.receipt_check WHERE tenant_id = NEW.tenant_id AND receipt_id = NEW.receipt_id ORDER BY check_no DESC LIMIT 1;
   IF NEW.check_no <> coalesce(last.check_no, 0) + 1 OR NEW.checked_at < r.received_at OR NEW.checked_at < last.checked_at THEN
     RAISE EXCEPTION 'cargo_cus: check % of receipt %/% follows the last, not dated before it nor before the receipt was received', NEW.check_no,
@@ -167,16 +181,26 @@ BEGIN
 END $fn$;
 CREATE TRIGGER receipt_check_checked BEFORE INSERT ON cargo_cus.receipt_check FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_receipt_check();
 
--- A hand-over is returned by the rejection or the withdrawal it names, of it, verified and not disputed, and not older by
--- customs' time than an acceptance, a release or a clearance of it that counts.
-CREATE FUNCTION cargo_cus.check_outcome_returned() RETURNS trigger LANGUAGE plpgsql AS $fn$
+-- A hand-over customs answered (with receipts) is not failed, nor found not received: its row is held against a receipt
+-- written meanwhile. A hand-over is returned by the rejection or the withdrawal it names, of it, verified and not
+-- disputed, and not older by customs' time than an acceptance, a release or a clearance of it that counts; the case's
+-- row is held against a check written meanwhile.
+CREATE FUNCTION cargo_cus.check_outcome_customs() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   r cargo_cus.customs_receipt;
 BEGIN
+  IF NEW.outcome IN ('FAILED','NOT_RECEIVED') THEN
+    PERFORM 1 FROM cargo_cus.filing_submission WHERE tenant_id = NEW.tenant_id AND submission_id = NEW.submission_id FOR NO KEY UPDATE;
+    IF EXISTS (SELECT 1 FROM cargo_cus.customs_receipt e WHERE e.tenant_id = NEW.tenant_id AND e.submission_id = NEW.submission_id) THEN
+      RAISE EXCEPTION 'cargo_cus: hand-over %/% has customs'' receipts and is not failed', NEW.tenant_id, NEW.submission_id
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'submission_outcome_answered';
+    END IF;
+  END IF;
   IF NEW.outcome <> 'RETURNED' THEN
     RETURN NEW;
   END IF;
   SELECT * INTO r FROM cargo_cus.customs_receipt WHERE tenant_id = NEW.tenant_id AND receipt_id = NEW.evidence_reference;
+  PERFORM 1 FROM cargo_cus.customs_case WHERE tenant_id = r.tenant_id AND case_id = r.case_id FOR NO KEY UPDATE;
   IF r.submission_id IS DISTINCT FROM NEW.submission_id OR r.kind NOT IN ('REJECTED','WITHDRAWAL_APPROVED')
      OR NOT EXISTS (SELECT 1 FROM cargo_cus.receipt_check k WHERE k.tenant_id = r.tenant_id AND k.receipt_id = r.receipt_id AND k.outcome = 'VERIFIED')
      OR EXISTS (SELECT 1 FROM cargo_cus.receipt_check k WHERE k.tenant_id = r.tenant_id AND k.receipt_id = r.receipt_id AND k.outcome = 'DISPUTED')
@@ -189,7 +213,33 @@ BEGIN
   END IF;
   RETURN NEW;
 END $fn$;
-CREATE TRIGGER submission_outcome_returned BEFORE INSERT ON cargo_cus.submission_outcome FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_outcome_returned();
+CREATE TRIGGER submission_outcome_customs BEFORE INSERT ON cargo_cus.submission_outcome FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_outcome_customs();
+
+-- A version customs returned (rejected, or its withdrawal approved) is not handed over again: the next is.
+CREATE FUNCTION cargo_cus.check_submission_not_returned() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF EXISTS (SELECT 1 FROM cargo_cus.filing_submission e WHERE e.tenant_id = NEW.tenant_id AND e.declaration_id = NEW.declaration_id
+       AND e.version = NEW.version AND e.status = 'RETURNED') THEN
+    RAISE EXCEPTION 'cargo_cus: version % of declaration %/% was returned by customs and is not handed over again', NEW.version, NEW.tenant_id,
+      NEW.declaration_id USING ERRCODE = 'check_violation', CONSTRAINT = 'filing_submission_not_returned';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER filing_submission_not_returned BEFORE INSERT ON cargo_cus.filing_submission FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_submission_not_returned();
+
+-- At commit: a hand-over sent leaves its shipment's release evidence not in force (十二 1: revoked in its transaction).
+CREATE FUNCTION cargo_cus.check_submission_revokes_release() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  PERFORM cargo_cus.require_read_committed();
+  IF (SELECT e.status FROM cargo_cus.release_evidence e JOIN cargo_cus.export_declaration d ON d.tenant_id = e.tenant_id AND d.shipment_id = e.shipment_id
+      WHERE d.tenant_id = NEW.tenant_id AND d.declaration_id = NEW.declaration_id ORDER BY e.version DESC LIMIT 1) = 'RELEASED' THEN
+    RAISE EXCEPTION 'cargo_cus: hand-over %/% is sent while its shipment''s release evidence is in force', NEW.tenant_id, NEW.submission_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'filing_submission_release_revoked';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER filing_submission_release_revoked AFTER INSERT ON cargo_cus.filing_submission DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW WHEN (NEW.status = 'SENT') EXECUTE FUNCTION cargo_cus.check_submission_revokes_release();
 
 -- 000002's fold, redefined whole: a hand-over the broker may hold (sent, acknowledged, no answer) is returned.
 CREATE OR REPLACE FUNCTION cargo_cus.check_submission_outcomes() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -218,8 +268,9 @@ BEGIN
 END $fn$;
 
 -- A release evidence version follows the last of its shipment, released and revoked in turn, not dated before it; it is
--- of the shipment's case, not cancelled, at its level; it rests on receipts of that case: a released one on verified,
--- undisputed releases or clearances. Its writers hold the case's row, as a new declaration's do.
+-- of the shipment's case, not cancelled, at its level; it rests on receipts of that case (a released one on verified,
+-- undisputed releases or clearances), or a revoked one on a hand-over of its declarations. Its writers hold the case's
+-- row.
 CREATE FUNCTION cargo_cus.check_release_evidence() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   c cargo_cus.customs_case;
@@ -236,6 +287,12 @@ BEGIN
   IF NEW.version <> coalesce(last.version, 0) + 1 OR NEW.status = coalesce(last.status, 'REVOKED') OR NEW.issued_at < last.issued_at THEN
     RAISE EXCEPTION 'cargo_cus: release evidence %/% version % follows the last, released and revoked in turn, not dated before it', NEW.tenant_id,
       NEW.shipment_id, NEW.version USING ERRCODE = 'check_violation', CONSTRAINT = 'release_evidence_next';
+  END IF;
+  IF NEW.submission_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cargo_cus.filing_submission s JOIN cargo_cus.export_declaration d
+       ON d.tenant_id = s.tenant_id AND d.declaration_id = s.declaration_id WHERE s.tenant_id = NEW.tenant_id AND s.submission_id = NEW.submission_id
+       AND d.case_id = NEW.case_id) THEN
+    RAISE EXCEPTION 'cargo_cus: release evidence %/% version % is revoked by a hand-over of its case''s declarations', NEW.tenant_id, NEW.shipment_id,
+      NEW.version USING ERRCODE = 'check_violation', CONSTRAINT = 'release_evidence_basis';
   END IF;
   FOREACH id IN ARRAY NEW.receipt_ids LOOP
     IF NOT EXISTS (SELECT 1 FROM cargo_cus.customs_receipt r WHERE r.tenant_id = NEW.tenant_id AND r.receipt_id = id AND r.case_id = NEW.case_id
@@ -265,19 +322,6 @@ BEGIN
   RETURN NEW;
 END $fn$;
 CREATE TRIGGER customs_case_not_filed BEFORE UPDATE ON cargo_cus.customs_case FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_case_not_filed();
-
--- A case whose shipment's release evidence is in force takes no new declaration.
-CREATE FUNCTION cargo_cus.check_declaration_not_released() RETURNS trigger LANGUAGE plpgsql AS $fn$
-BEGIN
-  PERFORM 1 FROM cargo_cus.customs_case WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id FOR SHARE;
-  IF (SELECT e.status FROM cargo_cus.release_evidence e WHERE e.tenant_id = NEW.tenant_id AND e.shipment_id = NEW.shipment_id
-      ORDER BY e.version DESC LIMIT 1) = 'RELEASED' THEN
-    RAISE EXCEPTION 'cargo_cus: declaration %/% is of a shipment whose release evidence is in force', NEW.tenant_id, NEW.declaration_id
-      USING ERRCODE = 'check_violation', CONSTRAINT = 'export_declaration_released';
-  END IF;
-  RETURN NEW;
-END $fn$;
-CREATE TRIGGER export_declaration_released BEFORE INSERT ON cargo_cus.export_declaration FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_declaration_not_released();
 
 DO $rls$
 DECLARE tbl text;

@@ -251,7 +251,7 @@ type ListCustomsCasesOfShipments struct {
 type CaseOfShipment struct {
 	ShipmentID string
 	CaseID     string
-	Status     string
+	Status     string // the stored status (OPEN, IN_PROGRESS): RELEASED and CLEARED are GetCustomsCase's, from the receipts
 }
 
 // Exporter is the exporter (境内发货人) a case froze: the ORG party, its revision, and the identifier the declaration

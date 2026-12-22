@@ -178,11 +178,11 @@ func (w *Walk) customsDeclaration() {
 	// person; the release evidence issued, taken back by a later inspection, issued again
 	w.say("回执：报关行转来受理（带报关单号）；放行要第二个人核对；之后查验收回放行，再放行再出一版")
 	bill := fmt.Sprint(dig(v, "header", "bill_number", "value"))
-	at := func(minutes int) string {
-		return time.Now().UTC().Add(-time.Duration(minutes) * time.Minute).Format(time.RFC3339Nano)
-	}
-	receipt := func(id, kind string, minutes int) M {
-		r := M{"receipt_id": id, "submission_id": "HO-3", "kind": kind, "source": "BROKER", "message_id": "单一窗口回执 " + id, "customs_at": at(minutes),
+	// customs' times follow HO-3's hand-over (not before it: 十二), in steps of 10µs: the walk runs within moments of it
+	sent, _ := time.Parse(time.RFC3339Nano, fmt.Sprint(dig(d, "hand_overs", 2, "sent_at")))
+	at := func(n int) string { return sent.Add(time.Duration(n) * 10 * time.Microsecond).Format(time.RFC3339Nano) }
+	receipt := func(id, kind string, n int) M {
+		r := M{"receipt_id": id, "submission_id": "HO-3", "kind": kind, "source": "BROKER", "message_id": "单一窗口回执 " + id, "customs_at": at(n),
 			"bill_no": bill, "evidence_ref": "报关行转来的回执 " + id, "evidence_sha256": strings.Repeat("ef", 32), "occurred_at": now()}
 		if kind == "ACCEPTED" {
 			r["declaration_no"] = "224820261000012345"
@@ -190,11 +190,11 @@ func (w *Walk) customsDeclaration() {
 		return r
 	}
 	const cc, rec = "/v1/customs-cases/CC-H01", "/v1/customs-receipts/"
-	r := w.post(docs, cc+"/receipts", "", receipt("REC-H01-1", "ACCEPTED", 4))
+	r := w.post(docs, cc+"/receipts", "", receipt("REC-H01-1", "ACCEPTED", 1))
 	d = w.get(docs, decl)
 	w.check("受理：号码对上，直接算核对通过；报关单显示已受理和报关单号", r["status"] == "VERIFIED" && d["status"] == "ACCEPTED" &&
 		dig(d, "filing", "declaration_no") == "224820261000012345", "%v %v", r, d["filing"])
-	r = w.post(docs, cc+"/receipts", "", receipt("REC-H01-2", "RELEASED", 3))
+	r = w.post(docs, cc+"/receipts", "", receipt("REC-H01-2", "RELEASED", 2))
 	w.check("放行：等第二个人核对，还不算", r["status"] == "PENDING" && w.get(docs, cc)["status"] == "IN_PROGRESS", "%v", r)
 	w.refused("记录的人自己核对放行", docs, rec+"REC-H01-2/verification", "GET "+rec+"REC-H01-2", M{"occurred_at": now()}, 422)
 	w.post(dan, rec+"REC-H01-2/verification", "GET "+rec+"REC-H01-2", M{"occurred_at": now()})
@@ -203,13 +203,13 @@ func (w *Walk) customsDeclaration() {
 		dig(release, "versions", 0, "receipt_ids", 0) == "REC-H01-2" && dig(release, "versions", 0, "sources", 0) == "BROKER" &&
 		w.get(docs, cc)["status"] == "RELEASED", "%v", release)
 	w.refused("报出去的案取消", docs, cc+"/cancel", "GET "+cc, M{"reason": "客户改主意", "occurred_at": now()}, 422)
-	w.post(docs, cc+"/receipts", "", receipt("REC-H01-3", "INSPECTION", 2))
+	w.post(docs, cc+"/receipts", "", receipt("REC-H01-3", "INSPECTION", 3))
 	w.post(dan, rec+"REC-H01-3/verification", "GET "+rec+"REC-H01-3", M{"occurred_at": now()})
 	release = w.get(docs, "/v1/shipments/SH-H01/customs-release")
 	c := w.get(docs, cc)
 	w.check("查验：放行证据出第 2 版收回，写明原因；报关案显示扣货", release["status"] == "REVOKED" && number(release, "version") == 2 &&
 		strings.HasPrefix(fmt.Sprint(dig(release, "versions", 1, "reason")), "held") && c["held"] == true && c["status"] == "IN_PROGRESS", "%v %v", release, c)
-	w.post(docs, cc+"/receipts", "", receipt("REC-H01-4", "RELEASED", 1))
+	w.post(docs, cc+"/receipts", "", receipt("REC-H01-4", "RELEASED", 4))
 	w.post(dan, rec+"REC-H01-4/verification", "GET "+rec+"REC-H01-4", M{"occurred_at": now()})
 	release = w.get(docs, "/v1/shipments/SH-H01/customs-release")
 	w.check("查验后再放行：放行证据第 3 版，扣货解除", release["status"] == "RELEASED" && number(release, "version") == 3 && w.get(docs, cc)["status"] == "RELEASED",
