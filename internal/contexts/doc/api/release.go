@@ -341,3 +341,10 @@ type ReleaseQueries interface {
 type ReleaseSources interface {
 	CustomsRelease(ctx context.Context, tenantID, shipmentID string, at time.Time) (result, basis string, err error)
 }
+
+// ScreeningGateSource is CUS's screening gate as the platform answers DOC (V2.156): whether the orders' trading parties
+// and the addresses entered on them, and the parties given, let the work go on. Not enabled lets everything go;
+// enabled, blocked describes each party or address that blocks and its case.
+type ScreeningGateSource interface {
+	ScreeningClearance(ctx context.Context, tenantID string, orderIDs, partyIDs []string, at time.Time) (enabled bool, blocked []string, err error)
+}

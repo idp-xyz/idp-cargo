@@ -211,3 +211,54 @@ func (m *Module) ListScreeningOfSubjects(ctx context.Context, q api.ListScreenin
 		return s.CasesOf(ctx, q.TenantID, parties, orders)
 	}, nil)
 }
+
+// The screening gate (V2.156).
+var (
+	_ api.ScreeningGateCommands = (*Module)(nil)
+	_ api.ScreeningGateQueries  = (*Module)(nil)
+)
+
+func (m *Module) SetScreeningGate(ctx context.Context, cmd api.SetScreeningGate) (api.ScreeningResult, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).SetScreeningGate(ctx, cmd)
+	if err != nil {
+		return api.ScreeningResult{}, wrap(err)
+	}
+	return api.ScreeningResult{CommandID: r.CommandID, Version: r.Version, Revision: r.Revision, Status: map[bool]string{true: "ENABLED", false: "DISABLED"}[cmd.Enabled]}, nil
+}
+
+func (m *Module) GetScreeningGate(ctx context.Context, q api.GetScreeningGate) (api.ScreeningGate, error) {
+	vs, err := m.queries(q.TenantID).ScreeningGate(ctx, q.TenantID)
+	if err != nil {
+		return api.ScreeningGate{}, wrap(err)
+	}
+	out := api.ScreeningGate{Versions: []api.ScreeningGateVersion{}}
+	for _, v := range vs {
+		out.Versions = append(out.Versions, api.ScreeningGateVersion{Version: v.Version, Enabled: v.Enabled, Reason: v.Reason, By: v.By, At: v.At})
+		out.Enabled = v.Enabled
+	}
+	return out, nil
+}
+
+// GetScreeningClearance is the platform's (not a route): whether the gate lets the orders' work go on, for DOC's house
+// documents and release; it names the subjects and cases that block, never their names.
+func (m *Module) GetScreeningClearance(ctx context.Context, q api.GetScreeningClearance) (api.ScreeningClearance, error) {
+	if len(q.OrderIDs) > 100 || len(q.PartyIDs) > 100 {
+		return api.ScreeningClearance{}, wrap(application.ErrInvalidQuery)
+	}
+	at := q.At
+	if at.IsZero() {
+		at = m.clock.Now()
+	}
+	c, err := m.deps(q.TenantID, "").Clearance(ctx, q.TenantID, q.OrderIDs, q.PartyIDs, at.UTC())
+	if err != nil {
+		return api.ScreeningClearance{}, wrap(err)
+	}
+	return c, nil
+}
+
+var _ api.ScreeningShipmentCommands = (*Module)(nil)
+
+// ScreenShipment is the platform's (not a route): the worker screens the shipments in flight once the gate is set.
+func (m *Module) ScreenShipment(ctx context.Context, cmd api.ScreenShipment) (api.ScreeningResult, error) {
+	return screeningResult(m.deps(cmd.TenantID, cmd.CommandID).ScreenShipment(ctx, cmd))
+}

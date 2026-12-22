@@ -157,6 +157,13 @@ func (d Deps) PrepareDispatch(ctx context.Context, c Command, in DispatchInput) 
 	if !ok {
 		return Receipt{}, fmt.Errorf("%w: %s", doc.ErrNoTemplate, v.Doc.Kind)
 	}
+	// CUS's screening gate (V2.156, the thirty-sixth decision 2): a house document is not sent while a party of its
+	// orders is held
+	if m.State().Kind.House() {
+		if err = d.screenedVersion(ctx, c.Scope.TenantID, v, c.OccurredAt, "the house document is not sent"); err != nil {
+			return Receipt{}, err
+		}
+	}
 	country, err := d.Directory.Country(ctx, c.Scope.TenantID, in.Recipient)
 	if err != nil {
 		return Receipt{}, err
@@ -242,6 +249,13 @@ func (d Deps) DispatchCopy(ctx context.Context, s Scope, id string) ([]byte, *do
 	shown, ok := printed(st.Contacts, contacts.Contacts)
 	if !ok {
 		return nil, nil, doc.ErrCopyChanged
+	}
+	// a dispatch's copy is not given while a party of the house document is held (the review of V2.156, M3): checked
+	// after the actor's rights (copyContacts), so that nobody else learns of the hold (its recheck, N4)
+	if m.State().Kind.House() {
+		if err = d.screenedVersion(ctx, s.TenantID, v, time.Now().UTC(), "the house document's copy is not given"); err != nil {
+			return nil, nil, err
+		}
 	}
 	pdf, err := d.Renderer.Render(rendering(v, st.VersionStatus, shown))
 	if err != nil {

@@ -237,7 +237,9 @@ func (permissions) AuthorizeCustomsAction(ctx context.Context, tenant, actor, ac
 	case cusapi.ActionManageFilingCapability,
 		// screening's compliance actions (V2.155, the owner's thirty-fifth decision 4): the compliance staff's alone
 		cusapi.ActionImportScreeningList, cusapi.ActionVerifyScreeningList, cusapi.ActionReleaseScreeningHold, cusapi.ActionReviewScreeningHold,
-		cusapi.ActionConfirmScreeningHit:
+		cusapi.ActionConfirmScreeningHit,
+		// the screening gate (V2.156, the thirty-sixth decision 1): the compliance staff's alone
+		cusapi.ActionManageScreeningGate:
 		return identity.AuthorizeNamed(ctx, "cus", tenant, actor, action)
 	}
 	return identity.Authorize(ctx, "cus", tenant, actor, action)
@@ -383,6 +385,7 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 		return contexts{}, err
 	}
 	doc.WithReleaseSources(DOCReleaseSources{CUS: cus, FUL: ful, COM: com}) // the customs condition of a release case (V2.154)
+	doc.WithScreeningGate(DOCScreeningGate{CUS: cus})                       // CUS's screening gate (V2.156)
 	// EVT reads what the other contexts hold of a shipment or a consolidation through the platform (V2.143; CUS's, V2.151)
 	sources, err := NewEVTSources(phy, ful, com, book, sea, doc, cus)
 	if err != nil {

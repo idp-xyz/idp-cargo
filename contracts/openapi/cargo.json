@@ -4112,6 +4112,44 @@
         },
         "type": "object"
       },
+      "cus.ScreeningGate": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/cus.ScreeningGateVersion"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "cus.ScreeningGateVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "cus.ScreeningList": {
         "additionalProperties": false,
         "properties": {
@@ -16674,7 +16712,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.155"
+    "version": "2.156"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -47934,6 +47972,104 @@
         ],
         "x-calls": "ReviewScreeningRelease",
         "x-permission": "cus:ReviewScreeningRelease (granted by name only)"
+      }
+    },
+    "/v1/screening-gate": {
+      "get": {
+        "operationId": "cus.GetScreeningGate",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ScreeningGate"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's screening gate: enabled or not, its versions",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "GetScreeningGate",
+        "x-permission": "cus:Read"
+      },
+      "post": {
+        "operationId": "cus.SetScreeningGate",
+        "parameters": [
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ScreeningResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Enable the tenant's screening gate (the subjects are screened again), or disable it with its reason",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "SetScreeningGate",
+        "x-permission": "cus:ManageScreeningGate (granted by name only)"
       }
     },
     "/v1/screening-lists": {

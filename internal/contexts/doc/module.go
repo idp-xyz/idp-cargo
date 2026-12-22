@@ -50,6 +50,8 @@ type Module struct {
 	window    kernel.RecordWindow
 	// release cases (V2.154): the platform's customs answer, set once CUS is built
 	releases api.ReleaseSources
+	// the screening gate (V2.156), set once CUS is built; none lets everything go
+	screening api.ScreeningGateSource
 }
 
 // Option configures a Module.
@@ -389,6 +391,7 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		Renderer:        m.renderer,
 		Releases:        postgres.ReleaseStore{DB: m.db},
 		Customs:         releaseCustoms{m.releases},
+		Screening:       screeningGate{m.screening},
 		ReleaseRenderer: pdf.Renderer{},
 	}
 }
@@ -425,7 +428,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrPartiesDiverge), errors.Is(err, domain.ErrIncomplete), errors.Is(err, domain.ErrNotLocked),
 		errors.Is(err, domain.ErrCreditHold), errors.Is(err, domain.ErrCreditUndecided), errors.Is(err, domain.ErrIssuanceBlocked), errors.Is(err, domain.ErrDateChangeUnanswered),
 		errors.Is(err, domain.ErrIssuerNotVerified), errors.Is(err, domain.ErrInvalidAuthority), errors.Is(err, domain.ErrNumberIssued),
-		errors.Is(err, domain.ErrOriginalsOut), errors.Is(err, domain.ErrNoTemplate),
+		errors.Is(err, domain.ErrOriginalsOut), errors.Is(err, domain.ErrNoTemplate), errors.Is(err, domain.ErrScreeningHeld),
 		errors.Is(err, domain.ErrNotDispatchable), errors.Is(err, domain.ErrTransferBlocked), errors.Is(err, domain.ErrTransferNotReserved),
 		errors.Is(err, domain.ErrInvalidDispatch), errors.Is(err, domain.ErrCopyChanged), errors.Is(err, domain.ErrSelfVerification),
 		errors.Is(err, application.ErrInvalidQuery), errors.Is(err, application.ErrInvalidCommand), errors.Is(err, application.ErrUnknownSource),

@@ -253,6 +253,39 @@ func (d Deps) PrepareDeclarationVersion(ctx context.Context, cmd api.PrepareDecl
 func (d Deps) HandOverDeclaration(ctx context.Context, cmd api.HandOverDeclaration) (Receipt, error) {
 	at := cmd.OccurredAt.UTC()
 	s := Scope{cmd.TenantID, cmd.ActorID}
+	if err := d.declarationsReady(); err != nil {
+		return Receipt{}, err
+	}
+	// authorized before anything is read: no screening's status to whom may not hand it over (the review of V2.156, M1)
+	if err := d.authorize(ctx, s, api.ActionHandOverDeclaration, cmd.DeclarationID); err != nil {
+		return Receipt{}, err
+	}
+	// the screening gate (V2.156, 二十三 3), when enabled: the shipment's orders, before the hand-over's transaction; a
+	// replay answers what it recorded (a hand-over recorded blocked as its refusal)
+	on, err := d.gateEnabled(ctx, s.TenantID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if on {
+		if _, stored, replayed, err := d.begin(ctx, s, cmd.CommandID, cmd); err != nil {
+			return Receipt{}, err
+		} else if replayed {
+			return blocked(stored)
+		}
+	}
+	_, cs, err := d.declarationOf(ctx, s.TenantID, cmd.DeclarationID)
+	if err != nil {
+		return Receipt{}, err
+	}
+	if on && cs.ShipmentID != "" {
+		sh, err := d.Sources.Shipment(ctx, s.TenantID, cs.ShipmentID)
+		if err != nil {
+			return Receipt{}, err
+		}
+		if err = d.gate(ctx, s.TenantID, cs.ShipmentID, sh.OrderIDs, "declaration "+cmd.DeclarationID+" is not handed over", at); err != nil {
+			return Receipt{}, err
+		}
+	}
 	r, err := d.changeDeclaration(ctx, cmd, s, cmd.CommandID, api.ActionHandOverDeclaration, cmd.DeclarationID, cmd.ExpectedRevision, at, false, true,
 		func(txCtx context.Context, decl *cus.Declaration, _ cus.Facts, entered time.Time) (string, error) {
 			c, _, err := d.Cases.Lock(txCtx, cmd.TenantID, decl.State().CaseID) // the case before the capability (V2.150)

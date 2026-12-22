@@ -40,7 +40,8 @@ import (
 //     lists, release a hold, review a release and confirm a hit ("cus:ImportScreeningList", "cus:VerifyScreeningList",
 //     "cus:ReleaseScreeningHold", "cus:ReviewScreeningRelease", "cus:ConfirmScreeningHit", by name only), and read
 //     what they decide on ("cus:ReadScreening", by name only: the lists and the cases are theirs alone, the owner's
-//     thirty-seventh decision 4).
+//     thirty-seventh decision 4); since V2.156 they alone enable or disable the screening gate ("cus:ManageScreeningGate",
+//     by name only, the thirty-sixth decision 1).
 //   - The airline ULD data (since V2.119): the operator and the supervisor propose a version of an airline's figures,
 //     the supervisor and the administrator verify or reject it, never the one who proposed it.
 var Roles = map[string][]string{
@@ -63,7 +64,7 @@ var Roles = map[string][]string{
 		"org:ReadPartyContacts", "com:Read", "com:ReadContactAccessLog", "com:EraseOrderContacts", "com:ReadRestrictedOrderContacts", "doc:Read", "doc:ReadProvisionRecords"},
 	"admin": {"org:*", "org:ConfirmOnboarding", "fin:ApproveSettings", "sea:ApproveSettings", "phy:ApproveSettings", "phy:Read", "com:Read", "com:SetOrderPolicy",
 		"evt:ApproveSettings", "evt:Read", "cus:ManageFilingCapability", "cus:Read"},
-	"compliance": {"org:Read", "com:Read", "ful:Read", "doc:Read", "cus:Read", "cus:ScreenSubjects", "cus:ReadScreening", "cus:ImportScreeningList", "cus:VerifyScreeningList",
+	"compliance": {"org:Read", "com:Read", "ful:Read", "doc:Read", "cus:Read", "cus:ScreenSubjects", "cus:ReadScreening", "cus:ManageScreeningGate", "cus:ImportScreeningList", "cus:VerifyScreeningList",
 		"cus:ReleaseScreeningHold", "cus:ReviewScreeningRelease", "cus:ConfirmScreeningHit"},
 	"consultant": {"org:Read", "org:ReadOnboarding", "org:ProposeOnboarding", "fin:ConfigureSettings", "sea:ConfigureSettings", "phy:ConfigureSettings", "phy:Read"},
 }

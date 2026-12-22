@@ -48,6 +48,8 @@ func Classify(err error) error {
 	case errors.Is(err, app.ErrCaseExists), errors.Is(err, app.ErrCaseIDTaken), errors.Is(err, app.ErrWrittenMeanwhile),
 		errors.Is(err, app.ErrDeclarationIDTaken), errors.Is(err, app.ErrReceiptIDTaken): // classified already
 		return err
+	case violates(err, "23505", "screening_gate_pkey"), violates(err, "23514", "screening_gate_next"): // the gate set meanwhile (V2.156)
+		return fmt.Errorf("%w: %w", app.ErrWrittenMeanwhile, err)
 	case violates(err, "23505", "manifest_receipt_pkey"):
 		return fmt.Errorf("%w: %w", app.ErrReceiptIDTaken, err)
 	case violates(err, "23505", "manifest_submission_pkey"):
@@ -522,6 +524,8 @@ func CUSEnvelope(commandID string, e cus.Event, recordedAt time.Time) (eventing.
 		subject = "screening-list:" + e.ScreeningListID
 	case e.ScreeningCaseID != "":
 		subject = "screening:" + e.ScreeningCaseID
+	case e.ScreeningGate: // the screening gate's (V2.156)
+		subject = "screening-gate"
 	case e.CaseID == "":
 		subject = "capability:" + e.LegalEntityID + "/" + string(e.Kind)
 	}

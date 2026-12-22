@@ -10,6 +10,7 @@ import (
 
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
+	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
 )
 
@@ -128,4 +129,37 @@ func (s *CUSSources) TradingParties(ctx context.Context, tenant, after string, l
 		}
 	}
 	return out, page.Next, nil
+}
+
+var _ cusapi.ScreeningDocumentParties = (*CUSSources)(nil)
+
+// DocumentPartiesForScreening answers the ORG parties the shipment's house documents print, as their current version
+// froze them (V2.156: the gate judges what a document prints, not only the orders' parties now).
+func (s *CUSSources) DocumentPartiesForScreening(ctx context.Context, tenant, shipment string) ([]string, error) {
+	if s.doc == nil {
+		return nil, nil
+	}
+	docs, err := s.doc.ListDocumentsForShipment(ctx, docapi.ListDocumentsForShipment{TenantID: tenant, ShipmentID: shipment})
+	if err != nil {
+		return nil, notFound(err, docapi.ErrNotFound)
+	}
+	var out []string
+	for _, d := range docs {
+		if (d.Kind != docapi.KindHAWB && d.Kind != docapi.KindHBL && d.Kind != docapi.KindHouseSeaWaybill) || d.State == docapi.StateCancelled {
+			continue
+		}
+		v, err := s.doc.GetDocumentVersion(ctx, docapi.GetDocumentVersion{TenantID: tenant, DocumentID: d.DocumentID})
+		if errors.Is(err, docapi.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range []*docapi.Party{&v.Doc.Shipper, &v.Doc.Consignee, v.Doc.Notify} {
+			if p != nil && p.PartyID != "" && !slices.Contains(out, p.PartyID) {
+				out = append(out, p.PartyID)
+			}
+		}
+	}
+	return out, nil
 }

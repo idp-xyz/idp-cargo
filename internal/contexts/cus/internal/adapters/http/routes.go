@@ -25,6 +25,8 @@ type Service interface {
 	api.ManifestQueries
 	api.ScreeningCommands
 	api.ScreeningQueries
+	api.ScreeningGateCommands
+	api.ScreeningGateQueries
 }
 
 // Kinds maps CUS's error kinds to statuses.
@@ -151,4 +153,9 @@ func Register(r *httpapi.Routes, s Service) {
 		"Review a HIGH match's release, by another compliance person (not the run's operator)")), s.ReviewScreeningRelease)
 	httpapi.Command(r, k, named(cmd(sc+"/confirm", "ConfirmScreeningHit", api.ActionConfirmScreeningHit,
 		"Confirm the hit with its report, or why none is needed: final while its entry is listed")), s.ConfirmScreeningHit)
+
+	// the screening gate (V2.156): enabled or disabled by the compliance staff, by name only
+	httpapi.Command(r, k, named(cmd("/v1/screening-gate", "SetScreeningGate", api.ActionManageScreeningGate,
+		"Enable the tenant's screening gate (the subjects are screened again), or disable it with its reason")), s.SetScreeningGate)
+	httpapi.Query(r, k, read("/v1/screening-gate", "GetScreeningGate", "The tenant's screening gate: enabled or not, its versions"), s.GetScreeningGate)
 }

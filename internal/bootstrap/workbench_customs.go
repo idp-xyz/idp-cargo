@@ -201,6 +201,11 @@ func (w *Workbench) releaseToDos(r *reading, q ListToDos, scope []string, add fu
 	}
 }
 
+// ToDoScreeningHint is the operations staff's hint of a party or an order's address held by screening (V2.156, 二十三 4):
+// orders, bookings and receipts go on; the house documents, declarations, manifests and releases are blocked while the
+// tenant's gate is enabled.
+const ToDoScreeningHint = "SCREENING_HOLD_HINT"
+
 // ToDoScreeningHold is the compliance staff's to-do of a screening case held or waiting for its review (V2.155,
 // 二十一 5): released, reviewed or its hit confirmed by them.
 const ToDoScreeningHold = "SCREENING_HOLD"
@@ -225,14 +230,21 @@ func (w *Workbench) screeningToDos(r *reading, q ListToDos, scope []string, add 
 	}
 	r.limit("CUS screening holds", len(rows), limit)
 	for _, c := range rows {
+		what := "party " + c.SubjectID
+		if c.SubjectKind == cusapi.SubjectOrderAddress {
+			what = "the order's address " + c.SubjectID
+		}
+		add(ToDo{Module: "CUS", Kind: ToDoScreeningHint, Role: RoleOps, Subject: c.SubjectID, Where: "GET /v1/screening-gate",
+			Why: fmt.Sprintf("%s is held by screening (case %s, %s): its orders, bookings and receipts go on; its house documents, declarations, "+
+				"house manifests and releases are blocked while the screening gate is enabled; the compliance staff decide", what, c.CaseID, c.Status)})
 		if c.Status != cusapi.ScreeningHeld && c.Status != cusapi.ScreeningPendingReview {
 			continue
 		}
-		what := "held by a list"
+		state := "held by a list"
 		if c.Status == cusapi.ScreeningPendingReview {
-			what = "released, waiting for another compliance person's review of a HIGH match"
+			state = "released, waiting for another compliance person's review of a HIGH match"
 		}
 		add(ToDo{Module: "CUS", Kind: ToDoScreeningHold, Role: RoleCompliance, Subject: c.CaseID, Where: "GET /v1/screening-cases/" + c.CaseID,
-			Why: fmt.Sprintf("screening case %s (%s %s): %s", c.CaseID, strings.ToLower(c.SubjectKind), c.SubjectID, what)})
+			Why: fmt.Sprintf("screening case %s (%s %s): %s", c.CaseID, strings.ToLower(c.SubjectKind), c.SubjectID, state)})
 	}
 }
