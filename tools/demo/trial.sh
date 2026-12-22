@@ -2,7 +2,7 @@
 # A place to try the API by hand (stage 3, the owner's decision of 2026-11-26): the tenant "trial" on the local
 # PostgreSQL 16 instance "trial" (port 25438). The script 1. brings the instance up, migrates it and grants the
 # application role; 2. writes a token key if there is none and mints a development token for each job role
-# (cargo-api -mint-token -role: ops, warehouse, docs, finance, finance-manager, privacy, admin, consultant), each for a
+# (cargo-api -mint-token -role: ops, warehouse, docs, finance, finance-manager, privacy, admin, consultant, compliance), each for a
 # person of its own; 3. starts cargo-api -dev-tokens on 127.0.0.1:8097 against the instance, after stopping the one this
 # script started; 4. registers and verifies the forwarder's legal entity LE (the same commands on every run, so a second
 # run changes nothing). Open http://127.0.0.1:8097/docs, press "Authorize" and paste a role's token: every route is
@@ -36,7 +36,7 @@ set -euo pipefail
 dir=${TRIAL_DIR:-/home/tops/idp-cargo-tools/trial}
 addr=127.0.0.1:8097
 tenant=trial
-roles="ops warehouse docs finance finance-manager privacy admin consultant"
+roles="ops warehouse docs finance finance-manager privacy admin consultant compliance"
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 mkdir -p "$dir/bin" "$dir/tokens"
@@ -93,7 +93,7 @@ if [ "$action" = stage4 ] || [ "$action" = stage5 ] || [ "$action" = stage6 ] ||
   cat "$dir/$run.log"
   for t in $(grep -o "(tenant $run-[^)]*)" "$dir/$run.log" | sed 's/(tenant \(.*\))/\1/'); do
     mkdir -p "$dir/$action/$t"
-    for role in ops warehouse docs finance finance-manager; do
+    for role in ops warehouse docs finance finance-manager compliance; do # the compliance staff: screening (V2.157)
       "$dir/bin/cargo-api" -mint-token -tenant "$t" -actor "$role-1" -role "$role" -ttl 24h > "$dir/$action/$t/$role.token"
     done
   done
