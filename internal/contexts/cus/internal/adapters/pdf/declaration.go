@@ -36,11 +36,15 @@ func (Renderer) Render(d cus.DeclarationState, no int) ([]byte, string, error) {
 	v := d.Versions[no-1]
 	r := &renderer{title: fmt.Sprintf("Declaration %s version %d", d.DeclarationID, v.No)}
 	r.page()
-	status := map[cus.VersionStatus]string{cus.VersionDraft: "草稿 DRAFT", cus.VersionPrepared: "已定稿 PREPARED", cus.VersionSuperseded: "已被新版本取代 SUPERSEDED"}[v.Status]
 	r.line(13, "出口货物报关单数据（供报关行申报用）")
 	r.line(9, "EXPORT DECLARATION DATA — FOR THE CUSTOMS BROKER TO DECLARE FROM; NOT A CUSTOMS DECLARATION")
 	r.gap()
-	r.line(size, fmt.Sprintf("报关单 Declaration %s  第 %d 版 Version %d  %s", d.DeclarationID, v.No, v.No, status))
+	// only what a prepared version froze is printed, so that its PDF stays the same bytes once a later version supersedes
+	// it; a draft says it is one
+	r.line(size, fmt.Sprintf("报关单 Declaration %s  第 %d 版 Version %d", d.DeclarationID, v.No, v.No))
+	if v.Status == cus.VersionDraft {
+		r.line(size, "草稿，未定稿，内容还会变 DRAFT — NOT PREPARED; IT MAY STILL CHANGE")
+	}
 	r.line(size, fmt.Sprintf("报关案 Case %s  货票 Shipment %s", d.CaseID, d.ShipmentID))
 	if v.SHA256 != "" {
 		r.line(size, "内容摘要 Content SHA-256 "+v.SHA256)

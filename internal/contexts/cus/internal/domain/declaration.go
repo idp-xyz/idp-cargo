@@ -16,7 +16,8 @@ var (
 	ErrHandedOver         = errors.New("cus: CUS_HANDED_OVER: the version is with the broker; it changes only by a rejection or an approved modification")
 	ErrNotPrepared        = errors.New("cus: CUS_NOT_PREPARED: only the latest version, prepared, is handed over")
 	ErrOutcome            = errors.New("cus: CUS_OUTCOME: the hand-over does not take that outcome")
-	ErrCaseNotInProgress  = errors.New("cus: CUS_CASE_NOT_IN_PROGRESS: a declaration is drafted in a case whose broker's entrustment is recorded")
+	ErrCaseNotInProgress  = errors.New("cus: CUS_CASE_NOT_IN_PROGRESS: a declaration is drafted, changed and handed over in a case in progress (its broker entrusted, not cancelled)")
+	ErrOutOfOrder         = errors.New("cus: CUS_OUT_OF_ORDER: dated before what it follows")
 )
 
 type (
@@ -157,11 +158,17 @@ func checkReason(reason string, required bool) (string, error) {
 	return reason, nil
 }
 
+// maxPacks bounds a line's packs, so that the lines' sum stays far within int64.
+const maxPacks = 1_000_000_000
+
 func checkLines(c Content) error {
 	if len(c.Lines) > 200 {
 		return fmt.Errorf("%w: at most 200 goods lines", ErrInvalidDeclaration)
 	}
 	for _, l := range c.Lines {
+		if l.Packs < 0 || l.Packs > maxPacks {
+			return fmt.Errorf("%w: line %d: the packs are 0 to %d", ErrInvalidDeclaration, l.LineNo, maxPacks)
+		}
 		for _, s := range []string{l.HSCode, l.Name, l.Elements, l.Quantity, l.Unit, l.LegalQuantity, l.LegalUnit, l.GrossKg, l.NetKg, l.UnitPrice,
 			l.Total, l.Currency, l.Origin, l.Destination, l.SourceOfGoods} {
 			if utf8.RuneCountInString(s) > 500 {
@@ -229,6 +236,15 @@ func (d *Declaration) State() DeclarationState {
 	return s
 }
 
+// InCase checks that the declaration's case, read in the command's transaction, is in progress: a declaration changes
+// and is handed over only then (a cancelled case's never).
+func (d *Declaration) InCase(c *Case) error {
+	if st := c.State(); st.CaseID != d.state.CaseID || st.Status != CaseInProgress {
+		return ErrCaseNotInProgress
+	}
+	return nil
+}
+
 // Latest is the declaration's last version.
 func (d *Declaration) Latest() Version { return d.state.Versions[len(d.state.Versions)-1] }
 
@@ -285,6 +301,9 @@ func (d *Declaration) SaveDraft(content Content, reason, by string, at, entered 
 	if _, live := d.Live(); live {
 		return ErrHandedOver
 	}
+	if prev := d.state.Versions[last]; at.Before(prev.PreparedAt) {
+		return fmt.Errorf("%w: version %d was prepared at %s", ErrOutOfOrder, prev.No, prev.PreparedAt.Format(time.RFC3339))
+	}
 	r, err := checkReason(reason, true)
 	if err != nil {
 		return err
@@ -309,6 +328,9 @@ func (d *Declaration) Prepare(fresh Content, by string, at, entered time.Time) (
 	}
 	if blank(by) || at.IsZero() || entered.IsZero() {
 		return nil, nil, fmt.Errorf("%w: who prepared the version, and when", ErrInvalidDeclaration)
+	}
+	if at.Before(v.DraftedAt) {
+		return nil, nil, fmt.Errorf("%w: the draft was saved at %s", ErrOutOfOrder, v.DraftedAt.Format(time.RFC3339))
 	}
 	if changes := Changes(v.Content, fresh); len(changes) > 0 {
 		return changes, nil, ErrSourcesChanged
@@ -383,6 +405,20 @@ func (d *Declaration) handable(id, by string, at, entered time.Time) error {
 	}
 	if slices.ContainsFunc(d.state.Submissions, func(s Submission) bool { return s.SubmissionID == id }) {
 		return fmt.Errorf("%w: hand-over %s exists", ErrInvalidDeclaration, id)
+	}
+	if latest := d.Latest(); at.Before(latest.PreparedAt) {
+		return fmt.Errorf("%w: version %d was prepared at %s", ErrOutOfOrder, latest.No, latest.PreparedAt.Format(time.RFC3339))
+	}
+	for _, s := range d.state.Submissions { // after the earlier hand-overs and what became of them
+		last := s.SentAt
+		for _, o := range s.Outcomes {
+			if o.RecordedAt.After(last) {
+				last = o.RecordedAt
+			}
+		}
+		if at.Before(last) {
+			return fmt.Errorf("%w: hand-over %s was recorded at %s", ErrOutOfOrder, s.SubmissionID, last.Format(time.RFC3339))
+		}
 	}
 	return nil
 }

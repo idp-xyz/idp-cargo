@@ -214,3 +214,52 @@ func TestDeclarationLifecycle(t *testing.T) {
 		t.Fatalf("restored: %v", err)
 	}
 }
+
+// Review of V2.149 (M3, L1): what follows is not dated before what it follows — a version prepared before its draft
+// was saved, the next version before the last was prepared, a hand-over before its version was prepared or before what
+// became of an earlier one; a line's packs are bounded.
+func TestDeclarationTimesAndBounds(t *testing.T) {
+	c := inProgress(t)
+	at := t0.Add(time.Hour)
+	d, err := DraftDeclaration(c, "D-1", Compose(facts(), input()), "docs-1", at, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.Prepare(Compose(facts(), input()), "docs-2", at.Add(-time.Minute), at); !errors.Is(err, ErrOutOfOrder) {
+		t.Fatalf("prepared before the draft was saved: %v", err)
+	}
+	if _, _, err := d.Prepare(Compose(facts(), input()), "docs-2", at.Add(time.Minute), at); err != nil {
+		t.Fatal(err)
+	}
+	b, pdf := Broker{PartyID: "B1", CustomsCode: "3101980001"}, strings.Repeat("cd", 32)
+	if err := d.HandOver("S-1", b, 1, pdf, "docs-1", at, at); !errors.Is(err, ErrOutOfOrder) {
+		t.Fatalf("handed over before the version was prepared: %v", err)
+	}
+	if err := d.HandOver("S-1", b, 1, pdf, "docs-1", at.Add(2*time.Minute), at); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RecordOutcome("S-1", OutcomeFailed, "mail", "", "the broker refused the file", "docs-1", at.Add(10*time.Minute), at); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.HandOver("S-2", b, 1, pdf, "docs-1", at.Add(5*time.Minute), at); !errors.Is(err, ErrOutOfOrder) {
+		t.Fatalf("handed over before the earlier hand-over failed: %v", err)
+	}
+	if err := d.SaveDraft(Compose(facts(), input()), "a correction", "docs-1", at, at); !errors.Is(err, ErrOutOfOrder) {
+		t.Fatalf("the next version before the last was prepared: %v", err)
+	}
+	many := input()
+	many.Lines[0].Packs = 1 << 62
+	if _, err := DraftDeclaration(c, "D-2", Compose(facts(), many), "docs-1", at, at); !errors.Is(err, ErrInvalidDeclaration) {
+		t.Fatalf("a line of 2^62 packs: %v", err)
+	}
+	other := inProgress(t)
+	if err := d.InCase(other); err != nil {
+		t.Fatalf("its own case in progress: %v", err)
+	}
+	if err := other.Cancel("wrong shipment", "docs-1", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.InCase(other); !errors.Is(err, ErrCaseNotInProgress) {
+		t.Fatalf("a cancelled case: %v", err)
+	}
+}

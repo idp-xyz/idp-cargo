@@ -124,22 +124,38 @@ BEGIN
 END $fn$;
 CREATE TRIGGER export_declaration_checked BEFORE INSERT OR UPDATE ON cargo_cus.export_declaration FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_declaration();
 
+-- At commit: a declaration has its first version.
+CREATE FUNCTION cargo_cus.check_declaration_has_version() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  PERFORM cargo_cus.require_read_committed();
+  IF NOT EXISTS (SELECT 1 FROM cargo_cus.declaration_version v WHERE v.tenant_id = NEW.tenant_id AND v.declaration_id = NEW.declaration_id AND v.version = 1) THEN
+    RAISE EXCEPTION 'cargo_cus: declaration %/% is written with its first version', NEW.tenant_id, NEW.declaration_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'export_declaration_versions';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER export_declaration_versions AFTER INSERT ON cargo_cus.export_declaration DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_declaration_has_version();
+
 -- A version is added as a draft that follows the last version, which is prepared and held by no hand-over, of a
--- declaration whose case is not cancelled. A draft changes its content until it is prepared; a prepared version is
--- only superseded; nothing else changes.
+-- declaration whose case is in progress, not dated before the last was prepared. A draft changes its content until it
+-- is prepared, while the case is in progress, and is not prepared before it was drafted; a prepared version is only
+-- superseded; nothing else changes. Writers of a declaration's versions and hand-overs lock its row, so that the last
+-- version they read is the last one written.
 CREATE FUNCTION cargo_cus.check_declaration_version() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   last cargo_cus.declaration_version;
   case_status text;
 BEGIN
   PERFORM cargo_cus.require_read_committed();
+  PERFORM 1 FROM cargo_cus.export_declaration WHERE tenant_id = NEW.tenant_id AND declaration_id = NEW.declaration_id FOR UPDATE;
+  SELECT c.status INTO case_status FROM cargo_cus.export_declaration d JOIN cargo_cus.customs_case c ON c.tenant_id = d.tenant_id AND c.case_id = d.case_id
+    WHERE d.tenant_id = NEW.tenant_id AND d.declaration_id = NEW.declaration_id FOR SHARE OF c;
   IF TG_OP = 'INSERT' THEN
-    SELECT c.status INTO case_status FROM cargo_cus.export_declaration d JOIN cargo_cus.customs_case c ON c.tenant_id = d.tenant_id AND c.case_id = d.case_id
-      WHERE d.tenant_id = NEW.tenant_id AND d.declaration_id = NEW.declaration_id FOR SHARE OF c;
     SELECT * INTO last FROM cargo_cus.declaration_version WHERE tenant_id = NEW.tenant_id AND declaration_id = NEW.declaration_id
-      ORDER BY version DESC LIMIT 1 FOR SHARE;
+      ORDER BY version DESC LIMIT 1;
     IF NEW.status <> 'DRAFT' OR case_status IS DISTINCT FROM 'IN_PROGRESS' OR NEW.version <> coalesce(last.version, 0) + 1
-       OR (last.version IS NOT NULL AND last.status <> 'PREPARED')
+       OR (last.version IS NOT NULL AND (last.status <> 'PREPARED' OR NEW.drafted_at < last.prepared_at))
        OR EXISTS (SELECT 1 FROM cargo_cus.filing_submission s WHERE s.tenant_id = NEW.tenant_id AND s.declaration_id = NEW.declaration_id
          AND s.status IN ('SENT','ACKNOWLEDGED','UNKNOWN')) THEN
       RAISE EXCEPTION 'cargo_cus: version % of declaration %/% is a draft following a prepared version no hand-over holds, in a case in progress',
@@ -157,18 +173,26 @@ BEGIN
     RAISE EXCEPTION 'cargo_cus: version % of declaration %/% is % and does not become % so', OLD.version, OLD.tenant_id, OLD.declaration_id, OLD.status, NEW.status
       USING ERRCODE = 'check_violation', CONSTRAINT = 'declaration_version_frozen';
   END IF;
+  IF OLD.status = 'DRAFT' AND (case_status IS DISTINCT FROM 'IN_PROGRESS' OR NEW.prepared_at < NEW.drafted_at) THEN
+    RAISE EXCEPTION 'cargo_cus: the draft of declaration %/% changes while its case is in progress, and is not prepared before it was drafted',
+      OLD.tenant_id, OLD.declaration_id USING ERRCODE = 'check_violation', CONSTRAINT = 'declaration_version_draft';
+  END IF;
   RETURN NEW;
 END $fn$;
 CREATE TRIGGER declaration_version_checked BEFORE INSERT OR UPDATE ON cargo_cus.declaration_version
   FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_declaration_version();
 
--- At commit: versions superseded are all before the one prepared, and a draft is the last version.
+-- At commit: every version superseded has a later one prepared, no hand-over holds a version that is not prepared,
+-- and a draft is the last version.
 CREATE FUNCTION cargo_cus.check_declaration_versions() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
   PERFORM cargo_cus.require_read_committed();
-  IF EXISTS (SELECT 1 FROM cargo_cus.declaration_version s JOIN cargo_cus.declaration_version p ON p.tenant_id = s.tenant_id
-       AND p.declaration_id = s.declaration_id AND p.status = 'PREPARED' AND s.status = 'SUPERSEDED' AND s.version > p.version
-       WHERE s.tenant_id = NEW.tenant_id AND s.declaration_id = NEW.declaration_id)
+  IF EXISTS (SELECT 1 FROM cargo_cus.declaration_version s WHERE s.tenant_id = NEW.tenant_id AND s.declaration_id = NEW.declaration_id
+       AND s.status = 'SUPERSEDED' AND NOT EXISTS (SELECT 1 FROM cargo_cus.declaration_version p WHERE p.tenant_id = s.tenant_id
+         AND p.declaration_id = s.declaration_id AND p.status = 'PREPARED' AND p.version > s.version))
+     OR EXISTS (SELECT 1 FROM cargo_cus.filing_submission h JOIN cargo_cus.declaration_version v ON v.tenant_id = h.tenant_id
+       AND v.declaration_id = h.declaration_id AND v.version = h.version WHERE h.tenant_id = NEW.tenant_id AND h.declaration_id = NEW.declaration_id
+       AND h.status IN ('SENT','ACKNOWLEDGED','UNKNOWN') AND v.status <> 'PREPARED')
      OR EXISTS (SELECT 1 FROM cargo_cus.declaration_version dr WHERE dr.tenant_id = NEW.tenant_id AND dr.declaration_id = NEW.declaration_id
        AND dr.status = 'DRAFT' AND dr.version <> (SELECT max(version) FROM cargo_cus.declaration_version WHERE tenant_id = NEW.tenant_id
          AND declaration_id = NEW.declaration_id)) THEN
@@ -194,14 +218,22 @@ DECLARE
   t_then timestamptz;
 BEGIN
   PERFORM cargo_cus.require_read_committed();
+  PERFORM 1 FROM cargo_cus.export_declaration WHERE tenant_id = NEW.tenant_id AND declaration_id = NEW.declaration_id FOR UPDATE;
   SELECT c2.* INTO c FROM cargo_cus.export_declaration d JOIN cargo_cus.customs_case c2 ON c2.tenant_id = d.tenant_id AND c2.case_id = d.case_id
     WHERE d.tenant_id = NEW.tenant_id AND d.declaration_id = NEW.declaration_id FOR SHARE OF c2;
   SELECT * INTO v FROM cargo_cus.declaration_version WHERE tenant_id = NEW.tenant_id AND declaration_id = NEW.declaration_id
-    ORDER BY version DESC LIMIT 1 FOR SHARE;
+    ORDER BY version DESC LIMIT 1;
   IF NEW.status NOT IN ('SENT','BLOCKED') OR c.status IS DISTINCT FROM 'IN_PROGRESS' OR c.filer IS DISTINCT FROM 'BROKER'
      OR NEW.broker_party_id IS DISTINCT FROM c.broker_party_id OR v.version IS DISTINCT FROM NEW.version OR v.status IS DISTINCT FROM 'PREPARED' THEN
     RAISE EXCEPTION 'cargo_cus: hand-over %/% is of the latest version, prepared, of a case in progress, to its broker', NEW.tenant_id, NEW.submission_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'filing_submission_of_version';
+  END IF;
+  IF NEW.sent_at < v.prepared_at OR EXISTS (SELECT 1 FROM cargo_cus.filing_submission e WHERE e.tenant_id = NEW.tenant_id
+       AND e.declaration_id = NEW.declaration_id AND e.submission_id <> NEW.submission_id AND (e.sent_at > NEW.sent_at
+         OR EXISTS (SELECT 1 FROM cargo_cus.submission_outcome o WHERE o.tenant_id = e.tenant_id AND o.submission_id = e.submission_id
+           AND o.recorded_at > NEW.sent_at))) THEN
+    RAISE EXCEPTION 'cargo_cus: hand-over %/% is dated before its version was prepared, or before what became of an earlier hand-over',
+      NEW.tenant_id, NEW.submission_id USING ERRCODE = 'check_violation', CONSTRAINT = 'filing_submission_time';
   END IF;
   IF NEW.status = 'SENT' THEN
     PERFORM pg_advisory_xact_lock_shared(hashtextextended(concat_ws(chr(31), 'cargo_cus.filing_capability', c.tenant_id, c.legal_entity_id, c.filing_kind), 0));

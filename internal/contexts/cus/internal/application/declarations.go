@@ -154,8 +154,9 @@ func (d Deps) DraftExportDeclaration(ctx context.Context, cmd api.DraftExportDec
 	})
 }
 
-// changeDeclaration runs a command on a declaration at its expected revision, with the facts read before.
-func (d Deps) changeDeclaration(ctx context.Context, cmd any, s Scope, commandID, action, id string, expected int64, at time.Time, withFacts bool,
+// changeDeclaration runs a command on a declaration at its expected revision, with the facts read before; inCase
+// requires its case in progress, read in the command's transaction.
+func (d Deps) changeDeclaration(ctx context.Context, cmd any, s Scope, commandID, action, id string, expected int64, at time.Time, withFacts, inCase bool,
 	apply func(txCtx context.Context, decl *cus.Declaration, f cus.Facts, entered time.Time) (string, error)) (Receipt, error) {
 	if err := d.declarationsReady(); err != nil {
 		return Receipt{}, err
@@ -186,6 +187,15 @@ func (d Deps) changeDeclaration(ctx context.Context, cmd any, s Scope, commandID
 		if revision != expected {
 			return Receipt{}, nil, fmt.Errorf("%w: declaration %s is at revision %d, not %d", ErrRevision, id, revision, expected)
 		}
+		if inCase {
+			c, _, err := d.Cases.Get(txCtx, s.TenantID, decl.State().CaseID)
+			if err != nil {
+				return Receipt{}, nil, err
+			}
+			if err = decl.InCase(c); err != nil {
+				return Receipt{}, nil, err
+			}
+		}
 		submission, err := apply(txCtx, decl, f, entered)
 		if err != nil {
 			return Receipt{}, nil, err
@@ -202,7 +212,7 @@ func (d Deps) changeDeclaration(ctx context.Context, cmd any, s Scope, commandID
 func (d Deps) SaveDeclarationDraft(ctx context.Context, cmd api.SaveDeclarationDraft) (Receipt, error) {
 	at := cmd.OccurredAt.UTC()
 	return d.changeDeclaration(ctx, cmd, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, api.ActionSaveDeclarationDraft, cmd.DeclarationID,
-		cmd.ExpectedRevision, at, true, func(_ context.Context, decl *cus.Declaration, f cus.Facts, entered time.Time) (string, error) {
+		cmd.ExpectedRevision, at, true, true, func(_ context.Context, decl *cus.Declaration, f cus.Facts, entered time.Time) (string, error) {
 			return "", decl.SaveDraft(cus.Compose(f, input(cmd.Data)), cmd.Reason, cmd.ActorID, at, entered)
 		})
 }
@@ -211,7 +221,7 @@ func (d Deps) SaveDeclarationDraft(ctx context.Context, cmd api.SaveDeclarationD
 func (d Deps) PrepareDeclarationVersion(ctx context.Context, cmd api.PrepareDeclarationVersion) (Receipt, error) {
 	at := cmd.OccurredAt.UTC()
 	return d.changeDeclaration(ctx, cmd, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, api.ActionPrepareDeclarationVersion, cmd.DeclarationID,
-		cmd.ExpectedRevision, at, true, func(_ context.Context, decl *cus.Declaration, f cus.Facts, entered time.Time) (string, error) {
+		cmd.ExpectedRevision, at, true, true, func(_ context.Context, decl *cus.Declaration, f cus.Facts, entered time.Time) (string, error) {
 			changes, problems, err := decl.Prepare(cus.Compose(f, cus.InputOf(decl.Latest().Content)), cmd.ActorID, at, entered)
 			switch {
 			case len(changes) > 0:
@@ -228,26 +238,18 @@ func (d Deps) PrepareDeclarationVersion(ctx context.Context, cmd api.PrepareDecl
 }
 
 // HandOverDeclaration records the latest version handed over to the case's broker, checked against the capability as a
-// case is (re-checked at every hand-over), with the PDF's digest; refused and recorded BLOCKED when the capability does
-// not allow the broker then.
+// case is (re-checked at every hand-over), with the digest of the PDF rendered from the version the transaction holds;
+// refused and recorded BLOCKED when the capability does not allow the broker then.
 func (d Deps) HandOverDeclaration(ctx context.Context, cmd api.HandOverDeclaration) (Receipt, error) {
 	at := cmd.OccurredAt.UTC()
 	s := Scope{cmd.TenantID, cmd.ActorID}
-	if err := d.declarationsReady(); err != nil {
-		return Receipt{}, err
-	}
-	// the PDF of the latest version, rendered outside the transaction; the revision check makes sure it is the one written
-	ds, cs, err := d.declarationOf(ctx, cmd.TenantID, cmd.DeclarationID)
-	if err != nil {
-		return Receipt{}, err
-	}
-	pdf, _, err := d.Renderer.Render(ds, ds.Versions[len(ds.Versions)-1].No)
-	if err != nil {
-		return Receipt{}, err
-	}
-	sum := sha256.Sum256(pdf)
-	r, err := d.changeDeclaration(ctx, cmd, s, cmd.CommandID, api.ActionHandOverDeclaration, cmd.DeclarationID, cmd.ExpectedRevision, at, false,
+	r, err := d.changeDeclaration(ctx, cmd, s, cmd.CommandID, api.ActionHandOverDeclaration, cmd.DeclarationID, cmd.ExpectedRevision, at, false, true,
 		func(txCtx context.Context, decl *cus.Declaration, _ cus.Facts, entered time.Time) (string, error) {
+			c, _, err := d.Cases.Get(txCtx, cmd.TenantID, decl.State().CaseID)
+			if err != nil {
+				return "", err
+			}
+			cs := c.State()
 			checked, err := d.Capabilities.Lock(txCtx, cmd.TenantID, cs.LegalEntityID, cus.ExportDeclaration, true)
 			if err != nil {
 				return "", err
@@ -264,6 +266,11 @@ func (d Deps) HandOverDeclaration(ctx context.Context, cmd api.HandOverDeclarati
 			if refused != nil {
 				return cmd.SubmissionID, decl.Block(cmd.SubmissionID, cs.BrokerPartyID, refused.Error(), cmd.ActorID, at, entered)
 			}
+			pdf, _, err := d.Renderer.Render(decl.State(), decl.Latest().No)
+			if err != nil {
+				return "", err
+			}
+			sum := sha256.Sum256(pdf)
 			return cmd.SubmissionID, decl.HandOver(cmd.SubmissionID, b, then.Version, hex.EncodeToString(sum[:]), cmd.ActorID, at, entered)
 		})
 	if err != nil {
@@ -298,7 +305,7 @@ func (d Deps) RecordHandOverOutcome(ctx context.Context, cmd api.RecordHandOverO
 	}
 	at := cmd.OccurredAt.UTC()
 	return d.changeDeclaration(ctx, cmd, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, api.ActionRecordHandOverOutcome, id, cmd.ExpectedRevision, at,
-		false, func(_ context.Context, decl *cus.Declaration, _ cus.Facts, entered time.Time) (string, error) {
+		false, false, func(_ context.Context, decl *cus.Declaration, _ cus.Facts, entered time.Time) (string, error) {
 			return cmd.SubmissionID, decl.RecordOutcome(cmd.SubmissionID, cus.Outcome(cmd.Outcome), cmd.EvidenceRef, cmd.EvidenceSHA256, cmd.Reason,
 				cmd.ActorID, at, entered)
 		})

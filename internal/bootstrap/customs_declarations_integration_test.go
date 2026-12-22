@@ -223,6 +223,11 @@ func TestCustomsDeclarationsV2149(t *testing.T) {
 			ExpectedRevision: revision, Outcome: o, EvidenceRef: evidence, Reason: reason, OccurredAt: now()})
 		return err
 	}
+	if _, err = m.HandOverDeclaration(ctx, cusapi.HandOverDeclaration{CommandID: "hand-early", TenantID: tenant, ActorID: "docs-1", DeclarationID: "DECL-A",
+		ExpectedRevision: 4, SubmissionID: "HO-E", OccurredAt: now().Add(-time.Hour)}); !errors.Is(err, cusapi.ErrRejected) ||
+		!strings.Contains(err.Error(), "CUS_OUT_OF_ORDER") {
+		t.Fatalf("a hand-over dated before its version was prepared: %v", err)
+	}
 	if err = handOver("hand-1", "HO-1", 4); err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +256,10 @@ func TestCustomsDeclarationsV2149(t *testing.T) {
 	}
 	if err = prepare("prepare-2", 8); err != nil {
 		t.Fatal(err)
+	}
+	if later, err := m.RenderDeclarationVersion(ctx, cusapi.RenderDeclarationVersion{TenantID: tenant, DeclarationID: "DECL-A", Version: 1}); err != nil ||
+		later.SHA256 != pdf.SHA256 || later.Status != cusapi.VersionSuperseded {
+		t.Fatalf("v1's PDF once v2 is prepared: %s, handed over %s: %v", later.SHA256, pdf.SHA256, err)
 	}
 	v, _ = m.GetDeclarationVersion(ctx, cusapi.GetDeclarationVersion{TenantID: tenant, DeclarationID: "DECL-A", Version: 2})
 	if v.Status != cusapi.VersionPrepared || v.Reason != "the total as the invoice writes it" || len(v.Changes) != 1 ||
@@ -363,6 +372,15 @@ func TestCustomsDeclarationsV2149(t *testing.T) {
 		`INSERT INTO cargo_cus.submission_outcome (tenant_id,submission_id,outcome_no,outcome,recorded_by,recorded_at,entered_at) VALUES ($1,'HO-3',2,'ACKNOWLEDGED','x',now(),now())`)
 	raw("a failure without its reason", "23514 submission_outcome_reason",
 		`INSERT INTO cargo_cus.submission_outcome (tenant_id,submission_id,outcome_no,outcome,evidence_reference,recorded_by,recorded_at,entered_at) VALUES ($1,'HO-3',2,'FAILED','x','x',now(),now())`)
+	raw("a prepared version superseded with none later prepared", "23514 declaration_versions_ordered",
+		`UPDATE cargo_cus.declaration_version SET status='SUPERSEDED' WHERE tenant_id=$1 AND declaration_id='DECL-A' AND version=2`)
+	raw("a declaration without its first version", "23514 export_declaration_versions", decl+`($1,'D-Q','CC-A','SH-A','x',now(),now(),now())`)
+	raw("a draft prepared before it was drafted", "23514 declaration_version_draft",
+		decl+`($1,'D-Y','CC-A','SH-A','x',now(),now(),now())`, version+`($1,'D-Y',1,'DRAFT','{}',NULL,'x',now(),now())`,
+		`UPDATE cargo_cus.declaration_version SET status='PREPARED', sha256='`+sha+`', prepared_by='x', prepared_at=now() - interval '1 day', prepared_entered_at=now()
+         WHERE tenant_id=$1 AND declaration_id='D-Y'`)
+	raw("a hand-over dated before its version was prepared", "23514 filing_submission_time",
+		sub+`($1,'HO-Y','DECL-A',2,'broker-1','3101980001',3,'SENT','`+sha+`',NULL,'x',now() - interval '10 days',now())`)
 	raw("what a hand-over names changed", "42501 ", `UPDATE cargo_cus.filing_submission SET pdf_sha256='`+strings.Repeat("cd", 32)+`' WHERE tenant_id=$1`)
 	raw("an outcome changed", "42501 ", `UPDATE cargo_cus.submission_outcome SET reason='x' WHERE tenant_id=$1`)
 	raw("a version removed", "42501 ", `DELETE FROM cargo_cus.declaration_version WHERE tenant_id=$1`)
@@ -435,5 +453,42 @@ func TestCustomsHandOverRacesV2149(t *testing.T) {
 	d, err := m.GetExportDeclaration(ctx, cusapi.GetExportDeclaration{TenantID: tenant, DeclarationID: "DECL-A"})
 	if handed != 1 || err != nil || len(d.HandOvers) != 1 || d.Revision != 3 {
 		t.Fatalf("%d handed over: %+v %v", handed, d, err)
+	}
+
+	// review of V2.149, M1: a cancelled case's declarations are no longer saved, prepared or handed over
+	if _, err = m.DraftExportDeclaration(ctx, cusapi.DraftExportDeclaration{CommandID: "draft-B", TenantID: tenant, ActorID: "docs-1", CaseID: "CC-A",
+		DeclarationID: "DECL-B", Data: laptops("12000"), OccurredAt: now()}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := m.GetCustomsCase(ctx, cusapi.GetCustomsCase{TenantID: tenant, CaseID: "CC-A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.CancelCustomsCase(ctx, cusapi.CancelCustomsCase{CommandID: "cancel-A", TenantID: tenant, ActorID: "docs-1", CaseID: "CC-A",
+		ExpectedRevision: c.Revision, Reason: "the customer files it itself", OccurredAt: now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.SaveDeclarationDraft(ctx, cusapi.SaveDeclarationDraft{CommandID: "save-B", TenantID: tenant, ActorID: "docs-1", DeclarationID: "DECL-B",
+		ExpectedRevision: 1, Data: laptops("12000"), OccurredAt: now()}); !errors.Is(err, cusapi.ErrRejected) || !strings.Contains(err.Error(), "CUS_CASE_NOT_IN_PROGRESS") {
+		t.Fatalf("a draft of a cancelled case saved: %v", err)
+	}
+	if _, err = m.PrepareDeclarationVersion(ctx, cusapi.PrepareDeclarationVersion{CommandID: "prepare-B", TenantID: tenant, ActorID: "docs-2",
+		DeclarationID: "DECL-B", ExpectedRevision: 1, OccurredAt: now()}); !errors.Is(err, cusapi.ErrRejected) || !strings.Contains(err.Error(), "CUS_CASE_NOT_IN_PROGRESS") {
+		t.Fatalf("a draft of a cancelled case prepared: %v", err)
+	}
+	fixture, err := w.platform.newDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = (bento.TenantTransactor{DB: fixture, Tenant: tenant}).WithinTransaction(ctx, func(txCtx context.Context) error {
+		e, err := fixture.RequireExecutor(txCtx)
+		if err == nil {
+			_, err = e.Exec(txCtx, `UPDATE cargo_cus.declaration_version SET content='{"x":1}' WHERE tenant_id=$1 AND declaration_id='DECL-B'`, tenant)
+		}
+		return err
+	})
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.ConstraintName != "declaration_version_draft" {
+		t.Fatalf("a draft of a cancelled case written by hand: %v", err)
 	}
 }

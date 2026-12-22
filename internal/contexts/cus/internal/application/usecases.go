@@ -409,5 +409,5 @@ func IsRefusal(err error) bool {
 		errors.Is(err, cus.ErrInvalidCase) || errors.Is(err, cus.ErrCaseClosed) || errors.Is(err, cus.ErrNoEntrustment) || errors.Is(err, ErrInvalidQuery) ||
 		errors.Is(err, cus.ErrInvalidDeclaration) || errors.Is(err, cus.ErrSourcesChanged) || errors.Is(err, cus.ErrIncomplete) ||
 		errors.Is(err, cus.ErrHandedOver) || errors.Is(err, cus.ErrNotPrepared) || errors.Is(err, cus.ErrOutcome) ||
-		errors.Is(err, cus.ErrCaseNotInProgress) || errors.Is(err, ErrFilingBlocked)
+		errors.Is(err, cus.ErrCaseNotInProgress) || errors.Is(err, ErrFilingBlocked) || errors.Is(err, cus.ErrOutOfOrder)
 }
