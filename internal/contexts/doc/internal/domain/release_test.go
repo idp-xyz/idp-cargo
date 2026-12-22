@@ -200,17 +200,22 @@ func TestASpentReleaseAndALateReport(t *testing.T) {
 	}
 }
 
-// The recheck of V2.154 (N1): an authorization backdated into the time the one before was in force is refused, though
-// that one has expired by its entry.
-func TestABackdatedAuthorizationDoesNotOverlap(t *testing.T) {
+// The recheck of V2.154 (N1): an authorization is refused while the one before is in force at its time or at its entry:
+// dated a few minutes ahead (within the record window's skew), past the earlier one's cut-off, it is refused while that
+// one still holds at its entry; a close so dated likewise.
+func TestAnAuthorizationAheadOfItsEntryDoesNotOverlap(t *testing.T) {
 	r := openRelease(t, ReleaseExpress, releaseCheck())
 	if err := r.Authorize(releaseCheck(), "agent-1", "x", at(5), sending("agent-1"), "docs-1", at(2), at(2)); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Check(releaseCheck(), "docs-1", at(4), at(6)); err != nil {
+	ahead, entry := at(5).Add(3*time.Minute), at(5).Add(-time.Minute)
+	if err := r.Check(releaseCheck(), "docs-1", ahead, entry); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Authorize(releaseCheck(), "agent-1", "x", time.Time{}, sending("agent-1"), "docs-1", at(4), at(6)); !errors.Is(err, ErrReleaseInForce) {
-		t.Fatalf("backdated into authorization 1: %v", err)
+	if err := r.Authorize(releaseCheck(), "agent-1", "x", time.Time{}, sending("agent-1"), "docs-1", ahead, entry); !errors.Is(err, ErrReleaseInForce) {
+		t.Fatalf("authorization 1 holds at the entry: %v", err)
+	}
+	if err := r.Close("x", "docs-1", ahead, entry); !errors.Is(err, ErrReleaseInForce) {
+		t.Fatalf("a close while authorization 1 holds at the entry: %v", err)
 	}
 }
