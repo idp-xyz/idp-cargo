@@ -1,7 +1,10 @@
 package bootstrap
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -100,3 +103,60 @@ func RolePermissions(roles []string, extra []string) ([]string, error) {
 
 // permissionForm is a role's permission: "<context>:<Action>" or "<context>:*".
 var permissionForm = regexp.MustCompile(`^[a-z]+:([A-Z][A-Za-z]*|\*)$`)
+
+// RolePolicy turns roles into permissions (V2.167; 验收标准_阶段9 二 3): the platform's roles, or those of a policy file,
+// until the identity platform's policy service is connected.
+type RolePolicy struct {
+	roles map[string][]string
+}
+
+// DefaultRolePolicy is the platform's roles.
+func DefaultRolePolicy() RolePolicy { return RolePolicy{roles: Roles} }
+
+// LoadRolePolicy reads a policy file, {"roles": {"<role>": ["<context>:<Action>", "<context>:*", ...]}}: each role named
+// with letters, digits and dashes, each permission well formed. A by-name action is granted only where a role names it,
+// as with the platform's roles.
+func LoadRolePolicy(path string) (RolePolicy, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return RolePolicy{}, err
+	}
+	var file struct {
+		Roles map[string][]string `json:"roles"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err = dec.Decode(&file); err != nil {
+		return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s: %w", path, err)
+	}
+	if len(file.Roles) == 0 {
+		return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s names no role", path)
+	}
+	for role, perms := range file.Roles {
+		if !roleName.MatchString(role) || len(perms) == 0 {
+			return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s: role %q is a name with its permissions", path, role)
+		}
+		for _, p := range perms {
+			if !permissionForm.MatchString(p) {
+				return RolePolicy{}, fmt.Errorf("bootstrap: the role policy %s: role %s's permission %q is not <context>:<Action> or <context>:*", path, role, p)
+			}
+		}
+	}
+	return RolePolicy{roles: file.Roles}, nil
+}
+
+var roleName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
+
+// Permissions answers the roles' permissions and the roles the policy does not know (they give none).
+func (p RolePolicy) Permissions(roles []string) (permissions, unknown []string) {
+	for _, r := range roles {
+		perms, ok := p.roles[r]
+		if !ok {
+			unknown = append(unknown, r)
+			continue
+		}
+		permissions = append(permissions, perms...)
+	}
+	slices.Sort(permissions)
+	return slices.Compact(permissions), unknown
+}

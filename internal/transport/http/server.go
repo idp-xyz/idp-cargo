@@ -95,7 +95,7 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 			_, _ = w.Write(cfg.OpenAPI)
 		})
 	}
-	open.Handle("/v1/", authenticate(cfg.Verifier, routed(api)))
+	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, routed(api)))
 	open.Handle("/", routed(nethttp.NewServeMux()))
 	return correlate(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open))), nil
 }
@@ -215,7 +215,7 @@ func logRequests(logger *slog.Logger, next nethttp.Handler) nethttp.Handler {
 type seenKey struct{}
 
 // authenticate verifies the bearer token into the principal on the context (401 otherwise).
-func authenticate(v identity.Verifier, next nethttp.Handler) nethttp.Handler {
+func authenticate(v identity.Verifier, logger *slog.Logger, next nethttp.Handler) nethttp.Handler {
 	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
@@ -224,6 +224,11 @@ func authenticate(v identity.Verifier, next nethttp.Handler) nethttp.Handler {
 		}
 		p, err := v.Verify(r.Context(), strings.TrimSpace(token))
 		if err != nil {
+			// V2.167 (验收标准_阶段9 二 5): each failed authentication logged with its cause, never the token
+			if logger != nil {
+				logger.Warn("authentication failed", "cause", strings.TrimPrefix(err.Error(), identity.ErrInvalidToken.Error()+": "),
+					"path", r.URL.Path, "remote", r.RemoteAddr)
+			}
 			httpapi.WriteProblem(w, r, nethttp.StatusUnauthorized, "UNAUTHENTICATED", "the bearer token is not valid")
 			return
 		}

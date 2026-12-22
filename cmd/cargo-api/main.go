@@ -1,7 +1,11 @@
-// cargo-api serves Cargo's HTTP API (paths under /v1, RFC 9457 problems). Every /v1 request carries a bearer token;
-// until the IDP identity platform is connected, tokens are HS256-signed with the key in IDP_CARGO_API_TOKEN_KEY
-// (base64, 32 bytes or more), for development and tests only: whoever holds the key can sign any tenant, actor and
-// permission, so the server starts only with -dev-tokens. -mint-token prints such a token and exits. -walk-stage4 walks
+// cargo-api serves Cargo's HTTP API (paths under /v1, RFC 9457 problems). Every /v1 request carries a bearer token.
+// Since V2.167 (验收标准_阶段9_试点前.md 二) the identity platform's tokens are taken when IDP_CARGO_OIDC_ISSUER,
+// IDP_CARGO_OIDC_AUDIENCE and IDP_CARGO_OIDC_JWKS_URL are set: RS256 or ES256 by its JWK set, the tenant and the roles
+// from its claims (IDP_CARGO_OIDC_TENANT_CLAIM, IDP_CARGO_OIDC_ROLES_CLAIM), the roles' permissions from the role policy
+// (IDP_CARGO_POLICY_FILE, else the platform's roles). Development tokens, HS256-signed with the key in
+// IDP_CARGO_API_TOKEN_KEY (base64, 32 bytes or more), are taken only with -dev-tokens, for development, the trial and
+// tests: whoever holds the key can sign any tenant, actor and permission. Without either the server does not start.
+// -mint-token prints a development token and exits. -walk-stage4 walks
 // the owner's scenarios of stage 4 through a running cargo-api (V2.117), each in a tenant named after -tenant, and exits;
 // -walk-stage5 those of stage 5 (V2.132); -walk-stage6 the walks of stage 6 (V2.143); -walk-stage7 those of stage 7 (V2.148);
 // -walk-stage8 those of stage 8 (V2.166), whose steps wait for the worker serving their tenants.
@@ -25,6 +29,7 @@ import (
 
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/bootstrap"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 )
 
 func main() {
@@ -94,11 +99,19 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	if err != nil {
 		return err
 	}
-	key, err := tokenKey(getenv)
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	idp, err := identityPlatform(getenv, logger)
 	if err != nil {
 		return err
 	}
-	cfg := bootstrap.APIConfig{TokenKey: key, TokenIssuer: o.issuer, TokenAudience: o.audience, MarginFloorBP: o.marginFloorBP,
+	walking := o.walkStage4 != "" || o.walkStage5 != "" || o.walkStage6 != "" || o.walkStage7 != "" || o.walkStage8 != ""
+	var key []byte
+	if o.devTokens || o.mint || walking { // development tokens: never in production (验收标准_阶段9 二 4)
+		if key, err = tokenKey(getenv); err != nil {
+			return err
+		}
+	}
+	cfg := bootstrap.APIConfig{Platform: idp, TokenKey: key, TokenIssuer: o.issuer, TokenAudience: o.audience, MarginFloorBP: o.marginFloorBP,
 		RateCardDiscountBP: o.discountBP}
 	if cfg.Evidence, err = bootstrap.EvidenceStoreFromEnv(getenv); err != nil {
 		return err
@@ -149,14 +162,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	if walked { // both stages when both are asked (the review of V2.132, L4)
 		return nil
 	}
-	if !o.devTokens {
-		return errors.New("until the IDP identity platform is connected, cargo-api accepts only development tokens: start it with -dev-tokens, never in production")
+	if !o.devTokens && idp == nil {
+		return errors.New("cargo-api needs the identity platform (IDP_CARGO_OIDC_ISSUER, IDP_CARGO_OIDC_AUDIENCE, IDP_CARGO_OIDC_JWKS_URL), or -dev-tokens " +
+			"for development and the trial, never in production")
 	}
 	dsn := getenv("IDP_CARGO_POSTGRES_DSN")
 	if dsn == "" {
 		return errors.New("IDP_CARGO_POSTGRES_DSN is required")
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	slog.SetDefault(logger)
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -200,4 +213,31 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 	logger.Info("stopped")
 	return nil
+}
+
+// identityPlatform is the identity platform's verifier (V2.167; 验收标准_阶段9 二) when IDP_CARGO_OIDC_ISSUER is set: its
+// tokens from that issuer for IDP_CARGO_OIDC_AUDIENCE, verified by the JWK set at IDP_CARGO_OIDC_JWKS_URL (https), the
+// tenant and the roles from the claims IDP_CARGO_OIDC_TENANT_CLAIM and IDP_CARGO_OIDC_ROLES_CLAIM (tenant_id and roles by
+// default), the roles' permissions from the policy file IDP_CARGO_POLICY_FILE or the platform's roles. Nil without one.
+func identityPlatform(getenv func(string) string, logger *slog.Logger) (identity.Verifier, error) {
+	issuer := getenv("IDP_CARGO_OIDC_ISSUER")
+	if issuer == "" {
+		return nil, nil
+	}
+	audience, jwks := getenv("IDP_CARGO_OIDC_AUDIENCE"), getenv("IDP_CARGO_OIDC_JWKS_URL")
+	if audience == "" || !strings.HasPrefix(jwks, "https://") {
+		return nil, errors.New("the identity platform needs IDP_CARGO_OIDC_AUDIENCE and an https IDP_CARGO_OIDC_JWKS_URL")
+	}
+	policy := bootstrap.DefaultRolePolicy()
+	if path := getenv("IDP_CARGO_POLICY_FILE"); path != "" {
+		var err error
+		if policy, err = bootstrap.LoadRolePolicy(path); err != nil {
+			return nil, err
+		}
+	}
+	return identity.JWKSVerifier{Issuer: issuer, Audience: audience, Keys: &identity.HTTPJWKS{URL: jwks},
+		TenantClaim: getenv("IDP_CARGO_OIDC_TENANT_CLAIM"), RolesClaim: getenv("IDP_CARGO_OIDC_ROLES_CLAIM"), Permissions: policy.Permissions,
+		Unknown: func(actor string, roles []string) {
+			logger.Warn("a token named roles the role policy does not know", "actor", actor, "roles", roles)
+		}}, nil
 }

@@ -40,9 +40,12 @@ import (
 // legal entities' commercial policy is configurable (the floor of a quote's margin and how far an overridden line may
 // sell below its rated sell, in basis points).
 //
-// Until the IDP identity platform is connected, tokens are HS256-signed with TokenKey (32 bytes or more), name
-// TokenIssuer and TokenAudience, and live 24 hours at most: for development and tests only.
+// The identity platform's tokens are verified by Platform (V2.167; 验收标准_阶段9 二): an identity.JWKSVerifier.
+// Development tokens, HS256-signed with TokenKey (32 bytes or more), naming TokenIssuer and TokenAudience and living 24
+// hours at most, are taken beside it only when TokenKey is given (cargo-api -dev-tokens): for development, the trial and
+// tests only.
 type APIConfig struct {
+	Platform           identity.Verifier
 	TokenKey           []byte
 	TokenIssuer        string
 	TokenAudience      string
@@ -54,8 +57,17 @@ type APIConfig struct {
 	Evidence evidence.Store
 }
 
-func (c APIConfig) verifier() identity.HS256Verifier {
+func (c APIConfig) devVerifier() identity.HS256Verifier {
 	return identity.HS256Verifier{Key: c.TokenKey, Issuer: c.TokenIssuer, Audience: c.TokenAudience, Leeway: time.Minute}
+}
+
+// verifier is the identity platform's verifier, with development tokens beside it when a development key is given.
+func (c APIConfig) verifier() identity.Verifier {
+	v := identity.EitherVerifier{Platform: c.Platform}
+	if len(c.TokenKey) > 0 {
+		v.Dev = c.devVerifier()
+	}
+	return v
 }
 
 // API assembles the contexts the HTTP API serves, each authorized by the permissions of the request's verified
@@ -69,8 +81,10 @@ func (c APIConfig) verifier() identity.HS256Verifier {
 // which the platform reads for it (V2.143).
 func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	switch {
-	case len(cfg.TokenKey) < 32 || cfg.TokenIssuer == "" || cfg.TokenAudience == "":
-		return nil, errors.New("bootstrap: the API needs a token key of 32 bytes or more, an issuer and an audience")
+	case cfg.Platform == nil && len(cfg.TokenKey) == 0:
+		return nil, errors.New("bootstrap: the API needs the identity platform's verifier, or development tokens' key")
+	case len(cfg.TokenKey) > 0 && (len(cfg.TokenKey) < 32 || cfg.TokenIssuer == "" || cfg.TokenAudience == ""):
+		return nil, errors.New("bootstrap: development tokens need a key of 32 bytes or more, an issuer and an audience")
 	case cfg.MarginFloorBP < 0 || cfg.MarginFloorBP > 10_000 || cfg.RateCardDiscountBP < 0 || cfg.RateCardDiscountBP > 10_000:
 		return nil, errors.New("bootstrap: the margin floor and rate card discount are 0 to 10,000 basis points")
 	}
@@ -132,7 +146,7 @@ func MintDevToken(cfg APIConfig, tenant, actor string, permissions []string, ttl
 	if err != nil {
 		return "", err
 	}
-	if _, err = cfg.verifier().Verify(context.Background(), token); err != nil {
+	if _, err = cfg.devVerifier().Verify(context.Background(), token); err != nil {
 		return "", err
 	}
 	return token, nil
