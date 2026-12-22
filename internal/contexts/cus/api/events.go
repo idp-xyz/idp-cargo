@@ -18,7 +18,14 @@ const (
 	DeclarationPrepared             = "DeclarationPrepared.v1"
 	FilingSubmitted                 = "FilingSubmitted.v1"                 // handed over to the broker: never a filing with customs
 	FilingBlocked                   = "FilingBlocked.v1"                   // refused: the capability does not allow the broker then
-	FilingSubmissionOutcomeRecorded = "FilingSubmissionOutcomeRecorded.v1" // the broker's receipt, a failure, no answer, not received
+	FilingSubmissionOutcomeRecorded = "FilingSubmissionOutcomeRecorded.v1" // the broker's receipt, a failure, no answer, not received; RETURNED
+
+	// V2.150: customs' receipts and the release evidence
+	CustomsReceiptRecorded = "CustomsReceiptRecorded.v1" // names the receipt, its kind and its hand-over
+	CustomsReceiptVerified = "CustomsReceiptVerified.v1"
+	CustomsReceiptDisputed = "CustomsReceiptDisputed.v1"
+	CustomsReleaseIssued   = "CustomsReleaseIssued.v1"  // a shipment's release evidence: Version is its version
+	CustomsReleaseRevoked  = "CustomsReleaseRevoked.v1" // names the receipt that took it back
 )
 
 // EventPayload is the JSON payload of every CUS event. A capability's events name the legal entity, the kind and the
@@ -36,4 +43,7 @@ type EventPayload struct {
 	DeclarationID string `json:"declaration_id,omitempty"`
 	SubmissionID  string `json:"submission_id,omitempty"`
 	Outcome       string `json:"outcome,omitempty"`
+	// a receipt's events (V2.150) name it and its kind; a release evidence version's, the receipt that moved it
+	ReceiptID   string `json:"receipt_id,omitempty"`
+	ReceiptKind string `json:"receipt_kind,omitempty"`
 }

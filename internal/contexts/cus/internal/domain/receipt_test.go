@@ -1,0 +1,265 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+const bill = "EGLV1234567*SHAS0000001"
+
+var evidence = strings.Repeat("ef", 32)
+
+// handedOver is a broker case with a declaration prepared and handed over (S-1, an hour after t0), acknowledged.
+func handedOver(t *testing.T) (*Case, *Declaration) {
+	t.Helper()
+	c := inProgress(t)
+	at := t0.Add(time.Hour)
+	d, err := DraftDeclaration(c, "D-1", Compose(facts(), input()), "docs-1", at, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := d.Prepare(Compose(facts(), input()), "docs-2", at, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.HandOver("S-1", Broker{PartyID: "B1", CustomsCode: "3101980001"}, 1, strings.Repeat("cd", 32), "docs-1", at, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RecordOutcome("S-1", OutcomeAcknowledged, "mail", "", "", "docs-1", at, at); err != nil {
+		t.Fatal(err)
+	}
+	return c, d
+}
+
+func forwarded(id string, kind ReceiptKind, customs time.Time) CustomsReceipt {
+	r := CustomsReceipt{ReceiptID: id, SubmissionID: "S-1", Kind: kind, Source: SourceBroker, MessageID: "M-" + id, CustomsAt: customs, BillNo: bill,
+		EvidenceRef: "broker mail " + id, EvidenceSHA256: evidence, RecordedBy: "docs-1"}
+	switch kind {
+	case ReceiptAccepted:
+		r.DeclarationNo = "220120261000012345"
+	case ReceiptRejected:
+		r.Reason = "申报要素不全"
+	}
+	return r
+}
+
+func hours(n int) time.Time { return t0.Add(time.Duration(n) * time.Hour) }
+
+// V2.150 (六 V2.150 1-5, 十一 1-6): receipts of a hand-over, their checks, the filing's status from those that count,
+// holds, the release evidence, a rejection returning the hand-over, disputes.
+func TestCustomsReceipts(t *testing.T) {
+	c, d := handedOver(t)
+	cl := RestoreClearance(c.State(), []*Declaration{d}, nil, nil)
+	if !cl.Filed() {
+		t.Fatal("a case handed over is filed")
+	}
+	// times: not received before customs' time, nor before the hand-over
+	if err := cl.Record(forwarded("R-0", ReceiptAccepted, hours(3)), hours(2), hours(2)); !errors.Is(err, ErrOutOfOrder) {
+		t.Fatalf("received before customs' time: %v", err)
+	}
+	if err := cl.Record(forwarded("R-0", ReceiptAccepted, t0), t0.Add(30*time.Minute), hours(2)); !errors.Is(err, ErrOutOfOrder) {
+		t.Fatalf("received before the hand-over was sent: %v", err)
+	}
+	bad := forwarded("R-0", ReceiptAccepted, hours(2))
+	bad.DeclarationNo = ""
+	if err := cl.Record(bad, hours(2), hours(2)); !errors.Is(err, ErrInvalidReceipt) {
+		t.Fatalf("an acceptance without its number: %v", err)
+	}
+	bad = forwarded("R-0", ReceiptAccepted, hours(2))
+	bad.SubmissionID = ""
+	if err := cl.Record(bad, hours(2), hours(2)); !errors.Is(err, ErrReceiptSource) {
+		t.Fatalf("a broker case's receipt of no hand-over: %v", err)
+	}
+
+	// a forwarded acceptance whose bill matches counts at once; the filing is accepted
+	if err := cl.Record(forwarded("R-1", ReceiptAccepted, hours(2)), hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := cl.Receipt("R-1"); r.Status() != ReceiptVerified || r.DeclarationID != "D-1" {
+		t.Fatalf("R-1 %s", r.Status())
+	}
+	if f := cl.DeclarationFiling("D-1"); f.Status != FilingAccepted || f.DeclarationNo != "220120261000012345" {
+		t.Fatalf("filing %+v", f)
+	}
+	// the same message again is the first receipt
+	if r, ok := cl.OfMessage(SourceBroker, " M-R-1 "); !ok || r.ReceiptID != "R-1" {
+		t.Fatalf("the message recorded: %v %v", r.ReceiptID, ok)
+	}
+	// a bill that is not the version's, and a number that is not the acceptance's: not matched, moving nothing
+	other := forwarded("R-2", ReceiptCleared, hours(3))
+	other.BillNo, other.DeclarationNo = "EGLV1234567*SHAS0000009", "220120261000099999"
+	if err := cl.Record(other, hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := cl.Receipt("R-2"); r.Status() != ReceiptNotMatched || !strings.Contains(r.Checks[0].Reason, "SHAS0000009") ||
+		!strings.Contains(r.Checks[0].Reason, "220120261000099999") {
+		t.Fatalf("R-2 %+v", r.Checks)
+	}
+	if err := cl.Verify("R-2", "docs-2", hours(3), hours(3)); !errors.Is(err, ErrNumbersDoNotMatch) {
+		t.Fatalf("verifying numbers that do not match: %v", err)
+	}
+	// the customer's word is recorded, never verified
+	said := CustomsReceipt{ReceiptID: "R-3", SubmissionID: "S-1", Kind: ReceiptReleased, Source: SourceCustomer, MessageID: "call", CustomsAt: hours(3),
+		RecordedBy: "docs-1"}
+	if err := cl.Record(said, hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Verify("R-3", "docs-2", hours(3), hours(3)); !errors.Is(err, ErrReceiptChecked) {
+		t.Fatalf("verifying the customer's word: %v", err)
+	}
+
+	// a release waits for a second person; verified, the case is released and its evidence issued
+	if err := cl.Record(forwarded("R-4", ReceiptReleased, hours(4)), hours(4), hours(4)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := cl.Receipt("R-4"); r.Status() != ReceiptPending {
+		t.Fatalf("R-4 %s", r.Status())
+	}
+	if s, _ := cl.CaseStatus(); s != CaseInProgress {
+		t.Fatalf("a release not verified moves nothing: %s", s)
+	}
+	if err := cl.Verify("R-4", "docs-1", hours(4), hours(4)); !errors.Is(err, ErrSecondPerson) {
+		t.Fatalf("a release verified by who recorded it: %v", err)
+	}
+	if err := cl.Verify("R-4", "docs-2", hours(4), hours(4)); err != nil {
+		t.Fatal(err)
+	}
+	if s, held := cl.CaseStatus(); s != CaseReleased || held {
+		t.Fatalf("case %s %v", s, held)
+	}
+	if ev, ok := cl.Release(); !ok || ev.Version != 1 || ev.ReceiptIDs[0] != "R-4" || ev.Level != L1 || ev.DeclarationNumbers[0] != "220120261000012345" {
+		t.Fatalf("release %+v", ev)
+	}
+	// an older acceptance moves nothing back; a hold older than the release does not hold
+	older := forwarded("R-5", ReceiptHeld, hours(3))
+	if err := cl.Record(older, hours(5), hours(5)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Verify("R-5", "docs-2", hours(5), hours(5)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cl.Release(); !ok {
+		t.Fatal("a hold older than the release took it back")
+	}
+	// a later hold takes the release back; a later release gives it again
+	if err := cl.Record(forwarded("R-6", ReceiptInspection, hours(6)), hours(6), hours(6)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Verify("R-6", "docs-2", hours(6), hours(6)); err != nil {
+		t.Fatal(err)
+	}
+	if s, held := cl.CaseStatus(); s != CaseInProgress || !held {
+		t.Fatalf("held: %s %v", s, held)
+	}
+	vs := cl.Releases()
+	if len(vs) != 2 || vs[1].Status != ReleaseRevoked || vs[1].ReceiptIDs[0] != "R-6" || !strings.HasPrefix(vs[1].Reason, "held") {
+		t.Fatalf("revoked: %+v", vs)
+	}
+	if err := cl.Record(forwarded("R-7", ReceiptReleased, hours(7)), hours(7), hours(7)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Verify("R-7", "docs-2", hours(7), hours(7)); err != nil {
+		t.Fatal(err)
+	}
+	if ev, ok := cl.Release(); !ok || ev.Version != 3 || ev.ReceiptIDs[0] != "R-7" {
+		t.Fatalf("released again: %+v", ev)
+	}
+	// the release disputed: it no longer counts; the evidence is revoked
+	if err := cl.Dispute("R-7", "", "docs-3", hours(8), hours(8)); !errors.Is(err, ErrInvalidReceipt) {
+		t.Fatalf("a dispute without its reason: %v", err)
+	}
+	if err := cl.Dispute("R-7", "the release slip is of another declaration", "docs-3", hours(8), hours(8)); err != nil {
+		t.Fatal(err)
+	}
+	if vs := cl.Releases(); len(vs) != 4 || vs[3].Status != ReleaseRevoked || !strings.Contains(vs[3].Reason, "disputed") {
+		t.Fatalf("after the dispute: %+v", vs[len(vs)-1])
+	}
+	if err := cl.Dispute("R-7", "again", "docs-3", hours(8), hours(8)); !errors.Is(err, ErrReceiptChecked) {
+		t.Fatalf("a dispute disputed again: %v", err)
+	}
+	// an older rejection does not return the hand-over; a later one does, and is then not disputed
+	if err := cl.Record(forwarded("R-8", ReceiptRejected, hours(1)), hours(9), hours(9)); err != nil {
+		t.Fatal(err)
+	}
+	if s := d.State().Submissions[0].Status; s != SubmissionAcknowledged {
+		t.Fatalf("an older rejection returned the hand-over: %s", s)
+	}
+	if err := cl.Record(forwarded("R-9", ReceiptRejected, hours(9)), hours(9), hours(9)); err != nil {
+		t.Fatal(err)
+	}
+	if s := d.State().Submissions[0].Status; s != SubmissionReturned {
+		t.Fatalf("the hand-over after a rejection: %s", s)
+	}
+	if f := cl.DeclarationFiling("D-1"); f.Status != FilingRejected || f.Held {
+		t.Fatalf("filing after the rejection %+v", f)
+	}
+	if err := cl.Dispute("R-9", "not ours", "docs-3", hours(10), hours(10)); !errors.Is(err, ErrReceiptActedOn) {
+		t.Fatalf("disputing the rejection that returned the hand-over: %v", err)
+	}
+	_, _, releases, decls := cl.Changed()
+	if len(releases) != 4 || len(decls) != 1 {
+		t.Fatalf("changed: %d releases, %d declarations", len(releases), len(decls))
+	}
+	// the declaration takes its next version once returned
+	if err := d.SaveDraft(Compose(facts(), input()), "customs rejected it: 申报要素不全", "docs-1", hours(10), hours(10)); err != nil {
+		t.Fatalf("a next version after the rejection: %v", err)
+	}
+}
+
+// V2.150 (六 V2.150 6): an exporter's case is released by customs' release document, uploaded and verified by a second
+// person; the customer's word never releases it; a broker's receipt is not of it.
+func TestExporterCaseRelease(t *testing.T) {
+	c, err := OpenCase(draft(FilerExporter), t0, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl := RestoreClearance(c.State(), nil, nil, nil)
+	if cl.Filed() {
+		t.Fatal("a case with nothing is not filed")
+	}
+	broker := CustomsReceipt{ReceiptID: "R-1", Kind: ReceiptReleased, Source: SourceBroker, MessageID: "m", CustomsAt: hours(1), BillNo: bill,
+		EvidenceRef: "x", EvidenceSHA256: evidence, RecordedBy: "docs-1"}
+	if err := cl.Record(broker, hours(1), hours(1)); !errors.Is(err, ErrReceiptSource) {
+		t.Fatalf("a broker's receipt of an exporter's case: %v", err)
+	}
+	said := CustomsReceipt{ReceiptID: "R-2", Kind: ReceiptReleased, Source: SourceCustomer, MessageID: "call", CustomsAt: hours(1), RecordedBy: "docs-1"}
+	if err := cl.Record(said, hours(1), hours(1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cl.Release(); ok {
+		t.Fatal("the customer's word released the shipment")
+	}
+	slip := CustomsReceipt{ReceiptID: "R-3", Kind: ReceiptReleased, Source: SourceOfficialUpload, MessageID: "slip-1", CustomsAt: hours(1),
+		DeclarationNo: "220120261000054321", EvidenceRef: "放行通知书.pdf", EvidenceSHA256: evidence, RecordedBy: "docs-1"}
+	if err := cl.Record(slip, hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Verify("R-3", "docs-1", hours(2), hours(2)); !errors.Is(err, ErrSecondPerson) {
+		t.Fatalf("an official document verified by who uploaded it: %v", err)
+	}
+	if err := cl.Verify("R-3", "docs-2", hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := cl.CaseStatus(); s != CaseReleased {
+		t.Fatalf("case %s", s)
+	}
+	if ev, ok := cl.Release(); !ok || ev.Level != L0 || ev.ReceiptIDs[0] != "R-3" || ev.DeclarationNumbers[0] != "220120261000054321" {
+		t.Fatalf("release %+v", ev)
+	}
+	if !cl.Filed() {
+		t.Fatal("a case with receipts is filed")
+	}
+	// a clearance verified: cleared
+	clear := slip
+	clear.ReceiptID, clear.Kind, clear.MessageID, clear.CustomsAt = "R-4", ReceiptCleared, "slip-2", hours(3)
+	if err := cl.Record(clear, hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cl.Verify("R-4", "docs-2", hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := cl.CaseStatus(); s != CaseCleared || len(cl.Releases()) != 1 {
+		t.Fatalf("cleared: %s, %d versions", s, len(cl.Releases()))
+	}
+}

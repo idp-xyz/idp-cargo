@@ -31,6 +31,8 @@ var (
 	ErrUnknownDeclaration  = errors.New("cus application: no such declaration, version or hand-over")
 	ErrDeclarationIDTaken  = errors.New("cus application: CUS_DECLARATION_ID_TAKEN: another declaration or hand-over has the id")
 	ErrFilingBlocked       = errors.New("cus application: CUS_FILING_BLOCKED: the export declaration capability does not allow the case's broker; the hand-over is recorded blocked")
+	ErrUnknownReceipt      = errors.New("cus application: no such customs receipt")
+	ErrReceiptIDTaken      = errors.New("cus application: CUS_RECEIPT_ID_TAKEN: another receipt has the id")
 	ErrRevision            = errors.New("cus application: the case changed since the revision read")
 	ErrRefused             = errors.New("cus application: refused")
 	ErrWrittenMeanwhile    = errors.New("cus application: another command wrote the same meanwhile; send the command again to be answered with it")
@@ -43,7 +45,8 @@ type Scope struct {
 }
 
 // Receipt is a committed command's result: a capability version, a case and its revision, or a declaration, its version,
-// the hand-over written and its revision (Blocked: the hand-over was refused and recorded BLOCKED).
+// the hand-over written and its revision (Blocked: the hand-over was refused and recorded BLOCKED), or a customs receipt
+// of a case and the receipt's revision (V2.150).
 type Receipt struct {
 	CommandID     string
 	RequestHash   string
@@ -55,6 +58,7 @@ type Receipt struct {
 	DeclarationID string
 	SubmissionID  string
 	Blocked       bool
+	ReceiptID     string
 }
 
 type TxRunner interface {
@@ -102,6 +106,18 @@ type DeclarationStore interface {
 	Save(ctx context.Context, d *cus.Declaration, expected int64) (int64, error)
 }
 
+// ClearanceStore reads and writes a case's customs receipts with their checks, and a shipment's release evidence
+// (V2.150). SaveReceipts fails with ErrReceiptIDTaken when a receipt's id is taken, and with ErrWrittenMeanwhile when
+// another command recorded the same message, or the same check or version, meanwhile.
+type ClearanceStore interface {
+	Receipts(ctx context.Context, tenant, caseID string) ([]cus.CustomsReceipt, error)
+	// Of answers a receipt's case and hand-over; ErrUnknownReceipt when there is none.
+	Of(ctx context.Context, tenant, receiptID string) (caseID, submissionID string, err error)
+	Releases(ctx context.Context, tenant, shipmentID string) ([]cus.ReleaseEvidence, error)
+	SaveReceipts(ctx context.Context, tenant string, receipts []cus.CustomsReceipt, checks map[string][]cus.ReceiptCheck) error
+	SaveReleases(ctx context.Context, tenant, shipmentID string, releases []cus.ReleaseEvidence) error
+}
+
 // Renderer renders a declaration version as the declaration data PDF handed to the broker: the same bytes each time.
 type Renderer interface {
 	Render(d cus.DeclarationState, version int) (pdf []byte, template string, err error)
@@ -138,6 +154,8 @@ type Deps struct {
 	Declarations DeclarationStore
 	DeclSources  api.DeclarationSources
 	Renderer     Renderer
+	// receipts and release evidence (V2.150)
+	Clearances ClearanceStore
 }
 
 func (d Deps) check(ctx context.Context, s Scope, commandID string) error {

@@ -1,6 +1,7 @@
 package application
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -270,7 +271,7 @@ func agreedID(what, given string, recorded []string, none string) (string, error
 
 // changeCase runs a command on a case at its expected revision.
 func (d Deps) changeCase(ctx context.Context, s Scope, commandID string, payload any, action, caseID string, expected int64, at time.Time,
-	apply func(c *cus.Case, entered time.Time) error) (Receipt, error) {
+	apply func(txCtx context.Context, c *cus.Case, entered time.Time) error) (Receipt, error) {
 	hash, stored, replayed, err := d.begin(ctx, s, commandID, payload)
 	if err != nil || replayed {
 		return stored, err
@@ -287,7 +288,7 @@ func (d Deps) changeCase(ctx context.Context, s Scope, commandID string, payload
 		if revision != expected {
 			return Receipt{}, nil, fmt.Errorf("%w: case %s is at revision %d, not %d", ErrRevision, caseID, revision, expected)
 		}
-		if err = apply(c, entered); err != nil {
+		if err = apply(txCtx, c, entered); err != nil {
 			return Receipt{}, nil, err
 		}
 		next, err := d.Cases.Save(txCtx, c, revision)
@@ -301,7 +302,7 @@ func (d Deps) changeCase(ctx context.Context, s Scope, commandID string, payload
 func (d Deps) RecordEntrustment(ctx context.Context, cmd api.RecordEntrustment) (Receipt, error) {
 	at := cmd.OccurredAt.UTC()
 	return d.changeCase(ctx, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, cmd, api.ActionRecordEntrustment, cmd.CaseID, cmd.ExpectedRevision, at,
-		func(c *cus.Case, entered time.Time) error {
+		func(_ context.Context, c *cus.Case, entered time.Time) error {
 			return c.RecordEntrustment(cus.Entrustment{Method: cmd.Method, Reference: cmd.Reference, EvidenceSHA256: cmd.EvidenceSHA256, From: cmd.ValidFrom,
 				Until: cmd.ValidUntil, Reason: cmd.Reason}, cmd.ActorID, at, entered)
 		})
@@ -310,7 +311,7 @@ func (d Deps) RecordEntrustment(ctx context.Context, cmd api.RecordEntrustment) 
 func (d Deps) AddSupportingDocument(ctx context.Context, cmd api.AddSupportingDocument) (Receipt, error) {
 	at := cmd.OccurredAt.UTC()
 	return d.changeCase(ctx, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, cmd, api.ActionAddSupportingDocument, cmd.CaseID, cmd.ExpectedRevision, at,
-		func(c *cus.Case, entered time.Time) error {
+		func(_ context.Context, c *cus.Case, entered time.Time) error {
 			return c.AddDocument(cus.Document{DocumentID: cmd.DocumentID, Type: cmd.DocumentType, Reference: cmd.Reference, IssuedOn: cmd.IssuedOn,
 				Authority: cmd.IssuingAuthority, EvidenceRef: cmd.EvidenceRef, EvidenceSHA256: cmd.EvidenceSHA256, Reason: cmd.Reason}, cmd.ActorID, at, entered)
 		})
@@ -319,7 +320,13 @@ func (d Deps) AddSupportingDocument(ctx context.Context, cmd api.AddSupportingDo
 func (d Deps) CancelCustomsCase(ctx context.Context, cmd api.CancelCustomsCase) (Receipt, error) {
 	at := cmd.OccurredAt.UTC()
 	return d.changeCase(ctx, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, cmd, api.ActionCancelCustomsCase, cmd.CaseID, cmd.ExpectedRevision, at,
-		func(c *cus.Case, _ time.Time) error { return c.Cancel(cmd.Reason, cmd.ActorID, at) })
+		func(txCtx context.Context, c *cus.Case, _ time.Time) error {
+			// a case handed over or with receipts is not cancelled (V2.150)
+			if filed, err := d.filed(txCtx, cmd.TenantID, cmd.CaseID); err != nil || filed {
+				return cmp.Or(err, cus.ErrCaseFiled)
+			}
+			return c.Cancel(cmd.Reason, cmd.ActorID, at)
+		})
 }
 
 // Queries are CUS's reads, each in one snapshot transaction.
@@ -329,6 +336,7 @@ type Queries struct {
 	Cases        CaseStore
 	Clock        Clock
 	Declarations DeclarationStore // V2.149
+	Clearances   ClearanceStore   // V2.150
 }
 
 func (q Queries) read(ctx context.Context, tenant string, f func(context.Context) error) error {
@@ -409,5 +417,8 @@ func IsRefusal(err error) bool {
 		errors.Is(err, cus.ErrInvalidCase) || errors.Is(err, cus.ErrCaseClosed) || errors.Is(err, cus.ErrNoEntrustment) || errors.Is(err, ErrInvalidQuery) ||
 		errors.Is(err, cus.ErrInvalidDeclaration) || errors.Is(err, cus.ErrSourcesChanged) || errors.Is(err, cus.ErrIncomplete) ||
 		errors.Is(err, cus.ErrHandedOver) || errors.Is(err, cus.ErrNotPrepared) || errors.Is(err, cus.ErrOutcome) ||
-		errors.Is(err, cus.ErrCaseNotInProgress) || errors.Is(err, ErrFilingBlocked) || errors.Is(err, cus.ErrOutOfOrder)
+		errors.Is(err, cus.ErrCaseNotInProgress) || errors.Is(err, ErrFilingBlocked) || errors.Is(err, cus.ErrOutOfOrder) ||
+		errors.Is(err, cus.ErrInvalidReceipt) || errors.Is(err, cus.ErrReceiptSource) || errors.Is(err, cus.ErrNumbersDoNotMatch) ||
+		errors.Is(err, cus.ErrSecondPerson) || errors.Is(err, cus.ErrReceiptChecked) || errors.Is(err, cus.ErrReceiptActedOn) ||
+		errors.Is(err, cus.ErrCaseFiled) || errors.Is(err, cus.ErrCaseReleased)
 }

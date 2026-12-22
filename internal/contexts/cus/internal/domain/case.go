@@ -131,6 +131,8 @@ type Event struct {
 	DeclarationID   string // a declaration's events (V2.149): Version is the declaration version
 	SubmissionID    string
 	Outcome         string
+	ReceiptID       string // a receipt's events (V2.150); a release evidence version's: Version is the evidence's version
+	ReceiptKind     string
 }
 
 // CapabilityEvent is the event of a capability version.

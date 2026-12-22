@@ -45,21 +45,31 @@ func (m *Module) RecordHandOverOutcome(ctx context.Context, cmd api.RecordHandOv
 }
 
 func (m *Module) GetExportDeclaration(ctx context.Context, q api.GetExportDeclaration) (api.ExportDeclaration, error) {
-	d, revision, err := m.queries(q.TenantID).Declaration(ctx, q.TenantID, q.DeclarationID)
+	qs := m.queries(q.TenantID)
+	d, revision, err := qs.Declaration(ctx, q.TenantID, q.DeclarationID)
 	if err != nil {
 		return api.ExportDeclaration{}, wrap(err)
 	}
-	return declarationView(d, revision), nil
+	cl, err := qs.Clearance(ctx, q.TenantID, d.State().CaseID)
+	if err != nil {
+		return api.ExportDeclaration{}, wrap(err)
+	}
+	return withFiling(declarationView(d, revision), d, cl.DeclarationFiling(q.DeclarationID)), nil
 }
 
 func (m *Module) ListDeclarationsOfCase(ctx context.Context, q api.ListDeclarationsOfCase) ([]api.ExportDeclaration, error) {
-	ds, revisions, err := m.queries(q.TenantID).DeclarationsOfCase(ctx, q.TenantID, q.CaseID)
+	qs := m.queries(q.TenantID)
+	ds, revisions, err := qs.DeclarationsOfCase(ctx, q.TenantID, q.CaseID)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	cl, err := qs.Clearance(ctx, q.TenantID, q.CaseID)
 	if err != nil {
 		return nil, wrap(err)
 	}
 	out := make([]api.ExportDeclaration, 0, len(ds))
 	for i, d := range ds {
-		out = append(out, declarationView(d, revisions[i]))
+		out = append(out, withFiling(declarationView(d, revisions[i]), d, cl.DeclarationFiling(d.State().DeclarationID)))
 	}
 	return out, nil
 }

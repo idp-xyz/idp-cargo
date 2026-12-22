@@ -86,12 +86,13 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		Declarations: postgres.DeclarationStore{DB: m.db},
 		DeclSources:  m.decl,
 		Renderer:     m.renderer,
+		Clearances:   postgres.ClearanceStore{DB: m.db},
 	}
 }
 
 func (m *Module) queries(tenant string) application.Queries {
 	return application.Queries{Tx: bento.TenantTransactor{DB: m.db, Tenant: tenant, Snapshot: true}, Capabilities: postgres.CapabilityStore{DB: m.db},
-		Cases: postgres.CaseStore{DB: m.db}, Clock: m.clock, Declarations: postgres.DeclarationStore{DB: m.db}}
+		Cases: postgres.CaseStore{DB: m.db}, Clock: m.clock, Declarations: postgres.DeclarationStore{DB: m.db}, Clearances: postgres.ClearanceStore{DB: m.db}}
 }
 
 func (m *Module) RecordFilingCapability(ctx context.Context, cmd api.RecordFilingCapability) (api.Receipt, error) {
@@ -158,7 +159,7 @@ func (m *Module) GetCustomsCase(ctx context.Context, q api.GetCustomsCase) (api.
 	if err != nil {
 		return api.CustomsCase{}, wrap(err)
 	}
-	return caseView(c, revision), nil
+	return m.withClearance(ctx, q.TenantID, caseView(c, revision))
 }
 
 func (m *Module) FindCustomsCaseOfShipment(ctx context.Context, q api.FindCustomsCaseOfShipment) (api.CustomsCase, error) {
@@ -166,7 +167,7 @@ func (m *Module) FindCustomsCaseOfShipment(ctx context.Context, q api.FindCustom
 	if err != nil {
 		return api.CustomsCase{}, wrap(err)
 	}
-	return caseView(c, revision), nil
+	return m.withClearance(ctx, q.TenantID, caseView(c, revision))
 }
 
 func (m *Module) ListCustomsCasesOfShipments(ctx context.Context, q api.ListCustomsCasesOfShipments) ([]api.CaseOfShipment, error) {
@@ -227,10 +228,11 @@ func wrap(err error) error {
 	case errors.Is(err, application.ErrIdempotencyConflict):
 		kind = api.ErrIdempotencyConflict
 	case errors.Is(err, application.ErrUnknownCase), errors.Is(err, application.ErrUnknownSubject), errors.Is(err, api.ErrNotFound),
-		errors.Is(err, application.ErrUnknownDeclaration):
+		errors.Is(err, application.ErrUnknownDeclaration), errors.Is(err, application.ErrUnknownReceipt):
 		kind = api.ErrNotFound
 	case errors.Is(err, application.ErrCaseExists), errors.Is(err, application.ErrCaseIDTaken), errors.Is(err, application.ErrRevision),
-		errors.Is(err, application.ErrWrittenMeanwhile), errors.Is(err, application.ErrDeclarationIDTaken):
+		errors.Is(err, application.ErrWrittenMeanwhile), errors.Is(err, application.ErrDeclarationIDTaken), errors.Is(err, application.ErrReceiptIDTaken),
+		errors.Is(err, domain.ErrReceiptIDTaken):
 		kind = api.ErrConflict
 	case application.IsRefusal(err), errors.Is(err, kernel.ErrOutsideRecordWindow):
 		kind = api.ErrRejected

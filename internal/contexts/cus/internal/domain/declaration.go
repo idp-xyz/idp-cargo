@@ -39,11 +39,15 @@ const (
 	SubmissionFailed       SubmissionStatus = "FAILED"
 	SubmissionUnknown      SubmissionStatus = "UNKNOWN"
 	SubmissionBlocked      SubmissionStatus = "BLOCKED"
+	// RETURNED (V2.150): customs rejected the filing, or approved its withdrawal, by a verified receipt; the hand-over
+	// no longer holds its version, which may be followed by the next and handed over again.
+	SubmissionReturned SubmissionStatus = "RETURNED"
 
 	OutcomeAcknowledged Outcome = "ACKNOWLEDGED"
 	OutcomeFailed       Outcome = "FAILED"
 	OutcomeUnknown      Outcome = "UNKNOWN"
 	OutcomeNotReceived  Outcome = "NOT_RECEIVED" // an UNKNOWN hand-over found not received: it failed
+	OutcomeReturned     Outcome = "RETURNED"     // written by a verified rejection or withdrawal (V2.150), never by hand
 
 	DeclarationDraft     = "DRAFT"
 	DeclarationPrepared  = "PREPARED"
@@ -457,6 +461,33 @@ func (d *Declaration) RecordOutcome(id string, o Outcome, evidenceRef, evidenceS
 	}
 	ev := d.event(EventSubmissionOutcome, at)
 	ev.Version, ev.SubmissionID, ev.Outcome = s.Version, id, string(o)
+	d.pending = append(d.pending, ev)
+	return nil
+}
+
+// Return records a hand-over returned by customs (V2.150): the receipt that returned it, a rejection or a withdrawal,
+// verified. A hand-over the broker may hold (sent, acknowledged, no answer) is returned.
+func (d *Declaration) Return(id, receiptID, kind, by string, at, entered time.Time) error {
+	i := slices.IndexFunc(d.state.Submissions, func(s Submission) bool { return s.SubmissionID == id })
+	switch {
+	case i < 0:
+		return fmt.Errorf("%w: no hand-over %s", ErrInvalidDeclaration, id)
+	case !d.state.Submissions[i].Status.Live():
+		return fmt.Errorf("%w: a hand-over %s is not returned", ErrOutcome, d.state.Submissions[i].Status)
+	case blank(receiptID) || blank(by) || at.IsZero() || entered.IsZero():
+		return fmt.Errorf("%w: the receipt that returned the hand-over, who and when", ErrInvalidDeclaration)
+	case at.Before(d.state.Submissions[i].SentAt):
+		return fmt.Errorf("%w: a hand-over is not returned before it was sent", ErrOutOfOrder)
+	}
+	s := &d.state.Submissions[i]
+	s.Outcomes = append(s.Outcomes, ResultOf{No: len(s.Outcomes) + 1, Outcome: OutcomeReturned, EvidenceRef: receiptID, Reason: "customs " + kind,
+		RecordedBy: by, RecordedAt: at.UTC(), EnteredAt: entered.UTC()})
+	s.Status = SubmissionReturned
+	if i < d.storedSubs && !slices.Contains(d.changedSubs, i) {
+		d.changedSubs = append(d.changedSubs, i)
+	}
+	ev := d.event(EventSubmissionOutcome, at)
+	ev.Version, ev.SubmissionID, ev.Outcome = s.Version, id, string(OutcomeReturned)
 	d.pending = append(d.pending, ev)
 	return nil
 }

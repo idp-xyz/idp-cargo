@@ -143,6 +143,15 @@ func (d Deps) DraftExportDeclaration(ctx context.Context, cmd api.DraftExportDec
 		if err != nil {
 			return Receipt{}, nil, err
 		}
+		if d.Clearances != nil { // a released shipment's case takes no new declaration (V2.150)
+			releases, err := d.Clearances.Releases(txCtx, cmd.TenantID, c.State().ShipmentID)
+			if err != nil {
+				return Receipt{}, nil, err
+			}
+			if _, inForce := cus.ReleaseInForce(releases); inForce {
+				return Receipt{}, nil, cus.ErrCaseReleased
+			}
+		}
 		decl, err := cus.DraftDeclaration(c, cmd.DeclarationID, cus.Compose(f, input(cmd.Data)), cmd.ActorID, cmd.OccurredAt.UTC(), entered)
 		if err != nil {
 			return Receipt{}, nil, err

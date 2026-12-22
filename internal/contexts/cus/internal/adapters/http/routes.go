@@ -19,6 +19,8 @@ type Service interface {
 	api.Queries
 	api.DeclarationCommands
 	api.DeclarationQueries
+	api.ReceiptCommands
+	api.ReceiptQueries
 }
 
 // Kinds maps CUS's error kinds to statuses.
@@ -76,4 +78,19 @@ func Register(r *httpapi.Routes, s Service) {
 		"A version (0: the latest): its content with each value's source, its changes from the one before, a draft's problems"), s.GetDeclarationVersion)
 	httpapi.Query(r, k, read(decl+"/versions/{version}/pdf", "RenderDeclarationVersion", "A version as the declaration data PDF handed to the broker (base64)"),
 		s.RenderDeclarationVersion)
+
+	// V2.150: customs' receipts, their checks and the release evidence
+	const receipt = "/v1/customs-receipts/{receipt_id}"
+	httpapi.Command(r, k, created(cmd("/v1/customs-cases/{case_id}/receipts", "RecordCustomsReceipt", api.ActionRecordCustomsReceipt,
+		"Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before answers its first receipt")),
+		s.RecordCustomsReceipt)
+	httpapi.Query(r, k, read("/v1/customs-cases/{case_id}/receipts", "ListCustomsReceipts",
+		"A case's receipts with their checks, its status as they make it and its release evidence"), s.ListCustomsReceipts)
+	httpapi.Query(r, k, read(receipt, "GetCustomsReceipt", "A receipt with its checks"), s.GetCustomsReceipt)
+	httpapi.Command(r, k, cmd(receipt+"/verification", "VerifyCustomsReceipt", api.ActionVerifyCustomsReceipt,
+		"Verify a receipt: by another person than who recorded it for a release, an inspection, a hold or an official document"), s.VerifyCustomsReceipt)
+	httpapi.Command(r, k, cmd(receipt+"/dispute", "DisputeCustomsReceipt", api.ActionDisputeCustomsReceipt,
+		"Mark a receipt disputed, with the reason: it no longer counts"), s.DisputeCustomsReceipt)
+	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/customs-release", "GetCustomsRelease",
+		"A shipment's customs release evidence: the version in force and every version"), s.GetCustomsRelease)
 }

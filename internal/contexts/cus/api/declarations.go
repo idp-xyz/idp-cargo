@@ -280,8 +280,11 @@ type ExportDeclaration struct {
 	ShipmentID    string
 	Versions      []VersionRow
 	HandOvers     []HandOver
-	CreatedBy     string
-	CreatedAt     time.Time
+	// Filing is what the receipts that count make of its last hand-over neither blocked nor failed (V2.150); Status is
+	// then that filing's (ACCEPTED, RELEASED, CLEARED; REJECTED or WITHDRAWN until a next version is drafted).
+	Filing    *Filing `json:",omitzero"`
+	CreatedBy string
+	CreatedAt time.Time
 }
 
 // Queries of declarations: a declaration; a version (0: the latest) with its changes; a version rendered as the
