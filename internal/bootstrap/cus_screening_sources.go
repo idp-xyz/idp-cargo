@@ -14,7 +14,8 @@ import (
 
 // What CUS screens (V2.155; 验收标准_阶段7_报关与舱单.md 二十一 2): an ORG party as it stands (its legal and English
 // names, its identifiers, its country), each address an order overrides (its name, the party's identifiers, who entered
-// it: the operator who may not release it), and the parties in force with a trading role.
+// it: the operator who may not release it), and the parties in force with a trading role. An order's address is named
+// by the order, the party's role and its slot: "O-1:CONSIGNEE:ADDRESS", ":PICKUP", ":DELIVERY".
 
 // tradingRoles are the roles whose parties are screened: shipper, consignee, customer, notify party, overseas agent.
 var tradingRoles = []string{"SHIPPER", "CONSIGNEE", "CUSTOMER", "NOTIFY_PARTY", orgapi.RoleOverseasAgent}
@@ -56,15 +57,16 @@ func (s *CUSSources) OrderAddressesForScreening(ctx context.Context, tenant, ord
 	}
 	var out []cusapi.ScreeningSubjectFacts
 	for _, p := range o.Parties {
-		for _, a := range []*comapi.FrozenAddress{p.Address, p.Pickup, p.Delivery} {
+		for i, a := range []*comapi.FrozenAddress{p.Address, p.Pickup, p.Delivery} {
 			if a == nil || a.Source != comapi.FromOrder {
 				continue
 			}
+			slot := []string{"ADDRESS", "PICKUP", "DELIVERY"}[i]
 			name := strings.TrimSpace(a.Address.Name)
 			if name == "" {
 				name = p.LegalName
 			}
-			f := cusapi.ScreeningSubjectFacts{Kind: cusapi.SubjectOrderAddress, ID: order + ":" + p.Role, OrderID: order, Operator: a.OverriddenBy,
+			f := cusapi.ScreeningSubjectFacts{Kind: cusapi.SubjectOrderAddress, ID: order + ":" + p.Role + ":" + slot, OrderID: order, Operator: a.OverriddenBy,
 				Name: name, Country: a.Address.CountryCode}
 			if p.LegalName != "" && p.LegalName != name {
 				f.Aliases = append(f.Aliases, p.LegalName)
@@ -74,9 +76,7 @@ func (s *CUSSources) OrderAddressesForScreening(ctx context.Context, tenant, ord
 					f.Identifiers = append(f.Identifiers, i.Value)
 				}
 			}
-			if !slices.ContainsFunc(out, func(x cusapi.ScreeningSubjectFacts) bool { return x.ID == f.ID }) {
-				out = append(out, f)
-			}
+			out = append(out, f)
 		}
 	}
 	return out, nil
