@@ -13,7 +13,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -410,8 +409,7 @@ type Inbound struct {
 	Now    func() time.Time
 	Logger *slog.Logger
 
-	limits   inboundLimits // per connection, charged once its signature holds (五之三 L5, 五之四 1)
-	failures inboundLimits // per remote address, charged by the requests that fail (五之四 1)
+	limits inboundLimits // per connection, charged once its signature holds (五之三 L5, 五之四 1); floods are the entrance's (五之五)
 }
 
 // inboundLimited is a message over its connection's rate.
@@ -994,19 +992,6 @@ func (in *Inbound) GetMessage(ctx context.Context, q GetInboundMessage) (Inbound
 // ServeHTTP is the receiving end, POST /v1/inbound/{connection_id}/messages: no bearer token, the signature instead.
 func (in *Inbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	connection := r.PathValue("connection_id")
-	remote := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(remote); err == nil {
-		remote = host
-	}
-	limited := func(wait time.Duration, detail string) {
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-		httpapi.WriteProblem(w, r, http.StatusTooManyRequests, "RATE_LIMITED", detail)
-	}
-	// an address whose requests keep failing is held off before any reading (五之四 1); signed messages never spend this
-	if wait := in.failures.blocked(remote, in.now(), 10, 100, 10_000); wait > 0 {
-		limited(wait, "too many failed requests from this address: try again after Retry-After seconds")
-		return
-	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		httpapi.WriteProblem(w, r, http.StatusRequestEntityTooLarge, "TOO_LARGE", "a message is 1 MiB at most")
@@ -1015,12 +1000,10 @@ func (in *Inbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out, cause, err := in.Receive(r.Context(), connection, r.Header.Get("X-Cargo-Message-Id"), r.Header.Get("X-Cargo-Timestamp"),
 		r.Header.Get("X-Cargo-Signature"), body)
 	var over inboundLimited
-	if errors.Is(err, errInboundUnauthenticated) || errors.Is(err, errInboundMalformed) {
-		in.failures.charge(remote, in.now(), 10, 100, 10_000)
-	}
 	switch {
 	case errors.As(err, &over):
-		limited(over.wait, "too many messages on this connection: try again after Retry-After seconds")
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(over.wait.Seconds()))))
+		httpapi.WriteProblem(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many messages on this connection: try again after Retry-After seconds")
 	case errors.Is(err, errInboundUnauthenticated):
 		if in.Logger != nil { // V2.167's authentication log: a fixed category, the cause, never the key or the body
 			in.Logger.WarnContext(r.Context(), "authentication failed", "category", "INBOUND_SIGNATURE", "cause", cause, "connection_id", cut(connection, 64),
@@ -1123,25 +1106,6 @@ func (l *inboundLimits) take(key string, now time.Time, rate, burst float64, max
 		return 0
 	}
 	return time.Duration((1 - b.tokens) / rate * float64(time.Second))
-}
-
-// blocked answers how long until the key has a token again, 0 when it has one; it takes none.
-func (l *inboundLimits) blocked(key string, now time.Time, rate, burst float64, max int) time.Duration {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	b := l.bucket(key, now, rate, burst, max)
-	if b.tokens >= 1 {
-		return 0
-	}
-	return time.Duration((1 - b.tokens) / rate * float64(time.Second))
-}
-
-// charge spends a token of the key's, down to none.
-func (l *inboundLimits) charge(key string, now time.Time, rate, burst float64, max int) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	b := l.bucket(key, now, rate, burst, max)
-	b.tokens = math.Max(0, b.tokens-1)
 }
 
 // inboundRoutes are the connections' and the inbound messages' routes (the receiving end is the transport's own).

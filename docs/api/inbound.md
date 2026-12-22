@@ -28,7 +28,7 @@ Answers:
 - `401 UNAUTHENTICATED`: no such connection, a stopped one, a wrong signature or a timestamp out of range. Cargo does not say which. Each refusal is logged with its cause (category `INBOUND_SIGNATURE`).
 - `409 IDEMPOTENCY_CONFLICT`: the message id was taken with another body.
 - `400`: a missing or malformed header. `413`: a body over 1 MiB. `503`: Cargo's evidence store is not configured.
-- `429 RATE_LIMITED`: more than 20 signed messages a second (bursts of 100) on the connection, or an address whose requests keep failing (10 a second, bursts of 100: unsigned, wrongly signed or malformed requests); wait `Retry-After` seconds. Signed messages never spend an address's failures.
+- `429 RATE_LIMITED`: more than 20 signed messages a second (bursts of 100) on the connection; wait `Retry-After` seconds. Only messages whose signature holds count against it. Floods of unsigned requests are for the load balancer or gateway in front of Cargo to limit (`docs/ops/pilot-runbook.md`).
 - `500`: the message was not taken; send it again with the same id.
 
 ## Formats

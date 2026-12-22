@@ -122,10 +122,9 @@ func TestTheInboundConversionKeepsToTheCarrier(t *testing.T) {
 	}
 }
 
-// 五之四 1 (V2.170's recheck, N1): requests that fail spend their address's failure budget, which then holds the address
-// off before any reading; another address is not held; a connection's own budget is charged only once its signature holds
-// (here: never, no request is signed).
-func TestTheReceivingEndsFailureBudget(t *testing.T) {
+// 五之四 1 and 五之五 (V2.170's rechecks): unsigned requests charge no connection's budget, and nothing holds off an
+// address (the entrance limits floods): a hundred failures from one address leave the next request answered as itself.
+func TestTheReceivingEndsLimits(t *testing.T) {
 	in := &Inbound{Now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) }}
 	send := func(remote string) int {
 		r := httptest.NewRequest(http.MethodPost, "/v1/inbound/x/messages", strings.NewReader("{}"))
@@ -135,16 +134,10 @@ func TestTheReceivingEndsFailureBudget(t *testing.T) {
 		in.ServeHTTP(w, r)
 		return w.Code
 	}
-	for i := range 100 {
+	for i := range 101 {
 		if code := send("203.0.113.7"); code != http.StatusUnauthorized {
 			t.Fatalf("request %d: %d", i+1, code)
 		}
-	}
-	if code := send("203.0.113.7"); code != http.StatusTooManyRequests {
-		t.Fatalf("the 101st failing request: %d", code)
-	}
-	if code := send("198.51.100.9"); code != http.StatusUnauthorized {
-		t.Fatalf("another address: %d", code)
 	}
 	if len(in.limits.buckets) != 0 {
 		t.Fatalf("a connection charged by unsigned requests: %v", in.limits.buckets)
