@@ -2,9 +2,11 @@ package fin
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/fin/internal/adapters/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/internal/application"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/internal/domain"
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -228,6 +230,53 @@ func (m *Module) ListCreditorInvoices(ctx context.Context, q api.ListCreditorInv
 		return nil, classify(err)
 	}
 	return out, nil
+}
+
+// ListDisputedCreditorInvoices lists the creditor invoices DISPUTED with a match to a shipment's jobs or a
+// consolidation's pools, with their open disputes and their scopes (V2.164; 十二之二 1).
+func (m *Module) ListDisputedCreditorInvoices(ctx context.Context, q api.ListDisputedCreditorInvoices) ([]api.DisputedInvoice, error) {
+	if (q.ShipmentID == "") == (q.ConsolidationID == "") {
+		return nil, fmt.Errorf("%w: a shipment or a consolidation", api.ErrRejected)
+	}
+	d := m.deps(q.TenantID, "")
+	var out []api.DisputedInvoice
+	err := d.Reader(ctx, func(txCtx context.Context) error {
+		found, err := (postgres.CreditorStore{DB: m.db}).Disputed(txCtx, domain.TenantID(q.TenantID), q.ShipmentID, q.ConsolidationID)
+		for _, x := range found {
+			out = append(out, disputedView(x))
+		}
+		return err
+	})
+	if err != nil {
+		return nil, classify(err)
+	}
+	return out, nil
+}
+
+// GetCreditorInvoiceScopes answers the shipments and consolidations a creditor invoice's matches bear on (V2.164).
+func (m *Module) GetCreditorInvoiceScopes(ctx context.Context, q api.GetCreditorInvoiceScopes) (api.DisputedInvoice, error) {
+	d := m.deps(q.TenantID, "")
+	var out api.DisputedInvoice
+	err := d.Reader(ctx, func(txCtx context.Context) error {
+		x, found, err := (postgres.CreditorStore{DB: m.db}).Scopes(txCtx, domain.TenantID(q.TenantID), q.InvoiceID)
+		if err == nil && !found {
+			return fmt.Errorf("%w: creditor invoice %s", api.ErrNotFound, q.InvoiceID)
+		}
+		out = disputedView(x)
+		return err
+	})
+	if err != nil {
+		return api.DisputedInvoice{}, classify(err)
+	}
+	return out, nil
+}
+
+func disputedView(x postgres.DisputedInvoice) api.DisputedInvoice {
+	out := api.DisputedInvoice{InvoiceID: x.InvoiceID, Shipments: x.Shipments, Consolidations: x.Consolidations}
+	for _, d := range x.Disputes {
+		out.OpenDisputes = append(out.OpenDisputes, api.OpenDispute{DisputeNo: d.No, At: d.At})
+	}
+	return out
 }
 
 func (m *Module) ListOpenAccruals(ctx context.Context, q api.ListOpenAccruals) ([]api.OpenAccrual, error) {

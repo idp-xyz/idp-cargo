@@ -26,6 +26,7 @@ const (
 	CaseDeclarationRejected = "DECLARATION_REJECTED"
 	CaseManifestReturned    = "MANIFEST_RETURNED"
 	CaseManifestDeadline    = "MANIFEST_DEADLINE"
+	CaseCostDispute         = "COST_DISPUTE" // V2.164
 
 	SeverityLow    = "LOW"
 	SeverityMedium = "MEDIUM"
@@ -50,6 +51,9 @@ var (
 	ErrInvalidCase = errors.New("evt: EVT_CASE_INVALID: invalid exception case")
 	ErrCaseClosed  = errors.New("evt: EVT_CASE_CLOSED: the case is resolved or cancelled")
 	ErrCaseChange  = errors.New("evt: EVT_CASE_CHANGE_REFUSED: the change does not follow the case's rules")
+	// ErrCasePlatformOnly refuses cancelling by hand a case only its source ends (V2.164: a cost dispute, which ends when
+	// FIN records the dispute resolved or the invoice cancelled).
+	ErrCasePlatformOnly = errors.New("evt: EVT_CASE_PLATFORM_ONLY: the case ends when its source says so and is not cancelled by hand")
 )
 
 // severityRank orders severities; an unknown one is 0.
@@ -268,7 +272,7 @@ func Open(tenant string, o Opening, by string, at time.Time) (Case, error) {
 	case !identifier(tenant) || strings.TrimSpace(o.Key) == "" || utf8.RuneCountInString(o.Key) > 400:
 		return Case{}, fmt.Errorf("%w: tenant and trigger key", ErrInvalidCase)
 	case !slices.Contains([]string{CaseOffload, CaseCapacityChange, CaseEvidenceConflict, CaseDeadline, CaseOverdue, CaseBookingUnanswered,
-		CaseCustomsHold, CaseDeclarationRejected, CaseManifestReturned, CaseManifestDeadline}, o.Kind):
+		CaseCustomsHold, CaseDeclarationRejected, CaseManifestReturned, CaseManifestDeadline, CaseCostDispute}, o.Kind):
 		return Case{}, fmt.Errorf("%w: kind %q", ErrInvalidCase, o.Kind)
 	case o.SubjectKind != SubjectShipment && o.SubjectKind != SubjectConsolidation || !identifier(o.SubjectID):
 		return Case{}, fmt.Errorf("%w: subject", ErrInvalidCase)

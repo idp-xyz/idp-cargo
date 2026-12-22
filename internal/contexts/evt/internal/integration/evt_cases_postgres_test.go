@@ -697,3 +697,55 @@ func TestTheDocumentationStaffHandleTheirOwnCases(t *testing.T) {
 		t.Fatalf("an unknown case: %v", err)
 	}
 }
+
+// 验收标准_阶段8 十二 (V2.164): a cost dispute is the finance team's case, opened and ended by the platform's refresh
+// alone: cancelling it by hand is refused; the dispute resolved (its trigger gone), the case is resolved. The shipment's
+// timeline has CHARGES_SETTLED in the finance group, achieved by FIN's fact.
+func TestACostDisputeEndsOnlyFromFIN(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	dispute := api.Trigger{Key: "FIN:CI-1:DISPUTE:1", Kind: api.CaseCostDispute, Severity: api.SeverityMedium, Role: "finance", SubjectKind: api.SubjectShipment,
+		SubjectID: "SH-1", Why: "supplier trucker's invoice TR-1 (CI-1) is disputed: wrong rate", Since: f.hours(20), Where: "GET /v1/fin/creditor-invoices/CI-1",
+		Active: true}
+	r := f.reconcile(t, api.SubjectShipment, "SH-1", dispute)
+	if len(r.Opened) != 1 {
+		t.Fatalf("opened: %+v", r)
+	}
+	k := f.caseOf(t, r.Opened[0])
+	if k.Kind != api.CaseCostDispute || k.Role != "finance" || k.Severity != api.SeverityMedium {
+		t.Fatalf("the case: %+v", k)
+	}
+	_, err := f.module.CancelCase(ctx, api.CancelCase{CommandID: "cancel-dispute", TenantID: f.tenant, ActorID: "otto", CaseID: k.CaseID,
+		ExpectedRevision: int64(k.Revision), Reason: "raised in error", OccurredAt: f.hours(22)})
+	if !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "EVT_CASE_PLATFORM_ONLY") {
+		t.Fatalf("a cost dispute cancelled by hand: %v", err)
+	}
+	if _, err = f.module.NoteCase(ctx, api.NoteCase{CommandID: "note-dispute", TenantID: f.tenant, ActorID: "otto", CaseID: k.CaseID,
+		ExpectedRevision: int64(k.Revision), Note: "asked the trucker for the rate sheet", OccurredAt: f.hours(22)}); err != nil {
+		t.Fatalf("a note: %v", err)
+	}
+	if r = f.reconcile(t, api.SubjectShipment, "SH-1"); len(r.Resolved) != 1 {
+		t.Fatalf("the dispute resolved in FIN: %+v", r)
+	}
+	if k = f.caseOf(t, k.CaseID); k.Status != api.CaseResolved || !strings.Contains(k.Events[len(k.Events)-1].Reason, "dispute resolved") {
+		t.Fatalf("resolved: %+v", k)
+	}
+
+	s := f.src.shipments["SH-1"]
+	s.Facts = append(s.Facts, api.Fact{Code: api.ChargesSettled, Classifier: api.Actual, At: f.hours(23), Source: "FIN", Reference: "freight jobs JOB-1 closed",
+		RecordedAt: f.hours(23)})
+	f.src.shipments["SH-1"] = s
+	v, err := f.module.GetShipmentMilestones(ctx, api.GetShipmentMilestones{TenantID: f.tenant, ShipmentID: "SH-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range v.Milestones {
+		if m.Code == api.ChargesSettled {
+			found = m.Group == api.GroupFinance && m.Status == api.StatusAchieved
+		}
+	}
+	if !found {
+		t.Fatalf("the finance step: %+v", v.Milestones)
+	}
+}

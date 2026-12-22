@@ -446,4 +446,24 @@ type (
 		AwaitingApproval bool
 	}
 	ListOpenAccruals struct{ TenantID, LegalEntityID, CreditorPartyID string }
+	// ListDisputedCreditorInvoices (V2.164) lists the creditor invoices DISPUTED with a match to the cost sides of a
+	// shipment's jobs, or to the cost lines of a consolidation's pools (one of the two): the cost dispute cases.
+	ListDisputedCreditorInvoices struct{ TenantID, ShipmentID, ConsolidationID string }
+	// GetCreditorInvoiceScopes (V2.164) asks for the shipments and consolidations an invoice's matches bear on.
+	GetCreditorInvoiceScopes struct{ TenantID, InvoiceID string }
 )
+
+// DisputedInvoice is a creditor invoice's open disputes and the scopes its matches bear on: the shipments of the jobs and
+// the consolidations of the pools it is matched to, in order (V2.164; 验收标准_阶段8 十二之二 1).
+type DisputedInvoice struct {
+	InvoiceID      string
+	OpenDisputes   []OpenDispute
+	Shipments      []string
+	Consolidations []string
+}
+
+// OpenDispute is a dispute not resolved, by its number, since when.
+type OpenDispute struct {
+	DisputeNo int
+	At        time.Time
+}

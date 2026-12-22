@@ -189,6 +189,85 @@ func (s CreditorStore) List(ctx context.Context, tenant fin.TenantID, legalEntit
 	return out, revisions, rows.Err()
 }
 
+// DisputedInvoice is a creditor invoice in dispute, with its open disputes and the shipments of the jobs and the
+// consolidations of the pools its matches name (V2.164, 十二之二 1).
+type DisputedInvoice struct {
+	InvoiceID      string
+	Disputes       []fin.Dispute
+	Shipments      []string
+	Consolidations []string
+}
+
+const disputedScopes = `SELECT i.invoice_id,
+    coalesce((SELECT json_agg(json_build_object('no', d.dispute_no, 'at', d.disputed_at) ORDER BY d.dispute_no) FROM cargo_fin.creditor_invoice_dispute d
+      WHERE d.tenant_id=i.tenant_id AND d.invoice_id=i.invoice_id AND d.resolved_at IS NULL), '[]'),
+    coalesce((SELECT array_agg(DISTINCT j.shipment_id ORDER BY j.shipment_id) FROM cargo_fin.creditor_invoice_match m JOIN cargo_fin.freight_job j
+      ON j.tenant_id=m.tenant_id AND j.job_id=m.job_id WHERE m.tenant_id=i.tenant_id AND m.invoice_id=i.invoice_id AND m.target_kind='JOB_COST'), '{}'),
+    coalesce((SELECT array_agg(DISTINCT p.consolidation_id ORDER BY p.consolidation_id) FROM cargo_fin.creditor_invoice_match m JOIN cargo_fin.consol_cost_pool p
+      ON p.tenant_id=m.tenant_id AND p.pool_id=m.pool_id WHERE m.tenant_id=i.tenant_id AND m.invoice_id=i.invoice_id AND m.target_kind='POOL_COST'), '{}')
+  FROM cargo_fin.creditor_invoice i`
+
+// Disputed lists the creditor invoices DISPUTED with a match to the cost sides of a shipment's jobs, or to the cost
+// lines of a consolidation's pools (V2.164: the cost dispute cases), with their scopes; by the partial index of
+// fin/000032.
+func (s CreditorStore) Disputed(ctx context.Context, tenant fin.TenantID, shipment, consolidation string) ([]DisputedInvoice, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, disputedScopes+` WHERE i.tenant_id=$1 AND i.state='DISPUTED' AND EXISTS (SELECT 1 FROM cargo_fin.creditor_invoice_match m
+        WHERE m.tenant_id=i.tenant_id AND m.invoice_id=i.invoice_id AND (
+          m.target_kind='JOB_COST' AND m.job_id IN (SELECT j.job_id FROM cargo_fin.freight_job j WHERE j.tenant_id=i.tenant_id AND j.shipment_id=$2)
+          OR m.target_kind='POOL_COST' AND m.pool_id IN (SELECT p.pool_id FROM cargo_fin.consol_cost_pool p WHERE p.tenant_id=i.tenant_id
+            AND p.consolidation_id=$3)))
+      ORDER BY i.invoice_id`, string(tenant), shipment, consolidation)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []DisputedInvoice
+	for rows.Next() {
+		d, err := scanDisputed(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// Scopes answers an invoice's scopes (its jobs' shipments, its pools' consolidations); found false when there is none.
+func (s CreditorStore) Scopes(ctx context.Context, tenant fin.TenantID, invoice string) (DisputedInvoice, bool, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return DisputedInvoice{}, false, err
+	}
+	d, err := scanDisputed(q.QueryRow(ctx, disputedScopes+` WHERE i.tenant_id=$1 AND i.invoice_id=$2`, string(tenant), invoice))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DisputedInvoice{}, false, nil
+	}
+	return d, err == nil, err
+}
+
+func scanDisputed(row pgx.Row) (DisputedInvoice, error) {
+	var d DisputedInvoice
+	var disputes []byte
+	if err := row.Scan(&d.InvoiceID, &disputes, &d.Shipments, &d.Consolidations); err != nil {
+		return DisputedInvoice{}, err
+	}
+	var ds []struct {
+		No int       `json:"no"`
+		At time.Time `json:"at"`
+	}
+	if err := json.Unmarshal(disputes, &ds); err != nil {
+		return DisputedInvoice{}, err
+	}
+	for _, x := range ds {
+		d.Disputes = append(d.Disputes, fin.Dispute{No: x.No, At: x.At.UTC()})
+	}
+	return d, nil
+}
+
 func (s CreditorStore) Insert(ctx context.Context, c *fin.CreditorInvoice) (int64, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {

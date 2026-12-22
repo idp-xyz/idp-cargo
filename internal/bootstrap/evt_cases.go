@@ -180,8 +180,11 @@ func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipme
 	cfg evtSettings, kinds []string, read *houseView) (evtapi.Reconciled, error) {
 	if read == nil {
 		view, where, ok, err := x.view(ctx, tenant, evtapi.SubjectShipment, shipment)
-		if err != nil || !ok {
+		if err != nil {
 			return evtapi.Reconciled{}, err
+		}
+		if !ok { // no timeline template (ROAD, RAIL): its cost disputes still (V2.164, 十二之二 3)
+			return x.disputesOnly(ctx, tenant, actor, evtapi.WatchedSubject{Kind: evtapi.SubjectShipment, ID: shipment}, nil, at) // what it did (N2)
 		}
 		read = &houseView{view, where}
 	}
@@ -193,6 +196,11 @@ func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipme
 		return evtapi.Reconciled{}, err
 	}
 	triggers = append(triggers, customs.triggers()...)
+	disputes, err := x.sources.disputeTriggers(ctx, tenant, evtapi.SubjectShipment, shipment, nil) // V2.164: its jobs' cost disputes
+	if err != nil {
+		return evtapi.Reconciled{}, err
+	}
+	triggers = append(triggers, disputes...)
 	manifests, err := x.sources.manifestsOf(ctx, tenant, shipment) // V2.153: the house's house manifest cases
 	if err != nil {
 		return evtapi.Reconciled{}, err
@@ -306,6 +314,11 @@ func (x *ExceptionCases) consolidationTriggers(ctx context.Context, tenant, id s
 		}
 		out = append(out, unansweredTriggers(id, awaiting, c.members, cfg, at)...)
 	}
+	disputes, err := x.sources.disputeTriggers(ctx, tenant, evtapi.SubjectConsolidation, id, c.members) // V2.164: its pools' cost disputes
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	out = append(out, disputes...)
 	if viewFailed != nil {
 		return out, c.members, houses, errNoCutOffs
 	}
@@ -363,7 +376,11 @@ func (x *ExceptionCases) CloseCancelled(ctx context.Context, tenant, actor strin
 		return err
 	}
 	_, err := x.evt.ReconcileCases(ctx, evtapi.ReconcileCases{TenantID: tenant, ActorID: actor, ScopeKind: s.Kind, ScopeID: s.ID, OccurredAt: at,
-		CloseReason: "the " + strings.ToLower(s.Kind) + " was cancelled"})
+		CloseReason: "the " + strings.ToLower(s.Kind) + " was cancelled", Kinds: without(allKinds, evtapi.CaseCostDispute)})
+	if err != nil {
+		return err
+	}
+	_, err = x.disputesOnly(ctx, tenant, actor, s, nil, at) // V2.164, 十二之二 2: FIN alone ends a dispute
 	return err
 }
 
@@ -375,7 +392,8 @@ type houseView struct {
 
 // allKinds are every kind of case; without leaves one out.
 var allKinds = []string{evtapi.CaseOffload, evtapi.CaseCapacityChange, evtapi.CaseEvidenceConflict, evtapi.CaseDeadline, evtapi.CaseOverdue,
-	evtapi.CaseBookingUnanswered, evtapi.CaseCustomsHold, evtapi.CaseDeclarationRejected, evtapi.CaseManifestReturned, evtapi.CaseManifestDeadline}
+	evtapi.CaseBookingUnanswered, evtapi.CaseCustomsHold, evtapi.CaseDeclarationRejected, evtapi.CaseManifestReturned, evtapi.CaseManifestDeadline,
+	evtapi.CaseCostDispute}
 
 func without(kinds []string, kind string) []string {
 	return slices.DeleteFunc(slices.Clone(kinds), func(k string) bool { return k == kind })
@@ -387,7 +405,7 @@ func without(kinds []string, kind string) []string {
 func (x *ExceptionCases) timeChecks(ctx context.Context, tenant, actor string, at time.Time) (evtSettings, []string, error) {
 	if at.Before(x.now().Add(-kernel.DefaultRecordWindow.Skew)) {
 		return evtSettings{}, []string{evtapi.CaseOffload, evtapi.CaseCapacityChange, evtapi.CaseEvidenceConflict, evtapi.CaseCustomsHold,
-			evtapi.CaseDeclarationRejected, evtapi.CaseManifestReturned}, nil
+			evtapi.CaseDeclarationRejected, evtapi.CaseManifestReturned, evtapi.CaseCostDispute}, nil
 	}
 	cfg, err := x.settingsAt(ctx, tenant, actor, at)
 	return cfg, nil, err

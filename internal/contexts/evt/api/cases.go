@@ -30,6 +30,9 @@ const (
 	// V2.153, house manifests: a hand-over customs returned (MEDIUM); the time limit near (MEDIUM) or passed (HIGH)
 	CaseManifestReturned = "MANIFEST_RETURNED"
 	CaseManifestDeadline = "MANIFEST_DEADLINE"
+	// V2.164 (验收标准_阶段8 十二 1): a supplier's invoice matched to a shipment's or a consolidation's costs in dispute
+	// (MEDIUM), the finance team's; it ends only when FIN records the dispute resolved or the invoice cancelled
+	CaseCostDispute = "COST_DISPUTE"
 )
 
 // Severities, fixed by kind (the twenty-eighth decision, 4): an offload is HIGH; a capacity change MEDIUM, HIGH when a

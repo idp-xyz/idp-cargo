@@ -436,6 +436,7 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	if err != nil {
 		return contexts{}, err
 	}
+	sources.WithFIN(fin) // FIN's charges settled and cost disputes (V2.164)
 	evt, err := p.EVT(sources, permissions{})
 	if err != nil {
 		return contexts{}, err

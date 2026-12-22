@@ -135,6 +135,7 @@ type EVTSources struct {
 	sea  EVTSourcesSEA
 	doc  EVTSourcesDOC
 	cus  EVTSourcesCUS
+	fin  EVTSourcesFIN // V2.164; nil: no finance step or cost dispute
 }
 
 var _ evtapi.Sources = (*EVTSources)(nil)
@@ -239,6 +240,11 @@ func (s *EVTSources) ShipmentFacts(ctx context.Context, tenant, id string) (evta
 		return evtapi.ShipmentFacts{}, err
 	}
 	out.Facts = append(out.Facts, manifests.facts()...)
+	settled, err := s.settledFacts(ctx, tenant, id) // V2.164: its charges settled
+	if err != nil {
+		return evtapi.ShipmentFacts{}, err
+	}
+	out.Facts = append(out.Facts, settled...)
 	lots, err := s.phy.ListShipmentCargoLots(ctx, phyapi.ListShipmentCargoLots{TenantID: tenant, ShipmentID: id})
 	if err != nil {
 		return evtapi.ShipmentFacts{}, err
