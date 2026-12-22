@@ -323,6 +323,10 @@ func (permissions) AuthorizeFinAction(ctx context.Context, tenant, actor, action
 		}
 		return identity.AuthorizeNamed(ctx, "fin", tenant, actor, action)
 	}
+	if action == finapi.ActionChangeRevenueRecognition || action == finapi.ActionReopenFreightJob || action == finapi.ActionRecordRevenueRecognition {
+		// V2.162 (验收标准_阶段8 十): the finance manager's changes, and the departure's date the worker records; by name
+		return identity.AuthorizeNamed(ctx, "fin", tenant, actor, action)
+	}
 	if action == finapi.ActionConfigureSettings || action == finapi.ActionApproveSettings || action == finapi.ActionReviewAfterTheFact ||
 		action == finapi.ActionReviewSettingsExceptions || action == finapi.ActionApproveOwnCostVariance { // approving one's own variance (since V2.108)
 		return identity.AuthorizeNamed(ctx, "fin", tenant, actor, action)

@@ -83,6 +83,7 @@ func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m
 
 var (
 	_ api.Commands            = (*Module)(nil)
+	_ api.RevenueRecognitions = (*Module)(nil)
 	_ api.Queries             = (*Module)(nil)
 	_ api.CreditStatusQueries = (*Module)(nil)
 )
@@ -208,6 +209,52 @@ func (m *Module) ReviseChargeSide(ctx context.Context, cmd api.ReviseChargeSide)
 
 func (m *Module) CancelFreightJob(ctx context.Context, cmd api.CancelFreightJob) (api.Receipt, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).CancelJob(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionCancelFreightJob, cmd.JobID,
+		cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.Reason)
+	return receipt(r, err)
+}
+
+// RecordRevenueRecognition is the platform's (V2.162): the departure's date.
+func (m *Module) RecordRevenueRecognition(ctx context.Context, cmd api.RecordRevenueRecognition) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).RecordRecognition(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
+		api.ActionRecordRevenueRecognition, cmd.JobID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.RecognizedOn, domain.RecognitionDeparture, "")
+	return receipt(r, err)
+}
+
+// ListJobsAwaitingRecognition is the platform's (V2.162).
+func (m *Module) ListJobsAwaitingRecognition(ctx context.Context, q api.ListJobsAwaitingRecognition) ([]api.JobAwaitingRecognition, error) {
+	limit := q.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	var found []postgres.AwaitingRecognition
+	err := (bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}).WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		found, err = postgres.JobStore{DB: m.db}.AwaitingRecognition(txCtx, domain.TenantID(q.TenantID), q.After, limit)
+		return err
+	})
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.JobAwaitingRecognition, 0, len(found))
+	for _, a := range found {
+		out = append(out, api.JobAwaitingRecognition{JobID: a.JobID, ShipmentID: a.ShipmentID, LegalEntityID: a.LegalEntityID, Kind: a.Kind, Revision: a.Revision})
+	}
+	return out, nil
+}
+
+func (m *Module) ChangeRevenueRecognition(ctx context.Context, cmd api.ChangeRevenueRecognition) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).RecordRecognition(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
+		api.ActionChangeRevenueRecognition, cmd.JobID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.RecognizedOn, domain.RecognitionManual, cmd.Reason)
+	return receipt(r, err)
+}
+
+func (m *Module) CloseFreightJob(ctx context.Context, cmd api.CloseFreightJob) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).CloseJob(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionCloseFreightJob, cmd.JobID,
+		cmd.ExpectedRevision, cmd.OccurredAt, cmd))
+	return receipt(r, err)
+}
+
+func (m *Module) ReopenFreightJob(ctx context.Context, cmd api.ReopenFreightJob) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).ReopenJob(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReopenFreightJob, cmd.JobID,
 		cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.Reason)
 	return receipt(r, err)
 }

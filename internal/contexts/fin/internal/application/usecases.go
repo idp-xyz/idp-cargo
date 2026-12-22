@@ -813,3 +813,37 @@ func (d Deps) Reader(ctx context.Context, fn func(context.Context) error) error 
 	}
 	return d.read(ctx, fn)
 }
+
+// RecordRecognition records a job's revenue recognition date (V2.162; 验收标准_阶段8 十 1): the departure's, which the
+// platform's worker records once, or a manual change with its reason.
+func (d Deps) RecordRecognition(ctx context.Context, c Command, on, source, reason string) (Receipt, error) {
+	return d.change(ctx, c, nil, func(_ context.Context, j *fin.FreightJob, _ *fin.FinancePolicy) (Receipt, error) {
+		return Receipt{}, j.RecordRecognition(on, source, reason, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
+// CloseJob closes a job once it is closable (十 2): its pools are read under the job's lock.
+func (d Deps) CloseJob(ctx context.Context, c Command) (Receipt, error) {
+	return d.change(ctx, c, nil, func(txCtx context.Context, j *fin.FreightJob, _ *fin.FinancePolicy) (Receipt, error) {
+		var open []string
+		if d.Pools != nil {
+			held, err := d.Pools.HoldingsOfJob(txCtx, c.Scope.TenantID, c.Subject)
+			if err != nil {
+				return Receipt{}, err
+			}
+			for _, h := range held {
+				if !h.Closed && !slices.Contains(open, h.PoolID) {
+					open = append(open, h.PoolID)
+				}
+			}
+		}
+		return Receipt{}, j.Close(open, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
+// ReopenJob reopens a closed job with a reason (十 3).
+func (d Deps) ReopenJob(ctx context.Context, c Command, reason string) (Receipt, error) {
+	return d.change(ctx, c, nil, func(_ context.Context, j *fin.FreightJob, _ *fin.FinancePolicy) (Receipt, error) {
+		return Receipt{}, j.Reopen(reason, c.Scope.ActorID, c.OccurredAt)
+	})
+}

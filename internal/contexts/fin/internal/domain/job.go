@@ -1,8 +1,10 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -19,6 +21,7 @@ const (
 const (
 	JobOpen      = "OPEN"
 	JobCancelled = "CANCELLED"
+	JobClosed    = "CLOSED" // V2.162: settled; changed only after reopening
 )
 
 // Sides, sources and side statuses: a sell side is an estimate not yet invoiced (ESTIMATED, WIP) or on an issued
@@ -125,7 +128,44 @@ type JobState struct {
 	Bases              []Basis
 	Lines              []ChargeLine
 	Notes              []Note
+	// V2.162: the revenue recognition dates and the closures, in order
+	Recognitions []Recognition
+	Closures     []Closure
 }
+
+// Recognition is a job's revenue recognition date (V2.162; 验收标准_阶段8 十 1): the departure's, which the worker records
+// once, or the finance manager's change with its reason. The latest counts.
+type Recognition struct {
+	No        int
+	On        string // a date, YYYY-MM-DD
+	Source    string
+	Reason    string
+	By        string
+	At        time.Time
+	EnteredAt time.Time
+}
+
+// The sources of a recognition date.
+const (
+	RecognitionDeparture = "DEPARTURE"
+	RecognitionManual    = "MANUAL"
+)
+
+// Closure is a job's closing or reopening (V2.162; 十 2, 3), CLOSE and REOPEN in turn.
+type Closure struct {
+	No        int
+	Kind      string
+	Reason    string
+	By        string
+	At        time.Time
+	EnteredAt time.Time
+}
+
+// The kinds of a closure.
+const (
+	ClosureClose  = "CLOSE"
+	ClosureReopen = "REOPEN"
+)
 
 // FreightJob is the aggregate root of a house shipment's economics under one legal entity and book (UL-02,
 // UL-08, OD-1 A): estimated charges and the debit and credit notes billing them (issued through the job, as they
@@ -140,8 +180,9 @@ type FreightJob struct {
 
 // stored counts what the database holds of a loaded job: bases, lines, side versions per line and notes.
 type stored struct {
-	bases, lines, notes int
-	sell, cost          map[int]int
+	bases, lines, notes    int
+	recognitions, closures int
+	sell, cost             map[int]int
 }
 
 const (
@@ -149,6 +190,9 @@ const (
 	eventLineRecorded = "ChargeLineRecorded.v1"
 	eventSideRevised  = "ChargeSideRevised.v1"
 	eventJobCancelled = "FreightJobCancelled.v1"
+	eventRecognition  = "RevenueRecognitionRecorded.v1" // V2.162
+	eventJobClosed    = "FreightJobClosed.v1"
+	eventJobReopened  = "FreightJobReopened.v1"
 	eventBasisApplied = "PricingBasisApplied.v1"
 )
 
@@ -204,6 +248,12 @@ func (j *FreightJob) CostStatus(lineNo int) string {
 
 func (j *FreightJob) lastChange() time.Time {
 	last := j.state.OpenedAt
+	for _, r := range j.state.Recognitions {
+		last = later(last, r.At)
+	}
+	for _, c := range j.state.Closures {
+		last = later(last, c.At)
+	}
 	for _, b := range j.state.Bases {
 		last = later(last, b.At)
 	}
@@ -651,6 +701,16 @@ func (j *FreightJob) Stamp(entered time.Time) {
 			st.Bases[i].EnteredAt = e
 		}
 	}
+	for i := range st.Recognitions { // V2.162
+		if st.Recognitions[i].EnteredAt.IsZero() {
+			st.Recognitions[i].EnteredAt = e
+		}
+	}
+	for i := range st.Closures {
+		if st.Closures[i].EnteredAt.IsZero() {
+			st.Closures[i].EnteredAt = e
+		}
+	}
 	for i := range st.Lines {
 		l := &st.Lines[i]
 		if l.EnteredAt.IsZero() {
@@ -679,7 +739,19 @@ func RestoreJob(st JobState) (*FreightJob, error) {
 	st.Bases = append([]Basis(nil), st.Bases...)
 	st.Lines = slices.Clone(st.Lines)
 	st.Notes = slices.Clone(st.Notes)
-	s := stored{bases: len(st.Bases), lines: len(st.Lines), notes: len(st.Notes), sell: map[int]int{}, cost: map[int]int{}}
+	st.Recognitions, st.Closures = slices.Clone(st.Recognitions), slices.Clone(st.Closures)
+	s := stored{bases: len(st.Bases), lines: len(st.Lines), notes: len(st.Notes), recognitions: len(st.Recognitions), closures: len(st.Closures),
+		sell: map[int]int{}, cost: map[int]int{}}
+	for i, r := range st.Recognitions {
+		if r.No != i+1 {
+			return nil, fmt.Errorf("%w: recognition %d stored as %d", ErrInvalid, i+1, r.No)
+		}
+	}
+	for i, c := range st.Closures {
+		if c.No != i+1 {
+			return nil, fmt.Errorf("%w: closure %d stored as %d", ErrInvalid, i+1, c.No)
+		}
+	}
 	notes := map[string]*Note{}
 	for i := range st.Notes {
 		n := &st.Notes[i]
@@ -754,6 +826,11 @@ func (j *FreightJob) AddedNotes() (notes []Note, cancelled []Note) {
 }
 
 // Added returns what was written since the job was loaded: bases, new lines and new side versions (of any line).
+// AddedHistory returns the recognition dates and closures recorded since the job was loaded (V2.162).
+func (j *FreightJob) AddedHistory() ([]Recognition, []Closure) {
+	return j.state.Recognitions[j.stored.recognitions:], j.state.Closures[j.stored.closures:]
+}
+
 func (j *FreightJob) Added() (bases []Basis, lines []ChargeLine, sides []SideVersion, lineOf []int) {
 	st := j.State()
 	bases = st.Bases[j.stored.bases:]
@@ -778,4 +855,100 @@ func (j *FreightJob) Acknowledge() {
 	for _, l := range j.state.Lines {
 		j.stored.sell[l.No], j.stored.cost[l.No] = len(l.Sell), len(l.Cost)
 	}
+}
+
+// ErrNotClosable refuses closing a job that does not meet the conditions (V2.162; 十 2).
+var ErrNotClosable = errors.New("fin: FIN_JOB_NOT_CLOSABLE: a job is closed with its revenue recognition date, every sell side invoiced, every cost side matched or released and its pools closed")
+
+// Recognition answers the job's latest revenue recognition date (V2.162).
+func (j *FreightJob) Recognition() (Recognition, bool) {
+	if n := len(j.state.Recognitions); n > 0 {
+		return j.state.Recognitions[n-1], true
+	}
+	return Recognition{}, false
+}
+
+// RecordRecognition records an OPEN job's revenue recognition date (V2.162; 十 1): the departure's only as the first,
+// a manual change with its reason and a date that changes.
+func (j *FreightJob) RecordRecognition(on, source, reason, by string, at time.Time) error {
+	if err := j.open(by, at); err != nil {
+		return err
+	}
+	if _, err := time.Parse(time.DateOnly, on); err != nil {
+		return fmt.Errorf("%w: the recognition date %q", ErrInvalid, on)
+	}
+	latest, recorded := j.Recognition()
+	switch source {
+	case RecognitionDeparture:
+		if recorded {
+			return fmt.Errorf("%w: the job's recognition date is recorded already (%s)", ErrInvalidTransition, latest.On)
+		}
+		reason = ""
+	case RecognitionManual:
+		if !text(reason) {
+			return fmt.Errorf("%w: a recognition date changed by hand needs a reason", ErrInvalid)
+		}
+		if recorded && latest.On == on {
+			return fmt.Errorf("%w: the recognition date is %s already", ErrInvalid, on)
+		}
+	default:
+		return fmt.Errorf("%w: a recognition date is the departure's or MANUAL", ErrInvalid)
+	}
+	j.state.Recognitions = append(j.state.Recognitions, Recognition{No: len(j.state.Recognitions) + 1, On: on, Source: source, Reason: reason, By: by,
+		At: at.UTC()})
+	j.record(eventRecognition, at, len(j.state.Recognitions))
+	return nil
+}
+
+// Closable answers what keeps an OPEN job from closing (V2.162; 十 2): its recognition date, the sell sides not
+// invoiced, the cost sides neither matched nor released, and the open pools the caller names.
+func (j *FreightJob) Closable(openPools []string) []string {
+	var why []string
+	if _, ok := j.Recognition(); !ok {
+		why = append(why, "no revenue recognition date")
+	}
+	for _, l := range j.state.Lines {
+		if n := len(l.Sell); n > 0 && l.Sell[n-1].Status != StatusInvoiced {
+			why = append(why, fmt.Sprintf("line %d's sell side not invoiced", l.No))
+		}
+		if status := j.CostStatus(l.No); status != "" && status != StatusMatched && status != StatusReleased {
+			why = append(why, fmt.Sprintf("line %d's cost side %s", l.No, status))
+		}
+	}
+	for _, p := range openPools {
+		why = append(why, "pool "+p+" open")
+	}
+	return why
+}
+
+// Close closes an OPEN job that is closable (V2.162; 十 2).
+func (j *FreightJob) Close(openPools []string, by string, at time.Time) error {
+	if err := j.open(by, at); err != nil {
+		return err
+	}
+	if why := j.Closable(openPools); len(why) > 0 {
+		return fmt.Errorf("%w: %s", ErrNotClosable, strings.Join(why, "; "))
+	}
+	j.state.State = JobClosed
+	j.state.Closures = append(j.state.Closures, Closure{No: len(j.state.Closures) + 1, Kind: ClosureClose, By: by, At: at.UTC()})
+	j.record(eventJobClosed, at, len(j.state.Closures))
+	return nil
+}
+
+// Reopen reopens a CLOSED job with a reason (V2.162; 十 3).
+func (j *FreightJob) Reopen(reason, by string, at time.Time) error {
+	switch {
+	case j.state.State != JobClosed:
+		return fmt.Errorf("%w: the job is %s", ErrInvalidTransition, j.state.State)
+	case !text(reason):
+		return fmt.Errorf("%w: a reopening needs a reason", ErrInvalid)
+	case blank(by) || at.IsZero():
+		return fmt.Errorf("%w: a change names its author and time", ErrInvalid)
+	case at.Before(j.lastChange()):
+		return fmt.Errorf("%w: business time %s before the job's last change", ErrInvalid, at.UTC().Format(time.RFC3339))
+	}
+	j.state.State = JobOpen
+	j.state.Closures = append(j.state.Closures, Closure{No: len(j.state.Closures) + 1, Kind: ClosureReopen, Reason: reason, By: by, At: at.UTC()})
+	j.record(eventJobReopened, at, len(j.state.Closures))
+	return nil
 }

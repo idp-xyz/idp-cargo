@@ -80,6 +80,12 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, cmd(job+"/charge-lines/{line_no}/revise", "ReviseChargeSide", "Revise a side of a line, with a reason"), s.ReviseChargeSide)
 	httpapi.Command(r, k, cmd(job+"/charge-lines/{line_no}/release-accrual", "ReleaseJobAccrual", "Release a cost line's accrual no invoice will match"), s.ReleaseJobAccrual)
 	httpapi.Command(r, k, cmd(job+"/cancel", "CancelFreightJob", "Cancel the job"), s.CancelFreightJob)
+	// V2.162: the recognition date changed by hand and the reopening, the finance manager's by name; the close
+	named := func(o httpapi.Op) httpapi.Op { o.Named = true; return o }
+	httpapi.Command(r, k, named(cmd(job+"/revenue-recognition", "ChangeRevenueRecognition", "Change the revenue recognition date, with a reason")),
+		s.ChangeRevenueRecognition)
+	httpapi.Command(r, k, cmd(job+"/close", "CloseFreightJob", "Close the job: recognized, invoiced, costs settled, pools closed"), s.CloseFreightJob)
+	httpapi.Command(r, k, named(cmd(job+"/reopen", "ReopenFreightJob", "Reopen the closed job, with a reason")), s.ReopenFreightJob)
 	httpapi.Command(r, k, cmd(job+"/debit-notes", "IssueDebitNote", "Issue a debit note on the house's bill"), s.IssueDebitNote)
 	httpapi.Command(r, k, cmd(job+"/credit-notes", "IssueCreditNote", "Issue a credit note against a debit note"), s.IssueCreditNote)
 	httpapi.Query(r, k, read("/v1/fin/debtor-invoices/{invoice_id}", "GetDebtorInvoice", "A debit or credit note"), s.GetDebtorInvoice)
