@@ -698,7 +698,8 @@ func (w *Walk) screeningGate() {
 		}
 		return false
 	}
-	w.check("收货人扣留；操作员的待办提示：接单、订舱、收货照常，单证、报关、舱单、放货会被拦", held["status"] == "HELD" && hint(), "%v", held)
+	w.check("收货人扣留；操作员的待办提示：接单、订舱、收货照常，单证、报关、舱单、放货会被拦", w.get(comp1, "/v1/screening-cases/"+cid)["status"] == "HELD" && hint(),
+		"%v", held)
 
 	w.say("开启筛查门：操作员不能开；合规开启，留记录")
 	w.refused("操作员开启筛查门", ops, "/v1/screening-gate", "", M{"enabled": true, "occurred_at": now()}, 403)
@@ -706,10 +707,15 @@ func (w *Walk) screeningGate() {
 	g := w.get(comp1, "/v1/screening-gate")
 	w.check("筛查门开着，第 1 版", g["enabled"] == true && dig(g, "versions", 0, "by") == "carla", "%v", g)
 
+	w.say("发送开门前签发的 H01 分单：收货人扣留，拦")
+	r := w.refused("收货人扣留时发送分单", dora, "/v1/dispatches", "", M{"dispatch_id": "DSP-H01-1", "document_id": "DOC-HBL-H01", "version": 0,
+		"recipient_party": "consignee-de", "recipient_role": "CONSIGNEE", "channel": "EMAIL_PDF", "occurred_at": now()}, 422)
+	w.check("拦下发送：写明扣留的收货人和筛查案", strings.Contains(fmt.Sprint(r), "the house document is not sent") && strings.Contains(fmt.Sprint(r), cid), "%v", r)
+
 	w.say("签发 H02 的分单：订单的交易方没筛过、收货人扣留，都拦，写明交易方和筛查案")
 	draft("H02", 34)
 	issue["occurred_at"] = now()
-	r := w.refused("交易方没筛过、收货人扣留时签发", lead, "/v1/documents/DOC-HBL-H02/issue", "GET /v1/documents/DOC-HBL-H02", issue, 422)
+	r = w.refused("交易方没筛过、收货人扣留时签发", lead, "/v1/documents/DOC-HBL-H02/issue", "GET /v1/documents/DOC-HBL-H02", issue, 422)
 	w.check("拦下：写明没筛过的交易方，和扣留的收货人及其筛查案", strings.Contains(fmt.Sprint(r), "was never screened") &&
 		strings.Contains(fmt.Sprint(r), "party consignee-de: screening case "+cid+" is HELD"), "%v", r)
 	w.post(comp1, "/v1/orders/O-H02/screening", "", M{"reason": "the house bill to issue", "occurred_at": now()})
@@ -720,7 +726,7 @@ func (w *Walk) screeningGate() {
 	w.post(comp2, "/v1/screening-cases/"+cid+"/review", "GET /v1/screening-cases/"+cid, M{"reason": "agreed", "occurred_at": now()})
 	issue["occurred_at"] = now()
 	issued := w.post(lead, "/v1/documents/DOC-HBL-H02/issue", "GET /v1/documents/DOC-HBL-H02", issue)
-	w.check("合规放行、复核后签发", issued["revision"] != nil, "%v", issued)
+	w.check("合规放行、复核后签发", w.get(dora, "/v1/documents/DOC-HBL-H02")["state"] == "ISSUED", "%v", issued)
 
 	w.say("放货案：筛查一项按订单的交易方算；授权时另查目的港代理")
 	w.post(admin, "/v1/parties", "", M{"party_id": "agent-de", "legal_name": "Hamburg Forwarding Agent GmbH", "country_code": "DE", "occurred_at": w.hours(0)})

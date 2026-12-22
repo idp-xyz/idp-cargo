@@ -123,13 +123,14 @@ func TestTheWorkerScreens(t *testing.T) {
 		event("E3", orgapi.Source, orgapi.PartyAddressChanged, map[string]string{"subject_id": "P-1"}),    // an address of ORG: not screened
 		event("E4", comapi.Source, comapi.OrderPartySet, map[string]string{"subject_id": "O-1"}),
 		event("E5", cusapi.Source, cusapi.ScreeningListVersionVerified, map[string]string{"subject_id": "screening-list:CN-UEL"}),
+		event("E5b", cusapi.Source, cusapi.ScreeningGateSet, map[string]string{"subject_id": "screening-gate"}), // V2.156
 		event("E6", comapi.Source, comapi.OrderPartiesLocked, map[string]string{"subject_id": "O-1"}),
 		event("E7", orgapi.Source, "BusinessPartyRegistered.v1", map[string]string{}), // no subject
 	} {
 		w.screen(context.Background(), e)
 	}
 	want := []string{"party P-1 screen:E1 " + WorkerActor, "party P-1 screen:E2 " + WorkerActor, "party P-2 screen:E2b " + WorkerActor, "order O-1 screen:E4",
-		"all screen:E5"}
+		"all screen:E5", "all screen:E5b"}
 	if !slices.Equal(s.got, want) {
 		t.Fatalf("screened %v, want %v", s.got, want)
 	}
