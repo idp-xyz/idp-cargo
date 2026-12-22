@@ -8,6 +8,7 @@ import (
 
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
+	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 )
 
@@ -156,5 +157,46 @@ func (w *Workbench) manifestToDos(r *reading, q ListToDos, scope []string, add f
 			m.MasterNumber, v.Version, strings.ToLower(v.Purpose))
 		add(ToDo{Module: "CUS", Kind: ToDoManifestToUpdate, Role: RoleDocs, ShipmentID: m.ShipmentID, Subject: m.ManifestID,
 			Where: "GET /v1/house-manifests/" + m.ManifestID, Why: why})
+	}
+}
+
+// ToDoReleaseToRevoke is the to-do of a release case whose conditions changed under an authorization in force: the
+// documentation staff revoke it, the notice sent to the agent (V2.154, the owner's thirty-fifth decision 2).
+const ToDoReleaseToRevoke = "RELEASE_TO_REVOKE"
+
+// WorkbenchReleases is DOC's read of the release cases to revoke (V2.154), when the DOC the workbench reads has it.
+type WorkbenchReleases interface {
+	ListCargoReleasesToRevoke(context.Context, docapi.ListCargoReleasesToRevoke) ([]docapi.CargoRelease, error)
+}
+
+// releaseToDos adds a to-do for each release case to revoke, of the scope (the consolidation's houses, the shipment,
+// or the tenant's when scope is nil). A failed read is named in Unavailable.
+func (w *Workbench) releaseToDos(r *reading, q ListToDos, scope []string, add func(ToDo)) {
+	doc, ok := w.doc.(WorkbenchReleases)
+	if !ok || (scope != nil && len(scope) == 0) {
+		return
+	}
+	const limit = 200
+	rows, err := doc.ListCargoReleasesToRevoke(r.ctx, docapi.ListCargoReleasesToRevoke{TenantID: q.TenantID, Limit: limit})
+	if err != nil {
+		r.failed("DOC", err)
+		return
+	}
+	r.limit("DOC release cases to revoke", len(rows), limit)
+	for _, c := range rows {
+		if scope != nil && !slices.Contains(scope, c.ShipmentID) {
+			continue
+		}
+		var problems []string
+		if n := len(c.Checks); n > 0 {
+			for _, x := range c.Checks[n-1].Conditions {
+				if x.Result != docapi.ResultPassed && x.Result != docapi.ResultNotEnabled {
+					problems = append(problems, x.Condition+" "+x.Result+": "+x.Basis)
+				}
+			}
+		}
+		add(ToDo{Module: "DOC", Kind: ToDoReleaseToRevoke, Role: RoleDocs, ShipmentID: c.ShipmentID, Subject: c.CaseID,
+			Where: "POST /v1/cargo-releases/" + c.CaseID + "/revoke",
+			Why:   fmt.Sprintf("release case %s of %s is authorized and its conditions changed: %s", c.CaseID, c.DocumentID, strings.Join(problems, "; "))})
 	}
 }

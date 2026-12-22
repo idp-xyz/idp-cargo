@@ -175,7 +175,8 @@ type CloseCargoRelease struct {
 
 // ReviewCargoReleases checks again the open cases of a shipment whose authorization is in force, recording a check
 // when it no longer passes (the case's conditions changed, 十九 2), and closes the cases of a cancelled document that
-// have none in force. The worker's, on the shipment's events.
+// have none in force. The worker's, on the shipment's events; no shipment: the tenant's authorized cases (on FIN's
+// credit events), at most 200.
 type ReviewCargoReleases struct {
 	CommandID  string
 	TenantID   string

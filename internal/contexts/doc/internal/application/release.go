@@ -379,7 +379,8 @@ func (d Deps) CloseRelease(ctx context.Context, c Command, reason string) (Recei
 }
 
 // ReviewReleases checks again the shipment's open cases under an authorization in force and records a check when it no
-// longer passes (二十 7); a case of a cancelled document with none in force is closed. Subject is the shipment.
+// longer passes (二十 7); a case of a cancelled document with none in force is closed. Subject is the shipment; none:
+// the tenant's open cases with an authorization (FIN's credit changes name a debtor, not a shipment), at most 200.
 func (d Deps) ReviewReleases(ctx context.Context, c Command) (Receipt, error) {
 	if err := d.releasesReady(); err != nil {
 		return Receipt{}, err
@@ -395,7 +396,13 @@ func (d Deps) ReviewReleases(ctx context.Context, c Command) (Receipt, error) {
 	}
 	var plan []planned
 	err = d.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
-		ids, err := d.Releases.OfShipments(txCtx, c.Scope.TenantID, []string{c.Subject})
+		var ids []string
+		var err error
+		if c.Subject == "" {
+			ids, err = d.Releases.Authorized(txCtx, c.Scope.TenantID, 200)
+		} else {
+			ids, err = d.Releases.OfShipments(txCtx, c.Scope.TenantID, []string{c.Subject})
+		}
 		if err != nil {
 			return err
 		}
