@@ -60,6 +60,8 @@ type declarationWorld struct {
 	cus      *cusmodule.Module
 	house    *houseStandIn
 	platform *Platform
+	contexts slice // V2.150: to plan another shipment
+	com      comapi.ExportCustomsCommands
 }
 
 func newDeclarationWorld(t *testing.T) declarationWorld {
@@ -92,7 +94,7 @@ func newDeclarationWorld(t *testing.T) declarationWorld {
 		t.Fatal(err)
 	}
 	tenant := uniqueTenant("cargo-declarations-")
-	seedORG(t, platform, tenant, "party-a", "exporter", "broker-1")
+	seedORG(t, platform, tenant, "party-a", "party-b", "exporter", "broker-1")
 	at := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
 	contexts := slice{org: orgModule, rate: rateModule, com: comModule, ful: fulModule, tenant: tenant, at: at, departs: at.Add(72 * time.Hour)}
 	contexts.planAir(t, "party-a", "A")
@@ -117,7 +119,7 @@ func newDeclarationWorld(t *testing.T) declarationWorld {
 		ExpectedRevision: 3, Arrangement: comapi.CustomsByBroker, BrokerPartyID: "broker-1", OccurredAt: at.Add(8 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	w := declarationWorld{ctx: ctx, tenant: tenant, at: at, cus: cusModule, house: house, platform: platform}
+	w := declarationWorld{ctx: ctx, tenant: tenant, at: at, cus: cusModule, house: house, platform: platform, contexts: contexts, com: comModule}
 	w.capability(t, "cap-1", "")
 	if _, err := cusModule.OpenCustomsCase(ctx, cusapi.OpenCustomsCase{CommandID: "open-A", TenantID: tenant, ActorID: "docs-1", CaseID: "CC-A", ShipmentID: "SH-A",
 		ExporterPartyID: "exporter", OccurredAt: time.Now().UTC()}); err != nil {
@@ -474,6 +476,17 @@ func TestCustomsHandOverRacesV2149(t *testing.T) {
 	}
 	c, err := m.GetCustomsCase(ctx, cusapi.GetCustomsCase{TenantID: tenant, CaseID: "CC-A"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// V2.150: a case handed over is not cancelled; once the hand-over failed, it is
+	if _, err = m.CancelCustomsCase(ctx, cusapi.CancelCustomsCase{CommandID: "cancel-filed", TenantID: tenant, ActorID: "docs-1", CaseID: "CC-A",
+		ExpectedRevision: c.Revision, Reason: "the customer files it itself", OccurredAt: now()}); !errors.Is(err, cusapi.ErrRejected) ||
+		!strings.Contains(err.Error(), "CUS_CASE_FILED") {
+		t.Fatalf("a case handed over cancelled: %v", err)
+	}
+	if _, err = m.RecordHandOverOutcome(ctx, cusapi.RecordHandOverOutcome{CommandID: "failed", TenantID: tenant, ActorID: "docs-1",
+		SubmissionID: d.HandOvers[0].SubmissionID, ExpectedRevision: 3, Outcome: cusapi.OutcomeFailed, EvidenceRef: "the broker's portal",
+		Reason: "rejected by the broker's system", OccurredAt: now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = m.CancelCustomsCase(ctx, cusapi.CancelCustomsCase{CommandID: "cancel-A", TenantID: tenant, ActorID: "docs-1", CaseID: "CC-A",

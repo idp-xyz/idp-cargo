@@ -251,7 +251,7 @@ type ListCustomsCasesOfShipments struct {
 type CaseOfShipment struct {
 	ShipmentID string
 	CaseID     string
-	Status     string
+	Status     string // the stored status (OPEN, IN_PROGRESS): RELEASED and CLEARED are GetCustomsCase's, from the receipts
 }
 
 // Exporter is the exporter (境内发货人) a case froze: the ORG party, its revision, and the identifier the declaration
@@ -294,9 +294,12 @@ type SupportingDocument struct {
 // CustomsCase is a case as GetCustomsCase answers it: what it froze, its entrustments and documents (every version,
 // oldest first), its status.
 type CustomsCase struct {
-	CaseID            string
-	Revision          int64
+	CaseID   string
+	Revision int64
+	// Status is OPEN, IN_PROGRESS or CANCELLED, or what its receipts make it (V2.150): RELEASED when every declaration
+	// (an exporter's case: the case itself) is released and none held, CLEARED when every one is cleared.
 	Status            string
+	Held              bool `json:",omitzero"` // a declaration held (an inspection or a hold not lifted)
 	ShipmentID        string
 	LegalEntityID     string
 	OrderIDs          []string

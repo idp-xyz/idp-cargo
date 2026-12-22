@@ -155,9 +155,11 @@ func (d Deps) DraftExportDeclaration(ctx context.Context, cmd api.DraftExportDec
 }
 
 // changeDeclaration runs a command on a declaration at its expected revision, with the facts read before; inCase
-// requires its case in progress, read in the command's transaction.
+// requires its case in progress, read in the command's transaction; then, when given, runs once the declaration is
+// written (V2.150: the release evidence follows a hand-over sent or failed).
 func (d Deps) changeDeclaration(ctx context.Context, cmd any, s Scope, commandID, action, id string, expected int64, at time.Time, withFacts, inCase bool,
-	apply func(txCtx context.Context, decl *cus.Declaration, f cus.Facts, entered time.Time) (string, error)) (Receipt, error) {
+	apply func(txCtx context.Context, decl *cus.Declaration, f cus.Facts, entered time.Time) (string, error),
+	then func(txCtx context.Context, decl *cus.Declaration, submission string, entered time.Time) ([]cus.Event, error)) (Receipt, error) {
 	if err := d.declarationsReady(); err != nil {
 		return Receipt{}, err
 	}
@@ -204,7 +206,15 @@ func (d Deps) changeDeclaration(ctx context.Context, cmd any, s Scope, commandID
 		if err != nil {
 			return Receipt{}, nil, err
 		}
-		return declarationReceipt(decl, next, submission), decl.Pending(), nil
+		events := decl.Pending()
+		if then != nil {
+			more, err := then(txCtx, decl, submission, entered)
+			if err != nil {
+				return Receipt{}, nil, err
+			}
+			events = append(events, more...)
+		}
+		return declarationReceipt(decl, next, submission), events, nil
 	})
 }
 
@@ -214,7 +224,7 @@ func (d Deps) SaveDeclarationDraft(ctx context.Context, cmd api.SaveDeclarationD
 	return d.changeDeclaration(ctx, cmd, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, api.ActionSaveDeclarationDraft, cmd.DeclarationID,
 		cmd.ExpectedRevision, at, true, true, func(_ context.Context, decl *cus.Declaration, f cus.Facts, entered time.Time) (string, error) {
 			return "", decl.SaveDraft(cus.Compose(f, input(cmd.Data)), cmd.Reason, cmd.ActorID, at, entered)
-		})
+		}, nil)
 }
 
 // PrepareDeclarationVersion freezes the draft, if the facts read now compose the same content and it is complete.
@@ -234,7 +244,7 @@ func (d Deps) PrepareDeclarationVersion(ctx context.Context, cmd api.PrepareDecl
 				return "", fmt.Errorf("%w: %s", err, strings.Join(problems, "; "))
 			}
 			return "", err
-		})
+		}, nil)
 }
 
 // HandOverDeclaration records the latest version handed over to the case's broker, checked against the capability as a
@@ -245,7 +255,7 @@ func (d Deps) HandOverDeclaration(ctx context.Context, cmd api.HandOverDeclarati
 	s := Scope{cmd.TenantID, cmd.ActorID}
 	r, err := d.changeDeclaration(ctx, cmd, s, cmd.CommandID, api.ActionHandOverDeclaration, cmd.DeclarationID, cmd.ExpectedRevision, at, false, true,
 		func(txCtx context.Context, decl *cus.Declaration, _ cus.Facts, entered time.Time) (string, error) {
-			c, _, err := d.Cases.Get(txCtx, cmd.TenantID, decl.State().CaseID)
+			c, _, err := d.Cases.Lock(txCtx, cmd.TenantID, decl.State().CaseID) // the case before the capability (V2.150)
 			if err != nil {
 				return "", err
 			}
@@ -272,6 +282,9 @@ func (d Deps) HandOverDeclaration(ctx context.Context, cmd api.HandOverDeclarati
 			}
 			sum := sha256.Sum256(pdf)
 			return cmd.SubmissionID, decl.HandOver(cmd.SubmissionID, b, then.Version, hex.EncodeToString(sum[:]), cmd.ActorID, at, entered)
+		}, func(txCtx context.Context, decl *cus.Declaration, submission string, entered time.Time) ([]cus.Event, error) {
+			return d.followHandOver(txCtx, decl, submission, cus.SubmissionSent, fmt.Sprintf("declaration %s handed over (hand-over %s): customs' answer awaited",
+				decl.State().DeclarationID, submission), cmd.ActorID, at, entered)
 		})
 	if err != nil {
 		return Receipt{}, err
@@ -305,9 +318,22 @@ func (d Deps) RecordHandOverOutcome(ctx context.Context, cmd api.RecordHandOverO
 	}
 	at := cmd.OccurredAt.UTC()
 	return d.changeDeclaration(ctx, cmd, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, api.ActionRecordHandOverOutcome, id, cmd.ExpectedRevision, at,
-		false, false, func(_ context.Context, decl *cus.Declaration, _ cus.Facts, entered time.Time) (string, error) {
+		false, false, func(txCtx context.Context, decl *cus.Declaration, _ cus.Facts, entered time.Time) (string, error) {
+			if o := cus.Outcome(cmd.Outcome); (o == cus.OutcomeFailed || o == cus.OutcomeNotReceived) && d.Clearances != nil {
+				receipts, err := d.Clearances.Receipts(txCtx, cmd.TenantID, decl.State().CaseID)
+				if err != nil {
+					return "", err
+				}
+				for _, r := range receipts {
+					if r.SubmissionID == cmd.SubmissionID { // customs answered it (the review of V2.150, 1)
+						return "", cus.ErrAnswered
+					}
+				}
+			}
 			return cmd.SubmissionID, decl.RecordOutcome(cmd.SubmissionID, cus.Outcome(cmd.Outcome), cmd.EvidenceRef, cmd.EvidenceSHA256, cmd.Reason,
 				cmd.ActorID, at, entered)
+		}, func(txCtx context.Context, decl *cus.Declaration, submission string, entered time.Time) ([]cus.Event, error) {
+			return d.followHandOver(txCtx, decl, submission, cus.SubmissionFailed, fmt.Sprintf("hand-over %s failed", submission), cmd.ActorID, at, entered)
 		})
 }
 

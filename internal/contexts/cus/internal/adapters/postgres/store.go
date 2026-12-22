@@ -46,8 +46,16 @@ func nullTime(t time.Time) any {
 func Classify(err error) error {
 	switch {
 	case errors.Is(err, app.ErrCaseExists), errors.Is(err, app.ErrCaseIDTaken), errors.Is(err, app.ErrWrittenMeanwhile),
-		errors.Is(err, app.ErrDeclarationIDTaken): // classified already
+		errors.Is(err, app.ErrDeclarationIDTaken), errors.Is(err, app.ErrReceiptIDTaken): // classified already
 		return err
+	case violates(err, "23505", "customs_receipt_pkey"):
+		return fmt.Errorf("%w: %w", app.ErrReceiptIDTaken, err)
+	case violates(err, "23505", "customs_receipt_message"), violates(err, "23505", "receipt_check_pkey"),
+		violates(err, "23505", "release_evidence_pkey"), violates(err, "23514", "customs_case_filed"),
+		violates(err, "23514", "export_declaration_released"):
+		// the same message, check or version written by another command meanwhile; a case handed over, or released,
+		// between a command's reads and its writes (V2.150)
+		return fmt.Errorf("%w: %w", app.ErrWrittenMeanwhile, err)
 	case violates(err, "23505", "export_declaration_pkey"), violates(err, "23505", "filing_submission_pkey"):
 		return fmt.Errorf("%w: %w", app.ErrDeclarationIDTaken, err)
 	case violates(err, "23505", "declaration_version_pkey"), violates(err, "23505", "declaration_version_one_draft"),
@@ -414,6 +422,12 @@ func (s CommandReceipts) Find(ctx context.Context, tenant, id string) (app.Recei
 	case "Capability":
 		k, entity, _ := strings.Cut(result, ":")
 		r.Kind, r.LegalEntityID, r.Version = k, entity, int(*revision)
+	case "CustomsReceipt": // case|receipt (V2.150)
+		caseID, receiptID, ok := strings.Cut(result, "|")
+		if !ok {
+			return app.Receipt{}, false, fmt.Errorf("cus: receipt %s names %q", id, result)
+		}
+		r.CaseID, r.ReceiptID, r.Revision = caseID, receiptID, *revision
 	case "Declaration", "Blocked": // declaration|version|hand-over
 		parts := strings.SplitN(result, "|", 3)
 		if len(parts) != 3 {
@@ -437,6 +451,8 @@ func (s CommandReceipts) Save(ctx context.Context, tenant string, r app.Receipt)
 	}
 	kind, result, revision := "Case", r.CaseID, r.Revision
 	switch {
+	case r.ReceiptID != "":
+		kind, result = "CustomsReceipt", r.CaseID+"|"+r.ReceiptID
 	case r.DeclarationID != "":
 		kind, result = "Declaration", r.DeclarationID+"|"+strconv.Itoa(r.Version)+"|"+r.SubmissionID
 		if r.Blocked {
@@ -477,10 +493,11 @@ func CUSEnvelope(commandID string, e cus.Event, recordedAt time.Time) (eventing.
 		subject = "capability:" + e.LegalEntityID + "/" + string(e.Kind)
 	}
 	digest := sha256.Sum256([]byte(commandID + "\x00" + e.Type + "\x00" + e.TenantID + "\x00" + subject + "\x00" + strconv.Itoa(e.Version) + "\x00" +
-		e.DocumentID + "\x00" + strconv.Itoa(e.DocumentVersion) + "\x00" + e.DeclarationID + "\x00" + e.SubmissionID + "\x00" + e.Outcome))
+		e.DocumentID + "\x00" + strconv.Itoa(e.DocumentVersion) + "\x00" + e.DeclarationID + "\x00" + e.SubmissionID + "\x00" + e.Outcome + "\x00" +
+		e.ReceiptID + "\x00" + e.ReceiptKind))
 	payload, err := json.Marshal(api.EventPayload{TenantID: e.TenantID, LegalEntityID: e.LegalEntityID, FilingKind: string(e.Kind), Version: e.Version,
 		CaseID: e.CaseID, ShipmentID: e.ShipmentID, DocumentID: e.DocumentID, DocumentVersion: e.DocumentVersion, DeclarationID: e.DeclarationID,
-		SubmissionID: e.SubmissionID, Outcome: e.Outcome})
+		SubmissionID: e.SubmissionID, Outcome: e.Outcome, ReceiptID: e.ReceiptID, ReceiptKind: e.ReceiptKind})
 	if err != nil {
 		return eventing.Envelope{}, err
 	}
