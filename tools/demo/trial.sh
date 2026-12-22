@@ -138,6 +138,23 @@ call() {
 call /v1/legal-entities trial-le-1 "" '{"legal_entity_id":"LE","registered_name":"Trial Forwarding Co., Ltd.","jurisdiction":"CN","evidence_ref":"business licence","occurred_at":"'"$at"'"}'
 call /v1/legal-entities/LE/verify trial-le-2 '"1"' '{"occurred_at":"'"$at"'"}' || true
 
+# stage 8's demonstration (V2.166; 验收标准_阶段8 十四 3): LE's finance policy, its first accounting month (the seed's, in
+# UTC+8) and its posting keys, by the finance manager; replayed on a second run as the commands above
+fm=$(cat "$dir/tokens/finance-manager.token")
+fcall() {
+  curl -fsS -o /dev/null -X POST "http://$addr$1" -H "Authorization: Bearer $fm" -H "Content-Type: application/json" \
+    -H "Idempotency-Key: $2" --data "$3" < /dev/null
+}
+month=$(TZ=Asia/Shanghai date -d "$at" +%Y-%m)
+fcall /v1/fin/legal-entities/LE/policy trial-fin-1 '{"functional_currency":"CNY","book_code":"MAIN","occurred_at":"'"$at"'"}' || true
+fcall /v1/fin/legal-entities/LE/accounting-periods trial-fin-2 '{"period":"'"$month"'","occurred_at":"'"$at"'"}' || true
+n=3
+for k in "@RECEIVABLE 1122" "@PAYABLE 2202" "@DEFERRED_REVENUE 2203" "@DEFERRED_COST 1405" "@SUSPENSE 1901" "REVENUE:AIR_FREIGHT 6001.01" \
+  "COST:AIR_FREIGHT 6401.01" "REVENUE:OCEAN_FREIGHT 6001.02" "COST:OCEAN_FREIGHT 6401.02"; do
+  fcall /v1/fin/legal-entities/LE/posting-keys trial-fin-$n '{"subject":"'"${k% *}"'","posting_key":"'"${k#* }"'","occurred_at":"'"$at"'"}' || true
+  n=$((n + 1))
+done
+
 echo "trial: the API's page http://$addr/docs (tenant $tenant, development tokens), its document http://$addr/docs/openapi.json"
 echo "trial: a token for each role in $dir/tokens/<role>.token ($roles); server pid $(cat "$dir/api.pid"), log $dir/api.log"
 echo "trial: cargo-worker refreshes the exception cases of the tenant $tenant; pid $(cat "$dir/worker.pid"), log $dir/worker.log"
