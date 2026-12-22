@@ -481,10 +481,9 @@ type Reads struct {
 func (r Reads) pendingItems(ctx context.Context, tenant doc.TenantID, m *doc.Document, facts doc.OceanFacts) ([]doc.PendingItem, error) {
 	same := false
 	if r.Same != nil && m.SupersededInProgress(facts) {
-		var err error
-		if same, err = r.Same(ctx, tenant, m); err != nil {
-			return nil, err
-		}
+		// a content that cannot be rebuilt now (COM or ORG not answering) is not the same: the bill stays superseded, and
+		// the list of the movement's other bills is answered (the second recheck, R1)
+		same, _ = r.Same(ctx, tenant, m)
 	}
 	return m.PendingItems(facts, same), nil
 }
