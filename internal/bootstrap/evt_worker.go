@@ -17,6 +17,7 @@ import (
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
+	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
@@ -48,6 +49,12 @@ type CaseWorker struct {
 	tenants []string // the tenants it refreshes; none: every tenant (V2.147)
 	// manifests reconciles a house document's manifests on DOC's events (V2.152, the thirty-fourth decision 4)
 	manifests manifestReconciler
+	// releases reviews the release cases on CUS's, DOC's and FIN's events (V2.154, 二十 7)
+	releases releaseReviewer
+}
+
+type releaseReviewer interface {
+	ReviewCargoReleases(context.Context, docapi.ReviewCargoReleases) (docapi.ReleaseResult, error)
 }
 
 type manifestReconciler interface {
@@ -75,7 +82,7 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	if err != nil {
 		return nil, err
 	}
-	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus}, nil
+	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus, releases: c.doc}, nil
 }
 
 // serves reports whether the worker refreshes the cases of a tenant.
@@ -86,7 +93,8 @@ func (w *CaseWorker) serves(tenant string) bool {
 // as is the worker's principal in a tenant.
 func (w *CaseWorker) as(ctx context.Context, tenant string) context.Context {
 	return identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: WorkerActor,
-		Permissions: []string{"evt:" + evtapi.ActionRefreshCases, "evt:Read", "cus:" + cusapi.ActionReconcileHouseManifests}})
+		Permissions: []string{"evt:" + evtapi.ActionRefreshCases, "evt:Read", "cus:" + cusapi.ActionReconcileHouseManifests,
+			"doc:" + docapi.ActionReviewCargoReleases}})
 }
 
 // payload holds the ids an event's payload may name.
@@ -230,6 +238,7 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 		return nil
 	}
 	w.reconcileManifests(ctx, e)
+	w.reviewReleases(ctx, e)
 	subjects, err := w.subjectsOf(w.as(ctx, e.Scope), e)
 	if err != nil || len(subjects) == 0 {
 		return err
@@ -271,6 +280,34 @@ func (w *CaseWorker) reconcileManifests(ctx context.Context, e eventing.Envelope
 		TenantID: e.Scope, ActorID: WorkerActor, DocumentID: p.SubjectID, OccurredAt: w.now().UTC().Truncate(time.Microsecond)})
 	if err != nil && !errors.Is(err, cusapi.ErrIdempotencyConflict) {
 		w.logger.Error("house manifests: an event's reconciliation failed", "tenant", e.Scope, "event", e.ID, "document", p.SubjectID, "error", err)
+	}
+}
+
+// reviewReleases has DOC check again the release cases under an authorization in force when what their conditions
+// read changed (V2.154, 二十 7): the shipment's on CUS's events and on DOC's events of its documents; the tenant's on FIN's
+// credit events. As a command named by the event; the event delivered again finds it done.
+func (w *CaseWorker) reviewReleases(ctx context.Context, e eventing.Envelope) {
+	if w.releases == nil {
+		return
+	}
+	var p struct {
+		ShipmentID string `json:"shipment_id"`
+	}
+	shipment := ""
+	switch {
+	case e.Source == cusapi.Source || e.Source == docapi.Source && strings.HasPrefix(string(e.Type), "TransportDocument"):
+		if json.Unmarshal(e.Payload, &p) != nil || p.ShipmentID == "" {
+			return
+		}
+		shipment = p.ShipmentID
+	case e.Source == finapi.Source && (e.Type == finapi.CreditHoldPlaced || e.Type == finapi.CreditHoldReleased || e.Type == finapi.CreditTermsSet):
+	default:
+		return
+	}
+	_, err := w.releases.ReviewCargoReleases(w.as(ctx, e.Scope), docapi.ReviewCargoReleases{CommandID: "releases:" + string(e.ID), TenantID: e.Scope,
+		ActorID: WorkerActor, ShipmentID: shipment, OccurredAt: w.now().UTC().Truncate(time.Microsecond)})
+	if err != nil && !errors.Is(err, docapi.ErrIdempotencyConflict) {
+		w.logger.Error("release cases: an event's review failed", "tenant", e.Scope, "event", e.ID, "shipment", shipment, "error", err)
 	}
 }
 

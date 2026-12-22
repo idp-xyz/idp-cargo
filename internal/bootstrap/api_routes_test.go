@@ -132,8 +132,10 @@ var covered = []coverage{
 	{context: "doc", module: (*doc.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[docapi.Commands](), reflect.TypeFor[docapi.Queries](), reflect.TypeFor[docapi.PendingQueries](), reflect.TypeFor[docapi.CarrierCommands](),
 		reflect.TypeFor[docapi.CarrierQueries](), reflect.TypeFor[docapi.DispatchCommands](), reflect.TypeFor[docapi.DispatchQueries](),
-		reflect.TypeFor[docapi.TransportDocumentSnapshotQueries](),
-	}, internal: map[string]string{"GetHouseDocumentSnapshot": "FIN's read of the house bill a debit note is on"}},
+		reflect.TypeFor[docapi.TransportDocumentSnapshotQueries](), reflect.TypeFor[docapi.ReleaseCommands](), reflect.TypeFor[docapi.ReleaseQueries](),
+	}, internal: map[string]string{"GetHouseDocumentSnapshot": "FIN's read of the house bill a debit note is on",
+		"ReviewCargoReleases":          "the worker's review of a shipment's release cases on its events (V2.154)",
+		"ListCargoReleasesOfShipments": "the platform's read of a shipment's release cases (V2.154)"}},
 	{context: "fin", module: (*fin.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[finapi.Commands](), reflect.TypeFor[finapi.Queries](), reflect.TypeFor[finapi.CreditStatusQueries](),
 	}, internal: map[string]string{

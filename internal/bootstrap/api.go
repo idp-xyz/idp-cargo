@@ -378,6 +378,7 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	if err != nil {
 		return contexts{}, err
 	}
+	doc.WithReleaseSources(DOCReleaseSources{CUS: cus, FUL: ful, COM: com}) // the customs condition of a release case (V2.154)
 	// EVT reads what the other contexts hold of a shipment or a consolidation through the platform (V2.143; CUS's, V2.151)
 	sources, err := NewEVTSources(phy, ful, com, book, sea, doc, cus)
 	if err != nil {
