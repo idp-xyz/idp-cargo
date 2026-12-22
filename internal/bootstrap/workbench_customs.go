@@ -277,6 +277,7 @@ var subscriberDesks = []struct {
 	{"transport.house-facts", RoleOps, func(r *reading) bool { return r.reads("FUL") && (r.reads("AIR") || r.reads("SEA")) }},
 	{"doc.draft", RoleDocs, func(r *reading) bool { return r.reads("DOC") }},
 	{"org.transfer-outcome", RoleDocs, func(r *reading) bool { return r.reads("DOC") }}, // V2.159
+	{"fin.posting", RoleFinance, func(r *reading) bool { return r.reads("FIN") }},       // V2.163
 }
 
 // reads reports whether the person reads a module, without noting it omitted: a failed subscription of a module the
@@ -320,6 +321,11 @@ func (w *Workbench) subscriptionToDos(r *reading, q ListToDos, add func(ToDo)) {
 			t.Where = "GET /v1/ocean-movements/" + x.SubjectID
 		case docapi.Source: // a dispatch (V2.159)
 			t.Where = "GET /v1/dispatches/" + x.SubjectID
+		}
+		if x.Subscriber == "fin.posting" && strings.Contains(x.LastError, "FIN_POSTING_KEY_MISSING") { // V2.163, 十一 2
+			t.Kind, t.Where = ToDoPostingKeyMissing, "POST /v1/fin/legal-entities/{legal_entity_id}/posting-keys"
+			t.Why = fmt.Sprintf("FIN's posting instruction of %s event %s waits for a posting key: %s; set it and the worker writes the instruction",
+				x.EventType, x.EventID, x.LastError)
 		}
 		add(t)
 	}

@@ -994,6 +994,10 @@ type Commands interface {
 	CancelFreightJob(ctx context.Context, cmd CancelFreightJob) (Receipt, error)
 	ChangeRevenueRecognition(ctx context.Context, cmd ChangeRevenueRecognition) (Receipt, error) // V2.162
 	CloseFreightJob(ctx context.Context, cmd CloseFreightJob) (Receipt, error)
+	OpenAccountingPeriod(ctx context.Context, cmd OpenAccountingPeriod) (Receipt, error)
+	CloseAccountingPeriod(ctx context.Context, cmd CloseAccountingPeriod) (Receipt, error)
+	SetPostingKey(ctx context.Context, cmd SetPostingKey) (Receipt, error)
+	ReissuePostingInstruction(ctx context.Context, cmd ReissuePostingInstruction) (Receipt, error)
 	ReopenFreightJob(ctx context.Context, cmd ReopenFreightJob) (Receipt, error)
 	SetCreditTerms(ctx context.Context, cmd SetCreditTerms) (Receipt, error)
 	PlaceCreditHold(ctx context.Context, cmd PlaceCreditHold) (Receipt, error)
@@ -1065,9 +1069,18 @@ const (
 	ActionChangeRevenueRecognition = "ChangeRevenueRecognition"
 	ActionCloseFreightJob          = "CloseFreightJob"
 	ActionReopenFreightJob         = "ReopenFreightJob"
-	ActionSetCreditTerms           = "SetCreditTerms"
-	ActionPlaceCreditHold          = "PlaceCreditHold"
-	ActionReleaseCreditHold        = "ReleaseCreditHold"
+	// V2.163 (验收标准_阶段8 十一): the accounting periods and the posting keys are the finance manager's, by name; the
+	// posting instructions are the platform's worker's, by name
+	ActionOpenAccountingPeriod        = "OpenAccountingPeriod"
+	ActionCloseAccountingPeriod       = "CloseAccountingPeriod"
+	ActionSetPostingKey               = "SetPostingKey"
+	ActionGeneratePostingInstructions = "GeneratePostingInstructions"
+	ActionSendPostingInstruction      = "SendPostingInstruction"
+	ActionAnswerPostingInstruction    = "AnswerPostingInstruction"
+	ActionReissuePostingInstruction   = "ReissuePostingInstruction" // the finance manager's, by name (十一之二 1)
+	ActionSetCreditTerms              = "SetCreditTerms"
+	ActionPlaceCreditHold             = "PlaceCreditHold"
+	ActionReleaseCreditHold           = "ReleaseCreditHold"
 
 	ActionSetChargeTaxTreatment = "SetChargeTaxTreatment"
 	ActionRegisterInvoiceSeries = "RegisterInvoiceSeries"
@@ -1180,3 +1193,97 @@ type JobAwaitingRecognition struct {
 	Kind          string
 	Revision      int64
 }
+
+// OpenAccountingPeriod opens a legal entity's month (V2.163; 验收标准_阶段8 十一 1): the first any month, then the month
+// after the latest. Period is YYYY-MM.
+type OpenAccountingPeriod struct {
+	CommandID     string
+	TenantID      string
+	ActorID       string
+	LegalEntityID string
+	Period        string
+	OccurredAt    time.Time
+}
+
+// CloseAccountingPeriod closes an OPEN month once the months before it are closed and no instruction sent in it awaits
+// the ERP's answer. A closed month is not opened again.
+type CloseAccountingPeriod struct {
+	CommandID     string
+	TenantID      string
+	ActorID       string
+	LegalEntityID string
+	Period        string
+	OccurredAt    time.Time
+}
+
+// SetPostingKey records the next version of a posting subject's key: a charge code's "REVENUE:<code>" or
+// "COST:<code>" (the code as FIN writes it), or the legal entity's @RECEIVABLE, @PAYABLE, @SUSPENSE, @DEFERRED_REVENUE
+// or @DEFERRED_COST.
+type SetPostingKey struct {
+	CommandID     string
+	TenantID      string
+	ActorID       string
+	LegalEntityID string
+	Subject       string
+	PostingKey    string
+	OccurredAt    time.Time
+}
+
+// GeneratePostingInstructions writes the instruction a FIN event comes to, once per source (the platform's; not a
+// route): EventType, SubjectID, JobID and Version are the event's. The receipt's Notice names the instruction written.
+type GeneratePostingInstructions struct {
+	CommandID  string
+	TenantID   string
+	ActorID    string
+	EventType  string
+	SubjectID  string
+	JobID      string
+	Version    int
+	OccurredAt time.Time
+}
+
+// SendPostingInstruction assigns an instruction its period and records it SENT (the platform's; not a route).
+type SendPostingInstruction struct {
+	CommandID     string
+	TenantID      string
+	ActorID       string
+	InstructionID string
+	OccurredAt    time.Time
+}
+
+// AnswerPostingInstruction records the ERP's answer: Acknowledged with its reference, or rejected with the reason (the
+// platform's; not a route).
+type AnswerPostingInstruction struct {
+	CommandID     string
+	TenantID      string
+	ActorID       string
+	InstructionID string
+	Acknowledged  bool
+	ERPReference  string
+	Reason        string
+	OccurredAt    time.Time
+}
+
+// ReissuePostingInstruction writes again an instruction the ERP rejected, under the posting keys now (十一之二 1). The
+// receipt's Notice names the new instruction.
+type ReissuePostingInstruction struct {
+	CommandID     string
+	TenantID      string
+	ActorID       string
+	InstructionID string
+	OccurredAt    time.Time
+}
+
+// PostingInstructions is the platform's (V2.163; not a route): its worker generates the instructions of FIN's events,
+// sends those pending to the ERP and records the answers.
+type PostingInstructions interface {
+	GeneratePostingInstructions(ctx context.Context, cmd GeneratePostingInstructions) (Receipt, error)
+	SendPostingInstruction(ctx context.Context, cmd SendPostingInstruction) (PostingInstruction, error)
+	AnswerPostingInstruction(ctx context.Context, cmd AnswerPostingInstruction) (Receipt, error)
+	ListPostingInstructions(ctx context.Context, q ListPostingInstructions) ([]PostingInstruction, error)
+	ListAccountingPeriods(ctx context.Context, q ListAccountingPeriods) ([]AccountingPeriod, error)
+}
+
+// PostingEventTypes are the FIN events instructions come of.
+var PostingEventTypes = []string{DebtorInvoiceIssued, CreditNoteIssued, CreditorInvoiceMatched, CreditorInvoiceCancelled, RevenueRecognitionRecorded,
+	FreightJobClosed, ConsolCostPoolClosed}
