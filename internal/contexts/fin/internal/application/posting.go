@@ -70,6 +70,8 @@ func (d Deps) OpenPeriod(ctx context.Context, c Command, entity, period string) 
 			if want := next.AddDate(0, 1, 0).Format("2006-01"); period != want {
 				return Receipt{}, fmt.Errorf("%w: the next period of %s is %s", fin.ErrInvalidTransition, entity, want)
 			}
+		} else if now := fin.LocalDate(c.OccurredAt)[:7]; period > now { // 十一之二 2: the first month is not ahead
+			return Receipt{}, fmt.Errorf("%w: the first period %s is after the current month %s", fin.ErrInvalidTransition, period, now)
 		}
 		if err = d.Postings.OpenPeriod(txCtx, c.Scope.TenantID, entity, period, c.Scope.ActorID); err != nil {
 			return Receipt{}, err
@@ -430,8 +432,9 @@ func (d Deps) monthClosed(ctx context.Context, tenant fin.TenantID, entity, mont
 	return false, nil
 }
 
-// ReissuePosting writes again an instruction the ERP rejected (十一之二 1): the same kind, date and amounts by subject,
-// under the subjects' keys now, its source the rejected one's and ":re" with a number; the rejected one stays as it is.
+// ReissuePosting writes again, once, an instruction the ERP rejected (十一之二 1): the same kind, date and amounts by
+// subject, under the subjects' keys now, its source the rejected one's and ":re" with a number; the rejected one stays as
+// it is. Until then the rejected one counts as posted in the later differences, so the reissue completes them.
 // The receipt's notice names the new instruction.
 func (d Deps) ReissuePosting(ctx context.Context, c Command, id string) (Receipt, error) {
 	return d.posting(ctx, c, "PostingInstruction", func(txCtx context.Context) (Receipt, error) {
@@ -443,6 +446,8 @@ func (d Deps) ReissuePosting(ctx context.Context, c Command, id string) (Receipt
 			return Receipt{}, fmt.Errorf("%w: posting instruction %s", bentorepo.ErrNotFound, id)
 		case in.Status != fin.PostingRejected:
 			return Receipt{}, fmt.Errorf("%w: instruction %s is %s; only a rejected one is issued again", fin.ErrInvalidTransition, id, in.Status)
+		case in.Reissued: // once: its reissue counts in its place (十一之二 1); a reissue rejected is issued again in turn
+			return Receipt{}, fmt.Errorf("%w: instruction %s was issued again already", fin.ErrInvalidTransition, id)
 		}
 		source := ""
 		for n := 1; ; n++ {

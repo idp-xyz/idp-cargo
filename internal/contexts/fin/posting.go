@@ -108,6 +108,8 @@ func (m *Module) ListPostingInstructions(ctx context.Context, q api.ListPostingI
 			pending = postgres.PendingSendable
 		case q.WaitingForPeriod:
 			pending = postgres.PendingWaiting
+		case q.ToReissue:
+			pending = postgres.RejectedToReissue
 		}
 		found, err := s.Instructions(txCtx, domain.TenantID(q.TenantID), q.LegalEntityID, q.Status, pending, limit)
 		for _, in := range found {

@@ -62,8 +62,8 @@ func TestPostingsBalanceByKey(t *testing.T) {
 	if got := LocalDate(time.Date(2026, 11, 30, 17, 0, 0, 0, time.UTC)); got != "2026-12-01" {
 		t.Fatalf("the date in UTC+8: %s", got)
 	}
-	for s, ok := range map[string]bool{"@PAYABLE": true, "COST:AIR_FREIGHT": true, "REVENUE:THC-origin 1": true, "COST: x": false, "@CASH": false,
-		"AIR_FREIGHT": false, "AIR_FREIGHT:COST": false} {
+	for s, ok := range map[string]bool{"@PAYABLE": true, "COST:AIR_FREIGHT": true, "REVENUE:THC-origin 1": true, "COST: THC ": true, "COST:A\nB": true,
+		"COST:": false, "@CASH": false, "AIR_FREIGHT": false, "AIR_FREIGHT:COST": false} {
 		if ValidSubject(s) != ok {
 			t.Errorf("subject %s: %v", s, !ok)
 		}

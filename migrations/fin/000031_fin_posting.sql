@@ -78,7 +78,7 @@ CREATE TRIGGER accounting_period_checked BEFORE INSERT OR UPDATE OR DELETE ON ca
 CREATE TABLE cargo_fin.posting_key (
  tenant_id text NOT NULL,
  legal_entity_id text NOT NULL CHECK (length(btrim(legal_entity_id)) BETWEEN 1 AND 128),
- subject text NOT NULL CHECK (subject ~ '^(@(RECEIVABLE|PAYABLE|SUSPENSE|DEFERRED_REVENUE|DEFERRED_COST)|(REVENUE|COST):\S(.{0,62}\S)?)$'),
+ subject text NOT NULL CHECK (subject ~ '^(@(RECEIVABLE|PAYABLE|SUSPENSE|DEFERRED_REVENUE|DEFERRED_COST)|(REVENUE|COST):.{1,64})$'),
  version_no integer NOT NULL CHECK (version_no > 0),
  posting_key text NOT NULL CHECK (posting_key ~ '^[A-Za-z0-9._-]{1,64}$'),
  set_by text NOT NULL CHECK (length(btrim(set_by)) > 0),
@@ -103,7 +103,7 @@ CREATE TABLE cargo_fin.posting_instruction_line (
  tenant_id text NOT NULL,
  instruction_id text NOT NULL,
  line_no integer NOT NULL CHECK (line_no > 0),
- subject text NOT NULL CHECK (subject ~ '^(@(RECEIVABLE|PAYABLE|SUSPENSE|DEFERRED_REVENUE|DEFERRED_COST)|(REVENUE|COST):\S(.{0,62}\S)?)$'),
+ subject text NOT NULL CHECK (subject ~ '^(@(RECEIVABLE|PAYABLE|SUSPENSE|DEFERRED_REVENUE|DEFERRED_COST)|(REVENUE|COST):.{1,64})$'),
  posting_key text NOT NULL CHECK (posting_key ~ '^[A-Za-z0-9._-]{1,64}$'),
  side text NOT NULL CHECK (side IN ('DEBIT','CREDIT')),
  amount_minor bigint NOT NULL CHECK (amount_minor > 0),

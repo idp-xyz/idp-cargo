@@ -36326,6 +36326,13 @@
           },
           {
             "in": "query",
+            "name": "to_reissue",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "schema": {
               "format": "int64",

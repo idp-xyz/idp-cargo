@@ -53,7 +53,8 @@ func (f *postingFIN) ListPostingInstructions(_ context.Context, q finapi.ListPos
 	var out []finapi.PostingInstruction
 	for _, in := range f.held {
 		pending := in.Status == finapi.PostingPending
-		if q.Status != "" && in.Status == q.Status || q.Sendable && pending && !f.noPeriod || q.WaitingForPeriod && pending && f.noPeriod {
+		if q.Status != "" && in.Status == q.Status || q.Sendable && pending && !f.noPeriod || q.WaitingForPeriod && pending && f.noPeriod ||
+			q.ToReissue && in.Status == finapi.PostingRejected && !in.Reissued {
 			out = append(out, in)
 		}
 	}

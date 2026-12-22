@@ -316,3 +316,79 @@ func TestPostingInstructionsOnPostgres(t *testing.T) {
         instruction_id,legal_entity_id,kind,source_ref,business_date,functional_currency,created_at) VALUES ($1,'PI-00000000000000000000000000000002','LE',
         'AP_MATCH','ap:CI-E:matched',current_date,'CNY',now())`)
 }
+
+// 十一之二 1, after the recheck (N1): a rejected instruction counts as posted until it is issued again, once: an AP match
+// rejected and its invoice then cancelled is reversed in full and issued again, so the ERP is given the payable and its
+// reversal once each; the to-do lists the rejected instructions not issued again.
+func TestARejectedInstructionIsPostedOnce(t *testing.T) {
+	a := creditorWorld(t)
+	ctx, f := a.ctx, a.fixture
+	month := a.hours(3).Format("2006-01")
+	a.must(f.module.OpenAccountingPeriod(ctx, api.OpenAccountingPeriod{CommandID: "open", TenantID: f.tenant, ActorID: "fm-1", LegalEntityID: "LE",
+		Period: month, OccurredAt: a.hours(1)}))
+	if next := a.hours(9).Format("2006-01"); next != month {
+		a.must(f.module.OpenAccountingPeriod(ctx, api.OpenAccountingPeriod{CommandID: "open-next", TenantID: f.tenant, ActorID: "fm-1", LegalEntityID: "LE",
+			Period: next, OccurredAt: a.hours(1)}))
+	}
+	for subject, key := range map[string]string{"@PAYABLE": "2202", "@DEFERRED_COST": "1405"} {
+		a.must(f.module.SetPostingKey(ctx, api.SetPostingKey{CommandID: "key-" + subject, TenantID: f.tenant, ActorID: "fm-1", LegalEntityID: "LE",
+			Subject: subject, PostingKey: key, OccurredAt: a.hours(2)}))
+	}
+	a.must(f.module.RecordCreditorInvoice(ctx, a.record("CI-R", "trucker", "TR-R", 3, "CNY", line("DELIVERY", 30_000))))
+	a.must(f.module.MatchCreditorInvoice(ctx, a.match("CI-R", "ap-1", 3, onJob("JOB-B", 1, 1, 30_000, true))))
+	generate := func(command, event string) api.Receipt {
+		return a.must(f.module.GeneratePostingInstructions(ctx, api.GeneratePostingInstructions{CommandID: command, TenantID: f.tenant, ActorID: "worker",
+			EventType: event, SubjectID: "CI-R", OccurredAt: a.hours(4)}))
+	}
+	matched := generate("gen-matched", api.CreditorInvoiceMatched)
+	if _, err := f.module.SendPostingInstruction(ctx, api.SendPostingInstruction{CommandID: "send", TenantID: f.tenant, ActorID: "worker",
+		InstructionID: matched.Notice, OccurredAt: a.hours(4)}); err != nil {
+		t.Fatal(err)
+	}
+	a.must(f.module.AnswerPostingInstruction(ctx, api.AnswerPostingInstruction{CommandID: "reject", TenantID: f.tenant, ActorID: "worker",
+		InstructionID: matched.Notice, Reason: "the supplier is not set up in the ERP", OccurredAt: a.hours(4)}))
+	toReissue := func() []api.PostingInstruction {
+		t.Helper()
+		got, err := f.module.ListPostingInstructions(ctx, api.ListPostingInstructions{TenantID: f.tenant, ToReissue: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := toReissue(); len(got) != 1 || got[0].InstructionID != matched.Notice {
+		t.Fatalf("the rejected one to issue again: %+v", got)
+	}
+	a.must(f.module.DisputeCreditorInvoice(ctx, api.DisputeCreditorInvoice{CommandID: "dispute", TenantID: f.tenant, ActorID: "ap-1", InvoiceID: "CI-R",
+		ExpectedRevision: a.invoice("CI-R").Revision, Reason: "billed twice", OccurredAt: a.hours(9)}))
+	a.must(f.module.CancelCreditorInvoice(ctx, api.CancelCreditorInvoice{CommandID: "cancel", TenantID: f.tenant, ActorID: "ap-1", InvoiceID: "CI-R",
+		ExpectedRevision: a.invoice("CI-R").Revision, Reason: "billed twice", OccurredAt: a.hours(9), Kind: api.CancelDataCorrection}))
+	reversal := generate("gen-cancelled", api.CreditorInvoiceCancelled)
+	get := func(id string) api.PostingInstruction {
+		t.Helper()
+		in, err := f.module.GetPostingInstruction(ctx, api.GetPostingInstruction{TenantID: f.tenant, InstructionID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return in
+	}
+	if r := get(reversal.Notice); len(r.Lines) != 2 || r.Lines[0].Subject != "@DEFERRED_COST" || r.Lines[0].Side != "CREDIT" ||
+		r.Lines[0].Functional != cny(30_000) {
+		t.Fatalf("the rejected match counts: the cancellation reverses it in full: %+v", r)
+	}
+	again := a.must(f.module.ReissuePostingInstruction(ctx, api.ReissuePostingInstruction{CommandID: "reissue", TenantID: f.tenant, ActorID: "fm-1",
+		InstructionID: matched.Notice, OccurredAt: a.hours(10)}))
+	if r := get(again.Notice); r.SourceRef != "ap:CI-R:matched:re1" || len(r.Lines) != 2 || r.Lines[0].Side != "DEBIT" || r.Lines[0].Functional != cny(30_000) {
+		t.Fatalf("issued again: %+v", r)
+	}
+	if _, err := f.module.ReissuePostingInstruction(ctx, api.ReissuePostingInstruction{CommandID: "reissue-twice", TenantID: f.tenant, ActorID: "fm-1",
+		InstructionID: matched.Notice, OccurredAt: a.hours(10)}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("issued again twice: %v", err)
+	}
+	if got := toReissue(); len(got) != 0 {
+		t.Fatalf("nothing left to issue again: %+v", got)
+	}
+	// the reissue counts in the rejected one's place: the invoice's postings net to nothing, so nothing more is written
+	if r := generate("gen-cancelled-again", api.CreditorInvoiceCancelled); r.Notice != "" {
+		t.Fatalf("written again: %+v", r)
+	}
+}

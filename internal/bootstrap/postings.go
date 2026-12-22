@@ -100,6 +100,13 @@ func (w *CaseWorker) sendPosting(ctx context.Context, tenant string, in finapi.P
 	if err != nil {
 		return fmt.Errorf("the ERP: %w", err) // SENT: sent again at the next check
 	}
+	// an answer without its reference or reason is recorded as it came, said so (the recheck of V2.163, L-a)
+	if answer.Posted && strings.TrimSpace(answer.Reference) == "" {
+		answer.Reference = "the ERP named no reference"
+	}
+	if !answer.Posted && strings.TrimSpace(answer.Reason) == "" {
+		answer.Reason = "the ERP gave no reason"
+	}
 	_, err = w.postings.AnswerPostingInstruction(ctx, finapi.AnswerPostingInstruction{CommandID: "posting:answer:" + in.InstructionID, TenantID: tenant,
 		ActorID: WorkerActor, InstructionID: in.InstructionID, Acknowledged: answer.Posted, ERPReference: answer.Reference, Reason: answer.Reason,
 		OccurredAt: w.now()})
@@ -132,7 +139,7 @@ func (w *Workbench) postingToDos(r *reading, q ListToDos, add func(ToDo)) {
 	if w.postings == nil || !r.reads("FIN") {
 		return
 	}
-	rejected, err := w.postings.ListPostingInstructions(r.ctx, finapi.ListPostingInstructions{TenantID: q.TenantID, Status: finapi.PostingRejected,
+	rejected, err := w.postings.ListPostingInstructions(r.ctx, finapi.ListPostingInstructions{TenantID: q.TenantID, ToReissue: true,
 		Limit: postingsPerRound})
 	if err != nil {
 		r.failed("FIN", err)

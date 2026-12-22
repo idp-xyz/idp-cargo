@@ -1613,6 +1613,9 @@ func FINEnvelope(commandID string, e fin.Event, recordedAt time.Time) (eventing.
 // stays an error and is not answered as a conflict to try again.
 func Conflict(err error) bool {
 	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "posting_instruction_tenant_id_kind_source_ref_key" {
+		return true // V2.163: an instruction of the source written meanwhile (a second reissue)
+	}
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
 		return false
 	}
@@ -1622,7 +1625,10 @@ func Conflict(err error) bool {
 		"creditor_invoice_consistent", "creditor_match_consistent", "accrual_consumption_consistent", "creditor_invoice_targets_open",
 		"consol_cost_pool_closable", "consol_cost_pool_open", "pool_apportionment_cost", "creditor_payment_consistent", "creditor_invoice_paid_within",
 		"fapiao_record_consistent", "fapiao_covers_issued_notes", "fapiao_covers_debit_note",
-		"freight_job_closable", "freight_job_closure_state", "job_recognition_open": // V2.162: a pool or an invoice changed meanwhile
+		"freight_job_closable", "freight_job_closure_state", "job_recognition_open", // V2.162: a pool or an invoice changed meanwhile
+		// V2.163: a month, an instruction or a job's close changed meanwhile
+		"accounting_period_next", "accounting_period_close", "accounting_period_awaiting", "posting_status_next", "job_closure_period",
+		"posting_instruction_consistent", "posting_line_with_instruction":
 		return true
 	}
 	return false

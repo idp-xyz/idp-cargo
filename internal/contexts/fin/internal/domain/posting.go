@@ -235,7 +235,7 @@ var (
 	// ErrPeriodClosed refuses a job reopened in a closed month (十一 1).
 	ErrPeriodClosed = errors.New("fin: FIN_PERIOD_CLOSED: the accounting period is closed")
 	periodPattern   = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
-	subjectPattern  = regexp.MustCompile(`^(@(RECEIVABLE|PAYABLE|SUSPENSE|DEFERRED_REVENUE|DEFERRED_COST)|(REVENUE|COST):\S(.{0,62}\S)?)$`)
+	subjectPattern  = regexp.MustCompile(`(?s)^(@(RECEIVABLE|PAYABLE|SUSPENSE|DEFERRED_REVENUE|DEFERRED_COST)|(REVENUE|COST):.{1,64})$`)
 	keyPattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 )
 

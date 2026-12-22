@@ -1774,13 +1774,15 @@ type PostingKey struct {
 
 // ListPostingInstructions asks for the instructions of a legal entity (any when empty), of a status when given
 // (PENDING, SENT, ACKNOWLEDGED or REJECTED), oldest first, at most Limit (500). Sendable asks for the PENDING ones with
-// an open month to post in, WaitingForPeriod for those without one (十一之二 1).
+// an open month to post in, WaitingForPeriod for those without one, ToReissue for the REJECTED ones not issued again
+// (十一之二 1).
 type ListPostingInstructions struct {
 	TenantID         string
 	LegalEntityID    string
 	Status           string
 	Sendable         bool
 	WaitingForPeriod bool
+	ToReissue        bool
 	Limit            int
 }
 
