@@ -1076,9 +1076,9 @@ const (
 	ActionGeneratePostingInstructions = "GeneratePostingInstructions"
 	ActionSendPostingInstruction      = "SendPostingInstruction"
 	ActionAnswerPostingInstruction    = "AnswerPostingInstruction"
-	ActionSetCreditTerms           = "SetCreditTerms"
-	ActionPlaceCreditHold          = "PlaceCreditHold"
-	ActionReleaseCreditHold        = "ReleaseCreditHold"
+	ActionSetCreditTerms              = "SetCreditTerms"
+	ActionPlaceCreditHold             = "PlaceCreditHold"
+	ActionReleaseCreditHold           = "ReleaseCreditHold"
 
 	ActionSetChargeTaxTreatment = "SetChargeTaxTreatment"
 	ActionRegisterInvoiceSeries = "RegisterInvoiceSeries"
