@@ -41,9 +41,9 @@ const (
 	SubjectDeferredCost    = "@DEFERRED_COST"
 )
 
-// RevenueSubject and CostSubject are a charge code's posting subjects.
-func RevenueSubject(code string) string { return code + ":REVENUE" }
-func CostSubject(code string) string    { return code + ":COST" }
+// RevenueSubject and CostSubject are a charge code's posting subjects, the code as FIN writes it (十一之二 4).
+func RevenueSubject(code string) string { return "REVENUE:" + code }
+func CostSubject(code string) string    { return "COST:" + code }
 
 var (
 	// ErrPostingKeyMissing refuses an instruction whose subjects have no posting key yet; the finance manager sets them.
@@ -235,7 +235,7 @@ var (
 	// ErrPeriodClosed refuses a job reopened in a closed month (十一 1).
 	ErrPeriodClosed = errors.New("fin: FIN_PERIOD_CLOSED: the accounting period is closed")
 	periodPattern   = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
-	subjectPattern  = regexp.MustCompile(`^(@(RECEIVABLE|PAYABLE|SUSPENSE|DEFERRED_REVENUE|DEFERRED_COST)|[A-Z0-9_]{1,64}:(REVENUE|COST))$`)
+	subjectPattern  = regexp.MustCompile(`^(@(RECEIVABLE|PAYABLE|SUSPENSE|DEFERRED_REVENUE|DEFERRED_COST)|(REVENUE|COST):\S(.{0,62}\S)?)$`)
 	keyPattern      = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 )
 
@@ -278,6 +278,7 @@ type PostingInstruction struct {
 	Period        string
 	ERPReference  string
 	Reason        string
+	Reissued      bool // a rejected instruction written again (十一之二 1)
 }
 
 // PostingPeriod is the period an instruction of a business date posts in (十一 3): its month when open, else the first

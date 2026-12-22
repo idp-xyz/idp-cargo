@@ -90,8 +90,12 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Query(r, k, read(le+"/accounting-periods", "ListAccountingPeriods", "The legal entity's months"), s.ListAccountingPeriods)
 	httpapi.Command(r, k, named(cmd(le+"/posting-keys", "SetPostingKey", "Set the next version of a posting subject's key")), s.SetPostingKey)
 	httpapi.Query(r, k, read(le+"/posting-keys", "ListPostingKeys", "The latest posting key of each subject"), s.ListPostingKeys)
-	httpapi.Query(r, k, read("/v1/fin/posting-instructions", "ListPostingInstructions", "The posting instructions, oldest first"), s.ListPostingInstructions)
-	httpapi.Query(r, k, read("/v1/fin/posting-instructions/{instruction_id}", "GetPostingInstruction", "A posting instruction"), s.GetPostingInstruction)
+	httpapi.Query(r, k, cost(read("/v1/fin/posting-instructions", "ListPostingInstructions", "The posting instructions, oldest first: fin:ReadProfit")),
+		s.ListPostingInstructions)
+	httpapi.Query(r, k, cost(read("/v1/fin/posting-instructions/{instruction_id}", "GetPostingInstruction", "A posting instruction: fin:ReadProfit")),
+		s.GetPostingInstruction)
+	httpapi.Command(r, k, named(cmd("/v1/fin/posting-instructions/{instruction_id}/reissue", "ReissuePostingInstruction",
+		"Write again an instruction the ERP rejected, under the posting keys now")), s.ReissuePostingInstruction)
 	httpapi.Command(r, k, named(cmd(job+"/revenue-recognition", "ChangeRevenueRecognition", "Change the revenue recognition date, with a reason")),
 		s.ChangeRevenueRecognition)
 	httpapi.Command(r, k, cmd(job+"/close", "CloseFreightJob", "Close the job: recognized, invoiced, costs settled, pools closed"), s.CloseFreightJob)

@@ -834,6 +834,9 @@ func (d Deps) CloseJob(ctx context.Context, c Command) (Receipt, error) {
 		if err != nil {
 			return Receipt{}, err
 		}
+		if err = d.closableIn(txCtx, c.Scope.TenantID, j, c.OccurredAt); err != nil { // V2.163: not in a closed month (十一之二 2)
+			return Receipt{}, err
+		}
 		return Receipt{}, j.Close(open, c.Scope.ActorID, c.OccurredAt) // change has set the matches
 	})
 }

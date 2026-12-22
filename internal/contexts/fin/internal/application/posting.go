@@ -27,7 +27,7 @@ type PostingStore interface {
 	Posted(ctx context.Context, tenant fin.TenantID, kind, base string) (map[string]int64, int, error)
 	Insert(ctx context.Context, tenant fin.TenantID, in fin.PostingInstruction) (string, error)
 	RecordStatus(ctx context.Context, tenant fin.TenantID, id string, no int, status, period, reference, reason string) error
-	Instructions(ctx context.Context, tenant fin.TenantID, entity, status string, limit int) ([]fin.PostingInstruction, error)
+	Instructions(ctx context.Context, tenant fin.TenantID, entity, status, pending string, limit int) ([]fin.PostingInstruction, error)
 	Instruction(ctx context.Context, tenant fin.TenantID, id string) (fin.PostingInstruction, bool, error)
 }
 
@@ -114,7 +114,7 @@ func (d Deps) ClosePeriod(ctx context.Context, c Command, entity, period string)
 func (d Deps) SetPostingKey(ctx context.Context, c Command, entity, subject, key string) (Receipt, error) {
 	switch {
 	case !fin.ValidSubject(subject):
-		return Receipt{}, fmt.Errorf("%w: the posting subject %q (a charge code with :REVENUE or :COST, or @RECEIVABLE, @PAYABLE, @SUSPENSE, "+
+		return Receipt{}, fmt.Errorf("%w: the posting subject %q (REVENUE: or COST: and a charge code, or @RECEIVABLE, @PAYABLE, @SUSPENSE, "+
 			"@DEFERRED_REVENUE, @DEFERRED_COST)", fin.ErrInvalid, subject)
 	case !fin.ValidKey(key):
 		return Receipt{}, fmt.Errorf("%w: the posting key %q (letters, digits, dot, dash, underscore; 64 at most)", fin.ErrInvalid, key)
@@ -385,21 +385,102 @@ func (d Deps) AnswerPosting(ctx context.Context, c Command, id string, acknowled
 	})
 }
 
-// reopenable refuses reopening a job whose close fell in a closed month of its legal entity (十一 1).
+// reopenable refuses reopening a closed job whose close fell in a closed month of its legal entity (十一 1); the
+// database checks it again under the lock of the legal entity's periods (十一之二 2).
 func (d Deps) reopenable(ctx context.Context, tenant fin.TenantID, j *fin.FreightJob) error {
 	st := j.State()
-	if d.Postings == nil || len(st.Closures) == 0 {
-		return nil
+	if d.Postings == nil || st.State != fin.JobClosed || len(st.Closures) == 0 {
+		return nil // a job not closed: the domain answers it
 	}
 	month := fin.LocalDate(st.Closures[len(st.Closures)-1].At)[:7]
-	periods, err := d.Postings.Periods(ctx, tenant, st.LegalEntityID)
-	if err != nil {
+	if closed, err := d.monthClosed(ctx, tenant, st.LegalEntityID, month); err != nil || closed {
+		if err == nil {
+			err = fmt.Errorf("%w: job %s was closed in %s, which is closed: post the change in an open month instead", fin.ErrPeriodClosed, st.JobID, month)
+		}
 		return err
+	}
+	return nil
+}
+
+// closableIn refuses closing a job in a closed month of its legal entity (十一之二 2): it could not be reopened.
+func (d Deps) closableIn(ctx context.Context, tenant fin.TenantID, j *fin.FreightJob, at time.Time) error {
+	if d.Postings == nil {
+		return nil
+	}
+	month := fin.LocalDate(at)[:7]
+	if closed, err := d.monthClosed(ctx, tenant, j.State().LegalEntityID, month); err != nil || closed {
+		if err == nil {
+			err = fmt.Errorf("%w: %s is closed: a job is closed in an open month", fin.ErrPeriodClosed, month)
+		}
+		return err
+	}
+	return nil
+}
+
+func (d Deps) monthClosed(ctx context.Context, tenant fin.TenantID, entity, month string) (bool, error) {
+	periods, err := d.Postings.Periods(ctx, tenant, entity)
+	if err != nil {
+		return false, err
 	}
 	for _, p := range periods {
 		if p.Period == month && p.State == fin.PeriodClosed {
-			return fmt.Errorf("%w: job %s was closed in %s, which is closed: post the change in an open month instead", fin.ErrPeriodClosed, st.JobID, month)
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
+}
+
+// ReissuePosting writes again an instruction the ERP rejected (十一之二 1): the same kind, date and amounts by subject,
+// under the subjects' keys now, its source the rejected one's and ":re" with a number; the rejected one stays as it is.
+// The receipt's notice names the new instruction.
+func (d Deps) ReissuePosting(ctx context.Context, c Command, id string) (Receipt, error) {
+	return d.posting(ctx, c, "PostingInstruction", func(txCtx context.Context) (Receipt, error) {
+		in, found, err := d.Postings.Instruction(txCtx, c.Scope.TenantID, id)
+		switch {
+		case err != nil:
+			return Receipt{}, err
+		case !found:
+			return Receipt{}, fmt.Errorf("%w: posting instruction %s", bentorepo.ErrNotFound, id)
+		case in.Status != fin.PostingRejected:
+			return Receipt{}, fmt.Errorf("%w: instruction %s is %s; only a rejected one is issued again", fin.ErrInvalidTransition, id, in.Status)
+		}
+		source := ""
+		for n := 1; ; n++ {
+			source = in.SourceRef + ":re" + strconv.Itoa(n)
+			done, err := d.Postings.Exists(txCtx, c.Scope.TenantID, in.Kind, source)
+			if err != nil {
+				return Receipt{}, err
+			}
+			if !done {
+				break
+			}
+		}
+		keys, err := d.Postings.Keys(txCtx, c.Scope.TenantID, in.LegalEntityID)
+		if err != nil {
+			return Receipt{}, err
+		}
+		byKey := map[string]string{}
+		for _, k := range keys {
+			byKey[k.Subject] = k.Key
+		}
+		var p fin.Postings
+		for _, l := range in.Lines {
+			n := l.Functional
+			amount := l.Amount
+			if l.Side == fin.Credit {
+				n, amount.Minor = -n, -amount.Minor
+			}
+			p.Add(l.Subject, n, amount, l.Reference)
+		}
+		lines, err := p.Lines(byKey, in.Currency)
+		if err != nil {
+			return Receipt{}, err
+		}
+		made, err := d.Postings.Insert(txCtx, c.Scope.TenantID, fin.PostingInstruction{LegalEntityID: in.LegalEntityID, Kind: in.Kind, SourceRef: source,
+			BusinessDate: in.BusinessDate, Currency: in.Currency, Lines: lines})
+		if err != nil {
+			return Receipt{}, err
+		}
+		return Receipt{SubjectID: id, NewRevision: 1, Notice: made}, nil
+	})
 }

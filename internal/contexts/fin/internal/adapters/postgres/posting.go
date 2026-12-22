@@ -123,21 +123,24 @@ func (s PostingStore) Exists(ctx context.Context, tenant fin.TenantID, kind, sou
 	return found, err
 }
 
-// Posted answers what the instructions of a kind whose source starts with base posted, by subject, signed (a debit
-// positive), and how many there are.
+// Posted answers what the instructions of a kind whose source starts with base and a colon posted, by subject, signed
+// (a debit positive), and how many there are; an instruction the ERP rejected posted nothing (十一之二 1).
 func (s PostingStore) Posted(ctx context.Context, tenant fin.TenantID, kind, base string) (map[string]int64, int, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
 	var n int
-	if err = q.QueryRow(ctx, `SELECT count(*) FROM cargo_fin.posting_instruction WHERE tenant_id=$1 AND kind=$2 AND source_ref LIKE $3 || ':%'`,
+	if err = q.QueryRow(ctx, `SELECT count(*) FROM cargo_fin.posting_instruction i `+latestStatus+`
+      WHERE i.tenant_id=$1 AND i.kind=$2 AND left(i.source_ref, length($3) + 1) = $3 || ':' AND s.status <> 'REJECTED'`,
 		string(tenant), kind, base).Scan(&n); err != nil {
 		return nil, 0, err
 	}
 	rows, err := q.Query(ctx, `SELECT l.subject, sum(CASE WHEN l.side='DEBIT' THEN l.functional_minor ELSE -l.functional_minor END)::bigint
       FROM cargo_fin.posting_instruction_line l JOIN cargo_fin.posting_instruction i ON i.tenant_id=l.tenant_id AND i.instruction_id=l.instruction_id
-      WHERE i.tenant_id=$1 AND i.kind=$2 AND i.source_ref LIKE $3 || ':%' GROUP BY l.subject`, string(tenant), kind, base)
+      `+latestStatus+`
+      WHERE i.tenant_id=$1 AND i.kind=$2 AND left(i.source_ref, length($3) + 1) = $3 || ':' AND s.status <> 'REJECTED' GROUP BY l.subject`,
+		string(tenant), kind, base)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -166,7 +169,7 @@ func (s PostingStore) Insert(ctx context.Context, tenant fin.TenantID, in fin.Po
 	}
 	id := "PI-" + hex.EncodeToString(b)
 	if _, err = q.Exec(ctx, `INSERT INTO cargo_fin.posting_instruction (tenant_id,instruction_id,legal_entity_id,kind,source_ref,business_date,functional_currency,created_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,now())`, string(tenant), id, in.LegalEntityID, in.Kind, in.SourceRef, in.BusinessDate, string(in.Currency)); err != nil {
+      VALUES ($1,$2,$3,$4,$5,$6,$7,now())`, /* the database stamps created_at */ string(tenant), id, in.LegalEntityID, in.Kind, in.SourceRef, in.BusinessDate, string(in.Currency)); err != nil {
 		return "", err
 	}
 	for i, l := range in.Lines {
@@ -196,21 +199,36 @@ const instructionColumns = `i.instruction_id, i.legal_entity_id, i.kind, i.sourc
   s.status, s.status_no, coalesce(s.period,''), coalesce(s.erp_reference,''), coalesce(s.reason,''),
   (SELECT coalesce(json_agg(json_build_object('subject',l.subject,'key',l.posting_key,'side',l.side,'amount',l.amount_minor,'currency',l.currency,
      'functional',l.functional_minor,'reference',coalesce(l.reference,'')) ORDER BY l.line_no),'[]') FROM cargo_fin.posting_instruction_line l
-     WHERE l.tenant_id=i.tenant_id AND l.instruction_id=i.instruction_id)`
+     WHERE l.tenant_id=i.tenant_id AND l.instruction_id=i.instruction_id),
+  EXISTS (SELECT 1 FROM cargo_fin.posting_instruction r WHERE r.tenant_id=i.tenant_id AND r.kind=i.kind
+     AND left(r.source_ref, length(i.source_ref) + 3) = i.source_ref || ':re')`
 
 const latestStatus = `JOIN LATERAL (SELECT * FROM cargo_fin.posting_instruction_status x WHERE x.tenant_id=i.tenant_id AND x.instruction_id=i.instruction_id
   ORDER BY x.status_no DESC LIMIT 1) s ON true`
 
-// Instructions lists a legal entity's instructions (any entity when ""), those of a status when given, oldest first,
-// at most limit.
-func (s PostingStore) Instructions(ctx context.Context, tenant fin.TenantID, entity, status string, limit int) ([]fin.PostingInstruction, error) {
+// Instruction filters: the PENDING ones with an open month to post in (the worker sends them), and those without one
+// (they wait for the finance manager to open a month).
+const (
+	PendingSendable = "SENDABLE"
+	PendingWaiting  = "WAITING"
+)
+
+// Instructions lists a legal entity's instructions (any entity when ""), those of a status when given, or of a
+// pending filter, oldest first, at most limit.
+func (s PostingStore) Instructions(ctx context.Context, tenant fin.TenantID, entity, status, pending string, limit int) ([]fin.PostingInstruction, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if pending != "" {
+		status = fin.PostingPending
+	}
 	rows, err := q.Query(ctx, `SELECT `+instructionColumns+` FROM cargo_fin.posting_instruction i `+latestStatus+`
-      WHERE i.tenant_id=$1 AND ($2 = '' OR i.legal_entity_id=$2) AND ($3 = '' OR s.status=$3) ORDER BY i.created_at, i.instruction_id LIMIT $4`,
-		string(tenant), entity, status, limit)
+      WHERE i.tenant_id=$1 AND ($2 = '' OR i.legal_entity_id=$2) AND ($3 = '' OR s.status=$3)
+        AND ($5 = '' OR ($5 = 'SENDABLE') = EXISTS (SELECT 1 FROM cargo_fin.accounting_period p WHERE p.tenant_id=i.tenant_id
+          AND p.legal_entity_id=i.legal_entity_id AND p.state='OPEN' AND p.period >= to_char(i.business_date, 'YYYY-MM')))
+      ORDER BY i.created_at, i.instruction_id LIMIT $4`,
+		string(tenant), entity, status, limit, pending)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +263,7 @@ func scanInstruction(row pgx.Row) (fin.PostingInstruction, error) {
 	var lines []byte
 	var currency string
 	err := row.Scan(&in.ID, &in.LegalEntityID, &in.Kind, &in.SourceRef, &in.BusinessDate, &currency, &in.CreatedAt, &in.Status, &in.StatusNo, &in.Period,
-		&in.ERPReference, &in.Reason, &lines)
+		&in.ERPReference, &in.Reason, &lines, &in.Reissued)
 	if err != nil {
 		return fin.PostingInstruction{}, err
 	}

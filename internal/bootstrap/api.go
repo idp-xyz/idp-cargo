@@ -325,7 +325,8 @@ func (permissions) AuthorizeFinAction(ctx context.Context, tenant, actor, action
 		return identity.AuthorizeNamed(ctx, "fin", tenant, actor, action)
 	}
 	if action == finapi.ActionOpenAccountingPeriod || action == finapi.ActionCloseAccountingPeriod || action == finapi.ActionSetPostingKey ||
-		action == finapi.ActionGeneratePostingInstructions || action == finapi.ActionSendPostingInstruction || action == finapi.ActionAnswerPostingInstruction {
+		action == finapi.ActionGeneratePostingInstructions || action == finapi.ActionSendPostingInstruction || action == finapi.ActionAnswerPostingInstruction ||
+		action == finapi.ActionReissuePostingInstruction {
 		// V2.163 (验收标准_阶段8 十一): the finance manager's periods and keys, the worker's instructions; by name
 		return identity.AuthorizeNamed(ctx, "fin", tenant, actor, action)
 	}

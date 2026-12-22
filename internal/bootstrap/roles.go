@@ -61,7 +61,7 @@ var Roles = map[string][]string{
 	"finance-manager": {"org:Read", "rate:Read", "sea:Read", "com:Read", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:Read", "doc:OverrideCreditCheck", "fin:*", "evt:Read", "cus:Read",
 		"fin:ApproveOwnCostVariance", "fin:ReviewAfterTheFact", "fin:ReviewSettingsExceptions",
 		"fin:ChangeRevenueRecognition", "fin:ReopenFreightJob", // V2.162, by name
-		"fin:OpenAccountingPeriod", "fin:CloseAccountingPeriod", "fin:SetPostingKey"}, // V2.163, by name
+		"fin:OpenAccountingPeriod", "fin:CloseAccountingPeriod", "fin:SetPostingKey", "fin:ReissuePostingInstruction"}, // V2.163, by name
 	"privacy": {"org:Read", "org:ReadContactAccessLog", "org:ErasePartyContact", "org:RecordContactConsent", "org:RecordTransferSafeguard",
 		"org:ReadPartyContacts", "com:Read", "com:ReadContactAccessLog", "com:EraseOrderContacts", "com:ReadRestrictedOrderContacts", "doc:Read", "doc:ReadProvisionRecords"},
 	"admin": {"org:*", "org:ConfirmOnboarding", "fin:ApproveSettings", "sea:ApproveSettings", "phy:ApproveSettings", "phy:Read", "com:Read", "com:SetOrderPolicy",

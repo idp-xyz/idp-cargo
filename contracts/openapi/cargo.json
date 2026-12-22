@@ -10574,6 +10574,9 @@
           "reason": {
             "type": "string"
           },
+          "reissued": {
+            "type": "boolean"
+          },
           "source_ref": {
             "type": "string"
           },
@@ -36309,6 +36312,20 @@
           },
           {
             "in": "query",
+            "name": "sendable",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "waiting_for_period",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "schema": {
               "format": "int64",
@@ -36347,12 +36364,12 @@
             "description": "a problem"
           }
         },
-        "summary": "The posting instructions, oldest first",
+        "summary": "The posting instructions, oldest first: fin:ReadProfit",
         "tags": [
           "fin"
         ],
         "x-calls": "ListPostingInstructions",
-        "x-permission": "fin:Read"
+        "x-permission": "fin:ReadProfit"
       }
     },
     "/v1/fin/posting-instructions/{instruction_id}": {
@@ -36390,12 +36407,89 @@
             "description": "a problem"
           }
         },
-        "summary": "A posting instruction",
+        "summary": "A posting instruction: fin:ReadProfit",
         "tags": [
           "fin"
         ],
         "x-calls": "GetPostingInstruction",
-        "x-permission": "fin:Read"
+        "x-permission": "fin:ReadProfit"
+      }
+    },
+    "/v1/fin/posting-instructions/{instruction_id}/reissue": {
+      "post": {
+        "operationId": "fin.ReissuePostingInstruction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instruction_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Write again an instruction the ERP rejected, under the posting keys now",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ReissuePostingInstruction",
+        "x-permission": "fin:ReissuePostingInstruction (granted by name only)"
       }
     },
     "/v1/fin/receipts": {

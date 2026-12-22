@@ -21,6 +21,7 @@ type postingFIN struct {
 	held      []finapi.PostingInstruction
 	periods   []finapi.AccountingPeriod
 	answers   []finapi.AnswerPostingInstruction
+	sends     []string
 	noPeriod  bool
 }
 
@@ -30,6 +31,7 @@ func (f *postingFIN) GeneratePostingInstructions(_ context.Context, cmd finapi.G
 }
 
 func (f *postingFIN) SendPostingInstruction(_ context.Context, cmd finapi.SendPostingInstruction) (finapi.PostingInstruction, error) {
+	f.sends = append(f.sends, cmd.InstructionID)
 	if f.noPeriod {
 		return finapi.PostingInstruction{}, fmt.Errorf("%w: fin: FIN_NO_OPEN_PERIOD: none", finapi.ErrRejected)
 	}
@@ -50,7 +52,8 @@ func (f *postingFIN) AnswerPostingInstruction(_ context.Context, cmd finapi.Answ
 func (f *postingFIN) ListPostingInstructions(_ context.Context, q finapi.ListPostingInstructions) ([]finapi.PostingInstruction, error) {
 	var out []finapi.PostingInstruction
 	for _, in := range f.held {
-		if in.Status == q.Status {
+		pending := in.Status == finapi.PostingPending
+		if q.Status != "" && in.Status == q.Status || q.Sendable && pending && !f.noPeriod || q.WaitingForPeriod && pending && f.noPeriod {
 			out = append(out, in)
 		}
 	}
@@ -92,6 +95,13 @@ func TestPostingInstructionsReachTheERP(t *testing.T) {
 	if a := fin.answers; len(a) != 1 || !a[0].Acknowledged || a[0].ERPReference != "STUB-PI-1" || a[0].CommandID != "posting:answer:PI-1" {
 		t.Fatalf("the stub's answer: %+v", a)
 	}
+	// SENT, the ERP not reached: posted again in its month without the send command (十一之二 1)
+	fin.held, fin.answers, fin.sends = []finapi.PostingInstruction{{InstructionID: "PI-0", LegalEntityID: "LE", BusinessDate: "2026-12-19",
+		Status: finapi.PostingSent, Period: "2026-12", CreatedAt: now}}, nil, nil
+	w.sendPostings(context.Background(), "T")
+	if len(fin.sends) != 0 || len(fin.answers) != 1 || fin.answers[0].InstructionID != "PI-0" {
+		t.Fatalf("sent again: sends %v, answers %+v", fin.sends, fin.answers)
+	}
 
 	fin.held, fin.answers, fin.noPeriod = []finapi.PostingInstruction{{InstructionID: "PI-2", LegalEntityID: "LE", BusinessDate: "2027-01-02",
 		Status: finapi.PostingPending, CreatedAt: now}}, nil, true
@@ -108,10 +118,37 @@ func TestPostingInstructionsReachTheERP(t *testing.T) {
 	if len(todos) != 1 || todos[0].Kind != ToDoNoOpenPeriod || todos[0].Role != RoleFinance || todos[0].Subject != "LE" || !strings.Contains(todos[0].Why, "2027-01") {
 		t.Fatalf("the to-do: %+v", todos)
 	}
-	fin.periods = append(fin.periods, finapi.AccountingPeriod{Period: "2027-01", State: finapi.PeriodOpen})
+	fin.held = append(fin.held, finapi.PostingInstruction{InstructionID: "PI-9", Status: finapi.PostingRejected, Reason: "cost centre closed", CreatedAt: now},
+		finapi.PostingInstruction{InstructionID: "PI-8", Status: finapi.PostingRejected, Reissued: true, CreatedAt: now})
+	todos = nil
+	wb.postingToDos(r, ListToDos{TenantID: "T"}, func(d ToDo) { todos = append(todos, d) })
+	if len(todos) != 2 || todos[0].Kind != ToDoPostingRejected || todos[0].Subject != "PI-9" || !strings.Contains(todos[0].Why, "cost centre closed") {
+		t.Fatalf("a rejected instruction's to-do: %+v", todos)
+	}
+	fin.held = fin.held[:1]
+	fin.periods, fin.noPeriod = append(fin.periods, finapi.AccountingPeriod{Period: "2027-01", State: finapi.PeriodOpen}), false
 	todos = nil
 	wb.postingToDos(r, ListToDos{TenantID: "T"}, func(d ToDo) { todos = append(todos, d) })
 	if len(todos) != 0 {
 		t.Fatalf("a month open: %+v", todos)
+	}
+}
+
+// 十一之二 3 (the review of V2.163, H3): the posting instructions tell the jobs' costs: reading them takes fin:ReadProfit,
+// as FIN's costs do; issuing a rejected one again is the finance manager's, by name.
+func TestThePostingRoutesPermissions(t *testing.T) {
+	want := map[string]string{"GET /v1/fin/posting-instructions": finapi.ActionReadProfit,
+		"GET /v1/fin/posting-instructions/{instruction_id}":          finapi.ActionReadProfit,
+		"POST /v1/fin/posting-instructions/{instruction_id}/reissue": finapi.ActionReissuePostingInstruction}
+	for _, op := range APIRoutes() {
+		if action, ok := want[op.Method+" "+op.Path]; ok {
+			if op.Action != action || op.Method == "POST" && !op.Named {
+				t.Errorf("%s %s: %s (named %v)", op.Method, op.Path, op.Action, op.Named)
+			}
+			delete(want, op.Method+" "+op.Path)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("not routed: %v", want)
 	}
 }

@@ -48,6 +48,12 @@ func (m *Module) SendPostingInstruction(ctx context.Context, cmd api.SendPosting
 	return instructionView(in), nil
 }
 
+func (m *Module) ReissuePostingInstruction(ctx context.Context, cmd api.ReissuePostingInstruction) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).ReissuePosting(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
+		api.ActionReissuePostingInstruction, cmd.InstructionID, 0, cmd.OccurredAt, cmd), cmd.InstructionID)
+	return receipt(r, err)
+}
+
 func (m *Module) AnswerPostingInstruction(ctx context.Context, cmd api.AnswerPostingInstruction) (api.Receipt, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).AnswerPosting(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionAnswerPostingInstruction,
 		cmd.InstructionID, 0, cmd.OccurredAt, cmd), cmd.InstructionID, cmd.Acknowledged, cmd.ERPReference, cmd.Reason)
@@ -96,7 +102,14 @@ func (m *Module) ListPostingInstructions(ctx context.Context, q api.ListPostingI
 	}
 	var out []api.PostingInstruction
 	err := m.postingReads(ctx, q.TenantID, func(txCtx context.Context, s postgres.PostingStore) error {
-		found, err := s.Instructions(txCtx, domain.TenantID(q.TenantID), q.LegalEntityID, q.Status, limit)
+		pending := ""
+		switch {
+		case q.Sendable:
+			pending = postgres.PendingSendable
+		case q.WaitingForPeriod:
+			pending = postgres.PendingWaiting
+		}
+		found, err := s.Instructions(txCtx, domain.TenantID(q.TenantID), q.LegalEntityID, q.Status, pending, limit)
 		for _, in := range found {
 			out = append(out, instructionView(in))
 		}
@@ -121,7 +134,7 @@ func (m *Module) GetPostingInstruction(ctx context.Context, q api.GetPostingInst
 func instructionView(in domain.PostingInstruction) api.PostingInstruction {
 	out := api.PostingInstruction{InstructionID: in.ID, LegalEntityID: in.LegalEntityID, Kind: in.Kind, SourceRef: in.SourceRef, BusinessDate: in.BusinessDate,
 		FunctionalCurrency: in.Currency, CreatedAt: in.CreatedAt.UTC().Truncate(time.Microsecond), Status: in.Status, StatusNo: in.StatusNo, Period: in.Period,
-		ERPReference: in.ERPReference, Reason: in.Reason}
+		ERPReference: in.ERPReference, Reason: in.Reason, Reissued: in.Reissued}
 	for _, l := range in.Lines {
 		out.Lines = append(out.Lines, api.PostingLine{Subject: l.Subject, PostingKey: l.Key, Side: l.Side, Amount: l.Amount,
 			Functional: kernel.Money{Currency: in.Currency, Minor: l.Functional}, Reference: l.Reference})

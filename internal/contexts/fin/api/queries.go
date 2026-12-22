@@ -1773,12 +1773,15 @@ type PostingKey struct {
 }
 
 // ListPostingInstructions asks for the instructions of a legal entity (any when empty), of a status when given
-// (PENDING, SENT, ACKNOWLEDGED or REJECTED), oldest first, at most Limit (500).
+// (PENDING, SENT, ACKNOWLEDGED or REJECTED), oldest first, at most Limit (500). Sendable asks for the PENDING ones with
+// an open month to post in, WaitingForPeriod for those without one (十一之二 1).
 type ListPostingInstructions struct {
-	TenantID      string
-	LegalEntityID string
-	Status        string
-	Limit         int
+	TenantID         string
+	LegalEntityID    string
+	Status           string
+	Sendable         bool
+	WaitingForPeriod bool
+	Limit            int
 }
 
 // GetPostingInstruction asks for an instruction.
@@ -1801,6 +1804,7 @@ type PostingInstruction struct {
 	Period             string `json:",omitempty"`
 	ERPReference       string `json:",omitempty"`
 	Reason             string `json:",omitempty"`
+	Reissued           bool   // rejected, and written again (ReissuePostingInstruction)
 }
 
 // PostingLine is a line of an instruction: the subject, the key it posts to, DEBIT or CREDIT, the amount (in its own

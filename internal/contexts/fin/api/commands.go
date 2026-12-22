@@ -997,6 +997,7 @@ type Commands interface {
 	OpenAccountingPeriod(ctx context.Context, cmd OpenAccountingPeriod) (Receipt, error)
 	CloseAccountingPeriod(ctx context.Context, cmd CloseAccountingPeriod) (Receipt, error)
 	SetPostingKey(ctx context.Context, cmd SetPostingKey) (Receipt, error)
+	ReissuePostingInstruction(ctx context.Context, cmd ReissuePostingInstruction) (Receipt, error)
 	ReopenFreightJob(ctx context.Context, cmd ReopenFreightJob) (Receipt, error)
 	SetCreditTerms(ctx context.Context, cmd SetCreditTerms) (Receipt, error)
 	PlaceCreditHold(ctx context.Context, cmd PlaceCreditHold) (Receipt, error)
@@ -1076,6 +1077,7 @@ const (
 	ActionGeneratePostingInstructions = "GeneratePostingInstructions"
 	ActionSendPostingInstruction      = "SendPostingInstruction"
 	ActionAnswerPostingInstruction    = "AnswerPostingInstruction"
+	ActionReissuePostingInstruction   = "ReissuePostingInstruction" // the finance manager's, by name (十一之二 1)
 	ActionSetCreditTerms              = "SetCreditTerms"
 	ActionPlaceCreditHold             = "PlaceCreditHold"
 	ActionReleaseCreditHold           = "ReleaseCreditHold"
@@ -1214,8 +1216,9 @@ type CloseAccountingPeriod struct {
 	OccurredAt    time.Time
 }
 
-// SetPostingKey records the next version of a posting subject's key: a charge code's "<CODE>:REVENUE" or
-// "<CODE>:COST", or the legal entity's @RECEIVABLE, @PAYABLE, @SUSPENSE, @DEFERRED_REVENUE or @DEFERRED_COST.
+// SetPostingKey records the next version of a posting subject's key: a charge code's "REVENUE:<code>" or
+// "COST:<code>" (the code as FIN writes it), or the legal entity's @RECEIVABLE, @PAYABLE, @SUSPENSE, @DEFERRED_REVENUE
+// or @DEFERRED_COST.
 type SetPostingKey struct {
 	CommandID     string
 	TenantID      string
@@ -1258,6 +1261,16 @@ type AnswerPostingInstruction struct {
 	Acknowledged  bool
 	ERPReference  string
 	Reason        string
+	OccurredAt    time.Time
+}
+
+// ReissuePostingInstruction writes again an instruction the ERP rejected, under the posting keys now (十一之二 1). The
+// receipt's Notice names the new instruction.
+type ReissuePostingInstruction struct {
+	CommandID     string
+	TenantID      string
+	ActorID       string
+	InstructionID string
 	OccurredAt    time.Time
 }
 

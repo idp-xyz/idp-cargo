@@ -60,17 +60,19 @@ func subscribePostings(fin finapi.PostingInstructions, now func() time.Time) sub
 	}}
 }
 
-// sendPostings sends the tenant's instructions SENT and not answered (an ERP not reached before), then those PENDING,
-// oldest first, and records the ERP's answers. An instruction without an open month to post in waits (a to-do says so).
+// sendPostings sends the tenant's instructions SENT and not answered (an ERP not reached before) to the ERP again, in
+// the month they were sent in, then those PENDING with an open month to post in, oldest first, and records the ERP's
+// answers (十一之二 1). An instruction without an open month waits, and does not hold up the others (a to-do says so).
 func (w *CaseWorker) sendPostings(ctx context.Context, tenant string) {
 	if w.postings == nil || w.erp == nil {
 		return
 	}
 	actor := w.as(ctx, tenant)
-	for _, status := range []string{finapi.PostingSent, finapi.PostingPending} {
-		found, err := w.postings.ListPostingInstructions(actor, finapi.ListPostingInstructions{TenantID: tenant, Status: status, Limit: postingsPerRound})
+	for _, q := range []finapi.ListPostingInstructions{{TenantID: tenant, Status: finapi.PostingSent, Limit: postingsPerRound},
+		{TenantID: tenant, Sendable: true, Limit: postingsPerRound}} {
+		found, err := w.postings.ListPostingInstructions(actor, q)
 		if err != nil {
-			w.logger.Error("posting: the instructions were not read", "tenant", tenant, "status", status, "error", err)
+			w.logger.Error("posting: the instructions were not read", "tenant", tenant, "status", q.Status, "error", err)
 			return
 		}
 		for _, in := range found {
@@ -82,14 +84,17 @@ func (w *CaseWorker) sendPostings(ctx context.Context, tenant string) {
 }
 
 func (w *CaseWorker) sendPosting(ctx context.Context, tenant string, in finapi.PostingInstruction) error {
-	at := w.now()
-	sent, err := w.postings.SendPostingInstruction(ctx, finapi.SendPostingInstruction{CommandID: "posting:send:" + in.InstructionID, TenantID: tenant,
-		ActorID: WorkerActor, InstructionID: in.InstructionID, OccurredAt: at})
-	if errors.Is(err, finapi.ErrRejected) && strings.Contains(err.Error(), "FIN_NO_OPEN_PERIOD") {
-		return nil // it waits for a month to be opened (the finance team's to-do)
-	}
-	if err != nil {
-		return err
+	sent := in
+	if in.Status == finapi.PostingPending { // SENT already: posted again in its month, without the command
+		var err error
+		sent, err = w.postings.SendPostingInstruction(ctx, finapi.SendPostingInstruction{CommandID: "posting:send:" + in.InstructionID, TenantID: tenant,
+			ActorID: WorkerActor, InstructionID: in.InstructionID, OccurredAt: w.now()})
+		if errors.Is(err, finapi.ErrRejected) && strings.Contains(err.Error(), "FIN_NO_OPEN_PERIOD") {
+			return nil // a month closed meanwhile: it waits for the next (the finance team's to-do)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	answer, err := w.erp.Post(ctx, tenant, sent)
 	if err != nil {
@@ -101,10 +106,11 @@ func (w *CaseWorker) sendPosting(ctx context.Context, tenant string, in finapi.P
 	return err
 }
 
-// The finance team's posting to-dos (十一 2, 3).
+// The finance team's posting to-dos (十一 2, 3; 十一之二 1).
 const (
 	ToDoPostingKeyMissing = "POSTING_KEY_MISSING"
 	ToDoNoOpenPeriod      = "POSTING_NO_OPEN_PERIOD"
+	ToDoPostingRejected   = "POSTING_REJECTED"
 )
 
 // WorkbenchPostings is FIN's instructions and periods, as the to-dos read them.
@@ -120,12 +126,28 @@ func (w *Workbench) WithPostings(p WorkbenchPostings) *Workbench {
 }
 
 // postingToDos adds to the tenant-wide list of a person who reads FIN a legal entity whose pending instructions have no
-// month open to post in: the finance manager opens the next month.
+// month open to post in (the finance manager opens the next month), and each instruction the ERP rejected (set right
+// what it says, then issue it again).
 func (w *Workbench) postingToDos(r *reading, q ListToDos, add func(ToDo)) {
 	if w.postings == nil || !r.reads("FIN") {
 		return
 	}
-	pending, err := w.postings.ListPostingInstructions(r.ctx, finapi.ListPostingInstructions{TenantID: q.TenantID, Status: finapi.PostingPending,
+	rejected, err := w.postings.ListPostingInstructions(r.ctx, finapi.ListPostingInstructions{TenantID: q.TenantID, Status: finapi.PostingRejected,
+		Limit: postingsPerRound})
+	if err != nil {
+		r.failed("FIN", err)
+		return
+	}
+	for _, in := range rejected {
+		if in.Reissued {
+			continue
+		}
+		add(ToDo{Module: "FIN", Kind: ToDoPostingRejected, Role: RoleFinance, Subject: in.InstructionID, Since: in.CreatedAt,
+			Why: fmt.Sprintf("the ERP rejected posting instruction %s (%s %s, %s): %s; set it right and issue it again", in.InstructionID, in.Kind,
+				in.SourceRef, in.BusinessDate, in.Reason),
+			Where: "POST /v1/fin/posting-instructions/" + in.InstructionID + "/reissue"})
+	}
+	pending, err := w.postings.ListPostingInstructions(r.ctx, finapi.ListPostingInstructions{TenantID: q.TenantID, WaitingForPeriod: true,
 		Limit: postingsPerRound})
 	if err != nil {
 		r.failed("FIN", err)
@@ -149,7 +171,7 @@ func (w *Workbench) postingToDos(r *reading, q ListToDos, add func(ToDo)) {
 		}
 		month := in.BusinessDate[:min(7, len(in.BusinessDate))]
 		if slices.ContainsFunc(ps, func(p finapi.AccountingPeriod) bool { return p.State == finapi.PeriodOpen && p.Period >= month }) {
-			continue // it is sent at the next check
+			continue // a month opened meanwhile: it is sent at the next check
 		}
 		x := byEntity[in.LegalEntityID]
 		if x == nil {

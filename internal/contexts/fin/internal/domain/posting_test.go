@@ -62,7 +62,8 @@ func TestPostingsBalanceByKey(t *testing.T) {
 	if got := LocalDate(time.Date(2026, 11, 30, 17, 0, 0, 0, time.UTC)); got != "2026-12-01" {
 		t.Fatalf("the date in UTC+8: %s", got)
 	}
-	for s, ok := range map[string]bool{"@PAYABLE": true, "AIR_FREIGHT:COST": true, "air_freight:COST": false, "@CASH": false, "AIR_FREIGHT": false} {
+	for s, ok := range map[string]bool{"@PAYABLE": true, "COST:AIR_FREIGHT": true, "REVENUE:THC-origin 1": true, "COST: x": false, "@CASH": false,
+		"AIR_FREIGHT": false, "AIR_FREIGHT:COST": false} {
 		if ValidSubject(s) != ok {
 			t.Errorf("subject %s: %v", s, !ok)
 		}
@@ -91,9 +92,9 @@ func TestRecognitionAndPoolPostings(t *testing.T) {
 		switch {
 		case subject == SubjectDeferredRevenue:
 			deferred += n
-		case strings.HasSuffix(subject, ":REVENUE"):
+		case strings.HasPrefix(subject, "REVENUE:"):
 			revenue += n
-		case strings.HasSuffix(subject, ":COST"):
+		case strings.HasPrefix(subject, "COST:"):
 			cost += n
 		}
 	}

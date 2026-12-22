@@ -67,7 +67,7 @@ func TestPostingInstructionsOnPostgres(t *testing.T) {
 			LegalEntityID: "LE", Subject: subject, PostingKey: key, OccurredAt: a.hours(2)}))
 	}
 	for subject, key := range map[string]string{"@RECEIVABLE": "1122", "@PAYABLE": "2202", "@DEFERRED_REVENUE": "2203", "@DEFERRED_COST": "1405",
-		"@SUSPENSE": "1901", "TRUCKING:REVENUE": "6001.03", "TRUCKING:COST": "6401.03"} {
+		"@SUSPENSE": "1901", "REVENUE:TRUCKING": "6001.03", "COST:TRUCKING": "6401.03"} {
 		setKey(subject, key)
 	}
 	if r := setKey("@PAYABLE", "2202.01"); r.Version != 2 {
@@ -106,7 +106,7 @@ func TestPostingInstructionsOnPostgres(t *testing.T) {
 		ExpectedRevision: a.job("JOB-E").Revision, RecognizedOn: a.day(4), OccurredAt: a.hours(4)}))
 	rec := a.must(generate("gen-rec-e", api.RevenueRecognitionRecorded, "JOB-E", 1))
 	if r := instruction(rec.Notice); r.Kind != "REVENUE_RECOGNITION" || r.BusinessDate != a.day(4) || len(r.Lines) != 2 || r.Lines[0].Subject != "@DEFERRED_COST" ||
-		r.Lines[0].Side != "CREDIT" || r.Lines[1].Subject != "TRUCKING:COST" || r.Lines[1].Side != "DEBIT" || r.Lines[1].Functional != cny(50_000) {
+		r.Lines[0].Side != "CREDIT" || r.Lines[1].Subject != "COST:TRUCKING" || r.Lines[1].Side != "DEBIT" || r.Lines[1].Functional != cny(50_000) {
 		t.Fatalf("the recognition: %+v", r)
 	}
 	a.must(f.module.CloseFreightJob(ctx, api.CloseFreightJob{CommandID: "close-e", TenantID: f.tenant, ActorID: "fin-1", JobID: "JOB-E",
@@ -156,6 +156,15 @@ func TestPostingInstructionsOnPostgres(t *testing.T) {
 			if err = closePeriod("close-"+p+"-waiting", p); !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "await the ERP's answer") {
 				t.Fatalf("a month with an instruction awaiting the answer closed: %v", err)
 			}
+			raw := func(name, want string, statement string) {
+				t.Helper()
+				err := f.within(t, func(ctx context.Context, e bentopg.Executor) error { _, err := e.Exec(ctx, statement, f.tenant); return err })
+				if code, constraint := sqlState(err); code+" "+constraint != want {
+					t.Errorf("%s: %v, want %q", name, err, want)
+				}
+			}
+			raw("a month closed with an instruction awaiting the answer", "23514 accounting_period_awaiting", `UPDATE cargo_fin.accounting_period
+                SET state='CLOSED', closed_by='sql', closed_at=now() WHERE tenant_id=$1 AND legal_entity_id='LE' AND period='`+p+`'`)
 			a.must(api.Receipt{}, answer("answer-rec", rec.Notice, false, "", "the cost centre is closed"))
 		}
 		a.must(api.Receipt{}, closePeriod("close-"+p, p))
@@ -230,9 +239,32 @@ func TestPostingInstructionsOnPostgres(t *testing.T) {
 	if _, err = send(reversal.Notice); !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "FIN_NO_OPEN_PERIOD") {
 		t.Fatalf("no month open: %v", err)
 	}
+	// the rejected recognition, issued again under the keys now: it counts as posted, the rejected one does not
+	setKey("COST:TRUCKING", "6401.09")
+	reissued := a.must(f.module.ReissuePostingInstruction(ctx, api.ReissuePostingInstruction{CommandID: "reissue-rec", TenantID: f.tenant, ActorID: "fm-1",
+		InstructionID: rec.Notice, OccurredAt: a.hours(10)}))
+	if r := instruction(reissued.Notice); r.SourceRef != "job:JOB-E:R1:re1" || r.Status != api.PostingPending || len(r.Lines) != 2 ||
+		r.Lines[1].PostingKey != "6401.09" || r.Lines[1].Side != "DEBIT" || r.Lines[1].Functional != cny(50_000) {
+		t.Fatalf("issued again: %+v", r)
+	}
+	if r := instruction(rec.Notice); r.Status != api.PostingRejected || !r.Reissued {
+		t.Fatalf("the rejected one: %+v", r)
+	}
+	if _, err = f.module.ReissuePostingInstruction(ctx, api.ReissuePostingInstruction{CommandID: "reissue-ap", TenantID: f.tenant, ActorID: "fm-1",
+		InstructionID: ap.Notice, OccurredAt: a.hours(10)}); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("an acknowledged instruction issued again: %v", err)
+	}
 	pending, err := f.module.ListPostingInstructions(ctx, api.ListPostingInstructions{TenantID: f.tenant, LegalEntityID: "LE", Status: api.PostingPending})
-	if err != nil || len(pending) != 2 || pending[0].InstructionID != matchedG.Notice || pending[1].InstructionID != reversal.Notice {
+	if err != nil || len(pending) != 3 || pending[0].InstructionID != matchedG.Notice || pending[1].InstructionID != reversal.Notice ||
+		pending[2].InstructionID != reissued.Notice {
 		t.Fatalf("pending: %+v %v", pending, err)
+	}
+	if ready, err := f.module.ListPostingInstructions(ctx, api.ListPostingInstructions{TenantID: f.tenant, Sendable: true}); err != nil || len(ready) != 0 {
+		t.Fatalf("no month open, none sendable: %+v %v", ready, err)
+	}
+	if waiting, err := f.module.ListPostingInstructions(ctx, api.ListPostingInstructions{TenantID: f.tenant, WaitingForPeriod: true}); err != nil ||
+		len(waiting) != 3 {
+		t.Fatalf("all waiting: %+v %v", waiting, err)
 	}
 
 	raw := func(name, want string, statements ...string) {
@@ -257,18 +289,24 @@ func TestPostingInstructionsOnPostgres(t *testing.T) {
 	raw("a month deleted", "42501 ", `DELETE FROM cargo_fin.accounting_period WHERE tenant_id=$1`)
 	raw("a status after the answer", "23514 posting_status_next", `INSERT INTO cargo_fin.posting_instruction_status (tenant_id,instruction_id,status_no,status,
         period,erp_reference,recorded_at) VALUES ($1,'`+ap.Notice+`',4,'ACKNOWLEDGED','`+sent.Period+`','x',now())`)
+	raw("a job reopened when the month of its close is closed", "23514 job_closure_period", `INSERT INTO cargo_fin.job_closure (tenant_id,job_id,closure_no,
+        kind,reason,recorded_by,recorded_at,entered_at) VALUES ($1,'JOB-E',2,'REOPEN','sql','sql',now(),now())`)
+	raw("a line added to an instruction written before", "23514 posting_line_with_instruction", `INSERT INTO cargo_fin.posting_instruction_line (tenant_id,
+        instruction_id,line_no,subject,posting_key,side,amount_minor,currency,functional_minor) VALUES ($1,'`+ap.Notice+`',3,'@PAYABLE','K1','CREDIT',1,'CNY',1)`)
+	raw("a first month after the current one", "23514 accounting_period_next", `INSERT INTO cargo_fin.accounting_period (tenant_id,legal_entity_id,period,state,
+        opened_by,opened_at) VALUES ($1,'LE-2','`+later+`','OPEN','sql',now())`)
 	raw("an instruction rewritten", "42501 ", `UPDATE cargo_fin.posting_instruction SET business_date=business_date+1 WHERE tenant_id=$1`)
 	const instr = `INSERT INTO cargo_fin.posting_instruction (tenant_id,instruction_id,legal_entity_id,kind,source_ref,business_date,functional_currency,created_at)
         VALUES ($1,'PI-00000000000000000000000000000001','LE','AP_MATCH','sql:1',current_date,'CNY',now())`
-	line := func(no int, subject, side string, amount int) string {
+	lineSQL := func(no int, subject, side string, amount int) string {
 		return `INSERT INTO cargo_fin.posting_instruction_line (tenant_id,instruction_id,line_no,subject,posting_key,side,amount_minor,currency,functional_minor)
             VALUES ($1,'PI-00000000000000000000000000000001',` + strconv.Itoa(no) + `,'` + subject + `','K1','` + side + `',` + strconv.Itoa(amount) + `,'CNY',` + strconv.Itoa(amount) + `)`
 	}
 	const pendingStatus = `INSERT INTO cargo_fin.posting_instruction_status (tenant_id,instruction_id,status_no,status,recorded_at)
         VALUES ($1,'PI-00000000000000000000000000000001',1,'PENDING',now())`
-	raw("an instruction that does not balance", "23514 posting_instruction_consistent", instr, line(1, "@PAYABLE", "CREDIT", 100), pendingStatus)
-	raw("an instruction without its status", "23514 posting_instruction_consistent", instr, line(1, "@PAYABLE", "CREDIT", 100), line(2, "@DEFERRED_COST", "DEBIT", 100))
-	raw("an instruction sent in a closed month", "23514 posting_status_next", instr, line(1, "@PAYABLE", "CREDIT", 100), line(2, "@DEFERRED_COST", "DEBIT", 100),
+	raw("an instruction that does not balance", "23514 posting_instruction_consistent", instr, lineSQL(1, "@PAYABLE", "CREDIT", 100), pendingStatus)
+	raw("an instruction without its status", "23514 posting_instruction_consistent", instr, lineSQL(1, "@PAYABLE", "CREDIT", 100), lineSQL(2, "@DEFERRED_COST", "DEBIT", 100))
+	raw("an instruction sent in a closed month", "23514 posting_status_next", instr, lineSQL(1, "@PAYABLE", "CREDIT", 100), lineSQL(2, "@DEFERRED_COST", "DEBIT", 100),
 		pendingStatus, `INSERT INTO cargo_fin.posting_instruction_status (tenant_id,instruction_id,status_no,status,period,recorded_at)
         VALUES ($1,'PI-00000000000000000000000000000001',2,'SENT','`+p1+`',now())`)
 	raw("a second instruction of a source", "23505 posting_instruction_tenant_id_kind_source_ref_key", `INSERT INTO cargo_fin.posting_instruction (tenant_id,
