@@ -76,13 +76,13 @@ func TestFapiaoRecordsOnPostgres(t *testing.T) {
 	b.issued(t, b.debit("DN-P", "JOB-A", 5, "party-a", "CNY", 6))
 
 	_, err := b.module.RequestFapiao(ctx, b.fapiao("FP-S", "party-a", api.FapiaoSpecial, 6, "DN-1"))
-	rejected("a special fapiao on exempt freight", err, "FIN_NOT_FAPIAOABLE")
+	rejected("a special fapiao on exempt freight", err, "FIN_FAPIAO_SPECIAL_EXEMPT")
 	_, err = b.module.RequestFapiao(ctx, b.fapiao("FP-O", "party-a", api.FapiaoOrdinary, 6, "DN-1", "DN-2"))
 	rejected("another debtor's note", err, "FIN_NOT_FAPIAOABLE")
 	_, err = b.module.RequestFapiao(ctx, b.fapiao("FP-N", "agent-ny", api.FapiaoOrdinary, 6, "DN-2"))
 	rejected("a foreign debtor", err, "FIN_NOT_FAPIAOABLE")
 	_, err = b.module.RequestFapiao(ctx, b.fapiao("FP-D", "party-a", api.FapiaoOrdinary, 6, "DN-P"))
-	rejected("a disbursement only", err, "FIN_NOT_FAPIAOABLE")
+	rejected("a disbursement only", err, "FIN_FAPIAO_NOT_DUE")
 	_, err = b.module.RequestFapiao(ctx, b.fapiao("FP-D2", "party-a", api.FapiaoOrdinary, 6, "DN-1", "DN-P"))
 	rejected("a disbursement only beside another note", err, "puts nothing on a fapiao")
 	if _, err = b.module.RequestFapiao(ctx, b.fapiao("FP-X", "party-a", api.FapiaoOrdinary, 6, "DN-1", "DN-X")); !errors.Is(err, api.ErrNotFound) {
@@ -204,10 +204,25 @@ func TestFapiaoRecordsOnPostgres(t *testing.T) {
 	if f = b.fapiaoRecord(t, "FP-3"); f.State != api.FapiaoRecordFailed || f.FailReason != "the buyer asked for a special fapiao" || !f.Notes[0].Released {
 		t.Fatalf("FP-3 failed: %+v", f)
 	}
+	failed := func() []api.FapiaoRecord {
+		t.Helper()
+		got, err := b.module.ListFailedFapiaoRecords(ctx, api.ListFailedFapiaoRecords{TenantID: b.tenant})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// V2.165 (十三之二 2): a failed record whose note no later record covers is the finance team's to-do
+	if got := failed(); len(got) != 1 || got[0].FapiaoID != "FP-3" {
+		t.Fatalf("failed and not asked for again: %+v", got)
+	}
 	// a note credited in full is no longer one to put on a fapiao
 	credited(b.credit("CN-2", "DN-1", 10, 1))
 	_, err = b.module.RequestFapiao(ctx, b.fapiao("FP-4", "party-a", api.FapiaoOrdinary, 10, "DN-1"))
-	rejected("a cancelled note", err, "FIN_NOT_FAPIAOABLE")
+	rejected("a cancelled note", err, "FIN_FAPIAO_NOT_DUE")
+	if got := failed(); len(got) != 0 {
+		t.Fatalf("a note cancelled by credit notes is due no fapiao: %+v", got)
+	}
 	if records, err := b.module.ListFapiaoRecords(ctx, api.ListFapiaoRecords{TenantID: b.tenant, LegalEntityID: "LE", DebtorPartyID: "party-a"}); err != nil ||
 		len(records) != 2 || records[0].FapiaoID != "FP-1" || records[1].FapiaoID != "FP-3" || records[0].State != api.FapiaoRecordRedLettered {
 		t.Fatalf("records: %+v %v", records, err)

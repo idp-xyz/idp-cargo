@@ -117,7 +117,8 @@ for _ in $(seq 1 50); do
   kill -0 "$(cat "$dir/api.pid")" 2>/dev/null || { echo "trial: cargo-api stopped; see $dir/api.log" >&2; exit 1; }
   sleep 0.2
 done
-nohup "$dir/bin/cargo-worker" -tenants $tenant > "$dir/worker.log" 2>&1 < /dev/null &
+# the stubs of the ERP and the e-invoice provider (V2.165; 验收标准_阶段8 十三之二 3), the trial's only
+nohup "$dir/bin/cargo-worker" -tenants $tenant -erp stub -einvoice stub > "$dir/worker.log" 2>&1 < /dev/null &
 echo $! > "$dir/worker.pid"
 sleep 1
 kill -0 "$(cat "$dir/worker.pid")" 2>/dev/null || { echo "trial: cargo-worker stopped; see $dir/worker.log" >&2; exit 1; }

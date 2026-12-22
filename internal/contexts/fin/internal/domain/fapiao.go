@@ -36,8 +36,12 @@ const (
 const MaxFapiaoNotes = 200
 
 var (
-	ErrFapiaoCovers   = errors.New("fin: FIN_FAPIAO_COVERS: a fapiao record requested or issued covers the debit note; record the fapiao failed, or its red-letter fapiao, first")
-	ErrFapiaoNumber   = errors.New("fin: FIN_FAPIAO_NUMBER_USED: this fapiao number was recorded already (the platform's numbers are unique nationwide)")
+	ErrFapiaoCovers = errors.New("fin: FIN_FAPIAO_COVERS: a fapiao record requested or issued covers the debit note; record the fapiao failed, or its red-letter fapiao, first")
+	ErrFapiaoNumber = errors.New("fin: FIN_FAPIAO_NUMBER_USED: this fapiao number was recorded already (the platform's numbers are unique nationwide)")
+	// FapiaoNotDue (V2.165, 十三之二 4) marks the refusals of a request no fapiao is due for: not in CNY, not a Chinese
+	// enterprise buyer, not an issued debit note, nothing on it but disbursements; the platform's subscriber is done with
+	// such a note. A fapiao due that cannot be built (amounts below zero, above the limit) is refused without it.
+	FapiaoNotDue      = "FIN_FAPIAO_NOT_DUE"
 	ErrNotFapiaoable  = errors.New("fin: FIN_NOT_FAPIAOABLE: not issued debit notes of the legal entity and debtor with an amount to put on a fapiao")
 	fapiaoNumberRegex = regexp.MustCompile(`^[0-9]{20}$`)
 )
@@ -214,10 +218,10 @@ func RequestFapiao(tenant TenantID, in FapiaoInput, notes []FapiaoNote, by strin
 	case in.Type != FapiaoOrdinary && in.Type != FapiaoSpecial:
 		return nil, fmt.Errorf("%w: a fapiao is ORDINARY or SPECIAL", ErrInvalid)
 	case in.Currency != "CNY":
-		return nil, fmt.Errorf("%w: a fapiao is in CNY; the legal entity's functional currency is %s", ErrNotFapiaoable, in.Currency)
+		return nil, fmt.Errorf("%w: %s: a fapiao is in CNY; the legal entity's functional currency is %s", ErrNotFapiaoable, FapiaoNotDue, in.Currency)
 	case p.BuyerKind != BuyerCNEnterprise || p.TaxpayerNumber == "" || p.No < 1:
-		return nil, fmt.Errorf("%w: a fapiao goes to a Chinese enterprise buyer with a billing profile; fapiao for overseas debtors wait for the tax adviser",
-			ErrNotFapiaoable)
+		return nil, fmt.Errorf("%w: %s: a fapiao goes to a Chinese enterprise buyer with a billing profile; fapiao for overseas debtors wait for the "+
+			"tax adviser", ErrNotFapiaoable, FapiaoNotDue)
 	case len(notes) == 0 || len(notes) > MaxFapiaoNotes:
 		return nil, fmt.Errorf("%w: a fapiao record covers 1 to %d debit notes", ErrInvalid, MaxFapiaoNotes)
 	}
@@ -231,7 +235,8 @@ func RequestFapiao(tenant TenantID, in FapiaoInput, notes []FapiaoNote, by strin
 		case seen[n.InvoiceID]:
 			return nil, fmt.Errorf("%w: debit note %s twice", ErrInvalid, n.InvoiceID)
 		case n.Kind != KindDebitNote || n.State != NoteIssued || n.LegalEntityID != in.LegalEntityID || n.DebtorPartyID != in.DebtorPartyID:
-			return nil, fmt.Errorf("%w: %s is not an issued debit note of %s to %s", ErrNotFapiaoable, n.InvoiceID, in.LegalEntityID, in.DebtorPartyID)
+			return nil, fmt.Errorf("%w: %s: %s is not an issued debit note of %s to %s", ErrNotFapiaoable, FapiaoNotDue, n.InvoiceID, in.LegalEntityID,
+				in.DebtorPartyID)
 		}
 		seen[n.InvoiceID] = true
 		c := CoveredNote{InvoiceID: n.InvoiceID, Number: n.Number, InvoiceDate: n.InvoiceDate}
@@ -241,7 +246,8 @@ func RequestFapiao(tenant TenantID, in FapiaoInput, notes []FapiaoNote, by strin
 			}
 		}
 		if len(c.Amounts) == 0 {
-			return nil, fmt.Errorf("%w: debit note %s puts nothing on a fapiao (pass-through disbursements stay off it)", ErrNotFapiaoable, n.Number)
+			return nil, fmt.Errorf("%w: %s: debit note %s puts nothing on a fapiao (pass-through disbursements stay off it)", ErrNotFapiaoable, FapiaoNotDue,
+				n.Number)
 		}
 		r.state.Notes = append(r.state.Notes, c)
 	}
@@ -268,12 +274,14 @@ func RequestFapiao(tenant TenantID, in FapiaoInput, notes []FapiaoNote, by strin
 		switch {
 		case l.Gross < 0:
 			return nil, fmt.Errorf("%w: the %s amounts come to %d, below zero", ErrNotFapiaoable, l.Treatment, l.Gross)
-		case in.Type == FapiaoSpecial && l.Treatment == TaxExemptIntlFreight:
-			return nil, fmt.Errorf("%w: exempt international freight forwarding takes an ORDINARY fapiao only", ErrNotFapiaoable)
+		case in.Type == FapiaoSpecial && l.Treatment == TaxExemptIntlFreight && l.Gross != 0:
+			// V2.165 (十三之二 1): its own code, so that the platform asks for an ORDINARY one instead; an exempt amount the
+			// credit notes reversed in full puts nothing exempt on the fapiao
+			return nil, fmt.Errorf("%w: FIN_FAPIAO_SPECIAL_EXEMPT: exempt international freight forwarding takes an ORDINARY fapiao only", ErrNotFapiaoable)
 		}
 	}
 	if gross <= 0 {
-		return nil, fmt.Errorf("%w: nothing to put on a fapiao", ErrNotFapiaoable)
+		return nil, fmt.Errorf("%w: %s: nothing to put on a fapiao", ErrNotFapiaoable, FapiaoNotDue)
 	}
 	return r, nil
 }

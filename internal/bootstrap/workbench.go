@@ -139,6 +139,7 @@ type Workbench struct {
 	inbox      WorkbenchInbox      // V2.158; nil: none
 	dispatches WorkbenchDispatches // V2.159; nil: none
 	postings   WorkbenchPostings   // V2.163; nil: none
+	fapiao     WorkbenchFapiao     // V2.165; nil: none
 }
 
 // WithCases has the to-do lists show EVT's open exception cases, each in place of the to-dos it stands for (V2.144;
@@ -904,6 +905,7 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		w.subscriptionToDos(r, q, add)      // V2.158; 六之二 5: tenant-wide, to the roles that can act
 		w.dispatchToDos(r, q, w.now(), add) // V2.159; 七 3
 		w.postingToDos(r, q, add)           // V2.163; 十一 3
+		w.fapiaoToDos(r, q, add)            // V2.165; 十三之二 2
 	}
 	if w.evt != nil && r.can("EVT") {
 		var houses []string

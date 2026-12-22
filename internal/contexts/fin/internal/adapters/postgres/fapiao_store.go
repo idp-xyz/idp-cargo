@@ -306,6 +306,48 @@ func (s FapiaoStore) Covering(ctx context.Context, tenant fin.TenantID, invoiceI
 	return id, err == nil, err
 }
 
+// FailedUncovered lists a tenant's FAILED fapiao records with a note still issued (not cancelled by credit notes) that
+// no later record covers (no REQUESTED or ISSUED record covers it now), oldest first, at most limit (V2.165, 十三之二 2:
+// the finance team's to-do).
+func (s FapiaoStore) FailedUncovered(ctx context.Context, tenant fin.TenantID, limit int) ([]*fin.FapiaoRecord, []int64, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT r.fapiao_id FROM cargo_fin.fapiao_record r WHERE r.tenant_id=$1 AND r.state='FAILED'
+        AND EXISTS (SELECT 1 FROM cargo_fin.fapiao_covered_note n JOIN cargo_fin.debtor_invoice d ON d.tenant_id=n.tenant_id
+            AND d.invoice_id=n.invoice_id AND d.state='ISSUED'
+          WHERE n.tenant_id=r.tenant_id AND n.fapiao_id=r.fapiao_id
+          AND NOT EXISTS (SELECT 1 FROM cargo_fin.fapiao_covered_note o WHERE o.tenant_id=n.tenant_id AND o.invoice_id=n.invoice_id AND NOT o.released))
+      ORDER BY r.requested_at, r.fapiao_id LIMIT $2`, string(tenant), limit)
+	if err != nil {
+		return nil, nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	var out []*fin.FapiaoRecord
+	var revisions []int64
+	for _, id := range ids {
+		r, revision, err := readFapiao(ctx, q, tenant, id, "")
+		if err != nil {
+			return nil, nil, err
+		}
+		out, revisions = append(out, r), append(revisions, revision)
+	}
+	return out, revisions, nil
+}
+
 // OfDebtor lists a debtor's records with a legal entity, in the order requested.
 func (s FapiaoStore) OfDebtor(ctx context.Context, tenant fin.TenantID, legalEntity, debtor string) ([]*fin.FapiaoRecord, []int64, error) {
 	q, err := s.DB.ReadExecutor(ctx)
