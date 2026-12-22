@@ -144,7 +144,7 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	}
 	w := &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus,
 		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}, transfers: c.org, dispatches: c.doc,
-		purge: &purgeSources{com: c.com, org: c.org, sea: c.sea, doc: c.doc, log: PurgeLog{DB: db}}, recognitions: c.fin,
+		purge: &purgeSources{com: c.com, org: c.org, sea: c.sea, doc: c.doc, log: PurgeLog{DB: db}, reads: ReadLog{DB: db}}, recognitions: c.fin,
 		postings: c.fin, // V2.163; the ERP is WithERP's (十三之二 3)
 		fin:      c.fin} // V2.164
 	// the subscriptions (V2.158): a context follows another's events

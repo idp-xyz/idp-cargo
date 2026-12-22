@@ -115,6 +115,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	if cfg.Evidence, err = bootstrap.EvidenceStoreFromEnv(getenv); err != nil {
 		return err
 	}
+	if cfg.RateLimit, err = bootstrap.RateLimitFromEnv(getenv); err != nil { // V2.168
+		return err
+	}
 	if o.mint {
 		var perms, roles []string
 		if o.mintPermissions != "" {

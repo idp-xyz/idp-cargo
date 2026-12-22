@@ -45,6 +45,13 @@ type Config struct {
 	Logger   *slog.Logger
 	Ready    func(context.Context) error
 	OpenAPI  []byte
+	// RateLimit (V2.168) limits each tenant and actor, and each tenant; zero, none
+	RateLimit RateLimit
+	// Now is the limits' clock; nil, the system's
+	Now func() time.Time
+	// ReadLog (V2.168) hears each query answering at least ReadsFrom items; nil, none
+	ReadLog   func(ctx context.Context, tenant, actor, route string, items int)
+	ReadsFrom int
 }
 
 // docsPage shows the OpenAPI document with Swagger UI, loaded from unpkg at a fixed version; "Authorize" takes a bearer
@@ -68,6 +75,9 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 	}
 	api := nethttp.NewServeMux()
 	routes := httpapi.NewRoutes(api, principals{})
+	if cfg.ReadLog != nil {
+		routes.WithReadLog(cfg.ReadsFrom, cfg.ReadLog)
+	}
 	for _, r := range registrars {
 		r.RegisterHTTP(routes)
 	}
@@ -95,7 +105,7 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 			_, _ = w.Write(cfg.OpenAPI)
 		})
 	}
-	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, routed(api)))
+	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, limited(cfg.RateLimit, cfg.Now, routed(api))))
 	open.Handle("/", routed(nethttp.NewServeMux()))
 	return correlate(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open))), nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -243,5 +244,50 @@ func TestTheOpenAPIDocumentIsMadeFromTheTable(t *testing.T) {
 	}
 	if doc.Paths["/v1/ocean-movements/{movement}"]["get"].OperationID != "sea.GetOceanMovement" {
 		t.Fatal("the legacy route")
+	}
+}
+
+// V2.168 (验收标准_阶段9 三 3): what an answer holds, counted for the read log: a list's items, a map's entries, the lists
+// a structure holds.
+func TestAnAnswersItems(t *testing.T) {
+	type page struct {
+		Jobs   []int
+		Next   string
+		hidden []int
+	}
+	for name, c := range map[string]struct {
+		v    any
+		want int
+	}{
+		"a list": {[]string{"a", "b"}, 2}, "a map": {map[string]int{"a": 1}, 1}, "a page": {page{Jobs: []int{1, 2, 3}, Next: "x", hidden: []int{1}}, 3},
+		"a pointer": {&page{Jobs: []int{1}}, 1}, "a number": {7, 0}, "nil": {(*page)(nil), 0},
+	} {
+		if got := items(reflect.ValueOf(c.v)); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
+		}
+	}
+}
+
+// V2.168 (验收标准_阶段9 三 3): a query answering at least the read log's threshold of items is told to it, with the
+// caller and the route; a smaller answer is not.
+func TestALargeReadIsLogged(t *testing.T) {
+	r := NewRoutes(http.NewServeMux(), testCaller{})
+	type logged struct {
+		tenant, actor, route string
+		items                int
+	}
+	var seen []logged
+	r.WithReadLog(3, func(_ context.Context, tenant, actor, route string, items int) {
+		seen = append(seen, logged{tenant, actor, route, items})
+	})
+	Query(r, testKinds, Op{Path: "/v1/parties", Context: "org", Calls: "ListParties"}, func(_ context.Context, q getParty) ([]party, error) {
+		return make([]party, q.Limit), nil
+	})
+	serve(t, r, "GET", "/v1/parties?limit=2", "", nil, "org:Read")
+	if w := serve(t, r, "GET", "/v1/parties?limit=4", "", nil, "org:Read"); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if len(seen) != 1 || seen[0].items != 4 || seen[0].route != "GET /v1/parties" || seen[0].tenant != "T" || seen[0].actor == "" {
+		t.Fatalf("the reads logged: %+v", seen)
 	}
 }
