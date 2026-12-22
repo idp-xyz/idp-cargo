@@ -345,7 +345,10 @@ func (m *Module) GetIssuanceAuthority(ctx context.Context, q api.GetIssuanceAuth
 
 func (m *Module) reads(tenant string) application.Reads {
 	return application.Reads{Tx: bento.TenantTransactor{DB: m.db, Tenant: tenant}, Documents: postgres.DocumentStore{DB: m.db},
-		Authorities: postgres.AuthorityStore{DB: m.db}, Ocean: m.ocean}
+		Authorities: postgres.AuthorityStore{DB: m.db}, Ocean: m.ocean,
+		Same: func(ctx context.Context, t domain.TenantID, d *domain.Document) (bool, error) {
+			return m.deps(tenant, "").SameContent(ctx, t, d)
+		}}
 }
 
 func (m *Module) GetPendingItemsOfMovement(ctx context.Context, q api.GetPendingItemsOfMovement) ([]api.PendingItem, error) {

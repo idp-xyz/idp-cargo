@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
@@ -84,9 +85,22 @@ func TestAnApprovedBillOutlivesFactsThatLeaveItAsItWas(t *testing.T) {
 	if s, r := state(); s != api.StateApproved || r != 2 {
 		t.Fatalf("the draft after the same content: %s revision %d", s, r)
 	}
+	superseded := func() bool {
+		items, err := f.module.GetPendingItemsOfDocument(ctx, api.GetPendingItemsOfDocument{TenantID: f.tenant, DocumentID: "DOC-U"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(items, func(i api.PendingItem) bool { return i.Kind == api.PendingSourceSuperseded })
+	}
+	if superseded() {
+		t.Fatal("the same content is not superseded (N1)")
+	}
 
 	// version 3 renames the vessel: the approved version is stale, its issue refused
 	publish(3, 'c', func(x *seaapi.OceanDocFacts) { x.Vessel = "EVER GREEN" })
+	if !superseded() {
+		t.Fatal("another vessel supersedes the bill")
+	}
 	if _, err := f.module.IssueTransportDocument(ctx, api.IssueTransportDocument{CommandID: "is-u1", TenantID: f.tenant, ActorID: "doc-1",
 		DocumentID: "DOC-U", ExpectedRevision: 2, CreditOverrideReason: "the account is opened by hand", OccurredAt: f.hours(5)}); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("issued on facts that changed the bill: %v", err)

@@ -473,6 +473,26 @@ type Reads struct {
 	Documents   DocumentStore
 	Authorities AuthorityStore
 	Ocean       Ocean
+	// Same compares a bill's content with the one the latest facts give (V2.158's review, N1); nil: never the same
+	Same func(ctx context.Context, tenant doc.TenantID, m *doc.Document) (bool, error)
+}
+
+// pendingItems answers a bill's pending items against the facts, its content compared when it reads older ones.
+func (r Reads) pendingItems(ctx context.Context, tenant doc.TenantID, m *doc.Document, facts doc.OceanFacts) ([]doc.PendingItem, error) {
+	same := false
+	if r.Same != nil && m.SupersededInProgress(facts) {
+		var err error
+		if same, err = r.Same(ctx, tenant, m); err != nil {
+			return nil, err
+		}
+	}
+	return m.PendingItems(facts, same), nil
+}
+
+// SameContent reports whether the content rebuilt from the latest facts and the current parties is a document's latest
+// version apart from the facts' version (V2.158's review, N1): the pending items' reading of what Issue compares.
+func (d Deps) SameContent(ctx context.Context, tenant doc.TenantID, m *doc.Document) (bool, error) {
+	return d.sameContent(ctx, Command{Scope: Scope{TenantID: tenant}, OccurredAt: time.Now().UTC()}, m)
 }
 
 // PendingOfDocument lists the pending items of a sea house bill: the document is read in one snapshot and SEA's latest
@@ -493,7 +513,7 @@ func (r Reads) PendingOfDocument(ctx context.Context, tenant doc.TenantID, id do
 	if err != nil {
 		return nil, err
 	}
-	return m.PendingItems(facts), nil
+	return r.pendingItems(ctx, tenant, m, facts)
 }
 
 // PendingOfMovement lists the pending items of the sea house bills whose document names the movement, in the order of
@@ -528,7 +548,11 @@ func (r Reads) PendingOfMovement(ctx context.Context, tenant doc.TenantID, movem
 			return nil, err
 		}
 		if at, ok := m.PendingMovement(); ok && at == movement {
-			out = append(out, m.PendingItems(facts)...)
+			items, err := r.pendingItems(ctx, tenant, m, facts)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, items...)
 		}
 	}
 	return out, nil

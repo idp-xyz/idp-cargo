@@ -493,7 +493,7 @@ func TestTransportDocumentsOnPostgres(t *testing.T) {
 	if _, err = issueM("issue-m1-superseded", 2, 10); !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "SOURCE_STALE") {
 		t.Fatalf("superseded facts: %v", err)
 	}
-	f.w.finalize(3, true, 320_000)
+	f.w.finalize(3, true, 321_000) // the weight changed: the master built on version 2 states another (V2.158: the same content is issued)
 	if _, err = issueM("issue-m1-newer", 2, 10); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("built on version 2, AIR's latest is 3: %v", err)
 	}

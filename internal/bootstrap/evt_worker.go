@@ -517,6 +517,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 		if !w.serves(tenant) {
 			continue
 		}
+		w.retrySubscriptions(ctx, tenant) // V2.158, 六之二 1: first, whatever the exception cases' read answers
 		subjects, err := w.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
 		if err != nil {
 			failed = cmp.Or(failed, err)
@@ -544,7 +545,6 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 		w.rescreen(ctx, tenant) // after the tenant's exception cases (the recheck of V2.155, L-d)
 		w.sweepGate(ctx, tenant, subjects)
 		w.reviewAfterScreening(ctx, tenant)
-		w.retrySubscriptions(ctx, tenant) // V2.158, 六之二 1
 	}
 	return failed
 }
