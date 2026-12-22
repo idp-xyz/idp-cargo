@@ -28,6 +28,9 @@ const (
 	// RoleCustomsBroker (V2.148): a customs broker (报关企业) the forwarder arranges for an export declaration. The role
 	// says what the party is to the legal entity, never that customs registered it: CUS keeps that (MD-20).
 	RoleCustomsBroker = "CUSTOMS_BROKER"
+	// RoleManifestTransmitter (V2.152, the owner's thirty-fourth decision 1): a manifest transmitter (舱单传输人) the
+	// forwarder hands house manifests to; its registration is CUS's, in the house manifest capability.
+	RoleManifestTransmitter = "MANIFEST_TRANSMITTER"
 )
 
 // Party identity actions an Authorizer decides on.

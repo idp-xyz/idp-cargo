@@ -37,14 +37,18 @@ func (d Deps) RecordFilingCapability(ctx context.Context, cmd api.RecordFilingCa
 		return Receipt{}, err
 	}
 	brokers := make([]cus.Broker, 0, len(cmd.Brokers))
+	role, refusal := api.RoleCustomsBroker, "CUS_NOT_A_BROKER"
+	if kind == cus.HouseManifest { // V2.152: a house manifest's parties are transmitters (the thirty-fourth decision 1)
+		role, refusal = api.RoleManifestTransmitter, "CUS_NOT_A_TRANSMITTER"
+	}
 	for _, b := range cmd.Brokers {
-		ok, err := d.Sources.HoldsRole(ctx, cmd.TenantID, b.PartyID, api.RoleCustomsBroker, cmd.LegalEntityID, now)
+		ok, err := d.Sources.HoldsRole(ctx, cmd.TenantID, b.PartyID, role, cmd.LegalEntityID, now)
 		if err != nil {
 			return Receipt{}, unknown(err, "party", b.PartyID)
 		}
 		if !ok {
-			return Receipt{}, fmt.Errorf("%w: CUS_NOT_A_BROKER: ORG does not have party %s in the CUSTOMS_BROKER role for legal entity %s now",
-				ErrRefused, b.PartyID, cmd.LegalEntityID)
+			return Receipt{}, fmt.Errorf("%w: %s: ORG does not have party %s in the %s role for legal entity %s now", ErrRefused, refusal,
+				b.PartyID, role, cmd.LegalEntityID)
 		}
 		p, err := d.Sources.Party(ctx, cmd.TenantID, b.PartyID)
 		if err != nil {

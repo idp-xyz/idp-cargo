@@ -1,0 +1,178 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func manifestData() ManifestContent {
+	return ManifestContent{DocumentKind: "HBL", Mode: "SEA", HouseNumber: "SHAS0000001", MasterNumber: "EGLV1234567",
+		Shipper:   ManifestParty{Name: "上海示例贸易有限公司", Country: "CN", Code: "91350100M000100Y43", Phone: "+86 21 5555 0000", Address: "上海"},
+		Consignee: ManifestParty{Name: "HAMBURG IMPORTS GMBH", Country: "DE", Code: "9999HRB12345", Address: "Hamburg"},
+		Packs:     6, PackageType: "CT", GrossGrams: 300_000, Description: "LAPTOPS", PortOfLoading: "CNSHA", PortOfDischarge: "DEHAM",
+		Conveyance: "EVER GIVEN", Voyage: "0123E", Document: DocRef{DocumentID: "DOC-1", Version: 2, SHA256: strings.Repeat("ab", 32)}}
+}
+
+var transmitter = Broker{PartyID: "T1", CustomsCode: "3101980002"}
+
+func handReceipt(id, sub string, kind ReceiptKind, customs time.Time) CustomsReceipt {
+	r := CustomsReceipt{ReceiptID: id, SubmissionID: sub, Kind: kind, Source: SourceTransmitter, MessageID: "M-" + id, CustomsAt: customs,
+		BillNo: "SHAS0000001", EvidenceRef: "transmitter mail " + id, EvidenceSHA256: evidence, RecordedBy: "docs-1"}
+	if kind == ManifestReturned || kind == ManifestChangeRefused {
+		r.Reason = "收货人代码有误"
+	}
+	return r
+}
+
+// V2.152 (六 V2.151 1-4, 十五, 十六): a house manifest from DOC's data, its problems, prepared and handed over to the
+// transmitter; filed; changed after the time limit with a change application; returned; deleted; ended.
+func TestHouseManifestLifecycle(t *testing.T) {
+	data := manifestData()
+	if p := ManifestProblems(data); len(p) != 0 {
+		t.Fatalf("complete: %v", p)
+	}
+	toOrder := data
+	toOrder.Consignee = ManifestParty{ToOrder: "TO ORDER OF SHIPPER"}
+	toOrder.Shipper.Phone = ""
+	if p := strings.Join(ManifestProblems(toOrder), "; "); !strings.Contains(p, "notify") || !strings.Contains(p, "shipper.phone") {
+		t.Fatalf("a consignee to order without a notify party, no phone: %s", p)
+	}
+	if code := PartyCode("DE", map[string]string{"REGISTRATION": "HRB12345"}); code != "9999HRB12345" {
+		t.Fatalf("a foreign party's code: %s", code)
+	}
+	m, err := NewManifest("T", "HM-1", "DOC-1", "SH-1", "LE", L1, data, "platform", hours(1), hours(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := data
+	changed.Packs = 7
+	if changes, _, err := m.Prepare(changed, Deadline{}, nil, "docs-1", hours(2), hours(2)); !errors.Is(err, ErrSourcesChanged) || len(changes) != 1 {
+		t.Fatalf("DOC changed since the draft: %v %v", changes, err)
+	}
+	limit := Deadline{At: hours(10), Source: "BOOK BK-1 leg 1 CY_FULL_CONTAINER - 24h"}
+	if _, _, err = m.Prepare(data, limit, nil, "docs-1", hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), limit, "docs-1", hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), limit, "docs-1", hours(3), hours(3)); !errors.Is(err, ErrManifestPending) {
+		t.Fatalf("a second hand-over while one waits: %v", err)
+	}
+	if m.FilingStatus() != ManifestSubmitted {
+		t.Fatalf("submitted: %s", m.FilingStatus())
+	}
+	// customs accepts: filed; the hand-over customs answered is not failed
+	if err = m.RecordReceipt(handReceipt("R-1", "HM-S1", ManifestAccepted, hours(4)), hours(4), hours(4)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := m.Receipt("R-1"); r.Status() != ReceiptVerified || m.FilingStatus() != ManifestFiled {
+		t.Fatalf("filed: %s %s", r.Status(), m.FilingStatus())
+	}
+	if err = m.RecordOutcome("HM-S1", OutcomeFailed, "x", "", "x", "docs-1", hours(5), hours(5)); !errors.Is(err, ErrAnswered) {
+		t.Fatalf("an answered hand-over failed: %v", err)
+	}
+	// DOC changes the house after the time limit: the next version states the change application
+	if _, err = m.Draft(changed, PurposeFile, "", "platform", hours(11), hours(11)); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("the next version without a reason: %v", err)
+	}
+	if ok, err := m.Draft(changed, PurposeFile, "DOC's house bill version 3: 7 packs", "platform", hours(11), hours(11)); err != nil || !ok || !m.NeedsUpdate() {
+		t.Fatalf("the next version drafted: %v %v", ok, err)
+	}
+	if ok, _ := m.Draft(changed, PurposeFile, "again", "platform", hours(11), hours(11)); ok {
+		t.Fatal("the same draft drafted again")
+	}
+	if _, _, err = m.Prepare(changed, limit, nil, "docs-1", hours(12), hours(12)); !errors.Is(err, ErrChangeApplication) {
+		t.Fatalf("a change after the time limit without its application: %v", err)
+	}
+	app := &ChangeApplication{Situation: "第 31 条：货物件数更正", EvidenceRef: "变更申请表.pdf", EvidenceSHA256: evidence}
+	if _, _, err = m.Prepare(changed, limit, app, "docs-1", hours(12), hours(12)); err != nil {
+		t.Fatal(err)
+	}
+	if v := m.Latest(); v.Change == nil || v.Change.Situation != app.Situation || m.State().Versions[0].Status != VersionSuperseded {
+		t.Fatalf("v2 with its application: %+v", v)
+	}
+	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), limit, "docs-1", hours(13), hours(13)); err != nil {
+		t.Fatal(err)
+	}
+	// customs returns it: the hand-over returned, the version not handed over again; the return not disputed
+	returned := handReceipt("R-2", "HM-S2", ManifestReturned, hours(14))
+	returned.BillNo = "SHAS0000001"
+	if err = m.RecordReceipt(returned, hours(14), hours(14)); err != nil {
+		t.Fatal(err)
+	}
+	if s := m.State().Submissions[1]; s.Status != SubmissionReturned || m.FilingStatus() != ManifestRejected {
+		t.Fatalf("returned: %s %s", s.Status, m.FilingStatus())
+	}
+	if err = m.HandOver("HM-S3", transmitter, 1, strings.Repeat("cd", 32), limit, "docs-1", hours(15), hours(15)); !errors.Is(err, ErrVersionReturned) {
+		t.Fatalf("the returned version again: %v", err)
+	}
+	if err = m.DisputeReceipt("R-2", "not ours", "docs-2", hours(15), hours(15)); !errors.Is(err, ErrReceiptActedOn) {
+		t.Fatalf("the return disputed: %v", err)
+	}
+	// the house cancelled: the deletion, with its application (after the limit), handed over and deleted: ended
+	if _, err = m.Draft(changed, PurposeDelete, "DOC cancelled the house bill", "platform", hours(16), hours(16)); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.End("the house bill cancelled", "platform", hours(16)); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("a manifest handed over ended, not deleted: %v", err)
+	}
+	if _, _, err = m.Prepare(changed, limit, app, "docs-1", hours(17), hours(17)); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.HandOver("HM-S3", transmitter, 1, strings.Repeat("cd", 32), limit, "docs-1", hours(18), hours(18)); err != nil {
+		t.Fatal(err)
+	}
+	if err = m.RecordReceipt(handReceipt("R-3", "HM-S3", ManifestDeleted, hours(19)), hours(19), hours(19)); err != nil {
+		t.Fatal(err)
+	}
+	if m.State().Status != ManifestEnded || m.FilingStatus() != ManifestRemoved {
+		t.Fatalf("deleted: %s %s", m.State().Status, m.FilingStatus())
+	}
+	if _, err = m.Draft(data, PurposeFile, "again", "platform", hours(20), hours(20)); !errors.Is(err, ErrManifestEnded) {
+		t.Fatalf("a deleted manifest drafted: %v", err)
+	}
+	if ch := m.Changed(); len(ch.Versions) != 3 || len(ch.Subs) != 3 || len(ch.Receipts) != 3 || !ch.Ended {
+		t.Fatalf("changed: %d versions, %d hand-overs, %d receipts, ended %v", len(ch.Versions), len(ch.Subs), len(ch.Receipts), ch.Ended)
+	}
+}
+
+// V2.152: a house manifest never handed over ends when its house is gone; an L0 one records receipts only, an
+// official document verified by a second person; a house number not the manifest's does not count.
+func TestHouseManifestL0AndEnd(t *testing.T) {
+	m, err := NewManifest("T", "HM-2", "DOC-2", "SH-2", "LE", L1, manifestData(), "platform", hours(1), hours(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = m.End("the house bill cancelled before it was filed", "platform", hours(2)); err != nil || m.State().Status != ManifestEnded {
+		t.Fatalf("ended: %v", err)
+	}
+	l0, _ := NewManifest("T", "HM-3", "DOC-3", "SH-3", "LE", L0, manifestData(), "platform", hours(1), hours(1))
+	if _, _, err = l0.Prepare(manifestData(), Deadline{}, nil, "docs-1", hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	if err = l0.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, "docs-1", hours(3), hours(3)); !errors.Is(err, ErrManifestL0) {
+		t.Fatalf("an L0 manifest handed over: %v", err)
+	}
+	slip := handReceipt("R-1", "", ManifestAccepted, hours(3))
+	slip.Source = SourceOfficialUpload
+	if err = l0.RecordReceipt(slip, hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if err = l0.VerifyReceipt("R-1", "docs-1", hours(4), hours(4)); !errors.Is(err, ErrSecondPerson) {
+		t.Fatalf("an official document verified by who uploaded it: %v", err)
+	}
+	if err = l0.VerifyReceipt("R-1", "docs-2", hours(4), hours(4)); err != nil || l0.FilingStatus() != ManifestFiled {
+		t.Fatalf("filed by someone else: %v %s", err, l0.FilingStatus())
+	}
+	other := handReceipt("R-2", "", ManifestAccepted, hours(5))
+	other.BillNo = "SHAS0000009"
+	if err = l0.RecordReceipt(other, hours(5), hours(5)); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := l0.Receipt("R-2"); r.Status() != ReceiptNotMatched {
+		t.Fatalf("another house number: %s", r.Status())
+	}
+}
