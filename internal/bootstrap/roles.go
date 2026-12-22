@@ -71,7 +71,7 @@ var Roles = map[string][]string{
 		"evt:TakeCaseOfFinance", "evt:AssignCaseOfFinance", "evt:NoteCaseOfFinance"}, // V2.164: the cost disputes
 	"privacy": {"org:Read", "org:ReadContactAccessLog", "org:ErasePartyContact", "org:RecordContactConsent", "org:RecordTransferSafeguard",
 		"org:ReadPartyContacts", "com:Read", "com:ReadContactAccessLog", "com:EraseOrderContacts", "com:ReadRestrictedOrderContacts", "doc:Read", "doc:ReadProvisionRecords"},
-	"admin": {"org:*", "org:ConfirmOnboarding", "fin:ApproveSettings", "sea:ApproveSettings", "phy:ApproveSettings", "phy:Read", "com:Read", "com:SetOrderPolicy",
+	"admin": {"org:*", "org:ConfirmOnboarding", "org:ManageInboundConnections", "fin:ApproveSettings", "sea:ApproveSettings", "phy:ApproveSettings", "phy:Read", "com:Read", "com:SetOrderPolicy",
 		"evt:ApproveSettings", "evt:Read", "cus:ManageFilingCapability", "cus:Read"},
 	"compliance": {"org:Read", "com:Read", "ful:Read", "doc:Read", "cus:Read", "cus:ScreenSubjects", "cus:ReadScreening", "cus:ManageScreeningGate", "cus:ImportScreeningList", "cus:VerifyScreeningList",
 		"cus:ReleaseScreeningHold", "cus:ReviewScreeningRelease", "cus:ConfirmScreeningHit"},

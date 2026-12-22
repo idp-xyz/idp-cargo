@@ -172,7 +172,8 @@ func (f EvidenceFiles) Read(ctx context.Context, tenant string, x EvidenceFile) 
 }
 
 // evidenceExtensions name a downloaded file by its type.
-var evidenceExtensions = map[string]string{evidence.MediaPDF: ".pdf", evidence.MediaMail: ".eml", evidence.MediaPNG: ".png", evidence.MediaJPEG: ".jpg"}
+var evidenceExtensions = map[string]string{evidence.MediaPDF: ".pdf", evidence.MediaMail: ".eml", evidence.MediaPNG: ".png", evidence.MediaJPEG: ".jpg",
+	evidence.MediaJSON: ".json"}
 
 // evidenceRoutes are the evidence files' routes: an upload, whose body is the file, and a download.
 type evidenceRoutes struct {

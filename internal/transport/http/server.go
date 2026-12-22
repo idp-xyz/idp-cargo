@@ -53,6 +53,9 @@ type Config struct {
 	// answer is written, from a queue; nil, none
 	ReadLog   ReadLogFunc
 	ReadsFrom int
+	// Inbound (V2.170) is the carriers' receiving end, POST /v1/inbound/{connection_id}/messages: signed by the
+	// connection's key, without a bearer token; nil, none
+	Inbound nethttp.Handler
 }
 
 // docsPage shows the OpenAPI document with Swagger UI, loaded from unpkg at a fixed version; "Authorize" takes a bearer
@@ -110,6 +113,9 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 		v1 = reads.counted(v1)
 	}
 	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, limited(cfg.RateLimit, cfg.Now, v1)))
+	if cfg.Inbound != nil {
+		open.Handle("POST /v1/inbound/{connection_id}/messages", cfg.Inbound)
+	}
 	open.Handle("/", routed(nethttp.NewServeMux()))
 	return &Handler{Handler: correlate(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open))), reads: reads}, nil
 }
