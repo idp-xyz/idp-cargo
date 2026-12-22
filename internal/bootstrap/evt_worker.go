@@ -66,6 +66,9 @@ type CaseWorker struct {
 	inbox         subscriptionInbox
 	// releaseReviews are the tenants whose release cases a sweep reviews, screening having changed: the first event since
 	releaseReviews map[string]string
+	// V2.159: ORG's register and DOC's dispatches, which the schedule's job settles
+	transfers  transferORG
+	dispatches transferDOC
 }
 
 type screener interface {
@@ -126,10 +129,11 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 		return nil, err
 	}
 	w := &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus,
-		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}}
+		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}, transfers: c.org, dispatches: c.doc}
 	// the subscriptions (V2.158): a context follows another's events
 	now := func() time.Time { return w.now() } // the worker's clock as it is set
-	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, now), subscribeHouseFacts(c.ful, c.air, c.sea, now), subscribeDraftRefresh(c.air, c.sea, c.doc, now)}
+	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, now), subscribeHouseFacts(c.ful, c.air, c.sea, now), subscribeDraftRefresh(c.air, c.sea, c.doc, now),
+		subscribeTransferOutcomes(c.doc, c.org, now)} // V2.159
 	return w, nil
 }
 
@@ -145,7 +149,8 @@ func (w *CaseWorker) as(ctx context.Context, tenant string) context.Context {
 			"doc:" + docapi.ActionReviewCargoReleases, "cus:" + cusapi.ActionScreenSubjects,
 			// the subscriptions (V2.158)
 			"ful:Read", "phy:Read", "air:Read", "sea:Read", "doc:Read", "phy:" + phyapi.ActionRefreshHouseIntent,
-			"air:" + airapi.ActionRefreshHouseWaybillFacts, "sea:" + seaapi.ActionRefreshHouseBillFacts, "doc:" + docapi.ActionRefreshDocumentDraft}})
+			"air:" + airapi.ActionRefreshHouseWaybillFacts, "sea:" + seaapi.ActionRefreshHouseBillFacts, "doc:" + docapi.ActionRefreshDocumentDraft,
+			"org:" + orgapi.ActionRecordContactTransferOutcome}}) // V2.159: by name only
 }
 
 // payload holds the ids an event's payload may name.
@@ -518,6 +523,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 			continue
 		}
 		w.retrySubscriptions(ctx, tenant) // V2.158, 六之二 1: first, whatever the exception cases' read answers
+		w.expireTransfers(ctx, tenant)    // V2.159, 七 3
 		subjects, err := w.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
 		if err != nil {
 			failed = cmp.Or(failed, err)

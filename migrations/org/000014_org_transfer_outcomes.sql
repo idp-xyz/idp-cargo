@@ -26,7 +26,10 @@ CREATE FUNCTION cargo_org.check_transfer_outcome() RETURNS trigger LANGUAGE plpg
 DECLARE
   last cargo_org.contact_transfer_outcome;
 BEGIN
-  PERFORM 1 FROM cargo_org.contact_transfer_dispatch WHERE tenant_id = NEW.tenant_id AND dispatch_id = NEW.dispatch_id FOR NO KEY UPDATE;
+  -- the year's register row, as ORG's commands lock it: outcomes and releases of the year do not pass each other
+  PERFORM 1 FROM cargo_org.contact_transfer_register r WHERE r.tenant_id = NEW.tenant_id
+    AND r.year = (SELECT d.year FROM cargo_org.contact_transfer_dispatch d WHERE d.tenant_id = NEW.tenant_id AND d.dispatch_id = NEW.dispatch_id)
+    FOR NO KEY UPDATE;
   SELECT * INTO last FROM cargo_org.contact_transfer_outcome WHERE tenant_id = NEW.tenant_id AND dispatch_id = NEW.dispatch_id
     ORDER BY outcome_no DESC LIMIT 1;
   IF NEW.outcome_no <> coalesce(last.outcome_no, 0) + 1 OR NEW.recorded_at < last.recorded_at THEN

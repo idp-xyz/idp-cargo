@@ -79,6 +79,15 @@ func (m *Module) ListDocumentDispatches(ctx context.Context, q api.ListDocumentD
 	return dispatchViews(found), nil
 }
 
+// ListDispatchesOutcomeUnknown is the platform's (V2.159).
+func (m *Module) ListDispatchesOutcomeUnknown(ctx context.Context, q api.ListDispatchesOutcomeUnknown) ([]api.DocumentDispatch, error) {
+	found, err := m.reads(q.TenantID).Unknown(ctx, postgres.DispatchStore{DB: m.db}, domain.TenantID(q.TenantID), q.Before, q.Limit)
+	if err != nil {
+		return nil, classify(err)
+	}
+	return dispatchViews(found), nil
+}
+
 func (m *Module) ListContactProvisions(ctx context.Context, q api.ListContactProvisions) ([]api.DocumentDispatch, error) {
 	found, err := m.deps(q.TenantID, "").Provisions(ctx, application.Scope{TenantID: domain.TenantID(q.TenantID), ActorID: q.ActorID}, stored(q.From),
 		stored(q.Until))

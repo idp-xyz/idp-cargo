@@ -319,6 +319,22 @@ func (r Reads) Dispatch(ctx context.Context, store DispatchStore, tenant doc.Ten
 }
 
 // Dispatches lists a document's dispatches.
+// Unknown answers the dispatches whose outcome is UNKNOWN, the last recorded before a time (V2.159), at most limit (100).
+func (r Reads) Unknown(ctx context.Context, store DispatchStore, tenant doc.TenantID, before time.Time, limit int) ([]*doc.Dispatch, error) {
+	if tenant == "" || before.IsZero() || store == nil {
+		return nil, ErrInvalidQuery
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	var out []*doc.Dispatch
+	err := r.Tx.WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		out, err = store.Unknown(txCtx, tenant, before.UTC(), limit)
+		return err
+	})
+	return out, err
+}
+
 func (r Reads) Dispatches(ctx context.Context, store DispatchStore, tenant doc.TenantID, id doc.DocumentID) ([]*doc.Dispatch, error) {
 	if tenant == "" || id == "" || store == nil {
 		return nil, ErrInvalidQuery

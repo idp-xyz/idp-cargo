@@ -184,6 +184,8 @@ type DispatchStore interface {
 	Save(context.Context, *doc.Dispatch, int64) (int64, error)
 	List(ctx context.Context, tenant doc.TenantID, document doc.DocumentID) ([]*doc.Dispatch, error)
 	Provisions(ctx context.Context, tenant doc.TenantID, from, until time.Time) ([]*doc.Dispatch, error)
+	// Unknown lists the dispatches whose outcome is UNKNOWN, the last recorded before a time, oldest first (V2.159)
+	Unknown(ctx context.Context, tenant doc.TenantID, before time.Time, limit int) ([]*doc.Dispatch, error)
 }
 
 // Credit reads FIN's credit decision for the ordering parties of a house document's orders with the issuing legal

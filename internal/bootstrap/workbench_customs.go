@@ -276,6 +276,7 @@ var subscriberDesks = []struct {
 	{"phy.house-intent", RoleOps, func(r *reading) bool { return r.reads("FUL") && r.reads("PHY") }},
 	{"transport.house-facts", RoleOps, func(r *reading) bool { return r.reads("FUL") && (r.reads("AIR") || r.reads("SEA")) }},
 	{"doc.draft", RoleDocs, func(r *reading) bool { return r.reads("DOC") }},
+	{"org.transfer-outcome", RoleDocs, func(r *reading) bool { return r.reads("DOC") }}, // V2.159
 }
 
 // reads reports whether the person reads a module, without noting it omitted: a failed subscription of a module the
@@ -317,6 +318,8 @@ func (w *Workbench) subscriptionToDos(r *reading, q ListToDos, add func(ToDo)) {
 			t.Where = "GET /v1/air-movements/" + x.SubjectID
 		case seaapi.Source:
 			t.Where = "GET /v1/ocean-movements/" + x.SubjectID
+		case docapi.Source: // a dispatch (V2.159)
+			t.Where = "GET /v1/dispatches/" + x.SubjectID
 		}
 		add(t)
 	}

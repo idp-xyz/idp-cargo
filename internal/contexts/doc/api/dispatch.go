@@ -232,6 +232,19 @@ type DispatchCopy struct {
 	PDF      []byte
 }
 
+// ListDispatchesOutcomeUnknown is the platform's (V2.159; not a route): the dispatches whose outcome is UNKNOWN, the
+// last recorded before Before, the earliest prepared first, at most Limit (100), for the documents team's to-do.
+type ListDispatchesOutcomeUnknown struct {
+	TenantID string
+	Before   time.Time
+	Limit    int
+}
+
+// DispatchFollowUp is the platform's reading of the dispatches to follow up (V2.159).
+type DispatchFollowUp interface {
+	ListDispatchesOutcomeUnknown(ctx context.Context, q ListDispatchesOutcomeUnknown) ([]DocumentDispatch, error)
+}
+
 // Dispatch queries.
 type (
 	GetDispatch            struct{ TenantID, DispatchID string }

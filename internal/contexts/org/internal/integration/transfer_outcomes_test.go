@@ -1,0 +1,126 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"go.idp.xyz/idp-cargo/internal/contexts/org/api"
+)
+
+// 验收标准_阶段8_费用余下与后台作业.md 七 (V2.159): the register records DOC's outcomes of its dispatches. SENT and UNKNOWN keep
+// the reservation, whose release is then refused; FAILED and EXPIRED release it in the same command; an outcome of a
+// dispatch that reserved nothing is refused. The platform lists the reservations held without being sent, oldest first.
+// The database keeps the outcomes as written, in order, and refuses a release after SENT or UNKNOWN.
+func TestTransferOutcomesOnPostgres(t *testing.T) {
+	module, tenant, sql := registerModule(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	reserve := func(dispatch string, keys ...string) {
+		t.Helper()
+		if _, err := module.ReserveContactTransfers(ctx, api.ReserveContactTransfers{CommandID: "r-" + dispatch, TenantID: string(tenant), ActorID: "test-approved",
+			DispatchID: dispatch, ContactKeys: keys, OccurredAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(command, dispatch, outcome string) (api.TransferReceipt, error) {
+		return module.RecordContactTransferOutcome(ctx, api.RecordContactTransferOutcome{CommandID: command, TenantID: string(tenant), ActorID: "test-approved",
+			DispatchID: dispatch, Outcome: outcome, OccurredAt: now})
+	}
+	release := func(dispatch string) error {
+		_, err := module.ReleaseContactTransfers(ctx, api.ReleaseContactTransfers{CommandID: "rel-" + dispatch, TenantID: string(tenant), ActorID: "test-approved",
+			DispatchID: dispatch, OccurredAt: now})
+		return err
+	}
+	get := func(dispatch string) api.ContactTransferOutcome {
+		t.Helper()
+		v, err := module.GetContactTransferOutcome(ctx, api.GetContactTransferOutcome{TenantID: string(tenant), DispatchID: dispatch})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	reserve("D-SENT", "ORG:p:a")
+	reserve("D-UNK", "ORG:p:b")
+	reserve("D-FAIL", "ORG:p:c")
+	reserve("D-HELD", "ORG:p:a", "ORG:p:d") // a counted already, d the fourth person
+
+	r, err := record("o-1", "D-SENT", api.TransferSent)
+	if err != nil || r.Persons != 4 {
+		t.Fatalf("SENT: %+v %v", r, err)
+	}
+	if again, err := record("o-1", "D-SENT", api.TransferSent); err != nil || again != r {
+		t.Fatalf("SENT replayed: %+v %v", again, err)
+	}
+	if v := get("D-SENT"); v.Outcome != api.TransferSent || v.OutcomeNo != 1 || !v.Held || v.Year == 0 {
+		t.Fatalf("D-SENT: %+v", v)
+	}
+	if err = release("D-SENT"); !errors.Is(err, api.ErrDispatchTransferred) || !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a release after SENT: %v", err)
+	}
+	if _, err = record("o-2", "D-UNK", api.TransferUnknown); err != nil {
+		t.Fatal(err)
+	}
+	if err = release("D-UNK"); !errors.Is(err, api.ErrDispatchTransferred) {
+		t.Fatalf("a release after UNKNOWN: %v", err)
+	}
+	if r, err = record("o-3", "D-UNK", api.TransferFailed); err != nil || r.Persons != 3 {
+		t.Fatalf("FAILED after UNKNOWN releases: %+v %v", r, err)
+	}
+	if v := get("D-UNK"); v.Outcome != api.TransferFailed || v.OutcomeNo != 2 || v.Held {
+		t.Fatalf("D-UNK: %+v", v)
+	}
+	if err = release("D-FAIL"); err != nil {
+		t.Fatalf("the client's release before DOC's outcome: %v", err)
+	}
+	if r, err = record("o-4", "D-FAIL", api.TransferFailed); err != nil || r.Persons != 2 {
+		t.Fatalf("FAILED after the client released: %+v %v", r, err)
+	}
+	if _, err = record("o-5", "D-NONE", api.TransferSent); !errors.Is(err, api.ErrDispatchNotReserved) || !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("an outcome of a dispatch never reserved: %v", err)
+	}
+	if _, err = record("o-6", "D-HELD", "LOST"); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("an outcome not known: %v", err)
+	}
+	held, err := module.ListHeldContactTransfers(ctx, api.ListHeldContactTransfers{TenantID: string(tenant), EnteredBefore: time.Now().Add(time.Hour)})
+	if err != nil || len(held) != 1 || held[0].DispatchID != "D-HELD" || held[0].OutcomeNo != 0 || !held[0].Held {
+		t.Fatalf("held, not sent: %+v %v", held, err)
+	}
+	if held, err = module.ListHeldContactTransfers(ctx, api.ListHeldContactTransfers{TenantID: string(tenant), EnteredBefore: now.Add(-time.Hour)}); err != nil || len(held) != 0 {
+		t.Fatalf("held, entered before an hour ago: %+v %v", held, err)
+	}
+	if r, err = record("o-7", "D-HELD", api.TransferExpired); err != nil || r.Persons != 1 {
+		t.Fatalf("EXPIRED releases what only it held (d; a stays with D-SENT): %+v %v", r, err)
+	}
+
+	constraint := func(err error) string {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) {
+			return pg.Code + " " + pg.ConstraintName
+		}
+		return ""
+	}
+	for name, tc := range map[string]struct{ statement, want string }{
+		"an outcome changed": {`UPDATE cargo_org.contact_transfer_outcome SET outcome='FAILED' WHERE tenant_id=$T AND dispatch_id='D-SENT'`, "42501 "},
+		"an outcome deleted": {`DELETE FROM cargo_org.contact_transfer_outcome WHERE tenant_id=$T`, "42501 "},
+		"an outcome out of order": {`INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
+            VALUES ($T,'D-SENT',3,'FAILED','sql',now(),now())`, "23514 contact_transfer_outcome_next"},
+		"an outcome dated before the last": {`INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
+            VALUES ($T,'D-SENT',2,'FAILED','sql',now() - interval '1 day',now())`, "23514 contact_transfer_outcome_next"},
+		"an outcome of no dispatch": {`INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
+            VALUES ($T,'D-NONE',1,'SENT','sql',now(),now())`, "23503 contact_transfer_outcome_tenant_id_dispatch_id_fkey"},
+		"an outcome not known": {`INSERT INTO cargo_org.contact_transfer_outcome (tenant_id,dispatch_id,outcome_no,outcome,recorded_by,recorded_at,entered_at)
+            VALUES ($T,'D-SENT',2,'LOST','sql',now(),now())`, "23514 contact_transfer_outcome_outcome_check"},
+		"a release after SENT": {`UPDATE cargo_org.contact_transfer_register SET revision=revision+1 WHERE tenant_id=$T;
+            UPDATE cargo_org.contact_transfer_reservation SET released_by='sql',released_at=now(),release_entered_at=now()
+            WHERE tenant_id=$T AND dispatch_id='D-SENT'`, "23514 contact_transfer_release_locked"},
+	} {
+		if got := constraint(sql(tc.statement)); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
