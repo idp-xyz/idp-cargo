@@ -65,6 +65,9 @@ BEGIN
   RETURN NEW;
 END $fn$;
 
+-- the purge reads the reservations by when ORG entered them (the review's L5)
+CREATE INDEX contact_transfer_reservation_by_entry ON cargo_org.contact_transfer_reservation (tenant_id, entered_at);
+
 ALTER TABLE cargo_org.contact_transfer_purge ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cargo_org.contact_transfer_purge FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON cargo_org.contact_transfer_purge USING (tenant_id = current_setting('app.tenant_id',true))

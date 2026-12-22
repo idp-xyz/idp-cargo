@@ -237,14 +237,16 @@ func (s DispatchStore) List(ctx context.Context, tenant doc.TenantID, document d
 }
 
 // Unknown lists the dispatches whose outcome is UNKNOWN, the last entered on DOC's clock before a time (V2.159, 七之二 4),
-// the earliest prepared first, at most limit.
+// the earliest prepared first, at most limit; not those whose contacts were purged, on which no outcome is recorded
+// (V2.160, the review's M1).
 func (s DispatchStore) Unknown(ctx context.Context, tenant doc.TenantID, before time.Time, limit int) ([]*doc.Dispatch, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	out, _, err := readDispatches(ctx, q, tenant, `x.dispatch_id IN (SELECT d.dispatch_id FROM cargo_doc.document_dispatch d
-        WHERE d.tenant_id=$1 AND d.state='UNKNOWN' AND (SELECT max(o.entered_at) FROM cargo_doc.dispatch_outcome o
+        WHERE d.tenant_id=$1 AND d.state='UNKNOWN' AND NOT EXISTS (SELECT 1 FROM cargo_doc.dispatch_contacts_purge p
+          WHERE p.tenant_id=d.tenant_id AND p.dispatch_id=d.dispatch_id) AND (SELECT max(o.entered_at) FROM cargo_doc.dispatch_outcome o
           WHERE o.tenant_id=d.tenant_id AND o.dispatch_id=d.dispatch_id) < $2
         ORDER BY d.prepared_at, d.dispatch_id LIMIT $3)`, before, limit)
 	return out, err
@@ -252,7 +254,9 @@ func (s DispatchStore) Unknown(ctx context.Context, tenant doc.TenantID, before 
 
 // PurgeContacts purges the contacts of at most limit dispatches DOC entered three years ago or more, the oldest first
 // (V2.160): the purge records first, which the database stamps and counts, then the contact rows, in the caller's
-// transaction. It answers the dispatches and the contacts purged.
+// transaction. The dispatches are locked as an outcome's write locks them (one being written is left to the next
+// batch), so no outcome read before the purge is saved after it (the review's L4). It answers the dispatches and the
+// contacts purged.
 func (s DispatchStore) PurgeContacts(ctx context.Context, tenant doc.TenantID, limit int) (int, int, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
@@ -261,7 +265,7 @@ func (s DispatchStore) PurgeContacts(ctx context.Context, tenant doc.TenantID, l
 	rows, err := q.Query(ctx, `INSERT INTO cargo_doc.dispatch_contacts_purge (tenant_id,dispatch_id,contacts,purged_at)
       SELECT x.tenant_id, x.dispatch_id, 0, now() FROM cargo_doc.document_dispatch x WHERE x.tenant_id=$1 AND x.entered_at < now() - interval '3 years'
         AND NOT EXISTS (SELECT 1 FROM cargo_doc.dispatch_contacts_purge p WHERE p.tenant_id=x.tenant_id AND p.dispatch_id=x.dispatch_id)
-        ORDER BY x.entered_at, x.dispatch_id LIMIT $2
+        ORDER BY x.entered_at, x.dispatch_id LIMIT $2 FOR NO KEY UPDATE OF x SKIP LOCKED
       RETURNING dispatch_id, contacts`, string(tenant), limit)
 	if err != nil {
 		return 0, 0, err

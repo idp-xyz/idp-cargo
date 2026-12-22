@@ -6,7 +6,7 @@
 --     database's clock, and kept as written;
 --   * a contact row is deleted only by the transaction that wrote its dispatch's purge record, and at commit none of the
 --     dispatch's contacts is left;
---   * a contact row is never updated (as before).
+--   * a contact row is never updated (as before), and once a dispatch is purged no contact or outcome is added to it.
 -- The tables of 000001 to 000008 are not changed; the immutability trigger of dispatch_contact is replaced.
 
 CREATE TABLE cargo_doc.dispatch_contacts_purge (
@@ -57,6 +57,21 @@ END $fn$;
 DROP TRIGGER dispatch_contact_immutable ON cargo_doc.dispatch_contact;
 CREATE TRIGGER dispatch_contact_purge_only BEFORE UPDATE OR DELETE ON cargo_doc.dispatch_contact
   FOR EACH ROW EXECUTE FUNCTION cargo_doc.dispatch_contact_purge_only();
+
+-- nothing is added to a dispatch once purged: no contact, no outcome (the review's L4)
+CREATE FUNCTION cargo_doc.refuse_after_purge() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF EXISTS (SELECT 1 FROM cargo_doc.dispatch_contacts_purge p WHERE p.tenant_id = NEW.tenant_id AND p.dispatch_id = NEW.dispatch_id) THEN
+    RAISE EXCEPTION 'cargo_doc: dispatch %/% was purged: nothing is added to it', NEW.tenant_id, NEW.dispatch_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'dispatch_purged_kept';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER dispatch_contact_after_purge BEFORE INSERT ON cargo_doc.dispatch_contact FOR EACH ROW EXECUTE FUNCTION cargo_doc.refuse_after_purge();
+CREATE TRIGGER dispatch_outcome_after_purge BEFORE INSERT ON cargo_doc.dispatch_outcome FOR EACH ROW EXECUTE FUNCTION cargo_doc.refuse_after_purge();
+
+-- the purge reads the dispatches by when DOC entered them (the review's L5)
+CREATE INDEX document_dispatch_by_entry ON cargo_doc.document_dispatch (tenant_id, entered_at);
 
 ALTER TABLE cargo_doc.dispatch_contacts_purge ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cargo_doc.dispatch_contacts_purge FORCE ROW LEVEL SECURITY;

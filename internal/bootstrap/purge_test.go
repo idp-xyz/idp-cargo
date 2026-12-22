@@ -83,10 +83,20 @@ func TestThePurgeDrainsEachKindOnceADay(t *testing.T) {
 	now = now.Add(25 * time.Hour)
 	f.due["org"], f.fail = 6000, "sea"
 	w.purgePersonalData(context.Background(), "T")
-	if !w.purged["T"].Before(now) {
-		t.Fatal("ten full batches of ORG's log and SEA down: the day stays open")
-	}
 	if n := f.due["org"]; n != 1000 {
 		t.Fatalf("ten batches of 500 a round: %d left", n)
+	}
+	// SEA down: the round is tried again in an hour, not at every check (the review's L2)
+	f.due["org"], f.due["com"] = 0, 10
+	now = now.Add(59 * time.Minute)
+	w.purgePersonalData(context.Background(), "T")
+	if n := f.due["com"]; n != 10 {
+		t.Fatalf("within the hour, nothing runs: COM has %d left", n)
+	}
+	now = now.Add(2 * time.Minute)
+	f.fail = ""
+	w.purgePersonalData(context.Background(), "T")
+	if n := f.due["com"]; n != 0 || !w.purged["T"].Equal(now) {
+		t.Fatalf("after the hour, the round runs and finishes: COM %d, done %v", n, w.purged["T"])
 	}
 }

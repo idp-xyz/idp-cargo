@@ -426,6 +426,26 @@ func purgeDispatchContacts(t *testing.T, f *fixture) {
 	const record = `INSERT INTO cargo_doc.dispatch_contacts_purge (tenant_id,dispatch_id,contacts,purged_at) VALUES ($1,'DSP-1',0,now())`
 	raw("a purge of a dispatch entered today", "dispatch_contacts_purge_due", record)
 	raw("a contact deleted without its purge", "", `DELETE FROM cargo_doc.dispatch_contact WHERE tenant_id=$1 AND dispatch_id='DSP-1'`)
+	// DSP-1's outcome not known: on the documents team's list until its contacts are purged (the review's M1)
+	d1, err := f.module.GetDispatch(ctx, api.GetDispatch{TenantID: f.tenant, DispatchID: "DSP-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.module.RecordDispatchOutcome(ctx, api.RecordDispatchOutcome{CommandID: "unknown-1", TenantID: f.tenant, ActorID: "doc-1", DispatchID: "DSP-1",
+		ExpectedRevision: d1.Revision, Outcome: api.DispatchUnknown, OccurredAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	unknown := func() bool {
+		t.Helper()
+		found, err := f.module.ListDispatchesOutcomeUnknown(ctx, api.ListDispatchesOutcomeUnknown{TenantID: f.tenant, Before: time.Now().Add(time.Minute)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(found, func(d api.DocumentDispatch) bool { return d.DispatchID == "DSP-1" })
+	}
+	if !unknown() {
+		t.Fatal("DSP-1 not known: listed")
+	}
 	dsn := os.Getenv("IDP_CARGO_MIGRATOR_DSN")
 	if dsn == "" {
 		if os.Getenv("CI") != "" {
@@ -455,6 +475,11 @@ func purgeDispatchContacts(t *testing.T, f *fixture) {
 	if r := purge(1); r != (api.PurgeResult{Subjects: 1, Rows: 3}) {
 		t.Fatalf("the oldest dispatch's contacts: %+v", r)
 	}
+	if unknown() {
+		t.Fatal("DSP-1 purged: no longer listed (M1)")
+	}
+	raw("a contact added after the purge", "dispatch_purged_kept", `INSERT INTO cargo_doc.dispatch_contact (tenant_id,dispatch_id,contact_no,contact_key,party_role,
+        order_id,source,classification,legal_path,status) VALUES ($1,'DSP-1',9,'ORG:p:C-9','SHIPPER','O-A','ORG','NOT_PROVIDED','NONE','INCLUDED')`)
 	d, err := f.module.GetDispatch(ctx, api.GetDispatch{TenantID: f.tenant, DispatchID: "DSP-1"})
 	if err != nil || d.ContactsPurgedAt == nil || d.ContactsPurged != 3 || len(d.Contacts) != 0 || len(d.CrossBorderKeys) != 0 || d.CopySHA256 == "" {
 		t.Fatalf("DSP-1 after the purge: %+v %v", d, err)

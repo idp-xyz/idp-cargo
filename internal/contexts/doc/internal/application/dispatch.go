@@ -347,7 +347,6 @@ func (r Reads) Dispatch(ctx context.Context, store DispatchStore, tenant doc.Ten
 	return x, revision, err
 }
 
-// Dispatches lists a document's dispatches.
 // PurgeContacts is the platform's three-year purge of the dispatches' contacts (V2.160), in one transaction, at most
 // limit dispatches (100).
 func (d Deps) PurgeContacts(ctx context.Context, tenant doc.TenantID, limit int) (int, int, error) {

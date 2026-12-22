@@ -16,7 +16,8 @@ import (
 // 8): once a day for each tenant, the worker has each context purge a batch of what it recorded three years ago or more,
 // on the database's clock: the reads of contacts and VGM signatories logged (COM, ORG, SEA), the contacts of DOC's
 // dispatches, and the contact keys of ORG's transfer register. Each batch purged is logged in the platform's purge log,
-// without personal data. A failure is logged and the next day's round tries again.
+// without personal data. A round that came across a failure is logged and tried again an hour later; one that left a
+// backlog (a kind's batches all full) goes on at the next check.
 
 const (
 	purgeEvery   = 24 * time.Hour
@@ -65,7 +66,7 @@ func (w *CaseWorker) purgePersonalData(ctx context.Context, tenant string) {
 		return
 	}
 	actor := w.as(ctx, tenant)
-	unfinished := false
+	unfinished, failed := false, false
 	// run purges batches of a kind; purge answers the rows and whether the batch was full
 	run := func(module, kind string, purge func() (int, bool, error)) {
 		for range purgeBatches {
@@ -78,8 +79,8 @@ func (w *CaseWorker) purgePersonalData(ctx context.Context, tenant string) {
 				err = p.log.Record(ctx, tenant, module, kind, rows)
 			}
 			if err != nil {
-				unfinished = true
-				w.logger.Error("purge: a batch failed; the next round tries again", "tenant", tenant, "context", module, "kind", kind, "error", err)
+				failed = true
+				w.logger.Error("purge: a batch failed; the round is tried again in an hour", "tenant", tenant, "context", module, "kind", kind, "error", err)
 				return
 			}
 			if !full {
@@ -117,10 +118,13 @@ func (w *CaseWorker) purgePersonalData(ctx context.Context, tenant string) {
 			return r.Rows, err == nil && r.Subjects >= 100, err
 		})
 	}
-	if !unfinished {
-		if w.purged == nil {
-			w.purged = map[string]time.Time{}
-		}
+	if w.purged == nil {
+		w.purged = map[string]time.Time{}
+	}
+	switch {
+	case failed: // in an hour, not at every check (the review's L2)
+		w.purged[tenant] = now.Add(time.Hour - purgeEvery)
+	case !unfinished:
 		w.purged[tenant] = now
 	}
 }
