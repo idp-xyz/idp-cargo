@@ -26,6 +26,8 @@ type Service interface {
 	api.CarrierQueries
 	api.DispatchCommands
 	api.DispatchQueries
+	api.ReleaseCommands
+	api.ReleaseQueries
 }
 
 // Kinds maps DOC's error kinds to statuses.
@@ -84,4 +86,19 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(dispatch+"/outcome", "RecordDispatchOutcome", "Record what became of the dispatch"), s.RecordDispatchOutcome)
 	httpapi.Query(r, k, read(d+"/dispatches", "ListDocumentDispatches", "A document's dispatches"), s.ListDocumentDispatches)
 	httpapi.Query(r, k, checked(read("/v1/contact-provisions", "ListContactProvisions", "Contacts provided abroad in a window: doc:ReadProvisionRecords by name")), s.ListContactProvisions)
+
+	// cargo release cases (V2.154): four conditions, the authorization to a destination agent, its instruction
+	const rel = "/v1/cargo-releases/{case_id}"
+	httpapi.Command(r, k, created(cmd("/v1/cargo-releases", "OpenCargoRelease", "Open the release case of an issued house document, checking its four conditions")), s.OpenCargoRelease)
+	httpapi.Query(r, k, read(rel, "GetCargoRelease", "A release case: its checks, authorizations, sendings and the agent's reports"), s.GetCargoRelease)
+	httpapi.Query(r, k, read("/v1/cargo-releases/to-revoke", "ListCargoReleasesToRevoke", "The cases whose conditions changed under an authorization in force"), s.ListCargoReleasesToRevoke)
+	httpapi.Query(r, k, read(d+"/cargo-releases", "ListCargoReleasesOfDocument", "A house document's release cases"), s.ListCargoReleasesOfDocument)
+	httpapi.Command(r, k, cmd(rel+"/check", "CheckCargoRelease", "Check the four conditions again"), s.CheckCargoRelease)
+	httpapi.Command(r, k, cmd(rel+"/credit-override", "OverrideCargoReleaseCredit", "Release the credit condition while FIN has no decision (doc:OverrideCreditCheck too)"), s.OverrideCargoReleaseCredit)
+	httpapi.Command(r, k, cmd(rel+"/authorize", "AuthorizeCargoRelease", "Authorize the release to the destination agent, its instruction prepared"), s.AuthorizeCargoRelease)
+	httpapi.Command(r, k, cmd(rel+"/revoke", "RevokeCargoRelease", "Revoke the authorization in force, its notice prepared"), s.RevokeCargoRelease)
+	httpapi.Command(r, k, cmd(rel+"/sendings/{sending_no}/outcome", "RecordCargoReleaseSending", "Record what became of a sending to the agent"), s.RecordCargoReleaseSending)
+	httpapi.Query(r, k, read(rel+"/sendings/{sending_no}/pdf", "RenderCargoReleaseSending", "A sending's PDF (base64), as its digest was recorded"), s.RenderCargoReleaseSending)
+	httpapi.Command(r, k, created(cmd(rel+"/reports", "RecordCargoReleaseReport", "Record the agent's report: the release, or an original surrendered")), s.RecordCargoReleaseReport)
+	httpapi.Command(r, k, cmd(rel+"/close", "CloseCargoRelease", "Close the case"), s.CloseCargoRelease)
 }

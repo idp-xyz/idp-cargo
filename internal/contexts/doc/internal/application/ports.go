@@ -213,6 +213,12 @@ type Deps struct {
 	Dispatches  DispatchStore
 	Carriers    CarrierStore
 	Renderer    Renderer
+	// release cases (V2.154): the store, the platform's customs answer, the screening (V2.156; nil: not enabled) and
+	// the instruction's renderer
+	Releases        ReleaseStore
+	Customs         ReleaseCustoms
+	Screening       ReleaseScreening
+	ReleaseRenderer ReleaseRenderer
 }
 
 // Command is what every DOC command states; Payload is the command as the caller sent it.

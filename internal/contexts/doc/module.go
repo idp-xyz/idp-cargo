@@ -48,6 +48,8 @@ type Module struct {
 	auth      api.Authorizer
 	clock     bento.SystemClock
 	window    kernel.RecordWindow
+	// release cases (V2.154): the platform's customs answer, set once CUS is built
+	releases api.ReleaseSources
 }
 
 // Option configures a Module.
@@ -369,22 +371,25 @@ func pendingItems(found []domain.PendingItem, err error) ([]api.PendingItem, err
 
 func (m *Module) deps(tenant, commandID string) application.Deps {
 	return application.Deps{
-		Tx:          bento.TenantTransactor{DB: m.db, Tenant: tenant},
-		Documents:   postgres.DocumentStore{DB: m.db},
-		Authorities: postgres.AuthorityStore{DB: m.db},
-		Receipts:    postgres.CommandReceipts{DB: m.db},
-		Outbox:      postgres.Outbox{Writer: m.outbox, CommandID: commandID, RecordedAt: m.clock.Now()},
-		Auth:        authorizer{m.auth},
-		Clock:       m.clock,
-		Window:      m.window,
-		Facts:       m.facts,
-		Ocean:       m.ocean,
-		Parties:     m.parties,
-		Directory:   m.directory,
-		Credit:      m.credit,
-		Dispatches:  postgres.DispatchStore{DB: m.db},
-		Carriers:    postgres.CarrierStore{DB: m.db},
-		Renderer:    m.renderer,
+		Tx:              bento.TenantTransactor{DB: m.db, Tenant: tenant},
+		Documents:       postgres.DocumentStore{DB: m.db},
+		Authorities:     postgres.AuthorityStore{DB: m.db},
+		Receipts:        postgres.CommandReceipts{DB: m.db},
+		Outbox:          postgres.Outbox{Writer: m.outbox, CommandID: commandID, RecordedAt: m.clock.Now()},
+		Auth:            authorizer{m.auth},
+		Clock:           m.clock,
+		Window:          m.window,
+		Facts:           m.facts,
+		Ocean:           m.ocean,
+		Parties:         m.parties,
+		Directory:       m.directory,
+		Credit:          m.credit,
+		Dispatches:      postgres.DispatchStore{DB: m.db},
+		Carriers:        postgres.CarrierStore{DB: m.db},
+		Renderer:        m.renderer,
+		Releases:        postgres.ReleaseStore{DB: m.db},
+		Customs:         releaseCustoms{m.releases},
+		ReleaseRenderer: pdf.Renderer{},
 	}
 }
 
@@ -424,7 +429,9 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrNotDispatchable), errors.Is(err, domain.ErrTransferBlocked), errors.Is(err, domain.ErrTransferNotReserved),
 		errors.Is(err, domain.ErrInvalidDispatch), errors.Is(err, domain.ErrCopyChanged), errors.Is(err, domain.ErrSelfVerification),
 		errors.Is(err, application.ErrInvalidQuery), errors.Is(err, application.ErrInvalidCommand), errors.Is(err, application.ErrUnknownSource),
-		errors.Is(err, kernel.ErrOutsideRecordWindow):
+		errors.Is(err, kernel.ErrOutsideRecordWindow), errors.Is(err, domain.ErrReleaseBlocked), errors.Is(err, domain.ErrReleaseInForce),
+		errors.Is(err, domain.ErrNoReleaseActive), errors.Is(err, domain.ErrReleaseClosed), errors.Is(err, domain.ErrInvalidRelease),
+		errors.Is(err, application.ErrReleaseCaseExists):
 		kind = api.ErrRejected
 	default:
 		return err

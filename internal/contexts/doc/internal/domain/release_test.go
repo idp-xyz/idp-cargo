@@ -19,7 +19,9 @@ func releaseCheck(results ...string) ReleaseCheck {
 	return c
 }
 
-func at(h int) time.Time { return time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC).Add(time.Duration(h) * time.Hour) }
+func at(h int) time.Time {
+	return time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC).Add(time.Duration(h) * time.Hour)
+}
 
 func sending(agent string) ReleaseSending {
 	return ReleaseSending{RecipientPartyID: agent, Channel: ChannelEmailPDF, Template: "IDP-REL-V1", PDFSHA256: strings.Repeat("ab", 32)}
