@@ -41,18 +41,19 @@ import (
 // Module wires FIN's use cases to PostgreSQL through IDP-Bento-Go, to FUL's CostDriver v1, RATE's PricingBasis v1,
 // DOC's TransportDocumentSnapshot v1 and ORG's legal entities, party roles and party identity.
 type Module struct {
-	db        *bentopg.DB
-	outbox    *bentooutbox.Store
-	shipments application.Shipments
-	pricing   application.Pricing
-	rating    application.Rating
-	directory application.Directory
-	documents application.Documents
-	physical  application.Physical
-	auth      api.Authorizer
-	clock     clock
-	window    kernel.RecordWindow
-	numbers   *numbering.Sequences
+	db          *bentopg.DB
+	memberships application.Memberships
+	outbox      *bentooutbox.Store
+	shipments   application.Shipments
+	pricing     application.Pricing
+	rating      application.Rating
+	directory   application.Directory
+	documents   application.Documents
+	physical    application.Physical
+	auth        api.Authorizer
+	clock       clock
+	window      kernel.RecordWindow
+	numbers     *numbering.Sequences
 	// scanWindow is the jobs a loss-only page looks at (ListJobProfits).
 	scanWindow int
 }
@@ -83,6 +84,7 @@ func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m
 
 var (
 	_ api.Commands            = (*Module)(nil)
+	_ api.RevenueRecognitions = (*Module)(nil)
 	_ api.Queries             = (*Module)(nil)
 	_ api.CreditStatusQueries = (*Module)(nil)
 )
@@ -109,6 +111,11 @@ func New(db *bentopg.DB, org orgacl.ORG, rate RATE, ful fulapi.CostDriverQueries
 		documents: docacl.Documents{DOC: doc}, physical: phyacl.Physical{PHY: phy}, auth: auth, window: kernel.DefaultRecordWindow, clock: bento.SystemClock{}, scanWindow: defaultScanWindow}
 	if m.numbers, err = numbering.NewSequences(db, "cargo_fin"); err != nil {
 		return nil, err
+	}
+	// PHY's memberships (V2.162, 十之二 4): the consolidations a house was in, whose pools a job's close waits for. The
+	// PHY module answers them; a PHY that does not (a test's) leaves the check to the shares the pools hold.
+	if ms, ok := phy.(phyacl.MembershipQueries); ok {
+		m.memberships = phyacl.Memberships{PHY: ms}
 	}
 	for _, opt := range opts {
 		opt(m)
@@ -208,6 +215,69 @@ func (m *Module) ReviseChargeSide(ctx context.Context, cmd api.ReviseChargeSide)
 
 func (m *Module) CancelFreightJob(ctx context.Context, cmd api.CancelFreightJob) (api.Receipt, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).CancelJob(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionCancelFreightJob, cmd.JobID,
+		cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.Reason)
+	return receipt(r, err)
+}
+
+// RecordRevenueRecognition is the platform's (V2.162): the departure's date.
+func (m *Module) RecordRevenueRecognition(ctx context.Context, cmd api.RecordRevenueRecognition) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).RecordRecognition(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
+		api.ActionRecordRevenueRecognition, cmd.JobID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.RecognizedOn, domain.RecognitionDeparture, "")
+	return receipt(r, err)
+}
+
+// ListClosableJobs lists the jobs that may be closed (V2.162, 十之二 5).
+func (m *Module) ListClosableJobs(ctx context.Context, q api.ListClosableJobs) (api.ClosableJobs, error) {
+	limit := q.Limit
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	found, next, err := m.deps(q.TenantID, "").ClosableJobs(ctx, domain.TenantID(q.TenantID), q.LegalEntityID, q.After, limit)
+	if err != nil {
+		return api.ClosableJobs{}, classify(err)
+	}
+	out := api.ClosableJobs{Jobs: make([]api.ClosableJob, 0, len(found)), Next: next}
+	for _, j := range found {
+		out.Jobs = append(out.Jobs, api.ClosableJob{JobID: j.JobID, ShipmentID: j.ShipmentID, LegalEntityID: j.LegalEntityID, Revision: j.Revision})
+	}
+	return out, nil
+}
+
+// ListJobsAwaitingRecognition is the platform's (V2.162).
+func (m *Module) ListJobsAwaitingRecognition(ctx context.Context, q api.ListJobsAwaitingRecognition) ([]api.JobAwaitingRecognition, error) {
+	limit := q.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 500
+	}
+	var found []postgres.AwaitingRecognition
+	err := (bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}).WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		found, err = postgres.JobStore{DB: m.db}.AwaitingRecognition(txCtx, domain.TenantID(q.TenantID), q.After, limit)
+		return err
+	})
+	if err != nil {
+		return nil, classify(err)
+	}
+	out := make([]api.JobAwaitingRecognition, 0, len(found))
+	for _, a := range found {
+		out = append(out, api.JobAwaitingRecognition{JobID: a.JobID, ShipmentID: a.ShipmentID, LegalEntityID: a.LegalEntityID, Kind: a.Kind, Revision: a.Revision})
+	}
+	return out, nil
+}
+
+func (m *Module) ChangeRevenueRecognition(ctx context.Context, cmd api.ChangeRevenueRecognition) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).RecordRecognition(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID,
+		api.ActionChangeRevenueRecognition, cmd.JobID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.RecognizedOn, domain.RecognitionManual, cmd.Reason)
+	return receipt(r, err)
+}
+
+func (m *Module) CloseFreightJob(ctx context.Context, cmd api.CloseFreightJob) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).CloseJob(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionCloseFreightJob, cmd.JobID,
+		cmd.ExpectedRevision, cmd.OccurredAt, cmd))
+	return receipt(r, err)
+}
+
+func (m *Module) ReopenFreightJob(ctx context.Context, cmd api.ReopenFreightJob) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).ReopenJob(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionReopenFreightJob, cmd.JobID,
 		cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.Reason)
 	return receipt(r, err)
 }
@@ -389,6 +459,12 @@ func jobView(j *domain.FreightJob, revision int64) api.FreightJob {
 	out := api.FreightJob{TenantID: string(st.TenantID), JobID: st.JobID, Revision: revision, LegalEntityID: st.LegalEntityID, ShipmentID: st.ShipmentID,
 		Kind: st.Kind, FunctionalCurrency: st.FunctionalCurrency, BookCode: st.BookCode, CustomerPartyID: st.CustomerPartyID, PlanVersion: st.PlanVersion,
 		State: st.State, OpenedAt: st.OpenedAt, CancelReason: st.CancelReason, CancelledAt: st.CancelledAt}
+	for _, r := range st.Recognitions { // V2.162
+		out.Recognitions = append(out.Recognitions, api.JobRecognition{No: r.No, On: r.On, Source: r.Source, Reason: r.Reason, RecordedBy: r.By, RecordedAt: r.At})
+	}
+	for _, c := range st.Closures {
+		out.Closures = append(out.Closures, api.JobClosure{No: c.No, Kind: c.Kind, Reason: c.Reason, RecordedBy: c.By, RecordedAt: c.At})
+	}
 	for _, b := range st.Bases {
 		purpose := b.Purpose
 		if purpose == "" {
@@ -848,6 +924,8 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		DebtorReceipts: postgres.ReceiptStore{DB: m.db},
 		Pools:          postgres.PoolStore{DB: m.db},
 		Physical:       m.physical,
+		Memberships:    m.memberships,
+		Closing:        postgres.JobStore{DB: m.db},
 		Creditors:      postgres.CreditorStore{DB: m.db},
 		Payments:       postgres.PaymentStore{DB: m.db},
 		Fapiao:         postgres.FapiaoStore{DB: m.db},
@@ -894,7 +972,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrNotOpenable), errors.Is(err, domain.ErrPartyRole), errors.Is(err, domain.ErrSideVersion), errors.Is(err, domain.ErrRateInUse),
 		errors.Is(err, application.ErrInvalidQuery), errors.Is(err, application.ErrUnknownSource), errors.Is(err, application.ErrNoPolicy),
 		errors.Is(err, application.ErrNotVerified), errors.Is(err, kernel.ErrOutsideRecordWindow), errors.Is(err, kernel.ErrAmountOverflow),
-		errors.Is(err, domain.ErrInvoiced), errors.Is(err, domain.ErrNoIssuedDocument), errors.Is(err, domain.ErrNoBillingProfile),
+		errors.Is(err, domain.ErrInvoiced), errors.Is(err, domain.ErrNotClosable), errors.Is(err, domain.ErrNoIssuedDocument), errors.Is(err, domain.ErrNoBillingProfile),
 		errors.Is(err, domain.ErrProfileStale), errors.Is(err, domain.ErrTaxMissing), errors.Is(err, domain.ErrTaxInUse), errors.Is(err, domain.ErrNoSeries),
 		errors.Is(err, domain.ErrSeriesExhausted), errors.Is(err, numbering.ErrSeeded), errors.Is(err, domain.ErrSettled),
 		errors.Is(err, domain.ErrOverAllocated), errors.Is(err, domain.ErrNotAllocatable), errors.Is(err, domain.ErrEvidenceUsed),

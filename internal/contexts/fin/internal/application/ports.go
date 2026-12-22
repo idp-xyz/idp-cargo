@@ -78,7 +78,8 @@ type JobStore interface {
 	Insert(context.Context, *fin.FreightJob) (int64, error)
 	Save(context.Context, *fin.FreightJob, int64) (int64, error)
 	ForShipment(ctx context.Context, tenant fin.TenantID, shipment string) ([]*fin.FreightJob, []int64, error)
-	// OpenOf lists the open jobs of a legal entity, of one customer when customer is not empty.
+	// OpenOf lists the jobs of a legal entity that count in credit exposure (the open ones and the closed ones with a
+	// debit note issued), of one customer when customer is not empty.
 	OpenOf(ctx context.Context, tenant fin.TenantID, legalEntity, customer string) ([]*fin.FreightJob, error)
 	// BilledTo lists the jobs of a legal entity with notes to a debtor.
 	BilledTo(ctx context.Context, tenant fin.TenantID, legalEntity, debtor string) ([]*fin.FreightJob, error)
@@ -252,6 +253,16 @@ type Documents interface {
 // houses' attach scope and loaded facts.
 type Physical interface {
 	CostBasis(ctx context.Context, tenant fin.TenantID, consolidation string) (fin.CostBasis, error)
+}
+
+// ClosingCandidates lists a tenant's OPEN jobs with a recognition date, by job id after after (V2.162, 十之二 5).
+type ClosingCandidates interface {
+	Recognized(ctx context.Context, tenant fin.TenantID, entity, after string, limit int) ([]string, error)
+}
+
+// Memberships answers the consolidations a house was in (V2.162, 十之二 4): a job closes once their pools are closed.
+type Memberships interface {
+	ConsolidationsOf(ctx context.Context, tenant fin.TenantID, shipment string) ([]string, error)
 }
 
 // PoolShare is a job's share of a pool cost line under the latest apportionment that covers the line.
@@ -445,6 +456,10 @@ type Deps struct {
 	// Pools holds consol cost pools; Physical answers PHY's PhysicalCostBasis v1. Pool commands check them.
 	Pools    PoolStore
 	Physical Physical
+	// Memberships (V2.162) answers the consolidations a house was in; nil leaves a job's close to the pools' shares.
+	Memberships Memberships
+	// Closing (V2.162) lists the jobs that may be closed: OPEN with a recognition date.
+	Closing ClosingCandidates
 	// Creditors holds creditor invoices and answers what they consume of accruals; job and pool commands read it under
 	// their lock.
 	Creditors CreditorInvoiceStore

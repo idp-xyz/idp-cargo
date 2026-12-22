@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	app "go.idp.xyz/idp-cargo/internal/contexts/fin/internal/application"
 	fin "go.idp.xyz/idp-cargo/internal/contexts/fin/internal/domain"
@@ -101,6 +102,35 @@ func (p Physical) CostBasis(ctx context.Context, tenant fin.TenantID, consolidat
 				TakenBy: append([]string(nil), u.TakenBy...), LastAt: u.LastAt.UTC()})
 		}
 		out.FormerHouses = append(out.FormerHouses, facts)
+	}
+	return out, nil
+}
+
+// MembershipQueries is PHY's ConsolMembership v1, which the PHY module answers.
+type MembershipQueries interface {
+	GetConsolMembership(ctx context.Context, q phyapi.GetConsolMembership) (phyapi.ConsolMembership, error)
+}
+
+// Memberships answers the consolidations a house was in, from PHY's membership history (V2.162, 十之二 4).
+type Memberships struct {
+	PHY MembershipQueries
+}
+
+var _ app.Memberships = Memberships{}
+
+func (m Memberships) ConsolidationsOf(ctx context.Context, tenant fin.TenantID, shipment string) ([]string, error) {
+	got, err := m.PHY.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: string(tenant), ShipmentID: shipment})
+	if errors.Is(err, phyapi.ErrNotFound) { // never attached
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range append(got.History, got.Entry) {
+		if e.ConsolidationID != "" && !slices.Contains(out, e.ConsolidationID) {
+			out = append(out, e.ConsolidationID)
+		}
 	}
 	return out, nil
 }

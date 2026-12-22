@@ -813,3 +813,164 @@ func (d Deps) Reader(ctx context.Context, fn func(context.Context) error) error 
 	}
 	return d.read(ctx, fn)
 }
+
+// RecordRecognition records a job's revenue recognition date (V2.162; 验收标准_阶段8 十 1): the departure's, which the
+// platform's worker records once, or a manual change with its reason.
+func (d Deps) RecordRecognition(ctx context.Context, c Command, on, source, reason string) (Receipt, error) {
+	return d.change(ctx, c, nil, func(_ context.Context, j *fin.FreightJob, _ *fin.FinancePolicy) (Receipt, error) {
+		return Receipt{}, j.RecordRecognition(on, source, reason, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
+// CloseJob closes a job once it is closable (十 2 and 十之二): its pools are read under the job's lock; the consolidations
+// its house was in are read from PHY before, outside FIN's transaction (PHY's reads run in their own).
+func (d Deps) CloseJob(ctx context.Context, c Command) (Receipt, error) {
+	consolidations, err := d.consolidationsOfJob(ctx, c.Scope.TenantID, c.Subject)
+	if err != nil {
+		return Receipt{}, err
+	}
+	return d.change(ctx, c, nil, func(txCtx context.Context, j *fin.FreightJob, _ *fin.FinancePolicy) (Receipt, error) {
+		open, err := d.openPoolsOf(txCtx, c.Scope.TenantID, j, consolidations)
+		if err != nil {
+			return Receipt{}, err
+		}
+		return Receipt{}, j.Close(open, c.Scope.ActorID, c.OccurredAt) // change has set the matches
+	})
+}
+
+// ClosableJob is a job that meets every condition of its close.
+type ClosableJob struct {
+	JobID, ShipmentID, LegalEntityID string
+	Revision                         int64
+}
+
+// ClosableJobs lists the OPEN jobs with a recognition date that meet every condition of their close (十之二 5), of a
+// legal entity when entity is not "": it reads limit candidates after after and answers those closable, with the last
+// candidate read when there may be more. It reads without locking (the jobs, then PHY's memberships outside FIN's
+// transaction, then the pools).
+func (d Deps) ClosableJobs(ctx context.Context, tenant fin.TenantID, entity, after string, limit int) (out []ClosableJob, next string, err error) {
+	if d.Closing == nil || d.Jobs == nil {
+		return nil, "", ErrMissingDependency
+	}
+	reader := d.Snapshot
+	if reader == nil {
+		reader = d.Tx
+	}
+	type candidate struct {
+		job            *fin.FreightJob
+		revision       int64
+		consolidations []string
+	}
+	var found []candidate
+	err = reader.WithinTransaction(ctx, func(txCtx context.Context) error {
+		ids, err := d.Closing.Recognized(txCtx, tenant, entity, after, limit)
+		if err != nil {
+			return err
+		}
+		if len(ids) == limit {
+			next = ids[len(ids)-1]
+		}
+		for _, id := range ids {
+			j, revision, err := d.Jobs.Read(txCtx, tenant, id)
+			if err != nil {
+				return err
+			}
+			if err = d.matched(txCtx, tenant, fin.TargetJobCost, id, j.Matched); err != nil {
+				return err
+			}
+			found = append(found, candidate{job: j, revision: revision})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	for i := range found {
+		if found[i].consolidations, err = d.consolidationsOf(ctx, tenant, found[i].job.State().ShipmentID); err != nil {
+			return nil, "", err
+		}
+	}
+	err = reader.WithinTransaction(ctx, func(txCtx context.Context) error {
+		for _, f := range found {
+			open, err := d.openPoolsOf(txCtx, tenant, f.job, f.consolidations)
+			if err != nil {
+				return err
+			}
+			if len(f.job.Closable(open)) == 0 {
+				st := f.job.State()
+				out = append(out, ClosableJob{JobID: st.JobID, ShipmentID: st.ShipmentID, LegalEntityID: st.LegalEntityID, Revision: f.revision})
+			}
+		}
+		return nil
+	})
+	return out, next, err
+}
+
+// consolidationsOfJob reads a job's house and the consolidations PHY says it was in, outside FIN's transaction; none
+// without Memberships or for a job FIN does not hold (the command then refuses it).
+func (d Deps) consolidationsOfJob(ctx context.Context, tenant fin.TenantID, job string) ([]string, error) {
+	if d.Memberships == nil || d.Jobs == nil {
+		return nil, nil
+	}
+	var shipment string
+	err := d.read(ctx, func(txCtx context.Context) error {
+		j, _, err := d.Jobs.Read(txCtx, tenant, job)
+		if err == nil {
+			shipment = j.State().ShipmentID
+		}
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, bentorepo.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return d.consolidationsOf(ctx, tenant, shipment)
+}
+
+// consolidationsOf asks PHY which consolidations a house was in; never inside FIN's transaction.
+func (d Deps) consolidationsOf(ctx context.Context, tenant fin.TenantID, shipment string) ([]string, error) {
+	if d.Memberships == nil || shipment == "" {
+		return nil, nil
+	}
+	return d.Memberships.ConsolidationsOf(ctx, tenant, shipment)
+}
+
+// openPoolsOf lists the pools still open that keep a job from closing (十之二 4): those holding a share of it, used or
+// not, or a loss, and those of its legal entity of the consolidations its house was in (read from PHY before).
+func (d Deps) openPoolsOf(ctx context.Context, tenant fin.TenantID, j *fin.FreightJob, consolidations []string) ([]string, error) {
+	var open []string
+	if d.Pools == nil {
+		return nil, nil
+	}
+	held, err := d.Pools.HoldingsOfJob(ctx, tenant, j.State().JobID)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range held {
+		if !h.Closed && !slices.Contains(open, h.PoolID) {
+			open = append(open, h.PoolID)
+		}
+	}
+	for _, c := range consolidations {
+		pools, _, err := d.Pools.ForConsolidation(ctx, tenant, c)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range pools {
+			st := p.State()
+			if st.State != fin.PoolClosed && st.LegalEntityID == j.State().LegalEntityID && !slices.Contains(open, st.PoolID) {
+				open = append(open, st.PoolID+" (consolidation "+c+")")
+			}
+		}
+	}
+	return open, nil
+}
+
+// ReopenJob reopens a closed job with a reason (十 3).
+func (d Deps) ReopenJob(ctx context.Context, c Command, reason string) (Receipt, error) {
+	return d.change(ctx, c, nil, func(_ context.Context, j *fin.FreightJob, _ *fin.FinancePolicy) (Receipt, error) {
+		return Receipt{}, j.Reopen(reason, c.Scope.ActorID, c.OccurredAt)
+	})
+}

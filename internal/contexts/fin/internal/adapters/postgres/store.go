@@ -517,7 +517,21 @@ func jobChildren() string {
 		children("debtor_invoice", key, "c.issued_at, c.entered_at, c.invoice_id") + `,` + children("debtor_invoice_line", key, "c.invoice_id, c.line_no") +
 		`,(SELECT coalesce(json_agg(s), '[]') FROM (SELECT a.invoice_id, sum(a.amount_minor)::bigint AS settled FROM cargo_fin.debtor_receipt_allocation a
             JOIN cargo_fin.debtor_invoice n ON n.tenant_id=a.tenant_id AND n.invoice_id=a.invoice_id
-            WHERE n.tenant_id=j.tenant_id AND n.job_id=j.job_id AND a.reversed_at IS NULL GROUP BY a.invoice_id) s)`
+            WHERE n.tenant_id=j.tenant_id AND n.job_id=j.job_id AND a.reversed_at IS NULL GROUP BY a.invoice_id) s),` +
+		children("job_recognition", key, "c.recognition_no") + `,` + children("job_closure", key, "c.closure_no") // V2.162
+}
+
+// historyRow is a row of job_recognition or job_closure (V2.162).
+type historyRow struct {
+	No        int       `json:"recognition_no"`
+	ClosureNo int       `json:"closure_no"`
+	On        string    `json:"recognized_on"`
+	Source    string    `json:"source"`
+	Kind      string    `json:"kind"`
+	Reason    *string   `json:"reason"`
+	By        string    `json:"recorded_by"`
+	At        time.Time `json:"recorded_at"`
+	EnteredAt time.Time `json:"entered_at"`
 }
 
 func scanJob(row pgx.Row, tenant fin.TenantID) (*fin.FreightJob, int64, error) {
@@ -526,12 +540,24 @@ func scanJob(row pgx.Row, tenant fin.TenantID) (*fin.FreightJob, int64, error) {
 	var cancelReason, cancelledBy *string
 	var cancelledAt, cancelEntered *time.Time
 	var revision int64
-	var bases, lines, sides, notes, noteLines, settled []byte
+	var bases, lines, sides, notes, noteLines, settled, recognitions, closures []byte
 	err := row.Scan(&st.JobID, &st.LegalEntityID, &st.ShipmentID, &st.Kind, &currency, &st.BookCode, &st.CustomerPartyID, &st.PlanVersion, &st.State,
 		&st.OpenedBy, &st.OpenedAt, &st.EnteredAt, &cancelReason, &cancelledBy, &cancelledAt, &cancelEntered, &revision, &bases, &lines, &sides, &notes,
-		&noteLines, &settled)
+		&noteLines, &settled, &recognitions, &closures)
 	if err != nil {
 		return nil, 0, err
+	}
+	var rr, cr []historyRow
+	if err = errors.Join(json.Unmarshal(recognitions, &rr), json.Unmarshal(closures, &cr)); err != nil {
+		return nil, 0, err
+	}
+	for _, r := range rr {
+		st.Recognitions = append(st.Recognitions, fin.Recognition{No: r.No, On: r.On, Source: r.Source, Reason: deref(r.Reason), By: r.By, At: r.At.UTC(),
+			EnteredAt: r.EnteredAt.UTC()})
+	}
+	for _, c := range cr {
+		st.Closures = append(st.Closures, fin.Closure{No: c.ClosureNo, Kind: c.Kind, Reason: deref(c.Reason), By: c.By, At: c.At.UTC(),
+			EnteredAt: c.EnteredAt.UTC()})
 	}
 	var br []basisRow
 	var lr []lineRow
@@ -662,8 +688,11 @@ func (s JobStore) ForShipment(ctx context.Context, tenant fin.TenantID, shipment
 	return s.list(ctx, tenant, `j.shipment_id=$2`, shipment)
 }
 
+// OpenOf lists a legal entity's jobs that count in credit exposure: the OPEN ones and, since V2.162 (十之二 1), the
+// CLOSED ones with a debit note issued, whose unsettled part is still owed.
 func (s JobStore) OpenOf(ctx context.Context, tenant fin.TenantID, legalEntity, customer string) ([]*fin.FreightJob, error) {
-	out, _, err := s.list(ctx, tenant, `j.state='OPEN' AND j.legal_entity_id=$2 AND ($3::text = '' OR j.customer_party_id=$3)`, legalEntity, customer)
+	out, _, err := s.list(ctx, tenant, `(j.state='OPEN' OR (j.state='CLOSED' AND EXISTS (SELECT 1 FROM cargo_fin.debtor_invoice n WHERE n.tenant_id=j.tenant_id
+      AND n.job_id=j.job_id AND n.kind='DEBIT_NOTE' AND n.state='ISSUED'))) AND j.legal_entity_id=$2 AND ($3::text = '' OR j.customer_party_id=$3)`, legalEntity, customer)
 	return out, err
 }
 
@@ -746,6 +775,64 @@ func (s JobStore) Insert(ctx context.Context, j *fin.FreightJob) (int64, error) 
 	return revision, writeJob(ctx, q, j)
 }
 
+// AwaitingRecognition lists the tenant's OPEN jobs without a revenue recognition date, by job id after a job, at most
+// limit (V2.162).
+func (s JobStore) AwaitingRecognition(ctx context.Context, tenant fin.TenantID, after string, limit int) ([]AwaitingRecognition, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT j.job_id, j.shipment_id, j.legal_entity_id, j.kind, j.revision FROM cargo_fin.freight_job j
+      WHERE j.tenant_id=$1 AND j.state='OPEN' AND j.job_id > $3
+        AND NOT EXISTS (SELECT 1 FROM cargo_fin.job_recognition r WHERE r.tenant_id=j.tenant_id AND r.job_id=j.job_id)
+      ORDER BY j.job_id LIMIT $2`, string(tenant), limit, after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AwaitingRecognition
+	for rows.Next() {
+		var a AwaitingRecognition
+		if err = rows.Scan(&a.JobID, &a.ShipmentID, &a.LegalEntityID, &a.Kind, &a.Revision); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// Recognized lists a tenant's OPEN jobs with a recognition date (of a legal entity when entity is not ""), by job id
+// after after, at most limit: the candidates to close (十之二 5).
+func (s JobStore) Recognized(ctx context.Context, tenant fin.TenantID, entity, after string, limit int) ([]string, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT j.job_id FROM cargo_fin.freight_job j WHERE j.tenant_id=$1 AND j.state='OPEN' AND j.job_id > $3
+        AND ($4 = '' OR j.legal_entity_id=$4)
+        AND EXISTS (SELECT 1 FROM cargo_fin.job_recognition r WHERE r.tenant_id=j.tenant_id AND r.job_id=j.job_id)
+      ORDER BY j.job_id LIMIT $2`, string(tenant), limit, after, entity)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// AwaitingRecognition is a job without a recognition date.
+type AwaitingRecognition struct {
+	JobID, ShipmentID, LegalEntityID, Kind string
+	Revision                               int64
+}
+
 func (s JobStore) Save(ctx context.Context, j *fin.FreightJob, expected int64) (int64, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
@@ -776,6 +863,19 @@ func writeJob(ctx context.Context, q bentopg.Executor, j *fin.FreightJob) error 
 	exec := func(sql string, args ...any) error {
 		_, err := q.Exec(ctx, sql, append([]any{string(st.TenantID), st.JobID}, args...)...)
 		return err
+	}
+	recognitions, closures := j.AddedHistory() // V2.162
+	for _, r := range recognitions {
+		if err := exec(`INSERT INTO cargo_fin.job_recognition (tenant_id,job_id,recognition_no,recognized_on,source,reason,recorded_by,recorded_at,entered_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, r.No, r.On, r.Source, orNull(r.Reason), r.By, r.At, r.EnteredAt); err != nil {
+			return err
+		}
+	}
+	for _, c := range closures {
+		if err := exec(`INSERT INTO cargo_fin.job_closure (tenant_id,job_id,closure_no,kind,reason,recorded_by,recorded_at,entered_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, c.No, c.Kind, orNull(c.Reason), c.By, c.At, c.EnteredAt); err != nil {
+			return err
+		}
 	}
 	for _, b := range bases {
 		var revision, plan any
@@ -1521,7 +1621,8 @@ func Conflict(err error) bool {
 		"invoice_series_consistent", "billing_profile_consistent", "debtor_receipt_consistent", "debtor_invoice_settlement_consistent",
 		"creditor_invoice_consistent", "creditor_match_consistent", "accrual_consumption_consistent", "creditor_invoice_targets_open",
 		"consol_cost_pool_closable", "consol_cost_pool_open", "pool_apportionment_cost", "creditor_payment_consistent", "creditor_invoice_paid_within",
-		"fapiao_record_consistent", "fapiao_covers_issued_notes", "fapiao_covers_debit_note":
+		"fapiao_record_consistent", "fapiao_covers_issued_notes", "fapiao_covers_debit_note",
+		"freight_job_closable", "freight_job_closure_state", "job_recognition_open": // V2.162: a pool or an invoice changed meanwhile
 		return true
 	}
 	return false

@@ -76,6 +76,7 @@ const (
 
 	JobOpen      = "OPEN"
 	JobCancelled = "CANCELLED"
+	JobClosed    = "CLOSED" // V2.162
 )
 
 // Sources and statuses of sides: a sell side ESTIMATED (WIP) or INVOICED (on a debit note), a cost side version
@@ -173,6 +174,28 @@ type FreightJob struct {
 	Bases              []AppliedBasis
 	Lines              []ChargeLine
 	Notes              []NoteSummary
+	// V2.162: the revenue recognition dates and the closures, in order; the latest date counts
+	Recognitions []JobRecognition `json:",omitempty"`
+	Closures     []JobClosure     `json:",omitempty"`
+}
+
+// JobRecognition is a revenue recognition date of a job (V2.162): DEPARTURE or MANUAL, with its reason.
+type JobRecognition struct {
+	No         int
+	On         string
+	Source     string
+	Reason     string `json:",omitempty"`
+	RecordedBy string
+	RecordedAt time.Time
+}
+
+// JobClosure is a closing (CLOSE) or a reopening (REOPEN, with its reason) of a job (V2.162).
+type JobClosure struct {
+	No         int
+	Kind       string
+	Reason     string `json:",omitempty"`
+	RecordedBy string
+	RecordedAt time.Time
 }
 
 // NoteSummary is a debit or credit note of a job.
@@ -1419,6 +1442,8 @@ type Queries interface {
 	ListJobsForShipment(ctx context.Context, q ListJobsForShipment) ([]FreightJob, error)
 	GetCreditAccount(ctx context.Context, q GetCreditAccount) (CreditAccount, error)
 	ListCreditExposure(ctx context.Context, q ListCreditExposure) ([]CreditAccount, error)
+	// ListClosableJobs (V2.162) lists the OPEN jobs with a recognition date that meet every condition of their close.
+	ListClosableJobs(ctx context.Context, q ListClosableJobs) (ClosableJobs, error)
 	GetBillingProfile(ctx context.Context, q GetBillingProfile) (BillingProfile, error)
 	GetDebtorInvoice(ctx context.Context, q GetDebtorInvoice) (DebtorInvoice, error)
 	ListOpenDebtorItems(ctx context.Context, q ListOpenDebtorItems) ([]DebtorInvoice, error)
@@ -1685,4 +1710,28 @@ type FinSelfApprovalReviews struct {
 	AsOf     time.Time
 	Pending  []FinSelfApproval
 	Reviewed []FinSelfApprovalReview
+}
+
+// ListClosableJobs asks for a legal entity's OPEN jobs with a recognition date that meet every condition of their close
+// (V2.162; 验收标准_阶段8 十之二 5): Limit candidates (100 at most) by job id after After are read; Next is the last
+// one read when there may be more, to ask from.
+type ListClosableJobs struct {
+	TenantID      string
+	LegalEntityID string
+	After         string
+	Limit         int
+}
+
+// ClosableJobs are the jobs found closable and where to go on from.
+type ClosableJobs struct {
+	Jobs []ClosableJob
+	Next string
+}
+
+// ClosableJob is a job that may be closed, at its revision.
+type ClosableJob struct {
+	JobID         string
+	ShipmentID    string
+	LegalEntityID string
+	Revision      int64
 }

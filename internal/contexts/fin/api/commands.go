@@ -200,6 +200,52 @@ type ReviseChargeSide struct {
 
 // CancelFreightJob cancels an open job with a reason, such as a cancelled shipment; its applied quotes become free
 // for another job.
+// RecordRevenueRecognition records a job's revenue recognition date from its departure (V2.162; 验收标准_阶段8 十 1):
+// the platform's worker's, once; the date is the departure's in the legal entity's time zone.
+type RecordRevenueRecognition struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	JobID            string
+	ExpectedRevision int64
+	RecognizedOn     string // YYYY-MM-DD
+	OccurredAt       time.Time
+}
+
+// ChangeRevenueRecognition changes a job's revenue recognition date with a reason (十 1): the finance manager's.
+type ChangeRevenueRecognition struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	JobID            string
+	ExpectedRevision int64
+	RecognizedOn     string // YYYY-MM-DD
+	Reason           string
+	OccurredAt       time.Time
+}
+
+// CloseFreightJob closes a job: its recognition date recorded, every sell side invoiced, every cost side matched or
+// released, its pools closed (十 2). A closed job does not change until it is reopened.
+type CloseFreightJob struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	JobID            string
+	ExpectedRevision int64
+	OccurredAt       time.Time
+}
+
+// ReopenFreightJob reopens a closed job with a reason (十 3): the finance manager's.
+type ReopenFreightJob struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	JobID            string
+	ExpectedRevision int64
+	Reason           string
+	OccurredAt       time.Time
+}
+
 type CancelFreightJob struct {
 	CommandID        string
 	TenantID         string
@@ -946,6 +992,9 @@ type Commands interface {
 	RecordChargeLine(ctx context.Context, cmd RecordChargeLine) (Receipt, error)
 	ReviseChargeSide(ctx context.Context, cmd ReviseChargeSide) (Receipt, error)
 	CancelFreightJob(ctx context.Context, cmd CancelFreightJob) (Receipt, error)
+	ChangeRevenueRecognition(ctx context.Context, cmd ChangeRevenueRecognition) (Receipt, error) // V2.162
+	CloseFreightJob(ctx context.Context, cmd CloseFreightJob) (Receipt, error)
+	ReopenFreightJob(ctx context.Context, cmd ReopenFreightJob) (Receipt, error)
 	SetCreditTerms(ctx context.Context, cmd SetCreditTerms) (Receipt, error)
 	PlaceCreditHold(ctx context.Context, cmd PlaceCreditHold) (Receipt, error)
 	ReleaseCreditHold(ctx context.Context, cmd ReleaseCreditHold) (Receipt, error)
@@ -1010,9 +1059,15 @@ const (
 	ActionRecordChargeLine   = "RecordChargeLine"
 	ActionReviseChargeSide   = "ReviseChargeSide"
 	ActionCancelFreightJob   = "CancelFreightJob"
-	ActionSetCreditTerms     = "SetCreditTerms"
-	ActionPlaceCreditHold    = "PlaceCreditHold"
-	ActionReleaseCreditHold  = "ReleaseCreditHold"
+	// V2.162: the departure's recognition date is the platform's worker's; changing it and reopening are the finance
+	// manager's, by name; closing is the finance staff's
+	ActionRecordRevenueRecognition = "RecordRevenueRecognition"
+	ActionChangeRevenueRecognition = "ChangeRevenueRecognition"
+	ActionCloseFreightJob          = "CloseFreightJob"
+	ActionReopenFreightJob         = "ReopenFreightJob"
+	ActionSetCreditTerms           = "SetCreditTerms"
+	ActionPlaceCreditHold          = "PlaceCreditHold"
+	ActionReleaseCreditHold        = "ReleaseCreditHold"
 
 	ActionSetChargeTaxTreatment = "SetChargeTaxTreatment"
 	ActionRegisterInvoiceSeries = "RegisterInvoiceSeries"
@@ -1101,3 +1156,27 @@ var (
 	ErrIdempotencyConflict = errors.New("fin: command id reused with a different payload")
 	ErrRejected            = errors.New("fin: rejected by business rules")
 )
+
+// RevenueRecognitions is the platform's (V2.162; not a route): the worker records the departure's recognition date of
+// the jobs still without one.
+type RevenueRecognitions interface {
+	RecordRevenueRecognition(ctx context.Context, cmd RecordRevenueRecognition) (Receipt, error)
+	ListJobsAwaitingRecognition(ctx context.Context, q ListJobsAwaitingRecognition) ([]JobAwaitingRecognition, error)
+}
+
+// ListJobsAwaitingRecognition asks for a tenant's OPEN jobs without a recognition date, by job id after After, at most
+// Limit (500): the worker walks them a page a round.
+type ListJobsAwaitingRecognition struct {
+	TenantID string
+	After    string
+	Limit    int
+}
+
+// JobAwaitingRecognition is a job without a recognition date: its shipment, its legal entity and its revision.
+type JobAwaitingRecognition struct {
+	JobID         string
+	ShipmentID    string
+	LegalEntityID string
+	Kind          string
+	Revision      int64
+}

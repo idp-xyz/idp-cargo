@@ -7212,6 +7212,40 @@
         },
         "type": "object"
       },
+      "fin.ClosableJob": {
+        "additionalProperties": false,
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.ClosableJobs": {
+        "additionalProperties": false,
+        "properties": {
+          "jobs": {
+            "items": {
+              "$ref": "#/components/schemas/fin.ClosableJob"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "fin.ConsolCostPool": {
         "additionalProperties": false,
         "properties": {
@@ -9655,6 +9689,12 @@
             "format": "date-time",
             "type": "string"
           },
+          "closures": {
+            "items": {
+              "$ref": "#/components/schemas/fin.JobClosure"
+            },
+            "type": "array"
+          },
           "customer_party_id": {
             "type": "string"
           },
@@ -9689,6 +9729,12 @@
           "plan_version": {
             "format": "int64",
             "type": "integer"
+          },
+          "recognitions": {
+            "items": {
+              "$ref": "#/components/schemas/fin.JobRecognition"
+            },
+            "type": "array"
           },
           "revision": {
             "format": "int64",
@@ -9822,6 +9868,55 @@
             "type": "string"
           },
           "receipt_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.JobClosure": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.JobRecognition": {
+        "additionalProperties": false,
+        "properties": {
+          "no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "on": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string"
+          },
+          "source": {
             "type": "string"
           }
         },
@@ -16735,7 +16830,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.161"
+    "version": "2.162"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -31632,6 +31727,92 @@
         "x-permission": "fin:ReviseChargeSide"
       }
     },
+    "/v1/fin/jobs/{job_id}/close": {
+      "post": {
+        "operationId": "fin.CloseFreightJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Close the job: recognized, invoiced, costs settled, pools closed",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "CloseFreightJob",
+        "x-permission": "fin:CloseFreightJob"
+      }
+    },
     "/v1/fin/jobs/{job_id}/credit-notes": {
       "post": {
         "operationId": "fin.IssueCreditNote",
@@ -32075,6 +32256,187 @@
         "x-permission": "fin:RateFreightJob"
       }
     },
+    "/v1/fin/jobs/{job_id}/reopen": {
+      "post": {
+        "operationId": "fin.ReopenFreightJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Reopen the closed job, with a reason",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ReopenFreightJob",
+        "x-permission": "fin:ReopenFreightJob (granted by name only)"
+      }
+    },
+    "/v1/fin/jobs/{job_id}/revenue-recognition": {
+      "post": {
+        "operationId": "fin.ChangeRevenueRecognition",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "recognized_on": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Change the revenue recognition date, with a reason",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ChangeRevenueRecognition",
+        "x-permission": "fin:ChangeRevenueRecognition (granted by name only)"
+      }
+    },
     "/v1/fin/legal-entities/{legalEntityId}/job-profits": {
       "get": {
         "description": "A route written before V2.106: its body and response are described in the context's adapter and in docs/api.",
@@ -32305,6 +32667,64 @@
         ],
         "x-calls": "MarkAfterTheFactReviewed",
         "x-permission": "fin:MarkAfterTheFactReviewed"
+      }
+    },
+    "/v1/fin/legal-entities/{legal_entity_id}/closable-jobs": {
+      "get": {
+        "operationId": "fin.ListClosableJobs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legal_entity_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.ClosableJobs"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The jobs that may be closed, a page of candidates",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListClosableJobs",
+        "x-permission": "fin:Read"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/credit-exposure": {
