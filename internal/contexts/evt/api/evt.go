@@ -74,6 +74,9 @@ const (
 	Delivered            = "DELIVERED"              // door destination, by pieces (recorded here)
 	HouseDocumentIssued  = "HOUSE_DOCUMENT_ISSUED"  // documents: HAWB or house bill; DOC
 	MasterNumberAssigned = "MASTER_NUMBER_ASSIGNED" // documents, consolidation: MAWB or master bill number; AIR, SEA
+	// V2.151: export customs, of a shipment whose orders say who files it; CUS
+	CustomsAccepted = "CUSTOMS_ACCEPTED" // customs accepted its declaration: the first acceptance that counts
+	CustomsReleased = "CUSTOMS_RELEASED" // its release evidence is in force
 )
 
 // Classifiers of a fact or evidence.
@@ -152,6 +155,8 @@ type ShipmentFacts struct {
 	// shipment's pieces departed and arrived, by flight): its own facts say how far it is, also when they say nothing
 	// yet, and the consolidation's evidence that it happened is not the shipment's.
 	Counted []string `json:",omitempty"`
+	// ExportCustoms says its orders say who files its export declaration (V2.151): the customs steps apply.
+	ExportCustoms bool `json:",omitempty"`
 }
 
 // ConsolidationFacts is what the other contexts hold of a consolidation.
@@ -168,6 +173,8 @@ type Profile struct {
 	Mode         string
 	ServiceScope string // of a shipment
 	CoLoad       bool
+	// ExportCustoms says a shipment's orders say who files its export declaration (V2.151): the customs steps apply.
+	ExportCustoms bool
 }
 
 // Sources gives EVT what the other contexts hold of a subject; the platform implements it. An unknown subject is

@@ -59,11 +59,12 @@ func TestTheTemplates(t *testing.T) {
 		return out
 	}
 	if got, want := codes(AirExportConsol), []string{PickedUp, PlanConfirmed, BookingConfirmed, Received, Screened, Attached,
-		BuiltUp, HandedOver, Accepted, Manifested, Departed, Arrived, ReceivedFromFlight, DestinationReleased,
+		CustomsAccepted, CustomsReleased, BuiltUp, HandedOver, Accepted, Manifested, Departed, Arrived, ReceivedFromFlight, DestinationReleased,
 		ArrivalNotified, Collected, OutForDelivery, Delivered, HouseDocumentIssued, MasterNumberAssigned}; !slices.Equal(got, want) {
 		t.Errorf("air: %v", got)
 	}
-	if got, want := codes(OceanLCLExport), []string{PickedUp, PlanConfirmed, BookingConfirmed, Received, Attached, HandedOver, EmptyPickedUp,
+	if got, want := codes(OceanLCLExport), []string{PickedUp, PlanConfirmed, BookingConfirmed, Received, Attached, CustomsAccepted,
+		CustomsReleased, HandedOver, EmptyPickedUp,
 		Stuffed, Sealed, VGMSubmitted, GatedIn, LoadedOnBoard, Departed, Arrived, Devanned, DestinationReleased,
 		ArrivalNotified, Collected, OutForDelivery, Delivered, HouseDocumentIssued, MasterNumberAssigned}; !slices.Equal(got, want) {
 		t.Errorf("sea: %v", got)
@@ -447,5 +448,31 @@ func TestTheDisagreementsAViewNames(t *testing.T) {
 	more := append(slices.Clone(c.Items), fact("PHY", Departed, 68).on("MU591"))
 	if again := find(t, ProjectConsolidation(AirExportConsol, false, more), Departed); !slices.Equal(again.Disagreements, cs.Disagreements) {
 		t.Fatalf("another flight: %v, was %v", again.Disagreements, cs.Disagreements)
+	}
+}
+
+// V2.151 (验收标准_阶段7 十三 1): the customs steps apply only to a shipment whose orders say who files its export
+// declaration; they come from CUS's facts alone, and are not recorded by hand.
+func TestTheCustomsSteps(t *testing.T) {
+	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	for _, tpl := range []Template{AirExportConsol, OceanLCLExport} {
+		for _, code := range []string{CustomsAccepted, CustomsReleased} {
+			e, ok := tpl.Entry(code)
+			if !ok || e.Level != LevelShipment || e.Group != GroupTimeline || e.Enterable || !e.Customs {
+				t.Fatalf("%s %s: %+v", tpl.ID, code, e)
+			}
+		}
+		without := ProjectShipment(tpl, Of{}, nil, nil)
+		if m := find(t, without, CustomsReleased); m.Status != StatusNotApplicable {
+			t.Errorf("%s without customs: %s", tpl.ID, m.Status)
+		}
+		released := Item{Code: CustomsReleased, Classifier: Actual, EventAt: at, Source: "CUS", Reference: "release evidence v1", RecordedAt: at}
+		with := ProjectShipment(tpl, Of{Customs: true}, []Item{released}, nil)
+		if m := find(t, with, CustomsReleased); m.Status != StatusAchieved {
+			t.Errorf("%s released: %s", tpl.ID, m.Status)
+		}
+		if m := find(t, with, CustomsAccepted); m.Status != StatusPending {
+			t.Errorf("%s accepted: %s", tpl.ID, m.Status)
+		}
 	}
 }

@@ -18,6 +18,8 @@ type Entry struct {
 	DoorDestination bool
 	OwnContainer    bool
 	CoLoad          bool
+	// Customs restricts it to a shipment whose orders say who files its export declaration (V2.151).
+	Customs bool
 }
 
 // Template is the ordered milestones of a kind of movement (验收标准_阶段6_跟踪与里程碑.md 四).
@@ -45,6 +47,7 @@ func (e Entry) origin() Entry  { e.DoorOrigin = true; return e }
 func (e Entry) door() Entry    { e.DoorDestination = true; return e }
 func (e Entry) own() Entry     { e.OwnContainer = true; return e }
 func (e Entry) coLoad() Entry  { e.CoLoad = true; return e }
+func (e Entry) customs() Entry { e.Customs = true; return e }
 func (e Entry) document() Entry {
 	e.Group = GroupDocuments
 	return e
@@ -54,7 +57,7 @@ var (
 	// AirExportConsol is the air export consolidation's template.
 	AirExportConsol = Template{ID: TemplateAirExportConsol, Mode: ModeAir, Entries: []Entry{
 		ship(PickedUp).entered().origin(), ship(PlanConfirmed), consol(BookingConfirmed), ship(Received), ship(Screened),
-		ship(Attached), load(BuiltUp), load(HandedOver), load(Accepted), load(Manifested), load(Departed),
+		ship(Attached), ship(CustomsAccepted).customs(), ship(CustomsReleased).customs(), load(BuiltUp), load(HandedOver), load(Accepted), load(Manifested), load(Departed),
 		load(Arrived), load(ReceivedFromFlight).entered(), ship(DestinationReleased).entered(), ship(ArrivalNotified).entered(),
 		ship(Collected).entered(), ship(OutForDelivery).entered().door(), ship(Delivered).entered().door(),
 		ship(HouseDocumentIssued).document(), consol(MasterNumberAssigned).document(),
@@ -62,7 +65,7 @@ var (
 	// OceanLCLExport is the ocean LCL export's template.
 	OceanLCLExport = Template{ID: TemplateOceanLCLExport, Mode: ModeSea, Entries: []Entry{
 		ship(PickedUp).entered().origin(), ship(PlanConfirmed), consol(BookingConfirmed), ship(Received), ship(Attached),
-		load(HandedOver).coLoad(), consol(EmptyPickedUp).own(), load(Stuffed).own(), load(Sealed).own(), load(VGMSubmitted).own(), load(GatedIn).own(),
+		ship(CustomsAccepted).customs(), ship(CustomsReleased).customs(), load(HandedOver).coLoad(), consol(EmptyPickedUp).own(), load(Stuffed).own(), load(Sealed).own(), load(VGMSubmitted).own(), load(GatedIn).own(),
 		load(LoadedOnBoard), load(Departed), load(Arrived), load(Devanned).entered(), ship(DestinationReleased).entered(),
 		ship(ArrivalNotified).entered(), ship(Collected).entered(), ship(OutForDelivery).entered().door(),
 		ship(Delivered).entered().door(), ship(HouseDocumentIssued).document(), consol(MasterNumberAssigned).document(),
@@ -91,9 +94,13 @@ func (t Template) Entry(code string) (Entry, bool) {
 }
 
 // Applies reports whether the entry is a milestone of a shipment with the service scope, in a consolidation of the
-// kind: a door at the origin for PICKED_UP, a door at the destination for the delivery (a scope not stated is a port at
-// both ends); the forwarder's own container, or a co-loader's.
-func (e Entry) Applies(scope string, coLoad bool) bool {
+// kind, with or without export customs: a door at the origin for PICKED_UP, a door at the destination for the delivery
+// (a scope not stated is a port at both ends); the forwarder's own container, or a co-loader's; the customs steps when
+// its orders say who files its export declaration.
+func (e Entry) Applies(scope string, coLoad, customs bool) bool {
+	if e.Customs && !customs {
+		return false
+	}
 	if e.DoorOrigin && scope != DoorToDoor && scope != DoorToPort {
 		return false
 	}

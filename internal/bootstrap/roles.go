@@ -28,7 +28,8 @@ import (
 //     change ("phy:ConfigureSettings"), the administrator approves it ("phy:ApproveSettings"), both by name only.
 //   - Tracking (since V2.143): the operator and the supervisor record, correct and retract evidence, and (since V2.144)
 //     refresh, take, assign, note and cancel exception cases ("evt:*"); the warehouse, the documentation and the finance
-//     staff read the milestones and the cases ("evt:Read"). EVT's settings (since V2.145), the leads, tolerances and
+//     staff read the milestones and the cases ("evt:Read"); the documentation staff also take, assign, note and cancel
+//     the cases (V2.151: the customs cases are theirs). EVT's settings (since V2.145), the leads, tolerances and
 //     handling limits of the time checks: the supervisor alone proposes a change ("evt:ConfigureSettings", the owner's
 //     thirtieth decision 4), the administrator approves one that loosens ("evt:ApproveSettings"), both by name only.
 //   - Customs (since V2.148): the operator, the supervisor and the documentation staff open customs cases and record
@@ -48,7 +49,8 @@ var Roles = map[string][]string{
 		"ful:AbandonOthersExecutionOperation", "org:ProposeCarrierULDSpec", "org:VerifyCarrierULDSpec", "phy:ConfigureSettings", "evt:ConfigureSettings"},
 	"warehouse": {"org:Read", "sea:Read", "sea:RecordStuffingDone", "sea:RecordContainerSeal", "com:Read", "ful:Read", "phy:*", "book:Read", "air:Read", "doc:Read", "evt:Read", "cus:Read"},
 	"docs": {"org:Read", "org:ReadPartyContacts", "org:ReserveContactTransfers", "org:ReleaseContactTransfers", "sea:Read",
-		"com:Read", "com:ReadOrderContacts", "com:LockOrderParties", "com:ReleaseOrderPartyLock", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:*", "evt:Read", "cus:*"},
+		"com:Read", "com:ReadOrderContacts", "com:LockOrderParties", "com:ReleaseOrderPartyLock", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:*", "evt:Read",
+		"evt:TakeCase", "evt:AssignCase", "evt:NoteCase", "evt:CancelCase", "cus:*"},
 	"finance": {"org:Read", "rate:Read", "sea:Read", "com:Read", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:Read", "fin:*", "evt:Read", "cus:Read"},
 	"finance-manager": {"org:Read", "rate:Read", "sea:Read", "com:Read", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:Read", "doc:OverrideCreditCheck", "fin:*", "evt:Read", "cus:Read",
 		"fin:ApproveOwnCostVariance", "fin:ReviewAfterTheFact", "fin:ReviewSettingsExceptions"},

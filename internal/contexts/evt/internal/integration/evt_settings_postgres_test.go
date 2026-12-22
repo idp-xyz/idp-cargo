@@ -37,7 +37,7 @@ func TestEvtSettingsAndHandlingLimitsOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	settings, err := f.module.GetEvtSettings(ctx, api.GetEvtSettings{TenantID: f.tenant})
-	if err != nil || settings.Version != 0 || len(settings.Items) != 24 {
+	if err != nil || settings.Version != 0 || len(settings.Items) != 27 {
 		t.Fatalf("the defaults: %+v %v", settings, err)
 	}
 	for _, it := range settings.Items { // nothing preset: every item is "not set"
@@ -91,7 +91,7 @@ func TestEvtSettingsAndHandlingLimitsOnPostgres(t *testing.T) {
 		}
 	}
 	catalogue, err := f.module.GetEvtSettingsCatalogue(ctx, api.GetEvtSettingsCatalogue{TenantID: f.tenant})
-	if err != nil || len(catalogue.Items) != 24 || catalogue.Items[0].Default != api.SettingNotChecked || catalogue.Items[0].Values[0].ParamUnit != "minutes" ||
+	if err != nil || len(catalogue.Items) != 27 || catalogue.Items[0].Default != api.SettingNotChecked || catalogue.Items[0].Values[0].ParamUnit != "minutes" ||
 		catalogue.Items[0].Values[0].ParamMax != 43_200 || catalogue.Items[0].DefaultParam != nil {
 		t.Fatalf("the catalogue: %+v %v", catalogue, err)
 	}

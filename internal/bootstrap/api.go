@@ -369,8 +369,17 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 		return contexts{}, err
 	}
 	snapshots.Bind(doc)
-	// EVT reads what the other contexts hold of a shipment or a consolidation through the platform (V2.143)
-	sources, err := NewEVTSources(phy, ful, com, book, sea, doc)
+	// CUS reads the shipment, its orders and the parties through the platform (V2.148)
+	cusSources, err := NewCUSSources(ful, com, org, doc)
+	if err != nil {
+		return contexts{}, err
+	}
+	cus, err := p.CUS(cusSources, permissions{})
+	if err != nil {
+		return contexts{}, err
+	}
+	// EVT reads what the other contexts hold of a shipment or a consolidation through the platform (V2.143; CUS's, V2.151)
+	sources, err := NewEVTSources(phy, ful, com, book, sea, doc, cus)
 	if err != nil {
 		return contexts{}, err
 	}
@@ -379,15 +388,6 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 		return contexts{}, err
 	}
 	cases, err := NewExceptionCases(sources, ful, evt, book)
-	if err != nil {
-		return contexts{}, err
-	}
-	// CUS reads the shipment, its orders and the parties through the platform (V2.148)
-	cusSources, err := NewCUSSources(ful, com, org, doc)
-	if err != nil {
-		return contexts{}, err
-	}
-	cus, err := p.CUS(cusSources, permissions{})
 	if err != nil {
 		return contexts{}, err
 	}

@@ -20,6 +20,7 @@ const (
 	SettingLeadManifest               = api.SettingLeadManifest
 	SettingLeadCYFullContainer        = api.SettingLeadCYFullContainer
 	SettingLeadVGM                    = api.SettingLeadVGM
+	SettingLeadCustomsRelease         = api.SettingLeadCustomsRelease
 	SettingOverdueAirDeparted         = api.SettingOverdueAirDeparted
 	SettingOverdueAirArrived          = api.SettingOverdueAirArrived
 	SettingOverdueSeaDeparted         = api.SettingOverdueSeaDeparted
@@ -39,6 +40,8 @@ const (
 	SettingLimitDeadline              = api.SettingLimitDeadline
 	SettingLimitOverdue               = api.SettingLimitOverdue
 	SettingLimitBookingUnanswered     = api.SettingLimitBookingUnanswered
+	SettingLimitCustomsHold           = api.SettingLimitCustomsHold
+	SettingLimitDeclarationRejected   = api.SettingLimitDeclarationRejected
 	ValueAhead, ValueWhenMissed       = api.SettingAhead, api.SettingWhenMissed
 	ValueNotChecked, ValueAfter       = api.SettingNotChecked, api.SettingAfter
 	ValueWithin, ValueNone            = api.SettingWithin, api.SettingNone
@@ -98,6 +101,7 @@ func EvtSettingsCatalogue() *settings.Catalogue {
 		lead(SettingLeadManifest, "舱单截止", "manifest", "the airline's manifest"),
 		lead(SettingLeadCYFullContainer, "截重箱", "CY full container", "the gate-in"),
 		lead(SettingLeadVGM, "VGM 截止", "VGM", "the VGM submission"),
+		lead(SettingLeadCustomsRelease, "截关", "customs release", "the customs release (V2.151)"),
 		overdue(SettingOverdueAirDeparted, "空运起飞", "air departure"),
 		overdue(SettingOverdueAirArrived, "空运到达", "air arrival"),
 		overdue(SettingOverdueSeaDeparted, "海运开航", "ocean departure"),
@@ -121,6 +125,8 @@ func EvtSettingsCatalogue() *settings.Catalogue {
 		limit(SettingLimitDeadline, "截止案", "cut-off"),
 		limit(SettingLimitOverdue, "里程碑超期案", "overdue milestone"),
 		limit(SettingLimitBookingUnanswered, "订舱久未答复案", "booking unanswered"),
+		limit(SettingLimitCustomsHold, "查验或扣货案", "customs inspection or hold"),
+		limit(SettingLimitDeclarationRejected, "报关退单案", "declaration rejected"),
 	}}
 }
 

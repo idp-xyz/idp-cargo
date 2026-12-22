@@ -15,6 +15,7 @@ import (
 
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
+	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
@@ -115,6 +116,13 @@ type (
 		ListDocumentsForShipment(context.Context, docapi.ListDocumentsForShipment) ([]docapi.DocumentSummary, error)
 		GetTransportDocument(context.Context, docapi.GetTransportDocument) (docapi.TransportDocument, error)
 	}
+	// EVTSourcesCUS is what CUS holds of a shipment's export customs (V2.151): its case, the case's receipts and release
+	// evidence, and its declarations with their filings.
+	EVTSourcesCUS interface {
+		ListCustomsCasesOfShipments(context.Context, cusapi.ListCustomsCasesOfShipments) ([]cusapi.CaseOfShipment, error)
+		ListCustomsReceipts(context.Context, cusapi.ListCustomsReceipts) (cusapi.CaseReceipts, error)
+		ListDeclarationsOfCase(context.Context, cusapi.ListDeclarationsOfCase) ([]cusapi.ExportDeclaration, error)
+	}
 )
 
 // EVTSources implements EVT's Sources port over the modules.
@@ -125,16 +133,18 @@ type EVTSources struct {
 	book EVTSourcesBOOK
 	sea  EVTSourcesSEA
 	doc  EVTSourcesDOC
+	cus  EVTSourcesCUS
 }
 
 var _ evtapi.Sources = (*EVTSources)(nil)
 
 // NewEVTSources assembles EVT's sources.
-func NewEVTSources(phy EVTSourcesPHY, ful EVTSourcesFUL, com EVTSourcesCOM, book EVTSourcesBOOK, sea EVTSourcesSEA, doc EVTSourcesDOC) (*EVTSources, error) {
-	if phy == nil || ful == nil || com == nil || book == nil || sea == nil || doc == nil {
-		return nil, errors.New("bootstrap: EVT's sources need PHY, FUL, COM, BOOK, SEA and DOC")
+func NewEVTSources(phy EVTSourcesPHY, ful EVTSourcesFUL, com EVTSourcesCOM, book EVTSourcesBOOK, sea EVTSourcesSEA, doc EVTSourcesDOC,
+	cus EVTSourcesCUS) (*EVTSources, error) {
+	if phy == nil || ful == nil || com == nil || book == nil || sea == nil || doc == nil || cus == nil {
+		return nil, errors.New("bootstrap: EVT's sources need PHY, FUL, COM, BOOK, SEA, DOC and CUS")
 	}
-	return &EVTSources{phy: phy, ful: ful, com: com, book: book, sea: sea, doc: doc}, nil
+	return &EVTSources{phy: phy, ful: ful, com: com, book: book, sea: sea, doc: doc, cus: cus}, nil
 }
 
 // The contexts, as a fact names its source.
@@ -144,27 +154,37 @@ const (
 	sourceBOOK = "BOOK"
 	sourceSEA  = "SEA"
 	sourceDOC  = "DOC"
+	sourceCUS  = "CUS"
 )
 
 // shipment reads a shipment's plan and, from its orders, its service scope. A shipment FUL does not know is EVT's
 // ErrNotFound.
-func (s *EVTSources) shipment(ctx context.Context, tenant, id string) (fulapi.ShipmentPlanSnapshotV2, string, error) {
-	plan, err := s.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: tenant, ShipmentID: id})
+func (s *EVTSources) shipment(ctx context.Context, tenant, id string) (plan fulapi.ShipmentPlanSnapshotV2, scope string, customs bool, err error) {
+	plan, err = s.ful.GetShipmentPlanSnapshotV2(ctx, fulapi.GetShipmentPlanSnapshot{TenantID: tenant, ShipmentID: id})
 	if errors.Is(err, fulapi.ErrNotFound) {
-		return plan, "", fmt.Errorf("%w: %w", evtapi.ErrNotFound, err)
+		return plan, "", false, fmt.Errorf("%w: %w", evtapi.ErrNotFound, err)
 	}
 	if err != nil {
-		return plan, "", err
+		return plan, "", false, err
 	}
 	var movements []string
 	for _, order := range ordersOf(plan) {
 		o, err := s.com.GetCustomerOrder(ctx, comapi.GetCustomerOrder{TenantID: tenant, OrderID: order})
 		if err != nil {
-			return plan, "", err
+			return plan, "", false, err
 		}
 		movements = append(movements, o.Transport.Movement)
+		// V2.151: the customs steps apply when an order says who files the export declaration (十三 1)
+		customs = customs || o.ExportCustoms != nil && (o.ExportCustoms.Arrangement == comapi.CustomsByBroker || o.ExportCustoms.Arrangement == comapi.CustomsByExporter)
 	}
-	return plan, serviceScope(movements), nil
+	if !customs { // or when the shipment has a case, opened with its filer named (the review of V2.151, M2)
+		cases, err := s.cus.ListCustomsCasesOfShipments(ctx, cusapi.ListCustomsCasesOfShipments{TenantID: tenant, ShipmentIDs: []string{id}})
+		if err != nil {
+			return plan, "", false, err
+		}
+		customs = len(cases) > 0
+	}
+	return plan, serviceScope(movements), customs, nil
 }
 
 // membership reads a shipment's membership; found is false when it was never in a consolidation.
@@ -190,22 +210,29 @@ func (s *EVTSources) SubjectProfile(ctx context.Context, tenant, kind, id string
 		}
 		return evtapi.Profile{Mode: c.Mode, CoLoad: c.Kind == phyapi.KindSeaLCLCoload}, err
 	}
-	plan, scope, err := s.shipment(ctx, tenant, id)
+	plan, scope, customs, err := s.shipment(ctx, tenant, id)
 	if err != nil {
 		return evtapi.Profile{}, err
 	}
 	m, found, err := s.membership(ctx, tenant, id)
-	return evtapi.Profile{Mode: plan.TransportMode, ServiceScope: scope, CoLoad: coLoad(m, found)}, err
+	return evtapi.Profile{Mode: plan.TransportMode, ServiceScope: scope, CoLoad: coLoad(m, found), ExportCustoms: customs}, err
 }
 
 // ShipmentFacts answers what the contexts hold of a shipment. A shipment FUL does not know is EVT's ErrNotFound.
 func (s *EVTSources) ShipmentFacts(ctx context.Context, tenant, id string) (evtapi.ShipmentFacts, error) {
-	plan, scope, err := s.shipment(ctx, tenant, id)
+	plan, scope, customs, err := s.shipment(ctx, tenant, id)
 	if err != nil {
 		return evtapi.ShipmentFacts{}, err
 	}
 	out := evtapi.ShipmentFacts{ShipmentID: id, Mode: plan.TransportMode, ServiceScope: scope, Packs: plan.Packs, Facts: planFacts(plan),
-		Counted: countedOnLoads[plan.TransportMode]}
+		Counted: countedOnLoads[plan.TransportMode], ExportCustoms: customs}
+	if customs {
+		c, err := s.customsOf(ctx, tenant, id)
+		if err != nil {
+			return evtapi.ShipmentFacts{}, err
+		}
+		out.Facts = append(out.Facts, c.facts()...)
+	}
 	lots, err := s.phy.ListShipmentCargoLots(ctx, phyapi.ListShipmentCargoLots{TenantID: tenant, ShipmentID: id})
 	if err != nil {
 		return evtapi.ShipmentFacts{}, err

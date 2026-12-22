@@ -114,7 +114,7 @@ func (q Queries) ShipmentMilestones(ctx context.Context, tenant, id string) (api
 	}
 	return api.MilestoneView{TenantID: tenant, SubjectKind: api.SubjectShipment, SubjectID: id, Template: t.ID, Mode: f.Mode, ServiceScope: f.ServiceScope,
 		CoLoad:     f.CoLoad,
-		Milestones: Milestones(evt.ProjectShipment(t, evt.Of{Scope: f.ServiceScope, CoLoad: f.CoLoad, Counted: f.Counted}, own, consols))}, nil
+		Milestones: Milestones(evt.ProjectShipment(t, evt.Of{Scope: f.ServiceScope, CoLoad: f.CoLoad, Counted: f.Counted, Customs: f.ExportCustoms}, own, consols))}, nil
 }
 
 // ConsolidationMilestones is a consolidation's view.

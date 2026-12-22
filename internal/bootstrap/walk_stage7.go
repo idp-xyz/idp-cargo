@@ -209,9 +209,73 @@ func (w *Walk) customsDeclaration() {
 	c := w.get(docs, cc)
 	w.check("查验：放行证据出第 2 版收回，写明原因；报关案显示扣货", release["status"] == "REVOKED" && number(release, "version") == 2 &&
 		strings.HasPrefix(fmt.Sprint(dig(release, "versions", 1, "reason")), "held") && c["held"] == true && c["status"] == "IN_PROGRESS", "%v %v", release, c)
+	// V2.151 (十三): the hold is an exception case of H01's, the documents staff's, until a release after it
+	holdCases := func() []any {
+		w.post(ops, "/v1/shipments/SH-H01/exception-cases/refresh", "", M{"occurred_at": now()})
+		var out []any
+		for _, it := range items(w.get(ops, "/v1/exception-cases?shipment_id=SH-H01&all=true"), "items") {
+			if dig(it, "kind") == "CUSTOMS_HOLD" {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	held := holdCases()
+	w.check("跟踪：查验是 H01 的异常“查验或扣货”，高，单证处理", len(held) == 1 && dig(held[0], "severity") == "HIGH" && dig(held[0], "role") == "docs" &&
+		dig(held[0], "status") == "PENDING", "%v", held)
+	if len(held) == 1 {
+		id := fmt.Sprint(dig(held[0], "case_id"))
+		w.post(docs, "/v1/exception-cases/"+id+"/take", "GET /v1/exception-cases/"+id, M{"occurred_at": now()})
+		w.check("单证员接手这个异常", w.get(docs, "/v1/exception-cases/"+id)["status"] == "IN_PROGRESS", "%v", w.get(docs, "/v1/exception-cases/"+id))
+	}
 	w.post(docs, cc+"/receipts", "", receipt("REC-H01-4", "RELEASED", 4))
 	w.post(dan, rec+"REC-H01-4/verification", "GET "+rec+"REC-H01-4", M{"occurred_at": now()})
 	release = w.get(docs, "/v1/shipments/SH-H01/customs-release")
 	w.check("查验后再放行：放行证据第 3 版，扣货解除", release["status"] == "RELEASED" && number(release, "version") == 3 && w.get(docs, cc)["status"] == "RELEASED",
 		"%v", release)
+	held = holdCases()
+	_, h01 := w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	_, h02 := w.milestones(ops, "/v1/shipments/SH-H02/milestones")
+	w.check("跟踪：放行后异常自动结束；H01 的时间线“海关受理”“海关放行”已完成，没有报关安排的 H02 不适用",
+		len(held) == 1 && dig(held[0], "status") == "RESOLVED" && dig(h01["CUSTOMS_ACCEPTED"], "status") == "ACHIEVED" &&
+			dig(h01["CUSTOMS_RELEASED"], "status") == "ACHIEVED" && dig(h02["CUSTOMS_RELEASED"], "status") == "NOT_APPLICABLE",
+		"%v; H01 %v %v; H02 %v", held, h01["CUSTOMS_ACCEPTED"], h01["CUSTOMS_RELEASED"], h02["CUSTOMS_RELEASED"])
+	// the review of V2.151, M2: a case opened with its filer named, the order recording none, makes the steps apply
+	w.post(docs, "/v1/customs-cases", "", M{"case_id": "CC-H02", "shipment_id": "SH-H02", "filer": "EXPORTER", "occurred_at": now()})
+	_, h02 = w.milestones(ops, "/v1/shipments/SH-H02/milestones")
+	w.check("H02 的订单没写谁来报，但开了报关案（写明客户自己报）：报关两步适用，未完成", dig(h02["CUSTOMS_RELEASED"], "status") == "PENDING", "%v", h02["CUSTOMS_RELEASED"])
+
+	w.say("退单：交接作废、放行收回，开“报关退单”异常；改版重交、海关受理后自动结束")
+	rejection := receipt("REC-H01-5", "REJECTED", 5)
+	rejection["reason"] = "商品编码与申报要素不符"
+	w.post(docs, cc+"/receipts", "", rejection)
+	cases := func(kind string) []any {
+		w.post(ops, "/v1/shipments/SH-H01/exception-cases/refresh", "", M{"occurred_at": now()})
+		var out []any
+		for _, it := range items(w.get(ops, "/v1/exception-cases?shipment_id=SH-H01&all=true"), "items") {
+			if dig(it, "kind") == kind {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	rejected := cases("DECLARATION_REJECTED")
+	_, h01 = w.milestones(ops, "/v1/shipments/SH-H01/milestones")
+	d = w.get(docs, decl)
+	w.check("退单：HO-3 作废，报关单显示退单；“报关退单”异常，中；海关放行回到未完成", dig(d, "hand_overs", 2, "status") == "RETURNED" && d["status"] == "REJECTED" &&
+		len(rejected) == 1 && dig(rejected[0], "severity") == "MEDIUM" && dig(rejected[0], "status") == "PENDING" &&
+		dig(h01["CUSTOMS_RELEASED"], "status") == "PENDING", "%v %v %v", d["status"], rejected, h01["CUSTOMS_RELEASED"])
+	data["marks"] = "H01/DE/2"
+	w.post(docs, decl+"/draft", "GET "+decl, M{"data": data, "reason": "按退单原因改商品编码说明", "occurred_at": now()})
+	w.post(dan, decl+"/prepare", "GET "+decl, M{"occurred_at": now()})
+	w.post(docs, decl+"/hand-overs", "GET "+decl, M{"submission_id": "HO-4", "occurred_at": now()})
+	w.post(docs, "/v1/hand-overs/HO-4/outcomes", "GET "+decl, M{"outcome": "ACKNOWLEDGED", "evidence_ref": "报关行签收回执 R-91", "occurred_at": now()})
+	d = w.get(docs, decl)
+	sent, _ = time.Parse(time.RFC3339Nano, fmt.Sprint(dig(d, "hand_overs", 3, "sent_at")))
+	again := receipt("REC-H01-6", "ACCEPTED", 1)
+	again["submission_id"], again["declaration_no"] = "HO-4", "224820261000012399"
+	w.post(docs, cc+"/receipts", "", again)
+	rejected = cases("DECLARATION_REJECTED")
+	w.check("重交的第 3 版被受理：“报关退单”异常自动结束", len(rejected) == 1 && dig(rejected[0], "status") == "RESOLVED" && w.get(docs, decl)["status"] == "ACCEPTED",
+		"%v", rejected)
 }
