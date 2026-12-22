@@ -123,14 +123,18 @@ func one(vs []cus.CapabilityVersion, err error) (cus.CapabilityVersion, bool, er
 	return vs[0], true, nil
 }
 
-// Lock takes the capability's lock, the one cargo_cus.check_capability_next and check_case_opened take, and answers the
-// database's time once it holds it.
-func (s CapabilityStore) Lock(ctx context.Context, tenant, entity string, kind cus.Kind) (time.Time, error) {
+// Lock takes the capability's lock, the one cargo_cus.check_capability_next (exclusive) and check_case_opened (shared)
+// take, and answers the database's time once it holds it.
+func (s CapabilityStore) Lock(ctx context.Context, tenant, entity string, kind cus.Kind, shared bool) (time.Time, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {
 		return time.Time{}, err
 	}
-	if _, err = q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(concat_ws(chr(31), 'cargo_cus.filing_capability', $1::text, $2::text, $3::text), 0))`,
+	lock := "pg_advisory_xact_lock"
+	if shared {
+		lock = "pg_advisory_xact_lock_shared"
+	}
+	if _, err = q.Exec(ctx, `SELECT `+lock+`(hashtextextended(concat_ws(chr(31), 'cargo_cus.filing_capability', $1::text, $2::text, $3::text), 0))`,
 		tenant, entity, string(kind)); err != nil {
 		return time.Time{}, err
 	}

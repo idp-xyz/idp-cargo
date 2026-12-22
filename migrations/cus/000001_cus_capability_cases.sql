@@ -146,6 +146,18 @@ CREATE TABLE cargo_cus.command_receipt (
  PRIMARY KEY (tenant_id, command_id)
 );
 
+-- The checks below read rows other transactions write (the last capability version, the case, the order) and decide on
+-- them: they run at READ COMMITTED, where each statement sees what was committed before it, never at a snapshot taken
+-- earlier in the transaction (REPEATABLE READ, SERIALIZABLE), which would miss a version or a cancellation committed
+-- meanwhile. The application's transactions run at READ COMMITTED.
+CREATE FUNCTION cargo_cus.require_read_committed() RETURNS void LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF current_setting('transaction_isolation') <> 'read committed' THEN
+    RAISE EXCEPTION 'cargo_cus: CUS''s checks run at READ COMMITTED, not %', current_setting('transaction_isolation')
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'cus_read_committed';
+  END IF;
+END $fn$;
+
 -- Versions, the brokers they list, a case's orders, entrustments and documents are never changed or deleted; a case
 -- is never deleted.
 CREATE FUNCTION cargo_cus.refuse_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -169,6 +181,7 @@ CREATE FUNCTION cargo_cus.check_capability_next() RETURNS trigger LANGUAGE plpgs
 DECLARE
   last cargo_cus.filing_capability_version;
 BEGIN
+  PERFORM cargo_cus.require_read_committed();
   PERFORM pg_advisory_xact_lock(hashtextextended(concat_ws(chr(31), 'cargo_cus.filing_capability', NEW.tenant_id, NEW.legal_entity_id, NEW.filing_kind), 0));
   SELECT * INTO last FROM cargo_cus.filing_capability_version
     WHERE tenant_id = NEW.tenant_id AND legal_entity_id = NEW.legal_entity_id AND filing_kind = NEW.filing_kind ORDER BY version DESC LIMIT 1;
@@ -203,6 +216,7 @@ DECLARE
   v cargo_cus.filing_capability_version;
   brokers integer;
 BEGIN
+  PERFORM cargo_cus.require_read_committed();
   SELECT * INTO v FROM cargo_cus.filing_capability_version
     WHERE tenant_id = NEW.tenant_id AND legal_entity_id = NEW.legal_entity_id AND filing_kind = NEW.filing_kind AND version = NEW.version;
   SELECT count(*) INTO brokers FROM cargo_cus.filing_capability_broker
@@ -219,31 +233,38 @@ CREATE CONSTRAINT TRIGGER filing_capability_broker_level AFTER INSERT ON cargo_c
   FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_capability_brokers();
 
 -- A case opens OPEN at revision 1. A broker files it only as the export declaration capability allows, under the
--- capability's lock: the version in force at the case's business time is the one it froze, is ACTIVE and lists the
--- broker as valid then; and the version in force now (the last one) is ACTIVE and lists the broker as valid now. A
--- capability suspended or changed before the case is written is never bypassed by an earlier business time.
+-- capability's lock (shared: cases do not wait for one another, a version's writer waits for them): the version in
+-- force at the case's business time, or at the moment it is written when the business time is still ahead (what is
+-- in force then is not known yet), is the one it froze, is ACTIVE and lists the broker as valid then; and the version
+-- in force now (the last one) is ACTIVE and lists the broker as valid now. A capability suspended or changed before the
+-- case is written is never bypassed by an earlier business time, and one recorded after it never contradicts it.
 CREATE FUNCTION cargo_cus.check_case_opened() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   v_then cargo_cus.filing_capability_version;
   v_now cargo_cus.filing_capability_version;
+  t_now timestamptz;
+  t_then timestamptz;
 BEGIN
+  PERFORM cargo_cus.require_read_committed();
   IF NEW.status <> 'OPEN' OR NEW.revision <> 1 THEN
     RAISE EXCEPTION 'cargo_cus: case %/% opens OPEN at revision 1', NEW.tenant_id, NEW.case_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_case_opened';
   END IF;
   IF NEW.filer = 'BROKER' THEN
-    PERFORM pg_advisory_xact_lock(hashtextextended(concat_ws(chr(31), 'cargo_cus.filing_capability', NEW.tenant_id, NEW.legal_entity_id, NEW.filing_kind), 0));
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended(concat_ws(chr(31), 'cargo_cus.filing_capability', NEW.tenant_id, NEW.legal_entity_id, NEW.filing_kind), 0));
+    t_now := clock_timestamp();
+    t_then := least(NEW.opened_at, t_now);
     SELECT * INTO v_then FROM cargo_cus.filing_capability_version WHERE tenant_id = NEW.tenant_id AND legal_entity_id = NEW.legal_entity_id
-      AND filing_kind = NEW.filing_kind AND recorded_at <= NEW.opened_at ORDER BY version DESC LIMIT 1;
+      AND filing_kind = NEW.filing_kind AND recorded_at <= t_then ORDER BY version DESC LIMIT 1;
     SELECT * INTO v_now FROM cargo_cus.filing_capability_version WHERE tenant_id = NEW.tenant_id AND legal_entity_id = NEW.legal_entity_id
       AND filing_kind = NEW.filing_kind ORDER BY version DESC LIMIT 1;
     IF v_then.version IS DISTINCT FROM NEW.capability_version OR v_then.status IS DISTINCT FROM 'ACTIVE' OR v_now.status IS DISTINCT FROM 'ACTIVE'
        OR NOT EXISTS (SELECT 1 FROM cargo_cus.filing_capability_broker b WHERE b.tenant_id = NEW.tenant_id AND b.legal_entity_id = NEW.legal_entity_id
          AND b.filing_kind = NEW.filing_kind AND b.version = v_then.version AND b.party_id = NEW.broker_party_id
-         AND b.valid_from <= NEW.opened_at AND (b.valid_until IS NULL OR NEW.opened_at < b.valid_until))
+         AND b.valid_from <= t_then AND (b.valid_until IS NULL OR t_then < b.valid_until))
        OR NOT EXISTS (SELECT 1 FROM cargo_cus.filing_capability_broker b WHERE b.tenant_id = NEW.tenant_id AND b.legal_entity_id = NEW.legal_entity_id
          AND b.filing_kind = NEW.filing_kind AND b.version = v_now.version AND b.party_id = NEW.broker_party_id
-         AND b.valid_from <= now() AND (b.valid_until IS NULL OR now() < b.valid_until)) THEN
+         AND b.valid_from <= t_now AND (b.valid_until IS NULL OR t_now < b.valid_until)) THEN
       RAISE EXCEPTION 'cargo_cus: broker % of case %/% is not one the capability in force lists as valid, at the case''s time (version %) and now (version %)',
         NEW.broker_party_id, NEW.tenant_id, NEW.case_id, v_then.version, v_now.version
         USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_case_broker_in_force';
@@ -257,6 +278,7 @@ CREATE TRIGGER customs_case_opened BEFORE INSERT ON cargo_cus.customs_case FOR E
 -- What the case froze when it opened never changes.
 CREATE FUNCTION cargo_cus.check_case_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
+  PERFORM cargo_cus.require_read_committed();
   IF OLD.status = 'CANCELLED' THEN
     RAISE EXCEPTION 'cargo_cus: case %/% is cancelled; it never changes again', OLD.tenant_id, OLD.case_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_case_cancelled';
@@ -285,6 +307,7 @@ CREATE TRIGGER customs_case_change BEFORE UPDATE ON cargo_cus.customs_case FOR E
 -- At commit: a case IN_PROGRESS has its broker's entrustment. A case opens OPEN.
 CREATE FUNCTION cargo_cus.check_case_entrusted() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
+  PERFORM cargo_cus.require_read_committed();
   IF NEW.status = 'IN_PROGRESS' AND NOT EXISTS (SELECT 1 FROM cargo_cus.case_entrustment e WHERE e.tenant_id = NEW.tenant_id AND e.case_id = NEW.case_id) THEN
     RAISE EXCEPTION 'cargo_cus: case %/% is in progress without an entrustment', NEW.tenant_id, NEW.case_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_case_entrusted';
@@ -301,6 +324,7 @@ DECLARE
   c cargo_cus.customs_case;
   last integer;
 BEGIN
+  PERFORM cargo_cus.require_read_committed();
   SELECT * INTO c FROM cargo_cus.customs_case WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id FOR SHARE;
   IF c.status = 'CANCELLED' THEN
     RAISE EXCEPTION 'cargo_cus: case %/% is cancelled; no % row is added to it', NEW.tenant_id, NEW.case_id, TG_TABLE_NAME
@@ -340,6 +364,7 @@ CREATE TRIGGER customs_case_order_with_case BEFORE INSERT ON cargo_cus.customs_c
 -- At commit: an entrustment leaves its case no longer OPEN.
 CREATE FUNCTION cargo_cus.check_entrustment_moves_case() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
+  PERFORM cargo_cus.require_read_committed();
   IF EXISTS (SELECT 1 FROM cargo_cus.customs_case c WHERE c.tenant_id = NEW.tenant_id AND c.case_id = NEW.case_id AND c.status = 'OPEN') THEN
     RAISE EXCEPTION 'cargo_cus: the entrustment of case %/% leaves it open; the case moves to IN_PROGRESS', NEW.tenant_id, NEW.case_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'case_entrustment_moves_case';

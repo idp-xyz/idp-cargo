@@ -55,10 +55,11 @@ type TxRunner interface {
 }
 
 // CapabilityStore reads and writes capability versions. Lock takes the capability's lock until the transaction ends
-// (the one the database's checks take) and answers the database's time once it holds it: the time a version written
-// then is recorded at.
+// (the one the database's checks take: exclusive for a version's writer, shared for a case, so that cases do not wait
+// for one another) and answers the database's time once it holds it: the time a version written then is recorded at,
+// the moment a case is checked at.
 type CapabilityStore interface {
-	Lock(ctx context.Context, tenant, entity string, kind cus.Kind) (time.Time, error)
+	Lock(ctx context.Context, tenant, entity string, kind cus.Kind, shared bool) (time.Time, error)
 	Latest(ctx context.Context, tenant, entity string, kind cus.Kind) (cus.CapabilityVersion, bool, error)
 	// At answers the version recorded last at or before at.
 	At(ctx context.Context, tenant, entity string, kind cus.Kind, at time.Time) (cus.CapabilityVersion, bool, error)

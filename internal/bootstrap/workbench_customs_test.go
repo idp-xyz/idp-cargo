@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
@@ -28,8 +29,9 @@ func (s customsStandIn) ListShipmentsToDepart(_ context.Context, q fulapi.ListSh
 
 func (s customsStandIn) GetCustomerOrder(_ context.Context, q comapi.GetCustomerOrder) (comapi.CustomerOrder, error) {
 	o := comapi.CustomerOrder{OrderID: q.OrderID}
-	if a := s.orders[q.OrderID]; a != "" {
-		o.ExportCustoms = &comapi.ExportCustoms{Arrangement: a}
+	if a := s.orders[q.OrderID]; a != "" { // "BROKER" or "BROKER:<the broker>"
+		arrangement, broker, _ := strings.Cut(a, ":")
+		o.ExportCustoms = &comapi.ExportCustoms{Arrangement: arrangement, BrokerPartyID: broker}
 	}
 	return o, nil
 }
@@ -50,23 +52,27 @@ func (s customsStandIn) ListCustomsCasesOfShipments(_ context.Context, q cusapi.
 func TestCustomsToDos(t *testing.T) {
 	s := customsStandIn{
 		departing: []fulapi.ShipmentToDepart{
-			{ShipmentID: "SH-1", OrderIDs: []string{"O-1"}},        // BROKER, no case
-			{ShipmentID: "SH-2", OrderIDs: []string{"O-2"}},        // EXPORTER, a case
-			{ShipmentID: "SH-3", OrderIDs: []string{"O-3", "O-4"}}, // BROKER and NONE
-			{ShipmentID: "SH-4", OrderIDs: []string{"O-5"}},        // undecided
-			{ShipmentID: "SH-5", OrderIDs: []string{"O-6"}},        // NONE
-			{ShipmentID: "SH-6", OrderIDs: []string{"O-1", "O-7"}}, // BROKER and EXPORTER
-			{ShipmentID: "SH-7", OrderIDs: []string{"O-8", "O-5"}}, // EXPORTER and undecided: the filer is named when opening
+			{ShipmentID: "SH-1", OrderIDs: []string{"O-1"}},         // BROKER, no case
+			{ShipmentID: "SH-2", OrderIDs: []string{"O-2"}},         // EXPORTER, a case
+			{ShipmentID: "SH-3", OrderIDs: []string{"O-3", "O-4"}},  // BROKER and NONE
+			{ShipmentID: "SH-4", OrderIDs: []string{"O-5"}},         // undecided
+			{ShipmentID: "SH-5", OrderIDs: []string{"O-6"}},         // NONE
+			{ShipmentID: "SH-6", OrderIDs: []string{"O-1", "O-7"}},  // BROKER and EXPORTER
+			{ShipmentID: "SH-7", OrderIDs: []string{"O-8", "O-5"}},  // EXPORTER and undecided: the filer is named when opening
+			{ShipmentID: "SH-8", OrderIDs: []string{"O-9", "O-10"}}, // two brokers
+			{ShipmentID: "SH-9", OrderIDs: []string{"O-9", "O-1"}},  // a broker named on one order only
 		},
-		orders: map[string]string{"O-1": "BROKER", "O-2": "EXPORTER", "O-3": "BROKER", "O-4": "NONE", "O-6": "NONE", "O-7": "EXPORTER", "O-8": "EXPORTER"},
-		cases:  []string{"SH-2"},
+		orders: map[string]string{"O-1": "BROKER", "O-2": "EXPORTER", "O-3": "BROKER", "O-4": "NONE", "O-6": "NONE", "O-7": "EXPORTER", "O-8": "EXPORTER",
+			"O-9": "BROKER:broker-1", "O-10": "BROKER:broker-2"},
+		cases: []string{"SH-2"},
 	}
 	w := (&Workbench{}).WithCustoms(s, s, s)
 	var got []string
 	w.customsToDos(w.reading(context.Background(), "T", "docs-1"), ListToDos{TenantID: "T"}, nil, func(t ToDo) {
 		got = append(got, t.ShipmentID+" "+t.Kind+" "+t.Role)
 	})
-	want := []string{"SH-1 MISSING_CUSTOMS_CASE docs", "SH-3 CUSTOMS_ORDERS_DISAGREE ops", "SH-6 CUSTOMS_ORDERS_DISAGREE ops", "SH-7 MISSING_CUSTOMS_CASE docs"}
+	want := []string{"SH-1 MISSING_CUSTOMS_CASE docs", "SH-3 CUSTOMS_ORDERS_DISAGREE ops", "SH-6 CUSTOMS_ORDERS_DISAGREE ops", "SH-7 MISSING_CUSTOMS_CASE docs",
+		"SH-8 CUSTOMS_ORDERS_DISAGREE ops", "SH-9 MISSING_CUSTOMS_CASE docs"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("to-dos = %v, want %v", got, want)
 	}

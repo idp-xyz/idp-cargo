@@ -186,7 +186,8 @@ func TestCustomsCasesV2148(t *testing.T) {
 	if err = open("open-X", "CC-X", "SH-NONE", "", "", "exporter"); !errors.Is(err, cusapi.ErrNotFound) {
 		t.Fatalf("an unknown shipment: %v", err)
 	}
-	if err = open("open-A", "CC-A", "SH-A", "", "", "exporter"); err != nil {
+	// recheck finding 4(b): dated four minutes ahead, the case is checked at the moment it is written
+	if err = openAt(time.Now().UTC().Add(4*time.Minute), "open-A", "CC-A", "SH-A", "", "", "exporter"); err != nil {
 		t.Fatal(err)
 	}
 	if err = open("open-A-again", "CC-A2", "SH-A", "", "", "exporter"); !errors.Is(err, cusapi.ErrConflict) || !strings.Contains(err.Error(), "CUS_CASE_EXISTS") {
@@ -397,6 +398,34 @@ func TestCustomsCasesV2148(t *testing.T) {
 	raw("an arrangement changed", "42501 ", `UPDATE cargo_com.order_export_customs SET arrangement='NONE' WHERE tenant_id=$1`)
 	raw("a row of another tenant", "42501 ", `INSERT INTO cargo_cus.command_receipt (tenant_id,command_id,request_sha256,result_type,result_id,result_revision)
         VALUES ($1 || '-other','c',repeat('a',64),'Case','CC-A',1)`)
+	// recheck finding A: the checks refuse a transaction that reads at an earlier snapshot (REPEATABLE READ)
+	if dsn := os.Getenv("IDP_CARGO_POSTGRES_DSN"); dsn != "" {
+		conn, err := pgx.Connect(ctx, dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(ctx)
+		for name, statement := range map[string]string{
+			"a case":               caseRow + `($1,'CC-RR','SH-RR','LE','exporter',1,'CN_USCC','91350100M000100Y43','EXPORTER','L0',NULL,NULL,NULL,'OPEN','x',now(),now(),now())`,
+			"a capability version": version + `($1,'LE-RR','EXPORT_DECLARATION',1,'ACTIVE','L0',NULL,'x',now())`,
+			"a document":           document + `($1,'CC-A','RR',1,'OTHER','x','x',NULL,'x',now(),now())`,
+		} {
+			tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err = tx.Exec(ctx, `SELECT set_config('app.tenant_id',$1,true)`, tenant); err == nil {
+				_, err = tx.Exec(ctx, statement, tenant)
+			}
+			_ = tx.Rollback(ctx)
+			var pg *pgconn.PgError
+			if !errors.As(err, &pg) || pg.ConstraintName != "cus_read_committed" {
+				t.Errorf("%s at REPEATABLE READ: %v, want cus_read_committed", name, err)
+			}
+		}
+	} else {
+		t.Error("IDP_CARGO_POSTGRES_DSN is not set: the READ COMMITTED guard is not tested")
+	}
 	// the migrator, which holds every right on the tables: the rows are kept and what a case froze stays all the same
 	if dsn := os.Getenv("IDP_CARGO_MIGRATOR_DSN"); dsn != "" {
 		conn, err := pgx.Connect(ctx, dsn)

@@ -16,8 +16,8 @@ import (
 const ToDoMissingCustomsCase = "MISSING_CUSTOMS_CASE"
 
 // ToDoCustomsOrdersDisagree is the to-do of a shipment still to depart without a customs case whose orders disagree on
-// who files (one needs no declaration and another does, or one has a broker file and another the exporter): the case
-// cannot be opened until the orders agree (V2.148).
+// who files (one needs no declaration and another does, one has a broker file and another the exporter, or they name
+// two brokers): the case cannot be opened until the orders agree (V2.148).
 const ToDoCustomsOrdersDisagree = "CUSTOMS_ORDERS_DISAGREE"
 
 // departuresLimit is how many shipments still to depart the tenant's list reads: FUL answers at most 100 at once.
@@ -58,14 +58,14 @@ func (w *Workbench) customsToDos(r *reading, q ListToDos, scope []string, add fu
 	if scope == nil {
 		r.limit("FUL shipments to depart", len(rows), departuresLimit)
 	}
-	arrangement := map[string]string{}
+	arrangement := map[string]comapi.ExportCustoms{}
 	needing := map[string]string{}  // shipment: the arrangement its orders record
 	disagree := map[string]string{} // shipment: what its orders record, order by order
 	for _, row := range rows {
-		recorded := map[string]bool{}
+		recorded, brokers := map[string]bool{}, map[string]bool{}
 		var each []string
 		for _, id := range row.OrderIDs {
-			a, read := arrangement[id]
+			c, read := arrangement[id]
 			if !read {
 				o, err := w.comOrders.GetCustomerOrder(ctx, comapi.GetCustomerOrder{TenantID: q.TenantID, OrderID: id})
 				if err != nil {
@@ -73,19 +73,23 @@ func (w *Workbench) customsToDos(r *reading, q ListToDos, scope []string, add fu
 					return
 				}
 				if o.ExportCustoms != nil {
-					a = o.ExportCustoms.Arrangement
+					c = *o.ExportCustoms
 				}
-				arrangement[id] = a
+				arrangement[id] = c
 			}
-			if a != "" {
+			if a := c.Arrangement; a != "" {
 				recorded[a] = true
-				each = append(each, id+" "+a)
+				each = append(each, strings.TrimSpace(id+" "+a+" "+c.BrokerPartyID))
 			}
-			if a == comapi.CustomsByBroker || a == comapi.CustomsByExporter {
-				needing[row.ShipmentID] = a
+			if c.BrokerPartyID != "" {
+				brokers[c.BrokerPartyID] = true
+			}
+			if c.Arrangement == comapi.CustomsByBroker || c.Arrangement == comapi.CustomsByExporter {
+				needing[row.ShipmentID] = c.Arrangement
 			}
 		}
-		if _, needs := needing[row.ShipmentID]; needs && len(recorded) > 1 {
+		// orders that need no declaration beside one that does, a broker's and the exporter's, or two brokers
+		if _, needs := needing[row.ShipmentID]; needs && (len(recorded) > 1 || len(brokers) > 1) {
 			disagree[row.ShipmentID] = strings.Join(each, ", ")
 		}
 	}

@@ -53,7 +53,7 @@ func (d Deps) RecordFilingCapability(ctx context.Context, cmd api.RecordFilingCa
 			Until: b.ValidUntil.UTC(), EvidenceRef: strings.TrimSpace(b.EvidenceRef), EvidenceSHA256: b.EvidenceSHA256})
 	}
 	return d.commit(ctx, s, cmd.CommandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
-		recorded, err := d.Capabilities.Lock(txCtx, cmd.TenantID, cmd.LegalEntityID, kind)
+		recorded, err := d.Capabilities.Lock(txCtx, cmd.TenantID, cmd.LegalEntityID, kind, false)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
@@ -85,7 +85,7 @@ func (d Deps) SuspendFilingCapability(ctx context.Context, cmd api.SuspendFiling
 		return Receipt{}, fmt.Errorf("%w: the filing kind is EXPORT_DECLARATION or HOUSE_MANIFEST", cus.ErrInvalidCapability)
 	}
 	return d.commit(ctx, s, cmd.CommandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
-		recorded, err := d.Capabilities.Lock(txCtx, cmd.TenantID, cmd.LegalEntityID, kind)
+		recorded, err := d.Capabilities.Lock(txCtx, cmd.TenantID, cmd.LegalEntityID, kind, false)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
@@ -144,11 +144,13 @@ func (d Deps) OpenCustomsCase(ctx context.Context, cmd api.OpenCustomsCase) (Rec
 		return Receipt{}, err
 	}
 	return d.commit(ctx, s, cmd.CommandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
-		if draft.Filer == cus.FilerBroker { // the capability in force then and now, read under its lock
-			if _, err := d.Capabilities.Lock(txCtx, cmd.TenantID, draft.LegalEntityID, cus.ExportDeclaration); err != nil {
+		if draft.Filer == cus.FilerBroker { // the capability in force then and now, read under its lock at the database's time
+			checked, err := d.Capabilities.Lock(txCtx, cmd.TenantID, draft.LegalEntityID, cus.ExportDeclaration, true)
+			if err != nil {
 				return Receipt{}, nil, err
 			}
-			v, found, err := d.Capabilities.At(txCtx, cmd.TenantID, draft.LegalEntityID, cus.ExportDeclaration, at)
+			draft.Checked = checked
+			v, found, err := d.Capabilities.At(txCtx, cmd.TenantID, draft.LegalEntityID, cus.ExportDeclaration, cus.Then(at, checked))
 			if err != nil {
 				return Receipt{}, nil, err
 			}

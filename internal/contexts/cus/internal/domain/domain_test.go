@@ -154,7 +154,7 @@ func TestCustomsCase(t *testing.T) {
 	}
 	d = draft(FilerBroker)
 	d.BrokerPartyID = "B9"
-	d.Capability, d.Current = &cap1, &cap1
+	d.Capability, d.Current, d.Checked = &cap1, &cap1, t0.Add(time.Hour)
 	if _, err := OpenCase(d, t0.Add(time.Hour), t0.Add(time.Hour)); !errors.Is(err, ErrInvalidCase) || !strings.Contains(err.Error(), "CUS_BROKER_NOT_IN_CAPABILITY") {
 		t.Fatalf("a broker the capability does not list: %v", err)
 	}
@@ -167,10 +167,33 @@ func TestCustomsCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.Capability, d.Current = &cap1, &suspended
+	d.Capability, d.Current, d.Checked = &cap1, &suspended, t0.Add(3*time.Hour)
 	if _, err := OpenCase(d, t0.Add(time.Hour), t0.Add(3*time.Hour)); !errors.Is(err, ErrInvalidCase) || !strings.Contains(err.Error(), "in force now") {
 		t.Fatalf("a case dated before the suspension, entered after it: %v", err)
 	}
+	d.Checked = time.Time{}
+	d.Current = &cap1
+	if _, err := OpenCase(d, t0.Add(time.Hour), t0.Add(time.Hour)); !errors.Is(err, ErrInvalidCase) {
+		t.Fatalf("no moment the capability was read: %v", err)
+	}
+	// recheck finding 4(b): a case dated ahead of the moment it is checked is checked at that moment, not at its time;
+	// B2's registration ends between the two: the case opens, as it is valid when checked
+	short, err := RecordCapability(nil, l1(broker("B2", t0, t0.Add(5*time.Minute))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ahead := draft(FilerBroker)
+	ahead.BrokerPartyID, ahead.Capability, ahead.Current, ahead.Checked = "B2", &short, &short, t0.Add(time.Minute)
+	if _, err := OpenCase(ahead, t0.Add(6*time.Minute), t0.Add(time.Minute)); err != nil {
+		t.Fatalf("a case dated ahead: %v", err)
+	}
+	if got := Then(t0.Add(6*time.Minute), t0.Add(time.Minute)); !got.Equal(t0.Add(time.Minute)) {
+		t.Fatalf("Then of a time ahead = %v", got)
+	}
+	if got := Then(t0, t0.Add(time.Minute)); !got.Equal(t0) {
+		t.Fatalf("Then of a time past = %v", got)
+	}
+	d.Checked = t0.Add(time.Hour)
 	d.Current = nil
 	if _, err := OpenCase(d, t0.Add(time.Hour), t0.Add(time.Hour)); !errors.Is(err, ErrInvalidCase) {
 		t.Fatalf("no capability known now: %v", err)
