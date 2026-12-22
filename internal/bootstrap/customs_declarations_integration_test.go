@@ -381,6 +381,18 @@ func TestCustomsDeclarationsV2149(t *testing.T) {
          WHERE tenant_id=$1 AND declaration_id='D-Y'`)
 	raw("a hand-over dated before its version was prepared", "23514 filing_submission_time",
 		sub+`($1,'HO-Y','DECL-A',2,'broker-1','3101980001',3,'SENT','`+sha+`',NULL,'x',now() - interval '10 days',now())`)
+	// recheck of V2.149, N4: the clauses no other direct write reaches
+	prepared := []string{decl + `($1,'D-Y','CC-A','SH-A','x',now(),now(),now())`, version + `($1,'D-Y',1,'DRAFT','{}',NULL,'x',now(),now())`,
+		`UPDATE cargo_cus.declaration_version SET status='PREPARED', sha256='` + sha + `', prepared_by='x', prepared_at=now(), prepared_entered_at=now()
+         WHERE tenant_id=$1 AND declaration_id='D-Y'`}
+	raw("the next version dated before the last was prepared", "23514 declaration_version_next",
+		append(prepared, version+`($1,'D-Y',2,'DRAFT','{}','x','x',now() - interval '1 day',now())`)...)
+	raw("a hand-over dated before what became of an earlier one", "23514 filing_submission_time", append(prepared,
+		sub+`($1,'HO-Y1','D-Y',1,'broker-1','3101980001',3,'SENT','`+sha+`',NULL,'x',now(),now())`,
+		`INSERT INTO cargo_cus.submission_outcome (tenant_id,submission_id,outcome_no,outcome,evidence_reference,reason,recorded_by,recorded_at,entered_at)
+         VALUES ($1,'HO-Y1',1,'FAILED','x','x','x',now() + interval '1 hour',now())`,
+		`UPDATE cargo_cus.filing_submission SET status='FAILED' WHERE tenant_id=$1 AND submission_id='HO-Y1'`,
+		sub+`($1,'HO-Y2','D-Y',1,'broker-1','3101980001',3,'SENT','`+sha+`',NULL,'x',now(),now())`)...)
 	raw("what a hand-over names changed", "42501 ", `UPDATE cargo_cus.filing_submission SET pdf_sha256='`+strings.Repeat("cd", 32)+`' WHERE tenant_id=$1`)
 	raw("an outcome changed", "42501 ", `UPDATE cargo_cus.submission_outcome SET reason='x' WHERE tenant_id=$1`)
 	raw("a version removed", "42501 ", `DELETE FROM cargo_cus.declaration_version WHERE tenant_id=$1`)

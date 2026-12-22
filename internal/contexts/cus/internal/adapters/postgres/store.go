@@ -51,7 +51,10 @@ func Classify(err error) error {
 	case violates(err, "23505", "export_declaration_pkey"), violates(err, "23505", "filing_submission_pkey"):
 		return fmt.Errorf("%w: %w", app.ErrDeclarationIDTaken, err)
 	case violates(err, "23505", "declaration_version_pkey"), violates(err, "23505", "declaration_version_one_draft"),
-		violates(err, "23505", "filing_submission_one_live"), violates(err, "23514", "filing_submission_broker_in_force"):
+		violates(err, "23505", "filing_submission_one_live"), violates(err, "23514", "filing_submission_broker_in_force"),
+		// the case cancelled, or the declaration written, between the command's reads and its writes (review of V2.149, N1)
+		violates(err, "23514", "declaration_version_draft"), violates(err, "23514", "declaration_version_next"),
+		violates(err, "23514", "filing_submission_of_version"), violates(err, "23514", "filing_submission_time"):
 		return fmt.Errorf("%w: %w", app.ErrWrittenMeanwhile, err)
 	case violates(err, "23505", "customs_case_one_per_shipment"):
 		return fmt.Errorf("%w: %w", app.ErrCaseExists, err)
