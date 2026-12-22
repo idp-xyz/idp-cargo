@@ -143,20 +143,24 @@ type Case struct {
 	pending            []Event
 }
 
-// CaseDraft is what a case opens with. The caller resolved the exporter and, for a broker, the capability version in
-// force and the broker it lists.
+// CaseDraft is what a case opens with. The caller resolved the exporter and, for a broker, the export declaration
+// capability in force at the case's business time (Capability, which the case freezes) and the one in force when the
+// case is entered (Current, the last version), read under the capability's lock.
 type CaseDraft struct {
 	TenantID, CaseID, ShipmentID, LegalEntityID string
 	OrderIDs                                    []string
 	Exporter                                    Exporter
 	Filer                                       Filer
-	Capability                                  *CapabilityVersion // the export declaration capability in force, for a broker
+	Capability                                  *CapabilityVersion
+	Current                                     *CapabilityVersion
 	BrokerPartyID                               string
 	OpenedBy                                    string
 }
 
 // OpenCase opens a case at the business time at, recorded at entered. A broker files at L1 when the capability in
-// force at at lists it as valid; the exporter files at L0.
+// force at at lists it as valid then, and the capability in force when the case is entered lists it as valid at
+// entered: a suspension or change recorded before the case is entered is never bypassed by an earlier business time
+// (fail closed). The exporter files at L0.
 func OpenCase(d CaseDraft, at, entered time.Time) (*Case, error) {
 	s := CaseState{TenantID: d.TenantID, CaseID: d.CaseID, ShipmentID: d.ShipmentID, LegalEntityID: d.LegalEntityID, Exporter: d.Exporter,
 		Filer: d.Filer, Status: CaseOpen, OpenedBy: d.OpenedBy, OpenedAt: at.UTC(), EnteredAt: entered.UTC()}
@@ -178,8 +182,15 @@ func OpenCase(d CaseDraft, at, entered time.Time) (*Case, error) {
 		}
 		b, ok := d.Capability.BrokerAt(d.BrokerPartyID, at)
 		if !ok {
-			return nil, fmt.Errorf("%w: CUS_BROKER_NOT_IN_CAPABILITY: broker %s is not listed as valid by the export declaration capability in force (version %d, %s)",
+			return nil, fmt.Errorf("%w: CUS_BROKER_NOT_IN_CAPABILITY: broker %s is not listed as valid by the export declaration capability in force at the case's time (version %d, %s)",
 				ErrInvalidCase, d.BrokerPartyID, d.Capability.Version, d.Capability.LevelAt(at))
+		}
+		if d.Current == nil {
+			return nil, fmt.Errorf("%w: CUS_BROKER_NOT_IN_CAPABILITY: the capability in force now is not known", ErrInvalidCase)
+		}
+		if _, ok := d.Current.BrokerAt(d.BrokerPartyID, entered); !ok || d.Current.Kind != ExportDeclaration || d.Current.LegalEntityID != d.LegalEntityID {
+			return nil, fmt.Errorf("%w: CUS_BROKER_NOT_IN_CAPABILITY: broker %s is not listed as valid by the export declaration capability in force now (version %d, %s)",
+				ErrInvalidCase, d.BrokerPartyID, d.Current.Version, d.Current.LevelAt(entered))
 		}
 		s.Level, s.CapabilityVersion, s.BrokerPartyID, s.BrokerCustomsCode = L1, d.Capability.Version, b.PartyID, b.CustomsCode
 	default:

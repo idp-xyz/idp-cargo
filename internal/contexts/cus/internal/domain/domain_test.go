@@ -154,15 +154,28 @@ func TestCustomsCase(t *testing.T) {
 	}
 	d = draft(FilerBroker)
 	d.BrokerPartyID = "B9"
-	d.Capability = &cap1
+	d.Capability, d.Current = &cap1, &cap1
 	if _, err := OpenCase(d, t0.Add(time.Hour), t0.Add(time.Hour)); !errors.Is(err, ErrInvalidCase) || !strings.Contains(err.Error(), "CUS_BROKER_NOT_IN_CAPABILITY") {
 		t.Fatalf("a broker the capability does not list: %v", err)
 	}
-	d.BrokerPartyID, d.Capability = "B1", nil
+	d.BrokerPartyID, d.Capability, d.Current = "B1", nil, &cap1
 	if _, err := OpenCase(d, t0.Add(time.Hour), t0.Add(time.Hour)); !errors.Is(err, ErrInvalidCase) {
 		t.Fatalf("a broker without a capability in force: %v", err)
 	}
-	d.Capability = &cap1
+	// review finding 4: a case dated before a suspension, entered after it, is refused
+	suspended, err := Suspend(&cap1, "the broker's credit was downgraded", "admin-1", t0.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Capability, d.Current = &cap1, &suspended
+	if _, err := OpenCase(d, t0.Add(time.Hour), t0.Add(3*time.Hour)); !errors.Is(err, ErrInvalidCase) || !strings.Contains(err.Error(), "in force now") {
+		t.Fatalf("a case dated before the suspension, entered after it: %v", err)
+	}
+	d.Current = nil
+	if _, err := OpenCase(d, t0.Add(time.Hour), t0.Add(time.Hour)); !errors.Is(err, ErrInvalidCase) {
+		t.Fatalf("no capability known now: %v", err)
+	}
+	d.Current = &cap1
 	b, err := OpenCase(d, t0.Add(time.Hour), t0.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)

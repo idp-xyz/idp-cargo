@@ -135,6 +135,7 @@ func TestCustomsCasesV2148(t *testing.T) {
 	if err = capability("cap-1", cusapi.LevelL1, "", registered("broker-1")); err != nil {
 		t.Fatal(err)
 	}
+	afterCapability := time.Now().UTC()
 	got, err := cusModule.GetFilingCapability(ctx, cusapi.GetFilingCapability{TenantID: tenant, LegalEntityID: "LE", FilingKind: cusapi.KindExportDeclaration})
 	if err != nil || got.LevelInForce != cusapi.LevelL1 || got.Version != 1 || len(got.Brokers) != 1 || got.Brokers[0].CustomsCode != "3101980001" ||
 		!got.Brokers[0].InForce {
@@ -161,10 +162,13 @@ func TestCustomsCasesV2148(t *testing.T) {
 		t.Fatalf("to-dos = %+v", items)
 	}
 
-	open := func(command, caseID, shipment, filer, broker, exporter string) error {
+	openAt := func(at time.Time, command, caseID, shipment, filer, broker, exporter string) error {
 		_, err := cusModule.OpenCustomsCase(ctx, cusapi.OpenCustomsCase{CommandID: command, TenantID: tenant, ActorID: "docs-1", CaseID: caseID,
-			ShipmentID: shipment, Filer: filer, BrokerPartyID: broker, ExporterPartyID: exporter, OccurredAt: time.Now().UTC()})
+			ShipmentID: shipment, Filer: filer, BrokerPartyID: broker, ExporterPartyID: exporter, OccurredAt: at})
 		return err
+	}
+	open := func(command, caseID, shipment, filer, broker, exporter string) error {
+		return openAt(time.Now().UTC(), command, caseID, shipment, filer, broker, exporter)
 	}
 	if err = open("open-B", "CC-B", "SH-B", "", "", "exporter"); !errors.Is(err, cusapi.ErrRejected) || !strings.Contains(err.Error(), "CUS_NO_DECLARATION") {
 		t.Fatalf("a shipment whose order needs no declaration: %v", err)
@@ -222,6 +226,16 @@ func TestCustomsCasesV2148(t *testing.T) {
 		c.Documents[1].Version != 2 || c.Documents[1].Reason != "reissued" || c.Documents[0].IssuedOn != "2026-12-19" {
 		t.Fatalf("CC-A: %+v %v", c, err)
 	}
+	// review finding 3: a version dated before the one it follows (a clock behind, a late entry) leaves the case readable
+	if _, err = cusModule.AddSupportingDocument(ctx, cusapi.AddSupportingDocument{CommandID: "doc-earlier", TenantID: tenant, ActorID: "docs-2", CaseID: "CC-A",
+		ExpectedRevision: 5, DocumentID: "INV", DocumentType: cusapi.DocCommercialInvoice, Reference: "INV-001B", EvidenceRef: "dms://inv-001b",
+		Reason: "the copy the broker holds", OccurredAt: now().Add(-2 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = cusModule.GetCustomsCase(ctx, cusapi.GetCustomsCase{TenantID: tenant, CaseID: "CC-A"}); err != nil || len(c.Documents) != 4 ||
+		c.Documents[2].DocumentID != "INV" || c.Documents[2].Version != 3 || c.Revision != 6 {
+		t.Fatalf("CC-A with a document version dated earlier: %+v %v", c, err)
+	}
 
 	// suspended: the broker is no longer in force; a case already open keeps what it froze
 	if _, err = cusModule.SuspendFilingCapability(ctx, cusapi.SuspendFilingCapability{CommandID: "suspend", TenantID: tenant, ActorID: "admin-1",
@@ -234,6 +248,11 @@ func TestCustomsCasesV2148(t *testing.T) {
 	if err = open("open-B-suspended", "CC-B", "SH-B", "", "", "exporter"); !errors.Is(err, cusapi.ErrRejected) ||
 		!strings.Contains(err.Error(), "CUS_BROKER_NOT_IN_CAPABILITY") {
 		t.Fatalf("a broker of a suspended capability: %v", err)
+	}
+	// review finding 4: dated before the suspension, entered after it: the capability in force now refuses it
+	if err = openAt(afterCapability, "open-B-backdated", "CC-B", "SH-B", "", "", "exporter"); !errors.Is(err, cusapi.ErrRejected) ||
+		!strings.Contains(err.Error(), "in force now") {
+		t.Fatalf("a case dated before the suspension: %v", err)
 	}
 	if err = export("ec-B-exporter", "O-B", 5, comapi.CustomsByExporter, "", "the customer files it after all"); err != nil {
 		t.Fatal(err)
@@ -253,6 +272,9 @@ func TestCustomsCasesV2148(t *testing.T) {
 	if _, err = cusModule.CancelCustomsCase(ctx, cusapi.CancelCustomsCase{CommandID: "cancel-B", TenantID: tenant, ActorID: "docs-1", CaseID: "CC-B",
 		ExpectedRevision: 1, Reason: "opened on the wrong shipment", OccurredAt: now()}); err != nil {
 		t.Fatal(err)
+	}
+	if err = open("open-B-taken", "CC-A", "SH-B", "", "", "exporter"); !errors.Is(err, cusapi.ErrConflict) || !strings.Contains(err.Error(), "CUS_CASE_ID_TAKEN") {
+		t.Fatalf("a case id another shipment's case has: %v", err)
 	}
 	if err = open("open-B-again", "CC-B2", "SH-B", "", "", "exporter"); err != nil {
 		t.Fatalf("a new case once the first is cancelled: %v", err)
@@ -313,12 +335,43 @@ func TestCustomsCasesV2148(t *testing.T) {
 		caseRow+`($1,'CC-A9','SH-A','LE','exporter',1,'CN_USCC','91350100M000100Y43','EXPORTER','L0',NULL,NULL,NULL,'OPEN','x',now(),now(),now())`)
 	raw("the exporter filing at L1", "23514 customs_case_filer",
 		caseRow+`($1,'CC-Z','SH-Z','LE','exporter',1,'CN_USCC','91350100M000100Y43','EXPORTER','L1',NULL,NULL,NULL,'OPEN','x',now(),now(),now())`)
-	raw("a broker the capability does not list", "23503 customs_case_broker_of_capability",
-		caseRow+`($1,'CC-Z','SH-Z','LE','exporter',1,'CN_USCC','91350100M000100Y43','BROKER','L1',1,'broker-2','3101980009','OPEN','x',now(),now(),now())`)
+	raw("a broker of a superseded version", "23514 customs_case_broker_in_force",
+		caseRow+`($1,'CC-Z','SH-Z','LE','exporter',1,'CN_USCC','91350100M000100Y43','BROKER','L1',1,'broker-1','3101980001','OPEN','x',now(),now(),now())`)
+	raw("a broker of a suspended version", "23514 customs_case_broker_in_force",
+		caseRow+`($1,'CC-Z','SH-Z','LE','exporter',1,'CN_USCC','91350100M000100Y43','BROKER','L1',2,'broker-1','3101980001','OPEN','x',now(),now(),now())`)
+	fresh := func(entity string) []string { // an ACTIVE L1 version of a legal entity of its own, listing broker-1 from yesterday
+		return []string{version + `($1,'` + entity + `','EXPORT_DECLARATION',1,'ACTIVE','L1',NULL,'x',now())`,
+			brokerRow + `($1,'` + entity + `','EXPORT_DECLARATION',1,'broker-1','3101980001',now() - interval '1 day','x')`}
+	}
+	raw("a broker past its validity", "23514 customs_case_broker_in_force",
+		version+`($1,'LE5','EXPORT_DECLARATION',1,'ACTIVE','L1',NULL,'x',now())`,
+		`INSERT INTO cargo_cus.filing_capability_broker (tenant_id,legal_entity_id,filing_kind,version,party_id,customs_code,valid_from,valid_until,evidence_reference)
+         VALUES ($1,'LE5','EXPORT_DECLARATION',1,'broker-1','3101980001',now() - interval '2 days',now() - interval '1 day','x')`,
+		caseRow+`($1,'CC-Z','SH-Z','LE5','exporter',1,'CN_USCC','91350100M000100Y43','BROKER','L1',1,'broker-1','3101980001','OPEN','x',now(),now(),now())`)
+	raw("a broker frozen with another code", "23503 customs_case_broker_of_capability", append(fresh("LE6"),
+		caseRow+`($1,'CC-Z','SH-Z','LE6','exporter',1,'CN_USCC','91350100M000100Y43','BROKER','L1',1,'broker-1','3101980009','OPEN','x',now(),now(),now())`)...)
+	raw("a case opened in progress", "23514 customs_case_opened",
+		caseRow+`($1,'CC-Z','SH-Z','LE','exporter',1,'CN_USCC','91350100M000100Y43','EXPORTER','L0',NULL,NULL,NULL,'IN_PROGRESS','x',now(),now(),now())`)
+	raw("a case opened at revision 2", "23514 customs_case_opened",
+		`INSERT INTO cargo_cus.customs_case (tenant_id,case_id,shipment_id,legal_entity_id,exporter_party_id,exporter_party_revision,exporter_identifier_type,
+         exporter_identifier,filer,level,status,opened_by,opened_at,entered_at,updated_at,revision) VALUES ($1,'CC-Z','SH-Z','LE','exporter',1,'CN_USCC',
+         '91350100M000100Y43','EXPORTER','L0','OPEN','x',now(),now(),now(),2)`)
+	raw("an entrustment that leaves the case open", "23514 case_entrustment_moves_case", append(fresh("LE7"),
+		caseRow+`($1,'CC-Q','SH-Q','LE7','exporter',1,'CN_USCC','91350100M000100Y43','BROKER','L1',1,'broker-1','3101980001','OPEN','x',now(),now(),now())`,
+		`INSERT INTO cargo_cus.customs_case_order (tenant_id,case_id,order_id) VALUES ($1,'CC-Q','O-Q')`,
+		`INSERT INTO cargo_cus.case_entrustment (tenant_id,case_id,version,method,reference,valid_from,reason,recorded_by,recorded_at,entered_at)
+         VALUES ($1,'CC-Q',1,'PAPER','W',now(),NULL,'x',now(),now())`)...)
+	raw("an order added to an open case", "23514 customs_case_order_with_case", `INSERT INTO cargo_cus.customs_case_order (tenant_id,case_id,order_id) VALUES ($1,'CC-A','O-X')`)
+	raw("a broker added to a committed version", "23514 filing_capability_broker_with_version",
+		brokerRow+`($1,'LE','EXPORT_DECLARATION',1,'not-broker','3101980002',now(),'x')`)
+	raw("a version dated in the past", "23514 filing_capability_time", version+`($1,'LE8','EXPORT_DECLARATION',1,'ACTIVE','L0',NULL,'x',now() - interval '1 day')`)
+	raw("a version dated ahead", "23514 filing_capability_time", version+`($1,'LE8','EXPORT_DECLARATION',1,'ACTIVE','L0',NULL,'x',now() + interval '1 hour')`)
+	raw("a cancellation rewritten", "23514 customs_case_cancelled",
+		`UPDATE cargo_cus.customs_case SET cancel_reason='x', cancelled_by='y', revision=revision+1 WHERE tenant_id=$1 AND case_id='CC-B'`)
 	raw("an exporter code not of the form", "23514 customs_case_exporter_identifier",
 		caseRow+`($1,'CC-Z','SH-Z','LE','exporter',1,'CN_USCC','91350100M000100Y4','EXPORTER','L0',NULL,NULL,NULL,'OPEN','x',now(),now(),now())`)
 	raw("a case back to OPEN", "23514 customs_case_transition", `UPDATE cargo_cus.customs_case SET status='OPEN', revision=revision+1 WHERE tenant_id=$1 AND case_id='CC-A'`)
-	raw("a cancelled case reopened", "23514 customs_case_transition",
+	raw("a cancelled case reopened", "23514 customs_case_cancelled",
 		`UPDATE cargo_cus.customs_case SET status='OPEN', cancel_reason=NULL, cancelled_by=NULL, cancelled_at=NULL, revision=revision+1 WHERE tenant_id=$1 AND case_id='CC-B'`)
 	raw("what a case froze changed", "42501 ", `UPDATE cargo_cus.customs_case SET exporter_party_id='party-a', revision=revision+1 WHERE tenant_id=$1 AND case_id='CC-A'`)
 	raw("a case written without its revision", "23514 customs_case_revision", `UPDATE cargo_cus.customs_case SET updated_at=now() WHERE tenant_id=$1 AND case_id='CC-A'`)

@@ -27,6 +27,7 @@ var (
 	ErrUnknownCase         = errors.New("cus application: no such customs case")
 	ErrUnknownSubject      = errors.New("cus application: no such shipment, order, party or legal entity")
 	ErrCaseExists          = errors.New("cus application: CUS_CASE_EXISTS: the shipment has a customs case that is not cancelled")
+	ErrCaseIDTaken         = errors.New("cus application: CUS_CASE_ID_TAKEN: another case has the id")
 	ErrRevision            = errors.New("cus application: the case changed since the revision read")
 	ErrRefused             = errors.New("cus application: refused")
 	ErrWrittenMeanwhile    = errors.New("cus application: another command wrote the same meanwhile; send the command again to be answered with it")
@@ -53,8 +54,11 @@ type TxRunner interface {
 	WithinTransaction(context.Context, func(context.Context) error) error
 }
 
-// CapabilityStore reads and writes capability versions.
+// CapabilityStore reads and writes capability versions. Lock takes the capability's lock until the transaction ends
+// (the one the database's checks take) and answers the database's time once it holds it: the time a version written
+// then is recorded at.
 type CapabilityStore interface {
+	Lock(ctx context.Context, tenant, entity string, kind cus.Kind) (time.Time, error)
 	Latest(ctx context.Context, tenant, entity string, kind cus.Kind) (cus.CapabilityVersion, bool, error)
 	// At answers the version recorded last at or before at.
 	At(ctx context.Context, tenant, entity string, kind cus.Kind, at time.Time) (cus.CapabilityVersion, bool, error)

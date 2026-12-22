@@ -80,7 +80,7 @@ func (s *CUSSources) Order(ctx context.Context, tenant, id string) (cusapi.Order
 	if err != nil {
 		return cusapi.OrderFacts{}, notFound(err, comapi.ErrNotFound)
 	}
-	out := cusapi.OrderFacts{OrderID: o.OrderID, LegalEntityID: o.LegalEntityID, Ended: o.Status == "CANCELLED" || o.Status == "CLOSED"}
+	out := cusapi.OrderFacts{OrderID: o.OrderID}
 	if c := o.ExportCustoms; c != nil {
 		out.Arrangement, out.BrokerPartyID = c.Arrangement, c.BrokerPartyID
 	}

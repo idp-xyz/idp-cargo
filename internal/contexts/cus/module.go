@@ -221,7 +221,8 @@ func wrap(err error) error {
 		kind = api.ErrIdempotencyConflict
 	case errors.Is(err, application.ErrUnknownCase), errors.Is(err, application.ErrUnknownSubject), errors.Is(err, api.ErrNotFound):
 		kind = api.ErrNotFound
-	case errors.Is(err, application.ErrCaseExists), errors.Is(err, application.ErrRevision), errors.Is(err, application.ErrWrittenMeanwhile):
+	case errors.Is(err, application.ErrCaseExists), errors.Is(err, application.ErrCaseIDTaken), errors.Is(err, application.ErrRevision),
+		errors.Is(err, application.ErrWrittenMeanwhile):
 		kind = api.ErrConflict
 	case application.IsRefusal(err), errors.Is(err, kernel.ErrOutsideRecordWindow):
 		kind = api.ErrRejected

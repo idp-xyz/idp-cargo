@@ -161,8 +161,10 @@ BEGIN
 END $immutable$;
 CREATE TRIGGER customs_case_kept BEFORE DELETE ON cargo_cus.customs_case FOR EACH ROW EXECUTE FUNCTION cargo_cus.refuse_change();
 
--- A capability version follows the last one of its legal entity and kind, and is not recorded before it: a new version
--- is in force from the time it is recorded, never backdated. Writers of one capability take its lock.
+-- A capability version follows the last one of its legal entity and kind, and is recorded at the time it is written:
+-- not before its transaction started, not after the moment it is inserted, and not before the version it follows. So a
+-- new version is in force from the time it is recorded, never backdated. Writers of one capability take its lock (the
+-- application takes it before it reads the last version and the time).
 CREATE FUNCTION cargo_cus.check_capability_next() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   last cargo_cus.filing_capability_version;
@@ -174,9 +176,26 @@ BEGIN
     RAISE EXCEPTION 'cargo_cus: capability version % of %/% % does not follow version % recorded at %', NEW.version, NEW.tenant_id, NEW.legal_entity_id,
       NEW.filing_kind, coalesce(last.version, 0), last.recorded_at USING ERRCODE = 'check_violation', CONSTRAINT = 'filing_capability_next';
   END IF;
+  IF NEW.recorded_at < now() OR NEW.recorded_at > clock_timestamp() THEN
+    RAISE EXCEPTION 'cargo_cus: capability version % of %/% % is dated %, not the time it is written', NEW.version, NEW.tenant_id, NEW.legal_entity_id,
+      NEW.filing_kind, NEW.recorded_at USING ERRCODE = 'check_violation', CONSTRAINT = 'filing_capability_time';
+  END IF;
   RETURN NEW;
 END $fn$;
 CREATE TRIGGER filing_capability_next BEFORE INSERT ON cargo_cus.filing_capability_version FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_capability_next();
+
+-- A version's brokers are written in the transaction that writes the version: a committed version never gains one.
+CREATE FUNCTION cargo_cus.check_broker_with_version() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM cargo_cus.filing_capability_version v WHERE v.tenant_id = NEW.tenant_id AND v.legal_entity_id = NEW.legal_entity_id
+      AND v.filing_kind = NEW.filing_kind AND v.version = NEW.version AND v.xmin = pg_current_xact_id()::xid) THEN
+    RAISE EXCEPTION 'cargo_cus: broker % of capability version % of %/% % is written with the version', NEW.party_id, NEW.version, NEW.tenant_id,
+      NEW.legal_entity_id, NEW.filing_kind USING ERRCODE = 'check_violation', CONSTRAINT = 'filing_capability_broker_with_version';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER filing_capability_broker_with_version BEFORE INSERT ON cargo_cus.filing_capability_broker
+  FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_broker_with_version();
 
 -- At commit: an L1 version lists at least one broker, an L0 version none.
 CREATE FUNCTION cargo_cus.check_capability_brokers() RETURNS trigger LANGUAGE plpgsql AS $fn$
@@ -199,10 +218,49 @@ CREATE CONSTRAINT TRIGGER filing_capability_brokers AFTER INSERT ON cargo_cus.fi
 CREATE CONSTRAINT TRIGGER filing_capability_broker_level AFTER INSERT ON cargo_cus.filing_capability_broker DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_capability_brokers();
 
--- A case's status moves forward only: OPEN to IN_PROGRESS, either to CANCELLED, and a cancelled case stays so. What
--- the case froze when it opened never changes.
+-- A case opens OPEN at revision 1. A broker files it only as the export declaration capability allows, under the
+-- capability's lock: the version in force at the case's business time is the one it froze, is ACTIVE and lists the
+-- broker as valid then; and the version in force now (the last one) is ACTIVE and lists the broker as valid now. A
+-- capability suspended or changed before the case is written is never bypassed by an earlier business time.
+CREATE FUNCTION cargo_cus.check_case_opened() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  v_then cargo_cus.filing_capability_version;
+  v_now cargo_cus.filing_capability_version;
+BEGIN
+  IF NEW.status <> 'OPEN' OR NEW.revision <> 1 THEN
+    RAISE EXCEPTION 'cargo_cus: case %/% opens OPEN at revision 1', NEW.tenant_id, NEW.case_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_case_opened';
+  END IF;
+  IF NEW.filer = 'BROKER' THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended(concat_ws(chr(31), 'cargo_cus.filing_capability', NEW.tenant_id, NEW.legal_entity_id, NEW.filing_kind), 0));
+    SELECT * INTO v_then FROM cargo_cus.filing_capability_version WHERE tenant_id = NEW.tenant_id AND legal_entity_id = NEW.legal_entity_id
+      AND filing_kind = NEW.filing_kind AND recorded_at <= NEW.opened_at ORDER BY version DESC LIMIT 1;
+    SELECT * INTO v_now FROM cargo_cus.filing_capability_version WHERE tenant_id = NEW.tenant_id AND legal_entity_id = NEW.legal_entity_id
+      AND filing_kind = NEW.filing_kind ORDER BY version DESC LIMIT 1;
+    IF v_then.version IS DISTINCT FROM NEW.capability_version OR v_then.status IS DISTINCT FROM 'ACTIVE' OR v_now.status IS DISTINCT FROM 'ACTIVE'
+       OR NOT EXISTS (SELECT 1 FROM cargo_cus.filing_capability_broker b WHERE b.tenant_id = NEW.tenant_id AND b.legal_entity_id = NEW.legal_entity_id
+         AND b.filing_kind = NEW.filing_kind AND b.version = v_then.version AND b.party_id = NEW.broker_party_id
+         AND b.valid_from <= NEW.opened_at AND (b.valid_until IS NULL OR NEW.opened_at < b.valid_until))
+       OR NOT EXISTS (SELECT 1 FROM cargo_cus.filing_capability_broker b WHERE b.tenant_id = NEW.tenant_id AND b.legal_entity_id = NEW.legal_entity_id
+         AND b.filing_kind = NEW.filing_kind AND b.version = v_now.version AND b.party_id = NEW.broker_party_id
+         AND b.valid_from <= now() AND (b.valid_until IS NULL OR now() < b.valid_until)) THEN
+      RAISE EXCEPTION 'cargo_cus: broker % of case %/% is not one the capability in force lists as valid, at the case''s time (version %) and now (version %)',
+        NEW.broker_party_id, NEW.tenant_id, NEW.case_id, v_then.version, v_now.version
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_case_broker_in_force';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER customs_case_opened BEFORE INSERT ON cargo_cus.customs_case FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_case_opened();
+
+-- A case's status moves forward only: OPEN to IN_PROGRESS, either to CANCELLED; a cancelled case never changes again.
+-- What the case froze when it opened never changes.
 CREATE FUNCTION cargo_cus.check_case_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
+  IF OLD.status = 'CANCELLED' THEN
+    RAISE EXCEPTION 'cargo_cus: case %/% is cancelled; it never changes again', OLD.tenant_id, OLD.case_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_case_cancelled';
+  END IF;
   IF (NEW.tenant_id, NEW.case_id, NEW.shipment_id, NEW.legal_entity_id, NEW.exporter_party_id, NEW.exporter_party_revision, NEW.exporter_identifier_type,
       NEW.exporter_identifier, NEW.filer, NEW.level, NEW.filing_kind, NEW.capability_version, NEW.broker_party_id, NEW.broker_customs_code, NEW.opened_by,
       NEW.opened_at, NEW.entered_at)
@@ -243,7 +301,7 @@ DECLARE
   c cargo_cus.customs_case;
   last integer;
 BEGIN
-  SELECT * INTO c FROM cargo_cus.customs_case WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id;
+  SELECT * INTO c FROM cargo_cus.customs_case WHERE tenant_id = NEW.tenant_id AND case_id = NEW.case_id FOR SHARE;
   IF c.status = 'CANCELLED' THEN
     RAISE EXCEPTION 'cargo_cus: case %/% is cancelled; no % row is added to it', NEW.tenant_id, NEW.case_id, TG_TABLE_NAME
       USING ERRCODE = 'restrict_violation', CONSTRAINT = 'customs_case_open';
@@ -266,6 +324,30 @@ BEGIN
 END $fn$;
 CREATE TRIGGER case_entrustment_next BEFORE INSERT ON cargo_cus.case_entrustment FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_case_addition();
 CREATE TRIGGER case_supporting_document_next BEFORE INSERT ON cargo_cus.case_supporting_document FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_case_addition();
+
+-- A case's orders are written with the case.
+CREATE FUNCTION cargo_cus.check_order_with_case() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM cargo_cus.customs_case c WHERE c.tenant_id = NEW.tenant_id AND c.case_id = NEW.case_id
+      AND c.xmin = pg_current_xact_id()::xid AND c.revision = 1) THEN
+    RAISE EXCEPTION 'cargo_cus: order % of case %/% is written with the case', NEW.order_id, NEW.tenant_id, NEW.case_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'customs_case_order_with_case';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER customs_case_order_with_case BEFORE INSERT ON cargo_cus.customs_case_order FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_order_with_case();
+
+-- At commit: an entrustment leaves its case no longer OPEN.
+CREATE FUNCTION cargo_cus.check_entrustment_moves_case() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF EXISTS (SELECT 1 FROM cargo_cus.customs_case c WHERE c.tenant_id = NEW.tenant_id AND c.case_id = NEW.case_id AND c.status = 'OPEN') THEN
+    RAISE EXCEPTION 'cargo_cus: the entrustment of case %/% leaves it open; the case moves to IN_PROGRESS', NEW.tenant_id, NEW.case_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'case_entrustment_moves_case';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER case_entrustment_moves_case AFTER INSERT ON cargo_cus.case_entrustment DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_cus.check_entrustment_moves_case();
 
 DO $rls$
 DECLARE tbl text;

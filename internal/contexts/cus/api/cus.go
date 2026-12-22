@@ -337,12 +337,10 @@ type ShipmentFacts struct {
 	OrderIDs      []string
 }
 
-// OrderFacts is what COM holds of an order: its legal entity, whether it is cancelled or closed, its export customs
-// arrangement ("" while it records none) and the broker it names, and its shipper's ORG party ("" when none).
+// OrderFacts is what COM holds of an order: its export customs arrangement ("" while it records none) and the broker it
+// names, and its shipper's ORG party ("" when none).
 type OrderFacts struct {
 	OrderID        string
-	LegalEntityID  string
-	Ended          bool
 	Arrangement    string
 	BrokerPartyID  string
 	ShipperPartyID string

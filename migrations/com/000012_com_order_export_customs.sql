@@ -30,14 +30,15 @@ END $fn$;
 CREATE TRIGGER order_export_customs_immutable BEFORE UPDATE OR DELETE ON cargo_com.order_export_customs
   FOR EACH ROW EXECUTE FUNCTION cargo_com.refuse_export_customs_rewrite();
 
--- A version follows the last one of its order, and none is added to a cancelled or closed order. A writer of an order
--- updates its row (the revision) in the same transaction, so writers of one order follow one another.
+-- A version follows the last one of its order, and none is added to a cancelled or closed order. The order's row is
+-- read FOR SHARE, so a version cannot commit beside a cancellation it did not see; COM's own writers lock the row first
+-- (FOR NO KEY UPDATE) and update its revision, so they follow one another.
 CREATE FUNCTION cargo_com.check_export_customs_version() RETURNS trigger LANGUAGE plpgsql AS $fn$
 DECLARE
   order_status text;
   last_version bigint;
 BEGIN
-  SELECT status INTO order_status FROM cargo_com.customer_order WHERE tenant_id = NEW.tenant_id AND order_id = NEW.order_id;
+  SELECT status INTO order_status FROM cargo_com.customer_order WHERE tenant_id = NEW.tenant_id AND order_id = NEW.order_id FOR SHARE;
   IF order_status IN ('CANCELLED','CLOSED') THEN
     RAISE EXCEPTION 'cargo_com: order %/% is %; its export customs arrangement no longer changes', NEW.tenant_id, NEW.order_id, lower(order_status)
       USING ERRCODE = 'restrict_violation', CONSTRAINT = 'order_export_customs_order_open';

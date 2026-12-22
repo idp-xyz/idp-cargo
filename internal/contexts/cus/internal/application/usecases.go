@@ -53,12 +53,16 @@ func (d Deps) RecordFilingCapability(ctx context.Context, cmd api.RecordFilingCa
 			Until: b.ValidUntil.UTC(), EvidenceRef: strings.TrimSpace(b.EvidenceRef), EvidenceSHA256: b.EvidenceSHA256})
 	}
 	return d.commit(ctx, s, cmd.CommandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
+		recorded, err := d.Capabilities.Lock(txCtx, cmd.TenantID, cmd.LegalEntityID, kind)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
 		last, found, err := d.Capabilities.Latest(txCtx, cmd.TenantID, cmd.LegalEntityID, kind)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
 		v, err := cus.RecordCapability(lastOf(last, found), cus.CapabilityVersion{TenantID: cmd.TenantID, LegalEntityID: cmd.LegalEntityID, Kind: kind,
-			Level: cus.Level(cmd.Level), Brokers: brokers, Reason: cmd.Reason, RecordedBy: cmd.ActorID, RecordedAt: now})
+			Level: cus.Level(cmd.Level), Brokers: brokers, Reason: cmd.Reason, RecordedBy: cmd.ActorID, RecordedAt: recorded})
 		if err != nil {
 			return Receipt{}, nil, err
 		}
@@ -76,13 +80,20 @@ func (d Deps) SuspendFilingCapability(ctx context.Context, cmd api.SuspendFiling
 	if err = d.authorize(ctx, s, api.ActionManageFilingCapability, cmd.LegalEntityID); err != nil {
 		return Receipt{}, err
 	}
-	now := d.now()
+	kind := cus.Kind(cmd.FilingKind)
+	if !cus.ValidKind(kind) {
+		return Receipt{}, fmt.Errorf("%w: the filing kind is EXPORT_DECLARATION or HOUSE_MANIFEST", cus.ErrInvalidCapability)
+	}
 	return d.commit(ctx, s, cmd.CommandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
-		last, found, err := d.Capabilities.Latest(txCtx, cmd.TenantID, cmd.LegalEntityID, cus.Kind(cmd.FilingKind))
+		recorded, err := d.Capabilities.Lock(txCtx, cmd.TenantID, cmd.LegalEntityID, kind)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
-		v, err := cus.Suspend(lastOf(last, found), cmd.Reason, cmd.ActorID, now)
+		last, found, err := d.Capabilities.Latest(txCtx, cmd.TenantID, cmd.LegalEntityID, kind)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		v, err := cus.Suspend(lastOf(last, found), cmd.Reason, cmd.ActorID, recorded)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
@@ -133,12 +144,19 @@ func (d Deps) OpenCustomsCase(ctx context.Context, cmd api.OpenCustomsCase) (Rec
 		return Receipt{}, err
 	}
 	return d.commit(ctx, s, cmd.CommandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
-		if draft.Filer == cus.FilerBroker {
+		if draft.Filer == cus.FilerBroker { // the capability in force then and now, read under its lock
+			if _, err := d.Capabilities.Lock(txCtx, cmd.TenantID, draft.LegalEntityID, cus.ExportDeclaration); err != nil {
+				return Receipt{}, nil, err
+			}
 			v, found, err := d.Capabilities.At(txCtx, cmd.TenantID, draft.LegalEntityID, cus.ExportDeclaration, at)
 			if err != nil {
 				return Receipt{}, nil, err
 			}
 			draft.Capability = lastOf(v, found)
+			if v, found, err = d.Capabilities.Latest(txCtx, cmd.TenantID, draft.LegalEntityID, cus.ExportDeclaration); err != nil {
+				return Receipt{}, nil, err
+			}
+			draft.Current = lastOf(v, found)
 		}
 		c, err := cus.OpenCase(draft, at, entered)
 		if err != nil {
@@ -161,6 +179,7 @@ func (d Deps) caseDraft(ctx context.Context, cmd api.OpenCustomsCase, at time.Ti
 		return cus.CaseDraft{}, fmt.Errorf("%w: CUS_SHIPMENT_CANCELLED: shipment %s is cancelled", ErrRefused, cmd.ShipmentID)
 	}
 	var arrangements, brokers, shippers []string
+	undecided := false // an order of the shipment records no arrangement
 	for _, id := range sh.OrderIDs {
 		o, err := d.Sources.Order(ctx, cmd.TenantID, id)
 		if err != nil {
@@ -170,16 +189,17 @@ func (d Deps) caseDraft(ctx context.Context, cmd api.OpenCustomsCase, at time.Ti
 			return cus.CaseDraft{}, fmt.Errorf("%w: CUS_NO_DECLARATION: order %s records that no export declaration is needed", ErrRefused, id)
 		}
 		arrangements, brokers, shippers = appendSet(arrangements, o.Arrangement), appendSet(brokers, o.BrokerPartyID), appendSet(shippers, o.ShipperPartyID)
+		undecided = undecided || o.Arrangement == ""
 	}
 	draft := cus.CaseDraft{TenantID: cmd.TenantID, CaseID: cmd.CaseID, ShipmentID: cmd.ShipmentID, LegalEntityID: sh.LegalEntityID, OrderIDs: sh.OrderIDs,
 		Filer: cus.Filer(cmd.Filer), BrokerPartyID: cmd.BrokerPartyID, OpenedBy: cmd.ActorID}
-	filer, err := agreed("filer", cmd.Filer, arrangements, "the orders record no export customs arrangement; name the filer")
+	filer, err := agreed("filer", cmd.Filer, arrangements, undecided, "an order of the shipment records no export customs arrangement; name the filer")
 	if err != nil {
 		return cus.CaseDraft{}, err
 	}
 	draft.Filer = cus.Filer(filer)
 	if draft.Filer == cus.FilerBroker {
-		if draft.BrokerPartyID, err = agreed("broker", draft.BrokerPartyID, brokers, "name the broker who files"); err != nil {
+		if draft.BrokerPartyID, err = agreed("broker", draft.BrokerPartyID, brokers, false, "name the broker who files"); err != nil {
 			return cus.CaseDraft{}, err
 		}
 		ok, err := d.Sources.HoldsRole(ctx, cmd.TenantID, draft.BrokerPartyID, api.RoleCustomsBroker, sh.LegalEntityID, at)
@@ -217,12 +237,13 @@ func appendSet(set []string, v string) []string {
 	return append(set, v)
 }
 
-// agreed answers the filer the command gives, or the one the orders record; both, they must be the same.
-func agreed(what, given string, recorded []string, none string) (string, error) {
+// agreed answers what the command gives, or what the orders record; both, they must be the same. When undecided (an
+// order records nothing), the command must give it.
+func agreed(what, given string, recorded []string, undecided bool, none string) (string, error) {
 	switch {
 	case len(recorded) > 1:
 		return "", fmt.Errorf("%w: CUS_ORDERS_DISAGREE: the shipment's orders record different %ss: %s", ErrRefused, what, strings.Join(recorded, ", "))
-	case given == "" && len(recorded) == 0:
+	case given == "" && (len(recorded) == 0 || undecided):
 		return "", fmt.Errorf("%w: CUS_NO_%s: %s", ErrRefused, strings.ToUpper(what), none)
 	case given != "" && len(recorded) == 1 && recorded[0] != given:
 		return "", fmt.Errorf("%w: CUS_FILER_MISMATCH: the %s given is %s, the orders record %s; change the order first", ErrRefused, what, given, recorded[0])

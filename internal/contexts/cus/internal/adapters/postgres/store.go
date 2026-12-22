@@ -45,11 +45,15 @@ func nullTime(t time.Time) any {
 // Classify puts a refusal the database makes into the application's words.
 func Classify(err error) error {
 	switch {
-	case errors.Is(err, app.ErrCaseExists), errors.Is(err, app.ErrWrittenMeanwhile): // classified already
+	case errors.Is(err, app.ErrCaseExists), errors.Is(err, app.ErrCaseIDTaken), errors.Is(err, app.ErrWrittenMeanwhile): // classified already
 		return err
-	case violates(err, "23505", "customs_case_one_per_shipment"), violates(err, "23505", "customs_case_pkey"):
+	case violates(err, "23505", "customs_case_one_per_shipment"):
 		return fmt.Errorf("%w: %w", app.ErrCaseExists, err)
-	case violates(err, "23505", "filing_capability_version_pkey"), violates(err, "23505", "command_receipt_pkey"):
+	case violates(err, "23505", "customs_case_pkey"):
+		return fmt.Errorf("%w: %w", app.ErrCaseIDTaken, err)
+	case violates(err, "23505", "filing_capability_version_pkey"), violates(err, "23505", "command_receipt_pkey"),
+		violates(err, "23514", "filing_capability_next"), violates(err, "23514", "filing_capability_time"),
+		violates(err, "23514", "customs_case_broker_in_force"): // a capability written meanwhile, by another command or clock
 		return fmt.Errorf("%w: %w", app.ErrWrittenMeanwhile, err)
 	}
 	return err
@@ -117,6 +121,22 @@ func one(vs []cus.CapabilityVersion, err error) (cus.CapabilityVersion, bool, er
 		return cus.CapabilityVersion{}, false, err
 	}
 	return vs[0], true, nil
+}
+
+// Lock takes the capability's lock, the one cargo_cus.check_capability_next and check_case_opened take, and answers the
+// database's time once it holds it.
+func (s CapabilityStore) Lock(ctx context.Context, tenant, entity string, kind cus.Kind) (time.Time, error) {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if _, err = q.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(concat_ws(chr(31), 'cargo_cus.filing_capability', $1::text, $2::text, $3::text), 0))`,
+		tenant, entity, string(kind)); err != nil {
+		return time.Time{}, err
+	}
+	var at time.Time
+	err = q.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&at)
+	return at.UTC(), err
 }
 
 func (s CapabilityStore) Latest(ctx context.Context, tenant, entity string, kind cus.Kind) (cus.CapabilityVersion, bool, error) {
@@ -189,7 +209,7 @@ const selectCase = `SELECT c.case_id, c.shipment_id, c.legal_entity_id, c.export
     c.status, coalesce(c.cancel_reason, ''), coalesce(c.cancelled_by, ''), c.cancelled_at, c.opened_by, c.opened_at, c.entered_at, c.revision,
     (SELECT coalesce(array_agg(o.order_id ORDER BY o.order_id), '{}') FROM cargo_cus.customs_case_order o WHERE o.tenant_id=c.tenant_id AND o.case_id=c.case_id),
     (SELECT coalesce(json_agg(e ORDER BY e.version), '[]') FROM cargo_cus.case_entrustment e WHERE e.tenant_id=c.tenant_id AND e.case_id=c.case_id),
-    (SELECT coalesce(json_agg(d ORDER BY d.recorded_at, d.document_id, d.version), '[]') FROM cargo_cus.case_supporting_document d
+    (SELECT coalesce(json_agg(d ORDER BY d.document_id, d.version), '[]') FROM cargo_cus.case_supporting_document d
       WHERE d.tenant_id=c.tenant_id AND d.case_id=c.case_id)
   FROM cargo_cus.customs_case c WHERE c.tenant_id=$1 `
 
