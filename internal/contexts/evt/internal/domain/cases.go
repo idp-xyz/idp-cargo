@@ -24,6 +24,8 @@ const (
 	CaseBookingUnanswered   = "BOOKING_UNANSWERED"
 	CaseCustomsHold         = "CUSTOMS_HOLD"
 	CaseDeclarationRejected = "DECLARATION_REJECTED"
+	CaseManifestReturned    = "MANIFEST_RETURNED"
+	CaseManifestDeadline    = "MANIFEST_DEADLINE"
 
 	SeverityLow    = "LOW"
 	SeverityMedium = "MEDIUM"
@@ -266,7 +268,7 @@ func Open(tenant string, o Opening, by string, at time.Time) (Case, error) {
 	case !identifier(tenant) || strings.TrimSpace(o.Key) == "" || utf8.RuneCountInString(o.Key) > 400:
 		return Case{}, fmt.Errorf("%w: tenant and trigger key", ErrInvalidCase)
 	case !slices.Contains([]string{CaseOffload, CaseCapacityChange, CaseEvidenceConflict, CaseDeadline, CaseOverdue, CaseBookingUnanswered,
-		CaseCustomsHold, CaseDeclarationRejected}, o.Kind):
+		CaseCustomsHold, CaseDeclarationRejected, CaseManifestReturned, CaseManifestDeadline}, o.Kind):
 		return Case{}, fmt.Errorf("%w: kind %q", ErrInvalidCase, o.Kind)
 	case o.SubjectKind != SubjectShipment && o.SubjectKind != SubjectConsolidation || !identifier(o.SubjectID):
 		return Case{}, fmt.Errorf("%w: subject", ErrInvalidCase)

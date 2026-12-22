@@ -60,7 +60,7 @@ var (
 		ship(Attached), ship(CustomsAccepted).customs(), ship(CustomsReleased).customs(), load(BuiltUp), load(HandedOver), load(Accepted), load(Manifested), load(Departed),
 		load(Arrived), load(ReceivedFromFlight).entered(), ship(DestinationReleased).entered(), ship(ArrivalNotified).entered(),
 		ship(Collected).entered(), ship(OutForDelivery).entered().door(), ship(Delivered).entered().door(),
-		ship(HouseDocumentIssued).document(), consol(MasterNumberAssigned).document(),
+		ship(HouseDocumentIssued).document(), ship(HouseManifestAccepted).document(), consol(MasterNumberAssigned).document(),
 	}}
 	// OceanLCLExport is the ocean LCL export's template.
 	OceanLCLExport = Template{ID: TemplateOceanLCLExport, Mode: ModeSea, Entries: []Entry{
@@ -68,7 +68,8 @@ var (
 		ship(CustomsAccepted).customs(), ship(CustomsReleased).customs(), load(HandedOver).coLoad(), consol(EmptyPickedUp).own(), load(Stuffed).own(), load(Sealed).own(), load(VGMSubmitted).own(), load(GatedIn).own(),
 		load(LoadedOnBoard), load(Departed), load(Arrived), load(Devanned).entered(), ship(DestinationReleased).entered(),
 		ship(ArrivalNotified).entered(), ship(Collected).entered(), ship(OutForDelivery).entered().door(),
-		ship(Delivered).entered().door(), ship(HouseDocumentIssued).document(), consol(MasterNumberAssigned).document(),
+		ship(Delivered).entered().door(), ship(HouseDocumentIssued).document(), ship(HouseManifestAccepted).document(),
+		consol(MasterNumberAssigned).document(),
 	}}
 )
 

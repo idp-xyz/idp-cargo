@@ -26,6 +26,10 @@ const (
 	SettingLeadCYFullContainer   = "evt.LeadCYFullContainer"
 	SettingLeadVGM               = "evt.LeadVGM"
 	SettingLeadCustomsRelease    = "evt.LeadCustomsRelease" // V2.151: the customs release cut-off (截关)
+	SettingLeadHouseManifest     = "evt.LeadHouseManifest"  // V2.153: a house manifest's time limit
+	// V2.153: an air house manifest's time limit, AHEAD that many minutes before its first flight's departure (a shorter
+	// one loosens), NOT_CHECKED none: not verified (Order 172 article 21's air part), not preset (the thirty-third decision 6)
+	SettingHouseManifestAirLimit = "evt.HouseManifestAirLimit"
 	// a tolerance after a milestone's time (its estimate, else its plan) before it is overdue
 	SettingOverdueAirDeparted         = "evt.OverdueAirDeparted"
 	SettingOverdueAirArrived          = "evt.OverdueAirArrived"
@@ -50,6 +54,8 @@ const (
 	SettingLimitBookingUnanswered   = "evt.LimitBookingUnanswered"
 	SettingLimitCustomsHold         = "evt.LimitCustomsHold"         // V2.151
 	SettingLimitDeclarationRejected = "evt.LimitDeclarationRejected" // V2.151
+	SettingLimitManifestReturned    = "evt.LimitManifestReturned"    // V2.153
+	SettingLimitManifestDeadline    = "evt.LimitManifestDeadline"    // V2.153
 
 	SettingAhead, SettingWhenMissed, SettingNotChecked       = "AHEAD", "WHEN_MISSED", "NOT_CHECKED"
 	SettingAfter, SettingWithin, SettingNone                 = "AFTER", "WITHIN", "NONE"
@@ -91,6 +97,8 @@ var LimitSettings = map[string]string{
 	CaseBookingUnanswered:   SettingLimitBookingUnanswered,
 	CaseCustomsHold:         SettingLimitCustomsHold,
 	CaseDeclarationRejected: SettingLimitDeclarationRejected,
+	CaseManifestReturned:    SettingLimitManifestReturned,
+	CaseManifestDeadline:    SettingLimitManifestDeadline,
 }
 
 // The actions of EVT's settings, granted by name only: proposing and cancelling a change, approving or refusing one.

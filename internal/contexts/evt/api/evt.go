@@ -77,6 +77,8 @@ const (
 	// V2.151: export customs, of a shipment whose orders say who files it; CUS
 	CustomsAccepted = "CUSTOMS_ACCEPTED" // customs accepted its declaration: the first acceptance that counts
 	CustomsReleased = "CUSTOMS_RELEASED" // its release evidence is in force
+	// V2.153: documents, of a shipment: customs accepted its house manifest (the first acceptance that counts); CUS
+	HouseManifestAccepted = "HOUSE_MANIFEST_ACCEPTED"
 )
 
 // Classifiers of a fact or evidence.
