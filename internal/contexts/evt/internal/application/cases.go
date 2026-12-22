@@ -313,6 +313,10 @@ func noLongerFound(kind, scopeKind, scopeID string) string {
 		return "the milestone's time moved, or it is no longer checked"
 	case evt.CaseBookingUnanswered:
 		return "the carrier answered, the request was sent again, or the wait is no longer checked"
+	case evt.CaseCustomsHold: // V2.151
+		return "the hold is no longer customs' word that counts: its receipt disputed, or the customs case gone"
+	case evt.CaseDeclarationRejected:
+		return "the rejection no longer counts, or the declaration or its customs case is gone"
 	}
 	return fmt.Sprintf("no longer found in %s %s", strings.ToLower(scopeKind), scopeID)
 }

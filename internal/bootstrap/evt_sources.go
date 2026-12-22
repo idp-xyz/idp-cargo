@@ -119,7 +119,7 @@ type (
 	// EVTSourcesCUS is what CUS holds of a shipment's export customs (V2.151): its case, the case's receipts and release
 	// evidence, and its declarations with their filings.
 	EVTSourcesCUS interface {
-		FindCustomsCaseOfShipment(context.Context, cusapi.FindCustomsCaseOfShipment) (cusapi.CustomsCase, error)
+		ListCustomsCasesOfShipments(context.Context, cusapi.ListCustomsCasesOfShipments) ([]cusapi.CaseOfShipment, error)
 		ListCustomsReceipts(context.Context, cusapi.ListCustomsReceipts) (cusapi.CaseReceipts, error)
 		ListDeclarationsOfCase(context.Context, cusapi.ListDeclarationsOfCase) ([]cusapi.ExportDeclaration, error)
 	}
@@ -176,6 +176,13 @@ func (s *EVTSources) shipment(ctx context.Context, tenant, id string) (plan fula
 		movements = append(movements, o.Transport.Movement)
 		// V2.151: the customs steps apply when an order says who files the export declaration (十三 1)
 		customs = customs || o.ExportCustoms != nil && (o.ExportCustoms.Arrangement == comapi.CustomsByBroker || o.ExportCustoms.Arrangement == comapi.CustomsByExporter)
+	}
+	if !customs { // or when the shipment has a case, opened with its filer named (the review of V2.151, M2)
+		cases, err := s.cus.ListCustomsCasesOfShipments(ctx, cusapi.ListCustomsCasesOfShipments{TenantID: tenant, ShipmentIDs: []string{id}})
+		if err != nil {
+			return plan, "", false, err
+		}
+		customs = len(cases) > 0
 	}
 	return plan, serviceScope(movements), customs, nil
 }

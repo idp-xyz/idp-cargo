@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -14,7 +13,9 @@ import (
 // Export customs joined to tracking (V2.151; 验收标准_阶段7_报关与舱单.md 六 V2.150 7, 十三), read from CUS's queries at
 // every view and refresh, as the other contexts' facts are:
 //
-//   - CUSTOMS_ACCEPTED: the first acceptance that counts (verified, not disputed), at customs' time on it;
+//   - CUSTOMS_ACCEPTED: the first acceptance that counts (verified, not disputed), at customs' time on it; with none, the
+//     first release or clearance that counts, which customs gives only to a declaration it accepted (an exporter's case
+//     is released on customs' document alone: the review of V2.151, M3);
 //   - CUSTOMS_RELEASED: the shipment's release evidence in force, at the latest customs' time of the receipts it rests
 //     on, recorded when it was issued; revoked, the step is pending again;
 //   - the cases (the house's scope, the documents staff's): CUSTOMS_HOLD (HIGH) while a filing is held, one key per
@@ -22,7 +23,7 @@ import (
 //     declaration whose hand-over customs rejected, until customs answers the declaration filed again. An exporter's
 //     case raises no rejection case: the customer files it, and the cut-off check still watches its release.
 //
-// The customs steps apply only to a shipment whose orders say who files its export declaration (shipment's customs).
+// The customs steps apply only to a shipment whose orders say who files its export declaration, or that has a case.
 
 // customsRead is what CUS holds of a shipment's export customs: nothing when it has no case.
 type customsRead struct {
@@ -37,13 +38,11 @@ type customsRead struct {
 // customsOf reads a shipment's case (not cancelled), its receipts and release evidence, and its declarations.
 func (s *EVTSources) customsOf(ctx context.Context, tenant, shipment string) (customsRead, error) {
 	out := customsRead{shipment: shipment}
-	c, err := s.cus.FindCustomsCaseOfShipment(ctx, cusapi.FindCustomsCaseOfShipment{TenantID: tenant, ShipmentID: shipment})
-	if errors.Is(err, cusapi.ErrNotFound) {
-		return out, nil
-	}
-	if err != nil {
+	cases, err := s.cus.ListCustomsCasesOfShipments(ctx, cusapi.ListCustomsCasesOfShipments{TenantID: tenant, ShipmentIDs: []string{shipment}})
+	if err != nil || len(cases) == 0 {
 		return out, err
 	}
+	c := cases[0]
 	out.caseID = c.CaseID
 	rec, err := s.cus.ListCustomsReceipts(ctx, cusapi.ListCustomsReceipts{TenantID: tenant, CaseID: c.CaseID})
 	if err != nil {
@@ -67,15 +66,22 @@ func (c customsRead) receipt(id string) (cusapi.CustomsReceipt, bool) {
 // facts are the shipment's customs steps.
 func (c customsRead) facts() []evtapi.Fact {
 	var out []evtapi.Fact
-	var first *cusapi.CustomsReceipt
-	for i, r := range c.receipts {
-		if r.Kind == cusapi.ReceiptAccepted && r.Status == cusapi.ReceiptStatusVerified && (first == nil || r.CustomsAt.Before(first.CustomsAt)) {
-			first = &c.receipts[i]
+	pick := func(kinds ...string) *cusapi.CustomsReceipt {
+		var f *cusapi.CustomsReceipt
+		for i, r := range c.receipts {
+			if slices.Contains(kinds, r.Kind) && r.Status == cusapi.ReceiptStatusVerified && (f == nil || r.CustomsAt.Before(f.CustomsAt)) {
+				f = &c.receipts[i]
+			}
 		}
+		return f
+	}
+	first := pick(cusapi.ReceiptAccepted)
+	if first == nil {
+		first = pick(cusapi.ReceiptReleased, cusapi.ReceiptCleared)
 	}
 	if first != nil {
 		out = append(out, evtapi.Fact{Code: evtapi.CustomsAccepted, Classifier: evtapi.Actual, At: first.CustomsAt.UTC(), Source: sourceCUS,
-			Reference: fmt.Sprintf("receipt %s, declaration %s", first.ReceiptID, first.DeclarationNo), RecordedAt: first.ReceivedAt.UTC()})
+			Reference: fmt.Sprintf("receipt %s (%s), declaration %s", first.ReceiptID, first.Kind, first.DeclarationNo), RecordedAt: first.ReceivedAt.UTC()})
 	}
 	if c.release.Status == cusapi.ReleaseReleased && len(c.release.Versions) > 0 {
 		v := c.release.Versions[len(c.release.Versions)-1]

@@ -223,6 +223,11 @@ func (w *Walk) customsDeclaration() {
 	held := holdCases()
 	w.check("跟踪：查验是 H01 的异常“查验或扣货”，高，单证处理", len(held) == 1 && dig(held[0], "severity") == "HIGH" && dig(held[0], "role") == "docs" &&
 		dig(held[0], "status") == "PENDING", "%v", held)
+	if len(held) == 1 {
+		id := fmt.Sprint(dig(held[0], "case_id"))
+		w.post(docs, "/v1/exception-cases/"+id+"/take", "GET /v1/exception-cases/"+id, M{"occurred_at": now()})
+		w.check("单证员接手这个异常", w.get(docs, "/v1/exception-cases/"+id)["status"] == "IN_PROGRESS", "%v", w.get(docs, "/v1/exception-cases/"+id))
+	}
 	w.post(docs, cc+"/receipts", "", receipt("REC-H01-4", "RELEASED", 4))
 	w.post(dan, rec+"REC-H01-4/verification", "GET "+rec+"REC-H01-4", M{"occurred_at": now()})
 	release = w.get(docs, "/v1/shipments/SH-H01/customs-release")
@@ -235,6 +240,10 @@ func (w *Walk) customsDeclaration() {
 		len(held) == 1 && dig(held[0], "status") == "RESOLVED" && dig(h01["CUSTOMS_ACCEPTED"], "status") == "ACHIEVED" &&
 			dig(h01["CUSTOMS_RELEASED"], "status") == "ACHIEVED" && dig(h02["CUSTOMS_RELEASED"], "status") == "NOT_APPLICABLE",
 		"%v; H01 %v %v; H02 %v", held, h01["CUSTOMS_ACCEPTED"], h01["CUSTOMS_RELEASED"], h02["CUSTOMS_RELEASED"])
+	// the review of V2.151, M2: a case opened with its filer named, the order recording none, makes the steps apply
+	w.post(docs, "/v1/customs-cases", "", M{"case_id": "CC-H02", "shipment_id": "SH-H02", "filer": "EXPORTER", "occurred_at": now()})
+	_, h02 = w.milestones(ops, "/v1/shipments/SH-H02/milestones")
+	w.check("H02 的订单没写谁来报，但开了报关案（写明客户自己报）：报关两步适用，未完成", dig(h02["CUSTOMS_RELEASED"], "status") == "PENDING", "%v", h02["CUSTOMS_RELEASED"])
 
 	w.say("退单：交接作废、放行收回，开“报关退单”异常；改版重交、海关受理后自动结束")
 	rejection := receipt("REC-H01-5", "REJECTED", 5)

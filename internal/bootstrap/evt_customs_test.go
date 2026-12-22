@@ -106,3 +106,17 @@ func TestCustomsReleaseCutOff(t *testing.T) {
 		t.Fatalf("no house files a declaration: %+v", got)
 	}
 }
+
+// The review of V2.151, M3: an exporter's case released on customs' document alone, with no acceptance recorded, has
+// customs' acceptance from the release.
+func TestCustomsAcceptedFromTheRelease(t *testing.T) {
+	c := customsRead{shipment: "SH-2", caseID: "CC-2", receipts: []cusapi.CustomsReceipt{
+		{ReceiptID: "R-1", Kind: cusapi.ReceiptReleased, Status: cusapi.ReceiptStatusVerified, CustomsAt: evtHour(3), ReceivedAt: evtHour(4)},
+		{ReceiptID: "R-2", Kind: cusapi.ReceiptCleared, Status: cusapi.ReceiptStatusVerified, CustomsAt: evtHour(2), ReceivedAt: evtHour(4)}},
+		release: cusapi.CustomsRelease{Status: cusapi.ReleaseReleased, Versions: []cusapi.ReleaseVersion{{Version: 1, ReceiptIDs: []string{"R-1"}, IssuedAt: evtHour(4)}}}}
+	facts := c.facts()
+	if len(facts) != 2 || facts[0].Code != evtapi.CustomsAccepted || !facts[0].At.Equal(evtHour(2)) || !strings.Contains(facts[0].Reference, "CLEARED") ||
+		facts[1].Code != evtapi.CustomsReleased {
+		t.Fatalf("accepted from the first release or clearance: %+v", facts)
+	}
+}
