@@ -202,7 +202,7 @@ func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipme
 		checks = nil
 	}
 	more, err := manifests.triggers(checks, at, func(m cusapi.HouseManifest) (time.Time, string, error) {
-		return manifestLimit(ctx, x.sources.phy, x.sources.book, tenant, shipment, manifestMode(m), cfg)
+		return manifestLimit(ctx, x.sources.phy, x.sources.book, tenant, shipment, manifestMode(m), cfg, 0)
 	})
 	if err != nil {
 		return evtapi.Reconciled{}, err

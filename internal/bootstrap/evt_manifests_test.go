@@ -11,6 +11,8 @@ import (
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 )
 
+func changed(s evtapi.EvtSetting, id string) evtapi.EvtSetting { s.ChangeID = id; return s }
+
 func setting(value string, minutes int64) evtapi.EvtSetting {
 	s := evtapi.EvtSetting{Value: value}
 	if minutes > 0 {
@@ -114,6 +116,22 @@ func TestHouseManifestTriggers(t *testing.T) {
 	if got, _ = r.triggers(ahead, at(11), none); len(got) != 0 {
 		t.Fatalf("no limit: %+v", got)
 	}
+	// handed over: the limit its first hand-over recorded, not the one counted now (十八 1; the review of V2.153, L1)
+	sent := fresh
+	sent.HandOvers = []cusapi.ManifestHandOver{{SubmissionID: "S-B", Status: cusapi.SubmissionBlocked, DeadlineAt: at(20)},
+		{SubmissionID: "S-1", Status: cusapi.SubmissionSent, DeadlineAt: at(10), DeadlineSource: "booking B-1 line 1 leg 1 ETD"}}
+	r.manifests = []cusapi.HouseManifest{sent}
+	later := func(cusapi.HouseManifest) (time.Time, string, error) { return at(30), "the house's limit now", nil }
+	if got, _ = r.triggers(ahead, at(10), later); len(got) != 1 || !got[0].Active || got[0].Severity != evtapi.SeverityHigh ||
+		!strings.Contains(got[0].Why, "recorded with hand-over S-1") {
+		t.Fatalf("the recorded limit: %+v", got)
+	}
+	// its house gone, a deletion drafted: deleted, not filed: no time limit case (the review of V2.153, M1)
+	sent.Versions = []cusapi.ManifestVersion{{Version: 1, Purpose: cusapi.ManifestPurposeFile}, {Version: 2, Purpose: cusapi.ManifestPurposeDelete}}
+	r.manifests = []cusapi.HouseManifest{sent}
+	if got, _ = r.triggers(ahead, at(10), later); len(got) != 0 {
+		t.Fatalf("a deletion drafted: %+v", got)
+	}
 	fresh.Receipts = []cusapi.CustomsReceipt{{ReceiptID: "R-9", Kind: cusapi.ManifestReceiptAccepted, Status: cusapi.ReceiptStatusVerified, CustomsAt: at(11)}}
 	r.manifests = []cusapi.HouseManifest{fresh}
 	if got, _ = r.triggers(ahead, at(12), due); len(got) != 1 || got[0].Active || !strings.Contains(got[0].Resolution, "R-9") {
@@ -134,10 +152,11 @@ func TestAirManifestLimit(t *testing.T) {
 	}{
 		{"not set", evtSettings{}, time.Time{}},
 		{"none", evtSettings{evtapi.SettingHouseManifestAirLimit: setting(evtapi.SettingNotChecked, 0)}, time.Time{}},
-		{"four hours before", evtSettings{evtapi.SettingHouseManifestAirLimit: setting(evtapi.SettingAhead, 240)}, etd.Add(-4 * time.Hour)},
+		{"four hours before", evtSettings{evtapi.SettingHouseManifestAirLimit: changed(setting(evtapi.SettingAhead, 240), "C-AIR")}, etd.Add(-4 * time.Hour)},
 	} {
-		got, source, err := manifestLimit(ctx, r, r, "T", "SH-1", "AIR", c.cfg)
-		if err != nil || !got.Equal(c.want) || (!c.want.IsZero() && !strings.Contains(source, "booking B-2 line 1 leg 1 ETD") && !strings.Contains(source, "not verified")) {
+		got, source, err := manifestLimit(ctx, r, r, "T", "SH-1", "AIR", c.cfg, 7)
+		if err != nil || !got.Equal(c.want) || (!c.want.IsZero() && (!strings.Contains(source, "booking B-2 line 1 leg 1 ETD") || !strings.Contains(source, "not verified") ||
+			!strings.Contains(source, "change C-AIR, settings version 7"))) {
 			t.Errorf("%s: %v %q %v", c.name, got, source, err)
 		}
 	}

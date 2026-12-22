@@ -177,6 +177,7 @@ func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mod
 		return time.Time{}, "", nil
 	}
 	var air evtSettings
+	version := 0
 	if mode == "AIR" {
 		if s.manifests.settings == nil {
 			return time.Time{}, "", nil
@@ -185,12 +186,12 @@ func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mod
 		if err != nil {
 			return time.Time{}, "", err
 		}
-		air = evtSettings{}
+		air, version = evtSettings{}, got.Version
 		for _, it := range got.Items {
 			air[it.Key] = it
 		}
 	}
-	return manifestLimit(ctx, s.manifests.phy, s.manifests.book, tenant, shipment, mode, air)
+	return manifestLimit(ctx, s.manifests.phy, s.manifests.book, tenant, shipment, mode, air, version)
 }
 
 // manifestLimit is a house manifest's time limit, counted from the confirmed bookings allocated to the shipment's
@@ -200,7 +201,11 @@ func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mod
 //   - by sea, 24 hours (Order 172 article 21, a third party's copy, to be checked; the thirty-fourth decision 3);
 //   - by air, the tenant's evt.HouseManifestAirLimit (V2.153: not verified, none preset, the thirty-third decision 6);
 //     none while it is not set.
-func manifestLimit(ctx context.Context, phy CUSSourcesMembership, book CUSSourcesBookings, tenant, shipment, mode string, cfg evtSettings) (time.Time, string, error) {
+//
+// The air rule names the change that set the figure and, given (version > 0), the settings version in force (十六 5; the
+// review of V2.153, M2).
+func manifestLimit(ctx context.Context, phy CUSSourcesMembership, book CUSSourcesBookings, tenant, shipment, mode string, cfg evtSettings,
+	version int) (time.Time, string, error) {
 	var before time.Duration
 	var rule string
 	switch mode {
@@ -211,7 +216,12 @@ func manifestLimit(ctx context.Context, phy CUSSourcesMembership, book CUSSource
 		if value != evtapi.SettingAhead || minutes <= 0 {
 			return time.Time{}, "", nil
 		}
-		before, rule = minutes, fmt.Sprintf("less %d minutes (the tenant's %s, not verified)", int64(minutes/time.Minute), evtapi.SettingHouseManifestAirLimit)
+		set := "set by change " + cfg[evtapi.SettingHouseManifestAirLimit].ChangeID
+		if version > 0 {
+			set += fmt.Sprintf(", settings version %d", version)
+		}
+		before, rule = minutes, fmt.Sprintf("less %d minutes (the tenant's %s, %s, not verified)", int64(minutes/time.Minute),
+			evtapi.SettingHouseManifestAirLimit, set)
 	default:
 		return time.Time{}, "", nil
 	}

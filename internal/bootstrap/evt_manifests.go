@@ -18,9 +18,10 @@ import (
 //     deleted it, the step waits for the next manifest's acceptance.
 //   - the cases (the house's scope, the documents staff's), of an L1 manifest not ended (one we hand over):
 //     MANIFEST_RETURNED (MEDIUM) of a hand-over customs returned, until customs answers one handed over after it;
-//     MANIFEST_DEADLINE, while customs never accepted it, from its time limit less the lead of evt.LeadHouseManifest
-//     (MEDIUM; HIGH once the limit passed): the limit counted at the refresh (manifestLimit), by air only once the tenant
-//     set evt.HouseManifestAirLimit. A change after the limit is the change application's (V2.152), not a case.
+//     MANIFEST_DEADLINE, while customs never accepted it and no deletion of it is drafted, from its time limit less the
+//     lead of evt.LeadHouseManifest (MEDIUM; HIGH once the limit passed): the limit its first hand-over recorded (as CUS's
+//     art. 31 rule, 十八 1; the review of V2.153, L1), else counted at the refresh (manifestLimit), by air only once the
+//     tenant set evt.HouseManifestAirLimit. A change after the limit is the change application's (V2.152), not a case.
 
 // manifestRead is what CUS holds of a shipment's house manifests.
 type manifestRead struct {
@@ -116,16 +117,20 @@ func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]
 			}
 			out = append(out, t)
 		}
-		if cfg == nil {
+		deleting := slices.ContainsFunc(m.Versions, func(v cusapi.ManifestVersion) bool { return v.Purpose == cusapi.ManifestPurposeDelete })
+		if cfg == nil || deleting { // a manifest whose house is gone is deleted, not filed (the review of V2.153, M1)
 			continue
 		}
 		value, lead := cfg.minutes(evtapi.SettingLeadHouseManifest)
 		if value != evtapi.SettingAhead && value != evtapi.SettingWhenMissed {
 			continue
 		}
-		due, source, err := limit(m)
-		if err != nil {
-			return nil, err
+		due, source := recordedLimit(m)
+		if due.IsZero() {
+			var err error
+			if due, source, err = limit(m); err != nil {
+				return nil, err
+			}
 		}
 		if due.IsZero() {
 			continue
@@ -150,6 +155,17 @@ func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// recordedLimit is the time limit a house manifest's first hand-over recorded (neither blocked nor failed), as CUS
+// judges a late change by it (十八 1); zero with none.
+func recordedLimit(m cusapi.HouseManifest) (time.Time, string) {
+	for _, h := range m.HandOvers {
+		if h.Status != cusapi.SubmissionBlocked && h.Status != cusapi.SubmissionFailed && !h.DeadlineAt.IsZero() {
+			return h.DeadlineAt.UTC(), fmt.Sprintf("recorded with hand-over %s: %s", h.SubmissionID, h.DeadlineSource)
+		}
+	}
+	return time.Time{}, ""
 }
 
 // manifestMode is a house manifest's transport mode, as its first version's data states it.
