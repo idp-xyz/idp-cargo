@@ -200,3 +200,39 @@ func (w *Workbench) releaseToDos(r *reading, q ListToDos, scope []string, add fu
 			Why:   fmt.Sprintf("release case %s of %s is authorized and its conditions changed: %s", c.CaseID, c.DocumentID, strings.Join(problems, "; "))})
 	}
 }
+
+// ToDoScreeningHold is the compliance staff's to-do of a screening case held or waiting for its review (V2.155,
+// 二十一 5): released, reviewed or its hit confirmed by them.
+const ToDoScreeningHold = "SCREENING_HOLD"
+
+// WorkbenchScreening is CUS's read of the screening holds (V2.155), when the CUS the workbench reads has it.
+type WorkbenchScreening interface {
+	ListScreeningHolds(context.Context, cusapi.ListScreeningHolds) ([]cusapi.ScreeningCase, error)
+}
+
+// screeningToDos adds a to-do for each case held or waiting for its review (a confirmed hit stays on the list of holds,
+// not in the to-dos: it is decided). Only the tenant-wide list has them: a hold is the party's, not a shipment's.
+func (w *Workbench) screeningToDos(r *reading, q ListToDos, scope []string, add func(ToDo)) {
+	cus, ok := w.cus.(WorkbenchScreening)
+	if !ok || scope != nil {
+		return
+	}
+	const limit = 200
+	rows, err := cus.ListScreeningHolds(r.ctx, cusapi.ListScreeningHolds{TenantID: q.TenantID, Limit: limit})
+	if err != nil {
+		r.failed("CUS", err)
+		return
+	}
+	r.limit("CUS screening holds", len(rows), limit)
+	for _, c := range rows {
+		if c.Status != cusapi.ScreeningHeld && c.Status != cusapi.ScreeningPendingReview {
+			continue
+		}
+		what := "held by a list"
+		if c.Status == cusapi.ScreeningPendingReview {
+			what = "released, waiting for another compliance person's review of a HIGH match"
+		}
+		add(ToDo{Module: "CUS", Kind: ToDoScreeningHold, Role: RoleCompliance, Subject: c.CaseID, Where: "GET /v1/screening-cases/" + c.CaseID,
+			Why: fmt.Sprintf("screening case %s (%s %s): %s", c.CaseID, strings.ToLower(c.SubjectKind), c.SubjectID, what)})
+	}
+}

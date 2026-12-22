@@ -36,6 +36,10 @@ import (
 //     their entrustments and documents ("cus:*"); the warehouse and the finance staff read them ("cus:Read"). Which
 //     brokers a legal entity's data may go to, its filing capability, is the administrator's ("cus:ManageFilingCapability",
 //     by name only).
+//   - Screening (since V2.155, the owner's thirty-fifth decision 4): the compliance staff alone import and verify the
+//     lists, release a hold, review a release and confirm a hit ("cus:ImportScreeningList", "cus:VerifyScreeningList",
+//     "cus:ReleaseScreeningHold", "cus:ReviewScreeningRelease", "cus:ConfirmScreeningHit", by name only), and read
+//     what they decide on.
 //   - The airline ULD data (since V2.119): the operator and the supervisor propose a version of an airline's figures,
 //     the supervisor and the administrator verify or reject it, never the one who proposed it.
 var Roles = map[string][]string{
@@ -58,6 +62,8 @@ var Roles = map[string][]string{
 		"org:ReadPartyContacts", "com:Read", "com:ReadContactAccessLog", "com:EraseOrderContacts", "com:ReadRestrictedOrderContacts", "doc:Read", "doc:ReadProvisionRecords"},
 	"admin": {"org:*", "org:ConfirmOnboarding", "fin:ApproveSettings", "sea:ApproveSettings", "phy:ApproveSettings", "phy:Read", "com:Read", "com:SetOrderPolicy",
 		"evt:ApproveSettings", "evt:Read", "cus:ManageFilingCapability", "cus:Read"},
+	"compliance": {"org:Read", "com:Read", "ful:Read", "doc:Read", "cus:Read", "cus:ScreenSubjects", "cus:ImportScreeningList", "cus:VerifyScreeningList",
+		"cus:ReleaseScreeningHold", "cus:ReviewScreeningRelease", "cus:ConfirmScreeningHit"},
 	"consultant": {"org:Read", "org:ReadOnboarding", "org:ProposeOnboarding", "fin:ConfigureSettings", "sea:ConfigureSettings", "phy:ConfigureSettings", "phy:Read"},
 }
 
