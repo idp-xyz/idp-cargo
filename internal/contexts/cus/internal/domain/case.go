@@ -137,6 +137,7 @@ type Event struct {
 	// screening's events (V2.155) name the list or the case only, never a name or an identifier (二十一 6)
 	ScreeningListID string
 	ScreeningCaseID string
+	ScreeningGate   bool // the screening gate's (V2.156): Version is the gate's version
 }
 
 // CapabilityEvent is the event of a capability version.

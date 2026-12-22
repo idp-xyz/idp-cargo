@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -322,4 +323,95 @@ type ScreeningSources interface {
 	// TradingParties answers the ids of the parties in force with a trading role (shipper, consignee, customer, notify,
 	// overseas agent), a page at a time from after.
 	TradingParties(ctx context.Context, tenantID, after string, limit int) (ids []string, next string, err error)
+}
+
+// The screening gate (V2.156; 验收标准_阶段7_报关与舱单.md 二十三; the owner's thirty-sixth decision).
+const (
+	// ActionManageScreeningGate enables or disables a tenant's gate: by name only (the compliance staff).
+	ActionManageScreeningGate = "ManageScreeningGate"
+	ScreeningGateSet          = "ScreeningGateSet.v1"
+	// NotScreened is a subject's status when it was never screened: held while the gate is enabled.
+	NotScreened = "NOT_SCREENED"
+)
+
+// SetScreeningGate enables the tenant's gate, or disables it with its reason, by a compliance person.
+type SetScreeningGate struct {
+	CommandID  string
+	TenantID   string
+	ActorID    string
+	Enabled    bool
+	Reason     string `json:",omitzero"`
+	OccurredAt time.Time
+}
+
+// GetScreeningGate reads the tenant's gate: enabled or not, its versions.
+type GetScreeningGate struct {
+	TenantID string
+}
+
+// ScreeningGateVersion is a version of the gate.
+type ScreeningGateVersion struct {
+	Version int
+	Enabled bool
+	Reason  string `json:",omitzero"`
+	By      string
+	At      time.Time
+}
+
+// ScreeningGate is the tenant's gate; no version: not enabled.
+type ScreeningGate struct {
+	Enabled  bool
+	Versions []ScreeningGateVersion
+}
+
+// GetScreeningClearance answers whether the gate lets a shipment's work go on (the platform's, for DOC and for CUS's
+// own hand-overs): the trading parties and the addresses entered on the orders given, and the parties given (a release's
+// agent), each judged as it stands.
+type GetScreeningClearance struct {
+	TenantID string
+	OrderIDs []string
+	PartyIDs []string
+	At       time.Time
+}
+
+// ScreeningBlock is a subject the gate blocks: which party or order address, its case ("" never screened), its status.
+type ScreeningBlock struct {
+	SubjectKind string
+	SubjectID   string
+	CaseID      string `json:",omitzero"`
+	Status      string
+	Why         string
+}
+
+// ScreeningClearance answers a clearance: the gate not enabled lets everything go; enabled, Blocked names what blocks.
+type ScreeningClearance struct {
+	Enabled bool
+	Blocked []ScreeningBlock
+}
+
+// Clear reports whether nothing is blocked.
+func (c ScreeningClearance) Clear() bool { return !c.Enabled || len(c.Blocked) == 0 }
+
+// Why describes what blocks, for a refusal.
+func (c ScreeningClearance) Why() string {
+	var out []string
+	for _, b := range c.Blocked {
+		out = append(out, b.Why)
+	}
+	return strings.Join(out, "; ")
+}
+
+type ScreeningGateCommands interface {
+	SetScreeningGate(ctx context.Context, cmd SetScreeningGate) (ScreeningResult, error)
+}
+
+type ScreeningGateQueries interface {
+	GetScreeningGate(ctx context.Context, q GetScreeningGate) (ScreeningGate, error)
+	GetScreeningClearance(ctx context.Context, q GetScreeningClearance) (ScreeningClearance, error)
+}
+
+// ScreeningOrderParties is the platform's answer of an order's trading parties (V2.156): the ORG parties the order names
+// as shipper, consignee, customer and notify party.
+type ScreeningOrderParties interface {
+	OrderPartiesForScreening(ctx context.Context, tenantID, orderID string) ([]string, error)
 }

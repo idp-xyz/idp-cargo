@@ -320,6 +320,11 @@ func (d Deps) Issue(ctx context.Context, c Command, overrideReason string, amend
 		if gate.Orders, err = d.orders(ctx, c.Scope, latest); err != nil {
 			return err
 		}
+		// CUS's screening gate (V2.156, the thirty-sixth decision 2): a house document is not issued while a party of its
+		// orders is held
+		if err = d.screened(ctx, c.Scope.TenantID, orderIDs(latest), nil, c.OccurredAt, "the house document is not issued"); err != nil {
+			return err
+		}
 		var debtors []string
 		for _, o := range gate.Orders {
 			if o.Customer != "" && !slices.Contains(debtors, o.Customer) {

@@ -157,6 +157,13 @@ func (d Deps) PrepareDispatch(ctx context.Context, c Command, in DispatchInput) 
 	if !ok {
 		return Receipt{}, fmt.Errorf("%w: %s", doc.ErrNoTemplate, v.Doc.Kind)
 	}
+	// CUS's screening gate (V2.156, the thirty-sixth decision 2): a house document is not sent while a party of its
+	// orders is held
+	if m.State().Kind.House() {
+		if err = d.screened(ctx, c.Scope.TenantID, orderIDs(v), nil, c.OccurredAt, "the house document is not sent"); err != nil {
+			return Receipt{}, err
+		}
+	}
 	country, err := d.Directory.Country(ctx, c.Scope.TenantID, in.Recipient)
 	if err != nil {
 		return Receipt{}, err

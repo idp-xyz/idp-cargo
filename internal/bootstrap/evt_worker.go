@@ -360,6 +360,9 @@ func (w *CaseWorker) screen(ctx context.Context, e eventing.Envelope) {
 	case e.Source == cusapi.Source && e.Type == cusapi.ScreeningListVersionVerified:
 		_, err = w.screens.RescreenAll(scope, cusapi.RescreenAll{CommandID: id, TenantID: e.Scope, ActorID: WorkerActor,
 			Reason: "a list's new version made active", Limit: rescreenOnEvent, OccurredAt: at})
+	case e.Source == cusapi.Source && e.Type == cusapi.ScreeningGateSet: // V2.156, the thirty-sixth decision 1
+		_, err = w.screens.RescreenAll(scope, cusapi.RescreenAll{CommandID: id, TenantID: e.Scope, ActorID: WorkerActor,
+			Reason: "the screening gate set", Limit: rescreenOnEvent, OccurredAt: at})
 	default:
 		return
 	}

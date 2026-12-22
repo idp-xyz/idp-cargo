@@ -39,9 +39,41 @@ type ReleaseCustoms interface {
 	CustomsRelease(ctx context.Context, tenant, shipment string, at time.Time) (result, basis string, err error)
 }
 
-// ReleaseScreening answers the screening condition of a house document's parties (V2.156); none: NOT_ENABLED.
-type ReleaseScreening interface {
-	ScreeningRelease(ctx context.Context, tenant doc.TenantID, document doc.DocumentID, at time.Time) (result, basis string, err error)
+// ScreeningGate is CUS's screening gate (V2.156; 验收标准_阶段7_报关与舱单.md 二十三): whether the orders' trading
+// parties and the addresses entered on them, and the parties given, let the work go on. Not enabled lets everything go;
+// enabled, Blocked describes each party or address that blocks and its case.
+type ScreeningGate interface {
+	Clearance(ctx context.Context, tenant doc.TenantID, orders, parties []string, at time.Time) (ScreeningClearance, error)
+}
+
+// ScreeningClearance is the gate's answer.
+type ScreeningClearance struct {
+	Enabled bool
+	Blocked []string
+}
+
+// screened refuses what the gate blocks (ErrScreeningHeld, naming what blocks); no gate wired lets everything go.
+func (d Deps) screened(ctx context.Context, tenant doc.TenantID, orders, parties []string, at time.Time, what string) error {
+	if d.Screening == nil {
+		return nil
+	}
+	c, err := d.Screening.Clearance(ctx, tenant, orders, parties, at)
+	if err != nil {
+		return err
+	}
+	if c.Enabled && len(c.Blocked) > 0 {
+		return fmt.Errorf("%w: %s: %s", doc.ErrScreeningHeld, what, strings.Join(c.Blocked, "; "))
+	}
+	return nil
+}
+
+// orderIDs are the orders a document's version names.
+func orderIDs(v doc.Version) []string {
+	var out []string
+	for _, o := range v.Doc.Orders {
+		out = append(out, o.OrderID)
+	}
+	return out
 }
 
 // ReleaseRendering is what the instruction and the notice print: the case, the authorization, the house document's
@@ -163,15 +195,20 @@ func (d Deps) releaseCheck(ctx context.Context, s Scope, m *doc.Document, v doc.
 			add(doc.ConditionCredit, doc.ResultUnknown, "FIN has no credit decision for "+strings.Join(debtors, ", ")+"; an override with its reason is needed")
 		}
 	}
-	// screening: not enabled until V2.156
-	if d.Screening == nil {
-		add(doc.ConditionScreening, doc.ResultNotEnabled, "screening is not enabled (V2.155, V2.156)")
-	} else {
-		result, basis, err := d.Screening.ScreeningRelease(ctx, s.TenantID, st.DocumentID, at)
-		if err != nil {
+	// screening: CUS's gate for the orders' trading parties and the addresses entered on them (V2.156, 二十三 3)
+	var clearance ScreeningClearance
+	if d.Screening != nil {
+		if clearance, err = d.Screening.Clearance(ctx, s.TenantID, orderIDs(v), nil, at); err != nil {
 			return doc.ReleaseCheck{}, err
 		}
-		add(doc.ConditionScreening, result, basis)
+	}
+	switch {
+	case !clearance.Enabled:
+		add(doc.ConditionScreening, doc.ResultNotEnabled, "the tenant's screening gate is not enabled")
+	case len(clearance.Blocked) > 0:
+		add(doc.ConditionScreening, doc.ResultFailed, "held by screening: "+strings.Join(clearance.Blocked, "; "))
+	default:
+		add(doc.ConditionScreening, doc.ResultPassed, "screening: the orders' parties and addresses are clear")
 	}
 	return check, nil
 }
@@ -346,6 +383,10 @@ func (d Deps) AuthorizeRelease(ctx context.Context, c Command, in ReleaseAuthori
 		check = got
 		st := r.State()
 		if _, err = d.Directory.Agent(ctx, c.Scope.TenantID, in.AgentPartyID, st.LegalEntityID, c.OccurredAt); err != nil {
+			return err
+		}
+		// the agent screened too (the thirty-sixth decision 2)
+		if err = d.screened(ctx, c.Scope.TenantID, nil, []string{in.AgentPartyID}, c.OccurredAt, "the release is not authorized to agent "+in.AgentPartyID); err != nil {
 			return err
 		}
 		releaseTo = strings.TrimSpace(in.ReleaseTo)

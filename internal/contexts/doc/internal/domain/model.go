@@ -30,7 +30,10 @@ var (
 	ErrNotLocked         = errors.New("doc: DOC_PARTIES_NOT_LOCKED: COM does not report the order's parties locked for the document (C12)")
 	ErrCreditHold        = errors.New("doc: DOC_CREDIT_HOLD: FIN holds the ordering party's credit (C7)")
 	ErrCreditUndecided   = errors.New("doc: DOC_CREDIT_UNDECIDED: FIN has no credit decision; issuing needs a credit override with a reason (C7, OD-3)")
-	ErrIssuanceBlocked   = errors.New("doc: DOC_ISSUANCE_BLOCKED: the legal entity holds no issuance authority in force for the kind, place and airline (OD-10)")
+	// ErrScreeningHeld refuses what CUS's screening gate blocks (V2.156): the house documents' issue and sending, a
+	// release's authorization; naming the party or address and its case.
+	ErrScreeningHeld   = errors.New("doc: DOC_SCREENING_HELD: a party of the house document's orders is held by screening")
+	ErrIssuanceBlocked = errors.New("doc: DOC_ISSUANCE_BLOCKED: the legal entity holds no issuance authority in force for the kind, place and airline (OD-10)")
 	// ErrDateChangeUnanswered (V2.110, the owner's decision of 2026-11-26): the house departs outside the window the
 	// customer agreed to, and its bill is not issued until the customer's answer is recorded.
 	ErrDateChangeUnanswered = errors.New("doc: DOC_DATE_CHANGE_UNANSWERED: the house departs outside the window the customer agreed to; record the customer's answer in FUL, refresh the house and finalize the movement again, then refresh the draft")

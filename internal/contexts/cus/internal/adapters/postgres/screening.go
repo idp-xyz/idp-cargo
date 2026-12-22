@@ -526,3 +526,42 @@ func (s ScreeningStore) writeCase(ctx context.Context, q bentopg.Executor, c *cu
 	}
 	return nil
 }
+
+// The screening gate (V2.156).
+var _ app.ScreeningGateStore = ScreeningStore{}
+
+func (s ScreeningStore) Gate(ctx context.Context, tenant string) ([]cus.GateVersion, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT version, enabled, coalesce(reason,''), set_by, set_at, entered_at FROM cargo_cus.screening_gate WHERE tenant_id=$1
+        ORDER BY version`, tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []cus.GateVersion
+	for rows.Next() {
+		v := cus.GateVersion{TenantID: tenant}
+		if err = rows.Scan(&v.Version, &v.Enabled, &v.Reason, &v.By, &v.At, &v.EnteredAt); err != nil {
+			return nil, err
+		}
+		v.At, v.EnteredAt = v.At.UTC(), v.EnteredAt.UTC()
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+func (s ScreeningStore) InsertGate(ctx context.Context, v cus.GateVersion) error {
+	q, err := s.DB.RequireExecutor(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `INSERT INTO cargo_cus.screening_gate (tenant_id,version,enabled,reason,set_by,set_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+		v.TenantID, v.Version, v.Enabled, null(v.Reason), v.By, v.At, v.EnteredAt)
+	if err != nil {
+		return Classify(err)
+	}
+	return nil
+}

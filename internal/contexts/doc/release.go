@@ -23,6 +23,23 @@ func (m *Module) WithReleaseSources(s api.ReleaseSources) *Module {
 	return m
 }
 
+// WithScreeningGate gives DOC CUS's screening gate (V2.156): set once CUS is built.
+func (m *Module) WithScreeningGate(s api.ScreeningGateSource) *Module {
+	m.screening = s
+	return m
+}
+
+// screeningGate is the platform's screening gate; none lets everything go.
+type screeningGate struct{ s api.ScreeningGateSource }
+
+func (g screeningGate) Clearance(ctx context.Context, tenant domain.TenantID, orders, parties []string, at time.Time) (application.ScreeningClearance, error) {
+	if g.s == nil {
+		return application.ScreeningClearance{}, nil
+	}
+	enabled, blocked, err := g.s.ScreeningClearance(ctx, string(tenant), orders, parties, at)
+	return application.ScreeningClearance{Enabled: enabled, Blocked: blocked}, err
+}
+
 // releaseCustoms is the platform's customs answer; none answers UNKNOWN.
 type releaseCustoms struct{ s api.ReleaseSources }
 

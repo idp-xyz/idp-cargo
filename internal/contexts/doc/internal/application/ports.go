@@ -217,7 +217,7 @@ type Deps struct {
 	// the instruction's renderer
 	Releases        ReleaseStore
 	Customs         ReleaseCustoms
-	Screening       ReleaseScreening
+	Screening       ScreeningGate // V2.156
 	ReleaseRenderer ReleaseRenderer
 }
 
