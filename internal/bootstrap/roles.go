@@ -57,7 +57,8 @@ var Roles = map[string][]string{
 	"docs": {"org:Read", "org:ReadPartyContacts", "org:ReserveContactTransfers", "org:ReleaseContactTransfers", "org:RecordContactTransferOutcome", "sea:Read",
 		"com:Read", "com:ReadOrderContacts", "com:LockOrderParties", "com:ReleaseOrderPartyLock", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:*", "evt:Read",
 		"evt:TakeCaseOfDocs", "evt:AssignCaseOfDocs", "evt:NoteCaseOfDocs", "evt:CancelCaseOfDocs", "cus:*"},
-	"finance": {"org:Read", "rate:Read", "sea:Read", "com:Read", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:Read", "fin:*", "evt:Read", "cus:Read"},
+	"finance": {"org:Read", "rate:Read", "sea:Read", "com:Read", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:Read", "fin:*", "evt:Read", "cus:Read",
+		"evt:TakeCaseOfFinance", "evt:AssignCaseOfFinance", "evt:NoteCaseOfFinance"}, // V2.164: the cost disputes, never cancelled by hand
 	"finance-manager": {"org:Read", "rate:Read", "sea:Read", "com:Read", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:Read", "doc:OverrideCreditCheck", "fin:*", "evt:Read", "cus:Read",
 		"fin:ApproveOwnCostVariance", "fin:ReviewAfterTheFact", "fin:ReviewSettingsExceptions",
 		"fin:ChangeRevenueRecognition", "fin:ReopenFreightJob", // V2.162, by name

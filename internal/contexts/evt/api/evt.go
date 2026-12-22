@@ -79,6 +79,8 @@ const (
 	CustomsReleased = "CUSTOMS_RELEASED" // its release evidence is in force
 	// V2.153: documents, of a shipment: customs accepted its house manifest (the first acceptance that counts); CUS
 	HouseManifestAccepted = "HOUSE_MANIFEST_ACCEPTED"
+	// V2.164: finance, of a shipment: its freight jobs all closed; FIN
+	ChargesSettled = "CHARGES_SETTLED"
 )
 
 // Classifiers of a fact or evidence.
@@ -103,6 +105,7 @@ const (
 	LevelConsolidation = "CONSOLIDATION"
 	GroupTimeline      = "TIMELINE"
 	GroupDocuments     = "DOCUMENTS"
+	GroupFinance       = "FINANCE" // V2.164
 	Direct             = "DIRECT"
 	Inherited          = "INHERITED_FROM_CONSOLIDATION"
 )
@@ -293,7 +296,7 @@ type Evidence struct {
 type Milestone struct {
 	Code       string
 	Sequence   int
-	Group      string // GroupTimeline or GroupDocuments
+	Group      string // GroupTimeline, GroupDocuments or (V2.164) GroupFinance
 	Level      string // LevelShipment or LevelConsolidation
 	Status     string
 	Derivation string `json:",omitempty"` // of a shipment's entry: Direct or Inherited

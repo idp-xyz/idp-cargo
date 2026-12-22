@@ -70,6 +70,8 @@ func (d Deps) change(ctx context.Context, c caseCommand, event func(evt.Case, ti
 			return "", nil, fmt.Errorf("%w: %s", ErrUnknownCase, c.CaseID)
 		case int64(k.Revision()) != c.ExpectedRevision:
 			return "", nil, fmt.Errorf("%w: case %s is at revision %d, not %d", ErrCaseRevision, k.ID, k.Revision(), c.ExpectedRevision)
+		case c.Type == "CancelCase" && k.Kind == evt.CaseCostDispute: // V2.164: FIN ends it
+			return "", nil, fmt.Errorf("%w: case %s is a %s", evt.ErrCasePlatformOnly, k.ID, k.Kind)
 		}
 		// a case's events are in the order they were recorded: a change dated before the case's last event (an automatic
 		// one recorded at the server's time, a person's clock a little behind) is dated at that event
@@ -349,6 +351,8 @@ func noLongerFound(kind, scopeKind, scopeID string) string {
 		return "the return no longer counts, or the house manifest is gone"
 	case evt.CaseManifestDeadline:
 		return "the house manifest is gone, or its time limit no longer applies"
+	case evt.CaseCostDispute: // V2.164
+		return "FIN recorded the dispute resolved, or the invoice cancelled"
 	}
 	return fmt.Sprintf("no longer found in %s %s", strings.ToLower(scopeKind), scopeID)
 }

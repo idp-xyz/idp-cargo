@@ -2,9 +2,11 @@ package fin
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/fin/internal/adapters/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/internal/application"
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/internal/domain"
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -221,6 +223,38 @@ func (m *Module) ListCreditorInvoices(ctx context.Context, q api.ListCreditorInv
 				}
 				out = append(out, creditorView(c, revisions[i], functional, paid))
 			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, classify(err)
+	}
+	return out, nil
+}
+
+// ListDisputedCreditorInvoices lists the creditor invoices DISPUTED with a match to a shipment's jobs or a
+// consolidation's pools (V2.164).
+func (m *Module) ListDisputedCreditorInvoices(ctx context.Context, q api.ListDisputedCreditorInvoices) ([]api.CreditorInvoice, error) {
+	if (q.ShipmentID == "") == (q.ConsolidationID == "") {
+		return nil, fmt.Errorf("%w: a shipment or a consolidation", api.ErrRejected)
+	}
+	d := m.deps(q.TenantID, "")
+	out := []api.CreditorInvoice{}
+	err := d.Reader(ctx, func(txCtx context.Context) error {
+		invoices, revisions, err := (postgres.CreditorStore{DB: m.db}).Disputed(txCtx, domain.TenantID(q.TenantID), q.ShipmentID, q.ConsolidationID)
+		if err != nil {
+			return err
+		}
+		for i, c := range invoices {
+			functional, err := m.functional(txCtx, d, q.TenantID, c.State().LegalEntityID)
+			if err != nil {
+				return err
+			}
+			paid, err := paidOf(txCtx, d, q.TenantID, c.State().InvoiceID)
+			if err != nil {
+				return err
+			}
+			out = append(out, creditorView(c, revisions[i], functional, paid))
 		}
 		return nil
 	})

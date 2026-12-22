@@ -79,6 +79,8 @@ type CaseWorker struct {
 	// V2.163: FIN's posting instructions and the ERP they are sent to
 	postings finapi.PostingInstructions
 	erp      ERP
+	// V2.164: FIN as a creditor invoice's events name the subjects whose cost dispute cases they bear on
+	fin caseWorkerFIN
 }
 
 type screener interface {
@@ -141,7 +143,8 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	w := &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus,
 		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}, transfers: c.org, dispatches: c.doc,
 		purge: &purgeSources{com: c.com, org: c.org, sea: c.sea, doc: c.doc, log: PurgeLog{DB: db}}, recognitions: c.fin,
-		postings: c.fin, erp: StubERP{}} // V2.163: the stub until the ERP is connected (十一 4)
+		postings: c.fin, erp: StubERP{}, // V2.163: the stub until the ERP is connected (十一 4)
+		fin: c.fin} // V2.164
 	// the subscriptions (V2.158): a context follows another's events
 	now := func() time.Time { return w.now() } // the worker's clock as it is set
 	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, now), subscribeHouseFacts(c.ful, c.air, c.sea, now), subscribeDraftRefresh(c.air, c.sea, c.doc, now),
@@ -222,6 +225,10 @@ func casesOf(e eventing.Envelope) (subjects []evtapi.WatchedSubject, booking str
 		if len(subjects) == 0 {
 			return nil, strings.TrimSpace(p.BookingID)
 		}
+	case finapi.Source: // V2.164: a job closed or reopened bears on its shipment's finance step
+		if e.Type == finapi.FreightJobClosed || e.Type == finapi.FreightJobReopened {
+			add(evtapi.SubjectShipment, p.ShipmentID)
+		}
 	case evtapi.Source:
 		if strings.HasPrefix(string(e.Type), "ExceptionCase") { // its own: no loop
 			return nil, ""
@@ -236,6 +243,16 @@ func casesOf(e eventing.Envelope) (subjects []evtapi.WatchedSubject, booking str
 
 // subjectsOf answers an event's subjects, reading a booking's consolidation when its payload names none.
 func (w *CaseWorker) subjectsOf(ctx context.Context, e eventing.Envelope) ([]evtapi.WatchedSubject, error) {
+	if e.Source == finapi.Source && slices.Contains(creditorEvents, string(e.Type)) { // V2.164: the invoice's shipments and consolidations
+		if w.fin == nil || subjectOf(e) == "" {
+			return nil, nil
+		}
+		subjects, err := creditorSubjects(ctx, w.fin, e.Scope, subjectOf(e))
+		if errors.Is(err, finapi.ErrNotFound) {
+			return nil, nil
+		}
+		return subjects, err
+	}
 	subjects, booking := casesOf(e)
 	if booking == "" {
 		return subjects, nil

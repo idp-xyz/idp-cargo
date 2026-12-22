@@ -52,6 +52,10 @@ func (e Entry) document() Entry {
 	e.Group = GroupDocuments
 	return e
 }
+func (e Entry) finance() Entry {
+	e.Group = GroupFinance
+	return e
+}
 
 var (
 	// AirExportConsol is the air export consolidation's template.
@@ -61,6 +65,7 @@ var (
 		load(Arrived), load(ReceivedFromFlight).entered(), ship(DestinationReleased).entered(), ship(ArrivalNotified).entered(),
 		ship(Collected).entered(), ship(OutForDelivery).entered().door(), ship(Delivered).entered().door(),
 		ship(HouseDocumentIssued).document(), ship(HouseManifestAccepted).document(), consol(MasterNumberAssigned).document(),
+		ship(ChargesSettled).finance(), // V2.164
 	}}
 	// OceanLCLExport is the ocean LCL export's template.
 	OceanLCLExport = Template{ID: TemplateOceanLCLExport, Mode: ModeSea, Entries: []Entry{
@@ -69,7 +74,7 @@ var (
 		load(LoadedOnBoard), load(Departed), load(Arrived), load(Devanned).entered(), ship(DestinationReleased).entered(),
 		ship(ArrivalNotified).entered(), ship(Collected).entered(), ship(OutForDelivery).entered().door(),
 		ship(Delivered).entered().door(), ship(HouseDocumentIssued).document(), ship(HouseManifestAccepted).document(),
-		consol(MasterNumberAssigned).document(),
+		consol(MasterNumberAssigned).document(), ship(ChargesSettled).finance(), // V2.164
 	}}
 )
 

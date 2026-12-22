@@ -189,6 +189,35 @@ func (s CreditorStore) List(ctx context.Context, tenant fin.TenantID, legalEntit
 	return out, revisions, rows.Err()
 }
 
+// Disputed lists the creditor invoices DISPUTED with a match to the cost sides of a shipment's jobs, or to the cost
+// lines of a consolidation's pools (V2.164: the cost dispute cases), in the order dated.
+func (s CreditorStore) Disputed(ctx context.Context, tenant fin.TenantID, shipment, consolidation string) ([]*fin.CreditorInvoice, []int64, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := q.Query(ctx, creditorSelect(`i.state='DISPUTED' AND EXISTS (SELECT 1 FROM cargo_fin.creditor_invoice_match m WHERE m.tenant_id=i.tenant_id
+        AND m.invoice_id=i.invoice_id AND (
+          m.target_kind='JOB_COST' AND m.job_id IN (SELECT j.job_id FROM cargo_fin.freight_job j WHERE j.tenant_id=i.tenant_id AND j.shipment_id=$2)
+          OR m.target_kind='POOL_COST' AND m.pool_id IN (SELECT p.pool_id FROM cargo_fin.consol_cost_pool p WHERE p.tenant_id=i.tenant_id
+            AND p.consolidation_id=$3)))
+      ORDER BY i.invoice_date, i.recorded_at, i.invoice_id`), string(tenant), shipment, consolidation)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var out []*fin.CreditorInvoice
+	var revisions []int64
+	for rows.Next() {
+		c, revision, err := scanCreditor(rows, tenant)
+		if err != nil {
+			return nil, nil, err
+		}
+		out, revisions = append(out, c), append(revisions, revision)
+	}
+	return out, revisions, rows.Err()
+}
+
 func (s CreditorStore) Insert(ctx context.Context, c *fin.CreditorInvoice) (int64, error) {
 	q, err := s.DB.RequireExecutor(ctx)
 	if err != nil {

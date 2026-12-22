@@ -446,4 +446,7 @@ type (
 		AwaitingApproval bool
 	}
 	ListOpenAccruals struct{ TenantID, LegalEntityID, CreditorPartyID string }
+	// ListDisputedCreditorInvoices (V2.164) lists the creditor invoices DISPUTED with a match to the cost sides of a
+	// shipment's jobs, or to the cost lines of a consolidation's pools (one of the two): the cost dispute cases.
+	ListDisputedCreditorInvoices struct{ TenantID, ShipmentID, ConsolidationID string }
 )

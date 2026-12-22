@@ -114,8 +114,8 @@ func TestACoLoadersConsolidation(t *testing.T) {
 			}
 		}
 	}
-	if len(ProjectConsolidation(OceanLCLExport, true, nil)) != 12 || len(ProjectShipment(OceanLCLExport, Of{}, nil, nil)) != 25 {
-		t.Error("the ocean template has 25 entries, 12 of them the consolidation's")
+	if len(ProjectConsolidation(OceanLCLExport, true, nil)) != 12 || len(ProjectShipment(OceanLCLExport, Of{}, nil, nil)) != 26 {
+		t.Error("the ocean template has 26 entries (CHARGES_SETTLED since V2.164), 12 of them the consolidation's")
 	}
 	// the tender to the co-loader's CFS and the co-loader's report, of a house on that tender
 	own := []Item{fact("PHY", HandedOver, 30).of(6, 6), fact("SEA", Departed, 60).of(6, 6)}
