@@ -30,7 +30,18 @@ const (
 	itemVisitEvent  = "SEA_CONTAINER_EVENT"  // SEA's RecordContainerEvent of the container's live visit
 	itemCarrierFact = "SEA_CARRIER_FACT"     // SEA's RecordOceanCarrierFact, of a container of its movement or of a master bill
 	itemAirEvidence = "PHY_CARRIER_EVIDENCE" // PHY's RecordCarrierLoadEvidence of the MAWB's closed execution
+	itemEVTEvidence = "EVT_EVIDENCE"         // EVT's RecordEvidence of the MAWB's consolidation (五之三 7: RCF)
 )
+
+// clean drops the control characters a carrier's text may carry (五之三 L1): PostgreSQL refuses NUL in text.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
 
 // inboundItem is one thing a message says.
 type inboundItem struct {
@@ -40,7 +51,8 @@ type inboundItem struct {
 	Invalid  string // why it is not read; the item waits for an operator
 
 	Container, Bill, AWB string
-	Kind                 string // SEA's event or fact kind, or PHY's fact
+	Kind                 string // SEA's event or fact kind, PHY's fact, or EVT's milestone
+	OriginOnly           bool   // a gate event converted only at the movement's port of loading (五之三 4)
 	Location             string // a UN/LOCODE
 	Vessel, Voyage       string
 	Flight               string
@@ -69,7 +81,8 @@ func parseInbound(format string, body []byte) ([]inboundItem, error) {
 			return nil, fmt.Errorf("the format %q", format)
 		}
 		for _, it := range items {
-			it.Summary = fmt.Sprintf("#%d %s", i+1, it.Summary)
+			it.Summary = clean(fmt.Sprintf("#%d %s", i+1, it.Summary))
+			it.Invalid, it.Recorded = clean(it.Invalid), clean(it.Recorded)
 			out = append(out, it)
 		}
 	}
@@ -121,6 +134,8 @@ type dcsaEvent struct {
 		UNLocationCode            string `json:"UNLocationCode"`
 		ExportVoyageNumber        string `json:"exportVoyageNumber"`
 		CarrierExportVoyageNumber string `json:"carrierExportVoyageNumber"`
+		ImportVoyageNumber        string `json:"importVoyageNumber"`
+		CarrierImportVoyageNumber string `json:"carrierImportVoyageNumber"`
 		Vessel                    *struct {
 			VesselName string `json:"vesselName"`
 		} `json:"vessel"`
@@ -148,17 +163,23 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 		if it.Location == "" {
 			it.Location = e.TransportCall.UNLocationCode
 		}
-		it.Voyage = e.TransportCall.CarrierExportVoyageNumber
-		if it.Voyage == "" {
-			it.Voyage = e.TransportCall.ExportVoyageNumber
+		it.Voyage = cmpOr(e.TransportCall.CarrierExportVoyageNumber, e.TransportCall.ExportVoyageNumber)
+		if code == "DISC" { // the discharge is of the voyage it arrives by (the review's L2)
+			it.Voyage = cmpOr(e.TransportCall.CarrierImportVoyageNumber, e.TransportCall.ImportVoyageNumber)
 		}
 		if e.TransportCall.Vessel != nil {
 			it.Vessel = strings.TrimSpace(e.TransportCall.Vessel.VesselName)
 		}
 	}
-	switch {
+	switch { // what Cargo cannot read waits for an operator; it is never recorded as read (五之三 3)
+	case e.EventType != "EQUIPMENT" && e.EventType != "TRANSPORT" && e.EventType != "SHIPMENT":
+		it.Invalid = fmt.Sprintf("eventType %q is not EQUIPMENT, TRANSPORT or SHIPMENT", e.EventType)
+		return []inboundItem{it}
+	case e.EventClassifierCode == "PLN" || e.EventClassifierCode == "EST":
+		it.Recorded = fmt.Sprintf("a planned or estimated event (%s): only actual events (ACT) are applied", e.EventClassifierCode)
+		return []inboundItem{it}
 	case e.EventClassifierCode != "ACT":
-		it.Recorded = fmt.Sprintf("a planned or estimated event (%q): only actual events (ACT) are applied", e.EventClassifierCode)
+		it.Invalid = fmt.Sprintf("eventClassifierCode %q is not ACT, PLN or EST", e.EventClassifierCode)
 		return []inboundItem{it}
 	case e.EventDateTime.IsZero():
 		it.Invalid = "the event has no eventDateTime"
@@ -168,9 +189,14 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 	case "EQUIPMENT":
 		it.Container = strings.ToUpper(strings.TrimSpace(e.EquipmentReference))
 		switch code {
-		case "GTIN", "GTOT", "PICK":
-			it.Do, it.Kind = itemVisitEvent, map[string]string{"GTIN": seaapi.EventGateIn, "GTOT": seaapi.EventGateOut, "PICK": seaapi.EventEmptyPickedUp}[code]
-			if code == "PICK" && e.EmptyIndicatorCode != "EMPTY" {
+		case "GTIN", "GTOT": // a laden container at the port of loading (五之三 4); the movement's origin is checked when it is applied
+			it.Do, it.Kind, it.OriginOnly = itemVisitEvent, map[string]string{"GTIN": seaapi.EventGateIn, "GTOT": seaapi.EventGateOut}[code], true
+			if e.EmptyIndicatorCode != "LADEN" {
+				it.Do, it.Recorded = "", fmt.Sprintf("an empty container's gate event (emptyIndicatorCode %q): recorded only", e.EmptyIndicatorCode)
+			}
+		case "PICK":
+			it.Do, it.Kind = itemVisitEvent, seaapi.EventEmptyPickedUp
+			if e.EmptyIndicatorCode != "EMPTY" {
 				it.Do, it.Recorded = "", "a laden container picked up: no command in Cargo takes it"
 			}
 		case "LOAD", "DISC":
@@ -187,11 +213,17 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 			return []inboundItem{it}
 		}
 		var out []inboundItem
+		seen := map[string]bool{}
 		for _, d := range e.DocumentReferences {
-			if d.Type == "TRD" && strings.TrimSpace(d.Value) != "" {
+			bill := strings.ToUpper(strings.TrimSpace(d.Value))
+			if d.Type == "TRD" && bill != "" && !seen[bill] { // a bill named twice departs once (the review's L2)
+				seen[bill] = true
 				b := it
-				b.Do, b.Kind, b.Bill = itemCarrierFact, seaapi.CarrierDeparted, strings.ToUpper(strings.TrimSpace(d.Value))
+				b.Do, b.Kind, b.Bill = itemCarrierFact, seaapi.CarrierDeparted, bill
 				b.Summary += " " + b.Bill
+				if b.Vessel == "" || b.Voyage == "" {
+					b.Do, b.Kind, b.Invalid = "", "", "the event names no vessel or voyage (transportCall)"
+				}
 				out = append(out, b)
 			}
 		}
@@ -202,8 +234,6 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 		return out
 	case "SHIPMENT":
 		it.Recorded = "shipment events are recorded only: the carrier's booking replies come through the booking channel"
-	default:
-		it.Invalid = fmt.Sprintf("eventType %q is not EQUIPMENT, TRANSPORT or SHIPMENT", e.EventType)
 	}
 	if it.Do == itemVisitEvent && !unlocodeForm.MatchString(it.Location) {
 		it.Do, it.Invalid = "", "the event names no UN/LOCODE (eventLocation or transportCall)"
@@ -231,7 +261,7 @@ type airStatus struct {
 // fsuFacts are the FSU status codes a PHY fact takes; fsuRecorded those recorded only.
 var (
 	fsuFacts    = map[string]string{"RCS": phyapi.CarrierAccepted, "MAN": phyapi.CarrierManifested, "DEP": phyapi.CarrierDeparted, "ARR": phyapi.CarrierArrived}
-	fsuRecorded = map[string]bool{"BKD": true, "FOH": true, "PRE": true, "RCT": true, "TFD": true, "RCF": true, "NFD": true, "AWD": true, "CCD": true,
+	fsuRecorded = map[string]bool{"BKD": true, "FOH": true, "PRE": true, "RCT": true, "TFD": true, "NFD": true, "AWD": true, "CCD": true,
 		"DLV": true, "DDL": true, "TGC": true, "DIS": true, "CRC": true, "AWR": true, "OFLD": true}
 )
 
@@ -250,7 +280,7 @@ func airStatusItem(raw json.RawMessage) inboundItem {
 			it.Invalid = "weight_kg is a number of kilograms above 0"
 			return it
 		}
-		it.WeightKg = int64(math.Max(1, math.Round(kg)))
+		it.WeightKg = int64(math.Round(kg)) // whole kilograms as PHY keeps them; under half a kilogram, none (the review's L3)
 	}
 	fact, applied := fsuFacts[s.Status]
 	switch {
@@ -258,6 +288,9 @@ func airStatusItem(raw json.RawMessage) inboundItem {
 		it.Invalid = fmt.Sprintf("awb %q is not a master air waybill number with its check digit", s.AWB)
 	case s.At.IsZero():
 		it.Invalid = "the status has no time (at)"
+	case s.Status == "RCF": // received from the flight at destination: EVT's milestone of the consolidation (五之三 7)
+		it.Do, it.Kind = itemEVTEvidence, "RECEIVED_FROM_FLIGHT"
+		it.Location = strings.TrimSpace(s.Airport)
 	case fsuRecorded[s.Status]:
 		it.Recorded = fmt.Sprintf("status %s: no command in Cargo takes it", s.Status)
 	case !applied:
@@ -268,4 +301,11 @@ func airStatusItem(raw json.RawMessage) inboundItem {
 		it.Do, it.Kind = itemAirEvidence, fact
 	}
 	return it
+}
+
+func cmpOr(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

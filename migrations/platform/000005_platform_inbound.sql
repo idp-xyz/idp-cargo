@@ -74,6 +74,7 @@ CREATE TABLE cargo_platform.inbound_message (
  status text NOT NULL CHECK (status IN ('DONE','TO_DO','DISMISSED')),
  attempts integer NOT NULL CHECK (attempts BETWEEN 1 AND 1000),
  dismissed_by text CHECK (dismissed_by IS NULL OR length(btrim(dismissed_by)) BETWEEN 1 AND 128),
+ replayed_by text CHECK (replayed_by IS NULL OR length(btrim(replayed_by)) BETWEEN 1 AND 128), -- who replayed it last (the review's L6)
  dismiss_reason text CHECK (dismiss_reason IS NULL OR length(btrim(dismiss_reason)) BETWEEN 1 AND 500),
  changed_at timestamptz NOT NULL,
  PRIMARY KEY (tenant_id, connection_id, message_id),
@@ -132,6 +133,13 @@ CREATE TRIGGER inbound_message_checked BEFORE INSERT OR UPDATE OR DELETE ON carg
 CREATE FUNCTION cargo_platform.check_inbound_event() RETURNS trigger LANGUAGE plpgsql AS $fn$
 BEGIN
   IF TG_OP = 'INSERT' THEN
+    -- written waiting, with its message, in the message's own transaction, within its count (the review's M3)
+    IF NEW.outcome <> 'TO_DO' OR NOT EXISTS (SELECT 1 FROM cargo_platform.inbound_message m WHERE m.tenant_id = NEW.tenant_id
+         AND m.connection_id = NEW.connection_id AND m.message_id = NEW.message_id AND m.status = 'TO_DO' AND m.attempts = 1
+         AND NEW.event_no <= m.events AND m.xmin = pg_current_xact_id()::xid) THEN
+      RAISE EXCEPTION 'cargo_platform: an event is written waiting, with its message, within its count'
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'inbound_event_starts';
+    END IF;
     NEW.changed_at := now();
     RETURN NEW;
   END IF;

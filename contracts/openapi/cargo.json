@@ -1649,6 +1649,9 @@
             "format": "date-time",
             "type": "string"
           },
+          "replayed_by": {
+            "type": "string"
+          },
           "sha256": {
             "type": "string"
           },

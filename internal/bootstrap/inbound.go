@@ -12,10 +12,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -105,6 +107,7 @@ type InboundMessage struct {
 	Attempts      int
 	DismissedBy   string `json:",omitempty"`
 	DismissReason string `json:",omitempty"`
+	ReplayedBy    string `json:",omitempty"` // who replayed it last
 	Events        []InboundEvent
 }
 
@@ -210,7 +213,8 @@ func (s InboundStore) changeConnection(ctx context.Context, tenant string, c inb
 	return changed, err
 }
 
-const inboundMessageColumns = `connection_id,message_id,sha256,storage_id,received_at,status,attempts,coalesce(dismissed_by,''),coalesce(dismiss_reason,'')`
+const inboundMessageColumns = `connection_id,message_id,sha256,storage_id,received_at,status,attempts,coalesce(dismissed_by,''),coalesce(dismiss_reason,''),
+coalesce(replayed_by,'')`
 
 func (s InboundStore) readMessages(ctx context.Context, e bentopg.Executor, tenant, where string, args ...any) ([]InboundMessage, error) {
 	rows, err := e.Query(ctx, `SELECT `+inboundMessageColumns+` FROM cargo_platform.inbound_message WHERE tenant_id=$1 `+where, append([]any{tenant}, args...)...)
@@ -220,7 +224,7 @@ func (s InboundStore) readMessages(ctx context.Context, e bentopg.Executor, tena
 	var out []InboundMessage
 	for rows.Next() {
 		var m InboundMessage
-		if err = rows.Scan(&m.ConnectionID, &m.MessageID, &m.SHA256, &m.StorageID, &m.ReceivedAt, &m.Status, &m.Attempts, &m.DismissedBy, &m.DismissReason); err != nil {
+		if err = rows.Scan(&m.ConnectionID, &m.MessageID, &m.SHA256, &m.StorageID, &m.ReceivedAt, &m.Status, &m.Attempts, &m.DismissedBy, &m.DismissReason, &m.ReplayedBy); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -305,7 +309,7 @@ func (s InboundStore) insertMessage(ctx context.Context, tenant string, m Inboun
 }
 
 // finish writes the events' outcomes and the message's state at an attempt, the message read at attempts before it.
-func (s InboundStore) finish(ctx context.Context, tenant, connection, id string, before, attempt int, events []InboundEvent) (bool, error) {
+func (s InboundStore) finish(ctx context.Context, tenant, connection, id string, before, attempt int, by string, events []InboundEvent) (bool, error) {
 	status := InboundDone
 	for _, v := range events {
 		if v.Outcome == InboundToDo {
@@ -315,8 +319,12 @@ func (s InboundStore) finish(ctx context.Context, tenant, connection, id string,
 	done := false
 	err := s.tx(ctx, tenant, func(ctx context.Context, e bentopg.Executor) error {
 		// the message first, at the attempts read: a replay running beside this one finds it changed
-		tag, err := e.Exec(ctx, `UPDATE cargo_platform.inbound_message SET attempts=$5, changed_at=now() WHERE tenant_id=$1 AND connection_id=$2 AND message_id=$3
-            AND status='TO_DO' AND attempts=$4`, tenant, connection, id, before, attempt)
+		var replayer any // a replay names who ran it (the review's L6)
+		if attempt > 1 {
+			replayer = by
+		}
+		tag, err := e.Exec(ctx, `UPDATE cargo_platform.inbound_message SET attempts=$5, replayed_by=coalesce($6,replayed_by), changed_at=now()
+            WHERE tenant_id=$1 AND connection_id=$2 AND message_id=$3 AND status='TO_DO' AND attempts=$4`, tenant, connection, id, before, attempt, replayer)
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
@@ -385,6 +393,9 @@ type (
 		ListLoadExecutions(ctx context.Context, q phyapi.ListLoadExecutions) ([]phyapi.LoadExecution, error)
 		RecordCarrierLoadEvidence(ctx context.Context, cmd phyapi.RecordCarrierLoadEvidence) (phyapi.Receipt, error)
 	}
+	inboundEVT interface {
+		RecordEvidence(ctx context.Context, cmd evtapi.RecordEvidence) (evtapi.Receipt, error)
+	}
 )
 
 // Inbound receives the carriers' messages and runs their to-dos.
@@ -394,8 +405,11 @@ type Inbound struct {
 	SEA    inboundSEA
 	AIR    inboundAIR
 	PHY    inboundPHY
+	EVT    inboundEVT
 	Now    func() time.Time
 	Logger *slog.Logger
+
+	limits inboundLimits // per connection (五之三 L5)
 }
 
 func (in *Inbound) now() time.Time {
@@ -418,11 +432,11 @@ func receiptOf(m InboundMessage, duplicate bool) InboundReceipt {
 	return InboundReceipt{ConnectionID: m.ConnectionID, MessageID: m.MessageID, Status: m.Status, Duplicate: duplicate, Events: m.Events}
 }
 
-// Signature is a message's signature: HMAC-SHA256 with the connection's key of "<timestamp>.<message id>.<body>", in
-// hexadecimal after "sha256=".
+// Signature is a message's signature: HMAC-SHA256 with the connection's key of "<timestamp>\n<message id>\n<body>", in
+// hexadecimal after "sha256=". A header holds no line break, so the parts cannot be read another way (五之三 L8).
 func Signature(key []byte, timestamp, messageID string, body []byte) string {
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(timestamp + "." + messageID + "."))
+	mac.Write([]byte(timestamp + "\n" + messageID + "\n"))
 	mac.Write(body)
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
@@ -501,8 +515,19 @@ func (in *Inbound) Receive(ctx context.Context, connection, messageID, timestamp
 		return InboundReceipt{}, "", err
 	}
 	if inserted {
-		events := in.convert(ctx, tenant, c, messageID, sha, 1, items, nil)
-		if _, err = in.Store.finish(ctx, tenant, connection, messageID, 1, 1, events); err != nil {
+		// on its own time: a carrier that hangs up does not leave the message half converted (the review's L4)
+		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		events := in.convert(work, tenant, c, messageID, sha, 1, items, nil)
+		done, err := in.Store.finish(work, tenant, connection, messageID, 1, 1, "inbound:"+connection, events)
+		cancel()
+		if err == nil && !done {
+			err = errors.New("the message changed while it was converted")
+		}
+		if err != nil {
+			if in.Logger != nil {
+				in.Logger.ErrorContext(ctx, "inbound: a message's outcomes were not written; it waits for a replay", "connection_id", connection,
+					"message_id", messageID, "error", err)
+			}
 			return InboundReceipt{}, "", err
 		}
 	}
@@ -516,7 +541,7 @@ func (in *Inbound) Receive(ctx context.Context, connection, messageID, timestamp
 // inboundPermissions are what the connection's principal holds: the commands it converts events into, and the reads
 // that find their objects.
 var inboundPermissions = []string{"sea:Read", "sea:" + seaapi.ActionRecordContainerEvent, "sea:" + seaapi.ActionRecordOceanCarrierFact,
-	"air:Read", "phy:Read", "phy:" + phyapi.ActionRecordCarrierLoadEvidence}
+	"air:Read", "phy:Read", "phy:" + phyapi.ActionRecordCarrierLoadEvidence, "evt:Read", "evt:" + evtapi.ActionRecordEvidence}
 
 // convert converts the items still waiting (all of them when waiting is nil) at an attempt.
 func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnectionRow, messageID, sha string, attempt int, items []inboundItem,
@@ -536,24 +561,28 @@ func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnecti
 		case it.Do == "":
 			v.Outcome, v.Reason = InboundRecorded, it.Recorded
 		default:
-			v.Target, v.Reason = in.apply(ctx, tenant, c, actor, messageID, sha, attempt, no, it)
-			v.Outcome = InboundApplied
-			if v.Reason != "" {
-				v.Outcome, v.Target = InboundToDo, ""
-			}
+			v.Outcome, v.Target, v.Reason = in.apply(ctx, tenant, c, actor, messageID, sha, attempt, no, it)
 		}
+		v.Target, v.Reason = clean(v.Target), clean(v.Reason)
 		out = append(out, v)
 	}
 	return out
 }
 
-// apply runs an item's command; it answers the object it reached, or why it did not.
-func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnectionRow, actor, messageID, sha string, attempt, no int, it inboundItem) (string, string) {
+// apply runs an item's command on an object of the connection's carrier (五之三 1): it answers the outcome, the object
+// it reached, and why when it did not.
+func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnectionRow, actor, messageID, sha string, attempt, no int,
+	it inboundItem) (outcome, target, reason string) {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%d", c.ConnectionID, messageID, no, attempt))
 	command := "inbound-" + hex.EncodeToString(sum[:20])
 	reference := fmt.Sprintf("%s#%d", messageID, no)
 	now := in.now()
-	refused := func(module string, err error) string { return fmt.Sprintf("%s refused it: %v", module, err) }
+	waits := func(format string, a ...any) (string, string, string) {
+		return InboundToDo, "", fmt.Sprintf(format, a...)
+	}
+	refused := func(module string, err error) (string, string, string) {
+		return waits("%s refused it: %v", module, err)
+	}
 	switch it.Do {
 	case itemVisitEvent, itemCarrierFact:
 		var movement seaapi.OceanMovement
@@ -562,47 +591,63 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 		if it.Container != "" {
 			if visit, err = in.SEA.FindLiveContainerVisit(ctx, seaapi.FindLiveContainerVisit{TenantID: tenant, ContainerNumber: it.Container}); err != nil {
 				if errors.Is(err, seaapi.ErrNotFound) {
-					return "", fmt.Sprintf("SEA has no live visit of container %s", it.Container)
+					return waits("SEA has no live visit of container %s", it.Container)
 				}
-				return "", refused("SEA", err)
-			}
-			if it.Do == itemVisitEvent {
-				r, err := in.SEA.RecordContainerEvent(ctx, seaapi.RecordContainerEvent{CommandID: command, TenantID: tenant, ActorID: actor, VisitID: visit.VisitID,
-					ExpectedRevision: visit.Revision, Kind: it.Kind, Location: kernel.LocationCode{Scheme: kernel.UNLOCODE, Code: it.Location},
-					HappenedAt: it.HappenedAt, Source: actor, Reference: reference, OccurredAt: now})
-				if err != nil {
-					return "", refused("SEA", err)
-				}
-				_ = r
-				return "SEA container visit " + visit.VisitID, ""
+				return refused("SEA", err)
 			}
 			movement, err = in.SEA.GetOceanMovement(ctx, seaapi.GetOceanMovement{TenantID: tenant, MovementID: visit.MovementID})
 		} else {
 			movement, err = in.SEA.FindOceanMovementByMasterBill(ctx, seaapi.FindOceanMovementByMasterBill{TenantID: tenant, IssuerPartyID: c.CarrierPartyID, Number: it.Bill})
 			if errors.Is(err, seaapi.ErrNotFound) {
-				return "", fmt.Sprintf("SEA has no movement under master bill %s of carrier %s", it.Bill, c.CarrierPartyID)
+				return waits("SEA has no movement under master bill %s of carrier %s", it.Bill, c.CarrierPartyID)
 			}
 		}
-		if err != nil {
-			return "", refused("SEA", err)
+		switch {
+		case err != nil:
+			return refused("SEA", err)
+		case movement.CarrierPartyID != c.CarrierPartyID:
+			return waits("movement %s is carrier %s's, not this connection's carrier %s", movement.MovementID, movement.CarrierPartyID, c.CarrierPartyID)
+		case it.OriginOnly && it.Location != movement.Origin.Code:
+			return InboundRecorded, "", fmt.Sprintf("a gate event at %s, not at the movement's port of loading %s: recorded only", it.Location, movement.Origin.Code)
+		}
+		if it.Do == itemVisitEvent {
+			if _, err := in.SEA.RecordContainerEvent(ctx, seaapi.RecordContainerEvent{CommandID: command, TenantID: tenant, ActorID: actor, VisitID: visit.VisitID,
+				ExpectedRevision: visit.Revision, Kind: it.Kind, Location: kernel.LocationCode{Scheme: kernel.UNLOCODE, Code: it.Location},
+				HappenedAt: it.HappenedAt, Source: actor, Reference: reference, OccurredAt: now}); err != nil {
+				return refused("SEA", err)
+			}
+			return InboundApplied, "SEA container visit " + visit.VisitID, ""
 		}
 		if _, err = in.SEA.RecordOceanCarrierFact(ctx, seaapi.RecordOceanCarrierFact{CommandID: command, TenantID: tenant, ActorID: actor, MovementID: movement.MovementID,
 			ExpectedRevision: movement.Revision, Kind: it.Kind, ContainerNumber: it.Container, BillNumber: it.Bill, Vessel: it.Vessel, Voyage: it.Voyage,
 			Source: actor, Reference: reference, SHA256: sha, HappenedAt: it.HappenedAt, OccurredAt: now}); err != nil {
-			return "", refused("SEA", err)
+			return refused("SEA", err)
 		}
-		return "SEA ocean movement " + movement.MovementID, ""
-	case itemAirEvidence:
+		return InboundApplied, "SEA ocean movement " + movement.MovementID, ""
+	case itemAirEvidence, itemEVTEvidence:
 		m, err := in.AIR.FindAirMovementByMAWB(ctx, airapi.FindAirMovementByMAWB{TenantID: tenant, MAWB: it.AWB})
-		if errors.Is(err, airapi.ErrNotFound) {
-			return "", fmt.Sprintf("AIR has no movement under MAWB %s", it.AWB)
+		switch {
+		case errors.Is(err, airapi.ErrNotFound):
+			return waits("AIR has no movement under MAWB %s", it.AWB)
+		case err != nil:
+			return refused("AIR", err)
+		case m.AirlinePartyID != c.CarrierPartyID:
+			return waits("MAWB %s's movement is airline %s's, not this connection's carrier %s", it.AWB, m.AirlinePartyID, c.CarrierPartyID)
 		}
-		if err != nil {
-			return "", refused("AIR", err)
+		if it.Do == itemEVTEvidence {
+			if in.EVT == nil {
+				return waits("EVT is not composed here")
+			}
+			if _, err = in.EVT.RecordEvidence(ctx, evtapi.RecordEvidence{CommandID: command, TenantID: tenant, ActorID: actor, EvidenceID: command,
+				SubjectKind: evtapi.SubjectConsolidation, SubjectID: m.ConsolidationID, Code: it.Kind, EventAt: it.HappenedAt,
+				Document: evtapi.Document{Source: actor, Reference: reference, SHA256: sha}, Transport: it.Flight, Location: it.Location, OccurredAt: now}); err != nil {
+				return refused("EVT", err)
+			}
+			return InboundApplied, "EVT consolidation " + m.ConsolidationID, ""
 		}
 		xs, err := in.PHY.ListLoadExecutions(ctx, phyapi.ListLoadExecutions{TenantID: tenant, ConsolidationID: m.ConsolidationID})
 		if err != nil {
-			return "", refused("PHY", err)
+			return refused("PHY", err)
 		}
 		var closed []phyapi.LoadExecution
 		for _, x := range xs {
@@ -611,8 +656,7 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 			}
 		}
 		if len(closed) != 1 {
-			return "", fmt.Sprintf("consolidation %s has %d closed air executions in PHY: the carrier's status is recorded by hand on the right one",
-				m.ConsolidationID, len(closed))
+			return waits("consolidation %s has %d closed air executions in PHY: the carrier's status is recorded by hand on the right one", m.ConsolidationID, len(closed))
 		}
 		x := closed[0]
 		var weight kernel.Quantity
@@ -622,11 +666,11 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 		if _, err = in.PHY.RecordCarrierLoadEvidence(ctx, phyapi.RecordCarrierLoadEvidence{CommandID: command, TenantID: tenant, ActorID: actor, ExecutionID: x.ExecutionID,
 			ExpectedRevision: x.Revision, Fact: it.Kind, Pieces: it.Pieces, GrossWeight: weight, Transport: it.Flight,
 			Evidence: phyapi.Evidence{Source: actor, Reference: reference, SHA256: sha, OccurredAt: it.HappenedAt}, OccurredAt: now}); err != nil {
-			return "", refused("PHY", err)
+			return refused("PHY", err)
 		}
-		return "PHY load execution " + x.ExecutionID, ""
+		return InboundApplied, "PHY load execution " + x.ExecutionID, ""
 	}
-	return "", "nothing converts it"
+	return waits("nothing converts it")
 }
 
 // Replay converts again the events of a waiting message that still wait, from its kept body, at its next attempt.
@@ -673,7 +717,7 @@ func (in *Inbound) Replay(ctx context.Context, cmd ReplayInboundMessage) (Inboun
 		return InboundReceipt{}, fmt.Errorf("%w: the message reads as %d events now, %d when received", evtapi.ErrRejected, len(items), len(m.Events))
 	}
 	events := in.convert(ctx, cmd.TenantID, c, m.MessageID, m.SHA256, m.Attempts+1, items, waiting)
-	done, err := in.Store.finish(ctx, cmd.TenantID, cmd.ConnectionID, cmd.MessageID, m.Attempts, m.Attempts+1, events)
+	done, err := in.Store.finish(ctx, cmd.TenantID, cmd.ConnectionID, cmd.MessageID, m.Attempts, m.Attempts+1, cmd.ActorID, events)
 	if err != nil {
 		return InboundReceipt{}, err
 	}
@@ -808,11 +852,7 @@ func (in *Inbound) CreateConnection(ctx context.Context, cmd CreateInboundConnec
 		case c.Name != name || c.Format != cmd.Format || c.CarrierPartyID != carrier || c.CreatedBy != cmd.ActorID:
 			return InboundConnectionKey{}, fmt.Errorf("%w: the Idempotency-Key opened another connection", orgapi.ErrIdempotencyConflict)
 		}
-		out := InboundConnectionKey{InboundConnection: c.InboundConnection}
-		if c.secretCommand == cmd.CommandID { // its key is still the one this command made
-			out.Key = base64.StdEncoding.EncodeToString(c.secret)
-		}
-		return out, nil
+		return InboundConnectionKey{InboundConnection: c.InboundConnection}, nil
 	}
 	if _, found, err := in.Store.connection(ctx, cmd.TenantID, id); err != nil || found {
 		if err != nil {
@@ -824,11 +864,16 @@ func (in *Inbound) CreateConnection(ctx context.Context, cmd CreateInboundConnec
 	if _, err := rand.Read(secret); err != nil {
 		return InboundConnectionKey{}, err
 	}
-	if _, err := in.Store.createConnection(ctx, cmd.TenantID, inboundConnectionRow{InboundConnection: InboundConnection{ConnectionID: id, Name: name,
-		Format: cmd.Format, CarrierPartyID: carrier, CreatedBy: cmd.ActorID}, secret: secret, secretCommand: cmd.CommandID}); err != nil {
+	inserted, err := in.Store.createConnection(ctx, cmd.TenantID, inboundConnectionRow{InboundConnection: InboundConnection{ConnectionID: id, Name: name,
+		Format: cmd.Format, CarrierPartyID: carrier, CreatedBy: cmd.ActorID}, secret: secret, secretCommand: cmd.CommandID})
+	if err != nil {
 		return InboundConnectionKey{}, err
 	}
-	return answer()
+	out, err := answer()
+	if err == nil && inserted { // the key is shown to the call that made it, once (五之三 6)
+		out.Key = base64.StdEncoding.EncodeToString(secret)
+	}
+	return out, err
 }
 
 // changeConnection stops or starts a connection (active), or replaces its key (rotate).
@@ -845,8 +890,8 @@ func (in *Inbound) changeConnection(ctx context.Context, cmd ChangeInboundConnec
 		return InboundConnectionKey{}, err
 	case !found:
 		return InboundConnectionKey{}, fmt.Errorf("%w: no such connection", orgapi.ErrNotFound)
-	case rotate && c.secretCommand == cmd.CommandID: // the same rotation again: its key
-		return InboundConnectionKey{InboundConnection: c.InboundConnection, Key: base64.StdEncoding.EncodeToString(c.secret)}, nil
+	case rotate && c.secretCommand == cmd.CommandID: // the same rotation again: done, its key not shown again (五之三 6)
+		return InboundConnectionKey{InboundConnection: c.InboundConnection}, nil
 	case active != nil && c.Active == *active:
 		return InboundConnectionKey{InboundConnection: c.InboundConnection}, nil
 	case c.Revision != cmd.ExpectedRevision:
@@ -934,12 +979,17 @@ func (in *Inbound) GetMessage(ctx context.Context, q GetInboundMessage) (Inbound
 
 // ServeHTTP is the receiving end, POST /v1/inbound/{connection_id}/messages: no bearer token, the signature instead.
 func (in *Inbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	connection := r.PathValue("connection_id")
+	if wait := in.limits.take(cut(connection, 64), in.now()); wait > 0 { // per connection, signed or not (五之三 L5)
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		httpapi.WriteProblem(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many messages: try again after Retry-After seconds")
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
 		httpapi.WriteProblem(w, r, http.StatusRequestEntityTooLarge, "TOO_LARGE", "a message is 1 MiB at most")
 		return
 	}
-	connection := r.PathValue("connection_id")
 	out, cause, err := in.Receive(r.Context(), connection, r.Header.Get("X-Cargo-Message-Id"), r.Header.Get("X-Cargo-Timestamp"),
 		r.Header.Get("X-Cargo-Signature"), body)
 	switch {
@@ -961,9 +1011,76 @@ func (in *Inbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"correlation_id", httpapi.CorrelationID(r.Context()))
 		}
 		httpapi.WriteProblem(w, r, http.StatusInternalServerError, "INTERNAL", "the message was not taken; send it again")
-	default:
-		httpapi.WriteJSON(w, http.StatusOK, out)
+	default: // the carrier is told the outcomes only, never what they reached or why (五之三 2), in the API's own field names
+		answer := InboundAnswer{ConnectionID: out.ConnectionID, MessageID: out.MessageID, Status: out.Status, Duplicate: out.Duplicate, Events: []InboundOutcome{}}
+		for _, v := range out.Events {
+			answer.Events = append(answer.Events, InboundOutcome{EventNo: v.EventNo, Outcome: v.Outcome})
+		}
+		raw, err := httpapi.Encode(answer)
+		if err != nil {
+			httpapi.WriteProblem(w, r, http.StatusInternalServerError, "INTERNAL", "")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(append(raw, '\n'))
 	}
+}
+
+// InboundAnswer is what the receiving end tells the carrier: each event's outcome, nothing of the objects it reached.
+type InboundAnswer struct {
+	ConnectionID string
+	MessageID    string
+	Status       string
+	Duplicate    bool `json:",omitempty"`
+	Events       []InboundOutcome
+}
+
+// InboundOutcome is an event's outcome, as the carrier is told it.
+type InboundOutcome struct {
+	EventNo int
+	Outcome string
+}
+
+// inboundLimits is a token bucket per connection id: 20 messages a second, bursts of 100.
+type inboundLimits struct {
+	mu      sync.Mutex
+	buckets map[string]*bucketState
+	swept   time.Time
+}
+
+type bucketState struct {
+	tokens float64
+	at     time.Time
+}
+
+func (l *inboundLimits) take(key string, now time.Time) time.Duration {
+	const rate, burst = 20.0, 100.0
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.buckets == nil {
+		l.buckets = map[string]*bucketState{}
+	}
+	if now.Sub(l.swept) > time.Minute { // the buckets refilled whole are dropped
+		l.swept = now
+		for k, b := range l.buckets {
+			if now.Sub(b.at).Seconds()*rate >= burst {
+				delete(l.buckets, k)
+			}
+		}
+	}
+	b, ok := l.buckets[key]
+	if !ok {
+		b = &bucketState{tokens: burst, at: now}
+		l.buckets[key] = b
+	}
+	b.tokens = math.Min(burst, b.tokens+now.Sub(b.at).Seconds()*rate)
+	b.at = now
+	if b.tokens >= 1 {
+		b.tokens--
+		return 0
+	}
+	return time.Duration((1 - b.tokens) / rate * float64(time.Second))
 }
 
 // inboundRoutes are the connections' and the inbound messages' routes (the receiving end is the transport's own).

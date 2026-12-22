@@ -5,6 +5,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -87,11 +88,11 @@ func TestTheCarriersDCSAEventsWithEveryContext(t *testing.T) {
 	at := func(h int) string { return d.hours(h).Format(time.RFC3339) }
 	call := `"transportCall":{"UNLocationCode":"CNSHG","carrierExportVoyageNumber":"0123W","vessel":{"vesselName":"EVER GIVEN"}}`
 	body := fmt.Sprintf(`[
-	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054383","eventLocation":{"UNLocationCode":"CNSHG"}},
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054383","emptyIndicatorCode":"LADEN","eventLocation":{"UNLocationCode":"CNSHG"}},
 	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"LOAD","equipmentReference":"CSQU3054383",%s},
 	 {"eventType":"TRANSPORT","eventClassifierCode":"ACT","eventDateTime":%q,"transportEventTypeCode":"DEPA",%s,"documentReferences":[{"documentReferenceType":"TRD","documentReferenceValue":"LINU2611000457"}]},
 	 {"eventType":"TRANSPORT","eventClassifierCode":"EST","eventDateTime":%q,"transportEventTypeCode":"ARRI",%s},
-	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"GTIN","equipmentReference":"MSKU9070323","eventLocation":{"UNLocationCode":"CNSHG"}}]`,
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"GTIN","equipmentReference":"MSKU9070323","emptyIndicatorCode":"LADEN","eventLocation":{"UNLocationCode":"CNSHG"}}]`,
 		at(20), at(21), call, at(22), call, at(40), call, at(20))
 	rc, err := r.send("M-1", body)
 	if err != nil || outcomes(rc) != "TO_DO:APPLIED,APPLIED,APPLIED,RECORDED,TO_DO" || rc.Events[4].Reason != "SEA has no live visit of container MSKU9070323" ||
@@ -190,7 +191,7 @@ func TestTheCarriersDCSAEventsWithEveryContext(t *testing.T) {
 		t.Fatalf("the key replaced: %+v %v", k, err)
 	}
 	if same, err := r.in.RotateKey(r.admin, ChangeInboundConnection{CommandID: "rotate-1", TenantID: d.tenant, ActorID: "ada", ConnectionID: r.id, ExpectedRevision: 3}); err != nil ||
-		same.Key != k.Key || same.Revision != 4 {
+		same.Key != "" || same.Revision != 4 { // done, its key not shown again (五之三 6)
 		t.Fatalf("the same rotation again: %+v %v", same, err)
 	}
 	if _, err = r.send("M-3", `{}`); !errors.Is(err, errInboundUnauthenticated) {
@@ -213,6 +214,22 @@ func TestTheCarriersDCSAEventsWithEveryContext(t *testing.T) {
 		t.Fatalf("the connections: %+v %v", list, err)
 	}
 	_ = before
+
+	// 五之三 1: another line's connection reaches nothing of line-1's
+	other, err := r.in.CreateConnection(r.admin, CreateInboundConnection{CommandID: "conn-2", TenantID: d.tenant, ActorID: "ada", Name: "another line",
+		Format: FormatDCSA, CarrierPartyID: "line-2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := *r
+	r2.id = other.ConnectionID
+	r2.key, _ = base64.StdEncoding.DecodeString(other.Key)
+	factCount := len(d.movement().CarrierFacts)
+	if rc, err = r2.send("X-1", fmt.Sprintf(`{"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"LOAD","equipmentReference":"CSQU3054383",%s}`,
+		at(23), call)); err != nil || outcomes(rc) != "TO_DO:TO_DO" || !strings.Contains(rc.Events[0].Reason, "not this connection's carrier line-2") ||
+		len(d.movement().CarrierFacts) != factCount {
+		t.Fatalf("another line's message: %+v %v", rc, err)
+	}
 
 	inboundRawWrites(t, d.platform, d.tenant, r.id)
 }
@@ -258,6 +275,10 @@ func inboundRawWrites(t *testing.T, p *Platform, tenant, connection string) {
 		{"an event of a dismissed message changed", `UPDATE cargo_platform.inbound_event SET outcome='RECORDED', reason='x' WHERE tenant_id=$T AND message_id='M-1' AND event_no=5`,
 			"inbound_event_kept"},
 		{"an event deleted", `DELETE FROM cargo_platform.inbound_event WHERE tenant_id=$T`, "inbound_event_kept"},
+		{"an event written applied", `INSERT INTO cargo_platform.inbound_event (tenant_id,connection_id,message_id,event_no,summary,outcome,target,changed_at)
+            VALUES ($T,$C,'M-3',2,'s','APPLIED','t',now())`, "inbound_event_starts"},
+		{"an event added to a message done", `INSERT INTO cargo_platform.inbound_event (tenant_id,connection_id,message_id,event_no,summary,outcome,reason,changed_at)
+            VALUES ($T,$C,'M-3',2,'s','TO_DO','w',now())`, "inbound_event_starts"},
 	} {
 		_, err := conn.Exec(ctx, q(c.sql))
 		var pgErr *pgconn.PgError
@@ -280,8 +301,19 @@ func inboundRawWrites(t *testing.T, p *Platform, tenant, connection string) {
 			t.Fatal(err)
 		}
 	}
-	_, err = tx.Exec(ctx, q(`UPDATE cargo_platform.inbound_message SET status='DONE' WHERE tenant_id=$T AND message_id='M-8'`))
+	_, err = tx.Exec(ctx, q(`SAVEPOINT beyond`))
+	if err == nil {
+		_, err = tx.Exec(ctx, q(`INSERT INTO cargo_platform.inbound_event (tenant_id,connection_id,message_id,event_no,summary,outcome,reason,changed_at)
+            VALUES ($T,$C,'M-8',2,'s','TO_DO','w',now())`))
+	}
 	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "inbound_event_starts" {
+		t.Errorf("an event beyond its message's count: %v", err)
+	}
+	if _, err = tx.Exec(ctx, `ROLLBACK TO SAVEPOINT beyond`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = tx.Exec(ctx, q(`UPDATE cargo_platform.inbound_message SET status='DONE' WHERE tenant_id=$T AND message_id='M-8'`))
 	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "inbound_message_outcome" {
 		t.Errorf("a message done while an event waits: %v", err)
 	}
@@ -308,13 +340,13 @@ func inboundRawWrites(t *testing.T, p *Platform, tenant, connection string) {
 // waiting.
 func TestTheAirlinesStatusesWithEveryContext(t *testing.T) {
 	d := newOffloadDay(t, "inbound-air-")
-	r := newInboundRig(t, d.platform, d.tenant, FormatAirStatus, "mu")
+	r := newInboundRig(t, d.platform, d.tenant, FormatAirStatus, "airline-mu")
 	r.in.AIR, r.in.PHY = d.air, d.phy
 	at := func(h int) string { return d.hours(h).Format(time.RFC3339) }
 	before := len(d.execution("X-1").CarrierEvidence)
 	rc, err := r.send("FSU-1", fmt.Sprintf(`[
 	 {"awb":"781-12345675","status":"ARR","at":%q,"airport":"LAX","flight":"MU587/01DEC","pieces":10,"weight_kg":99.6},
-	 {"awb":"781-12345675","status":"RCF","at":%q,"airport":"LAX","flight":"MU587/01DEC","pieces":10},
+	 {"awb":"781-12345675","status":"DLV","at":%q,"airport":"LAX","flight":"MU587/01DEC","pieces":10},
 	 {"awb":"781-00000011","status":"DEP","at":%q,"airport":"PVG","flight":"MU587/01DEC","pieces":3}]`, at(30), at(31), at(30)))
 	if err != nil || outcomes(rc) != "TO_DO:APPLIED,RECORDED,TO_DO" || rc.Events[0].Target != "PHY load execution X-1" ||
 		rc.Events[2].Reason != "AIR has no movement under MAWB 781-00000011" {
@@ -333,6 +365,19 @@ func TestTheAirlinesStatusesWithEveryContext(t *testing.T) {
 	// a body that is no JSON waits with why, and is not kept as a file
 	if rc, err = r.send("FSU-2", "FSU/14\n781-12345675LAXPVG/T10K100"); err != nil || outcomes(rc) != "TO_DO:TO_DO" || !strings.Contains(rc.Events[0].Reason, "not a AIR_STATUS message") {
 		t.Fatalf("an FSU text: %+v %v", rc, err)
+	}
+	// 五之三 1: another airline's connection reaches nothing of MU's master
+	cx, err := r.in.CreateConnection(r.admin, CreateInboundConnection{CommandID: "conn-cx", TenantID: d.tenant, ActorID: "ada", Name: "another airline",
+		Format: FormatAirStatus, CarrierPartyID: "airline-cx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2 := *r
+	r2.id = cx.ConnectionID
+	r2.key, _ = base64.StdEncoding.DecodeString(cx.Key)
+	if rc, err = r2.send("CX-1", fmt.Sprintf(`{"awb":"781-12345675","status":"ARR","at":%q,"airport":"LAX","flight":"MU587/01DEC","pieces":10}`, at(32))); err != nil ||
+		outcomes(rc) != "TO_DO:TO_DO" || !strings.Contains(rc.Events[0].Reason, "not this connection's carrier airline-cx") || len(d.execution("X-1").CarrierEvidence) != before+1 {
+		t.Fatalf("another airline's status: %+v %v", rc, err)
 	}
 }
 
@@ -373,9 +418,9 @@ func TestTheInboundThroughTheAPI(t *testing.T) {
 	if r.status != http.StatusOK || id == "" || len(key) != 32 {
 		t.Fatalf("the admin opens a connection: %d %v", r.status, r.body)
 	}
-	body := fmt.Sprintf(`{"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"GTIN","equipmentReference":"MSKU9070323","eventLocation":{"UNLocationCode":"CNSHG"}}`,
+	body := fmt.Sprintf(`{"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"GTIN","equipmentReference":"MSKU9070323","emptyIndicatorCode":"LADEN","eventLocation":{"UNLocationCode":"CNSHG"}}`,
 		time.Now().UTC().Add(-time.Hour).Format(time.RFC3339))
-	post := func(sig string) *http.Response {
+	post := func(sig string) (int, map[string]any) {
 		ts := strconv.FormatInt(time.Now().Unix(), 10)
 		if sig == "" {
 			sig = Signature(key, ts, "E-1", []byte(body))
@@ -388,14 +433,20 @@ func TestTheInboundThroughTheAPI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res.Body.Close()
-		return res
+		defer res.Body.Close()
+		out := map[string]any{}
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
 	}
-	if res := post("sha256=" + strings.Repeat("0", 64)); res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("a wrong signature: %d", res.StatusCode)
+	if status, _ := post("sha256=" + strings.Repeat("0", 64)); status != http.StatusUnauthorized {
+		t.Fatalf("a wrong signature: %d", status)
 	}
-	if res := post(""); res.StatusCode != http.StatusOK {
-		t.Fatalf("the message: %d", res.StatusCode)
+	// 五之三 2: the carrier is told each event's outcome alone, in the API's field names
+	status, answer := post("")
+	events, _ := answer["events"].([]any)
+	if status != http.StatusOK || answer["status"] != InboundToDo || answer["message_id"] != "E-1" || len(events) != 1 ||
+		fmt.Sprint(events[0]) != "map[event_no:1 outcome:TO_DO]" {
+		t.Fatalf("the message's answer: %d %v", status, answer)
 	}
 	if r = c.do("GET", "/v1/inbound-messages/"+id+"/E-1", ops, ""); r.status != http.StatusOK || r.body["status"] != InboundToDo {
 		t.Fatalf("the message read: %d %v", r.status, r.body)

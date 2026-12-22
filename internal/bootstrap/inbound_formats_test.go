@@ -14,18 +14,27 @@ import (
 func TestTheInboundFormats(t *testing.T) {
 	const call = `"transportCall":{"UNLocationCode":"CNSHG","carrierExportVoyageNumber":"0123W","vessel":{"vesselName":"EVER GIVEN"}}`
 	dcsa := `[
-	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T08:00:00Z","equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054383","eventLocation":{"UNLocationCode":"CNSHG"}},
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T08:00:00Z","equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054383","emptyIndicatorCode":"LADEN","eventLocation":{"UNLocationCode":"CNSHG"}},
 	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"LOAD","equipmentReference":"csqu3054383",` + call + `},
 	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"PICK","equipmentReference":"CSQU3054383","emptyIndicatorCode":"LADEN","eventLocation":{"UNLocationCode":"CNSHG"}},
 	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"PICK","equipmentReference":"CSQU3054383","emptyIndicatorCode":"EMPTY","eventLocation":{"UNLocationCode":"CNSHG"}},
 	 {"eventType":"EQUIPMENT","eventClassifierCode":"EST","eventDateTime":"2026-12-21T09:00:00Z","equipmentEventTypeCode":"DISC","equipmentReference":"CSQU3054383"},
-	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054384","eventLocation":{"UNLocationCode":"CNSHG"}},
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054384","emptyIndicatorCode":"LADEN","eventLocation":{"UNLocationCode":"CNSHG"}},
 	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"DISC","equipmentReference":"CSQU3054383"},
 	 {"eventType":"TRANSPORT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T12:00:00Z","transportEventTypeCode":"DEPA",` + call + `,
-	  "documentReferences":[{"documentReferenceType":"BKG","documentReferenceValue":"B1"},{"documentReferenceType":"TRD","documentReferenceValue":"linu2611000457"},{"documentReferenceType":"TRD","documentReferenceValue":"LINU2611000458"}]},
+	  "documentReferences":[{"documentReferenceType":"BKG","documentReferenceValue":"B1"},{"documentReferenceType":"TRD","documentReferenceValue":"linu2611000457"},{"documentReferenceType":"TRD","documentReferenceValue":"LINU2611000458"},{"documentReferenceType":"TRD","documentReferenceValue":"LINU2611000457"}]},
 	 {"eventType":"TRANSPORT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T12:00:00Z","transportEventTypeCode":"ARRI",` + call + `},
 	 {"eventType":"SHIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T12:00:00Z","shipmentEventTypeCode":"CONF"},
-	 {"eventType":"WEATHER","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T12:00:00Z"}
+	 {"eventType":"WEATHER","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T12:00:00Z"},
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054383","emptyIndicatorCode":"EMPTY","eventLocation":{"UNLocationCode":"USLAX"}},
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"act","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054383"},
+	 {},
+	 null,
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-28T09:00:00Z","equipmentEventTypeCode":"DISC","equipmentReference":"CSQU3054383",
+	  "transportCall":{"UNLocationCode":"USLAX","carrierExportVoyageNumber":"0123W","carrierImportVoyageNumber":"0123E","vessel":{"vesselName":"EVER GIVEN"}}},
+	 {"eventType":"TRANSPORT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T12:00:00Z","transportEventTypeCode":"DEPA",
+	  "documentReferences":[{"documentReferenceType":"TRD","documentReferenceValue":"LINU2611000459"}]},
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"STUF","equipmentReference":"CSQU3054383"}
 	]`
 	items, err := parseInbound(FormatDCSA, []byte(dcsa))
 	if err != nil {
@@ -45,6 +54,13 @@ func TestTheInboundFormats(t *testing.T) {
 		{"", "", "", `transport event "ARRI"`},
 		{"", "", "", "booking channel"},
 		{"", "", "", `eventType "WEATHER"`},
+		{"", "", "", "an empty container's gate event"},
+		{"", "", "", `eventClassifierCode "act"`},
+		{"", "", "", `eventType ""`},
+		{"", "", "", `eventType ""`},
+		{itemCarrierFact, seaapi.CarrierDischarged, "CSQU3054383", ""},
+		{"", "", "", "names no vessel or voyage"},
+		{"", "", "", `equipment event "STUF"`},
 	}
 	if len(items) != len(wants) {
 		t.Fatalf("%d items: %+v", len(items), items)
@@ -57,8 +73,14 @@ func TestTheInboundFormats(t *testing.T) {
 			t.Errorf("item %d: %+v, want %+v", i+1, it, w)
 		}
 	}
-	if items[1].Vessel != "EVER GIVEN" || items[1].Voyage != "0123W" || items[0].Location != "CNSHG" || !strings.HasPrefix(items[7].Summary, "#8 ") {
+	if items[1].Vessel != "EVER GIVEN" || items[1].Voyage != "0123W" || items[0].Location != "CNSHG" || !items[0].OriginOnly || !strings.HasPrefix(items[7].Summary, "#8 ") {
 		t.Errorf("the details: %+v / %+v", items[0], items[1])
+	}
+	if items[16].Voyage != "0123E" { // a discharge is of its import voyage (the review's L2)
+		t.Errorf("the discharge's voyage: %+v", items[16])
+	}
+	if odd, _ := parseInbound(FormatDCSA, []byte(`{"eventType":"SHIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T12:00:00Z","shipmentEventTypeCode":"x\u0000y"}`)); strings.ContainsRune(odd[0].Summary, 0) {
+		t.Errorf("a NUL kept: %q", odd[0].Summary)
 	}
 
 	air := `[{"awb":"781-12345675","status":"DEP","at":"2026-12-20T08:00:00Z","airport":"PVG","flight":"MU587/20DEC","pieces":10,"weight_kg":120.4},
@@ -73,7 +95,10 @@ func TestTheInboundFormats(t *testing.T) {
 	if it := items[0]; it.Do != itemAirEvidence || it.Kind != phyapi.CarrierDeparted || it.WeightKg != 120 || it.Pieces != 10 || it.Flight != "MU587/20DEC" {
 		t.Errorf("a departure: %+v", it)
 	}
-	for i, why := range map[int]string{1: "status RCF: no command", 2: "check digit", 3: `"XYZ" is not an FSU status`, 4: "its pieces and the flight", 5: "unknown field"} {
+	if it := items[1]; it.Do != itemEVTEvidence || it.Kind != "RECEIVED_FROM_FLIGHT" || it.Location != "LAX" { // 五之三 7
+		t.Errorf("a received from flight: %+v", it)
+	}
+	for i, why := range map[int]string{2: "check digit", 3: `"XYZ" is not an FSU status`, 4: "its pieces and the flight", 5: "unknown field"} {
 		if got := items[i].Recorded + items[i].Invalid; items[i].Do != "" || !strings.Contains(got, why) {
 			t.Errorf("status %d: %+v, want %q", i+1, items[i], why)
 		}
