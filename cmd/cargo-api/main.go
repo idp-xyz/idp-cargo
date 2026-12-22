@@ -221,6 +221,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	if err = <-failed; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	if c, ok := handler.(interface{ Close(context.Context) }); ok { // the large reads still queued (V2.168), before the pool closes
+		closing, done := context.WithTimeout(context.Background(), 10*time.Second)
+		c.Close(closing)
+		done()
+	}
 	logger.Info("stopped")
 	return nil
 }

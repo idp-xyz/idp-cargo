@@ -118,3 +118,65 @@ func TestLargeReadsAreLoggedAfterTheAnswer(t *testing.T) {
 		t.Fatal("a threshold of 0")
 	}
 }
+
+// The recheck's N1: Close writes the reads still queued; when its time runs out, those left go to the error log; a read
+// after Close goes there too.
+func TestTheReadLogIsDrainedAtShutdown(t *testing.T) {
+	var mu sync.Mutex
+	written := 0
+	gate := make(chan struct{})
+	log := func(context.Context, string, string, string, int) {
+		<-gate
+		mu.Lock()
+		written++
+		mu.Unlock()
+	}
+	var errs bytes.Buffer
+	var errsMu sync.Mutex
+	l := newReadLogger(1, log, slog.New(slog.NewJSONHandler(lockedWriter{&errs, &errsMu}, nil)), 10)
+	for i := range 3 {
+		l.enqueue(context.Background(), largeRead{tenant: "T1", actor: "a", route: "GET /v1/x", items: i + 1})
+	}
+	close(gate)
+	l.Close(context.Background())
+	mu.Lock()
+	if written != 3 {
+		t.Fatalf("written at Close: %d", written)
+	}
+	mu.Unlock()
+	l.enqueue(context.Background(), largeRead{tenant: "T1", actor: "a", route: "GET /v1/late", items: 9})
+	errsMu.Lock()
+	if !strings.Contains(errs.String(), "the read log is closed") {
+		t.Fatalf("a read after Close: %s", errs.String())
+	}
+	errsMu.Unlock()
+
+	stuck, entered := make(chan struct{}), make(chan struct{}, 3)
+	slowLog := func(ctx context.Context, _, _, _ string, _ int) { entered <- struct{}{}; <-stuck }
+	errs.Reset()
+	l = newReadLogger(1, slowLog, slog.New(slog.NewJSONHandler(lockedWriter{&errs, &errsMu}, nil)), 10)
+	for i := range 3 {
+		l.enqueue(context.Background(), largeRead{tenant: "T1", actor: "a", route: "GET /v1/x", items: i + 1})
+	}
+	<-entered // the drain holds the first read
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	go func() { time.Sleep(20 * time.Millisecond); close(stuck) }() // the read being written ends
+	l.Close(ctx)
+	errsMu.Lock()
+	defer errsMu.Unlock()
+	if n := strings.Count(errs.String(), "the server stopped before the read log was written"); n != 2 {
+		t.Fatalf("the reads left in the error log: %d\n%s", n, errs.String())
+	}
+}
+
+type lockedWriter struct {
+	b  *bytes.Buffer
+	mu *sync.Mutex
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	nethttp "net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
@@ -26,26 +28,73 @@ type largeRead struct {
 }
 
 type readLogger struct {
-	from   int
-	log    ReadLogFunc
-	logger *slog.Logger
-	queue  chan largeRead
+	from      int
+	log       ReadLogFunc
+	logger    *slog.Logger
+	queue     chan largeRead
+	mu        sync.Mutex // guards closed against the queue's closing
+	closed    bool
+	abandoned atomic.Bool // Close ran out of time: what is left goes to the error log
+	done      chan struct{}
 }
 
 func newReadLogger(from int, log ReadLogFunc, logger *slog.Logger, queue int) *readLogger {
 	if from < 1 { // the review's L5: an empty answer is no read to log
 		from = 1
 	}
-	l := &readLogger{from: from, log: log, logger: logger, queue: make(chan largeRead, queue)}
+	l := &readLogger{from: from, log: log, logger: logger, queue: make(chan largeRead, queue), done: make(chan struct{})}
 	go l.drain()
 	return l
 }
 
 func (l *readLogger) drain() {
+	defer close(l.done)
 	for r := range l.queue {
+		if l.abandoned.Load() {
+			l.errorLog(context.Background(), "the server stopped before the read log was written: a large read is logged here only", r)
+			continue
+		}
 		ctx, cancel := context.WithTimeout(httpapi.WithCorrelationID(context.Background(), r.correlation), 5*time.Second)
 		l.log(ctx, r.tenant, r.actor, r.route, r.items)
 		cancel()
+	}
+}
+
+func (l *readLogger) errorLog(ctx context.Context, msg string, r largeRead) {
+	if l.logger != nil {
+		l.logger.ErrorContext(ctx, msg, "tenant_id", r.tenant, "actor_id", r.actor, "route", r.route, "items", r.items, "correlation_id", r.correlation)
+	}
+}
+
+// enqueue hands a read to the drain; a full queue, or a closed one, puts it in the error log.
+func (l *readLogger) enqueue(ctx context.Context, r largeRead) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		l.errorLog(ctx, "the read log is closed: a large read is logged here only", r)
+		return
+	}
+	select {
+	case l.queue <- r:
+	default:
+		l.errorLog(ctx, "the read log's queue is full: a large read is logged here only", r)
+	}
+}
+
+// Close stops taking reads and waits for the queued ones to be written (the recheck's N1); when ctx ends first, those
+// left go to the error log. The server calls it after its own shutdown, before the database closes.
+func (l *readLogger) Close(ctx context.Context) {
+	l.mu.Lock()
+	if !l.closed {
+		l.closed = true
+		close(l.queue)
+	}
+	l.mu.Unlock()
+	select {
+	case <-l.done:
+	case <-ctx.Done():
+		l.abandoned.Store(true)
+		<-l.done // the read being written ends within its own 5 seconds
 	}
 }
 
@@ -66,15 +115,7 @@ func (l *readLogger) counted(next nethttp.Handler) nethttp.Handler {
 		if route == "" {
 			route = r.Method + " " + r.URL.Path
 		}
-		read := largeRead{tenant: p.TenantID, actor: p.ActorID, route: route, items: c.items.n, correlation: httpapi.CorrelationID(r.Context())}
-		select {
-		case l.queue <- read:
-		default:
-			if l.logger != nil {
-				l.logger.ErrorContext(r.Context(), "the read log's queue is full: a large read is logged here only", "tenant_id", read.tenant,
-					"actor_id", read.actor, "route", read.route, "items", read.items, "correlation_id", read.correlation)
-			}
-		}
+		l.enqueue(r.Context(), largeRead{tenant: p.TenantID, actor: p.ActorID, route: route, items: c.items.n, correlation: httpapi.CorrelationID(r.Context())})
 	})
 }
 
@@ -103,6 +144,9 @@ func (c *countingWriter) Write(b []byte) (int, error) {
 	}
 	return c.ResponseWriter.Write(b)
 }
+
+// Unwrap lets http.NewResponseController reach the writer underneath (the recheck's N2).
+func (c *countingWriter) Unwrap() nethttp.ResponseWriter { return c.ResponseWriter }
 
 func (c *countingWriter) Flush() {
 	if f, ok := c.ResponseWriter.(nethttp.Flusher); ok {

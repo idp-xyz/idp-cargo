@@ -104,12 +104,28 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 		})
 	}
 	v1 := routed(api)
+	var reads *readLogger
 	if cfg.ReadLog != nil {
-		v1 = newReadLogger(cfg.ReadsFrom, cfg.ReadLog, cfg.Logger, 1000).counted(v1)
+		reads = newReadLogger(cfg.ReadsFrom, cfg.ReadLog, cfg.Logger, 1000)
+		v1 = reads.counted(v1)
 	}
 	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, limited(cfg.RateLimit, cfg.Now, v1)))
 	open.Handle("/", routed(nethttp.NewServeMux()))
-	return correlate(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open))), nil
+	return &Handler{Handler: correlate(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open))), reads: reads}, nil
+}
+
+// Handler is the server's handler; Close writes the large reads still queued (V2.168), after the server's shutdown and
+// before its database closes.
+type Handler struct {
+	nethttp.Handler
+	reads *readLogger
+}
+
+// Close writes the queued reads, or puts them in the error log when ctx ends first.
+func (h *Handler) Close(ctx context.Context) {
+	if h.reads != nil {
+		h.reads.Close(ctx)
+	}
 }
 
 // principals is the routes' Caller: the verified principal authenticate put on the context.
