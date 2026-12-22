@@ -54,7 +54,7 @@ func Classify(err error) error {
 		return fmt.Errorf("%w: %w", app.ErrDeclarationIDTaken, err)
 	case violates(err, "23505", "house_manifest_pkey"), violates(err, "23505", "house_manifest_one_open"), violates(err, "23505", "manifest_version_pkey"),
 		violates(err, "23505", "manifest_version_one_draft"), violates(err, "23505", "manifest_version_one_prepared"),
-		violates(err, "23505", "manifest_submission_one_pending"), violates(err, "23505", "manifest_receipt_message"),
+		violates(err, "23514", "manifest_submission_pending"), violates(err, "23505", "manifest_receipt_message"),
 		violates(err, "23505", "manifest_receipt_check_pkey"), violates(err, "23514", "manifest_submission_transmitter_in_force"):
 		// written by another command meanwhile, or the capability changed meanwhile (V2.152)
 		return fmt.Errorf("%w: %w", app.ErrWrittenMeanwhile, err)

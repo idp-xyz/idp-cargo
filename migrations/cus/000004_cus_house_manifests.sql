@@ -6,13 +6,13 @@
 --     prepared after the time limit of a house manifest handed over states its change application (Order 172, art. 31);
 --   * a hand-over (L1) of the latest version, prepared, to a transmitter the house manifest capability lists, checked as
 --     a declaration's hand-over is (then and now, under the capability's shared lock), never of a version customs
---     returned; at most one SENT or with no answer at a time; outcomes as a declaration's, RETURNED by a return that
+--     returned; none sent while another waits (with the transmitter, and no receipt of it counts); outcomes as a declaration's, RETURNED by a return that
 --     counts; one customs answered is not failed;
 --   * customs' receipts of a hand-over (L1) or of the manifest (L0), immutable, one per source's message; their checks:
 --     verified (another person for an official document uploaded), not matched (at recording), disputed (not one that
 --     returned a hand-over or ended the manifest).
--- What only the domain keeps: that a version's data is DOC's as it stands (re-read when prepared and handed over); that
--- a hand-over waits while an acknowledged one has no answer from customs; which receipts move what.
+-- What only the domain keeps: that a version's data is DOC's as it stands (re-read when prepared and handed over);
+-- which receipts move what.
 -- 000001 to 000003 are unchanged. Locks: new tables; command_receipt's result type check is replaced (an ACCESS
 -- EXCLUSIVE lock on that table, briefly).
 
@@ -95,8 +95,6 @@ CREATE TABLE cargo_cus.manifest_submission (
    AND (status = 'BLOCKED') = (transmitter_code IS NULL) AND (status = 'BLOCKED') = (capability_version IS NULL)
    AND (status = 'BLOCKED') = (pdf_sha256 IS NULL) AND (deadline_at IS NULL) = (deadline_source IS NULL))
 );
--- At most one hand-over SENT or with no answer from the transmitter (the domain also waits for customs' answer).
-CREATE UNIQUE INDEX manifest_submission_one_pending ON cargo_cus.manifest_submission (tenant_id, manifest_id) WHERE status IN ('SENT','UNKNOWN');
 
 CREATE TABLE cargo_cus.manifest_submission_outcome (
  tenant_id text NOT NULL,
@@ -288,6 +286,14 @@ BEGIN
        AND e.manifest_id = NEW.manifest_id AND e.version = NEW.version AND e.status = 'RETURNED') THEN
     RAISE EXCEPTION 'cargo_cus: hand-over %/% is of the latest version, prepared and never returned, of an open L1 house manifest', NEW.tenant_id,
       NEW.submission_id USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_of_version';
+  END IF;
+  IF NEW.status = 'SENT' AND EXISTS (SELECT 1 FROM cargo_cus.manifest_submission e WHERE e.tenant_id = NEW.tenant_id AND e.manifest_id = NEW.manifest_id
+       AND e.status IN ('SENT','ACKNOWLEDGED','UNKNOWN') AND NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt r WHERE r.tenant_id = e.tenant_id
+         AND r.submission_id = e.submission_id
+         AND EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id = r.tenant_id AND k.receipt_id = r.receipt_id AND k.outcome = 'VERIFIED')
+         AND NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id = r.tenant_id AND k.receipt_id = r.receipt_id AND k.outcome = 'DISPUTED'))) THEN
+    RAISE EXCEPTION 'cargo_cus: hand-over %/% is sent while another of its house manifest waits for the transmitter''s or customs'' answer',
+      NEW.tenant_id, NEW.submission_id USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_pending';
   END IF;
   IF NEW.sent_at < v.prepared_at OR EXISTS (SELECT 1 FROM cargo_cus.manifest_submission e WHERE e.tenant_id = NEW.tenant_id
        AND e.manifest_id = NEW.manifest_id AND e.submission_id <> NEW.submission_id AND (e.sent_at > NEW.sent_at
