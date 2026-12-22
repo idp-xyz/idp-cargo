@@ -336,6 +336,7 @@ func (s ScreeningStore) readCase(ctx context.Context, q screeningQuerier, tenant
 		r.At, r.EnteredAt = r.At.UTC(), r.EnteredAt.UTC()
 		st.Subject.Name, st.Subject.Aliases, st.Subject.Identifiers, st.Subject.Country, st.Subject.Operator = r.Name, r.Aliases, r.Identifiers, r.Country,
 			deref(operator)
+		r.Operator = deref(operator)
 		st.Runs = append(st.Runs, r)
 	}
 	rows.Close()
@@ -461,7 +462,7 @@ func (s ScreeningStore) writeCase(ctx context.Context, q bentopg.Executor, c *cu
 		}
 		if _, err = q.Exec(ctx, `INSERT INTO cargo_cus.screening_run (tenant_id,case_id,run_no,reason,subject_name,subject_aliases,subject_identifiers,
             subject_country,operator,lists,outcome,screened_by,screened_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`, st.TenantID, st.CaseID,
-			r.No, r.Reason, r.Name, aliases, ids, r.Country, null(st.Subject.Operator), lists, r.Outcome, r.By, r.At, r.EnteredAt); err != nil {
+			r.No, r.Reason, r.Name, aliases, ids, r.Country, null(r.Operator), lists, r.Outcome, r.By, r.At, r.EnteredAt); err != nil {
 			return Classify(err)
 		}
 		for _, m := range r.Matches {

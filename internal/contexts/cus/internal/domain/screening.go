@@ -413,6 +413,7 @@ type ScreeningRun struct {
 	Aliases     []string
 	Identifiers []string
 	Country     string
+	Operator    string // an order's address: who entered it
 	Lists       []ListRef
 	Matches     []ScreenedMatch
 	Outcome     string
@@ -500,8 +501,8 @@ func (c *ScreeningCase) Screen(s ScreeningSubject, lists []ActiveList, reason, b
 	}
 	slices.SortFunc(lists, func(a, b ActiveList) int { return strings.Compare(a.ListID, b.ListID) })
 	run := ScreeningRun{Reason: clip(strings.TrimSpace(reason), maxScreeningText), Name: strings.TrimSpace(s.Name), Aliases: slices.Clone(s.Aliases),
-		Identifiers: slices.Clone(s.Identifiers), Country: strings.ToUpper(strings.TrimSpace(s.Country)), Outcome: OutcomeClear, By: by, At: at.UTC(),
-		EnteredAt: entered.UTC()}
+		Identifiers: slices.Clone(s.Identifiers), Country: strings.ToUpper(strings.TrimSpace(s.Country)), Operator: strings.TrimSpace(s.Operator), Outcome: OutcomeClear,
+		By: by, At: at.UTC(), EnteredAt: entered.UTC()}
 	names := append([]string{run.Name}, run.Aliases...)
 	for _, l := range lists {
 		run.Lists = append(run.Lists, ListRef{ListID: l.ListID, Kind: l.Kind, Version: l.Version.No})
@@ -524,7 +525,7 @@ func (c *ScreeningCase) Screen(s ScreeningSubject, lists []ActiveList, reason, b
 	if n := len(c.state.Runs); n > 0 {
 		last := c.state.Runs[n-1]
 		if last.Name == run.Name && sameStrings(last.Aliases, run.Aliases) && sameStrings(last.Identifiers, run.Identifiers) && last.Country == run.Country &&
-			slices.Equal(last.Lists, run.Lists) {
+			last.Operator == run.Operator && slices.Equal(last.Lists, run.Lists) {
 			return false, nil
 		}
 		if at.Before(last.At) {
@@ -532,7 +533,7 @@ func (c *ScreeningCase) Screen(s ScreeningSubject, lists []ActiveList, reason, b
 		}
 	}
 	c.state.Subject.Name, c.state.Subject.Aliases, c.state.Subject.Identifiers, c.state.Subject.Country = run.Name, run.Aliases, run.Identifiers, run.Country
-	c.state.Subject.Operator = s.Operator
+	c.state.Subject.Operator = run.Operator
 	run.No = len(c.state.Runs) + 1
 	c.state.Runs = append(c.state.Runs, run)
 	c.event(EventScreened, at, run.No)

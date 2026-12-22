@@ -4304,6 +4304,9 @@
             "format": "int64",
             "type": "integer"
           },
+          "operator": {
+            "type": "string"
+          },
           "outcome": {
             "type": "string"
           },

@@ -116,7 +116,7 @@ func caseOfScreening(c *domain.ScreeningCase, revision int64) api.ScreeningCase 
 	out := api.ScreeningCase{CaseID: st.CaseID, Revision: revision, SubjectKind: st.Subject.Kind, SubjectID: st.Subject.ID, OrderID: st.Subject.OrderID,
 		Status: c.Status(), Holds: c.Holds(), Runs: []api.ScreeningRunView{}, Decisions: []api.ScreeningDecisionView{}}
 	for _, r := range st.Runs {
-		v := api.ScreeningRunView{No: r.No, Reason: r.Reason, Name: r.Name, Identifiers: r.Identifiers, Country: r.Country, Outcome: r.Outcome, By: r.By, At: r.At,
+		v := api.ScreeningRunView{No: r.No, Reason: r.Reason, Name: r.Name, Identifiers: r.Identifiers, Country: r.Country, Operator: r.Operator, Outcome: r.Outcome, By: r.By, At: r.At,
 			Matches: []api.ScreeningMatch{}}
 		for _, x := range r.Matches {
 			v.Matches = append(v.Matches, api.ScreeningMatch{ListID: x.ListID, Kind: string(x.Kind), Version: x.Version, EntryNo: x.EntryNo, Level: x.Level,

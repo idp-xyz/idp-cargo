@@ -176,12 +176,12 @@ func TestScreeningDatabaseRulesV2155(t *testing.T) {
 		}
 		defer conn.Close(ctx)
 		for change, want := range map[string]string{
-			`UPDATE cargo_cus.screening_run SET outcome='CLEAR' WHERE tenant_id=$1`:                                               "",
-			`UPDATE cargo_cus.screening_match SET holds=false WHERE tenant_id=$1`:                                                 "",
-			`UPDATE cargo_cus.screening_list_entry SET name='x' WHERE tenant_id=$1`:                                               "",
-			`DELETE FROM cargo_cus.screening_decision WHERE tenant_id=$1`:                                                         "",
-			`DELETE FROM cargo_cus.screening_case WHERE tenant_id=$1`:                                                             "",
-			`DELETE FROM cargo_cus.screening_list_version WHERE tenant_id=$1 AND list_id='US-EL'`:                                 "",
+			`UPDATE cargo_cus.screening_run SET outcome='CLEAR' WHERE tenant_id=$1`:                                               "cus_immutable",
+			`UPDATE cargo_cus.screening_match SET holds=false WHERE tenant_id=$1`:                                                 "cus_immutable",
+			`UPDATE cargo_cus.screening_list_entry SET name='x' WHERE tenant_id=$1`:                                               "cus_immutable",
+			`DELETE FROM cargo_cus.screening_decision WHERE tenant_id=$1`:                                                         "cus_immutable",
+			`DELETE FROM cargo_cus.screening_case WHERE tenant_id=$1`:                                                             "cus_immutable",
+			`DELETE FROM cargo_cus.screening_list_version WHERE tenant_id=$1 AND list_id='US-EL'`:                                 "cus_immutable",
 			`UPDATE cargo_cus.screening_list SET title='x', revision=revision+1 WHERE tenant_id=$1`:                               "screening_list_change",
 			`UPDATE cargo_cus.screening_list_version SET sha256=repeat('cd',32) WHERE tenant_id=$1`:                               "screening_version_change",
 			`UPDATE cargo_cus.screening_case SET subject_id='x', revision=revision+1 WHERE tenant_id=$1 AND subject_id='hamburg'`: "screening_case_change",
@@ -195,7 +195,7 @@ func TestScreeningDatabaseRulesV2155(t *testing.T) {
 			}
 			_ = tx.Rollback(ctx)
 			var pg *pgconn.PgError
-			if !errors.As(err, &pg) || pg.ConstraintName != want || (want == "" && pg.Code != "23001") {
+			if !errors.As(err, &pg) || pg.ConstraintName != want || (want == "cus_immutable" && pg.Code != "23001") {
 				t.Errorf("the migrator's %q: %v, want %q", change[:50], err, want)
 			}
 		}

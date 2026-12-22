@@ -554,13 +554,13 @@ func (w *Walk) cargoRelease() {
 // screening walks 二十一 (V2.155): two compliance people make a Chinese list active (not the one who imported it); a
 // party of the same name is held (HIGH), the operator cannot release it, one compliance person releases and another
 // reviews; a party matching without its suffix is held (MEDIUM) and its hit confirmed with its report; a foreign list
-// only hints; the compliance staff's to-do lists the holds.
+// only hints; the compliance staff's to-do lists the holds. An address entered on an order is screened with the order:
+// held, the person who entered it does not release it.
 func (w *Walk) screening() {
+	w.twoBoxes(nil)
 	admin, ops := w.as("ada", "admin"), w.as("otto", "ops")
 	comp1, comp2 := w.as("carla", "compliance"), w.as("chen", "compliance")
 	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
-	w.post(admin, "/v1/legal-entities", "", M{"legal_entity_id": "LE", "registered_name": "上海货代有限公司", "jurisdiction": "CN", "evidence_ref": "licence", "occurred_at": w.hours(0)})
-	w.post(admin, "/v1/legal-entities/LE/verify", `"1"`, M{"occurred_at": w.hours(0)})
 	party := func(id, name, country, role string) {
 		w.post(admin, "/v1/parties", "", M{"party_id": id, "legal_name": name, "country_code": country, "occurred_at": w.hours(0)})
 		w.post(admin, "/v1/parties/"+id+"/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": w.hours(0)})
@@ -622,4 +622,25 @@ func (w *Walk) screening() {
 	r = w.post(comp1, "/v1/parties/hamburg/screening", "", M{"reason": "a new consignee", "occurred_at": now()})
 	c = w.get(comp1, "/v1/screening-cases/"+fmt.Sprint(r["case_id"]))
 	w.check("美国名单的高匹配只提示", c["status"] == "HINT" && dig(c, "runs", 0, "matches", 0, "holds") == false, "%v", c["status"])
+
+	w.say("订单上手填的收货人地址：按订单筛查，扣留；填地址的人不能放行；另两位合规人员放行、复核")
+	olga := w.as("olga", "ops", "compliance")
+	w.post(olga, "/v1/orders/O-H02/parties", "GET /v1/orders/O-H02", M{"party": M{"role": "CONSIGNEE", "party_id": "consignee-de",
+		"address": M{"override": M{"name": "Example Defense Ltd", "lines": []string{"Lager 7, Freihafen"}, "city": "Hamburg", "postcode": "20457",
+			"country_code": "DE"}, "reason": "the consignee's warehouse"}}, "reason": "the consignee's warehouse", "occurred_at": now()})
+	r = w.post(comp1, "/v1/orders/O-H02/screening", "", M{"reason": "an address entered on the order", "occurred_at": now()})
+	cases := items(r, "cases")
+	w.check("订单上手填的地址一个筛查案", len(cases) == 1, "%v", r)
+	if len(cases) != 1 {
+		return
+	}
+	co := fmt.Sprint(cases[0])
+	c = w.get(comp1, "/v1/screening-cases/"+co)
+	w.check("收货人地址：高匹配，扣留，记了填地址的人", c["status"] == "HELD" && c["subject_id"] == "O-H02:CONSIGNEE:ADDRESS" &&
+		dig(c, "runs", 0, "operator") == "olga", "%v %v %v", c["status"], c["subject_id"], dig(c, "runs", 0, "operator"))
+	w.refused("填地址的人自己放行", olga, "/v1/screening-cases/"+co+"/release", "GET /v1/screening-cases/"+co, M{"reason": "x", "basis": "y", "occurred_at": now()}, 422)
+	w.post(comp1, "/v1/screening-cases/"+co+"/release", "GET /v1/screening-cases/"+co, M{"reason": "the consignee's own warehouse, not the listed entity",
+		"basis": "the warehouse lease and the consignee's registry extract", "occurred_at": now()})
+	reviewed = w.post(comp2, "/v1/screening-cases/"+co+"/review", "GET /v1/screening-cases/"+co, M{"reason": "agreed", "occurred_at": now()})
+	w.check("另两位合规人员放行、复核", reviewed["status"] == "RELEASED", "%v", reviewed)
 }

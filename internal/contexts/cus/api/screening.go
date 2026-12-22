@@ -217,6 +217,7 @@ type ScreeningRunView struct {
 	Name        string
 	Identifiers []string `json:",omitzero"`
 	Country     string   `json:",omitzero"`
+	Operator    string   `json:",omitzero"` // an order's address: who entered it, who may not release it
 	Outcome     string
 	Matches     []ScreeningMatch
 	By          string

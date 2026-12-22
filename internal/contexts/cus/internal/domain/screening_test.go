@@ -112,6 +112,14 @@ func TestScreeningCases(t *testing.T) {
 	if ok, _ := c.Screen(subject, []ActiveList{active(cn), active(us)}, "the order's consignee changed", "worker", hours(9), hours(9)); !ok || c.Status() != ScreeningReleased {
 		t.Fatalf("the same matches screened again: %s", c.Status())
 	}
+	// another person entered the same address: a run of its own names them, the release carries over
+	subject.Operator = "olga"
+	if ok, _ := c.Screen(subject, []ActiveList{active(cn), active(us)}, "the address entered again", "worker", hours(10), hours(10)); !ok {
+		t.Fatal("another operator records a run")
+	}
+	if r, _ := c.Latest(); r.Operator != "olga" || c.State().Subject.Operator != "olga" || c.Status() != ScreeningReleased {
+		t.Fatalf("the run names its operator: %q %s", r.Operator, c.Status())
+	}
 	p := ScreeningSubject{Kind: SubjectParty, ID: "party-x", Name: "Other Trading Co., Ltd."}
 	x, _ := NewScreeningCase("T", "SC-2", p, hours(6))
 	if _, err = x.Screen(p, []ActiveList{active(cn)}, "the party changed", "worker", hours(6), hours(6)); err != nil {
