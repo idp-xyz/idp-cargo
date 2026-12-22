@@ -173,6 +173,8 @@ jobs:
           GRANT UPDATE (withdrawn_by,withdrawn_at,withdraw_reason,withdraw_entered_at,revision) ON cargo_doc.issuance_authority TO cargo_app;
           GRANT UPDATE (state,revision,updated_at) ON cargo_doc.document_dispatch TO cargo_app;
           GRANT UPDATE (state,verified_by,verified_at,verify_entered_at,cancel_reason,cancelled_by,cancelled_at,revision,updated_at) ON cargo_doc.carrier_document TO cargo_app;
+          GRANT UPDATE (status,close_reason,closed_by,closed_at,revision,updated_at) ON cargo_doc.release_case TO cargo_app;
+          GRANT UPDATE (status) ON cargo_doc.release_sending TO cargo_app;
           GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_fin TO cargo_app;
           GRANT UPDATE (revision) ON cargo_fin.finance_policy TO cargo_app;
           GRANT UPDATE (valid_until,ended_by,ended_at,end_reason,end_entered_at) ON cargo_fin.exchange_rate_entry TO cargo_app;
