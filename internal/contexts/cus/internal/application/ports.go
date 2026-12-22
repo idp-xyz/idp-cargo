@@ -61,6 +61,7 @@ type Receipt struct {
 	Blocked       bool
 	ReceiptID     string
 	ManifestID    string // a house manifest's command (V2.152)
+	ScreeningID   string // a screening list's, or the cases a screening touched (V2.155)
 }
 
 type TxRunner interface {
@@ -180,6 +181,9 @@ type Deps struct {
 	Manifests        ManifestStore
 	ManifestSources  api.ManifestSources
 	ManifestRenderer ManifestRenderer
+	// screening (V2.155)
+	Screening        ScreeningStore
+	ScreeningSources api.ScreeningSources
 }
 
 func (d Deps) check(ctx context.Context, s Scope, commandID string) error {

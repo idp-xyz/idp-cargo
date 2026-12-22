@@ -1,0 +1,325 @@
+package api
+
+import (
+	"context"
+	"time"
+)
+
+// CUS V2.155, screening (验收标准_阶段7_报关与舱单.md 六 "V2.153：筛查", 三 6, 二十一; the owner's thirty-fifth decision 3
+// and 4). A tenant's lists in versions (imported by a compliance person, made active by another); a case per trading
+// party and per address an order overrides, screened against the active versions; a hold released by a compliance
+// person (not the order's operator; a HIGH match reviewed by another) or the hit confirmed with its report. The
+// compliance actions are granted by name only. This version screens and tells; V2.156 blocks.
+
+// List kinds, statuses, levels, outcomes, subjects, decisions and reports.
+const (
+	ListCNExportControl      = "CN_EXPORT_CONTROL"
+	ListCNExportControlWatch = "CN_EXPORT_CONTROL_WATCH"
+	ListCNUnreliableEntity   = "CN_UNRELIABLE_ENTITY"
+	ListCNCountermeasure     = "CN_COUNTERMEASURE"
+	ListUS                   = "US_LIST"
+	ListEU                   = "EU_LIST"
+
+	ListImported   = "IMPORTED"
+	ListActive     = "ACTIVE"
+	ListSuperseded = "SUPERSEDED"
+
+	MatchHigh   = "HIGH"
+	MatchMedium = "MEDIUM"
+	MatchLow    = "LOW"
+
+	SubjectParty        = "PARTY"
+	SubjectOrderAddress = "ORDER_ADDRESS"
+
+	ScreeningClear         = "CLEAR"
+	ScreeningHint          = "HINT"
+	ScreeningHeld          = "HELD"
+	ScreeningPendingReview = "PENDING_REVIEW"
+	ScreeningReleased      = "RELEASED"
+	ScreeningConfirmed     = "CONFIRMED_HIT"
+
+	DecisionRelease = "RELEASE"
+	DecisionReview  = "REVIEW"
+	DecisionConfirm = "CONFIRM"
+
+	ReportMade        = "REPORTED"
+	ReportNotRequired = "NOT_REQUIRED"
+)
+
+// Actions: the compliance actions by name only; screening a subject is the worker's (and the compliance staff's).
+const (
+	ActionImportScreeningList   = "ImportScreeningList"
+	ActionVerifyScreeningList   = "VerifyScreeningList"
+	ActionReleaseScreeningHold  = "ReleaseScreeningHold"
+	ActionReviewScreeningHold   = "ReviewScreeningRelease"
+	ActionConfirmScreeningHit   = "ConfirmScreeningHit"
+	ActionScreenSubjects        = "ScreenSubjects"
+	ActionReadScreening         = "ReadScreening"
+	ScreeningRescreenWindowDays = 120
+)
+
+// Events of screening: they name the list or the case only, never a name or an identifier.
+const (
+	ScreeningListVersionImported = "ScreeningListVersionImported.v1"
+	ScreeningListVersionVerified = "ScreeningListVersionVerified.v1"
+	PartyScreened                = "PartyScreened.v1"
+	ScreeningDecided             = "ScreeningDecided.v1"
+)
+
+// ScreeningListEntry is an entry as the list states it.
+type ScreeningListEntry struct {
+	Name        string
+	Aliases     []string `json:",omitzero"`
+	Identifiers []string `json:",omitzero"`
+	Country     string   `json:",omitzero"`
+	Raw         string   `json:",omitzero"`
+}
+
+// ImportScreeningList records a version of a list (creating the list with its kind and title the first time): where it
+// came from, when it was taken, the file's digest and its entries as the list states them.
+type ImportScreeningList struct {
+	CommandID   string
+	TenantID    string
+	ActorID     string
+	ListID      string
+	Kind        string
+	Title       string
+	SourceURL   string
+	RetrievedAt time.Time
+	SHA256      string
+	Entries     []ScreeningListEntry
+	OccurredAt  time.Time
+}
+
+// VerifyScreeningList makes the imported version active, by another compliance person; the active one is superseded.
+type VerifyScreeningList struct {
+	CommandID  string
+	TenantID   string
+	ActorID    string
+	ListID     string
+	Version    int
+	OccurredAt time.Time
+}
+
+// ScreenParty screens an ORG party as it stands; ScreenOrder each address the order overrides; RescreenAll every
+// trading party in force and the order addresses screened in the last 120 days (a list's new version).
+type (
+	ScreenParty struct {
+		CommandID  string
+		TenantID   string
+		ActorID    string
+		PartyID    string
+		Reason     string
+		OccurredAt time.Time
+	}
+	ScreenOrder struct {
+		CommandID  string
+		TenantID   string
+		ActorID    string
+		OrderID    string
+		Reason     string
+		OccurredAt time.Time
+	}
+	// RescreenAll screens a batch of what is not screened against the lists' active versions (二十四 1): the cases whose
+	// latest run read other versions, then a page of ORG's trading parties never screened, from After; each subject in
+	// a transaction of its own; at most Limit (default and at most 100) subjects. Called again with the answer's Next
+	// while it answers More.
+	RescreenAll struct {
+		CommandID  string
+		TenantID   string
+		ActorID    string
+		Reason     string
+		After      string `json:",omitzero"`
+		Limit      int    `json:",omitzero"`
+		OccurredAt time.Time
+	}
+)
+
+// ReleaseScreeningHold, ReviewScreeningRelease and ConfirmScreeningHit decide on a case's latest run.
+type (
+	ReleaseScreeningHold struct {
+		CommandID        string
+		TenantID         string
+		ActorID          string
+		CaseID           string
+		ExpectedRevision int64
+		Reason           string
+		Basis            string
+		OccurredAt       time.Time
+	}
+	ReviewScreeningRelease struct {
+		CommandID        string
+		TenantID         string
+		ActorID          string
+		CaseID           string
+		ExpectedRevision int64
+		Reason           string
+		OccurredAt       time.Time
+	}
+	ConfirmScreeningHit struct {
+		CommandID        string
+		TenantID         string
+		ActorID          string
+		CaseID           string
+		ExpectedRevision int64
+		Reason           string
+		Report           string
+		ReportDetail     string
+		OccurredAt       time.Time
+	}
+)
+
+// ScreeningResult answers a screening command.
+type ScreeningResult struct {
+	CommandID string
+	ListID    string   `json:",omitzero"`
+	Version   int      `json:",omitzero"`
+	CaseID    string   `json:",omitzero"`
+	Revision  int64    `json:",omitzero"`
+	Status    string   `json:",omitzero"`
+	Cases     []string `json:",omitzero"`
+	// RescreenAll's: ORG's next page of trading parties, and whether more is to screen
+	Next string `json:",omitzero"`
+	More bool   `json:",omitzero"`
+}
+
+// ScreeningListVersionView is a list version, with its entries when asked.
+type ScreeningListVersionView struct {
+	Version     int
+	SourceURL   string
+	RetrievedAt time.Time
+	SHA256      string
+	Status      string
+	Entries     int
+	ImportedBy  string
+	ImportedAt  time.Time
+	VerifiedBy  string    `json:",omitzero"`
+	VerifiedAt  time.Time `json:",omitzero"`
+}
+
+// ScreeningList is a list with its versions.
+type ScreeningList struct {
+	ListID   string
+	Kind     string
+	Title    string
+	Holds    bool
+	Revision int64
+	Versions []ScreeningListVersionView
+}
+
+// ScreeningMatch is a match of a run.
+type ScreeningMatch struct {
+	ListID    string
+	Kind      string
+	Version   int
+	EntryNo   int
+	EntryName string
+	Level     string
+	Holds     bool
+	On        string
+}
+
+// ScreeningRunView is a run.
+type ScreeningRunView struct {
+	No          int
+	Reason      string
+	Name        string
+	Identifiers []string `json:",omitzero"`
+	Country     string   `json:",omitzero"`
+	Operator    string   `json:",omitzero"` // an order's address: who entered it, who may not release it
+	Outcome     string
+	Matches     []ScreeningMatch
+	By          string
+	At          time.Time
+}
+
+// ScreeningDecisionView is a decision.
+type ScreeningDecisionView struct {
+	No           int
+	RunNo        int
+	Kind         string
+	Reason       string
+	Basis        string `json:",omitzero"`
+	Report       string `json:",omitzero"`
+	ReportDetail string `json:",omitzero"`
+	By           string
+	At           time.Time
+}
+
+// ScreeningCase is a subject's case.
+type ScreeningCase struct {
+	CaseID      string
+	Revision    int64
+	SubjectKind string
+	SubjectID   string
+	OrderID     string `json:",omitzero"`
+	Status      string
+	Holds       bool
+	Runs        []ScreeningRunView
+	Decisions   []ScreeningDecisionView
+}
+
+// Queries of screening.
+type (
+	GetScreeningList   struct{ TenantID, ListID string }
+	ListScreeningLists struct{ TenantID string }
+	GetScreeningCase   struct{ TenantID, CaseID string }
+	// ListScreeningHolds lists the cases held, pending review or confirmed: the compliance staff's list.
+	ListScreeningHolds struct {
+		TenantID string
+		Limit    int
+	}
+	// ListScreeningOfSubjects answers the cases of parties and of orders' addresses (the gate's read, V2.156).
+	ListScreeningOfSubjects struct {
+		TenantID string
+		PartyIDs []string
+		OrderIDs []string
+	}
+)
+
+// ScreeningCommands and ScreeningQueries are CUS's screening.
+type ScreeningCommands interface {
+	ImportScreeningList(ctx context.Context, cmd ImportScreeningList) (ScreeningResult, error)
+	VerifyScreeningList(ctx context.Context, cmd VerifyScreeningList) (ScreeningResult, error)
+	ScreenParty(ctx context.Context, cmd ScreenParty) (ScreeningResult, error)
+	ScreenOrder(ctx context.Context, cmd ScreenOrder) (ScreeningResult, error)
+	RescreenAll(ctx context.Context, cmd RescreenAll) (ScreeningResult, error)
+	ReleaseScreeningHold(ctx context.Context, cmd ReleaseScreeningHold) (ScreeningResult, error)
+	ReviewScreeningRelease(ctx context.Context, cmd ReviewScreeningRelease) (ScreeningResult, error)
+	ConfirmScreeningHit(ctx context.Context, cmd ConfirmScreeningHit) (ScreeningResult, error)
+}
+
+type ScreeningQueries interface {
+	GetScreeningList(ctx context.Context, q GetScreeningList) (ScreeningList, error)
+	ListScreeningLists(ctx context.Context, q ListScreeningLists) ([]ScreeningList, error)
+	GetScreeningCase(ctx context.Context, q GetScreeningCase) (ScreeningCase, error)
+	ListScreeningHolds(ctx context.Context, q ListScreeningHolds) ([]ScreeningCase, error)
+	ListScreeningOfSubjects(ctx context.Context, q ListScreeningOfSubjects) ([]ScreeningCase, error)
+}
+
+// ScreeningSubjectFacts is what the platform answers of a subject: its names, identifiers and country; for an order's
+// address, its order, the role it overrides and the order's operator.
+type ScreeningSubjectFacts struct {
+	Kind        string
+	ID          string
+	OrderID     string
+	Operator    string
+	Name        string
+	Aliases     []string
+	Identifiers []string
+	Country     string
+}
+
+// ScreeningSources answers CUS what it screens; the platform implements it (CUS imports no other context).
+type ScreeningSources interface {
+	// PartyForScreening answers an ORG party; ErrNotFound when ORG does not know it.
+	PartyForScreening(ctx context.Context, tenantID, partyID string) (ScreeningSubjectFacts, error)
+	// OrderAddressesForScreening answers the addresses an order overrides, one subject each.
+	OrderAddressesForScreening(ctx context.Context, tenantID, orderID string) ([]ScreeningSubjectFacts, error)
+	// OrderPartiesForScreening answers the ORG parties an order names: its customer, shipper, consignee and notify party
+	// (二十四 1: a notify party is screened though ORG gives it no role).
+	OrderPartiesForScreening(ctx context.Context, tenantID, orderID string) ([]string, error)
+	// TradingParties answers the ids of the parties in force with a trading role (shipper, consignee, customer, notify,
+	// overseas agent), a page at a time from after.
+	TradingParties(ctx context.Context, tenantID, after string, limit int) (ids []string, next string, err error)
+}

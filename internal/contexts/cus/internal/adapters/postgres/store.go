@@ -518,15 +518,20 @@ func CUSEnvelope(commandID string, e cus.Event, recordedAt time.Time) (eventing.
 	switch {
 	case e.ManifestID != "": // a house manifest's (V2.152)
 		subject = "manifest:" + e.ManifestID
+	case e.ScreeningListID != "": // screening's (V2.155)
+		subject = "screening-list:" + e.ScreeningListID
+	case e.ScreeningCaseID != "":
+		subject = "screening:" + e.ScreeningCaseID
 	case e.CaseID == "":
 		subject = "capability:" + e.LegalEntityID + "/" + string(e.Kind)
 	}
 	digest := sha256.Sum256([]byte(commandID + "\x00" + e.Type + "\x00" + e.TenantID + "\x00" + subject + "\x00" + strconv.Itoa(e.Version) + "\x00" +
 		e.DocumentID + "\x00" + strconv.Itoa(e.DocumentVersion) + "\x00" + e.DeclarationID + "\x00" + e.SubmissionID + "\x00" + e.Outcome + "\x00" +
-		e.ReceiptID + "\x00" + e.ReceiptKind + "\x00" + e.ManifestID))
+		e.ReceiptID + "\x00" + e.ReceiptKind + "\x00" + e.ManifestID + "\x00" + e.ScreeningListID + "\x00" + e.ScreeningCaseID))
 	payload, err := json.Marshal(api.EventPayload{TenantID: e.TenantID, LegalEntityID: e.LegalEntityID, FilingKind: string(e.Kind), Version: e.Version,
 		CaseID: e.CaseID, ShipmentID: e.ShipmentID, DocumentID: e.DocumentID, DocumentVersion: e.DocumentVersion, DeclarationID: e.DeclarationID,
-		SubmissionID: e.SubmissionID, Outcome: e.Outcome, ReceiptID: e.ReceiptID, ReceiptKind: e.ReceiptKind, ManifestID: e.ManifestID})
+		SubmissionID: e.SubmissionID, Outcome: e.Outcome, ReceiptID: e.ReceiptID, ReceiptKind: e.ReceiptKind, ManifestID: e.ManifestID,
+		ScreeningListID: e.ScreeningListID, ScreeningCaseID: e.ScreeningCaseID})
 	if err != nil {
 		return eventing.Envelope{}, err
 	}

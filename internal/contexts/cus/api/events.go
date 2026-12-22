@@ -48,4 +48,8 @@ type EventPayload struct {
 	ReceiptKind string `json:"receipt_kind,omitempty"`
 	// a house manifest's events (V2.152) name it; FilingKind is HOUSE_MANIFEST and Version the manifest version
 	ManifestID string `json:"manifest_id,omitempty"`
+	// screening's events (V2.155) name the list (Version its version) or the case (Version the run or decision), never a
+	// name or an identifier
+	ScreeningListID string `json:"screening_list_id,omitempty"`
+	ScreeningCaseID string `json:"screening_case_id,omitempty"`
 }

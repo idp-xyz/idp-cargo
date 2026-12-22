@@ -52,10 +52,11 @@ import (
 
 // Roles the to-dos fall to (the role bundles of roles.go).
 const (
-	RoleOps       = "ops"
-	RoleDocs      = "docs"
-	RoleFinance   = "finance"
-	RoleWarehouse = "warehouse"
+	RoleOps        = "ops"
+	RoleDocs       = "docs"
+	RoleCompliance = "compliance" // V2.155
+	RoleFinance    = "finance"
+	RoleWarehouse  = "warehouse"
 )
 
 // The modules the to-dos come from, and the roles, that the list may be filtered by.
@@ -893,6 +894,7 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 			w.customsToDos(r, q, scope, add)
 			w.manifestToDos(r, q, scope, add)
 			w.releaseToDos(r, q, scope, add)
+			w.screeningToDos(r, q, scope, add)
 		}
 	}
 	if w.evt != nil && r.can("EVT") {

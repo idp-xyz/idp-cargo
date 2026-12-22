@@ -9,16 +9,19 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"go.idp.xyz/idp-bento-go/eventing"
 	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
+	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
+	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
@@ -51,7 +54,29 @@ type CaseWorker struct {
 	manifests manifestReconciler
 	// releases reviews the release cases on CUS's, DOC's and FIN's events (V2.154, 二十 7)
 	releases releaseReviewer
+	// screens screens the parties and the orders' addresses on ORG's and COM's events, and a batch again on a list's new
+	// version and at each sweep (V2.155, 二十一 3, 二十四 1); rescreenAfter is where each tenant's sweep goes on in ORG's
+	// parties
+	screens       screener
+	mu            sync.Mutex
+	rescreenAfter map[string]string
 }
+
+type screener interface {
+	ScreenParty(context.Context, cusapi.ScreenParty) (cusapi.ScreeningResult, error)
+	ScreenOrder(context.Context, cusapi.ScreenOrder) (cusapi.ScreeningResult, error)
+	RescreenAll(context.Context, cusapi.RescreenAll) (cusapi.ScreeningResult, error)
+}
+
+// partyEvents are ORG's events that change what a party's screening reads.
+// (a merge's alias names the merge, not a party, and changes no party's names: not screened; the legal name corrected
+// is, the review of V2.155 H4)
+var partyEvents = []string{"BusinessPartyRegistered.v1", "BusinessPartyActivated.v1", "PartnerRoleApproved.v1", orgapi.PartyIdentifierRecorded,
+	orgapi.PartyIdentifierRetired, "PartyEnglishNameSet.v1", "PartyLegalNameCorrected.v1"}
+
+// rescreenOnEvent and rescreenOnSweep are the subjects a rescreen screens on a list's new version (within the relay's
+// time for an event) and at each sweep, until none is left (二十四 1; the review of V2.155, H1).
+const rescreenOnEvent, rescreenOnSweep = 10, 100
 
 type releaseReviewer interface {
 	ReviewCargoReleases(context.Context, docapi.ReviewCargoReleases) (docapi.ReleaseResult, error)
@@ -82,7 +107,7 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	if err != nil {
 		return nil, err
 	}
-	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus, releases: c.doc}, nil
+	return &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus, releases: c.doc, screens: c.cus}, nil
 }
 
 // serves reports whether the worker refreshes the cases of a tenant.
@@ -94,7 +119,7 @@ func (w *CaseWorker) serves(tenant string) bool {
 func (w *CaseWorker) as(ctx context.Context, tenant string) context.Context {
 	return identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: WorkerActor,
 		Permissions: []string{"evt:" + evtapi.ActionRefreshCases, "evt:Read", "cus:" + cusapi.ActionReconcileHouseManifests,
-			"doc:" + docapi.ActionReviewCargoReleases}})
+			"doc:" + docapi.ActionReviewCargoReleases, "cus:" + cusapi.ActionScreenSubjects}})
 }
 
 // payload holds the ids an event's payload may name.
@@ -239,6 +264,7 @@ func (w *CaseWorker) Publish(ctx context.Context, e eventing.Envelope) error {
 	}
 	w.reconcileManifests(ctx, e)
 	w.reviewReleases(ctx, e)
+	w.screen(ctx, e)
 	subjects, err := w.subjectsOf(w.as(ctx, e.Scope), e)
 	if err != nil || len(subjects) == 0 {
 		return err
@@ -311,6 +337,62 @@ func (w *CaseWorker) reviewReleases(ctx context.Context, e eventing.Envelope) {
 	}
 }
 
+// screen has CUS screen what an event changed (V2.155, 二十一 3): a party on ORG's events of it, an order's addresses
+// when COM sets one of its parties, every subject again when a list's version is made active. As a command named by
+// the event; the event delivered again finds it done.
+func (w *CaseWorker) screen(ctx context.Context, e eventing.Envelope) {
+	if w.screens == nil {
+		return
+	}
+	var p struct {
+		SubjectID string `json:"subject_id"`
+	}
+	_ = json.Unmarshal(e.Payload, &p)
+	at, id, scope := w.now().UTC().Truncate(time.Microsecond), "screen:"+string(e.ID), w.as(ctx, e.Scope)
+	var err error
+	switch {
+	case e.Source == orgapi.Source && slices.Contains(partyEvents, string(e.Type)) && p.SubjectID != "":
+		_, err = w.screens.ScreenParty(scope, cusapi.ScreenParty{CommandID: id, TenantID: e.Scope, ActorID: WorkerActor, PartyID: p.SubjectID,
+			Reason: "ORG: " + string(e.Type), OccurredAt: at})
+	case e.Source == comapi.Source && e.Type == comapi.OrderPartySet && p.SubjectID != "":
+		_, err = w.screens.ScreenOrder(scope, cusapi.ScreenOrder{CommandID: id, TenantID: e.Scope, ActorID: WorkerActor, OrderID: p.SubjectID,
+			Reason: "COM: an order party set", OccurredAt: at})
+	case e.Source == cusapi.Source && e.Type == cusapi.ScreeningListVersionVerified:
+		_, err = w.screens.RescreenAll(scope, cusapi.RescreenAll{CommandID: id, TenantID: e.Scope, ActorID: WorkerActor,
+			Reason: "a list's new version made active", Limit: rescreenOnEvent, OccurredAt: at})
+	default:
+		return
+	}
+	if err != nil && !errors.Is(err, cusapi.ErrIdempotencyConflict) && !errors.Is(err, cusapi.ErrNotFound) {
+		w.logger.Error("screening: an event's screening failed", "tenant", e.Scope, "event", e.ID, "type", e.Type, "error", err)
+	}
+}
+
+// rescreen screens a batch of the tenant's subjects not screened against the lists' active versions (二十四 1): the
+// stale cases, then a page of ORG's trading parties never screened, from where the last sweep stopped (kept in memory:
+// a restarted worker begins ORG's parties again, screening only those without a case). A failure is logged; the next
+// sweep tries again.
+func (w *CaseWorker) rescreen(ctx context.Context, tenant string) {
+	if w.screens == nil {
+		return
+	}
+	w.mu.Lock()
+	after := w.rescreenAfter[tenant]
+	w.mu.Unlock()
+	at := w.now().UTC().Truncate(time.Microsecond)
+	r, err := w.screens.RescreenAll(w.as(ctx, tenant), cusapi.RescreenAll{CommandID: "rescreen:" + at.Format(time.RFC3339Nano), TenantID: tenant,
+		ActorID: WorkerActor, Reason: "the sweep: not screened against the lists' active versions", After: after, Limit: rescreenOnSweep, OccurredAt: at})
+	if err != nil {
+		w.logger.Error("screening: a sweep's rescreen failed", "tenant", tenant, "error", err)
+	}
+	w.mu.Lock()
+	if w.rescreenAfter == nil {
+		w.rescreenAfter = map[string]string{}
+	}
+	w.rescreenAfter[tenant] = r.Next // "" once ORG's parties are all seen: the next sweep begins them again
+	w.mu.Unlock()
+}
+
 // Sweep refreshes at the worker's clock every subject it watches, in every tenant it checks and serves, each refresh scope once,
 // and records the subjects done: only after their scope's refresh succeeded, dated at that refresh (EVT keeps watching a
 // subject an event was refreshed for after it). A failure is logged and the others refreshed; the first is answered.
@@ -351,6 +433,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 				failed = cmp.Or(failed, err)
 			}
 		}
+		w.rescreen(ctx, tenant) // after the tenant's exception cases (the recheck of V2.155, L-d)
 	}
 	return failed
 }

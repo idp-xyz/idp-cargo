@@ -23,6 +23,8 @@ type Service interface {
 	api.ReceiptQueries
 	api.ManifestCommands
 	api.ManifestQueries
+	api.ScreeningCommands
+	api.ScreeningQueries
 }
 
 // Kinds maps CUS's error kinds to statuses.
@@ -39,6 +41,10 @@ func Register(r *httpapi.Routes, s Service) {
 		return httpapi.Op{Method: "GET", Path: path, Context: bc, Calls: calls, Summary: summary}
 	}
 	named := func(o httpapi.Op) httpapi.Op { o.Named = true; return o }
+	// screening's reads: the compliance staff's, by name only (the owner's thirty-seventh decision 4)
+	screening := func(path, calls, summary string) httpapi.Op {
+		return httpapi.Op{Method: "GET", Path: path, Context: bc, Calls: calls, Action: api.ActionReadScreening, Named: true, Summary: summary}
+	}
 	created := func(o httpapi.Op) httpapi.Op { o.Status = http.StatusCreated; return o }
 
 	httpapi.Command(r, k, named(cmd("/v1/filing-capabilities", "RecordFilingCapability", api.ActionManageFilingCapability,
@@ -121,4 +127,28 @@ func Register(r *httpapi.Routes, s Service) {
 		"Mark a receipt disputed, with the reason"), s.DisputeManifestReceipt)
 	httpapi.Query(r, k, read(hm+"/versions/{version}/pdf", "RenderHouseManifestVersion", "A version as the house manifest data PDF (base64)"),
 		s.RenderHouseManifestVersion)
+
+	// screening (V2.155): the compliance staff's lists and decisions, granted by name only
+	const sl, sc = "/v1/screening-lists/{list_id}", "/v1/screening-cases/{case_id}"
+	httpapi.Command(r, k, named(cmd("/v1/screening-lists/{list_id}/versions", "ImportScreeningList", api.ActionImportScreeningList,
+		"Import a version of a list, with its source, digest and entries")), s.ImportScreeningList)
+	httpapi.Command(r, k, named(cmd(sl+"/versions/{version}/verify", "VerifyScreeningList", api.ActionVerifyScreeningList,
+		"Make the imported version active, by another compliance person")), s.VerifyScreeningList)
+	httpapi.Query(r, k, screening("/v1/screening-lists", "ListScreeningLists", "The tenant's lists"), s.ListScreeningLists)
+	httpapi.Query(r, k, screening(sl, "GetScreeningList", "A list with its versions"), s.GetScreeningList)
+	httpapi.Command(r, k, cmd("/v1/parties/{party_id}/screening", "ScreenParty", api.ActionScreenSubjects, "Screen an ORG party now (the worker does on ORG's events)"),
+		s.ScreenParty)
+	httpapi.Command(r, k, cmd("/v1/orders/{order_id}/screening", "ScreenOrder", api.ActionScreenSubjects, "Screen the addresses an order overrides"), s.ScreenOrder)
+	httpapi.Command(r, k, cmd("/v1/screening/rescreen", "RescreenAll", api.ActionScreenSubjects,
+		"Screen a batch of what is not screened against the lists' active versions: the stale cases, then a page of the trading parties never "+
+			"screened; call again with next while more (the worker does on a list's new version and at each sweep)"), s.RescreenAll)
+	httpapi.Query(r, k, screening("/v1/screening-cases/held", "ListScreeningHolds", "The cases held, pending review or confirmed: the compliance staff's list"),
+		s.ListScreeningHolds)
+	httpapi.Query(r, k, screening(sc, "GetScreeningCase", "A subject's case: its runs, matches and decisions"), s.GetScreeningCase)
+	httpapi.Command(r, k, named(cmd(sc+"/release", "ReleaseScreeningHold", api.ActionReleaseScreeningHold,
+		"Release the hold with its reason and basis (not by the run's operator; nothing after a confirmed hit)")), s.ReleaseScreeningHold)
+	httpapi.Command(r, k, named(cmd(sc+"/review", "ReviewScreeningRelease", api.ActionReviewScreeningHold,
+		"Review a HIGH match's release, by another compliance person (not the run's operator)")), s.ReviewScreeningRelease)
+	httpapi.Command(r, k, named(cmd(sc+"/confirm", "ConfirmScreeningHit", api.ActionConfirmScreeningHit,
+		"Confirm the hit with its report, or why none is needed: final while its entry is listed")), s.ConfirmScreeningHit)
 }

@@ -1,0 +1,213 @@
+package cus
+
+import (
+	"context"
+	"strings"
+
+	"go.idp.xyz/idp-cargo/internal/contexts/cus/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/cus/internal/application"
+	domain "go.idp.xyz/idp-cargo/internal/contexts/cus/internal/domain"
+)
+
+// CUS V2.155: screening (验收标准_阶段7_报关与舱单.md 二十一).
+
+var (
+	_ api.ScreeningCommands = (*Module)(nil)
+	_ api.ScreeningQueries  = (*Module)(nil)
+)
+
+func screeningResult(r application.Receipt, err error) (api.ScreeningResult, error) {
+	if err != nil {
+		return api.ScreeningResult{}, wrap(err)
+	}
+	out := api.ScreeningResult{CommandID: r.CommandID, Version: r.Version, Revision: r.Revision}
+	switch r.Kind {
+	case "ScreeningList":
+		out.ListID = r.ScreeningID
+	default:
+		if r.ScreeningID != "" {
+			out.Cases = strings.Split(r.ScreeningID, ",")
+			if len(out.Cases) == 1 {
+				out.CaseID = out.Cases[0]
+			}
+		}
+	}
+	return out, nil
+}
+
+func (m *Module) ImportScreeningList(ctx context.Context, cmd api.ImportScreeningList) (api.ScreeningResult, error) {
+	return screeningResult(m.deps(cmd.TenantID, cmd.CommandID).ImportScreeningList(ctx, cmd))
+}
+
+func (m *Module) VerifyScreeningList(ctx context.Context, cmd api.VerifyScreeningList) (api.ScreeningResult, error) {
+	return screeningResult(m.deps(cmd.TenantID, cmd.CommandID).VerifyScreeningList(ctx, cmd))
+}
+
+func (m *Module) ScreenParty(ctx context.Context, cmd api.ScreenParty) (api.ScreeningResult, error) {
+	return screeningResult(m.deps(cmd.TenantID, cmd.CommandID).ScreenParty(ctx, cmd))
+}
+
+func (m *Module) ScreenOrder(ctx context.Context, cmd api.ScreenOrder) (api.ScreeningResult, error) {
+	return screeningResult(m.deps(cmd.TenantID, cmd.CommandID).ScreenOrder(ctx, cmd))
+}
+
+// RescreenAll screens a batch (二十四 1): what it screened, ORG's next page and whether more is to screen; a subject
+// that failed is answered as the error, the others screened.
+func (m *Module) RescreenAll(ctx context.Context, cmd api.RescreenAll) (api.ScreeningResult, error) {
+	r, next, more, err := m.deps(cmd.TenantID, cmd.CommandID).RescreenAll(ctx, cmd)
+	out, _ := screeningResult(r, nil)
+	out.CommandID, out.Next, out.More = cmd.CommandID, next, more
+	if err != nil {
+		return out, wrap(err)
+	}
+	return out, nil
+}
+
+func (m *Module) ReleaseScreeningHold(ctx context.Context, cmd api.ReleaseScreeningHold) (api.ScreeningResult, error) {
+	r, err := screeningResult(m.deps(cmd.TenantID, cmd.CommandID).ReleaseScreeningHold(ctx, cmd))
+	return m.withStatus(ctx, cmd.TenantID, r, err)
+}
+
+func (m *Module) ReviewScreeningRelease(ctx context.Context, cmd api.ReviewScreeningRelease) (api.ScreeningResult, error) {
+	r, err := screeningResult(m.deps(cmd.TenantID, cmd.CommandID).ReviewScreeningRelease(ctx, cmd))
+	return m.withStatus(ctx, cmd.TenantID, r, err)
+}
+
+func (m *Module) ConfirmScreeningHit(ctx context.Context, cmd api.ConfirmScreeningHit) (api.ScreeningResult, error) {
+	r, err := screeningResult(m.deps(cmd.TenantID, cmd.CommandID).ConfirmScreeningHit(ctx, cmd))
+	return m.withStatus(ctx, cmd.TenantID, r, err)
+}
+
+func (m *Module) withStatus(ctx context.Context, tenant string, r api.ScreeningResult, err error) (api.ScreeningResult, error) {
+	if err != nil || r.CaseID == "" {
+		return r, err
+	}
+	if c, err := m.GetScreeningCase(ctx, api.GetScreeningCase{TenantID: tenant, CaseID: r.CaseID}); err == nil {
+		r.Status = c.Status
+	}
+	return r, nil
+}
+
+func listView(l *domain.ScreeningList, revision int64) api.ScreeningList {
+	st := l.State()
+	out := api.ScreeningList{ListID: st.ListID, Kind: string(st.Kind), Title: st.Title, Holds: st.Kind.Holds(), Revision: revision,
+		Versions: []api.ScreeningListVersionView{}}
+	for _, v := range st.Versions {
+		out.Versions = append(out.Versions, api.ScreeningListVersionView{Version: v.No, SourceURL: v.SourceURL, RetrievedAt: v.RetrievedAt, SHA256: v.SHA256,
+			Status: v.Status, Entries: len(v.Entries), ImportedBy: v.ImportedBy, ImportedAt: v.ImportedAt, VerifiedBy: v.VerifiedBy, VerifiedAt: v.VerifiedAt})
+	}
+	return out
+}
+
+func (m *Module) GetScreeningList(ctx context.Context, q api.GetScreeningList) (api.ScreeningList, error) {
+	l, revision, err := m.queries(q.TenantID).ScreeningList(ctx, q.TenantID, q.ListID)
+	if err != nil {
+		return api.ScreeningList{}, wrap(err)
+	}
+	return listView(l, revision), nil
+}
+
+func (m *Module) ListScreeningLists(ctx context.Context, q api.ListScreeningLists) ([]api.ScreeningList, error) {
+	ls, revisions, err := m.queries(q.TenantID).ScreeningLists(ctx, q.TenantID)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	out := []api.ScreeningList{}
+	for i, l := range ls {
+		out = append(out, listView(l, revisions[i]))
+	}
+	return out, nil
+}
+
+func caseOfScreening(c *domain.ScreeningCase, revision int64) api.ScreeningCase {
+	st := c.State()
+	out := api.ScreeningCase{CaseID: st.CaseID, Revision: revision, SubjectKind: st.Subject.Kind, SubjectID: st.Subject.ID, OrderID: st.Subject.OrderID,
+		Status: c.Status(), Holds: c.Holds(), Runs: []api.ScreeningRunView{}, Decisions: []api.ScreeningDecisionView{}}
+	for _, r := range st.Runs {
+		v := api.ScreeningRunView{No: r.No, Reason: r.Reason, Name: r.Name, Identifiers: r.Identifiers, Country: r.Country, Operator: r.Operator, Outcome: r.Outcome, By: r.By, At: r.At,
+			Matches: []api.ScreeningMatch{}}
+		for _, x := range r.Matches {
+			v.Matches = append(v.Matches, api.ScreeningMatch{ListID: x.ListID, Kind: string(x.Kind), Version: x.Version, EntryNo: x.EntryNo, Level: x.Level,
+				Holds: x.Holds, On: x.On})
+		}
+		out.Runs = append(out.Runs, v)
+	}
+	for _, d := range st.Decisions {
+		out.Decisions = append(out.Decisions, api.ScreeningDecisionView{No: d.No, RunNo: d.RunNo, Kind: d.Kind, Reason: d.Reason, Basis: d.Basis,
+			Report: d.Report, ReportDetail: d.ReportDetail, By: d.By, At: d.At})
+	}
+	return out
+}
+
+func (m *Module) screeningCases(ctx context.Context, tenant string, list func(context.Context, application.ScreeningStore) ([]string, error),
+	keep func(*domain.ScreeningCase) bool) ([]api.ScreeningCase, error) {
+	cs, revisions, err := m.queries(tenant).ScreeningCases(ctx, tenant, list)
+	if err != nil {
+		return nil, wrap(err)
+	}
+	out := []api.ScreeningCase{}
+	for i, c := range cs {
+		if keep == nil || keep(c) {
+			out = append(out, caseOfScreening(c, revisions[i]))
+		}
+	}
+	return out, nil
+}
+
+func (m *Module) GetScreeningCase(ctx context.Context, q api.GetScreeningCase) (api.ScreeningCase, error) {
+	cs, err := m.screeningCases(ctx, q.TenantID, func(context.Context, application.ScreeningStore) ([]string, error) { return []string{q.CaseID}, nil }, nil)
+	if err != nil {
+		return api.ScreeningCase{}, err
+	}
+	return cs[0], nil
+}
+
+// ListScreeningHolds lists the cases held, pending review or confirmed.
+func (m *Module) ListScreeningHolds(ctx context.Context, q api.ListScreeningHolds) ([]api.ScreeningCase, error) {
+	limit := q.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	// page through the cases whose latest run is HELD until limit hold (released ones are told apart only by the domain;
+	// the review of V2.155, M3), at most ten pages
+	out := []api.ScreeningCase{}
+	for after, page := "", 0; page < 10 && len(out) < limit; page++ {
+		var last string
+		got, err := m.screeningCases(ctx, q.TenantID, func(ctx context.Context, s application.ScreeningStore) ([]string, error) {
+			ids, err := s.HeldCases(ctx, q.TenantID, after, limit)
+			if n := len(ids); n > 0 {
+				last = ids[n-1]
+			}
+			return ids, err
+		}, func(c *domain.ScreeningCase) bool { return c.Holds() })
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, got...)
+		if last == "" {
+			break
+		}
+		after = last
+	}
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// ListScreeningOfSubjects answers the cases of parties and of orders' addresses.
+func (m *Module) ListScreeningOfSubjects(ctx context.Context, q api.ListScreeningOfSubjects) ([]api.ScreeningCase, error) {
+	if len(q.PartyIDs)+len(q.OrderIDs) == 0 || len(q.PartyIDs) > 100 || len(q.OrderIDs) > 100 {
+		return nil, wrap(application.ErrInvalidQuery)
+	}
+	parties, orders := q.PartyIDs, q.OrderIDs
+	if parties == nil {
+		parties = []string{}
+	}
+	if orders == nil {
+		orders = []string{}
+	}
+	return m.screeningCases(ctx, q.TenantID, func(ctx context.Context, s application.ScreeningStore) ([]string, error) {
+		return s.CasesOf(ctx, q.TenantID, parties, orders)
+	}, nil)
+}

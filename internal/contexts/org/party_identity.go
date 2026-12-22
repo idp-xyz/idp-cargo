@@ -44,7 +44,7 @@ func (m *Module) GetPartyIdentity(ctx context.Context, q api.GetPartyIdentity) (
 		return api.PartyIdentity{}, classify(err)
 	}
 	return api.PartyIdentity{PartyID: string(party.ID()), Revision: revision, Status: string(party.Status()), LegalName: party.Name(),
-		EnglishName: party.EnglishName(), CountryCode: party.Country(), Identifiers: identifiersOf(party)}, nil
+		EnglishName: party.EnglishName(), CountryCode: party.Country(), Identifiers: identifiersOf(party, true)}, nil
 }
 
 func (m *Module) maintainIdentity(ctx context.Context, c application.PartyIdentityCommand) (api.Receipt, error) {
@@ -63,7 +63,9 @@ func (m *Module) maintainIdentity(ctx context.Context, c application.PartyIdenti
 	return api.Receipt{CommandID: r.CommandID, PartyID: string(r.PartyID), NewRevision: r.NewRevision}, nil
 }
 
-func identifiersOf(p *domain.BusinessParty) []api.PartyIdentifier {
+// identifiersOf answers a party's identifiers; with who recorded each and when for the party's identity (V2.155,
+// screening's), not in a role's answer, which other contexts freeze.
+func identifiersOf(p *domain.BusinessParty, recorder bool) []api.PartyIdentifier {
 	ids := p.Identifiers()
 	if len(ids) == 0 {
 		return nil
@@ -71,6 +73,9 @@ func identifiersOf(p *domain.BusinessParty) []api.PartyIdentifier {
 	out := make([]api.PartyIdentifier, len(ids))
 	for i, id := range ids {
 		out[i] = api.PartyIdentifier{Type: string(id.Type), Country: id.Country, Value: id.Value, None: id.None}
+		if recorder {
+			out[i].RecordedBy, out[i].RecordedAt = id.RecordedBy, id.RecordedAt.UTC()
+		}
 	}
 	return out
 }

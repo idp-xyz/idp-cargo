@@ -233,7 +233,11 @@ func (permissions) AuthorizeBookingAction(ctx context.Context, tenant, actor, ac
 // suspending a filing capability, "cus:ManageFilingCapability", granted by name only: the operator's "cus:*" never
 // decides which brokers the tenant's data goes to.
 func (permissions) AuthorizeCustomsAction(ctx context.Context, tenant, actor, action, _ string) error {
-	if action == cusapi.ActionManageFilingCapability {
+	switch action {
+	case cusapi.ActionManageFilingCapability,
+		// screening's compliance actions (V2.155, the owner's thirty-fifth decision 4): the compliance staff's alone
+		cusapi.ActionImportScreeningList, cusapi.ActionVerifyScreeningList, cusapi.ActionReleaseScreeningHold, cusapi.ActionReviewScreeningHold,
+		cusapi.ActionConfirmScreeningHit:
 		return identity.AuthorizeNamed(ctx, "cus", tenant, actor, action)
 	}
 	return identity.Authorize(ctx, "cus", tenant, actor, action)

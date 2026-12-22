@@ -152,6 +152,9 @@ jobs:
           GRANT UPDATE (level,status,end_reason,revision,updated_at) ON cargo_cus.house_manifest TO cargo_app;
           GRANT UPDATE (purpose,status,content,sha256,reason,drafted_by,drafted_at,draft_entered_at,prepared_by,prepared_at,prepared_entered_at) ON cargo_cus.manifest_version TO cargo_app;
           GRANT UPDATE (status) ON cargo_cus.manifest_submission TO cargo_app;
+          GRANT UPDATE (revision) ON cargo_cus.screening_list TO cargo_app;
+          GRANT UPDATE (status,verified_by,verified_at) ON cargo_cus.screening_list_version TO cargo_app;
+          GRANT UPDATE (revision,updated_at) ON cargo_cus.screening_case TO cargo_app;
           GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_air TO cargo_app;
           GRANT UPDATE (state,mawb_status,cancel_reason,cancelled_by,cancelled_at,revision,updated_at) ON cargo_air.air_movement TO cargo_app;
           GRANT UPDATE (end_kind,ended_by,ended_at,end_entered_at,successor_no) ON cargo_air.house_waybill TO cargo_app;

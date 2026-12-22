@@ -183,6 +183,14 @@ func (w *Walk) get(tok, path string) map[string]any {
 	return r.body
 }
 
+// status reads a resource and answers its status only (a read refused is no failure of the walk).
+func (w *Walk) status(tok, path string) int {
+	if w.err != nil {
+		return 0
+	}
+	return w.do("GET", path, tok, "", "", nil).status
+}
+
 // etag reads a resource's ETag.
 func (w *Walk) etag(tok, path string) string {
 	if w.err != nil {
