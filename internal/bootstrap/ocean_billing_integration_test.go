@@ -712,6 +712,14 @@ func TestTheOceanLineIsBilledWithEveryContext(t *testing.T) {
 		noteC.Document != (finapi.DocumentRef{DocumentID: "DOC-HBL-C", Version: 1, Number: "SHAL0000003", MasterNumber: "LINU2611000457", IssuedAt: hours(24)}) {
 		t.Fatalf("stage 9: the debit note on the HBL released EXPRESS: %+v %+v %v", receipt, noteC, err)
 	}
+	// V2.165 (验收标准_阶段8 十三 3): the fapiao subscriber asks FIN for a fapiao on DN-C; its debtor is a foreign buyer,
+	// which FIN puts on no fapiao: the subscriber is done with the note, and no record is kept
+	if err = invoiceNote(ctx, finModule, StubEInvoice{}, tenant, "DN-C", "sub:fin.fapiao:test", time.Now); err != nil {
+		t.Fatalf("a foreign buyer's note: %v", err)
+	}
+	if _, err = finModule.GetFapiaoRecord(ctx, finapi.GetFapiaoRecord{TenantID: tenant, FapiaoID: fapiaoIDOf("DN-C")}); !errors.Is(err, finapi.ErrNotFound) {
+		t.Fatalf("a fapiao record of a foreign buyer's note: %v", err)
+	}
 }
 
 // planSeaWithVolume plans one SEA shipment SH-<suffix> as planSea does, for an LCL order of 6 cartons of the weight
