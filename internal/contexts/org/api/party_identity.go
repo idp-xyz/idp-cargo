@@ -25,6 +25,9 @@ const (
 	RoleCarrier       = "CARRIER"        // an airline, shipping line or other carrier
 	RoleCoLoader      = "CO_LOADER"      // another consolidator selling LCL or air consolidation space (BOOK OD-4)
 	RoleOverseasAgent = "OVERSEAS_AGENT" // the destination agent a master air waybill or bill is consigned to (DOC)
+	// RoleCustomsBroker (V2.148): a customs broker (报关企业) the forwarder arranges for an export declaration. The role
+	// says what the party is to the legal entity, never that customs registered it: CUS keeps that (MD-20).
+	RoleCustomsBroker = "CUSTOMS_BROKER"
 )
 
 // Party identity actions an Authorizer decides on.

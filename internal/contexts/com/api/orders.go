@@ -66,15 +66,17 @@ type CustomerOrder struct {
 	QuoteID               string
 	QuoteRevision         int64
 	Transport             Transport
-	Lines                 []OrderLineView
-	Obligations           []ObligationView
-	Reservations          []ReservationView
-	RecordedBy            string
-	RecordedAt            time.Time
-	CancelledBy           string
-	CancelledAt           time.Time
-	ClosedBy              string
-	ClosedAt              time.Time
+	// ExportCustoms is who files the export declaration (V2.148); nil while the order records none.
+	ExportCustoms *ExportCustoms `json:",omitempty"`
+	Lines         []OrderLineView
+	Obligations   []ObligationView
+	Reservations  []ReservationView
+	RecordedBy    string
+	RecordedAt    time.Time
+	CancelledBy   string
+	CancelledAt   time.Time
+	ClosedBy      string
+	ClosedAt      time.Time
 }
 
 // OrderQueries is COM's read of an order for people.

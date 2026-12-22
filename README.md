@@ -98,6 +98,13 @@ internal/contexts/evt/          EVT bounded context (Tracking, V2.143): the evid
   internal/adapters/postgres/   evidence, supersessions, exception cases and their events, receipts and Outbox in cargo_evt
   internal/adapters/http/       EVT's routes
   internal/integration/         PG16 tests with a stand-in for the other contexts' facts, and the database's rules written by hand
+internal/contexts/cus/          CUS bounded context (customs coordination, V2.148): a legal entity's filing capability (L0, L1 with its customs brokers; never L2 in N1) and a shipment's customs case (exporter, filer, entrustment, supporting documents)
+  module.go                     assembles CUS; what FUL, COM and ORG hold is passed in as api.Sources (CUS imports no other context)
+  api/                          CUS's contract: commands, queries, views, events, error kinds, the Sources and Authorizer ports
+  internal/domain/              capability versions in force by the time recorded, the case and its versions
+  internal/application/         command and query use cases and their ports
+  internal/adapters/postgres/   capability versions, cases, receipts and Outbox in cargo_cus
+  internal/adapters/http/       CUS's routes
 internal/bootstrap/             composition root: one connection pool, a Bento transaction owner per context and for the relay
 internal/kernel/                value objects shared by every context (ValidityInterval, Money, Quantity, LocationCode); standard library only
 internal/reference/             read-only reference data: api (the Locations contract contexts use) and locations (cargo_ref)
@@ -111,6 +118,7 @@ migrations/phy/                 PHY migrations, starting with 000001_phy_consoli
 migrations/book/                BOOK migrations, starting with 000001_book_carrier_bookings
 migrations/air/                 AIR migrations, starting with 000001_air_movement_waybills
 migrations/evt/                 EVT migrations: 000001_evt_evidence, 000002_evt_exception_cases
+migrations/cus/                 CUS migrations: 000001_cus_capability_cases
 migrations/sea/                 SEA migrations: 000001_sea_ocean_movement_house_bills, 000002_sea_container_visits
 migrations/ref/                 reference data: location tables and the S1 location subset
 migrations/manifest/            order in which the contexts' migrations run

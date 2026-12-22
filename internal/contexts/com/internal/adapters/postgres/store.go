@@ -205,7 +205,7 @@ func readOrder(ctx context.Context, q queryRower, tenant com.TenantID, id com.Or
 	var cancelledBy, closedBy, rule, version, place, incotermsSource, service, serviceSource, policyEntity *string
 	var revision int64
 	var quoteTotal *int64 // NULL for an AGREEMENT
-	var lineJSON, amendmentJSON, obligationJSON, reservationJSON, retentionJSON, erasureJSON, transportJSON, partyJSON, lockJSON []byte
+	var lineJSON, amendmentJSON, obligationJSON, reservationJSON, retentionJSON, erasureJSON, transportJSON, partyJSON, lockJSON, customsJSON []byte
 	err := q.QueryRow(ctx, `SELECT o.legal_entity_id,o.customer_party_id,o.customer_party_revision,o.customer_legal_name,
         o.customer_country_code,o.customer_role_code,o.customer_role_valid_from,o.customer_role_valid_until,o.customer_role_evidence_ref,
         o.quote_id,o.quote_revision,o.quote_customer_revision,o.quote_recipient_role,o.quote_currency,o.quote_total_minor,o.quote_valid_from,
@@ -229,7 +229,7 @@ func readOrder(ctx context.Context, q queryRower, tenant com.TenantID, id com.Or
 		&rule, &version, &place, &incotermsSource, &service, &serviceSource,
 		&scope, &policyEntity, &s.Policy.Version, &s.Policy.MaxOrdersPerQuote, &s.Policy.GraceDays,
 		&s.RecordedBy, &s.RecordedAt, &enteredAt, &status, &revision, &cancelledBy, &cancelledAt, &closedBy, &closedAt, &s.Quote.Kind,
-		&lineJSON, &amendmentJSON, &obligationJSON, &reservationJSON, &retentionJSON, &erasureJSON, &transportJSON, &partyJSON, &lockJSON)
+		&lineJSON, &amendmentJSON, &obligationJSON, &reservationJSON, &retentionJSON, &erasureJSON, &transportJSON, &partyJSON, &lockJSON, &customsJSON)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, bentorepo.ErrNotFound
 	}
@@ -311,6 +311,9 @@ func readOrder(ctx context.Context, q queryRower, tenant com.TenantID, id com.Or
 		return nil, 0, err
 	}
 	if err = restoreLocks(&s, lockJSON); err != nil {
+		return nil, 0, err
+	}
+	if err = restoreExportCustoms(&s, customsJSON); err != nil {
 		return nil, 0, err
 	}
 	order, err := com.RestoreOrder(s)

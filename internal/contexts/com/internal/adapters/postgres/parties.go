@@ -21,7 +21,9 @@ const partyColumns = `,
         (SELECT coalesce(json_agg(p ORDER BY p.role, p.version), '[]') FROM cargo_com.order_party p
           WHERE p.tenant_id=o.tenant_id AND p.order_id=o.order_id),
         (SELECT coalesce(json_agg(k ORDER BY k.lock_no), '[]') FROM cargo_com.order_party_lock k
-          WHERE k.tenant_id=o.tenant_id AND k.order_id=o.order_id)`
+          WHERE k.tenant_id=o.tenant_id AND k.order_id=o.order_id),
+        (SELECT coalesce(json_agg(c ORDER BY c.version), '[]') FROM cargo_com.order_export_customs c
+          WHERE c.tenant_id=o.tenant_id AND c.order_id=o.order_id)`
 
 type lockRow struct {
 	LockNo           int       `json:"lock_no"`
@@ -222,6 +224,13 @@ func restoreParties(s *com.OrderState, transportJSON, partyJSON []byte) error {
 // saveParties writes the transport and party versions an order added, with the contacts of new versions.
 func saveParties(ctx context.Context, q bentopg.Executor, order *com.CustomerOrder) error {
 	tenant, id := string(order.Tenant()), string(order.ID())
+	for _, v := range order.AddedExportCustoms() {
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_com.order_export_customs (tenant_id,order_id,version,arrangement,broker_party_id,reason,changed_by,
+            changed_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, tenant, id, v.Version, string(v.Arrangement), orNull(v.BrokerPartyID),
+			orNull(v.Reason), v.ChangedBy, v.ChangedAt, v.EnteredAt); err != nil {
+			return err
+		}
+	}
 	for _, v := range order.AddedTransport() {
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_com.order_transport (tenant_id,order_id,version,transport_mode,movement_type,container_mode,
             reason,changed_by,changed_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, tenant, id, v.Version, orNull(string(v.Mode)),
@@ -348,4 +357,28 @@ func (r PartyReader) ReadContacts(ctx context.Context, tenant com.TenantID, id c
 		out[role][version] = c
 	}
 	return out, rows.Err()
+}
+
+type customsRow struct {
+	Version     int64     `json:"version"`
+	Arrangement string    `json:"arrangement"`
+	Broker      *string   `json:"broker_party_id"`
+	Reason      *string   `json:"reason"`
+	ChangedBy   string    `json:"changed_by"`
+	ChangedAt   time.Time `json:"changed_at"`
+	EnteredAt   time.Time `json:"entered_at"`
+}
+
+// restoreExportCustoms adds the stored export customs versions to an order state being read (V2.148).
+func restoreExportCustoms(s *com.OrderState, customsJSON []byte) error {
+	var rows []customsRow
+	if err := json.Unmarshal(customsJSON, &rows); err != nil {
+		return err
+	}
+	for _, v := range rows {
+		s.ExportCustomsVersions = append(s.ExportCustomsVersions, com.ExportCustomsVersion{Version: v.Version,
+			ExportCustoms: com.ExportCustoms{Arrangement: com.CustomsArrangement(v.Arrangement), BrokerPartyID: deref(v.Broker)},
+			Reason:        deref(v.Reason), ChangedBy: v.ChangedBy, ChangedAt: utc(v.ChangedAt), EnteredAt: utc(v.EnteredAt)})
+	}
+	return nil
 }

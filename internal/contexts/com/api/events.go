@@ -15,6 +15,7 @@ const (
 	CustomerOrderLineAdded         = "CustomerOrderLineAdded.v1"
 	OrderPartySet                  = "OrderPartySet.v1"
 	OrderTransportChanged          = "OrderTransportChanged.v1"
+	OrderExportCustomsSet          = "OrderExportCustomsSet.v1" // V2.148: who files the export declaration
 	CustomerOrderClosed            = "CustomerOrderClosed.v1"
 	CustomerOrderContactsErased    = "CustomerOrderContactsErased.v1"
 	OrderPartiesLocked             = "OrderPartiesLocked.v1"
@@ -45,4 +46,6 @@ type EventPayload struct {
 	TransportVersion int64 `json:"transport_version,omitempty"`
 	// OrderPartiesLocked.v1 and OrderPartyLockReleased.v1 name the transport document holding the lock (C12).
 	HolderID string `json:"holder_id,omitempty"`
+	// OrderExportCustomsSet.v1 names the export customs version written (V2.148).
+	CustomsVersion int64 `json:"export_customs_version,omitempty"`
 }

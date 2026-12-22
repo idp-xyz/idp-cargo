@@ -14,6 +14,8 @@ import (
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/com"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
+	"go.idp.xyz/idp-cargo/internal/contexts/cus"
+	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/evt"
@@ -78,6 +80,7 @@ var covered = []coverage{
 		reflect.TypeFor[comapi.Commands](), reflect.TypeFor[comapi.OrderQueries](), reflect.TypeFor[comapi.OrderPolicies](),
 		reflect.TypeFor[comapi.ObligationReservations](), reflect.TypeFor[comapi.OrderPartyCommands](), reflect.TypeFor[comapi.OrderPartyQueries](),
 		reflect.TypeFor[comapi.OrderContactRetention](), reflect.TypeFor[comapi.ContactAccessQueries](), reflect.TypeFor[comapi.Queries](),
+		reflect.TypeFor[comapi.ExportCustomsCommands](),
 	}, internal: map[string]string{
 		"GetObligationSnapshot":   "FUL's read of an obligation version, v1",
 		"GetObligationSnapshotV2": "FUL's read, v2",
@@ -88,7 +91,9 @@ var covered = []coverage{
 		reflect.TypeFor[fulapi.Queries](), reflect.TypeFor[fulapi.OceanOperationQueries](), reflect.TypeFor[fulapi.AirOperationPlanQueries](),
 		reflect.TypeFor[fulapi.LoadIntentQueries](), reflect.TypeFor[fulapi.CostDriverQueries](), reflect.TypeFor[fulapi.CapacityCommands](),
 		reflect.TypeFor[fulapi.ExecutionQueries](), reflect.TypeFor[fulapi.ExecutionOperationCommands](), reflect.TypeFor[fulapi.ExecutionOperationQueries](),
+		reflect.TypeFor[fulapi.DepartureQueries](),
 	}, internal: map[string]string{
+		"ListShipmentsToDepart":      "the workbench's to-dos: the shipments a customs case may wait for (V2.148)",
 		"StartExecutionOperation":    "the platform's own record of a one-step operation, which no person holds",
 		"IssueOperationStep":         "the platform's own record of a one-step operation, which no person holds",
 		"RecordOperationStepOutcome": "the platform's own record of a one-step operation, which no person holds",
@@ -116,6 +121,8 @@ var covered = []coverage{
 	{context: "evt", module: (*evt.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[evtapi.Commands](), reflect.TypeFor[evtapi.Queries](),
 		reflect.TypeFor[evtapi.CaseCommands](), reflect.TypeFor[evtapi.CaseQueries](),
 		reflect.TypeFor[evtapi.SettingsCommands](), reflect.TypeFor[evtapi.SettingsQueries]()}},
+	{context: "cus", module: (*cus.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[cusapi.Commands](), reflect.TypeFor[cusapi.Queries]()},
+		internal: map[string]string{"ListCustomsCasesOfShipments": "the workbench's to-dos: a shipment waiting for its customs case (V2.148)"}},
 	{context: "air", module: (*air.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[airapi.Commands](), reflect.TypeFor[airapi.Queries](),
 		reflect.TypeFor[airapi.ConsolidationMovementQueries](),
 		reflect.TypeFor[airapi.AirDocFactsQueries]()}},

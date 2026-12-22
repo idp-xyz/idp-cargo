@@ -22,13 +22,15 @@
 # consolidation and of an ocean LCL consolidation, in $TRIAL_DIR/stage6/<tenant>/<role>.token. Since V2.147 they end
 # with the three lines walked to the delivery (an air consolidation offloaded and re-planned, an LCL box rolled to the
 # next voyage, an air transit), which a second run replays in new tenants.
+# "stage7" (V2.148) does the same with the walks of stage 7, customs (验收标准_阶段7_报关与舱单.md), in
+# $TRIAL_DIR/stage7/<tenant>/<role>.token.
 #
 # Since V2.147 the script also starts cargo-worker next to the server (its pid and log under $TRIAL_DIR): it refreshes
 # the exception cases of the tenant "trial" on its events and every five minutes, so that what is tried by hand opens
 # and resolves its cases as it would in production. The walks refresh their own cases at the hours they walk, so the
 # worker leaves their tenants alone (-tenants trial); "stop" stops both.
 #
-# Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5|stage6]
+# Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5|stage6|stage7]
 set -euo pipefail
 
 dir=${TRIAL_DIR:-/home/tops/idp-cargo-tools/trial}
@@ -82,7 +84,7 @@ go build -o "$dir/bin/cargo-worker" ./cmd/cargo-worker
 
 if [ "$action" = tokens ]; then mint_tokens; echo "trial: tokens in $dir/tokens/<role>.token"; exit 0; fi
 
-if [ "$action" = stage4 ] || [ "$action" = stage5 ] || [ "$action" = stage6 ]; then
+if [ "$action" = stage4 ] || [ "$action" = stage5 ] || [ "$action" = stage6 ] || [ "$action" = stage7 ]; then
   curl -fsS "http://$addr/readyz" >/dev/null 2>&1 || { echo "trial: no server on $addr; run tools/demo/trial.sh first" >&2; exit 1; }
   export IDP_CARGO_API_TOKEN_KEY=$(cat "$dir/token.key")
   run=$action-$(date -u +%m%d%H%M)

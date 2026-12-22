@@ -570,3 +570,26 @@ type HouseULD struct {
 	HouseWeight  kernel.Quantity
 	HouseVolume  kernel.Quantity // zero when PHY measured none
 }
+
+// ListShipmentsToDepart asks for the shipments planned of which nothing has departed yet, by id after After, at most
+// Limit (1 to 100; 0 means 100), with the orders they plan; of ShipmentIDs (at most 100) only, when given: for the
+// to-do list of the customs cases (V2.148), which looks for those of an order needing an export declaration that has
+// no customs case.
+type ListShipmentsToDepart struct {
+	TenantID    string
+	ShipmentIDs []string
+	After       string
+	Limit       int
+}
+
+// ShipmentToDepart is a row of ListShipmentsToDepart: the orders of the obligations the shipment plans now.
+type ShipmentToDepart struct {
+	ShipmentID    string
+	LegalEntityID string
+	OrderIDs      []string
+}
+
+// DepartureQueries are FUL's reads of the shipments still to depart (V2.148).
+type DepartureQueries interface {
+	ListShipmentsToDepart(ctx context.Context, q ListShipmentsToDepart) ([]ShipmentToDepart, error)
+}

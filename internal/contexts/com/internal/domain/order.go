@@ -131,6 +131,7 @@ const (
 	eventLineAdded           = "CustomerOrderLineAdded.v1"
 	eventPartySet            = "OrderPartySet.v1"
 	eventTransportChanged    = "OrderTransportChanged.v1"
+	eventExportCustomsSet    = "OrderExportCustomsSet.v1"
 	eventPartiesLocked       = "OrderPartiesLocked.v1"
 	eventPartyLockReleased   = "OrderPartyLockReleased.v1"
 	eventOrderClosed         = "CustomerOrderClosed.v1"
@@ -153,6 +154,7 @@ type Event struct {
 	PartyKind         string
 	Overridden        bool   // the party version carries an address or contact given on the order (C9; screening trigger, X1)
 	TransportVersion  int64  // set for transport events
+	CustomsVersion    int64  // set for export customs events (V2.148)
 	HolderID          string // set for party lock events: the transport document
 }
 
@@ -197,6 +199,8 @@ type OrderState struct {
 	Parties           []OrderParty
 	// Locks transport documents hold on the parties and transport (C12, COM V0.9).
 	PartyLocks []PartyLock
+	// Every version of the export customs arrangement, in the order written (V2.148).
+	ExportCustomsVersions []ExportCustomsVersion
 }
 
 // CustomerOrder is the aggregate root. What the quote, the ordering party, the terms and the policy say
@@ -211,6 +215,7 @@ type CustomerOrder struct {
 	released        []int // persisted reservations released since, by index
 	storedParties   int   // party versions already persisted
 	storedTransport int   // transport versions already persisted
+	storedCustoms   int   // export customs versions already persisted
 	retained        bool  // the retention is persisted
 	erased          bool  // the erasure is persisted
 	storedLocks     int   // party locks already persisted
@@ -368,6 +373,9 @@ func RestoreOrder(s OrderState) (*CustomerOrder, error) {
 	if err := o.restorePartyLocks(); err != nil {
 		return nil, err
 	}
+	if err := o.restoreExportCustoms(); err != nil {
+		return nil, err
+	}
 	return o, nil
 }
 
@@ -411,6 +419,7 @@ func (o *CustomerOrder) State() OrderState {
 	s.TransportVersions = append([]TransportVersion(nil), s.TransportVersions...)
 	s.Parties = append([]OrderParty(nil), s.Parties...)
 	s.PartyLocks = append([]PartyLock(nil), s.PartyLocks...)
+	s.ExportCustomsVersions = append([]ExportCustomsVersion(nil), s.ExportCustomsVersions...)
 	s.Retention, s.Erasure = copyOf(s.Retention), copyOf(s.Erasure)
 	return s
 }
@@ -431,6 +440,7 @@ func (o *CustomerOrder) Acknowledge() {
 	o.storedParties, o.storedTransport = len(o.state.Parties), len(o.state.TransportVersions)
 	o.retained, o.erased = o.state.Retention != nil, o.state.Erasure != nil
 	o.storedLocks, o.releasedLocks = len(o.state.PartyLocks), nil
+	o.storedCustoms = len(o.state.ExportCustomsVersions)
 }
 
 func (o *CustomerOrder) event(kind string, at time.Time) Event {
