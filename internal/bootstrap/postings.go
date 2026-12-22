@@ -56,7 +56,7 @@ func subscribePostings(fin finapi.PostingInstructions, now func() time.Time) sub
 		}
 		_, err := fin.GeneratePostingInstructions(ctx, finapi.GeneratePostingInstructions{CommandID: commandOf(name, e), TenantID: e.Scope, ActorID: WorkerActor,
 			EventType: string(e.Type), SubjectID: p.SubjectID, JobID: p.JobID, Version: p.Version, OccurredAt: now()})
-		return err
+		return ignore(err, finapi.ErrIdempotencyConflict) // handled before, at another time (as the other subscribers treat it)
 	}}
 }
 
@@ -150,8 +150,9 @@ func (w *Workbench) postingToDos(r *reading, q ListToDos, add func(ToDo)) {
 			continue
 		}
 		add(ToDo{Module: "FIN", Kind: ToDoPostingRejected, Role: RoleFinance, Subject: in.InstructionID, Since: in.CreatedAt,
-			Why: fmt.Sprintf("the ERP rejected posting instruction %s (%s %s, %s): %s; set it right and issue it again", in.InstructionID, in.Kind,
-				in.SourceRef, in.BusinessDate, in.Reason),
+			Why: fmt.Sprintf("the ERP rejected posting instruction %s (%s %s, %s): %s; set it right and issue it again: until then the later "+
+				"instructions count it as posted (a cancellation's reversal included), so the ERP is right only once it is issued again", in.InstructionID,
+				in.Kind, in.SourceRef, in.BusinessDate, in.Reason),
 			Where: "POST /v1/fin/posting-instructions/" + in.InstructionID + "/reissue"})
 	}
 	pending, err := w.postings.ListPostingInstructions(r.ctx, finapi.ListPostingInstructions{TenantID: q.TenantID, WaitingForPeriod: true,

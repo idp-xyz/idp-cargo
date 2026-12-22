@@ -391,4 +391,18 @@ func TestARejectedInstructionIsPostedOnce(t *testing.T) {
 	if r := generate("gen-cancelled-again", api.CreditorInvoiceCancelled); r.Notice != "" {
 		t.Fatalf("written again: %+v", r)
 	}
+	// what the ERP is given of the invoice, the rejected one left out: the reversal and the reissue, netting to nothing
+	net := map[string]int64{}
+	for _, id := range []string{reversal.Notice, again.Notice} {
+		for _, l := range get(id).Lines {
+			n := l.Functional.Minor
+			if l.Side == "CREDIT" {
+				n = -n
+			}
+			net[l.Subject] += n
+		}
+	}
+	if net["@DEFERRED_COST"] != 0 || net["@PAYABLE"] != 0 || len(net) != 2 {
+		t.Fatalf("the invoice's postings net: %v", net)
+	}
 }

@@ -1627,8 +1627,7 @@ func Conflict(err error) bool {
 		"fapiao_record_consistent", "fapiao_covers_issued_notes", "fapiao_covers_debit_note",
 		"freight_job_closable", "freight_job_closure_state", "job_recognition_open", // V2.162: a pool or an invoice changed meanwhile
 		// V2.163: a month, an instruction or a job's close changed meanwhile
-		"accounting_period_next", "accounting_period_close", "accounting_period_awaiting", "posting_status_next", "job_closure_period",
-		"posting_instruction_consistent", "posting_line_with_instruction":
+		"accounting_period_next", "accounting_period_close", "accounting_period_awaiting", "posting_status_next", "job_closure_period":
 		return true
 	}
 	return false
