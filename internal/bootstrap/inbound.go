@@ -13,6 +13,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -409,8 +410,14 @@ type Inbound struct {
 	Now    func() time.Time
 	Logger *slog.Logger
 
-	limits inboundLimits // per connection (五之三 L5)
+	limits   inboundLimits // per connection, charged once its signature holds (五之三 L5, 五之四 1)
+	failures inboundLimits // per remote address, charged by the requests that fail (五之四 1)
 }
+
+// inboundLimited is a message over its connection's rate.
+type inboundLimited struct{ wait time.Duration }
+
+func (e inboundLimited) Error() string { return "inbound: the connection's rate" }
 
 func (in *Inbound) now() time.Time {
 	if in.Now != nil {
@@ -475,6 +482,10 @@ func (in *Inbound) Receive(ctx context.Context, connection, messageID, timestamp
 	if d := in.now().Sub(time.Unix(ts, 0)); d > 5*time.Minute || d < -5*time.Minute {
 		return InboundReceipt{}, "the timestamp is more than five minutes off", errInboundUnauthenticated
 	}
+	// the connection's rate is charged only now that the message is its own (五之四 1)
+	if wait := in.limits.take(connection, in.now(), 20, 100, 0); wait > 0 {
+		return InboundReceipt{}, "", inboundLimited{wait}
+	}
 	sum := sha256.Sum256(body)
 	sha := hex.EncodeToString(sum[:])
 	if m, found, err := in.Store.message(ctx, tenant, connection, messageID); err != nil || found {
@@ -518,8 +529,11 @@ func (in *Inbound) Receive(ctx context.Context, connection, messageID, timestamp
 		// on its own time: a carrier that hangs up does not leave the message half converted (the review's L4)
 		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		events := in.convert(work, tenant, c, messageID, sha, 1, items, nil)
-		done, err := in.Store.finish(work, tenant, connection, messageID, 1, 1, "inbound:"+connection, events)
 		cancel()
+		// the outcomes on a time of their own: a slow conversion does not leave them unwritten (五之四 2)
+		closing, closed := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		done, err := in.Store.finish(closing, tenant, connection, messageID, 1, 1, "inbound:"+connection, events)
+		closed()
 		if err == nil && !done {
 			err = errors.New("the message changed while it was converted")
 		}
@@ -918,8 +932,8 @@ func (in *Inbound) changeConnection(ctx context.Context, cmd ChangeInboundConnec
 	}
 	c, _, err = in.Store.connection(ctx, cmd.TenantID, cmd.ConnectionID)
 	out := InboundConnectionKey{InboundConnection: c.InboundConnection}
-	if rotate {
-		out.Key = base64.StdEncoding.EncodeToString(c.secret)
+	if rotate { // the key this call made, not one another call made since (五之四 2)
+		out.Key = base64.StdEncoding.EncodeToString(next.secret)
 	}
 	return out, err
 }
@@ -980,9 +994,17 @@ func (in *Inbound) GetMessage(ctx context.Context, q GetInboundMessage) (Inbound
 // ServeHTTP is the receiving end, POST /v1/inbound/{connection_id}/messages: no bearer token, the signature instead.
 func (in *Inbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	connection := r.PathValue("connection_id")
-	if wait := in.limits.take(cut(connection, 64), in.now()); wait > 0 { // per connection, signed or not (五之三 L5)
+	remote := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(remote); err == nil {
+		remote = host
+	}
+	limited := func(wait time.Duration, detail string) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
-		httpapi.WriteProblem(w, r, http.StatusTooManyRequests, "RATE_LIMITED", "too many messages: try again after Retry-After seconds")
+		httpapi.WriteProblem(w, r, http.StatusTooManyRequests, "RATE_LIMITED", detail)
+	}
+	// an address whose requests keep failing is held off before any reading (五之四 1); signed messages never spend this
+	if wait := in.failures.blocked(remote, in.now(), 10, 100, 10_000); wait > 0 {
+		limited(wait, "too many failed requests from this address: try again after Retry-After seconds")
 		return
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -992,7 +1014,13 @@ func (in *Inbound) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	out, cause, err := in.Receive(r.Context(), connection, r.Header.Get("X-Cargo-Message-Id"), r.Header.Get("X-Cargo-Timestamp"),
 		r.Header.Get("X-Cargo-Signature"), body)
+	var over inboundLimited
+	if errors.Is(err, errInboundUnauthenticated) || errors.Is(err, errInboundMalformed) {
+		in.failures.charge(remote, in.now(), 10, 100, 10_000)
+	}
 	switch {
+	case errors.As(err, &over):
+		limited(over.wait, "too many messages on this connection: try again after Retry-After seconds")
 	case errors.Is(err, errInboundUnauthenticated):
 		if in.Logger != nil { // V2.167's authentication log: a fixed category, the cause, never the key or the body
 			in.Logger.WarnContext(r.Context(), "authentication failed", "category", "INBOUND_SIGNATURE", "cause", cause, "connection_id", cut(connection, 64),
@@ -1042,7 +1070,8 @@ type InboundOutcome struct {
 	Outcome string
 }
 
-// inboundLimits is a token bucket per connection id: 20 messages a second, bursts of 100.
+// inboundLimits are token buckets by key, refilled at rate a second up to burst; past max keys (0: no cap), the new ones
+// share one bucket.
 type inboundLimits struct {
 	mu      sync.Mutex
 	buckets map[string]*bucketState
@@ -1054,33 +1083,65 @@ type bucketState struct {
 	at     time.Time
 }
 
-func (l *inboundLimits) take(key string, now time.Time) time.Duration {
-	const rate, burst = 20.0, 100.0
-	l.mu.Lock()
-	defer l.mu.Unlock()
+// bucket answers the key's bucket refilled to now, under l.mu.
+func (l *inboundLimits) bucket(key string, now time.Time, rate, burst float64, max int) *bucketState {
 	if l.buckets == nil {
 		l.buckets = map[string]*bucketState{}
 	}
 	if now.Sub(l.swept) > time.Minute { // the buckets refilled whole are dropped
 		l.swept = now
 		for k, b := range l.buckets {
-			if now.Sub(b.at).Seconds()*rate >= burst {
+			if now.Sub(b.at).Seconds()*rate+b.tokens >= burst {
 				delete(l.buckets, k)
 			}
 		}
 	}
 	b, ok := l.buckets[key]
 	if !ok {
+		if max > 0 && len(l.buckets) >= max {
+			key = "\x00overflow"
+			if b, ok = l.buckets[key]; ok {
+				goto refill
+			}
+		}
 		b = &bucketState{tokens: burst, at: now}
 		l.buckets[key] = b
 	}
+refill:
 	b.tokens = math.Min(burst, b.tokens+now.Sub(b.at).Seconds()*rate)
 	b.at = now
+	return b
+}
+
+// take takes a token, answering how long until one is there when none is.
+func (l *inboundLimits) take(key string, now time.Time, rate, burst float64, max int) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.bucket(key, now, rate, burst, max)
 	if b.tokens >= 1 {
 		b.tokens--
 		return 0
 	}
 	return time.Duration((1 - b.tokens) / rate * float64(time.Second))
+}
+
+// blocked answers how long until the key has a token again, 0 when it has one; it takes none.
+func (l *inboundLimits) blocked(key string, now time.Time, rate, burst float64, max int) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.bucket(key, now, rate, burst, max)
+	if b.tokens >= 1 {
+		return 0
+	}
+	return time.Duration((1 - b.tokens) / rate * float64(time.Second))
+}
+
+// charge spends a token of the key's, down to none.
+func (l *inboundLimits) charge(key string, now time.Time, rate, burst float64, max int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b := l.bucket(key, now, rate, burst, max)
+	b.tokens = math.Max(0, b.tokens-1)
 }
 
 // inboundRoutes are the connections' and the inbound messages' routes (the receiving end is the transport's own).

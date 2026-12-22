@@ -28,7 +28,7 @@ Answers:
 - `401 UNAUTHENTICATED`: no such connection, a stopped one, a wrong signature or a timestamp out of range. Cargo does not say which. Each refusal is logged with its cause (category `INBOUND_SIGNATURE`).
 - `409 IDEMPOTENCY_CONFLICT`: the message id was taken with another body.
 - `400`: a missing or malformed header. `413`: a body over 1 MiB. `503`: Cargo's evidence store is not configured.
-- `429 RATE_LIMITED`: more than 20 messages a second (bursts of 100) on the connection; wait `Retry-After` seconds.
+- `429 RATE_LIMITED`: more than 20 signed messages a second (bursts of 100) on the connection, or an address whose requests keep failing (10 a second, bursts of 100: unsigned, wrongly signed or malformed requests); wait `Retry-After` seconds. Signed messages never spend an address's failures.
 - `500`: the message was not taken; send it again with the same id.
 
 ## Formats
@@ -41,8 +41,10 @@ Every event reaches only an object of the connection's carrier: a movement whose
 |---|---|---|
 | `EQUIPMENT` `GTIN`, `GTOT` with `emptyIndicatorCode` `LADEN` at the movement's port of loading | the container's live visit in SEA (`equipmentReference`) | the container event (gate in, gate out) at `eventLocation.UNLocationCode`, or the transport call's |
 | `EQUIPMENT` `PICK` with `emptyIndicatorCode` `EMPTY` | the same | the empty pick-up |
-| `EQUIPMENT` `LOAD`, `DISC` | the container's movement | the carrier's fact (loaded on board, discharged), with the vessel and the export voyage (the import voyage for `DISC`) of `transportCall` |
+| `EQUIPMENT` `LOAD`, `DISC` | the container's movement | the carrier's fact (loaded on board, discharged), with the vessel and the export voyage (for `DISC` the import voyage when given) of `transportCall` |
 | `TRANSPORT` `DEPA` | the movement of each transport document (`documentReferences` of type `TRD`) the carrier issued | the carrier's fact (departed) |
+
+A gate or pick-up event (`GTIN`, `GTOT`, `PICK`) states `emptyIndicatorCode` `EMPTY` or `LADEN`; without it the event waits as a to-do.
 
 Other events are recorded only: empty containers' gate events, gate events elsewhere, `ARRI`, `STUF` (PHY records the stuffing), other equipment events, shipment events.
 
@@ -53,7 +55,7 @@ Other events are recorded only: empty containers' gate events, gate events elsew
 ```
 
 - `status` is an FSU status code. `RCS`, `MAN`, `DEP` and `ARR` become PHY's carrier evidence (accepted, manifested, departed, arrived) on the master's closed load execution. `flight` is the flight with its date as IATA writes it (the booked flight for `RCS`). `weight_kg` is rounded to the kilogram.
-- `RCF` becomes EVT's milestone "received from flight" of the master's consolidation, at `airport`.
+- `RCF` becomes EVT's milestone "received from flight" of the master's consolidation, at `airport` (three capital letters).
 - `NFD`, `DLV` and the other FSU codes are recorded only: they are of a shipment, not of the master.
 - The master's air movement must be the connection's airline (`carrier_party_id`).
 - Cargo reads neither Cargo-XML (XFSU) nor Cargo-IMP. The airline's channel, or the integration layer, turns them into this JSON.

@@ -2,6 +2,9 @@ package bootstrap
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -116,5 +119,42 @@ func TestTheInboundConversionKeepsToTheCarrier(t *testing.T) {
 	wantCommands := []string{"SEA event GATE_IN_TERMINAL CV-1", "SEA fact DEPARTED OM-1", "PHY DEPARTED X-1", "EVT RECEIVED_FROM_FLIGHT CONSOLIDATION C-1 LAX"}
 	if strings.Join(f.commands, "|") != strings.Join(wantCommands, "|") {
 		t.Errorf("the commands run: %v", f.commands)
+	}
+}
+
+// 五之四 1 (V2.170's recheck, N1): requests that fail spend their address's failure budget, which then holds the address
+// off before any reading; another address is not held; a connection's own budget is charged only once its signature holds
+// (here: never, no request is signed).
+func TestTheReceivingEndsFailureBudget(t *testing.T) {
+	in := &Inbound{Now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) }}
+	send := func(remote string) int {
+		r := httptest.NewRequest(http.MethodPost, "/v1/inbound/x/messages", strings.NewReader("{}"))
+		r.SetPathValue("connection_id", "not-a-connection-id")
+		r.RemoteAddr = remote + ":40000"
+		w := httptest.NewRecorder()
+		in.ServeHTTP(w, r)
+		return w.Code
+	}
+	for i := range 100 {
+		if code := send("203.0.113.7"); code != http.StatusUnauthorized {
+			t.Fatalf("request %d: %d", i+1, code)
+		}
+	}
+	if code := send("203.0.113.7"); code != http.StatusTooManyRequests {
+		t.Fatalf("the 101st failing request: %d", code)
+	}
+	if code := send("198.51.100.9"); code != http.StatusUnauthorized {
+		t.Fatalf("another address: %d", code)
+	}
+	if len(in.limits.buckets) != 0 {
+		t.Fatalf("a connection charged by unsigned requests: %v", in.limits.buckets)
+	}
+	var l inboundLimits
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	for i := range 3 {
+		l.take(fmt.Sprintf("k%d", i), now, 1, 1, 2)
+	}
+	if len(l.buckets) != 3 || l.buckets["\x00overflow"] == nil || l.buckets["k2"] != nil { // the cap's two, and the one they share past it
+		t.Fatalf("the keys past the cap share a bucket: %v", l.buckets)
 	}
 }

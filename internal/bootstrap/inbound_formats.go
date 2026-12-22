@@ -148,6 +148,8 @@ type dcsaEvent struct {
 
 var unlocodeForm = regexp.MustCompile(`^[A-Z]{2}[A-Z2-9]{3}$`)
 
+var airportCode = regexp.MustCompile(`^[A-Z]{3}$`)
+
 func dcsaItems(raw json.RawMessage) []inboundItem {
 	var e dcsaEvent
 	if err := json.Unmarshal(raw, &e); err != nil {
@@ -164,8 +166,8 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 			it.Location = e.TransportCall.UNLocationCode
 		}
 		it.Voyage = cmpOr(e.TransportCall.CarrierExportVoyageNumber, e.TransportCall.ExportVoyageNumber)
-		if code == "DISC" { // the discharge is of the voyage it arrives by (the review's L2)
-			it.Voyage = cmpOr(e.TransportCall.CarrierImportVoyageNumber, e.TransportCall.ImportVoyageNumber)
+		if code == "DISC" { // the discharge is of the voyage it arrives by (the review's L2), else the one given (五之四 2)
+			it.Voyage = cmpOr(cmpOr(e.TransportCall.CarrierImportVoyageNumber, e.TransportCall.ImportVoyageNumber), it.Voyage)
 		}
 		if e.TransportCall.Vessel != nil {
 			it.Vessel = strings.TrimSpace(e.TransportCall.Vessel.VesselName)
@@ -188,6 +190,10 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 	switch e.EventType {
 	case "EQUIPMENT":
 		it.Container = strings.ToUpper(strings.TrimSpace(e.EquipmentReference))
+		if (code == "GTIN" || code == "GTOT" || code == "PICK") && e.EmptyIndicatorCode != "EMPTY" && e.EmptyIndicatorCode != "LADEN" {
+			it.Invalid = fmt.Sprintf("emptyIndicatorCode %q is not EMPTY or LADEN", e.EmptyIndicatorCode) // 五之四 2
+			return []inboundItem{it}
+		}
 		switch code {
 		case "GTIN", "GTOT": // a laden container at the port of loading (五之三 4); the movement's origin is checked when it is applied
 			it.Do, it.Kind, it.OriginOnly = itemVisitEvent, map[string]string{"GTIN": seaapi.EventGateIn, "GTOT": seaapi.EventGateOut}[code], true
@@ -290,7 +296,9 @@ func airStatusItem(raw json.RawMessage) inboundItem {
 		it.Invalid = "the status has no time (at)"
 	case s.Status == "RCF": // received from the flight at destination: EVT's milestone of the consolidation (五之三 7)
 		it.Do, it.Kind = itemEVTEvidence, "RECEIVED_FROM_FLIGHT"
-		it.Location = strings.TrimSpace(s.Airport)
+		if it.Location = strings.TrimSpace(s.Airport); !airportCode.MatchString(it.Location) { // 五之四 2
+			it.Do, it.Kind, it.Invalid = "", "", fmt.Sprintf("airport %q is not an IATA airport code", clean(s.Airport))
+		}
 	case fsuRecorded[s.Status]:
 		it.Recorded = fmt.Sprintf("status %s: no command in Cargo takes it", s.Status)
 	case !applied:

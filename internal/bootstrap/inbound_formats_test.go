@@ -34,7 +34,10 @@ func TestTheInboundFormats(t *testing.T) {
 	  "transportCall":{"UNLocationCode":"USLAX","carrierExportVoyageNumber":"0123W","carrierImportVoyageNumber":"0123E","vessel":{"vesselName":"EVER GIVEN"}}},
 	 {"eventType":"TRANSPORT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T12:00:00Z","transportEventTypeCode":"DEPA",
 	  "documentReferences":[{"documentReferenceType":"TRD","documentReferenceValue":"LINU2611000459"}]},
-	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"STUF","equipmentReference":"CSQU3054383"}
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"STUF","equipmentReference":"CSQU3054383"},
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T09:00:00Z","equipmentEventTypeCode":"GTOT","equipmentReference":"CSQU3054383","eventLocation":{"UNLocationCode":"CNSHG"}},
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-28T09:00:00Z","equipmentEventTypeCode":"DISC","equipmentReference":"CSQU3054383",
+	  "transportCall":{"UNLocationCode":"USLAX","carrierExportVoyageNumber":"0123W","vessel":{"vesselName":"EVER GIVEN"}}}
 	]`
 	items, err := parseInbound(FormatDCSA, []byte(dcsa))
 	if err != nil {
@@ -61,6 +64,8 @@ func TestTheInboundFormats(t *testing.T) {
 		{itemCarrierFact, seaapi.CarrierDischarged, "CSQU3054383", ""},
 		{"", "", "", "names no vessel or voyage"},
 		{"", "", "", `equipment event "STUF"`},
+		{"", "", "", `emptyIndicatorCode "" is not EMPTY or LADEN`},
+		{itemCarrierFact, seaapi.CarrierDischarged, "CSQU3054383", ""},
 	}
 	if len(items) != len(wants) {
 		t.Fatalf("%d items: %+v", len(items), items)
@@ -76,8 +81,8 @@ func TestTheInboundFormats(t *testing.T) {
 	if items[1].Vessel != "EVER GIVEN" || items[1].Voyage != "0123W" || items[0].Location != "CNSHG" || !items[0].OriginOnly || !strings.HasPrefix(items[7].Summary, "#8 ") {
 		t.Errorf("the details: %+v / %+v", items[0], items[1])
 	}
-	if items[16].Voyage != "0123E" { // a discharge is of its import voyage (the review's L2)
-		t.Errorf("the discharge's voyage: %+v", items[16])
+	if items[16].Voyage != "0123E" || items[20].Voyage != "0123W" { // a discharge is of its import voyage (L2), else of the one given (五之四 2)
+		t.Errorf("the discharges' voyages: %+v / %+v", items[16], items[20])
 	}
 	if odd, _ := parseInbound(FormatDCSA, []byte(`{"eventType":"SHIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T12:00:00Z","shipmentEventTypeCode":"x\u0000y"}`)); strings.ContainsRune(odd[0].Summary, 0) {
 		t.Errorf("a NUL kept: %q", odd[0].Summary)
