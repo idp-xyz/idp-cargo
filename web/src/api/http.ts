@@ -85,6 +85,32 @@ export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<An
   return settle<T>(res);
 }
 
+/** An evidence file as the platform registered it (POST /v1/evidence-files). */
+export interface EvidenceFile {
+  storage_id: string;
+  module: string;
+  sha256: string;
+  media_type: string;
+  size_bytes: number;
+  uploaded_by: string;
+  uploaded_at: string;
+}
+
+/** The media types the evidence store takes: PDF, e-mail, PNG, JPEG. */
+export const evidenceMediaTypes = ['application/pdf', 'message/rfc822', 'image/png', 'image/jpeg'];
+
+/** Uploads a file as a module's evidence (V2.182: BOOK's carrier answers). The store keeps a file by its content: the
+ * same bytes uploaded again answer the file already stored, so a resend after a lost answer is harmless. */
+export async function uploadEvidence(module: string, file: Blob, mediaType: string): Promise<EvidenceFile> {
+  if (!tokenOf()) throw signedOut();
+  const res = await call(`/v1/evidence-files?module=${encodeURIComponent(module)}`, {
+    method: 'POST',
+    headers: headers({ 'Content-Type': mediaType, Accept: 'application/json' }),
+    body: file,
+  });
+  return (await settle<EvidenceFile>(res)).data;
+}
+
 /** A command made once per user action: its key, body (serialized once, with occurred_at where the command takes it)
  * and If-Match stay as they are on every resend. Keep it to resend the same command after an unknown result. */
 export interface PreparedCommand {

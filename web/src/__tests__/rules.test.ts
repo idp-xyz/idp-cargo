@@ -19,25 +19,29 @@ describe('the server clock (十 15)', () => {
 });
 
 describe('where a to-do is handled (十 21)', () => {
-  const templates = ['/v1/consolidations/{consolidation_id}', '/v1/consolidations/{consolidation_id}/workbench', '/v1/load-executions/{execution_id}'];
+  const templates = ['/v1/load-executions/{execution_id}', '/v1/load-executions/{execution_id}/lines', '/v1/consolidations/{consolidation_id}/workbench'];
   it('opens a GET as it is', () => {
-    expect(destinationOf('GET /v1/consolidations/C-1/workbench', templates)).toMatchObject({ kind: 'raw', get: '/v1/consolidations/C-1/workbench', area: '集拼', version: 'V2.182' });
+    expect(destinationOf('GET /v1/load-executions/L-9/lines', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9/lines', area: '装载', version: 'V2.184' });
   });
   it('opens the nearest GET of a POST', () => {
-    expect(destinationOf('POST /v1/load-executions/L-9/discrepancies/2/resolve', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9', method: 'POST', version: 'V2.183' });
-    expect(destinationOf('POST /v1/consolidations/C-1/reconcile', templates)).toMatchObject({ get: '/v1/consolidations/C-1' });
+    expect(destinationOf('POST /v1/load-executions/L-9/discrepancies/2/resolve', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9', method: 'POST', version: 'V2.184' });
+  });
+  it('opens the screen of a page built (V2.182: consolidations and bookings)', () => {
+    expect(destinationOf('GET /v1/consolidations/C-1/workbench', templates)).toMatchObject({ kind: 'screen', href: '/consolidations/C-1' });
+    expect(destinationOf('POST /v1/consolidations/C-1/reconcile')).toMatchObject({ kind: 'screen', href: '/consolidations/C-1', action: 'POST /v1/consolidations/C-1/reconcile' });
+    expect(destinationOf('POST /v1/bookings/BK-1/confirmation')).toMatchObject({ kind: 'screen', href: '/bookings/BK-1' });
   });
   it('keeps as text what names no resource, a placeholder or no path', () => {
     expect(destinationOf('POST /v1/orders/{order_id}/export-customs', templates)).toMatchObject({ kind: 'text', version: 'V2.181' });
     expect(destinationOf('BOOK: the booking capacity', templates)).toEqual({ kind: 'text', text: 'BOOK: the booking capacity' });
-    expect(isReadable('/v1/consolidations/{x}', templates)).toBe(false);
-    expect(isReadable('/v1/consolidations//workbench', templates)).toBe(false);
+    expect(isReadable('/v1/load-executions/{x}', templates)).toBe(false);
+    expect(isReadable('/v1/load-executions//lines', templates)).toBe(false);
   });
   it('knows the real contract', () => {
-    expect(destinationOf('GET /v1/consolidations/C-1/workbench').kind).toBe('raw');
+    expect(destinationOf('GET /v1/air-movements/AM-1').kind).toBe('raw');
     // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
-    expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'raw', get: '/v1/cargo-lots/L-H04', area: '收货', version: 'V2.183' });
-    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.184' });
+    expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'raw', get: '/v1/cargo-lots/L-H04', area: '收货', version: 'V2.184' });
+    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.185' });
   });
   it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
     const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
@@ -50,8 +54,7 @@ describe('where a to-do is handled (十 21)', () => {
     expect(isReadable('/v1/consolidations/x%5C..%5C..')).toBe(false);
     expect(isReadable('/v1/consolidations/.%09./workbench')).toBe(false);
     expect(isReadable('/v1/consolidations/a\\b/workbench')).toBe(false);
-    expect(destinationOf('POST /v1/consolidations/C-1/reconcile, then tell the customer').kind === 'raw' &&
-      destinationOf('POST /v1/consolidations/C-1/reconcile, then tell the customer')).toMatchObject({ action: 'POST /v1/consolidations/C-1/reconcile' });
+    expect(destinationOf('POST /v1/load-executions/L-1/close, then tell the customer')).toMatchObject({ kind: 'raw', action: 'POST /v1/load-executions/L-1/close' });
     expect(isReadable('/v1/consolidations/C-1/workbench')).toBe(true);
     // an id that needs encoding is fine, as encodeURIComponent writes it (十一之三 M5)
     expect(isReadable(`/v1/parties/${encodeURIComponent('艾克美')}`)).toBe(true);
@@ -104,7 +107,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.18[1-9]$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[3-9]|190)$/);
       }
     }
   });
@@ -113,7 +116,7 @@ describe('the menu (十 7)', () => {
 describe('the raw view (十之三 复查二)', () => {
   it('takes from the address only a to-do’s method and path, never words after it', async () => {
     const { destinationOf: dest } = await import('../api/where');
-    const d = dest('GET /v1/consolidations/C-1/workbench 请拨打 400-000-0000');
-    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/consolidations/C-1/workbench' });
+    const d = dest('GET /v1/air-movements/AM-1 请拨打 400-000-0000');
+    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/air-movements/AM-1' });
   });
 });

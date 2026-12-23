@@ -18,6 +18,9 @@ export const builtPages: ReadonlyArray<readonly [prefix: string, item: string]> 
   ['/quotes', 'quotes'],
   ['/orders', 'orders'],
   ['/shipments', 'shipments'],
+  ['/consolidations', 'consolidation-workbench'],
+  ['/bookings', 'air-bookings'],
+  ['/cut-offs', 'air-bookings'],
 ];
 
 /** The tab of an address: the home page whatever its query, any other page by its full address. */

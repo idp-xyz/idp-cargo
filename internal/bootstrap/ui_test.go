@@ -273,6 +273,14 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		}
 		return out
 	}
+	// the upper-case strings quoted in the source a pattern matches (a validity switch of string literals)
+	quoted := func(pattern string, files ...string) []string {
+		var out []string
+		for _, m := range regexp.MustCompile(`"([A-Z][A-Z0-9_]+)"`).FindAllStringSubmatch(regexp.MustCompile(pattern).FindString(source(files...)), -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
 	incoterms := func(pattern string) []string {
 		seen := map[string]bool{}
 		var out []string
@@ -332,6 +340,11 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"book.channel":             typed("Channel", book("model.go")),
 		"book.submission":          typed("SubmissionKind", book("booking.go")),
 		"book.response":            typed("ResponseKind", book("booking.go")),
+		"book.reference_type":      typed("ReferenceType", book("model.go")),
+		"ful.operation.kind":       typed("OperationKind", ful("operation.go")),
+		"ful.operation.state":      typed("OperationState", ful("operation.go")),
+		"ful.operation.step_state": typed("StepState", ful("operation.go")),
+		"book.cut_off_kind":        quoted(`(?s)func \(c CutOffKind\) valid.*?return false`, book("model.go")),
 		"com.obligation.status":    typed("ObligationStatus", com("obligation.go")),
 		"com.contacts.state":       named("Contacts(?:InUse|Restricted|Erased)", "../contexts/com/api/retention.go"),
 	}

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
@@ -9,7 +9,7 @@ import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
-import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
+import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { LocationInput } from '../../components/LocationInput';
 import { ProblemView, Tag } from '../../components/ProblemView';
@@ -439,15 +439,3 @@ function OrdersToRelease({ orders }: { orders: string[] }) {
   );
 }
 
-function DateTimeField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
-  const id = useId();
-  return (
-    <div className="grid grid-cols-[120px_1fr] items-start gap-x-3 gap-y-1">
-      <label htmlFor={id} className="text-[14px] text-idpxyz-text pt-1.5">{label}</label>
-      <div className="flex flex-col gap-1">
-        <input id={id} type="datetime-local" className="h-9 w-full rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 text-[14px]" value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={`${id}-hint`} />
-        <span id={`${id}-hint`} className="text-[13px] text-idpxyz-textMuted">{zhCN.values.chinaTime}</span>
-      </div>
-    </div>
-  );
-}
