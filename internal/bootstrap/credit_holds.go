@@ -2,6 +2,8 @@ package bootstrap
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"time"
@@ -17,15 +19,20 @@ import (
 // The automatic credit hold (V2.176; 验收标准_阶段10_收尾余项.md 四之三 1): at each check the worker holds, for each of a
 // tenant's credit accounts not on hold, the debtor's credit when its exposure is over its limit (OVER_LIMIT) or one of its
 // open debit notes is more than autoHoldOverdueDays past due in China time (OVERDUE), the reason saying what it saw and
-// that the hold is the worker's. A hold is released by a person only, as before (OD-8 A); while its cause stands, the
-// next check holds the debtor again, so the limit is raised or the money received first. The worker's principal holds
-// fin:PlaceCreditHold, nothing more of FIN's commands.
+// that the hold is the worker's. A hold is released by a person only, as before (OD-8 A), and the worker respects the
+// release until the cause changes (the review's M1): after a person's release it holds the debtor again for being over
+// its limit only once the limit is set again, and for being overdue only for a debit note that passed its 30 days after
+// the release. It checks a tenant at most once an hour (the review's M2: FIN's exposure reads every billed job). The
+// worker's principal holds fin:PlaceCreditHold, nothing more of FIN's commands.
 
 // autoHoldOverdueDays is how many days past due an open debit note holds its debtor's credit. A fixed figure, not a FIN
 // setting (FIN's settings are an approved catalogue whose values the database lists; 四之三 records the choice): the
 // accountant confirms it (the external confirmations list). Source: CargoWise's credit control stops credit on overdue
 // debts; the figure is Cargo's, not checked against it.
 const autoHoldOverdueDays = 30
+
+// creditCheckEvery is how often the worker checks a tenant's credit (the review's M2).
+const creditCheckEvery = time.Hour
 
 // workerEntities is ORG's legal entities, whose credit accounts the automatic hold reads.
 type workerEntities interface {
@@ -42,8 +49,21 @@ type workerCredit interface {
 // chinaTime is the business calendar's zone (FIN's dates are China's).
 var chinaTime = time.FixedZone("CST", 8*3600)
 
+// moneyText writes an amount in its currency's own decimals (the review's L4).
 func moneyText(m kernel.Money) string {
-	return fmt.Sprintf("%s %d.%02d", m.Currency, m.Minor/100, abs(m.Minor%100))
+	digits, ok := kernel.MinorDigits(m.Currency)
+	if !ok || digits == 0 {
+		return fmt.Sprintf("%s %d", m.Currency, m.Minor)
+	}
+	unit := int64(1)
+	for range digits {
+		unit *= 10
+	}
+	sign := ""
+	if m.Minor < 0 {
+		sign = "-"
+	}
+	return fmt.Sprintf("%s %s%d.%0*d", m.Currency, sign, abs(m.Minor)/unit, digits, abs(m.Minor)%unit)
 }
 
 func abs(n int64) int64 {
@@ -58,6 +78,16 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 	if w.credit == nil || w.entities == nil {
 		return
 	}
+	w.creditMu.Lock()
+	if last, ok := w.creditChecked[tenant]; ok && w.now().Sub(last) < creditCheckEvery {
+		w.creditMu.Unlock()
+		return
+	}
+	if w.creditChecked == nil {
+		w.creditChecked = map[string]time.Time{}
+	}
+	w.creditChecked[tenant] = w.now()
+	w.creditMu.Unlock()
 	actor := w.as(ctx, tenant)
 	// FIN lists a legal entity's accounts: each of the tenant's legal entities in turn
 	entities, err := w.entities.ListLegalEntities(actor, orgapi.ListLegalEntities{TenantID: tenant})
@@ -79,19 +109,26 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 		if a.Status == finapi.CreditOnHold || len(a.Terms) == 0 {
 			continue
 		}
+		released := releasedByPerson(a.Holds)
+		terms := a.Terms[len(a.Terms)-1]
 		code, reason := "", ""
-		if a.OverLimit {
-			limit := a.Terms[len(a.Terms)-1].Limit
-			code, reason = finapi.HoldOverLimit, fmt.Sprintf("automatic, by the worker: the exposure %s is over the limit %s", moneyText(a.Exposure), moneyText(limit))
+		if a.OverLimit && (released.IsZero() || terms.SetAt.After(released)) {
+			code, reason = finapi.HoldOverLimit, fmt.Sprintf("automatic, by the worker: the exposure %s is over the limit %s; a person's release stands "+
+				"until the limit is set again", moneyText(a.Exposure), moneyText(terms.Limit))
 		} else {
 			items, err := w.credit.ListOpenDebtorItems(actor, finapi.ListOpenDebtorItems{TenantID: tenant, LegalEntityID: a.LegalEntityID, DebtorPartyID: a.DebtorPartyID})
 			if err != nil {
 				w.logger.Error("credit: the open items were not read", "tenant", tenant, "debtor", a.DebtorPartyID, "error", err)
 				continue
 			}
-			if d, n, late := overdue(items, today); late {
-				code, reason = finapi.HoldOverdue, fmt.Sprintf("automatic, by the worker: debit note %s was due %s, %d days ago (more than %d)", n, d.DueDate,
-					daysBetween(d.DueDate, today), autoHoldOverdueDays)
+			since := ""
+			if !released.IsZero() {
+				since = released.In(chinaTime).Format(time.DateOnly)
+			}
+			if d, n, late := overdue(items, today, since); late {
+				code, reason = finapi.HoldOverdue, fmt.Sprintf("automatic, by the worker: debit note %s was due %s, %d days ago (more than %d); it is "+
+					"released for good once a receipt is allocated to the note or a credit note settles it", n, d.DueDate, daysBetween(d.DueDate, today),
+					autoHoldOverdueDays)
 			}
 		}
 		if code == "" {
@@ -108,12 +145,27 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 	}
 }
 
-// overdue answers the oldest open debit note more than autoHoldOverdueDays past due on the date today.
-func overdue(items []finapi.DebtorInvoice, today string) (finapi.DebtorInvoice, string, bool) {
+// releasedByPerson is when a person last released the account's hold; zero when none was (the worker never releases).
+func releasedByPerson(holds []finapi.CreditHold) time.Time {
+	var at time.Time
+	for _, h := range holds {
+		if !h.ReleasedAt.IsZero() && h.ReleasedBy != WorkerActor && h.ReleasedAt.After(at) {
+			at = h.ReleasedAt
+		}
+	}
+	return at
+}
+
+// overdue answers the oldest open debit note more than autoHoldOverdueDays past due on the date today; with a release
+// date (since), only a note whose 30 days passed after it (a person released the hold of the notes overdue then).
+func overdue(items []finapi.DebtorInvoice, today, since string) (finapi.DebtorInvoice, string, bool) {
 	var oldest finapi.DebtorInvoice
 	found := false
 	for _, d := range items {
 		if d.DueDate == "" || d.Open.Minor <= 0 || daysBetween(d.DueDate, today) <= autoHoldOverdueDays {
+			continue
+		}
+		if since != "" && daysBetween(d.DueDate, since) > autoHoldOverdueDays { // overdue already at the release
 			continue
 		}
 		if !found || d.DueDate < oldest.DueDate {
@@ -156,29 +208,32 @@ func (w *CaseWorker) EnrollInTransit(ctx context.Context, tenant string) (int, e
 	actor := w.as(ctx, tenant)
 	var subjects []evtapi.WatchedSubject
 	seen := map[string]bool{}
-	from := time.Time{}
+	// keyset paging by planned departure and id (the review's L1: many consolidations may share a departure)
+	from, after := time.Time{}, ""
 	for {
-		page, err := w.live.ListOpenConsolidations(actor, phyapi.ListOpenConsolidations{TenantID: tenant, AndClosed: true, DepartureFrom: from, Limit: 200})
+		page, err := w.live.ListOpenConsolidations(actor, phyapi.ListOpenConsolidations{TenantID: tenant, AndClosed: true, DepartureFrom: from,
+			After: after, Limit: 200})
 		if err != nil {
 			return 0, err
 		}
-		fresh := 0
 		for _, c := range page {
 			if !seen[c.ConsolidationID] {
-				seen[c.ConsolidationID], fresh = true, fresh+1
+				seen[c.ConsolidationID] = true
 				subjects = append(subjects, evtapi.WatchedSubject{Kind: evtapi.SubjectConsolidation, ID: c.ConsolidationID})
 			}
-			if c.PlannedDeparture.After(from) {
-				from = c.PlannedDeparture
-			}
 		}
-		if len(page) < 200 || fresh == 0 {
+		if len(page) < 200 {
 			break
 		}
+		from, after = page[len(page)-1].PlannedDeparture, page[len(page)-1].ConsolidationID
 	}
 	enrolled := 0
 	for _, s := range subjects {
 		event := "enroll-in-transit:" + s.ID
+		if len(event) > 128 { // EVT's event ids are 128 characters at most (the review's L2)
+			sum := sha256.Sum256([]byte(s.ID))
+			event = "enroll-in-transit:sha256:" + hex.EncodeToString(sum[:16])
+		}
 		done, err := w.evt.EventRefreshed(ctx, evtapi.EventRefreshed{TenantID: tenant, EventID: event})
 		if err != nil {
 			return enrolled, err

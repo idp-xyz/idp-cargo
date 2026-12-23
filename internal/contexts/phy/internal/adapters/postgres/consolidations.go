@@ -422,9 +422,10 @@ func (s ConsolidationStore) ListOpen(ctx context.Context, tenant phy.TenantID, f
         ON v.tenant_id=c.tenant_id AND v.consolidation_id=c.consolidation_id AND v.version_no=c.current_version
       WHERE c.tenant_id=$1 AND (c.state='OPEN' OR $9 AND c.state='CLOSED') AND ($2='' OR c.transport_mode=$2) AND ($3='' OR v.origin_code=$3)
         AND ($4='' OR v.destination_code=$4) AND ($5='' OR c.operating_legal_entity_id=$5)
-        AND ($6::timestamptz IS NULL OR v.planned_departure >= $6) AND ($7::timestamptz IS NULL OR v.planned_departure < $7)
+        AND ($6::timestamptz IS NULL OR v.planned_departure > $6 OR (v.planned_departure = $6 AND ($10 = '' OR c.consolidation_id > $10)))
+        AND ($7::timestamptz IS NULL OR v.planned_departure < $7)
       ORDER BY v.planned_departure, c.consolidation_id LIMIT $8`,
-		string(tenant), string(f.Mode), f.Origin.Code, f.Destination.Code, f.Operator, orNull(f.DepartureFrom), orNull(f.DepartureUntil), f.Limit, f.AndClosed)
+		string(tenant), string(f.Mode), f.Origin.Code, f.Destination.Code, f.Operator, orNull(f.DepartureFrom), orNull(f.DepartureUntil), f.Limit, f.AndClosed, f.After)
 	if err != nil {
 		return nil, err
 	}

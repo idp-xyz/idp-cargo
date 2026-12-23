@@ -247,6 +247,9 @@ type ListOpenConsolidations struct {
 	DepartureUntil         time.Time
 	Limit                  int
 	AndClosed              bool
+	// After pages on (planned departure, id): with DepartureFrom, the consolidations departing then whose id is after it,
+	// and those departing later (V2.176)
+	After string
 }
 
 // ConsolidationSummary is a row of ListOpenConsolidations.

@@ -49,6 +49,9 @@ func run() error {
 	sinkTimeout := flag.Duration("sink-timeout", 5*time.Second, "timeout for one sink request")
 	flag.Parse()
 	dsn := os.Getenv("IDP_CARGO_POSTGRES_DSN")
+	if *enroll && !*refreshCases { // the enrollment is the case worker's (the review's L3)
+		return fmt.Errorf("cargo-worker: -enroll-in-transit needs -refresh-cases")
+	}
 	if dsn == "" || *sink == "" && !*refreshCases {
 		return errors.New("IDP_CARGO_POSTGRES_DSN, and -sink or -refresh-cases, are required")
 	}
@@ -86,7 +89,7 @@ func run() error {
 				return fmt.Errorf("cargo-worker: -enroll-in-transit: -tenants names each tenant, without *")
 			}
 			for _, t := range only {
-				n, err := worker.EnrollInTransit(context.Background(), t)
+				n, err := worker.EnrollInTransit(ctx, t) // the run's context: an interrupt stops it (the review's L3)
 				if err != nil {
 					return fmt.Errorf("cargo-worker: -enroll-in-transit %s: %w", t, err)
 				}

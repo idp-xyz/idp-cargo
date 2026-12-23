@@ -87,6 +87,9 @@ type CaseWorker struct {
 	credit   workerCredit
 	entities workerEntities
 	live     workerConsolidations
+	// when each tenant's credit was last checked (the review's M2: at most once an hour)
+	creditMu      sync.Mutex
+	creditChecked map[string]time.Time
 }
 
 type screener interface {
@@ -197,7 +200,7 @@ func (w *CaseWorker) as(ctx context.Context, tenant string) context.Context {
 			"doc:" + docapi.ActionReviewCargoReleases, "cus:" + cusapi.ActionScreenSubjects,
 			// the subscriptions (V2.158)
 			"ful:Read", "phy:Read", "air:Read", "sea:Read", "doc:Read", "phy:" + phyapi.ActionRefreshHouseIntent,
-			"fin:Read", "fin:" + finapi.ActionPlaceCreditHold, // the automatic credit hold (V2.176)
+			"fin:" + finapi.ActionPlaceCreditHold, // the automatic credit hold (V2.176); fin:Read is granted above
 			"air:" + airapi.ActionRefreshHouseWaybillFacts, "sea:" + seaapi.ActionRefreshHouseBillFacts, "doc:" + docapi.ActionRefreshDocumentDraft,
 			"org:" + orgapi.ActionRecordContactTransferOutcome, // V2.159: by name only
 			"fin:" + finapi.ActionRecordRevenueRecognition,     // V2.162: by name only

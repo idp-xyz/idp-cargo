@@ -155,7 +155,8 @@ type ListFilter struct {
 	DepartureFrom  time.Time
 	DepartureUntil time.Time
 	Limit          int
-	AndClosed      bool // CLOSED ones too: the consolidations neither reconciled nor cancelled (V2.176)
+	AndClosed      bool   // CLOSED ones too: the consolidations neither reconciled nor cancelled (V2.176)
+	After          string // with DepartureFrom: page on (planned departure, id) (V2.176)
 }
 
 // ReopenedFilter selects the consolidations whose reconciliation was reopened and that are not reconciled again
