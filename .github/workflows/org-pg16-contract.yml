@@ -176,7 +176,7 @@ jobs:
           GRANT UPDATE (status,execution_id,difference_reason,stuffed_by,stuffed_at,stuffed_phy_seal,stuffed_phy_sealed_at,release_reason,released_by,released_at,movement_id,revision,updated_at) ON cargo_sea.container_visit TO cargo_app;
           GRANT UPDATE (response,response_source,responded_at,response_by,response_entered_at) ON cargo_sea.vgm_assertion TO cargo_app;
           REVOKE SELECT ON cargo_sea.vgm_signatory FROM cargo_app;
-          REVOKE SELECT, INSERT ON cargo_sea.vgm_signatory_access FROM cargo_app;
+          REVOKE SELECT, INSERT, DELETE ON cargo_sea.vgm_signatory_access FROM cargo_app;
           GRANT EXECUTE ON FUNCTION cargo_sea.list_vgm_signatory_access(text, integer) TO cargo_app;
           GRANT EXECUTE ON FUNCTION cargo_sea.purge_vgm_signatory_access(integer) TO cargo_app;
           GRANT EXECUTE ON FUNCTION cargo_sea.log_vgm_signatory_read(text, integer, text, text) TO cargo_app;
