@@ -94,19 +94,20 @@ export function isReadable(path: string, templates: readonly string[] = getPaths
 /** Maps a to-do's where to the place that handles it. */
 export function destinationOf(where: string, templates: readonly string[] = getPaths): Destination {
   const text = where.trim();
-  const m = /^(GET|POST)\s+(\/v1\/[^\s?]*)(\?\S*)?/.exec(text);
+  const m = /^(GET|POST)\s+(\/v1\/[^\s?,;()]*)(\?[^\s,;()]*)?/.exec(text);
   if (!m) return { kind: 'text', text };
   const method = m[1] as 'GET' | 'POST';
+  const action = m[0]; // the method and the path; the words after it are not carried through the address
   const path = m[2]!.replace(/\/+$/, '');
   const where_ = areaOf(path);
   if (method === 'GET' && isReadable(path, templates)) {
-    return { kind: 'raw', get: path + (m[3] ?? ''), method, action: text, area: where_?.area ?? '', version: where_?.version ?? '' };
+    return { kind: 'raw', get: path + (m[3] ?? ''), method, action, area: where_?.area ?? '', version: where_?.version ?? '' };
   }
   const segs = path.split('/');
   for (let n = segs.length - 1; n > 2; n--) {
     const up = segs.slice(0, n).join('/');
     if (isReadable(up, templates)) {
-      return { kind: 'raw', get: up, method, action: text, area: where_?.area ?? '', version: where_?.version ?? '' };
+      return { kind: 'raw', get: up, method, action, area: where_?.area ?? '', version: where_?.version ?? '' };
     }
   }
   return { kind: 'text', text, ...where_ };

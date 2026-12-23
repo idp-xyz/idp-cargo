@@ -167,16 +167,32 @@ test('a token the server refuses sends the person to the login page, keeping whe
   await page.goto('/?due=1');
   await expect(page).toHaveURL(/\/login\?return=%2F%3Fdue%3D1&expired=1$/);
   await expect(page.getByText('登录已过期，请重新登录')).toBeVisible();
-  console.log('walk: a refused token (401) went back to /login?return=/?due=1 saying the login expired');
-  // another person signs in at the same tab: nothing of the first one shows (十之三 H1)
+  console.log('walk: a refused token (401) after a reload went back to /login?return=/?due=1 saying the login expired');
+});
+
+test('after a 401 in the tab, the next person sees nothing of the first one (十之三 H1, N5)', async ({ page }) => {
+  await page.goto('/');
+  await signIn(page, OPS, 'ops-1', 'ops');
+  const table = page.getByRole('table', { name: '我的待办' });
+  await table.getByRole('button', { name: /^去处理：GET \/v1\/bookings\// }).first().click();
+  await expect(page.getByRole('heading', { name: /原始数据 · 订舱/ })).toBeVisible();
+  await page.getByRole('tab', { name: /我的待办/ }).or(page.getByText('我的待办', { exact: true }).first()).first().click();
+  await page.getByTitle('显示或隐藏底部面板').click();
+  await expect(page.getByRole('region', { name: /接口请求/ })).toContainText('/v1/bookings');
+  // the server refuses the token now, without a reload: the app's memory is the first person's
+  await page.route('**/v1/to-dos**', (route) =>
+    route.fulfill({ status: 401, contentType: 'application/problem+json', body: JSON.stringify({ status: 401, code: 'INVALID_TOKEN' }) }),
+  );
+  await page.getByRole('button', { name: '刷新' }).click();
+  await expect(page).toHaveURL(/\/login\?.*expired=1/);
+  await page.unroute('**/v1/to-dos**');
   await signIn(page, WH, 'warehouse-1', 'warehouse');
   await expect(page.getByTitle('用户菜单')).toContainText('warehouse-1');
-  await page.getByRole('group', { name: '数字入口' }).getByRole('button', { name: /已逾期/ }).click(); // back from ?due=1
   await expect(page.getByRole('table', { name: '我的待办' })).toContainText('重量差异');
   await expect(page.getByText('订舱未回复')).toHaveCount(0);
-  await page.getByTitle('显示或隐藏底部面板').click();
+  await expect(page.getByRole('region', { name: /接口请求/ })).toBeVisible().catch(async () => page.getByTitle('显示或隐藏底部面板').click());
   await expect(page.getByRole('region', { name: /接口请求/ })).not.toContainText('/v1/bookings');
-  console.log('walk: the next person at the same tab sees their own name, to-dos and API calls, none of the first person’s');
+  console.log('walk: after a 401 in the tab, the next person sees their own name, to-dos and API calls, none of the first person’s');
 });
 
 test('the CSV export has a BOM and the Chinese header', async ({ page }) => {

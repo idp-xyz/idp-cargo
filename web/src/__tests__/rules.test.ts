@@ -47,6 +47,11 @@ describe('where a to-do is handled (十 21)', () => {
     expect(isReadable('/v1/consolidations/%2e%2e/workbench')).toBe(false);
     expect(isReadable('/v1/consolidations/../workbench')).toBe(false);
     expect(isReadable('/v1/consolidations/./workbench')).toBe(false);
+    expect(isReadable('/v1/consolidations/x%5C..%5C..')).toBe(false);
+    expect(isReadable('/v1/consolidations/.%09./workbench')).toBe(false);
+    expect(isReadable('/v1/consolidations/a\\b/workbench')).toBe(false);
+    expect(destinationOf('POST /v1/consolidations/C-1/reconcile, then tell the customer').kind === 'raw' &&
+      destinationOf('POST /v1/consolidations/C-1/reconcile, then tell the customer')).toMatchObject({ action: 'POST /v1/consolidations/C-1/reconcile' });
     expect(isReadable('/v1/consolidations/C-1/workbench')).toBe(true);
   });
 });

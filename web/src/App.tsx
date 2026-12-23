@@ -6,7 +6,7 @@ import { UIMessagesProvider, zhCN as uiZhCN } from '@idpxyz/ui-primitives';
 import { configureApi } from './api/http';
 import { ApiError } from './api/problem';
 import { clearCalls } from './api/calls';
-import { clearSession, getSession, onPersonChange, serverClockNow, subscribeSession } from './auth/session';
+import { clearSession, getSession, nowFor, onPersonChange, subscribeSession } from './auth/session';
 import { forgetOidcUser, resumeOidc } from './auth/oidc';
 import { uiConfigQuery } from './auth/config';
 import { router } from './router';
@@ -46,7 +46,7 @@ function sessionEnded() {
   toLogin(true);
 }
 
-configureApi({ token: () => getSession()?.token ?? null, onUnauthorized: sessionEnded });
+configureApi({ session: () => getSession(), onUnauthorized: sessionEnded });
 
 // idp-ui's ThemeProvider keeps the theme in localStorage and starts dark; CargoPai starts light.
 if (typeof localStorage !== 'undefined' && !localStorage.getItem('idpxyz-theme')) localStorage.setItem('idpxyz-theme', 'light');
@@ -55,7 +55,7 @@ function SessionTimer() {
   const session = useSyncExternalStore(subscribeSession, () => getSession());
   useEffect(() => {
     if (!session) return;
-    const left = session.expiresAt - serverClockNow();
+    const left = session.expiresAt - nowFor(session);
     const t = setTimeout(sessionEnded, Math.max(0, Math.min(left, 2 ** 31 - 1)));
     return () => clearTimeout(t);
   }, [session]);

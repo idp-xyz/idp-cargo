@@ -237,6 +237,7 @@ export const zhCN = {
   },
   errors: {
     fallback: '操作被拒绝',
+    SESSION_CHANGED: '登录已经换了人，这个请求的结果不再显示',
     RESULT_UNKNOWN: '没有收到服务器的确认，结果不明：请刷新查看结果，再决定是否重新提交（重新提交用同一个操作编号，不会重复执行）',
     UNAUTHENTICATED: '请先登录',
     NO_BEARER_TOKEN: '请先登录',

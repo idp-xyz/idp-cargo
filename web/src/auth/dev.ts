@@ -1,5 +1,5 @@
 import { ApiError, problemOf } from '../api/problem';
-import { setSession } from './session';
+import { newLogin, setSession } from './session';
 import { syncServerClock } from '../api/clock';
 import { zhCN } from '../i18n/zh-CN';
 
@@ -28,5 +28,5 @@ export async function devSignIn(login: DevLogin): Promise<void> {
   // the token's end is on the server's clock: take the clock from the answer's Date until /v1/me gives it exactly
   const date = res.headers.get('Date');
   if (date) syncServerClock(new Date(date).toISOString());
-  setSession({ token: body.token, expiresAt: Date.parse(body.expires_at), kind: 'dev', principal: `dev:${login.tenant_id}/${login.actor_id}` });
+  setSession({ token: body.token, expiresAt: Date.parse(body.expires_at), kind: 'dev', principal: `dev:${login.tenant_id}/${login.actor_id}`, login: newLogin() });
 }

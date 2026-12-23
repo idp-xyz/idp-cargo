@@ -1,6 +1,6 @@
 import { UserManager, WebStorageStateStore, type User, type UserManagerSettings } from 'oidc-client-ts';
 import type { OIDCConfig } from './config';
-import { clearSession, getSession, safeReturn, setSession } from './session';
+import { clearSession, getSession, newLogin, safeReturn, setSession } from './session';
 
 // The identity platform's login (验收标准_阶段11_界面.md 十 11, 十之三): the authorization code with PKCE for the UI's
 // public client; the tokens in memory and this tab's sessionStorage; renewal with the refresh token only (no silent
@@ -43,8 +43,10 @@ export function principalOf(user: Pick<User, 'profile'>): string {
   return `oidc:${user.profile.iss ?? ''}#${user.profile.sub}`;
 }
 
-function keep(user: User): void {
-  setSession({ token: user.access_token, expiresAt: (user.expires_at ?? 0) * 1000, kind: 'oidc', principal: principalOf(user) });
+/** Keeps the user's token as the session: a sign-in starts a new one, a renewal keeps the sign-in it renews. */
+function keep(user: User, renewal: boolean): void {
+  const login = renewal ? (getSession()?.login ?? newLogin()) : newLogin();
+  setSession({ token: user.access_token, expiresAt: (user.expires_at ?? 0) * 1000, kind: 'oidc', principal: principalOf(user), login });
 }
 
 /** Renews the access token with the refresh token; none, or refused: the session ends at its time. */
@@ -53,7 +55,7 @@ export async function renew(um: UserManager): Promise<void> {
   if (!user?.refresh_token) return;
   try {
     const next = await um.signinSilent(); // with a refresh token, a token request: no iframe
-    if (next) keep(next);
+    if (next) keep(next, true);
   } catch {
     // refused: the session ends at its time
   }
@@ -80,7 +82,7 @@ export function oidcFinish(cfg: OIDCConfig, url: string = window.location.href):
   const done = oidcManager(cfg)
     .signinRedirectCallback(url)
     .then((user) => {
-      keep(user);
+      keep(user, false);
       return safeReturn((user.state as { returnTo?: unknown } | undefined)?.returnTo);
     });
   finishing = { url, done };

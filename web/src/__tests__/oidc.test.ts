@@ -55,7 +55,7 @@ beforeEach(() => {
 describe('the identity platform', () => {
   it('goes on renewing after a reload, with the refresh token, for the same person', async () => {
     const session = await import('../auth/session');
-    session.setSession({ token: 'at', expiresAt: user.expires_at * 1000, kind: 'oidc', principal: 'oidc:https://id.example#u1' });
+    session.setSession({ token: 'at', expiresAt: user.expires_at * 1000, kind: 'oidc', principal: 'oidc:https://id.example#u1', login: 'L1' });
     const oidc = await import('../auth/oidc'); // a fresh module, as after a reload
     await oidc.resumeOidc(cfg);
     expect(fake.calls).toContain('getUser');
@@ -63,6 +63,7 @@ describe('the identity platform', () => {
     fake.expiring[0]!();
     await vi.waitFor(() => expect(session.getSession()?.token).toBe('renewed'));
     expect(session.getSession()?.principal).toBe('oidc:https://id.example#u1');
+    expect(session.getSession()?.login).toBe('L1'); // a renewal keeps the sign-in
   });
 
   it('redeems the callback once, however often it is asked', async () => {
@@ -77,13 +78,13 @@ describe('the identity platform', () => {
   it('signs out: the refresh token revoked, the platform session ended, nothing left in the tab', async () => {
     const session = await import('../auth/session');
     const oidc = await import('../auth/oidc');
-    session.setSession({ token: 'at', expiresAt: user.expires_at * 1000, kind: 'oidc', principal: 'oidc:https://id.example#u1' });
+    session.setSession({ token: 'at', expiresAt: user.expires_at * 1000, kind: 'oidc', principal: 'oidc:https://id.example#u1', login: 'L1' });
     sessionStorage.setItem('oidc.user:https://id.example:cargo-ui', '{"refresh_token":"rt"}');
     expect(await oidc.oidcSignOut(cfg)).toBe(true);
     expect(fake.calls).toEqual(expect.arrayContaining(['revoke', 'signoutRedirect']));
     expect(session.getSession()).toBeNull();
     fake.endSession = false;
-    session.setSession({ token: 'at', expiresAt: user.expires_at * 1000, kind: 'oidc', principal: 'oidc:https://id.example#u1' });
+    session.setSession({ token: 'at', expiresAt: user.expires_at * 1000, kind: 'oidc', principal: 'oidc:https://id.example#u1', login: 'L1' });
     expect(await oidc.oidcSignOut(cfg)).toBe(false);
     expect(fake.calls).toContain('removeUser');
     expect(Object.keys(sessionStorage).filter((k) => k.startsWith('oidc.') || k === 'cargopai.session')).toEqual([]);

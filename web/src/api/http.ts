@@ -2,6 +2,7 @@ import { ApiError, problemOf } from './problem';
 import { serverNow } from './clock';
 import { recordCall } from './calls';
 import { commandSpecs, type CommandSpec } from './commands';
+import { legacyCommands } from './legacy-commands';
 import { matchesTemplate } from './paths';
 
 // Cargo's API as the UI calls it (验收标准_阶段11_界面.md 十 13–16, 十之三): a bearer token on every call, and no call
@@ -10,12 +11,19 @@ import { matchesTemplate } from './paths';
 // serialized once, so that a resend after a lost answer, a 502, 503 or 504 sends the same key and the same bytes; If-Match
 // comes from the ETag of the GET the contract names (x-revision-from). A 409 is the caller's to show, never retried.
 
-let tokenOf: () => string | null = () => null;
-let unauthorized: () => void = () => {};
+/** The session a call is made in: its token, and the id of the sign-in it belongs to. */
+export interface CallSession {
+  token: string;
+  login: string;
+}
 
-/** Sets where the token comes from and what happens on a 401 (the session's). */
-export function configureApi(opts: { token: () => string | null; onUnauthorized: () => void }): void {
-  tokenOf = opts.token;
+let sessionOf: () => CallSession | null = () => null;
+let unauthorized: () => void = () => {};
+const tokenOf = () => sessionOf()?.token ?? null;
+
+/** Sets where the session comes from and what happens on a 401 (the session's). */
+export function configureApi(opts: { session: () => CallSession | null; onUnauthorized: () => void }): void {
+  sessionOf = opts.session;
   unauthorized = opts.onUnauthorized;
 }
 
@@ -26,20 +34,30 @@ export interface Answer<T> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** fetch, with the call recorded (method, path without the query, status, correlation id, time). */
+/** fetch, with the call recorded (method, path without the query, status, correlation id, time). An answer that comes
+ * after the session changed (another sign-in, a sign-out) belongs to no one here: it is dropped, neither recorded nor
+ * acted on (no 401 signs the next person out), as ApiError SESSION_CHANGED (十之三 N4). */
 async function call(path: string, init: RequestInit): Promise<Response> {
   const started = performance.now();
   const at = Date.now();
   const method = init.method ?? 'GET';
   const bare = path.split('?')[0] ?? path;
+  const login = sessionOf()?.login;
+  let res: Response;
   try {
-    const res = await fetch(path, init);
-    recordCall({ at, method, path: bare, status: res.status, correlationId: res.headers.get('X-Correlation-ID'), ms: Math.round(performance.now() - started) });
-    return res;
+    res = await fetch(path, init);
   } catch (err) {
+    if (sessionOf()?.login !== login) throw sessionChanged();
     recordCall({ at, method, path: bare, status: 0, correlationId: null, ms: Math.round(performance.now() - started) });
     throw err;
   }
+  if (sessionOf()?.login !== login) throw sessionChanged();
+  recordCall({ at, method, path: bare, status: res.status, correlationId: res.headers.get('X-Correlation-ID'), ms: Math.round(performance.now() - started) });
+  return res;
+}
+
+function sessionChanged(): ApiError {
+  return new ApiError({ status: 0, code: 'SESSION_CHANGED', detail: 'the session changed while the call was on its way' });
 }
 
 function headers(extra: Record<string, string> = {}): Headers {
@@ -77,9 +95,23 @@ export interface PreparedCommand {
   readonly ifMatch?: string;
 }
 
-/** The contract's command for a method and a concrete path. */
-export function commandSpec(method: CommandSpec['method'], path: string): CommandSpec | undefined {
-  return commandSpecs.find((c) => c.method === method && matchesTemplate(path, c.path));
+/** What the client must know of a command: whether its body takes occurred_at and whether it takes If-Match. */
+export interface KnownCommand {
+  method: CommandSpec['method'];
+  path: string;
+  occurredAt: boolean;
+  ifMatch: boolean;
+  upload?: boolean;
+}
+
+/** The command for a method and a concrete path: from the contract, or, for one the contract does not describe, from
+ * the table read from its handler (legacy-commands.ts); undefined when the API has no such command. */
+export function commandSpec(method: CommandSpec['method'], path: string): KnownCommand | undefined {
+  const c = commandSpecs.find((x) => x.method === method && matchesTemplate(path, x.path));
+  if (!c) return undefined;
+  if (c.occurredAt !== null) return { ...c, occurredAt: c.occurredAt };
+  const l = legacyCommands.find((x) => x.method === method && x.path === c.path);
+  return l ? { ...l } : undefined;
 }
 
 /** Prepares a command as the contract describes it: a new key; occurred_at from the server's clock when the command
@@ -92,8 +124,9 @@ export function prepareCommand(
 ): PreparedCommand {
   const spec = commandSpec(method, path);
   if (!spec) throw new Error(`${method} ${path} is not a command of the API`);
+  if (spec.upload) throw new Error(`${method} ${spec.path} takes a file, not a JSON body`);
   if (spec.ifMatch && (revision === undefined || revision === null)) throw new Error(`${method} ${spec.path} takes If-Match: give the revision`);
-  const fixed = spec.occurredAt === true && !('occurred_at' in body) ? { occurred_at: serverNow(), ...body } : body;
+  const fixed = spec.occurredAt && !('occurred_at' in body) ? { occurred_at: serverNow(), ...body } : body;
   return Object.freeze({
     method,
     path,
@@ -125,7 +158,8 @@ export async function sendCommand<T>(cmd: PreparedCommand): Promise<Answer<T>> {
     let res: Response;
     try {
       res = await call(cmd.path, init());
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError) throw err; // the session changed
       if (attempt >= 3) throw unknownResult(0);
       await sleep(500 * (attempt + 1));
       continue;
@@ -134,13 +168,13 @@ export async function sendCommand<T>(cmd: PreparedCommand): Promise<Answer<T>> {
       await sleep(retryAfterMs(res));
       continue;
     }
-    if ((res.status === 502 || res.status === 504) && attempt >= 3) throw unknownResult(res.status);
+    if (uncertain(res.status)) throw unknownResult(res.status, (await problemOf(res)).correlationId);
     return settle<T>(res);
   }
 }
 
-function unknownResult(status: number): ApiError {
-  return new ApiError({ status, code: 'RESULT_UNKNOWN', detail: 'no answer from the server after the retries' });
+function unknownResult(status: number, correlationId?: string): ApiError {
+  return new ApiError({ status, code: 'RESULT_UNKNOWN', detail: 'no answer that says whether it was done, after the resends', correlationId });
 }
 
 /** A call with no session is not sent: the person was signed out (a 401, the end, signing out). */

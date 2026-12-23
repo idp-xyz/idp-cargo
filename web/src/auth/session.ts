@@ -14,6 +14,8 @@ export interface Session {
   kind: SessionKind;
   /** whose session it is: "dev:<tenant>/<actor>" or "oidc:<issuer>#<subject>"; a renewal keeps it */
   principal: string;
+  /** the sign-in this session came from: a new one at every sign-in (even the same person's), kept by a renewal */
+  login: string;
 }
 
 const KEY = 'cargopai.session';
@@ -25,8 +27,9 @@ function read(): Session | null {
     const raw = sessionStorage.getItem(KEY);
     if (!raw) return null;
     const s = JSON.parse(raw) as Partial<Session>;
-    if (typeof s.token !== 'string' || typeof s.expiresAt !== 'number' || typeof s.principal !== 'string' || (s.kind !== 'dev' && s.kind !== 'oidc')) return null;
-    return { token: s.token, expiresAt: s.expiresAt, kind: s.kind, principal: s.principal };
+    if (typeof s.token !== 'string' || typeof s.expiresAt !== 'number' || typeof s.principal !== 'string' || typeof s.login !== 'string' ||
+      (s.kind !== 'dev' && s.kind !== 'oidc')) return null;
+    return { token: s.token, expiresAt: s.expiresAt, kind: s.kind, principal: s.principal, login: s.login };
   } catch {
     return null;
   }
@@ -41,9 +44,20 @@ export function serverClockNow(): number {
   return Date.now() + serverOffsetMs();
 }
 
+/** The clock a session's end is on: the server's for a development session (its expires_at is the server's), the
+ * browser's for the identity platform's (oidc-client-ts reckons expires_at on the browser's clock) (十之三 N2). */
+export function nowFor(s: Pick<Session, 'kind'>): number {
+  return s.kind === 'oidc' ? Date.now() : serverClockNow();
+}
+
 /** The session, or null when there is none or it has ended. */
-export function getSession(now: number = serverClockNow()): Session | null {
-  return current && current.expiresAt > now ? current : null;
+export function getSession(now?: number): Session | null {
+  return current && current.expiresAt > (now ?? nowFor(current)) ? current : null;
+}
+
+/** A new sign-in's id. */
+export function newLogin(): string {
+  return crypto.randomUUID();
 }
 
 export function setSession(s: Session): void {
@@ -63,13 +77,14 @@ export function subscribeSession(fn: () => void): () => void {
   return () => listeners.delete(fn);
 }
 
-/** Calls onChange whenever the session's person changes or the session ends (not on a renewal of the same person's). */
+/** Calls onChange whenever another sign-in takes the tab (another person, or the same one signing in again, perhaps
+ * with other roles) or the session ends; not on a renewal, which keeps the sign-in. */
 export function onPersonChange(onChange: () => void): () => void {
-  let person = getSession()?.principal ?? null;
+  let login = getSession()?.login ?? null;
   return subscribeSession(() => {
-    const next = getSession()?.principal ?? null;
-    if (next !== person) {
-      person = next;
+    const next = getSession()?.login ?? null;
+    if (next !== login) {
+      login = next;
       onChange();
     }
   });
