@@ -53,6 +53,7 @@ func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m
 var (
 	_ api.Commands             = (*Module)(nil)
 	_ api.Queries              = (*Module)(nil)
+	_ api.ListQueries          = (*Module)(nil)
 	_ api.VgmQueries           = (*Module)(nil)
 	_ api.SignatoryAccessPurge = (*Module)(nil)
 	_ api.PendingQueries       = (*Module)(nil)

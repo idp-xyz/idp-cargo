@@ -14,7 +14,7 @@ import (
 )
 
 // ErrNotFinalizable means the movement's facts cannot be published for DOC yet.
-var ErrNotFinalizable = errors.New("sea: the movement's facts are not ready for DOC")
+var ErrNotFinalizable = errors.New("sea: SEA_NOT_FINALIZABLE: the movement's facts are not ready for DOC")
 
 // OceanDocFacts is one published OceanDocFacts v1 (relationship 12, SEA -> DOC). It carries a VGM assertion's
 // identity, mass, method and responsible party, and never the signatory's name. Since V2.90 it also carries each

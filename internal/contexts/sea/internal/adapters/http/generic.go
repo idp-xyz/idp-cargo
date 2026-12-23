@@ -21,6 +21,7 @@ type Generic interface {
 	api.SettingsCommands
 	api.SettingsQueries
 	api.ConsolidationMovementQueries
+	api.ListQueries
 }
 
 // RegisterGeneric registers SEA's generic routes.
@@ -38,6 +39,8 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, cmd("/v1/container-visits/{visit_id}/roll", "RollContainerToMovement", "Roll a sealed container not on board to another movement of its consolidation, with a reason"), s.RollContainerToMovement)
 	httpapi.Command(r, k, cmd("/v1/container-visits/{visit_id}/accept-carrier-conflict", "AcceptCarrierLoadingConflict", "Release a carrier's loading report that contradicts the reseal, with a reason"), s.AcceptCarrierLoadingConflict)
 	httpapi.Query(r, k, read("/v1/ocean-movements/{movement_id}/pending", "GetPendingItems", "What a movement waits for"), s.GetPendingItems)
+	httpapi.Query(r, k, read("/v1/ocean-movement-summaries", "ListOceanMovements", "List the ocean movements, the newest first, a page at a time (V2.183)"), s.ListOceanMovements)
+	httpapi.Query(r, k, read("/v1/container-visit-summaries", "ListContainerVisitSummaries", "List the container visits, the newest first, a page at a time (V2.183)"), s.ListContainerVisitSummaries)
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/ocean-movements", "ListOceanMovementsByConsolidation", "Every ocean movement in force of the consolidation"), s.ListOceanMovementsByConsolidation)
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/ocean-movement", "FindOceanMovementByConsolidation", "The consolidation's ocean movement in force (refused when it sails on several)"), s.FindOceanMovementByConsolidation)
 

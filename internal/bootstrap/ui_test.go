@@ -259,6 +259,8 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 	ful := func(f string) string { return "../contexts/ful/internal/domain/" + f }
 	phy := func(f string) string { return "../contexts/phy/internal/domain/" + f }
 	book := func(f string) string { return "../contexts/book/internal/domain/" + f }
+	air := func(f string) string { return "../contexts/air/internal/domain/" + f }
+	sea := func(f string) string { return "../contexts/sea/internal/domain/" + f }
 	typed := func(typ string, files ...string) []string {
 		var out []string
 		for _, m := range regexp.MustCompile(`(?m)^\s*[A-Z][A-Za-z]*\s+`+typ+`\s*=\s*"([A-Z0-9_]+)"`).FindAllStringSubmatch(source(files...), -1) {
@@ -342,6 +344,19 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"book.response":            typed("ResponseKind", book("booking.go")),
 		"book.reference_type":      typed("ReferenceType", book("model.go")),
 		"book.capacity_reason":     typed("CapacityReason", book("booking.go")),
+		"air.movement.state":       typed("State", air("movement.go")),
+		"air.security":             named("Security(?:Pending|Cleared|Failed)", air("model.go")),
+		"movement.basis":           named("Basis[A-Za-z]+", air("model.go")),
+		"sea.movement.state":       typed("State", sea("movement.go")),
+		"sea.movement.kind":        typed("Kind", sea("model.go")),
+		"sea.carrier_role":         quoted(`(?s)func \(k Kind\) Role\(\) string \{.*?\n\}`, sea("model.go")),
+		"sea.master_bill.kind":     named("Bill(?:CarrierMBL|CarrierSeaWaybill|CoLoad)", sea("movement.go")),
+		"sea.master_bill.status":   named("Bill(?:Current|Superseded|Voided)", sea("movement.go")),
+		"sea.visit.status":         typed("VisitStatus", sea("visit.go")),
+		"sea.container_event":      named("(?:Event[A-Za-z]+|ContainerStuffedEvent)", sea("visit.go")),
+		"sea.vgm.method":           named("VgmMethod[12]", sea("visit.go")),
+		"sea.vgm.response":         named("Vgm(?:Accepted|Rejected)", sea("visit.go")),
+		"sea.seal.kind":            named("Seal(?:Carrier|Shipper|Customs)", sea("visit.go")),
 		"ful.execution.status":     named("Execution(?:NotStarted|PartiallyDeparted|Departed|PartiallyArrived|Arrived)", "../contexts/ful/api/queries.go"),
 		"book.confirmation_level":  quoted(`const VerificationOperatorEntered = "[A-Z_]+"`, "../contexts/book/api/queries.go"),
 		"ful.operation.kind":       typed("OperationKind", ful("operation.go")),

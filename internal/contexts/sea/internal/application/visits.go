@@ -22,9 +22,9 @@ type SignatoryAccess struct {
 }
 
 var (
-	ErrContainerInUse     = errors.New("sea application: the container has a live visit in the tenant")
-	ErrUnitHasContainer   = errors.New("sea application: the movement's load unit has a container assigned")
-	ErrContainersAssigned = errors.New("sea application: the movement has containers assigned; release them first")
+	ErrContainerInUse     = errors.New("sea application: SEA_CONTAINER_IN_USE: the container has a live visit in the tenant")
+	ErrUnitHasContainer   = errors.New("sea application: SEA_UNIT_HAS_CONTAINER: the movement's load unit has a container assigned")
+	ErrContainersAssigned = errors.New("sea application: SEA_CONTAINERS_ASSIGNED: the movement has containers assigned; release them first")
 )
 
 // VisitStore loads and writes container visits; Load locks the visit row.

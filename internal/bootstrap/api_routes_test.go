@@ -133,7 +133,7 @@ var covered = []coverage{
 			"GetScreeningClearance":         "the screening gate's clearance, DOC's through the platform (V2.156)",
 			"ScreenShipment":                "the worker's screening of the shipments in flight once the gate is set (V2.156)"}},
 	{context: "air", module: (*air.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[airapi.Commands](), reflect.TypeFor[airapi.Queries](),
-		reflect.TypeFor[airapi.ConsolidationMovementQueries](),
+		reflect.TypeFor[airapi.ConsolidationMovementQueries](), reflect.TypeFor[airapi.MovementListQueries](),
 		reflect.TypeFor[airapi.AirDocFactsQueries]()}},
 	{context: "doc", module: (*doc.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[docapi.Commands](), reflect.TypeFor[docapi.Queries](), reflect.TypeFor[docapi.PendingQueries](), reflect.TypeFor[docapi.CarrierCommands](),
@@ -156,7 +156,7 @@ var covered = []coverage{
 	}},
 	{context: "sea", module: (*sea.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[seaapi.Commands](), reflect.TypeFor[seaapi.Queries](), reflect.TypeFor[seaapi.VgmQueries](), reflect.TypeFor[seaapi.PendingQueries](),
-		reflect.TypeFor[seaapi.SettingsCommands](), reflect.TypeFor[seaapi.SettingsQueries](), reflect.TypeFor[seaapi.ConsolidationMovementQueries](),
+		reflect.TypeFor[seaapi.SettingsCommands](), reflect.TypeFor[seaapi.SettingsQueries](), reflect.TypeFor[seaapi.ConsolidationMovementQueries](), reflect.TypeFor[seaapi.ListQueries](),
 	}, internal: map[string]string{"DeclareSeaSingleAdministrator": "the platform's own declaration at an onboarding"}, legacy: map[string]string{
 		"POST /v1/ocean-movements": "OpenOceanMovement", "GET /v1/ocean-movements": "FindOceanMovementByMasterBill",
 		"GET /v1/ocean-movements/{movement}": "GetOceanMovement", "POST /v1/ocean-movements/{movement}/link-carrier-booking": "LinkCarrierBooking",
