@@ -78,28 +78,43 @@ func TestTheWorkerHoldsCreditOverItsLimitOrOverdue(t *testing.T) {
 	}
 }
 
-// The review of V2.176, M1, M2, L4: a person's release stands until its cause changes (an over-limit release until the
-// limit is set again, an overdue release for the notes overdue at it); a tenant is checked at most once an hour; amounts
-// are written in their currency's decimals.
+// The review of V2.176, M1, M2, L4, and its recheck's R1: a person's release of a hold stands for that hold's own rule
+// until its cause changes (an OVER_LIMIT release until the limit is set after that hold was placed, an OVERDUE release
+// for the notes overdue at it); a MANUAL release exempts nothing; a tenant is checked at most once in its cadence;
+// amounts are written in their currency's decimals.
 func TestTheWorkerRespectsAPersonsRelease(t *testing.T) {
 	cny := func(minor int64) kernel.Money { return kernel.Money{Currency: "CNY", Minor: minor} }
-	releasedAt := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC) // 10 December in China
-	release := []finapi.CreditHold{{HoldNo: 1, Code: finapi.HoldOverLimit, PlacedBy: WorkerActor, ReleasedBy: "mia", ReleasedAt: releasedAt}}
+	placed, released := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC), time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC) // 10 December in China
+	hold := func(code string) []finapi.CreditHold {
+		return []finapi.CreditHold{{HoldNo: 1, Code: code, PlacedBy: WorkerActor, PlacedAt: placed, ReleasedBy: "mia", ReleasedAt: released}}
+	}
+	terms := func(limit int64, set time.Time) []finapi.CreditTerms {
+		return []finapi.CreditTerms{{Version: 1, Limit: cny(limit), SetAt: set}}
+	}
 	f := &fakeCredit{accounts: []finapi.CreditAccount{
-		// released over its limit, the limit unchanged since: left
-		{LegalEntityID: "LE", DebtorPartyID: "kept-over", Revision: 4, Status: finapi.CreditOK, OverLimit: true, Exposure: cny(500_00), Holds: release,
-			Terms: []finapi.CreditTerms{{Version: 1, Limit: cny(100_00), SetAt: releasedAt.Add(-time.Hour)}}},
-		// released, then the limit set again and still over: held
-		{LegalEntityID: "LE", DebtorPartyID: "reset-over", Revision: 5, Status: finapi.CreditOK, OverLimit: true, Exposure: cny(500_00), Holds: release,
-			Terms: []finapi.CreditTerms{{Version: 2, Limit: cny(200_00), SetAt: releasedAt.Add(time.Hour)}}},
-		// released overdue: the note overdue at the release is left, a note passing its 30 days since holds it
-		{LegalEntityID: "LE", DebtorPartyID: "late", Revision: 2, Status: finapi.CreditOK, Holds: release,
-			Terms: []finapi.CreditTerms{{Version: 1, Limit: cny(100_000_00)}}},
-		{LegalEntityID: "LE", DebtorPartyID: "late-old", Revision: 2, Status: finapi.CreditOK, Holds: release,
-			Terms: []finapi.CreditTerms{{Version: 1, Limit: cny(100_000_00)}}},
+		// an over-limit hold released, the limit not set since it was placed: left
+		{LegalEntityID: "LE", DebtorPartyID: "kept-over", Revision: 4, Status: finapi.CreditOK, OverLimit: true, Exposure: cny(500_00), Holds: hold(finapi.HoldOverLimit),
+			Terms: terms(100_00, placed.Add(-time.Hour))},
+		// A: the limit raised after the hold was placed, then released; over the new limit later: held
+		{LegalEntityID: "LE", DebtorPartyID: "raised-then-over", Revision: 5, Status: finapi.CreditOK, OverLimit: true, Exposure: cny(5_000_00), Holds: hold(finapi.HoldOverLimit),
+			Terms: terms(1_000_00, placed.Add(time.Hour))},
+		// B: a manual hold released earlier exempts nothing: over its limit, held
+		{LegalEntityID: "LE", DebtorPartyID: "manual-then-over", Revision: 2, Status: finapi.CreditOK, OverLimit: true, Exposure: cny(500_00), Holds: hold(finapi.HoldManual),
+			Terms: terms(100_00, placed.Add(-48*time.Hour))},
+		// C: over the limit and overdue: held over the limit, the reason naming the overdue note too
+		{LegalEntityID: "LE", DebtorPartyID: "over-and-late", Revision: 3, Status: finapi.CreditOK, OverLimit: true, Exposure: cny(500_00),
+			Terms: terms(100_00, placed.Add(-48*time.Hour))},
+		// C, later: the over-limit hold released with the limit raised; the overdue note still holds it
+		{LegalEntityID: "LE", DebtorPartyID: "released-over-late", Revision: 6, Status: finapi.CreditOK, Exposure: cny(500_00), Holds: hold(finapi.HoldOverLimit),
+			Terms: terms(1_000_00, placed.Add(time.Hour))},
+		// an overdue hold released: the note overdue at the release is left, one passing its 30 days since holds it
+		{LegalEntityID: "LE", DebtorPartyID: "late", Revision: 2, Status: finapi.CreditOK, Holds: hold(finapi.HoldOverdue), Terms: terms(100_000_00, time.Time{})},
+		{LegalEntityID: "LE", DebtorPartyID: "late-old", Revision: 2, Status: finapi.CreditOK, Holds: hold(finapi.HoldOverdue), Terms: terms(100_000_00, time.Time{})},
 	}, items: map[string][]finapi.DebtorInvoice{
-		"late":     {{InvoiceID: "DN-1", Number: "INV-1", DueDate: "2026-11-01", Open: cny(10_00)}, {InvoiceID: "DN-2", Number: "INV-2", DueDate: "2026-11-15", Open: cny(10_00)}},
-		"late-old": {{InvoiceID: "DN-3", Number: "INV-3", DueDate: "2026-11-01", Open: cny(10_00)}},
+		"over-and-late":      {{InvoiceID: "DN-9", Number: "INV-9", DueDate: "2026-10-19", Open: cny(10_00)}},
+		"released-over-late": {{InvoiceID: "DN-8", Number: "INV-8", DueDate: "2026-10-19", Open: cny(10_00)}},
+		"late":               {{InvoiceID: "DN-1", Number: "INV-1", DueDate: "2026-11-01", Open: cny(10_00)}, {InvoiceID: "DN-2", Number: "INV-2", DueDate: "2026-11-15", Open: cny(10_00)}},
+		"late-old":           {{InvoiceID: "DN-3", Number: "INV-3", DueDate: "2026-11-01", Open: cny(10_00)}},
 	}}
 	now := time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC)
 	w := &CaseWorker{now: func() time.Time { return now }, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), credit: f, entities: oneEntity{}}
@@ -108,9 +123,23 @@ func TestTheWorkerRespectsAPersonsRelease(t *testing.T) {
 	for _, h := range f.holds {
 		held[h.DebtorPartyID] = h.Code + " " + h.Reason
 	}
-	if len(f.holds) != 2 || !strings.HasPrefix(held["reset-over"], finapi.HoldOverLimit) || !strings.Contains(held["late"], "debit note INV-2") ||
-		!strings.Contains(held["late"], "released for good once a receipt is allocated") {
-		t.Fatalf("after a person's release: %v", held)
+	want := map[string]string{
+		"raised-then-over":   finapi.HoldOverLimit + " automatic, by the worker: the exposure CNY 5000.00 is over the limit CNY 1000.00",
+		"manual-then-over":   finapi.HoldOverLimit,
+		"over-and-late":      "and debit note INV-9 was due 2026-10-19, 65 days ago",
+		"released-over-late": finapi.HoldOverdue + " automatic, by the worker: debit note INV-8",
+		"late":               finapi.HoldOverdue + " automatic, by the worker: debit note INV-2",
+	}
+	if len(held) != len(want) {
+		t.Fatalf("held: %v", held)
+	}
+	for debtor, w := range want {
+		if !strings.Contains(held[debtor], w) {
+			t.Errorf("%s: %q, want %q", debtor, held[debtor], w)
+		}
+	}
+	if !strings.Contains(held["late"], "a person then releases the hold") {
+		t.Errorf("the overdue reason: %q", held["late"])
 	}
 	// within the hour the tenant is not checked again
 	f.holds = nil

@@ -20,10 +20,11 @@ import (
 // tenant's credit accounts not on hold, the debtor's credit when its exposure is over its limit (OVER_LIMIT) or one of its
 // open debit notes is more than autoHoldOverdueDays past due in China time (OVERDUE), the reason saying what it saw and
 // that the hold is the worker's. A hold is released by a person only, as before (OD-8 A), and the worker respects the
-// release until the cause changes (the review's M1): after a person's release it holds the debtor again for being over
-// its limit only once the limit is set again, and for being overdue only for a debit note that passed its 30 days after
-// the release. It checks a tenant at most once an hour (the review's M2: FIN's exposure reads every billed job). The
-// worker's principal holds fin:PlaceCreditHold, nothing more of FIN's commands.
+// release of a hold until its own cause changes (the review's M1, its recheck's R1): a person's release of an OVER_LIMIT
+// hold stands until the limit is set after that hold was placed; of an OVERDUE hold, for the notes past their 30 days
+// when it was released; a MANUAL hold's release exempts neither rule. It checks a tenant at most once in its cadence (an
+// hour by default; the review's M2: FIN's exposure reads every billed job), counting a tenant checked once it had a
+// credit account. The worker's principal holds fin:PlaceCreditHold, nothing more of FIN's commands.
 
 // autoHoldOverdueDays is how many days past due an open debit note holds its debtor's credit. A fixed figure, not a FIN
 // setting (FIN's settings are an approved catalogue whose values the database lists; 四之三 records the choice): the
@@ -31,8 +32,15 @@ import (
 // debts; the figure is Cargo's, not checked against it.
 const autoHoldOverdueDays = 30
 
-// creditCheckEvery is how often the worker checks a tenant's credit (the review's M2).
-const creditCheckEvery = time.Hour
+// DefaultCreditCheckEvery is how often the worker checks a tenant's credit unless WithCreditCheckEvery sets another
+// cadence (the review's M2; the trial checks every 30 seconds).
+const DefaultCreditCheckEvery = time.Hour
+
+// WithCreditCheckEvery sets how often the worker checks a tenant's credit; 0 checks at every sweep (the recheck's R2).
+func (w *CaseWorker) WithCreditCheckEvery(every time.Duration) *CaseWorker {
+	w.creditEvery = &every
+	return w
+}
 
 // workerEntities is ORG's legal entities, whose credit accounts the automatic hold reads.
 type workerEntities interface {
@@ -78,16 +86,16 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 	if w.credit == nil || w.entities == nil {
 		return
 	}
+	every := DefaultCreditCheckEvery
+	if w.creditEvery != nil {
+		every = *w.creditEvery
+	}
 	w.creditMu.Lock()
-	if last, ok := w.creditChecked[tenant]; ok && w.now().Sub(last) < creditCheckEvery {
-		w.creditMu.Unlock()
+	last, checked := w.creditChecked[tenant]
+	w.creditMu.Unlock()
+	if checked && w.now().Sub(last) < every {
 		return
 	}
-	if w.creditChecked == nil {
-		w.creditChecked = map[string]time.Time{}
-	}
-	w.creditChecked[tenant] = w.now()
-	w.creditMu.Unlock()
 	actor := w.as(ctx, tenant)
 	// FIN lists a legal entity's accounts: each of the tenant's legal entities in turn
 	entities, err := w.entities.ListLegalEntities(actor, orgapi.ListLegalEntities{TenantID: tenant})
@@ -104,37 +112,54 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 		}
 		accounts = append(accounts, some...)
 	}
+	if len(accounts) > 0 { // a tenant without an account is looked at again at the next sweep (the recheck's R2)
+		w.creditMu.Lock()
+		if w.creditChecked == nil {
+			w.creditChecked = map[string]time.Time{}
+		}
+		w.creditChecked[tenant] = w.now()
+		w.creditMu.Unlock()
+	}
 	today := w.now().In(chinaTime).Format(time.DateOnly)
 	for _, a := range accounts {
 		if a.Status == finapi.CreditOnHold || len(a.Terms) == 0 {
 			continue
 		}
-		released := releasedByPerson(a.Holds)
 		terms := a.Terms[len(a.Terms)-1]
+		// each rule respects the release of a hold that named it (the recheck's R1)
+		overLimitRelease, overdueRelease := releasedByPerson(a.Holds, finapi.HoldOverLimit), releasedByPerson(a.Holds, finapi.HoldOverdue)
+		overLimit := a.OverLimit && (overLimitRelease == nil || terms.SetAt.After(overLimitRelease.PlacedAt))
+		items, err := w.credit.ListOpenDebtorItems(actor, finapi.ListOpenDebtorItems{TenantID: tenant, LegalEntityID: a.LegalEntityID, DebtorPartyID: a.DebtorPartyID})
+		if err != nil {
+			w.logger.Error("credit: the open items were not read", "tenant", tenant, "debtor", a.DebtorPartyID, "error", err)
+			continue
+		}
+		since := ""
+		if overdueRelease != nil {
+			since = overdueRelease.ReleasedAt.In(chinaTime).Format(time.DateOnly)
+		}
+		d, n, late := overdue(items, today, since)
+		lateText := ""
+		if late {
+			lateText = fmt.Sprintf("debit note %s was due %s, %d days ago (more than %d)", n, d.DueDate, daysBetween(d.DueDate, today), autoHoldOverdueDays)
+		}
 		code, reason := "", ""
-		if a.OverLimit && (released.IsZero() || terms.SetAt.After(released)) {
-			code, reason = finapi.HoldOverLimit, fmt.Sprintf("automatic, by the worker: the exposure %s is over the limit %s; a person's release stands "+
-				"until the limit is set again", moneyText(a.Exposure), moneyText(terms.Limit))
-		} else {
-			items, err := w.credit.ListOpenDebtorItems(actor, finapi.ListOpenDebtorItems{TenantID: tenant, LegalEntityID: a.LegalEntityID, DebtorPartyID: a.DebtorPartyID})
-			if err != nil {
-				w.logger.Error("credit: the open items were not read", "tenant", tenant, "debtor", a.DebtorPartyID, "error", err)
-				continue
+		switch {
+		case overLimit:
+			code, reason = finapi.HoldOverLimit, fmt.Sprintf("automatic, by the worker: the exposure %s is over the limit %s", moneyText(a.Exposure),
+				moneyText(terms.Limit))
+			if late {
+				reason += "; and " + lateText
 			}
-			since := ""
-			if !released.IsZero() {
-				since = released.In(chinaTime).Format(time.DateOnly)
-			}
-			if d, n, late := overdue(items, today, since); late {
-				code, reason = finapi.HoldOverdue, fmt.Sprintf("automatic, by the worker: debit note %s was due %s, %d days ago (more than %d); it is "+
-					"released for good once a receipt is allocated to the note or a credit note settles it", n, d.DueDate, daysBetween(d.DueDate, today),
-					autoHoldOverdueDays)
-			}
+			reason += "; a person's release of this hold stands until the limit is set again"
+		case late:
+			code, reason = finapi.HoldOverdue, "automatic, by the worker: "+lateText+"; allocating a receipt or a credit note to the note removes the "+
+				"cause, and a person then releases the hold; a release stands for the notes overdue at it"
 		}
 		if code == "" {
 			continue
 		}
-		_, err := w.credit.PlaceCreditHold(actor, finapi.PlaceCreditHold{CommandID: fmt.Sprintf("credit:auto-hold:%s:%s:%d", a.LegalEntityID, a.DebtorPartyID, a.Revision),
+		_, err = w.credit.PlaceCreditHold(actor, finapi.PlaceCreditHold{CommandID: fmt.Sprintf("credit:auto-hold:%s:%s:%d", a.LegalEntityID, a.DebtorPartyID, a.Revision),
 			TenantID: tenant, ActorID: WorkerActor, LegalEntityID: a.LegalEntityID, DebtorPartyID: a.DebtorPartyID, ExpectedRevision: a.Revision, Code: code,
 			Reason: reason, OccurredAt: w.now()})
 		if err != nil {
@@ -145,15 +170,15 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 	}
 }
 
-// releasedByPerson is when a person last released the account's hold; zero when none was (the worker never releases).
-func releasedByPerson(holds []finapi.CreditHold) time.Time {
-	var at time.Time
-	for _, h := range holds {
-		if !h.ReleasedAt.IsZero() && h.ReleasedBy != WorkerActor && h.ReleasedAt.After(at) {
-			at = h.ReleasedAt
+// releasedByPerson is the hold of a code a person released last; nil when none was (the worker never releases).
+func releasedByPerson(holds []finapi.CreditHold, code string) *finapi.CreditHold {
+	var last *finapi.CreditHold
+	for i, h := range holds {
+		if h.Code == code && !h.ReleasedAt.IsZero() && h.ReleasedBy != WorkerActor && (last == nil || h.ReleasedAt.After(last.ReleasedAt)) {
+			last = &holds[i]
 		}
 	}
-	return at
+	return last
 }
 
 // overdue answers the oldest open debit note more than autoHoldOverdueDays past due on the date today; with a release

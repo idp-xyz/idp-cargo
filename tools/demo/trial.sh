@@ -129,7 +129,7 @@ done
 # the trial's tenant and, since V2.166, the stage 8 walks' tenants, whose steps wait for the worker's subscriptions and its
 # schedule (checked every 30 seconds here); the other walks refresh their own cases. The stubs of the ERP and the
 # e-invoice provider (V2.165; 验收标准_阶段8 十三之二 3), the trial's only
-nohup "$dir/bin/cargo-worker" -tenants "$tenant,stage8-*,stage9-*,stage10-*" -check-every 30s -erp stub -einvoice stub > "$dir/worker.log" 2>&1 < /dev/null &
+nohup "$dir/bin/cargo-worker" -tenants "$tenant,stage8-*,stage9-*,stage10-*" -check-every 30s -credit-check-every 30s -erp stub -einvoice stub > "$dir/worker.log" 2>&1 < /dev/null &
 echo $! > "$dir/worker.pid"
 sleep 1
 kill -0 "$(cat "$dir/worker.pid")" 2>/dev/null || { echo "trial: cargo-worker stopped; see $dir/worker.log" >&2; exit 1; }

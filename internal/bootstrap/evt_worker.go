@@ -90,6 +90,7 @@ type CaseWorker struct {
 	// when each tenant's credit was last checked (the review's M2: at most once an hour)
 	creditMu      sync.Mutex
 	creditChecked map[string]time.Time
+	creditEvery   *time.Duration // nil: DefaultCreditCheckEvery (the recheck's R2)
 }
 
 type screener interface {

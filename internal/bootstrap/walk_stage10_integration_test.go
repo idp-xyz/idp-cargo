@@ -37,6 +37,7 @@ func TestStage10Walks(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			worker.WithCreditCheckEvery(0) // the credit checked at every settle (the recheck's R2)
 			relay, err := p.Relay(RelayConfig{Publishers: []eventing.Publisher{worker}, Batch: 500, LeaseFor: 30 * time.Minute, PublishTimeout: 2 * time.Second,
 				MaxAttempts: 50, MaxFailures: 10, RetryBase: time.Second, RetryMax: time.Minute, IdleWait: time.Second, Logger: logger})
 			if err != nil {
