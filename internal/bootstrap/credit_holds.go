@@ -25,7 +25,8 @@ import (
 // left until the next check. A hold is released by a person only, as before (OD-8 A), and the worker respects the
 // release of a hold until its own cause changes (the review's M1, its recheck's R1): a person's release of an OVER_LIMIT
 // hold stands until the limit is set after that hold was placed; of an OVERDUE hold, for the notes already past the
-// days in force when it was released; a MANUAL hold's release exempts neither rule. It checks a tenant at most once in its cadence (an
+// days in force when it was released (V2.177's review, M1: not today's days); a MANUAL hold's release exempts neither
+// rule. A value of F10 or F11 the worker does not know leaves the legal entity until the next check, logged. It checks a tenant at most once in its cadence (an
 // hour by default; the review's M2: FIN's exposure reads every billed job), counting a tenant checked once FIN lists an
 // account of it (one with credit terms or not). The worker's principal holds fin:PlaceCreditHold, nothing more of FIN's commands.
 
@@ -49,15 +50,51 @@ func (w *CaseWorker) creditPolicyOf(ctx context.Context, tenant, le string) (cre
 		switch it.Key {
 		case finapi.SettingAutoHoldOverLimit:
 			p.overLimitSet, p.overLimit = it.Value, it.Value == finapi.AutoHold
+			if it.Value != finapi.AutoHold && it.Value != finapi.AutoDoNotHold { // a value the worker does not know (the review's L5)
+				return creditPolicy{}, fmt.Errorf("%s is %q, a value the worker does not know", it.Key, it.Value)
+			}
 		case finapi.SettingAutoHoldOverdue:
 			p.overdueSet = it.Value
 			p.overdueDays, _ = finapi.OverdueDays(it.Value)
+			if p.overdueDays == 0 && it.Value != finapi.AutoDoNotHold {
+				return creditPolicy{}, fmt.Errorf("%s is %q, a value the worker does not know", it.Key, it.Value)
+			}
 		}
 	}
 	if p.overLimitSet == "" || p.overdueSet == "" {
 		return creditPolicy{}, fmt.Errorf("FIN's settings for legal entity %s do not answer %s and %s", le, finapi.SettingAutoHoldOverLimit, finapi.SettingAutoHoldOverdue)
 	}
 	return p, nil
+}
+
+// overdueDaysAt answers fin.F11's days in force for a legal entity at a time (0: DO_NOT_HOLD then).
+func (w *CaseWorker) overdueDaysAt(ctx context.Context, tenant, le string, at time.Time) (int, error) {
+	in, err := w.credit.GetFinSettings(ctx, finapi.GetFinSettings{TenantID: tenant, ScopeKind: "LEGAL_ENTITY", ScopeID: le, AsOf: at})
+	if err != nil {
+		return 0, err
+	}
+	for _, it := range in.Items {
+		if it.Key == finapi.SettingAutoHoldOverdue {
+			days, _ := finapi.OverdueDays(it.Value)
+			return days, nil
+		}
+	}
+	return 0, fmt.Errorf("FIN's settings for legal entity %s at %s do not answer %s", le, at.Format(time.RFC3339), finapi.SettingAutoHoldOverdue)
+}
+
+// releaseDays answers the days that measured "overdue at the release" of an OVERDUE hold a person released: fin.F11's
+// days in force at the release, else (DO_NOT_HOLD then) at the hold's placing, else today's (the review of V2.177, M1).
+func (w *CaseWorker) releaseDays(ctx context.Context, tenant, le string, hold finapi.CreditHold, today int) (int, error) {
+	for _, at := range []time.Time{hold.ReleasedAt, hold.PlacedAt} {
+		if at.IsZero() {
+			continue
+		}
+		days, err := w.overdueDaysAt(ctx, tenant, le, at)
+		if err != nil || days > 0 {
+			return days, err
+		}
+	}
+	return today, nil
 }
 
 // DefaultCreditCheckEvery is how often the worker checks a tenant's credit unless WithCreditCheckEvery sets another
@@ -177,11 +214,15 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 				items = nil
 			}
 		}
-		since := ""
-		if overdueRelease != nil {
+		since, sinceDays := "", 0
+		if overdueRelease != nil && policy.overdueDays > 0 {
 			since = overdueRelease.ReleasedAt.In(chinaTime).Format(time.DateOnly)
+			if sinceDays, err = w.releaseDays(actor, tenant, a.LegalEntityID, *overdueRelease, policy.overdueDays); err != nil {
+				w.logger.Error("credit: the settings at a release were not read; the account waits for the next check", "tenant", tenant, "debtor", a.DebtorPartyID, "error", err)
+				continue
+			}
 		}
-		d, n, late := overdue(items, today, since, policy.overdueDays)
+		d, n, late := overdue(items, today, since, policy.overdueDays, sinceDays)
 		lateText := ""
 		if late {
 			lateText = fmt.Sprintf("debit note %s was due %s, %d days ago (more than %d, setting %s %s)", n, d.DueDate, daysBetween(d.DueDate, today),
@@ -195,7 +236,10 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 			if late {
 				reason += "; and " + lateText
 			}
-			reason += "; a person's release of this hold stands until the limit is set again, and leaves an overdue note to hold the debtor"
+			reason += "; a person's release of this hold stands until the limit is set again"
+			if policy.overdueDays > 0 {
+				reason += ", and leaves an overdue note to hold the debtor"
+			}
 		case late:
 			code, reason = finapi.HoldOverdue, "automatic, by the worker: "+lateText+"; allocating a receipt or a credit note to the note removes the "+
 				"cause, and a person then releases the hold; a release stands for the notes overdue at it"
@@ -226,15 +270,16 @@ func releasedByPerson(holds []finapi.CreditHold, code string) *finapi.CreditHold
 }
 
 // overdue answers the oldest open debit note more than days past due on the date today (days 0: none); with a release
-// date (since), only a note whose days passed after it (a person released the hold of the notes overdue then).
-func overdue(items []finapi.DebtorInvoice, today, since string, days int) (finapi.DebtorInvoice, string, bool) {
+// date (since), only a note not yet more than sinceDays past due then (a person released the hold of the notes overdue
+// then, as the days in force at the release measured it).
+func overdue(items []finapi.DebtorInvoice, today, since string, days, sinceDays int) (finapi.DebtorInvoice, string, bool) {
 	var oldest finapi.DebtorInvoice
 	found := false
 	for _, d := range items {
 		if days <= 0 || d.DueDate == "" || d.Open.Minor <= 0 || daysBetween(d.DueDate, today) <= days {
 			continue
 		}
-		if since != "" && daysBetween(d.DueDate, since) > days { // overdue already at the release
+		if since != "" && daysBetween(d.DueDate, since) > sinceDays { // overdue already at the release
 			continue
 		}
 		if !found || d.DueDate < oldest.DueDate {

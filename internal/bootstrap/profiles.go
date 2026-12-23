@@ -10,10 +10,11 @@ import (
 )
 
 // The profiles of the rules (V2.102, design section 9 item 1): STANDARD, STRICT and LEAN, as data, each listing the value
-// of every item of FIN (F1 to F11) and SEA (S1). They live here, where both modules' catalogues are known, and a test
+// of every item of FIN (F1 to F9) and SEA (S1). They live here, where both modules' catalogues are known, and a test
 // checks that each lists exactly the items of the catalogues and passes the whole-configuration validation of each
 // module (fin.CheckSettingsEntries, sea.CheckSettingsEntries), so an item added to a catalogue fails it until the
-// profiles say what they make of it.
+// profiles say what they make of it. FIN's F10 and F11 (V2.177, the automatic credit hold) are left out: the credit
+// policy is the company's own, so an onboarding leaves it as it is (V2.177's review, L2).
 
 // Modules an onboarding applies a profile to.
 const (
@@ -57,8 +58,6 @@ var standardItems = []ProfileItem{
 	{ModuleFIN, "fin.F7", "DOES_NOT_BLOCK"},
 	{ModuleFIN, "fin.F8", "REJECT_WITH_DEFAULT"},
 	{ModuleFIN, "fin.F9", "KEEP_AMOUNT"},
-	{ModuleFIN, "fin.F10", "HOLD"}, // V2.177: the credit policy is the company's own; every profile takes the default
-	{ModuleFIN, "fin.F11", "AFTER_30_DAYS"},
 	{ModuleSEA, "sea.S1", "WITH_REASON"},
 }
 

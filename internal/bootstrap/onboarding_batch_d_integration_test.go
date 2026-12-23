@@ -38,7 +38,7 @@ func TestTheConfirmationAppliesWhatTheProposalStoredNotTheBuildsProfile(t *testi
 	for _, e := range fin.Entries {
 		got[e.Key] = e.Value
 	}
-	if len(o.Plan) != 2 || fin.CatalogueVersion != finCat.Version || sea.CatalogueVersion != seaCat.Version || len(fin.Entries) != 10 || got["fin.F7"] != "BLOCKS" || got["fin.F9"] != "KEEP_AMOUNT" ||
+	if len(o.Plan) != 2 || fin.CatalogueVersion != finCat.Version || sea.CatalogueVersion != seaCat.Version || len(fin.Entries) != 8 || got["fin.F7"] != "BLOCKS" || got["fin.F9"] != "KEEP_AMOUNT" ||
 		len(sea.Entries) != 1 || sea.Entries[0].Value != "SUPERVISOR_ONLY" {
 		t.Fatalf("the stored plan: %+v", o.Plan)
 	}
@@ -61,7 +61,7 @@ func TestTheConfirmationAppliesWhatTheProposalStoredNotTheBuildsProfile(t *testi
 	if v, _ := d.seaValue("TENANT", ""); v != "SUPERVISOR_ONLY" {
 		t.Fatalf("SEA applied %s", v)
 	}
-	if c, ok := d.finChange("onb-ob-1-fin"); !ok || len(c.Entries) != 10 {
+	if c, ok := d.finChange("onb-ob-1-fin"); !ok || len(c.Entries) != 8 {
 		t.Fatalf("FIN's change set: %+v", c)
 	}
 }

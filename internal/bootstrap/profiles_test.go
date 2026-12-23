@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/fin"
+	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/sea"
 )
 
@@ -16,6 +17,9 @@ func TestEachProfileListsEveryItemOnceWithAValueOfTheCatalogue(t *testing.T) {
 	cats := map[string]map[string][]string{ModuleFIN: {}, ModuleSEA: {}}
 	defaults := map[string]string{}
 	for _, it := range fin.SettingsCatalogue().Items {
+		if it.Key == finapi.SettingAutoHoldOverLimit || it.Key == finapi.SettingAutoHoldOverdue {
+			continue // the credit policy is not a profile's (V2.177's review, L2)
+		}
 		for _, v := range it.Values {
 			cats[ModuleFIN][it.Key] = append(cats[ModuleFIN][it.Key], v.ID)
 		}
@@ -92,7 +96,7 @@ func TestSettingsProfilesAreCopiesAndOverridesReplaceTheirItem(t *testing.T) {
 	}
 	p, _ := SettingsProfile("STRICT")
 	got := profileEntries(p, ModuleFIN, []onboardingEntry{{ScopeKind: "TENANT", Key: "fin.F7", Value: "DOES_NOT_BLOCK"}, {ScopeKind: "LEGAL_ENTITY", ScopeID: "LE", Key: "fin.F7", Value: "BLOCKS"}})
-	if len(got) != 11 { // ten items of FIN, the legal entity's override added
+	if len(got) != 9 { // eight items of FIN (not the credit hold's), the legal entity's override added
 		t.Fatalf("%d entries", len(got))
 	}
 	for _, e := range got {

@@ -25,6 +25,8 @@ type fakeCredit struct {
 	settings    map[string]map[string]string
 	settingsErr map[string]error
 	itemsRead   []string
+	// overdueAt, when given, answers fin.F11 by legal entity and time (the zero time: now), for the settings' history
+	overdueAt func(le string, at time.Time) string
 }
 
 func (f *fakeCredit) ListCreditExposure(_ context.Context, q finapi.ListCreditExposure) ([]finapi.CreditAccount, error) {
@@ -49,6 +51,9 @@ func (f *fakeCredit) GetFinSettings(_ context.Context, q finapi.GetFinSettings) 
 		v, set := f.settings[q.ScopeID][key]
 		if !set {
 			v = def
+		}
+		if key == finapi.SettingAutoHoldOverdue && f.overdueAt != nil {
+			v, set = f.overdueAt(q.ScopeID, q.AsOf), true
 		}
 		out.Items = append(out.Items, finapi.FinSetting{Key: key, Value: v, Default: !set})
 	}
@@ -267,5 +272,71 @@ func TestTheWorkerFollowsTheLegalEntitysCreditSettings(t *testing.T) {
 	}
 	if _, ok := finapi.OverdueDays(finapi.AutoDoNotHold); ok {
 		t.Error("DO_NOT_HOLD has days")
+	}
+}
+
+// V2.177's review, M1: "overdue at the release" is measured with fin.F11's days in force at the release (else at the
+// hold's placing, when the release fell under DO_NOT_HOLD), not with today's days: loosening after a release does not
+// hold for a note the release covered, and tightening does not exempt a note that was not overdue then.
+func TestTheReleaseIsMeasuredWithTheDaysInForceThen(t *testing.T) {
+	cny := func(minor int64) kernel.Money { return kernel.Money{Currency: "CNY", Minor: minor} }
+	terms := []finapi.CreditTerms{{Limit: cny(100_000_00)}}
+	placed, released := time.Date(2026, 11, 20, 2, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC)
+	changed := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC) // the setting changed after the release
+	account := func(le, debtor string) finapi.CreditAccount {
+		return finapi.CreditAccount{LegalEntityID: le, DebtorPartyID: debtor, Revision: 2, Status: finapi.CreditOK, Terms: terms,
+			Holds: []finapi.CreditHold{{HoldNo: 1, Code: finapi.HoldOverdue, PlacedBy: WorkerActor, PlacedAt: placed, ReleasedBy: "mia", ReleasedAt: released}}}
+	}
+	history := map[string][]struct {
+		from  time.Time
+		value string
+	}{
+		"LOOSENED":  {{time.Time{}, finapi.AfterThirty}, {changed, finapi.AfterFortyFive}},
+		"TIGHTENED": {{time.Time{}, finapi.AfterThirty}, {changed, finapi.AfterFifteen}},
+		// overdue holds were off at the release, on again since: the days at the hold's placing measure it
+		"OFF-AT-RELEASE": {{time.Time{}, finapi.AfterThirty}, {placed.Add(time.Hour), finapi.AutoDoNotHold}, {changed, finapi.AfterThirty}},
+	}
+	f := &fakeCredit{accounts: []finapi.CreditAccount{account("LOOSENED", "covered"), account("TIGHTENED", "not-covered"), account("OFF-AT-RELEASE", "covered-off")},
+		items: map[string][]finapi.DebtorInvoice{
+			"covered":     {{InvoiceID: "DN-1", Number: "INV-1", DueDate: "2026-10-27", Open: cny(10_00)}}, // 35 days at the release (over 30), 57 now
+			"not-covered": {{InvoiceID: "DN-2", Number: "INV-2", DueDate: "2026-11-11", Open: cny(10_00)}}, // 20 days at the release (not over 30), 42 now
+			"covered-off": {{InvoiceID: "DN-3", Number: "INV-3", DueDate: "2026-10-27", Open: cny(10_00)}}, // 35 days at the release, over the 30 at placing
+		},
+		overdueAt: func(le string, at time.Time) string {
+			if at.IsZero() {
+				at = now
+			}
+			v := ""
+			for _, h := range history[le] {
+				if !h.from.After(at) {
+					v = h.value
+				}
+			}
+			return v
+		}}
+	w := &CaseWorker{now: func() time.Time { return now }, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), credit: f,
+		entities: entities{"LOOSENED", "TIGHTENED", "OFF-AT-RELEASE"}}
+	w.holdCredit(context.Background(), "T")
+	if len(f.holds) != 1 || f.holds[0].DebtorPartyID != "not-covered" || !strings.Contains(f.holds[0].Reason, "debit note INV-2 was due 2026-11-11, 42 days ago (more than 15") {
+		t.Fatalf("the holds: %+v", f.holds)
+	}
+}
+
+// V2.177's review, L5: a value of fin.F10 or fin.F11 the worker does not know leaves the legal entity until the next
+// check, logged, instead of turning the rule off without a word.
+func TestAnUnknownCreditSettingLeavesTheLegalEntity(t *testing.T) {
+	cny := func(minor int64) kernel.Money { return kernel.Money{Currency: "CNY", Minor: minor} }
+	f := &fakeCredit{accounts: []finapi.CreditAccount{{LegalEntityID: "LE", DebtorPartyID: "over", Revision: 1, Status: finapi.CreditOK,
+		Terms: []finapi.CreditTerms{{Limit: cny(1_00)}}, Exposure: cny(10_00), OverLimit: true}},
+		settings: map[string]map[string]string{"LE": {finapi.SettingAutoHoldOverdue: "AFTER_20_DAYS"}}}
+	var log strings.Builder
+	w := &CaseWorker{now: time.Now, logger: slog.New(slog.NewTextHandler(&log, nil)), credit: f, entities: entities{"LE"}}
+	w.holdCredit(context.Background(), "T")
+	if len(f.holds) != 0 || !strings.Contains(log.String(), "a value the worker does not know") {
+		t.Fatalf("holds %+v, log %s", f.holds, log.String())
+	}
+	if _, err := w.creditPolicyOf(context.Background(), "T", "LE"); err == nil {
+		t.Fatal("an unknown value read as a policy")
 	}
 }

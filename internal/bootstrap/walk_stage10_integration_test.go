@@ -109,3 +109,44 @@ func TestTheConsolidationsInTransitAreEnrolled(t *testing.T) {
 		t.Fatalf("enrolled again: %d %v", n, err)
 	}
 }
+
+// V2.177's review, L3 (验收标准_阶段10 七): fin.F11's days reach the worker through FIN's own settings, now and as of an
+// earlier time (the release's measure, M1): the company tightens to 15 days over HTTP; the worker reads 15 for the legal
+// entity now, 30 before the change, and the over-limit rule still on.
+func TestTheWorkerReadsTheCreditSettingsFromFin(t *testing.T) {
+	p := openPlatform(t)
+	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MarginFloorBP: 2000, Evidence: evidence.Dir{Root: t.TempDir()}}
+	h, err := p.API(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	tenant := uniqueTenant("stage10-credit-settings-")
+	var out strings.Builder
+	var before time.Time
+	walk := Stage4Walk{"credit-settings", func(w *Walk) {
+		w.stage5Org()
+		w.post(w.as("finn", "finance"), "/v1/fin/legal-entities/LE/policy", "", M{"functional_currency": "CNY", "book_code": "MAIN", "occurred_at": w.hours(10)})
+		before = time.Now().UTC()
+		r := w.post(w.as("cora", "consultant"), "/v1/fin/settings-changes", "", M{"change_id": "CREDIT-15", "reason": "the company's credit policy",
+			"entries": []M{{"scope_kind": "TENANT", "key": "fin.F11", "value": "AFTER_15_DAYS"}}})
+		w.check("十 七：收紧的设置提议人自己生效", number(r, "version") > 0, "%v", r)
+	}}
+	if err = walk.Run(srv.URL, tenant, cfg, &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	worker, err := p.CaseWorker(slog.New(slog.NewTextHandler(io.Discard, nil)), tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := worker.as(context.Background(), tenant)
+	policy, err := worker.creditPolicyOf(actor, tenant, "LE")
+	if err != nil || policy.overdueDays != 15 || !policy.overLimit || policy.overdueSet != "AFTER_15_DAYS" {
+		t.Fatalf("the policy now: %+v, %v", policy, err)
+	}
+	if days, err := worker.overdueDaysAt(actor, tenant, "LE", before.Add(-time.Second)); err != nil || days != 30 {
+		t.Fatalf("the days before the change: %d, %v", days, err)
+	}
+}
