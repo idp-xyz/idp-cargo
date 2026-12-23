@@ -35,14 +35,14 @@ import (
 // apiRegistrars are the registrars the API serves, in the order they register.
 func apiRegistrars(r *rate.Module, s *sea.Module, f *fin.Module, o *org.Module, c *com.Module, u *ful.Module, y *phy.Module,
 	b *book.Module, a *air.Module, d *doc.Module, e *evt.Module, k *cus.Module, cases *ExceptionCases, onboarding *Onboarding, oneStep *OneStep,
-	workbench *Workbench, files evidenceRoutes, inbound inboundRoutes) []transport.Registrar {
+	workbench *Workbench, files evidenceRoutes, inbound inboundRoutes, personal personalDataRoutes) []transport.Registrar {
 	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, e, k, platformRoutes{onboarding}, oneStepRoutes{oneStep}, workbenchRoutes{workbench},
-		exceptionCaseRoutes{cases}, files, inbound}
+		exceptionCaseRoutes{cases}, files, inbound, personal}
 }
 
 // APIRoutes answers the API's route table.
 func APIRoutes() []httpapi.Op {
-	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, evidenceRoutes{}, inboundRoutes{in: &Inbound{}})...)
+	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, evidenceRoutes{}, inboundRoutes{in: &Inbound{}}, personalDataRoutes{p: &PersonalData{}})...)
 }
 
 // platformRoutes are the routes of what only the platform composes: a customer's onboarding, which ORG records and FIN
@@ -188,7 +188,7 @@ var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauth
 	Conflict: orgapi.ErrConflict, IdempotencyConflict: orgapi.ErrIdempotencyConflict, Rejected: orgapi.ErrRejected}
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes.
-const APIVersion = "2.170" // V2.163 added routes without raising it; V2.170 raises it with its own
+const APIVersion = "2.172" // V2.163 added routes without raising it; V2.170 raises it with its own
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {

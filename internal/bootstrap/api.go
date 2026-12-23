@@ -132,6 +132,8 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	workbench.WithFapiao(fin)                    // the fapiao the provider refused (V2.165)
 	inbound := &Inbound{Store: InboundStore{DB: inboxDB}, Files: files, SEA: sea, AIR: air, PHY: phy, EVT: evt, Logger: cmp.Or(cfg.Logger, slog.Default())}
 	workbench.WithInbound(inbound.Store) // the carriers' messages waiting (V2.170)
+	personal := &PersonalData{DB: inboxDB, ORG: org, COM: com, SEA: sea, DOC: doc}
+	workbench.WithPersonalData(personal, org) // the privacy staff's requests and the contacts kept of long archived parties (V2.172)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err
@@ -145,7 +147,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	}
 	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi,
 		RateLimit: cfg.RateLimit, ReadLog: readLog, ReadsFrom: largeRead, Inbound: inbound}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,
-		evidenceRoutes{files: files, logger: cmp.Or(cfg.Logger, slog.Default())}, inboundRoutes{in: inbound})...)
+		evidenceRoutes{files: files, logger: cmp.Or(cfg.Logger, slog.Default())}, inboundRoutes{in: inbound}, personalDataRoutes{p: personal})...)
 }
 
 // APIServer is an http.Server for the API's handler with Cargo's timeouts; its requests run under base.
@@ -212,7 +214,7 @@ func (permissions) AuthorizePartyAction(ctx context.Context, tenant, actor, acti
 	case orgapi.ActionRecordContactTransferOutcome:
 		// DOC's outcome of a dispatch (V2.159): the worker's alone, by name
 		return identity.AuthorizeNamed(ctx, "org", tenant, actor, action)
-	case orgapi.ActionReadPartyContacts, orgapi.ActionErasePartyContact, orgapi.ActionReadContactAccessLog:
+	case orgapi.ActionReadPartyContacts, orgapi.ActionErasePartyContact, orgapi.ActionReadContactAccessLog, orgapi.ActionFindPersonalData:
 		// a person's contact details, their erasure and the log of who read them (since V2.106): by name only, as a VGM
 		// signatory's name, so that "org:*" and "*" include no one's personal data
 		return identity.AuthorizeNamed(ctx, "org", tenant, actor, action)
@@ -231,7 +233,8 @@ func (permissions) AuthorizeQuoteAction(ctx context.Context, tenant, actor, acti
 
 func (permissions) AuthorizeOrderAction(ctx context.Context, tenant, actor, action, _ string) error {
 	switch action {
-	case comapi.ActionReadOrderContacts, comapi.ActionReadRestrictedOrderContacts, comapi.ActionEraseOrderContacts, comapi.ActionReadContactAccessLog:
+	case comapi.ActionReadOrderContacts, comapi.ActionReadRestrictedOrderContacts, comapi.ActionEraseOrderContacts, comapi.ActionReadContactAccessLog,
+		comapi.ActionFindPersonalData: // V2.172: where a person's details are, for a personal data request
 		// an order's contacts, their erasure and the log of who read them (since V2.107): by name only, as ORG's
 		return identity.AuthorizeNamed(ctx, "com", tenant, actor, action)
 	}
@@ -271,7 +274,7 @@ func (permissions) AuthorizeConsolidationAction(ctx context.Context, tenant, act
 // granted by name only: a general grant never lets a person relax a control or read whose contacts went abroad.
 func (permissions) AuthorizeDocAction(ctx context.Context, tenant, actor, action, _ string) error {
 	switch action {
-	case docapi.ActionApproveOwnTransportDocument, docapi.ActionOverrideCreditCheck, docapi.ActionReadProvisionRecords:
+	case docapi.ActionApproveOwnTransportDocument, docapi.ActionOverrideCreditCheck, docapi.ActionReadProvisionRecords, docapi.ActionFindPersonalData:
 		return identity.AuthorizeNamed(ctx, "doc", tenant, actor, action)
 	}
 	return identity.Authorize(ctx, "doc", tenant, actor, action)
@@ -323,7 +326,7 @@ func (permissions) AuthorizeEvidenceAction(ctx context.Context, tenant, actor, a
 // is not the proposer is SEA's own rule, not a permission.
 func (permissions) AuthorizeSeaAction(ctx context.Context, tenant, actor, action, _ string) error {
 	switch action {
-	case seaapi.ActionReadVgmSignatory, seaapi.ActionReadVgmSignatoryLog, seaapi.ActionConfigureSettings, seaapi.ActionApproveSettings,
+	case seaapi.ActionReadVgmSignatory, seaapi.ActionReadVgmSignatoryLog, seaapi.ActionConfigureSettings, seaapi.ActionApproveSettings, seaapi.ActionFindPersonalData,
 		seaapi.ActionSuperviseCarrierConflicts, seaapi.ActionReviewSettingsExceptions: // the review of a self-approval (V2.102, batch F) is by name too
 		return identity.AuthorizeNamed(ctx, "sea", tenant, actor, action)
 	case seaapi.ActionProposeHeldSettings, seaapi.ActionApproveHeldSettings: // a change set held for an onboarding (V2.102, batch F)

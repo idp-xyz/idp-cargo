@@ -349,6 +349,37 @@ type ContactAccessQueries interface {
 	ListContactAccess(ctx context.Context, q ListContactAccess) ([]ContactAccess, error)
 }
 
+// ActionFindPersonalData finds where ORG keeps a person's contact details, for a personal data request (V2.172): by name.
+const ActionFindPersonalData = "FindPersonalData"
+
+// FindPersonalData asks where ORG keeps, in any version of a contact, one of the values (normalized).
+type FindPersonalData struct {
+	TenantID string
+	ActorID  string
+	Values   kernel.PersonalDataValues
+}
+
+// ListLongArchivedContacts asks for the parties archived before Before whose contacts ORG still keeps (V2.172).
+type ListLongArchivedContacts struct {
+	TenantID string
+	ActorID  string
+	Before   time.Time
+	Limit    int
+}
+
+// ArchivedPartyContacts is a party archived long ago with the contacts ORG keeps of it.
+type ArchivedPartyContacts struct {
+	PartyID    string
+	ArchivedAt time.Time
+	Contacts   int
+}
+
+// PersonalDataQueries is ORG's side of personal data requests and the retention prompt (V2.172).
+type PersonalDataQueries interface {
+	FindPersonalData(ctx context.Context, q FindPersonalData) ([]kernel.PersonalDataHit, error)
+	ListLongArchivedContacts(ctx context.Context, q ListLongArchivedContacts) ([]ArchivedPartyContacts, error)
+}
+
 // AddressBookQueries is ORG's read side of address books for other contexts, such as COM carrying addresses
 // and contacts onto an order by role (C9). An unknown party, address or address version yields ErrNotFound.
 type AddressBookQueries interface {

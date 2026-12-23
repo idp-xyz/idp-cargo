@@ -98,6 +98,21 @@ type ContactAccess struct {
 	RecordedAt time.Time
 }
 
+// ActionFindPersonalData finds where COM keeps a person's contact details, for a personal data request (V2.172): by name.
+const ActionFindPersonalData = "FindPersonalData"
+
+// FindPersonalData asks where COM keeps, in any version of an order's party role, one of the values (normalized).
+type FindPersonalData struct {
+	TenantID string
+	ActorID  string
+	Values   kernel.PersonalDataValues
+}
+
+// PersonalDataQueries is COM's side of personal data requests (V2.172).
+type PersonalDataQueries interface {
+	FindPersonalData(ctx context.Context, q FindPersonalData) ([]kernel.PersonalDataHit, error)
+}
+
 // ContactAccessQueries is COM's read side of the contact access log.
 type ContactAccessQueries interface {
 	ListContactAccess(ctx context.Context, q ListContactAccess) ([]ContactAccess, error)

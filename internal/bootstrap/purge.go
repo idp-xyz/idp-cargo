@@ -33,6 +33,8 @@ type purgeSources struct {
 	doc   docapi.DispatchPurge
 	log   purgeLog
 	reads readPurge // V2.168: the read log
+	// requests are the personal data requests closed three years ago (V2.172)
+	requests readPurge
 }
 
 // readPurge is the platform's read log, as the worker purges it.
@@ -127,6 +129,12 @@ func (w *CaseWorker) purgePersonalData(ctx context.Context, tenant string) {
 	if p.reads != nil { // V2.168: the reads logged three years ago
 		run("PLATFORM", "read_log", func() (int, bool, error) {
 			n, err := p.reads.Purge(ctx, tenant, purgeBatch)
+			return full(n, purgeBatch, err)
+		})
+	}
+	if p.requests != nil { // V2.172: the personal data requests closed three years ago
+		run("PLATFORM", "personal_data_request", func() (int, bool, error) {
+			n, err := p.requests.Purge(ctx, tenant, purgeBatch)
 			return full(n, purgeBatch, err)
 		})
 	}

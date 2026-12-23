@@ -227,6 +227,7 @@ const (
 	ActionRecordContainerEvent         = "RecordContainerEvent"
 	ActionAcceptCarrierLoadingConflict = "AcceptCarrierLoadingConflict"
 	ActionReadVgmSignatory             = "ReadVgmSignatory"
+	ActionFindPersonalData             = "FindPersonalData" // where a person signed, for a personal data request (V2.172): by name
 	ActionReadVgmSignatoryLog          = "ReadVgmSignatoryAccess"
 )
 
@@ -418,4 +419,17 @@ type VgmSignatoryAccess struct {
 type VgmQueries interface {
 	ReadVgmSignatory(ctx context.Context, q ReadVgmSignatory) (VgmSignatory, error)
 	ReadVgmSignatoryAccess(ctx context.Context, q ReadVgmSignatoryAccess) ([]VgmSignatoryAccess, error)
+}
+
+// FindPersonalData asks where a person signed VGM assertions, by the names (normalized) a personal data request gives
+// (V2.172); phones and e-mails are not kept with a signatory.
+type FindPersonalData struct {
+	TenantID string
+	ActorID  string
+	Values   kernel.PersonalDataValues
+}
+
+// PersonalDataQueries is SEA's side of personal data requests (V2.172).
+type PersonalDataQueries interface {
+	FindPersonalData(ctx context.Context, q FindPersonalData) ([]kernel.PersonalDataHit, error)
 }
