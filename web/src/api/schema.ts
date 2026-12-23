@@ -873,6 +873,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/carrier-bookings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the bookings, the newest first, a page at a time (V2.182) */
+        get: operations["book.ListCarrierBookings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/carrier-documents": {
         parameters: {
             query?: never;
@@ -8597,6 +8614,25 @@ export interface components {
             status?: string;
             superseded_capacity?: number[];
             tenant_id?: string;
+        };
+        "book.CarrierBookingList": {
+            items?: components["schemas"]["book.CarrierBookingSummary"][];
+            next?: string;
+        };
+        "book.CarrierBookingSummary": {
+            booking_id?: string;
+            carrier_party_id?: string;
+            consolidation_id?: string;
+            /** Format: date-time */
+            created_at?: string;
+            kind?: string;
+            legal_entity_id?: string;
+            mawb_number?: string;
+            /** Format: int64 */
+            revision?: number;
+            status?: string;
+            /** Format: date-time */
+            updated_at?: string;
         };
         "book.CarrierReference": {
             type?: string;
@@ -16619,6 +16655,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["doc.RenderedRelease"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "book.ListCarrierBookings": {
+        parameters: {
+            query?: {
+                status?: string;
+                kind?: string;
+                carrier_party_id?: string;
+                legal_entity_id?: string;
+                consolidation_id?: string;
+                id_starts_with?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["book.CarrierBookingList"];
                 };
             };
             /** @description a problem */

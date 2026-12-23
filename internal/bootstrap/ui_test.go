@@ -257,6 +257,8 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 	rate := func(f string) string { return "../contexts/rate/internal/domain/" + f }
 	com := func(f string) string { return "../contexts/com/internal/domain/" + f }
 	ful := func(f string) string { return "../contexts/ful/internal/domain/" + f }
+	phy := func(f string) string { return "../contexts/phy/internal/domain/" + f }
+	book := func(f string) string { return "../contexts/book/internal/domain/" + f }
 	typed := func(typ string, files ...string) []string {
 		var out []string
 		for _, m := range regexp.MustCompile(`(?m)^\s*[A-Z][A-Za-z]*\s+`+typ+`\s*=\s*"([A-Z0-9_]+)"`).FindAllStringSubmatch(source(files...), -1) {
@@ -317,6 +319,19 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"transport.container_mode": typed("ContainerMode", com("parties.go")),
 		"ful.shipment.status":      typed("ShipmentStatus", ful("shipment.go")),
 		"access.purpose":           typed("AccessPurpose", "../kernel/access.go"),
+		// V2.182 (十三 4)
+		"phy.mode":                 typed("Mode", phy("model.go")),
+		"phy.consolidation.kind":   typed("Kind", phy("model.go")),
+		"phy.consolidation.state":  typed("State", phy("model.go")),
+		"phy.consolidation.change": typed("Change", phy("consolidation.go")),
+		"phy.membership.reason":    typed("Reason", phy("membership.go")),
+		"phy.membership.start":     typed("StartKind", phy("membership.go")),
+		"phy.membership.end":       typed("EndKind", phy("membership.go")),
+		"book.kind":                typed("Kind", book("model.go")),
+		"book.status":              typed("Status", book("booking.go")),
+		"book.channel":             typed("Channel", book("model.go")),
+		"book.submission":          typed("SubmissionKind", book("booking.go")),
+		"book.response":            typed("ResponseKind", book("booking.go")),
 		"com.obligation.status":    typed("ObligationStatus", com("obligation.go")),
 		"com.contacts.state":       named("Contacts(?:InUse|Restricted|Erased)", "../contexts/com/api/retention.go"),
 	}

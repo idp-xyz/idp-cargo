@@ -24,11 +24,11 @@ var (
 	ErrIdempotencyConflict = errors.New("book application: command id reused with a different payload")
 	ErrMissingDependency   = errors.New("book application: required dependency missing")
 	ErrInvalidQuery        = errors.New("book application: invalid query")
-	ErrCarrierNotConfirmed = errors.New("book application: ORG does not confirm the carrier in the role for the legal entity")
-	ErrLocationRefused     = errors.New("book application: the location reference data does not resolve the location for the transport mode")
-	ErrReferenceInUse      = errors.New("book application: another live booking of the carrier holds the reference")
-	ErrMAWBShared          = errors.New("book application: the booking shares its MAWB with other bookings of its consolidation")
-	ErrMAWBNotShared       = errors.New("book application: no other booking shares the MAWB; a booking alone keeps it")
+	ErrCarrierNotConfirmed = errors.New("book application: BOOK_CARRIER_NOT_CONFIRMED: ORG does not confirm the carrier in the role for the legal entity")
+	ErrLocationRefused     = errors.New("book application: BOOK_LOCATION_REFUSED: the location reference data does not resolve the location for the transport mode")
+	ErrReferenceInUse      = errors.New("book application: BOOK_REFERENCE_IN_USE: another live booking of the carrier holds the reference")
+	ErrMAWBShared          = errors.New("book application: BOOK_MAWB_SHARED: the booking shares its MAWB with other bookings of its consolidation")
+	ErrMAWBNotShared       = errors.New("book application: BOOK_MAWB_NOT_SHARED: no other booking shares the MAWB; a booking alone keeps it")
 )
 
 // Scope is the verified caller of a command.
