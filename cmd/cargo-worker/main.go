@@ -32,8 +32,8 @@ func main() {
 func run() error {
 	schema := flag.String("schema", bentopg.DefaultSchema, "Bento schema that holds the outbox")
 	sink := flag.String("sink", "", "HTTP endpoint that receives each event envelope as a JSON POST; empty: none")
-	erp := flag.String("erp", "", "the ERP FIN's posting instructions are sent to: \"stub\" acknowledges each (the trial's, V2.163); empty: none, they stay pending")
-	einvoice := flag.String("einvoice", "", "the e-invoice provider each debit note's fapiao is asked of: \"stub\" issues each (the trial's, V2.165); empty: none, fapiao are recorded by hand")
+	erp := flag.String("erp", "", "the ERP FIN's posting instructions are sent to: \"stub\" acknowledges each (the trial's, V2.163); \"http\" Cargo's ERP contract at IDP_CARGO_ERP_URL with IDP_CARGO_ERP_KEY (V2.173); empty: none, they stay pending")
+	einvoice := flag.String("einvoice", "", "the e-invoice provider each debit note's fapiao is asked of: \"stub\" issues each (the trial's, V2.165); \"http\" Cargo's e-invoice contract at IDP_CARGO_EINVOICE_URL with IDP_CARGO_EINVOICE_KEY (V2.173); empty: none, fapiao are recorded by hand")
 	refreshCases := flag.Bool("refresh-cases", true, "refresh the exception cases each event names, and on the schedule; run the subscriptions (V2.158) and try their failed events again")
 	tenants := flag.String("tenants", "", "the tenants whose exception cases it refreshes and whose events its subscriptions handle, separated by commas, a name ending in * every tenant of its prefix (V2.166); empty: every tenant. The others' events are relayed without a refresh or a subscription")
 	checkEvery := flag.Duration("check-every", 5*time.Minute,
@@ -84,15 +84,27 @@ func run() error {
 		case "":
 		case "stub":
 			worker.WithERP(bootstrap.StubERP{})
+		case "http": // V2.173: Cargo's ERP contract (docs/api/erp-adapter.md)
+			p, err := bootstrap.HTTPProviderFromEnv(os.Getenv, "IDP_CARGO_ERP")
+			if err != nil {
+				return fmt.Errorf("cargo-worker: -erp http: %w", err)
+			}
+			worker.WithERP(bootstrap.HTTPERP{HTTPProvider: p})
 		default:
-			return fmt.Errorf("cargo-worker: -erp %q: only \"stub\" for now", *erp)
+			return fmt.Errorf("cargo-worker: -erp %q: \"stub\" or \"http\"", *erp)
 		}
 		switch *einvoice {
 		case "":
 		case "stub":
 			worker.WithEInvoice(bootstrap.StubEInvoice{})
+		case "http": // V2.173: Cargo's e-invoice contract (docs/api/einvoice-adapter.md)
+			p, err := bootstrap.HTTPProviderFromEnv(os.Getenv, "IDP_CARGO_EINVOICE")
+			if err != nil {
+				return fmt.Errorf("cargo-worker: -einvoice http: %w", err)
+			}
+			worker.WithEInvoice(bootstrap.HTTPEInvoice{HTTPProvider: p})
 		default:
-			return fmt.Errorf("cargo-worker: -einvoice %q: only \"stub\" for now", *einvoice)
+			return fmt.Errorf("cargo-worker: -einvoice %q: \"stub\" or \"http\"", *einvoice)
 		}
 		publishers = append(publishers, worker)
 	}
