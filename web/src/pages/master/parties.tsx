@@ -202,7 +202,8 @@ export function PartyPage() {
   const tabs = [
     { id: 'overview', label: p.tabs.overview, content: overview },
     { id: 'addresses', label: p.tabs.addresses, content: () => <AddressesPanel partyId={id} /> },
-    { id: 'contacts', label: p.tabs.contacts, content: () => <ContactsPanel partyId={id} /> },
+    // contacts: only for whoever may read them (org:ReadPartyContacts is granted by name)
+    ...(allowed('org:ReadPartyContacts') ? [{ id: 'contacts', label: p.tabs.contacts, content: () => <ContactsPanel partyId={id} /> }] : []),
     ...(isCarrier ? [{ id: 'uld', label: p.tabs.uld, content: () => <UldPanel partyId={id} /> }] : []),
   ];
   return (
@@ -274,7 +275,13 @@ function PartyCommands({ party, revision, dialog, close, done }: { party: PartyI
   const [validUntil, setValidUntil] = useState('');
   const base = `/v1/parties/${enc(party.party_id ?? '')}`;
   const common = { open: true, onOpenChange: (o: boolean) => { if (!o) { close(); setEvidence(''); setReason(''); setText(''); } }, revision, onDone: done, onReload: done };
-  const day = (d: string) => (d ? new Date(`${d}T00:00:00+08:00`).toISOString() : undefined);
+  // a date as YYYY-MM-DD, the day starting in China time; undefined when empty, null when not a date (十一之三 L1)
+  const day = (d: string): string | undefined | null => {
+    if (!d.trim()) return undefined;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.trim())) return null;
+    const t = new Date(`${d.trim()}T00:00:00+08:00`);
+    return Number.isNaN(t.getTime()) ? null : t.toISOString();
+  };
   if (dialog === null) return null;
   if (dialog === 'activate')
     return (
@@ -323,7 +330,13 @@ function PartyCommands({ party, revision, dialog, close, done }: { party: PartyI
   if (dialog === 'role')
     return (
       <CommandDialog {...common} title={p.actions.approveRole} path={`${base}/roles`}
-        body={() => missing([[p.fields.legalEntity, le], [p.fields.validFrom, validFrom], [zhCN.evidence.label, evidence]]) ?? { legal_entity_id: le, role_code: roleCode, valid_from: day(validFrom), valid_until: day(validUntil), evidence_ref: evidence.trim() }}>
+        body={() => {
+          const from = day(validFrom);
+          const until = day(validUntil);
+          if (from === null) return zhCN.command.notADate(p.fields.validFrom);
+          if (until === null) return zhCN.command.notADate(p.fields.validUntil);
+          return missing([[p.fields.legalEntity, le], [p.fields.validFrom, validFrom], [zhCN.evidence.label, evidence]]) ?? { legal_entity_id: le, role_code: roleCode, valid_from: from, valid_until: until, evidence_ref: evidence.trim() };
+        }}>
         <SelectField label={p.fields.legalEntity} value={le} onChange={setLe} empty="" options={(les.data?.data.items ?? []).map((e) => ({ value: e.legal_entity_id ?? '', label: zhCN.withNote(e.registered_name ?? '', e.legal_entity_id ?? '') }))} />
         <SelectField label={p.fields.roleCode} value={roleCode} onChange={setRoleCode} options={enums.options('org.party.role')} />
         <TextField label={p.fields.validFrom} hint="YYYY-MM-DD" value={validFrom} onChange={setValidFrom} required maxLength={10} />

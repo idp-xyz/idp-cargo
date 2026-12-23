@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
-import { ThemeProvider, ToastProvider } from '@idpxyz/ui-theme-runtime';
+import { DensityProvider, ThemeProvider, ToastProvider } from '@idpxyz/ui-theme-runtime';
 import { UIMessagesProvider, zhCN as uiZhCN } from '@idpxyz/ui-primitives';
 import { configureApi } from './api/http';
 import { ApiError } from './api/problem';
@@ -76,6 +76,7 @@ export function App() {
   return (
     <ThemeProvider product="cargopai">
       <UIMessagesProvider messages={uiZhCN}>
+        <DensityProvider>
         <ToastProvider>
           <QueryClientProvider client={queryClient}>
             <SessionTimer />
@@ -83,6 +84,7 @@ export function App() {
             <RouterProvider router={router} />
           </QueryClientProvider>
         </ToastProvider>
+        </DensityProvider>
       </UIMessagesProvider>
     </ThemeProvider>
   );

@@ -32,6 +32,7 @@ async function as(browser: Browser, actor: string, role: string): Promise<Page> 
 }
 
 const field = (page: Page, label: string) => page.getByRole('dialog').getByLabel(label, { exact: true });
+const evidence = (page: Page, text: string) => field(page, '编号或说明').fill(text);
 async function submit(page: Page, expectDone = true) {
   await page.getByRole('dialog').getByRole('button', { name: '提交' }).click();
   if (expectDone) await expect(page.getByRole('dialog').getByRole('status')).toContainText('已提交');
@@ -47,7 +48,7 @@ test('legal entity: registered, then verified', async ({ browser }) => {
   await a1.getByRole('button', { name: '登记法人' }).click();
   await field(a1, '代码').fill('LE-SH');
   await field(a1, '登记名称').fill('上海测试货运代理有限公司');
-  await field(a1, '证据').fill('营业执照 91310000MA1TEST');
+  await evidence(a1, '营业执照 91310000MA1TEST');
   await submit(a1);
   await closeDialog(a1);
   await a1.getByRole('link', { name: 'LE-SH' }).click();
@@ -75,12 +76,12 @@ test('a new party in four steps, then its legal name corrected', async ({ browse
   // 1 the identifier
   await a1.getByRole('button', { name: '记录证件' }).click();
   await field(a1, '号码').fill('91310000MA1ACME016'); // a valid unified social credit code (GB 32100 check character)
-  await field(a1, '证据').fill('营业执照扫描件 2026-12-23');
+  await evidence(a1, '营业执照扫描件 2026-12-23');
   await submit(a1);
   await closeDialog(a1);
   // 2 activate
   await a1.getByRole('button', { name: '启用' }).click();
-  await field(a1, '证据').fill('开户审批单 KH-001');
+  await evidence(a1, '开户审批单 KH-001');
   await submit(a1);
   await closeDialog(a1);
   await expect(a1.getByText('有效').first()).toBeVisible();
@@ -88,7 +89,7 @@ test('a new party in four steps, then its legal name corrected', async ({ browse
   await a1.getByRole('button', { name: '批准角色' }).click();
   await field(a1, '法人').selectOption('LE-SH');
   await field(a1, '角色').selectOption('CUSTOMER');
-  await field(a1, '证据').fill('客户合同 HT-2026-001');
+  await evidence(a1, '客户合同 HT-2026-001');
   await submit(a1);
   await closeDialog(a1);
   await expect(a1.getByRole('region', { name: '接下来' })).toHaveCount(0);
@@ -96,7 +97,7 @@ test('a new party in four steps, then its legal name corrected', async ({ browse
   // the same form cannot be sent twice: once done, the dialog only closes
   await a1.getByRole('button', { name: '更正法定名称' }).click();
   await field(a1, '法定名称').fill('艾克美国际贸易有限公司');
-  await field(a1, '证据').fill('工商变更通知书 BG-2026-07');
+  await evidence(a1, '工商变更通知书 BG-2026-07');
   await submit(a1);
   await expect(a1.getByRole('dialog').getByRole('button', { name: '提交' })).toHaveCount(0);
   await closeDialog(a1);
@@ -134,6 +135,9 @@ test('addresses: added and changed; a change at a stale version is refused and r
   await expect(o2.getByRole('dialog').getByRole('alert')).toContainText('被改过');
   await expect(field(o2, '原因')).toHaveValue('按旧资料改成 20 楼');
   await o2.getByRole('dialog').getByRole('button', { name: '重新读取' }).click();
+  await expect(o2.getByRole('dialog').getByRole('status')).toContainText('已重新读取');
+  await expect(field(o2, '原因')).toHaveValue('按旧资料改成 20 楼');
+  await closeDialog(o2);
   await expect(o2.getByRole('table', { name: '地址' })).toContainText('18 楼');
   await axe(o2, 'addresses');
   console.log('walk: the address added and changed (18 楼); the second change at the old version was refused (409), the form kept, re-read');
@@ -151,17 +155,17 @@ test('an airline’s ULD data: proposed by one person, verified by another', asy
   await field(a1, '证件种类').selectOption('IATA_AIRLINE');
   await field(a1, '签发国家或地区').fill('ZZ');
   await field(a1, '号码').fill('MU');
-  await field(a1, '证据').fill('IATA 航司代码表');
+  await evidence(a1, 'IATA 航司代码表');
   await submit(a1);
   await closeDialog(a1);
   await a1.getByRole('button', { name: '启用' }).click();
-  await field(a1, '证据').fill('合作协议 HZ-001');
+  await evidence(a1, '合作协议 HZ-001');
   await submit(a1);
   await closeDialog(a1);
   await a1.getByRole('button', { name: '批准角色' }).click();
   await field(a1, '法人').selectOption('LE-SH');
   await field(a1, '角色').selectOption('CARRIER');
-  await field(a1, '证据').fill('合作协议 HZ-001');
+  await evidence(a1, '合作协议 HZ-001');
   await submit(a1);
   await closeDialog(a1);
   const o1 = await as(browser, 'ops-1', 'ops');
@@ -169,7 +173,7 @@ test('an airline’s ULD data: proposed by one person, verified by another', asy
   await axe(o1, 'ULD carriers');
   await o1.goto('/parties/P-MU?tab=uld');
   await o1.getByRole('button', { name: '提出新版本' }).click();
-  await field(o1, '证据').fill('航司板型手册 2026 版');
+  await evidence(o1, '航司板型手册 2026 版');
   await submit(o1);
   await closeDialog(o1);
   await expect(o1.getByText('这是你提出的，要由另一人复核')).toBeVisible();

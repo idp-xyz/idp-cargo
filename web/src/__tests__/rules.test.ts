@@ -53,6 +53,10 @@ describe('where a to-do is handled (十 21)', () => {
     expect(destinationOf('POST /v1/consolidations/C-1/reconcile, then tell the customer').kind === 'raw' &&
       destinationOf('POST /v1/consolidations/C-1/reconcile, then tell the customer')).toMatchObject({ action: 'POST /v1/consolidations/C-1/reconcile' });
     expect(isReadable('/v1/consolidations/C-1/workbench')).toBe(true);
+    // an id that needs encoding is fine, as encodeURIComponent writes it (十一之三 M5)
+    expect(isReadable(`/v1/parties/${encodeURIComponent('艾克美')}`)).toBe(true);
+    expect(isReadable(`/v1/parties/${encodeURIComponent('a:b@c')}`)).toBe(true);
+    expect(isReadable(`/v1/parties/${encodeURIComponent('a/b')}`)).toBe(false);
   });
 });
 

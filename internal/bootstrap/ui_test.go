@@ -94,7 +94,7 @@ func TestTheEnumerationsAreTheCodes(t *testing.T) {
 		return out
 	}
 	for _, kind := range values("to_do.kind") {
-		if kind == "ONE_STEP_STOPPED" { // "ONE_STEP_" + the operation's state (workbench.go)
+		if kind == "ONE_STEP_STOPPED" || kind == "ONE_STEP_RUNNING" { // "ONE_STEP_" + the operation's state (workbench.go)
 			continue
 		}
 		if !strings.Contains(source, `"`+kind+`"`) {

@@ -11,6 +11,7 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { Section } from '../../components/DetailPage';
+import { LocationInput } from '../../components/LocationInput';
 import { ProblemView, Tag } from '../../components/ProblemView';
 
 // A party's address book (验收标准_阶段11_界面.md 十一 11): its addresses and, for whoever may read them, its contacts.
@@ -100,7 +101,7 @@ function AddressCommand({ partyId, revision, dialog, close, done }: { partyId: s
       <TextField label={a.fields.region} value={region} onChange={setRegion} maxLength={100} />
       <TextField label={a.fields.postcode} value={postcode} onChange={setPostcode} maxLength={20} />
       <TextField label={a.fields.country} value={country} onChange={setCountry} required maxLength={2} />
-      <TextField label={a.fields.location} value={locode} onChange={setLocode} maxLength={5} />
+      <LocationInput label={a.fields.location} value={locode} onChange={setLocode} />
       <SelectField label={a.fields.purposes} value={purpose} onChange={setPurpose} options={enums.options('org.address.purpose')} />
       <TextField label={a.fields.phone} value={phone} onChange={setPhone} maxLength={40} />
       <TextField label={a.fields.email} value={email} onChange={setEmail} maxLength={200} />
@@ -145,12 +146,16 @@ export function ContactsPanel({ partyId }: { partyId: string }) {
   const enums = useEnums();
   const allowed = useCan();
   const qc = useQueryClient();
-  // contacts are read for a stated purpose (each read is logged with it: privacy); the person picks it
-  const [purpose, setPurpose] = useState('BOOKING');
+  // contacts are read for a stated purpose (each read is logged with it: privacy): nothing is read until the person
+  // picks one, and the read is not repeated on its own (十一之三 M4)
+  const [purpose, setPurpose] = useState('');
   const book = useQuery({
     queryKey: ['party', partyId, 'contacts', purpose],
     queryFn: ({ signal }) => getJSON<PartyContacts>(`/v1/parties/${enc(partyId)}/contacts?purpose=${enc(purpose)}`, signal),
+    enabled: purpose !== '',
     retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
   });
   const [dialog, setDialog] = useState<ContactDialog>(null);
   const columns = useMemo<Column<PartyContact>[]>(
@@ -176,20 +181,25 @@ export function ContactsPanel({ partyId }: { partyId: string }) {
     ],
     [enums.ready], // eslint-disable-line react-hooks/exhaustive-deps
   );
+  const refresh = () => void qc.invalidateQueries({ queryKey: ['party', partyId, 'contacts'] });
+  const picker = (
+    <label className="flex items-center gap-2 text-[14px]">
+      {k.readFor}
+      <select className="h-9 rounded border border-idpxyz-border bg-idpxyz-inputBg px-2 text-[14px]" value={purpose} onChange={(e) => setPurpose(e.target.value)}>
+        <option value="">{k.pickPurpose}</option>
+        {enums.options('org.contact.purpose').map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    </label>
+  );
+  if (!purpose) return <Section title={k.title}>{picker}</Section>;
   if (book.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (book.isError) {
     if (book.error instanceof ApiError && book.error.problem.status === 403) return <p className="text-[14px] text-idpxyz-text">{zhCN.parties.noContactsRight}</p>;
     return <ProblemView error={book.error} onRetry={() => void book.refetch()} />;
   }
-  const refresh = () => void qc.invalidateQueries({ queryKey: ['party', partyId] });
   return (
     <Section title={k.title} actions={allowed('org:AddPartyContact') ? <Button variant="outline" className="text-[14px]" onClick={() => setDialog('add')}>{k.add}</Button> : null}>
-      <label className="flex items-center gap-2 text-[14px]">
-        {k.readFor}
-        <select className="h-9 rounded border border-idpxyz-border bg-idpxyz-inputBg px-2 text-[14px]" value={purpose} onChange={(e) => setPurpose(e.target.value)}>
-          {enums.options('org.contact.purpose').map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-      </label>
+      {picker}
       <DataTable caption={k.title} columns={columns} rows={book.data.data.contacts ?? []} rowKey={(r) => r.contact_id ?? ''} />
       {dialog && <ContactCommand partyId={partyId} revision={book.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />}
     </Section>

@@ -46,7 +46,7 @@ var toDoKinds = []EnumValue{
 	{"RECONCILIATION_REOPENED", "对账已重开", "Reconciliation reopened"},
 	// FUL: the pieces, the customer's dates, the one-step operations
 	{"PIECES_AWAITING_FLIGHT", "件数待后续航班", "Pieces awaiting a flight"}, {"DATE_CHANGE_AWAITING_CUSTOMER", "日期变更待客户答复", "Date change awaiting the customer"},
-	{"ONE_STEP_STOPPED", "一步操作中断", "One-step operation stopped"},
+	{"ONE_STEP_STOPPED", "一步操作中断", "One-step operation stopped"}, {"ONE_STEP_RUNNING", "一步操作进行中", "One-step operation running"},
 	// BOOK: the carrier, the cut-offs, the capacity
 	{"AWAITING_CARRIER", "等承运人答复", "Awaiting the carrier"}, {"CUT_OFF_DUE", "截止时间将到", "Cut-off due"},
 	{"CAPACITY_SHORT", "舱位不足", "Capacity short"}, {"ULDS_SHORT", "板位不足", "ULDs short"},

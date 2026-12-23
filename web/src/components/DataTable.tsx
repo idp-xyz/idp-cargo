@@ -10,6 +10,7 @@ import {
   type RowData,
 } from '@tanstack/react-table';
 import { Button } from '@idpxyz/ui-primitives';
+import { useDensity } from '@idpxyz/ui-theme-runtime';
 import { Download } from 'lucide-react';
 import { download, toCSV } from '../lib/csv';
 import { zhCN } from '../i18n/zh-CN';
@@ -40,6 +41,8 @@ export interface DataTableProps<Row extends RowData> {
 
 export function DataTable<Row extends RowData>({ caption, columns, rows, csv, more, rowKey }: DataTableProps<Row>) {
   // columns and rows must be stable between renders (useMemo in the caller), as TanStack Table v9 asks
+  // the rows' density: the status bar's toggle, kept on this machine (idp-ui's DensityProvider)
+  const pad = useDensity().density === 'comfortable' ? 'py-2.5' : 'py-1.5';
   const table = useTable({ features: tableFeaturesSorted, columns, data: rows });
   const shown = table.getRowModel().rows;
   const exportCSV = useMemo(
@@ -89,7 +92,7 @@ export function DataTable<Row extends RowData>({ caption, columns, rows, csv, mo
             shown.map((row, i) => (
               <tr key={rowKey ? rowKey(row.original, i) : row.id} className="border-b border-idpxyz-border hover:bg-idpxyz-hover/50 align-top">
                 {row.getAllCells().map((cell) => (
-                  <td key={cell.id} className="px-2 py-1.5 text-idpxyz-text">
+                  <td key={cell.id} className={`px-2 ${pad} text-idpxyz-text`}>
                     <table.FlexRender cell={cell} />
                   </td>
                 ))}

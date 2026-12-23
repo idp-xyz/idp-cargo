@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { zhCN } from '../i18n/zh-CN';
 
 // Form fields at the body size, each labelled (WCAG): text, select, the reason (四 4: one component for every
@@ -52,8 +52,22 @@ export function ReasonField({ value, onChange }: { value: string; onChange: (v: 
   );
 }
 
+/** Evidence (四 4, 十一 8): its source, its number or description, and when, composed into the evidence_ref the
+ * commands take; files come with the documents' version. The value is the composed text ('' until source and number). */
 export function EvidenceField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return <TextField label={zhCN.evidence.label} hint={zhCN.evidence.hint} value={value} onChange={onChange} required maxLength={200} />;
+  const [source, setSource] = useState('CONTRACT');
+  const [number, setNumber] = useState(value);
+  const [time, setTime] = useState('');
+  const e = zhCN.evidence;
+  const compose = (s: string, n: string, t: string) => onChange(n.trim() ? e.line(e.sources[s] ?? s, n.trim(), t.trim()) : '');
+  return (
+    <>
+      <SelectField label={e.source} value={source} onChange={(s) => { setSource(s); compose(s, number, time); }}
+        options={Object.entries(e.sources).map(([v, label]) => ({ value: v, label }))} />
+      <TextField label={e.number} hint={e.hint} value={number} onChange={(n) => { setNumber(n); compose(source, n, time); }} required maxLength={160} />
+      <TextField label={e.time} hint="YYYY-MM-DD" value={time} onChange={(t) => { setTime(t); compose(source, number, t); }} maxLength={10} />
+    </>
+  );
 }
 
 /** The reason's rule: at least four characters after trimming. */

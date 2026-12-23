@@ -30,10 +30,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function Probe({ onReload }: { onReload?: () => void }) {
+function Probe({ onReload, path = '/v1/parties/P-1/english-name' }: { onReload?: () => void; path?: string }) {
   const [name, setName] = useState('');
+  const [rev, setRev] = useState(3);
   return (
-    <CommandDialog open onOpenChange={() => {}} title="T" path="/v1/parties/P-1/english-name" revision={3} onReload={onReload}
+    <CommandDialog open onOpenChange={() => {}} title="T" path={path} revision={rev} onReload={onReload ? () => { onReload(); setRev(5); } : undefined}
       body={() => (name ? { english_name: name, evidence_ref: 'E' } : '请填写英文名')}>
       <TextField label="英文名" value={name} onChange={setName} />
     </CommandDialog>
@@ -82,7 +83,40 @@ describe('the command dialog', () => {
     expect((screen.getByLabelText('英文名') as HTMLInputElement).value).toBe('ACME');
     fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
     expect(reload).toHaveBeenCalled();
+    // the dialog stays, the form kept; the record read again, its new revision is the one the next submit sends
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('已重新读取'));
+    expect((screen.getByLabelText('英文名') as HTMLInputElement).value).toBe('ACME');
+    answers = [() => json(200, { new_revision: 6 })];
+    submit();
+    await waitFor(() => expect(screen.getAllByRole('status').some((s) => s.textContent?.includes('已提交'))).toBe(true));
+    expect(new Headers(sent[1]!.init.headers).get('If-Match')).toBe('"5"');
   });
+
+  it('shows another 409 as its own reason, not as changed meanwhile', async () => {
+    answers = [() => json(409, { code: 'ORG_ENTRY_EXISTS', status: 409 })];
+    render(<Probe onReload={() => {}} />);
+    fill('ACME');
+    submit();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('这个编号已经用过了'));
+    expect(screen.queryByRole('button', { name: '重新读取' })).toBeNull();
+  });
+
+  it('keeps an unknown result across closing: opening the dialog again resends the same command', async () => {
+    const gone = () => json(504, {});
+    answers = [gone, gone, gone, gone];
+    const path = '/v1/parties/P-2/english-name';
+    const first = render(<Probe path={path} />);
+    fill('ACME');
+    submit();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('结果不明'), { timeout: 8000 });
+    first.unmount(); // the person closes it to go and look
+    answers = [() => json(200, { new_revision: 4 })];
+    render(<Probe path={path} />);
+    expect(screen.getByRole('alert').textContent).toContain('结果不明');
+    fireEvent.click(screen.getByRole('button', { name: '用同一个操作编号重发' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('重发后服务器确认已经生效'));
+    expect(new Set(sent.map((s) => new Headers(s.init.headers).get('Idempotency-Key'))).size).toBe(1);
+  }, 15000);
 
   it('on an unknown result keeps the very command and resends it with the same key', async () => {
     const gone = () => json(504, {});

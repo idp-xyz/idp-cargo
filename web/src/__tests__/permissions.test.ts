@@ -27,7 +27,8 @@ describe('the permissions the pages ask about', () => {
     const { join } = await import('node:path');
     const { commandSpecs } = await import('../api/commands');
     const { getPermissions } = await import('../api/get-paths');
-    const handWritten = ['rate:MaintainChargeCodes'];
+    // RATE's hand-written charge-code routes; ORG's contacts, which ORG checks itself (by name: org:ReadPartyContacts)
+    const handWritten = ['rate:MaintainChargeCodes', 'org:ReadPartyContacts'];
     const known = new Set([...commandSpecs.map((c) => c.permission), ...Object.values(getPermissions), ...handWritten]);
     const files = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === '__tests__' ? [] : files(join(dir, e.name))) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []));
