@@ -218,6 +218,13 @@ GitHub Actions, `ubuntu-24.04` runner, workflow `org-pg16-contract.yml`, on ever
     - Each event becomes an existing command under the connection's own principal, which holds only those commands, on an object of the connection's own carrier (五之三): SEA's container event (laden, at the port of loading) and carrier fact; PHY's carrier evidence on the master's closed air execution; EVT's received-from-flight milestone. Events no command takes are recorded only; what cannot be read waits.
     - What cannot be converted waits as an inbound to-do (`/v1/inbound-messages`, module `PLATFORM` on the to-do list), replayed or dismissed by an operator (`evt:ResolveInboundMessages`).
     - The tables are in `cargo_platform` (migration `platform/000005`): connections and messages are row-secured; the route from a connection id to its tenant is not.
+  - The pilot's preparation (V2.171; `验收标准_阶段9_试点前.md` 六).
+    - The stage 9 walks (`internal/bootstrap/walk_stage9.go`):
+      - a carrier's DCSA events through an inbound connection reach SEA's container visit and movement and the consolidation's timeline, and what cannot be matched waits on the to-do list until dismissed;
+      - who may read what, with and without a token.
+    - In process (`TestStage9WalksRunAsThePilotRuns`) the walks run as the pilot does: identity-platform tokens alone, rate limits on, the evidence store configured; a burst over the limit answers 429.
+    - `trial.sh stage9` replays them on the trial (its worker serves `stage9-*`); `cargo-api -walk-stage9`.
+    - The pilot runbook is `docs/ops/pilot-runbook.md` (in Chinese): the parts, the order of deployment, the configuration, the checklist before real business (no stub, no development tokens), backups, monitoring, what to do when something fails, upgrades.
   - The check digits (V2.169): `kernel.ValidContainerNumber` (ISO 6346) and `kernel.ValidMAWB` (modulus 7), which SEA and AIR call.
   - `AmendShipmentPlan` resolves the route before FUL's transaction; plan versions freeze the UN/LOCODEs, for AIR the IATA airport codes, and the edition, and a plan is confirmed only once resolved. `ShipmentPlanSnapshotV2` publishes the IATA codes, the edition and the recording time.
   - C11: COM's `ObligationSnapshotV3` carries the order's requested mode; FUL refuses an obligation into a shipment of another mode, and an amendment or confirmation whose mode the orders do not request.
