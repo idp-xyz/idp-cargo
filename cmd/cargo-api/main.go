@@ -42,7 +42,8 @@ type options struct {
 	addr, schema, issuer, audience string
 	marginFloorBP, discountBP      int
 	shutdown                       time.Duration
-	mint, devTokens                bool
+	mint, devTokens, docs          bool
+	uiDir                          string
 	mintTenant, mintActor          string
 	mintPermissions, mintRoles     string
 	mintTTL                        time.Duration
@@ -66,7 +67,9 @@ func parse(args []string) (options, error) {
 	fs.IntVar(&o.marginFloorBP, "margin-floor-bp", 2000, "RATE: a quote's margin floor, basis points of its sell total, for every legal entity")
 	fs.IntVar(&o.discountBP, "rate-card-discount-bp", 0, "RATE: how far below the rated sell an overridden line may sell without approval, basis points")
 	fs.DurationVar(&o.shutdown, "shutdown-timeout", 15*time.Second, "time for requests in flight on SIGTERM")
-	fs.BoolVar(&o.devTokens, "dev-tokens", false, "accept development tokens (HS256, shared key): never in production")
+	fs.BoolVar(&o.devTokens, "dev-tokens", false, "accept development tokens (HS256, shared key) and open POST /dev/sessions and the /docs page: never in production, never behind a proxy")
+	fs.StringVar(&o.uiDir, "ui-dir", "", "serve the built web UI from this directory on the API's origin (V2.178)")
+	fs.BoolVar(&o.docs, "docs", false, "serve the Swagger page at /docs (its assets come from unpkg): for development")
 	fs.BoolVar(&o.mint, "mint-token", false, "print a development token for -tenant, -actor and -permissions and exit")
 	fs.StringVar(&o.mintTenant, "tenant", "", "-mint-token: the tenant")
 	fs.StringVar(&o.mintActor, "actor", "", "-mint-token: the actor (subject)")
@@ -115,7 +118,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		}
 	}
 	cfg := bootstrap.APIConfig{Platform: idp, TokenKey: key, TokenIssuer: o.issuer, TokenAudience: o.audience, MarginFloorBP: o.marginFloorBP,
-		RateCardDiscountBP: o.discountBP}
+		RateCardDiscountBP: o.discountBP, UIDir: o.uiDir, Docs: o.docs || o.devTokens}
+	if cfg.UI, err = bootstrap.UISettingsFromEnv(getenv); err != nil {
+		return err
+	}
 	if cfg.Evidence, err = bootstrap.EvidenceStoreFromEnv(getenv); err != nil {
 		return err
 	}
@@ -129,6 +135,14 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		}
 		if o.mintRoles != "" {
 			roles = strings.Split(o.mintRoles, ",")
+		}
+		if len(roles) > 0 && len(perms) == 0 { // the token names its roles for the UI (V2.178)
+			token, _, err := bootstrap.MintDevSession(cfg, o.mintTenant, o.mintActor, "", roles, o.mintTTL)
+			if err != nil {
+				return fmt.Errorf("the token would not verify: %w", err)
+			}
+			_, err = fmt.Fprintln(stdout, token)
+			return err
 		}
 		if perms, err = bootstrap.RolePermissions(roles, perms); err != nil {
 			return err
@@ -203,7 +217,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	go func() { failed <- srv.Serve(ln) }()
 	// what the server takes (the review's L7): the identity platform's tokens and, only with -dev-tokens, development ones
 	logger.Info("serving", "addr", ln.Addr().String(), "identity_platform", getenv("IDP_CARGO_OIDC_ISSUER"), "platform_audience", getenv("IDP_CARGO_OIDC_AUDIENCE"),
-		"platform_jwks", getenv("IDP_CARGO_OIDC_JWKS_URL"), "dev_tokens", o.devTokens)
+		"platform_jwks", getenv("IDP_CARGO_OIDC_JWKS_URL"), "dev_tokens", o.devTokens, "ui_dir", o.uiDir, "ui_client", getenv("IDP_CARGO_UI_OIDC_CLIENT_ID"), "docs", cfg.Docs)
 	if o.devTokens {
 		logger.Warn("development tokens are taken (-dev-tokens): never in production", "dev_issuer", o.issuer, "dev_audience", o.audience)
 	}

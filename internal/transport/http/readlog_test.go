@@ -180,3 +180,14 @@ func (w lockedWriter) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	return w.b.Write(p)
 }
+
+// V2.178's review, M3: the UI's reads of no one's personal data are left out of the log.
+func TestTheUIsReadsAreLeftOutOfTheReadLog(t *testing.T) {
+	l := &readLogger{exemptPaths: []string{"/v1/me", "/v1/enumerations", "/v1/reference/"}}
+	for path, want := range map[string]bool{"/v1/me": true, "/v1/enumerations": true, "/v1/reference/countries": true, "/v1/reference": false,
+		"/v1/me/x": false, "/v1/parties": false} {
+		if l.exempt(path) != want {
+			t.Errorf("%s: exempt %v", path, !want)
+		}
+	}
+}

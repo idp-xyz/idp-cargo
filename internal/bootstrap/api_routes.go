@@ -35,14 +35,14 @@ import (
 // apiRegistrars are the registrars the API serves, in the order they register.
 func apiRegistrars(r *rate.Module, s *sea.Module, f *fin.Module, o *org.Module, c *com.Module, u *ful.Module, y *phy.Module,
 	b *book.Module, a *air.Module, d *doc.Module, e *evt.Module, k *cus.Module, cases *ExceptionCases, onboarding *Onboarding, oneStep *OneStep,
-	workbench *Workbench, files evidenceRoutes, inbound inboundRoutes, personal personalDataRoutes) []transport.Registrar {
+	workbench *Workbench, files evidenceRoutes, inbound inboundRoutes, personal personalDataRoutes, ui uiRoutes) []transport.Registrar {
 	return []transport.Registrar{r, s, f, o, c, u, y, b, a, d, e, k, platformRoutes{onboarding}, oneStepRoutes{oneStep}, workbenchRoutes{workbench},
-		exceptionCaseRoutes{cases}, files, inbound, personal}
+		exceptionCaseRoutes{cases}, files, inbound, personal, ui}
 }
 
 // APIRoutes answers the API's route table.
 func APIRoutes() []httpapi.Op {
-	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, evidenceRoutes{}, inboundRoutes{in: &Inbound{}}, personalDataRoutes{p: &PersonalData{}})...)
+	return transport.Table(apiRegistrars(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, evidenceRoutes{}, inboundRoutes{in: &Inbound{}}, personalDataRoutes{p: &PersonalData{}}, uiRoutes{})...)
 }
 
 // platformRoutes are the routes of what only the platform composes: a customer's onboarding, which ORG records and FIN
@@ -188,9 +188,49 @@ var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauth
 	Conflict: orgapi.ErrConflict, IdempotencyConflict: orgapi.ErrIdempotencyConflict, Rejected: orgapi.ErrRejected}
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes.
-const APIVersion = "2.176" // V2.163 added routes without raising it; V2.170 raises it with its own
+const APIVersion = "2.178" // V2.163 added routes without raising it; V2.170 raises it with its own; V2.178 the UI's routes
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {
-	return httpapi.OpenAPI("IDP Cargo API", APIVersion, APIRoutes())
+	ops := APIRoutes()
+	return httpapi.OpenAPIWith("IDP Cargo API", APIVersion, ops, RevisionSources(ops))
+}
+
+// revisionExceptions are the If-Match commands whose source GET is not the nearest GET up their path (V2.178,
+// 验收标准_阶段11 九 9), as the walks read them: FIN's credit and policy, SEA's container visits (a hand-written
+// route), DOC's originals (the document's revision), an address (the party's address book), a hand-over's outcome
+// (the declaration or manifest it hands over, whose id is not in the path) and an inbound connection (its revision
+// in the list).
+var revisionExceptions = map[string]string{
+	"POST /v1/container-visits/{visit_id}/accept-carrier-conflict":                                 "GET /v1/container-visits/{visit}",
+	"POST /v1/container-visits/{visit_id}/roll":                                                    "GET /v1/container-visits/{visit}",
+	"POST /v1/documents/{document_id}/originals/return":                                            "GET /v1/documents/{document_id}",
+	"POST /v1/documents/{document_id}/originals/surrender":                                         "GET /v1/documents/{document_id}",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit-holds":         "GET /v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit-holds/release": "GET /v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit-terms":         "GET /v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/exchange-rates":                                 "GET /v1/fin/legal-entities/{legal_entity_id}/policy",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/exchange-rates/{entry_no}/end":                  "GET /v1/fin/legal-entities/{legal_entity_id}/policy",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/invoice-series":                                 "GET /v1/fin/legal-entities/{legal_entity_id}/policy",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/tax-treatments":                                 "GET /v1/fin/legal-entities/{legal_entity_id}/policy",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/variance-thresholds":                            "GET /v1/fin/legal-entities/{legal_entity_id}/policy",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/variance-thresholds/{version}/approve":          "GET /v1/fin/legal-entities/{legal_entity_id}/policy",
+	"POST /v1/fin/legal-entities/{legal_entity_id}/variance-thresholds/{version}/refuse":           "GET /v1/fin/legal-entities/{legal_entity_id}/policy",
+	"POST /v1/hand-overs/{submission_id}/outcomes":                                                 "GET /v1/export-declarations/{declaration_id}",
+	"POST /v1/manifest-hand-overs/{submission_id}/outcomes":                                        "GET /v1/house-manifests/{manifest_id}",
+	"POST /v1/inbound-connections/{connection_id}/rotate-key":                                      "GET /v1/inbound-connections",
+	"POST /v1/inbound-connections/{connection_id}/start":                                           "GET /v1/inbound-connections",
+	"POST /v1/inbound-connections/{connection_id}/stop":                                            "GET /v1/inbound-connections",
+	"POST /v1/parties/{party_id}/addresses/{address_id}/change":                                    "GET /v1/parties/{party_id}/addresses",
+	"POST /v1/parties/{party_id}/addresses/{address_id}/deactivate":                                "GET /v1/parties/{party_id}/addresses",
+	"POST /v1/parties/{party_id}/addresses/{address_id}/default":                                   "GET /v1/parties/{party_id}/addresses",
+}
+
+// RevisionSources answers each If-Match command's source GET: the nearest GET up its path, or its exception.
+func RevisionSources(ops []httpapi.Op) map[string]string {
+	out := httpapi.RevisionFrom(ops)
+	for cmd, get := range revisionExceptions {
+		out[cmd] = get
+	}
+	return out
 }

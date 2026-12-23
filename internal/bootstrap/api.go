@@ -61,6 +61,11 @@ type APIConfig struct {
 	// Evidence is the evidence store (V2.161): a local directory or S3; nil, the uploads and downloads answer that it is
 	// not configured and BOOK records evidence references as given
 	Evidence evidence.Store
+	// The web UI (V2.178, 验收标准_阶段11 九): UIDir is the built UI's directory (empty, none); UI is its login for
+	// GET /ui-config; Docs serves the Swagger page at /docs (development only).
+	UIDir string
+	UI    UISettings
+	Docs  bool
 }
 
 func (c APIConfig) devVerifier() identity.HS256Verifier {
@@ -145,9 +150,24 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 				"route", route, "items", items, "correlation_id", httpapi.CorrelationID(ctx), "error", err)
 		}
 	}
+	locs, err := p.Locations()
+	if err != nil {
+		return nil, err
+	}
+	equip, err := p.Equipment()
+	if err != nil {
+		return nil, err
+	}
+	ui := uiRoutes{named: namedActions(APIRoutes()), locations: &locs, equipment: &equip}
+	open := map[string]http.Handler{"GET /ui-config": uiConfigHandler(cfg.UI, len(cfg.TokenKey) > 0)}
+	if len(cfg.TokenKey) > 0 { // development sessions only where development tokens are taken
+		open["POST /dev/sessions"] = devSessionsHandler(cfg)
+	}
 	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi,
-		RateLimit: cfg.RateLimit, ReadLog: readLog, ReadsFrom: largeRead, Inbound: inbound}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,
-		evidenceRoutes{files: files, logger: cmp.Or(cfg.Logger, slog.Default())}, inboundRoutes{in: inbound}, personalDataRoutes{p: personal})...)
+		RateLimit: cfg.RateLimit, ReadLog: readLog, ReadsFrom: largeRead, ReadLogExempt: uiReadsExempt, Inbound: inbound, UIDir: cfg.UIDir,
+		UIConnect: uiOrigin(cfg.UI), Docs: cfg.Docs,
+		Open: open}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,
+		evidenceRoutes{files: files, logger: cmp.Or(cfg.Logger, slog.Default())}, inboundRoutes{in: inbound}, personalDataRoutes{p: personal}, ui)...)
 }
 
 // APIServer is an http.Server for the API's handler with Cargo's timeouts; its requests run under base.

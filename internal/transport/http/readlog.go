@@ -36,6 +36,8 @@ type readLogger struct {
 	closed    bool
 	abandoned atomic.Bool // Close ran out of time: what is left goes to the error log
 	done      chan struct{}
+	// exemptPaths are left out of the log: a path, or a prefix ending in "/" (V2.178)
+	exemptPaths []string
 }
 
 func newReadLogger(from int, log ReadLogFunc, logger *slog.Logger, queue int) *readLogger {
@@ -99,10 +101,21 @@ func (l *readLogger) Close(ctx context.Context) {
 }
 
 // counted counts the items of a GET's successful JSON answer and hands a large read to the queue once it is written.
+// exempt reports whether a path is one of the reads the log leaves out (V2.178's review, M3): the UI's own reads of
+// no one's personal data (who am I, the enumerations, the reference data), whose arrays are not personal records.
+func (l *readLogger) exempt(path string) bool {
+	for _, p := range l.exemptPaths {
+		if path == p || (strings.HasSuffix(p, "/") && strings.HasPrefix(path, p)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (l *readLogger) counted(next nethttp.Handler) nethttp.Handler {
 	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		p, ok := identity.PrincipalFrom(r.Context())
-		if r.Method != nethttp.MethodGet || !ok {
+		if r.Method != nethttp.MethodGet || !ok || l.exempt(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}

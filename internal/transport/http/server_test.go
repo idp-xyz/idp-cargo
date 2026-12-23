@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	nethttp "net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -305,7 +307,7 @@ func (s *syncWriter) Write(b []byte) (int, error) {
 // The page and the document are served without a token (since V2.109); the routes still need one.
 func TestTheDocumentationIsServedWithoutAToken(t *testing.T) {
 	h, err := NewHandler(Config{Verifier: refuseAll{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Ready: func(context.Context) error { return nil },
-		OpenAPI: []byte(`{"openapi":"3.1.0"}`)})
+		OpenAPI: []byte(`{"openapi":"3.1.0"}`), Docs: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,4 +329,86 @@ type refuseAll struct{}
 
 func (refuseAll) Verify(context.Context, string) (identity.Principal, error) {
 	return identity.Principal{}, identity.ErrInvalidToken
+}
+
+// V2.178 (验收标准_阶段11 九 1–3): the built UI is served from its directory outside /v1, with the CSP and caching of
+// its files; a route the UI takes in the browser answers index.html; nothing leaves the directory; every answer carries
+// the security headers; /docs is a page only for development, its document always.
+func TestTheUIIsServedFromItsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("index.html", "<!doctype html><title>CargoPai</title>")
+	write("assets/app-1a2b.js", "console.log(1)")
+	write(".env", "SECRET=1")
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewHandler(Config{Verifier: refuseAll{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Ready: func(context.Context) error { return nil },
+		OpenAPI: []byte(`{"openapi":"3.1.0"}`), UIDir: dir, UIConnect: []string{"https://id.example.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(method, path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+		return w
+	}
+	for _, c := range []struct {
+		path, body, cache string
+		code              int
+	}{
+		{"/", "CargoPai", "no-cache", 200},
+		{"/orders/ORD-1", "CargoPai", "no-cache", 200}, // a route the UI takes
+		{"/assets/app-1a2b.js", "console.log", "public, max-age=31536000, immutable", 200},
+		{"/assets/missing.js", "", "", 404},
+		{"/.env", "", "", 404},
+		{"/etc/passwd", "CargoPai", "no-cache", 200},      // the mux cleans /../../etc/passwd to this: the UI's page, never the file
+		{"/link.txt", "", "", 404},                        // a symbolic link out of the directory
+		{"/parties/acme.cn", "CargoPai", "no-cache", 200}, // a route with a dot is the UI's (the review's L5)
+		{"/docs/openapi.json", "3.1.0", "", 200},
+	} {
+		w := get("GET", c.path)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.body) || (c.cache != "" && w.Header().Get("Cache-Control") != c.cache) {
+			t.Errorf("%s: %d %q, cache %q", c.path, w.Code, w.Body, w.Header().Get("Cache-Control"))
+		}
+		if c.code == 200 && c.cache != "" && !strings.Contains(w.Header().Get("Content-Security-Policy"), "connect-src 'self' https://id.example.com;") {
+			t.Errorf("%s: CSP %q", c.path, w.Header().Get("Content-Security-Policy"))
+		}
+		if w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("%s: security headers %v", c.path, w.Header())
+		}
+	}
+	if w := get("GET", "/../../etc/passwd"); w.Code != 307 || w.Header().Get("Location") != "/etc/passwd" {
+		t.Errorf("a path out of the directory: %d %v", w.Code, w.Header())
+	}
+	for _, reserved := range []string{"/docs", "/docs/", "/dev/sessions", "/dev", "/dev/"} { // the API's own paths (the review's M4)
+		if w := get("GET", reserved); w.Code != 404 || strings.Contains(w.Body.String(), "CargoPai") {
+			t.Errorf("%s: %d %q", reserved, w.Code, w.Body)
+		}
+	}
+	if w := get("POST", "/dev/sessions"); w.Code != 404 {
+		t.Errorf("POST /dev/sessions without development tokens: %d", w.Code)
+	}
+	if w := get("POST", "/orders"); w.Code != 405 {
+		t.Errorf("POST to the UI: %d", w.Code)
+	}
+	if w := get("GET", "/v1/orders"); w.Code != 401 || w.Header().Get("X-Frame-Options") != "DENY" {
+		t.Errorf("/v1 is the API's: %d %v", w.Code, w.Header())
+	}
+	if _, err := NewHandler(Config{Verifier: refuseAll{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Ready: func(context.Context) error { return nil },
+		UIDir: t.TempDir()}); err == nil {
+		t.Error("a UI directory without index.html was taken")
+	}
 }

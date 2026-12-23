@@ -24,18 +24,39 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ErrInvalidToken is any token a Verifier refuses; the cause stays out of responses.
 var ErrInvalidToken = errors.New("identity: invalid token")
 
 // Principal is a verified caller: the tenant it acts in, the actor (subject) and the permissions it was granted,
-// each "<context>:<Action>", "<context>:*" or "*".
+// each "<context>:<Action>", "<context>:*" or "*". Since V2.178 (验收标准_阶段11 九 5) it also carries what the UI shows
+// of the person, granting nothing: the role names the token gave and the person's name, when the token has one.
 type Principal struct {
 	TenantID    string
 	ActorID     string
 	Permissions []string
 	ExpiresAt   time.Time
+	Roles       []string
+	Name        string
+}
+
+// maxName is the length of a name the UI shows: a longer name claim is cut, never refused.
+const maxName = 100
+
+// displayName answers a name claim fit to show: trimmed, without control characters, at most maxName runes.
+func displayName(s string) string {
+	s = strings.Map(func(r rune) rune { // controls, and format characters: bidi overrides, zero-width (V2.178's review, L4)
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(s))
+	if r := []rune(s); len(r) > maxName {
+		s = string(r[:maxName])
+	}
+	return s
 }
 
 // Verifier verifies a bearer token.
@@ -76,6 +97,9 @@ type Claims struct {
 	IssuedAt    int64    `json:"iat"`
 	NotBefore   int64    `json:"nbf,omitempty"`
 	ExpiresAt   int64    `json:"exp"`
+	// Roles and Name (V2.178) are what the UI shows; the permissions are what is granted
+	Roles []string `json:"roles,omitempty"`
+	Name  string   `json:"name,omitempty"`
 }
 
 // HS256Verifier verifies compact JWS tokens signed HMAC-SHA256 with Key (at least 32 bytes), from Issuer for
@@ -131,7 +155,7 @@ func (v HS256Verifier) Verify(_ context.Context, token string) (Principal, error
 		return fail("signature")
 	}
 	var c Claims
-	if err = decodePart(parts[1], &c, "iss", "aud", "sub", "tenant_id", "permissions", "iat", "nbf", "exp"); err != nil {
+	if err = decodePart(parts[1], &c, "iss", "aud", "sub", "tenant_id", "permissions", "iat", "nbf", "exp", "roles", "name"); err != nil {
 		return fail("claims: %v", err)
 	}
 	now := time.Now
@@ -159,7 +183,13 @@ func (v HS256Verifier) Verify(_ context.Context, token string) (Principal, error
 			return fail("permission %q", p)
 		}
 	}
-	return Principal{TenantID: c.TenantID, ActorID: c.Subject, Permissions: slices.Clone(c.Permissions), ExpiresAt: exp.UTC()}, nil
+	for _, r := range c.Roles {
+		if !identifier.MatchString(r) {
+			return fail("role %q", r)
+		}
+	}
+	return Principal{TenantID: c.TenantID, ActorID: c.Subject, Permissions: slices.Clone(c.Permissions), ExpiresAt: exp.UTC(),
+		Roles: slices.Clone(c.Roles), Name: displayName(c.Name)}, nil
 }
 
 // decodePart decodes a token part: one JSON object whose keys are among known, each once and in its exact case
