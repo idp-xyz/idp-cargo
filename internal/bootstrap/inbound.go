@@ -1123,7 +1123,7 @@ func (p inboundRoutes) RegisterHTTP(r *httpapi.Routes) {
 		return httpapi.Op{Path: path, Context: "platform", Calls: calls, Summary: summary, Action: "org:" + ActionManageInboundConnections, Named: true}
 	}
 	httpapi.Command(r, orgKinds, conn("/v1/inbound-connections", "CreateInboundConnection",
-		"Open a carrier's inbound connection (DCSA_TNT or AIR_STATUS): its id and key, shown this once; org:ManageInboundConnections by name"), p.in.CreateConnection)
+		"Open a carrier's inbound connection (DCSA_TNT, AIR_STATUS or DCSA_BOOKING): its id and key, shown this once; org:ManageInboundConnections by name"), p.in.CreateConnection)
 	httpapi.Command(r, orgKinds, conn("/v1/inbound-connections/{connection_id}/stop", "StopInboundConnection",
 		"Stop a connection: its messages are refused"), p.in.StopConnection)
 	httpapi.Command(r, orgKinds, conn("/v1/inbound-connections/{connection_id}/start", "StartInboundConnection",

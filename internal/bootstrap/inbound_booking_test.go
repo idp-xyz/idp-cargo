@@ -71,7 +71,10 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 		"BK-1": {BookingID: "BK-1", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusRequested, Revision: 2, Request: request},
 		"BK-2": {BookingID: "BK-2", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusAcknowledged, Revision: 3, Request: request},
 		"BK-3": {BookingID: "BK-3", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusConfirmed, Revision: 4, Request: request,
-			Capacity: bookapi.CapacityVersion{Version: 1}},
+			Capacity: bookapi.CapacityVersion{Version: 1, Lines: []bookapi.CapacityLineView{{Line: 1, CarrierReference: "LINU-3",
+				Capacity: bookapi.Capacity{Equipment: []bookapi.Equipment{{SizeType: "22G1", Count: 2}, {SizeType: "45G1", Count: 1}}},
+				Legs: []bookapi.CapacityLeg{{Loading: bookapi.ResolvedLocation{Code: unlocode("CNSHA")}, Discharge: bookapi.ResolvedLocation{Code: unlocode("DEHAM")},
+					Vessel: "EVER GIVEN", Voyage: "0123W", ETD: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)}}}}}},
 		"BK-9": {BookingID: "BK-9", CarrierPartyID: "line-2", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusRequested, Revision: 2, Request: request},
 	}, refs: map[string]string{"CARRIER_REQUEST_ACK/REQ-2": "BK-2", "BOOKING_NUMBER/LINU-3": "BK-3"}}
 	in := &Inbound{BOOK: f, Now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) }}
@@ -148,7 +151,8 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 		t.Fatalf("the confirmed leg: %+v", leg)
 	}
 
-	// a refusal of BOOK's waits with what the carrier confirmed; a confirmation of a booking confirmed already waits
+	// a refusal of BOOK's waits with what the carrier confirmed; the same confirmation of a booking confirmed already is
+	// recorded only, another waits as the carrier's change (the review's M1)
 	f.refuse, f.commands = errors.New("book: invalid capacity: line 1 runs from CNSHA to DEHAM, the request from CNSHA to NLRTM"), nil
 	items, _ = parseInbound(FormatDCSABooking, []byte(confirmed("LINU-2", two, vgm, "2026-12-30T18:00:00+08:00")))
 	got = in.convert(context.Background(), "T1", line1, "M-2", strings.Repeat("d", 64), "STORE-2", time.Now(), 1, items, nil)
@@ -160,7 +164,49 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 	items, _ = parseInbound(FormatDCSABooking, []byte(strings.Replace(confirmed("LINU-3", two, vgm, "2026-12-30T18:00:00+08:00"), `"value":"BK-2"`, `"value":"BK-3"`, 1)))
 	got = in.convert(context.Background(), "T1", line1, "M-3", strings.Repeat("e", 64), "STORE-3", time.Now(), 1, items, nil)
 	if got[0].Outcome != InboundRecorded || len(f.commands) != 0 {
-		t.Fatalf("a confirmation of a confirmed booking: %+v %v", got[0], f.commands)
+		t.Fatalf("the same confirmation of a confirmed booking: %+v %v", got[0], f.commands)
+	}
+	rolled := strings.Replace(strings.Replace(confirmed("LINU-3", two, vgm, "2027-01-06T18:00:00+08:00"), `"value":"BK-2"`, `"value":"BK-3"`, 1), "EVER GIVEN", "EVER GLORY", 1)
+	items, _ = parseInbound(FormatDCSABooking, []byte(rolled))
+	got = in.convert(context.Background(), "T1", line1, "M-4", strings.Repeat("f", 64), "STORE-4", time.Now(), 1, items, nil)
+	if got[0].Outcome != InboundToDo || !strings.Contains(got[0].Reason, "the carrier's confirmation differs (leg 1") || !strings.Contains(got[0].Reason, "carrier-change") ||
+		len(f.commands) != 0 {
+		t.Fatalf("a rolled confirmation of a confirmed booking: %+v %v", got[0], f.commands)
+	}
+
+	// the review's M2: a first confirmation on another vessel, voyage or date than the request named waits
+	asked := f.bookings["BK-2"]
+	asked.Request.Legs = []bookapi.ResolvedLeg{{Loading: bookapi.ResolvedLocation{Code: unlocode("CNSHA")}, Discharge: bookapi.ResolvedLocation{Code: unlocode("DEHAM")},
+		Vessel: "EVER GIVEN", Voyage: "0123W", DepartureDate: "2026-12-30"}}
+	f.bookings["BK-2"] = asked
+	for body, want := range map[string]string{
+		strings.Replace(confirmed("LINU-2", two, vgm, "2026-12-30T18:00:00+08:00"), "EVER GIVEN", "EVER GLORY", 1): "on EVER GLORY, the request named EVER GIVEN",
+		strings.Replace(confirmed("LINU-2", two, vgm, "2026-12-30T18:00:00+08:00"), "0123W", "0130W", 1):           "on voyage 0130W, the request named 0123W",
+		confirmed("LINU-2", two, vgm, "2026-12-31T01:00:00+08:00"):                                                 "departs 2026-12-31, the request asked 2026-12-30",
+	} {
+		items, _ = parseInbound(FormatDCSABooking, []byte(body))
+		got = in.convert(context.Background(), "T1", line1, "M-5", strings.Repeat("a", 64), "STORE-5", time.Now(), 1, items, nil)
+		if got[0].Outcome != InboundToDo || !strings.Contains(got[0].Reason, want) {
+			t.Errorf("a confirmation other than asked: %+v, want %q", got[0], want)
+		}
+	}
+	items, _ = parseInbound(FormatDCSABooking, []byte(confirmed("LINU-2", two, vgm, "2026-12-30T18:00:00+08:00")))
+	if got = in.convert(context.Background(), "T1", line1, "M-6", strings.Repeat("b", 64), "STORE-6", time.Now(), 1, items, nil); got[0].Outcome != InboundApplied {
+		t.Fatalf("the confirmation as asked: %+v", got[0])
+	}
+
+	// the review's L1, L2, L3: a lower-case reference found; a request reference past 35 characters left off; an FF of
+	// another carrier's booking does not end the search
+	f.commands = nil
+	f.refs["CARRIER_REQUEST_ACK/REQ-7"] = "BK-1"
+	b1 := f.bookings["BK-1"]
+	b1.Status = bookapi.StatusRequested
+	f.bookings["BK-1"] = b1
+	items, _ = parseInbound(FormatDCSABooking, []byte(`[{"bookingStatus":"RECEIVED","carrierBookingRequestReference":"req-7"},
+	  {"bookingStatus":"RECEIVED","carrierBookingRequestReference":"`+strings.Repeat("R", 40)+`","booking":{"references":[{"type":"FF","value":"BK-9"},{"type":"FF","value":"BK-1"}]}}]`))
+	got = in.convert(context.Background(), "T1", line1, "M-7", strings.Repeat("c", 64), "STORE-7", time.Now(), 1, items, nil)
+	if got[0].Outcome != InboundApplied || got[1].Outcome != InboundApplied || len(f.commands) != 2 || strings.Contains(f.commands[1], "RRRR") {
+		t.Fatalf("lower case, a long reference, another carrier's FF first: %+v %v", got, f.commands)
 	}
 	if z := offsetZone(time.Date(2026, 1, 1, 0, 0, 0, 0, time.FixedZone("IST", 5*3600+1800))); z != "" {
 		t.Fatalf("a half-hour offset: %q", z)

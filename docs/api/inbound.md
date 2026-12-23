@@ -85,7 +85,9 @@ The field names Cargo reads are DCSA Booking 2.0's as Cargo knows them. They cou
   - every cut-off one BOOK knows (`DCO` documents, `VCO` VGM, `FCO` full container, `EFC` receiving commences), at a whole-hour offset. The offset is kept as the zone `Etc/GMT∓N`.
   - BOOK then checks the legs against the request's ports, as for a confirmation entered by hand.
   - Anything else waits as a to-do that says what the carrier confirmed, to be recorded by hand (`POST /v1/bookings/{booking_id}/confirmation`).
+- **The request's vessel, voyage and date:** a first `CONFIRMED` waits when a leg's vessel, voyage or departure date (the date at the port of loading, from the departure's own offset) is not what the request named for that leg. Legs are matched by their order.
 - **Already done:** a reply the booking has had already (for example a second `RECEIVED`) is recorded only.
+- **A confirmation of a booking that holds capacity** is recorded only when it matches the capacity in force: the booking number, the equipment, and each leg's vessel, voyage and departure. Otherwise it waits, to be recorded by hand as the carrier's change (`POST /v1/bookings/{booking_id}/carrier-change`). A change of port alone is not seen: BOOK keeps ports in its edition's codes, which may be another alias of the carrier's.
 - **`PENDING_UPDATE`, `PENDING_AMENDMENT`:** the carrier asks for more; they wait as a to-do with its feedbacks.
 - **`CANCELLED`:** waits, to be recorded by hand as the cancellation's confirmation or the carrier's decline.
 - **`UPDATE_RECEIVED`, `COMPLETED`:** recorded only.

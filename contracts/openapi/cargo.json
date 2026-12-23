@@ -39101,7 +39101,7 @@
             "description": "a problem"
           }
         },
-        "summary": "Open a carrier's inbound connection (DCSA_TNT or AIR_STATUS): its id and key, shown this once; org:ManageInboundConnections by name",
+        "summary": "Open a carrier's inbound connection (DCSA_TNT, AIR_STATUS or DCSA_BOOKING): its id and key, shown this once; org:ManageInboundConnections by name",
         "tags": [
           "platform"
         ],

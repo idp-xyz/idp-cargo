@@ -75,15 +75,17 @@ func (w *Walk) personalData() {
 }
 
 // bookingReply: a carrier's booking replies through its DCSA_BOOKING connection (四 1): RECEIVED records the
-// acknowledgement, a CONFIRMED that lines up with the request records the confirmation, one that does not waits on the
-// to-do list with what the carrier confirmed, and a REJECTED records the rejection.
+// acknowledgement, a CONFIRMED that lines up with the request records the confirmation, the same again is recorded only,
+// a DECLINED records the carrier's decline, a CONFIRMED that does not line up waits on the to-do list with what the
+// carrier confirmed, and a REJECTED records the rejection.
 func (w *Walk) bookingReply() {
 	w.orgOf(map[string]string{"line-1": "CARRIER"})
 	admin, ops := w.as("ada", "admin"), w.as("otto", "ops")
 	departs := w.At.Add(78 * time.Hour)
+	cst := time.FixedZone("CST", 8*3600) // the port of loading's time: the request's departure date is its date there
 	for _, id := range []string{"BK-R1", "BK-R2"} {
 		w.post(ops, "/v1/bookings", "", M{"booking_id": id, "kind": "SEA_LCL_CONSOL_EQUIPMENT", "legal_entity_id": "LE", "carrier_party_id": "line-1",
-			"consolidation_id": "C-" + id, "request": M{"legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"), "departure_date": departs.Format(time.DateOnly)}},
+			"consolidation_id": "C-" + id, "request": M{"legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"), "departure_date": departs.In(cst).Format(time.DateOnly)}},
 				"capacity": M{"equipment": []M{{"size_type": "22G1", "count": 2}}}, "forwarder_reference": id}, "occurred_at": w.hours(1)})
 		w.post(ops, "/v1/bookings/"+id+"/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": w.mail("booking "+id, 1), "occurred_at": w.hours(1)})
 	}
@@ -97,7 +99,6 @@ func (w *Walk) bookingReply() {
 		return w.inbound(conn, key, w.Keys+id, body, "")
 	}
 	confirmed := func(booking, number string, units int) M {
-		cst := time.FixedZone("CST", 8*3600)
 		return M{"bookingStatus": "CONFIRMED", "carrierBookingReference": number, "booking": M{"references": []M{{"type": "FF", "value": booking}},
 			"confirmedEquipments": []M{{"ISOEquipmentCode": "22G1", "units": units}},
 			"transportPlan": []M{{"transportPlanStage": "MNC", "transportPlanStageSequenceNumber": 1, "modeOfTransport": "VESSEL",
@@ -121,6 +122,13 @@ func (w *Walk) bookingReply() {
 	}
 	w.check("十 四 1：对得上的确认直接记，订舱号记下", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" && dig(booking, "status") == "CONFIRMED" && numbered,
 		"%d %s %v", status, outcomesOf(rc), dig(booking, "status"))
+
+	w.say("同一个确认再来一次：只记下；船公司随后取消了 BK-R1（DECLINED）：记成承运人取消")
+	status, rc = send("BR-2b", confirmed("BK-R1", "LINU-R1", 2))
+	w.check("十 四 1：订舱已有的确认再来只记下", status == http.StatusOK && outcomesOf(rc) == "DONE:RECORDED", "%d %s", status, outcomesOf(rc))
+	status, rc = send("BR-2c", M{"bookingStatus": "DECLINED", "carrierBookingReference": "linu-r1", "reason": "vessel omitted"})
+	w.check("十 四 1：DECLINED 按订舱号（大小写不论）找到订舱，记成承运人取消", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" &&
+		dig(w.get(ops, "/v1/bookings/BK-R1"), "status") == "DECLINED_BY_CARRIER", "%d %s", status, outcomesOf(rc))
 
 	w.say("船公司确认 BK-R2 却只给一个 22G1：对不上，进待办，写明报文里确认的是什么")
 	status, rc = send("BR-3", confirmed("BK-R2", "LINU-R2", 1))

@@ -282,13 +282,71 @@ func sameEquipment(a, b []bookapi.Equipment) bool {
 	return true
 }
 
+// otherThanAsked says where the confirmed legs are not what the request asked: a vessel, a voyage or a departure date the
+// request named, leg by leg in order (the review's M2). Legs are matched by their place, not their ports' codes: BOOK
+// keeps the request's ports in its location edition's codes, which may be another alias of the carrier's (CNSHA, CNSHG);
+// the ports themselves BOOK checks when it records the confirmation.
+func (r *bookingReply) otherThanAsked(asked []bookapi.ResolvedLeg) []string {
+	var why []string
+	for i, a := range asked {
+		if i >= len(r.Legs) {
+			if a.Vessel != "" || a.Voyage != "" || a.DepartureDate != "" {
+				why = append(why, fmt.Sprintf("no confirmed leg %d, whose vessel, voyage or date the request named", i+1))
+			}
+			continue
+		}
+		l := r.Legs[i]
+		switch {
+		case a.Vessel != "" && !strings.EqualFold(strings.TrimSpace(a.Vessel), l.Vessel):
+			why = append(why, fmt.Sprintf("the leg from %s on %s, the request named %s", a.Loading.Code.Code, l.Vessel, a.Vessel))
+		case a.Voyage != "" && !strings.EqualFold(strings.TrimSpace(a.Voyage), l.Voyage):
+			why = append(why, fmt.Sprintf("the leg from %s on voyage %s, the request named %s", a.Loading.Code.Code, l.Voyage, a.Voyage))
+		case a.DepartureDate != "" && l.ETD.Format(time.DateOnly) != a.DepartureDate: // the ETD's date at its own offset, the port's
+			why = append(why, fmt.Sprintf("the leg from %s departs %s, the request asked %s", a.Loading.Code.Code, l.ETD.Format(time.DateOnly), a.DepartureDate))
+		}
+	}
+	return why
+}
+
+// differsFrom says how a confirmation differs from the capacity in force; "" when it is the same: one line, the same
+// booking number, equipment, and legs (their number, vessel, voyage, departure). The ports are not compared by code (BOOK
+// keeps its edition's codes, which may be another alias of the carrier's): a change of port alone is taken for the same
+// confirmation (a known limit, in the guide).
+func (r *bookingReply) differsFrom(b bookapi.CarrierBooking) string {
+	lines := b.Capacity.Lines
+	switch {
+	case len(lines) != 1:
+		return fmt.Sprintf("the capacity in force has %d lines", len(lines))
+	case !strings.EqualFold(r.BookingNumber, lines[0].CarrierReference) && !slices.ContainsFunc(b.References, func(ref bookapi.StatedReference) bool {
+		return ref.Type == bookapi.ReferenceBookingNumber && strings.EqualFold(ref.Value, r.BookingNumber)
+	}):
+		return "another booking number"
+	case !r.EquipmentGiven || !sameEquipment(r.Equipment, lines[0].Capacity.Equipment):
+		return "other equipment"
+	case len(r.Unusable) > 0:
+		return strings.Join(r.Unusable, "; ")
+	case len(r.Legs) != len(lines[0].Legs):
+		return fmt.Sprintf("%d legs against %d", len(r.Legs), len(lines[0].Legs))
+	}
+	for i, l := range r.Legs {
+		h := lines[0].Legs[i]
+		if !strings.EqualFold(l.Vessel, h.Vessel) || !strings.EqualFold(l.Voyage, h.Voyage) || !l.ETD.Equal(h.ETD) {
+			return fmt.Sprintf("leg %d: %s-%s %s %s ETD %s, in force %s-%s %s %s ETD %s", i+1, l.Loading.Code, l.Discharge.Code, l.Vessel, l.Voyage,
+				l.ETD.Format(time.RFC3339), h.Loading.Code.Code, h.Discharge.Code.Code, h.Vessel, h.Voyage, h.ETD.Format(time.RFC3339))
+		}
+	}
+	return ""
+}
+
 // bookingOf finds the booking a reply answers among the connection carrier's own; why when none.
 func (in *Inbound) bookingOf(ctx context.Context, tenant, carrier string, r *bookingReply) (bookapi.CarrierBooking, string, error) {
 	for _, ref := range []struct{ kind, value string }{{bookapi.ReferenceBookingNumber, r.BookingNumber}, {bookapi.ReferenceRequestAck, r.RequestRef}} {
 		if ref.value == "" {
 			continue
 		}
-		b, err := in.BOOK.FindBookingByCarrierReference(ctx, bookapi.FindBookingByCarrierReference{TenantID: tenant, CarrierPartyID: carrier, Type: ref.kind, Value: ref.value})
+		// BOOK keeps references in capitals (the review's L1)
+		b, err := in.BOOK.FindBookingByCarrierReference(ctx, bookapi.FindBookingByCarrierReference{TenantID: tenant, CarrierPartyID: carrier, Type: ref.kind,
+			Value: strings.ToUpper(ref.value)})
 		switch {
 		case err == nil && b.CarrierPartyID == carrier:
 			return b, "", nil
@@ -296,6 +354,7 @@ func (in *Inbound) bookingOf(ctx context.Context, tenant, carrier string, r *boo
 			return bookapi.CarrierBooking{}, "", err
 		}
 	}
+	other := ""
 	for _, id := range r.Forwarder {
 		b, err := in.BOOK.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: tenant, BookingID: id})
 		switch {
@@ -303,10 +362,14 @@ func (in *Inbound) bookingOf(ctx context.Context, tenant, carrier string, r *boo
 			continue
 		case err != nil:
 			return bookapi.CarrierBooking{}, "", err
-		case b.CarrierPartyID != carrier:
-			return bookapi.CarrierBooking{}, fmt.Sprintf("booking %s is carrier %s's, not this connection's carrier %s", id, b.CarrierPartyID, carrier), nil
+		case b.CarrierPartyID != carrier: // another forwarder's reference may follow (the review's L3)
+			other = cmp.Or(other, fmt.Sprintf("booking %s is carrier %s's, not this connection's carrier %s", id, b.CarrierPartyID, carrier))
+			continue
 		}
 		return b, "", nil
+	}
+	if other != "" {
+		return bookapi.CarrierBooking{}, other, nil
 	}
 	return bookapi.CarrierBooking{}, fmt.Sprintf("BOOK has no booking of carrier %s under booking number %q, request reference %q or forwarder's reference %q",
 		carrier, r.BookingNumber, r.RequestRef, strings.Join(r.Forwarder, ",")), nil
@@ -329,8 +392,7 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 	target = "BOOK booking " + b.BookingID
 	answer := bookapi.Answer{Channel: bookapi.ChannelCarrierPortal, Evidence: evidence, CarrierTime: r.CarrierTime}
 	reason = cmp.Or(r.Reason, "the carrier gave no reason (DCSA "+r.Status+")")
-	already := map[string]string{"RECEIVED": bookapi.StatusAcknowledged, "REJECTED": bookapi.StatusRejected, "DECLINED": bookapi.StatusDeclinedByCarrier,
-		"CONFIRMED": bookapi.StatusConfirmed}[r.Status]
+	already := map[string]string{"RECEIVED": bookapi.StatusAcknowledged, "REJECTED": bookapi.StatusRejected, "DECLINED": bookapi.StatusDeclinedByCarrier}[r.Status]
 	if b.Status == already || r.Status == "RECEIVED" && b.Status != bookapi.StatusRequested && b.Status != bookapi.StatusDraft {
 		return InboundRecorded, "", fmt.Sprintf("booking %s is %s already: the carrier's %s is recorded only", b.BookingID, b.Status, r.Status)
 	}
@@ -343,7 +405,7 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 	}
 	switch r.Status {
 	case "RECEIVED":
-		if r.RequestRef != "" {
+		if r.RequestRef != "" && len(r.RequestRef) <= 35 { // BOOK's reference is 35 characters at most (the review's L2)
 			answer.References = []bookapi.CarrierReference{{Type: bookapi.ReferenceRequestAck, Value: r.RequestRef}}
 		}
 		_, err = in.BOOK.RecordCarrierAcknowledgement(ctx, bookapi.RecordCarrierAcknowledgement{CommandID: command, TenantID: tenant, ActorID: actor,
@@ -357,10 +419,17 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 		_, err = in.BOOK.RecordCarrierDecline(ctx, bookapi.RecordCarrierDecline{CommandID: command, TenantID: tenant, ActorID: actor,
 			BookingID: b.BookingID, ExpectedRevision: b.Revision, Answer: answer, OccurredAt: now})
 	case "CONFIRMED":
+		if b.Capacity.Version > 0 {
+			// the booking holds capacity: the same confirmation again is recorded only; another is the carrier's change, for a
+			// person to record (the review's M1)
+			if differs := r.differsFrom(b); differs != "" {
+				return InboundToDo, "", cut(fmt.Sprintf("booking %s holds capacity version %d, and the carrier's confirmation differs (%s): %s; record the "+
+					"carrier's change by hand (POST /v1/bookings/%s/carrier-change)", b.BookingID, b.Capacity.Version, differs, r.confirmed(), b.BookingID), 990)
+			}
+			return InboundRecorded, "", fmt.Sprintf("booking %s holds this confirmation already (capacity version %d): recorded only", b.BookingID, b.Capacity.Version)
+		}
 		var lineUp []string
 		switch {
-		case b.Capacity.Version > 0:
-			lineUp = append(lineUp, fmt.Sprintf("booking %s holds capacity version %d already: a confirmation with other details is the carrier's change", b.BookingID, b.Capacity.Version))
 		case b.Kind != bookapi.KindSeaLCLConsolEquipment:
 			lineUp = append(lineUp, fmt.Sprintf("booking %s is a %s booking, not a container booking", b.BookingID, b.Kind))
 		}
@@ -370,6 +439,7 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 		if !r.EquipmentGiven || !sameEquipment(r.Equipment, b.Request.Capacity.Equipment) {
 			lineUp = append(lineUp, "the equipment confirmed is not the equipment asked for")
 		}
+		lineUp = append(lineUp, r.otherThanAsked(b.Request.Legs)...) // the review's M2
 		lineUp = append(lineUp, r.Unusable...)
 		if len(lineUp) > 0 {
 			return InboundToDo, "", cut(strings.Join(lineUp, "; ")+"; "+r.confirmed()+"; record the confirmation by hand (POST /v1/bookings/"+b.BookingID+"/confirmation)", 990)
