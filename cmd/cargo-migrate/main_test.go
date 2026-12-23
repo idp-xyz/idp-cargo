@@ -71,7 +71,7 @@ func TestRepositoryManifestLoads(t *testing.T) {
 			t.Fatalf("ledger id %q of %q", m.Ledger, m.ID)
 		}
 	}
-	want := []string{"000001_ref_locations", "000002_ref_locations_s1_subset", "000003_ref_equipment", "000004_ref_equipment_s1", "000005_ref_uld_types", "000006_ref_measure_rules", "000001_org_identity", "000002_org_roles", "000003_org_merge", "000004_org_audit_reference",
+	want := []string{"000001_ref_locations", "000002_ref_locations_s1_subset", "000003_ref_equipment", "000004_ref_equipment_s1", "000005_ref_uld_types", "000006_ref_measure_rules", "000007_ref_equipment_s3", "000001_org_identity", "000002_org_roles", "000003_org_merge", "000004_org_audit_reference",
 		"000005_org_tenant_rls", "000006_org_receipt_revision", "000007_org_party_address_book", "000008_org_party_identifiers", "000009_org_contact_consent_access", "000010_org_carrier_codes", "000011_org_contact_transfer_register", "000012_org_onboarding", "000013_org_carrier_uld_specs", "000014_org_transfer_outcomes", "000015_org_transfer_purge", "000001_rate_quotes", "000002_rate_quote_v03", "000003_rate_service_level_list", "000004_rate_cards", "000005_rate_pricing_basis", "000006_rate_quote_lines", "000007_rate_agreements", "000001_com_orders",
 		"000002_com_obligation_lifecycle", "000003_com_reservation_per_shipment", "000004_com_order_correction_policy_terms", "000005_com_order_status_derived", "000006_com_order_parties", "000007_com_order_closure_contact_retention", "000008_com_contact_consent_access", "000009_com_order_party_lock", "000010_com_agreement_orders", "000011_com_container_mode", "000012_com_order_export_customs",
 		"000001_ful_shipments", "000002_ful_shipment_parts", "000003_ful_location_resolution", "000004_ful_consol_attachment", "000005_ful_load_evidence",

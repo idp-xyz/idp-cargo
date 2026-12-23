@@ -51,7 +51,7 @@ func TestLoadUnitsAgainstTheReferenceData(t *testing.T) {
 	if r, err := plan("plan-22", 2, "22G1"); err != nil || r.ItemNo != 2 {
 		t.Fatalf("22G1: %+v, %v", r, err)
 	}
-	for _, code := range []string{"22R1", "40HC"} {
+	for _, code := range []string{"22P1", "40HC"} { // 22R1 is a size-type since EQUIPMENT-2026-12-S3 (V2.169)
 		if _, err := plan("plan-"+code, 3, code); !errors.Is(err, phyapi.ErrRejected) {
 			t.Fatalf("%s: %v", code, err)
 		}
@@ -61,7 +61,7 @@ func TestLoadUnitsAgainstTheReferenceData(t *testing.T) {
 		t.Fatalf("consolidation: %+v, %v", c, err)
 	}
 	if u := c.LoadUnits[0]; u.TypeCode != "45G1" || u.TEUTenths != 20 || u.MaxGrossKg != 30480 || u.TareKg != 3900 || u.CapacityCM3 != 76300000 ||
-		u.EquipmentEdition != "EQUIPMENT-2026-12-S2" || u.Status != phyapi.UnitStatusPlanned {
+		u.EquipmentEdition != "EQUIPMENT-2026-12-S3" || u.Status != phyapi.UnitStatusPlanned {
 		t.Fatalf("45G1 unit: %+v", u)
 	}
 	if u := c.LoadUnits[1]; u.TypeCode != "22G1" || u.TEUTenths != 10 || u.TareKg != 2250 {

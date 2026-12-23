@@ -39,15 +39,20 @@ func directory(t *testing.T) (Directory, *pgxpool.Pool) {
 	return d, pool
 }
 
-// Backlog PB8: S1's container size-types (migration ref/000004), carried unchanged into the current edition
-// EQUIPMENT-2026-12-S2 (ref/000005, V2.118).
+// Backlog PB8: S1's container size-types (migration ref/000004), carried unchanged into EQUIPMENT-2026-12-S2
+// (ref/000005, V2.118) and the current edition EQUIPMENT-2026-12-S3 (ref/000007, V2.169), which adds reefers and open
+// tops (验收标准_阶段9 四 2).
 func TestResolveContainerTypesOfTheCurrentEdition(t *testing.T) {
 	d, pool := directory(t)
 	ctx := context.Background()
 	for code, want := range map[string]api.ContainerType{
-		"22G1": {Code: "22G1", TEUTenths: 10, MaxGrossKg: 30480, TareKg: 2250, CapacityCM3: 33200000, Edition: "EQUIPMENT-2026-12-S2"},
-		"42G1": {Code: "42G1", TEUTenths: 20, MaxGrossKg: 30480, TareKg: 3750, CapacityCM3: 67700000, Edition: "EQUIPMENT-2026-12-S2"},
-		"45G1": {Code: "45G1", TEUTenths: 20, MaxGrossKg: 30480, TareKg: 3900, CapacityCM3: 76300000, Edition: "EQUIPMENT-2026-12-S2"},
+		"22G1": {Code: "22G1", TEUTenths: 10, MaxGrossKg: 30480, TareKg: 2250, CapacityCM3: 33200000, Edition: "EQUIPMENT-2026-12-S3"},
+		"42G1": {Code: "42G1", TEUTenths: 20, MaxGrossKg: 30480, TareKg: 3750, CapacityCM3: 67700000, Edition: "EQUIPMENT-2026-12-S3"},
+		"45G1": {Code: "45G1", TEUTenths: 20, MaxGrossKg: 30480, TareKg: 3900, CapacityCM3: 76300000, Edition: "EQUIPMENT-2026-12-S3"},
+		"22R1": {Code: "22R1", TEUTenths: 10, MaxGrossKg: 30480, TareKg: 3010, CapacityCM3: 28600000, Edition: "EQUIPMENT-2026-12-S3"},
+		"45R1": {Code: "45R1", TEUTenths: 20, MaxGrossKg: 34000, TareKg: 4740, CapacityCM3: 68000000, Edition: "EQUIPMENT-2026-12-S3"},
+		"22U1": {Code: "22U1", TEUTenths: 10, MaxGrossKg: 30480, TareKg: 2350, CapacityCM3: 32500000, Edition: "EQUIPMENT-2026-12-S3"},
+		"42U1": {Code: "42U1", TEUTenths: 20, MaxGrossKg: 30480, TareKg: 3850, CapacityCM3: 66400000, Edition: "EQUIPMENT-2026-12-S3"},
 	} {
 		got, err := d.ResolveContainerType(ctx, code)
 		if err != nil || got.Description == "" {
@@ -58,7 +63,7 @@ func TestResolveContainerTypesOfTheCurrentEdition(t *testing.T) {
 			t.Errorf("%s = %+v, want %+v", code, got, want)
 		}
 	}
-	for _, code := range []string{"22R1", "40HC", "22g1", "", "22G1 "} {
+	for _, code := range []string{"22P1", "L5G1", "40HC", "22g1", "", "22G1 "} {
 		if got, err := d.ResolveContainerType(ctx, code); !errors.Is(err, api.ErrUnknownEquipment) {
 			t.Errorf("%q = %+v, %v; want ErrUnknownEquipment", code, got, err)
 		}
@@ -71,13 +76,13 @@ func TestResolveContainerTypesOfTheCurrentEdition(t *testing.T) {
 	}
 }
 
-// The ULD types of EQUIPMENT-2026-12-S2 (V2.118): each figure with its scope, its source and whether it is verified,
+// The ULD types of EQUIPMENT-2026-12-S2 (V2.118), carried whole into S3 (V2.169): each figure with its scope, its source and whether it is verified,
 // one source's own value; a type no source gives figures for (AKH) has none.
 func TestResolveULDTypesOfTheCurrentEdition(t *testing.T) {
 	d, _ := directory(t)
 	ctx := context.Background()
 	pmc, err := d.ResolveULDType(ctx, "PMC")
-	if err != nil || pmc.Category != api.ULDPallet || pmc.Edition != "EQUIPMENT-2026-12-S2" || len(pmc.Sources) != 2 {
+	if err != nil || pmc.Category != api.ULDPallet || pmc.Edition != "EQUIPMENT-2026-12-S3" || len(pmc.Sources) != 2 {
 		t.Fatalf("PMC: %+v %v", pmc, err)
 	}
 	for _, c := range []struct {

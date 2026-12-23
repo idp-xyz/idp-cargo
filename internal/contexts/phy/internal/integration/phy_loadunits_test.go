@@ -23,7 +23,7 @@ import (
 	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
 )
 
-const equipmentCurrent = "EQUIPMENT-2026-12-S2" // the current edition since V2.118; its container size-types are S1's
+const equipmentCurrent = "EQUIPMENT-2026-12-S3" // the current edition since V2.169: S2's (V2.118) and four size-types more
 
 // equipmentStub answers the size-types of edition S1 as migrations/ref/000004 loads them, which the database checks
 // a planned unit against; "22T0" answers 22G1 with a wrong tare. The real reference data is exercised by the

@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -71,20 +70,9 @@ var (
 	editionForm    = regexp.MustCompile(`^[A-Z0-9][A-Z0-9._-]{0,63}$`)
 )
 
-// ValidMAWB reports whether a MAWB number has the form PPP-SSSSSSSS with the eighth serial digit the remainder of
-// the first seven divided by seven.
-func ValidMAWB(s string) bool {
-	if len(s) != 12 || s[3] != '-' || !prefixForm.MatchString(s[:3]) {
-		return false
-	}
-	for i := 4; i < 12; i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	serial, _ := strconv.Atoi(s[4:11])
-	return int(s[11]-'0') == serial%7
-}
+// ValidMAWB reports whether a MAWB number has the form PPP-SSSSSSSS with the modulus 7 check digit
+// (kernel.ValidMAWB, V2.169).
+func ValidMAWB(s string) bool { return kernel.ValidMAWB(s) }
 
 // ValidHAWB reports whether a HAWB number has one to twelve capital letters and digits.
 func ValidHAWB(s string) bool { return hawbForm.MatchString(s) }
