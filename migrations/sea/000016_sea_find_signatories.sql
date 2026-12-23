@@ -38,9 +38,34 @@ CREATE FUNCTION cargo_sea.found_vgm_signatories(search uuid) RETURNS TABLE (foun
 $fn$;
 REVOKE ALL ON FUNCTION cargo_sea.found_vgm_signatories(uuid) FROM PUBLIC;
 
--- The application reads the log (who read which signature) but never the entries its own transaction wrote, so that a
--- search cannot be answered by selecting them and rolled back (the review's recheck of M1): only the functions, run as
--- the table's owner, see them. Entries from before 000009 carry no transaction and are always seen.
-CREATE POLICY vgm_signatory_access_committed ON cargo_sea.vgm_signatory_access AS RESTRICTIVE FOR SELECT
-  USING (written_xact IS NULL OR written_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
-    OR current_user = (SELECT t.tableowner FROM pg_catalog.pg_tables t WHERE t.schemaname = 'cargo_sea' AND t.tablename = 'vgm_signatory_access'));
+-- The application no longer reads the log nor deletes from it but through these functions (the review's second recheck
+-- of M1: with SELECT on the table, EXPLAIN ANALYZE counted the entries its own transaction wrote): the log of a
+-- signature's reads, without the entries the caller's own transaction wrote, so that a search cannot be answered from
+-- them and rolled back; and the purge of the entries three years old. The grants revoke SELECT and DELETE on the table.
+CREATE FUNCTION cargo_sea.list_vgm_signatory_access(visit text, version integer)
+  RETURNS TABLE (access_id uuid, actor_id text, purpose text, recorded_at timestamptz)
+  LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, cargo_sea AS $fn$
+  SELECT a.access_id, a.actor_id, a.purpose, a.recorded_at FROM cargo_sea.vgm_signatory_access a
+    WHERE a.tenant_id = current_setting('app.tenant_id', true) AND a.visit_id = list_vgm_signatory_access.visit
+      AND a.version = list_vgm_signatory_access.version
+      AND (a.written_xact IS NULL OR a.written_xact IS DISTINCT FROM pg_current_xact_id_if_assigned())
+    ORDER BY a.recorded_at DESC, a.access_id
+$fn$;
+REVOKE ALL ON FUNCTION cargo_sea.list_vgm_signatory_access(text, integer) FROM PUBLIC;
+
+CREATE FUNCTION cargo_sea.purge_vgm_signatory_access(most integer) RETURNS integer
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, cargo_sea AS $fn$
+DECLARE
+  tenant text := current_setting('app.tenant_id', true);
+  n integer;
+BEGIN
+  IF tenant IS NULL OR btrim(tenant) = '' OR most IS NULL OR most NOT BETWEEN 1 AND 500 THEN
+    RAISE EXCEPTION 'cargo_sea: the reads of signatories are purged for a tenant, 1 to 500 at a time'
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'vgm_signatory_access_purge';
+  END IF;
+  DELETE FROM cargo_sea.vgm_signatory_access WHERE tenant_id = tenant AND access_id IN (SELECT a.access_id FROM cargo_sea.vgm_signatory_access a
+    WHERE a.tenant_id = tenant AND a.recorded_at < now() - interval '3 years' ORDER BY a.recorded_at LIMIT most);
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $fn$;
+REVOKE ALL ON FUNCTION cargo_sea.purge_vgm_signatory_access(integer) FROM PUBLIC;

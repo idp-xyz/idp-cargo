@@ -437,14 +437,16 @@ func (s VisitStore) Signatory(ctx context.Context, access string) (string, bool,
 	return *name, true, nil
 }
 
-// SignatoryAccess lists the logged reads of one assertion, newest first. The log holds no name.
+// SignatoryAccess lists the logged reads of one assertion, newest first, in the transaction's tenant, without the entries
+// the transaction itself wrote (cargo_sea.list_vgm_signatory_access). The log holds no name.
 func (s VisitStore) SignatoryAccess(ctx context.Context, tenant sea.TenantID, id sea.VisitID, version int) ([]app.SignatoryAccess, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := q.Query(ctx, `SELECT access_id::text, actor_id, purpose, recorded_at FROM cargo_sea.vgm_signatory_access
-      WHERE tenant_id=$1 AND visit_id=$2 AND version=$3 ORDER BY recorded_at DESC, access_id`, string(tenant), string(id), version)
+	// through the function (V2.172 五之一): the application has no SELECT on the log; tenant is the transaction's
+	_ = tenant
+	rows, err := q.Query(ctx, `SELECT access_id::text, actor_id, purpose, recorded_at FROM cargo_sea.list_vgm_signatory_access($1, $2)`, string(id), version)
 	if err != nil {
 		return nil, err
 	}

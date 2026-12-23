@@ -39,22 +39,42 @@ func TestASearchOfSignatoriesAnswersOnlyFromACommittedLog(t *testing.T) {
 			t.Fatalf("searched and answered in one transaction (ending %v): %v signatures, %v", end, n, err)
 		}
 	}
-	// nor by selecting the log's entries the transaction wrote (the recheck of M1)
+	// nor from the log: the application may not select it (nor EXPLAIN a select of it), and the log's list leaves out the
+	// entries the transaction wrote (the rechecks of M1)
+	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		var n int
+		return e.QueryRow(ctx, `SELECT count(*) FROM cargo_sea.vgm_signatory_access`).Scan(&n)
+	}); sqlState(err) != "42501" {
+		t.Fatalf("the application selects the log: %v (state %s), want 42501", err, sqlState(err))
+	}
+	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		_, err := e.Exec(ctx, `EXPLAIN ANALYZE SELECT 1 FROM cargo_sea.vgm_signatory_access`)
+		return err
+	}); sqlState(err) != "42501" {
+		t.Fatalf("the application explains a select of the log: %v (state %s), want 42501", err, sqlState(err))
+	}
 	for _, end := range []error{rollback, nil} {
 		var n int
 		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 			var search *string
-			if err := e.QueryRow(ctx, log).Scan(&search); err != nil {
+			if err := e.QueryRow(ctx, `SELECT cargo_sea.log_vgm_signatory_search(ARRAY['ada lovelace'], 'list-probe')::text`).Scan(&search); err != nil {
 				return err
 			}
-			if err := e.QueryRow(ctx, `SELECT count(*) FROM cargo_sea.vgm_signatory_access WHERE search_id=$1::uuid`, search).Scan(&n); err != nil {
+			if err := e.QueryRow(ctx, `SELECT count(*) FROM cargo_sea.list_vgm_signatory_access('CV-1', 1) WHERE actor_id='list-probe'`).Scan(&n); err != nil {
 				return err
 			}
 			return end
 		})
 		if !errors.Is(err, end) || n != 0 {
-			t.Fatalf("the transaction's own entries selected (ending %v): %d, %v", end, n, err)
+			t.Fatalf("the transaction's own entries listed (ending %v): %d, %v", end, n, err)
 		}
+	}
+	// the committed search is listed in a later transaction
+	var listed int
+	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+		return e.QueryRow(ctx, `SELECT count(*) FROM cargo_sea.list_vgm_signatory_access('CV-1', 1) WHERE actor_id='list-probe'`).Scan(&listed)
+	}); err != nil || listed != 1 {
+		t.Fatalf("the committed search listed later: %d, %v", listed, err)
 	}
 	var n int
 	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
@@ -78,12 +98,11 @@ func TestASearchOfSignatoriesAnswersOnlyFromACommittedLog(t *testing.T) {
 	if err != nil || len(hits) != 1 || hits[0].Subject != "CV-1" || len(hits[0].Versions) != 1 || hits[0].Kind != "VGM_SIGNATORY" {
 		t.Fatalf("the module's search: %+v %v", hits, err)
 	}
-	var logged, searches int
+	var logged int
 	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
-		return e.QueryRow(ctx, `SELECT count(*) FILTER (WHERE actor_id='dpo' AND purpose='DATA_SUBJECT_REQUEST'), count(DISTINCT search_id) FILTER (WHERE actor_id='dpo')
-            FROM cargo_sea.vgm_signatory_access WHERE tenant_id=$1 AND visit_id='CV-1'`, f.tenant).Scan(&logged, &searches)
-	}); err != nil || logged != 1 || searches != 1 {
-		t.Fatalf("the search's log: %d entries, %d searches, %v", logged, searches, err)
+		return e.QueryRow(ctx, `SELECT count(*) FROM cargo_sea.list_vgm_signatory_access('CV-1', 1) WHERE actor_id='dpo' AND purpose='DATA_SUBJECT_REQUEST'`).Scan(&logged)
+	}); err != nil || logged != 1 {
+		t.Fatalf("the search's log: %d entries, %v", logged, err)
 	}
 	if none, err := f.module.FindPersonalData(ctx, api.FindPersonalData{TenantID: f.tenant, ActorID: "dpo",
 		Values: kernel.NewPersonalDataValues([]string{"Grace Hopper"}, nil, nil)}); err != nil || len(none) != 0 {

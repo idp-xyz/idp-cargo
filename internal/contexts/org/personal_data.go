@@ -29,13 +29,13 @@ func (m *Module) FindPersonalData(ctx context.Context, q api.FindPersonalData) (
 		if err != nil {
 			return err
 		}
-		// each value normalized once a row (the review's recheck N3)
+		// each value normalized once a row (the review's recheck N3; OFFSET 0 keeps the planner from inlining it at each use)
 		name, phone, mobile, email := `n.name = ANY($2)`, kernel.PhoneMatchSQL("n.phone", "$3"), kernel.PhoneMatchSQL("n.mobile", "$3"), `n.email = ANY($4)`
 		rows, err := e.Query(txCtx, `SELECT v.party_id, v.contact_id, array_agg(DISTINCT v.version ORDER BY v.version),
             bool_or(`+name+`), bool_or(`+phone+`), bool_or(`+mobile+`), bool_or(`+email+`)
           FROM cargo_org.party_contact_version v
           CROSS JOIN LATERAL (SELECT `+kernel.NormalizedNameSQL("v.name")+` AS name, `+kernel.NormalizedPhoneSQL("v.phone")+` AS phone,
-            `+kernel.NormalizedPhoneSQL("v.mobile")+` AS mobile, `+kernel.NormalizedEmailSQL("v.email")+` AS email) n
+            `+kernel.NormalizedPhoneSQL("v.mobile")+` AS mobile, `+kernel.NormalizedEmailSQL("v.email")+` AS email OFFSET 0) n
           WHERE v.tenant_id=$1 AND NOT v.erased AND (`+name+` OR `+phone+` OR `+mobile+` OR `+email+`)
           GROUP BY v.party_id, v.contact_id ORDER BY v.party_id, v.contact_id LIMIT $5`, q.TenantID, nonNil(q.Values.Names), nonNil(q.Values.Phones),
 			nonNil(q.Values.Emails), kernel.PersonalDataLimit+1)

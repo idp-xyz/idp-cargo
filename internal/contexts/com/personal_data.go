@@ -29,7 +29,7 @@ func (m *Module) FindPersonalData(ctx context.Context, q api.FindPersonalData) (
 		if err != nil {
 			return err
 		}
-		// each value normalized once a row (the review's recheck N3)
+		// each value normalized once a row (the review's recheck N3; OFFSET 0 keeps the planner from inlining it at each use)
 		name, phone, mobile, email := `n.name = ANY($2)`, kernel.PhoneMatchSQL("n.phone", "$3"), kernel.PhoneMatchSQL("n.mobile", "$3"), `n.email = ANY($4)`
 		rows, err := e.Query(txCtx, `SELECT c.order_id, c.role, array_agg(DISTINCT c.version ORDER BY c.version),
             bool_or(`+name+`), bool_or(`+phone+`), bool_or(`+mobile+`), bool_or(`+email+`),
@@ -37,7 +37,7 @@ func (m *Module) FindPersonalData(ctx context.Context, q api.FindPersonalData) (
             coalesce(array_agg(c.org_contact_id ORDER BY c.version) FILTER (WHERE c.source = 'ORG' AND p.party_id IS NOT NULL), '{}')
           FROM cargo_com.order_party_contact c
           CROSS JOIN LATERAL (SELECT `+kernel.NormalizedNameSQL("c.name")+` AS name, `+kernel.NormalizedPhoneSQL("c.phone")+` AS phone,
-            `+kernel.NormalizedPhoneSQL("c.mobile")+` AS mobile, `+kernel.NormalizedEmailSQL("c.email")+` AS email) n
+            `+kernel.NormalizedPhoneSQL("c.mobile")+` AS mobile, `+kernel.NormalizedEmailSQL("c.email")+` AS email OFFSET 0) n
           LEFT JOIN cargo_com.order_party p ON p.tenant_id = c.tenant_id AND p.order_id = c.order_id AND p.role = c.role AND p.version = c.version
           WHERE c.tenant_id=$1 AND NOT c.erased AND (`+name+` OR `+phone+` OR `+mobile+` OR `+email+`)
           GROUP BY c.order_id, c.role ORDER BY c.order_id, c.role LIMIT $5`, q.TenantID, names, phones, emails, kernel.PersonalDataLimit+1)
