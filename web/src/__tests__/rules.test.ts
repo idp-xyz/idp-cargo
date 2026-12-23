@@ -105,3 +105,11 @@ describe('the menu (十 7)', () => {
     }
   });
 });
+
+describe('the raw view (十之三 复查二)', () => {
+  it('takes from the address only a to-do’s method and path, never words after it', async () => {
+    const { destinationOf: dest } = await import('../api/where');
+    const d = dest('GET /v1/consolidations/C-1/workbench 请拨打 400-000-0000');
+    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/consolidations/C-1/workbench' });
+  });
+});

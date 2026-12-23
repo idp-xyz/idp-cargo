@@ -1,15 +1,15 @@
 import { serverOffsetMs } from '../api/clock';
 
-// The signed-in session (验收标准_阶段11_界面.md 十 10–12, 十之三): the bearer token, when it ends (on the server's
-// clock) and whose it is, kept in this tab's sessionStorage only (a new tab signs in again; nothing in localStorage or
-// cookies). An ended session is no session. Whoever listens (App) clears what the tab holds of a person when the
-// session's person changes or the session ends.
+// The signed-in session (验收标准_阶段11_界面.md 十 10–12, 十之三): the bearer token, when it ends (on the clock its end
+// is reckoned on, see nowFor), whose it is and which sign-in it came from, kept in this tab's sessionStorage only (a new
+// tab signs in again; nothing in localStorage or cookies). An ended session is no session. Whoever listens (App) clears
+// what the tab holds of a person when another sign-in takes the tab or the session ends.
 
 export type SessionKind = 'dev' | 'oidc';
 
 export interface Session {
   token: string;
-  /** ms since the epoch, on the server's clock */
+  /** ms since the epoch: on the server's clock for a development session, the browser's for the identity platform's (nowFor) */
   expiresAt: number;
   kind: SessionKind;
   /** whose session it is: "dev:<tenant>/<actor>" or "oidc:<issuer>#<subject>"; a renewal keeps it */

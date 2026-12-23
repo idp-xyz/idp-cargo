@@ -22,7 +22,7 @@ export function RawPage() {
   const readable = path.startsWith('/v1/') && isReadable(path);
   const area = readable ? areaOf(path) : undefined;
   const d = s.action ? destinationOf(s.action) : undefined;
-  const action = d?.kind === 'raw' && d.get === s.get ? s.action : '';
+  const action = d?.kind === 'raw' && d.get === s.get ? d.action : ''; // the method and path only, never the address's words
   const q = useQuery({ ...rawQuery(s.get), enabled: readable });
   return (
     <div className="flex flex-col h-full min-h-0 bg-idpxyz-editor">
