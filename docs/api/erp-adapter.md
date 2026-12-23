@@ -50,7 +50,7 @@ The provider should refuse a request whose signature does not hold, or whose tim
   - The instruction becomes a finance to-do, and FIN's finance manager may issue it again once.
 - **`PENDING`:** the ERP has taken it but not decided. The worker sends it again at its next check.
 - **The same answer for the same instruction:** the provider recognises an instruction by `tenant_id` and `instruction_id` together. The same instruction may be sent more than once: after a timeout, a 5xx, a `PENDING`, or the worker's restart. The ERP must answer it the same way and book it once.
-- **Not reached:** a timeout (10 seconds), a connection that fails or stalls, a redirect, a 5xx, a 401 or a 403. The worker stops that tenant's round and goes on at the next check.
+- **Not reached:** a timeout (10 seconds), a connection that fails or stalls, a redirect, a 5xx, a 401, a 403, a 408 or a 429. The worker stops that tenant's round and goes on at the next check.
 - **Out of the contract:** any other status, a body that is not this JSON, an unknown status, or a reference that is too long. That one instruction stays sent and goes again at the next check; the round goes on with the others.
 - In both cases:
   - The worker logs the status code only, never the body.

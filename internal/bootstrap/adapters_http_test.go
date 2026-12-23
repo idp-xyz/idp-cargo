@@ -55,6 +55,8 @@ func TestTheProvidersContracts(t *testing.T) {
 		case !ok && r.Method == http.MethodGet:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"status":"UNKNOWN"}`)
+		case a == "429":
+			http.Error(w, "slow down", http.StatusTooManyRequests)
 		case a == "400":
 			http.Error(w, `{"echo":"buyer phone 13800138000"}`, http.StatusBadRequest)
 		case a == "500":
@@ -78,6 +80,7 @@ func TestTheProvidersContracts(t *testing.T) {
 	answers["PI-7"] = `{"status":" POSTED ","reference":"` + strings.Repeat("V", 257) + `"}`
 	answers["PI-8"] = `{"status":"REJECTED","reason":"` + strings.Repeat("r", 1200) + `"}`
 	answers["PI-9"] = "400"
+	answers["PI-10"] = "429"
 	for id, want := range map[string]struct {
 		posted   bool
 		ref, why string
@@ -85,7 +88,7 @@ func TestTheProvidersContracts(t *testing.T) {
 		anyError bool
 	}{
 		"PI-1": {posted: true, ref: "V-2026-0001"}, "PI-2": {why: "account 6001 closed"}, "PI-3": {err: errProviderPending},
-		"PI-4": {anyError: true}, "PI-5": {anyError: true}, "PI-6": {anyError: true}, "PI-7": {anyError: true}, "PI-9": {anyError: true},
+		"PI-4": {anyError: true}, "PI-5": {anyError: true}, "PI-6": {anyError: true}, "PI-7": {anyError: true}, "PI-9": {anyError: true}, "PI-10": {anyError: true},
 		"PI-8": {why: strings.Repeat("r", 999) + "…"},
 	} {
 		got, err := erp.Post(ctx, "T1", finapi.PostingInstruction{InstructionID: id})
@@ -96,7 +99,7 @@ func TestTheProvidersContracts(t *testing.T) {
 			t.Errorf("%s: %+v", id, got)
 		case want.anyError && ((!errors.Is(err, errProviderDown) && !errors.Is(err, errProviderAnswer)) || strings.Contains(err.Error(), "13800138000")):
 			t.Errorf("%s: no answer, without the body: %v", id, err)
-		case id == "PI-4" && !errors.Is(err, errProviderDown), (id == "PI-5" || id == "PI-7" || id == "PI-9") && !errors.Is(err, errProviderAnswer):
+		case (id == "PI-4" || id == "PI-10") && !errors.Is(err, errProviderDown), (id == "PI-5" || id == "PI-7" || id == "PI-9") && !errors.Is(err, errProviderAnswer):
 			t.Errorf("%s: a provider down stops the round, an answer out of the contract does not: %v", id, err)
 		}
 	}

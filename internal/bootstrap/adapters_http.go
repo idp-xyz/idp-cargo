@@ -101,14 +101,20 @@ func (h HTTPProvider) do(ctx context.Context, method, path, tenant string, body 
 	if err != nil { // the headers came and the body stalled: not reached either (the recheck's N3)
 		return 0, nil, fmt.Errorf("%w: %v", errProviderDown, err)
 	}
-	if res.StatusCode >= 500 || res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
-		// down, or refusing Cargo's key: every request of the round would get the same (the recheck's N1)
+	switch res.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooManyRequests:
+		// refusing Cargo's key, timing out or limiting the rate: every request of the round would get the same (the
+		// recheck's N1; 408 and 429, the second recheck's N7)
+		return res.StatusCode, nil, fmt.Errorf("%w: the provider answered %d", errProviderDown, res.StatusCode)
+	}
+	if res.StatusCode >= 500 {
 		return res.StatusCode, nil, fmt.Errorf("%w: the provider answered %d", errProviderDown, res.StatusCode)
 	}
 	return res.StatusCode, out, nil
 }
 
-// errProviderDown is a provider not reached, timing out, failing (5xx) or refusing Cargo's key (401, 403): the worker
+// errProviderDown is a provider not reached, timing out (or 408), limiting the rate (429), failing (5xx) or refusing
+// Cargo's key (401, 403): the worker
 // stops its round for the tenant and sends again at the next check (五之二 M4). errProviderAnswer is one answer out of
 // the contract (another status, a body not its JSON, an unknown status, a reference too long): that one instruction or
 // fapiao waits, sent again at the next check and shown on the to-do list, and the round goes on (the recheck's N1).
