@@ -225,8 +225,9 @@ func (w *Workbench) WithFapiao(f WorkbenchFapiao) *Workbench {
 
 const fapiaoToDos = 100
 
+// A person who may not read FIN is told FIN was left out (V2.179: the list names what it could not show).
 func (w *Workbench) fapiaoToDos(r *reading, q ListToDos, add func(ToDo)) {
-	if w.fapiao == nil || !r.reads("FIN") {
+	if w.fapiao == nil || !r.can("FIN") {
 		return
 	}
 	failed, err := w.fapiao.ListFailedFapiaoRecords(r.ctx, finapi.ListFailedFapiaoRecords{TenantID: q.TenantID, Limit: fapiaoToDos})

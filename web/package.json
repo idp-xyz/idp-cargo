@@ -1,0 +1,63 @@
+{
+  "name": "@idp-cargo/web",
+  "private": true,
+  "version": "2.179.0",
+  "description": "IDP-Cargo's web UI (CargoPai), built on idp-ui; served by cargo-api -ui-dir",
+  "type": "module",
+  "packageManager": "pnpm@10.32.1",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p . && vite build",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.test.json",
+    "lint": "eslint src --max-warnings 0",
+    "test": "vitest run",
+    "api-types": "openapi-typescript ../contracts/openapi/cargo.json -o src/api/schema.ts && node scripts/contract-tables.mjs",
+    "check-api-types": "node scripts/check-api-types.mjs",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "@idpxyz/ui-patterns": "workspace:*",
+    "@idpxyz/ui-primitives": "workspace:*",
+    "@idpxyz/ui-theme-runtime": "workspace:*",
+    "@idpxyz/ui-tokens": "workspace:*",
+    "@idpxyz/ui-utils": "workspace:*",
+    "@idpxyz/ui-workspace": "workspace:*",
+    "@tanstack/react-form": "^1.33.6",
+    "@tanstack/react-query": "^5.108.9",
+    "@tanstack/react-router": "1.171.0",
+    "@tanstack/react-table": "^9.3.7",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.468.0",
+    "oidc-client-ts": "^3.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "tailwind-merge": "^2.6.0"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "@eslint/js": "^9.17.0",
+    "@playwright/test": "^1.50.0",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "eslint": "^9.17.0",
+    "eslint-plugin-react-hooks": "^5.1.0",
+    "jsdom": "^25.0.1",
+    "openapi-typescript": "^7.4.4",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "~5.6.2",
+    "typescript-eslint": "^8.18.0",
+    "vite": "^6.0.5",
+    "vitest": "^3.0.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

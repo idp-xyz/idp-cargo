@@ -1,0 +1,320 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ActivityBar,
+  CommandPalette,
+  EditorGroup,
+  Sidebar,
+  StatusBar,
+  TitleBar,
+  useResize,
+  type ActivityBarItem,
+  type CommandPaletteAction,
+  type NavigationSection,
+  type Tab,
+} from '@idpxyz/ui-workspace';
+import {
+  BadgeCheck,
+  ClipboardList,
+  Database,
+  FileText,
+  LayoutDashboard,
+  Plane,
+  Route,
+  Settings,
+  Ship,
+  Wallet,
+  Warehouse,
+} from 'lucide-react';
+import { enumerationsQuery, meQuery, nameOf, toDosQuery } from '../api/queries';
+import { serverOffsetMs } from '../api/clock';
+import { recentCalls, subscribeCalls } from '../api/calls';
+import { uiConfigQuery } from '../auth/config';
+import { oidcSignOut } from '../auth/oidc';
+import { getSession } from '../auth/session';
+import { zhCN } from '../i18n/zh-CN';
+import { isPartial, rolesFor } from '../pages/todos/model';
+import { visibleMenu } from './menu';
+import { HOME, closeTab, initialTabs, tabIdOf, withTab } from './tabs';
+
+// The shell (验收标准_阶段11_界面.md 十 6–9): idp-ui's workbench (title bar, activity bar, side bar, work tabs, status
+// bar, command palette) with CargoPai's menu, as /v1/me allows.
+
+type Icon = React.ComponentType<{ size?: number | string; strokeWidth?: number | string; className?: string }>;
+
+const icons: Record<string, Icon> = {
+  work: LayoutDashboard, master: Database, orders: ClipboardList, air: Plane, sea: Ship, warehouse: Warehouse,
+  documents: FileText, tracking: Route, finance: Wallet, compliance: BadgeCheck, settings: Settings,
+};
+
+export function Shell() {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const location = useRouterState({ select: (s) => s.location });
+  const active = tabIdOf(location.pathname, location.href);
+  const lastHome = useRef<string>(HOME);
+  if (active === HOME) lastHome.current = location.href;
+
+  const me = useQuery(meQuery);
+  const enums = useQuery(enumerationsQuery);
+  const cfg = useQuery(uiConfigQuery);
+  const firstRole = rolesFor(me.data)[0] ?? '';
+  const todos = useQuery({ ...toDosQuery(firstRole), enabled: me.isSuccess });
+  const blocking = (todos.data?.items ?? []).filter((t) => t.blocking).length;
+  // a list that could not be read whole gives no exact count: no badge number, the alert bell a dot (十之三 M4)
+  const partial = isPartial(todos.data);
+
+  const groups = useMemo(
+    () => visibleMenu({ permissions: me.data?.permissions ?? [], namedActions: me.data?.named_actions ?? [] }),
+    [me.data],
+  );
+  const [activity, setActivity] = useState('work');
+  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const [rightVisible, setRightVisible] = useState(false);
+  const [bottomVisible, setBottomVisible] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [tabs, setTabs] = useState<Tab[]>(initialTabs);
+  const closed = useRef<string[]>([]);
+  const sidebar = useResize({ direction: 'horizontal', initialSize: 232, minSize: 170, maxSize: 420 });
+  const bottom = useResize({ direction: 'vertical', initialSize: 180, minSize: 80, maxSize: 420, reverse: true });
+
+  useEffect(() => setTabs((ts) => withTab(ts, active)), [active]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const go = useCallback((href: string) => void navigate({ href: href === HOME ? lastHome.current : href }), [navigate]);
+  const openItem = useCallback(
+    (id: string) => {
+      for (const g of groups) {
+        const it = g.items.find((i) => i.id === id);
+        if (it) return go(it.to ?? `/later/${it.id}`);
+      }
+    },
+    [groups, go],
+  );
+  const close = (id: string) => {
+    const r = closeTab(tabs, id, active);
+    if (id !== HOME) closed.current = [id, ...closed.current].slice(0, 20);
+    setTabs(r.tabs);
+    if (r.show !== active) go(r.show);
+  };
+  const keep = (keepIds: (t: Tab, i: number) => boolean, show?: string) => {
+    setTabs((ts) => ts.filter((t, i) => t.id === HOME || keepIds(t, i)));
+    if (show) go(show);
+  };
+  const signOut = async () => {
+    const away = await oidcSignOut(cfg.data?.oidc ?? null);
+    if (!away) void navigate({ to: '/login', replace: true });
+  };
+
+  const roles = (me.data?.roles ?? []).map((r) => nameOf(enums.data, 'role', r)).join(zhCN.sep);
+  const userLabel = me.data ? `${me.data.name || me.data.actor_id} · ${roles || '—'}` : '…';
+  const activeGroup = groups.find((g) => g.id === activity) ?? groups[0];
+  const sections: NavigationSection[] = activeGroup
+    ? [{
+        title: activeGroup.label,
+        items: activeGroup.items.map((i) => ({
+          id: i.id,
+          label: i.version ? `${i.label} · ${i.version}` : i.label,
+          icon: activeGroup.icon,
+          badge: i.id === 'todos' && todos.data && !partial ? todos.data.items?.length ?? 0 : undefined,
+        })),
+      }]
+    : [];
+  const activeItem = location.pathname === '/' ? 'todos' : location.pathname.startsWith('/later/') ? location.pathname.slice(7) : '';
+  const topItems: ActivityBarItem[] = groups.map((g) => ({ id: g.id, icon: icons[g.icon] ?? LayoutDashboard, label: g.label }));
+  const actions: CommandPaletteAction[] = [
+    ...groups.flatMap((g) =>
+      g.items.map((i) => ({
+        id: `nav:${i.id}`,
+        label: `${g.label} › ${i.label}`,
+        group: 'navigation' as const,
+        keywords: [i.label, g.label, i.id],
+        hint: i.version,
+        run: () => openItem(i.id),
+      })),
+    ),
+    { id: 'act:refresh', label: zhCN.shell.palette.refreshToDos, group: 'actions', keywords: ['refresh', zhCN.todos.refresh], run: () => void queryClient.invalidateQueries({ queryKey: ['to-dos'] }) },
+    { id: 'act:signout', label: zhCN.shell.signOut, group: 'actions', keywords: ['logout', zhCN.shell.signOut], run: () => void signOut() },
+  ];
+
+  return (
+    <div className="h-screen w-screen flex flex-col overflow-hidden bg-idpxyz-bg">
+      <TitleBar
+        brand={<img src="/logo-symbol.svg" alt="CargoPai" width={24} height={16} className="w-6 h-auto" />}
+        mainMenuItems={[]}
+        scopeFilters={[]}
+        rightSidebarVisible={rightVisible}
+        onToggleRightSidebar={() => setRightVisible((v) => !v)}
+        bottomPanelVisible={bottomVisible}
+        onToggleBottomPanel={() => setBottomVisible((v) => !v)}
+        onOpenCommandPalette={() => setPaletteOpen(true)}
+        onAlertsClick={() => go('/?blocking=1')}
+        alertsCount={partial ? undefined : blocking}
+        userLabel={userLabel}
+        userMenuItems={[{ id: 'signout', label: zhCN.shell.signOut, danger: true }]}
+        onUserMenuSelect={(id) => id === 'signout' && void signOut()}
+      />
+      <div className="flex flex-1 overflow-hidden">
+        <ActivityBar
+          activeItem={activity}
+          topItems={topItems}
+          bottomItems={[]}
+          showThemeToggle={false}
+          onItemClick={(id) => {
+            if (id === activity) setSidebarVisible((v) => !v);
+            else {
+              setActivity(id);
+              setSidebarVisible(true);
+            }
+          }}
+        />
+        {sidebarVisible && (
+          <>
+            <Sidebar width={sidebar.size} onFileClick={openItem} activeFile={activeItem} navigationSections={sections} iconMap={icons} />
+            <div className="resize-handle-h" onMouseDown={sidebar.handleMouseDown} />
+          </>
+        )}
+        <div className="flex-1 flex flex-col overflow-hidden min-w-0 min-h-0">
+          <div className="flex-1 flex flex-col overflow-hidden min-h-0">
+            <EditorGroup
+              group={{ id: 'main', tabs, activeTab: active }}
+              isActive
+              showSplitButtons={false}
+              onActivate={() => {}}
+              onTabClick={go}
+              onTabClose={close}
+              onTabPin={(id) => setTabs((ts) => ts.map((t) => (t.id === id && id !== HOME ? { ...t, pinned: !t.pinned } : t)))}
+              onCloseOthers={(id) => keep((t) => t.id === id || !!t.pinned, id)}
+              onCloseToRight={(id) => keep((t, i) => i <= tabs.findIndex((x) => x.id === id) || !!t.pinned, tabs.some((t, i) => t.id === active && i > tabs.findIndex((x) => x.id === id)) ? id : undefined)}
+              onCloseAll={() => keep((t) => !!t.pinned, HOME)}
+              onReopenClosed={() => {
+                const id = closed.current.shift();
+                if (id) go(id);
+              }}
+              onTabReorder={(from, to) =>
+                setTabs((ts) => {
+                  if (from === 0 || to === 0) return ts; // the home tab stays first
+                  const next = [...ts];
+                  const [moved] = next.splice(from, 1);
+                  if (moved) next.splice(to, 0, moved);
+                  return next;
+                })
+              }
+              onSplitRight={() => {}}
+              onSplitDown={() => {}}
+              renderContent={() => (
+                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                  <Outlet />
+                </div>
+              )}
+            />
+          </div>
+          {bottomVisible && (
+            <>
+              <div className="resize-handle-v shrink-0" onMouseDown={bottom.handleMouseDown} />
+              <CallsPanel height={bottom.size} />
+            </>
+          )}
+        </div>
+        {rightVisible && <SessionPanel apiVersion={cfg.data?.api_version ?? ''} />}
+      </div>
+      <StatusBar
+        leftSlot={
+          <span className="text-[12px] px-2">{me.data ? zhCN.shell.tenant(me.data.tenant_id ?? '') : ''}</span>
+        }
+        rightSlot={<ConnectionState failing={todos.isError || me.isError} />}
+      />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} actions={actions} />
+    </div>
+  );
+}
+
+function ConnectionState({ failing }: { failing: boolean }) {
+  const online = useSyncExternalStore(
+    (fn) => {
+      window.addEventListener('online', fn);
+      window.addEventListener('offline', fn);
+      return () => {
+        window.removeEventListener('online', fn);
+        window.removeEventListener('offline', fn);
+      };
+    },
+    () => navigator.onLine,
+  );
+  const skew = Math.round(serverOffsetMs() / 1000);
+  return (
+    <span className="text-[12px] px-2 flex items-center gap-3">
+      {Math.abs(skew) > 60 && <span title={zhCN.shell.clockSkew(skew)}>{zhCN.shell.clockSkew(skew)}</span>}
+      <span>{!online ? zhCN.shell.offline : failing ? zhCN.shell.failing : zhCN.shell.online}</span>
+    </span>
+  );
+}
+
+function CallsPanel({ height }: { height: number }) {
+  const calls = useSyncExternalStore(subscribeCalls, recentCalls);
+  return (
+    <section aria-label={zhCN.shell.callsTitle} className="shrink-0 flex flex-col border-t border-idpxyz-border bg-idpxyz-editor overflow-hidden" style={{ height }}>
+      <h2 className="h-8 px-3 flex items-center border-b border-idpxyz-border text-[12px] text-idpxyz-textMuted shrink-0">{zhCN.shell.callsTitle}</h2>
+      <div className="flex-1 min-h-0 overflow-auto">
+        <table className="w-full text-[12px] font-mono">
+          <thead className="sr-only">
+            <tr><th>{zhCN.shell.calls.time}</th><th>{zhCN.shell.calls.method}</th><th>{zhCN.shell.calls.path}</th><th>{zhCN.shell.calls.status}</th><th>{zhCN.shell.calls.ms}</th><th>{zhCN.states.correlation}</th></tr>
+          </thead>
+          <tbody>
+            {calls.map((c, i) => (
+              <tr key={`${c.at}-${i}`} className="border-b border-idpxyz-border/50">
+                <td className="px-2 py-0.5 text-idpxyz-textMuted whitespace-nowrap">{new Date(c.at).toLocaleTimeString('zh-CN', { hour12: false })}</td>
+                <td className="px-2 py-0.5">{c.method}</td>
+                <td className="px-2 py-0.5 break-all">{c.path}</td>
+                <td className={`px-2 py-0.5 ${c.status >= 400 || c.status === 0 ? 'text-red-800' : 'text-idpxyz-text'}`}>{c.status || '—'}</td>
+                <td className="px-2 py-0.5 text-idpxyz-textMuted">{c.ms} ms</td>
+                <td className="px-2 py-0.5 text-idpxyz-textMuted">{c.correlationId ?? ''}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function SessionPanel({ apiVersion }: { apiVersion: string }) {
+  const me = useQuery(meQuery);
+  const s = getSession();
+  const k = zhCN.shell.session;
+  const rows: Array<[string, string]> = me.data
+    ? [
+        [k.tenant, me.data.tenant_id ?? ''],
+        [k.actor, me.data.actor_id ?? ''],
+        [k.name, me.data.name ?? ''],
+        [k.roles, (me.data.roles ?? []).join(zhCN.sep)],
+        [k.permissions, k.permissionCount(me.data.permissions?.length ?? 0)],
+        [k.expires, s ? new Date(s.expiresAt).toLocaleString('zh-CN', { hour12: false }) : ''],
+        [k.kind, s?.kind === 'dev' ? zhCN.shell.devSession : zhCN.shell.oidcSession],
+        [k.apiVersion, apiVersion],
+      ]
+    : [];
+  return (
+    <aside aria-label={zhCN.shell.signedInAs} className="w-[280px] shrink-0 flex flex-col border-l border-idpxyz-border bg-idpxyz-sidebar overflow-auto">
+      <h2 className="h-8 px-3 flex items-center border-b border-idpxyz-border text-[12px] text-idpxyz-textMuted shrink-0">{zhCN.shell.signedInAs}</h2>
+      <dl className="p-3 grid grid-cols-[80px_1fr] gap-x-2 gap-y-1.5 text-[13px]">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-idpxyz-textMuted">{k}</dt>
+            <dd className="text-idpxyz-text break-all">{v}</dd>
+          </div>
+        ))}
+      </dl>
+    </aside>
+  );
+}

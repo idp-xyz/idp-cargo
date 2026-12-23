@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { serverNow, syncServerClock } from '../api/clock';
+import { areaOf, destinationOf, isReadable, ownReads } from '../api/where';
+import { csvCell, toCSV } from '../lib/csv';
+import { safeReturn } from '../auth/session';
+import { HOME, closeTab, tabIdOf } from '../shell/tabs';
+import { menu, visibleMenu } from '../shell/menu';
+import { getPaths, getPermissions } from '../api/get-paths';
+
+describe('the server clock (十 15)', () => {
+  it('stamps business times with the server time, not the browser clock', () => {
+    const local = Date.parse('2026-12-23T08:10:00Z'); // the browser is 10 minutes ahead
+    syncServerClock('2026-12-23T08:00:00Z', local);
+    expect(serverNow(local)).toBe('2026-12-23T08:00:00.000Z');
+    expect(serverNow(local + 5_000)).toBe('2026-12-23T08:00:05.000Z');
+    syncServerClock('not a time', local);
+    expect(serverNow(local)).toBe('2026-12-23T08:00:00.000Z');
+  });
+});
+
+describe('where a to-do is handled (十 21)', () => {
+  const templates = ['/v1/consolidations/{consolidation_id}', '/v1/consolidations/{consolidation_id}/workbench', '/v1/load-executions/{execution_id}'];
+  it('opens a GET as it is', () => {
+    expect(destinationOf('GET /v1/consolidations/C-1/workbench', templates)).toMatchObject({ kind: 'raw', get: '/v1/consolidations/C-1/workbench', area: '集拼', version: 'V2.181' });
+  });
+  it('opens the nearest GET of a POST', () => {
+    expect(destinationOf('POST /v1/load-executions/L-9/discrepancies/2/resolve', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9', method: 'POST', version: 'V2.182' });
+    expect(destinationOf('POST /v1/consolidations/C-1/reconcile', templates)).toMatchObject({ get: '/v1/consolidations/C-1' });
+  });
+  it('keeps as text what names no resource, a placeholder or no path', () => {
+    expect(destinationOf('POST /v1/orders/{order_id}/export-customs', templates)).toMatchObject({ kind: 'text', version: 'V2.180' });
+    expect(destinationOf('BOOK: the booking capacity', templates)).toEqual({ kind: 'text', text: 'BOOK: the booking capacity' });
+    expect(isReadable('/v1/consolidations/{x}', templates)).toBe(false);
+    expect(isReadable('/v1/consolidations//workbench', templates)).toBe(false);
+  });
+  it('knows the real contract', () => {
+    expect(destinationOf('GET /v1/consolidations/C-1/workbench').kind).toBe('raw');
+    // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
+    expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'raw', get: '/v1/cargo-lots/L-H04', area: '收货', version: 'V2.182' });
+    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.183' });
+  });
+  it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
+    const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
+    expect(missing).toEqual([]);
+  });
+  it('refuses dot segments, plain or encoded (十之三 L1)', () => {
+    expect(isReadable('/v1/consolidations/%2e%2e/workbench')).toBe(false);
+    expect(isReadable('/v1/consolidations/../workbench')).toBe(false);
+    expect(isReadable('/v1/consolidations/./workbench')).toBe(false);
+    expect(isReadable('/v1/consolidations/x%5C..%5C..')).toBe(false);
+    expect(isReadable('/v1/consolidations/.%09./workbench')).toBe(false);
+    expect(isReadable('/v1/consolidations/a\\b/workbench')).toBe(false);
+    expect(destinationOf('POST /v1/consolidations/C-1/reconcile, then tell the customer').kind === 'raw' &&
+      destinationOf('POST /v1/consolidations/C-1/reconcile, then tell the customer')).toMatchObject({ action: 'POST /v1/consolidations/C-1/reconcile' });
+    expect(isReadable('/v1/consolidations/C-1/workbench')).toBe(true);
+  });
+});
+
+describe('CSV (十 18)', () => {
+  it('starts with a BOM, quotes, uses CRLF, and defuses formulas', () => {
+    const csv = toCSV(['a', 'b'], [['x,y', 'say "hi"'], ['=1+1', null]]);
+    expect(csv.startsWith('\uFEFFa,b\r\n')).toBe(true);
+    expect(csv).toContain('"x,y","say ""hi"""\r\n');
+    expect(csv).toContain("'=1+1,\r\n");
+    expect(csvCell('-3')).toBe("'-3");
+    expect(csvCell('多行\n文本')).toBe('"多行\n文本"');
+  });
+});
+
+describe('the return address after login (十 12)', () => {
+  it('is a path of this origin only', () => {
+    expect(safeReturn('/raw?get=/v1/x')).toBe('/raw?get=/v1/x');
+    for (const bad of ['//evil.example', 'https://evil.example', '/\\evil', '/login?return=/', '/auth/callback', 3, undefined]) {
+      expect(safeReturn(bad)).toBe('/');
+    }
+  });
+});
+
+describe('work tabs (十 6)', () => {
+  const tabs = [{ id: HOME, name: 'h', pinned: true }, { id: '/raw?get=a', name: 'a' }, { id: '/later/x', name: 'x' }];
+  it('never close the home tab, and show the left neighbour of a closed active tab', () => {
+    expect(closeTab(tabs, HOME, HOME).tabs).toHaveLength(3);
+    expect(closeTab(tabs, '/later/x', '/later/x')).toMatchObject({ show: '/raw?get=a' });
+    expect(closeTab(tabs, '/raw?get=a', HOME)).toMatchObject({ show: HOME });
+    expect(tabIdOf('/', '/?blocking=1')).toBe(HOME);
+  });
+});
+
+describe('the menu (十 7)', () => {
+  it('shows a warehouse person no finance, a finance person no screening, everyone the to-dos', () => {
+    const wh = visibleMenu({ permissions: ['org:Read', 'phy:*', 'ful:Read', 'evt:Read'], namedActions: [] });
+    expect(wh.map((g) => g.id)).not.toContain('finance');
+    expect(wh[0]?.items[0]?.id).toBe('todos');
+    const fin = visibleMenu({ permissions: ['fin:*', 'cus:Read'], namedActions: ['cus:ReadScreening'] });
+    expect(fin.flatMap((g) => g.items.map((i) => i.id))).not.toContain('screening');
+    expect(visibleMenu({ permissions: [], namedActions: [] }).flatMap((g) => g.items.map((i) => i.id))).toEqual(['todos']);
+  });
+  it('names permissions the contract has, and a version for every page not built', () => {
+    const known = new Set(Object.values(getPermissions));
+    for (const g of menu) {
+      for (const i of g.items) {
+        if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.18[0-8]$/);
+      }
+    }
+  });
+});
+
+describe('the raw view (十之三 复查二)', () => {
+  it('takes from the address only a to-do’s method and path, never words after it', async () => {
+    const { destinationOf: dest } = await import('../api/where');
+    const d = dest('GET /v1/consolidations/C-1/workbench 请拨打 400-000-0000');
+    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/consolidations/C-1/workbench' });
+  });
+});

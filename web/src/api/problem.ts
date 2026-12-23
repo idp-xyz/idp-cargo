@@ -1,0 +1,48 @@
+import { zhCN } from '../i18n/zh-CN';
+
+// RFC 9457 problems as the API answers them (internal/foundation/httpapi): a business code, the status and a detail in
+// English. The UI shows the code's Chinese; a code it does not know reads "操作被拒绝" with the original detail and the
+// correlation id behind a disclosure (验收标准_阶段11_界面.md 十 16).
+
+export interface Problem {
+  status: number;
+  code: string;
+  title?: string;
+  detail?: string;
+  correlationId?: string;
+}
+
+export class ApiError extends Error {
+  readonly problem: Problem;
+  constructor(problem: Problem) {
+    super(problem.detail || problem.title || problem.code);
+    this.name = 'ApiError';
+    this.problem = problem;
+  }
+}
+
+/** Reads a problem from a failed answer; a body that is not a problem still gives the status. */
+export async function problemOf(res: Response): Promise<Problem> {
+  let body: Record<string, unknown> = {};
+  try {
+    body = (await res.json()) as Record<string, unknown>;
+  } catch {
+    // not JSON: the status is all there is
+  }
+  return {
+    status: res.status,
+    code: typeof body.code === 'string' ? body.code : `HTTP_${res.status}`,
+    title: typeof body.title === 'string' ? body.title : undefined,
+    detail: typeof body.detail === 'string' ? body.detail : undefined,
+    correlationId: (typeof body.correlation_id === 'string' ? body.correlation_id : undefined) ?? res.headers.get('X-Correlation-ID') ?? undefined,
+  };
+}
+
+/** The Chinese message for a problem, and whether it is a known one (the original then stays behind a disclosure). */
+export function messageOf(p: Problem): { text: string; known: boolean } {
+  const byCode = zhCN.errors[p.code as keyof typeof zhCN.errors];
+  if (byCode) return { text: byCode, known: true };
+  if (p.status === 403) return { text: zhCN.errors.FORBIDDEN, known: true };
+  if (p.status === 401) return { text: zhCN.errors.UNAUTHENTICATED, known: true };
+  return { text: zhCN.errors.fallback, known: false };
+}

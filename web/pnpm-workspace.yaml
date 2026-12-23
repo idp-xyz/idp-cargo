@@ -1,0 +1,4 @@
+# The UI and the idp-ui packages vendored beside it (验收标准_阶段11_界面.md 十 1–2)
+packages:
+  - '.'
+  - 'vendor/idp-ui/packages/*'
