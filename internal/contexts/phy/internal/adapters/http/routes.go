@@ -74,6 +74,8 @@ func Register(r *httpapi.Routes, s Service) {
 		s.ListShipmentCargoLots)
 	httpapi.Command(r, k, cmd(lot+"/measurements", "RecordCargoMeasurement", "Record the measured weight and volume"), s.RecordCargoMeasurement)
 	httpapi.Command(r, k, cmd(lot+"/screenings", "RecordScreeningResult", "Record a security screening result"), s.RecordScreeningResult)
+	httpapi.Command(r, k, cmd(lot+"/dangerous-goods", "RecordDangerousGoods", "Record the dangerous goods found on the lot, with the shipper's declaration: phy:RecordDangerousGoods by name"),
+		s.RecordDangerousGoods)
 	httpapi.Command(r, k, cmd(lot+"/complete", "CompleteReceipt", "Complete the receipt"), s.CompleteReceipt)
 	httpapi.Command(r, k, cmd(lot+"/discrepancies/{discrepancy_no}/resolve", "ResolveCargoDiscrepancy", "Resolve a receiving discrepancy"), s.ResolveCargoDiscrepancy)
 	httpapi.Command(r, k, cmd(lot+"/condition-changes", "RecordConditionChange", "Record a change of condition of packs"), s.RecordConditionChange)

@@ -187,6 +187,46 @@ func (h RecordCargoMeasurement) Handle(ctx context.Context, c RecordCargoMeasure
 	})
 }
 
+// RecordDangerousGoodsCommand records the dangerous goods the warehouse finds on a lot (V2.175).
+type RecordDangerousGoodsCommand struct {
+	CommandID        string
+	Scope            Scope
+	LotID            phy.CargoLotID
+	ExpectedRevision int64
+	Items            []phy.DangerousGoodsItem
+	Evidence         phy.Evidence
+	OccurredAt       time.Time
+}
+
+// RecordDangerousGoods records a lot's dangerous goods, replacing the record in force; a ULD's completion then checks
+// them (验收标准_阶段10 四之二).
+type RecordDangerousGoods struct{ Deps }
+
+func (h RecordDangerousGoods) Handle(ctx context.Context, c RecordDangerousGoodsCommand) (Receipt, error) {
+	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
+	if err != nil || replayed {
+		return stored, err
+	}
+	if err = h.authorizeLot(ctx, c.Scope, ActionRecordDangerousGoods, c.LotID); err != nil {
+		return Receipt{}, err
+	}
+	return h.writeOnce(ctx, c.Scope, c.CommandID, hash, func(txCtx context.Context) (Receipt, aggregate, error) {
+		l, revision, err := h.Lots.Load(txCtx, c.Scope.TenantID, c.LotID)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		if revision != c.ExpectedRevision {
+			return Receipt{}, nil, phy.ErrConflict
+		}
+		if err = l.RecordDangerousGoods(c.Items, c.Evidence, c.Scope.ActorID, c.OccurredAt); err != nil {
+			return Receipt{}, nil, err
+		}
+		l.Stamp(entered)
+		revision, err = h.Lots.Save(txCtx, l, revision)
+		return Receipt{LotID: c.LotID, NewRevision: revision, ItemNo: len(l.State().DangerousGoods)}, l, err
+	})
+}
+
 type RecordScreeningResultCommand struct {
 	CommandID        string
 	Scope            Scope

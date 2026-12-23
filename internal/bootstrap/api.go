@@ -262,7 +262,7 @@ func (permissions) AuthorizeShipmentAction(ctx context.Context, tenant, actor, a
 // SEA's: a general grant ("phy:*", held by the warehouse staff) never lets a person change how PHY's checks weigh.
 func (permissions) AuthorizeConsolidationAction(ctx context.Context, tenant, actor, action, _ string) error {
 	switch action {
-	case phyapi.ActionConfigureSettings, phyapi.ActionApproveSettings:
+	case phyapi.ActionConfigureSettings, phyapi.ActionApproveSettings, phyapi.ActionRecordDangerousGoods: // V2.175: the dangerous goods acceptance
 		return identity.AuthorizeNamed(ctx, "phy", tenant, actor, action)
 	}
 	return identity.Authorize(ctx, "phy", tenant, actor, action)

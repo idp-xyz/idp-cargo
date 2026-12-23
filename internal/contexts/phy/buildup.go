@@ -59,7 +59,7 @@ func (m *Module) CompleteBuildUp(ctx context.Context, cmd api.CompleteBuildUp) (
 	r, err := application.CompleteBuildUp{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.CompleteBuildUpCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
 		ContourPassed:    cmd.ContourPassed, Contour: cmd.Contour, PositionPending: cmd.PositionPending, SecuritySeal: cmd.SecuritySeal,
-		TagDestination: cmd.TagDestination, Tag: evidence(cmd.Tag)})
+		TagDestination: cmd.TagDestination, Tag: evidence(cmd.Tag), CargoAircraftOnly: cmd.CargoAircraftOnly})
 	return toReceipt(r, err)
 }
 

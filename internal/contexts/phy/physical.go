@@ -113,6 +113,18 @@ func (m *Module) RecordScreeningResult(ctx context.Context, cmd api.RecordScreen
 	return toReceipt(r, err)
 }
 
+func (m *Module) RecordDangerousGoods(ctx context.Context, cmd api.RecordDangerousGoods) (api.Receipt, error) {
+	items := make([]domain.DangerousGoodsItem, 0, len(cmd.Items))
+	for _, i := range cmd.Items {
+		items = append(items, domain.DangerousGoodsItem{UNNumber: i.UNNumber, Class: i.Class, Subsidiary: i.Subsidiary, PackingGroup: i.PackingGroup,
+			CargoAircraftOnly: i.CargoAircraftOnly})
+	}
+	r, err := application.RecordDangerousGoods{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx,
+		application.RecordDangerousGoodsCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), LotID: domain.CargoLotID(cmd.LotID),
+			ExpectedRevision: cmd.ExpectedRevision, Items: items, Evidence: evidence(cmd.Evidence), OccurredAt: stored(cmd.OccurredAt)})
+	return toReceipt(r, err)
+}
+
 func (m *Module) CompleteReceipt(ctx context.Context, cmd api.CompleteReceipt) (api.Receipt, error) {
 	r, err := application.CompleteReceipt{Deps: m.deps(cmd.TenantID, cmd.CommandID), Intents: m.intents}.Handle(ctx,
 		application.CompleteReceiptCommand{CommandID: cmd.CommandID, Scope: scope(cmd.TenantID, cmd.ActorID), LotID: domain.CargoLotID(cmd.LotID),
@@ -438,6 +450,22 @@ func lotView(r application.LotRead) api.CargoLot {
 		}
 		out.Measurements = append(out.Measurements, ms)
 	}
+	dgItems := func(items []domain.DangerousGoodsItem) []api.DangerousGoodsItem {
+		var out []api.DangerousGoodsItem
+		for _, i := range items {
+			out = append(out, api.DangerousGoodsItem{UNNumber: i.UNNumber, Class: i.Class, Subsidiary: i.Subsidiary, PackingGroup: i.PackingGroup,
+				CargoAircraftOnly: i.CargoAircraftOnly})
+		}
+		return out
+	}
+	for _, x := range st.DangerousGoods { // V2.175
+		out.DangerousGoodsRecords = append(out.DangerousGoodsRecords, api.DangerousGoodsRecord{RecordNo: x.No, Items: dgItems(x.Items),
+			Evidence:   api.Evidence{Source: x.Evidence.Source, Reference: x.Evidence.Reference, SHA256: x.Evidence.SHA256, OccurredAt: x.Evidence.OccurredAt},
+			RecordedBy: x.By, RecordedAt: x.At})
+	}
+	if n := len(st.DangerousGoods); n > 0 {
+		out.DangerousGoods = dgItems(st.DangerousGoods[n-1].Items)
+	}
 	for _, x := range st.Screenings {
 		out.Screenings = append(out.Screenings, api.Screening{ResultNo: x.No, Outcome: string(x.Outcome), Screener: x.Screener, Method: x.Method,
 			Reference: x.Reference, Evidence: evidenceView(x.Evidence), RecordedAt: x.At, EnteredAt: x.EnteredAt,
@@ -579,7 +607,7 @@ func physicalRejection(err error) bool {
 		domain.ErrConservation, domain.ErrExecutionsClosed, domain.ErrNotReconciled, domain.ErrInvalidExecution, domain.ErrKindNotTendered,
 		domain.ErrNotLoading, domain.ErrInvalidLoad, domain.ErrOnHold, domain.ErrHoldNotReleasable, domain.ErrInvalidCarrier,
 		domain.ErrEvidenceReused, domain.ErrNotTakenBack, domain.ErrLotTenderPending, domain.ErrInvalidBuildUp, domain.ErrBuildUpIncomplete,
-		domain.ErrKindNotBuiltUp, domain.ErrLoadPlanBlocked, domain.ErrULDBooking, domain.ErrLoadPlanNotConfirmed} {
+		domain.ErrKindNotBuiltUp, domain.ErrLoadPlanBlocked, domain.ErrULDBooking, domain.ErrLoadPlanNotConfirmed, domain.ErrInvalidDangerousGoods} {
 		if errors.Is(err, kind) {
 			return true
 		}

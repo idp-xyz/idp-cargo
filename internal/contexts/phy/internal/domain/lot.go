@@ -295,6 +295,8 @@ type CargoLotState struct {
 	Transfers          []LotTransfer // packs transferred out to lots of other shipments, in order (V2.128)
 	// ConditionChanges are the changes of condition recorded on the lot's packs, in order (V2.138).
 	ConditionChanges []ConditionChange
+	// DangerousGoods are the records of the lot's dangerous goods, in order; the latest is in force (V2.175).
+	DangerousGoods []DangerousGoodsRecord
 }
 
 // CargoLot is the aggregate root of a house's cargo at a facility: one lot per shipment and facility in force.
@@ -307,6 +309,7 @@ type CargoLot struct {
 	pending  []Event
 	changes  int   // condition changes persisted (V2.138)
 	settled  []int // persisted condition changes reviewed or given a claim decision since, by number
+	dg       int   // dangerous goods records persisted (V2.175)
 }
 
 // ReceiveCargo opens a lot for a shipment FUL reports PLANNED, with its first receipt line. Cargo may arrive
@@ -575,6 +578,9 @@ func (l *CargoLot) Reopens() []LotReopen { return append([]LotReopen(nil), l.sta
 // AddedReopens returns the reopens written since the lot was loaded.
 func (l *CargoLot) AddedReopens() []LotReopen { return l.state.Reopens[l.reopens:] }
 
+// AddedDangerousGoods returns the dangerous goods records not yet persisted (V2.175).
+func (l *CargoLot) AddedDangerousGoods() []DangerousGoodsRecord { return l.state.DangerousGoods[l.dg:] }
+
 // Received returns the packs of the lot's receipt lines, a transfer in included.
 func (l *CargoLot) Received() int64 {
 	var n int64
@@ -712,6 +718,7 @@ const (
 	eventCargoReceived            = "CargoReceived.v1"
 	eventCargoMeasured            = "CargoMeasured.v1"
 	eventScreeningResultRecorded  = "ScreeningResultRecorded.v1"
+	eventDangerousGoodsRecorded   = "DangerousGoodsRecorded.v1" // V2.175
 	eventCargoReceiptCompleted    = "CargoReceiptCompleted.v1"
 	eventCargoDiscrepancyRecorded = "CargoDiscrepancyRecorded.v1"
 	eventCargoDiscrepancyResolved = "CargoDiscrepancyResolved.v1"
@@ -744,6 +751,9 @@ func (l *CargoLot) Stamp(entered time.Time) {
 	for i := range st.Screenings {
 		stamp(&st.Screenings[i].EnteredAt, st.Screenings[i].At)
 	}
+	for i := range st.DangerousGoods {
+		stamp(&st.DangerousGoods[i].EnteredAt, st.DangerousGoods[i].At)
+	}
 	for i := range st.Discrepancies {
 		stamp(&st.Discrepancies[i].EnteredAt, st.Discrepancies[i].RaisedAt)
 		stamp(&st.Discrepancies[i].ResolutionEnteredAt, st.Discrepancies[i].ResolvedAt)
@@ -768,8 +778,9 @@ func RestoreCargoLot(st CargoLotState) (*CargoLot, error) {
 	st.Reopens = append([]LotReopen(nil), st.Reopens...)
 	st.Transfers = append([]LotTransfer(nil), st.Transfers...)
 	st.ConditionChanges = append([]ConditionChange(nil), st.ConditionChanges...)
+	st.DangerousGoods = append([]DangerousGoodsRecord(nil), st.DangerousGoods...)
 	l := &CargoLot{state: st, stored: [4]int{len(st.Lines), len(st.Measurements), len(st.Screenings), len(st.Discrepancies)}, reopens: len(st.Reopens),
-		moved: len(st.Transfers), changes: len(st.ConditionChanges)}
+		moved: len(st.Transfers), changes: len(st.ConditionChanges), dg: len(st.DangerousGoods)}
 	if err := l.conditionChangesWhole(); err != nil {
 		return nil, err
 	}
@@ -911,4 +922,5 @@ func (l *CargoLot) Acknowledge() {
 	l.reopens = len(l.state.Reopens)
 	l.moved = len(l.state.Transfers)
 	l.changes, l.settled = len(l.state.ConditionChanges), nil
+	l.dg = len(l.state.DangerousGoods)
 }

@@ -500,6 +500,11 @@ func TestBuildUpDatabaseRules(t *testing.T) {
           weighed_by,weighed_at,entered_at) VALUES ($1,'%s',%d,%d,%d,1,430,'scale','WMS','T',now(),%d,200,5,0,%d,false,%v,'ops-1',now(),now())`,
 			x, no, lines, reversals, expected, tolerance, variance)
 	}
+	// dangerous is a dangerous goods record of a lot, its items those given (V2.175)
+	dangerous := func(lot string, no int, items string) string {
+		return fmt.Sprintf(`INSERT INTO cargo_phy.dangerous_goods_record (tenant_id,lot_id,record_no,items,evidence_source,evidence_reference,evidence_occurred_at,
+          recorded_by,recorded_at,entered_at) VALUES ($1,'%s',%d,'[%s]','DGD','D-%d',now(),'wh-1',now(),now())`, lot, no, items, no)
+	}
 	// completion is X-B1's completion as PHY writes it but for the cargo weight, completed at the SQL time given ("" now())
 	completion := func(cargo int64, at string) string {
 		if at == "" {
@@ -562,6 +567,27 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 		"a weighing deleted":            {[]string{`DELETE FROM cargo_phy.build_up_weighing WHERE tenant_id=$1`}, "42501|23001"},
 		"a ULD record changed":          {[]string{`UPDATE cargo_phy.build_up_uld SET tare_kg=1 WHERE tenant_id=$1`}, "42501|23001"},
 		"a completion of other weights": {[]string{completion(299, "")}, "23514 build_up_completion_rules"},
+		// V2.175 (验收标准_阶段10 四之二): a lot's dangerous goods and what a ULD's completion takes of them
+		"dangerous goods not the forwarder's to build up": {[]string{dangerous("L-1", 1, `{"un_number":"UN2915","class":"7","subsidiary":[],"packing_group":"","cargo_aircraft_only":false}`),
+			completion(300, "")}, "23514 build_up_dangerous_goods"},
+		"dangerous goods for cargo aircraft only, not stated": {[]string{dangerous("L-1", 1, `{"un_number":"UN3480","class":"9","subsidiary":[],"packing_group":"II","cargo_aircraft_only":true}`),
+			completion(300, "")}, "23514 build_up_dangerous_goods: a lot on it holds dangerous goods for cargo aircraft only"},
+		"two hazards that may not share a ULD": {[]string{lineOfSH2("MEASURED"),
+			dangerous("L-1", 1, `{"un_number":"UN1203","class":"3","subsidiary":[],"packing_group":"II","cargo_aircraft_only":false}`),
+			dangerous("L-2", 1, `{"un_number":"UN1479","class":"5.1","subsidiary":[],"packing_group":"II","cargo_aircraft_only":false}`), completion(300, "")},
+			"23514 build_up_dangerous_goods: two hazards on it may not share a ULD"},
+		"a subsidiary hazard that may not share a ULD": {[]string{lineOfSH2("MEASURED"),
+			dangerous("L-1", 1, `{"un_number":"UN2924","class":"3","subsidiary":["8"],"packing_group":"II","cargo_aircraft_only":false}`),
+			dangerous("L-2", 1, `{"un_number":"UN1428","class":"4.3","subsidiary":[],"packing_group":"I","cargo_aircraft_only":false}`), completion(300, "")},
+			"23514 build_up_dangerous_goods: two hazards"},
+		"a dangerous goods record not well formed": {[]string{dangerous("L-1", 1, `{"un_number":"1203","class":"3","subsidiary":[],"packing_group":"II","cargo_aircraft_only":false}`)},
+			"23514 dangerous_goods_items"},
+		"a dangerous goods record of an unknown class": {[]string{dangerous("L-1", 1, `{"un_number":"UN1203","class":"10","subsidiary":[],"packing_group":"","cargo_aircraft_only":false}`)},
+			"23514 dangerous_goods_items"},
+		"a dangerous goods record not the next": {[]string{dangerous("L-1", 2, `{"un_number":"UN1203","class":"3","subsidiary":[],"packing_group":"II","cargo_aircraft_only":false}`)},
+			"23514 dangerous_goods_record_numbered"},
+		"a dangerous goods record changed": {[]string{dangerous("L-1", 1, ``), `UPDATE cargo_phy.dangerous_goods_record SET items='[]' WHERE tenant_id=$1`}, "42501|23001"},
+		"a dangerous goods record deleted": {[]string{dangerous("L-1", 1, ``), `DELETE FROM cargo_phy.dangerous_goods_record WHERE tenant_id=$1`}, "42501|23001"},
 		"a completion of its limit from another source": {[]string{strings.Replace(completion(300, ""), "6800,'BOOKING'", "6800,'REFERENCE'", 1)},
 			"23514 build_up_completion_rules"},
 		"a completion dated before its weighing": {[]string{completion(300, "'"+f.at.Add(at4h-time.Minute).Format(time.RFC3339Nano)+"'")},

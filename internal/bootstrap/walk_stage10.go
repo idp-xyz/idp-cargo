@@ -18,6 +18,7 @@ import (
 var Stage10 = []Stage4Walk{
 	{"personal-data", (*Walk).personalData},
 	{"booking-reply", (*Walk).bookingReply},
+	{"dangerous-goods", (*Walk).dangerousGoods}, // V2.175
 }
 
 // orgOf writes the forwarder's company and parties with their roles, without the address books (the stage 10 walks).
@@ -144,4 +145,80 @@ func (w *Walk) bookingReply() {
 		"feedbacks": []M{{"code": "NO_SPACE", "message": "no space on the vessel"}}})
 	w.check("十 四 1：REJECTED 记成拒绝", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" && dig(w.get(ops, "/v1/bookings/BK-R2"), "status") == "REJECTED",
 		"%d %s", status, outcomesOf(rc))
+}
+
+// dangerousGoods: the warehouse records the dangerous goods it finds on two houses (四之二), flammable liquid (3) and an
+// oxidizer (5.1); the PMC built with both does not complete; the oxidizer comes off, the PMC is weighed again and
+// completes. Only the warehouse records dangerous goods (by name).
+func (w *Walk) dangerousGoods() {
+	ops, wh := w.as("otto", "ops"), w.as("walt", "warehouse")
+	departs := w.departs()
+	houses := []airHouse{{"HU1", "party-a", 8, 400, 900_000, 48 * time.Hour, "C-U1"}, {"HU2", "party-b", 6, 300, 700_000, 48 * time.Hour, "C-U1"}}
+	w.stage5Org()
+	for _, h := range houses {
+		w.plannedAirHouse(h, 1)
+	}
+	w.post(ops, "/v1/consolidations", "", M{"consolidation_id": "C-U1", "mode": "AIR", "kind": "AIR_CONSOL", "operating_legal_entity_id": "LE",
+		"origin": iataAt("PVG"), "destination": iataAt("JFK"), "planned_departure": departs.Format(time.RFC3339),
+		"house_cut_off": departs.Add(-12 * time.Hour).Format(time.RFC3339), "occurred_at": w.hours(8)})
+	evidence := w.mail("BK-U1", 9)
+	capacity := M{"pieces": 14, "gross_weight": kgm(700), "ulds": []M{{"type": "PMC", "count": 1, "deck": "MAIN_DECK", "max_gross_kg": 6800,
+		"max_cargo_kg": 6680, "contour": "Q7", "basis": "主舱板位 B77F"}}}
+	w.post(ops, "/v1/bookings", "", M{"booking_id": "BK-U1", "kind": "AIR_CONSOL", "legal_entity_id": "LE", "carrier_party_id": "airline-mu",
+		"consolidation_id": "C-U1", "request": M{"legs": []M{{"loading": iataAt("PVG"), "discharge": iataAt("JFK"), "flight": "MU587",
+			"departure_date": departs.Format(time.DateOnly)}}, "capacity": capacity, "handling_codes": []string{"DGR"}}, "occurred_at": w.hours(9)})
+	w.post(ops, "/v1/bookings/BK-U1/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": evidence, "occurred_at": w.hours(9)})
+	w.post(ops, "/v1/bookings/BK-U1/confirmation", `"2"`, M{"answer": M{"channel": "EMAIL", "evidence": evidence, "references": []M{{"type": "MAWB_NUMBER",
+		"value": "781-12345675"}}}, "lines": []M{{"capacity": capacity, "legs": []M{airLeg("MU587", departs)}}}, "occurred_at": w.hours(10)})
+	for i, h := range houses {
+		w.oneStep(ops, "/v1/operations/attach-house", "OP-ATTACH-"+h.id, M{"consolidation_id": "C-U1", "shipment_id": h.id,
+			"house_bill": fmt.Sprintf("SHU%07d", i+1), "occurred_at": w.hours(11)})
+		w.receiveMeasured(wh, "L-"+h.id, h, []int64{1_200_000, 900_000}[i], 12)
+	}
+
+	w.say("仓库收运检查：HU1 是易燃液体（3 类），HU2 是氧化剂（5.1 类），按托运人的危险品申报单记下；操作员不能记")
+	dg := func(un, class string) M {
+		return M{"items": []M{{"un_number": un, "class": class, "packing_group": "II"}}, "evidence": evidenceAt("DGD", "DGD-"+un, w.hours(12)),
+			"occurred_at": w.hours(12)}
+	}
+	w.refused("an operator records dangerous goods", ops, "/v1/cargo-lots/L-HU1/dangerous-goods", "GET /v1/cargo-lots/L-HU1", dg("UN1203", "3"), http.StatusForbidden)
+	w.post(wh, "/v1/cargo-lots/L-HU1/dangerous-goods", "GET /v1/cargo-lots/L-HU1", dg("UN1203", "3"))
+	w.post(wh, "/v1/cargo-lots/L-HU2/dangerous-goods", "GET /v1/cargo-lots/L-HU2", dg("UN1479", "5.1"))
+	lot := w.get(ops, "/v1/cargo-lots/L-HU2")
+	w.check("十 四之二 1：批次上记着危险品和申报单", len(items(lot, "dangerous_goods")) == 1 && dig(items(lot, "dangerous_goods")[0], "class") == "5.1" &&
+		len(items(lot, "dangerous_goods_records")) == 1, "%v", lot["dangerous_goods"])
+	w.post(ops, "/v1/consolidations/C-U1/load-units", "GET /v1/consolidations/C-U1", M{"kind": "ULD", "type_code": "PMC", "deck": "MAIN_DECK",
+		"occurred_at": w.hours(12)})
+	w.post(ops, "/v1/consolidations/C-U1/close", "GET /v1/consolidations/C-U1", M{"occurred_at": w.hours(13)})
+
+	w.say("两票打在同一块 PMC 上：完成打板被拒，写明 3 类和 5.1 类不能同板")
+	origin := dig(w.get(ops, "/v1/consolidations/C-U1"), "current", "origin")
+	x := "/v1/load-executions/X-U1"
+	w.post(ops, "/v1/load-executions", "", M{"execution_id": "X-U1", "consolidation_id": "C-U1", "kind": "BUILD_UP", "facility": M{"location": origin,
+		"code": "SHA-WH1"}, "load_unit_no": 1, "occurred_at": w.hours(14)})
+	w.post(ops, x+"/start", `"1"`, M{"occurred_at": w.hours(14)})
+	for _, h := range houses {
+		w.post(ops, x+"/loaded", "GET "+x, M{"lot_id": "L-" + h.id, "packs": h.packs, "evidence": evidenceAt("WMS", "BUILD-"+h.id, w.hours(14)),
+			"occurred_at": w.hours(14)})
+	}
+	w.post(ops, x+"/build-up/uld", "GET "+x, M{"uld_number": "PMC12345MU", "owner": "AIRLINE", "tare_kg": 110, "nets_kg": 15, "marked_max_gross_kg": 6800,
+		"occurred_at": w.hours(14)})
+	w.post(ops, x+"/build-up/checks", "GET "+x, M{"passed": true, "evidence": evidenceAt("WMS", "SVC-U1", w.hours(14)), "occurred_at": w.hours(14)})
+	w.post(ops, x+"/build-up/weighings", "GET "+x, M{"gross_kg": 825, "scale": "SHA-WH1 platform scale", "ticket": evidenceAt("SCALE-3", "WT-U1", w.hours(14)),
+		"occurred_at": w.hours(14)})
+	complete := M{"contour_passed": true, "contour": "Q7", "position_pending": true, "tag_destination": "JFK", "tag": evidenceAt("PHOTO", "TAG-U1", w.hours(14)),
+		"occurred_at": w.hours(14)}
+	refused := w.refused("a PMC with classes 3 and 5.1", ops, x+"/build-up/complete", "GET "+x, complete, http.StatusUnprocessableEntity)
+	w.check("十 四之二 2：3 类和 5.1 类同板，完成打板被拒，写明哪两票", strings.Contains(fmt.Sprint(refused), "UN1203 (class 3, lot L-HU1) and UN1479 (class 5.1, lot L-HU2) may not share a ULD"),
+		"%v", refused)
+
+	w.say("把 HU2 拆下来另走，重新过磅后完成打板")
+	w.post(ops, x+"/unloaded", "GET "+x, M{"line_no": 2, "packs": 6, "reason": "UNSTUFFED", "gross_weight": kgm(300),
+		"evidence": evidenceAt("WMS", "OFF-HU2", w.hours(15)), "occurred_at": w.hours(15)})
+	w.post(ops, x+"/build-up/weighings", "GET "+x, M{"gross_kg": 525, "scale": "SHA-WH1 platform scale", "ticket": evidenceAt("SCALE-3", "WT-U1b", w.hours(15)),
+		"occurred_at": w.hours(15)})
+	complete["occurred_at"] = w.hours(15)
+	w.post(ops, x+"/build-up/complete", "GET "+x, complete)
+	built := w.get(ops, x)
+	w.check("十 四之二 2：分开以后完成打板，板上只有 HU1（货重 400 千克）", number(built, "build_up", "completions", 0, "cargo_kg") == 400, "%v", built["build_up"])
 }

@@ -58,7 +58,7 @@ var Roles = map[string][]string{
 		"org:AddPartyContact", "org:ChangePartyContact", "org:DeactivatePartyContact", "org:SetDefaultPartyContact", "org:ReadPartyContacts",
 		"rate:*", "sea:*", "com:*", "com:ReadOrderContacts", "ful:*", "phy:*", "book:*", "air:*", "doc:Read", "fin:Read", "evt:*", "cus:*",
 		"ful:AbandonOthersExecutionOperation", "org:ProposeCarrierULDSpec", "org:VerifyCarrierULDSpec", "phy:ConfigureSettings", "evt:ConfigureSettings"},
-	"warehouse": {"org:Read", "sea:Read", "sea:RecordStuffingDone", "sea:RecordContainerSeal", "com:Read", "ful:Read", "phy:*", "book:Read", "air:Read", "doc:Read", "evt:Read", "cus:Read"},
+	"warehouse": {"org:Read", "sea:Read", "sea:RecordStuffingDone", "sea:RecordContainerSeal", "com:Read", "ful:Read", "phy:*", "phy:RecordDangerousGoods", "book:Read", "air:Read", "doc:Read", "evt:Read", "cus:Read"},
 	"docs": {"org:Read", "org:ReadPartyContacts", "org:ReserveContactTransfers", "org:ReleaseContactTransfers", "org:RecordContactTransferOutcome", "sea:Read",
 		"com:Read", "com:ReadOrderContacts", "com:LockOrderParties", "com:ReleaseOrderPartyLock", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:*", "evt:Read",
 		"evt:TakeCaseOfDocs", "evt:AssignCaseOfDocs", "evt:NoteCaseOfDocs", "evt:CancelCaseOfDocs", "cus:*"},

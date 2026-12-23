@@ -113,7 +113,10 @@ type CompleteBuildUp struct {
 	SecuritySeal     string
 	TagDestination   string
 	Tag              Evidence
-	OccurredAt       time.Time
+	// CargoAircraftOnly states the ULD flies on a cargo aircraft, as the airline confirmed: it may then carry dangerous
+	// goods for cargo aircraft only (V2.175).
+	CargoAircraftOnly bool
+	OccurredAt        time.Time
 }
 
 // AcceptUnloadWeighing accepts, with a reason, the weighing discrepancy of the whole of a line unloaded from a ULD

@@ -154,6 +154,47 @@ type groupRow struct {
 	HeightMM     int64  `json:"height_mm"`
 }
 
+// dangerousGoodsRow is a record of a lot's dangerous goods (V2.175); its items are JSON in the database's own form.
+type dangerousGoodsRow struct {
+	evidenceRow
+	RecordNo   int                      `json:"record_no"`
+	Items      []dangerousGoodsItemJSON `json:"items"`
+	RecordedBy string                   `json:"recorded_by"`
+	RecordedAt time.Time                `json:"recorded_at"`
+	EnteredAt  time.Time                `json:"entered_at"`
+}
+
+// dangerousGoodsItemJSON is an item as cargo_phy.dangerous_goods_valid checks it.
+type dangerousGoodsItemJSON struct {
+	UNNumber          string   `json:"un_number"`
+	Class             string   `json:"class"`
+	Subsidiary        []string `json:"subsidiary"`
+	PackingGroup      string   `json:"packing_group"`
+	CargoAircraftOnly bool     `json:"cargo_aircraft_only"`
+}
+
+func dangerousGoodsItemsOf(items []phy.DangerousGoodsItem) []dangerousGoodsItemJSON {
+	out := []dangerousGoodsItemJSON{}
+	for _, i := range items {
+		out = append(out, dangerousGoodsItemJSON{UNNumber: i.UNNumber, Class: i.Class, Subsidiary: append([]string{}, i.Subsidiary...),
+			PackingGroup: i.PackingGroup, CargoAircraftOnly: i.CargoAircraftOnly})
+	}
+	return out
+}
+
+func (r dangerousGoodsRow) items() []phy.DangerousGoodsItem {
+	var out []phy.DangerousGoodsItem
+	for _, i := range r.Items {
+		var sub []string
+		if len(i.Subsidiary) > 0 {
+			sub = i.Subsidiary
+		}
+		out = append(out, phy.DangerousGoodsItem{UNNumber: i.UNNumber, Class: i.Class, Subsidiary: sub, PackingGroup: i.PackingGroup,
+			CargoAircraftOnly: i.CargoAircraftOnly})
+	}
+	return out
+}
+
 type screeningRow struct {
 	evidenceRow
 	ResultNo           int       `json:"result_no"`
@@ -211,15 +252,16 @@ const lotSelect = `SELECT row_to_json(l),
         AND tc.transfer_no=x.transfer_no), '[]'::jsonb)) ORDER BY x.transfer_no), '[]')
       FROM cargo_phy.lot_transfer x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     (SELECT coalesce(json_agg(x ORDER BY x.change_no), '[]') FROM cargo_phy.lot_condition_change x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
+    (SELECT coalesce(json_agg(x ORDER BY x.record_no), '[]') FROM cargo_phy.dangerous_goods_record x WHERE x.tenant_id=l.tenant_id AND x.lot_id=l.lot_id),
     cargo_phy.live_packs_of_lot(l.tenant_id, l.lot_id)
   FROM cargo_phy.cargo_lot l`
 
 // scanLot rebuilds a lot from a lotSelect row.
 func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, error) {
-	var rootJSON, lineJSON, measureJSON, groupJSON, screenJSON, discrepancyJSON, reopenJSON, transferJSON, changeJSON []byte
+	var rootJSON, lineJSON, measureJSON, groupJSON, screenJSON, discrepancyJSON, reopenJSON, transferJSON, changeJSON, dgJSON []byte
 	var loaded int64
 	if err := row.Scan(&rootJSON, &lineJSON, &measureJSON, &groupJSON, &screenJSON, &discrepancyJSON, &reopenJSON, &transferJSON, &changeJSON,
-		&loaded); err != nil {
+		&dgJSON, &loaded); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return app.LotRead{}, fmt.Errorf("%w: cargo lot %s", bentorepo.ErrNotFound, id)
 		}
@@ -234,7 +276,8 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 	var reopens []lotReopenRow
 	var transfers []lotTransferRow
 	var changes []conditionChangeRow
-	if err := errors.Join(json.Unmarshal(rootJSON, &root), json.Unmarshal(lineJSON, &lines), json.Unmarshal(measureJSON, &measures),
+	var dangerous []dangerousGoodsRow
+	if err := errors.Join(json.Unmarshal(dgJSON, &dangerous), json.Unmarshal(rootJSON, &root), json.Unmarshal(lineJSON, &lines), json.Unmarshal(measureJSON, &measures),
 		json.Unmarshal(groupJSON, &groups), json.Unmarshal(screenJSON, &screens), json.Unmarshal(discrepancyJSON, &discrepancies),
 		json.Unmarshal(reopenJSON, &reopens), json.Unmarshal(transferJSON, &transfers), json.Unmarshal(changeJSON, &changes)); err != nil {
 		return app.LotRead{}, err
@@ -275,6 +318,10 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 			}
 		}
 		st.Measurements = append(st.Measurements, m)
+	}
+	for _, x := range dangerous {
+		st.DangerousGoods = append(st.DangerousGoods, phy.DangerousGoodsRecord{No: x.RecordNo, Items: x.items(), Evidence: x.evidence(), By: x.RecordedBy,
+			At: utc(x.RecordedAt), EnteredAt: utc(x.EnteredAt)})
 	}
 	for _, x := range screens {
 		st.Screenings = append(st.Screenings, phy.Screening{No: x.ResultNo, Outcome: phy.Outcome(x.Outcome), Screener: x.Screener, Method: x.Method,
@@ -693,6 +740,18 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
             inherited_from_no) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 			tenant, lot, x.No, string(x.Outcome), x.Screener, x.Method, x.Reference, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt,
 			x.By, x.At, x.EnteredAt, orNull(string(x.InheritedFromLot)), orNull(x.InheritedFromNo)); err != nil {
+			return err
+		}
+	}
+	for _, x := range l.AddedDangerousGoods() { // V2.175
+		ev := x.Evidence
+		items, err := json.Marshal(dangerousGoodsItemsOf(x.Items))
+		if err != nil {
+			return err
+		}
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.dangerous_goods_record (tenant_id,lot_id,record_no,items,evidence_source,evidence_reference,
+            evidence_sha256,evidence_occurred_at,recorded_by,recorded_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+			tenant, lot, x.No, items, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At, x.EnteredAt); err != nil {
 			return err
 		}
 	}
