@@ -31,4 +31,16 @@ describe('problems', () => {
     const missing = [...codes].filter((c) => !(c in zhCN.errors));
     expect(missing).toEqual([]);
   });
+
+  it('have Chinese for every code of ORG and RATE, whose screens V2.180 brings (十一 3)', () => {
+    const codes = new Set<string>();
+    for (const dir of ['../internal/contexts/org', '../internal/contexts/rate']) {
+      const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
+      for (const f of files) {
+        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/errors\.New\("(?:org|rate): ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): /g)) codes.add(m[1]!);
+      }
+    }
+    expect(codes.size).toBeGreaterThan(30);
+    expect([...codes].filter((c) => !(c in zhCN.errors))).toEqual([]);
+  });
 });

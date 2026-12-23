@@ -19,7 +19,7 @@ import { serverNow } from '../../api/clock';
 import { download } from '../../lib/csv';
 import { zhCN } from '../../i18n/zh-CN';
 import { ProblemView, Tag } from '../../components/ProblemView';
-import { figures, filterToDos, isPartial, moduleName, notices, rolesFor, subjects, toDosCSV, type ToDoFilters } from './model';
+import { figures, filterToDos, isPartial, moduleName, notices, rolesFor, subjects, toDosCSV, whyText, type ToDoFilters } from './model';
 
 // 我的待办, the home page (验收标准_阶段11_界面.md 十 18–22).
 
@@ -103,11 +103,21 @@ export function ToDosPage() {
         col.accessor((r) => nameOf(e, 'to_do.status', r.status), { id: 'status', header: t.columns.status, sortFn: 'alphanumeric' }),
         col.accessor((r) => r.assignee ?? '', { id: 'assignee', header: t.columns.assignee, sortFn: 'alphanumeric' }),
         col.accessor((r) => subjects(r), { id: 'subjects', header: t.columns.subjects, sortFn: 'alphanumeric' }),
-        col.accessor((r) => r.why ?? '', {
+        col.accessor((r) => whyText(r), {
           id: 'why',
           header: t.columns.why,
           enableSorting: false,
-          cell: (c) => <span className="line-clamp-2 max-w-[420px]" title={c.row.original.why}>{c.row.original.why}</span>,
+          cell: (c) => (
+            <div className="max-w-[460px] flex flex-col gap-0.5">
+              <span>{whyText(c.row.original)}</span>
+              {c.row.original.why && (
+                <details className="text-[13px] text-idpxyz-textMuted">
+                  <summary className="cursor-pointer select-none">{t.original}</summary>
+                  <span className="break-all">{c.row.original.why}</span>
+                </details>
+              )}
+            </div>
+          ),
         }),
         col.accessor((r) => r.due_at ?? '9999', {
           id: 'due',
@@ -282,6 +292,12 @@ function GoTo({ where }: { where: string }) {
   const navigate = useNavigate();
   if (!where) return null;
   const d = destinationOf(where);
+  if (d.kind === 'screen')
+    return (
+      <Button variant="default" title={where} aria-label={t.goLabel(where)} className="text-[13px]" onClick={() => void navigate({ href: d.href })}>
+        {t.go}
+      </Button>
+    );
   if (d.kind === 'text') return <span className="text-idpxyz-textMuted break-all text-[13px]" title={where}>{where}</span>;
   return (
     <Button variant="default" title={where} aria-label={t.goLabel(where)} className="text-[13px]"

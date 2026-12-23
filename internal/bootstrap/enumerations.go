@@ -89,6 +89,41 @@ var toDoModuleNames = map[string][2]string{
 	"PLATFORM": {"平台", "Platform"}, "ORG": {"主数据与隐私", "Master data and privacy"},
 }
 
+// masterData are the values of ORG's and RATE's master data the UI names (V2.180, 验收标准_阶段11_界面.md 十一 1), each
+// field's values in the order the UI shows them; a test holds every field to the constants of its context's domain.
+var masterData = []Enumeration{
+	{Field: "org.party.status", Values: []EnumValue{{"DRAFT", "草稿", "Draft"}, {"ACTIVE", "有效", "Active"}, {"SUSPENDED", "暂停", "Suspended"},
+		{"ARCHIVED", "已归档", "Archived"}}},
+	{Field: "org.party.role", Values: []EnumValue{{"CUSTOMER", "客户", "Customer"}, {"SHIPPER", "发货人", "Shipper"},
+		{"CONSIGNEE", "收货人", "Consignee"}, {"CARRIER", "承运人", "Carrier"}, {"CO_LOADER", "同行（拼货、拼箱）", "Co-loader"},
+		{"OVERSEAS_AGENT", "海外代理", "Overseas agent"}, {"SUPPLIER", "供应商", "Supplier"}, {"CUSTOMS_BROKER", "报关企业", "Customs broker"},
+		{"MANIFEST_TRANSMITTER", "舱单传输人", "Manifest transmitter"}}},
+	{Field: "org.identifier.type", Values: []EnumValue{{"CN_USCC", "统一社会信用代码", "Unified social credit code"},
+		{"CN_CUSTOMS", "海关编码", "China customs code"}, {"AEO", "AEO 编码", "AEO code"}, {"EU_EORI", "欧盟 EORI 号", "EU EORI number"},
+		{"US_EIN", "美国 EIN", "US EIN"}, {"REGISTRATION", "其他注册号", "Other registration"}, {"IATA_AIRLINE", "航司两字代码", "IATA airline designator"},
+		{"IATA_AWB_PREFIX", "航司运单前缀", "IATA AWB prefix"}, {"SCAC", "SCAC 代码", "SCAC"}}},
+	{Field: "org.address.purpose", Values: []EnumValue{{"OFFICE", "办公", "Office"}, {"PICKUP", "提货", "Pickup"}, {"DELIVERY", "送货", "Delivery"},
+		{"BILLING", "账单", "Billing"}}},
+	{Field: "org.contact.purpose", Values: []EnumValue{{"BOOKING", "订舱", "Booking"}, {"DOCUMENTS", "单证", "Documents"}, {"ACCOUNTS", "账务", "Accounts"}}},
+	{Field: "org.entry.status", Values: []EnumValue{{"ACTIVE", "有效", "Active"}, {"INACTIVE", "已停用", "Inactive"}, {"ERASED", "已删除", "Erased"}}},
+	{Field: "org.contact.consent", Values: []EnumValue{{"CUSTOMER_UNDERTAKING", "客户已承诺告知并取得同意", "The customer undertook it"},
+		{"SUBJECT_CONFIRMED", "本人确认", "The person confirmed it"}}},
+	{Field: "org.legal_entity.status", Values: []EnumValue{{"DRAFT", "草稿", "Draft"}, {"VERIFIED", "已核实", "Verified"}, {"SUSPENDED", "暂停", "Suspended"}}},
+	{Field: "org.uld_spec.decision", Values: []EnumValue{{"VERIFIED", "已核实", "Verified"}, {"REJECTED", "已驳回", "Rejected"}}},
+	{Field: "org.uld_spec.figure", Values: []EnumValue{{"MAX_GROSS_KG", "最大毛重（公斤）", "Maximum gross (kg)"}, {"TARE_KG", "自重（公斤）", "Tare (kg)"},
+		{"VOLUME_CM3", "容积（立方厘米）", "Volume (cm³)"}, {"HEIGHT_MM", "高度（毫米）", "Height (mm)"}}},
+	{Field: "org.uld_spec.scope", Values: []EnumValue{{"ANY", "不分舱位", "Any deck"}, {"MAIN_DECK", "主舱", "Main deck"}, {"LOWER_DECK", "下舱", "Lower deck"}}},
+	{Field: "rate.charge_code.group", Values: []EnumValue{{"FREIGHT", "运费", "Freight"}, {"ORIGIN", "起运港费用", "Origin"},
+		{"DESTINATION", "目的港费用", "Destination"}, {"DOCUMENTATION", "单证费", "Documentation"}, {"CUSTOMS", "报关费", "Customs"},
+		{"SURCHARGE", "附加费", "Surcharge"}, {"DISBURSEMENT", "代垫费用", "Disbursement"}, {"DISCOUNT", "折扣", "Discount"}}},
+	{Field: "rate.charge_code.calculator", Values: []EnumValue{{"FLAT", "固定金额", "Flat"}, {"PER_UNIT", "按单位", "Per unit"},
+		{"PERCENT_OF", "按百分比", "Percent of"}}},
+	{Field: "rate.charge_code.unit", Values: []EnumValue{{"KG_CHARGEABLE", "计费重（公斤）", "Chargeable kg"}, {"KG_GROSS", "毛重（公斤）", "Gross kg"},
+		{"CBM", "立方米", "CBM"}, {"FREIGHT_TONNE", "运费吨（重量或体积取大）", "Freight tonne (W/M)"}, {"PIECE", "件", "Piece"},
+		{"DOCUMENT", "份（单证）", "Document"}}},
+	{Field: "rate.mode", Values: []EnumValue{{"AIR", "空运", "Air"}, {"SEA", "海运", "Sea"}}},
+}
+
 // enumerations answers the enumerations, each field's values in a fixed order.
 func enumerations() Enumerations {
 	named := func(field string, order []string, names map[string][2]string) Enumeration {
@@ -98,11 +133,19 @@ func enumerations() Enumerations {
 		}
 		return e
 	}
-	return Enumerations{Items: []Enumeration{
+	return Enumerations{Items: append([]Enumeration{
 		named("to_do.module", toDoModules, toDoModuleNames),
 		{Field: "to_do.kind", Values: slices.Clone(toDoKinds)},
 		{Field: "to_do.severity", Values: []EnumValue{{"HIGH", "高", "High"}, {"MEDIUM", "中", "Medium"}, {"LOW", "低", "Low"}}},
 		{Field: "to_do.status", Values: []EnumValue{{"PENDING", "待处理", "Pending"}, {"IN_PROGRESS", "处理中", "In progress"}}},
 		named("role", slices.Sorted(maps.Keys(Roles)), roleNames),
-	}}
+	}, cloneEnumerations(masterData)...)}
+}
+
+func cloneEnumerations(es []Enumeration) []Enumeration {
+	out := make([]Enumeration, len(es))
+	for i, e := range es {
+		out[i] = Enumeration{Field: e.Field, Values: slices.Clone(e.Values)}
+	}
+	return out
 }

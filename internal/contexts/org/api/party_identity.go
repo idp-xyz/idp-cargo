@@ -125,6 +125,9 @@ type PartyIdentity struct {
 	EnglishName string
 	CountryCode string
 	Identifiers []PartyIdentifier
+	// Roles are the party's approved roles, under each legal entity, with their evidence and validity (V2.180: the
+	// party's page shows them; the list answers them too).
+	Roles []ApprovedRole
 }
 
 // PartyIdentityQueries is the read side of party identity.

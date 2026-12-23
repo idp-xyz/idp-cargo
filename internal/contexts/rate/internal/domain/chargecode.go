@@ -120,7 +120,7 @@ type ChargeCodeInput struct {
 }
 
 var (
-	ErrInvalidChargeCode = errors.New("rate: invalid charge code")
+	ErrInvalidChargeCode = errors.New("rate: RATE_INVALID_CHARGE_CODE: invalid charge code")
 	ErrChargeCodeUnknown = errors.New("rate: RATE_CHARGE_CODE_UNLISTED: the charge code is not in the tenant's catalogue")
 	ErrChargeCodeExists  = errors.New("rate: RATE_CHARGE_CODE_DEFINED: the charge code is already in the tenant's catalogue")
 )

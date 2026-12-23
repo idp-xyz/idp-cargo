@@ -13210,6 +13210,12 @@
             "format": "int64",
             "type": "integer"
           },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/org.ApprovedRole"
+            },
+            "type": "array"
+          },
           "status": {
             "type": "string"
           }
@@ -17657,7 +17663,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.178"
+    "version": "2.180"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -47473,7 +47479,7 @@
         ],
         "x-calls": "AddPartyAddress",
         "x-permission": "org:AddPartyAddress",
-        "x-revision-from": "GET /v1/parties/{party_id}"
+        "x-revision-from": "GET /v1/parties/{party_id}/addresses"
       }
     },
     "/v1/parties/{party_id}/addresses/{address_id}": {
@@ -48141,7 +48147,7 @@
         ],
         "x-calls": "AddPartyContact",
         "x-permission": "org:AddPartyContact",
-        "x-revision-from": "GET /v1/parties/{party_id}"
+        "x-revision-from": "GET /v1/parties/{party_id}/contacts"
       }
     },
     "/v1/parties/{party_id}/contacts/{contact_id}/change": {
@@ -49400,7 +49406,7 @@
         ],
         "x-calls": "ProposeCarrierULDSpec",
         "x-permission": "org:ProposeCarrierULDSpec",
-        "x-revision-from": "GET /v1/parties/{party_id}"
+        "x-revision-from": "GET /v1/parties/{party_id}/uld-specs/{uld_type}"
       }
     },
     "/v1/parties/{party_id}/uld-specs/{uld_type}": {

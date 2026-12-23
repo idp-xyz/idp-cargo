@@ -17,3 +17,22 @@ describe('can', () => {
     expect(can({ permissions: ['fin:*', 'fin:ApproveSettingsChange'], namedActions: named }, 'fin:ApproveSettingsChange')).toBe(true);
   });
 });
+
+// V2.180: every permission the UI asks about (useCan()('ctx:Action') in its pages) is one the API names: a command's or
+// a read's x-permission in the contract, or one of the hand-written routes' own (RATE's charge codes, the contract
+// leaves them undescribed). A guessed name would hide a button from everyone.
+describe('the permissions the pages ask about', () => {
+  it('are the API’s own', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { commandSpecs } = await import('../api/commands');
+    const { getPermissions } = await import('../api/get-paths');
+    const handWritten = ['rate:MaintainChargeCodes'];
+    const known = new Set([...commandSpecs.map((c) => c.permission), ...Object.values(getPermissions), ...handWritten]);
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === '__tests__' ? [] : files(join(dir, e.name))) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []));
+    const asked = files('src/pages').flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/allowed\('([a-z]+:[A-Za-z]+)'\)/g)].map((m) => m[1]!));
+    expect(asked.length).toBeGreaterThan(10);
+    expect(asked.filter((p) => !known.has(p))).toEqual([]);
+  });
+});

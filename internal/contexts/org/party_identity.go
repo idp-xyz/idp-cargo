@@ -44,7 +44,17 @@ func (m *Module) GetPartyIdentity(ctx context.Context, q api.GetPartyIdentity) (
 		return api.PartyIdentity{}, classify(err)
 	}
 	return api.PartyIdentity{PartyID: string(party.ID()), Revision: revision, Status: string(party.Status()), LegalName: party.Name(),
-		EnglishName: party.EnglishName(), CountryCode: party.Country(), Identifiers: identifiersOf(party, true)}, nil
+		EnglishName: party.EnglishName(), CountryCode: party.Country(), Identifiers: identifiersOf(party, true), Roles: approvedRoles(party.ApprovedRoles())}, nil
+}
+
+// approvedRoles answers roles as the API states them; never nil, so that a party without roles answers [].
+func approvedRoles(roles []domain.Role) []api.ApprovedRole {
+	out := []api.ApprovedRole{}
+	for _, role := range roles {
+		out = append(out, api.ApprovedRole{RoleCode: string(role.Code), LegalEntityID: string(role.LegalEntityID), ValidFrom: role.ValidFrom.UTC(),
+			ValidUntil: utcOrZero(role.ValidUntil), EvidenceRef: role.EvidenceRef, ApprovedBy: role.ApprovedBy, ApprovedAt: role.ApprovedAt.UTC()})
+	}
+	return out
 }
 
 func (m *Module) maintainIdentity(ctx context.Context, c application.PartyIdentityCommand) (api.Receipt, error) {

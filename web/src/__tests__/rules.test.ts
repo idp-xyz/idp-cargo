@@ -21,14 +21,14 @@ describe('the server clock (十 15)', () => {
 describe('where a to-do is handled (十 21)', () => {
   const templates = ['/v1/consolidations/{consolidation_id}', '/v1/consolidations/{consolidation_id}/workbench', '/v1/load-executions/{execution_id}'];
   it('opens a GET as it is', () => {
-    expect(destinationOf('GET /v1/consolidations/C-1/workbench', templates)).toMatchObject({ kind: 'raw', get: '/v1/consolidations/C-1/workbench', area: '集拼', version: 'V2.181' });
+    expect(destinationOf('GET /v1/consolidations/C-1/workbench', templates)).toMatchObject({ kind: 'raw', get: '/v1/consolidations/C-1/workbench', area: '集拼', version: 'V2.182' });
   });
   it('opens the nearest GET of a POST', () => {
-    expect(destinationOf('POST /v1/load-executions/L-9/discrepancies/2/resolve', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9', method: 'POST', version: 'V2.182' });
+    expect(destinationOf('POST /v1/load-executions/L-9/discrepancies/2/resolve', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9', method: 'POST', version: 'V2.183' });
     expect(destinationOf('POST /v1/consolidations/C-1/reconcile', templates)).toMatchObject({ get: '/v1/consolidations/C-1' });
   });
   it('keeps as text what names no resource, a placeholder or no path', () => {
-    expect(destinationOf('POST /v1/orders/{order_id}/export-customs', templates)).toMatchObject({ kind: 'text', version: 'V2.180' });
+    expect(destinationOf('POST /v1/orders/{order_id}/export-customs', templates)).toMatchObject({ kind: 'text', version: 'V2.181' });
     expect(destinationOf('BOOK: the booking capacity', templates)).toEqual({ kind: 'text', text: 'BOOK: the booking capacity' });
     expect(isReadable('/v1/consolidations/{x}', templates)).toBe(false);
     expect(isReadable('/v1/consolidations//workbench', templates)).toBe(false);
@@ -36,8 +36,8 @@ describe('where a to-do is handled (十 21)', () => {
   it('knows the real contract', () => {
     expect(destinationOf('GET /v1/consolidations/C-1/workbench').kind).toBe('raw');
     // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
-    expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'raw', get: '/v1/cargo-lots/L-H04', area: '收货', version: 'V2.182' });
-    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.183' });
+    expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'raw', get: '/v1/cargo-lots/L-H04', area: '收货', version: 'V2.183' });
+    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.184' });
   });
   it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
     const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
@@ -100,7 +100,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.18[0-8]$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.18[1-9]$/);
       }
     }
   });
