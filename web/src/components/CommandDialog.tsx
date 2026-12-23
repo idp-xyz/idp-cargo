@@ -48,6 +48,9 @@ export interface CommandDialogProps {
   path: string;
   /** the revision the command expects (from the GET the contract names), when it takes If-Match */
   revision?: Revision;
+  /** what the command is about when its path does not say (a one-step operation's consolidation, house or booking): a
+   * command kept to resend comes back only on the same subject (V2.182's recheck, N5) */
+  subject?: string;
   /** the body from the form, or a message saying what is missing */
   body: () => Record<string, unknown> | string;
   children: ReactNode;
@@ -68,7 +71,7 @@ export function forgetUnresolved(): void {
 }
 
 export function CommandDialog(props: CommandDialogProps) {
-  const key = `${getSession()?.login ?? ''}|${props.method ?? 'POST'} ${props.path}`;
+  const key = `${getSession()?.login ?? ''}|${props.method ?? 'POST'} ${props.path}${props.subject ? `#${props.subject}` : ''}`;
   const [state, setState] = useState<State>(() => {
     const kept = unresolved.get(key);
     return kept ? { kind: 'unknown', prepared: kept, problem: { status: 0, code: 'RESULT_UNKNOWN' } } : { kind: 'editing' };

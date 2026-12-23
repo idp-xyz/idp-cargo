@@ -229,6 +229,7 @@ type ConsolDialog =
 export function ConsolidationPage() {
   const { id = '' } = useParams({ strict: false }) as { id?: string };
   const search = useSearch({ strict: false }) as { tab?: string };
+  const navigate = useNavigate();
   const enums = useEnums();
   const allowed = useCan();
   const qc = useQueryClient();
@@ -377,7 +378,7 @@ export function ConsolidationPage() {
   ];
   return (
     <>
-      <DetailPage key={search.tab ?? ''} back={{ to: '/consolidations', label: c.title }} title={x.consolidation_id ?? id}
+      <DetailPage back={{ to: '/consolidations', label: c.title }} title={x.consolidation_id ?? id}
         subtitle={`${enums.name('phy.consolidation.kind', x.kind)} · ${place(v.origin, v.origin_iata)} → ${place(v.destination, v.destination_iata)}`}
         status={<Tag tone={stateTone(state)}>{enums.name('phy.consolidation.state', state)}</Tag>}
         actions={[
@@ -388,7 +389,8 @@ export function ConsolidationPage() {
           action(c.actions.reopenReconciliation, 'phy:ReopenReconciliation', 'reopenReconciliation', state === 'RECONCILED'),
           action(c.actions.cancel, 'phy:CancelConsolidation', 'cancel', state === 'OPEN'),
         ]}
-        tabs={tabs} initialTab={search.tab} />
+        tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : tabs[0]?.id}
+        onTab={(t) => void navigate({ to: '/consolidations/$id', params: { id }, search: { tab: t } as Record<string, unknown>, replace: true })} />
       <ConsolCommands key={JSON.stringify(dialog)} consol={x} revision={consol.data.etag} dialog={dialog} setDialog={setDialog} close={() => setDialog(null)} done={refresh}
         onOperation={(op) => { setOperation(op); refresh(); }} />
     </>
@@ -577,7 +579,7 @@ function ConsolCommands({ consol, revision, dialog, setDialog, close, done, onOp
   if (dialog === 'newBooking') return <NewBookingDialog onClose={close} consolidation={{ id, mode, legalEntity: consol.operating_legal_entity_id ?? '' }} />;
   if (dialog === 'attach')
     return (
-      <CommandDialog {...common} revision={undefined} title={c.actions.attach} description={c.notes.attach} path="/v1/operations/attach-house"
+      <CommandDialog {...common} revision={undefined} subject={id} title={c.actions.attach} description={c.notes.attach} path="/v1/operations/attach-house"
         body={() => missing([[c.fields.shipment, shipment]]) ?? { consolidation_id: id, shipment_id: shipment.trim(), ...(houseBill.trim() ? { house_bill: houseBill.trim() } : {}) }}
         onDone={(a: Answer<unknown>) => { onOperation(a.data as ExecutionOperation); close(); }}>
         <SelectField label={c.fields.shipment} value={shipment} onChange={setShipment} empty="" hint={candidates.isSuccess && candidates.data.length === 0 ? c.noCandidates : undefined}
@@ -588,7 +590,7 @@ function ConsolCommands({ consol, revision, dialog, setDialog, close, done, onOp
   if ('transfer' in dialog) {
     const m = dialog.transfer;
     return (
-      <CommandDialog {...common} revision={undefined} title={`${c.actions.transfer} ${m.shipment_id}`} description={c.notes.transfer} path="/v1/operations/change-consolidation"
+      <CommandDialog {...common} revision={undefined} subject={m.shipment_id} title={`${c.actions.transfer} ${m.shipment_id}`} description={c.notes.transfer} path="/v1/operations/change-consolidation"
         body={() => { if (!target) return zhCN.command.required(c.fields.target); const b = membershipBody(); return typeof b === 'string' ? b : { consolidation_id: id, shipment_id: m.shipment_id, to_consolidation_id: target, ...b }; }}
         onDone={(a: Answer<unknown>) => { onOperation(a.data as ExecutionOperation); close(); }}>
         <SelectField label={c.fields.target} value={target} onChange={setTarget} empty="" hint={others.isSuccess && others.data.length === 0 ? c.noTargets : undefined}

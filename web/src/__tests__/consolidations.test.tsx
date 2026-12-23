@@ -67,7 +67,7 @@ describe('what the booking forms send', () => {
     expect(linesBody([{ ...line, legs: [{ ...line.legs[0]!, etd: '' }] }], 'AIR_CONSOL')).toBe('每个航段要有开航时间（到达时间可以不写）');
     // a cut-off's zone is the place's, stated: none is refused rather than guessed (M6)
     expect(typeof linesBody([{ ...line, legs: [{ ...line.legs[0]!, cutOffs: [{ kind: 'DOCUMENTS', at: '2026-12-25T18:00', zone: '' }] }] }], 'AIR_CONSOL')).toBe('string');
-    expect([zoneOf('PVG'), zoneOf('cnsha'), zoneOf('FRA'), zoneOf('DEHAM')]).toEqual(['Asia/Shanghai', 'Asia/Shanghai', '', '']);
+    expect([zoneOf('PVG'), zoneOf('cnsha'), zoneOf('FRA'), zoneOf('DEHAM'), zoneOf('CNX')]).toEqual(['Asia/Shanghai', 'Asia/Shanghai', '', '', '']);
   });
   it('an evidence file’s media type: its own, else by its name; others refused', () => {
     expect(mediaTypeOf({ name: 'answer.eml', type: '' })).toBe('message/rfc822');

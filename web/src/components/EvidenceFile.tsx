@@ -44,6 +44,7 @@ export function EvidenceFileField({ module, onChange }: { module: string; onChan
     setFile(null);
     emit(null, captured);
     const mine = ++choice.current;
+    setBusy(false); // an earlier upload still running is no longer this field's (V2.182's recheck, N2)
     if (!chosen) return;
     const media = mediaTypeOf(chosen);
     if (!media) return setProblem(e.wrongType);

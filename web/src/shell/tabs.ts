@@ -23,6 +23,26 @@ export const builtPages: ReadonlyArray<readonly [prefix: string, item: string]> 
   ['/cut-offs', 'air-bookings'],
 ];
 
+/** The menu item of a built page: the consolidation and booking lists by their mode, air's or sea's (V2.182's recheck, L6). */
+export function builtItemOf(pathname: string, search: string): string {
+  const page = builtPages.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+  if (!page) return '';
+  const mode = new URLSearchParams(search).get('mode');
+  if (pathname === '/bookings' && mode === 'SEA') return 'sea-bookings';
+  if (pathname === '/consolidations' && (mode === 'AIR' || mode === 'SEA')) return mode === 'AIR' ? 'air-consolidations' : 'sea-consolidations';
+  return page[1];
+}
+
+/** The tab names a page whose menu item does not name it (V2.182's recheck, L6). */
+function ownTitle(pathname: string, search: string): string | undefined {
+  const mode = new URLSearchParams(search).get('mode');
+  if (pathname === '/cut-offs') return zhCN.bookings.cutOffs;
+  if ((pathname === '/bookings' || pathname === '/consolidations') && (mode === 'AIR' || mode === 'SEA'))
+    return `${pathname === '/bookings' ? zhCN.bookings.title : zhCN.consolidations.title} · ${mode === 'AIR' ? zhCN.menu.groups.air : zhCN.menu.groups.sea}`;
+  if (pathname === '/bookings') return zhCN.bookings.title;
+  return undefined;
+}
+
 /** The tab of an address: the home page whatever its query, any other page by its full address. */
 export function tabIdOf(pathname: string, href: string): string {
   return pathname === '/' ? HOME : href;
@@ -34,6 +54,8 @@ export function tabTitle(id: string): string {
   if (url.pathname.startsWith('/later/')) return findItem(url.pathname.slice(7))?.label ?? zhCN.shell.notFound;
   // a built page: its menu item's name, and the record's id after it
   const page = builtPages.find(([prefix]) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`));
+  const own = ownTitle(url.pathname, url.search);
+  if (own) return own;
   if (page) {
     const rest = decodeURIComponent(url.pathname.slice(page[0].length + 1));
     return rest ? `${findItem(page[1])?.label ?? ''} ${rest}` : (findItem(page[1])?.label ?? '');

@@ -392,7 +392,7 @@ export function BookingPage() {
           action(b.actions.carrierChange, 'book:RecordCarrierChange', 'carrierChange', st === 'CONFIRMED' || st === 'CHANGE_REQUESTED'),
           action(b.actions.cancellationRequest, 'book:RequestBookingCancellation', 'cancellationRequest', st === 'CONFIRMED' || st === 'REQUESTED' || st === 'ACKNOWLEDGED' || st === 'CHANGE_REQUESTED'),
           action(b.actions.cancellationConfirmed, 'book:RecordCancellationConfirmed', 'cancellationConfirmed', st === 'CANCELLATION_REQUESTED'),
-          action(b.actions.reassign, 'book:ReassignBookingCapacity', 'reassign', st === 'CONFIRMED'),
+          action(b.actions.reassign, 'book:ReassignBookingCapacity', 'reassign', st === 'CONFIRMED' || st === 'CHANGE_REQUESTED'),
           // the release's first step is AIR's (the booking taken off the movement), then BOOK withdraws the shared MAWB
           action(b.actions.release, 'air:UnlinkCarrierBooking', 'release', (st === 'CONFIRMED' || st === 'CHANGE_REQUESTED') && isAir(x.kind) && (x.mawb_shared_with ?? []).length > 0),
         ]}
@@ -506,7 +506,7 @@ export function linesBody(lines: LineForm[], kind: string, units: Units = newUni
 const chineseAirports = new Set(['PVG', 'SHA', 'PEK', 'PKX', 'CAN', 'SZX', 'CTU', 'TFU', 'XMN', 'NGB', 'HGH', 'TAO', 'NKG', 'WUH', 'CSX', 'KMG', 'XIY', 'CKG', 'TSN', 'DLC', 'CGO', 'FOC', 'SHE', 'HRB']);
 export function zoneOf(code: string): string {
   const v = code.trim().toUpperCase();
-  return v.startsWith('CN') || chineseAirports.has(v) ? 'Asia/Shanghai' : '';
+  return (v.length === 5 && v.startsWith('CN')) || chineseAirports.has(v) ? 'Asia/Shanghai' : ''; // CNX is Chiang Mai
 }
 
 function LinesFields({ kind, value, onChange }: { kind: string; value: LineForm[]; onChange: (v: LineForm[]) => void }) {
@@ -665,7 +665,7 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
     case 'carrierChange':
       // the carrier's change followed in one step: BOOK records it, AIR or SEA and FUL follow it for every house
       return (
-        <CommandDialog {...common} revision={undefined} title={title} description={b.notes.carrierChange} path="/v1/operations/follow-booking-change"
+        <CommandDialog {...common} revision={undefined} subject={booking.booking_id} title={title} description={b.notes.carrierChange} path="/v1/operations/follow-booking-change"
           body={() => { const a = answer(true, true); if (typeof a === 'string') return a; const l = linesBody(lines, kind, units); if (typeof l === 'string') return l; return { booking_id: booking.booking_id, answer: a, lines: l, reason: capacityReason }; }}
           onDone={(ans: Answer<unknown>) => { onOperation(ans.data as ExecutionOperation); close(); }}>
           {/* BOOK takes a carrier's change for one of four reasons (V2.182's review, M1); the carrier's words go in the answer */}
@@ -709,7 +709,7 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
       );
     case 'release':
       return (
-        <CommandDialog {...common} revision={undefined} title={title} description={b.notes.release} path="/v1/operations/release-booking-from-master"
+        <CommandDialog {...common} revision={undefined} subject={booking.booking_id} title={title} description={b.notes.release} path="/v1/operations/release-booking-from-master"
           body={() => reasonProblem(reason) ?? { booking_id: booking.booking_id, reason: reason.trim() }}
           onDone={(ans: Answer<unknown>) => { onOperation(ans.data as ExecutionOperation); close(); }}>
           <ReasonField value={reason} onChange={setReason} />

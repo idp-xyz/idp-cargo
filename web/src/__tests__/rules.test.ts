@@ -3,7 +3,7 @@ import { serverNow, syncServerClock } from '../api/clock';
 import { areaOf, destinationOf, isReadable, ownReads } from '../api/where';
 import { csvCell, toCSV } from '../lib/csv';
 import { safeReturn } from '../auth/session';
-import { HOME, closeTab, tabIdOf } from '../shell/tabs';
+import { HOME, builtItemOf, closeTab, tabIdOf, tabTitle } from '../shell/tabs';
 import { menu, visibleMenu } from '../shell/menu';
 import { getPaths, getPermissions } from '../api/get-paths';
 
@@ -118,5 +118,14 @@ describe('the raw view (十之三 复查二)', () => {
     const { destinationOf: dest } = await import('../api/where');
     const d = dest('GET /v1/air-movements/AM-1 请拨打 400-000-0000');
     expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/air-movements/AM-1' });
+  });
+});
+
+describe('a built page in the menu and its tab (V2.182’s recheck, L6)', () => {
+  it('the lists by their mode, the cut-offs by their own name', () => {
+    expect([builtItemOf('/bookings', '?mode=SEA'), builtItemOf('/bookings', '?mode=AIR'), builtItemOf('/consolidations', '?mode=SEA'), builtItemOf('/consolidations', ''), builtItemOf('/cut-offs', '')])
+      .toEqual(['sea-bookings', 'air-bookings', 'sea-consolidations', 'consolidation-workbench', 'air-bookings']);
+    expect([tabTitle('/bookings?mode=SEA'), tabTitle('/consolidations?mode=AIR'), tabTitle('/cut-offs'), tabTitle('/bookings/BK-1')])
+      .toEqual(['订舱 · 海运出口拼箱', '集拼 · 空运出口', '截关提醒', '订舱 BK-1']);
   });
 });

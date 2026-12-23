@@ -707,7 +707,7 @@ func (o *OneStep) lotsMovable(ctx context.Context, r SplitHouseInOneStep, offULD
 		Weighing: r.Weighing, LabelReference: r.LabelReference, Evidence: r.LabelEvidence,
 		OccurredAt: r.OccurredAt})
 	if errors.Is(err, phyapi.ErrRejected) {
-		return fmt.Errorf("%w: %w", ErrOneStepRequest, err)
+		return fmt.Errorf("%w: %w", err, ErrOneStepRequest) // PHY's code first: the API names it (V2.182's recheck, N1)
 	}
 	return err
 }
@@ -768,7 +768,7 @@ func (o *OneStep) splitTargetReady(ctx context.Context, r SplitHouseInOneStep, f
 		return err
 	}
 	if _, err = o.air.GetHawbSeries(ctx, airapi.GetHawbSeries{TenantID: r.TenantID, LegalEntityID: m.OperatingLegalEntityID}); err != nil {
-		return fmt.Errorf("%w: legal entity %s has no HAWB series: %w", ErrOneStepRequest, m.OperatingLegalEntityID, err)
+		return fmt.Errorf("%w: %w: legal entity %s has no HAWB series", err, ErrOneStepRequest, m.OperatingLegalEntityID) // AIR's code first (N1)
 	}
 	return nil
 }
