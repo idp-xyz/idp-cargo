@@ -93,7 +93,7 @@ func TestTheInboundConversionKeepsToTheCarrier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := in.convert(context.Background(), "T1", line1, "M-1", strings.Repeat("a", 64), 1, items, nil)
+	got := in.convert(context.Background(), "T1", line1, "M-1", strings.Repeat("a", 64), "S-1", time.Now(), 1, items, nil)
 	want := []string{InboundApplied, InboundRecorded, InboundToDo, InboundApplied}
 	for i, v := range got {
 		if v.Outcome != want[i] {
@@ -111,7 +111,7 @@ func TestTheInboundConversionKeepsToTheCarrier(t *testing.T) {
 	 {"awb":"781-12345675","status":"RCF","at":"2026-12-21T08:00:00Z","airport":"LAX","flight":"MU587/20DEC","pieces":10}]`)); err != nil {
 		t.Fatal(err)
 	}
-	got = in.convert(context.Background(), "T1", mu, "F-1", strings.Repeat("b", 64), 1, items, nil)
+	got = in.convert(context.Background(), "T1", mu, "F-1", strings.Repeat("b", 64), "S-2", time.Now(), 1, items, nil)
 	if got[0].Outcome != InboundApplied || got[1].Outcome != InboundToDo || !strings.Contains(got[1].Reason, "airline airline-cx's") || got[2].Outcome != InboundApplied ||
 		got[2].Target != "EVT consolidation C-1" {
 		t.Errorf("the air statuses: %+v", got)

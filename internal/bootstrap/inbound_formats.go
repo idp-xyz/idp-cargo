@@ -59,6 +59,7 @@ type inboundItem struct {
 	Pieces               int64
 	WeightKg             int64 // whole kilograms, rounded; 0 when none was given
 	HappenedAt           time.Time
+	Booking              *bookingReply // a carrier's booking reply (V2.174)
 }
 
 const maxInboundItems = 200
@@ -77,6 +78,8 @@ func parseInbound(format string, body []byte) ([]inboundItem, error) {
 			items = dcsaItems(raw)
 		case FormatAirStatus:
 			items = []inboundItem{airStatusItem(raw)}
+		case FormatDCSABooking:
+			items = []inboundItem{dcsaBookingItem(raw)}
 		default:
 			return nil, fmt.Errorf("the format %q", format)
 		}

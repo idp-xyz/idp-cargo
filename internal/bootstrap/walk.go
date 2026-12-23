@@ -224,9 +224,18 @@ func (w *Walk) send(tok, path, ifMatch, key string, body M) answer {
 	return w.do("POST", path, tok, key, ifMatch, body)
 }
 
-// post sends a command with a fresh key; the walk stops unless it succeeds.
+// walkRetries is how many times a write whose version is read fresh is sent again after a 409 (V2.174; 验收标准_阶段10
+// 四 2): the live worker may write the same object between the read and the write (the trial's stage 8 walk, V2.170).
+const walkRetries = 3
+
+// post sends a command with a fresh key; the walk stops unless it succeeds. A write whose version is read fresh
+// ("GET <path>") that meets a 409 reads the version again and is sent again, at most walkRetries times.
 func (w *Walk) post(tok, path, ifMatch string, body M) map[string]any {
 	r := w.send(tok, path, ifMatch, w.key(), body)
+	for retry := 1; retry <= walkRetries && w.err == nil && r.status == http.StatusConflict && strings.HasPrefix(ifMatch, "GET "); retry++ {
+		w.say("  （%s 碰到版本冲突，重读版本号再写，第 %d 次）", path, retry)
+		r = w.send(tok, path, ifMatch, w.key(), body)
+	}
 	if w.err == nil && r.status != 200 && r.status != 201 {
 		w.fail(fmt.Errorf("walk: POST %s: %d %v", path, r.status, r.body))
 	}

@@ -29,6 +29,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/kernel"
 
 	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
+	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
@@ -406,6 +407,7 @@ type Inbound struct {
 	AIR    inboundAIR
 	PHY    inboundPHY
 	EVT    inboundEVT
+	BOOK   inboundBOOK // V2.174: the carriers' booking replies; nil: they wait
 	Now    func() time.Time
 	Logger *slog.Logger
 
@@ -498,7 +500,7 @@ func (in *Inbound) Receive(ctx context.Context, connection, messageID, timestamp
 	if in.Files == nil || in.Files.Store == nil {
 		return InboundReceipt{}, "", ErrEvidenceNotConfigured
 	}
-	module := map[string]string{FormatDCSA: "SEA", FormatAirStatus: "AIR"}[c.Format]
+	module := map[string]string{FormatDCSA: "SEA", FormatAirStatus: "AIR", FormatDCSABooking: "BOOK"}[c.Format]
 	if !json.Valid(body) {
 		module = "" // the body is no JSON: it is not kept as a file, the message waits with why
 	}
@@ -526,7 +528,7 @@ func (in *Inbound) Receive(ctx context.Context, connection, messageID, timestamp
 	if inserted {
 		// on its own time: a carrier that hangs up does not leave the message half converted (the review's L4)
 		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		events := in.convert(work, tenant, c, messageID, sha, 1, items, nil)
+		events := in.convert(work, tenant, c, messageID, sha, storage, in.now(), 1, items, nil)
 		cancel()
 		// the outcomes on a time of their own: a slow conversion does not leave them unwritten (五之四 2)
 		closing, closed := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -553,11 +555,13 @@ func (in *Inbound) Receive(ctx context.Context, connection, messageID, timestamp
 // inboundPermissions are what the connection's principal holds: the commands it converts events into, and the reads
 // that find their objects.
 var inboundPermissions = []string{"sea:Read", "sea:" + seaapi.ActionRecordContainerEvent, "sea:" + seaapi.ActionRecordOceanCarrierFact,
-	"air:Read", "phy:Read", "phy:" + phyapi.ActionRecordCarrierLoadEvidence, "evt:Read", "evt:" + evtapi.ActionRecordEvidence}
+	"air:Read", "phy:Read", "phy:" + phyapi.ActionRecordCarrierLoadEvidence, "evt:Read", "evt:" + evtapi.ActionRecordEvidence,
+	"book:Read", "book:" + bookapi.ActionRecordCarrierAcknowledgement, "book:" + bookapi.ActionRecordCarrierConfirmation, // V2.174
+	"book:" + bookapi.ActionRecordCarrierRejection, "book:" + bookapi.ActionRecordCarrierDecline}
 
 // convert converts the items still waiting (all of them when waiting is nil) at an attempt.
-func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnectionRow, messageID, sha string, attempt int, items []inboundItem,
-	waiting map[int]bool) []InboundEvent {
+func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnectionRow, messageID, sha, storage string, received time.Time, attempt int,
+	items []inboundItem, waiting map[int]bool) []InboundEvent {
 	actor := "inbound:" + c.ConnectionID
 	ctx = identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: actor, Permissions: inboundPermissions, ExpiresAt: in.now().Add(time.Hour)})
 	var out []InboundEvent
@@ -573,7 +577,7 @@ func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnecti
 		case it.Do == "":
 			v.Outcome, v.Reason = InboundRecorded, it.Recorded
 		default:
-			v.Outcome, v.Target, v.Reason = in.apply(ctx, tenant, c, actor, messageID, sha, attempt, no, it)
+			v.Outcome, v.Target, v.Reason = in.apply(ctx, tenant, c, actor, messageID, sha, storage, received, attempt, no, it)
 		}
 		v.Target, v.Reason = clean(v.Target), clean(v.Reason)
 		out = append(out, v)
@@ -583,8 +587,8 @@ func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnecti
 
 // apply runs an item's command on an object of the connection's carrier (五之三 1): it answers the outcome, the object
 // it reached, and why when it did not.
-func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnectionRow, actor, messageID, sha string, attempt, no int,
-	it inboundItem) (outcome, target, reason string) {
+func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnectionRow, actor, messageID, sha, storage string, received time.Time,
+	attempt, no int, it inboundItem) (outcome, target, reason string) {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%s\x00%s\x00%d\x00%d", c.ConnectionID, messageID, no, attempt))
 	command := "inbound-" + hex.EncodeToString(sum[:20])
 	reference := fmt.Sprintf("%s#%d", messageID, no)
@@ -596,6 +600,9 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 		return waits("%s refused it: %v", module, err)
 	}
 	switch it.Do {
+	case itemBookingReply: // V2.174: the message, kept as BOOK's evidence, is the answer's
+		return in.applyBookingReply(ctx, tenant, c.CarrierPartyID, actor, command,
+			bookapi.Evidence{SHA256: sha, StorageID: storage, MediaType: evidence.MediaJSON, CapturedAt: received}, it.Booking, now)
 	case itemVisitEvent, itemCarrierFact:
 		var movement seaapi.OceanMovement
 		var visit seaapi.ContainerVisit
@@ -728,7 +735,7 @@ func (in *Inbound) Replay(ctx context.Context, cmd ReplayInboundMessage) (Inboun
 	if len(items) != len(m.Events) {
 		return InboundReceipt{}, fmt.Errorf("%w: the message reads as %d events now, %d when received", evtapi.ErrRejected, len(items), len(m.Events))
 	}
-	events := in.convert(ctx, cmd.TenantID, c, m.MessageID, m.SHA256, m.Attempts+1, items, waiting)
+	events := in.convert(ctx, cmd.TenantID, c, m.MessageID, m.SHA256, m.StorageID, m.ReceivedAt, m.Attempts+1, items, waiting)
 	done, err := in.Store.finish(ctx, cmd.TenantID, cmd.ConnectionID, cmd.MessageID, m.Attempts, m.Attempts+1, cmd.ActorID, events)
 	if err != nil {
 		return InboundReceipt{}, err
@@ -849,8 +856,8 @@ func (in *Inbound) CreateConnection(ctx context.Context, cmd CreateInboundConnec
 		return InboundConnectionKey{}, fmt.Errorf("%w: an Idempotency-Key", orgapi.ErrRejected)
 	case name == "" || len(name) > 100 || carrier == "" || len(carrier) > 128:
 		return InboundConnectionKey{}, fmt.Errorf("%w: a name of 1 to 100 characters and the carrier's party id", orgapi.ErrRejected)
-	case cmd.Format != FormatDCSA && cmd.Format != FormatAirStatus:
-		return InboundConnectionKey{}, fmt.Errorf("%w: the format is %s or %s", orgapi.ErrRejected, FormatDCSA, FormatAirStatus)
+	case cmd.Format != FormatDCSA && cmd.Format != FormatAirStatus && cmd.Format != FormatDCSABooking:
+		return InboundConnectionKey{}, fmt.Errorf("%w: the format is %s, %s or %s", orgapi.ErrRejected, FormatDCSA, FormatAirStatus, FormatDCSABooking)
 	}
 	sum := sha256.Sum256([]byte(cmd.TenantID + "\x00" + cmd.CommandID))
 	id := "IC-" + hex.EncodeToString(sum[:16])

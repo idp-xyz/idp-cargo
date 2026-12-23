@@ -1,0 +1,171 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
+	"go.idp.xyz/idp-cargo/internal/kernel"
+)
+
+type fakeBOOK struct {
+	bookings map[string]bookapi.CarrierBooking
+	refs     map[string]string // type/value -> booking
+	commands []string
+	confirm  bookapi.RecordCarrierConfirmation
+	refuse   error
+}
+
+func (f *fakeBOOK) GetCarrierBooking(_ context.Context, q bookapi.GetCarrierBooking) (bookapi.CarrierBooking, error) {
+	if b, ok := f.bookings[q.BookingID]; ok {
+		return b, nil
+	}
+	return bookapi.CarrierBooking{}, bookapi.ErrNotFound
+}
+
+func (f *fakeBOOK) FindBookingByCarrierReference(_ context.Context, q bookapi.FindBookingByCarrierReference) (bookapi.CarrierBooking, error) {
+	if id, ok := f.refs[q.Type+"/"+q.Value]; ok && f.bookings[id].CarrierPartyID == q.CarrierPartyID {
+		return f.bookings[id], nil
+	}
+	return bookapi.CarrierBooking{}, bookapi.ErrNotFound
+}
+
+func (f *fakeBOOK) record(kind, booking string, a bookapi.Answer) (bookapi.Receipt, error) {
+	if f.refuse != nil {
+		return bookapi.Receipt{}, f.refuse
+	}
+	refs := ""
+	for _, r := range a.References {
+		refs += " " + r.Type + "=" + r.Value
+	}
+	f.commands = append(f.commands, fmt.Sprintf("%s %s%s %s|%s|%s", kind, booking, refs, a.Channel, a.Evidence.StorageID, a.ReasonText))
+	return bookapi.Receipt{}, nil
+}
+
+func (f *fakeBOOK) RecordCarrierAcknowledgement(_ context.Context, c bookapi.RecordCarrierAcknowledgement) (bookapi.Receipt, error) {
+	return f.record("ACK", c.BookingID, c.Answer)
+}
+func (f *fakeBOOK) RecordCarrierConfirmation(_ context.Context, c bookapi.RecordCarrierConfirmation) (bookapi.Receipt, error) {
+	f.confirm = c
+	return f.record("CONFIRM", c.BookingID, c.Answer)
+}
+func (f *fakeBOOK) RecordCarrierRejection(_ context.Context, c bookapi.RecordCarrierRejection) (bookapi.Receipt, error) {
+	return f.record("REJECT", c.BookingID, c.Answer)
+}
+func (f *fakeBOOK) RecordCarrierDecline(_ context.Context, c bookapi.RecordCarrierDecline) (bookapi.Receipt, error) {
+	return f.record("DECLINE", c.BookingID, c.Answer)
+}
+
+// 验收标准_阶段10 四 1 (V2.174): a carrier's DCSA booking notification reaches only a booking of the connection's carrier,
+// found by its booking number, its request reference or Cargo's booking id as the forwarder's reference; RECEIVED,
+// REJECTED and DECLINED are recorded with the message as their evidence; CONFIRMED is recorded only when it lines up
+// with the request, and otherwise waits with what the carrier confirmed; a reply the booking has had already is recorded
+// only; the statuses that ask something of the operator wait.
+func TestTheCarriersBookingReplies(t *testing.T) {
+	request := bookapi.RequestVersion{Capacity: bookapi.Capacity{Equipment: []bookapi.Equipment{{SizeType: "22G1", Count: 2}, {SizeType: "45G1", Count: 1}}}}
+	f := &fakeBOOK{bookings: map[string]bookapi.CarrierBooking{
+		"BK-1": {BookingID: "BK-1", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusRequested, Revision: 2, Request: request},
+		"BK-2": {BookingID: "BK-2", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusAcknowledged, Revision: 3, Request: request},
+		"BK-3": {BookingID: "BK-3", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusConfirmed, Revision: 4, Request: request,
+			Capacity: bookapi.CapacityVersion{Version: 1}},
+		"BK-9": {BookingID: "BK-9", CarrierPartyID: "line-2", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusRequested, Revision: 2, Request: request},
+	}, refs: map[string]string{"CARRIER_REQUEST_ACK/REQ-2": "BK-2", "BOOKING_NUMBER/LINU-3": "BK-3"}}
+	in := &Inbound{BOOK: f, Now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) }}
+	line1 := inboundConnectionRow{InboundConnection: InboundConnection{ConnectionID: "IC-B", CarrierPartyID: "line-1", Format: FormatDCSABooking}}
+	confirmed := func(ref, equipment, cutOffs, etd string) string {
+		return `{"bookingStatus":"CONFIRMED","carrierBookingReference":"` + ref + `","booking":{"references":[{"type":"FF","value":"BK-2"}],
+		  "confirmedEquipments":[` + equipment + `],
+		  "transportPlan":[{"transportPlanStage":"PRC","transportPlanStageSequenceNumber":1,"modeOfTransport":"TRUCK","loadLocation":{"UNLocationCode":"CNNBO"},"dischargeLocation":{"UNLocationCode":"CNSHA"}},
+		    {"transportPlanStage":"MNC","transportPlanStageSequenceNumber":2,"modeOfTransport":"VESSEL","loadLocation":{"UNLocationCode":"CNSHA"},"dischargeLocation":{"UNLocationCode":"DEHAM"},
+		     "plannedDepartureDate":"` + etd + `","plannedArrivalDate":"2027-01-30T06:00:00+01:00","vesselName":"EVER GIVEN","carrierExportVoyageNumber":"0123W"}],
+		  "shipmentCutOffTimes":[` + cutOffs + `]}}`
+	}
+	two := `{"ISOEquipmentCode":"22G1","units":2},{"ISOEquipmentCode":"45G1","units":1}`
+	vgm := `{"cutOffDateTimeCode":"VCO","cutOffDateTime":"2026-12-29T12:00:00+08:00"}`
+	body := `[{"specversion":"1.0","type":"org.dcsa.booking.v2","time":"2026-12-22T09:00:00Z","data":{"bookingStatus":"RECEIVED","carrierBookingRequestReference":"REQ-1",
+	     "booking":{"references":[{"type":"FF","value":"BK-1"}]}}},
+	  {"bookingStatus":"RECEIVED","booking":{"references":[{"type":"FF","value":"BK-9"}]}},
+	  {"bookingStatus":"REJECTED","carrierBookingRequestReference":"REQ-2","feedbacks":[{"code":"NO_SPACE","message":"no space on the vessel"}]},
+	  {"bookingStatus":"DECLINED","carrierBookingReference":"LINU-3","reason":"vessel omitted"},
+	  {"bookingStatus":"RECEIVED","carrierBookingRequestReference":"REQ-2"},
+	  ` + confirmed("LINU-2", two, vgm, "2026-12-30T18:00:00+08:00") + `,
+	  ` + confirmed("LINU-2", `{"ISOEquipmentCode":"22G1","units":1}`, vgm, "2026-12-30T18:00:00+08:00") + `,
+	  ` + confirmed("LINU-2", two, `{"cutOffDateTimeCode":"ECP","cutOffDateTime":"2026-12-25T12:00:00+08:00"}`, "2026-12-30T18:00:00+08:00") + `,
+	  ` + confirmed("LINU-2", two, vgm, "2026-12-30") + `,
+	  {"bookingStatus":"PENDING_UPDATE","carrierBookingRequestReference":"REQ-2","feedbacks":[{"message":"the commodity's HS code"}]},
+	  {"bookingStatus":"COMPLETED","carrierBookingReference":"LINU-3"},
+	  {"bookingStatus":"MAYBE","carrierBookingReference":"LINU-3"},
+	  {"bookingStatus":"RECEIVED","booking":{"references":[{"type":"FF","value":"BK-404"}]}}]`
+	items, err := parseInbound(FormatDCSABooking, []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := in.convert(context.Background(), "T1", line1, "M-1", strings.Repeat("c", 64), "STORE-1", time.Date(2026, 12, 22, 9, 1, 0, 0, time.UTC), 1, items, nil)
+	want := []struct{ outcome, has string }{
+		{InboundApplied, "BOOK booking BK-1"},
+		{InboundToDo, "booking BK-9 is carrier line-2's"},
+		{InboundApplied, "BOOK booking BK-2"},
+		{InboundApplied, "BOOK booking BK-3"},
+		{InboundRecorded, "booking BK-2 is ACKNOWLEDGED already"},
+		{InboundApplied, "BOOK booking BK-2"},
+		{InboundToDo, "the equipment confirmed is not the equipment asked for; the carrier confirms booking number LINU-2, equipment 1x22G1"},
+		{InboundToDo, "cut-off ECP, which BOOK has no kind for"},
+		{InboundToDo, "departure or arrival is not a date and time"},
+		{InboundToDo, "the carrier asks for an update of the booking request: the commodity's HS code"},
+		{InboundRecorded, "COMPLETED changes nothing"},
+		{InboundToDo, `"MAYBE" is not DCSA Booking 2.0's`},
+		{InboundToDo, "BOOK has no booking of carrier line-1"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%d events: %+v", len(got), got)
+	}
+	for i, w := range want {
+		if got[i].Outcome != w.outcome || !strings.Contains(got[i].Target+got[i].Reason, w.has) || (got[i].Outcome != InboundApplied) != (got[i].Target == "") {
+			t.Errorf("event %d: %+v, want %s %q", i+1, got[i], w.outcome, w.has)
+		}
+	}
+	if strings.Join(f.commands, "\n") != strings.Join([]string{
+		"ACK BK-1 CARRIER_REQUEST_ACK=REQ-1 CARRIER_PORTAL|STORE-1|",
+		"REJECT BK-2 CARRIER_PORTAL|STORE-1|NO_SPACE no space on the vessel",
+		"DECLINE BK-3 CARRIER_PORTAL|STORE-1|vessel omitted",
+		"CONFIRM BK-2 BOOKING_NUMBER=LINU-2 CARRIER_PORTAL|STORE-1|",
+	}, "\n") {
+		t.Fatalf("BOOK's commands:\n%s", strings.Join(f.commands, "\n"))
+	}
+	c := f.confirm
+	if len(c.Lines) != 1 || len(c.Lines[0].Legs) != 1 || c.Lines[0].CarrierReference != "LINU-2" || c.ExpectedRevision != 3 || c.Answer.Evidence.SHA256 != strings.Repeat("c", 64) ||
+		!c.Answer.Evidence.CapturedAt.Equal(time.Date(2026, 12, 22, 9, 1, 0, 0, time.UTC)) {
+		t.Fatalf("the confirmation: %+v", c)
+	}
+	leg := c.Lines[0].Legs[0]
+	if leg.Loading != (kernel.LocationCode{Scheme: kernel.UNLOCODE, Code: "CNSHA"}) || leg.Vessel != "EVER GIVEN" || leg.Voyage != "0123W" ||
+		!leg.ETD.Equal(time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)) || len(leg.CutOffs) != 1 || leg.CutOffs[0].Kind != bookapi.CutOffVGM ||
+		leg.CutOffs[0].TimeZone != "Etc/GMT-8" || !leg.CutOffs[0].At.Equal(time.Date(2026, 12, 29, 4, 0, 0, 0, time.UTC)) {
+		t.Fatalf("the confirmed leg: %+v", leg)
+	}
+
+	// a refusal of BOOK's waits with what the carrier confirmed; a confirmation of a booking confirmed already waits
+	f.refuse, f.commands = errors.New("book: invalid capacity: line 1 runs from CNSHA to DEHAM, the request from CNSHA to NLRTM"), nil
+	items, _ = parseInbound(FormatDCSABooking, []byte(confirmed("LINU-2", two, vgm, "2026-12-30T18:00:00+08:00")))
+	got = in.convert(context.Background(), "T1", line1, "M-2", strings.Repeat("d", 64), "STORE-2", time.Now(), 1, items, nil)
+	if got[0].Outcome != InboundToDo || !strings.Contains(got[0].Reason, "BOOK refused it on booking BK-2: book: invalid capacity") ||
+		!strings.Contains(got[0].Reason, "legs CNSHA-DEHAM EVER GIVEN 0123W") || !strings.Contains(got[0].Reason, "POST /v1/bookings/BK-2/confirmation") {
+		t.Fatalf("BOOK's refusal: %+v", got[0])
+	}
+	f.refuse = nil
+	items, _ = parseInbound(FormatDCSABooking, []byte(strings.Replace(confirmed("LINU-3", two, vgm, "2026-12-30T18:00:00+08:00"), `"value":"BK-2"`, `"value":"BK-3"`, 1)))
+	got = in.convert(context.Background(), "T1", line1, "M-3", strings.Repeat("e", 64), "STORE-3", time.Now(), 1, items, nil)
+	if got[0].Outcome != InboundRecorded || len(f.commands) != 0 {
+		t.Fatalf("a confirmation of a confirmed booking: %+v %v", got[0], f.commands)
+	}
+	if z := offsetZone(time.Date(2026, 1, 1, 0, 0, 0, 0, time.FixedZone("IST", 5*3600+1800))); z != "" {
+		t.Fatalf("a half-hour offset: %q", z)
+	}
+	if z := offsetZone(time.Date(2026, 1, 1, 0, 0, 0, 0, time.FixedZone("", -5*3600))); z != "Etc/GMT+5" {
+		t.Fatalf("UTC-5: %q", z)
+	}
+}
