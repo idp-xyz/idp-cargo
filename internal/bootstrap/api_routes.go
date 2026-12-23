@@ -189,7 +189,7 @@ var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauth
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes or what they
 // answer.
-const APIVersion = "2.181" // V2.163 added routes without raising it; V2.170 raises it with its own; V2.178 the UI's routes; V2.180 the party with its roles; V2.181 the order, quote and shipment lists
+const APIVersion = "2.182" // V2.163 added routes without raising it; V2.170 raises it with its own; V2.178 the UI's routes; V2.180 the party with its roles; V2.181 the order, quote and shipment lists; V2.182 the booking list
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {

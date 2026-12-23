@@ -13,7 +13,7 @@ import (
 // received again. They move from the house's lot to a lot of the new shipment at the same facility, weighed unless
 // all the lot holds moves; the source's measure of what stays is derived; the screening goes with the cartons.
 
-var ErrInvalidTransfer = errors.New("phy: invalid transfer of packs between cargo lots")
+var ErrInvalidTransfer = errors.New("phy: PHY_INVALID_TRANSFER: invalid transfer of packs between cargo lots")
 
 // LotTransfer is a transfer of packs out of a lot to the lot of another shipment, with the evidence of the
 // relabelling (LabelReference: the new labels' reference).

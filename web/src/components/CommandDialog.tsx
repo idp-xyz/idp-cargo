@@ -16,6 +16,7 @@ import { ProblemDetails } from './ProblemView';
 // - result unknown: the very same command is kept, to resend after looking (same key: never done twice), and kept for
 //   that command's address even when the dialog closes, so that opening it again resends the same command (十一之三 M1);
 // - the revision is the one the person saw when opening; only "重新读取" after a conflict moves it on (M3);
+// - a long form scrolls inside the dialog, its 提交 and 取消 always in sight (V2.182: a booking's legs and lines);
 // - while sending, the dialog does not close;
 // - the current legal entity changing (the title bar, or another tab) closes it unless it is sending (十二 4): a draft
 //   filled for one legal entity is not sent for another; an unknown result stays kept for its address.
@@ -24,6 +25,9 @@ const c = zhCN.command;
 
 /** The codes of a stale revision: re-read and send again. COM's order policy names its own (V2.181's review, L4). */
 const changedMeanwhile = new Set(['VERSION_CONFLICT', 'COM_POLICY_CHANGED']);
+
+/** The 409s that ask for the same request again (a one-step operation's id is its key). */
+const resendCodes = new Set(['ONE_STEP_RUNNING', 'ONE_STEP_BUSY', 'ONE_STEP_OUTCOME_UNKNOWN']);
 
 type State =
   | { kind: 'editing' }
@@ -44,6 +48,9 @@ export interface CommandDialogProps {
   path: string;
   /** the revision the command expects (from the GET the contract names), when it takes If-Match */
   revision?: Revision;
+  /** what the command is about when its path does not say (a one-step operation's consolidation, house or booking): a
+   * command kept to resend comes back only on the same subject (V2.182's recheck, N5) */
+  subject?: string;
   /** the body from the form, or a message saying what is missing */
   body: () => Record<string, unknown> | string;
   children: ReactNode;
@@ -64,7 +71,7 @@ export function forgetUnresolved(): void {
 }
 
 export function CommandDialog(props: CommandDialogProps) {
-  const key = `${getSession()?.login ?? ''}|${props.method ?? 'POST'} ${props.path}`;
+  const key = `${getSession()?.login ?? ''}|${props.method ?? 'POST'} ${props.path}${props.subject ? `#${props.subject}` : ''}`;
   const [state, setState] = useState<State>(() => {
     const kept = unresolved.get(key);
     return kept ? { kind: 'unknown', prepared: kept, problem: { status: 0, code: 'RESULT_UNKNOWN' } } : { kind: 'editing' };
@@ -97,7 +104,9 @@ export function CommandDialog(props: CommandDialogProps) {
       props.onDone?.(answer);
     } catch (err) {
       const problem: Problem = err instanceof ApiError ? err.problem : { status: 0, code: 'RESULT_UNKNOWN' };
-      if (problem.code === 'RESULT_UNKNOWN' || problem.code === 'COMMIT_UNCERTAIN') {
+      // a one-step operation running, busy or with a step's outcome unknown: the server asks for the same request again,
+      // its key the operation's id, so the very command is kept to resend (V2.182's review, M9)
+      if (problem.code === 'RESULT_UNKNOWN' || problem.code === 'COMMIT_UNCERTAIN' || resendCodes.has(problem.code)) {
         unresolved.set(key, prepared);
         setState({ kind: 'unknown', prepared, problem });
         return;
@@ -152,7 +161,7 @@ export function CommandDialog(props: CommandDialogProps) {
         <DialogHeader>
           <DialogTitle className="text-[16px]">{props.title}</DialogTitle>
         </DialogHeader>
-        <DialogBody className="flex flex-col gap-3 px-5 py-4 text-[14px]">
+        <DialogBody className="flex flex-col gap-3 px-5 py-4 text-[14px] max-h-[70vh] overflow-y-auto">
           {props.description && <DialogDescription className="text-[13px]">{props.description}</DialogDescription>}
           <fieldset disabled={done || state.kind === 'sending' || state.kind === 'unknown'} className="flex flex-col gap-3">
             {props.children}
@@ -171,7 +180,7 @@ export function CommandDialog(props: CommandDialogProps) {
             )}
             {state.kind === 'unknown' && (
               <div role="alert" className="text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2 flex flex-col gap-1">
-                <span>{c.unknown}</span>
+                <span>{resendCodes.has(state.problem.code) ? messageOf(state.problem).text : c.unknown}</span>
                 <details className="text-[13px]" open>
                   <summary className="cursor-pointer select-none">{c.keptBody}</summary>
                   <pre className="whitespace-pre-wrap break-all font-mono text-[13px]">{JSON.stringify(JSON.parse(state.prepared.body), null, 2)}</pre>
@@ -187,8 +196,10 @@ export function CommandDialog(props: CommandDialogProps) {
           {state.kind === 'conflict' && props.onReload && (
             <Button variant="outline" className="text-[14px]" disabled={reloading} onClick={() => {
               props.onReload?.();
-              if (typeof props.revision === 'function') {
-                setState({ kind: 'editing' }); // the next send reads the revision afresh
+              // a function revision is read afresh at the next send; a command without one (a house command whose
+              // membership revision the body reads from the page) has nothing to wait for (V2.182's review, M5)
+              if (typeof props.revision === 'function' || props.revision === undefined) {
+                setState({ kind: 'editing' });
                 setNote(c.reloaded);
               } else setReloading(true);
             }}>{c.reload}</Button>

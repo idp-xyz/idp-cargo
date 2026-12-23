@@ -54,6 +54,16 @@ const orders = createRoute({ getParentRoute: () => shell, path: '/orders', compo
 const order = createRoute({ getParentRoute: () => shell, path: '/orders/$id', component: lazyRouteComponent(commercial.orders, 'OrderPage') });
 const shipments = createRoute({ getParentRoute: () => shell, path: '/shipments', component: lazyRouteComponent(commercial.shipments, 'ShipmentsPage') });
 const shipment = createRoute({ getParentRoute: () => shell, path: '/shipments/$id', component: lazyRouteComponent(commercial.shipments, 'ShipmentPage') });
+// V2.182: consolidations and bookings
+const consol = {
+  consolidations: () => import('./pages/consolidations/consolidations'),
+  bookings: () => import('./pages/consolidations/bookings'),
+};
+const consolidations = createRoute({ getParentRoute: () => shell, path: '/consolidations', component: lazyRouteComponent(consol.consolidations, 'ConsolidationsPage') });
+const consolidation = createRoute({ getParentRoute: () => shell, path: '/consolidations/$id', component: lazyRouteComponent(consol.consolidations, 'ConsolidationPage') });
+const bookings = createRoute({ getParentRoute: () => shell, path: '/bookings', component: lazyRouteComponent(consol.bookings, 'BookingsPage') });
+const booking = createRoute({ getParentRoute: () => shell, path: '/bookings/$id', component: lazyRouteComponent(consol.bookings, 'BookingPage') });
+const cutOffs = createRoute({ getParentRoute: () => shell, path: '/cut-offs', component: lazyRouteComponent(consol.bookings, 'CutOffsPage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -69,7 +79,7 @@ export function stringifySearch(o: Record<string, unknown>): string {
 }
 
 export const router = createRouter({
-  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment])]),
+  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

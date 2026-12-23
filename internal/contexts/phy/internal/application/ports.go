@@ -34,9 +34,9 @@ var (
 	ErrIdempotencyConflict = errors.New("phy application: command id reused with a different payload")
 	ErrMissingDependency   = errors.New("phy application: required dependency missing")
 	ErrInvalidQuery        = errors.New("phy application: invalid query")
-	ErrUnknownShipment     = errors.New("phy application: FUL does not know the shipment")
-	ErrUnknownOperation    = errors.New("phy application: FUL records no such re-plan operation with this transfer as its step") // V2.141
-	ErrLocationRefused     = errors.New("phy application: the location reference data does not resolve the location for the transport mode")
+	ErrUnknownShipment     = errors.New("phy application: PHY_UNKNOWN_SHIPMENT: FUL does not know the shipment")
+	ErrUnknownOperation    = errors.New("phy application: PHY_UNKNOWN_OPERATION: FUL records no such re-plan operation with this transfer as its step") // V2.141
+	ErrLocationRefused     = errors.New("phy application: PHY_LOCATION_REFUSED: the location reference data does not resolve the location for the transport mode")
 	ErrEquipmentRefused    = errors.New("phy application: PHY_EQUIPMENT_UNKNOWN: the equipment reference data does not know the type")
 	// ErrULDRefused is a ULD's limits refused (V2.121): a type the reference data does not know, or a booking's entries the
 	// deck and contour asked for do not tell apart.

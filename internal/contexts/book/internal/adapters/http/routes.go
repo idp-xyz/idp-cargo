@@ -18,6 +18,7 @@ const bc = "book"
 type Service interface {
 	api.Commands
 	api.Queries
+	api.BookingListQueries
 }
 
 // Kinds maps BOOK's error kinds to statuses.
@@ -39,6 +40,7 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, draft, s.DraftCarrierBooking)
 	httpapi.Query(r, k, read(b, "GetCarrierBooking", "A booking: its request, the carrier's answers and the capacity in force"), s.GetCarrierBooking)
 	httpapi.Query(r, k, read("/v1/bookings", "ListCapacityForConsumer", "The confirmed bookings whose capacity is allocated to a consolidation"), s.ListCapacityForConsumer)
+	httpapi.Query(r, k, read("/v1/carrier-bookings", "ListCarrierBookings", "List the bookings, the newest first, a page at a time (V2.182)"), s.ListCarrierBookings)
 	httpapi.Query(r, k, read("/v1/booking-references", "FindBookingByCarrierReference", "A booking by the carrier's reference"), s.FindBookingByCarrierReference)
 	httpapi.Query(r, k, read("/v1/bookings-awaiting-carrier", "ListBookingsAwaitingCarrier", "Requests sent and not answered"), s.ListBookingsAwaitingCarrier)
 	httpapi.Query(r, k, read("/v1/cut-offs", "ListCutOffsDue", "Cut-offs due in a window"), s.ListCutOffsDue)

@@ -38,7 +38,7 @@ import { getSession } from '../auth/session';
 import { zhCN } from '../i18n/zh-CN';
 import { isPartial, rolesFor } from '../pages/todos/model';
 import { visibleMenu } from './menu';
-import { HOME, builtPages, closeTab, initialTabs, tabIdOf, withTab } from './tabs';
+import { HOME, builtItemOf, closeTab, initialTabs, tabIdOf, withTab } from './tabs';
 
 // The shell (验收标准_阶段11_界面.md 十 6–9): idp-ui's workbench (title bar, activity bar, side bar, work tabs, status
 // bar, command palette) with CargoPai's menu, as /v1/me allows.
@@ -140,8 +140,7 @@ export function Shell() {
         })),
       }]
     : [];
-  const built = builtPages.find(([prefix]) => location.pathname === prefix || location.pathname.startsWith(`${prefix}/`));
-  const activeItem = location.pathname === '/' ? 'todos' : location.pathname.startsWith('/later/') ? location.pathname.slice(7) : (built?.[1] ?? '');
+  const activeItem = location.pathname === '/' ? 'todos' : location.pathname.startsWith('/later/') ? location.pathname.slice(7) : builtItemOf(location.pathname, location.searchStr);
   const topItems: ActivityBarItem[] = groups.map((g) => ({ id: g.id, icon: icons[g.icon] ?? LayoutDashboard, label: g.label }));
   const actions: CommandPaletteAction[] = [
     ...groups.flatMap((g) =>

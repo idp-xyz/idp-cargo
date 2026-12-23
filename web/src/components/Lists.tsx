@@ -248,3 +248,18 @@ export function MinorMoney({ m }: { m?: { currency?: string; minor?: number } | 
   const text = majorText(m.minor, d).replace(/^(-?)(\d+)/, (_, s: string, i: string) => s + i.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
   return <span className="tabular-nums whitespace-nowrap">{text} {m.currency}</span>;
 }
+
+/** A new record's id as the client names it (验收标准_阶段11_界面.md 四: "前缀-日期-随机码", such as CON-20261223-7KQ2M). */
+export function newId(prefix: string): string {
+  const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const bytes = new Uint8Array(5);
+  crypto.getRandomValues(bytes);
+  return `${prefix}-${today().replace(/-/g, '')}-${Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('')}`;
+}
+
+/** A local date-time input's value (China time) for an instant; '' for none. */
+export function localValue(at?: string | null): string {
+  if (!at || at.startsWith('0001')) return '';
+  const t = Date.parse(at);
+  return Number.isNaN(t) ? '' : new Date(t + 8 * 3_600_000).toISOString().slice(0, 16);
+}

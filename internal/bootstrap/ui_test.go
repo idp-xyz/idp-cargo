@@ -257,6 +257,8 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 	rate := func(f string) string { return "../contexts/rate/internal/domain/" + f }
 	com := func(f string) string { return "../contexts/com/internal/domain/" + f }
 	ful := func(f string) string { return "../contexts/ful/internal/domain/" + f }
+	phy := func(f string) string { return "../contexts/phy/internal/domain/" + f }
+	book := func(f string) string { return "../contexts/book/internal/domain/" + f }
 	typed := func(typ string, files ...string) []string {
 		var out []string
 		for _, m := range regexp.MustCompile(`(?m)^\s*[A-Z][A-Za-z]*\s+`+typ+`\s*=\s*"([A-Z0-9_]+)"`).FindAllStringSubmatch(source(files...), -1) {
@@ -267,6 +269,14 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 	named := func(name string, files ...string) []string {
 		var out []string
 		for _, m := range regexp.MustCompile(`(?m)^\s*`+name+`\s*=\s*"([A-Z0-9_]+)"`).FindAllStringSubmatch(source(files...), -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	// the upper-case strings quoted in the source a pattern matches (a validity switch of string literals)
+	quoted := func(pattern string, files ...string) []string {
+		var out []string
+		for _, m := range regexp.MustCompile(`"([A-Z][A-Z0-9_]+)"`).FindAllStringSubmatch(regexp.MustCompile(pattern).FindString(source(files...)), -1) {
 			out = append(out, m[1])
 		}
 		return out
@@ -317,6 +327,27 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"transport.container_mode": typed("ContainerMode", com("parties.go")),
 		"ful.shipment.status":      typed("ShipmentStatus", ful("shipment.go")),
 		"access.purpose":           typed("AccessPurpose", "../kernel/access.go"),
+		// V2.182 (十三 4)
+		"phy.mode":                 typed("Mode", phy("model.go")),
+		"phy.consolidation.kind":   typed("Kind", phy("model.go")),
+		"phy.consolidation.state":  typed("State", phy("model.go")),
+		"phy.consolidation.change": typed("Change", phy("consolidation.go")),
+		"phy.membership.reason":    typed("Reason", phy("membership.go")),
+		"phy.membership.start":     typed("StartKind", phy("membership.go")),
+		"phy.membership.end":       typed("EndKind", phy("membership.go")),
+		"book.kind":                typed("Kind", book("model.go")),
+		"book.status":              typed("Status", book("booking.go")),
+		"book.channel":             typed("Channel", book("model.go")),
+		"book.submission":          typed("SubmissionKind", book("booking.go")),
+		"book.response":            typed("ResponseKind", book("booking.go")),
+		"book.reference_type":      typed("ReferenceType", book("model.go")),
+		"book.capacity_reason":     typed("CapacityReason", book("booking.go")),
+		"ful.execution.status":     named("Execution(?:NotStarted|PartiallyDeparted|Departed|PartiallyArrived|Arrived)", "../contexts/ful/api/queries.go"),
+		"book.confirmation_level":  quoted(`const VerificationOperatorEntered = "[A-Z_]+"`, "../contexts/book/api/queries.go"),
+		"ful.operation.kind":       typed("OperationKind", ful("operation.go")),
+		"ful.operation.state":      typed("OperationState", ful("operation.go")),
+		"ful.operation.step_state": typed("StepState", ful("operation.go")),
+		"book.cut_off_kind":        quoted(`(?s)func \(c CutOffKind\) valid.*?return false`, book("model.go")),
 		"com.obligation.status":    typed("ObligationStatus", com("obligation.go")),
 		"com.contacts.state":       named("Contacts(?:InUse|Restricted|Erased)", "../contexts/com/api/retention.go"),
 	}

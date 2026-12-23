@@ -116,7 +116,7 @@ var covered = []coverage{
 		"ListUnstatedLoadLines":        "the workbench's to-dos: a line loaded before V2.139 that states no combination (V2.139)",
 		"ListLineCorrectionsToReview":  "the workbench's to-dos: a correction of a load line waiting for its review (V2.140)",
 	}},
-	{context: "book", module: (*book.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[bookapi.Commands](), reflect.TypeFor[bookapi.Queries]()},
+	{context: "book", module: (*book.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[bookapi.Commands](), reflect.TypeFor[bookapi.Queries](), reflect.TypeFor[bookapi.BookingListQueries]()},
 		internal: map[string]string{"WithdrawMAWB": "the release of a booking from its master reaches it only (V2.129; 八.6d 1)"}},
 	{context: "evt", module: (*evt.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[evtapi.Commands](), reflect.TypeFor[evtapi.Queries](),
 		reflect.TypeFor[evtapi.CaseCommands](), reflect.TypeFor[evtapi.CaseQueries](),

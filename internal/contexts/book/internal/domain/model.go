@@ -71,17 +71,17 @@ const (
 const ConsumerConsolidation = "CONSOL"
 
 var (
-	ErrInvalidBooking    = errors.New("book: invalid booking")
-	ErrInvalidRequest    = errors.New("book: invalid booking request")
-	ErrInvalidCapacity   = errors.New("book: invalid capacity")
-	ErrInvalidEvidence   = errors.New("book: a carrier answer and a sent request need evidence: SHA-256, storage id, media type and capture time")
-	ErrInvalidReference  = errors.New("book: invalid carrier reference")
-	ErrInvalidTransition = errors.New("book: invalid state transition")
-	ErrInvalidChange     = errors.New("book: invalid change")
+	ErrInvalidBooking    = errors.New("book: BOOK_INVALID_BOOKING: invalid booking")
+	ErrInvalidRequest    = errors.New("book: BOOK_INVALID_REQUEST: invalid booking request")
+	ErrInvalidCapacity   = errors.New("book: BOOK_INVALID_CAPACITY: invalid capacity")
+	ErrInvalidEvidence   = errors.New("book: BOOK_INVALID_EVIDENCE: a carrier answer and a sent request need evidence: SHA-256, storage id, media type and capture time")
+	ErrInvalidReference  = errors.New("book: BOOK_INVALID_REFERENCE: invalid carrier reference")
+	ErrInvalidTransition = errors.New("book: BOOK_INVALID_TRANSITION: invalid state transition")
+	ErrInvalidChange     = errors.New("book: BOOK_INVALID_CHANGE: invalid change")
 	ErrConflict          = errors.New("book: concurrent revision conflict")
-	ErrCarrierCodes      = errors.New("book: an airline needs its IATA designator and AWB prefix in ORG")
-	ErrExceedsRequest    = errors.New("book: the carrier confirms more than was requested")
-	ErrMAWB              = errors.New("book: an air consolidation's confirmation states exactly one MAWB number, and later answers no other")
+	ErrCarrierCodes      = errors.New("book: BOOK_CARRIER_CODES: an airline needs its IATA designator and AWB prefix in ORG")
+	ErrExceedsRequest    = errors.New("book: BOOK_EXCEEDS_REQUEST: the carrier confirms more than was requested")
+	ErrMAWB              = errors.New("book: BOOK_MAWB: an air consolidation's confirmation states exactly one MAWB number, and later answers no other")
 )
 
 // Location is a port or airport as BOOK freezes it: its UN/LOCODE and, for AIR, its IATA airport code.

@@ -11,8 +11,12 @@ export interface DetailTab {
   content: () => ReactNode;
 }
 
-export function DetailPage(props: { back: { to: string; label: string }; title: ReactNode; subtitle?: ReactNode; status?: ReactNode; actions?: ReactNode; tabs: DetailTab[]; initialTab?: string }) {
-  const [tab, setTab] = useState(props.initialTab && props.tabs.some((t) => t.id === props.initialTab) ? props.initialTab : props.tabs[0]?.id);
+export function DetailPage(props: { back: { to: string; label: string }; title: ReactNode; subtitle?: ReactNode; status?: ReactNode; actions?: ReactNode; tabs: DetailTab[]; initialTab?: string;
+  /** The tab held by the page (its address), and how a click changes it: a link to a tab then opens it (V2.182's recheck, N4). */
+  tab?: string; onTab?: (id: string) => void }) {
+  const [own, setOwn] = useState(props.initialTab && props.tabs.some((t) => t.id === props.initialTab) ? props.initialTab : props.tabs[0]?.id);
+  const tab = props.onTab ? props.tab : own;
+  const setTab = props.onTab ?? setOwn;
   const current = props.tabs.find((t) => t.id === tab) ?? props.tabs[0];
   return (
     <div className="flex flex-col h-full min-h-0 bg-idpxyz-editor">

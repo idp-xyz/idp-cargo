@@ -74,17 +74,18 @@ test('operations: their to-dos, the figures filter, 去处理 opens where it is 
   await page.getByLabel('事项').selectOption({ label: '订舱未回复' });
   await expect(table.locator('tbody tr')).toHaveCount(1);
   await page.getByLabel('事项').selectOption('');
+  // since V2.182 a booking's to-do opens the booking's own page
   const go = table.getByRole('button', { name: /^去处理：GET \/v1\/bookings\// }).first();
   const where = (await go.getAttribute('aria-label'))!.replace('去处理：', '');
+  const booking = /\/v1\/bookings\/([^/\s]+)/.exec(where)![1]!;
   await go.click();
-  await expect(page.getByRole('heading', { name: /原始数据 · 订舱/ })).toBeVisible();
-  await expect(page.getByText('这个界面在 V2.182 提供', { exact: false })).toBeVisible();
-  await expect(page.locator('pre[aria-label="原始数据"]')).toContainText('"booking_id"');
-  await axe(page, 'raw view');
-  console.log(`walk: 去处理 of "${where}" opened its GET in a read-only tab (the screen comes in V2.182)`);
-  // the home tab cannot be closed; the raw tab can, and closing it shows the home tab
+  await expect(page.getByRole('heading', { name: booking })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '舱位' })).toBeVisible();
+  await axe(page, 'booking from a to-do');
+  console.log(`walk: 去处理 of "${where}" opened the booking's page (V2.182)`);
+  // the home tab cannot be closed; the booking's tab can, and closing it shows the home tab
   await expect(page.getByRole('button', { name: /^关闭 我的待办/ })).toHaveCount(0);
-  await page.getByRole('button', { name: /^关闭 原始数据/ }).click();
+  await page.getByRole('button', { name: new RegExp(`^关闭 .*${booking}`) }).click();
   await expect(page.getByRole('heading', { name: '我的待办' })).toBeVisible();
 });
 
@@ -149,7 +150,8 @@ test('the keyboard alone: sign in, the command palette, 去处理', async ({ pag
   }
   expect(found, 'a 去处理 button is reachable by Tab').toBe(true);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: /原始数据/ })).toBeVisible();
+  // a to-do opens its screen when it is built (since V2.182 a booking's), else the read-only view of its GET
+  await expect(page).toHaveURL(/\/(raw|bookings|consolidations)[/?]/);
   await page.keyboard.press('Control+k');
   await page.keyboard.type('我的待办');
   await page.keyboard.press('Enter');
@@ -175,7 +177,7 @@ test('after a 401 in the tab, the next person sees nothing of the first one (十
   await signIn(page, OPS, 'ops-1', 'ops');
   const table = page.getByRole('table', { name: '我的待办' });
   await table.getByRole('button', { name: /^去处理：GET \/v1\/bookings\// }).first().click();
-  await expect(page.getByRole('heading', { name: /原始数据 · 订舱/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '舱位' })).toBeVisible(); // the booking's page (V2.182)
   await page.getByRole('tab', { name: /我的待办/ }).or(page.getByText('我的待办', { exact: true }).first()).first().click();
   await page.getByTitle('显示或隐藏底部面板').click();
   await expect(page.getByRole('region', { name: /接口请求/ })).toContainText('/v1/bookings');

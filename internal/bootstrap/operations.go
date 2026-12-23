@@ -138,12 +138,18 @@ const (
 	runLockWait  = 2 * time.Second
 )
 
-// ErrOperationBeingRun answers a request whose operation another runner runs now.
-var ErrOperationBeingRun = fmt.Errorf("%w: bootstrap: ONE_STEP_RUNNING: the operation is being run; send the request again once it ends", fulapi.ErrConflict)
+// ErrOperationBeingRun answers a request whose operation another runner runs now. Its code is a sentinel's beside the
+// conflict (V2.182's review, M9: in the wrapper's text httpapi never read it, and the UI took it for a stale revision).
+var ErrOperationBeingRun = fmt.Errorf("%w: %w", fulapi.ErrConflict,
+	errors.New("bootstrap: ONE_STEP_RUNNING: the operation is being run; send the request again once it ends"))
 
 // ErrRunLocksBusy answers a request when as many one-step operations as there are run-lock connections run already.
-var ErrRunLocksBusy = fmt.Errorf("%w: bootstrap: ONE_STEP_BUSY: as many one-step operations as the platform runs at once are running; send the request again",
-	fulapi.ErrConflict)
+var ErrRunLocksBusy = fmt.Errorf("%w: %w", fulapi.ErrConflict,
+	errors.New("bootstrap: ONE_STEP_BUSY: as many one-step operations as the platform runs at once are running; send the request again"))
+
+// ErrOneStepOutcomeUnknown answers a request whose issued step's outcome is not known (a command sent before may have
+// been committed): the same request, sent again, finds out (V2.182's review, M9).
+var ErrOneStepOutcomeUnknown = errors.New("bootstrap: ONE_STEP_OUTCOME_UNKNOWN: the outcome of a step is not known; send the request again")
 
 // heldRun is a run lock held: Check tells whether its connection still holds it; Release gives it back.
 type heldRun struct {
@@ -701,7 +707,7 @@ func (o *OneStep) lotsMovable(ctx context.Context, r SplitHouseInOneStep, offULD
 		Weighing: r.Weighing, LabelReference: r.LabelReference, Evidence: r.LabelEvidence,
 		OccurredAt: r.OccurredAt})
 	if errors.Is(err, phyapi.ErrRejected) {
-		return fmt.Errorf("%w: %w", ErrOneStepRequest, err)
+		return fmt.Errorf("%w: %w", err, ErrOneStepRequest) // PHY's code first: the API names it (V2.182's recheck, N1)
 	}
 	return err
 }
@@ -762,7 +768,7 @@ func (o *OneStep) splitTargetReady(ctx context.Context, r SplitHouseInOneStep, f
 		return err
 	}
 	if _, err = o.air.GetHawbSeries(ctx, airapi.GetHawbSeries{TenantID: r.TenantID, LegalEntityID: m.OperatingLegalEntityID}); err != nil {
-		return fmt.Errorf("%w: legal entity %s has no HAWB series: %w", ErrOneStepRequest, m.OperatingLegalEntityID, err)
+		return fmt.Errorf("%w: %w: legal entity %s has no HAWB series", err, ErrOneStepRequest, m.OperatingLegalEntityID) // AIR's code first (N1)
 	}
 	return nil
 }
@@ -786,7 +792,7 @@ func linkedInForce(m airapi.AirMovement, b bookapi.CarrierBooking) error {
 
 // ErrOneStepRequest is the refusal of a one-step request before anything is recorded: something it names is missing or
 // of another mode, or the person lacks the permission of one of its steps.
-var ErrOneStepRequest = errors.New("bootstrap: ONE_STEP_REQUEST")
+var ErrOneStepRequest = errors.New("bootstrap: ONE_STEP_REQUEST: the one-step request does not fit")
 
 // operation is what a run needs of a request: its kind, subject and SHA-256, and how the platform plans its steps.
 type operation struct {
@@ -1205,7 +1211,7 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 		case err != nil && resent && unknownOutcome(err):
 			// a command sent before may have been committed by the module: an answer that is no business refusal of it (a
 			// conflict, a replay refused, a permission) leaves its outcome unknown, so it stays issued
-			return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: the outcome of step %d (%s %s) is not known: %w", fulapi.ErrConflict, ErrOneStepRequest,
+			return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: the outcome of step %d (%s %s) is not known: %w", fulapi.ErrConflict, ErrOneStepOutcomeUnknown,
 				step.No, step.Module, step.Command, err)
 		}
 		outcome := fulapi.RecordOperationStepOutcome{CommandID: o.commandID(op, fmt.Sprintf("%d-%d-outcome", step.No, step.Attempt)), TenantID: op.tenant,

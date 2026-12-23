@@ -51,16 +51,16 @@ const (
 )
 
 var (
-	ErrInvalidExecution  = errors.New("phy: invalid load execution")
-	ErrKindNotTendered   = errors.New("phy: only AIR_CONSOL and SEA_LCL_COLOAD consolidations are tendered; SEA_LCL_OWN ones are stuffed")
+	ErrInvalidExecution  = errors.New("phy: PHY_INVALID_EXECUTION: invalid load execution")
+	ErrKindNotTendered   = errors.New("phy: PHY_KIND_NOT_TENDERED: only AIR_CONSOL and SEA_LCL_COLOAD consolidations are tendered; SEA_LCL_OWN ones are stuffed")
 	ErrKindNotStuffed    = errors.New("phy: PHY_NOT_STUFFED: only planned containers of SEA_LCL_OWN consolidations are stuffed")
 	ErrNotFrozen         = errors.New("phy: PHY_HOUSES_NOT_FROZEN: a container is stuffed once the consolidation is CLOSED, its houses frozen")
-	ErrNotLoading        = errors.New("phy: the load execution is not loading")
-	ErrInvalidLoad       = errors.New("phy: invalid load line, reversal or hold")
-	ErrOnHold            = errors.New("phy: the load execution has a hold placed")
-	ErrHoldNotReleasable = errors.New("phy: the hold cannot be released yet")
-	ErrInvalidCarrier    = errors.New("phy: invalid carrier evidence")
-	ErrEvidenceReused    = errors.New("phy: the source reference is recorded already with other content")
+	ErrNotLoading        = errors.New("phy: PHY_NOT_LOADING: the load execution is not loading")
+	ErrInvalidLoad       = errors.New("phy: PHY_INVALID_LOAD: invalid load line, reversal or hold")
+	ErrOnHold            = errors.New("phy: PHY_ON_HOLD: the load execution has a hold placed")
+	ErrHoldNotReleasable = errors.New("phy: PHY_HOLD_NOT_RELEASABLE: the hold cannot be released yet")
+	ErrInvalidCarrier    = errors.New("phy: PHY_INVALID_CARRIER: invalid carrier evidence")
+	ErrEvidenceReused    = errors.New("phy: PHY_EVIDENCE_REUSED: the source reference is recorded already with other content")
 )
 
 // ReworkEnd is how a rework ended.

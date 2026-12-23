@@ -30,7 +30,7 @@ type (
 )
 
 var (
-	ErrInvalidLoadUnit = errors.New("phy: invalid load unit")
+	ErrInvalidLoadUnit = errors.New("phy: PHY_INVALID_LOAD_UNIT: invalid load unit")
 	ErrLoadUnitKind    = errors.New("phy: PHY_LOAD_UNIT_KIND: the consolidation takes no load unit of that kind")
 	ErrLoadUnitInUse   = errors.New("phy: PHY_LOAD_UNIT_IN_USE: the load unit has its stuffing")
 )
