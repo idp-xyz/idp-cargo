@@ -227,7 +227,7 @@ func (h RecordDangerousGoods) Handle(ctx context.Context, c RecordDangerousGoods
 				}
 				if _, done := x.CompletedULD(); done {
 					return fmt.Errorf("%w: lot %s is on ULD %s, completed: reopen it before recording its dangerous goods",
-						phy.ErrInvalidDangerousGoods, c.LotID, id)
+						phy.ErrDangerousGoodsOnCompletedULD, c.LotID, id)
 				}
 			}
 			return nil

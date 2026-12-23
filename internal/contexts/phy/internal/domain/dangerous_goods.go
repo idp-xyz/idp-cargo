@@ -45,6 +45,10 @@ var ErrInvalidDangerousGoods = errors.New("phy: PHY_DANGEROUS_GOODS_INVALID: dan
 	"division of IATA's, up to three other subsidiary hazards, a packing group (I, II, III or none); at most 20 a record; with the shipper's declaration")
 
 // unNumber is UN and four digits but UN0000, or IATA's ID8000 (consumer commodity) (the review's L5).
+// ErrDangerousGoodsOnCompletedULD refuses a record with items while the lot is on a completed ULD not reopened (the
+// recheck's R1: a refusal of its own).
+var ErrDangerousGoodsOnCompletedULD = errors.New("phy: PHY_DANGEROUS_GOODS_ON_COMPLETED_ULD: the lot is on a completed ULD")
+
 var unNumber = regexp.MustCompile(`^(UN(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})|ID8000)$`)
 
 // DangerousGoodsClasses are the classes and divisions a record takes.
