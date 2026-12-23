@@ -95,6 +95,11 @@ interface Snapshot {
   lines: SnapshotLine[];
 }
 
+/** An instant's date in China time (YYYY-MM-DD), for the CSV. */
+function chinaDate(at?: string): string {
+  return at ? new Date(Date.parse(at) + 8 * 3_600_000).toISOString().slice(0, 10) : '';
+}
+
 export function quoteTone(status?: string): 'neutral' | 'danger' | 'warning' | 'info' {
   return status === 'ACCEPTED' ? 'info' : status === 'AWAITING_APPROVAL' ? 'warning' : status === 'EXPIRED' ? 'danger' : 'neutral';
 }
@@ -154,7 +159,7 @@ export function QuotesPage() {
         <Button variant="default" className="h-9 text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={() => setStep('rate')}>{q.newQuote}</Button>
       )}>
       <DataTable caption={q.title} columns={columns} rows={list.rows} rowKey={(r) => r.quote_id ?? ''} more={list.more} widthsKey="quotes"
-        csv={{ name: `${q.title}.csv`, header: Object.values(q.cols), cells: (r) => [r.quote_id, r.customer_party_id, r.legal_entity_id, r.currency, enums.name('rate.quote.status', r.status), lastDay(r.valid_until), r.author, r.created_at] }} />
+        csv={{ name: `${q.title}.csv`, header: Object.values(q.cols), cells: (r) => [r.quote_id, r.customer_party_id, r.legal_entity_id, r.currency, enums.name('rate.quote.status', r.status), chinaDate(lastDay(r.valid_until)), r.author, r.created_at] }} />
       {step === 'rate' && <RateDialog onClose={() => setStep(null)} onRated={(snapshot, customer, entity) => setStep({ snapshot, customer, entity })} />}
       {step !== null && step !== 'rate' && <CreateQuoteDialog rated={step} onClose={() => setStep(null)} />}
     </ListLayout>

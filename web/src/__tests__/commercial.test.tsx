@@ -184,6 +184,11 @@ describe('after the review', () => {
     expect(added.lines[0]).toMatchObject({ maximum: 0, breaks: [] });
   });
 
+  it('R1: a line whose currency changed keeps no amount in the old currency', () => {
+    const jpy = entryBody(entry, lane, [{ ...form, currency: 'JPY', rate: '450' }], cny) as unknown as { lines: Record<string, unknown>[] };
+    expect(jpy.lines[0]).toMatchObject({ currency: 'JPY', rate: 450, maximum: 0, breaks: [] });
+  });
+
   it('M4: never guesses a currency’s digits', () => {
     expect(entryBody(entry, lane, [{ ...form, currency: 'XYZ' }], cny)).toBe('还没读到币种 XYZ 的小数位（或它不在参考数据里），请稍后再试');
     expect(entryBody(undefined, lane, [{ ...form, orig: undefined, currency: 'JPY', rate: '500' }], cny)).toMatchObject({ lines: [{ rate: 500, currency: 'JPY' }] });

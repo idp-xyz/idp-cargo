@@ -348,6 +348,7 @@ export const zhCN = {
     releaseNote: '解锁这个单证对当事人的锁定。',
     lockedBy: (holders: string) => `当事人已锁定：${holders}`,
     contactHidden: '有（选用途后显示）',
+    contactsStale: '当事人刚改过：下面是现在的当事人，要看联系人请再按“显示联系人”',
     obligations: '履约分配',
     reservations: '货票预留',
     locks: '锁定',

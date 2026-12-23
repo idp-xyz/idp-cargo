@@ -434,6 +434,7 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
   const qc = useQueryClient();
   const [purpose, setPurpose] = useState('');
   const [shown, setShown] = useState('');
+  const [asked, setAsked] = useState(0); // each 显示联系人 reads once, under a key of its own
   // the parties as the order stands (refreshed with it); with their contacts only when the person asks, under a key of
   // its own, read once per asking: COM logs every read of contacts with its purpose (V2.181's review, M3; as V2.180's)
   const plain = useQuery({
@@ -441,14 +442,17 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
     queryFn: ({ signal }) => getJSON<OrderParties>(`/v1/orders/${enc(orderId)}/parties`, signal),
   });
   const withContacts = useQuery({
-    queryKey: ['order-contacts', orderId, shown],
+    queryKey: ['order-contacts', orderId, shown, asked],
     queryFn: ({ signal }) => getJSON<OrderParties>(`/v1/orders/${enc(orderId)}/parties?with_contacts=true&purpose=${enc(shown)}`, signal),
     enabled: shown !== '',
     staleTime: Infinity,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const parties = shown ? withContacts : plain;
+  // the parties changed since the contacts were read (设当事人, a lock): the current parties, and the contacts asked again
+  // (never re-read without the person: the recheck's R2)
+  const stale = shown !== '' && withContacts.isSuccess && plain.isSuccess && withContacts.data.data.revision !== plain.data.data.revision;
+  const parties = shown && !stale ? withContacts : plain;
   const columns = useMemo<Column<OrderPartyView>[]>(
     () => [
       { id: 'role', header: o.partyCols.role, accessorFn: (r) => enums.name('com.party.role', r.role) },
@@ -473,11 +477,12 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
         {locks.length > 0 && <p role="status" className="text-idpxyz-textMuted">{o.lockedBy(locks.map((k) => k.holder_id ?? '').join(zhCN.sep))}</p>}
         <DataTable caption={o.tabs.parties} columns={columns} rows={p.parties ?? []} rowKey={(r) => r.role ?? ''} />
         {allowed('com:ReadOrderContacts') && (
-          <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); setShown(purpose); }}>
+          <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); qc.removeQueries({ queryKey: ['order-contacts', orderId] }); setShown(purpose); setAsked((n) => n + 1); }}>
             <FilterSelect label={o.fields.purpose} value={purpose} onChange={setPurpose} options={enums.options('access.purpose')} any="" />
             <Button type="submit" variant="outline" className="h-9 text-[14px]" disabled={!purpose}>{o.actions.showContacts}</Button>
             {shown && <Button type="button" variant="outline" className="h-9 text-[14px]" onClick={() => { setShown(''); qc.removeQueries({ queryKey: ['order-contacts', orderId] }); }}>{o.actions.hideContacts}</Button>}
             {p.contacts?.state && <span className="text-idpxyz-textMuted">{enums.name('com.contacts.state', p.contacts.state)}</span>}
+            {stale && <span role="status" className="text-idpxyz-textMuted">{o.contactsStale}</span>}
           </form>
         )}
       </Section>

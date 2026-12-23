@@ -366,10 +366,11 @@ export function entryBody(
     const cur = l.currency.trim().toUpperCase();
     const d = digits(cur);
     if (d === undefined) return zhCN.lists.currencyUnknown(cur);
-    // an edited line starts from the line as read (its maximum, step, breaks... kept) unless its code or
-    // calculator changed; a new one from nothing
+    // an edited line starts from the line as read (its maximum, step, breaks... kept) unless its code, calculator or
+    // currency changed (amounts kept in another currency's minor units would be off: the recheck's R1); a new one from
+    // nothing
     const fresh: RateLine = { charge_code: l.code, currency: cur, calculator: l.calculator, rate: 0, rate_scale: 0, minimum: 0, maximum: 0, step: 0, min_quantity: 0, volume_factor: 0, percent_bp: 0, call_for_pricing: false, breaks: [] };
-    const kept = l.orig && l.orig.charge_code === l.code && l.orig.calculator === l.calculator ? l.orig : undefined;
+    const kept = l.orig && l.orig.charge_code === l.code && l.orig.calculator === l.calculator && l.orig.currency === cur ? l.orig : undefined;
     const { unit: _unit, ...rest } = kept ?? fresh;
     void _unit;
     const blank: RateLine = { ...rest, charge_code: l.code, currency: cur, calculator: l.calculator };
