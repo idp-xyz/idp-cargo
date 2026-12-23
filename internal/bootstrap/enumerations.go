@@ -134,6 +134,9 @@ var commercial = []Enumeration{
 		{"CUSTOMER_PORTAL", "客户门户", "Customer portal"}, {"UNRECORDED", "未留存", "Unrecorded"}}},
 	{Field: "rate.card.version_status", Values: []EnumValue{{"DRAFT", "草稿", "Draft"}, {"PUBLISHED", "已发布", "Published"},
 		{"WITHDRAWN", "已撤回", "Withdrawn"}}},
+	{Field: "rate.card.side", Values: []EnumValue{{"SELL", "卖价", "Sell"}, {"BUY", "买价（成本）", "Buy"}}},
+	{Field: "rate.card.scope", Values: []EnumValue{{"TARIFF", "公司运价", "Tariff"}, {"CUSTOMER", "客户协议价", "Customer"},
+		{"SUPPLIER", "供应商价", "Supplier"}}},
 	{Field: "rate.container_mode", Values: []EnumValue{{"LOOSE", "散货（空运）", "Loose (air)"}, {"LCL", "拼箱", "LCL"}}},
 	{Field: "com.order.status", Values: []EnumValue{{"RECORDED", "已登记", "Recorded"}, {"PARTIALLY_ALLOCATED", "部分分配", "Partly allocated"},
 		{"ALLOCATED", "已分配", "Allocated"}, {"CANCELLED", "已取消", "Cancelled"}, {"CLOSED", "已关闭", "Closed"}}},
@@ -154,6 +157,14 @@ var commercial = []Enumeration{
 	{Field: "transport.mode", Values: []EnumValue{{"AIR", "空运", "Air"}, {"SEA", "海运", "Sea"}, {"ROAD", "公路", "Road"}, {"RAIL", "铁路", "Rail"}}},
 	{Field: "transport.container_mode", Values: []EnumValue{{"LCL", "拼箱", "LCL"}, {"FCL", "整箱", "FCL"}, {"LOOSE", "散货（空运）", "Loose (air)"}}},
 	{Field: "ful.shipment.status", Values: []EnumValue{{"DRAFT", "草稿", "Draft"}, {"PLANNED", "计划已确认", "Planned"}, {"CANCELLED", "已取消", "Cancelled"}}},
+	{Field: "com.obligation.status", Values: []EnumValue{{"ACTIVE", "有效", "Active"}, {"REVOKED", "已撤销", "Revoked"}}},
+	{Field: "com.contacts.state", Values: []EnumValue{{"IN_USE", "使用中", "In use"}, {"RESTRICTED", "受限（订单已结束，保留中）", "Restricted"},
+		{"ERASED", "已删除", "Erased"}}},
+	// why contacts are read (COM logs each read with it; a closed order's only for the last three)
+	{Field: "access.purpose", Values: []EnumValue{{"DOCUMENTS", "出运输单证", "Documents"}, {"BOOKING", "向承运人订舱", "Booking"},
+		{"OPERATIONS", "提货、送货和异常", "Operations"}, {"ACCOUNTS", "账单和收款", "Accounts"}, {"ORDER_PARTY", "带到订单当事人上", "Order party"},
+		{"CUSTOMS_AUDIT", "应对海关稽查", "Customs audit"}, {"LEGAL_CLAIM", "法律主张", "Legal claim"},
+		{"DATA_SUBJECT_REQUEST", "本人的个人信息请求", "Data subject request"}}},
 }
 
 // enumerations answers the enumerations, each field's values in a fixed order.

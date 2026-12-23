@@ -303,6 +303,8 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"rate.quote.kind":          typed("QuoteKind", rate("agreement.go")),
 		"rate.quote.evidence":      typed("EvidenceKind", rate("quote.go")),
 		"rate.card.version_status": typed("VersionStatus", rate("ratecard.go")),
+		"rate.card.side":           typed("Side", rate("ratecard.go")),
+		"rate.card.scope":          typed("CardScope", rate("ratecard.go")),
 		"rate.container_mode":      typed("ContainerMode", rate("ratecard.go")),
 		"com.order.status":         typed("OrderStatus", com("order.go")),
 		"com.movement":             typed("MovementType", com("parties.go")),
@@ -314,6 +316,9 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"transport.mode":           typed("TransportMode", com("parties.go")),
 		"transport.container_mode": typed("ContainerMode", com("parties.go")),
 		"ful.shipment.status":      typed("ShipmentStatus", ful("shipment.go")),
+		"access.purpose":           typed("AccessPurpose", "../kernel/access.go"),
+		"com.obligation.status":    typed("ObligationStatus", com("obligation.go")),
+		"com.contacts.state":       named("Contacts(?:InUse|Restricted|Erased)", "../contexts/com/api/retention.go"),
 	}
 	// FUL plans in COM's modes: the same constants on both sides.
 	for _, typ := range []string{"TransportMode", "ContainerMode"} {

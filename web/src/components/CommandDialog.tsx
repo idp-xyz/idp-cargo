@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@idpxyz/ui-primitives';
 import { prepareCommand, sendCommand, type Answer, type PreparedCommand } from '../api/http';
 import type { CommandSpec } from '../api/commands';
 import { ApiError, messageOf, type Problem } from '../api/problem';
 import { getSession } from '../auth/session';
+import { onLegalEntityChange } from '../api/entity';
 import { zhCN } from '../i18n/zh-CN';
 import { ProblemDetails } from './ProblemView';
 
@@ -15,7 +16,9 @@ import { ProblemDetails } from './ProblemView';
 // - result unknown: the very same command is kept, to resend after looking (same key: never done twice), and kept for
 //   that command's address even when the dialog closes, so that opening it again resends the same command (十一之三 M1);
 // - the revision is the one the person saw when opening; only "重新读取" after a conflict moves it on (M3);
-// - while sending, the dialog does not close.
+// - while sending, the dialog does not close;
+// - the current legal entity changing (the title bar, or another tab) closes it unless it is sending (十二 4): a draft
+//   filled for one legal entity is not sent for another; an unknown result stays kept for its address.
 
 const c = zhCN.command;
 
@@ -125,6 +128,18 @@ export function CommandDialog(props: CommandDialogProps) {
     if (!open && state.kind !== 'unknown') setState({ kind: 'editing' });
     props.onOpenChange(open);
   };
+  const latest = useRef({ open: props.open, state, onOpenChange: props.onOpenChange });
+  latest.current = { open: props.open, state, onOpenChange: props.onOpenChange };
+  useEffect(
+    () =>
+      onLegalEntityChange(() => {
+        const { open, state: now, onOpenChange } = latest.current;
+        if (!open || now.kind === 'sending') return;
+        if (now.kind !== 'unknown') setState({ kind: 'editing' });
+        onOpenChange(false);
+      }),
+    [],
+  );
 
   const done = state.kind === 'done';
   const newRevision = done ? String((state.answer.data as { new_revision?: number } | undefined)?.new_revision ?? state.answer.etag?.replace(/"/g, '') ?? '') : '';

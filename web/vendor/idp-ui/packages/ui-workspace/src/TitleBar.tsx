@@ -37,7 +37,10 @@ export interface ScopeFilterOption {
 
 export interface ScopeFilter {
   key: string;
+  /** Shown when no option is chosen (the "all" choice), and the select's name unless `ariaLabel` is given. */
   label: string;
+  /** The select's accessible name, when `label` (the "all" choice) does not say what is chosen, e.g. "Current site". */
+  ariaLabel?: string;
   options?: ScopeFilterOption[];
   value?: string | null;
   onChange?: (value: string | null) => void;
@@ -177,6 +180,8 @@ export default function TitleBar({
                 className="bg-transparent border-none outline-none text-[11px] text-idpxyz-textMuted hover:text-idpxyz-text cursor-pointer px-1.5 py-0.5 rounded hover:bg-idpxyz-hover appearance-none pr-4"
                 style={{ backgroundImage: 'none' }}
                 value={scope.value ?? ''}
+                aria-label={scope.ariaLabel ?? scope.label}
+                title={scope.ariaLabel ?? scope.label}
                 onChange={(e) => scope.onChange!(e.target.value || null)}
               >
                 <option value="">{scope.label}</option>

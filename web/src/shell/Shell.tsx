@@ -28,6 +28,8 @@ import {
   Warehouse,
 } from 'lucide-react';
 import { enumerationsQuery, meQuery, nameOf, toDosQuery } from '../api/queries';
+import { legalEntitiesQuery, setLegalEntity, useLegalEntity, verifiedOf } from '../api/entity';
+import { can } from '../api/permissions';
 import { serverOffsetMs } from '../api/clock';
 import { recentCalls, subscribeCalls } from '../api/calls';
 import { uiConfigQuery } from '../auth/config';
@@ -69,6 +71,14 @@ export function Shell() {
     () => visibleMenu({ permissions: me.data?.permissions ?? [], namedActions: me.data?.named_actions ?? [] }),
     [me.data],
   );
+  // the current legal entity (十二 4): among the verified ones, for whoever reads ORG; a kept one no longer verified goes
+  const readsEntities = can({ permissions: me.data?.permissions ?? [], namedActions: me.data?.named_actions ?? [] }, 'org:Read');
+  const entities = useQuery({ ...legalEntitiesQuery, enabled: me.isSuccess && readsEntities });
+  const entity = useLegalEntity();
+  const verified = verifiedOf(entities.data?.data.items);
+  useEffect(() => {
+    if (entities.isSuccess && entity && !verified.some((e) => e.legal_entity_id === entity)) setLegalEntity('');
+  }, [entities.isSuccess, entity, verified]);
   const [activity, setActivity] = useState('work');
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [rightVisible, setRightVisible] = useState(false);
@@ -153,7 +163,16 @@ export function Shell() {
       <TitleBar
         brand={<img src="/logo-symbol.svg" alt="CargoPai" width={24} height={16} className="w-6 h-auto" />}
         mainMenuItems={[]}
-        scopeFilters={[]}
+        scopeFilters={readsEntities && verified.length > 0
+          ? [{
+              key: 'legal-entity',
+              label: zhCN.entity.all,
+              ariaLabel: zhCN.entity.current,
+              options: verified.map((e) => ({ id: e.legal_entity_id ?? '', label: zhCN.withNote(e.registered_name ?? '', e.legal_entity_id ?? '') })),
+              value: entity || null,
+              onChange: (v) => setLegalEntity(v ?? ''),
+            }]
+          : []}
         rightSidebarVisible={rightVisible}
         onToggleRightSidebar={() => setRightVisible((v) => !v)}
         bottomPanelVisible={bottomVisible}

@@ -41,10 +41,10 @@ export const menu: readonly MenuGroup[] = [
     built('parties', 'org:Read', '/parties'),
     built('legal-entities', 'org:Read', '/legal-entities'),
     built('uld-types', 'org:Read', '/uld-specs'),
-    later('rates', 'rate:Read', 'V2.181'),
+    built('rates', 'rate:Read', '/rate-cards'),
     built('charge-codes', 'rate:Read', '/charge-codes'),
   ]),
-  group('orders', [later('orders', 'com:Read', 'V2.181'), later('shipments', 'ful:Read', 'V2.181')]),
+  group('orders', [built('quotes', 'rate:Read', '/quotes'), built('orders', 'com:Read', '/orders'), built('shipments', 'ful:Read', '/shipments')]),
   group('air', [
     later('air-consolidations', 'phy:Read', 'V2.182'),
     later('air-bookings', 'book:Read', 'V2.182'),
