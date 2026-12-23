@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,13 +20,39 @@ type fakeCredit struct {
 	items    map[string][]finapi.DebtorInvoice
 	holds    []finapi.PlaceCreditHold
 	who      []string
+	// the settings in force by legal entity and item (V2.177); an item not given takes its default; settingsErr fails
+	// the read of a legal entity's settings
+	settings    map[string]map[string]string
+	settingsErr map[string]error
+	itemsRead   []string
 }
 
-func (f *fakeCredit) ListCreditExposure(_ context.Context, _ finapi.ListCreditExposure) ([]finapi.CreditAccount, error) {
-	return f.accounts, nil
+func (f *fakeCredit) ListCreditExposure(_ context.Context, q finapi.ListCreditExposure) ([]finapi.CreditAccount, error) {
+	var out []finapi.CreditAccount
+	for _, a := range f.accounts {
+		if a.LegalEntityID == q.LegalEntityID {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 func (f *fakeCredit) ListOpenDebtorItems(_ context.Context, q finapi.ListOpenDebtorItems) ([]finapi.DebtorInvoice, error) {
+	f.itemsRead = append(f.itemsRead, q.DebtorPartyID)
 	return f.items[q.DebtorPartyID], nil
+}
+func (f *fakeCredit) GetFinSettings(_ context.Context, q finapi.GetFinSettings) (finapi.FinSettings, error) {
+	if err := f.settingsErr[q.ScopeID]; err != nil {
+		return finapi.FinSettings{}, err
+	}
+	out := finapi.FinSettings{TenantID: q.TenantID, ScopeKind: q.ScopeKind, ScopeID: q.ScopeID}
+	for key, def := range map[string]string{finapi.SettingAutoHoldOverLimit: finapi.AutoHold, finapi.SettingAutoHoldOverdue: finapi.AfterThirty} {
+		v, set := f.settings[q.ScopeID][key]
+		if !set {
+			v = def
+		}
+		out.Items = append(out.Items, finapi.FinSetting{Key: key, Value: v, Default: !set})
+	}
+	return out, nil
 }
 func (f *fakeCredit) PlaceCreditHold(ctx context.Context, cmd finapi.PlaceCreditHold) (finapi.Receipt, error) {
 	f.holds = append(f.holds, cmd)
@@ -70,7 +97,7 @@ func TestTheWorkerHoldsCreditOverItsLimitOrOverdue(t *testing.T) {
 		over.CommandID != "credit:auto-hold:LE:over:3" || !strings.Contains(over.Reason, "automatic, by the worker: the exposure CNY 12345.67 is over the limit CNY 10000.00") {
 		t.Fatalf("over the limit: %+v", over)
 	}
-	if late.DebtorPartyID != "late" || late.Code != finapi.HoldOverdue || !strings.Contains(late.Reason, "debit note INV-0001 was due 2026-11-01, 52 days ago (more than 30)") {
+	if late.DebtorPartyID != "late" || late.Code != finapi.HoldOverdue || !strings.Contains(late.Reason, "debit note INV-0001 was due 2026-11-01, 52 days ago (more than 30, setting fin.F11 AFTER_30_DAYS)") {
 		t.Fatalf("overdue: %+v", late)
 	}
 	if !strings.Contains(f.who[0], "fin:"+finapi.ActionPlaceCreditHold) {
@@ -153,5 +180,92 @@ func TestTheWorkerRespectsAPersonsRelease(t *testing.T) {
 		if got := moneyText(m); got != want {
 			t.Errorf("%+v: %q, want %q", m, got, want)
 		}
+	}
+}
+
+type entities []string
+
+func (e entities) ListLegalEntities(context.Context, orgapi.ListLegalEntities) ([]orgapi.LegalEntityRef, error) {
+	var out []orgapi.LegalEntityRef
+	for _, id := range e {
+		out = append(out, orgapi.LegalEntityRef{LegalEntityID: id})
+	}
+	return out, nil
+}
+
+// 验收标准_阶段10 七 (V2.177): the worker follows the settings in force for each account's legal entity: fin.F10
+// DO_NOT_HOLD leaves a debtor over its limit, fin.F11 names the days (or DO_NOT_HOLD, and the open items are then not
+// read), the reason names the setting; a legal entity whose settings cannot be read is left until the next check.
+func TestTheWorkerFollowsTheLegalEntitysCreditSettings(t *testing.T) {
+	cny := func(minor int64) kernel.Money { return kernel.Money{Currency: "CNY", Minor: minor} }
+	terms := []finapi.CreditTerms{{Limit: cny(10_000_00)}}
+	account := func(le, debtor string, over bool) finapi.CreditAccount {
+		return finapi.CreditAccount{LegalEntityID: le, DebtorPartyID: debtor, Revision: 1, Status: finapi.CreditOK, Terms: terms, Exposure: cny(20_000_00), OverLimit: over}
+	}
+	f := &fakeCredit{accounts: []finapi.CreditAccount{
+		account("NO-LIMIT-RULE", "over-a", true),    // F10 DO_NOT_HOLD: left
+		account("NO-LIMIT-RULE", "late-a", false),   // its 31 days late note still holds it (F11 default, 30 days)
+		account("FIFTEEN", "late-b", false),         // F11 AFTER_15_DAYS: 16 days late, held
+		account("FIFTEEN", "late-c", false),         // 15 days late exactly: left
+		account("NO-OVERDUE-RULE", "late-d", false), // F11 DO_NOT_HOLD: left, its items not read
+		account("NO-OVERDUE-RULE", "over-d", true),  // F10 default: held over the limit
+		account("UNREADABLE", "over-e", true),       // the settings cannot be read: left
+	}, items: map[string][]finapi.DebtorInvoice{
+		"late-a": {{InvoiceID: "DN-A", Number: "INV-A", DueDate: "2026-11-22", Open: cny(10_00)}},
+		"late-b": {{InvoiceID: "DN-B", Number: "INV-B", DueDate: "2026-12-07", Open: cny(10_00)}},
+		"late-c": {{InvoiceID: "DN-C", Number: "INV-C", DueDate: "2026-12-08", Open: cny(10_00)}},
+		"late-d": {{InvoiceID: "DN-D", Number: "INV-D", DueDate: "2026-09-01", Open: cny(10_00)}},
+	}, settings: map[string]map[string]string{
+		"NO-LIMIT-RULE":   {finapi.SettingAutoHoldOverLimit: finapi.AutoDoNotHold},
+		"FIFTEEN":         {finapi.SettingAutoHoldOverdue: finapi.AfterFifteen},
+		"NO-OVERDUE-RULE": {finapi.SettingAutoHoldOverdue: finapi.AutoDoNotHold},
+	}, settingsErr: map[string]error{"UNREADABLE": context.DeadlineExceeded}}
+	now := time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC) // 23 December in China
+	w := &CaseWorker{now: func() time.Time { return now }, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), credit: f,
+		entities: entities{"NO-LIMIT-RULE", "FIFTEEN", "NO-OVERDUE-RULE", "UNREADABLE"}}
+	w.holdCredit(context.Background(), "T")
+	held := map[string]string{}
+	for _, h := range f.holds {
+		held[h.DebtorPartyID] = h.Code + " " + h.Reason
+	}
+	want := map[string]string{
+		"late-a": finapi.HoldOverdue + " automatic, by the worker: debit note INV-A was due 2026-11-22, 31 days ago (more than 30, setting fin.F11 AFTER_30_DAYS)",
+		"late-b": finapi.HoldOverdue + " automatic, by the worker: debit note INV-B was due 2026-12-07, 16 days ago (more than 15, setting fin.F11 AFTER_15_DAYS)",
+		"over-d": finapi.HoldOverLimit + " automatic, by the worker: the exposure CNY 20000.00 is over the limit CNY 10000.00 (setting fin.F10 HOLD)",
+	}
+	if len(held) != len(want) {
+		t.Fatalf("held: %v", held)
+	}
+	for debtor, w := range want {
+		if !strings.HasPrefix(held[debtor], w) {
+			t.Errorf("%s: %q, want %q…", debtor, held[debtor], w)
+		}
+	}
+	for _, d := range f.itemsRead {
+		if d == "late-d" || d == "over-d" {
+			t.Errorf("the open items of %s were read under fin.F11 DO_NOT_HOLD", d)
+		}
+	}
+	// a release under a shorter setting: the notes past 15 days at the release are left, a later one holds
+	released := time.Date(2026, 12, 20, 2, 0, 0, 0, time.UTC)
+	f2 := &fakeCredit{accounts: []finapi.CreditAccount{{LegalEntityID: "FIFTEEN", DebtorPartyID: "late-f", Revision: 2, Status: finapi.CreditOK, Terms: terms,
+		Holds: []finapi.CreditHold{{HoldNo: 1, Code: finapi.HoldOverdue, PlacedBy: WorkerActor, ReleasedBy: "mia", ReleasedAt: released}}}},
+		items: map[string][]finapi.DebtorInvoice{"late-f": {
+			{InvoiceID: "DN-F1", Number: "INV-F1", DueDate: "2026-12-01", Open: cny(10_00)}, // 19 days at the release: left
+			{InvoiceID: "DN-F2", Number: "INV-F2", DueDate: "2026-12-06", Open: cny(10_00)}, // 14 days at the release, 17 now: held
+		}},
+		settings: map[string]map[string]string{"FIFTEEN": {finapi.SettingAutoHoldOverdue: finapi.AfterFifteen}}}
+	w2 := &CaseWorker{now: func() time.Time { return now }, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), credit: f2, entities: entities{"FIFTEEN"}}
+	w2.holdCredit(context.Background(), "T")
+	if len(f2.holds) != 1 || !strings.Contains(f2.holds[0].Reason, "debit note INV-F2") {
+		t.Fatalf("after a release under 15 days: %+v", f2.holds)
+	}
+	for _, v := range []string{finapi.AfterSevenDays, finapi.AfterFifteen, finapi.AfterThirty, finapi.AfterFortyFive, finapi.AfterSixty, finapi.AfterNinety} {
+		if d, ok := finapi.OverdueDays(v); !ok || !strings.HasPrefix(v, "AFTER_"+strconv.Itoa(d)+"_") {
+			t.Errorf("%s: %d days, %v", v, d, ok)
+		}
+	}
+	if _, ok := finapi.OverdueDays(finapi.AutoDoNotHold); ok {
+		t.Error("DO_NOT_HOLD has days")
 	}
 }

@@ -92,7 +92,7 @@ func TestSettingsProfilesAreCopiesAndOverridesReplaceTheirItem(t *testing.T) {
 	}
 	p, _ := SettingsProfile("STRICT")
 	got := profileEntries(p, ModuleFIN, []onboardingEntry{{ScopeKind: "TENANT", Key: "fin.F7", Value: "DOES_NOT_BLOCK"}, {ScopeKind: "LEGAL_ENTITY", ScopeID: "LE", Key: "fin.F7", Value: "BLOCKS"}})
-	if len(got) != 9 { // eight items of FIN, the legal entity's override added
+	if len(got) != 11 { // ten items of FIN, the legal entity's override added
 		t.Fatalf("%d entries", len(got))
 	}
 	for _, e := range got {

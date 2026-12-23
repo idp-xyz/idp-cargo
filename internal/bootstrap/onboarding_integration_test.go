@@ -316,7 +316,7 @@ func TestAnOnboardingAppliesItsProfileInEachModule(t *testing.T) {
 		t.Fatalf("SEA's S1: %s, version %d", v, version)
 	}
 	c, ok := d.finChange("onb-ob-1-fin")
-	if !ok || c.ProposedBy != "ann" || c.AutoApproved || c.ApprovedBy != "olga" || c.Version != 1 || c.Loosening || c.HeldForOnboarding != "ob-1" || !strings.Contains(c.Reason, "ob-1") || len(c.Entries) != 8 {
+	if !ok || c.ProposedBy != "ann" || c.AutoApproved || c.ApprovedBy != "olga" || c.Version != 1 || c.Loosening || c.HeldForOnboarding != "ob-1" || !strings.Contains(c.Reason, "ob-1") || len(c.Entries) != 10 {
 		t.Fatalf("FIN's change set: %+v", c)
 	}
 	o := got.Onboarding

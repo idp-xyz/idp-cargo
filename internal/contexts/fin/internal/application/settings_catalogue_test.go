@@ -29,6 +29,9 @@ func TestFinSettingsCatalogue(t *testing.T) {
 		{"fin.F7", "DOES_NOT_BLOCK", []string{"BLOCKS", "DOES_NOT_BLOCK"}},
 		{"fin.F8", "REJECT_WITH_DEFAULT", []string{"REJECT_WITH_DEFAULT", "DEFAULT_TO_REMAINING"}},
 		{"fin.F9", "KEEP_AMOUNT", []string{"RECONFIRM", "KEEP_RATIO", "KEEP_AMOUNT"}},
+		// the automatic credit hold (V2.177)
+		{"fin.F10", "HOLD", []string{"HOLD", "DO_NOT_HOLD"}},
+		{"fin.F11", "AFTER_30_DAYS", []string{"AFTER_7_DAYS", "AFTER_15_DAYS", "AFTER_30_DAYS", "AFTER_45_DAYS", "AFTER_60_DAYS", "AFTER_90_DAYS", "DO_NOT_HOLD"}},
 	}
 	if len(cat.Items) != len(want) {
 		t.Fatalf("%d items, want %d (F5 and S1 are not in this catalogue)", len(cat.Items), len(want))

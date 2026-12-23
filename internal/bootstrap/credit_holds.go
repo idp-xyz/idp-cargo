@@ -18,19 +18,47 @@ import (
 
 // The automatic credit hold (V2.176; 验收标准_阶段10_收尾余项.md 四之三 1): at each check the worker holds, for each of a
 // tenant's credit accounts not on hold, the debtor's credit when its exposure is over its limit (OVER_LIMIT) or one of its
-// open debit notes is more than autoHoldOverdueDays past due in China time (OVERDUE), the reason saying what it saw and
-// that the hold is the worker's. A hold is released by a person only, as before (OD-8 A), and the worker respects the
+// open debit notes is past due by more than the days the legal entity's settings name, in China time (OVERDUE), the
+// reason saying what it saw, under which setting, and that the hold is the worker's. Since V2.177 (七) the two rules are
+// FIN's settings fin.F10 and fin.F11, in force for the legal entity of the account (its own value, else the company's,
+// else the default: HOLD, and 30 days); DO_NOT_HOLD turns a rule off. A legal entity whose settings cannot be read is
+// left until the next check. A hold is released by a person only, as before (OD-8 A), and the worker respects the
 // release of a hold until its own cause changes (the review's M1, its recheck's R1): a person's release of an OVER_LIMIT
-// hold stands until the limit is set after that hold was placed; of an OVERDUE hold, for the notes past their 30 days
-// when it was released; a MANUAL hold's release exempts neither rule. It checks a tenant at most once in its cadence (an
+// hold stands until the limit is set after that hold was placed; of an OVERDUE hold, for the notes already past the
+// days in force when it was released; a MANUAL hold's release exempts neither rule. It checks a tenant at most once in its cadence (an
 // hour by default; the review's M2: FIN's exposure reads every billed job), counting a tenant checked once FIN lists an
 // account of it (one with credit terms or not). The worker's principal holds fin:PlaceCreditHold, nothing more of FIN's commands.
 
-// autoHoldOverdueDays is how many days past due an open debit note holds its debtor's credit. A fixed figure, not a FIN
-// setting (FIN's settings are an approved catalogue whose values the database lists; 四之三 records the choice): the
-// accountant confirms it (the external confirmations list). Source: CargoWise's credit control stops credit on overdue
-// debts; the figure is Cargo's, not checked against it.
-const autoHoldOverdueDays = 30
+// creditPolicy is what a legal entity's settings say of the automatic hold (V2.177): whether over the limit holds, and
+// after how many days past due a note holds (overdueDays 0: never). The values are written into the reasons.
+type creditPolicy struct {
+	overLimit    bool
+	overdueDays  int
+	overLimitSet string
+	overdueSet   string
+}
+
+// creditPolicyOf answers the policy of a legal entity from FIN's settings in force for it.
+func (w *CaseWorker) creditPolicyOf(ctx context.Context, tenant, le string) (creditPolicy, error) {
+	in, err := w.credit.GetFinSettings(ctx, finapi.GetFinSettings{TenantID: tenant, ScopeKind: "LEGAL_ENTITY", ScopeID: le})
+	if err != nil {
+		return creditPolicy{}, err
+	}
+	p := creditPolicy{}
+	for _, it := range in.Items {
+		switch it.Key {
+		case finapi.SettingAutoHoldOverLimit:
+			p.overLimitSet, p.overLimit = it.Value, it.Value == finapi.AutoHold
+		case finapi.SettingAutoHoldOverdue:
+			p.overdueSet = it.Value
+			p.overdueDays, _ = finapi.OverdueDays(it.Value)
+		}
+	}
+	if p.overLimitSet == "" || p.overdueSet == "" {
+		return creditPolicy{}, fmt.Errorf("FIN's settings for legal entity %s do not answer %s and %s", le, finapi.SettingAutoHoldOverLimit, finapi.SettingAutoHoldOverdue)
+	}
+	return p, nil
+}
 
 // DefaultCreditCheckEvery is how often the worker checks a tenant's credit unless WithCreditCheckEvery sets another
 // cadence (the review's M2; the trial checks every 30 seconds).
@@ -52,6 +80,7 @@ type workerCredit interface {
 	ListCreditExposure(ctx context.Context, q finapi.ListCreditExposure) ([]finapi.CreditAccount, error)
 	ListOpenDebtorItems(ctx context.Context, q finapi.ListOpenDebtorItems) ([]finapi.DebtorInvoice, error)
 	PlaceCreditHold(ctx context.Context, cmd finapi.PlaceCreditHold) (finapi.Receipt, error)
+	GetFinSettings(ctx context.Context, q finapi.GetFinSettings) (finapi.FinSettings, error) // the rules in force (V2.177)
 }
 
 // chinaTime is the business calendar's zone (FIN's dates are China's).
@@ -104,6 +133,7 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 		return
 	}
 	var accounts []finapi.CreditAccount
+	policies := map[string]creditPolicy{}
 	for _, le := range entities {
 		some, err := w.credit.ListCreditExposure(actor, finapi.ListCreditExposure{TenantID: tenant, LegalEntityID: le.LegalEntityID})
 		if err != nil {
@@ -111,6 +141,15 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 			continue
 		}
 		accounts = append(accounts, some...)
+		if len(some) == 0 {
+			continue
+		}
+		p, err := w.creditPolicyOf(actor, tenant, le.LegalEntityID)
+		if err != nil { // its accounts are left until the next check
+			w.logger.Error("credit: the settings were not read", "tenant", tenant, "legal_entity", le.LegalEntityID, "error", err)
+			continue
+		}
+		policies[le.LegalEntityID] = p
 	}
 	if len(accounts) > 0 { // a tenant without an account is looked at again at the next sweep (the recheck's R2)
 		w.creditMu.Lock()
@@ -122,32 +161,37 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 	}
 	today := w.now().In(chinaTime).Format(time.DateOnly)
 	for _, a := range accounts {
-		if a.Status == finapi.CreditOnHold || len(a.Terms) == 0 {
+		policy, known := policies[a.LegalEntityID]
+		if !known || a.Status == finapi.CreditOnHold || len(a.Terms) == 0 {
 			continue
 		}
 		terms := a.Terms[len(a.Terms)-1]
 		// each rule respects the release of a hold that named it (the recheck's R1)
 		overLimitRelease, overdueRelease := releasedByPerson(a.Holds, finapi.HoldOverLimit), releasedByPerson(a.Holds, finapi.HoldOverdue)
-		overLimit := a.OverLimit && (overLimitRelease == nil || terms.SetAt.After(overLimitRelease.PlacedAt))
-		items, err := w.credit.ListOpenDebtorItems(actor, finapi.ListOpenDebtorItems{TenantID: tenant, LegalEntityID: a.LegalEntityID, DebtorPartyID: a.DebtorPartyID})
-		if err != nil { // the over-limit rule does not wait on the open items (the second recheck's nit 2)
-			w.logger.Error("credit: the open items were not read", "tenant", tenant, "debtor", a.DebtorPartyID, "error", err)
-			items = nil
+		overLimit := policy.overLimit && a.OverLimit && (overLimitRelease == nil || terms.SetAt.After(overLimitRelease.PlacedAt))
+		var items []finapi.DebtorInvoice
+		if policy.overdueDays > 0 { // fin.F11 DO_NOT_HOLD: the open items are not read
+			items, err = w.credit.ListOpenDebtorItems(actor, finapi.ListOpenDebtorItems{TenantID: tenant, LegalEntityID: a.LegalEntityID, DebtorPartyID: a.DebtorPartyID})
+			if err != nil { // the over-limit rule does not wait on the open items (the second recheck's nit 2)
+				w.logger.Error("credit: the open items were not read", "tenant", tenant, "debtor", a.DebtorPartyID, "error", err)
+				items = nil
+			}
 		}
 		since := ""
 		if overdueRelease != nil {
 			since = overdueRelease.ReleasedAt.In(chinaTime).Format(time.DateOnly)
 		}
-		d, n, late := overdue(items, today, since)
+		d, n, late := overdue(items, today, since, policy.overdueDays)
 		lateText := ""
 		if late {
-			lateText = fmt.Sprintf("debit note %s was due %s, %d days ago (more than %d)", n, d.DueDate, daysBetween(d.DueDate, today), autoHoldOverdueDays)
+			lateText = fmt.Sprintf("debit note %s was due %s, %d days ago (more than %d, setting %s %s)", n, d.DueDate, daysBetween(d.DueDate, today),
+				policy.overdueDays, finapi.SettingAutoHoldOverdue, policy.overdueSet)
 		}
 		code, reason := "", ""
 		switch {
 		case overLimit:
-			code, reason = finapi.HoldOverLimit, fmt.Sprintf("automatic, by the worker: the exposure %s is over the limit %s", moneyText(a.Exposure),
-				moneyText(terms.Limit))
+			code, reason = finapi.HoldOverLimit, fmt.Sprintf("automatic, by the worker: the exposure %s is over the limit %s (setting %s %s)",
+				moneyText(a.Exposure), moneyText(terms.Limit), finapi.SettingAutoHoldOverLimit, policy.overLimitSet)
 			if late {
 				reason += "; and " + lateText
 			}
@@ -181,16 +225,16 @@ func releasedByPerson(holds []finapi.CreditHold, code string) *finapi.CreditHold
 	return last
 }
 
-// overdue answers the oldest open debit note more than autoHoldOverdueDays past due on the date today; with a release
-// date (since), only a note whose 30 days passed after it (a person released the hold of the notes overdue then).
-func overdue(items []finapi.DebtorInvoice, today, since string) (finapi.DebtorInvoice, string, bool) {
+// overdue answers the oldest open debit note more than days past due on the date today (days 0: none); with a release
+// date (since), only a note whose days passed after it (a person released the hold of the notes overdue then).
+func overdue(items []finapi.DebtorInvoice, today, since string, days int) (finapi.DebtorInvoice, string, bool) {
 	var oldest finapi.DebtorInvoice
 	found := false
 	for _, d := range items {
-		if d.DueDate == "" || d.Open.Minor <= 0 || daysBetween(d.DueDate, today) <= autoHoldOverdueDays {
+		if days <= 0 || d.DueDate == "" || d.Open.Minor <= 0 || daysBetween(d.DueDate, today) <= days {
 			continue
 		}
-		if since != "" && daysBetween(d.DueDate, since) > autoHoldOverdueDays { // overdue already at the release
+		if since != "" && daysBetween(d.DueDate, since) > days { // overdue already at the release
 			continue
 		}
 		if !found || d.DueDate < oldest.DueDate {

@@ -11,7 +11,8 @@ const (
 )
 
 // Items are the factors of the space, in the order of the catalogues; a test checks that they are the catalogues' items and
-// values (internal/bootstrap).
+// values (internal/bootstrap), except FIN's F10 and F11 (V2.177): the worker's automatic credit hold reads them, and no
+// rule these combinations exercise does.
 var Items = []Factor{
 	{"fin.F1", []string{"NOT_ALLOWED", "UNRESTRICTED", ThresholdLevelLow, ThresholdLevelHigh}},
 	{"fin.F2", []string{"SUBMITTER_AND_PREVIEWER", "SUBMITTER_ONLY"}},

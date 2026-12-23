@@ -251,4 +251,25 @@ func (w *Walk) creditHold() {
 	w.post(manager, debtor("party-h01")+"/credit-holds/release", "GET "+debtor("party-h01")+"/credit", M{"reason": "limit raised after review", "occurred_at": now()})
 	w.settled(func() bool { return false }) // a full check
 	w.check("十 四之三 1：额度调高、解冻以后，后台程序不再冻结", dig(w.get(fin, debtor("party-h01")+"/credit"), "status") == "OK", "")
+
+	// V2.177 (七): the rules are the company's settings fin.F10 and fin.F11
+	consultant, admin := w.as("cora", "consultant"), w.as("ada", "admin")
+	w.say("公司决定不按超额度自动冻结：顾问提议把 fin.F10 改成 DO_NOT_HOLD（放宽，要另一人批准），提议人批不了，管理员批准")
+	proposed := w.post(consultant, "/v1/fin/settings-changes", "", M{"change_id": "CREDIT-NO-LIMIT-HOLD", "reason": "the company holds over-limit accounts by hand",
+		"entries": []M{{"scope_kind": "TENANT", "key": "fin.F10", "value": "DO_NOT_HOLD"}}})
+	own := w.send(consultant, "/v1/fin/settings-changes/CREDIT-NO-LIMIT-HOLD/approve", "", w.key(), M{})
+	approved := w.post(admin, "/v1/fin/settings-changes/CREDIT-NO-LIMIT-HOLD/approve", "", M{})
+	inForce := map[string]any{}
+	for _, it := range items(w.get(fin, "/v1/fin/settings?scope_kind=LEGAL_ENTITY&scope_id=LE"), "items") {
+		inForce[fmt.Sprint(dig(it, "key"))] = dig(it, "value")
+	}
+	w.check("十 七：放宽的设置等另一人批准；批准后法人 LE 的 fin.F10 是 DO_NOT_HOLD，fin.F11 仍是默认的 30 天", number(proposed, "version") == 0 &&
+		own.status == 403 && number(approved, "version") > 0 && inForce["fin.F10"] == "DO_NOT_HOLD" && inForce["fin.F11"] == "AFTER_30_DAYS",
+		"%v, %d, %v, %v", proposed, own.status, approved, inForce)
+	w.say("把 party-h02 的额度降到 1 元（敞口超过额度）；后台程序按设置不再冻结")
+	w.post(fin, debtor("party-h02")+"/credit-terms", "GET "+debtor("party-h02")+"/credit", M{"limit": jcny(100), "payment_days": 30,
+		"payment_basis": "INVOICE_DATE", "occurred_at": now()})
+	w.settled(func() bool { return false }) // a full check
+	h02 := w.get(fin, debtor("party-h02")+"/credit")
+	w.check("十 七：fin.F10 = DO_NOT_HOLD 时，超额度的客户不被自动冻结", dig(h02, "status") == "OK" && dig(h02, "over_limit") == true, "%v", h02)
 }

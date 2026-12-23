@@ -393,7 +393,7 @@ func TestTheCatalogueListsTheFinancePolicyOnPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cat.Items) != 8 || len(cat.Reference) != 4 {
+	if len(cat.Items) != 10 || len(cat.Reference) != 4 {
 		t.Fatalf("the catalogue: %d items, %d reference items", len(cat.Items), len(cat.Reference))
 	}
 	approval := map[string]bool{"fin.E1": true, "fin.E2": false, "fin.E3": false, "fin.E4": false}
