@@ -409,7 +409,8 @@ func (s ConsolidationStore) FormerHouses(ctx context.Context, tenant phy.TenantI
 	return out, rows.Err()
 }
 
-// ListOpen lists OPEN consolidations by planned departure, with their number of live houses.
+// ListOpen lists OPEN consolidations (and CLOSED ones with f.AndClosed, V2.176) by planned departure, with their number of
+// live houses.
 func (s ConsolidationStore) ListOpen(ctx context.Context, tenant phy.TenantID, f app.ListFilter) ([]app.Summary, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
@@ -419,11 +420,11 @@ func (s ConsolidationStore) ListOpen(ctx context.Context, tenant phy.TenantID, f
         (SELECT count(*) FROM cargo_phy.membership_entry e WHERE e.tenant_id=c.tenant_id AND e.consolidation_id=c.consolidation_id AND e.ended_at IS NULL)
       FROM cargo_phy.consolidation c JOIN cargo_phy.consolidation_version v
         ON v.tenant_id=c.tenant_id AND v.consolidation_id=c.consolidation_id AND v.version_no=c.current_version
-      WHERE c.tenant_id=$1 AND c.state='OPEN' AND ($2='' OR c.transport_mode=$2) AND ($3='' OR v.origin_code=$3)
+      WHERE c.tenant_id=$1 AND (c.state='OPEN' OR $9 AND c.state='CLOSED') AND ($2='' OR c.transport_mode=$2) AND ($3='' OR v.origin_code=$3)
         AND ($4='' OR v.destination_code=$4) AND ($5='' OR c.operating_legal_entity_id=$5)
         AND ($6::timestamptz IS NULL OR v.planned_departure >= $6) AND ($7::timestamptz IS NULL OR v.planned_departure < $7)
       ORDER BY v.planned_departure, c.consolidation_id LIMIT $8`,
-		string(tenant), string(f.Mode), f.Origin.Code, f.Destination.Code, f.Operator, orNull(f.DepartureFrom), orNull(f.DepartureUntil), f.Limit)
+		string(tenant), string(f.Mode), f.Origin.Code, f.Destination.Code, f.Operator, orNull(f.DepartureFrom), orNull(f.DepartureUntil), f.Limit, f.AndClosed)
 	if err != nil {
 		return nil, err
 	}

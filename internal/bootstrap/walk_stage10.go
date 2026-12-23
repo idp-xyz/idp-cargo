@@ -19,6 +19,7 @@ var Stage10 = []Stage4Walk{
 	{"personal-data", (*Walk).personalData},
 	{"booking-reply", (*Walk).bookingReply},
 	{"dangerous-goods", (*Walk).dangerousGoods}, // V2.175
+	{"credit-hold", (*Walk).creditHold},         // V2.176: the worker serves the walk's tenant
 }
 
 // orgOf writes the forwarder's company and parties with their roles, without the address books (the stage 10 walks).
@@ -221,4 +222,33 @@ func (w *Walk) dangerousGoods() {
 	w.post(ops, x+"/build-up/complete", "GET "+x, complete)
 	built := w.get(ops, x)
 	w.check("十 四之二 2：分开以后完成打板，板上只有 HU1（货重 400 千克）", number(built, "build_up", "completions", 0, "cargo_kg") == 400, "%v", built["build_up"])
+}
+
+// creditHold: a customer whose open jobs' revenue is over its credit limit is held by the worker at its next check
+// (四之三 1), its reason saying what the worker saw; another within its limit is not. Once the limit is raised, the
+// finance manager releases the hold, and the next check leaves it released.
+func (w *Walk) creditHold() {
+	w.twoBoxes(nil)
+	fin, manager := w.as("finn", "finance"), w.as("mia", "finance-manager")
+	debtor := func(party string) string { return "/v1/fin/legal-entities/LE/debtors/" + party }
+	w.say("给两个客户开信用账户：party-h01 额度 1 元（它的未结收入远超额度），party-h02 额度 100 万元")
+	w.post(fin, debtor("party-h01")+"/credit-terms", `"0"`, M{"limit": jcny(100), "payment_days": 30, "payment_basis": "INVOICE_DATE", "occurred_at": w.hours(21)})
+	w.post(fin, debtor("party-h02")+"/credit-terms", `"0"`, M{"limit": jcny(100_000_000), "payment_days": 30, "payment_basis": "INVOICE_DATE", "occurred_at": w.hours(21)})
+
+	w.say("后台程序检查：超额度的自动冻结，写明敞口和额度；额度内的不动")
+	held := w.settled(func() bool { return dig(w.get(fin, debtor("party-h01")+"/credit"), "status") == "ON_HOLD" })
+	account := w.get(fin, debtor("party-h01")+"/credit")
+	holds := items(account, "holds")
+	w.check("十 四之三 1：超额度的客户被后台程序自动冻结，理由写明敞口和额度", held && len(holds) == 1 && dig(holds[0], "code") == "OVER_LIMIT" &&
+		strings.Contains(fmt.Sprint(dig(holds[0], "reason")), "automatic, by the worker: the exposure CNY") &&
+		strings.Contains(fmt.Sprint(dig(holds[0], "reason")), "over the limit CNY 1.00"), "%v", account)
+	w.check("十 四之三 1：额度内的客户不冻结", dig(w.get(fin, debtor("party-h02")+"/credit"), "status") == "OK", "")
+
+	w.say("财务把额度调到 100 万元，财务经理解冻；下一轮检查不再冻结")
+	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) } // after the worker's hold, dated at its clock
+	w.post(fin, debtor("party-h01")+"/credit-terms", "GET "+debtor("party-h01")+"/credit", M{"limit": jcny(100_000_000), "payment_days": 30,
+		"payment_basis": "INVOICE_DATE", "occurred_at": now()})
+	w.post(manager, debtor("party-h01")+"/credit-holds/release", "GET "+debtor("party-h01")+"/credit", M{"reason": "limit raised after review", "occurred_at": now()})
+	w.settled(func() bool { return false }) // a full check
+	w.check("十 四之三 1：额度调高、解冻以后，后台程序不再冻结", dig(w.get(fin, debtor("party-h01")+"/credit"), "status") == "OK", "")
 }

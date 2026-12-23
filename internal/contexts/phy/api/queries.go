@@ -235,7 +235,8 @@ type GetConsolMembership struct {
 
 // ListOpenConsolidations asks for OPEN consolidations for the attach screen, by planned departure. Empty
 // filters match everything; DepartureFrom and DepartureUntil bound the planned departure as [from, until).
-// Limit is 1 to 200; zero means 50.
+// Limit is 1 to 200; zero means 50. AndClosed lists the CLOSED ones too: every consolidation neither reconciled nor
+// cancelled (V2.176: the worker enrolls them in its scheduled checks).
 type ListOpenConsolidations struct {
 	TenantID               string
 	Mode                   string
@@ -245,6 +246,7 @@ type ListOpenConsolidations struct {
 	DepartureFrom          time.Time
 	DepartureUntil         time.Time
 	Limit                  int
+	AndClosed              bool
 }
 
 // ConsolidationSummary is a row of ListOpenConsolidations.

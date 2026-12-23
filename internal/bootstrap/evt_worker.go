@@ -83,6 +83,10 @@ type CaseWorker struct {
 	einvoice EInvoiceProvider
 	// V2.164: FIN as a creditor invoice's events name the subjects whose cost dispute cases they bear on
 	fin caseWorkerFIN
+	// V2.176: FIN's credit for the automatic hold; PHY's consolidations for the enrollment of those in transit
+	credit   workerCredit
+	entities workerEntities
+	live     workerConsolidations
 }
 
 type screener interface {
@@ -145,8 +149,9 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 	w := &CaseWorker{cases: c.cases, evt: c.evt, book: c.book, now: time.Now, logger: cmp.Or(logger, slog.Default()), tenants: tenants, manifests: c.cus,
 		releases: c.doc, screens: c.cus, inbox: InboxStore{DB: db}, transfers: c.org, dispatches: c.doc,
 		purge: &purgeSources{com: c.com, org: c.org, sea: c.sea, doc: c.doc, log: PurgeLog{DB: db}, reads: ReadLog{DB: db}, requests: &PersonalData{DB: db}}, recognitions: c.fin,
-		postings: c.fin, // V2.163; the ERP is WithERP's (十三之二 3)
-		fin:      c.fin} // V2.164
+		postings: c.fin,                               // V2.163; the ERP is WithERP's (十三之二 3)
+		fin:      c.fin,                               // V2.164
+		credit:   c.fin, entities: c.org, live: c.phy} // V2.176
 	// the subscriptions (V2.158): a context follows another's events
 	now := func() time.Time { return w.now() } // the worker's clock as it is set
 	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, now), subscribeHouseFacts(c.ful, c.air, c.sea, now), subscribeDraftRefresh(c.air, c.sea, c.doc, now),
@@ -192,6 +197,7 @@ func (w *CaseWorker) as(ctx context.Context, tenant string) context.Context {
 			"doc:" + docapi.ActionReviewCargoReleases, "cus:" + cusapi.ActionScreenSubjects,
 			// the subscriptions (V2.158)
 			"ful:Read", "phy:Read", "air:Read", "sea:Read", "doc:Read", "phy:" + phyapi.ActionRefreshHouseIntent,
+			"fin:Read", "fin:" + finapi.ActionPlaceCreditHold, // the automatic credit hold (V2.176)
 			"air:" + airapi.ActionRefreshHouseWaybillFacts, "sea:" + seaapi.ActionRefreshHouseBillFacts, "doc:" + docapi.ActionRefreshDocumentDraft,
 			"org:" + orgapi.ActionRecordContactTransferOutcome, // V2.159: by name only
 			"fin:" + finapi.ActionRecordRevenueRecognition,     // V2.162: by name only
@@ -589,6 +595,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 		w.purgePersonalData(ctx, tenant)  // V2.160, 八
 		w.recognizeRevenue(ctx, tenant)   // V2.162, 十 1
 		w.sendPostings(ctx, tenant)       // V2.163, 十一 4
+		w.holdCredit(ctx, tenant)         // V2.176, 阶段10 四之三 1
 		subjects, err := w.evt.ListWatchedSubjects(ctx, evtapi.ListWatchedSubjects{TenantID: tenant})
 		if err != nil {
 			failed = cmp.Or(failed, err)
