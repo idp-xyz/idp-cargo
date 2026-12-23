@@ -315,6 +315,8 @@ function ShipmentCommands({ shipment, revision, dialog, close, done }: { shipmen
   const [volume, setVolume] = useState(part ? qtyText(part.volume as Qty | undefined) : '');
   const [orderId, setOrderId] = useState('');
   const [chosen, setChosen] = useState('');
+  // the orders the shipment plans, as the dialog opened: a cancellation leaves the shipment without parts
+  const [partOrders] = useState(() => (shipment.parts ?? []).map((p) => p.order_id ?? ''));
   const order = useQuery({
     queryKey: ['order', orderId.trim()],
     queryFn: ({ signal }) => getJSON<CustomerOrder>(`/v1/orders/${enc(orderId.trim())}`, signal),
@@ -371,6 +373,7 @@ function ShipmentCommands({ shipment, revision, dialog, close, done }: { shipmen
     return (
       <CommandDialog {...common} title={s.actions.cancel} path={`${base}/cancel`} body={() => reasonProblem(reason) ?? { reason: reason.trim() }}>
         <p>{s.cancelNote}</p>
+        <OrdersToRelease orders={partOrders} />
         <ReasonField value={reason} onChange={setReason} />
       </CommandDialog>
     );
@@ -390,6 +393,7 @@ function ShipmentCommands({ shipment, revision, dialog, close, done }: { shipmen
       <CommandDialog {...common} title={`${s.actions.release} ${dialog.release.obligation_id}`} path={`${base}/obligations/release`}
         body={() => ({ obligation_id: dialog.release.obligation_id, obligation_version: dialog.release.obligation_version })}>
         <p>{s.releaseNote}</p>
+        <OrdersToRelease orders={[dialog.release.order_id ?? '']} />
       </CommandDialog>
     );
   if (dialog === 'add') {
@@ -417,6 +421,22 @@ function ShipmentCommands({ shipment, revision, dialog, close, done }: { shipmen
     );
   }
   return null;
+}
+
+// FUL releasing a part, or cancelling, leaves COM's reservation to the order (V2.181's review, M1): where to release it
+function OrdersToRelease({ orders }: { orders: string[] }) {
+  const ids = Array.from(new Set(orders.filter(Boolean)));
+  return (
+    <p>
+      {s.ordersToRelease}
+      {ids.map((id, i) => (
+        <span key={id}>
+          {i > 0 && zhCN.sep}
+          <Link to="/orders/$id" params={{ id }} search={{ tab: 'fulfilment' } as Record<string, unknown>} className="text-idpxyz-accent underline">{id}</Link>
+        </span>
+      ))}
+    </p>
+  );
 }
 
 function DateTimeField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {

@@ -8,6 +8,7 @@ import { zhCN } from '../i18n/zh-CN';
 import { ProblemView } from './ProblemView';
 import { SelectField } from './Fields';
 import { currenciesQuery } from './Values';
+import { serverNow } from '../api/clock';
 
 // The business lists and their forms (验收标准_阶段11_界面.md 十二 4, 8): a page at a time from the API ({items, next},
 // after and limit), narrowed by filters kept in the address, the legal entity the title bar's by default; weights in kg
@@ -200,9 +201,29 @@ export function QtyView({ q }: { q?: Qty | null }) {
 
 // --- money: amounts typed in their currency's major unit ---
 
-export function useCurrencyDigits(): (currency: string) => number {
+/** A currency's minor digits from the reference data; undefined while it is not read or for a currency it does not
+ * list: a form never guesses them (V2.181's review, M4: 2 for JPY would record its amounts 100 times too large). */
+export function useCurrencyDigits(): (currency: string) => number | undefined {
   const q = useQuery(currenciesQuery);
-  return (currency: string) => q.data?.items?.find((c) => c.code === currency)?.minor_digits ?? 2;
+  return (currency: string) => q.data?.items?.find((c) => c.code === currency)?.minor_digits;
+}
+
+/** The reference data's currencies, as options. */
+export function useCurrencyOptions(): { value: string; label: string }[] {
+  const q = useQuery(currenciesQuery);
+  return (q.data?.items ?? []).map((c) => ({ value: c.code ?? '', label: c.code ?? '' }));
+}
+
+/** Today's date (YYYY-MM-DD) in China time on the server's clock. */
+export function today(offsetDays = 0): string {
+  return new Date(Date.parse(serverNow()) + offsetDays * 86_400_000 + 8 * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** The last day of a half-open validity ending at `until` (exclusive): the instant just before it. */
+export function lastDay(until?: string | null): string | undefined {
+  if (!until || until.startsWith('0001')) return undefined;
+  const t = Date.parse(until);
+  return Number.isNaN(t) ? until : new Date(t - 1).toISOString();
 }
 
 /** An amount typed as a decimal (at most `digits` decimals) in minor units; null when it is not one. */
@@ -218,10 +239,12 @@ export function majorText(minor: number, digits: number): string {
   return `${neg ? '-' : ''}${s.slice(0, -digits)}.${s.slice(-digits)}`;
 }
 
-/** {currency, minor} as people read it, by the currency's digits. */
+/** {currency, minor} as people read it, by the currency's digits (its minor units, so marked, while they are unknown). */
 export function MinorMoney({ m }: { m?: { currency?: string; minor?: number } | null }) {
   const digits = useCurrencyDigits();
   if (!m?.currency || m.minor === undefined || m.minor === null) return <span className="text-idpxyz-textMuted">{zhCN.values.unset}</span>;
-  const text = majorText(m.minor, digits(m.currency)).replace(/^(-?)(\d+)/, (_, s: string, i: string) => s + i.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
+  const d = digits(m.currency);
+  if (d === undefined) return <span className="tabular-nums whitespace-nowrap">{l.minorUnits(m.minor, m.currency)}</span>;
+  const text = majorText(m.minor, d).replace(/^(-?)(\d+)/, (_, s: string, i: string) => s + i.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
   return <span className="tabular-nums whitespace-nowrap">{text} {m.currency}</span>;
 }

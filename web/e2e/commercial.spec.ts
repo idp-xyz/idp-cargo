@@ -126,7 +126,7 @@ test('a rate card: made, a version drafted and filled, published by the supervis
   await submit(o1, false);
   await expect(o1.getByRole('heading', { name: '上海空运公司运价' })).toBeVisible();
   await o1.getByRole('button', { name: '起草版本' }).click();
-  await field(o1, '币种').fill('CNY');
+  await field(o1, '币种').selectOption('CNY');
   await field(o1, '来源').fill('2026 年 12 月运价表');
   await submit(o1);
   await closeDialog(o1);
@@ -336,13 +336,43 @@ test('a version conflict, and a cancellation that needs its reason', async ({ br
   await submit(o2);
   await closeDialog(o2);
   await expect(o2.getByRole('table', { name: '货物行' })).toContainText('包装材料');
-  // the shipment's cancellation asks why before it sends anything
-  await o1.goto('/shipments/SH-1');
+  // a second allocation, its shipment made, then cancelled: it asks why first; the order then releases the reservation
+  // (FUL leaves COM's to the order) and the allocation can be revoked (V2.181's review, M1)
+  await o1.goto('/orders/O-1?tab=fulfilment');
+  await o1.getByRole('button', { name: '分配', exact: true }).click();
+  await field(o1, '货物行').selectOption('2');
+  await field(o1, '分配号').fill('O-1-2');
+  await field(o1, '件数').fill('2');
+  await field(o1, '毛重（公斤）').fill('40');
+  await submit(o1);
+  await closeDialog(o1);
+  const row = (id: string) => o1.getByRole('table', { name: '履约分配' }).getByRole('row').filter({ hasText: id });
+  await row('O-1-2').getByRole('button', { name: '预留给货票' }).click();
+  await field(o1, '货票号').fill('SH-2');
+  await submit(o1);
+  await closeDialog(o1);
+  const reservation = (sh: string) => o1.getByRole('table', { name: '货票预留' }).getByRole('row').filter({ hasText: sh });
+  await reservation('SH-2').getByRole('button', { name: '建货票' }).click();
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(reservation('SH-2')).toContainText('货票在计划它');
+  await o1.goto('/shipments/SH-2');
   await o1.getByRole('button', { name: '取消货票' }).click();
   await submit(o1, false);
   await expect(dialog(o1).getByRole('alert')).toContainText('原因');
+  await field(o1, '原因').fill('客户把备件改走海运');
+  await submit(o1);
+  await dialog(o1).getByRole('link', { name: 'O-1' }).click();
+  await expect(reservation('SH-2')).toContainText('货票已不再计划它');
+  await reservation('SH-2').getByRole('button', { name: '释放预留' }).click();
+  await submit(o1);
   await closeDialog(o1);
-  console.log('walk: two people added a line to O-1 at once: the second was told, re-read and sent it again; 取消货票 asked for its reason first');
+  await row('O-1-2').getByRole('button', { name: '撤销' }).click();
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(row('O-1-2')).toContainText('已撤销');
+  await axe(o1, 'order fulfilment after a cancellation');
+  console.log('walk: two people added a line to O-1 at once: the second was told, re-read and sent it again; SH-2 cancelled with its reason, the order released its reservation and revoked O-1-2');
 });
 
 test('the lists, narrowed by the legal entity and status; the warehouse reads only', async ({ browser }) => {

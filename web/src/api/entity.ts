@@ -15,22 +15,41 @@ function storageKey(): string | null {
   return s ? prefix + s.login : null;
 }
 
+// a value is {"id": ..., "at": ms}; a plain id (V2.181 before its review) reads as one
+function read(raw: string | null): { id: string; at: number } {
+  if (!raw) return { id: '', at: 0 };
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (v && typeof v === 'object' && typeof (v as { id?: unknown }).id === 'string') return { id: (v as { id: string }).id, at: Number((v as { at?: unknown }).at) || 0 };
+  } catch {
+    /* a plain id */
+  }
+  return { id: raw, at: 0 };
+}
+
 export function currentLegalEntity(): string {
   const k = storageKey();
   if (!k) return '';
   try {
-    return localStorage.getItem(k) ?? '';
+    return read(localStorage.getItem(k)).id;
   } catch {
     return '';
   }
 }
 
+/** A sign-in's choice is kept 30 days after it was last made; older ones (sign-ins long gone) are removed (L2). */
+const KEEP_MS = 30 * 86_400_000;
+
 export function setLegalEntity(id: string): void {
   const k = storageKey();
   if (!k || id === currentLegalEntity()) return;
   try {
-    if (id) localStorage.setItem(k, id);
+    if (id) localStorage.setItem(k, JSON.stringify({ id, at: Date.now() }));
     else localStorage.removeItem(k);
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const other = localStorage.key(i);
+      if (other?.startsWith(prefix) && other !== k && Date.now() - read(localStorage.getItem(other)).at > KEEP_MS) localStorage.removeItem(other);
+    }
   } catch {
     /* storage refused: the choice lasts this page only */
   }
@@ -45,7 +64,8 @@ export function onLegalEntityChange(l: () => void): () => void {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('storage', (e) => {
-    if (e.key?.startsWith(prefix)) for (const l of listeners) l();
+    // only this sign-in's choice, changed in another tab of the same sign-in (another sign-in's is not this tab's, L2)
+    if (e.key !== null && e.key === storageKey()) for (const l of listeners) l();
   });
 }
 

@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
+import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
@@ -16,8 +17,8 @@ import { LocationInput } from '../../components/LocationInput';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { Coded, DateTime, Unset } from '../../components/Values';
 import {
-  EntityField, EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, MinorMoney, PartyField, dayAfter, dayStart, minorOf, useCurrencyDigits,
-  useEntityFilter, useParties, usePaged, volumeOf, weightOf,
+  EntityField, EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, MinorMoney, PartyField, dayAfter, dayStart, lastDay, minorOf, today,
+  useCurrencyDigits, useEntityFilter, useParties, usePaged, volumeOf, weightOf,
 } from '../../components/Lists';
 import { rateOf } from './rate-cards';
 import { NewOrderDialog } from './orders';
@@ -133,7 +134,7 @@ export function QuotesPage() {
       { id: 'legalEntity', header: q.cols.legalEntity, accessorFn: (r) => r.legal_entity_id ?? '' },
       { id: 'currency', header: q.cols.currency, accessorFn: (r) => r.currency ?? '' },
       { id: 'status', header: q.cols.status, accessorFn: (r) => enums.name('rate.quote.status', r.status), cell: (c) => <Tag tone={quoteTone(c.row.original.status)}>{enums.name('rate.quote.status', c.row.original.status)}</Tag> },
-      { id: 'validity', header: q.cols.validity, accessorFn: (r) => r.valid_until ?? '', cell: (c) => <span><DateTime at={c.row.original.valid_from} dateOnly /> – <DateTime at={c.row.original.valid_until} dateOnly /></span> },
+      { id: 'validity', header: q.cols.validity, accessorFn: (r) => r.valid_until ?? '', cell: (c) => <span><DateTime at={c.row.original.valid_from} dateOnly /> – <DateTime at={lastDay(c.row.original.valid_until)} dateOnly /></span> },
       { id: 'author', header: q.cols.author, accessorFn: (r) => r.author ?? '' },
       { id: 'created', header: q.cols.created, accessorFn: (r) => r.created_at ?? '', cell: (c) => <DateTime at={c.row.original.created_at} /> },
     ],
@@ -153,7 +154,7 @@ export function QuotesPage() {
         <Button variant="default" className="h-9 text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={() => setStep('rate')}>{q.newQuote}</Button>
       )}>
       <DataTable caption={q.title} columns={columns} rows={list.rows} rowKey={(r) => r.quote_id ?? ''} more={list.more} widthsKey="quotes"
-        csv={{ name: `${q.title}.csv`, header: Object.values(q.cols), cells: (r) => [r.quote_id, r.customer_party_id, r.legal_entity_id, r.currency, enums.name('rate.quote.status', r.status), r.valid_until, r.author, r.created_at] }} />
+        csv={{ name: `${q.title}.csv`, header: Object.values(q.cols), cells: (r) => [r.quote_id, r.customer_party_id, r.legal_entity_id, r.currency, enums.name('rate.quote.status', r.status), lastDay(r.valid_until), r.author, r.created_at] }} />
       {step === 'rate' && <RateDialog onClose={() => setStep(null)} onRated={(snapshot, customer, entity) => setStep({ snapshot, customer, entity })} />}
       {step !== null && step !== 'rate' && <CreateQuoteDialog rated={step} onClose={() => setStep(null)} />}
     </ListLayout>
@@ -233,7 +234,7 @@ function CreateQuoteDialog({ rated, onClose }: { rated: { snapshot: string; cust
   const [quoteId, setQuoteId] = useState('');
   const [currency, setCurrency] = useState('');
   const quoteCurrency = currency || currencies[0] || '';
-  const [from, setFrom] = useState(new Date().toISOString().slice(0, 10));
+  const [from, setFrom] = useState(today());
   const [until, setUntil] = useState('');
   const [rule, setRule] = useState('');
   const [edition, setEdition] = useState('2020');
@@ -257,7 +258,9 @@ function CreateQuoteDialog({ rated, onClose }: { rated: { snapshot: string; cust
             lines.push({ charge_code: l.charge_code, source: 'RATED', snapshot_id: rated.snapshot, cost: { currency: cur, minor: 0 } });
             continue;
           }
-          const minor = minorOf(costs[l.charge_code] ?? '', digits(cur));
+          const d = digits(cur);
+          if (d === undefined) return zhCN.lists.currencyUnknown(cur);
+          const minor = minorOf(costs[l.charge_code] ?? '', d);
           if (minor === null) return q.costMissing(l.charge_code, cur);
           lines.push({ charge_code: l.charge_code, source: 'RATED', snapshot_id: rated.snapshot, cost: { currency: cur, minor } });
         }
@@ -265,8 +268,12 @@ function CreateQuoteDialog({ rated, onClose }: { rated: { snapshot: string; cust
         for (const c of foreign) {
           const r = rateOf(fx[c] ?? '', 6);
           if (!r || !fxSource.trim()) return q.fxMissing(c, quoteCurrency);
-          // one unit of c is rate × 10^−scale units of the quote currency (RATE's ExchangeRate)
-          rates.push({ from: c, rate: r.rate, scale: 6 + r.rate_scale, from_digits: digits(c), quote_digits: digits(quoteCurrency), source: fxSource.trim(), as_of: new Date().toISOString() });
+          // one unit of c is rate × 10^−scale units of the quote currency (RATE's ExchangeRate); the digits are ISO's,
+          // never guessed (RATE refuses others), the rate's time the server's
+          const fromDigits = digits(c);
+          const quoteDigits = digits(quoteCurrency);
+          if (fromDigits === undefined || quoteDigits === undefined) return zhCN.lists.currencyUnknown(fromDigits === undefined ? c : quoteCurrency);
+          rates.push({ from: c, rate: r.rate, scale: 6 + r.rate_scale, from_digits: fromDigits, quote_digits: quoteDigits, source: fxSource.trim(), as_of: serverNow() });
         }
         return {
           quote_id: quoteId.trim(), kind: 'ONE_OFF', legal_entity_id: rated.entity, customer_party_id: rated.customer, currency: quoteCurrency,
@@ -356,7 +363,7 @@ export function QuotePage() {
           [q.facts.kind, enums.name('rate.quote.kind', x.kind || 'ONE_OFF')],
           [q.facts.customer, x.customer.party_id],
           [q.facts.legalEntity, x.legal_entity_id],
-          [q.facts.validity, <span key="v"><DateTime at={x.valid_from} dateOnly /> – <DateTime at={x.valid_until} dateOnly /></span>],
+          [q.facts.validity, <span key="v"><DateTime at={x.valid_from} dateOnly /> – <DateTime at={lastDay(x.valid_until)} dateOnly /></span>],
           [q.facts.lane, x.scope ? q.lane(x.scope.origin, x.scope.destination, enums.name('rate.mode', x.scope.mode), x.terms.service_level ?? '') : <Unset />],
           [q.facts.terms, x.terms.incoterms_rule ? `${enums.name('com.incoterms.rule', x.terms.incoterms_rule)} ${x.terms.incoterms_version ?? ''} · ${x.terms.named_place ?? ''}` : <Unset />],
           [q.facts.sellTotal, <MinorMoney key="t" m={x.sell_total} />],

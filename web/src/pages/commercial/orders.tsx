@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
@@ -235,7 +235,8 @@ type OrderDialog =
   | { revoke: ObligationView }
   | { reserve: ObligationView }
   | { release: string }
-  | { createShipment: ReservationView };
+  | { createShipment: ReservationView }
+  | { releaseReservation: ReservationView };
 
 export function OrderPage() {
   const { id = '' } = useParams({ strict: false }) as { id?: string };
@@ -293,7 +294,7 @@ export function OrderPage() {
             <ObligationsTable order={x} onDialog={setDialog} open={open} />
           </Section>
           <Section title={o.reservations}>
-            <ReservationsTable reservations={x.reservations ?? []} onCreate={allowed('ful:CreateShipmentFromObligation') ? (r) => setDialog({ createShipment: r }) : undefined} />
+            <ReservationsTable reservations={x.reservations ?? []} onDialog={setDialog} />
           </Section>
         </>
       ),
@@ -363,27 +364,66 @@ function ObligationsTable({ order, onDialog, open }: { order: CustomerOrder; onD
     ],
     [enums.ready, order, open], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  return <DataTable caption={o.obligations} columns={columns} rows={order.obligations ?? []} rowKey={(r) => `${r.obligation_id}-${r.version}`} />;
+  // each allocation's latest version: an earlier one is history (a revocation or an amendment wrote the next), and its
+  // operations would be refused
+  const latest = useMemo(() => {
+    const last = new Map<string, ObligationView>();
+    for (const ob of order.obligations ?? []) if ((last.get(ob.obligation_id ?? '')?.version ?? 0) < (ob.version ?? 0)) last.set(ob.obligation_id ?? '', ob);
+    return (order.obligations ?? []).filter((ob) => last.get(ob.obligation_id ?? '') === ob);
+  }, [order.obligations]);
+  return <DataTable caption={o.obligations} columns={columns} rows={latest} rowKey={(r) => `${r.obligation_id}-${r.version}`} />;
 }
 
-function ReservationsTable({ reservations, onCreate }: { reservations: ReservationView[]; onCreate?: (r: ReservationView) => void }) {
-  const columns = useMemo<Column<ReservationView>[]>(
-    () => [
-      { id: 'obligation', header: o.resCols.obligation, accessorFn: (r) => r.obligation_id ?? '' },
-      { id: 'version', header: o.resCols.version, accessorFn: (r) => r.obligation_version ?? 0, sortFn: 'basic' },
-      { id: 'shipment', header: o.resCols.shipment, accessorFn: (r) => r.shipment_id ?? '', cell: (c) => <Link to="/shipments/$id" params={{ id: c.row.original.shipment_id ?? '' }} className="text-idpxyz-accent underline">{c.row.original.shipment_id}</Link> },
-      { id: 'reserved', header: o.resCols.reserved, accessorFn: (r) => r.reserved_at ?? '', cell: (c) => <span title={c.row.original.reserved_by}><DateTime at={c.row.original.reserved_at} /></span> },
-      { id: 'released', header: o.resCols.released, accessorFn: (r) => r.released_at ?? '', cell: (c) => <DateTime at={c.row.original.released_at} /> },
-      ...(onCreate
-        ? [{
-            id: 'ops', header: '', enableSorting: false, accessorFn: () => '',
-            cell: (c: { row: { original: ReservationView } }) => (!c.row.original.released_at || c.row.original.released_at.startsWith('0001')
-              ? <Button variant="outline" className="text-[13px]" onClick={() => onCreate(c.row.original)}>{o.actions.createShipment}</Button> : null),
-          } as Column<ReservationView>]
-        : []),
-    ],
-    [onCreate],
-  );
+type Shipment = components['schemas']['ful.ShipmentPlanSnapshotV2'];
+
+/** Where a live reservation's shipment stands: not made yet, planning the allocation, or no longer planning it
+ * (cancelled, the allocation released): then COM's reservation is the order's to release (V2.181's review, M1). */
+type HeldBy = 'unknown' | 'none' | 'plans' | 'gone';
+
+function heldBy(r: ReservationView, shipment: { isPending: boolean; isError: boolean; error: unknown; data?: { data: Shipment } }): HeldBy {
+  if (shipment.isPending) return 'unknown';
+  if (shipment.isError) return (shipment.error as { problem?: { status?: number } }).problem?.status === 404 ? 'none' : 'unknown';
+  const sh = shipment.data?.data;
+  if (!sh || sh.status === 'CANCELLED') return 'gone';
+  return (sh.parts ?? []).some((p) => p.obligation_id === r.obligation_id && p.obligation_version === r.obligation_version) ? 'plans' : 'gone';
+}
+
+const live = (r: ReservationView) => !r.released_at || r.released_at.startsWith('0001');
+
+function ReservationsTable({ reservations, onDialog }: { reservations: ReservationView[]; onDialog: (d: OrderDialog) => void }) {
+  const allowed = useCan();
+  const ids = Array.from(new Set(reservations.filter(live).map((r) => r.shipment_id ?? '')));
+  const shipments = useQueries({
+    queries: ids.map((id) => ({
+      queryKey: ['shipment', id],
+      queryFn: ({ signal }: { signal: AbortSignal }) => getJSON<Shipment>(`/v1/shipments/${enc(id)}`, signal),
+      enabled: allowed('ful:Read'),
+      retry: false,
+    })),
+  });
+  const state = (r: ReservationView): HeldBy => (live(r) && allowed('ful:Read') ? heldBy(r, shipments[ids.indexOf(r.shipment_id ?? '')] ?? { isPending: true, isError: false, error: null }) : 'unknown');
+  const columns: Column<ReservationView>[] = [
+    { id: 'obligation', header: o.resCols.obligation, accessorFn: (r) => r.obligation_id ?? '' },
+    { id: 'version', header: o.resCols.version, accessorFn: (r) => r.obligation_version ?? 0, sortFn: 'basic' },
+    { id: 'shipment', header: o.resCols.shipment, accessorFn: (r) => r.shipment_id ?? '', cell: (c) => <Link to="/shipments/$id" params={{ id: c.row.original.shipment_id ?? '' }} className="text-idpxyz-accent underline">{c.row.original.shipment_id}</Link> },
+    { id: 'reserved', header: o.resCols.reserved, accessorFn: (r) => r.reserved_at ?? '', cell: (c) => <span title={c.row.original.reserved_by}><DateTime at={c.row.original.reserved_at} /></span> },
+    { id: 'released', header: o.resCols.released, accessorFn: (r) => r.released_at ?? '', cell: (c) => <DateTime at={c.row.original.released_at} /> },
+    // rendered from the cell: the shipment reads change after the table first takes its rows
+    { id: 'held', header: o.resCols.held, enableSorting: false, accessorFn: () => '', cell: (c) => o.heldBy[state(c.row.original)] },
+    {
+      id: 'ops', header: '', enableSorting: false, accessorFn: () => '',
+      cell: (c) => {
+        const r = c.row.original;
+        const st = state(r);
+        return (
+          <div className="flex gap-1">
+            {st === 'none' && allowed('ful:CreateShipmentFromObligation') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ createShipment: r })}>{o.actions.createShipment}</Button>}
+            {(st === 'none' || st === 'gone') && allowed('com:ReleaseObligationReservation') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ releaseReservation: r })}>{o.actions.releaseReservation}</Button>}
+          </div>
+        );
+      },
+    },
+  ];
   return <DataTable caption={o.reservations} columns={columns} rows={reservations} rowKey={(r) => String(r.no)} />;
 }
 
@@ -391,12 +431,24 @@ function ReservationsTable({ reservations, onCreate }: { reservations: Reservati
 function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: boolean; onDialog: (d: OrderDialog) => void }) {
   const enums = useEnums();
   const allowed = useCan();
+  const qc = useQueryClient();
   const [purpose, setPurpose] = useState('');
   const [shown, setShown] = useState('');
-  const parties = useQuery({
-    queryKey: ['order', orderId, 'parties', shown],
-    queryFn: ({ signal }) => getJSON<OrderParties>(`/v1/orders/${enc(orderId)}/parties${shown ? `?with_contacts=true&purpose=${enc(shown)}` : ''}`, signal),
+  // the parties as the order stands (refreshed with it); with their contacts only when the person asks, under a key of
+  // its own, read once per asking: COM logs every read of contacts with its purpose (V2.181's review, M3; as V2.180's)
+  const plain = useQuery({
+    queryKey: ['order', orderId, 'parties'],
+    queryFn: ({ signal }) => getJSON<OrderParties>(`/v1/orders/${enc(orderId)}/parties`, signal),
   });
+  const withContacts = useQuery({
+    queryKey: ['order-contacts', orderId, shown],
+    queryFn: ({ signal }) => getJSON<OrderParties>(`/v1/orders/${enc(orderId)}/parties?with_contacts=true&purpose=${enc(shown)}`, signal),
+    enabled: shown !== '',
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const parties = shown ? withContacts : plain;
   const columns = useMemo<Column<OrderPartyView>[]>(
     () => [
       { id: 'role', header: o.partyCols.role, accessorFn: (r) => enums.name('com.party.role', r.role) },
@@ -424,6 +476,7 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
           <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); setShown(purpose); }}>
             <FilterSelect label={o.fields.purpose} value={purpose} onChange={setPurpose} options={enums.options('access.purpose')} any="" />
             <Button type="submit" variant="outline" className="h-9 text-[14px]" disabled={!purpose}>{o.actions.showContacts}</Button>
+            {shown && <Button type="button" variant="outline" className="h-9 text-[14px]" onClick={() => { setShown(''); qc.removeQueries({ queryKey: ['order-contacts', orderId] }); }}>{o.actions.hideContacts}</Button>}
             {p.contacts?.state && <span className="text-idpxyz-textMuted">{enums.name('com.contacts.state', p.contacts.state)}</span>}
           </form>
         )}
@@ -579,8 +632,18 @@ function OrderCommands({ order, revision, dialog, close, done }: { order: Custom
     return (
       <CommandDialog {...common} revision={undefined} title={`${o.actions.createShipment} ${r.shipment_id}`} description={o.createShipmentNote} path="/v1/shipments"
         body={() => ({ shipment_id: r.shipment_id, obligation_id: r.obligation_id, obligation_version: r.obligation_version, packs: ob?.packs, gross_weight: ob?.gross_weight, ...(ob?.volume?.unit ? { volume: ob.volume } : {}) })}
-        onDone={() => { done(); void qc.invalidateQueries({ queryKey: ['shipments'] }); }}>
+        onDone={() => { done(); void qc.invalidateQueries({ queryKey: ['shipments'] }); void qc.invalidateQueries({ queryKey: ['shipment', r.shipment_id] }); }}>
         <p>{o.createShipmentWhat(r.obligation_id ?? '', ob?.packs ?? 0, qtyText(ob?.gross_weight as Qty | undefined))}</p>
+      </CommandDialog>
+    );
+  }
+  if (typeof dialog === 'object' && 'releaseReservation' in dialog) {
+    const r = dialog.releaseReservation;
+    return (
+      <CommandDialog {...common} revision={undefined} title={`${o.actions.releaseReservation} ${r.obligation_id}`} path={`/v1/obligations/${enc(r.obligation_id ?? '')}/reservations/release`}
+        body={() => ({ obligation_version: r.obligation_version, shipment_id: r.shipment_id })}
+        onDone={() => { done(); void qc.invalidateQueries({ queryKey: ['shipment', r.shipment_id] }); }}>
+        <p>{o.releaseReservationNote(r.obligation_id ?? '', r.shipment_id ?? '')}</p>
       </CommandDialog>
     );
   }

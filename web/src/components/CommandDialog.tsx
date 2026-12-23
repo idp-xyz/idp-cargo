@@ -22,6 +22,9 @@ import { ProblemDetails } from './ProblemView';
 
 const c = zhCN.command;
 
+/** The codes of a stale revision: re-read and send again. COM's order policy names its own (V2.181's review, L4). */
+const changedMeanwhile = new Set(['VERSION_CONFLICT', 'COM_POLICY_CHANGED']);
+
 type State =
   | { kind: 'editing' }
   | { kind: 'sending' }
@@ -101,7 +104,7 @@ export function CommandDialog(props: CommandDialogProps) {
       }
       unresolved.delete(key);
       // only a stale revision is "changed meanwhile"; any other 409 (an id taken, a version pending) says its own reason
-      if (problem.code === 'VERSION_CONFLICT') setState({ kind: 'conflict', problem });
+      if (changedMeanwhile.has(problem.code)) setState({ kind: 'conflict', problem });
       else setState({ kind: 'refused', problem });
     }
   };

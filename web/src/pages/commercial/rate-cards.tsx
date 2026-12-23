@@ -14,7 +14,7 @@ import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { LocationInput } from '../../components/LocationInput';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, Unset } from '../../components/Values';
-import { EntityField, EntityFilter, FilterSelect, ListLayout, PartyField, dayStart, majorText, useCurrencyDigits, useEntityFilter } from '../../components/Lists';
+import { EntityField, EntityFilter, FilterSelect, ListLayout, PartyField, dayStart, majorText, today, useCurrencyDigits, useCurrencyOptions, useEntityFilter } from '../../components/Lists';
 import type { ChargeCode } from '../master/charge-codes';
 
 // 价卡 (验收标准_阶段11_界面.md 十二 5, F2 的前半): RATE's rate cards: the list, a new card, and the page of one card with
@@ -190,7 +190,14 @@ function NewCardDialog({ onClose, sides }: { onClose: () => void; sides: string[
 
 // --- the page of one card ---
 
-type CardDialog = null | 'draft' | { entry: VersionView; edit?: number } | { removeEntry: VersionView; no: number } | { publish: VersionHeader } | { withdraw: VersionHeader };
+// an entry's change carries the revision of the version read that gave its entries (V2.181's review, M2)
+type CardDialog =
+  | null
+  | 'draft'
+  | { entry: VersionView; edit?: number; revision: string | null }
+  | { removeEntry: VersionView; no: number; revision: string | null }
+  | { publish: VersionHeader }
+  | { withdraw: VersionHeader };
 
 export function RateCardPage() {
   const { id = '' } = useParams({ strict: false }) as { id?: string };
@@ -257,12 +264,16 @@ function VersionSection({ card, version, maintain, onDialog }: { card: RateCard;
   const draft = x.status === 'DRAFT';
   // a tariff is published by whoever approves tariffs and did not prepare the version (its preparer only with
   // rate:ApproveOwnTariff, as RATE rules); other cards by their maintainers
+  // (RATE asks the maintainer's permission first, for a tariff too: V2.181's review, L1)
   const preparedIt = x.preparers.includes(actor);
-  const mayPublish = card.scope === 'TARIFF' ? allowed('rate:ApproveTariff') && (!preparedIt || allowed('rate:ApproveOwnTariff')) : maintain;
+  const mayPublish = maintain && (card.scope !== 'TARIFF' || (allowed('rate:ApproveTariff') && (!preparedIt || allowed('rate:ApproveOwnTariff'))));
+  const revision = v.data.etag;
+  // an entry is edited in its currencies' digits: only once they are read
+  const editable = (e: EntryView) => e.lines.every((l) => digits(l.currency) !== undefined);
   return (
     <Section title={r.versionTitle(version, enums.name('rate.card.version_status', x.status))}
       actions={[
-        draft && maintain ? <Button key="e" variant="outline" className="text-[14px]" onClick={() => onDialog({ entry: x })}>{r.actions.addEntry}</Button> : null,
+        draft && maintain ? <Button key="e" variant="outline" className="text-[14px]" onClick={() => onDialog({ entry: x, revision })}>{r.actions.addEntry}</Button> : null,
         draft && mayPublish ? <Button key="p" variant="outline" className="text-[14px]" onClick={() => onDialog({ publish: x })}>{r.actions.publish}</Button> : null,
         x.status === 'PUBLISHED' && maintain ? <Button key="w" variant="outline" className="text-[14px]" onClick={() => onDialog({ withdraw: x })}>{r.actions.withdraw}</Button> : null,
       ]}>
@@ -271,15 +282,17 @@ function VersionSection({ card, version, maintain, onDialog }: { card: RateCard;
         <div key={e.no} className="border border-idpxyz-border rounded p-3 flex flex-col gap-2">
           <div className="flex items-center gap-3">
             <strong>{r.entryTitle(e.no, `${e.origin} → ${e.destination}`, enums.name('rate.mode', e.mode), enums.name('rate.container_mode', e.container_mode), e.service_level)}</strong>
-            {draft && maintain && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ entry: x, edit: e.no })}>{r.actions.editEntry}</Button>}
-            {draft && maintain && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ removeEntry: x, no: e.no })}>{r.actions.removeEntry}</Button>}
+            {draft && maintain && editable(e) && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ entry: x, edit: e.no, revision })}>{r.actions.editEntry}</Button>}
+            {draft && maintain && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ removeEntry: x, no: e.no, revision })}>{r.actions.removeEntry}</Button>}
           </div>
+          {entryExtras(e) && <p className="text-idpxyz-textMuted">{entryExtras(e)}</p>}
           <DataTable caption={r.entryCaption(e.no)} rows={e.lines} rowKey={(l) => String(l.no)}
             columns={[
               { id: 'code', header: r.lineCols.code, accessorFn: (l) => l.charge_code },
               { id: 'calculator', header: r.lineCols.calculator, accessorFn: (l) => `${enums.name('rate.charge_code.calculator', l.calculator)}${l.unit ? ` · ${enums.name('rate.charge_code.unit', l.unit)}` : ''}` },
               { id: 'rate', header: r.lineCols.rate, accessorFn: (l) => l.rate, sortFn: 'basic', cell: (c) => rateText(c.row.original, digits(c.row.original.currency)) },
-              { id: 'minimum', header: r.lineCols.minimum, accessorFn: (l) => l.minimum, sortFn: 'basic', cell: (c) => (c.row.original.minimum ? `${majorText(c.row.original.minimum, digits(c.row.original.currency))} ${c.row.original.currency}` : '') },
+              { id: 'minimum', header: r.lineCols.minimum, accessorFn: (l) => l.minimum, sortFn: 'basic', cell: (c) => amountText(c.row.original.minimum, c.row.original.currency, digits(c.row.original.currency)) },
+              { id: 'other', header: r.lineCols.other, enableSorting: false, accessorFn: (l) => lineExtras(l, digits(l.currency)) },
             ]} />
         </div>
       ))}
@@ -287,11 +300,43 @@ function VersionSection({ card, version, maintain, onDialog }: { card: RateCard;
   );
 }
 
-/** A line's rate as people read it: an amount in its currency (a rate finer than the currency's digits keeps them), or a percentage. */
-function rateText(l: RateLine, digits: number): string {
+/** A line's rate as people read it: an amount in its currency (a rate finer than the currency's digits keeps them), or a
+ * percentage; its minor units, so marked, while the currency's digits are unknown. */
+function rateText(l: RateLine, digits: number | undefined): string {
   if (l.calculator === 'PERCENT_OF') return r.percentOf((l.percent_bp / 100).toString(), l.base_code ?? '');
   if (l.call_for_pricing) return r.callForPricing;
+  if (digits === undefined) return zhCN.lists.minorUnits(l.rate, l.currency);
   return `${majorText(l.rate, digits + (l.rate_scale ?? 0))} ${l.currency}`;
+}
+
+function amountText(minor: number, currency: string, digits: number | undefined): string {
+  if (!minor) return '';
+  return digits === undefined ? zhCN.lists.minorUnits(minor, currency) : `${majorText(minor, digits)} ${currency}`;
+}
+
+/** What an entry holds beyond the lane the form edits (shown, and kept as it is by an edit: V2.181's review, M2). */
+function entryExtras(e: RateEntry): string {
+  const x = r.extras;
+  return [
+    e.via ? `${x.via} ${e.via}` : '',
+    e.carrier ? `${x.carrier} ${e.carrier}` : '',
+    e.frequency ? `${x.frequency} ${e.frequency}` : '',
+    e.valid_from || e.valid_until ? `${x.valid} ${(e.valid_from ?? '').slice(0, 10)} – ${(e.valid_until ?? '').slice(0, 10)}` : '',
+    e.commodity && e.commodity !== 'GENERAL' ? `${x.commodity} ${e.commodity}` : '',
+  ].filter(Boolean).join(zhCN.sep);
+}
+
+/** What a line holds beyond what the form edits. */
+function lineExtras(l: RateLine, digits: number | undefined): string {
+  const x = r.extras;
+  return [
+    l.maximum ? `${x.maximum} ${amountText(l.maximum, l.currency, digits)}` : '',
+    l.step ? `${x.step} ${l.step}` : '',
+    l.min_quantity ? `${x.minQuantity} ${l.min_quantity}` : '',
+    l.volume_factor ? `${x.volumeFactor} ${l.volume_factor}` : '',
+    l.breaks?.length ? x.breaks(l.breaks.length) : '',
+    l.call_for_pricing ? x.callForPricing : '',
+  ].filter(Boolean).join(zhCN.sep);
 }
 
 /** A rate typed in the currency's major unit, finer than its digits when needed: {rate, rate_scale}; null when not one. */
@@ -305,7 +350,53 @@ export function rateOf(text: string, digits: number): { rate: number; rate_scale
   return Number.isSafeInteger(n) ? { rate: n, rate_scale: scale } : null;
 }
 
-interface LineForm {
+/** The entry an "add" or "edit" sends: the lane and lines from the form; an edited entry, and an edited line whose code
+ * and calculator stay, keep what the form does not show (V2.181's review, M2). A message when a field is wrong. */
+export function entryBody(
+  editing: EntryView | undefined,
+  lane: { mode: string; container_mode: string; origin: string; destination: string; service_level: string; transit: string },
+  lines: LineForm[],
+  digits: (currency: string) => number | undefined,
+): RateEntry | string {
+  const m = missing([[r.fields.origin, lane.origin], [r.fields.destination, lane.destination], [r.fields.serviceLevel, lane.service_level]]);
+  if (m) return m;
+  const out: RateLine[] = [];
+  for (const l of lines) {
+    if (!l.code) return zhCN.command.required(r.lineCols.code);
+    const cur = l.currency.trim().toUpperCase();
+    const d = digits(cur);
+    if (d === undefined) return zhCN.lists.currencyUnknown(cur);
+    // an edited line starts from the line as read (its maximum, step, breaks... kept) unless its code or
+    // calculator changed; a new one from nothing
+    const fresh: RateLine = { charge_code: l.code, currency: cur, calculator: l.calculator, rate: 0, rate_scale: 0, minimum: 0, maximum: 0, step: 0, min_quantity: 0, volume_factor: 0, percent_bp: 0, call_for_pricing: false, breaks: [] };
+    const kept = l.orig && l.orig.charge_code === l.code && l.orig.calculator === l.calculator ? l.orig : undefined;
+    const { unit: _unit, ...rest } = kept ?? fresh;
+    void _unit;
+    const blank: RateLine = { ...rest, charge_code: l.code, currency: cur, calculator: l.calculator };
+    if (l.calculator === 'PERCENT_OF') {
+      const p = rateOf(l.percent, 2); // a percentage with two decimals: whole basis points
+      if (!p || p.rate_scale > 0 || !l.base) return r.percentWrong;
+      out.push({ ...blank, percent_bp: p.rate, base_code: l.base });
+      continue;
+    }
+    const rate = rateOf(l.rate, d);
+    if (!rate) return r.rateWrong(l.code);
+    const min = l.minimum.trim() ? rateOf(l.minimum, d) : { rate: 0, rate_scale: 0 };
+    if (!min || min.rate_scale > 0) return r.minimumWrong(l.code);
+    out.push({ ...blank, ...rate, minimum: min.rate, ...(l.calculator === 'PER_UNIT' ? { unit: l.unit } : {}) });
+  }
+  // an edited entry keeps what the form does not show (via, carrier, frequency, its own validity, commodity)
+  const was = editing ? entriesInput([editing])[0]! : { commodity: 'GENERAL' };
+  const entry: RateEntry = {
+    ...was, mode: lane.mode, container_mode: lane.container_mode, origin: lane.origin.trim().toUpperCase(), destination: lane.destination.trim().toUpperCase(), service_level: lane.service_level,
+    transit_days: /^\d{1,3}$/.test(lane.transit.trim()) ? Number(lane.transit) : 0, lines: out,
+  };
+  return entry;
+}
+
+export interface LineForm {
+  /** the line as read, for an edit: what the form does not show is kept from it */
+  orig?: RateLine;
   code: string;
   currency: string;
   calculator: string;
@@ -332,7 +423,8 @@ function CardCommands({ card, revision, dialog, close, done }: { card: RateCard;
     staleTime: Infinity,
   });
   const [reason, setReason] = useState('');
-  const [validFrom, setValidFrom] = useState(new Date().toISOString().slice(0, 10));
+  const currencies = useCurrencyOptions();
+  const [validFrom, setValidFrom] = useState(today());
   const [validUntil, setValidUntil] = useState('');
   const [currency, setCurrency] = useState('CNY');
   const [sourceRef, setSourceRef] = useState('');
@@ -345,7 +437,12 @@ function CardCommands({ card, revision, dialog, close, done }: { card: RateCard;
   const [transit, setTransit] = useState(String(editing?.transit_days ?? ''));
   const [lines, setLines] = useState<LineForm[]>(() =>
     editing
-      ? editing.lines.map((l) => ({ code: l.charge_code, currency: l.currency, calculator: l.calculator, unit: l.unit ?? '', rate: majorText(l.rate, digits(l.currency) + (l.rate_scale ?? 0)), minimum: l.minimum ? majorText(l.minimum, digits(l.currency)) : '', percent: l.percent_bp ? String(l.percent_bp / 100) : '', base: l.base_code ?? '' }))
+      ? editing.lines.map((l) => {
+          const d = digits(l.currency) ?? 0; // the edit button shows only once every line's digits are read
+          const { no: _no, ...orig } = l as RateLine & { no: number };
+          void _no;
+          return { orig, code: l.charge_code, currency: l.currency, calculator: l.calculator, unit: l.unit ?? '', rate: majorText(l.rate, d + (l.rate_scale ?? 0)), minimum: l.minimum ? majorText(l.minimum, d) : '', percent: l.percent_bp ? String(l.percent_bp / 100) : '', base: l.base_code ?? '' };
+        })
       : [{ code: '', currency: 'CNY', calculator: 'PER_UNIT', unit: 'KG_CHARGEABLE', rate: '', minimum: '', percent: '', base: '' }],
   );
   const common = { open: true, onOpenChange: (v: boolean) => { if (!v) close(); }, revision, onDone: done, onReload: done };
@@ -364,7 +461,7 @@ function CardCommands({ card, revision, dialog, close, done }: { card: RateCard;
         }}>
         <TextField label={r.fields.validFrom} hint="YYYY-MM-DD" value={validFrom} onChange={setValidFrom} required maxLength={10} />
         <TextField label={r.fields.validUntil} hint="YYYY-MM-DD" value={validUntil} onChange={setValidUntil} maxLength={10} />
-        <TextField label={r.fields.currency} value={currency} onChange={setCurrency} required maxLength={3} />
+        <SelectField label={r.fields.currency} value={currency} onChange={setCurrency} options={currencies} />
         <TextField label={r.fields.sourceRef} hint={r.fields.sourceHint} value={sourceRef} onChange={setSourceRef} required maxLength={200} />
         {versions.length > 0 && <SelectField label={r.fields.copyFrom} value={copyFrom} onChange={setCopyFrom} empty="" options={versions} />}
       </CommandDialog>
@@ -374,31 +471,11 @@ function CardCommands({ card, revision, dialog, close, done }: { card: RateCard;
     const v = dialog.entry;
     const setLine = (i: number, patch: Partial<LineForm>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...patch } : l)));
     return (
-      <CommandDialog {...common} title={dialog.edit ? r.actions.editEntry : r.actions.addEntry} description={r.entryNote} method="PUT" path={`${base}/versions/${v.version}/entries`}
+      <CommandDialog {...common} revision={dialog.revision} title={dialog.edit ? r.actions.editEntry : r.actions.addEntry} description={dialog.edit ? `${r.entryNote}${r.keptNote}` : r.entryNote}
+        method="PUT" path={`${base}/versions/${v.version}/entries`}
         body={() => {
-          const m = missing([[r.fields.origin, origin], [r.fields.destination, destination], [r.fields.serviceLevel, level]]);
-          if (m) return m;
-          const out: RateLine[] = [];
-          for (const l of lines) {
-            if (!l.code) return zhCN.command.required(r.lineCols.code);
-            const d = digits(l.currency.trim().toUpperCase());
-            const blank: RateLine = { charge_code: l.code, currency: l.currency.trim().toUpperCase(), calculator: l.calculator, rate: 0, rate_scale: 0, minimum: 0, maximum: 0, step: 0, min_quantity: 0, volume_factor: 0, percent_bp: 0, call_for_pricing: false, breaks: [] };
-            if (l.calculator === 'PERCENT_OF') {
-              const p = rateOf(l.percent, 2); // a percentage with two decimals: whole basis points
-              if (!p || p.rate_scale > 0 || !l.base) return r.percentWrong;
-              out.push({ ...blank, percent_bp: p.rate, base_code: l.base });
-              continue;
-            }
-            const rate = rateOf(l.rate, d);
-            if (!rate) return r.rateWrong(l.code);
-            const min = l.minimum.trim() ? rateOf(l.minimum, d) : { rate: 0, rate_scale: 0 };
-            if (!min || min.rate_scale > 0) return r.minimumWrong(l.code);
-            out.push({ ...blank, ...rate, minimum: min.rate, ...(l.calculator === 'PER_UNIT' ? { unit: l.unit } : {}) });
-          }
-          const entry: RateEntry = {
-            mode, container_mode: container, origin: origin.trim().toUpperCase(), destination: destination.trim().toUpperCase(), service_level: level, commodity: 'GENERAL',
-            transit_days: /^\d{1,3}$/.test(transit.trim()) ? Number(transit) : 0, lines: out,
-          };
+          const entry = entryBody(editing, { mode, container_mode: container, origin, destination, service_level: level, transit }, lines, digits);
+          if (typeof entry === 'string') return entry;
           const kept = entriesInput(v.entries.filter((e) => e.no !== dialog.edit));
           return { entries: dialog.edit ? entriesInput(v.entries).map((e, i) => (v.entries[i]!.no === dialog.edit ? entry : e)) : [...kept, entry] };
         }}>
@@ -413,7 +490,7 @@ function CardCommands({ card, revision, dialog, close, done }: { card: RateCard;
             <legend className="px-1 text-[13px] text-idpxyz-textMuted">{r.lineN(i + 1)}</legend>
             <SelectField label={r.lineCols.code} value={l.code} empty="" onChange={(code) => { const cc = codes.data?.find((x) => x.code === code); setLine(i, { code, calculator: cc?.calculator ?? l.calculator, unit: cc?.unit || l.unit }); }}
               options={(codes.data ?? []).filter((x) => x.active && x.modes.includes(mode)).map((x) => ({ value: x.code, label: zhCN.withNote(x.name_zh, x.code) }))} />
-            <TextField label={r.fields.currency} value={l.currency} onChange={(cur) => setLine(i, { currency: cur })} required maxLength={3} />
+            <SelectField label={r.fields.currency} value={l.currency} onChange={(cur) => setLine(i, { currency: cur })} options={currencies} />
             <SelectField label={r.lineCols.calculator} value={l.calculator} onChange={(calc) => setLine(i, { calculator: calc })} options={enums.options('rate.charge_code.calculator')} />
             {l.calculator === 'PER_UNIT' && <SelectField label={r.fields.unit} value={l.unit} onChange={(u) => setLine(i, { unit: u })} options={enums.options('rate.charge_code.unit')} />}
             {l.calculator === 'PERCENT_OF' ? (
@@ -436,7 +513,7 @@ function CardCommands({ card, revision, dialog, close, done }: { card: RateCard;
   }
   if ('removeEntry' in dialog)
     return (
-      <CommandDialog {...common} title={r.actions.removeEntry} method="PUT" path={`${base}/versions/${dialog.removeEntry.version}/entries`}
+      <CommandDialog {...common} revision={dialog.revision} title={r.actions.removeEntry} method="PUT" path={`${base}/versions/${dialog.removeEntry.version}/entries`}
         body={() => ({ entries: entriesInput(dialog.removeEntry.entries.filter((e) => e.no !== dialog.no)) })}>
         <p>{r.removeNote(dialog.no)}</p>
       </CommandDialog>

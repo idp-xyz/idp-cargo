@@ -341,7 +341,7 @@ export const zhCN = {
     closeNote: '关闭后订单不能再改；联系人转为受限，保留到期后删除。',
     revokeNote: '撤销这个履约分配：没有货票预留它时才能撤销。',
     amendObligationNote: '改分配是撤销这个分配、在同一行上建一个新分配（新的分配号）；有货票预留时不能改。',
-    reserveNote: '为货票预留这个分配：写一个新的货票号（之后点“建货票”），或已有货票的号（之后在货票页“加分配”）。',
+    reserveNote: '为货票预留这个分配：写一个新的货票号（之后点“建货票”），或已有货票的号（之后在货票页“加分配”）。货票取消或移出这个分配后，在这里“释放预留”。',
     createShipmentNote: '按这个预留建货票：货票先是草稿，计划在货票页里改和确认。',
     createShipmentWhat: (obligation: string, packs: number, kg: string) => `计划分配 ${obligation} 的全部：${packs} 件${kg ? `，${kg} 公斤` : ''}`,
     lockNote: '运输单证签发时锁定订单的当事人和运输：锁定期间改当事人、改运输都会被拒绝。锁定方写单证号。',
@@ -360,7 +360,7 @@ export const zhCN = {
     actions: {
       addLine: '加货物行', amendLine: '改', transport: '改运输', setParty: '设当事人', lock: '锁定当事人', release: '解锁', customs: '报关安排',
       cancel: '取消订单', close: '关闭订单', allocate: '分配', amendObligation: '改分配', revoke: '撤销', reserve: '预留给货票', createShipment: '建货票',
-      showContacts: '显示联系人',
+      showContacts: '显示联系人', hideContacts: '隐藏联系人', releaseReservation: '释放预留',
     },
     fields: {
       orderId: '订单号', quote: '报价', description: '货物描述', packs: '件数', packageType: '包装', packageHint: '包装代码，如 PK（件）、PX（托盘）、CT（纸箱）',
@@ -371,7 +371,9 @@ export const zhCN = {
     },
     lineCols: { no: '行', description: '货物描述', packs: '件数', weight: '毛重', volume: '体积', version: '版本' },
     obCols: { id: '分配号', line: '货物行', packs: '件数', weight: '毛重', volume: '体积', status: '状态', version: '版本', allocated: '分配时间' },
-    resCols: { obligation: '分配号', version: '分配版本', shipment: '货票', reserved: '预留时间', released: '释放时间' },
+    resCols: { obligation: '分配号', version: '分配版本', shipment: '货票', reserved: '预留时间', released: '释放时间', held: '货票那边' },
+    heldBy: { unknown: '', none: '货票还没建', plans: '货票在计划它', gone: '货票已不再计划它' } as Record<string, string>,
+    releaseReservationNote: (obligation: string, shipment: string) => `释放货票 ${shipment} 对分配 ${obligation} 的预留：之后这个分配可以再改、撤销或预留给别的货票。`,
     partyCols: { role: '角色', party: '交易方', address: '地址', contact: '联系人', setBy: '设置' },
   },
   shipments: {
@@ -403,8 +405,9 @@ export const zhCN = {
     notATime: '出发窗口的时间写不对',
     windowOrder: '出发窗口的开始要早于结束',
     confirmNote: (version: number) => `确认第 ${version} 版计划：订单那边会再核对每个分配仍有效、仍为这张货票预留。`,
-    cancelNote: '取消货票会释放它计划的全部分配；取消后不能恢复。',
-    releaseNote: '把这个分配移出货票：货票的最后一个分配不能移出，要取消货票。',
+    cancelNote: '取消货票后不能恢复；它计划的分配仍被订单预留着，要到订单的“履约分配”里“释放预留”，分配才能再改、撤销或另建货票。',
+    releaseNote: '把这个分配移出货票（货票的最后一个分配不能移出，要取消货票）；之后到订单的“履约分配”里“释放预留”。',
+    ordersToRelease: '要释放预留的订单：',
     addNote: '加订单为这张货票预留的分配：写订单号，再选分配。',
     cols: { id: '货票号', customer: '客户', legalEntity: '法人', status: '状态', mode: '运输方式', route: '起运地 → 目的地', departure: '出发窗口', packs: '件数', plan: '计划', created: '建立时间' },
     tabs: { plan: '计划', execution: '执行', membership: '集拼' },
@@ -447,7 +450,12 @@ export const zhCN = {
     cols: { id: '价卡号', name: '名称', side: '买卖', scope: '范围', legalEntity: '法人', party: '交易方', latest: '最新版本', created: '建立' },
     tabs: { overview: '概况' },
     verCols: { version: '版本', status: '状态', valid: '有效期', currency: '币种', source: '来源', published: '发布记录' },
-    lineCols: { code: '费用代码', calculator: '计算方式', rate: '单价', minimum: '最低收费' },
+    lineCols: { code: '费用代码', calculator: '计算方式', rate: '单价', minimum: '最低收费', other: '其他条件' },
+    keptNote: '表单里没有的条件（经停、承运人、班次、条目自己的有效期、货类，每行的最高收费、进位、最低数量、体积系数、分段费率）原样保留。',
+    extras: {
+      via: '经停', carrier: '承运人', frequency: '班次', valid: '条目有效期', commodity: '货类', maximum: '最高收费', step: '进位', minQuantity: '最低数量',
+      volumeFactor: '体积系数', breaks: (n: number) => `${n} 段分段费率`, callForPricing: '询价',
+    },
     actions: {
       draft: '起草版本', addEntry: '加条目', editEntry: '改条目', removeEntry: '删条目', publish: '发布', withdraw: '撤回', addLine: '加费用行', removeLine: '删这一行',
     },
@@ -503,6 +511,8 @@ export const zhCN = {
     filter: '筛选',
     legalEntity: '法人',
     noParties: '没有有这个角色的有效交易方，先在“交易方”里批准角色',
+    minorUnits: (minor: number, currency: string) => `${minor}（${currency} 的最小单位）`,
+    currencyUnknown: (currency: string) => `还没读到币种 ${currency} 的小数位（或它不在参考数据里），请稍后再试`,
     qty: {
       kg: '公斤',
       m3: '立方米',
