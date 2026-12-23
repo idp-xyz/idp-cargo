@@ -46,6 +46,11 @@ func (f *postingFIN) SendPostingInstruction(_ context.Context, cmd finapi.SendPo
 
 func (f *postingFIN) AnswerPostingInstruction(_ context.Context, cmd finapi.AnswerPostingInstruction) (finapi.Receipt, error) {
 	f.answers = append(f.answers, cmd)
+	for i, in := range f.held { // answered: out of SENT, as FIN records it
+		if in.InstructionID == cmd.InstructionID {
+			f.held[i].Status = map[bool]string{true: finapi.PostingAcknowledged, false: finapi.PostingRejected}[cmd.Acknowledged]
+		}
+	}
 	return finapi.Receipt{}, nil
 }
 
@@ -132,6 +137,57 @@ func TestPostingInstructionsReachTheERP(t *testing.T) {
 	wb.postingToDos(r, ListToDos{TenantID: "T"}, func(d ToDo) { todos = append(todos, d) })
 	if len(todos) != 0 {
 		t.Fatalf("a month open: %+v", todos)
+	}
+}
+
+// erpOdd answers PI-1 out of the contract and acknowledges the others.
+type erpOdd struct{ tried int }
+
+func (e *erpOdd) Post(_ context.Context, _ string, in finapi.PostingInstruction) (ERPAnswer, error) {
+	e.tried++
+	if in.InstructionID == "PI-1" {
+		return ERPAnswer{}, fmt.Errorf("%w: the ERP's status is not POSTED, REJECTED or PENDING", errProviderAnswer)
+	}
+	return ERPAnswer{Posted: true, Reference: "V-" + in.InstructionID}, nil
+}
+
+// erpDown is an ERP the worker cannot reach: each instruction it is sent is counted.
+type erpDown struct{ tried int }
+
+func (e *erpDown) Post(context.Context, string, finapi.PostingInstruction) (ERPAnswer, error) {
+	e.tried++
+	return ERPAnswer{}, fmt.Errorf("%w: dial tcp: i/o timeout", errProviderDown)
+}
+
+// 验收标准_阶段10 五之二 M3, M4 (V2.173's review) and its recheck's N1: an ERP not reached stops the tenant's round at the
+// first instruction, instead of waiting out every one; one answer out of the contract holds up that instruction alone;
+// an instruction sent four hours ago and unanswered is the finance team's to-do.
+func TestAnERPNotReachedStopsTheRoundAndShowsOnTheToDos(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	fin := &postingFIN{held: []finapi.PostingInstruction{
+		{InstructionID: "PI-1", LegalEntityID: "LE", BusinessDate: "2026-12-20", Status: finapi.PostingSent, Period: "2026-12", StatusAt: now.Add(-5 * time.Hour), CreatedAt: now},
+		{InstructionID: "PI-2", LegalEntityID: "LE", BusinessDate: "2026-12-21", Status: finapi.PostingSent, Period: "2026-12", StatusAt: now.Add(-time.Hour), CreatedAt: now},
+		{InstructionID: "PI-3", LegalEntityID: "LE", BusinessDate: "2026-12-22", Status: finapi.PostingPending, CreatedAt: now},
+	}}
+	erp := &erpDown{}
+	w := &CaseWorker{now: func() time.Time { return now }, logger: slog.New(slog.NewTextHandler(io.Discard, nil)), postings: fin, erp: erp}
+	w.sendPostings(context.Background(), "T")
+	if erp.tried != 1 || len(fin.answers) != 0 {
+		t.Fatalf("an ERP not reached: tried %d, answers %+v", erp.tried, fin.answers)
+	}
+	odd := &erpOdd{}
+	w.erp = odd
+	w.sendPostings(context.Background(), "T")
+	if odd.tried != 3 || len(fin.answers) != 2 { // PI-1 out of the contract; PI-2 and PI-3 answered
+		t.Fatalf("an answer out of the contract: tried %d, answers %+v", odd.tried, fin.answers)
+	}
+	fin.answers = nil
+	wb := &Workbench{postings: fin, now: func() time.Time { return now }}
+	ctx := identity.WithPrincipal(context.Background(), identity.Principal{TenantID: "T", ActorID: "fm-1", Permissions: []string{"fin:Read"}})
+	var todos []ToDo
+	wb.postingToDos(wb.reading(ctx, "T", "fm-1"), ListToDos{TenantID: "T"}, func(d ToDo) { todos = append(todos, d) })
+	if len(todos) != 1 || todos[0].Kind != ToDoPostingUnanswered || todos[0].Subject != "PI-1" || todos[0].Role != RoleFinance || !todos[0].Since.Equal(now.Add(-5*time.Hour)) {
+		t.Fatalf("the unanswered instruction's to-do: %+v", todos)
 	}
 }
 

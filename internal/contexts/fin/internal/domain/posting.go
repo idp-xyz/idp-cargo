@@ -275,6 +275,7 @@ type PostingInstruction struct {
 	Lines         []PostingLine
 	Status        string
 	StatusNo      int
+	StatusAt      time.Time // when the status was recorded (V2.173: an instruction SENT long ago is a to-do)
 	Period        string
 	ERPReference  string
 	Reason        string

@@ -85,7 +85,7 @@ func (w *CaseWorker) subscribe(ctx context.Context, e eventing.Envelope) error {
 			failed = append(failed, err)
 			continue
 		}
-		if err = w.attempt(ctx, handling, s, e); err != nil {
+		if _, err = w.attempt(ctx, handling, s, e); err != nil {
 			failed = append(failed, err)
 		}
 	}
@@ -105,9 +105,9 @@ func (w *CaseWorker) inboxCall(ctx context.Context, f func(context.Context) erro
 	return false, err
 }
 
-// attempt has the subscriber handle the event within the handling context and records the outcome; only the inbox's
-// failure is answered.
-func (w *CaseWorker) attempt(ctx, handling context.Context, s subscription, e eventing.Envelope) error {
+// attempt has the subscriber handle the event within the handling context and records the outcome; it answers the
+// handling's error and the inbox's.
+func (w *CaseWorker) attempt(ctx, handling context.Context, s subscription, e eventing.Envelope) (error, error) {
 	err := s.handle(w.as(handling, e.Scope), e)
 	if err != nil {
 		w.logger.Warn("subscription: an event's handling failed; the worker tries it again", "tenant", e.Scope, "subscriber", s.name,
@@ -120,7 +120,7 @@ func (w *CaseWorker) attempt(ctx, handling context.Context, s subscription, e ev
 		w.logger.Error("subscription: the inbox was not written; the relay delivers the event again", "tenant", e.Scope, "subscriber", s.name,
 			"event", e.ID, "error", rerr)
 	}
-	return rerr
+	return err, rerr
 }
 
 // retrySubscriptions tries again the tenant's failed events that are due, at most retriesPerRound a round (六之二 1).
@@ -137,18 +137,21 @@ func (w *CaseWorker) retrySubscriptions(ctx context.Context, tenant string) {
 		w.logger.Error("subscription: the failed events were not read", "tenant", tenant, "error", err)
 		return
 	}
+	down := map[string]bool{} // a subscriber whose provider was not reached this round (V2.173's recheck, N4)
 	for _, r := range rows {
 		if ctx.Err() != nil {
 			return
 		}
 		i := slices.IndexFunc(w.subscriptions, func(s subscription) bool { return s.name == r.Subscriber })
-		if i < 0 {
+		if i < 0 || down[r.Subscriber] {
 			continue
 		}
 		payload, _ := json.Marshal(map[string]string{"subject_id": r.SubjectID})
 		e := eventing.Envelope{ID: eventing.EventID(r.EventID), Source: r.Source, Type: eventing.EventType(r.EventType), Scope: tenant, Payload: payload}
 		handling, cancel := context.WithTimeout(ctx, retryBudget)
-		_ = w.attempt(ctx, handling, w.subscriptions[i], e)
+		if herr, _ := w.attempt(ctx, handling, w.subscriptions[i], e); errors.Is(herr, errProviderDown) {
+			down[r.Subscriber] = true // the others wait for the next round instead of each waiting out the provider
+		}
 		cancel()
 	}
 }

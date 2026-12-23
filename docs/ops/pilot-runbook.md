@@ -14,7 +14,7 @@
 | PostgreSQL 16 | 全部业务数据 | 两个角色：迁移角色（建表、改表，只在发布时用）、应用角色 `cargo_app`（不是超级用户，不绕过行级安全） |
 | `cargo-migrate` | 按清单执行迁移 | 只用迁移角色，只在发布时跑 |
 | `cargo-api` | `/v1` 接口、文档页 `/docs`、健康检查 `/healthz`、就绪检查 `/readyz` | 可以跑多份，放在负载均衡后面；入口要按客户端地址限流、限请求体大小（承运人报文接口不要令牌，防洪靠入口） |
-| `cargo-worker` | 投递事件、订阅、例外刷新、三年清除、收入确认、交 ERP | **只跑一份**：它按租户排日程，两份会重复交 ERP、重复清除 |
+| `cargo-worker` | 投递事件、订阅、例外刷新、三年清除、收入确认、交 ERP | **整个部署只跑一份**：它按租户排日程，两份会重复交 ERP、重复清除；投递时它认领的事件不分租户，不归它管的租户的事件它跳过、别的 worker 也拿不到，所以不能一个租户一份。接了真服务商（`-erp http`、`-einvoice http`）时，这个部署只服务这一个租户（`-tenants` 写它）；以后按租户配服务商再放开（外部确认清单） |
 | `cargo-refdata` | 导入参考数据新版（UN/LOCODE） | 迁移角色，按需手工跑 |
 | `cargo-mcp` | 给 IDP 网关的只读工具 | 试点可不部署 |
 | 证据存储 | 上传的单证、承运人原始报文 | 本地目录或 S3 兼容的对象存储 |
@@ -64,7 +64,8 @@
 | `IDP_CARGO_POSTGRES_DSN` | 应用角色 | 必填 |
 | `-tenants` | 处理哪些租户（逗号分隔，`前缀*` 表示一组） | 试点租户 |
 | `-check-every` | 例外刷新和日程的间隔 | 默认 5 分钟 |
-| `-erp`、`-einvoice` | ERP、数电票服务商；现在只有 `stub`（桩） | 真服务商接好以前不写，指令和开票请求在待办里等着 |
+| `-erp`、`-einvoice` | ERP、数电票服务商：`stub`（桩，只用于试用环境）或 `http`（Cargo 的接口契约，V2.173） | 服务商按 `docs/api/erp-adapter.md`、`docs/api/einvoice-adapter.md` 接好后写 `http`；之前不写，指令和开票请求在待办里等着 |
+| `IDP_CARGO_ERP_URL`、`IDP_CARGO_ERP_KEY`、`IDP_CARGO_EINVOICE_URL`、`IDP_CARGO_EINVOICE_KEY` | 服务商的地址（https，有主机，不带查询串）和共享密钥（32 字节以上，按字面字节用，前后不能有空白） | `-erp http`、`-einvoice http` 时必填；这时 `-tenants` 必须正好写一个租户，一套服务商只属于一个租户 |
 | `-sink` | 事件转发地址 | 不需要就不写 |
 | `-batch`、`-lease`、`-poll`、`-max-attempts`、`-max-failures`、`-retry-base`、`-retry-max`、`-sink-timeout` | 投递的节奏 | 默认即可 |
 
@@ -87,7 +88,7 @@
 - [ ] 限流没有关（日志里没有 `RATE_PER_*=0`）。
 - [ ] 负载均衡或网关按客户端地址限流，请求体不超过 2 MiB；`/v1/inbound/` 只对约定的承运人地址开放更好。
 - [ ] 证据存储是对象存储，已开版本保留和备份。
-- [ ] `cargo-worker` 没有 `-erp stub`、`-einvoice stub`。真 ERP、数电票服务商没接好之前，记账和开票留在待办里，财务按旧办法处理（外部确认清单）。
+- [ ] `cargo-worker` 没有 `-erp stub`、`-einvoice stub`；服务商按 Cargo 的接口契约接好后用 `-erp http`、`-einvoice http`，先用一条测试指令、一张测试票核对“同一编号回同样的应答”。没接好之前，记账和开票留在待办里，财务按旧办法处理。
 - [ ] UN/LOCODE 导入了完整的当前版；箱型 S3 的冷藏、开顶四个箱型核对过。
 - [ ] 入站连接是和承运人约定好的，密钥经约定的渠道交换；试用环境的连接、令牌、租户都不在试点库里。
 - [ ] 隐私评估 V1.3 第 13 节“试点前必须完成”的事项已了结，数据保护负责人已签核。
