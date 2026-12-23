@@ -27,6 +27,8 @@ type fakeCredit struct {
 	itemsRead   []string
 	// overdueAt, when given, answers fin.F11 by legal entity and time (the zero time: now), for the settings' history
 	overdueAt func(le string, at time.Time) string
+	// pastErr fails a read of the settings as of a past time
+	pastErr error
 }
 
 func (f *fakeCredit) ListCreditExposure(_ context.Context, q finapi.ListCreditExposure) ([]finapi.CreditAccount, error) {
@@ -45,6 +47,9 @@ func (f *fakeCredit) ListOpenDebtorItems(_ context.Context, q finapi.ListOpenDeb
 func (f *fakeCredit) GetFinSettings(_ context.Context, q finapi.GetFinSettings) (finapi.FinSettings, error) {
 	if err := f.settingsErr[q.ScopeID]; err != nil {
 		return finapi.FinSettings{}, err
+	}
+	if !q.AsOf.IsZero() && f.pastErr != nil {
+		return finapi.FinSettings{}, f.pastErr
 	}
 	out := finapi.FinSettings{TenantID: q.TenantID, ScopeKind: q.ScopeKind, ScopeID: q.ScopeID}
 	for key, def := range map[string]string{finapi.SettingAutoHoldOverLimit: finapi.AutoHold, finapi.SettingAutoHoldOverdue: finapi.AfterThirty} {
@@ -338,5 +343,23 @@ func TestAnUnknownCreditSettingLeavesTheLegalEntity(t *testing.T) {
 	}
 	if _, err := w.creditPolicyOf(context.Background(), "T", "LE"); err == nil {
 		t.Fatal("an unknown value read as a policy")
+	}
+}
+
+// The recheck of V2.177, R1: when the settings at a release cannot be read, the overdue rule waits for the next check and
+// the over-limit rule still holds the debtor.
+func TestAFailedReadAtTheReleaseLeavesTheOverLimitRule(t *testing.T) {
+	cny := func(minor int64) kernel.Money { return kernel.Money{Currency: "CNY", Minor: minor} }
+	released := time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)
+	f := &fakeCredit{accounts: []finapi.CreditAccount{{LegalEntityID: "LE", DebtorPartyID: "over", Revision: 3, Status: finapi.CreditOK,
+		Terms: []finapi.CreditTerms{{Limit: cny(1_00)}}, Exposure: cny(10_00), OverLimit: true,
+		Holds: []finapi.CreditHold{{HoldNo: 1, Code: finapi.HoldOverdue, PlacedBy: WorkerActor, PlacedAt: released.Add(-time.Hour), ReleasedBy: "mia", ReleasedAt: released}}}},
+		items:   map[string][]finapi.DebtorInvoice{"over": {{InvoiceID: "DN-1", Number: "INV-1", DueDate: "2026-11-01", Open: cny(10_00)}}},
+		pastErr: context.DeadlineExceeded}
+	w := &CaseWorker{now: func() time.Time { return time.Date(2026, 12, 23, 2, 0, 0, 0, time.UTC) }, logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		credit: f, entities: entities{"LE"}}
+	w.holdCredit(context.Background(), "T")
+	if len(f.holds) != 1 || f.holds[0].Code != finapi.HoldOverLimit || strings.Contains(f.holds[0].Reason, "debit note") {
+		t.Fatalf("the holds: %+v", f.holds)
 	}
 }

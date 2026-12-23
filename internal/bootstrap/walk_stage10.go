@@ -269,8 +269,8 @@ func (w *Walk) creditHold() {
 		inForce[fmt.Sprint(dig(it, "key"))] = dig(it, "value")
 	}
 	w.check("十 七：放宽的设置等另一人批准（提议人有批准权也不行）；批准后法人 LE 的 fin.F10 是 DO_NOT_HOLD，fin.F11 是公司的 15 天", number(proposed, "version") == 0 &&
-		own.status >= 400 && own.status != 403 && number(approved, "version") > 0 && inForce["fin.F10"] == "DO_NOT_HOLD" && inForce["fin.F11"] == "AFTER_15_DAYS",
-		"%v, %d, %v, %v", proposed, own.status, approved, inForce)
+		own.status == http.StatusUnprocessableEntity && strings.Contains(fmt.Sprint(own.body), "SETTINGS_SAME_ACTOR") && number(approved, "version") > 0 && inForce["fin.F10"] == "DO_NOT_HOLD" && inForce["fin.F11"] == "AFTER_15_DAYS",
+		"%v, %d %v, %v, %v", proposed, own.status, own.body, approved, inForce)
 	w.say("把 party-h02 的额度降到 1 元（敞口超过额度）；后台程序按设置不再冻结")
 	w.post(fin, debtor("party-h02")+"/credit-terms", "GET "+debtor("party-h02")+"/credit", M{"limit": jcny(100), "payment_days": 30,
 		"payment_basis": "INVOICE_DATE", "occurred_at": now()})

@@ -63,7 +63,8 @@ func finItem(key, zh, en string, control bool, explanation string, def string, v
 
 // FinSettingsCatalogue is the catalogue of FIN's settings: the items of the design's section 5 that concern the
 // apportionment of a consolidation's costs (F1 to F9), and since V2.177 the automatic credit hold's two rules (F10, F11),
-// each from strict to loose, the standard profile's value as the default. All are internal controls: each relaxes a
+// each from strict to loose, the standard profile's value as the default (F10 and F11 are in no profile: their default
+// is the catalogue's own). All are internal controls: each relaxes a
 // check that another person or a voucher makes, or a hold the worker places. The finance policy (E1 to E4) is
 // listed as reference data (V2.100).
 func FinSettingsCatalogue() *settings.Catalogue {

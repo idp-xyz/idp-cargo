@@ -84,14 +84,24 @@ func (w *CaseWorker) overdueDaysAt(ctx context.Context, tenant, le string, at ti
 
 // releaseDays answers the days that measured "overdue at the release" of an OVERDUE hold a person released: fin.F11's
 // days in force at the release, else (DO_NOT_HOLD then) at the hold's placing, else today's (the review of V2.177, M1).
-func (w *CaseWorker) releaseDays(ctx context.Context, tenant, le string, hold finapi.CreditHold, today int) (int, error) {
+// The settings at a past time do not change, so one check reads each legal entity and time once (history; the recheck's
+// R2).
+func (w *CaseWorker) releaseDays(ctx context.Context, tenant, le string, hold finapi.CreditHold, today int, history map[string]int) (int, error) {
 	for _, at := range []time.Time{hold.ReleasedAt, hold.PlacedAt} {
 		if at.IsZero() {
 			continue
 		}
-		days, err := w.overdueDaysAt(ctx, tenant, le, at)
-		if err != nil || days > 0 {
-			return days, err
+		key := le + "@" + at.UTC().Format(time.RFC3339Nano)
+		days, known := history[key]
+		if !known {
+			var err error
+			if days, err = w.overdueDaysAt(ctx, tenant, le, at); err != nil {
+				return 0, err
+			}
+			history[key] = days
+		}
+		if days > 0 {
+			return days, nil
 		}
 	}
 	return today, nil
@@ -197,6 +207,7 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 		w.creditMu.Unlock()
 	}
 	today := w.now().In(chinaTime).Format(time.DateOnly)
+	history := map[string]int{} // fin.F11's days by legal entity and past time, read once in this check
 	for _, a := range accounts {
 		policy, known := policies[a.LegalEntityID]
 		if !known || a.Status == finapi.CreditOnHold || len(a.Terms) == 0 {
@@ -217,9 +228,10 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 		since, sinceDays := "", 0
 		if overdueRelease != nil && policy.overdueDays > 0 {
 			since = overdueRelease.ReleasedAt.In(chinaTime).Format(time.DateOnly)
-			if sinceDays, err = w.releaseDays(actor, tenant, a.LegalEntityID, *overdueRelease, policy.overdueDays); err != nil {
-				w.logger.Error("credit: the settings at a release were not read; the account waits for the next check", "tenant", tenant, "debtor", a.DebtorPartyID, "error", err)
-				continue
+			if sinceDays, err = w.releaseDays(actor, tenant, a.LegalEntityID, *overdueRelease, policy.overdueDays, history); err != nil {
+				// the overdue side waits for the next check; the over-limit rule does not (the recheck's R1)
+				w.logger.Error("credit: the settings at a release were not read; the overdue rule waits for the next check", "tenant", tenant, "debtor", a.DebtorPartyID, "error", err)
+				items = nil
 			}
 		}
 		d, n, late := overdue(items, today, since, policy.overdueDays, sinceDays)

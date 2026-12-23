@@ -74,7 +74,7 @@ func derived(changes map[string]string) []ProfileItem {
 
 var profiles = []Profile{
 	{ID: "STANDARD", TitleEN: "Standard", TitleZH: "标准", Items: standardItems,
-		For: "The default, for most freight forwarders: every item takes its default, which is how the system behaved before the settings."},
+		For: "The default, for most freight forwarders: every item takes its default, which is how the system behaved before the settings. The automatic credit hold's F10 and F11 are in no profile: the company sets its own credit policy."},
 	{ID: "STRICT", TitleEN: "Strict", TitleZH: "严格", For: "For a company audited or with demanding internal control: both the submitter and the previewer of an apportionment " +
 		"are checked against its confirmer, which wants at least three finance staff; a pending attribution blocks closing a pool; a confirmed attribution is " +
 		"confirmed again when its cost changes; and only a supervisor releases a carrier's contradiction.",
