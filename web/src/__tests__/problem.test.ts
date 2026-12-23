@@ -1,0 +1,34 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { messageOf, problemOf } from '../api/problem';
+import { zhCN } from '../i18n/zh-CN';
+
+// 十 16, 23: a refusal reads in Chinese by its code; an unknown code reads "操作被拒绝" with its original kept.
+describe('problems', () => {
+  it('read in Chinese by code, 403 as no permission, an unknown code as refused', () => {
+    expect(messageOf({ status: 409, code: 'VERSION_CONFLICT' })).toEqual({ text: zhCN.errors.VERSION_CONFLICT, known: true });
+    expect(messageOf({ status: 403, code: 'SOMETHING_NEW' }).text).toBe(zhCN.errors.FORBIDDEN);
+    expect(messageOf({ status: 422, code: 'SOMETHING_NEW' })).toEqual({ text: '操作被拒绝', known: false });
+  });
+
+  it('keep the code, the detail and the correlation id of the answer', async () => {
+    const res = new Response(JSON.stringify({ code: 'NOT_FOUND', status: 404, detail: 'no shipment S-1', correlation_id: 'c-1' }), { status: 404 });
+    expect(await problemOf(res)).toEqual({ status: 404, code: 'NOT_FOUND', title: undefined, detail: 'no shipment S-1', correlationId: 'c-1' });
+    const bare = new Response('oops', { status: 502, headers: { 'X-Correlation-ID': 'c-2' } });
+    expect(await problemOf(bare)).toMatchObject({ status: 502, code: 'HTTP_502', correlationId: 'c-2' });
+  });
+
+  it('have Chinese for every code the API answers with (read from the Go source)', () => {
+    const codes = new Set<string>();
+    const files = readdirSync('../internal', { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
+    for (const f of files) {
+      const src = readFileSync(`../internal/${f}`, 'utf8');
+      for (const m of src.matchAll(/WriteProblem\([\s\S]{0,160}?"([A-Z][A-Z_]{2,})"/g)) codes.add(m[1]!);
+      // the bearer check's refusals (transport/http/server.go: failed("NO_BEARER_TOKEN", ...))
+      if (f.endsWith('transport/http/server.go')) for (const m of src.matchAll(/\bfailed\("([A-Z][A-Z_]{2,})"/g)) codes.add(m[1]!);
+    }
+    expect(codes.size).toBeGreaterThan(20);
+    const missing = [...codes].filter((c) => !(c in zhCN.errors));
+    expect(missing).toEqual([]);
+  });
+});

@@ -141,9 +141,9 @@ func (w *Workbench) WithPostings(p WorkbenchPostings) *Workbench {
 
 // postingToDos adds to the tenant-wide list of a person who reads FIN a legal entity whose pending instructions have no
 // month open to post in (the finance manager opens the next month), and each instruction the ERP rejected (set right
-// what it says, then issue it again).
+// what it says, then issue it again). A person who may not read FIN is told FIN was left out (V2.179).
 func (w *Workbench) postingToDos(r *reading, q ListToDos, add func(ToDo)) {
-	if w.postings == nil || !r.reads("FIN") {
+	if w.postings == nil || !r.can("FIN") {
 		return
 	}
 	rejected, err := w.postings.ListPostingInstructions(r.ctx, finapi.ListPostingInstructions{TenantID: q.TenantID, ToReissue: true,

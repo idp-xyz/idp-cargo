@@ -11,6 +11,7 @@ import (
 	"time"
 
 	eventing "go.idp.xyz/idp-bento-go/eventing"
+	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	finapi "go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 )
@@ -208,4 +209,39 @@ func TestThePostingRoutesPermissions(t *testing.T) {
 	if len(want) > 0 {
 		t.Errorf("not routed: %v", want)
 	}
+}
+
+// V2.179 (验收标准_阶段11_界面.md 十 20): the tenant-wide to-dos name a module the person may not read instead of
+// leaving its to-dos out silently: a warehouse person is told FIN's postings and fapiao were not listed, a person
+// without DOC that the dispatches were not; one who reads them is told nothing.
+func TestTheTenantToDosNameTheModulesNotRead(t *testing.T) {
+	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	wb := &Workbench{postings: &postingFIN{}, fapiao: fapiaoNone{}, dispatches: dispatchesNone{}, now: func() time.Time { return now }}
+	read := func(perms ...string) *reading {
+		ctx := identity.WithPrincipal(context.Background(), identity.Principal{TenantID: "T", ActorID: "a-1", Permissions: perms})
+		r := wb.reading(ctx, "T", "a-1")
+		q := ListToDos{TenantID: "T"}
+		wb.postingToDos(r, q, func(ToDo) {})
+		wb.fapiaoToDos(r, q, func(ToDo) {})
+		wb.dispatchToDos(r, q, now, func(ToDo) {})
+		return r
+	}
+	if r := read("phy:*", "evt:Read"); fmt.Sprint(r.omitted) != "[FIN DOC]" {
+		t.Errorf("a warehouse person: omitted %v", r.omitted)
+	}
+	if r := read("fin:Read", "doc:Read"); len(r.omitted) != 0 {
+		t.Errorf("a person who reads FIN and DOC: omitted %v", r.omitted)
+	}
+}
+
+type fapiaoNone struct{}
+
+func (fapiaoNone) ListFailedFapiaoRecords(context.Context, finapi.ListFailedFapiaoRecords) ([]finapi.FapiaoRecord, error) {
+	return nil, nil
+}
+
+type dispatchesNone struct{}
+
+func (dispatchesNone) ListDispatchesOutcomeUnknown(context.Context, docapi.ListDispatchesOutcomeUnknown) ([]docapi.DocumentDispatch, error) {
+	return nil, nil
 }

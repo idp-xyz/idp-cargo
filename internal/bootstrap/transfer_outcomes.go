@@ -126,9 +126,10 @@ func (w *Workbench) WithDispatches(d WorkbenchDispatches) *Workbench {
 }
 
 // dispatchToDos adds to the tenant-wide list of a person who reads DOC the dispatches whose outcome has not been
-// known for 7 days: the documents team finds out whether they were sent and records it (七 3).
+// known for 7 days: the documents team finds out whether they were sent and records it (七 3). A person who may not
+// read DOC is told DOC was left out (V2.179).
 func (w *Workbench) dispatchToDos(r *reading, q ListToDos, now time.Time, add func(ToDo)) {
-	if w.dispatches == nil || !r.reads("DOC") {
+	if w.dispatches == nil || !r.can("DOC") {
 		return
 	}
 	found, err := w.dispatches.ListDispatchesOutcomeUnknown(r.ctx, docapi.ListDispatchesOutcomeUnknown{TenantID: q.TenantID,

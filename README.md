@@ -125,6 +125,7 @@ migrations/sea/                 SEA migrations: 000001_sea_ocean_movement_house_
 migrations/ref/                 reference data: location tables and the S1 location subset
 migrations/manifest/            order in which the contexts' migrations run
 tools/dependency-check/         package rules of the structure baseline; cross-context allowlist generated from the Context Map
+web/                            the staff UI (CargoPai, V2.179): React and TypeScript on idp-ui's workbench shell (web/vendor/idp-ui, synced by tools/web/sync-idp-ui.sh); served by cargo-api -ui-dir web/dist; see web/README.md
 .github/CODEOWNERS              an owner for every context directory and the kernel
 ```
 
@@ -231,6 +232,14 @@ GitHub Actions, `ubuntu-24.04` runner, workflow `org-pg16-contract.yml`, on ever
     - Requests are kept three years after closing (`platform/000006`, purged by the worker).
     - To-dos for the privacy role: requests older than ten days, and contacts kept of parties archived 36 months ago.
     - The pilot runbook gains the incident plan and its drill (section 11) and the checklist's storage-level encryption.
+  - The web UI's shell and 我的待办 (V2.179; `验收标准_阶段11_界面.md` 十; `web/README.md`).
+    - `web/` is a pnpm workspace with idp-ui's packages vendored as they are at a recorded commit (`web/vendor/idp-ui/VENDOR.md`); a change to them goes to idp-ui first. CI's `web` job checks the copy, then types, lint, unit tests, the build, and that the API types are the contract's.
+    - The shell is idp-ui's workbench: CargoPai's mark, the command palette (Ctrl K), the person and roles from `/v1/me`, the business groups and their menus shown as the person's permissions allow (the server's rule: a wildcard does not grant an action granted by name only), work tabs with 我的待办 as the home tab that never closes; the API calls of the tab and the session in the side panels.
+    - Logging in: the development login on this machine (`POST /dev/sessions`) and the identity platform's (authorization code with PKCE, renewal by the refresh token, no iframe); the token in the tab's sessionStorage only; an expired or refused token goes back to the login page with where the person was going.
+    - The API client: an Idempotency-Key per user action whose body and `occurred_at` (on the server's clock, from `/v1/me`) stay the same on a retry after a lost answer or a 503; If-Match from the ETag; refusals in Chinese by their code, the original and the correlation id behind a disclosure.
+    - 我的待办: the to-dos of each of the person's roles, the figures of the blocking, overdue and high ones as filters, sorting, filters by module, kind and severity, CSV with a BOM; what the list could not show said in Chinese; 去处理 opens where a to-do is handled, as a read-only tab of its GET until that screen comes (the version is named).
+    - The tenant-wide to-dos now name FIN and DOC in `omitted` for a person who may not read them, instead of leaving out the postings, fapiao and dispatches silently.
+    - `tools/demo/trial.sh` builds the UI when pnpm is at hand. The browser walk (Playwright and axe) runs against a real cargo-api: three roles, the figures, 去处理, what the warehouse may not see, the keyboard alone, a refused token, the CSV.
   - The web UI's foundation (V2.178; `验收标准_阶段11_界面.md` 九). Stage 11 builds the UI (React and TypeScript on idp-ui); this version is the API's side of it.
     - `cargo-api -ui-dir <dir>` serves the built UI on the API's own origin, so the browser needs no CORS: a file as it is, a route the UI takes in the browser as `index.html`, with a strict CSP (this origin and the identity platform's only). Every answer carries `nosniff`, `Referrer-Policy: no-referrer` and `X-Frame-Options: DENY`; the routes' GET answers `Cache-Control: no-store`.
     - `GET /ui-config` (no token) tells the UI how to log in: the identity platform's issuer and audience and the UI's public client (`IDP_CARGO_UI_OIDC_CLIENT_ID`, `IDP_CARGO_UI_OIDC_SCOPES`), and whether the development login is open.

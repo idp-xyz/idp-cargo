@@ -54,7 +54,7 @@
 | `IDP_CARGO_OIDC_TENANT_CLAIM`、`IDP_CARGO_OIDC_ROLES_CLAIM` | 令牌里租户、角色的声明名 | 默认 `tenant_id`、`roles`，按身份平台改 |
 | `IDP_CARGO_POLICY_FILE` | 角色到权限的对照文件（JSON） | 建议给：把身份平台的角色名对到 Cargo 的权限；不给就用代码里的默认角色表 |
 | `-dev-tokens`、`IDP_CARGO_API_TOKEN_KEY` | 开发令牌；开了它才有开发登录 `POST /dev/sessions`（只接受本机请求）和 `/docs` 接口说明页。开了它的 cargo-api 绝不能放在反向代理后面：同机代理转来的请求看起来就是本机的 | **试点不给** |
-| `-ui-dir` | 界面（V2.178 起）：构建好的界面目录，和 API 同一个地址提供，不用跨域 | 给：随版本发布的界面目录 |
+| `-ui-dir` | 界面（V2.178 起）：构建好的界面目录，和 API 同一个地址提供，不用跨域 | 给：随版本发布的界面目录，即仓库 `web/` 按锁文件构建出的 `web/dist`（`pnpm install --frozen-lockfile && pnpm build`，V2.179 起） |
 | `IDP_CARGO_UI_OIDC_CLIENT_ID`、`IDP_CARGO_UI_OIDC_SCOPES` | 界面在身份平台登记的公开客户端（授权码加 PKCE）和范围（默认 `openid profile`）；`GET /ui-config` 把它们和签发方、受众告诉界面 | 给：身份平台登记界面后填 |
 | `IDP_CARGO_UI_CONNECT_SRC` | 界面登录还要连的其他来源（身份平台的令牌端点不在签发方的地址上时），空格分隔 | 按身份平台填，多数不用 |
 | `-docs` | `/docs` 接口说明页（它的脚本从 unpkg 取） | **试点不给**；`/docs/openapi.json` 一直有 |

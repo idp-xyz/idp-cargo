@@ -117,7 +117,12 @@ tools/localpg/localpg.sh grants trial
 mint_tokens
 stop_server
 mkdir -p "$dir/evidence" && chmod 700 "$dir/evidence"
-# the web UI (V2.178): the built one when there is one (web/dist, V2.179), else a placeholder page
+# the web UI (V2.178): built from web/ by its lockfile (V2.179) when pnpm is at hand, else the last build, else a
+# placeholder page
+if [ -f web/package.json ] && command -v pnpm >/dev/null 2>&1; then
+  (cd web && pnpm install --frozen-lockfile --silent && pnpm build) > "$dir/web-build.log" 2>&1 < /dev/null ||
+    { echo "trial: the web UI did not build; see $dir/web-build.log" >&2; exit 1; }
+fi
 ui="$(pwd)/web/dist"
 [ -f "$ui/index.html" ] || ui="$(pwd)/tools/demo/ui-placeholder"
 # no rate limits in the trial (V2.168): its walks send requests one after another, faster than a person

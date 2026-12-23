@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024.000000000" height="1024.000000000" viewBox="0.000000000 0.000000000 1024.000000000 1024.000000000" role="img">
+  <title>CargoPai app icon</title>
+  <rect width="1024" height="1024" rx="200" fill="#3701FC" />
+  <g transform="translate(92.160000000 259.106666667) scale(2.521561562)">
+    <g data-role="monogram" data-geometry-sha256="c8c53ba966cf70879b881734b1e8dbcfffb785700302114410e7a0935dc6e612" fill="#FFFFFF" transform="scale(0.925)">
+      <path d="M 92 0 H 168 L 150 45 H 92 A 47 47 0 0 0 92 139 H 153 L 135 184 H 92 A 92 92 0 0 1 92 0 Z" />
+      <path d="M 186 0 H 268 A 92 92 0 0 1 268 184 H 205 L 182.6 240 H 130.6 L 171 139 H 268 A 47 47 0 0 0 268 45 H 168 Z" />
+    </g>
+  </g>
+</svg>

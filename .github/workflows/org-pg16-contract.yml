@@ -224,3 +224,34 @@ jobs:
         run: go test -tags integration -race -count=1 -timeout 30m ./...
       - name: Go vet
         run: go vet -tags integration ./...
+  # The web UI (验收标准_阶段11_界面.md 十 5, V2.179): the vendored idp-ui as recorded, the dependencies by the lockfile,
+  # types, lint, unit tests, the build, and the API types generated from the contract as committed.
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: The vendored idp-ui is the recorded commit
+        run: ../tools/web/sync-idp-ui.sh --check
+      - name: Install by the lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Types
+        run: pnpm typecheck
+      - name: Lint
+        run: pnpm lint
+      - name: Unit tests
+        run: pnpm test
+      - name: Build
+        run: pnpm build
+      - name: The API types are the contract's
+        run: pnpm check-api-types
