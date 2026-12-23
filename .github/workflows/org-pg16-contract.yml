@@ -163,6 +163,8 @@ jobs:
           GRANT UPDATE (active,secret,secret_command,revision,changed_by,changed_at) ON cargo_platform.inbound_connection TO cargo_app;
           GRANT UPDATE (status,attempts,dismissed_by,dismiss_reason,replayed_by,changed_at) ON cargo_platform.inbound_message TO cargo_app;
           GRANT UPDATE (outcome,target,reason,changed_at) ON cargo_platform.inbound_event TO cargo_app;
+          GRANT UPDATE (status,closed_by,closed_at,outcome) ON cargo_platform.personal_data_request TO cargo_app;
+          GRANT DELETE ON cargo_platform.personal_data_request, cargo_platform.personal_data_request_event TO cargo_app;
           GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_air TO cargo_app;
           GRANT UPDATE (state,mawb_status,cancel_reason,cancelled_by,cancelled_at,revision,updated_at) ON cargo_air.air_movement TO cargo_app;
           GRANT UPDATE (end_kind,ended_by,ended_at,end_entered_at,successor_no) ON cargo_air.house_waybill TO cargo_app;
@@ -174,11 +176,14 @@ jobs:
           GRANT UPDATE (status,execution_id,difference_reason,stuffed_by,stuffed_at,stuffed_phy_seal,stuffed_phy_sealed_at,release_reason,released_by,released_at,movement_id,revision,updated_at) ON cargo_sea.container_visit TO cargo_app;
           GRANT UPDATE (response,response_source,responded_at,response_by,response_entered_at) ON cargo_sea.vgm_assertion TO cargo_app;
           REVOKE SELECT ON cargo_sea.vgm_signatory FROM cargo_app;
-          REVOKE INSERT ON cargo_sea.vgm_signatory_access FROM cargo_app;
-          GRANT DELETE ON cargo_sea.vgm_signatory_access TO cargo_app;
+          REVOKE SELECT, INSERT, DELETE ON cargo_sea.vgm_signatory_access FROM cargo_app;
+          GRANT EXECUTE ON FUNCTION cargo_sea.list_vgm_signatory_access(text, integer) TO cargo_app;
+          GRANT EXECUTE ON FUNCTION cargo_sea.purge_vgm_signatory_access(integer) TO cargo_app;
           GRANT EXECUTE ON FUNCTION cargo_sea.log_vgm_signatory_read(text, integer, text, text) TO cargo_app;
           GRANT EXECUTE ON FUNCTION cargo_sea.read_logged_vgm_signatory(uuid) TO cargo_app;
           GRANT EXECUTE ON FUNCTION cargo_sea.vgm_signatory_count(text) TO cargo_app;
+          GRANT EXECUTE ON FUNCTION cargo_sea.log_vgm_signatory_search(text[], text) TO cargo_app;
+          GRANT EXECUTE ON FUNCTION cargo_sea.found_vgm_signatories(uuid) TO cargo_app;
           GRANT UPDATE (next_val,updated_at) ON cargo_sea.numbering_sequence TO cargo_app;
           GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_doc TO cargo_app;
           GRANT UPDATE (state,cancel_reason,cancelled_by,cancelled_at,movement_id,consolidation_id,revision,updated_at) ON cargo_doc.transport_document TO cargo_app;

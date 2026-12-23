@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	orgapi "go.idp.xyz/idp-cargo/internal/contexts/org/api"
 	"log/slog"
 	"math"
 	"slices"
@@ -61,8 +62,8 @@ const (
 
 // The modules the to-dos come from, and the roles, that the list may be filtered by.
 var (
-	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN", "EVT", "CUS", "PLATFORM"}
-	toDoRoles   = []string{RoleOps, RoleDocs, RoleFinance, RoleWarehouse}
+	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN", "EVT", "CUS", "PLATFORM", "ORG"}
+	toDoRoles   = []string{RoleOps, RoleDocs, RoleFinance, RoleWarehouse, RolePrivacy}
 )
 
 // How the capacity is compared with the houses' plan.
@@ -141,6 +142,10 @@ type Workbench struct {
 	postings   WorkbenchPostings   // V2.163; nil: none
 	fapiao     WorkbenchFapiao     // V2.165; nil: none
 	inbound    WorkbenchInbound    // V2.170; nil: none
+	privacy    *PersonalData       // V2.172; nil: none
+	archived   interface {
+		ListLongArchivedContacts(ctx context.Context, q orgapi.ListLongArchivedContacts) ([]orgapi.ArchivedPartyContacts, error)
+	}
 }
 
 // WithCases has the to-do lists show EVT's open exception cases, each in place of the to-dos it stands for (V2.144;
@@ -908,6 +913,7 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 		w.postingToDos(r, q, add)           // V2.163; 十一 3
 		w.fapiaoToDos(r, q, add)            // V2.165; 十三之二 2
 		w.inboundToDos(r, q, add)           // V2.170; 五之二 5
+		w.privacyToDos(r, q, add)           // V2.172; 阶段10 二 1, 2
 	}
 	if w.evt != nil && r.can("EVT") {
 		var houses []string

@@ -225,6 +225,12 @@ GitHub Actions, `ubuntu-24.04` runner, workflow `org-pg16-contract.yml`, on ever
     - In process (`TestStage9WalksRunAsThePilotRuns`) the walks run as the pilot does: identity-platform tokens alone, rate limits on, the evidence store configured; a burst over the limit answers 429.
     - `trial.sh stage9` replays them on the trial (its worker serves `stage9-*`); `cargo-api -walk-stage9`.
     - The pilot runbook is `docs/ops/pilot-runbook.md` (in Chinese): the parts, the order of deployment, the configuration, the checklist before real business (no stub, no development tokens), backups, monitoring, what to do when something fails, upgrades.
+  - Personal data requests and retention (V2.172; `验收标准_阶段10_收尾余项.md` 二; `docs/api/personal-data.md`).
+    - The privacy staff (`org:HandlePersonalDataRequests`, by name) open a person's request with the name, phone or e-mail they give. ORG, COM, SEA and DOC each answer where they keep the person (`FindPersonalData`, each by its own permission by name; SEA through `cargo_sea.find_vgm_signatories`, which logs each signature found).
+    - The request keeps the hits, never the values. The copy is read through the contexts' own reads for the person's own request, each logged. Corrections and erasures are made with the contexts' commands and noted; closing records the outcome.
+    - Requests are kept three years after closing (`platform/000006`, purged by the worker).
+    - To-dos for the privacy role: requests older than ten days, and contacts kept of parties archived 36 months ago.
+    - The pilot runbook gains the incident plan and its drill (section 11) and the checklist's storage-level encryption.
   - The check digits (V2.169): `kernel.ValidContainerNumber` (ISO 6346) and `kernel.ValidMAWB` (modulus 7), which SEA and AIR call.
   - `AmendShipmentPlan` resolves the route before FUL's transaction; plan versions freeze the UN/LOCODEs, for AIR the IATA airport codes, and the edition, and a plan is confirmed only once resolved. `ShipmentPlanSnapshotV2` publishes the IATA codes, the edition and the recording time.
   - C11: COM's `ObligationSnapshotV3` carries the order's requested mode; FUL refuses an obligation into a shipment of another mode, and an amendment or confirmation whose mode the orders do not request.

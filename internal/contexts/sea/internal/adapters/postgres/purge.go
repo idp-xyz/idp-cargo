@@ -17,10 +17,9 @@ func (l SignatoryAccessLog) Purge(ctx context.Context, tenant sea.TenantID, limi
 	if err != nil {
 		return 0, err
 	}
-	tag, err := q.Exec(ctx, `DELETE FROM cargo_sea.vgm_signatory_access WHERE tenant_id=$1 AND access_id IN (SELECT access_id FROM cargo_sea.vgm_signatory_access
-      WHERE tenant_id=$1 AND recorded_at < now() - interval '3 years' ORDER BY recorded_at LIMIT $2)`, string(tenant), limit)
-	if err != nil {
-		return 0, err
-	}
-	return int(tag.RowsAffected()), nil
+	// through the function (V2.172 五之一): the application has no SELECT nor DELETE on the log; tenant is the transaction's
+	_ = tenant
+	var n int
+	err = q.QueryRow(ctx, `SELECT cargo_sea.purge_vgm_signatory_access($1)`, limit).Scan(&n)
+	return n, err
 }

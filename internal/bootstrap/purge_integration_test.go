@@ -96,7 +96,7 @@ func TestThePurgeOfPersonalDataV2160(t *testing.T) {
 	}
 	const logs = `SELECT 'org ' || count(*) FROM cargo_org.party_contact_access WHERE tenant_id=$1
       UNION ALL SELECT 'com ' || count(*) FROM cargo_com.order_contact_access WHERE tenant_id=$1
-      UNION ALL SELECT 'sea ' || count(*) FROM cargo_sea.vgm_signatory_access WHERE tenant_id=$1
+      UNION ALL SELECT 'sea ' || count(*) FROM cargo_sea.list_vgm_signatory_access('CV-1', 1) WHERE $1 <> '' -- the app reads the log only so (V2.172)
       UNION ALL SELECT 'reads ' || count(*) FROM cargo_platform.read_log WHERE tenant_id=$1`
 	const purges = `SELECT context || ' ' || kind || ' ' || rows FROM cargo_platform.purge_run WHERE tenant_id=$1 ORDER BY context, kind`
 	if got := strings.Join(query(logs), ","); got != "org 2,com 2,sea 2,reads 2" {

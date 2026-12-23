@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -133,7 +134,9 @@ func (h MaintainAddressBook) Handle(ctx context.Context, c AddressBookCommand) (
 		if err != nil {
 			return err
 		}
-		if err = org.RequireMaintainable(status); err != nil {
+		// an archived party's address book is closed but to the erasure of a contact (V2.172 五之一 修正二: the 36-month
+		// prompt and a person's deletion request)
+		if err = org.RequireMaintainable(status); err != nil && !(errors.Is(err, org.ErrPartyArchived) && c.Action == org.ActionEraseContact) {
 			return err
 		}
 		if book.Revision() != c.ExpectedRevision {

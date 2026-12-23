@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 	"time"
 )
 
@@ -88,6 +89,8 @@ const (
 	// ActionReadProvisionRecords lets an actor list the provision and cross-border records of a period (privacy
 	// audit and the tenant's impact assessment).
 	ActionReadProvisionRecords = "ReadProvisionRecords"
+	// ActionFindPersonalData finds the dispatches naming a person's contacts, for a personal data request (V2.172): by name.
+	ActionFindPersonalData = "FindPersonalData"
 )
 
 // PrepareDocumentDispatch prepares a copy of a version for an ORG party. Version 0 is the valid issued version, or
@@ -288,4 +291,17 @@ type DispatchQueries interface {
 	GetDispatch(ctx context.Context, q GetDispatch) (DocumentDispatch, error)
 	ListDocumentDispatches(ctx context.Context, q ListDocumentDispatches) ([]DocumentDispatch, error)
 	ListContactProvisions(ctx context.Context, q ListContactProvisions) ([]DocumentDispatch, error)
+}
+
+// FindPersonalData asks for the dispatches whose contacts name one of the contact keys (kernel.ContactKey) a personal
+// data request found in ORG and COM (V2.172).
+type FindPersonalData struct {
+	TenantID    string
+	ActorID     string
+	ContactKeys []string
+}
+
+// PersonalDataQueries is DOC's side of personal data requests (V2.172).
+type PersonalDataQueries interface {
+	FindPersonalData(ctx context.Context, q FindPersonalData) ([]kernel.PersonalDataHit, error)
 }

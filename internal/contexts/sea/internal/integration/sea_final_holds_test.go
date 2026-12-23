@@ -159,7 +159,7 @@ func TestASignatoryIsReadOnlyAgainstACommittedLogEntry(t *testing.T) {
 	logged := func() (n int) {
 		t.Helper()
 		if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
-			return e.QueryRow(ctx, `SELECT count(*) FROM cargo_sea.vgm_signatory_access WHERE tenant_id=$1 AND visit_id='CV-1'`, f.tenant).Scan(&n)
+			return e.QueryRow(ctx, `SELECT count(*) FROM cargo_sea.list_vgm_signatory_access('CV-1', 1)`).Scan(&n)
 		}); err != nil {
 			t.Fatal(err)
 		}
