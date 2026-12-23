@@ -166,24 +166,24 @@ describe('a kept command (十一之三 复查 N1, N3)', () => {
     expect(screen.getByRole('button', { name: '提交' })).toBeTruthy();
   }, 15000);
 
-  it('reads a revision given as a function when sending', async () => {
-    let rev = 7;
+  it('reads a revision given as a function when sending, from the page as it is then (十一之三 复查二 N4)', async () => {
+    // like the ULD proposal: the revision depends on what the form says (the type), held in the page's state
     function Live() {
-      const [name, setName] = useState('');
+      const [type, setType] = useState('PMC');
+      const revisions: Record<string, number> = { PMC: 2 };
       return (
-        <CommandDialog open onOpenChange={() => {}} title="T" path="/v1/parties/P-5/english-name" revision={() => rev}
-          body={() => ({ english_name: name, evidence_ref: 'E' })}>
-          <TextField label="英文名" value={name} onChange={setName} />
+        <CommandDialog open onOpenChange={() => {}} title="T" path="/v1/parties/P-5/uld-specs" revision={() => revisions[type] ?? 0}
+          body={() => ({ uld_type: type, figures: [], evidence_ref: 'E' })}>
+          <TextField label="板型" value={type} onChange={setType} />
         </CommandDialog>
       );
     }
-    answers = [() => json(200, { new_revision: 9 })];
+    answers = [() => json(201, { new_revision: 1 })];
     render(<Live />);
-    rev = 8;
-    fill('ACME');
+    fireEvent.change(screen.getByLabelText('板型'), { target: { value: 'AKE' } });
     submit();
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('已提交'));
-    expect(new Headers(sent[0]!.init.headers).get('If-Match')).toBe('"8"');
+    expect(new Headers(sent[0]!.init.headers).get('If-Match')).toBe('"0"');
   });
 });
 

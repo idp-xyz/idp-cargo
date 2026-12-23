@@ -70,9 +70,10 @@ export function CommandDialog(props: CommandDialogProps) {
   const [reloading, setReloading] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
-  // after "重新读取": the page reads the record again; its new revision becomes the dialog's
+  // after "重新读取": the page reads the record again; its new revision becomes the dialog's (a function revision is
+  // read afresh at every send, so it needs no moving on)
   useEffect(() => {
-    if (reloading && props.revision !== revision) {
+    if (reloading && typeof props.revision !== 'function' && props.revision !== revision) {
       setRevision(() => props.revision);
       setReloading(false);
       setState({ kind: 'editing' });
@@ -109,7 +110,10 @@ export function CommandDialog(props: CommandDialogProps) {
     setInvalid(null);
     let prepared: PreparedCommand;
     try {
-      prepared = prepareCommand(props.method ?? 'POST', props.path, body, typeof revision === 'function' ? revision() : revision);
+      // a fixed revision: as pinned at opening; a function (the record the form chooses): the page's latest, called now
+      // (十一之三 复查二 N4)
+      const rev = typeof props.revision === 'function' ? props.revision() : typeof revision === 'function' ? revision() : revision;
+      prepared = prepareCommand(props.method ?? 'POST', props.path, body, rev);
     } catch (err) {
       return setInvalid(String(err instanceof Error ? err.message : err));
     }
@@ -163,7 +167,13 @@ export function CommandDialog(props: CommandDialogProps) {
             <Button variant="outline" className="text-[14px]" onClick={() => { unresolved.delete(key); setState({ kind: 'editing' }); }}>{c.discard}</Button>
           )}
           {state.kind === 'conflict' && props.onReload && (
-            <Button variant="outline" className="text-[14px]" disabled={reloading} onClick={() => { setReloading(true); props.onReload?.(); }}>{c.reload}</Button>
+            <Button variant="outline" className="text-[14px]" disabled={reloading} onClick={() => {
+              props.onReload?.();
+              if (typeof props.revision === 'function') {
+                setState({ kind: 'editing' }); // the next send reads the revision afresh
+                setNote(c.reloaded);
+              } else setReloading(true);
+            }}>{c.reload}</Button>
           )}
           <Button variant="outline" className="text-[14px]" disabled={state.kind === 'sending'} onClick={() => close(false)}>{done ? c.close : c.cancel}</Button>
           {!done && (
