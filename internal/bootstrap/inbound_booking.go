@@ -204,8 +204,14 @@ func dcsaBookingItem(raw json.RawMessage) inboundItem {
 	if len(r.Legs) == 0 {
 		r.Unusable = append(r.Unusable, "no vessel leg in the transport plan")
 	}
+	seen := map[string]bool{}
 	for _, c := range b.CutOffs {
 		kind, known := dcsaCutOffs[strings.ToUpper(c.Code)]
+		if seen[strings.ToUpper(c.Code)] { // a kind given twice hides which time holds (the second recheck's N5)
+			r.Unusable = append(r.Unusable, fmt.Sprintf("cut-off %s given twice", c.Code))
+			continue
+		}
+		seen[strings.ToUpper(c.Code)] = true
 		at, err := time.Parse(time.RFC3339, c.At)
 		zone := offsetZone(at)
 		switch {
