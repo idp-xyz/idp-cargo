@@ -97,11 +97,7 @@ func (m *Module) ListParties(ctx context.Context, q api.ListParties) (api.PartyL
 			break
 		}
 		s := api.PartySummary{PartyID: r.PartyID, Revision: r.Revision, LegalName: r.LegalName, EnglishName: r.EnglishName, CountryCode: r.Country,
-			Status: r.Status, Roles: []api.ApprovedRole{}}
-		for _, role := range r.Roles {
-			s.Roles = append(s.Roles, api.ApprovedRole{RoleCode: string(role.Code), LegalEntityID: string(role.LegalEntityID), ValidFrom: role.ValidFrom.UTC(),
-				ValidUntil: utcOrZero(role.ValidUntil), EvidenceRef: role.EvidenceRef, ApprovedBy: role.ApprovedBy, ApprovedAt: role.ApprovedAt.UTC()})
-		}
+			Status: r.Status, Roles: approvedRoles(r.Roles)}
 		out.Parties = append(out.Parties, s)
 	}
 	return out, nil

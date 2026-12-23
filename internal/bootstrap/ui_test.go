@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -93,7 +94,7 @@ func TestTheEnumerationsAreTheCodes(t *testing.T) {
 		return out
 	}
 	for _, kind := range values("to_do.kind") {
-		if kind == "ONE_STEP_STOPPED" { // "ONE_STEP_" + the operation's state (workbench.go)
+		if kind == "ONE_STEP_STOPPED" || kind == "ONE_STEP_RUNNING" { // "ONE_STEP_" + the operation's state (workbench.go)
 			continue
 		}
 		if !strings.Contains(source, `"`+kind+`"`) {
@@ -234,5 +235,71 @@ func TestTheUIConfigAndTheDevelopmentSessions(t *testing.T) {
 	if err != nil || p.TenantID != "trial" || p.ActorID != "ops-1" || p.Name != "王操作" || !slices.Equal(p.Roles, []string{"ops", "docs"}) ||
 		!slices.Equal(p.Permissions, want) || !got.ExpiresAt.Equal(p.ExpiresAt.Truncate(1e9)) {
 		t.Fatalf("the session's token: %+v, %v", p, err)
+	}
+}
+
+// V2.180 (验收标准_阶段11_界面.md 十一 1): the master data's enumerations are exactly the constants of ORG's and RATE's
+// domains, read from their source: a value the domain gains or drops fails here until the UI names it.
+func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
+	source := func(files ...string) string {
+		var b strings.Builder
+		for _, f := range files {
+			raw, err := os.ReadFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Write(raw)
+		}
+		return b.String()
+	}
+	org := func(f string) string { return "../contexts/org/internal/domain/" + f }
+	rate := func(f string) string { return "../contexts/rate/internal/domain/" + f }
+	typed := func(typ string, files ...string) []string {
+		var out []string
+		for _, m := range regexp.MustCompile(`(?m)^\s*[A-Z][A-Za-z]*\s+`+typ+`\s*=\s*"([A-Z0-9_]+)"`).FindAllStringSubmatch(source(files...), -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	named := func(name string, files ...string) []string {
+		var out []string
+		for _, m := range regexp.MustCompile(`(?m)^\s*`+name+`\s*=\s*"([A-Z0-9_]+)"`).FindAllStringSubmatch(source(files...), -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	want := map[string][]string{
+		"org.party.status":            typed("PartyStatus", org("org.go")),
+		"org.party.role":              typed("RoleCode", org("org.go")),
+		"org.identifier.type":         typed("IdentifierType", org("identity.go")),
+		"org.address.purpose":         typed("AddressPurpose", org("address_book.go")),
+		"org.contact.purpose":         typed("ContactPurpose", org("address_book.go")),
+		"org.entry.status":            typed("EntryStatus", org("address_book.go")),
+		"org.contact.consent":         typed("ConsentBasis", org("contact_consent.go")),
+		"org.legal_entity.status":     typed("LegalEntityStatus", org("legal_entity.go")),
+		"org.uld_spec.decision":       named("ULD(?:Verified|Rejected)", org("carrier_uld.go")),
+		"org.uld_spec.figure":         named("ULDFigure[A-Za-z0-9]+", org("carrier_uld.go")),
+		"org.uld_spec.scope":          named("ULDScope[A-Za-z]+", org("carrier_uld.go")),
+		"rate.charge_code.group":      typed("ChargeGroup", rate("chargecode.go")),
+		"rate.charge_code.calculator": typed("Calculator", rate("chargecode.go")),
+		"rate.charge_code.unit":       typed("RateUnit", rate("chargecode.go")),
+		"rate.mode":                   typed("Mode", rate("chargecode.go")),
+	}
+	got := map[string][]string{}
+	for _, e := range enumerations().Items {
+		for _, v := range e.Values {
+			got[e.Field] = append(got[e.Field], v.Value)
+			if v.ZH == "" || v.EN == "" {
+				t.Errorf("%s %s: no name", e.Field, v.Value)
+			}
+		}
+	}
+	for field, values := range want {
+		if len(values) == 0 {
+			t.Errorf("%s: no constants found in the domain's source", field)
+		}
+		if a, b := slices.Sorted(slices.Values(values)), slices.Sorted(slices.Values(got[field])); !slices.Equal(a, b) {
+			t.Errorf("%s: the domain has %v, the enumeration %v", field, a, b)
+		}
 	}
 }

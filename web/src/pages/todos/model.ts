@@ -100,6 +100,13 @@ export function subjects(t: ToDo): string {
   return parts.join(zhCN.sep);
 }
 
+/** The to-do's Chinese sentence (十一 16): its object, what is wrong and what to do by its kind, and its due time. */
+export function whyText(t: ToDo): string {
+  const sentence = zhCN.todos.why[t.kind ?? ''] ?? zhCN.todos.noWhy;
+  const due = t.due_at && !t.due_at.startsWith('0001') ? new Date(t.due_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '';
+  return zhCN.todos.whyLine(subjects(t), sentence, due);
+}
+
 export function toDosCSV(items: readonly ToDo[], enums: Enumerations | undefined): string {
   return toCSV(
     zhCN.todos.csvHeader,
@@ -111,6 +118,7 @@ export function toDosCSV(items: readonly ToDo[], enums: Enumerations | undefined
       t.assignee ?? '',
       subjects(t),
       t.subject ?? '',
+      whyText(t),
       t.why ?? '',
       t.where ?? '',
       t.blocking ? zhCN.todos.yes : zhCN.todos.no,

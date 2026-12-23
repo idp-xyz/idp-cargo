@@ -41,18 +41,18 @@ const (
 )
 
 var (
-	ErrInvalidIdentity   = errors.New("org: invalid identity")
-	ErrInvalidTransition = errors.New("org: invalid state transition")
-	ErrRoleOverlap       = errors.New("org: overlapping approved role")
-	ErrMissingEvidence   = errors.New("org: missing evidence")
+	ErrInvalidIdentity   = errors.New("org: ORG_INVALID_IDENTITY: invalid identity")
+	ErrInvalidTransition = errors.New("org: ORG_INVALID_TRANSITION: invalid state transition")
+	ErrRoleOverlap       = errors.New("org: ORG_ROLE_OVERLAP: overlapping approved role")
+	ErrMissingEvidence   = errors.New("org: ORG_MISSING_EVIDENCE: missing evidence")
 	ErrCrossTenant       = errors.New("org: cross-tenant identity mismatch")
-	ErrUnapprovedMerge   = errors.New("org: unapproved merge")
+	ErrUnapprovedMerge   = errors.New("org: ORG_UNAPPROVED_MERGE: unapproved merge")
 	ErrConflict          = errors.New("org: concurrent revision conflict")
-	ErrSelfApproval      = errors.New("org: independent approver required")
+	ErrSelfApproval      = errors.New("org: ORG_SELF_APPROVAL: independent approver required")
 
-	ErrPartyNotActive         = errors.New("org: party not active")
-	ErrRoleNotEffective       = errors.New("org: no approved role in force")
-	ErrLegalEntityNotVerified = errors.New("org: legal entity not verified")
+	ErrPartyNotActive         = errors.New("org: ORG_PARTY_NOT_ACTIVE: party not active")
+	ErrRoleNotEffective       = errors.New("org: ORG_ROLE_NOT_EFFECTIVE: no approved role in force")
+	ErrLegalEntityNotVerified = errors.New("org: ORG_LEGAL_ENTITY_NOT_VERIFIED: legal entity not verified")
 )
 
 type Event struct {

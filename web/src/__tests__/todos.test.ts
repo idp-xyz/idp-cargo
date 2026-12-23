@@ -41,7 +41,24 @@ describe('to-dos (十 18–20)', () => {
   it('export as CSV with Chinese names', () => {
     const csv = toDosCSV(items, enums);
     const lines = csv.slice(1).split('\r\n');
-    expect(lines[0]).toBe('模块,种类,严重程度,状态,处理人,集拼和货票,对象,说明,去处,阻断,发生时间,截止时间,已过期');
-    expect(lines[1]).toBe('实物,短少,高,,,C-1、S-1、S-2,,少 2 件,,是,,,否');
+    expect(lines[0]).toBe('模块,种类,严重程度,状态,处理人,集拼和货票,对象,说明,原文,去处,阻断,发生时间,截止时间,已过期');
+    expect(lines[1]).toBe('实物,短少,高,,,C-1、S-1、S-2,,C-1、S-1、S-2：件数比计划少（收货或装载时发现）：核对实物后处理差异,少 2 件,,是,,,否');
+  });
+});
+
+describe('the to-dos in Chinese (十一 16)', () => {
+  it('have a sentence for every kind the server raises', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { zhCN } = await import('../i18n/zh-CN');
+    const go = readFileSync('../internal/bootstrap/enumerations.go', 'utf8');
+    const block = go.slice(go.indexOf('var toDoKinds = []EnumValue{'), go.indexOf('\n}\n', go.indexOf('var toDoKinds = []EnumValue{')));
+    const kinds = [...block.matchAll(/\{"([A-Z_]+)", "/g)].map((m) => m[1]!);
+    expect(kinds.length).toBeGreaterThan(60);
+    expect(kinds.filter((k) => !zhCN.todos.why[k])).toEqual([]);
+  });
+  it('say the object, what to do and the due time', async () => {
+    const { whyText } = await import('../pages/todos/model');
+    expect(whyText({ kind: 'CUT_OFF_DUE', consolidation_id: 'C-1', due_at: '2026-12-24T02:00:00Z' })).toBe('C-1：订舱的截止时间将到：在截止前完成这项截止要求的事（期限 2026/12/24 10:00:00）');
+    expect(whyText({ kind: 'SOMETHING_NEW', subject: 'X-1' })).toBe('X-1：（暂无中文说明）');
   });
 });

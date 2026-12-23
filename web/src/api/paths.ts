@@ -1,9 +1,18 @@
 // Matching a concrete API path to the contract's templates ("/v1/consolidations/{consolidation_id}").
 
-/** A segment a path may have: the characters of an id (letters, digits, - _ . ~ : @), not "." or ".." and nothing the
- * browser would rewrite before sending (a backslash, a tab, a percent-encoded character) (十之三 L1). */
+/** A segment a path may have (十之三 L1, 十一之三 M5): an id as encodeURIComponent writes it (so a Chinese id or one with
+ * a colon is fine) or the plain characters of an id; never "." or "..", nor anything that decodes to a slash, a backslash
+ * or a control character, nor a spelling the browser would rewrite before sending. */
 function goodSegment(seg: string): boolean {
-  return /^[A-Za-z0-9_.~:@-]+$/.test(seg) && !/^\.+$/.test(seg);
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(seg);
+  } catch {
+    return false;
+  }
+  // eslint-disable-next-line no-control-regex
+  if (decoded === '' || /^\.+$/.test(decoded) || /[/\\\u0000-\u001f\u007f]/.test(decoded)) return false;
+  return seg === encodeURIComponent(decoded) || /^[A-Za-z0-9_.~:@-]+$/.test(seg);
 }
 
 /** Reports whether path, concrete, fits template segment by segment. */

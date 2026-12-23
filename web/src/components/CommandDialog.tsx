@@ -1,0 +1,199 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@idpxyz/ui-primitives';
+import { prepareCommand, sendCommand, type Answer, type PreparedCommand } from '../api/http';
+import type { CommandSpec } from '../api/commands';
+import { ApiError, messageOf, type Problem } from '../api/problem';
+import { getSession } from '../auth/session';
+import { zhCN } from '../i18n/zh-CN';
+import { ProblemDetails } from './ProblemView';
+
+// Every command of the UI goes through this dialog (验收标准_阶段11_界面.md 十一 7, 四 3, 15, 18):
+// - the form is turned into a command as the contract describes it, with a new Idempotency-Key per submission;
+// - success: the receipt; the dialog says 已提交 and cannot send the same form again;
+// - refused: the reason in Chinese by its code, the form as the person filled it;
+// - 409: the record changed meanwhile, re-read it (the form stays);
+// - result unknown: the very same command is kept, to resend after looking (same key: never done twice), and kept for
+//   that command's address even when the dialog closes, so that opening it again resends the same command (十一之三 M1);
+// - the revision is the one the person saw when opening; only "重新读取" after a conflict moves it on (M3);
+// - while sending, the dialog does not close.
+
+const c = zhCN.command;
+
+type State =
+  | { kind: 'editing' }
+  | { kind: 'sending' }
+  | { kind: 'done'; answer: Answer<unknown>; resent: boolean }
+  | { kind: 'refused'; problem: Problem }
+  | { kind: 'conflict'; problem: Problem }
+  | { kind: 'unknown'; prepared: PreparedCommand; problem: Problem };
+
+type Revision = string | number | null | undefined | (() => string | number | null | undefined);
+
+export interface CommandDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description?: string;
+  method?: CommandSpec['method'];
+  path: string;
+  /** the revision the command expects (from the GET the contract names), when it takes If-Match */
+  revision?: Revision;
+  /** the body from the form, or a message saying what is missing */
+  body: () => Record<string, unknown> | string;
+  children: ReactNode;
+  submitLabel?: string;
+  /** after success: refresh what shows the result */
+  onDone?: (answer: Answer<unknown>) => void;
+  /** after a 409: read the record again */
+  onReload?: () => void;
+}
+
+/** The commands whose result is unknown, by the sign-in that sent them and their method and address: opening their
+ * dialog again offers the same one (十一之三 M1). They belong to that sign-in only: another person never sees them, and
+ * they are dropped when the person changes (forgetUnresolved, from App's forgetPerson; 十一之三 复查 N1). */
+const unresolved = new Map<string, PreparedCommand>();
+
+export function forgetUnresolved(): void {
+  unresolved.clear();
+}
+
+export function CommandDialog(props: CommandDialogProps) {
+  const key = `${getSession()?.login ?? ''}|${props.method ?? 'POST'} ${props.path}`;
+  const [state, setState] = useState<State>(() => {
+    const kept = unresolved.get(key);
+    return kept ? { kind: 'unknown', prepared: kept, problem: { status: 0, code: 'RESULT_UNKNOWN' } } : { kind: 'editing' };
+  });
+  const [invalid, setInvalid] = useState<string | null>(null);
+  // as the person saw it when opening (a function: read when sending, for a command whose record the form chooses)
+  // (wrapped: useState and its setter would call a function value)
+  const [revision, setRevision] = useState<Revision>(() => props.revision);
+  const [reloading, setReloading] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  // after "重新读取": the page reads the record again; its new revision becomes the dialog's (a function revision is
+  // read afresh at every send, so it needs no moving on)
+  useEffect(() => {
+    if (reloading && typeof props.revision !== 'function' && props.revision !== revision) {
+      setRevision(() => props.revision);
+      setReloading(false);
+      setState({ kind: 'editing' });
+      setNote(c.reloaded);
+    }
+  }, [props.revision, reloading, revision]);
+
+  const send = async (prepared: PreparedCommand, resent: boolean) => {
+    setState({ kind: 'sending' });
+    setNote(null);
+    try {
+      const answer = await sendCommand<unknown>(prepared);
+      unresolved.delete(key);
+      setState({ kind: 'done', answer, resent });
+      props.onDone?.(answer);
+    } catch (err) {
+      const problem: Problem = err instanceof ApiError ? err.problem : { status: 0, code: 'RESULT_UNKNOWN' };
+      if (problem.code === 'RESULT_UNKNOWN' || problem.code === 'COMMIT_UNCERTAIN') {
+        unresolved.set(key, prepared);
+        setState({ kind: 'unknown', prepared, problem });
+        return;
+      }
+      unresolved.delete(key);
+      // only a stale revision is "changed meanwhile"; any other 409 (an id taken, a version pending) says its own reason
+      if (problem.code === 'VERSION_CONFLICT') setState({ kind: 'conflict', problem });
+      else setState({ kind: 'refused', problem });
+    }
+  };
+
+  const submit = () => {
+    if (state.kind === 'unknown') return void send(state.prepared, true);
+    const body = props.body();
+    if (typeof body === 'string') return setInvalid(body);
+    setInvalid(null);
+    let prepared: PreparedCommand;
+    try {
+      // a fixed revision: as pinned at opening; a function (the record the form chooses): the page's latest, called now
+      // (十一之三 复查二 N4)
+      const rev = typeof props.revision === 'function' ? props.revision() : typeof revision === 'function' ? revision() : revision;
+      prepared = prepareCommand(props.method ?? 'POST', props.path, body, rev);
+    } catch (err) {
+      return setInvalid(String(err instanceof Error ? err.message : err));
+    }
+    void send(prepared, false);
+  };
+
+  const close = (open: boolean) => {
+    if (!open && state.kind === 'sending') return; // never while a command is on its way
+    if (!open && state.kind !== 'unknown') setState({ kind: 'editing' });
+    props.onOpenChange(open);
+  };
+
+  const done = state.kind === 'done';
+  const newRevision = done ? String((state.answer.data as { new_revision?: number } | undefined)?.new_revision ?? state.answer.etag?.replace(/"/g, '') ?? '') : '';
+  return (
+    <Dialog open={props.open} onOpenChange={close}>
+      <DialogContent size="lg" aria-describedby={props.description ? undefined : undefined}>
+        <DialogHeader>
+          <DialogTitle className="text-[16px]">{props.title}</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="flex flex-col gap-3 px-5 py-4 text-[14px]">
+          {props.description && <DialogDescription className="text-[13px]">{props.description}</DialogDescription>}
+          <fieldset disabled={done || state.kind === 'sending' || state.kind === 'unknown'} className="flex flex-col gap-3">
+            {props.children}
+          </fieldset>
+          <div aria-live="polite" className="flex flex-col gap-2">
+            {invalid && <p role="alert" className="text-red-800">{invalid}</p>}
+            {note && <p role="status" className="text-idpxyz-text">{note}</p>}
+            {done && (
+              <p role="status" className="text-green-800 bg-green-50 border border-green-300 rounded px-3 py-2">
+                {c.doneLine(state.resent ? c.confirmedOnResend : c.done, c.doneDetail(newRevision))}
+              </p>
+            )}
+            {state.kind === 'refused' && <Refusal problem={state.problem} />}
+            {state.kind === 'conflict' && (
+              <div role="alert" className="text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2">{c.conflict}</div>
+            )}
+            {state.kind === 'unknown' && (
+              <div role="alert" className="text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2 flex flex-col gap-1">
+                <span>{c.unknown}</span>
+                <details className="text-[13px]" open>
+                  <summary className="cursor-pointer select-none">{c.keptBody}</summary>
+                  <pre className="whitespace-pre-wrap break-all font-mono text-[13px]">{JSON.stringify(JSON.parse(state.prepared.body), null, 2)}</pre>
+                </details>
+              </div>
+            )}
+          </div>
+        </DialogBody>
+        <DialogFooter className="flex justify-end gap-2 px-5 py-3 border-t border-idpxyz-border">
+          {state.kind === 'unknown' && (
+            <Button variant="outline" className="text-[14px]" onClick={() => { unresolved.delete(key); setState({ kind: 'editing' }); }}>{c.discard}</Button>
+          )}
+          {state.kind === 'conflict' && props.onReload && (
+            <Button variant="outline" className="text-[14px]" disabled={reloading} onClick={() => {
+              props.onReload?.();
+              if (typeof props.revision === 'function') {
+                setState({ kind: 'editing' }); // the next send reads the revision afresh
+                setNote(c.reloaded);
+              } else setReloading(true);
+            }}>{c.reload}</Button>
+          )}
+          <Button variant="outline" className="text-[14px]" disabled={state.kind === 'sending'} onClick={() => close(false)}>{done ? c.close : c.cancel}</Button>
+          {!done && (
+            <Button variant="default" className="text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" disabled={state.kind === 'sending'} onClick={submit}>
+              {state.kind === 'sending' ? c.sending : state.kind === 'unknown' ? c.resend : (props.submitLabel ?? c.submit)}
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Refusal({ problem }: { problem: Problem }) {
+  const { text, known } = messageOf(problem);
+  return (
+    <div role="alert" className="text-red-800 bg-red-50 border border-red-300 rounded px-3 py-2 flex flex-col gap-1">
+      <span>{text}</span>
+      {problem.detail && known && <span className="text-[13px] text-red-900">{problem.detail}</span>}
+      <ProblemDetails code={problem.code} detail={problem.detail} correlationId={problem.correlationId} open={!known} />
+    </div>
+  );
+}

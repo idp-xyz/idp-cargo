@@ -12605,6 +12605,7 @@ export interface components {
             party_id?: string;
             /** Format: int64 */
             revision?: number;
+            roles?: components["schemas"]["org.ApprovedRole"][];
             status?: string;
         };
         "org.PartyList": {

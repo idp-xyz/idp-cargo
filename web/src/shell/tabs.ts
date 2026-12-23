@@ -8,6 +8,14 @@ import { areaOf } from '../api/where';
 
 export const HOME = '/';
 
+/** The built pages by their path, with their menu item. */
+export const builtPages: ReadonlyArray<readonly [prefix: string, item: string]> = [
+  ['/parties', 'parties'],
+  ['/legal-entities', 'legal-entities'],
+  ['/charge-codes', 'charge-codes'],
+  ['/uld-specs', 'uld-types'],
+];
+
 /** The tab of an address: the home page whatever its query, any other page by its full address. */
 export function tabIdOf(pathname: string, href: string): string {
   return pathname === '/' ? HOME : href;
@@ -17,6 +25,12 @@ export function tabTitle(id: string): string {
   if (id === HOME) return zhCN.shell.myToDos;
   const url = new URL(id, 'http://x');
   if (url.pathname.startsWith('/later/')) return findItem(url.pathname.slice(7))?.label ?? zhCN.shell.notFound;
+  // a built page: its menu item's name, and the record's id after it
+  const page = builtPages.find(([prefix]) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`));
+  if (page) {
+    const rest = decodeURIComponent(url.pathname.slice(page[0].length + 1));
+    return rest ? `${findItem(page[1])?.label ?? ''} ${rest}` : (findItem(page[1])?.label ?? '');
+  }
   if (url.pathname === '/raw') {
     const get = (url.searchParams.get('get') ?? '').split('?')[0] ?? '';
     const area = areaOf(get)?.area;

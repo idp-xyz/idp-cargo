@@ -35,12 +35,13 @@ for (const path of Object.keys(doc.paths).sort()) {
       path,
       occurredAt: body?.properties ? 'occurred_at' in body.properties : null,
       ifMatch: headers.includes('If-Match'),
+      permission: String(op['x-permission'] ?? '').split(' ')[0],
     });
   }
 }
 writeFileSync(
   join(dir, 'commands.ts'),
   head +
-    `export interface CommandSpec {\n  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';\n  path: string;\n  /** Whether the body takes occurred_at; null: the contract does not describe the body. */\n  occurredAt: boolean | null;\n  ifMatch: boolean;\n}\n\n` +
+    `export interface CommandSpec {\n  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';\n  path: string;\n  /** Whether the body takes occurred_at; null: the contract does not describe the body. */\n  occurredAt: boolean | null;\n  ifMatch: boolean;\n  /** the permission it asks (x-permission), or what the contract says of it */\n  permission: string;\n}\n\n` +
     `export const commandSpecs: readonly CommandSpec[] = [\n${commands.map((c) => `  ${JSON.stringify(c)},`).join('\n')}\n];\n`,
 );

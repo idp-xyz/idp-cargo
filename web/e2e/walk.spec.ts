@@ -78,10 +78,10 @@ test('operations: their to-dos, the figures filter, 去处理 opens where it is 
   const where = (await go.getAttribute('aria-label'))!.replace('去处理：', '');
   await go.click();
   await expect(page.getByRole('heading', { name: /原始数据 · 订舱/ })).toBeVisible();
-  await expect(page.getByText('这个界面在 V2.181 提供', { exact: false })).toBeVisible();
+  await expect(page.getByText('这个界面在 V2.182 提供', { exact: false })).toBeVisible();
   await expect(page.locator('pre[aria-label="原始数据"]')).toContainText('"booking_id"');
   await axe(page, 'raw view');
-  console.log(`walk: 去处理 of "${where}" opened its GET in a read-only tab (the screen comes in V2.181)`);
+  console.log(`walk: 去处理 of "${where}" opened its GET in a read-only tab (the screen comes in V2.182)`);
   // the home tab cannot be closed; the raw tab can, and closing it shows the home tab
   await expect(page.getByRole('button', { name: /^关闭 我的待办/ })).toHaveCount(0);
   await page.getByRole('button', { name: /^关闭 原始数据/ }).click();
@@ -201,7 +201,7 @@ test('the CSV export has a BOM and the Chinese header', async ({ page }) => {
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /CSV/ }).click()]);
   const text = readFileSync((await download.path())!, 'utf8');
   expect(text.charCodeAt(0)).toBe(0xfeff);
-  expect(text.slice(1).split('\r\n')[0]).toBe('模块,种类,严重程度,状态,处理人,集拼和货票,对象,说明,去处,阻断,发生时间,截止时间,已过期');
+  expect(text.slice(1).split('\r\n')[0]).toBe('模块,种类,严重程度,状态,处理人,集拼和货票,对象,说明,原文,去处,阻断,发生时间,截止时间,已过期');
   expect(text.trim().split('\r\n')).toHaveLength(4);
   console.log(`walk: the CSV ${download.suggestedFilename()} has the BOM, the header and 3 rows`);
 });

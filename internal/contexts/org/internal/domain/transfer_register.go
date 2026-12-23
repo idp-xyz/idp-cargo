@@ -15,7 +15,7 @@ import (
 // or a contact frozen on a COM order); no name, phone or e-mail is ever kept here.
 
 var (
-	ErrInvalidTransfer    = errors.New("org: invalid contact transfer")
+	ErrInvalidTransfer    = errors.New("org: ORG_INVALID_TRANSFER: invalid contact transfer")
 	ErrTransferThreshold  = errors.New("org: TRANSFER_THRESHOLD: the tenant would transfer the contacts of 100,000 persons abroad this year without a standard contract or certification in force")
 	ErrTransferAssessment = errors.New("org: TRANSFER_ASSESSMENT_REQUIRED: 1,000,000 persons a year need a security assessment, which Cargo does not support")
 )

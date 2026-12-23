@@ -187,8 +187,9 @@ var fulKinds = httpapi.Errors{Unauthenticated: fulapi.ErrUnauthenticated, Unauth
 var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauthorized: orgapi.ErrUnauthorized, NotFound: orgapi.ErrNotFound,
 	Conflict: orgapi.ErrConflict, IdempotencyConflict: orgapi.ErrIdempotencyConflict, Rejected: orgapi.ErrRejected}
 
-// APIVersion is the version the OpenAPI document states: the archive version that last changed the routes.
-const APIVersion = "2.178" // V2.163 added routes without raising it; V2.170 raises it with its own; V2.178 the UI's routes
+// APIVersion is the version the OpenAPI document states: the archive version that last changed the routes or what they
+// answer.
+const APIVersion = "2.180" // V2.163 added routes without raising it; V2.170 raises it with its own; V2.178 the UI's routes; V2.180 the party with its roles
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {
@@ -221,9 +222,14 @@ var revisionExceptions = map[string]string{
 	"POST /v1/inbound-connections/{connection_id}/rotate-key":                                      "GET /v1/inbound-connections",
 	"POST /v1/inbound-connections/{connection_id}/start":                                           "GET /v1/inbound-connections",
 	"POST /v1/inbound-connections/{connection_id}/stop":                                            "GET /v1/inbound-connections",
-	"POST /v1/parties/{party_id}/addresses/{address_id}/change":                                    "GET /v1/parties/{party_id}/addresses",
-	"POST /v1/parties/{party_id}/addresses/{address_id}/deactivate":                                "GET /v1/parties/{party_id}/addresses",
-	"POST /v1/parties/{party_id}/addresses/{address_id}/default":                                   "GET /v1/parties/{party_id}/addresses",
+	// V2.180: adding an address or a contact names the address book's revision, and proposing a ULD type that type's
+	// (0 when it has none), not the party's, which the walk up the path would give (found by V2.180's browser walk)
+	"POST /v1/parties/{party_id}/addresses":                         "GET /v1/parties/{party_id}/addresses",
+	"POST /v1/parties/{party_id}/contacts":                          "GET /v1/parties/{party_id}/contacts",
+	"POST /v1/parties/{party_id}/uld-specs":                         "GET /v1/parties/{party_id}/uld-specs/{uld_type}",
+	"POST /v1/parties/{party_id}/addresses/{address_id}/change":     "GET /v1/parties/{party_id}/addresses",
+	"POST /v1/parties/{party_id}/addresses/{address_id}/deactivate": "GET /v1/parties/{party_id}/addresses",
+	"POST /v1/parties/{party_id}/addresses/{address_id}/default":    "GET /v1/parties/{party_id}/addresses",
 }
 
 // RevisionSources answers each If-Match command's source GET: the nearest GET up its path, or its exception.

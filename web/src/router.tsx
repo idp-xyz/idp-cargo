@@ -1,4 +1,4 @@
-import { createRootRoute, createRoute, createRouter, Outlet, redirect } from '@tanstack/react-router';
+import { createRootRoute, createRoute, createRouter, lazyRouteComponent, Outlet, redirect } from '@tanstack/react-router';
 import { getSession } from './auth/session';
 import { Shell } from './shell/Shell';
 import { ToDosPage } from './pages/todos/ToDosPage';
@@ -26,6 +26,19 @@ const shell = createRoute({
 const todos = createRoute({ getParentRoute: () => shell, path: '/', component: ToDosPage });
 const raw = createRoute({ getParentRoute: () => shell, path: '/raw', component: RawPage });
 const later = createRoute({ getParentRoute: () => shell, path: '/later/$item', component: LaterPage });
+// each module's pages load when first opened (V2.180: the master data), so the first screen stays small
+const master = {
+  parties: () => import('./pages/master/parties'),
+  legalEntities: () => import('./pages/master/legal-entities'),
+  chargeCodes: () => import('./pages/master/charge-codes'),
+  uld: () => import('./pages/master/uld'),
+};
+const parties = createRoute({ getParentRoute: () => shell, path: '/parties', component: lazyRouteComponent(master.parties, 'PartiesPage') });
+const party = createRoute({ getParentRoute: () => shell, path: '/parties/$id', component: lazyRouteComponent(master.parties, 'PartyPage') });
+const legalEntities = createRoute({ getParentRoute: () => shell, path: '/legal-entities', component: lazyRouteComponent(master.legalEntities, 'LegalEntitiesPage') });
+const legalEntity = createRoute({ getParentRoute: () => shell, path: '/legal-entities/$id', component: lazyRouteComponent(master.legalEntities, 'LegalEntityPage') });
+const chargeCodes = createRoute({ getParentRoute: () => shell, path: '/charge-codes', component: lazyRouteComponent(master.chargeCodes, 'ChargeCodesPage') });
+const uldSpecs = createRoute({ getParentRoute: () => shell, path: '/uld-specs', component: lazyRouteComponent(master.uld, 'UldCarriersPage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -41,7 +54,7 @@ export function stringifySearch(o: Record<string, unknown>): string {
 }
 
 export const router = createRouter({
-  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later])]),
+  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

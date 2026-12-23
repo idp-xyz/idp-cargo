@@ -1,13 +1,14 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { RouterProvider } from '@tanstack/react-router';
-import { ThemeProvider, ToastProvider } from '@idpxyz/ui-theme-runtime';
+import { DensityProvider, ThemeProvider, ToastProvider } from '@idpxyz/ui-theme-runtime';
 import { UIMessagesProvider, zhCN as uiZhCN } from '@idpxyz/ui-primitives';
 import { configureApi } from './api/http';
 import { ApiError } from './api/problem';
 import { clearCalls } from './api/calls';
 import { clearSession, getSession, nowFor, onPersonChange, subscribeSession } from './auth/session';
 import { forgetOidcUser, resumeOidc } from './auth/oidc';
+import { forgetUnresolved } from './components/CommandDialog';
 import { uiConfigQuery } from './auth/config';
 import { router } from './router';
 
@@ -29,6 +30,7 @@ export const queryClient = new QueryClient({
 export function forgetPerson(): void {
   queryClient.clear();
   clearCalls();
+  forgetUnresolved();
 }
 
 onPersonChange(forgetPerson);
@@ -76,6 +78,7 @@ export function App() {
   return (
     <ThemeProvider product="cargopai">
       <UIMessagesProvider messages={uiZhCN}>
+        <DensityProvider>
         <ToastProvider>
           <QueryClientProvider client={queryClient}>
             <SessionTimer />
@@ -83,6 +86,7 @@ export function App() {
             <RouterProvider router={router} />
           </QueryClientProvider>
         </ToastProvider>
+        </DensityProvider>
       </UIMessagesProvider>
     </ThemeProvider>
   );

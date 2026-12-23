@@ -55,10 +55,10 @@ const (
 )
 
 var (
-	ErrInvalidIdentifier = errors.New("org: invalid party identifier")
-	ErrIdentifierExists  = errors.New("org: the party already has an active identifier of that type and country")
-	ErrUnknownIdentifier = errors.New("org: the party has no active identifier of that type and country")
-	ErrIdentifierInUse   = errors.New("org: the identifier belongs to another party")
+	ErrInvalidIdentifier = errors.New("org: ORG_INVALID_IDENTIFIER: invalid party identifier")
+	ErrIdentifierExists  = errors.New("org: ORG_IDENTIFIER_EXISTS: the party already has an active identifier of that type and country")
+	ErrUnknownIdentifier = errors.New("org: ORG_UNKNOWN_IDENTIFIER: the party has no active identifier of that type and country")
+	ErrIdentifierInUse   = errors.New("org: ORG_IDENTIFIER_IN_USE: the identifier belongs to another party")
 )
 
 const usccCharset = "0123456789ABCDEFGHJKLMNPQRTUWXY"
