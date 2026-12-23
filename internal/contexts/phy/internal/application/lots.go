@@ -187,6 +187,71 @@ func (h RecordCargoMeasurement) Handle(ctx context.Context, c RecordCargoMeasure
 	})
 }
 
+// RecordDangerousGoodsCommand records the dangerous goods the warehouse finds on a lot (V2.175).
+type RecordDangerousGoodsCommand struct {
+	CommandID        string
+	Scope            Scope
+	LotID            phy.CargoLotID
+	ExpectedRevision int64
+	Items            []phy.DangerousGoodsItem
+	Evidence         phy.Evidence
+	OccurredAt       time.Time
+}
+
+// RecordDangerousGoods records a lot's dangerous goods, replacing the record in force; a ULD's completion then checks
+// them (验收标准_阶段10 四之二).
+type RecordDangerousGoods struct{ Deps }
+
+func (h RecordDangerousGoods) Handle(ctx context.Context, c RecordDangerousGoodsCommand) (Receipt, error) {
+	hash, entered, stored, replayed, err := h.begin(ctx, c.Scope, c.CommandID, c.OccurredAt, c)
+	if err != nil || replayed {
+		return stored, err
+	}
+	if err = h.authorizeLot(ctx, c.Scope, ActionRecordDangerousGoods, c.LotID); err != nil {
+		return Receipt{}, err
+	}
+	// a record with items is not taken while the lot is on a ULD completed and not reopened (the review's M2): the
+	// completion checked what the ULD carried then. The executions holding the lot, in any state, are read before any
+	// lock and without one (the recheck's N1: a completed build-up is CLOSED, and an execution locked after the lot would
+	// invert the build-up's order); the database refuses the race this read leaves (dangerous_goods_record_completed_uld).
+	if len(c.Items) > 0 {
+		if err = h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+			holding, err := h.Executions.HoldingLot(txCtx, c.Scope.TenantID, c.LotID)
+			if err != nil {
+				return err
+			}
+			for _, id := range holding {
+				x, _, err := h.Executions.Read(txCtx, c.Scope.TenantID, id)
+				if err != nil {
+					return err
+				}
+				if _, done := x.CompletedULD(); done {
+					return fmt.Errorf("%w: lot %s is on ULD %s, completed: reopen it before recording its dangerous goods",
+						phy.ErrDangerousGoodsOnCompletedULD, c.LotID, id)
+				}
+			}
+			return nil
+		}); err != nil {
+			return Receipt{}, err
+		}
+	}
+	return h.writeOnce(ctx, c.Scope, c.CommandID, hash, func(txCtx context.Context) (Receipt, aggregate, error) {
+		l, revision, err := h.Lots.Load(txCtx, c.Scope.TenantID, c.LotID)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
+		if revision != c.ExpectedRevision {
+			return Receipt{}, nil, phy.ErrConflict
+		}
+		if err = l.RecordDangerousGoods(c.Items, c.Evidence, c.Scope.ActorID, c.OccurredAt); err != nil {
+			return Receipt{}, nil, err
+		}
+		l.Stamp(entered)
+		revision, err = h.Lots.Save(txCtx, l, revision)
+		return Receipt{LotID: c.LotID, NewRevision: revision, ItemNo: len(l.State().DangerousGoods)}, l, err
+	})
+}
+
 type RecordScreeningResultCommand struct {
 	CommandID        string
 	Scope            Scope

@@ -69,6 +69,7 @@ const (
 	ActionReceiveCargo                      Action = "ReceiveCargo"
 	ActionRecordCargoMeasurement            Action = "RecordCargoMeasurement"
 	ActionRecordScreeningResult             Action = "RecordScreeningResult"
+	ActionRecordDangerousGoods              Action = "RecordDangerousGoods" // V2.175, by name
 	ActionCompleteReceipt                   Action = "CompleteReceipt"
 	ActionResolveCargoDiscrepancy           Action = "ResolveCargoDiscrepancy"
 	ActionRecordConditionChange             Action = "RecordConditionChange" // since V2.138

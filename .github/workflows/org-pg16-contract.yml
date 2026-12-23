@@ -128,6 +128,7 @@ jobs:
           GRANT SELECT,INSERT ON cargo_phy.lot_transfer TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.lot_condition_change TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.lot_transfer_condition,cargo_phy.load_line_condition TO cargo_app;
+          GRANT SELECT,INSERT ON cargo_phy.dangerous_goods_record TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.reversal_line_condition,cargo_phy.load_line_correction TO cargo_app;
           GRANT SELECT,INSERT ON cargo_phy.load_line_allotment TO cargo_app;
           GRANT UPDATE (reviewed_by,reviewed_at,review_entered_at,rejected,review_note) ON cargo_phy.load_line_correction TO cargo_app;

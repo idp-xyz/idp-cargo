@@ -68,12 +68,20 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 
 	// past PHY: a second transfer of L-SH-1 to a lot L-SH-1C written by hand, which rolls back
 	var pgErr *pgconn.PgError
+	dgFirst := false // V2.175's review, M1: the source holds dangerous goods the raw transfer does not carry
 	raw := func(name string, packs int64, weighing bool, outcome string, entered string, measured any, constraint string) {
 		t.Helper()
 		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 			type stmt struct {
 				sql  string
 				args []any
+			}
+			if dgFirst {
+				if _, err := e.Exec(ctx, `INSERT INTO cargo_phy.dangerous_goods_record (tenant_id,lot_id,record_no,items,evidence_source,evidence_reference,
+                  evidence_occurred_at,recorded_by,recorded_at,entered_at) VALUES ($1,'L-SH-1',1,'[{"un_number":"UN1203","class":"3","subsidiary":[],
+                  "packing_group":"II","cargo_aircraft_only":false}]','DGD','D-1',now(),'wh-1',now(),now())`, f.tenant); err != nil {
+					return err
+				}
 			}
 			for _, s := range []stmt{
 				{`INSERT INTO cargo_phy.cargo_lot (tenant_id,lot_id,shipment_id,facility_location,facility_code,transport_mode,state,expected_ful_revision,
@@ -121,6 +129,9 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 	raw("5 packs moved, 4 held", 5, true, api.ScreeningPassed, now, 2, "23514 lot_transfer_conservation")
 	raw("1 pack moved unweighed", 1, false, api.ScreeningPassed, now, 2, "23514 lot_transfer_weighing")
 	raw("a new lot not carrying the screening", 1, true, "FAILED", now, 2, "23514 lot_transfer_screening")
+	dgFirst = true
+	raw("a new lot not carrying the dangerous goods", 1, true, api.ScreeningPassed, now, 2, "23514 lot_transfer_dangerous_goods")
+	dgFirst = false
 	// the review of V2.128 (H2): the facts decide, not the dates: a transfer dated long ago, recording the source as never
 	// measured, is refused for the state it records; dated so with the true state, it still needs its weighing
 	raw("a transfer backdated as of a source never measured", 1, false, api.ScreeningPassed, early, nil, "23514 lot_transfer_source_state")
@@ -132,9 +143,16 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 	ok(t, 1)(f.module.ReceiveCargo(ctx, f.receive("rcv-L-SH-3", "L-SH-3", "SH-3", 0, 4, api.ConditionGood, at)))
 	f.ful.split("SH-3B", "SH-3", 1)
 	f.ful.replan("SH-3", 3)
-	ok(t, 2)(f.transferLot(ctx, api.TransferLotPacks{CommandID: "move-SH-3", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-SH-3",
-		ExpectedRevision: 1, ToLotID: "L-SH-3B", ToShipmentID: "SH-3B", Packs: 1, Weighing: weighed, LabelReference: "LBL-SH-3B",
+	// V2.175's recheck, N3: the lot holds dangerous goods, recorded through PHY; its carton keeps them on the new lot
+	ok(t, 2)(f.module.RecordDangerousGoods(ctx, api.RecordDangerousGoods{CommandID: "dg-SH-3", TenantID: f.tenant, ActorID: "wh-1", LotID: "L-SH-3",
+		ExpectedRevision: 1, Items: []api.DangerousGoodsItem{{UNNumber: "UN3480", Class: "9", PackingGroup: "II", CargoAircraftOnly: true}},
+		Evidence: evidence("dgd-SH-3", at), OccurredAt: at}))
+	ok(t, 3)(f.transferLot(ctx, api.TransferLotPacks{CommandID: "move-SH-3", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-SH-3",
+		ExpectedRevision: 2, ToLotID: "L-SH-3B", ToShipmentID: "SH-3B", Packs: 1, Weighing: weighed, LabelReference: "LBL-SH-3B",
 		Evidence: evidence("relabel-SH-3", move), OccurredAt: move}))
+	if dst := f.lot(t, "L-SH-3B"); len(dst.DangerousGoods) != 1 || !dst.DangerousGoods[0].CargoAircraftOnly || len(dst.DangerousGoodsRecords) != 1 {
+		t.Fatalf("the new lot's dangerous goods: %+v", dst.DangerousGoodsRecords)
+	}
 	err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 		_, err := e.Exec(ctx, `INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,method,evidence_source,
               evidence_reference,evidence_occurred_at,measured_by,measured_at,entered_at,transfer_no) VALUES ($1,'L-SH-3',1,'KGM',5,'DERIVED','WMS','RAW',

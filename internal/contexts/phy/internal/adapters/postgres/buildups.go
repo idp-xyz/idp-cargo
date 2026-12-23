@@ -80,6 +80,7 @@ type buildUpCompletionRow struct {
 	PositionPending     bool      `json:"position_pending"`
 	SecuritySeal        string    `json:"security_seal"`
 	TagDestination      string    `json:"tag_destination"`
+	CargoAircraftOnly   bool      `json:"cargo_aircraft_only"`
 	GrossKg             int64     `json:"gross_kg"`
 	CargoKg             int64     `json:"cargo_kg"`
 	ChargeableKg        int64     `json:"chargeable_kg"`
@@ -215,7 +216,8 @@ func readBuildUp(ctx context.Context, q queryRower, st *phy.LoadExecutionState) 
 	}
 	for _, r := range completions {
 		b.Completions = append(b.Completions, phy.BuildUpCompletion{No: r.CompletionNo, ULDNo: r.ULDRecordNo, CheckNo: r.CheckNo, WeighingNo: r.WeighingNo, ContourPassed: r.ContourPassed, Contour: r.Contour, PositionPending: r.PositionPending,
-			SecuritySeal: r.SecuritySeal, TagDestination: r.TagDestination, GrossKg: r.GrossKg, CargoKg: r.CargoKg, ChargeableKg: r.ChargeableKg,
+			SecuritySeal: r.SecuritySeal, TagDestination: r.TagDestination, CargoAircraftOnly: r.CargoAircraftOnly, GrossKg: r.GrossKg, CargoKg: r.CargoKg,
+			ChargeableKg:   r.ChargeableKg,
 			DeductedTareKg: r.DeductedTareKg, AllowanceUnverified: r.AllowanceUnverified, LimitKg: r.LimitKg, LimitSource: r.LimitSource,
 			By: r.CompletedBy, At: utc(r.CompletedAt), EnteredAt: utc(r.EnteredAt)})
 	}
@@ -350,11 +352,11 @@ func writeBuildUp(ctx context.Context, q bentopg.Executor, x *phy.LoadExecution)
 		}
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.build_up_completion (tenant_id,execution_id,uld_record_no,check_no,weighing_no,contour_passed,
             contour,position_pending,security_seal,tag_destination,gross_kg,cargo_kg,chargeable_kg,deducted_tare_kg,allowance_unverified,limit_kg,
-            limit_source,completed_by,completed_at,entered_at,completion_no)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+            limit_source,completed_by,completed_at,entered_at,completion_no,cargo_aircraft_only)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
 			tenant, id, d.ULDNo, d.CheckNo, d.WeighingNo, d.ContourPassed, orNull(d.Contour), d.PositionPending, orNull(d.SecuritySeal),
 			d.TagDestination, d.GrossKg, d.CargoKg, d.ChargeableKg, d.DeductedTareKg, d.AllowanceUnverified, limit, orNull(d.LimitSource),
-			d.By, d.At, d.EnteredAt, d.No); err != nil {
+			d.By, d.At, d.EnteredAt, d.No, d.CargoAircraftOnly); err != nil {
 			return err
 		}
 	}

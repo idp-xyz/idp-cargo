@@ -59,7 +59,7 @@ func (m *Module) CompleteBuildUp(ctx context.Context, cmd api.CompleteBuildUp) (
 	r, err := application.CompleteBuildUp{Deps: m.deps(cmd.TenantID, cmd.CommandID)}.Handle(ctx, application.CompleteBuildUpCommand{
 		ExecutionCommand: executionCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID, cmd.ExecutionID, cmd.ExpectedRevision, cmd.OccurredAt),
 		ContourPassed:    cmd.ContourPassed, Contour: cmd.Contour, PositionPending: cmd.PositionPending, SecuritySeal: cmd.SecuritySeal,
-		TagDestination: cmd.TagDestination, Tag: evidence(cmd.Tag)})
+		TagDestination: cmd.TagDestination, Tag: evidence(cmd.Tag), CargoAircraftOnly: cmd.CargoAircraftOnly})
 	return toReceipt(r, err)
 }
 
@@ -107,7 +107,7 @@ func buildUpView(st domain.LoadExecutionState) *api.BuildUp {
 			By: w.By, At: w.At, EnteredAt: w.EnteredAt, AcceptedBy: w.AcceptedBy, AcceptedAt: w.AcceptedAt, AcceptReason: w.AcceptReason})
 	}
 	for _, c := range b.Completions {
-		out.Completions = append(out.Completions, api.BuildUpCompletion{No: c.No, ContourPassed: c.ContourPassed, Contour: c.Contour,
+		out.Completions = append(out.Completions, api.BuildUpCompletion{No: c.No, CargoAircraftOnly: c.CargoAircraftOnly, ContourPassed: c.ContourPassed, Contour: c.Contour,
 			PositionPending: c.PositionPending, SecuritySeal: c.SecuritySeal, TagDestination: c.TagDestination, GrossKg: c.GrossKg, CargoKg: c.CargoKg,
 			ChargeableKg: c.ChargeableKg, DeductedTareKg: c.DeductedTareKg, AllowanceUnverified: c.AllowanceUnverified, LimitKg: c.LimitKg,
 			LimitSource: c.LimitSource, By: c.By, At: c.At, EnteredAt: c.EnteredAt})

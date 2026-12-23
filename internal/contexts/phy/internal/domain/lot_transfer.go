@@ -291,6 +291,19 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 		dst.state.Screenings = []Screening{s}
 		dst.record(eventScreeningResultRecorded, at, 1)
 	}
+	// the cartons keep their dangerous goods as they keep their screening (V2.175's review, M1): the record in force goes
+	// with them as the new lot's first, naming the source's record
+	if n := len(st.DangerousGoods); n > 0 && len(st.DangerousGoods[n-1].Items) > 0 {
+		r := st.DangerousGoods[n-1]
+		items := make([]DangerousGoodsItem, len(r.Items))
+		for i, x := range r.Items {
+			x.Subsidiary = slices.Clone(x.Subsidiary)
+			items[i] = x
+		}
+		dst.state.DangerousGoods = []DangerousGoodsRecord{{No: 1, Items: items, Evidence: r.Evidence, By: by, At: at.UTC(), InheritedFromLot: st.LotID,
+			InheritedFromNo: r.No}}
+		dst.record(eventDangerousGoodsRecorded, at, 1)
+	}
 	before := LotTransfer{ReceiptLines: len(st.Lines), ScreeningNo: len(st.Screenings)}
 	if measured {
 		before.MeasurementNo = latest.No

@@ -113,6 +113,32 @@ type RecordScreeningResult struct {
 	OccurredAt       time.Time
 }
 
+// DangerousGoodsItem is a dangerous article on a lot (V2.175): its UN number (UN and four digits), class or division
+// (1.4S for division 1.4, compatibility group S), up to three other subsidiary hazards, packing group (I, II, III or
+// none) and whether it flies on cargo aircraft only.
+type DangerousGoodsItem struct {
+	UNNumber          string
+	Class             string
+	Subsidiary        []string `json:",omitempty"`
+	PackingGroup      string   `json:",omitempty"`
+	CargoAircraftOnly bool
+}
+
+// RecordDangerousGoods records the dangerous goods the warehouse finds marked on a lot's packages, with the shipper's
+// declaration (DGD) as evidence, replacing the record in force; no items says the lot holds none (V2.175;
+// 验收标准_阶段10 四之二). phy:RecordDangerousGoods is granted by name. A ULD's completion checks the dangerous goods in
+// force on its lots (CompleteBuildUp).
+type RecordDangerousGoods struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	LotID            string
+	ExpectedRevision int64
+	Items            []DangerousGoodsItem
+	Evidence         Evidence
+	OccurredAt       time.Time
+}
+
 // CompleteReceipt ends receiving against FUL's current LoadIntent v1: short, over and damaged packs and a
 // gross weight or volume beyond tolerance (5 % and 10 %) are recorded as discrepancies, never as a change of the
 // plan (C4). The lot needs a measurement.
@@ -533,6 +559,7 @@ type PhysicalCommands interface {
 	ReceiveCargo(ctx context.Context, cmd ReceiveCargo) (Receipt, error)
 	RecordCargoMeasurement(ctx context.Context, cmd RecordCargoMeasurement) (Receipt, error)
 	RecordScreeningResult(ctx context.Context, cmd RecordScreeningResult) (Receipt, error)
+	RecordDangerousGoods(ctx context.Context, cmd RecordDangerousGoods) (Receipt, error) // V2.175
 	CompleteReceipt(ctx context.Context, cmd CompleteReceipt) (Receipt, error)
 	ResolveCargoDiscrepancy(ctx context.Context, cmd ResolveCargoDiscrepancy) (Receipt, error)
 	RecordConditionChange(ctx context.Context, cmd RecordConditionChange) (Receipt, error)
@@ -763,6 +790,20 @@ type CargoLot struct {
 	Conditions []ConditionCount `json:",omitempty"`
 	// ConditionChanges are the changes of condition recorded on its packs, in order (V2.138).
 	ConditionChanges []ConditionChange `json:",omitempty"`
+	// DangerousGoods are the dangerous goods in force on the lot; DangerousGoodsRecords every record of them, in order
+	// (V2.175).
+	DangerousGoods        []DangerousGoodsItem   `json:",omitempty"`
+	DangerousGoodsRecords []DangerousGoodsRecord `json:",omitempty"`
+}
+
+// DangerousGoodsRecord is a record of a lot's dangerous goods (V2.175): its number, the items (none: the lot holds none),
+// the shipper's declaration, who recorded it and when.
+type DangerousGoodsRecord struct {
+	RecordNo   int
+	Items      []DangerousGoodsItem
+	Evidence   Evidence
+	RecordedBy string
+	RecordedAt time.Time
 }
 
 // ConditionCount is how many packs a lot holds in one condition combination (V2.138).

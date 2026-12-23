@@ -125,6 +125,7 @@ type BuildUpCompletion struct {
 	PositionPending     bool
 	SecuritySeal        string
 	TagDestination      string
+	CargoAircraftOnly   bool // V2.175
 	GrossKg             int64
 	CargoKg             int64
 	ChargeableKg        int64
@@ -431,14 +432,15 @@ func (tol WeighingTolerance) grams(expected int64) int64 {
 // BuildUpLot is what a build-up needs of a lot on it: the packs received (to tell a lot split over ULDs) and whether
 // its latest screening cleared it (PASSED or NOT_REQUIRED).
 type BuildUpLot struct {
-	Received int64
-	Cleared  bool
+	Received       int64
+	Cleared        bool
+	DangerousGoods []DangerousGoodsItem // in force (V2.175)
 }
 
 // BuildUpLotOf is a lot's facts for a build-up.
 func BuildUpLotOf(l *CargoLot) BuildUpLot {
 	s := l.Screened()
-	return BuildUpLot{Received: l.Holds(), Cleared: s == ScreeningPassed || s == ScreeningNotRequired}
+	return BuildUpLot{Received: l.Holds(), Cleared: s == ScreeningPassed || s == ScreeningNotRequired, DangerousGoods: l.DangerousGoods()}
 }
 
 // LiveLots are the lots with live packs on the execution.
@@ -555,12 +557,15 @@ func (x *LoadExecution) AcceptBuildUpWeighing(no int, reason, by string, at time
 // waits for the airline's confirmation, a security seal or tamper label (empty: none), the ULD tag's destination (an
 // IATA airport) and the tag's evidence.
 type CompletionInput struct {
-	ContourPassed   bool
-	Contour         string
-	PositionPending bool
-	SecuritySeal    string
-	TagDestination  string
-	Tag             Evidence
+	// CargoAircraftOnly states the ULD flies on a cargo aircraft, as the airline confirmed: it may then carry dangerous
+	// goods for cargo aircraft only (V2.175).
+	CargoAircraftOnly bool
+	ContourPassed     bool
+	Contour           string
+	PositionPending   bool
+	SecuritySeal      string
+	TagDestination    string
+	Tag               Evidence
 }
 
 // applies says whether a figure of scope applies to a ULD on deck ("": the position waits; every deck applies).
@@ -650,6 +655,7 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, lo
 			why = append(why, fmt.Sprintf("lot %s is not cleared by screening", lot))
 		}
 	}
+	why = append(why, dangerousGoodsOnULD(x.LiveLots(), lots, in.CargoAircraftOnly)...) // V2.175
 	switch s, ok := b.Check(); {
 	case !ok:
 		why = append(why, "the serviceability check is not made")
@@ -715,7 +721,7 @@ func (x *LoadExecution) CompleteBuildUp(c *Consolidation, in CompletionInput, lo
 		}
 		s, _ := b.Check()
 		done = BuildUpCompletion{No: len(b.Completions) + 1, ULDNo: u.No, CheckNo: s.No, WeighingNo: w.No, ContourPassed: in.ContourPassed, Contour: in.Contour, PositionPending: in.PositionPending, SecuritySeal: in.SecuritySeal,
-			TagDestination: in.TagDestination, GrossKg: w.GrossKg, CargoKg: cargo, ChargeableKg: w.GrossKg - deducted - nets, DeductedTareKg: deducted,
+			TagDestination: in.TagDestination, CargoAircraftOnly: in.CargoAircraftOnly, GrossKg: w.GrossKg, CargoKg: cargo, ChargeableKg: w.GrossKg - deducted - nets, DeductedTareKg: deducted,
 			AllowanceUnverified: unverified, LimitKg: limitKg, LimitSource: source, By: by, At: at.UTC()}
 	}
 	if len(why) > 0 {

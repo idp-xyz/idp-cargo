@@ -335,6 +335,7 @@ const (
 	ActionReceiveCargo                      = "ReceiveCargo" // subject: the cargo lot
 	ActionRecordCargoMeasurement            = "RecordCargoMeasurement"
 	ActionRecordScreeningResult             = "RecordScreeningResult"
+	ActionRecordDangerousGoods              = "RecordDangerousGoods" // V2.175: the warehouse's dangerous goods acceptance, by name
 	ActionCompleteReceipt                   = "CompleteReceipt"
 	ActionResolveCargoDiscrepancy           = "ResolveCargoDiscrepancy"
 	ActionRecordConditionChange             = "RecordConditionChange" // since V2.138

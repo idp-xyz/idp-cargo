@@ -176,6 +176,8 @@ type CompleteBuildUpCommand struct {
 	SecuritySeal    string
 	TagDestination  string
 	Tag             phy.Evidence
+	// CargoAircraftOnly: the ULD flies on a cargo aircraft (V2.175)
+	CargoAircraftOnly bool
 }
 
 // CompleteBuildUp completes a build-up, or refuses with every reason it stays a draft. It checks the ULD itself (the
@@ -201,7 +203,7 @@ func (h CompleteBuildUp) Handle(ctx context.Context, c CompleteBuildUpCommand) (
 		if err != nil {
 			return 0, err
 		}
-		return 0, x.CompleteBuildUp(consol, phy.CompletionInput{ContourPassed: c.ContourPassed, Contour: c.Contour, PositionPending: c.PositionPending,
+		return 0, x.CompleteBuildUp(consol, phy.CompletionInput{CargoAircraftOnly: c.CargoAircraftOnly, ContourPassed: c.ContourPassed, Contour: c.Contour, PositionPending: c.PositionPending,
 			SecuritySeal: c.SecuritySeal, TagDestination: c.TagDestination, Tag: c.Tag}, lots, c.Scope.ActorID, c.OccurredAt)
 	})
 }
