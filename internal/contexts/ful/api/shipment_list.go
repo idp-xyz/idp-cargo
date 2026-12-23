@@ -6,14 +6,22 @@ import (
 )
 
 // ListShipments asks for a page of the tenant's shipments, the newest first (V2.181, 验收标准_阶段11_界面.md 十二 1):
-// narrowed by status, customer, legal entity and the start of the shipment id; After is the Next of the page before,
-// Limit 1 to 200 (0: 50).
+// narrowed by status, customer, legal entity, the start of the shipment id, an order the shipment plans or planned (a
+// part released or cancelled still counts), and by its latest plan: the origin and destination UN/LOCODEs as the plan
+// keeps them (an IATA airport PVG is CNPVG), and a departure
+// window that meets [DepartsFrom, DepartsUntil) (each optional). After is the Next of the page before, Limit 1 to 200
+// (0: 50).
 type ListShipments struct {
 	TenantID        string
 	Status          string
 	CustomerPartyID string
 	LegalEntityID   string
 	IDStartsWith    string
+	OrderID         string
+	Origin          string
+	Destination     string
+	DepartsFrom     time.Time
+	DepartsUntil    time.Time
 	After           string
 	Limit           int
 }

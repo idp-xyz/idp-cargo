@@ -23,6 +23,8 @@ func (m *Module) ListOrders(ctx context.Context, q api.ListOrders) (api.OrderLis
 		return api.OrderList{}, fmt.Errorf("%w: status %q is RECORDED, PARTIALLY_ALLOCATED, ALLOCATED, CANCELLED or CLOSED", api.ErrRejected, q.Status)
 	case len(q.IDStartsWith) > 128 || len(q.After) > 128:
 		return api.OrderList{}, fmt.Errorf("%w: an order id is at most 128 characters", api.ErrRejected)
+	case !q.RecordedFrom.IsZero() && !q.RecordedUntil.IsZero() && !q.RecordedFrom.Before(q.RecordedUntil):
+		return api.OrderList{}, fmt.Errorf("%w: recorded_from is before recorded_until", api.ErrRejected)
 	}
 	limit := q.Limit
 	if limit == 0 {
@@ -30,7 +32,9 @@ func (m *Module) ListOrders(ctx context.Context, q api.ListOrders) (api.OrderLis
 	}
 	var rows []postgres.OrderSummaryRecord
 	err := (bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}).WithinTransaction(ctx, func(txCtx context.Context) (err error) {
-		rows, err = postgres.OrderListing{DB: m.db}.List(txCtx, q.TenantID, q.Status, q.CustomerPartyID, q.LegalEntityID, q.IDStartsWith, q.After, limit+1)
+		rows, err = postgres.OrderListing{DB: m.db}.List(txCtx, q.TenantID, postgres.OrderFilter{Status: q.Status,
+			Customer: q.CustomerPartyID, Entity: q.LegalEntityID, IDPrefix: q.IDStartsWith, RecordedFrom: q.RecordedFrom, RecordedUntil: q.RecordedUntil},
+			q.After, limit+1)
 		return err
 	})
 	if err != nil {

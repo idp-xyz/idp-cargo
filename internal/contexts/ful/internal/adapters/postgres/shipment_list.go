@@ -19,17 +19,29 @@ type ShipmentSummaryRecord struct {
 	Confirmed                                                                              bool
 }
 
+// ShipmentFilter narrows a shipment list; an empty field does not narrow it. Origin, Destination and the departure
+// window are the latest plan's; Order is any part the shipment holds or held.
+type ShipmentFilter struct {
+	Status, Customer, Entity, IDPrefix, Order, Origin, Destination string
+	DepartsFrom, DepartsUntil                                      time.Time
+}
+
 // List answers at most limit shipments, the newest first (created_at, then shipment_id, both descending), after the
-// shipment after when given, narrowed by status, customer, legal entity and the start of the shipment id; each with its
-// latest plan and whether that plan is confirmed.
-func (s ShipmentListing) List(ctx context.Context, tenant, status, customer, entity, idPrefix, after string, limit int) ([]ShipmentSummaryRecord, error) {
+// shipment after when given, narrowed by f; each with its latest plan and whether that plan is confirmed.
+func (s ShipmentListing) List(ctx context.Context, tenant string, f ShipmentFilter, after string, limit int) ([]ShipmentSummaryRecord, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	prefix := ""
-	if idPrefix = strings.TrimSpace(idPrefix); idPrefix != "" {
+	if idPrefix := strings.TrimSpace(f.IDPrefix); idPrefix != "" {
 		prefix = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(idPrefix) + "%"
+	}
+	optional := func(t time.Time) any {
+		if t.IsZero() {
+			return nil
+		}
+		return t
 	}
 	rows, err := q.Query(ctx, `SELECT s.shipment_id,s.customer_party_id,s.legal_entity_id,s.status,
           coalesce(p.transport_mode,''),coalesce(p.origin_code,''),coalesce(p.destination_code,''),
@@ -42,9 +54,13 @@ func (s ShipmentListing) List(ctx context.Context, tenant, status, customer, ent
                          ORDER BY p.plan_no DESC LIMIT 1) p ON true
       WHERE s.tenant_id=$1 AND ($2='' OR s.status=$2) AND ($3='' OR s.customer_party_id=$3) AND ($4='' OR s.legal_entity_id=$4)
         AND ($5='' OR s.shipment_id LIKE $5)
+        AND ($8='' OR EXISTS (SELECT 1 FROM cargo_ful.shipment_obligation e WHERE e.tenant_id=s.tenant_id AND e.shipment_id=s.shipment_id AND e.order_id=$8))
+        AND ($9='' OR p.origin_code=$9) AND ($10='' OR p.destination_code=$10)
+        AND ($11::timestamptz IS NULL OR p.departure_until > $11) AND ($12::timestamptz IS NULL OR p.departure_from < $12)
         AND ($6='' OR (s.created_at, s.shipment_id) < (SELECT a.created_at, a.shipment_id FROM cargo_ful.shipment a
                                                           WHERE a.tenant_id=$1 AND a.shipment_id=$6))
-      ORDER BY s.created_at DESC, s.shipment_id DESC LIMIT $7`, tenant, status, customer, entity, prefix, after, limit)
+      ORDER BY s.created_at DESC, s.shipment_id DESC LIMIT $7`, tenant, f.Status, f.Customer, f.Entity, prefix, after, limit,
+		f.Order, f.Origin, f.Destination, optional(f.DepartsFrom), optional(f.DepartsUntil))
 	if err != nil {
 		return nil, err
 	}
