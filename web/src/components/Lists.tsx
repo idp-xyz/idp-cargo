@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useId, useMemo, type ReactNode } from 'react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../api/schema';
@@ -51,24 +51,26 @@ export function ListLayout(props: { title: string; filters: ReactNode; actions?:
 const box = 'h-9 rounded border border-idpxyz-border bg-idpxyz-inputBg px-2 text-[14px]';
 
 export function FilterSelect({ label, value, onChange, options, any = l.any }: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; any?: string }) {
+  const id = useId();
   return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[13px] text-idpxyz-textMuted">{label}</span>
-      <select className={box} value={value} onChange={(e) => onChange(e.target.value)}>
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-[13px] text-idpxyz-textMuted">{label}</label>
+      <select id={id} className={box} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">{any}</option>
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
-    </label>
+    </div>
   );
 }
 
 /** A text filter applied when the form is submitted (Enter or 筛选). */
 export function FilterText({ label, value, onChange, width = 'w-36', type = 'text' }: { label: string; value: string; onChange: (v: string) => void; width?: string; type?: 'text' | 'date' }) {
+  const id = useId();
   return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[13px] text-idpxyz-textMuted">{label}</span>
-      <input type={type} className={`${box} ${width}`} value={value} onChange={(e) => onChange(e.target.value)} />
-    </label>
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="text-[13px] text-idpxyz-textMuted">{label}</label>
+      <input id={id} type={type} className={`${box} ${width}`} value={value} onChange={(e) => onChange(e.target.value)} />
+    </div>
   );
 }
 

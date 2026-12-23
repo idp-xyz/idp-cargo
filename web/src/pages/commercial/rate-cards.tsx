@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
-import { useCan } from '../../api/grants';
+import { useActor, useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -248,14 +248,17 @@ export function RateCardPage() {
 function VersionSection({ card, version, maintain, onDialog }: { card: RateCard; version: number; maintain: boolean; onDialog: (d: CardDialog) => void }) {
   const enums = useEnums();
   const allowed = useCan();
+  const actor = useActor();
   const digits = useCurrencyDigits();
   const v = useQuery({ queryKey: ['rate-card', card.rate_card_id, 'version', version], queryFn: ({ signal }) => getJSON<VersionView>(`/v1/rate-cards/${enc(card.rate_card_id)}/versions/${version}`, signal) });
   if (v.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (v.isError) return <ProblemView error={v.error} onRetry={() => void v.refetch()} />;
   const x = v.data.data;
   const draft = x.status === 'DRAFT';
-  // a tariff is published by whoever approves tariffs (RATE refuses its preparer alone); other cards by their maintainers
-  const mayPublish = card.scope === 'TARIFF' ? allowed('rate:ApproveTariff') : maintain;
+  // a tariff is published by whoever approves tariffs and did not prepare the version (its preparer only with
+  // rate:ApproveOwnTariff, as RATE rules); other cards by their maintainers
+  const preparedIt = x.preparers.includes(actor);
+  const mayPublish = card.scope === 'TARIFF' ? allowed('rate:ApproveTariff') && (!preparedIt || allowed('rate:ApproveOwnTariff')) : maintain;
   return (
     <Section title={r.versionTitle(version, enums.name('rate.card.version_status', x.status))}
       actions={[

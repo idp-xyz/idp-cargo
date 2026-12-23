@@ -446,7 +446,7 @@ export const zhCN = {
     percentWrong: '百分比最多两位小数，并选它所按的费用',
     cols: { id: '价卡号', name: '名称', side: '买卖', scope: '范围', legalEntity: '法人', party: '交易方', latest: '最新版本', created: '建立' },
     tabs: { overview: '概况' },
-    verCols: { version: '版本', status: '状态', valid: '有效期', currency: '币种', source: '来源', published: '发布' },
+    verCols: { version: '版本', status: '状态', valid: '有效期', currency: '币种', source: '来源', published: '发布记录' },
     lineCols: { code: '费用代码', calculator: '计算方式', rate: '单价', minimum: '最低收费' },
     actions: {
       draft: '起草版本', addEntry: '加条目', editEntry: '改条目', removeEntry: '删条目', publish: '发布', withdraw: '撤回', addLine: '加费用行', removeLine: '删这一行',
