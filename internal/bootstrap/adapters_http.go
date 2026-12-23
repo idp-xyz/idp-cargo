@@ -98,18 +98,24 @@ func (h HTTPProvider) do(ctx context.Context, method, path, tenant string, body 
 	}
 	defer res.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	if err != nil {
-		return 0, nil, err
+	if err != nil { // the headers came and the body stalled: not reached either (the recheck's N3)
+		return 0, nil, fmt.Errorf("%w: %v", errProviderDown, err)
 	}
-	if res.StatusCode >= 500 {
+	if res.StatusCode >= 500 || res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+		// down, or refusing Cargo's key: every request of the round would get the same (the recheck's N1)
 		return res.StatusCode, nil, fmt.Errorf("%w: the provider answered %d", errProviderDown, res.StatusCode)
 	}
 	return res.StatusCode, out, nil
 }
 
-// errProviderDown is a provider not reached, or not answering as the contract says: the worker stops its round for the
-// tenant and sends again at the next check (五之二 M4).
-var errProviderDown = errors.New("the provider gave no answer")
+// errProviderDown is a provider not reached, timing out, failing (5xx) or refusing Cargo's key (401, 403): the worker
+// stops its round for the tenant and sends again at the next check (五之二 M4). errProviderAnswer is one answer out of
+// the contract (another status, a body not its JSON, an unknown status, a reference too long): that one instruction or
+// fapiao waits, sent again at the next check and shown on the to-do list, and the round goes on (the recheck's N1).
+var (
+	errProviderDown   = errors.New("the provider gave no answer")
+	errProviderAnswer = errors.New("the provider's answer is out of the contract")
+)
 
 // providerAnswer is the contracts' answer.
 type providerAnswer struct {
@@ -125,11 +131,11 @@ type providerAnswer struct {
 // the status only, never the body, which may echo the request's personal data (五之二 L3).
 func decodeAnswer(status int, body []byte) (providerAnswer, error) {
 	if status != http.StatusOK {
-		return providerAnswer{}, fmt.Errorf("%w: the provider answered %d", errProviderDown, status)
+		return providerAnswer{}, fmt.Errorf("%w: the provider answered %d", errProviderAnswer, status)
 	}
 	var a providerAnswer
 	if err := json.Unmarshal(body, &a); err != nil {
-		return providerAnswer{}, fmt.Errorf("%w: the provider's answer is not the contract's JSON", errProviderDown)
+		return providerAnswer{}, fmt.Errorf("%w: the provider's answer is not the contract's JSON", errProviderAnswer)
 	}
 	a.Status, a.Reference, a.Number, a.Date, a.EvidenceRef = strings.TrimSpace(a.Status), strings.TrimSpace(a.Reference), strings.TrimSpace(a.Number),
 		strings.TrimSpace(a.Date), strings.TrimSpace(a.EvidenceRef) // 五之二 L4
@@ -161,7 +167,7 @@ func (e HTTPERP) Post(ctx context.Context, tenant string, in finapi.PostingInstr
 	case "POSTED":
 		if len([]rune(a.Reference)) > maxERPReference {
 			// not recorded cut: a voucher number cut is another voucher's; the instruction stays SENT, on the to-do list
-			return ERPAnswer{}, fmt.Errorf("%w: the ERP's reference is longer than %d characters", errProviderDown, maxERPReference)
+			return ERPAnswer{}, fmt.Errorf("%w: the ERP's reference is longer than %d characters", errProviderAnswer, maxERPReference)
 		}
 		return ERPAnswer{Posted: true, Reference: a.Reference}, nil
 	case "REJECTED":
@@ -173,7 +179,7 @@ func (e HTTPERP) Post(ctx context.Context, tenant string, in finapi.PostingInstr
 	case "PENDING":
 		return ERPAnswer{}, errProviderPending
 	}
-	return ERPAnswer{}, fmt.Errorf("%w: the ERP's status is not POSTED, REJECTED or PENDING", errProviderDown)
+	return ERPAnswer{}, fmt.Errorf("%w: the ERP's status is not POSTED, REJECTED or PENDING", errProviderAnswer)
 }
 
 // HTTPEInvoice is the e-invoice provider over HTTP: POST {URL}/fapiao, GET {URL}/fapiao/{fapiao_id}.
@@ -188,7 +194,7 @@ func (e HTTPEInvoice) answer(a providerAnswer) (EInvoiceAnswer, error) {
 	case "PENDING":
 		return EInvoiceAnswer{}, errProviderPending
 	}
-	return EInvoiceAnswer{}, fmt.Errorf("%w: the provider's status is not ISSUED, REJECTED or PENDING", errProviderDown)
+	return EInvoiceAnswer{}, fmt.Errorf("%w: the provider's status is not ISSUED, REJECTED or PENDING", errProviderAnswer)
 }
 
 // providerFapiao is what the provider is sent of a fapiao record: what a fapiao is issued from, not FIN's own record of
@@ -239,7 +245,7 @@ func (e HTTPEInvoice) Status(ctx context.Context, tenant string, record finapi.F
 	if status == http.StatusNotFound { // the contract's 404 says UNKNOWN; a router's 404 is no answer (五之二 M1)
 		var a providerAnswer
 		if json.Unmarshal(body, &a) != nil || strings.TrimSpace(a.Status) != "UNKNOWN" {
-			return EInvoiceAnswer{}, false, fmt.Errorf("%w: a 404 without the contract's UNKNOWN", errProviderDown)
+			return EInvoiceAnswer{}, false, fmt.Errorf("%w: a 404 without the contract's UNKNOWN", errProviderAnswer)
 		}
 		return EInvoiceAnswer{}, false, nil
 	}
@@ -256,7 +262,7 @@ func (e HTTPEInvoice) Status(ctx context.Context, tenant string, record finapi.F
 func HTTPProviderFromEnv(getenv func(string) string, prefix string) (HTTPProvider, error) {
 	raw, key := strings.TrimSpace(getenv(prefix+"_URL")), getenv(prefix+"_KEY")
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || strings.Contains(raw, "?") ||
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || strings.ContainsAny(raw, "?#") ||
 		len(key) < 32 || strings.TrimSpace(key) != key {
 		return HTTPProvider{}, fmt.Errorf("%s_URL (https, a host, no query) and %s_KEY (32 bytes or more, no blanks at either end) are needed", prefix, prefix)
 	}

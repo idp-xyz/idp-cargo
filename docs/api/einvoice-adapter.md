@@ -23,8 +23,14 @@ Requests are signed as in the ERP contract (`docs/api/erp-adapter.md`):
   - `buyer_address`, `buyer_phone`;
   - `bank_name`, `bank_account`.
 - `gross` and `vat`, each `{"currency": "CNY", "minor": ...}`.
-- `lines`, the amounts by tax rate.
-- `notes`, the debit notes covered.
+- `lines`, the amounts by tax treatment and rate, each:
+  - `treatment`, FIN's tax treatment of the line: `TAXABLE`, or `EXEMPT_INTL_FREIGHT_FORWARDING` (international freight forwarding, exempt);
+  - `rate_bp`, the VAT rate in basis points (600 is 6%);
+  - `gross`, `net` and `vat`, as money.
+- `notes`, the debit notes covered, each:
+  - `invoice_id`, `number` and `invoice_date`;
+  - `amounts`, what the note puts on the fapiao, by treatment and rate;
+  - `released`, whether this record no longer covers the note, because it failed or was red-lettered; false on a record being issued.
 
 The answer is `200`, JSON: `{"status": "ISSUED" | "REJECTED" | "PENDING", "number": "...", "date": "YYYY-MM-DD", "evidence_ref": "...", "reason": "..."}`. Blanks at either end of a field are dropped.
 
@@ -35,7 +41,7 @@ The answer is `200`, JSON: `{"status": "ISSUED" | "REJECTED" | "PENDING", "numbe
   - The characters allowed are letters, digits, space and `._:/#-`; it starts with a letter or digit and does not end with a space. So a URL with `?` or `&` is refused.
 - An answer FIN refuses is not recorded: the delivery fails and becomes a finance to-do.
 
-**`REJECTED`:** `reason` says why. The fapiao record is recorded as failed and becomes a finance to-do. When the finance team asks again, FIN writes a new record, sent under a new `fapiao_id`.
+**`REJECTED`:** `reason` says why. The fapiao record is recorded as failed and becomes a finance to-do. The worker sends only each debit note's own record (`FP-` and the note's id). A fapiao the finance team then asks for by hand is a record of its own, which the worker does not send: the finance team has it issued and records it by hand.
 
 **`PENDING`:** the worker asks again later with the same `fapiao_id`.
 

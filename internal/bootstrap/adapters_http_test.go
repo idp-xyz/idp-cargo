@@ -94,8 +94,10 @@ func TestTheProvidersContracts(t *testing.T) {
 			t.Errorf("%s: %+v %v", id, got, err)
 		case err == nil && (got.Posted != want.posted || got.Reference != want.ref || got.Reason != want.why):
 			t.Errorf("%s: %+v", id, got)
-		case want.anyError && (!errors.Is(err, errProviderDown) || strings.Contains(err.Error(), "13800138000")):
+		case want.anyError && ((!errors.Is(err, errProviderDown) && !errors.Is(err, errProviderAnswer)) || strings.Contains(err.Error(), "13800138000")):
 			t.Errorf("%s: no answer, without the body: %v", id, err)
+		case id == "PI-4" && !errors.Is(err, errProviderDown), (id == "PI-5" || id == "PI-7" || id == "PI-9") && !errors.Is(err, errProviderAnswer):
+			t.Errorf("%s: a provider down stops the round, an answer out of the contract does not: %v", id, err)
 		}
 	}
 	if _, err := (HTTPERP{HTTPProvider{URL: srv.URL, Key: []byte(strings.Repeat("x", 32)), Client: srv.Client()}}).Post(ctx, "T1", finapi.PostingInstruction{InstructionID: "PI-1"}); err == nil {
@@ -121,7 +123,7 @@ func TestTheProvidersContracts(t *testing.T) {
 	if _, found, err := inv.Status(ctx, "T1", finapi.FapiaoRecord{FapiaoID: "FP-9"}); err != nil || found {
 		t.Fatalf("a fapiao the provider does not hold: %v %v", found, err)
 	}
-	if _, found, err := inv.Status(ctx, "T1", finapi.FapiaoRecord{FapiaoID: "FP-ROUTER"}); !errors.Is(err, errProviderDown) || found {
+	if _, found, err := inv.Status(ctx, "T1", finapi.FapiaoRecord{FapiaoID: "FP-ROUTER"}); !errors.Is(err, errProviderAnswer) || found {
 		t.Fatalf("a router's 404: %v %v", found, err)
 	}
 	if !strings.Contains(strings.Join(seen, "|"), "GET /cargo/fapiao/FP-1 FP-1") {
@@ -140,6 +142,7 @@ func TestTheProvidersContracts(t *testing.T) {
 		{"IDP_CARGO_ERP_URL": "https://erp.test/api?code=abc", "IDP_CARGO_ERP_KEY": strings.Repeat("k", 32)},
 		{"IDP_CARGO_ERP_URL": "https://user:pw@erp.test", "IDP_CARGO_ERP_KEY": strings.Repeat("k", 32)},
 		{"IDP_CARGO_ERP_URL": "https://erp.test", "IDP_CARGO_ERP_KEY": strings.Repeat("k", 32) + "\n"},
+		{"IDP_CARGO_ERP_URL": "https://erp.test/api#", "IDP_CARGO_ERP_KEY": strings.Repeat("k", 32)},
 	} {
 		if _, err := HTTPProviderFromEnv(env(bad), "IDP_CARGO_ERP"); err == nil {
 			t.Fatalf("accepted: %q", bad)
