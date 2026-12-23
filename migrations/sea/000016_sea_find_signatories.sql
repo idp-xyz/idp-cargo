@@ -37,3 +37,10 @@ CREATE FUNCTION cargo_sea.found_vgm_signatories(search uuid) RETURNS TABLE (foun
     ORDER BY 1, 2
 $fn$;
 REVOKE ALL ON FUNCTION cargo_sea.found_vgm_signatories(uuid) FROM PUBLIC;
+
+-- The application reads the log (who read which signature) but never the entries its own transaction wrote, so that a
+-- search cannot be answered by selecting them and rolled back (the review's recheck of M1): only the functions, run as
+-- the table's owner, see them. Entries from before 000009 carry no transaction and are always seen.
+CREATE POLICY vgm_signatory_access_committed ON cargo_sea.vgm_signatory_access AS RESTRICTIVE FOR SELECT
+  USING (written_xact IS NULL OR written_xact IS DISTINCT FROM pg_current_xact_id_if_assigned()
+    OR current_user = (SELECT t.tableowner FROM pg_catalog.pg_tables t WHERE t.schemaname = 'cargo_sea' AND t.tablename = 'vgm_signatory_access'));

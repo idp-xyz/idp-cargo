@@ -1,7 +1,9 @@
 package kernel
 
 import (
+	"os"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -34,13 +36,36 @@ func TestPersonalDataMatchesAcrossForms(t *testing.T) {
 			t.Errorf("%q and %q: %v", c.a, c.b, got)
 		}
 	}
-	if NormalizePhone("123 456") != "" || NormalizePhone("x1234567") != "" {
-		t.Fatal("under seven digits, or nothing before the extension")
+	if NormalizePhone("123 456") != "" || NormalizePhone("x1234567") != "" || NormalizePhone("Fax/Tel 021-6234 5678") != "2162345678" ||
+		NormalizePhone("021-6234 5678x12") != "2162345678" {
+		t.Fatalf("under seven digits, nothing before the extension, the x of Fax: %q %q", NormalizePhone("Fax/Tel 021-6234 5678"), NormalizePhone("021-6234 5678x12"))
 	}
 	if NormalizeName("Zhang\u00a0San") != "zhang san" || NormalizeName("ＺＨＡＮＧ\u3000San") != "zhang san" || NormalizeName("ÉMILE") != "émile" {
 		t.Fatalf("names: %q %q", NormalizeName("Zhang\u00a0San"), NormalizeName("ＺＨＡＮＧ\u3000San"))
 	}
 	if NormalizeEmail("\u00a0Ｚhang@Example.com ") != "zhang@example.com" {
 		t.Fatalf("e-mail: %q", NormalizeEmail("\u00a0Ｚhang@Example.com "))
+	}
+}
+
+// The review's recheck N2: SEA's search compares names with the kernel's very SQL; a change of the kernel's form is a
+// change of SEA's function too.
+func TestSEAComparesNamesAsTheKernel(t *testing.T) {
+	raw, err := os.ReadFile("../../migrations/sea/000016_sea_find_signatories.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), NormalizedNameSQL("s.name")+" = ANY (names)") {
+		t.Fatal("cargo_sea.log_vgm_signatory_search does not compare names with kernel.NormalizedNameSQL")
+	}
+}
+
+// The review's recheck N4: a hit matched on a name alone or a phone alone is checked before the copy.
+func TestLooseHitsAreChecked(t *testing.T) {
+	for matched, check := range map[string]bool{"name": true, "phone": true, "mobile": true, "phone,mobile": true, "name,phone": false, "email": false,
+		"name,email": false, "contact": false} {
+		if got := (PersonalDataHit{Matched: strings.Split(matched, ",")}).ToCheck(); got != check {
+			t.Errorf("%s: %v", matched, got)
+		}
 	}
 }

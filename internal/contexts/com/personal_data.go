@@ -29,13 +29,15 @@ func (m *Module) FindPersonalData(ctx context.Context, q api.FindPersonalData) (
 		if err != nil {
 			return err
 		}
-		name, phone, mobile, email := kernel.NormalizedNameSQL("c.name")+` = ANY($2)`, kernel.PhoneMatchSQL("c.phone", "$3"), kernel.PhoneMatchSQL("c.mobile", "$3"),
-			kernel.NormalizedEmailSQL("c.email")+` = ANY($4)`
+		// each value normalized once a row (the review's recheck N3)
+		name, phone, mobile, email := `n.name = ANY($2)`, kernel.PhoneMatchSQL("n.phone", "$3"), kernel.PhoneMatchSQL("n.mobile", "$3"), `n.email = ANY($4)`
 		rows, err := e.Query(txCtx, `SELECT c.order_id, c.role, array_agg(DISTINCT c.version ORDER BY c.version),
             bool_or(`+name+`), bool_or(`+phone+`), bool_or(`+mobile+`), bool_or(`+email+`),
             coalesce(array_agg(p.party_id ORDER BY c.version) FILTER (WHERE c.source = 'ORG' AND p.party_id IS NOT NULL), '{}'),
             coalesce(array_agg(c.org_contact_id ORDER BY c.version) FILTER (WHERE c.source = 'ORG' AND p.party_id IS NOT NULL), '{}')
           FROM cargo_com.order_party_contact c
+          CROSS JOIN LATERAL (SELECT `+kernel.NormalizedNameSQL("c.name")+` AS name, `+kernel.NormalizedPhoneSQL("c.phone")+` AS phone,
+            `+kernel.NormalizedPhoneSQL("c.mobile")+` AS mobile, `+kernel.NormalizedEmailSQL("c.email")+` AS email) n
           LEFT JOIN cargo_com.order_party p ON p.tenant_id = c.tenant_id AND p.order_id = c.order_id AND p.role = c.role AND p.version = c.version
           WHERE c.tenant_id=$1 AND NOT c.erased AND (`+name+` OR `+phone+` OR `+mobile+` OR `+email+`)
           GROUP BY c.order_id, c.role ORDER BY c.order_id, c.role LIMIT $5`, q.TenantID, names, phones, emails, kernel.PersonalDataLimit+1)

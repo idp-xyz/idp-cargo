@@ -1796,13 +1796,6 @@
             },
             "type": "array"
           },
-          "name_only": {
-            "items": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "array"
-          },
           "opened_at": {
             "format": "date-time",
             "type": "string"
@@ -1821,6 +1814,13 @@
           },
           "status": {
             "type": "string"
+          },
+          "to_check": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "type": "array"
           }
         },
         "type": "object"

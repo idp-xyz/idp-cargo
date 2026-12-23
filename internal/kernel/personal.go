@@ -2,6 +2,7 @@ package kernel
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -52,8 +53,9 @@ func NormalizeName(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(Fold(s))), " ")
 }
 
-// phoneExtension cuts a phone at its extension: 转, 分机, ext, x, #, a comma or a semicolon.
-var phoneExtension = regexp.MustCompile(`(转|分机|ext|x|#|,|;).*$`)
+// phoneExtension cuts a phone at its extension: 转, 分机, ext, an x before digits (not the x of "Fax"), #, a comma or a
+// semicolon.
+var phoneExtension = regexp.MustCompile(`(转|分机|ext|x[ .:]?[0-9]|#|,|;).*$`)
 
 // NormalizePhone answers a phone's digits before any extension, without leading zeros; under seven digits, none.
 func NormalizePhone(s string) string {
@@ -95,15 +97,15 @@ func NormalizedNameSQL(c string) string {
 	return "lower(regexp_replace(regexp_replace(" + FoldSQL(c) + ", '\\s+', ' ', 'g'), '^ | $', '', 'g'))"
 }
 func NormalizedPhoneSQL(c string) string {
-	return "ltrim(regexp_replace(regexp_replace(lower(" + FoldSQL(c) + "), '(转|分机|ext|x|#|,|;).*$', ''), '[^0-9]', '', 'g'), '0')"
+	return "ltrim(regexp_replace(regexp_replace(lower(" + FoldSQL(c) + "), '(转|分机|ext|x[ .:]?[0-9]|#|,|;).*$', ''), '[^0-9]', '', 'g'), '0')"
 }
 func NormalizedEmailSQL(c string) string {
 	return "lower(regexp_replace(" + FoldSQL(c) + ", '^\\s+|\\s+$', '', 'g'))"
 }
 
-// PhoneMatchSQL is PhonesMatch of a column c against an array parameter p of normalized phones.
-func PhoneMatchSQL(c, p string) string {
-	n := NormalizedPhoneSQL(c)
+// PhoneMatchSQL is PhonesMatch of n, a phone already normalized (NormalizedPhoneSQL, computed once a row: the review's
+// recheck N3), against an array parameter p of normalized phones.
+func PhoneMatchSQL(n, p string) string {
 	return "EXISTS (SELECT 1 FROM unnest(" + p + "::text[]) AS v(x) WHERE length(" + n + ") >= 7 AND (" + n + " = v.x OR (length(v.x) > length(" + n + ") AND length(v.x) - length(" + n +
 		") <= 3 AND right(v.x, length(" + n + ")) = " + n + ") OR (length(" + n + ") > length(v.x) AND length(" + n + ") - length(v.x) <= 3 AND right(" + n +
 		", length(v.x)) = v.x)))"
@@ -181,9 +183,17 @@ type PersonalDataHit struct {
 	Keys     []string `json:",omitempty"`
 }
 
-// NameOnly reports whether the hit matched on the name alone: the privacy staff check it is the person before the copy.
-func (h PersonalDataHit) NameOnly() bool {
-	return len(h.Matched) == 1 && h.Matched[0] == "name"
+// ToCheck reports whether the hit matched on the name alone or on a phone alone, the matches that may be another person
+// (a common name; a landline that ends a mobile): the privacy staff check it is the person before the copy.
+func (h PersonalDataHit) ToCheck() bool {
+	for _, m := range h.Matched {
+		if m != "name" && m != "phone" && m != "mobile" {
+			return false // an e-mail, or a contact a dispatch named
+		}
+	}
+	names := slices.Contains(h.Matched, "name")
+	phones := slices.Contains(h.Matched, "phone") || slices.Contains(h.Matched, "mobile")
+	return names != phones
 }
 
 // PersonalDataItem is the values of one version a context read at a hit, for the person's own request.

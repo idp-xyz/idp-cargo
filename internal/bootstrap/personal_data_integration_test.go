@@ -135,7 +135,7 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 	if err != nil || r.Status != RequestOpen || len(r.Hits) != 3 || r.Hits[0].No != 1 || r.Hits[0].Context != "ORG" || r.Hits[0].Subject != "shipper-co" ||
 		r.Hits[0].Item != key || fmt.Sprint(r.Hits[0].Versions) != "[1]" || strings.Join(r.Hits[0].Matched, ",") != "name" || r.Hits[1].Context != "COM" ||
 		r.Hits[1].Item != comapi.PartyShipper || r.Hits[2].Context != "DOC" || r.Hits[2].No != 3 || strings.Join(r.LookedFor, ",") != "name,email" ||
-		fmt.Sprint(r.NameOnly) != "[1 2]" || len(r.Incomplete) != 0 {
+		fmt.Sprint(r.ToCheck) != "[1 2]" || len(r.Incomplete) != 0 {
 		t.Fatalf("the request: %+v %v", r, err)
 	}
 	if strings.Join(docs.keys, ",") != key+","+kernel.OrderContactKey("O-1", comapi.PartyShipper, 1) {
@@ -157,7 +157,7 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 	b, err := p.Open(dpo, OpenPersonalDataRequest{CommandID: "pdr-2", TenantID: tenant, ActorID: "dpo", Kind: RequestDeletion, RequesterReference: "TICKET-78",
 		Phone: "040 5555-0002"}) // without the country code, with the trunk 0
 	if err != nil || len(b.Hits) != 2 || b.Hits[0].Context != "COM" || b.Hits[0].Subject != "O-1" || b.Hits[0].Item != comapi.PartyConsignee || // and DOC's stand-in
-		strings.Join(b.Hits[0].Matched, ",") != "phone" || len(b.NameOnly) != 0 {
+		strings.Join(b.Hits[0].Matched, ",") != "phone" || fmt.Sprint(b.ToCheck) != "[1]" {
 		t.Fatalf("by the phone: %+v %v", b, err)
 	}
 	if _, err = p.Open(dpo, OpenPersonalDataRequest{CommandID: "pdr-3", TenantID: tenant, ActorID: "dpo", Kind: RequestAccess, RequesterReference: "T", Phone: "123456"}); !errors.Is(err, orgapi.ErrRejected) {

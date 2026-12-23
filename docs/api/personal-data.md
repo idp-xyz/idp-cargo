@@ -15,7 +15,8 @@ Scope: `验收标准_阶段10_收尾余项.md` 二. A person asks the tenant to 
   - Two phones match when they are equal, or when the shorter one ends the longer one and the longer has at most three digits more (a country code).
   - So `+86 138…`, `0086 138…` and `138…` match, and so do `040 …` and `+49 40 …`.
 - A hit names its place without personal data: an ORG contact by its key (a hash), an order contact by its role, and the versions that hold the values.
-- The request lists `name_only`, the hits that matched on the name alone: check that they are the person before the copy.
+- The request lists `to_check`, the hits that matched on a name alone or on a phone alone (a common name; a landline that ends a mobile): check that they are the person before the copy.
+- A hit holds every version of its contact or role that matched; when they are different people, copy the hit and say so in a note (the versions are not chosen one by one).
 - Each context lists at most 1000 places. The request's `incomplete` names those that had more; narrow the search and open another request.
 - The request keeps where the person was found (`hits`) and which fields were given (`looked_for`), never the values.
 - SEA logs each signature found as a read for the person's own request.

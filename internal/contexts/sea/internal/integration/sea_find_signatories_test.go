@@ -39,6 +39,23 @@ func TestASearchOfSignatoriesAnswersOnlyFromACommittedLog(t *testing.T) {
 			t.Fatalf("searched and answered in one transaction (ending %v): %v signatures, %v", end, n, err)
 		}
 	}
+	// nor by selecting the log's entries the transaction wrote (the recheck of M1)
+	for _, end := range []error{rollback, nil} {
+		var n int
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			var search *string
+			if err := e.QueryRow(ctx, log).Scan(&search); err != nil {
+				return err
+			}
+			if err := e.QueryRow(ctx, `SELECT count(*) FROM cargo_sea.vgm_signatory_access WHERE search_id=$1::uuid`, search).Scan(&n); err != nil {
+				return err
+			}
+			return end
+		})
+		if !errors.Is(err, end) || n != 0 {
+			t.Fatalf("the transaction's own entries selected (ending %v): %d, %v", end, n, err)
+		}
+	}
 	var n int
 	if err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 		var search *string

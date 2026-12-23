@@ -29,12 +29,15 @@ func (m *Module) FindPersonalData(ctx context.Context, q api.FindPersonalData) (
 		if err != nil {
 			return err
 		}
-		name, phone, mobile, email := kernel.NormalizedNameSQL("name")+` = ANY($2)`, kernel.PhoneMatchSQL("phone", "$3"), kernel.PhoneMatchSQL("mobile", "$3"),
-			kernel.NormalizedEmailSQL("email")+` = ANY($4)`
-		rows, err := e.Query(txCtx, `SELECT party_id, contact_id, array_agg(DISTINCT version ORDER BY version),
+		// each value normalized once a row (the review's recheck N3)
+		name, phone, mobile, email := `n.name = ANY($2)`, kernel.PhoneMatchSQL("n.phone", "$3"), kernel.PhoneMatchSQL("n.mobile", "$3"), `n.email = ANY($4)`
+		rows, err := e.Query(txCtx, `SELECT v.party_id, v.contact_id, array_agg(DISTINCT v.version ORDER BY v.version),
             bool_or(`+name+`), bool_or(`+phone+`), bool_or(`+mobile+`), bool_or(`+email+`)
-          FROM cargo_org.party_contact_version WHERE tenant_id=$1 AND NOT erased AND (`+name+` OR `+phone+` OR `+mobile+` OR `+email+`)
-          GROUP BY party_id, contact_id ORDER BY party_id, contact_id LIMIT $5`, q.TenantID, nonNil(q.Values.Names), nonNil(q.Values.Phones),
+          FROM cargo_org.party_contact_version v
+          CROSS JOIN LATERAL (SELECT `+kernel.NormalizedNameSQL("v.name")+` AS name, `+kernel.NormalizedPhoneSQL("v.phone")+` AS phone,
+            `+kernel.NormalizedPhoneSQL("v.mobile")+` AS mobile, `+kernel.NormalizedEmailSQL("v.email")+` AS email) n
+          WHERE v.tenant_id=$1 AND NOT v.erased AND (`+name+` OR `+phone+` OR `+mobile+` OR `+email+`)
+          GROUP BY v.party_id, v.contact_id ORDER BY v.party_id, v.contact_id LIMIT $5`, q.TenantID, nonNil(q.Values.Names), nonNil(q.Values.Phones),
 			nonNil(q.Values.Emails), kernel.PersonalDataLimit+1)
 		if err != nil {
 			return err

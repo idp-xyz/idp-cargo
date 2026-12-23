@@ -53,7 +53,7 @@ type PersonalDataRequest struct {
 	RequesterReference string
 	LookedFor          []string // which of name, phone, email were given; never their values
 	Hits               []kernel.PersonalDataHit
-	NameOnly           []int    `json:",omitempty"` // the hits matched on the name alone: check it is the person before the copy
+	ToCheck            []int    `json:",omitempty"` // the hits matched on a name alone or a phone alone: check it is the person before the copy
 	Incomplete         []string `json:",omitempty"` // the contexts that had more places than they list: narrow the search
 	Status             string
 	OpenedBy           string
@@ -193,7 +193,7 @@ func (p *PersonalData) Open(ctx context.Context, cmd OpenPersonalDataRequest) (P
 	}
 	values := kernel.NewPersonalDataValues(nonEmpty(cmd.Name), nonEmpty(cmd.Phone), nonEmpty(cmd.Email))
 	if values.Empty() {
-		return PersonalDataRequest{}, fmt.Errorf("%w: a name, a phone of five digits or more, or an e-mail", orgapi.ErrRejected)
+		return PersonalDataRequest{}, fmt.Errorf("%w: a name, a phone of seven digits or more, or an e-mail", orgapi.ErrRejected)
 	}
 	var lookedFor []string
 	for _, f := range []struct {
@@ -358,8 +358,8 @@ func (p *PersonalData) scan(row pgx.Row) (PersonalDataRequest, error) {
 		err = json.Unmarshal(raw, &r.Hits)
 	}
 	for _, h := range r.Hits {
-		if h.NameOnly() {
-			r.NameOnly = append(r.NameOnly, h.No)
+		if h.ToCheck() {
+			r.ToCheck = append(r.ToCheck, h.No)
 		}
 	}
 	r.OpenedAt = r.OpenedAt.UTC()
@@ -432,7 +432,7 @@ func (p *PersonalData) Copy(ctx context.Context, cmd CopyPersonalData) (Personal
 		return PersonalDataCopy{}, fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
 	}
 	if len(cmd.Hits) == 0 {
-		return PersonalDataCopy{}, fmt.Errorf("%w: the hits confirmed as the person, by number (check the hits matched on the name alone first)", orgapi.ErrRejected)
+		return PersonalDataCopy{}, fmt.Errorf("%w: the hits confirmed as the person, by number (check the hits to_check first)", orgapi.ErrRejected)
 	}
 	var chosen []kernel.PersonalDataHit
 	var numbers []string
