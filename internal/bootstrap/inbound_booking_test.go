@@ -74,7 +74,8 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 			Capacity: bookapi.CapacityVersion{Version: 1, Lines: []bookapi.CapacityLineView{{Line: 1, CarrierReference: "LINU-3",
 				Capacity: bookapi.Capacity{Equipment: []bookapi.Equipment{{SizeType: "22G1", Count: 2}, {SizeType: "45G1", Count: 1}}},
 				Legs: []bookapi.CapacityLeg{{Loading: bookapi.ResolvedLocation{Code: unlocode("CNSHA")}, Discharge: bookapi.ResolvedLocation{Code: unlocode("DEHAM")},
-					Vessel: "EVER GIVEN", Voyage: "0123W", ETD: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)}}}}}},
+					Vessel: "EVER GIVEN", Voyage: "0123W", ETD: time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC), ETA: time.Date(2027, 1, 30, 5, 0, 0, 0, time.UTC),
+					CutOffs: []bookapi.CutOff{{Kind: bookapi.CutOffVGM, At: time.Date(2026, 12, 29, 4, 0, 0, 0, time.UTC), TimeZone: "Etc/GMT-8"}}}}}}}},
 		"BK-9": {BookingID: "BK-9", CarrierPartyID: "line-2", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusRequested, Revision: 2, Request: request},
 	}, refs: map[string]string{"CARRIER_REQUEST_ACK/REQ-2": "BK-2", "BOOKING_NUMBER/LINU-3": "BK-3"}}
 	in := &Inbound{BOOK: f, Now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) }}
@@ -172,6 +173,36 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 	if got[0].Outcome != InboundToDo || !strings.Contains(got[0].Reason, "the carrier's confirmation differs (leg 1") || !strings.Contains(got[0].Reason, "carrier-change") ||
 		len(f.commands) != 0 {
 		t.Fatalf("a rolled confirmation of a confirmed booking: %+v %v", got[0], f.commands)
+	}
+
+	// the recheck's N1: the same booking number, equipment, vessel, voyage and departure, but the cut-off or the arrival moved
+	for body, want := range map[string]string{
+		strings.Replace(strings.Replace(confirmed("LINU-3", two, `{"cutOffDateTimeCode":"VCO","cutOffDateTime":"2026-12-28T12:00:00+08:00"}`, "2026-12-30T18:00:00+08:00"),
+			`"value":"BK-2"`, `"value":"BK-3"`, 1), "", "", 0): "cut-off VGM 2026-12-28T12:00:00+08:00, in force 2026-12-29T04:00:00Z",
+		strings.Replace(strings.Replace(confirmed("LINU-3", two, vgm, "2026-12-30T18:00:00+08:00"), `"value":"BK-2"`, `"value":"BK-3"`, 1),
+			"2027-01-30T06:00:00+01:00", "2027-02-04T06:00:00+01:00", 1): "ETA 2027-02-04T06:00:00+01:00, in force 2027-01-30T05:00:00Z",
+	} {
+		items, _ = parseInbound(FormatDCSABooking, []byte(body))
+		got = in.convert(context.Background(), "T1", line1, "M-4b", strings.Repeat("e", 64), "STORE-4b", time.Now(), 1, items, nil)
+		if got[0].Outcome != InboundToDo || !strings.Contains(got[0].Reason, want) || !strings.Contains(got[0].Reason, "/carrier-change") {
+			t.Errorf("a confirmation that moved: %+v, want %q", got[0], want)
+		}
+	}
+	// the recheck's N2: a confirmation of a booking asked to change names the change's confirmation; of a terminal one it waits
+	held := f.bookings["BK-3"]
+	held.Status = bookapi.StatusChangeRequested
+	f.bookings["BK-3"] = held
+	items, _ = parseInbound(FormatDCSABooking, []byte(rolled))
+	if got = in.convert(context.Background(), "T1", line1, "M-4c", strings.Repeat("d", 64), "STORE-4c", time.Now(), 1, items, nil); got[0].Outcome != InboundToDo ||
+		!strings.Contains(got[0].Reason, "/change-confirmed") {
+		t.Fatalf("a confirmation of a booking asked to change: %+v", got[0])
+	}
+	held.Status = bookapi.StatusDeclinedByCarrier
+	f.bookings["BK-3"] = held
+	items, _ = parseInbound(FormatDCSABooking, []byte(strings.Replace(confirmed("LINU-3", two, vgm, "2026-12-30T18:00:00+08:00"), `"value":"BK-2"`, `"value":"BK-3"`, 1)))
+	if got = in.convert(context.Background(), "T1", line1, "M-4d", strings.Repeat("c", 64), "STORE-4d", time.Now(), 1, items, nil); got[0].Outcome != InboundToDo ||
+		!strings.Contains(got[0].Reason, "is DECLINED_BY_CARRIER, and the carrier confirms it") {
+		t.Fatalf("a confirmation of a declined booking: %+v", got[0])
 	}
 
 	// the review's M2: a first confirmation on another vessel, voyage or date than the request named waits

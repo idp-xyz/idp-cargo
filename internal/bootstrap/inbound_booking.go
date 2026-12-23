@@ -309,8 +309,9 @@ func (r *bookingReply) otherThanAsked(asked []bookapi.ResolvedLeg) []string {
 }
 
 // differsFrom says how a confirmation differs from the capacity in force; "" when it is the same: one line, the same
-// booking number, equipment, and legs (their number, vessel, voyage, departure). The ports are not compared by code (BOOK
-// keeps its edition's codes, which may be another alias of the carrier's): a change of port alone is taken for the same
+// booking number, equipment, and legs (their number, vessel, voyage, departure, arrival, and cut-offs: each kind's
+// instant, the same kinds; the recheck's N1). The ports are not compared by code (BOOK keeps its edition's codes, which
+// may be another alias of the carrier's): a change of port alone, the arrival unchanged, is taken for the same
 // confirmation (a known limit, in the guide).
 func (r *bookingReply) differsFrom(b bookapi.CarrierBooking) string {
 	lines := b.Capacity.Lines
@@ -333,6 +334,42 @@ func (r *bookingReply) differsFrom(b bookapi.CarrierBooking) string {
 		if !strings.EqualFold(l.Vessel, h.Vessel) || !strings.EqualFold(l.Voyage, h.Voyage) || !l.ETD.Equal(h.ETD) {
 			return fmt.Sprintf("leg %d: %s-%s %s %s ETD %s, in force %s-%s %s %s ETD %s", i+1, l.Loading.Code, l.Discharge.Code, l.Vessel, l.Voyage,
 				l.ETD.Format(time.RFC3339), h.Loading.Code.Code, h.Discharge.Code.Code, h.Vessel, h.Voyage, h.ETD.Format(time.RFC3339))
+		}
+		if !l.ETA.Equal(h.ETA) {
+			return fmt.Sprintf("leg %d: ETA %s, in force %s", i+1, timeOrNone(l.ETA), timeOrNone(h.ETA))
+		}
+		if d := cutOffsDiffer(l.CutOffs, h.CutOffs); d != "" {
+			return fmt.Sprintf("leg %d: %s", i+1, d)
+		}
+	}
+	return ""
+}
+
+func timeOrNone(t time.Time) string {
+	if t.IsZero() {
+		return "none"
+	}
+	return t.Format(time.RFC3339)
+}
+
+// cutOffsDiffer says how a leg's cut-offs differ: the same kinds, each at the same instant.
+func cutOffsDiffer(got, held []bookapi.CutOff) string {
+	at := func(cs []bookapi.CutOff) map[string]time.Time {
+		m := map[string]time.Time{}
+		for _, c := range cs {
+			m[c.Kind] = c.At
+		}
+		return m
+	}
+	g, h := at(got), at(held)
+	for kind, t := range h {
+		if u, ok := g[kind]; !ok || !u.Equal(t) {
+			return fmt.Sprintf("cut-off %s %s, in force %s", kind, timeOrNone(u), t.Format(time.RFC3339))
+		}
+	}
+	for kind, t := range g {
+		if _, ok := h[kind]; !ok {
+			return fmt.Sprintf("cut-off %s %s, none in force", kind, t.Format(time.RFC3339))
 		}
 	}
 	return ""
@@ -419,12 +456,21 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 		_, err = in.BOOK.RecordCarrierDecline(ctx, bookapi.RecordCarrierDecline{CommandID: command, TenantID: tenant, ActorID: actor,
 			BookingID: b.BookingID, ExpectedRevision: b.Revision, Answer: answer, OccurredAt: now})
 	case "CONFIRMED":
+		switch b.Status {
+		case bookapi.StatusRejected, bookapi.StatusDeclinedByCarrier, bookapi.StatusCancelled: // the recheck's N2
+			return InboundToDo, "", cut(fmt.Sprintf("booking %s is %s, and the carrier confirms it: %s; a booking the carrier takes back is booked "+
+				"again (a new booking), or the message dismissed", b.BookingID, b.Status, r.confirmed()), 990)
+		}
 		if b.Capacity.Version > 0 {
 			// the booking holds capacity: the same confirmation again is recorded only; another is the carrier's change, for a
 			// person to record (the review's M1)
 			if differs := r.differsFrom(b); differs != "" {
-				return InboundToDo, "", cut(fmt.Sprintf("booking %s holds capacity version %d, and the carrier's confirmation differs (%s): %s; record the "+
-					"carrier's change by hand (POST /v1/bookings/%s/carrier-change)", b.BookingID, b.Capacity.Version, differs, r.confirmed(), b.BookingID), 990)
+				how := "the carrier's change (POST /v1/bookings/" + b.BookingID + "/carrier-change)"
+				if b.Status == bookapi.StatusChangeRequested { // most likely the answer to the change asked for
+					how = "the requested change's confirmation (POST /v1/bookings/" + b.BookingID + "/change-confirmed), or the carrier's change"
+				}
+				return InboundToDo, "", cut(fmt.Sprintf("booking %s holds capacity version %d, and the carrier's confirmation differs (%s): %s; record "+
+					"it by hand as %s", b.BookingID, b.Capacity.Version, differs, r.confirmed(), how), 990)
 			}
 			return InboundRecorded, "", fmt.Sprintf("booking %s holds this confirmation already (capacity version %d): recorded only", b.BookingID, b.Capacity.Version)
 		}
