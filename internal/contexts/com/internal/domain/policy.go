@@ -7,9 +7,9 @@ import (
 )
 
 var (
-	ErrInvalidPolicy      = errors.New("com: invalid order policy")
-	ErrQuoteFullyOrdered  = errors.New("com: the accepted quote already backs as many orders as the order policy allows")
-	ErrPolicyVersionStale = errors.New("com: the order policy changed since it was read")
+	ErrInvalidPolicy      = errors.New("com: COM_INVALID_POLICY: invalid order policy")
+	ErrQuoteFullyOrdered  = errors.New("com: COM_QUOTE_FULLY_ORDERED: the accepted quote already backs as many orders as the order policy allows")
+	ErrPolicyVersionStale = errors.New("com: COM_POLICY_CHANGED: the order policy changed since it was read")
 )
 
 // PolicyScope says which order policy applies to an order (C1, C2).

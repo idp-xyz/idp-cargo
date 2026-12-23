@@ -55,7 +55,10 @@ var (
 )
 
 // RegisterHTTP registers RATE's inbound HTTP routes; the composition root calls it.
-func (m *Module) RegisterHTTP(r *httpapi.Routes) { ratehttp.Register(r.LegacyMux("rate"), m) }
+func (m *Module) RegisterHTTP(r *httpapi.Routes) {
+	ratehttp.Register(r.LegacyMux("rate"), m)
+	ratehttp.RegisterDescribed(r, m) // V2.181: the quote list
+}
 
 // New assembles RATE. org answers recipient checks; the composition root passes ORG's module.
 func New(db *bentopg.DB, org orgapi.Queries, auth api.Authorizer, margins api.MarginPolicy, opts ...Option) (*Module, error) {

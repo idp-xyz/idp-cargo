@@ -18,7 +18,7 @@ const (
 	ActionRecordCustomerDateAnswer ShipmentAction = "RecordCustomerDateAnswer"
 )
 
-var ErrCapacityUnavailable = errors.New("ful application: BOOK holds no confirmed capacity of the booking and line")
+var ErrCapacityUnavailable = errors.New("ful application: FUL_CAPACITY_UNAVAILABLE: BOOK holds no confirmed capacity of the booking and line")
 
 // CarrierCapacity reads BOOK's CarrierBooking v1 of a booking (relationship ful -> book) and gives the line asked
 // (0: the only one) of its current capacity version. A booking that is not CONFIRMED, holds no current capacity

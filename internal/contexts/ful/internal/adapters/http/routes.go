@@ -21,6 +21,7 @@ type Service interface {
 	api.LoadEvidenceCommands
 	api.CapacityCommands
 	api.Queries
+	api.ShipmentListQueries
 	api.ExecutionQueries
 	api.ExecutionOperationCommands
 	api.ExecutionOperationQueries
@@ -39,6 +40,7 @@ func Register(r *httpapi.Routes, s Service) {
 	create := op("POST", "/v1/shipments", "CreateShipmentFromObligation", api.ActionCreateShipmentFromObligation, "Create a shipment from a reserved obligation")
 	create.Status = http.StatusCreated
 	httpapi.Command(r, k, create, s.CreateShipmentFromObligation)
+	httpapi.Query(r, k, op("GET", "/v1/shipments", "ListShipments", "", "List the shipments, the newest first, a page at a time, each with its latest plan (V2.181)"), s.ListShipments)
 	httpapi.Query(r, k, op("GET", "/v1/shipments/{shipment_id}", "GetShipmentPlanSnapshotV2", "", "A shipment: its plan, parts and consolidation"), s.GetShipmentPlanSnapshotV2)
 	httpapi.Command(r, k, op("POST", "/v1/shipments/{shipment_id}/obligations", "AddObligationToShipment", api.ActionAddObligationToShipment, "Add a reserved obligation"), s.AddObligationToShipment)
 	httpapi.Command(r, k, op("POST", "/v1/shipments/{shipment_id}/obligations/release", "ReleaseObligationFromShipment", api.ActionReleaseObligationFromShipment, "Release an obligation (then release COM's reservation)"), s.ReleaseObligationFromShipment)

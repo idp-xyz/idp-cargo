@@ -77,12 +77,15 @@ func TestExchangeRatesMustBeCompleteAndUsed(t *testing.T) {
 		"a rate no line uses": func(d *QuoteDraft) {
 			d.ExchangeRates = append(d.ExchangeRates, ExchangeRate{From: "JPY", Rate: 485, Scale: 4, QuoteDigits: 2, Source: "x", AsOf: at})
 		},
-		"a rate repeated":             func(d *QuoteDraft) { d.ExchangeRates = append(d.ExchangeRates, usdToCNY) },
-		"a rate into itself":          func(d *QuoteDraft) { d.ExchangeRates[0].From = "CNY" },
-		"a zero rate":                 func(d *QuoteDraft) { d.ExchangeRates[0].Rate = 0 },
-		"a rate without a source":     func(d *QuoteDraft) { d.ExchangeRates[0].Source = " " },
-		"a rate without a date":       func(d *QuoteDraft) { d.ExchangeRates[0].AsOf = time.Time{} },
-		"five minor digits":           func(d *QuoteDraft) { d.ExchangeRates[0].FromDigits = 5 },
+		"a rate repeated":         func(d *QuoteDraft) { d.ExchangeRates = append(d.ExchangeRates, usdToCNY) },
+		"a rate into itself":      func(d *QuoteDraft) { d.ExchangeRates[0].From = "CNY" },
+		"a zero rate":             func(d *QuoteDraft) { d.ExchangeRates[0].Rate = 0 },
+		"a rate without a source": func(d *QuoteDraft) { d.ExchangeRates[0].Source = " " },
+		"a rate without a date":   func(d *QuoteDraft) { d.ExchangeRates[0].AsOf = time.Time{} },
+		"five minor digits":       func(d *QuoteDraft) { d.ExchangeRates[0].FromDigits = 5 },
+		// V2.181's review, M4: digits that are not the currency's ISO 4217 minor digits
+		"USD's digits given as 0":     func(d *QuoteDraft) { d.ExchangeRates[0].FromDigits = 0 },
+		"CNY's digits given as 3":     func(d *QuoteDraft) { d.ExchangeRates[0].QuoteDigits = 3 },
 		"cost in a currency, no rate": func(d *QuoteDraft) { d.Lines[1].Cost = kernel.Money{Currency: "EUR", Minor: 1} },
 	} {
 		d := base()

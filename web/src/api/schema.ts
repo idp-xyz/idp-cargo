@@ -6088,7 +6088,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List the orders, the newest first, a page at a time (V2.181) */
+        get: operations["com.ListOrders"];
         put?: never;
         /** Record a customer order on an accepted quote */
         post: operations["com.RecordCustomerOrder"];
@@ -7047,7 +7048,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List the quotes, the newest first, a page at a time (V2.181) */
+        get: operations["rate.ListQuotes"];
         put?: never;
         /** @description A route written before V2.106: its body and response are described in the context's adapter and in docs/api. */
         post: operations["rate.post_v1_quotes"];
@@ -7781,7 +7783,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List the shipments, the newest first, a page at a time, each with its latest plan (V2.181) */
+        get: operations["ful.ListShipments"];
         put?: never;
         /** Create a shipment from a reserved obligation */
         post: operations["ful.CreateShipmentFromObligation"];
@@ -9153,6 +9156,10 @@ export interface components {
             version?: number;
             volume?: components["schemas"]["kernel.Quantity"];
         };
+        "com.OrderList": {
+            items?: components["schemas"]["com.OrderSummary"][];
+            next?: string;
+        };
         "com.OrderParties": {
             contacts?: components["schemas"]["com.ContactsStatus"];
             customer_party_id?: string;
@@ -9206,6 +9213,19 @@ export interface components {
             scope?: string;
             /** Format: int64 */
             version?: number;
+        };
+        "com.OrderSummary": {
+            customer_legal_name?: string;
+            customer_party_id?: string;
+            legal_entity_id?: string;
+            order_id?: string;
+            quote_id?: string;
+            /** Format: date-time */
+            recorded_at?: string;
+            recorded_by?: string;
+            /** Format: int64 */
+            revision?: number;
+            status?: string;
         };
         "com.PartyIdentifier": {
             country?: string;
@@ -12291,6 +12311,10 @@ export interface components {
             tenant_id?: string;
             transport_mode?: string;
         };
+        "ful.ShipmentList": {
+            items?: components["schemas"]["ful.ShipmentSummary"][];
+            next?: string;
+        };
         "ful.ShipmentPlanSnapshotV2": {
             confirmations?: components["schemas"]["ful.PlanConfirmation"][];
             /** Format: int64 */
@@ -12321,6 +12345,28 @@ export interface components {
             tenant_id?: string;
             transport_mode?: string;
             volume?: components["schemas"]["kernel.Quantity"];
+        };
+        "ful.ShipmentSummary": {
+            confirmed?: boolean;
+            /** Format: date-time */
+            created_at?: string;
+            customer_party_id?: string;
+            /** Format: date-time */
+            departure_from?: string;
+            /** Format: date-time */
+            departure_until?: string;
+            destination?: string;
+            legal_entity_id?: string;
+            origin?: string;
+            /** Format: int64 */
+            packs?: number;
+            /** Format: int64 */
+            plan_version?: number;
+            /** Format: int64 */
+            revision?: number;
+            shipment_id?: string;
+            status?: string;
+            transport_mode?: string;
         };
         "kernel.LocationCode": {
             code?: string;
@@ -13740,6 +13786,26 @@ export interface components {
             method?: string;
             package_groups?: components["schemas"]["phy.PackageGroup"][];
             volume?: components["schemas"]["kernel.Quantity"];
+        };
+        "rate.QuoteList": {
+            items?: components["schemas"]["rate.QuoteSummary"][];
+            next?: string;
+        };
+        "rate.QuoteSummary": {
+            author?: string;
+            /** Format: date-time */
+            created_at?: string;
+            currency?: string;
+            customer_party_id?: string;
+            legal_entity_id?: string;
+            quote_id?: string;
+            /** Format: int64 */
+            revision?: number;
+            status?: string;
+            /** Format: date-time */
+            valid_from?: string;
+            /** Format: date-time */
+            valid_until?: string;
         };
         "sea.CarrierConflictRelease": {
             /** Format: int64 */
@@ -29412,6 +29478,44 @@ export interface operations {
             };
         };
     };
+    "com.ListOrders": {
+        parameters: {
+            query?: {
+                status?: string;
+                customer_party_id?: string;
+                legal_entity_id?: string;
+                id_starts_with?: string;
+                recorded_from?: string;
+                recorded_until?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["com.OrderList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "com.RecordCustomerOrder": {
         parameters: {
             query?: never;
@@ -32083,6 +32187,42 @@ export interface operations {
             };
         };
     };
+    "rate.ListQuotes": {
+        parameters: {
+            query?: {
+                status?: string;
+                customer_party_id?: string;
+                legal_entity_id?: string;
+                id_starts_with?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["rate.QuoteList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "rate.post_v1_quotes": {
         parameters: {
             query?: never;
@@ -33468,6 +33608,47 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "ful.ListShipments": {
+        parameters: {
+            query?: {
+                status?: string;
+                customer_party_id?: string;
+                legal_entity_id?: string;
+                id_starts_with?: string;
+                order_id?: string;
+                origin?: string;
+                destination?: string;
+                departs_from?: string;
+                departs_until?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ful.ShipmentList"];
+                };
+            };
             /** @description a problem */
             default: {
                 headers: {

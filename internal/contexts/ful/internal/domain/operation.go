@@ -88,12 +88,12 @@ const (
 )
 
 var (
-	ErrInvalidOperation = errors.New("ful: invalid one-step operation")
-	ErrOperationClosed  = errors.New("ful: the one-step operation is done or abandoned")
-	ErrStepOutOfOrder   = errors.New("ful: a step of a one-step operation is issued only after every step before it is done")
-	ErrOtherRequest     = errors.New("ful: the operation id was used for another request")
+	ErrInvalidOperation = errors.New("ful: FUL_INVALID_OPERATION: invalid one-step operation")
+	ErrOperationClosed  = errors.New("ful: FUL_OPERATION_CLOSED: the one-step operation is done or abandoned")
+	ErrStepOutOfOrder   = errors.New("ful: FUL_STEP_OUT_OF_ORDER: a step of a one-step operation is issued only after every step before it is done")
+	ErrOtherRequest     = errors.New("ful: FUL_OPERATION_ID_TAKEN: the operation id was used for another request")
 	// ErrOperationRunning: a runner holds the operation (the database's check of its run lock).
-	ErrOperationRunning = errors.New("ful: the one-step operation is being run")
+	ErrOperationRunning = errors.New("ful: FUL_OPERATION_RUNNING: the one-step operation is being run")
 )
 
 // PlannedStep is a step as the platform plans it: the module, its command, and what it acts on (a shipment, a

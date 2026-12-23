@@ -8,8 +8,8 @@ import (
 )
 
 var (
-	ErrQuoteNotAccepted     = errors.New("rate application: quote not accepted")
-	ErrCustomerNotConfirmed = errors.New("rate application: ORG did not confirm the customer")
+	ErrQuoteNotAccepted     = errors.New("rate application: RATE_QUOTE_NOT_ACCEPTED: quote not accepted")
+	ErrCustomerNotConfirmed = errors.New("rate application: RATE_CUSTOMER_NOT_CONFIRMED: ORG did not confirm the customer")
 )
 
 // QuoteReader reads a quote as one consistent view, without locking it.

@@ -27,7 +27,15 @@ type ExchangeRate struct {
 
 func (r ExchangeRate) valid(quote kernel.CurrencyCode) bool {
 	return r.From.Valid() && r.From != quote && r.Rate > 0 && r.Scale >= 0 && r.Scale <= 12 && r.FromDigits >= 0 && r.FromDigits <= 4 &&
-		r.QuoteDigits >= 0 && r.QuoteDigits <= 4 && !blank(r.Source) && utf8.RuneCountInString(r.Source) <= 200 && !r.AsOf.IsZero()
+		r.QuoteDigits >= 0 && r.QuoteDigits <= 4 && digitsOf(r.From, r.FromDigits) && digitsOf(quote, r.QuoteDigits) &&
+		!blank(r.Source) && utf8.RuneCountInString(r.Source) <= 200 && !r.AsOf.IsZero()
+}
+
+// digitsOf reports whether digits are the currency's ISO 4217 minor digits, when the kernel lists the currency (V2.181's
+// review, M4: digits the client got wrong would convert amounts 10 or 100 times off); an unlisted currency is taken as given.
+func digitsOf(c kernel.CurrencyCode, digits int) bool {
+	d, listed := kernel.MinorDigits(c)
+	return !listed || d == digits
 }
 
 // convert returns amount × Rate × 10^(QuoteDigits − FromDigits − Scale) in quote minor units, rounded half

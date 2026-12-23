@@ -124,6 +124,49 @@ var masterData = []Enumeration{
 	{Field: "rate.mode", Values: []EnumValue{{"AIR", "空运", "Air"}, {"SEA", "海运", "Sea"}}},
 }
 
+// commercial are the values of quotes, rate cards, orders and shipments the UI names (V2.181, 验收标准_阶段11_界面.md
+// 十二 3), held to the domains' constants as masterData is.
+var commercial = []Enumeration{
+	{Field: "rate.quote.status", Values: []EnumValue{{"AWAITING_APPROVAL", "待批准价格", "Awaiting approval"}, {"PRICED", "已定价", "Priced"},
+		{"ACCEPTED", "已接受", "Accepted"}, {"EXPIRED", "已过期", "Expired"}}},
+	{Field: "rate.quote.kind", Values: []EnumValue{{"ONE_OFF", "单次报价", "One-off"}, {"AGREEMENT", "协议报价", "Agreement"}}},
+	{Field: "rate.quote.evidence", Values: []EnumValue{{"SIGNED_DOCUMENT", "签字文件", "Signed document"}, {"EMAIL", "邮件", "Email"},
+		{"CUSTOMER_PORTAL", "客户门户", "Customer portal"}, {"UNRECORDED", "未留存", "Unrecorded"}}},
+	{Field: "rate.card.version_status", Values: []EnumValue{{"DRAFT", "草稿", "Draft"}, {"PUBLISHED", "已发布", "Published"},
+		{"WITHDRAWN", "已撤回", "Withdrawn"}}},
+	{Field: "rate.card.side", Values: []EnumValue{{"SELL", "卖价", "Sell"}, {"BUY", "买价（成本）", "Buy"}}},
+	{Field: "rate.card.scope", Values: []EnumValue{{"TARIFF", "公司运价", "Tariff"}, {"CUSTOMER", "客户协议价", "Customer"},
+		{"SUPPLIER", "供应商价", "Supplier"}}},
+	{Field: "rate.container_mode", Values: []EnumValue{{"LOOSE", "散货（空运）", "Loose (air)"}, {"LCL", "拼箱", "LCL"}}},
+	{Field: "com.order.status", Values: []EnumValue{{"RECORDED", "已登记", "Recorded"}, {"PARTIALLY_ALLOCATED", "部分分配", "Partly allocated"},
+		{"ALLOCATED", "已分配", "Allocated"}, {"CANCELLED", "已取消", "Cancelled"}, {"CLOSED", "已关闭", "Closed"}}},
+	{Field: "com.movement", Values: []EnumValue{{"DOOR_TO_DOOR", "门到门", "Door to door"}, {"DOOR_TO_PORT", "门到港", "Door to port"},
+		{"PORT_TO_DOOR", "港到门", "Port to door"}, {"PORT_TO_PORT", "港到港", "Port to port"}}},
+	{Field: "com.party.role", Values: []EnumValue{{"SHIPPER", "发货人", "Shipper"}, {"CONSIGNEE", "收货人", "Consignee"},
+		{"NOTIFY_PARTY", "通知人", "Notify party"}}},
+	{Field: "com.party.kind", Values: []EnumValue{{"PARTY", "交易方", "Party"}, {"TO_ORDER", "凭指示", "To order"}}},
+	{Field: "com.customs", Values: []EnumValue{{"BROKER", "报关企业代理", "By a broker"}, {"EXPORTER", "发货人自理", "By the exporter"},
+		{"NONE", "不需要报关", "None"}}},
+	{Field: "com.incoterms.edition", Values: []EnumValue{{"2020", "2020 版", "Incoterms 2020"}, {"2010", "2010 版", "Incoterms 2010"}}},
+	{Field: "com.incoterms.rule", Values: []EnumValue{{"EXW", "EXW 工厂交货", "Ex works"}, {"FCA", "FCA 货交承运人", "Free carrier"},
+		{"CPT", "CPT 运费付至", "Carriage paid to"}, {"CIP", "CIP 运费和保险费付至", "Carriage and insurance paid to"},
+		{"DAP", "DAP 目的地交货", "Delivered at place"}, {"DPU", "DPU 卸货地交货（2020）", "Delivered at place unloaded (2020)"},
+		{"DAT", "DAT 运输终端交货（2010）", "Delivered at terminal (2010)"}, {"DDP", "DDP 完税后交货", "Delivered duty paid"},
+		{"FAS", "FAS 船边交货", "Free alongside ship"}, {"FOB", "FOB 船上交货", "Free on board"}, {"CFR", "CFR 成本加运费", "Cost and freight"},
+		{"CIF", "CIF 成本、保险费加运费", "Cost, insurance and freight"}}},
+	{Field: "transport.mode", Values: []EnumValue{{"AIR", "空运", "Air"}, {"SEA", "海运", "Sea"}, {"ROAD", "公路", "Road"}, {"RAIL", "铁路", "Rail"}}},
+	{Field: "transport.container_mode", Values: []EnumValue{{"LCL", "拼箱", "LCL"}, {"FCL", "整箱", "FCL"}, {"LOOSE", "散货（空运）", "Loose (air)"}}},
+	{Field: "ful.shipment.status", Values: []EnumValue{{"DRAFT", "草稿", "Draft"}, {"PLANNED", "计划已确认", "Planned"}, {"CANCELLED", "已取消", "Cancelled"}}},
+	{Field: "com.obligation.status", Values: []EnumValue{{"ACTIVE", "有效", "Active"}, {"REVOKED", "已撤销", "Revoked"}}},
+	{Field: "com.contacts.state", Values: []EnumValue{{"IN_USE", "使用中", "In use"}, {"RESTRICTED", "受限（订单已结束，保留中）", "Restricted"},
+		{"ERASED", "已删除", "Erased"}}},
+	// why contacts are read (COM logs each read with it; a closed order's only for the last three)
+	{Field: "access.purpose", Values: []EnumValue{{"DOCUMENTS", "出运输单证", "Documents"}, {"BOOKING", "向承运人订舱", "Booking"},
+		{"OPERATIONS", "提货、送货和异常", "Operations"}, {"ACCOUNTS", "账单和收款", "Accounts"}, {"ORDER_PARTY", "带到订单当事人上", "Order party"},
+		{"CUSTOMS_AUDIT", "应对海关稽查", "Customs audit"}, {"LEGAL_CLAIM", "法律主张", "Legal claim"},
+		{"DATA_SUBJECT_REQUEST", "本人的个人信息请求", "Data subject request"}}},
+}
+
 // enumerations answers the enumerations, each field's values in a fixed order.
 func enumerations() Enumerations {
 	named := func(field string, order []string, names map[string][2]string) Enumeration {
@@ -139,7 +182,7 @@ func enumerations() Enumerations {
 		{Field: "to_do.severity", Values: []EnumValue{{"HIGH", "高", "High"}, {"MEDIUM", "中", "Medium"}, {"LOW", "低", "Low"}}},
 		{Field: "to_do.status", Values: []EnumValue{{"PENDING", "待处理", "Pending"}, {"IN_PROGRESS", "处理中", "In progress"}}},
 		named("role", slices.Sorted(maps.Keys(Roles)), roleNames),
-	}, cloneEnumerations(masterData)...)}
+	}, append(cloneEnumerations(masterData), cloneEnumerations(commercial)...)...)}
 }
 
 func cloneEnumerations(es []Enumeration) []Enumeration {

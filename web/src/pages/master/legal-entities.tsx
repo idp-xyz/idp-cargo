@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
-import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
@@ -13,18 +12,14 @@ import { EvidenceField, TextField, missing } from '../../components/Fields';
 import { DetailPage, Facts } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { statusTone } from './parties';
+import { legalEntitiesQuery, type LegalEntityRef } from '../../api/entity';
 
 // 法人 (验收标准_阶段11_界面.md 十一 12): the tenant's legal entities, registered, then verified (ORG asks no second person
 // for it: whoever may verify does; a party's roles under it need it verified).
 
 const l = zhCN.legalEntities;
-type LegalEntityRef = components['schemas']['org.LegalEntityRef'];
 const enc = encodeURIComponent;
-
-export const legalEntitiesQuery = {
-  queryKey: ['legal-entities'],
-  queryFn: ({ signal }: { signal: AbortSignal }) => getJSON<{ items?: LegalEntityRef[] }>('/v1/legal-entities', signal),
-};
+export { legalEntitiesQuery };
 
 export function LegalEntitiesPage() {
   const enums = useEnums();

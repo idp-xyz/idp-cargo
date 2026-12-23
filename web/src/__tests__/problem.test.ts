@@ -32,15 +32,17 @@ describe('problems', () => {
     expect(missing).toEqual([]);
   });
 
-  it('have Chinese for every code of ORG and RATE, whose screens V2.180 brings (十一 3)', () => {
+  // V2.180 brings ORG's and RATE's screens (十一 3), V2.181 COM's and FUL's (十二 2); a code is a sentinel's, after
+  // "<context>: " or "<context> application: " (httpapi.businessCode).
+  it('have Chinese for every code of ORG, RATE, COM and FUL', () => {
     const codes = new Set<string>();
-    for (const dir of ['../internal/contexts/org', '../internal/contexts/rate']) {
+    for (const dir of ['../internal/contexts/org', '../internal/contexts/rate', '../internal/contexts/com', '../internal/contexts/ful']) {
       const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
       for (const f of files) {
-        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/errors\.New\("(?:org|rate): ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): /g)) codes.add(m[1]!);
+        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/errors\.New\("(?:org|rate|com|ful)(?: application)?: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): /g)) codes.add(m[1]!);
       }
     }
-    expect(codes.size).toBeGreaterThan(30);
+    expect(codes.size).toBeGreaterThan(100);
     expect([...codes].filter((c) => !(c in zhCN.errors))).toEqual([]);
   });
 });

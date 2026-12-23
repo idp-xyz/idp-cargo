@@ -76,8 +76,9 @@ type Errors struct {
 }
 
 // businessCode is an IDP business code at the start of a sentinel error's text, "<context>: CODE: what" (as in
-// "fin: FIN_NOT_FAPIAOABLE: ...").
-var businessCode = regexp.MustCompile(`^[a-z]+: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): `)
+// "fin: FIN_NOT_FAPIAOABLE: ...") or, for an application layer's own, "<context> application: CODE: what" (V2.181:
+// before it, such codes, as "rate application: RATE_PARTY_ROLE: ...", reached the API as the kind's generic code).
+var businessCode = regexp.MustCompile(`^[a-z]+(?: application)?: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): `)
 
 // codeOf answers the business code of the first sentinel error (one that wraps nothing) in err's tree that names one.
 // Only sentinels, whose text is the code's own, are read: text a wrapper adds may quote what a caller sent.

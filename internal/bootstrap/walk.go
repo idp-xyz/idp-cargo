@@ -232,9 +232,17 @@ const walkRetries = 3
 // ("GET <path>") that meets a 409 reads the version again and is sent again, at most walkRetries times.
 func (w *Walk) post(tok, path, ifMatch string, body M) map[string]any {
 	r := w.send(tok, path, ifMatch, w.key(), body)
+	retried := false
 	for retry := 1; retry <= walkRetries && w.err == nil && r.status == http.StatusConflict && strings.HasPrefix(ifMatch, "GET "); retry++ {
 		w.say("  （%s 碰到版本冲突，重读版本号再写，第 %d 次）", path, retry)
 		r = w.send(tok, path, ifMatch, w.key(), body)
+		retried = true
+	}
+	// a refresh the live worker made between the read and the write leaves nothing to refresh (V2.181's evidence: the
+	// stage 8 walk's HA2 refresh met the worker's own): the write the walk wanted is there
+	if detail, _ := r.body["detail"].(string); w.err == nil && retried && r.status == http.StatusUnprocessableEntity && strings.Contains(detail, "_NOTHING_TO_REFRESH") {
+		w.say("  （工作进程已经刷新过，不用再写）")
+		return r.body
 	}
 	if w.err == nil && r.status != 200 && r.status != 201 {
 		w.fail(fmt.Errorf("walk: POST %s: %d %v", path, r.status, r.body))

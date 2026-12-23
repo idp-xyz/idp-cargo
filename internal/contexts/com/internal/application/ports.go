@@ -22,9 +22,9 @@ var (
 	ErrUnauthorized          = errors.New("com application: unauthorized")
 	ErrIdempotencyConflict   = errors.New("com application: command id reused with a different payload")
 	ErrMissingDependency     = errors.New("com application: required dependency missing")
-	ErrQuoteNotAccepted      = errors.New("com application: RATE has no accepted quote by that id")
-	ErrCustomerNotConfirmed  = errors.New("com application: ORG did not confirm the ordering party")
-	ErrServiceLevelNotListed = errors.New("com application: RATE does not list the service level")
+	ErrQuoteNotAccepted      = errors.New("com application: COM_QUOTE_NOT_ACCEPTED: RATE has no accepted quote by that id")
+	ErrCustomerNotConfirmed  = errors.New("com application: COM_CUSTOMER_NOT_CONFIRMED: ORG did not confirm the ordering party")
+	ErrServiceLevelNotListed = errors.New("com application: COM_SERVICE_LEVEL_UNLISTED: RATE does not list the service level")
 )
 
 // Scope is the verified caller of a command.

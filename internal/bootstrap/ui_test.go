@@ -238,7 +238,8 @@ func TestTheUIConfigAndTheDevelopmentSessions(t *testing.T) {
 	}
 }
 
-// V2.180 (验收标准_阶段11_界面.md 十一 1): the master data's enumerations are exactly the constants of ORG's and RATE's
+// V2.180 (验收标准_阶段11_界面.md 十一 1), V2.181 (十二 3): the enumerations of the master data and of quotes, orders and
+// shipments are exactly the constants of ORG's, RATE's, COM's and FUL's
 // domains, read from their source: a value the domain gains or drops fails here until the UI names it.
 func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 	source := func(files ...string) string {
@@ -254,6 +255,8 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 	}
 	org := func(f string) string { return "../contexts/org/internal/domain/" + f }
 	rate := func(f string) string { return "../contexts/rate/internal/domain/" + f }
+	com := func(f string) string { return "../contexts/com/internal/domain/" + f }
+	ful := func(f string) string { return "../contexts/ful/internal/domain/" + f }
 	typed := func(typ string, files ...string) []string {
 		var out []string
 		for _, m := range regexp.MustCompile(`(?m)^\s*[A-Z][A-Za-z]*\s+`+typ+`\s*=\s*"([A-Z0-9_]+)"`).FindAllStringSubmatch(source(files...), -1) {
@@ -265,6 +268,17 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		var out []string
 		for _, m := range regexp.MustCompile(`(?m)^\s*`+name+`\s*=\s*"([A-Z0-9_]+)"`).FindAllStringSubmatch(source(files...), -1) {
 			out = append(out, m[1])
+		}
+		return out
+	}
+	incoterms := func(pattern string) []string {
+		seen := map[string]bool{}
+		var out []string
+		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(source("../kernel/incoterms.go"), -1) {
+			if !seen[m[1]] {
+				seen[m[1]] = true
+				out = append(out, m[1])
+			}
 		}
 		return out
 	}
@@ -284,6 +298,33 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"rate.charge_code.calculator": typed("Calculator", rate("chargecode.go")),
 		"rate.charge_code.unit":       typed("RateUnit", rate("chargecode.go")),
 		"rate.mode":                   typed("Mode", rate("chargecode.go")),
+		// V2.181 (十二 3)
+		"rate.quote.status":        typed("QuoteStatus", rate("quote.go")),
+		"rate.quote.kind":          typed("QuoteKind", rate("agreement.go")),
+		"rate.quote.evidence":      typed("EvidenceKind", rate("quote.go")),
+		"rate.card.version_status": typed("VersionStatus", rate("ratecard.go")),
+		"rate.card.side":           typed("Side", rate("ratecard.go")),
+		"rate.card.scope":          typed("CardScope", rate("ratecard.go")),
+		"rate.container_mode":      typed("ContainerMode", rate("ratecard.go")),
+		"com.order.status":         typed("OrderStatus", com("order.go")),
+		"com.movement":             typed("MovementType", com("parties.go")),
+		"com.party.role":           named("Party(?:Shipper|Consignee|Notify)", com("parties.go")),
+		"com.party.kind":           typed("PartyKind", com("parties.go")),
+		"com.customs":              typed("CustomsArrangement", com("customs.go")),
+		"com.incoterms.edition":    incoterms(`"(\d{4})": \{`),
+		"com.incoterms.rule":       incoterms(`"([A-Z]{3})": true`),
+		"transport.mode":           typed("TransportMode", com("parties.go")),
+		"transport.container_mode": typed("ContainerMode", com("parties.go")),
+		"ful.shipment.status":      typed("ShipmentStatus", ful("shipment.go")),
+		"access.purpose":           typed("AccessPurpose", "../kernel/access.go"),
+		"com.obligation.status":    typed("ObligationStatus", com("obligation.go")),
+		"com.contacts.state":       named("Contacts(?:InUse|Restricted|Erased)", "../contexts/com/api/retention.go"),
+	}
+	// FUL plans in COM's modes: the same constants on both sides.
+	for _, typ := range []string{"TransportMode", "ContainerMode"} {
+		if a, b := slices.Sorted(slices.Values(typed(typ, com("parties.go")))), slices.Sorted(slices.Values(typed(typ, ful("plan.go")))); !slices.Equal(a, b) {
+			t.Errorf("%s: COM has %v, FUL %v", typ, a, b)
+		}
 	}
 	got := map[string][]string{}
 	for _, e := range enumerations().Items {

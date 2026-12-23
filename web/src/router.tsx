@@ -39,6 +39,21 @@ const legalEntities = createRoute({ getParentRoute: () => shell, path: '/legal-e
 const legalEntity = createRoute({ getParentRoute: () => shell, path: '/legal-entities/$id', component: lazyRouteComponent(master.legalEntities, 'LegalEntityPage') });
 const chargeCodes = createRoute({ getParentRoute: () => shell, path: '/charge-codes', component: lazyRouteComponent(master.chargeCodes, 'ChargeCodesPage') });
 const uldSpecs = createRoute({ getParentRoute: () => shell, path: '/uld-specs', component: lazyRouteComponent(master.uld, 'UldCarriersPage') });
+// V2.181: quotes, rate cards, orders and shipments
+const commercial = {
+  quotes: () => import('./pages/commercial/quotes'),
+  rateCards: () => import('./pages/commercial/rate-cards'),
+  orders: () => import('./pages/commercial/orders'),
+  shipments: () => import('./pages/commercial/shipments'),
+};
+const quotes = createRoute({ getParentRoute: () => shell, path: '/quotes', component: lazyRouteComponent(commercial.quotes, 'QuotesPage') });
+const quote = createRoute({ getParentRoute: () => shell, path: '/quotes/$id', component: lazyRouteComponent(commercial.quotes, 'QuotePage') });
+const rateCards = createRoute({ getParentRoute: () => shell, path: '/rate-cards', component: lazyRouteComponent(commercial.rateCards, 'RateCardsPage') });
+const rateCard = createRoute({ getParentRoute: () => shell, path: '/rate-cards/$id', component: lazyRouteComponent(commercial.rateCards, 'RateCardPage') });
+const orders = createRoute({ getParentRoute: () => shell, path: '/orders', component: lazyRouteComponent(commercial.orders, 'OrdersPage') });
+const order = createRoute({ getParentRoute: () => shell, path: '/orders/$id', component: lazyRouteComponent(commercial.orders, 'OrderPage') });
+const shipments = createRoute({ getParentRoute: () => shell, path: '/shipments', component: lazyRouteComponent(commercial.shipments, 'ShipmentsPage') });
+const shipment = createRoute({ getParentRoute: () => shell, path: '/shipments/$id', component: lazyRouteComponent(commercial.shipments, 'ShipmentPage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -54,7 +69,7 @@ export function stringifySearch(o: Record<string, unknown>): string {
 }
 
 export const router = createRouter({
-  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs])]),
+  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

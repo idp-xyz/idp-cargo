@@ -9,7 +9,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
-var ErrTermsMismatch = errors.New("com: the order's commercial terms contradict the accepted quote")
+var ErrTermsMismatch = errors.New("com: COM_TERMS_MISMATCH: the order's commercial terms contradict the accepted quote")
 
 // CommercialTerms are the Incoterms rule with its edition and named place, and the service level (C8).
 type CommercialTerms struct {

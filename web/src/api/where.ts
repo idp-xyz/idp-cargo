@@ -78,11 +78,16 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/sea-settings', 'settings', 'V2.189'],
 ];
 
-/** The screens built so far, by the start of the API path they show: a to-do's where opens them (V2.180). */
+/** The screens built so far, by the start of the API path they show: a to-do's where opens them (V2.180, V2.181). */
 const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArray) => string]> = [
   [/^\/v1\/parties\/([^/]+)/, (m) => `/parties/${m[1]}`],
   [/^\/v1\/legal-entities\/([^/]+)/, (m) => `/legal-entities/${m[1]}`],
   [/^\/v1\/charge-codes(\/|$)/, () => '/charge-codes'],
+  // V2.181
+  [/^\/v1\/quotes\/([^/]+)/, (m) => `/quotes/${m[1]}`],
+  [/^\/v1\/rate-cards\/([^/]+)/, (m) => `/rate-cards/${m[1]}`],
+  [/^\/v1\/orders\/([^/]+)/, (m) => `/orders/${m[1]}`],
+  [/^\/v1\/shipments\/([^/]+)/, (m) => `/shipments/${m[1]}`],
 ];
 
 /** The UI's own reads, which no screen stands for. */

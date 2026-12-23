@@ -42,8 +42,8 @@ type ContactErasure struct {
 }
 
 var (
-	ErrContactsRetained = errors.New("com: the order's contacts are within their retention period")
-	ErrInvalidRetention = errors.New("com: invalid contact retention")
+	ErrContactsRetained = errors.New("com: COM_CONTACTS_RETAINED: the order's contacts are within their retention period")
+	ErrInvalidRetention = errors.New("com: COM_INVALID_RETENTION: invalid contact retention")
 )
 
 // ValidRetentionMonths reports whether COM accepts a retention period: 36 to 120 months.

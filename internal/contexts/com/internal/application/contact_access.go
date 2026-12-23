@@ -16,7 +16,7 @@ import (
 const ActionReadContactAccessLog OrderAction = "ReadContactAccessLog"
 
 // ErrRestrictedPurpose refuses a read of restricted contacts for a purpose they are not kept for.
-var ErrRestrictedPurpose = errors.New("com application: the purpose does not allow reading restricted contacts")
+var ErrRestrictedPurpose = errors.New("com application: COM_RESTRICTED_PURPOSE: the purpose does not allow reading restricted contacts")
 
 // ContactAccess is one logged read of an order's contacts: who read them, through which authorized action,
 // whether they were restricted, for what purpose, and how many contact versions with personal data the read

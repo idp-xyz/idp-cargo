@@ -28,7 +28,7 @@ export function DateTime({ at, kind, dateOnly }: { at?: string | null; kind?: 'p
 }
 
 type Currency = { code?: string; minor_digits?: number };
-const currenciesQuery = {
+export const currenciesQuery = {
   queryKey: ['reference', 'currencies'],
   queryFn: async ({ signal }: { signal: AbortSignal }) => (await getJSON<{ items?: Currency[] }>('/v1/reference/currencies', signal)).data,
   staleTime: Infinity,

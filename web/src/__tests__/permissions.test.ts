@@ -18,22 +18,31 @@ describe('can', () => {
   });
 });
 
-// V2.180: every permission the UI asks about (useCan()('ctx:Action') in its pages) is one the API names: a command's or
-// a read's x-permission in the contract, or one of the hand-written routes' own (RATE's charge codes, the contract
-// leaves them undescribed). A guessed name would hide a button from everyone.
+// V2.180, V2.181: every permission the UI asks about (in its pages: useCan()('ctx:Action'), or a 'ctx:Action' an
+// operation's button names) is one the API names: a command's or a read's x-permission in the contract, or one the
+// server checks by name in its own code (RATE's hand-written routes, the contexts' own checks such as
+// org:ReadPartyContacts and com:ReadOrderContacts). A guessed name would hide a button from everyone.
 describe('the permissions the pages ask about', () => {
   it('are the API’s own', async () => {
     const { readdirSync, readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const { commandSpecs } = await import('../api/commands');
     const { getPermissions } = await import('../api/get-paths');
-    // RATE's hand-written charge-code routes; ORG's contacts, which ORG checks itself (by name: org:ReadPartyContacts)
-    const handWritten = ['rate:MaintainChargeCodes', 'org:ReadPartyContacts'];
-    const known = new Set([...commandSpecs.map((c) => c.permission), ...Object.values(getPermissions), ...handWritten]);
-    const files = (dir: string): string[] =>
-      readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === '__tests__' ? [] : files(join(dir, e.name))) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []));
-    const asked = files('src/pages').flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/allowed\('([a-z]+:[A-Za-z]+)'\)/g)].map((m) => m[1]!));
-    expect(asked.length).toBeGreaterThan(10);
+    const files = (dir: string, ext: RegExp): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? (e.name === '__tests__' || e.name === 'node_modules' ? [] : files(join(dir, e.name), ext)) : ext.test(e.name) && !e.name.endsWith('_test.go') ? [join(dir, e.name)] : [],
+      );
+    // the names the server's own code checks: "ctx:Action" literals of the Go sources (tests left out)
+    const server = files('../internal', /\.go$/).flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/"([a-z]+:[A-Z][A-Za-z]+)"/g)].map((m) => m[1]!));
+    // and "<ctx>:" with an action constant of the context (ActionMaintainChargeCodes = "MaintainChargeCodes", an adapter's
+    // actionReadBuyRates), as the authorizer and the routes name them
+    const actions = readdirSync('../internal/contexts').flatMap((ctx) =>
+      files(join('../internal/contexts', ctx), /\.go$/).flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/\b[aA]ction[A-Za-z]+\s*(?:[A-Za-z]+\s*)?=\s*"([A-Z][A-Za-z]+)"/g)].map((m) => `${ctx}:${m[1]!}`)),
+    );
+    const known = new Set([...commandSpecs.map((c) => c.permission), ...Object.values(getPermissions), ...server, ...actions]);
+    const asked = files('src/pages', /\.tsx?$/).flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/'([a-z]+:[A-Z][A-Za-z]+)'/g)].map((m) => m[1]!));
+    expect(asked.length).toBeGreaterThan(40);
+    expect(known.has('rate:MaintainChargeCodes') && known.has('org:ReadPartyContacts') && known.has('com:ReadOrderContacts')).toBe(true);
     expect(asked.filter((p) => !known.has(p))).toEqual([]);
   });
 });

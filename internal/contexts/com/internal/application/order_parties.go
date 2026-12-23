@@ -37,7 +37,7 @@ const (
 	ContactNone     = "NONE"
 )
 
-var ErrPartyNotConfirmed = errors.New("com application: ORG did not confirm the order party")
+var ErrPartyNotConfirmed = errors.New("com application: COM_PARTY_NOT_CONFIRMED: ORG did not confirm the order party")
 
 // AddressChoice says which address an order party gets for one purpose: the party's ORG default (empty), a
 // named ORG address, or an address given on the order with a reason (Override; only its fields are used).
