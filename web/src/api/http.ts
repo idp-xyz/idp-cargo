@@ -1,12 +1,14 @@
 import { ApiError, problemOf } from './problem';
 import { serverNow } from './clock';
 import { recordCall } from './calls';
+import { commandSpecs, type CommandSpec } from './commands';
+import { matchesTemplate } from './paths';
 
-// Cargo's API as the UI calls it (验收标准_阶段11_界面.md 十 13–16): a bearer token on every call; a command carries an
-// Idempotency-Key that is one per user action, with its body and occurred_at fixed once, so that a retry after a lost
-// answer or a 503 COMMIT_UNCERTAIN resends the same key and the same body; a command that changes a resource at a
-// revision carries If-Match from the ETag of the GET it names (x-revision-from). A 409 is the caller's to show, never
-// retried silently.
+// Cargo's API as the UI calls it (验收标准_阶段11_界面.md 十 13–16, 十之三): a bearer token on every call, and no call
+// without one; a command is made as the contract describes it (commands.ts: its method, whether its body takes
+// occurred_at, whether it takes If-Match) and carries an Idempotency-Key that is one per user action, with its body
+// serialized once, so that a resend after a lost answer, a 502, 503 or 504 sends the same key and the same bytes; If-Match
+// comes from the ETag of the GET the contract names (x-revision-from). A 409 is the caller's to show, never retried.
 
 let tokenOf: () => string | null = () => null;
 let unauthorized: () => void = () => {};
@@ -56,6 +58,7 @@ async function settle<T>(res: Response): Promise<Answer<T>> {
 
 /** GETs a path under the API; a 429 is waited out once by its Retry-After. */
 export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<Answer<T>> {
+  if (!tokenOf()) throw signedOut();
   let res = await call(path, { headers: headers({ Accept: 'application/json' }), signal });
   if (res.status === 429) {
     await sleep(retryAfterMs(res));
@@ -64,52 +67,85 @@ export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<An
   return settle<T>(res);
 }
 
-/** A command made once per user action: its key, body (with occurred_at) and If-Match stay as they are on a retry. */
+/** A command made once per user action: its key, body (serialized once, with occurred_at where the command takes it)
+ * and If-Match stay as they are on every resend. Keep it to resend the same command after an unknown result. */
 export interface PreparedCommand {
+  readonly method: CommandSpec['method'];
   readonly path: string;
   readonly key: string;
-  readonly body: Readonly<Record<string, unknown>>;
+  readonly body: string;
   readonly ifMatch?: string;
 }
 
-/** Prepares a command: a new key, occurred_at from the server's clock unless the body has one, the revision given. */
-export function prepareCommand(path: string, body: Record<string, unknown>, revision?: string | number | null): PreparedCommand {
-  const fixed = Object.freeze({ occurred_at: serverNow(), ...body });
+/** The contract's command for a method and a concrete path. */
+export function commandSpec(method: CommandSpec['method'], path: string): CommandSpec | undefined {
+  return commandSpecs.find((c) => c.method === method && matchesTemplate(path, c.path));
+}
+
+/** Prepares a command as the contract describes it: a new key; occurred_at from the server's clock when the command
+ * takes it and the body has none; If-Match when the command takes it (then the revision is required). */
+export function prepareCommand(
+  method: CommandSpec['method'],
+  path: string,
+  body: Record<string, unknown>,
+  revision?: string | number | null,
+): PreparedCommand {
+  const spec = commandSpec(method, path);
+  if (!spec) throw new Error(`${method} ${path} is not a command of the API`);
+  if (spec.ifMatch && (revision === undefined || revision === null)) throw new Error(`${method} ${spec.path} takes If-Match: give the revision`);
+  const fixed = spec.occurredAt === true && !('occurred_at' in body) ? { occurred_at: serverNow(), ...body } : body;
   return Object.freeze({
+    method,
     path,
     key: newKey(),
-    body: fixed,
-    ifMatch: revision === undefined || revision === null ? undefined : etagValue(revision),
+    body: JSON.stringify(fixed),
+    ifMatch: spec.ifMatch ? etagValue(revision!) : undefined,
   });
 }
 
-/** Sends a prepared command; a lost answer or a 503 COMMIT_UNCERTAIN is resent with the same key and body, 3 times at most. */
+/** The answers after which a command may or may not have been done: no answer, a gateway's 502 or 504, a 503. They
+ * are resent with the same key and body (the server answers a done command again from its receipt). */
+const uncertain = (status: number) => status === 502 || status === 503 || status === 504;
+
+/** Sends a prepared command; a lost answer, a 502/503/504 or a 429 is resent as it is, 3 times at most. Still not
+ * answered: ApiError RESULT_UNKNOWN (resend the same PreparedCommand after looking); a 409 is the caller's to show. */
 export async function sendCommand<T>(cmd: PreparedCommand): Promise<Answer<T>> {
+  if (!tokenOf()) throw signedOut();
   const init = (): RequestInit => ({
-    method: 'POST',
+    method: cmd.method,
     headers: headers({
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'Idempotency-Key': cmd.key,
       ...(cmd.ifMatch ? { 'If-Match': cmd.ifMatch } : {}),
     }),
-    body: JSON.stringify(cmd.body),
+    body: cmd.body,
   });
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
       res = await call(cmd.path, init());
-    } catch (err) {
-      if (attempt >= 3) throw err;
+    } catch {
+      if (attempt >= 3) throw unknownResult(0);
       await sleep(500 * (attempt + 1));
       continue;
     }
-    if ((res.status === 503 || res.status === 429) && attempt < 3) {
+    if ((uncertain(res.status) || res.status === 429) && attempt < 3) {
       await sleep(retryAfterMs(res));
       continue;
     }
+    if ((res.status === 502 || res.status === 504) && attempt >= 3) throw unknownResult(res.status);
     return settle<T>(res);
   }
+}
+
+function unknownResult(status: number): ApiError {
+  return new ApiError({ status, code: 'RESULT_UNKNOWN', detail: 'no answer from the server after the retries' });
+}
+
+/** A call with no session is not sent: the person was signed out (a 401, the end, signing out). */
+function signedOut(): ApiError {
+  return new ApiError({ status: 401, code: 'UNAUTHENTICATED', detail: 'signed out' });
 }
 
 /** An If-Match value as the API takes it, a revision in quotes ("3"): from the ETag it sent, or a bare revision. */

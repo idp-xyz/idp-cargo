@@ -1,10 +1,12 @@
 import { UserManager, WebStorageStateStore, type User, type UserManagerSettings } from 'oidc-client-ts';
 import type { OIDCConfig } from './config';
-import { clearSession, safeReturn, setSession } from './session';
+import { clearSession, getSession, safeReturn, setSession } from './session';
 
-// The identity platform's login (验收标准_阶段11_界面.md 十 11): the authorization code with PKCE for the UI's public
-// client; the tokens in memory and this tab's sessionStorage; renewal with the refresh token only (no iframe: no silent
-// renew by iframe, no session monitor); the callback at /auth/callback; signing out clears the local tokens.
+// The identity platform's login (验收标准_阶段11_界面.md 十 11, 十之三): the authorization code with PKCE for the UI's
+// public client; the tokens in memory and this tab's sessionStorage; renewal with the refresh token only (no silent
+// renew by iframe, no session monitor), armed at sign-in and again after a reload (resumeOidc); the callback at
+// /auth/callback, redeemed once; signing out revokes the refresh token, ends the platform's session when it has an
+// end-session endpoint, and clears the local tokens. A refresh token usually needs the scope offline_access.
 
 let manager: UserManager | null = null;
 let managerFor = '';
@@ -37,19 +39,31 @@ export function oidcManager(cfg: OIDCConfig): UserManager {
   return manager;
 }
 
-function keep(user: User): void {
-  setSession({ token: user.access_token, expiresAt: (user.expires_at ?? 0) * 1000, kind: 'oidc' });
+export function principalOf(user: Pick<User, 'profile'>): string {
+  return `oidc:${user.profile.iss ?? ''}#${user.profile.sub}`;
 }
 
-async function renew(um: UserManager): Promise<void> {
+function keep(user: User): void {
+  setSession({ token: user.access_token, expiresAt: (user.expires_at ?? 0) * 1000, kind: 'oidc', principal: principalOf(user) });
+}
+
+/** Renews the access token with the refresh token; none, or refused: the session ends at its time. */
+export async function renew(um: UserManager): Promise<void> {
   const user = await um.getUser();
-  if (!user?.refresh_token) return; // no refresh token: the session ends and the login page comes back
+  if (!user?.refresh_token) return;
   try {
     const next = await um.signinSilent(); // with a refresh token, a token request: no iframe
     if (next) keep(next);
   } catch {
-    // the refresh was refused: the session ends at its time
+    // refused: the session ends at its time
   }
+}
+
+/** After a reload: loads the stored user into the manager, which arms the expiring event, so renewal goes on. */
+export async function resumeOidc(cfg: OIDCConfig): Promise<void> {
+  if (getSession()?.kind !== 'oidc') return;
+  const user = await oidcManager(cfg).getUser();
+  if (!user) clearSession();
 }
 
 /** Starts the login: off to the identity platform, back at /auth/callback, then to returnTo. */
@@ -57,14 +71,53 @@ export async function oidcSignIn(cfg: OIDCConfig, returnTo: string): Promise<voi
   await oidcManager(cfg).signinRedirect({ state: { returnTo: safeReturn(returnTo) } });
 }
 
-/** Ends the login at /auth/callback; returns where to go. */
-export async function oidcFinish(cfg: OIDCConfig): Promise<string> {
-  const user = await oidcManager(cfg).signinRedirectCallback();
-  keep(user);
-  return safeReturn((user.state as { returnTo?: unknown } | undefined)?.returnTo);
+let finishing: { url: string; done: Promise<string> } | null = null;
+
+/** Ends the login at /auth/callback, once per callback address (a second call gets the first's result); returns where
+ * to go. */
+export function oidcFinish(cfg: OIDCConfig, url: string = window.location.href): Promise<string> {
+  if (finishing?.url === url) return finishing.done;
+  const done = oidcManager(cfg)
+    .signinRedirectCallback(url)
+    .then((user) => {
+      keep(user);
+      return safeReturn((user.state as { returnTo?: unknown } | undefined)?.returnTo);
+    });
+  finishing = { url, done };
+  return done;
 }
 
-export async function oidcSignOut(cfg: OIDCConfig | null): Promise<void> {
+/** The identity platform's records this tab keeps (the user with its refresh token, the login's state). */
+export function forgetOidcUser(): void {
+  for (let i = sessionStorage.length - 1; i >= 0; i--) {
+    const k = sessionStorage.key(i);
+    if (k?.startsWith('oidc.')) sessionStorage.removeItem(k);
+  }
+}
+
+/** Signs out: the local session and tokens go; with the identity platform, the refresh token is revoked and, when the
+ * platform has an end-session endpoint, its session ends too (the browser goes there and comes back to /login).
+ * Returns whether the browser is on its way to the platform. */
+export async function oidcSignOut(cfg: OIDCConfig | null): Promise<boolean> {
+  const wasOidc = getSession()?.kind === 'oidc';
   clearSession();
-  if (cfg) await oidcManager(cfg).removeUser();
+  if (!cfg || !wasOidc) {
+    forgetOidcUser();
+    return false;
+  }
+  const um = oidcManager(cfg);
+  const user = await um.getUser().catch(() => null);
+  if (user?.refresh_token) await um.revokeTokens(['refresh_token']).catch(() => undefined);
+  const meta = await um.metadataService.getMetadata().catch(() => null);
+  if (user && meta?.end_session_endpoint) {
+    try {
+      await um.signoutRedirect({ id_token_hint: user.id_token });
+      return true;
+    } catch {
+      // fall through: the local records go
+    }
+  }
+  await um.removeUser().catch(() => undefined);
+  forgetOidcUser();
+  return false;
 }

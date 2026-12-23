@@ -1,6 +1,7 @@
 import type { Enumerations, Me, ToDo } from '../../api/queries';
 import { nameOf } from '../../api/queries';
 import { toCSV } from '../../lib/csv';
+import { zhCN } from '../../i18n/zh-CN';
 
 // The to-dos page's rules, apart from React (验收标准_阶段11_界面.md 十 18–20).
 
@@ -56,13 +57,24 @@ export function figures(items: readonly ToDo[]): { blocking: number; due: number
   return { blocking, due, high };
 }
 
-/** The modules' names not in the to-do enumeration (the workbench also names AIR, RATE, COM). */
-const moreModules: Record<string, string> = { AIR: '空运', RATE: '运价', COM: '商务' };
-
 export function moduleName(enums: Enumerations | undefined, code: string): string {
-  if (code === 'FIN:ReadProfit') return `${moduleName(enums, 'FIN')}（金额）`;
+  if (code === 'FIN:ReadProfit') return zhCN.todos.finProfit(moduleName(enums, 'FIN'));
   const zh = nameOf(enums, 'to_do.module', code);
-  return zh !== code ? zh : (moreModules[code] ?? code);
+  return zh !== code ? zh : (zhCN.todos.moreModules[code] ?? code);
+}
+
+/** Whether the answer is short of what the person may read: a module did not answer, or a list was cut at its limit.
+ * Its counts are then lower bounds, and an empty list is not "no to-dos" (四 11, 十 20). */
+export function isPartial(list: { unavailable?: string[]; truncated?: string[] } | undefined): boolean {
+  return Boolean(list?.unavailable?.length || list?.truncated?.length);
+}
+
+/** A list the server cut, in Chinese: by its label, or the start of it ("FUL operations PENDING"), else as it is. */
+export function listName(label: string): string {
+  const lists = zhCN.todos.lists;
+  if (lists[label]) return lists[label]!;
+  const start = Object.keys(lists).find((k) => k.endsWith(' ') && label.startsWith(k));
+  return start ? zhCN.withNote(lists[start]!, label.slice(start.length)) : label;
 }
 
 /** What the answer left out, said in Chinese (十 20): the modules not readable, failing, or cut. */
@@ -70,10 +82,7 @@ export function notices(
   list: { omitted?: string[]; unavailable?: string[]; truncated?: string[] } | undefined,
   enums: Enumerations | undefined,
 ): { omitted: string[]; unavailable: string[]; truncated: string[] } {
-  const truncated = (list?.truncated ?? []).map((s) => {
-    const [code, ...rest] = s.split(' ');
-    return rest.length ? `${moduleName(enums, code ?? '')}（${rest.join(' ')}）` : moduleName(enums, s);
-  });
+  const truncated = (list?.truncated ?? []).map(listName);
   return {
     omitted: (list?.omitted ?? []).map((m) => moduleName(enums, m)),
     unavailable: (list?.unavailable ?? []).map((m) => moduleName(enums, m)),
@@ -88,14 +97,12 @@ export function subjects(t: ToDo): string {
   if (t.shipment_id) parts.push(t.shipment_id);
   for (const s of t.shipments ?? []) if (!parts.includes(s)) parts.push(s);
   if (parts.length === 0 && t.subject) parts.push(t.subject);
-  return parts.join('、');
+  return parts.join(zhCN.sep);
 }
-
-export const csvHeader = ['模块', '种类', '严重程度', '状态', '处理人', '集拼和货票', '对象', '说明', '去处', '阻断', '发生时间', '截止时间', '已过期'];
 
 export function toDosCSV(items: readonly ToDo[], enums: Enumerations | undefined): string {
   return toCSV(
-    csvHeader,
+    zhCN.todos.csvHeader,
     items.map((t) => [
       moduleName(enums, t.module ?? ''),
       nameOf(enums, 'to_do.kind', t.kind),
@@ -106,10 +113,10 @@ export function toDosCSV(items: readonly ToDo[], enums: Enumerations | undefined
       t.subject ?? '',
       t.why ?? '',
       t.where ?? '',
-      t.blocking ? '是' : '否',
+      t.blocking ? zhCN.todos.yes : zhCN.todos.no,
       t.since ?? '',
       t.due_at ?? '',
-      t.due_passed ? '是' : '否',
+      t.due_passed ? zhCN.todos.yes : zhCN.todos.no,
     ]),
   );
 }

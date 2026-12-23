@@ -23,14 +23,14 @@ export function ProblemView({ error, onRetry }: { error: unknown; onRetry?: () =
 
 export function ProblemDetails(props: { code: string; detail?: string; correlationId?: string; open?: boolean }) {
   return (
-    <details className="mx-4 text-[12px] text-idpxyz-textMuted" open={props.open}>
+    <details className="mx-4 text-[13px] text-idpxyz-textMuted" open={props.open}>
       <summary className="cursor-pointer select-none">{zhCN.states.details}</summary>
       <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-        <dt>code</dt>
+        <dt>{zhCN.states.code}</dt>
         <dd className="font-mono">{props.code}</dd>
         {props.detail && (
           <>
-            <dt>detail</dt>
+            <dt>{zhCN.states.detail}</dt>
             <dd className="font-mono break-all">{props.detail}</dd>
           </>
         )}
@@ -53,5 +53,5 @@ export function Tag({ tone = 'neutral', children }: { tone?: 'neutral' | 'danger
     warning: 'bg-amber-50 text-amber-900 border-amber-300',
     info: 'bg-indigo-50 text-indigo-800 border-indigo-300',
   }[tone];
-  return <span className={`inline-flex items-center rounded border px-1.5 py-px text-[11px] leading-4 whitespace-nowrap ${cls}`}>{children}</span>;
+  return <span className={`inline-flex items-center rounded border px-1.5 py-px text-[12px] leading-5 whitespace-nowrap ${cls}`}>{children}</span>;
 }

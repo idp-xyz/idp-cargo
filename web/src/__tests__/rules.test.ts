@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { serverNow, syncServerClock } from '../api/clock';
-import { destinationOf, isReadable } from '../api/where';
+import { areaOf, destinationOf, isReadable, ownReads } from '../api/where';
 import { csvCell, toCSV } from '../lib/csv';
 import { safeReturn } from '../auth/session';
 import { HOME, closeTab, tabIdOf } from '../shell/tabs';
 import { menu, visibleMenu } from '../shell/menu';
-import { getPermissions } from '../api/get-paths';
+import { getPaths, getPermissions } from '../api/get-paths';
 
 describe('the server clock (十 15)', () => {
   it('stamps business times with the server time, not the browser clock', () => {
@@ -35,6 +35,19 @@ describe('where a to-do is handled (十 21)', () => {
   });
   it('knows the real contract', () => {
     expect(destinationOf('GET /v1/consolidations/C-1/workbench').kind).toBe('raw');
+    // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
+    expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'raw', get: '/v1/cargo-lots/L-H04', area: '收货', version: 'V2.182' });
+    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.183' });
+  });
+  it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
+    const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
+    expect(missing).toEqual([]);
+  });
+  it('refuses dot segments, plain or encoded (十之三 L1)', () => {
+    expect(isReadable('/v1/consolidations/%2e%2e/workbench')).toBe(false);
+    expect(isReadable('/v1/consolidations/../workbench')).toBe(false);
+    expect(isReadable('/v1/consolidations/./workbench')).toBe(false);
+    expect(isReadable('/v1/consolidations/C-1/workbench')).toBe(true);
   });
 });
 

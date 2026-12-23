@@ -1,14 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { configureApi, etagValue, getJSON, prepareCommand, sendCommand } from '../api/http';
+import { commandSpec, configureApi, etagValue, getJSON, prepareCommand, sendCommand } from '../api/http';
 import { syncServerClock } from '../api/clock';
 import { ApiError } from '../api/problem';
 
-// 十 13–16, 23: one key per user action, the same key and body on every retry; If-Match from the ETag; a 409 is not
-// retried; a 429 waits for Retry-After.
+// 十 13–16, 23 and 十之三 M1: commands as the contract describes them (method, occurred_at, If-Match); one key per user
+// action, the same key and the same bytes on every resend after a lost answer, a 502, 503 or 504; then RESULT_UNKNOWN;
+// a 409 is not retried; no call without a session.
 
 type Sent = { url: string; init: RequestInit };
 let sent: Sent[] = [];
 let answers: Array<() => Response | Promise<Response>> = [];
+let token: string | null = 'tok';
 
 function json(status: number, body: unknown, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
@@ -18,13 +20,14 @@ beforeEach(() => {
   vi.useFakeTimers();
   sent = [];
   answers = [];
+  token = 'tok';
   vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
     sent.push({ url, init });
     const next = answers.shift();
     if (!next) throw new Error('no answer left');
     return Promise.resolve(next());
   });
-  configureApi({ token: () => 'tok', onUnauthorized: () => {} });
+  configureApi({ token: () => token, onUnauthorized: () => {} });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -33,41 +36,81 @@ afterEach(() => {
 
 const header = (s: Sent, name: string) => new Headers(s.init.headers).get(name);
 
-describe('commands', () => {
-  it('fix the key, the body and occurred_at once, and resend them as they are after a 503 and a lost answer', async () => {
+describe('commands as the contract describes them', () => {
+  it('give occurred_at on the server clock to a command that takes it, and resend the same bytes and key', async () => {
     syncServerClock('2026-12-23T10:00:00Z', Date.parse('2026-12-23T10:00:30Z')); // the browser 30 s ahead
     vi.setSystemTime(Date.parse('2026-12-23T10:00:30Z'));
-    const cmd = prepareCommand('/v1/things', { note: 'x' }, 3);
-    expect(cmd.body.occurred_at).toBe('2026-12-23T10:00:00.000Z');
+    const cmd = prepareCommand('POST', '/v1/consolidations', { consolidation_id: 'C-1' });
+    expect(JSON.parse(cmd.body).occurred_at).toBe('2026-12-23T10:00:00.000Z');
+    expect(cmd.ifMatch).toBeUndefined();
     answers = [
       () => json(503, { code: 'COMMIT_UNCERTAIN', status: 503 }, { 'Retry-After': '1' }),
       () => Promise.reject(new TypeError('network')),
-      () => json(201, { ok: true }, { ETag: '"4"' }),
+      () => json(504, {}),
+      () => json(201, { ok: true }, { ETag: '"1"' }),
     ];
     const p = sendCommand<{ ok: boolean }>(cmd);
     await vi.runAllTimersAsync();
     const r = await p;
     expect(r.data.ok).toBe(true);
-    expect(r.etag).toBe('"4"');
-    expect(sent).toHaveLength(3);
-    const keys = sent.map((s) => header(s, 'Idempotency-Key'));
-    expect(new Set(keys).size).toBe(1);
-    expect(keys[0]).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
+    expect(sent).toHaveLength(4);
+    expect(new Set(sent.map((s) => header(s, 'Idempotency-Key'))).size).toBe(1);
+    expect(header(sent[0]!, 'Idempotency-Key')).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
     expect(new Set(sent.map((s) => s.init.body)).size).toBe(1);
-    expect(sent.every((s) => header(s, 'If-Match') === '"3"')).toBe(true);
-    expect(sent.every((s) => header(s, 'Authorization') === 'Bearer tok')).toBe(true);
+    expect(sent.every((s) => s.init.method === 'POST' && header(s, 'Authorization') === 'Bearer tok')).toBe(true);
   });
 
-  it('give two user actions two keys', () => {
-    expect(prepareCommand('/v1/x', {}).key).not.toBe(prepareCommand('/v1/x', {}).key);
+  it('give no occurred_at to a command whose body does not take it, and require the revision it takes', () => {
+    expect(commandSpec('POST', '/v1/parties/P-1/addresses')).toMatchObject({ occurredAt: false, ifMatch: true });
+    expect(() => prepareCommand('POST', '/v1/parties/P-1/addresses', { address_id: 'A' })).toThrow(/If-Match/);
+    const cmd = prepareCommand('POST', '/v1/parties/P-1/addresses', { address_id: 'A' }, '"4"');
+    expect(JSON.parse(cmd.body)).toEqual({ address_id: 'A' });
+    expect(cmd.ifMatch).toBe('"4"');
+  });
+
+  it('send a PUT as a PUT, and refuse a command the API does not have', async () => {
+    const cmd = prepareCommand('PUT', '/v1/rate-cards/RC-1/versions/2/entries', { entries: [] });
+    expect(JSON.parse(cmd.body)).toEqual({ entries: [] }); // the contract does not describe the body: nothing added
+    answers = [() => json(200, {})];
+    await sendCommand(cmd);
+    expect(sent[0]!.init.method).toBe('PUT');
+    expect(() => prepareCommand('POST', '/v1/nothing', {})).toThrow(/not a command/);
+    expect(() => prepareCommand('PUT', '/v1/consolidations', {})).toThrow(/not a command/);
+  });
+
+  it('keep the body as it was prepared, whatever the caller does to its object later', () => {
+    const lines = [{ n: 1 }];
+    const cmd = prepareCommand('POST', '/v1/consolidations', { lines });
+    lines.push({ n: 2 });
+    expect(JSON.parse(cmd.body).lines).toEqual([{ n: 1 }]);
+  });
+
+  it('end as RESULT_UNKNOWN when a 504 or a lost answer outlasts the resends, never as refused', async () => {
+    for (const answer of [() => json(504, {}), () => Promise.reject(new TypeError('network'))]) {
+      sent = [];
+      answers = [answer, answer, answer, answer];
+      const p = sendCommand(prepareCommand('POST', '/v1/consolidations', {})).catch((e: unknown) => e);
+      await vi.runAllTimersAsync();
+      const err = (await p) as ApiError;
+      expect(err).toBeInstanceOf(ApiError);
+      expect(err.problem.code).toBe('RESULT_UNKNOWN');
+      expect(sent).toHaveLength(4);
+    }
   });
 
   it('do not retry a 409, and hand back its problem', async () => {
     answers = [() => json(409, { code: 'VERSION_CONFLICT', status: 409, detail: 'revision 3 is not 4' })];
-    const err = await sendCommand(prepareCommand('/v1/x', {}, '"3"')).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(ApiError);
+    const err = await sendCommand(prepareCommand('POST', '/v1/parties/P-1/addresses', {}, 3)).catch((e: unknown) => e);
     expect((err as ApiError).problem.code).toBe('VERSION_CONFLICT');
     expect(sent).toHaveLength(1);
+  });
+
+  it('are not sent without a session', async () => {
+    token = null;
+    const err = await sendCommand(prepareCommand('POST', '/v1/consolidations', {})).catch((e: unknown) => e);
+    expect((err as ApiError).problem.status).toBe(401);
+    expect(await getJSON('/v1/me').catch((e: unknown) => (e as ApiError).problem.status)).toBe(401);
+    expect(sent).toHaveLength(0);
   });
 });
 

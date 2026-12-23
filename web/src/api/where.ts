@@ -1,4 +1,6 @@
 import { getPaths } from './get-paths';
+import { zhCN } from '../i18n/zh-CN';
+import { matchesTemplate } from './paths';
 
 // Where a to-do is handled (验收标准_阶段11_界面.md 十 21): the API gives it as text, "GET /v1/consolidations/C-1/workbench"
 // or "POST /v1/load-executions/L-1/discrepancies/2/resolve". The UI opens the screen that handles it; until that screen
@@ -8,40 +10,80 @@ export type Destination =
   | { kind: 'raw'; get: string; method: 'GET' | 'POST'; action: string; area: string; version: string }
   | { kind: 'text'; text: string; area?: string; version?: string };
 
-/** The screens still to come, by the path's start (六 分版). */
-const areas: ReadonlyArray<readonly [prefix: string, area: string, version: string]> = [
-  ['/v1/parties', '交易方', 'V2.180'],
-  ['/v1/orders', '订单', 'V2.180'],
-  ['/v1/shipments', '货票', 'V2.180'],
-  ['/v1/consolidations', '集拼', 'V2.181'],
-  ['/v1/bookings', '订舱', 'V2.181'],
-  ['/v1/ocean-movements', '海运', 'V2.181'],
-  ['/v1/load-executions', '仓库作业', 'V2.182'],
-  ['/v1/dispatches', '交货', 'V2.182'],
-  ['/v1/documents', '单证', 'V2.183'],
-  ['/v1/operations', '异常处理', 'V2.184'],
-  ['/v1/fin/creditor-invoices', '应付发票', 'V2.185'],
-  ['/v1/fin/fapiao', '发票', 'V2.185'],
-  ['/v1/export-declarations', '报关', 'V2.186'],
-  ['/v1/customs-cases', '报关', 'V2.186'],
-  ['/v1/house-manifests', '分舱单', 'V2.186'],
-  ['/v1/cargo-releases', '放货', 'V2.186'],
-  ['/v1/fin/posting-instructions', '记账', 'V2.187'],
-  ['/v1/fin/legal-entities', '财务设置', 'V2.187'],
-  ['/v1/screening', '合规筛查', 'V2.188'],
-  ['/v1/personal-data-requests', '个人信息请求', 'V2.188'],
-  ['/v1/inbound-messages', '入站消息', 'V2.188'],
+/** The screens still to come, by the path's start (六 分版; the area's name is in the dictionary). Every GET of the
+ * contract but the UI's own reads (/v1/me, /v1/enumerations, /v1/reference, /v1/to-dos) has one: a test holds it. */
+const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.areas, version: string]> = [
+  ['/v1/parties', 'parties', 'V2.180'],
+  ['/v1/legal-entities', 'legalEntities', 'V2.180'],
+  ['/v1/quotes', 'rates', 'V2.180'],
+  ['/v1/rate-cards', 'rates', 'V2.180'],
+  ['/v1/rate-snapshots', 'rates', 'V2.180'],
+  ['/v1/charge-codes', 'rates', 'V2.180'],
+  ['/v1/service-levels', 'rates', 'V2.180'],
+  ['/v1/orders', 'orders', 'V2.180'],
+  ['/v1/order-policies', 'orders', 'V2.180'],
+  ['/v1/shipments', 'shipments', 'V2.180'],
+  ['/v1/consolidations', 'consolidations', 'V2.181'],
+  ['/v1/bookings', 'bookings', 'V2.181'],
+  ['/v1/booking-references', 'bookings', 'V2.181'],
+  ['/v1/cut-offs', 'bookings', 'V2.181'],
+  ['/v1/air-movements', 'air', 'V2.181'],
+  ['/v1/hawb-series', 'air', 'V2.181'],
+  ['/v1/ocean-movements', 'sea', 'V2.181'],
+  ['/v1/hbl-series', 'sea', 'V2.181'],
+  ['/v1/container-visits', 'sea', 'V2.181'],
+  ['/v1/cargo-lots', 'receipt', 'V2.182'],
+  ['/v1/discrepancies', 'conditions', 'V2.182'],
+  ['/v1/load-executions', 'loading', 'V2.182'],
+  ['/v1/documents', 'documents', 'V2.183'],
+  ['/v1/carrier-documents', 'documents', 'V2.183'],
+  ['/v1/issuance-authorities', 'documents', 'V2.183'],
+  ['/v1/movements', 'documents', 'V2.183'],
+  ['/v1/house-waybills', 'documents', 'V2.183'],
+  ['/v1/house-bills', 'documents', 'V2.183'],
+  ['/v1/dispatches', 'documents', 'V2.183'],
+  ['/v1/contact-transfers', 'documents', 'V2.183'],
+  ['/v1/contact-provisions', 'documents', 'V2.183'],
+  ['/v1/evidence', 'tracking', 'V2.183'],
+  ['/v1/exception-cases', 'exceptions', 'V2.184'],
+  ['/v1/operations', 'exceptions', 'V2.184'],
+  ['/v1/date-changes-awaiting-customer', 'exceptions', 'V2.184'],
+  ['/v1/pieces-awaiting-flight', 'exceptions', 'V2.184'],
+  ['/v1/fin/posting-instructions', 'periods', 'V2.187'],
+  ['/v1/fin/legal-entities', 'finSettings', 'V2.187'],
+  ['/v1/fin/settings', 'finSettings', 'V2.187'],
+  ['/v1/fin/debtor-invoices', 'receivables', 'V2.185'],
+  ['/v1/fin/receipts', 'receivables', 'V2.185'],
+  ['/v1/fin/billing-profiles', 'receivables', 'V2.185'],
+  ['/v1/fin/creditor-invoices', 'payables', 'V2.185'],
+  ['/v1/fin/creditor-payments', 'payables', 'V2.185'],
+  ['/v1/fin/fapiao', 'fapiao', 'V2.185'],
+  ['/v1/fin/pools', 'pools', 'V2.185'],
+  ['/v1/fin/cost-review-requests', 'pools', 'V2.185'],
+  ['/v1/fin', 'jobs', 'V2.185'],
+  ['/v1/export-declarations', 'customs', 'V2.186'],
+  ['/v1/customs-cases', 'customs', 'V2.186'],
+  ['/v1/customs-receipts', 'customs', 'V2.186'],
+  ['/v1/filing-capabilities', 'customs', 'V2.186'],
+  ['/v1/house-manifests', 'manifests', 'V2.186'],
+  ['/v1/cargo-releases', 'releases', 'V2.186'],
+  ['/v1/screening', 'screening', 'V2.188'],
+  ['/v1/personal-data-requests', 'privacy', 'V2.188'],
+  ['/v1/order-contact-erasures', 'privacy', 'V2.188'],
+  ['/v1/inbound', 'inbound', 'V2.188'],
+  ['/v1/onboardings', 'onboarding', 'V2.188'],
+  ['/v1/evt-settings', 'settings', 'V2.188'],
+  ['/v1/phy-settings', 'settings', 'V2.188'],
+  ['/v1/sea-settings', 'settings', 'V2.188'],
 ];
 
-function areaOf(path: string): { area: string; version: string } | undefined {
-  const hit = areas.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}-`));
-  return hit ? { area: hit[1], version: hit[2] } : undefined;
-}
+/** The UI's own reads, which no screen stands for. */
+export const ownReads = ['/v1/me', '/v1/enumerations', '/v1/reference', '/v1/to-dos'];
 
-function matchesTemplate(path: string, template: string): boolean {
-  const a = path.split('/');
-  const b = template.split('/');
-  return a.length === b.length && b.every((seg, i) => (seg.startsWith('{') && seg.endsWith('}') ? a[i] !== '' : seg === a[i]));
+/** The screen of a path and the version that brings it; the first, most specific prefix wins. */
+export function areaOf(path: string): { area: string; version: string } | undefined {
+  const hit = areas.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}-`));
+  return hit ? { area: zhCN.areas[hit[1]], version: hit[2] } : undefined;
 }
 
 /** Reports whether path (concrete, no placeholder) is one of the API's GETs. */

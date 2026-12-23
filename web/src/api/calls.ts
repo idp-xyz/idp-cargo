@@ -23,6 +23,12 @@ export function recentCalls(): readonly Call[] {
   return calls;
 }
 
+/** Forgets the calls: they were another person's (the session's person changed or it ended). */
+export function clearCalls(): void {
+  calls = [];
+  for (const l of listeners) l();
+}
+
 export function subscribeCalls(fn: () => void): () => void {
   listeners.add(fn);
   return () => listeners.delete(fn);

@@ -18,3 +18,6 @@ export async function fetchUIConfig(signal?: AbortSignal): Promise<UIConfig> {
   if (!res.ok) throw new Error(`/ui-config: ${res.status}`);
   return (await res.json()) as UIConfig;
 }
+
+/** /ui-config as a query: read once per tab. */
+export const uiConfigQuery = { queryKey: ['ui-config'], queryFn: ({ signal }: { signal: AbortSignal }) => fetchUIConfig(signal), staleTime: Infinity };

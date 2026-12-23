@@ -234,6 +234,8 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
@@ -241,8 +243,8 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: The vendored idp-ui is the recorded commit
-        run: ../tools/web/sync-idp-ui.sh --check
+      - name: The vendored idp-ui is idp-ui's recorded commit as GitHub serves it
+        run: ../tools/web/sync-idp-ui.sh --check-upstream
       - name: Install by the lockfile
         run: pnpm install --frozen-lockfile
       - name: Types

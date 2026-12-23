@@ -44,7 +44,7 @@ test('a person not signed in goes to the login page and comes back to where they
   await axe(page, 'login');
   await signIn(page, OPS, 'ops-1', 'ops');
   await expect(page).toHaveURL(/\/\?.*due=1/);
-  await expect(page.getByRole('button', { name: /已逾期/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('group', { name: '数字入口' }).getByRole('button', { name: /已逾期/ })).toHaveAttribute('aria-pressed', 'true');
   console.log('walk: the login came back to /?due=1 with the overdue filter on');
 });
 
@@ -56,14 +56,21 @@ test('operations: their to-dos, the figures filter, 去处理 opens where it is 
   await expect(page.getByText('共 3 项')).toBeVisible();
   await expect(roleButton(page, '操作')).toHaveAttribute('aria-pressed', 'true');
   await axe(page, 'to-dos (operations)');
-  const overdue = page.getByRole('button', { name: /已逾期/ });
-  const n = Number((await overdue.innerText()).replace(/\D/g, ''));
-  await overdue.click();
-  await expect(page).toHaveURL(/due=1/);
-  await expect(table.locator('tbody tr')).toHaveCount(n);
-  console.log(`walk: operations see 3 to-dos; the overdue figure ${n} filters the list to ${n}`);
-  await overdue.click();
-  await expect(table.locator('tbody tr')).toHaveCount(3);
+  // the figures: the first one with a count filters the list to that count (which is 0 depends on the time of the run)
+  let tried = '';
+  for (const [name, param] of [['已逾期', 'due=1'], ['阻断', 'blocking=1'], ['高', 'severity=HIGH']] as const) {
+    const figure = page.getByRole('group', { name: '数字入口' }).getByRole('button', { name: new RegExp(`^${name}`) });
+    const n = Number((await figure.innerText()).replace(/\D/g, ''));
+    if (n === 0) continue;
+    await figure.click();
+    await expect(page).toHaveURL(new RegExp(param));
+    await expect(table.locator('tbody tr')).toHaveCount(n);
+    await figure.click();
+    await expect(table.locator('tbody tr')).toHaveCount(3);
+    tried = `${name} ${n}`;
+    break;
+  }
+  console.log(`walk: operations see 3 to-dos; ${tried ? `the figure ${tried} filters the list to it` : 'every figure is 0 at this hour'}`);
   await page.getByLabel('事项').selectOption({ label: '订舱未回复' });
   await expect(table.locator('tbody tr')).toHaveCount(1);
   await page.getByLabel('事项').selectOption('');
@@ -110,7 +117,18 @@ test('warehouse: no finance to-do, and told finance was not listed; their own to
   const table = page.getByRole('table', { name: '我的待办' });
   await expect(table.locator('tbody tr')).toHaveCount(2);
   await expect(table).toContainText('重量差异');
-  console.log('walk: the warehouse see their 2 weight variances (重量差异)');
+  // the figures as filters, on to-dos whose figure is known: PHY's discrepancies are blocking
+  const figures = page.getByRole('group', { name: '数字入口' });
+  await expect(figures.getByRole('button', { name: /^阻断/ })).toHaveText(/阻断\s*2/);
+  await expect(figures.getByRole('button', { name: /^已逾期/ })).toHaveText(/已逾期\s*0/);
+  await figures.getByRole('button', { name: /^已逾期/ }).click();
+  await expect(page).toHaveURL(/due=1/);
+  await expect(page.getByRole('table', { name: '我的待办' })).toHaveCount(0);
+  await figures.getByRole('button', { name: /^已逾期/ }).click();
+  await figures.getByRole('button', { name: /^阻断/ }).click();
+  await expect(page).toHaveURL(/blocking=1/);
+  await expect(table.locator('tbody tr')).toHaveCount(2);
+  console.log('walk: the warehouse see their 2 weight variances (重量差异); the figure 阻断 2 filters to 2, 已逾期 0 to none');
 });
 
 test('the keyboard alone: sign in, the command palette, 去处理', async ({ page }) => {
@@ -150,6 +168,15 @@ test('a token the server refuses sends the person to the login page, keeping whe
   await expect(page).toHaveURL(/\/login\?return=%2F%3Fdue%3D1&expired=1$/);
   await expect(page.getByText('登录已过期，请重新登录')).toBeVisible();
   console.log('walk: a refused token (401) went back to /login?return=/?due=1 saying the login expired');
+  // another person signs in at the same tab: nothing of the first one shows (十之三 H1)
+  await signIn(page, WH, 'warehouse-1', 'warehouse');
+  await expect(page.getByTitle('用户菜单')).toContainText('warehouse-1');
+  await page.getByRole('group', { name: '数字入口' }).getByRole('button', { name: /已逾期/ }).click(); // back from ?due=1
+  await expect(page.getByRole('table', { name: '我的待办' })).toContainText('重量差异');
+  await expect(page.getByText('订舱未回复')).toHaveCount(0);
+  await page.getByTitle('显示或隐藏底部面板').click();
+  await expect(page.getByRole('region', { name: /接口请求/ })).not.toContainText('/v1/bookings');
+  console.log('walk: the next person at the same tab sees their own name, to-dos and API calls, none of the first person’s');
 });
 
 test('the CSV export has a BOM and the Chinese header', async ({ page }) => {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Button, Input, LoadingState } from '@idpxyz/ui-primitives';
-import { fetchUIConfig } from '../auth/config';
+import { uiConfigQuery } from '../auth/config';
 import { devPresets, devSignIn, type DevLogin } from '../auth/dev';
 import { oidcFinish, oidcSignIn } from '../auth/oidc';
 import { safeReturn } from '../auth/session';
@@ -15,8 +15,6 @@ import { zhCN } from '../i18n/zh-CN';
 const l = zhCN.login;
 const roleChoices = ['ops', 'ops-supervisor', 'docs', 'warehouse', 'finance', 'finance-manager', 'privacy', 'compliance', 'admin', 'consultant'];
 
-export const uiConfigQuery = { queryKey: ['ui-config'], queryFn: ({ signal }: { signal: AbortSignal }) => fetchUIConfig(signal), staleTime: Infinity };
-
 export function LoginPage() {
   const search = useSearch({ strict: false }) as { return?: unknown; expired?: unknown };
   const returnTo = safeReturn(search.return);
@@ -26,14 +24,14 @@ export function LoginPage() {
       <div className="w-full max-w-[420px] bg-idpxyz-editor border border-idpxyz-border rounded-lg p-8 flex flex-col gap-6">
         <div className="flex flex-col items-center gap-3">
           <img src="/logo-horizontal.svg" alt="CargoPai" width={200} height={34} className="w-[200px] h-auto my-2" />
-          <h1 className="text-[16px] font-medium text-idpxyz-textBright">{l.title}</h1>
-          <p className="text-[12px] text-idpxyz-textMuted">{zhCN.app.tagline}</p>
+          <h1 className="text-[18px] font-medium text-idpxyz-textBright">{l.title}</h1>
+          <p className="text-[14px] text-idpxyz-textMuted">{zhCN.app.tagline}</p>
         </div>
-        {search.expired ? <p role="status" className="text-[13px] text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2">{l.expired}</p> : null}
+        {search.expired ? <p role="status" className="text-[14px] text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2">{l.expired}</p> : null}
         {cfg.isPending ? (
           <LoadingState title={zhCN.states.loading} />
         ) : cfg.isError ? (
-          <p role="alert" className="text-[13px] text-red-800">{zhCN.errors.UNAVAILABLE}</p>
+          <p role="alert" className="text-[14px] text-red-800">{zhCN.errors.UNAVAILABLE}</p>
         ) : (
           <>
             {cfg.data.oidc && (
@@ -43,8 +41,8 @@ export function LoginPage() {
               </Button>
             )}
             {cfg.data.dev_login && <DevLoginForm returnTo={returnTo} />}
-            {!cfg.data.oidc && !cfg.data.dev_login && <p role="alert" className="text-[13px] text-idpxyz-text">{l.noLogin}</p>}
-            <p className="text-[11px] text-idpxyz-textMuted text-center">{zhCN.shell.apiVersion(cfg.data.api_version)}</p>
+            {!cfg.data.oidc && !cfg.data.dev_login && <p role="alert" className="text-[14px] text-idpxyz-text">{l.noLogin}</p>}
+            <p className="text-[12px] text-idpxyz-textMuted text-center">{zhCN.shell.apiVersion(cfg.data.api_version)}</p>
           </>
         )}
       </div>
@@ -64,16 +62,16 @@ function DevLoginForm({ returnTo }: { returnTo: string }) {
       await devSignIn(login);
       await navigate({ href: returnTo, replace: true });
     } catch (err) {
-      setError(err instanceof ApiError ? `${messageOf(err.problem).text}（${err.problem.code}）` : l.failed);
+      setError(err instanceof ApiError ? zhCN.withNote(messageOf(err.problem).text, err.problem.code) : l.failed);
     } finally {
       setBusy(false);
     }
   };
   return (
     <section aria-labelledby="dev-login" className="flex flex-col gap-3 border-t border-idpxyz-border pt-4">
-      <h2 id="dev-login" className="text-[13px] font-medium text-idpxyz-textBright">{l.devTitle}</h2>
-      <p className="text-[12px] text-idpxyz-textMuted">{l.devHint}</p>
-      <div className="flex flex-wrap gap-1.5" role="group" aria-label="预设">
+      <h2 id="dev-login" className="text-[14px] font-medium text-idpxyz-textBright">{l.devTitle}</h2>
+      <p className="text-[13px] text-idpxyz-textMuted">{l.devHint}</p>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label={l.presets}>
         {devPresets.map((p) => (
           <Button key={p.actor_id} variant="outline" size="sm" disabled={busy} onClick={() => void submit(p)}>
             {p.name}
@@ -98,7 +96,7 @@ function DevLoginForm({ returnTo }: { returnTo: string }) {
             ))}
           </select>
         </Field>
-        {error && <p role="alert" className="text-[12px] text-red-800">{error}</p>}
+        {error && <p role="alert" className="text-[13px] text-red-800">{error}</p>}
         <Button type="submit" variant="default" size="lg" disabled={busy} className="bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90">
           {l.submit}
         </Button>
@@ -110,7 +108,7 @@ function DevLoginForm({ returnTo }: { returnTo: string }) {
 function Field({ label, id, children }: { label: string; id: string; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[72px_1fr] items-center gap-2">
-      <label htmlFor={id} className="text-[12px] text-idpxyz-textMuted">{label}</label>
+      <label htmlFor={id} className="text-[13px] text-idpxyz-textMuted">{label}</label>
       {children}
     </div>
   );
@@ -133,8 +131,8 @@ export function CallbackPage() {
   if (error || (cfg.isSuccess && !oidc)) {
     return (
       <main className="min-h-screen flex flex-col items-center justify-center gap-3 bg-idpxyz-sidebar">
-        <p role="alert" className="text-[13px] text-red-800">{error ?? l.failed}</p>
-        <a href="/login" className="text-[13px] text-idpxyz-accent underline">{l.title}</a>
+        <p role="alert" className="text-[14px] text-red-800">{error ?? l.failed}</p>
+        <a href="/login" className="text-[14px] text-idpxyz-accent underline">{l.title}</a>
       </main>
     );
   }

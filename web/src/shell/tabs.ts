@@ -1,6 +1,7 @@
 import type { Tab } from '@idpxyz/ui-workspace';
 import { findItem } from './menu';
 import { zhCN } from '../i18n/zh-CN';
+import { areaOf } from '../api/where';
 
 // The work tabs (验收标准_阶段11_界面.md 十 6): each open page is a tab whose id is its address; 我的待办 ("/", with
 // whatever filters) is the home tab, first and never closed.
@@ -17,9 +18,9 @@ export function tabTitle(id: string): string {
   const url = new URL(id, 'http://x');
   if (url.pathname.startsWith('/later/')) return findItem(url.pathname.slice(7))?.label ?? zhCN.shell.notFound;
   if (url.pathname === '/raw') {
-    const area = url.searchParams.get('area');
-    const get = url.searchParams.get('get') ?? '';
-    return `${zhCN.shell.rawJson} · ${area || get.split('/').slice(2, 4).join('/')}`;
+    const get = (url.searchParams.get('get') ?? '').split('?')[0] ?? '';
+    const area = areaOf(get)?.area;
+    return `${zhCN.shell.rawJson} · ${area ?? get.split('/').slice(2, 4).join('/')}`;
   }
   return zhCN.shell.notFound;
 }

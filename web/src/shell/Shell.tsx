@@ -30,11 +30,11 @@ import {
 import { enumerationsQuery, meQuery, nameOf, toDosQuery } from '../api/queries';
 import { serverOffsetMs } from '../api/clock';
 import { recentCalls, subscribeCalls } from '../api/calls';
-import { uiConfigQuery } from '../pages/LoginPage';
+import { uiConfigQuery } from '../auth/config';
 import { oidcSignOut } from '../auth/oidc';
 import { getSession } from '../auth/session';
 import { zhCN } from '../i18n/zh-CN';
-import { rolesFor } from '../pages/todos/model';
+import { isPartial, rolesFor } from '../pages/todos/model';
 import { visibleMenu } from './menu';
 import { HOME, closeTab, initialTabs, tabIdOf, withTab } from './tabs';
 
@@ -62,6 +62,8 @@ export function Shell() {
   const firstRole = rolesFor(me.data)[0] ?? '';
   const todos = useQuery({ ...toDosQuery(firstRole), enabled: me.isSuccess });
   const blocking = (todos.data?.items ?? []).filter((t) => t.blocking).length;
+  // a list that could not be read whole gives no exact count: no badge number, the alert bell a dot (十之三 M4)
+  const partial = isPartial(todos.data);
 
   const groups = useMemo(
     () => visibleMenu({ permissions: me.data?.permissions ?? [], namedActions: me.data?.named_actions ?? [] }),
@@ -110,12 +112,11 @@ export function Shell() {
     if (show) go(show);
   };
   const signOut = async () => {
-    await oidcSignOut(cfg.data?.oidc ?? null);
-    queryClient.clear();
-    void navigate({ to: '/login', replace: true });
+    const away = await oidcSignOut(cfg.data?.oidc ?? null);
+    if (!away) void navigate({ to: '/login', replace: true });
   };
 
-  const roles = (me.data?.roles ?? []).map((r) => nameOf(enums.data, 'role', r)).join('、');
+  const roles = (me.data?.roles ?? []).map((r) => nameOf(enums.data, 'role', r)).join(zhCN.sep);
   const userLabel = me.data ? `${me.data.name || me.data.actor_id} · ${roles || '—'}` : '…';
   const activeGroup = groups.find((g) => g.id === activity) ?? groups[0];
   const sections: NavigationSection[] = activeGroup
@@ -125,7 +126,7 @@ export function Shell() {
           id: i.id,
           label: i.version ? `${i.label} · ${i.version}` : i.label,
           icon: activeGroup.icon,
-          badge: i.id === 'todos' && todos.data ? todos.data.items?.length ?? 0 : undefined,
+          badge: i.id === 'todos' && todos.data && !partial ? todos.data.items?.length ?? 0 : undefined,
         })),
       }]
     : [];
@@ -142,8 +143,8 @@ export function Shell() {
         run: () => openItem(i.id),
       })),
     ),
-    { id: 'act:refresh', label: `${zhCN.todos.refresh}${zhCN.shell.myToDos}`, group: 'actions', keywords: ['refresh', '刷新'], run: () => void queryClient.invalidateQueries({ queryKey: ['to-dos'] }) },
-    { id: 'act:signout', label: zhCN.shell.signOut, group: 'actions', keywords: ['logout', '退出'], run: () => void signOut() },
+    { id: 'act:refresh', label: zhCN.shell.palette.refreshToDos, group: 'actions', keywords: ['refresh', zhCN.todos.refresh], run: () => void queryClient.invalidateQueries({ queryKey: ['to-dos'] }) },
+    { id: 'act:signout', label: zhCN.shell.signOut, group: 'actions', keywords: ['logout', zhCN.shell.signOut], run: () => void signOut() },
   ];
 
   return (
@@ -158,7 +159,7 @@ export function Shell() {
         onToggleBottomPanel={() => setBottomVisible((v) => !v)}
         onOpenCommandPalette={() => setPaletteOpen(true)}
         onAlertsClick={() => go('/?blocking=1')}
-        alertsCount={blocking}
+        alertsCount={partial ? undefined : blocking}
         userLabel={userLabel}
         userMenuItems={[{ id: 'signout', label: zhCN.shell.signOut, danger: true }]}
         onUserMenuSelect={(id) => id === 'signout' && void signOut()}
@@ -229,9 +230,7 @@ export function Shell() {
       </div>
       <StatusBar
         leftSlot={
-          <span className="text-[11px] px-2">
-            {me.data ? `租户 ${me.data.tenant_id}` : ''}
-          </span>
+          <span className="text-[12px] px-2">{me.data ? zhCN.shell.tenant(me.data.tenant_id ?? '') : ''}</span>
         }
         rightSlot={<ConnectionState failing={todos.isError || me.isError} />}
       />
@@ -254,9 +253,9 @@ function ConnectionState({ failing }: { failing: boolean }) {
   );
   const skew = Math.round(serverOffsetMs() / 1000);
   return (
-    <span className="text-[11px] px-2 flex items-center gap-3">
+    <span className="text-[12px] px-2 flex items-center gap-3">
       {Math.abs(skew) > 60 && <span title={zhCN.shell.clockSkew(skew)}>{zhCN.shell.clockSkew(skew)}</span>}
-      <span>{!online ? '离线' : failing ? '连接异常' : '已连接'}</span>
+      <span>{!online ? zhCN.shell.offline : failing ? zhCN.shell.failing : zhCN.shell.online}</span>
     </span>
   );
 }
@@ -264,12 +263,12 @@ function ConnectionState({ failing }: { failing: boolean }) {
 function CallsPanel({ height }: { height: number }) {
   const calls = useSyncExternalStore(subscribeCalls, recentCalls);
   return (
-    <section aria-label="接口请求" className="shrink-0 flex flex-col border-t border-idpxyz-border bg-idpxyz-editor overflow-hidden" style={{ height }}>
-      <h2 className="h-8 px-3 flex items-center border-b border-idpxyz-border text-[11px] text-idpxyz-textMuted shrink-0">接口请求（最近 50 次，不含内容）</h2>
+    <section aria-label={zhCN.shell.callsTitle} className="shrink-0 flex flex-col border-t border-idpxyz-border bg-idpxyz-editor overflow-hidden" style={{ height }}>
+      <h2 className="h-8 px-3 flex items-center border-b border-idpxyz-border text-[12px] text-idpxyz-textMuted shrink-0">{zhCN.shell.callsTitle}</h2>
       <div className="flex-1 min-h-0 overflow-auto">
-        <table className="w-full text-[11px] font-mono">
+        <table className="w-full text-[12px] font-mono">
           <thead className="sr-only">
-            <tr><th>时间</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th><th>{zhCN.states.correlation}</th></tr>
+            <tr><th>{zhCN.shell.calls.time}</th><th>{zhCN.shell.calls.method}</th><th>{zhCN.shell.calls.path}</th><th>{zhCN.shell.calls.status}</th><th>{zhCN.shell.calls.ms}</th><th>{zhCN.states.correlation}</th></tr>
           </thead>
           <tbody>
             {calls.map((c, i) => (
@@ -292,22 +291,23 @@ function CallsPanel({ height }: { height: number }) {
 function SessionPanel({ apiVersion }: { apiVersion: string }) {
   const me = useQuery(meQuery);
   const s = getSession();
+  const k = zhCN.shell.session;
   const rows: Array<[string, string]> = me.data
     ? [
-        ['租户', me.data.tenant_id ?? ''],
-        ['用户编号', me.data.actor_id ?? ''],
-        ['显示名', me.data.name ?? ''],
-        ['角色', (me.data.roles ?? []).join('、')],
-        ['权限', `${me.data.permissions?.length ?? 0} 项`],
-        ['登录到期', s ? new Date(s.expiresAt).toLocaleString('zh-CN', { hour12: false }) : ''],
-        ['登录方式', s?.kind === 'dev' ? zhCN.shell.devSession : '统一身份平台'],
-        ['接口版本', apiVersion],
+        [k.tenant, me.data.tenant_id ?? ''],
+        [k.actor, me.data.actor_id ?? ''],
+        [k.name, me.data.name ?? ''],
+        [k.roles, (me.data.roles ?? []).join(zhCN.sep)],
+        [k.permissions, k.permissionCount(me.data.permissions?.length ?? 0)],
+        [k.expires, s ? new Date(s.expiresAt).toLocaleString('zh-CN', { hour12: false }) : ''],
+        [k.kind, s?.kind === 'dev' ? zhCN.shell.devSession : zhCN.shell.oidcSession],
+        [k.apiVersion, apiVersion],
       ]
     : [];
   return (
     <aside aria-label={zhCN.shell.signedInAs} className="w-[280px] shrink-0 flex flex-col border-l border-idpxyz-border bg-idpxyz-sidebar overflow-auto">
-      <h2 className="h-8 px-3 flex items-center border-b border-idpxyz-border text-[11px] text-idpxyz-textMuted shrink-0">{zhCN.shell.signedInAs}</h2>
-      <dl className="p-3 grid grid-cols-[72px_1fr] gap-x-2 gap-y-1.5 text-[12px]">
+      <h2 className="h-8 px-3 flex items-center border-b border-idpxyz-border text-[12px] text-idpxyz-textMuted shrink-0">{zhCN.shell.signedInAs}</h2>
+      <dl className="p-3 grid grid-cols-[80px_1fr] gap-x-2 gap-y-1.5 text-[13px]">
         {rows.map(([k, v]) => (
           <div key={k} className="contents">
             <dt className="text-idpxyz-textMuted">{k}</dt>

@@ -8,9 +8,9 @@ The staff UI of IDP-Cargo, built on [idp-ui](https://github.com/idpxyz/idp-ui)'s
 
 - `vendor/idp-ui/packages/`: idp-ui's packages as they are at the commit in `vendor/idp-ui/VENDOR.md`. Never edit them
   here: change idp-ui upstream, then `tools/web/sync-idp-ui.sh <commit>` and `pnpm install`.
-- `src/api/`: the API client (bearer token, Idempotency-Key fixed per user action, If-Match from the ETag, RFC 9457
-  problems in Chinese, the server's clock); `schema.ts` and `get-paths.ts` are generated from
-  `contracts/openapi/cargo.json` by `pnpm api-types`.
+- `src/api/`: the API client (bearer token, commands as the contract describes them, Idempotency-Key fixed per user
+  action, If-Match from the ETag, RFC 9457 problems in Chinese, the server's clock); `schema.ts`, `get-paths.ts` and
+  `commands.ts` are generated from `contracts/openapi/cargo.json` by `pnpm api-types`.
 - `src/auth/`: the development login (`POST /dev/sessions`, this machine only) and the identity platform's (OIDC,
   authorization code with PKCE); the token lives in this tab's sessionStorage.
 - `src/shell/`: the menu (by the permissions of `/v1/me`) and the work tabs.
@@ -23,9 +23,13 @@ Node 24 and pnpm 10 (`packageManager` in `package.json`).
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm dev              # Vite on :5173, proxying the API to CARGO_API (default the trial, http://127.0.0.1:8097)
+pnpm dev              # Vite on 127.0.0.1:5173, proxying the API to CARGO_API (default the trial, http://127.0.0.1:8097)
 pnpm typecheck && pnpm lint && pnpm test && pnpm build && pnpm check-api-types   # what CI runs
 ```
+
+Never expose the dev server (`--host`): its proxy reaches cargo-api from this machine, so a `-dev-tokens` server would
+take the development login from anyone who reaches Vite. Vite listens on 127.0.0.1 and refuses `/dev/*` from any other
+address, but the proxy is still not a gateway.
 
 After the contract changes (`go run ./cmd/cargo-openapi > contracts/openapi/cargo.json`), run `pnpm api-types`.
 

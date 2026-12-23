@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.test.json",
     "lint": "eslint src --max-warnings 0",
     "test": "vitest run",
-    "api-types": "openapi-typescript ../contracts/openapi/cargo.json -o src/api/schema.ts && node scripts/get-paths.mjs",
+    "api-types": "openapi-typescript ../contracts/openapi/cargo.json -o src/api/schema.ts && node scripts/contract-tables.mjs",
     "check-api-types": "node scripts/check-api-types.mjs",
     "e2e": "playwright test"
   },

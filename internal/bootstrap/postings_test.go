@@ -211,26 +211,32 @@ func TestThePostingRoutesPermissions(t *testing.T) {
 	}
 }
 
-// V2.179 (验收标准_阶段11_界面.md 十 20): the tenant-wide to-dos name a module the person may not read instead of
-// leaving its to-dos out silently: a warehouse person is told FIN's postings and fapiao were not listed, a person
-// without DOC that the dispatches were not; one who reads them is told nothing.
+// V2.179 (验收标准_阶段11_界面.md 十 20, 十之三 L2): the tenant-wide to-dos name a module the person may not read instead
+// of leaving its to-dos out silently, each of the three on its own: the postings and the fapiao name FIN, the dispatches
+// DOC; a person who reads them is told nothing.
 func TestTheTenantToDosNameTheModulesNotRead(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	wb := &Workbench{postings: &postingFIN{}, fapiao: fapiaoNone{}, dispatches: dispatchesNone{}, now: func() time.Time { return now }}
-	read := func(perms ...string) *reading {
-		ctx := identity.WithPrincipal(context.Background(), identity.Principal{TenantID: "T", ActorID: "a-1", Permissions: perms})
-		r := wb.reading(ctx, "T", "a-1")
-		q := ListToDos{TenantID: "T"}
-		wb.postingToDos(r, q, func(ToDo) {})
-		wb.fapiaoToDos(r, q, func(ToDo) {})
-		wb.dispatchToDos(r, q, now, func(ToDo) {})
-		return r
+	q := ListToDos{TenantID: "T"}
+	each := map[string]func(*reading){
+		"postings":   func(r *reading) { wb.postingToDos(r, q, func(ToDo) {}) },
+		"fapiao":     func(r *reading) { wb.fapiaoToDos(r, q, func(ToDo) {}) },
+		"dispatches": func(r *reading) { wb.dispatchToDos(r, q, now, func(ToDo) {}) },
 	}
-	if r := read("phy:*", "evt:Read"); fmt.Sprint(r.omitted) != "[FIN DOC]" {
-		t.Errorf("a warehouse person: omitted %v", r.omitted)
-	}
-	if r := read("fin:Read", "doc:Read"); len(r.omitted) != 0 {
-		t.Errorf("a person who reads FIN and DOC: omitted %v", r.omitted)
+	want := map[string]string{"postings": "[FIN]", "fapiao": "[FIN]", "dispatches": "[DOC]"}
+	for name, list := range each {
+		for _, c := range []struct {
+			who   string
+			perms []string
+			want  string
+		}{{"a warehouse person", []string{"phy:*", "evt:Read"}, want[name]}, {"a person who reads FIN and DOC", []string{"fin:Read", "doc:Read"}, "[]"}} {
+			ctx := identity.WithPrincipal(context.Background(), identity.Principal{TenantID: "T", ActorID: "a-1", Permissions: c.perms})
+			r := wb.reading(ctx, "T", "a-1")
+			list(r)
+			if got := fmt.Sprint(r.omitted); got != c.want {
+				t.Errorf("%s, %s: omitted %s, want %s", name, c.who, got, c.want)
+			}
+		}
 	}
 }
 

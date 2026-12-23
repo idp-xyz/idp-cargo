@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Enumerations, ToDo } from '../api/queries';
-import { figures, filterToDos, notices, rolesFor, toDosCSV } from '../pages/todos/model';
+import { figures, filterToDos, isPartial, listName, notices, rolesFor, toDosCSV } from '../pages/todos/model';
 
 const enums: Enumerations = {
   items: [
@@ -27,7 +27,16 @@ describe('to-dos (十 18–20)', () => {
   });
   it('say in Chinese what was left out, failed or cut', () => {
     const n = notices({ omitted: ['FIN', 'FIN:ReadProfit', 'AIR'], unavailable: ['PHY'], truncated: ['PHY discrepancies'] }, enums);
-    expect(n).toEqual({ omitted: ['财务', '财务（金额）', '空运'], unavailable: ['实物'], truncated: ['实物（discrepancies）'] });
+    expect(n).toEqual({ omitted: ['财务', '财务（金额）', '空运'], unavailable: ['实物'], truncated: ['差异'] });
+  });
+  it('take an answer with a module unanswered or a list cut as partial, and name the cut lists in Chinese (十之三 M4, L3)', () => {
+    expect(isPartial({ unavailable: ['BOOK'] })).toBe(true);
+    expect(isPartial({ truncated: ['PHY discrepancies'] })).toBe(true);
+    expect(isPartial({ omitted: ['FIN'] } as never)).toBe(false);
+    expect(isPartial(undefined)).toBe(false);
+    expect(listName('failed fapiao')).toBe('开票失败的发票');
+    expect(listName('FUL operations PENDING')).toBe('一步操作（PENDING）');
+    expect(listName('something new')).toBe('something new');
   });
   it('export as CSV with Chinese names', () => {
     const csv = toDosCSV(items, enums);
