@@ -220,9 +220,9 @@ const (
 )
 
 var (
-	ErrInvalidRateCard = errors.New("rate: invalid rate card")
+	ErrInvalidRateCard = errors.New("rate: RATE_INVALID_RATE_CARD: invalid rate card")
 	// ErrNoSuchVersion is a version a card does not have (wrapped with ErrInvalidRateCard).
-	ErrNoSuchVersion  = errors.New("rate: no such version")
+	ErrNoSuchVersion  = errors.New("rate: RATE_NO_SUCH_VERSION: no such version")
 	ErrVersionOverlap = errors.New("rate: RATE_VERSION_OVERLAP: another published version of the card is valid then")
 	ErrNotPublishable = errors.New("rate: RATE_NOT_PUBLISHABLE: the version cannot be published")
 )

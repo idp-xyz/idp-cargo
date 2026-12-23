@@ -20,8 +20,8 @@ import (
 
 var (
 	ErrShipmentCancelled = errors.New("ful: SHIPMENT_CANCELLED: a cancelled shipment records no load evidence")
-	ErrDeparted          = errors.New("ful: packs of the shipment have departed; departed quantity is final for planning")
-	ErrInvalidEvidence   = errors.New("ful: invalid load evidence")
+	ErrDeparted          = errors.New("ful: FUL_DEPARTED: packs of the shipment have departed; departed quantity is final for planning")
+	ErrInvalidEvidence   = errors.New("ful: FUL_INVALID_EVIDENCE: invalid load evidence")
 )
 
 // ExecutionStatus is a shipment's execution status, derived only from PHY's verified evidence; plan versions,

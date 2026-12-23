@@ -26,8 +26,8 @@ import (
 // is linked and answered too: its bill may be issued after the departure.
 
 var (
-	ErrCapacityMismatch = errors.New("ful: the booking's capacity does not fit the shipment")
-	ErrNothingToAnswer  = errors.New("ful: the shipment's capacity departs within its window, or the link is not the current one")
+	ErrCapacityMismatch = errors.New("ful: FUL_CAPACITY_MISMATCH: the booking's capacity does not fit the shipment")
+	ErrNothingToAnswer  = errors.New("ful: FUL_NOTHING_TO_ANSWER: the shipment's capacity departs within its window, or the link is not the current one")
 )
 
 // Customer answers to a departure outside the window.

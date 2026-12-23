@@ -9,7 +9,7 @@ import (
 	ful "go.idp.xyz/idp-cargo/internal/contexts/ful/internal/domain"
 )
 
-var ErrMembershipMismatch = errors.New("ful application: PHY does not report the shipment's membership as the command states")
+var ErrMembershipMismatch = errors.New("ful application: FUL_MEMBERSHIP_MISMATCH: PHY does not report the shipment's membership as the command states")
 
 // ConsolMembership is a shipment's consol membership as PHY publishes it (ConsolMembership v1, relationship 8):
 // the live entry, if any, and for every consolidation the shipment left, how its latest entry there ended.

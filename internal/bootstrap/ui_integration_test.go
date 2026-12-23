@@ -88,7 +88,7 @@ func TestTheUIsRoutesOnPostgres(t *testing.T) {
 		t.Errorf("/v1/me without a token: %d", code)
 	}
 	var enums Enumerations
-	if code := call("GET", "/v1/enumerations", session.Token, "", &enums); code != 200 || len(enums.Items) != 5+len(masterData) || enums.Items[1].Field != "to_do.kind" {
+	if code := call("GET", "/v1/enumerations", session.Token, "", &enums); code != 200 || len(enums.Items) != 5+len(masterData)+len(commercial) || enums.Items[1].Field != "to_do.kind" {
 		t.Fatalf("/v1/enumerations: %d %+v", code, enums)
 	}
 	var locs struct{ Items []map[string]any }

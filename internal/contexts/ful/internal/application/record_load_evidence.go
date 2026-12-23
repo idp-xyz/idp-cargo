@@ -9,7 +9,7 @@ import (
 	ful "go.idp.xyz/idp-cargo/internal/contexts/ful/internal/domain"
 )
 
-var ErrEvidenceUnavailable = errors.New("ful application: PHY does not answer the shipment's load evidence")
+var ErrEvidenceUnavailable = errors.New("ful application: FUL_EVIDENCE_UNAVAILABLE: PHY does not answer the shipment's load evidence")
 
 // PhysicalEvidence reads PHY's PhysicalLoadEvidence v1 of a shipment (relationship 8) and sums it as FUL keeps
 // it: received over the lots, tendered, departed and arrived in the consolidation given (none when empty), and

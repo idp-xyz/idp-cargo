@@ -62,7 +62,7 @@ type PricingBasis struct {
 // EventPricingBasisIssued is published when a basis is issued.
 const EventPricingBasisIssued = "PricingBasisIssued.v1"
 
-var ErrInvalidBasis = errors.New("rate: invalid pricing basis")
+var ErrInvalidBasis = errors.New("rate: RATE_INVALID_BASIS: invalid pricing basis")
 
 // IssueBasis builds a basis from a recorded snapshot of purpose SHIPMENT_ESTIMATE (SELL and BUY, for a customer of a
 // shipment) or CONSOL_COST_ESTIMATE (BUY only, for a consolidation): one line per charge code rated on either side,

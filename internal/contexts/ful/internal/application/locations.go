@@ -9,7 +9,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
-var ErrLocationRefused = errors.New("ful application: the location reference data does not resolve the location for the transport mode")
+var ErrLocationRefused = errors.New("ful application: FUL_LOCATION_REFUSED: the location reference data does not resolve the location for the transport mode")
 
 // ResolvedLocation is a route location resolved against the location reference data (decision F2, option 4):
 // its UN/LOCODE, for AIR its IATA airport code, and the edition used.

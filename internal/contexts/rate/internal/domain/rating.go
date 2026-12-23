@@ -123,7 +123,7 @@ type SnapshotLine struct {
 	Gap            Gap
 }
 
-var ErrInvalidEvaluation = errors.New("rate: invalid rate evaluation")
+var ErrInvalidEvaluation = errors.New("rate: RATE_INVALID_EVALUATION: invalid rate evaluation")
 
 func (in EvaluationInput) check() error {
 	sides := slices.Clone(in.Sides)

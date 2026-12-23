@@ -17,7 +17,7 @@ import (
 var (
 	ErrPartyNotConfirmed = errors.New("rate application: RATE_PARTY_ROLE: ORG does not confirm the party in a role the card needs")
 	ErrLocationRefused   = errors.New("rate application: RATE_LOCATION: the location reference data does not resolve the location for the mode")
-	ErrValidFromTooEarly = errors.New("rate application: a version may not start before the record window")
+	ErrValidFromTooEarly = errors.New("rate application: RATE_VALID_FROM_TOO_EARLY: a version may not start before the record window")
 	ErrVersionQuoted     = errors.New("rate application: RATE_VERSION_QUOTED: an AGREEMENT quote prices with this draft; its rates change once the quote expired")
 )
 

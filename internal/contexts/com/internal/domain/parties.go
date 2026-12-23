@@ -119,9 +119,9 @@ const (
 )
 
 var (
-	ErrInvalidParty    = errors.New("com: invalid order party")
-	ErrPartyRule       = errors.New("com: the order parties break a rule of the transport")
-	ErrAddressRequired = errors.New("com: the order party needs an address that ORG does not provide by default")
+	ErrInvalidParty    = errors.New("com: COM_INVALID_PARTY: invalid order party")
+	ErrPartyRule       = errors.New("com: COM_PARTY_RULE: the order parties break a rule of the transport")
+	ErrAddressRequired = errors.New("com: COM_ADDRESS_REQUIRED: the order party needs an address that ORG does not provide by default")
 )
 
 var toOrderForm = regexp.MustCompile(`^TO ORDER( OF \S.*)?$`)

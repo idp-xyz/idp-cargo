@@ -13,8 +13,8 @@ import (
 const StageMain = "MAIN"
 
 var (
-	ErrConsolPlanMismatch = errors.New("ful: the consolidation does not fit the shipment's plan")
-	ErrNotAttached        = errors.New("ful: the shipment is not attached to the consolidation")
+	ErrConsolPlanMismatch = errors.New("ful: FUL_CONSOL_PLAN_MISMATCH: the consolidation does not fit the shipment's plan")
+	ErrNotAttached        = errors.New("ful: FUL_NOT_ATTACHED: the shipment is not attached to the consolidation")
 )
 
 // AttachmentEnd says why a consol attachment ended, as PHY ended the membership entry behind it.

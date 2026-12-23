@@ -76,10 +76,10 @@ const (
 )
 
 var (
-	ErrInvalidQuote      = errors.New("rate: invalid quote")
-	ErrInvalidTransition = errors.New("rate: invalid state transition")
-	ErrSelfApproval      = errors.New("rate: the quote's author may not approve its price")
-	ErrOutsideValidity   = errors.New("rate: instant outside the quote's validity")
+	ErrInvalidQuote      = errors.New("rate: RATE_INVALID_QUOTE: invalid quote")
+	ErrInvalidTransition = errors.New("rate: RATE_INVALID_TRANSITION: invalid state transition")
+	ErrSelfApproval      = errors.New("rate: RATE_SELF_APPROVAL: the quote's author may not approve its price")
+	ErrOutsideValidity   = errors.New("rate: RATE_OUTSIDE_VALIDITY: instant outside the quote's validity")
 	ErrConflict          = errors.New("rate: concurrent revision conflict")
 )
 

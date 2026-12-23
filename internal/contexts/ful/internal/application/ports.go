@@ -22,8 +22,8 @@ var (
 	ErrUnauthorized        = errors.New("ful application: unauthorized")
 	ErrIdempotencyConflict = errors.New("ful application: command id reused with a different payload")
 	ErrMissingDependency   = errors.New("ful application: required dependency missing")
-	ErrNotPlannable        = errors.New("ful application: COM does not report the obligation version active, current and reserved for the shipment")
-	ErrPlannedElsewhere    = errors.New("ful application: other shipments that are not cancelled plan all of the obligation, or another version of it")
+	ErrNotPlannable        = errors.New("ful application: FUL_NOT_PLANNABLE: COM does not report the obligation version active, current and reserved for the shipment")
+	ErrPlannedElsewhere    = errors.New("ful application: FUL_PLANNED_ELSEWHERE: other shipments that are not cancelled plan all of the obligation, or another version of it")
 	ErrInvalidQuery        = errors.New("ful application: invalid query")
 )
 
