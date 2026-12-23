@@ -23,8 +23,8 @@ import (
 // release of a hold until its own cause changes (the review's M1, its recheck's R1): a person's release of an OVER_LIMIT
 // hold stands until the limit is set after that hold was placed; of an OVERDUE hold, for the notes past their 30 days
 // when it was released; a MANUAL hold's release exempts neither rule. It checks a tenant at most once in its cadence (an
-// hour by default; the review's M2: FIN's exposure reads every billed job), counting a tenant checked once it had a
-// credit account. The worker's principal holds fin:PlaceCreditHold, nothing more of FIN's commands.
+// hour by default; the review's M2: FIN's exposure reads every billed job), counting a tenant checked once FIN lists an
+// account of it (one with credit terms or not). The worker's principal holds fin:PlaceCreditHold, nothing more of FIN's commands.
 
 // autoHoldOverdueDays is how many days past due an open debit note holds its debtor's credit. A fixed figure, not a FIN
 // setting (FIN's settings are an approved catalogue whose values the database lists; 四之三 records the choice): the
@@ -130,9 +130,9 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 		overLimitRelease, overdueRelease := releasedByPerson(a.Holds, finapi.HoldOverLimit), releasedByPerson(a.Holds, finapi.HoldOverdue)
 		overLimit := a.OverLimit && (overLimitRelease == nil || terms.SetAt.After(overLimitRelease.PlacedAt))
 		items, err := w.credit.ListOpenDebtorItems(actor, finapi.ListOpenDebtorItems{TenantID: tenant, LegalEntityID: a.LegalEntityID, DebtorPartyID: a.DebtorPartyID})
-		if err != nil {
+		if err != nil { // the over-limit rule does not wait on the open items (the second recheck's nit 2)
 			w.logger.Error("credit: the open items were not read", "tenant", tenant, "debtor", a.DebtorPartyID, "error", err)
-			continue
+			items = nil
 		}
 		since := ""
 		if overdueRelease != nil {
@@ -151,7 +151,7 @@ func (w *CaseWorker) holdCredit(ctx context.Context, tenant string) {
 			if late {
 				reason += "; and " + lateText
 			}
-			reason += "; a person's release of this hold stands until the limit is set again"
+			reason += "; a person's release of this hold stands until the limit is set again, and leaves an overdue note to hold the debtor"
 		case late:
 			code, reason = finapi.HoldOverdue, "automatic, by the worker: "+lateText+"; allocating a receipt or a credit note to the note removes the "+
 				"cause, and a person then releases the hold; a release stands for the notes overdue at it"

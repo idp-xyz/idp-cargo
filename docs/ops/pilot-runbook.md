@@ -68,6 +68,7 @@
 | `-tenants` | 处理哪些租户（逗号分隔，`前缀*` 表示一组） | 试点租户 |
 | `-check-every` | 例外刷新和日程的间隔 | 默认 5 分钟 |
 | `-erp`、`-einvoice` | ERP、数电票服务商：`stub`（桩，只用于试用环境）或 `http`（Cargo 的接口契约，V2.173） | 服务商按 `docs/api/erp-adapter.md`、`docs/api/einvoice-adapter.md` 接好后写 `http`；之前不写，指令和开票请求在待办里等着 |
+| `-credit-check-every` | 自动信用冻结多久查一次每个租户（V2.176） | 默认 1 小时；试用环境 30 秒 |
 | `IDP_CARGO_ERP_URL`、`IDP_CARGO_ERP_KEY`、`IDP_CARGO_EINVOICE_URL`、`IDP_CARGO_EINVOICE_KEY` | 服务商的地址（https，有主机，不带查询串）和共享密钥（32 字节以上，按字面字节用，前后不能有空白） | `-erp http`、`-einvoice http` 时必填；这时 `-tenants` 必须正好写一个租户，一套服务商只属于一个租户 |
 | `-sink` | 事件转发地址 | 不需要就不写 |
 | `-batch`、`-lease`、`-poll`、`-max-attempts`、`-max-failures`、`-retry-base`、`-retry-max`、`-sink-timeout` | 投递的节奏 | 默认即可 |
