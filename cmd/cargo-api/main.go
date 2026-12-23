@@ -67,7 +67,7 @@ func parse(args []string) (options, error) {
 	fs.IntVar(&o.marginFloorBP, "margin-floor-bp", 2000, "RATE: a quote's margin floor, basis points of its sell total, for every legal entity")
 	fs.IntVar(&o.discountBP, "rate-card-discount-bp", 0, "RATE: how far below the rated sell an overridden line may sell without approval, basis points")
 	fs.DurationVar(&o.shutdown, "shutdown-timeout", 15*time.Second, "time for requests in flight on SIGTERM")
-	fs.BoolVar(&o.devTokens, "dev-tokens", false, "accept development tokens (HS256, shared key) and open POST /dev/sessions and the /docs page: never in production")
+	fs.BoolVar(&o.devTokens, "dev-tokens", false, "accept development tokens (HS256, shared key) and open POST /dev/sessions and the /docs page: never in production, never behind a proxy")
 	fs.StringVar(&o.uiDir, "ui-dir", "", "serve the built web UI from this directory on the API's origin (V2.178)")
 	fs.BoolVar(&o.docs, "docs", false, "serve the Swagger page at /docs (its assets come from unpkg): for development")
 	fs.BoolVar(&o.mint, "mint-token", false, "print a development token for -tenant, -actor and -permissions and exit")
@@ -118,7 +118,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		}
 	}
 	cfg := bootstrap.APIConfig{Platform: idp, TokenKey: key, TokenIssuer: o.issuer, TokenAudience: o.audience, MarginFloorBP: o.marginFloorBP,
-		RateCardDiscountBP: o.discountBP, UIDir: o.uiDir, UI: bootstrap.UISettingsFromEnv(getenv), Docs: o.docs || o.devTokens}
+		RateCardDiscountBP: o.discountBP, UIDir: o.uiDir, Docs: o.docs || o.devTokens}
+	if cfg.UI, err = bootstrap.UISettingsFromEnv(getenv); err != nil {
+		return err
+	}
 	if cfg.Evidence, err = bootstrap.EvidenceStoreFromEnv(getenv); err != nil {
 		return err
 	}

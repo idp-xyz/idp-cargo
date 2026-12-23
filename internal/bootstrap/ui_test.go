@@ -154,15 +154,23 @@ func TestTheUIConfigAndTheDevelopmentSessions(t *testing.T) {
 	if c := read(uiConfigHandler(UISettings{Issuer: "https://id.example.com/realms/cargo"}, false)); c.OIDC != nil || c.DevLogin || c.APIVersion != APIVersion {
 		t.Errorf("without a client: %+v", c)
 	}
-	s := UISettingsFromEnv(func(k string) string {
+	if _, err := UISettingsFromEnv(func(k string) string {
+		return map[string]string{"IDP_CARGO_UI_CONNECT_SRC": "https://token.example.com https://x; frame-src *"}[k]
+	}); err == nil {
+		t.Error("a connect source that is not an origin was taken")
+	}
+	s, err := UISettingsFromEnv(func(k string) string {
 		return map[string]string{"IDP_CARGO_OIDC_ISSUER": "https://id.example.com/realms/cargo", "IDP_CARGO_OIDC_AUDIENCE": "idp-cargo-api",
-			"IDP_CARGO_UI_OIDC_CLIENT_ID": "cargo-web"}[k]
+			"IDP_CARGO_UI_OIDC_CLIENT_ID": "cargo-web", "IDP_CARGO_UI_CONNECT_SRC": "https://token.example.com:8443"}[k]
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	c := read(uiConfigHandler(s, true))
 	if c.OIDC == nil || c.OIDC.ClientID != "cargo-web" || !slices.Equal(c.OIDC.Scopes, []string{"openid", "profile"}) || !c.DevLogin {
 		t.Errorf("with a client: %+v", c)
 	}
-	if o := uiOrigin(s); !slices.Equal(o, []string{"https://id.example.com"}) {
+	if o := uiOrigin(s); !slices.Equal(o, []string{"https://id.example.com", "https://token.example.com:8443"}) {
 		t.Errorf("the platform's origin: %v", o)
 	}
 
@@ -192,6 +200,7 @@ func TestTheUIConfigAndTheDevelopmentSessions(t *testing.T) {
 	for name, headers := range map[string][]string{
 		"forwarded":        {"X-Forwarded-For", "203.0.113.9"},
 		"forwarded (RFC)":  {"Forwarded", "for=203.0.113.9"},
+		"via a proxy":      {"Via", "1.1 proxy"},
 		"rebinding":        {"Host", "attacker.example:8097"},
 		"another origin":   {"Origin", "https://attacker.example"},
 		"a cross-site one": {"Sec-Fetch-Site", "cross-site"},

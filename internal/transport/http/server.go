@@ -137,7 +137,7 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 		open.Handle(pattern, h)
 	}
 	// the paths kept for the API's own pages: never the UI's, a 404 unless a route above takes them (V2.178's review, M4)
-	for _, reserved := range []string{"/docs", "/docs/", "/dev/", "/ui-config/", "/healthz/", "/readyz/"} {
+	for _, reserved := range []string{"/docs", "/docs/", "/dev", "/dev/"} { // not the other paths' subtrees (the recheck's N3)
 		open.Handle(reserved, routed(nethttp.NewServeMux()))
 	}
 	if cfg.UIDir != "" {

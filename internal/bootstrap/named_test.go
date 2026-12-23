@@ -43,7 +43,7 @@ func namedByProbe(t *testing.T) []string {
 		"sea": func(ctx context.Context, tn, a, act string) error { return p.AuthorizeSeaAction(ctx, tn, a, act, "") },
 		"fin": func(ctx context.Context, tn, a, act string) error { return p.AuthorizeFinAction(ctx, tn, a, act, "") },
 	}
-	constant := regexp.MustCompile(`(?m)^\s*Action[A-Za-z0-9]*\s*=\s*"([A-Za-z0-9]+)"`)
+	constant := regexp.MustCompile(`(?m)^\s*(?:const\s+)?Action[A-Za-z0-9]*\s*=\s*"([A-Za-z0-9]+)"`) // in a block or alone (the recheck's N1)
 	var out []string
 	for bc, auth := range authorizers {
 		files, _ := filepath.Glob(filepath.Join("..", "contexts", bc, "api", "*.go"))

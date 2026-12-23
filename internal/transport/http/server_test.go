@@ -393,7 +393,7 @@ func TestTheUIIsServedFromItsDirectory(t *testing.T) {
 	if w := get("GET", "/../../etc/passwd"); w.Code != 307 || w.Header().Get("Location") != "/etc/passwd" {
 		t.Errorf("a path out of the directory: %d %v", w.Code, w.Header())
 	}
-	for _, reserved := range []string{"/docs", "/docs/", "/dev/sessions", "/dev/", "/ui-config/x"} { // the API's own paths (the review's M4)
+	for _, reserved := range []string{"/docs", "/docs/", "/dev/sessions", "/dev", "/dev/"} { // the API's own paths (the review's M4)
 		if w := get("GET", reserved); w.Code != 404 || strings.Contains(w.Body.String(), "CargoPai") {
 			t.Errorf("%s: %d %q", reserved, w.Code, w.Body)
 		}

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -46,16 +47,25 @@ type UISettings struct {
 	Connect []string
 }
 
+// connectOrigin is an origin IDP_CARGO_UI_CONNECT_SRC may name: a scheme, a host and a port, nothing more (the recheck's
+// N4: the value goes into the pages' CSP).
+var connectOrigin = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$`)
+
 // UISettingsFromEnv reads the UI's login: the platform's issuer and audience as the API reads them, the UI's client and
-// scopes ("openid profile" unless set).
-func UISettingsFromEnv(getenv func(string) string) UISettings {
+// scopes ("openid profile" unless set), and the other origins its login connects to, each scheme://host[:port].
+func UISettingsFromEnv(getenv func(string) string) (UISettings, error) {
 	s := UISettings{Issuer: getenv("IDP_CARGO_OIDC_ISSUER"), Audience: getenv("IDP_CARGO_OIDC_AUDIENCE"), ClientID: getenv("IDP_CARGO_UI_OIDC_CLIENT_ID"),
 		Connect: strings.Fields(getenv("IDP_CARGO_UI_CONNECT_SRC"))}
 	s.Scopes = strings.Fields(getenv("IDP_CARGO_UI_OIDC_SCOPES"))
 	if len(s.Scopes) == 0 {
 		s.Scopes = []string{"openid", "profile"}
 	}
-	return s
+	for _, o := range s.Connect {
+		if !connectOrigin.MatchString(o) {
+			return UISettings{}, fmt.Errorf("IDP_CARGO_UI_CONNECT_SRC: %q is not an origin scheme://host[:port]", o)
+		}
+	}
+	return s, nil
 }
 
 // UIConfig is the answer of GET /ui-config.
@@ -185,7 +195,7 @@ func devSessionRefused(r *http.Request) string {
 	if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
 		return "the address"
 	}
-	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip"} {
+	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip", "Via"} {
 		if r.Header.Get(h) != "" {
 			return "a forwarded request"
 		}
@@ -262,7 +272,7 @@ var uiReadsExempt = []string{"/v1/me", "/v1/enumerations", "/v1/reference/"}
 // not grant them (V2.178's review, M1). A test probes the authorizers with every action constant and keeps this list
 // exactly theirs.
 var namedOnlyActions = []string{
-	"com:EraseOrderContacts", "com:ReadContactAccessLog", "com:ReadOrderContacts", "com:ReadRestrictedOrderContacts",
+	"com:EraseOrderContacts", "com:FindPersonalData", "com:ReadContactAccessLog", "com:ReadOrderContacts", "com:ReadRestrictedOrderContacts",
 	"cus:ConfirmScreeningHit", "cus:ImportScreeningList", "cus:ManageFilingCapability", "cus:ManageScreeningGate", "cus:ReleaseScreeningHold",
 	"cus:ReviewScreeningRelease", "cus:VerifyScreeningList",
 	"doc:ApproveOwnTransportDocument", "doc:FindPersonalData", "doc:OverrideCreditCheck", "doc:ReadProvisionRecords",
@@ -271,7 +281,7 @@ var namedOnlyActions = []string{
 	"fin:ConfigureSettings", "fin:GeneratePostingInstructions", "fin:OpenAccountingPeriod", "fin:RecordRevenueRecognition", "fin:ReissuePostingInstruction",
 	"fin:ReopenFreightJob", "fin:ReviewAfterTheFact", "fin:ReviewSettingsExceptions", "fin:SendPostingInstruction", "fin:SetPostingKey",
 	"ful:AbandonOthersExecutionOperation",
-	"org:ErasePartyContact", "org:ReadContactAccessLog", "org:ReadPartyContacts", "org:RecordContactTransferOutcome",
+	"org:ErasePartyContact", "org:FindPersonalData", "org:ReadContactAccessLog", "org:ReadPartyContacts", "org:RecordContactTransferOutcome",
 	"phy:ApproveSettings", "phy:ConfigureSettings", "phy:RecordDangerousGoods",
 	"sea:ApproveSettings", "sea:ConfigureSettings", "sea:FindPersonalData", "sea:ReadVgmSignatory", "sea:ReadVgmSignatoryAccess",
 	"sea:ReviewSettingsExceptions", "sea:SuperviseCarrierConflicts",
