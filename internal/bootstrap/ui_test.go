@@ -169,16 +169,45 @@ func TestTheUIConfigAndTheDevelopmentSessions(t *testing.T) {
 	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	h := devSessionsHandler(cfg)
-	post := func(remote, body string) *httptest.ResponseRecorder {
+	post := func(remote, body string, headers ...string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/dev/sessions", strings.NewReader(body))
-		r.RemoteAddr = remote
+		r.RemoteAddr, r.Host = remote, "127.0.0.1:8097"
+		r.Header.Set("Content-Type", "application/json")
+		for i := 0; i+1 < len(headers); i += 2 {
+			if headers[i] == "Host" {
+				r.Host = headers[i+1]
+			} else {
+				r.Header.Set(headers[i], headers[i+1])
+			}
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		return w
 	}
-	ok := `{"tenant_id":"trial","actor_id":"ops-1","name":"王操作","roles":["ops","docs"]}`
+	ok := `{"tenant_id":"trial","actor_id":"ops-1","name":"王操作","roles":["ops","docs","ops"]}`
 	if w := post("192.168.1.9:5000", ok); w.Code != 403 {
 		t.Errorf("from another machine: %d", w.Code)
+	}
+	// the review's M2: through a proxy, to another host name (DNS rebinding), from another page or site
+	for name, headers := range map[string][]string{
+		"forwarded":        {"X-Forwarded-For", "203.0.113.9"},
+		"forwarded (RFC)":  {"Forwarded", "for=203.0.113.9"},
+		"rebinding":        {"Host", "attacker.example:8097"},
+		"another origin":   {"Origin", "https://attacker.example"},
+		"a cross-site one": {"Sec-Fetch-Site", "cross-site"},
+	} {
+		if w := post("127.0.0.1:5000", ok, headers...); w.Code != 403 {
+			t.Errorf("%s: %d", name, w.Code)
+		}
+	}
+	if w := post("127.0.0.1:5000", ok, "Content-Type", "text/plain"); w.Code != 415 {
+		t.Errorf("text/plain: %d", w.Code)
+	}
+	if w := post("127.0.0.1:5000", ok+`{"tenant_id":"x"}`); w.Code != 400 {
+		t.Errorf("data after the object: %d", w.Code)
+	}
+	if w := post("127.0.0.1:5000", ok, "Origin", "http://localhost:5173", "Host", "localhost:5173"); w.Code != 201 {
+		t.Errorf("from a page of this machine (the Vite proxy): %d %s", w.Code, w.Body)
 	}
 	for body, want := range map[string]int{`{"tenant_id":"trial","actor_id":"ops-1","roles":[]}`: 422, `{"tenant_id":"trial","actor_id":"ops-1","roles":["captain"]}`: 422,
 		`{"tenant_id":"trial","actor_id":"ops-1","roles":["ops"],"admin":true}`: 400, `not json`: 400} {

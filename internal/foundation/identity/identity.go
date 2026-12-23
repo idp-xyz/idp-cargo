@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // ErrInvalidToken is any token a Verifier refuses; the cause stays out of responses.
@@ -46,8 +47,8 @@ const maxName = 100
 
 // displayName answers a name claim fit to show: trimmed, without control characters, at most maxName runes.
 func displayName(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r < ' ' || r == 0x7f {
+	s = strings.Map(func(r rune) rune { // controls, and format characters: bidi overrides, zero-width (V2.178's review, L4)
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r

@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -39,12 +42,15 @@ import (
 type UISettings struct {
 	Issuer, Audience, ClientID string
 	Scopes                     []string
+	// Connect are other origins the login connects to (its token endpoint elsewhere than the issuer)
+	Connect []string
 }
 
 // UISettingsFromEnv reads the UI's login: the platform's issuer and audience as the API reads them, the UI's client and
 // scopes ("openid profile" unless set).
 func UISettingsFromEnv(getenv func(string) string) UISettings {
-	s := UISettings{Issuer: getenv("IDP_CARGO_OIDC_ISSUER"), Audience: getenv("IDP_CARGO_OIDC_AUDIENCE"), ClientID: getenv("IDP_CARGO_UI_OIDC_CLIENT_ID")}
+	s := UISettings{Issuer: getenv("IDP_CARGO_OIDC_ISSUER"), Audience: getenv("IDP_CARGO_OIDC_AUDIENCE"), ClientID: getenv("IDP_CARGO_UI_OIDC_CLIENT_ID"),
+		Connect: strings.Fields(getenv("IDP_CARGO_UI_CONNECT_SRC"))}
 	s.Scopes = strings.Fields(getenv("IDP_CARGO_UI_OIDC_SCOPES"))
 	if len(s.Scopes) == 0 {
 		s.Scopes = []string{"openid", "profile"}
@@ -77,11 +83,16 @@ func uiConfigHandler(s UISettings, devLogin bool) http.Handler {
 	})
 }
 
-// uiOrigin answers the origin of the identity platform's issuer, which the UI's pages connect to for the login.
+// uiOrigin answers the origins the UI's pages connect to for the login: the identity platform's issuer's, and any
+// other its endpoints use (IDP_CARGO_UI_CONNECT_SRC, V2.178's review, L1).
 func uiOrigin(s UISettings) []string {
 	if s.Issuer == "" || s.ClientID == "" {
 		return nil
 	}
+	return append(issuerOrigin(s), s.Connect...)
+}
+
+func issuerOrigin(s UISettings) []string {
 	scheme, rest, ok := strings.Cut(s.Issuer, "://")
 	if !ok {
 		return nil
@@ -115,18 +126,28 @@ func devSessionsHandler(cfg APIConfig) http.Handler {
 		logger = slog.Default()
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
-			httpapi.WriteProblem(w, r, http.StatusForbidden, "FORBIDDEN", "development sessions are opened from this machine only")
+		if why := devSessionRefused(r); why != "" {
+			httpapi.WriteProblem(w, r, http.StatusForbidden, "FORBIDDEN", "development sessions are opened from this machine only: "+why)
+			return
+		}
+		if ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || ct != "application/json" {
+			httpapi.WriteProblem(w, r, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "application/json")
 			return
 		}
 		var in DevSession
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&in); err != nil {
-			httpapi.WriteProblem(w, r, http.StatusBadRequest, "MALFORMED_REQUEST", "a JSON object: tenant_id, actor_id, roles, name")
+		if err := dec.Decode(&in); err != nil || dec.Decode(&struct{}{}) != io.EOF {
+			httpapi.WriteProblem(w, r, http.StatusBadRequest, "MALFORMED_REQUEST", "one JSON object: tenant_id, actor_id, roles, name")
 			return
 		}
+		var roles []string // each once, in the order given
+		for _, role := range in.Roles {
+			if !slices.Contains(roles, role) {
+				roles = append(roles, role)
+			}
+		}
+		in.Roles = roles
 		if len(in.Roles) == 0 {
 			httpapi.WriteProblem(w, r, http.StatusUnprocessableEntity, "DEV_SESSION_ROLES", fmt.Sprintf("name at least one role of %v", RoleNames()))
 			return
@@ -154,6 +175,48 @@ func MintDevSession(cfg APIConfig, tenant, actor, name string, roles []string, t
 		return "", time.Time{}, err
 	}
 	return mintDevSession(cfg, DevSession{TenantID: tenant, ActorID: actor, Name: name, Roles: roles}, perms, ttl)
+}
+
+// devSessionRefused answers why a request may not open a development session, or "" (V2.178's review, M2): it comes
+// from this machine's own address, not through a proxy (no forwarding header), to a loopback host name (no DNS
+// rebinding), and, from a browser, from a page of this machine (Origin, Sec-Fetch-Site).
+func devSessionRefused(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if ip := net.ParseIP(host); err != nil || ip == nil || !ip.IsLoopback() {
+		return "the address"
+	}
+	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip"} {
+		if r.Header.Get(h) != "" {
+			return "a forwarded request"
+		}
+	}
+	if !loopbackHost(r.Host) {
+		return "the host"
+	}
+	if o := r.Header.Get("Origin"); o != "" {
+		u, err := url.Parse(o)
+		if err != nil || !loopbackHost(u.Host) {
+			return "the origin"
+		}
+	}
+	if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" && s != "none" {
+		return "a cross-site request"
+	}
+	return ""
+}
+
+// loopbackHost reports whether a host (with or without a port) names this machine.
+func loopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // mintDevSession signs a development token carrying the roles and the name, and checks it verifies.
@@ -191,11 +254,41 @@ type GetMe struct {
 	ActorID  string
 }
 
-// namedActions answers the route table's actions granted by name only, sorted.
+// uiReadsExempt are the UI's reads the large-read log leaves out (V2.178's review, M3): they answer no one's personal
+// data, only the caller's own token (/v1/me), the enumerations and the reference data.
+var uiReadsExempt = []string{"/v1/me", "/v1/enumerations", "/v1/reference/"}
+
+// namedOnlyActions are the actions the contexts' authorizers (api.go) grant by name only: "<context>:*" and "*" do
+// not grant them (V2.178's review, M1). A test probes the authorizers with every action constant and keeps this list
+// exactly theirs.
+var namedOnlyActions = []string{
+	"com:EraseOrderContacts", "com:ReadContactAccessLog", "com:ReadOrderContacts", "com:ReadRestrictedOrderContacts",
+	"cus:ConfirmScreeningHit", "cus:ImportScreeningList", "cus:ManageFilingCapability", "cus:ManageScreeningGate", "cus:ReleaseScreeningHold",
+	"cus:ReviewScreeningRelease", "cus:VerifyScreeningList",
+	"doc:ApproveOwnTransportDocument", "doc:FindPersonalData", "doc:OverrideCreditCheck", "doc:ReadProvisionRecords",
+	"evt:ApproveSettings", "evt:ConfigureSettings",
+	"fin:AnswerPostingInstruction", "fin:ApproveOwnCostVariance", "fin:ApproveSettings", "fin:ChangeRevenueRecognition", "fin:CloseAccountingPeriod",
+	"fin:ConfigureSettings", "fin:GeneratePostingInstructions", "fin:OpenAccountingPeriod", "fin:RecordRevenueRecognition", "fin:ReissuePostingInstruction",
+	"fin:ReopenFreightJob", "fin:ReviewAfterTheFact", "fin:ReviewSettingsExceptions", "fin:SendPostingInstruction", "fin:SetPostingKey",
+	"ful:AbandonOthersExecutionOperation",
+	"org:ErasePartyContact", "org:ReadContactAccessLog", "org:ReadPartyContacts", "org:RecordContactTransferOutcome",
+	"phy:ApproveSettings", "phy:ConfigureSettings", "phy:RecordDangerousGoods",
+	"sea:ApproveSettings", "sea:ConfigureSettings", "sea:FindPersonalData", "sea:ReadVgmSignatory", "sea:ReadVgmSignatoryAccess",
+	"sea:ReviewSettingsExceptions", "sea:SuperviseCarrierConflicts",
+}
+
+// namedActions answers the actions granted by name only: the authorizers' (namedOnlyActions) and the route table's
+// by-name routes, each "<context>:<Action>" once, sorted. A platform route names its action with its context already
+// ("org:ManageInboundConnections").
 func namedActions(ops []httpapi.Op) []string {
-	var out []string
+	out := slices.Clone(namedOnlyActions)
 	for _, op := range ops {
-		if op.Named && op.Action != "" {
+		if !op.Named || op.Action == "" {
+			continue
+		}
+		if strings.Contains(op.Action, ":") {
+			out = append(out, op.Action)
+		} else {
 			out = append(out, op.Context+":"+op.Action)
 		}
 	}

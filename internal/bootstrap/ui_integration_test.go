@@ -39,6 +39,9 @@ func TestTheUIsRoutesOnPostgres(t *testing.T) {
 	call := func(method, path, token, body string, out any) int {
 		t.Helper()
 		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		if method == "POST" {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
@@ -113,6 +116,9 @@ func TestTheUIsRoutesOnPostgres(t *testing.T) {
 	}
 	if code := call("GET", "/orders/ORD-1", "", "", nil); code != 200 {
 		t.Errorf("the UI's route: %d", code)
+	}
+	if code := call("GET", "/dev/sessions", "", "", nil); code != 404 {
+		t.Errorf("GET /dev/sessions: %d", code)
 	}
 
 	// without development tokens there is no development session

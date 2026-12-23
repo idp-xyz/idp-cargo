@@ -28,7 +28,8 @@ func uiCSP(connect []string) string {
 			src.WriteString(" " + c)
 		}
 	}
-	return "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src " + src.String() +
+	// style-src allows inline styles: idp-ui's Radix components inject <style> elements (V2.178's review, L1)
+	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src " + src.String() +
 		"; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 }
 
@@ -62,7 +63,7 @@ func uiHandler(dir string, connect []string) (nethttp.Handler, error) {
 			httpapi.WriteProblem(w, r, nethttp.StatusNotFound, "NOT_FOUND", "no such resource")
 			return
 		case err == nil && !info.IsDir():
-		case path.Ext(name) != "" || (err != nil && !errors.Is(err, fs.ErrNotExist)):
+		case staticExt[strings.ToLower(path.Ext(name))] || strings.HasPrefix(name, "assets/") || (err != nil && !errors.Is(err, fs.ErrNotExist)):
 			httpapi.WriteProblem(w, r, nethttp.StatusNotFound, "NOT_FOUND", "no such resource")
 			return
 		default: // a route the UI takes in the browser
@@ -93,6 +94,12 @@ func uiHandler(dir string, connect []string) (nethttp.Handler, error) {
 		nethttp.ServeContent(w, r, name, info.ModTime(), content)
 	}), nil
 }
+
+// staticExt are the extensions of the UI's own files: a missing one is a 404, while any other path without a file is
+// a route the UI takes in the browser, a dot in it or not (/parties/acme.cn; V2.178's review, L5).
+var staticExt = map[string]bool{".js": true, ".mjs": true, ".css": true, ".map": true, ".html": true, ".json": true, ".txt": true, ".xml": true,
+	".webmanifest": true, ".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".svg": true, ".ico": true, ".webp": true, ".avif": true,
+	".woff": true, ".woff2": true, ".ttf": true, ".otf": true, ".wasm": true, ".pdf": true}
 
 // secured sets the headers every answer carries (V2.178, 九 2): no MIME sniffing, no referrer, never in a frame.
 func secured(next nethttp.Handler) nethttp.Handler {

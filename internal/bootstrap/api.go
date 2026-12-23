@@ -164,7 +164,8 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 		open["POST /dev/sessions"] = devSessionsHandler(cfg)
 	}
 	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi,
-		RateLimit: cfg.RateLimit, ReadLog: readLog, ReadsFrom: largeRead, Inbound: inbound, UIDir: cfg.UIDir, UIConnect: uiOrigin(cfg.UI), Docs: cfg.Docs,
+		RateLimit: cfg.RateLimit, ReadLog: readLog, ReadsFrom: largeRead, ReadLogExempt: uiReadsExempt, Inbound: inbound, UIDir: cfg.UIDir,
+		UIConnect: uiOrigin(cfg.UI), Docs: cfg.Docs,
 		Open: open}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,
 		evidenceRoutes{files: files, logger: cmp.Or(cfg.Logger, slog.Default())}, inboundRoutes{in: inbound}, personalDataRoutes{p: personal}, ui)...)
 }

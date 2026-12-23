@@ -374,9 +374,9 @@ func TestTheUIIsServedFromItsDirectory(t *testing.T) {
 		{"/assets/app-1a2b.js", "console.log", "public, max-age=31536000, immutable", 200},
 		{"/assets/missing.js", "", "", 404},
 		{"/.env", "", "", 404},
-		{"/etc/passwd", "CargoPai", "no-cache", 200}, // the mux cleans /../../etc/passwd to this: the UI's page, never the file
-		{"/link.txt", "", "", 404},                   // a symbolic link out of the directory
-		{"/docs", "CargoPai", "no-cache", 200},       // no Swagger page without Docs: the UI takes the path
+		{"/etc/passwd", "CargoPai", "no-cache", 200},      // the mux cleans /../../etc/passwd to this: the UI's page, never the file
+		{"/link.txt", "", "", 404},                        // a symbolic link out of the directory
+		{"/parties/acme.cn", "CargoPai", "no-cache", 200}, // a route with a dot is the UI's (the review's L5)
 		{"/docs/openapi.json", "3.1.0", "", 200},
 	} {
 		w := get("GET", c.path)
@@ -392,6 +392,14 @@ func TestTheUIIsServedFromItsDirectory(t *testing.T) {
 	}
 	if w := get("GET", "/../../etc/passwd"); w.Code != 307 || w.Header().Get("Location") != "/etc/passwd" {
 		t.Errorf("a path out of the directory: %d %v", w.Code, w.Header())
+	}
+	for _, reserved := range []string{"/docs", "/docs/", "/dev/sessions", "/dev/", "/ui-config/x"} { // the API's own paths (the review's M4)
+		if w := get("GET", reserved); w.Code != 404 || strings.Contains(w.Body.String(), "CargoPai") {
+			t.Errorf("%s: %d %q", reserved, w.Code, w.Body)
+		}
+	}
+	if w := get("POST", "/dev/sessions"); w.Code != 404 {
+		t.Errorf("POST /dev/sessions without development tokens: %d", w.Code)
 	}
 	if w := get("POST", "/orders"); w.Code != 405 {
 		t.Errorf("POST to the UI: %d", w.Code)

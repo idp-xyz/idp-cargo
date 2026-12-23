@@ -30,7 +30,7 @@ func (d Directory) SearchLocations(ctx context.Context, text string, limit int) 
             FROM cargo_ref.location l JOIN cargo_ref.location_edition e ON e.edition = l.edition AND e.is_current
             LEFT JOIN cargo_ref.airport_code a ON a.edition = l.edition AND a.unlocode = l.unlocode
             WHERE l.unlocode LIKE $1 OR a.iata LIKE $1 OR lower(l.name) LIKE $2
-            ORDER BY (a.iata = $3) DESC NULLS LAST, (l.unlocode = $3) DESC, (l.unlocode LIKE $1 OR a.iata LIKE $1) DESC NULLS LAST, l.name, l.unlocode
+            ORDER BY coalesce(a.iata = $3, false) DESC, (l.unlocode = $3) DESC, (l.unlocode LIKE $1 OR coalesce(a.iata LIKE $1, false)) DESC, l.name, l.unlocode
             LIMIT $4`, likePrefix(upper), likePrefix(lower), upper, limit)
 		if err != nil {
 			return err

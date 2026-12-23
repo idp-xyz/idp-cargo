@@ -53,6 +53,9 @@ type Config struct {
 	// answer is written, from a queue; nil, none
 	ReadLog   ReadLogFunc
 	ReadsFrom int
+	// ReadLogExempt (V2.178's review, M3) are GET paths (or prefixes ending in "/") the read log leaves out: the UI's
+	// reads of no one's personal data
+	ReadLogExempt []string
 	// Inbound (V2.170) is the carriers' receiving end, POST /v1/inbound/{connection_id}/messages: signed by the
 	// connection's key, without a bearer token; nil, none
 	Inbound nethttp.Handler
@@ -123,6 +126,7 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 	var reads *readLogger
 	if cfg.ReadLog != nil {
 		reads = newReadLogger(cfg.ReadsFrom, cfg.ReadLog, cfg.Logger, 1000)
+		reads.exemptPaths = cfg.ReadLogExempt
 		v1 = reads.counted(v1)
 	}
 	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, limited(cfg.RateLimit, cfg.Now, v1)))
@@ -131,6 +135,10 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 	}
 	for pattern, h := range cfg.Open {
 		open.Handle(pattern, h)
+	}
+	// the paths kept for the API's own pages: never the UI's, a 404 unless a route above takes them (V2.178's review, M4)
+	for _, reserved := range []string{"/docs", "/docs/", "/dev/", "/ui-config/", "/healthz/", "/readyz/"} {
+		open.Handle(reserved, routed(nethttp.NewServeMux()))
 	}
 	if cfg.UIDir != "" {
 		ui, err := uiHandler(cfg.UIDir, cfg.UIConnect)
