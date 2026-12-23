@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -23,6 +24,7 @@ const MaxBytes = 20 << 20
 const (
 	MediaPDF  = "application/pdf"
 	MediaMail = "message/rfc822"
+	MediaJSON = "application/json"
 	MediaPNG  = "image/png"
 	MediaJPEG = "image/jpeg"
 )
@@ -83,8 +85,10 @@ func Check(media string, body []byte) error {
 		ok = bytes.HasPrefix(body, []byte{0xFF, 0xD8, 0xFF})
 	case MediaMail:
 		ok = mailHeaders(body)
+	case MediaJSON: // a carrier's message (V2.170)
+		ok = json.Valid(body)
 	default:
-		return fmt.Errorf("%w: media type %q; PDF, e-mail (message/rfc822), PNG or JPEG", ErrRefused, media)
+		return fmt.Errorf("%w: media type %q; PDF, e-mail (message/rfc822), PNG, JPEG or JSON", ErrRefused, media)
 	}
 	if !ok {
 		return fmt.Errorf("%w: the content is not %s", ErrRefused, media)

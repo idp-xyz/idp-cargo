@@ -130,6 +130,8 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	workbench.WithDispatches(doc)                // the dispatches of unknown outcome (V2.159)
 	workbench.WithPostings(fin)                  // the instructions waiting for an open month (V2.163)
 	workbench.WithFapiao(fin)                    // the fapiao the provider refused (V2.165)
+	inbound := &Inbound{Store: InboundStore{DB: inboxDB}, Files: files, SEA: sea, AIR: air, PHY: phy, EVT: evt, Logger: cmp.Or(cfg.Logger, slog.Default())}
+	workbench.WithInbound(inbound.Store) // the carriers' messages waiting (V2.170)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
 		return nil, err
@@ -142,8 +144,8 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 		}
 	}
 	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi,
-		RateLimit: cfg.RateLimit, ReadLog: readLog, ReadsFrom: largeRead}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,
-		evidenceRoutes{files: files, logger: cmp.Or(cfg.Logger, slog.Default())})...)
+		RateLimit: cfg.RateLimit, ReadLog: readLog, ReadsFrom: largeRead, Inbound: inbound}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,
+		evidenceRoutes{files: files, logger: cmp.Or(cfg.Logger, slog.Default())}, inboundRoutes{in: inbound})...)
 }
 
 // APIServer is an http.Server for the API's handler with Cargo's timeouts; its requests run under base.
