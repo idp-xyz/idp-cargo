@@ -338,6 +338,8 @@ export const zhCN = {
     reload: '重新读取',
     conflict: '这条记录在你打开之后被改过。点“重新读取”看最新的内容，你填的还在，确认后再提交。',
     reloaded: '已重新读取最新的内容，请核对后再提交。',
+    keptBody: '将重发的内容',
+    discard: '确认没有生效，放弃这条重新填',
     unknown: '没有收到服务器的确认，结果不明。请先刷新查看；确实没有生效再重发（重发用同一个操作编号，不会重复执行）。',
     confirmedOnResend: '重发后服务器确认已经生效',
     doneLine: (what: string, detail: string) => `${what}：${detail}`,

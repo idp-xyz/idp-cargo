@@ -136,8 +136,9 @@ function UldCommand({ partyId, specs, dialog, close, done }: { partyId: string; 
       return out.length ? out : zhCN.command.required(u.fields.figures);
     };
     return (
-      // proposing names the type's revision (x-revision-from GET .../uld-specs/{uld_type}), 0 for a type not there yet
-      <CommandDialog {...common} title={u.propose} path={base} revision={specs.find((s) => s.uld_type === type.trim().toUpperCase())?.revision ?? 0}
+      // proposing names the revision of the type typed (x-revision-from GET .../uld-specs/{uld_type}), read when sending:
+      // 0 for a type not there yet (十一之三 复查 N2)
+      <CommandDialog {...common} title={u.propose} path={base} revision={() => specs.find((s) => s.uld_type === type.trim().toUpperCase())?.revision ?? 0}
         body={() => {
           const figs = parse();
           if (typeof figs === 'string') return figs;
@@ -156,14 +157,16 @@ function UldCommand({ partyId, specs, dialog, close, done }: { partyId: string; 
   }
   const target = 'verify' in dialog ? dialog.verify : dialog.reject;
   const path = `${base}/${enc(target.spec.uld_type ?? '')}/${'verify' in dialog ? 'verify' : 'reject'}`;
+  // the type's revision as last read: after 重新读取 the dialog moves on to the new one
+  const latestRevision = specs.find((s) => s.uld_type === target.spec.uld_type)?.revision ?? target.spec.revision;
   if ('verify' in dialog)
     return (
-      <CommandDialog {...common} title={`${u.verify} ${target.spec.uld_type} v${target.version.version}`} path={path} revision={target.spec.revision} body={() => ({ version: target.version.version })}>
+      <CommandDialog {...common} title={`${u.verify} ${target.spec.uld_type} v${target.version.version}`} path={path} revision={latestRevision} body={() => ({ version: target.version.version })}>
         <p>{u.verifyConfirm}</p>
       </CommandDialog>
     );
   return (
-    <CommandDialog {...common} title={`${u.reject} ${target.spec.uld_type} v${target.version.version}`} path={path} revision={target.spec.revision}
+    <CommandDialog {...common} title={`${u.reject} ${target.spec.uld_type} v${target.version.version}`} path={path} revision={latestRevision}
       body={() => reasonProblem(reason) ?? { version: target.version.version, reason: reason.trim() }}>
       <ReasonField value={reason} onChange={setReason} />
     </CommandDialog>

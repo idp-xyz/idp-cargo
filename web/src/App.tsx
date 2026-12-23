@@ -8,6 +8,7 @@ import { ApiError } from './api/problem';
 import { clearCalls } from './api/calls';
 import { clearSession, getSession, nowFor, onPersonChange, subscribeSession } from './auth/session';
 import { forgetOidcUser, resumeOidc } from './auth/oidc';
+import { forgetUnresolved } from './components/CommandDialog';
 import { uiConfigQuery } from './auth/config';
 import { router } from './router';
 
@@ -29,6 +30,7 @@ export const queryClient = new QueryClient({
 export function forgetPerson(): void {
   queryClient.clear();
   clearCalls();
+  forgetUnresolved();
 }
 
 onPersonChange(forgetPerson);

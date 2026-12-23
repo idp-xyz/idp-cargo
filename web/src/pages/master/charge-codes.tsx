@@ -81,12 +81,13 @@ export function ChargeCodesPage() {
             csv={{ name: `${f.title}.csv`, header: Object.values(f.cols), cells: (r) => [r.code, r.name_zh, r.name_en, r.group, r.calculator, r.unit, r.modes.join(' '), r.active ? f.active : f.inactive, r.version] }} />
         )}
       </div>
-      {dialog && <ChargeCodeCommand dialog={dialog} close={() => setDialog(null)} done={refresh} />}
+      {dialog && <ChargeCodeCommand dialog={dialog} latest={(code) => list.data?.find((c) => c.code === code)} close={() => setDialog(null)} done={refresh} />}
     </div>
   );
 }
 
-function ChargeCodeCommand({ dialog, close, done }: { dialog: 'define' | { revise: ChargeCode } | { toggle: ChargeCode }; close: () => void; done: () => void }) {
+// the revision is the code's version as last read (latest): after 重新读取 the dialog moves on to the new one (十一之三 复查 N2)
+function ChargeCodeCommand({ dialog, latest, close, done }: { dialog: 'define' | { revise: ChargeCode } | { toggle: ChargeCode }; latest: (code: string) => ChargeCode | undefined; close: () => void; done: () => void }) {
   const enums = useEnums();
   const current = typeof dialog === 'object' ? ('revise' in dialog ? dialog.revise : dialog.toggle) : undefined;
   const [code, setCode] = useState('');
@@ -117,14 +118,14 @@ function ChargeCodeCommand({ dialog, close, done }: { dialog: 'define' | { revis
     );
   if ('revise' in dialog)
     return (
-      <CommandDialog {...common} title={`${f.revise} ${dialog.revise.code}`} path={`/v1/charge-codes/${enc(dialog.revise.code)}/revise`} revision={dialog.revise.version}
+      <CommandDialog {...common} title={`${f.revise} ${dialog.revise.code}`} path={`/v1/charge-codes/${enc(dialog.revise.code)}/revise`} revision={latest(dialog.revise.code)?.version ?? dialog.revise.version}
         body={() => missing([[f.fields.nameZH, nameZH], [f.fields.nameEN, nameEN]]) ?? body()}>
         {fields}
       </CommandDialog>
     );
   const c = dialog.toggle;
   return (
-    <CommandDialog {...common} title={`${c.active ? f.deactivate : f.reactivate} ${c.code}`} path={`/v1/charge-codes/${enc(c.code)}/${c.active ? 'deactivate' : 'reactivate'}`} revision={c.version} body={() => ({})}>
+    <CommandDialog {...common} title={`${c.active ? f.deactivate : f.reactivate} ${c.code}`} path={`/v1/charge-codes/${enc(c.code)}/${c.active ? 'deactivate' : 'reactivate'}`} revision={latest(c.code)?.version ?? c.version} body={() => ({})}>
       <p>{c.name_zh}</p>
     </CommandDialog>
   );

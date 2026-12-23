@@ -5,6 +5,7 @@ import { CommandDialog } from '../components/CommandDialog';
 import { TextField } from '../components/Fields';
 import { configureApi } from '../api/http';
 import { formatAmount } from '../components/Values';
+import { clearSession, setSession } from '../auth/session';
 
 // 十一 7, 17: the command dialog in each of its outcomes, and the amounts.
 
@@ -131,6 +132,59 @@ describe('the command dialog', () => {
     expect(keys.size).toBe(1);
     expect(new Set(sent.map((s) => s.init.body)).size).toBe(1);
   }, 15000);
+});
+
+describe('a kept command (十一之三 复查 N1, N3)', () => {
+  const far = Date.now() + 3_600_000;
+  afterEach(() => clearSession());
+  it('belongs to the sign-in that sent it: another person opening the same action starts afresh', async () => {
+    setSession({ token: 'a', expiresAt: far, kind: 'dev', principal: 'dev:t/a', login: 'LA' });
+    const gone = () => json(504, {});
+    answers = [gone, gone, gone, gone];
+    const path = '/v1/parties/P-3/english-name';
+    const first = render(<Probe path={path} />);
+    fill('ACME');
+    submit();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('结果不明'), { timeout: 8000 });
+    expect(screen.getByText(/"english_name": "ACME"/)).toBeTruthy(); // what would be resent is shown
+    first.unmount();
+    setSession({ token: 'b', expiresAt: far, kind: 'dev', principal: 'dev:t/b', login: 'LB' });
+    render(<Probe path={path} />);
+    expect(screen.queryByRole('button', { name: '用同一个操作编号重发' })).toBeNull();
+    expect(screen.getByRole('button', { name: '提交' })).toBeTruthy();
+  }, 15000);
+
+  it('can be discarded by whoever kept it, to fill a new one', async () => {
+    setSession({ token: 'a', expiresAt: far, kind: 'dev', principal: 'dev:t/a', login: 'LC' });
+    const gone = () => json(504, {});
+    answers = [gone, gone, gone, gone];
+    render(<Probe path="/v1/parties/P-4/english-name" />);
+    fill('ACME');
+    submit();
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('结果不明'), { timeout: 8000 });
+    fireEvent.click(screen.getByRole('button', { name: '确认没有生效，放弃这条重新填' }));
+    expect(screen.getByRole('button', { name: '提交' })).toBeTruthy();
+  }, 15000);
+
+  it('reads a revision given as a function when sending', async () => {
+    let rev = 7;
+    function Live() {
+      const [name, setName] = useState('');
+      return (
+        <CommandDialog open onOpenChange={() => {}} title="T" path="/v1/parties/P-5/english-name" revision={() => rev}
+          body={() => ({ english_name: name, evidence_ref: 'E' })}>
+          <TextField label="英文名" value={name} onChange={setName} />
+        </CommandDialog>
+      );
+    }
+    answers = [() => json(200, { new_revision: 9 })];
+    render(<Live />);
+    rev = 8;
+    fill('ACME');
+    submit();
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('已提交'));
+    expect(new Headers(sent[0]!.init.headers).get('If-Match')).toBe('"8"');
+  });
 });
 
 describe('amounts', () => {

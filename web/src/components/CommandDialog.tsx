@@ -3,6 +3,7 @@ import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, 
 import { prepareCommand, sendCommand, type Answer, type PreparedCommand } from '../api/http';
 import type { CommandSpec } from '../api/commands';
 import { ApiError, messageOf, type Problem } from '../api/problem';
+import { getSession } from '../auth/session';
 import { zhCN } from '../i18n/zh-CN';
 import { ProblemDetails } from './ProblemView';
 
@@ -26,6 +27,8 @@ type State =
   | { kind: 'conflict'; problem: Problem }
   | { kind: 'unknown'; prepared: PreparedCommand; problem: Problem };
 
+type Revision = string | number | null | undefined | (() => string | number | null | undefined);
+
 export interface CommandDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -34,7 +37,7 @@ export interface CommandDialogProps {
   method?: CommandSpec['method'];
   path: string;
   /** the revision the command expects (from the GET the contract names), when it takes If-Match */
-  revision?: string | number | null;
+  revision?: Revision;
   /** the body from the form, or a message saying what is missing */
   body: () => Record<string, unknown> | string;
   children: ReactNode;
@@ -45,24 +48,32 @@ export interface CommandDialogProps {
   onReload?: () => void;
 }
 
-/** The commands whose result is unknown, by method and address: opening their dialog again resends the same one. */
+/** The commands whose result is unknown, by the sign-in that sent them and their method and address: opening their
+ * dialog again offers the same one (十一之三 M1). They belong to that sign-in only: another person never sees them, and
+ * they are dropped when the person changes (forgetUnresolved, from App's forgetPerson; 十一之三 复查 N1). */
 const unresolved = new Map<string, PreparedCommand>();
 
+export function forgetUnresolved(): void {
+  unresolved.clear();
+}
+
 export function CommandDialog(props: CommandDialogProps) {
-  const key = `${props.method ?? 'POST'} ${props.path}`;
+  const key = `${getSession()?.login ?? ''}|${props.method ?? 'POST'} ${props.path}`;
   const [state, setState] = useState<State>(() => {
     const kept = unresolved.get(key);
     return kept ? { kind: 'unknown', prepared: kept, problem: { status: 0, code: 'RESULT_UNKNOWN' } } : { kind: 'editing' };
   });
   const [invalid, setInvalid] = useState<string | null>(null);
-  const [revision, setRevision] = useState(props.revision); // as the person saw it when opening
+  // as the person saw it when opening (a function: read when sending, for a command whose record the form chooses)
+  // (wrapped: useState and its setter would call a function value)
+  const [revision, setRevision] = useState<Revision>(() => props.revision);
   const [reloading, setReloading] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
   // after "重新读取": the page reads the record again; its new revision becomes the dialog's
   useEffect(() => {
     if (reloading && props.revision !== revision) {
-      setRevision(props.revision);
+      setRevision(() => props.revision);
       setReloading(false);
       setState({ kind: 'editing' });
       setNote(c.reloaded);
@@ -98,7 +109,7 @@ export function CommandDialog(props: CommandDialogProps) {
     setInvalid(null);
     let prepared: PreparedCommand;
     try {
-      prepared = prepareCommand(props.method ?? 'POST', props.path, body, revision);
+      prepared = prepareCommand(props.method ?? 'POST', props.path, body, typeof revision === 'function' ? revision() : revision);
     } catch (err) {
       return setInvalid(String(err instanceof Error ? err.message : err));
     }
@@ -137,11 +148,20 @@ export function CommandDialog(props: CommandDialogProps) {
               <div role="alert" className="text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2">{c.conflict}</div>
             )}
             {state.kind === 'unknown' && (
-              <div role="alert" className="text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2">{c.unknown}</div>
+              <div role="alert" className="text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2 flex flex-col gap-1">
+                <span>{c.unknown}</span>
+                <details className="text-[13px]" open>
+                  <summary className="cursor-pointer select-none">{c.keptBody}</summary>
+                  <pre className="whitespace-pre-wrap break-all font-mono text-[13px]">{JSON.stringify(JSON.parse(state.prepared.body), null, 2)}</pre>
+                </details>
+              </div>
             )}
           </div>
         </DialogBody>
         <DialogFooter className="flex justify-end gap-2 px-5 py-3 border-t border-idpxyz-border">
+          {state.kind === 'unknown' && (
+            <Button variant="outline" className="text-[14px]" onClick={() => { unresolved.delete(key); setState({ kind: 'editing' }); }}>{c.discard}</Button>
+          )}
           {state.kind === 'conflict' && props.onReload && (
             <Button variant="outline" className="text-[14px]" disabled={reloading} onClick={() => { setReloading(true); props.onReload?.(); }}>{c.reload}</Button>
           )}
