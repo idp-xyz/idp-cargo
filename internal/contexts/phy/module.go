@@ -358,7 +358,8 @@ func (m *Module) GetConsolMembership(ctx context.Context, q api.GetConsolMembers
 
 func (m *Module) ListOpenConsolidations(ctx context.Context, q api.ListOpenConsolidations) ([]api.ConsolidationSummary, error) {
 	list, err := m.reads(q.TenantID).Open(ctx, domain.TenantID(q.TenantID), application.ListFilter{Mode: domain.Mode(q.Mode), Origin: q.Origin,
-		Destination: q.Destination, Operator: q.OperatingLegalEntityID, DepartureFrom: q.DepartureFrom, DepartureUntil: q.DepartureUntil, Limit: q.Limit})
+		Destination: q.Destination, Operator: q.OperatingLegalEntityID, DepartureFrom: q.DepartureFrom, DepartureUntil: q.DepartureUntil, Limit: q.Limit,
+		AndClosed: q.AndClosed, After: q.After})
 	if err != nil {
 		return nil, classify(err)
 	}

@@ -35,7 +35,8 @@
 # "stage9" (V2.171) walks stage 9 (验收标准_阶段9_试点前.md 六 4): a carrier's events through the inbound connection to the
 # timeline (the worker serves stage9-* too), and who may read what.
 # "stage10" (V2.174) walks stage 10 (验收标准_阶段10_收尾余项.md 四 3): a person's request from its opening to the copy and
-# the close, and a carrier's booking replies through the inbound connection; no worker is needed.
+# the close, a carrier's booking replies through the inbound connection, dangerous goods on a ULD, and the worker's
+# automatic credit hold (the worker serves stage10-* too).
 # Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5|stage6|stage7|stage8|stage9|stage10]
 set -euo pipefail
 
@@ -128,7 +129,7 @@ done
 # the trial's tenant and, since V2.166, the stage 8 walks' tenants, whose steps wait for the worker's subscriptions and its
 # schedule (checked every 30 seconds here); the other walks refresh their own cases. The stubs of the ERP and the
 # e-invoice provider (V2.165; 验收标准_阶段8 十三之二 3), the trial's only
-nohup "$dir/bin/cargo-worker" -tenants "$tenant,stage8-*,stage9-*" -check-every 30s -erp stub -einvoice stub > "$dir/worker.log" 2>&1 < /dev/null &
+nohup "$dir/bin/cargo-worker" -tenants "$tenant,stage8-*,stage9-*,stage10-*" -check-every 30s -credit-check-every 30s -erp stub -einvoice stub > "$dir/worker.log" 2>&1 < /dev/null &
 echo $! > "$dir/worker.pid"
 sleep 1
 kill -0 "$(cat "$dir/worker.pid")" 2>/dev/null || { echo "trial: cargo-worker stopped; see $dir/worker.log" >&2; exit 1; }

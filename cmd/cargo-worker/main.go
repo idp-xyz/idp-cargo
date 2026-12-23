@@ -36,6 +36,8 @@ func run() error {
 	einvoice := flag.String("einvoice", "", "the e-invoice provider each debit note's fapiao is asked of: \"stub\" issues each (the trial's, V2.165); \"http\" Cargo's e-invoice contract at IDP_CARGO_EINVOICE_URL with IDP_CARGO_EINVOICE_KEY (V2.173); empty: none, fapiao are recorded by hand")
 	refreshCases := flag.Bool("refresh-cases", true, "refresh the exception cases each event names, and on the schedule; run the subscriptions (V2.158) and try their failed events again")
 	tenants := flag.String("tenants", "", "the tenants whose exception cases it refreshes and whose events its subscriptions handle, separated by commas, a name ending in * every tenant of its prefix (V2.166); empty: every tenant. The others' events are relayed without a refresh or a subscription")
+	creditEvery := flag.Duration("credit-check-every", bootstrap.DefaultCreditCheckEvery, "how often a tenant's credit is checked for the automatic hold (V2.176); 0: at every check")
+	enroll := flag.Bool("enroll-in-transit", false, "list the -tenants' consolidations neither reconciled nor cancelled in the scheduled checks, as their events would, and exit (V2.176: a database upgraded from before V2.146); -tenants names each tenant")
 	checkEvery := flag.Duration("check-every", 5*time.Minute,
 		"how often the exception cases of the subjects events named are checked at the worker's clock (the design's \"every few minutes\"), and the subscriptions' failed events tried again (V2.158); once a day, the reservations of dispatches left unsent 30 days expired (V2.159) and the personal data three years old purged (V2.160); 0: never, none of them")
 	batch := flag.Int("batch", 10, "deliveries claimed per round")
@@ -48,6 +50,9 @@ func run() error {
 	sinkTimeout := flag.Duration("sink-timeout", 5*time.Second, "timeout for one sink request")
 	flag.Parse()
 	dsn := os.Getenv("IDP_CARGO_POSTGRES_DSN")
+	if *enroll && !*refreshCases { // the enrollment is the case worker's (the review's L3)
+		return fmt.Errorf("cargo-worker: -enroll-in-transit needs -refresh-cases")
+	}
 	if dsn == "" || *sink == "" && !*refreshCases {
 		return errors.New("IDP_CARGO_POSTGRES_DSN, and -sink or -refresh-cases, are required")
 	}
@@ -79,6 +84,20 @@ func run() error {
 		}
 		if worker, err = platform.CaseWorker(logger, only...); err != nil {
 			return err
+		}
+		worker.WithCreditCheckEvery(*creditEvery)
+		if *enroll { // V2.176: once, then exit
+			if len(only) == 0 || strings.Contains(*tenants, "*") {
+				return fmt.Errorf("cargo-worker: -enroll-in-transit: -tenants names each tenant, without *")
+			}
+			for _, t := range only {
+				n, err := worker.EnrollInTransit(ctx, t) // the run's context: an interrupt stops it (the review's L3)
+				if err != nil {
+					return fmt.Errorf("cargo-worker: -enroll-in-transit %s: %w", t, err)
+				}
+				logger.Info("enrolled the consolidations in transit", "tenant", t, "enrolled", n)
+			}
+			return nil
 		}
 		switch *erp { // 验收标准_阶段8 十三之二 3: the stubs only where asked for
 		case "":
