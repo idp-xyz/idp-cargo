@@ -78,10 +78,10 @@ test('operations: their to-dos, the figures filter, 去处理 opens where it is 
   const where = (await go.getAttribute('aria-label'))!.replace('去处理：', '');
   await go.click();
   await expect(page.getByRole('heading', { name: /原始数据 · 订舱/ })).toBeVisible();
-  await expect(page.getByText('这个界面在 V2.181 提供', { exact: false })).toBeVisible();
+  await expect(page.getByText('这个界面在 V2.182 提供', { exact: false })).toBeVisible();
   await expect(page.locator('pre[aria-label="原始数据"]')).toContainText('"booking_id"');
   await axe(page, 'raw view');
-  console.log(`walk: 去处理 of "${where}" opened its GET in a read-only tab (the screen comes in V2.181)`);
+  console.log(`walk: 去处理 of "${where}" opened its GET in a read-only tab (the screen comes in V2.182)`);
   // the home tab cannot be closed; the raw tab can, and closing it shows the home tab
   await expect(page.getByRole('button', { name: /^关闭 我的待办/ })).toHaveCount(0);
   await page.getByRole('button', { name: /^关闭 原始数据/ }).click();
