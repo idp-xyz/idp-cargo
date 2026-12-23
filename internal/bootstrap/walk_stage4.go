@@ -29,7 +29,12 @@ var Stage4 = []Stage4Walk{
 // owner's acceptance points on out as they hold or not, and answers the first failed request or the points that did not
 // hold.
 func (s Stage4Walk) Run(base, tenant string, cfg APIConfig, out io.Writer) error {
-	w := &Walk{Base: base, Tenant: tenant, At: time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second), Out: out, Keys: "walk-",
+	return s.RunSettled(base, tenant, cfg, out, nil)
+}
+
+// RunSettled runs the walk with a Settle of the worker's (V2.166): nil, the walk waits for a worker serving its tenant.
+func (s Stage4Walk) RunSettled(base, tenant string, cfg APIConfig, out io.Writer, settle func()) error {
+	w := &Walk{Base: base, Tenant: tenant, At: time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Second), Out: out, Keys: "walk-", Settle: settle,
 		Mint: func(person string, roles []string) (string, error) {
 			perms, err := RolePermissions(roles, nil)
 			if err != nil {

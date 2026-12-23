@@ -32,6 +32,9 @@ type Walk struct {
 	Client *http.Client
 	Out    io.Writer // the checks as they are made, for a person to read; nil: none
 	Keys   string    // the prefix of the walk's Idempotency-Keys
+	// Settle (V2.166) has the worker handle what the walk's tenant has done so far: its events through the subscriptions,
+	// and its schedule; nil, the walk waits for a worker that serves its tenant (the trial's), up to settleWait.
+	Settle func()
 
 	movement map[string]string // the service scope a house's order states, by house (V2.143); none: the order states none
 	transit  []string          // C-A1's flights through a transit point, as [first flight, the point's IATA code, onward flight] (V2.147); none: direct
@@ -325,4 +328,30 @@ func (w *Walk) mail(name string, hour int) M {
 		return fallback
 	}
 	return M{"sha256": f.SHA256, "storage_id": f.StorageID, "media_type": f.MediaType, "captured_at": w.hours(hour)}
+}
+
+// settleWait is how long a walk without Settle waits for the worker (the trial's checks every 30 seconds).
+const settleWait = 150 * time.Second
+
+// settled waits until done answers true: it has the worker settle the tenant first (Settle), or, without Settle, asks
+// again every 3 seconds until settleWait. It answers the last answer.
+func (w *Walk) settled(done func() bool) bool {
+	if w.err != nil {
+		return false
+	}
+	if w.Settle != nil {
+		for range 3 {
+			w.Settle()
+			if done() {
+				return true
+			}
+		}
+		return done()
+	}
+	for until := time.Now().Add(settleWait); time.Now().Before(until); time.Sleep(3 * time.Second) {
+		if done() {
+			return true
+		}
+	}
+	return done()
 }
