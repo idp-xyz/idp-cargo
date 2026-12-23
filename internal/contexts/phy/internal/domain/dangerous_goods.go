@@ -35,17 +35,25 @@ type DangerousGoodsRecord struct {
 	By        string
 	At        time.Time
 	EnteredAt time.Time
+	// InheritedFromLot and InheritedFromNo name the source lot's record a lot opened by a transfer carries (the review's M1)
+	InheritedFromLot CargoLotID
+	InheritedFromNo  int
 }
 
 // ErrInvalidDangerousGoods refuses a record that is not well formed.
 var ErrInvalidDangerousGoods = errors.New("phy: PHY_DANGEROUS_GOODS_INVALID: dangerous goods are each a UN number (UN and four digits), a class or " +
 	"division of IATA's, up to three other subsidiary hazards, a packing group (I, II, III or none); at most 20 a record; with the shipper's declaration")
 
-var unNumber = regexp.MustCompile(`^UN[0-9]{4}$`)
+// unNumber is UN and four digits but UN0000, or IATA's ID8000 (consumer commodity) (the review's L5).
+var unNumber = regexp.MustCompile(`^(UN(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})|ID8000)$`)
 
 // DangerousGoodsClasses are the classes and divisions a record takes.
 var DangerousGoodsClasses = []string{"1.1", "1.2", "1.3", "1.4", "1.4S", "1.5", "1.6", "2.1", "2.2", "2.3", "3", "4.1", "4.2", "4.3", "5.1", "5.2",
 	"6.1", "6.2", "7", "8", "9"}
+
+// subsidiaryHazards are the subsidiary hazards a record takes: the classes and divisions, and 1, the explosive subsidiary
+// hazard of some self-reactive substances and organic peroxides (4.1 (1), 5.2 (1); the review's L5).
+var subsidiaryHazards = append([]string{"1"}, DangerousGoodsClasses...)
 
 // maxDangerousGoodsItems is the most items a record holds.
 const maxDangerousGoodsItems = 20
@@ -56,7 +64,7 @@ func (i DangerousGoodsItem) valid() bool {
 		return false
 	}
 	for n, s := range i.Subsidiary {
-		if !slices.Contains(DangerousGoodsClasses, s) || s == i.Class || slices.Contains(i.Subsidiary[:n], s) {
+		if !slices.Contains(subsidiaryHazards, s) || s == i.Class || slices.Contains(i.Subsidiary[:n], s) {
 			return false
 		}
 	}
@@ -108,7 +116,7 @@ func (i DangerousGoodsItem) hazards() []string { return append([]string{i.Class}
 // notBuiltUp says why a class is not built up on a ULD by the forwarder: explosives but 1.4S, infectious substances
 // and radioactive material are tendered loose to the airline, which builds them up itself.
 func notBuiltUp(class string) bool {
-	return strings.HasPrefix(class, "1.") && class != "1.4S" || class == "6.2" || class == "7"
+	return (class == "1" || strings.HasPrefix(class, "1.")) && class != "1.4S" || class == "6.2" || class == "7"
 }
 
 // segregated are the pairs of hazards that may not share a ULD (IATA DGR Table 9.3.A as Cargo reads it; explosives but

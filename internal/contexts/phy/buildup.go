@@ -107,7 +107,7 @@ func buildUpView(st domain.LoadExecutionState) *api.BuildUp {
 			By: w.By, At: w.At, EnteredAt: w.EnteredAt, AcceptedBy: w.AcceptedBy, AcceptedAt: w.AcceptedAt, AcceptReason: w.AcceptReason})
 	}
 	for _, c := range b.Completions {
-		out.Completions = append(out.Completions, api.BuildUpCompletion{No: c.No, ContourPassed: c.ContourPassed, Contour: c.Contour,
+		out.Completions = append(out.Completions, api.BuildUpCompletion{No: c.No, CargoAircraftOnly: c.CargoAircraftOnly, ContourPassed: c.ContourPassed, Contour: c.Contour,
 			PositionPending: c.PositionPending, SecuritySeal: c.SecuritySeal, TagDestination: c.TagDestination, GrossKg: c.GrossKg, CargoKg: c.CargoKg,
 			ChargeableKg: c.ChargeableKg, DeductedTareKg: c.DeductedTareKg, AllowanceUnverified: c.AllowanceUnverified, LimitKg: c.LimitKg,
 			LimitSource: c.LimitSource, By: c.By, At: c.At, EnteredAt: c.EnteredAt})

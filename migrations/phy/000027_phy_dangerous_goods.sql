@@ -10,14 +10,18 @@ CREATE FUNCTION cargo_phy.dangerous_goods_valid(items jsonb) RETURNS boolean LAN
   SELECT jsonb_typeof(items) = 'array' AND jsonb_array_length(items) <= 20 AND NOT EXISTS (
     SELECT 1 FROM jsonb_array_elements(items) i WHERE NOT (
       jsonb_typeof(i) = 'object'
-      AND coalesce(i->>'un_number', '') ~ '^UN[0-9]{4}$'
-      AND coalesce(i->>'class', '') = ANY (ARRAY['1.1','1.2','1.3','1.4','1.4S','1.5','1.6','2.1','2.2','2.3','3','4.1','4.2','4.3','5.1','5.2','6.1','6.2','7','8','9'])
-      AND coalesce(i->>'packing_group', '-') IN ('', 'I', 'II', 'III')
+      -- the item's own keys, nothing else (the review's L2)
+      AND (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(i) k) = ARRAY['cargo_aircraft_only','class','packing_group','subsidiary','un_number']
+      AND jsonb_typeof(i->'un_number') = 'string' AND i->>'un_number' ~ '^(UN(000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})|ID8000)$'
+      AND jsonb_typeof(i->'class') = 'string'
+      AND i->>'class' = ANY (ARRAY['1.1','1.2','1.3','1.4','1.4S','1.5','1.6','2.1','2.2','2.3','3','4.1','4.2','4.3','5.1','5.2','6.1','6.2','7','8','9'])
+      AND jsonb_typeof(i->'packing_group') = 'string' AND i->>'packing_group' IN ('', 'I', 'II', 'III')
       AND jsonb_typeof(i->'cargo_aircraft_only') = 'boolean'
       AND jsonb_typeof(i->'subsidiary') = 'array' AND jsonb_array_length(i->'subsidiary') <= 3
       AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(i->'subsidiary') s WHERE jsonb_typeof(s) <> 'string' OR NOT (s #>> '{}') = ANY
-        (ARRAY['1.1','1.2','1.3','1.4','1.4S','1.5','1.6','2.1','2.2','2.3','3','4.1','4.2','4.3','5.1','5.2','6.1','6.2','7','8','9'])
-        OR s #>> '{}' = i->>'class')))
+        (ARRAY['1','1.1','1.2','1.3','1.4','1.4S','1.5','1.6','2.1','2.2','2.3','3','4.1','4.2','4.3','5.1','5.2','6.1','6.2','7','8','9'])
+        OR s #>> '{}' = i->>'class')
+      AND (SELECT count(*) = count(DISTINCT s #>> '{}') FROM jsonb_array_elements(i->'subsidiary') s)))
 $fn$;
 
 CREATE TABLE cargo_phy.dangerous_goods_record (
@@ -32,9 +36,15 @@ CREATE TABLE cargo_phy.dangerous_goods_record (
  recorded_by text NOT NULL CHECK (length(btrim(recorded_by)) > 0),
  recorded_at timestamptz NOT NULL,
  entered_at timestamptz NOT NULL,
+ -- a lot opened by a transfer carries the source's record in force as its first (the review's M1)
+ inherited_from_lot_id text,
+ inherited_from_no integer,
  PRIMARY KEY (tenant_id, lot_id, record_no),
  FOREIGN KEY (tenant_id, lot_id) REFERENCES cargo_phy.cargo_lot (tenant_id, lot_id),
- CONSTRAINT dangerous_goods_evidence_time CHECK (evidence_occurred_at <= recorded_at)
+ FOREIGN KEY (tenant_id, inherited_from_lot_id, inherited_from_no) REFERENCES cargo_phy.dangerous_goods_record (tenant_id, lot_id, record_no),
+ CONSTRAINT dangerous_goods_evidence_time CHECK (evidence_occurred_at <= recorded_at),
+ CONSTRAINT dangerous_goods_inherited CHECK ((inherited_from_lot_id IS NULL) = (inherited_from_no IS NULL)
+   AND (inherited_from_lot_id IS NULL OR record_no = 1))
 );
 -- kept as the screening results are; added while the lot is not closed, numbered after the last
 CREATE TRIGGER dangerous_goods_record_immutable BEFORE UPDATE OR DELETE ON cargo_phy.dangerous_goods_record
@@ -52,6 +62,50 @@ BEGIN
 END $fn$;
 CREATE TRIGGER dangerous_goods_record_numbered BEFORE INSERT ON cargo_phy.dangerous_goods_record
   FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_dangerous_goods_numbered();
+
+-- A record with items is not taken while the lot has live packs on a ULD completed and not reopened: the completion
+-- checked what it carried then (the review's M2); reopen the ULD first. A record without items is taken.
+CREATE FUNCTION cargo_phy.check_dangerous_goods_on_completed() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF jsonb_array_length(NEW.items) > 0 AND EXISTS (SELECT 1 FROM cargo_phy.load_line l JOIN cargo_phy.load_execution x
+       ON x.tenant_id = l.tenant_id AND x.execution_id = l.execution_id
+     WHERE l.tenant_id = NEW.tenant_id AND l.lot_id = NEW.lot_id AND x.kind = 'BUILD_UP' AND cargo_phy.build_up_completed(l.tenant_id, l.execution_id)
+       AND l.packs > coalesce((SELECT sum(r.packs) FROM cargo_phy.reversal_line r WHERE r.tenant_id = l.tenant_id AND r.execution_id = l.execution_id
+         AND r.line_no = l.line_no), 0)) THEN
+    RAISE EXCEPTION 'cargo_phy: lot %/% is on a completed ULD: reopen it before recording its dangerous goods', NEW.tenant_id, NEW.lot_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'dangerous_goods_record_completed_uld';
+  END IF;
+  RETURN NEW;
+END $fn$;
+CREATE TRIGGER dangerous_goods_record_completed_uld BEFORE INSERT ON cargo_phy.dangerous_goods_record
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_dangerous_goods_on_completed();
+
+-- At commit: a transfer whose source holds dangerous goods in force carries them to its new lot as that lot's first record,
+-- naming the source's record (the review's M1); a record named inherited is the source's of that lot's transfer.
+CREATE FUNCTION cargo_phy.check_dangerous_goods_transferred() RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  src cargo_phy.dangerous_goods_record;
+BEGIN
+  IF TG_TABLE_NAME = 'lot_transfer' THEN
+    SELECT * INTO src FROM cargo_phy.dangerous_goods_record d WHERE d.tenant_id = NEW.tenant_id AND d.lot_id = NEW.lot_id
+      ORDER BY d.record_no DESC LIMIT 1;
+    IF src.record_no IS NOT NULL AND jsonb_array_length(src.items) > 0 AND NOT EXISTS (SELECT 1 FROM cargo_phy.dangerous_goods_record d
+         WHERE d.tenant_id = NEW.tenant_id AND d.lot_id = to_jsonb(NEW)->>'to_lot_id' AND d.record_no = 1
+           AND d.inherited_from_lot_id = NEW.lot_id AND d.inherited_from_no = src.record_no AND d.items = src.items) THEN
+      RAISE EXCEPTION 'cargo_phy: transfer %/%/% does not carry the source''s dangerous goods', NEW.tenant_id, NEW.lot_id, to_jsonb(NEW)->>'transfer_no'
+        USING ERRCODE = 'check_violation', CONSTRAINT = 'lot_transfer_dangerous_goods';
+    END IF;
+  ELSIF to_jsonb(NEW)->>'inherited_from_lot_id' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cargo_phy.lot_transfer t
+       WHERE t.tenant_id = NEW.tenant_id AND t.lot_id = to_jsonb(NEW)->>'inherited_from_lot_id' AND t.to_lot_id = NEW.lot_id) THEN
+    RAISE EXCEPTION 'cargo_phy: lot %/% names a record of a lot it was not transferred from', NEW.tenant_id, NEW.lot_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'dangerous_goods_inherited';
+  END IF;
+  RETURN NULL;
+END $fn$;
+CREATE CONSTRAINT TRIGGER lot_transfer_dangerous_goods AFTER INSERT ON cargo_phy.lot_transfer DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_dangerous_goods_transferred();
+CREATE CONSTRAINT TRIGGER dangerous_goods_record_inherited AFTER INSERT ON cargo_phy.dangerous_goods_record DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION cargo_phy.check_dangerous_goods_transferred();
 ALTER TABLE cargo_phy.dangerous_goods_record ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cargo_phy.dangerous_goods_record FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON cargo_phy.dangerous_goods_record USING (tenant_id = current_setting('app.tenant_id',true))
@@ -81,7 +135,7 @@ BEGIN
       CROSS JOIN LATERAL (SELECT i.item->>'class' UNION ALL SELECT jsonb_array_elements_text(i.item->'subsidiary')) AS h(hazard)
   )
   SELECT CASE
-    WHEN EXISTS (SELECT 1 FROM hazards WHERE (hazard LIKE '1.%' AND hazard <> '1.4S') OR hazard IN ('6.2', '7'))
+    WHEN EXISTS (SELECT 1 FROM hazards WHERE ((hazard = '1' OR hazard LIKE '1.%') AND hazard <> '1.4S') OR hazard IN ('6.2', '7'))
       THEN 'a lot on it holds dangerous goods the forwarder does not build up (explosives but 1.4S, 6.2, 7)'
     WHEN NOT NEW.cargo_aircraft_only AND EXISTS (SELECT 1 FROM items WHERE (item->>'cargo_aircraft_only')::boolean)
       THEN 'a lot on it holds dangerous goods for cargo aircraft only, and the completion does not state a cargo aircraft'

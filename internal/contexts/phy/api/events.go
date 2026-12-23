@@ -25,6 +25,7 @@ const (
 	CargoReceived               = "CargoReceived.v1"
 	CargoMeasured               = "CargoMeasured.v1"
 	ScreeningResultRecorded     = "ScreeningResultRecorded.v1"
+	DangerousGoodsRecorded      = "DangerousGoodsRecorded.v1" // V2.175: the item is the record
 	CargoReceiptCompleted       = "CargoReceiptCompleted.v1"
 	CargoDiscrepancyRecorded    = "CargoDiscrepancyRecorded.v1"
 	CargoDiscrepancyResolved    = "CargoDiscrepancyResolved.v1"

@@ -215,6 +215,24 @@ func (h RecordDangerousGoods) Handle(ctx context.Context, c RecordDangerousGoods
 		if err != nil {
 			return Receipt{}, nil, err
 		}
+		// a record with items is not taken while the lot is on a ULD completed and not reopened (the review's M2): the
+		// completion checked what the ULD carried then; the database refuses it too
+		if len(c.Items) > 0 {
+			live, err := h.Executions.WithLiveLot(txCtx, c.Scope.TenantID, c.LotID)
+			if err != nil {
+				return Receipt{}, nil, err
+			}
+			for _, id := range live {
+				x, _, err := h.Executions.Load(txCtx, c.Scope.TenantID, id)
+				if err != nil {
+					return Receipt{}, nil, err
+				}
+				if _, done := x.CompletedULD(); done {
+					return Receipt{}, nil, fmt.Errorf("%w: lot %s is on ULD %s, completed: reopen it before recording its dangerous goods",
+						phy.ErrInvalidDangerousGoods, c.LotID, id)
+				}
+			}
+		}
 		if revision != c.ExpectedRevision {
 			return Receipt{}, nil, phy.ErrConflict
 		}

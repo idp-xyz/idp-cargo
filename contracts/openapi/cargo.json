@@ -13316,6 +13316,9 @@
           "by": {
             "type": "string"
           },
+          "cargo_aircraft_only": {
+            "type": "boolean"
+          },
           "cargo_kg": {
             "format": "int64",
             "type": "integer"
@@ -20493,12 +20496,12 @@
             "description": "a problem"
           }
         },
-        "summary": "Record the dangerous goods found on the lot, with the shipper's declaration: phy:RecordDangerousGoods by name",
+        "summary": "Record the dangerous goods found on the lot, with the shipper's declaration",
         "tags": [
           "phy"
         ],
         "x-calls": "RecordDangerousGoods",
-        "x-permission": "phy:RecordDangerousGoods"
+        "x-permission": "phy:RecordDangerousGoods (granted by name only)"
       }
     },
     "/v1/cargo-lots/{lot_id}/discrepancies/{discrepancy_no}/resolve": {

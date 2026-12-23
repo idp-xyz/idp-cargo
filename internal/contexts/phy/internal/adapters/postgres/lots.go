@@ -157,11 +157,13 @@ type groupRow struct {
 // dangerousGoodsRow is a record of a lot's dangerous goods (V2.175); its items are JSON in the database's own form.
 type dangerousGoodsRow struct {
 	evidenceRow
-	RecordNo   int                      `json:"record_no"`
-	Items      []dangerousGoodsItemJSON `json:"items"`
-	RecordedBy string                   `json:"recorded_by"`
-	RecordedAt time.Time                `json:"recorded_at"`
-	EnteredAt  time.Time                `json:"entered_at"`
+	RecordNo         int                      `json:"record_no"`
+	Items            []dangerousGoodsItemJSON `json:"items"`
+	RecordedBy       string                   `json:"recorded_by"`
+	RecordedAt       time.Time                `json:"recorded_at"`
+	EnteredAt        time.Time                `json:"entered_at"`
+	InheritedFromLot string                   `json:"inherited_from_lot_id"`
+	InheritedFromNo  int                      `json:"inherited_from_no"`
 }
 
 // dangerousGoodsItemJSON is an item as cargo_phy.dangerous_goods_valid checks it.
@@ -321,7 +323,7 @@ func scanLot(row pgx.Row, tenant phy.TenantID, id phy.CargoLotID) (app.LotRead, 
 	}
 	for _, x := range dangerous {
 		st.DangerousGoods = append(st.DangerousGoods, phy.DangerousGoodsRecord{No: x.RecordNo, Items: x.items(), Evidence: x.evidence(), By: x.RecordedBy,
-			At: utc(x.RecordedAt), EnteredAt: utc(x.EnteredAt)})
+			At: utc(x.RecordedAt), EnteredAt: utc(x.EnteredAt), InheritedFromLot: phy.CargoLotID(x.InheritedFromLot), InheritedFromNo: x.InheritedFromNo})
 	}
 	for _, x := range screens {
 		st.Screenings = append(st.Screenings, phy.Screening{No: x.ResultNo, Outcome: phy.Outcome(x.Outcome), Screener: x.Screener, Method: x.Method,
@@ -750,8 +752,10 @@ func insertLotFacts(ctx context.Context, q bentopg.Executor, l *phy.CargoLot) er
 			return err
 		}
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_phy.dangerous_goods_record (tenant_id,lot_id,record_no,items,evidence_source,evidence_reference,
-            evidence_sha256,evidence_occurred_at,recorded_by,recorded_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-			tenant, lot, x.No, items, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At, x.EnteredAt); err != nil {
+            evidence_sha256,evidence_occurred_at,recorded_by,recorded_at,entered_at,inherited_from_lot_id,inherited_from_no)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+			tenant, lot, x.No, items, ev.Source, ev.Reference, orNull(ev.SHA256), ev.OccurredAt, x.By, x.At, x.EnteredAt, orNull(string(x.InheritedFromLot)),
+			orNull(x.InheritedFromNo)); err != nil {
 			return err
 		}
 	}

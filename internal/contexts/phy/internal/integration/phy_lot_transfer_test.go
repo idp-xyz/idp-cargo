@@ -68,12 +68,20 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 
 	// past PHY: a second transfer of L-SH-1 to a lot L-SH-1C written by hand, which rolls back
 	var pgErr *pgconn.PgError
+	dgFirst := false // V2.175's review, M1: the source holds dangerous goods the raw transfer does not carry
 	raw := func(name string, packs int64, weighing bool, outcome string, entered string, measured any, constraint string) {
 		t.Helper()
 		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 			type stmt struct {
 				sql  string
 				args []any
+			}
+			if dgFirst {
+				if _, err := e.Exec(ctx, `INSERT INTO cargo_phy.dangerous_goods_record (tenant_id,lot_id,record_no,items,evidence_source,evidence_reference,
+                  evidence_occurred_at,recorded_by,recorded_at,entered_at) VALUES ($1,'L-SH-1',1,'[{"un_number":"UN1203","class":"3","subsidiary":[],
+                  "packing_group":"II","cargo_aircraft_only":false}]','DGD','D-1',now(),'wh-1',now(),now())`, f.tenant); err != nil {
+					return err
+				}
 			}
 			for _, s := range []stmt{
 				{`INSERT INTO cargo_phy.cargo_lot (tenant_id,lot_id,shipment_id,facility_location,facility_code,transport_mode,state,expected_ful_revision,
@@ -121,6 +129,9 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 	raw("5 packs moved, 4 held", 5, true, api.ScreeningPassed, now, 2, "23514 lot_transfer_conservation")
 	raw("1 pack moved unweighed", 1, false, api.ScreeningPassed, now, 2, "23514 lot_transfer_weighing")
 	raw("a new lot not carrying the screening", 1, true, "FAILED", now, 2, "23514 lot_transfer_screening")
+	dgFirst = true
+	raw("a new lot not carrying the dangerous goods", 1, true, api.ScreeningPassed, now, 2, "23514 lot_transfer_dangerous_goods")
+	dgFirst = false
 	// the review of V2.128 (H2): the facts decide, not the dates: a transfer dated long ago, recording the source as never
 	// measured, is refused for the state it records; dated so with the true state, it still needs its weighing
 	raw("a transfer backdated as of a source never measured", 1, false, api.ScreeningPassed, early, nil, "23514 lot_transfer_source_state")

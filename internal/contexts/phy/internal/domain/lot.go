@@ -696,6 +696,9 @@ func (l *CargoLot) lastChange() time.Time {
 	for _, x := range l.state.Screenings {
 		last = later(last, x.At)
 	}
+	for _, x := range l.state.DangerousGoods { // the review's L1
+		last = later(last, x.At)
+	}
 	for _, x := range l.state.Discrepancies {
 		last = later(later(last, x.RaisedAt), x.ResolvedAt)
 	}

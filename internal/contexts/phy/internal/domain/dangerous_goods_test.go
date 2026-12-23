@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // 验收标准_阶段10 四之二 (V2.175): a lot's dangerous goods are well formed; a ULD does not complete with a class the
@@ -95,5 +96,46 @@ func TestDangerousGoodsOnAULD(t *testing.T) {
 	// a record without items clears the lot
 	if err := l.RecordDangerousGoods(nil, ev("DGD-2", at4), "wh", at4); err != nil || len(l.DangerousGoods()) != 0 || len(l.State().DangerousGoods) != 2 {
 		t.Fatalf("cleared: %v %+v", err, l.State().DangerousGoods)
+	}
+}
+
+// The review of V2.175, M1 and L5: cartons moved to another shipment's lot keep their dangerous goods, as the new lot's
+// first record naming the source's; the record's vocabulary takes ID8000 and the explosive subsidiary hazard 1, and
+// refuses UN0000; an explosive subsidiary hazard keeps the ULD from completing.
+func TestDangerousGoodsGoWithTheirCartons(t *testing.T) {
+	src, at := eighteenOfTwenty(t), t0.Add(5*time.Hour)
+	lithium := DangerousGoodsItem{UNNumber: "UN3480", Class: "9", PackingGroup: "II", CargoAircraftOnly: true}
+	if err := src.RecordDangerousGoods([]DangerousGoodsItem{lithium}, ev("DGD-L1", at), "wh", at); err != nil {
+		t.Fatal(err)
+	}
+	w := scale(290, at)
+	dst, err := TransferPacks(src, moving(6, &w, at), LotLoad{Packs: 10}, "ops", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := dst.State().DangerousGoods
+	if len(r) != 1 || r[0].No != 1 || r[0].InheritedFromLot != "L-1" || r[0].InheritedFromNo != 1 || len(dst.DangerousGoods()) != 1 ||
+		!dst.DangerousGoods()[0].CargoAircraftOnly || len(dst.AddedDangerousGoods()) != 1 {
+		t.Fatalf("the new lot's dangerous goods: %+v", r)
+	}
+	why := dangerousGoodsOnULD([]CargoLotID{"L-2"}, map[CargoLotID]BuildUpLot{"L-2": BuildUpLotOf(dst)}, false)
+	if len(why) != 1 || !strings.Contains(why[0], "cargo aircraft only") {
+		t.Fatalf("the new lot on a ULD not stated for a cargo aircraft: %v", why)
+	}
+
+	_, _, l := builtUpLot(t, pmcRated())
+	for items, ok := range map[string]bool{"ID8000": true, "UN0000": false, "UN0001": true} {
+		err := l.RecordDangerousGoods([]DangerousGoodsItem{{UNNumber: items, Class: "9"}}, ev("DGD", at4), "wh", at4)
+		if (err == nil) != ok {
+			t.Errorf("%s: %v", items, err)
+		}
+	}
+	selfReactive := DangerousGoodsItem{UNNumber: "UN3221", Class: "4.1", Subsidiary: []string{"1"}}
+	if err := l.RecordDangerousGoods([]DangerousGoodsItem{selfReactive}, ev("DGD", at4), "wh", at4); err != nil {
+		t.Fatalf("an explosive subsidiary hazard: %v", err)
+	}
+	if why := dangerousGoodsOnULD([]CargoLotID{"L-1"}, map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{selfReactive}}}, false); len(why) != 1 ||
+		!strings.Contains(why[0], "does not build up") {
+		t.Fatalf("an explosive subsidiary hazard on a ULD: %v", why)
 	}
 }

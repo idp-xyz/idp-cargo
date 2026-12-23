@@ -339,6 +339,7 @@ type BuildUpWeighing struct {
 // AIRLINE, BOOKING, REFERENCE), the contour check, the position, the seal and the tag's destination.
 type BuildUpCompletion struct {
 	No                  int
+	CargoAircraftOnly   bool // the completion states the ULD flies on a cargo aircraft (V2.175)
 	ContourPassed       bool
 	Contour             string
 	PositionPending     bool
