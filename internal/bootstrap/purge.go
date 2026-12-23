@@ -27,11 +27,17 @@ const (
 
 // purgeSources are the contexts' purges.
 type purgeSources struct {
-	com comapi.ContactAccessPurge
-	org orgapi.PersonalDataPurge
-	sea seaapi.SignatoryAccessPurge
-	doc docapi.DispatchPurge
-	log purgeLog
+	com   comapi.ContactAccessPurge
+	org   orgapi.PersonalDataPurge
+	sea   seaapi.SignatoryAccessPurge
+	doc   docapi.DispatchPurge
+	log   purgeLog
+	reads readPurge // V2.168: the read log
+}
+
+// readPurge is the platform's read log, as the worker purges it.
+type readPurge interface {
+	Purge(ctx context.Context, tenant string, limit int) (int, error)
 }
 
 // purgeLog is the platform's purge log, as the worker writes it.
@@ -116,6 +122,12 @@ func (w *CaseWorker) purgePersonalData(ctx context.Context, tenant string) {
 		run("DOC", "dispatch_contact", func() (int, bool, error) {
 			r, err := p.doc.PurgeDispatchContacts(actor, docapi.PurgeDispatchContacts{TenantID: tenant, Limit: 100})
 			return r.Rows, err == nil && r.Subjects >= 100, err
+		})
+	}
+	if p.reads != nil { // V2.168: the reads logged three years ago
+		run("PLATFORM", "read_log", func() (int, bool, error) {
+			n, err := p.reads.Purge(ctx, tenant, purgeBatch)
+			return full(n, purgeBatch, err)
 		})
 	}
 	if w.purged == nil {

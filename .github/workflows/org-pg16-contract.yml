@@ -159,6 +159,7 @@ jobs:
           GRANT UPDATE (revision,updated_at) ON cargo_cus.screening_case TO cargo_app;
           GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_platform TO cargo_app;
           GRANT UPDATE (status,attempts,last_error,last_at) ON cargo_platform.inbox TO cargo_app;
+          GRANT DELETE ON cargo_platform.read_log TO cargo_app;
           GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_air TO cargo_app;
           GRANT UPDATE (state,mawb_status,cancel_reason,cancelled_by,cancelled_at,revision,updated_at) ON cargo_air.air_movement TO cargo_app;
           GRANT UPDATE (end_kind,ended_by,ended_at,end_entered_at,successor_no) ON cargo_air.house_waybill TO cargo_app;
@@ -209,8 +210,8 @@ jobs:
           GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA bento TO cargo_app;
           SQL
       - name: Real ORG + Bento contracts (no skipped DB tests)
-        run: go test -tags integration -count=1 -v ./...
+        run: go test -tags integration -count=1 -timeout 30m -v ./...
       - name: Race detector
-        run: go test -tags integration -race -count=1 ./...
+        run: go test -tags integration -race -count=1 -timeout 30m ./...
       - name: Go vet
         run: go vet -tags integration ./...

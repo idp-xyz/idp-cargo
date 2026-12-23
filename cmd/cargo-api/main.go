@@ -115,6 +115,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	if cfg.Evidence, err = bootstrap.EvidenceStoreFromEnv(getenv); err != nil {
 		return err
 	}
+	if cfg.RateLimit, err = bootstrap.RateLimitFromEnv(getenv); err != nil { // V2.168
+		return err
+	}
 	if o.mint {
 		var perms, roles []string
 		if o.mintPermissions != "" {
@@ -217,6 +220,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 	if err = <-failed; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	if c, ok := handler.(interface{ Close(context.Context) }); ok { // the large reads still queued (V2.168), before the pool closes
+		closing, done := context.WithTimeout(context.Background(), 10*time.Second)
+		c.Close(closing)
+		done()
 	}
 	logger.Info("stopped")
 	return nil

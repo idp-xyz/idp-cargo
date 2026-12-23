@@ -45,6 +45,14 @@ type Config struct {
 	Logger   *slog.Logger
 	Ready    func(context.Context) error
 	OpenAPI  []byte
+	// RateLimit (V2.168) limits each tenant and actor, and each tenant; zero, none
+	RateLimit RateLimit
+	// Now is the limits' clock; nil, the system's
+	Now func() time.Time
+	// ReadLog (V2.168, 验收标准_阶段9 三之二) hears each GET answering at least ReadsFrom items (1 at least), after the
+	// answer is written, from a queue; nil, none
+	ReadLog   ReadLogFunc
+	ReadsFrom int
 }
 
 // docsPage shows the OpenAPI document with Swagger UI, loaded from unpkg at a fixed version; "Authorize" takes a bearer
@@ -95,9 +103,29 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 			_, _ = w.Write(cfg.OpenAPI)
 		})
 	}
-	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, routed(api)))
+	v1 := routed(api)
+	var reads *readLogger
+	if cfg.ReadLog != nil {
+		reads = newReadLogger(cfg.ReadsFrom, cfg.ReadLog, cfg.Logger, 1000)
+		v1 = reads.counted(v1)
+	}
+	open.Handle("/v1/", authenticate(cfg.Verifier, cfg.Logger, limited(cfg.RateLimit, cfg.Now, v1)))
 	open.Handle("/", routed(nethttp.NewServeMux()))
-	return correlate(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open))), nil
+	return &Handler{Handler: correlate(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open))), reads: reads}, nil
+}
+
+// Handler is the server's handler; Close writes the large reads still queued (V2.168), after the server's shutdown and
+// before its database closes.
+type Handler struct {
+	nethttp.Handler
+	reads *readLogger
+}
+
+// Close writes the queued reads, or puts them in the error log when ctx ends first.
+func (h *Handler) Close(ctx context.Context) {
+	if h.reads != nil {
+		h.reads.Close(ctx)
+	}
 }
 
 // principals is the routes' Caller: the verified principal authenticate put on the context.

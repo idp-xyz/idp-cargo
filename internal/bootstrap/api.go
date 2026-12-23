@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,7 +49,9 @@ import (
 // hours at most, are taken beside it only when TokenKey is given (cargo-api -dev-tokens): for development, the trial and
 // tests only.
 type APIConfig struct {
-	Platform           identity.Verifier
+	Platform identity.Verifier
+	// RateLimit (V2.168) limits each tenant and actor, and each tenant; zero, none (tests, the trial)
+	RateLimit          transport.RateLimit
 	TokenKey           []byte
 	TokenIssuer        string
 	TokenAudience      string
@@ -130,7 +134,15 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,
+	reads := ReadLog{DB: inboxDB}
+	readLog := func(ctx context.Context, tenant, actor, route string, items int) { // V2.168: the large reads (阶段9 三 3, 三之二)
+		if err := reads.Record(ctx, tenant, actor, route, items); err != nil {
+			cfg.Logger.ErrorContext(ctx, "the read log: a large read was not written; it is logged here only", "tenant_id", tenant, "actor_id", actor,
+				"route", route, "items", items, "correlation_id", httpapi.CorrelationID(ctx), "error", err)
+		}
+	}
+	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi,
+		RateLimit: cfg.RateLimit, ReadLog: readLog, ReadsFrom: largeRead}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,
 		evidenceRoutes{files: files, logger: cmp.Or(cfg.Logger, slog.Default())})...)
 }
 
@@ -512,4 +524,33 @@ func IdentityPlatformFromEnv(getenv func(string) string, logger *slog.Logger) (v
 				logger.Warn("a token named roles the role policy does not know; they give no permission (each logged once an hour)", "actor", actor, "roles", fresh)
 			}
 		}}, keys.Run, nil
+}
+
+// RateLimitFromEnv is the API's limits (V2.168; 验收标准_阶段9 三 1): IDP_CARGO_RATE_PER_ACTOR and IDP_CARGO_RATE_PER_TENANT,
+// each "<per second>,<burst>", "0" for none; unset, 20 a second with bursts of 40 per tenant and actor, 200 with bursts of
+// 400 per tenant.
+func RateLimitFromEnv(getenv func(string) string) (transport.RateLimit, error) {
+	parse := func(name string, def transport.Rate) (transport.Rate, error) {
+		v := strings.TrimSpace(getenv(name))
+		switch v {
+		case "":
+			return def, nil
+		case "0":
+			return transport.Rate{}, nil
+		}
+		rate, burst, ok := strings.Cut(v, ",")
+		r, err1 := strconv.ParseFloat(strings.TrimSpace(rate), 64)
+		b, err2 := strconv.Atoi(strings.TrimSpace(burst))
+		// a finite rate from 0.01 to a million a second (the review's L1: NaN, Inf or 1e-12 would turn the limit off)
+		if !ok || err1 != nil || err2 != nil || !(r >= 0.01 && r <= 1e6) || b < 1 || b > 1e6 {
+			return transport.Rate{}, fmt.Errorf("%s is \"<per second>,<burst>\" or \"0\", not %q", name, v)
+		}
+		return transport.Rate{PerSecond: r, Burst: b}, nil
+	}
+	actor, err := parse("IDP_CARGO_RATE_PER_ACTOR", transport.Rate{PerSecond: 20, Burst: 40})
+	if err != nil {
+		return transport.RateLimit{}, err
+	}
+	tenant, err := parse("IDP_CARGO_RATE_PER_TENANT", transport.Rate{PerSecond: 200, Burst: 400})
+	return transport.RateLimit{PerActor: actor, PerTenant: tenant}, err
 }
