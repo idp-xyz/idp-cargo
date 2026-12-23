@@ -184,7 +184,7 @@ export function ShipmentPage() {
     </>
   );
   const tabs = [
-    { id: 'plan', label: s.tabs.plan, content: () => <>{allowed('phy:Read') && <ConsolidationRecord id={id} revision={shipment.data.etag} done={refresh} />}{plan()}</> },
+    { id: 'plan', label: s.tabs.plan, content: () => <>{allowed('phy:Read') && <ConsolidationRecord id={id} cancelled={x.status === 'CANCELLED'} revision={shipment.data.etag} done={refresh} />}{plan()}</> },
     { id: 'execution', label: s.tabs.execution, content: () => <ExecutionPanel id={id} /> },
     ...(allowed('phy:Read') ? [{ id: 'membership', label: s.tabs.membership, content: () => <MembershipPanel id={id} /> }] : []),
   ];
@@ -229,7 +229,7 @@ function PartsTable({ parts, live, onDialog }: { parts: PlannedPart[]; live: boo
 
 // FUL's record of the consolidation against PHY's membership, which decides (V2.182): when a detach, an attach or a
 // change was done in PHY and its second half not sent, the shipment offers to record it (FUL reads PHY again then)
-function ConsolidationRecord({ id, revision, done }: { id: string; revision: string | null; done: () => void }) {
+function ConsolidationRecord({ id, cancelled, revision, done }: { id: string; cancelled: boolean; revision: string | null; done: () => void }) {
   const allowed = useCan();
   const [open, setOpen] = useState<null | { path: string; consolidation: string; title: string }>(null);
   const execution = useQuery({ queryKey: ['shipment', id, 'execution'], queryFn: ({ signal }) => getJSON<Execution>(`/v1/shipments/${enc(id)}/execution`, signal) });
@@ -251,6 +251,15 @@ function ConsolidationRecord({ id, revision, done }: { id: string; revision: str
     if (membership.isError && !missing) return null;
     const phyLive = !missing && membership.data?.data.live ? (membership.data.data.entry?.consolidation_id ?? '') : '';
     if (fulRecords === phyLive) return null;
+    // a cancelled shipment's attachment ended with its cancellation in FUL; its membership ends in PHY, on the
+    // consolidation (货票取消后结束): FUL refuses to record anything for it (V2.182's review, M4)
+    if (cancelled && phyLive)
+      return (
+        <Section title={s.recordMismatch}>
+          <p role="status">{s.cancelledMember(phyLive)}</p>
+          <Link to="/consolidations/$id" params={{ id: phyLive }} search={{ tab: 'houses' } as Record<string, unknown>} className="self-start text-idpxyz-accent underline">{s.toConsolidation(phyLive)}</Link>
+        </Section>
+      );
     const record = phyLive
       ? { path: `/v1/shipments/${enc(id)}/consol-attachments`, consolidation: phyLive, title: s.recordAttach(phyLive), perm: 'ful:RecordConsolAttachment' }
       : { path: `/v1/shipments/${enc(id)}/consol-detachments`, consolidation: fulRecords, title: s.recordDetach(fulRecords), perm: 'ful:RecordConsolDetachment' };

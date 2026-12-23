@@ -95,6 +95,12 @@ func TestTheBookingListOnPostgres(t *testing.T) {
 	if got := ids(bookapi.ListCarrierBookings{TenantID: a, IDStartsWith: "BK-2", CarrierPartyID: "airline-mu", LegalEntityID: "LE", Kind: bookapi.KindAirConsol}); !slices.Equal(got, []string{"BK-2:DRAFT"}) {
 		t.Errorf("a booking by the start of its id, carrier, legal entity and kind: %v", got)
 	}
+	if got := ids(bookapi.ListCarrierBookings{TenantID: a, Mode: "AIR"}); len(got) != 3 {
+		t.Errorf("tenant a's air bookings: %v", got)
+	}
+	if got := ids(bookapi.ListCarrierBookings{TenantID: a, Mode: "SEA"}); len(got) != 0 {
+		t.Errorf("tenant a has no sea booking: %v", got)
+	}
 	if got := ids(bookapi.ListCarrierBookings{TenantID: b}); len(got) != 0 {
 		t.Errorf("tenant b has no bookings: %v", got)
 	}
@@ -102,7 +108,7 @@ func TestTheBookingListOnPostgres(t *testing.T) {
 	if err != nil || len(page.Items) != 1 || page.Items[0].MAWBNumber != "781-12345675" || page.Items[0].ConsolidationID != "C-1" {
 		t.Errorf("the confirmed booking's row: %+v %v", page, err)
 	}
-	for _, bad := range []bookapi.ListCarrierBookings{{TenantID: a, Status: "SAILED"}, {TenantID: a, Kind: "TRUCK"}, {TenantID: a, Limit: 201}} {
+	for _, bad := range []bookapi.ListCarrierBookings{{TenantID: a, Status: "SAILED"}, {TenantID: a, Kind: "TRUCK"}, {TenantID: a, Mode: "RAIL"}, {TenantID: a, Limit: 201}} {
 		if _, err := bookModule.ListCarrierBookings(ctx, bad); !errors.Is(err, bookapi.ErrRejected) {
 			t.Errorf("%+v: %v", bad, err)
 		}

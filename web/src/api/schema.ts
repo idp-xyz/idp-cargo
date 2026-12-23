@@ -16673,6 +16673,7 @@ export interface operations {
             query?: {
                 status?: string;
                 kind?: string;
+                mode?: string;
                 carrier_party_id?: string;
                 legal_entity_id?: string;
                 consolidation_id?: string;

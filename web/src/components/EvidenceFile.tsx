@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { evidenceMediaTypes, uploadEvidence, type EvidenceFile } from '../api/http';
 import { messageOf, ApiError } from '../api/problem';
 import { serverNow } from '../api/clock';
@@ -34,6 +34,7 @@ export function EvidenceFileField({ module, onChange }: { module: string; onChan
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [captured, setCaptured] = useState(localValue(serverNow()));
+  const choice = useRef(0); // the latest choice: an earlier one's upload answering later is dropped (V2.182's review, L7)
   const emit = (f: EvidenceFile | null, at: string) => {
     const instant = localInstant(at);
     onChange(f && instant ? { sha256: f.sha256, storage_id: f.storage_id, media_type: f.media_type, captured_at: instant } : null);
@@ -42,6 +43,7 @@ export function EvidenceFileField({ module, onChange }: { module: string; onChan
     setProblem(null);
     setFile(null);
     emit(null, captured);
+    const mine = ++choice.current;
     if (!chosen) return;
     const media = mediaTypeOf(chosen);
     if (!media) return setProblem(e.wrongType);
@@ -49,12 +51,13 @@ export function EvidenceFileField({ module, onChange }: { module: string; onChan
     setBusy(true);
     try {
       const stored = await uploadEvidence(module, chosen, media);
+      if (mine !== choice.current) return;
       setFile(stored);
       emit(stored, captured);
     } catch (err) {
-      setProblem(err instanceof ApiError ? messageOf(err.problem).text : e.failed);
+      if (mine === choice.current) setProblem(err instanceof ApiError ? messageOf(err.problem).text : e.failed);
     } finally {
-      setBusy(false);
+      if (mine === choice.current) setBusy(false);
     }
   };
   return (

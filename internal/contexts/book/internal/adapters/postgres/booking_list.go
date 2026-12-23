@@ -13,7 +13,7 @@ type BookingListing struct{ DB *bentopg.DB }
 
 // BookingFilter narrows a booking list; an empty field does not narrow it.
 type BookingFilter struct {
-	Status, Kind, Carrier, Entity, Consolidation, IDPrefix string
+	Status, Kind, Mode, Carrier, Entity, Consolidation, IDPrefix string
 }
 
 // BookingSummaryRecord is one booking's row with its live MAWB number, when it has one.
@@ -41,10 +41,11 @@ func (s BookingListing) List(ctx context.Context, tenant string, f BookingFilter
       FROM cargo_book.carrier_booking b
       WHERE b.tenant_id=$1 AND ($2='' OR b.status=$2) AND ($3='' OR b.kind=$3) AND ($4='' OR b.carrier_party_id=$4)
         AND ($5='' OR b.legal_entity_id=$5) AND ($6='' OR b.consumer_id=$6) AND ($7='' OR b.booking_id LIKE $7)
+        AND ($10='' OR ($10='AIR') = (b.kind='AIR_CONSOL'))
         AND ($8='' OR (b.created_at, b.booking_id) < (SELECT a.created_at, a.booking_id FROM cargo_book.carrier_booking a
                                                          WHERE a.tenant_id=$1 AND a.booking_id=$8))
       ORDER BY b.created_at DESC, b.booking_id DESC LIMIT $9`,
-		tenant, f.Status, f.Kind, f.Carrier, f.Entity, f.Consolidation, prefix, after, limit)
+		tenant, f.Status, f.Kind, f.Carrier, f.Entity, f.Consolidation, prefix, after, limit, f.Mode)
 	if err != nil {
 		return nil, err
 	}

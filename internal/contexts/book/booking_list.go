@@ -24,6 +24,8 @@ func (m *Module) ListCarrierBookings(ctx context.Context, q api.ListCarrierBooki
 		return api.CarrierBookingList{}, fmt.Errorf("%w: a page is 1 to 200 bookings", api.ErrRejected)
 	case q.Status != "" && !bookingStatuses[q.Status]:
 		return api.CarrierBookingList{}, fmt.Errorf("%w: status %q is not a booking's", api.ErrRejected, q.Status)
+	case q.Mode != "" && q.Mode != "AIR" && q.Mode != "SEA":
+		return api.CarrierBookingList{}, fmt.Errorf("%w: mode %q is AIR or SEA", api.ErrRejected, q.Mode)
 	case q.Kind != "" && !bookingKinds[q.Kind]:
 		return api.CarrierBookingList{}, fmt.Errorf("%w: kind %q is AIR_CONSOL, SEA_LCL_CONSOL_EQUIPMENT or SEA_LCL_CO_LOAD", api.ErrRejected, q.Kind)
 	case len(q.IDStartsWith) > 128 || len(q.After) > 128 || len(q.ConsolidationID) > 128 || len(q.CarrierPartyID) > 128:
@@ -35,7 +37,7 @@ func (m *Module) ListCarrierBookings(ctx context.Context, q api.ListCarrierBooki
 	}
 	var rows []postgres.BookingSummaryRecord
 	err := (bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}).WithinTransaction(ctx, func(txCtx context.Context) (err error) {
-		rows, err = postgres.BookingListing{DB: m.db}.List(txCtx, q.TenantID, postgres.BookingFilter{Status: q.Status, Kind: q.Kind,
+		rows, err = postgres.BookingListing{DB: m.db}.List(txCtx, q.TenantID, postgres.BookingFilter{Status: q.Status, Kind: q.Kind, Mode: q.Mode,
 			Carrier: q.CarrierPartyID, Entity: q.LegalEntityID, Consolidation: q.ConsolidationID, IDPrefix: q.IDStartsWith}, q.After, limit+1)
 		return err
 	})

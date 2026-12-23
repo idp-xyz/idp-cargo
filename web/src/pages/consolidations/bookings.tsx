@@ -41,6 +41,7 @@ export function bookingTone(status?: string): 'neutral' | 'danger' | 'warning' |
 
 export interface BookingsSearch {
   status?: string;
+  mode?: string;
   kind?: string;
   carrier?: string;
   entity?: string;
@@ -50,7 +51,7 @@ export interface BookingsSearch {
 
 export function bookingsParams(s: BookingsSearch, entity: string): Record<string, string> {
   return {
-    status: s.status ?? '', kind: s.kind ?? '', carrier_party_id: s.carrier ?? '', legal_entity_id: entity, consolidation_id: (s.consolidation ?? '').trim(),
+    status: s.status ?? '', mode: s.mode ?? '', kind: s.kind ?? '', carrier_party_id: s.carrier ?? '', legal_entity_id: entity, consolidation_id: (s.consolidation ?? '').trim(),
     id_starts_with: (s.id ?? '').trim(),
   };
 }
@@ -93,6 +94,7 @@ export function BookingsPage() {
         <FilterForm onApply={() => set(typed)}>
           <FilterText label={b.search} value={typed.id} onChange={(v) => setTyped((t) => ({ ...t, id: v }))} />
           <FilterSelect label={b.cols.status} value={search.status ?? ''} onChange={(v) => set({ status: v })} options={enums.options('book.status')} />
+          <FilterSelect label={b.mode} value={search.mode ?? ''} onChange={(v) => set({ mode: v })} options={enums.options('phy.mode')} />
           <FilterSelect label={b.cols.kind} value={search.kind ?? ''} onChange={(v) => set({ kind: v })} options={enums.options('book.kind')} />
           <FilterSelect label={b.cols.carrier} value={search.carrier ?? ''} onChange={(v) => set({ carrier: v })} options={carriers} />
           <EntityFilter param={search.entity} onChange={(v) => set({ entity: v })} />
@@ -149,18 +151,43 @@ export function equipmentOf(text: string): { size_type: string; count: number }[
 }
 
 /** The capacity as BOOK takes it; a message when a field is wrong. */
-function capacityOf(f: { pieces: string; weight: string; volume: string; equipment?: string }, kind: string): Record<string, unknown> | string {
-  if (!/^\d{1,9}$/.test(f.pieces.trim()) || Number(f.pieces) < 1) return zhCN.orders.packsWhole;
-  const w = weightOf(f.weight, 'KGM');
-  if (typeof w === 'string') return w;
-  const v = volumeOf(f.volume, 'MTQ');
-  if (typeof v === 'string') return v;
-  const eq = kind === 'SEA_LCL_CONSOL_EQUIPMENT' ? equipmentOf(f.equipment ?? '') : [];
-  if (eq === null || (kind === 'SEA_LCL_CONSOL_EQUIPMENT' && eq.length === 0)) return b.equipmentWrong;
-  return { pieces: Number(f.pieces), gross_weight: w, ...(v ? { volume: v } : {}), ...(eq.length ? { equipment: eq } : {}) };
+/** The units a booking's quantities are in: its request's (a new one: KGM and DMQ), so that BOOK compares like with like
+ * (V2.182's review, M3). */
+export interface Units {
+  weight: string;
+  volume: string;
+}
+export const newUnits: Units = { weight: 'KGM', volume: 'DMQ' };
+export function unitsOf(x: CarrierBooking): Units {
+  const c = (x.request_in_force ?? x.request)?.capacity;
+  return { weight: c?.gross_weight?.unit || newUnits.weight, volume: c?.volume?.unit || newUnits.volume };
 }
 
-export function requestBody(f: RequestForm, kind: string): Record<string, unknown> | string {
+/** What a kind's capacity holds (BOOK's rule, V2.182's review M2): air pieces, weight and maybe volume; a sea co-load
+ * weight and volume; sea equipment the equipment only. */
+export function takes(kind: string): { pieces: boolean; weight: boolean; volume: boolean; equipment: boolean } {
+  if (kind === 'SEA_LCL_CONSOL_EQUIPMENT') return { pieces: false, weight: false, volume: false, equipment: true };
+  if (kind === 'SEA_LCL_CO_LOAD') return { pieces: false, weight: true, volume: true, equipment: false };
+  return { pieces: true, weight: true, volume: true, equipment: false };
+}
+
+/** The capacity as BOOK takes it, by kind and in the booking's units; a message when a field is wrong. */
+export function capacityOf(f: { pieces: string; weight: string; volume: string; equipment?: string }, kind: string, units: Units = newUnits): Record<string, unknown> | string {
+  const t = takes(kind);
+  if (t.equipment) {
+    const eq = equipmentOf(f.equipment ?? '');
+    return eq === null || eq.length === 0 ? b.equipmentWrong : { pieces: 0, equipment: eq };
+  }
+  if (t.pieces && (!/^\d{1,9}$/.test(f.pieces.trim()) || Number(f.pieces) < 1)) return zhCN.orders.packsWhole;
+  const w = weightOf(f.weight, units.weight);
+  if (typeof w === 'string') return w;
+  const v = volumeOf(f.volume, units.volume);
+  if (typeof v === 'string') return v;
+  if (kind === 'SEA_LCL_CO_LOAD' && !v) return zhCN.command.required(zhCN.orders.fields.volume);
+  return { pieces: t.pieces ? Number(f.pieces) : 0, gross_weight: w, ...(v ? { volume: v } : {}) };
+}
+
+export function requestBody(f: RequestForm, kind: string, units: Units = newUnits): Record<string, unknown> | string {
   if (f.legs.length === 0) return b.legsWrong;
   const legs = [];
   for (const l of f.legs) {
@@ -172,7 +199,7 @@ export function requestBody(f: RequestForm, kind: string): Record<string, unknow
       ...(isAir(kind) ? { flight: l.flight.trim().toUpperCase() } : { vessel: l.vessel.trim(), voyage: l.voyage.trim() }),
     });
   }
-  const capacity = capacityOf(f, kind);
+  const capacity = capacityOf(f, kind, units);
   if (typeof capacity === 'string') return capacity;
   const handling = f.handling.split(/[,\uFF0C\s]+/).map((h) => h.trim().toUpperCase()).filter(Boolean);
   return { legs, capacity, ...(handling.length ? { handling_codes: handling } : {}), ...(f.reference.trim() ? { forwarder_reference: f.reference.trim() } : {}) };
@@ -201,12 +228,12 @@ function RequestFields({ kind, value, onChange }: { kind: string; value: Request
         </fieldset>
       ))}
       <Button type="button" variant="outline" className="self-start text-[13px]" onClick={() => onChange({ ...value, legs: [...value.legs, emptyLeg()] })}>{b.actions.addLeg}</Button>
-      <TextField label={b.fields.pieces} value={value.pieces} onChange={(v) => onChange({ ...value, pieces: v })} required maxLength={9} />
-      <TextField label={zhCN.orders.fields.weight} value={value.weight} onChange={(v) => onChange({ ...value, weight: v })} required maxLength={16} />
-      <TextField label={zhCN.orders.fields.volume} value={value.volume} onChange={(v) => onChange({ ...value, volume: v })} maxLength={16} />
-      {kind === 'SEA_LCL_CONSOL_EQUIPMENT' && <TextField label={b.fields.equipment} hint={b.fields.equipmentHint} value={value.equipment} onChange={(v) => onChange({ ...value, equipment: v })} required maxLength={200} />}
+      {takes(kind).pieces && <TextField label={b.fields.pieces} value={value.pieces} onChange={(v) => onChange({ ...value, pieces: v })} required maxLength={9} />}
+      {takes(kind).weight && <TextField label={zhCN.orders.fields.weight} value={value.weight} onChange={(v) => onChange({ ...value, weight: v })} required maxLength={16} />}
+      {takes(kind).volume && <TextField label={zhCN.orders.fields.volume} value={value.volume} onChange={(v) => onChange({ ...value, volume: v })} required={kind === 'SEA_LCL_CO_LOAD'} maxLength={16} />}
+      {takes(kind).equipment && <TextField label={b.fields.equipment} hint={b.fields.equipmentHint} value={value.equipment} onChange={(v) => onChange({ ...value, equipment: v })} required maxLength={200} />}
       <TextField label={b.fields.handling} hint={b.fields.handlingHint} value={value.handling} onChange={(v) => onChange({ ...value, handling: v })} maxLength={100} />
-      <TextField label={b.fields.reference} value={value.reference} onChange={(v) => onChange({ ...value, reference: v })} maxLength={64} />
+      <TextField label={b.fields.reference} value={value.reference} onChange={(v) => onChange({ ...value, reference: v })} maxLength={35} />
     </>
   );
 }
@@ -306,6 +333,7 @@ export function BookingPage() {
           [b.cols.carrier, x.carrier_party_id],
           [b.cols.consolidation, <Link key="c" to="/consolidations/$id" params={{ id: x.consumer_id ?? '' }} className="text-idpxyz-accent underline">{x.consumer_id}</Link>],
           [b.cols.mawb, x.mawb_number || <Unset />],
+          [b.facts.level, x.confirmation_level ? enums.name('book.confirmation_level', x.confirmation_level) : <Unset />],
           [b.facts.awaiting, x.awaiting_carrier_since && !x.awaiting_carrier_since.startsWith('0001') ? <DateTime key="a" at={x.awaiting_carrier_since} /> : <Unset />],
           [b.facts.rebooks, x.rebooks || <Unset />],
           [b.facts.changed, <DateTime key="l" at={x.last_changed_at} />],
@@ -341,7 +369,7 @@ export function BookingPage() {
             { id: 'version', header: b.histCols.version, accessorFn: (v) => v.version ?? 0, sortFn: 'basic' },
             { id: 'lines', header: b.histCols.lines, accessorFn: (v) => (v.lines ?? []).length, sortFn: 'basic' },
             { id: 'confirmed', header: b.histCols.confirmed, accessorFn: (v) => v.confirmed_at ?? '', cell: (c) => <DateTime at={c.row.original.confirmed_at} /> },
-            { id: 'reason', header: b.histCols.reason, accessorFn: (v) => v.reason ?? '' },
+            { id: 'reason', header: b.histCols.reason, accessorFn: (v) => enums.name('book.capacity_reason', v.reason) },
           ]} />
       </Section>
     </>
@@ -357,16 +385,16 @@ export function BookingPage() {
           action(b.actions.acknowledgement, 'book:RecordCarrierAcknowledgement', 'acknowledgement', st === 'REQUESTED'),
           action(b.actions.confirmation, 'book:RecordCarrierConfirmation', 'confirmation', awaiting),
           action(b.actions.rejection, 'book:RecordCarrierRejection', 'rejection', awaiting),
-          action(b.actions.decline, 'book:RecordCarrierDecline', 'decline', st === 'CONFIRMED'),
+          action(b.actions.decline, 'book:RecordCarrierDecline', 'decline', st === 'CONFIRMED' || st === 'CHANGE_REQUESTED'),
           action(b.actions.changeRequest, 'book:RequestBookingChange', 'changeRequest', st === 'CONFIRMED'),
           action(b.actions.changeConfirmed, 'book:RecordChangeConfirmed', 'changeConfirmed', st === 'CHANGE_REQUESTED'),
           action(b.actions.changeRefused, 'book:RecordChangeRefused', 'changeRefused', st === 'CHANGE_REQUESTED'),
-          action(b.actions.carrierChange, 'book:RecordCarrierChange', 'carrierChange', st === 'CONFIRMED'),
-          action(b.actions.cancellationRequest, 'book:RequestBookingCancellation', 'cancellationRequest', st === 'CONFIRMED' || st === 'REQUESTED' || st === 'ACKNOWLEDGED'),
+          action(b.actions.carrierChange, 'book:RecordCarrierChange', 'carrierChange', st === 'CONFIRMED' || st === 'CHANGE_REQUESTED'),
+          action(b.actions.cancellationRequest, 'book:RequestBookingCancellation', 'cancellationRequest', st === 'CONFIRMED' || st === 'REQUESTED' || st === 'ACKNOWLEDGED' || st === 'CHANGE_REQUESTED'),
           action(b.actions.cancellationConfirmed, 'book:RecordCancellationConfirmed', 'cancellationConfirmed', st === 'CANCELLATION_REQUESTED'),
           action(b.actions.reassign, 'book:ReassignBookingCapacity', 'reassign', st === 'CONFIRMED'),
           // the release's first step is AIR's (the booking taken off the movement), then BOOK withdraws the shared MAWB
-          action(b.actions.release, 'air:UnlinkCarrierBooking', 'release', st === 'CONFIRMED' && isAir(x.kind) && !!x.mawb_number),
+          action(b.actions.release, 'air:UnlinkCarrierBooking', 'release', (st === 'CONFIRMED' || st === 'CHANGE_REQUESTED') && isAir(x.kind) && (x.mawb_shared_with ?? []).length > 0),
         ]}
         tabs={[{ id: 'overview', label: b.tabs.overview, content: overview }, { id: 'capacity', label: b.tabs.capacity, content: capacity }]} initialTab={search.tab} />
       <BookingCommands key={dialog ?? 'none'} booking={x} revision={booking.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh}
@@ -389,7 +417,9 @@ function CapacityLines({ lines }: { lines: CapacityLineView[] }) {
               <li key={i}>
                 {`${g.loading?.iata || g.loading?.code?.code} → ${g.discharge?.iata || g.discharge?.code?.code} ${g.flight || [g.vessel, g.voyage].filter(Boolean).join(' ')} `}
                 <DateTime at={g.etd} kind="planned" />
-                {(g.cut_offs ?? []).length > 0 && <span className="text-idpxyz-textMuted">{' · '}{(g.cut_offs ?? []).map((k) => `${enums.name('book.cut_off_kind', k.kind)} ${(k.at ?? '').slice(0, 16).replace('T', ' ')}`).join(zhCN.sep)}</span>}
+                {(g.cut_offs ?? []).map((k, n) => (
+                  <span key={n} className="text-idpxyz-textMuted">{' · '}{enums.name('book.cut_off_kind', k.kind)} <DateTime at={k.at} />{k.time_zone && k.time_zone !== 'Asia/Shanghai' ? ` (${k.time_zone})` : ''}</span>
+                ))}
               </li>
             ))}
           </ul>
@@ -413,7 +443,7 @@ export interface ConfirmedLegForm {
   voyage: string;
   etd: string;
   eta: string;
-  cutOffs: { kind: string; at: string }[];
+  cutOffs: { kind: string; at: string; zone: string }[];
 }
 export interface LineForm {
   pieces: string;
@@ -433,7 +463,7 @@ function linesFrom(x: CarrierBooking): LineForm[] {
       pieces: String(l.capacity?.pieces ?? ''), weight: qtyText(l.capacity?.gross_weight as { unit?: string; amount?: number }), volume: qtyText(l.capacity?.volume as { unit?: string; amount?: number }),
       equipment: (l.capacity?.equipment ?? []).map((e) => `${e.size_type} x${e.count}`).join(', '), reference: l.carrier_reference ?? '',
       legs: (l.legs ?? []).map((g) => ({ loading: g.loading?.iata || g.loading?.code?.code || '', discharge: g.discharge?.iata || g.discharge?.code?.code || '', flight: g.flight ?? '', vessel: g.vessel ?? '', voyage: g.voyage ?? '',
-        etd: localValue(g.etd), eta: localValue(g.eta), cutOffs: (g.cut_offs ?? []).map((k) => ({ kind: k.kind ?? '', at: localValue(k.at) })) })),
+        etd: localValue(g.etd), eta: localValue(g.eta), cutOffs: (g.cut_offs ?? []).map((k) => ({ kind: k.kind ?? '', at: localValue(k.at), zone: k.time_zone ?? '' })) })),
     }));
   }
   return [{
@@ -444,10 +474,10 @@ function linesFrom(x: CarrierBooking): LineForm[] {
   }];
 }
 
-export function linesBody(lines: LineForm[], kind: string): Record<string, unknown>[] | string {
+export function linesBody(lines: LineForm[], kind: string, units: Units = newUnits): Record<string, unknown>[] | string {
   const out = [];
   for (const l of lines) {
-    const capacity = capacityOf(l, kind);
+    const capacity = capacityOf(l, kind, units);
     if (typeof capacity === 'string') return capacity;
     const legs = [];
     for (const g of l.legs) {
@@ -457,8 +487,8 @@ export function linesBody(lines: LineForm[], kind: string): Record<string, unkno
       const cutOffs = [];
       for (const k of g.cutOffs) {
         const at = localInstant(k.at);
-        if (!k.kind || !at) return b.cutOffWrong;
-        cutOffs.push({ kind: k.kind, at, time_zone: 'Asia/Shanghai' });
+        if (!k.kind || !at || !/^[A-Za-z_]+\/[A-Za-z_\-/]+$/.test(k.zone.trim())) return b.cutOffWrong;
+        cutOffs.push({ kind: k.kind, at, time_zone: k.zone.trim() }); // the place's zone, as the person states it (M6)
       }
       legs.push({
         loading: locationOf(kind, g.loading), discharge: locationOf(kind, g.discharge), etd, ...(eta ? { eta } : {}),
@@ -472,6 +502,13 @@ export function linesBody(lines: LineForm[], kind: string): Record<string, unkno
   return out.length ? out : b.legsWrong;
 }
 
+/** A place's IANA zone when the UI can tell it (a Chinese port or airport); else '' for the person to state (M6). */
+const chineseAirports = new Set(['PVG', 'SHA', 'PEK', 'PKX', 'CAN', 'SZX', 'CTU', 'TFU', 'XMN', 'NGB', 'HGH', 'TAO', 'NKG', 'WUH', 'CSX', 'KMG', 'XIY', 'CKG', 'TSN', 'DLC', 'CGO', 'FOC', 'SHE', 'HRB']);
+export function zoneOf(code: string): string {
+  const v = code.trim().toUpperCase();
+  return v.startsWith('CN') || chineseAirports.has(v) ? 'Asia/Shanghai' : '';
+}
+
 function LinesFields({ kind, value, onChange }: { kind: string; value: LineForm[]; onChange: (v: LineForm[]) => void }) {
   const enums = useEnums();
   const air = isAir(kind);
@@ -483,11 +520,11 @@ function LinesFields({ kind, value, onChange }: { kind: string; value: LineForm[
       {value.map((l, i) => (
         <fieldset key={i} className="border border-idpxyz-border rounded p-2 flex flex-col gap-2">
           <legend className="px-1 text-[13px] text-idpxyz-textMuted">{b.capacityLineN(i + 1)}</legend>
-          <TextField label={b.fields.pieces} value={l.pieces} onChange={(v) => setLine(i, { pieces: v })} required maxLength={9} />
-          <TextField label={zhCN.orders.fields.weight} value={l.weight} onChange={(v) => setLine(i, { weight: v })} required maxLength={16} />
-          <TextField label={zhCN.orders.fields.volume} value={l.volume} onChange={(v) => setLine(i, { volume: v })} maxLength={16} />
-          {kind === 'SEA_LCL_CONSOL_EQUIPMENT' && <TextField label={b.fields.equipment} hint={b.fields.equipmentHint} value={l.equipment} onChange={(v) => setLine(i, { equipment: v })} required maxLength={200} />}
-          <TextField label={b.fields.carrierReference} value={l.reference} onChange={(v) => setLine(i, { reference: v })} maxLength={64} />
+          {takes(kind).pieces && <TextField label={b.fields.pieces} value={l.pieces} onChange={(v) => setLine(i, { pieces: v })} required maxLength={9} />}
+          {takes(kind).weight && <TextField label={zhCN.orders.fields.weight} value={l.weight} onChange={(v) => setLine(i, { weight: v })} required maxLength={16} />}
+          {takes(kind).volume && <TextField label={zhCN.orders.fields.volume} value={l.volume} onChange={(v) => setLine(i, { volume: v })} required={kind === 'SEA_LCL_CO_LOAD'} maxLength={16} />}
+          {takes(kind).equipment && <TextField label={b.fields.equipment} hint={b.fields.equipmentHint} value={l.equipment} onChange={(v) => setLine(i, { equipment: v })} required maxLength={200} />}
+          <TextField label={b.fields.carrierReference} value={l.reference} onChange={(v) => setLine(i, { reference: v })} maxLength={35} />
           {l.legs.map((g, k) => (
             <fieldset key={k} className="border border-idpxyz-border rounded p-2 flex flex-col gap-2">
               <legend className="px-1 text-[13px] text-idpxyz-textMuted">{b.legN(k + 1)}</legend>
@@ -505,9 +542,10 @@ function LinesFields({ kind, value, onChange }: { kind: string; value: LineForm[
                 <div key={n} className="flex flex-col gap-2 border-l-2 border-idpxyz-border pl-2">
                   <SelectField label={b.fields.cutOffKind} value={co.kind} empty="" onChange={(v) => setLeg(i, k, { cutOffs: g.cutOffs.map((x, m) => (m === n ? { ...x, kind: v } : x)) })} options={kinds} />
                   <DateTimeField label={b.fields.cutOffAt} value={co.at} onChange={(v) => setLeg(i, k, { cutOffs: g.cutOffs.map((x, m) => (m === n ? { ...x, at: v } : x)) })} />
+                  <TextField label={b.fields.cutOffZone} hint={b.fields.cutOffZoneHint} value={co.zone} onChange={(v) => setLeg(i, k, { cutOffs: g.cutOffs.map((x, m) => (m === n ? { ...x, zone: v } : x)) })} required maxLength={40} />
                 </div>
               ))}
-              <Button type="button" variant="outline" className="self-start text-[13px]" onClick={() => setLeg(i, k, { cutOffs: [...g.cutOffs, { kind: '', at: '' }] })}>{b.actions.addCutOff}</Button>
+              <Button type="button" variant="outline" className="self-start text-[13px]" onClick={() => setLeg(i, k, { cutOffs: [...g.cutOffs, { kind: '', at: '', zone: zoneOf(g.loading) }] })}>{b.actions.addCutOff}</Button>
             </fieldset>
           ))}
           {value.length > 1 && <Button type="button" variant="outline" className="self-start text-[13px]" onClick={() => onChange(value.filter((_, j) => j !== i))}>{b.actions.removeLine}</Button>}
@@ -517,9 +555,9 @@ function LinesFields({ kind, value, onChange }: { kind: string; value: LineForm[
   );
 }
 
-function AnswerFields({ channel, setChannel, onEvidence, refs, setRefs, reason, setReason, carrierTime, setCarrierTime, withRefs, withReason }: {
+function AnswerFields({ channel, setChannel, onEvidence, refs, setRefs, reason, setReason, carrierTime, setCarrierTime, withRefs, withReason, reasonRequired }: {
   channel: string; setChannel: (v: string) => void; onEvidence: (e: Evidence | null) => void; refs: RefForm[]; setRefs: (r: RefForm[]) => void;
-  reason: string; setReason: (v: string) => void; carrierTime: string; setCarrierTime: (v: string) => void; withRefs: boolean; withReason: boolean;
+  reason: string; setReason: (v: string) => void; carrierTime: string; setCarrierTime: (v: string) => void; withRefs: boolean; withReason: boolean; reasonRequired?: boolean;
 }) {
   const enums = useEnums();
   return (
@@ -530,11 +568,11 @@ function AnswerFields({ channel, setChannel, onEvidence, refs, setRefs, reason, 
       {withRefs && refs.map((ref, i) => (
         <div key={i} className="flex flex-col gap-2 border-l-2 border-idpxyz-border pl-2">
           <SelectField label={b.refCols.type} value={ref.type} onChange={(v) => setRefs(refs.map((x, j) => (j === i ? { ...x, type: v } : x)))} options={enums.options('book.reference_type')} />
-          <TextField label={b.refCols.value} hint={ref.type === 'MAWB_NUMBER' ? b.fields.mawbHint : undefined} value={ref.value} onChange={(v) => setRefs(refs.map((x, j) => (j === i ? { ...x, value: v } : x)))} maxLength={64} />
+          <TextField label={b.refCols.value} hint={ref.type === 'MAWB_NUMBER' ? b.fields.mawbHint : undefined} value={ref.value} onChange={(v) => setRefs(refs.map((x, j) => (j === i ? { ...x, value: v } : x)))} maxLength={35} />
         </div>
       ))}
       {withRefs && <Button type="button" variant="outline" className="self-start text-[13px]" onClick={() => setRefs([...refs, { type: 'BOOKING_NUMBER', value: '' }])}>{b.actions.addReference}</Button>}
-      {withReason && <TextField label={b.fields.carrierReason} value={reason} onChange={setReason} maxLength={500} />}
+      {withReason && <TextField label={b.fields.carrierReason} value={reason} onChange={setReason} required={reasonRequired} maxLength={500} />}
     </>
   );
 }
@@ -544,6 +582,7 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
 }) {
   const enums = useEnums();
   const kind = booking.kind ?? '';
+  const units = unitsOf(booking);
   const base = `/v1/bookings/${enc(booking.booking_id ?? '')}`;
   const r = booking.request_in_force ?? booking.request;
   const [request, setRequest] = useState<RequestForm>(() => ({
@@ -557,6 +596,7 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
   const [carrierTime, setCarrierTime] = useState('');
   const [refs, setRefs] = useState<RefForm[]>(() => (isAir(kind) && !booking.mawb_number ? [{ type: 'MAWB_NUMBER', value: '' }] : []));
   const [carrierReason, setCarrierReason] = useState('');
+  const [capacityReason, setCapacityReason] = useState('SCHEDULE_CHANGE');
   const [reason, setReason] = useState('');
   const [target, setTarget] = useState('');
   const others = useQuery({
@@ -566,23 +606,26 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
   });
   const common = { open: true, onOpenChange: (o: boolean) => { if (!o) close(); }, revision, onDone: done, onReload: done };
   if (dialog === null) return null;
-  const answer = (withRefs: boolean, withReason: boolean): Record<string, unknown> | string => {
+  // an answer: its evidence and time, its references (the MAWB number required where the carrier's confirmation of an
+  // air booking states it, L1), the carrier's reason (required on a refusal or a decline, L3)
+  const answer = (withRefs: boolean, withReason: boolean, needMawb = false, reasonRequired = false): Record<string, unknown> | string => {
     if (!evidence) return zhCN.command.required(zhCN.evidenceFile.label);
     const at = localInstant(carrierTime);
     if (at === null) return b.timeWrong;
+    if (reasonRequired && !carrierReason.trim()) return zhCN.command.required(b.fields.carrierReason);
     const references = withRefs ? refs.filter((x) => x.value.trim()).map((x) => ({ type: x.type, value: x.value.trim() })) : [];
-    if (withRefs && isAir(kind) && !booking.mawb_number && !references.some((x) => x.type === 'MAWB_NUMBER')) return zhCN.command.required(b.fields.mawb);
+    if (needMawb && isAir(kind) && !booking.mawb_number && !references.some((x) => x.type === 'MAWB_NUMBER')) return zhCN.command.required(b.fields.mawb);
     return { channel, evidence, ...(at ? { carrier_time: at } : {}), ...(references.length ? { references } : {}), ...(withReason && carrierReason.trim() ? { reason_text: carrierReason.trim() } : {}) };
   };
-  const answerFields = (withRefs: boolean, withReason: boolean) => (
+  const answerFields = (withRefs: boolean, withReason: boolean, reasonRequired = false) => (
     <AnswerFields channel={channel} setChannel={setChannel} onEvidence={setEvidence} refs={refs} setRefs={setRefs} reason={carrierReason} setReason={setCarrierReason}
-      carrierTime={carrierTime} setCarrierTime={setCarrierTime} withRefs={withRefs} withReason={withReason} />
+      carrierTime={carrierTime} setCarrierTime={setCarrierTime} withRefs={withRefs} withReason={withReason} reasonRequired={reasonRequired} />
   );
   const title = b.actions[dialog];
   switch (dialog) {
     case 'request':
       return (
-        <CommandDialog {...common} title={title} path={`${base}/request`} body={() => { const q = requestBody(request, kind); return typeof q === 'string' ? q : (reasonProblem(reason) ?? { request: q, reason: reason.trim() }); }}>
+        <CommandDialog {...common} title={title} path={`${base}/request`} body={() => { const q = requestBody(request, kind, units); return typeof q === 'string' ? q : (reasonProblem(reason) ?? { request: q, reason: reason.trim() }); }}>
           <RequestFields kind={kind} value={request} onChange={setRequest} />
           <ReasonField value={reason} onChange={setReason} />
         </CommandDialog>
@@ -601,9 +644,10 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
     case 'cancellationConfirmed': {
       const path = { acknowledgement: 'acknowledgement', rejection: 'rejection', decline: 'decline', changeRefused: 'change-refused', cancellationConfirmed: 'cancellation-confirmed' }[dialog];
       const withReason = dialog !== 'acknowledgement' && dialog !== 'cancellationConfirmed';
+      const reasonRequired = dialog === 'rejection' || dialog === 'decline';
       return (
-        <CommandDialog {...common} title={title} description={b.notes[dialog]} path={`${base}/${path}`} body={() => { const a = answer(dialog === 'acknowledgement', withReason); return typeof a === 'string' ? a : { answer: a }; }}>
-          {answerFields(dialog === 'acknowledgement', withReason)}
+        <CommandDialog {...common} title={title} description={b.notes[dialog]} path={`${base}/${path}`} body={() => { const a = answer(dialog === 'acknowledgement', withReason, false, reasonRequired); return typeof a === 'string' ? a : { answer: a }; }}>
+          {answerFields(dialog === 'acknowledgement', withReason, reasonRequired)}
         </CommandDialog>
       );
     }
@@ -612,7 +656,7 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
       const path = dialog === 'confirmation' ? 'confirmation' : 'change-confirmed';
       return (
         <CommandDialog {...common} title={title} description={b.notes[dialog]} path={`${base}/${path}`}
-          body={() => { const a = answer(true, false); if (typeof a === 'string') return a; const l = linesBody(lines, kind); return typeof l === 'string' ? l : { answer: a, lines: l }; }}>
+          body={() => { const a = answer(true, false, dialog === 'confirmation'); if (typeof a === 'string') return a; const l = linesBody(lines, kind, units); return typeof l === 'string' ? l : { answer: a, lines: l }; }}>
           {answerFields(true, false)}
           <LinesFields kind={kind} value={lines} onChange={setLines} />
         </CommandDialog>
@@ -622,17 +666,19 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
       // the carrier's change followed in one step: BOOK records it, AIR or SEA and FUL follow it for every house
       return (
         <CommandDialog {...common} revision={undefined} title={title} description={b.notes.carrierChange} path="/v1/operations/follow-booking-change"
-          body={() => { const a = answer(true, true); if (typeof a === 'string') return a; const l = linesBody(lines, kind); if (typeof l === 'string') return l; return reasonProblem(reason) ?? { booking_id: booking.booking_id, answer: a, lines: l, reason: reason.trim() }; }}
+          body={() => { const a = answer(true, true); if (typeof a === 'string') return a; const l = linesBody(lines, kind, units); if (typeof l === 'string') return l; return { booking_id: booking.booking_id, answer: a, lines: l, reason: capacityReason }; }}
           onDone={(ans: Answer<unknown>) => { onOperation(ans.data as ExecutionOperation); close(); }}>
+          {/* BOOK takes a carrier's change for one of four reasons (V2.182's review, M1); the carrier's words go in the answer */}
+          <SelectField label={b.fields.capacityReason} value={capacityReason} onChange={setCapacityReason}
+            options={enums.options('book.capacity_reason').filter((o) => ['SCHEDULE_CHANGE', 'ROLLOVER', 'CARRIER_REDUCED', 'SPLIT'].includes(o.value))} />
           {answerFields(true, true)}
           <LinesFields kind={kind} value={lines} onChange={setLines} />
-          <ReasonField value={reason} onChange={setReason} />
         </CommandDialog>
       );
     case 'changeRequest':
       return (
         <CommandDialog {...common} title={title} description={b.notes.changeRequest} path={`${base}/change-request`}
-          body={() => { if (!evidence) return zhCN.command.required(zhCN.evidenceFile.label); const q = requestBody(request, kind); return typeof q === 'string' ? q : (reasonProblem(reason) ?? { channel, evidence, request: q, reason: reason.trim() }); }}>
+          body={() => { if (!evidence) return zhCN.command.required(zhCN.evidenceFile.label); const q = requestBody(request, kind, units); return typeof q === 'string' ? q : (reasonProblem(reason) ?? { channel, evidence, request: q, reason: reason.trim() }); }}>
           <SelectField label={b.fields.channel} value={channel} onChange={setChannel} options={enums.options('book.channel')} />
           <EvidenceFileField module="BOOK" onChange={setEvidence} />
           <RequestFields kind={kind} value={request} onChange={setRequest} />

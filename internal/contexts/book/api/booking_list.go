@@ -12,6 +12,7 @@ type ListCarrierBookings struct {
 	TenantID        string
 	Status          string
 	Kind            string
+	Mode            string // AIR (AIR_CONSOL) or SEA (the two sea kinds): the menu's 空运订舱 and 海运订舱 (V2.182's review, L6)
 	CarrierPartyID  string
 	LegalEntityID   string
 	ConsolidationID string

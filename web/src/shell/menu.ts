@@ -47,14 +47,14 @@ export const menu: readonly MenuGroup[] = [
   group('orders', [built('quotes', 'rate:Read', '/quotes'), built('orders', 'com:Read', '/orders'), built('shipments', 'ful:Read', '/shipments')]),
   group('air', [
     built('air-consolidations', 'phy:Read', '/consolidations?mode=AIR'),
-    built('air-bookings', 'book:Read', '/bookings?kind=AIR_CONSOL'),
+    built('air-bookings', 'book:Read', '/bookings?mode=AIR'),
     later('hawb-series', 'air:Read', 'V2.183'),
     later('build-up', 'phy:Read', 'V2.184'),
     later('air-dispatch', 'phy:Read', 'V2.184'),
   ]),
   group('sea', [
     built('sea-consolidations', 'phy:Read', '/consolidations?mode=SEA'),
-    built('sea-bookings', 'book:Read', '/bookings?kind=SEA_LCL_CONSOL_EQUIPMENT'),
+    built('sea-bookings', 'book:Read', '/bookings?mode=SEA'),
     later('hbl-series', 'sea:Read', 'V2.183'),
     later('containers', 'sea:Read', 'V2.183'),
     later('stuffing', 'phy:Read', 'V2.184'),

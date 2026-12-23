@@ -61,6 +61,13 @@ async function party(page: Page, id: string, name: string, roles: string[], ids:
   await field(page, '法定名称').fill(name);
   await submit(page, false);
   await expect(page.getByRole('heading', { name })).toBeVisible();
+  if (ids.length === 0) {
+    await page.getByRole('button', { name: '记录证件' }).click();
+    await field(page, '确认没有这种证件').check();
+    await evidence(page, `${id} 没有统一社会信用代码`);
+    await submit(page);
+    await closeDialog(page);
+  }
   for (const [type, country, value] of ids) {
     await page.getByRole('button', { name: '记录证件' }).click();
     await field(page, '证件种类').selectOption(type);
@@ -100,6 +107,7 @@ test('the ground through the earlier pages: a customer, an airline, a quote, an 
   await closeDialog(a1);
   await party(a1, 'P-ACME', '艾克美贸易有限公司', ['CUSTOMER'], [['CN_USCC', 'CN', '91310000MA1ACME016']]);
   await party(a1, 'P-MU', '中国东方航空', ['CARRIER'], [['IATA_AIRLINE', 'ZZ', 'MU'], ['IATA_AWB_PREFIX', 'ZZ', '781']]);
+  await party(a1, 'P-COSCO', '中远海运集装箱运输', ['CARRIER'], []);
   // a rate card and a quote (V2.181)
   const o1 = await as(browser, 'ops-1', 'ops');
   await o1.getByLabel('当前法人').selectOption('LE-SH');
@@ -255,17 +263,45 @@ test('a booking: drafted from the workbench, sent with the mail, confirmed with 
   await axe(o1, 'booking capacity');
   // the carrier moves it to the next day's flight: followed in one step (BOOK, then AIR or SEA, then FUL for each house)
   await o1.getByRole('button', { name: '承运人变更' }).click();
+  await field(o1, '变更的原因').selectOption('SCHEDULE_CHANGE');
   await attachMail(o1, 'change-BK-1');
+  await field(o1, '承运人说的原因').fill('航司换到第二天的航班');
   await field(o1, '航班').fill('MU221');
   await field(o1, '开航时间').fill(`${day(5)}T10:00`);
-  await field(o1, '原因').fill('航司换到第二天的航班');
   await submit(o1, false);
-  await expect(o1.getByRole('region', { name: /一步操作：跟订舱变更/ })).toBeVisible();
+  // every step done, the new flight in force (the review's M1: a STOPPED record shows the same region)
+  await expect(o1.getByRole('region', { name: /一步操作：跟订舱变更/ }).getByRole('status')).toContainText('已完成：每一步都做了');
+  await expect(o1.getByText(/MU221/).first()).toBeVisible();
   await axe(o1, 'booking change followed');
+  // a sea booking of equipment only, from a sea consolidation (the review's M2)
+  await o1.goto('/consolidations');
+  await o1.getByRole('button', { name: '新建集拼' }).click();
+  await field(o1, '集拼号').fill('C-S');
+  await field(o1, '运输方式').selectOption('SEA');
+  await field(o1, '法人').selectOption('LE-SH'); // this sign-in has chosen none in the title bar
+  await field(o1, '起运地').fill('CNSHA');
+  await field(o1, '目的地').fill('DEHAM');
+  await field(o1, '计划出发').fill(`${day(10)}T18:00`);
+  await field(o1, '截单时间').fill(`${day(8)}T12:00`);
+  await submit(o1, false);
+  await expect(o1.getByRole('heading', { name: 'C-S' })).toBeVisible();
+  await o1.goto('/consolidations/C-S?tab=bookings');
+  await o1.getByRole('button', { name: '新建订舱' }).click();
+  await field(o1, '订舱号').fill('BK-S');
+  await field(o1, '承运人').selectOption('P-COSCO');
+  await field(o1, '装货港').fill('CNSHA');
+  await field(o1, '卸货港').fill('DEHAM');
+  await field(o1, '船名').fill('COSCO SHIPPING ARIES');
+  await field(o1, '航次').fill('041W');
+  await field(o1, '出发日期').fill(day(10));
+  await expect(field(o1, '件数')).toHaveCount(0); // an equipment booking takes the equipment only
+  await field(o1, '箱').fill('45G1 x1');
+  await submit(o1, false);
+  await expect(o1.getByRole('heading', { name: 'BK-S' })).toBeVisible();
   await o1.goto('/bookings');
   await expect(o1.getByRole('link', { name: 'BK-1', exact: true })).toBeVisible();
   await axe(o1, 'bookings');
-  console.log('walk: BK-1 drafted from C-1, sent and confirmed (MAWB 781-12345675) with the carrier’s mail uploaded; the change to MU221 followed in one step');
+  console.log('walk: BK-1 drafted from C-1, sent and confirmed (MAWB 781-12345675) with the carrier’s mail uploaded; the schedule change to MU221 followed in one step (DONE); BK-S, a sea equipment booking, drafted from C-S');
 });
 
 test('houses: one changed to another consolidation in one step, one detached and recorded in FUL; the consolidation amended', async ({ browser }) => {

@@ -70,6 +70,12 @@ export function consolidationsParams(s: ConsolidationsSearch, entity: string): R
 
 const PAGE = 50;
 
+/** The consolidation list's CSV: the header in the order of the cells (V2.182's review, M7). */
+export const consolidationsCSVHeader = [c.cols.id, c.cols.kind, c.cols.mode, c.cols.route, c.cols.departure, c.cols.cutOff, c.cols.houses, c.cols.legalEntity];
+export function consolidationsCSVCells(r: Summary): unknown[] {
+  return [r.consolidation_id, r.kind, r.mode, `${place(r.origin, r.origin_iata)} → ${place(r.destination, r.destination_iata)}`, r.planned_departure, r.house_cut_off, r.live_houses, r.operating_legal_entity_id];
+}
+
 // PHY pages its list by planned departure, then id: the next page starts at the last row's departure, after its id
 function useConsolidations(params: Record<string, string>) {
   const q = useInfiniteQuery({
@@ -134,7 +140,7 @@ export function ConsolidationsPage() {
       )}>
       <p className="mb-2 text-[13px] text-idpxyz-textMuted">{c.listNote}</p>
       <DataTable caption={c.title} columns={columns} rows={list.rows} rowKey={(r) => r.consolidation_id ?? ''} more={list.more} widthsKey="consolidations"
-        csv={{ name: `${c.title}.csv`, header: Object.values(c.cols).slice(0, 7), cells: (r) => [r.consolidation_id, r.kind, `${place(r.origin, r.origin_iata)} → ${place(r.destination, r.destination_iata)}`, r.planned_departure, r.house_cut_off, r.live_houses, r.operating_legal_entity_id] }} />
+        csv={{ name: `${c.title}.csv`, header: consolidationsCSVHeader, cells: consolidationsCSVCells }} />
       {creating && <NewConsolidationDialog onClose={() => setCreating(false)} />}
     </ListLayout>
   );
@@ -260,7 +266,7 @@ export function ConsolidationPage() {
           [c.cols.departure, <DateTime key="d" at={v.planned_departure} kind="planned" />],
           [c.cols.cutOff, <DateTime key="k" at={v.house_cut_off} />],
           [c.cols.legalEntity, x.operating_legal_entity_id],
-          [c.cols.houses, String((x.members ?? []).length)],
+          [c.cols.houses, <Link key="h" to="/consolidations/$id" params={{ id }} search={{ tab: 'houses' } as Record<string, unknown>} className="text-idpxyz-accent underline">{String((x.members ?? []).length)}</Link>],
         ]} />
       </Section>
       {benchState((wb) => (
@@ -269,7 +275,7 @@ export function ConsolidationPage() {
             <Facts rows={[
               [c.cap.booked, c.cap.figures(wb.capacity?.booked_pieces ?? 0, qtyLabel(wb.capacity?.booked_gross_weight))],
               [c.cap.planned, c.cap.figures(wb.capacity?.planned_pieces ?? 0, qtyLabel(wb.capacity?.planned_gross_weight))],
-              [c.cap.short, c.cap.figures(wb.capacity?.short_pieces ?? 0, qtyLabel(wb.capacity?.short_gross_weight))],
+              [c.cap.short, <Link key="s" to="/consolidations/$id" params={{ id }} search={{ tab: 'bookings' } as Record<string, unknown>} className="text-idpxyz-accent underline">{c.cap.figures(wb.capacity?.short_pieces ?? 0, qtyLabel(wb.capacity?.short_gross_weight))}</Link>],
             ]} />
           </Section>
           <Section title={c.toDos}>
@@ -289,7 +295,7 @@ export function ConsolidationPage() {
       content: () => (
         <>
           {operation && <OperationResult operation={operation} onClose={() => setOperation(null)} />}
-          <Section title={c.tabs.houses} actions={action(c.actions.attach, 'phy:AttachHouse', 'attach', state === 'OPEN')}>
+          <Section title={c.tabs.houses} actions={allowed('ful:RecordConsolAttachment') ? action(c.actions.attach, 'phy:AttachHouse', 'attach', state === 'OPEN') : null}>
             <HousesTable members={x.members ?? []} houses={w?.houses ?? []} live={live} open={state === 'OPEN'} onDialog={setDialog} />
           </Section>
         </>
@@ -299,7 +305,7 @@ export function ConsolidationPage() {
       id: 'bookings', label: c.tabs.bookings,
       content: () => (
         <Section title={c.tabs.bookings} actions={action(c.actions.newBooking, 'book:DraftCarrierBooking', 'newBooking', live)}>
-          <ConsolidationBookings id={id} />
+          <ConsolidationBookings id={id} capacity={w?.bookings ?? []} />
           {benchState((wb) => <UldCounts wb={wb} />)}
         </Section>
       ),
@@ -371,7 +377,7 @@ export function ConsolidationPage() {
   ];
   return (
     <>
-      <DetailPage back={{ to: '/consolidations', label: c.title }} title={x.consolidation_id ?? id}
+      <DetailPage key={search.tab ?? ''} back={{ to: '/consolidations', label: c.title }} title={x.consolidation_id ?? id}
         subtitle={`${enums.name('phy.consolidation.kind', x.kind)} · ${place(v.origin, v.origin_iata)} → ${place(v.destination, v.destination_iata)}`}
         status={<Tag tone={stateTone(state)}>{enums.name('phy.consolidation.state', state)}</Tag>}
         actions={[
@@ -409,7 +415,7 @@ function UldCounts({ wb }: { wb: Workbench }) {
   );
 }
 
-function ConsolidationBookings({ id }: { id: string }) {
+function ConsolidationBookings({ id, capacity }: { id: string; capacity: Workbench['bookings'] }) {
   const enums = useEnums();
   const q = useQuery({
     queryKey: ['carrier-bookings', { consolidation_id: id }],
@@ -424,12 +430,16 @@ function ConsolidationBookings({ id }: { id: string }) {
         { id: 'status', header: c.bkCols.status, accessorFn: (b) => enums.name('book.status', b.status), cell: (r) => <Tag tone={bookingTone(r.row.original.status)}>{enums.name('book.status', r.row.original.status)}</Tag> },
         { id: 'carrier', header: c.bkCols.carrier, accessorFn: (b) => b.carrier_party_id ?? '' },
         { id: 'mawb', header: c.bkCols.mawb, accessorFn: (b) => b.mawb_number ?? '' },
+        // the confirmed capacity's lines, each its own: they are not added up (criterion 7)
+        { id: 'capacity', header: c.bkCols.capacity, enableSorting: false, accessorFn: () => '',
+          cell: (r) => (capacity ?? []).find((wb) => wb.booking_id === r.row.original.booking_id)?.lines?.map((l) => c.bkCols.line(l.line ?? 0, l.pieces ?? 0, qtyLabel(l.gross_weight))).join(zhCN.sep) || <Unset /> },
       ]} />
   );
 }
 
 function HousesTable({ members, houses, live, open, onDialog }: { members: Member[]; houses: WorkbenchHouse[]; live: boolean; open: boolean; onDialog: (d: ConsolDialog) => void }) {
   const allowed = useCan();
+  const enums = useEnums();
   const byShipment = new Map(houses.map((h) => [h.shipment_id ?? '', h]));
   const columns = useMemo<Column<Member>[]>(
     () => [
@@ -439,6 +449,7 @@ function HousesTable({ members, houses, live, open, onDialog }: { members: Membe
       { id: 'volume', header: c.hsCols.volume, enableSorting: false, accessorFn: () => '', cell: (r) => <QtyView q={r.row.original.volume} /> },
       { id: 'plan', header: c.hsCols.plan, accessorFn: (m) => m.plan_version ?? 0, sortFn: 'basic' },
       { id: 'loaded', header: c.hsCols.loaded, enableSorting: false, accessorFn: () => '', cell: (r) => String(byShipment.get(r.row.original.shipment_id ?? '')?.loaded_packs ?? '') },
+      { id: 'stage', header: c.hsCols.stage, enableSorting: false, accessorFn: () => '', cell: (r) => { const st = byShipment.get(r.row.original.shipment_id ?? '')?.execution_status; return st ? enums.name('ful.execution.status', st) : <Unset />; } },
       { id: 'bills', header: c.hsCols.bills, enableSorting: false, accessorFn: () => '', cell: (r) => (byShipment.get(r.row.original.shipment_id ?? '')?.house_bills ?? []).map((b) => b.number).join(zhCN.sep) || <Unset /> },
       { id: 'attached', header: c.hsCols.attached, accessorFn: (m) => m.attached_at ?? '', cell: (r) => <DateTime at={r.row.original.attached_at} /> },
       {
@@ -447,8 +458,9 @@ function HousesTable({ members, houses, live, open, onDialog }: { members: Membe
           const m = r.row.original;
           return (
             <div className="flex flex-wrap gap-1">
-              {live && allowed('phy:DetachHouse') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ detach: m })}>{c.actions.detach}</Button>}
-              {live && allowed('phy:TransferHouse') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ transfer: m })}>{c.actions.transfer}</Button>}
+              {/* both halves or neither: PHY's and FUL's permission (V2.182's review, M8) */}
+              {live && allowed('phy:DetachHouse') && allowed('ful:RecordConsolDetachment') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ detach: m })}>{c.actions.detach}</Button>}
+              {live && allowed('phy:TransferHouse') && allowed('ful:RecordConsolAttachment') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ transfer: m })}>{c.actions.transfer}</Button>}
               {open && allowed('phy:RefreshHouseIntent') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ refresh: m })}>{c.actions.refresh}</Button>}
               {live && allowed('phy:EndMembershipForCancelledShipment') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ endCancelled: m })}>{c.actions.endCancelled}</Button>}
             </div>
@@ -456,7 +468,7 @@ function HousesTable({ members, houses, live, open, onDialog }: { members: Membe
         },
       },
     ],
-    [houses, live, open], // eslint-disable-line react-hooks/exhaustive-deps
+    [houses, live, open, enums.ready], // eslint-disable-line react-hooks/exhaustive-deps
   );
   return <DataTable caption={c.tabs.houses} columns={columns} rows={members} rowKey={(m) => m.shipment_id ?? ''} widthsKey="consolidation-houses" />;
 }
@@ -499,7 +511,8 @@ function ConsolCommands({ consol, revision, dialog, setDialog, close, done, onOp
       }
       // the consolidation's own houses are not offered again
       const members = new Set((consol.members ?? []).map((m) => m.shipment_id));
-      return ((await getJSON<{ items?: ShipmentSummary[] }>(`/v1/shipments?${qs}`, signal)).data.items ?? []).filter((x) => !members.has(x.shipment_id));
+      // and only those whose latest plan is confirmed, in the consolidation's mode (V2.182's review, L4)
+      return ((await getJSON<{ items?: ShipmentSummary[] }>(`/v1/shipments?${qs}`, signal)).data.items ?? []).filter((x) => !members.has(x.shipment_id) && x.confirmed && x.transport_mode === mode);
     },
     enabled: dialog === 'attach',
   });
@@ -521,6 +534,9 @@ function ConsolCommands({ consol, revision, dialog, setDialog, close, done, onOp
     </>
   );
   const membershipBody = () => (membershipReason === 'OTHER' && !reasonText.trim() ? zhCN.command.required(c.fields.reasonText) : { reason: membershipReason, reason_text: reasonText.trim() });
+  // a house's membership revision as the consolidation now stands: after 重新读取 the next send takes the new one
+  // (V2.182's review, M5)
+  const membershipOf = (m: Member) => (consol.members ?? []).find((x) => x.shipment_id === m.shipment_id)?.membership_revision ?? m.membership_revision;
   if (dialog === 'amend')
     return (
       <CommandDialog {...common} title={c.actions.amend} path={`${base}/amend`}
@@ -585,7 +601,7 @@ function ConsolCommands({ consol, revision, dialog, setDialog, close, done, onOp
     const m = dialog.detach;
     return (
       <CommandDialog {...common} revision={undefined} title={`${c.actions.detach} ${m.shipment_id}`} description={c.notes.detach} path={`${base}/houses/${enc(m.shipment_id ?? '')}/detach`}
-        body={() => { const b = membershipBody(); return typeof b === 'string' ? b : { expected_membership_revision: m.membership_revision, ...b }; }}
+        body={() => { const b = membershipBody(); return typeof b === 'string' ? b : { expected_membership_revision: membershipOf(m), ...b }; }}
         onDone={() => { done(); setDialog({ recordDetach: m.shipment_id ?? '' }); }}>
         {membershipFields}
       </CommandDialog>
@@ -597,7 +613,7 @@ function ConsolCommands({ consol, revision, dialog, setDialog, close, done, onOp
     const what = 'refresh' in dialog ? 'refresh' : 'endCancelled';
     return (
       <CommandDialog {...common} revision={undefined} title={`${c.actions[what]} ${m.shipment_id}`} path={`${base}/houses/${enc(m.shipment_id ?? '')}/${what === 'refresh' ? 'refresh' : 'end-cancelled'}`}
-        body={() => ({ expected_membership_revision: m.membership_revision })}>
+        body={() => ({ expected_membership_revision: membershipOf(m) })}>
         <p>{c.notes[what]}</p>
       </CommandDialog>
     );

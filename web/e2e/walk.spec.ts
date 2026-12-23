@@ -150,7 +150,8 @@ test('the keyboard alone: sign in, the command palette, 去处理', async ({ pag
   }
   expect(found, 'a 去处理 button is reachable by Tab').toBe(true);
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('heading', { name: /原始数据/ })).toBeVisible();
+  // a to-do opens its screen when it is built (since V2.182 a booking's), else the read-only view of its GET
+  await expect(page).toHaveURL(/\/(raw|bookings|consolidations)[/?]/);
   await page.keyboard.press('Control+k');
   await page.keyboard.type('我的待办');
   await page.keyboard.press('Enter');
@@ -176,7 +177,7 @@ test('after a 401 in the tab, the next person sees nothing of the first one (十
   await signIn(page, OPS, 'ops-1', 'ops');
   const table = page.getByRole('table', { name: '我的待办' });
   await table.getByRole('button', { name: /^去处理：GET \/v1\/bookings\// }).first().click();
-  await expect(page.getByRole('heading', { name: /原始数据 · 订舱/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '舱位' })).toBeVisible(); // the booking's page (V2.182)
   await page.getByRole('tab', { name: /我的待办/ }).or(page.getByText('我的待办', { exact: true }).first()).first().click();
   await page.getByTitle('显示或隐藏底部面板').click();
   await expect(page.getByRole('region', { name: /接口请求/ })).toContainText('/v1/bookings');

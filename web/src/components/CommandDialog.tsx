@@ -26,6 +26,9 @@ const c = zhCN.command;
 /** The codes of a stale revision: re-read and send again. COM's order policy names its own (V2.181's review, L4). */
 const changedMeanwhile = new Set(['VERSION_CONFLICT', 'COM_POLICY_CHANGED']);
 
+/** The 409s that ask for the same request again (a one-step operation's id is its key). */
+const resendCodes = new Set(['ONE_STEP_RUNNING', 'ONE_STEP_BUSY', 'ONE_STEP_OUTCOME_UNKNOWN']);
+
 type State =
   | { kind: 'editing' }
   | { kind: 'sending' }
@@ -98,7 +101,9 @@ export function CommandDialog(props: CommandDialogProps) {
       props.onDone?.(answer);
     } catch (err) {
       const problem: Problem = err instanceof ApiError ? err.problem : { status: 0, code: 'RESULT_UNKNOWN' };
-      if (problem.code === 'RESULT_UNKNOWN' || problem.code === 'COMMIT_UNCERTAIN') {
+      // a one-step operation running, busy or with a step's outcome unknown: the server asks for the same request again,
+      // its key the operation's id, so the very command is kept to resend (V2.182's review, M9)
+      if (problem.code === 'RESULT_UNKNOWN' || problem.code === 'COMMIT_UNCERTAIN' || resendCodes.has(problem.code)) {
         unresolved.set(key, prepared);
         setState({ kind: 'unknown', prepared, problem });
         return;
@@ -172,7 +177,7 @@ export function CommandDialog(props: CommandDialogProps) {
             )}
             {state.kind === 'unknown' && (
               <div role="alert" className="text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2 flex flex-col gap-1">
-                <span>{c.unknown}</span>
+                <span>{resendCodes.has(state.problem.code) ? messageOf(state.problem).text : c.unknown}</span>
                 <details className="text-[13px]" open>
                   <summary className="cursor-pointer select-none">{c.keptBody}</summary>
                   <pre className="whitespace-pre-wrap break-all font-mono text-[13px]">{JSON.stringify(JSON.parse(state.prepared.body), null, 2)}</pre>
@@ -188,8 +193,10 @@ export function CommandDialog(props: CommandDialogProps) {
           {state.kind === 'conflict' && props.onReload && (
             <Button variant="outline" className="text-[14px]" disabled={reloading} onClick={() => {
               props.onReload?.();
-              if (typeof props.revision === 'function') {
-                setState({ kind: 'editing' }); // the next send reads the revision afresh
+              // a function revision is read afresh at the next send; a command without one (a house command whose
+              // membership revision the body reads from the page) has nothing to wait for (V2.182's review, M5)
+              if (typeof props.revision === 'function' || props.revision === undefined) {
+                setState({ kind: 'editing' });
                 setNote(c.reloaded);
               } else setReloading(true);
             }}>{c.reload}</Button>
