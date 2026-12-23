@@ -52,6 +52,7 @@ type options struct {
 	walkStage7                     string
 	walkStage8                     string
 	walkStage9                     string
+	walkStage10                    string
 }
 
 func parse(args []string) (options, error) {
@@ -76,6 +77,7 @@ func parse(args []string) (options, error) {
 	fs.StringVar(&o.walkStage5, "walk-stage5", "", "walk the owner's stage 5 scenarios through the cargo-api at this URL, each in the tenant -tenant-<scenario>, and exit")
 	fs.StringVar(&o.walkStage6, "walk-stage6", "", "walk stage 6 (the milestones) through the cargo-api at this URL, each walk in the tenant -tenant-<walk>, and exit")
 	fs.StringVar(&o.walkStage7, "walk-stage7", "", "walk stage 7 (customs) through the cargo-api at this URL, each walk in the tenant -tenant-<walk>, and exit")
+	fs.StringVar(&o.walkStage10, "walk-stage10", "", "walk stage 10 (a person's request from its opening to the copy, a carrier's booking replies through the inbound connection) through the cargo-api at this URL, each walk in the tenant -tenant-<walk>, and exit")
 	fs.StringVar(&o.walkStage9, "walk-stage9", "", "walk stage 9 (a carrier's events through the inbound connection to the timeline, who may read what) through the cargo-api at this URL, each walk in the tenant -tenant-<walk>, which a worker serves, and exit")
 	fs.StringVar(&o.walkStage8, "walk-stage8", "", "walk stage 8 (charges settled, postings, the ERP and e-invoices) through the cargo-api at this URL, each walk in the tenant -tenant-<walk>, which a worker serves, and exit")
 	if err := fs.Parse(args); err != nil {
@@ -105,7 +107,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	if err != nil {
 		return err
 	}
-	walking := o.walkStage4 != "" || o.walkStage5 != "" || o.walkStage6 != "" || o.walkStage7 != "" || o.walkStage8 != "" || o.walkStage9 != ""
+	walking := o.walkStage4 != "" || o.walkStage5 != "" || o.walkStage6 != "" || o.walkStage7 != "" || o.walkStage8 != "" || o.walkStage9 != "" || o.walkStage10 != ""
 	var key []byte
 	if o.devTokens || o.mint || walking { // development tokens: never in production (验收标准_阶段9 二 4)
 		if key, err = tokenKey(getenv); err != nil {
@@ -142,7 +144,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	for _, stage := range []struct {
 		flag, base string
 		walks      []bootstrap.Stage4Walk
-	}{{"stage 4", o.walkStage4, bootstrap.Stage4}, {"stage 5", o.walkStage5, bootstrap.Stage5}, {"stage 6", o.walkStage6, bootstrap.Stage6}, {"stage 7", o.walkStage7, bootstrap.Stage7}, {"stage 8", o.walkStage8, bootstrap.Stage8}, {"stage 9", o.walkStage9, bootstrap.Stage9}} {
+	}{{"stage 4", o.walkStage4, bootstrap.Stage4}, {"stage 5", o.walkStage5, bootstrap.Stage5}, {"stage 6", o.walkStage6, bootstrap.Stage6}, {"stage 7", o.walkStage7, bootstrap.Stage7}, {"stage 8", o.walkStage8, bootstrap.Stage8}, {"stage 9", o.walkStage9, bootstrap.Stage9}, {"stage 10", o.walkStage10, bootstrap.Stage10}} {
 		if stage.base == "" {
 			continue
 		}

@@ -1,11 +1,11 @@
-# Carriers' inbound messages (V2.170)
+# Carriers' inbound messages (V2.170, V2.174)
 
-Scope: `验收标准_阶段9_试点前.md` 五 and 五之二. A carrier, or the integration layer in front of it, sends its track-and-trace events to Cargo; Cargo turns each into the command a person would otherwise enter by hand.
+Scope: `验收标准_阶段9_试点前.md` 五 and 五之二; `验收标准_阶段10_收尾余项.md` 四 1 for the booking replies. A carrier, or the integration layer in front of it, sends its track-and-trace events and its booking replies to Cargo; Cargo turns each into the command a person would otherwise enter by hand.
 
 ## Connections
 
 A connection is one carrier and one format. The tenant's administrator opens it; the permission `org:ManageInboundConnections` is granted by name only.
-- **Open:** `POST /v1/inbound-connections` with `name`, `format` (`DCSA_TNT` or `AIR_STATUS`), `carrier_party_id` (the carrier's ORG party: the issuer of its master bills) and `occurred_at`; an `Idempotency-Key` is required.
+- **Open:** `POST /v1/inbound-connections` with `name`, `format` (`DCSA_TNT`, `AIR_STATUS` or `DCSA_BOOKING`), `carrier_party_id` (the carrier's ORG party: the issuer of its master bills) and `occurred_at`; an `Idempotency-Key` is required.
   - The answer carries `connection_id` and `key`: 32 bytes in base64. The key is shown this once. The same command sent again answers the connection without its key; a key lost is replaced.
 - **Stop and start:** `POST /v1/inbound-connections/{connection_id}/stop` and `/start`, with `If-Match` the connection's revision. A stopped connection's messages are refused.
 - **Replace the key:** `POST /v1/inbound-connections/{connection_id}/rotate-key`. The old key is refused at once; the new one is shown this once, in this answer only.
@@ -60,10 +60,47 @@ Other events are recorded only: empty containers' gate events, gate events elsew
 - The master's air movement must be the connection's airline (`carrier_party_id`).
 - Cargo reads neither Cargo-XML (XFSU) nor Cargo-IMP. The airline's channel, or the integration layer, turns them into this JSON.
 
+**`DCSA_BOOKING`** (V2.174) is a DCSA Booking 2.0 notification: a CloudEvent with the notification in `data`, or the notification alone; one or an array (at most 200).
+
+The field names Cargo reads are DCSA Booking 2.0's as Cargo knows them. They could not be checked against the published definition when this was written, so check them against the carrier's real messages before the pilot (external confirmations list):
+- the notification: `bookingStatus`, `carrierBookingRequestReference`, `carrierBookingReference`, `reason` and `feedbacks` (`code`, `message`);
+- the booking: `references` (`type`, `value`) and `confirmedEquipments` (`ISOEquipmentCode`, `units`);
+- `transportPlan`: `transportPlanStageSequenceNumber`, `modeOfTransport`, `loadLocation.UNLocationCode`, `dischargeLocation.UNLocationCode`, `plannedDepartureDate`, `plannedArrivalDate`, `vesselName`, `vesselIMONumber` and `carrierExportVoyageNumber`;
+- `shipmentCutOffTimes` (`cutOffDateTimeCode`, `cutOffDateTime`).
+
+**Which booking.** Only a booking of the connection's carrier is answered. Cargo looks for it:
+1. by the carrier's booking number, which the booking holds since its confirmation;
+2. by the carrier's request reference, which it holds since the acknowledgement;
+3. by Cargo's booking id given as the forwarder's reference (`references` of type `FF`). Give the booking id as the forwarder's reference when you send the request.
+
+**What it does**, with the message kept as BOOK's evidence of the answer (channel `CARRIER_PORTAL`):
+- **`RECEIVED`:** the acknowledgement, with the request reference.
+- **`REJECTED`:** the rejection, with the carrier's reason and feedbacks.
+- **`DECLINED`:** the carrier's decline of a confirmed booking, with its reason.
+- **`CONFIRMED`** is recorded only when it lines up with the request:
+  - a container booking (`SEA_LCL_CONSOL_EQUIPMENT`) not confirmed yet;
+  - a booking number;
+  - the equipment confirmed exactly as asked;
+  - the vessel legs (stages by `VESSEL`), each with its departure, and its arrival if given, as a date and time with its offset;
+  - every cut-off one BOOK knows (`DCO` documents, `VCO` VGM, `FCO` full container, `EFC` receiving commences), at a whole-hour offset. The offset is kept as the zone `Etc/GMT∓N`.
+  - BOOK then checks the legs against the request's ports, as for a confirmation entered by hand.
+  - Anything else waits as a to-do that says what the carrier confirmed, to be recorded by hand (`POST /v1/bookings/{booking_id}/confirmation`).
+- **The request's vessel, voyage and date:** a first `CONFIRMED` waits when a leg's vessel, voyage or departure date is not what the request named for that leg. Legs are matched by their order.
+  - The date is taken at the offset the carrier states; it is the port's date when the carrier states the port's local time.
+  - A carrier that states its times in UTC (`Z`) is compared on the UTC date.
+- **Already done:** a reply the booking has had already (for example a second `RECEIVED`) is recorded only.
+- **A confirmation of a booking that holds capacity** is recorded only when it matches the capacity in force: the booking number, the equipment, and each leg's vessel, voyage, departure, arrival and cut-offs.
+  - Otherwise it waits, to be recorded by hand as the carrier's change (`POST /v1/bookings/{booking_id}/carrier-change`). On a booking whose change was asked for, it waits as most likely that change's confirmation (`/change-confirmed`).
+  - A change of port alone, with the same arrival, is not seen: BOOK keeps ports in its edition's codes, which may be another alias of the carrier's.
+- **A confirmation of a rejected, declined or cancelled booking** waits: a booking the carrier takes back is booked again.
+- **`PENDING_UPDATE`, `PENDING_AMENDMENT`:** the carrier asks for more; they wait as a to-do with its feedbacks.
+- **`CANCELLED`:** waits, to be recorded by hand as the cancellation's confirmation or the carrier's decline.
+- **`UPDATE_RECEIVED`, `COMPLETED`:** recorded only.
+
 ## What waits
 
 An event whose object Cargo does not find, which a context refuses, or which cannot be read waits as an inbound to-do: on the to-do list (module `PLATFORM`) of whoever reads EVT, with why.
-- **Read:** `GET /v1/inbound-messages?status=TO_DO` and `GET /v1/inbound-messages/{connection_id}/{message_id}` (`evt:Read`). Each event is shown with its outcome (`APPLIED` with its target, `RECORDED` or `TO_DO` with the reason). The raw message is an evidence file (`storage_id`) of SEA or AIR.
+- **Read:** `GET /v1/inbound-messages?status=TO_DO` and `GET /v1/inbound-messages/{connection_id}/{message_id}` (`evt:Read`). Each event is shown with its outcome (`APPLIED` with its target, `RECORDED` or `TO_DO` with the reason). The raw message is an evidence file (`storage_id`) of SEA, AIR or BOOK.
 - **Replay:** `POST .../replay` converts again the events still waiting, once their cause is put right; for example, SEA has the container's visit now. The message names who replayed it last.
 - **Dismiss:** `POST .../dismiss` with a `reason` closes the message (`evt:ResolveInboundMessages`).
 - Manual entry stays as it was.

@@ -1,0 +1,147 @@
+package bootstrap
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// Stage10 are the walks of stage 10 (V2.174; 验收标准_阶段10_收尾余项.md 四 3): a person's request from its opening to the
+// copy and the close, through the API, with who may handle it; and a carrier's booking replies through the inbound
+// connection to BOOK, with what waits on the to-do list. The ERP and the e-invoice provider over HTTP are walked in the
+// test of stage 8's charges with a provider in the process (adapters_http_integration_test.go); they need a provider,
+// which the trial has not.
+var Stage10 = []Stage4Walk{
+	{"personal-data", (*Walk).personalData},
+	{"booking-reply", (*Walk).bookingReply},
+}
+
+// orgOf writes the forwarder's company and parties with their roles, without the address books (the stage 10 walks).
+func (w *Walk) orgOf(parties map[string]string) {
+	admin := w.as("ada", "admin")
+	w.post(admin, "/v1/legal-entities", "", M{"legal_entity_id": "LE", "registered_name": "上海货代有限公司", "jurisdiction": "CN", "evidence_ref": "licence", "occurred_at": w.hours(0)})
+	w.post(admin, "/v1/legal-entities/LE/verify", `"1"`, M{"occurred_at": w.hours(0)})
+	for _, id := range sortedKeys(parties) {
+		w.post(admin, "/v1/parties", "", M{"party_id": id, "legal_name": "Party " + id, "country_code": "CN", "occurred_at": w.hours(0)})
+		w.post(admin, "/v1/parties/"+id+"/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": w.hours(0)})
+		w.post(admin, "/v1/parties/"+id+"/roles", `"2"`, M{"legal_entity_id": "LE", "role_code": parties[id], "valid_from": w.At.Add(-time.Hour).Format(time.RFC3339),
+			"evidence_ref": "contract", "occurred_at": w.hours(0)})
+	}
+}
+
+// personalData: a person asks what the forwarder keeps of them (二 1, 五之一): the privacy staff open the request by
+// the e-mail they give, the copy reads the version found of the hit confirmed, a note and the close; the operations
+// staff may do none of it.
+func (w *Walk) personalData() {
+	w.orgOf(map[string]string{"shipper-pd": "SHIPPER"})
+	ops, privacy := w.as("otto", "ops"), w.as("pia", "privacy")
+
+	w.say("发货人的单证联系人：先是 Test Person A，后来换成了另一个人")
+	w.post(ops, "/v1/parties/shipper-pd/contacts", `"0"`, M{"contact_id": "S-DOCS", "contact": M{"purposes": []string{"DOCUMENTS"}, "name": "Test Person A",
+		"email": "docs-a@example.test"}, "default_for": []string{"DOCUMENTS"}})
+	w.post(ops, "/v1/parties/shipper-pd/contacts/S-DOCS/change", `"1"`, M{"contact": M{"purposes": []string{"DOCUMENTS"}, "name": "Test Person C",
+		"email": "docs-c@example.test"}, "reason": "Person A left"})
+
+	w.say("Person A 来问我们存了他什么：隐私岗按他给的邮件开请求；操作员不能开")
+	open := M{"kind": "ACCESS", "requester_reference": "TICKET-" + w.Tenant, "email": "Docs-A@Example.test", "occurred_at": w.hours(1)}
+	w.refused("an operator opens a personal data request", ops, "/v1/personal-data-requests", "", open, http.StatusForbidden)
+	r := w.post(privacy, "/v1/personal-data-requests", "", open)
+	id, _ := r["request_id"].(string)
+	hits := items(r, "hits")
+	w.check("十 二 1：按邮件在组织联系人里找到他（第 1 版），请求里只有位置，没有邮件本身", id != "" && len(hits) == 1 && dig(hits[0], "context") == "ORG" &&
+		fmt.Sprint(dig(hits[0], "versions")) == "[1]" && !strings.Contains(fmt.Sprint(r), "docs-a@"),
+		"%v", r)
+
+	w.say("隐私岗确认第 1 处是他本人，出副本：读的是查到的第 1 版，不是现在的联系人")
+	copied := w.post(privacy, "/v1/personal-data-requests/"+id+"/copy", "", M{"hits": []int{1}, "occurred_at": w.hours(2)})
+	versions := items(items(copied, "items")[0], "versions")
+	w.check("十 五之一 修正一：副本是 Test Person A 的第 1 版，没有后来那个人", len(versions) == 1 && dig(versions[0], "values", "name") == "Test Person A" &&
+		dig(versions[0], "values", "email") == "docs-a@example.test" && !strings.Contains(fmt.Sprint(copied), "Test Person C"), "%v", copied)
+	reads := w.get(privacy, "/v1/parties/shipper-pd/contact-access?read_by=pia&since="+url.QueryEscape(w.At.Add(-time.Hour).Format(time.RFC3339))+
+		"&until="+url.QueryEscape(time.Now().Add(time.Hour).Format(time.RFC3339))+"&limit=10")
+	w.check("十 二 1：副本的读取记在组织的读取记录里，用途是本人请求", len(items(reads, "items")) == 1 && dig(items(reads, "items")[0], "purpose") == "DATA_SUBJECT_REQUEST",
+		"%v", reads)
+
+	w.say("记一笔做了什么，然后关单")
+	w.post(privacy, "/v1/personal-data-requests/"+id+"/notes", "", M{"note": "the copy sent to the requester by registered mail", "occurred_at": w.hours(3)})
+	closed := w.post(privacy, "/v1/personal-data-requests/"+id+"/close", "", M{"outcome": "answered with a copy", "occurred_at": w.hours(3)})
+	w.check("十 二 1：请求关了，留着开单、副本、备注、关单四笔", dig(closed, "status") == "CLOSED" && len(items(closed, "events")) == 4, "%v", dig(closed, "status"))
+	w.check("十 二 1：操作员读不到请求", w.status(ops, "/v1/personal-data-requests/"+id) == http.StatusForbidden, "")
+	w.check("十 五之一 L4：隐私岗的待办按组织模块也能列", w.status(privacy, "/v1/to-dos?module=ORG") == http.StatusOK, "")
+}
+
+// bookingReply: a carrier's booking replies through its DCSA_BOOKING connection (四 1): RECEIVED records the
+// acknowledgement, a CONFIRMED that lines up with the request records the confirmation, the same again is recorded only,
+// a DECLINED records the carrier's decline, a CONFIRMED that does not line up waits on the to-do list with what the
+// carrier confirmed, and a REJECTED records the rejection.
+func (w *Walk) bookingReply() {
+	w.orgOf(map[string]string{"line-1": "CARRIER"})
+	admin, ops := w.as("ada", "admin"), w.as("otto", "ops")
+	departs := w.At.Add(78 * time.Hour)
+	cst := time.FixedZone("CST", 8*3600) // the port of loading's time: the request's departure date is its date there
+	for _, id := range []string{"BK-R1", "BK-R2"} {
+		w.post(ops, "/v1/bookings", "", M{"booking_id": id, "kind": "SEA_LCL_CONSOL_EQUIPMENT", "legal_entity_id": "LE", "carrier_party_id": "line-1",
+			"consolidation_id": "C-" + id, "request": M{"legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"), "departure_date": departs.In(cst).Format(time.DateOnly)}},
+				"capacity": M{"equipment": []M{{"size_type": "22G1", "count": 2}}}, "forwarder_reference": id}, "occurred_at": w.hours(1)})
+		w.post(ops, "/v1/bookings/"+id+"/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": w.mail("booking "+id, 1), "occurred_at": w.hours(1)})
+	}
+
+	w.say("管理员给船公司开订舱回复的入站连接（DCSA_BOOKING）")
+	c := w.post(admin, "/v1/inbound-connections", "", M{"name": "Evergreen booking replies", "format": "DCSA_BOOKING", "carrier_party_id": "line-1", "occurred_at": w.hours(2)})
+	conn, _ := c["connection_id"].(string)
+	key, _ := base64.StdEncoding.DecodeString(fmt.Sprint(c["key"]))
+	send := func(id string, notice M) (int, map[string]any) {
+		body, _ := json.Marshal(M{"specversion": "1.0", "type": "org.dcsa.booking.v2", "time": time.Now().UTC().Format(time.RFC3339), "data": notice})
+		return w.inbound(conn, key, w.Keys+id, body, "")
+	}
+	confirmed := func(booking, number string, units int) M {
+		return M{"bookingStatus": "CONFIRMED", "carrierBookingReference": number, "booking": M{"references": []M{{"type": "FF", "value": booking}},
+			"confirmedEquipments": []M{{"ISOEquipmentCode": "22G1", "units": units}},
+			"transportPlan": []M{{"transportPlanStage": "MNC", "transportPlanStageSequenceNumber": 1, "modeOfTransport": "VESSEL",
+				"loadLocation": M{"UNLocationCode": "CNSHA"}, "dischargeLocation": M{"UNLocationCode": "DEHAM"}, "vesselName": "EVER GIVEN",
+				"carrierExportVoyageNumber": "0123W", "plannedDepartureDate": departs.In(cst).Format(time.RFC3339),
+				"plannedArrivalDate": departs.Add(30 * 24 * time.Hour).In(cst).Format(time.RFC3339)}},
+			"shipmentCutOffTimes": []M{{"cutOffDateTimeCode": "VCO", "cutOffDateTime": departs.Add(-36 * time.Hour).In(cst).Format(time.RFC3339)}}}}
+	}
+
+	w.say("船公司回 RECEIVED：BK-R1 记成承运人已收到")
+	status, rc := send("BR-1", M{"bookingStatus": "RECEIVED", "carrierBookingRequestReference": "REQ-R1", "booking": M{"references": []M{{"type": "FF", "value": "BK-R1"}}}})
+	w.check("十 四 1：RECEIVED 记成承运人已收到", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" &&
+		dig(w.get(ops, "/v1/bookings/BK-R1"), "status") == "ACKNOWLEDGED", "%d %s", status, outcomesOf(rc))
+
+	w.say("船公司确认 BK-R1：两个 22G1、船名航次、VGM 截止，和订舱一致，直接记确认")
+	status, rc = send("BR-2", confirmed("BK-R1", "LINU-R1", 2))
+	booking := w.get(ops, "/v1/bookings/BK-R1")
+	numbered := false
+	for _, ref := range items(booking, "references") {
+		numbered = numbered || dig(ref, "type") == "BOOKING_NUMBER" && dig(ref, "value") == "LINU-R1"
+	}
+	w.check("十 四 1：对得上的确认直接记，订舱号记下", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" && dig(booking, "status") == "CONFIRMED" && numbered,
+		"%d %s %v", status, outcomesOf(rc), dig(booking, "status"))
+
+	w.say("同一个确认再来一次：只记下；船公司随后取消了 BK-R1（DECLINED）：记成承运人取消")
+	status, rc = send("BR-2b", confirmed("BK-R1", "LINU-R1", 2))
+	w.check("十 四 1：订舱已有的确认再来只记下", status == http.StatusOK && outcomesOf(rc) == "DONE:RECORDED", "%d %s", status, outcomesOf(rc))
+	status, rc = send("BR-2c", M{"bookingStatus": "DECLINED", "carrierBookingReference": "linu-r1", "reason": "vessel omitted"})
+	w.check("十 四 1：DECLINED 按订舱号（大小写不论）找到订舱，记成承运人取消", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" &&
+		dig(w.get(ops, "/v1/bookings/BK-R1"), "status") == "DECLINED_BY_CARRIER", "%d %s", status, outcomesOf(rc))
+
+	w.say("船公司确认 BK-R2 却只给一个 22G1：对不上，进待办，写明报文里确认的是什么")
+	status, rc = send("BR-3", confirmed("BK-R2", "LINU-R2", 1))
+	todo := false
+	for _, t := range items(w.get(ops, "/v1/to-dos?module=PLATFORM"), "items") {
+		todo = todo || dig(t, "kind") == ToDoInbound && strings.Contains(fmt.Sprint(dig(t, "why")), "equipment 1x22G1")
+	}
+	w.check("十 四 1：对不上的确认进入站待办，写明确认内容，订舱不动", status == http.StatusOK && outcomesOf(rc) == "TO_DO:TO_DO" && todo &&
+		dig(w.get(ops, "/v1/bookings/BK-R2"), "status") == "REQUESTED", "%d %s", status, outcomesOf(rc))
+
+	w.say("船公司又回 REJECTED：BK-R2 记成拒绝，带原因")
+	status, rc = send("BR-4", M{"bookingStatus": "REJECTED", "booking": M{"references": []M{{"type": "FF", "value": "BK-R2"}}},
+		"feedbacks": []M{{"code": "NO_SPACE", "message": "no space on the vessel"}}})
+	w.check("十 四 1：REJECTED 记成拒绝", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" && dig(w.get(ops, "/v1/bookings/BK-R2"), "status") == "REJECTED",
+		"%d %s", status, outcomesOf(rc))
+}

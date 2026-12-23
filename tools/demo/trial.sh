@@ -34,7 +34,9 @@
 # trial's worker serves (stage8-*): their steps wait for its subscriptions and its schedule.
 # "stage9" (V2.171) walks stage 9 (验收标准_阶段9_试点前.md 六 4): a carrier's events through the inbound connection to the
 # timeline (the worker serves stage9-* too), and who may read what.
-# Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5|stage6|stage7|stage8|stage9]
+# "stage10" (V2.174) walks stage 10 (验收标准_阶段10_收尾余项.md 四 3): a person's request from its opening to the copy and
+# the close, and a carrier's booking replies through the inbound connection; no worker is needed.
+# Usage: tools/demo/trial.sh [up|tokens|stop|stage4|stage5|stage6|stage7|stage8|stage9|stage10]
 set -euo pipefail
 
 dir=${TRIAL_DIR:-/home/tops/idp-cargo-tools/trial}
@@ -88,7 +90,7 @@ go build -o "$dir/bin/cargo-worker" ./cmd/cargo-worker
 
 if [ "$action" = tokens ]; then mint_tokens; echo "trial: tokens in $dir/tokens/<role>.token"; exit 0; fi
 
-if [ "$action" = stage4 ] || [ "$action" = stage5 ] || [ "$action" = stage6 ] || [ "$action" = stage7 ] || [ "$action" = stage8 ] || [ "$action" = stage9 ]; then
+if [ "$action" = stage4 ] || [ "$action" = stage5 ] || [ "$action" = stage6 ] || [ "$action" = stage7 ] || [ "$action" = stage8 ] || [ "$action" = stage9 ] || [ "$action" = stage10 ]; then
   curl -fsS "http://$addr/readyz" >/dev/null 2>&1 || { echo "trial: no server on $addr; run tools/demo/trial.sh first" >&2; exit 1; }
   export IDP_CARGO_API_TOKEN_KEY=$(cat "$dir/token.key")
   run=$action-$(date -u +%m%d%H%M)
