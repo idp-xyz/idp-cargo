@@ -42,6 +42,7 @@ func Register(r *httpapi.Routes, s Service) {
 	checked := func(o httpapi.Op) httpapi.Op { o.ContextChecks, o.Action = true, ""; return o }
 
 	httpapi.Command(r, k, created(op("POST", "/v1/orders", "RecordCustomerOrder", api.ActionRecordCustomerOrder, "Record a customer order on an accepted quote")), s.RecordCustomerOrder)
+	httpapi.Query(r, k, op("GET", "/v1/orders", "ListOrders", "", "List the orders, the newest first, a page at a time (V2.181)"), s.ListOrders)
 	httpapi.Query(r, k, op("GET", "/v1/orders/{order_id}", "GetCustomerOrder", "", "An order: lines, obligations, reservations, transport, status"), s.GetCustomerOrder)
 	httpapi.Command(r, k, op("POST", "/v1/orders/{order_id}/lines", "AddOrderLine", api.ActionAddOrderLine, "Add a line"), s.AddOrderLine)
 	httpapi.Command(r, k, op("POST", "/v1/orders/{order_id}/lines/{line_no}/amend", "AmendOrderLine", api.ActionAmendOrderLine, "Amend a line, with a reason"), s.AmendOrderLine)

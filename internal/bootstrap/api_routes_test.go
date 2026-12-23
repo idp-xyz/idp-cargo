@@ -91,7 +91,7 @@ var covered = []coverage{
 		reflect.TypeFor[fulapi.Queries](), reflect.TypeFor[fulapi.OceanOperationQueries](), reflect.TypeFor[fulapi.AirOperationPlanQueries](),
 		reflect.TypeFor[fulapi.LoadIntentQueries](), reflect.TypeFor[fulapi.CostDriverQueries](), reflect.TypeFor[fulapi.CapacityCommands](),
 		reflect.TypeFor[fulapi.ExecutionQueries](), reflect.TypeFor[fulapi.ExecutionOperationCommands](), reflect.TypeFor[fulapi.ExecutionOperationQueries](),
-		reflect.TypeFor[fulapi.DepartureQueries](),
+		reflect.TypeFor[fulapi.DepartureQueries](), reflect.TypeFor[fulapi.ShipmentListQueries](),
 	}, internal: map[string]string{
 		"ListShipmentsToDepart":      "the workbench's to-dos: the shipments a customs case may wait for (V2.148)",
 		"StartExecutionOperation":    "the platform's own record of a one-step operation, which no person holds",
@@ -178,7 +178,7 @@ var covered = []coverage{
 	{context: "rate", module: (*rate.Module)(nil), interfaces: []reflect.Type{
 		reflect.TypeFor[rateapi.Commands](), reflect.TypeFor[rateapi.QuoteQueries](), reflect.TypeFor[rateapi.QuoteSnapshotV3Queries](), reflect.TypeFor[rateapi.Queries](),
 		reflect.TypeFor[rateapi.RateCardCommands](), reflect.TypeFor[rateapi.RateCardQueries](), reflect.TypeFor[rateapi.PricingBasisQueries](),
-		reflect.TypeFor[rateapi.PricingBasisCommands](),
+		reflect.TypeFor[rateapi.PricingBasisCommands](), reflect.TypeFor[rateapi.QuoteListQueries](),
 	}, internal: map[string]string{
 		"GetQuoteSnapshot":     "COM's read of an accepted quote, v1",
 		"GetQuoteSnapshotV2":   "the quote snapshot v2, kept published; people read v3",

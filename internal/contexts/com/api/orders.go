@@ -85,4 +85,5 @@ type CustomerOrder struct {
 // OrderQueries is COM's read of an order for people.
 type OrderQueries interface {
 	GetCustomerOrder(ctx context.Context, q GetCustomerOrder) (CustomerOrder, error)
+	ListOrders(ctx context.Context, q ListOrders) (OrderList, error)
 }
