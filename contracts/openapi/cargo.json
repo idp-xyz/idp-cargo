@@ -1743,9 +1743,11 @@
           "note": {
             "type": "string"
           },
-          "values": {
-            "additionalProperties": {},
-            "type": "object"
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/kernel.PersonalDataItem"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -1779,12 +1781,25 @@
             },
             "type": "array"
           },
+          "incomplete": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "kind": {
             "type": "string"
           },
           "looked_for": {
             "items": {
               "type": "string"
+            },
+            "type": "array"
+          },
+          "name_only": {
+            "items": {
+              "format": "int64",
+              "type": "integer"
             },
             "type": "array"
           },
@@ -12095,6 +12110,12 @@
           "item": {
             "type": "string"
           },
+          "keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "kind": {
             "type": "string"
           },
@@ -12103,6 +12124,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "no": {
+            "format": "int64",
+            "type": "integer"
           },
           "subject": {
             "type": "string"
@@ -12113,6 +12138,20 @@
               "type": "integer"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "kernel.PersonalDataItem": {
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "additionalProperties": {},
+            "type": "object"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -49189,6 +49228,13 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "hits": {
+                    "items": {
+                      "format": "int64",
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  },
                   "occurred_at": {
                     "format": "date-time",
                     "type": "string"

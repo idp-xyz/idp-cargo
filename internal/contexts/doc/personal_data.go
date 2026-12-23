@@ -27,17 +27,17 @@ func (m *Module) FindPersonalData(ctx context.Context, q api.FindPersonalData) (
 			return err
 		}
 		rows, err := e.Query(txCtx, `SELECT dispatch_id, array_agg(DISTINCT contact_key ORDER BY contact_key) FROM cargo_doc.dispatch_contact
-          WHERE tenant_id=$1 AND contact_key = ANY($2) GROUP BY dispatch_id ORDER BY dispatch_id LIMIT 500`, q.TenantID, keys)
+          WHERE tenant_id=$1 AND contact_key = ANY($2) GROUP BY dispatch_id ORDER BY dispatch_id LIMIT $3`, q.TenantID, keys, kernel.PersonalDataLimit+1)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var h kernel.PersonalDataHit
-			if err = rows.Scan(&h.Subject, &h.Matched); err != nil {
+			if err = rows.Scan(&h.Subject, &h.Keys); err != nil {
 				return err
 			}
-			h.Context, h.Kind = "DOC", "DISPATCH_CONTACT"
+			h.Context, h.Kind, h.Matched = "DOC", "DISPATCH_CONTACT", []string{"contact"} // the dispatch named a contact found
 			out = append(out, h)
 		}
 		return rows.Err()

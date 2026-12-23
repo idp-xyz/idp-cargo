@@ -62,7 +62,7 @@ const (
 
 // The modules the to-dos come from, and the roles, that the list may be filtered by.
 var (
-	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN", "EVT", "CUS", "PLATFORM"}
+	toDoModules = []string{"PHY", "FUL", "BOOK", "SEA", "DOC", "FIN", "EVT", "CUS", "PLATFORM", "ORG"}
 	toDoRoles   = []string{RoleOps, RoleDocs, RoleFinance, RoleWarehouse, RolePrivacy}
 )
 

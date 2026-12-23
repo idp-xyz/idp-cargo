@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +53,8 @@ type PersonalDataRequest struct {
 	RequesterReference string
 	LookedFor          []string // which of name, phone, email were given; never their values
 	Hits               []kernel.PersonalDataHit
+	NameOnly           []int    `json:",omitempty"` // the hits matched on the name alone: check it is the person before the copy
+	Incomplete         []string `json:",omitempty"` // the contexts that had more places than they list: narrow the search
 	Status             string
 	OpenedBy           string
 	OpenedAt           time.Time
@@ -87,6 +91,7 @@ type (
 		TenantID   string
 		ActorID    string
 		RequestID  string
+		Hits       []int // the hits the privacy staff confirmed as the person, by number (五之一 修正一); only these are read
 		OccurredAt time.Time
 	}
 	NotePersonalDataRequest struct {
@@ -118,9 +123,9 @@ type (
 		Items     []PersonalDataCopyItem
 	}
 	PersonalDataCopyItem struct {
-		Hit    kernel.PersonalDataHit
-		Values map[string]any `json:",omitempty"` // the values as the context answers them; none for a dispatch
-		Note   string         `json:",omitempty"` // when a value could not be read, why
+		Hit      kernel.PersonalDataHit
+		Versions []kernel.PersonalDataItem `json:",omitempty"` // the values of each version found, as the context reads them; none for a dispatch
+		Note     string                    `json:",omitempty"` // when a value could not be read, why
 	}
 )
 
@@ -128,11 +133,11 @@ type (
 type (
 	personalORG interface {
 		FindPersonalData(ctx context.Context, q orgapi.FindPersonalData) ([]kernel.PersonalDataHit, error)
-		GetPartyContacts(ctx context.Context, q orgapi.GetPartyContacts) (orgapi.PartyContacts, error)
+		ReadPersonalData(ctx context.Context, q orgapi.ReadPersonalData) ([]kernel.PersonalDataItem, error)
 	}
 	personalCOM interface {
 		FindPersonalData(ctx context.Context, q comapi.FindPersonalData) ([]kernel.PersonalDataHit, error)
-		GetOrderParties(ctx context.Context, q comapi.GetOrderParties) (comapi.OrderParties, error)
+		ReadPersonalData(ctx context.Context, q comapi.ReadPersonalData) ([]kernel.PersonalDataItem, error)
 	}
 	personalSEA interface {
 		FindPersonalData(ctx context.Context, q seaapi.FindPersonalData) ([]kernel.PersonalDataHit, error)
@@ -202,12 +207,12 @@ func (p *PersonalData) Open(ctx context.Context, cmd OpenPersonalDataRequest) (P
 	sum := sha256.Sum256([]byte(cmd.TenantID + "\x00" + cmd.CommandID))
 	id := "PDR-" + hex.EncodeToString(sum[:16])
 	if r, found, err := p.get(ctx, cmd.TenantID, id); err != nil || found {
-		if err == nil && (r.Kind != cmd.Kind || r.RequesterReference != ref || r.OpenedBy != cmd.ActorID) {
-			err = fmt.Errorf("%w: the Idempotency-Key opened another request", orgapi.ErrIdempotencyConflict)
+		if err == nil {
+			err = p.same(ctx, r, cmd, ref, lookedFor, values)
 		}
 		return r, err
 	}
-	hits, err := p.find(ctx, cmd.TenantID, cmd.ActorID, values)
+	hits, incomplete, err := p.find(ctx, cmd.TenantID, cmd.ActorID, values)
 	if err != nil {
 		return PersonalDataRequest{}, err
 	}
@@ -215,19 +220,61 @@ func (p *PersonalData) Open(ctx context.Context, cmd OpenPersonalDataRequest) (P
 	if err != nil {
 		return PersonalDataRequest{}, err
 	}
+	note := fmt.Sprintf("%d places found", len(hits))
+	if len(incomplete) > 0 {
+		note += fmt.Sprintf("; %s listed only their first %d: narrow the search and open another request", strings.Join(incomplete, ", "), kernel.PersonalDataLimit)
+	}
+	inserted := false
 	err = p.tx(ctx, cmd.TenantID, func(ctx context.Context, e bentopg.Executor) error {
-		tag, err := e.Exec(ctx, `INSERT INTO cargo_platform.personal_data_request (tenant_id,request_id,kind,requester_reference,looked_for,hits,status,opened_by,opened_at)
-            VALUES ($1,$2,$3,$4,$5,$6,'OPEN',$7,now()) ON CONFLICT DO NOTHING`, cmd.TenantID, id, cmd.Kind, ref, lookedFor, raw, cmd.ActorID)
-		if err != nil || tag.RowsAffected() == 0 {
+		tag, err := e.Exec(ctx, `INSERT INTO cargo_platform.personal_data_request (tenant_id,request_id,kind,requester_reference,looked_for,hits,incomplete,status,opened_by,opened_at)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,'OPEN',$8,now()) ON CONFLICT DO NOTHING`, cmd.TenantID, id, cmd.Kind, ref, lookedFor, raw, incomplete, cmd.ActorID)
+		if inserted = err == nil && tag.RowsAffected() == 1; !inserted {
 			return err
 		}
-		return p.event(ctx, e, cmd.TenantID, id, "OPENED", cmd.ActorID, fmt.Sprintf("%d places found", len(hits)))
+		return p.event(ctx, e, cmd.TenantID, id, "OPENED", cmd.ActorID, note)
 	})
 	if err != nil {
 		return PersonalDataRequest{}, err
 	}
 	r, _, err := p.get(ctx, cmd.TenantID, id)
+	if err == nil && !inserted {
+		err = p.same(ctx, r, cmd, ref, lookedFor, values) // a concurrent open of the same key won the insert
+	}
 	return r, err
+}
+
+// same checks that a command opening a request already opened by its key asks the same (the review's L5): the kind,
+// the reference, the actor, the fields given and, since the values are not kept, ORG's and COM's places found again
+// (their searches log nothing; SEA's is not run again, it logs each signature found).
+func (p *PersonalData) same(ctx context.Context, r PersonalDataRequest, cmd OpenPersonalDataRequest, ref string, lookedFor []string, values kernel.PersonalDataValues) error {
+	conflict := fmt.Errorf("%w: the Idempotency-Key opened another request", orgapi.ErrIdempotencyConflict)
+	if r.Kind != cmd.Kind || r.RequesterReference != ref || r.OpenedBy != cmd.ActorID || strings.Join(r.LookedFor, ",") != strings.Join(lookedFor, ",") {
+		return conflict
+	}
+	org, err := p.ORG.FindPersonalData(ctx, orgapi.FindPersonalData{TenantID: cmd.TenantID, ActorID: cmd.ActorID, Values: values})
+	if err != nil {
+		return err
+	}
+	com, err := p.COM.FindPersonalData(ctx, comapi.FindPersonalData{TenantID: cmd.TenantID, ActorID: cmd.ActorID, Values: values})
+	if err != nil {
+		return err
+	}
+	org, _ = kernel.CutHits(org)
+	com, _ = kernel.CutHits(com)
+	place := func(h kernel.PersonalDataHit) string { return fmt.Sprint(h.Context, h.Subject, h.Item, h.Versions) }
+	var was, now []string
+	for _, h := range r.Hits {
+		if h.Context == "ORG" || h.Context == "COM" {
+			was = append(was, place(h))
+		}
+	}
+	for _, h := range append(org, com...) {
+		now = append(now, place(h))
+	}
+	if strings.Join(was, "|") != strings.Join(now, "|") {
+		return conflict
+	}
+	return nil
 }
 
 func nonEmpty(s string) []string {
@@ -237,42 +284,53 @@ func nonEmpty(s string) []string {
 	return []string{s}
 }
 
-// find asks each context, under the caller's principal (each context checks its own permission).
-func (p *PersonalData) find(ctx context.Context, tenant, actor string, v kernel.PersonalDataValues) ([]kernel.PersonalDataHit, error) {
-	var hits []kernel.PersonalDataHit
+// find asks each context, under the caller's principal (each context checks its own permission), then DOC for the
+// dispatches that named the contacts found (修正一: by the keys the hits carry, an ORG contact's even when only the
+// order keeps it). Each context's list is cut at kernel.PersonalDataLimit; the contexts cut are answered. The hits are
+// numbered for the copy.
+func (p *PersonalData) find(ctx context.Context, tenant, actor string, v kernel.PersonalDataValues) ([]kernel.PersonalDataHit, []string, error) {
+	hits, incomplete := []kernel.PersonalDataHit{}, []string{}
+	add := func(context string, h []kernel.PersonalDataHit, err error) error {
+		if err != nil {
+			return err
+		}
+		h, cut := kernel.CutHits(h)
+		if cut {
+			incomplete = append(incomplete, context)
+		}
+		hits = append(hits, h...)
+		return nil
+	}
 	org, err := p.ORG.FindPersonalData(ctx, orgapi.FindPersonalData{TenantID: tenant, ActorID: actor, Values: v})
-	if err != nil {
-		return nil, err
+	if err = add("ORG", org, err); err != nil {
+		return nil, nil, err
 	}
 	com, err := p.COM.FindPersonalData(ctx, comapi.FindPersonalData{TenantID: tenant, ActorID: actor, Values: v})
-	if err != nil {
-		return nil, err
+	if err = add("COM", com, err); err != nil {
+		return nil, nil, err
 	}
 	sea, err := p.SEA.FindPersonalData(ctx, seaapi.FindPersonalData{TenantID: tenant, ActorID: actor, Values: v})
-	if err != nil {
-		return nil, err
+	if err = add("SEA", sea, err); err != nil {
+		return nil, nil, err
 	}
-	hits = append(append(append(hits, org...), com...), sea...)
 	var keys []string
-	for _, h := range org {
-		keys = append(keys, kernel.ORGContactKey(h.Subject, h.Item))
-	}
-	for _, h := range com {
-		for _, version := range h.Versions {
-			keys = append(keys, kernel.OrderContactKey(h.Subject, h.Item, version))
+	for _, h := range hits {
+		for _, k := range h.Keys {
+			if !slices.Contains(keys, k) {
+				keys = append(keys, k)
+			}
 		}
 	}
 	if len(keys) > 0 {
 		doc, err := p.DOC.FindPersonalData(ctx, docapi.FindPersonalData{TenantID: tenant, ActorID: actor, ContactKeys: keys})
-		if err != nil {
-			return nil, err
+		if err = add("DOC", doc, err); err != nil {
+			return nil, nil, err
 		}
-		hits = append(hits, doc...)
 	}
-	if hits == nil {
-		hits = []kernel.PersonalDataHit{}
+	for i := range hits {
+		hits[i].No = i + 1
 	}
-	return hits, nil
+	return hits, incomplete, nil
 }
 
 func (p *PersonalData) event(ctx context.Context, e bentopg.Executor, tenant, id, kind, actor, note string) error {
@@ -290,14 +348,19 @@ func (p *PersonalData) event(ctx context.Context, e bentopg.Executor, tenant, id
 	return err
 }
 
-const personalDataColumns = `request_id,kind,requester_reference,looked_for,hits,status,opened_by,opened_at,coalesce(closed_by,''),closed_at,coalesce(outcome,'')`
+const personalDataColumns = `request_id,kind,requester_reference,looked_for,hits,incomplete,status,opened_by,opened_at,coalesce(closed_by,''),closed_at,coalesce(outcome,'')`
 
 func (p *PersonalData) scan(row pgx.Row) (PersonalDataRequest, error) {
 	var r PersonalDataRequest
 	var raw []byte
-	err := row.Scan(&r.RequestID, &r.Kind, &r.RequesterReference, &r.LookedFor, &raw, &r.Status, &r.OpenedBy, &r.OpenedAt, &r.ClosedBy, &r.ClosedAt, &r.Outcome)
+	err := row.Scan(&r.RequestID, &r.Kind, &r.RequesterReference, &r.LookedFor, &raw, &r.Incomplete, &r.Status, &r.OpenedBy, &r.OpenedAt, &r.ClosedBy, &r.ClosedAt, &r.Outcome)
 	if err == nil {
 		err = json.Unmarshal(raw, &r.Hits)
+	}
+	for _, h := range r.Hits {
+		if h.NameOnly() {
+			r.NameOnly = append(r.NameOnly, h.No)
+		}
 	}
 	r.OpenedAt = r.OpenedAt.UTC()
 	if r.ClosedAt != nil {
@@ -344,8 +407,19 @@ func (p *PersonalData) existing(ctx context.Context, tenant, id string) (Persona
 	return r, err
 }
 
-// Copy reads what the tenant keeps of the person at each hit, for their own request (each context logs its reads),
-// and notes the copy on the request, which is then ANSWERED.
+// lock locks a request for a change and answers its status (the review's L1: two notes, a note and a close, two closes).
+func (p *PersonalData) lock(ctx context.Context, e bentopg.Executor, tenant, id string) (string, error) {
+	var status string
+	err := e.QueryRow(ctx, `SELECT status FROM cargo_platform.personal_data_request WHERE tenant_id=$1 AND request_id=$2 FOR UPDATE`, tenant, id).Scan(&status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("%w: no such personal data request", orgapi.ErrNotFound)
+	}
+	return status, err
+}
+
+// Copy reads what the tenant keeps of the person at the hits the privacy staff confirmed, exactly the versions each hit
+// found, through each context's read for the person's own request, which logs it (五之一 修正一); a dispatch answers no
+// values, only that it named the contact. The copy is noted on the request, which is then ANSWERED.
 func (p *PersonalData) Copy(ctx context.Context, cmd CopyPersonalData) (PersonalDataCopy, error) {
 	if err := p.allowed(ctx, cmd.TenantID, cmd.ActorID); err != nil {
 		return PersonalDataCopy{}, err
@@ -357,65 +431,63 @@ func (p *PersonalData) Copy(ctx context.Context, cmd CopyPersonalData) (Personal
 	if r.Status == RequestClosed {
 		return PersonalDataCopy{}, fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
 	}
+	if len(cmd.Hits) == 0 {
+		return PersonalDataCopy{}, fmt.Errorf("%w: the hits confirmed as the person, by number (check the hits matched on the name alone first)", orgapi.ErrRejected)
+	}
+	var chosen []kernel.PersonalDataHit
+	var numbers []string
+	for _, n := range cmd.Hits {
+		i := slices.IndexFunc(r.Hits, func(h kernel.PersonalDataHit) bool { return h.No == n })
+		if i < 0 || slices.ContainsFunc(chosen, func(h kernel.PersonalDataHit) bool { return h.No == n }) {
+			return PersonalDataCopy{}, fmt.Errorf("%w: hit %d is not one of the request's, or is named twice", orgapi.ErrRejected, n)
+		}
+		chosen, numbers = append(chosen, r.Hits[i]), append(numbers, strconv.Itoa(n))
+	}
 	out := PersonalDataCopy{RequestID: r.RequestID, Items: []PersonalDataCopyItem{}}
-	purpose := kernel.PurposeDataSubjectRequest
-	parties := map[string]orgapi.PartyContacts{}
-	orders := map[string]comapi.OrderParties{}
-	for _, h := range r.Hits {
+	for _, h := range chosen {
 		item := PersonalDataCopyItem{Hit: h}
+		var got []kernel.PersonalDataItem
+		var err error
 		switch h.Context {
 		case "ORG":
-			pc, ok := parties[h.Subject]
-			if !ok {
-				if pc, err = p.ORG.GetPartyContacts(ctx, orgapi.GetPartyContacts{TenantID: cmd.TenantID, ActorID: cmd.ActorID, PartyID: h.Subject, Purpose: purpose}); err != nil {
-					item.Note = "ORG: " + err.Error()
-				}
-				parties[h.Subject] = pc
-			}
-			for _, c := range pc.Contacts {
-				if c.ContactID == h.Item {
-					item.Values = map[string]any{"name": c.Name, "phone": c.Phone, "mobile": c.Mobile, "email": c.Email, "purposes": c.Purposes, "status": c.Status, "version": c.Version}
-				}
-			}
+			got, err = p.ORG.ReadPersonalData(ctx, orgapi.ReadPersonalData{TenantID: cmd.TenantID, ActorID: cmd.ActorID, PartyID: h.Subject, ContactKey: h.Item, Versions: h.Versions})
 		case "COM":
-			op, ok := orders[h.Subject]
-			if !ok {
-				if op, err = p.COM.GetOrderParties(ctx, comapi.GetOrderParties{TenantID: cmd.TenantID, ActorID: cmd.ActorID, OrderID: h.Subject, WithContacts: true, Purpose: purpose}); err != nil {
-					item.Note = "COM: " + err.Error()
-				}
-				orders[h.Subject] = op
-			}
-			for _, v := range op.Parties {
-				if v.Role == h.Item && v.Contact != nil {
-					c := v.Contact.Contact
-					item.Values = map[string]any{"name": c.Name, "phone": c.Phone, "mobile": c.Mobile, "email": c.Email, "role": v.Role, "version": v.Version}
-				}
-			}
+			got, err = p.COM.ReadPersonalData(ctx, comapi.ReadPersonalData{TenantID: cmd.TenantID, ActorID: cmd.ActorID, OrderID: h.Subject, Role: h.Item, Versions: h.Versions})
 		case "SEA":
-			names := map[string]any{}
 			for _, version := range h.Versions {
 				s, err := p.SEA.ReadVgmSignatory(ctx, seaapi.ReadVgmSignatory{TenantID: cmd.TenantID, ActorID: cmd.ActorID, VisitID: h.Subject, Version: int(version),
-					Purpose: string(purpose)})
+					Purpose: string(kernel.PurposeDataSubjectRequest)})
 				if err != nil {
 					item.Note = "SEA: " + err.Error()
 					continue
 				}
-				names[fmt.Sprintf("version %d", version)] = s.Name
+				got = append(got, kernel.PersonalDataItem{Version: version, Values: map[string]any{"name": s.Name}})
 			}
-			if len(names) > 0 {
-				item.Values = names
-			}
+		case "DOC":
+			item.Note = "the dispatch sent the contact found to its recipients; DOC keeps the contact's key, not its values"
 		}
+		if err != nil {
+			item.Note = h.Context + ": " + err.Error()
+		} else if len(got) == 0 && item.Note == "" {
+			item.Note = "nothing is kept now at this place: erased since the request was opened"
+		}
+		item.Versions = got
 		out.Items = append(out.Items, item)
 	}
 	err = p.tx(ctx, cmd.TenantID, func(ctx context.Context, e bentopg.Executor) error {
-		if r.Status == RequestOpen {
+		status, err := p.lock(ctx, e, cmd.TenantID, r.RequestID)
+		switch {
+		case err != nil:
+			return err
+		case status == RequestClosed:
+			return fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
+		case status == RequestOpen:
 			if _, err := e.Exec(ctx, `UPDATE cargo_platform.personal_data_request SET status='ANSWERED' WHERE tenant_id=$1 AND request_id=$2 AND status='OPEN'`,
 				cmd.TenantID, r.RequestID); err != nil {
 				return err
 			}
 		}
-		return p.event(ctx, e, cmd.TenantID, r.RequestID, "COPIED", cmd.ActorID, fmt.Sprintf("a copy of %d places", len(out.Items)))
+		return p.event(ctx, e, cmd.TenantID, r.RequestID, "COPIED", cmd.ActorID, "a copy of hits "+strings.Join(numbers, ", "))
 	})
 	return out, err
 }
@@ -429,15 +501,15 @@ func (p *PersonalData) Note(ctx context.Context, cmd NotePersonalDataRequest) (P
 	if note == "" || len(note) > 500 {
 		return PersonalDataRequest{}, fmt.Errorf("%w: a note of 1 to 500 characters, without personal data", orgapi.ErrRejected)
 	}
-	r, err := p.existing(ctx, cmd.TenantID, cmd.RequestID)
-	if err != nil {
-		return PersonalDataRequest{}, err
-	}
-	if r.Status == RequestClosed {
-		return PersonalDataRequest{}, fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
-	}
-	if err = p.tx(ctx, cmd.TenantID, func(ctx context.Context, e bentopg.Executor) error {
-		return p.event(ctx, e, cmd.TenantID, r.RequestID, "NOTED", cmd.ActorID, note)
+	if err := p.tx(ctx, cmd.TenantID, func(ctx context.Context, e bentopg.Executor) error {
+		status, err := p.lock(ctx, e, cmd.TenantID, cmd.RequestID)
+		switch {
+		case err != nil:
+			return err
+		case status == RequestClosed:
+			return fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
+		}
+		return p.event(ctx, e, cmd.TenantID, cmd.RequestID, "NOTED", cmd.ActorID, note)
 	}); err != nil {
 		return PersonalDataRequest{}, err
 	}
@@ -453,21 +525,32 @@ func (p *PersonalData) Close(ctx context.Context, cmd ClosePersonalDataRequest) 
 	if outcome == "" || len(outcome) > 500 {
 		return PersonalDataRequest{}, fmt.Errorf("%w: an outcome of 1 to 500 characters, without personal data", orgapi.ErrRejected)
 	}
-	r, err := p.existing(ctx, cmd.TenantID, cmd.RequestID)
-	switch {
-	case err != nil:
-		return PersonalDataRequest{}, err
-	case r.Status == RequestClosed && r.Outcome == outcome:
-		return r, nil
-	case r.Status == RequestClosed:
-		return PersonalDataRequest{}, fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
-	}
-	if err = p.tx(ctx, cmd.TenantID, func(ctx context.Context, e bentopg.Executor) error {
-		if _, err := e.Exec(ctx, `UPDATE cargo_platform.personal_data_request SET status='CLOSED', closed_by=$3, closed_at=now(), outcome=$4
-            WHERE tenant_id=$1 AND request_id=$2 AND status<>'CLOSED'`, cmd.TenantID, r.RequestID, cmd.ActorID, outcome); err != nil {
+	already := false
+	if err := p.tx(ctx, cmd.TenantID, func(ctx context.Context, e bentopg.Executor) error {
+		status, err := p.lock(ctx, e, cmd.TenantID, cmd.RequestID)
+		if err != nil {
 			return err
 		}
-		return p.event(ctx, e, cmd.TenantID, r.RequestID, "CLOSED", cmd.ActorID, outcome)
+		if status == RequestClosed {
+			var was, by string
+			if err = e.QueryRow(ctx, `SELECT outcome, closed_by FROM cargo_platform.personal_data_request WHERE tenant_id=$1 AND request_id=$2`, cmd.TenantID, cmd.RequestID).
+				Scan(&was, &by); err != nil {
+				return err
+			}
+			if already = was == outcome && by == cmd.ActorID; already {
+				return nil // the same close again
+			}
+			return fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
+		}
+		tag, err := e.Exec(ctx, `UPDATE cargo_platform.personal_data_request SET status='CLOSED', closed_by=$3, closed_at=now(), outcome=$4
+            WHERE tenant_id=$1 AND request_id=$2 AND status<>'CLOSED'`, cmd.TenantID, cmd.RequestID, cmd.ActorID, outcome)
+		if err == nil && tag.RowsAffected() != 1 {
+			err = fmt.Errorf("%w: the request changed meanwhile", orgapi.ErrConflict)
+		}
+		if err != nil {
+			return err
+		}
+		return p.event(ctx, e, cmd.TenantID, cmd.RequestID, "CLOSED", cmd.ActorID, outcome)
 	}); err != nil {
 		return PersonalDataRequest{}, err
 	}
@@ -577,12 +660,14 @@ func (w *Workbench) privacyToDos(r *reading, q ListToDos, add func(ToDo)) {
 			r.failed("PLATFORM", err)
 			return
 		}
+		r.limit("personal data requests "+status, len(rs), 50)
 		for _, x := range rs {
 			if now.Sub(x.OpenedAt) < 10*24*time.Hour {
 				continue
 			}
 			add(ToDo{Module: "PLATFORM", Kind: ToDoPersonalDataRequest, Role: RolePrivacy, Subject: x.RequestID, Since: x.OpenedAt,
-				Why:   fmt.Sprintf("a personal data request (%s, %s) is %s for %d days: answer it and close it", x.Kind, x.RequesterReference, x.Status, int(now.Sub(x.OpenedAt).Hours()/24)),
+				Why: fmt.Sprintf("a personal data request (%s, %s) is %s for %d days: answer it and close it%s", x.Kind, x.RequesterReference, x.Status,
+					int(now.Sub(x.OpenedAt).Hours()/24), map[bool]string{true: "; " + strings.Join(x.Incomplete, ", ") + " listed only part of the places: narrow the search and open another request"}[len(x.Incomplete) > 0]),
 				Where: "GET /v1/personal-data-requests/" + x.RequestID})
 		}
 	}
@@ -596,6 +681,7 @@ func (w *Workbench) privacyToDos(r *reading, q ListToDos, add func(ToDo)) {
 		}
 		return
 	}
+	r.limit("long archived parties", len(parties), 50)
 	for _, a := range parties {
 		add(ToDo{Module: "ORG", Kind: ToDoLongArchivedContacts, Role: RolePrivacy, Subject: a.PartyID, Since: a.ArchivedAt,
 			Why:   fmt.Sprintf("party %s was archived on %s and ORG still keeps %d of its contacts: erase them (privacy assessment D6)", a.PartyID, a.ArchivedAt.Format(time.DateOnly), a.Contacts),

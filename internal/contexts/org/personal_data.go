@@ -13,7 +13,9 @@ import (
 // name, phone or e-mail a request names, in any version of a contact, erased ones aside; and the contacts of parties
 // archived for 36 months that ORG still keeps.
 
-// FindPersonalData answers the contacts that hold, in any version, one of the values: where, never the values.
+// FindPersonalData answers the contacts that hold, in any version, one of the values: where, never the values. A hit's
+// item is the contact's key (kernel.ORGContactKey), not its id, which may itself be an e-mail or a name (五之一 修正一).
+// It answers at most kernel.PersonalDataLimit hits and one more when there are more.
 func (m *Module) FindPersonalData(ctx context.Context, q api.FindPersonalData) ([]kernel.PersonalDataHit, error) {
 	if err := m.auth.AuthorizePartyAction(ctx, q.TenantID, q.ActorID, api.ActionFindPersonalData, ""); err != nil {
 		return nil, fmt.Errorf("%w: %v", api.ErrUnauthorized, err)
@@ -27,29 +29,98 @@ func (m *Module) FindPersonalData(ctx context.Context, q api.FindPersonalData) (
 		if err != nil {
 			return err
 		}
+		name, phone, mobile, email := kernel.NormalizedNameSQL("name")+` = ANY($2)`, kernel.PhoneMatchSQL("phone", "$3"), kernel.PhoneMatchSQL("mobile", "$3"),
+			kernel.NormalizedEmailSQL("email")+` = ANY($4)`
 		rows, err := e.Query(txCtx, `SELECT party_id, contact_id, array_agg(DISTINCT version ORDER BY version),
-            bool_or(`+kernel.NormalizedNameSQL("name")+` = ANY($2)), bool_or(`+kernel.NormalizedPhoneSQL("phone")+` = ANY($3)),
-            bool_or(`+kernel.NormalizedPhoneSQL("mobile")+` = ANY($3)), bool_or(`+kernel.NormalizedEmailSQL("email")+` = ANY($4))
-          FROM cargo_org.party_contact_version WHERE tenant_id=$1 AND NOT erased
-            AND (`+kernel.NormalizedNameSQL("name")+` = ANY($2) OR `+kernel.NormalizedPhoneSQL("phone")+` = ANY($3)
-              OR `+kernel.NormalizedPhoneSQL("mobile")+` = ANY($3) OR `+kernel.NormalizedEmailSQL("email")+` = ANY($4))
-          GROUP BY party_id, contact_id ORDER BY party_id, contact_id LIMIT 500`, q.TenantID, nonNil(q.Values.Names), nonNil(q.Values.Phones), nonNil(q.Values.Emails))
+            bool_or(`+name+`), bool_or(`+phone+`), bool_or(`+mobile+`), bool_or(`+email+`)
+          FROM cargo_org.party_contact_version WHERE tenant_id=$1 AND NOT erased AND (`+name+` OR `+phone+` OR `+mobile+` OR `+email+`)
+          GROUP BY party_id, contact_id ORDER BY party_id, contact_id LIMIT $5`, q.TenantID, nonNil(q.Values.Names), nonNil(q.Values.Phones),
+			nonNil(q.Values.Emails), kernel.PersonalDataLimit+1)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var h kernel.PersonalDataHit
+			var contact string
 			var name, phone, mobile, email *bool
-			if err = rows.Scan(&h.Subject, &h.Item, &h.Versions, &name, &phone, &mobile, &email); err != nil {
+			if err = rows.Scan(&h.Subject, &contact, &h.Versions, &name, &phone, &mobile, &email); err != nil {
 				return err
 			}
-			h.Context, h.Kind, h.Matched = "ORG", "PARTY_CONTACT", matched(name, phone, mobile, email)
+			h.Context, h.Kind, h.Item, h.Matched = "ORG", "PARTY_CONTACT", kernel.ORGContactKey(h.Subject, contact), matched(name, phone, mobile, email)
+			h.Keys = []string{h.Item}
 			out = append(out, h)
 		}
 		return rows.Err()
 	})
 	return out, classify(err)
+}
+
+// ReadPersonalData reads, for the person's own request, the versions of the contact a hit found (its party, its key,
+// its versions), erased ones aside, and logs the read of that contact alone (五之一 修正一: the copy reads what was found,
+// no more). It is authorized as FindPersonalData, by name.
+func (m *Module) ReadPersonalData(ctx context.Context, q api.ReadPersonalData) ([]kernel.PersonalDataItem, error) {
+	if err := m.auth.AuthorizePartyAction(ctx, q.TenantID, q.ActorID, api.ActionFindPersonalData, ""); err != nil {
+		return nil, fmt.Errorf("%w: %v", api.ErrUnauthorized, err)
+	}
+	out := []kernel.PersonalDataItem{}
+	err := bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}.WithinTransaction(ctx, func(txCtx context.Context) error {
+		e, err := m.db.RequireExecutor(txCtx)
+		if err != nil {
+			return err
+		}
+		rows, err := e.Query(txCtx, `SELECT DISTINCT contact_id FROM cargo_org.party_contact_version WHERE tenant_id=$1 AND party_id=$2`, q.TenantID, q.PartyID)
+		if err != nil {
+			return err
+		}
+		contact := ""
+		for rows.Next() {
+			var id string
+			if err = rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			if kernel.ORGContactKey(q.PartyID, id) == q.ContactKey {
+				contact = id
+			}
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil || contact == "" {
+			return err
+		}
+		rows, err = e.Query(txCtx, `SELECT version, name, coalesce(phone,''), coalesce(mobile,''), coalesce(email,''), purposes, status
+          FROM cargo_org.party_contact_version WHERE tenant_id=$1 AND party_id=$2 AND contact_id=$3 AND version = ANY($4) AND NOT erased ORDER BY version`,
+			q.TenantID, q.PartyID, contact, nonNil64(q.Versions))
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var it kernel.PersonalDataItem
+			var name, phone, mobile, email, status string
+			var purposes []string
+			if err = rows.Scan(&it.Version, &name, &phone, &mobile, &email, &purposes, &status); err != nil {
+				rows.Close()
+				return err
+			}
+			it.Values = map[string]any{"name": name, "phone": phone, "mobile": mobile, "email": email, "purposes": purposes, "status": status}
+			out = append(out, it)
+		}
+		rows.Close()
+		if err = rows.Err(); err != nil || len(out) == 0 {
+			return err
+		}
+		_, err = e.Exec(txCtx, `INSERT INTO cargo_org.party_contact_access (tenant_id,party_id,actor_id,action,purpose,contact_ids)
+          VALUES ($1,$2,$3,'ReadPartyContacts','DATA_SUBJECT_REQUEST',$4)`, q.TenantID, q.PartyID, q.ActorID, []string{contact})
+		return err
+	})
+	return out, classify(err)
+}
+
+func nonNil64(s []int64) []int64 {
+	if s == nil {
+		return []int64{}
+	}
+	return s
 }
 
 // ListLongArchivedContacts answers the parties archived before the cutoff whose contacts ORG still keeps (not erased),

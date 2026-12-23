@@ -40,13 +40,16 @@ type docKeys struct{ keys []string }
 
 func (d *docKeys) FindPersonalData(_ context.Context, q docapi.FindPersonalData) ([]kernel.PersonalDataHit, error) {
 	d.keys = q.ContactKeys
-	return []kernel.PersonalDataHit{{Context: "DOC", Kind: "DISPATCH_CONTACT", Subject: "DSP-1", Matched: q.ContactKeys[:1]}}, nil
+	return []kernel.PersonalDataHit{{Context: "DOC", Kind: "DISPATCH_CONTACT", Subject: "DSP-1", Matched: []string{"contact"}, Keys: q.ContactKeys[:1]}}, nil
 }
 
-// 验收标准_阶段10 二 1 (V2.172): a personal data request finds the person in ORG's contacts and COM's order contacts by
-// the name, phone or e-mail given (in any letter case and spacing), asks DOC for the dispatches of the contacts found,
-// keeps the hits and never the values; the copy reads them through ORG's and COM's own reads for the person's own
-// request, which log those reads; notes and the close; only org:HandlePersonalDataRequests, by name.
+// 验收标准_阶段10 二 1 (V2.172) and 五之一 (its review): a personal data request finds the person in ORG's contacts and
+// COM's order contacts by the name, phone or e-mail given (in any case, spacing or width; a phone with or without its
+// country code), asks DOC for the dispatches of the contacts found by their keys, keeps the hits (a contact by its key)
+// and never the values; the copy reads exactly the versions found of the hits the staff confirm, through ORG's and COM's
+// reads for the person's own request, which log those reads alone; a contact changed since to another person is not in
+// the copy; notes and the close under the request's lock; the same key asking something else is refused; an archived
+// party's contact is erased from the 36-month prompt; only org:HandlePersonalDataRequests, by name.
 func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 	ctx := context.Background()
 	platform := openPlatform(t)
@@ -106,6 +109,13 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// the shipper's documents contact is another person now: version 2 of S-DOCS (the review's H1)
+	if _, err = orgModule.ChangePartyContact(ctx, orgapi.ChangePartyContact{CommandID: "contact-change", TenantID: tenant, ActorID: "org-officer",
+		PartyID: "shipper-co", ExpectedRevision: 2, ContactID: "S-DOCS", Contact: orgapi.Contact{Purposes: []string{orgapi.ContactDocuments}, Name: "Test Person C",
+			Email: "docs-c@example.test"}, Reason: "Person A left"}); err != nil {
+		t.Fatal(err)
+	}
+
 	db, err := platform.newDB()
 	if err != nil {
 		t.Fatal(err)
@@ -120,64 +130,95 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 		t.Fatalf("a request with org:*: %v", err)
 	}
 	r, err := p.Open(dpo, open)
-	// the ORG contact, the same person frozen as the order's shipper contact, and the dispatch naming them
-	if err != nil || r.Status != RequestOpen || len(r.Hits) != 3 || r.Hits[0].Context != "ORG" || r.Hits[0].Subject != "shipper-co" || r.Hits[0].Item != "S-DOCS" ||
-		strings.Join(r.Hits[0].Matched, ",") != "name" || r.Hits[1].Context != "COM" || r.Hits[1].Item != comapi.PartyShipper || r.Hits[2].Context != "DOC" ||
-		strings.Join(r.LookedFor, ",") != "name,email" {
+	key := kernel.ORGContactKey("shipper-co", "S-DOCS")
+	// the ORG contact's first version, the same person frozen as the order's shipper contact, and the dispatch naming them
+	if err != nil || r.Status != RequestOpen || len(r.Hits) != 3 || r.Hits[0].No != 1 || r.Hits[0].Context != "ORG" || r.Hits[0].Subject != "shipper-co" ||
+		r.Hits[0].Item != key || fmt.Sprint(r.Hits[0].Versions) != "[1]" || strings.Join(r.Hits[0].Matched, ",") != "name" || r.Hits[1].Context != "COM" ||
+		r.Hits[1].Item != comapi.PartyShipper || r.Hits[2].Context != "DOC" || r.Hits[2].No != 3 || strings.Join(r.LookedFor, ",") != "name,email" ||
+		fmt.Sprint(r.NameOnly) != "[1 2]" || len(r.Incomplete) != 0 {
 		t.Fatalf("the request: %+v %v", r, err)
 	}
-	if strings.Join(docs.keys, ",") != kernel.ORGContactKey("shipper-co", "S-DOCS")+","+kernel.OrderContactKey("O-1", comapi.PartyShipper, 1) {
+	if strings.Join(docs.keys, ",") != key+","+kernel.OrderContactKey("O-1", comapi.PartyShipper, 1) {
 		t.Fatalf("DOC asked for: %v", docs.keys)
 	}
 	if again, err := p.Open(dpo, open); err != nil || again.RequestID != r.RequestID {
 		t.Fatalf("the same command again: %+v %v", again, err)
 	}
+	other := open
+	other.Name = "Test Person B"
+	if _, err = p.Open(dpo, other); !errors.Is(err, orgapi.ErrIdempotencyConflict) {
+		t.Fatalf("the same key for another person: %v", err)
+	}
+	other = open
+	other.Phone = "+49 40 5555 0002"
+	if _, err = p.Open(dpo, other); !errors.Is(err, orgapi.ErrIdempotencyConflict) {
+		t.Fatalf("the same key with another field: %v", err)
+	}
 	b, err := p.Open(dpo, OpenPersonalDataRequest{CommandID: "pdr-2", TenantID: tenant, ActorID: "dpo", Kind: RequestDeletion, RequesterReference: "TICKET-78",
-		Phone: "+49 (40) 5555-0002"})
+		Phone: "040 5555-0002"}) // without the country code, with the trunk 0
 	if err != nil || len(b.Hits) != 2 || b.Hits[0].Context != "COM" || b.Hits[0].Subject != "O-1" || b.Hits[0].Item != comapi.PartyConsignee || // and DOC's stand-in
-		strings.Join(b.Hits[0].Matched, ",") != "phone" {
+		strings.Join(b.Hits[0].Matched, ",") != "phone" || len(b.NameOnly) != 0 {
 		t.Fatalf("by the phone: %+v %v", b, err)
 	}
-	if _, err = p.Open(dpo, OpenPersonalDataRequest{CommandID: "pdr-3", TenantID: tenant, ActorID: "dpo", Kind: RequestAccess, RequesterReference: "T", Phone: "12"}); !errors.Is(err, orgapi.ErrRejected) {
+	if _, err = p.Open(dpo, OpenPersonalDataRequest{CommandID: "pdr-3", TenantID: tenant, ActorID: "dpo", Kind: RequestAccess, RequesterReference: "T", Phone: "123456"}); !errors.Is(err, orgapi.ErrRejected) {
 		t.Fatalf("nothing to look for: %v", err)
 	}
 
-	// the copy, read for the person's own request through ORG's and COM's reads, which log them
-	copyA, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-1", TenantID: tenant, ActorID: "dpo", RequestID: r.RequestID})
-	if err != nil || len(copyA.Items) != 3 || copyA.Items[0].Values["name"] != "Test Person A" || copyA.Items[0].Values["email"] != "docs-a@example.test" ||
-		copyA.Items[1].Values["name"] != "Test Person A" || copyA.Items[2].Values != nil {
+	// the copy: only the hits confirmed, exactly the versions found, read for the person's own request and logged
+	for _, hits := range [][]int{nil, {9}, {1, 1}} {
+		if _, err = p.Copy(dpo, CopyPersonalData{CommandID: "copy-0", TenantID: tenant, ActorID: "dpo", RequestID: r.RequestID, Hits: hits}); !errors.Is(err, orgapi.ErrRejected) {
+			t.Fatalf("a copy of hits %v: %v", hits, err)
+		}
+	}
+	since := time.Now().Add(-time.Minute)
+	copyA, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-1", TenantID: tenant, ActorID: "dpo", RequestID: r.RequestID, Hits: []int{1, 2, 3}})
+	if err != nil || len(copyA.Items) != 3 || len(copyA.Items[0].Versions) != 1 || copyA.Items[0].Versions[0].Version != 1 ||
+		copyA.Items[0].Versions[0].Values["name"] != "Test Person A" || copyA.Items[0].Versions[0].Values["email"] != "docs-a@example.test" ||
+		len(copyA.Items[1].Versions) != 1 || copyA.Items[1].Versions[0].Values["name"] != "Test Person A" || copyA.Items[2].Versions != nil || copyA.Items[2].Note == "" {
 		t.Fatalf("the copy: %+v %v", copyA, err)
 	}
-	copyB, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-2", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID})
-	if err != nil || copyB.Items[0].Values["phone"] != "+49 40 5555 0002" {
+	if strings.Contains(fmt.Sprint(copyA), "Test Person C") || strings.Contains(fmt.Sprint(copyA), "docs-c@") {
+		t.Fatalf("the copy holds the person who has the contact now: %+v", copyA)
+	}
+	copyB, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-2", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Hits: []int{1}})
+	if err != nil || len(copyB.Items) != 1 || len(copyB.Items[0].Versions) != 1 || copyB.Items[0].Versions[0].Values["phone"] != "+49 40 5555 0002" {
 		t.Fatalf("the order contact's copy: %+v %v", copyB, err)
 	}
-	reads, err := orgModule.ListContactAccess(ctx, orgapi.ListContactAccess{TenantID: tenant, ActorID: "dpo", PartyID: "shipper-co", Limit: 10,
-		Since: time.Now().Add(-time.Hour), Until: time.Now().Add(time.Hour)})
-	logged := false
-	for _, x := range reads {
-		logged = logged || x.ActorID == "dpo" && x.Purpose == kernel.PurposeDataSubjectRequest
-	}
-	if err != nil || !logged {
+	reads, err := orgModule.ListContactAccess(ctx, orgapi.ListContactAccess{TenantID: tenant, ActorID: "dpo", PartyID: "shipper-co", ReadBy: "dpo", Limit: 10,
+		Since: since, Until: time.Now().Add(time.Hour)})
+	if err != nil || len(reads) != 1 || reads[0].ActorID != "dpo" || reads[0].Purpose != kernel.PurposeDataSubjectRequest || strings.Join(reads[0].ContactIDs, ",") != "S-DOCS" {
 		t.Fatalf("ORG's log of the copy's read: %+v %v", reads, err)
 	}
-	// notes and the close; the request's own record
-	if _, err = p.Note(dpo, NotePersonalDataRequest{CommandID: "note-1", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID,
-		Note: "the order's consignee contact erased (EraseOrderContacts)"}); err != nil {
-		t.Fatal(err)
+	// notes, two at once under the request's lock (the review's L1); the close; the request's own record
+	errs := make(chan error, 2)
+	for i := range 2 {
+		go func() {
+			_, err := p.Note(dpo, NotePersonalDataRequest{CommandID: fmt.Sprintf("note-%d", i), TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID,
+				Note: fmt.Sprintf("step %d done", i)})
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("two notes at once: %v", err)
+		}
 	}
 	closed, err := p.Close(dpo, ClosePersonalDataRequest{CommandID: "close-1", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Outcome: "erased; the requester told"})
-	if err != nil || closed.Status != RequestClosed || len(closed.Events) != 4 || closed.Events[1].Kind != "COPIED" || closed.Events[2].Kind != "NOTED" || closed.ClosedAt == nil {
+	if err != nil || closed.Status != RequestClosed || len(closed.Events) != 5 || closed.Events[1].Kind != "COPIED" || closed.Events[1].Note != "a copy of hits 1" ||
+		closed.Events[2].Kind != "NOTED" || closed.Events[4].Kind != "CLOSED" || closed.ClosedAt == nil {
 		t.Fatalf("the closed request: %+v %v", closed, err)
 	}
-	if _, err = p.Note(dpo, NotePersonalDataRequest{CommandID: "note-2", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Note: "late"}); !errors.Is(err, orgapi.ErrRejected) {
+	if again, err := p.Close(dpo, ClosePersonalDataRequest{CommandID: "close-1", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Outcome: "erased; the requester told"}); err != nil || len(again.Events) != 5 {
+		t.Fatalf("the same close again: %+v %v", again, err)
+	}
+	if _, err = p.Note(dpo, NotePersonalDataRequest{CommandID: "note-9", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Note: "late"}); !errors.Is(err, orgapi.ErrRejected) {
 		t.Fatalf("a note on a closed request: %v", err)
 	}
 	list, err := p.List(dpo, ListPersonalDataRequests{TenantID: tenant, ActorID: "dpo", Status: RequestAnswered})
 	if err != nil || len(list) != 1 || list[0].RequestID != r.RequestID {
 		t.Fatalf("the answered requests: %+v %v", list, err)
 	}
-	pdrRawWrites(t, tenant, r.RequestID)
+	pdrRawWrites(t, tenant, r.RequestID, b.RequestID)
 
 	// 二 2: a party archived 37 months ago whose contact ORG keeps is listed for the privacy staff; one archived lately is not
 	if dsn := os.Getenv("IDP_CARGO_MIGRATOR_DSN"); dsn != "" {
@@ -196,11 +237,24 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 		if err != nil || len(old) != 1 || old[0].PartyID != "shipper-co" || old[0].Contacts != 1 || time.Since(old[0].ArchivedAt) < 36*30*24*time.Hour {
 			t.Fatalf("the long archived parties: %+v %v", old, err)
 		}
+		// the prompt is acted on: the archived party's contact is erased (the review's H2), and the prompt is gone
+		if _, err = orgModule.ErasePartyContact(ctx, orgapi.ErasePartyContact{CommandID: "erase-archived", TenantID: tenant, ActorID: "org-officer",
+			PartyID: "shipper-co", ExpectedRevision: 3, ContactID: "S-DOCS", Reason: "archived 36 months (privacy assessment D6)"}); err != nil {
+			t.Fatalf("the erasure of an archived party's contact: %v", err)
+		}
+		if _, err = orgModule.AddPartyContact(ctx, orgapi.AddPartyContact{CommandID: "add-archived", TenantID: tenant, ActorID: "org-officer",
+			PartyID: "consignee-co", ExpectedRevision: 1, ContactID: "X", Contact: orgapi.Contact{Purposes: []string{orgapi.ContactDocuments}, Name: "N",
+				Email: "n@example.test"}}); err == nil {
+			t.Fatal("any other change of an archived party's address book is refused")
+		}
+		if old, err = orgModule.ListLongArchivedContacts(ctx, orgapi.ListLongArchivedContacts{TenantID: tenant, ActorID: "dpo", Before: time.Now().AddDate(-3, 0, 0)}); err != nil || len(old) != 0 {
+			t.Fatalf("the prompt after the erasure: %+v %v", old, err)
+		}
 	}
 }
 
 // pdrRawWrites are the request tables' rules past the application, as the migrator.
-func pdrRawWrites(t *testing.T, tenant, request string) {
+func pdrRawWrites(t *testing.T, tenant, request, closed string) {
 	t.Helper()
 	dsn := os.Getenv("IDP_CARGO_MIGRATOR_DSN")
 	if dsn == "" {
@@ -216,7 +270,7 @@ func pdrRawWrites(t *testing.T, tenant, request string) {
 	}
 	defer conn.Close(ctx)
 	q := func(s string) string {
-		return strings.NewReplacer("$T", "'"+tenant+"'", "$R", "'"+request+"'").Replace(s)
+		return strings.NewReplacer("$T", "'"+tenant+"'", "$R", "'"+request+"'", "$C", "'"+closed+"'").Replace(s)
 	}
 	for _, c := range []struct{ name, sql, constraint string }{
 		{"the hits rewritten", `UPDATE cargo_platform.personal_data_request SET hits='[]' WHERE tenant_id=$T AND request_id=$R`, "personal_data_request_kept"},
@@ -227,6 +281,10 @@ func pdrRawWrites(t *testing.T, tenant, request string) {
 		{"closed without an outcome", `UPDATE cargo_platform.personal_data_request SET status='CLOSED', closed_by='dpo', closed_at=now() WHERE tenant_id=$T AND request_id=$R`,
 			"personal_data_request_closed"},
 		{"an event changed", `UPDATE cargo_platform.personal_data_request_event SET note='x' WHERE tenant_id=$T AND request_id=$R`, "personal_data_request_event_kept"},
+		{"an event after the close", `INSERT INTO cargo_platform.personal_data_request_event (tenant_id,request_id,event_no,kind,actor_id,at)
+            SELECT $T,$C,max(event_no)+1,'NOTED','dpo',now() FROM cargo_platform.personal_data_request_event WHERE tenant_id=$T AND request_id=$C`,
+			"personal_data_request_event_closed"},
+		{"the incomplete contexts rewritten", `UPDATE cargo_platform.personal_data_request SET incomplete='{ORG}' WHERE tenant_id=$T AND request_id=$R`, "personal_data_request_kept"},
 		{"an event out of order", `INSERT INTO cargo_platform.personal_data_request_event (tenant_id,request_id,event_no,kind,actor_id,at) VALUES ($T,$R,9,'NOTED','dpo',now())`,
 			"personal_data_request_event_numbered"},
 	} {

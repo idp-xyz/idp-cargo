@@ -359,6 +359,17 @@ type FindPersonalData struct {
 	Values   kernel.PersonalDataValues
 }
 
+// ReadPersonalData asks, for a person's own request, for the versions of the contact a hit found: the party, the
+// contact's key (kernel.ORGContactKey) and the versions (V2.172 五之一 修正一). Authorized as FindPersonalData, by name;
+// the read is logged for that contact alone, with the purpose DATA_SUBJECT_REQUEST.
+type ReadPersonalData struct {
+	TenantID   string
+	ActorID    string
+	PartyID    string
+	ContactKey string
+	Versions   []int64
+}
+
 // ListLongArchivedContacts asks for the parties archived before Before whose contacts ORG still keeps (V2.172).
 type ListLongArchivedContacts struct {
 	TenantID string
@@ -378,6 +389,7 @@ type ArchivedPartyContacts struct {
 type PersonalDataQueries interface {
 	FindPersonalData(ctx context.Context, q FindPersonalData) ([]kernel.PersonalDataHit, error)
 	ListLongArchivedContacts(ctx context.Context, q ListLongArchivedContacts) ([]ArchivedPartyContacts, error)
+	ReadPersonalData(ctx context.Context, q ReadPersonalData) ([]kernel.PersonalDataItem, error)
 }
 
 // AddressBookQueries is ORG's read side of address books for other contexts, such as COM carrying addresses

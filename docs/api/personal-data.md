@@ -5,21 +5,29 @@ Scope: `验收标准_阶段10_收尾余项.md` 二. A person asks the tenant to 
 **Permissions** (the `privacy` role holds them all):
 - `org:HandlePersonalDataRequests` (by name) for the requests.
 - Each context's own search permission, by name: `org:FindPersonalData`, `com:FindPersonalData`, `sea:FindPersonalData`, `doc:FindPersonalData`.
-- The reads of the copy: `org:ReadPartyContacts`, `com:ReadOrderContacts`, `com:ReadRestrictedOrderContacts`, `sea:ReadVgmSignatory`.
+- The copy's reads: ORG's and COM's under their `FindPersonalData`, SEA's under `sea:ReadVgmSignatory`.
 
 **Open** — `POST /v1/personal-data-requests` with `kind` (`ACCESS`, `CORRECTION`, `DELETION`), `requester_reference` (a ticket, not the person's details), any of `name`, `phone`, `email`, and `occurred_at`:
 - Cargo looks for the values in every version of ORG's contacts, COM's order contacts (restricted ones too), SEA's VGM signatories, and then DOC's dispatches that name the contacts found.
-- Names are compared in lower case with blanks collapsed, phones by their digits (five or more), e-mails in lower case.
+- Every value is first folded: full-width letters, digits and signs become ASCII; the ideographic and no-break spaces become spaces.
+- Names are compared in lower case with blanks collapsed, and e-mails in lower case.
+- Phones are compared by their digits before any extension (转, 分机, ext, x, #), without leading zeros, seven digits or more.
+  - Two phones match when they are equal, or when the shorter one ends the longer one and the longer has at most three digits more (a country code).
+  - So `+86 138…`, `0086 138…` and `138…` match, and so do `040 …` and `+49 40 …`.
+- A hit names its place without personal data: an ORG contact by its key (a hash), an order contact by its role, and the versions that hold the values.
+- The request lists `name_only`, the hits that matched on the name alone: check that they are the person before the copy.
+- Each context lists at most 1000 places. The request's `incomplete` names those that had more; narrow the search and open another request.
 - The request keeps where the person was found (`hits`) and which fields were given (`looked_for`), never the values.
 - SEA logs each signature found as a read for the person's own request.
 
-**Copy** — `POST /v1/personal-data-requests/{request_id}/copy`:
-- Cargo reads the values at each hit through the contexts' own reads, with the purpose `DATA_SUBJECT_REQUEST`; each context logs its reads.
-- It answers the copy, notes it on the request, and the request becomes `ANSWERED`.
+**Copy** — `POST /v1/personal-data-requests/{request_id}/copy` with `hits`, the numbers of the hits confirmed as the person (at least one):
+- Cargo reads exactly the versions each confirmed hit found, through the contexts' own reads for the person's own request (purpose `DATA_SUBJECT_REQUEST`). Each context logs that read alone.
+- A contact changed since to another person is not in the copy: the copy reads the version found, not the current one.
 - A dispatch has no values: its hit says which contacts it named.
+- The copy is noted on the request (`a copy of hits …`), and the request becomes `ANSWERED`.
 
 **Correct or delete**:
-- Use the contexts' commands: ORG's `POST /v1/parties/{party_id}/contacts/{contact_id}/change` and `…/erase`, COM's `POST /v1/orders/{order_id}/erase-contacts`.
+- Use the contexts' commands (an archived party's contacts can still be erased; nothing else changes in its address book): ORG's `POST /v1/parties/{party_id}/contacts/{contact_id}/change` and `…/erase`, COM's `POST /v1/orders/{order_id}/erase-contacts`.
 - Then note what was done: `POST …/notes`, with no personal data in the note.
 
 **Close** — `POST …/close` with the `outcome`.

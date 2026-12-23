@@ -181,7 +181,8 @@ jobs:
           GRANT EXECUTE ON FUNCTION cargo_sea.log_vgm_signatory_read(text, integer, text, text) TO cargo_app;
           GRANT EXECUTE ON FUNCTION cargo_sea.read_logged_vgm_signatory(uuid) TO cargo_app;
           GRANT EXECUTE ON FUNCTION cargo_sea.vgm_signatory_count(text) TO cargo_app;
-          GRANT EXECUTE ON FUNCTION cargo_sea.find_vgm_signatories(text[], text) TO cargo_app;
+          GRANT EXECUTE ON FUNCTION cargo_sea.log_vgm_signatory_search(text[], text) TO cargo_app;
+          GRANT EXECUTE ON FUNCTION cargo_sea.found_vgm_signatories(uuid) TO cargo_app;
           GRANT UPDATE (next_val,updated_at) ON cargo_sea.numbering_sequence TO cargo_app;
           GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_doc TO cargo_app;
           GRANT UPDATE (state,cancel_reason,cancelled_by,cancelled_at,movement_id,consolidation_id,revision,updated_at) ON cargo_doc.transport_document TO cargo_app;
