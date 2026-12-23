@@ -12,6 +12,14 @@ import { Section } from '../../components/DetailPage';
 const o = zhCN.operations;
 export type ExecutionOperation = components['schemas']['ful.ExecutionOperation'];
 
+/** A refused step's reason in Chinese by the code its module named, the module's text after it; the text alone when
+ * it names no code the dictionary knows. */
+export function refusalText(refusal: string): string {
+  const code = /\b([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/.exec(refusal)?.[1];
+  const zh = code ? (zhCN.errors as Record<string, string>)[code] : undefined;
+  return zh ? zhCN.withNote(zh, refusal) : refusal;
+}
+
 export function OperationResult({ operation, onClose }: { operation: ExecutionOperation; onClose: () => void }) {
   const enums = useEnums();
   const steps = operation.steps ?? [];
@@ -20,7 +28,7 @@ export function OperationResult({ operation, onClose }: { operation: ExecutionOp
     <Section title={o.title(enums.name('ful.operation.kind', operation.kind), operation.operation_id ?? '')}
       actions={<Button variant="outline" className="text-[13px]" onClick={onClose}>{o.close}</Button>}>
       <p role="status" className={operation.state === 'DONE' ? '' : 'font-medium'}>
-        {operation.state === 'DONE' ? o.done : operation.state === 'STOPPED' ? o.stopped(stopped?.no ?? operation.next_step ?? 0, stopped?.refusal ?? '') : enums.name('ful.operation.state', operation.state)}
+        {operation.state === 'DONE' ? o.done : operation.state === 'STOPPED' ? o.stopped(stopped?.no ?? operation.next_step ?? 0, refusalText(stopped?.refusal ?? '')) : enums.name('ful.operation.state', operation.state)}
       </p>
       <DataTable caption={o.steps} rows={steps} rowKey={(s) => String(s.no)}
         columns={[

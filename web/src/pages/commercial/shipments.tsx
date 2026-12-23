@@ -184,7 +184,7 @@ export function ShipmentPage() {
     </>
   );
   const tabs = [
-    { id: 'plan', label: s.tabs.plan, content: plan },
+    { id: 'plan', label: s.tabs.plan, content: () => <>{allowed('phy:Read') && <ConsolidationRecord id={id} revision={shipment.data.etag} done={refresh} />}{plan()}</> },
     { id: 'execution', label: s.tabs.execution, content: () => <ExecutionPanel id={id} /> },
     ...(allowed('phy:Read') ? [{ id: 'membership', label: s.tabs.membership, content: () => <MembershipPanel id={id} /> }] : []),
   ];
@@ -225,6 +225,42 @@ function PartsTable({ parts, live, onDialog }: { parts: PlannedPart[]; live: boo
     [live], // eslint-disable-line react-hooks/exhaustive-deps
   );
   return <DataTable caption={s.parts} columns={columns} rows={parts} rowKey={(r) => `${r.obligation_id}-${r.obligation_version}`} />;
+}
+
+// FUL's record of the consolidation against PHY's membership, which decides (V2.182): when a detach, an attach or a
+// change was done in PHY and its second half not sent, the shipment offers to record it (FUL reads PHY again then)
+function ConsolidationRecord({ id, revision, done }: { id: string; revision: string | null; done: () => void }) {
+  const allowed = useCan();
+  const [open, setOpen] = useState<null | { path: string; consolidation: string; title: string }>(null);
+  const execution = useQuery({ queryKey: ['shipment', id, 'execution'], queryFn: ({ signal }) => getJSON<Execution>(`/v1/shipments/${enc(id)}/execution`, signal) });
+  const membership = useQuery({ queryKey: ['shipment', id, 'membership'], queryFn: ({ signal }) => getJSON<Membership>(`/v1/shipments/${enc(id)}/consol-membership`, signal), retry: false });
+  // the dialog stays after its record makes the two agree, to say it is done
+  const dialog = open && (
+    <CommandDialog open onOpenChange={(o) => { if (!o) setOpen(null); }} title={open.title} path={open.path} revision={revision}
+      body={() => ({ consolidation_id: open.consolidation })} onDone={() => { done(); void execution.refetch(); void membership.refetch(); }} onReload={done}>
+      <p>{s.recordWhy}</p>
+    </CommandDialog>
+  );
+  // one place for the dialog whether the section shows or not: moving it would remount it and lose its state
+  return <>{mismatchSection()}{dialog}</>;
+
+  function mismatchSection() {
+    if (!execution.isSuccess || membership.isPending) return null;
+    const fulRecords = execution.data.data.consolidation_id ?? '';
+    const missing = membership.isError && (membership.error as { problem?: { status?: number } }).problem?.status === 404;
+    if (membership.isError && !missing) return null;
+    const phyLive = !missing && membership.data?.data.live ? (membership.data.data.entry?.consolidation_id ?? '') : '';
+    if (fulRecords === phyLive) return null;
+    const record = phyLive
+      ? { path: `/v1/shipments/${enc(id)}/consol-attachments`, consolidation: phyLive, title: s.recordAttach(phyLive), perm: 'ful:RecordConsolAttachment' }
+      : { path: `/v1/shipments/${enc(id)}/consol-detachments`, consolidation: fulRecords, title: s.recordDetach(fulRecords), perm: 'ful:RecordConsolDetachment' };
+    return (
+      <Section title={s.recordMismatch}>
+        <p role="status">{s.mismatch(fulRecords, phyLive)}</p>
+        {allowed(record.perm) && <Button variant="outline" className="self-start text-[14px]" onClick={() => setOpen(record)}>{record.title}</Button>}
+      </Section>
+    );
+  }
 }
 
 function ExecutionPanel({ id }: { id: string }) {

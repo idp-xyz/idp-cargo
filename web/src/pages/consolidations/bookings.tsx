@@ -116,7 +116,7 @@ export function BookingsPage() {
 
 // --- the request: legs and capacity ---
 
-interface LegForm {
+export interface LegForm {
   loading: string;
   discharge: string;
   flight: string;
@@ -124,7 +124,7 @@ interface LegForm {
   voyage: string;
   date: string;
 }
-interface RequestForm {
+export interface RequestForm {
   legs: LegForm[];
   pieces: string;
   weight: string;
@@ -294,9 +294,11 @@ export function BookingPage() {
     show && allowed(perm) ? <Button key={label} variant="outline" className="text-[14px]" onClick={() => setDialog(d)}>{label}</Button> : null;
   const awaiting = st === 'REQUESTED' || st === 'ACKNOWLEDGED';
   const r = x.request_in_force ?? x.request;
+  // a one-step operation's record shows on whichever tab the person is on
+  const op = operation && <OperationResult operation={operation} onClose={() => setOperation(null)} />;
   const overview = () => (
     <>
-      {operation && <OperationResult operation={operation} onClose={() => setOperation(null)} />}
+      {op}
       <Section title={b.tabs.overview}>
         <Facts rows={[
           [b.cols.status, <Coded key="s" code={st} name={enums.name('book.status', st)} />],
@@ -329,6 +331,7 @@ export function BookingPage() {
   );
   const capacity = () => (
     <>
+      {op}
       <Section title={b.capacityInForce(x.capacity?.version ?? 0)}>
         <CapacityLines lines={x.capacity?.lines ?? []} />
       </Section>
@@ -402,7 +405,7 @@ interface RefForm {
   type: string;
   value: string;
 }
-interface ConfirmedLegForm {
+export interface ConfirmedLegForm {
   loading: string;
   discharge: string;
   flight: string;
@@ -412,7 +415,7 @@ interface ConfirmedLegForm {
   eta: string;
   cutOffs: { kind: string; at: string }[];
 }
-interface LineForm {
+export interface LineForm {
   pieces: string;
   weight: string;
   volume: string;

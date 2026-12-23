@@ -1,0 +1,361 @@
+import { test, expect, type Browser, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+
+// The browser walk of V2.182 (验收标准_阶段11_界面.md 十三 12), on a real cargo-api and database, in a tenant of its own made
+// here through the UI: the legal entity, a customer, an airline with its IATA codes, a rate card, a quote, an order, two
+// shipments planned and confirmed (V2.180's and V2.181's pages); then a consolidation, its houses attached in one step, a
+// booking sent and confirmed with the carrier's mail, the carrier's change followed in one step, a house changed to
+// another consolidation, another detached and recorded in FUL, the consolidation amended; refusals, a version conflict,
+// a reason required, the lists by legal entity, the warehouse reading only, axe on every page, a house attached by
+// keyboard alone.
+
+const tenant = process.env.TENANT_CONSOL || `ui182-${Date.now().toString(36)}`;
+test.describe.configure({ mode: 'serial' });
+
+async function axe(page: Page, name: string) {
+  const r = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+  const bad = r.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
+  console.log(`axe ${name}: ${r.passes.length} rules passed, ${r.violations.length} findings, ${bad.length} critical or serious`);
+  for (const v of r.violations) console.log(`  ${v.impact} ${v.id}: ${v.nodes.slice(0, 3).map((n) => n.target.join(' ')).join(' | ')}`);
+  expect(bad.map((v) => v.id), `axe ${name}`).toEqual([]);
+}
+
+async function signIn(page: Page, actor: string, role: string) {
+  await page.goto('/login');
+  await page.getByLabel('租户').fill(tenant);
+  await page.getByLabel('用户编号').fill(actor);
+  await page.getByLabel('显示名').fill(actor);
+  await page.getByLabel('角色').selectOption(role);
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '我的待办' })).toBeVisible();
+}
+
+async function as(browser: Browser, actor: string, role: string): Promise<Page> {
+  const page = await (await browser.newContext()).newPage();
+  await signIn(page, actor, role);
+  return page;
+}
+
+const dialog = (page: Page) => page.getByRole('dialog');
+const field = (page: Page, label: string) => dialog(page).getByLabel(label, { exact: true });
+const evidence = (page: Page, text: string) => field(page, '编号或说明').fill(text);
+async function submit(page: Page, expectDone = true) {
+  await dialog(page).getByRole('button', { name: '提交' }).click();
+  if (expectDone) await expect(dialog(page).getByRole('status').last()).toContainText('已提交');
+}
+async function closeDialog(page: Page) {
+  await dialog(page).getByRole('button', { name: /关闭|取消/ }).last().click();
+  await expect(dialog(page)).toHaveCount(0);
+}
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000 + 8 * 3_600_000).toISOString().slice(0, 10);
+const mail = (name: string) => ({ name: `${name}.eml`, mimeType: 'message/rfc822', buffer: Buffer.from(`From: booking@airline.example\r\nSubject: ${name}\r\n\r\n${name} ${tenant}\r\n`) });
+async function attachMail(page: Page, name: string) {
+  await field(page, '证据文件').setInputFiles(mail(name));
+  await expect(dialog(page).getByText(/已存：/)).toBeVisible();
+}
+
+async function party(page: Page, id: string, name: string, roles: string[], ids: Array<[type: string, country: string, value: string]>) {
+  await page.goto('/parties');
+  await page.getByRole('button', { name: '新建交易方' }).click();
+  await field(page, '代码').fill(id);
+  await field(page, '法定名称').fill(name);
+  await submit(page, false);
+  await expect(page.getByRole('heading', { name })).toBeVisible();
+  for (const [type, country, value] of ids) {
+    await page.getByRole('button', { name: '记录证件' }).click();
+    await field(page, '证件种类').selectOption(type);
+    await field(page, '签发国家或地区').fill(country);
+    await field(page, '号码').fill(value);
+    await evidence(page, `${id} ${type}`);
+    await submit(page);
+    await closeDialog(page);
+  }
+  await page.getByRole('button', { name: '启用' }).click();
+  await evidence(page, `资料审核 ${id}`);
+  await submit(page);
+  await closeDialog(page);
+  for (const role of roles) {
+    await page.getByRole('button', { name: '批准角色' }).click();
+    await field(page, '法人').selectOption('LE-SH');
+    await field(page, '角色').selectOption(role);
+    await evidence(page, `合同 ${id}-${role}`);
+    await submit(page);
+    await closeDialog(page);
+  }
+}
+
+test('the ground through the earlier pages: a customer, an airline, a quote, an order, two shipments planned and confirmed', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const a1 = await as(browser, 'admin-1', 'admin');
+  await a1.goto('/legal-entities');
+  await a1.getByRole('button', { name: '登记法人' }).click();
+  await field(a1, '代码').fill('LE-SH');
+  await field(a1, '登记名称').fill('上海测试货运代理有限公司');
+  await evidence(a1, '营业执照 91310000MA1TEST');
+  await submit(a1);
+  await closeDialog(a1);
+  await a1.getByRole('link', { name: 'LE-SH' }).click();
+  await a1.getByRole('button', { name: '核实' }).click();
+  await submit(a1);
+  await closeDialog(a1);
+  await party(a1, 'P-ACME', '艾克美贸易有限公司', ['CUSTOMER'], [['CN_USCC', 'CN', '91310000MA1ACME016']]);
+  await party(a1, 'P-MU', '中国东方航空', ['CARRIER'], [['IATA_AIRLINE', 'ZZ', 'MU'], ['IATA_AWB_PREFIX', 'ZZ', '781']]);
+  // a rate card and a quote (V2.181)
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.getByLabel('当前法人').selectOption('LE-SH');
+  await o1.goto('/rate-cards');
+  await o1.getByRole('button', { name: '新建价卡' }).click();
+  await field(o1, '价卡号').fill('T-AIR');
+  await field(o1, '名称').fill('上海空运运价');
+  await submit(o1, false);
+  await o1.getByRole('button', { name: '起草版本' }).click();
+  await field(o1, '币种').selectOption('CNY');
+  await field(o1, '来源').fill('2026 年 12 月运价表');
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('button', { name: '加条目' }).click();
+  await field(o1, '起运地').fill('CNPVG');
+  await field(o1, '目的地').fill('DEFRA');
+  await field(o1, '费用代码').selectOption('AIR_FREIGHT');
+  await field(o1, '单价').fill('30');
+  await submit(o1);
+  await closeDialog(o1);
+  const s1 = await as(browser, 'sup-1', 'ops-supervisor');
+  await s1.goto('/rate-cards/T-AIR');
+  await s1.getByRole('button', { name: '发布', exact: true }).click();
+  await submit(s1);
+  await closeDialog(s1);
+  await o1.goto('/quotes');
+  await o1.getByRole('button', { name: '新建报价' }).click();
+  await field(o1, '客户').selectOption('P-ACME');
+  await field(o1, '起运地').fill('CNPVG');
+  await field(o1, '目的地').fill('DEFRA');
+  await field(o1, '件数').fill('10');
+  await field(o1, '毛重（公斤）').fill('500');
+  await dialog(o1).getByRole('button', { name: '计价' }).click();
+  await field(o1, 'AIR_FREIGHT 的成本（CNY）').fill('9000');
+  await field(o1, '报价号').fill('Q-1');
+  await field(o1, '有效期到').fill(day(30));
+  await submit(o1, false);
+  await o1.getByRole('button', { name: '客户接受' }).click();
+  await evidence(o1, '客户签回 2026-12-23');
+  await submit(o1);
+  await closeDialog(o1);
+  // an order of two lines, an allocation of each, a shipment of each, planned and confirmed
+  await o1.getByRole('button', { name: '建订单' }).click();
+  await field(o1, '订单号').fill('O-1');
+  await field(o1, '货物描述').fill('机器零件');
+  await field(o1, '件数').fill('6');
+  await field(o1, '毛重（公斤）').fill('300');
+  await field(o1, '运输方式').selectOption('AIR');
+  await field(o1, '装箱方式').selectOption('LOOSE');
+  await submit(o1, false);
+  await expect(o1.getByRole('heading', { name: 'O-1' })).toBeVisible();
+  await o1.getByRole('tab', { name: '货物行' }).click();
+  await o1.getByRole('button', { name: '加货物行' }).click();
+  await field(o1, '货物描述').fill('备件');
+  await field(o1, '件数').fill('4');
+  await field(o1, '毛重（公斤）').fill('200');
+  await field(o1, '原因').fill('客户追加备件');
+  await submit(o1);
+  await closeDialog(o1);
+  for (const [line, ob, sh, packs, kg] of [['1', 'O-1-1', 'SH-1', '6', '300'], ['2', 'O-1-2', 'SH-2', '4', '200']] as const) {
+    await o1.goto('/orders/O-1?tab=fulfilment');
+    await o1.getByRole('button', { name: '分配', exact: true }).click();
+    await field(o1, '货物行').selectOption(line);
+    await field(o1, '分配号').fill(ob);
+    await field(o1, '件数').fill(packs);
+    await field(o1, '毛重（公斤）').fill(kg);
+    await submit(o1);
+    await closeDialog(o1);
+    await o1.getByRole('table', { name: '履约分配' }).getByRole('row').filter({ hasText: ob }).getByRole('button', { name: '预留给货票' }).click();
+    await field(o1, '货票号').fill(sh);
+    await submit(o1);
+    await closeDialog(o1);
+    await o1.getByRole('table', { name: '货票预留' }).getByRole('row').filter({ hasText: sh }).getByRole('button', { name: '建货票' }).click();
+    await submit(o1);
+    await closeDialog(o1);
+    await o1.goto(`/shipments/${sh}`);
+    await o1.getByRole('button', { name: '改计划' }).click();
+    await field(o1, '运输方式').selectOption('AIR');
+    await field(o1, '装箱方式').selectOption('LOOSE');
+    await field(o1, '起运地').fill('CNPVG');
+    await field(o1, '目的地').fill('DEFRA');
+    await field(o1, '出发窗口从').fill(`${day(3)}T08:00`);
+    await field(o1, '出发窗口到').fill(`${day(6)}T08:00`);
+    await field(o1, '原因').fill('按客户要求的出发时间');
+    await submit(o1);
+    await closeDialog(o1);
+    await o1.getByRole('button', { name: '确认计划' }).click();
+    await submit(o1);
+    await closeDialog(o1);
+  }
+  console.log('walk: LE-SH, P-ACME (customer), P-MU (carrier, MU 781); T-AIR published; Q-1 accepted; O-1 with SH-1 (6 pk) and SH-2 (4 pk) planned and confirmed CNPVG → DEFRA');
+});
+
+test('a consolidation: made, both houses attached in one step', async ({ browser }) => {
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.getByLabel('当前法人').selectOption('LE-SH');
+  for (const id of ['C-1', 'C-2']) {
+    await o1.goto('/consolidations');
+    await o1.getByRole('button', { name: '新建集拼' }).click();
+    await field(o1, '集拼号').fill(id);
+    await field(o1, '起运机场').fill('PVG');
+    await field(o1, '目的机场').fill('FRA');
+    await field(o1, '计划出发').fill(`${day(4)}T10:00`);
+    await field(o1, '截单时间').fill(`${day(3)}T20:00`);
+    await submit(o1, false);
+    await expect(o1.getByRole('heading', { name: id })).toBeVisible();
+  }
+  await axe(o1, 'consolidation');
+  await o1.goto('/consolidations/C-1?tab=houses');
+  for (const sh of ['SH-1', 'SH-2']) {
+    await o1.getByRole('button', { name: '挂分单' }).click();
+    await field(o1, '货票').selectOption(sh);
+    await submit(o1, false);
+    await expect(o1.getByRole('status').filter({ hasText: '已完成：每一步都做了' })).toBeVisible();
+    await o1.getByRole('button', { name: '收起' }).click();
+  }
+  await expect(o1.getByRole('table', { name: '分单与货物' })).toContainText('SH-2');
+  await axe(o1, 'consolidation houses');
+  await o1.goto('/consolidations');
+  await expect(o1.getByRole('link', { name: 'C-1', exact: true })).toBeVisible();
+  await axe(o1, 'consolidations');
+  console.log('walk: C-1 and C-2 PVG → FRA made; SH-1 and SH-2 attached to C-1 in one step each (DONE)');
+});
+
+test('a booking: drafted from the workbench, sent with the mail, confirmed with the MAWB; the carrier’s change followed in one step', async ({ browser }) => {
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.goto('/consolidations/C-1?tab=bookings');
+  await o1.getByRole('button', { name: '新建订舱' }).click();
+  await field(o1, '订舱号').fill('BK-1');
+  await field(o1, '承运人').selectOption('P-MU');
+  await field(o1, '起飞机场').fill('PVG');
+  await field(o1, '到达机场').fill('FRA');
+  await field(o1, '航班').fill('MU219');
+  await field(o1, '出发日期').fill(day(4));
+  await field(o1, '件数').fill('10');
+  await field(o1, '毛重（公斤）').fill('500');
+  await submit(o1, false);
+  await expect(o1.getByRole('heading', { name: 'BK-1' })).toBeVisible();
+  await axe(o1, 'booking');
+  await o1.getByRole('button', { name: '记已发送' }).click();
+  await attachMail(o1, 'request-BK-1');
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('button', { name: '承运人确认' }).click();
+  await attachMail(o1, 'confirmation-BK-1');
+  await field(o1, '编号').fill('781-12345675');
+  await field(o1, '开航时间').fill(`${day(4)}T10:00`);
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(o1.getByText('781-12345675').first()).toBeVisible();
+  await o1.getByRole('tab', { name: '舱位' }).click();
+  await expect(o1.getByText(/第 1 行：10 件/)).toBeVisible();
+  await axe(o1, 'booking capacity');
+  // the carrier moves it to the next day's flight: followed in one step (BOOK, then AIR or SEA, then FUL for each house)
+  await o1.getByRole('button', { name: '承运人变更' }).click();
+  await attachMail(o1, 'change-BK-1');
+  await field(o1, '航班').fill('MU221');
+  await field(o1, '开航时间').fill(`${day(5)}T10:00`);
+  await field(o1, '原因').fill('航司换到第二天的航班');
+  await submit(o1, false);
+  await expect(o1.getByRole('region', { name: /一步操作：跟订舱变更/ })).toBeVisible();
+  await axe(o1, 'booking change followed');
+  await o1.goto('/bookings');
+  await expect(o1.getByRole('link', { name: 'BK-1', exact: true })).toBeVisible();
+  await axe(o1, 'bookings');
+  console.log('walk: BK-1 drafted from C-1, sent and confirmed (MAWB 781-12345675) with the carrier’s mail uploaded; the change to MU221 followed in one step');
+});
+
+test('houses: one changed to another consolidation in one step, one detached and recorded in FUL; the consolidation amended', async ({ browser }) => {
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.goto('/consolidations/C-1?tab=houses');
+  const row = (sh: string) => o1.getByRole('table', { name: '分单与货物' }).getByRole('row').filter({ hasText: sh });
+  await row('SH-2').getByRole('button', { name: '换集拼' }).click();
+  await field(o1, '换到的集拼').selectOption('C-2');
+  await submit(o1, false);
+  await expect(o1.getByRole('region', { name: /一步操作：换集拼/ })).toBeVisible();
+  await o1.getByRole('button', { name: '收起' }).click();
+  await row('SH-1').getByRole('button', { name: '移出' }).click();
+  await field(o1, '原因').selectOption('OTHER');
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('说明'); // OTHER needs its text, asked before sending
+  await field(o1, '说明').fill('客户改走海运');
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('heading', { name: '在货票上记下移出' })).toBeVisible(); // the second half opens
+  await closeDialog(o1); // left for later: the shipment's page offers it
+  await expect(row('SH-1')).toHaveCount(0);
+  await o1.goto('/shipments/SH-1');
+  await expect(o1.getByRole('region', { name: '集拼的记录' })).toContainText('集拼那边已经不在了');
+  await o1.getByRole('button', { name: '记下离开 C-1' }).click();
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(o1.getByRole('region', { name: '集拼的记录' })).toHaveCount(0);
+  await o1.goto('/consolidations/C-1?tab=houses');
+  await o1.getByRole('button', { name: '修改' }).click();
+  await field(o1, '截单时间').fill(`${day(3)}T18:00`);
+  await field(o1, '原因').fill('航司提前截单');
+  await submit(o1);
+  await closeDialog(o1);
+  console.log('walk: SH-2 changed to C-2 in one step; SH-1 detached (OTHER with its text), its FUL record left, then recorded from the shipment page; C-1 amended');
+});
+
+test('refusals, a version conflict, a reason; the lists; the warehouse reads only; a house attached by keyboard alone', async ({ browser }) => {
+  const o1 = await as(browser, 'ops-1', 'ops');
+  const o2 = await as(browser, 'ops-2', 'ops');
+  // refused: a consolidation with a house attached is not cancelled, in Chinese by its code
+  await o1.goto('/consolidations/C-2');
+  await o1.getByRole('button', { name: '取消集拼' }).click();
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('原因'); // asked first
+  await field(o1, '原因').fill('航线取消');
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('集拼上还挂着分单');
+  await closeDialog(o1);
+  // two people amend C-2 at once: the second is told and re-reads
+  await o2.goto('/consolidations/C-2');
+  await o1.getByRole('button', { name: '修改' }).click();
+  await o2.getByRole('button', { name: '修改' }).click();
+  await field(o1, '截单时间').fill(`${day(3)}T19:00`);
+  await field(o2, '计划出发').fill(`${day(4)}T11:00`);
+  for (const [p, why] of [[o1, '航司通知改截单时间'], [o2, '客户要求晚一点出发']] as const) await field(p, '原因').fill(why);
+  await submit(o1);
+  await closeDialog(o1);
+  await submit(o2, false);
+  await expect(dialog(o2).getByRole('alert')).toContainText('被改过');
+  await dialog(o2).getByRole('button', { name: '重新读取' }).click();
+  await expect(dialog(o2)).toContainText('已重新读取');
+  await closeDialog(o2);
+  // the lists under the title bar's legal entity
+  await o1.getByLabel('当前法人').selectOption('LE-SH');
+  await o1.goto('/consolidations');
+  await expect(o1.getByLabel('法人', { exact: true })).toHaveValue('LE-SH');
+  await expect(o1.getByRole('link', { name: 'C-2', exact: true })).toBeVisible();
+  // finance reads consolidations and bookings only: no button (the warehouse holds phy:* and may change a consolidation,
+  // but reads bookings only)
+  const f = await as(browser, 'fin-1', 'finance');
+  await f.goto('/consolidations/C-2');
+  await expect(f.getByRole('heading', { name: 'C-2' })).toBeVisible();
+  for (const name of ['修改', '关闭', '取消集拼', '挂分单']) await expect(f.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await axe(f, 'consolidation (finance)');
+  const w = await as(browser, 'wh-1', 'warehouse');
+  await w.goto('/bookings/BK-1');
+  for (const name of ['承运人变更', '要求变更', '要求取消']) await expect(w.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await axe(w, 'booking (warehouse)');
+  // the keyboard alone: SH-1 attached to C-2
+  await o1.goto('/consolidations/C-2?tab=houses');
+  await o1.getByRole('button', { name: '挂分单' }).focus();
+  await o1.keyboard.press('Enter');
+  await expect(dialog(o1)).toBeVisible();
+  await o1.keyboard.press('Tab'); // the shipment
+  for (let i = 0; i < 6 && (await o1.evaluate(() => (document.activeElement as HTMLSelectElement | null)?.tagName)) !== 'SELECT'; i++) await o1.keyboard.press('Tab');
+  await o1.keyboard.press('ArrowDown');
+  for (let i = 0; i < 12; i++) {
+    if ((await o1.evaluate(() => document.activeElement?.textContent ?? '')) === '提交') break;
+    await o1.keyboard.press('Tab');
+  }
+  await o1.keyboard.press('Enter');
+  await expect(o1.getByRole('status').filter({ hasText: '已完成：每一步都做了' })).toBeVisible();
+  console.log('walk: cancelling C-2 asked why, then was refused (houses attached); a concurrent amendment was told and re-read; finance saw no consolidation button, the warehouse no booking button; SH-1 attached to C-2 by keyboard alone');
+});

@@ -497,7 +497,9 @@ function ConsolCommands({ consol, revision, dialog, setDialog, close, done, onOp
         qs.set('departs_from', v.planned_departure);
         qs.set('departs_until', new Date(Date.parse(v.planned_departure) + 60_000).toISOString());
       }
-      return (await getJSON<{ items?: ShipmentSummary[] }>(`/v1/shipments?${qs}`, signal)).data.items ?? [];
+      // the consolidation's own houses are not offered again
+      const members = new Set((consol.members ?? []).map((m) => m.shipment_id));
+      return ((await getJSON<{ items?: ShipmentSummary[] }>(`/v1/shipments?${qs}`, signal)).data.items ?? []).filter((x) => !members.has(x.shipment_id));
     },
     enabled: dialog === 'attach',
   });

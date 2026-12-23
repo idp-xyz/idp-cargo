@@ -16,6 +16,7 @@ import { ProblemDetails } from './ProblemView';
 // - result unknown: the very same command is kept, to resend after looking (same key: never done twice), and kept for
 //   that command's address even when the dialog closes, so that opening it again resends the same command (十一之三 M1);
 // - the revision is the one the person saw when opening; only "重新读取" after a conflict moves it on (M3);
+// - a long form scrolls inside the dialog, its 提交 and 取消 always in sight (V2.182: a booking's legs and lines);
 // - while sending, the dialog does not close;
 // - the current legal entity changing (the title bar, or another tab) closes it unless it is sending (十二 4): a draft
 //   filled for one legal entity is not sent for another; an unknown result stays kept for its address.
@@ -152,7 +153,7 @@ export function CommandDialog(props: CommandDialogProps) {
         <DialogHeader>
           <DialogTitle className="text-[16px]">{props.title}</DialogTitle>
         </DialogHeader>
-        <DialogBody className="flex flex-col gap-3 px-5 py-4 text-[14px]">
+        <DialogBody className="flex flex-col gap-3 px-5 py-4 text-[14px] max-h-[70vh] overflow-y-auto">
           {props.description && <DialogDescription className="text-[13px]">{props.description}</DialogDescription>}
           <fieldset disabled={done || state.kind === 'sending' || state.kind === 'unknown'} className="flex flex-col gap-3">
             {props.children}
