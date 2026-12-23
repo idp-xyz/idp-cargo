@@ -19,9 +19,18 @@ func TestRun(t *testing.T) {
 		vars map[string]string
 		want string
 	}{
-		"no key":          {nil, map[string]string{"IDP_CARGO_POSTGRES_DSN": "postgres://x"}, "IDP_CARGO_API_TOKEN_KEY"},
-		"a short key":     {nil, map[string]string{"IDP_CARGO_API_TOKEN_KEY": base64.StdEncoding.EncodeToString([]byte("short"))}, "32 bytes"},
-		"a key not b64":   {nil, map[string]string{"IDP_CARGO_API_TOKEN_KEY": "%%%"}, "base64"},
+		"no key":        {[]string{"-dev-tokens"}, map[string]string{"IDP_CARGO_POSTGRES_DSN": "postgres://x"}, "IDP_CARGO_API_TOKEN_KEY"},
+		"a short key":   {[]string{"-dev-tokens"}, map[string]string{"IDP_CARGO_API_TOKEN_KEY": base64.StdEncoding.EncodeToString([]byte("short"))}, "32 bytes"},
+		"a key not b64": {[]string{"-dev-tokens"}, map[string]string{"IDP_CARGO_API_TOKEN_KEY": "%%%"}, "base64"},
+		// V2.167 (验收标准_阶段9 二): the identity platform, without -dev-tokens and without a development key
+		"neither":         {nil, map[string]string{"IDP_CARGO_POSTGRES_DSN": "postgres://x"}, "IDP_CARGO_OIDC_ISSUER"},
+		"an issuer alone": {nil, map[string]string{"IDP_CARGO_OIDC_ISSUER": "https://idp.example/realms/cargo"}, "IDP_CARGO_OIDC_AUDIENCE"},
+		"keys over http": {nil, map[string]string{"IDP_CARGO_OIDC_ISSUER": "https://idp.example/realms/cargo", "IDP_CARGO_OIDC_AUDIENCE": "idp-cargo-api",
+			"IDP_CARGO_OIDC_JWKS_URL": "http://idp.example/certs"}, "https"},
+		"a policy file missing": {nil, map[string]string{"IDP_CARGO_OIDC_ISSUER": "https://idp.example/realms/cargo", "IDP_CARGO_OIDC_AUDIENCE": "idp-cargo-api",
+			"IDP_CARGO_OIDC_JWKS_URL": "https://idp.example/certs", "IDP_CARGO_POLICY_FILE": "/nonexistent/policy.json"}, "no such file"},
+		"the platform, no database": {nil, map[string]string{"IDP_CARGO_OIDC_ISSUER": "https://idp.example/realms/cargo", "IDP_CARGO_OIDC_AUDIENCE": "idp-cargo-api",
+			"IDP_CARGO_OIDC_JWKS_URL": "https://idp.example/certs"}, "IDP_CARGO_POSTGRES_DSN"},
 		"no -dev-tokens":  {nil, map[string]string{"IDP_CARGO_API_TOKEN_KEY": key, "IDP_CARGO_POSTGRES_DSN": "postgres://x"}, "-dev-tokens"},
 		"no database":     {[]string{"-dev-tokens"}, map[string]string{"IDP_CARGO_API_TOKEN_KEY": key}, "IDP_CARGO_POSTGRES_DSN"},
 		"an unknown flag": {[]string{"-port", "1"}, map[string]string{"IDP_CARGO_API_TOKEN_KEY": key}, "flag provided but not defined"},

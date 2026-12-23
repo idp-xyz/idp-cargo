@@ -277,7 +277,7 @@ func TestEveryPublicMethodOfARoutedContextHasOneRoute(t *testing.T) {
 func TestTheRolesAreWellFormed(t *testing.T) {
 	for role, perms := range Roles {
 		for _, p := range perms {
-			if !permissionForm.MatchString(p) {
+			if !policyPermission(p) {
 				t.Errorf("%s: %q", role, p)
 			}
 		}

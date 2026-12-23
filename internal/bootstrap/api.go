@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
 	"time"
 
 	airmodule "go.idp.xyz/idp-cargo/internal/contexts/air"
@@ -40,9 +42,12 @@ import (
 // legal entities' commercial policy is configurable (the floor of a quote's margin and how far an overridden line may
 // sell below its rated sell, in basis points).
 //
-// Until the IDP identity platform is connected, tokens are HS256-signed with TokenKey (32 bytes or more), name
-// TokenIssuer and TokenAudience, and live 24 hours at most: for development and tests only.
+// The identity platform's tokens are verified by Platform (V2.167; 验收标准_阶段9 二): an identity.JWKSVerifier.
+// Development tokens, HS256-signed with TokenKey (32 bytes or more), naming TokenIssuer and TokenAudience and living 24
+// hours at most, are taken beside it only when TokenKey is given (cargo-api -dev-tokens): for development, the trial and
+// tests only.
 type APIConfig struct {
+	Platform           identity.Verifier
 	TokenKey           []byte
 	TokenIssuer        string
 	TokenAudience      string
@@ -54,8 +59,17 @@ type APIConfig struct {
 	Evidence evidence.Store
 }
 
-func (c APIConfig) verifier() identity.HS256Verifier {
+func (c APIConfig) devVerifier() identity.HS256Verifier {
 	return identity.HS256Verifier{Key: c.TokenKey, Issuer: c.TokenIssuer, Audience: c.TokenAudience, Leeway: time.Minute}
+}
+
+// verifier is the identity platform's verifier, with development tokens beside it when a development key is given.
+func (c APIConfig) verifier() identity.Verifier {
+	v := identity.EitherVerifier{Platform: c.Platform}
+	if len(c.TokenKey) > 0 {
+		v.Dev = c.devVerifier()
+	}
+	return v
 }
 
 // API assembles the contexts the HTTP API serves, each authorized by the permissions of the request's verified
@@ -69,8 +83,10 @@ func (c APIConfig) verifier() identity.HS256Verifier {
 // which the platform reads for it (V2.143).
 func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	switch {
-	case len(cfg.TokenKey) < 32 || cfg.TokenIssuer == "" || cfg.TokenAudience == "":
-		return nil, errors.New("bootstrap: the API needs a token key of 32 bytes or more, an issuer and an audience")
+	case cfg.Platform == nil && len(cfg.TokenKey) == 0:
+		return nil, errors.New("bootstrap: the API needs the identity platform's verifier, or development tokens' key")
+	case len(cfg.TokenKey) > 0 && (len(cfg.TokenKey) < 32 || cfg.TokenIssuer == "" || cfg.TokenAudience == ""):
+		return nil, errors.New("bootstrap: development tokens need a key of 32 bytes or more, an issuer and an audience")
 	case cfg.MarginFloorBP < 0 || cfg.MarginFloorBP > 10_000 || cfg.RateCardDiscountBP < 0 || cfg.RateCardDiscountBP > 10_000:
 		return nil, errors.New("bootstrap: the margin floor and rate card discount are 0 to 10,000 basis points")
 	}
@@ -132,7 +148,7 @@ func MintDevToken(cfg APIConfig, tenant, actor string, permissions []string, ttl
 	if err != nil {
 		return "", err
 	}
-	if _, err = cfg.verifier().Verify(context.Background(), token); err != nil {
+	if _, err = cfg.devVerifier().Verify(context.Background(), token); err != nil {
 		return "", err
 	}
 	return token, nil
@@ -449,4 +465,51 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	}
 	return contexts{org: org, rate: rate, com: com, ful: ful, phy: phy, book: book, sea: sea, air: air, fin: fin, doc: doc, evt: evt, sources: sources,
 		cases: cases, cus: cus}, nil
+}
+
+// IdentityPlatformFromEnv is the identity platform's verifier (V2.167; 验收标准_阶段9 二) when IDP_CARGO_OIDC_ISSUER is set: its
+// tokens from that issuer for IDP_CARGO_OIDC_AUDIENCE, verified by the JWK set at IDP_CARGO_OIDC_JWKS_URL (https), the
+// tenant and the roles from the claims IDP_CARGO_OIDC_TENANT_CLAIM and IDP_CARGO_OIDC_ROLES_CLAIM (tenant_id and roles by
+// default), the roles' permissions from the policy file IDP_CARGO_POLICY_FILE or the platform's roles. Nil without one. The
+// JWK set is read by readKeys, which reads it at once and then in the background until its ctx ends (验收标准_阶段9 二之二):
+// the server runs it when it serves, nothing else.
+func IdentityPlatformFromEnv(getenv func(string) string, logger *slog.Logger) (v identity.Verifier, readKeys func(context.Context), err error) {
+	issuer := getenv("IDP_CARGO_OIDC_ISSUER")
+	if issuer == "" {
+		return nil, nil, nil
+	}
+	audience, jwks := getenv("IDP_CARGO_OIDC_AUDIENCE"), getenv("IDP_CARGO_OIDC_JWKS_URL")
+	if audience == "" || !strings.HasPrefix(jwks, "https://") {
+		return nil, nil, errors.New("the identity platform needs IDP_CARGO_OIDC_AUDIENCE and an https IDP_CARGO_OIDC_JWKS_URL")
+	}
+	policy := DefaultRolePolicy()
+	if path := getenv("IDP_CARGO_POLICY_FILE"); path != "" {
+		var err error
+		if policy, err = LoadRolePolicy(path); err != nil {
+			return nil, nil, err
+		}
+	}
+	keys := &identity.HTTPJWKS{URL: jwks, Logger: logger}
+	var mu sync.Mutex
+	warned := map[string]time.Time{}
+	return identity.JWKSVerifier{Issuer: issuer, Audience: audience, Keys: keys,
+		TenantClaim: getenv("IDP_CARGO_OIDC_TENANT_CLAIM"), RolesClaim: getenv("IDP_CARGO_OIDC_ROLES_CLAIM"), Permissions: policy.Permissions,
+		Unknown: func(actor string, roles []string) { // each role once an hour: platforms add their own roles to every token (L6)
+			mu.Lock()
+			defer mu.Unlock()
+			now := time.Now()
+			var fresh []string
+			for _, r := range roles {
+				if now.Sub(warned[r]) >= time.Hour {
+					warned[r] = now
+					fresh = append(fresh, r)
+				}
+			}
+			if len(warned) > 1000 {
+				clear(warned)
+			}
+			if len(fresh) > 0 {
+				logger.Warn("a token named roles the role policy does not know; they give no permission (each logged once an hour)", "actor", actor, "roles", fresh)
+			}
+		}}, keys.Run, nil
 }
