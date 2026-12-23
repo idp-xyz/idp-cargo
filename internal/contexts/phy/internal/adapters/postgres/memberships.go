@@ -258,7 +258,8 @@ func Conflict(err error) bool {
 	}
 	switch pgErr.ConstraintName {
 	case "membership_entry_consolidation_open", "consolidation_cancelled_without_houses", "load_line_conservation", "membership_entry_loaded",
-		"consolidation_executions_closed", "consolidation_reopen_before_tender", "load_execution_consolidation", "cargo_lot_complete":
+		"consolidation_executions_closed", "consolidation_reopen_before_tender", "load_execution_consolidation", "cargo_lot_complete",
+		"dangerous_goods_record_completed_uld", "build_up_dangerous_goods": // V2.175: a race the database caught; read again and try again
 		return true
 	}
 	return false

@@ -95,8 +95,12 @@ BEGIN
       RAISE EXCEPTION 'cargo_phy: transfer %/%/% does not carry the source''s dangerous goods', NEW.tenant_id, NEW.lot_id, to_jsonb(NEW)->>'transfer_no'
         USING ERRCODE = 'check_violation', CONSTRAINT = 'lot_transfer_dangerous_goods';
     END IF;
-  ELSIF to_jsonb(NEW)->>'inherited_from_lot_id' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cargo_phy.lot_transfer t
-       WHERE t.tenant_id = NEW.tenant_id AND t.lot_id = to_jsonb(NEW)->>'inherited_from_lot_id' AND t.to_lot_id = NEW.lot_id) THEN
+  ELSIF to_jsonb(NEW)->>'inherited_from_lot_id' IS NOT NULL AND (NOT EXISTS (SELECT 1 FROM cargo_phy.lot_transfer t
+       WHERE t.tenant_id = NEW.tenant_id AND t.lot_id = to_jsonb(NEW)->>'inherited_from_lot_id' AND t.to_lot_id = NEW.lot_id)
+       -- the record it names holds dangerous goods, the same as it carries (the recheck's N2)
+       OR NOT EXISTS (SELECT 1 FROM cargo_phy.dangerous_goods_record o WHERE o.tenant_id = NEW.tenant_id
+         AND o.lot_id = to_jsonb(NEW)->>'inherited_from_lot_id' AND o.record_no = (to_jsonb(NEW)->>'inherited_from_no')::int
+         AND jsonb_array_length(o.items) > 0 AND o.items = (to_jsonb(NEW)->'items'))) THEN
     RAISE EXCEPTION 'cargo_phy: lot %/% names a record of a lot it was not transferred from', NEW.tenant_id, NEW.lot_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'dangerous_goods_inherited';
   END IF;

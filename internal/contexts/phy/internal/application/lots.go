@@ -210,28 +210,35 @@ func (h RecordDangerousGoods) Handle(ctx context.Context, c RecordDangerousGoods
 	if err = h.authorizeLot(ctx, c.Scope, ActionRecordDangerousGoods, c.LotID); err != nil {
 		return Receipt{}, err
 	}
+	// a record with items is not taken while the lot is on a ULD completed and not reopened (the review's M2): the
+	// completion checked what the ULD carried then. The executions holding the lot, in any state, are read before any
+	// lock and without one (the recheck's N1: a completed build-up is CLOSED, and an execution locked after the lot would
+	// invert the build-up's order); the database refuses the race this read leaves (dangerous_goods_record_completed_uld).
+	if len(c.Items) > 0 {
+		if err = h.Tx.WithinTransaction(ctx, func(txCtx context.Context) error {
+			holding, err := h.Executions.HoldingLot(txCtx, c.Scope.TenantID, c.LotID)
+			if err != nil {
+				return err
+			}
+			for _, id := range holding {
+				x, _, err := h.Executions.Read(txCtx, c.Scope.TenantID, id)
+				if err != nil {
+					return err
+				}
+				if _, done := x.CompletedULD(); done {
+					return fmt.Errorf("%w: lot %s is on ULD %s, completed: reopen it before recording its dangerous goods",
+						phy.ErrInvalidDangerousGoods, c.LotID, id)
+				}
+			}
+			return nil
+		}); err != nil {
+			return Receipt{}, err
+		}
+	}
 	return h.writeOnce(ctx, c.Scope, c.CommandID, hash, func(txCtx context.Context) (Receipt, aggregate, error) {
 		l, revision, err := h.Lots.Load(txCtx, c.Scope.TenantID, c.LotID)
 		if err != nil {
 			return Receipt{}, nil, err
-		}
-		// a record with items is not taken while the lot is on a ULD completed and not reopened (the review's M2): the
-		// completion checked what the ULD carried then; the database refuses it too
-		if len(c.Items) > 0 {
-			live, err := h.Executions.WithLiveLot(txCtx, c.Scope.TenantID, c.LotID)
-			if err != nil {
-				return Receipt{}, nil, err
-			}
-			for _, id := range live {
-				x, _, err := h.Executions.Load(txCtx, c.Scope.TenantID, id)
-				if err != nil {
-					return Receipt{}, nil, err
-				}
-				if _, done := x.CompletedULD(); done {
-					return Receipt{}, nil, fmt.Errorf("%w: lot %s is on ULD %s, completed: reopen it before recording its dangerous goods",
-						phy.ErrInvalidDangerousGoods, c.LotID, id)
-				}
-			}
 		}
 		if revision != c.ExpectedRevision {
 			return Receipt{}, nil, phy.ErrConflict

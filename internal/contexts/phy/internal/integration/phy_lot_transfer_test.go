@@ -143,9 +143,16 @@ func TestReceivedCartonsMoveToANewLotOnPostgres(t *testing.T) {
 	ok(t, 1)(f.module.ReceiveCargo(ctx, f.receive("rcv-L-SH-3", "L-SH-3", "SH-3", 0, 4, api.ConditionGood, at)))
 	f.ful.split("SH-3B", "SH-3", 1)
 	f.ful.replan("SH-3", 3)
-	ok(t, 2)(f.transferLot(ctx, api.TransferLotPacks{CommandID: "move-SH-3", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-SH-3",
-		ExpectedRevision: 1, ToLotID: "L-SH-3B", ToShipmentID: "SH-3B", Packs: 1, Weighing: weighed, LabelReference: "LBL-SH-3B",
+	// V2.175's recheck, N3: the lot holds dangerous goods, recorded through PHY; its carton keeps them on the new lot
+	ok(t, 2)(f.module.RecordDangerousGoods(ctx, api.RecordDangerousGoods{CommandID: "dg-SH-3", TenantID: f.tenant, ActorID: "wh-1", LotID: "L-SH-3",
+		ExpectedRevision: 1, Items: []api.DangerousGoodsItem{{UNNumber: "UN3480", Class: "9", PackingGroup: "II", CargoAircraftOnly: true}},
+		Evidence: evidence("dgd-SH-3", at), OccurredAt: at}))
+	ok(t, 3)(f.transferLot(ctx, api.TransferLotPacks{CommandID: "move-SH-3", TenantID: f.tenant, ActorID: "ops-1", LotID: "L-SH-3",
+		ExpectedRevision: 2, ToLotID: "L-SH-3B", ToShipmentID: "SH-3B", Packs: 1, Weighing: weighed, LabelReference: "LBL-SH-3B",
 		Evidence: evidence("relabel-SH-3", move), OccurredAt: move}))
+	if dst := f.lot(t, "L-SH-3B"); len(dst.DangerousGoods) != 1 || !dst.DangerousGoods[0].CargoAircraftOnly || len(dst.DangerousGoodsRecords) != 1 {
+		t.Fatalf("the new lot's dangerous goods: %+v", dst.DangerousGoodsRecords)
+	}
 	err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
 		_, err := e.Exec(ctx, `INSERT INTO cargo_phy.measurement_version (tenant_id,lot_id,version_no,gross_weight_unit,gross_weight,method,evidence_source,
               evidence_reference,evidence_occurred_at,measured_by,measured_at,entered_at,transfer_no) VALUES ($1,'L-SH-3',1,'KGM',5,'DERIVED','WMS','RAW',
