@@ -3,6 +3,7 @@ package kernel
 import (
 	"errors"
 	"math"
+	"slices"
 )
 
 var (
@@ -60,6 +61,16 @@ var minorDigits = map[CurrencyCode]int{
 	"THB": 2, "MYR": 2, "IDR": 2, "PHP": 2, "MXN": 2, "BRL": 2, "ARS": 2, "COP": 2, "PEN": 2, "ZAR": 2, "EGP": 2, "NGN": 2, "KES": 2, "MAD": 2,
 	"JPY": 0, "KRW": 0, "VND": 0, "CLP": 0, "ISK": 0, "PYG": 0, "UGX": 0, "XAF": 0, "XOF": 0,
 	"KWD": 3, "BHD": 3, "OMR": 3, "JOD": 3, "TND": 3, "IQD": 3, "LYD": 3,
+}
+
+// Currencies answers the currencies the kernel lists, by code (V2.178: the UI's choices).
+func Currencies() []CurrencyCode {
+	out := make([]CurrencyCode, 0, len(minorDigits))
+	for c := range minorDigits {
+		out = append(out, c)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // MinorDigits returns a currency's ISO 4217 minor digits, when the kernel lists the currency.

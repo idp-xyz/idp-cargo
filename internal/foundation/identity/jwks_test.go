@@ -111,6 +111,11 @@ func TestTheIdentityPlatformsTokens(t *testing.T) {
 		!slices.Equal(unknownSeen, []string{"auditor"}) {
 		t.Fatalf("an RS256 token: %+v %v (unknown %v)", p, err, unknownSeen)
 	}
+	// V2.178: the role names and the person's name, for the UI only (the permissions are the policy's)
+	if p, err = v.Verify(context.Background(), signJWT(t, "RS256", "rsa-1", rsaKey, claims(map[string]any{"name": "  王\u0007小二  "}))); err != nil ||
+		p.Name != "王小二" || len(p.Roles) == 0 {
+		t.Fatalf("the name and roles: %+v %v", p, err)
+	}
 	if p, err = v.Verify(context.Background(), signJWT(t, "ES256", "ec-1", ecKey, claims(map[string]any{"groups": []string{"finance"}, "aud": "idp-cargo-api"}))); err != nil ||
 		!slices.Equal(p.Permissions, []string{"fin:*"}) {
 		t.Fatalf("an ES256 token: %+v %v", p, err)

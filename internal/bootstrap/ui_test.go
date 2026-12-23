@@ -1,0 +1,200 @@
+package bootstrap
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
+)
+
+// V2.178 (验收标准_阶段11_界面.md 九 9): every command that expects a revision names the GET whose ETag it takes, and
+// that GET is a route of the table answering an ETag; the two that cannot are named here with their reason. No
+// exception is stale.
+func TestEveryIfMatchCommandNamesItsRevisionSource(t *testing.T) {
+	ops := APIRoutes()
+	sources := RevisionSources(ops)
+	gets := map[string]httpapi.Op{}
+	commands := map[string]bool{}
+	for _, op := range ops {
+		if op.Method == "GET" {
+			gets["GET "+op.Path] = op
+		}
+		if op.IfMatch() {
+			commands[op.Method+" "+op.Path] = true
+		}
+	}
+	notETag := map[string]string{
+		"GET /v1/container-visits/{visit}": "a hand-written SEA route: it answers the visit's revision as ETag, outside the table's schemas",
+		"GET /v1/inbound-connections":      "a list: the connection's revision is its item's",
+	}
+	n := 0
+	for cmd := range commands {
+		n++
+		src, ok := sources[cmd]
+		if !ok {
+			t.Errorf("%s names no revision source", cmd)
+			continue
+		}
+		get, ok := gets[src]
+		switch {
+		case !ok:
+			t.Errorf("%s: its source %s is not a route", cmd, src)
+		case !get.ETag() && notETag[src] == "":
+			t.Errorf("%s: its source %s answers no ETag", cmd, src)
+		}
+	}
+	for cmd := range revisionExceptions {
+		if !commands[cmd] {
+			t.Errorf("the exception %s is not an If-Match command", cmd)
+		}
+	}
+	if n < 200 {
+		t.Fatalf("only %d If-Match commands", n)
+	}
+	doc, err := OpenAPIDocument()
+	if err != nil || !strings.Contains(string(doc), `"x-revision-from": "GET /v1/documents/{document_id}"`) {
+		t.Fatalf("the document does not state x-revision-from: %v", err)
+	}
+}
+
+// V2.178 (九 7): the enumerations' values are the code's own: each to-do kind and unit appears in the code as a
+// quoted value, the modules are the to-do list's, the severities and statuses EVT's, the roles roles.go's; each value
+// has its names and appears once.
+func TestTheEnumerationsAreTheCodes(t *testing.T) {
+	source := sourceText(t)
+	byField := map[string][]EnumValue{}
+	for _, e := range enumerations().Items {
+		byField[e.Field] = e.Values
+		seen := map[string]bool{}
+		for _, v := range e.Values {
+			if v.Value == "" || v.ZH == "" || v.EN == "" || seen[v.Value] {
+				t.Errorf("%s: %+v", e.Field, v)
+			}
+			seen[v.Value] = true
+		}
+	}
+	values := func(field string) []string {
+		var out []string
+		for _, v := range byField[field] {
+			out = append(out, v.Value)
+		}
+		return out
+	}
+	for _, kind := range values("to_do.kind") {
+		if kind == "ONE_STEP_STOPPED" { // "ONE_STEP_" + the operation's state (workbench.go)
+			continue
+		}
+		if !strings.Contains(source, `"`+kind+`"`) {
+			t.Errorf("the to-do kind %s is not in the code", kind)
+		}
+	}
+	for _, u := range units {
+		if !strings.Contains(source, `"`+u.Code+`"`) {
+			t.Errorf("the unit %s is not in the code", u.Code)
+		}
+	}
+	if !slices.Equal(values("to_do.module"), toDoModules) {
+		t.Errorf("modules %v", values("to_do.module"))
+	}
+	if !slices.Equal(values("to_do.severity"), []string{evtapi.SeverityHigh, evtapi.SeverityMedium, evtapi.SeverityLow}) ||
+		!slices.Equal(values("to_do.status"), []string{evtapi.CasePending, evtapi.CaseInProgress}) {
+		t.Errorf("severities %v, statuses %v", values("to_do.severity"), values("to_do.status"))
+	}
+	if !slices.Equal(values("role"), slices.Sorted(maps.Keys(Roles))) {
+		t.Errorf("roles %v", values("role"))
+	}
+	if len(namedActions(APIRoutes())) == 0 {
+		t.Error("no action is granted by name only")
+	}
+}
+
+// sourceText answers the non-test Go source under internal/.
+func sourceText(t *testing.T) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir("..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || strings.HasSuffix(path, "enumerations.go") {
+			return err
+		}
+		body, err := os.ReadFile(path)
+		b.Write(body)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+// V2.178 (九 4, 6): GET /ui-config states the platform's login only with the UI's client, and the development login;
+// POST /dev/sessions opens a session only from this machine, for roles of roles.go, with their permissions, the role
+// names and the name in the token.
+func TestTheUIConfigAndTheDevelopmentSessions(t *testing.T) {
+	read := func(h http.Handler) UIConfig {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/ui-config", nil))
+		var c UIConfig
+		if err := json.Unmarshal(w.Body.Bytes(), &c); err != nil || w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		return c
+	}
+	if c := read(uiConfigHandler(UISettings{Issuer: "https://id.example.com/realms/cargo"}, false)); c.OIDC != nil || c.DevLogin || c.APIVersion != APIVersion {
+		t.Errorf("without a client: %+v", c)
+	}
+	s := UISettingsFromEnv(func(k string) string {
+		return map[string]string{"IDP_CARGO_OIDC_ISSUER": "https://id.example.com/realms/cargo", "IDP_CARGO_OIDC_AUDIENCE": "idp-cargo-api",
+			"IDP_CARGO_UI_OIDC_CLIENT_ID": "cargo-web"}[k]
+	})
+	c := read(uiConfigHandler(s, true))
+	if c.OIDC == nil || c.OIDC.ClientID != "cargo-web" || !slices.Equal(c.OIDC.Scopes, []string{"openid", "profile"}) || !c.DevLogin {
+		t.Errorf("with a client: %+v", c)
+	}
+	if o := uiOrigin(s); !slices.Equal(o, []string{"https://id.example.com"}) {
+		t.Errorf("the platform's origin: %v", o)
+	}
+
+	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	h := devSessionsHandler(cfg)
+	post := func(remote, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/dev/sessions", strings.NewReader(body))
+		r.RemoteAddr = remote
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	ok := `{"tenant_id":"trial","actor_id":"ops-1","name":"王操作","roles":["ops","docs"]}`
+	if w := post("192.168.1.9:5000", ok); w.Code != 403 {
+		t.Errorf("from another machine: %d", w.Code)
+	}
+	for body, want := range map[string]int{`{"tenant_id":"trial","actor_id":"ops-1","roles":[]}`: 422, `{"tenant_id":"trial","actor_id":"ops-1","roles":["captain"]}`: 422,
+		`{"tenant_id":"trial","actor_id":"ops-1","roles":["ops"],"admin":true}`: 400, `not json`: 400} {
+		if w := post("127.0.0.1:5000", body); w.Code != want {
+			t.Errorf("%s: %d, want %d", body, w.Code, want)
+		}
+	}
+	w := post("[::1]:5000", ok)
+	var got DevSessionToken
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || w.Code != 201 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	p, err := cfg.devVerifier().Verify(context.Background(), got.Token)
+	want, _ := RolePermissions([]string{"ops", "docs"}, nil)
+	if err != nil || p.TenantID != "trial" || p.ActorID != "ops-1" || p.Name != "王操作" || !slices.Equal(p.Roles, []string{"ops", "docs"}) ||
+		!slices.Equal(p.Permissions, want) || !got.ExpiresAt.Equal(p.ExpiresAt.Truncate(1e9)) {
+		t.Fatalf("the session's token: %+v, %v", p, err)
+	}
+}

@@ -117,9 +117,12 @@ tools/localpg/localpg.sh grants trial
 mint_tokens
 stop_server
 mkdir -p "$dir/evidence" && chmod 700 "$dir/evidence"
+# the web UI (V2.178): the built one when there is one (web/dist, V2.179), else a placeholder page
+ui="$(pwd)/web/dist"
+[ -f "$ui/index.html" ] || ui="$(pwd)/tools/demo/ui-placeholder"
 # no rate limits in the trial (V2.168): its walks send requests one after another, faster than a person
 IDP_CARGO_API_TOKEN_KEY=$(cat "$dir/token.key") IDP_CARGO_EVIDENCE_DIR="$dir/evidence" IDP_CARGO_RATE_PER_ACTOR=0 IDP_CARGO_RATE_PER_TENANT=0 \
-  nohup "$dir/bin/cargo-api" -dev-tokens -addr $addr > "$dir/api.log" 2>&1 < /dev/null &
+  nohup "$dir/bin/cargo-api" -dev-tokens -ui-dir "$ui" -addr $addr > "$dir/api.log" 2>&1 < /dev/null &
 echo $! > "$dir/api.pid"
 for _ in $(seq 1 50); do
   curl -fsS "http://$addr/readyz" >/dev/null 2>&1 && break

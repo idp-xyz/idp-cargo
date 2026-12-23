@@ -53,7 +53,10 @@
 | `IDP_CARGO_OIDC_ISSUER`、`IDP_CARGO_OIDC_AUDIENCE`、`IDP_CARGO_OIDC_JWKS_URL` | 身份平台：签发方、受众、公钥集合地址（必须 https） | 必填 |
 | `IDP_CARGO_OIDC_TENANT_CLAIM`、`IDP_CARGO_OIDC_ROLES_CLAIM` | 令牌里租户、角色的声明名 | 默认 `tenant_id`、`roles`，按身份平台改 |
 | `IDP_CARGO_POLICY_FILE` | 角色到权限的对照文件（JSON） | 建议给：把身份平台的角色名对到 Cargo 的权限；不给就用代码里的默认角色表 |
-| `-dev-tokens`、`IDP_CARGO_API_TOKEN_KEY` | 开发令牌 | **试点不给** |
+| `-dev-tokens`、`IDP_CARGO_API_TOKEN_KEY` | 开发令牌；开了它才有开发登录 `POST /dev/sessions`（只接受本机请求）和 `/docs` 接口说明页 | **试点不给** |
+| `-ui-dir` | 界面（V2.178 起）：构建好的界面目录，和 API 同一个地址提供，不用跨域 | 给：随版本发布的界面目录 |
+| `IDP_CARGO_UI_OIDC_CLIENT_ID`、`IDP_CARGO_UI_OIDC_SCOPES` | 界面在身份平台登记的公开客户端（授权码加 PKCE）和范围（默认 `openid profile`）；`GET /ui-config` 把它们和签发方、受众告诉界面 | 给：身份平台登记界面后填 |
+| `-docs` | `/docs` 接口说明页（它的脚本从 unpkg 取） | **试点不给**；`/docs/openapi.json` 一直有 |
 | `IDP_CARGO_RATE_PER_ACTOR`、`IDP_CARGO_RATE_PER_TENANT` | 限流，“每秒次数,突发” | 不设即默认 20,40 和 200,400；“0” 是关掉，试点不要关 |
 | `IDP_CARGO_EVIDENCE_DIR` 或 `IDP_CARGO_EVIDENCE_S3_ENDPOINT`、`_BUCKET`、`_REGION`、`_ACCESS_KEY`、`_SECRET_KEY` | 证据存储 | 试点用对象存储；不配就不能上传单证、不能收入站报文 |
 | `-addr` | 监听地址 | 负载均衡后面的内网地址 |
@@ -86,7 +89,8 @@
 
 ## 5 不用桩的检查清单（放真实业务前逐条打勾）
 
-- [ ] `cargo-api` 启动日志 `dev_tokens=false`，没有 “development tokens are taken” 的警告。
+- [ ] `cargo-api` 启动日志 `dev_tokens=false`、`docs=false`，没有 “development tokens are taken” 的警告；`POST /dev/sessions` 和 `/docs` 答 404。
+- [ ] 界面（V2.178 起）：启动日志 `ui_dir` 是发布的界面目录、`ui_client` 是身份平台登记的界面客户端；`GET /ui-config` 答出签发方和客户端，`dev_login` 为 false；浏览器打开首页，响应头带 `Content-Security-Policy`，`connect-src` 只有本站和身份平台。
 - [ ] `IDP_CARGO_OIDC_*` 指向试点的身份平台；拿一个真令牌调 `/v1/to-dos` 成功，拿过期的令牌得 401。
 - [ ] 角色对照文件已经按试点的岗位核过（`IDP_CARGO_POLICY_FILE`），管理员才有 `org:ManageInboundConnections`、`org:ConfirmOnboarding` 等按名字授权的权限。
 - [ ] 限流没有关（日志里没有 `RATE_PER_*=0`）。

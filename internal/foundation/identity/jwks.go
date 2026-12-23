@@ -191,7 +191,9 @@ func (v JWKSVerifier) Verify(ctx context.Context, token string) (Principal, erro
 			return fail("the role policy answered a malformed permission")
 		}
 	}
-	return Principal{TenantID: tenant, ActorID: actor, Permissions: permissions, ExpiresAt: time.Unix(exp, 0).UTC()}, nil
+	// what the UI shows (V2.178): the roles named and the person's name (OIDC's "name"), granting nothing
+	return Principal{TenantID: tenant, ActorID: actor, Permissions: permissions, ExpiresAt: time.Unix(exp, 0).UTC(), Roles: roles,
+		Name: displayName(str("name"))}, nil
 }
 
 func (v JWKSVerifier) key(ctx context.Context, kid string) (crypto.PublicKey, error) {

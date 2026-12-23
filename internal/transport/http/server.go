@@ -56,6 +56,16 @@ type Config struct {
 	// Inbound (V2.170) is the carriers' receiving end, POST /v1/inbound/{connection_id}/messages: signed by the
 	// connection's key, without a bearer token; nil, none
 	Inbound nethttp.Handler
+	// UIDir (V2.178) is the built web UI's directory, served outside /v1 on the API's origin; empty, none. UIConnect
+	// are the origins its pages may connect to besides this one (the identity platform's).
+	UIDir     string
+	UIConnect []string
+	// Docs (V2.178) serves the Swagger page at /docs, which loads its assets from unpkg: for development only.
+	// /docs/openapi.json is served whenever OpenAPI is set.
+	Docs bool
+	// Open (V2.178) are routes outside /v1 that need no token, by pattern: GET /ui-config, and POST /dev/sessions with
+	// development tokens.
+	Open map[string]nethttp.Handler
 }
 
 // docsPage shows the OpenAPI document with Swagger UI, loaded from unpkg at a fixed version; "Authorize" takes a bearer
@@ -97,10 +107,13 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 		httpapi.WriteJSON(w, nethttp.StatusOK, map[string]string{"status": "ready"})
 	})
 	if cfg.OpenAPI != nil {
-		open.HandleFunc("GET /docs", func(w nethttp.ResponseWriter, _ *nethttp.Request) {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			_, _ = w.Write([]byte(docsPage))
-		})
+		if cfg.Docs {
+			open.HandleFunc("GET /docs", func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Content-Security-Policy", docsCSP)
+				_, _ = w.Write([]byte(docsPage))
+			})
+		}
 		open.HandleFunc("GET /docs/openapi.json", func(w nethttp.ResponseWriter, _ *nethttp.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(cfg.OpenAPI)
@@ -116,8 +129,19 @@ func NewHandler(cfg Config, registrars ...Registrar) (nethttp.Handler, error) {
 	if cfg.Inbound != nil {
 		open.Handle("POST /v1/inbound/{connection_id}/messages", cfg.Inbound)
 	}
-	open.Handle("/", routed(nethttp.NewServeMux()))
-	return &Handler{Handler: correlate(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open))), reads: reads}, nil
+	for pattern, h := range cfg.Open {
+		open.Handle(pattern, h)
+	}
+	if cfg.UIDir != "" {
+		ui, err := uiHandler(cfg.UIDir, cfg.UIConnect)
+		if err != nil {
+			return nil, err
+		}
+		open.Handle("/", ui)
+	} else {
+		open.Handle("/", routed(nethttp.NewServeMux()))
+	}
+	return &Handler{Handler: correlate(secured(logRequests(cfg.Logger, recoverPanic(cfg.Logger, open)))), reads: reads}, nil
 }
 
 // Handler is the server's handler; Close writes the large reads still queued (V2.168), after the server's shutdown and

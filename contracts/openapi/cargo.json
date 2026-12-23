@@ -811,6 +811,146 @@
         },
         "type": "object"
       },
+      "api.ContainerType": {
+        "additionalProperties": false,
+        "properties": {
+          "capacity_cm3": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "code": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "edition": {
+            "type": "string"
+          },
+          "max_gross_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "tare_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "teu_tenths": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "api.Location": {
+        "additionalProperties": false,
+        "properties": {
+          "country_code": {
+            "type": "string"
+          },
+          "edition": {
+            "type": "string"
+          },
+          "functions": {
+            "type": "string"
+          },
+          "iata_airport": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "un_locode": {
+            "type": "string"
+          },
+          "via": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "api.ReferenceSource": {
+        "additionalProperties": false,
+        "properties": {
+          "accessed": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "publisher": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "api.ULDFigure": {
+        "additionalProperties": false,
+        "properties": {
+          "figure": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "value": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "verification": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "api.ULDType": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "edition": {
+            "type": "string"
+          },
+          "figures": {
+            "items": {
+              "$ref": "#/components/schemas/api.ULDFigure"
+            },
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/api.ReferenceSource"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "book.Answer": {
         "additionalProperties": false,
         "properties": {
@@ -1513,6 +1653,61 @@
         },
         "type": "object"
       },
+      "bootstrap.Currency": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "minor_digits": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.EnumValue": {
+        "additionalProperties": false,
+        "properties": {
+          "en": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "zh": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.Enumeration": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.EnumValue"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.Enumerations": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.Enumeration"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "bootstrap.InboundConnection": {
         "additionalProperties": false,
         "properties": {
@@ -1688,6 +1883,47 @@
         },
         "type": "object"
       },
+      "bootstrap.Me": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "named_actions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "server_time": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "bootstrap.ModuleFailure": {
         "additionalProperties": false,
         "properties": {
@@ -1848,6 +2084,18 @@
         },
         "type": "object"
       },
+      "bootstrap.ReferenceList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "bootstrap.ToDo": {
         "additionalProperties": false,
         "properties": {
@@ -1943,6 +2191,24 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.Unit": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "en": {
+            "type": "string"
+          },
+          "measures": {
+            "type": "string"
+          },
+          "zh": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -17391,7 +17657,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.176"
+    "version": "2.178"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -17658,7 +17924,8 @@
           "air"
         ],
         "x-calls": "CancelAirMovement",
-        "x-permission": "air:CancelAirMovement"
+        "x-permission": "air:CancelAirMovement",
+        "x-revision-from": "GET /v1/air-movements/{movement_id}"
       }
     },
     "/v1/air-movements/{movement_id}/doc-facts/{version}": {
@@ -17796,7 +18063,8 @@
           "air"
         ],
         "x-calls": "FinalizeAirDocFacts",
-        "x-permission": "air:FinalizeAirDocFacts"
+        "x-permission": "air:FinalizeAirDocFacts",
+        "x-revision-from": "GET /v1/air-movements/{movement_id}"
       }
     },
     "/v1/air-movements/{movement_id}/house-waybills": {
@@ -17888,7 +18156,8 @@
           "air"
         ],
         "x-calls": "AssociateHouseWaybill",
-        "x-permission": "air:AssociateHouseWaybill"
+        "x-permission": "air:AssociateHouseWaybill",
+        "x-revision-from": "GET /v1/air-movements/{movement_id}"
       }
     },
     "/v1/air-movements/{movement_id}/house-waybills/{shipment_id}/end": {
@@ -17982,7 +18251,8 @@
           "air"
         ],
         "x-calls": "EndHouseWaybillAssociation",
-        "x-permission": "air:EndHouseWaybillAssociation"
+        "x-permission": "air:EndHouseWaybillAssociation",
+        "x-revision-from": "GET /v1/air-movements/{movement_id}"
       }
     },
     "/v1/air-movements/{movement_id}/house-waybills/{shipment_id}/refresh": {
@@ -18076,7 +18346,8 @@
           "air"
         ],
         "x-calls": "RefreshHouseWaybillFacts",
-        "x-permission": "air:RefreshHouseWaybillFacts"
+        "x-permission": "air:RefreshHouseWaybillFacts",
+        "x-revision-from": "GET /v1/air-movements/{movement_id}"
       }
     },
     "/v1/air-movements/{movement_id}/link-carrier-booking": {
@@ -18165,7 +18436,8 @@
           "air"
         ],
         "x-calls": "LinkCarrierBooking",
-        "x-permission": "air:LinkCarrierBooking"
+        "x-permission": "air:LinkCarrierBooking",
+        "x-revision-from": "GET /v1/air-movements/{movement_id}"
       }
     },
     "/v1/air-movements/{movement_id}/unlink-carrier-booking": {
@@ -18257,7 +18529,8 @@
           "air"
         ],
         "x-calls": "UnlinkCarrierBooking",
-        "x-permission": "air:UnlinkCarrierBooking"
+        "x-permission": "air:UnlinkCarrierBooking",
+        "x-revision-from": "GET /v1/air-movements/{movement_id}"
       }
     },
     "/v1/booking-references": {
@@ -18667,7 +18940,8 @@
           "book"
         ],
         "x-calls": "RecordCarrierAcknowledgement",
-        "x-permission": "book:RecordCarrierAcknowledgement"
+        "x-permission": "book:RecordCarrierAcknowledgement",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/cancellation-confirmed": {
@@ -18756,7 +19030,8 @@
           "book"
         ],
         "x-calls": "RecordCancellationConfirmed",
-        "x-permission": "book:RecordCancellationConfirmed"
+        "x-permission": "book:RecordCancellationConfirmed",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/cancellation-request": {
@@ -18851,7 +19126,8 @@
           "book"
         ],
         "x-calls": "RequestBookingCancellation",
-        "x-permission": "book:RequestBookingCancellation"
+        "x-permission": "book:RequestBookingCancellation",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/carrier-change": {
@@ -18949,7 +19225,8 @@
           "book"
         ],
         "x-calls": "RecordCarrierChange",
-        "x-permission": "book:RecordCarrierChange"
+        "x-permission": "book:RecordCarrierChange",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/change-confirmed": {
@@ -19044,7 +19321,8 @@
           "book"
         ],
         "x-calls": "RecordChangeConfirmed",
-        "x-permission": "book:RecordChangeConfirmed"
+        "x-permission": "book:RecordChangeConfirmed",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/change-refused": {
@@ -19133,7 +19411,8 @@
           "book"
         ],
         "x-calls": "RecordChangeRefused",
-        "x-permission": "book:RecordChangeRefused"
+        "x-permission": "book:RecordChangeRefused",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/change-request": {
@@ -19231,7 +19510,8 @@
           "book"
         ],
         "x-calls": "RequestBookingChange",
-        "x-permission": "book:RequestBookingChange"
+        "x-permission": "book:RequestBookingChange",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/confirmation": {
@@ -19326,7 +19606,8 @@
           "book"
         ],
         "x-calls": "RecordCarrierConfirmation",
-        "x-permission": "book:RecordCarrierConfirmation"
+        "x-permission": "book:RecordCarrierConfirmation",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/decline": {
@@ -19415,7 +19696,8 @@
           "book"
         ],
         "x-calls": "RecordCarrierDecline",
-        "x-permission": "book:RecordCarrierDecline"
+        "x-permission": "book:RecordCarrierDecline",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/reassign": {
@@ -19507,7 +19789,8 @@
           "book"
         ],
         "x-calls": "ReassignBookingCapacity",
-        "x-permission": "book:ReassignBookingCapacity"
+        "x-permission": "book:ReassignBookingCapacity",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/rejection": {
@@ -19596,7 +19879,8 @@
           "book"
         ],
         "x-calls": "RecordCarrierRejection",
-        "x-permission": "book:RecordCarrierRejection"
+        "x-permission": "book:RecordCarrierRejection",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/request": {
@@ -19688,7 +19972,8 @@
           "book"
         ],
         "x-calls": "AmendBookingRequest",
-        "x-permission": "book:AmendBookingRequest"
+        "x-permission": "book:AmendBookingRequest",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/sent": {
@@ -19780,7 +20065,8 @@
           "book"
         ],
         "x-calls": "RecordBookingRequestSent",
-        "x-permission": "book:RecordBookingRequestSent"
+        "x-permission": "book:RecordBookingRequestSent",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/bookings/{booking_id}/withdraw": {
@@ -19869,7 +20155,8 @@
           "book"
         ],
         "x-calls": "WithdrawDraftBooking",
-        "x-permission": "book:WithdrawDraftBooking"
+        "x-permission": "book:WithdrawDraftBooking",
+        "x-revision-from": "GET /v1/bookings/{booking_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}": {
@@ -20006,7 +20293,8 @@
           "phy"
         ],
         "x-calls": "CloseCargoLot",
-        "x-permission": "phy:CloseCargoLot"
+        "x-permission": "phy:CloseCargoLot",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/complete": {
@@ -20092,7 +20380,8 @@
           "phy"
         ],
         "x-calls": "CompleteReceipt",
-        "x-permission": "phy:CompleteReceipt"
+        "x-permission": "phy:CompleteReceipt",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/condition-changes": {
@@ -20201,7 +20490,8 @@
           "phy"
         ],
         "x-calls": "RecordConditionChange",
-        "x-permission": "phy:RecordConditionChange"
+        "x-permission": "phy:RecordConditionChange",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/condition-changes/{change_no}/claim": {
@@ -20305,7 +20595,8 @@
           "phy"
         ],
         "x-calls": "RecordConditionClaim",
-        "x-permission": "phy:RecordConditionClaim"
+        "x-permission": "phy:RecordConditionClaim",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/condition-changes/{change_no}/review": {
@@ -20406,7 +20697,8 @@
           "phy"
         ],
         "x-calls": "ReviewConditionChange",
-        "x-permission": "phy:ReviewConditionChange"
+        "x-permission": "phy:ReviewConditionChange",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/dangerous-goods": {
@@ -20501,7 +20793,8 @@
           "phy"
         ],
         "x-calls": "RecordDangerousGoods",
-        "x-permission": "phy:RecordDangerousGoods (granted by name only)"
+        "x-permission": "phy:RecordDangerousGoods (granted by name only)",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/discrepancies/{discrepancy_no}/resolve": {
@@ -20605,7 +20898,8 @@
           "phy"
         ],
         "x-calls": "ResolveCargoDiscrepancy",
-        "x-permission": "phy:ResolveCargoDiscrepancy"
+        "x-permission": "phy:ResolveCargoDiscrepancy",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/measurements": {
@@ -20709,7 +21003,8 @@
           "phy"
         ],
         "x-calls": "RecordCargoMeasurement",
-        "x-permission": "phy:RecordCargoMeasurement"
+        "x-permission": "phy:RecordCargoMeasurement",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/receipts": {
@@ -20814,7 +21109,8 @@
           "phy"
         ],
         "x-calls": "ReceiveCargo",
-        "x-permission": "phy:ReceiveCargo"
+        "x-permission": "phy:ReceiveCargo",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/screenings": {
@@ -20915,7 +21211,8 @@
           "phy"
         ],
         "x-calls": "RecordScreeningResult",
-        "x-permission": "phy:RecordScreeningResult"
+        "x-permission": "phy:RecordScreeningResult",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-lots/{lot_id}/transfers": {
@@ -21053,7 +21350,8 @@
           "phy"
         ],
         "x-calls": "TransferLotPacks",
-        "x-permission": "phy:TransferLotPacks"
+        "x-permission": "phy:TransferLotPacks",
+        "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
     "/v1/cargo-releases": {
@@ -21321,7 +21619,8 @@
           "doc"
         ],
         "x-calls": "AuthorizeCargoRelease",
-        "x-permission": "doc:AuthorizeCargoRelease"
+        "x-permission": "doc:AuthorizeCargoRelease",
+        "x-revision-from": "GET /v1/cargo-releases/{case_id}"
       }
     },
     "/v1/cargo-releases/{case_id}/check": {
@@ -21399,7 +21698,8 @@
           "doc"
         ],
         "x-calls": "CheckCargoRelease",
-        "x-permission": "doc:CheckCargoRelease"
+        "x-permission": "doc:CheckCargoRelease",
+        "x-revision-from": "GET /v1/cargo-releases/{case_id}"
       }
     },
     "/v1/cargo-releases/{case_id}/close": {
@@ -21480,7 +21780,8 @@
           "doc"
         ],
         "x-calls": "CloseCargoRelease",
-        "x-permission": "doc:CloseCargoRelease"
+        "x-permission": "doc:CloseCargoRelease",
+        "x-revision-from": "GET /v1/cargo-releases/{case_id}"
       }
     },
     "/v1/cargo-releases/{case_id}/credit-override": {
@@ -21561,7 +21862,8 @@
           "doc"
         ],
         "x-calls": "OverrideCargoReleaseCredit",
-        "x-permission": "doc:OverrideCargoReleaseCredit"
+        "x-permission": "doc:OverrideCargoReleaseCredit",
+        "x-revision-from": "GET /v1/cargo-releases/{case_id}"
       }
     },
     "/v1/cargo-releases/{case_id}/reports": {
@@ -21663,7 +21965,8 @@
           "doc"
         ],
         "x-calls": "RecordCargoReleaseReport",
-        "x-permission": "doc:RecordCargoReleaseReport"
+        "x-permission": "doc:RecordCargoReleaseReport",
+        "x-revision-from": "GET /v1/cargo-releases/{case_id}"
       }
     },
     "/v1/cargo-releases/{case_id}/revoke": {
@@ -21747,7 +22050,8 @@
           "doc"
         ],
         "x-calls": "RevokeCargoRelease",
-        "x-permission": "doc:RevokeCargoRelease"
+        "x-permission": "doc:RevokeCargoRelease",
+        "x-revision-from": "GET /v1/cargo-releases/{case_id}"
       }
     },
     "/v1/cargo-releases/{case_id}/sendings/{sending_no}/outcome": {
@@ -21840,7 +22144,8 @@
           "doc"
         ],
         "x-calls": "RecordCargoReleaseSending",
-        "x-permission": "doc:RecordCargoReleaseSending"
+        "x-permission": "doc:RecordCargoReleaseSending",
+        "x-revision-from": "GET /v1/cargo-releases/{case_id}"
       }
     },
     "/v1/cargo-releases/{case_id}/sendings/{sending_no}/pdf": {
@@ -22123,7 +22428,8 @@
           "doc"
         ],
         "x-calls": "CancelCarrierDocument",
-        "x-permission": "doc:CancelCarrierDocument"
+        "x-permission": "doc:CancelCarrierDocument",
+        "x-revision-from": "GET /v1/carrier-documents/{document_id}"
       }
     },
     "/v1/carrier-documents/{document_id}/verify": {
@@ -22209,7 +22515,8 @@
           "doc"
         ],
         "x-calls": "VerifyCarrierDocument",
-        "x-permission": "doc:VerifyCarrierDocument"
+        "x-permission": "doc:VerifyCarrierDocument",
+        "x-revision-from": "GET /v1/carrier-documents/{document_id}"
       }
     },
     "/v1/charge-codes": {
@@ -22749,7 +23056,8 @@
           "phy"
         ],
         "x-calls": "AmendConsolidation",
-        "x-permission": "phy:AmendConsolidation"
+        "x-permission": "phy:AmendConsolidation",
+        "x-revision-from": "GET /v1/consolidations/{consolidation_id}"
       }
     },
     "/v1/consolidations/{consolidation_id}/cancel": {
@@ -22838,7 +23146,8 @@
           "phy"
         ],
         "x-calls": "CancelConsolidation",
-        "x-permission": "phy:CancelConsolidation"
+        "x-permission": "phy:CancelConsolidation",
+        "x-revision-from": "GET /v1/consolidations/{consolidation_id}"
       }
     },
     "/v1/consolidations/{consolidation_id}/close": {
@@ -22927,7 +23236,8 @@
           "phy"
         ],
         "x-calls": "CloseConsolidation",
-        "x-permission": "phy:CloseConsolidation"
+        "x-permission": "phy:CloseConsolidation",
+        "x-revision-from": "GET /v1/consolidations/{consolidation_id}"
       }
     },
     "/v1/consolidations/{consolidation_id}/documents": {
@@ -23835,7 +24145,8 @@
           "phy"
         ],
         "x-calls": "PlanLoadUnit",
-        "x-permission": "phy:PlanLoadUnit"
+        "x-permission": "phy:PlanLoadUnit",
+        "x-revision-from": "GET /v1/consolidations/{consolidation_id}"
       }
     },
     "/v1/consolidations/{consolidation_id}/load-units/{unit_no}/assign": {
@@ -23937,7 +24248,8 @@
           "phy"
         ],
         "x-calls": "AssignULD",
-        "x-permission": "phy:PlanLoadUnit"
+        "x-permission": "phy:PlanLoadUnit",
+        "x-revision-from": "GET /v1/consolidations/{consolidation_id}"
       }
     },
     "/v1/consolidations/{consolidation_id}/load-units/{unit_no}/remove": {
@@ -24035,7 +24347,8 @@
           "phy"
         ],
         "x-calls": "RemovePlannedLoadUnit",
-        "x-permission": "phy:RemovePlannedLoadUnit"
+        "x-permission": "phy:RemovePlannedLoadUnit",
+        "x-revision-from": "GET /v1/consolidations/{consolidation_id}"
       }
     },
     "/v1/consolidations/{consolidation_id}/milestones": {
@@ -24267,7 +24580,8 @@
           "phy"
         ],
         "x-calls": "ReconcileConsolidation",
-        "x-permission": "phy:ReconcileConsolidation"
+        "x-permission": "phy:ReconcileConsolidation",
+        "x-revision-from": "GET /v1/consolidations/{consolidation_id}"
       }
     },
     "/v1/consolidations/{consolidation_id}/reopen": {
@@ -24356,7 +24670,8 @@
           "phy"
         ],
         "x-calls": "ReopenConsolidation",
-        "x-permission": "phy:ReopenConsolidation"
+        "x-permission": "phy:ReopenConsolidation",
+        "x-revision-from": "GET /v1/consolidations/{consolidation_id}"
       }
     },
     "/v1/consolidations/{consolidation_id}/reopen-reconciliation": {
@@ -24445,7 +24760,8 @@
           "phy"
         ],
         "x-calls": "ReopenReconciliation",
-        "x-permission": "phy:ReopenReconciliation"
+        "x-permission": "phy:ReopenReconciliation",
+        "x-revision-from": "GET /v1/consolidations/{consolidation_id}"
       }
     },
     "/v1/consolidations/{consolidation_id}/workbench": {
@@ -24980,7 +25296,8 @@
           "sea"
         ],
         "x-calls": "AcceptCarrierLoadingConflict",
-        "x-permission": "sea:AcceptCarrierLoadingConflict"
+        "x-permission": "sea:AcceptCarrierLoadingConflict",
+        "x-revision-from": "GET /v1/container-visits/{visit}"
       }
     },
     "/v1/container-visits/{visit_id}/roll": {
@@ -25072,7 +25389,8 @@
           "sea"
         ],
         "x-calls": "RollContainerToMovement",
-        "x-permission": "sea:RollContainerToMovement"
+        "x-permission": "sea:RollContainerToMovement",
+        "x-revision-from": "GET /v1/container-visits/{visit}"
       }
     },
     "/v1/container-visits/{visit}": {
@@ -25492,7 +25810,8 @@
           "cus"
         ],
         "x-calls": "CancelCustomsCase",
-        "x-permission": "cus:CancelCustomsCase"
+        "x-permission": "cus:CancelCustomsCase",
+        "x-revision-from": "GET /v1/customs-cases/{case_id}"
       }
     },
     "/v1/customs-cases/{case_id}/declarations": {
@@ -25735,7 +26054,8 @@
           "cus"
         ],
         "x-calls": "AddSupportingDocument",
-        "x-permission": "cus:AddSupportingDocument"
+        "x-permission": "cus:AddSupportingDocument",
+        "x-revision-from": "GET /v1/customs-cases/{case_id}"
       }
     },
     "/v1/customs-cases/{case_id}/entrustments": {
@@ -25841,7 +26161,8 @@
           "cus"
         ],
         "x-calls": "RecordEntrustment",
-        "x-permission": "cus:RecordEntrustment"
+        "x-permission": "cus:RecordEntrustment",
+        "x-revision-from": "GET /v1/customs-cases/{case_id}"
       }
     },
     "/v1/customs-cases/{case_id}/receipts": {
@@ -26136,7 +26457,8 @@
           "cus"
         ],
         "x-calls": "DisputeCustomsReceipt",
-        "x-permission": "cus:DisputeCustomsReceipt"
+        "x-permission": "cus:DisputeCustomsReceipt",
+        "x-revision-from": "GET /v1/customs-receipts/{receipt_id}"
       }
     },
     "/v1/customs-receipts/{receipt_id}/verification": {
@@ -26222,7 +26544,8 @@
           "cus"
         ],
         "x-calls": "VerifyCustomsReceipt",
-        "x-permission": "cus:VerifyCustomsReceipt"
+        "x-permission": "cus:VerifyCustomsReceipt",
+        "x-revision-from": "GET /v1/customs-receipts/{receipt_id}"
       }
     },
     "/v1/cut-offs": {
@@ -26681,7 +27004,8 @@
           "doc"
         ],
         "x-calls": "RecordDispatchOutcome",
-        "x-permission": "doc:RecordDispatchOutcome"
+        "x-permission": "doc:RecordDispatchOutcome",
+        "x-revision-from": "GET /v1/dispatches/{dispatch_id}"
       }
     },
     "/v1/documents": {
@@ -26937,7 +27261,8 @@
           "doc"
         ],
         "x-calls": "OpenDocumentAmendment",
-        "x-permission": "doc:OpenDocumentAmendment"
+        "x-permission": "doc:OpenDocumentAmendment",
+        "x-revision-from": "GET /v1/documents/{document_id}"
       }
     },
     "/v1/documents/{document_id}/amendments/abandon": {
@@ -27026,7 +27351,8 @@
           "doc"
         ],
         "x-calls": "AbandonDocumentAmendment",
-        "x-permission": "doc:AbandonDocumentAmendment"
+        "x-permission": "doc:AbandonDocumentAmendment",
+        "x-revision-from": "GET /v1/documents/{document_id}"
       }
     },
     "/v1/documents/{document_id}/amendments/issue": {
@@ -27115,7 +27441,8 @@
           "doc"
         ],
         "x-calls": "IssueDocumentAmendment",
-        "x-permission": "doc:IssueDocumentAmendment"
+        "x-permission": "doc:IssueDocumentAmendment",
+        "x-revision-from": "GET /v1/documents/{document_id}"
       }
     },
     "/v1/documents/{document_id}/approve": {
@@ -27201,7 +27528,8 @@
           "doc"
         ],
         "x-calls": "ApproveTransportDocument",
-        "x-permission": "doc:ApproveTransportDocument"
+        "x-permission": "doc:ApproveTransportDocument",
+        "x-revision-from": "GET /v1/documents/{document_id}"
       }
     },
     "/v1/documents/{document_id}/cancel": {
@@ -27290,7 +27618,8 @@
           "doc"
         ],
         "x-calls": "CancelTransportDocument",
-        "x-permission": "doc:CancelTransportDocument"
+        "x-permission": "doc:CancelTransportDocument",
+        "x-revision-from": "GET /v1/documents/{document_id}"
       }
     },
     "/v1/documents/{document_id}/cargo-releases": {
@@ -27612,7 +27941,8 @@
           "doc"
         ],
         "x-calls": "IssueTransportDocument",
-        "x-permission": "doc:IssueTransportDocument"
+        "x-permission": "doc:IssueTransportDocument",
+        "x-revision-from": "GET /v1/documents/{document_id}"
       }
     },
     "/v1/documents/{document_id}/originals": {
@@ -27757,7 +28087,8 @@
           "doc"
         ],
         "x-calls": "ReturnOriginal",
-        "x-permission": "doc:ReturnOriginal"
+        "x-permission": "doc:ReturnOriginal",
+        "x-revision-from": "GET /v1/documents/{document_id}"
       }
     },
     "/v1/documents/{document_id}/originals/surrender": {
@@ -27846,7 +28177,8 @@
           "doc"
         ],
         "x-calls": "SurrenderOriginals",
-        "x-permission": "doc:SurrenderOriginals"
+        "x-permission": "doc:SurrenderOriginals",
+        "x-revision-from": "GET /v1/documents/{document_id}"
       }
     },
     "/v1/documents/{document_id}/pending": {
@@ -28009,7 +28341,8 @@
           "doc"
         ],
         "x-calls": "RefreshDocumentDraft",
-        "x-permission": "doc:RefreshDocumentDraft"
+        "x-permission": "doc:RefreshDocumentDraft",
+        "x-revision-from": "GET /v1/documents/{document_id}"
       }
     },
     "/v1/documents/{document_id}/versions/{version}": {
@@ -28114,6 +28447,39 @@
         ],
         "x-calls": "RenderDocumentVersion",
         "x-permission": "doc:Read"
+      }
+    },
+    "/v1/enumerations": {
+      "get": {
+        "operationId": "platform.ListEnumerations",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bootstrap.Enumerations"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The values of the to-dos' modules, kinds, severities and statuses and the roles, in Chinese and English",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ListEnumerations",
+        "x-permission": "checked by the context"
       }
     },
     "/v1/evidence": {
@@ -29042,7 +29408,8 @@
           "evt"
         ],
         "x-calls": "AssignCase",
-        "x-permission": "evt:AssignCase"
+        "x-permission": "evt:AssignCase",
+        "x-revision-from": "GET /v1/exception-cases/{case_id}"
       }
     },
     "/v1/exception-cases/{case_id}/cancel": {
@@ -29131,7 +29498,8 @@
           "evt"
         ],
         "x-calls": "CancelCase",
-        "x-permission": "evt:CancelCase"
+        "x-permission": "evt:CancelCase",
+        "x-revision-from": "GET /v1/exception-cases/{case_id}"
       }
     },
     "/v1/exception-cases/{case_id}/notes": {
@@ -29220,7 +29588,8 @@
           "evt"
         ],
         "x-calls": "NoteCase",
-        "x-permission": "evt:NoteCase"
+        "x-permission": "evt:NoteCase",
+        "x-revision-from": "GET /v1/exception-cases/{case_id}"
       }
     },
     "/v1/exception-cases/{case_id}/take": {
@@ -29309,7 +29678,8 @@
           "evt"
         ],
         "x-calls": "TakeCase",
-        "x-permission": "evt:TakeCase"
+        "x-permission": "evt:TakeCase",
+        "x-revision-from": "GET /v1/exception-cases/{case_id}"
       }
     },
     "/v1/export-declarations/{declaration_id}": {
@@ -29452,7 +29822,8 @@
           "cus"
         ],
         "x-calls": "SaveDeclarationDraft",
-        "x-permission": "cus:SaveDeclarationDraft"
+        "x-permission": "cus:SaveDeclarationDraft",
+        "x-revision-from": "GET /v1/export-declarations/{declaration_id}"
       }
     },
     "/v1/export-declarations/{declaration_id}/hand-overs": {
@@ -29541,7 +29912,8 @@
           "cus"
         ],
         "x-calls": "HandOverDeclaration",
-        "x-permission": "cus:HandOverDeclaration"
+        "x-permission": "cus:HandOverDeclaration",
+        "x-revision-from": "GET /v1/export-declarations/{declaration_id}"
       }
     },
     "/v1/export-declarations/{declaration_id}/prepare": {
@@ -29627,7 +29999,8 @@
           "cus"
         ],
         "x-calls": "PrepareDeclarationVersion",
-        "x-permission": "cus:PrepareDeclarationVersion"
+        "x-permission": "cus:PrepareDeclarationVersion",
+        "x-revision-from": "GET /v1/export-declarations/{declaration_id}"
       }
     },
     "/v1/export-declarations/{declaration_id}/versions/{version}": {
@@ -30552,7 +30925,8 @@
           "fin"
         ],
         "x-calls": "ApproveCostVariance",
-        "x-permission": "fin:ApproveCostVariance"
+        "x-permission": "fin:ApproveCostVariance",
+        "x-revision-from": "GET /v1/fin/creditor-invoices/{invoice_id}"
       }
     },
     "/v1/fin/creditor-invoices/{invoice_id}/cancel": {
@@ -30654,7 +31028,8 @@
           "fin"
         ],
         "x-calls": "CancelCreditorInvoice",
-        "x-permission": "fin:CancelCreditorInvoice"
+        "x-permission": "fin:CancelCreditorInvoice",
+        "x-revision-from": "GET /v1/fin/creditor-invoices/{invoice_id}"
       }
     },
     "/v1/fin/creditor-invoices/{invoice_id}/dispute": {
@@ -30743,7 +31118,8 @@
           "fin"
         ],
         "x-calls": "DisputeCreditorInvoice",
-        "x-permission": "fin:DisputeCreditorInvoice"
+        "x-permission": "fin:DisputeCreditorInvoice",
+        "x-revision-from": "GET /v1/fin/creditor-invoices/{invoice_id}"
       }
     },
     "/v1/fin/creditor-invoices/{invoice_id}/match": {
@@ -30835,7 +31211,8 @@
           "fin"
         ],
         "x-calls": "MatchCreditorInvoice",
-        "x-permission": "fin:MatchCreditorInvoice"
+        "x-permission": "fin:MatchCreditorInvoice",
+        "x-revision-from": "GET /v1/fin/creditor-invoices/{invoice_id}"
       }
     },
     "/v1/fin/creditor-invoices/{invoice_id}/resolve-dispute": {
@@ -30924,7 +31301,8 @@
           "fin"
         ],
         "x-calls": "ResolveCreditorInvoiceDispute",
-        "x-permission": "fin:ResolveCreditorInvoiceDispute"
+        "x-permission": "fin:ResolveCreditorInvoiceDispute",
+        "x-revision-from": "GET /v1/fin/creditor-invoices/{invoice_id}"
       }
     },
     "/v1/fin/creditor-payments": {
@@ -31160,7 +31538,8 @@
           "fin"
         ],
         "x-calls": "AllocateCreditorPayment",
-        "x-permission": "fin:AllocateCreditorPayment"
+        "x-permission": "fin:AllocateCreditorPayment",
+        "x-revision-from": "GET /v1/fin/creditor-payments/{payment_id}"
       }
     },
     "/v1/fin/creditor-payments/{payment_id}/allocations/{allocation_no}/reverse": {
@@ -31261,7 +31640,8 @@
           "fin"
         ],
         "x-calls": "ReverseCreditorPaymentAllocation",
-        "x-permission": "fin:ReverseCreditorPaymentAllocation"
+        "x-permission": "fin:ReverseCreditorPaymentAllocation",
+        "x-revision-from": "GET /v1/fin/creditor-payments/{payment_id}"
       }
     },
     "/v1/fin/creditor-payments/{payment_id}/cancel": {
@@ -31353,7 +31733,8 @@
           "fin"
         ],
         "x-calls": "CancelCreditorPayment",
-        "x-permission": "fin:CancelCreditorPayment"
+        "x-permission": "fin:CancelCreditorPayment",
+        "x-revision-from": "GET /v1/fin/creditor-payments/{payment_id}"
       }
     },
     "/v1/fin/debtor-invoices/{invoice_id}": {
@@ -31623,7 +32004,8 @@
           "fin"
         ],
         "x-calls": "RecordFapiaoFailed",
-        "x-permission": "fin:RecordFapiaoFailed"
+        "x-permission": "fin:RecordFapiaoFailed",
+        "x-revision-from": "GET /v1/fin/fapiao/{fapiao_id}"
       }
     },
     "/v1/fin/fapiao/{fapiao_id}/issued": {
@@ -31712,7 +32094,8 @@
           "fin"
         ],
         "x-calls": "RecordFapiaoIssued",
-        "x-permission": "fin:RecordFapiaoIssued"
+        "x-permission": "fin:RecordFapiaoIssued",
+        "x-revision-from": "GET /v1/fin/fapiao/{fapiao_id}"
       }
     },
     "/v1/fin/fapiao/{fapiao_id}/red-letter": {
@@ -31807,7 +32190,8 @@
           "fin"
         ],
         "x-calls": "RecordRedLetter",
-        "x-permission": "fin:RecordRedLetter"
+        "x-permission": "fin:RecordRedLetter",
+        "x-revision-from": "GET /v1/fin/fapiao/{fapiao_id}"
       }
     },
     "/v1/fin/jobs": {
@@ -32066,7 +32450,8 @@
           "fin"
         ],
         "x-calls": "CancelFreightJob",
-        "x-permission": "fin:CancelFreightJob"
+        "x-permission": "fin:CancelFreightJob",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/charge-lines": {
@@ -32181,7 +32566,8 @@
           "fin"
         ],
         "x-calls": "RecordChargeLine",
-        "x-permission": "fin:RecordChargeLine"
+        "x-permission": "fin:RecordChargeLine",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/charge-lines/{line_no}/release-accrual": {
@@ -32283,7 +32669,8 @@
           "fin"
         ],
         "x-calls": "ReleaseJobAccrual",
-        "x-permission": "fin:ReleaseJobAccrual"
+        "x-permission": "fin:ReleaseJobAccrual",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/charge-lines/{line_no}/revise": {
@@ -32394,7 +32781,8 @@
           "fin"
         ],
         "x-calls": "ReviseChargeSide",
-        "x-permission": "fin:ReviseChargeSide"
+        "x-permission": "fin:ReviseChargeSide",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/close": {
@@ -32480,7 +32868,8 @@
           "fin"
         ],
         "x-calls": "CloseFreightJob",
-        "x-permission": "fin:CloseFreightJob"
+        "x-permission": "fin:CloseFreightJob",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/credit-notes": {
@@ -32588,7 +32977,8 @@
           "fin"
         ],
         "x-calls": "IssueCreditNote",
-        "x-permission": "fin:IssueCreditNote"
+        "x-permission": "fin:IssueCreditNote",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/debit-notes": {
@@ -32693,7 +33083,8 @@
           "fin"
         ],
         "x-calls": "IssueDebitNote",
-        "x-permission": "fin:IssueDebitNote"
+        "x-permission": "fin:IssueDebitNote",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/legal-entity": {
@@ -32828,7 +33219,8 @@
           "fin"
         ],
         "x-calls": "ApplyPricingBasis",
-        "x-permission": "fin:ApplyPricingBasis"
+        "x-permission": "fin:ApplyPricingBasis",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/rate": {
@@ -32923,7 +33315,8 @@
           "fin"
         ],
         "x-calls": "RateFreightJob",
-        "x-permission": "fin:RateFreightJob"
+        "x-permission": "fin:RateFreightJob",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/reopen": {
@@ -33012,7 +33405,8 @@
           "fin"
         ],
         "x-calls": "ReopenFreightJob",
-        "x-permission": "fin:ReopenFreightJob (granted by name only)"
+        "x-permission": "fin:ReopenFreightJob (granted by name only)",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/jobs/{job_id}/revenue-recognition": {
@@ -33104,7 +33498,8 @@
           "fin"
         ],
         "x-calls": "ChangeRevenueRecognition",
-        "x-permission": "fin:ChangeRevenueRecognition (granted by name only)"
+        "x-permission": "fin:ChangeRevenueRecognition (granted by name only)",
+        "x-revision-from": "GET /v1/fin/jobs/{job_id}"
       }
     },
     "/v1/fin/legal-entities/{legalEntityId}/job-profits": {
@@ -34043,7 +34438,8 @@
           "fin"
         ],
         "x-calls": "PlaceCreditHold",
-        "x-permission": "fin:PlaceCreditHold"
+        "x-permission": "fin:PlaceCreditHold",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit-holds/release": {
@@ -34140,7 +34536,8 @@
           "fin"
         ],
         "x-calls": "ReleaseCreditHold",
-        "x-permission": "fin:ReleaseCreditHold"
+        "x-permission": "fin:ReleaseCreditHold",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit-terms": {
@@ -34244,7 +34641,8 @@
           "fin"
         ],
         "x-calls": "SetCreditTerms",
-        "x-permission": "fin:SetCreditTerms"
+        "x-permission": "fin:SetCreditTerms",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/credit"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/debtors/{debtor_party_id}/fapiao": {
@@ -34608,7 +35006,8 @@
           "fin"
         ],
         "x-calls": "RecordExchangeRate",
-        "x-permission": "fin:RecordExchangeRate"
+        "x-permission": "fin:RecordExchangeRate",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/exchange-rates/{entry_no}/end": {
@@ -34710,7 +35109,8 @@
           "fin"
         ],
         "x-calls": "EndExchangeRate",
-        "x-permission": "fin:EndExchangeRate"
+        "x-permission": "fin:EndExchangeRate",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/invoice-series": {
@@ -34809,7 +35209,8 @@
           "fin"
         ],
         "x-calls": "RegisterInvoiceSeries",
-        "x-permission": "fin:RegisterInvoiceSeries"
+        "x-permission": "fin:RegisterInvoiceSeries",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/policy": {
@@ -35173,7 +35574,8 @@
           "fin"
         ],
         "x-calls": "SetChargeTaxTreatment",
-        "x-permission": "fin:SetChargeTaxTreatment"
+        "x-permission": "fin:SetChargeTaxTreatment",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/variance-thresholds": {
@@ -35267,7 +35669,8 @@
           "fin"
         ],
         "x-calls": "SetCostVarianceThreshold",
-        "x-permission": "fin:SetCostVarianceThreshold"
+        "x-permission": "fin:SetCostVarianceThreshold",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/variance-thresholds/{version}/approve": {
@@ -35357,7 +35760,8 @@
           "fin"
         ],
         "x-calls": "ApproveCostVarianceThreshold",
-        "x-permission": "fin:ApproveCostVarianceThreshold"
+        "x-permission": "fin:ApproveCostVarianceThreshold",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/variance-thresholds/{version}/refuse": {
@@ -35451,7 +35855,8 @@
           "fin"
         ],
         "x-calls": "RefuseCostVarianceThreshold",
-        "x-permission": "fin:RefuseCostVarianceThreshold"
+        "x-permission": "fin:RefuseCostVarianceThreshold",
+        "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
       }
     },
     "/v1/fin/pools": {
@@ -35691,7 +36096,8 @@
           "fin"
         ],
         "x-calls": "ApportionConsolCostInOneStep",
-        "x-permission": "fin:ApportionConsolCostInOneStep"
+        "x-permission": "fin:ApportionConsolCostInOneStep",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/close": {
@@ -35777,7 +36183,8 @@
           "fin"
         ],
         "x-calls": "CloseConsolCostPool",
-        "x-permission": "fin:CloseConsolCostPool"
+        "x-permission": "fin:CloseConsolCostPool",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/costs": {
@@ -35888,7 +36295,8 @@
           "fin"
         ],
         "x-calls": "RecordConsolCost",
-        "x-permission": "fin:RecordConsolCost"
+        "x-permission": "fin:RecordConsolCost",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/costs/{line_no}/release-accrual": {
@@ -35993,7 +36401,8 @@
           "fin"
         ],
         "x-calls": "ReleasePoolAccrual",
-        "x-permission": "fin:ReleasePoolAccrual"
+        "x-permission": "fin:ReleasePoolAccrual",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/costs/{line_no}/release-requests": {
@@ -36098,7 +36507,8 @@
           "fin"
         ],
         "x-calls": "RequestPoolAccrualRelease",
-        "x-permission": "fin:RequestPoolAccrualRelease"
+        "x-permission": "fin:RequestPoolAccrualRelease",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/costs/{line_no}/revise": {
@@ -36219,7 +36629,8 @@
           "fin"
         ],
         "x-calls": "ReviseConsolCost",
-        "x-permission": "fin:ReviseConsolCost"
+        "x-permission": "fin:ReviseConsolCost",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/pending": {
@@ -36391,7 +36802,8 @@
           "fin"
         ],
         "x-calls": "PreviewConsolCostApportionment",
-        "x-permission": "fin:PreviewConsolCostApportionment"
+        "x-permission": "fin:PreviewConsolCostApportionment",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/previews/{preview_no}/effect": {
@@ -36538,7 +36950,8 @@
           "fin"
         ],
         "x-calls": "SubmitConsolCostApportionment",
-        "x-permission": "fin:SubmitConsolCostApportionment"
+        "x-permission": "fin:SubmitConsolCostApportionment",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/rate": {
@@ -36642,7 +37055,8 @@
           "fin"
         ],
         "x-calls": "RateConsolCostPool",
-        "x-permission": "fin:RateConsolCostPool"
+        "x-permission": "fin:RateConsolCostPool",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/release-requests/{request_no}/confirm": {
@@ -36737,7 +37151,8 @@
           "fin"
         ],
         "x-calls": "ConfirmPoolAccrualRelease",
-        "x-permission": "fin:ConfirmPoolAccrualRelease"
+        "x-permission": "fin:ConfirmPoolAccrualRelease",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/pools/{pool_id}/reopen": {
@@ -36826,7 +37241,8 @@
           "fin"
         ],
         "x-calls": "ReopenConsolCostPool",
-        "x-permission": "fin:ReopenConsolCostPool"
+        "x-permission": "fin:ReopenConsolCostPool",
+        "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
     "/v1/fin/posting-instructions": {
@@ -37272,7 +37688,8 @@
           "fin"
         ],
         "x-calls": "AllocateDebtorReceipt",
-        "x-permission": "fin:AllocateDebtorReceipt"
+        "x-permission": "fin:AllocateDebtorReceipt",
+        "x-revision-from": "GET /v1/fin/receipts/{receipt_id}"
       }
     },
     "/v1/fin/receipts/{receipt_id}/allocations/{allocation_no}/reverse": {
@@ -37373,7 +37790,8 @@
           "fin"
         ],
         "x-calls": "ReverseDebtorReceiptAllocation",
-        "x-permission": "fin:ReverseDebtorReceiptAllocation"
+        "x-permission": "fin:ReverseDebtorReceiptAllocation",
+        "x-revision-from": "GET /v1/fin/receipts/{receipt_id}"
       }
     },
     "/v1/fin/receipts/{receipt_id}/cancel": {
@@ -37465,7 +37883,8 @@
           "fin"
         ],
         "x-calls": "CancelDebtorReceipt",
-        "x-permission": "fin:CancelDebtorReceipt"
+        "x-permission": "fin:CancelDebtorReceipt",
+        "x-revision-from": "GET /v1/fin/receipts/{receipt_id}"
       }
     },
     "/v1/fin/settings": {
@@ -38278,7 +38697,8 @@
           "cus"
         ],
         "x-calls": "RecordHandOverOutcome",
-        "x-permission": "cus:RecordHandOverOutcome"
+        "x-permission": "cus:RecordHandOverOutcome",
+        "x-revision-from": "GET /v1/export-declarations/{declaration_id}"
       }
     },
     "/v1/hawb-series/{legal_entity_id}": {
@@ -38682,7 +39102,8 @@
           "cus"
         ],
         "x-calls": "HandOverHouseManifest",
-        "x-permission": "cus:HandOverHouseManifest"
+        "x-permission": "cus:HandOverHouseManifest",
+        "x-revision-from": "GET /v1/house-manifests/{manifest_id}"
       }
     },
     "/v1/house-manifests/{manifest_id}/prepare": {
@@ -38768,7 +39189,8 @@
           "cus"
         ],
         "x-calls": "PrepareHouseManifest",
-        "x-permission": "cus:PrepareHouseManifest"
+        "x-permission": "cus:PrepareHouseManifest",
+        "x-revision-from": "GET /v1/house-manifests/{manifest_id}"
       }
     },
     "/v1/house-manifests/{manifest_id}/receipts": {
@@ -38973,7 +39395,8 @@
           "cus"
         ],
         "x-calls": "DisputeManifestReceipt",
-        "x-permission": "cus:DisputeManifestReceipt"
+        "x-permission": "cus:DisputeManifestReceipt",
+        "x-revision-from": "GET /v1/house-manifests/{manifest_id}"
       }
     },
     "/v1/house-manifests/{manifest_id}/receipts/{receipt_id}/verification": {
@@ -39067,7 +39490,8 @@
           "cus"
         ],
         "x-calls": "VerifyManifestReceipt",
-        "x-permission": "cus:VerifyManifestReceipt"
+        "x-permission": "cus:VerifyManifestReceipt",
+        "x-revision-from": "GET /v1/house-manifests/{manifest_id}"
       }
     },
     "/v1/house-manifests/{manifest_id}/versions/{version}/pdf": {
@@ -39358,7 +39782,8 @@
           "platform"
         ],
         "x-calls": "RotateInboundConnectionKey",
-        "x-permission": "platform:org:ManageInboundConnections (granted by name only)"
+        "x-permission": "platform:org:ManageInboundConnections (granted by name only)",
+        "x-revision-from": "GET /v1/inbound-connections"
       }
     },
     "/v1/inbound-connections/{connection_id}/start": {
@@ -39436,7 +39861,8 @@
           "platform"
         ],
         "x-calls": "StartInboundConnection",
-        "x-permission": "platform:org:ManageInboundConnections (granted by name only)"
+        "x-permission": "platform:org:ManageInboundConnections (granted by name only)",
+        "x-revision-from": "GET /v1/inbound-connections"
       }
     },
     "/v1/inbound-connections/{connection_id}/stop": {
@@ -39514,7 +39940,8 @@
           "platform"
         ],
         "x-calls": "StopInboundConnection",
-        "x-permission": "platform:org:ManageInboundConnections (granted by name only)"
+        "x-permission": "platform:org:ManageInboundConnections (granted by name only)",
+        "x-revision-from": "GET /v1/inbound-connections"
       }
     },
     "/v1/inbound-messages": {
@@ -40021,7 +40448,8 @@
           "doc"
         ],
         "x-calls": "WithdrawIssuanceAuthority",
-        "x-permission": "doc:WithdrawIssuanceAuthority"
+        "x-permission": "doc:WithdrawIssuanceAuthority",
+        "x-revision-from": "GET /v1/issuance-authorities/{authority_id}"
       }
     },
     "/v1/legal-entities": {
@@ -40279,7 +40707,8 @@
           "org"
         ],
         "x-calls": "VerifyLegalEntity",
-        "x-permission": "org:VerifyLegalEntity"
+        "x-permission": "org:VerifyLegalEntity",
+        "x-revision-from": "GET /v1/legal-entities/{legal_entity_id}"
       }
     },
     "/v1/load-executions": {
@@ -40559,7 +40988,8 @@
           "phy"
         ],
         "x-calls": "RecordServiceabilityCheck",
-        "x-permission": "phy:RecordBuildUp"
+        "x-permission": "phy:RecordBuildUp",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/complete": {
@@ -40666,7 +41096,8 @@
           "phy"
         ],
         "x-calls": "CompleteBuildUp",
-        "x-permission": "phy:CompleteBuildUp"
+        "x-permission": "phy:CompleteBuildUp",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/hand-over": {
@@ -40755,7 +41186,8 @@
           "phy"
         ],
         "x-calls": "HandOverULD",
-        "x-permission": "phy:HandOverULD"
+        "x-permission": "phy:HandOverULD",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/reopen": {
@@ -40844,7 +41276,8 @@
           "phy"
         ],
         "x-calls": "ReopenBuildUp",
-        "x-permission": "phy:ReopenBuildUp"
+        "x-permission": "phy:ReopenBuildUp",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/reweighings": {
@@ -40940,7 +41373,8 @@
           "phy"
         ],
         "x-calls": "RecordULDReweighing",
-        "x-permission": "phy:RecordBuildUp"
+        "x-permission": "phy:RecordBuildUp",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/reweighings/{reweighing_no}/accept": {
@@ -41038,7 +41472,8 @@
           "phy"
         ],
         "x-calls": "AcceptULDReweighing",
-        "x-permission": "phy:AcceptBuildUpWeighing"
+        "x-permission": "phy:AcceptBuildUpWeighing",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/take-back": {
@@ -41130,7 +41565,8 @@
           "phy"
         ],
         "x-calls": "TakeBackULD",
-        "x-permission": "phy:TakeBackULD"
+        "x-permission": "phy:TakeBackULD",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/uld": {
@@ -41241,7 +41677,8 @@
           "phy"
         ],
         "x-calls": "RecordBuildUpULD",
-        "x-permission": "phy:RecordBuildUp"
+        "x-permission": "phy:RecordBuildUp",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/unloads/{reversal_no}/accept": {
@@ -41339,7 +41776,8 @@
           "phy"
         ],
         "x-calls": "AcceptUnloadWeighing",
-        "x-permission": "phy:AcceptBuildUpWeighing"
+        "x-permission": "phy:AcceptBuildUpWeighing",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/weighings": {
@@ -41435,7 +41873,8 @@
           "phy"
         ],
         "x-calls": "WeighBuildUp",
-        "x-permission": "phy:RecordBuildUp"
+        "x-permission": "phy:RecordBuildUp",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/build-up/weighings/{weighing_no}/accept": {
@@ -41533,7 +41972,8 @@
           "phy"
         ],
         "x-calls": "AcceptBuildUpWeighing",
-        "x-permission": "phy:AcceptBuildUpWeighing"
+        "x-permission": "phy:AcceptBuildUpWeighing",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/cancel": {
@@ -41622,7 +42062,8 @@
           "phy"
         ],
         "x-calls": "CancelLoadExecution",
-        "x-permission": "phy:CancelLoadExecution"
+        "x-permission": "phy:CancelLoadExecution",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/carrier-evidence": {
@@ -41727,7 +42168,8 @@
           "phy"
         ],
         "x-calls": "RecordCarrierLoadEvidence",
-        "x-permission": "phy:RecordCarrierLoadEvidence"
+        "x-permission": "phy:RecordCarrierLoadEvidence",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/close": {
@@ -41816,7 +42258,8 @@
           "phy"
         ],
         "x-calls": "CloseLoadExecution",
-        "x-permission": "phy:CloseLoadExecution"
+        "x-permission": "phy:CloseLoadExecution",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/corrections/{correction_no}/review": {
@@ -41917,7 +42360,8 @@
           "phy"
         ],
         "x-calls": "ReviewLoadLineCorrection",
-        "x-permission": "phy:ReviewLoadLineCorrection"
+        "x-permission": "phy:ReviewLoadLineCorrection",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/discrepancies/{discrepancy_no}/resolve": {
@@ -42021,7 +42465,8 @@
           "phy"
         ],
         "x-calls": "ResolveLoadingDiscrepancy",
-        "x-permission": "phy:ResolveLoadingDiscrepancy"
+        "x-permission": "phy:ResolveLoadingDiscrepancy",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/holds": {
@@ -42116,7 +42561,8 @@
           "phy"
         ],
         "x-calls": "PlaceLoadExecutionOnHold",
-        "x-permission": "phy:PlaceLoadExecutionOnHold"
+        "x-permission": "phy:PlaceLoadExecutionOnHold",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/holds/{hold_no}/release": {
@@ -42214,7 +42660,8 @@
           "phy"
         ],
         "x-calls": "ReleaseLoadExecutionHold",
-        "x-permission": "phy:ReleaseLoadExecutionHold"
+        "x-permission": "phy:ReleaseLoadExecutionHold",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/lines/{line_no}/condition": {
@@ -42318,7 +42765,8 @@
           "phy"
         ],
         "x-calls": "StateLoadLineCondition",
-        "x-permission": "phy:StateLoadLineCondition"
+        "x-permission": "phy:StateLoadLineCondition",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/lines/{line_no}/corrections": {
@@ -42426,7 +42874,8 @@
           "phy"
         ],
         "x-calls": "CorrectLoadLineCondition",
-        "x-permission": "phy:CorrectLoadLineCondition"
+        "x-permission": "phy:CorrectLoadLineCondition",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/loaded": {
@@ -42531,7 +42980,8 @@
           "phy"
         ],
         "x-calls": "RecordCargoLoaded",
-        "x-permission": "phy:RecordCargoLoaded"
+        "x-permission": "phy:RecordCargoLoaded",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/rework": {
@@ -42620,7 +43070,8 @@
           "phy"
         ],
         "x-calls": "OpenStuffingForRework",
-        "x-permission": "phy:OpenStuffingForRework"
+        "x-permission": "phy:OpenStuffingForRework",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/rework/unload": {
@@ -42712,7 +43163,8 @@
           "phy"
         ],
         "x-calls": "UnloadHouseForRework",
-        "x-permission": "phy:UnloadHouseForRework"
+        "x-permission": "phy:UnloadHouseForRework",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/start": {
@@ -42798,7 +43250,8 @@
           "phy"
         ],
         "x-calls": "StartLoading",
-        "x-permission": "phy:StartLoading"
+        "x-permission": "phy:StartLoading",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/load-executions/{execution_id}/unloaded": {
@@ -42907,7 +43360,8 @@
           "phy"
         ],
         "x-calls": "RecordCargoUnloaded",
-        "x-permission": "phy:RecordCargoUnloaded"
+        "x-permission": "phy:RecordCargoUnloaded",
+        "x-revision-from": "GET /v1/load-executions/{execution_id}"
       }
     },
     "/v1/manifest-hand-overs/{submission_id}/outcomes": {
@@ -43005,7 +43459,41 @@
           "cus"
         ],
         "x-calls": "RecordManifestOutcome",
-        "x-permission": "cus:RecordManifestOutcome"
+        "x-permission": "cus:RecordManifestOutcome",
+        "x-revision-from": "GET /v1/house-manifests/{manifest_id}"
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "operationId": "platform.GetMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bootstrap.Me"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Who the token is: tenant, person, role names, permissions and the actions granted by name only (the UI's menus and buttons; the server still checks each call)",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "GetMe",
+        "x-permission": "checked by the context"
       }
     },
     "/v1/movements/{movement_id}/carrier-document": {
@@ -44798,7 +45286,8 @@
           "ful"
         ],
         "x-calls": "AbandonExecutionOperation",
-        "x-permission": "ful:AbandonExecutionOperation"
+        "x-permission": "ful:AbandonExecutionOperation",
+        "x-revision-from": "GET /v1/operations/{operation_id}"
       }
     },
     "/v1/order-contact-erasures": {
@@ -45192,7 +45681,8 @@
           "com"
         ],
         "x-calls": "CancelCustomerOrder",
-        "x-permission": "com:CancelCustomerOrder"
+        "x-permission": "com:CancelCustomerOrder",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/close": {
@@ -45278,7 +45768,8 @@
           "com"
         ],
         "x-calls": "CloseCustomerOrder",
-        "x-permission": "com:CloseCustomerOrder"
+        "x-permission": "com:CloseCustomerOrder",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/contact-access": {
@@ -45533,7 +46024,8 @@
           "com"
         ],
         "x-calls": "SetOrderExportCustoms",
-        "x-permission": "com:SetOrderExportCustoms"
+        "x-permission": "com:SetOrderExportCustoms",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/lines": {
@@ -45625,7 +46117,8 @@
           "com"
         ],
         "x-calls": "AddOrderLine",
-        "x-permission": "com:AddOrderLine"
+        "x-permission": "com:AddOrderLine",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/lines/{line_no}/amend": {
@@ -45739,7 +46232,8 @@
           "com"
         ],
         "x-calls": "AmendOrderLine",
-        "x-permission": "com:AmendOrderLine"
+        "x-permission": "com:AmendOrderLine",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/obligations": {
@@ -45842,7 +46336,8 @@
           "com"
         ],
         "x-calls": "AllocateOrderToObligation",
-        "x-permission": "com:AllocateOrderToObligation"
+        "x-permission": "com:AllocateOrderToObligation",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/obligations/{obligation_id}/amend": {
@@ -45949,7 +46444,8 @@
           "com"
         ],
         "x-calls": "AmendObligation",
-        "x-permission": "com:AmendObligation"
+        "x-permission": "com:AmendObligation",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/obligations/{obligation_id}/revoke": {
@@ -46043,7 +46539,8 @@
           "com"
         ],
         "x-calls": "RevokeObligation",
-        "x-permission": "com:RevokeObligation"
+        "x-permission": "com:RevokeObligation",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/parties": {
@@ -46198,7 +46695,8 @@
           "com"
         ],
         "x-calls": "SetOrderParty",
-        "x-permission": "com:SetOrderParty"
+        "x-permission": "com:SetOrderParty",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/party-locks": {
@@ -46287,7 +46785,8 @@
           "com"
         ],
         "x-calls": "LockOrderParties",
-        "x-permission": "com:LockOrderParties"
+        "x-permission": "com:LockOrderParties",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/party-locks/release": {
@@ -46376,7 +46875,8 @@
           "com"
         ],
         "x-calls": "ReleaseOrderPartyLock",
-        "x-permission": "com:ReleaseOrderPartyLock"
+        "x-permission": "com:ReleaseOrderPartyLock",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/orders/{order_id}/screening": {
@@ -46540,7 +47040,8 @@
           "com"
         ],
         "x-calls": "ChangeOrderTransport",
-        "x-permission": "com:ChangeOrderTransport"
+        "x-permission": "com:ChangeOrderTransport",
+        "x-revision-from": "GET /v1/orders/{order_id}"
       }
     },
     "/v1/parties": {
@@ -46827,7 +47328,8 @@
           "org"
         ],
         "x-calls": "ActivateParty",
-        "x-permission": "org:ActivateParty"
+        "x-permission": "org:ActivateParty",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/addresses": {
@@ -46970,7 +47472,8 @@
           "org"
         ],
         "x-calls": "AddPartyAddress",
-        "x-permission": "org:AddPartyAddress"
+        "x-permission": "org:AddPartyAddress",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/addresses/{address_id}": {
@@ -47125,7 +47628,8 @@
           "org"
         ],
         "x-calls": "ChangePartyAddress",
-        "x-permission": "org:ChangePartyAddress"
+        "x-permission": "org:ChangePartyAddress",
+        "x-revision-from": "GET /v1/parties/{party_id}/addresses"
       }
     },
     "/v1/parties/{party_id}/addresses/{address_id}/deactivate": {
@@ -47218,7 +47722,8 @@
           "org"
         ],
         "x-calls": "DeactivatePartyAddress",
-        "x-permission": "org:DeactivatePartyAddress"
+        "x-permission": "org:DeactivatePartyAddress",
+        "x-revision-from": "GET /v1/parties/{party_id}/addresses"
       }
     },
     "/v1/parties/{party_id}/addresses/{address_id}/default": {
@@ -47311,7 +47816,8 @@
           "org"
         ],
         "x-calls": "SetDefaultPartyAddress",
-        "x-permission": "org:SetDefaultPartyAddress"
+        "x-permission": "org:SetDefaultPartyAddress",
+        "x-revision-from": "GET /v1/parties/{party_id}/addresses"
       }
     },
     "/v1/parties/{party_id}/archive": {
@@ -47400,7 +47906,8 @@
           "org"
         ],
         "x-calls": "ArchiveParty",
-        "x-permission": "org:ArchiveParty"
+        "x-permission": "org:ArchiveParty",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/contact-access": {
@@ -47633,7 +48140,8 @@
           "org"
         ],
         "x-calls": "AddPartyContact",
-        "x-permission": "org:AddPartyContact"
+        "x-permission": "org:AddPartyContact",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/contacts/{contact_id}/change": {
@@ -47729,7 +48237,8 @@
           "org"
         ],
         "x-calls": "ChangePartyContact",
-        "x-permission": "org:ChangePartyContact"
+        "x-permission": "org:ChangePartyContact",
+        "x-revision-from": "GET /v1/parties/{party_id}/contacts"
       }
     },
     "/v1/parties/{party_id}/contacts/{contact_id}/consents": {
@@ -47822,7 +48331,8 @@
           "org"
         ],
         "x-calls": "RecordContactConsent",
-        "x-permission": "org:RecordContactConsent"
+        "x-permission": "org:RecordContactConsent",
+        "x-revision-from": "GET /v1/parties/{party_id}/contacts"
       }
     },
     "/v1/parties/{party_id}/contacts/{contact_id}/deactivate": {
@@ -47915,7 +48425,8 @@
           "org"
         ],
         "x-calls": "DeactivatePartyContact",
-        "x-permission": "org:DeactivatePartyContact"
+        "x-permission": "org:DeactivatePartyContact",
+        "x-revision-from": "GET /v1/parties/{party_id}/contacts"
       }
     },
     "/v1/parties/{party_id}/contacts/{contact_id}/default": {
@@ -48008,7 +48519,8 @@
           "org"
         ],
         "x-calls": "SetDefaultPartyContact",
-        "x-permission": "org:SetDefaultPartyContact"
+        "x-permission": "org:SetDefaultPartyContact",
+        "x-revision-from": "GET /v1/parties/{party_id}/contacts"
       }
     },
     "/v1/parties/{party_id}/contacts/{contact_id}/erase": {
@@ -48101,7 +48613,8 @@
           "org"
         ],
         "x-calls": "ErasePartyContact",
-        "x-permission": "org:ErasePartyContact"
+        "x-permission": "org:ErasePartyContact",
+        "x-revision-from": "GET /v1/parties/{party_id}/contacts"
       }
     },
     "/v1/parties/{party_id}/english-name": {
@@ -48189,7 +48702,8 @@
           "org"
         ],
         "x-calls": "SetPartyEnglishName",
-        "x-permission": "org:SetPartyEnglishName"
+        "x-permission": "org:SetPartyEnglishName",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/identifiers": {
@@ -48286,7 +48800,8 @@
           "org"
         ],
         "x-calls": "RecordPartyIdentifier",
-        "x-permission": "org:RecordPartyIdentifier"
+        "x-permission": "org:RecordPartyIdentifier",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/identifiers/retire": {
@@ -48377,7 +48892,8 @@
           "org"
         ],
         "x-calls": "RetirePartyIdentifier",
-        "x-permission": "org:RetirePartyIdentifier"
+        "x-permission": "org:RetirePartyIdentifier",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/legal-name": {
@@ -48469,7 +48985,8 @@
           "org"
         ],
         "x-calls": "CorrectPartyLegalName",
-        "x-permission": "org:CorrectPartyLegalName"
+        "x-permission": "org:CorrectPartyLegalName",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/roles": {
@@ -48572,7 +49089,8 @@
           "org"
         ],
         "x-calls": "ApproveRole",
-        "x-permission": "org:ApproveRole"
+        "x-permission": "org:ApproveRole",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/screening": {
@@ -48733,7 +49251,8 @@
           "org"
         ],
         "x-calls": "SuspendParty",
-        "x-permission": "org:SuspendParty"
+        "x-permission": "org:SuspendParty",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/uld-specs": {
@@ -48880,7 +49399,8 @@
           "org"
         ],
         "x-calls": "ProposeCarrierULDSpec",
-        "x-permission": "org:ProposeCarrierULDSpec"
+        "x-permission": "org:ProposeCarrierULDSpec",
+        "x-revision-from": "GET /v1/parties/{party_id}"
       }
     },
     "/v1/parties/{party_id}/uld-specs/{uld_type}": {
@@ -49036,7 +49556,8 @@
           "org"
         ],
         "x-calls": "RejectCarrierULDSpec",
-        "x-permission": "org:VerifyCarrierULDSpec"
+        "x-permission": "org:VerifyCarrierULDSpec",
+        "x-revision-from": "GET /v1/parties/{party_id}/uld-specs/{uld_type}"
       }
     },
     "/v1/parties/{party_id}/uld-specs/{uld_type}/verify": {
@@ -49130,7 +49651,8 @@
           "org"
         ],
         "x-calls": "VerifyCarrierULDSpec",
-        "x-permission": "org:VerifyCarrierULDSpec"
+        "x-permission": "org:VerifyCarrierULDSpec",
+        "x-revision-from": "GET /v1/parties/{party_id}/uld-specs/{uld_type}"
       }
     },
     "/v1/personal-data-requests": {
@@ -50351,6 +50873,266 @@
         "x-calls": ""
       }
     },
+    "/v1/reference/container-types": {
+      "get": {
+        "operationId": "platform.ListContainerTypes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/api.ContainerType"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The current edition's ISO 6346 container size-types",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ListContainerTypes",
+        "x-permission": "checked by the context"
+      }
+    },
+    "/v1/reference/countries": {
+      "get": {
+        "operationId": "platform.ListCountries",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bootstrap.ReferenceList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The country codes of the current edition's locations",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ListCountries",
+        "x-permission": "checked by the context"
+      }
+    },
+    "/v1/reference/currencies": {
+      "get": {
+        "operationId": "platform.ListCurrencies",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/bootstrap.Currency"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The currencies the kernel knows, with their ISO 4217 minor digits",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ListCurrencies",
+        "x-permission": "checked by the context"
+      }
+    },
+    "/v1/reference/locations": {
+      "get": {
+        "operationId": "platform.SearchLocations",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/api.Location"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Locations of the current edition whose UN/LOCODE or IATA airport code or name starts with q (1-64 characters), best first; limit 1-50, 20 by default",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "SearchLocations",
+        "x-permission": "checked by the context"
+      }
+    },
+    "/v1/reference/uld-types": {
+      "get": {
+        "operationId": "platform.ListULDTypes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/api.ULDType"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The current edition's IATA ULD types, without their figures",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ListULDTypes",
+        "x-permission": "checked by the context"
+      }
+    },
+    "/v1/reference/units": {
+      "get": {
+        "operationId": "platform.ListUnits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/bootstrap.Unit"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The units of measure the contexts use (UN/ECE Recommendation 20)",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ListUnits",
+        "x-permission": "checked by the context"
+      }
+    },
     "/v1/screening-cases/held": {
       "get": {
         "operationId": "cus.ListScreeningHolds",
@@ -50538,7 +51320,8 @@
           "cus"
         ],
         "x-calls": "ConfirmScreeningHit",
-        "x-permission": "cus:ConfirmScreeningHit (granted by name only)"
+        "x-permission": "cus:ConfirmScreeningHit (granted by name only)",
+        "x-revision-from": "GET /v1/screening-cases/{case_id}"
       }
     },
     "/v1/screening-cases/{case_id}/release": {
@@ -50622,7 +51405,8 @@
           "cus"
         ],
         "x-calls": "ReleaseScreeningHold",
-        "x-permission": "cus:ReleaseScreeningHold (granted by name only)"
+        "x-permission": "cus:ReleaseScreeningHold (granted by name only)",
+        "x-revision-from": "GET /v1/screening-cases/{case_id}"
       }
     },
     "/v1/screening-cases/{case_id}/review": {
@@ -50703,7 +51487,8 @@
           "cus"
         ],
         "x-calls": "ReviewScreeningRelease",
-        "x-permission": "cus:ReviewScreeningRelease (granted by name only)"
+        "x-permission": "cus:ReviewScreeningRelease (granted by name only)",
+        "x-revision-from": "GET /v1/screening-cases/{case_id}"
       }
     },
     "/v1/screening-gate": {
@@ -52048,7 +52833,8 @@
           "ful"
         ],
         "x-calls": "CancelShipment",
-        "x-permission": "ful:CancelShipment"
+        "x-permission": "ful:CancelShipment",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/capacity-links": {
@@ -52141,7 +52927,8 @@
           "ful"
         ],
         "x-calls": "LinkCarrierCapacity",
-        "x-permission": "ful:LinkCarrierCapacity"
+        "x-permission": "ful:LinkCarrierCapacity",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/cargo-lots": {
@@ -52279,7 +53066,8 @@
           "ful"
         ],
         "x-calls": "ConfirmShipmentPlan",
-        "x-permission": "ful:ConfirmShipmentPlan"
+        "x-permission": "ful:ConfirmShipmentPlan",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/consol-attachments": {
@@ -52368,7 +53156,8 @@
           "ful"
         ],
         "x-calls": "RecordConsolAttachment",
-        "x-permission": "ful:RecordConsolAttachment"
+        "x-permission": "ful:RecordConsolAttachment",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/consol-detachments": {
@@ -52457,7 +53246,8 @@
           "ful"
         ],
         "x-calls": "RecordConsolDetachment",
-        "x-permission": "ful:RecordConsolDetachment"
+        "x-permission": "ful:RecordConsolDetachment",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/consol-membership": {
@@ -52698,7 +53488,8 @@
           "ful"
         ],
         "x-calls": "RecordCustomerDateAnswer",
-        "x-permission": "ful:RecordCustomerDateAnswer"
+        "x-permission": "ful:RecordCustomerDateAnswer",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/documents": {
@@ -52956,7 +53747,8 @@
           "ful"
         ],
         "x-calls": "RecordVerifiedLoadEvidence",
-        "x-permission": "ful:RecordVerifiedLoadEvidence"
+        "x-permission": "ful:RecordVerifiedLoadEvidence",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/milestones": {
@@ -53102,7 +53894,8 @@
           "ful"
         ],
         "x-calls": "AddObligationToShipment",
-        "x-permission": "ful:AddObligationToShipment"
+        "x-permission": "ful:AddObligationToShipment",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/obligations/release": {
@@ -53195,7 +53988,8 @@
           "ful"
         ],
         "x-calls": "ReleaseObligationFromShipment",
-        "x-permission": "ful:ReleaseObligationFromShipment"
+        "x-permission": "ful:ReleaseObligationFromShipment",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/parts": {
@@ -53301,7 +54095,8 @@
           "ful"
         ],
         "x-calls": "ChangeShipmentPart",
-        "x-permission": "ful:ChangeShipmentPart"
+        "x-permission": "ful:ChangeShipmentPart",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/shipments/{shipment_id}/plan": {
@@ -53405,7 +54200,8 @@
           "ful"
         ],
         "x-calls": "AmendShipmentPlan",
-        "x-permission": "ful:AmendShipmentPlan"
+        "x-permission": "ful:AmendShipmentPlan",
+        "x-revision-from": "GET /v1/shipments/{shipment_id}"
       }
     },
     "/v1/to-dos": {

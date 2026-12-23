@@ -369,6 +369,7 @@ func writeResult(w http.ResponseWriter, status int, v reflect.Value, revision st
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store") // tenant data never sits in a browser's cache (V2.178, 阶段11 九 2)
 	w.WriteHeader(status)
 	_, _ = io.Copy(w, bytes.NewReader(append(body, '\n')))
 }

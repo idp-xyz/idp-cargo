@@ -13,7 +13,13 @@ import (
 // OpenAPI answers the OpenAPI 3.1 document of a route table, as indented JSON. It is deterministic: the same table
 // gives the same bytes, so a test can hold the published document to the routes.
 func OpenAPI(title, version string, ops []Op) ([]byte, error) {
-	g := &generator{schemas: map[string]any{}}
+	return OpenAPIWith(title, version, ops, RevisionFrom(ops))
+}
+
+// OpenAPIWith is OpenAPI with each If-Match command's source GET given ("POST <path>" to "GET <path>"), stated as
+// x-revision-from (V2.178).
+func OpenAPIWith(title, version string, ops []Op, revisionFrom map[string]string) ([]byte, error) {
+	g := &generator{schemas: map[string]any{}, revisionFrom: revisionFrom}
 	g.schemas["Problem"] = map[string]any{"type": "object", "description": "RFC 9457 problem details with the IDP business code",
 		"properties": map[string]any{"type": str(), "title": str(), "status": map[string]any{"type": "integer"}, "detail": str(),
 			"code": str(), "correlation_id": str()}}
@@ -52,7 +58,8 @@ func OpenAPI(title, version string, ops []Op) ([]byte, error) {
 }
 
 type generator struct {
-	schemas map[string]any
+	schemas      map[string]any
+	revisionFrom map[string]string // a command's If-Match source (V2.178)
 }
 
 func str() map[string]any { return map[string]any{"type": "string"} }
@@ -90,6 +97,9 @@ func (g *generator) operation(op Op, id string) map[string]any {
 		if s.revision != nil {
 			params = append(params, map[string]any{"name": "If-Match", "in": "header", "required": true, "schema": str(),
 				"description": `the revision the command expects, "n"`})
+			if from, ok := g.revisionFrom[op.Method+" "+op.Path]; ok {
+				o["x-revision-from"] = from // the GET whose ETag If-Match takes
+			}
 		}
 		o["requestBody"] = map[string]any{"required": true, "content": map[string]any{"application/json": map[string]any{
 			"schema": g.object(op.input, s.server)}}}
