@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"time"
 
+	"go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 	fin "go.idp.xyz/idp-cargo/internal/contexts/fin/internal/domain"
 	"go.idp.xyz/idp-cargo/internal/foundation/settings"
 )
 
 // FIN's settings (step C1a of the configuration of the rules): the catalogue of the first items, the chain of scopes
 // and the rule across items. Since V2.97 FIN's rules read F1, F2, F3, F6 and F7 (RuleSettingsOf), and since V2.98 F4, F8
-// and F9 too.
+// and F9 too. F10 and F11 (V2.177) are read by the worker that places the automatic credit holds, not by FIN's rules.
 
 // Events of the settings, with the change set as subject; an approval carries the version it made as Version.
 const (
@@ -32,6 +33,9 @@ const (
 	SettingF7 = "fin.F7"
 	SettingF8 = "fin.F8"
 	SettingF9 = "fin.F9"
+	// the automatic credit hold (V2.177)
+	SettingF10 = api.SettingAutoHoldOverLimit
+	SettingF11 = api.SettingAutoHoldOverdue
 
 	F1ThresholdValue    = fin.F1AboveThreshold
 	F3OnlyWhenAmount    = fin.F3OnlyWhenAmountMoves
@@ -58,8 +62,10 @@ func finItem(key, zh, en string, control bool, explanation string, def string, v
 }
 
 // FinSettingsCatalogue is the catalogue of FIN's settings: the items of the design's section 5 that concern the
-// apportionment of a consolidation's costs, from strict to loose, the standard profile's value as the default. All are
-// internal controls: each relaxes a check that another person or a voucher makes. The finance policy (E1 to E4) is
+// apportionment of a consolidation's costs (F1 to F9), and since V2.177 the automatic credit hold's two rules (F10, F11),
+// each from strict to loose, the standard profile's value as the default (F10 and F11 are in no profile: their default
+// is the catalogue's own). All are internal controls: each relaxes a
+// check that another person or a voucher makes, or a hold the worker places. The finance policy (E1 to E4) is
 // listed as reference data (V2.100).
 func FinSettingsCatalogue() *settings.Catalogue {
 	threshold := &settings.Param{Name: "threshold", TitleZH: "金额阈值（本币）", TitleEN: "amount threshold (functional currency)",
@@ -107,6 +113,21 @@ func FinSettingsCatalogue() *settings.Catalogue {
 			settings.Value{ID: "RECONFIRM", TitleZH: "要求重新确认", TitleEN: "confirm again"},
 			settings.Value{ID: "KEEP_RATIO", TitleZH: "按原比例沿用", TitleEN: "keep the proportion"},
 			settings.Value{ID: "KEEP_AMOUNT", TitleZH: "按原金额沿用", TitleEN: "keep the amount"}),
+		finItem(SettingF10, "超额度时自动冻结信用", "Automatic credit hold over the limit", true,
+			"Whether the worker holds the credit of a debtor whose exposure is over its credit limit (OVER_LIMIT); a person releases a hold either way.",
+			api.AutoHold,
+			settings.Value{ID: api.AutoHold, TitleZH: "冻结", TitleEN: "hold"},
+			settings.Value{ID: api.AutoDoNotHold, TitleZH: "不自动冻结", TitleEN: "do not hold"}),
+		finItem(SettingF11, "逾期多少天自动冻结信用", "Automatic credit hold when overdue", true,
+			"After how many days past its due date (in China's calendar) an open debit note makes the worker hold its debtor's credit (OVERDUE), or never; a person releases a hold either way.",
+			api.AfterThirty,
+			settings.Value{ID: api.AfterSevenDays, TitleZH: "逾期超过 7 天", TitleEN: "more than 7 days past due"},
+			settings.Value{ID: api.AfterFifteen, TitleZH: "逾期超过 15 天", TitleEN: "more than 15 days past due"},
+			settings.Value{ID: api.AfterThirty, TitleZH: "逾期超过 30 天", TitleEN: "more than 30 days past due"},
+			settings.Value{ID: api.AfterFortyFive, TitleZH: "逾期超过 45 天", TitleEN: "more than 45 days past due"},
+			settings.Value{ID: api.AfterSixty, TitleZH: "逾期超过 60 天", TitleEN: "more than 60 days past due"},
+			settings.Value{ID: api.AfterNinety, TitleZH: "逾期超过 90 天", TitleEN: "more than 90 days past due"},
+			settings.Value{ID: api.AutoDoNotHold, TitleZH: "不自动冻结", TitleEN: "do not hold"}),
 	}}
 	return c
 }

@@ -172,11 +172,11 @@ func TestFinSettingsProposeApproveCancelOnPostgres(t *testing.T) {
 	s := newSettingsWorld(t)
 	before := time.Now().UTC().Add(-time.Hour)
 	cat, err := s.module.GetFinSettingsCatalogue(context.Background(), api.GetFinSettingsCatalogue{})
-	if err != nil || len(cat.Items) != 8 || cat.Items[0].Key != "fin.F1" || cat.Items[0].Default != "NOT_ALLOWED" || len(cat.Items[0].Values) != 3 ||
+	if err != nil || len(cat.Items) != 10 || cat.Items[0].Key != "fin.F1" || cat.Items[0].Default != "NOT_ALLOWED" || len(cat.Items[0].Values) != 3 ||
 		cat.Items[0].Values[1].Parameter != "threshold" || !cat.Items[0].InternalControl || !strings.Contains(cat.Table, "| fin.F9 |") {
 		t.Fatalf("the catalogue: %+v, %v", cat, err)
 	}
-	if got, version := s.settings("LEGAL_ENTITY", "LE", time.Time{}); version != 0 || len(got) != 8 || got["fin.F7"].Value != "DOES_NOT_BLOCK" || !got["fin.F7"].Default ||
+	if got, version := s.settings("LEGAL_ENTITY", "LE", time.Time{}); version != 0 || len(got) != 10 || got["fin.F7"].Value != "DOES_NOT_BLOCK" || !got["fin.F7"].Default ||
 		got["fin.F1"].Value != "NOT_ALLOWED" || got["fin.F1"].Threshold != nil {
 		t.Fatalf("nothing is set: %+v, version %d", got, version)
 	}
@@ -802,8 +802,8 @@ func TestFinSettingsDatabaseKnowsEveryValueOfTheCatalogue(t *testing.T) {
 			}
 		}
 	}
-	if n != 18 {
-		t.Errorf("%d values in the catalogue, the migration lists 18", n)
+	if n != 27 { // 18, and V2.177's F10 and F11 (000033)
+		t.Errorf("%d values in the catalogue, the migrations list 27", n)
 	}
 }
 

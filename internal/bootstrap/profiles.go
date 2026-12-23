@@ -13,7 +13,8 @@ import (
 // of every item of FIN (F1 to F9) and SEA (S1). They live here, where both modules' catalogues are known, and a test
 // checks that each lists exactly the items of the catalogues and passes the whole-configuration validation of each
 // module (fin.CheckSettingsEntries, sea.CheckSettingsEntries), so an item added to a catalogue fails it until the
-// profiles say what they make of it.
+// profiles say what they make of it. FIN's F10 and F11 (V2.177, the automatic credit hold) are left out: the credit
+// policy is the company's own, so an onboarding leaves it as it is (V2.177's review, L2).
 
 // Modules an onboarding applies a profile to.
 const (
@@ -73,7 +74,7 @@ func derived(changes map[string]string) []ProfileItem {
 
 var profiles = []Profile{
 	{ID: "STANDARD", TitleEN: "Standard", TitleZH: "标准", Items: standardItems,
-		For: "The default, for most freight forwarders: every item takes its default, which is how the system behaved before the settings."},
+		For: "The default, for most freight forwarders: every item takes its default, which is how the system behaved before the settings. The automatic credit hold's F10 and F11 are in no profile: the company sets its own credit policy."},
 	{ID: "STRICT", TitleEN: "Strict", TitleZH: "严格", For: "For a company audited or with demanding internal control: both the submitter and the previewer of an apportionment " +
 		"are checked against its confirmer, which wants at least three finance staff; a pending attribution blocks closing a pool; a confirmed attribution is " +
 		"confirmed again when its cost changes; and only a supervisor releases a carrier's contradiction.",

@@ -37,6 +37,9 @@ func entriesOfConfiguration(c settingstest.Config) ([]finapi.FinSettingEntry, []
 func TestTheCombinationSpaceIsTheCataloguesItems(t *testing.T) {
 	cats := map[string][]string{}
 	for _, it := range fin.SettingsCatalogue().Items {
+		if it.Key == finapi.SettingAutoHoldOverLimit || it.Key == finapi.SettingAutoHoldOverdue {
+			continue // the worker's credit hold (V2.177): no rule of the apportionment reads them, so the space leaves them out
+		}
 		for _, v := range it.Values {
 			cats[it.Key] = append(cats[it.Key], v.ID)
 		}
