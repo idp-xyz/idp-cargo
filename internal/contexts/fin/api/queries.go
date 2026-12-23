@@ -1806,10 +1806,11 @@ type PostingInstruction struct {
 	Lines              []PostingLine
 	Status             string
 	StatusNo           int
-	Period             string `json:",omitempty"`
-	ERPReference       string `json:",omitempty"`
-	Reason             string `json:",omitempty"`
-	Reissued           bool   // rejected, and written again (ReissuePostingInstruction)
+	StatusAt           time.Time // when the status was recorded: SENT long ago and unanswered is a to-do (V2.173)
+	Period             string    `json:",omitempty"`
+	ERPReference       string    `json:",omitempty"`
+	Reason             string    `json:",omitempty"`
+	Reissued           bool      // rejected, and written again (ReissuePostingInstruction)
 }
 
 // PostingLine is a line of an instruction: the subject, the key it posts to, DEBIT or CREDIT, the amount (in its own

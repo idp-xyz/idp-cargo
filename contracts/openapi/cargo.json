@@ -10887,6 +10887,10 @@
           "status": {
             "type": "string"
           },
+          "status_at": {
+            "format": "date-time",
+            "type": "string"
+          },
           "status_no": {
             "format": "int64",
             "type": "integer"

@@ -29,7 +29,7 @@ func TestChargesSettledThroughTheHTTPProviders(t *testing.T) {
 	got := map[string]int{}
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if ProviderSignature(key, r.Header.Get("X-Cargo-Timestamp"), r.Method, r.URL.EscapedPath(), body) != r.Header.Get("X-Cargo-Signature") {
+		if ProviderSignature(key, r.Header.Get("X-Cargo-Timestamp"), r.Method, r.URL.EscapedPath(), r.Header.Get("X-Cargo-Tenant"), body) != r.Header.Get("X-Cargo-Signature") {
 			http.Error(w, "unsigned", http.StatusUnauthorized)
 			return
 		}

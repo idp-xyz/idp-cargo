@@ -84,8 +84,11 @@ func run() error {
 		case "":
 		case "stub":
 			worker.WithERP(bootstrap.StubERP{})
-		case "http": // V2.173: Cargo's ERP contract (docs/api/erp-adapter.md)
+		case "http": // V2.173: Cargo's ERP contract (docs/api/erp-adapter.md), one tenant's
 			p, err := bootstrap.HTTPProviderFromEnv(os.Getenv, "IDP_CARGO_ERP")
+			if err == nil {
+				err = bootstrap.ProviderTenant(only)
+			}
 			if err != nil {
 				return fmt.Errorf("cargo-worker: -erp http: %w", err)
 			}
@@ -97,8 +100,11 @@ func run() error {
 		case "":
 		case "stub":
 			worker.WithEInvoice(bootstrap.StubEInvoice{})
-		case "http": // V2.173: Cargo's e-invoice contract (docs/api/einvoice-adapter.md)
+		case "http": // V2.173: Cargo's e-invoice contract (docs/api/einvoice-adapter.md), one tenant's
 			p, err := bootstrap.HTTPProviderFromEnv(os.Getenv, "IDP_CARGO_EINVOICE")
+			if err == nil {
+				err = bootstrap.ProviderTenant(only)
+			}
 			if err != nil {
 				return fmt.Errorf("cargo-worker: -einvoice http: %w", err)
 			}

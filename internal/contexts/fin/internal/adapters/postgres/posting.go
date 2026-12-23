@@ -198,7 +198,7 @@ func (s PostingStore) RecordStatus(ctx context.Context, tenant fin.TenantID, id 
 }
 
 const instructionColumns = `i.instruction_id, i.legal_entity_id, i.kind, i.source_ref, to_char(i.business_date,'YYYY-MM-DD'), i.functional_currency, i.created_at,
-  s.status, s.status_no, coalesce(s.period,''), coalesce(s.erp_reference,''), coalesce(s.reason,''),
+  s.status, s.status_no, s.recorded_at, coalesce(s.period,''), coalesce(s.erp_reference,''), coalesce(s.reason,''),
   (SELECT coalesce(json_agg(json_build_object('subject',l.subject,'key',l.posting_key,'side',l.side,'amount',l.amount_minor,'currency',l.currency,
      'functional',l.functional_minor,'reference',coalesce(l.reference,'')) ORDER BY l.line_no),'[]') FROM cargo_fin.posting_instruction_line l
      WHERE l.tenant_id=i.tenant_id AND l.instruction_id=i.instruction_id),
@@ -272,12 +272,12 @@ func scanInstruction(row pgx.Row) (fin.PostingInstruction, error) {
 	var in fin.PostingInstruction
 	var lines []byte
 	var currency string
-	err := row.Scan(&in.ID, &in.LegalEntityID, &in.Kind, &in.SourceRef, &in.BusinessDate, &currency, &in.CreatedAt, &in.Status, &in.StatusNo, &in.Period,
+	err := row.Scan(&in.ID, &in.LegalEntityID, &in.Kind, &in.SourceRef, &in.BusinessDate, &currency, &in.CreatedAt, &in.Status, &in.StatusNo, &in.StatusAt, &in.Period,
 		&in.ERPReference, &in.Reason, &lines, &in.Reissued)
 	if err != nil {
 		return fin.PostingInstruction{}, err
 	}
-	in.CreatedAt, in.Currency = in.CreatedAt.UTC(), kernel.CurrencyCode(currency)
+	in.CreatedAt, in.StatusAt, in.Currency = in.CreatedAt.UTC(), in.StatusAt.UTC(), kernel.CurrencyCode(currency)
 	var ls []struct {
 		Subject    string `json:"subject"`
 		Key        string `json:"key"`

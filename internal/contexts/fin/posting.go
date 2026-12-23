@@ -135,7 +135,8 @@ func (m *Module) GetPostingInstruction(ctx context.Context, q api.GetPostingInst
 
 func instructionView(in domain.PostingInstruction) api.PostingInstruction {
 	out := api.PostingInstruction{InstructionID: in.ID, LegalEntityID: in.LegalEntityID, Kind: in.Kind, SourceRef: in.SourceRef, BusinessDate: in.BusinessDate,
-		FunctionalCurrency: in.Currency, CreatedAt: in.CreatedAt.UTC().Truncate(time.Microsecond), Status: in.Status, StatusNo: in.StatusNo, Period: in.Period,
+		FunctionalCurrency: in.Currency, CreatedAt: in.CreatedAt.UTC().Truncate(time.Microsecond), Status: in.Status, StatusNo: in.StatusNo,
+		StatusAt: in.StatusAt.Truncate(time.Microsecond), Period: in.Period,
 		ERPReference: in.ERPReference, Reason: in.Reason, Reissued: in.Reissued}
 	for _, l := range in.Lines {
 		out.Lines = append(out.Lines, api.PostingLine{Subject: l.Subject, PostingKey: l.Key, Side: l.Side, Amount: l.Amount,

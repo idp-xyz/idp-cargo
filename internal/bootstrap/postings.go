@@ -78,6 +78,9 @@ func (w *CaseWorker) sendPostings(ctx context.Context, tenant string) {
 		for _, in := range found {
 			if err = w.sendPosting(actor, tenant, in); err != nil {
 				w.logger.Warn("posting: an instruction was not sent", "tenant", tenant, "instruction", in.InstructionID, "error", err)
+				if errors.Is(err, errProviderDown) {
+					return // the ERP is not reached: the tenant's round stops, and goes again at the next check (五之二 M4)
+				}
 			}
 		}
 	}
@@ -118,7 +121,11 @@ const (
 	ToDoPostingKeyMissing = "POSTING_KEY_MISSING"
 	ToDoNoOpenPeriod      = "POSTING_NO_OPEN_PERIOD"
 	ToDoPostingRejected   = "POSTING_REJECTED"
+	ToDoPostingUnanswered = "POSTING_UNANSWERED" // V2.173 五之二 M3
 )
+
+// postingUnansweredAfter is how long an instruction may wait SENT for the ERP's answer before it is a to-do.
+const postingUnansweredAfter = 4 * time.Hour
 
 // WorkbenchPostings is FIN's instructions and periods, as the to-dos read them.
 type WorkbenchPostings interface {
@@ -154,6 +161,24 @@ func (w *Workbench) postingToDos(r *reading, q ListToDos, add func(ToDo)) {
 				"instructions count it as posted (a cancellation's reversal included), so the ERP is right only once it is issued again", in.InstructionID,
 				in.Kind, in.SourceRef, in.BusinessDate, in.Reason),
 			Where: "POST /v1/fin/posting-instructions/" + in.InstructionID + "/reissue"})
+	}
+	// sent and not answered for four hours: the ERP not reached, refusing the key, answering out of the contract or
+	// PENDING for long (五之二 M3); the worker's log says why, by the instruction's id
+	sent, err := w.postings.ListPostingInstructions(r.ctx, finapi.ListPostingInstructions{TenantID: q.TenantID, Status: finapi.PostingSent, Limit: postingsPerRound})
+	if err != nil {
+		r.failed("FIN", err)
+		return
+	}
+	r.limit("sent posting instructions", len(sent), postingsPerRound)
+	for _, in := range sent {
+		if w.now().Sub(in.StatusAt) < postingUnansweredAfter {
+			continue
+		}
+		add(ToDo{Module: "FIN", Kind: ToDoPostingUnanswered, Role: RoleFinance, Subject: in.InstructionID, Since: in.StatusAt,
+			Why: fmt.Sprintf("posting instruction %s (%s %s, %s) was sent to the ERP %s and has no answer: the worker sends it again at each check; "+
+				"its log says why under the instruction's id (the ERP not reached, the key refused, an answer out of the contract, or PENDING)",
+				in.InstructionID, in.Kind, in.SourceRef, in.BusinessDate, in.StatusAt.Format(time.RFC3339)),
+			Where: "GET /v1/fin/posting-instructions/" + in.InstructionID})
 	}
 	pending, err := w.postings.ListPostingInstructions(r.ctx, finapi.ListPostingInstructions{TenantID: q.TenantID, WaitingForPeriod: true,
 		Limit: postingsPerRound})

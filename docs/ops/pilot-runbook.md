@@ -14,7 +14,7 @@
 | PostgreSQL 16 | 全部业务数据 | 两个角色：迁移角色（建表、改表，只在发布时用）、应用角色 `cargo_app`（不是超级用户，不绕过行级安全） |
 | `cargo-migrate` | 按清单执行迁移 | 只用迁移角色，只在发布时跑 |
 | `cargo-api` | `/v1` 接口、文档页 `/docs`、健康检查 `/healthz`、就绪检查 `/readyz` | 可以跑多份，放在负载均衡后面；入口要按客户端地址限流、限请求体大小（承运人报文接口不要令牌，防洪靠入口） |
-| `cargo-worker` | 投递事件、订阅、例外刷新、三年清除、收入确认、交 ERP | **只跑一份**：它按租户排日程，两份会重复交 ERP、重复清除 |
+| `cargo-worker` | 投递事件、订阅、例外刷新、三年清除、收入确认、交 ERP | **每个租户只跑一份**：它按租户排日程，两份管同一个租户会重复交 ERP、重复清除；接了真服务商（`-erp http`、`-einvoice http`）的那份只管一个租户（`-tenants` 写这一个） |
 | `cargo-refdata` | 导入参考数据新版（UN/LOCODE） | 迁移角色，按需手工跑 |
 | `cargo-mcp` | 给 IDP 网关的只读工具 | 试点可不部署 |
 | 证据存储 | 上传的单证、承运人原始报文 | 本地目录或 S3 兼容的对象存储 |
@@ -65,7 +65,7 @@
 | `-tenants` | 处理哪些租户（逗号分隔，`前缀*` 表示一组） | 试点租户 |
 | `-check-every` | 例外刷新和日程的间隔 | 默认 5 分钟 |
 | `-erp`、`-einvoice` | ERP、数电票服务商：`stub`（桩，只用于试用环境）或 `http`（Cargo 的接口契约，V2.173） | 服务商按 `docs/api/erp-adapter.md`、`docs/api/einvoice-adapter.md` 接好后写 `http`；之前不写，指令和开票请求在待办里等着 |
-| `IDP_CARGO_ERP_URL`、`IDP_CARGO_ERP_KEY`、`IDP_CARGO_EINVOICE_URL`、`IDP_CARGO_EINVOICE_KEY` | 服务商的地址（https）和共享密钥（32 字节以上） | `-erp http`、`-einvoice http` 时必填 |
+| `IDP_CARGO_ERP_URL`、`IDP_CARGO_ERP_KEY`、`IDP_CARGO_EINVOICE_URL`、`IDP_CARGO_EINVOICE_KEY` | 服务商的地址（https，有主机，不带查询串）和共享密钥（32 字节以上，按字面字节用，前后不能有空白） | `-erp http`、`-einvoice http` 时必填；这时 `-tenants` 必须正好写一个租户，一套服务商只属于一个租户 |
 | `-sink` | 事件转发地址 | 不需要就不写 |
 | `-batch`、`-lease`、`-poll`、`-max-attempts`、`-max-failures`、`-retry-base`、`-retry-max`、`-sink-timeout` | 投递的节奏 | 默认即可 |
 
