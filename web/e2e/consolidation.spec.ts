@@ -681,3 +681,197 @@ test('an ocean movement: a sea LCL shipment on C-S, BK-S confirmed, the HBL seri
   await axe(w, 'ocean movement (warehouse)');
   console.log('walk: T-SEA, Q-S, O-S, SH-S (8 pk LCL CNSHA → DEHAM) planned, confirmed and attached to C-S; BK-S confirmed (COSU7100000001); LE-SH SHAHBL{seq:6}; OM-1 on C-S (COSCO SHIPPING ARIES 041W); master bill COSU6400123450 with its file, asked first; SH-S took SHAHBL000001; DEPARTED reported by IFTSTA-0001; no load unit to assign yet (V2.184); the warehouse saw no command');
 });
+
+// --- V2.184 (验收标准_阶段11_界面.md 十五 11): the receiving desk, at a tablet's width ---
+
+/** Presses Tab until the field labelled label has the focus: the keyboard alone, as a person without a pointer. */
+async function tabTo(page: Page, label: string) {
+  for (let i = 0; i < 40; i++) {
+    const at = await page.evaluate(() => {
+      const el = document.activeElement as HTMLInputElement | null;
+      return el?.labels?.[0]?.textContent?.trim() ?? el?.getAttribute('aria-label') ?? '';
+    });
+    if (at.startsWith(label)) return;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error(`no field ${label} by Tab`);
+}
+
+test('the receiving desk: SH-1 received in two batches at a tablet’s width, measured, screened, its dangerous goods, a change of condition reviewed by another; SH-2 by keyboard alone, short, its discrepancy resolved; refused, a conflict, a reason; finance reads', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const tablet = await (await browser.newContext({ viewport: { width: 820, height: 1180 } })).newPage();
+  await signIn(tablet, 'wh-1', 'warehouse');
+  await tablet.goto('/receiving');
+  await expect(tablet.getByRole('button', { name: '收货', exact: true })).toBeVisible(); // not folded away at a tablet's width
+  await axe(tablet, 'receiving desk (tablet)');
+  // SH-1: four good cartons, then two damaged
+  await tablet.getByRole('button', { name: '收货', exact: true }).click();
+  await field(tablet, '批次').fill('L-1');
+  await field(tablet, '货票').fill('SH-1');
+  await field(tablet, '件数').fill('4');
+  await field(tablet, '收货地点代码').fill('CNPVG');
+  await field(tablet, '仓库').fill('WH-1');
+  await field(tablet, '证据编号').fill('SCAN-0001');
+  await submit(tablet, false);
+  await expect(tablet.getByRole('heading', { name: 'L-1' })).toBeVisible();
+  await axe(tablet, 'cargo lot (tablet)');
+  for (const name of ['完成收货']) await expect(tablet.getByRole('button', { name })).toBeVisible();
+  await tablet.getByRole('tab', { name: '收货记录' }).click();
+  await tablet.getByRole('button', { name: '继续收货' }).click();
+  await field(tablet, '件数').fill('2');
+  await dialog(tablet).getByLabel('破损').check();
+  await field(tablet, '证据编号').fill('SCAN-0002');
+  await submit(tablet);
+  await closeDialog(tablet);
+  await expect(tablet.getByRole('table', { name: '收货记录' }).getByRole('row')).toHaveCount(3);
+  // measured and screened
+  await tablet.getByRole('tab', { name: '量方称重' }).click();
+  await tablet.getByRole('button', { name: '量方称重' }).click();
+  await field(tablet, '毛重（公斤）').fill('302');
+  await field(tablet, '体积（立方米）').fill('0.6');
+  await field(tablet, '包装分组').fill('6 CT 600x400x400');
+  await field(tablet, '证据来源').selectOption('SCALE_TICKET');
+  await field(tablet, '证据编号').fill('WT-0001');
+  await submit(tablet);
+  await closeDialog(tablet);
+  await tablet.getByRole('tab', { name: '安检' }).click();
+  await tablet.getByRole('button', { name: '记安检' }).click();
+  await field(tablet, '安检员或安检站').fill('PVG 安检站');
+  await field(tablet, '安检编号').fill('SC-0001');
+  await field(tablet, '证据编号').fill('SC-0001');
+  await submit(tablet);
+  await closeDialog(tablet);
+  await axe(tablet, 'cargo lot screenings');
+  // the dangerous goods found, with the shipper's declaration
+  await tablet.getByRole('tab', { name: '危险品' }).click();
+  await tablet.getByRole('button', { name: '记危险品' }).click();
+  await dialog(tablet).getByLabel('危险品（每行一项）').fill('UN3481 9 II');
+  await field(tablet, '证据来源').selectOption('DGD');
+  await field(tablet, '证据编号').fill('DGD-0001');
+  await submit(tablet);
+  await closeDialog(tablet);
+  await expect(tablet.getByRole('table', { name: '危险品' }).getByText(/UN3481/)).toBeVisible();
+  // two damaged cartons found good after all: taking the anomaly away needs another person
+  await tablet.getByRole('tab', { name: '货况变化' }).click();
+  await tablet.getByRole('button', { name: '记货况变化' }).click();
+  await dialog(tablet).getByRole('group', { name: '原来的货况' }).getByLabel('破损').check();
+  await dialog(tablet).getByRole('group', { name: '现在的货况' }).getByLabel('破损').uncheck();
+  await field(tablet, '件数').fill('2');
+  await field(tablet, '证据来源').selectOption('PHOTO');
+  await field(tablet, '证据编号').fill('IMG-0001');
+  await submit(tablet);
+  await closeDialog(tablet);
+  await expect(tablet.getByRole('table', { name: '货况变化' }).getByText('待另一人复核')).toBeVisible();
+  // refused: the same person reviews their own change
+  await tablet.getByRole('button', { name: '复核' }).click();
+  await submit(tablet, false);
+  await expect(dialog(tablet).getByRole('alert')).toBeVisible();
+  await closeDialog(tablet);
+  const wh2 = await as(browser, 'wh-2', 'warehouse');
+  await wh2.goto('/cargo-lots/L-1?tab=changes');
+  await wh2.getByRole('button', { name: '复核' }).click();
+  await submit(wh2);
+  await closeDialog(wh2);
+  await expect(wh2.getByRole('table', { name: '货况变化' }).getByText('已生效')).toBeVisible();
+  await axe(wh2, 'cargo lot changes');
+  // a conflict: wh-2 completes the receipt while the tablet holds the lot's earlier revision
+  await wh2.getByRole('button', { name: '完成收货' }).click();
+  await submit(wh2);
+  await closeDialog(wh2);
+  await tablet.getByRole('tab', { name: '安检' }).click();
+  await tablet.getByRole('button', { name: '记安检' }).click();
+  await field(tablet, '安检员或安检站').fill('PVG 安检站');
+  await field(tablet, '安检编号').fill('SC-0002');
+  await field(tablet, '证据编号').fill('SC-0002');
+  await submit(tablet, false);
+  await expect(dialog(tablet).getByRole('alert')).toContainText('被改过');
+  await dialog(tablet).getByRole('button', { name: '重新读取' }).click();
+  await closeDialog(tablet);
+  await expect(tablet.getByText('已收完').first()).toBeVisible();
+  // SH-2 by the keyboard alone: three of its four cartons
+  await tablet.goto('/receiving');
+  await tablet.getByRole('button', { name: '收货', exact: true }).focus();
+  await tablet.keyboard.press('Enter');
+  await expect(dialog(tablet)).toBeVisible();
+  await tabTo(tablet, '批次');
+  await tablet.keyboard.press('Control+a');
+  await tablet.keyboard.type('L-2');
+  await tabTo(tablet, '货票');
+  await tablet.keyboard.type('SH-2');
+  await tabTo(tablet, '件数');
+  await tablet.keyboard.type('3');
+  await tabTo(tablet, '收货地点代码');
+  await tablet.keyboard.type('CNPVG');
+  await tabTo(tablet, '仓库');
+  await tablet.keyboard.type('WH-1');
+  await tabTo(tablet, '证据编号');
+  await tablet.keyboard.type('SCAN-0003');
+  for (let i = 0; i < 12; i++) {
+    if ((await tablet.evaluate(() => document.activeElement?.textContent ?? '')) === '提交') break;
+    await tablet.keyboard.press('Tab');
+  }
+  await tablet.keyboard.press('Enter');
+  await expect(tablet.getByRole('heading', { name: 'L-2' })).toBeVisible();
+  await tablet.getByRole('tab', { name: '量方称重' }).click();
+  await tablet.getByRole('button', { name: '量方称重' }).click();
+  await field(tablet, '毛重（公斤）').fill('150');
+  await field(tablet, '体积（立方米）').fill('0.4'); // AIR's chargeable weight needs it
+  await field(tablet, '证据编号').fill('WT-0002');
+  await submit(tablet);
+  await closeDialog(tablet);
+  await tablet.getByRole('tab', { name: '安检' }).click();
+  await tablet.getByRole('button', { name: '记安检' }).click();
+  await field(tablet, '安检员或安检站').fill('PVG 安检站');
+  await field(tablet, '安检编号').fill('SC-0003');
+  await field(tablet, '证据编号').fill('SC-0003');
+  await submit(tablet);
+  await closeDialog(tablet);
+  await tablet.getByRole('button', { name: '完成收货' }).click();
+  await submit(tablet);
+  await closeDialog(tablet);
+  // the shortage, resolved: a reason asked first
+  await tablet.getByRole('tab', { name: '差异和转出' }).click();
+  await expect(tablet.getByRole('table', { name: '差异和转出' }).getByText('短少')).toBeVisible();
+  await tablet.getByRole('table', { name: '差异和转出' }).getByRole('row').filter({ hasText: '短少' }).getByRole('button', { name: '处理差异' }).click();
+  await submit(tablet, false);
+  await expect(dialog(tablet).getByRole('alert')).toContainText('原因');
+  await field(tablet, '原因').fill('客户确认只发三箱');
+  await submit(tablet);
+  await closeDialog(tablet);
+  await axe(tablet, 'cargo lot discrepancies');
+  // the lots on the desk and on the shipment's page; finance reads only
+  await tablet.goto('/receiving');
+  await expect(tablet.getByRole('link', { name: 'L-2', exact: true })).toBeVisible();
+  const f = await as(browser, 'fin-1', 'finance');
+  await f.goto('/cargo-lots/L-1');
+  await expect(f.getByRole('heading', { name: 'L-1' })).toBeVisible();
+  for (const name of ['完成收货', '关闭批次', '继续收货', '量方称重']) await expect(f.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await axe(f, 'cargo lot (finance)');
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.goto('/shipments/SH-1?tab=execution');
+  await expect(o1.getByRole('table', { name: '批次' }).getByRole('link', { name: 'L-1' })).toBeVisible();
+  await axe(o1, 'shipment execution with its lots');
+  console.log('walk: at 820 px wide, wh-1 received SH-1 in L-1 (4 good, 2 damaged), measured 302 kg, screened, UN3481 recorded, two cartons found good; its own review refused, wh-2 confirmed and completed the receipt meanwhile, wh-1 told and re-read; SH-2 in L-2 by keyboard alone (3 of 4), measured, completed short, the shortage accepted with a reason; finance saw no command');
+});
+
+test('AM-1 after the receipts: FUL takes the warehouse’s evidence of both houses, they are refreshed, the doc facts finalized on measured cargo', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.goto('/air-movements/AM-1?tab=houses');
+  const answer = () => dialog(o1).getByRole('status').filter({ hasText: '已提交' }).or(dialog(o1).getByRole('alert'));
+  for (const sh of ['SH-1', 'SH-2']) {
+    for (const name of ['取装载证据', '刷新']) {
+      await o1.getByRole('table', { name: '分单' }).getByRole('row').filter({ hasText: sh }).getByRole('button', { name }).click();
+      await submit(o1, false);
+      await expect(answer()).toBeVisible();
+      await closeDialog(o1);
+    }
+  }
+  await o1.getByRole('button', { name: '定稿单证事实' }).click();
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('tab', { name: '单证事实' }).click();
+  await expect(o1.getByText('SHA0000001 (SH-1)', { exact: false })).toBeVisible();
+  await axe(o1, 'air doc facts finalized');
+  console.log('walk: AM-1 after the receipts: FUL took the warehouse’s evidence of SH-1 and SH-2, both refreshed, the doc facts finalized (version 1) on measured, screened cargo');
+});
