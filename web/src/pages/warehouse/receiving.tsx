@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
@@ -205,14 +205,27 @@ function ReceiveDialog({ shipment, onClose }: { shipment: string; onClose: () =>
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [lot, setLot] = useState(newId('L'));
-  // a lot number already used is said so before sending (V2.184's review, L4)
-  const existing = useQuery({ queryKey: ['cargo-lot', lot.trim(), 'exists'], enabled: lot.trim().length > 0, retry: false,
-    queryFn: async ({ signal }) => { try { await getJSON<Lot>(`/v1/cargo-lots/${enc(lot.trim())}`, signal); return true; } catch { return false; } } });
+  // a lot number already used is said so before sending (V2.184's review, L4): asked once the number settles, not at
+  // each keystroke, and only a 404 counts as free (V2.184's recheck, N1)
+  const [probe, setProbe] = useState(lot.trim());
+  useEffect(() => {
+    const t = setTimeout(() => setProbe(lot.trim()), 600);
+    return () => clearTimeout(t);
+  }, [lot]);
+  const existing = useQuery({ queryKey: ['cargo-lot', probe, 'exists'], enabled: probe.length > 0, retry: false,
+    queryFn: async ({ signal }) => {
+      try {
+        await getJSON<Lot>(`/v1/cargo-lots/${enc(probe)}`, signal);
+        return 'used';
+      } catch (err) {
+        return err instanceof ApiError && err.problem.status === 404 ? 'free' : 'unknown';
+      }
+    } });
   const [f, setF] = useState<ReceiptForm>({ shipment, packs: '', packageType: 'CT', condition: [], location: '', facility: '' });
   const [ev, setEv] = useState(newEvidence());
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={w.receive} description={w.notes.receive} path={`/v1/cargo-lots/${enc(lot.trim())}/receipts`}
-      revision={0} subject={lot.trim()} body={() => missing([[w.cols.lot, lot]]) ?? (existing.data ? w.fields.lotExists(lot.trim()) : receiptBody(f, ev))}
+      revision={0} subject={lot.trim()} body={() => missing([[w.cols.lot, lot]]) ?? (existing.data === 'used' && probe === lot.trim() ? w.fields.lotExists(lot.trim()) : receiptBody(f, ev))}
       onDone={() => { void qc.invalidateQueries({ queryKey: ['cargo-lots'] }); void navigate({ to: '/cargo-lots/$id', params: { id: lot.trim() } }); }}>
       <TextField label={w.cols.lot} hint={w.fields.lotHint} value={lot} onChange={setLot} required maxLength={128} />
       <ReceiptFields f={f} setF={setF} withShipment />
