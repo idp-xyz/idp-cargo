@@ -8,6 +8,7 @@ import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
 import { zhCN } from '../../i18n/zh-CN';
+import { CarrierDocumentSection, HouseDocumentCell } from '../documents/movement';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -270,6 +271,9 @@ export function OceanMovementPage() {
                 { id: 'basis', header: s.hCols.basis, accessorFn: (h) => enums.name('movement.basis', h.basis) },
                 { id: 'containers', header: s.hCols.containers, accessorFn: (h) => h.containers.map((k) => `${k.load_unit_no}/${k.type_code} ${k.seal}`).join(zhCN.sep) },
                 { id: 'plan', header: s.hCols.plan, accessorFn: (h) => h.plan_version, cell: (c) => `${zhCN.airMovements.versionN(c.row.original.plan_version)}${c.row.original.window_drift ? ` · ${zhCN.airMovements.hCols.drift}` : ''}` },
+                // V2.186: the house's HBL or house sea waybill, linked, or drafted once the facts are final
+                { id: 'document', header: zhCN.menu.items.documents, enableSorting: false, accessorFn: () => '',
+                  cell: (c) => <HouseDocumentCell consolidationId={x.consolidation_id} shipmentId={c.row.original.shipment_id} movementId={id} sea state={x.state} /> },
                 {
                   id: 'actions', header: s.hCols.actions, enableSorting: false, accessorFn: () => '',
                   cell: (c) => (
@@ -282,6 +286,7 @@ export function OceanMovementPage() {
                 },
               ]} />
           </Section>
+          <CarrierDocumentSection movementId={id} state={x.state} />
         </>
       ),
     },

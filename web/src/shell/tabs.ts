@@ -30,6 +30,9 @@ export const builtPages: ReadonlyArray<readonly [prefix: string, item: string]> 
   ['/cargo-lots', 'receipt'],
   ['/loading', 'loading'],
   ['/load-executions', 'loading'],
+  ['/documents', 'documents'],
+  ['/dispatches', 'documents'],
+  ['/issuance-authorities', 'issuance-authorities'],
 ];
 
 /** The menu item of a built page: the consolidation and booking lists by their mode, air's or sea's (V2.182's recheck, L6). */
@@ -51,7 +54,8 @@ function ownTitle(pathname: string, search: string): string | undefined {
   // V2.183: the movements and containers by their own names, a record's id after it
   if (pathname === '/receiving') return zhCN.receiving.title;
   if (pathname === '/loading') return zhCN.loading.title;
-  for (const [prefix, name] of [['/air-movements', zhCN.airMovements.title], ['/ocean-movements', zhCN.oceanMovements.title], ['/container-visits', zhCN.containers.title], ['/cargo-lots', zhCN.receiving.cols.lot], ['/load-executions', zhCN.loading.cols.id]] as const) {
+  if (pathname === '/documents') return zhCN.docs.title;
+  for (const [prefix, name] of [['/air-movements', zhCN.airMovements.title], ['/ocean-movements', zhCN.oceanMovements.title], ['/container-visits', zhCN.containers.title], ['/cargo-lots', zhCN.receiving.cols.lot], ['/load-executions', zhCN.loading.cols.id], ['/documents', zhCN.docs.cols.id], ['/dispatches', zhCN.dispatches.title]] as const) {
     if (pathname === prefix) return name;
     if (pathname.startsWith(`${prefix}/`)) return `${name} ${decodeURIComponent(pathname.slice(prefix.length + 1))}`;
   }

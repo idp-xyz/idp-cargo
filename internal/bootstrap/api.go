@@ -473,7 +473,11 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	if err != nil {
 		return contexts{}, err
 	}
-	doc, err := p.DOC(air, sea, com, org, fin, permissions{})
+	var docOpts []docmodule.Option
+	if m.evidence != nil {
+		docOpts = append(docOpts, docmodule.WithEvidence(m.evidence)) // V2.186, 十七 3
+	}
+	doc, err := p.DOC(air, sea, com, org, fin, permissions{}, docOpts...)
 	if err != nil {
 		return contexts{}, err
 	}

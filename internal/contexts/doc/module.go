@@ -46,6 +46,7 @@ type Module struct {
 	credit    application.Credit
 	renderer  application.Renderer
 	auth      api.Authorizer
+	evidence  api.EvidenceStore // the platform's evidence store (V2.186); nil records a carrier document's evidence as given
 	clock     bento.SystemClock
 	window    kernel.RecordWindow
 	// release cases (V2.154): the platform's customs answer, set once CUS is built
@@ -60,6 +61,10 @@ type Option func(*Module)
 // WithRecordWindow sets how far a command's business time may lie before the time DOC records it (T1).
 func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m.window = w } }
 
+// WithEvidence has DOC check a carrier document's evidence against the platform's evidence store (V2.186, 十七 3);
+// without it the reference is recorded as given.
+func WithEvidence(s api.EvidenceStore) Option { return func(m *Module) { m.evidence = s } }
+
 var (
 	_ api.Commands                         = (*Module)(nil)
 	_ api.Queries                          = (*Module)(nil)
@@ -67,6 +72,7 @@ var (
 	_ api.DispatchFollowUp                 = (*Module)(nil)
 	_ api.DispatchPurge                    = (*Module)(nil)
 	_ api.TransportDocumentSnapshotQueries = (*Module)(nil)
+	_ api.ListQueries                      = (*Module)(nil)
 )
 
 // New assembles DOC. air answers AirDocFacts v1 (relationship 11), com OrderParties v1 and org LegalEntityRef v1,

@@ -2103,6 +2103,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/document-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the documents, the newest first, a page at a time (V2.186) */
+        get: operations["doc.ListDocumentSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/documents": {
         parameters: {
             query?: never;
@@ -4994,7 +5011,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** List the issuance authorities, the latest recorded first, a page at a time (V2.186) */
+        get: operations["doc.ListIssuanceAuthorities"];
         put?: never;
         /** Record a legal entity's authority to issue a kind of document */
         post: operations["doc.RecordIssuanceAuthority"];
@@ -10220,6 +10238,31 @@ export interface components {
             version?: number;
             version_status?: string;
         };
+        "doc.DocumentList": {
+            items?: components["schemas"]["doc.DocumentRow"][];
+            next?: string;
+        };
+        "doc.DocumentRow": {
+            consolidation_id?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: int64 */
+            current_version?: number;
+            document_id?: string;
+            kind?: string;
+            latest_status?: string;
+            /** Format: int64 */
+            latest_version?: number;
+            legal_entity_id?: string;
+            movement_id?: string;
+            number?: string;
+            /** Format: int64 */
+            revision?: number;
+            shipment_id?: string;
+            state?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
         "doc.DocumentSummary": {
             /** Format: int64 */
             current_version?: number;
@@ -10274,6 +10317,10 @@ export interface components {
             /** Format: date-time */
             withdrawn_at?: string;
             withdrawn_by?: string;
+        };
+        "doc.IssuanceAuthorityList": {
+            items?: components["schemas"]["doc.IssuanceAuthority"][];
+            next?: string;
         };
         "doc.Issuer": {
             jurisdiction?: string;
@@ -19781,6 +19828,44 @@ export interface operations {
             };
         };
     };
+    "doc.ListDocumentSummaries": {
+        parameters: {
+            query?: {
+                kind?: string;
+                state?: string;
+                consolidation_id?: string;
+                shipment_id?: string;
+                legal_entity_id?: string;
+                number_starts_with?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["doc.DocumentList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "doc.DraftTransportDocument": {
         parameters: {
             query?: never;
@@ -26973,6 +27058,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["bootstrap.InboundReceipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "doc.ListIssuanceAuthorities": {
+        parameters: {
+            query?: {
+                legal_entity_id?: string;
+                kind?: string;
+                issue_place?: string;
+                in_force?: boolean;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["doc.IssuanceAuthorityList"];
                 };
             };
             /** @description a problem */

@@ -181,8 +181,14 @@ func (d Deps) change(ctx context.Context, c Command, read func(context.Context, 
 // shipment AIR now associates with another movement, the movement a command changes. The release and the number of
 // originals are the latest version's; a release a command names replaces both (EXPRESS with none, ORIGINALS with its
 // count), and a number alone replaces only the count.
-func sourceOf(m *doc.Document, payment, handling, agent, movement, release string, originals int) Source {
+// sourceOf answers what a version is rebuilt from: the latest version's entries, or for an amendment the valid issued
+// version's (V2.186's review, M2: after an abandoned amendment the latest version is the discarded draft, whose entries
+// a new amendment must not bring back); an entry given replaces it.
+func sourceOf(m *doc.Document, amendment bool, payment, handling, agent, movement, release string, originals int) Source {
 	st, latest := m.State(), m.Latest().Doc
+	if current, ok := m.Current(); ok && amendment {
+		latest = current.Doc
+	}
 	src := Source{Kind: st.Kind, MovementID: st.MovementID, ShipmentID: st.ShipmentID, AgentPartyID: latest.Consignee.PartyID,
 		Entered: doc.Entered{PaymentIndicator: latest.PaymentIndicator, HandlingInformation: latest.HandlingInformation,
 			Release: latest.ReleaseType, Originals: latest.OriginalCount}}
@@ -209,7 +215,7 @@ func sourceOf(m *doc.Document, payment, handling, agent, movement, release strin
 // sameContent reports whether the content rebuilt from the latest facts and the current parties is the latest version's
 // apart from the facts' version; a content that cannot be built is not the same.
 func (d Deps) sameContent(ctx context.Context, c Command, m *doc.Document) (bool, error) {
-	content, err := d.build(ctx, c.Scope, m.ID(), sourceOf(m, "", "", "", "", "", 0), c.OccurredAt)
+	content, err := d.build(ctx, c.Scope, m.ID(), sourceOf(m, false, "", "", "", "", "", 0), c.OccurredAt)
 	if errors.Is(err, doc.ErrMasterMismatch) || errors.Is(err, doc.ErrSourceNotFinal) || errors.Is(err, doc.ErrPartiesDiverge) {
 		return false, nil
 	}
@@ -237,7 +243,7 @@ type Revise struct {
 func (d Deps) Revise(ctx context.Context, c Command, r Revise) (Receipt, error) {
 	var content doc.Content
 	return d.change(ctx, c, func(ctx context.Context, m *doc.Document) (err error) {
-		src := sourceOf(m, r.Payment, r.Handling, r.AgentPartyID, r.MovementID, r.Release, r.Originals)
+		src := sourceOf(m, r.Amendment, r.Payment, r.Handling, r.AgentPartyID, r.MovementID, r.Release, r.Originals)
 		content, err = d.build(ctx, c.Scope, m.ID(), src, c.OccurredAt)
 		if !errors.Is(err, doc.ErrMasterMismatch) || r.MovementID != "" || !src.Kind.SeaHouse() {
 			return err

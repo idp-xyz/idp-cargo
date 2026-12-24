@@ -334,9 +334,11 @@ export function ConsolidationPage() {
           <Section title={c.documents}>
             <DataTable caption={c.documents} rows={wb.documents ?? []} rowKey={(d) => d.document_id ?? ''}
               columns={[
-                { id: 'number', header: c.docCols.number, accessorFn: (d) => d.number || d.document_id || '' },
-                { id: 'kind', header: c.docCols.kind, accessorFn: (d) => d.kind ?? '' },
-                { id: 'state', header: c.docCols.state, accessorFn: (d) => d.state ?? '' },
+                // the document's own page (V2.186, 十七 14)
+                { id: 'number', header: c.docCols.number, accessorFn: (d) => d.number || d.document_id || '',
+                  cell: (x) => <Link to="/documents/$id" params={{ id: x.row.original.document_id ?? '' }} className="text-idpxyz-accent underline">{x.row.original.number || x.row.original.document_id}</Link> },
+                { id: 'kind', header: c.docCols.kind, accessorFn: (d) => enums.name('doc.kind', d.kind) },
+                { id: 'state', header: c.docCols.state, accessorFn: (d) => enums.name('doc.state', d.state) },
                 { id: 'version', header: c.docCols.version, accessorFn: (d) => d.current_version ?? 0, sortFn: 'basic' },
               ]} />
           </Section>

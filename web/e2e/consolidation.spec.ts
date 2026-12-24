@@ -1176,7 +1176,7 @@ test('a sea stuffing: SH-S received, two containers planned on C-S, one assigned
   await o1.goto('/ocean-movements/OM-1?tab=bills');
   for (const name of ['取装载证据', '刷新']) {
     await o1.getByRole('table', { name: '分提单' }).getByRole('row').filter({ hasText: 'SH-S' }).getByRole('button', { name }).click();
-    await submitFresh(o1);
+    await submitFresh(o1, name === '刷新'); // the worker may have refreshed the house first: nothing to refresh is refused, and that is fine
     await closeDialog(o1);
   }
   await tablet.goto('/container-visits/CV-1');
@@ -1229,4 +1229,361 @@ test('a sea stuffing: SH-S received, two containers planned on C-S, one assigned
   for (const name of ['开始装货', '关闭', '取消', '开箱返工']) await expect(f.getByRole('button', { name, exact: true })).toHaveCount(0);
   await axe(f, 'load execution (finance)');
   console.log('walk: SH-S received at CNSHG CFS-1; 45G1 and 22G1 planned on C-S, C-S closed; TEMU1234565 and CSQU3054383 assigned; the empty 22G1 released (a reason asked); X-S1 stuffed with 8 (9 refused), sealed CN-SEAL-1, closed on the seal; FUL took SH-S’s evidence, the house refreshed; stuffing done; VGM 5,100 kg accepted; gate-in after a conflict told, loaded on board; finance saw no command');
+});
+
+// --- V2.186 (验收标准_阶段11_界面.md 十七 17): the documents ---
+
+/** The value next to a label in a page's facts (a dl's dt and dd). */
+async function factOf(page: Page, label: string): Promise<string> {
+  return ((await page.locator('dt', { hasText: label }).first().locator('xpath=following-sibling::dd[1]').textContent()) ?? '').trim();
+}
+
+test('a HAWB: drafted on AM-1, approved by another person, its orders locked, refused without an authority, issued, its PDF, an amendment abandoned, sent to the consignee', async ({ browser, request }) => {
+  test.setTimeout(420_000);
+  // the ground the documents need: P-ACME also ships, P-FRA receives in Germany, both on O-1 with their addresses
+  const a1 = await as(browser, 'admin-1', 'admin');
+  await a1.goto('/parties/P-ACME');
+  await a1.getByRole('button', { name: '批准角色' }).click();
+  await field(a1, '法人').selectOption('LE-SH');
+  await field(a1, '角色').selectOption('SHIPPER');
+  await evidence(a1, '合同 P-ACME-SHIPPER');
+  await submit(a1);
+  await closeDialog(a1);
+  await a1.goto('/parties');
+  await a1.getByRole('button', { name: '新建交易方' }).click();
+  await field(a1, '代码').fill('P-FRA');
+  await field(a1, '法定名称').fill('Frankfurt Maschinen GmbH');
+  await field(a1, '国家或地区代码').fill('DE');
+  await submit(a1, false);
+  await expect(a1.getByRole('heading', { name: 'Frankfurt Maschinen GmbH' })).toBeVisible();
+  await a1.getByRole('button', { name: '记录证件' }).click();
+  await field(a1, '证件种类').selectOption('EU_EORI');
+  await field(a1, '签发国家或地区').fill('DE');
+  await field(a1, '号码').fill('DE123456789012345');
+  await evidence(a1, 'P-FRA EORI');
+  await submit(a1);
+  await closeDialog(a1);
+  await a1.getByRole('button', { name: '启用' }).click();
+  await evidence(a1, '资料审核 P-FRA');
+  await submit(a1);
+  await closeDialog(a1);
+  await a1.getByRole('button', { name: '批准角色' }).click();
+  await field(a1, '法人').selectOption('LE-SH');
+  await field(a1, '角色').selectOption('CONSIGNEE');
+  await evidence(a1, '合同 P-FRA-CONSIGNEE');
+  await submit(a1);
+  await closeDialog(a1);
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.getByLabel('当前法人').selectOption('LE-SH');
+  for (const [p, country, line, city] of [['P-ACME', 'CN', '浦东新区世纪大道 100 号', '上海'], ['P-FRA', 'DE', 'Hanauer Landstrasse 1', 'Frankfurt']] as const) {
+    await o1.goto(`/parties/${p}`);
+    await o1.getByRole('tab', { name: '地址' }).click();
+    await o1.getByRole('button', { name: '新增地址' }).click();
+    await field(o1, '地址编号').fill('HQ');
+    await field(o1, '简码').fill(`${p}-HQ`);
+    await field(o1, '名称（单证上印的）').fill(p === 'P-ACME' ? '艾克美贸易有限公司' : 'Frankfurt Maschinen GmbH');
+    await field(o1, '地址第一行').fill(line);
+    await field(o1, '城市').fill(city);
+    await field(o1, '国家或地区代码').fill(country);
+    await submit(o1);
+    await closeDialog(o1);
+  }
+  // P-FRA's documents contact (the address book's page) and her consent to be provided abroad (recorded through the API
+  // as the privacy desk would: its screens come in V2.192), so that a dispatch to P-FRA transfers a contact abroad
+  await o1.goto('/parties/P-FRA');
+  await o1.getByRole('tab', { name: '联系人' }).click();
+  await o1.getByLabel('查看用途（每次查看都按用途记录）').selectOption('DOCUMENTS');
+  await o1.getByRole('button', { name: '新增联系人' }).click();
+  await field(o1, '联系人编号').fill('C-FRA');
+  await field(o1, '姓名').fill('Anna Weber');
+  await field(o1, '邮箱').fill('anna.weber@example.de');
+  await field(o1, '用途').selectOption('DOCUMENTS');
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('table', { name: '联系人' }).getByRole('row').filter({ hasText: 'Anna Weber' }).getByRole('button', { name: '设为默认' }).click();
+  await field(o1, '设为哪个用途的默认').selectOption('DOCUMENTS');
+  await submit(o1);
+  await closeDialog(o1);
+  const sessionOf = async (actor: string, role: string) =>
+    (await (await request.post('/dev/sessions', { data: { tenant_id: tenant, actor_id: actor, name: actor, roles: [role] } })).json()).token as string;
+  const opsToken = await sessionOf('ops-api', 'ops');
+  const book = await request.get('/v1/parties/P-FRA/contacts?purpose=DOCUMENTS', { headers: { Authorization: `Bearer ${opsToken}` } });
+  const consent = await request.post('/v1/parties/P-FRA/contacts/C-FRA/consents', {
+    headers: { Authorization: `Bearer ${await sessionOf('privacy-1', 'privacy')}`, 'Idempotency-Key': `consent-${tenant}`, 'If-Match': book.headers().etag ?? '' },
+    data: { consent: { notice_version: '2026-12', provide_to_others: true, cross_border: true, basis: 'SUBJECT_CONFIRMED', evidence_ref: 'P-FRA consent form 2026-12' } } });
+  expect(consent.status(), await consent.text()).toBeLessThan(300);
+  await o1.goto('/orders/O-1');
+  await o1.getByRole('tab', { name: '当事人' }).click();
+  for (const [role, p, reason] of [['SHIPPER', 'P-ACME', '发货人即客户本人'], ['CONSIGNEE', 'P-FRA', '收货人为德国进口商']] as const) {
+    await o1.getByRole('button', { name: '设当事人' }).click();
+    await field(o1, '角色').selectOption(role);
+    await field(o1, '交易方').selectOption(p);
+    await field(o1, '地址').selectOption('HQ');
+    await field(o1, '原因').fill(reason);
+    await submitFresh(o1);
+    await closeDialog(o1);
+  }
+  // LE-SH's finance policy and P-ACME's credit terms (FIN's settings and credit screens come in V2.191): set through the
+  // API as finance would
+  const session = await (await request.post('/dev/sessions', { data: { tenant_id: tenant, actor_id: 'fin-mgr-1', name: 'fin-mgr-1', roles: ['finance-manager'] } })).json();
+  const policy = await request.post('/v1/fin/legal-entities/LE-SH/policy', {
+    headers: { Authorization: `Bearer ${session.token}`, 'Idempotency-Key': `policy-${tenant}` },
+    data: { functional_currency: 'CNY', book_code: 'MAIN', occurred_at: new Date().toISOString() } });
+  expect(policy.status(), await policy.text()).toBeLessThan(300);
+  const terms = await request.post('/v1/fin/legal-entities/LE-SH/debtors/P-ACME/credit-terms', {
+    headers: { Authorization: `Bearer ${session.token}`, 'Idempotency-Key': `terms-${tenant}`, 'If-Match': '"0"' },
+    data: { limit: { currency: 'CNY', minor: 100_000_000 }, payment_days: 30, payment_basis: 'INVOICE_DATE', occurred_at: new Date().toISOString() } });
+  expect(terms.status(), await terms.text()).toBeLessThan(300);
+  // AM-1's facts final again on FUL's latest evidence (the build-up moved SH-2)
+  await o1.goto('/air-movements/AM-1?tab=houses');
+  await expect(o1.getByRole('table', { name: '分单' }).getByRole('row').filter({ hasText: 'SH-1' })).toBeVisible(); // the page read before its buttons are counted
+  if ((await o1.getByRole('button', { name: '定稿单证事实' }).count()) > 0) {
+    for (const sh of ['SH-1', 'SH-2']) {
+      for (const name of ['取装载证据', '刷新']) {
+        await o1.getByRole('table', { name: '分单' }).getByRole('row').filter({ hasText: sh }).getByRole('button', { name }).click();
+        await submitFresh(o1, true);
+        await closeDialog(o1);
+      }
+    }
+    await o1.getByRole('button', { name: '定稿单证事实' }).click();
+    await submitFresh(o1);
+    await closeDialog(o1);
+  }
+  // doc-1 drafts SH-1's HAWB on AM-1
+  const d1 = await as(browser, 'doc-1', 'docs');
+  await d1.goto('/air-movements/AM-1?tab=houses');
+  await d1.getByRole('table', { name: '分单' }).getByRole('row').filter({ hasText: 'SH-1' }).getByRole('button', { name: '起草分单' }).click();
+  await field(d1, '单证号').fill('D-H1');
+  await submit(d1, false); // the dialog opens the document
+  await expect(d1.getByRole('heading', { name: /SHA/ })).toBeVisible();
+  await expect(d1.getByRole('button', { name: '复核' })).toHaveCount(0); // not the drafter's to approve
+  await axe(d1, 'document (draft)');
+  await d1.getByRole('tab', { name: '版本内容' }).click();
+  await expect(d1.getByText('Frankfurt Maschinen GmbH').first()).toBeVisible();
+  await axe(d1, 'document content');
+  // doc-2 approves
+  const d2 = await as(browser, 'doc-2', 'docs');
+  await d2.goto('/documents/D-H1');
+  await d2.getByRole('button', { name: '复核' }).click();
+  await submitFresh(d2);
+  await closeDialog(d2);
+  // doc-1 locks O-1's parties for D-H1, then is refused without an issuance authority
+  await d1.goto('/documents/D-H1?tab=orders');
+  await d1.getByRole('button', { name: '锁定当事人' }).click();
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await expect(d1.getByRole('status').filter({ hasText: '已由这份单证锁定' })).toBeVisible();
+  await d1.getByRole('button', { name: '签发', exact: true }).click();
+  await submit(d1, false);
+  await expect(dialog(d1).getByRole('alert')).toContainText('签发授权');
+  await closeDialog(d1);
+  // the authority LE-SH issues HAWBs at PVG by, then the issue
+  await d1.goto('/issuance-authorities');
+  await d1.getByRole('button', { name: '记一条授权' }).click();
+  await field(d1, '授权号').fill('AUTH-H');
+  await field(d1, '法人').fill('LE-SH');
+  await field(d1, '签发地（UN/LOCODE，如 CNPVG）').fill('CNPVG');
+  await field(d1, '资格说明').fill('集运人：自有分单');
+  await field(d1, '生效日期').fill(day(-1));
+  await field(d1, '依据（证书编号、协议编号）').fill('NVOCC-2026-001');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await expect(d1.getByRole('table', { name: '签发授权' })).toContainText('AUTH-H');
+  await axe(d1, 'issuance authorities');
+  await d1.goto('/documents/D-H1');
+  await d1.getByRole('button', { name: '签发', exact: true }).click();
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await expect(d1.getByText('已签发').first()).toBeVisible();
+  // the issued version's PDF
+  await d1.getByRole('tab', { name: '版本内容' }).click();
+  const download = d1.waitForEvent('download');
+  await d1.getByRole('button', { name: '看 PDF' }).click();
+  expect((await download).suggestedFilename()).toMatch(/^SHA.*-v1\.pdf$/);
+  // an amendment opened, a reason asked for its abandonment, then abandoned: version 1 stays issued
+  await d1.getByRole('button', { name: '开更改' }).click();
+  await field(d1, '原因').fill('客户要改操作说明');
+  await field(d1, '操作说明').fill('KEEP DRY');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await d1.getByRole('button', { name: '放弃更改' }).click();
+  await submit(d1, false);
+  await expect(dialog(d1).getByRole('alert')).toContainText('原因');
+  await field(d1, '原因').fill('客户撤回了更改');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await d1.getByRole('tab', { name: '版本', exact: true }).click();
+  await expect(d1.getByRole('table', { name: '版本' })).toContainText('已放弃');
+  await axe(d1, 'document versions');
+  // sent to the consignee in Germany: the dispatch's contacts, the copy, the outcome
+  await d1.getByRole('tab', { name: '发送' }).click();
+  await d1.getByRole('button', { name: '发送', exact: true }).click();
+  await field(d1, '发送号').fill('DS-1');
+  await field(d1, '收件方（交易方编号）').fill('P-FRA');
+  await expect(dialog(d1).getByText('Frankfurt Maschinen GmbH')).toBeVisible();
+  await submit(d1, false); // the dialog opens the dispatch
+  await expect(d1.getByRole('heading', { name: 'DS-1' })).toBeVisible();
+  await axe(d1, 'dispatch');
+  // Anna Weber goes abroad: the copy waits for the reservation (V2.186's review, M3, L1)
+  await expect(d1.getByRole('status').filter({ hasText: '要出境' })).toBeVisible();
+  await expect(d1.getByRole('button', { name: '下载副本' })).toHaveCount(0);
+  await d1.getByRole('button', { name: '预留出境额度' }).click();
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await expect(d1.getByRole('status').filter({ hasText: '已预留' })).toBeVisible();
+  await expect(d1.getByRole('button', { name: '预留出境额度' })).toHaveCount(0);
+  const copy = d1.waitForEvent('download');
+  await d1.getByRole('button', { name: '下载副本' }).click();
+  expect((await copy).suggestedFilename()).toMatch(/DS-1\.pdf$/);
+  await d1.getByRole('button', { name: '记结果' }).click();
+  await submit(d1, false);
+  await expect(dialog(d1).getByRole('alert')).toContainText('编号');
+  await field(d1, '编号').fill('MAIL-20261224-1');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await expect(d1.getByText('已发出').first()).toBeVisible();
+  await expect(d1.getByRole('button', { name: '释放预留' })).toHaveCount(0); // never after SENT
+  // DS-2 fails to go: its reservation released with the failure
+  await d1.goto('/documents/D-H1?tab=dispatches');
+  await d1.getByRole('button', { name: '发送', exact: true }).click();
+  await field(d1, '发送号').fill('DS-2');
+  await field(d1, '收件方（交易方编号）').fill('P-FRA');
+  await submit(d1, false);
+  await expect(d1.getByRole('heading', { name: 'DS-2' })).toBeVisible();
+  await d1.getByRole('button', { name: '预留出境额度' }).click();
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await d1.getByRole('button', { name: '记结果' }).click();
+  await field(d1, '结果').selectOption('FAILED');
+  await field(d1, '编号').fill('BOUNCE-20261224-1');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  // ORG releases the reservation itself when the failure is recorded: nothing left to release
+  await expect(d1.getByRole('status').filter({ hasText: '已随之释放' })).toBeVisible();
+  await expect(d1.getByRole('button', { name: '释放预留' })).toHaveCount(0);
+  // a conflict: doc-2's page holds D-H1 from before the cancellation doc-1 starts
+  await d2.goto('/documents/D-H1');
+  await expect(d2.getByRole('button', { name: '开更改' })).toBeVisible();
+  await d1.goto('/documents/D-H1');
+  await d1.getByRole('button', { name: '开更改' }).click();
+  await field(d1, '原因').fill('收货人改了门牌号');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await d2.getByRole('button', { name: '开更改' }).click();
+  await field(d2, '原因').fill('同时另一人也想改');
+  await submit(d2, false);
+  await expect(dialog(d2).getByRole('alert')).toContainText('被改过');
+  await closeDialog(d2);
+  await d1.getByRole('button', { name: '放弃更改' }).click();
+  await field(d1, '原因').fill('门牌号没有变');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  // operations read the document and its desk, no command
+  await o1.goto('/documents/D-H1');
+  await expect(o1.getByRole('heading', { name: /SHA/ })).toBeVisible();
+  for (const name of ['刷新', '复核', '签发', '开更改', '取消']) await expect(o1.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await axe(o1, 'document (operations)');
+  await o1.goto('/documents');
+  await expect(o1.getByRole('table', { name: '单证台' })).toContainText('已签发');
+  await axe(o1, 'documents desk');
+  console.log('walk: P-ACME shipper, P-FRA (DE) consignee on O-1; P-ACME credit terms; D-H1 (SH-1 HAWB) drafted by doc-1, approved by doc-2 (not the drafter), O-1 locked, refused without an authority, AUTH-H recorded, issued; its PDF; an amendment refused without a reason then abandoned; Anna Weber (P-FRA) consenting abroad; DS-1 to P-FRA reserved before its copy, refused without a reference, sent; DS-2 reserved, failed, its reservation released by ORG; a conflict told; operations read only');
+});
+
+test('an HBL on OM-1 against three originals: approved, issued, one original returned, all surrendered; the carrier master bill recorded and verified by another person', async ({ browser }) => {
+  test.setTimeout(420_000);
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.getByLabel('当前法人').selectOption('LE-SH');
+  await o1.goto('/orders/O-S');
+  await o1.getByRole('tab', { name: '当事人' }).click();
+  for (const [role, p, reason] of [['SHIPPER', 'P-ACME', '发货人即客户本人'], ['CONSIGNEE', 'P-FRA', '收货人为德国进口商']] as const) {
+    await o1.getByRole('button', { name: '设当事人' }).click();
+    await field(o1, '角色').selectOption(role);
+    await field(o1, '交易方').selectOption(p);
+    await field(o1, '地址').selectOption('HQ');
+    await field(o1, '原因').fill(reason);
+    await submitFresh(o1);
+    await closeDialog(o1);
+  }
+  // OM-1's facts final on FUL's latest evidence of SH-S
+  await o1.goto('/ocean-movements/OM-1?tab=bills');
+  await expect(o1.getByRole('table', { name: '分提单' }).getByRole('row').filter({ hasText: 'SH-S' })).toBeVisible(); // the page read before its buttons are counted
+  if ((await o1.getByRole('button', { name: '定稿单证事实' }).count()) > 0) {
+    for (const name of ['取装载证据', '刷新']) {
+      await o1.getByRole('table', { name: '分提单' }).getByRole('row').filter({ hasText: 'SH-S' }).getByRole('button', { name }).click();
+      await submitFresh(o1, true);
+      await closeDialog(o1);
+    }
+    await o1.getByRole('button', { name: '定稿单证事实' }).click();
+    await submitFresh(o1);
+    await closeDialog(o1);
+  }
+  // doc-1 drafts SH-S's HBL against three originals
+  const d1 = await as(browser, 'doc-1', 'docs');
+  await d1.goto('/ocean-movements/OM-1?tab=bills');
+  await d1.getByRole('table', { name: '分提单' }).getByRole('row').filter({ hasText: 'SH-S' }).getByRole('button', { name: '起草分提单' }).click();
+  await field(d1, '单证号').fill('D-S1');
+  await field(d1, '放货方式').selectOption('ORIGINALS');
+  await field(d1, '正本份数（1–9）').fill('3');
+  await submit(d1, false);
+  await expect(d1.getByRole('heading', { name: /SHAHBL/ })).toBeVisible();
+  await d1.getByRole('tab', { name: '版本内容' }).click();
+  const pol = await factOf(d1, '装货港');
+  await d1.getByRole('tab', { name: '待办事项' }).click();
+  await axe(d1, 'document pending items');
+  const d2 = await as(browser, 'doc-2', 'docs');
+  await d2.goto('/documents/D-S1');
+  await d2.getByRole('button', { name: '复核' }).click();
+  await submitFresh(d2);
+  await closeDialog(d2);
+  await d1.goto('/documents/D-S1?tab=orders');
+  await d1.getByRole('button', { name: '锁定当事人' }).click();
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await d1.goto('/issuance-authorities');
+  await d1.getByRole('button', { name: '记一条授权' }).click();
+  await field(d1, '授权号').fill('AUTH-S');
+  await field(d1, '法人').fill('LE-SH');
+  await field(d1, '单证种类').selectOption('HBL');
+  await field(d1, '签发地（UN/LOCODE，如 CNPVG）').fill(pol);
+  await field(d1, '资格说明').fill('无船承运人登记');
+  await field(d1, '生效日期').fill(day(-1));
+  await field(d1, '依据（证书编号、协议编号）').fill('MOC-NVOCC-001');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await d1.goto('/documents/D-S1');
+  await d1.getByRole('button', { name: '签发', exact: true }).click();
+  await submitFresh(d1);
+  await closeDialog(d1);
+  // the originals: one returned, then the whole set surrendered
+  await d1.getByRole('tab', { name: '正本' }).click();
+  await expect(d1.getByRole('table', { name: '正本' }).getByRole('row')).toHaveCount(4);
+  await d1.getByRole('table', { name: '正本' }).getByRole('row').filter({ hasText: /^1/ }).getByRole('button', { name: '收回' }).first().click();
+  await field(d1, '证据').fill('SF1234567890');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await expect(d1.getByRole('table', { name: '正本' })).toContainText('已收回');
+  await axe(d1, 'document originals');
+  await d1.getByRole('button', { name: '电放（交回全部正本）' }).click();
+  await field(d1, '证据').fill('TELEX-RELEASE-001');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await expect(d1.getByText('已电放').first()).toBeVisible();
+  // the carrier's master bill: recorded with its scan; its recorder refused, another person verifies
+  await d1.goto('/ocean-movements/OM-1?tab=bills');
+  await d1.getByRole('button', { name: '记承运人提单' }).click();
+  await field(d1, '签发地（UN/LOCODE）').fill(pol);
+  await field(d1, '签发日期').fill(day(0));
+  await field(d1, '证据文件').setInputFiles({ name: 'mbl.pdf', mimeType: 'application/pdf', buffer: Buffer.from(`%PDF-1.4 carrier master bill ${tenant}`) });
+  await expect(dialog(d1).getByText(/已存：/)).toBeVisible();
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await expect(d1.getByText('待另一人核对')).toBeVisible();
+  await expect(d1.getByRole('button', { name: '核对', exact: true })).toHaveCount(0); // not its recorder's to verify (V2.186's review, L7)
+  await d2.goto('/ocean-movements/OM-1?tab=bills');
+  await d2.getByRole('button', { name: '核对', exact: true }).click();
+  await submitFresh(d2);
+  await closeDialog(d2);
+  await expect(d2.getByText('待另一人核对')).toHaveCount(0);
+  await axe(d2, 'ocean movement with its carrier bill');
+  console.log(`walk: O-S's parties set; D-S1 (SH-S HBL, three originals) drafted, approved by doc-2, O-S locked, AUTH-S at ${pol}, issued; original 1 returned, the set surrendered; the carrier's master bill recorded with its scan, not offered to its recorder to verify, verified by doc-2`);
 });

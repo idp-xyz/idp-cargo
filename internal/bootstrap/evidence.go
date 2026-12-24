@@ -29,8 +29,8 @@ import (
 // and size. Whoever reads the module reads its files. BOOK checks each reference against the register.
 
 // EvidenceModules are the modules files are uploaded for: BOOK first (九 6), SEA for its master bills and carrier facts
-// (V2.183, 十四之二 6).
-var EvidenceModules = []string{"BOOK", "SEA"}
+// (V2.183, 十四之二 6), DOC for the carrier's master bills it records (V2.186, 十七 3).
+var EvidenceModules = []string{"BOOK", "SEA", "DOC"}
 
 // ActionUploadEvidence is the permission to upload a module's evidence ("book:UploadEvidence").
 const ActionUploadEvidence = "UploadEvidence"
