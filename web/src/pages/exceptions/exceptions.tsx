@@ -18,6 +18,7 @@ import { FilterForm, FilterSelect, FilterText, ListLayout, usePaged } from '../.
 import { Window } from '../commercial/shipments';
 import type { ToDo } from '../../api/queries';
 import { GoTo } from '../todos/ToDosPage';
+import { SplitDialog, maySplit } from '../operations/split';
 import { whyText } from '../todos/model';
 
 // 异常台 (验收标准_阶段11_界面.md 十九 3–8; F14): the tenant's exception cases, the latest opened first, and the page of one:
@@ -476,6 +477,8 @@ export function flightsText(flights?: components['schemas']['ful.FlightPieces'][
 }
 
 export function OffloadedPieces({ consolidationId = '', shipmentId = '' }: { consolidationId?: string; shipmentId?: string }) {
+  const allowed = useCan();
+  const [splitting, setSplitting] = useState<string | null>(null);
   const q = useQuery({ queryKey: ['pieces-awaiting-flight', consolidationId],
     queryFn: async ({ signal }) => (await getJSON<{ items?: Offloaded[] }>(`/v1/pieces-awaiting-flight${consolidationId ? `?consolidation_id=${enc(consolidationId)}` : ''}`, signal)).data.items ?? [] });
   return (
@@ -483,8 +486,11 @@ export function OffloadedPieces({ consolidationId = '', shipmentId = '' }: { con
       <p className="text-[13px] text-idpxyz-textMuted">{x.offloaded.later}</p>
       <Listed q={q}>
         <CutNote rows={(q.data ?? []).length} />
-        <DataTable caption={x.offloaded.title} rows={(q.data ?? []).filter((o) => !shipmentId || o.shipment_id === shipmentId)} rowKey={(o) => o.shipment_id ?? ''} columns={offloadedColumns} />
+        <DataTable caption={x.offloaded.title} rows={(q.data ?? []).filter((o) => !shipmentId || o.shipment_id === shipmentId)} rowKey={(o) => o.shipment_id ?? ''}
+          columns={maySplit(allowed, 'REPLAN_OFFLOADED') ? [...offloadedColumns, { id: 'actions', header: x.dates.actions, enableSorting: false, accessorFn: () => '',
+            cell: (c) => <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setSplitting(c.row.original.shipment_id ?? '')}>{zhCN.split.titles.REPLAN_OFFLOADED}</Button> }] : offloadedColumns} />
       </Listed>
+      {splitting && <SplitDialog shipmentId={splitting} kind="REPLAN_OFFLOADED" onClose={() => setSplitting(null)} />}
     </Section>
   );
 }

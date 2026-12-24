@@ -58,6 +58,7 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/exception-cases', 'exceptions', 'V2.188'],
   ['/v1/exception-case-summaries', 'exceptions', 'V2.188'],
   ['/v1/operations', 'exceptions', 'V2.189'],
+  ['/v1/operation-summaries', 'exceptions', 'V2.189'],
   ['/v1/date-changes-awaiting-customer', 'exceptions', 'V2.188'],
   ['/v1/pieces-awaiting-flight', 'exceptions', 'V2.188'],
   ['/v1/fin/posting-instructions', 'periods', 'V2.192'],
@@ -130,6 +131,9 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   // V2.188
   [/^\/v1\/exception-cases\/([^/]+)/, (m) => `/exception-cases/${m[1]}`],
   [/^\/v1\/(exception-cases|exception-case-summaries|date-changes-awaiting-customer|pieces-awaiting-flight)$/, () => '/exceptions'],
+  // V2.189: a stopped one-step operation's to-do opens its page
+  [/^\/v1\/operations\/([^/]+)/, (m) => `/operations/${m[1]}`],
+  [/^\/v1\/(operations|operation-summaries)$/, () => '/operations'],
 ];
 
 /** The UI's own reads, which no screen stands for. */

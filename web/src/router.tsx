@@ -100,6 +100,10 @@ const carrierReports = createRoute({ getParentRoute: () => shell, path: '/carrie
 const ex = { exceptions: () => import('./pages/exceptions/exceptions') };
 const exceptions = createRoute({ getParentRoute: () => shell, path: '/exceptions', component: lazyRouteComponent(ex.exceptions, 'ExceptionsPage') });
 const exceptionCase = createRoute({ getParentRoute: () => shell, path: '/exception-cases/$id', component: lazyRouteComponent(ex.exceptions, 'CasePage') });
+// V2.189: one-step operations
+const op = { operations: () => import('./pages/operations/operations') };
+const operations = createRoute({ getParentRoute: () => shell, path: '/operations', component: lazyRouteComponent(op.operations, 'OperationsPage') });
+const operation = createRoute({ getParentRoute: () => shell, path: '/operations/$id', component: lazyRouteComponent(op.operations, 'OperationPage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -117,7 +121,7 @@ export function stringifySearch(o: Record<string, unknown>): string {
 export const router = createRouter({
   routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
-    receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports, exceptions, exceptionCase])]),
+    receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports, exceptions, exceptionCase, operations, operation])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

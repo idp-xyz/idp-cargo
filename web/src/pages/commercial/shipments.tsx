@@ -9,6 +9,7 @@ import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { ShipmentDocuments } from '../documents/movement';
 import { Timeline } from '../tracking/milestones';
+import { LinkCapacityDialog, SplitDialog, maySplit, splitKindOf, type SplitKind } from '../operations/split';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -145,6 +146,9 @@ export function ShipmentPage() {
   const qc = useQueryClient();
   const shipment = useQuery(shipmentQuery(id));
   const [dialog, setDialog] = useState<ShipmentDialog>(null);
+  const [splitting, setSplitting] = useState<SplitKind | null>(null);
+  // where the house is says which split fits it (V2.189); a shipment never attached has no membership: PHY answers 404
+  const membership = useQuery({ queryKey: ['shipment', id, 'membership'], queryFn: ({ signal }) => getJSON<Membership>(`/v1/shipments/${enc(id)}/consol-membership`, signal), retry: false, enabled: allowed('phy:Read') });
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['shipment', id] });
     void qc.invalidateQueries({ queryKey: ['shipments'] });
@@ -155,6 +159,7 @@ export function ShipmentPage() {
   const live = x.status !== 'CANCELLED';
   const action = (label: string, perm: string, d: ShipmentDialog, show = true) =>
     show && allowed(perm) ? <Button key={label} variant="outline" className="text-[14px]" onClick={() => setDialog(d)}>{label}</Button> : null;
+  const splits = membership.isSuccess ? splitKindOf(membership.data.data) : null;
   const confirmed = (x.confirmed_version ?? 0) > 0 && x.confirmed_version === x.plan_version;
   const plan = () => (
     <>
@@ -189,7 +194,7 @@ export function ShipmentPage() {
   );
   const tabs = [
     { id: 'plan', label: s.tabs.plan, content: () => <>{allowed('phy:Read') && <ConsolidationRecord id={id} cancelled={x.status === 'CANCELLED'} revision={shipment.data.etag} done={refresh} />}{plan()}</> },
-    { id: 'execution', label: s.tabs.execution, content: () => <><ExecutionPanel id={id} />{allowed('phy:Read') && <ShipmentLots id={id} />}</> },
+    { id: 'execution', label: s.tabs.execution, content: () => <><ExecutionPanel id={id} live={live} revision={shipment.data.etag} done={refresh} />{allowed('phy:Read') && <ShipmentLots id={id} />}</> },
     ...(allowed('phy:Read') ? [{ id: 'membership', label: s.tabs.membership, content: () => <MembershipPanel id={id} /> }] : []),
     ...(allowed('doc:Read') ? [{ id: 'documents', label: zhCN.menu.items.documents, content: () => <ShipmentDocuments id={id} /> }] : []), // V2.186
     ...(allowed('evt:Read') ? [{ id: 'milestones', label: zhCN.menu.items.milestones, content: () => <Timeline kind="SHIPMENT" id={id} /> }] : []), // V2.187
@@ -201,10 +206,12 @@ export function ShipmentPage() {
         actions={[
           action(s.actions.plan, 'ful:AmendShipmentPlan', 'plan', live),
           action(s.actions.confirm, 'ful:ConfirmShipmentPlan', 'confirm', live && !confirmed),
+          live && splits && maySplit(allowed, splits) && <Button key="split" variant="outline" className="text-[14px]" onClick={() => setSplitting(splits)}>{zhCN.split.titles[splits]}</Button>,
           action(s.actions.cancel, 'ful:CancelShipment', 'cancel', live),
         ]}
         tabs={tabs} initialTab={search.tab} />
       <ShipmentCommands key={JSON.stringify(dialog)} shipment={x} revision={shipment.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
+      {splitting && <SplitDialog shipmentId={id} kind={splitting} onClose={() => setSplitting(null)} />}
     </>
   );
 }
@@ -312,7 +319,10 @@ function ShipmentLots({ id }: { id: string }) {
   );
 }
 
-function ExecutionPanel({ id }: { id: string }) {
+function ExecutionPanel({ id, live, revision, done }: { id: string; live: boolean; revision: string | null; done: () => void }) {
+  const allowed = useCan();
+  const enums = useEnums();
+  const [linking, setLinking] = useState(false);
   const q = useQuery({ queryKey: ['shipment', id, 'execution'], queryFn: ({ signal }) => getJSON<Execution>(`/v1/shipments/${enc(id)}/execution`, signal) });
   const columns = useMemo<Column<CapacityLink>[]>(
     () => [
@@ -328,11 +338,12 @@ function ExecutionPanel({ id }: { id: string }) {
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (q.isError) return <ProblemView error={q.error} onRetry={() => void q.refetch()} />;
   const e = q.data.data;
+  const now = (e.links ?? []).at(-1);
   return (
     <>
       <Section title={s.tabs.execution}>
         <Facts rows={[
-          [s.exec.status, e.execution_status || <Unset />],
+          [s.exec.status, e.execution_status ? <Coded key="x" code={e.execution_status} name={enums.name('ful.execution.status', e.execution_status)} /> : <Unset />],
           [s.exec.packs, s.exec.counts(e.planned_packs ?? 0, e.departed_packs ?? 0, e.arrived_packs ?? 0, e.offloaded_packs ?? 0)],
           [s.exec.window, <Window key="w" from={e.departure_window?.from} until={e.departure_window?.until} />],
           [s.exec.agreed, <Window key="a" from={e.agreed_window?.from} until={e.agreed_window?.until} />],
@@ -340,9 +351,10 @@ function ExecutionPanel({ id }: { id: string }) {
           [s.exec.consolidation, e.consolidation_id || <Unset />],
         ]} />
       </Section>
-      <Section title={s.links}>
+      <Section title={s.links} actions={live && e.consolidation_id && allowed('ful:LinkCarrierCapacity') && allowed('book:Read') ? <Button variant="outline" className="text-[14px]" onClick={() => setLinking(true)}>{zhCN.split.link.title}</Button> : undefined}>
         <DataTable caption={s.links} columns={columns} rows={e.links ?? []} rowKey={(r) => String(r.link_no)} />
       </Section>
+      {linking && <LinkCapacityDialog shipmentId={id} consolidation={e.consolidation_id ?? ''} current={now && { booking_id: now.booking_id, line: now.line, departure: now.legs?.[0]?.etd }} revision={revision} onClose={() => setLinking(false)} done={done} />}
       {(e.flights ?? []).length > 0 && (
         <Section title={s.flights}>
           <DataTable caption={s.flights} rows={e.flights ?? []} rowKey={(r) => r.transport ?? ''}
