@@ -187,7 +187,7 @@ export function ShipmentPage() {
   );
   const tabs = [
     { id: 'plan', label: s.tabs.plan, content: () => <>{allowed('phy:Read') && <ConsolidationRecord id={id} cancelled={x.status === 'CANCELLED'} revision={shipment.data.etag} done={refresh} />}{plan()}</> },
-    { id: 'execution', label: s.tabs.execution, content: () => <><ExecutionPanel id={id} /><ShipmentLots id={id} /></> },
+    { id: 'execution', label: s.tabs.execution, content: () => <><ExecutionPanel id={id} />{allowed('phy:Read') && <ShipmentLots id={id} />}</> },
     ...(allowed('phy:Read') ? [{ id: 'membership', label: s.tabs.membership, content: () => <MembershipPanel id={id} /> }] : []),
   ];
   return (
@@ -295,13 +295,13 @@ function ShipmentLots({ id }: { id: string }) {
         )}
       </Section>
       <Section title={s.lots.discrepancies}>
-        <DataTable caption={s.lots.discrepancies} rows={open.data?.data.items ?? []} rowKey={(d) => `${d.lot_id ?? d.execution_id}-${d.discrepancy_no}`}
+        {open.isError ? <ProblemView error={open.error} onRetry={() => void open.refetch()} /> : <DataTable caption={s.lots.discrepancies} rows={open.data?.data.items ?? []} rowKey={(d) => `${d.lot_id ?? d.execution_id}-${d.discrepancy_no}`}
           columns={[
             { id: 'kind', header: zhCN.receiving.dCols.kind, accessorFn: (d) => enums.name('phy.discrepancy.kind', d.kind) },
             { id: 'figures', header: zhCN.receiving.dCols.figures, accessorFn: (d) => `${d.expected ?? 0} → ${d.observed ?? 0} ${d.unit ?? ''}` },
             { id: 'where', header: s.lots.where, accessorFn: (d) => d.lot_id || d.execution_id || '', cell: (c) => (c.row.original.lot_id ? lotLink(c.row.original.lot_id) : c.row.original.execution_id) },
             { id: 'raised', header: zhCN.receiving.dCols.raised, accessorFn: (d) => d.raised_at ?? '', cell: (c) => <DateTime at={c.row.original.raised_at} /> },
-          ]} />
+          ]} />}
       </Section>
     </>
   );

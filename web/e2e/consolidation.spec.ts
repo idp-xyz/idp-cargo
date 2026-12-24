@@ -745,7 +745,12 @@ test('the receiving desk: SH-1 received in two batches at a tablet’s width, me
   // the dangerous goods found, with the shipper's declaration
   await tablet.getByRole('tab', { name: '危险品' }).click();
   await tablet.getByRole('button', { name: '记危险品' }).click();
-  await dialog(tablet).getByLabel('危险品（每行一项）').fill('UN3481 9 II');
+  await submit(tablet, false);
+  await expect(dialog(tablet).getByRole('alert')).toContainText('这批没有危险品'); // none must be stated, never assumed
+  await dialog(tablet).getByRole('button', { name: '加一项' }).click();
+  await field(tablet, '联合国编号').fill('UN3481');
+  await field(tablet, '类别或项别').selectOption('9');
+  await field(tablet, '包装等级').selectOption('II');
   await field(tablet, '证据来源').selectOption('DGD');
   await field(tablet, '证据编号').fill('DGD-0001');
   await submit(tablet);
@@ -757,6 +762,7 @@ test('the receiving desk: SH-1 received in two batches at a tablet’s width, me
   await dialog(tablet).getByRole('group', { name: '原来的货况' }).getByLabel('破损').check();
   await dialog(tablet).getByRole('group', { name: '现在的货况' }).getByLabel('破损').uncheck();
   await field(tablet, '件数').fill('2');
+  await field(tablet, '在哪里发现').fill('PVG 仓库 WH-1 复称时');
   await field(tablet, '证据来源').selectOption('PHOTO');
   await field(tablet, '证据编号').fill('IMG-0001');
   await submit(tablet);

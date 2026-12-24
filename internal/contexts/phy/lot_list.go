@@ -23,7 +23,7 @@ func (m *Module) ListCargoLots(ctx context.Context, q api.ListCargoLots) (api.Ca
 		return api.CargoLotList{}, fmt.Errorf("%w: state %q is RECEIVING, RECEIVED or CLOSED", api.ErrRejected, q.State)
 	case q.Mode != "" && q.Mode != "AIR" && q.Mode != "SEA":
 		return api.CargoLotList{}, fmt.Errorf("%w: mode %q is AIR or SEA", api.ErrRejected, q.Mode)
-	case len(q.IDStartsWith) > 128 || len(q.After) > 128 || len(q.ShipmentID) > 128 || len(q.ConsolidationID) > 128 || len(q.FacilityCode) > 5:
+	case len(q.IDStartsWith) > 128 || len(q.After) > 128 || len(q.ShipmentID) > 128 || len(q.ConsolidationID) > 128 || len(q.FacilityLocation) > 5:
 		return api.CargoLotList{}, fmt.Errorf("%w: an id is at most 128 characters, a facility's place 5", api.ErrRejected)
 	}
 	limit := q.Limit
@@ -33,7 +33,7 @@ func (m *Module) ListCargoLots(ctx context.Context, q api.ListCargoLots) (api.Ca
 	var rows []postgres.LotSummaryRecord
 	err := (bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}).WithinTransaction(ctx, func(txCtx context.Context) (err error) {
 		rows, err = postgres.LotListing{DB: m.db}.List(txCtx, q.TenantID, postgres.LotFilter{State: q.State, Mode: q.Mode, Shipment: q.ShipmentID,
-			Consolidation: q.ConsolidationID, Facility: q.FacilityCode, IDPrefix: q.IDStartsWith}, q.After, limit+1)
+			Consolidation: q.ConsolidationID, Facility: q.FacilityLocation, IDPrefix: q.IDStartsWith}, q.After, limit+1)
 		return err
 	})
 	if err != nil {

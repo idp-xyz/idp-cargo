@@ -54,7 +54,7 @@ func TestTheCargoLotListOnPostgres(t *testing.T) {
 		"a page":        {api.ListCargoLots{Limit: 1}, []string{"L-2", "next:L-2"}},
 		"the next page": {api.ListCargoLots{Limit: 1, After: "L-2"}, []string{"L-1", "next:"}},
 		"shipment":      {api.ListCargoLots{ShipmentID: "SH-1"}, []string{"L-1", "next:"}},
-		"consolidation": {api.ListCargoLots{ConsolidationID: "C-1", State: "RECEIVING", Mode: "AIR", FacilityCode: "CNPVG"}, []string{"L-2", "L-1", "next:"}},
+		"consolidation": {api.ListCargoLots{ConsolidationID: "C-1", State: "RECEIVING", Mode: "AIR", FacilityLocation: "CNPVG"}, []string{"L-2", "L-1", "next:"}},
 		"another one":   {api.ListCargoLots{ConsolidationID: "C-2"}, []string{"next:"}},
 		"id prefix":     {api.ListCargoLots{IDStartsWith: "L-1"}, []string{"L-1", "next:"}},
 		"no wildcard":   {api.ListCargoLots{IDStartsWith: "L_"}, []string{"next:"}},

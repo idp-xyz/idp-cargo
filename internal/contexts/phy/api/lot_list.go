@@ -9,15 +9,15 @@ import (
 // receiving desk's list, narrowed by state, mode, shipment, the consolidation the shipment is a live member of, the
 // facility's location and the start of the lot id; After is the Next of the page before, Limit 1 to 200 (0: 50).
 type ListCargoLots struct {
-	TenantID        string
-	State           string
-	Mode            string
-	ShipmentID      string
-	ConsolidationID string
-	FacilityCode    string // the facility's UN/LOCODE
-	IDStartsWith    string
-	After           string
-	Limit           int
+	TenantID         string
+	State            string
+	Mode             string
+	ShipmentID       string
+	ConsolidationID  string
+	FacilityLocation string // the facility's UN/LOCODE (V2.184's review, L5)
+	IDStartsWith     string
+	After            string
+	Limit            int
 }
 
 // CargoLotSummary is what a lot's row on the receiving desk shows.

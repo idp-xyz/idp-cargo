@@ -283,6 +283,14 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		}
 		return out
 	}
+	// the first groups of a pattern in a text (the dangerous goods' classes, which are no upper-case codes)
+	regexpAll := func(pattern, text string) []string {
+		var out []string
+		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(text, -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
 	incoterms := func(pattern string) []string {
 		seen := map[string]bool{}
 		var out []string
@@ -352,6 +360,8 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"phy.discrepancy.kind":       typed("DiscrepancyKind", phy("lot.go")),
 		"phy.discrepancy.resolution": typed("Resolution", phy("lot.go")),
 		"phy.condition_change.state": named("ConditionChange(?:InEffect|AwaitingReview|Rejected)", "../contexts/phy/api/physical.go"),
+		"phy.dg.class":               regexpAll(`"([0-9][0-9.S]*)"`, regexp.MustCompile(`(?m)^var DangerousGoodsClasses = .*\n.*`).FindString(source(phy("dangerous_goods.go")))),
+		"phy.dg.packing_group":       regexpAll(`"(I{1,3})"`, regexp.MustCompile(`slices\.Contains\(\[\]string\{"", "I", "II", "III"\}`).FindString(source(phy("dangerous_goods.go")))),
 		"phy.claim.decision":         named("ClaimDecision(?:Claim|NoClaim)", phy("condition_change.go")),
 		"air.security":               named("Security(?:Pending|Cleared|Failed)", air("model.go")),
 		"movement.basis":             named("Basis[A-Za-z]+", air("model.go")),

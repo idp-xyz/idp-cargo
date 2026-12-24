@@ -20865,7 +20865,7 @@
           },
           {
             "in": "query",
-            "name": "facility_code",
+            "name": "facility_location",
             "schema": {
               "type": "string"
             }

@@ -13,6 +13,7 @@ import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
+import { ApiError } from '../../api/problem';
 import { Coded, DateTime, Unset } from '../../components/Values';
 import { FilterForm, FilterSelect, FilterText, ListLayout, QtyView, localInstant, localValue, newId, usePaged, volumeOf, weightOf } from '../../components/Lists';
 import { dialogKey } from '../movements/air';
@@ -84,13 +85,15 @@ function ConditionFields({ value, onChange, label }: { value: string[]; onChange
 
 export interface ReceivingSearch {
   state?: string;
+  facility?: string;
   shipment?: string;
   consolidation?: string;
   id?: string;
 }
 
 export function receivingParams(s: ReceivingSearch): Record<string, string> {
-  return { state: s.state ?? '', shipment_id: (s.shipment ?? '').trim(), consolidation_id: (s.consolidation ?? '').trim(), id_starts_with: (s.id ?? '').trim() };
+  return { state: s.state ?? '', shipment_id: (s.shipment ?? '').trim(), consolidation_id: (s.consolidation ?? '').trim(), id_starts_with: (s.id ?? '').trim(),
+    facility_location: (s.facility ?? '').trim().toUpperCase() };
 }
 
 export const lotsCSVHeader = [w.cols.lot, w.cols.shipment, w.cols.consolidation, w.cols.facility, w.cols.state, w.cols.received, w.cols.screening, w.cols.discrepancies, w.cols.created];
@@ -104,8 +107,9 @@ export function ReceivingPage() {
   const navigate = useNavigate();
   const enums = useEnums();
   const allowed = useCan();
-  const [typed, setTyped] = useState({ shipment: search.shipment ?? '', consolidation: search.consolidation ?? '' });
+  const [typed, setTyped] = useState({ shipment: search.shipment ?? '', consolidation: search.consolidation ?? '', id: search.id ?? '', facility: search.facility ?? '' });
   const [scan, setScan] = useState('');
+  const [scanProblem, setScanProblem] = useState<unknown>(null);
   const [receiving, setReceiving] = useState<string | null>(null);
   const list = usePaged<Summary>('cargo-lots', '/v1/cargo-lot-summaries', receivingParams(search));
   const set = (patch: Partial<ReceivingSearch>) => void navigate({ to: '/receiving', search: { ...search, ...patch } as Record<string, unknown>, replace: true });
@@ -113,10 +117,13 @@ export function ReceivingPage() {
   const onScan = async () => {
     const v = scan.trim();
     if (!v) return;
+    setScanProblem(null);
     try {
       await getJSON<Lot>(`/v1/cargo-lots/${enc(v)}`);
       void navigate({ to: '/cargo-lots/$id', params: { id: v } });
-    } catch {
+    } catch (err) {
+      // only a lot that does not exist is taken as a shipment's number (V2.184's review, L3)
+      if (!(err instanceof ApiError) || err.problem.status !== 404) return setScanProblem(err);
       set({ shipment: v, id: '' });
       setTyped((t) => ({ ...t, shipment: v }));
     }
@@ -143,6 +150,8 @@ export function ReceivingPage() {
           <FilterSelect label={w.cols.state} value={search.state ?? ''} onChange={(v) => set({ state: v })} options={enums.options('phy.lot.state')} />
           <FilterText label={w.cols.shipment} value={typed.shipment} onChange={(v) => setTyped((t) => ({ ...t, shipment: v }))} />
           <FilterText label={w.cols.consolidation} value={typed.consolidation} onChange={(v) => setTyped((t) => ({ ...t, consolidation: v }))} />
+          <FilterText label={w.cols.lot} value={typed.id} onChange={(v) => setTyped((t) => ({ ...t, id: v }))} />
+          <FilterText label={w.fields.location} value={typed.facility} width="w-24" onChange={(v) => setTyped((t) => ({ ...t, facility: v }))} />
         </FilterForm>
       }
       actions={allowed('phy:ReceiveCargo') ? (
@@ -156,6 +165,7 @@ export function ReceivingPage() {
         </label>
         <Button type="submit" variant="outline" className="min-h-11 px-4 text-[15px]">{w.scanGo}</Button>
       </form>
+      {scanProblem !== null && <ProblemView error={scanProblem} />}
       <DataTable caption={w.title} columns={columns} rows={list.rows} rowKey={(r) => r.lot_id ?? ''} more={list.more} widthsKey="cargo-lots"
         csv={{ name: `${w.title}.csv`, header: lotsCSVHeader, cells: lotsCSVCells }} />
       {receiving !== null && <ReceiveDialog shipment={receiving} onClose={() => setReceiving(null)} />}
@@ -195,11 +205,14 @@ function ReceiveDialog({ shipment, onClose }: { shipment: string; onClose: () =>
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [lot, setLot] = useState(newId('L'));
+  // a lot number already used is said so before sending (V2.184's review, L4)
+  const existing = useQuery({ queryKey: ['cargo-lot', lot.trim(), 'exists'], enabled: lot.trim().length > 0, retry: false,
+    queryFn: async ({ signal }) => { try { await getJSON<Lot>(`/v1/cargo-lots/${enc(lot.trim())}`, signal); return true; } catch { return false; } } });
   const [f, setF] = useState<ReceiptForm>({ shipment, packs: '', packageType: 'CT', condition: [], location: '', facility: '' });
   const [ev, setEv] = useState(newEvidence());
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={w.receive} description={w.notes.receive} path={`/v1/cargo-lots/${enc(lot.trim())}/receipts`}
-      revision={0} subject={lot.trim()} body={() => missing([[w.cols.lot, lot]]) ?? receiptBody(f, ev)}
+      revision={0} subject={lot.trim()} body={() => missing([[w.cols.lot, lot]]) ?? (existing.data ? w.fields.lotExists(lot.trim()) : receiptBody(f, ev))}
       onDone={() => { void qc.invalidateQueries({ queryKey: ['cargo-lots'] }); void navigate({ to: '/cargo-lots/$id', params: { id: lot.trim() } }); }}>
       <TextField label={w.cols.lot} hint={w.fields.lotHint} value={lot} onChange={setLot} required maxLength={128} />
       <ReceiptFields f={f} setF={setF} withShipment />
@@ -293,7 +306,7 @@ export function CargoLotPage() {
     {
       id: 'screenings', label: w.tabs.screenings,
       content: () => (
-        <Section title={w.tabs.screenings} actions={action(w.actions.screen, 'phy:RecordScreeningResult', 'screen', open)}>
+        <Section title={w.tabs.screenings} actions={action(w.actions.screen, 'phy:RecordScreeningResult', 'screen', open && x.mode === 'AIR')}>
           <DataTable caption={w.tabs.screenings} rows={x.screenings ?? []} rowKey={(s) => String(s.result_no)}
             columns={[
               { id: 'outcome', header: w.fields.outcome, accessorFn: (s) => enums.name('phy.screening.outcome', s.outcome) },
@@ -322,14 +335,15 @@ export function CargoLotPage() {
     {
       id: 'changes', label: w.tabs.changes,
       content: () => (
-        <Section title={w.tabs.changes} actions={action(w.actions.change, 'phy:RecordConditionChange', 'change', (x.received_packs ?? 0) > 0)}>
+        <Section title={w.tabs.changes} actions={action(w.actions.change, 'phy:RecordConditionChange', 'change', open && (x.received_packs ?? 0) > 0)}>
           <DataTable caption={w.tabs.changes} rows={x.condition_changes ?? []} rowKey={(c) => String(c.change_no)}
             columns={[
               { id: 'change', header: w.cCols.change, accessorFn: (c) => `${condition(c.from)} → ${condition(c.to)}` },
               { id: 'packs', header: w.fields.packs, accessorFn: (c) => c.packs ?? 0, sortFn: 'basic' },
               { id: 'state', header: w.cCols.state, accessorFn: (c) => enums.name('phy.condition_change.state', c.state) },
               { id: 'claim', header: w.cCols.claim, accessorFn: (c) => (c.claim_decision ? enums.name('phy.claim.decision', c.claim_decision) : c.awaiting_claim ? w.cCols.awaiting : '') },
-              { id: 'found', header: w.cCols.found, accessorFn: (c) => c.found_at ?? '', cell: (c) => <DateTime at={c.row.original.found_at} /> },
+              { id: 'found', header: w.cCols.found, accessorFn: (c) => c.found_at ?? '' },
+              { id: 'recorded', header: w.mCols.at, accessorFn: (c) => c.recorded_at ?? '', cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
               {
                 id: 'actions', header: w.cCols.actions, enableSorting: false, accessorFn: () => '',
                 cell: (c) => (
@@ -406,18 +420,94 @@ export function measureBody(f: { weight: string; volume: string; method: string;
   return { gross_weight: wq, ...(vq ? { volume: vq } : {}), method: f.method, package_groups: groups, evidence: ev };
 }
 
-/** Dangerous goods: one item a line, "UN1203 3 II" (UN number, class, packing group, CAO at the end for cargo aircraft
- * only); none recorded says the lot holds none. */
-export function dangerousBody(text: string, e: EvidenceForm): Record<string, unknown> | string {
-  const items = [];
-  for (const line of text.split(/\n|;/).map((s) => s.trim()).filter(Boolean)) {
-    const m = /^(UN\d{4})\s+(\d(?:\.\d)?)(?:\s+(I{1,3}))?(\s+CAO)?$/.exec(line.toUpperCase());
-    if (!m) return w.dg.itemWrong;
-    items.push({ un_number: m[1], class: m[2], ...(m[3] ? { packing_group: m[3] } : {}), cargo_aircraft_only: !!m[4] });
+/** A dangerous-goods article as the form holds it (V2.184's review, M2): its UN or ID number, class or division,
+ * subsidiary hazards ("5.1, 8"), packing group and whether it flies on cargo aircraft only. */
+export interface DgForm { un: string; cls: string; subsidiary: string; group: string; cao: boolean }
+export const dgClasses = ['1.1', '1.2', '1.3', '1.4', '1.4S', '1.5', '1.6', '2.1', '2.2', '2.3', '3', '4.1', '4.2', '4.3', '5.1', '5.2', '6.1', '6.2', '7', '8', '9'];
+type DgItem = { un_number?: string; class?: string; subsidiary?: string[]; packing_group?: string; cargo_aircraft_only?: boolean };
+export const dgFormOf = (i: DgItem): DgForm => ({ un: i.un_number ?? '', cls: i.class ?? '', subsidiary: (i.subsidiary ?? []).join(', '), group: i.packing_group ?? '', cao: !!i.cargo_aircraft_only });
+
+/** The record PHY keeps in place of the one in force (V2.184's review, M2, M3): each article as PHY takes it; an empty
+ * record only when "none" is stated; articles of the record in force left out only when their removal is confirmed. */
+export function dangerousBody(items: DgForm[], none: boolean, removalConfirmed: boolean, inForce: DgItem[], e: EvidenceForm): Record<string, unknown> | string {
+  const out = [];
+  for (const f of items) {
+    const un = f.un.trim().toUpperCase();
+    if (!/^(UN(?!0000)\d{4}|ID8000)$/.test(un)) return w.dg.unWrong;
+    if (!dgClasses.includes(f.cls)) return w.dg.classWrong;
+    const subsidiary = f.subsidiary.split(/[,\uFF0C\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+    if (subsidiary.length > 3 || subsidiary.some((x, n) => !(x === '1' || dgClasses.includes(x)) || x === f.cls || subsidiary.indexOf(x) !== n)) return w.dg.subsidiaryWrong;
+    out.push({ un_number: un, class: f.cls, ...(subsidiary.length ? { subsidiary } : {}), ...(f.group ? { packing_group: f.group } : {}), cargo_aircraft_only: f.cao });
   }
+  if (out.length === 0 && !none) return w.dg.noneAsked;
+  if (out.length > 0 && none) return w.dg.noneWithItems;
+  if (out.length > 20) return w.dg.tooMany;
+  if (removed(inForce, out).length > 0 && !removalConfirmed) return w.dg.removalAsked;
   const ev = evidenceBody(e);
   if (typeof ev === 'string') return ev;
-  return { items, evidence: ev };
+  return { items: out, evidence: ev };
+}
+
+/** The articles of the record in force a new record leaves out, by their UN number and class. */
+export function removed(inForce: DgItem[], next: DgItem[]): string[] {
+  return inForce.filter((i) => !next.some((n) => n.un_number === i.un_number && n.class === i.class)).map((i) => `${i.un_number} ${i.class}`);
+}
+
+function DangerousFields({ items, setItems, none, setNone, confirmed, setConfirmed, inForce }: {
+  items: DgForm[]; setItems: (v: DgForm[]) => void; none: boolean; setNone: (v: boolean) => void; confirmed: boolean; setConfirmed: (v: boolean) => void; inForce: DgItem[];
+}) {
+  const enums = useEnums();
+  const set = (n: number, patch: Partial<DgForm>) => setItems(items.map((x, i) => (i === n ? { ...x, ...patch } : x)));
+  const gone = removed(inForce, items.map((f) => ({ un_number: f.un.trim().toUpperCase(), class: f.cls })));
+  return (
+    <>
+      {items.map((f, n) => (
+        <fieldset key={n} className="flex flex-col gap-2 border border-idpxyz-border rounded px-3 py-2">
+          <legend className="text-[14px]">{w.dg.itemN(n + 1)}</legend>
+          <TextField label={w.dg.un} hint={w.dg.unHint} value={f.un} onChange={(v) => set(n, { un: v })} required maxLength={6} />
+          <SelectField label={w.dg.cls} value={f.cls} onChange={(v) => set(n, { cls: v })} empty="" options={enums.options('phy.dg.class')} />
+          <TextField label={w.dg.subsidiary} hint={w.dg.subsidiaryHint} value={f.subsidiary} onChange={(v) => set(n, { subsidiary: v })} maxLength={20} />
+          <SelectField label={w.dg.group} value={f.group} onChange={(v) => set(n, { group: v })} empty={w.dg.noGroup} options={enums.options('phy.dg.packing_group')} />
+          <label className="inline-flex items-center gap-2 min-h-11 text-[15px]"><input type="checkbox" className="h-5 w-5" checked={f.cao} onChange={(e) => set(n, { cao: e.target.checked })} />{w.dg.cao}</label>
+          <Button type="button" variant="outline" className="self-start min-h-11 text-[14px]" onClick={() => setItems(items.filter((_, i) => i !== n))}>{w.dg.removeItem}</Button>
+        </fieldset>
+      ))}
+      <Button type="button" variant="outline" className="self-start min-h-11 text-[14px]" onClick={() => { setItems([...items, { un: '', cls: '', subsidiary: '', group: '', cao: false }]); setNone(false); }}>{w.dg.addItem}</Button>
+      {items.length === 0 && (
+        <label className="inline-flex items-center gap-2 min-h-11 text-[15px]"><input type="checkbox" className="h-5 w-5" checked={none} onChange={(e) => setNone(e.target.checked)} />{w.dg.none}</label>
+      )}
+      {gone.length > 0 && (
+        <label className="inline-flex items-center gap-2 min-h-11 text-[15px] text-amber-900"><input type="checkbox" className="h-5 w-5" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />{w.dg.confirmRemoval(gone.join(zhCN.sep))}</label>
+      )}
+    </>
+  );
+}
+
+/** A change of condition: from and to, whole packs, where they were found (a place, at most 200 characters: V2.184's
+ * review, M1), the load line when found on loading, the evidence. */
+export function changeBody(f: { from: string[]; to: string[]; packs: string; where: string; execution: string; line: string }, e: EvidenceForm): Record<string, unknown> | string {
+  if (!/^\d{1,9}$/.test(f.packs.trim()) || Number(f.packs) < 1) return zhCN.orders.packsWhole;
+  if (conditionOf(f.from) === conditionOf(f.to)) return w.fields.sameCondition;
+  if (!f.where.trim()) return zhCN.command.required(w.fields.found);
+  if (f.execution.trim() && !/^\d{1,4}$/.test(f.line.trim())) return zhCN.command.required(w.fields.lineNo);
+  const ev = evidenceBody(e);
+  if (typeof ev === 'string') return ev;
+  return { from: conditionOf(f.from), to: conditionOf(f.to), packs: Number(f.packs), found_at: f.where.trim(), evidence: ev,
+    ...(f.execution.trim() ? { execution_id: f.execution.trim(), line_no: Number(f.line) } : {}) };
+}
+
+/** A review: confirmed, or rejected with its note. A claim decision: a claim with its reference, or none with a note (no
+ * reference sent: V2.184's review, L2). A discrepancy's resolution: a claim names its reference; each states why. */
+export function reviewBody(confirm: boolean, note: string): Record<string, unknown> | string {
+  return (!confirm ? reasonProblem(note) : null) ?? { confirm, note: note.trim() };
+}
+export function claimBody(decision: string, reference: string, note: string): Record<string, unknown> | string {
+  if (decision === 'CLAIM') return reference.trim() ? { decision, reference: reference.trim(), note: note.trim() } : zhCN.command.required(w.fields.claimRef);
+  return reasonProblem(note) ?? { decision, reference: '', note: note.trim() };
+}
+export function resolveBody(resolution: string, reference: string, reason: string): Record<string, unknown> | string {
+  if (resolution === 'CLAIM_OPENED' && !reference.trim()) return zhCN.command.required(w.fields.claimRef);
+  return reasonProblem(reason) ?? { resolution, reference: resolution === 'CLAIM_OPENED' ? reference.trim() : '', reason: reason.trim() };
 }
 
 function LotCommands({ lot, revision, dialog, close, done }: { lot: Lot; revision: string | null; dialog: LotDialog; close: () => void; done: () => void }) {
@@ -429,8 +519,11 @@ function LotCommands({ lot, revision, dialog, close, done }: { lot: Lot; revisio
     location: lot.facility?.location?.code ?? '', facility: lot.facility?.code ?? '' });
   const [m, setM] = useState({ weight: '', volume: '', method: 'SCALE', groups: '' });
   const [s, setS] = useState({ outcome: 'PASSED', method: 'XRAY', screener: '', reference: '' });
-  const [dg, setDg] = useState('');
-  const [ch, setCh] = useState({ from: [] as string[], to: ['DAMAGED'] as string[], packs: '', execution: '', line: '', found: localValue(serverNow()) });
+  const inForce = lot.dangerous_goods ?? [];
+  const [dg, setDg] = useState<DgForm[]>(inForce.map(dgFormOf));
+  const [none, setNone] = useState(false);
+  const [removalConfirmed, setRemovalConfirmed] = useState(false);
+  const [ch, setCh] = useState({ from: [] as string[], to: ['DAMAGED'] as string[], packs: '', where: '', execution: '', line: '' });
   const [confirm, setConfirm] = useState('true');
   const [note, setNote] = useState('');
   const [decision, setDecision] = useState('CLAIM');
@@ -460,7 +553,7 @@ function LotCommands({ lot, revision, dialog, close, done }: { lot: Lot; revisio
   if (dialog === 'screen')
     return (
       <CommandDialog {...common} title={w.actions.screen} description={w.notes.screen} path={`${base}/screenings`}
-        body={() => { const mm = missing([[w.fields.screener, s.screener], [w.fields.screeningRef, s.reference]]); if (mm) return mm; const e = evidenceBody(ev); return typeof e === 'string' ? e : { ...s, screener: s.screener.trim(), reference: s.reference.trim(), evidence: e }; }}>
+        body={() => { const mm = missing([[w.fields.screener, s.screener], [w.fields.screeningRef, s.reference]]); if (mm) return mm; const e = evidenceBody(ev); return typeof e === 'string' ? e : { ...s, method: s.method.trim().toUpperCase(), screener: s.screener.trim(), reference: s.reference.trim(), evidence: e }; }}>
         <SelectField label={w.fields.outcome} value={s.outcome} onChange={(v) => setS({ ...s, outcome: v })} options={enums.options('phy.screening.outcome')} />
         <TextField label={w.fields.screeningMethod} hint={w.fields.screeningMethodHint} value={s.method} onChange={(v) => setS({ ...s, method: v })} required maxLength={32} />
         <TextField label={w.fields.screener} value={s.screener} onChange={(v) => setS({ ...s, screener: v })} required maxLength={128} />
@@ -470,34 +563,21 @@ function LotCommands({ lot, revision, dialog, close, done }: { lot: Lot; revisio
     );
   if (dialog === 'dangerous')
     return (
-      <CommandDialog {...common} title={w.actions.dangerous} description={w.notes.dangerous} path={`${base}/dangerous-goods`} body={() => dangerousBody(dg, ev)}>
-        <label className="flex flex-col gap-1 text-[14px]">
-          {w.dg.items}
-          <textarea value={dg} onChange={(e) => setDg(e.target.value)} rows={4} aria-describedby="dg-hint" className="rounded border border-idpxyz-border px-3 py-2 text-[15px] font-mono" />
-          <span id="dg-hint" className="text-[13px] text-idpxyz-textMuted">{w.dg.itemsHint}</span>
-        </label>
+      <CommandDialog {...common} title={w.actions.dangerous} description={w.notes.dangerous} path={`${base}/dangerous-goods`}
+        body={() => dangerousBody(dg, none, removalConfirmed, inForce, ev)}>
+        <DangerousFields items={dg} setItems={setDg} none={none} setNone={setNone} confirmed={removalConfirmed} setConfirmed={setRemovalConfirmed} inForce={inForce} />
         <EvidenceFields value={ev} onChange={setEv} />
       </CommandDialog>
     );
   if (dialog === 'change')
     return (
-      <CommandDialog {...common} title={w.actions.change} description={w.notes.change} path={`${base}/condition-changes`}
-        body={() => {
-          if (!/^\d{1,9}$/.test(ch.packs.trim()) || Number(ch.packs) < 1) return zhCN.orders.packsWhole;
-          if (conditionOf(ch.from) === conditionOf(ch.to)) return w.fields.sameCondition;
-          const found = localInstant(ch.found);
-          if (!found) return w.evidence.timeWrong;
-          const e = evidenceBody(ev);
-          if (typeof e === 'string') return e;
-          return { from: conditionOf(ch.from), to: conditionOf(ch.to), packs: Number(ch.packs), found_at: found, evidence: e,
-            ...(ch.execution.trim() ? { execution_id: ch.execution.trim(), line_no: Number(ch.line) || 0 } : {}) };
-        }}>
+      <CommandDialog {...common} title={w.actions.change} description={w.notes.change} path={`${base}/condition-changes`} body={() => changeBody(ch, ev)}>
         <ConditionFields label={w.fields.from} value={ch.from} onChange={(v) => setCh({ ...ch, from: v })} />
         <ConditionFields label={w.fields.to} value={ch.to} onChange={(v) => setCh({ ...ch, to: v })} />
         <TextField label={w.fields.packs} value={ch.packs} onChange={(v) => setCh({ ...ch, packs: v })} required maxLength={9} />
-        <DateTimeField label={w.fields.found} value={ch.found} onChange={(v) => setCh({ ...ch, found: v })} />
+        <TextField label={w.fields.found} hint={w.fields.foundHint} value={ch.where} onChange={(v) => setCh({ ...ch, where: v })} required maxLength={200} />
         <TextField label={w.fields.execution} hint={w.fields.executionHint} value={ch.execution} onChange={(v) => setCh({ ...ch, execution: v })} maxLength={128} />
-        {ch.execution.trim() && <TextField label={w.fields.lineNo} value={ch.line} onChange={(v) => setCh({ ...ch, line: v })} maxLength={4} />}
+        {ch.execution.trim() && <TextField label={w.fields.lineNo} value={ch.line} onChange={(v) => setCh({ ...ch, line: v })} required maxLength={4} />}
         <EvidenceFields value={ev} onChange={setEv} />
       </CommandDialog>
     );
@@ -516,7 +596,7 @@ function LotCommands({ lot, revision, dialog, close, done }: { lot: Lot; revisio
   if ('review' in dialog)
     return (
       <CommandDialog {...common} title={w.actions.review} description={w.notes.review} path={`${base}/condition-changes/${dialog.review}/review`}
-        body={() => (confirm === 'false' ? reasonProblem(note) : null) ?? { confirm: confirm === 'true', note: note.trim() }}>
+        body={() => reviewBody(confirm === 'true', note)}>
         <SelectField label={w.fields.decision} value={confirm} onChange={setConfirm} options={[{ value: 'true', label: w.fields.confirm }, { value: 'false', label: w.fields.reject }]} />
         <TextField label={w.fields.note} value={note} onChange={setNote} required={confirm === 'false'} maxLength={500} />
       </CommandDialog>
@@ -524,17 +604,17 @@ function LotCommands({ lot, revision, dialog, close, done }: { lot: Lot; revisio
   if ('claim' in dialog)
     return (
       <CommandDialog {...common} title={w.actions.claim} description={w.notes.claim} path={`${base}/condition-changes/${dialog.claim}/claim`}
-        body={() => (decision === 'CLAIM' && !reference.trim() ? zhCN.command.required(w.fields.claimRef) : null) ?? (decision === 'NO_CLAIM' ? reasonProblem(note) : null) ?? { decision, reference: reference.trim(), note: note.trim() }}>
+        body={() => claimBody(decision, reference, note)}>
         <SelectField label={w.fields.decision} value={decision} onChange={setDecision} options={enums.options('phy.claim.decision')} />
-        <TextField label={w.fields.claimRef} value={reference} onChange={setReference} required={decision === 'CLAIM'} maxLength={128} />
+        {decision === 'CLAIM' && <TextField label={w.fields.claimRef} value={reference} onChange={setReference} required maxLength={128} />}
         <TextField label={w.fields.note} value={note} onChange={setNote} required={decision === 'NO_CLAIM'} maxLength={500} />
       </CommandDialog>
     );
   return (
     <CommandDialog {...common} title={w.actions.resolve} description={w.notes.resolve} path={`${base}/discrepancies/${dialog.resolve}/resolve`}
-      body={() => (resolution === 'CLAIM_OPENED' && !reference.trim() ? zhCN.command.required(w.fields.claimRef) : null) ?? reasonProblem(reason) ?? { resolution, reference: reference.trim(), reason: reason.trim() }}>
+      body={() => resolveBody(resolution, reference, reason)}>
       <SelectField label={w.dCols.resolution} value={resolution} onChange={setResolution} options={enums.options('phy.discrepancy.resolution')} />
-      <TextField label={w.fields.claimRef} value={reference} onChange={setReference} required={resolution === 'CLAIM_OPENED'} maxLength={128} />
+      {resolution === 'CLAIM_OPENED' && <TextField label={w.fields.claimRef} value={reference} onChange={setReference} required maxLength={128} />}
       <TextField label={w.fields.reason} value={reason} onChange={setReason} required maxLength={500} />
     </CommandDialog>
   );

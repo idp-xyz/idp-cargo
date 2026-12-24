@@ -61,7 +61,7 @@ export const menu: readonly MenuGroup[] = [
   ]),
   group('warehouse', [
     built('receipt', 'phy:Read', '/receiving'),
-    built('conditions', 'phy:Read', '/receiving?tab=changes'),
+    built('conditions', 'phy:Read', '/receiving'),
     built('dangerous-goods', 'phy:Read', '/receiving'),
     later('loading', 'phy:Read', 'V2.185'),
   ]),
