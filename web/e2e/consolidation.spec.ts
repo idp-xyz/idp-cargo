@@ -1066,9 +1066,9 @@ test('an air build-up: C-1 closed, a PMC planned, built from L-1 and L-2 by the 
   await field(tablet, '件数').fill('10');
   await field(tablet, '航班或船次').fill('MU5101/02DEC');
   await field(tablet, '证据编号').fill('FSU-RCS-1');
-  await submitFresh(tablet, true);
-  console.log(`carrier: ${(await dialog(tablet).getByRole('status').filter({ hasText: '已提交' }).or(dialog(tablet).getByRole('alert')).first().textContent())?.slice(0, 300)}`);
+  await submitFresh(tablet); // accepted, not merely answered (V2.185's recheck, N4)
   await closeDialog(tablet);
+  await expect(tablet.getByRole('tabpanel').getByText('MU5101/02DEC')).toBeVisible();
   console.log('walk: BK-1 changed to a PMC on the main deck (6,800 kg on a B77F), 600 kg (requested, confirmed, taken by AM-1); SH-2’s fourth carton received as L-3; PMC planned on C-1, C-1 closed; X-B1 built at 820 px from L-3 (keyboard alone), L-2 and L-1, PMC12345MU recorded, checked, weighed 627 kg, completed (Q7, FRA); nothing blocked BK-1’s load plan, confirmed; handed over');
 });
 

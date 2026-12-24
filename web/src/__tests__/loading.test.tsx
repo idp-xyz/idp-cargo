@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { commandSpec } from '../api/http';
 import { carrierTakes, executionsCSVCells, executionsCSVHeader, loadedBody, loadingParams, openBody, unloadedBody } from '../pages/warehouse/loading';
-import { uldFormsOf, uldsBody } from '../pages/consolidations/bookings';
+import { capacityOf, uldFormsOf, uldsBody } from '../pages/consolidations/bookings';
 import { buildUpStage, completeBody, uldBody } from '../pages/warehouse/buildup';
 import { planBody } from '../pages/consolidations/loadunits';
 import { eventBody, sealBody, vgmBody } from '../pages/movements/containers';
@@ -104,8 +104,14 @@ describe('the review of V2.185', () => {
     expect(carrierTakes({ kind: 'TENDER', state: 'CLOSED' })).toBe(true);
     expect(carrierTakes({ kind: 'STUFFING', state: 'CLOSED' })).toBe(true);
     expect(carrierTakes({ kind: 'STUFFING', state: 'REWORK' })).toBe(false);
-    expect(carrierTakes({ kind: 'BUILD_UP', state: 'LOADING', build_up: { completion: { no: 1 }, hand_overs: [{ completion_no: 1, at: '2026-12-01T10:00:00Z' }] } })).toBe(true);
-    expect(carrierTakes({ kind: 'BUILD_UP', state: 'LOADING', build_up: { completion: { no: 1 } } })).toBe(false);
+    expect(carrierTakes({ kind: 'BUILD_UP', state: 'CLOSED', build_up: { completion: { no: 1 }, hand_overs: [{ completion_no: 1, at: '2026-12-01T10:00:00Z' }] } })).toBe(true);
+    expect(carrierTakes({ kind: 'BUILD_UP', state: 'CLOSED', build_up: { completion: { no: 1 } } })).toBe(false); // completed, not handed over
+    expect(carrierTakes({ kind: 'BUILD_UP', state: 'CLOSED', build_up: { completion: { no: 1 }, hand_overs: [{ completion_no: 1, at: '2026-12-01T10:00:00Z' }],
+      take_backs: [{ completion_no: 1, at: '2026-12-01T11:00:00Z' }] } })).toBe(false); // taken back
+  });
+  it('N1: a ULD-only line recorded with 0 pieces goes back unchanged', () => {
+    expect(capacityOf({ pieces: '0', weight: '600', volume: '' }, 'AIR_CONSOL', undefined, true)).toMatchObject({ pieces: 0 });
+    expect(capacityOf({ pieces: '0', weight: '600', volume: '' }, 'AIR_CONSOL')).toMatch(/整数/);
   });
   it('L3: a volume loaded with its weight, in the lot’s units', () => {
     expect(loadedBody({ lot: 'L-1', packs: '1', condition: ['GOOD'], weight: '', volume: '0.1' }, { weight: 'KGM', volume: 'MTQ' }, ev)).toMatch(/重量/);

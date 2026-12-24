@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useSettled } from '../../components/useSettled';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
@@ -350,8 +351,10 @@ function VisitSteps({ visit, revision, dialog, close, done }: { visit: Visit; re
   const [resp, setResp] = useState({ response: 'ACCEPTED', source: '' });
   const [ev, setEv] = useState({ kind: 'GATE_IN_TERMINAL', location: '', at: now, source: '', reference: '' });
   // the responsible party typed and read for its revision, among all the tenant's parties (V2.185's review, L6)
-  const party = useQuery({ queryKey: ['party', vgm.party.trim(), 'revision'], enabled: dialog === 'vgm' && vgm.party.trim().length > 1, retry: false,
-    queryFn: ({ signal }) => getJSON<{ party_id?: string; legal_name?: string; revision?: number }>(`/v1/parties/${enc(vgm.party.trim())}`, signal) });
+  // asked once the id settles, not at each keystroke (V2.185's recheck, N5)
+  const partyId = useSettled(vgm.party.trim());
+  const party = useQuery({ queryKey: ['party', partyId, 'revision'], enabled: dialog === 'vgm' && partyId.length > 1, retry: false,
+    queryFn: ({ signal }) => getJSON<{ party_id?: string; legal_name?: string; revision?: number }>(`/v1/parties/${enc(partyId)}`, signal) });
   const common = { open: true, onOpenChange: (o: boolean) => { if (!o) close(); }, revision, onDone: done, onReload: done };
   switch (dialog) {
     case 'seal':

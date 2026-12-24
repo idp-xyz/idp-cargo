@@ -187,7 +187,7 @@ function UldRows({ value, onChange }: { value: UldForm[]; onChange: (v: UldForm[
           <TextField label={b.uld.count} value={f.count} onChange={(v) => set(n, { count: v })} required maxLength={2} />
           <SelectField label={b.uld.deck} value={f.deck} onChange={(v) => set(n, { deck: v })} empty={b.uld.anyDeck} options={enums.options('phy.deck')} />
           <TextField label={b.uld.contour} value={f.contour} onChange={(v) => set(n, { contour: v })} maxLength={8} />
-          <TextField label={b.uld.maxGross} value={f.maxGross} onChange={(v) => set(n, { maxGross: v })} maxLength={6} />
+          <TextField label={b.uld.maxGross} value={f.maxGross} onChange={(v) => set(n, v.trim() === '' ? { maxGross: v, basis: '' } : { maxGross: v })} maxLength={6} />
           {f.maxGross.trim() !== '' && <TextField label={b.uld.basis} hint={b.uld.basisHint} value={f.basis} onChange={(v) => set(n, { basis: v })} required maxLength={200} />}
           <TextField label={b.uld.maxCargo} value={f.maxCargo} onChange={(v) => set(n, { maxCargo: v })} maxLength={6} />
           <Button type="button" variant="outline" className="self-start text-[13px]" onClick={() => onChange(value.filter((_, i) => i !== n))}>{b.uld.remove}</Button>
@@ -239,7 +239,7 @@ export function capacityOf(f: { pieces: string; weight: string; volume: string; 
     return eq === null || eq.length === 0 ? b.equipmentWrong : { pieces: 0, equipment: eq };
   }
   // an air capacity of ULDs alone may name no pieces (BOOK: pieces or ULDs; V2.185's review, L4)
-  const noPieces = hasUlds && f.pieces.trim() === '';
+  const noPieces = hasUlds && (f.pieces.trim() === '' || /^0+$/.test(f.pieces.trim())); // BOOK keeps a ULD-only line's pieces as 0 (V2.185's recheck, N1)
   if (t.pieces && !noPieces && (!/^\d{1,9}$/.test(f.pieces.trim()) || Number(f.pieces) < 1)) return zhCN.orders.packsWhole;
   const w = weightOf(f.weight, units.weight);
   if (typeof w === 'string') return w;

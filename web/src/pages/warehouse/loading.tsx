@@ -30,11 +30,11 @@ type Execution = components['schemas']['phy.LoadExecution'];
 type Consolidation = components['schemas']['phy.Consolidation'];
 type LotSummary = components['schemas']['phy.CargoLotSummary'];
 
-/** Whether PHY takes the carrier's evidence now (V2.185's review, M2): a closed execution, a build-up once handed over;
- * never one in rework. */
+/** Whether PHY takes the carrier's evidence now (V2.185's review, M2): a closed execution, and a build-up (closed by its
+ * completion) only while handed over, not before nor after a take-back (V2.185's recheck, N3); never one in rework. */
 export function carrierTakes(x: { state?: string; kind?: string; build_up?: unknown }): boolean {
-  if (x.state === 'REWORK') return false;
-  return x.state === 'CLOSED' || (x.kind === 'BUILD_UP' && buildUpStage(x as Execution).handedOver);
+  if (x.state !== 'CLOSED') return false;
+  return x.kind !== 'BUILD_UP' || buildUpStage(x as Execution).handedOver;
 }
 
 export function executionTone(state?: string): 'neutral' | 'info' | 'warning' | 'danger' {
