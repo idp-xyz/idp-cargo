@@ -47,7 +47,8 @@ afterEach(() => {
 const show = () => render(<QueryClientProvider client={client}><SplitDialog shipmentId="SH-1" kind="SHORT_SHIP" onClose={() => {}} /></QueryClientProvider>);
 const input = (label: string) => screen.getByLabelText(label, { exact: false }) as HTMLInputElement;
 const type = (label: string, value: string) => fireEvent.change(input(label), { target: { value } });
-const again = () => act(async () => { await client.refetchQueries(); });
+// the query client tells the components in a timer of its own, after the reads are done: the form has them once that ran
+const again = () => act(async () => { await client.refetchQueries(); await new Promise((told) => setTimeout(told)); });
 const submit = () => fireEvent.click(screen.getByRole('button', { name: zhCN.command.submit }));
 const retry = /重试|Retry/; // the design system's own word, English outside the app's language provider
 async function filled() {
@@ -73,7 +74,7 @@ describe('the split’s dialog, read again', () => {
     await filled();
     parts = [parts[1]!, part('OB-1', 9, 450)];
     await again();
-    expect(screen.getByRole('alert').textContent).toBe(zhCN.split.planChanged);
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(zhCN.split.planChanged));
     expect(input('分配').value).toBe('');
     submit();
     expect(sent).toHaveLength(0);
