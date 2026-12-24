@@ -119,7 +119,7 @@ var covered = []coverage{
 	{context: "book", module: (*book.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[bookapi.Commands](), reflect.TypeFor[bookapi.Queries](), reflect.TypeFor[bookapi.BookingListQueries]()},
 		internal: map[string]string{"WithdrawMAWB": "the release of a booking from its master reaches it only (V2.129; 八.6d 1)"}},
 	{context: "evt", module: (*evt.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[evtapi.Commands](), reflect.TypeFor[evtapi.Queries](),
-		reflect.TypeFor[evtapi.CaseCommands](), reflect.TypeFor[evtapi.CaseQueries](),
+		reflect.TypeFor[evtapi.CaseCommands](), reflect.TypeFor[evtapi.CaseQueries](), reflect.TypeFor[evtapi.CaseListQueries](),
 		reflect.TypeFor[evtapi.SettingsCommands](), reflect.TypeFor[evtapi.SettingsQueries]()}},
 	{context: "cus", module: (*cus.Module)(nil), interfaces: []reflect.Type{reflect.TypeFor[cusapi.Commands](), reflect.TypeFor[cusapi.Queries](),
 		reflect.TypeFor[cusapi.DeclarationCommands](), reflect.TypeFor[cusapi.DeclarationQueries](), reflect.TypeFor[cusapi.ReceiptCommands](),

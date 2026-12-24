@@ -43,6 +43,7 @@ func TestTheMovementListsOverHTTP(t *testing.T) {
 		{"/v1/issuance-authorities", "doc:Read", "air:Read"},       // V2.186
 		{"/v1/carrier-evidence-summaries", "phy:Read", "air:Read"}, // V2.187
 		{"/v1/carrier-fact-summaries", "sea:Read", "air:Read"},     // V2.187
+		{"/v1/exception-case-summaries", "evt:Read", "air:Read"},   // V2.188
 	} {
 		c.expect(l.path+" without "+l.read, c.do("GET", l.path, mint(l.other), ""), 403, "FORBIDDEN")
 		c.expect(l.path+" with 201 rows a page", c.do("GET", l.path+"?limit=201", mint(l.read), ""), 422, "")
@@ -59,4 +60,5 @@ func TestTheMovementListsOverHTTP(t *testing.T) {
 	c.expect("a fact no carrier reports", c.do("GET", "/v1/carrier-evidence-summaries?fact=LANDED", mint("phy:Read"), ""), 422, "")
 	c.expect("a day not a day", c.do("GET", "/v1/carrier-fact-summaries?recorded_since=24/12/2026", mint("sea:Read"), ""), 422, "")
 	c.expect("a page's next not one", c.do("GET", "/v1/carrier-fact-summaries?after=OM-1", mint("sea:Read"), ""), 422, "")
+	c.expect("a status no case has", c.do("GET", "/v1/exception-case-summaries?status=OPEN", mint("evt:Read"), ""), 422, "")
 }
