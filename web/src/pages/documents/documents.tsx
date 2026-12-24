@@ -47,11 +47,12 @@ export interface DocumentsSearch {
   consolidation?: string;
   shipment?: string;
   number?: string;
+  entity?: string;
 }
 
 export function documentsParams(s: DocumentsSearch): Record<string, string> {
   return { kind: s.kind ?? '', state: s.state ?? '', consolidation_id: (s.consolidation ?? '').trim(), shipment_id: (s.shipment ?? '').trim(),
-    number_starts_with: (s.number ?? '').trim().toUpperCase() };
+    number_starts_with: (s.number ?? '').trim().toUpperCase(), legal_entity_id: (s.entity ?? '').trim() };
 }
 
 export const documentsCSVHeader = [d.cols.number, d.cols.kind, d.cols.state, d.cols.latest, d.cols.shipment, d.cols.consolidation, d.cols.movement, d.cols.legalEntity, d.cols.versions, d.cols.created, d.cols.id];
@@ -70,7 +71,7 @@ export function DocumentsPage() {
   const search = useSearch({ strict: false }) as DocumentsSearch;
   const navigate = useNavigate();
   const enums = useEnums();
-  const [typed, setTyped] = useState({ consolidation: search.consolidation ?? '', shipment: search.shipment ?? '', number: search.number ?? '' });
+  const [typed, setTyped] = useState({ consolidation: search.consolidation ?? '', shipment: search.shipment ?? '', number: search.number ?? '', entity: search.entity ?? '' });
   const list = usePaged<Row>('documents', '/v1/document-summaries', documentsParams(search));
   const set = (patch: Partial<DocumentsSearch>) => void navigate({ to: '/documents', search: { ...search, ...patch } as Record<string, unknown>, replace: true });
   const link = 'text-idpxyz-accent underline';
@@ -97,6 +98,7 @@ export function DocumentsPage() {
           <FilterText label={d.cols.number} value={typed.number} onChange={(v) => setTyped((t) => ({ ...t, number: v }))} />
           <FilterText label={d.cols.shipment} value={typed.shipment} onChange={(v) => setTyped((t) => ({ ...t, shipment: v }))} />
           <FilterText label={d.cols.consolidation} value={typed.consolidation} onChange={(v) => setTyped((t) => ({ ...t, consolidation: v }))} />
+          <FilterText label={d.cols.legalEntity} value={typed.entity} onChange={(v) => setTyped((t) => ({ ...t, entity: v }))} />
         </FilterForm>
       }
       actions={<Link to="/issuance-authorities" className="min-h-11 px-4 inline-flex items-center text-[15px] text-idpxyz-accent underline">{d.actions.authorities}</Link>}>
@@ -218,6 +220,10 @@ export function DocumentPage() {
   const latestNo = doc.data?.data.latest_version ?? 0;
   const latest = useQuery({ queryKey: ['document-version', id, latestNo], enabled: latestNo > 0,
     queryFn: ({ signal }) => getJSON<Version>(`/v1/documents/${enc(id)}/versions/${latestNo}`, signal) });
+  // an amendment starts from the valid issued version, not a discarded draft (V2.186's review, M2)
+  const currentNo = doc.data?.data.current_version ?? 0;
+  const current = useQuery({ queryKey: ['document-version', id, currentNo], enabled: currentNo > 0,
+    queryFn: ({ signal }) => getJSON<Version>(`/v1/documents/${enc(id)}/versions/${currentNo}`, signal) });
   const [dialog, setDialog] = useState<DocDialog>(null);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['document', id] });
@@ -294,17 +300,18 @@ export function DocumentPage() {
         subtitle={`${enums.name('doc.kind', x.kind)} · ${x.shipment_id || x.consolidation_id || ''}`}
         status={<Tag tone={docTone(st)}>{stateText(enums.name, st, last?.status)}</Tag>}
         actions={[
-          action(d.actions.refresh, 'doc:RefreshDocumentDraft', 'refresh', steps.refresh),
+          // offered once the version they start from is read, so that its entries are what the form sends (V2.186's review, L3)
+          action(d.actions.refresh, 'doc:RefreshDocumentDraft', 'refresh', steps.refresh && !!content),
           action(d.actions.approve, 'doc:ApproveTransportDocument', 'approve', steps.approve),
           action(d.actions.issue, 'doc:IssueTransportDocument', 'issue', steps.issue),
-          action(d.actions.amend, 'doc:OpenDocumentAmendment', 'amend', steps.amend),
+          action(d.actions.amend, 'doc:OpenDocumentAmendment', 'amend', steps.amend && !!current.data),
           action(d.actions.issueAmendment, 'doc:IssueDocumentAmendment', 'issueAmendment', steps.issueAmendment),
           action(d.actions.abandon, 'doc:AbandonDocumentAmendment', 'abandon', steps.abandon),
           action(d.actions.cancel, 'doc:CancelTransportDocument', 'cancel', steps.cancel),
         ]}
         tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : tabs[0]?.id}
         onTab={(t) => void navigate({ to: '/documents/$id', params: { id }, search: { tab: t } as Record<string, unknown>, replace: true })} />
-      <DocCommands key={dialogKey(dialog)} document={x} content={content} revision={doc.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
+      <DocCommands key={dialogKey(dialog)} document={x} content={dialog === 'amend' ? current.data?.data.doc : content} revision={doc.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
     </>
   );
 }
@@ -545,7 +552,11 @@ function DocCommands({ document, content, revision, dialog, close, done }: { doc
     release: content?.release_type === 'ORIGINALS' ? 'ORIGINALS' : 'EXPRESS', originals: String(content?.originals || 3) });
   const [override, setOverride] = useState('');
   const [evidence, setEvidence] = useState('');
-  const [send, setSend] = useState({ id: newId('DS'), version: '0', party: '', role: 'CONSIGNEE', channel: 'EMAIL_PDF' });
+  // version 0 is the valid issued one, or the latest when none is issued; only an issued version goes to anyone, a draft
+  // or approved one only to the ordering party (DOC; V2.186's review, L6)
+  const [send, setSend] = useState({ id: newId('DS'), version: '0', party: '', role: document.current_version ? 'CONSIGNEE' : 'ORDERING_PARTY', channel: 'EMAIL_PDF' });
+  const sentStatus = send.version === '0' ? (document.current_version ? 'ISSUED' : (document.versions ?? []).at(-1)?.status) : (document.versions ?? []).find((v) => String(v.version) === send.version)?.status;
+  const roles = enums.options('doc.dispatch.role').filter((o) => sentStatus === 'ISSUED' || o.value === 'ORDERING_PARTY');
   const party = useSettled(send.party.trim());
   const recipient = useQuery({ queryKey: ['party', party], enabled: dialog === 'dispatch' && party.length > 1, retry: false,
     queryFn: ({ signal }) => getJSON<{ party_id?: string; legal_name?: string; country_code?: string }>(`/v1/parties/${enc(party)}`, signal) });
@@ -605,12 +616,14 @@ function DocCommands({ document, content, revision, dialog, close, done }: { doc
             recipient_party: send.party.trim(), recipient_role: send.role, channel: send.channel }}
           onDone={() => { done(); void navigate({ to: '/dispatches/$id', params: { id: send.id.trim() } }); }}>
           <TextField label={d.dispCols.id} value={send.id} onChange={(v) => setSend({ ...send, id: v })} required maxLength={128} />
-          <SelectField label={d.fields.version} value={send.version} onChange={(v) => setSend({ ...send, version: v })}
+          <SelectField label={d.fields.version} value={send.version}
+            onChange={(v) => { const status = v === '0' ? (document.current_version ? 'ISSUED' : (document.versions ?? []).at(-1)?.status) : (document.versions ?? []).find((x) => String(x.version) === v)?.status;
+              setSend({ ...send, version: v, role: status === 'ISSUED' ? send.role : 'ORDERING_PARTY' }); }}
             options={[{ value: '0', label: d.fields.validVersion }, ...(document.versions ?? []).filter((v) => ['ISSUED', 'DRAFT', 'APPROVED'].includes(v.status ?? ''))
               .map((v) => ({ value: String(v.version), label: `${v.version} · ${enums.name('doc.version.status', v.status)}` }))]} />
           <TextField label={d.fields.recipient} value={send.party} onChange={(v) => setSend({ ...send, party: v })} required maxLength={128}
             hint={recipient.data ? zhCN.withNote(recipient.data.data.legal_name ?? '', recipient.data.data.country_code ?? '') : recipient.isError ? d.fields.recipientUnknown : undefined} />
-          <SelectField label={d.fields.role} value={send.role} onChange={(v) => setSend({ ...send, role: v })} options={enums.options('doc.dispatch.role')} />
+          <SelectField label={d.fields.role} value={send.role} onChange={(v) => setSend({ ...send, role: v })} options={roles} />
           <SelectField label={d.fields.channel} value={send.channel} onChange={(v) => setSend({ ...send, channel: v })} options={enums.options('doc.dispatch.channel')} />
         </CommandDialog>
       );

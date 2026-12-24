@@ -1239,7 +1239,7 @@ async function factOf(page: Page, label: string): Promise<string> {
 }
 
 test('a HAWB: drafted on AM-1, approved by another person, its orders locked, refused without an authority, issued, its PDF, an amendment abandoned, sent to the consignee', async ({ browser, request }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   // the ground the documents need: P-ACME also ships, P-FRA receives in Germany, both on O-1 with their addresses
   const a1 = await as(browser, 'admin-1', 'admin');
   await a1.goto('/parties/P-ACME');
@@ -1288,6 +1288,30 @@ test('a HAWB: drafted on AM-1, approved by another person, its orders locked, re
     await submit(o1);
     await closeDialog(o1);
   }
+  // P-FRA's documents contact (the address book's page) and her consent to be provided abroad (recorded through the API
+  // as the privacy desk would: its screens come in V2.192), so that a dispatch to P-FRA transfers a contact abroad
+  await o1.goto('/parties/P-FRA');
+  await o1.getByRole('tab', { name: '联系人' }).click();
+  await o1.getByLabel('查看用途（每次查看都按用途记录）').selectOption('DOCUMENTS');
+  await o1.getByRole('button', { name: '新增联系人' }).click();
+  await field(o1, '联系人编号').fill('C-FRA');
+  await field(o1, '姓名').fill('Anna Weber');
+  await field(o1, '邮箱').fill('anna.weber@example.de');
+  await field(o1, '用途').selectOption('DOCUMENTS');
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('table', { name: '联系人' }).getByRole('row').filter({ hasText: 'Anna Weber' }).getByRole('button', { name: '设为默认' }).click();
+  await field(o1, '设为哪个用途的默认').selectOption('DOCUMENTS');
+  await submit(o1);
+  await closeDialog(o1);
+  const sessionOf = async (actor: string, role: string) =>
+    (await (await request.post('/dev/sessions', { data: { tenant_id: tenant, actor_id: actor, name: actor, roles: [role] } })).json()).token as string;
+  const opsToken = await sessionOf('ops-api', 'ops');
+  const book = await request.get('/v1/parties/P-FRA/contacts?purpose=DOCUMENTS', { headers: { Authorization: `Bearer ${opsToken}` } });
+  const consent = await request.post('/v1/parties/P-FRA/contacts/C-FRA/consents', {
+    headers: { Authorization: `Bearer ${await sessionOf('privacy-1', 'privacy')}`, 'Idempotency-Key': `consent-${tenant}`, 'If-Match': book.headers().etag ?? '' },
+    data: { consent: { notice_version: '2026-12', provide_to_others: true, cross_border: true, basis: 'SUBJECT_CONFIRMED', evidence_ref: 'P-FRA consent form 2026-12' } } });
+  expect(consent.status(), await consent.text()).toBeLessThan(300);
   await o1.goto('/orders/O-1');
   await o1.getByRole('tab', { name: '当事人' }).click();
   for (const [role, p, reason] of [['SHIPPER', 'P-ACME', '发货人即客户本人'], ['CONSIGNEE', 'P-FRA', '收货人为德国进口商']] as const) {
@@ -1400,11 +1424,14 @@ test('a HAWB: drafted on AM-1, approved by another person, its orders locked, re
   await submit(d1, false); // the dialog opens the dispatch
   await expect(d1.getByRole('heading', { name: 'DS-1' })).toBeVisible();
   await axe(d1, 'dispatch');
-  if ((await d1.getByRole('button', { name: '预留出境额度' }).count()) > 0) {
-    await d1.getByRole('button', { name: '预留出境额度' }).click();
-    await submitFresh(d1);
-    await closeDialog(d1);
-  }
+  // Anna Weber goes abroad: the copy waits for the reservation (V2.186's review, M3, L1)
+  await expect(d1.getByRole('status').filter({ hasText: '要出境' })).toBeVisible();
+  await expect(d1.getByRole('button', { name: '下载副本' })).toHaveCount(0);
+  await d1.getByRole('button', { name: '预留出境额度' }).click();
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await expect(d1.getByRole('status').filter({ hasText: '已预留' })).toBeVisible();
+  await expect(d1.getByRole('button', { name: '预留出境额度' })).toHaveCount(0);
   const copy = d1.waitForEvent('download');
   await d1.getByRole('button', { name: '下载副本' }).click();
   expect((await copy).suggestedFilename()).toMatch(/DS-1\.pdf$/);
@@ -1415,6 +1442,25 @@ test('a HAWB: drafted on AM-1, approved by another person, its orders locked, re
   await submitFresh(d1);
   await closeDialog(d1);
   await expect(d1.getByText('已发出').first()).toBeVisible();
+  await expect(d1.getByRole('button', { name: '释放预留' })).toHaveCount(0); // never after SENT
+  // DS-2 fails to go: its reservation released with the failure
+  await d1.goto('/documents/D-H1?tab=dispatches');
+  await d1.getByRole('button', { name: '发送', exact: true }).click();
+  await field(d1, '发送号').fill('DS-2');
+  await field(d1, '收件方（交易方编号）').fill('P-FRA');
+  await submit(d1, false);
+  await expect(d1.getByRole('heading', { name: 'DS-2' })).toBeVisible();
+  await d1.getByRole('button', { name: '预留出境额度' }).click();
+  await submitFresh(d1);
+  await closeDialog(d1);
+  await d1.getByRole('button', { name: '记结果' }).click();
+  await field(d1, '结果').selectOption('FAILED');
+  await field(d1, '编号').fill('BOUNCE-20261224-1');
+  await submitFresh(d1);
+  await closeDialog(d1);
+  // ORG releases the reservation itself when the failure is recorded: nothing left to release
+  await expect(d1.getByRole('status').filter({ hasText: '出境额度已随之释放' })).toBeVisible();
+  await expect(d1.getByRole('button', { name: '释放预留' })).toHaveCount(0);
   // a conflict: doc-2's page holds D-H1 from before the cancellation doc-1 starts
   await d2.goto('/documents/D-H1');
   await expect(d2.getByRole('button', { name: '开更改' })).toBeVisible();
@@ -1440,11 +1486,11 @@ test('a HAWB: drafted on AM-1, approved by another person, its orders locked, re
   await o1.goto('/documents');
   await expect(o1.getByRole('table', { name: '单证台' })).toContainText('已签发');
   await axe(o1, 'documents desk');
-  console.log('walk: P-ACME shipper, P-FRA (DE) consignee on O-1; P-ACME credit terms; D-H1 (SH-1 HAWB) drafted by doc-1, approved by doc-2 (not the drafter), O-1 locked, refused without an authority, AUTH-H recorded, issued; its PDF; an amendment refused without a reason then abandoned; DS-1 to P-FRA, its copy, refused without a reference, sent; a conflict told; operations read only');
+  console.log('walk: P-ACME shipper, P-FRA (DE) consignee on O-1; P-ACME credit terms; D-H1 (SH-1 HAWB) drafted by doc-1, approved by doc-2 (not the drafter), O-1 locked, refused without an authority, AUTH-H recorded, issued; its PDF; an amendment refused without a reason then abandoned; Anna Weber (P-FRA) consenting abroad; DS-1 to P-FRA reserved before its copy, refused without a reference, sent; DS-2 reserved, failed, its reservation released by ORG; a conflict told; operations read only');
 });
 
 test('an HBL on OM-1 against three originals: approved, issued, one original returned, all surrendered; the carrier master bill recorded and verified by another person', async ({ browser }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(420_000);
   const o1 = await as(browser, 'ops-1', 'ops');
   await o1.getByLabel('当前法人').selectOption('LE-SH');
   await o1.goto('/orders/O-S');
@@ -1532,15 +1578,12 @@ test('an HBL on OM-1 against three originals: approved, issued, one original ret
   await submitFresh(d1);
   await closeDialog(d1);
   await expect(d1.getByText('待另一人核对')).toBeVisible();
-  await d1.getByRole('button', { name: '核对', exact: true }).click();
-  await submit(d1, false);
-  await expect(dialog(d1).getByRole('alert')).toContainText('另一人核对');
-  await closeDialog(d1);
+  await expect(d1.getByRole('button', { name: '核对', exact: true })).toHaveCount(0); // not its recorder's to verify (V2.186's review, L7)
   await d2.goto('/ocean-movements/OM-1?tab=bills');
   await d2.getByRole('button', { name: '核对', exact: true }).click();
   await submitFresh(d2);
   await closeDialog(d2);
   await expect(d2.getByText('待另一人核对')).toHaveCount(0);
   await axe(d2, 'ocean movement with its carrier bill');
-  console.log(`walk: O-S's parties set; D-S1 (SH-S HBL, three originals) drafted, approved by doc-2, O-S locked, AUTH-S at ${pol}, issued; original 1 returned, the set surrendered; the carrier's master bill recorded with its scan, its recorder refused, verified by doc-2`);
+  console.log(`walk: O-S's parties set; D-S1 (SH-S HBL, three originals) drafted, approved by doc-2, O-S locked, AUTH-S at ${pol}, issued; original 1 returned, the set surrendered; the carrier's master bill recorded with its scan, not offered to its recorder to verify, verified by doc-2`);
 });

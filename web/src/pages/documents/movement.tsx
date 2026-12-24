@@ -5,7 +5,7 @@ import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
-import { useCan } from '../../api/grants';
+import { useActor, useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { CommandDialog } from '../../components/CommandDialog';
 import { SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -43,7 +43,8 @@ export function HouseDocumentCell({ consolidationId, shipmentId, movementId, sea
   const [drafting, setDrafting] = useState(false);
   const doc = (docs.data ?? []).find((r) => r.shipment_id === shipmentId && isSeaKind(r.kind) === sea);
   if (doc) return <Link to="/documents/$id" params={{ id: doc.document_id ?? '' }} className="text-idpxyz-accent underline">{d.actions.openDocument(doc.number ?? '')}</Link>;
-  if (!final || !allowed('doc:DraftTransportDocument') || docs.isPending) return null;
+  if (!allowed('doc:DraftTransportDocument') || docs.isPending) return null;
+  if (!final) return <span className="text-[13px] text-idpxyz-textMuted">{d.notes.finalFirst}</span>; // why there is no draft yet (V2.186's review, M4)
   return (
     <>
       <Button variant="outline" className="text-[13px]" onClick={() => setDrafting(true)}>{sea ? d.actions.draftHBL : d.actions.draftHAWB}</Button>
@@ -57,9 +58,11 @@ export function MasterDocumentAction({ consolidationId, movementId, final }: { c
   const allowed = useCan();
   const docs = useConsolidationDocuments(consolidationId);
   const [drafting, setDrafting] = useState(false);
-  const doc = (docs.data ?? []).find((r) => r.kind === 'MAWB');
+  // this movement's MAWB (V2.186's review, L4)
+  const doc = (docs.data ?? []).find((r) => r.kind === 'MAWB' && r.movement_id === movementId);
   if (doc) return <Link to="/documents/$id" params={{ id: doc.document_id ?? '' }} className="min-h-11 px-4 inline-flex items-center text-[15px] text-idpxyz-accent underline">{d.actions.openDocument(doc.number ?? '')}</Link>;
-  if (!final || !allowed('doc:DraftTransportDocument') || docs.isPending) return null;
+  if (!allowed('doc:DraftTransportDocument') || docs.isPending) return null;
+  if (!final) return <span className="min-h-11 px-4 inline-flex items-center text-[13px] text-idpxyz-textMuted">{d.notes.finalFirstMaster}</span>;
   return (
     <>
       <Button variant="outline" className="min-h-11 px-4 text-[15px]" onClick={() => setDrafting(true)}>{d.actions.draftMAWB}</Button>
@@ -82,31 +85,35 @@ export function carrierBody(f: { id: string; release: string; originals: string;
 
 type CarrierDialog = null | 'record' | 'verify' | 'cancel';
 
-/** An ocean movement's carrier master bill: recorded with its scan, verified by someone else, cancelled (never amended). */
+/** An ocean movement's carrier master bill: recorded with its scan, verified by someone other than its recorder,
+ * cancelled (never amended). Each dialog is mounted per opening, with its own empty form and file (V2.186's review, M1). */
 export function CarrierDocumentSection({ movementId, final }: { movementId: string; final: boolean }) {
   const enums = useEnums();
   const allowed = useCan();
+  const actor = useActor();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['carrier-document', movementId], retry: false,
     queryFn: ({ signal }) => getJSON<CarrierDocument>(`/v1/movements/${enc(movementId)}/carrier-document`, signal) });
   const [dialog, setDialog] = useState<CarrierDialog>(null);
-  const [f, setF] = useState({ id: newId('CD'), release: 'ORIGINALS', originals: '3', place: '', on: '', reason: '' });
-  const [file, setFile] = useState<Evidence | null>(null);
   const none = q.isError && (q.error as { problem?: { status?: number } })?.problem?.status === 404;
   const done = () => { void qc.invalidateQueries({ queryKey: ['carrier-document', movementId] }); };
   const x = q.data?.data;
   const issued = x?.state === 'ISSUED';
+  // a cancelled carrier document is recorded again (DOC: never amended)
+  const recordable = none || x?.state === 'CANCELLED';
   const big = 'min-h-11 px-4 text-[15px]';
   const actions = (
     <>
-      {none && final && allowed('doc:RecordCarrierDocument') && <Button variant="outline" className={big} onClick={() => setDialog('record')}>{c.actions.record}</Button>}
-      {issued && !x?.verified && allowed('doc:VerifyCarrierDocument') && <Button variant="outline" className={big} onClick={() => setDialog('verify')}>{c.actions.verify}</Button>}
+      {recordable && final && allowed('doc:RecordCarrierDocument') && <Button variant="outline" className={big} onClick={() => setDialog('record')}>{c.actions.record}</Button>}
+      {/* the recorder is not offered the verification (DOC: DOC_SELF_VERIFICATION; V2.186's review, L7) */}
+      {issued && !x?.verified && x?.recorded_by !== actor && allowed('doc:VerifyCarrierDocument') && <Button variant="outline" className={big} onClick={() => setDialog('verify')}>{c.actions.verify}</Button>}
       {issued && allowed('doc:CancelCarrierDocument') && <Button variant="outline" className={big} onClick={() => setDialog('cancel')}>{c.actions.cancel}</Button>}
     </>
   );
-  const common = { open: true, onOpenChange: (o: boolean) => { if (!o) setDialog(null); }, onDone: done, onReload: done };
+  const close = () => setDialog(null);
   return (
     <Section title={c.title} actions={actions}>
+      {recordable && !final && allowed('doc:RecordCarrierDocument') && <p className="text-[13px] text-idpxyz-textMuted">{d.notes.finalFirst}</p>}
       {q.isPending ? <LoadingState title={zhCN.states.loading} /> : none ? <p className="text-idpxyz-textMuted">{c.none}</p> : q.isError ? <ProblemView error={q.error} onRetry={() => void q.refetch()} /> : x && (
         <Facts rows={[
           [c.facts.number, x.number ?? ''],
@@ -121,32 +128,46 @@ export function CarrierDocumentSection({ movementId, final }: { movementId: stri
           ...(x.state === 'CANCELLED' ? [[c.facts.cancelled, x.cancel_reason ?? <Unset />] as [string, React.ReactNode]] : []),
         ]} />
       )}
-      {dialog === 'record' && (
-        <CommandDialog {...common} title={c.actions.record} description={c.notes.record} path="/v1/carrier-documents" subject={f.id.trim()} body={() => carrierBody(f, movementId, file)}>
-          <TextField label={c.fields.id} value={f.id} onChange={(v) => setF({ ...f, id: v })} required maxLength={128} />
-          <SelectField label={c.fields.release} value={f.release} onChange={(v) => setF({ ...f, release: v })}
-            options={enums.options('doc.release').filter((o) => o.value !== 'CONSIGNEE_NAMED')} />
-          {f.release === 'ORIGINALS' && <TextField label={c.fields.originals} value={f.originals} onChange={(v) => setF({ ...f, originals: v })} required maxLength={1} />}
-          <TextField label={c.fields.place} value={f.place} onChange={(v) => setF({ ...f, place: v.toUpperCase() })} required maxLength={5} />
-          <div className="flex flex-col gap-1">
-            <label htmlFor="carrier-issued-on" className="text-[14px]">{c.fields.on}</label>
-            <input id="carrier-issued-on" type="date" value={f.on} onChange={(e) => setF({ ...f, on: e.target.value })} className="min-h-11 border border-idpxyz-border rounded px-2 text-[15px] bg-idpxyz-editor" />
-          </div>
-          <EvidenceFileField module="DOC" onChange={setFile} />
-        </CommandDialog>
-      )}
+      {dialog === 'record' && <RecordCarrierDialog movementId={movementId} close={close} done={done} />}
       {dialog === 'verify' && x && (
-        <CommandDialog {...common} revision={q.data?.etag} title={c.actions.verify} description={c.notes.verify} path={`/v1/carrier-documents/${enc(x.document_id ?? '')}/verify`} body={() => ({})}>
+        <CommandDialog open onOpenChange={(o) => { if (!o) close(); }} onDone={done} onReload={done} revision={q.data?.etag} title={c.actions.verify} description={c.notes.verify}
+          path={`/v1/carrier-documents/${enc(x.document_id ?? '')}/verify`} body={() => ({})}>
           <p className="text-[14px]">{c.facts.number}: {x.number}</p>
         </CommandDialog>
       )}
-      {dialog === 'cancel' && x && (
-        <CommandDialog {...common} revision={q.data?.etag} title={c.actions.cancel} description={c.notes.cancel} path={`/v1/carrier-documents/${enc(x.document_id ?? '')}/cancel`}
-          body={() => reasonProblem(f.reason) ?? { reason: f.reason.trim() }}>
-          <TextField label={c.fields.reason} value={f.reason} onChange={(v) => setF({ ...f, reason: v })} required maxLength={500} />
-        </CommandDialog>
-      )}
+      {dialog === 'cancel' && x && <CancelCarrierDialog document={x} revision={q.data?.etag ?? null} close={close} done={done} />}
     </Section>
+  );
+}
+
+function RecordCarrierDialog({ movementId, close, done }: { movementId: string; close: () => void; done: () => void }) {
+  const enums = useEnums();
+  const [f, setF] = useState({ id: newId('CD'), release: 'ORIGINALS', originals: '3', place: '', on: '' });
+  const [file, setFile] = useState<Evidence | null>(null);
+  return (
+    <CommandDialog open onOpenChange={(o) => { if (!o) close(); }} onDone={done} onReload={done} title={c.actions.record} description={c.notes.record}
+      path="/v1/carrier-documents" subject={f.id.trim()} body={() => carrierBody(f, movementId, file)}>
+      <TextField label={c.fields.id} value={f.id} onChange={(v) => setF({ ...f, id: v })} required maxLength={128} />
+      <SelectField label={c.fields.release} value={f.release} onChange={(v) => setF({ ...f, release: v })}
+        options={enums.options('doc.release').filter((o) => o.value !== 'CONSIGNEE_NAMED')} />
+      {f.release === 'ORIGINALS' && <TextField label={c.fields.originals} value={f.originals} onChange={(v) => setF({ ...f, originals: v })} required maxLength={1} />}
+      <TextField label={c.fields.place} value={f.place} onChange={(v) => setF({ ...f, place: v.toUpperCase() })} required maxLength={5} />
+      <div className="flex flex-col gap-1">
+        <label htmlFor="carrier-issued-on" className="text-[14px]">{c.fields.on}</label>
+        <input id="carrier-issued-on" type="date" value={f.on} onChange={(e) => setF({ ...f, on: e.target.value })} className="min-h-11 border border-idpxyz-border rounded px-2 text-[15px] bg-idpxyz-editor" />
+      </div>
+      <EvidenceFileField module="DOC" onChange={setFile} />
+    </CommandDialog>
+  );
+}
+
+function CancelCarrierDialog({ document, revision, close, done }: { document: CarrierDocument; revision: string | null; close: () => void; done: () => void }) {
+  const [reason, setReason] = useState('');
+  return (
+    <CommandDialog open onOpenChange={(o) => { if (!o) close(); }} onDone={done} onReload={done} revision={revision} title={c.actions.cancel} description={c.notes.cancel}
+      path={`/v1/carrier-documents/${enc(document.document_id ?? '')}/cancel`} body={() => reasonProblem(reason) ?? { reason: reason.trim() }}>
+      <TextField label={c.fields.reason} value={reason} onChange={setReason} required maxLength={500} />
+    </CommandDialog>
   );
 }
 

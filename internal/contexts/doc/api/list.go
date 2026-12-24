@@ -20,8 +20,9 @@ type ListDocumentSummaries struct {
 	Limit            int
 }
 
-// DocumentRow is a document's row on the desk: its latest version's status (DRAFT, APPROVED, ISSUED, DISCARDED, or
-// CANCELLED with the document) tells an amendment awaiting its approval from one approved.
+// DocumentRow is a document's row on the desk: its latest version's status, as DOC's Document.Status gives it (DRAFT,
+// APPROVED, ISSUED, SUPERSEDED never, CANCELLED for an issued version of a cancelled document, DISCARDED), tells an
+// amendment awaiting its approval from one approved.
 type DocumentRow struct {
 	DocumentID      string
 	Kind            string

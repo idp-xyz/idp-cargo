@@ -932,6 +932,7 @@ export const zhCN = {
       returnOriginal: '记一份正本收回（更改或取消前要全部收回）。',
       surrender: '记全部正本在起运地交回（电放）：单证变为已电放。',
       draft: '按运输作业定稿的单证事实起草：单号、当事人和货物都从事实和订单取。',
+      finalFirst: '先在作业上定稿单证事实，才能起草或记录', finalFirstMaster: '主单要等单证事实定稿后起草',
       dispatch: '发给一个交易方：签发的版本可以发给任何人；草稿和已复核的只能发给委托方。',
     },
     fields: {
@@ -950,6 +951,8 @@ export const zhCN = {
     outcomeCols: { no: '序号', outcome: '结果', reference: '编号', by: '记录人', at: '时间' },
     sources: { ORG: '交易方资料', ORDER: '订单' } as Record<string, string>,
     crossBorder: (n: number) => `${n} 个联系人要出境，下载副本前要先预留额度。`,
+    reserved: (n: number) => `${n} 个出境的联系人已预留。`,
+    releasedOnFailure: '发送失败，出境额度已随之释放。',
     actions: { reserve: '预留出境额度', copy: '下载副本', outcome: '记结果', release: '释放预留' },
     notes: {
       reserve: '向组织登记这次发送要出境的联系人；今年的额度用完或登记停止时不能发。',

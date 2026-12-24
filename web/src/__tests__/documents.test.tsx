@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { commandSpec } from '../api/http';
 import { changeBody, docSteps, documentsCSVCells, documentsCSVHeader, documentsParams, draftBody, originalsNow, releaseBody } from '../pages/documents/documents';
-import { dispatchSteps, outcomeBody } from '../pages/documents/dispatch';
+import { dispatchSteps, outcomeBody, reservedOf } from '../pages/documents/dispatch';
 import { authoritiesParams, authorityBody } from '../pages/documents/authorities';
 import { carrierBody } from '../pages/documents/movement';
 
@@ -11,7 +11,7 @@ import { carrierBody } from '../pages/documents/movement';
 describe('the documents desk (十七 6)', () => {
   it('asks DOC for the documents and exports them in the header’s order', () => {
     expect(documentsParams({ kind: 'HAWB', state: 'DRAFT', consolidation: ' C-1 ', shipment: 'SH-1', number: 'sha0' }))
-      .toEqual({ kind: 'HAWB', state: 'DRAFT', consolidation_id: 'C-1', shipment_id: 'SH-1', number_starts_with: 'SHA0' });
+      .toEqual({ kind: 'HAWB', state: 'DRAFT', consolidation_id: 'C-1', shipment_id: 'SH-1', number_starts_with: 'SHA0', legal_entity_id: '' });
     const cells = documentsCSVCells({ document_id: 'D-1', kind: 'HAWB', state: 'AMENDING', latest_status: 'APPROVED', number: 'SHA0000001', shipment_id: 'SH-1',
       consolidation_id: 'C-1', movement_id: 'AM-1', legal_entity_id: 'LE', current_version: 1, latest_version: 2, created_at: 'C' } as never);
     expect(Object.fromEntries(documentsCSVHeader.map((h, i) => [h, cells[i]]))).toMatchObject({ 单号: 'SHA0000001', 状态: 'AMENDING', 最新版本: 'APPROVED', '版本（现行 / 最新）': '1/2', 单证号: 'D-1' });
@@ -59,12 +59,18 @@ describe('the steps offered (十七 9)', () => {
 });
 
 describe('a dispatch (十七 11)', () => {
-  it('reserves for a recipient abroad, records an outcome while open, releases a failed one’s reservation', () => {
-    expect(dispatchSteps({ state: 'PREPARED', cross_border_keys: ['K1'] })).toMatchObject({ reserve: true, copy: true, outcome: true, outcomes: ['SENT', 'FAILED', 'UNKNOWN'], release: false });
+  it('reserves for a recipient abroad, then the copy and SENT; releases a failed one’s reservation only when there is one (V2.186’s review, L1)', () => {
+    expect(dispatchSteps({ state: 'PREPARED', cross_border_keys: ['K1'] })).toMatchObject({ reserve: true, copy: false, outcome: true, outcomes: ['FAILED'], release: false });
+    expect(dispatchSteps({ state: 'PREPARED', cross_border_keys: ['K1'] }, true)).toMatchObject({ reserve: false, copy: true, outcomes: ['SENT', 'FAILED', 'UNKNOWN'] });
+    expect(dispatchSteps({ state: 'PREPARED', cross_border_keys: [] })).toMatchObject({ reserve: false, copy: true, outcomes: ['SENT', 'FAILED', 'UNKNOWN'] });
     expect(dispatchSteps({ state: 'UNKNOWN', cross_border_keys: [] })).toMatchObject({ reserve: false, outcomes: ['SENT', 'FAILED'] });
-    expect(dispatchSteps({ state: 'FAILED', cross_border_keys: ['K1'] })).toMatchObject({ outcome: false, release: true, copy: false });
-    expect(dispatchSteps({ state: 'SENT', cross_border_keys: ['K1'] })).toMatchObject({ release: false, reserve: false });
+    expect(dispatchSteps({ state: 'FAILED', cross_border_keys: ['K1'] }, true)).toMatchObject({ outcome: false, release: true, copy: false });
+    expect(dispatchSteps({ state: 'FAILED', cross_border_keys: ['K1'] }, false).release).toBe(false);
+    expect(dispatchSteps({ state: 'SENT', cross_border_keys: ['K1'] }, true)).toMatchObject({ release: false, reserve: false });
     expect(dispatchSteps({ state: 'PREPARED', contacts_purged_at: '2029-12-01T00:00:00Z' }).copy).toBe(false);
+    expect(reservedOf(['K1', 'K2'], ['K2', 'K1', 'K9'])).toBe(true);
+    expect(reservedOf(['K1', 'K2'], ['K1'])).toBe(false);
+    expect(reservedOf([], ['K1'])).toBe(false);
     expect(outcomeBody({ outcome: 'SENT', reference: '' })).toMatch(/编号/);
     expect(outcomeBody({ outcome: 'UNKNOWN', reference: '' })).toEqual({ outcome: 'UNKNOWN' });
     expect(outcomeBody({ outcome: 'SENT', reference: ' MSG-1 ' })).toEqual({ outcome: 'SENT', reference: 'MSG-1' });

@@ -84,9 +84,13 @@ func TestTheDocumentListsOnPostgres(t *testing.T) {
 		DocumentID: "DOC-A", ExpectedRevision: 1, Reason: "drawn on the wrong house", OccurredAt: f.hours(4)}); err != nil {
 		t.Fatal(err)
 	}
+	// a draft cancelled: its version is DISCARDED, as DOC's own status says (V2.186's review, L2)
 	if l, err := f.module.ListDocumentSummaries(ctx, api.ListDocumentSummaries{TenantID: f.tenant, State: "CANCELLED"}); err != nil || len(l.Items) != 1 ||
-		l.Items[0].LatestStatus != "CANCELLED" || l.Items[0].CurrentVersion != 0 {
+		l.Items[0].LatestStatus != "DISCARDED" || l.Items[0].CurrentVersion != 0 {
 		t.Errorf("cancelled: %+v %v", l, err)
+	}
+	if d := f.get(t, "DOC-A"); d.Versions[0].Status != api.VersionDiscarded {
+		t.Errorf("DOC's own status of the cancelled draft: %+v", d.Versions[0])
 	}
 	if l, err := f.module.ListDocumentSummaries(ctx, api.ListDocumentSummaries{TenantID: f.tenant + "-other"}); err != nil || len(l.Items) != 0 {
 		t.Errorf("another tenant: %+v %v", l, err)

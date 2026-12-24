@@ -33,8 +33,9 @@ func likePrefix(p string) string {
 }
 
 // Documents answers at most limit documents, the newest first (created_at, then document_id, both descending), after the
-// document after when given, narrowed by f. The latest version's status: CANCELLED with the document, else DISCARDED,
-// ISSUED, APPROVED or DRAFT by what the latest version has.
+// document after when given, narrowed by f. The latest version's status is DOC's own (Document.Status; V2.186's review,
+// L2): an issued latest version is ISSUED, or CANCELLED with the document; an unissued one discarded, or left by a
+// cancellation, is DISCARDED; else APPROVED or DRAFT as the document's state and the version's approval say.
 func (s Listing) Documents(ctx context.Context, tenant string, f DocumentFilter, after string, limit int) ([]DocumentRowRecord, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
@@ -44,10 +45,12 @@ func (s Listing) Documents(ctx context.Context, tenant string, f DocumentFilter,
           CASE WHEN d.state='CANCELLED' THEN 0 ELSE coalesce((SELECT max(i.version_no) FROM cargo_doc.document_version_issue i
             WHERE i.tenant_id=d.tenant_id AND i.document_id=d.document_id),0) END,
           v.latest,
-          CASE WHEN d.state='CANCELLED' THEN 'CANCELLED'
-               WHEN EXISTS (SELECT 1 FROM cargo_doc.document_version_discard x WHERE x.tenant_id=d.tenant_id AND x.document_id=d.document_id AND x.version_no=v.latest) THEN 'DISCARDED'
-               WHEN EXISTS (SELECT 1 FROM cargo_doc.document_version_issue x WHERE x.tenant_id=d.tenant_id AND x.document_id=d.document_id AND x.version_no=v.latest) THEN 'ISSUED'
-               WHEN EXISTS (SELECT 1 FROM cargo_doc.document_version_approval x WHERE x.tenant_id=d.tenant_id AND x.document_id=d.document_id AND x.version_no=v.latest) THEN 'APPROVED'
+          CASE WHEN EXISTS (SELECT 1 FROM cargo_doc.document_version_issue x WHERE x.tenant_id=d.tenant_id AND x.document_id=d.document_id AND x.version_no=v.latest)
+                 THEN CASE WHEN d.state='CANCELLED' THEN 'CANCELLED' ELSE 'ISSUED' END
+               WHEN EXISTS (SELECT 1 FROM cargo_doc.document_version_discard x WHERE x.tenant_id=d.tenant_id AND x.document_id=d.document_id AND x.version_no=v.latest)
+                 OR d.state NOT IN ('DRAFT','APPROVED','AMENDING') THEN 'DISCARDED'
+               WHEN d.state='APPROVED' OR (d.state='AMENDING' AND EXISTS (SELECT 1 FROM cargo_doc.document_version_approval x
+                 WHERE x.tenant_id=d.tenant_id AND x.document_id=d.document_id AND x.version_no=v.latest)) THEN 'APPROVED'
                ELSE 'DRAFT' END,
           d.revision,d.created_at,d.updated_at
       FROM cargo_doc.transport_document d

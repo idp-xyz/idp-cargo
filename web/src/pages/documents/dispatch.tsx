@@ -26,19 +26,28 @@ const p = zhCN.dispatches;
 const enc = encodeURIComponent;
 type Dispatch = components['schemas']['doc.DocumentDispatch'];
 
-/** What may be done to a dispatch in its state: reserve while it can still go (a cross-border contact), record an
- * outcome while PREPARED or UNKNOWN (UNKNOWN only from PREPARED), release a failed one's reservation. */
-export function dispatchSteps(x: { state?: string; cross_border_keys?: string[] | null; contacts_purged_at?: string | null }) {
+/** What may be done to a dispatch in its state and its reservation (V2.186's review, L1): reserve a cross-border one's
+ * contacts while it can still go and they are not reserved; the copy, and SENT or UNKNOWN, once they are (DOC refuses
+ * them before); FAILED any time it is open. ORG releases the reservation itself when FAILED is recorded; a release is
+ * offered only should ORG still hold the keys of a failed dispatch. */
+export function dispatchSteps(x: { state?: string; cross_border_keys?: string[] | null; contacts_purged_at?: string | null }, reserved = false) {
   const st = x.state ?? '';
   const abroad = (x.cross_border_keys ?? []).length > 0;
   const open = st === 'PREPARED' || st === 'UNKNOWN';
+  const cleared = !abroad || reserved;
   return {
-    reserve: abroad && open,
-    copy: open && !(x.contacts_purged_at && !x.contacts_purged_at.startsWith('0001')),
+    reserve: abroad && open && !reserved,
+    copy: open && cleared && !(x.contacts_purged_at && !x.contacts_purged_at.startsWith('0001')),
     outcome: open,
-    outcomes: st === 'PREPARED' ? ['SENT', 'FAILED', 'UNKNOWN'] : ['SENT', 'FAILED'],
-    release: abroad && st === 'FAILED',
+    outcomes: !cleared ? ['FAILED'] : st === 'PREPARED' ? ['SENT', 'FAILED', 'UNKNOWN'] : ['SENT', 'FAILED'],
+    release: abroad && reserved && st === 'FAILED',
   };
+}
+
+/** Whether ORG's register holds every cross-border contact of the dispatch reserved for it. */
+export function reservedOf(keys: string[] | null | undefined, held: string[] | null | undefined): boolean {
+  const k = keys ?? [];
+  return k.length > 0 && k.every((x) => (held ?? []).includes(x));
 }
 
 /** An outcome's body: SENT and FAILED name their reference. */
@@ -58,16 +67,23 @@ export function DispatchPage() {
   const allowed = useCan();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['dispatch', id], queryFn: ({ signal }) => getJSON<Dispatch>(`/v1/dispatches/${enc(id)}`, signal) });
+  // the contacts ORG holds reserved for this dispatch, in its year's register (keys only)
+  const year = q.data?.data.register_year ?? 0;
+  const abroadKeys = q.data?.data.cross_border_keys ?? [];
+  const register = useQuery({ queryKey: ['transfer-register', year, id], enabled: year > 0 && abroadKeys.length > 0,
+    queryFn: ({ signal }) => getJSON<{ dispatch_keys?: string[] | null }>(`/v1/contact-transfers/${year}?dispatch_id=${enc(id)}`, signal) });
   const [dialog, setDialog] = useState<DispatchDialog>(null);
   const [copyError, setCopyError] = useState<unknown>(null);
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['dispatch', id] });
+    void qc.invalidateQueries({ queryKey: ['transfer-register', year, id] });
     void qc.invalidateQueries({ queryKey: ['document-dispatches'] });
   };
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (q.isError) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>;
   const x = q.data.data;
-  const steps = dispatchSteps(x);
+  const reserved = reservedOf(x.cross_border_keys, register.data?.data.dispatch_keys);
+  const steps = dispatchSteps(x, reserved);
   const abroad = (x.cross_border_keys ?? []).length;
   const big = 'min-h-11 px-4 text-[15px]';
   const action = (label: string, perm: string, dlg: DispatchDialog, show: boolean) =>
@@ -97,7 +113,7 @@ export function DispatchPage() {
             [p.facts.template, x.template ?? ''],
             ...(x.contacts_purged_at && !x.contacts_purged_at.startsWith('0001') ? [[p.facts.purged, <DateTime key="pu" at={x.contacts_purged_at} />] as [string, React.ReactNode]] : []),
           ]} />
-          {abroad > 0 && <p role="status" className="text-[14px]">{p.crossBorder(abroad)}</p>}
+          {abroad > 0 && <p role="status" className="text-[14px]">{reserved ? p.reserved(abroad) : x.state === 'FAILED' ? p.releasedOnFailure : p.crossBorder(abroad)}</p>}
           {steps.copy && <p className="text-[13px] text-idpxyz-textMuted">{p.notes.copy}</p>}
           {copyError ? <ProblemView error={copyError} /> : null}
         </Section>
@@ -140,14 +156,14 @@ export function DispatchPage() {
           action(p.actions.release, 'org:ReleaseContactTransfers', 'release', steps.release),
         ]}
         tabs={tabs} />
-      <DispatchCommands key={dialogKey(dialog)} dispatch={x} revision={q.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
+      <DispatchCommands key={dialogKey(dialog)} dispatch={x} reserved={reserved} revision={q.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
     </>
   );
 }
 
-function DispatchCommands({ dispatch, revision, dialog, close, done }: { dispatch: Dispatch; revision: string | null; dialog: DispatchDialog; close: () => void; done: () => void }) {
+function DispatchCommands({ dispatch, reserved, revision, dialog, close, done }: { dispatch: Dispatch; reserved: boolean; revision: string | null; dialog: DispatchDialog; close: () => void; done: () => void }) {
   const enums = useEnums();
-  const steps = dispatchSteps(dispatch);
+  const steps = dispatchSteps(dispatch, reserved);
   const [f, setF] = useState({ outcome: steps.outcomes[0] ?? 'SENT', reference: '' });
   if (dialog === null) return null;
   const id = dispatch.dispatch_id ?? '';
