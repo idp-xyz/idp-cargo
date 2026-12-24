@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +25,10 @@ func TestTheCarrierFactListOnPostgres(t *testing.T) {
 	if _, err := f.carrierFact("dep-1", "OM-1", 5, api.CarrierDeparted, "", master, "DEP-1", 6, 6); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.carrierFact("dis-1", "OM-1", 5, api.CarrierDischarged, "", master, "DIS-1", 7, 7); err != nil {
+	// the discharge's vessel as the line typed it, in mixed case (V2.187's review, M1)
+	if _, err := f.module.RecordOceanCarrierFact(ctx, api.RecordOceanCarrierFact{CommandID: "dis-1", TenantID: f.tenant, ActorID: "line-1", MovementID: "OM-1",
+		ExpectedRevision: 5, Kind: api.CarrierDischarged, BillNumber: master, Vessel: "Ever Given", Voyage: "0123W", Source: "line", Reference: "DIS-1",
+		SHA256: strings.Repeat("cd", 32), HappenedAt: f.hours(7), OccurredAt: f.hours(7)}); err != nil {
 		t.Fatal(err)
 	}
 	consolidation := f.get(t, "OM-1").ConsolidationID
@@ -54,6 +58,7 @@ func TestTheCarrierFactListOnPostgres(t *testing.T) {
 		"another":        {api.ListCarrierFactSummaries{MovementID: "OM-2"}, []string{"next:"}},
 		"consolidation":  {api.ListCarrierFactSummaries{ConsolidationID: consolidation}, []string{"DISCHARGED", "DEPARTED", "next:"}},
 		"vessel":         {api.ListCarrierFactSummaries{VesselStartsWith: "ever"}, []string{"DISCHARGED", "DEPARTED", "next:"}},
+		"vessel, voyage": {api.ListCarrierFactSummaries{VesselStartsWith: "Ever given 0123"}, []string{"DISCHARGED", "DEPARTED", "next:"}},
 		"no wildcard":    {api.ListCarrierFactSummaries{VesselStartsWith: "EVER_"}, []string{"next:"}},
 		"since tomorrow": {api.ListCarrierFactSummaries{RecordedSince: tomorrow}, []string{"next:"}},
 	} {
@@ -65,7 +70,7 @@ func TestTheCarrierFactListOnPostgres(t *testing.T) {
 	if err != nil || len(l.Items) != 1 {
 		t.Fatalf("%+v %v", l, err)
 	}
-	if r := l.Items[0]; r.MovementID != "OM-1" || r.FactNo != 2 || r.ConsolidationID != consolidation || r.BillNumber != master || r.Vessel != "EVER GIVEN" ||
+	if r := l.Items[0]; r.MovementID != "OM-1" || r.FactNo != 2 || r.ConsolidationID != consolidation || r.BillNumber != master || r.Vessel != "Ever Given" ||
 		r.Voyage != "0123W" || r.Source != "line" || r.Reference != "DIS-1" || r.RecordedBy != "line-1" || r.OccurredAt.IsZero() || r.RecordedAt.IsZero() {
 		t.Errorf("the row: %+v", r)
 	}

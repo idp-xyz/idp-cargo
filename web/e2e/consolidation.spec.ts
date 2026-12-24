@@ -1608,6 +1608,17 @@ test('tracking: SH-1’s timeline, its operations’ facts and the carrier’s; 
   await row(timeline, '已收货').getByRole('button', { name: /^证据/ }).click();
   await expect(o1.getByRole('table', { name: /已收货 证据/ })).toContainText('作业事实');
   await axe(o1, 'timeline with its evidence');
+  // more of SH-1's journey (V2.187's review, M3): screened, built up and handed over (counted by its own pieces); the
+  // airline's acceptance, the carrier's own report
+  for (const code of ['已安检', '已交货', '已打板']) await expect(row(timeline, code)).toContainText('已完成');
+  await row(timeline, '航司已收货').getByRole('button', { name: /^证据/ }).click();
+  await expect(o1.getByRole('table', { name: /航司已收货 证据/ })).toContainText('承运人报告');
+  // an operation's fact is changed where it is kept: the receipt's link opens its lot
+  await row(timeline, '已收货').getByRole('button', { name: /^证据/ }).click();
+  await o1.getByRole('table', { name: /已收货 证据/ }).getByRole('link', { name: '在作业页看' }).first().click();
+  await expect(o1.getByRole('heading', { name: /^L-/ })).toBeVisible();
+  await o1.goBack();
+  await expect(o1.getByRole('heading', { name: /SH-1 的里程碑/ })).toBeVisible();
   // the destination's release, recorded from the agent's mail
   const at = chinaMinutesAgo(60);
   const record = async (code: string, source: string, reference: string, when: string, location: string) => {

@@ -143,7 +143,8 @@ type CarrierFactRecord struct {
 }
 
 // CarrierFacts answers at most limit carrier facts, the latest recorded first (recorded_at, movement_id, fact_no, all
-// descending), after the fact (afterMovement, afterNo) when given (V2.187).
+// descending), after the fact (afterMovement, afterNo) when given (V2.187). The vessel's prefix is matched against the
+// vessel and voyage as recorded, whatever their case (V2.187's review, M1).
 func (s Listing) CarrierFacts(ctx context.Context, tenant string, f CarrierFactFilter, afterMovement string, afterNo, limit int) ([]CarrierFactRecord, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {
@@ -158,7 +159,7 @@ func (s Listing) CarrierFacts(ctx context.Context, tenant string, f CarrierFactF
       FROM cargo_sea.ocean_carrier_fact c
       JOIN cargo_sea.ocean_movement m ON m.tenant_id=c.tenant_id AND m.movement_id=c.movement_id
       WHERE c.tenant_id=$1 AND ($2='' OR c.kind=$2) AND ($3='' OR c.movement_id=$3) AND ($4='' OR m.consolidation_id=$4)
-        AND ($5='' OR c.vessel LIKE $5) AND ($6::timestamptz IS NULL OR c.recorded_at >= $6)
+        AND ($5='' OR upper(coalesce(c.vessel,'') || ' ' || coalesce(c.voyage,'')) LIKE $5) AND ($6::timestamptz IS NULL OR c.recorded_at >= $6)
         AND ($7='' OR (c.recorded_at, c.movement_id, c.fact_no) < (SELECT a.recorded_at, a.movement_id, a.fact_no FROM cargo_sea.ocean_carrier_fact a
                                                                    WHERE a.tenant_id=$1 AND a.movement_id=$7 AND a.fact_no=$8))
       ORDER BY c.recorded_at DESC, c.movement_id DESC, c.fact_no DESC LIMIT $9`,

@@ -94,7 +94,8 @@ type ContainerVisitList struct {
 
 // ListCarrierFactSummaries asks for a page of the tenant's carrier facts, the latest recorded first (V2.187,
 // 验收标准_阶段11_界面.md 十八 1): the carrier reports desk's sea list, narrowed by kind (LOADED_ON_BOARD, DEPARTED, ROLLED,
-// DISCHARGED), movement, consolidation, the start of the vessel's name and the China day they were recorded since
+// DISCHARGED), movement, consolidation, the start of the vessel's name and voyage ("EVER GIVEN 0123W", any case) and
+// the China day they were recorded since
 // (YYYY-MM-DD); After is the Next of the page before ("movement#fact"), Limit 1 to 200 (0: 50).
 type ListCarrierFactSummaries struct {
 	TenantID         string

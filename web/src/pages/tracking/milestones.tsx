@@ -35,18 +35,44 @@ export function milestoneTone(status?: string): 'neutral' | 'info' | 'warning' |
   return status === 'ACHIEVED' ? 'info' : status === 'PARTIALLY_ACHIEVED' || status === 'ESTIMATED' ? 'warning' : 'neutral';
 }
 
-/** The carrier's own reports among the evidence: PHY's carrier evidence and SEA's carrier facts (十八 8). */
+/** The carrier's own reports among the evidence (十八 8): PHY's carrier evidence, a house's departure or arrival PHY
+ * derives from it ("execution X on MU587/02DEC"; V2.187's review, L2) and SEA's carrier facts. */
 export function isCarrierReport(e: { origin?: string; source?: string; reference?: string }): boolean {
-  return e.origin === 'CONTEXT' && ((e.source === 'PHY' && /carrier evidence/.test(e.reference ?? '')) || (e.source === 'SEA' && /carrier fact/.test(e.reference ?? '')));
+  const ref = e.reference ?? '';
+  return e.origin === 'CONTEXT' && ((e.source === 'PHY' && (/carrier evidence/.test(ref) || /^execution \S+ on \S+/.test(ref))) || (e.source === 'SEA' && /carrier fact/.test(ref)));
 }
 
-/** Where an operation's fact is kept, when its reference names the execution or the movement. */
-export function whereOf(e: { origin?: string; source?: string; reference?: string }): string | null {
+/** A page and its tab. */
+export interface Where {
+  to: string;
+  search?: Record<string, string>;
+}
+
+/** Where an operation's fact is kept, read from the reference EVT's sources give it (bootstrap/evt_sources.go; V2.187's
+ * review, M2): an execution, a lot's receipt or screening, a consolidation's membership, a movement's carrier fact or
+ * master bill, a container's events, a booking, a shipment's plan; null for what no page shows yet. */
+export function whereOf(e: { origin?: string; source?: string; reference?: string }, shipmentId = ''): Where | null {
   if (e.origin !== 'CONTEXT') return null;
-  const x = /execution (\S+)/.exec(e.reference ?? '');
-  if (e.source === 'PHY' && x) return `/load-executions/${x[1]}`;
-  const m = /movement (\S+)/.exec(e.reference ?? '');
-  if (e.source === 'SEA' && m) return `/ocean-movements/${m[1]}?tab=facts`;
+  const ref = e.reference ?? '';
+  let m: RegExpExecArray | null;
+  switch (e.source) {
+    case 'PHY':
+      if ((m = /^execution (\S+)/.exec(ref))) return { to: `/load-executions/${m[1]}`, ...(/carrier evidence/.test(ref) ? { search: { tab: 'carrier' } } : {}) };
+      if ((m = /^lot (\S+)/.exec(ref))) return { to: `/cargo-lots/${m[1]}` };
+      if ((m = /^membership entry \d+ in (\S+)/.exec(ref))) return { to: `/consolidations/${m[1]}` };
+      return null;
+    case 'SEA':
+      if ((m = /^movement (\S+) master bill/.exec(ref))) return { to: `/ocean-movements/${m[1]}`, search: { tab: 'bills' } };
+      if ((m = /^movement (\S+)/.exec(ref))) return { to: `/ocean-movements/${m[1]}`, search: { tab: 'facts' } };
+      if ((m = /^container (\S+)/.exec(ref))) return { to: '/container-visits', search: { container: m[1] } };
+      return null;
+    case 'BOOK':
+    case 'AIR':
+      if ((m = /^booking (\S+)/.exec(ref))) return { to: `/bookings/${m[1]}` };
+      return null;
+    case 'FUL':
+      return /^plan \d+ confirmed/.test(ref) && shipmentId ? { to: `/shipments/${shipmentId}` } : null;
+  }
   return null;
 }
 
@@ -239,15 +265,18 @@ export function Timeline({ kind, id }: { kind: SubjectKind; id: string }) {
                 id: 'actions', header: t.evCols.actions, enableSorting: false, accessorFn: () => '',
                 cell: (c) => {
                   const e = c.row.original;
-                  const where = whereOf(e);
-                  if (correctable(e) && allowed('evt:SupersedeEvidence'))
+                  const where = whereOf(e, kind === 'SHIPMENT' ? id : '');
+                  // what a house inherits is the consolidation's: changed there, for every house in it (V2.187's review, L3)
+                  const inherited = kind === 'SHIPMENT' && !!e.consolidation_id;
+                  if (correctable(e) && !inherited && allowed('evt:SupersedeEvidence'))
                     return (
                       <span className="flex flex-wrap gap-1">
                         <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ correct: e })}>{t.actions.correct}</Button>
                         <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ retract: e })}>{t.actions.retract}</Button>
                       </span>
                     );
-                  return where ? <Link to={where} className="text-idpxyz-accent underline" title={t.contextual}>{t.seeWhere}</Link> : null;
+                  if (inherited && e.consolidation_id) return <Link to="/milestones/$kind/$id" params={{ kind: 'consolidation', id: e.consolidation_id }} className="text-idpxyz-accent underline">{t.atConsolidation}</Link>;
+                  return where ? <Link to={where.to} search={where.search as Record<string, unknown>} className="text-idpxyz-accent underline" title={t.contextual}>{t.seeWhere}</Link> : null;
                 },
               },
             ]} />

@@ -38,12 +38,27 @@ describe('a correction or a retraction (十八 7)', () => {
     expect(correctable({ ...recorded, origin: 'CONTEXT' } as never)).toBe(false);
     const phy = { origin: 'CONTEXT', source: 'PHY', reference: 'execution X-B1 carrier evidence 1' };
     const sea = { origin: 'CONTEXT', source: 'SEA', reference: 'movement OM-1 carrier fact 2 DEPARTED' };
-    expect([isCarrierReport(phy), isCarrierReport(sea), isCarrierReport({ origin: 'CONTEXT', source: 'PHY', reference: 'lot L-1 received' })]).toEqual([true, true, false]);
-    expect([whereOf(phy), whereOf(sea), whereOf({ origin: 'OPERATOR', source: 'PHY', reference: 'execution X-1' })]).toEqual(['/load-executions/X-B1', '/ocean-movements/OM-1?tab=facts', null]);
+    const derived = { origin: 'CONTEXT', source: 'PHY', reference: 'execution X-B1 on MU5101/02DEC' };
+    expect([isCarrierReport(phy), isCarrierReport(sea), isCarrierReport(derived), isCarrierReport({ origin: 'CONTEXT', source: 'PHY', reference: 'lot L-1 line 1' })]).toEqual([true, true, true, false]);
+    // every reference EVT's sources give links to its page (V2.187's review, M2)
+    const w = (source: string, reference: string, shipment = '') => whereOf({ origin: 'CONTEXT', source, reference }, shipment);
+    expect(w('PHY', 'execution X-B1 carrier evidence 1')).toEqual({ to: '/load-executions/X-B1', search: { tab: 'carrier' } });
+    expect(w('PHY', 'execution X-B1 BUILT_UP')).toEqual({ to: '/load-executions/X-B1' });
+    expect(w('PHY', 'lot L-1 line 1')).toEqual({ to: '/cargo-lots/L-1' });
+    expect(w('PHY', 'lot L-1 screening 1 PASSED')).toEqual({ to: '/cargo-lots/L-1' });
+    expect(w('PHY', 'membership entry 2 in C-1')).toEqual({ to: '/consolidations/C-1' });
+    expect(w('SEA', 'movement OM-1 carrier fact 2 DEPARTED')).toEqual({ to: '/ocean-movements/OM-1', search: { tab: 'facts' } });
+    expect(w('SEA', 'movement OM-1 master bill COSU1')).toEqual({ to: '/ocean-movements/OM-1', search: { tab: 'bills' } });
+    expect(w('SEA', 'container TEMU1234565 event 2 GATE_IN_TERMINAL')).toEqual({ to: '/container-visits', search: { container: 'TEMU1234565' } });
+    expect(w('BOOK', 'booking BK-1 capacity 2')).toEqual({ to: '/bookings/BK-1' });
+    expect(w('FUL', 'plan 2 confirmed', 'SH-1')).toEqual({ to: '/shipments/SH-1' });
+    expect([w('FUL', 'plan 2 confirmed'), w('CUS', 'receipt R-1 (ACCEPTED), declaration D-1'), whereOf({ origin: 'OPERATOR', source: 'PHY', reference: 'execution X-1' })]).toEqual([null, null, null]);
   });
   it('says in Chinese what the sources disagree on', () => {
-    expect(['the milestone', 'part 2 on MU587/02DEC', 'part 1', 'on MU587/02DEC', 'whole before parts', 'at 2026-12-24T01:00:00Z'].map(disagreement))
-      .toEqual(['整个里程碑', '第 2 部分（MU587/02DEC）', '第 1 部分', 'MU587/02DEC 上', '整体先于分批报告', '2026-12-24T01:00:00Z 那次']);
+    // the parts EVT names (V2.187's review, L1): a lot's receipt line, a lot, an operator's evidence; an instant in China time
+    expect(['the milestone', 'part lot L-1 line 2 on MU587/02DEC', 'part lot L-1 line 2', 'part lot L-1', 'part evidence EV-7', 'on MU587/02DEC', 'whole before parts',
+      'at 2026-12-24T01:00:00.5Z'].map(disagreement))
+      .toEqual(['整个里程碑', '批次 L-1 第 2 行（MU587/02DEC）', '批次 L-1 第 2 行', '批次 L-1', '证据 EV-7', 'MU587/02DEC 上', '整体先于分批报告', '2026-12-24 09:00:00（北京时间）那次']);
   });
 });
 
@@ -54,7 +69,7 @@ describe('the carrier reports (十八 8)', () => {
     expect(seaParams({ fact: 'ROLLED', movement: 'OM-1', vessel: 'COSCO' })).toEqual({ kind: 'ROLLED', movement_id: 'OM-1', consolidation_id: '', vessel_starts_with: 'COSCO', recorded_since: '' });
     const air = airCSVCells({ recorded_at: 'R', fact: 'ACCEPTED', execution_id: 'X-1', consolidation_id: 'C-1', shipment_id: '', pieces: 10, transport: 'MU5101/02DEC',
       evidence: { source: 'FSU', reference: 'RCS-1' }, recorded_by: 'wh-1' } as never);
-    expect(Object.fromEntries(airCSVHeader.map((h, i) => [h, air[i]]))).toMatchObject({ 事实: 'ACCEPTED', 货票: '整个主单', 航班: 'MU5101/02DEC', 编号: 'RCS-1' });
+    expect(Object.fromEntries(airCSVHeader.map((h, i) => [h, air[i]]))).toMatchObject({ 事实: 'ACCEPTED', 货票: '整个主单', 重量: '', 航班: 'MU5101/02DEC', 编号: 'RCS-1' });
     const sea = seaCSVCells({ recorded_at: 'R', kind: 'DEPARTED', movement_id: 'OM-1', consolidation_id: 'C-S', vessel: 'COSCO SHIPPING ARIES', voyage: '041W', source: 'IFTSTA', reference: 'IFT-1' } as never);
     expect(Object.fromEntries(seaCSVHeader.map((h, i) => [h, sea[i]]))).toMatchObject({ 事实: 'DEPARTED', 船名航次: 'COSCO SHIPPING ARIES 041W', 来源: 'IFTSTA' });
   });

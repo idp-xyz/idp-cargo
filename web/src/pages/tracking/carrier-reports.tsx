@@ -36,9 +36,10 @@ export function seaParams(s: CarrierReportsSearch): Record<string, string> {
     recorded_since: s.since ?? '' };
 }
 
-export const airCSVHeader = [r.airCols.recorded, r.airCols.fact, r.airCols.execution, r.airCols.consolidation, r.airCols.shipment, r.airCols.pieces, r.airCols.transport, r.airCols.source, r.airCols.reference, r.airCols.by];
+export const airCSVHeader = [r.airCols.recorded, r.airCols.fact, r.airCols.execution, r.airCols.consolidation, r.airCols.shipment, r.airCols.pieces, r.airCols.weight, r.airCols.transport, r.airCols.source, r.airCols.reference, r.airCols.by];
 export function airCSVCells(x: AirRow): unknown[] {
-  return [x.recorded_at, x.fact, x.execution_id, x.consolidation_id, x.shipment_id || r.wholeMaster, x.pieces, x.transport, x.evidence?.source, x.evidence?.reference, x.recorded_by];
+  return [x.recorded_at, x.fact, x.execution_id, x.consolidation_id, x.shipment_id || r.wholeMaster, x.pieces, x.gross_weight?.unit ? `${x.gross_weight.amount} ${x.gross_weight.unit}` : '',
+    x.transport, x.evidence?.source, x.evidence?.reference, x.recorded_by];
 }
 export const seaCSVHeader = [r.seaCols.recorded, r.seaCols.kind, r.seaCols.movement, r.seaCols.consolidation, r.seaCols.container, r.seaCols.bill, r.seaCols.vessel, r.seaCols.at, r.seaCols.source, r.seaCols.reference, r.seaCols.by];
 export function seaCSVCells(x: SeaRow): unknown[] {
