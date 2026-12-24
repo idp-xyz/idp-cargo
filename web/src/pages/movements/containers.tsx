@@ -375,7 +375,9 @@ function VisitSteps({ visit, revision, dialog, close, done }: { visit: Visit; re
     case 'vgm':
       return (
         <CommandDialog {...common} title={k.actions.vgm} description={k.notes.vgm} path={`${base}/vgm-assertions`}
-          body={() => vgmBody({ ...vgm, party: vgm.party.trim() }, (id) => (party.data?.data.party_id === id ? party.data?.data.revision : undefined))}>
+          // the party still being looked up is said so, not called unknown (V2.185's recheck, N6)
+          body={() => (partyId !== vgm.party.trim() || party.isFetching ? k.steps.partyLooking
+            : vgmBody({ ...vgm, party: vgm.party.trim() }, (id) => (party.data?.data.party_id === id ? party.data?.data.revision : undefined)))}>
           <TextField label={k.steps.kg} value={vgm.kg} onChange={(v) => setVgm({ ...vgm, kg: v })} required maxLength={6} />
           <SelectField label={k.steps.method} value={vgm.method} onChange={(v) => setVgm({ ...vgm, method: v })} options={enums.options('sea.vgm.method')} />
           <TextField label={k.steps.party} hint={party.data ? zhCN.withNote(party.data.data.legal_name ?? '', party.data.data.party_id ?? '') : k.steps.partyHint} value={vgm.party} onChange={(v) => setVgm({ ...vgm, party: v })} required maxLength={128} />

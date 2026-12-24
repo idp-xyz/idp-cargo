@@ -747,7 +747,7 @@ export const zhCN = {
     steps: {
       source: '记录来源', sourceHint: '如 仓库扫描、码头 EDI、船公司网站', reference: '编号', timeWrong: '写发生的时间',
       difference: '和仓库记录不一致的原因', differenceHint: '仓库记的铅封或箱型和这个箱不同时写；一致不写',
-      kg: 'VGM（千克）', kgWrong: 'VGM 是整千克', method: '方法', party: '责任方', partyHint: '当事人编号，如 P-ACME', partyUnknown: '找不到这个责任方的当事人记录', determined: '称重时间（北京时间）',
+      kg: 'VGM（千克）', kgWrong: 'VGM 是整千克', method: '方法', party: '责任方', partyHint: '当事人编号，如 P-ACME', partyLooking: '正在查找这个责任方，稍等一下再提交', partyUnknown: '找不到这个责任方的当事人记录', determined: '称重时间（北京时间）',
       signatory: '签字人', signatoryHint: '签署 VGM 的人的姓名（只在需要时可读）', late: '晚报的原因', lateHint: '过了 VGM 截止时间才报时写', response: '回复',
     },
     notes: {
