@@ -1064,6 +1064,7 @@ export const zhCN = {
     answerGone: (shipment: string) => `${shipment} 现在没有要客户答复的日期了：别人已经记了答复，或者出发时间又回到客户同意的窗口里。你的这次答复没有记下。`,
     answered: (shipment: string) => `已记下 ${shipment} 的客户答复。平台过一会儿会重新核对相关的异常案，不用再处理的会自动关闭，不用手动取消。`,
     cut: (n: number) => `这里最多列 ${n} 票，可能还有没列出来的：处理完这些，或按集拼筛选。`,
+    housesCut: '这个集拼的异常案太多，各货票自己的异常案可能没有列全；请到异常台按货票号查。',
     housesUnread: '工作台没有读到待办，下面没有列出各货票自己的异常案；请到异常台按货票号查。',
     answers: { ACCEPTED: '同意', REFUSED: '不同意' } as Record<string, string>,
     offloaded: { title: '被拉下还没走的件', shipment: '货票', consolidation: '集拼', waiting: '待走', offloaded: '累计被拉下', departed: '已走', planned: '计划', flights: '航班', flight: (transport: string, departed: number, offloaded: number) => `${transport} 走 ${departed} 件、拉下 ${offloaded} 件`, later: '一步改配在 V2.189；现在先在订舱和装载页上一步一步改。仓库记了起飞或拉下之后，先在空运作业的分单上“取装载证据”，这里才有。' },

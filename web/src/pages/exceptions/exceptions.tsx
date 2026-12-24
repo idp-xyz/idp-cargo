@@ -182,8 +182,9 @@ export function consolidationCases(listed: readonly Row[], toDos: readonly ToDo[
     subject_kind: t.shipment_id ? 'SHIPMENT' : 'CONSOLIDATION', subject_id: t.shipment_id || t.consolidation_id, due_at: t.due_at, overdue: t.due_passed, why: t.why }))];
 }
 
-/** toDos: the workbench's; undefined while it is being read, null when it, or EVT's part of it, could not be. */
-export function ConsolidationExceptions({ id, toDos }: { id: string; toDos: readonly ToDo[] | null | undefined }) {
+/** toDos: the workbench's; undefined while it is being read, null when it, or EVT's part of it, could not be; cut: it
+ * holds no more than the first of the cases. */
+export function ConsolidationExceptions({ id, toDos, cut = false }: { id: string; toDos: readonly ToDo[] | null | undefined; cut?: boolean }) {
   const enums = useEnums();
   const allowed = useCan();
   const list = usePaged<Row>('exception-cases', '/v1/exception-case-summaries', { consolidation_id: id });
@@ -192,6 +193,7 @@ export function ConsolidationExceptions({ id, toDos }: { id: string; toDos: read
       {allowed('evt:Read') && (
         <Section title={x.ofConsolidation}>
           {toDos === null && <p role="status" className="mb-2 text-[13px] text-idpxyz-textMuted">{x.housesUnread}</p>}
+          {cut && <p role="status" className="mb-2 text-[13px] text-idpxyz-textMuted">{x.housesCut}</p>}
           <Listed q={toDos === undefined ? { ...list.q, isPending: true } : list.q}>
             <DataTable caption={x.ofConsolidation} columns={caseColumns(enums)} rows={consolidationCases(list.rows, toDos ?? [])} rowKey={(r) => r.case_id ?? ''} more={list.more} />
           </Listed>
@@ -366,14 +368,32 @@ export function answerNow(held: DateChange, rows: readonly DateChange[]): { stil
   return { still: now.link_no === held.link_no ? 'same' : 'relinked', change: now };
 }
 
+const readDates = async (consolidationId: string, signal?: AbortSignal) =>
+  (await getJSON<{ items?: DateChange[] }>(`/v1/date-changes-awaiting-customer${consolidationId ? `?consolidation_id=${enc(consolidationId)}` : ''}`, signal)).data.items ?? [];
+
+/** The answer being given, read again: in the consolidation's list, and when it is not there in every one's, for the
+ * house may have moved to another consolidation (十九之三 N1). null: it cannot be told (a read failed, or the list is cut). */
+export async function readAnswer(held: DateChange, read: (everywhere: boolean) => Promise<readonly DateChange[]>, filtered: boolean): Promise<ReturnType<typeof answerNow> | null> {
+  try {
+    for (const everywhere of filtered ? [false, true] : [true]) {
+      const rows = await read(everywhere);
+      const now = answerNow(held, rows);
+      if (now.still !== 'gone') return now;
+      if (everywhere) return rows.length >= FUL_ROWS ? null : now;
+    }
+  } catch {
+    /* told as unread */
+  }
+  return null;
+}
+
 /** How long after an answer the cases are read again: the platform looks at them on its own round. */
 const CASES_AGAIN = { every: 15_000, times: 12 };
 
 export function DateChanges({ consolidationId = '', shipmentId = '' }: { consolidationId?: string; shipmentId?: string }) {
   const allowed = useCan();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['date-changes', consolidationId],
-    queryFn: async ({ signal }) => (await getJSON<{ items?: DateChange[] }>(`/v1/date-changes-awaiting-customer${consolidationId ? `?consolidation_id=${enc(consolidationId)}` : ''}`, signal)).data.items ?? [] });
+  const q = useQuery({ queryKey: ['date-changes', consolidationId], queryFn: ({ signal }) => readDates(consolidationId, signal) });
   // the row being answered, as it was when the dialog opened or was read again: the list moving on behind it changes
   // nothing the person sees until they ask (an answer sent keeps its row, which has left the list)
   const [held, setHeld] = useState<{ change: DateChange; relinked: boolean; unread: boolean } | null>(null);
@@ -388,15 +408,16 @@ export function DateChanges({ consolidationId = '', shipmentId = '' }: { consoli
     }, CASES_AGAIN.every);
     return () => clearInterval(timer);
   }, [answered, qc]);
-  const done = (shipment: string) => {
+  const done = (was: DateChange) => {
     void qc.invalidateQueries({ queryKey: ['date-changes'] });
-    void qc.invalidateQueries({ queryKey: ['shipment', shipment] });
-    setNotice(x.answered(shipment));
+    void qc.invalidateQueries({ queryKey: ['shipment', was.shipment_id] });
+    void qc.invalidateQueries({ queryKey: ['consolidation', was.consolidation_id] }); // its workbench's to-dos held this one
+    setNotice(x.answered(was.shipment_id ?? ''));
     setAnswered((n) => n + 1);
   };
   const reload = async (was: DateChange) => {
-    const read = await q.refetch();
-    const now = read.isError ? null : answerNow(was, read.data ?? []);
+    const now = await readAnswer(was, (everywhere) => readDates(everywhere ? '' : consolidationId), consolidationId !== '');
+    void qc.invalidateQueries({ queryKey: ['date-changes'] });
     if (now?.still === 'gone') setNotice(x.answerGone(was.shipment_id ?? ''));
     setHeld((h) => {
       if (h?.change !== was) return h; // closed, or another row's, meanwhile
@@ -425,7 +446,7 @@ export function DateChanges({ consolidationId = '', shipmentId = '' }: { consoli
             },
           ]} />
       </Listed>
-      {held && <DateAnswerDialog key={keyOf(held.change)} {...held} close={() => setHeld(null)} done={() => done(held.change.shipment_id ?? '')} reload={() => void reload(held.change)} />}
+      {held && <DateAnswerDialog key={keyOf(held.change)} {...held} close={() => setHeld(null)} done={() => done(held.change)} reload={() => void reload(held.change)} />}
     </Section>
   );
 }

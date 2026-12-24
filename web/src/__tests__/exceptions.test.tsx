@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { commandSpec } from '../api/http';
 import { destinationOf } from '../api/where';
 import { can } from '../api/permissions';
-import { answerNow, assignBody, caseSteps, caseWhy, consolidationCases, dateAnswerBody, dueRank, exceptionsCSVCells, exceptionsCSVHeader, exceptionsParams, flightsText, mayDo, offloadedColumns, pastDue, severityRank, subjectHref, takeBody } from '../pages/exceptions/exceptions';
+import { answerNow, assignBody, caseSteps, caseWhy, consolidationCases, dateAnswerBody, dueRank, exceptionsCSVCells, exceptionsCSVHeader, exceptionsParams, flightsText, mayDo, offloadedColumns, pastDue, readAnswer, severityRank, subjectHref, takeBody } from '../pages/exceptions/exceptions';
 import { handledAt } from '../pages/todos/model';
 
 // 验收标准_阶段11_界面.md 十九 10: the case list's parameters and export, what each command sends, which buttons a case's
@@ -90,6 +90,16 @@ describe('the customer’s date answer and the pieces offloaded (十九 6, 7)', 
     const moved = { ...held, link_no: 2, revision: 6, departure: '2027-01-02T02:00:00Z' };
     expect(answerNow(held, [others, moved])).toEqual({ still: 'relinked', change: moved });
     expect(answerNow(held, [others])).toEqual({ still: 'gone' });
+  });
+  it('says nothing is left to answer only after looking beyond the consolidation’s list, and never on a failed or cut one (十九之三 N1)', async () => {
+    const held = { shipment_id: 'SH-3', link_no: 1, revision: 4, consolidation_id: 'C-1' };
+    const moved = { ...held, link_no: 2, revision: 7, consolidation_id: 'C-2' };
+    const read = (own: object[], all: object[]) => (everywhere: boolean) => Promise.resolve(everywhere ? all : own);
+    expect(await readAnswer(held, read([], [moved]), true)).toEqual({ still: 'relinked', change: moved });
+    expect(await readAnswer(held, read([], []), true)).toEqual({ still: 'gone' });
+    expect(await readAnswer(held, read([{ ...held, revision: 5 }], []), true)).toMatchObject({ still: 'same' });
+    expect(await readAnswer(held, read([], Array.from({ length: 200 }, (_, i) => ({ shipment_id: `A-${i}` }))), true)).toBeNull();
+    expect(await readAnswer(held, () => Promise.reject(new Error('down')), false)).toBeNull();
   });
   it('shows first the pieces still waiting, not every piece ever offloaded (十九之三 M2)', () => {
     const o = { shipment_id: 'SH-1', pieces: 1, planned_packs: 6, departed_packs: 5, offloaded_packs: 2 };

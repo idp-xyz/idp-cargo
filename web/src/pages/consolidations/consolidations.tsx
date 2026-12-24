@@ -363,7 +363,8 @@ export function ConsolidationPage() {
       content: () => (
         <>
           {/* V2.188: the cases, the customers' date answers and the pieces offloaded, of this consolidation (十九 6–8) */}
-          <ConsolidationExceptions id={id} toDos={bench.isPending ? undefined : !w || (w.unavailable ?? []).includes('EVT') ? null : (w.to_dos ?? [])} />
+          <ConsolidationExceptions id={id} toDos={bench.isPending ? undefined : !w || (w.unavailable ?? []).includes('EVT') ? null : (w.to_dos ?? [])}
+            cut={(w?.truncated ?? []).includes('EVT exception cases')} />
           {benchState((wb) => (
             <Section title={c.discrepancies}>
               <DataTable caption={c.discrepancies} rows={wb.discrepancies ?? []} rowKey={(d) => `${d.lot_id || d.execution_id}-${d.discrepancy_no}`}
