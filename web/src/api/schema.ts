@@ -15853,7 +15853,7 @@ export interface operations {
                 mode?: string;
                 shipment_id?: string;
                 consolidation_id?: string;
-                facility_code?: string;
+                facility_location?: string;
                 id_starts_with?: string;
                 after?: string;
                 limit?: number;
