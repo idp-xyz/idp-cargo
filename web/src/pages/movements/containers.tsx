@@ -274,7 +274,7 @@ export function ContainerVisitPage() {
           action(k.actions.roll, 'sea:RollContainerToMovement', 'roll', ['STUFFED', 'VGM_SUBMITTED', 'GATED_IN'].includes(v.status)),
           action(k.actions.conflict, 'sea:AcceptCarrierLoadingConflict', 'conflict', !released),
           // V2.185: the container's own steps (十六 8)
-          action(k.actions.seal, 'sea:RecordContainerSeal', 'seal', v.status === 'ASSIGNED' || v.status === 'STUFFED'),
+          action(k.actions.seal, 'sea:RecordContainerSeal', 'seal', !released), // a customs seal after gate-in too (V2.185's review, L6)
           action(k.actions.stuffed, 'sea:RecordStuffingDone', 'stuffed', v.status === 'ASSIGNED'),
           action(k.actions.vgm, 'sea:AssertVgm', 'vgm', v.status === 'STUFFED' || v.status === 'VGM_SUBMITTED'),
           action(k.actions.vgmResponse, 'sea:RecordVgmResponse', 'vgmResponse', v.vgm_assertions.length > 0 && !v.vgm_assertions[0]?.response),
@@ -349,8 +349,9 @@ function VisitSteps({ visit, revision, dialog, close, done }: { visit: Visit; re
   const [vgm, setVgm] = useState({ kg: '', method: 'METHOD_1', party: '', at: now, signatory: '', late: '' });
   const [resp, setResp] = useState({ response: 'ACCEPTED', source: '' });
   const [ev, setEv] = useState({ kind: 'GATE_IN_TERMINAL', location: '', at: now, source: '', reference: '' });
-  const parties = useQuery({ queryKey: ['parties', 'ACTIVE', 'with-revision'], enabled: dialog === 'vgm', staleTime: 60_000,
-    queryFn: async ({ signal }) => (await getJSON<{ parties?: { party_id?: string; legal_name?: string; revision?: number }[] }>('/v1/parties?status=ACTIVE&limit=200', signal)).data.parties ?? [] });
+  // the responsible party typed and read for its revision, among all the tenant's parties (V2.185's review, L6)
+  const party = useQuery({ queryKey: ['party', vgm.party.trim(), 'revision'], enabled: dialog === 'vgm' && vgm.party.trim().length > 1, retry: false,
+    queryFn: ({ signal }) => getJSON<{ party_id?: string; legal_name?: string; revision?: number }>(`/v1/parties/${enc(vgm.party.trim())}`, signal) });
   const common = { open: true, onOpenChange: (o: boolean) => { if (!o) close(); }, revision, onDone: done, onReload: done };
   switch (dialog) {
     case 'seal':
@@ -371,11 +372,10 @@ function VisitSteps({ visit, revision, dialog, close, done }: { visit: Visit; re
     case 'vgm':
       return (
         <CommandDialog {...common} title={k.actions.vgm} description={k.notes.vgm} path={`${base}/vgm-assertions`}
-          body={() => vgmBody(vgm, (party) => parties.data?.find((p) => p.party_id === party)?.revision)}>
+          body={() => vgmBody({ ...vgm, party: vgm.party.trim() }, (id) => (party.data?.data.party_id === id ? party.data?.data.revision : undefined))}>
           <TextField label={k.steps.kg} value={vgm.kg} onChange={(v) => setVgm({ ...vgm, kg: v })} required maxLength={6} />
           <SelectField label={k.steps.method} value={vgm.method} onChange={(v) => setVgm({ ...vgm, method: v })} options={enums.options('sea.vgm.method')} />
-          <SelectField label={k.steps.party} value={vgm.party} onChange={(v) => setVgm({ ...vgm, party: v })} empty=""
-            options={(parties.data ?? []).map((p) => ({ value: p.party_id ?? '', label: zhCN.withNote(p.legal_name ?? '', p.party_id ?? '') }))} />
+          <TextField label={k.steps.party} hint={party.data ? zhCN.withNote(party.data.data.legal_name ?? '', party.data.data.party_id ?? '') : k.steps.partyHint} value={vgm.party} onChange={(v) => setVgm({ ...vgm, party: v })} required maxLength={128} />
           <DateTimeField label={k.steps.determined} value={vgm.at} onChange={(v) => setVgm({ ...vgm, at: v })} />
           <TextField label={k.steps.signatory} hint={k.steps.signatoryHint} value={vgm.signatory} onChange={(v) => setVgm({ ...vgm, signatory: v })} required maxLength={128} />
           <TextField label={k.steps.late} hint={k.steps.lateHint} value={vgm.late} onChange={(v) => setVgm({ ...vgm, late: v })} maxLength={500} />

@@ -907,18 +907,23 @@ test('an air build-up: C-1 closed, a PMC planned, built from L-1 and L-2 by the 
   await o1.getByRole('button', { name: '要求变更' }).click();
   await attachMail(o1, 'change-request-BK-1-uld');
   await field(o1, '毛重（公斤）').fill('600');
-  await field(o1, '集装器（整板舱位）').fill('PMC x1 MAIN');
+  await dialog(o1).getByRole('button', { name: '加一种板' }).click();
+  await field(o1, '板型').fill('PMC');
+  await field(o1, '舱位').selectOption('MAIN_DECK');
   await field(o1, '原因').fill('改按整板订舱');
   await submit(o1);
   await closeDialog(o1);
   await o1.getByRole('button', { name: '变更确认' }).click();
   await attachMail(o1, 'change-confirmed-BK-1-uld');
   await field(o1, '毛重（公斤）').fill('600');
-  await field(o1, '集装器（整板舱位）').fill('PMC x1 MAIN');
+  // the request's PMC comes prefilled on the carrier's line; its maximum gross and basis added as the airline confirmed
+  await expect(field(o1, '板型')).toHaveValue('PMC');
+  await field(o1, '最大总重（千克）').fill('6800');
+  await field(o1, '最大总重的依据').fill('B77F');
   await submit(o1);
   await closeDialog(o1);
   await o1.getByRole('tab', { name: '舱位' }).click();
-  await expect(o1.getByText(/PMC x1 MAIN/).first()).toBeVisible();
+  await expect(o1.getByText(/PMC ×1 主舱 ≤6800kg/).first()).toBeVisible();
   await o1.goto('/air-movements/AM-1');
   await o1.getByRole('button', { name: '关联订舱' }).click();
   await field(o1, '订舱').selectOption('BK-1');
@@ -1054,7 +1059,17 @@ test('an air build-up: C-1 closed, a PMC planned, built from L-1 and L-2 by the 
   await submit(tablet);
   await closeDialog(tablet);
   await expect(tablet.getByRole('button', { name: '记航司复称' })).toBeVisible();
-  console.log('walk: BK-1 changed to PMC x1 MAIN, 600 kg (requested, confirmed, taken by AM-1); SH-2’s fourth carton received as L-3; PMC planned on C-1, C-1 closed; X-B1 built at 820 px from L-3 (keyboard alone), L-2 and L-1, PMC12345MU recorded, checked, weighed 627 kg, completed (Q7, FRA); nothing blocked BK-1’s load plan, confirmed; handed over');
+  // the airline's acceptance of the whole master once the ULD is handed over (V2.185's review, M2)
+  await tablet.getByRole('tab', { name: '承运人的证据' }).click();
+  await tablet.getByRole('button', { name: '记承运人的证据' }).click();
+  await expect(field(tablet, '货票')).toHaveValue('');
+  await field(tablet, '件数').fill('10');
+  await field(tablet, '航班或船次').fill('MU5101/02DEC');
+  await field(tablet, '证据编号').fill('FSU-RCS-1');
+  await submitFresh(tablet, true);
+  console.log(`carrier: ${(await dialog(tablet).getByRole('status').filter({ hasText: '已提交' }).or(dialog(tablet).getByRole('alert')).first().textContent())?.slice(0, 300)}`);
+  await closeDialog(tablet);
+  console.log('walk: BK-1 changed to a PMC on the main deck (6,800 kg on a B77F), 600 kg (requested, confirmed, taken by AM-1); SH-2’s fourth carton received as L-3; PMC planned on C-1, C-1 closed; X-B1 built at 820 px from L-3 (keyboard alone), L-2 and L-1, PMC12345MU recorded, checked, weighed 627 kg, completed (Q7, FRA); nothing blocked BK-1’s load plan, confirmed; handed over');
 });
 
 test('a sea stuffing: SH-S received, two containers planned on C-S, one assigned and stuffed, sealed, stuffing done, its VGM, gate-in and loading; the other assigned and released empty', async ({ browser }) => {

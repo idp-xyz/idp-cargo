@@ -604,7 +604,11 @@ export const zhCN = {
     equipmentWrong: '箱写成“箱型 x 数量”，多种用逗号分开，如 22G1 x2, 45G1 x1',
     etdWrong: '每个航段要有开航时间（到达时间可以不写）',
     cutOffWrong: '截止时间要选种类、写时间和当地的时区（如 Asia/Shanghai）',
-    uldsWrong: '集装器写成 板型 x 数量 [MAIN 或 LOWER]，如 PMC x1 MAIN',
+    uldTypeWrong: '板型是三位代码，第一位是 A、D、R、P 或 F，如 PMC', uldCountWrong: '每种板 1 到 99 块', uldContourWrong: '轮廓是一到八位字母或数字',
+    uldKgWrong: '重量是整千克（最多 100,000），最大货重不超过最大总重', uldBasisWrong: '写了最大总重就要写它的依据（如机型 B77F）；没写最大总重就不写依据',
+    uldDuplicate: '同一种板、同一舱位、同一轮廓只写一行',
+    uld: { type: '板型', typeHint: '如 PMC、AKE', count: '数量', deck: '舱位', anyDeck: '不限', contour: '轮廓', maxGross: '最大总重（千克）', basis: '最大总重的依据',
+      basisHint: '如机型 B77F 或航司的板型表', maxCargo: '最大货重（千克）', add: '加一种板', remove: '去掉这种板' },
     timeWrong: '承运人的时间写不对',
     cols: { id: '订舱号', kind: '种类', status: '状态', carrier: '承运人', consolidation: '集拼', mawb: '主单号', legalEntity: '法人', created: '建立时间' },
     tabs: { overview: '概况', capacity: '舱位' },
@@ -636,7 +640,7 @@ export const zhCN = {
       id: '订舱号', carrier: '承运人', loading: '装货港', discharge: '卸货港', loadingAirport: '起飞机场', dischargeAirport: '到达机场', airportHint: '机场三字码，如 PVG',
       locodeHint: '五位地点代码，如 CNSHA', flight: '航班', vessel: '船名', voyage: '航次', date: '出发日期', pieces: '件数', equipment: '箱', equipmentHint: '箱型 x 数量，如 22G1 x2, 45G1 x1',
       handling: '操作代码', handlingHint: '空格分开，如 GEN PER', reference: '我方编号', channel: '渠道', carrierTime: '承运人回复的时间', carrierReason: '承运人说的原因',
-      carrierReference: '承运人的行编号', ulds: '集装器（整板舱位）', uldsHint: '航司按板确认时写：板型 x 数量，主舱 MAIN、下舱 LOWER，如 PMC x1 MAIN；散货不写', etd: '开航时间', eta: '到达时间', cutOffKind: '截止的种类', cutOffAt: '截止时间（北京时间）',
+      carrierReference: '承运人的行编号', ulds: '集装器（整板舱位）', uldsHint: '航司按板确认时逐种写；按板订舱时件数可以不写；散货不写', etd: '开航时间', eta: '到达时间', cutOffKind: '截止的种类', cutOffAt: '截止时间（北京时间）',
       cutOffZone: '截止地点的时区', cutOffZoneHint: '承运人按当地时间给截止时间：写当地的时区，如 Europe/Berlin（中国的港口和机场自动填 Asia/Shanghai）',
       capacityReason: '变更的原因', mawb: '主单号', mawbHint: '三位前缀-八位号码，如 781-12345675',
     },
@@ -743,7 +747,7 @@ export const zhCN = {
     steps: {
       source: '记录来源', sourceHint: '如 仓库扫描、码头 EDI、船公司网站', reference: '编号', timeWrong: '写发生的时间',
       difference: '和仓库记录不一致的原因', differenceHint: '仓库记的铅封或箱型和这个箱不同时写；一致不写',
-      kg: 'VGM（千克）', kgWrong: 'VGM 是整千克', method: '方法', party: '责任方', partyUnknown: '找不到这个责任方的当事人记录', determined: '称重时间（北京时间）',
+      kg: 'VGM（千克）', kgWrong: 'VGM 是整千克', method: '方法', party: '责任方', partyHint: '当事人编号，如 P-ACME', partyUnknown: '找不到这个责任方的当事人记录', determined: '称重时间（北京时间）',
       signatory: '签字人', signatoryHint: '签署 VGM 的人的姓名（只在需要时可读）', late: '晚报的原因', lateHint: '过了 VGM 截止时间才报时写', response: '回复',
     },
     notes: {
@@ -830,7 +834,7 @@ export const zhCN = {
     fields: {
       noUnit: '集拼没有可用的装箱单元：先在集拼的“订舱与装载”里计划', facilityHint: '仓库、货站或码头的编号', noLot: '集拼里没有可装的批次',
       weightHint: '不写就按批次量过的件重分摊', reversalReason: '卸下的原因', unloadWeightHint: '卸下后称过就写；没称就不写',
-      transportHint: '航班带日期，如 MU5101/02DEC；海运写航次',
+      transportHint: '航班带日期，如 MU5101/02DEC；海运写航次', wholeMaster: '整个主单（不分货票）', volumeWithWeight: '写体积时也要写重量',
     },
     actions: { start: '开始装货', load: '装货', unload: '卸下', correct: '更正货况组合', unloadHouse: '整票卸下', hold: '暂停', release: '解除', close: '关闭', cancel: '取消', rework: '开箱返工', carrier: '记承运人的证据' },
     notes: {

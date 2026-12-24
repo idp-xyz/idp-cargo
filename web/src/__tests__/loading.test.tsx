@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { commandSpec } from '../api/http';
-import { executionsCSVCells, executionsCSVHeader, loadedBody, loadingParams, openBody, unloadedBody } from '../pages/warehouse/loading';
+import { carrierTakes, executionsCSVCells, executionsCSVHeader, loadedBody, loadingParams, openBody, unloadedBody } from '../pages/warehouse/loading';
+import { uldFormsOf, uldsBody } from '../pages/consolidations/bookings';
 import { buildUpStage, completeBody, uldBody } from '../pages/warehouse/buildup';
 import { planBody } from '../pages/consolidations/loadunits';
 import { eventBody, sealBody, vgmBody } from '../pages/movements/containers';
@@ -84,5 +85,30 @@ describe('the revisions (十六 9)', () => {
     expect(commandSpec('POST', '/v1/consolidations/C-1/load-units')).toMatchObject({ ifMatch: true });
     expect(commandSpec('POST', '/v1/consolidations/C-1/load-plans/BK-1/confirm')).toMatchObject({ ifMatch: false });
     for (const p of ['seals', 'stuffing-done', 'vgm-assertions', 'vgm-response', 'events']) expect(commandSpec('POST', `/v1/container-visits/CV-1/${p}`), p).toMatchObject({ ifMatch: true, occurredAt: true });
+  });
+});
+
+describe('the review of V2.185', () => {
+  it('M1: an air line’s ULDs come back as BOOK keeps them, limits and contours included; a duplicate refused', () => {
+    const recorded = [{ type: 'PMC', count: 2, deck: 'MAIN_DECK', contour: 'Q7', max_gross_kg: 6800, basis: 'B77F', max_cargo_kg: 6500 }, { type: 'PMC', count: 1, deck: 'MAIN_DECK', contour: 'Q6' }, { type: 'AKE', count: 4 }];
+    expect(uldsBody(uldFormsOf(recorded))).toEqual(recorded);
+    const forms = uldFormsOf(recorded);
+    expect(uldsBody([...forms, { ...forms[1] }])).toMatch(/只写一行/);
+    expect(uldsBody([{ ...forms[0], basis: '' }])).toMatch(/依据/);
+    expect(uldsBody([{ ...forms[0], maxCargo: '7000' }])).toMatch(/不超过/);
+    expect(uldsBody([{ ...forms[2], count: '100' }])).toMatch(/99/);
+    expect(uldsBody([{ ...forms[2], type: 'XYZ' }])).toMatch(/三位代码/);
+  });
+  it('M2: the carrier’s evidence once PHY takes it: closed, or a build-up handed over; never in rework', () => {
+    expect(carrierTakes({ kind: 'TENDER', state: 'LOADING' })).toBe(false);
+    expect(carrierTakes({ kind: 'TENDER', state: 'CLOSED' })).toBe(true);
+    expect(carrierTakes({ kind: 'STUFFING', state: 'CLOSED' })).toBe(true);
+    expect(carrierTakes({ kind: 'STUFFING', state: 'REWORK' })).toBe(false);
+    expect(carrierTakes({ kind: 'BUILD_UP', state: 'LOADING', build_up: { completion: { no: 1 }, hand_overs: [{ completion_no: 1, at: '2026-12-01T10:00:00Z' }] } })).toBe(true);
+    expect(carrierTakes({ kind: 'BUILD_UP', state: 'LOADING', build_up: { completion: { no: 1 } } })).toBe(false);
+  });
+  it('L3: a volume loaded with its weight, in the lot’s units', () => {
+    expect(loadedBody({ lot: 'L-1', packs: '1', condition: ['GOOD'], weight: '', volume: '0.1' }, { weight: 'KGM', volume: 'MTQ' }, ev)).toMatch(/重量/);
+    expect(loadedBody({ lot: 'L-1', packs: '1', condition: ['GOOD'], weight: '10', volume: '2' }, { weight: 'KGM', volume: 'MTQ' }, ev)).toMatchObject({ gross_weight: { unit: 'KGM' }, volume: { unit: 'MTQ' } });
   });
 });

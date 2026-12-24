@@ -16,7 +16,7 @@ import { Coded, DateTime, Unset } from '../../components/Values';
 import { FilterForm, FilterSelect, FilterText, ListLayout, QtyView, newId, usePaged, volumeOf, weightOf } from '../../components/Lists';
 import { dialogKey } from '../movements/air';
 import { ConditionFields, EvidenceFields, conditionOf, evidenceBody, newEvidence, type EvidenceForm } from './receiving';
-import { BuildUpCommands, BuildUpPanel, type BuildUpDialog } from './buildup';
+import { BuildUpCommands, BuildUpPanel, buildUpStage, type BuildUpDialog } from './buildup';
 
 // 装载台 (验收标准_阶段11_界面.md 十六 6, 7; F7, F8): the tenant's tenders, stuffings and build-ups, a new one opened on a
 // consolidation, and the page of one: start, packs loaded from a lot, unloaded with a reason, a line's combination
@@ -29,6 +29,13 @@ type Summary = components['schemas']['phy.LoadExecutionSummary'];
 type Execution = components['schemas']['phy.LoadExecution'];
 type Consolidation = components['schemas']['phy.Consolidation'];
 type LotSummary = components['schemas']['phy.CargoLotSummary'];
+
+/** Whether PHY takes the carrier's evidence now (V2.185's review, M2): a closed execution, a build-up once handed over;
+ * never one in rework. */
+export function carrierTakes(x: { state?: string; kind?: string; build_up?: unknown }): boolean {
+  if (x.state === 'REWORK') return false;
+  return x.state === 'CLOSED' || (x.kind === 'BUILD_UP' && buildUpStage(x as Execution).handedOver);
+}
 
 export function executionTone(state?: string): 'neutral' | 'info' | 'warning' | 'danger' {
   return state === 'CLOSED' ? 'info' : state === 'CANCELLED' ? 'neutral' : state === 'ON_HOLD' || state === 'REWORK' ? 'danger' : 'warning';
@@ -115,12 +122,15 @@ function OpenExecutionDialog({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ id: newId('X'), consolidation: '', kind: 'STUFFING', unit: '', location: '', facility: '' });
   const consol = useQuery({ queryKey: ['consolidation', f.consolidation.trim()], enabled: f.consolidation.trim() !== '', retry: false,
     queryFn: ({ signal }) => getJSON<Consolidation>(`/v1/consolidations/${enc(f.consolidation.trim())}`, signal) });
-  const units = (consol.data?.data.load_units ?? []).filter((u) => u.status !== 'REMOVED' && (f.kind === 'BUILD_UP' ? u.kind === 'ULD' : u.kind === 'CONTAINER'));
+  const units = (consol.data?.data.load_units ?? []).filter((u) => u.status === 'PLANNED' && (f.kind === 'BUILD_UP' ? u.kind === 'ULD' : u.kind === 'CONTAINER'));
+  const consolidations = useQuery({ queryKey: ['consolidations', 'open-closed'], staleTime: 60_000,
+    queryFn: async ({ signal }) => (await getJSON<{ items?: { consolidation_id?: string; mode?: string }[] }>('/v1/consolidations?and_closed=true&limit=200', signal)).data.items ?? [] });
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={g.open} description={g.notes.open} path="/v1/load-executions" subject={f.id.trim()}
       body={() => openBody(f)} onDone={() => { void qc.invalidateQueries({ queryKey: ['load-executions'] }); void navigate({ to: '/load-executions/$id', params: { id: f.id.trim() } }); }}>
       <TextField label={g.cols.id} value={f.id} onChange={(v) => setF({ ...f, id: v })} required maxLength={128} />
-      <TextField label={g.cols.consolidation} value={f.consolidation} onChange={(v) => setF({ ...f, consolidation: v, unit: '' })} required maxLength={128} />
+      <SelectField label={g.cols.consolidation} value={f.consolidation} onChange={(v) => setF({ ...f, consolidation: v, unit: '' })} empty=""
+        options={(consolidations.data ?? []).map((c) => ({ value: c.consolidation_id ?? '', label: `${c.consolidation_id} · ${enums.name('phy.mode', c.mode)}` }))} />
       <SelectField label={g.cols.kind} value={f.kind} onChange={(v) => setF({ ...f, kind: v, unit: '' })} options={enums.options('phy.execution.kind')} />
       {f.kind !== 'TENDER' && (
         <SelectField label={g.cols.unit} value={f.unit} onChange={(v) => setF({ ...f, unit: v })} empty={g.fields.noUnit}
@@ -196,7 +206,7 @@ export function LoadExecutionPage() {
                 id: 'actions', header: g.lineCols.actions, enableSorting: false, accessorFn: () => '',
                 cell: (c) => (
                   <span className="flex flex-wrap gap-1">
-                    {live && (c.row.original.live_packs ?? 0) > 0 && allowed('phy:RecordCargoUnloaded') && <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ unload: c.row.original.line_no ?? 0 })}>{g.actions.unload}</Button>}
+                    {(live || (x.kind === 'TENDER' && st === 'CLOSED')) && (c.row.original.live_packs ?? 0) > 0 && allowed('phy:RecordCargoUnloaded') && <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ unload: c.row.original.line_no ?? 0 })}>{g.actions.unload}</Button>}
                     {live && allowed('phy:CorrectLoadLineCondition') && <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ correct: c.row.original.line_no ?? 0 })}>{g.actions.correct}</Button>}
                     {st === 'REWORK' && allowed('phy:UnloadHouseForRework') && <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ unloadHouse: c.row.original.shipment_id ?? '' })}>{g.actions.unloadHouse}</Button>}
                   </span>
@@ -223,7 +233,7 @@ export function LoadExecutionPage() {
       id: 'holds', label: g.tabs.holds,
       content: () => (
         <>
-          <Section title={g.holds} actions={action(g.actions.hold, 'phy:PlaceLoadExecutionOnHold', 'hold', live)}>
+          <Section title={g.holds} actions={action(g.actions.hold, 'phy:PlaceLoadExecutionOnHold', 'hold', st === 'LOADING' || st === 'ON_HOLD')}>
             <DataTable caption={g.holds} rows={x.holds ?? []} rowKey={(h) => String(h.hold_no)}
               columns={[
                 { id: 'reason', header: g.holdCols.reason, accessorFn: (h) => `${enums.name('phy.hold.reason', h.reason)}${h.text ? ` · ${h.text}` : ''}` },
@@ -256,7 +266,7 @@ export function LoadExecutionPage() {
     {
       id: 'carrier', label: g.tabs.carrier,
       content: () => (
-        <Section title={g.tabs.carrier} actions={action(g.actions.carrier, 'phy:RecordCarrierLoadEvidence', 'carrier', x.kind === 'TENDER')}>
+        <Section title={g.tabs.carrier} actions={action(g.actions.carrier, 'phy:RecordCarrierLoadEvidence', 'carrier', carrierTakes(x))}>
           <DataTable caption={g.tabs.carrier} rows={x.carrier_evidence ?? []} rowKey={(e) => String(e.evidence_no)}
             columns={[
               { id: 'fact', header: g.carrierCols.fact, accessorFn: (e) => enums.name('phy.carrier.fact', e.fact) },
@@ -279,7 +289,8 @@ export function LoadExecutionPage() {
           action(g.actions.start, 'phy:StartLoading', 'start', st === 'OPEN'),
           action(g.actions.close, 'phy:CloseLoadExecution', 'close', (st === 'LOADING' || st === 'REWORK') && x.kind !== 'BUILD_UP'),
           action(g.actions.rework, 'phy:OpenStuffingForRework', 'rework', x.kind === 'STUFFING' && st === 'CLOSED'),
-          action(g.actions.cancel, 'phy:CancelLoadExecution', 'cancel', live && (x.tendered_packs ?? 0) === 0),
+          // PHY gives up a stuffing or a build-up, never a tender (V2.185's review, L1)
+          action(g.actions.cancel, 'phy:CancelLoadExecution', 'cancel', x.kind !== 'TENDER' && (st === 'OPEN' || st === 'LOADING' || st === 'ON_HOLD' || (x.kind === 'STUFFING' && st === 'REWORK')) && (x.tendered_packs ?? 0) === 0),
         ]}
         tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : tabs[0]?.id}
         onTab={(t) => void navigate({ to: '/load-executions/$id', params: { id }, search: { tab: t } as Record<string, unknown>, replace: true })} />
@@ -294,6 +305,7 @@ export function LoadExecutionPage() {
 export function loadedBody(f: { lot: string; packs: string; condition: string[]; weight: string; volume: string }, units: { weight: string; volume: string }, e: EvidenceForm): Record<string, unknown> | string {
   if (!f.lot) return zhCN.command.required(g.lineCols.lot);
   if (!/^\d{1,9}$/.test(f.packs.trim()) || Number(f.packs) < 1) return zhCN.orders.packsWhole;
+  if (f.volume.trim() && !f.weight.trim()) return g.fields.volumeWithWeight;
   const wq = f.weight.trim() ? weightOf(f.weight, units.weight) : undefined;
   if (typeof wq === 'string') return wq;
   const vq = f.volume.trim() ? volumeOf(f.volume, units.volume) : undefined;
@@ -329,6 +341,9 @@ function ExecCommands({ execution, revision, dialog, close, done }: { execution:
   const [resolution, setResolution] = useState('ACCEPTED');
   const [reference, setReference] = useState('');
   const [cf, setCf] = useState({ fact: 'ACCEPTED', shipment: '', pieces: '', weight: '', transport: '' });
+  // the lot chosen, for the units its plan is in (V2.185's review, L3)
+  const lot = useQuery({ queryKey: ['cargo-lot', ld.lot], enabled: dialog === 'load' && ld.lot !== '',
+    queryFn: ({ signal }) => getJSON<components['schemas']['phy.CargoLot']>(`/v1/cargo-lots/${enc(ld.lot)}`, signal) });
   const lots = useQuery({ queryKey: ['cargo-lots', 'for', execution.consolidation_id], enabled: dialog === 'load',
     queryFn: async ({ signal }) => (await getJSON<{ items?: LotSummary[] }>(`/v1/cargo-lot-summaries?consolidation_id=${enc(execution.consolidation_id ?? '')}&limit=200`, signal)).data.items ?? [] });
   const common = { open: true, onOpenChange: (o: boolean) => { if (!o) close(); }, revision, onDone: done, onReload: done };
@@ -341,7 +356,8 @@ function ExecCommands({ execution, revision, dialog, close, done }: { execution:
     );
   if (dialog === 'load')
     return (
-      <CommandDialog {...common} title={g.actions.load} description={g.notes.load} path={`${base}/loaded`} body={() => loadedBody(ld, { weight: 'KGM', volume: 'DMQ' }, ev)}>
+      <CommandDialog {...common} title={g.actions.load} description={g.notes.load} path={`${base}/loaded`}
+        body={() => loadedBody(ld, { weight: lot.data?.data.expected_gross_weight?.unit || 'KGM', volume: lot.data?.data.expected_volume?.unit || 'DMQ' }, ev)}>
         <SelectField label={g.lineCols.lot} value={ld.lot} onChange={(v) => setLd({ ...ld, lot: v })} empty={g.fields.noLot}
           options={(lots.data ?? []).filter((l) => l.state !== 'CLOSED').map((l) => ({ value: l.lot_id ?? '', label: `${l.lot_id} · ${l.shipment_id} · ${l.received_packs ?? 0}` }))} />
         <TextField label={g.lineCols.packs} value={ld.packs} onChange={(v) => setLd({ ...ld, packs: v })} required maxLength={9} />
@@ -383,17 +399,17 @@ function ExecCommands({ execution, revision, dialog, close, done }: { execution:
     return (
       <CommandDialog {...common} title={g.actions.carrier} description={g.notes.carrier} path={`${base}/carrier-evidence`}
         body={() => {
-          const m = missing([[g.lineCols.shipment, cf.shipment], [g.carrierCols.transport, cf.transport]]);
+          const m = missing([[g.carrierCols.transport, cf.transport]]); // no shipment: the whole master
           if (m) return m;
           if (!/^\d{1,9}$/.test(cf.pieces.trim())) return zhCN.orders.packsWhole;
           const wq = cf.weight.trim() ? weightOf(cf.weight, 'KGM') : undefined;
           if (typeof wq === 'string') return wq;
           const e = evidenceBody(ev);
           if (typeof e === 'string') return e;
-          return { fact: cf.fact, shipment_id: cf.shipment.trim(), pieces: Number(cf.pieces), transport: cf.transport.trim().toUpperCase(), ...(wq ? { gross_weight: wq } : {}), evidence: e };
+          return { fact: cf.fact, ...(cf.shipment ? { shipment_id: cf.shipment } : {}), pieces: Number(cf.pieces), transport: cf.transport.trim().toUpperCase(), ...(wq ? { gross_weight: wq } : {}), evidence: e };
         }}>
         <SelectField label={g.carrierCols.fact} value={cf.fact} onChange={(v) => setCf({ ...cf, fact: v })} options={enums.options('phy.carrier.fact')} />
-        <SelectField label={g.lineCols.shipment} value={cf.shipment} onChange={(v) => setCf({ ...cf, shipment: v })} empty=""
+        <SelectField label={g.lineCols.shipment} value={cf.shipment} onChange={(v) => setCf({ ...cf, shipment: v })} empty={g.fields.wholeMaster}
           options={[...new Set((execution.lines ?? []).map((l) => l.shipment_id ?? ''))].map((s) => ({ value: s, label: s }))} />
         <TextField label={g.lineCols.packs} value={cf.pieces} onChange={(v) => setCf({ ...cf, pieces: v })} required maxLength={9} />
         <TextField label={zhCN.receiving.fields.weight} value={cf.weight} onChange={(v) => setCf({ ...cf, weight: v })} maxLength={16} />
@@ -445,7 +461,7 @@ function ExecCommands({ execution, revision, dialog, close, done }: { execution:
       <CommandDialog {...common} title={zhCN.receiving.actions.resolve} description={g.notes.resolve} path={`${base}/discrepancies/${dialog.resolve}/resolve`}
         body={() => (resolution === 'CLAIM_OPENED' && !reference.trim() ? zhCN.command.required(zhCN.receiving.fields.claimRef) : null) ?? reasonProblem(reason)
           ?? { resolution, reference: resolution === 'CLAIM_OPENED' ? reference.trim() : '', reason: reason.trim() }}>
-        <SelectField label={g.discCols.resolution} value={resolution} onChange={setResolution} options={enums.options('phy.discrepancy.resolution')} />
+        <SelectField label={g.discCols.resolution} value={resolution} onChange={setResolution} options={enums.options('phy.discrepancy.resolution').filter((o) => o.value !== 'FUL_REPLANNED')} />
         {resolution === 'CLAIM_OPENED' && <TextField label={zhCN.receiving.fields.claimRef} value={reference} onChange={setReference} required maxLength={128} />}
         <TextField label={zhCN.receiving.fields.reason} value={reason} onChange={setReason} required maxLength={500} />
       </CommandDialog>

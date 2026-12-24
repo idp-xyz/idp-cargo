@@ -82,7 +82,8 @@ export function BuildUpPanel({ execution, onDialog }: { execution: Execution; on
             { id: 'accepted', header: b.cols.accepted, accessorFn: (w) => w.accept_reason ?? '', cell: (r) => r.row.original.accept_reason || <Unset /> },
             {
               id: 'actions', header: b.cols.actions, enableSorting: false, accessorFn: () => '',
-              cell: (r) => (!r.row.original.accept_reason && !completed && allowed('phy:AcceptBuildUpWeighing')
+              // only the latest weighing's variance is accepted (V2.185's review, L1)
+              cell: (r) => (r.row.original.variance && !r.row.original.accept_reason && r.row.original.no === (bu?.weighings ?? []).at(-1)?.no && !completed && allowed('phy:AcceptBuildUpWeighing')
                 ? <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => onDialog({ buildUp: 'acceptWeighing', no: r.row.original.no ?? 0 })}>{b.actions.accept}</Button> : null),
             },
           ]} />
