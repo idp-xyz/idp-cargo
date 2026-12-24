@@ -318,7 +318,8 @@ function ExecCommands({ execution, revision, dialog, close, done }: { execution:
   const enums = useEnums();
   const id = execution.execution_id ?? '';
   const base = `/v1/load-executions/${enc(id)}`;
-  const [ev, setEv] = useState(newEvidence());
+  // a stuffing closes on the container's seal (PHY: source SEAL, the seal's number)
+  const [ev, setEv] = useState(dialog === 'close' && execution.kind === 'STUFFING' ? { ...newEvidence(), source: 'SEAL' } : newEvidence());
   const [ld, setLd] = useState({ lot: '', packs: '', condition: [] as string[], weight: '', volume: '' });
   const [un, setUn] = useState({ packs: '', reason: 'OFFLOADED_BY_FORWARDER', weight: '' });
   const [corr, setCorr] = useState({ from: [] as string[], to: [] as string[], packs: '', reason: '' });

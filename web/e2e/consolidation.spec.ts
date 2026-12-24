@@ -1056,3 +1056,159 @@ test('an air build-up: C-1 closed, a PMC planned, built from L-1 and L-2 by the 
   await expect(tablet.getByRole('button', { name: '记航司复称' })).toBeVisible();
   console.log('walk: BK-1 changed to PMC x1 MAIN, 600 kg (requested, confirmed, taken by AM-1); SH-2’s fourth carton received as L-3; PMC planned on C-1, C-1 closed; X-B1 built at 820 px from L-3 (keyboard alone), L-2 and L-1, PMC12345MU recorded, checked, weighed 627 kg, completed (Q7, FRA); nothing blocked BK-1’s load plan, confirmed; handed over');
 });
+
+test('a sea stuffing: SH-S received, two containers planned on C-S, one assigned and stuffed, sealed, stuffing done, its VGM, gate-in and loading; the other assigned and released empty', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const wh = await as(browser, 'wh-1', 'warehouse');
+  // SH-S received at the CFS
+  await wh.goto('/receiving');
+  await wh.getByRole('button', { name: '收货', exact: true }).click();
+  await field(wh, '批次').fill('L-S');
+  await field(wh, '货票').fill('SH-S');
+  await field(wh, '件数').fill('8');
+  await field(wh, '收货地点代码').fill('CNSHG'); // Shanghai as the reference data names it (C-S departs CNSHG)
+  await field(wh, '仓库').fill('CFS-1');
+  await field(wh, '证据编号').fill('SCAN-S1');
+  await submit(wh, false); // the dialog opens the new lot
+  await expect(wh.getByRole('heading', { name: 'L-S' })).toBeVisible();
+  await wh.getByRole('tab', { name: '量方称重' }).click();
+  await wh.getByRole('button', { name: '量方称重' }).click();
+  await field(wh, '毛重（公斤）').fill('1200');
+  await field(wh, '体积（立方米）').fill('3');
+  await field(wh, '证据编号').fill('WT-S1');
+  await submitFresh(wh);
+  await closeDialog(wh);
+  await wh.getByRole('button', { name: '完成收货' }).click();
+  await submitFresh(wh);
+  await closeDialog(wh);
+  // two containers planned on C-S, which closes to new houses
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.getByLabel('当前法人').selectOption('LE-SH');
+  await o1.goto('/consolidations/C-S?tab=bookings');
+  for (const type of ['45G1', '22G1']) {
+    await o1.getByRole('button', { name: '计划单元' }).click();
+    await field(o1, '箱型或板型').fill(type);
+    await submitFresh(o1);
+    await closeDialog(o1);
+  }
+  await o1.getByRole('button', { name: '关闭', exact: true }).click();
+  await submitFresh(o1);
+  await closeDialog(o1);
+  // the containers assigned to OM-1's units (V2.183's deferral)
+  for (const [unit, number, type] of [['1', 'TEMU1234565', '45G1'], ['2', 'CSQU3054383', '22G1']] as const) {
+    await o1.goto('/ocean-movements/OM-1?tab=containers');
+    await o1.getByRole('button', { name: '分配箱' }).click();
+    await field(o1, '到场记录编号').fill(`CV-${unit}`);
+    await field(o1, '装箱单元').selectOption(unit);
+    await field(o1, '箱号').fill(number);
+    await field(o1, '箱型').fill(type);
+    await submitFresh(o1);
+    await closeDialog(o1);
+  }
+  await expect(o1.getByRole('tabpanel').getByRole('link', { name: 'TEMU1234565' })).toBeVisible();
+  // the empty 20' released
+  await o1.goto('/container-visits/CV-2');
+  await o1.getByRole('button', { name: '放行' }).click();
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('原因');
+  await field(o1, '原因').fill('货少，不用这个箱');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await expect(o1.getByText('已放行').first()).toBeVisible();
+  // the stuffing of unit 1 at a tablet's width
+  const tablet = await (await browser.newContext({ viewport: { width: 820, height: 1180 } })).newPage();
+  await signIn(tablet, 'wh-1', 'warehouse');
+  await tablet.goto('/loading');
+  await tablet.getByRole('button', { name: '开装载' }).click();
+  await field(tablet, '执行号').fill('X-S1');
+  await field(tablet, '集拼').fill('C-S');
+  await field(tablet, '种类').selectOption('STUFFING');
+  await field(tablet, '装箱单元').selectOption('1');
+  await field(tablet, '收货地点代码').fill('CNSHG');
+  await field(tablet, '仓库').fill('CFS-1');
+  await submit(tablet, false); // the dialog opens the new execution
+  await expect(tablet.getByRole('heading', { name: 'X-S1' })).toBeVisible();
+  await tablet.getByRole('button', { name: '开始装货' }).click();
+  await submitFresh(tablet);
+  await closeDialog(tablet);
+  await tablet.getByRole('tab', { name: '装载行' }).click();
+  await tablet.getByRole('button', { name: '装货', exact: true }).click();
+  await field(tablet, '批次').selectOption('L-S');
+  await field(tablet, '件数').fill('9');
+  await field(tablet, '证据编号').fill('STUFF-S1');
+  await submit(tablet, false);
+  await expect(dialog(tablet).getByRole('alert')).toContainText('超过'); // refused: more than the lot received
+  await field(tablet, '件数').fill('8');
+  await submitFresh(tablet);
+  await closeDialog(tablet);
+  await axe(tablet, 'stuffing (tablet)');
+  // sealed, then the stuffing closed
+  await tablet.goto('/container-visits/CV-1');
+  await tablet.getByRole('button', { name: '施封' }).click();
+  await field(tablet, '铅封').fill('CN-SEAL-1');
+  await field(tablet, '记录来源').fill('CFS scan');
+  await submitFresh(tablet);
+  await closeDialog(tablet);
+  await tablet.goto('/load-executions/X-S1');
+  await tablet.getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(field(tablet, '证据来源')).toHaveValue('SEAL'); // a stuffing closes on its seal
+  await field(tablet, '证据编号').fill('CN-SEAL-1');
+  await submitFresh(tablet);
+  await closeDialog(tablet);
+  // SEA takes the stuffing once FUL has PHY's evidence of SH-S and the house is refreshed
+  await o1.goto('/ocean-movements/OM-1?tab=bills');
+  for (const name of ['取装载证据', '刷新']) {
+    await o1.getByRole('table', { name: '分提单' }).getByRole('row').filter({ hasText: 'SH-S' }).getByRole('button', { name }).click();
+    await submitFresh(o1);
+    await closeDialog(o1);
+  }
+  await tablet.goto('/container-visits/CV-1');
+  await tablet.getByRole('button', { name: '装箱完成' }).click();
+  await submitFresh(tablet);
+  await closeDialog(tablet);
+  // the VGM, the carrier's answer, gate-in and loading
+  await o1.goto('/container-visits/CV-1');
+  await o1.getByRole('button', { name: '报 VGM' }).click();
+  await field(o1, 'VGM（千克）').fill('5100');
+  await field(o1, '责任方').selectOption('P-ACME');
+  await field(o1, '签字人').fill('张三');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  // a conflict: another person's page holds the visit from before the carrier's answer
+  const o2 = await as(browser, 'ops-2', 'ops');
+  await o2.goto('/container-visits/CV-1');
+  await expect(o2.getByRole('heading', { name: 'TEMU1234565' })).toBeVisible();
+  await o1.getByRole('button', { name: '记 VGM 回复' }).click();
+  await field(o1, '记录来源').fill('carrier portal');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await o2.getByRole('button', { name: '记箱事件' }).click();
+  await field(o2, '地点').fill('CNSHG');
+  await field(o2, '记录来源').fill('terminal EDI');
+  await field(o2, '编号').fill('GATE-IN-1');
+  await submit(o2, false);
+  await expect(dialog(o2).getByRole('alert')).toContainText('被改过');
+  await dialog(o2).getByRole('button', { name: '重新读取' }).click();
+  await submitFresh(o2);
+  await closeDialog(o2);
+  await o2.getByRole('button', { name: '记箱事件' }).click();
+  await field(o2, '事件').selectOption('LOADED_ON_BOARD');
+  await field(o2, '地点').fill('CNSHG');
+  await field(o2, '记录来源').fill('terminal EDI');
+  await field(o2, '编号').fill('LOAD-1');
+  await submitFresh(o2);
+  await closeDialog(o2);
+  await o2.getByRole('tab', { name: '事件和铅封' }).click();
+  await expect(o2.getByRole('table', { name: '事件和铅封' }).getByText('已装船')).toBeVisible();
+  await axe(o2, 'container loaded');
+  // the warehouse may seal and stuff, not record the terminal's events
+  await tablet.reload();
+  await expect(tablet.getByRole('button', { name: '记箱事件' })).toHaveCount(0);
+  // finance reads only
+  const f = await as(browser, 'fin-1', 'finance');
+  await f.goto('/load-executions/X-S1');
+  await expect(f.getByRole('heading', { name: 'X-S1' })).toBeVisible();
+  for (const name of ['开始装货', '关闭', '取消', '开箱返工']) await expect(f.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await axe(f, 'load execution (finance)');
+  console.log('walk: SH-S received at CNSHG CFS-1; 45G1 and 22G1 planned on C-S, C-S closed; TEMU1234565 and CSQU3054383 assigned; the empty 22G1 released (a reason asked); X-S1 stuffed with 8 (9 refused), sealed CN-SEAL-1, closed on the seal; FUL took SH-S’s evidence, the house refreshed; stuffing done; VGM 5,100 kg accepted; gate-in after a conflict told, loaded on board; finance saw no command');
+});

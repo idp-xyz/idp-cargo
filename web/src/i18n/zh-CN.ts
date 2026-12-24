@@ -786,7 +786,7 @@ export const zhCN = {
     evidence: {
       label: '证据', source: '证据来源', reference: '证据编号', referenceHint: '扫描记录号、照片编号、过磅单号或申报单号', at: '发生时间（北京时间；不写就是现在）',
       timeWrong: '写证据的发生时间', notAhead: '证据的发生时间不能晚于现在',
-      sources: { SCAN: '扫描', PHOTO: '照片', SCALE_TICKET: '过磅单', DGD: '发货人危险品申报', DOCUMENT: '文件', OTHER: '其他' } as Record<string, string>,
+      sources: { SCAN: '扫描', PHOTO: '照片', SCALE_TICKET: '过磅单', DGD: '发货人危险品申报', SEAL: '铅封', DOCUMENT: '文件', OTHER: '其他' } as Record<string, string>,
     },
     fields: {
       packs: '件数', packageType: '包装', packageTypeHint: '两位包装代码，如 CT（纸箱）、PK（件）、PL（托盘）', condition: '货况', conditionHint: '都不勾就是完好',
@@ -841,7 +841,7 @@ export const zhCN = {
       correct: '更正这一行的货况组合：另一个人复核。',
       review: '复核别人记的货况组合更正：确认或驳回（驳回写原因）。',
       hold: '暂停：写原因和证据。', release: '解除暂停：附证据。',
-      close: '关闭：箱封好、板打好、货交完；附证据。',
+      close: '关闭：箱封好、板打好、货交完；附证据（装箱的证据是箱的铅封：来源选铅封，编号写铅封号）。',
       cancel: '没有在装件的执行才能取消，要写原因。',
       rework: '把封好的箱开箱返工，要写原因；返工时按整票卸下，再封新封。',
       unloadHouse: '返工时把这票货整票卸下。',
