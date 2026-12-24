@@ -17,6 +17,7 @@ import { ProblemView, Tag } from '../../components/ProblemView';
 import { Coded, DateTime, Unset } from '../../components/Values';
 import { EntityField, EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, QtyView, dayAfter, dayStart, localInstant, localValue, newId, useEntityFilter } from '../../components/Lists';
 import { whyText } from '../todos/model';
+import { LoadPlans, LoadUnits } from './loadunits';
 import { OperationResult, type ExecutionOperation } from './operations';
 import { NewBookingDialog, bookingTone } from './bookings';
 
@@ -308,6 +309,9 @@ export function ConsolidationPage() {
         <Section title={c.tabs.bookings} actions={action(c.actions.newBooking, 'book:DraftCarrierBooking', 'newBooking', live)}>
           <ConsolidationBookings id={id} capacity={w?.bookings ?? []} />
           {benchState((wb) => <UldCounts wb={wb} />)}
+          {/* V2.185: the units planned and a booking's load plan (十六 5) */}
+          <LoadUnits consol={x} revision={consol.data.etag} done={refresh} />
+          {x.mode === 'AIR' && <LoadPlans consolidation={id} />}
         </Section>
       ),
     },

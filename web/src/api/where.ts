@@ -41,6 +41,7 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/cargo-lot-summaries', 'receipt', 'V2.184'],
   ['/v1/discrepancies', 'conditions', 'V2.184'],
   ['/v1/load-executions', 'loading', 'V2.185'],
+  ['/v1/load-execution-summaries', 'loading', 'V2.185'],
   ['/v1/documents', 'documents', 'V2.186'],
   ['/v1/carrier-documents', 'documents', 'V2.186'],
   ['/v1/issuance-authorities', 'documents', 'V2.186'],
@@ -105,6 +106,8 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   [/^\/v1\/container-visits\/([^/]+)/, (m) => `/container-visits/${m[1]}`],
   // V2.184
   [/^\/v1\/cargo-lots\/([^/]+)/, (m) => `/cargo-lots/${m[1]}`],
+  // V2.185
+  [/^\/v1\/load-executions\/([^/]+)/, (m) => `/load-executions/${m[1]}`],
 ];
 
 /** The UI's own reads, which no screen stands for. */
