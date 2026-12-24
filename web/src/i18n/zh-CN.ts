@@ -8,7 +8,9 @@
 export function disagreement(label: string): string {
   let m: RegExpExecArray | null;
   // a part is a lot's receipt line, a lot, or an operator's evidence (bootstrap/evt_sources.go, evt domain; V2.187's review, L1)
-  const part = (p: string) => p.replace(/^lot (\S+) line (\d+)$/, '批次 $1 第 $2 行').replace(/^lot (\S+)$/, '批次 $1').replace(/^evidence (\S+)$/, '证据 $1');
+  const part = (p: string) => p.replace(/^lot (\S+) line (\d+)$/, '批次 $1 第 $2 行').replace(/^lot (\S+)$/, '批次 $1').replace(/^evidence (\S+)$/, '证据 $1')
+    // a load (bootstrap/evt_sources.go loadKey; V2.187's recheck, N2)
+    .replace(/^unit (\d+)$/, '第 $1 个装载单元').replace(/^execution container (\S+)$/, '箱 $1').replace(/^execution (\S+)$/, '装载执行 $1');
   if (label === 'the milestone') return '整个里程碑';
   if (/^whole before parts/.test(label)) return '整体先于分批报告';
   if ((m = /^part (.+) on (.+)$/.exec(label))) return `${part(m[1]!)}（${m[2]}）`;

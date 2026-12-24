@@ -50,28 +50,33 @@ export interface Where {
 
 /** Where an operation's fact is kept, read from the reference EVT's sources give it (bootstrap/evt_sources.go; V2.187's
  * review, M2): an execution, a lot's receipt or screening, a consolidation's membership, a movement's carrier fact or
- * master bill, a container's events, a booking, a shipment's plan; null for what no page shows yet. */
+ * master bill, a container's events, a booking, a shipment's plan, an issued house document; null for what no page shows
+ * yet. Ids are encoded into the path. */
 export function whereOf(e: { origin?: string; source?: string; reference?: string }, shipmentId = ''): Where | null {
   if (e.origin !== 'CONTEXT') return null;
   const ref = e.reference ?? '';
   let m: RegExpExecArray | null;
   switch (e.source) {
     case 'PHY':
-      if ((m = /^execution (\S+)/.exec(ref))) return { to: `/load-executions/${m[1]}`, ...(/carrier evidence/.test(ref) ? { search: { tab: 'carrier' } } : {}) };
-      if ((m = /^lot (\S+)/.exec(ref))) return { to: `/cargo-lots/${m[1]}` };
-      if ((m = /^membership entry \d+ in (\S+)/.exec(ref))) return { to: `/consolidations/${m[1]}` };
+      if ((m = /^execution (\S+)/.exec(ref))) return { to: `/load-executions/${enc(m[1]!)}`, ...(/carrier evidence/.test(ref) ? { search: { tab: 'carrier' } } : {}) };
+      if ((m = /^lot (\S+)/.exec(ref))) return { to: `/cargo-lots/${enc(m[1]!)}` };
+      if ((m = /^membership entry \d+ in (\S+)/.exec(ref))) return { to: `/consolidations/${enc(m[1]!)}` };
       return null;
     case 'SEA':
-      if ((m = /^movement (\S+) master bill/.exec(ref))) return { to: `/ocean-movements/${m[1]}`, search: { tab: 'bills' } };
-      if ((m = /^movement (\S+)/.exec(ref))) return { to: `/ocean-movements/${m[1]}`, search: { tab: 'facts' } };
+      if ((m = /^movement (\S+) master bill/.exec(ref))) return { to: `/ocean-movements/${enc(m[1]!)}`, search: { tab: 'bills' } };
+      if ((m = /^movement (\S+)/.exec(ref))) return { to: `/ocean-movements/${enc(m[1]!)}`, search: { tab: 'facts' } };
       if ((m = /^container (\S+)/.exec(ref))) return { to: '/container-visits', search: { container: m[1] } };
       return null;
     case 'BOOK':
     case 'AIR':
-      if ((m = /^booking (\S+)/.exec(ref))) return { to: `/bookings/${m[1]}` };
+      if ((m = /^booking (\S+)/.exec(ref))) return { to: `/bookings/${enc(m[1]!)}` };
       return null;
     case 'FUL':
-      return /^plan \d+ confirmed/.test(ref) && shipmentId ? { to: `/shipments/${shipmentId}` } : null;
+      return /^plan \d+ confirmed/.test(ref) && shipmentId ? { to: `/shipments/${enc(shipmentId)}` } : null;
+    case 'DOC':
+      // the issued house document, found on the documents desk by its number (V2.187's recheck, N3)
+      if ((m = /^(?:HAWB|MAWB|HBL|HOUSE_SEA_WAYBILL) (\S+) version \d+/.exec(ref))) return { to: '/documents', search: { number: m[1]! } };
+      return null;
   }
   return null;
 }
@@ -267,7 +272,8 @@ export function Timeline({ kind, id }: { kind: SubjectKind; id: string }) {
                   const e = c.row.original;
                   const where = whereOf(e, kind === 'SHIPMENT' ? id : '');
                   // what a house inherits is the consolidation's: changed there, for every house in it (V2.187's review, L3)
-                  const inherited = kind === 'SHIPMENT' && !!e.consolidation_id;
+                  // an operator's evidence (V2.187's recheck, N1: the operations' facts keep their own page's link)
+                  const inherited = kind === 'SHIPMENT' && !!e.consolidation_id && correctable(e);
                   if (correctable(e) && !inherited && allowed('evt:SupersedeEvidence'))
                     return (
                       <span className="flex flex-wrap gap-1">

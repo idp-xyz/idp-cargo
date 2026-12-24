@@ -52,13 +52,16 @@ describe('a correction or a retraction (十八 7)', () => {
     expect(w('SEA', 'container TEMU1234565 event 2 GATE_IN_TERMINAL')).toEqual({ to: '/container-visits', search: { container: 'TEMU1234565' } });
     expect(w('BOOK', 'booking BK-1 capacity 2')).toEqual({ to: '/bookings/BK-1' });
     expect(w('FUL', 'plan 2 confirmed', 'SH-1')).toEqual({ to: '/shipments/SH-1' });
+    expect(w('DOC', 'HAWB SHA0000001 version 1')).toEqual({ to: '/documents', search: { number: 'SHA0000001' } });
+    expect(w('PHY', 'lot L/1 line 1')).toEqual({ to: '/cargo-lots/L%2F1' });
     expect([w('FUL', 'plan 2 confirmed'), w('CUS', 'receipt R-1 (ACCEPTED), declaration D-1'), whereOf({ origin: 'OPERATOR', source: 'PHY', reference: 'execution X-1' })]).toEqual([null, null, null]);
   });
   it('says in Chinese what the sources disagree on', () => {
     // the parts EVT names (V2.187's review, L1): a lot's receipt line, a lot, an operator's evidence; an instant in China time
     expect(['the milestone', 'part lot L-1 line 2 on MU587/02DEC', 'part lot L-1 line 2', 'part lot L-1', 'part evidence EV-7', 'on MU587/02DEC', 'whole before parts',
-      'at 2026-12-24T01:00:00.5Z'].map(disagreement))
-      .toEqual(['整个里程碑', '批次 L-1 第 2 行（MU587/02DEC）', '批次 L-1 第 2 行', '批次 L-1', '证据 EV-7', 'MU587/02DEC 上', '整体先于分批报告', '2026-12-24 09:00:00（北京时间）那次']);
+      'at 2026-12-24T01:00:00.5Z', 'part unit 3 on MU587/02DEC', 'part execution X-1', 'part execution container TEMU1234565'].map(disagreement))
+      .toEqual(['整个里程碑', '批次 L-1 第 2 行（MU587/02DEC）', '批次 L-1 第 2 行', '批次 L-1', '证据 EV-7', 'MU587/02DEC 上', '整体先于分批报告', '2026-12-24 09:00:00（北京时间）那次',
+        '第 3 个装载单元（MU587/02DEC）', '装载执行 X-1', '箱 TEMU1234565']);
   });
 });
 
