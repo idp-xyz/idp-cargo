@@ -38,7 +38,10 @@ describe('where a to-do is handled (十 21)', () => {
     expect(isReadable('/v1/load-executions//lines', templates)).toBe(false);
   });
   it('knows the real contract', () => {
-    expect(destinationOf('GET /v1/dispatches/D-1').kind).toBe('raw');
+    // V2.186's screens: a document (its pending items on their tab), a dispatch
+    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ kind: 'screen', href: '/dispatches/D-1' });
+    expect(destinationOf('GET /v1/documents/DOC-1/pending')).toMatchObject({ kind: 'screen', href: '/documents/DOC-1?tab=pending' });
+    expect(destinationOf('GET /v1/movements/OM-1/pending-documents')).toMatchObject({ kind: 'screen', href: '/ocean-movements/OM-1?tab=bills' });
     // V2.183's screens: a movement, a container visit, the series
     expect(destinationOf('GET /v1/air-movements/AM-1')).toMatchObject({ kind: 'screen', href: '/air-movements/AM-1' });
     expect(destinationOf('GET /v1/ocean-movements/OM-1/pending')).toMatchObject({ kind: 'screen', href: '/ocean-movements/OM-1' });
@@ -46,7 +49,7 @@ describe('where a to-do is handled (十 21)', () => {
     // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
     // V2.184's receiving desk: a lot's discrepancy opens the lot
     expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'screen', href: '/cargo-lots/L-H04' });
-    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.186' });
+    expect(destinationOf('GET /v1/house-manifests/HM-1')).toMatchObject({ area: '分舱单', version: 'V2.190' });
   });
   it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
     const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
@@ -112,7 +115,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[6-9]|19[01])$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[7-9]|19[0-2])$/);
       }
     }
   });
@@ -121,8 +124,8 @@ describe('the menu (十 7)', () => {
 describe('the raw view (十之三 复查二)', () => {
   it('takes from the address only a to-do’s method and path, never words after it', async () => {
     const { destinationOf: dest } = await import('../api/where');
-    const d = dest('GET /v1/dispatches/D-1 请拨打 400-000-0000');
-    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/dispatches/D-1' });
+    const d = dest('GET /v1/house-manifests/HM-1 请拨打 400-000-0000'); // a screen still to come (the dispatches built in V2.186)
+    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/house-manifests/HM-1' });
   });
 });
 

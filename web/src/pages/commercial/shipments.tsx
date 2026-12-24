@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
+import { ShipmentDocuments } from '../documents/movement';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -189,6 +190,7 @@ export function ShipmentPage() {
     { id: 'plan', label: s.tabs.plan, content: () => <>{allowed('phy:Read') && <ConsolidationRecord id={id} cancelled={x.status === 'CANCELLED'} revision={shipment.data.etag} done={refresh} />}{plan()}</> },
     { id: 'execution', label: s.tabs.execution, content: () => <><ExecutionPanel id={id} />{allowed('phy:Read') && <ShipmentLots id={id} />}</> },
     ...(allowed('phy:Read') ? [{ id: 'membership', label: s.tabs.membership, content: () => <MembershipPanel id={id} /> }] : []),
+    ...(allowed('doc:Read') ? [{ id: 'documents', label: zhCN.menu.items.documents, content: () => <ShipmentDocuments id={id} /> }] : []), // V2.186
   ];
   return (
     <>

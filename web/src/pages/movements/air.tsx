@@ -8,6 +8,7 @@ import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
 import { zhCN } from '../../i18n/zh-CN';
+import { HouseDocumentCell, MasterDocumentAction } from '../documents/movement';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -242,6 +243,9 @@ export function AirMovementPage() {
               { id: 'security', header: a.hCols.security, accessorFn: (h) => enums.name('air.security', h.security_status) },
               { id: 'plan', header: a.hCols.plan, accessorFn: (h) => h.plan_version ?? 0, cell: (c) => `${a.versionN(c.row.original.plan_version ?? 0)}${c.row.original.window_drift ? ` · ${a.hCols.drift}` : ''}` },
               { id: 'associated', header: a.hCols.associated, accessorFn: (h) => h.associated_at ?? '', cell: (c) => <DateTime at={c.row.original.associated_at} /> },
+              // V2.186: the house's HAWB, linked, or drafted once the facts are final
+              { id: 'document', header: zhCN.menu.items.documents, enableSorting: false, accessorFn: () => '',
+                cell: (c) => <HouseDocumentCell consolidationId={x.consolidation_id} shipmentId={c.row.original.shipment_id ?? ''} movementId={x.movement_id ?? id} sea={false} final={st === 'FINAL'} /> },
               {
                 id: 'actions', header: a.hCols.actions, enableSorting: false, accessorFn: () => '',
                 cell: (c) => (
@@ -268,6 +272,7 @@ export function AirMovementPage() {
           action(a.actions.unlink, 'air:UnlinkCarrierBooking', 'unlink', live && (x.bookings ?? []).length > 1),
           action(a.actions.finalize, 'air:FinalizeAirDocFacts', 'finalize', st === 'OPEN' && houses.length > 0),
           action(a.actions.cancel, 'air:CancelAirMovement', 'cancel', live && houses.length === 0),
+          <MasterDocumentAction key="mawb" consolidationId={x.consolidation_id} movementId={x.movement_id ?? id} final={st === 'FINAL'} />,
         ]}
         tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : tabs[0]?.id}
         onTab={(t) => void navigate({ to: '/air-movements/$id', params: { id }, search: { tab: t } as Record<string, unknown>, replace: true })} />

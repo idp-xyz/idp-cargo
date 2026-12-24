@@ -85,6 +85,12 @@ const cargoLot = createRoute({ getParentRoute: () => shell, path: '/cargo-lots/$
 // V2.185: loading
 const loading = createRoute({ getParentRoute: () => shell, path: '/loading', component: lazyRouteComponent(wh.loading, 'LoadingPage') });
 const loadExecution = createRoute({ getParentRoute: () => shell, path: '/load-executions/$id', component: lazyRouteComponent(wh.loading, 'LoadExecutionPage') });
+// V2.186: documents
+const dc = { documents: () => import('./pages/documents/documents'), dispatch: () => import('./pages/documents/dispatch'), authorities: () => import('./pages/documents/authorities') };
+const documents = createRoute({ getParentRoute: () => shell, path: '/documents', component: lazyRouteComponent(dc.documents, 'DocumentsPage') });
+const documentPage = createRoute({ getParentRoute: () => shell, path: '/documents/$id', component: lazyRouteComponent(dc.documents, 'DocumentPage') });
+const dispatch = createRoute({ getParentRoute: () => shell, path: '/dispatches/$id', component: lazyRouteComponent(dc.dispatch, 'DispatchPage') });
+const authorities = createRoute({ getParentRoute: () => shell, path: '/issuance-authorities', component: lazyRouteComponent(dc.authorities, 'AuthoritiesPage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -102,7 +108,7 @@ export function stringifySearch(o: Record<string, unknown>): string {
 export const router = createRouter({
   routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
-    receiving, cargoLot, loading, loadExecution])]),
+    receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,
