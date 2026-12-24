@@ -1291,10 +1291,10 @@ IDP_CARGO_POSTGRES_DSN=... go run ./cmd/cargo-api -dev-tokens -addr 127.0.0.1:0
 
 ### Local PostgreSQL 16 on IDP-Cargo's ports
 
-Ports 25430-25439 are reserved for IDP-Cargo on developer machines: 25432 for integration runs (`dev`), 25433 for upgrade runs (`upgrade`), 25434 for empty-database checks (`empty`), 25435 for the long-lived test tenant of `tools/demo/eii-test.sh` (`demo`), 25436 for a second developer's integration runs (`dev2`), 25437 for a third developer's integration runs (`dev3`), the rest reserved. They lie below the default ephemeral port ranges of Linux and Windows. `tools/localpg/localpg.sh` serves each port only from its own labelled container (`idp-cargo-pg16-<role>`, PostgreSQL 16.15) and refuses to start, print a DSN or stop anything when a port is held by another program, so tests and migrations never reach someone else's server.
+Ports 25430-25439 are reserved for IDP-Cargo on developer machines: 25432 for integration runs (`dev`), 25433 for upgrade runs (`upgrade`), 25434 for empty-database checks (`empty`), 25435 for the long-lived test tenant of `tools/demo/eii-test.sh` (`demo`), 25436 for a second developer's integration runs (`dev2`), 25437 for a third developer's integration runs (`dev3`), the rest reserved. They lie below the default ephemeral port ranges of Linux and Windows. `tools/localpg/localpg.sh` serves each port only from its own labelled container (`idp-cargo-pg16-<role>`, PostgreSQL 16.15) and refuses to start, print a DSN or stop anything when a port is held by another program, so tests and migrations never reach someone else's server. `up` starts a stopped container again with its data (after a restart of the machine, say); only `down` removes data, so an empty database is `down`, then `up`.
 
 ```sh
-tools/localpg/localpg.sh up dev            # start, or confirm, idp-cargo-pg16-dev on 127.0.0.1:25432
+tools/localpg/localpg.sh up dev            # start, or confirm, idp-cargo-pg16-dev on 127.0.0.1:25432; its data stays
 eval "$(tools/localpg/localpg.sh env dev)" # IDP_CARGO_MIGRATOR_DSN and IDP_CARGO_POSTGRES_DSN, as CI sets them
 go run ./cmd/cargo-migrate -manifest migrations/manifest/contexts.txt -apply
 tools/localpg/localpg.sh grants dev        # the application role and the grants of the CI workflow

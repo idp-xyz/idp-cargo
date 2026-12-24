@@ -16,7 +16,8 @@
 # and migrations never reach another program's server.
 #
 # Usage: tools/localpg/localpg.sh up|env|grants|down <dev|dev2|dev3|upgrade|empty|demo|trial>
-#   up      start the container (postgres:16.15) unless it runs already, and wait until it accepts connections
+#   up      start the container (postgres:16.15) unless it runs already, and wait until it accepts connections;
+#           a stopped one (the machine restarted) is started again with its data: for an empty database run down first
 #   env     print export lines for IDP_CARGO_MIGRATOR_DSN and IDP_CARGO_POSTGRES_DSN, as CI sets them
 #   grants  create the application role and apply the grants of the CI workflow (run after the migrations)
 #   down    remove the container and its data
@@ -62,9 +63,16 @@ case "$action" in
       echo "localpg: a container named $name exists without the $label label; refusing" >&2; exit 1
     fi
     if listening; then echo "localpg: 127.0.0.1:$port is held by another program; refusing" >&2; exit 1; fi
-    docker rm -f "$name" >/dev/null 2>&1 || true
-    docker run -d --name "$name" --label "$label=$role" -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=cargo_contract \
-      -p "127.0.0.1:$port:5432" "$image" >/dev/null
+    if ours; then
+      # Never remove it here: its data would be lost without anyone having asked for that.
+      if ! running; then docker start "$name" >/dev/null; echo "localpg: $name was stopped; started again with its data"; fi
+      if ! mapped; then
+        echo "localpg: $name does not serve 127.0.0.1:$port; to make it anew, without its data: $0 down $role, then up" >&2; exit 1
+      fi
+    else
+      docker run -d --name "$name" --label "$label=$role" -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=cargo_contract \
+        -p "127.0.0.1:$port:5432" "$image" >/dev/null
+    fi
     for _ in $(seq 1 60); do
       if docker exec "$name" pg_isready -U postgres -d cargo_contract -h 127.0.0.1 >/dev/null 2>&1; then
         echo "localpg: $name runs on 127.0.0.1:$port"; exit 0
@@ -90,7 +98,8 @@ case "$action" in
   down)
     if ! docker inspect "$name" >/dev/null 2>&1; then echo "localpg: no $name"; exit 0; fi
     ours || { echo "localpg: $name lacks the $label label; refusing" >&2; exit 1; }
-    docker rm -f "$name" >/dev/null
+    # -v: the image keeps its data in an anonymous volume, which outlives the container unless it goes with it.
+    docker rm -f -v "$name" >/dev/null
     echo "localpg: $name removed" ;;
   *) echo "usage: $0 up|env|grants|down <dev|dev2|dev3|upgrade|empty|demo|trial>" >&2; exit 2 ;;
 esac
