@@ -1459,7 +1459,7 @@ test('a HAWB: drafted on AM-1, approved by another person, its orders locked, re
   await submitFresh(d1);
   await closeDialog(d1);
   // ORG releases the reservation itself when the failure is recorded: nothing left to release
-  await expect(d1.getByRole('status').filter({ hasText: '出境额度已随之释放' })).toBeVisible();
+  await expect(d1.getByRole('status').filter({ hasText: '已随之释放' })).toBeVisible();
   await expect(d1.getByRole('button', { name: '释放预留' })).toHaveCount(0);
   // a conflict: doc-2's page holds D-H1 from before the cancellation doc-1 starts
   await d2.goto('/documents/D-H1');

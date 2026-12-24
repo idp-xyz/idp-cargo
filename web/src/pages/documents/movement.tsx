@@ -37,14 +37,16 @@ export function useConsolidationDocuments(consolidationId?: string) {
 }
 
 /** A house's document on the movement's page: its link, or a draft when the facts are final. */
-export function HouseDocumentCell({ consolidationId, shipmentId, movementId, sea, final }: { consolidationId?: string; shipmentId: string; movementId: string; sea: boolean; final: boolean }) {
+export function HouseDocumentCell({ consolidationId, shipmentId, movementId, sea, state }: { consolidationId?: string; shipmentId: string; movementId: string; sea: boolean; state?: string }) {
+  const final = state === 'FINAL';
   const allowed = useCan();
   const docs = useConsolidationDocuments(consolidationId);
   const [drafting, setDrafting] = useState(false);
   const doc = (docs.data ?? []).find((r) => r.shipment_id === shipmentId && isSeaKind(r.kind) === sea);
   if (doc) return <Link to="/documents/$id" params={{ id: doc.document_id ?? '' }} className="text-idpxyz-accent underline">{d.actions.openDocument(doc.number ?? '')}</Link>;
   if (!allowed('doc:DraftTransportDocument') || docs.isPending) return null;
-  if (!final) return <span className="text-[13px] text-idpxyz-textMuted">{d.notes.finalFirst}</span>; // why there is no draft yet (V2.186's review, M4)
+  // why there is no draft yet, on a movement still open (V2.186's review, M4; a cancelled one is never finalized: its recheck, N1)
+  if (!final) return state === 'OPEN' ? <span className="text-[13px] text-idpxyz-textMuted">{d.notes.finalFirst}</span> : null;
   return (
     <>
       <Button variant="outline" className="text-[13px]" onClick={() => setDrafting(true)}>{sea ? d.actions.draftHBL : d.actions.draftHAWB}</Button>
@@ -54,7 +56,8 @@ export function HouseDocumentCell({ consolidationId, shipmentId, movementId, sea
 }
 
 /** An air movement's MAWB: its link, or a draft when the facts are final. */
-export function MasterDocumentAction({ consolidationId, movementId, final }: { consolidationId?: string; movementId: string; final: boolean }) {
+export function MasterDocumentAction({ consolidationId, movementId, state }: { consolidationId?: string; movementId: string; state?: string }) {
+  const final = state === 'FINAL';
   const allowed = useCan();
   const docs = useConsolidationDocuments(consolidationId);
   const [drafting, setDrafting] = useState(false);
@@ -62,7 +65,7 @@ export function MasterDocumentAction({ consolidationId, movementId, final }: { c
   const doc = (docs.data ?? []).find((r) => r.kind === 'MAWB' && r.movement_id === movementId);
   if (doc) return <Link to="/documents/$id" params={{ id: doc.document_id ?? '' }} className="min-h-11 px-4 inline-flex items-center text-[15px] text-idpxyz-accent underline">{d.actions.openDocument(doc.number ?? '')}</Link>;
   if (!allowed('doc:DraftTransportDocument') || docs.isPending) return null;
-  if (!final) return <span className="min-h-11 px-4 inline-flex items-center text-[13px] text-idpxyz-textMuted">{d.notes.finalFirstMaster}</span>;
+  if (!final) return state === 'OPEN' ? <span className="min-h-11 px-4 inline-flex items-center text-[13px] text-idpxyz-textMuted">{d.notes.finalFirstMaster}</span> : null;
   return (
     <>
       <Button variant="outline" className="min-h-11 px-4 text-[15px]" onClick={() => setDrafting(true)}>{d.actions.draftMAWB}</Button>
@@ -87,7 +90,8 @@ type CarrierDialog = null | 'record' | 'verify' | 'cancel';
 
 /** An ocean movement's carrier master bill: recorded with its scan, verified by someone other than its recorder,
  * cancelled (never amended). Each dialog is mounted per opening, with its own empty form and file (V2.186's review, M1). */
-export function CarrierDocumentSection({ movementId, final }: { movementId: string; final: boolean }) {
+export function CarrierDocumentSection({ movementId, state }: { movementId: string; state?: string }) {
+  const final = state === 'FINAL';
   const enums = useEnums();
   const allowed = useCan();
   const actor = useActor();
@@ -99,8 +103,8 @@ export function CarrierDocumentSection({ movementId, final }: { movementId: stri
   const done = () => { void qc.invalidateQueries({ queryKey: ['carrier-document', movementId] }); };
   const x = q.data?.data;
   const issued = x?.state === 'ISSUED';
-  // a cancelled carrier document is recorded again (DOC: never amended)
-  const recordable = none || x?.state === 'CANCELLED';
+  // none in force: the movement's read skips a cancelled document, which is recorded again (DOC: never amended)
+  const recordable = none;
   const big = 'min-h-11 px-4 text-[15px]';
   const actions = (
     <>
@@ -113,7 +117,7 @@ export function CarrierDocumentSection({ movementId, final }: { movementId: stri
   const close = () => setDialog(null);
   return (
     <Section title={c.title} actions={actions}>
-      {recordable && !final && allowed('doc:RecordCarrierDocument') && <p className="text-[13px] text-idpxyz-textMuted">{d.notes.finalFirst}</p>}
+      {recordable && state === 'OPEN' && allowed('doc:RecordCarrierDocument') && <p className="text-[13px] text-idpxyz-textMuted">{d.notes.finalFirst}</p>}
       {q.isPending ? <LoadingState title={zhCN.states.loading} /> : none ? <p className="text-idpxyz-textMuted">{c.none}</p> : q.isError ? <ProblemView error={q.error} onRetry={() => void q.refetch()} /> : x && (
         <Facts rows={[
           [c.facts.number, x.number ?? ''],

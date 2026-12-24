@@ -273,7 +273,7 @@ export function OceanMovementPage() {
                 { id: 'plan', header: s.hCols.plan, accessorFn: (h) => h.plan_version, cell: (c) => `${zhCN.airMovements.versionN(c.row.original.plan_version)}${c.row.original.window_drift ? ` · ${zhCN.airMovements.hCols.drift}` : ''}` },
                 // V2.186: the house's HBL or house sea waybill, linked, or drafted once the facts are final
                 { id: 'document', header: zhCN.menu.items.documents, enableSorting: false, accessorFn: () => '',
-                  cell: (c) => <HouseDocumentCell consolidationId={x.consolidation_id} shipmentId={c.row.original.shipment_id} movementId={id} sea final={x.state === 'FINAL'} /> },
+                  cell: (c) => <HouseDocumentCell consolidationId={x.consolidation_id} shipmentId={c.row.original.shipment_id} movementId={id} sea state={x.state} /> },
                 {
                   id: 'actions', header: s.hCols.actions, enableSorting: false, accessorFn: () => '',
                   cell: (c) => (
@@ -286,7 +286,7 @@ export function OceanMovementPage() {
                 },
               ]} />
           </Section>
-          <CarrierDocumentSection movementId={id} final={x.state === 'FINAL'} />
+          <CarrierDocumentSection movementId={id} state={x.state} />
         </>
       ),
     },

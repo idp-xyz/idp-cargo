@@ -17,8 +17,8 @@ import { saveBase64 } from '../../components/Pdf';
 
 // 发送 (验收标准_阶段11_界面.md 十七 11): one copy of one version to one party. Each contact's decision is shown by keys and
 // ids only; a recipient abroad needs its contacts' transfer reserved with ORG before the copy (which carries the
-// contacts, read with the person's own rights) is downloaded, here and nowhere else; then the outcome; a failed one
-// releases its reservation.
+// contacts, read with the person's own rights) is downloaded, here and nowhere else; then the outcome. ORG releases a
+// failed dispatch's reservation itself when FAILED is recorded.
 
 /** A dialog's key, so that each opens fresh (as movements/air's dialogKey; imported from there it would make a cycle). */
 const dialogKey = (x: unknown): string => (x === null ? '' : typeof x === 'string' ? x : JSON.stringify(x));
@@ -83,7 +83,10 @@ export function DispatchPage() {
   if (q.isError) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>;
   const x = q.data.data;
   const reserved = reservedOf(x.cross_border_keys, register.data?.data.dispatch_keys);
-  const steps = dispatchSteps(x, reserved);
+  // while ORG's register is read, or when the read failed, nothing that turns on the reservation is offered (V2.186's
+  // recheck, N2): not a reservation that may be held, not a FAILED for a dispatch that may have gone abroad
+  const known = (x.cross_border_keys ?? []).length === 0 || register.isSuccess;
+  const steps = known ? dispatchSteps(x, reserved) : { reserve: false, copy: false, outcome: false, outcomes: [] as string[], release: false };
   const abroad = (x.cross_border_keys ?? []).length;
   const big = 'min-h-11 px-4 text-[15px]';
   const action = (label: string, perm: string, dlg: DispatchDialog, show: boolean) =>
@@ -113,7 +116,8 @@ export function DispatchPage() {
             [p.facts.template, x.template ?? ''],
             ...(x.contacts_purged_at && !x.contacts_purged_at.startsWith('0001') ? [[p.facts.purged, <DateTime key="pu" at={x.contacts_purged_at} />] as [string, React.ReactNode]] : []),
           ]} />
-          {abroad > 0 && <p role="status" className="text-[14px]">{reserved ? p.reserved(abroad) : x.state === 'FAILED' ? p.releasedOnFailure : p.crossBorder(abroad)}</p>}
+          {abroad > 0 && register.isError && <ProblemView error={register.error} onRetry={() => void register.refetch()} />}
+          {abroad > 0 && known && <p role="status" className="text-[14px]">{reserved ? p.reserved(abroad) : x.state === 'FAILED' ? p.releasedOnFailure : p.crossBorder(abroad)}</p>}
           {steps.copy && <p className="text-[13px] text-idpxyz-textMuted">{p.notes.copy}</p>}
           {copyError ? <ProblemView error={copyError} /> : null}
         </Section>

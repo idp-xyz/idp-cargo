@@ -23,8 +23,9 @@ import (
 // The API client sends the copy (T6): it prepares the dispatch, reserves the dispatch's cross-border contact keys in
 // ORG (ReserveContactTransfers, keys from GetDispatch), fetches the copy (GetDispatchCopy), sends it, and records the
 // outcome. DOC records SENT or UNKNOWN only when ORG holds the reservation, and hands out a copy carrying contacts
-// abroad only while ORG holds them; after FAILED the client releases them. Until ORG consumes DOC's events, the client
-// must not release the reservation of a dispatch recorded SENT or UNKNOWN: ORG cannot tell.
+// abroad only while ORG holds them. Recording FAILED releases them: ORG does it as it records the outcome (V2.186's
+// review, M3; ReleaseContactTransfers is for a reservation still held). The client must never release the reservation
+// of a dispatch recorded SENT or UNKNOWN.
 
 // TemplateAWB is the air waybill layout of V0.2, for the HAWB and the MAWB; TemplateHBL is the layout of the house
 // bill of lading and the house sea waybill.

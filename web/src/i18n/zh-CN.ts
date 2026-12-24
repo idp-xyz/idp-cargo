@@ -952,7 +952,7 @@ export const zhCN = {
     sources: { ORG: '交易方资料', ORDER: '订单' } as Record<string, string>,
     crossBorder: (n: number) => `${n} 个联系人要出境，下载副本前要先预留额度。`,
     reserved: (n: number) => `${n} 个出境的联系人已预留。`,
-    releasedOnFailure: '发送失败，出境额度已随之释放。',
+    releasedOnFailure: '发送失败；如有出境预留，已随之释放。',
     actions: { reserve: '预留出境额度', copy: '下载副本', outcome: '记结果', release: '释放预留' },
     notes: {
       reserve: '向组织登记这次发送要出境的联系人；今年的额度用完或登记停止时不能发。',
