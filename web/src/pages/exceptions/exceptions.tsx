@@ -220,7 +220,8 @@ export function CasePage() {
             [x.cols.status, `${enums.name('evt.case.status', k.status)}${pastDue(k, serverNow()) ? ` · ${x.overdueTag}` : ''}`],
             [x.facts.subject, subject ? <Link key="s" to={subject.to} params={subject.params} className="text-idpxyz-accent underline">{`${enums.name('evt.subject', k.subject_kind)} ${k.subject_id}`}</Link> : <Unset />],
             [x.facts.consolidation, k.consolidation_id ? <Link key="c" to="/consolidations/$id" params={{ id: k.consolidation_id }} className="text-idpxyz-accent underline">{k.consolidation_id}</Link> : <Unset />],
-            [x.facts.shipments, (k.shipments ?? []).join(zhCN.sep) || <Unset />],
+            [x.facts.shipments, (k.shipments ?? []).length > 0
+              ? <span key="sh" className="flex flex-wrap gap-x-3">{(k.shipments ?? []).map((sh) => <Link key={sh} to="/shipments/$id" params={{ id: sh }} className="text-idpxyz-accent underline">{sh}</Link>)}</span> : <Unset />],
             [x.facts.why, <Why key="y" kase={k} />],
             [x.facts.where, k.where ? <GoTo key="w" where={k.where} /> : <Unset />],
             [x.facts.holder, k.assignee || x.nobody],

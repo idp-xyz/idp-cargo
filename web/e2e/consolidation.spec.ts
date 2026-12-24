@@ -1682,3 +1682,241 @@ test('tracking: SH-1’s timeline, its operations’ facts and the carrier’s; 
   await expect(d1.getByRole('button', { name: '录入' })).toHaveCount(0);
   console.log('walk: SH-1’s timeline (received from PHY), DESTINATION_RELEASED recorded, the same mail refused at another place, corrected, retracted; ARRIVAL_NOTIFIED from two sources in conflict; SH-1 inherits C-1’s consolidation milestones; C-1’s timeline; the carrier reports of AM-1 and OM-1; the documents desk reads only');
 });
+
+// --- V2.188 (验收标准_阶段11_界面.md 十九 11): exception cases ---
+
+/** The page read again until what the worker does in its own time (a case opened, resolved) shows. */
+async function readUntil(page: Page, shown: () => ReturnType<Page['locator']>, what: string) {
+  await expect(async () => {
+    await page.reload();
+    await expect(shown()).toBeVisible({ timeout: 3_000 });
+  }, what).toPass({ timeout: 120_000, intervals: [1_000, 3_000, 5_000] });
+}
+
+test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with a reason, cancelled; BK-2 moved past SH-3’s window, the customer’s answer resolves its case; 2 cartons offloaded; the documents desk reads only', async ({ browser }) => {
+  test.setTimeout(480_000);
+  const o1 = await as(browser, 'ops-1', 'ops');
+  const o2 = await as(browser, 'ops-2', 'ops');
+  await o1.getByLabel('当前法人').selectOption('LE-SH');
+  const cases = (page: Page) => page.getByRole('table', { name: '异常台' });
+  const rowOf = (page: Page, ...texts: string[]) => texts.reduce((r, hasText) => r.filter({ hasText }), cases(page).getByRole('row')).first();
+
+  // the conflict the tracking walk left on SH-1: from the to-dos to the case's page, from there to its matter
+  await o1.goto('/exceptions');
+  await readUntil(o1, () => rowOf(o1, '证据冲突', 'SH-1'), 'the conflict’s case');
+  await expect(rowOf(o1, '证据冲突', 'SH-1')).toContainText('没人接手');
+  await expect(rowOf(o1, '证据冲突', 'SH-1')).toContainText('证据相互矛盾'); // in Chinese, EVT's words folded
+  await axe(o1, 'exceptions desk');
+  await o1.goto('/?role=ops&module=EVT');
+  await o1.getByRole('table', { name: '我的待办' }).getByRole('row').filter({ hasText: 'SH-1' }).filter({ hasText: '证据' }).getByRole('button', { name: /^去处理/ }).first().click();
+  await expect(o1).toHaveURL(/\/exception-cases\/EC-/);
+  const conflict = o1.url();
+  await expect(o1.getByRole('heading', { level: 1 })).toContainText('EC-');
+  await axe(o1, 'exception case');
+  await o1.getByRole('button', { name: /^去处理/ }).click();
+  await expect(o1).toHaveURL(/\/milestones\/shipment\/SH-1/);
+
+  // taken by ops-1 (no reason asked), noted; a note at a stale revision told and re-read; assigned to ops-2 with a reason
+  await o1.goto(conflict);
+  await o1.getByRole('button', { name: '接手', exact: true }).click();
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await expect(o1.getByRole('button', { name: '接手', exact: true })).toHaveCount(0); // held already
+  await o2.goto(conflict);
+  await o2.getByRole('button', { name: '备注', exact: true }).click();
+  await field(o2, '备注').fill('代理说以邮件的时间为准');
+  await o1.getByRole('button', { name: '备注', exact: true }).click();
+  await field(o1, '备注').fill('已经问了目的港代理');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await submit(o2, false);
+  await expect(dialog(o2).getByRole('alert')).toContainText('被改过');
+  await dialog(o2).getByRole('button', { name: '重新读取' }).click();
+  await expect(dialog(o2)).toContainText('已重新读取');
+  await expect(field(o2, '备注')).toHaveValue('代理说以邮件的时间为准');
+  await submitFresh(o2);
+  await closeDialog(o2);
+  await o1.reload();
+  await o1.getByRole('button', { name: '转交', exact: true }).click();
+  await field(o1, '转交给（用户编号）').fill('ops-1');
+  await field(o1, '原因').fill('换班，请接着跟');
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('现在就由这个人处理'); // to another than the holder
+  await field(o1, '转交给（用户编号）').fill('ops-2');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  // ops-2 finds it under 只看我的; ops-1 takes it back only with a reason
+  await o2.goto('/exceptions?mine=1');
+  await expect(rowOf(o2, '证据冲突', 'SH-1')).toContainText('处理中');
+  await o1.reload();
+  await o1.getByRole('button', { name: '接手', exact: true }).click();
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('原因');
+  await field(o1, '原因').fill('代理刚回了我，我来处理');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  // the documents desk reads the case of operations, no button
+  const d1 = await as(browser, 'doc-1', 'docs');
+  await d1.goto(conflict);
+  await expect(d1.getByRole('table', { name: '经过' })).toContainText('换班，请接着跟');
+  for (const name of ['接手', '转交', '备注', '取消']) await expect(d1.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await axe(d1, 'exception case (documents)');
+  // cancelled as raised in error, with a reason; closed: nothing more may be done, and it leaves the open list
+  await o1.getByRole('button', { name: '取消', exact: true }).click();
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('原因');
+  await field(o1, '原因').fill('两份通知说的是同一件事，不是冲突');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await expect(o1.getByRole('table', { name: '经过' })).toContainText('两份通知说的是同一件事');
+  for (const name of ['接手', '转交', '备注', '取消']) await expect(o1.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await o1.goto('/exceptions?shipment=SH-1');
+  await expect(o1.getByRole('heading', { name: '异常台' })).toBeVisible();
+  await expect(cases(o1).getByRole('row').filter({ hasText: '证据冲突' })).toHaveCount(0);
+  await o1.getByLabel('状态', { exact: true }).selectOption('ALL');
+  await expect(rowOf(o1, '证据冲突', 'SH-1')).toContainText('已取消');
+
+  // SH-3 on C-2, its booking BK-2 confirmed within the customer's window (day 3 to 6), then moved to day 8
+  await o1.goto('/orders/O-1?tab=lines');
+  await o1.getByRole('tab', { name: '货物行' }).click();
+  await o1.getByRole('button', { name: '加货物行' }).click();
+  await field(o1, '货物描述').fill('急件');
+  await field(o1, '件数').fill('2');
+  await field(o1, '毛重（公斤）').fill('100');
+  await field(o1, '原因').fill('客户又追加两件');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await o1.goto('/orders/O-1?tab=fulfilment');
+  await o1.getByRole('button', { name: '分配', exact: true }).click();
+  await field(o1, '货物行').selectOption('3');
+  await field(o1, '分配号').fill('O-1-3');
+  await field(o1, '件数').fill('2');
+  await field(o1, '毛重（公斤）').fill('100');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await o1.getByRole('table', { name: '履约分配' }).getByRole('row').filter({ hasText: 'O-1-3' }).getByRole('button', { name: '预留给货票' }).click();
+  await field(o1, '货票号').fill('SH-3');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await o1.getByRole('table', { name: '货票预留' }).getByRole('row').filter({ hasText: 'SH-3' }).getByRole('button', { name: '建货票' }).click();
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.goto('/shipments/SH-3');
+  await o1.getByRole('button', { name: '改计划' }).click();
+  await field(o1, '运输方式').selectOption('AIR');
+  await field(o1, '装箱方式').selectOption('LOOSE');
+  await field(o1, '起运地').fill('CNPVG');
+  await field(o1, '目的地').fill('DEFRA');
+  await field(o1, '出发窗口从').fill(`${day(3)}T08:00`);
+  await field(o1, '出发窗口到').fill(`${day(6)}T08:00`);
+  await field(o1, '原因').fill('按客户要求的出发时间');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await o1.getByRole('button', { name: '确认计划' }).click();
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await o1.goto('/consolidations/C-2?tab=houses');
+  await o1.getByRole('button', { name: '挂分单' }).click();
+  await field(o1, '货票').selectOption('SH-3');
+  await submit(o1, false);
+  await expect(o1.getByRole('status').filter({ hasText: '已完成：每一步都做了' })).toBeVisible();
+  await o1.goto('/consolidations/C-2?tab=bookings');
+  await o1.getByRole('button', { name: '新建订舱' }).click();
+  await field(o1, '订舱号').fill('BK-2');
+  await field(o1, '承运人').selectOption('P-MU');
+  await field(o1, '起飞机场').fill('PVG');
+  await field(o1, '到达机场').fill('FRA');
+  await field(o1, '航班').fill('MU219');
+  await field(o1, '出发日期').fill(day(4));
+  await field(o1, '件数').fill('2');
+  await field(o1, '毛重（公斤）').fill('100');
+  await submit(o1, false);
+  await expect(o1.getByRole('heading', { name: 'BK-2' })).toBeVisible();
+  await o1.getByRole('button', { name: '记已发送' }).click();
+  await attachMail(o1, 'request-BK-2');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await o1.getByRole('button', { name: '承运人确认' }).click();
+  await attachMail(o1, 'confirmation-BK-2');
+  await field(o1, '编号').fill('781-12345686');
+  await field(o1, '开航时间').fill(`${day(4)}T10:00`);
+  await submitFresh(o1);
+  await closeDialog(o1);
+  // its air movement with SH-3 on it: the change below then links the house to the booking (one on no movement is linked by
+  // hand, V2.189)
+  await o1.goto('/air-movements');
+  await o1.getByRole('button', { name: '开空运作业' }).click();
+  await field(o1, '作业编号').fill('AM-2');
+  await field(o1, '集拼').selectOption('C-2');
+  await field(o1, '订舱').selectOption('BK-2');
+  await submit(o1, false);
+  await expect(o1.getByRole('heading', { name: 'AM-2' })).toBeVisible();
+  await o1.getByRole('tab', { name: '分单' }).click();
+  await o1.getByRole('button', { name: '挂分单号' }).click();
+  await field(o1, '货票').selectOption('SH-3');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await o1.goto('/bookings/BK-2');
+  await o1.getByRole('button', { name: '承运人变更' }).click();
+  await field(o1, '变更的原因').selectOption('SCHEDULE_CHANGE');
+  await attachMail(o1, 'change-BK-2');
+  await field(o1, '承运人说的原因').fill('航班取消，改到四天后');
+  await field(o1, '航班').fill('MU223');
+  await field(o1, '开航时间').fill(`${day(8)}T10:00`);
+  await submit(o1, false);
+  await expect(o1.getByRole('region', { name: /一步操作：跟订舱变更/ }).getByRole('status')).toContainText('已完成：每一步都做了');
+
+  // the workbench's audit tab: the date awaiting the customer, the case the worker opens (HIGH: outside the window)
+  await o1.goto('/consolidations/C-2?tab=audit');
+  const dates = () => o1.getByRole('table', { name: '出发超出客户同意窗口的货票' });
+  await expect(dates().getByRole('row').filter({ hasText: 'SH-3' })).toContainText('BK-2');
+  await readUntil(o1, () => o1.getByRole('table', { name: '异常案' }).getByRole('row').filter({ hasText: '改期或改配' }).filter({ hasText: '高' }), 'the capacity change’s case');
+  await axe(o1, 'consolidation audit tab');
+  const change = o1.getByRole('table', { name: '异常案' }).getByRole('row').filter({ hasText: '改期或改配' }).getByRole('link', { name: /^EC-/ });
+  const changeId = (await change.textContent()) ?? '';
+  // the answer: its evidence first, then accepted; the row leaves the list, the platform resolves the case by itself
+  await dates().getByRole('row').filter({ hasText: 'SH-3' }).getByRole('button', { name: '记客户答复' }).click();
+  await axe(o1, 'date answer');
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('证据');
+  await field(o1, '证据（邮件或电话记录编号）').fill('客户邮件 12-24 同意新日期');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await expect(dates().getByRole('row').filter({ hasText: 'SH-3' })).toHaveCount(0);
+  await o1.goto(`/exception-cases/${changeId}`);
+  await readUntil(o1, () => o1.getByRole('table', { name: '经过' }).getByRole('row').filter({ hasText: '解决' }), 'the capacity change’s case resolved');
+
+  // the airline leaves 2 of SH-1's cartons behind: recorded on X-B1, taken by FUL; the desk lists them, a HIGH case
+  const wh = await as(browser, 'wh-1', 'warehouse');
+  await wh.goto('/load-executions/X-B1?tab=carrier');
+  await wh.getByRole('tab', { name: '承运人的证据' }).click();
+  for (const [fact, shipment, pieces, ref] of [['DEPARTED', '', '8', 'FSU-DEP-1'], ['OFFLOADED', 'SH-1', '2', 'FSU-OFLD-1']] as const) {
+    await wh.getByRole('button', { name: '记承运人的证据' }).click();
+    await field(wh, '承运人的事实').selectOption(fact);
+    if (shipment) await field(wh, '货票').selectOption(shipment);
+    await field(wh, '件数').fill(pieces);
+    await field(wh, '航班或航次').fill('MU5101/02DEC');
+    await field(wh, '证据编号').fill(ref);
+    await submitFresh(wh);
+    await closeDialog(wh);
+  }
+  await o1.goto('/air-movements/AM-1?tab=houses');
+  await o1.getByRole('table', { name: '分单' }).getByRole('row').filter({ hasText: 'SH-1' }).getByRole('button', { name: '取装载证据' }).click();
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await o1.goto('/exceptions');
+  const offloaded = () => o1.getByRole('table', { name: '被拉下还没走的件' }).getByRole('row').filter({ hasText: 'SH-1' });
+  await readUntil(o1, offloaded, 'the pieces offloaded');
+  await expect(offloaded()).toContainText('MU5101/02DEC 走 4 件、拉下 2 件');
+  await readUntil(o1, () => rowOf(o1, '甩货或短装', 'C-1'), 'the offload’s case');
+  await o1.getByLabel('严重程度', { exact: true }).selectOption('HIGH');
+  await expect(rowOf(o1, '甩货或短装', 'C-1')).toContainText('高');
+  await axe(o1, 'exceptions desk with offloaded pieces');
+  // the consolidation's open differences: the carrier's offload in Chinese, linked to its load execution
+  await o1.goto('/consolidations/C-1?tab=audit');
+  const difference = o1.getByRole('table', { name: '未结的差异' }).getByRole('row').filter({ hasText: 'X-B1' });
+  await expect(difference).toContainText('承运人拉下');
+  await difference.getByRole('link', { name: 'X-B1' }).click();
+  await expect(o1.getByRole('table', { name: '差异' }).getByRole('row').filter({ hasText: '承运人拉下' })).toBeVisible();
+  console.log('walk: the conflict on SH-1 opened from the to-dos, taken by ops-1, noted by two (a stale note told, re-read), assigned to ops-2, taken back with a reason, cancelled with one; the documents desk read it only; BK-2 moved to day 8 past SH-3’s window: a HIGH capacity change on C-2, the customer’s acceptance recorded, the case resolved by the platform; 2 of SH-1’s cartons offloaded: listed, a HIGH case on C-1');
+});

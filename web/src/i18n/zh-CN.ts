@@ -1058,7 +1058,7 @@ export const zhCN = {
     dateNotes: '记客户对新出发日期的答复：同意就把客户同意的窗口放宽到这个日期；不同意就改订别的舱位。客户要改成别的窗口，到货票页“改计划”。',
     dateFields: { answer: '客户的答复', evidence: '证据（邮件或电话记录编号）' },
     answers: { ACCEPTED: '同意', REFUSED: '不同意' } as Record<string, string>,
-    offloaded: { title: '被拉下还没走的件', shipment: '货票', consolidation: '集拼', offloaded: '被拉下', departed: '已走', planned: '计划', flights: '航班', flight: (transport: string, departed: number, offloaded: number) => `${transport} 走 ${departed} 件、拉下 ${offloaded} 件`, later: '一步改配在 V2.189；现在先在订舱和装载页上一步一步改。' },
+    offloaded: { title: '被拉下还没走的件', shipment: '货票', consolidation: '集拼', offloaded: '被拉下', departed: '已走', planned: '计划', flights: '航班', flight: (transport: string, departed: number, offloaded: number) => `${transport} 走 ${departed} 件、拉下 ${offloaded} 件`, later: '一步改配在 V2.189；现在先在订舱和装载页上一步一步改。仓库记了起飞或拉下之后，先在空运作业的分单上“取装载证据”，这里才有。' },
   },
   operations: {
     title: (kind: string, id: string) => `一步操作：${kind}（${id}）`,
