@@ -79,9 +79,12 @@ const hblSeries = createRoute({ getParentRoute: () => shell, path: '/hbl-series'
 const containerVisits = createRoute({ getParentRoute: () => shell, path: '/container-visits', component: lazyRouteComponent(mv.containers, 'ContainerVisitsPage') });
 const containerVisit = createRoute({ getParentRoute: () => shell, path: '/container-visits/$id', component: lazyRouteComponent(mv.containers, 'ContainerVisitPage') });
 // V2.184: receiving
-const wh = { receiving: () => import('./pages/warehouse/receiving') };
+const wh = { receiving: () => import('./pages/warehouse/receiving'), loading: () => import('./pages/warehouse/loading') };
 const receiving = createRoute({ getParentRoute: () => shell, path: '/receiving', component: lazyRouteComponent(wh.receiving, 'ReceivingPage') });
 const cargoLot = createRoute({ getParentRoute: () => shell, path: '/cargo-lots/$id', component: lazyRouteComponent(wh.receiving, 'CargoLotPage') });
+// V2.185: loading
+const loading = createRoute({ getParentRoute: () => shell, path: '/loading', component: lazyRouteComponent(wh.loading, 'LoadingPage') });
+const loadExecution = createRoute({ getParentRoute: () => shell, path: '/load-executions/$id', component: lazyRouteComponent(wh.loading, 'LoadExecutionPage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -99,7 +102,7 @@ export function stringifySearch(o: Record<string, unknown>): string {
 export const router = createRouter({
   routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
-    receiving, cargoLot])]),
+    receiving, cargoLot, loading, loadExecution])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

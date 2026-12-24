@@ -9,11 +9,12 @@ import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
-import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
+import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
+import { serverNow } from '../../api/clock';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { Coded, DateTime, Unset } from '../../components/Values';
-import { EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, newId, useEntityFilter, usePaged } from '../../components/Lists';
+import { EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, localInstant, localValue, newId, useEntityFilter, usePaged } from '../../components/Lists';
 import type { OceanMovement } from './sea';
 
 // 箱 (验收标准_阶段11_界面.md 十四 9; F5): the container visits of the tenant, one visit's container, seals, VGM and
@@ -181,7 +182,7 @@ export function AssignContainerDialog({ movement, onClose, onDone }: { movement:
 
 // --- one visit ---
 
-type VisitDialog = null | 'release' | 'roll' | 'conflict';
+type VisitDialog = null | 'release' | 'roll' | 'conflict' | 'seal' | 'stuffed' | 'vgm' | 'vgmResponse' | 'event';
 
 export function ContainerVisitPage() {
   const { id = '' } = useParams({ strict: false }) as { id?: string };
@@ -272,6 +273,12 @@ export function ContainerVisitPage() {
           action(k.actions.release, 'sea:ReleaseContainer', 'release', v.status === 'ASSIGNED'),
           action(k.actions.roll, 'sea:RollContainerToMovement', 'roll', ['STUFFED', 'VGM_SUBMITTED', 'GATED_IN'].includes(v.status)),
           action(k.actions.conflict, 'sea:AcceptCarrierLoadingConflict', 'conflict', !released),
+          // V2.185: the container's own steps (十六 8)
+          action(k.actions.seal, 'sea:RecordContainerSeal', 'seal', v.status === 'ASSIGNED' || v.status === 'STUFFED'),
+          action(k.actions.stuffed, 'sea:RecordStuffingDone', 'stuffed', v.status === 'ASSIGNED'),
+          action(k.actions.vgm, 'sea:AssertVgm', 'vgm', v.status === 'STUFFED' || v.status === 'VGM_SUBMITTED'),
+          action(k.actions.vgmResponse, 'sea:RecordVgmResponse', 'vgmResponse', v.vgm_assertions.length > 0 && !v.vgm_assertions[0]?.response),
+          action(k.actions.event, 'sea:RecordContainerEvent', 'event', !released),
         ]}
         tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : tabs[0]?.id}
         onTab={(t) => void navigate({ to: '/container-visits/$id', params: { id }, search: { tab: t } as Record<string, unknown>, replace: true })} />
@@ -287,6 +294,9 @@ export function ContainerVisitPage() {
           <ReasonField value={reason} onChange={setReason} />
         </CommandDialog>
       )}
+      {(dialog === 'seal' || dialog === 'stuffed' || dialog === 'vgm' || dialog === 'vgmResponse' || dialog === 'event') && (
+        <VisitSteps key={dialog} visit={v} revision={visit.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
+      )}
       {dialog === 'conflict' && (
         <CommandDialog {...common} title={k.actions.conflict} description={k.notes.conflict} path={`/v1/container-visits/${enc(id)}/accept-carrier-conflict`}
           body={() => reasonProblem(reason) ?? { reason: reason.trim() }}>
@@ -295,4 +305,99 @@ export function ContainerVisitPage() {
       )}
     </>
   );
+}
+
+/** A seal applied: its number, the party that applied it, when, and the source of the record. */
+export function sealBody(f: { number: string; party: string; at: string; source: string }): Record<string, unknown> | string {
+  const m = missing([[k.cols.seal, f.number], [k.steps.source, f.source]]);
+  if (m) return m;
+  const at = localInstant(f.at);
+  if (!at) return k.steps.timeWrong;
+  return { number: f.number.trim().toUpperCase(), party: f.party, applied_at: at, source: f.source.trim() };
+}
+
+/** A VGM asserted: the mass in kilograms, the method, the responsible party at its revision, when it was determined, the
+ * signatory, a late reason when after the cut-off. */
+export function vgmBody(f: { kg: string; method: string; party: string; at: string; signatory: string; late: string }, revisionOf: (party: string) => number | undefined): Record<string, unknown> | string {
+  if (!/^\d{1,6}$/.test(f.kg.trim()) || Number(f.kg) < 1) return k.steps.kgWrong;
+  const m = missing([[k.steps.party, f.party], [k.steps.signatory, f.signatory]]);
+  if (m) return m;
+  const revision = revisionOf(f.party);
+  if (!revision) return k.steps.partyUnknown;
+  const at = localInstant(f.at);
+  if (!at) return k.steps.timeWrong;
+  return { mass: { unit: 'KGM', amount: Number(f.kg) }, method: f.method, responsible_party_id: f.party, responsible_party_revision: revision, determined_at: at,
+    signatory: f.signatory.trim(), ...(f.late.trim() ? { late_reason: f.late.trim() } : {}) };
+}
+
+/** A container event: its kind, where (a UN/LOCODE), when, its source and reference. */
+export function eventBody(f: { kind: string; location: string; at: string; source: string; reference: string }): Record<string, unknown> | string {
+  const m = missing([[k.evCols.kind, f.kind], [k.steps.source, f.source], [k.steps.reference, f.reference]]);
+  if (m) return m;
+  if (!/^[A-Z]{2}[A-Z2-9]{3}$/.test(f.location.trim().toUpperCase())) return zhCN.receiving.fields.locationWrong;
+  const at = localInstant(f.at);
+  if (!at) return k.steps.timeWrong;
+  return { kind: f.kind, location: f.location.trim().toUpperCase(), happened_at: at, source: f.source.trim(), reference: f.reference.trim() };
+}
+
+function VisitSteps({ visit, revision, dialog, close, done }: { visit: Visit; revision: string | null; dialog: 'seal' | 'stuffed' | 'vgm' | 'vgmResponse' | 'event'; close: () => void; done: () => void }) {
+  const enums = useEnums();
+  const base = `/v1/container-visits/${enc(visit.visit_id)}`;
+  const now = localValue(serverNow());
+  const [seal, setSeal] = useState({ number: '', party: 'SHIPPER', at: now, source: '' });
+  const [diff, setDiff] = useState('');
+  const [vgm, setVgm] = useState({ kg: '', method: 'METHOD_1', party: '', at: now, signatory: '', late: '' });
+  const [resp, setResp] = useState({ response: 'ACCEPTED', source: '' });
+  const [ev, setEv] = useState({ kind: 'GATE_IN_TERMINAL', location: '', at: now, source: '', reference: '' });
+  const parties = useQuery({ queryKey: ['parties', 'ACTIVE', 'with-revision'], enabled: dialog === 'vgm', staleTime: 60_000,
+    queryFn: async ({ signal }) => (await getJSON<{ parties?: { party_id?: string; legal_name?: string; revision?: number }[] }>('/v1/parties?status=ACTIVE&limit=200', signal)).data.parties ?? [] });
+  const common = { open: true, onOpenChange: (o: boolean) => { if (!o) close(); }, revision, onDone: done, onReload: done };
+  switch (dialog) {
+    case 'seal':
+      return (
+        <CommandDialog {...common} title={k.actions.seal} description={k.notes.seal} path={`${base}/seals`} body={() => sealBody(seal)}>
+          <TextField label={k.cols.seal} value={seal.number} onChange={(v) => setSeal({ ...seal, number: v })} required maxLength={35} />
+          <SelectField label={k.sealCols.party} value={seal.party} onChange={(v) => setSeal({ ...seal, party: v })} options={enums.options('sea.seal.kind')} />
+          <DateTimeField label={k.sealCols.applied} value={seal.at} onChange={(v) => setSeal({ ...seal, at: v })} />
+          <TextField label={k.steps.source} hint={k.steps.sourceHint} value={seal.source} onChange={(v) => setSeal({ ...seal, source: v })} required maxLength={64} />
+        </CommandDialog>
+      );
+    case 'stuffed':
+      return (
+        <CommandDialog {...common} title={k.actions.stuffed} description={k.notes.stuffed} path={`${base}/stuffing-done`} body={() => ({ difference_reason: diff.trim() })}>
+          <TextField label={k.steps.difference} hint={k.steps.differenceHint} value={diff} onChange={setDiff} maxLength={500} />
+        </CommandDialog>
+      );
+    case 'vgm':
+      return (
+        <CommandDialog {...common} title={k.actions.vgm} description={k.notes.vgm} path={`${base}/vgm-assertions`}
+          body={() => vgmBody(vgm, (party) => parties.data?.find((p) => p.party_id === party)?.revision)}>
+          <TextField label={k.steps.kg} value={vgm.kg} onChange={(v) => setVgm({ ...vgm, kg: v })} required maxLength={6} />
+          <SelectField label={k.steps.method} value={vgm.method} onChange={(v) => setVgm({ ...vgm, method: v })} options={enums.options('sea.vgm.method')} />
+          <SelectField label={k.steps.party} value={vgm.party} onChange={(v) => setVgm({ ...vgm, party: v })} empty=""
+            options={(parties.data ?? []).map((p) => ({ value: p.party_id ?? '', label: zhCN.withNote(p.legal_name ?? '', p.party_id ?? '') }))} />
+          <DateTimeField label={k.steps.determined} value={vgm.at} onChange={(v) => setVgm({ ...vgm, at: v })} />
+          <TextField label={k.steps.signatory} hint={k.steps.signatoryHint} value={vgm.signatory} onChange={(v) => setVgm({ ...vgm, signatory: v })} required maxLength={128} />
+          <TextField label={k.steps.late} hint={k.steps.lateHint} value={vgm.late} onChange={(v) => setVgm({ ...vgm, late: v })} maxLength={500} />
+        </CommandDialog>
+      );
+    case 'vgmResponse':
+      return (
+        <CommandDialog {...common} title={k.actions.vgmResponse} description={k.notes.vgmResponse} path={`${base}/vgm-response`}
+          body={() => missing([[k.steps.source, resp.source]]) ?? { response: resp.response, source: resp.source.trim() }}>
+          <SelectField label={k.steps.response} value={resp.response} onChange={(v) => setResp({ ...resp, response: v })} options={enums.options('sea.vgm.response')} />
+          <TextField label={k.steps.source} hint={k.steps.sourceHint} value={resp.source} onChange={(v) => setResp({ ...resp, source: v })} required maxLength={64} />
+        </CommandDialog>
+      );
+    case 'event':
+      return (
+        <CommandDialog {...common} title={k.actions.event} description={k.notes.event} path={`${base}/events`} body={() => eventBody(ev)}>
+          <SelectField label={k.evCols.kind} value={ev.kind} onChange={(v) => setEv({ ...ev, kind: v })} options={enums.options('sea.container_event').filter((o) => o.value !== 'STUFFED' && o.value !== 'ROLLED')} />
+          <TextField label={k.evCols.location} hint={zhCN.receiving.fields.locationHint} value={ev.location} onChange={(v) => setEv({ ...ev, location: v })} required maxLength={5} />
+          <DateTimeField label={k.evCols.happened} value={ev.at} onChange={(v) => setEv({ ...ev, at: v })} />
+          <TextField label={k.steps.source} hint={k.steps.sourceHint} value={ev.source} onChange={(v) => setEv({ ...ev, source: v })} required maxLength={64} />
+          <TextField label={k.steps.reference} value={ev.reference} onChange={(v) => setEv({ ...ev, reference: v })} required maxLength={128} />
+        </CommandDialog>
+      );
+  }
 }

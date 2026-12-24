@@ -192,6 +192,9 @@ var commercial = []Enumeration{
 	{Field: "ful.execution.status", Values: []EnumValue{{"NOT_STARTED", "未出发", "Not started"}, {"PARTIALLY_DEPARTED", "部分出发", "Partly departed"},
 		{"DEPARTED", "已出发", "Departed"}, {"PARTIALLY_ARRIVED", "部分到达", "Partly arrived"}, {"ARRIVED", "已到达", "Arrived"}}},
 	// V2.185: loading (验收标准_阶段11_界面.md 十六 3)
+	{Field: "phy.unit.kind", Values: []EnumValue{{"CONTAINER", "箱", "Container"}, {"ULD", "集装器（板或箱）", "ULD"}}},
+	{Field: "phy.unit.status", Values: []EnumValue{{"PLANNED", "已计划", "Planned"}, {"IN_USE", "装货中", "In use"}, {"CLOSED", "已封装", "Closed"}, {"REMOVED", "已去掉", "Removed"}}},
+	{Field: "phy.deck", Values: []EnumValue{{"MAIN_DECK", "主舱", "Main deck"}, {"LOWER_DECK", "下舱", "Lower deck"}}},
 	{Field: "phy.execution.kind", Values: []EnumValue{{"TENDER", "交货", "Tender"}, {"STUFFING", "装箱", "Stuffing"}, {"BUILD_UP", "打板", "Build-up"}}},
 	{Field: "phy.execution.state", Values: []EnumValue{{"OPEN", "已开", "Open"}, {"LOADING", "装货中", "Loading"}, {"ON_HOLD", "暂停", "On hold"},
 		{"CLOSED", "已关闭", "Closed"}, {"REWORK", "返工中", "Rework"}, {"CANCELLED", "已取消", "Cancelled"}}},

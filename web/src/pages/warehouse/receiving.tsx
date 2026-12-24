@@ -54,7 +54,7 @@ export function evidenceBody(e: EvidenceForm): Record<string, unknown> | string 
   return { source: e.source, reference: e.reference.trim(), occurred_at: at };
 }
 
-function EvidenceFields({ value, onChange }: { value: EvidenceForm; onChange: (v: EvidenceForm) => void }) {
+export function EvidenceFields({ value, onChange }: { value: EvidenceForm; onChange: (v: EvidenceForm) => void }) {
   return (
     <>
       <SelectField label={w.evidence.source} value={value.source} onChange={(v) => onChange({ ...value, source: v })}
@@ -65,7 +65,7 @@ function EvidenceFields({ value, onChange }: { value: EvidenceForm; onChange: (v
   );
 }
 
-function ConditionFields({ value, onChange, label }: { value: string[]; onChange: (v: string[]) => void; label: string }) {
+export function ConditionFields({ value, onChange, label }: { value: string[]; onChange: (v: string[]) => void; label: string }) {
   const enums = useEnums();
   return (
     <fieldset className="flex flex-col gap-1">
