@@ -21,10 +21,10 @@ describe('the server clock (十 15)', () => {
 describe('where a to-do is handled (十 21)', () => {
   const templates = ['/v1/load-executions/{execution_id}', '/v1/load-executions/{execution_id}/lines', '/v1/consolidations/{consolidation_id}/workbench'];
   it('opens a GET as it is', () => {
-    expect(destinationOf('GET /v1/load-executions/L-9/lines', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9/lines', area: '装载', version: 'V2.184' });
+    expect(destinationOf('GET /v1/load-executions/L-9/lines', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9/lines', area: '装载', version: 'V2.185' });
   });
   it('opens the nearest GET of a POST', () => {
-    expect(destinationOf('POST /v1/load-executions/L-9/discrepancies/2/resolve', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9', method: 'POST', version: 'V2.184' });
+    expect(destinationOf('POST /v1/load-executions/L-9/discrepancies/2/resolve', templates)).toMatchObject({ kind: 'raw', get: '/v1/load-executions/L-9', method: 'POST', version: 'V2.185' });
   });
   it('opens the screen of a page built (V2.182: consolidations and bookings)', () => {
     expect(destinationOf('GET /v1/consolidations/C-1/workbench', templates)).toMatchObject({ kind: 'screen', href: '/consolidations/C-1' });
@@ -44,8 +44,9 @@ describe('where a to-do is handled (十 21)', () => {
     expect(destinationOf('GET /v1/ocean-movements/OM-1/pending')).toMatchObject({ kind: 'screen', href: '/ocean-movements/OM-1' });
     expect(destinationOf('GET /v1/container-visits/CV-1')).toMatchObject({ kind: 'screen', href: '/container-visits/CV-1' });
     // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
-    expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'raw', get: '/v1/cargo-lots/L-H04', area: '收货', version: 'V2.184' });
-    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.185' });
+    // V2.184's receiving desk: a lot's discrepancy opens the lot
+    expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'screen', href: '/cargo-lots/L-H04' });
+    expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.186' });
   });
   it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
     const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
@@ -111,7 +112,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[4-9]|190)$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[5-9]|19[01])$/);
       }
     }
   });

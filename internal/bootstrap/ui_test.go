@@ -351,6 +351,7 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"phy.screening.outcome":      typed("Outcome", phy("lot.go")),
 		"phy.discrepancy.kind":       typed("DiscrepancyKind", phy("lot.go")),
 		"phy.discrepancy.resolution": typed("Resolution", phy("lot.go")),
+		"phy.condition_change.state": named("ConditionChange(?:InEffect|AwaitingReview|Rejected)", "../contexts/phy/api/physical.go"),
 		"phy.claim.decision":         named("ClaimDecision(?:Claim|NoClaim)", phy("condition_change.go")),
 		"air.security":               named("Security(?:Pending|Cleared|Failed)", air("model.go")),
 		"movement.basis":             named("Basis[A-Za-z]+", air("model.go")),

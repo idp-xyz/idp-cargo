@@ -202,6 +202,8 @@ var commercial = []Enumeration{
 		{"WEIGHT_VARIANCE", "重量差异", "Weight variance"}, {"VOLUME_VARIANCE", "体积差异", "Volume variance"}}},
 	{Field: "phy.discrepancy.resolution", Values: []EnumValue{{"FUL_REPLANNED", "货票已按实收改计划", "Re-planned"}, {"ACCEPTED", "客服接受", "Accepted"},
 		{"CLAIM_OPENED", "已立索赔", "Claim opened"}}},
+	{Field: "phy.condition_change.state", Values: []EnumValue{{"IN_EFFECT", "已生效", "In effect"}, {"AWAITING_REVIEW", "待另一人复核", "Awaiting review"},
+		{"REJECTED", "已驳回", "Rejected"}}},
 	{Field: "phy.claim.decision", Values: []EnumValue{{"CLAIM", "索赔", "Claim"}, {"NO_CLAIM", "不索赔", "No claim"}}},
 	// V2.183: air and ocean movements, master bills, container visits (验收标准_阶段11_界面.md 十四 3)
 	{Field: "air.movement.state", Values: []EnumValue{{"OPEN", "进行中", "Open"}, {"FINAL", "单证事实已定稿", "Final"}, {"CANCELLED", "已取消", "Cancelled"}}},

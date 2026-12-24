@@ -357,7 +357,10 @@ export function ConsolidationPage() {
               <DataTable caption={c.discrepancies} rows={wb.discrepancies ?? []} rowKey={(d) => `${d.execution_id}-${d.discrepancy_no}`}
                 columns={[
                   { id: 'shipment', header: c.dCols.shipment, accessorFn: (d) => d.shipment_id ?? '' },
-                  { id: 'kind', header: c.dCols.kind, accessorFn: (d) => d.kind ?? '' },
+                  { id: 'kind', header: c.dCols.kind, accessorFn: (d) => enums.name('phy.discrepancy.kind', d.kind) },
+                  // a lot's discrepancy opens the lot on the receiving desk (V2.184, 十五 8)
+                  { id: 'where', header: zhCN.shipments.lots.where, accessorFn: (d) => d.lot_id || d.execution_id || '',
+                    cell: (r) => (r.row.original.lot_id ? <Link to="/cargo-lots/$id" params={{ id: r.row.original.lot_id }} className="text-idpxyz-accent underline">{r.row.original.lot_id}</Link> : r.row.original.execution_id) },
                   { id: 'figures', header: c.dCols.figures, accessorFn: (d) => c.dCols.expectedObserved(d.expected ?? 0, d.observed ?? 0, d.unit ?? '') },
                   { id: 'raised', header: c.dCols.raised, accessorFn: (d) => d.raised_at ?? '', cell: (r) => <DateTime at={r.row.original.raised_at} /> },
                 ]} />
