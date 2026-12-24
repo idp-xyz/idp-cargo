@@ -16,14 +16,14 @@ import (
 type VisitID string
 
 var (
-	ErrInvalidVisit     = errors.New("sea: invalid container visit")
-	ErrInvalidContainer = errors.New("sea: a container number has four letters, the fourth U, J or Z, six digits and the ISO 6346 check digit")
-	ErrInvalidSeal      = errors.New("sea: invalid seal")
-	ErrNotStuffed       = errors.New("sea: no live house of the movement carries one sealed stuffing of the visit's load unit, as FUL relays it")
-	ErrStuffingDiffers  = errors.New("sea: PHY's stuffing of the unit differs from the container")
-	ErrCargoInContainer = errors.New("sea: the container holds cargo")
-	ErrInvalidVGM       = errors.New("sea: invalid VGM")
-	ErrInvalidEvent     = errors.New("sea: invalid container event")
+	ErrInvalidVisit     = errors.New("sea: SEA_INVALID_VISIT: invalid container visit")
+	ErrInvalidContainer = errors.New("sea: SEA_INVALID_CONTAINER: a container number has four letters, the fourth U, J or Z, six digits and the ISO 6346 check digit")
+	ErrInvalidSeal      = errors.New("sea: SEA_INVALID_SEAL: invalid seal")
+	ErrNotStuffed       = errors.New("sea: SEA_NOT_STUFFED: no live house of the movement carries one sealed stuffing of the visit's load unit, as FUL relays it")
+	ErrStuffingDiffers  = errors.New("sea: SEA_STUFFING_DIFFERS: PHY's stuffing of the unit differs from the container")
+	ErrCargoInContainer = errors.New("sea: SEA_CARGO_IN_CONTAINER: the container holds cargo")
+	ErrInvalidVGM       = errors.New("sea: SEA_INVALID_VGM: invalid VGM")
+	ErrInvalidEvent     = errors.New("sea: SEA_INVALID_EVENT: invalid container event")
 )
 
 // VisitStatus is a container visit's state. ASSIGNED: the container is assigned to a planned load unit of the

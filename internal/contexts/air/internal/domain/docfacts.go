@@ -17,7 +17,7 @@ import (
 // movement to OPEN, and the next finalization publishes the next version, which marks documents built on an
 // older one stale (DOC design 24). Issuing, numbering as a legal instrument and parties stay with DOC.
 
-var ErrNotFinalizable = errors.New("air: the movement's facts are not complete for DOC")
+var ErrNotFinalizable = errors.New("air: AIR_NOT_FINALIZABLE: the movement's facts are not complete for DOC")
 
 // SecuritySPX is the consignment security status of cargo screened by the screening party (CLEARED): secure for
 // passenger, all-cargo and all-mail aircraft. AIR never sets it without PHY's screening evidence (G07-03).

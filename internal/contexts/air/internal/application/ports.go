@@ -25,12 +25,12 @@ var (
 	ErrIdempotencyConflict = errors.New("air application: command id reused with a different payload")
 	ErrMissingDependency   = errors.New("air application: required dependency missing")
 	ErrInvalidQuery        = errors.New("air application: invalid query")
-	ErrUnknownBooking      = errors.New("air application: BOOK does not know the booking")
-	ErrUnknownShipment     = errors.New("air application: FUL does not know the shipment")
-	ErrNoSeries            = errors.New("air application: the legal entity has no HAWB series; give the number or register a series")
-	ErrHAWBInUse           = errors.New("air application: the HAWB number belongs to another shipment of the legal entity")
-	ErrHAWBDiffers         = errors.New("air application: the shipment has another HAWB number, which moves with it")
-	ErrMAWBInUse           = errors.New("air application: the MAWB number is assigned to another movement of the tenant")
+	ErrUnknownBooking      = errors.New("air application: AIR_UNKNOWN_BOOKING: BOOK does not know the booking")
+	ErrUnknownShipment     = errors.New("air application: AIR_UNKNOWN_SHIPMENT: FUL does not know the shipment")
+	ErrNoSeries            = errors.New("air application: AIR_NO_SERIES: the legal entity has no HAWB series; give the number or register a series")
+	ErrHAWBInUse           = errors.New("air application: AIR_HAWB_IN_USE: the HAWB number belongs to another shipment of the legal entity")
+	ErrHAWBDiffers         = errors.New("air application: AIR_HAWB_DIFFERS: the shipment has another HAWB number, which moves with it")
+	ErrMAWBInUse           = errors.New("air application: AIR_MAWB_IN_USE: the MAWB number is assigned to another movement of the tenant")
 )
 
 // Scope is the verified caller of a command.

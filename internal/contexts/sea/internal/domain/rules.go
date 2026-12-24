@@ -17,7 +17,7 @@ const (
 
 // ErrNotSupervisor is the refusal of a release of a conflict with a carrier's loading report under S1 SUPERVISOR_ONLY
 // by someone who is not a supervisor.
-var ErrNotSupervisor = errors.New("sea: the release needs a supervisor")
+var ErrNotSupervisor = errors.New("sea: SEA_NOT_SUPERVISOR: the release needs a supervisor")
 
 // RuleSettings is the settings a rule reads for one legal entity: the version of SEA's settings in force (0 before any
 // change set), the value of S1 and the system time they were read at. The decision's records are stamped with that

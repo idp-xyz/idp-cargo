@@ -72,6 +72,8 @@ export function forgetUnresolved(): void {
 
 export function CommandDialog(props: CommandDialogProps) {
   const key = `${getSession()?.login ?? ''}|${props.method ?? 'POST'} ${props.path}${props.subject ? `#${props.subject}` : ''}`;
+  // the answer shows below a long form: brought into view when it comes (V2.183's walk, a refusal unseen)
+  const answerRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<State>(() => {
     const kept = unresolved.get(key);
     return kept ? { kind: 'unknown', prepared: kept, problem: { status: 0, code: 'RESULT_UNKNOWN' } } : { kind: 'editing' };
@@ -82,6 +84,9 @@ export function CommandDialog(props: CommandDialogProps) {
   const [revision, setRevision] = useState<Revision>(() => props.revision);
   const [reloading, setReloading] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (invalid || state.kind === 'done' || state.kind === 'refused' || state.kind === 'conflict' || state.kind === 'unknown') answerRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [invalid, state.kind]);
 
   // after "重新读取": the page reads the record again; its new revision becomes the dialog's (a function revision is
   // read afresh at every send, so it needs no moving on)
@@ -166,7 +171,7 @@ export function CommandDialog(props: CommandDialogProps) {
           <fieldset disabled={done || state.kind === 'sending' || state.kind === 'unknown'} className="flex flex-col gap-3">
             {props.children}
           </fieldset>
-          <div aria-live="polite" className="flex flex-col gap-2">
+          <div ref={answerRef} aria-live="polite" className="flex flex-col gap-2">
             {invalid && <p role="alert" className="text-red-800">{invalid}</p>}
             {note && <p role="status" className="text-idpxyz-text">{note}</p>}
             {done && (

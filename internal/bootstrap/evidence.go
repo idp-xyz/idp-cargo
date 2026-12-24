@@ -28,8 +28,9 @@ import (
 // the tenant and a storage id, and registers it in cargo_platform.evidence_file with its module, SHA-256, media type
 // and size. Whoever reads the module reads its files. BOOK checks each reference against the register.
 
-// EvidenceModules are the modules files are uploaded for; BOOK first (九 6).
-var EvidenceModules = []string{"BOOK"}
+// EvidenceModules are the modules files are uploaded for: BOOK first (九 6), SEA for its master bills and carrier facts
+// (V2.183, 十四之二 6).
+var EvidenceModules = []string{"BOOK", "SEA"}
 
 // ActionUploadEvidence is the permission to upload a module's evidence ("book:UploadEvidence").
 const ActionUploadEvidence = "UploadEvidence"

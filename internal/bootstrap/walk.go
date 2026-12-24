@@ -307,7 +307,14 @@ func items(v any, path ...any) []any {
 // mail answers the evidence reference of an e-mail with the carrier about name, captured at the hour (V2.161;
 // 验收标准_阶段8 九 7): uploaded first, a small e-mail of its own, when the API has an evidence store; without one, a
 // reference recorded as given, as before.
-func (w *Walk) mail(name string, hour int) M {
+func (w *Walk) mail(name string, hour int) M { return w.upload("BOOK", name, hour) }
+
+// seaMail is mail for SEA: a master bill's file, which SEA checks against the evidence store as BOOK does its answers
+// (V2.183's review, M3).
+func (w *Walk) seaMail(name string, hour int) M { return w.upload("SEA", name, hour) }
+
+// upload is mail for a module's evidence.
+func (w *Walk) upload(module, name string, hour int) M {
 	fallback := M{"sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(name))), "storage_id": "mail/" + name + ".eml", "media_type": "message/rfc822",
 		"captured_at": w.hours(hour)}
 	if w.err != nil {
@@ -315,7 +322,7 @@ func (w *Walk) mail(name string, hour int) M {
 	}
 	body := "From: bookings@carrier.example\r\nTo: ops@forwarder.example\r\nDate: " + w.At.Add(time.Duration(hour)*time.Hour).Format(time.RFC1123Z) +
 		"\r\nSubject: " + name + "\r\n\r\n" + name + " for tenant " + w.Tenant + ".\r\n"
-	req, err := http.NewRequest("POST", strings.TrimRight(w.Base, "/")+"/v1/evidence-files?module=BOOK", strings.NewReader(body))
+	req, err := http.NewRequest("POST", strings.TrimRight(w.Base, "/")+"/v1/evidence-files?module="+module, strings.NewReader(body))
 	if err != nil {
 		w.fail(err)
 		return fallback

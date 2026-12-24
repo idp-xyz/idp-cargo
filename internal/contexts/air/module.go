@@ -55,8 +55,9 @@ func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m
 func WithMeasures(r refapi.Measures) Option { return func(m *Module) { m.measures = r } }
 
 var (
-	_ api.Commands = (*Module)(nil)
-	_ api.Queries  = (*Module)(nil)
+	_ api.Commands            = (*Module)(nil)
+	_ api.Queries             = (*Module)(nil)
+	_ api.MovementListQueries = (*Module)(nil)
 )
 
 // New assembles AIR. book answers CarrierBooking v1 (relationship 5) and ful AirOperationPlan v1 (relationship 9);

@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/v1/air-movement-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the air movements, the newest first, a page at a time (V2.183) */
+        get: operations["air.ListAirMovements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/air-movements": {
         parameters: {
             query?: never;
@@ -1564,6 +1581,23 @@ export interface paths {
         };
         /** The register of a year: persons transferred and the safeguard in force */
         get: operations["org.GetContactTransferRegister"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/container-visit-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the container visits, the newest first, a page at a time (V2.183) */
+        get: operations["sea.ListContainerVisitSummaries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5601,6 +5635,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ocean-movement-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the ocean movements, the newest first, a page at a time (V2.183) */
+        get: operations["sea.ListOceanMovements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ocean-movements": {
         parameters: {
             query?: never;
@@ -8252,6 +8303,35 @@ export interface components {
             ulds?: components["schemas"]["air.MasterULD"][];
             volume?: components["schemas"]["kernel.Quantity"];
             weights_held?: string;
+        };
+        "air.AirMovementList": {
+            items?: components["schemas"]["air.AirMovementSummary"][];
+            next?: string;
+        };
+        "air.AirMovementSummary": {
+            airline_designator?: string;
+            airline_party_id?: string;
+            booking_id?: string;
+            consolidation_id?: string;
+            /** Format: date-time */
+            created_at?: string;
+            destination?: components["schemas"]["air.Airport"];
+            /** Format: int64 */
+            doc_facts_version?: number;
+            flight?: string;
+            flight_etd?: string | null;
+            legal_entity_id?: string;
+            /** Format: int64 */
+            live_houses?: number;
+            mawb?: string;
+            mawb_status?: string;
+            movement_id?: string;
+            origin?: components["schemas"]["air.Airport"];
+            /** Format: int64 */
+            revision?: number;
+            state?: string;
+            /** Format: date-time */
+            updated_at?: string;
         };
         "air.Airport": {
             code?: components["schemas"]["kernel.LocationCode"];
@@ -13929,6 +14009,29 @@ export interface components {
             tenant_id?: string;
             visit_id?: string;
         };
+        "sea.ContainerVisitList": {
+            items?: components["schemas"]["sea.ContainerVisitSummary"][];
+            next?: string;
+        };
+        "sea.ContainerVisitSummary": {
+            consolidation_id?: string;
+            container_number?: string;
+            /** Format: date-time */
+            created_at?: string;
+            legal_entity_id?: string;
+            /** Format: int64 */
+            load_unit_no?: number;
+            movement_id?: string;
+            released_at?: string | null;
+            /** Format: int64 */
+            revision?: number;
+            size_type?: string;
+            status?: string;
+            stuffed_at?: string | null;
+            /** Format: date-time */
+            updated_at?: string;
+            visit_id?: string;
+        };
         "sea.CutOff": {
             /** Format: date-time */
             at?: string;
@@ -14057,6 +14160,39 @@ export interface components {
             state?: string;
             tenant_id?: string;
             volume?: components["schemas"]["kernel.Quantity"];
+        };
+        "sea.OceanMovementList": {
+            items?: components["schemas"]["sea.OceanMovementSummary"][];
+            next?: string;
+        };
+        "sea.OceanMovementSummary": {
+            booking_id?: string;
+            carrier_party_id?: string;
+            carrier_role?: string;
+            consolidation_id?: string;
+            /** Format: date-time */
+            created_at?: string;
+            destination?: components["schemas"]["kernel.LocationCode"];
+            /** Format: int64 */
+            doc_facts_version?: number;
+            etd?: string | null;
+            kind?: string;
+            legal_entity_id?: string;
+            /** Format: int64 */
+            live_containers?: number;
+            /** Format: int64 */
+            live_houses?: number;
+            master_bill_kind?: string;
+            master_bill_number?: string;
+            movement_id?: string;
+            origin?: components["schemas"]["kernel.LocationCode"];
+            /** Format: int64 */
+            revision?: number;
+            state?: string;
+            /** Format: date-time */
+            updated_at?: string;
+            vessel?: string;
+            voyage?: string;
         };
         "sea.PendingItem": {
             blocking?: boolean;
@@ -14323,6 +14459,46 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    "air.ListAirMovements": {
+        parameters: {
+            query?: {
+                state?: string;
+                consolidation_id?: string;
+                legal_entity_id?: string;
+                airline_party_id?: string;
+                origin?: string;
+                destination?: string;
+                id_starts_with?: string;
+                mawb_starts_with?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["air.AirMovementList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "air.FindAirMovementByMAWB": {
         parameters: {
             query?: {
@@ -18338,6 +18514,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["org.ContactTransferRegister"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "sea.ListContainerVisitSummaries": {
+        parameters: {
+            query?: {
+                status?: string;
+                movement_id?: string;
+                consolidation_id?: string;
+                legal_entity_id?: string;
+                container_starts_with?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sea.ContainerVisitList"];
                 };
             };
             /** @description a problem */
@@ -28481,6 +28694,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["com.Receipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "sea.ListOceanMovements": {
+        parameters: {
+            query?: {
+                state?: string;
+                kind?: string;
+                consolidation_id?: string;
+                legal_entity_id?: string;
+                carrier_party_id?: string;
+                origin?: string;
+                destination?: string;
+                id_starts_with?: string;
+                master_starts_with?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sea.OceanMovementList"];
                 };
             };
             /** @description a problem */

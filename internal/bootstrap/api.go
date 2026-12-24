@@ -454,7 +454,11 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	if err != nil {
 		return contexts{}, err
 	}
-	sea, err := p.SEA(book, ful, permissions{})
+	var seaOpts []seamodule.Option
+	if m.evidence != nil {
+		seaOpts = append(seaOpts, seamodule.WithEvidence(m.evidence)) // V2.183's review, M3
+	}
+	sea, err := p.SEA(book, ful, permissions{}, seaOpts...)
 	if err != nil {
 		return contexts{}, err
 	}

@@ -61,6 +61,16 @@ type Evidence struct {
 	CapturedAt time.Time
 }
 
+// EvidenceStore is the platform's store of evidence files, as SEA checks a master bill's reference against it (V2.183's
+// review, M3; as BOOK since V2.161): the SHA-256, media type and module of a stored file; found false when it holds none.
+type EvidenceStore interface {
+	EvidenceFile(ctx context.Context, tenant, storageID string) (sha256, mediaType, module string, found bool, err error)
+}
+
+// ErrEvidenceUnknown refuses an evidence reference the store does not hold for SEA as given; it comes wrapped with
+// ErrRejected.
+var ErrEvidenceUnknown = errors.New("sea: SEA_EVIDENCE_UNKNOWN: the evidence store holds no such file for SEA with that SHA-256 and media type")
+
 // RecordMasterBill records the master bill reference of an open movement as its carrier or co-loader states it,
 // with the evidence: a CARRIER_MBL or CARRIER_SEA_WAYBILL of the shipping line on a SEA_LCL_OWN movement, the
 // COLOAD_BILL of the co-loader on a SEA_LCL_COLOAD one. The issuer is the movement's carrier or co-loader. A

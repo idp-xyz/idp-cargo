@@ -19,6 +19,7 @@ type Service interface {
 	api.Queries
 	api.AirDocFactsQueries
 	api.ConsolidationMovementQueries
+	api.MovementListQueries
 }
 
 // Kinds maps AIR's error kinds to statuses.
@@ -39,6 +40,7 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, created(cmd("/v1/air-movements", "OpenAirMovement", "Open an air movement from a confirmed booking")), s.OpenAirMovement)
 	httpapi.Query(r, k, read(m, "GetAirMovement", "An air movement: its flights, houses and MAWB"), s.GetAirMovement)
 	httpapi.Query(r, k, read("/v1/air-movements", "FindAirMovementByMAWB", "A movement by its MAWB number (?mawb=)"), s.FindAirMovementByMAWB)
+	httpapi.Query(r, k, read("/v1/air-movement-summaries", "ListAirMovements", "List the air movements, the newest first, a page at a time (V2.183)"), s.ListAirMovements)
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/air-movement", "FindAirMovementByConsolidation", "The consolidation's air movement in force (open or final)"), s.FindAirMovementByConsolidation)
 	httpapi.Command(r, k, cmd(m+"/link-carrier-booking", "LinkCarrierBooking",
 		"Take a booking's newer capacity, or link another booking holding the MAWB (V2.129)"), s.LinkCarrierBooking)

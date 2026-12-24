@@ -38,7 +38,11 @@ describe('where a to-do is handled (十 21)', () => {
     expect(isReadable('/v1/load-executions//lines', templates)).toBe(false);
   });
   it('knows the real contract', () => {
-    expect(destinationOf('GET /v1/air-movements/AM-1').kind).toBe('raw');
+    expect(destinationOf('GET /v1/load-executions/L-1').kind).toBe('raw');
+    // V2.183's screens: a movement, a container visit, the series
+    expect(destinationOf('GET /v1/air-movements/AM-1')).toMatchObject({ kind: 'screen', href: '/air-movements/AM-1' });
+    expect(destinationOf('GET /v1/ocean-movements/OM-1/pending')).toMatchObject({ kind: 'screen', href: '/ocean-movements/OM-1' });
+    expect(destinationOf('GET /v1/container-visits/CV-1')).toMatchObject({ kind: 'screen', href: '/container-visits/CV-1' });
     // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
     expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'raw', get: '/v1/cargo-lots/L-H04', area: '收货', version: 'V2.184' });
     expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ area: '单证', version: 'V2.185' });
@@ -107,7 +111,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[3-9]|190)$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[4-9]|190)$/);
       }
     }
   });
@@ -116,8 +120,8 @@ describe('the menu (十 7)', () => {
 describe('the raw view (十之三 复查二)', () => {
   it('takes from the address only a to-do’s method and path, never words after it', async () => {
     const { destinationOf: dest } = await import('../api/where');
-    const d = dest('GET /v1/air-movements/AM-1 请拨打 400-000-0000');
-    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/air-movements/AM-1' });
+    const d = dest('GET /v1/load-executions/L-1 请拨打 400-000-0000');
+    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/load-executions/L-1' });
   });
 });
 
@@ -127,5 +131,10 @@ describe('a built page in the menu and its tab (V2.182’s recheck, L6)', () => 
       .toEqual(['sea-bookings', 'air-bookings', 'sea-consolidations', 'consolidation-workbench', 'air-bookings']);
     expect([tabTitle('/bookings?mode=SEA'), tabTitle('/consolidations?mode=AIR'), tabTitle('/cut-offs'), tabTitle('/bookings/BK-1')])
       .toEqual(['订舱 · 海运出口拼箱', '集拼 · 空运出口', '截关提醒', '订舱 BK-1']);
+    // V2.183
+    expect([builtItemOf('/air-movements/AM-1', ''), builtItemOf('/ocean-movements', ''), builtItemOf('/container-visits/CV-1', ''), builtItemOf('/hbl-series', '')])
+      .toEqual(['hawb-series', 'hbl-series', 'containers', 'hbl-series']);
+    expect([tabTitle('/air-movements'), tabTitle('/air-movements/AM-1'), tabTitle('/ocean-movements/OM-1?tab=bills'), tabTitle('/container-visits/CV-1'), tabTitle('/hawb-series')])
+      .toEqual(['空运作业', '空运作业 AM-1', '海运作业 OM-1', '箱 CV-1', '分单号段']);
   });
 });

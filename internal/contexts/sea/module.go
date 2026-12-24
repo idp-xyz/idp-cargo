@@ -35,6 +35,7 @@ import (
 // OceanOperationPlan v1 and OceanEvidenceCurrency v1.
 type Module struct {
 	db       *bentopg.DB
+	evidence api.EvidenceStore // V2.183's review, M3: nil, a master bill's reference is recorded as given
 	outbox   *bentooutbox.Store
 	bookings application.Bookings
 	plans    application.Plans
@@ -50,9 +51,30 @@ type Option func(*Module)
 // WithRecordWindow sets how far a command's business time may lie before the time SEA records it (T1).
 func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m.window = w } }
 
+// WithEvidence has SEA check a master bill's evidence reference against the platform's evidence store (V2.183's review,
+// M3); without it the reference is recorded as given.
+func WithEvidence(s api.EvidenceStore) Option { return func(m *Module) { m.evidence = s } }
+
+// evidenceStored refuses a reference the evidence store does not hold for SEA with that SHA-256 and media type, when SEA
+// has a store.
+func (m *Module) evidenceStored(ctx context.Context, tenant string, e api.Evidence) error {
+	if m.evidence == nil {
+		return nil
+	}
+	sha, media, module, found, err := m.evidence.EvidenceFile(ctx, tenant, e.StorageID)
+	switch {
+	case err != nil:
+		return err
+	case !found, module != "SEA", sha != e.SHA256, media != e.MediaType:
+		return fmt.Errorf("%w: %w: evidence %s", api.ErrRejected, api.ErrEvidenceUnknown, e.StorageID)
+	}
+	return nil
+}
+
 var (
 	_ api.Commands             = (*Module)(nil)
 	_ api.Queries              = (*Module)(nil)
+	_ api.ListQueries          = (*Module)(nil)
 	_ api.VgmQueries           = (*Module)(nil)
 	_ api.SignatoryAccessPurge = (*Module)(nil)
 	_ api.PendingQueries       = (*Module)(nil)
@@ -122,7 +144,11 @@ func (m *Module) LinkCarrierBooking(ctx context.Context, cmd api.LinkCarrierBook
 
 func (m *Module) RecordMasterBill(ctx context.Context, cmd api.RecordMasterBill) (api.Receipt, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).Change(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordMasterBill, cmd.MovementID,
-		cmd.ExpectedRevision, cmd.OccurredAt, cmd), nil,
+		cmd.ExpectedRevision, cmd.OccurredAt, cmd),
+		// the reference checked once the command is found new and authorized, before it is written (V2.183's review, M3)
+		func(ctx context.Context, _ *domain.Movement) error {
+			return m.evidenceStored(ctx, cmd.TenantID, cmd.Evidence)
+		},
 		func(_ context.Context, mv *domain.Movement) (application.Result, error) {
 			evidence := domain.Evidence{SHA256: cmd.Evidence.SHA256, StorageID: cmd.Evidence.StorageID, MediaType: cmd.Evidence.MediaType,
 				CapturedAt: stored(cmd.Evidence.CapturedAt)}
