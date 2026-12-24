@@ -604,6 +604,7 @@ function DocCommands({ document, content, revision, dialog, close, done }: { doc
           body={() => missing([[d.dispCols.id, send.id], [d.fields.recipient, send.party]]) ?? { dispatch_id: send.id.trim(), document_id: id, version: Number(send.version),
             recipient_party: send.party.trim(), recipient_role: send.role, channel: send.channel }}
           onDone={() => { done(); void navigate({ to: '/dispatches/$id', params: { id: send.id.trim() } }); }}>
+          <TextField label={d.dispCols.id} value={send.id} onChange={(v) => setSend({ ...send, id: v })} required maxLength={128} />
           <SelectField label={d.fields.version} value={send.version} onChange={(v) => setSend({ ...send, version: v })}
             options={[{ value: '0', label: d.fields.validVersion }, ...(document.versions ?? []).filter((v) => ['ISSUED', 'DRAFT', 'APPROVED'].includes(v.status ?? ''))
               .map((v) => ({ value: String(v.version), label: `${v.version} · ${enums.name('doc.version.status', v.status)}` }))]} />
