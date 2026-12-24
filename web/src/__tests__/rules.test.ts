@@ -42,6 +42,9 @@ describe('where a to-do is handled (十 21)', () => {
     expect(destinationOf('GET /v1/dispatches/D-1')).toMatchObject({ kind: 'screen', href: '/dispatches/D-1' });
     expect(destinationOf('GET /v1/documents/DOC-1/pending')).toMatchObject({ kind: 'screen', href: '/documents/DOC-1?tab=pending' });
     expect(destinationOf('GET /v1/movements/OM-1/pending-documents')).toMatchObject({ kind: 'screen', href: '/ocean-movements/OM-1?tab=bills' });
+    // V2.187: an evidence conflict opens the subject's timeline
+    expect(destinationOf('GET /v1/shipments/SH-1/milestones')).toMatchObject({ kind: 'screen', href: '/milestones/shipment/SH-1' });
+    expect(destinationOf('GET /v1/consolidations/C-1/milestones')).toMatchObject({ kind: 'screen', href: '/milestones/consolidation/C-1' });
     // V2.183's screens: a movement, a container visit, the series
     expect(destinationOf('GET /v1/air-movements/AM-1')).toMatchObject({ kind: 'screen', href: '/air-movements/AM-1' });
     expect(destinationOf('GET /v1/ocean-movements/OM-1/pending')).toMatchObject({ kind: 'screen', href: '/ocean-movements/OM-1' });
@@ -115,7 +118,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[7-9]|19[0-2])$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[89]|19[0-2])$/);
       }
     }
   });

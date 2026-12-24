@@ -8,6 +8,7 @@ import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
 import { zhCN } from '../../i18n/zh-CN';
+import { Timeline } from '../tracking/milestones';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -345,6 +346,8 @@ export function ConsolidationPage() {
         </>
       )),
     },
+    // V2.187: the consolidation's milestones, inherited by its houses
+    ...(allowed('evt:Read') ? [{ id: 'milestones', label: zhCN.menu.items.milestones, content: () => <Timeline kind="CONSOLIDATION" id={id} /> }] : []),
     {
       id: 'money', label: c.tabs.money,
       content: () => benchState((wb) => (

@@ -92,8 +92,48 @@ type ContainerVisitList struct {
 	Next  string
 }
 
+// ListCarrierFactSummaries asks for a page of the tenant's carrier facts, the latest recorded first (V2.187,
+// 验收标准_阶段11_界面.md 十八 1): the carrier reports desk's sea list, narrowed by kind (LOADED_ON_BOARD, DEPARTED, ROLLED,
+// DISCHARGED), movement, consolidation, the start of the vessel's name and voyage ("EVER GIVEN 0123W", any case) and
+// the China day they were recorded since
+// (YYYY-MM-DD); After is the Next of the page before ("movement#fact"), Limit 1 to 200 (0: 50).
+type ListCarrierFactSummaries struct {
+	TenantID         string
+	Kind             string
+	MovementID       string
+	ConsolidationID  string
+	VesselStartsWith string
+	RecordedSince    string
+	After            string
+	Limit            int
+}
+
+// CarrierFactSummary is a carrier fact's row: what the carrier reported of the movement, and who recorded it.
+type CarrierFactSummary struct {
+	MovementID      string
+	FactNo          int
+	Kind            string
+	ConsolidationID string
+	ContainerNumber string
+	BillNumber      string
+	Vessel          string
+	Voyage          string
+	Source          string
+	Reference       string
+	OccurredAt      time.Time
+	RecordedBy      string
+	RecordedAt      time.Time
+}
+
+// CarrierFactList is a page of carrier facts; Next is the After of the next page, empty on the last.
+type CarrierFactList struct {
+	Items []CarrierFactSummary
+	Next  string
+}
+
 // ListQueries is SEA's lists for people (V2.183), apart from Queries, which other contexts use.
 type ListQueries interface {
 	ListOceanMovements(ctx context.Context, q ListOceanMovements) (OceanMovementList, error)
 	ListContainerVisitSummaries(ctx context.Context, q ListContainerVisitSummaries) (ContainerVisitList, error)
+	ListCarrierFactSummaries(ctx context.Context, q ListCarrierFactSummaries) (CarrierFactList, error) // V2.187
 }

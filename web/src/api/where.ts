@@ -53,6 +53,8 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/contact-transfers', 'documents', 'V2.186'],
   ['/v1/contact-provisions', 'documents', 'V2.186'],
   ['/v1/evidence', 'tracking', 'V2.187'],
+  ['/v1/carrier-evidence-summaries', 'tracking', 'V2.187'],
+  ['/v1/carrier-fact-summaries', 'tracking', 'V2.187'],
   ['/v1/exception-cases', 'exceptions', 'V2.188'],
   ['/v1/operations', 'exceptions', 'V2.188'],
   ['/v1/date-changes-awaiting-customer', 'exceptions', 'V2.188'],
@@ -87,6 +89,11 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
 
 /** The screens built so far, by the start of the API path they show: a to-do's where opens them (V2.180 to V2.182). */
 const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArray) => string]> = [
+  // V2.187: a subject's milestones open its timeline (an evidence conflict's case points there); before the subjects' own pages
+  [/^\/v1\/shipments\/([^/]+)\/milestones/, (m) => `/milestones/shipment/${m[1]}`],
+  [/^\/v1\/consolidations\/([^/]+)\/milestones/, (m) => `/milestones/consolidation/${m[1]}`],
+  [/^\/v1\/carrier-evidence-summaries(\/|$)/, () => '/carrier-reports'],
+  [/^\/v1\/carrier-fact-summaries(\/|$)/, () => '/carrier-reports?tab=sea'],
   [/^\/v1\/parties\/([^/]+)/, (m) => `/parties/${m[1]}`],
   [/^\/v1\/legal-entities\/([^/]+)/, (m) => `/legal-entities/${m[1]}`],
   [/^\/v1\/charge-codes(\/|$)/, () => '/charge-codes'],

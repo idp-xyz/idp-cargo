@@ -41,6 +41,7 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Query(r, k, read("/v1/ocean-movements/{movement_id}/pending", "GetPendingItems", "What a movement waits for"), s.GetPendingItems)
 	httpapi.Query(r, k, read("/v1/ocean-movement-summaries", "ListOceanMovements", "List the ocean movements, the newest first, a page at a time (V2.183)"), s.ListOceanMovements)
 	httpapi.Query(r, k, read("/v1/container-visit-summaries", "ListContainerVisitSummaries", "List the container visits, the newest first, a page at a time (V2.183)"), s.ListContainerVisitSummaries)
+	httpapi.Query(r, k, read("/v1/carrier-fact-summaries", "ListCarrierFactSummaries", "List the carrier facts, the latest recorded first, a page at a time (V2.187)"), s.ListCarrierFactSummaries)
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/ocean-movements", "ListOceanMovementsByConsolidation", "Every ocean movement in force of the consolidation"), s.ListOceanMovementsByConsolidation)
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/ocean-movement", "FindOceanMovementByConsolidation", "The consolidation's ocean movement in force (refused when it sails on several)"), s.FindOceanMovementByConsolidation)
 

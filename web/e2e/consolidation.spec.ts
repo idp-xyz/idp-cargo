@@ -1587,3 +1587,98 @@ test('an HBL on OM-1 against three originals: approved, issued, one original ret
   await axe(d2, 'ocean movement with its carrier bill');
   console.log(`walk: O-S's parties set; D-S1 (SH-S HBL, three originals) drafted, approved by doc-2, O-S locked, AUTH-S at ${pol}, issued; original 1 returned, the set surrendered; the carrier's master bill recorded with its scan, not offered to its recorder to verify, verified by doc-2`);
 });
+
+// --- V2.187 (验收标准_阶段11_界面.md 十八 12): tracking ---
+
+/** A China-time datetime-local value some minutes before now. */
+const chinaMinutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000 + 8 * 3_600_000).toISOString().slice(0, 16);
+
+test('tracking: SH-1’s timeline, its operations’ facts and the carrier’s; evidence recorded, a repeat refused, corrected, retracted; a conflict; C-1’s timeline; the carrier reports', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.goto('/milestones');
+  await axe(o1, 'tracking desk');
+  await o1.getByLabel('货票号').fill('SH-1');
+  await o1.getByRole('button', { name: '打开时间线' }).first().click();
+  await expect(o1.getByRole('heading', { name: /SH-1 的里程碑/ })).toBeVisible();
+  const timeline = o1.getByRole('table', { name: '时间线' });
+  // a milestone's row by its exact name (已收货 is not 航司已收货)
+  const row = (table: typeof timeline, name: string) => table.getByRole('row').filter({ has: o1.getByRole('cell', { name, exact: true }) });
+  await expect(row(timeline, '已收货')).toContainText('已完成');
+  await row(timeline, '已收货').getByRole('button', { name: /^证据/ }).click();
+  await expect(o1.getByRole('table', { name: /已收货 证据/ })).toContainText('作业事实');
+  await axe(o1, 'timeline with its evidence');
+  // more of SH-1's journey (V2.187's review, M3): screened, built up and handed over (counted by its own pieces); the
+  // airline's acceptance, the carrier's own report
+  for (const code of ['已安检', '已交货', '已打板']) await expect(row(timeline, code)).toContainText('已完成');
+  await row(timeline, '航司已收货').getByRole('button', { name: /^证据/ }).click();
+  await expect(o1.getByRole('table', { name: /航司已收货 证据/ })).toContainText('承运人报告');
+  // an operation's fact is changed where it is kept: the receipt's link opens its lot
+  await row(timeline, '已收货').getByRole('button', { name: /^证据/ }).click();
+  await o1.getByRole('table', { name: /已收货 证据/ }).getByRole('link', { name: '在作业页看' }).first().click();
+  await expect(o1.getByRole('heading', { name: /^L-/ })).toBeVisible();
+  await o1.goBack();
+  await expect(o1.getByRole('heading', { name: /SH-1 的里程碑/ })).toBeVisible();
+  // the destination's release, recorded from the agent's mail
+  const at = chinaMinutesAgo(60);
+  const record = async (code: string, source: string, reference: string, when: string, location: string) => {
+    await timeline.getByRole('row').filter({ hasText: code }).getByRole('button', { name: '录入' }).click();
+    await field(o1, '事件时间（北京时间）').fill(when);
+    await field(o1, '文件来源').fill(source);
+    await field(o1, '文件编号').fill(reference);
+    await field(o1, '地点').fill(location);
+  };
+  await record('目的地已放行', 'FRA agent mail', 'FRA-REL-001', at, 'DEFRA');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await expect(row(timeline, '目的地已放行')).toContainText('已完成');
+  // the same mail at the same time recorded again, saying another place: refused
+  await record('目的地已放行', 'FRA agent mail', 'FRA-REL-001', at, 'DEHAM');
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('已经录入过');
+  await closeDialog(o1);
+  // corrected (the place), then retracted
+  await row(timeline, '目的地已放行').getByRole('button', { name: /^证据/ }).click();
+  const released = o1.getByRole('table', { name: /目的地已放行 证据/ });
+  await released.getByRole('button', { name: '更正' }).click();
+  await field(o1, '地点').fill('DEFRA CARGO CITY SOUTH');
+  await field(o1, '原因').fill('地点写得不够准');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await expect(released).toContainText('DEFRA CARGO CITY SOUTH');
+  await released.getByRole('button', { name: '撤回' }).click();
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('原因');
+  await field(o1, '原因').fill('放行邮件发错了货票');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await expect(row(timeline, '目的地已放行')).toContainText('未到');
+  // two sources that disagree on the arrival notice's time: a conflict
+  await record('已发到货通知', 'FRA agent mail', 'NFD-1', chinaMinutesAgo(90), 'DEFRA');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await record('已发到货通知', 'FRA agent portal', 'NFD-P-1', chinaMinutesAgo(30), 'DEFRA');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await expect(row(timeline, '已发到货通知')).toContainText('各方说法不同');
+  // the shipment's page shows the same timeline; C-1's own timeline, which SH-1 inherits from
+  await o1.goto('/shipments/SH-1?tab=milestones');
+  await expect(o1.getByRole('table', { name: '时间线' })).toContainText('从集拼继承'); // a consolidation-level milestone it inherits
+  await o1.goto('/milestones/consolidation/C-1');
+  await expect(o1.getByRole('heading', { name: /C-1 的里程碑/ })).toBeVisible();
+  await expect(row(o1.getByRole('table', { name: '时间线' }), '已打板')).toBeVisible();
+  await axe(o1, 'consolidation timeline');
+  // the carrier reports: the airline's acceptance of AM-1's ULD, the shipping line's departure of OM-1
+  await o1.goto('/carrier-reports');
+  await expect(o1.getByRole('table', { name: '空运（航司的证据）' })).toContainText('MU5101/02DEC');
+  await axe(o1, 'carrier reports (air)');
+  await o1.getByRole('tab', { name: '海运（船公司的事实）' }).click();
+  await expect(o1.getByRole('table', { name: '海运（船公司的事实）' })).toContainText('OM-1');
+  await axe(o1, 'carrier reports (sea)');
+  // the documents desk reads the timeline, records nothing
+  const d1 = await as(browser, 'doc-1', 'docs');
+  await d1.goto('/milestones/shipment/SH-1');
+  await expect(d1.getByRole('table', { name: '时间线' })).toBeVisible();
+  await expect(d1.getByRole('button', { name: '录入' })).toHaveCount(0);
+  console.log('walk: SH-1’s timeline (received from PHY), DESTINATION_RELEASED recorded, the same mail refused at another place, corrected, retracted; ARRIVAL_NOTIFIED from two sources in conflict; SH-1 inherits C-1’s consolidation milestones; C-1’s timeline; the carrier reports of AM-1 and OM-1; the documents desk reads only');
+});

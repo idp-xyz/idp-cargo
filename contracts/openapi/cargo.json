@@ -14358,6 +14358,66 @@
         },
         "type": "object"
       },
+      "phy.CarrierEvidenceList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/phy.CarrierEvidenceSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.CarrierEvidenceSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "consolidation_id": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/components/schemas/phy.Evidence"
+          },
+          "evidence_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "fact": {
+            "type": "string"
+          },
+          "gross_weight": {
+            "$ref": "#/components/schemas/kernel.Quantity"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "pieces": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "transport": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "phy.ConditionChange": {
         "additionalProperties": false,
         "properties": {
@@ -16895,6 +16955,69 @@
         },
         "type": "object"
       },
+      "sea.CarrierFactList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/sea.CarrierFactSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sea.CarrierFactSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "bill_number": {
+            "type": "string"
+          },
+          "consolidation_id": {
+            "type": "string"
+          },
+          "container_number": {
+            "type": "string"
+          },
+          "fact_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "movement_id": {
+            "type": "string"
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "vessel": {
+            "type": "string"
+          },
+          "voyage": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "sea.ContainerEvent": {
         "additionalProperties": false,
         "properties": {
@@ -18372,7 +18495,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.186"
+    "version": "2.187"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -23529,6 +23652,176 @@
         "x-calls": "VerifyCarrierDocument",
         "x-permission": "doc:VerifyCarrierDocument",
         "x-revision-from": "GET /v1/carrier-documents/{document_id}"
+      }
+    },
+    "/v1/carrier-evidence-summaries": {
+      "get": {
+        "operationId": "phy.ListCarrierEvidenceSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "fact",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "consolidation_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "transport_starts_with",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recorded_since",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.CarrierEvidenceList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "List the carrier's evidence on the load executions, the latest recorded first, a page at a time (V2.187)",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ListCarrierEvidenceSummaries",
+        "x-permission": "phy:Read"
+      }
+    },
+    "/v1/carrier-fact-summaries": {
+      "get": {
+        "operationId": "sea.ListCarrierFactSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "movement_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "consolidation_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vessel_starts_with",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "recorded_since",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/sea.CarrierFactList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "List the carrier facts, the latest recorded first, a page at a time (V2.187)",
+        "tags": [
+          "sea"
+        ],
+        "x-calls": "ListCarrierFactSummaries",
+        "x-permission": "sea:Read"
       }
     },
     "/v1/charge-codes": {
