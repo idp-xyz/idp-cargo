@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { LoadingState } from '@idpxyz/ui-primitives';
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
@@ -85,13 +85,32 @@ export function restOf(part: Part, f: Pick<SplitForm, 'packs' | 'weight' | 'volu
   return { keeps: { ...out.keeps, volume: v }, moves: { ...out.moves, volume: less(all.volume, v) } };
 }
 
+/** The part the person chose, as the shipment plans it now: by its obligation and version, never its place in a list that
+ * is read again; none once it is gone or its figures changed, so that what was typed for it is not sent for another
+ * (V2.189's review, M2). */
+export function stillPlanned(chosen: Part | null, planned: readonly Part[]): Part | undefined {
+  if (!chosen) return undefined;
+  const figures = (x: Part) => JSON.stringify([x.packs, x.obligation_packs, ...[x.gross_weight as Qty | undefined, x.volume as Qty | undefined].map((q) => [q?.amount ?? 0, q?.amount ? q.unit : ''])]);
+  return planned.find((x) => x.obligation_id === chosen.obligation_id && x.obligation_version === chosen.obligation_version && figures(x) === figures(chosen));
+}
+const partKey = (x: Part): string => `${x.obligation_id}|${x.obligation_version}`;
+
+/** How many of the packs that move are received for certain: what the warehouse holds of the house beyond what the
+ * house keeps, of whichever obligation (V2.189's review, L2). */
+export function receivedAtLeast(lots: readonly Lot[], planned: readonly Part[], moving: number): number {
+  const held = lots.reduce((n, l) => n + (l.held_packs ?? 0), 0);
+  const keeps = planned.reduce((n, x) => n + (x.packs ?? 0), 0) - moving;
+  return Math.min(moving, Math.max(0, held - keeps));
+}
+
 /** The packs a lot holds that are not loaded: they alone may move. */
 export const freeIn = (l: Lot): number => (l.held_packs ?? 0) - (l.loaded_packs ?? 0);
 
 /** The received cartons that move: from which lot, to which new one, in which condition, their labels and weighing. */
-function movedBody(f: SplitForm, moving: number, lots: readonly Lot[], label: EvidenceForm, weighed: EvidenceForm): Record<string, unknown> | string {
+function movedBody(f: SplitForm, moving: number, atLeast: number, lots: readonly Lot[], label: EvidenceForm, weighed: EvidenceForm): Record<string, unknown> | string {
   const n = f.received.trim() === '' ? 0 : whole(f.received);
   if (n === null || n > moving) return p.receivedAtMost(moving);
+  if (n < atLeast) return p.receivedAtLeast(atLeast); // left out, the cartons stay in the old house's lot, and no later command moves them
   if (n === 0) return {};
   const lot = lots.find((l) => l.lot_id === f.lot);
   if (!lot) return zhCN.command.required(p.fields.lot);
@@ -111,7 +130,7 @@ function movedBody(f: SplitForm, moving: number, lots: readonly Lot[], label: Ev
     if (conditions.reduce((sum, c) => sum + c.packs, 0) !== n) return p.conditionsAdd(n);
   }
   let weighing: Record<string, unknown> | undefined;
-  if (n < (lot.held_packs ?? 0) || f.weigh.weight.trim()) {
+  if (n < (lot.held_packs ?? 0) || [f.weigh.weight, f.weigh.volume, f.weigh.groups].some((v) => v.trim())) {
     const body = measureBody(f.weigh, { weight: lot.expected_gross_weight?.unit || 'KGM', volume: lot.expected_volume?.unit || 'DMQ' }, weighed);
     if (typeof body === 'string') return body;
     weighing = body;
@@ -120,9 +139,9 @@ function movedBody(f: SplitForm, moving: number, lots: readonly Lot[], label: Ev
     ...(conditions.length ? { received_conditions: conditions } : {}), ...(f.packageType.trim() ? { received_package_type: f.packageType.trim().toUpperCase() } : {}), ...(weighing ? { weighing } : {}) };
 }
 
-/** The split as the platform takes it; a message when something is missing or does not add up. from: the house's own
- * consolidation, in which the rest stays only on another booking's line. */
-export function splitBody(shipment: string, part: Part | undefined, f: SplitForm, lots: readonly Lot[], from: string, label: EvidenceForm, weighed: EvidenceForm): Record<string, unknown> | string {
+/** The split as the platform takes it; a message when something is missing or does not add up. planned: every part of the
+ * house. from: its own consolidation, in which the rest stays only on another booking's line. */
+export function splitBody(shipment: string, part: Part | undefined, f: SplitForm, lots: readonly Lot[], planned: readonly Part[], from: string, label: EvidenceForm, weighed: EvidenceForm): Record<string, unknown> | string {
   if (!part) return zhCN.command.required(zhCN.shipments.obligation);
   const rest = restOf(part, f);
   if (typeof rest === 'string') return rest;
@@ -130,7 +149,7 @@ export function splitBody(shipment: string, part: Part | undefined, f: SplitForm
   if (f.shipment.trim() === shipment) return p.anotherId;
   const [booking = '', line = ''] = f.booking.split('|');
   if (f.target === from && !booking) return p.staysOnAnotherBooking;
-  const moved = movedBody(f, rest.moves.packs, lots, label, weighed);
+  const moved = movedBody(f, rest.moves.packs, receivedAtLeast(lots, planned, rest.moves.packs), lots, label, weighed);
   if (typeof moved === 'string') return moved;
   return reasonProblem(f.reason) ?? {
     shipment_id: shipment, obligation_id: part.obligation_id, obligation_version: part.obligation_version, ...rest.keeps, new_shipment_id: f.shipment.trim(),
@@ -148,8 +167,10 @@ export function useBookingLines(consolidation: string, enabled = true) {
   const bookings = useQueries({ queries: usable.map((b) => ({ queryKey: ['booking', b.booking_id], enabled,
     queryFn: ({ signal }: { signal: AbortSignal }) => getJSON<Booking>(`/v1/bookings/${enc(b.booking_id ?? '')}`, signal) })) });
   return {
-    read: list.isSuccess && bookings.every((b) => b.isSuccess),
-    error: list.error ?? bookings.find((b) => b.isError)?.error ?? null,
+    read: !!list.data && bookings.every((b) => !!b.data),
+    // what was not read, with nothing of an earlier read to go by
+    error: (!list.data ? list.error : null) ?? bookings.find((b) => b.isError && !b.data)?.error ?? null,
+    retry: () => { for (const q of [list, ...bookings]) if (q.isError) void q.refetch(); },
     options: bookings.flatMap((b) => (b.data?.data.capacity?.lines ?? []).map((l) => ({
       value: `${b.data!.data.booking_id}|${l.line}`, booking: b.data!.data.booking_id ?? '',
       label: p.bookingLine(b.data!.data.booking_id ?? '', l.line ?? 0, l.capacity?.pieces ?? 0, (l.legs ?? []).map((g) => `${g.flight || [g.vessel, g.voyage].filter(Boolean).join(' ')} ${g.loading?.code ?? ''}→${g.discharge?.code ?? ''}`).join(zhCN.sep)),
@@ -167,12 +188,32 @@ export function SplitDialog({ shipmentId, kind, onClose }: { shipmentId: string;
   const lots = useQuery({ queryKey: ['shipment', shipmentId, 'cargo-lots'], queryFn: ({ signal }) => getJSON<{ items?: Lot[] }>(`/v1/shipments/${enc(shipmentId)}/cargo-lots`, signal) });
   const from = membership.data?.data.live ? (membership.data.data.consolidation?.consolidation_id ?? '') : '';
   const consol = useQuery({ queryKey: ['consolidation', from], enabled: from !== '', queryFn: ({ signal }) => getJSON<Consolidation>(`/v1/consolidations/${enc(from)}`, signal) });
-  const failed = [shipment, membership, lots, consol].find((q) => q.isError);
-  if (failed) return <ProblemView error={failed.error} onRetry={() => void failed.refetch()} />;
-  if (membership.isSuccess && !from) return <p role="status">{zhCN.shipments.memberNone}</p>;
-  if (!shipment.isSuccess || !lots.isSuccess || !consol.isSuccess) return <LoadingState title={zhCN.states.loading} />;
-  return <SplitFields shipment={shipment.data.data} consol={consol.data.data} lots={(lots.data.data.items ?? []).filter((l) => l.state !== 'CLOSED')} kind={kind} onClose={onClose}
-    reload={() => { void shipment.refetch(); void membership.refetch(); void lots.refetch(); void consol.refetch(); }} />;
+  // a read again that fails keeps the form: only what was never read stops it (V2.189's review, L1)
+  if (shipment.data && lots.data && consol.data) {
+    return <SplitFields shipment={shipment.data.data} consol={consol.data.data} lots={lots.data.data.items ?? []} kind={kind} onClose={onClose}
+      reload={() => { void shipment.refetch(); void membership.refetch(); void lots.refetch(); void consol.refetch(); }} />;
+  }
+  const failed = [shipment, membership, lots, consol].filter((q) => q.isError && !q.data);
+  return (
+    <Waiting title={`${p.titles[kind]} ${shipmentId}`} onClose={onClose}>
+      {failed[0] ? <ProblemView error={failed[0].error} onRetry={() => { for (const q of failed) void q.refetch(); }} /> : membership.data && !from ? <p role="status">{zhCN.shipments.memberNone}</p> : <LoadingState title={zhCN.states.loading} />}
+    </Waiting>
+  );
+}
+
+/** The dialog while there is no form to fill yet: being read, not read, or nothing to split. */
+function Waiting({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent size="lg" aria-describedby={undefined}>
+        <DialogHeader><DialogTitle className="text-[16px]">{title}</DialogTitle></DialogHeader>
+        <DialogBody className="px-5 py-4 text-[14px]">{children}</DialogBody>
+        <DialogFooter className="flex justify-end px-5 py-3 border-t border-idpxyz-border">
+          <Button variant="outline" className="text-[14px]" onClick={onClose}>{zhCN.command.close}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function SplitFields({ shipment, consol, lots, kind, onClose, reload }: { shipment: Shipment; consol: Consolidation; lots: Lot[]; kind: SplitKind; onClose: () => void; reload: () => void }) {
@@ -184,9 +225,10 @@ function SplitFields({ shipment, consol, lots, kind, onClose, reload }: { shipme
   const planned = shipment.parts ?? [];
   const loaded = lots.reduce((n, l) => n + (l.loaded_packs ?? 0), 0);
   const held = lots.reduce((n, l) => n + (l.held_packs ?? 0), 0);
-  const [chosen, setChosen] = useState(planned.length === 1 ? '0' : '');
+  const [chosen, setChosen] = useState<Part | null>(planned.length === 1 ? planned[0]! : null);
+  const open = lots.filter((l) => l.state !== 'CLOSED'); // a closed lot gives nothing, but what it holds counts
   const [f, setF] = useState<SplitForm>(() => ({ packs: kind === 'REPLAN_OFFLOADED' && loaded > 0 ? String(loaded) : '', weight: '', volume: '', shipment: newId('SH'), target: '', booking: '', received: '',
-    lot: lots.length === 1 ? (lots[0]!.lot_id ?? '') : '', newLot: newId('L'), label: '', conditions: {}, packageType: '', weigh: { weight: '', volume: '', method: 'SCALE', groups: '' }, reason: '' }));
+    lot: open.length === 1 ? (open[0]!.lot_id ?? '') : '', newLot: newId('L'), label: '', conditions: {}, packageType: '', weigh: { weight: '', volume: '', method: 'SCALE', groups: '' }, reason: '' }));
   const [label, setLabel] = useState(newEvidence());
   const [weighed, setWeighed] = useState<EvidenceForm>({ ...newEvidence(), source: 'SCALE_TICKET' });
   const set = (patch: Partial<SplitForm>) => setF((was) => ({ ...was, ...patch }));
@@ -201,25 +243,25 @@ function SplitFields({ shipment, consol, lots, kind, onClose, reload }: { shipme
   });
   const lines = useBookingLines(f.target);
   const ulds = (consol.load_units ?? []).some((u) => u.kind === 'ULD');
-  const part = chosen === '' ? undefined : planned[Number(chosen)];
+  const part = stillPlanned(chosen, planned);
   const rest = part ? restOf(part, f) : null;
   const moving = rest && typeof rest !== 'string' ? rest.moves : null;
-  const lot = lots.find((l) => l.lot_id === f.lot);
+  const lot = open.find((l) => l.lot_id === f.lot);
   const received = whole(f.received) ?? 0;
   const mixed = (lot?.conditions ?? []).length > 1 && (lot?.conditions ?? []).some((c) => c.condition !== 'GOOD');
   const types = Array.from(new Set((lot?.lines ?? []).map((l) => l.package_type ?? '')));
-  // what stays is fewer than the warehouse holds: some of what moves is received
-  const over = moving && held > (part?.packs ?? 0) - moving.packs && planned.length === 1 ? held - ((part?.packs ?? 0) - moving.packs) : 0;
+  const over = moving ? receivedAtLeast(lots, planned, moving.packs) : 0;
   const here = kind === 'REPLAN_OFFLOADED' && ulds ? [{ value: from, label: p.staysHere(from) }] : [];
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={`${p.titles[kind]} ${id}`} description={p.notes[kind]} path={paths[kind]} subject={id} onReload={reload}
-      body={() => splitBody(id, part, f, lots, from, label, weighed)}
+      body={() => (chosen && !part ? p.planChanged : splitBody(id, part, f, lots, planned, from, label, weighed))}
       onDone={(a: Answer<unknown>) => {
         for (const key of ['operations', 'shipment', 'shipments', 'consolidation', 'consolidations', 'cargo-lots', 'pieces-awaiting-flight']) void qc.invalidateQueries({ queryKey: [key] });
         onClose();
         void navigate({ to: '/operations/$id', params: { id: (a.data as ExecutionOperation).operation_id ?? '' } });
       }}>
-      <SelectField label={zhCN.shipments.obligation} value={chosen} onChange={setChosen} empty="" options={planned.map((x, i) => ({ value: String(i), label: p.part(x.obligation_id ?? '', x.packs ?? 0, qtyText(x.gross_weight as Qty | undefined), qtyText(x.volume as Qty | undefined)) }))} />
+      {chosen && !part && <p role="alert" className="text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2">{p.planChanged}</p>}
+      <SelectField label={zhCN.shipments.obligation} value={part ? partKey(part) : ''} onChange={(v) => setChosen(planned.find((x) => partKey(x) === v) ?? null)} empty="" options={planned.map((x) => ({ value: partKey(x), label: p.part(x.obligation_id ?? '', x.packs ?? 0, qtyText(x.gross_weight as Qty | undefined), qtyText(x.volume as Qty | undefined)) }))} />
       <TextField label={p.fields.packs} hint={loaded > 0 ? p.loadedNow(loaded) : undefined} value={f.packs} onChange={(x) => set({ packs: x })} required maxLength={9} />
       <TextField label={p.fields.weight} value={f.weight} onChange={(x) => set({ weight: x })} required maxLength={16} />
       {!!part?.volume?.amount && <TextField label={p.fields.volume} value={f.volume} onChange={(x) => set({ volume: x })} required maxLength={16} />}
@@ -228,11 +270,13 @@ function SplitFields({ shipment, consol, lots, kind, onClose, reload }: { shipme
       </div>
       <TextField label={p.fields.shipment} hint={p.fields.shipmentHint} value={f.shipment} onChange={(x) => set({ shipment: x })} required maxLength={64} />
       <SelectField label={p.fields.target} value={f.target} onChange={(x) => set({ target: x, booking: '' })} empty={p.noTarget}
-        hint={others.isSuccess && others.data.length === 0 ? zhCN.consolidations.noTargets : undefined}
+        hint={others.data?.length === 0 ? zhCN.consolidations.noTargets : undefined}
         options={[...here, ...(others.data ?? []).map((s) => ({ value: s.consolidation_id ?? '', label: zhCN.consolidations.target(s.consolidation_id ?? '', s.planned_departure ?? '') }))]} />
-      {f.target !== '' && <SelectField label={p.fields.booking} value={f.booking} onChange={(x) => set({ booking: x })} empty={p.noBooking} options={lines.options}
+      {others.isError && !others.data && <ProblemView error={others.error} onRetry={() => void others.refetch()} />}
+      {f.target !== '' && lines.error && <ProblemView error={lines.error} onRetry={lines.retry} />}
+      {f.target !== '' && !lines.error && <SelectField label={p.fields.booking} value={f.booking} onChange={(x) => set({ booking: x })} empty={p.noBooking} options={lines.options}
         hint={lines.read && lines.options.length === 0 ? p.noLines(f.target) : undefined} />}
-      {lots.length > 0 && (
+      {held > 0 && (
         <fieldset className="flex flex-col gap-3 rounded border border-idpxyz-border p-3">
           <legend className="px-1 text-[13px] text-idpxyz-textMuted">{p.receivedTitle}</legend>
           <p className="text-[13px] text-idpxyz-textMuted">{p.receivedNote(held)}</p>
@@ -240,7 +284,7 @@ function SplitFields({ shipment, consol, lots, kind, onClose, reload }: { shipme
           <TextField label={p.fields.received} hint={p.fields.receivedHint} value={f.received} onChange={(x) => set({ received: x })} maxLength={9} />
           {received > 0 && (
             <>
-              <SelectField label={p.fields.lot} value={f.lot} onChange={(x) => set({ lot: x, conditions: {}, packageType: '' })} empty="" options={lots.map((l) => ({ value: l.lot_id ?? '', label: p.lotFree(l.lot_id ?? '', freeIn(l)) }))} />
+              <SelectField label={p.fields.lot} value={f.lot} onChange={(x) => set({ lot: x, conditions: {}, packageType: '' })} empty="" options={open.map((l) => ({ value: l.lot_id ?? '', label: p.lotFree(l.lot_id ?? '', freeIn(l)) }))} />
               {mixed && (lot?.conditions ?? []).map((c) => (
                 <TextField key={c.condition} label={p.ofCondition(conditionText(enums.name, c.condition), c.packs ?? 0)} value={f.conditions[c.condition ?? ''] ?? ''} onChange={(x) => set({ conditions: { ...f.conditions, [c.condition ?? '']: x } })} maxLength={9} />
               ))}
@@ -279,7 +323,7 @@ export function LinkCapacityDialog({ shipmentId, consolidation, current, revisio
         return booking ? { booking_id: booking, line: Number(line) } : zhCN.command.required(p.fields.booking);
       }}>
       <Facts rows={[[zhCN.shipments.exec.consolidation, consolidation], [p.link.now, current?.booking_id ? <span key="n">{`${current.booking_id} · ${current.line ?? ''} `}{current.departure && <DateTime at={current.departure} kind="estimated" />}</span> : p.link.none]]} />
-      {lines.error ? <ProblemView error={lines.error} /> : (
+      {lines.error ? <ProblemView error={lines.error} onRetry={lines.retry} /> : (
         <SelectField label={p.fields.booking} value={chosen} onChange={setChosen} empty="" options={lines.options} hint={lines.read && lines.options.length === 0 ? p.noLines(consolidation) : undefined} />
       )}
     </CommandDialog>

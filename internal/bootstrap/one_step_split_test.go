@@ -83,7 +83,8 @@ func (f *splitFUL) GetShipmentPlanSnapshotV2(_ context.Context, q fulapi.GetShip
 	}
 	var s fulapi.ShipmentPlanSnapshotV2
 	s.Packs = 4
-	s.Parts = []fulapi.PlannedPart{{ObligationID: "OB-HL2", ObligationVersion: 1, Packs: 4, ObligationPacks: 4}}
+	s.Parts = []fulapi.PlannedPart{{ObligationID: "OB-HL2", ObligationVersion: 1, Packs: 4, ObligationPacks: 4,
+		GrossWeight: kernel.Quantity{Unit: "KGM", Amount: 200}, Volume: kernel.Quantity{Unit: "DMQ", Amount: 1000}}}
 	return s, nil
 }
 
@@ -193,6 +194,33 @@ func TestTheSplitsTargetIsCheckedBeforeAnythingIsRecorded(t *testing.T) {
 	// V2.136 (SP-L2): FUL records the booking the rest is linked to, the consolidation being the same
 	if ful.started.ToConsolidationID != "" || ful.started.ToBookingID != "BK-L2" {
 		t.Fatalf("the split's record: to %q, booking %q", ful.started.ToConsolidationID, ful.started.ToBookingID)
+	}
+}
+
+// V2.189's review (L5): what stays and what moves, when stated, add up to the part's weight and volume as to its
+// pieces; a part changed after the person read it is refused before anything is recorded.
+func TestTheTwoPartsOfASplitAddUpToThePart(t *testing.T) {
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	dm := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "DMQ", Amount: n} }
+	for name, c := range map[string]struct {
+		packs                    int64
+		kept, rest, keptV, restV kernel.Quantity
+		planned                  bool
+	}{
+		"they add up":               {1, kg(150), kg(50), dm(700), dm(300), true},
+		"the pieces do not":         {2, kg(150), kg(50), dm(700), dm(300), false},
+		"the weight does not":       {1, kg(150), kg(60), dm(700), dm(300), false},
+		"the volume does not":       {1, kg(150), kg(50), dm(700), dm(200), false},
+		"no volume of what moves":   {1, kg(150), kg(50), dm(700), kernel.Quantity{}, false},
+		"the weights' units differ": {1, kg(150), kernel.Quantity{Unit: "LBR", Amount: 50}, dm(700), dm(300), false},
+	} {
+		o, ful, _ := splitOneStep()
+		r := splitRequest("OP-ADD", "C-L1", "BK-L2", 1)
+		r.RestPacks, r.GrossWeight, r.RestGrossWeight, r.Volume, r.RestVolume = c.packs, c.kept, c.rest, c.keptV, c.restV
+		_, err := o.ReplanOffloaded(splitCtx(), r)
+		if c.planned != errors.Is(err, errSplitPlanned) || !c.planned && (!errors.Is(err, ErrOneStepRequest) || ful.started != nil) {
+			t.Errorf("%s: %v, started %v", name, err, plannedSteps(ful))
+		}
 	}
 }
 

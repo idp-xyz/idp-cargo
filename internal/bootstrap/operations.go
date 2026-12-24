@@ -34,7 +34,9 @@ import (
 // The request's id (Idempotency-Key) is the operation's id. Sent again, the same request finishes the operation: a step
 // whose outcome is not recorded is sent again unchanged, so a module that committed it answers its stored receipt and
 // does it never twice; a refused step is prepared again (from the modules' state then) as its next attempt; the steps
-// planned at the first sending stay the plan. Nothing is rolled back: a refused step stops the operation, which waits on
+// planned at the first sending stay the plan. A step refused because its record changed meanwhile is prepared again in the
+// same run, stepTries times at most, and a refresh the worker did first is done (V2.189).
+// Nothing is rolled back: a refused step stops the operation, which waits on
 // FUL's list of operations (STOPPED, with the step and the refusal) until it is sent again or abandoned by whoever asked
 // for it. Infrastructure failures (a module unreachable) are answered as they are, and leave the step as issued.
 
@@ -550,6 +552,25 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 // errStepDone says a step was found done while it was prepared (a discrepancy resolved meanwhile): it is recorded done.
 var errStepDone = errors.New("bootstrap: the step is done already")
 
+// addsUp is whether what stays and what moves are the whole; a whole not given has neither.
+func addsUp(kept, rest, whole kernel.Quantity) bool {
+	if whole.Amount == 0 {
+		return kept.Amount == 0 && rest.Amount == 0
+	}
+	sum, err := kept.Add(rest)
+	return err == nil && sum == whole
+}
+
+func quantities(qs ...kernel.Quantity) string {
+	var out []string
+	for _, q := range qs {
+		if q.Amount != 0 {
+			out = append(out, fmt.Sprintf("%d %s", q.Amount, q.Unit))
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
 // splittable checks, before anything is recorded, what a split needs (V2.115 review): the house plans the obligation at
 // the version, keeps fewer of its pieces but some, and the pieces that move are stated when it plans part of a larger
 // obligation; the new shipment is unknown to FUL; before the tender the consolidation is open, after an offload it is
@@ -586,6 +607,9 @@ func (o *OneStep) splittable(ctx context.Context, r SplitHouseInOneStep, kind, f
 		return false, false, fmt.Errorf("%w: house %s keeps some of its %d pieces of %s, and fewer", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs, r.ObligationID)
 	case r.RestPacks != 0 && r.RestPacks != moving:
 		return false, false, fmt.Errorf("%w: the pieces that move are the house's %d less the %d it keeps", ErrOneStepRequest, plannedPart.Packs, r.Packs)
+	case r.RestPacks != 0 && (!addsUp(r.GrossWeight, r.RestGrossWeight, plannedPart.GrossWeight) || !addsUp(r.Volume, r.RestVolume, plannedPart.Volume)):
+		return false, false, fmt.Errorf("%w: what house %s keeps of %s and what moves add up to the part's weight and volume: %s", ErrOneStepRequest,
+			r.ShipmentID, r.ObligationID, quantities(plannedPart.GrossWeight, plannedPart.Volume)) // V2.189's review, L5
 	case r.RestPacks == 0 && plannedPart.Packs != plannedPart.ObligationPacks:
 		return false, false, fmt.Errorf("%w: house %s plans %d of the %d pieces of %s: state the pieces that move", ErrOneStepRequest, r.ShipmentID, plannedPart.Packs,
 			plannedPart.ObligationPacks, r.ObligationID)
@@ -1247,6 +1271,7 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 			return fulapi.ExecutionOperation{}, err
 		}
 	}
+	tries := 0 // of the step the operation waits at, in this run
 	for {
 		if rec, err = o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: op.tenant, OperationID: op.id}); err != nil {
 			return fulapi.ExecutionOperation{}, err
@@ -1291,6 +1316,9 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 		if err == nil && !already { // a step found done while it was prepared is recorded done, not sent
 			err = o.send(ctx, step, payload)
 		}
+		if nothingToRefresh(err) {
+			err = nil // the worker follows the same change and refreshed the record first (V2.189): the step is done
+		}
 		switch {
 		case err != nil && !refusal(err):
 			return fulapi.ExecutionOperation{}, err // the step stays issued: the same request sends it again
@@ -1308,7 +1336,9 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 		if _, err := o.ful.RecordOperationStepOutcome(record, outcome); err != nil {
 			return fulapi.ExecutionOperation{}, err
 		}
-		if outcome.Refusal != "" {
+		if tries++; outcome.Refusal == "" {
+			tries = 0
+		} else if !changedMeanwhile(err) || tries >= stepTries {
 			return o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: op.tenant, OperationID: op.id})
 		}
 	}
@@ -1611,6 +1641,21 @@ func refusal(err error) bool {
 		comapi.ErrRejected, comapi.ErrConflict, comapi.ErrNotFound, comapi.ErrUnauthorized, comapi.ErrUnauthenticated, comapi.ErrIdempotencyConflict,
 		ErrOneStepRequest,
 	} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return false
+}
+
+// stepTries is how many times a run prepares and sends a step that meets a conflict before the operation stops (V2.189).
+const stepTries = 3
+
+// changedMeanwhile is whether a module refused a step because its record changed between the step's reading and its
+// command: most often the worker, following the plan the operation itself changed. The run reads again and sends the
+// step's next attempt instead of leaving it to the person (V2.189).
+func changedMeanwhile(err error) bool {
+	for _, kind := range []error{phyapi.ErrConflict, fulapi.ErrConflict, airapi.ErrConflict, seaapi.ErrConflict, bookapi.ErrConflict, comapi.ErrConflict} {
 		if errors.Is(err, kind) {
 			return true
 		}

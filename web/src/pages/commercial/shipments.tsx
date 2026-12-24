@@ -154,7 +154,7 @@ export function ShipmentPage() {
     void qc.invalidateQueries({ queryKey: ['shipments'] });
   };
   if (shipment.isPending) return <LoadingState title={zhCN.states.loading} />;
-  if (shipment.isError) return <div className="p-4"><ProblemView error={shipment.error} onRetry={() => void shipment.refetch()} /></div>;
+  if (!shipment.data) return <div className="p-4"><ProblemView error={shipment.error} onRetry={() => void shipment.refetch()} /></div>;
   const x = shipment.data.data;
   const live = x.status !== 'CANCELLED';
   const action = (label: string, perm: string, d: ShipmentDialog, show = true) =>
@@ -319,6 +319,12 @@ function ShipmentLots({ id }: { id: string }) {
   );
 }
 
+/** The booking's line a shipment's main carriage is linked to now: its latest link in the consolidation it is in; a link
+ * of the consolidation it left says nothing of this one (V2.189's review, L3). */
+export function currentLink(e: Pick<Execution, 'consolidation_id' | 'links'>): CapacityLink | undefined {
+  return (e.links ?? []).filter((l) => !!e.consolidation_id && l.consolidation_id === e.consolidation_id).at(-1);
+}
+
 function ExecutionPanel({ id, live, revision, done }: { id: string; live: boolean; revision: string | null; done: () => void }) {
   const allowed = useCan();
   const enums = useEnums();
@@ -336,9 +342,9 @@ function ExecutionPanel({ id, live, revision, done }: { id: string; live: boolea
     [],
   );
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
-  if (q.isError) return <ProblemView error={q.error} onRetry={() => void q.refetch()} />;
+  if (!q.data) return <ProblemView error={q.error} onRetry={() => void q.refetch()} />;
   const e = q.data.data;
-  const now = (e.links ?? []).at(-1);
+  const now = currentLink(e);
   return (
     <>
       <Section title={s.tabs.execution}>

@@ -256,9 +256,9 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 		t.Fatal("SH-B still on AM-1")
 	}
 
-	// FUL refuses the second step: the operation stops there, on the list; sent again, it finishes without PHY's step twice
+	// FUL refuses the second step as often as a run tries it (V2.189): the operation stops there, on the list; sent again, it finishes without PHY's step twice
 	phy := &countingPHY{OneStepPHY: d.modules.PHY}
-	d.modules.PHY, d.modules.FUL = phy, &refusingFUL{OneStepFUL: d.modules.FUL, refuse: 1}
+	d.modules.PHY, d.modules.FUL = phy, &refusingFUL{OneStepFUL: d.modules.FUL, refuse: stepTries}
 	if o, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 16); err != nil || o.State != fulapi.OperationStopped || o.NextStep != 2 ||
 		o.Steps[0].State != fulapi.StepDone || o.Steps[1].State != fulapi.StepRefused || !strings.Contains(o.Steps[1].Refusal, "the shipment changed meanwhile") {
 		t.Fatalf("stopped at the second step: %v %s %+v", err, steps(o), o)
@@ -274,7 +274,7 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 17); err == nil || !strings.Contains(err.Error(), "unreachable") {
 		t.Fatalf("AIR unreachable: %v", err)
 	}
-	if o = d.operation("OP-MOVE-C"); o.State != fulapi.OperationRunning || o.NextStep != 3 || o.Steps[2].State != fulapi.StepIssued || o.Steps[1].Attempt != 2 {
+	if o = d.operation("OP-MOVE-C"); o.State != fulapi.OperationRunning || o.NextStep != 3 || o.Steps[2].State != fulapi.StepIssued || o.Steps[1].Attempt != stepTries+1 {
 		t.Fatalf("issued, its outcome not recorded: %s %+v", steps(o), o)
 	}
 	// sent again, AIR answers a conflict: it did not commit the command (no other runner, receipts looked up first), so the
@@ -288,7 +288,7 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 	if _, err = d.change("OP-MOVE-C", "SH-C", "C-2", "C-1", 17); err == nil || !strings.Contains(err.Error(), "the answer was lost") {
 		t.Fatalf("the answer of the last step lost: %v", err)
 	}
-	if o = d.operation("OP-MOVE-C"); o.NextStep != 4 || o.Steps[2].Attempt != 2 || o.Steps[3].State != fulapi.StepIssued {
+	if o = d.operation("OP-MOVE-C"); o.NextStep != 4 || o.Steps[2].Attempt != stepTries+1 || o.Steps[3].State != fulapi.StepIssued {
 		t.Fatalf("the last step issued: %s", steps(o))
 	}
 	d.modules.AIR = &replayRefusingAIR{OneStepAIR: air}
@@ -368,7 +368,7 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 	}
 
 	// a stopped operation abandoned by whoever asked for it, once no runner runs it
-	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: 1}
+	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: stepTries}
 	if o, err = d.change("OP-MOVE-C2", "SH-C", "C-1", "C-2", 24); err != nil || o.State != fulapi.OperationStopped {
 		t.Fatalf("stopped: %v %s", err, steps(o))
 	}
@@ -402,7 +402,7 @@ func TestAStoppedOperationIsGoneOnWithFromTheRequestItKeepsWithEveryContext(t *t
 			OccurredAt: d.hours(h)})
 	}
 	phy, air := &countingPHY{OneStepPHY: d.modules.PHY}, d.modules.AIR
-	d.modules.PHY, d.modules.FUL = phy, &refusingFUL{OneStepFUL: d.ful, refuse: 1}
+	d.modules.PHY, d.modules.FUL = phy, &refusingFUL{OneStepFUL: d.ful, refuse: stepTries}
 	o, err := d.change("OP-MOVE-B", "SH-B", "C-1", "C-2", 15)
 	if err != nil || o.State != fulapi.OperationStopped || o.NextStep != 2 || !strings.Contains(o.Request, `"ToConsolidationID": "C-2"`) {
 		t.Fatalf("stopped at the second step: %v %s %+v", err, steps(o), o)
@@ -446,7 +446,7 @@ func TestAStoppedOperationIsGoneOnWithFromTheRequestItKeepsWithEveryContext(t *t
 	}
 
 	// an attach with a house bill of the person's own, and a short-shipment, stopped where FUL records the attachment
-	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: 1}
+	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: stepTries}
 	if o, err = d.runner().AttachHouse(d.ops, AttachHouseInOneStep{CommandID: "OP-ATTACH-C", TenantID: d.tenant, ActorID: "ops-1", ConsolidationID: "C-2",
 		ShipmentID: "SH-C", OccurredAt: d.hours(18)}); err != nil || o.State != fulapi.OperationStopped {
 		t.Fatalf("the attach stopped: %v %s", err, steps(o))
@@ -455,7 +455,7 @@ func TestAStoppedOperationIsGoneOnWithFromTheRequestItKeepsWithEveryContext(t *t
 		t.Fatalf("the attach gone on with: %v %s", err, steps(o))
 	}
 	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
-	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: 1}
+	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: stepTries}
 	if o, err = d.runner().ShortShip(d.ops, SplitHouseInOneStep{CommandID: "OP-SHORT-A", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-A", ObligationID: "OB-A",
 		ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-A2", ToConsolidationID: "C-2", Reason: "the shipper delivers 2 cartons late",
 		OccurredAt: d.hours(20)}); err != nil || o.State != fulapi.OperationStopped || o.NextStep != 8 {
@@ -646,6 +646,81 @@ func TestReceivedCartonsMoveWithAShortShipmentInOneStepWithEveryContext(t *testi
 		Evidence: d.evidence("WMS", "RELABEL-X", 15), OccurredAt: d.hours(15)})
 	if !errors.Is(err, phyapi.ErrRejected) || !strings.Contains(err.Error(), "names the re-plan operation") {
 		t.Fatalf("a transfer that names no operation: %v", err)
+	}
+}
+
+// followedFUL has the worker handle each plan FUL confirms before the operation goes on, as a worker faster than the
+// operation does.
+type followedFUL struct {
+	OneStepFUL
+	follow func(shipment string, at time.Time)
+}
+
+func (f *followedFUL) ConfirmShipmentPlan(ctx context.Context, c fulapi.ConfirmShipmentPlan) (fulapi.Receipt, error) {
+	r, err := f.OneStepFUL.ConfirmShipmentPlan(ctx, c)
+	if err == nil {
+		f.follow(c.ShipmentID, c.OccurredAt)
+	}
+	return r, err
+}
+
+// V2.189 (验收标准_阶段11_界面.md 二十之二 10): the worker follows the plan an operation changes and refreshes PHY's entry
+// and AIR's house before the operation's own steps get there. It does so at the event's business time, so that the
+// operation's later steps on the same movement are not before its last change; the operation's refreshes, finding
+// nothing new, are done; and a step that meets a conflict once is prepared again in the same run.
+func TestAnOperationAndTheWorkerFollowingItDoNotStopEachOtherWithEveryContext(t *testing.T) {
+	d := newOneStepDay(t, "one-step-followed")
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	worker, err := d.platform.CaseWorker(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := 0
+	d.modules.FUL = &followedFUL{OneStepFUL: &refusingFUL{OneStepFUL: d.ful, refuse: 1}, follow: func(shipment string, at time.Time) {
+		events++
+		e := fulEvent(fmt.Sprintf("E-FOLLOWED-%d", events), fulapi.ShipmentPlanConfirmed, shipment)
+		e.Scope, e.OccurredAt = d.tenant, at
+		if err := worker.subscribe(d.ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	o, err := d.runner().ShortShip(d.ops, SplitHouseInOneStep{CommandID: "OP-FOLLOWED", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-B",
+		ObligationID: "OB-B", ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-B2", ToConsolidationID: "C-1",
+		Reason: "the shipper delivers 2 cartons late", OccurredAt: d.hours(14)})
+	if !errors.Is(err, ErrOneStepRequest) { // the rest cannot stay in the same open consolidation
+		t.Fatalf("to its own consolidation: %v %s", err, steps(o))
+	}
+	o, err = d.runner().ShortShip(d.ops, SplitHouseInOneStep{CommandID: "OP-FOLLOWED", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-B",
+		ObligationID: "OB-B", ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-B2", ToConsolidationID: "C-2",
+		Reason: "the shipper delivers 2 cartons late", OccurredAt: d.hours(14)})
+	if err != nil || o.State != fulapi.OperationDone || events != 2 {
+		t.Fatalf("followed by the worker: %v %s, %d events", err, steps(o), events)
+	}
+	tries := map[string]int{}
+	for _, s := range o.Steps {
+		tries[s.Module+":"+s.Command] += int(s.Attempt)
+	}
+	if tries["PHY:RefreshHouseIntent"] != 1 || tries["AIR:RefreshHouseWaybillFacts"] != 1 || tries["FUL:RecordConsolAttachment"] != 3 {
+		t.Fatalf("the attempts: %v", tries)
+	}
+	if h, ok := d.house("AM-1", "SH-B"); !ok || h.Pieces != 4 {
+		t.Fatalf("SH-B on AM-1: %+v %v", h, ok)
+	}
+	// the same movement takes a change dated as the operation: the worker did not date its refresh later
+	if o, err = d.change("OP-AFTER", "SH-A", "C-1", "C-2", 14); err != nil || o.State != fulapi.OperationDone {
+		t.Fatalf("the next operation at the same time: %v %s %+v", err, steps(o), o.Steps)
+	}
+	var rows []string
+	if err = inboxRows(d.platform, d.tenant, &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if !strings.Contains(r, " DONE ") {
+			t.Errorf("the inbox: %s", r)
+		}
+	}
+	if len(rows) != 4 {
+		t.Errorf("the inbox: %v", rows)
 	}
 }
 

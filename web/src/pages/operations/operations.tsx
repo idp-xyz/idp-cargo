@@ -59,8 +59,9 @@ export function stepText(r: Row): string {
   return o.stepAt(r.step_no, r.steps ?? 0, commandName(r.step_command), r.step_subject ?? '');
 }
 
-const target = (r: { consolidation_id?: string; to_consolidation_id?: string; booking_id?: string }): string =>
-  [r.to_consolidation_id ? `${r.consolidation_id} → ${r.to_consolidation_id}` : (r.consolidation_id ?? ''), r.booking_id ?? ''].filter(Boolean).join(zhCN.sep);
+/** The consolidation and the booking an operation is about, each with the one it goes to. */
+export const target = (r: { consolidation_id?: string; to_consolidation_id?: string; booking_id?: string; to_booking_id?: string }): string =>
+  [[r.consolidation_id, r.to_consolidation_id], [r.booking_id, r.to_booking_id]].map(([from, to]) => (to ? `${from ?? ''} → ${to}`.trim() : (from ?? ''))).filter(Boolean).join(zhCN.sep);
 
 export const operationsCSVHeader = [o.lCols.id, o.lCols.kind, o.lCols.state, o.lCols.step, o.lCols.refusal, o.lCols.target, o.lCols.shipments, o.lCols.by, o.lCols.at, o.lCols.changed];
 export function operationsCSVCells(r: Row): unknown[] {
@@ -144,7 +145,7 @@ export function OperationPage() {
     refetchInterval: (s) => (s.state.data?.data.state === 'RUNNING' ? 10_000 : false) }); // another device may be running it
   const refresh = () => void qc.invalidateQueries({ queryKey: ['operation', id] });
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
-  if (q.isError) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>;
+  if (!q.data) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>; // a read again that fails keeps the page and an open dialog
   const x = q.data.data;
   const may = operationSteps(x, actor, allowed);
   const steps = x.steps ?? [];
@@ -178,6 +179,7 @@ export function OperationPage() {
           ] as Array<[string, React.ReactNode]> : []),
         ]} />
         {waits?.state === 'ISSUED' && <p role="status">{o.issued(waits.no ?? 0)}</p>}
+        {x.state === 'RUNNING' && <p role="status">{o.running}</p>}
         {may.why && <p role="status" className="text-idpxyz-textMuted">{may.why}</p>}
       </Section>
       <Section title={o.asked}><RequestView kind={x.kind ?? ''} request={x.request} /></Section>
@@ -200,6 +202,7 @@ export function OperationPage() {
         <CommandDialog {...common} title={o.actions.resume} description={o.notes.resume} path={`/v1/operations/${enc(id)}/resume`} submitLabel={o.actions.resume} body={() => ({})}
           onDone={(a: Answer<unknown>) => { setNotice(resumed(a.data as ExecutionOperation)); setDialog(null); changed(); }}>
           {waits && <p>{waits.state === 'ISSUED' ? o.issued(waits.no ?? 0) : o.goesOn(waits.no ?? 0, steps.length, commandName(waits.command), done)}</p>}
+          {x.state === 'RUNNING' && <p role="status" className="font-medium">{o.running}</p>}
           {waits?.refusal && <p>{o.lastRefusal(refusalText(waits.refusal))}</p>}
         </CommandDialog>
       )}

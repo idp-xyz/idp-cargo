@@ -24,7 +24,7 @@ const proof = (source: string, reference: string, h: number) => ({ source, refer
 class Ground {
   private n = 0;
   private tokens = new Map<string, string>();
-  constructor(private readonly http: APIRequestContext) {}
+  constructor(private readonly http: APIRequestContext, private readonly keys = 'ground') {}
   private async token(actor: string, role: string): Promise<string> {
     const known = this.tokens.get(`${actor}/${role}`);
     if (known) return known;
@@ -43,7 +43,7 @@ class Ground {
   async post(role: string, path: string, rev: string, body: Body): Promise<Record<string, any>> {
     for (let i = 0; ; i++) {
       const match = rev.startsWith('/') ? (await this.get(rev)).etag : rev;
-      const r = await this.http.post(path, { data: body, headers: { Authorization: `Bearer ${await this.token({ admin: 'ada', ops: 'otto', warehouse: 'walt' }[role]!, role)}`, 'Idempotency-Key': `ground-${++this.n}`, ...(match ? { 'If-Match': match } : {}) } });
+      const r = await this.http.post(path, { data: body, headers: { Authorization: `Bearer ${await this.token({ admin: 'ada', ops: 'otto', warehouse: 'walt' }[role]!, role)}`, 'Idempotency-Key': `${this.keys}-${++this.n}`, ...(match ? { 'If-Match': match } : {}) } });
       if (r.status() === 409 && rev.startsWith('/') && i < 3) continue;
       expect([200, 201], `POST ${path}: ${r.status()} ${r.ok() ? '' : await r.text()}`).toContain(r.status());
       return (await r.json()) as Record<string, any>;
@@ -289,14 +289,16 @@ test('HA1’s offloaded cartons re-planned from the offloaded list: moved to a n
   await field(o1, '新货票号').fill('HA1-2');
   await field(o1, '新货票去哪个集拼').selectOption('C-A2');
   await field(o1, '订舱和行').selectOption('BK-2|1');
-  await expect(dialog(o1)).toContainText('走的件里应有 2 件是已收的');
+  await expect(dialog(o1)).toContainText('走的件里至少有 2 件是已收的');
+  await field(o1, '原因').fill('两件改走 C-A2 的航班');
+  await dialog(o1).getByRole('button', { name: '提交' }).click(); // the received ones left out: refused, not sent
+  await expect(dialog(o1).getByRole('alert')).toContainText('走的件里至少有 2 件是仓库已收的');
   await field(o1, '走的件里已收几件').fill('2');
   await field(o1, '新批次号').fill('L-HA1-2');
   await field(o1, '新标签编号').fill('LBL-HA1-2');
   await dialog(o1).getByRole('group', { name: '换标签的证据' }).getByLabel('证据编号').fill('RELABEL-HA1-2');
   await field(o1, '称得的毛重（公斤）').fill('100');
   await dialog(o1).getByRole('group', { name: '走的件称重' }).getByLabel('证据编号').fill('WEIGH-HA1-2');
-  await field(o1, '原因').fill('两件改走 C-A2 的航班');
   await axe(o1, 're-plan');
   await dialog(o1).getByRole('button', { name: '提交' }).click();
   await expect(o1).toHaveURL(/\/operations\//);
@@ -310,4 +312,25 @@ test('HA1’s offloaded cartons re-planned from the offloaded list: moved to a n
   await o1.goto('/exceptions');
   await expect(o1.getByRole('table', { name: '被拉下还没走的件' }).getByRole('row').filter({ hasText: 'HA1' })).toHaveCount(0);
   console.log('walk: HA1 re-planned 6 → 4 from the offloaded list; HA1-2 with 2 cartons in L-HA1-2, weighed 100 kg, on C-A2 and BK-2 line 1; no piece waits any more');
+});
+
+test('a carrier’s schedule change: the operation’s page says the new times and cut-offs that were asked for', async ({ browser, request }) => {
+  const g = new Ground(request, 'later');
+  const evidence = await g.mail('BK-2 delayed', 25);
+  const etd = hours(departs + 30);
+  const op = await g.post('ops', '/v1/operations/follow-booking-change', '', { booking_id: 'BK-2', reason: 'SCHEDULE_CHANGE', answer: { channel: 'EMAIL', evidence, reason_text: 'aircraft rotation' },
+    lines: [{ capacity: { pieces: 20, gross_weight: kg(1000) }, legs: [{ loading: iata('PVG'), discharge: iata('JFK'), flight: 'MU589', etd, eta: hours(departs + 44), cut_offs: [{ kind: 'CARGO_ACCEPTANCE', at: hours(departs + 24), time_zone: 'Asia/Shanghai' }] }] }], occurred_at: new Date().toISOString() });
+  expect(op.state, JSON.stringify(op.steps)).toBe('DONE');
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.goto(`/operations/${op.operation_id}`);
+  const asked = o1.getByRole('region', { name: '要做什么' });
+  const china = (t: string) => `${new Date(t).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })} 北京时间`;
+  await expect(asked).toContainText(`开航 ${china(etd)}`);
+  await expect(asked).toContainText(`截止：`);
+  await expect(asked).toContainText(china(hours(departs + 24)));
+  await expect(asked).toContainText('承运人的原因 aircraft rotation');
+  await axe(o1, 'booking change');
+  await o1.goto('/operations?state=ALL&booking=BK-2');
+  await expect(o1.getByRole('table', { name: '一步操作' }).getByRole('row').filter({ hasText: '→ BK-2' }).first()).toBeVisible();
+  console.log('walk: BK-2 delayed by its carrier in one step; the page says the new departure, arrival and cut-off; the list names the booking a split went to');
 });

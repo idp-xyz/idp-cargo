@@ -525,6 +525,9 @@ func (a authorizer) RequireLotAction(ctx context.Context, s application.Scope, a
 // classify wraps known PHY, kernel and Bento causes in their api error kind and passes anything else through.
 func classify(err error) error {
 	var kind error
+	if errors.Is(err, domain.ErrNothingToRefresh) { // a rejection a follower tells apart (V2.189)
+		return fmt.Errorf("%w: %w", api.ErrNothingToRefresh, err)
+	}
 	switch {
 	case errors.Is(err, application.ErrUnauthenticated):
 		kind = api.ErrUnauthenticated
@@ -545,7 +548,7 @@ func classify(err error) error {
 		errors.Is(err, application.ErrEquipmentRefused), errors.Is(err, application.ErrULDRefused),
 		errors.Is(err, domain.ErrWindowMismatch), errors.Is(err, domain.ErrOtherLegalEntity), errors.Is(err, domain.ErrInvalidMembership),
 		errors.Is(err, domain.ErrAlreadyAttached), errors.Is(err, domain.ErrNotAttached), errors.Is(err, domain.ErrSameConsolidation),
-		errors.Is(err, domain.ErrInvalidReason), errors.Is(err, domain.ErrNothingToRefresh), errors.Is(err, domain.ErrShipmentNotCancelled),
+		errors.Is(err, domain.ErrInvalidReason), errors.Is(err, domain.ErrShipmentNotCancelled),
 		errors.Is(err, domain.ErrMemberStale), errors.Is(err, domain.ErrMemberNotAllocated), errors.Is(err, application.ErrInvalidQuery),
 		physicalRejection(err),
 		errors.Is(err, application.ErrUnknownShipment), errors.Is(err, application.ErrUnknownOperation), errors.Is(err, application.ErrLocationRefused),

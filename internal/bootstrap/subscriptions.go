@@ -219,6 +219,25 @@ func plannedIntent(ctx context.Context, ful subscriptionFUL, tenant, shipment st
 	return intent, intent.Status == fulapi.StatusPlanned && intent.ConsolidationID != "", nil
 }
 
+// followed sends a follower's refresh at the business time of the change it follows, the event's (V2.189; 验收标准_阶段11
+// 二十之二 10): the change may be a step of a one-step operation, whose next steps on the same record carry that time and
+// would be refused after a later one. The worker's clock is taken when the event does not say (a failed event tried
+// again) and when the refresh is refused at the event's time, the record having changed since.
+func followed(e eventing.Envelope, now func() time.Time, send func(at time.Time) error) error {
+	if !e.OccurredAt.IsZero() {
+		if err := send(e.OccurredAt.UTC()); err == nil || nothingToRefresh(err) ||
+			!errors.Is(err, phyapi.ErrRejected) && !errors.Is(err, airapi.ErrRejected) && !errors.Is(err, seaapi.ErrRejected) {
+			return err
+		}
+	}
+	return send(now().UTC().Truncate(time.Microsecond))
+}
+
+// nothingToRefresh is whether PHY, AIR or SEA answers a refresh that the record holds what FUL reports already.
+func nothingToRefresh(err error) bool {
+	return errors.Is(err, phyapi.ErrNothingToRefresh) || errors.Is(err, airapi.ErrNothingToRefresh) || errors.Is(err, seaapi.ErrNothingToRefresh)
+}
+
 // subscribeHouseIntent: PHY takes FUL's changed plan into the membership of an OPEN consolidation, when the plan version is not
 // the one PHY verified (六 3).
 func subscribeHouseIntent(ful subscriptionFUL, phy subscriptionPHY, now func() time.Time) subscription {
@@ -237,10 +256,12 @@ func subscribeHouseIntent(ful subscriptionFUL, phy subscriptionPHY, now func() t
 		if i < 0 || c.Members[i].PlanVersion == intent.PlanVersion {
 			return nil
 		}
-		_, err = phy.RefreshHouseIntent(ctx, phyapi.RefreshHouseIntent{CommandID: commandOf(name, e), TenantID: e.Scope, ActorID: WorkerActor,
-			ConsolidationID: c.ConsolidationID, ShipmentID: shipment, ExpectedMembershipRevision: c.Members[i].MembershipRevision,
-			OccurredAt: now().UTC().Truncate(time.Microsecond)})
-		return ignore(err, phyapi.ErrIdempotencyConflict)
+		err = followed(e, now, func(at time.Time) error {
+			_, err := phy.RefreshHouseIntent(ctx, phyapi.RefreshHouseIntent{CommandID: commandOf(name, e), TenantID: e.Scope, ActorID: WorkerActor,
+				ConsolidationID: c.ConsolidationID, ShipmentID: shipment, ExpectedMembershipRevision: c.Members[i].MembershipRevision, OccurredAt: at})
+			return err
+		})
+		return ignore(err, phyapi.ErrIdempotencyConflict, phyapi.ErrNothingToRefresh)
 	}}
 }
 
@@ -255,15 +276,17 @@ func subscribeHouseFacts(ful subscriptionFUL, air subscriptionAIR, sea subscript
 		if err != nil || !planned {
 			return err
 		}
-		at := now().UTC().Truncate(time.Microsecond)
 		switch intent.TransportMode {
 		case "AIR":
 			m, err := air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: e.Scope, ConsolidationID: intent.ConsolidationID})
 			if err != nil || m.State != airapi.StateOpen || !slices.ContainsFunc(m.Houses, func(h airapi.House) bool { return h.ShipmentID == shipment }) {
 				return ignore(err, airapi.ErrNotFound)
 			}
-			_, err = air.RefreshHouseWaybillFacts(ctx, airapi.RefreshHouseWaybillFacts{CommandID: commandOf(name, e), TenantID: e.Scope, ActorID: WorkerActor,
-				MovementID: m.MovementID, ExpectedRevision: m.Revision, ShipmentID: shipment, OccurredAt: at})
+			err = followed(e, now, func(at time.Time) error {
+				_, err := air.RefreshHouseWaybillFacts(ctx, airapi.RefreshHouseWaybillFacts{CommandID: commandOf(name, e), TenantID: e.Scope, ActorID: WorkerActor,
+					MovementID: m.MovementID, ExpectedRevision: m.Revision, ShipmentID: shipment, OccurredAt: at})
+				return err
+			})
 			return ignore(err, airapi.ErrIdempotencyConflict, airapi.ErrNothingToRefresh)
 		case "SEA":
 			movements, err := sea.ListOceanMovementsByConsolidation(ctx, seaapi.ListOceanMovementsByConsolidation{TenantID: e.Scope, ConsolidationID: intent.ConsolidationID})
@@ -275,8 +298,11 @@ func subscribeHouseFacts(ful subscriptionFUL, air subscriptionAIR, sea subscript
 				if m.State != seaapi.StateOpen || !slices.ContainsFunc(m.Houses, func(h seaapi.House) bool { return h.ShipmentID == shipment }) {
 					continue
 				}
-				_, err = sea.RefreshHouseBillFacts(ctx, seaapi.RefreshHouseBillFacts{CommandID: commandOf(name, e, m.MovementID), TenantID: e.Scope,
-					ActorID: WorkerActor, MovementID: m.MovementID, ExpectedRevision: m.Revision, ShipmentID: shipment, OccurredAt: at})
+				err = followed(e, now, func(at time.Time) error {
+					_, err := sea.RefreshHouseBillFacts(ctx, seaapi.RefreshHouseBillFacts{CommandID: commandOf(name, e, m.MovementID), TenantID: e.Scope,
+						ActorID: WorkerActor, MovementID: m.MovementID, ExpectedRevision: m.Revision, ShipmentID: shipment, OccurredAt: at})
+					return err
+				})
 				if err = ignore(err, seaapi.ErrIdempotencyConflict, seaapi.ErrNothingToRefresh); err != nil {
 					failed = append(failed, fmt.Errorf("movement %s: %w", m.MovementID, err))
 				}

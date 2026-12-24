@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"slices"
@@ -27,7 +28,9 @@ type subscribed struct {
 	facts     map[string]seaapi.OceanDocFacts // by movement
 	docs      []docapi.DocumentSummary
 	version   map[string]docapi.DocumentVersion
-	refresh   error // what SEA's refresh answers
+	refresh   error       // what SEA's refresh answers
+	last      time.Time   // the movements' last change
+	at        []time.Time // the times of SEA's refreshes
 	got       []string
 }
 
@@ -53,6 +56,10 @@ func (s *subscribed) GetOceanDocFacts(_ context.Context, q seaapi.GetOceanDocFac
 }
 func (s *subscribed) RefreshHouseBillFacts(_ context.Context, c seaapi.RefreshHouseBillFacts) (seaapi.Receipt, error) {
 	s.got = append(s.got, "sea "+c.MovementID+" "+c.ShipmentID+" "+c.CommandID)
+	s.at = append(s.at, c.OccurredAt)
+	if c.OccurredAt.Before(s.last) {
+		return seaapi.Receipt{}, fmt.Errorf("%w: test: before the movement's last change", seaapi.ErrRejected)
+	}
 	return seaapi.Receipt{}, s.refresh
 }
 func (s *subscribed) ListDocumentsForShipment(context.Context, docapi.ListDocumentsForShipment) ([]docapi.DocumentSummary, error) {
@@ -119,6 +126,36 @@ func TestTheSubscriptionsFollowTheirEvents(t *testing.T) {
 		"sea OM-1 SH-1 sub:transport.house-facts:E6:OM-1", "sea OM-3 SH-1 sub:transport.house-facts:E6:OM-3"}
 	if !slices.Equal(s.got, want) {
 		t.Fatalf("sent %v, want %v", s.got, want)
+	}
+}
+
+// V2.189 (验收标准_阶段11_界面.md 二十之二 10): a follower's refresh is dated as the change it follows, so that a one-step
+// operation's next command on the same record is not before it; the worker's clock is taken when the record changed
+// after that, and for an event that does not say when it occurred. Only a refusal is sent again.
+func TestAFollowersRefreshIsDatedAsTheChangeItFollows(t *testing.T) {
+	clock, changed := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC), time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	for name, c := range map[string]struct {
+		occurred, last time.Time
+		refresh        error
+		want           []time.Time
+		fails          bool
+	}{
+		"the event's time":               {occurred: changed, want: []time.Time{changed}},
+		"nothing to refresh":             {occurred: changed, refresh: seaapi.ErrNothingToRefresh, want: []time.Time{changed}},
+		"the record changed since":       {occurred: changed, last: changed.Add(time.Minute), want: []time.Time{changed, clock}},
+		"a conflict is not sent again":   {occurred: changed, refresh: seaapi.ErrConflict, want: []time.Time{changed}, fails: true},
+		"an event that states no time":   {want: []time.Time{clock}},
+		"refused at the clock's as well": {occurred: changed, last: clock.Add(time.Minute), want: []time.Time{changed, clock}, fails: true},
+	} {
+		s := &subscribed{intent: fulapi.LoadIntent{ShipmentID: "SH-1", ConsolidationID: "C-1", PlanVersion: 3, TransportMode: "SEA", Status: fulapi.StatusPlanned},
+			movements: []seaapi.OceanMovement{{MovementID: "OM-1", State: seaapi.StateOpen, Revision: 4, Houses: []seaapi.House{{ShipmentID: "SH-1"}}}},
+			refresh:   c.refresh, last: c.last}
+		e := fulEvent("E1", fulapi.ShipmentPlanConfirmed, "SH-1")
+		e.OccurredAt = c.occurred
+		err := subscribeHouseFacts(s, s, s, func() time.Time { return clock }).handle(context.Background(), e)
+		if (err != nil) != c.fails || !slices.Equal(s.at, c.want) {
+			t.Errorf("%s: %v, sent at %v, want %v", name, err, s.at, c.want)
+		}
 	}
 }
 

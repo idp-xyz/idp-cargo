@@ -35,13 +35,24 @@ After the contract changes (`go run ./cmd/cargo-openapi > contracts/openapi/carg
 
 ## Browser walks
 
-`e2e/walk.spec.ts` walks the UI in Chromium against a running cargo-api that serves `web/dist`, with axe on every page.
-It needs three tenants with to-dos, which the API walks make:
+The specs in `e2e/` walk the UI in Chromium against a running cargo-api that serves `web/dist`, with axe on every page;
+each names the version whose pages it walks at its top. Some need a tenant the API walks made, some make their own:
+
+| Variable | Spec | The tenant |
+| --- | --- | --- |
+| `TENANT_OPS`, `TENANT_WH`, `TENANT_FIN` | `walk` | `<a>-time-checks`, `<a>-sea-line`, `<b>-posting-to-dos` |
+| `TENANT_SEA`, `TENANT_AIR` | `movements` | `<a>-sea-milestones`, `<a>-air-line` |
+| `TENANT_DOCS` | `exceptions` | `<d>-house-manifest-tracking` |
+| `TENANT_MASTER`, `TENANT_COMMERCIAL`, `TENANT_CONSOL` | `master`, `commercial`, `consolidation` | a new one of its own; one is named when not given |
+| `TENANT_OPERATIONS` | `operations` | a new one of its own; skipped when not given |
 
 ```bash
-cargo-api -walk-stage6 http://127.0.0.1:8191 -tenant ui-a   # ui-a-time-checks (operations), ui-a-sea-line (warehouse)
-cargo-api -walk-stage8 http://127.0.0.1:8191 -tenant ui-b   # ui-b-posting-to-dos (finance; needs a cargo-worker)
+cargo-worker -tenants 'ui-*' -erp stub -einvoice stub -check-every 30s &   # follows the plans, bills and cases
+cargo-api -walk-stage6 http://127.0.0.1:8191 -tenant ui-a                    # <a>
+cargo-api -walk-stage8 http://127.0.0.1:8191 -tenant ui-b                    # <b>
+cargo-api -walk-stage7 http://127.0.0.1:8191 -tenant ui-d                    # <d>
 CARGO_UI=http://127.0.0.1:8191 TENANT_OPS=ui-a-time-checks TENANT_WH=ui-a-sea-line TENANT_FIN=ui-b-posting-to-dos \
+  TENANT_SEA=ui-a-sea-milestones TENANT_AIR=ui-a-air-line TENANT_DOCS=ui-d-house-manifest-tracking TENANT_OPERATIONS=ui-o \
   pnpm e2e
 ```
 

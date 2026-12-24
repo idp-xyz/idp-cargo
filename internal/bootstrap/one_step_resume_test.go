@@ -38,7 +38,8 @@ func TestTheRequestAnOperationKeepsIsTheOneAsked(t *testing.T) {
 	kg := kernel.Quantity{Unit: "KGM", Amount: 120}
 	evidence := phyapi.Evidence{Source: "WMS", Reference: "RELABEL-1", OccurredAt: at.In(time.FixedZone("CST", 8*3600))}
 	received := splitRequest("OP-RECEIVED", "C-L1", "BK-L2", 1)
-	received.GrossWeight, received.Volume, received.RestPacks, received.RestGrossWeight = kg, kernel.Quantity{Unit: "MTQ", Amount: 15}, 1, kg
+	received.GrossWeight, received.Volume, received.RestPacks = kg, kernel.Quantity{Unit: "DMQ", Amount: 700}, 1
+	received.RestGrossWeight, received.RestVolume = kernel.Quantity{Unit: "KGM", Amount: 80}, kernel.Quantity{Unit: "DMQ", Amount: 300}
 	received.ReceivedPacksMoving, received.ReceivedDamaged, received.ReceivedDamagedCondition, received.ReceivedPackageType = 1, &damaged, "WET", "CT"
 	received.ReceivedConditions = []phyapi.ConditionCount{{Condition: "WET", Packs: 1}}
 	received.FromLotID, received.NewLotID, received.LabelReference, received.LabelEvidence = "L-HL2", "L-HL2-2", "LBL-2", evidence
