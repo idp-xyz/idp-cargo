@@ -22,6 +22,7 @@ type Service interface {
 	api.CapacityCommands
 	api.Queries
 	api.ShipmentListQueries
+	api.ExecutionOperationListQueries
 	api.ExecutionQueries
 	api.ExecutionOperationCommands
 	api.ExecutionOperationQueries
@@ -59,6 +60,7 @@ func Register(r *httpapi.Routes, s Service) {
 	// whoever asked for one, or a supervisor granted by name on their behalf (V2.116), abandons it
 	httpapi.Query(r, k, op("GET", "/v1/operations/{operation_id}", "GetExecutionOperation", "", "A one-step operation's record: its steps and where it stopped"), s.GetExecutionOperation)
 	httpapi.Query(r, k, op("GET", "/v1/operations", "ListExecutionOperations", "", "One-step operations, of a state, consolidation or shipment (the stopped ones are to-dos)"), s.ListExecutionOperations)
+	httpapi.Query(r, k, op("GET", "/v1/operation-summaries", "ListExecutionOperationSummaries", "", "The tenant's one-step operations, the latest asked first, a page at a time (V2.189): of a kind, a state or the ones not finished, asked by a person, on a consolidation, booking or shipment"), s.ListExecutionOperationSummaries)
 	httpapi.Command(r, k, op("POST", "/v1/operations/{operation_id}/abandon", "AbandonExecutionOperation", api.ActionAbandonExecutionOperation, "Abandon a one-step operation that is not done and not being sent, with a reason (whoever asked for it, or on their behalf someone granted ful:AbandonOthersExecutionOperation by name)"), s.AbandonExecutionOperation)
 	httpapi.Query(r, k, op("GET", "/v1/date-changes-awaiting-customer", "ListDateChangesAwaitingCustomer", "", "Shipments whose departure lies outside the window the customer agreed to"), s.ListDateChangesAwaitingCustomer)
 	// V2.111: pieces the airline offloaded, until they depart on a later flight or are re-planned.

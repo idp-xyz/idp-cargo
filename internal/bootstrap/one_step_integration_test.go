@@ -392,6 +392,101 @@ func TestOneStepOperationsWithEveryContext(t *testing.T) {
 	}
 }
 
+// V2.189 (验收标准_阶段11_界面.md 二十 2): a stopped operation is gone on with from the request FUL keeps, from the step it
+// waits at and only by whoever asked for it; an issued step is sent again as it was; a done one is answered as it is, and
+// one that keeps no request is refused.
+func TestAStoppedOperationIsGoneOnWithFromTheRequestItKeepsWithEveryContext(t *testing.T) {
+	d := newOneStepDay(t, "one-step-resume")
+	resume := func(id string, h int) (fulapi.ExecutionOperation, error) {
+		return d.runner().Resume(d.ops, ResumeOperationInOneStep{CommandID: fmt.Sprintf("resume-%s-%d", id, h), TenantID: d.tenant, ActorID: "ops-1", OperationID: id,
+			OccurredAt: d.hours(h)})
+	}
+	phy, air := &countingPHY{OneStepPHY: d.modules.PHY}, d.modules.AIR
+	d.modules.PHY, d.modules.FUL = phy, &refusingFUL{OneStepFUL: d.ful, refuse: 1}
+	o, err := d.change("OP-MOVE-B", "SH-B", "C-1", "C-2", 15)
+	if err != nil || o.State != fulapi.OperationStopped || o.NextStep != 2 || !strings.Contains(o.Request, `"ToConsolidationID": "C-2"`) {
+		t.Fatalf("stopped at the second step: %v %s %+v", err, steps(o), o)
+	}
+	d.modules.FUL = d.ful
+	other := identity.WithPrincipal(d.ctx, identity.Principal{TenantID: d.tenant, ActorID: "ops-2", Permissions: []string{"phy:*", "ful:*", "air:*", "sea:*", "book:*"}})
+	if _, err = d.runner().Resume(other, ResumeOperationInOneStep{CommandID: "resume-other", TenantID: d.tenant, ActorID: "ops-2", OperationID: "OP-MOVE-B",
+		OccurredAt: d.hours(16)}); !errors.Is(err, fulapi.ErrUnauthorized) {
+		t.Fatalf("gone on with by someone else: %v", err)
+	}
+	if _, err = resume("OP-404", 16); !errors.Is(err, fulapi.ErrNotFound) {
+		t.Fatalf("an operation there is not: %v", err)
+	}
+	held, err := d.platform.RunLocks().Hold(d.ctx, d.tenant, "OP-MOVE-B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = resume("OP-MOVE-B", 16); !errors.Is(err, ErrOperationBeingRun) {
+		t.Fatalf("while another runner runs it: %v", err)
+	}
+	held.Release()
+	// AIR unreachable: the third step stays issued, and the next resume sends the same command again
+	d.modules.AIR = &unreachableAIR{OneStepAIR: air}
+	if _, err = resume("OP-MOVE-B", 16); err == nil || !strings.Contains(err.Error(), "unreachable") {
+		t.Fatalf("AIR unreachable: %v", err)
+	}
+	issued := d.operation("OP-MOVE-B")
+	if issued.State != fulapi.OperationRunning || issued.NextStep != 3 || issued.Steps[2].State != fulapi.StepIssued {
+		t.Fatalf("issued, its outcome not recorded: %s", steps(issued))
+	}
+	d.modules.AIR = air
+	if o, err = resume("OP-MOVE-B", 17); err != nil || o.State != fulapi.OperationDone || phy.transfers != 1 || o.Steps[2].Attempt != 1 ||
+		o.Steps[2].CommandID != issued.Steps[2].CommandID || o.Request != issued.Request || o.RequestSHA256 != issued.RequestSHA256 {
+		t.Fatalf("gone on with: %v %s, PHY transferred %d times", err, steps(o), phy.transfers)
+	}
+	if h, ok := d.house("AM-2", "SH-B"); !ok || h.HAWB == "" || d.live("SH-B") != "C-2" || d.fulExecution("SH-B").ConsolidationID != "C-2" {
+		t.Fatalf("SH-B after the change finished: %+v %v", h, ok)
+	}
+	if again, err := resume("OP-MOVE-B", 18); err != nil || again.State != fulapi.OperationDone || again.Revision != o.Revision || phy.transfers != 1 {
+		t.Fatalf("a done operation gone on with: %v %+v", err, again)
+	}
+
+	// an attach with a house bill of the person's own, and a short-shipment, stopped where FUL records the attachment
+	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: 1}
+	if o, err = d.runner().AttachHouse(d.ops, AttachHouseInOneStep{CommandID: "OP-ATTACH-C", TenantID: d.tenant, ActorID: "ops-1", ConsolidationID: "C-2",
+		ShipmentID: "SH-C", OccurredAt: d.hours(18)}); err != nil || o.State != fulapi.OperationStopped {
+		t.Fatalf("the attach stopped: %v %s", err, steps(o))
+	}
+	if o, err = resume("OP-ATTACH-C", 19); err != nil || o.State != fulapi.OperationDone || d.live("SH-C") != "C-2" {
+		t.Fatalf("the attach gone on with: %v %s", err, steps(o))
+	}
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	d.modules.FUL = &refusingFUL{OneStepFUL: d.ful, refuse: 1}
+	if o, err = d.runner().ShortShip(d.ops, SplitHouseInOneStep{CommandID: "OP-SHORT-A", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-A", ObligationID: "OB-A",
+		ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-A2", ToConsolidationID: "C-2", Reason: "the shipper delivers 2 cartons late",
+		OccurredAt: d.hours(20)}); err != nil || o.State != fulapi.OperationStopped || o.NextStep != 8 {
+		t.Fatalf("the short-shipment stopped: %v %s", err, steps(o))
+	}
+	if o, err = resume("OP-SHORT-A", 21); err != nil || o.State != fulapi.OperationDone || d.plan("SH-A").Packs != 4 || d.plan("SH-A2").Packs != 2 || d.live("SH-A2") != "C-2" {
+		t.Fatalf("the short-shipment gone on with: %v %s", err, steps(o))
+	}
+	// the carrier's change of a booking, AIR not reached on its second step
+	later := d.departs.Add(20 * time.Hour)
+	d.modules.AIR = &unlinkedAIR{OneStepAIR: air}
+	if _, err = d.runner().FollowBookingChange(d.ops, FollowBookingChangeInOneStep{CommandID: "OP-DELAY", TenantID: d.tenant, ActorID: "ops-1", BookingID: "BK-1",
+		Reason: bookapi.CapacityScheduleChange, Answer: bookapi.Answer{Channel: bookapi.ChannelEmail, Evidence: bookapi.Evidence{SHA256: strings.Repeat("5b", 32),
+			StorageID: "mail/delay.eml", MediaType: "message/rfc822", CapturedAt: d.hours(22)}},
+		Lines: []bookapi.CapacityLine{{Capacity: bookapi.Capacity{Pieces: 20, GrossWeight: kg(1000)}, Legs: []bookapi.ConfirmedLeg{{Loading: iataCode("PVG"),
+			Discharge: iataCode("JFK"), Flight: "MU587", ETD: later, ETA: later.Add(14 * time.Hour)}}}}, OccurredAt: d.hours(22)}); err == nil {
+		t.Fatal("AIR reached")
+	}
+	d.modules.AIR = air
+	if o, err = resume("OP-DELAY", 23); err != nil || o.State != fulapi.OperationDone {
+		t.Fatalf("the booking change gone on with: %v %s", err, steps(o))
+	}
+}
+
+// unlinkedAIR does not reach AIR to link a booking's change.
+type unlinkedAIR struct{ OneStepAIR }
+
+func (a *unlinkedAIR) LinkCarrierBooking(context.Context, airapi.LinkCarrierBooking) (airapi.Receipt, error) {
+	return airapi.Receipt{}, errors.New("test: AIR is unreachable")
+}
+
 func (d *oneStepDay) operation(id string) fulapi.ExecutionOperation {
 	d.t.Helper()
 	o, err := d.ful.GetExecutionOperation(d.ctx, fulapi.GetExecutionOperation{TenantID: d.tenant, OperationID: id})
@@ -444,6 +539,23 @@ func TestOneStepOperationsThroughTheAPI(t *testing.T) {
 	if items, _ := list.body["items"].([]any); list.status != 200 || len(items) != 1 {
 		t.Fatalf("the done operations of SH-B: %d %v", list.status, list.body)
 	}
+	// V2.189: the list, and a resume; a done one is answered as it is, another person is refused
+	mine := c.do("GET", "/v1/operation-summaries?mine=true&state=DONE", token, "")
+	if items, _ := mine.body["items"].([]any); mine.status != 200 || len(items) != 1 || dig(items[0], "operation_id") != "OP-HTTP-1" || dig(items[0], "resumable") != false {
+		t.Fatalf("the list: %d %v", mine.status, mine.body)
+	}
+	outsider, err := MintDevToken(cfg, d.tenant, "wh-1", []string{"phy:*"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.expect("the list without ful:Read", c.do("GET", "/v1/operation-summaries", outsider, ""), 403, "FORBIDDEN")
+	at := `{"occurred_at":"` + d.hours(15).Format(time.RFC3339) + `"}`
+	if again := c.do("POST", "/v1/operations/OP-HTTP-1/resume", token, at, "Idempotency-Key", "resume-1"); again.status != 200 || again.body["state"] != fulapi.OperationDone ||
+		again.body["revision"] != done.body["revision"] {
+		t.Fatalf("a done operation gone on with: %d %v", again.status, again.body)
+	}
+	c.expect("another person's gone on with", c.do("POST", "/v1/operations/OP-HTTP-1/resume", clerk, at, "Idempotency-Key", "resume-2"), 403, "")
+	c.expect("one there is not", c.do("POST", "/v1/operations/OP-404/resume", token, at, "Idempotency-Key", "resume-3"), 404, "")
 	c.expect("a done operation abandoned", c.do("POST", "/v1/operations/OP-HTTP-1/abandon", token, `{"reason":"x","occurred_at":"`+
 		d.hours(15).Format(time.RFC3339)+`"}`, "Idempotency-Key", "abandon-1", "If-Match", fmt.Sprintf(`"%v"`, done.body["revision"])), 422, "")
 }

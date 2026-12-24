@@ -160,6 +160,9 @@ func TestTheWorkbenchAndAnAbandonmentOnBehalfThroughTheAPI(t *testing.T) {
 	todos := c.do("GET", "/v1/to-dos?consolidation_id=C-1&role=ops", ops, "")
 	if items, _ := todos.body["items"].([]any); todos.status != 200 || len(items) == 0 {
 		t.Fatalf("the to-dos: %d %v", todos.status, todos.body)
+	} else if i := slices.IndexFunc(items, func(x any) bool { return dig(x, "kind") == "ONE_STEP_STOPPED" }); i < 0 ||
+		dig(items[i], "where") != "POST /v1/operations/OP-MOVE-B/resume by ops-1, or /abandon" { // V2.189
+		t.Fatalf("the stopped operation's to-do: %v", items)
 	}
 	record := c.do("GET", "/v1/operations/OP-MOVE-B", ops, "")
 	abandon := func(token, key string) apiResponse {

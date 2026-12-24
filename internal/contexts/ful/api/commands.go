@@ -344,6 +344,7 @@ type StartExecutionOperation struct {
 	OperationID       string
 	Kind              string
 	RequestSHA256     string
+	Request           string // the request as asked, a JSON object, from which it is gone on with (V2.189)
 	ConsolidationID   string
 	ToConsolidationID string
 	BookingID         string

@@ -26,7 +26,7 @@ func (f *fixture) startOperation(t *testing.T, id, actor string, steps int) {
 	plan := []api.OperationStepPlan{{Module: "PHY", Command: "TransferHouse", Subject: "SH-1"}, {Module: "FUL", Command: "RecordConsolAttachment", Subject: "SH-1"},
 		{Module: "AIR", Command: "AssociateHouseWaybill", Subject: "M-2"}}
 	if _, err := f.module.StartExecutionOperation(context.Background(), api.StartExecutionOperation{CommandID: id + "-start", TenantID: f.tenant, ActorID: actor,
-		OperationID: id, Kind: api.OperationChangeConsolidation, RequestSHA256: shaA, ConsolidationID: "C-1", ToConsolidationID: "C-2",
+		OperationID: id, Kind: api.OperationChangeConsolidation, RequestSHA256: shaA, Request: `{"ShipmentID":"SH-1"}`, ConsolidationID: "C-1", ToConsolidationID: "C-2",
 		Shipments: []string{"SH-1"}, Steps: plan[:steps], OccurredAt: f.at}); err != nil {
 		t.Fatal(err)
 	}
@@ -103,20 +103,20 @@ func TestAOneStepOperationIsRecordedStepByStepOnPostgres(t *testing.T) {
 	}
 	// the same operation id: the same request is answered as recorded, another is refused
 	if again, err := f.module.StartExecutionOperation(ctx, api.StartExecutionOperation{CommandID: "OP-1-again", TenantID: f.tenant, ActorID: "ops-2",
-		OperationID: "OP-1", Kind: api.OperationChangeConsolidation, RequestSHA256: shaA, ConsolidationID: "C-1", ToConsolidationID: "C-2",
+		OperationID: "OP-1", Kind: api.OperationChangeConsolidation, RequestSHA256: shaA, Request: `{"ShipmentID":"SH-1"}`, ConsolidationID: "C-1", ToConsolidationID: "C-2",
 		Shipments: []string{"SH-1"}, Steps: []api.OperationStepPlan{{Module: "PHY", Command: "TransferHouse", Subject: "SH-1"}}, OccurredAt: f.at}); err != nil ||
 		again.NewRevision != f.operation(t, "OP-1").Revision || f.operation(t, "OP-1").State != api.OperationDone {
 		t.Fatalf("the same request sent again is answered as recorded: %v %+v", err, again)
 	}
 	if _, err := f.module.StartExecutionOperation(ctx, api.StartExecutionOperation{CommandID: "OP-1-other", TenantID: f.tenant, ActorID: "ops-1", OperationID: "OP-1",
-		Kind: api.OperationAttach, RequestSHA256: shaA, ConsolidationID: "C-1", Shipments: []string{"SH-1"},
+		Kind: api.OperationAttach, RequestSHA256: shaA, Request: `{"ShipmentID":"SH-1"}`, ConsolidationID: "C-1", Shipments: []string{"SH-1"},
 		Steps: []api.OperationStepPlan{{Module: "PHY", Command: "AttachHouse", Subject: "SH-1"}}, OccurredAt: f.at}); !errors.Is(err, api.ErrIdempotencyConflict) {
 		t.Fatalf("another request under the id: %v", err)
 	}
 
 	// a booking released by its consolidation: the operation names the booking alone
 	if _, err := f.module.StartExecutionOperation(ctx, api.StartExecutionOperation{CommandID: "OP-3-start", TenantID: f.tenant, ActorID: "ops-1", OperationID: "OP-3",
-		Kind: api.OperationBookingChange, RequestSHA256: shaA, BookingID: "BK-1", Steps: []api.OperationStepPlan{{Module: "BOOK", Command: "RecordCarrierChange",
+		Kind: api.OperationBookingChange, RequestSHA256: shaA, Request: `{"ShipmentID":"SH-1"}`, BookingID: "BK-1", Steps: []api.OperationStepPlan{{Module: "BOOK", Command: "RecordCarrierChange",
 			Subject: "BK-1"}}, OccurredAt: f.at}); err != nil {
 		t.Fatalf("a booking change without a consolidation: %v", err)
 	}
@@ -201,6 +201,11 @@ func TestOneStepOperationRecordsPastFULOnPostgres(t *testing.T) {
               state,to_booking_id) VALUES ($1,'R-9','ATTACH','` + shaA + `','ops-1',now(),now(),'C-1','RUNNING','BK-2')`}},
 		{"a target booking named later (V2.136): the application may not write the column", "", "42501",
 			[]string{`UPDATE cargo_ful.execution_operation SET to_booking_id='BK-2',revision=revision+1 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
+		{"a request that is no JSON object (V2.189)", "execution_operation_request", "23514",
+			[]string{`INSERT INTO cargo_ful.execution_operation (tenant_id,operation_id,kind,request_sha256,requested_by,requested_at,entered_at,consolidation_id,
+              state,request) VALUES ($1,'R-13','ATTACH','` + shaA + `','ops-1',now(),now(),'C-1','RUNNING','["SH-1"]')`}},
+		{"the request changed later (V2.189): the application may not write the column", "", "42501",
+			[]string{`UPDATE cargo_ful.execution_operation SET request='{}',revision=revision+1 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
 		{"its revision moves by one", "execution_operation_frozen", "23514",
 			[]string{`UPDATE cargo_ful.execution_operation SET revision=revision+2 WHERE tenant_id=$1 AND operation_id='OP-1'`}},
 		{"what was asked is not the application's to change", "", "42501",

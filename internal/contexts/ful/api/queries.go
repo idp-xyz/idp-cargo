@@ -513,6 +513,7 @@ type ExecutionOperation struct {
 	Kind              string
 	State             string
 	RequestSHA256     string
+	Request           string `json:",omitempty"` // the request as asked, a JSON object (V2.189); none on one recorded before
 	RequestedBy       string
 	RequestedAt       time.Time
 	ConsolidationID   string

@@ -806,7 +806,10 @@ func (w *Workbench) toDos(r *reading, q ListToDos, consolidation string, cr *con
 					continue // the shipment's operation on another consolidation, when both are asked
 				}
 				t := ToDo{Module: "FUL", Kind: "ONE_STEP_" + o.State, Role: RoleOps, ConsolidationID: o.ConsolidationID, Subject: o.OperationID, Since: o.RequestedAt,
-					Blocking: true, Shipments: o.Shipments, Where: "POST /v1/operations/" + o.OperationID + "/abandon, or the same request sent again by " + o.RequestedBy}
+					Blocking: true, Shipments: o.Shipments, Where: "POST /v1/operations/" + o.OperationID + "/resume by " + o.RequestedBy + ", or /abandon"}
+				if o.Request == "" { // recorded before V2.189: it keeps no request to go on from
+					t.Where = "POST /v1/operations/" + o.OperationID + "/abandon, or the same request sent again by " + o.RequestedBy
+				}
 				if slices.Contains(o.Shipments, q.ShipmentID) {
 					t.ShipmentID = q.ShipmentID
 				} else if len(o.Shipments) > 0 {

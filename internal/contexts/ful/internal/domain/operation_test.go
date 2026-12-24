@@ -12,7 +12,7 @@ import (
 func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 	at := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 	sha := strings.Repeat("a", 64)
-	request := OperationRequest{Kind: OperationChangeConsolidation, RequestSHA256: sha, ConsolidationID: "C-1", ToConsolidation: "C-2", Shipments: []ShipmentID{"SH-1"},
+	request := OperationRequest{Kind: OperationChangeConsolidation, RequestSHA256: sha, Request: `{"ShipmentID":"SH-1"}`, ConsolidationID: "C-1", ToConsolidation: "C-2", Shipments: []ShipmentID{"SH-1"},
 		Steps: []PlannedStep{{ModulePHY, "TransferHouse", "SH-1"}, {ModuleFUL, "RecordConsolAttachment", "SH-1"}}}
 	for name, change := range map[string]func(*OperationRequest){
 		"no steps":                                  func(r *OperationRequest) { r.Steps = nil },
@@ -22,6 +22,9 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 		"a shipment twice":                          func(r *OperationRequest) { r.Shipments = []ShipmentID{"SH-1", "SH-1"} },
 		"a short request digest":                    func(r *OperationRequest) { r.RequestSHA256 = "abc" },
 		"a change naming a target booking (V2.136)": func(r *OperationRequest) { r.ToBooking = "BK-2" },
+		"no request (V2.189)":                       func(r *OperationRequest) { r.Request = "" },
+		"a request that is no JSON object":          func(r *OperationRequest) { r.Request = `["SH-1"]` },
+		"a request that is null":                    func(r *OperationRequest) { r.Request = "null" },
 	} {
 		r := request
 		r.Steps = append([]PlannedStep(nil), request.Steps...)
@@ -100,7 +103,7 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 func TestASplitMayNameTheConsolidationTheRestGoesTo(t *testing.T) {
 	at := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 	request := func(kind OperationKind, to string) OperationRequest {
-		return OperationRequest{Kind: kind, RequestSHA256: strings.Repeat("a", 64), ConsolidationID: "C-1", ToConsolidation: to, Shipments: []ShipmentID{"SH-1", "SH-1B"},
+		return OperationRequest{Kind: kind, RequestSHA256: strings.Repeat("a", 64), Request: "{}", ConsolidationID: "C-1", ToConsolidation: to, Shipments: []ShipmentID{"SH-1", "SH-1B"},
 			Steps: []PlannedStep{{ModuleFUL, "ChangeShipmentPart", "SH-1"}, {ModuleCOM, "ReserveObligationForFulfillment", "SH-1B"}}}
 	}
 	for _, kind := range []OperationKind{OperationShortShip, OperationReplanOffloaded} {
@@ -121,7 +124,7 @@ func TestASplitMayNameTheConsolidationTheRestGoesTo(t *testing.T) {
 // V2.136 (SP-L2): a split names the booking its rest is linked to, within the consolidation as to another one.
 func TestASplitNamesTheBookingOfItsRest(t *testing.T) {
 	at := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
-	r := OperationRequest{Kind: OperationReplanOffloaded, RequestSHA256: strings.Repeat("a", 64), ConsolidationID: "C-1", ToBooking: "BK-2",
+	r := OperationRequest{Kind: OperationReplanOffloaded, RequestSHA256: strings.Repeat("a", 64), Request: "{}", ConsolidationID: "C-1", ToBooking: "BK-2",
 		Shipments: []ShipmentID{"SH-1", "SH-1B"}, Steps: []PlannedStep{{ModulePHY, "AttachSplitHouse", "SH-1B"}}}
 	o, err := StartOperation("T", "OP-1", r, "ops-1", at)
 	if err != nil || o.State().ToBooking != "BK-2" || o.State().ToConsolidation != "" {

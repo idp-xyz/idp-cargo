@@ -12298,6 +12298,9 @@
           "operation_id": {
             "type": "string"
           },
+          "request": {
+            "type": "string"
+          },
           "request_sha256": {
             "type": "string"
           },
@@ -12334,6 +12337,21 @@
             "type": "string"
           },
           "to_consolidation_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ful.ExecutionOperationList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ful.ExecutionOperationSummary"
+            },
+            "type": "array"
+          },
+          "next": {
             "type": "string"
           }
         },
@@ -12380,6 +12398,84 @@
             "type": "string"
           },
           "subject": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ful.ExecutionOperationSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "booking_id": {
+            "type": "string"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "consolidation_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "refusal": {
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "requested_by": {
+            "type": "string"
+          },
+          "resumable": {
+            "type": "boolean"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "state": {
+            "type": "string"
+          },
+          "step_command": {
+            "type": "string"
+          },
+          "step_module": {
+            "type": "string"
+          },
+          "step_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "step_state": {
+            "type": "string"
+          },
+          "step_subject": {
+            "type": "string"
+          },
+          "steps": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "steps_done": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "to_booking_id": {
+            "type": "string"
+          },
+          "to_consolidation_id": {
             "type": "string"
           }
         },
@@ -18575,7 +18671,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.188"
+    "version": "2.189"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -46430,6 +46526,112 @@
         "x-permission": "org:ProposeOnboarding (granted by name only)"
       }
     },
+    "/v1/operation-summaries": {
+      "get": {
+        "operationId": "ful.ListExecutionOperationSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "open",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mine",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "requested_by",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "consolidation_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "booking_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ful.ExecutionOperationList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's one-step operations, the latest asked first, a page at a time (V2.189): of a kind, a state or the ones not finished, asked by a person, on a consolidation, booking or shipment",
+        "tags": [
+          "ful"
+        ],
+        "x-calls": "ListExecutionOperationSummaries",
+        "x-permission": "ful:Read"
+      }
+    },
     "/v1/operations": {
       "get": {
         "operationId": "ful.ListExecutionOperations",
@@ -47244,6 +47446,74 @@
         "x-calls": "AbandonExecutionOperation",
         "x-permission": "ful:AbandonExecutionOperation",
         "x-revision-from": "GET /v1/operations/{operation_id}"
+      }
+    },
+    "/v1/operations/{operation_id}/resume": {
+      "post": {
+        "operationId": "platform.ResumeOperation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "operation_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ful.ExecutionOperation"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Go on with a one-step operation from the request it keeps (V2.189), from the step it waits at: whoever asked for it, from any device; each step needs its own permission",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ResumeOperation"
       }
     },
     "/v1/order-contact-erasures": {

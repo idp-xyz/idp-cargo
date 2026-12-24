@@ -335,7 +335,7 @@ func (o *OneStep) split(ctx context.Context, r SplitHouseInOneStep, kind string)
 	if err != nil {
 		return fulapi.ExecutionOperation{}, err
 	}
-	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: kind,
+	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: kind, request: r,
 		sha:           requestSHA(kind, r.ShipmentID, r.ObligationID, fmt.Sprint(r.ObligationVersion), part, r.NewShipmentID, r.ToConsolidationID, r.Reason),
 		consolidation: from, to: r.ToConsolidationID, toBooking: r.ToBookingID, shipments: []string{r.ShipmentID, r.NewShipmentID}}
 	if r.ToConsolidationID == from { // V2.127: split within the consolidation; FUL records a target only when it is another
@@ -800,6 +800,7 @@ type operation struct {
 	at                time.Time
 	kind              string
 	sha               string
+	request           any // as asked, kept to go on with it (V2.189)
 	consolidation     string
 	to                string
 	booking           string
@@ -811,7 +812,7 @@ type operation struct {
 }
 
 func (o *OneStep) AttachHouse(ctx context.Context, r AttachHouseInOneStep) (fulapi.ExecutionOperation, error) {
-	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationAttach,
+	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationAttach, request: r,
 		sha: requestSHA(fulapi.OperationAttach, r.ConsolidationID, r.ShipmentID, r.HouseBill), consolidation: r.ConsolidationID, shipments: []string{r.ShipmentID}}
 	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
 		mode, err := o.mode(ctx, r.TenantID, r.ConsolidationID)
@@ -843,7 +844,7 @@ func (o *OneStep) AttachHouse(ctx context.Context, r AttachHouseInOneStep) (fula
 }
 
 func (o *OneStep) ChangeConsolidation(ctx context.Context, r ChangeConsolidationInOneStep) (fulapi.ExecutionOperation, error) {
-	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationChangeConsolidation,
+	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationChangeConsolidation, request: r,
 		sha:           requestSHA(fulapi.OperationChangeConsolidation, r.ConsolidationID, r.ToConsolidationID, r.ShipmentID, r.Reason, r.ReasonText),
 		consolidation: r.ConsolidationID, to: r.ToConsolidationID, shipments: []string{r.ShipmentID}}
 	op.plan = func(ctx context.Context) ([]fulapi.OperationStepPlan, []string, error) {
@@ -919,7 +920,7 @@ func (o *OneStep) ReleaseBooking(ctx context.Context, r ReleaseBookingInOneStep)
 	if strings.TrimSpace(r.Reason) == "" || utf8.RuneCountInString(r.Reason) > 500 {
 		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: the reason (at most 500 characters)", ErrOneStepRequest)
 	}
-	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationReleaseBooking,
+	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationReleaseBooking, request: r,
 		sha: requestSHA(fulapi.OperationReleaseBooking, r.BookingID, r.Reason), booking: r.BookingID}
 	b, err := o.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: r.TenantID, BookingID: r.BookingID})
 	if err != nil {
@@ -977,7 +978,7 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 	if err != nil {
 		return fulapi.ExecutionOperation{}, err
 	}
-	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationBookingChange,
+	op := operation{id: r.CommandID, tenant: r.TenantID, actor: r.ActorID, at: r.OccurredAt, kind: fulapi.OperationBookingChange, request: r,
 		sha: requestSHA(fulapi.OperationBookingChange, r.BookingID, change), booking: r.BookingID}
 	b, err := o.book.GetCarrierBooking(ctx, bookapi.GetCarrierBooking{TenantID: r.TenantID, BookingID: r.BookingID})
 	if err != nil {
@@ -1114,6 +1115,89 @@ func (o *OneStep) FollowBookingChange(ctx context.Context, r FollowBookingChange
 	return o.run(ctx, op)
 }
 
+// ErrOneStepNoRequest is the refusal to go on with an operation recorded before V2.189, which keeps no request.
+var ErrOneStepNoRequest = errors.New("bootstrap: ONE_STEP_NO_REQUEST: the operation keeps no request; send the same request again, or abandon it")
+
+// ResumeOperationInOneStep goes on with an operation from the request FUL keeps (V2.189; 验收标准_阶段11_界面.md 二十 2).
+// OccurredAt is the time of going on: the steps not done yet carry it, as when the request is sent again at that time.
+// CommandID names the resume alone; the operation keeps its own id, so a resume sent twice finishes it once.
+type ResumeOperationInOneStep struct {
+	CommandID   string
+	TenantID    string
+	ActorID     string
+	OperationID string
+	OccurredAt  time.Time
+}
+
+// Resume sends the request an operation keeps again, as whoever asked for it (run refuses anyone else): it goes on from
+// the step it waits at, on the same path, under the same lock and the same check of its SHA-256 as the request itself. An
+// operation finished or abandoned meanwhile is answered as it is.
+func (o *OneStep) Resume(ctx context.Context, r ResumeOperationInOneStep) (fulapi.ExecutionOperation, error) {
+	if !textOK(r.CommandID) || !textOK(r.TenantID) || !textOK(r.ActorID) || !textOK(r.OperationID) || r.OccurredAt.IsZero() {
+		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: the operation, the request id (Idempotency-Key), who asks and occurred_at", ErrOneStepRequest)
+	}
+	rec, err := o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: r.TenantID, OperationID: r.OperationID})
+	switch {
+	case err != nil:
+		return fulapi.ExecutionOperation{}, err
+	case rec.RequestedBy != r.ActorID: // before anything of the operation is answered
+		return fulapi.ExecutionOperation{}, notTheRequester(rec)
+	case rec.State == fulapi.OperationDone || rec.State == fulapi.OperationAbandoned:
+		return rec, nil
+	case rec.Request == "":
+		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %s", ErrOneStepNoRequest, rec.OperationID)
+	}
+	read := func(request any) error {
+		if err := json.Unmarshal([]byte(rec.Request), request); err != nil {
+			return fmt.Errorf("the request operation %s keeps: %w", rec.OperationID, err)
+		}
+		return nil
+	}
+	switch rec.Kind {
+	case fulapi.OperationAttach:
+		var q AttachHouseInOneStep
+		if err = read(&q); err != nil {
+			return fulapi.ExecutionOperation{}, err
+		}
+		q.CommandID, q.TenantID, q.ActorID, q.OccurredAt = rec.OperationID, r.TenantID, r.ActorID, r.OccurredAt
+		return o.AttachHouse(ctx, q)
+	case fulapi.OperationChangeConsolidation:
+		var q ChangeConsolidationInOneStep
+		if err = read(&q); err != nil {
+			return fulapi.ExecutionOperation{}, err
+		}
+		q.CommandID, q.TenantID, q.ActorID, q.OccurredAt = rec.OperationID, r.TenantID, r.ActorID, r.OccurredAt
+		return o.ChangeConsolidation(ctx, q)
+	case fulapi.OperationBookingChange:
+		var q FollowBookingChangeInOneStep
+		if err = read(&q); err != nil {
+			return fulapi.ExecutionOperation{}, err
+		}
+		q.CommandID, q.TenantID, q.ActorID, q.OccurredAt = rec.OperationID, r.TenantID, r.ActorID, r.OccurredAt
+		return o.FollowBookingChange(ctx, q)
+	case fulapi.OperationReleaseBooking:
+		var q ReleaseBookingInOneStep
+		if err = read(&q); err != nil {
+			return fulapi.ExecutionOperation{}, err
+		}
+		q.CommandID, q.TenantID, q.ActorID, q.OccurredAt = rec.OperationID, r.TenantID, r.ActorID, r.OccurredAt
+		return o.ReleaseBooking(ctx, q)
+	case fulapi.OperationShortShip, fulapi.OperationReplanOffloaded:
+		var q SplitHouseInOneStep
+		if err = read(&q); err != nil {
+			return fulapi.ExecutionOperation{}, err
+		}
+		q.CommandID, q.TenantID, q.ActorID, q.OccurredAt = rec.OperationID, r.TenantID, r.ActorID, r.OccurredAt
+		return o.split(ctx, q, rec.Kind)
+	}
+	return fulapi.ExecutionOperation{}, fmt.Errorf("bootstrap: operation %s is of a kind the platform does not run: %s", rec.OperationID, rec.Kind)
+}
+
+// notTheRequester refuses to go on with an operation for anyone but whoever asked for it.
+func notTheRequester(rec fulapi.ExecutionOperation) error {
+	return fmt.Errorf("%w: %w: only %s, who asked for operation %s, sends it again", fulapi.ErrUnauthorized, ErrOneStepRequest, rec.RequestedBy, rec.OperationID)
+}
+
 // run starts the operation's record, or reads it when the request was sent before, and takes its steps in order until
 // every one is done or a module refuses one.
 func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperation, error) {
@@ -1122,8 +1206,7 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 	}
 	// only whoever asked for an operation sends it again (checked before the lock, which nobody else then holds)
 	if rec, err := o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: op.tenant, OperationID: op.id}); err == nil && rec.RequestedBy != op.actor {
-		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: only %s, who asked for operation %s, sends it again", fulapi.ErrUnauthorized, ErrOneStepRequest,
-			rec.RequestedBy, op.id)
+		return fulapi.ExecutionOperation{}, notTheRequester(rec)
 	}
 	// one runner at a time: another sending of the request while this one runs is answered 409, and FUL's database does not
 	// let the operation be abandoned meanwhile
@@ -1136,8 +1219,7 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 	rec, err := o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: op.tenant, OperationID: op.id})
 	switch {
 	case err == nil && rec.RequestedBy != op.actor:
-		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: only %s, who asked for operation %s, sends it again", fulapi.ErrUnauthorized, ErrOneStepRequest,
-			rec.RequestedBy, op.id)
+		return fulapi.ExecutionOperation{}, notTheRequester(rec)
 	case err == nil && (rec.Kind != op.kind || rec.RequestSHA256 != op.sha):
 		return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: operation %s was asked with another request", fulapi.ErrIdempotencyConflict, ErrOneStepRequest, op.id)
 	case err != nil && !errors.Is(err, fulapi.ErrNotFound):
@@ -1155,8 +1237,12 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 				return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: %s:%s", fulapi.ErrUnauthorized, ErrOneStepRequest, strings.ToLower(s.Module), s.Command)
 			}
 		}
+		request, err := json.Marshal(op.request)
+		if err != nil {
+			return fulapi.ExecutionOperation{}, err
+		}
 		if _, err = o.ful.StartExecutionOperation(record, fulapi.StartExecutionOperation{CommandID: o.commandID(op, "start"), TenantID: op.tenant,
-			ActorID: op.actor, OperationID: op.id, Kind: op.kind, RequestSHA256: op.sha, ConsolidationID: op.consolidation, ToConsolidationID: op.to, ToBookingID: op.toBooking,
+			ActorID: op.actor, OperationID: op.id, Kind: op.kind, RequestSHA256: op.sha, Request: string(request), ConsolidationID: op.consolidation, ToConsolidationID: op.to, ToBookingID: op.toBooking,
 			BookingID: op.booking, Shipments: op.shipments, Steps: steps, OccurredAt: op.at}); err != nil {
 			return fulapi.ExecutionOperation{}, err
 		}
