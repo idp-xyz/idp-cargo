@@ -654,7 +654,7 @@ export const zhCN = {
     flCols: { flight: '航班', etd: '起飞', eta: '到达', booking: '订舱和舱位版本', current: '是否现行', inForce: '现行', superseded: '已被替换' },
     hCols: { shipment: '货票', hawb: '分单号', basis: '件重依据', security: '安检', plan: '计划版本', drift: '出发时间已变', associated: '挂上时间', actions: '操作' },
     fields: {
-      booking: '订舱', consolidationHint: '开放的空运集拼；订舱从它已确认的订舱里选', noConsolidation: '没有开放的集拼', noBooking: '这个集拼没有已确认的空运订舱', consolidationFirst: '先写集拼',
+      booking: '订舱', consolidationHint: '空运集拼（开放的或已关闭的）；订舱从它已确认的订舱里选', noConsolidation: '没有开放或已关闭的集拼', noBooking: '这个集拼没有已确认的空运订舱', consolidationFirst: '先写集拼',
       noMawb: '没有主单号', newerCapacity: '取它更新的舱位', noHouse: '集拼里没有还没挂上的分单', hawbHint: '不写就从这个法人的分单号段取号；写就用这个号（1 到 12 位大写字母和数字）',
     },
     actions: { link: '关联订舱', unlink: '解除订舱', associate: '挂分单号', evidence: '取装载证据', refresh: '刷新', end: '结束', finalize: '定稿单证事实', cancel: '取消作业' },
@@ -697,7 +697,7 @@ export const zhCN = {
     hCols: { shipment: '货票', hbl: '分提单号', basis: '件重依据', containers: '箱（单元/箱型 铅封）', plan: '计划版本', actions: '操作' },
     factCols: { kind: '种类', what: '箱号或提单号', happened: '发生时间', source: '来源' },
     fields: {
-      booking: '订舱', consolidationHint: '开放的海运集拼；订舱从它已确认的海运订舱里选', noBooking: '这个集拼没有已确认的海运订舱', consolidationFirst: '先写集拼',
+      booking: '订舱', consolidationHint: '海运集拼（开放的或已关闭的）；订舱从它已确认的海运订舱里选', noBooking: '这个集拼没有已确认的海运订舱', consolidationFirst: '先写集拼',
       numberHint: '承运人提单上的编号，字母数字，可含 / 或 -，最多 35 位', hblHint: '不写就从这个法人的分提单号段取号；写就用这个号（1 到 16 位大写字母和数字）',
       container: '箱号', bill: '提单号', voyage: '航次', reference: '承运人的编号', sourceHint: '如 承运人网站、EDI、邮件',
       oneTarget: '箱号和提单号只写一个', happenedWrong: '写承运人说的发生时间',

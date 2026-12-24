@@ -51,9 +51,11 @@ export interface AirMovementsSearch {
 export function airMovementsParams(s: AirMovementsSearch, entity: string): Record<string, string> {
   const id = (s.id ?? '').trim();
   const mawb = /^\d{3}(-\d{0,8})?$/.test(id) || /^\d{4,11}$/.test(id); // 781, 781-1234, 78112345675 (V2.183's review, L6)
+  // AIR keeps a MAWB number with its dash: typed without it, the dash goes in after the prefix (V2.183's recheck, N1)
+  const prefix = /^\d{4,11}$/.test(id) ? `${id.slice(0, 3)}-${id.slice(3)}` : id;
   return {
     state: s.state ?? '', legal_entity_id: entity, consolidation_id: (s.consolidation ?? '').trim(), id_starts_with: mawb ? '' : id,
-    mawb_starts_with: mawb ? id : '', origin: (s.origin ?? '').trim().toUpperCase(), destination: (s.destination ?? '').trim().toUpperCase(),
+    mawb_starts_with: mawb ? prefix : '', origin: (s.origin ?? '').trim().toUpperCase(), destination: (s.destination ?? '').trim().toUpperCase(),
   };
 }
 
@@ -117,11 +119,12 @@ export function airCSVCells(r: Summary): unknown[] {
     r.live_houses, r.doc_facts_version, r.legal_entity_id, r.created_at];
 }
 
-/** The open consolidations of a mode, to open a movement on (V2.183's review, L4). */
+/** The open and closed consolidations of a mode, to open a movement on (V2.183's review, L4). */
 export function useOpenConsolidations(mode: 'AIR' | 'SEA') {
   return useQuery({
     queryKey: ['consolidations', 'open', mode],
-    queryFn: async ({ signal }) => (await getJSON<{ items?: { consolidation_id?: string; origin?: { code?: string }; destination?: { code?: string } }[] }>(`/v1/consolidations?mode=${mode}&limit=200`, signal)).data.items ?? [],
+    // closed ones too: AIR and SEA open a movement after the house cut-off as well (V2.183's recheck, N2)
+    queryFn: async ({ signal }) => (await getJSON<{ items?: { consolidation_id?: string; origin?: { code?: string }; destination?: { code?: string } }[] }>(`/v1/consolidations?mode=${mode}&and_closed=true&limit=200`, signal)).data.items ?? [],
   });
 }
 

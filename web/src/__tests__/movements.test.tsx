@@ -16,7 +16,8 @@ describe('the lists (十四 1)', () => {
     expect(airMovementsParams({ id: '781-1234' }, '')).toMatchObject({ id_starts_with: '', mawb_starts_with: '781-1234' });
     // an id that merely starts with three digits stays an id (V2.183's review, L6)
     expect(airMovementsParams({ id: '123ABC' }, '')).toMatchObject({ id_starts_with: '123ABC', mawb_starts_with: '' });
-    expect(airMovementsParams({ id: '78112345675' }, '')).toMatchObject({ mawb_starts_with: '78112345675' });
+    expect(airMovementsParams({ id: '78112345675' }, '')).toMatchObject({ mawb_starts_with: '781-12345675' }); // AIR keeps the dash (N1)
+    expect(airMovementsParams({ id: '7811234' }, '')).toMatchObject({ mawb_starts_with: '781-1234' });
   });
   it('ask SEA for movements and container visits by their filters', () => {
     expect(oceanMovementsParams({ master: ' maeu12 ', kind: 'SEA_LCL_OWN', consolidation: 'C-1', destination: 'deham' }, 'LE')).toEqual({
