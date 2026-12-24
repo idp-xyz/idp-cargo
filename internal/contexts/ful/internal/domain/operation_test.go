@@ -55,10 +55,10 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 	must(o.Issue(1, "c-1", "{}", "ops-1", at))
 	must(o.Complete(1, at))
 	must(o.Issue(2, "c-2", "{}", "ops-2", at.Add(time.Minute)))
-	if err = o.Refuse(2, " ", at); !errors.Is(err, ErrInvalidOperation) {
+	if err = o.Refuse(2, " ", false, at); !errors.Is(err, ErrInvalidOperation) {
 		t.Fatalf("a refusal without its reason: %v", err)
 	}
-	must(o.Refuse(2, "FUL: no live entry", at.Add(time.Minute)))
+	must(o.Refuse(2, "FUL: no live entry", false, at.Add(time.Minute)))
 	if st := o.State(); st.State != OperationStopped || st.Steps[1].State != StepRefused || st.Steps[1].IssuedBy != "ops-2" {
 		t.Fatalf("stopped: %+v", st)
 	}
@@ -72,6 +72,12 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 	if st := o.State(); st.State != OperationRunning || st.Steps[1].Attempt != 2 || st.Steps[1].Refusal != "" {
 		t.Fatalf("running again: %+v", st)
 	}
+	// refused, and its next attempt follows at once (V2.189's recheck, N3): nobody is told that the operation stopped
+	must(o.Refuse(2, "FUL: the shipment changed meanwhile", true, at.Add(2*time.Minute)))
+	if st, events := o.State(), o.Pending(); st.State != OperationStopped || st.Steps[1].State != StepRefused || len(events) != 1 {
+		t.Fatalf("refused, to be tried again: %+v %+v", st, events)
+	}
+	must(o.Issue(2, "c-2c", "{}", "ops-1", at.Add(2*time.Minute)))
 	must(o.Complete(2, at.Add(2*time.Minute)))
 	if st, events := o.State(), o.Pending(); st.State != OperationDone || len(events) != 2 || events[1].Type != eventOperationDone {
 		t.Fatalf("done: %+v %+v", st, events)

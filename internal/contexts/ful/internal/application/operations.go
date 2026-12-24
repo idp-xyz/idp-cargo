@@ -66,6 +66,7 @@ type OperationStepCommand struct {
 	StepCommandID string
 	Payload       string
 	Refusal       string
+	Again         bool `json:",omitempty"` // since V2.189: the refused step's next attempt follows at once
 	OccurredAt    time.Time
 }
 
@@ -80,7 +81,7 @@ func (d Deps) RecordOperationStep(ctx context.Context, c OperationStepCommand) (
 		case c.Issue:
 			return o.Issue(c.StepNo, c.StepCommandID, c.Payload, c.Scope.ActorID, c.OccurredAt)
 		case c.Refusal != "":
-			return o.Refuse(c.StepNo, c.Refusal, c.OccurredAt)
+			return o.Refuse(c.StepNo, c.Refusal, c.Again, c.OccurredAt)
 		}
 		return o.Complete(c.StepNo, c.OccurredAt)
 	})

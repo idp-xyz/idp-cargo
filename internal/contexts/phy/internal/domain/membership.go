@@ -553,6 +553,18 @@ func (m *Membership) lastChange() time.Time {
 	return last
 }
 
+// BeforeCut is the entry the shipment had when FUL changed its plan from revision cutFrom, by FUL's revisions and no
+// clock: the live one, or the one that the refreshes made since continue, however many followed the change before the
+// operation that made it goes on (the worker follows a plan as soon as it is confirmed; V2.189's recheck, N1). With
+// cutFrom 0 nothing was changed yet: the live entry. False when the shipment is in no consolidation.
+func (m *Membership) BeforeCut(cutFrom int64) (Entry, bool) {
+	e, ok := m.Live()
+	for ok && cutFrom > 0 && e.Start == StartRefreshed && e.FULRevision > cutFrom {
+		e = m.state.Entries[e.Predecessor-1]
+	}
+	return e, ok
+}
+
 func (m *Membership) add(c *Consolidation, i LoadIntent, start StartKind, predecessor int, by string, at time.Time) int {
 	no := len(m.state.Entries) + 1
 	m.state.Entries = append(m.state.Entries, Entry{No: no, ConsolidationID: c.ID(), Start: start, Predecessor: predecessor,

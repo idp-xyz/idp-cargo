@@ -1330,15 +1330,15 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 		}
 		outcome := fulapi.RecordOperationStepOutcome{CommandID: o.commandID(op, fmt.Sprintf("%d-%d-outcome", step.No, step.Attempt)), TenantID: op.tenant,
 			ActorID: op.actor, OperationID: op.id, ExpectedRevision: rec.Revision, StepNo: step.No, OccurredAt: at}
-		if err != nil {
-			outcome.Refusal = refusalText(step, err)
+		if tries++; err != nil {
+			outcome.Refusal, outcome.Again = refusalText(step, err), changedMeanwhile(err) && tries < stepTries
 		}
 		if _, err := o.ful.RecordOperationStepOutcome(record, outcome); err != nil {
 			return fulapi.ExecutionOperation{}, err
 		}
-		if tries++; outcome.Refusal == "" {
+		if outcome.Refusal == "" {
 			tries = 0
-		} else if !changedMeanwhile(err) || tries >= stepTries {
+		} else if !outcome.Again {
 			return o.ful.GetExecutionOperation(ctx, fulapi.GetExecutionOperation{TenantID: op.tenant, OperationID: op.id})
 		}
 	}

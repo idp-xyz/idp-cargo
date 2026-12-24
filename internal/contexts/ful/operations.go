@@ -39,7 +39,7 @@ func (m *Module) IssueOperationStep(ctx context.Context, cmd api.IssueOperationS
 func (m *Module) RecordOperationStepOutcome(ctx context.Context, cmd api.RecordOperationStepOutcome) (api.OperationReceipt, error) {
 	receipt, err := m.deps(cmd.TenantID, cmd.CommandID).RecordOperationStep(ctx, application.OperationStepCommand{CommandID: cmd.CommandID,
 		Scope: scope(cmd.TenantID, cmd.ActorID), OperationID: domain.OperationID(cmd.OperationID), ExpectedRevision: cmd.ExpectedRevision,
-		StepNo: cmd.StepNo, Refusal: cmd.Refusal, OccurredAt: stored(cmd.OccurredAt)})
+		StepNo: cmd.StepNo, Refusal: cmd.Refusal, Again: cmd.Again, OccurredAt: stored(cmd.OccurredAt)})
 	return toOperationReceipt(receipt, err)
 }
 

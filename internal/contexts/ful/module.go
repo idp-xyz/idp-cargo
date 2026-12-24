@@ -369,7 +369,10 @@ func loadIntent(shipment *domain.Shipment, revision int64) api.LoadIntent {
 		LocationEdition: plan.Route.LocationEdition, DepartureWindow: plan.Route.Departure, AgreedWindow: shipment.AgreedWindow(), Stage: api.StageMain,
 	}
 	if n := len(st.Confirmations); n > 0 {
-		intent.ConfirmedVersion = st.Confirmations[n-1].PlanNo
+		intent.ConfirmedVersion, intent.ConfirmedAt = st.Confirmations[n-1].PlanNo, st.Confirmations[n-1].At
+	}
+	if v, ok := shipment.LatestEvidence(); ok {
+		intent.MeasuredAt = v.At
 	}
 	if st.Status != domain.ShipmentCancelled {
 		intent.Packs, intent.GrossWeight, intent.Volume = plan.Scope.Packs, plan.Scope.GrossWeight, plan.Scope.Volume

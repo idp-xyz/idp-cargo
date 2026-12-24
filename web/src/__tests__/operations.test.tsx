@@ -5,7 +5,7 @@ import { destinationOf } from '../api/where';
 import { zhCN } from '../i18n/zh-CN';
 import { operationSteps, operationsCSVCells, operationsCSVHeader, operationsParams, resumed, shortID, stepText, target } from '../pages/operations/operations';
 import { blank, nested, quantityText, requestRows } from '../pages/operations/request';
-import { freeIn, maySplit, receivedAtLeast, restOf, splitBody, splitKindOf, stillPlanned, type Part, type SplitForm } from '../pages/operations/split';
+import { freeIn, maySplit, mayStayBehind, receivedAtLeast, restOf, splitBody, splitKindOf, stillPlanned, type Part, type SplitForm } from '../pages/operations/split';
 import { currentLink } from '../pages/commercial/shipments';
 import { commandName } from '../pages/consolidations/operations';
 import { newEvidence } from '../pages/warehouse/receiving';
@@ -142,7 +142,7 @@ describe('a split (二十 7)', () => {
   const part: Part = { obligation_id: 'OB-1', obligation_version: 1, packs: 6, obligation_packs: 6, gross_weight: { unit: 'KGM', amount: 300 }, volume: { unit: 'DMQ', amount: 1500 } };
   const form: SplitForm = { packs: '4', weight: '200', volume: '1', shipment: 'SH-1B', target: 'C-2', booking: '', received: '', lot: '', newLot: '', label: '', conditions: {}, packageType: '', weigh: { weight: '', volume: '', method: 'SCALE', groups: '' }, reason: '少到两件，明天补' };
   const evidence = { ...newEvidence(), reference: 'R-1' };
-  const body = (f: Partial<SplitForm>, p: Part | undefined = part, lots: Parameters<typeof splitBody>[3] = [], planned: Part[] = p ? [p] : []) => splitBody('SH-1', p, { ...form, ...f }, lots, planned, 'C-1', evidence, evidence);
+  const body = (f: Partial<SplitForm>, p: Part | undefined = part, lots: Parameters<typeof splitBody>[3] = [], planned: Part[] = p ? [p] : [], ulds = false) => splitBody('SH-1', p, { ...form, ...f }, lots, planned, 'C-1', ulds, evidence, evidence);
 
   it('fits a house where it is: short-shipped while open, re-planned once an air consolidation is closed', () => {
     const at = (state: string, kind = 'AIR_CONSOL', live = true) => splitKindOf({ live, consolidation: { state, kind } });
@@ -173,7 +173,7 @@ describe('a split (二十 7)', () => {
     expect(body({ booking: 'BK-2|3' })).toMatchObject({ to_booking_id: 'BK-2', to_capacity_line: 3 });
   });
   it('says what is missing: the part, another id, a booking for a rest that stays, a reason', () => {
-    expect(splitBody('SH-1', undefined, form, [], [], 'C-1', evidence, evidence)).toBe('请填写分配');
+    expect(splitBody('SH-1', undefined, form, [], [], 'C-1', false, evidence, evidence)).toBe('请填写分配');
     expect(body({ shipment: 'SH-1' })).toBe(zhCN.split.anotherId);
     expect(body({ target: 'C-1' })).toBe(zhCN.split.staysOnAnotherBooking);
     expect(body({ target: 'C-1', booking: 'BK-2|1' })).toMatchObject({ to_consolidation_id: 'C-1', to_booking_id: 'BK-2' });
@@ -199,6 +199,17 @@ describe('a split (二十 7)', () => {
     const lot = { lot_id: 'L-1', held_packs: 5, loaded_packs: 0 };
     expect(body({}, part, [lot])).toBe('走的件里至少有 1 件是仓库已收的：要写件数，从批次里转出来；现在不写，以后不能再转');
     expect(body({}, part, [{ ...lot, held_packs: 4 }])).not.toHaveProperty('received_packs_moving');
+  });
+  it('lets the received stay behind only when no lot can give them all and the platform takes it so (复核 N2)', () => {
+    const lots = [{ lot_id: 'L-1', held_packs: 3, loaded_packs: 2 }, { lot_id: 'L-2', held_packs: 3, loaded_packs: 2 }]; // 4 of 6 loaded, one free in each
+    expect(mayStayBehind(lots, 2, false)).toBe(true);
+    expect(mayStayBehind(lots, 2, true)).toBe(false); // ULDs planned: the platform refuses it
+    expect(mayStayBehind(lots, 1, false)).toBe(false);
+    expect(mayStayBehind([{ held_packs: 6, loaded_packs: 2, state: 'CLOSED' }], 2, false)).toBe(true); // a closed lot gives nothing
+    expect(mayStayBehind([], 0, false)).toBe(false);
+    expect(body({}, part, lots)).not.toHaveProperty('received_packs_moving');
+    expect(body({ received: '1' }, part, lots)).toBe(zhCN.split.receivedAtLeast(2)); // some of them: refused by the platform too
+    expect(body({}, part, lots, [part], true)).toBe(zhCN.split.receivedAtLeast(2));
   });
   it('shows the link of the consolidation the shipment is in, not of the one it left (评审 L3)', () => {
     const links = [{ link_no: 1, consolidation_id: 'C-1', booking_id: 'BK-1' }, { link_no: 2, consolidation_id: 'C-1', booking_id: 'BK-1' }];

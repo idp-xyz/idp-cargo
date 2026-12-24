@@ -275,8 +275,10 @@ func (o *Operation) Complete(no int, at time.Time) error {
 	return nil
 }
 
-// Refuse records that the module refused an issued step, and why; the operation stops there.
-func (o *Operation) Refuse(no int, refusal string, at time.Time) error {
+// Refuse records that the module refused an issued step, and why; the operation stops there. With again the runner issues
+// the step's next attempt at once (V2.189: the record it reads had changed meanwhile), so nobody is told that the
+// operation stopped.
+func (o *Operation) Refuse(no int, refusal string, again bool, at time.Time) error {
 	i, err := o.issued(no, at)
 	if err != nil {
 		return err
@@ -286,7 +288,9 @@ func (o *Operation) Refuse(no int, refusal string, at time.Time) error {
 	}
 	o.state.Steps[i].State, o.state.Steps[i].Refusal, o.state.Steps[i].ChangedAt, o.state.Steps[i].EnteredAt, o.changed[i] = StepRefused, refusal, at.UTC(), time.Time{}, true
 	o.state.State = OperationStopped
-	o.record(eventOperationStopped, at)
+	if !again {
+		o.record(eventOperationStopped, at)
+	}
 	return nil
 }
 

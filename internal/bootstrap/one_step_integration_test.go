@@ -15,6 +15,7 @@ import (
 
 	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
+	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
@@ -721,6 +722,100 @@ func TestAnOperationAndTheWorkerFollowingItDoNotStopEachOtherWithEveryContext(t 
 	}
 	if len(rows) != 4 {
 		t.Errorf("the inbox: %v", rows)
+	}
+}
+
+// refusingCOM refuses to reserve an obligation as often as asked.
+type refusingCOM struct {
+	OneStepCOM
+	refuse int
+}
+
+func (c *refusingCOM) ReserveObligationForFulfillment(ctx context.Context, r comapi.ReserveObligationForFulfillment) (comapi.Receipt, error) {
+	if c.refuse > 0 {
+		c.refuse--
+		return comapi.Receipt{}, fmt.Errorf("%w: test: the order is on hold", comapi.ErrRejected)
+	}
+	return c.OneStepCOM.ReserveObligationForFulfillment(ctx, r)
+}
+
+// V2.189's recheck, N1: received cartons move with a short-shipment although the worker refreshed PHY's entry to the cut
+// before the transfer: within one run; and, the operation stopped in between, after the house's plan was changed and
+// followed once more before it goes on. The transfer is measured against the entry before the operation's own cut.
+func TestReceivedCartonsMoveAlthoughTheWorkerFollowedTheCutFirstWithEveryContext(t *testing.T) {
+	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
+	for name, refuse := range map[string]int{"in one run": 0, "stopped in between": 1} {
+		t.Run(name, func(t *testing.T) {
+			d := newOneStepDay(t, "one-step-followed-rcv")
+			d.must(d.phy.ReceiveCargo(d.ctx, phyapi.ReceiveCargo{CommandID: "rcv-L-B", TenantID: d.tenant, ActorID: "wh-1", LotID: "L-B", ShipmentID: "SH-B",
+				Facility: d.origin(), Packs: 6, PackageType: "CT", Condition: phyapi.ConditionGood, Evidence: d.evidence("WMS", "GRN-B", 13), OccurredAt: d.hours(13)}))
+			d.must(d.phy.RecordCargoMeasurement(d.ctx, phyapi.RecordCargoMeasurement{CommandID: "weigh-L-B", TenantID: d.tenant, ActorID: "wh-1", LotID: "L-B",
+				ExpectedRevision: 1, GrossWeight: kg(300), Method: phyapi.MethodScale, Evidence: d.evidence("SCALE-3", "W-L-B", 13), OccurredAt: d.hours(13)}))
+			worker, err := d.platform.CaseWorker(slog.New(slog.NewTextHandler(io.Discard, nil)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := 0
+			ful := &followedFUL{OneStepFUL: d.ful, follow: func(shipment string, at time.Time) {
+				events++
+				e := fulEvent(fmt.Sprintf("E-FOLLOWED-%d", events), fulapi.ShipmentPlanConfirmed, shipment)
+				e.Scope, e.OccurredAt = d.tenant, at
+				if err := worker.subscribe(d.ctx, e); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			run, err := NewOneStep(d.phy, ful, d.modules.AIR, d.modules.SEA, d.book, &refusingCOM{OneStepCOM: d.com, refuse: refuse}, d.platform.RunLocks())
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := func() phyapi.MembershipEntry {
+				t.Helper()
+				m, err := d.phy.GetConsolMembership(d.ctx, phyapi.GetConsolMembership{TenantID: d.tenant, ShipmentID: "SH-B"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return m.Entry
+			}
+			split := func() (fulapi.ExecutionOperation, error) {
+				return run.ShortShip(d.ops, SplitHouseInOneStep{CommandID: "OP-RCV", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-B",
+					ObligationID: "OB-B", ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-B2", ToConsolidationID: "C-2",
+					Reason: "2 cartons go on the next flight", ReceivedPacksMoving: 2, FromLotID: "L-B", NewLotID: "L-B2", LabelReference: "LBL-SH-B2",
+					LabelEvidence: d.evidence("WMS", "RELABEL-B2", 14), Weighing: &phyapi.Weighing{GrossWeight: kg(100), Method: phyapi.MethodScale,
+						Evidence: d.evidence("SCALE-3", "W-L-B2", 14)}, OccurredAt: d.hours(14)})
+			}
+			o, err := split()
+			if refuse > 0 {
+				if err != nil || o.State != fulapi.OperationStopped || o.Steps[o.NextStep-1].Module != "COM" || entry().EntryNo != 2 {
+					t.Fatalf("stopped after the cut, which the worker followed: %v %s, entry %d", err, steps(o), entry().EntryNo)
+				}
+				p := d.plan("SH-B")
+				if _, err = d.ful.AmendShipmentPlan(d.ctx, fulapi.AmendShipmentPlan{CommandID: "window-B", TenantID: d.tenant, ActorID: "planner-1", ShipmentID: "SH-B",
+					ExpectedRevision: p.Revision, TransportMode: fulapi.ModeAir, Origin: iataCode("PVG"), Destination: iataCode("JFK"),
+					DepartureWindow: kernel.ValidityInterval{From: d.departs, Until: d.departs.Add(60 * time.Hour)}, Reason: "the consignee waits longer",
+					OccurredAt: d.hours(14)}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err = ful.ConfirmShipmentPlan(d.ctx, fulapi.ConfirmShipmentPlan{CommandID: "window-B-confirm", TenantID: d.tenant, ActorID: "planner-2",
+					ShipmentID: "SH-B", ExpectedRevision: p.Revision + 1, OccurredAt: d.hours(14)}); err != nil {
+					t.Fatal(err)
+				}
+				if entry().EntryNo != 3 {
+					t.Fatalf("the worker followed the second change: entry %d", entry().EntryNo)
+				}
+				o, err = split()
+			}
+			if err != nil || o.State != fulapi.OperationDone || !strings.Contains(steps(o), "PHY:TransferLotPacks:DONE PHY:RefreshHouseIntent:DONE") {
+				t.Fatalf("the short-shipment with received cartons: %v %s %+v", err, steps(o), o.Steps)
+			}
+			for lot, want := range map[string]int64{"L-B": 4, "L-B2": 2} {
+				if l, err := d.phy.GetCargoLot(d.ctx, phyapi.GetCargoLot{TenantID: d.tenant, LotID: lot}); err != nil || l.HeldPacks != want {
+					t.Errorf("lot %s: %+v %v, want %d packs", lot, l, err, want)
+				}
+			}
+			if h, ok := d.house("AM-2", "SH-B2"); !ok || h.Pieces != 2 {
+				t.Errorf("SH-B2 on AM-2: %+v %v", h, ok)
+			}
+		})
 	}
 }
 

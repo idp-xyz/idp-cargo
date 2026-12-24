@@ -92,9 +92,11 @@ func (f *fulStub) GetExecutionOperation(_ context.Context, q fulapi.GetExecution
 	if from == "" || shipment == q.OperationID {
 		return fulapi.ExecutionOperation{}, fulapi.ErrNotFound
 	}
+	// the command that cut the house, sent for FUL's revision before the cut: a revision per plan version, as LoadIntent answers
+	cut := fmt.Sprintf(`{"ExpectedRevision": %d}`, max(f.plan[from], 2))
 	return fulapi.ExecutionOperation{TenantID: q.TenantID, OperationID: q.OperationID, Kind: fulapi.OperationShortShip, State: fulapi.OperationRunning,
 		Shipments: []string{from, shipment}, Steps: []fulapi.ExecutionOperationStep{
-			{No: 1, Module: "FUL", Command: "ChangeShipmentPart", Subject: from, State: fulapi.StepDone},
+			{No: 1, Module: "FUL", Command: "ChangeShipmentPart", Subject: from, State: fulapi.StepDone, Payload: cut},
 			{No: 2, Module: "FUL", Command: "CreateShipmentFromObligation", Subject: shipment, State: fulapi.StepDone},
 			{No: 3, Module: "PHY", Command: "TransferLotPacks", Subject: step[0], State: fulapi.StepIssued, CommandID: step[1]}}, NextStep: 3}, nil
 }

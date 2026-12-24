@@ -106,11 +106,18 @@ export function receivedAtLeast(lots: readonly Lot[], planned: readonly Part[], 
 /** The packs a lot holds that are not loaded: they alone may move. */
 export const freeIn = (l: Lot): number => (l.held_packs ?? 0) - (l.loaded_packs ?? 0);
 
+/** Whether the received packs that move may stay in the old house's lots: an operation moves packs of one lot, and none
+ * holds them all free. The platform then takes the split only with none of them named, and not at all in a consolidation
+ * that plans ULDs (V2.189's recheck, N2). */
+export function mayStayBehind(lots: readonly Lot[], atLeast: number, ulds: boolean): boolean {
+  return !ulds && atLeast > 0 && !lots.some((l) => l.state !== 'CLOSED' && freeIn(l) >= atLeast);
+}
+
 /** The received cartons that move: from which lot, to which new one, in which condition, their labels and weighing. */
-function movedBody(f: SplitForm, moving: number, atLeast: number, lots: readonly Lot[], label: EvidenceForm, weighed: EvidenceForm): Record<string, unknown> | string {
+function movedBody(f: SplitForm, moving: number, atLeast: number, ulds: boolean, lots: readonly Lot[], label: EvidenceForm, weighed: EvidenceForm): Record<string, unknown> | string {
   const n = f.received.trim() === '' ? 0 : whole(f.received);
   if (n === null || n > moving) return p.receivedAtMost(moving);
-  if (n < atLeast) return p.receivedAtLeast(atLeast); // left out, the cartons stay in the old house's lot, and no later command moves them
+  if (n < atLeast && !(n === 0 && mayStayBehind(lots, atLeast, ulds))) return p.receivedAtLeast(atLeast); // left out, the cartons stay in the old house's lot, and no later command moves them
   if (n === 0) return {};
   const lot = lots.find((l) => l.lot_id === f.lot);
   if (!lot) return zhCN.command.required(p.fields.lot);
@@ -140,8 +147,8 @@ function movedBody(f: SplitForm, moving: number, atLeast: number, lots: readonly
 }
 
 /** The split as the platform takes it; a message when something is missing or does not add up. planned: every part of the
- * house. from: its own consolidation, in which the rest stays only on another booking's line. */
-export function splitBody(shipment: string, part: Part | undefined, f: SplitForm, lots: readonly Lot[], planned: readonly Part[], from: string, label: EvidenceForm, weighed: EvidenceForm): Record<string, unknown> | string {
+ * house. from: its own consolidation, in which the rest stays only on another booking's line; ulds: it plans ULDs. */
+export function splitBody(shipment: string, part: Part | undefined, f: SplitForm, lots: readonly Lot[], planned: readonly Part[], from: string, ulds: boolean, label: EvidenceForm, weighed: EvidenceForm): Record<string, unknown> | string {
   if (!part) return zhCN.command.required(zhCN.shipments.obligation);
   const rest = restOf(part, f);
   if (typeof rest === 'string') return rest;
@@ -149,7 +156,7 @@ export function splitBody(shipment: string, part: Part | undefined, f: SplitForm
   if (f.shipment.trim() === shipment) return p.anotherId;
   const [booking = '', line = ''] = f.booking.split('|');
   if (f.target === from && !booking) return p.staysOnAnotherBooking;
-  const moved = movedBody(f, rest.moves.packs, receivedAtLeast(lots, planned, rest.moves.packs), lots, label, weighed);
+  const moved = movedBody(f, rest.moves.packs, receivedAtLeast(lots, planned, rest.moves.packs), ulds, lots, label, weighed);
   if (typeof moved === 'string') return moved;
   return reasonProblem(f.reason) ?? {
     shipment_id: shipment, obligation_id: part.obligation_id, obligation_version: part.obligation_version, ...rest.keeps, new_shipment_id: f.shipment.trim(),
@@ -254,7 +261,7 @@ function SplitFields({ shipment, consol, lots, kind, onClose, reload }: { shipme
   const here = kind === 'REPLAN_OFFLOADED' && ulds ? [{ value: from, label: p.staysHere(from) }] : [];
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={`${p.titles[kind]} ${id}`} description={p.notes[kind]} path={paths[kind]} subject={id} onReload={reload}
-      body={() => (chosen && !part ? p.planChanged : splitBody(id, part, f, lots, planned, from, label, weighed))}
+      body={() => (chosen && !part ? p.planChanged : splitBody(id, part, f, lots, planned, from, ulds, label, weighed))}
       onDone={(a: Answer<unknown>) => {
         for (const key of ['operations', 'shipment', 'shipments', 'consolidation', 'consolidations', 'cargo-lots', 'pieces-awaiting-flight']) void qc.invalidateQueries({ queryKey: [key] });
         onClose();
@@ -280,7 +287,7 @@ function SplitFields({ shipment, consol, lots, kind, onClose, reload }: { shipme
         <fieldset className="flex flex-col gap-3 rounded border border-idpxyz-border p-3">
           <legend className="px-1 text-[13px] text-idpxyz-textMuted">{p.receivedTitle}</legend>
           <p className="text-[13px] text-idpxyz-textMuted">{p.receivedNote(held)}</p>
-          {over > received && <p role="status">{p.receivedOver(over)}</p>}
+          {over > received && <p role="status">{mayStayBehind(lots, over, ulds) ? p.receivedStay(over) : p.receivedOver(over)}</p>}
           <TextField label={p.fields.received} hint={p.fields.receivedHint} value={f.received} onChange={(x) => set({ received: x })} maxLength={9} />
           {received > 0 && (
             <>

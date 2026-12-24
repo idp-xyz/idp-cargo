@@ -1160,6 +1160,7 @@ export const zhCN = {
     receivedTitle: '走的件里已经收货的',
     receivedNote: (held: number) => `这票货仓库已收 ${held} 件。走的件里已经收货的，要从批次里转出来、换标签。`,
     receivedOver: (n: number) => `仓库的件数比留下的多 ${n} 件：走的件里至少有 ${n} 件是已收的，要写在下面。`,
+    receivedStay: (n: number) => `走的件里至少有 ${n} 件是已收的，可是没有一个批次放得出 ${n} 件，一次只能从一个批次转。不写也可以提交：这些件留在原货票的批次里，以后不能再转到新货票。`,
     receivedAtLeast: (n: number) => `走的件里至少有 ${n} 件是仓库已收的：要写件数，从批次里转出来；现在不写，以后不能再转`,
     planChanged: '这票货的计划刚被改了：重新选分配，再核对填好的数。',
     receivedAtMost: (n: number) => `走的件里已收的件数写 0 到 ${n} 的整数`,

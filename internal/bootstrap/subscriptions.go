@@ -222,10 +222,15 @@ func plannedIntent(ctx context.Context, ful subscriptionFUL, tenant, shipment st
 // followed sends a follower's refresh at the business time of the change it follows, the event's (V2.189; 验收标准_阶段11
 // 二十之二 10): the change may be a step of a one-step operation, whose next steps on the same record carry that time and
 // would be refused after a later one. The worker's clock is taken when the event does not say (a failed event tried
-// again) and when the refresh is refused at the event's time, the record having changed since.
-func followed(e eventing.Envelope, now func() time.Time, send func(at time.Time) error) error {
-	if !e.OccurredAt.IsZero() {
-		if err := send(e.OccurredAt.UTC()); err == nil || nothingToRefresh(err) ||
+// again) and when the refresh is refused at the event's time, the record having changed since. FUL answers with its
+// latest plan and measures, which a later change than the event may have made (a backlog): the refresh is not dated
+// before what it takes, read (the recheck, N4).
+func followed(e eventing.Envelope, read time.Time, now func() time.Time, send func(at time.Time) error) error {
+	if at := e.OccurredAt.UTC(); !at.IsZero() {
+		if read.After(at) {
+			at = read.UTC()
+		}
+		if err := send(at); err == nil || nothingToRefresh(err) ||
 			!errors.Is(err, phyapi.ErrRejected) && !errors.Is(err, airapi.ErrRejected) && !errors.Is(err, seaapi.ErrRejected) {
 			return err
 		}
@@ -256,7 +261,7 @@ func subscribeHouseIntent(ful subscriptionFUL, phy subscriptionPHY, now func() t
 		if i < 0 || c.Members[i].PlanVersion == intent.PlanVersion {
 			return nil
 		}
-		err = followed(e, now, func(at time.Time) error {
+		err = followed(e, intent.ConfirmedAt, now, func(at time.Time) error {
 			_, err := phy.RefreshHouseIntent(ctx, phyapi.RefreshHouseIntent{CommandID: commandOf(name, e), TenantID: e.Scope, ActorID: WorkerActor,
 				ConsolidationID: c.ConsolidationID, ShipmentID: shipment, ExpectedMembershipRevision: c.Members[i].MembershipRevision, OccurredAt: at})
 			return err
@@ -276,13 +281,17 @@ func subscribeHouseFacts(ful subscriptionFUL, air subscriptionAIR, sea subscript
 		if err != nil || !planned {
 			return err
 		}
+		read := intent.ConfirmedAt
+		if intent.MeasuredAt.After(read) {
+			read = intent.MeasuredAt
+		}
 		switch intent.TransportMode {
 		case "AIR":
 			m, err := air.FindAirMovementByConsolidation(ctx, airapi.FindAirMovementByConsolidation{TenantID: e.Scope, ConsolidationID: intent.ConsolidationID})
 			if err != nil || m.State != airapi.StateOpen || !slices.ContainsFunc(m.Houses, func(h airapi.House) bool { return h.ShipmentID == shipment }) {
 				return ignore(err, airapi.ErrNotFound)
 			}
-			err = followed(e, now, func(at time.Time) error {
+			err = followed(e, read, now, func(at time.Time) error {
 				_, err := air.RefreshHouseWaybillFacts(ctx, airapi.RefreshHouseWaybillFacts{CommandID: commandOf(name, e), TenantID: e.Scope, ActorID: WorkerActor,
 					MovementID: m.MovementID, ExpectedRevision: m.Revision, ShipmentID: shipment, OccurredAt: at})
 				return err
@@ -298,7 +307,7 @@ func subscribeHouseFacts(ful subscriptionFUL, air subscriptionAIR, sea subscript
 				if m.State != seaapi.StateOpen || !slices.ContainsFunc(m.Houses, func(h seaapi.House) bool { return h.ShipmentID == shipment }) {
 					continue
 				}
-				err = followed(e, now, func(at time.Time) error {
+				err = followed(e, read, now, func(at time.Time) error {
 					_, err := sea.RefreshHouseBillFacts(ctx, seaapi.RefreshHouseBillFacts{CommandID: commandOf(name, e, m.MovementID), TenantID: e.Scope,
 						ActorID: WorkerActor, MovementID: m.MovementID, ExpectedRevision: m.Revision, ShipmentID: shipment, OccurredAt: at})
 					return err
