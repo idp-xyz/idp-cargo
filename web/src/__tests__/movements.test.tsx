@@ -14,6 +14,9 @@ describe('the lists (十四 1)', () => {
       state: 'OPEN', legal_entity_id: 'LE', consolidation_id: '', id_starts_with: 'AM-1', mawb_starts_with: '', origin: 'PVG', destination: '',
     });
     expect(airMovementsParams({ id: '781-1234' }, '')).toMatchObject({ id_starts_with: '', mawb_starts_with: '781-1234' });
+    // an id that merely starts with three digits stays an id (V2.183's review, L6)
+    expect(airMovementsParams({ id: '123ABC' }, '')).toMatchObject({ id_starts_with: '123ABC', mawb_starts_with: '' });
+    expect(airMovementsParams({ id: '78112345675' }, '')).toMatchObject({ mawb_starts_with: '78112345675' });
   });
   it('ask SEA for movements and container visits by their filters', () => {
     expect(oceanMovementsParams({ master: ' maeu12 ', kind: 'SEA_LCL_OWN', consolidation: 'C-1', destination: 'deham' }, 'LE')).toEqual({
@@ -44,6 +47,10 @@ describe('what the forms send (十四 5–9)', () => {
     expect(seriesBody('SHAHBL{seq:6}', '100', 'LE', false)).toEqual({ legal_entity_id: 'LE', template: 'SHAHBL{seq:6}', first_number: 100 });
     expect(typeof seriesBody('SHA0001', '1', 'LE', true)).toBe('string');
     expect(typeof seriesBody('SHA{seq:7}', '0', 'LE', true)).toBe('string');
+    // the server's 4 to 10 digits, one sequence (V2.183's review, L1)
+    expect(seriesBody('SHA{seq:10}', '1', 'LE', true)).toEqual({ template: 'SHA{seq:10}', first_number: 1 });
+    expect(typeof seriesBody('SHA{seq:3}', '1', 'LE', true)).toBe('string');
+    expect(typeof seriesBody('{seq:4}{seq:4}', '1', 'LE', true)).toBe('string');
   });
   it('a carrier fact names a container or a bill, never both, with the file and the time', () => {
     const f = { kind: 'LOADED_ON_BOARD', container: 'csqu3054383', bill: '', vessel: 'EVER GIVEN', voyage: '0123w', source: 'EDI', reference: 'R-1', happened: '2026-12-26T09:30' };

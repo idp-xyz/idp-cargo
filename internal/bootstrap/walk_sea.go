@@ -201,7 +201,7 @@ func (w *Walk) seaBooking(id, consolidation, vessel, voyage string, etd time.Tim
 func (w *Walk) masterBill(movement, number string, hour int) {
 	ops := w.as("otto", "ops")
 	w.post(ops, "/v1/ocean-movements/"+movement+"/master-bills", "GET /v1/ocean-movements/"+movement, M{"number": number, "kind": "CARRIER_MBL",
-		"evidence": M{"sha256": strings.Repeat("9c", 32), "storage_id": "mail/mbl.pdf", "media_type": "application/pdf", "captured_at": w.hours(hour)}, "occurred_at": w.hours(hour)})
+		"evidence": w.seaMail("mbl-"+number, hour), "occurred_at": w.hours(hour)})
 }
 
 // loadOnBoard records a container gated in an hour before it is loaded on board, at the hour.

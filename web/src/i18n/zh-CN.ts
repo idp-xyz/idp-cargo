@@ -654,7 +654,7 @@ export const zhCN = {
     flCols: { flight: '航班', etd: '起飞', eta: '到达', booking: '订舱和舱位版本', current: '是否现行', inForce: '现行', superseded: '已被替换' },
     hCols: { shipment: '货票', hawb: '分单号', basis: '件重依据', security: '安检', plan: '计划版本', drift: '出发时间已变', associated: '挂上时间', actions: '操作' },
     fields: {
-      booking: '订舱', consolidationHint: '空运集拼的编号；订舱从它已确认的订舱里选', noBooking: '这个集拼没有已确认的空运订舱', consolidationFirst: '先写集拼',
+      booking: '订舱', consolidationHint: '开放的空运集拼；订舱从它已确认的订舱里选', noConsolidation: '没有开放的集拼', noBooking: '这个集拼没有已确认的空运订舱', consolidationFirst: '先写集拼',
       noMawb: '没有主单号', newerCapacity: '取它更新的舱位', noHouse: '集拼里没有还没挂上的分单', hawbHint: '不写就从这个法人的分单号段取号；写就用这个号（1 到 12 位大写字母和数字）',
     },
     actions: { link: '关联订舱', unlink: '解除订舱', associate: '挂分单号', evidence: '取装载证据', refresh: '刷新', end: '结束', finalize: '定稿单证事实', cancel: '取消作业' },
@@ -677,7 +677,7 @@ export const zhCN = {
     series: {
       title: '分单号段', register: '登记号段', chooseEntity: '先选法人。', none: '这个法人还没有分单号段：挂分单号时要手写，或先登记号段。',
       note: '每个法人一个号段：挂分单号时不写号，就按模板取下一个。', template: '模板', first: '起始号', used: '已用到', allTime: '不分期', unused: '还没用过',
-      templateHint: '用 {seq:N} 表示 N 位流水号，如 SHA{seq:7}', templateWrong: '模板要有一个 {seq:N}（N 是位数）', firstWrong: '起始号是正整数',
+      templateHint: '用 {seq:N} 表示 N 位流水号（N 是 4 到 10），如 SHA{seq:7}', templateWrong: '模板要有一个 {seq:N}（N 是 4 到 10 位）', firstWrong: '起始号是正整数',
       registerNote: '登记后挂分单号就可以不写号。',
     },
   },
@@ -697,7 +697,7 @@ export const zhCN = {
     hCols: { shipment: '货票', hbl: '分提单号', basis: '件重依据', containers: '箱（单元/箱型 铅封）', plan: '计划版本', actions: '操作' },
     factCols: { kind: '种类', what: '箱号或提单号', happened: '发生时间', source: '来源' },
     fields: {
-      booking: '订舱', consolidationHint: '海运集拼的编号；订舱从它已确认的海运订舱里选', noBooking: '这个集拼没有已确认的海运订舱', consolidationFirst: '先写集拼',
+      booking: '订舱', consolidationHint: '开放的海运集拼；订舱从它已确认的海运订舱里选', noBooking: '这个集拼没有已确认的海运订舱', consolidationFirst: '先写集拼',
       numberHint: '承运人提单上的编号，字母数字，可含 / 或 -，最多 35 位', hblHint: '不写就从这个法人的分提单号段取号；写就用这个号（1 到 16 位大写字母和数字）',
       container: '箱号', bill: '提单号', voyage: '航次', reference: '承运人的编号', sourceHint: '如 承运人网站、EDI、邮件',
       oneTarget: '箱号和提单号只写一个', happenedWrong: '写承运人说的发生时间',
@@ -1177,6 +1177,7 @@ export const zhCN = {
     SEA_UNKNOWN_BOOKING: '订舱那边没有这个订舱',
     SEA_UNKNOWN_LEGAL_ENTITY: '海运那边不知道这个法人',
     SEA_UNKNOWN_SHIPMENT: '货票那边没有这票货',
+    SEA_EVIDENCE_UNKNOWN: '证据文件不对：要先上传给海运，摘要和类型要和上传的一致',
     ONE_STEP_REQUEST: '一步操作不成立（缺少它要的东西、运输方式不对，或缺某一步的权限）',
     ONE_STEP_RUNNING: '这个一步操作正在进行：稍后用同一个编号重发',
     ONE_STEP_BUSY: '同时进行的一步操作太多：稍后用同一个编号重发',

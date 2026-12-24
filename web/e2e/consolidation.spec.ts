@@ -445,7 +445,7 @@ test('an air movement: the houses back on C-1, the HAWB series, AM-1 opened on B
   await o1.goto('/air-movements');
   await o1.getByRole('button', { name: '开空运作业' }).click();
   await field(o1, '作业编号').fill('AM-1');
-  await field(o1, '集拼').fill('C-1');
+  await field(o1, '集拼').selectOption('C-1');
   await field(o1, '订舱').selectOption('BK-1');
   await submit(o1, false);
   await expect(o1.getByRole('heading', { name: 'AM-1' })).toBeVisible();
@@ -512,10 +512,98 @@ test('an air movement: the houses back on C-1, the HAWB series, AM-1 opened on B
   console.log('walk: SH-1, SH-2 back on C-1; LE-SH SHA{seq:7}; AM-1 on BK-1 (781-12345675, MU221); a cancel asked why, a second link refused; SH-1 took SHA0000001 by keyboard alone; its end refused (still on C-1); ops-2 gave SH-2 SHA0000002 meanwhile, ops-1 told and re-read; finalizing: FUL took the evidence, then refused on planned quantities (receipt, V2.184)');
 });
 
-test('an ocean movement: BK-S sent and confirmed, the HBL series, OM-1 opened on C-S, its master bill with the carrier’s file, a carrier’s report; the warehouse reads only', async ({ browser }) => {
-  test.setTimeout(120_000);
+test('an ocean movement: a sea LCL shipment on C-S, BK-S confirmed, the HBL series, OM-1 opened, its master bill with the carrier’s file, an HBL drawn, a carrier’s report; the warehouse reads only', async ({ browser }) => {
+  test.setTimeout(180_000);
   const o1 = await as(browser, 'ops-1', 'ops');
   await o1.getByLabel('当前法人').selectOption('LE-SH');
+  // the sea ground through V2.181's pages: a sea LCL rate card, a quote, an order, SH-S planned and confirmed
+  await o1.goto('/rate-cards');
+  await o1.getByRole('button', { name: '新建价卡' }).click();
+  await field(o1, '价卡号').fill('T-SEA');
+  await field(o1, '名称').fill('上海海运拼箱运价');
+  await submit(o1, false);
+  await o1.getByRole('button', { name: '起草版本' }).click();
+  await field(o1, '币种').selectOption('CNY');
+  await field(o1, '来源').fill('2026 年 12 月拼箱运价表');
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('button', { name: '加条目' }).click();
+  await field(o1, '运输方式').selectOption('SEA');
+  await field(o1, '起运地').fill('CNSHA');
+  await field(o1, '目的地').fill('DEHAM');
+  await field(o1, '费用代码').selectOption('OCEAN_FREIGHT');
+  await field(o1, '单价').fill('300');
+  await submit(o1);
+  await closeDialog(o1);
+  const s1 = await as(browser, 'sup-1', 'ops-supervisor');
+  await s1.goto('/rate-cards/T-SEA');
+  await s1.getByRole('button', { name: '发布', exact: true }).click();
+  await submit(s1);
+  await closeDialog(s1);
+  await o1.goto('/quotes');
+  await o1.getByRole('button', { name: '新建报价' }).click();
+  await field(o1, '客户').selectOption('P-ACME');
+  await field(o1, '运输方式').selectOption('SEA');
+  await field(o1, '起运地').fill('CNSHA');
+  await field(o1, '目的地').fill('DEHAM');
+  await field(o1, '件数').fill('8');
+  await field(o1, '毛重（公斤）').fill('1200');
+  await field(o1, '体积（立方米）').fill('3');
+  await dialog(o1).getByRole('button', { name: '计价' }).click();
+  await field(o1, 'OCEAN_FREIGHT 的成本（CNY）').fill('700');
+  await field(o1, '报价号').fill('Q-S');
+  await field(o1, '有效期到').fill(day(30));
+  await submit(o1, false);
+  await o1.getByRole('button', { name: '客户接受' }).click();
+  await evidence(o1, '客户签回 2026-12-24');
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('button', { name: '建订单' }).click();
+  await field(o1, '订单号').fill('O-S');
+  await field(o1, '货物描述').fill('纺织品');
+  await field(o1, '件数').fill('8');
+  await field(o1, '毛重（公斤）').fill('1200');
+  await field(o1, '体积（立方米）').fill('3');
+  await field(o1, '运输方式').selectOption('SEA');
+  await field(o1, '装箱方式').selectOption('LCL');
+  await submit(o1, false);
+  await expect(o1.getByRole('heading', { name: 'O-S' })).toBeVisible();
+  await o1.goto('/orders/O-S?tab=fulfilment');
+  await o1.getByRole('button', { name: '分配', exact: true }).click();
+  await field(o1, '货物行').selectOption('1');
+  await field(o1, '分配号').fill('O-S-1');
+  await field(o1, '件数').fill('8');
+  await field(o1, '毛重（公斤）').fill('1200');
+  await field(o1, '体积（立方米）').fill('3'); // the line's volume too: COM compares like with like
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('table', { name: '履约分配' }).getByRole('row').filter({ hasText: 'O-S-1' }).getByRole('button', { name: '预留给货票' }).click();
+  await field(o1, '货票号').fill('SH-S');
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('table', { name: '货票预留' }).getByRole('row').filter({ hasText: 'SH-S' }).getByRole('button', { name: '建货票' }).click();
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.goto('/shipments/SH-S');
+  await o1.getByRole('button', { name: '改计划' }).click();
+  await field(o1, '运输方式').selectOption('SEA');
+  await field(o1, '装箱方式').selectOption('LCL');
+  await field(o1, '起运地').fill('CNSHA');
+  await field(o1, '目的地').fill('DEHAM');
+  await field(o1, '出发窗口从').fill(`${day(9)}T08:00`);
+  await field(o1, '出发窗口到').fill(`${day(12)}T08:00`);
+  await field(o1, '原因').fill('按客户要求的船期');
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('button', { name: '确认计划' }).click();
+  await submit(o1);
+  await closeDialog(o1);
+  // SH-S attached to C-S in one step (V2.182's page)
+  await o1.goto('/consolidations/C-S?tab=houses');
+  await o1.getByRole('button', { name: '挂分单' }).click();
+  await field(o1, '货票').selectOption('SH-S');
+  await submit(o1, false);
+  await expect(o1.getByRole('status').filter({ hasText: '已完成：每一步都做了' })).toBeVisible();
   await o1.goto('/bookings/BK-S');
   await o1.getByRole('button', { name: '记已发送' }).click();
   await attachMail(o1, 'request-BK-S');
@@ -539,7 +627,7 @@ test('an ocean movement: BK-S sent and confirmed, the HBL series, OM-1 opened on
   await o1.goto('/ocean-movements');
   await o1.getByRole('button', { name: '开海运作业' }).click();
   await field(o1, '作业编号').fill('OM-1');
-  await field(o1, '集拼').fill('C-S');
+  await field(o1, '集拼').selectOption('C-S');
   await field(o1, '订舱').selectOption('BK-S');
   await submit(o1, false);
   await expect(o1.getByRole('heading', { name: 'OM-1' })).toBeVisible();
@@ -557,6 +645,12 @@ test('an ocean movement: BK-S sent and confirmed, the HBL series, OM-1 opened on
   await submit(o1);
   await closeDialog(o1);
   await expect(o1.getByRole('table', { name: '主提单' }).getByText('COSU6400123450')).toBeVisible();
+  // SH-S's house bill, its number drawn from LE-SH's series
+  await o1.getByRole('button', { name: '挂分提单' }).click();
+  await field(o1, '货票').selectOption('SH-S');
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(o1.getByRole('table', { name: '分提单' }).getByText('SHAHBL000001')).toBeVisible();
   await axe(o1, 'ocean movement bills');
   // the carrier reports the vessel sailed, by the master bill
   await o1.getByRole('tab', { name: '承运人的事实' }).click();
@@ -585,5 +679,5 @@ test('an ocean movement: BK-S sent and confirmed, the HBL series, OM-1 opened on
   await expect(w.getByRole('table', { name: '主提单' }).getByText('COSU6400123450')).toBeVisible();
   for (const name of ['记主提单', '挂分提单', '取消作业', '定稿单证事实']) await expect(w.getByRole('button', { name, exact: true })).toHaveCount(0);
   await axe(w, 'ocean movement (warehouse)');
-  console.log('walk: BK-S confirmed (COSU7100000001); LE-SH SHAHBL{seq:6}; OM-1 on C-S (COSCO SHIPPING ARIES 041W); master bill COSU6400123450 with its file, asked first; DEPARTED reported by IFTSTA-0001; no load unit to assign yet; the warehouse saw no command');
+  console.log('walk: T-SEA, Q-S, O-S, SH-S (8 pk LCL CNSHA → DEHAM) planned, confirmed and attached to C-S; BK-S confirmed (COSU7100000001); LE-SH SHAHBL{seq:6}; OM-1 on C-S (COSCO SHIPPING ARIES 041W); master bill COSU6400123450 with its file, asked first; SH-S took SHAHBL000001; DEPARTED reported by IFTSTA-0001; no load unit to assign yet (V2.184); the warehouse saw no command');
 });

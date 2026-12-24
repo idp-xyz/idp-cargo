@@ -164,7 +164,7 @@ export function AssignContainerDialog({ movement, onClose, onDone }: { movement:
   const units = (consol.data?.data.load_units ?? []).filter((u) => !u.removed_at);
   const [f, setF] = useState({ visit: newId('CV'), unit: '', number: '', sizeType: '', tare: '', maxGross: '', plate: '' });
   return (
-    <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={k.actions.assign} description={k.notes.assign} path="/v1/container-visits"
+    <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={k.actions.assign} description={k.notes.assign} path="/v1/container-visits" subject={movement.movement_id}
       body={() => assignBody(f, movement.movement_id)} onDone={onDone}>
       <TextField label={k.fields.visit} value={f.visit} onChange={(v) => setF({ ...f, visit: v })} required maxLength={128} />
       <SelectField label={k.cols.unit} value={f.unit} onChange={(v) => setF({ ...f, unit: v, sizeType: units.find((u) => String(u.unit_no) === v)?.type_code ?? f.sizeType })}
@@ -209,7 +209,7 @@ export function ContainerVisitPage() {
   const v = visit.data.data;
   const released = v.status === 'RELEASED';
   const action = (label: string, perm: string, d: VisitDialog, show: boolean) =>
-    show && allowed(perm) ? <Button key={label} variant="outline" className="text-[14px]" onClick={() => { setReason(''); setDialog(d); }}>{label}</Button> : null;
+    show && allowed(perm) ? <Button key={label} variant="outline" className="text-[14px]" onClick={() => { setReason(''); setTo(''); setDialog(d); }}>{label}</Button> : null;
   const otherMovements = (() => {
     const d = others.data?.data;
     const items = Array.isArray(d) ? d : d?.items ?? [];
@@ -229,7 +229,7 @@ export function ContainerVisitPage() {
             [k.cols.unit, String(v.load_unit_no)],
             [k.fields.plate, v.plate_source ? `${v.tare_kg} / ${v.max_gross_kg} kg · ${v.plate_source}` : <Unset />],
             [k.cols.seal, v.seal_number ? `${v.seal_number} · ${enums.name('sea.seal.kind', v.seal_party)}` : <Unset />],
-            [k.facts.vgm, v.vgm_assertions.length ? (() => { const last = v.vgm_assertions[v.vgm_assertions.length - 1]!; return `${last.mass_grams / 1000} kg · ${enums.name('sea.vgm.method', last.method)}${last.response ? ` · ${enums.name('sea.vgm.response', last.response)}` : ''}`; })() : <Unset />],
+            [k.facts.vgm, v.vgm_assertions.length ? (() => { const last = v.vgm_assertions[0]!; /* SEA lists them newest first (V2.183's review, M2) */ return `${last.mass_grams / 1000} kg · ${enums.name('sea.vgm.method', last.method)}${last.response ? ` · ${enums.name('sea.vgm.response', last.response)}` : ''}`; })() : <Unset />],
             [k.cols.stuffed, v.stuffed_at ? <DateTime key="st" at={v.stuffed_at} /> : <Unset />],
             [k.facts.difference, v.difference_reason || <Unset />],
             [k.facts.released, v.released_at ? <span key="r"><DateTime at={v.released_at} /> · {v.release_reason}</span> : <Unset />],

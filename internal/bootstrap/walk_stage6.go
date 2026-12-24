@@ -407,7 +407,7 @@ func (w *Walk) seaCoLoadMilestones() {
 	// the movement under the co-loader's bill; the co-loader reports the loading and the departure by its bill
 	w.post(ops, "/v1/ocean-movements", "", M{"movement_id": "OM-1", "consolidation_id": "C-1", "booking_id": "BK-1", "occurred_at": w.hours(18)})
 	w.post(ops, "/v1/ocean-movements/OM-1/master-bills", "GET /v1/ocean-movements/OM-1", M{"number": "cosu6400123450", "kind": "COLOAD_BILL",
-		"evidence": M{"sha256": strings.Repeat("9c", 32), "storage_id": "mail/coload-bill.pdf", "media_type": "application/pdf", "captured_at": w.hours(19)}, "occurred_at": w.hours(19)})
+		"evidence": w.seaMail("coload-bill", 19), "occurred_at": w.hours(19)})
 	fact := func(kind string, happened int) {
 		w.post(ops, "/v1/ocean-movements/OM-1/carrier-facts", "GET /v1/ocean-movements/OM-1", M{"kind": kind, "bill_number": "COSU6400123450", "vessel": "EVER GIVEN",
 			"voyage": "0123W", "source": "co-loader's e-mail", "reference": kind + "-OM-1", "sha256": strings.Repeat("7d", 32), "happened_at": w.hours(happened),

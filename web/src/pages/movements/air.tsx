@@ -29,6 +29,11 @@ type DocFacts = components['schemas']['air.AirDocFacts'];
 type BookingSummary = components['schemas']['book.CarrierBookingSummary'];
 type Consolidation = components['schemas']['phy.Consolidation'];
 
+/** A dialog's key: a new one opens with a new form. */
+export function dialogKey(d: unknown): string {
+  return d === null ? '' : typeof d === 'string' ? d : JSON.stringify(d);
+}
+
 export function movementTone(state?: string): 'neutral' | 'danger' | 'info' {
   return state === 'CANCELLED' ? 'danger' : state === 'FINAL' ? 'info' : 'neutral';
 }
@@ -45,7 +50,7 @@ export interface AirMovementsSearch {
 /** The list's query: the search box takes a movement id, or a MAWB number when it starts with three digits. */
 export function airMovementsParams(s: AirMovementsSearch, entity: string): Record<string, string> {
   const id = (s.id ?? '').trim();
-  const mawb = /^\d{3}/.test(id);
+  const mawb = /^\d{3}(-\d{0,8})?$/.test(id) || /^\d{4,11}$/.test(id); // 781, 781-1234, 78112345675 (V2.183's review, L6)
   return {
     state: s.state ?? '', legal_entity_id: entity, consolidation_id: (s.consolidation ?? '').trim(), id_starts_with: mawb ? '' : id,
     mawb_starts_with: mawb ? id : '', origin: (s.origin ?? '').trim().toUpperCase(), destination: (s.destination ?? '').trim().toUpperCase(),
@@ -112,6 +117,14 @@ export function airCSVCells(r: Summary): unknown[] {
     r.live_houses, r.doc_facts_version, r.legal_entity_id, r.created_at];
 }
 
+/** The open consolidations of a mode, to open a movement on (V2.183's review, L4). */
+export function useOpenConsolidations(mode: 'AIR' | 'SEA') {
+  return useQuery({
+    queryKey: ['consolidations', 'open', mode],
+    queryFn: async ({ signal }) => (await getJSON<{ items?: { consolidation_id?: string; origin?: { code?: string }; destination?: { code?: string } }[] }>(`/v1/consolidations?mode=${mode}&limit=200`, signal)).data.items ?? [],
+  });
+}
+
 /** The confirmed air bookings of a consolidation: what a movement is opened on or linked to. */
 function useConfirmedBookings(consolidation: string) {
   return useQuery({
@@ -131,12 +144,14 @@ function OpenAirMovementDialog({ onClose }: { onClose: () => void }) {
   const [consolidation, setConsolidation] = useState('');
   const [booking, setBooking] = useState('');
   const bookings = useConfirmedBookings(consolidation);
+  const consolidations = useOpenConsolidations('AIR');
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={a.open} description={a.notes.open} path="/v1/air-movements"
       body={() => missing([[a.cols.id, id], [a.cols.consolidation, consolidation], [a.fields.booking, booking]]) ?? { movement_id: id.trim(), consolidation_id: consolidation.trim(), booking_id: booking }}
       onDone={() => { void qc.invalidateQueries({ queryKey: ['air-movements'] }); void navigate({ to: '/air-movements/$id', params: { id: id.trim() } }); }}>
       <TextField label={a.cols.id} value={id} onChange={setId} required maxLength={128} />
-      <TextField label={a.cols.consolidation} hint={a.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} required maxLength={128} />
+      <SelectField label={a.cols.consolidation} hint={a.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} empty={a.fields.noConsolidation}
+        options={(consolidations.data ?? []).map((c) => ({ value: c.consolidation_id ?? '', label: `${c.consolidation_id} · ${c.origin?.code ?? ''} → ${c.destination?.code ?? ''}` }))} />
       <SelectField label={a.fields.booking} value={booking} onChange={setBooking} empty={consolidation.trim() ? a.fields.noBooking : a.fields.consolidationFirst}
         options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: `${x.booking_id} · ${x.mawb_number || a.fields.noMawb}` }))} />
     </CommandDialog>
@@ -253,7 +268,8 @@ export function AirMovementPage() {
         ]}
         tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : tabs[0]?.id}
         onTab={(t) => void navigate({ to: '/air-movements/$id', params: { id }, search: { tab: t } as Record<string, unknown>, replace: true })} />
-      <AirCommands movement={x} revision={movement.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
+      {/* keyed by the dialog: each opens with its own empty form (V2.183's review, M1) */}
+      <AirCommands key={dialogKey(dialog)} movement={x} revision={movement.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
     </>
   );
 }
@@ -370,7 +386,7 @@ export function HawbSeriesPage() {
   return (
     <ListLayout title={a.series.title} state={{ isPending: false, isError: false, error: null, refetch: () => series.refetch() }}
       filters={<div className="w-72"><EntityField value={entity} onChange={setEntity} /></div>}
-      actions={entity && allowed('air:RegisterHawbSeries') ? (
+      actions={entity && notFound && allowed('air:RegisterHawbSeries') ? ( /* a series is registered once (V2.183's review, L1) */
         <Button variant="default" className="h-9 text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={() => setRegistering(true)}>{a.series.register}</Button>
       ) : undefined}>
       <p className="text-[13px] text-idpxyz-textMuted">{a.series.note}</p>
@@ -398,18 +414,19 @@ export function HawbSeriesPage() {
 /** A HAWB or HBL series registered for a legal entity: a template with one {seq:N} and the first number. */
 export function seriesBody(template: string, first: string, entity: string, entityInPath: boolean): Record<string, unknown> | string {
   const t = template.trim();
-  if (!/\{seq:\d\}/.test(t)) return a.series.templateWrong;
+  if ((t.match(/\{seq:(?:[4-9]|10)\}/g) ?? []).length !== 1) return a.series.templateWrong; // the server takes 4 to 10 digits
   if (!/^\d{1,12}$/.test(first.trim()) || Number(first) < 1) return a.series.firstWrong;
   return entityInPath ? { template: t, first_number: Number(first) } : { legal_entity_id: entity, template: t, first_number: Number(first) };
 }
 
+/** A series registered; the HBL series' path names no legal entity, so a command kept to resend is kept per entity. */
 export function RegisterSeriesDialog({ title, description, path, entity, entityInPath, onClose, onDone, example }: {
   title: string; description: string; path: string; entity: string; entityInPath: boolean; onClose: () => void; onDone: () => void; example: string;
 }) {
   const [template, setTemplate] = useState(example);
   const [first, setFirst] = useState('1');
   return (
-    <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={title} description={description} path={path}
+    <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={title} description={description} path={path} subject={entityInPath ? undefined : entity}
       body={() => seriesBody(template, first, entity, entityInPath)} onDone={onDone}>
       <TextField label={a.series.template} hint={a.series.templateHint} value={template} onChange={setTemplate} required maxLength={40} />
       <TextField label={a.series.first} value={first} onChange={setFirst} required maxLength={12} />

@@ -16,7 +16,7 @@ import { ProblemView, Tag } from '../../components/ProblemView';
 import { Coded, DateTime, Unset } from '../../components/Values';
 import { EvidenceFileField, type Evidence } from '../../components/EvidenceFile';
 import { EntityField, EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, QtyView, localInstant, newId, useEntityFilter, usePaged, type Qty } from '../../components/Lists';
-import { LoadEvidenceDialog, RegisterSeriesDialog, movementTone } from './air';
+import { LoadEvidenceDialog, RegisterSeriesDialog, dialogKey, movementTone, useOpenConsolidations } from './air';
 import { AssignContainerDialog, VisitsTable, type Visit } from './containers';
 
 // 海运作业 (验收标准_阶段11_界面.md 十四 7, 8; F5): the list, a movement opened on a consolidation and its confirmed
@@ -162,12 +162,14 @@ function OpenOceanMovementDialog({ onClose }: { onClose: () => void }) {
   const [consolidation, setConsolidation] = useState('');
   const [booking, setBooking] = useState('');
   const bookings = useConfirmedSeaBookings(consolidation);
+  const consolidations = useOpenConsolidations('SEA');
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={s.open} description={s.notes.open} path="/v1/ocean-movements"
       body={() => missing([[s.cols.id, id], [s.cols.consolidation, consolidation], [s.fields.booking, booking]]) ?? { movement_id: id.trim(), consolidation_id: consolidation.trim(), booking_id: booking }}
       onDone={() => { void qc.invalidateQueries({ queryKey: ['ocean-movements'] }); void navigate({ to: '/ocean-movements/$id', params: { id: id.trim() } }); }}>
       <TextField label={s.cols.id} value={id} onChange={setId} required maxLength={128} />
-      <TextField label={s.cols.consolidation} hint={s.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} required maxLength={128} />
+      <SelectField label={s.cols.consolidation} hint={s.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} empty={zhCN.airMovements.fields.noConsolidation}
+        options={(consolidations.data ?? []).map((c) => ({ value: c.consolidation_id ?? '', label: `${c.consolidation_id} · ${c.origin?.code ?? ''} → ${c.destination?.code ?? ''}` }))} />
       <SelectField label={s.fields.booking} value={booking} onChange={setBooking} empty={consolidation.trim() ? s.fields.noBooking : s.fields.consolidationFirst}
         options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: `${x.booking_id} · ${enums.name('book.kind', x.kind)}` }))} />
     </CommandDialog>
@@ -321,7 +323,7 @@ export function OceanMovementPage() {
         ]}
         tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : tabs[0]?.id}
         onTab={(t) => void navigate({ to: '/ocean-movements/$id', params: { id }, search: { tab: t } as Record<string, unknown>, replace: true })} />
-      <SeaCommands movement={x} revision={movement.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
+      <SeaCommands key={dialogKey(dialog)} movement={x} revision={movement.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
     </>
   );
 }
@@ -396,7 +398,8 @@ function SeaCommands({ movement, revision, dialog, close, done }: { movement: Oc
         body={() => missing([[s.billCols.number, number]]) ?? (!/^[0-9A-Z]+([/-][0-9A-Z]+)*$/.test(number.trim().toUpperCase()) || number.trim().length > 35 ? zhCN.errors.SEA_INVALID_MASTER_BILL
           : !file ? zhCN.command.required(zhCN.evidenceFile.label) : { number: number.trim().toUpperCase(), kind, evidence: file })}>
         <TextField label={s.billCols.number} hint={s.fields.numberHint} value={number} onChange={setNumber} required maxLength={35} />
-        <SelectField label={s.billCols.kind} value={kind} onChange={setKind} options={enums.options('sea.master_bill.kind')} />
+        <SelectField label={s.billCols.kind} value={kind} onChange={setKind}
+          options={enums.options('sea.master_bill.kind').filter((o) => (movement.kind === 'SEA_LCL_COLOAD' ? o.value === 'COLOAD_BILL' : o.value !== 'COLOAD_BILL'))} />
         <EvidenceFileField module="SEA" onChange={setFile} />
       </CommandDialog>
     );
@@ -465,7 +468,7 @@ export function HblSeriesPage() {
   return (
     <ListLayout title={s.series.title} state={{ isPending: false, isError: false, error: null, refetch: () => series.refetch() }}
       filters={<div className="w-72"><EntityField value={entity} onChange={setEntity} /></div>}
-      actions={entity && allowed('sea:RegisterHblSeries') ? (
+      actions={entity && notFound && allowed('sea:RegisterHblSeries') ? (
         <Button variant="default" className="h-9 text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={() => setRegistering(true)}>{zhCN.airMovements.series.register}</Button>
       ) : undefined}>
       <p className="text-[13px] text-idpxyz-textMuted">{s.series.note}</p>
