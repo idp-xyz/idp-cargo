@@ -166,7 +166,9 @@ export function TimelinePage() {
   );
 }
 
-type TimelineDialog = null | { record: string } | { correct: string } | { retract: string };
+// a correction or retraction holds the evidence it was opened on: once it succeeds the view drops that evidence, and
+// the dialog must still show its answer
+type TimelineDialog = null | { record: string } | { correct: Evidence } | { retract: Evidence };
 
 /** A subject's milestones, by group; the evidence of the milestone chosen; record, correct, retract. */
 export function Timeline({ kind, id }: { kind: SubjectKind; id: string }) {
@@ -206,7 +208,6 @@ export function Timeline({ kind, id }: { kind: SubjectKind; id: string }) {
   const milestones = v.milestones ?? [];
   const groups = ['TIMELINE', 'DOCUMENTS', 'FINANCE'].filter((g) => milestones.some((m) => m.group === g));
   const picked = milestones.find((m) => m.code === chosen);
-  const evidenceOf = (code: string) => milestones.flatMap((m) => m.evidence ?? []).find((e) => e.evidence_id === code);
   return (
     <>
       <Facts rows={[
@@ -242,8 +243,8 @@ export function Timeline({ kind, id }: { kind: SubjectKind; id: string }) {
                   if (correctable(e) && allowed('evt:SupersedeEvidence'))
                     return (
                       <span className="flex flex-wrap gap-1">
-                        <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ correct: e.evidence_id ?? '' })}>{t.actions.correct}</Button>
-                        <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ retract: e.evidence_id ?? '' })}>{t.actions.retract}</Button>
+                        <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ correct: e })}>{t.actions.correct}</Button>
+                        <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setDialog({ retract: e })}>{t.actions.retract}</Button>
                       </span>
                     );
                   return where ? <Link to={where} className="text-idpxyz-accent underline" title={t.contextual}>{t.seeWhere}</Link> : null;
@@ -254,7 +255,8 @@ export function Timeline({ kind, id }: { kind: SubjectKind; id: string }) {
       )}
       {dialog && 'record' in dialog && <RecordEvidenceDialog key={dialogKey(dialog)} kind={kind} id={id} code={dialog.record} close={() => setDialog(null)} done={refresh} />}
       {dialog && !('record' in dialog) && (
-        <SupersedeDialog key={dialogKey(dialog)} evidence={evidenceOf('correct' in dialog ? dialog.correct : dialog.retract)} retract={'retract' in dialog} close={() => setDialog(null)} done={refresh} />
+        <SupersedeDialog key={`${'retract' in dialog ? 'retract' : 'correct'}|${('retract' in dialog ? dialog.retract : dialog.correct).evidence_id}`}
+          evidence={'retract' in dialog ? dialog.retract : dialog.correct} retract={'retract' in dialog} close={() => setDialog(null)} done={refresh} />
       )}
     </>
   );
@@ -290,10 +292,9 @@ function RecordEvidenceDialog({ kind, id, code, close, done }: { kind: SubjectKi
   );
 }
 
-function SupersedeDialog({ evidence, retract, close, done }: { evidence?: Evidence; retract: boolean; close: () => void; done: () => void }) {
-  const [f, setF] = useState<EvidenceForm>(evidence ? correctionForm(evidence) : newEvidenceForm());
+function SupersedeDialog({ evidence, retract, close, done }: { evidence: Evidence; retract: boolean; close: () => void; done: () => void }) {
+  const [f, setF] = useState<EvidenceForm>(correctionForm(evidence));
   const [reason, setReason] = useState('');
-  if (!evidence) return null;
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) close(); }} onDone={done} onReload={done} title={retract ? t.actions.retract : t.actions.correct}
       description={retract ? t.notes.retract : t.notes.correct} path={`/v1/evidence/${enc(evidence.evidence_id ?? '')}/supersession`} subject={evidence.evidence_id}
