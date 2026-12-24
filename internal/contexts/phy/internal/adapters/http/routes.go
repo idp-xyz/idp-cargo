@@ -24,6 +24,7 @@ type Service interface {
 	api.LoadPlans
 	api.Queries
 	api.LotListQueries
+	api.ExecutionListQueries
 	api.SettingsCommands
 	api.SettingsQueries
 }
@@ -72,6 +73,7 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(lot+"/receipts", "ReceiveCargo", "Receive cargo into a lot (If-Match \"0\" for a new lot)"), s.ReceiveCargo)
 	httpapi.Query(r, k, read(lot, "GetCargoLot", "A cargo lot: received, measured, screened, discrepancies"), s.GetCargoLot)
 	httpapi.Query(r, k, read("/v1/cargo-lot-summaries", "ListCargoLots", "List the cargo lots, the newest first, a page at a time (V2.184)"), s.ListCargoLots)
+	httpapi.Query(r, k, read("/v1/load-execution-summaries", "ListLoadExecutionSummaries", "List the load executions, the newest first, a page at a time (V2.185)"), s.ListLoadExecutionSummaries)
 	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/cargo-lots", "ListShipmentCargoLots", "A shipment's cargo lots (V2.128)"),
 		s.ListShipmentCargoLots)
 	httpapi.Command(r, k, cmd(lot+"/measurements", "RecordCargoMeasurement", "Record the measured weight and volume"), s.RecordCargoMeasurement)

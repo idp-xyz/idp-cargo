@@ -37,7 +37,8 @@ func TestTheMovementListsOverHTTP(t *testing.T) {
 		{"/v1/air-movement-summaries", "air:Read", "sea:Read"},
 		{"/v1/ocean-movement-summaries", "sea:Read", "air:Read"},
 		{"/v1/container-visit-summaries", "sea:Read", "air:Read"},
-		{"/v1/cargo-lot-summaries", "phy:Read", "air:Read"}, // V2.184
+		{"/v1/cargo-lot-summaries", "phy:Read", "air:Read"},      // V2.184
+		{"/v1/load-execution-summaries", "phy:Read", "air:Read"}, // V2.185
 	} {
 		c.expect(l.path+" without "+l.read, c.do("GET", l.path, mint(l.other), ""), 403, "FORBIDDEN")
 		c.expect(l.path+" with 201 rows a page", c.do("GET", l.path+"?limit=201", mint(l.read), ""), 422, "")

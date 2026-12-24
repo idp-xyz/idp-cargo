@@ -191,6 +191,17 @@ var commercial = []Enumeration{
 		{"CHANGE_REFUSED", "变更被拒", "Change refused"}, {"CANCELLATION_CONFIRMED", "取消确认", "Cancellation confirmed"}}},
 	{Field: "ful.execution.status", Values: []EnumValue{{"NOT_STARTED", "未出发", "Not started"}, {"PARTIALLY_DEPARTED", "部分出发", "Partly departed"},
 		{"DEPARTED", "已出发", "Departed"}, {"PARTIALLY_ARRIVED", "部分到达", "Partly arrived"}, {"ARRIVED", "已到达", "Arrived"}}},
+	// V2.185: loading (验收标准_阶段11_界面.md 十六 3)
+	{Field: "phy.execution.kind", Values: []EnumValue{{"TENDER", "交货", "Tender"}, {"STUFFING", "装箱", "Stuffing"}, {"BUILD_UP", "打板", "Build-up"}}},
+	{Field: "phy.execution.state", Values: []EnumValue{{"OPEN", "已开", "Open"}, {"LOADING", "装货中", "Loading"}, {"ON_HOLD", "暂停", "On hold"},
+		{"CLOSED", "已关闭", "Closed"}, {"REWORK", "返工中", "Rework"}, {"CANCELLED", "已取消", "Cancelled"}}},
+	{Field: "phy.hold.reason", Values: []EnumValue{{"SECURITY_SCREENING_FAILED", "安检未通过", "Security screening failed"}, {"DG_QUERY", "危险品待核实", "DG query"},
+		{"CUSTOMS_HOLD", "海关扣留", "Customs hold"}, {"OVERWEIGHT", "超重", "Overweight"}, {"DAMAGE", "破损", "Damage"}}},
+	{Field: "phy.reversal.reason", Values: []EnumValue{{"UNSTUFFED", "拆箱卸下", "Unstuffed"}, {"OFFLOADED_BY_FORWARDER", "货代卸下", "Offloaded by the forwarder"},
+		{"MISLOADED", "装错", "Misloaded"}}},
+	{Field: "phy.carrier.fact", Values: []EnumValue{{"ACCEPTED", "航司已收货", "Accepted"}, {"MANIFESTED", "已上舱单", "Manifested"}, {"DEPARTED", "已起飞或开航", "Departed"},
+		{"OFFLOADED", "被拉下", "Offloaded"}, {"ARRIVED", "已到达", "Arrived"}, {"LOADED_ON_BOARD", "已装上", "Loaded on board"}}},
+	{Field: "phy.loading.discrepancy", Values: []EnumValue{{"LOAD_CONFLICT", "件数多于交货", "Load conflict"}, {"OFFLOADED", "承运人拉下", "Offloaded"}}},
 	// V2.184: receiving (验收标准_阶段11_界面.md 十五 3)
 	{Field: "phy.lot.state", Values: []EnumValue{{"RECEIVING", "收货中", "Receiving"}, {"RECEIVED", "已收完", "Received"}, {"CLOSED", "已关闭", "Closed"}}},
 	{Field: "phy.condition", Values: []EnumValue{{"GOOD", "完好", "Good"}, {"DAMAGED", "破损", "Damaged"}, {"WET", "受潮", "Wet"}, {"OPENED", "开箱", "Opened"}}},

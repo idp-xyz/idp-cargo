@@ -5090,6 +5090,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/load-execution-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the load executions, the newest first, a page at a time (V2.185) */
+        get: operations["phy.ListLoadExecutionSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/load-executions": {
         parameters: {
             query?: never;
@@ -13343,6 +13360,31 @@ export interface components {
             tenant_id?: string;
             /** Format: int64 */
             tendered_packs?: number;
+        };
+        "phy.LoadExecutionList": {
+            items?: components["schemas"]["phy.LoadExecutionSummary"][];
+            next?: string;
+        };
+        "phy.LoadExecutionSummary": {
+            consolidation_id?: string;
+            /** Format: date-time */
+            created_at?: string;
+            execution_id?: string;
+            facility?: components["schemas"]["phy.Facility"];
+            kind?: string;
+            /** Format: int64 */
+            load_unit_no?: number;
+            /** Format: int64 */
+            loaded_packs?: number;
+            mode?: string;
+            on_hold?: boolean;
+            /** Format: int64 */
+            open_discrepancies?: number;
+            /** Format: int64 */
+            revision?: number;
+            state?: string;
+            /** Format: date-time */
+            updated_at?: string;
         };
         "phy.LoadLine": {
             allotments?: components["schemas"]["phy.LineAllotment"][];
@@ -27213,6 +27255,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["org.LegalEntityReceipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "phy.ListLoadExecutionSummaries": {
+        parameters: {
+            query?: {
+                kind?: string;
+                state?: string;
+                consolidation_id?: string;
+                facility_location?: string;
+                id_starts_with?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["phy.LoadExecutionList"];
                 };
             };
             /** @description a problem */

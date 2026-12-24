@@ -15062,6 +15062,72 @@
         },
         "type": "object"
       },
+      "phy.LoadExecutionList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/phy.LoadExecutionSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.LoadExecutionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "consolidation_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "execution_id": {
+            "type": "string"
+          },
+          "facility": {
+            "$ref": "#/components/schemas/phy.Facility"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "load_unit_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "loaded_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "on_hold": {
+            "type": "boolean"
+          },
+          "open_discrepancies": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "phy.LoadLine": {
         "additionalProperties": false,
         "properties": {
@@ -18223,7 +18289,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.184"
+    "version": "2.185"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -41657,6 +41723,91 @@
         "x-calls": "VerifyLegalEntity",
         "x-permission": "org:VerifyLegalEntity",
         "x-revision-from": "GET /v1/legal-entities/{legal_entity_id}"
+      }
+    },
+    "/v1/load-execution-summaries": {
+      "get": {
+        "operationId": "phy.ListLoadExecutionSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "consolidation_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facility_location",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "id_starts_with",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.LoadExecutionList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "List the load executions, the newest first, a page at a time (V2.185)",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ListLoadExecutionSummaries",
+        "x-permission": "phy:Read"
       }
     },
     "/v1/load-executions": {
