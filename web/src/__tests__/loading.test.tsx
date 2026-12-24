@@ -40,8 +40,8 @@ describe('the loading desk (十六 1, 6)', () => {
 
 describe('the build-up (十六 7)', () => {
   it('records the ULD in whole kilograms, completes with its contour, tag and destination', () => {
-    expect(uldBody({ number: 'pmc12345mu', owner: 'mu', tare: '110', nets: '15', straps: '', max: '6804', tareIncludesNets: false })).toEqual({
-      uld_number: 'PMC12345MU', owner: 'MU', tare_kg: 110, nets_kg: 15, straps_kg: 0, tare_includes_nets: false, marked_max_gross_kg: 6804,
+    expect(uldBody({ number: 'pmc12345mu', owner: 'AIRLINE', tare: '110', nets: '15', straps: '', max: '6804', tareIncludesNets: false })).toEqual({
+      uld_number: 'PMC12345MU', owner: 'AIRLINE', tare_kg: 110, nets_kg: 15, straps_kg: 0, tare_includes_nets: false, marked_max_gross_kg: 6804,
     });
     expect(typeof uldBody({ number: 'PMC12345MU', owner: 'MU', tare: '110.5', nets: '', straps: '', max: '', tareIncludesNets: false })).toBe('string');
     expect(completeBody({ contour: 'q7', contourPassed: true, positionPending: false, seal: 'S-1', destination: 'fra', cao: false }, ev)).toMatchObject({
@@ -62,6 +62,7 @@ describe('the load units and the container’s steps (十六 5, 8)', () => {
     expect(planBody('CONTAINER', { typeCode: '45g1', booking: '', line: '', contour: '', deck: '' })).toEqual({ kind: 'CONTAINER', type_code: '45G1' });
     expect(planBody('ULD', { typeCode: 'pmc', booking: 'BK-1', line: '1', contour: 'q7', deck: 'MAIN_DECK' })).toEqual({ kind: 'ULD', type_code: 'PMC', booking_id: 'BK-1', capacity_line: 1, contour: 'Q7', deck: 'MAIN_DECK' });
     expect(typeof planBody('ULD', { typeCode: 'XYZ', booking: 'BK-1', line: '1', contour: '', deck: '' })).toBe('string');
+    expect(planBody('ULD', { typeCode: 'PMC', booking: '', line: '', contour: '', deck: 'MAIN_DECK' })).toEqual({ kind: 'ULD', type_code: 'PMC', deck: 'MAIN_DECK' }); // a line later
   });
   it('a seal, a VGM at its party’s revision, an event at a place', () => {
     expect(sealBody({ number: 'cn123', party: 'SHIPPER', at: '2026-12-01T09:30', source: 'CFS scan' })).toEqual({ number: 'CN123', party: 'SHIPPER', applied_at: '2026-12-01T01:30:00.000Z', source: 'CFS scan' });

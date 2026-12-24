@@ -132,11 +132,25 @@ export interface RequestForm {
   weight: string;
   volume: string;
   equipment: string; // "22G1 x2, 45G1 x1"
+  ulds?: string; // an air request's ULDs, "PMC x1 MAIN"
   handling: string;
   reference: string;
 }
 const emptyLeg = (): LegForm => ({ loading: '', discharge: '', flight: '', vessel: '', voyage: '', date: today(3) });
 const emptyRequest = (): RequestForm => ({ legs: [emptyLeg()], pieces: '', weight: '', volume: '', equipment: '', handling: '', reference: '' });
+
+/** The ULDs an airline confirms on a line, typed as "PMC x1 MAIN, AKE x2 LOWER": type, count, the deck when named
+ * (V2.185: a load plan confirms against them, 十六之二 1); null when it is not written so. */
+export function uldsOf(text: string): { type: string; count: number; deck?: string }[] | null {
+  const out: { type: string; count: number; deck?: string }[] = [];
+  for (const p of text.split(/[,\uFF0C]/).map((x) => x.trim()).filter(Boolean)) {
+    const m = /^([ADRPF][A-Z]{2})\s*[xX×*]\s*(\d{1,3})(?:\s+(MAIN|LOWER))?$/.exec(p.toUpperCase());
+    if (!m || Number(m[2]) < 1) return null;
+    out.push({ type: m[1]!, count: Number(m[2]), ...(m[3] ? { deck: `${m[3]}_DECK` } : {}) });
+  }
+  return out;
+}
+const uldsText = (us?: { type?: string; count?: number; deck?: string }[]) => (us ?? []).map((x) => `${x.type} x${x.count}${x.deck ? ` ${x.deck.replace('_DECK', '')}` : ''}`).join(', ');
 
 /** The equipment typed as "22G1 x2, 45G1 x1": its size types and counts; null when it is not written so. */
 export function equipmentOf(text: string): { size_type: string; count: number }[] | null {
@@ -199,8 +213,11 @@ export function requestBody(f: RequestForm, kind: string, units: Units = newUnit
       ...(isAir(kind) ? { flight: l.flight.trim().toUpperCase() } : { vessel: l.vessel.trim(), voyage: l.voyage.trim() }),
     });
   }
-  const capacity = capacityOf(f, kind, units);
-  if (typeof capacity === 'string') return capacity;
+  const base = capacityOf(f, kind, units);
+  if (typeof base === 'string') return base;
+  const ulds = isAir(kind) ? uldsOf(f.ulds ?? '') : [];
+  if (ulds === null) return b.uldsWrong;
+  const capacity = ulds.length ? { ...base, ulds } : base;
   const handling = f.handling.split(/[,\uFF0C\s]+/).map((h) => h.trim().toUpperCase()).filter(Boolean);
   return { legs, capacity, ...(handling.length ? { handling_codes: handling } : {}), ...(f.reference.trim() ? { forwarder_reference: f.reference.trim() } : {}) };
 }
@@ -232,6 +249,7 @@ function RequestFields({ kind, value, onChange }: { kind: string; value: Request
       {takes(kind).weight && <TextField label={zhCN.orders.fields.weight} value={value.weight} onChange={(v) => onChange({ ...value, weight: v })} required maxLength={16} />}
       {takes(kind).volume && <TextField label={zhCN.orders.fields.volume} value={value.volume} onChange={(v) => onChange({ ...value, volume: v })} required={kind === 'SEA_LCL_CO_LOAD'} maxLength={16} />}
       {takes(kind).equipment && <TextField label={b.fields.equipment} hint={b.fields.equipmentHint} value={value.equipment} onChange={(v) => onChange({ ...value, equipment: v })} required maxLength={200} />}
+      {isAir(kind) && <TextField label={b.fields.ulds} hint={b.fields.uldsHint} value={value.ulds ?? ''} onChange={(v) => onChange({ ...value, ulds: v })} maxLength={200} />}
       <TextField label={b.fields.handling} hint={b.fields.handlingHint} value={value.handling} onChange={(v) => onChange({ ...value, handling: v })} maxLength={100} />
       <TextField label={b.fields.reference} value={value.reference} onChange={(v) => onChange({ ...value, reference: v })} maxLength={35} />
     </>
@@ -412,6 +430,7 @@ function CapacityLines({ lines }: { lines: CapacityLineView[] }) {
         <div key={l.line} className="border border-idpxyz-border rounded p-3 flex flex-col gap-1">
           <strong>{b.lineTitle(l.line ?? 0, l.capacity?.pieces ?? 0, qtyText(l.capacity?.gross_weight as { unit?: string; amount?: number }), l.carrier_reference ?? '')}</strong>
           {(l.capacity?.equipment ?? []).length > 0 && <span>{(l.capacity?.equipment ?? []).map((e) => `${e.size_type} ×${e.count}`).join(zhCN.sep)}</span>}
+          {(l.capacity?.ulds ?? []).length > 0 && <span>{uldsText(l.capacity?.ulds)}</span>}
           <ul className="flex flex-col gap-1">
             {(l.legs ?? []).map((g, i) => (
               <li key={i}>
@@ -450,6 +469,7 @@ export interface LineForm {
   weight: string;
   volume: string;
   equipment: string;
+  ulds?: string; // an air line's ULDs, "PMC x1 MAIN"
   reference: string;
   legs: ConfirmedLegForm[];
 }
@@ -461,7 +481,7 @@ function linesFrom(x: CarrierBooking): LineForm[] {
   if (from) {
     return (x.capacity?.lines ?? []).map((l) => ({
       pieces: String(l.capacity?.pieces ?? ''), weight: qtyText(l.capacity?.gross_weight as { unit?: string; amount?: number }), volume: qtyText(l.capacity?.volume as { unit?: string; amount?: number }),
-      equipment: (l.capacity?.equipment ?? []).map((e) => `${e.size_type} x${e.count}`).join(', '), reference: l.carrier_reference ?? '',
+      equipment: (l.capacity?.equipment ?? []).map((e) => `${e.size_type} x${e.count}`).join(', '), ulds: uldsText(l.capacity?.ulds), reference: l.carrier_reference ?? '',
       legs: (l.legs ?? []).map((g) => ({ loading: g.loading?.iata || g.loading?.code?.code || '', discharge: g.discharge?.iata || g.discharge?.code?.code || '', flight: g.flight ?? '', vessel: g.vessel ?? '', voyage: g.voyage ?? '',
         etd: localValue(g.etd), eta: localValue(g.eta), cutOffs: (g.cut_offs ?? []).map((k) => ({ kind: k.kind ?? '', at: localValue(k.at), zone: k.time_zone ?? '' })) })),
     }));
@@ -477,8 +497,11 @@ function linesFrom(x: CarrierBooking): LineForm[] {
 export function linesBody(lines: LineForm[], kind: string, units: Units = newUnits): Record<string, unknown>[] | string {
   const out = [];
   for (const l of lines) {
-    const capacity = capacityOf(l, kind, units);
-    if (typeof capacity === 'string') return capacity;
+    const base = capacityOf(l, kind, units);
+    if (typeof base === 'string') return base;
+    const ulds = isAir(kind) ? uldsOf(l.ulds ?? '') : [];
+    if (ulds === null) return b.uldsWrong;
+    const capacity = ulds.length ? { ...base, ulds } : base;
     const legs = [];
     for (const g of l.legs) {
       const etd = localInstant(g.etd);
@@ -524,6 +547,7 @@ function LinesFields({ kind, value, onChange }: { kind: string; value: LineForm[
           {takes(kind).weight && <TextField label={zhCN.orders.fields.weight} value={l.weight} onChange={(v) => setLine(i, { weight: v })} required maxLength={16} />}
           {takes(kind).volume && <TextField label={zhCN.orders.fields.volume} value={l.volume} onChange={(v) => setLine(i, { volume: v })} required={kind === 'SEA_LCL_CO_LOAD'} maxLength={16} />}
           {takes(kind).equipment && <TextField label={b.fields.equipment} hint={b.fields.equipmentHint} value={l.equipment} onChange={(v) => setLine(i, { equipment: v })} required maxLength={200} />}
+          {isAir(kind) && <TextField label={b.fields.ulds} hint={b.fields.uldsHint} value={l.ulds ?? ''} onChange={(v) => setLine(i, { ulds: v })} maxLength={200} />}
           <TextField label={b.fields.carrierReference} value={l.reference} onChange={(v) => setLine(i, { reference: v })} maxLength={35} />
           {l.legs.map((g, k) => (
             <fieldset key={k} className="border border-idpxyz-border rounded p-2 flex flex-col gap-2">
@@ -588,7 +612,7 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
   const [request, setRequest] = useState<RequestForm>(() => ({
     legs: (r?.legs ?? []).map((l) => ({ loading: l.loading?.iata || l.loading?.code?.code || '', discharge: l.discharge?.iata || l.discharge?.code?.code || '', flight: l.flight ?? '', vessel: l.vessel ?? '', voyage: l.voyage ?? '', date: l.departure_date ?? '' })),
     pieces: String(r?.capacity?.pieces ?? ''), weight: qtyText(r?.capacity?.gross_weight as { unit?: string; amount?: number }), volume: qtyText(r?.capacity?.volume as { unit?: string; amount?: number }),
-    equipment: (r?.capacity?.equipment ?? []).map((e) => `${e.size_type} x${e.count}`).join(', '), handling: (r?.handling_codes ?? []).join(' '), reference: r?.forwarder_reference ?? '',
+    equipment: (r?.capacity?.equipment ?? []).map((e) => `${e.size_type} x${e.count}`).join(', '), ulds: uldsText(r?.capacity?.ulds), handling: (r?.handling_codes ?? []).join(' '), reference: r?.forwarder_reference ?? '',
   }));
   const [lines, setLines] = useState<LineForm[]>(() => linesFrom(booking));
   const [channel, setChannel] = useState('EMAIL');

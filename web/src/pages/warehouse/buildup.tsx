@@ -5,7 +5,8 @@ import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
-import { TextField, missing, reasonProblem } from '../../components/Fields';
+import { SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
+import { useEnums } from '../../api/enums';
 import { Facts, Section } from '../../components/DetailPage';
 import { DateTime, Unset } from '../../components/Values';
 import { EvidenceFields, evidenceBody, newEvidence, type EvidenceForm } from './receiving';
@@ -113,7 +114,7 @@ export function uldBody(f: { number: string; owner: string; tare: string; nets: 
   const [tare, nets, straps, max] = [kg(f.tare), kg(f.nets), kg(f.straps), kg(f.max)];
   if ([tare, nets, straps, max].some((n) => Number.isNaN(n)) || tare < 1) return b.fields.kgWrong;
   return {
-    uld_number: f.number.trim().toUpperCase(), owner: f.owner.trim().toUpperCase(), tare_kg: tare, nets_kg: nets, straps_kg: straps, tare_includes_nets: f.tareIncludesNets,
+    uld_number: f.number.trim().toUpperCase(), owner: f.owner, tare_kg: tare, nets_kg: nets, straps_kg: straps, tare_includes_nets: f.tareIncludesNets,
     ...(max ? { marked_max_gross_kg: max } : {}),
   };
 }
@@ -139,8 +140,9 @@ export function BuildUpCommands({ execution, revision, dialog, close, done }: { 
   const [ev, setEv] = useState(newEvidence());
   const [passed, setPassed] = useState(true);
   const [note, setNote] = useState('');
-  const [u, setU] = useState({ number: '', owner: '', tare: '', nets: '', straps: '', max: '', tareIncludesNets: false });
-  const [w, setW] = useState({ gross: '', scale: '', by: '' });
+  const enums = useEnums();
+  const [u, setU] = useState({ number: '', owner: 'AIRLINE', tare: '', nets: '', straps: '', max: '', tareIncludesNets: false });
+  const [w, setW] = useState({ gross: '', scale: '', by: 'AIRLINE' });
   const [c, setC] = useState({ contour: '', contourPassed: true, positionPending: false, seal: '', destination: '', cao: false });
   const [reason, setReason] = useState('');
   const common = { open: true, onOpenChange: (o: boolean) => { if (!o) close(); }, revision, onDone: done, onReload: done };
@@ -159,7 +161,7 @@ export function BuildUpCommands({ execution, revision, dialog, close, done }: { 
       return (
         <CommandDialog {...common} title={b.actions.uld} description={b.notes.uld} path={`${base}/uld`} body={() => uldBody(u)}>
           <TextField label={b.fields.number} hint={b.fields.numberHint} value={u.number} onChange={(v) => setU({ ...u, number: v })} required maxLength={11} />
-          <TextField label={b.fields.owner} hint={b.fields.ownerHint} value={u.owner} onChange={(v) => setU({ ...u, owner: v })} required maxLength={3} />
+          <SelectField label={b.fields.owner} value={u.owner} onChange={(v) => setU({ ...u, owner: v })} options={enums.options('phy.uld.owner')} />
           <TextField label={b.fields.tare} value={u.tare} onChange={(v) => setU({ ...u, tare: v })} required maxLength={6} />
           <TextField label={b.fields.nets} value={u.nets} onChange={(v) => setU({ ...u, nets: v })} maxLength={6} />
           <TextField label={b.fields.straps} value={u.straps} onChange={(v) => setU({ ...u, straps: v })} maxLength={6} />
@@ -199,7 +201,7 @@ export function BuildUpCommands({ execution, revision, dialog, close, done }: { 
         <CommandDialog {...common} title={b.actions.reweigh} description={b.notes.reweigh} path={`${base}/reweighings`}
           body={() => (gross() === null ? b.fields.kgWrong : missing([[b.cols.weighedBy, w.by]]) ?? withEvidence({ gross_kg: gross(), weighed_by: w.by.trim() }))}>
           <TextField label={b.cols.gross} value={w.gross} onChange={(v) => setW({ ...w, gross: v })} required maxLength={6} />
-          <TextField label={b.cols.weighedBy} value={w.by} onChange={(v) => setW({ ...w, by: v })} required maxLength={128} />
+          <SelectField label={b.cols.weighedBy} value={w.by} onChange={(v) => setW({ ...w, by: v })} options={enums.options('phy.reweighed_by')} />
           <EvidenceFields value={ev} onChange={setEv} />
         </CommandDialog>
       );

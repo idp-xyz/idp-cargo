@@ -115,7 +115,7 @@ function OpenExecutionDialog({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ id: newId('X'), consolidation: '', kind: 'STUFFING', unit: '', location: '', facility: '' });
   const consol = useQuery({ queryKey: ['consolidation', f.consolidation.trim()], enabled: f.consolidation.trim() !== '', retry: false,
     queryFn: ({ signal }) => getJSON<Consolidation>(`/v1/consolidations/${enc(f.consolidation.trim())}`, signal) });
-  const units = (consol.data?.data.load_units ?? []).filter((u) => !u.removed_at && (f.kind === 'BUILD_UP' ? u.kind === 'ULD' : u.kind === 'CONTAINER'));
+  const units = (consol.data?.data.load_units ?? []).filter((u) => u.status !== 'REMOVED' && (f.kind === 'BUILD_UP' ? u.kind === 'ULD' : u.kind === 'CONTAINER'));
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={g.open} description={g.notes.open} path="/v1/load-executions" subject={f.id.trim()}
       body={() => openBody(f)} onDone={() => { void qc.invalidateQueries({ queryKey: ['load-executions'] }); void navigate({ to: '/load-executions/$id', params: { id: f.id.trim() } }); }}>

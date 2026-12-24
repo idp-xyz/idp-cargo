@@ -33,10 +33,10 @@ export function planBody(kind: string, f: { typeCode: string; booking: string; l
   const type = f.typeCode.trim().toUpperCase();
   if (kind === 'CONTAINER') return /^[0-9A-Z]{2}[A-Z][0-9A-Z]$/.test(type) ? { kind, type_code: type } : zhCN.containers.fields.sizeTypeWrong;
   if (!/^[ADRPF][A-Z]{2}$/.test(type)) return u.fields.uldTypeWrong;
-  const m = missing([[u.fields.booking, f.booking]]);
-  if (m) return m;
-  if (!/^\d{1,3}$/.test(f.line.trim()) || Number(f.line) < 1) return u.fields.lineWrong;
-  return { kind, type_code: type, booking_id: f.booking, capacity_line: Number(f.line), ...(f.contour.trim() ? { contour: f.contour.trim().toUpperCase() } : {}), ...(f.deck ? { deck: f.deck } : {}) };
+  // a ULD's booking line is optional: PHY takes it when one is named, else it is assigned later
+  if (f.booking && (!/^\d{1,3}$/.test(f.line.trim()) || Number(f.line) < 1)) return u.fields.lineWrong;
+  return { kind, type_code: type, ...(f.booking ? { booking_id: f.booking, capacity_line: Number(f.line) } : {}),
+    ...(f.contour.trim() ? { contour: f.contour.trim().toUpperCase() } : {}), ...(f.deck ? { deck: f.deck } : {}) };
 }
 
 export function LoadUnits({ consol, revision, done }: { consol: Consolidation; revision: string | null; done: () => void }) {
@@ -90,8 +90,8 @@ function UnitCommands({ consol, kind, revision, dialog, close, done, units }: { 
   if (dialog === null) return null;
   const bookingField = (
     <>
-      <SelectField label={u.fields.booking} value={f.booking} onChange={(v) => setF({ ...f, booking: v })} empty={u.fields.noBooking} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
-      <TextField label={u.fields.line} value={f.line} onChange={(v) => setF({ ...f, line: v })} required maxLength={3} />
+      <SelectField label={u.fields.booking} value={f.booking} onChange={(v) => setF({ ...f, booking: v })} empty={dialog === 'plan' ? u.fields.laterBooking : u.fields.noBooking} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
+      {(f.booking || dialog !== 'plan') && <TextField label={u.fields.line} value={f.line} onChange={(v) => setF({ ...f, line: v })} required maxLength={3} />}
     </>
   );
   if (dialog === 'plan')

@@ -358,6 +358,8 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"phy.unit.kind":              named("LoadUnit(?:Container|ULD)", "../contexts/phy/api/commands.go"),
 		"phy.unit.status":            named("UnitStatus(?:Planned|InUse|Closed|Removed)", "../contexts/phy/api/commands.go"),
 		"phy.deck":                   named("Deck(?:Main|Lower)", phy("uld.go")),
+		"phy.uld.owner":              named("ULDOwner(?:Airline|Forwarder|Other)", "../contexts/phy/api/buildup.go"),
+		"phy.reweighed_by":           named("ReweighedBy(?:Airline|GroundHandler)", "../contexts/phy/api/buildup.go"),
 		"phy.execution.state":        named("Execution(?:Open|Loading|OnHold|Closed|Rework|Cancelled)", "../contexts/phy/api/physical.go"),
 		"phy.hold.reason":            named("Hold(?:ScreeningFailed|DGQuery|Customs|Overweight|Damage)", "../contexts/phy/api/physical.go"),
 		"phy.reversal.reason":        named("Reversal(?:Unstuffed|OffloadedByForwarder|Misloaded)", "../contexts/phy/api/physical.go"),

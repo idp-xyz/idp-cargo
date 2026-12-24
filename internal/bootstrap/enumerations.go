@@ -194,6 +194,8 @@ var commercial = []Enumeration{
 	// V2.185: loading (验收标准_阶段11_界面.md 十六 3)
 	{Field: "phy.unit.kind", Values: []EnumValue{{"CONTAINER", "箱", "Container"}, {"ULD", "集装器（板或箱）", "ULD"}}},
 	{Field: "phy.unit.status", Values: []EnumValue{{"PLANNED", "已计划", "Planned"}, {"IN_USE", "装货中", "In use"}, {"CLOSED", "已封装", "Closed"}, {"REMOVED", "已去掉", "Removed"}}},
+	{Field: "phy.uld.owner", Values: []EnumValue{{"AIRLINE", "航司的板", "Airline"}, {"FORWARDER", "货代的板", "Forwarder"}, {"OTHER", "其他", "Other"}}},
+	{Field: "phy.reweighed_by", Values: []EnumValue{{"AIRLINE", "航司", "Airline"}, {"GROUND_HANDLER", "地面代理", "Ground handler"}}},
 	{Field: "phy.deck", Values: []EnumValue{{"MAIN_DECK", "主舱", "Main deck"}, {"LOWER_DECK", "下舱", "Lower deck"}}},
 	{Field: "phy.execution.kind", Values: []EnumValue{{"TENDER", "交货", "Tender"}, {"STUFFING", "装箱", "Stuffing"}, {"BUILD_UP", "打板", "Build-up"}}},
 	{Field: "phy.execution.state", Values: []EnumValue{{"OPEN", "已开", "Open"}, {"LOADING", "装货中", "Loading"}, {"ON_HOLD", "暂停", "On hold"},

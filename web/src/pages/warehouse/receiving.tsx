@@ -15,7 +15,7 @@ import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { ApiError } from '../../api/problem';
 import { Coded, DateTime, Unset } from '../../components/Values';
-import { FilterForm, FilterSelect, FilterText, ListLayout, QtyView, localInstant, localValue, newId, usePaged, volumeOf, weightOf } from '../../components/Lists';
+import { FilterForm, FilterSelect, FilterText, ListLayout, QtyView, localInstant, newId, usePaged, volumeOf, weightOf } from '../../components/Lists';
 import { dialogKey } from '../movements/air';
 
 // 收货台 (验收标准_阶段11_界面.md 十五 5–8; F6): the tenant's cargo lots and a scan box, a new receipt, and the page of one
@@ -45,10 +45,12 @@ export interface EvidenceForm {
   reference: string;
   at: string;
 }
-export const newEvidence = (): EvidenceForm => ({ source: 'SCAN', reference: '', at: localValue(serverNow()) });
+// the time left empty is now, the server's exact instant at the send: a minute typed in would fall up to 59 seconds
+// before a step just done, which PHY refuses for a hand-over's receipt (V2.185's walk)
+export const newEvidence = (): EvidenceForm => ({ source: 'SCAN', reference: '', at: '' });
 export function evidenceBody(e: EvidenceForm): Record<string, unknown> | string {
   if (!e.reference.trim()) return zhCN.command.required(w.evidence.reference);
-  const at = localInstant(e.at);
+  const at = e.at.trim() === '' ? serverNow() : localInstant(e.at);
   if (!at) return w.evidence.timeWrong;
   if (Date.parse(at) > Date.parse(serverNow()) + 60_000) return w.evidence.notAhead;
   return { source: e.source, reference: e.reference.trim(), occurred_at: at };

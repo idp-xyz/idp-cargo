@@ -162,7 +162,7 @@ export function assignBody(f: { visit: string; unit: string; number: string; siz
 export function AssignContainerDialog({ movement, onClose, onDone }: { movement: OceanMovement; onClose: () => void; onDone: () => void }) {
   const consol = useQuery({ queryKey: ['consolidation', movement.consolidation_id],
     queryFn: ({ signal }) => getJSON<Consolidation>(`/v1/consolidations/${enc(movement.consolidation_id)}`, signal) });
-  const units = (consol.data?.data.load_units ?? []).filter((u) => !u.removed_at);
+  const units = (consol.data?.data.load_units ?? []).filter((u) => u.status === 'PLANNED'); // removed_at comes as the zero time: the status says it
   const [f, setF] = useState({ visit: newId('CV'), unit: '', number: '', sizeType: '', tare: '', maxGross: '', plate: '' });
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={k.actions.assign} description={k.notes.assign} path="/v1/container-visits" subject={movement.movement_id}

@@ -604,6 +604,7 @@ export const zhCN = {
     equipmentWrong: '箱写成“箱型 x 数量”，多种用逗号分开，如 22G1 x2, 45G1 x1',
     etdWrong: '每个航段要有开航时间（到达时间可以不写）',
     cutOffWrong: '截止时间要选种类、写时间和当地的时区（如 Asia/Shanghai）',
+    uldsWrong: '集装器写成 板型 x 数量 [MAIN 或 LOWER]，如 PMC x1 MAIN',
     timeWrong: '承运人的时间写不对',
     cols: { id: '订舱号', kind: '种类', status: '状态', carrier: '承运人', consolidation: '集拼', mawb: '主单号', legalEntity: '法人', created: '建立时间' },
     tabs: { overview: '概况', capacity: '舱位' },
@@ -635,7 +636,7 @@ export const zhCN = {
       id: '订舱号', carrier: '承运人', loading: '装货港', discharge: '卸货港', loadingAirport: '起飞机场', dischargeAirport: '到达机场', airportHint: '机场三字码，如 PVG',
       locodeHint: '五位地点代码，如 CNSHA', flight: '航班', vessel: '船名', voyage: '航次', date: '出发日期', pieces: '件数', equipment: '箱', equipmentHint: '箱型 x 数量，如 22G1 x2, 45G1 x1',
       handling: '操作代码', handlingHint: '空格分开，如 GEN PER', reference: '我方编号', channel: '渠道', carrierTime: '承运人回复的时间', carrierReason: '承运人说的原因',
-      carrierReference: '承运人的行编号', etd: '开航时间', eta: '到达时间', cutOffKind: '截止的种类', cutOffAt: '截止时间（北京时间）',
+      carrierReference: '承运人的行编号', ulds: '集装器（整板舱位）', uldsHint: '航司按板确认时写：板型 x 数量，主舱 MAIN、下舱 LOWER，如 PMC x1 MAIN；散货不写', etd: '开航时间', eta: '到达时间', cutOffKind: '截止的种类', cutOffAt: '截止时间（北京时间）',
       cutOffZone: '截止地点的时区', cutOffZoneHint: '承运人按当地时间给截止时间：写当地的时区，如 Europe/Berlin（中国的港口和机场自动填 Asia/Shanghai）',
       capacityReason: '变更的原因', mawb: '主单号', mawbHint: '三位前缀-八位号码，如 781-12345675',
     },
@@ -783,7 +784,7 @@ export const zhCN = {
       classN: (c: string) => `第 ${c} 类`, groupN: (g: string) => `包装等级 ${g}`,
     },
     evidence: {
-      label: '证据', source: '证据来源', reference: '证据编号', referenceHint: '扫描记录号、照片编号、过磅单号或申报单号', at: '发生时间（北京时间）',
+      label: '证据', source: '证据来源', reference: '证据编号', referenceHint: '扫描记录号、照片编号、过磅单号或申报单号', at: '发生时间（北京时间；不写就是现在）',
       timeWrong: '写证据的发生时间', notAhead: '证据的发生时间不能晚于现在',
       sources: { SCAN: '扫描', PHOTO: '照片', SCALE_TICKET: '过磅单', DGD: '发货人危险品申报', DOCUMENT: '文件', OTHER: '其他' } as Record<string, string>,
     },
@@ -856,7 +857,7 @@ export const zhCN = {
     facts: { uld: '板', completion: '完成', effective: '有效重量', handedOver: '交给航司' },
     cols: { passed: '结果', at: '时间', gross: '总重（千克）', expected: '应有重量', scale: '磅秤', accepted: '接受的原因', actions: '操作', weighedBy: '复称人', variance: '差异' },
     fields: {
-      passed: '检查通过', number: '板号', numberHint: '三位类型、四到五位号码、两位所有人，如 PMC12345MU', owner: '所有人', ownerHint: '航司两位代码或所有人代码，如 MU',
+      passed: '检查通过', number: '板号', numberHint: '三位类型、四到五位号码、两位所有人代码，如 PMC12345MU', owner: '是谁的板',
       tare: '皮重（千克）', nets: '网（千克）', straps: '绑带和垫木（千克）', tareIncludesNets: '皮重已含网', max: '标注的最大总重（千克）', kgWrong: '重量是整千克',
       scaleHint: '磅秤的编号', contour: '轮廓', contourHint: '装好的轮廓代码，如 Q7、LD3', contourPassed: '轮廓检查通过', positionPending: '舱位待定',
       seal: '铅封', destination: '标签的目的地', destinationHint: '三字码，如 FRA', destinationWrong: '目的地是三字码，如 FRA',
@@ -879,7 +880,7 @@ export const zhCN = {
     lineN: (n: number) => `第 ${n} 行`,
     cols: { no: '单元', kind: '种类', type: '箱型或板型', booking: '订舱和舱位行', status: '状态', execution: '装载执行', actions: '操作' },
     fields: {
-      booking: '订舱', noBooking: '集拼没有已确认的订舱', line: '舱位行', lineWrong: '舱位行是正整数', contour: '轮廓', deck: '舱位', anyDeck: '不限',
+      booking: '订舱', noBooking: '集拼没有已确认的订舱', laterBooking: '以后再分配到订舱的舱位行', line: '舱位行', lineWrong: '舱位行是正整数', contour: '轮廓', deck: '舱位', anyDeck: '不限',
       uldTypeHint: '三位板型代码，如 PMC、AKE', uldTypeWrong: '板型是三位代码，第一位是 A、D、R、P 或 F，如 PMC',
     },
     actions: { plan: '计划单元', assign: '换到另一行', remove: '去掉' },
