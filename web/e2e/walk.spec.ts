@@ -150,8 +150,9 @@ test('the keyboard alone: sign in, the command palette, 去处理', async ({ pag
   }
   expect(found, 'a 去处理 button is reachable by Tab').toBe(true);
   await page.keyboard.press('Enter');
-  // a to-do opens its screen when it is built (since V2.182 a booking's), else the read-only view of its GET
-  await expect(page).toHaveURL(/\/(raw|bookings|consolidations)[/?]/);
+  // a to-do opens its screen when it is built (since V2.182 a booking's; since V2.187 an evidence conflict's case opens
+  // the subject's timeline), else the read-only view of its GET
+  await expect(page).toHaveURL(/\/(raw|bookings|consolidations|milestones)[/?]/);
   await page.keyboard.press('Control+k');
   await page.keyboard.type('我的待办');
   await page.keyboard.press('Enter');
