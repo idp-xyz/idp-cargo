@@ -5864,6 +5864,74 @@
         },
         "type": "object"
       },
+      "doc.DocumentList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/doc.DocumentRow"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "doc.DocumentRow": {
+        "additionalProperties": false,
+        "properties": {
+          "consolidation_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "current_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "document_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "latest_status": {
+            "type": "string"
+          },
+          "latest_version": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "movement_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "doc.DocumentSummary": {
         "additionalProperties": false,
         "properties": {
@@ -6007,6 +6075,21 @@
             "type": "string"
           },
           "withdrawn_by": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "doc.IssuanceAuthorityList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/doc.IssuanceAuthority"
+            },
+            "type": "array"
+          },
+          "next": {
             "type": "string"
           }
         },
@@ -18289,7 +18372,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.185"
+    "version": "2.186"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -28020,6 +28103,98 @@
         "x-calls": "RecordDispatchOutcome",
         "x-permission": "doc:RecordDispatchOutcome",
         "x-revision-from": "GET /v1/dispatches/{dispatch_id}"
+      }
+    },
+    "/v1/document-summaries": {
+      "get": {
+        "operationId": "doc.ListDocumentSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "consolidation_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "number_starts_with",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/doc.DocumentList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "List the documents, the newest first, a page at a time (V2.186)",
+        "tags": [
+          "doc"
+        ],
+        "x-calls": "ListDocumentSummaries",
+        "x-permission": "doc:Read"
       }
     },
     "/v1/documents": {
@@ -41233,6 +41408,82 @@
       }
     },
     "/v1/issuance-authorities": {
+      "get": {
+        "operationId": "doc.ListIssuanceAuthorities",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "issue_place",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "in_force",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/doc.IssuanceAuthorityList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "List the issuance authorities, the latest recorded first, a page at a time (V2.186)",
+        "tags": [
+          "doc"
+        ],
+        "x-calls": "ListIssuanceAuthorities",
+        "x-permission": "doc:Read"
+      },
       "post": {
         "operationId": "doc.RecordIssuanceAuthority",
         "parameters": [

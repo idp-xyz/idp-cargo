@@ -2,6 +2,7 @@ package doc
 
 import (
 	"context"
+	"fmt"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/internal/adapters/postgres"
@@ -26,8 +27,25 @@ func (m *Module) RecordCarrierDocument(ctx context.Context, cmd api.RecordCarrie
 		cmd.DocumentID, 0, cmd.OccurredAt, carrierRequest{api.ActionRecordCarrierDocument, cmd}), application.CarrierInput{MovementID: cmd.MovementID,
 		Entered: domain.CarrierEntered{Release: cmd.Release, Originals: cmd.Originals, IssuePlace: cmd.IssuePlace, IssuedOn: cmd.IssuedOn,
 			Evidence: domain.CarrierEvidence{SHA256: cmd.Evidence.SHA256, StorageID: cmd.Evidence.StorageID, MediaType: cmd.Evidence.MediaType,
-				CapturedAt: stored(cmd.Evidence.CapturedAt)}}})
+				CapturedAt: stored(cmd.Evidence.CapturedAt)}},
+		Check: func(ctx context.Context) error { return m.evidenceStored(ctx, cmd.TenantID, cmd.Evidence) }})
 	return receipt(r, err)
+}
+
+// evidenceStored refuses a carrier document's evidence the store does not hold for DOC with that SHA-256 and media type,
+// when DOC has a store (V2.186, 十七 3; as V2.183's review, M3, had SEA do).
+func (m *Module) evidenceStored(ctx context.Context, tenant string, e api.CarrierEvidence) error {
+	if m.evidence == nil {
+		return nil
+	}
+	sha, media, module, found, err := m.evidence.EvidenceFile(ctx, tenant, e.StorageID)
+	switch {
+	case err != nil:
+		return err
+	case !found, module != "DOC", sha != e.SHA256, media != e.MediaType:
+		return fmt.Errorf("%w: %w: evidence %s", api.ErrRejected, api.ErrEvidenceUnknown, e.StorageID)
+	}
+	return nil
 }
 
 func (m *Module) VerifyCarrierDocument(ctx context.Context, cmd api.VerifyCarrierDocument) (api.Receipt, error) {

@@ -28,6 +28,7 @@ type Service interface {
 	api.DispatchQueries
 	api.ReleaseCommands
 	api.ReleaseQueries
+	api.ListQueries
 }
 
 // Kinds maps DOC's error kinds to statuses.
@@ -52,6 +53,7 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Query(r, k, read(d, "GetTransportDocument", "A document: its state, number and versions"), s.GetTransportDocument)
 	httpapi.Query(r, k, read(d+"/versions/{version}", "GetDocumentVersion", "A version's content (0: the latest)"), s.GetDocumentVersion)
 	httpapi.Query(r, k, read(d+"/versions/{version}/pdf", "RenderDocumentVersion", "A version rendered (PDF as base64), without contacts"), s.RenderDocumentVersion)
+	httpapi.Query(r, k, read("/v1/document-summaries", "ListDocumentSummaries", "List the documents, the newest first, a page at a time (V2.186)"), s.ListDocumentSummaries)
 	httpapi.Query(r, k, read("/v1/shipments/{shipment_id}/documents", "ListDocumentsForShipment", "A shipment's documents"), s.ListDocumentsForShipment)
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/documents", "ListDocumentsForConsolidation", "A consolidation's documents"), s.ListDocumentsForConsolidation)
 	httpapi.Command(r, k, cmd(d+"/refresh", "RefreshDocumentDraft", "Refresh the draft from the latest facts (a rolled house follows its container)"), s.RefreshDocumentDraft)
@@ -69,6 +71,7 @@ func Register(r *httpapi.Routes, s Service) {
 
 	// issuance authorities
 	httpapi.Command(r, k, cmd("/v1/issuance-authorities", "RecordIssuanceAuthority", "Record a legal entity's authority to issue a kind of document"), s.RecordIssuanceAuthority)
+	httpapi.Query(r, k, read("/v1/issuance-authorities", "ListIssuanceAuthorities", "List the issuance authorities, the latest recorded first, a page at a time (V2.186)"), s.ListIssuanceAuthorities)
 	httpapi.Query(r, k, read("/v1/issuance-authorities/{authority_id}", "GetIssuanceAuthority", "An issuance authority"), s.GetIssuanceAuthority)
 	httpapi.Command(r, k, cmd("/v1/issuance-authorities/{authority_id}/withdraw", "WithdrawIssuanceAuthority", "Withdraw an issuance authority"), s.WithdrawIssuanceAuthority)
 

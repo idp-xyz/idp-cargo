@@ -19,6 +19,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -58,6 +59,16 @@ const (
 // CarrierEvidence refers to the evidence of the carrier's issuance: the SHA-256 of the carrier's document (64
 // lower-case hexadecimal characters), a storage id of 1 to 200 characters, a media type of 1 to 100 characters and
 // the time it was captured, which is not after the record.
+// EvidenceStore answers what the platform's evidence store holds under a storage id: its SHA-256, media type and module
+// (V2.186, 十七 3).
+type EvidenceStore interface {
+	EvidenceFile(ctx context.Context, tenant, storageID string) (sha256, mediaType, module string, found bool, err error)
+}
+
+// ErrEvidenceUnknown refuses a carrier document's evidence the store does not hold for DOC as given (V2.186, 十七 3); it
+// comes wrapped with ErrRejected.
+var ErrEvidenceUnknown = errors.New("doc: DOC_EVIDENCE_UNKNOWN: the evidence store holds no such file for DOC with that SHA-256 and media type")
+
 type CarrierEvidence struct {
 	SHA256     string
 	StorageID  string

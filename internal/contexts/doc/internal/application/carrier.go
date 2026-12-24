@@ -25,6 +25,9 @@ type CarrierStore interface {
 type CarrierInput struct {
 	MovementID string
 	Entered    doc.CarrierEntered
+	// Check runs once the command is found new and authorized, before anything is read or written (V2.186: the evidence
+	// held by the store); nil checks nothing.
+	Check func(context.Context) error
 }
 
 // RecordCarrier records the carrier's master bill from SEA's latest facts of the movement, read before DOC's
@@ -41,6 +44,11 @@ func (d Deps) RecordCarrier(ctx context.Context, c Command, in CarrierInput) (Re
 	hash, entered, stored, replayed, err := d.begin(ctx, c)
 	if err != nil || replayed {
 		return stored, err
+	}
+	if in.Check != nil {
+		if err := in.Check(ctx); err != nil {
+			return Receipt{}, err
+		}
 	}
 	facts, err := d.Ocean.Latest(ctx, c.Scope.TenantID, in.MovementID)
 	if err != nil {

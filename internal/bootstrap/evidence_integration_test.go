@@ -74,7 +74,8 @@ func TestEvidenceFilesV2161(t *testing.T) {
 			status             int
 		}{
 			"内容不是 PDF":     {ops, "BOOK", "application/pdf", mail, 422},
-			"别的模块":         {ops, "DOC", "message/rfc822", mail, 422},
+			"别的模块":         {ops, "FIN", "message/rfc822", mail, 422},
+			"操作员不能上传单证的证据": {ops, "DOC", "application/pdf", []byte("%PDF-1.4 mbl"), 403}, // V2.186: DOC's files, by doc:UploadEvidence
 			"Word 文件":      {ops, "BOOK", "application/msword", mail, 422},
 			"单证员不能上传订舱的证据": {docs, "BOOK", "message/rfc822", mail, 403},
 			"单证员不能上传海运的证据": {docs, "SEA", "message/rfc822", mail, 403}, // V2.183: SEA's files, by sea:UploadEvidence
@@ -85,6 +86,8 @@ func TestEvidenceFilesV2161(t *testing.T) {
 		}
 		status, b, _ = send("POST", "/v1/evidence-files?module=SEA", ops, "message/rfc822", mail) // V2.183: a master bill's or a carrier's file
 		w.check("ops 上传海运的证据", status == 201 && strings.Contains(string(b), `"module":"SEA"`), "%d %s", status, b)
+		status, b, _ = send("POST", "/v1/evidence-files?module=DOC", docs, "application/pdf", []byte("%PDF-1.4 carrier's master bill")) // V2.186, 十七 3
+		w.check("单证员上传承运人提单的扫描件", status == 201 && strings.Contains(string(b), `"module":"DOC"`), "%d %s", status, b)
 		status, b, hd := send("GET", "/v1/evidence-files/"+f.StorageID, ops, "", nil)
 		w.check("ops 下载，原样", status == 200 && bytes.Equal(b, mail) && hd.Get("Content-Type") == "message/rfc822" && hd.Get("X-Content-SHA256") == f.SHA256 &&
 			hd.Get("X-Content-Type-Options") == "nosniff" && strings.HasSuffix(hd.Get("Content-Disposition"), `.eml"`), "%d %v", status, hd)
