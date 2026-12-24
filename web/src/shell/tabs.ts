@@ -35,6 +35,8 @@ export const builtPages: ReadonlyArray<readonly [prefix: string, item: string]> 
   ['/issuance-authorities', 'issuance-authorities'],
   ['/milestones', 'milestones'],
   ['/carrier-reports', 'carrier-reports'],
+  ['/exceptions', 'exception-cases'],
+  ['/exception-cases', 'exception-cases'],
 ];
 
 /** The menu item of a built page: the consolidation and booking lists by their mode, air's or sea's (V2.182's recheck, L6). */
@@ -58,8 +60,9 @@ function ownTitle(pathname: string, search: string): string | undefined {
   if (pathname === '/loading') return zhCN.loading.title;
   if (pathname === '/documents') return zhCN.docs.title;
   if (pathname === '/milestones') return zhCN.tracking.title;
+  if (pathname === '/exceptions') return zhCN.exceptions.title;
   if (pathname.startsWith('/milestones/')) return `${zhCN.menu.items.milestones} ${decodeURIComponent(pathname.split('/').pop() ?? '')}`;
-  for (const [prefix, name] of [['/air-movements', zhCN.airMovements.title], ['/ocean-movements', zhCN.oceanMovements.title], ['/container-visits', zhCN.containers.title], ['/cargo-lots', zhCN.receiving.cols.lot], ['/load-executions', zhCN.loading.cols.id], ['/documents', zhCN.docs.cols.id], ['/dispatches', zhCN.dispatches.title]] as const) {
+  for (const [prefix, name] of [['/air-movements', zhCN.airMovements.title], ['/ocean-movements', zhCN.oceanMovements.title], ['/container-visits', zhCN.containers.title], ['/cargo-lots', zhCN.receiving.cols.lot], ['/load-executions', zhCN.loading.cols.id], ['/documents', zhCN.docs.cols.id], ['/dispatches', zhCN.dispatches.title], ['/exception-cases', zhCN.menu.items['exception-cases']]] as const) {
     if (pathname === prefix) return name;
     if (pathname.startsWith(`${prefix}/`)) return `${name} ${decodeURIComponent(pathname.slice(prefix.length + 1))}`;
   }

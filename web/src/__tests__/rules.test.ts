@@ -52,7 +52,9 @@ describe('where a to-do is handled (十 21)', () => {
     // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
     // V2.184's receiving desk: a lot's discrepancy opens the lot
     expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'screen', href: '/cargo-lots/L-H04' });
-    expect(destinationOf('GET /v1/house-manifests/HM-1')).toMatchObject({ area: '分舱单', version: 'V2.190' });
+    expect(destinationOf('GET /v1/house-manifests/HM-1')).toMatchObject({ area: '分舱单', version: 'V2.191' });
+    // V2.188: an exception case
+    expect(destinationOf('GET /v1/exception-cases/K-1')).toMatchObject({ kind: 'screen', href: '/exception-cases/K-1' });
   });
   it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
     const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
@@ -118,7 +120,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(18[89]|19[0-2])$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(189|19[0-3])$/);
       }
     }
   });
@@ -143,5 +145,7 @@ describe('a built page in the menu and its tab (V2.182’s recheck, L6)', () => 
       .toEqual(['hawb-series', 'hbl-series', 'containers', 'hbl-series']);
     expect([tabTitle('/air-movements'), tabTitle('/air-movements/AM-1'), tabTitle('/ocean-movements/OM-1?tab=bills'), tabTitle('/container-visits/CV-1'), tabTitle('/hawb-series')])
       .toEqual(['空运作业', '空运作业 AM-1', '海运作业 OM-1', '箱 CV-1', '分单号段']);
+    // V2.188
+    expect([builtItemOf('/exceptions', ''), builtItemOf('/exception-cases/K-1', ''), tabTitle('/exceptions'), tabTitle('/exception-cases/K-1')]).toEqual(['exception-cases', 'exception-cases', '异常台', '异常案 K-1']);
   });
 });

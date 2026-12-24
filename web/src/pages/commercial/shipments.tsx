@@ -123,7 +123,7 @@ function route(origin?: string, destination?: string): string {
   return origin || destination ? `${origin || '—'} → ${destination || '—'}` : '';
 }
 
-function Window({ from, until }: { from?: string | null; until?: string | null }) {
+export function Window({ from, until }: { from?: string | null; until?: string | null }) {
   if (!from || from.startsWith('0001')) return <Unset />;
   return <span><DateTime at={from} /> – <DateTime at={until} /></span>;
 }

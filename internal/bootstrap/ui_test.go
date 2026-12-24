@@ -302,6 +302,23 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		}
 		return out
 	}
+	// the roles the platform's triggers give their cases (V2.188): each Role of a Trigger in evt_*.go, by its constant
+	caseRoles := func() []string {
+		constants := map[string]string{"caseRole": caseRole, "RoleOps": RoleOps, "RoleDocs": RoleDocs, "RoleFinance": RoleFinance, "RoleWarehouse": RoleWarehouse, "RoleCompliance": RoleCompliance}
+		seen := map[string]bool{}
+		var out []string
+		for _, name := range regexpAll(`\bRole:\s*(\w+)`, source("evt_cases.go", "evt_checks.go", "evt_customs.go", "evt_manifests.go", "evt_fin.go")) {
+			role, known := constants[name]
+			if !known {
+				t.Errorf("a trigger's role %s is no role the test knows", name)
+			}
+			if !seen[role] {
+				seen[role] = true
+				out = append(out, role)
+			}
+		}
+		return out
+	}
 	want := map[string][]string{
 		"org.party.status":            typed("PartyStatus", org("org.go")),
 		"org.party.role":              typed("RoleCode", org("org.go")),
@@ -358,6 +375,7 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"evt.case.kind":               named("Case(?:Offload|CapacityChange|EvidenceConflict|Deadline|Overdue|BookingUnanswered|CustomsHold|DeclarationRejected|ManifestReturned|ManifestDeadline|CostDispute)", "../contexts/evt/api/cases.go"),
 		"evt.case.severity":           named("Severity(?:Low|Medium|High)", "../contexts/evt/api/cases.go"),
 		"evt.case.status":             named("Case(?:Pending|InProgress|Resolved|Cancelled)", "../contexts/evt/api/cases.go"),
+		"evt.case.role":               caseRoles(),
 		"evt.case.event":              named("Event(?:Opened|Taken|Assigned|Noted|SeverityRaised|Resolved|Cancelled|DuePassed)", "../contexts/evt/api/cases.go"),
 		"evt.milestone":               quoted(`(?s)// Milestone codes\..*?\n\)`, "../contexts/evt/api/evt.go"),
 		"evt.status":                  named("Status(?:Pending|Estimated|Achieved|PartiallyAchieved|NotApplicable)", "../contexts/evt/api/evt.go"),

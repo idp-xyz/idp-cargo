@@ -9,6 +9,7 @@ import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
 import { zhCN } from '../../i18n/zh-CN';
 import { Timeline } from '../tracking/milestones';
+import { ConsolidationExceptions } from '../exceptions/exceptions';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -361,6 +362,8 @@ export function ConsolidationPage() {
       id: 'audit', label: c.tabs.audit,
       content: () => (
         <>
+          {/* V2.188: the cases, the customers' date answers and the pieces offloaded, of this consolidation (十九 6–8) */}
+          <ConsolidationExceptions id={id} toDos={w?.to_dos ?? []} />
           {benchState((wb) => (
             <Section title={c.discrepancies}>
               <DataTable caption={c.discrepancies} rows={wb.discrepancies ?? []} rowKey={(d) => `${d.execution_id}-${d.discrepancy_no}`}
