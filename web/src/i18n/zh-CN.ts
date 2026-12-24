@@ -1043,7 +1043,7 @@ export const zhCN = {
   exceptions: {
     title: '异常台',
     cols: { id: '案号', kind: '种类', severity: '严重程度', status: '状态', subject: '主体', consolidation: '集拼', role: '岗位', assignee: '处理人', opened: '开案', due: '期限', why: '原因' },
-    open: '未关闭的', all: '全部（含已关闭）', mine: '只看我的', overdue: '只看逾期的', overdueTag: '逾期', nobody: '没人接手', history: '经过', ofConsolidation: '异常案', sameHolder: '这个案现在就由这个人处理',
+    open: '未关闭的', all: '全部（含已关闭）', mine: '只看我的', overdue: '只看逾期的', overdueTag: '逾期', nobody: '没人接手', holderId: '处理人编号', history: '经过', ofConsolidation: '异常案', sameHolder: '这个案现在就由这个人处理',
     facts: { subject: '主体', consolidation: '集拼', shipments: '相关货票', why: '为什么', where: '去哪里处理', holder: '处理人', due: '期限', opened: '开案', closed: '关闭', occurrence: '第几次' },
     evCols: { no: '序号', kind: '事件', actor: '人', assignee: '处理人', severity: '严重程度', reason: '原因或备注', at: '时间' },
     actions: { take: '接手', assign: '转交', note: '备注', cancel: '取消' },
@@ -1056,9 +1056,17 @@ export const zhCN = {
     fields: { assignee: '转交给（用户编号）', optionalReason: '说明（可空）', note: '备注' },
     dates: { title: '出发超出客户同意窗口的货票', shipment: '货票', consolidation: '集拼', booking: '订舱', departure: '出发', window: '客户同意的窗口', refused: '客户已拒绝', answer: '记客户答复', actions: '操作' },
     dateNotes: '记客户对新出发日期的答复：同意就把客户同意的窗口放宽到这个日期；不同意就改订别的舱位。客户要改成别的窗口，到货票页“改计划”。',
-    dateFields: { answer: '客户的答复', evidence: '证据（邮件或电话记录编号）' },
+    dateFields: { answer: '客户的答复' },
+    // what the platform wrote in a case's history, by the event's kind (EVT writes it in English)
+    platformReason: { RESOLVED: '平台核对：这件事不用再处理了，自动关闭', SEVERITY_RAISED: '平台核对：情况变重了，调高严重程度' } as Record<string, string>,
+    relinked: '订舱在这期间又变了：下面是新的出发时间，请按它重新问客户、重新填写。',
+    unread: '没有读到最新的记录。请再提交一次，或关掉这个窗口，刷新后重新记。',
+    answerGone: (shipment: string) => `${shipment} 现在没有要客户答复的日期了：别人已经记了答复，或者出发时间又回到客户同意的窗口里。你的这次答复没有记下。`,
+    answered: (shipment: string) => `已记下 ${shipment} 的客户答复。平台过一会儿会重新核对相关的异常案，不用再处理的会自动关闭，不用手动取消。`,
+    cut: (n: number) => `这里最多列 ${n} 票，可能还有没列出来的：处理完这些，或按集拼筛选。`,
+    housesUnread: '工作台没有读到待办，下面没有列出各货票自己的异常案；请到异常台按货票号查。',
     answers: { ACCEPTED: '同意', REFUSED: '不同意' } as Record<string, string>,
-    offloaded: { title: '被拉下还没走的件', shipment: '货票', consolidation: '集拼', offloaded: '被拉下', departed: '已走', planned: '计划', flights: '航班', flight: (transport: string, departed: number, offloaded: number) => `${transport} 走 ${departed} 件、拉下 ${offloaded} 件`, later: '一步改配在 V2.189；现在先在订舱和装载页上一步一步改。仓库记了起飞或拉下之后，先在空运作业的分单上“取装载证据”，这里才有。' },
+    offloaded: { title: '被拉下还没走的件', shipment: '货票', consolidation: '集拼', waiting: '待走', offloaded: '累计被拉下', departed: '已走', planned: '计划', flights: '航班', flight: (transport: string, departed: number, offloaded: number) => `${transport} 走 ${departed} 件、拉下 ${offloaded} 件`, later: '一步改配在 V2.189；现在先在订舱和装载页上一步一步改。仓库记了起飞或拉下之后，先在空运作业的分单上“取装载证据”，这里才有。' },
   },
   operations: {
     title: (kind: string, id: string) => `一步操作：${kind}（${id}）`,

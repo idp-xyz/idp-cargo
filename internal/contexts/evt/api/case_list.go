@@ -7,8 +7,9 @@ import (
 
 // ListExceptionCaseSummaries asks for a page of the tenant's exception cases, the latest opened first (V2.188,
 // 验收标准_阶段11_界面.md 十九 1): the exceptions desk's list, narrowed by kind, status (PENDING, IN_PROGRESS, RESOLVED,
-// CANCELLED; Open keeps PENDING and IN_PROGRESS), severity, role, holder (Mine: the asking person), overdue (an open
-// case past its handling limit), consolidation and shipment; After is the Next of the page before, Limit 1 to 200 (0: 50).
+// CANCELLED; Open keeps PENDING and IN_PROGRESS), severity, role, holder (Assignee: a person's id; Mine: the asking
+// person; not both), overdue (an open case past its handling limit), consolidation and shipment; After is the Next of the
+// page before, Limit 1 to 200 (0: 50).
 type ListExceptionCaseSummaries struct {
 	TenantID        string
 	ActorID         string
@@ -17,6 +18,7 @@ type ListExceptionCaseSummaries struct {
 	Open            bool
 	Severity        string
 	Role            string
+	Assignee        string
 	Mine            bool
 	Overdue         bool
 	ConsolidationID string

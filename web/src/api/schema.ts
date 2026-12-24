@@ -21313,6 +21313,7 @@ export interface operations {
                 open?: boolean;
                 severity?: string;
                 role?: string;
+                assignee?: string;
                 mine?: boolean;
                 overdue?: boolean;
                 consolidation_id?: string;

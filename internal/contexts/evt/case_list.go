@@ -33,14 +33,16 @@ func (m *Module) ListExceptionCaseSummaries(ctx context.Context, q api.ListExcep
 		return api.ExceptionCaseList{}, fmt.Errorf("%w: severity %q is LOW, MEDIUM or HIGH", api.ErrRejected, q.Severity)
 	case q.Mine && q.ActorID == "":
 		return api.ExceptionCaseList{}, api.ErrUnauthenticated
-	case len(q.Role) > 64 || len(q.ConsolidationID) > 128 || len(q.ShipmentID) > 128 || len(q.After) > 128:
+	case q.Mine && q.Assignee != "":
+		return api.ExceptionCaseList{}, fmt.Errorf("%w: ask for your own cases or another person's, not both", api.ErrRejected)
+	case len(q.Role) > 64 || len(q.Assignee) > 128 || len(q.ConsolidationID) > 128 || len(q.ShipmentID) > 128 || len(q.After) > 128:
 		return api.ExceptionCaseList{}, fmt.Errorf("%w: a role is at most 64 characters, an id 128", api.ErrRejected)
 	}
 	limit := q.Limit
 	if limit == 0 {
 		limit = 50
 	}
-	f := postgres.CaseFilter{Kind: q.Kind, Status: q.Status, Severity: q.Severity, Role: q.Role, Consolidation: q.ConsolidationID, Shipment: q.ShipmentID,
+	f := postgres.CaseFilter{Kind: q.Kind, Status: q.Status, Severity: q.Severity, Role: q.Role, Assignee: q.Assignee, Consolidation: q.ConsolidationID, Shipment: q.ShipmentID,
 		Open: q.Open, Overdue: q.Overdue}
 	if q.Mine {
 		f.Assignee = q.ActorID

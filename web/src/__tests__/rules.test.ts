@@ -27,7 +27,7 @@ describe('where a to-do is handled (十 21)', () => {
     expect(destinationOf('POST /v1/load-executions/L-9/discrepancies/2/resolve', templates)).toMatchObject({ kind: 'screen', href: '/load-executions/L-9' });
   });
   it('opens the screen of a page built (V2.182: consolidations and bookings)', () => {
-    expect(destinationOf('GET /v1/consolidations/C-1/workbench', templates)).toMatchObject({ kind: 'screen', href: '/consolidations/C-1' });
+    expect(destinationOf('GET /v1/consolidations/C-1/workbench', templates)).toMatchObject({ kind: 'screen', href: '/consolidations/C-1?tab=audit' });
     expect(destinationOf('POST /v1/consolidations/C-1/reconcile')).toMatchObject({ kind: 'screen', href: '/consolidations/C-1', action: 'POST /v1/consolidations/C-1/reconcile' });
     expect(destinationOf('POST /v1/bookings/BK-1/confirmation')).toMatchObject({ kind: 'screen', href: '/bookings/BK-1' });
   });

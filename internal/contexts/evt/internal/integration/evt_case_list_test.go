@@ -5,10 +5,13 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 
+	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/evt/api"
+	evt "go.idp.xyz/idp-cargo/internal/contexts/evt/internal/domain"
 )
 
 // V2.188 (验收标准_阶段11_界面.md 十九 1, 10): the exception case list on Postgres answers a tenant's cases, the latest opened
@@ -70,6 +73,8 @@ func TestTheExceptionCaseListOnPostgres(t *testing.T) {
 		"warehouse":     {api.ListExceptionCaseSummaries{Role: "warehouse"}, []string{"next:"}},
 		"mia's":         {api.ListExceptionCaseSummaries{Mine: true, ActorID: "mia"}, []string{api.CaseOffload, "next:"}},
 		"otto's":        {api.ListExceptionCaseSummaries{Mine: true, ActorID: "otto"}, []string{"next:"}},
+		"held by mia":   {api.ListExceptionCaseSummaries{Assignee: "mia", ActorID: "otto"}, []string{api.CaseOffload, "next:"}},
+		"held by otto":  {api.ListExceptionCaseSummaries{Assignee: "otto", ActorID: "mia"}, []string{"next:"}},
 		"consolidation": {api.ListExceptionCaseSummaries{ConsolidationID: "C-1"}, append(slices.Clone(both), "next:")},
 		"shipment":      {api.ListExceptionCaseSummaries{ShipmentID: "SH-1"}, append(slices.Clone(both), "next:")},
 		"another":       {api.ListExceptionCaseSummaries{ShipmentID: "SH-9"}, []string{"next:"}},
@@ -97,9 +102,61 @@ func TestTheExceptionCaseListOnPostgres(t *testing.T) {
 		t.Errorf("another tenant: %+v %v", l, err)
 	}
 	for _, bad := range []api.ListExceptionCaseSummaries{{TenantID: f.tenant, Kind: "LOST"}, {TenantID: f.tenant, Status: "OPEN"}, {TenantID: f.tenant, Severity: "URGENT"},
-		{TenantID: f.tenant, Limit: 201}} {
+		{TenantID: f.tenant, Limit: 201}, {TenantID: f.tenant, Mine: true, ActorID: "mia", Assignee: "otto"}} {
 		if _, err := f.module.ListExceptionCaseSummaries(ctx, bad); !errors.Is(err, api.ErrRejected) {
 			t.Errorf("%+v: %v", bad, err)
 		}
+	}
+}
+
+// Overdue (V2.188, 十九 1): an open case past its handling limit by the server's clock, whether or not the platform has
+// marked it yet; not one whose limit is still ahead, not one without a limit, not a closed one.
+func TestTheExceptionCaseListTellsTheOverdue(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if err := f.within(t, func(txCtx context.Context, e bentopg.Executor) error {
+		for key, due := range map[string]string{"PAST": "now() - interval '5 hours'", "AHEAD": "now() + interval '5 hours'", "NONE": "NULL",
+			"CLOSED": "now() - interval '5 hours'"} {
+			id := evt.CaseID(f.tenant, key)
+			statements := []string{
+				fmt.Sprintf(`INSERT INTO cargo_evt.exception_case (tenant_id,case_id,trigger_key,occurrence,kind,role,subject_kind,subject_id,why,where_to,since,entered_at,due_at)
+            VALUES ($1,'%s','%s',1,'OFFLOAD','ops','CONSOLIDATION','C-1','why','where',now(),now(),%s)`, id, key, due),
+				fmt.Sprintf(`INSERT INTO cargo_evt.case_event (tenant_id,case_id,event_no,kind,actor,severity,at,entered_at)
+            VALUES ($1,'%s',1,'OPENED','platform','MEDIUM',now() - interval '10 hours',now())`, id)}
+			if key == "CLOSED" {
+				statements = append(statements, fmt.Sprintf(`INSERT INTO cargo_evt.case_event (tenant_id,case_id,event_no,kind,actor,reason,at,entered_at)
+            VALUES ($1,'%s',2,'RESOLVED','platform','the pieces departed',now() - interval '1 hour',now())`, id))
+			}
+			for _, s := range statements {
+				if _, err := e.Exec(txCtx, s, f.tenant); err != nil {
+					return fmt.Errorf("%s: %w", key, err)
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	overdue := func(q api.ListExceptionCaseSummaries) []string {
+		t.Helper()
+		q.TenantID = f.tenant
+		l, err := f.module.ListExceptionCaseSummaries(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, s := range l.Items {
+			if s.Overdue {
+				out = append(out, s.CaseID)
+			}
+		}
+		return append(out, fmt.Sprint(len(l.Items)))
+	}
+	past := evt.CaseID(f.tenant, "PAST")
+	if got := overdue(api.ListExceptionCaseSummaries{}); !slices.Equal(got, []string{past, "4"}) {
+		t.Errorf("marked overdue among all: %v, want %s of 4", got, past)
+	}
+	if got := overdue(api.ListExceptionCaseSummaries{Overdue: true}); !slices.Equal(got, []string{past, "1"}) {
+		t.Errorf("the overdue alone: %v, want %s", got, past)
 	}
 }

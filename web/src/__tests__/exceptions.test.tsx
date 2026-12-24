@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { commandSpec } from '../api/http';
 import { destinationOf } from '../api/where';
 import { can } from '../api/permissions';
-import { assignBody, caseSteps, caseWhy, consolidationCases, dateAnswerBody, exceptionsCSVCells, exceptionsCSVHeader, exceptionsParams, flightsText, mayDo, pastDue, subjectHref, takeBody } from '../pages/exceptions/exceptions';
+import { answerNow, assignBody, caseSteps, caseWhy, consolidationCases, dateAnswerBody, dueRank, exceptionsCSVCells, exceptionsCSVHeader, exceptionsParams, flightsText, mayDo, offloadedColumns, pastDue, severityRank, subjectHref, takeBody } from '../pages/exceptions/exceptions';
 import { handledAt } from '../pages/todos/model';
 
 // 验收标准_阶段11_界面.md 十九 10: the case list's parameters and export, what each command sends, which buttons a case's
@@ -10,11 +10,17 @@ import { handledAt } from '../pages/todos/model';
 
 describe('the case list (十九 3)', () => {
   it('asks for the open cases unless a status or all of them is chosen', () => {
-    expect(exceptionsParams({})).toEqual({ kind: '', status: '', open: 'true', severity: '', role: '', mine: '', overdue: '', consolidation_id: '', shipment_id: '' });
+    expect(exceptionsParams({})).toEqual({ kind: '', status: '', open: 'true', severity: '', role: '', mine: '', assignee: '', overdue: '', consolidation_id: '', shipment_id: '' });
     expect(exceptionsParams({ status: 'RESOLVED' })).toMatchObject({ status: 'RESOLVED', open: '' });
     expect(exceptionsParams({ status: 'ALL' })).toMatchObject({ status: '', open: '' });
     expect(exceptionsParams({ kind: 'OFFLOAD', severity: 'HIGH', role: 'docs', mine: '1', overdue: '1', consolidation: ' C-1 ', shipment: 'SH-1' }))
-      .toEqual({ kind: 'OFFLOAD', status: '', open: 'true', severity: 'HIGH', role: 'docs', mine: 'true', overdue: 'true', consolidation_id: 'C-1', shipment_id: 'SH-1' });
+      .toEqual({ kind: 'OFFLOAD', status: '', open: 'true', severity: 'HIGH', role: 'docs', mine: 'true', assignee: '', overdue: 'true', consolidation_id: 'C-1', shipment_id: 'SH-1' });
+  });
+  it('asks for another person’s cases or one’s own, never both; sorts the worst first and the cases without a limit last', () => {
+    expect(exceptionsParams({ assignee: ' mia ' })).toMatchObject({ assignee: 'mia', mine: '' });
+    expect(exceptionsParams({ assignee: 'mia', mine: '1' })).toMatchObject({ assignee: '', mine: 'true' });
+    expect(['LOW', 'HIGH', '', 'MEDIUM'].sort((a, b) => severityRank(a) - severityRank(b))).toEqual(['HIGH', 'MEDIUM', 'LOW', '']);
+    expect([undefined, '2026-12-25T00:00:00Z', null, '2026-12-24T00:00:00Z'].map(dueRank).sort()).toEqual(['2026-12-24T00:00:00Z', '2026-12-25T00:00:00Z', '9999', '9999']);
   });
   it('exports in the header’s order, its why in Chinese beside EVT’s words', () => {
     const cells = exceptionsCSVCells({ case_id: 'K-1', kind: 'OFFLOAD', severity: 'HIGH', status: 'PENDING', subject_kind: 'CONSOLIDATION', subject_id: 'C-1', consolidation_id: 'C-1', role: 'ops', assignee: '',
@@ -75,7 +81,20 @@ describe('what may be done to a case (十九 5, 9)', () => {
 describe('the customer’s date answer and the pieces offloaded (十九 6, 7)', () => {
   it('answers the link FUL names, with its evidence', () => {
     expect(dateAnswerBody({ link_no: 2 }, { answer: 'ACCEPTED', evidence: ' 邮件 12-24 ' })).toEqual({ answer: 'ACCEPTED', evidence_ref: '邮件 12-24', link_no: 2 });
-    expect(dateAnswerBody({ link_no: 2 }, { answer: 'REFUSED', evidence: '' })).toMatch(/证据/);
+    expect(dateAnswerBody({ link_no: 2 }, { answer: 'REFUSED', evidence: '' })).toMatch(/编号或说明/);
+  });
+  it('an answer read again: the same link at its new revision, another link to be asked about afresh, or nothing to answer (十九之三 M1)', () => {
+    const held = { shipment_id: 'SH-3', link_no: 1, revision: 4, departure: '2027-01-01T02:00:00Z' };
+    const others = { shipment_id: 'SH-1', link_no: 1, revision: 9 };
+    expect(answerNow(held, [others, { ...held, revision: 5 }])).toEqual({ still: 'same', change: { ...held, revision: 5 } });
+    const moved = { ...held, link_no: 2, revision: 6, departure: '2027-01-02T02:00:00Z' };
+    expect(answerNow(held, [others, moved])).toEqual({ still: 'relinked', change: moved });
+    expect(answerNow(held, [others])).toEqual({ still: 'gone' });
+  });
+  it('shows first the pieces still waiting, not every piece ever offloaded (十九之三 M2)', () => {
+    const o = { shipment_id: 'SH-1', pieces: 1, planned_packs: 6, departed_packs: 5, offloaded_packs: 2 };
+    const figures = offloadedColumns.map((c) => [c.header, (c as unknown as { accessorFn: (r: typeof o) => unknown }).accessorFn(o)]);
+    expect(figures.slice(2, 6)).toEqual([['待走', 1], ['累计被拉下', 2], ['已走', 5], ['计划', 6]]);
   });
   it('names each flight with what left on it and what it offloaded', () => {
     expect(flightsText([{ transport: 'MU587/02DEC', departed: 8, offloaded: 2 }, { transport: 'MU589/03DEC' }])).toBe('MU587/02DEC 走 8 件、拉下 2 件、MU589/03DEC 走 0 件、拉下 0 件');
@@ -93,6 +112,11 @@ describe('where a case opens (十九 8)', () => {
   it('the lists open the exceptions desk', () => {
     for (const p of ['exception-cases', 'exception-case-summaries', 'date-changes-awaiting-customer', 'pieces-awaiting-flight'])
       expect(destinationOf(`GET /v1/${p}?consolidation_id=C-1`), p).toMatchObject({ kind: 'screen', href: '/exceptions' });
+  });
+  it('a date answer is handled on the desk, a capacity change on its consolidation’s 异常与审计 (十九之三 M3)', () => {
+    expect(destinationOf('POST /v1/shipments/SH-3/date-answers')).toMatchObject({ kind: 'screen', href: '/exceptions?shipment=SH-3' });
+    expect(destinationOf('GET /v1/consolidations/C-2/workbench')).toMatchObject({ kind: 'screen', href: '/consolidations/C-2?tab=audit' });
+    expect(destinationOf('GET /v1/consolidations/C-2')).toMatchObject({ kind: 'screen', href: '/consolidations/C-2' });
   });
   it('a consolidation shows its cases and its houses’ own, each once', () => {
     const toDos = [

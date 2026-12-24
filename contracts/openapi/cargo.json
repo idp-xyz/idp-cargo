@@ -30791,6 +30791,13 @@
           },
           {
             "in": "query",
+            "name": "assignee",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "mine",
             "schema": {
               "type": "boolean"

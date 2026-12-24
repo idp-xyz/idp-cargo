@@ -1289,7 +1289,7 @@ test('a HAWB: drafted on AM-1, approved by another person, its orders locked, re
     await closeDialog(o1);
   }
   // P-FRA's documents contact (the address book's page) and her consent to be provided abroad (recorded through the API
-  // as the privacy desk would: its screens come in V2.192), so that a dispatch to P-FRA transfers a contact abroad
+  // as the privacy desk would: its screens come in V2.193), so that a dispatch to P-FRA transfers a contact abroad
   await o1.goto('/parties/P-FRA');
   await o1.getByRole('tab', { name: '联系人' }).click();
   await o1.getByLabel('查看用途（每次查看都按用途记录）').selectOption('DOCUMENTS');
@@ -1323,7 +1323,7 @@ test('a HAWB: drafted on AM-1, approved by another person, its orders locked, re
     await submitFresh(o1);
     await closeDialog(o1);
   }
-  // LE-SH's finance policy and P-ACME's credit terms (FIN's settings and credit screens come in V2.191): set through the
+  // LE-SH's finance policy and P-ACME's credit terms (FIN's settings and credit screens come in V2.192): set through the
   // API as finance would
   const session = await (await request.post('/dev/sessions', { data: { tenant_id: tenant, actor_id: 'fin-mgr-1', name: 'fin-mgr-1', roles: ['finance-manager'] } })).json();
   const policy = await request.post('/v1/fin/legal-entities/LE-SH/policy', {
@@ -1693,7 +1693,7 @@ async function readUntil(page: Page, shown: () => ReturnType<Page['locator']>, w
   }, what).toPass({ timeout: 120_000, intervals: [1_000, 3_000, 5_000] });
 }
 
-test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with a reason, cancelled; BK-2 moved past SH-3’s window, the customer’s answer resolves its case; 2 cartons offloaded; the documents desk reads only', async ({ browser }) => {
+test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with a reason, cancelled; BK-2 moved past SH-3’s window, the customer refuses, then accepts a second change, which resolves its case; 2 cartons offloaded; the documents desk reads only', async ({ browser }) => {
   test.setTimeout(480_000);
   const o1 = await as(browser, 'ops-1', 'ops');
   const o2 = await as(browser, 'ops-2', 'ops');
@@ -1771,7 +1771,7 @@ test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with
   await expect(o1.getByRole('table', { name: '经过' })).toContainText('两份通知说的是同一件事');
   for (const name of ['接手', '转交', '备注', '取消']) await expect(o1.getByRole('button', { name, exact: true })).toHaveCount(0);
   await o1.goto('/exceptions?shipment=SH-1');
-  await expect(o1.getByRole('heading', { name: '异常台' })).toBeVisible();
+  await expect(cases(o1)).toBeVisible(); // the list is read: an empty one says so
   await expect(cases(o1).getByRole('row').filter({ hasText: '证据冲突' })).toHaveCount(0);
   await o1.getByLabel('状态', { exact: true }).selectOption('ALL');
   await expect(rowOf(o1, '证据冲突', 'SH-1')).toContainText('已取消');
@@ -1868,23 +1868,66 @@ test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with
 
   // the workbench's audit tab: the date awaiting the customer, the case the worker opens (HIGH: outside the window)
   await o1.goto('/consolidations/C-2?tab=audit');
-  const dates = () => o1.getByRole('table', { name: '出发超出客户同意窗口的货票' });
-  await expect(dates().getByRole('row').filter({ hasText: 'SH-3' })).toContainText('BK-2');
+  await expect(o1.getByRole('table', { name: '出发超出客户同意窗口的货票' }).getByRole('row').filter({ hasText: 'SH-3' })).toContainText('BK-2');
   await readUntil(o1, () => o1.getByRole('table', { name: '异常案' }).getByRole('row').filter({ hasText: '改期或改配' }).filter({ hasText: '高' }), 'the capacity change’s case');
   await axe(o1, 'consolidation audit tab');
-  const change = o1.getByRole('table', { name: '异常案' }).getByRole('row').filter({ hasText: '改期或改配' }).getByRole('link', { name: /^EC-/ });
-  const changeId = (await change.textContent()) ?? '';
-  // the answer: its evidence first, then accepted; the row leaves the list, the platform resolves the case by itself
-  await dates().getByRole('row').filter({ hasText: 'SH-3' }).getByRole('button', { name: '记客户答复' }).click();
+  // its case's 去处理 comes back to this tab, where the answer is recorded
+  await o1.getByRole('table', { name: '异常案' }).getByRole('row').filter({ hasText: '改期或改配' }).getByRole('link', { name: /^EC-/ }).click();
+  await expect(o1).toHaveURL(/\/exception-cases\/EC-/);
+  const changeId = new URL(o1.url()).pathname.split('/').pop() ?? '';
+  await o1.getByRole('button', { name: /^去处理/ }).click();
+  await expect(o1).toHaveURL(/\/consolidations\/C-2\?tab=audit/);
+  // the customer refuses: the answer's evidence first; the row stays, refused
+  const awaiting = (page: Page) => page.getByRole('table', { name: '出发超出客户同意窗口的货票' }).getByRole('row').filter({ hasText: 'SH-3' });
+  const answer = (page: Page) => awaiting(page).getByRole('button', { name: '记客户答复' }).click();
+  await answer(o1);
+  await expect(dialog(o1)).toContainText('BK-2');
   await axe(o1, 'date answer');
+  await field(o1, '客户的答复').selectOption('REFUSED');
   await submit(o1, false);
-  await expect(dialog(o1).getByRole('alert')).toContainText('证据');
-  await field(o1, '证据（邮件或电话记录编号）').fill('客户邮件 12-24 同意新日期');
+  await expect(dialog(o1).getByRole('alert')).toContainText('编号或说明');
+  await evidence(o1, '客户邮件 12-24：不能晚于 30 日');
   await submitFresh(o1);
   await closeDialog(o1);
-  await expect(dates().getByRole('row').filter({ hasText: 'SH-3' })).toHaveCount(0);
+  await expect(awaiting(o1)).toContainText('是'); // 客户已拒绝
+  // ops-2 answers while the carrier moves the booking again: told, shown the new departure, asked afresh
+  await o2.goto('/exceptions?shipment=SH-3');
+  await answer(o2);
+  await evidence(o2, '电话 12-24');
+  await o1.goto('/bookings/BK-2');
+  await o1.getByRole('button', { name: '承运人变更' }).click();
+  await field(o1, '变更的原因').selectOption('SCHEDULE_CHANGE');
+  await attachMail(o1, 'change-BK-2-again');
+  await field(o1, '承运人说的原因').fill('提前一天');
+  await field(o1, '航班').fill('MU225');
+  await field(o1, '开航时间').fill(`${day(7)}T10:00`);
+  await submit(o1, false);
+  await expect(o1.getByRole('region', { name: /一步操作：跟订舱变更/ }).getByRole('status')).toContainText('已完成：每一步都做了');
+  await submit(o2, false);
+  await expect(dialog(o2).getByRole('alert')).toContainText('被改过');
+  await dialog(o2).getByRole('button', { name: '重新读取' }).click();
+  await expect(dialog(o2)).toContainText('订舱在这期间又变了');
+  await expect(dialog(o2)).toContainText(day(7).replaceAll('-', '/').replace(/\/0/g, '/'));
+  await expect(field(o2, '编号或说明')).toHaveValue('');
+  await axe(o2, 'date answer asked afresh');
+  // ops-1 records the acceptance meanwhile: ops-2 is told there is nothing left to answer
+  await evidence(o2, '电话 12-24，客户同意');
+  await o1.goto('/consolidations/C-2?tab=audit');
+  await answer(o1);
+  await evidence(o1, '客户邮件 12-24 同意新日期');
+  await submitFresh(o1);
+  await closeDialog(o1);
+  await expect(o1.getByText('已记下 SH-3 的客户答复')).toBeVisible();
+  await expect(awaiting(o1)).toHaveCount(0);
+  await submit(o2, false);
+  await expect(dialog(o2).getByRole('alert')).toContainText('被改过');
+  await dialog(o2).getByRole('button', { name: '重新读取' }).click();
+  await expect(o2.getByText('SH-3 现在没有要客户答复的日期了')).toBeVisible();
+  await expect(dialog(o2)).toHaveCount(0);
+  // the platform closes the case by itself, its reason in Chinese
   await o1.goto(`/exception-cases/${changeId}`);
   await readUntil(o1, () => o1.getByRole('table', { name: '经过' }).getByRole('row').filter({ hasText: '解决' }), 'the capacity change’s case resolved');
+  await expect(o1.getByRole('table', { name: '经过' })).toContainText('平台核对：这件事不用再处理了');
 
   // the airline leaves 2 of SH-1's cartons behind: recorded on X-B1, taken by FUL; the desk lists them, a HIGH case
   const wh = await as(browser, 'wh-1', 'warehouse');
@@ -1908,6 +1951,7 @@ test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with
   const offloaded = () => o1.getByRole('table', { name: '被拉下还没走的件' }).getByRole('row').filter({ hasText: 'SH-1' });
   await readUntil(o1, offloaded, 'the pieces offloaded');
   await expect(offloaded()).toContainText('MU5101/02DEC 走 4 件、拉下 2 件');
+  await expect(offloaded().getByRole('cell').nth(2)).toHaveText('2'); // 待走
   await readUntil(o1, () => rowOf(o1, '甩货或短装', 'C-1'), 'the offload’s case');
   await o1.getByLabel('严重程度', { exact: true }).selectOption('HIGH');
   await expect(rowOf(o1, '甩货或短装', 'C-1')).toContainText('高');
@@ -1918,5 +1962,5 @@ test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with
   await expect(difference).toContainText('承运人拉下');
   await difference.getByRole('link', { name: 'X-B1' }).click();
   await expect(o1.getByRole('table', { name: '差异' }).getByRole('row').filter({ hasText: '承运人拉下' })).toBeVisible();
-  console.log('walk: the conflict on SH-1 opened from the to-dos, taken by ops-1, noted by two (a stale note told, re-read), assigned to ops-2, taken back with a reason, cancelled with one; the documents desk read it only; BK-2 moved to day 8 past SH-3’s window: a HIGH capacity change on C-2, the customer’s acceptance recorded, the case resolved by the platform; 2 of SH-1’s cartons offloaded: listed, a HIGH case on C-1');
+  console.log('walk: the conflict on SH-1 opened from the to-dos, taken by ops-1, noted by two (a stale note told, re-read), assigned to ops-2, taken back with a reason, cancelled with one; the documents desk read it only; BK-2 moved to day 8 past SH-3’s window: a HIGH capacity change on C-2, the customer’s refusal recorded; moved again to day 7 while ops-2 answered: told, asked afresh, then told ops-1 had answered; the acceptance recorded, the case resolved by the platform; 2 of SH-1’s cartons offloaded: listed, a HIGH case on C-1');
 });

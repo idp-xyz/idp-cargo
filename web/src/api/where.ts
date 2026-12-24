@@ -93,6 +93,9 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   // V2.187: a subject's milestones open its timeline (an evidence conflict's case points there); before the subjects' own pages
   [/^\/v1\/shipments\/([^/]+)\/milestones/, (m) => `/milestones/shipment/${m[1]}`],
   [/^\/v1\/consolidations\/([^/]+)\/milestones/, (m) => `/milestones/consolidation/${m[1]}`],
+  // V2.188's review, M3: a date answer is recorded on the exceptions desk, a capacity change handled on the consolidation's 异常与审计
+  [/^\/v1\/shipments\/([^/]+)\/date-answers/, (m) => `/exceptions?shipment=${m[1]}`],
+  [/^\/v1\/consolidations\/([^/]+)\/workbench/, (m) => `/consolidations/${m[1]}?tab=audit`],
   [/^\/v1\/carrier-evidence-summaries(\/|$)/, () => '/carrier-reports'],
   [/^\/v1\/carrier-fact-summaries(\/|$)/, () => '/carrier-reports?tab=sea'],
   [/^\/v1\/parties\/([^/]+)/, (m) => `/parties/${m[1]}`],
