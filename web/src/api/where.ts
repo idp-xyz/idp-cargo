@@ -30,6 +30,9 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/booking-references', 'bookings', 'V2.182'],
   ['/v1/cut-offs', 'bookings', 'V2.182'],
   ['/v1/air-movements', 'air', 'V2.183'],
+  ['/v1/air-movement-summaries', 'air', 'V2.183'],
+  ['/v1/ocean-movement-summaries', 'sea', 'V2.183'],
+  ['/v1/container-visit-summaries', 'sea', 'V2.183'],
   ['/v1/hawb-series', 'air', 'V2.183'],
   ['/v1/ocean-movements', 'sea', 'V2.183'],
   ['/v1/hbl-series', 'sea', 'V2.183'],
@@ -93,6 +96,12 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   [/^\/v1\/consolidations\/([^/]+)/, (m) => `/consolidations/${m[1]}`],
   [/^\/v1\/bookings\/([^/]+)/, (m) => `/bookings/${m[1]}`],
   [/^\/v1\/cut-offs(\/|$)/, () => '/cut-offs'],
+  // V2.183
+  [/^\/v1\/air-movements\/([^/]+)/, (m) => `/air-movements/${m[1]}`],
+  [/^\/v1\/hawb-series(\/|$)/, () => '/hawb-series'],
+  [/^\/v1\/ocean-movements\/([^/]+)/, (m) => `/ocean-movements/${m[1]}`],
+  [/^\/v1\/hbl-series(\/|$)/, () => '/hbl-series'],
+  [/^\/v1\/container-visits\/([^/]+)/, (m) => `/container-visits/${m[1]}`],
 ];
 
 /** The UI's own reads, which no screen stands for. */

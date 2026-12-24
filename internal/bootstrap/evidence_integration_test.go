@@ -77,11 +77,14 @@ func TestEvidenceFilesV2161(t *testing.T) {
 			"别的模块":         {ops, "DOC", "message/rfc822", mail, 422},
 			"Word 文件":      {ops, "BOOK", "application/msword", mail, 422},
 			"单证员不能上传订舱的证据": {docs, "BOOK", "message/rfc822", mail, 403},
+			"单证员不能上传海运的证据": {docs, "SEA", "message/rfc822", mail, 403}, // V2.183: SEA's files, by sea:UploadEvidence
 			"超过 20 MB":     {ops, "BOOK", "application/pdf", append([]byte("%PDF-"), make([]byte, evidence.MaxBytes)...), 413},
 		} {
 			status, b, _ = send("POST", "/v1/evidence-files?module="+c.module, c.tok, c.media, c.body)
 			w.check("拒绝："+name, status == c.status, "%d %s", status, b)
 		}
+		status, b, _ = send("POST", "/v1/evidence-files?module=SEA", ops, "message/rfc822", mail) // V2.183: a master bill's or a carrier's file
+		w.check("ops 上传海运的证据", status == 201 && strings.Contains(string(b), `"module":"SEA"`), "%d %s", status, b)
 		status, b, hd := send("GET", "/v1/evidence-files/"+f.StorageID, ops, "", nil)
 		w.check("ops 下载，原样", status == 200 && bytes.Equal(b, mail) && hd.Get("Content-Type") == "message/rfc822" && hd.Get("X-Content-SHA256") == f.SHA256 &&
 			hd.Get("X-Content-Type-Options") == "nosniff" && strings.HasSuffix(hd.Get("Content-Disposition"), `.eml"`), "%d %v", status, hd)

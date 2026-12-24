@@ -318,7 +318,9 @@ export function ConsolidationPage() {
           <Section title={c.movements}>
             <DataTable caption={c.movements} rows={wb.movements ?? []} rowKey={(m) => m.movement_id ?? ''}
               columns={[
-                { id: 'movement', header: c.mvCols.movement, accessorFn: (m) => m.movement_id ?? '' },
+                { id: 'movement', header: c.mvCols.movement, accessorFn: (m) => m.movement_id ?? '',
+                  // the movement's own page (V2.183, 十四 10)
+                  cell: (x) => <Link to={x.row.original.mode === 'AIR' ? '/air-movements/$id' : '/ocean-movements/$id'} params={{ id: x.row.original.movement_id ?? '' }} className="text-idpxyz-accent underline">{x.row.original.movement_id}</Link> },
                 { id: 'mode', header: c.mvCols.mode, accessorFn: (m) => enums.name('phy.mode', m.mode) },
                 { id: 'master', header: c.mvCols.master, accessorFn: (m) => m.master_bill ?? '' },
                 { id: 'booking', header: c.mvCols.booking, accessorFn: (m) => m.booking_id ?? '' },

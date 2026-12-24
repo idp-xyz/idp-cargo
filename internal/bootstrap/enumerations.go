@@ -209,6 +209,8 @@ var commercial = []Enumeration{
 	{Field: "sea.vgm.method", Values: []EnumValue{{"METHOD_1", "方法一：整箱过磅", "Method 1: the packed container weighed"},
 		{"METHOD_2", "方法二：货物、包装和箱皮重相加", "Method 2: cargo, packing and tare added"}}},
 	{Field: "sea.vgm.response", Values: []EnumValue{{"ACCEPTED", "已接受", "Accepted"}, {"REJECTED", "被拒", "Rejected"}}},
+	{Field: "sea.carrier_fact.kind", Values: []EnumValue{{"LOADED_ON_BOARD", "已装船", "Loaded on board"}, {"DEPARTED", "已开航", "Departed"},
+		{"ROLLED", "甩柜", "Rolled"}, {"DISCHARGED", "已卸船", "Discharged"}}},
 	{Field: "sea.seal.kind", Values: []EnumValue{{"CARRIER", "船公司封", "Carrier"}, {"SHIPPER", "发货人封", "Shipper"}, {"CUSTOMS", "海关封", "Customs"}}},
 	{Field: "book.capacity_reason", Values: []EnumValue{{"INITIAL", "首次确认", "Initial"}, {"PARTIAL_CONFIRMATION", "部分确认", "Partial confirmation"},
 		{"SCHEDULE_CHANGE", "班期变更", "Schedule change"}, {"ROLLOVER", "顺延到下一班", "Rollover"}, {"CARRIER_REDUCED", "承运人减少舱位", "Carrier reduced"},

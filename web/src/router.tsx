@@ -64,6 +64,20 @@ const consolidation = createRoute({ getParentRoute: () => shell, path: '/consoli
 const bookings = createRoute({ getParentRoute: () => shell, path: '/bookings', component: lazyRouteComponent(consol.bookings, 'BookingsPage') });
 const booking = createRoute({ getParentRoute: () => shell, path: '/bookings/$id', component: lazyRouteComponent(consol.bookings, 'BookingPage') });
 const cutOffs = createRoute({ getParentRoute: () => shell, path: '/cut-offs', component: lazyRouteComponent(consol.bookings, 'CutOffsPage') });
+// V2.183: air and ocean movements, their series, container visits
+const mv = {
+  air: () => import('./pages/movements/air'),
+  sea: () => import('./pages/movements/sea'),
+  containers: () => import('./pages/movements/containers'),
+};
+const airMovements = createRoute({ getParentRoute: () => shell, path: '/air-movements', component: lazyRouteComponent(mv.air, 'AirMovementsPage') });
+const airMovement = createRoute({ getParentRoute: () => shell, path: '/air-movements/$id', component: lazyRouteComponent(mv.air, 'AirMovementPage') });
+const hawbSeries = createRoute({ getParentRoute: () => shell, path: '/hawb-series', component: lazyRouteComponent(mv.air, 'HawbSeriesPage') });
+const oceanMovements = createRoute({ getParentRoute: () => shell, path: '/ocean-movements', component: lazyRouteComponent(mv.sea, 'OceanMovementsPage') });
+const oceanMovement = createRoute({ getParentRoute: () => shell, path: '/ocean-movements/$id', component: lazyRouteComponent(mv.sea, 'OceanMovementPage') });
+const hblSeries = createRoute({ getParentRoute: () => shell, path: '/hbl-series', component: lazyRouteComponent(mv.sea, 'HblSeriesPage') });
+const containerVisits = createRoute({ getParentRoute: () => shell, path: '/container-visits', component: lazyRouteComponent(mv.containers, 'ContainerVisitsPage') });
+const containerVisit = createRoute({ getParentRoute: () => shell, path: '/container-visits/$id', component: lazyRouteComponent(mv.containers, 'ContainerVisitPage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -79,7 +93,8 @@ export function stringifySearch(o: Record<string, unknown>): string {
 }
 
 export const router = createRouter({
-  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs])]),
+  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
+    airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

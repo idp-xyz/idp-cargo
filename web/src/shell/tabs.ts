@@ -21,6 +21,11 @@ export const builtPages: ReadonlyArray<readonly [prefix: string, item: string]> 
   ['/consolidations', 'consolidation-workbench'],
   ['/bookings', 'air-bookings'],
   ['/cut-offs', 'air-bookings'],
+  ['/air-movements', 'hawb-series'],
+  ['/hawb-series', 'hawb-series'],
+  ['/ocean-movements', 'hbl-series'],
+  ['/hbl-series', 'hbl-series'],
+  ['/container-visits', 'containers'],
 ];
 
 /** The menu item of a built page: the consolidation and booking lists by their mode, air's or sea's (V2.182's recheck, L6). */
@@ -37,6 +42,13 @@ export function builtItemOf(pathname: string, search: string): string {
 function ownTitle(pathname: string, search: string): string | undefined {
   const mode = new URLSearchParams(search).get('mode');
   if (pathname === '/cut-offs') return zhCN.bookings.cutOffs;
+  if (pathname === '/hawb-series') return zhCN.airMovements.series.title;
+  if (pathname === '/hbl-series') return zhCN.oceanMovements.series.title;
+  // V2.183: the movements and containers by their own names, a record's id after it
+  for (const [prefix, name] of [['/air-movements', zhCN.airMovements.title], ['/ocean-movements', zhCN.oceanMovements.title], ['/container-visits', zhCN.containers.title]] as const) {
+    if (pathname === prefix) return name;
+    if (pathname.startsWith(`${prefix}/`)) return `${name} ${decodeURIComponent(pathname.slice(prefix.length + 1))}`;
+  }
   if ((pathname === '/bookings' || pathname === '/consolidations') && (mode === 'AIR' || mode === 'SEA'))
     return `${pathname === '/bookings' ? zhCN.bookings.title : zhCN.consolidations.title} · ${mode === 'AIR' ? zhCN.menu.groups.air : zhCN.menu.groups.sea}`;
   if (pathname === '/bookings') return zhCN.bookings.title;

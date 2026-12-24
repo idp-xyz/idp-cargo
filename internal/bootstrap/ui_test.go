@@ -356,6 +356,7 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"sea.container_event":      named("(?:Event[A-Za-z]+|ContainerStuffedEvent)", sea("visit.go")),
 		"sea.vgm.method":           named("VgmMethod[12]", sea("visit.go")),
 		"sea.vgm.response":         named("Vgm(?:Accepted|Rejected)", sea("visit.go")),
+		"sea.carrier_fact.kind":    named("Carrier(?:Loaded|Departed|Rolled|Discharged)", sea("movement.go")),
 		"sea.seal.kind":            named("Seal(?:Carrier|Shipper|Customs)", sea("visit.go")),
 		"ful.execution.status":     named("Execution(?:NotStarted|PartiallyDeparted|Departed|PartiallyArrived|Arrived)", "../contexts/ful/api/queries.go"),
 		"book.confirmation_level":  quoted(`const VerificationOperatorEntered = "[A-Z_]+"`, "../contexts/book/api/queries.go"),

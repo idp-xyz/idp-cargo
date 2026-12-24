@@ -395,3 +395,195 @@ test('refusals, a version conflict, a reason; the lists; the warehouse reads onl
   await expect(o1.getByRole('status').filter({ hasText: '已完成：每一步都做了' })).toBeVisible();
   console.log('walk: cancelling C-2 asked why, then was refused (houses attached); a concurrent amendment was told and re-read; finance saw no consolidation button, the warehouse no booking button; SH-1 attached to C-2 by keyboard alone');
 });
+
+// --- V2.183 (验收标准_阶段11_界面.md 十四 13): the air movement of C-1 and the ocean movement of C-S, on the pages above ---
+
+/** Tries to finalize an air movement's doc facts: AIR first answers that FUL's evidence of the moved house is behind
+ * PHY's; FUL takes it (取装载证据) and the house is refreshed (or AIR says nothing changed); AIR then refuses the
+ * house's planned quantities, which only the warehouse's receipt replaces (V2.184). */
+async function finalizeRefused(page: Page, shipment: string) {
+  const row = () => page.getByRole('table', { name: '分单' }).getByRole('row').filter({ hasText: shipment });
+  const answer = () => dialog(page).getByRole('status').filter({ hasText: '已提交' }).or(dialog(page).getByRole('alert'));
+  await page.getByRole('button', { name: '定稿单证事实' }).click();
+  await submit(page, false);
+  await expect(dialog(page).getByRole('alert')).toContainText('EVIDENCE_NOT_IN_STEP');
+  await closeDialog(page);
+  await row().getByRole('button', { name: '取装载证据' }).click();
+  await submit(page);
+  await closeDialog(page);
+  await row().getByRole('button', { name: '刷新' }).click();
+  await submit(page, false);
+  await expect(answer()).toBeVisible();
+  await closeDialog(page);
+  await page.getByRole('button', { name: '定稿单证事实' }).click();
+  await submit(page, false);
+  await expect(dialog(page).getByRole('alert')).toContainText('planned quantities');
+  await closeDialog(page);
+}
+
+test('an air movement: the houses back on C-1, the HAWB series, AM-1 opened on BK-1, a HAWB drawn by keyboard alone; a reason asked, refused, a conflict told; the evidence taken', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.getByLabel('当前法人').selectOption('LE-SH');
+  // SH-1 and SH-2 back to C-1 in one step each (V2.182's page): the movement's houses
+  for (const sh of ['SH-1', 'SH-2']) {
+    await o1.goto('/consolidations/C-2?tab=houses');
+    await o1.getByRole('table', { name: '分单与货物' }).getByRole('row').filter({ hasText: sh }).getByRole('button', { name: '换集拼' }).click();
+    await field(o1, '换到的集拼').selectOption('C-1');
+    await submit(o1, false);
+    await expect(o1.getByRole('region', { name: /一步操作：换集拼/ }).getByRole('status')).toContainText('已完成');
+  }
+  // LE-SH's HAWB series
+  await o1.goto('/hawb-series');
+  await expect(o1.getByText(/这个法人还没有分单号段/)).toBeVisible();
+  await o1.getByRole('button', { name: '登记号段' }).click();
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(o1.getByText('SHA{seq:7}')).toBeVisible();
+  await axe(o1, 'HAWB series');
+  // AM-1 on C-1 and its confirmed booking BK-1: the MAWB and the flight from the booking
+  await o1.goto('/air-movements');
+  await o1.getByRole('button', { name: '开空运作业' }).click();
+  await field(o1, '作业编号').fill('AM-1');
+  await field(o1, '集拼').fill('C-1');
+  await field(o1, '订舱').selectOption('BK-1');
+  await submit(o1, false);
+  await expect(o1.getByRole('heading', { name: 'AM-1' })).toBeVisible();
+  await expect(o1.getByText(/781-12345675/).first()).toBeVisible();
+  await axe(o1, 'air movement');
+  await o1.getByRole('tab', { name: '航班' }).click();
+  await expect(o1.getByRole('table', { name: '航班' }).getByText('MU221')).toBeVisible();
+  await axe(o1, 'air movement flights');
+  // a reason asked before sending
+  await o1.getByRole('button', { name: '取消作业' }).click();
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toBeVisible();
+  await closeDialog(o1);
+  // refused by AIR: the booking it holds linked again, with no newer capacity
+  await o1.getByRole('button', { name: '关联订舱' }).click();
+  await field(o1, '订舱').selectOption('BK-1');
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toBeVisible();
+  await closeDialog(o1);
+  // the keyboard alone: SH-1 takes the series' first HAWB
+  await o1.getByRole('tab', { name: '分单' }).click();
+  await o1.getByRole('button', { name: '挂分单号' }).focus();
+  await o1.keyboard.press('Enter');
+  await expect(dialog(o1)).toBeVisible();
+  await o1.keyboard.press('Tab');
+  for (let i = 0; i < 6 && (await o1.evaluate(() => (document.activeElement as HTMLSelectElement | null)?.tagName)) !== 'SELECT'; i++) await o1.keyboard.press('Tab');
+  await o1.keyboard.press('ArrowDown');
+  for (let i = 0; i < 12; i++) {
+    if ((await o1.evaluate(() => document.activeElement?.textContent ?? '')) === '提交') break;
+    await o1.keyboard.press('Tab');
+  }
+  await o1.keyboard.press('Enter');
+  await expect(dialog(o1).getByRole('status').last()).toContainText('已提交');
+  await closeDialog(o1);
+  await expect(o1.getByRole('table', { name: '分单' }).getByText('SHA0000001')).toBeVisible();
+  await axe(o1, 'air movement houses');
+  // refused by AIR: the house's end while FUL still has it on C-1
+  await o1.getByRole('table', { name: '分单' }).getByRole('row').filter({ hasText: 'SH-1' }).getByRole('button', { name: '结束' }).click();
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('先在集拼里移出');
+  await closeDialog(o1);
+  // a conflict: another person gives SH-2 its HAWB while this page holds the movement's earlier revision
+  const o2 = await as(browser, 'ops-2', 'ops');
+  await o2.goto('/air-movements/AM-1?tab=houses');
+  await o2.getByRole('button', { name: '挂分单号' }).click();
+  await field(o2, '货票').selectOption('SH-2');
+  await submit(o2);
+  await closeDialog(o2);
+  await o1.getByRole('table', { name: '分单' }).getByRole('row').filter({ hasText: 'SH-1' }).getByRole('button', { name: '刷新' }).click();
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('被改过');
+  await dialog(o1).getByRole('button', { name: '重新读取' }).click();
+  await closeDialog(o1);
+  await expect(o1.getByRole('table', { name: '分单' }).getByText('SHA0000002')).toBeVisible();
+  // the doc facts: FUL takes PHY's evidence of the moved house first; AIR then finalizes only on the warehouse's measures,
+  // which receiving brings (V2.184): refused on planned quantities (十四之二 7)
+  await finalizeRefused(o1, 'SH-1');
+  await o1.getByRole('tab', { name: '单证事实' }).click();
+  await expect(o1.getByText('还没有定稿过。')).toBeVisible();
+  await axe(o1, 'air doc facts');
+  await o1.goto('/air-movements');
+  await expect(o1.getByRole('link', { name: 'AM-1', exact: true })).toBeVisible();
+  await axe(o1, 'air movements');
+  console.log('walk: SH-1, SH-2 back on C-1; LE-SH SHA{seq:7}; AM-1 on BK-1 (781-12345675, MU221); a cancel asked why, a second link refused; SH-1 took SHA0000001 by keyboard alone; its end refused (still on C-1); ops-2 gave SH-2 SHA0000002 meanwhile, ops-1 told and re-read; finalizing: FUL took the evidence, then refused on planned quantities (receipt, V2.184)');
+});
+
+test('an ocean movement: BK-S sent and confirmed, the HBL series, OM-1 opened on C-S, its master bill with the carrier’s file, a carrier’s report; the warehouse reads only', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const o1 = await as(browser, 'ops-1', 'ops');
+  await o1.getByLabel('当前法人').selectOption('LE-SH');
+  await o1.goto('/bookings/BK-S');
+  await o1.getByRole('button', { name: '记已发送' }).click();
+  await attachMail(o1, 'request-BK-S');
+  await submit(o1);
+  await closeDialog(o1);
+  await o1.getByRole('button', { name: '承运人确认' }).click();
+  await attachMail(o1, 'confirmation-BK-S');
+  await dialog(o1).getByRole('button', { name: '加编号' }).click(); // a sea booking's references start empty
+  await field(o1, '编号').fill('COSU7100000001');
+  await field(o1, '开航时间').fill(`${day(10)}T18:00`);
+  await submit(o1);
+  await closeDialog(o1);
+  // LE-SH's HBL series
+  await o1.goto('/hbl-series');
+  await o1.getByRole('button', { name: '登记号段' }).click();
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(o1.getByText('SHAHBL{seq:6}')).toBeVisible();
+  await axe(o1, 'HBL series');
+  // OM-1 on C-S and BK-S
+  await o1.goto('/ocean-movements');
+  await o1.getByRole('button', { name: '开海运作业' }).click();
+  await field(o1, '作业编号').fill('OM-1');
+  await field(o1, '集拼').fill('C-S');
+  await field(o1, '订舱').selectOption('BK-S');
+  await submit(o1, false);
+  await expect(o1.getByRole('heading', { name: 'OM-1' })).toBeVisible();
+  await expect(o1.getByText(/COSCO SHIPPING ARIES/).first()).toBeVisible();
+  await axe(o1, 'ocean movement');
+  await o1.getByRole('tab', { name: '航次和截止' }).click();
+  await axe(o1, 'ocean movement voyage');
+  // the master bill, with the carrier's file
+  await o1.getByRole('tab', { name: '提单' }).click();
+  await o1.getByRole('button', { name: '记主提单' }).click();
+  await field(o1, '编号').fill('COSU6400123450');
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('证据文件'); // the file is asked before sending
+  await attachMail(o1, 'mbl-COSU6400123450');
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(o1.getByRole('table', { name: '主提单' }).getByText('COSU6400123450')).toBeVisible();
+  await axe(o1, 'ocean movement bills');
+  // the carrier reports the vessel sailed, by the master bill
+  await o1.getByRole('tab', { name: '承运人的事实' }).click();
+  await o1.getByRole('button', { name: '记承运人的事实' }).click();
+  await field(o1, '种类').selectOption('DEPARTED');
+  await field(o1, '提单号').fill('COSU6400123450');
+  await field(o1, '来源').fill('EDI');
+  await field(o1, '承运人的编号').fill('IFTSTA-0001');
+  await field(o1, '发生时间').fill(`${day(0)}T00:30`); // a report of what happened: not ahead of now
+  await attachMail(o1, 'iftsta-0001');
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(o1.getByRole('table', { name: '承运人的事实' }).getByText('IFTSTA-0001', { exact: false })).toBeVisible();
+  await axe(o1, 'ocean carrier facts');
+  // a container: assigned to a planned load unit (none planned yet: the warehouse plans them, V2.184)
+  await o1.getByRole('tab', { name: '箱' }).click();
+  await o1.getByRole('button', { name: '分配箱' }).click();
+  await expect(field(o1, '装箱单元')).toContainText('集拼没有计划的装箱单元');
+  await closeDialog(o1);
+  await axe(o1, 'ocean movement containers');
+  await o1.goto('/container-visits');
+  await axe(o1, 'container visits');
+  // the warehouse reads only
+  const w = await as(browser, 'wh-1', 'warehouse');
+  await w.goto('/ocean-movements/OM-1?tab=bills');
+  await expect(w.getByRole('table', { name: '主提单' }).getByText('COSU6400123450')).toBeVisible();
+  for (const name of ['记主提单', '挂分提单', '取消作业', '定稿单证事实']) await expect(w.getByRole('button', { name, exact: true })).toHaveCount(0);
+  await axe(w, 'ocean movement (warehouse)');
+  console.log('walk: BK-S confirmed (COSU7100000001); LE-SH SHAHBL{seq:6}; OM-1 on C-S (COSCO SHIPPING ARIES 041W); master bill COSU6400123450 with its file, asked first; DEPARTED reported by IFTSTA-0001; no load unit to assign yet; the warehouse saw no command');
+});
