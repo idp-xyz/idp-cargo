@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// V2.183 (验收标准_阶段11_界面.md 十四 1, 12): over HTTP the air movement, ocean movement and container visit lists need
+// V2.183 (验收标准_阶段11_界面.md 十四 1, 12), V2.184 (十五 1, 10): over HTTP the air movement, ocean movement, container visit and cargo lot lists need
 // their context's read permission, refuse a bad page size or filter, and answer {items, next}; what they list is tested on
 // Postgres in AIR's and SEA's own integration tests.
 func TestTheMovementListsOverHTTP(t *testing.T) {
@@ -37,6 +37,7 @@ func TestTheMovementListsOverHTTP(t *testing.T) {
 		{"/v1/air-movement-summaries", "air:Read", "sea:Read"},
 		{"/v1/ocean-movement-summaries", "sea:Read", "air:Read"},
 		{"/v1/container-visit-summaries", "sea:Read", "air:Read"},
+		{"/v1/cargo-lot-summaries", "phy:Read", "air:Read"}, // V2.184
 	} {
 		c.expect(l.path+" without "+l.read, c.do("GET", l.path, mint(l.other), ""), 403, "FORBIDDEN")
 		c.expect(l.path+" with 201 rows a page", c.do("GET", l.path+"?limit=201", mint(l.read), ""), 422, "")
@@ -47,4 +48,5 @@ func TestTheMovementListsOverHTTP(t *testing.T) {
 	}
 	c.expect("a state of no movement", c.do("GET", "/v1/air-movement-summaries?state=SAILED", mint("air:Read"), ""), 422, "")
 	c.expect("a status of no visit", c.do("GET", "/v1/container-visit-summaries?status=LOST", mint("sea:Read"), ""), 422, "")
+	c.expect("a state of no lot", c.do("GET", "/v1/cargo-lot-summaries?state=LOST", mint("phy:Read"), ""), 422, "")
 }

@@ -14172,6 +14172,72 @@
         },
         "type": "object"
       },
+      "phy.CargoLotList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/phy.CargoLotSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "phy.CargoLotSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "consolidation_id": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expected_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "facility": {
+            "$ref": "#/components/schemas/phy.Facility"
+          },
+          "lot_id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "open_discrepancies": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "received_packs": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "screening": {
+            "type": "string"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "phy.CarrierEvidence": {
         "additionalProperties": false,
         "properties": {
@@ -18157,7 +18223,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.183"
+    "version": "2.184"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -20763,6 +20829,98 @@
         "x-calls": "WithdrawDraftBooking",
         "x-permission": "book:WithdrawDraftBooking",
         "x-revision-from": "GET /v1/bookings/{booking_id}"
+      }
+    },
+    "/v1/cargo-lot-summaries": {
+      "get": {
+        "operationId": "phy.ListCargoLots",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "consolidation_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "facility_code",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "id_starts_with",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/phy.CargoLotList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "List the cargo lots, the newest first, a page at a time (V2.184)",
+        "tags": [
+          "phy"
+        ],
+        "x-calls": "ListCargoLots",
+        "x-permission": "phy:Read"
       }
     },
     "/v1/cargo-lots/{lot_id}": {

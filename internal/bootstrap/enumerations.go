@@ -191,6 +191,18 @@ var commercial = []Enumeration{
 		{"CHANGE_REFUSED", "变更被拒", "Change refused"}, {"CANCELLATION_CONFIRMED", "取消确认", "Cancellation confirmed"}}},
 	{Field: "ful.execution.status", Values: []EnumValue{{"NOT_STARTED", "未出发", "Not started"}, {"PARTIALLY_DEPARTED", "部分出发", "Partly departed"},
 		{"DEPARTED", "已出发", "Departed"}, {"PARTIALLY_ARRIVED", "部分到达", "Partly arrived"}, {"ARRIVED", "已到达", "Arrived"}}},
+	// V2.184: receiving (验收标准_阶段11_界面.md 十五 3)
+	{Field: "phy.lot.state", Values: []EnumValue{{"RECEIVING", "收货中", "Receiving"}, {"RECEIVED", "已收完", "Received"}, {"CLOSED", "已关闭", "Closed"}}},
+	{Field: "phy.condition", Values: []EnumValue{{"GOOD", "完好", "Good"}, {"DAMAGED", "破损", "Damaged"}, {"WET", "受潮", "Wet"}, {"OPENED", "开箱", "Opened"}}},
+	{Field: "phy.measure.method", Values: []EnumValue{{"SCALE", "过磅", "Scale"}, {"DIMENSIONER", "量方仪", "Dimensioner"}, {"CFS_TALLY", "货站理货", "CFS tally"},
+		{"TERMINAL_WEIGHT", "货站称重", "Terminal weight"}, {"DERIVED", "转批后推算", "Derived"}, {"CARRIED", "整批转入", "Carried"}}},
+	{Field: "phy.screening.outcome", Values: []EnumValue{{"PASSED", "通过", "Passed"}, {"FAILED", "未通过", "Failed"}, {"PENDING", "待定", "Pending"},
+		{"NOT_REQUIRED", "不需安检", "Not required"}}},
+	{Field: "phy.discrepancy.kind", Values: []EnumValue{{"SHORT", "短少", "Short"}, {"OVER", "多出", "Over"}, {"DAMAGED", "破损", "Damaged"},
+		{"WEIGHT_VARIANCE", "重量差异", "Weight variance"}, {"VOLUME_VARIANCE", "体积差异", "Volume variance"}}},
+	{Field: "phy.discrepancy.resolution", Values: []EnumValue{{"FUL_REPLANNED", "货票已按实收改计划", "Re-planned"}, {"ACCEPTED", "客服接受", "Accepted"},
+		{"CLAIM_OPENED", "已立索赔", "Claim opened"}}},
+	{Field: "phy.claim.decision", Values: []EnumValue{{"CLAIM", "索赔", "Claim"}, {"NO_CLAIM", "不索赔", "No claim"}}},
 	// V2.183: air and ocean movements, master bills, container visits (验收标准_阶段11_界面.md 十四 3)
 	{Field: "air.movement.state", Values: []EnumValue{{"OPEN", "进行中", "Open"}, {"FINAL", "单证事实已定稿", "Final"}, {"CANCELLED", "已取消", "Cancelled"}}},
 	{Field: "air.security", Values: []EnumValue{{"PENDING", "待安检", "Pending"}, {"CLEARED", "已通过", "Cleared"}, {"FAILED", "未通过", "Failed"}}},

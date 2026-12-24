@@ -126,8 +126,9 @@ func WithEquipment(e refapi.Equipment) Option {
 }
 
 var (
-	_ api.Commands = (*Module)(nil)
-	_ api.Queries  = (*Module)(nil)
+	_ api.Commands       = (*Module)(nil)
+	_ api.Queries        = (*Module)(nil)
+	_ api.LotListQueries = (*Module)(nil)
 )
 
 // New assembles PHY. ful answers LoadIntent v1 for the shipments PHY attaches and closes (relationship 7);
