@@ -916,8 +916,10 @@ test('an air build-up: C-1 closed, a PMC planned, built from L-1 and L-2 by the 
   await o1.getByRole('button', { name: '变更确认' }).click();
   await attachMail(o1, 'change-confirmed-BK-1-uld');
   await field(o1, '毛重（公斤）').fill('600');
-  // the request's PMC comes prefilled on the carrier's line; its maximum gross and basis added as the airline confirmed
-  await expect(field(o1, '板型')).toHaveValue('PMC');
+  // the airline's line confirms the PMC with its maximum gross and the basis of it
+  await dialog(o1).getByRole('button', { name: '加一种板' }).click();
+  await field(o1, '板型').fill('PMC');
+  await field(o1, '舱位').selectOption('MAIN_DECK');
   await field(o1, '最大总重（千克）').fill('6800');
   await field(o1, '最大总重的依据').fill('B77F');
   await submit(o1);
@@ -977,7 +979,7 @@ test('an air build-up: C-1 closed, a PMC planned, built from L-1 and L-2 by the 
   await axe(tablet, 'loading desk (tablet)');
   await tablet.getByRole('button', { name: '开装载' }).click();
   await field(tablet, '执行号').fill('X-B1');
-  await field(tablet, '集拼').fill('C-1');
+  await field(tablet, '集拼').selectOption('C-1');
   await field(tablet, '种类').selectOption('BUILD_UP');
   await field(tablet, '装箱单元').selectOption('1');
   await field(tablet, '收货地点代码').fill('CNPVG');
@@ -1064,7 +1066,7 @@ test('an air build-up: C-1 closed, a PMC planned, built from L-1 and L-2 by the 
   await tablet.getByRole('button', { name: '记承运人的证据' }).click();
   await expect(field(tablet, '货票')).toHaveValue('');
   await field(tablet, '件数').fill('10');
-  await field(tablet, '航班或船次').fill('MU5101/02DEC');
+  await field(tablet, '航班或航次').fill('MU5101/02DEC');
   await field(tablet, '证据编号').fill('FSU-RCS-1');
   await submitFresh(tablet); // accepted, not merely answered (V2.185's recheck, N4)
   await closeDialog(tablet);
@@ -1136,7 +1138,7 @@ test('a sea stuffing: SH-S received, two containers planned on C-S, one assigned
   await tablet.goto('/loading');
   await tablet.getByRole('button', { name: '开装载' }).click();
   await field(tablet, '执行号').fill('X-S1');
-  await field(tablet, '集拼').fill('C-S');
+  await field(tablet, '集拼').selectOption('C-S');
   await field(tablet, '种类').selectOption('STUFFING');
   await field(tablet, '装箱单元').selectOption('1');
   await field(tablet, '收货地点代码').fill('CNSHG');
@@ -1185,7 +1187,8 @@ test('a sea stuffing: SH-S received, two containers planned on C-S, one assigned
   await o1.goto('/container-visits/CV-1');
   await o1.getByRole('button', { name: '报 VGM' }).click();
   await field(o1, 'VGM（千克）').fill('5100');
-  await field(o1, '责任方').selectOption('P-ACME');
+  await field(o1, '责任方').fill('P-ACME');
+  await expect(dialog(o1).getByText('（P-ACME）', { exact: false })).toBeVisible(); // the party read by its id
   await field(o1, '签字人').fill('张三');
   await submitFresh(o1);
   await closeDialog(o1);
