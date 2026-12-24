@@ -26,6 +26,8 @@ import {
 
 const s = zhCN.shipments;
 type ShipmentSummary = components['schemas']['ful.ShipmentSummary'];
+type CargoLot = components['schemas']['phy.CargoLot'];
+type OpenDiscrepancy = components['schemas']['phy.OpenDiscrepancy'];
 type Shipment = components['schemas']['ful.ShipmentPlanSnapshotV2'];
 type PlannedPart = components['schemas']['ful.PlannedPart'];
 type Execution = components['schemas']['ful.ShipmentExecution'];
@@ -185,7 +187,7 @@ export function ShipmentPage() {
   );
   const tabs = [
     { id: 'plan', label: s.tabs.plan, content: () => <>{allowed('phy:Read') && <ConsolidationRecord id={id} cancelled={x.status === 'CANCELLED'} revision={shipment.data.etag} done={refresh} />}{plan()}</> },
-    { id: 'execution', label: s.tabs.execution, content: () => <ExecutionPanel id={id} /> },
+    { id: 'execution', label: s.tabs.execution, content: () => <><ExecutionPanel id={id} />{allowed('phy:Read') && <ShipmentLots id={id} />}</> },
     ...(allowed('phy:Read') ? [{ id: 'membership', label: s.tabs.membership, content: () => <MembershipPanel id={id} /> }] : []),
   ];
   return (
@@ -270,6 +272,39 @@ function ConsolidationRecord({ id, cancelled, revision, done }: { id: string; ca
       </Section>
     );
   }
+}
+
+/** The shipment's cargo lots and open discrepancies, each opening its lot on the receiving desk (V2.184, 十五 7, 8). */
+function ShipmentLots({ id }: { id: string }) {
+  const enums = useEnums();
+  const lots = useQuery({ queryKey: ['shipment', id, 'cargo-lots'], queryFn: ({ signal }) => getJSON<{ items?: CargoLot[] }>(`/v1/shipments/${enc(id)}/cargo-lots`, signal) });
+  const open = useQuery({ queryKey: ['shipment', id, 'discrepancies'], queryFn: ({ signal }) => getJSON<{ items?: OpenDiscrepancy[] }>(`/v1/discrepancies?shipment_id=${enc(id)}`, signal) });
+  const lotLink = (lot?: string) => (lot ? <Link to="/cargo-lots/$id" params={{ id: lot }} className="text-idpxyz-accent underline">{lot}</Link> : <Unset />);
+  return (
+    <>
+      <Section title={s.lots.title}>
+        {lots.isError ? <ProblemView error={lots.error} onRetry={() => void lots.refetch()} /> : (
+          <DataTable caption={s.lots.title} rows={lots.data?.data.items ?? []} rowKey={(l) => l.lot_id ?? ''}
+            columns={[
+              { id: 'lot', header: zhCN.receiving.cols.lot, accessorFn: (l) => l.lot_id ?? '', cell: (c) => lotLink(c.row.original.lot_id) },
+              { id: 'state', header: zhCN.receiving.cols.state, accessorFn: (l) => enums.name('phy.lot.state', l.state) },
+              { id: 'received', header: zhCN.receiving.cols.received, accessorFn: (l) => `${l.received_packs ?? 0} / ${l.expected_packs ?? 0}` },
+              { id: 'screening', header: zhCN.receiving.cols.screening, accessorFn: (l) => (l.screening ? enums.name('phy.screening.outcome', l.screening) : '') },
+              { id: 'facility', header: zhCN.receiving.cols.facility, accessorFn: (l) => `${l.facility?.location?.code ?? ''} ${l.facility?.code ?? ''}` },
+            ]} />
+        )}
+      </Section>
+      <Section title={s.lots.discrepancies}>
+        {open.isError ? <ProblemView error={open.error} onRetry={() => void open.refetch()} /> : <DataTable caption={s.lots.discrepancies} rows={open.data?.data.items ?? []} rowKey={(d) => `${d.lot_id ?? d.execution_id}-${d.discrepancy_no}`}
+          columns={[
+            { id: 'kind', header: zhCN.receiving.dCols.kind, accessorFn: (d) => enums.name('phy.discrepancy.kind', d.kind) },
+            { id: 'figures', header: zhCN.receiving.dCols.figures, accessorFn: (d) => `${d.expected ?? 0} → ${d.observed ?? 0} ${d.unit ?? ''}` },
+            { id: 'where', header: s.lots.where, accessorFn: (d) => d.lot_id || d.execution_id || '', cell: (c) => (c.row.original.lot_id ? lotLink(c.row.original.lot_id) : c.row.original.execution_id) },
+            { id: 'raised', header: zhCN.receiving.dCols.raised, accessorFn: (d) => d.raised_at ?? '', cell: (c) => <DateTime at={c.row.original.raised_at} /> },
+          ]} />}
+      </Section>
+    </>
+  );
 }
 
 function ExecutionPanel({ id }: { id: string }) {

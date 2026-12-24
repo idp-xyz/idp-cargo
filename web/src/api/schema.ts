@@ -499,6 +499,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cargo-lot-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the cargo lots, the newest first, a page at a time (V2.184) */
+        get: operations["phy.ListCargoLots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cargo-lots/{lot_id}": {
         parameters: {
             query?: never;
@@ -12999,6 +13016,31 @@ export interface components {
             tenant_id?: string;
             transfers?: components["schemas"]["phy.LotTransfer"][];
         };
+        "phy.CargoLotList": {
+            items?: components["schemas"]["phy.CargoLotSummary"][];
+            next?: string;
+        };
+        "phy.CargoLotSummary": {
+            consolidation_id?: string;
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: int64 */
+            expected_packs?: number;
+            facility?: components["schemas"]["phy.Facility"];
+            lot_id?: string;
+            mode?: string;
+            /** Format: int64 */
+            open_discrepancies?: number;
+            /** Format: int64 */
+            received_packs?: number;
+            /** Format: int64 */
+            revision?: number;
+            screening?: string;
+            shipment_id?: string;
+            state?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
         "phy.CarrierEvidence": {
             /** Format: date-time */
             entered_at?: string;
@@ -15791,6 +15833,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["book.Receipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "phy.ListCargoLots": {
+        parameters: {
+            query?: {
+                state?: string;
+                mode?: string;
+                shipment_id?: string;
+                consolidation_id?: string;
+                facility_location?: string;
+                id_starts_with?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["phy.CargoLotList"];
                 };
             };
             /** @description a problem */
