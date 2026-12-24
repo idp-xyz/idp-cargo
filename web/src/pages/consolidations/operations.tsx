@@ -7,7 +7,7 @@ import { DateTime } from '../../components/Values';
 import { Section } from '../../components/DetailPage';
 
 // A one-step operation's record (验收标准_阶段11_界面.md 十三 9): what the platform did, step by step, and where it stopped
-// and why. Going on with a stopped one, or giving it up, comes with the exceptions' version (V2.188).
+// and why. Going on with a stopped one, or giving it up, comes with the one-step operations' version (V2.189).
 
 const o = zhCN.operations;
 export type ExecutionOperation = components['schemas']['ful.ExecutionOperation'];

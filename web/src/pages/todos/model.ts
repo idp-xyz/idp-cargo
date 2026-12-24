@@ -100,6 +100,11 @@ export function subjects(t: ToDo): string {
   return parts.join(zhCN.sep);
 }
 
+/** Where a to-do is handled: an exception case's page (V2.188, 十九 8), which says where its matter is; else its own where. */
+export function handledAt(t: ToDo): string {
+  return t.module === 'EVT' && t.subject ? `GET /v1/exception-cases/${encodeURIComponent(t.subject)}` : (t.where ?? '');
+}
+
 /** The to-do's Chinese sentence (十一 16): its object, what is wrong and what to do by its kind, and its due time. */
 export function whyText(t: ToDo): string {
   const sentence = zhCN.todos.why[t.kind ?? ''] ?? zhCN.todos.noWhy;

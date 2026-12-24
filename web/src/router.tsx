@@ -96,6 +96,10 @@ const tr = { milestones: () => import('./pages/tracking/milestones'), reports: (
 const milestones = createRoute({ getParentRoute: () => shell, path: '/milestones', component: lazyRouteComponent(tr.milestones, 'MilestonesPage') });
 const timeline = createRoute({ getParentRoute: () => shell, path: '/milestones/$kind/$id', component: lazyRouteComponent(tr.milestones, 'TimelinePage') });
 const carrierReports = createRoute({ getParentRoute: () => shell, path: '/carrier-reports', component: lazyRouteComponent(tr.reports, 'CarrierReportsPage') });
+// V2.188: exception cases
+const ex = { exceptions: () => import('./pages/exceptions/exceptions') };
+const exceptions = createRoute({ getParentRoute: () => shell, path: '/exceptions', component: lazyRouteComponent(ex.exceptions, 'ExceptionsPage') });
+const exceptionCase = createRoute({ getParentRoute: () => shell, path: '/exception-cases/$id', component: lazyRouteComponent(ex.exceptions, 'CasePage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -113,7 +117,7 @@ export function stringifySearch(o: Record<string, unknown>): string {
 export const router = createRouter({
   routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
-    receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports])]),
+    receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports, exceptions, exceptionCase])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

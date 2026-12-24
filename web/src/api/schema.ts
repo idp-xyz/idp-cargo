@@ -2666,6 +2666,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/exception-case-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the exception cases, the latest opened first, a page at a time (V2.188) */
+        get: operations["evt.ListExceptionCaseSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/exception-cases": {
         parameters: {
             query?: never;
@@ -10761,6 +10778,31 @@ export interface components {
             subject_id?: string;
             subject_kind?: string;
             tenant_id?: string;
+            where?: string;
+            why?: string;
+        };
+        "evt.ExceptionCaseList": {
+            items?: components["schemas"]["evt.ExceptionCaseSummary"][];
+            next?: string;
+        };
+        "evt.ExceptionCaseSummary": {
+            assignee?: string;
+            case_id?: string;
+            consolidation_id?: string;
+            due_at?: string | null;
+            kind?: string;
+            /** Format: int64 */
+            occurrence?: number;
+            /** Format: date-time */
+            opened_at?: string;
+            overdue?: boolean;
+            /** Format: int64 */
+            revision?: number;
+            role?: string;
+            severity?: string;
+            status?: string;
+            subject_id?: string;
+            subject_kind?: string;
             where?: string;
             why?: string;
         };
@@ -21250,6 +21292,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["evt.EvtSettingsReceipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "evt.ListExceptionCaseSummaries": {
+        parameters: {
+            query?: {
+                kind?: string;
+                status?: string;
+                open?: boolean;
+                severity?: string;
+                role?: string;
+                assignee?: string;
+                mine?: boolean;
+                overdue?: boolean;
+                consolidation_id?: string;
+                shipment_id?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["evt.ExceptionCaseList"];
                 };
             };
             /** @description a problem */

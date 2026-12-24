@@ -123,7 +123,7 @@ function route(origin?: string, destination?: string): string {
   return origin || destination ? `${origin || '—'} → ${destination || '—'}` : '';
 }
 
-function Window({ from, until }: { from?: string | null; until?: string | null }) {
+export function Window({ from, until }: { from?: string | null; until?: string | null }) {
   if (!from || from.startsWith('0001')) return <Unset />;
   return <span><DateTime at={from} /> – <DateTime at={until} /></span>;
 }
@@ -299,11 +299,12 @@ function ShipmentLots({ id }: { id: string }) {
         )}
       </Section>
       <Section title={s.lots.discrepancies}>
-        {open.isError ? <ProblemView error={open.error} onRetry={() => void open.refetch()} /> : <DataTable caption={s.lots.discrepancies} rows={open.data?.data.items ?? []} rowKey={(d) => `${d.lot_id ?? d.execution_id}-${d.discrepancy_no}`}
+        {open.isError ? <ProblemView error={open.error} onRetry={() => void open.refetch()} /> : <DataTable caption={s.lots.discrepancies} rows={open.data?.data.items ?? []} rowKey={(d) => `${d.lot_id || d.execution_id}-${d.discrepancy_no}`}
           columns={[
-            { id: 'kind', header: zhCN.receiving.dCols.kind, accessorFn: (d) => enums.name('phy.discrepancy.kind', d.kind) },
+            { id: 'kind', header: zhCN.receiving.dCols.kind, accessorFn: (d) => enums.name(d.lot_id ? 'phy.discrepancy.kind' : 'phy.loading.discrepancy', d.kind) },
             { id: 'figures', header: zhCN.receiving.dCols.figures, accessorFn: (d) => `${d.expected ?? 0} → ${d.observed ?? 0} ${d.unit ?? ''}` },
-            { id: 'where', header: s.lots.where, accessorFn: (d) => d.lot_id || d.execution_id || '', cell: (c) => (c.row.original.lot_id ? lotLink(c.row.original.lot_id) : c.row.original.execution_id) },
+            { id: 'where', header: s.lots.where, accessorFn: (d) => d.lot_id || d.execution_id || '', cell: (c) => (c.row.original.lot_id ? lotLink(c.row.original.lot_id)
+              : c.row.original.execution_id ? <Link to="/load-executions/$id" params={{ id: c.row.original.execution_id }} search={{ tab: 'holds' } as Record<string, unknown>} className="text-idpxyz-accent underline">{c.row.original.execution_id}</Link> : null) },
             { id: 'raised', header: zhCN.receiving.dCols.raised, accessorFn: (d) => d.raised_at ?? '', cell: (c) => <DateTime at={c.row.original.raised_at} /> },
           ]} />}
       </Section>

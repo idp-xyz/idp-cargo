@@ -42,20 +42,20 @@ export function SelectField(props: { label: string; value: string; onChange: (v:
   );
 }
 
-export function ReasonField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function ReasonField({ value, onChange, maxLength }: { value: string; onChange: (v: string) => void; maxLength?: number }) {
   const id = useId();
   return (
     <Field label={zhCN.reason.label} hint={zhCN.reason.hint} id={id}>
       <textarea id={id} className="min-h-[72px] w-full rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 py-1.5 text-[14px]"
-        value={value} onChange={(e) => onChange(e.target.value)} required aria-describedby={`${id}-hint`} />
+        value={value} onChange={(e) => onChange(e.target.value)} required maxLength={maxLength} aria-describedby={`${id}-hint`} />
     </Field>
   );
 }
 
 /** Evidence (四 4, 十一 8): its source, its number or description, and when, composed into the evidence_ref the
  * commands take; files come with the documents' version. The value is the composed text ('' until source and number). */
-export function EvidenceField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [source, setSource] = useState('CONTRACT');
+export function EvidenceField({ value, onChange, first = 'CONTRACT' }: { value: string; onChange: (v: string) => void; first?: string }) {
+  const [source, setSource] = useState(first);
   const [number, setNumber] = useState(value);
   const [time, setTime] = useState('');
   const e = zhCN.evidence;

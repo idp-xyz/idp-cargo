@@ -102,6 +102,7 @@ export function CommandDialog(props: CommandDialogProps) {
   const send = async (prepared: PreparedCommand, resent: boolean) => {
     setState({ kind: 'sending' });
     setNote(null);
+    setReloading(false); // a re-read that failed or found nothing new may be asked again after this send (V2.188's review, M1)
     try {
       const answer = await sendCommand<unknown>(prepared);
       unresolved.delete(key);

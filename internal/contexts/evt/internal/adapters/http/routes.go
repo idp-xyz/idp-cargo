@@ -19,6 +19,7 @@ type Service interface {
 	api.Queries
 	api.CaseCommands
 	api.CaseQueries
+	api.CaseListQueries
 	api.SettingsCommands
 	api.SettingsQueries
 }
@@ -49,6 +50,7 @@ func Register(r *httpapi.Routes, s Service) {
 
 	// exception cases (V2.144): opened and resolved by the platform's refresh, handled here
 	const c = "/v1/exception-cases/{case_id}"
+	httpapi.Query(r, k, read("/v1/exception-case-summaries", "ListExceptionCaseSummaries", "List the exception cases, the latest opened first, a page at a time (V2.188)"), s.ListExceptionCaseSummaries)
 	httpapi.Query(r, k, read("/v1/exception-cases", "ListExceptionCases",
 		"The exception cases of a consolidation or a shipment: open ones unless all, of a role, the latest opened first"), s.ListExceptionCases)
 	httpapi.Query(r, k, read(c, "GetExceptionCase", "An exception case: what it is of, its severity and status, who holds it, its events"),

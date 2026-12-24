@@ -19,7 +19,7 @@ import { serverNow } from '../../api/clock';
 import { download } from '../../lib/csv';
 import { zhCN } from '../../i18n/zh-CN';
 import { ProblemView, Tag } from '../../components/ProblemView';
-import { figures, filterToDos, isPartial, moduleName, notices, rolesFor, subjects, toDosCSV, whyText, type ToDoFilters } from './model';
+import { figures, filterToDos, handledAt, isPartial, moduleName, notices, rolesFor, subjects, toDosCSV, whyText, type ToDoFilters } from './model';
 
 // 我的待办, the home page (验收标准_阶段11_界面.md 十 18–22).
 
@@ -133,7 +133,7 @@ export function ToDosPage() {
         col.display({
           id: 'where',
           header: t.columns.where,
-          cell: (c) => <GoTo where={c.row.original.where ?? ''} />,
+          cell: (c) => <GoTo where={handledAt(c.row.original)} />,
         }),
       ]),
     [e],
@@ -288,7 +288,7 @@ function Select(props: { label: string; value: string; onChange: (v: string) => 
   );
 }
 
-function GoTo({ where }: { where: string }) {
+export function GoTo({ where }: { where: string }) {
   const navigate = useNavigate();
   if (!where) return null;
   const d = destinationOf(where);

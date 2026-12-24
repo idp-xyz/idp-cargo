@@ -197,6 +197,18 @@ var commercial = []Enumeration{
 	{Field: "phy.uld.owner", Values: []EnumValue{{"AIRLINE", "航司的板", "Airline"}, {"FORWARDER", "货代的板", "Forwarder"}, {"OTHER", "其他", "Other"}}},
 	{Field: "phy.reweighed_by", Values: []EnumValue{{"AIRLINE", "航司", "Airline"}, {"GROUND_HANDLER", "地面代理", "Ground handler"}}},
 	{Field: "phy.deck", Values: []EnumValue{{"MAIN_DECK", "主舱", "Main deck"}, {"LOWER_DECK", "下舱", "Lower deck"}}},
+	// EVT's exception cases (V2.188, 验收标准_阶段11_界面.md 十九 2)
+	{Field: "evt.case.kind", Values: []EnumValue{{"OFFLOAD", "甩货或短装", "Offload"}, {"CAPACITY_CHANGE", "改期或改配", "Capacity change"},
+		{"EVIDENCE_CONFLICT", "证据冲突", "Evidence conflict"}, {"DEADLINE", "截止临近", "Deadline"}, {"OVERDUE", "已逾期", "Overdue"},
+		{"BOOKING_UNANSWERED", "订舱未回复", "Booking unanswered"}, {"CUSTOMS_HOLD", "海关查验或扣留", "Customs hold"},
+		{"DECLARATION_REJECTED", "报关单被退", "Declaration rejected"}, {"MANIFEST_RETURNED", "舱单被退", "Manifest returned"},
+		{"MANIFEST_DEADLINE", "舱单截止临近", "Manifest deadline"}, {"COST_DISPUTE", "成本争议", "Cost dispute"}}},
+	{Field: "evt.case.severity", Values: []EnumValue{{"LOW", "低", "Low"}, {"MEDIUM", "中", "Medium"}, {"HIGH", "高", "High"}}},
+	{Field: "evt.case.status", Values: []EnumValue{{"PENDING", "待接手", "Pending"}, {"IN_PROGRESS", "处理中", "In progress"}, {"RESOLVED", "已解决", "Resolved"},
+		{"CANCELLED", "已取消", "Cancelled"}}},
+	{Field: "evt.case.role", Values: []EnumValue{{"ops", "操作", "Operations"}, {"docs", "单证", "Documentation"}, {"finance", "财务", "Finance"}}},
+	{Field: "evt.case.event", Values: []EnumValue{{"OPENED", "开案", "Opened"}, {"TAKEN", "接手", "Taken"}, {"ASSIGNED", "转交", "Assigned"}, {"NOTED", "备注", "Noted"},
+		{"SEVERITY_RAISED", "升级", "Severity raised"}, {"RESOLVED", "解决", "Resolved"}, {"CANCELLED", "取消", "Cancelled"}, {"DUE_PASSED", "逾期", "Due passed"}}},
 	// EVT (V2.187, 验收标准_阶段11_界面.md 十八 2)
 	{Field: "evt.milestone", Values: []EnumValue{{"PICKED_UP", "已上门提货", "Picked up"}, {"PLAN_CONFIRMED", "计划已确认", "Plan confirmed"},
 		{"BOOKING_CONFIRMED", "订舱已确认", "Booking confirmed"}, {"RECEIVED", "已收货", "Received"}, {"SCREENED", "已安检", "Screened"},
