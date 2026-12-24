@@ -992,6 +992,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/carrier-evidence-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the carrier's evidence on the load executions, the latest recorded first, a page at a time (V2.187) */
+        get: operations["phy.ListCarrierEvidenceSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/carrier-fact-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the carrier facts, the latest recorded first, a page at a time (V2.187) */
+        get: operations["sea.ListCarrierFactSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/charge-codes": {
         parameters: {
             query?: never;
@@ -13120,6 +13154,27 @@ export interface components {
             shipment_id?: string;
             transport?: string;
         };
+        "phy.CarrierEvidenceList": {
+            items?: components["schemas"]["phy.CarrierEvidenceSummary"][];
+            next?: string;
+        };
+        "phy.CarrierEvidenceSummary": {
+            consolidation_id?: string;
+            evidence?: components["schemas"]["phy.Evidence"];
+            /** Format: int64 */
+            evidence_no?: number;
+            execution_id?: string;
+            fact?: string;
+            gross_weight?: components["schemas"]["kernel.Quantity"];
+            kind?: string;
+            /** Format: int64 */
+            pieces?: number;
+            /** Format: date-time */
+            recorded_at?: string;
+            recorded_by?: string;
+            shipment_id?: string;
+            transport?: string;
+        };
         "phy.ConditionChange": {
             awaiting_claim?: boolean;
             /** Format: int64 */
@@ -14069,6 +14124,28 @@ export interface components {
             s1?: string;
             /** Format: int64 */
             settings_version?: number;
+        };
+        "sea.CarrierFactList": {
+            items?: components["schemas"]["sea.CarrierFactSummary"][];
+            next?: string;
+        };
+        "sea.CarrierFactSummary": {
+            bill_number?: string;
+            consolidation_id?: string;
+            container_number?: string;
+            /** Format: int64 */
+            fact_no?: number;
+            kind?: string;
+            movement_id?: string;
+            /** Format: date-time */
+            occurred_at?: string;
+            /** Format: date-time */
+            recorded_at?: string;
+            recorded_by?: string;
+            reference?: string;
+            source?: string;
+            vessel?: string;
+            voyage?: string;
         };
         "sea.ContainerEvent": {
             /** Format: int64 */
@@ -17212,6 +17289,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["doc.Receipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "phy.ListCarrierEvidenceSummaries": {
+        parameters: {
+            query?: {
+                fact?: string;
+                consolidation_id?: string;
+                shipment_id?: string;
+                transport_starts_with?: string;
+                recorded_since?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["phy.CarrierEvidenceList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "sea.ListCarrierFactSummaries": {
+        parameters: {
+            query?: {
+                kind?: string;
+                movement_id?: string;
+                consolidation_id?: string;
+                vessel_starts_with?: string;
+                recorded_since?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sea.CarrierFactList"];
                 };
             };
             /** @description a problem */

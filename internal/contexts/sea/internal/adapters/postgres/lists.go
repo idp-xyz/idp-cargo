@@ -127,3 +127,54 @@ func (s Listing) Visits(ctx context.Context, tenant string, f VisitFilter, after
 	}
 	return out, rows.Err()
 }
+
+// CarrierFactFilter narrows a carrier fact list; an empty field does not narrow it, a zero Since neither.
+type CarrierFactFilter struct {
+	Kind, Movement, Consolidation, VesselPrefix string
+	Since                                       time.Time
+}
+
+// CarrierFactRecord is one carrier fact's row.
+type CarrierFactRecord struct {
+	MovementID                                                                                string
+	FactNo                                                                                    int
+	Kind, ConsolidationID, ContainerNumber, BillNumber, Vessel, Voyage, Source, Reference, By string
+	OccurredAt, RecordedAt                                                                    time.Time
+}
+
+// CarrierFacts answers at most limit carrier facts, the latest recorded first (recorded_at, movement_id, fact_no, all
+// descending), after the fact (afterMovement, afterNo) when given (V2.187).
+func (s Listing) CarrierFacts(ctx context.Context, tenant string, f CarrierFactFilter, afterMovement string, afterNo, limit int) ([]CarrierFactRecord, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var since *time.Time
+	if !f.Since.IsZero() {
+		since = &f.Since
+	}
+	rows, err := q.Query(ctx, `SELECT c.movement_id,c.fact_no,c.kind,m.consolidation_id,coalesce(c.container_number,''),coalesce(c.bill_number,''),
+          coalesce(c.vessel,''),coalesce(c.voyage,''),c.source,c.reference,c.occurred_at,c.recorded_by,c.recorded_at
+      FROM cargo_sea.ocean_carrier_fact c
+      JOIN cargo_sea.ocean_movement m ON m.tenant_id=c.tenant_id AND m.movement_id=c.movement_id
+      WHERE c.tenant_id=$1 AND ($2='' OR c.kind=$2) AND ($3='' OR c.movement_id=$3) AND ($4='' OR m.consolidation_id=$4)
+        AND ($5='' OR c.vessel LIKE $5) AND ($6::timestamptz IS NULL OR c.recorded_at >= $6)
+        AND ($7='' OR (c.recorded_at, c.movement_id, c.fact_no) < (SELECT a.recorded_at, a.movement_id, a.fact_no FROM cargo_sea.ocean_carrier_fact a
+                                                                   WHERE a.tenant_id=$1 AND a.movement_id=$7 AND a.fact_no=$8))
+      ORDER BY c.recorded_at DESC, c.movement_id DESC, c.fact_no DESC LIMIT $9`,
+		tenant, f.Kind, f.Movement, f.Consolidation, likePrefix(strings.ToUpper(f.VesselPrefix)), since, afterMovement, afterNo, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CarrierFactRecord
+	for rows.Next() {
+		var r CarrierFactRecord
+		if err = rows.Scan(&r.MovementID, &r.FactNo, &r.Kind, &r.ConsolidationID, &r.ContainerNumber, &r.BillNumber, &r.Vessel, &r.Voyage,
+			&r.Source, &r.Reference, &r.OccurredAt, &r.By, &r.RecordedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

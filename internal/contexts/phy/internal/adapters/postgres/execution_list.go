@@ -68,3 +68,63 @@ func (s ExecutionListing) List(ctx context.Context, tenant string, f ExecutionFi
 	}
 	return out, rows.Err()
 }
+
+// CarrierEvidenceFilter narrows a carrier evidence list; an empty field does not narrow it, a zero Since neither.
+type CarrierEvidenceFilter struct {
+	Fact, Consolidation, Shipment, TransportPrefix string
+	Since                                          time.Time
+}
+
+// CarrierEvidenceRecord is one carrier evidence's row.
+type CarrierEvidenceRecord struct {
+	ExecutionID                             string
+	EvidenceNo                              int
+	Kind, ConsolidationID, Fact, ShipmentID string
+	Pieces                                  int64
+	WeightUnit                              string
+	Weight                                  int64
+	Transport, Source, Reference, By        string
+	EvidenceAt, RecordedAt                  time.Time
+}
+
+// CarrierEvidence answers at most limit carrier evidence rows, the latest recorded first (recorded_at, execution_id,
+// evidence_no, all descending), after the row (afterExecution, afterNo) when given (V2.187).
+func (s ExecutionListing) CarrierEvidence(ctx context.Context, tenant string, f CarrierEvidenceFilter, afterExecution string, afterNo, limit int) ([]CarrierEvidenceRecord, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prefix := ""
+	if p := strings.TrimSpace(f.TransportPrefix); p != "" {
+		prefix = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToUpper(p)) + "%"
+	}
+	var since *time.Time
+	if !f.Since.IsZero() {
+		since = &f.Since
+	}
+	rows, err := q.Query(ctx, `SELECT e.execution_id,e.evidence_no,x.kind,x.consolidation_id,e.fact,coalesce(e.shipment_id,''),e.pieces,
+          coalesce(e.gross_weight_unit,''),coalesce(e.gross_weight,0),e.transport_ref,e.evidence_source,e.evidence_reference,e.evidence_occurred_at,
+          e.recorded_by,e.recorded_at
+      FROM cargo_phy.carrier_load_evidence e
+      JOIN cargo_phy.load_execution x ON x.tenant_id=e.tenant_id AND x.execution_id=e.execution_id
+      WHERE e.tenant_id=$1 AND ($2='' OR e.fact=$2) AND ($3='' OR x.consolidation_id=$3) AND ($4='' OR e.shipment_id=$4)
+        AND ($5='' OR e.transport_ref LIKE $5) AND ($6::timestamptz IS NULL OR e.recorded_at >= $6)
+        AND ($7='' OR (e.recorded_at, e.execution_id, e.evidence_no) < (SELECT a.recorded_at, a.execution_id, a.evidence_no FROM cargo_phy.carrier_load_evidence a
+                                                                       WHERE a.tenant_id=$1 AND a.execution_id=$7 AND a.evidence_no=$8))
+      ORDER BY e.recorded_at DESC, e.execution_id DESC, e.evidence_no DESC LIMIT $9`,
+		tenant, f.Fact, f.Consolidation, f.Shipment, prefix, since, afterExecution, afterNo, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CarrierEvidenceRecord
+	for rows.Next() {
+		var r CarrierEvidenceRecord
+		if err = rows.Scan(&r.ExecutionID, &r.EvidenceNo, &r.Kind, &r.ConsolidationID, &r.Fact, &r.ShipmentID, &r.Pieces, &r.WeightUnit, &r.Weight,
+			&r.Transport, &r.Source, &r.Reference, &r.EvidenceAt, &r.By, &r.RecordedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

@@ -3,6 +3,8 @@ package sea
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/sea/api"
@@ -117,4 +119,68 @@ func utc(t *time.Time) *time.Time {
 	}
 	u := t.UTC()
 	return &u
+}
+
+var carrierFactKinds = map[string]bool{api.CarrierLoaded: true, api.CarrierDeparted: true, api.CarrierRolled: true, api.CarrierDischarged: true}
+
+// chinaDay is the start of a YYYY-MM-DD day in China time; empty is no day.
+func chinaDay(day string) (time.Time, error) {
+	if day == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.ParseInLocation("2006-01-02", day, time.FixedZone("CST", 8*3600))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: a day is YYYY-MM-DD", api.ErrRejected)
+	}
+	return t, nil
+}
+
+// ListCarrierFactSummaries answers a page of the tenant's carrier facts, the latest recorded first (V2.187); the route
+// authorizes "sea:Read".
+func (m *Module) ListCarrierFactSummaries(ctx context.Context, q api.ListCarrierFactSummaries) (api.CarrierFactList, error) {
+	if q.TenantID == "" {
+		return api.CarrierFactList{}, api.ErrUnauthenticated
+	}
+	limit, err := pageOf(q.Limit)
+	switch {
+	case err != nil:
+		return api.CarrierFactList{}, err
+	case q.Kind != "" && !carrierFactKinds[q.Kind]:
+		return api.CarrierFactList{}, fmt.Errorf("%w: kind %q is LOADED_ON_BOARD, DEPARTED, ROLLED or DISCHARGED", api.ErrRejected, q.Kind)
+	case len(q.MovementID) > 128 || len(q.ConsolidationID) > 128 || len(q.After) > 140 || len(q.VesselStartsWith) > 100:
+		return api.CarrierFactList{}, fmt.Errorf("%w: an id is at most 128 characters, a vessel's name 100", api.ErrRejected)
+	}
+	since, err := chinaDay(q.RecordedSince)
+	if err != nil {
+		return api.CarrierFactList{}, err
+	}
+	afterMovement, afterNo := "", 0
+	if q.After != "" {
+		i := strings.LastIndex(q.After, "#")
+		n, nerr := strconv.Atoi(q.After[i+1:])
+		if i <= 0 || nerr != nil || n < 1 {
+			return api.CarrierFactList{}, fmt.Errorf("%w: after is a page's next, movement#fact", api.ErrRejected)
+		}
+		afterMovement, afterNo = q.After[:i], n
+	}
+	var rows []postgres.CarrierFactRecord
+	err = (bento.TenantTransactor{DB: m.db, Tenant: q.TenantID}).WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		rows, err = postgres.Listing{DB: m.db}.CarrierFacts(txCtx, q.TenantID, postgres.CarrierFactFilter{Kind: q.Kind, Movement: q.MovementID,
+			Consolidation: q.ConsolidationID, VesselPrefix: q.VesselStartsWith, Since: since}, afterMovement, afterNo, limit+1)
+		return err
+	})
+	if err != nil {
+		return api.CarrierFactList{}, classify(err)
+	}
+	out := api.CarrierFactList{Items: []api.CarrierFactSummary{}}
+	for i, r := range rows {
+		if i == limit {
+			out.Next = fmt.Sprintf("%s#%d", rows[limit-1].MovementID, rows[limit-1].FactNo)
+			break
+		}
+		out.Items = append(out.Items, api.CarrierFactSummary{MovementID: r.MovementID, FactNo: r.FactNo, Kind: r.Kind, ConsolidationID: r.ConsolidationID,
+			ContainerNumber: r.ContainerNumber, BillNumber: r.BillNumber, Vessel: r.Vessel, Voyage: r.Voyage, Source: r.Source, Reference: r.Reference,
+			OccurredAt: r.OccurredAt.UTC(), RecordedBy: r.By, RecordedAt: r.RecordedAt.UTC()})
+	}
+	return out, nil
 }
