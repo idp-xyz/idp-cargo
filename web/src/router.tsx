@@ -91,6 +91,11 @@ const documents = createRoute({ getParentRoute: () => shell, path: '/documents',
 const documentPage = createRoute({ getParentRoute: () => shell, path: '/documents/$id', component: lazyRouteComponent(dc.documents, 'DocumentPage') });
 const dispatch = createRoute({ getParentRoute: () => shell, path: '/dispatches/$id', component: lazyRouteComponent(dc.dispatch, 'DispatchPage') });
 const authorities = createRoute({ getParentRoute: () => shell, path: '/issuance-authorities', component: lazyRouteComponent(dc.authorities, 'AuthoritiesPage') });
+// V2.187: tracking
+const tr = { milestones: () => import('./pages/tracking/milestones'), reports: () => import('./pages/tracking/carrier-reports') };
+const milestones = createRoute({ getParentRoute: () => shell, path: '/milestones', component: lazyRouteComponent(tr.milestones, 'MilestonesPage') });
+const timeline = createRoute({ getParentRoute: () => shell, path: '/milestones/$kind/$id', component: lazyRouteComponent(tr.milestones, 'TimelinePage') });
+const carrierReports = createRoute({ getParentRoute: () => shell, path: '/carrier-reports', component: lazyRouteComponent(tr.reports, 'CarrierReportsPage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -108,7 +113,7 @@ export function stringifySearch(o: Record<string, unknown>): string {
 export const router = createRouter({
   routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
-    receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities])]),
+    receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

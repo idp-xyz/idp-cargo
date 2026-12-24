@@ -35,12 +35,12 @@ describe('problems', () => {
   // V2.180 brings ORG's and RATE's screens (十一 3), V2.181 COM's and FUL's (十二 2), V2.182 PHY's and BOOK's (十三 3), V2.183
   // AIR's and SEA's (十四 2); a code
   // is a sentinel's, after "<context>: " or "<context> application: " (httpapi.businessCode).
-  it('have Chinese for every code of ORG, RATE, COM, FUL, PHY, BOOK, AIR, SEA and DOC (V2.186)', () => {
+  it('have Chinese for every code of ORG, RATE, COM, FUL, PHY, BOOK, AIR, SEA, DOC (V2.186) and EVT (V2.187)', () => {
     const codes = new Set<string>();
-    for (const dir of ['../internal/contexts/org', '../internal/contexts/rate', '../internal/contexts/com', '../internal/contexts/ful', '../internal/contexts/phy', '../internal/contexts/book', '../internal/contexts/air', '../internal/contexts/sea', '../internal/contexts/doc']) {
+    for (const dir of ['../internal/contexts/org', '../internal/contexts/rate', '../internal/contexts/com', '../internal/contexts/ful', '../internal/contexts/phy', '../internal/contexts/book', '../internal/contexts/air', '../internal/contexts/sea', '../internal/contexts/doc', '../internal/contexts/evt']) {
       const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
       for (const f of files) {
-        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/errors\.New\("(?:org|rate|com|ful|phy|book|air|sea|doc)(?: application)?: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): /g)) codes.add(m[1]!);
+        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/errors\.New\("(?:org|rate|com|ful|phy|book|air|sea|doc|evt)(?: application)?: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): /g)) codes.add(m[1]!);
       }
     }
     expect(codes.size).toBeGreaterThan(230);

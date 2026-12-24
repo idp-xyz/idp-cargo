@@ -8,6 +8,7 @@ import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { ShipmentDocuments } from '../documents/movement';
+import { Timeline } from '../tracking/milestones';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -191,6 +192,7 @@ export function ShipmentPage() {
     { id: 'execution', label: s.tabs.execution, content: () => <><ExecutionPanel id={id} />{allowed('phy:Read') && <ShipmentLots id={id} />}</> },
     ...(allowed('phy:Read') ? [{ id: 'membership', label: s.tabs.membership, content: () => <MembershipPanel id={id} /> }] : []),
     ...(allowed('doc:Read') ? [{ id: 'documents', label: zhCN.menu.items.documents, content: () => <ShipmentDocuments id={id} /> }] : []), // V2.186
+    ...(allowed('evt:Read') ? [{ id: 'milestones', label: zhCN.menu.items.milestones, content: () => <Timeline kind="SHIPMENT" id={id} /> }] : []), // V2.187
   ];
   return (
     <>

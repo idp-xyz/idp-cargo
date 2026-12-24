@@ -3,6 +3,19 @@
 // idp-ui's own strings come from its zhCN (UIMessagesProvider). Business names (to-do kinds, roles, the to-do modules)
 // come from GET /v1/enumerations.
 
+/** EVT's names of what sources disagree on (evt domain, event.label), in Chinese: the milestone, a part, a part on a
+ * flight or voyage, a flight or voyage, an instant, the whole reported before its parts. */
+export function disagreement(label: string): string {
+  let m: RegExpExecArray | null;
+  if (label === 'the milestone') return '整个里程碑';
+  if (/^whole before parts/.test(label)) return '整体先于分批报告';
+  if ((m = /^part (.+) on (.+)$/.exec(label))) return `第 ${m[1]} 部分（${m[2]}）`;
+  if ((m = /^part (.+)$/.exec(label))) return `第 ${m[1]} 部分`;
+  if ((m = /^on (.+)$/.exec(label))) return `${m[1]} 上`;
+  if ((m = /^at (.+)$/.exec(label))) return `${m[1]} 那次`;
+  return label;
+}
+
 export const zhCN = {
   app: { name: 'CargoPai', tagline: '货运代理作业平台' },
   /** between the items of a list in a sentence */
@@ -989,6 +1002,37 @@ export const zhCN = {
     },
     fields: { id: '记录号', release: '放货方式', originals: '正本份数', place: '签发地（UN/LOCODE）', on: '签发日期', reason: '取消原因' },
   },
+  tracking: {
+    title: '跟踪台',
+    open: '打开时间线', shipmentNo: '货票号', consolidationNo: '集拼号', recentShipments: '最近的货票', recentConsolidations: '最近的集拼',
+    timeline: (kind: string, id: string) => `${kind} ${id} 的里程碑`,
+    template: '模板', scope: '服务范围', coLoad: '同行拼箱',
+    cols: { code: '里程碑', status: '状态', planned: '计划', estimated: '预计', actual: '实际', pieces: '件数', derivation: '来自', conflict: '冲突', actions: '操作' },
+    piecesOf: (p: number, t: number) => `${p} / ${t}`,
+    conflictYes: '各方说法不同',
+    conflictOn: (on: string[]) => `各方说法不同${on.length ? `：${on.map(disagreement).join('，')}` : ''}`,
+    evCols: { origin: '来源', source: '文件来源', reference: '编号', classifier: '分类', at: '时间', transport: '运输', location: '地点', pieces: '件数', by: '录入人', note: '备注', actions: '操作' },
+    inheritedFrom: (c: string) => `来自集拼 ${c}`,
+    retracted: '已撤回', superseded: '已更正',
+    carrierReport: '承运人报告',
+    seeWhere: '在作业页看',
+    actions: { record: '录入', correct: '更正', retract: '撤回' },
+    notes: {
+      record: '照手上的文件录入一个里程碑的证据：实际发生的时间不能晚于现在、不能早于 7 天前；预计的可以在将来。',
+      correct: '更正这条证据：原证据保留，换成新的说法；要写原因。',
+      retract: '撤回这条证据：它不再算数，但保留可查；要写原因。',
+    },
+    fields: { id: '证据号', classifier: '分类', at: '事件时间（北京时间）', source: '文件来源', sourceHint: '如目的港代理的邮件、航司系统', reference: '文件编号',
+      transport: '运输（航班或船次）', location: '地点', pieces: '件数', total: '总件数', piecesWrong: '件数和总件数要么都写、要么都不写，件数不超过总件数', note: '备注', reason: '原因' },
+    contextual: '作业事实在它所在的页面改',
+  },
+  carrierReports: {
+    title: '承运人报告',
+    tabs: { air: '空运（航司的证据）', sea: '海运（船公司的事实）' },
+    airCols: { recorded: '记录时间', fact: '事实', execution: '装载执行', consolidation: '集拼', shipment: '货票', pieces: '件数', weight: '重量', transport: '航班', source: '来源', reference: '编号', by: '记录人' },
+    seaCols: { recorded: '记录时间', kind: '事实', movement: '海运作业', consolidation: '集拼', container: '箱号', bill: '提单号', vessel: '船名航次', at: '发生时间', source: '来源', reference: '编号', by: '记录人' },
+    since: '记录日期起', wholeMaster: '整个主单',
+  },
   operations: {
     title: (kind: string, id: string) => `一步操作：${kind}（${id}）`,
     close: '收起',
@@ -1423,6 +1467,18 @@ export const zhCN = {
     SEA_UNKNOWN_LEGAL_ENTITY: '海运那边不知道这个法人',
     SEA_UNKNOWN_SHIPMENT: '货票那边没有这票货',
     SEA_EVIDENCE_UNKNOWN: '证据文件不对：要先上传给海运，摘要和类型要和上传的一致',
+    EVT_SUBJECT_UNKNOWN: '找不到这张货票或这个集拼',
+    EVT_NO_TEMPLATE: '这个主体没有里程碑模板（只有空运出口集拼和海运拼箱出口有）',
+    EVT_MILESTONE_NOT_ENTERABLE: '这个里程碑不能人工录入（由作业事实决定，或这张货票的服务范围没有它）',
+    EVT_EVIDENCE_INVALID: '证据的内容不对：文件来源和编号要写，件数和总件数要么都写，实际发生的时间不能晚于现在、不能早于 7 天前',
+    EVT_EVIDENCE_RECORDED_OTHERWISE: '同一份文件同一时间已经录入过，说法不同：先更正原来那条',
+    EVT_EVIDENCE_RECORDED_BEFORE: '同一份文件已经录入过并且后来更正了：在更正后的那条上改',
+    EVT_EVIDENCE_RECORDED_ALREADY: '另一条有效的证据已经这样说了：撤回这条就行',
+    EVT_EVIDENCE_SUPERSEDED: '这条证据已经更正或撤回过了',
+    EVT_CASE_CHANGE_REFUSED: '这个异常案现在不能这样改',
+    EVT_CASE_CLOSED: '这个异常案已经关闭',
+    EVT_CASE_INVALID: '异常案的内容不对',
+    EVT_CASE_PLATFORM_ONLY: '这种异常案由系统处理，人不能改',
     DOC_SOURCE_NOT_FINAL: '运输作业的单证事实还没定稿：先在空运或海运作业上定稿单证事实',
     DOC_SOURCE_STALE: '单证是按旧的事实或当事人起草的：先刷新，再复核',
     DOC_MASTER_MISMATCH: '这张货票不在这个作业定稿的单证事实里',

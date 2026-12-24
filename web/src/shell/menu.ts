@@ -73,8 +73,8 @@ export const menu: readonly MenuGroup[] = [
     later('house-manifests', 'cus:Read', 'V2.190'),
   ]),
   group('tracking', [
-    later('milestones', 'evt:Read', 'V2.187'),
-    later('carrier-reports', 'evt:Read', 'V2.187'),
+    built('milestones', 'evt:Read', '/milestones'),
+    built('carrier-reports', 'phy:Read', '/carrier-reports'),
     later('inbound-messages', 'evt:Read', 'V2.192'),
   ]),
   group('finance', [
