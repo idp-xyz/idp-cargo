@@ -19,7 +19,7 @@ test('the ground: HF1 flown with its HAWB issued, HF2 confirmed; FIN’s policy,
   test.setTimeout(120_000);
   const g = new Ground(request, tenant);
   await forwarder(g);
-  await house(g, 'HF1', 'party-a', 6, 300, 42);
+  await house(g, 'HF1', 'party-a', 6, 300, 42, 880_000, [['FUEL_SURCHARGE', 20_000]]);
   await house(g, 'HF2', 'party-b', 4, 200, 66);
   await consolidation(g, 'C-F1', departs);
   await booked(g, 'BK-F1', 'C-F1', 'AM-F1', 'MU587', '781-12345675', departs, 6, 300);
@@ -48,7 +48,7 @@ test('the ground: HF1 flown with its HAWB issued, HF2 confirmed; FIN’s policy,
   await g.post('finance', `${le}/policy`, '', { functional_currency: 'CNY', book_code: 'MAIN', occurred_at: hours(10) });
   for (const [rate_type, rate] of [['ESTIMATE', 71_234], ['INVOICE', 71_300], ['ACCOUNTING', 71_250]] as const)
     await g.post('finance', `${le}/exchange-rates`, `${le}/policy`, { rate_type, from: 'USD', rate, scale: 4, from_digits: 2, to_digits: 2, valid_from: hours(0), valid_until: hours(720), source: 'CFETS central parity', occurred_at: hours(10) });
-  for (const [charge_code, treatment, rate_bp] of [['AIR_FREIGHT', 'EXEMPT_INTL_FREIGHT_FORWARDING', 0], ['DOC_FEE', 'TAXABLE', 600]] as const)
+  for (const [charge_code, treatment, rate_bp] of [['AIR_FREIGHT', 'EXEMPT_INTL_FREIGHT_FORWARDING', 0], ['FUEL_SURCHARGE', 'EXEMPT_INTL_FREIGHT_FORWARDING', 0], ['DOC_FEE', 'TAXABLE', 600]] as const)
     await g.post('finance', `${le}/tax-treatments`, `${le}/policy`, { charge_code, treatment, rate_bp, effective_from: day(-3), occurred_at: hours(24) });
   for (const [kind, template] of [['DEBIT_NOTE', 'DN{seq:6}'], ['CREDIT_NOTE', 'CN{seq:6}']]) await g.post('finance', `${le}/invoice-series`, `${le}/policy`, { kind, template, first_number: 1, occurred_at: hours(24) });
   await g.post('finance', `${le}/debtors/party-a/credit-terms`, '"0"', { limit: cny(10_000_000), payment_days: 30, payment_basis: 'INVOICE_DATE', occurred_at: hours(10) });
@@ -90,8 +90,9 @@ test('a job opened from the shipment; the accepted quote applied; a line in USD 
   await expect(field(f1, '报价号')).toHaveValue('Q-HF1'); // the order's own, found by the shipment
   await axe(f1, 'apply quote');
   await submit(f1);
-  await expect(f1.getByRole('status').filter({ hasText: '已计价：加了 1 行费用。' })).toBeVisible();
-  await expect(line(f1, 1)).toContainText('9,000.00 CNY');
+  await expect(f1.getByRole('status').filter({ hasText: '已计价：加了 2 行费用。' })).toBeVisible();
+  await expect(line(f1, 1)).toContainText('8,800.00 CNY');
+  await expect(line(f1, 2)).toContainText('200.00 CNY');
   await expect(f1.getByRole('button', { name: '按价卡计价' })).toHaveCount(0); // a job priced by a quote is not rated
   await f1.getByRole('button', { name: '录入费用行' }).click();
   await field(f1, '费用代码').selectOption('DOC_FEE');
@@ -106,11 +107,15 @@ test('a job opened from the shipment; the accepted quote applied; a line in USD 
   await submit(f1);
   await expect(dialog(f1).getByRole('alert')).toContainText('USD 的金额写数字，最多 2 位小数');
   await field(f1, '收入').fill('50');
+  await field(f1, '成本').fill('2,0'); // a comma is no decimal point: never taken as 20
+  await submit(f1);
+  await expect(dialog(f1).getByRole('alert')).toContainText('逗号只用来分千位');
+  await field(f1, '成本').fill('20');
   await axe(f1, 'record line');
   await submit(f1);
-  await expect(line(f1, 2)).toContainText('50.00 USD');
-  await expect(line(f1, 2)).toContainText('356.17 CNY'); // at FIN's ESTIMATE rate, 7.1234
-  await line(f1, 2).getByRole('button', { name: '修订成本' }).click();
+  await expect(line(f1, 3)).toContainText('50.00 USD');
+  await expect(line(f1, 3)).toContainText('356.17 CNY'); // at FIN's ESTIMATE rate, 7.1234
+  await line(f1, 3).getByRole('button', { name: '修订成本' }).click();
   await expect(dialog(f1)).toContainText('现在是第 1 版：');
   await expect(field(f1, '成本')).toHaveValue('20.00');
   await field(f1, '成本').fill('25');
@@ -119,9 +124,9 @@ test('a job opened from the shipment; the accepted quote applied; a line in USD 
   await field(f1, '原因').fill('航空公司改单费涨了');
   await axe(f1, 'revise cost');
   await submit(f1);
-  await expect(line(f1, 2)).toContainText('25.00 USD');
-  await line(f1, 2).getByRole('button', { name: '看第 2 行各版本' }).click();
-  const versions = f1.getByRole('table', { name: '第 2 行 DOC_FEE 的各版本' });
+  await expect(line(f1, 3)).toContainText('25.00 USD');
+  await line(f1, 3).getByRole('button', { name: '看第 3 行各版本' }).click();
+  const versions = f1.getByRole('table', { name: '第 3 行 DOC_FEE 的各版本' });
   await expect(versions.getByRole('row')).toHaveCount(4); // the header, a revenue, two costs
   await expect(versions).toContainText('航空公司改单费涨了');
   await expect(versions).toContainText('1 USD = 7.1234 CNY');
@@ -133,7 +138,7 @@ test('a job opened from the shipment; the accepted quote applied; a line in USD 
   await f1.getByRole('tab', { name: '记录' }).click();
   await expect(f1.getByRole('table', { name: '计价依据' })).toContainText('Q-HF1');
   await axe(f1, 'job history');
-  console.log('walk: JOB-HF1 opened from the shipment HF1; Q-HF1 applied (9,000.00 CNY); DOC_FEE 50.00 USD recorded, its cost 20 → 25 USD with a reason; profit 9,178.08 CNY as FIN computed it');
+  console.log('walk: JOB-HF1 opened from the shipment HF1; Q-HF1 applied, two lines (8,800.00 and 200.00 CNY); DOC_FEE 50.00 USD recorded, its cost 20 → 25 USD with a reason; profit 9,178.08 CNY as FIN computed it');
 });
 
 test('billing refused without a billing profile; the profile set on the party; the debit note issued, its due date explained', async ({ browser }) => {
@@ -141,10 +146,10 @@ test('billing refused without a billing profile; the profile set on the party; t
   await f1.goto(job);
   await f1.getByRole('button', { name: '开账单' }).click();
   await expect(field(f1, '债务人')).toHaveValue('party-a');
-  await expect(field(f1, '账单币种')).toHaveValue('CNY'); // the only currency that bills both lines
+  await expect(field(f1, '账单币种')).toHaveValue('CNY'); // the only currency that bills all of them
   await expect(dialog(f1)).toContainText('用记账本位币 CNY：其他币种的行按开单汇率折算');
   await expect(dialog(f1)).toContainText('从开单日起算 30 天（第 1 版）');
-  await expect(dialog(f1).getByRole('checkbox', { checked: true })).toHaveCount(2);
+  await expect(dialog(f1).getByRole('checkbox', { checked: true })).toHaveCount(3);
   await axe(f1, 'debit note');
   await submit(f1);
   await expect(dialog(f1).getByRole('alert')).toContainText('债务人没有开票资料');
@@ -187,7 +192,7 @@ test('the USD line reversed to be billed again, then billed in USD', async ({ br
   const f1 = await as(browser, 'fin-1', 'finance');
   await f1.goto(first);
   await f1.getByRole('button', { name: '冲回', exact: true }).click();
-  await dialog(f1).getByRole('checkbox', { name: /第 2 行 DOC_FEE/ }).check();
+  await dialog(f1).getByRole('checkbox', { name: /第 3 行 DOC_FEE/ }).check();
   await field(f1, '原因').fill('客户要求这笔用美元单开');
   await submit(f1);
   await expect(dialog(f1).getByRole('alert')).toContainText('冲回以后'); // which of the two effects is chosen, never assumed
@@ -198,7 +203,7 @@ test('the USD line reversed to be billed again, then billed in USD', async ({ br
   await expect(f1.getByRole('status').filter({ hasText: '已开出账单' })).toContainText('CN000001');
   await expect(fact(f1, '未结')).toHaveText('9,000.00 CNY');
   await f1.getByRole('button', { name: '冲回', exact: true }).click();
-  await expect(dialog(f1).getByRole('checkbox', { name: /第 2 行 DOC_FEE/ })).toBeDisabled();
+  await expect(dialog(f1).getByRole('checkbox', { name: /第 3 行 DOC_FEE/ })).toBeDisabled();
   await expect(dialog(f1)).toContainText('已经冲回过');
   await submitClose(f1);
   await f1.goto(job);

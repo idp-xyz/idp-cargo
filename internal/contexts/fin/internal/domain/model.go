@@ -24,6 +24,7 @@ var (
 	ErrBasisApplied      = errors.New("fin: FIN_BASIS_APPLIED: the basis is applied already, or the job or pool is priced otherwise: a quote prices an order on one job, a job is priced by its quotes or by one rated estimate, a pool by one rated estimate")
 	ErrNotPriceable      = errors.New("fin: FIN_NOT_PRICEABLE: the basis does not price the job or pool: a quote backs no order of the shipment for the job's legal entity and customer, or RATE rated nothing for it")
 	ErrNotOpenable       = errors.New("fin: FIN_NOT_OPENABLE: the shipment cannot have a job of the legal entity")
+	ErrJobExists         = errors.New("fin: FIN_JOB_EXISTS: the job id is used by another job; take another")
 	ErrPartyRole         = errors.New("fin: FIN_PARTY_ROLE: ORG does not confirm the party in a role the side needs for the legal entity")
 	ErrSideVersion       = errors.New("fin: the side's version is not the one expected")
 	ErrRateInUse         = errors.New("fin: FIN_RATE_IN_USE: a charge was converted at the entry at or after the new end")

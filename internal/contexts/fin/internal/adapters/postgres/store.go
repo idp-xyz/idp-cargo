@@ -764,7 +764,7 @@ func (s JobStore) Insert(ctx context.Context, j *fin.FreightJob) (int64, error) 
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		switch pgErr.ConstraintName {
 		case "freight_job_pkey":
-			return 0, fmt.Errorf("%w: freight job %s", bentorepo.ErrAlreadyExists, st.JobID)
+			return 0, fmt.Errorf("%w: freight job %s", fin.ErrJobExists, st.JobID)
 		case "freight_job_one_per_shipment":
 			return 0, fmt.Errorf("%w: shipment %s has a job of %s already", fin.ErrNotOpenable, st.ShipmentID, st.LegalEntityID)
 		}

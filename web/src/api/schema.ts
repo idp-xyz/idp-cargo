@@ -10927,6 +10927,7 @@ export interface components {
         };
         "evt.Reconciled": {
             due?: string[];
+            no_cut_offs?: boolean;
             no_time_checks?: boolean;
             opened?: string[];
             raised?: string[];

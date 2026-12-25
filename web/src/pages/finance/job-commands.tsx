@@ -62,6 +62,7 @@ function BasisDialog(p: Props) {
     <CommandDialog {...common(p, 'basis')} title={j.actions.basis} description={j.basisNote} path={path(p.job, 'pricing-basis')}
       body={() => missing([[j.fields.order, chosen], [j.fields.quote, quote]]) ?? { order_id: chosen, quote_id: quote.trim() }}>
       {shipment.isError && <ProblemView error={shipment.error} onRetry={() => void shipment.refetch()} />}
+      {read.isError && <ProblemView error={read.error} onRetry={() => void read.refetch()} />}
       <SelectField label={j.fields.order} value={chosen} onChange={(v) => { setOrder(v); setTyped(null); }} empty="" options={orders.map((o) => ({ value: o, label: o }))} />
       <TextField label={j.fields.quote} hint={read.data && !read.data.data.quote_id ? j.orderWithoutQuote : undefined} value={quote} onChange={setTyped} required maxLength={64} />
     </CommandDialog>
@@ -148,10 +149,11 @@ function LineDialog(p: Props) {
   );
 }
 
-function SideFields({ side, form, set, parties }: { side: 'SELL' | 'COST'; form: SideForm; set: (v: SideForm) => void; parties: { value: string; label: string }[] }) {
+/** named: the cost has its creditor already, which FIN keeps when none is sent; it may be changed, not taken off. */
+function SideFields({ side, form, set, parties, named = false }: { side: 'SELL' | 'COST'; form: SideForm; set: (v: SideForm) => void; parties: { value: string; label: string }[]; named?: boolean }) {
   return (
     <>
-      <SelectField label={side === 'SELL' ? j.lineCols.debtor : j.lineCols.creditor} value={form.party} onChange={(party) => set({ ...form, party })} empty={side === 'SELL' ? '' : j.noCreditor} options={parties} />
+      <SelectField label={side === 'SELL' ? j.lineCols.debtor : j.lineCols.creditor} value={form.party} onChange={(party) => set({ ...form, party })} empty={side === 'SELL' ? '' : named ? undefined : j.noCreditor} options={parties} />
       <AmountFields label={side === 'SELL' ? j.lineCols.sell : j.lineCols.cost} currency={form.currency} onCurrency={(currency) => set({ ...form, currency })} amount={form.amount} onAmount={(amount) => set({ ...form, amount })} />
     </>
   );
@@ -177,14 +179,14 @@ function ReviseDialog(p: Props & { no: number; side: 'SELL' | 'COST' }) {
   const [correction, setCorrection] = useState(false);
   const title = p.side === 'SELL' ? (now ? j.actions.reviseSell : j.actions.addSell) : now ? j.actions.reviseCost : j.actions.addCost;
   return (
-    <CommandDialog {...common(p, 'revise')} title={f.titled(title, j.lineOf(p.no, line?.charge_code ?? ''))} description={j.reviseNote} path={path(p.job, `charge-lines/${p.no}/revise`)}
+    <CommandDialog {...common(p, 'revise')} title={f.titled(title, j.lineOf(p.no, line?.charge_code ?? ''))} description={j.reviseNote} path={path(p.job, `charge-lines/${p.no}/revise`)} subject={p.side}
       body={() => {
         const value = sideOf(typed, p.side, digits, signed);
         if (typeof value === 'string') return value;
         return reasonProblem(reason) ?? { side: p.side, expected_side_version: versions.length, value, reason: reason.trim(), data_correction: p.side === 'COST' && versions.length > 0 && correction };
       }}>
       {now && <p>{j.nowIs(now.version ?? 0)} <MinorMoney m={now.amount} /></p>}
-      <SideFields side={p.side} form={typed} set={setForm} parties={withValue(p.side === 'SELL' ? debtors : creditors, now?.party_id)} />
+      <SideFields side={p.side} form={typed} set={setForm} parties={withValue(p.side === 'SELL' ? debtors : creditors, now?.party_id)} named={!!now?.party_id} />
       <ReasonField value={reason} onChange={setReason} maxLength={500} />
       {p.side === 'COST' && now && (
         <label className="flex items-start gap-2 text-[14px]">
@@ -246,20 +248,30 @@ export function termsText(account: CreditAccount | null | undefined, name: (fiel
   return t ? f.notes.termsAre(name('fin.terms.basis', t.payment_basis), t.payment_days ?? 0, t.version ?? 0) : f.notes.noTerms;
 }
 
+/** The currency a note to a debtor starts in: its lines' one currency when they share it, else the job's functional
+ * currency, which bills them together. */
+export function firstCurrency(job: FreightJob, debtor: string): string {
+  const functional = job.functional_currency ?? '';
+  const all = linesToBill(job, debtor, functional).length;
+  return noteCurrencies(job, debtor).find((c) => c !== functional && linesToBill(job, debtor, c).length === all) ?? functional;
+}
+
+/** A line as it stands: its number and its revenue's version, so that one revised since is another. */
+export const lineAsSeen = (l: ChargeLine) => `${l.line_no}@${sellOf(l)?.version ?? 0}`;
+
+/** The debtor and the currency are the person's (or the first, at opening) and stay when the job is read again after a
+ * conflict, also with nothing left to bill there; a line added or revised since the opening is not ticked for them (the
+ * review, M3). */
 function DebitNoteDialog(p: Props) {
   const enums = useEnums();
   const [invoice] = useState(() => newId('DN'));
   const debtors = debtorsToBill(p.job);
-  const [picked, setPicked] = useState('');
-  const debtor = debtors.includes(picked) ? picked : (debtors[0] ?? '');
-  const currencies = noteCurrencies(p.job, debtor);
-  // one line's currency for all of them, else the functional currency, which bills them together
-  const own = currencies.filter((c) => linesToBill(p.job, debtor, c).length === linesToBill(p.job, debtor, p.job.functional_currency ?? '').length && c !== p.job.functional_currency);
-  const [wanted, setWanted] = useState('');
-  const currency = currencies.includes(wanted) ? wanted : (own[0] ?? p.job.functional_currency ?? '');
+  const [debtor, setDebtor] = useState(debtors[0] ?? '');
+  const [currency, setCurrency] = useState(() => firstCurrency(p.job, debtor));
+  const [seen] = useState<ReadonlySet<string>>(() => new Set((p.job.lines ?? []).map(lineAsSeen)));
+  const [said, setSaid] = useState<Readonly<Record<string, boolean>>>({}); // the lines the person ticked or unticked
   const lines = linesToBill(p.job, debtor, currency);
-  const [left, setLeft] = useState<ReadonlySet<string>>(new Set()); // the lines unticked: every line that may be billed is, unless said
-  const ticked = new Set(lines.map((l) => String(l.line_no)).filter((n) => !left.has(n)));
+  const ticked = new Set(lines.map(lineAsSeen).filter((k) => said[k] ?? seen.has(k)));
   const account = useQuery({
     queryKey: ['fin-credit', p.job.legal_entity_id, debtor],
     queryFn: async ({ signal }) => {
@@ -274,15 +286,17 @@ function DebitNoteDialog(p: Props) {
   });
   return (
     <CommandDialog {...common(p, 'debit')} title={j.actions.debit} description={f.notes.debitNote} path={path(p.job, 'debit-notes')}
-      body={() => (ticked.size === 0 ? f.notes.chooseLines : {
-        invoice_id: invoice, debtor_party_id: debtor, currency, invoice_date: today(), line_nos: lines.map((l) => l.line_no ?? 0).filter((n) => ticked.has(String(n))),
+      body={() => (lines.length === 0 ? f.notes.nothingLeft(debtor, currency) : ticked.size === 0 ? f.notes.chooseLines : {
+        invoice_id: invoice, debtor_party_id: debtor, currency, invoice_date: today(), line_nos: lines.filter((l) => ticked.has(lineAsSeen(l))).map((l) => l.line_no ?? 0),
       })}>
-      <SelectField label={f.notes.cols.debtor} value={debtor} onChange={(v) => { setPicked(v); setWanted(''); setLeft(new Set()); }} options={debtors.map((d) => ({ value: d, label: d }))} />
-      <SelectField label={f.notes.currency} hint={currency === p.job.functional_currency ? f.notes.functionalHint(currency) : f.notes.foreignHint(currency)} value={currency} onChange={(v) => { setWanted(v); setLeft(new Set()); }}
-        options={currencies.map((c) => ({ value: c, label: c }))} />
-      <ChooseLines label={f.notes.linesToBill} lines={lines} keyOf={(l) => String(l.line_no)} chosen={ticked}
-        onChange={(next) => setLeft(new Set(lines.map((l) => String(l.line_no)).filter((n) => !next.has(n))))}
-        text={(l) => <><span>{j.lineOf(l.line_no ?? 0, l.charge_code ?? '')}</span>{l.description && <span>{l.description}</span>}<MinorMoney m={sellOf(l)?.amount} /></>} />
+      <SelectField label={f.notes.cols.debtor} value={debtor} onChange={(v) => { setDebtor(v); setCurrency(firstCurrency(p.job, v)); setSaid({}); }} options={withValue(debtors.map((d) => ({ value: d, label: d })), debtor)} />
+      <SelectField label={f.notes.currency} hint={currency === p.job.functional_currency ? f.notes.functionalHint(currency) : f.notes.foreignHint(currency)} value={currency} onChange={(v) => { setCurrency(v); setSaid({}); }}
+        options={withValue(noteCurrencies(p.job, debtor).map((c) => ({ value: c, label: c })), currency)} />
+      {lines.length === 0 ? <p role="alert" className="text-amber-900">{f.notes.nothingLeft(debtor, currency)}</p> : (
+        <ChooseLines label={f.notes.linesToBill} lines={lines} keyOf={lineAsSeen} chosen={ticked}
+          onChange={(next) => setSaid(Object.fromEntries(lines.map((l) => [lineAsSeen(l), next.has(lineAsSeen(l))])))}
+          text={(l) => <><span>{j.lineOf(l.line_no ?? 0, l.charge_code ?? '')}</span>{l.description && <span>{l.description}</span>}<MinorMoney m={sellOf(l)?.amount} />{!seen.has(lineAsSeen(l)) && <span className="text-amber-900">{f.notes.sinceOpened}</span>}</>} />
+      )}
       <p>{f.notes.datedToday(today())}</p>
       <p>{account.isPending ? zhCN.states.loading : account.isError ? f.notes.termsUnread : termsText(account.data, enums.name)}</p>
     </CommandDialog>

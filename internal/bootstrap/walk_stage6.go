@@ -11,6 +11,8 @@ import (
 // Stage6 are the walks of stage 6 through the API alone (验收标准_阶段6_跟踪与里程碑.md 六), each in a tenant of its own;
 // the trial environment runs them (cargo-api -walk-stage6). Since V2.143: the milestones of both templates, as EVT
 // reads them from the other contexts' facts and from the evidence an operator records.
+// No cargo-worker may serve their tenants: they assert what their own refreshes open and resolve, which a worker does first
+// (V2.190). So for Stage7, whose hand-over is refused while nobody screened the order's parties.
 var Stage6 = []Stage4Walk{
 	{"air-milestones", (*Walk).airMilestones},
 	{"sea-milestones", (*Walk).seaMilestones},

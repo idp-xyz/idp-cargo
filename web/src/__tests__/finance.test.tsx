@@ -4,11 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { commandSpec, configureApi } from '../api/http';
 import { zhCN } from '../i18n/zh-CN';
-import { JobPage, jobsCSVCells, jobsCSVHeader, jobsParams, lineSteps } from '../pages/finance/jobs';
-import { debtorsToBill, lineBody, linesToBill, noteCurrencies, sideOf, termsText } from '../pages/finance/job-commands';
+import { JobPage, jobsCSVCells, jobsCSVHeader, jobsParams, lineSteps, linesOfBasis } from '../pages/finance/jobs';
+import { debtorsToBill, firstCurrency, lineAsSeen, lineBody, linesToBill, noteCurrencies, sideOf, termsText } from '../pages/finance/job-commands';
 import { dueText, reversible } from '../pages/finance/notes';
-import { monthStart, receivablesCSVCells, receivablesCSVHeader, receivablesParams, statementCSV } from '../pages/finance/receivables';
-import { covered, fapiaoCSVCells, fapiaoCSVHeader, fapiaoParams, platformEvidence } from '../pages/finance/fapiao';
+import { monthStart, receivablesCSVCells, receivablesCSVHeader, receivablesParams, statementCSV, statementDays } from '../pages/finance/receivables';
+import { RequestFapiaoDialog, covered, fapiaoCSVCells, fapiaoCSVHeader, fapiaoParams, notesToAsk, platformEvidence } from '../pages/finance/fapiao';
 import { BillingProfilePanel, profileBody } from '../pages/finance/billing-profile';
 import { amountOf, billable, csvAmount, fxText, maskedAccount, percent, rateText, referenceProblem, type ChargeLine, type FreightJob } from '../pages/finance/shared';
 
@@ -32,6 +32,12 @@ describe('amounts by their currency’s decimals (12)', () => {
     expect(amountOf('1,234.5', 'CNY', digits)).toEqual(money('CNY', 123_450));
     expect(amountOf('1.234', 'CNY', digits)).toBe(zhCN.finance.amountWrong('CNY', 2));
     expect(amountOf('1.234', 'KWD', digits)).toEqual(money('KWD', 1234));
+  });
+  it('take a comma between thousands only, never as a decimal point (the review, M4)', () => {
+    for (const typed of ['12,50', '1,5', '2,0', '1234,567', ',500', '1,2345']) expect(amountOf(typed, 'CNY', digits)).toBe(zhCN.finance.amountWrong('CNY', 2));
+    expect(amountOf('1,234,567.89', 'CNY', digits)).toEqual(money('CNY', 123_456_789));
+    expect(amountOf('12,345', 'JPY', digits)).toEqual(money('JPY', 12_345));
+    expect(amountOf('-1,000', 'CNY', digits, true)).toEqual(money('CNY', -100_000));
   });
   it('are never guessed for a currency whose decimals are unknown, nor below zero but on a discount', () => {
     expect(amountOf('1', 'XXX', digits)).toBe(zhCN.lists.currencyUnknown('XXX'));
@@ -112,6 +118,15 @@ const job: FreightJob = {
   ],
 };
 
+describe('a quote applied to a job (6)', () => {
+  it('adds the lines of its own number: the receipt’s version numbers the quotes, not the lines (the review, M2)', () => {
+    const priced: FreightJob = { lines: [{ line_no: 1, basis_no: 1 }, { line_no: 2, basis_no: 1 }, { line_no: 3 }, { line_no: 4, basis_no: 2 }] };
+    expect(linesOfBasis(priced, 1)).toBe(2);
+    expect(linesOfBasis(priced, 2)).toBe(1);
+    expect(zhCN.finance.jobs.linesAdded(linesOfBasis(undefined, 1))).not.toMatch(/\d/); // not read again yet: no number
+  });
+});
+
 describe('a debit note’s lines (7)', () => {
   const nos = (lines: ChargeLine[]) => lines.map((l) => l.line_no);
   it('are one debtor’s, not billed yet, not zero', () => {
@@ -124,6 +139,12 @@ describe('a debit note’s lines (7)', () => {
     expect(nos(linesToBill(job, 'P-A', 'CNY'))).toEqual([1, 2, 7]);
     expect(nos(linesToBill(job, 'P-A', 'USD'))).toEqual([2]);
     expect(nos(linesToBill(job, 'P-B', 'CNY'))).toEqual([3]);
+  });
+  it('start in their one currency, else in the functional one; a line revised is another line', () => {
+    expect(firstCurrency(job, 'P-A')).toBe('CNY');
+    expect(firstCurrency(job, 'P-B')).toBe('USD');
+    expect((job.lines ?? []).map(lineAsSeen).slice(0, 2)).toEqual(['1@1', '2@1']);
+    expect(lineAsSeen(job.lines![6]!)).toBe('7@2');
   });
   it('say where the due date comes from', () => {
     expect(termsText({ terms: [{ version: 1, payment_basis: 'INVOICE_DATE', payment_days: 7 }, { version: 2, payment_basis: 'MONTH_END', payment_days: 30 }] }, name)).toBe(zhCN.finance.notes.termsAre('fin.terms.basis=MONTH_END', 30, 2));
@@ -140,6 +161,12 @@ describe('a debit note’s lines (7)', () => {
 describe('fapiao and billing profiles (9)', () => {
   it('a note is covered by a live record, not by one failed or reversed', () => {
     expect([...covered([{ notes: [{ invoice_id: 'A' }, { invoice_id: 'B', released: true }] }, { notes: [{ invoice_id: 'C', released: false }] }])]).toEqual(['A', 'C']);
+  });
+  it('the note a request was opened on is offered though the list no longer reaches it (the review, M1)', () => {
+    const listed = [{ invoice_id: 'DN-9' }, { invoice_id: 'DN-8' }];
+    expect(notesToAsk(listed, { invoice_id: 'DN-1' }).map((r) => r.invoice_id)).toEqual(['DN-1', 'DN-9', 'DN-8']);
+    expect(notesToAsk(listed, { invoice_id: 'DN-8' })).toBe(listed);
+    expect(notesToAsk(listed)).toBe(listed);
   });
   it('the platform’s answer: twenty digits, a date and a reference', () => {
     const e = { number: ' 26312000000012345678 ', date: '2026-12-24', evidence: 'EF-2026/001' };
@@ -174,6 +201,12 @@ describe('a statement (10)', () => {
     expect(monthStart('2026-12-24', 2)).toBe('2026-10-01');
     expect(monthStart('2026-01-31', 2)).toBe('2025-11-01');
   });
+  it('spans at most 366 days, as FIN states one (the review, L6)', () => {
+    expect(statementDays('2026-01-01', '2026-01-01')).toBe(true);
+    expect(statementDays('2025-12-24', '2026-12-25')).toBe(true); // 366
+    expect(statementDays('2025-12-24', '2026-12-26')).toBe(false);
+    expect(statementDays('2026-02-02', '2026-02-01')).toBe(false);
+  });
   it('exports FIN’s figures as they are, each row as wide as the header', () => {
     const { header, rows } = statementCSV({ from: '2026-10-01', to: '2026-12-24', currencies: [{
       currency: 'JPY', opening: money('JPY', 10), closing: money('JPY', 60),
@@ -198,19 +231,28 @@ describe('the commands’ revisions', () => {
   });
 });
 
-describe('what shows by permission (9, 11)', () => {
+describe('the dialogs of a job’s page, and what shows by permission (6, 7, 9, 11)', () => {
   let asked: string[];
   let permissions: string[];
+  let shown: FreightJob; // the job as FIN answers it now
+  let sent: Record<string, unknown>[];
+  let answer: () => Response;
+  let revision: number;
   let client: QueryClient;
   beforeEach(() => {
     asked = [];
     permissions = ['fin:Read'];
+    shown = job;
+    sent = [];
+    revision = 1;
+    answer = () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
     const profile = { party_id: 'P', versions: [{ version: 1, buyer_kind: 'CN_ENTERPRISE', title: 'T', bank_name: '工商银行', bank_account: '6222 0000 1234', evidence_ref: 'KP-1' }] };
-    vi.stubGlobal('fetch', (url: string) => {
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       asked.push(url);
+      if (init?.method === 'POST') { sent.push(JSON.parse(String(init.body)) as Record<string, unknown>); return Promise.resolve(answer()); }
       const body = url.includes('/v1/me') ? { permissions, named_actions: [] } : url.includes('/billing-profiles/') ? profile
-        : url.includes('/profit') ? { revenue: money('CNY', 0) } : url.includes('/v1/fin/jobs/') ? { ...job, state: 'OPEN' } : { items: [] };
-      return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json', ETag: '"1"' } }));
+        : url.includes('/profit') ? { revenue: money('CNY', 0) } : url.includes('/v1/fin/jobs/') ? { ...shown, state: 'OPEN' } : { items: [] };
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json', ETag: `"${revision}"` } }));
     });
     configureApi({ session: () => ({ token: 't', login: 'L' }), onUnauthorized: () => {} });
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -244,5 +286,56 @@ describe('what shows by permission (9, 11)', () => {
     await waitFor(() => expect(screen.getByText('6222 0000 1234')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: zhCN.finance.billing.change }));
     expect(screen.getByLabelText(zhCN.finance.billing.account, { exact: false })).toHaveProperty('value', '6222 0000 1234');
+  });
+  const box = (name: string) => screen.getByRole('checkbox', { name: new RegExp(name) });
+  const submit = () => fireEvent.click(screen.getByRole('button', { name: zhCN.command.submit }));
+  const conflict = () => new Response(JSON.stringify({ status: 412, code: 'VERSION_CONFLICT' }), { status: 412, headers: { 'Content-Type': 'application/problem+json' } });
+  const billing = async (lines: ChargeLine[]) => {
+    permissions = ['fin:Read', 'fin:ReadProfit', 'fin:IssueDebitNote'];
+    shown = { ...job, legal_entity_id: 'LE', lines };
+    show(<JobPage />);
+    fireEvent.click(await screen.findByRole('button', { name: zhCN.finance.jobs.actions.debit }));
+  };
+  /** Somebody else changed the job: the note is refused, and the job read again. */
+  const meanwhile = async (lines: ChargeLine[]) => {
+    answer = conflict;
+    submit();
+    shown = { ...shown, lines };
+    revision++;
+    fireEvent.click(await screen.findByRole('button', { name: zhCN.command.reload }));
+    await screen.findByText(zhCN.command.reloaded);
+  };
+  const lineA = { line_no: 1, charge_code: 'AIR', sell: [sell('P-A', 'CNY', 100)] };
+  const lineB = { line_no: 2, charge_code: 'DOC', sell: [sell('P-A', 'CNY', 200)] };
+  const lineOther = { line_no: 3, charge_code: 'THC', sell: [sell('P-B', 'CNY', 300)] };
+
+  it('a debit note never turns to another debtor when the job is read again (the review, M3)', async () => {
+    await billing([lineA, lineOther]);
+    const billed = { ...lineA, sell: [sell('P-A', 'CNY', 100, 'INVOICED', { invoice_id: 'DN-0', invoice_line_no: 1 })] };
+    await meanwhile([billed, lineOther]);
+    await screen.findByText(zhCN.finance.notes.nothingLeft('P-A', 'CNY'));
+    expect(screen.getByLabelText(zhCN.finance.notes.cols.debtor)).toHaveProperty('value', 'P-A');
+    submit();
+    await waitFor(() => expect(screen.getAllByText(zhCN.finance.notes.nothingLeft('P-A', 'CNY')).length).toBeGreaterThan(1));
+    expect(sent).toHaveLength(1); // the refused one alone
+  });
+  it('a line added or revised since the opening is marked and not ticked; the person’s ticks stay (the review, M3)', async () => {
+    await billing([lineA, lineB]);
+    expect(box('AIR')).toHaveProperty('checked', true);
+    fireEvent.click(box('DOC'));
+    await meanwhile([{ ...lineA, sell: [...lineA.sell, { ...sell('P-A', 'CNY', 900), version: 2 }] }, lineB, { line_no: 4, charge_code: 'FUEL', sell: [sell('P-A', 'CNY', 400)] }]);
+    await waitFor(() => expect(screen.getAllByText(zhCN.finance.notes.sinceOpened)).toHaveLength(2));
+    for (const code of ['AIR', 'DOC', 'FUEL']) expect(box(code)).toHaveProperty('checked', false);
+    fireEvent.click(box('AIR'));
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ debtor_party_id: 'P-A', currency: 'CNY', line_nos: [1] });
+  });
+  it('a fapiao is asked for on a note older than the list reaches (the review, M1)', async () => {
+    show(<RequestFapiaoDialog entity="LE" debtor="P-A" note={{ invoice_id: 'DN-OLD', number: 'DN000007', invoice_date: '2026-01-05', total: money('CNY', 100) }} onClose={() => {}} />);
+    await waitFor(() => expect(box('DN000007')).toHaveProperty('checked', true));
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ legal_entity_id: 'LE', debtor_party_id: 'P-A', invoice_ids: ['DN-OLD'] });
   });
 });

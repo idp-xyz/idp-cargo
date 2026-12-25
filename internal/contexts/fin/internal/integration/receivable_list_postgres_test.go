@@ -15,10 +15,9 @@ import (
 	"go.idp.xyz/idp-cargo/internal/contexts/fin/api"
 )
 
-// V2.190 (验收标准_阶段11_界面.md 二十一 1): the tenant's jobs, debit and credit notes and fapiao records, the latest
-// first, a page at a time. JOB-A is billed to party-a (DN-1, its document fee credited by CN-1 and billed again by DN-3,
-// which CN-2 cancels) and to agent-ny (DN-2, settled); a receipt settles DN-1 in part, another allocation is reversed.
-func TestTheReceivableListsOnPostgres(t *testing.T) {
+// receivables lays the ground of the lists' test in a tenant of its own, under the same ids in each.
+func receivables(t *testing.T) *billing {
+	t.Helper()
 	ctx := context.Background()
 	b := billedTwice(t)
 	must := func(r api.Receipt, err error) int64 {
@@ -37,6 +36,23 @@ func TestTheReceivableListsOnPostgres(t *testing.T) {
 	b.received(t, b.receipt("R-2", "agent-ny", 6, usd(20_000), usd(0), "BANK", "R2"))
 	must(b.module.AllocateDebtorReceipt(ctx, b.allocation("alloc-3", "R-2", 1, 6, to("DN-2", usd(20_000)))))
 	must(b.module.OpenFreightJob(ctx, api.OpenFreightJob{CommandID: "open-b", TenantID: b.tenant, ActorID: "fin-1", JobID: "JOB-B", ShipmentID: "SH-B", OccurredAt: b.hours(3)}))
+	return b
+}
+
+// V2.190 (验收标准_阶段11_界面.md 二十一 1): the tenant's jobs, debit and credit notes and fapiao records, the latest
+// first, a page at a time. JOB-A is billed to party-a (DN-1, its document fee credited by CN-1 and billed again by DN-3,
+// which CN-2 cancels) and to agent-ny (DN-2, settled); a receipt settles DN-1 in part, another allocation is reversed.
+func TestTheReceivableListsOnPostgres(t *testing.T) {
+	ctx := context.Background()
+	other := receivables(t) // another tenant under the same ids: none of its lines, notes or records is counted in b's (the review, L10)
+	b := receivables(t)
+	must := func(r api.Receipt, err error) int64 {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.NewRevision
+	}
 
 	jobs := func(q api.ListFreightJobSummaries) (string, api.FreightJobList) {
 		t.Helper()
@@ -55,8 +71,10 @@ func TestTheReceivableListsOnPostgres(t *testing.T) {
 	if got, page := jobs(api.ListFreightJobSummaries{}); got != "JOB-B:0 JOB-A:1" || page.Next != "" {
 		t.Fatalf("the jobs: %s, next %q", got, page.Next)
 	}
-	b.issued(t, b.debit("DN-3", "JOB-A", 8, "party-a", "CNY", 2))
-	b.job = must(b.module.IssueCreditNote(ctx, b.credit("CN-2", "DN-3", 9, 1)))
+	for _, x := range []*billing{other, b} {
+		x.issued(t, x.debit("DN-3", "JOB-A", 8, "party-a", "CNY", 2))
+		x.job = must(x.module.IssueCreditNote(ctx, x.credit("CN-2", "DN-3", 9, 1)))
+	}
 	for name, c := range map[string]struct {
 		q    api.ListFreightJobSummaries
 		want string
@@ -157,6 +175,7 @@ func TestTheReceivableListsOnPostgres(t *testing.T) {
 	}
 
 	// the fapiao: one that failed, asked for again
+	must(other.module.RequestFapiao(ctx, other.fapiao("FP-1", "party-a", api.FapiaoOrdinary, 10, "DN-1")))
 	must(b.module.RequestFapiao(ctx, b.fapiao("FP-1", "party-a", api.FapiaoOrdinary, 10, "DN-1")))
 	must(b.module.RecordFapiaoFailed(ctx, api.RecordFapiaoFailed{CommandID: "fail-FP-1", TenantID: b.tenant, ActorID: "bill-2", FapiaoID: "FP-1", ExpectedRevision: 1,
 		Reason: "the platform was closed", OccurredAt: b.hours(11)}))
@@ -207,8 +226,11 @@ func TestTheReceivableListsOnPostgres(t *testing.T) {
 	if _, err := b.module.ListFapiaoSummaries(ctx, api.ListFapiaoSummaries{}); !errors.Is(err, api.ErrUnauthenticated) {
 		t.Errorf("no tenant: %v", err)
 	}
-	if other, err := b.module.ListDebtorInvoiceSummaries(ctx, api.ListDebtorInvoiceSummaries{TenantID: b.tenant + "-other"}); err != nil || other.Items == nil || len(other.Items) != 0 {
-		t.Errorf("another tenant: %v %+v", err, other)
+	if page, err := b.module.ListFapiaoSummaries(ctx, api.ListFapiaoSummaries{TenantID: other.tenant}); err != nil || len(page.Items) != 1 || page.Items[0].State != "REQUESTED" {
+		t.Errorf("the other tenant's fapiao: %v %+v", err, page)
+	}
+	if page, err := b.module.ListDebtorInvoiceSummaries(ctx, api.ListDebtorInvoiceSummaries{TenantID: b.tenant + "-none"}); err != nil || page.Items == nil || len(page.Items) != 0 {
+		t.Errorf("a tenant without notes: %v %+v", err, page)
 	}
 }
 

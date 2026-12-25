@@ -78,9 +78,9 @@ export async function forwarder(g: Ground) {
   }
 }
 
-/** A house: its quote accepted (air freight, sell in CNY), its order, and its shipment planned and confirmed. */
-export async function house(g: Ground, id: string, customer: string, packs: number, weight: number, until: number, sell = 900_000) {
-  await g.post('ops', '/v1/quotes', '', { quote_id: `Q-${id}`, legal_entity_id: 'LE', customer_party_id: customer, currency: 'CNY', lines: [{ charge_code: 'AIR_FREIGHT', sell: cny(sell), cost: cny(0) }], valid_from: hours(0), valid_until: hours(336), occurred_at: hours(1) });
+/** A house: its quote accepted (air freight, sell in CNY, and what else it charges), its order, and its shipment planned and confirmed. */
+export async function house(g: Ground, id: string, customer: string, packs: number, weight: number, until: number, sell = 900_000, also: ReadonlyArray<readonly [code: string, sell: number]> = []) {
+  await g.post('ops', '/v1/quotes', '', { quote_id: `Q-${id}`, legal_entity_id: 'LE', customer_party_id: customer, currency: 'CNY', lines: [['AIR_FREIGHT', sell] as const, ...also].map(([charge_code, amount]) => ({ charge_code, sell: cny(amount), cost: cny(0) })), valid_from: hours(0), valid_until: hours(336), occurred_at: hours(1) });
   await g.post('ops', `/v1/quotes/Q-${id}/accept`, '"1"', { evidence_kind: 'EMAIL', evidence_ref: 'mail', occurred_at: hours(1) });
   await g.post('ops', '/v1/orders', '', { order_id: `O-${id}`, quote_id: `Q-${id}`, customer_party_id: customer, transport: { mode: 'AIR' }, lines: [{ description: 'Cartons of electronics', packs, package_type: 'CT', gross_weight: kg(weight) }], occurred_at: hours(1) });
   await g.post('ops', `/v1/orders/O-${id}/obligations`, '"1"', { line_no: 1, obligation_id: `OB-${id}`, packs, gross_weight: kg(weight), occurred_at: hours(1) });

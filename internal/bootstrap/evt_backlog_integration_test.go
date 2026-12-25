@@ -16,11 +16,21 @@ import (
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 )
 
-// countedRefreshes counts the refreshes of consolidations that reach EVT, and fails as many as asked.
+// countedRefreshes counts the refreshes of consolidations that reach EVT, and fails as many as asked; after a failure
+// the next view of a house fails too, once: the refresh that asks for it goes on without the cut-offs.
 type countedRefreshes struct {
 	ExceptionCasesEVT
-	of   map[string]int
-	fail int
+	of    map[string]int
+	fail  int
+	blind int
+}
+
+func (c *countedRefreshes) GetShipmentMilestones(ctx context.Context, q evtapi.GetShipmentMilestones) (evtapi.MilestoneView, error) {
+	if c.blind > 0 {
+		c.blind--
+		return evtapi.MilestoneView{}, errors.New("test: the house could not be read")
+	}
+	return c.ExceptionCasesEVT.GetShipmentMilestones(ctx, q)
 }
 
 func (c *countedRefreshes) ReconcileCases(ctx context.Context, r evtapi.ReconcileCases) (evtapi.Reconciled, error) {
@@ -28,6 +38,7 @@ func (c *countedRefreshes) ReconcileCases(ctx context.Context, r evtapi.Reconcil
 		c.of[r.ScopeID]++
 		if c.fail > 0 {
 			c.fail--
+			c.blind = 1
 			return evtapi.Reconciled{}, errors.New("test: the database is away")
 		}
 	}
@@ -46,8 +57,8 @@ func (u unseen) Waiting(ctx context.Context, tenant string) ([]string, error) {
 }
 
 // V2.190 (验收标准_阶段11_界面.md 二十一 4): with a backlog a consolidation is refreshed once for all of its events that
-// waited; an event committed after the refresh began is refreshed, and a refresh that failed covers nothing. Every event
-// is recorded, and the case the events call for is open.
+// waited; an event committed after the refresh began is refreshed, and a refresh that failed, or that left the cut-offs
+// unjudged (the review, L9), covers nothing. Every event is recorded, and the case the events call for is open.
 func TestABacklogRefreshesAConsolidationOnce(t *testing.T) {
 	ctx := context.Background()
 	p := openPlatform(t)
@@ -100,8 +111,9 @@ func TestABacklogRefreshesAConsolidationOnce(t *testing.T) {
 			t.Errorf("event %s %s is not recorded: %v", e.Source, e.Type, err)
 		}
 	}
-	// the refresh that failed, the one that covers what waited, and the last event's own
-	if got := counted.of["C-A1"]; got != 3 || bearing < 20 {
+	// the refresh that failed, the one that could not judge the cut-offs, the one that covers what waited, and the last
+	// event's own
+	if got := counted.of["C-A1"]; got != 4 || counted.blind != 0 || bearing < 20 {
 		t.Errorf("C-A1 was refreshed %d times for %d events that name subjects", got, bearing)
 	}
 	cases, err := worker.evt.ListExceptionCases(ctx, evtapi.ListExceptionCases{TenantID: tenant, ConsolidationID: "C-A1", All: true})

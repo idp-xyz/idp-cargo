@@ -226,9 +226,11 @@ export function lastDay(until?: string | null): string | undefined {
   return Number.isNaN(t) ? until : new Date(t - 1).toISOString();
 }
 
-/** An amount typed as a decimal (at most `digits` decimals) in minor units; null when it is not one. */
+/** An amount typed as a decimal (at most `digits` decimals) in minor units; null when it is not one. Commas are taken
+ * between thousands only: "12,50" is no amount, never 1250 (V2.190's review, M4). */
 export function minorOf(text: string, digits: number): number | null {
-  return scaled(text.replace(/,/g, ''), digits);
+  const t = text.trim();
+  return !t.includes(',') || /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t) ? scaled(t.replace(/,/g, ''), digits) : null;
 }
 
 /** Minor units as the decimal text of the major unit. */

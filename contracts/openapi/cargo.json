@@ -7506,6 +7506,9 @@
             },
             "type": "array"
           },
+          "no_cut_offs": {
+            "type": "boolean"
+          },
           "no_time_checks": {
             "type": "boolean"
           },

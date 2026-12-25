@@ -392,6 +392,11 @@ func TestFreightJobsAndCreditOnPostgres(t *testing.T) {
 	if _, err = f.module.OpenFreightJob(ctx, second); !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "FIN_NOT_OPENABLE") {
 		t.Fatalf("a second job of the shipment and legal entity: %v", err)
 	}
+	taken := open
+	taken.CommandID, taken.ShipmentID = "open-b", "SH-B"
+	if _, err = f.module.OpenFreightJob(ctx, taken); !errors.Is(err, api.ErrConflict) || !strings.Contains(err.Error(), "FIN_JOB_EXISTS") { // V2.190's review, L4
+		t.Fatalf("another shipment's job under an id in use: %v", err)
+	}
 	apply := func(command, job string, revision int64) (api.Receipt, error) {
 		return f.module.ApplyPricingBasis(ctx, api.ApplyPricingBasis{CommandID: command, TenantID: f.tenant, ActorID: "fin-1", JobID: job, ExpectedRevision: revision,
 			QuoteID: "Q-1", OrderID: "O-A", OccurredAt: f.hours(2)})

@@ -181,10 +181,17 @@ function Job({ id }: { id: string }) {
   );
 }
 
+/** How many lines the job has of the quote or estimate applied as its no-th. */
+export function linesOfBasis(job: FreightJob | undefined, no: number): number {
+  return (job?.lines ?? []).filter((l) => l.basis_no === no).length;
+}
+
 /** What a command came to, in words: the note's number with its page, the lines a pricing added, or what was done. */
 function doneNotice(what: string, r: FinReceipt, job: FreightJob): ReactNode {
   if (what === 'debit') return <IssuedNote number={r.number} job={job} />;
-  if (what === 'rate' || what === 'basis') return j.linesAdded(r.version ?? 0);
+  if (what === 'rate') return j.linesAdded(r.version ?? 0);
+  // a quote's receipt numbers the quotes applied, not the lines (the review, M2): counted once the job is read again
+  if (what === 'basis') return j.linesAdded(linesOfBasis(job, r.version ?? 0));
   return j.done[what as keyof typeof j.done] ?? zhCN.command.done;
 }
 

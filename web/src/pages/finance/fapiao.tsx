@@ -94,8 +94,14 @@ export function covered(records: FapiaoRecord[]): Set<string> {
   return new Set(records.flatMap((r) => (r.notes ?? []).filter((c) => !c.released).map((c) => c.invoice_id ?? '')));
 }
 
+/** The notes to choose from: the list's latest, and before them the one the dialog was opened on when it is older (the
+ * review, M1). */
+export function notesToAsk(listed: NoteRow[], note?: NoteRow): NoteRow[] {
+  return !note || listed.some((r) => r.invoice_id === note.invoice_id) ? listed : [note, ...listed];
+}
+
 /** Asks for a fapiao on a debtor's debit notes: from the list, or on one note from its page. */
-export function RequestFapiaoDialog({ entity: firstEntity, debtor: firstDebtor, note, onClose }: { entity: string; debtor: string; note?: string; onClose: () => void }) {
+export function RequestFapiaoDialog({ entity: firstEntity, debtor: firstDebtor, note, onClose }: { entity: string; debtor: string; note?: NoteRow; onClose: () => void }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const enums = useEnums();
@@ -104,7 +110,7 @@ export function RequestFapiaoDialog({ entity: firstEntity, debtor: firstDebtor, 
   const [entity, setEntity] = useState(firstEntity);
   const [debtor, setDebtor] = useState(firstDebtor);
   const [type, setType] = useState('ORDINARY');
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set(note ? [note] : []));
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set(note?.invoice_id ? [note.invoice_id] : []));
   const notes = useQuery({
     queryKey: ['fin-notes', 'issued', entity, debtor],
     queryFn: async ({ signal }) => (await getJSON<NoteList>(`/v1/fin/debtor-invoice-summaries?legal_entity_id=${enc(entity)}&debtor_party_id=${enc(debtor)}&kind=DEBIT_NOTE&state=ISSUED&limit=200`, signal)).data,
@@ -112,12 +118,12 @@ export function RequestFapiaoDialog({ entity: firstEntity, debtor: firstDebtor, 
   });
   const records = useQuery(debtorFapiaoQuery(entity, debtor));
   const live = covered(records.data ?? []);
-  const rows = notes.data?.items ?? [];
+  const rows = notesToAsk(notes.data?.items ?? [], entity === firstEntity && debtor === firstDebtor ? note : undefined);
   const read = !entity || !debtor || (notes.isSuccess && records.isSuccess);
   const picked = rows.map((r) => r.invoice_id ?? '').filter((i) => chosen.has(i) && !live.has(i));
   const failed = notes.isError ? notes : records.isError ? records : null;
   return (
-    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={p.request} description={p.requestNote} path="/v1/fin/fapiao"
+    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={p.request} description={p.requestNote} path="/v1/fin/fapiao" subject={note?.invoice_id}
       body={() => {
         const m = missing([[zhCN.lists.legalEntity, entity], [p.cols.debtor, debtor]]);
         if (m) return m;
@@ -135,7 +141,7 @@ export function RequestFapiaoDialog({ entity: firstEntity, debtor: firstDebtor, 
           <>
             <ChooseLines<NoteRow> label={p.notes} lines={rows} keyOf={(r) => r.invoice_id ?? ''} chosen={chosen} onChange={setChosen}
               text={(r) => <><span>{r.number}</span><span>{r.invoice_date}</span><MinorMoney m={r.total} /></>} why={(r) => (live.has(r.invoice_id ?? '') ? p.coveredAlready : null)} />
-            {notes.data?.next && <p className="text-[13px] text-idpxyz-textMuted">{p.latestOnly(rows.length)}</p>}
+            {notes.data?.next && <p className="text-[13px] text-idpxyz-textMuted">{p.latestOnly(notes.data.items?.length ?? 0)}</p>}
           </>
         )) : <LoadingState title={zhCN.states.loading} />)}
     </CommandDialog>

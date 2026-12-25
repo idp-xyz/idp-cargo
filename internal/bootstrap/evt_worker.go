@@ -356,18 +356,21 @@ func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects 
 		if !noted {
 			waiting, noted = w.waitingNow(ctx, tenant), true
 		}
+		whole := true // the refresh judged all it judges: with a house unread the cut-offs wait for the next event (V2.190's review, L9)
 		switch {
 		case st.cancelled:
 			err = w.cases.CloseCancelled(ctx, tenant, WorkerActor, s, at)
 		case st.scope.Kind == evtapi.SubjectConsolidation:
-			_, err = w.cases.RefreshConsolidation(ctx, RefreshConsolidationCases{TenantID: tenant, ActorID: WorkerActor, ConsolidationID: st.scope.ID, OccurredAt: at})
+			var done evtapi.Reconciled
+			done, err = w.cases.RefreshConsolidation(ctx, RefreshConsolidationCases{TenantID: tenant, ActorID: WorkerActor, ConsolidationID: st.scope.ID, OccurredAt: at})
+			whole = !done.NoCutOffs
 		default:
 			_, err = w.cases.RefreshShipment(ctx, RefreshShipmentCases{TenantID: tenant, ActorID: WorkerActor, ShipmentID: st.scope.ID, OccurredAt: at})
 		}
 		if err != nil {
 			failed = cmp.Or(failed, fmt.Errorf("refresh of %s %s: %w", strings.ToLower(st.scope.Kind), st.scope.ID, err))
 		}
-		if err == nil && !st.cancelled {
+		if err == nil && whole && !st.cancelled {
 			w.covered.cover(tenant, st.scope, waiting)
 		}
 		scopes[st.scope] = refreshed{st, at, err == nil}

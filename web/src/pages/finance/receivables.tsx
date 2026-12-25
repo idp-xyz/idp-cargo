@@ -106,6 +106,12 @@ export function NotesTable({ caption, rows, more, entity, csv, widthsKey }: {
 
 // --- a debtor's statement ---
 
+/** Whether FIN states an account from one day to another: at most 366 days apart. */
+export function statementDays(from: string, to: string): boolean {
+  const days = (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+  return days >= 0 && days <= 366;
+}
+
 /** The first day of the month `months` before a day (YYYY-MM-DD). */
 export function monthStart(day: string, months: number): string {
   const d = new Date(`${day}T00:00:00Z`);
@@ -141,12 +147,13 @@ export function StatementPage() {
   const entity = search.entity && search.entity !== 'ALL' ? search.entity : current;
   const from = search.from || monthStart(today(), 2);
   const to = search.to || today();
+  const fits = statementDays(from, to);
   const [typed, setTyped] = useState({ from, to });
   const set = (patch: Record<string, string>) => void navigate({ to: '/receivables/$id', params: { id }, search: { ...search, entity, from, to, ...patch } as Record<string, unknown>, replace: true });
   const q = useQuery({
     queryKey: ['fin-statement', entity, id, from, to],
     queryFn: ({ signal }) => getJSON<Statement>(`/v1/fin/legal-entities/${enc(entity)}/debtors/${enc(id)}/statement?from=${enc(from)}&to=${enc(to)}`, signal),
-    enabled: !!entity,
+    enabled: !!entity && fits,
   });
   const s = q.data?.data;
   const save = () => { if (!s) return; const { header, rows } = statementCSV(s, enums.name, digits); download(r.fileName(id, from, to), toCSV(header, rows)); };
@@ -158,12 +165,13 @@ export function StatementPage() {
     </FilterForm>
   );
   return (
-    <ListLayout title={r.statementOf(id)} state={entity ? q : { isPending: false, isError: false, error: null, refetch: () => undefined }} filters={filters}
+    <ListLayout title={r.statementOf(id)} state={entity && fits ? q : { isPending: false, isError: false, error: null, refetch: () => undefined }} filters={filters}
       actions={<>
         <Button variant="outline" className="h-9 text-[14px]" onClick={() => void navigate({ to: '/receivables', search: { debtor: id, entity } as Record<string, unknown> })}>{r.toList}</Button>
         <Button variant="outline" className="h-9 text-[14px]" disabled={!s} onClick={save}><Download size={14} aria-hidden /> {zhCN.table.csv}</Button>
       </>}>
       {!entity ? <p role="status">{r.chooseEntity}</p>
+        : !fits ? <p role="alert">{r.tooLong}</p>
         : (s?.currencies ?? []).length === 0 ? <p role="status">{r.nothing}</p>
           : (s?.currencies ?? []).map((c) => <CurrencyPart key={c.currency} c={c} from={s?.from ?? from} to={s?.to ?? to} />)}
     </ListLayout>

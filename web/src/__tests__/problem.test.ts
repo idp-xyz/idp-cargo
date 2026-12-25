@@ -18,6 +18,13 @@ describe('problems', () => {
     expect(refused()).toBe(zhCN.errors.FIN_NOT_FAPIAOABLE);
   });
 
+  it('names the rate that is missing, from the detail of FIN_RATE_MISSING (V2.190’s review, L5)', () => {
+    const refused = (detail?: string) => messageOf({ status: 422, code: 'FIN_RATE_MISSING', detail }).text;
+    expect(refused('fin: FIN_RATE_MISSING: no exchange rate: INVOICE USD to CNY at 2026-12-24')).toBe('没有生效的开单汇率能把 USD 折成 CNY：先由财务登记这一种汇率');
+    expect(refused('fin: FIN_RATE_MISSING: no exchange rate')).toBe(zhCN.errors.FIN_RATE_MISSING);
+    expect(refused()).toBe(zhCN.errors.FIN_RATE_MISSING);
+  });
+
   it('keep the code, the detail and the correlation id of the answer', async () => {
     const res = new Response(JSON.stringify({ code: 'NOT_FOUND', status: 404, detail: 'no shipment S-1', correlation_id: 'c-1' }), { status: 404 });
     expect(await problemOf(res)).toEqual({ status: 404, code: 'NOT_FOUND', title: undefined, detail: 'no shipment S-1', correlationId: 'c-1' });

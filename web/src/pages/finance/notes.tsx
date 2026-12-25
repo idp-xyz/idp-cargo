@@ -148,7 +148,7 @@ export function NotePage() {
         ]}
         tabs={[{ id: 'overview', label: zhCN.docs.tabs.overview, content }]} />
       {dialog === 'credit' && job.data && <CreditNoteDialog note={x} job={job.data.data} revision={job.data.etag} onReload={() => void job.refetch()} onClose={() => setDialog(null)} onDone={(r) => { setNotice(r.number ?? ''); setDialog(null); refreshFinance(qc); }} />}
-      {dialog === 'fapiao' && <RequestFapiaoDialog entity={x.legal_entity_id ?? ''} debtor={x.debtor_party_id ?? ''} note={x.invoice_id} onClose={() => setDialog(null)} />}
+      {dialog === 'fapiao' && <RequestFapiaoDialog entity={x.legal_entity_id ?? ''} debtor={x.debtor_party_id ?? ''} note={x} onClose={() => setDialog(null)} />}
     </>
   );
 }
