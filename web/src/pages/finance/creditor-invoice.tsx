@@ -244,13 +244,15 @@ function MatchDialog({ x, common }: { x: Invoice; common: Common }) {
   const digits = useCurrencyDigits();
   const currency = x.currency ?? '';
   const q = useQuery(accrualsQuery(x.legal_entity_id ?? '', x.creditor_party_id ?? ''));
-  const [chosen, setChosen] = useState<Readonly<Record<string, MatchForm>>>({});
+  const [picked, setPicked] = useState<Readonly<Record<string, MatchForm>>>({});
   const lines: Line[] = (x.lines ?? []).map((l, k) => ({ ...l, no: k + 1 }));
   const all = q.data ?? [];
   const fits = all.filter((a) => matchable(a, currency));
   const others = all.filter((a) => !matchable(a, currency));
+  // an accrual matched by somebody else since the opening is no longer offered, and counts no more
+  const chosen = Object.fromEntries(fits.map(accrualKey).filter((k) => picked[k]).map((k) => [k, picked[k]!]));
   const d = digits(currency);
-  const set = (key: string, m: MatchForm | null) => setChosen((was) => { const next = { ...was }; if (m) next[key] = m; else delete next[key]; return next; });
+  const set = (key: string, m: MatchForm | null) => setPicked((was) => { const next = { ...was }; if (m) next[key] = m; else delete next[key]; return next; });
   /** What a newly ticked accrual starts with: the rest of the line; it closes the accrual when that takes all of it. */
   const start = (line: Line, a: OpenAccrual): MatchForm => {
     const left = Math.max(0, leftOfLine(line, chosen, currency, digits) ?? 0);

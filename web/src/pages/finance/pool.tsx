@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
@@ -10,7 +10,7 @@ import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
-import { DateTime, Unset } from '../../components/Values';
+import { DateTime } from '../../components/Values';
 import { MinorMoney } from '../../components/Lists';
 import { refreshFinance } from './jobs';
 import { InvoiceLink, NoRight } from './payables';
@@ -60,6 +60,9 @@ export function PoolPage() {
   return <PoolDetail id={id} />;
 }
 
+/** What was just done, told on the tab it leads to: the shell mounts a page anew at every address. */
+let carried: { id: string; text: string } | null = null;
+
 function PoolDetail({ id }: { id: string }) {
   const search = useSearch({ strict: false }) as { tab?: string; preview?: string | number };
   const navigate = useNavigate();
@@ -69,7 +72,8 @@ function PoolDetail({ id }: { id: string }) {
   const qc = useQueryClient();
   const q = useQuery(poolQuery(id));
   const [dialog, setDialog] = useState<PoolDialog>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(() => (carried?.id === id ? carried.text : null));
+  useEffect(() => { carried = null; }, []);
   const entity = q.data?.data.legal_entity_id ?? '';
   const settings = useQuery({
     queryKey: ['fin-settings', entity], enabled: !!entity && allowed('fin:ApportionConsolCostInOneStep'), staleTime: 60_000,
@@ -92,7 +96,6 @@ function PoolDetail({ id }: { id: string }) {
   const told = notice && <p role="status" className="mb-4 rounded border border-idpxyz-border px-3 py-2">{notice}</p>;
   const costs = () => (
     <>
-      {told}
       <PendingItems id={id} revision={x.revision ?? 0} mode={x.mode} />
       {requests.length > 0 && (
         <Section title={o.releaseRequests}>
@@ -127,8 +130,7 @@ function PoolDetail({ id }: { id: string }) {
   const shown = Number(search.preview) || 0;
   const divided = () => (
     <>
-      {told}
-      <Section title={o.current} actions={apportion}>
+      <Section title={o.current}>
         <CurrentShares pool={x} />
       </Section>
       <Section title={o.previews}>
@@ -147,7 +149,7 @@ function PoolDetail({ id }: { id: string }) {
     { id: 'shares', label: o.tabs.shares, content: divided },
     { id: 'profit', label: o.tabs.profit, content: () => <ConsolProfitPanel consolidation={x.consolidation_id ?? ''} /> },
     { id: 'history', label: f.jobs.tabs.history, content: () => <History pool={x} /> },
-  ];
+  ].map((t) => ({ ...t, content: () => <>{told}{t.content()}</> }));
   return (
     <>
       <DetailPage back={{ to: '/pools', label: o.title }} title={x.pool_id ?? id} subtitle={zhCN.withNote(x.consolidation_id ?? '', enums.name('fin.pool.mode', x.mode))}
@@ -163,9 +165,13 @@ function PoolDetail({ id }: { id: string }) {
           const version = (answer.data as FinReceipt).version ?? 0;
           setDialog(null);
           refreshFinance(qc);
-          setNotice(what === 'preview' ? o.previewed(version) : what === 'rate' ? f.jobs.linesAdded(version) : (o.done[what as keyof typeof o.done] ?? zhCN.command.done));
-          if (what === 'preview') go('shares', version);
-          if (what === 'submit' || what === 'oneStep') go('shares');
+          const text = what === 'preview' ? o.previewed(version) : what === 'rate' ? f.jobs.linesAdded(version) : (o.done[what as keyof typeof o.done] ?? zhCN.command.done);
+          setNotice(text);
+          const preview = what === 'preview' ? version : 0;
+          if ((preview || what === 'submit' || what === 'oneStep') && !(search.tab === 'shares' && (Number(search.preview) || 0) === preview)) {
+            carried = { id, text };
+            go('shares', preview);
+          }
         }} />
     </>
   );
@@ -186,7 +192,7 @@ function PendingItems({ id, revision, mode }: { id: string; revision: number; mo
           columns={[
             { id: 'kind', header: o.pendCols.kind, accessorFn: (p) => enums.name('fin.pool.pending', p.kind) },
             { id: 'where', header: o.pendCols.where, accessorFn: (p) => p.line_no ?? 0, sortFn: 'basic', cell: (c) => <PendingWhere p={c.row.original} mode={mode} /> },
-            moneyColumn('amount', o.amount, (p) => (p.amount?.currency ? p.amount : undefined)),
+            { id: 'amount', header: o.amount, enableSorting: false, accessorFn: () => '', cell: (c) => (c.row.original.amount?.currency ? <MinorMoney m={c.row.original.amount} /> : null) },
             { id: 'next', header: o.pendCols.next, enableSorting: false, accessorFn: () => '', cell: (c) => (
               <span className="flex flex-col"><span>{o.next[c.row.original.kind as keyof typeof o.next] ?? ''}</span>
                 <details className="text-[13px] text-idpxyz-textMuted"><summary>{o.original}</summary>{c.row.original.message}</details></span>) },
@@ -297,7 +303,7 @@ interface Share { key: string; line: number; shipment: string; job?: string; wha
 /** One line's division as rows: the shares, what houses that left bear or cost the consolidation, and what is left. */
 export function shareRows(no: number, l: ApportionedLine, name: (field: string, value?: string | null) => string, functional = ''): Share[] {
   const rows: Share[] = (l.shares ?? []).map((s) => ({
-    key: `${no}-s-${s.shipment_id}-${s.share_no}`, line: no, shipment: s.shipment_id ?? '', job: s.job_id, what: s.not_used ? o.leftOut : o.share, quantity: quantityText(s.quantity, s.unit, functional), amount: s.amount, local: s.local,
+    key: `${no}-s-${s.shipment_id}-${s.share_no}`, line: no, shipment: s.shipment_id ?? '', job: s.job_id, what: !s.not_used ? o.share : s.in_unit === false ? o.notInUnit : o.leftOut, quantity: quantityText(s.quantity, s.unit, functional), amount: s.amount, local: s.local,
     note: s.left_to ? o.leftTo((s.left_to.to_units ?? []).join(zhCN.sep)) : '',
   }));
   const how = (a: Attribution) => [a.by_default ? o.byDefault : a.by_ratio ? o.byRatio : a.carried ? o.carried : '', a.voucher ? `${o.voucher} ${a.voucher}` : '', a.reason ?? ''].filter(Boolean).join(zhCN.sep);
@@ -440,7 +446,7 @@ function EffectPanel({ pool, no, submit }: { pool: Pool; no: number; submit?: ()
 
 function Bears({ kind, m }: { kind?: string; m?: { currency?: string; minor?: number } }) {
   const enums = useEnums();
-  if (!kind || kind === 'NONE') return <Unset />;
+  if (!kind || kind === 'NONE') return <span className="text-idpxyz-textMuted">{enums.name('fin.pool.bearing', 'NONE')}</span>;
   return <span className="flex flex-col"><MinorMoney m={m} />{kind !== 'SHARE' && <span className="text-[13px] text-idpxyz-textMuted">{enums.name('fin.pool.bearing', kind)}</span>}</span>;
 }
 

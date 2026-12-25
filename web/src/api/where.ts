@@ -71,7 +71,7 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/fin/creditor-payments', 'payables', 'V2.193'],
   ['/v1/fin/fapiao', 'fapiao', 'V2.190'],
   ['/v1/fin/pools', 'pools', 'V2.191'],
-  ['/v1/fin/cost-review-requests', 'pools', 'V2.191'],
+  ['/v1/fin/cost-review-requests', 'profit', 'V2.191'],
   ['/v1/fin', 'jobs', 'V2.190'],
   ['/v1/export-declarations', 'customs', 'V2.192'],
   ['/v1/customs-cases', 'customs', 'V2.192'],

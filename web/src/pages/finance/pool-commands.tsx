@@ -87,14 +87,19 @@ export function scopeBody(scope: string): { load_unit_no?: number; loose?: boole
   return scope === 'LOOSE' ? { loose: true } : scope ? { load_unit_no: Number(scope) } : {};
 }
 
-function useScopes(pool: Pool) {
-  const q = useQuery(poolConsolidationQuery(pool.consolidation_id ?? ''));
-  const units = (q.data?.data.load_units ?? []).filter((u) => !u.removed_at);
+/** The scopes a line may be given: the whole, each load unit not removed (its status says it: removed_at always comes, as
+ * the zero time) and an air consolidation's loose cargo. */
+export function scopeOptions(units: Consolidation['load_units'], mode?: string) {
   return [
     { value: '', label: o.whole },
-    ...units.map((u) => ({ value: String(u.unit_no), label: zhCN.withNote(scopeText({ load_unit_no: u.unit_no }, pool.mode), u.type_code ?? '') })),
-    ...(pool.mode === 'AIR' ? [{ value: 'LOOSE', label: o.loose }] : []),
+    ...(units ?? []).filter((u) => u.status !== 'REMOVED').map((u) => ({ value: String(u.unit_no), label: zhCN.withNote(scopeText({ load_unit_no: u.unit_no }, mode), u.type_code ?? '') })),
+    ...(mode === 'AIR' ? [{ value: 'LOOSE', label: o.loose }] : []),
   ];
+}
+
+function useScopes(pool: Pool) {
+  const q = useQuery(poolConsolidationQuery(pool.consolidation_id ?? ''));
+  return scopeOptions(q.data?.data.load_units, pool.mode);
 }
 
 /** The methods a line may carry by default: never "kept on the consolidation"; the container's only at sea, for a line of
@@ -325,9 +330,10 @@ export function previewBody(pool: Pool, x: PreviewForm, live: readonly string[],
   if (x.method) body.method = x.method;
   if (x.houses === 'ALL' && !kept) body.all_houses = true;
   if (x.houses === 'SOME' && !kept) {
-    if (x.notUsed.length === 0) return o.chooseHouse;
-    if (live.length > 0 && x.notUsed.length >= live.length) return o.oneHouseLeft;
-    body.not_used = x.notUsed;
+    const out = x.notUsed.filter((h) => live.includes(h)); // a house that left since the opening is not left out: it is not there
+    if (out.length === 0) return o.chooseHouse;
+    if (out.length >= live.length) return o.oneHouseLeft;
+    body.not_used = out;
   }
   if (byHand && live.length > 0) {
     const currency = (pool.lines ?? []).find((l) => l.line_no === x.lines[0])?.cost?.currency ?? '';

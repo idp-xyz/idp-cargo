@@ -93,24 +93,26 @@ export async function house(g: Ground, id: string, customer: string, packs: numb
 export async function consolidation(g: Ground, id: string, h: number) {
   await g.post('ops', '/v1/consolidations', '', { consolidation_id: id, mode: 'AIR', kind: 'AIR_CONSOL', operating_legal_entity_id: 'LE', origin: iata('PVG'), destination: iata('JFK'), planned_departure: hours(h), house_cut_off: hours(h - 12), occurred_at: hours(8) });
 }
-/** The consolidation's booking, confirmed on a flight with its MAWB, and its air movement. */
-export async function booked(g: Ground, booking: string, consol: string, movement: string, flight: string, mawb: string, h: number, pieces: number, weight: number) {
+/** The consolidation's booking, confirmed on a flight with its MAWB, and its air movement; ulds: the ULDs it books, if any. */
+export async function booked(g: Ground, booking: string, consol: string, movement: string, flight: string, mawb: string, h: number, pieces: number, weight: number, ulds?: Body[]) {
   const evidence = await g.mail(booking, 9);
-  await g.post('ops', '/v1/bookings', '', { booking_id: booking, kind: 'AIR_CONSOL', legal_entity_id: 'LE', carrier_party_id: 'airline-mu', consolidation_id: consol, request: { legs: [{ loading: iata('PVG'), discharge: iata('JFK'), flight, departure_date: hours(h).slice(0, 10) }], capacity: { pieces, gross_weight: kg(weight) } }, occurred_at: hours(9) });
+  const capacity = { pieces, gross_weight: kg(weight), ...(ulds ? { ulds } : {}) };
+  await g.post('ops', '/v1/bookings', '', { booking_id: booking, kind: 'AIR_CONSOL', legal_entity_id: 'LE', carrier_party_id: 'airline-mu', consolidation_id: consol, request: { legs: [{ loading: iata('PVG'), discharge: iata('JFK'), flight, departure_date: hours(h).slice(0, 10) }], capacity }, occurred_at: hours(9) });
   await g.post('ops', `/v1/bookings/${booking}/sent`, '"1"', { channel: 'CARRIER_PORTAL', evidence, occurred_at: hours(9) });
-  await g.post('ops', `/v1/bookings/${booking}/confirmation`, '"2"', { answer: { channel: 'EMAIL', evidence, references: [{ type: 'MAWB_NUMBER', value: mawb }] }, lines: [{ capacity: { pieces, gross_weight: kg(weight) }, legs: [{ loading: iata('PVG'), discharge: iata('JFK'), flight, etd: hours(h), eta: hours(h + 14) }] }], occurred_at: hours(10) });
+  await g.post('ops', `/v1/bookings/${booking}/confirmation`, '"2"', { answer: { channel: 'EMAIL', evidence, references: [{ type: 'MAWB_NUMBER', value: mawb }] }, lines: [{ capacity, legs: [{ loading: iata('PVG'), discharge: iata('JFK'), flight, etd: hours(h), eta: hours(h + 14) }] }], occurred_at: hours(10) });
   await g.post('ops', '/v1/air-movements', '', { movement_id: movement, consolidation_id: consol, booking_id: booking, occurred_at: hours(10) });
 }
 
-type Cartons = ReadonlyArray<readonly [id: string, packs: number, weight: number]>;
+/** cubicCm: the measured volume, which the chargeable weight needs. */
+type Cartons = ReadonlyArray<readonly [id: string, packs: number, weight: number, cubicCm?: number]>;
 
-/** Cartons received at the warehouse, weighed and screened, each house in its lot L-<house>. */
+/** Cartons received at the warehouse, weighed (and measured) and screened, each house in its lot L-<house>. */
 export async function received(g: Ground, consol: string, houses: Cartons) {
   const origin = (await g.get(`/v1/consolidations/${consol}`)).body.current.origin;
-  for (const [id, packs, weight] of houses) {
+  for (const [id, packs, weight, cubicCm] of houses) {
     const lot = `/v1/cargo-lots/L-${id}`;
     await g.post('warehouse', `${lot}/receipts`, '"0"', { shipment_id: id, facility: { location: origin, code: 'SHA-WH1' }, packs, package_type: 'CT', condition: 'GOOD', evidence: proof('WMS', `GRN-${id}`, 12), occurred_at: hours(12) });
-    await g.post('warehouse', `${lot}/measurements`, '"1"', { gross_weight: kg(weight), method: 'SCALE', evidence: proof('SCALE-3', `W-${id}`, 12), occurred_at: hours(12) });
+    await g.post('warehouse', `${lot}/measurements`, '"1"', { gross_weight: kg(weight), ...(cubicCm ? { volume: { unit: 'CMQ', amount: cubicCm } } : {}), method: 'SCALE', evidence: proof('SCALE-3', `W-${id}`, 12), occurred_at: hours(12) });
     await g.post('warehouse', `${lot}/screenings`, '"2"', { outcome: 'PASSED', screener: 'PVG cargo security station', method: 'XRAY', reference: `AQ-${id}`, evidence: proof('PVG-SECURITY', `AQ-${id}`, 12), occurred_at: hours(12) });
     await g.post('warehouse', `${lot}/complete`, '"3"', { occurred_at: hours(12) });
   }
