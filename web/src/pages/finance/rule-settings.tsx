@@ -80,9 +80,13 @@ export function changeSteps(c: Change, may: { configure: boolean; approve: boole
   return { approve: c.status === 'PROPOSED' && may.approve, cancel: (c.status === 'PROPOSED' || c.status === 'APPROVED') && (may.configure || may.approve) };
 }
 
-/** The legal entities a proposal's notice names: their own values stay looser than the company's. */
-export function looserEntities(notice = ''): string[] {
-  return Array.from(new Set(Array.from(notice.matchAll(/(\S+) keeps its own /g), (m) => m[1]!)));
+/** Who is told what a change would do (fin's authorizeImpact): who proposes or approves one, and who sees profits. */
+export const seesImpact = (allowed: (grant: string) => boolean): boolean => ['fin:ReadProfit', 'fin:ConfigureSettings', 'fin:ApproveSettings'].some(allowed);
+
+/** The legal entities a proposal's notice names, whose own values stay looser than the company's, and how many of their
+ * values it leaves out: FIN shortens a long notice and says how many more there are. */
+export function looserEntities(notice = ''): { names: string[]; more: number } {
+  return { names: Array.from(new Set(Array.from(notice.matchAll(/(\S+) keeps its own /g), (m) => m[1]!))), more: Number(/; and (\d+) more legal entities/.exec(notice)?.[1] ?? 0) };
 }
 
 type ChangeDialog = 'propose' | { approve: Change } | { refuse: Change } | { cancel: Change };
@@ -137,7 +141,7 @@ export function Rules({ entity }: { entity: string }) {
       const button = (label: string, name: string, onClick: () => void, extra?: object) => <Button key={label} variant="outline" className="text-[13px]" aria-label={name} onClick={onClick} {...extra}>{label}</Button>;
       return (
         <div className="flex flex-wrap gap-1">
-          {(x.status === 'PROPOSED' || x.status === 'APPROVED') && button(shown === id ? r.hideImpact : r.impact, r.impactOf(id), () => setShown(shown === id ? '' : id), { 'aria-expanded': shown === id })}
+          {(x.status === 'PROPOSED' || x.status === 'APPROVED') && seesImpact(allowed) && button(shown === id ? r.hideImpact : r.impact, r.impactOf(id), () => setShown(shown === id ? '' : id), { 'aria-expanded': shown === id })}
           {step.approve && button(r.approve, r.approveOf(id), () => show({ approve: x }))}
           {step.approve && button(r.refuse, r.refuseOf(id), () => show({ refuse: x }))}
           {step.cancel && button(r.cancel, r.cancelOf(id), () => show({ cancel: x }))}
@@ -164,7 +168,7 @@ export function Rules({ entity }: { entity: string }) {
         {shown && <Section title={r.impactOf(shown)}><ImpactOf id={shown} items={items} /></Section>}
       </Section>
       {dialog === 'propose' && <ProposeDialog key={`${scope.kind}/${scope.id}`} items={items} now={inForce.data.items ?? []} scope={scope} onClose={() => setDialog(null)}
-        onDone={(a) => { const looser = looserEntities(a.notice); done([a.version ? r.autoApproved : r.proposed, ...(looser.length ? [r.keepLooser + looser.join(zhCN.sep)] : [])].join(' ')); }} />}
+        onDone={(a) => { const looser = looserEntities(a.notice); done([a.version ? r.autoApproved : r.proposed, ...(looser.names.length ? [r.keepLooser(looser.names.join(zhCN.sep), looser.more)] : [])].join(' ')); }} />}
       {dialog && typeof dialog === 'object' && 'approve' in dialog && <ApproveDialog change={current(dialog.approve)} items={items} onClose={() => setDialog(null)} onDone={() => done(r.done.approve)} />}
       {dialog && typeof dialog === 'object' && 'refuse' in dialog && <EndChangeDialog change={current(dialog.refuse)} items={items} what="refuse" onClose={() => setDialog(null)} onDone={() => done(r.done.refuse)} />}
       {dialog && typeof dialog === 'object' && 'cancel' in dialog && <EndChangeDialog change={current(dialog.cancel)} items={items} what="cancel" onClose={() => setDialog(null)} onDone={() => done(r.done.cancel)} />}
@@ -395,6 +399,7 @@ function Waiting({ entity, last, open }: { entity: string; last: string; open: (
 function Week({ entity, week, ended }: { entity: string; week: string; ended: boolean }) {
   const enums = useEnums();
   const allowed = useCan();
+  const me = useActor();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [notice, setNotice] = useState('');
@@ -408,6 +413,7 @@ function Week({ entity, week, ended }: { entity: string; week: string; ended: bo
   const mark = q.data.pages[0]?.review;
   const conclusion = (c?: string) => enums.name('fin.after_the_fact.conclusion', c);
   const toSign = ended && allowed('fin:ReviewAfterTheFact') && !(mark?.reviewed && mark.matches);
+  const own = toSign && me !== '' && lines.some((l) => l.submitted_by === me || l.previewed_by === me); // FIN refuses who had a part in a line
   const columns: Column<Fact>[] = [
     { id: 'pool', header: s.after.cols.pool, accessorFn: (l) => l.pool_id ?? '', cell: (c) => <span><PoolLink id={c.row.original.pool_id} /> · {c.row.original.line_no}</span> },
     { id: 'shipment', header: s.after.cols.shipment, accessorFn: (l) => l.shipment_id ?? '', cell: (c) => <ShipmentLink id={c.row.original.shipment_id} /> },
@@ -421,12 +427,12 @@ function Week({ entity, week, ended }: { entity: string; week: string; ended: bo
     { id: 'covered', header: s.after.cols.covered, accessorFn: (l) => (l.covered ? s.after.coveredBy(l.covered_by ?? '', conclusion(l.covered_conclusion)) : s.after.notCovered), cell: (c) => (c.row.original.covered ? s.after.coveredBy(c.row.original.covered_by ?? '', conclusion(c.row.original.covered_conclusion)) : <Tag tone="warning">{s.after.notCovered}</Tag>) },
   ];
   return (
-    <Section title={s.after.list(week)} actions={toSign && !q.hasNextPage && <Button variant="outline" className="text-[14px]" onClick={() => { setNotice(''); setOpen(true); }}>{s.after.review}</Button>}>
+    <Section title={s.after.list(week)} actions={toSign && !own && !q.hasNextPage && <Button variant="outline" className="text-[14px]" onClick={() => { setNotice(''); setOpen(true); }}>{s.after.review}</Button>}>
       <Notice>{notice}</Notice>
       {mark?.reviewed && <p>{s.after.reviewed(mark.reviewed_by ?? '', conclusion(mark.conclusion), mark.list_size ?? 0)} · <DateTime at={mark.reviewed_at} />{mark.note && zhCN.colon}{mark.note}</p>}
       {mark?.reviewed && !mark.matches && <p role="status" className="text-amber-900">{s.after.changed}</p>}
       {!ended && <p role="status">{s.after.notEnded}</p>}
-      {toSign && q.hasNextPage && <p role="status">{s.after.more}</p>}
+      {own ? <p role="status">{s.after.ownLines}</p> : toSign && q.hasNextPage && <p role="status">{s.after.more}</p>}
       {lines.length === 0 ? <p>{s.after.none}</p> : (
         <DataTable caption={s.after.list(week)} columns={columns} rows={lines} rowKey={(l) => `${l.pool_id}/${l.apportionment_no}/${l.line_no}/${l.shipment_id}`} widthsKey="fin-after"
           more={q.hasNextPage ? { loading: q.isFetchingNextPage, load: () => void q.fetchNextPage() } : undefined} />

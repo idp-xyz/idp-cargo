@@ -399,13 +399,15 @@ export function numberFrom(text: string, value: number, day: string): string {
   return text.replace(/\{([^{}]*)\}/g, (_, t: string) => (t === 'yyyy' ? y : t === 'yy' ? y.slice(2) : t === 'mm' ? m : t === 'q' ? String(Math.ceil(Number(m) / 3)) : String(value).padStart(Number(t.slice(4)), '0')));
 }
 
+/** Whether its longest number is one FIN takes (usecases.go's notePattern): what stands between the parts counts too. */
+const numbersFit = (text: string, t: NumberTemplate): boolean => /^[0-9A-Z-]{5,20}$/.test(numberFrom(text, 10 ** t.width - 1, '2099-12-31'));
+
 export function seriesBody(x: { kind: string; template: string; first: string; firstDate: string }, others: readonly Series[]): Record<string, unknown> | string {
   const template = x.template.trim();
   const t = templateOf(template);
   if (!x.kind) return zhCN.command.required(s.series.cols.kind);
   if (!t) return s.series.templateWrong;
-  const longest = numberFrom(template, 10 ** t.width - 1, '2099-12-31').length;
-  if (longest < 5 || longest > 20) return s.series.lengthWrong;
+  if (!numbersFit(template, t)) return s.series.lengthWrong;
   const clash = others.map((o) => templateOf(o.template ?? '')?.prefix ?? '').find((p) => p && (p.startsWith(t.prefix) || t.prefix.startsWith(p)));
   if (clash) return s.series.prefixClash(clash);
   if (!/^[1-9]\d*$/.test(x.first.trim()) || x.first.trim().length > t.width) return s.series.firstWrong;
@@ -451,7 +453,7 @@ function RegisterSeries({ kinds, others, ...common }: Open & Command & { kinds: 
       <TextField label={s.series.template} hint={s.series.templateHint} value={x.template} onChange={(v) => set({ template: v })} required maxLength={60} />
       <TextField label={s.series.first} hint={s.series.firstHint} value={x.first} onChange={(v) => set({ first: v })} required maxLength={10} />
       {dated && <DateField label={s.series.firstDate} hint={s.series.firstDateHint} value={x.firstDate} onChange={(v) => set({ firstDate: v })} />}
-      {t && first >= 1 && <p><strong>{s.series.sample(numberFrom(x.template.trim(), first, dated && x.firstDate ? x.firstDate : today()))}</strong></p>}
+      {t && numbersFit(x.template.trim(), t) && first >= 1 && <p><strong>{s.series.sample(numberFrom(x.template.trim(), first, dated && x.firstDate ? x.firstDate : today()))}</strong></p>}
     </CommandDialog>
   );
 }

@@ -32,14 +32,14 @@ export const finSettings = {
   series: {
     note: '账单号由系统按号段连着发，不跳号、不重号。借项和贷项各一个号段，定了不能改。', cols: { kind: '哪种账单', template: '格式', first: '第一个号', last: '已用到', sample: '样子' }, none: '还没有号段：账单开不出来。', notUsed: '还没用过',
     register: '定号段', registerNote: '定了不能改，也不能重定，请先看清楚下面的样子。', template: '格式', templateHint: '开头 1 到 10 个大写字母、数字或横线，后面可以用 {yyyy} 或 {yy} 年、{mm} 月、{q} 季，和一个 {seq:5}（5 位流水号）',
-    templateWrong: '格式要以 1 到 10 个大写字母、数字或横线开头，恰好有一个 {seq:N}（N 为 4 到 10），用了月或季就要有年', lengthWrong: '号码长度要在 5 到 20 个字之间', first: '第一个号', firstHint: '接着旧系统的号往下发，就写下一个号；否则写 1', firstWrong: '第一个号写正整数，位数不超过流水号的位数',
+    templateWrong: '格式要以 1 到 10 个大写字母、数字或横线开头，恰好有一个 {seq:N}（N 为 4 到 10），用了月或季就要有年', lengthWrong: '整个号码只能有大写字母、数字和横线，5 到 20 个字', first: '第一个号', firstHint: '接着旧系统的号往下发，就写下一个号；否则写 1', firstWrong: '第一个号写正整数，位数不超过流水号的位数',
     firstDate: '第一个号用在哪天的账单', firstDateHint: '流水号按年、季或月重新从 1 开始：说明第一个号属于哪一段', sample: (number: string) => `第一张账单的号码：${number}`, prefixClash: (prefix: string) => `开头不能和另一个号段的 ${prefix} 互相包含`, last: (period: string, n: number) => (period ? `${period}：${n}` : String(n)), done: '号段已定。',
   },
   rules: {
     note: '收紧的变更马上生效；放宽的要由提出人以外、有权批准设置的人批准。', scope: '看哪一级', company: '整个公司', entityScope: (id: string) => `法人 ${id}`, inForce: '现在的规则', cols: { item: '规则', value: '现在', from: '从哪来', change: '哪次变更' },
     fromDefault: '标准设置', fromCompany: '公司设的', fromEntity: '这个法人自己设的', exception: '比公司宽', noEntity: '左上角选一个法人，可以看它自己的规则。',
     propose: '提出变更', proposeFor: (scope: string) => `提出变更：${scope}`, proposeNote: '只改选了新值的几项，其他不动。从严到宽排列；提交以后能看到影响。', keep: (now: string) => `不改（${now}）`, threshold: '金额限额', effective: '什么时候生效', effectiveHint: '空着就是马上（或一批准就）生效', nothing: '至少改一项',
-    past: '生效时间不能早于现在', proposed: '变更已提交。', autoApproved: '变更只收紧，已经自动批准。', keepLooser: '这些法人自己的设置仍比公司宽，不受影响：',
+    past: '生效时间不能早于现在', proposed: '变更已提交。', autoApproved: '变更只收紧，已经自动批准。', keepLooser: (names: string, more: number) => `这些法人自己的设置仍比公司宽，不受影响：${names}${more > 0 ? `，另有 ${more} 处没有列出` : ''}。`,
     changes: '变更记录', noChanges: '没有提出过变更：用的都是标准设置。', changeCols: { id: '变更', what: '改什么', why: '原因', proposed: '谁提的', effective: '生效', approved: '谁批的' }, loosening: '放宽', auto: '自动批准', atOnce: '批准以后马上', held: (id: string) => `属于开通 ${id}，在那里确认`, valueWith: (value: string, amount: string) => `${value}（${amount}）`,
     impact: '看影响', hideImpact: '收起影响', impactOf: (id: string) => `变更 ${id} 的影响`, approve: '批准', refuse: '驳回', cancel: '撤回', approveOf: (id: string) => `批准变更 ${id}`, refuseOf: (id: string) => `驳回变更 ${id}`, cancelOf: (id: string) => `撤回变更 ${id}`,
     approveNote: '批准以后按生效时间生效。看清楚下面的影响再批。', refuseNote: '驳回以后这个变更作废，要改得重新提出。', cancelNote: '还没生效的变更可以撤回，撤回以后作废。', ownNote: '这是你自己提的。只有开通时声明过的单一管理员才能批准自己提的放宽，并且要写风险确认；否则请另一位有权批准的人批。', acknowledgement: '风险确认',
@@ -62,7 +62,7 @@ export const finSettings = {
     note: '每周列出确认过的归属里没有第二个人、没附凭证，或按默认归属的，由财务经理逐周看过并签字。一周从周一 8:00 到下周一 8:00（北京时间）。', week: '哪一周', weekHint: '写成 2026-W52', weekWrong: '写成 2026-W52 这样', previous: '上一周', next: '下一周', list: (week: string) => `${week} 要复核的`, none: '这一周没有要复核的。', notEnded: '这一周还没结束，结束以后才能签字。',
     cols: { pool: '成本池 · 行', shipment: '货票', loss: '落到这票货', exception: '落到原集拼', party: '责任方', voucher: '凭证', people: '提交人 / 预览人', at: '确认时间', reasons: '为什么列出', covered: '复核' }, noVoucher: '没有', noParty: '没写', coveredBy: (by: string, conclusion: string) => `${by}：${conclusion}`, notCovered: '还没复核',
     reviewed: (by: string, conclusion: string, n: number) => `${by} 复核过，${conclusion}，当时 ${n} 条`, changed: '复核以后又多了新的，要再复核一次。', review: '复核签字', reviewOf: (week: string) => `复核 ${week}`, reviewNote: '签字表示这一周列出的都看过了。不认可的要写说明；要改的，用成本池上的操作去改。',
-    conclusion: '结论', note_: '说明', noteNeeded: '不认可的要写说明', more: '后面还有：看完全部再签字', done: '已签字。', pending: '还没复核的周', pendingWeeks: (n: number) => `最近 ${n} 周`, pendingNone: '最近几周都复核过了。', pendingEmpty: (n: number) => `另有 ${n} 周没有要复核的，也还没签过字。`, weekLines: (n: number) => (n > 0 ? `${n} 条` : '没有要看的，也要签字'),
+    conclusion: '结论', note_: '说明', noteNeeded: '不认可的要写说明', more: '后面还有：看完全部再签字', ownLines: '这一周有你提交或预览过的，要由另一个人复核签字。', done: '已签字。', pending: '还没复核的周', pendingWeeks: (n: number) => `最近 ${n} 周`, pendingNone: '最近几周都复核过了。', pendingEmpty: (n: number) => `另有 ${n} 周没有要复核的，也还没签过字。`, weekLines: (n: number) => (n > 0 ? `${n} 条` : '没有要看的，也要签字'),
   },
   exceptions: {
     note: '看哪些规则比标准或比公司宽、谁提的谁批的，以及自己批准自己的变更有没有人复核。', from: '批准日期从', to: '到', wrong: '开始不能晚于结束', self: '自己批准自己的变更', selfNone: '这段时间没有。', review: '复核', reviewOf: (id: string) => `复核变更 ${id}`, reviewNote: '逐个复核。不认可的要写说明；复核不会改设置，要改回去就提出新的变更。', reviewed: (by: string, conclusion: string) => `${by}：${conclusion}`, waiting: '还没人复核', approvedBy: '谁批的', approvedAt: '批准时间', acknowledgement: '风险确认', reviewer: '谁复核的', result: '复核',

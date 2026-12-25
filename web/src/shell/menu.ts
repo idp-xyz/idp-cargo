@@ -93,8 +93,8 @@ export const menu: readonly MenuGroup[] = [
     built('postings', 'fin:ReadProfit', '/posting-instructions'),
   ]),
   group('compliance', [
-    later('screening', 'cus:ReadScreening', 'V2.195'),
-    later('personal-data', 'org:HandlePersonalDataRequests', 'V2.195'),
+    later('screening', 'cus:ReadScreening', 'V2.196'),
+    later('personal-data', 'org:HandlePersonalDataRequests', 'V2.196'),
   ]),
   group('settings', [
     built('fin-settings', ['fin:Read', 'fin:ConfigureSettings', 'fin:ApproveSettings'], '/fin-settings'),

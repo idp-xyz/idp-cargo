@@ -11,7 +11,7 @@ import { forgetUnresolved } from '../components/CommandDialog';
 import { PeriodsPage, firstPeriodProblem, keyMissing, monthAfter, monthEndDay, periodSteps } from '../pages/finance/periods';
 import { PostingPage, attentionOf, postingsCSVCells, postingsCSVHeader, postingsParams, sourceOf } from '../pages/finance/postings';
 import { FinSettingsPage, basisPoints, numberFrom, rateBody, rateOf, rateState, seriesBody, taxBody, taxNow, templateOf, thresholdBody, type RateForm } from '../pages/finance/fin-settings';
-import { changeSteps, conclusionBody, looserEntities, proposalBody, weekBy, weekOf, weekStart } from '../pages/finance/rule-settings';
+import { changeSteps, conclusionBody, looserEntities, proposalBody, seesImpact, weekBy, weekOf, weekStart } from '../pages/finance/rule-settings';
 
 // 验收标准_阶段11_界面.md 二十五: the months' order, what stands before a close, where an instruction came from and what it
 // waits for, the bodies of the finance settings and their bounds (amounts of 0 and 3 decimals), the weeks, FIN's own words
@@ -121,6 +121,8 @@ describe('the finance settings (7 to 10)', () => {
     expect(seriesBody({ ...x, template: 'DN{seq:5}', first: '120', firstDate: '' }, [])).toEqual({ kind: 'DEBIT_NOTE', template: 'DN{seq:5}', first_number: 120 }); // never starts again
     expect([seriesBody({ ...x, first: '0' }, []), seriesBody({ ...x, first: '123456' }, [])]).toEqual([s.series.firstWrong, s.series.firstWrong]);
     expect(seriesBody({ ...x, template: 'ABCDEFGHIJ{yyyy}{seq:10}' }, [])).toBe(s.series.lengthWrong);
+    for (const template of ['DN{yyyy}/{seq:5}', 'DN{yyyy}a{seq:5}', 'DN{yyyy} {seq:5}', 'DN{yyyy}号{seq:5}']) expect(seriesBody({ ...x, template }, []), template).toBe(s.series.lengthWrong);
+    expect(seriesBody({ ...x, template: 'DN{yyyy}-{seq:5}' }, [])).toMatchObject({ template: 'DN{yyyy}-{seq:5}' });
     expect(seriesBody(x, [{ kind: 'CREDIT_NOTE', template: 'D{seq:5}' }])).toBe(s.series.prefixClash('D'));
     expect(seriesBody(x, [{ kind: 'CREDIT_NOTE', template: 'DNC{seq:5}' }])).toBe(s.series.prefixClash('DNC'));
   });
@@ -151,8 +153,18 @@ describe('the rules (11 to 13)', () => {
     const go = readFileSync('../internal/contexts/fin/internal/application/settings.go', 'utf8');
     const written = /"(%s keeps its own [^"]+)"/.exec(go)?.[1] ?? '';
     const put = (values: string[]) => values.reduce((t, v) => t.replace('%s', v), written);
-    expect(looserEntities([put(['LE-1', 'fin.F7', 'A', 'c', 'B']), put(['LE-1', 'fin.F2', 'A', 'c', 'B']), put(['LE-2', 'fin.F7', 'A', 'c', 'B'])].join('; '))).toEqual(['LE-1', 'LE-2']);
-    expect(looserEntities(undefined)).toEqual([]);
+    expect(looserEntities([put(['LE-1', 'fin.F7', 'A', 'c', 'B']), put(['LE-1', 'fin.F2', 'A', 'c', 'B']), put(['LE-2', 'fin.F7', 'A', 'c', 'B'])].join('; '))).toEqual({ names: ['LE-1', 'LE-2'], more: 0 });
+    const cut = /"(; and %d more legal entities[^"]*)"/.exec(go)?.[1] ?? '';
+    expect(looserEntities(put(['LE-1', 'fin.F7', 'A', 'c', 'B']) + cut.replace('%d', '12').replace('%s', 'GetFinSettings'))).toEqual({ names: ['LE-1'], more: 12 });
+    expect(looserEntities(undefined)).toEqual({ names: [], more: 0 });
+    expect([s.rules.keepLooser('LE-1', 0), s.rules.keepLooser('LE-1', 12)].map((x) => x.includes('另有'))).toEqual([false, true]);
+  });
+  it('tells what a change would do to whom FIN tells it', () => {
+    const go = readFileSync('../internal/contexts/fin/settings_impact.go', 'utf8');
+    const names = [.../\{(api\.Action[^}]+)\}/.exec(go)![1]!.matchAll(/api\.Action(\w+)/g)].map((x) => `fin:${x[1]!}`);
+    expect(names).toHaveLength(3);
+    for (const one of names) expect(seesImpact((g) => g === one), one).toBe(true);
+    expect(seesImpact((g) => !names.includes(g))).toBe(false);
   });
   it('counts the weeks as ISO 8601 does, from Monday 00:00 UTC', () => {
     expect(['2026-12-27T23:59:59Z', '2026-12-28T00:00:00Z', '2027-01-03T23:59:59Z', '2027-01-04T00:00:00Z', '2024-12-30T00:00:00Z'].map((at) => weekOf(Date.parse(at)))).toEqual(['2026-W52', '2026-W53', '2026-W53', '2027-W01', '2025-W01']);
@@ -241,6 +253,67 @@ describe('the pages', () => {
     show(<PeriodsPage />);
     await screen.findByText(m.periods.notEnded(running));
     expect(screen.queryByText(m.periods.clear)).toBeNull();
+  });
+
+  it('none closable among the first jobs read is not said to be none at all', async () => {
+    answers['/accounting-periods'] = periods('OPEN');
+    answers['/closable-jobs?limit=100'] = { jobs: [], next: 'FJ-100' };
+    show(<PeriodsPage />);
+    await screen.findByRole('link', { name: m.periods.jobsUnread(100) });
+    expect(screen.queryByText(m.periods.clear)).toBeNull();
+    answers['/closable-jobs?limit=100'] = { jobs: [{ job_id: 'FJ-101' }], next: 'FJ-200' };
+    await client.refetchQueries({ queryKey: ['fin-closable', 'LE'] });
+    await screen.findByRole('link', { name: m.periods.jobs });
+  });
+
+  it('a week is signed for by who had no part in its lines', async () => {
+    permissions = ['fin:Read', 'fin:ReadProfit', 'fin:ReviewAfterTheFact'];
+    search = { entity: 'LE', tab: 'after', week: '2026-W50' };
+    const line = (n: number, submitted_by: string, previewed_by: string) => ({ pool_id: 'P', apportionment_no: 1, line_no: n, shipment_id: 'S', submitted_by, previewed_by });
+    answers['/after-the-fact/2026-W50'] = { lines: [line(1, 'mia', 'wang'), line(2, 'mia', 'me')] };
+    show(<FinSettingsPage />);
+    await screen.findByText(s.after.ownLines);
+    expect(screen.queryByRole('button', { name: s.after.review })).toBeNull();
+    answers['/after-the-fact/2026-W50'] = { lines: [line(1, 'mia', 'wang')] };
+    await client.refetchQueries({ queryKey: ['fin-after', 'week'] });
+    await screen.findByRole('button', { name: s.after.review });
+    expect(screen.queryByText(s.after.ownLines)).toBeNull();
+  });
+
+  it('a week with lines is signed for once every page of it is read', async () => {
+    permissions = ['fin:Read', 'fin:ReadProfit', 'fin:ReviewAfterTheFact'];
+    search = { entity: 'LE', tab: 'after', week: '2026-W50' };
+    const line = (n: number) => ({ pool_id: 'P', apportionment_no: 1, line_no: n, shipment_id: 'S', submitted_by: 'mia', previewed_by: 'wang' });
+    answers['/v1/enumerations'] = { items: [{ field: 'fin.after_the_fact.conclusion', values: [{ value: 'ACCEPTED', zh: '认可' }, { value: 'NOT_ACCEPTED', zh: '不认可' }] }] };
+    answers['/after-the-fact/2026-W50?after=P2'] = { lines: [line(2)] };
+    answers['/after-the-fact/2026-W50'] = { lines: [line(1)], next_after: 'P2' };
+    show(<FinSettingsPage />);
+    await screen.findByText(s.after.more);
+    expect(screen.queryByRole('button', { name: s.after.review })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: zhCN.table.loadMore }));
+    const dialog = await open(s.after.review);
+    expect(dialog.getByText(s.after.weekLines(2), { exact: false })).toBeTruthy();
+    fireEvent.change(dialog.getByLabelText(new RegExp(`^${s.after.conclusion}`)), { target: { value: 'ACCEPTED' } });
+    press(dialog, s.after.review);
+    await waitFor(() => expect(sent).toMatchObject([{ url: expect.stringContaining('/after-the-fact/2026-W50/reviewed') as string, body: { conclusion: 'ACCEPTED' } }]));
+  });
+
+  it('the tax tab asks for the charge codes only with the right to read them', async () => {
+    permissions = ['fin:ConfigureSettings'];
+    search = { entity: 'LE', tab: 'tax' };
+    answers['/v1/fin/legal-entities/LE/policy'] = { legal_entity_id: 'LE', functional_currency: 'CNY', book_code: 'MAIN', tax_treatments: [{ version: 1, charge_code: 'AIR_FREIGHT', treatment: 'EXEMPT', effective_from: '2026-01-01' }] };
+    show(<FinSettingsPage />);
+    await screen.findByText('AIR_FREIGHT');
+    expect(asked.filter((x) => x.startsWith('/v1/charge-codes'))).toEqual([]);
+  });
+
+  it('who may only read is not offered what a change would do', async () => {
+    permissions = ['fin:Read'];
+    search = { entity: 'LE', tab: 'rules' };
+    answers['/v1/fin/settings-changes'] = { items: [{ change_id: 'FS-1', status: 'PROPOSED', proposed_by: 'mia', proposed_at: '2026-12-25T00:00:00Z', reason: '临时', entries: [] }] };
+    show(<FinSettingsPage />);
+    await screen.findByText('FS-1');
+    expect(screen.queryByRole('button', { name: s.rules.impactOf('FS-1') })).toBeNull();
   });
 
   it('without a finance policy no month opens and the way to the settings is shown', async () => {

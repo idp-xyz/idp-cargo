@@ -171,7 +171,7 @@ function Job({ id }: { id: string }) {
           action(j.actions.debit, 'fin:IssueDebitNote', 'debit', lines.some(billable)),
           action(j.actions.cancel, 'fin:CancelFreightJob', 'cancel'),
           action(cl.recognition, 'fin:ChangeRevenueRecognition', 'recognition'),
-          action(cl.close, 'fin:CloseFreightJob', 'close', lines.length > 0),
+          action(cl.close, 'fin:CloseFreightJob', 'close'), // one without lines too: FIN decides, and says what keeps it open
           x.state === 'CLOSED' && allowed('fin:ReopenFreightJob') && <Button key="reopen" variant="outline" className="text-[14px]" onClick={show('reopen')}>{cl.reopen}</Button>,
         ]}
         tabs={[

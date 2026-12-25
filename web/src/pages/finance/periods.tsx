@@ -147,6 +147,7 @@ function Months({ entity }: { entity: string }) {
   );
 }
 
+const JOBS_READ = 100;
 const waitingParams = (period: string) => ({ status: 'SENT', period });
 
 /** What stands before a month's close: what stops it, and what a person should know before. */
@@ -156,7 +157,8 @@ function BeforeClosing({ entity, period, periods }: { entity: string; period: st
   const rejected = useQuery(countQuery(entity, { attention: 'TO_REISSUE', to: until }));
   const pending = useQuery(countQuery(entity, { status: 'PENDING', to: until }));
   const subjects = useQuery(subjectsQuery(entity));
-  const jobs = useQuery({ queryKey: ['fin-closable', entity, 'any'], queryFn: async ({ signal }) => ((await getJSON<Closable>(`${of(entity, 'closable-jobs')}?limit=100`, signal)).data.jobs ?? []).length > 0 });
+  // FIN reads this many open jobs and answers those that may be closed: none among them is not none at all
+  const jobs = useQuery({ queryKey: ['fin-closable', entity, 'any'], queryFn: async ({ signal }) => { const a = (await getJSON<Closable>(`${of(entity, 'closable-jobs')}?limit=${JOBS_READ}`, signal)).data; return (a.jobs ?? []).length ? 'some' : a.next ? 'unread' : 'none'; } });
   const all = [waiting, rejected, pending, subjects, jobs];
   const failed = all.find((x) => x.data === undefined && x.isError);
   if (failed) return <ProblemView error={failed.error} onRetry={() => void failed.refetch()} />;
@@ -171,7 +173,7 @@ function BeforeClosing({ entity, period, periods }: { entity: string; period: st
     ...(rejected.data.n ? [{ stops: false, text: m.periods.reissue(count(rejected.data)), ...to({ show: 'TO_REISSUE', to: until }) }] : []),
     ...(pending.data.n ? [{ stops: false, text: (openLater ? m.periods.later : m.periods.laterNone)(count(pending.data)), ...to({ show: 'ALL', status: 'PENDING', to: until }) }] : []),
     ...(missing ? [{ stops: false, text: m.periods.keys(missing), to: '/periods', search: { entity, tab: 'keys' } }] : []),
-    ...(jobs.data ? [{ stops: false, text: m.periods.jobs, to: '/periods', search: { entity, tab: 'jobs' } }] : []),
+    ...(jobs.data !== 'none' ? [{ stops: false, text: jobs.data === 'some' ? m.periods.jobs : m.periods.jobsUnread(JOBS_READ), to: '/periods', search: { entity, tab: 'jobs' } }] : []),
   ];
   if (rows.length === 0 && ended) return <p>{m.periods.clear}</p>;
   return (

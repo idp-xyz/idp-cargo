@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
+import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -97,8 +98,9 @@ interface ChargeCode { code: string; name_zh?: string; name_en?: string }
 
 /** The charge codes in use, as options. */
 export function useChargeCodes() {
+  const allowed = useCan();
   const q = useQuery({
-    queryKey: ['charge-codes', false],
+    queryKey: ['charge-codes', false], enabled: allowed('rate:Read'), // who only sets the finance settings sees the codes themselves
     queryFn: async ({ signal }) => (await getJSON<{ charge_codes?: ChargeCode[] }>('/v1/charge-codes', signal)).data.charge_codes ?? [],
     staleTime: 60_000,
   });

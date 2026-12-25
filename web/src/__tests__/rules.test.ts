@@ -150,7 +150,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         for (const p of i.perm === null ? [] : [i.perm].flat()) expect(known.has(p) || ['rate:Read', 'org:HandlePersonalDataRequests', 'fin:ConfigureSettings', 'fin:ApproveSettings'].includes(p), p).toBe(true);
-        if (!i.to) expect(i.version, i.id).toBe('V2.195');
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.19[56]$/);
       }
     }
   });
