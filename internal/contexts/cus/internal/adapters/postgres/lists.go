@@ -46,14 +46,14 @@ func countedReceipt(kinds string) string {
 
 // Manifests names the house manifests a filter asks for, as Cases does. A filing status is the domain's
 // (domain.Manifest.FilingStatus): of the latest hand-over neither blocked nor failed, filed once a receipt of it that
-// counts accepted it or its change; of an L0 manifest, filed once any acceptance counts.
+// counts accepted it or its change; of an L0 manifest, filed once an acceptance counts.
 func (s Lists) Manifests(ctx context.Context, tenant string, f app.ManifestFilter, after string, limit int) ([]string, error) {
 	return ManifestStore{DB: s.DB}.ids(ctx, `SELECT m.manifest_id FROM cargo_cus.house_manifest m
       LEFT JOIN LATERAL (SELECT x.submission_id, x.status FROM cargo_cus.manifest_submission x WHERE x.tenant_id=m.tenant_id AND x.manifest_id=m.manifest_id
           AND x.status NOT IN ('BLOCKED','FAILED') ORDER BY x.sent_at DESC, x.entered_at DESC, x.submission_id DESC LIMIT 1) h ON true
       CROSS JOIN LATERAL (SELECT m.status='ENDED' AND m.end_reason LIKE 'deleted by customs%' AS deleted,
           EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt x WHERE x.tenant_id=m.tenant_id AND x.manifest_id=m.manifest_id
-            AND x.kind IN ('ACCEPTED','CHANGE_APPROVED') AND (m.level='L0' OR x.submission_id=h.submission_id)
+            AND (x.kind='ACCEPTED' AND m.level='L0' OR x.kind IN ('ACCEPTED','CHANGE_APPROVED') AND x.submission_id=h.submission_id)
             AND (SELECT k.outcome FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id=x.tenant_id AND k.receipt_id=x.receipt_id
                  ORDER BY k.check_no DESC LIMIT 1)='VERIFIED') AS accepted) r
       WHERE m.tenant_id=$1 AND ($2='' OR m.master_number=$2) AND ($3='' OR m.legal_entity_id=$3) AND ($4::text[] IS NULL OR m.shipment_id = ANY($4))
@@ -64,7 +64,9 @@ func (s Lists) Manifests(ctx context.Context, tenant string, f app.ManifestFilte
               ELSE NOT r.deleted AND NOT r.accepted AND (h.submission_id IS NULL OR m.level='L0') END
         AND (NOT $6 OR m.status='OPEN' AND m.level='L1' AND EXISTS (SELECT 1 FROM cargo_cus.manifest_version v
               WHERE v.tenant_id=m.tenant_id AND v.manifest_id=m.manifest_id AND v.status='DRAFT'))
-        AND ($7='' OR (m.created_at, m.manifest_id) < (SELECT a.created_at, a.manifest_id FROM cargo_cus.house_manifest a WHERE a.tenant_id=$1 AND a.manifest_id=$7))
-      ORDER BY m.created_at DESC, m.manifest_id DESC LIMIT $8`,
-		tenant, f.MasterNumber, f.LegalEntity, f.Shipments, f.FilingStatus, f.NeedsUpdate, after, limit)
+        AND (NOT $7 OR m.status='OPEN' AND EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt x WHERE x.tenant_id=m.tenant_id AND x.manifest_id=m.manifest_id
+              AND NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_receipt_check k WHERE k.tenant_id=x.tenant_id AND k.receipt_id=x.receipt_id)))
+        AND ($8='' OR (m.created_at, m.manifest_id) < (SELECT a.created_at, a.manifest_id FROM cargo_cus.house_manifest a WHERE a.tenant_id=$1 AND a.manifest_id=$8))
+      ORDER BY m.created_at DESC, m.manifest_id DESC LIMIT $9`,
+		tenant, f.MasterNumber, f.LegalEntity, f.Shipments, f.FilingStatus, f.NeedsUpdate, f.AwaitingCheck, after, limit)
 }

@@ -1,4 +1,5 @@
 import { zhCN } from '../i18n/zh-CN';
+import { stoppingSays } from '../i18n/customs';
 
 // RFC 9457 problems as the API answers them (internal/foundation/httpapi): a business code, the status and a detail in
 // English. The UI shows the code's Chinese; a code it does not know reads "操作被拒绝" with the original detail and the
@@ -36,6 +37,17 @@ export async function problemOf(res: Response): Promise<Problem> {
     detail: typeof body.detail === 'string' ? body.detail : undefined,
     correlationId: (typeof body.correlation_id === 'string' ? body.correlation_id : undefined) ?? res.headers.get('X-Correlation-ID') ?? undefined,
   };
+}
+
+/** The refusals whose original names whom screening holds and on which list: compliance reads that on the hold itself,
+ * nobody else is told (V2.192's review, M5). */
+const withheld = new Set(['CUS_SCREENING_HELD', 'DOC_SCREENING_HELD']);
+
+/** A problem's original as it may be shown: withheld for a screening hold; a release's conditions in Chinese, the
+ * screening one without whom it holds. */
+export function detailOf(p: Problem): string | undefined {
+  if (!p.detail || withheld.has(p.code)) return undefined;
+  return p.code === 'DOC_RELEASE_BLOCKED' ? stoppingSays(p.detail) || undefined : p.detail;
 }
 
 /** The Chinese message for a problem, and whether it is a known one (the original then stays behind a disclosure). */

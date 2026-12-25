@@ -76,7 +76,8 @@ var toDoKinds = []EnumValue{
 	{"MANIFEST_RETURNED", "分舱单被退回", "Manifest returned"}, {"MANIFEST_DEADLINE", "分舱单时限将到", "Manifest deadline"}, {"COST_DISPUTE", "费用争议", "Cost dispute"},
 	// CUS: customs, manifests, releases, screening
 	{"MISSING_CUSTOMS_CASE", "缺报关案", "Customs case missing"}, {"CUSTOMS_ORDERS_DISAGREE", "报关与订单不一致", "Customs and order disagree"},
-	{"MANIFEST_TO_UPDATE", "分舱单待更新", "Manifest to update"}, {"RELEASE_TO_REVOKE", "放货待撤销", "Release to revoke"},
+	{"CUSTOMS_RECEIPT_TO_CHECK", "回执待核对", "Customs receipt to check"}, {"MANIFEST_TO_UPDATE", "分舱单待更新", "Manifest to update"},
+	{"RELEASE_TO_REVOKE", "放货待撤销", "Release to revoke"},
 	{"SCREENING_HOLD", "筛查扣留", "Screening hold"}, {"SCREENING_HOLD_HINT", "筛查提示", "Screening hint"},
 	// PLATFORM and ORG
 	{"INBOUND_MESSAGE", "入站消息待处理", "Inbound message"}, {"SUBSCRIPTION_FAILED", "事件订阅失败", "Subscription failed"},

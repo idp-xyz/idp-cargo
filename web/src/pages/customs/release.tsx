@@ -16,6 +16,7 @@ import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, timeText } from '../../components/Values';
 import { localInstant, newId, useParties } from '../../components/Lists';
+import { withValue } from '../finance/shared';
 import { conditionTone, stopping, type Condition } from './releases';
 import {
   ConfirmDialog, DocumentLink, EvidenceInput, EvidenceView, Notice, ReasonDialog, ShipmentLink, enc, evidenceBody, handOverTone, isSet, noEvidence, phaseTone, refreshCustoms, reread, usePdf,
@@ -96,10 +97,11 @@ export interface ReportForm {
   at: string;
   evidence: EvidenceForm;
 }
-/** authorizations: a release is reported under one of them, not before it. */
-export function reportBody(f: ReportForm, authorizations: readonly Authorization[] = []): Record<string, unknown> | string {
+/** authorizations: a release is reported under one of them, not before it; nothing is reported before it happened. */
+export function reportBody(f: ReportForm, authorizations: readonly Authorization[], now: Date): Record<string, unknown> | string {
   const at = localInstant(f.at);
   if (!at) return zhCN.command.required(g.reportedAt);
+  if (new Date(at).getTime() > now.getTime()) return g.reportedLater;
   const released = f.kind === 'RELEASED';
   if (released && !f.deliveredTo.trim()) return zhCN.command.required(g.deliveredTo);
   const given = authorizations.find((a) => String(a.no) === f.authorization)?.at;
@@ -313,7 +315,7 @@ function AuthorizeDialog({ x, common }: { x: Release; common: Common }) {
   const set = (patch: Partial<AuthorizeForm>) => setF((was) => ({ ...was, ...patch }));
   return (
     <CommandDialog {...common} title={g.authorize} submitLabel={g.authorize} description={g.authorizeNote} body={() => authorizeBody(f, originals, new Date(serverNow()))}>
-      <SelectField label={g.agent} value={f.agent} onChange={(v) => set({ agent: v })} empty="" hint={agents.length === 0 ? g.noAgents : g.agentHint} options={agents} />
+      <SelectField label={g.agent} value={f.agent} onChange={(v) => set({ agent: v })} empty="" hint={agents.length === 0 ? g.noAgents : g.agentHint} options={withValue(agents, f.agent)} />
       {originals ? <TextField label={g.releaseTo} hint={g.holderHint} value={f.releaseTo} onChange={(v) => set({ releaseTo: v })} maxLength={200} /> : <p>{g.toConsignee}</p>}
       <SelectField label={g.channel} value={f.channel} onChange={(v) => set({ channel: v })} options={enums.options('doc.dispatch.channel')} />
       <DateTimeField label={g.until} hint={g.untilHint} value={f.until} onChange={(v) => set({ until: v })} />
@@ -343,7 +345,7 @@ function ReportDialog({ x, common }: { x: Release; common: Common }) {
   const [f, setF] = useState<ReportForm>({ kind: kinds[0] ?? '', authorization: String(open.at(-1)?.no ?? ''), deliveredTo: '', serial: out.length === 1 ? String(out[0]) : '', at: '', evidence: noEvidence });
   const set = (patch: Partial<ReportForm>) => setF((was) => ({ ...was, ...patch }));
   return (
-    <CommandDialog {...common} title={g.report} description={g.reportNote} body={() => reportBody(f, x.authorizations)}>
+    <CommandDialog {...common} title={g.report} description={g.reportNote} body={() => reportBody(f, x.authorizations ?? [], new Date(serverNow()))}>
       <SelectField label={g.reportKind} value={f.kind} onChange={(v) => set({ kind: v })} options={kinds.map((k) => ({ value: k, label: enums.name('doc.cargo_release.report', k) }))} />
       {f.kind === 'RELEASED' && <SelectField label={g.authorizationNo} value={f.authorization} onChange={(v) => set({ authorization: v })} options={open.map((a) => ({ value: String(a.no), label: g.authorizationOf(a.no ?? 0, a.agent_party_id ?? '') }))} />}
       {f.kind === 'RELEASED' && <TextField label={g.deliveredTo} value={f.deliveredTo} onChange={(v) => set({ deliveredTo: v })} required maxLength={200} />}
@@ -372,7 +374,7 @@ function SendingDialog({ sending, common }: { sending: Sending; common: Common }
 export function OpenReleaseDialog({ document, onClose, onDone }: { document: string; onClose: () => void; onDone: (id: string) => void }) {
   const [id] = useState(() => newId('RL'));
   return (
-    <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={g.open} submitLabel={g.open} description={g.openNote} path="/v1/cargo-releases" subject={id} body={() => ({ case_id: id, document_id: document })} onDone={() => onDone(id)}>
+    <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={g.open} submitLabel={g.open} description={g.openNote} path="/v1/cargo-releases" subject={document} body={() => ({ case_id: id, document_id: document })} onDone={(_, sent) => onDone(String(sent.case_id))}>
       {null}
     </CommandDialog>
   );

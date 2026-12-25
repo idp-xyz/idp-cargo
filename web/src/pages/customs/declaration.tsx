@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { Button, LoadingState } from '@idpxyz/ui-primitives';
+import { useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { Button, Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
@@ -158,16 +158,18 @@ export function DeclarationPage() {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [notice, setNotice] = useState<keyof typeof d.done | null>(null);
   const [submission, setSubmission] = useState('');
-  // the form is the operator's until it is saved or put aside; the revision it was read at goes with it
-  const [form, setForm] = useState<{ form: DeclarationForm; revision: string | null } | null>(null);
+  // the form is the operator's until it is saved or put aside; the declaration and the revision it was read at go with it:
+  // one typed for another declaration is not this one's (V2.192's review, H1)
+  const [typed, setForm] = useState<{ id: string; form: DeclarationForm; revision: string | null } | null>(null);
+  const form = typed?.id === id ? typed : null;
   const read = useMemo(() => (latest.data ? formOf(latest.data) : null), [latest.data]);
   const dirty = !!form && !!read && JSON.stringify(form.form) !== JSON.stringify(read);
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
+  // leaving with what is typed asks first, within the UI and out of it; the sign-in's own way out is not held back
+  const leaving = useBlocker({
+    shouldBlockFn: ({ current, next }) => dirty && next.pathname !== current.pathname && next.pathname !== '/login',
+    enableBeforeUnload: () => dirty,
+    withResolver: true,
+  });
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (!q.data || !x) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>;
   const etag = q.data.etag;
@@ -180,6 +182,8 @@ export function DeclarationPage() {
   const setTab = (t: string) => { setNotice(null); void navigate({ to: '/export-declarations/$id', params: { id }, search: { tab: t } as Record<string, unknown>, replace: true }); };
   const act = (label: string, perm: string, dlg: Dialog, when: boolean) =>
     when && !cancelled && allowed(perm) ? <Button key={label} variant="outline" className="text-[14px]" onClick={() => { setNotice(null); if (dlg === 'handOver') setSubmission(newId('HO')); setDialog(dlg); }}>{label}</Button> : null;
+  // a hand-over CUS blocked is recorded under its id: the next one takes another
+  const refused: Common['onRefused'] = (p) => { if (p.code === 'CUS_FILING_BLOCKED') { setSubmission(newId('HO')); refreshCustoms(qc); } };
   const common = (path: string, what: keyof typeof d.done, revision: string | null = etag): Common => ({
     open: true, onOpenChange: (v) => { if (!v) setDialog(null); }, path, revision, onReload: () => reread(q.refetch),
     onDone: () => { setNotice(what); setDialog(null); if (what === 'save') setForm(null); refreshCustoms(qc); },
@@ -228,7 +232,7 @@ export function DeclarationPage() {
       {says}
       {!may.draft && <Notice>{d.newVersionNote}</Notice>}
       {dirty && form?.revision !== etag && <Notice tone="warning">{d.changedElsewhere}</Notice>}
-      <EditForm version={latest.data} value={form?.form ?? read!} onChange={(f) => setForm((was) => ({ form: f, revision: was?.revision ?? etag }))} />
+      <EditForm version={latest.data} value={form?.form ?? read!} onChange={(f) => setForm({ id, form: f, revision: form?.revision ?? etag })} />
       <div className="sticky bottom-0 -mx-4 px-4 py-3 border-t border-idpxyz-border bg-idpxyz-editor flex items-center gap-3">
         <Button variant="default" className="text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={() => { setNotice(null); setDialog('save'); }}>{may.draft ? d.save : d.newVersion}</Button>
         {dirty && <Button variant="outline" className="text-[14px]" onClick={() => setForm(null)}>{d.discard}</Button>}
@@ -309,12 +313,24 @@ export function DeclarationPage() {
       )}
       {dialog === 'prepare' && <ConfirmDialog common={common(`/v1/export-declarations/${enc(id)}/prepare`, 'prepare')} title={d.prepare} description={d.prepareNote}>{latest.data && <Problems list={latest.data.problems} none={d.noProblems} />}</ConfirmDialog>}
       {dialog === 'handOver' && (
-        <CommandDialog {...common(`/v1/export-declarations/${enc(id)}/hand-overs`, 'handOver')} title={d.handOver} submitLabel={d.handOver} description={d.handOverNote(broker, last?.version ?? 0)} subject={submission} body={() => ({ submission_id: submission })}>
+        <CommandDialog {...common(`/v1/export-declarations/${enc(id)}/hand-overs`, 'handOver')} title={d.handOver} submitLabel={d.handOver} description={d.handOverNote(broker, last?.version ?? 0)} onRefused={refused} body={() => ({ submission_id: submission })}>
           <Button variant="outline" className="self-start text-[14px]" onClick={() => void pdf.save(`/v1/export-declarations/${enc(id)}/versions/${last?.version ?? 0}/pdf`, `${id}-v${last?.version ?? 0}.pdf`)}>{d.pdf}</Button>
           {pdf.problem}
         </CommandDialog>
       )}
       {dialog && typeof dialog === 'object' && <OutcomeDialog common={common(`/v1/hand-overs/${enc(dialog.outcome.submission_id ?? '')}/outcomes`, 'outcome')} status={dialog.outcome.status} answered={answeredBy(dialog.outcome.submission_id)} note={d.outcomeNote} />}
+      {leaving.status === 'blocked' && (
+        <Dialog open onOpenChange={(o) => { if (!o) leaving.reset(); }}>
+          <DialogContent size="sm">
+            <DialogHeader><DialogTitle className="text-[16px]">{d.unsaved}</DialogTitle></DialogHeader>
+            <DialogBody className="px-5 py-4 text-[14px]"><DialogDescription className="text-[14px]">{d.leaveNote}</DialogDescription></DialogBody>
+            <DialogFooter className="flex justify-end gap-2 px-5 py-3 border-t border-idpxyz-border">
+              <Button variant="outline" className="text-[14px]" onClick={leaving.proceed}>{d.leave}</Button>
+              <Button variant="default" className="text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={leaving.reset}>{d.stay}</Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </>
   );
 }

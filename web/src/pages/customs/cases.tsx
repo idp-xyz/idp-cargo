@@ -45,10 +45,10 @@ export function casesCSVCells(x: CaseRow, name: (field: string, value?: string |
     x.receipts_to_check ?? 0, x.legal_entity_id, x.opened_at];
 }
 
-/** The receipts of a case that wait: to check, and those whose numbers differ. */
+/** The receipts of a case that wait: to check, and those whose numbers differ (counted apart by CUS). */
 export function waiting(x: Pick<CaseRow, 'receipts_to_check' | 'receipts_not_matched'>): string[] {
   const differ = x.receipts_not_matched ?? 0;
-  const check = (x.receipts_to_check ?? 0) - differ;
+  const check = x.receipts_to_check ?? 0;
   return [...(check > 0 ? [k.toCheck(check)] : []), ...(differ > 0 ? [k.notMatched(differ)] : [])];
 }
 
@@ -193,7 +193,7 @@ export function OpenCaseDialog({ shipment, entity, orders, onClose }: { shipment
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={k.open} description={k.openNote} path="/v1/customs-cases" subject={shipment}
       onReload={async () => { await Promise.all([...read.map((q) => q.refetch({ throwOnError: true })), cap.refetch({ throwOnError: true })]); return null; }}
       body={() => (pending ? k.readingOrders : failed ? k.ordersUnread : (says.stop ?? openBody(f, says)))}
-      onDone={() => { refreshCustoms(qc); void navigate({ to: '/customs-cases/$id', params: { id: f.id } }); }}>
+      onDone={(_, sent) => { refreshCustoms(qc); void navigate({ to: '/customs-cases/$id', params: { id: String(sent.case_id) } }); }}>
       {pending && <p role="status">{k.readingOrders}</p>}
       {failed && <ProblemView error={failed.error} onRetry={() => void failed.refetch()} />}
       {!pending && says.stop && (

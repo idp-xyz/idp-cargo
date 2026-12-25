@@ -216,7 +216,7 @@ export function CasePage() {
       {dialog === 'draft' && (
         // the facts are read by CUS; the rest and the goods lines are filled in on the declaration's page
         <CommandDialog open onOpenChange={(o) => { if (!o) setDialog(null); }} title={k.draftDeclaration} description={k.draftNote} submitLabel={k.draftDeclaration} path={`/v1/customs-cases/${enc(id)}/declarations`}
-          body={() => ({ declaration_id: draftId, data: { lines: [] } })} onDone={() => { done(); void navigate({ to: '/export-declarations/$id', params: { id: draftId }, search: { tab: 'edit' } as Record<string, unknown> }); }}>
+          body={() => ({ declaration_id: draftId, data: { lines: [] } })} onDone={(_, sent) => { done(); void navigate({ to: '/export-declarations/$id', params: { id: String(sent.declaration_id) }, search: { tab: 'edit' } as Record<string, unknown> }); }}>
           {null}
         </CommandDialog>
       )}
@@ -329,7 +329,7 @@ function DocumentDialog({ common, of }: { common: Common; of: SupportingDocument
   const [f, setF] = useState<DocumentForm>({ id: of?.document_id ?? newId('SD'), type: of?.document_type ?? 'COMMERCIAL_INVOICE', reference: of?.reference ?? '', issuedOn: of?.issued_on ?? '', authority: of?.issuing_authority ?? '', evidence: noEvidence, reason: '' });
   const set = (patch: Partial<DocumentForm>) => setF((was) => ({ ...was, ...patch }));
   return (
-    <CommandDialog {...common} title={of ? k.newDocumentVersion : k.addDocument} description={k.documentNote} subject={f.id} body={() => documentBody(f, !!of)}>
+    <CommandDialog {...common} title={of ? k.newDocumentVersion : k.addDocument} description={k.documentNote} subject={of?.document_id ?? 'new'} body={() => documentBody(f, !!of)}>
       {of ? <p>{enums.name('cus.document.type', of.document_type)} {of.reference} · {c.noText(of.version ?? 0)}</p>
         : <SelectField label={k.documentFields.type} value={f.type} onChange={(v) => set({ type: v })} options={enums.options('cus.document.type')} />}
       <TextField label={k.documentFields.reference} value={f.reference} onChange={(v) => set({ reference: v })} required maxLength={200} />

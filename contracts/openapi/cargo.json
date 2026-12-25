@@ -28654,7 +28654,7 @@
             "description": "a problem"
           }
         },
-        "summary": "Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before answers its first receipt",
+        "summary": "Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else",
         "tags": [
           "cus"
         ],
@@ -41939,6 +41939,13 @@
           },
           {
             "in": "query",
+            "name": "awaiting_check",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "master_number",
             "schema": {
               "type": "string"
@@ -42397,7 +42404,7 @@
             "description": "a problem"
           }
         },
-        "summary": "Record customs' receipt of a house manifest; a source's message recorded before answers its first receipt",
+        "summary": "Record customs' receipt of a house manifest; a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else",
         "tags": [
           "cus"
         ],

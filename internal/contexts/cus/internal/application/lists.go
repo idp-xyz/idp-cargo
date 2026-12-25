@@ -26,7 +26,7 @@ type (
 	ManifestFilter struct {
 		FilingStatus, MasterNumber, LegalEntity string
 		Shipments                               []string
-		NeedsUpdate                             bool
+		NeedsUpdate, AwaitingCheck              bool
 	}
 )
 
@@ -148,18 +148,18 @@ func (q Queries) ManifestSummaries(ctx context.Context, tenant string, f Manifes
 				return ManifestRow{}, false, err
 			}
 			return ManifestRow{Manifest: m, Revision: revision, Limit: m.FilingLimit(cus.Deadline{})},
-				(f.FilingStatus == "" || m.FilingStatus() == f.FilingStatus) && (!f.NeedsUpdate || m.NeedsUpdate()), nil
+				(f.FilingStatus == "" || m.FilingStatus() == f.FilingStatus) && (!f.NeedsUpdate || m.NeedsUpdate()) && (!f.AwaitingCheck || m.ToCheck() > 0), nil
 		})
 		return err
 	})
 	return out, next, err
 }
 
-// ManifestLimit is the time limit of a house manifest's filing: the one its first hand-over recorded, else, while a draft
-// waits for the documents staff, the one in force now, asked outside any CUS transaction (rule T3).
+// ManifestLimit is the time limit of a house manifest's filing: the one its first hand-over recorded, else, while its
+// latest version is not with the transmitter, the one in force now, asked outside any CUS transaction (rule T3).
 func ManifestLimit(ctx context.Context, sources api.ManifestSources, m *cus.Manifest) (cus.Deadline, error) {
 	limit := m.FilingLimit(cus.Deadline{})
-	if !limit.At.IsZero() || !m.NeedsUpdate() || sources == nil {
+	if !limit.At.IsZero() || !m.ToHandOver() || sources == nil {
 		return limit, nil
 	}
 	st := m.State()

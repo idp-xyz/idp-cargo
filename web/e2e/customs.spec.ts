@@ -104,13 +104,17 @@ interface ReceiptOf {
   declaration?: string;
   reason?: string;
   source?: string;
+  /** the version handed over it answers, where several were */
+  version?: number;
+  at?: string;
 }
 async function receipt(page: Page, r: ReceiptOf) {
   await button(page, '记回执').click();
+  if (r.version) await field(page, '对应的交接').selectOption({ value: (await field(page, '对应的交接').getByRole('option').filter({ hasText: `第 ${r.version} 版` }).getAttribute('value'))! });
   if (r.source) await field(page, '来源').selectOption(r.source);
   await field(page, '种类').selectOption(r.kind);
   await field(page, '来源编号').fill(r.message);
-  await field(page, '海关时间').fill(await customsTime(page));
+  await field(page, '海关时间').fill(r.at ?? await customsTime(page));
   await field(page, r.numberLabel ?? '提运单号').fill(r.number);
   if (r.declaration) await field(page, '海关编号').fill(r.declaration);
   if (r.reason) await field(page, '海关写的原因').fill(r.reason);
@@ -366,6 +370,11 @@ test('customs accepts and releases HC1; the release checked by another person; a
   await expect(receiptRow(d1, 'SW-2').getByRole('button', { name: /^核对 / })).toHaveCount(0);
   await axe(d1, 'receipts');
   const d2 = await as(browser, 'doc-2', 'docs');
+  // the second person's own to-do leads to the case's receipts
+  await d2.goto('/?module=CUS');
+  await d2.getByRole('row').filter({ hasText: 'HC1' }).filter({ hasText: '回执待核对' }).getByRole('button', { name: /^去处理/ }).click();
+  await expect(d2).toHaveURL(new RegExp(`/customs-cases/${caseHC1}\\?.*tab=receipts`));
+  await expect(receiptRow(d2, 'SW-2')).toContainText('等核对');
   await d2.goto('/customs-cases');
   await d2.getByLabel('看哪些').selectOption({ label: '有回执等核对' });
   await expect(row(d2, '报关案', caseHC1)).toContainText('1 条等核对');
@@ -498,19 +507,53 @@ test('customs returns the declaration: its next version, what changed, handed ov
   await submit(d1);
   await expect(receiptRow(d1, 'SW-5')).toContainText('号码对不上');
   await expect(receiptRow(d1, 'SW-5')).toContainText(`回执上的单号是 WRONG-1，交出去的那一版是 ${billNo}`);
+  // the mail has one number: the right content under it is refused while the wrong one stands, not taken for recorded
+  const right: ReceiptOf = { kind: 'REJECTED', message: 'SW-5', number: billNo, reason: '商品编号与申报要素不符', at: await customsTime(d1) };
+  await receipt(d1, right);
+  await submit(d1);
+  await alert(d1, '内容和这次的不一样，没有新记');
+  await axe(d1, 'a message recorded before');
+  await dialog(d1).getByRole('button', { name: '取消', exact: true }).click();
+  await expect(receiptRow(d1, 'SW-5')).toHaveCount(1);
   await receiptRow(d1, 'SW-5').getByRole('button', { name: /^标争议 / }).click();
   await field(d1, '原因').fill('单号录错了，重新记');
   await submit(d1);
   await said(d1, '回执已标争议');
-  await receipt(d1, { kind: 'REJECTED', message: 'SW-6', number: billNo, reason: '商品编号与申报要素不符' });
+  await receipt(d1, right);
   await submit(d1);
-  await expect(receiptRow(d1, 'SW-6')).toContainText('已核对');
+  await said(d1, '回执已记');
+  await expect(receiptRow(d1, 'SW-5').filter({ hasText: billNo }).filter({ hasText: '已核对' })).toHaveCount(1);
+  await receipt(d1, right);
+  await submit(d1);
+  await said(d1, '这个来源编号已经记过，是回执 CR');
+  await expect(receiptRow(d1, 'SW-5')).toHaveCount(2);
+  await expect(d1.getByText('这条已经退回了交接，不能再标争议')).toBeVisible();
   await d1.goto(`/export-declarations/${declaration}`);
   await badge(d1, '被退单');
   await expect(d1.getByText('海关退回了这一版：出新版本，改好再交。')).toBeVisible();
   await axe(d1, 'declaration returned');
   await tab(d1, '出新版本');
-  await d1.getByRole('group', { name: '第 2 行', exact: true }).getByLabel('商品编号', { exact: true }).fill('8544422100');
+  const code = d1.getByRole('group', { name: '第 2 行', exact: true }).getByLabel('商品编号', { exact: true });
+  const workTabs = d1.getByRole('button', { name: `关闭 报关单 ${declaration}` });
+  await code.fill('1111111111');
+  await d1.getByRole('link', { name: `报关案 ${caseHC1}` }).click();
+  await expect(dialog(d1)).toContainText('离开这一页，没保存的修改就没有了。');
+  await axe(d1, 'leave with what is typed');
+  await dialog(d1).getByRole('button', { name: '留在这里' }).click();
+  await expect(code).toHaveValue('1111111111');
+  // the page's own tabs keep what is typed; closing the last work tab of the page asks, and stays with it
+  while (await workTabs.count() > 1) await workTabs.last().click();
+  await expect(d1.getByText('有没保存的修改').first()).toBeVisible();
+  await workTabs.click();
+  await dialog(d1).getByRole('button', { name: '留在这里' }).click();
+  await expect(workTabs).toHaveCount(1);
+  await d1.getByRole('link', { name: `报关案 ${caseHC1}` }).click();
+  await dialog(d1).getByRole('button', { name: '放弃修改并离开' }).click();
+  await expect(d1).toHaveURL(new RegExp(`/customs-cases/${caseHC1}`));
+  await d1.goto(`/export-declarations/${declaration}`);
+  await tab(d1, '出新版本');
+  await expect(code).toHaveValue('8544421100');
+  await code.fill('8544422100');
   await d1.getByLabel('标记唛码', { exact: true }).fill('HC1 / JFK');
   await button(d1, '出新版本').click();
   await submit(d1, '出新版本');
@@ -532,13 +575,13 @@ test('customs returns the declaration: its next version, what changed, handed ov
   await expect(table(d1, '各版本').getByRole('row')).toHaveCount(3);
   await axe(d1, 'declaration versions');
   await d1.goto(`/customs-cases/${caseHC1}?tab=receipts`);
-  await receipt(d1, { kind: 'ACCEPTED', message: 'SW-7', number: billNo, declaration: '223320261000012399' });
+  await receipt(d1, { kind: 'ACCEPTED', message: 'SW-7', number: billNo, declaration: '223320261000012399', version: 2 });
   await submit(d1);
   await expect(receiptRow(d1, 'SW-7')).toContainText('已核对');
   await d1.goto(`/export-declarations/${declaration}`);
   await badge(d1, '海关已受理');
   await expect(d1.getByText('海关编号 223320261000012399')).toBeVisible();
-  console.log('walk: a rejection with a wrong number disputed, the right one returns the hand-over; version 2 states why and what changed, handed over, accepted as 223320261000012399');
+  console.log('walk: a rejection with a wrong number: the right one under the same mail’s number refused until it is disputed, then recorded, once, and returns the hand-over; what is typed is not left without asking; version 2 states why and what changed, handed over, accepted as 223320261000012399');
 });
 
 test('HC3’s house manifest: drafted by the worker, filed; changed after its time limit with a change application; returned', async ({ browser, request }) => {
@@ -567,6 +610,7 @@ test('HC3’s house manifest: drafted by the worker, filed; changed after its ti
   await button(d1, '定稿').click();
   await submit(d1, '定稿');
   await said(d1, '已定稿');
+  await expect(d1.getByText('已过时限', { exact: true }).first()).toBeVisible(); // prepared, and still not with the transmitter
   await button(d1, '交给传输人').first().click();
   await expect(field(d1, '传输人')).toHaveValue('trans-hm');
   await expect(field(d1, '变更的情形')).toHaveCount(0); // a first filing takes no change application
@@ -579,6 +623,7 @@ test('HC3’s house manifest: drafted by the worker, filed; changed after its ti
   await submit(d1);
   await expect(receiptRow(d1, 'HM-SW-1')).toContainText('已核对');
   await badge(d1, '海关已受理');
+  await expect(button(d1, '交给传输人')).toHaveCount(0); // customs has this version
   await axe(d1, 'manifest receipts');
   // the consignee's address corrected: the order's party, the HAWB drafted and approved again; the worker drafts version 2
   const hq = (await g.get('/v1/parties/consignee-us/addresses/HQ')).body;
@@ -615,7 +660,7 @@ test('HC3’s house manifest: drafted by the worker, filed; changed after its ti
   await expect(row(d1, '交接', '第三十一条：收货人地址更正')).toBeVisible();
   await axe(d1, 'manifest hand-overs');
   await tab(d1, '回执');
-  await receipt(d1, { kind: 'RETURNED', message: 'HM-SW-2', number: 'SHA0000503', numberLabel: '分单号', reason: '变更申请缺盖章' });
+  await receipt(d1, { kind: 'RETURNED', message: 'HM-SW-2', number: 'SHA0000503', numberLabel: '分单号', reason: '变更申请缺盖章', version: 2 });
   await submit(d1);
   await badge(d1, '被退回');
   await d1.goto('/house-manifests');

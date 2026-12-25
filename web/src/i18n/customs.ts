@@ -132,6 +132,19 @@ export function customsSays(text?: string): string {
   return t;
 }
 
+const conditionNames: Record<string, string> = { CUSTOMS: '海关放行', DOCUMENT_CONTROL: '单证控制', CREDIT: '信用', SCREENING: '制裁筛查' };
+
+/** The conditions a DOC_RELEASE_BLOCKED names ("CUSTOMS FAILED: basis; SCREENING FAILED: basis"), in Chinese; of a
+ * screening hold only that compliance is asked. Empty where it names none. */
+export function stoppingSays(detail: string): string {
+  const from = detail.search(/\b(?:CUSTOMS|DOCUMENT_CONTROL|CREDIT|SCREENING) (?:FAILED|UNKNOWN): /);
+  if (from < 0) return '';
+  return detail.slice(from).split(/; (?=(?:CUSTOMS|DOCUMENT_CONTROL|CREDIT|SCREENING) (?:FAILED|UNKNOWN): )/).map((part) => {
+    const [, condition = '', result, basis] = /^(\w+) (\w+): ([\s\S]*)$/.exec(part) ?? [];
+    return `${conditionNames[condition] ?? condition}${result === 'UNKNOWN' ? '不知道' : '不通过'}：${condition === 'SCREENING' ? '找合规处理' : customsSays(basis)}`;
+  }).join('；');
+}
+
 /** The label of a changed value: "header.net_kg.value", "line.2.hs_code", "document.version"; a manifest's own key. */
 export function changedField(key: string): string {
   const line = /^line\.(\d+)\.(\w+)$/.exec(key);
@@ -193,11 +206,11 @@ export const customs = {
     cols: { id: '回执', kind: '种类', state: '核对', source: '来源', message: '来源编号', customsAt: '海关时间', numbers: '编号', about: '对应的交接', by: '记录人', reason: '原因', evidence: '凭证' },
     fields: { handOver: '对应的交接', kind: '种类', source: '来源', message: '来源编号', customsAt: '海关时间', unified: '统一编号', declaration: '海关编号', bill: '提运单号', house: '分单号', reason: '海关写的原因', file: '回执文件' },
     customsAtHint: '照回执上写的填，精确到秒：几条回执谁先谁后按它算',
-    messageHint: '邮件、报文或文件上的编号。同一来源的同一编号只记一次', declarationHint: '18 位数字；受理回执必填', billHint: '照回执上写的填，系统会和交出去的那一版核对', declarationWrong: '海关编号要 18 位数字', unifiedWrong: '统一编号是 1 到 32 位大写字母或数字',
+    messageHint: '邮件、报文或文件上的编号。一个编号只记一条回执；同一封邮件里有几条，从第二条起在编号后面加 -2、-3', recordedBefore: (id: string) => `这个来源编号已经记过，是回执 ${id}，没有新记`, declarationHint: '18 位数字；受理回执必填', declarationHintL0: '18 位数字；海关文件必填：说明是哪一份报关单', billHint: '照回执上写的填，系统会和交出去的那一版核对', declarationWrong: '海关编号要 18 位数字', unifiedWrong: '统一编号是 1 到 32 位大写字母或数字',
     second: '这一条要另一个人核对后才算数', atOnce: '编号和交出去的一致就马上算数，不用第二个人核对', wordOnly: '客户说的只作记录，不影响状态',
     handOverOf: (id: string, version: number, status: string) => `${id}（第 ${version} 版，${status}）`, noHandOver: '还没有交给报关行的报关单，不能记回执', noManifestHandOver: '还没有交给传输人，不能记回执',
     verify: '核对', verifyNote: '对着凭证核对种类、海关时间和编号。核对后这条回执就算数，状态和放行证据跟着变。', verifyMine: '这条是你记的，要另一个人核对', verifyAgain: '再核对一次', verifyAgainNote: '编号对不上的，等另一条回执标了争议或改正后，才能核对通过。',
-    dispute: '标争议', disputeNote: '标了争议的回执不再算数，不能恢复。要用时重新记一条。', disputeRelease: '放行证据依据这条回执：标争议后会收回，已授权的放货也要撤销。',
+    dispute: '标争议', disputeNote: '标了争议的回执不再算数，不能恢复。要用时重新记一条，来源编号照原来的写。', disputeRelease: '放行证据依据这条回执：标争议后会收回，已授权的放货也要撤销。',
     none: '还没有回执', checks: '核对记录', checkedBy: (by: string) => `${by} 核对`, disputedBy: (by: string, why: string) => `${by} 标了争议：${why}`, differs: (why: string) => `对不上：${why}`,
     unified: '统一编号', declaration: '海关编号', bill: '提运单号', returned: '这条已经退回了交接，不能再标争议',
     customsTime: (t: string) => `海关时间 ${t}`,
@@ -209,7 +222,7 @@ export const customs = {
     problems: '定稿前要补的', noProblems: '没有缺项，可以定稿', problemsNote: '保存草稿后由系统重新查。',
     prepare: '定稿', prepareNote: '定稿后这一版不能再改。系统会再读一遍报关案、订单和分单，有变化就不让定稿。',
     save: '保存草稿', saveNote: '保存时会重新读取报关案、组织资料、订单和分单。', newVersion: '出新版本', newVersionNote: '在现在的内容上起草下一版，交给报关行的还是原来那版，直到新版定稿并交出。',
-    unsaved: '有没保存的修改', discard: '放弃修改', changedElsewhere: '你打开之后，这份草稿被别人存过。保存前先“重新读取”，或放弃你的修改。',
+    unsaved: '有没保存的修改', discard: '放弃修改', changedElsewhere: '你打开之后，这份草稿被别人存过。要看别人存的，点“放弃修改”。要用你填的盖掉它：保存时会被拦下，点“重新读取”后再保存一次。', leaveNote: '离开这一页，没保存的修改就没有了。', stay: '留在这里', leave: '放弃修改并离开',
     fromSource: (v: string, s: string) => `按${s}：${v}`, noSource: '没有取到，请填写', keepSource: '不填就用取来的值', operatorOnly: '只能在这里填',
     fixed: '取来的值，不能在这里改：在来源那边改了，再保存一次草稿',
     addLine: '加一行', copyLine: '复制这一行', removeLine: '删除这一行', noLines: '还没有商品行', packsWrong: '件数写整数',
@@ -262,7 +275,7 @@ export const customs = {
     conditions: '四个条件', checkedAt: (no: number) => `第 ${no} 次检查`, conditionCols: { condition: '条件', result: '结果', basis: '依据', who: '找谁' },
     who: { CUSTOMS: '报关岗：在报关案里看', DOCUMENT_CONTROL: '单证岗：在分单页看', CREDIT: '财务：定信用结论', SCREENING: '合规' } as Record<string, string>,
     check: '再查一遍', checkNote: '现在重新查四个条件，记成新的一次检查。',
-    override: '写明原因放行信用', overrideNote: '只在财务没有结论时用。财务冻结了信用的，不能这样放行。以后每次检查都算这条放行。',
+    override: '写明原因放行信用', overrideNote: '只在财务没有结论时用。财务冻结了信用的，不能这样放行。记下后请单证岗点“再查一遍”，信用这一条才会通过；以后每次检查都算这条放行。',
     authorize: '授权放货', authorizeNote: '提交时再查一遍条件，都通过才授权，并生成给目的港代理的放货指令。授权不等于已经交货。', agent: '目的港代理', agentHint: '要有“海外代理”角色', noAgents: '交易方里还没有批准过海外代理角色的企业',
     releaseTo: '放给谁', holderHint: '持有正本的人；不填就写“正本的持有人”', holderOf: (v: number) => `第 ${v} 版正本的持有人`, toConsignee: '放给分单上的记名收货人', until: '授权截止', untilHint: '不填就没有截止时间', untilPast: '截止时间要晚于现在', channel: '怎么发给代理',
     revoke: '撤销授权', revokeNote: '撤销后生成给代理的撤销通知，要马上发出去并记下结果。', revokeLate: '代理已经报告放货：这是迟到的撤销，货可能已经交出去了。撤销只作记录，追货要另外处理。',
@@ -271,10 +284,10 @@ export const customs = {
     authCols: { no: '序号', agent: '目的港代理', to: '放给', until: '截止', by: '授权人', at: '授权时间', revoked: '撤销', reason: '撤销原因' }, noAuthorizations: '还没有授权', expired: '已过期',
     sendingCols: { no: '序号', kind: '内容', to: '发给', channel: '方式', status: '发送', at: '生成时间', reference: '发送凭据' }, noSendings: '还没有要发的指令或通知',
     outcome: '记发送结果', outcomeNote: '发给代理后记下结果。不知道有没有发到，就记“不确定”，查明后再记。', outcomeField: '结果', reference: '发送凭据', referenceHint: '邮件编号、签收单号或门户的回执；记“已发出”时必填', pdf: '下载 PDF',
-    report: '记代理的报告', reportNote: '照代理发来的邮件或回执填。', reportKind: '报告的事', authorizationNo: '按哪次授权', authorizationOf: (n: number, agent: string) => `第 ${n} 次（${agent}）`, deliveredTo: '货交给了谁', serial: '第几份正本', reportedAt: '代理说的时间', reportedAtHint: '照代理写的填，精确到秒', reportedBefore: '代理说的时间早于这次授权：核对时间，或选对是按哪次授权放的', reportFile: '代理的邮件或回执',
+    report: '记代理的报告', reportNote: '照代理发来的邮件或回执填。', reportKind: '报告的事', authorizationNo: '按哪次授权', authorizationOf: (n: number, agent: string) => `第 ${n} 次（${agent}）`, deliveredTo: '货交给了谁', serial: '第几份正本', reportedAt: '代理说的时间', reportedAtHint: '照代理写的填，精确到秒', reportedBefore: '代理说的时间早于这次授权：核对时间，或选对是按哪次授权放的', reportedLater: '代理说的时间晚于现在：核对时间', reportFile: '代理的邮件或回执',
     reportCols: { no: '序号', kind: '报告的事', to: '交给', serial: '正本', reportedAt: '代理说的时间', by: '记录人' }, noReports: '还没有代理的报告', serialOf: (n: number) => `第 ${n} 份`, allSurrendered: '正本都报告过收回了', noAuthorization: '还没有授权，不能记放货',
     checkCols: { no: '序号', at: '检查时间', by: '检查人', version: '分单版本' }, system: '后台程序自动检查', overrides: '信用放行', overrideCols: { no: '序号', reason: '原因', by: '放行人', at: '时间' },
-    done: { check: '已重新检查', override: '信用已写明原因放行', authorize: '已授权，放货指令已生成', revoke: '已撤销，撤销通知已生成', outcome: '发送结果已记', report: '代理的报告已记', close: '放货案已结束' }, none: '这份分单还没有放货案。',
+    done: { check: '已重新检查', override: '信用已写明原因放行：请单证岗点“再查一遍”，条件才会更新', authorize: '已授权，放货指令已生成', revoke: '已撤销，撤销通知已生成', outcome: '发送结果已记', report: '代理的报告已记', close: '放货案已结束' }, none: '这份分单还没有放货案。',
     facts: { document: '分单', shipment: '货票', legalEntity: '法人', type: '放货方式', originals: '正本份数', opened: '开案', closed: '结束原因' }, pdfOf: (id: string, no: number) => `${id}-${no}.pdf`,
   },
   document: { tab: '放货和分舱单' },
@@ -315,7 +328,8 @@ export const customs = {
     CUS_NO_ENTRUSTMENT: '客户自己报的案没有报关行，不用记委托',
     CUS_NO_EXPORTER: '订单没有写发货人：选出口人',
     CUS_NO_FILER: '订单没有写谁来报：在这里选',
-    CUS_NUMBERS_DO_NOT_MATCH: '编号和交出去的那一版（或别的回执）对不上，不能核对通过：写错的那条标争议，再重新记',
+    CUS_MESSAGE_RECORDED: '这个来源编号已经记过一条回执，内容和这次的不一样，没有新记。那一条写错了，先给它标争议，再用同一个编号重新记；是同一封邮件里的另一条回执，在编号后面加 -2',
+    CUS_NUMBERS_DO_NOT_MATCH: '编号和交出去的那一版（或别的回执）对不上，不能核对通过：写错的那条标争议，再用原来的来源编号重新记',
     CUS_OPERATOR_RELEASE: '经手这张订单的人不能自己解除它的筛查扣留',
     CUS_ORDERS_DISAGREE: '这票货的几张订单写得不一样：先在订单上统一；只是发货人不同的，在这里选出口人',
     CUS_OUTCOME: '这次交接现在不能记这个结果：重新读取看现在的状态',

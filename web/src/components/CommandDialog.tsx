@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from '@idpxyz/ui-primitives';
 import { prepareCommand, sendCommand, type Answer, type PreparedCommand } from '../api/http';
 import type { CommandSpec } from '../api/commands';
-import { ApiError, messageOf, type Problem } from '../api/problem';
+import { ApiError, detailOf, messageOf, type Problem } from '../api/problem';
 import { getSession } from '../auth/session';
 import { onLegalEntityChange } from '../api/entity';
 import { zhCN } from '../i18n/zh-CN';
@@ -30,7 +30,7 @@ const changedMeanwhile = new Set(['VERSION_CONFLICT', 'COM_POLICY_CHANGED']);
 
 /** The refusals a re-read helps with although the record itself did not change: what the form rests on did (V2.191's
  * review, M1). */
-const restsOnMore = new Set(['CUS_CHANGE_APPLICATION_REQUIRED', 'CUS_DECLARATION_INCOMPLETE', 'CUS_SOURCES_CHANGED', 'DOC_RELEASE_BLOCKED', 'FIN_ACCRUAL_CLOSED', 'FIN_ATTRIBUTION_MISSING', 'FIN_ATTRIBUTION_RECONFIRM', 'FIN_COST_VERSION', 'FIN_HOUSE_NOT_LEFT', 'FIN_MANUAL_SHARES', 'FIN_MATCH_EXCEEDS', 'FIN_NOT_USED_HOUSES', 'FIN_POOL_OPENED', 'FIN_PREVIEW_STALE', 'FIN_REVIEW_STALE']);
+const restsOnMore = new Set(['CUS_ANSWERED_BY_CUSTOMS', 'CUS_CHANGE_APPLICATION_REQUIRED', 'CUS_DECLARATION_INCOMPLETE', 'CUS_FILER_MISMATCH', 'CUS_FILING_BLOCKED', 'CUS_MANIFEST_PENDING', 'CUS_NO_DECLARATION', 'CUS_ORDERS_DISAGREE', 'CUS_OUTCOME', 'CUS_SOURCES_CHANGED', 'DOC_RELEASE_BLOCKED', 'FIN_ACCRUAL_CLOSED', 'FIN_ATTRIBUTION_MISSING', 'FIN_ATTRIBUTION_RECONFIRM', 'FIN_COST_VERSION', 'FIN_HOUSE_NOT_LEFT', 'FIN_MANUAL_SHARES', 'FIN_MATCH_EXCEEDS', 'FIN_NOT_USED_HOUSES', 'FIN_POOL_OPENED', 'FIN_PREVIEW_STALE', 'FIN_REVIEW_STALE']);
 
 /** The 409s that ask for the same request again (a one-step operation's id is its key). */
 const resendCodes = new Set(['ONE_STEP_RUNNING', 'ONE_STEP_BUSY', 'ONE_STEP_OUTCOME_UNKNOWN']);
@@ -61,8 +61,11 @@ export interface CommandDialogProps {
   body: () => Record<string, unknown> | string;
   children: ReactNode;
   submitLabel?: string;
-  /** after success: refresh what shows the result */
-  onDone?: (answer: Answer<unknown>) => void;
+  /** after success: refresh what shows the result. sent is the body as it was sent: one kept from an earlier opening names
+   * its own ids, not the form's (V2.192's review, L5) */
+  onDone?: (answer: Answer<unknown>, sent: Record<string, unknown>) => void;
+  /** after a refusal: one CUS recorded (a hand-over blocked) changes what the page shows, and what is sent next */
+  onRefused?: (problem: Problem) => void;
   /** after a 409, or a refusal because something else changed: read what the form shows again. One that answers a promise
    * is waited for: its value, when it has one, is the revision the next submit sends; one that fails says so. */
   onReload?: () => void | Promise<string | null | void>;
@@ -118,7 +121,7 @@ export function CommandDialog(props: CommandDialogProps) {
       const answer = await sendCommand<unknown>(prepared);
       unresolved.delete(key);
       setState({ kind: 'done', answer, resent });
-      props.onDone?.(answer);
+      props.onDone?.(answer, JSON.parse(prepared.body) as Record<string, unknown>);
     } catch (err) {
       const problem: Problem = err instanceof ApiError ? err.problem : { status: 0, code: 'RESULT_UNKNOWN' };
       // a one-step operation running, busy or with a step's outcome unknown: the server asks for the same request again,
@@ -131,7 +134,10 @@ export function CommandDialog(props: CommandDialogProps) {
       unresolved.delete(key);
       // only a stale revision is "changed meanwhile"; any other 409 (an id taken, a version pending) says its own reason
       if (changedMeanwhile.has(problem.code)) setState({ kind: 'conflict', problem });
-      else setState({ kind: 'refused', problem });
+      else {
+        setState({ kind: 'refused', problem });
+        props.onRefused?.(problem);
+      }
     }
   };
 
@@ -249,11 +255,12 @@ export function CommandDialog(props: CommandDialogProps) {
 
 function Refusal({ problem }: { problem: Problem }) {
   const { text, known } = messageOf(problem);
+  const detail = detailOf(problem);
   return (
     <div role="alert" className="text-red-800 bg-red-50 border border-red-300 rounded px-3 py-2 flex flex-col gap-1">
       <span>{text}</span>
-      {problem.detail && known && <span className="text-[13px] text-red-900">{problem.detail}</span>}
-      <ProblemDetails code={problem.code} detail={problem.detail} correlationId={problem.correlationId} open={!known} />
+      {detail && known && <span className="text-[13px] text-red-900">{detail}</span>}
+      <ProblemDetails code={problem.code} detail={detail} correlationId={problem.correlationId} open={!known} />
     </div>
   );
 }

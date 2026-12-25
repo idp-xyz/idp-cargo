@@ -299,6 +299,7 @@ export const zhCN = {
       MISSING_CUSTOMS_CASE: '缺报关案：建立报关案',
       CUSTOMS_ORDERS_DISAGREE: '报关与订单不一致：核对后更正',
       MANIFEST_TO_UPDATE: '分舱单要更新：更新后重发',
+      CUSTOMS_RECEIPT_TO_CHECK: '有回执等核对：对着凭证核对，不对的标争议',
       RELEASE_TO_REVOKE: '放货要撤销：撤销放货指令',
       SCREENING_HOLD: '筛查扣留：合规人员复核后放行或确认命中',
       SCREENING_HOLD_HINT: '筛查有提示：留意合规复核结果',

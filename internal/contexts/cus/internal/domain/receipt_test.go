@@ -82,9 +82,28 @@ func TestCustomsReceipts(t *testing.T) {
 	if f := cl.DeclarationFiling("D-1"); f.Status != FilingAccepted || f.DeclarationNo != "220120261000012345" {
 		t.Fatalf("filing %+v", f)
 	}
-	// the same message again is the first receipt
-	if r, ok := cl.OfMessage(SourceBroker, " M-R-1 "); !ok || r.ReceiptID != "R-1" {
-		t.Fatalf("the message recorded: %v %v", r.ReceiptID, ok)
+	// the same message again is the first receipt, its file and its spaces aside; one that says something else is refused
+	same := forwarded("R-1", ReceiptAccepted, hours(2))
+	same.ReceiptID, same.MessageID, same.EvidenceSHA256 = "R-1B", " M-R-1 ", strings.Repeat("0", 64)
+	same.CustomsAt = same.CustomsAt.Add(999) // kept to the microsecond
+	if r, ok, err := cl.Recorded(same); !ok || err != nil || r.ReceiptID != "R-1" {
+		t.Fatalf("the message recorded: %v %v %v", r.ReceiptID, ok, err)
+	}
+	for name, change := range map[string]func(*CustomsReceipt){
+		"another kind": func(r *CustomsReceipt) { r.Kind = ReceiptReleased }, "another time": func(r *CustomsReceipt) { r.CustomsAt = hours(3) },
+		"another number": func(r *CustomsReceipt) { r.DeclarationNo = "220120261000012346" }, "another bill": func(r *CustomsReceipt) { r.BillNo = "X" },
+		"another hand-over": func(r *CustomsReceipt) { r.SubmissionID = "S-2" }, "a unified number": func(r *CustomsReceipt) { r.UnifiedNo = "I2026" },
+		"a reason": func(r *CustomsReceipt) { r.Reason = "x" }} {
+		o := same
+		change(&o)
+		if _, ok, err := cl.Recorded(o); ok || !errors.Is(err, ErrMessageRecorded) || !strings.Contains(err.Error(), "R-1") {
+			t.Errorf("%s under the message's number: %v %v", name, ok, err)
+		}
+	}
+	elsewhere := same
+	elsewhere.Source, elsewhere.Kind = SourceCarrier, ReceiptReleased
+	if _, ok, err := cl.Recorded(elsewhere); ok || err != nil {
+		t.Fatalf("the number of another source: %v %v", ok, err)
 	}
 	// a bill that is not the version's, and a number that is not the acceptance's: not matched, moving nothing
 	other := forwarded("R-2", ReceiptCleared, hours(3))

@@ -171,6 +171,9 @@ export const router = createRouter({
     jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit,
     customsCases, customsCase, declaration, capabilities, houseManifests, houseManifest, cargoReleases, cargoRelease])]),
   defaultNotFoundComponent: NotFoundPage,
+  // another record is another page: what was typed, chosen or opened for one is never shown, or sent, for the next
+  // (V2.192's review, H1). A tab or a filter, in the query, keeps the page.
+  defaultRemountDeps: ({ params }) => params,
   parseSearch,
   stringifySearch,
 });

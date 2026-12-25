@@ -54,11 +54,13 @@ type CustomsCaseList struct {
 }
 
 // ListHouseManifestSummaries asks for house manifests: of a filing status, a master number, a legal entity or shipments
-// (ShipmentIDs: at most 100, separated by commas), or those with a draft to prepare and hand over (NeedsUpdate).
+// (ShipmentIDs: at most 100, separated by commas), those with a draft to prepare and hand over (NeedsUpdate), or those with
+// a receipt waiting to be checked (AwaitingCheck).
 type ListHouseManifestSummaries struct {
 	TenantID      string
 	FilingStatus  string
 	NeedsUpdate   bool
+	AwaitingCheck bool
 	MasterNumber  string
 	LegalEntityID string
 	ShipmentIDs   string
@@ -68,7 +70,8 @@ type ListHouseManifestSummaries struct {
 
 // HouseManifestSummary is a house manifest's row. Version and Purpose are its latest version's, Problems what keeps that
 // version, a draft, from being prepared. DeadlineAt is the time limit of its filing (FilingLimit): the one its first
-// hand-over was made against, else, while a draft waits, the one in force now; none (a zero time) when none is known.
+// hand-over was made against, else, while its latest version is not with the transmitter, the one in force now; none (a
+// zero time) when none is known. ReceiptsToCheck counts an open manifest's receipts that wait for another person's check.
 type HouseManifestSummary struct {
 	ManifestID      string
 	DocumentID      string

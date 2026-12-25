@@ -89,7 +89,7 @@ func (m *Module) ListHouseManifestSummaries(ctx context.Context, q api.ListHouse
 		return api.HouseManifestList{}, err
 	}
 	rows, next, err := m.queries(q.TenantID).ManifestSummaries(ctx, q.TenantID, application.ManifestFilter{FilingStatus: q.FilingStatus,
-		MasterNumber: q.MasterNumber, LegalEntity: q.LegalEntityID, Shipments: shipments, NeedsUpdate: q.NeedsUpdate}, q.After, limit)
+		MasterNumber: q.MasterNumber, LegalEntity: q.LegalEntityID, Shipments: shipments, NeedsUpdate: q.NeedsUpdate, AwaitingCheck: q.AwaitingCheck}, q.After, limit)
 	if err != nil {
 		return api.HouseManifestList{}, wrap(err)
 	}
@@ -103,14 +103,9 @@ func (m *Module) ListHouseManifestSummaries(ctx context.Context, q api.ListHouse
 		x := api.HouseManifestSummary{ManifestID: st.ManifestID, DocumentID: st.DocumentID, HouseNumber: v.Content.HouseNumber,
 			MasterNumber: st.Versions[0].Content.MasterNumber, ShipmentID: st.ShipmentID, LegalEntityID: st.LegalEntityID, Level: string(st.Level),
 			Status: string(st.Status), FilingStatus: r.Manifest.FilingStatus(), NeedsUpdate: r.Manifest.NeedsUpdate(), Version: v.No, Purpose: string(v.Purpose),
-			DeadlineAt: due.At, DeadlineSource: due.Source, CreatedAt: st.CreatedAt, Revision: r.Revision}
+			ReceiptsToCheck: r.Manifest.ToCheck(), DeadlineAt: due.At, DeadlineSource: due.Source, CreatedAt: st.CreatedAt, Revision: r.Revision}
 		if v.Purpose == domain.PurposeFile && v.Status == domain.VersionDraft {
 			x.Problems = len(domain.ManifestProblems(v.Content))
-		}
-		for _, receipt := range st.Receipts {
-			if receipt.Status() == domain.ReceiptPending {
-				x.ReceiptsToCheck++
-			}
 		}
 		out.Items = append(out.Items, x)
 	}

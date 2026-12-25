@@ -169,6 +169,7 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   [/^\/v1\/export-declarations\/([^/]+)/, (m) => `/export-declarations/${m[1]}`],
   [/^\/v1\/filing-capabilities(\/|$)/, () => '/filing-capabilities'],
   [/^\/v1\/(house-manifests\/to-update)$/, () => '/house-manifests?show=UPDATE'],
+  [/^\/v1\/house-manifests\/([^/]+)\/receipts/, (m) => `/house-manifests/${m[1]}?tab=receipts`],
   [/^\/v1\/house-manifests\/([^/]+)/, (m) => `/house-manifests/${m[1]}`],
   [/^\/v1\/house-manifest-summaries$/, () => '/house-manifests'],
   [/^\/v1\/cargo-releases\/to-revoke$/, () => '/cargo-releases?phase=CONDITIONS_CHANGED'],

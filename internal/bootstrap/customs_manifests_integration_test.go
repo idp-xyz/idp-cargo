@@ -209,7 +209,9 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if err = prepare("prep-1", id); err != nil {
 		t.Fatal(err)
 	}
-	manifestListHolds(t, ctx, m, tenant) // V2.192
+	if row := manifestListHolds(t, ctx, m, tenant)[id]; row.DeadlineSource != "the test's limit" || row.NeedsUpdate { // V2.192: it runs until the hand-over (二十三之三)
+		t.Fatalf("its row, prepared: %+v", row)
+	}
 	if err = handOver("hand-1", id, "HMS-1", "trans-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +335,11 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if rows := manifestListHolds(t, ctx, m, tenant); len(rows) != 3 || rows[id3].DeadlineSource != "" || !rows[id3].DeadlineAt.IsZero() { // V2.192: no limit known
 		t.Fatalf("the rows: %+v", rows)
 	}
+	w.docs.limit(now().Add(time.Hour))
+	if row := manifestListHolds(t, ctx, m, tenant)[id3]; row.DeadlineSource != "the test's limit" { // V2.192: a blocked hand-over recorded none that holds
+		t.Fatalf("the row of the blocked one: %+v", row)
+	}
+	w.docs.limit(time.Time{})
 	// each database rule, written by hand
 	fixture, err := w.platform.newDB()
 	if err != nil {

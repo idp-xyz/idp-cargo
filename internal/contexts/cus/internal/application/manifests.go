@@ -358,18 +358,20 @@ func (d Deps) RecordManifestOutcome(ctx context.Context, cmd api.RecordManifestO
 		})
 }
 
-// RecordManifestReceipt records customs' answer of a house manifest; a source's message recorded before answers its
-// first receipt.
+// RecordManifestReceipt records customs' answer of a house manifest; a source's message recorded before and not disputed
+// answers its first receipt.
 func (d Deps) RecordManifestReceipt(ctx context.Context, cmd api.RecordManifestReceipt) (Receipt, error) {
 	at := cmd.OccurredAt.UTC()
 	return d.changeManifest(ctx, cmd, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, api.ActionRecordManifestReceipt, cmd.ManifestID, -1, at,
 		func(_ context.Context, m *cus.Manifest, entered time.Time) (Receipt, error) {
-			if prior, ok := m.OfMessage(cus.ReceiptSource(cmd.Source), cmd.MessageID); ok {
-				return Receipt{ReceiptID: prior.ReceiptID}, nil
+			said := cus.CustomsReceipt{ReceiptID: cmd.ReceiptID, SubmissionID: cmd.SubmissionID, Kind: cus.ReceiptKind(cmd.Kind),
+				Source: cus.ReceiptSource(cmd.Source), MessageID: cmd.MessageID, CustomsAt: cmd.CustomsAt, BillNo: cmd.HouseNumber,
+				EvidenceRef: cmd.EvidenceRef, EvidenceSHA256: cmd.EvidenceSHA256, Reason: cmd.Reason, RecordedBy: cmd.ActorID}
+			prior, ok, err := m.Recorded(said)
+			if err != nil || ok {
+				return Receipt{ReceiptID: prior.ReceiptID}, err
 			}
-			return Receipt{ReceiptID: cmd.ReceiptID}, m.RecordReceipt(cus.CustomsReceipt{ReceiptID: cmd.ReceiptID, SubmissionID: cmd.SubmissionID,
-				Kind: cus.ReceiptKind(cmd.Kind), Source: cus.ReceiptSource(cmd.Source), MessageID: cmd.MessageID, CustomsAt: cmd.CustomsAt, BillNo: cmd.HouseNumber,
-				EvidenceRef: cmd.EvidenceRef, EvidenceSHA256: cmd.EvidenceSHA256, Reason: cmd.Reason, RecordedBy: cmd.ActorID}, at, entered)
+			return Receipt{ReceiptID: cmd.ReceiptID}, m.RecordReceipt(said, at, entered)
 		})
 }
 

@@ -53,9 +53,10 @@ const releasesOf = (ids: readonly string[]) => ({ queryKey: ['doc-releases', 'of
 export function liveCase(rows: readonly CaseRow[]): CaseRow | undefined {
   return rows.find((r) => r.status !== 'CANCELLED');
 }
-/** The release case that counts of a document's or a shipment's: one still open, else the last closed. */
-export function liveRelease(rows: readonly ReleaseRow[]): ReleaseRow | undefined {
-  return rows.find((r) => r.phase !== 'CLOSED') ?? rows[0];
+/** The release cases that count of a shipment's: each still open (a shipment's documents have one each), else the closed. */
+export function releasesShown(rows: readonly ReleaseRow[]): readonly ReleaseRow[] {
+  const open = rows.filter((r) => r.phase !== 'CLOSED');
+  return open.length > 0 ? open : rows;
 }
 
 function ManifestsTable({ rows, caption }: { rows: ManifestRow[]; caption: string }) {
@@ -194,8 +195,8 @@ export function ConsolidationCustoms({ shipments }: { shipments: string[] }) {
               } },
             ] : []),
             ...(documents ? [{ id: 'release', header: k.cols.cargoRelease, enableSorting: false, accessorFn: () => '', cell: (v: { row: { original: { id: string } } }) => {
-              const x = liveRelease((releases.data ?? []).filter((r) => r.shipment_id === v.row.original.id));
-              return x ? <ReleaseLink id={x.case_id} text={enums.name('doc.cargo_release.phase', x.phase)} /> : muted(k.noRelease);
+              const mine = releasesShown((releases.data ?? []).filter((r) => r.shipment_id === v.row.original.id));
+              return mine.length === 0 ? muted(k.noRelease) : <span className="flex flex-col items-start gap-1">{mine.map((x) => <ReleaseLink key={x.case_id} id={x.case_id} text={[x.document_number, enums.name('doc.cargo_release.phase', x.phase)].filter(Boolean).join(' ')} />)}</span>;
             } }] : []),
           ]} />
       )}

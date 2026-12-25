@@ -1,5 +1,5 @@
 import { NoPermissionState, SectionErrorState, UnavailableState } from '@idpxyz/ui-primitives';
-import { ApiError, messageOf } from '../api/problem';
+import { ApiError, detailOf, messageOf } from '../api/problem';
 import { zhCN } from '../i18n/zh-CN';
 
 // A read that failed, in idp-ui's page states (验收标准_阶段11_界面.md 十 16, 22): 403 is "no permission", no answer or
@@ -14,7 +14,7 @@ export function ProblemView({ error, onRetry }: { error: unknown; onRetry?: () =
     return (
       <div className="flex flex-col gap-2">
         <SectionErrorState message={text} onRetry={onRetry} />
-        <ProblemDetails code={p.code} detail={p.detail} correlationId={p.correlationId} open={!known} />
+        <ProblemDetails code={p.code} detail={detailOf(p)} correlationId={p.correlationId} open={!known} />
       </div>
     );
   }

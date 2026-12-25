@@ -70,7 +70,7 @@ describe('where a to-do is handled (十 21)', () => {
     // V2.192: customs, house manifests and cargo release
     for (const [where, href] of [
       ['GET /v1/customs-cases/CC-1', '/customs-cases/CC-1'], ['GET /v1/customs-cases/CC-1/receipts', '/customs-cases/CC-1?tab=receipts'], ['GET /v1/export-declarations/ED-1', '/export-declarations/ED-1'],
-      ['GET /v1/house-manifests/HM-1', '/house-manifests/HM-1'], ['GET /v1/house-manifests/to-update', '/house-manifests?show=UPDATE'], ['POST /v1/cargo-releases/RL-1/revoke', '/cargo-releases/RL-1'],
+      ['GET /v1/house-manifests/HM-1', '/house-manifests/HM-1'], ['POST /v1/house-manifests/HM-1/receipts/R-1/verification', '/house-manifests/HM-1?tab=receipts'], ['GET /v1/house-manifests/to-update', '/house-manifests?show=UPDATE'], ['POST /v1/cargo-releases/RL-1/revoke', '/cargo-releases/RL-1'],
       ['GET /v1/cargo-releases/to-revoke', '/cargo-releases?phase=CONDITIONS_CHANGED'], ['GET /v1/shipments/SH-1/customs-case', '/shipments/SH-1?tab=customs'], ['GET /v1/documents/D-1/house-manifests', '/documents/D-1?tab=release'],
     ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
   });

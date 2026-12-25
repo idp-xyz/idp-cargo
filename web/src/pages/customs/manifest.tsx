@@ -71,8 +71,10 @@ export function manifestSteps(x: Manifest): { reconcile: boolean; prepare: boole
   const last = (x.versions ?? []).at(-1);
   const pending = (x.hand_overs ?? []).some((h) => isPending(h, x.receipts ?? []));
   const returned = (x.hand_overs ?? []).some((h) => h.version === last?.version && h.status === 'RETURNED');
+  // customs took this very version: handing it over again would be a second filing (V2.192's review, L4)
+  const taken = (x.hand_overs ?? []).some((h) => h.version === last?.version && (x.receipts ?? []).some((r) => r.submission_id === h.submission_id && r.status === 'VERIFIED' && ['ACCEPTED', 'CHANGE_APPROVED'].includes(r.kind ?? '')));
   const l1 = x.level === 'L1';
-  return { reconcile: open, prepare: open && l1 && last?.status === 'DRAFT', handOver: open && l1 && last?.status === 'PREPARED' && !pending && !returned, pending: open && pending, receipt: open };
+  return { reconcile: open, prepare: open && l1 && last?.status === 'DRAFT', handOver: open && l1 && last?.status === 'PREPARED' && !pending && !returned && !taken, pending: open && pending, receipt: open };
 }
 
 /** Whether a hand-over now states a change application: one of a filing handed over before, after its time limit. */
@@ -127,9 +129,12 @@ export function HouseManifestPage() {
   const act = (label: string, perm: string, dlg: Dialog, when: boolean) =>
     when && allowed(perm) ? <Button key={label} variant="outline" className="text-[14px]" onClick={() => { setNotice(null); if (dlg === 'handOver') setSubmission(newId('MH')); setDialog(dlg); }}>{label}</Button> : null;
   const done = (what: keyof typeof m.done) => () => { setNotice(what); setDialog(null); refreshCustoms(qc); };
+  // a hand-over CUS blocked is recorded under its id: the next one takes another
+  const refused: Common['onRefused'] = (p) => { if (p.code === 'CUS_FILING_BLOCKED') { setSubmission(newId('MH')); refreshCustoms(qc); } };
   const common = (path: string, what: keyof typeof m.done): Common => ({ open: true, onOpenChange: (v) => { if (!v) setDialog(null); }, path, revision: etag, onReload: () => reread(q.refetch), onDone: done(what) });
   const says = notice && <Notice>{m.done[notice]}</Notice>;
-  const answered = (s?: string) => (x.receipts ?? []).some((r) => r.submission_id === s && r.status === 'VERIFIED');
+  // any receipt of it, checked or not, disputed too: CUS then refuses that it failed or never came
+  const answered = (s?: string) => (x.receipts ?? []).some((r) => r.submission_id === s);
   const savePDF = (v?: number) => void pdf.save(`/v1/house-manifests/${enc(id)}/versions/${v ?? 0}/pdf`, m.pdfOf(house, v ?? 0));
 
   const content = () => (
@@ -224,7 +229,7 @@ export function HouseManifestPage() {
       {dialog === 'reconcile' && <ReconcileDialog document={x.document_id ?? ''} onClose={() => setDialog(null)} onDone={done('reconcile')} />}
       {dialog === 'prepare' && <ConfirmDialog common={common(`/v1/house-manifests/${enc(id)}/prepare`, 'prepare')} title={m.prepare} description={m.prepareNote}>{last?.purpose === 'FILE' && <Problems list={last.problems} none={m.noProblems} />}</ConfirmDialog>}
       {dialog === 'handOver' && (
-        <HandOverDialog x={x} id={submission} common={common(`/v1/house-manifests/${enc(id)}/hand-overs`, 'handOver')} pdf={<><Button variant="outline" className="self-start text-[14px]" onClick={() => savePDF(last?.version)}>{zhCN.customs.declaration.pdf}</Button>{pdf.problem}</>} />
+        <HandOverDialog x={x} id={submission} common={{ ...common(`/v1/house-manifests/${enc(id)}/hand-overs`, 'handOver'), onRefused: refused }} pdf={<><Button variant="outline" className="self-start text-[14px]" onClick={() => savePDF(last?.version)}>{zhCN.customs.declaration.pdf}</Button>{pdf.problem}</>} />
       )}
       {dialog && typeof dialog === 'object' && <OutcomeDialog common={common(`/v1/manifest-hand-overs/${enc(dialog.outcome.submission_id ?? '')}/outcomes`, 'outcome')} status={dialog.outcome.status} answered={answered(dialog.outcome.submission_id)} note={m.outcomeNote} />}
     </>
@@ -261,14 +266,16 @@ export function ReconcileDialog({ document, onClose, onDone }: { document: strin
 function HandOverDialog({ x, id, common, pdf }: { x: Manifest; id: string; common: Common; pdf: ReactNode }) {
   const capability = useQuery(capabilityQuery(x.legal_entity_id ?? '', 'HOUSE_MANIFEST'));
   const listed = (capability.data?.data.brokers ?? []).filter((b) => b.in_force);
-  const [f, setF] = useState<HandOverForm>({ id, transmitter: '', situation: '', evidence: noEvidence });
+  const [f, setF] = useState<Omit<HandOverForm, 'id'>>({ transmitter: '', situation: '', evidence: noEvidence });
+  const [asked, setAsked] = useState(false);
   const set = (patch: Partial<HandOverForm>) => setF((was) => ({ ...was, ...patch }));
-  const form = { ...f, transmitter: f.transmitter || (listed.length === 1 ? (listed[0]!.party_id ?? '') : '') };
-  // CUS judges the time limit at the hand-over; past it here, the form asks for what CUS will
-  const change = needsChange(x, new Date(serverNow()));
+  const form = { ...f, id, transmitter: f.transmitter || (listed.length === 1 ? (listed[0]!.party_id ?? '') : '') };
+  // CUS judges the time limit at the hand-over; past it here, or once CUS asked, the form asks for what CUS will
+  const change = asked || needsChange(x, new Date(serverNow()));
   const last = (x.versions ?? []).at(-1);
   return (
-    <CommandDialog {...common} title={m.handOver} submitLabel={m.handOver} description={m.handOverNote(last?.version ?? 0)} subject={id} body={() => handOverBody(form, change)}>
+    <CommandDialog {...common} title={m.handOver} submitLabel={m.handOver} description={m.handOverNote(last?.version ?? 0)}
+      onRefused={(p) => { if (p.code === 'CUS_CHANGE_APPLICATION_REQUIRED') setAsked(true); common.onRefused?.(p); }} body={() => handOverBody(form, change)}>
       {pdf}
       {capability.isError && <ProblemView error={capability.error} onRetry={() => void capability.refetch()} />}
       {capability.isSuccess && listed.length === 0 && <p role="alert" className="text-amber-900">{m.noTransmitters}</p>}

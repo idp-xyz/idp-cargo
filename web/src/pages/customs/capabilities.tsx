@@ -13,7 +13,7 @@ import { DateTimeField, ReasonField, SelectField, reasonProblem } from '../../co
 import { Facts, Section } from '../../components/DetailPage';
 import { Tag } from '../../components/ProblemView';
 import { DateTime } from '../../components/Values';
-import { EntityFilter, FilterSelect, ListLayout, localInstant, localValue, useEntityFilter, useParties } from '../../components/Lists';
+import { EntityFilter, FilterSelect, ListLayout, localInstant, localValue, newId, useEntityFilter, useParties } from '../../components/Lists';
 import { withValue } from '../finance/shared';
 import { capabilityQuery, type Capability } from './cases';
 import { EvidenceInput, EvidenceView, ReasonDialog, enc, evidenceBody, isSet, noEvidence, refreshCustoms, type EvidenceForm } from './shared';
@@ -29,13 +29,19 @@ const roleOf: Record<Kind, string> = { EXPORT_DECLARATION: 'CUSTOMS_BROKER', HOU
 
 /** One party of the list as typed; one kept from the version before keeps its evidence as it was recorded. */
 export interface ListedForm {
+  /** the row, whatever its place: a file uploaded for it answers after another was taken out (V2.192's review, L8) */
+  key: string;
   party: string;
   from: string;
   until: string;
   evidence: EvidenceForm;
-  kept?: { ref: string; sha?: string };
+  /** as recorded: its evidence, and its validity to the second (the fields show minutes) */
+  kept?: { ref: string; sha?: string; from?: string; until?: string };
 }
-const nobody = (): ListedForm => ({ party: '', from: localValue(serverNow()), until: '', evidence: noEvidence });
+const nobody = (): ListedForm => ({ key: newId('L'), party: '', from: localValue(serverNow()), until: '', evidence: noEvidence });
+
+/** An instant as recorded while its field still shows it, else as typed. */
+const instantOf = (typed: string, was?: string): string | null => (isSet(was) && typed === localValue(was) ? was : localInstant(typed));
 
 /** A version's body: L0 lists nobody, L1 at least one party, each once, with its validity and registration's evidence. */
 export function capabilityBody(entity: string, kind: Kind, level: string, listed: readonly ListedForm[], reason: string): Record<string, unknown> | string {
@@ -46,11 +52,11 @@ export function capabilityBody(entity: string, kind: Kind, level: string, listed
       const at = (problem: string) => zhCN.finance.titled(p.broker(i + 1), problem);
       if (!b.party) return at(zhCN.command.required(p.brokers[kind]!));
       if (listed.findIndex((o) => o.party === b.party) !== i) return at(p.twice(b.party));
-      const from = localInstant(b.from);
+      const from = instantOf(b.from, b.kept?.from);
       if (!from) return at(zhCN.command.required(p.from));
-      const until = localInstant(b.until);
+      const until = instantOf(b.until, b.kept?.until);
       if (until === null) return at(zhCN.command.required(p.until));
-      if (until && until <= from) return at(zhCN.customs.cases.untilBefore);
+      if (until && Date.parse(until) <= Date.parse(from)) return at(zhCN.customs.cases.untilBefore);
       const evidence = b.kept && !b.evidence.file && !b.evidence.ref.trim() ? { evidence_ref: b.kept.ref, ...(b.kept.sha ? { evidence_sha256: b.kept.sha } : {}) } : evidenceBody(b.evidence, 'worded');
       if (typeof evidence === 'string') return at(evidence);
       brokers.push({ party_id: b.party, valid_from: from, ...(until ? { valid_until: until } : {}), ...evidence });
@@ -146,11 +152,11 @@ function RecordDialog({ entity, kind, now, onClose, onDone }: { entity: string; 
   const parties = useParties(roleOf[kind]);
   const [level, setLevel] = useState(now.version ? (now.level ?? 'L0') : 'L1');
   const [listed, setListed] = useState<ListedForm[]>(() => {
-    const kept = (now.brokers ?? []).map((b): ListedForm => ({ party: b.party_id ?? '', from: localValue(b.valid_from), until: localValue(b.valid_until), evidence: noEvidence, kept: { ref: b.evidence_ref ?? '', sha: b.evidence_sha256 || undefined } }));
+    const kept = (now.brokers ?? []).map((b): ListedForm => ({ key: newId('L'), party: b.party_id ?? '', from: localValue(b.valid_from), until: localValue(b.valid_until), evidence: noEvidence, kept: { ref: b.evidence_ref ?? '', sha: b.evidence_sha256 || undefined, from: b.valid_from, until: b.valid_until } }));
     return kept.length > 0 ? kept : [nobody()];
   });
   const [reason, setReason] = useState('');
-  const set = (i: number, patch: Partial<ListedForm>) => setListed((was) => was.map((b, n) => (n === i ? { ...b, ...patch } : b)));
+  const set = (key: string, patch: Partial<ListedForm>) => setListed((was) => was.map((b) => (b.key === key ? { ...b, ...patch } : b)));
   const who = p.brokers[kind]!;
   return (
     <CommandDialog open onOpenChange={(o) => { if (!o) onClose(); }} title={p.record} description={p.recordNote} path="/v1/filing-capabilities" subject={`${entity}|${kind}`} onDone={onDone}
@@ -158,14 +164,14 @@ function RecordDialog({ entity, kind, now, onClose, onDone }: { entity: string; 
       <SelectField label={p.level} value={level} onChange={setLevel} options={['L0', 'L1'].map((l) => ({ value: l, label: enums.name('cus.level', l) }))} />
       {level === 'L1' && parties.length === 0 && <p role="alert" className="text-amber-900">{p.noParties(who)}</p>}
       {level === 'L1' && listed.map((b, i) => (
-        <fieldset key={i} aria-label={p.broker(i + 1)} className="border border-idpxyz-border rounded px-3 pb-3 flex flex-col gap-3">
+        <fieldset key={b.key} aria-label={p.broker(i + 1)} className="border border-idpxyz-border rounded px-3 pb-3 flex flex-col gap-3">
           <legend className="px-1 text-[14px]">{p.broker(i + 1)}</legend>
-          <SelectField label={who} value={b.party} onChange={(v) => set(i, { party: v, kept: undefined })} empty="" options={withValue(parties, b.party)} />
-          <DateTimeField label={p.from} value={b.from} onChange={(v) => set(i, { from: v })} />
-          <DateTimeField label={p.until} value={b.until} onChange={(v) => set(i, { until: v })} />
+          <SelectField label={who} value={b.party} onChange={(v) => set(b.key, { party: v, kept: undefined })} empty="" options={withValue(parties, b.party)} />
+          <DateTimeField label={p.from} value={b.from} onChange={(v) => set(b.key, { from: v })} />
+          <DateTimeField label={p.until} value={b.until} onChange={(v) => set(b.key, { until: v })} />
           {b.kept && <div className="flex gap-2"><span>{p.keptEvidence}</span><EvidenceView reference={b.kept.ref} sha={b.kept.sha} /></div>}
-          <EvidenceInput label={p.evidence} value={b.evidence} onChange={(v) => set(i, { evidence: v })} worded />
-          {listed.length > 1 && <Button variant="outline" className="self-start text-[13px]" onClick={() => setListed((was) => was.filter((_, n) => n !== i))}>{p.removeBroker}</Button>}
+          <EvidenceInput label={p.evidence} value={b.evidence} onChange={(v) => set(b.key, { evidence: v })} worded />
+          {listed.length > 1 && <Button variant="outline" className="self-start text-[13px]" onClick={() => setListed((was) => was.filter((o) => o.key !== b.key))}>{p.removeBroker}</Button>}
         </fieldset>
       ))}
       {level === 'L1' && <Button variant="outline" className="self-start text-[14px]" onClick={() => setListed((was) => [...was, nobody()])}>{p.addBroker}</Button>}

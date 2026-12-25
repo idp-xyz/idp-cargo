@@ -99,7 +99,8 @@ type RecordManifestOutcome struct {
 }
 
 // RecordManifestReceipt records customs' answer of a house manifest, received at OccurredAt: of a hand-over (L1) or
-// of the manifest (L0). A source's message recorded before answers its first receipt.
+// of the manifest (L0). A source's message recorded before, not disputed, answers its first receipt, and is refused when
+// it says something else (CUS_MESSAGE_RECORDED).
 type RecordManifestReceipt struct {
 	CommandID      string
 	TenantID       string

@@ -154,7 +154,7 @@ func manifestListHolds(t *testing.T, ctx context.Context, m *cusmodule.Module, t
 			FilingStatus: x.FilingStatus, NeedsUpdate: x.NeedsUpdate, Version: last.Version, Purpose: last.Purpose, Problems: len(last.Problems),
 			DeadlineAt: x.DeadlineAt, DeadlineSource: x.DeadlineSource, CreatedAt: x.CreatedAt, Revision: x.Revision}
 		for _, y := range x.Receipts {
-			if y.Status == cusapi.ReceiptStatusPending {
+			if x.Status == cusapi.ManifestOpen && y.Status == cusapi.ReceiptStatusPending {
 				want.ReceiptsToCheck++
 			}
 		}
@@ -177,6 +177,7 @@ func manifestListHolds(t *testing.T, ctx context.Context, m *cusmodule.Module, t
 			func(r cusapi.HouseManifestSummary) bool { return r.FilingStatus == status && r.NeedsUpdate })
 	}
 	same("to update", cusapi.ListHouseManifestSummaries{NeedsUpdate: true}, func(r cusapi.HouseManifestSummary) bool { return r.NeedsUpdate })
+	same("to check", cusapi.ListHouseManifestSummaries{AwaitingCheck: true}, func(r cusapi.HouseManifestSummary) bool { return r.ReceiptsToCheck > 0 })
 	same("a master's", cusapi.ListHouseManifestSummaries{MasterNumber: "MB-1", LegalEntityID: "LE"},
 		func(r cusapi.HouseManifestSummary) bool { return r.MasterNumber == "MB-1" })
 	same("another legal entity's", cusapi.ListHouseManifestSummaries{LegalEntityID: "LE-9"}, func(cusapi.HouseManifestSummary) bool { return false })

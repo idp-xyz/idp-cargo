@@ -95,7 +95,7 @@ func Register(r *httpapi.Routes, s Service) {
 	// V2.150: customs' receipts, their checks and the release evidence
 	const receipt = "/v1/customs-receipts/{receipt_id}"
 	httpapi.Command(r, k, created(cmd("/v1/customs-cases/{case_id}/receipts", "RecordCustomsReceipt", api.ActionRecordCustomsReceipt,
-		"Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before answers its first receipt")),
+		"Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else")),
 		s.RecordCustomsReceipt)
 	httpapi.Query(r, k, read("/v1/customs-cases/{case_id}/receipts", "ListCustomsReceipts",
 		"A case's receipts with their checks, its status as they make it and its release evidence"), s.ListCustomsReceipts)
@@ -127,7 +127,7 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd("/v1/manifest-hand-overs/{submission_id}/outcomes", "RecordManifestOutcome", api.ActionRecordManifestOutcome,
 		"Record what became of a hand-over with the transmitter"), s.RecordManifestOutcome)
 	httpapi.Command(r, k, created(cmd(hm+"/receipts", "RecordManifestReceipt", api.ActionRecordManifestReceipt,
-		"Record customs' receipt of a house manifest; a source's message recorded before answers its first receipt")), s.RecordManifestReceipt)
+		"Record customs' receipt of a house manifest; a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else")), s.RecordManifestReceipt)
 	httpapi.Command(r, k, cmd(hm+"/receipts/{receipt_id}/verification", "VerifyManifestReceipt", api.ActionVerifyManifestReceipt,
 		"Verify a receipt: an official document by another person than who recorded it"), s.VerifyManifestReceipt)
 	httpapi.Command(r, k, cmd(hm+"/receipts/{receipt_id}/dispute", "DisputeManifestReceipt", api.ActionDisputeManifestReceipt,

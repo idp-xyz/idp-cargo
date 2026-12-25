@@ -127,6 +127,59 @@ func (w *Workbench) customsToDos(r *reading, q ListToDos, scope []string, add fu
 	}
 }
 
+// ToDoReceiptToCheck is the to-do of a customs case or a house manifest with a receipt that waits for another person than
+// who recorded it: until then a release or a hold does not count (V2.192, 验收标准_阶段11_界面.md 二十三 16).
+const ToDoReceiptToCheck = "CUSTOMS_RECEIPT_TO_CHECK"
+
+// WorkbenchReceipts is CUS's lists of the cases and the house manifests with a receipt to check (V2.192), when the CUS the
+// workbench reads has them.
+type WorkbenchReceipts interface {
+	ListCustomsCaseSummaries(context.Context, cusapi.ListCustomsCaseSummaries) (cusapi.CustomsCaseList, error)
+	ListHouseManifestSummaries(context.Context, cusapi.ListHouseManifestSummaries) (cusapi.HouseManifestList, error)
+}
+
+// receiptToDos adds a to-do for each customs case and each house manifest with receipts to check, of the scope (the
+// consolidation's houses, the shipment, or the tenant's when scope is nil). A failed read is named in Unavailable.
+func (w *Workbench) receiptToDos(r *reading, q ListToDos, scope []string, add func(ToDo)) {
+	cus, ok := w.cus.(WorkbenchReceipts)
+	if !ok || (scope != nil && len(scope) == 0) {
+		return
+	}
+	const limit = 200
+	shipments := ""
+	if len(scope) <= 100 { // as many as the lists take; more are picked from the tenant's
+		shipments = strings.Join(scope, ",")
+	}
+	outside := func(shipment string) bool { return scope != nil && !slices.Contains(scope, shipment) }
+	why := func(what string, n int) string {
+		return fmt.Sprintf("%s has %d receipt(s) waiting for the check of another person than who recorded them; until then they do not count", what, n)
+	}
+	cases, err := cus.ListCustomsCaseSummaries(r.ctx, cusapi.ListCustomsCaseSummaries{TenantID: q.TenantID, ShipmentIDs: shipments, AwaitingCheck: true, Limit: limit})
+	if err != nil {
+		r.failed("CUS", err)
+		return
+	}
+	r.limit("CUS customs cases with a receipt to check", len(cases.Items), limit)
+	for _, c := range cases.Items {
+		if !outside(c.ShipmentID) {
+			add(ToDo{Module: "CUS", Kind: ToDoReceiptToCheck, Role: RoleDocs, ShipmentID: c.ShipmentID, Subject: c.CaseID,
+				Where: "GET /v1/customs-cases/" + c.CaseID + "/receipts", Why: why("customs case "+c.CaseID, c.ReceiptsToCheck)})
+		}
+	}
+	manifests, err := cus.ListHouseManifestSummaries(r.ctx, cusapi.ListHouseManifestSummaries{TenantID: q.TenantID, ShipmentIDs: shipments, AwaitingCheck: true, Limit: limit})
+	if err != nil {
+		r.failed("CUS", err)
+		return
+	}
+	r.limit("CUS house manifests with a receipt to check", len(manifests.Items), limit)
+	for _, m := range manifests.Items {
+		if !outside(m.ShipmentID) {
+			add(ToDo{Module: "CUS", Kind: ToDoReceiptToCheck, Role: RoleDocs, ShipmentID: m.ShipmentID, Subject: m.ManifestID,
+				Where: "POST /v1/house-manifests/" + m.ManifestID + "/receipts/{receipt_id}/verification", Why: why("house manifest "+m.ManifestID, m.ReceiptsToCheck)})
+		}
+	}
+}
+
 // ToDoManifestToUpdate is the to-do of a house manifest with a draft for the documents staff to prepare and hand over
 // to the transmitter: DOC's house document was approved, issued, amended or cancelled, or the house left its master
 // (V2.152, the thirty-fourth decision 4).

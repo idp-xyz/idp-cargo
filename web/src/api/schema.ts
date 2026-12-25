@@ -1993,7 +1993,7 @@ export interface paths {
         /** A case's receipts with their checks, its status as they make it and its release evidence */
         get: operations["cus.ListCustomsReceipts"];
         put?: never;
-        /** Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before answers its first receipt */
+        /** Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else */
         post: operations["cus.RecordCustomsReceipt"];
         delete?: never;
         options?: never;
@@ -4980,7 +4980,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record customs' receipt of a house manifest; a source's message recorded before answers its first receipt */
+        /** Record customs' receipt of a house manifest; a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else */
         post: operations["cus.RecordManifestReceipt"];
         delete?: never;
         options?: never;
@@ -27298,6 +27298,7 @@ export interface operations {
             query?: {
                 filing_status?: string;
                 needs_update?: boolean;
+                awaiting_check?: boolean;
                 master_number?: string;
                 legal_entity_id?: string;
                 shipment_ids?: string;

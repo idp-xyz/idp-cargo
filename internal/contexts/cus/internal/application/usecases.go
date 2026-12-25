@@ -431,7 +431,7 @@ func IsRefusal(err error) bool {
 		errors.Is(err, cus.ErrHandedOver) || errors.Is(err, cus.ErrNotPrepared) || errors.Is(err, cus.ErrOutcome) ||
 		errors.Is(err, cus.ErrCaseNotInProgress) || errors.Is(err, ErrFilingBlocked) || errors.Is(err, cus.ErrOutOfOrder) ||
 		errors.Is(err, cus.ErrInvalidReceipt) || errors.Is(err, cus.ErrReceiptSource) || errors.Is(err, cus.ErrNumbersDoNotMatch) ||
-		errors.Is(err, cus.ErrSecondPerson) || errors.Is(err, cus.ErrReceiptChecked) || errors.Is(err, cus.ErrReceiptActedOn) ||
+		errors.Is(err, cus.ErrSecondPerson) || errors.Is(err, cus.ErrReceiptChecked) || errors.Is(err, cus.ErrReceiptActedOn) || errors.Is(err, cus.ErrMessageRecorded) ||
 		errors.Is(err, cus.ErrCaseFiled) || errors.Is(err, cus.ErrAnswered) || errors.Is(err, cus.ErrVersionReturned) ||
 		errors.Is(err, cus.ErrInvalidManifest) || errors.Is(err, cus.ErrManifestEnded) || errors.Is(err, cus.ErrChangeApplication) ||
 		errors.Is(err, cus.ErrManifestPending) || errors.Is(err, cus.ErrManifestL0) || errors.Is(err, cus.ErrInvalidScreening) ||

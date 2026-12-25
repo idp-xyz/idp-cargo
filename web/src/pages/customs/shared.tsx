@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import type { components } from '../../api/schema';
-import { fetchEvidence, getJSON } from '../../api/http';
+import { fetchEvidence, getJSON, type Answer } from '../../api/http';
+import type { Problem } from '../../api/problem';
 import { useEnums } from '../../api/enums';
 import { zhCN } from '../../i18n/zh-CN';
 import { customsSays } from '../../i18n/customs';
@@ -26,7 +27,7 @@ export { reread };
 export type HandOverOutcome = components['schemas']['cus.HandOverOutcome'];
 
 /** The dialogs' common part: the command's address, the revision it expects and what to read again. */
-export type Common = { open: boolean; onOpenChange: (v: boolean) => void; path: string; revision?: string | null; onReload?: () => Promise<string | null>; onDone: () => void };
+export type Common = { open: boolean; onOpenChange: (v: boolean) => void; path: string; revision?: string | null; onReload?: () => Promise<string | null>; onDone: (answer: Answer<unknown>, sent: Record<string, unknown>) => void; onRefused?: (problem: Problem) => void };
 
 const refreshed = ['cus-cases', 'cus-case', 'cus-case-of', 'cus-receipts', 'cus-release', 'cus-declarations', 'cus-declaration', 'cus-version', 'cus-manifests', 'cus-manifest', 'cus-capability', 'doc-releases', 'doc-release', 'to-dos'];
 
