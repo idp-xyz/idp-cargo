@@ -445,7 +445,7 @@ func (m *Module) view(ctx context.Context, mv *domain.Movement, revision int64) 
 func view(mv *domain.Movement, revision int64, rule domain.Measure) api.AirMovement {
 	st := mv.State()
 	current := mv.Current()
-	out := api.AirMovement{TenantID: string(st.TenantID), MovementID: string(st.MovementID), Revision: revision, State: string(st.State),
+	out := api.AirMovement{TenantID: string(st.TenantID), MovementID: string(st.MovementID), Revision: revision, State: string(st.State), LastChangeAt: mv.LastChange(),
 		ConsolidationID: st.ConsolidationID, OperatingLegalEntityID: st.LegalEntityID, AirlinePartyID: st.Airline.PartyID,
 		AirlinePartyRevision: st.Airline.PartyRevision, AirlineDesignator: st.Airline.Designator, AWBPrefix: st.Airline.AWBPrefix,
 		Origin: api.Airport{Code: st.Origin.Code, IATA: st.Origin.IATA}, Destination: api.Airport{Code: st.Destination.Code, IATA: st.Destination.IATA},

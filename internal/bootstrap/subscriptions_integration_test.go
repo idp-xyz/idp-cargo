@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	eventing "go.idp.xyz/idp-bento-go/eventing"
+	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
@@ -96,6 +97,64 @@ func TestEventSubscriptionsV2158(t *testing.T) {
 	want := "doc.draft E-FIN-2 OM-1 DONE 1,transport.house-facts E-EV-1 SH-H02 DONE 1" // the load evidence is not the house intent's
 	if strings.Join(rows, ",") != want {
 		t.Fatalf("the inbox: %v, want %s", rows, want)
+	}
+}
+
+// V2.190 (验收标准_阶段11_界面.md 二十一之二): two houses under one MAWB, the worker following HA1's evidence of hour 22 before
+// HA2's of hour 21: the movement's last change stays at hour 22, not the worker's clock, and a one-step operation asked
+// at hour 22 goes on with it.
+func TestAFollowerDoesNotDateTheMovementAsTheWorkersClock(t *testing.T) {
+	p := openPlatform(t)
+	cfg := APIConfig{TokenKey: []byte("api-test-key-of-thirty-two-bytes!!"), TokenIssuer: "idp-cargo-test", TokenAudience: "idp-cargo-api",
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), MarginFloorBP: 2000}
+	h, err := p.API(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	worker, err := p.CaseWorker(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := p.contexts(margins{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant := uniqueTenant("followers-")
+	reader := identity.WithPrincipal(context.Background(), identity.Principal{TenantID: tenant, ActorID: "reader", Permissions: []string{"air:Read"}})
+	var out strings.Builder
+	if err := (Stage4Walk{Name: "followers", run: func(w *Walk) {
+		w.airWorld(false, airHouses[0], airHouses[1])
+		w.tender("C-A1", "X-1", []string{"L-HA1", "L-HA2"}, 18)
+		w.fulTakes("HA2", 21)
+		w.fulTakes("HA1", 22)
+		at := func(hour int) time.Time { return w.At.Add(time.Duration(hour) * time.Hour) }
+		follow := func(shipment string, hour int) time.Time {
+			e := fulEvent("E-"+shipment, fulapi.ShipmentLoadEvidenceRecorded, shipment)
+			e.Scope, e.OccurredAt = tenant, at(hour)
+			if err := worker.subscribe(context.Background(), e); err != nil {
+				w.fail(err)
+			}
+			mv, err := m.air.GetAirMovement(reader, airapi.GetAirMovement{TenantID: tenant, MovementID: "AM-1"})
+			if err != nil {
+				w.fail(err)
+			}
+			return mv.LastChangeAt
+		}
+		last := follow("HA1", 22)
+		w.check("HA1 的计量按它的时间记进 AM-1", last.Equal(at(22)), "%s, want %s", last, at(22))
+		last = follow("HA2", 21)
+		w.check("HA2 早一小时的计量按 AM-1 的最后变更时间记，不按后台程序的钟", last.Equal(at(22)), "%s, want %s", last, at(22))
+		held := 0
+		for _, id := range []string{"HA1", "HA2"} {
+			if v := houseOf(w.get(w.as("otto", "ops"), "/v1/air-movements/AM-1"), id); number(v, "entry_no") > 2 {
+				held++
+			}
+		}
+		w.check("两票都换成了新的计量", held == 2, "%d", held)
+	}}).Run(srv.URL, tenant, cfg, &out); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
 	}
 }
 
