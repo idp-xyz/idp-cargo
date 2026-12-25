@@ -8,6 +8,7 @@ import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { ShipmentDocuments } from '../documents/movement';
+import { ShipmentJobs } from '../finance/shipment-jobs';
 import { Timeline } from '../tracking/milestones';
 import { LinkCapacityDialog, SplitDialog, maySplit, splitKindOf, type SplitKind } from '../operations/split';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -198,6 +199,7 @@ export function ShipmentPage() {
     ...(allowed('phy:Read') ? [{ id: 'membership', label: s.tabs.membership, content: () => <MembershipPanel id={id} /> }] : []),
     ...(allowed('doc:Read') ? [{ id: 'documents', label: zhCN.menu.items.documents, content: () => <ShipmentDocuments id={id} /> }] : []), // V2.186
     ...(allowed('evt:Read') ? [{ id: 'milestones', label: zhCN.menu.items.milestones, content: () => <Timeline kind="SHIPMENT" id={id} /> }] : []), // V2.187
+    ...(allowed('fin:Read') ? [{ id: 'jobs', label: zhCN.menu.items.jobs, content: () => <ShipmentJobs id={id} entity={x.legal_entity_id ?? ''} live={live} /> }] : []), // V2.190
   ];
   return (
     <>

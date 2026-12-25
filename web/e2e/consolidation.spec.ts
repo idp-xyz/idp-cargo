@@ -673,7 +673,7 @@ test('an ocean movement: a sea LCL shipment on C-S, BK-S confirmed, the HBL seri
   await field(o1, '提单号').fill('COSU6400123450');
   await field(o1, '来源').fill('EDI');
   await field(o1, '承运人的编号').fill('IFTSTA-0001');
-  await field(o1, '发生时间').fill(`${day(0)}T00:30`); // a report of what happened: not ahead of now
+  await field(o1, '发生时间').fill(chinaMinutesAgo(20)); // a report of what happened: not ahead of now, also soon after midnight (V2.190)
   await attachMail(o1, 'iftsta-0001');
   await submit(o1);
   await closeDialog(o1);
@@ -1289,7 +1289,7 @@ test('a HAWB: drafted on AM-1, approved by another person, its orders locked, re
     await closeDialog(o1);
   }
   // P-FRA's documents contact (the address book's page) and her consent to be provided abroad (recorded through the API
-  // as the privacy desk would: its screens come in V2.193), so that a dispatch to P-FRA transfers a contact abroad
+  // as the privacy desk would: its screens come in V2.194), so that a dispatch to P-FRA transfers a contact abroad
   await o1.goto('/parties/P-FRA');
   await o1.getByRole('tab', { name: '联系人' }).click();
   await o1.getByLabel('查看用途（每次查看都按用途记录）').selectOption('DOCUMENTS');
@@ -1323,7 +1323,7 @@ test('a HAWB: drafted on AM-1, approved by another person, its orders locked, re
     await submitFresh(o1);
     await closeDialog(o1);
   }
-  // LE-SH's finance policy and P-ACME's credit terms (FIN's settings and credit screens come in V2.192): set through the
+  // LE-SH's finance policy and P-ACME's credit terms (FIN's settings and credit screens come in V2.193): set through the
   // API as finance would
   const session = await (await request.post('/dev/sessions', { data: { tenant_id: tenant, actor_id: 'fin-mgr-1', name: 'fin-mgr-1', roles: ['finance-manager'] } })).json();
   const policy = await request.post('/v1/fin/legal-entities/LE-SH/policy', {

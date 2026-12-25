@@ -478,7 +478,8 @@ function HousesTable({ members, houses, live, open, onDialog }: { members: Membe
         cell: (r) => {
           const m = r.row.original;
           return (
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap items-center gap-1">
+              {allowed('fin:Read') && <Link to="/jobs" search={{ shipment: m.shipment_id, entity: 'ALL' } as Record<string, unknown>} className="px-1 text-[13px] text-idpxyz-accent underline">{zhCN.finance.jobs.title}</Link>}
               {/* both halves or neither: PHY's and FUL's permission (V2.182's review, M8) */}
               {live && allowed('phy:DetachHouse') && allowed('ful:RecordConsolDetachment') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ detach: m })}>{c.actions.detach}</Button>}
               {live && allowed('phy:TransferHouse') && allowed('ful:RecordConsolAttachment') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ transfer: m })}>{c.actions.transfer}</Button>}

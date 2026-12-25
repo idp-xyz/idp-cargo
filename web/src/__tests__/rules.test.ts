@@ -6,6 +6,8 @@ import { safeReturn } from '../auth/session';
 import { HOME, builtItemOf, closeTab, tabIdOf, tabTitle } from '../shell/tabs';
 import { menu, visibleMenu } from '../shell/menu';
 import { getPaths, getPermissions } from '../api/get-paths';
+import { router } from '../router';
+import { zhCN } from '../i18n/zh-CN';
 
 describe('the server clock (十 15)', () => {
   it('stamps business times with the server time, not the browser clock', () => {
@@ -52,9 +54,16 @@ describe('where a to-do is handled (十 21)', () => {
     // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
     // V2.184's receiving desk: a lot's discrepancy opens the lot
     expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'screen', href: '/cargo-lots/L-H04' });
-    expect(destinationOf('GET /v1/house-manifests/HM-1')).toMatchObject({ area: '分舱单', version: 'V2.191' });
+    expect(destinationOf('GET /v1/house-manifests/HM-1')).toMatchObject({ area: '分舱单', version: 'V2.192' });
     // V2.188: an exception case
     expect(destinationOf('GET /v1/exception-cases/K-1')).toMatchObject({ kind: 'screen', href: '/exception-cases/K-1' });
+    // V2.190's finance screens, and what still waits for a later version
+    for (const [where, href] of [
+      ['GET /v1/fin/jobs/J-1', '/jobs/J-1'], ['GET /v1/fin/shipments/SH-1/jobs', '/shipments/SH-1?tab=jobs'], ['GET /v1/fin/debtor-invoices/DN-1', '/debtor-invoices/DN-1'],
+      ['GET /v1/fin/fapiao/FP-1', '/fapiao/FP-1'], ['GET /v1/fin/billing-profiles/P-1', '/parties/P-1?tab=billing'], ['GET /v1/fin/legal-entities/LE/debtors/P-1/statement', '/receivables/P-1?entity=LE'],
+    ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
+    expect(destinationOf('GET /v1/fin/pools/PL-1')).toMatchObject({ kind: 'raw', version: 'V2.191' });
+    expect(destinationOf('GET /v1/fin/receipts/R-1')).toMatchObject({ kind: 'raw', version: 'V2.193' });
   });
   it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
     const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
@@ -120,7 +129,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.(189|19[0-3])$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.19[1-4]$/);
       }
     }
   });
@@ -147,5 +156,15 @@ describe('a built page in the menu and its tab (V2.182’s recheck, L6)', () => 
       .toEqual(['空运作业', '空运作业 AM-1', '海运作业 OM-1', '箱 CV-1', '分单号段']);
     // V2.188
     expect([builtItemOf('/exceptions', ''), builtItemOf('/exception-cases/K-1', ''), tabTitle('/exceptions'), tabTitle('/exception-cases/K-1')]).toEqual(['exception-cases', 'exception-cases', '异常台', '异常案 K-1']);
+    // V2.190
+    expect([builtItemOf('/jobs/J-1', ''), builtItemOf('/debtor-invoices/DN-1', ''), builtItemOf('/receivables/P-1', ''), builtItemOf('/fapiao', '')]).toEqual(['jobs', 'receivables', 'receivables', 'fapiao']);
+    expect([tabTitle('/jobs?state=OPEN'), tabTitle('/jobs/J-1'), tabTitle('/debtor-invoices/DN-1'), tabTitle('/receivables/P-1?entity=LE'), tabTitle('/fapiao/FP-1')]).toEqual(['作业单', '作业单 J-1', '账单 DN-1', '对账单：P-1', '发票 FP-1']);
+  });
+  it('has a name for the tab and a menu item for every page of the router (V2.190: the finance pages had none)', () => {
+    const own = ['/', '/login', '/auth/callback', '/raw']; // the home tab, outside the tabs, and the raw view, which names its own
+    const pages = Object.keys(router.routesByPath).filter((path) => !own.some((o) => path === o) && !path.startsWith('/later'));
+    expect(pages.length).toBeGreaterThan(40);
+    const at = (path: string) => path.replace(/\$[a-zA-Z]+/g, 'x');
+    expect(pages.filter((path) => tabTitle(at(path)) === zhCN.shell.notFound || !builtItemOf(at(path), ''))).toEqual([]);
   });
 });

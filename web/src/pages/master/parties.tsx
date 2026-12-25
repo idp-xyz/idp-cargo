@@ -14,6 +14,7 @@ import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { Coded, DateTime, Unset } from '../../components/Values';
 import { AddressesPanel, ContactsPanel } from './address-book';
+import { BillingProfilePanel } from '../finance/billing-profile';
 import { UldPanel } from './uld';
 import { legalEntitiesQuery } from './legal-entities';
 
@@ -205,6 +206,7 @@ export function PartyPage() {
     // contacts: only for whoever may read them (org:ReadPartyContacts is granted by name)
     ...(allowed('org:ReadPartyContacts') ? [{ id: 'contacts', label: p.tabs.contacts, content: () => <ContactsPanel partyId={id} /> }] : []),
     ...(isCarrier ? [{ id: 'uld', label: p.tabs.uld, content: () => <UldPanel partyId={id} /> }] : []),
+    ...(allowed('fin:Read') && roles.some((r) => r.role_code === 'CUSTOMER' || r.role_code === 'OVERSEAS_AGENT') ? [{ id: 'billing', label: zhCN.finance.billing.title, content: () => <BillingProfilePanel partyId={id} country={x.country_code ?? ''} /> }] : []), // V2.190
   ];
   return (
     <>
