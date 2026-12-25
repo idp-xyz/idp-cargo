@@ -4486,6 +4486,9 @@
           "status": {
             "type": "string"
           },
+          "to_hand_over": {
+            "type": "boolean"
+          },
           "versions": {
             "items": {
               "$ref": "#/components/schemas/cus.ManifestVersion"
@@ -4568,6 +4571,9 @@
           },
           "status": {
             "type": "string"
+          },
+          "to_hand_over": {
+            "type": "boolean"
           },
           "version": {
             "format": "int64",

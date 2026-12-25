@@ -56,6 +56,14 @@ describe('the to-dos in Chinese (十一 16)', () => {
     expect(kinds.length).toBeGreaterThan(60);
     expect(kinds.filter((k) => !zhCN.todos.why[k])).toEqual([]);
   });
+  it('give the API’s own words, but of a release to revoke only its conditions: they name whom screening holds (V2.192, N4)', async () => {
+    const { originalText } = await import('../pages/todos/model');
+    const why = 'release case RL-1 of HBL-1 is authorized and its conditions changed: CUSTOMS FAILED: something new; SCREENING FAILED: held by screening: party ACME on list SDN';
+    const release = { module: 'DOC', kind: 'RELEASE_TO_REVOKE', shipment_id: 'SH-1', subject: 'RL-1', why };
+    expect(originalText(release)).toContain('制裁筛查不通过：找合规处理');
+    for (const text of [originalText(release), toDosCSV([release], undefined)]) expect(text).not.toMatch(/ACME|SDN/);
+    expect(originalText({ kind: 'SHORTAGE', why: '少 2 件' })).toBe('少 2 件');
+  });
   it('say the object, what to do and the due time', async () => {
     const { whyText } = await import('../pages/todos/model');
     expect(whyText({ kind: 'CUT_OFF_DUE', consolidation_id: 'C-1', due_at: '2026-12-24T02:00:00Z' })).toBe('C-1：订舱的截止时间将到：在截止前完成这项截止要求的事（期限 2026/12/24 10:00:00）');

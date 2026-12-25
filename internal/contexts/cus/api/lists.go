@@ -83,6 +83,7 @@ type HouseManifestSummary struct {
 	Status          string
 	FilingStatus    string
 	NeedsUpdate     bool
+	ToHandOver      bool // its latest version is not with the transmitter: the time limit still runs
 	Version         int
 	Purpose         string
 	Problems        int

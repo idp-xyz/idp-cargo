@@ -1,0 +1,76 @@
+import { useState } from 'react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { UIMessagesProvider, zhCN as uiZhCN } from '@idpxyz/ui-primitives';
+import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter, useBlocker } from '@tanstack/react-router';
+import { configureApi } from '../api/http';
+import { Shell } from '../shell/Shell';
+import { stayed } from '../shell/tabs';
+
+// The work tabs around a page that holds the person back (验收标准_阶段11_界面.md 二十三之三, L2 and the recheck's N1): a tab closed
+// goes once its page is left; one whose page kept the person stays, whatever is opened after.
+
+window.scrollTo = () => {}; // jsdom has none of the three
+Element.prototype.scrollIntoView = () => {};
+globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+function Held() {
+  const [typed, setTyped] = useState(true);
+  const leaving = useBlocker({ shouldBlockFn: () => typed, withResolver: true });
+  return (
+    <>
+      <button type="button" onClick={() => setTyped(false)}>saved</button>
+      {leaving.status === 'blocked' && (
+        <>
+          <button type="button" onClick={() => { leaving.reset(); stayed(); }}>stay</button>
+          <button type="button" onClick={leaving.proceed}>leave</button>
+        </>
+      )}
+    </>
+  );
+}
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', (url: string) => Promise.resolve(new Response(JSON.stringify(url.includes('/v1/me') ? { actor_id: 'me', permissions: [], named_actions: [], roles: [] } : { items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+  configureApi({ session: () => ({ token: 't', login: 'L' }), onUnauthorized: () => {} });
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const open = async () => {
+  const root = createRootRoute();
+  const shell = createRoute({ getParentRoute: () => root, id: 'shell', component: Shell });
+  const orders = createRoute({ getParentRoute: () => shell, path: '/orders', component: () => <p>orders</p> });
+  const held = createRoute({ getParentRoute: () => shell, path: '/export-declarations/$id', component: Held });
+  const r = createRouter({ routeTree: root.addChildren([shell.addChildren([orders, held])]), history: createMemoryHistory({ initialEntries: ['/orders'] }) });
+  render(
+    <UIMessagesProvider messages={uiZhCN}>
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={r as never} /></QueryClientProvider>
+    </UIMessagesProvider>,
+  );
+  await screen.findByText('orders');
+  await r.navigate({ href: '/export-declarations/X' });
+  await screen.findByText('saved');
+  return r;
+};
+const tabs = () => screen.queryAllByRole('button', { name: /^关闭 报关单 X/ }).length;
+
+it('a tab closed goes when its page is left', async () => {
+  const r = await open();
+  fireEvent.click(screen.getByRole('button', { name: /^关闭 报关单 X/ }));
+  fireEvent.click(await screen.findByText('leave'));
+  await screen.findByText('orders');
+  expect([r.state.location.pathname, tabs()]).toEqual(['/orders', 0]);
+});
+
+it('a tab whose page kept the person stays, also when the tab beside it is opened after (N1)', async () => {
+  const r = await open();
+  fireEvent.click(screen.getByRole('button', { name: /^关闭 报关单 X/ }));
+  fireEvent.click(await screen.findByText('stay'));
+  await waitFor(() => expect(screen.queryByText('stay')).toBeNull());
+  expect(tabs()).toBe(1);
+  fireEvent.click(screen.getByText('saved'));
+  await r.navigate({ href: '/orders' });
+  await screen.findByText('orders');
+  expect(tabs()).toBe(1);
+});

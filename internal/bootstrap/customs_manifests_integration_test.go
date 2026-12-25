@@ -209,7 +209,7 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if err = prepare("prep-1", id); err != nil {
 		t.Fatal(err)
 	}
-	if row := manifestListHolds(t, ctx, m, tenant)[id]; row.DeadlineSource != "the test's limit" || row.NeedsUpdate { // V2.192: it runs until the hand-over (二十三之三)
+	if row := manifestListHolds(t, ctx, m, tenant)[id]; row.DeadlineSource != "the test's limit" || row.NeedsUpdate || !row.ToHandOver { // V2.192: it runs until the hand-over (二十三之三)
 		t.Fatalf("its row, prepared: %+v", row)
 	}
 	if err = handOver("hand-1", id, "HMS-1", "trans-1"); err != nil {
@@ -228,8 +228,8 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if _, err = receipt("acc-1", id, "HMS-1", cusapi.ManifestReceiptAccepted, "HB-HBL-1"); err != nil {
 		t.Fatal(err)
 	}
-	if x = get(id); x.FilingStatus != cusapi.ManifestFiled {
-		t.Fatalf("filed: %s", x.FilingStatus)
+	if x = get(id); x.FilingStatus != cusapi.ManifestFiled || x.ToHandOver {
+		t.Fatalf("filed: %s, to hand over %t", x.FilingStatus, x.ToHandOver)
 	}
 	if _, err = m.RecordManifestOutcome(ctx, cusapi.RecordManifestOutcome{CommandID: "failed-1", TenantID: tenant, ActorID: "docs-1", SubmissionID: "HMS-1",
 		ExpectedRevision: x.Revision, Outcome: cusapi.OutcomeFailed, EvidenceRef: "x", Reason: "x", OccurredAt: now()}); !refused(err, "CUS_ANSWERED_BY_CUSTOMS") {
@@ -249,6 +249,9 @@ func TestHouseManifestsV2152(t *testing.T) {
 	}
 	if err = prepare("prep-2", id); err != nil {
 		t.Fatal(err)
+	}
+	if row := manifestListHolds(t, ctx, m, tenant)[id]; row.FilingStatus != cusapi.ManifestFiled || row.NeedsUpdate || !row.ToHandOver { // V2.192: a filed one with its change prepared
+		t.Fatalf("its row, the change prepared: %+v", row)
 	}
 	if err = handOver("hand-2-late", id, "HMS-L", "trans-1"); !refused(err, "CUS_CHANGE_APPLICATION_REQUIRED") {
 		t.Fatalf("a change after the filing's limit without its application: %v", err)

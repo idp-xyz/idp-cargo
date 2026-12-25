@@ -15,9 +15,10 @@ import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, Unset } from '../../components/Values';
 import { newId, useCurrencyOptions } from '../../components/Lists';
+import { stayed } from '../../shell/tabs';
 import { withValue } from '../finance/shared';
 import { caseQuery, receiptsQuery, type Declaration } from './case';
-import { CaseLink, ConfirmDialog, DocumentLink, Notice, OutcomeDialog, Outcomes, Problems, ShipmentLink, enc, handOverTone, outcomesFor, refreshCustoms, reread, usePdf, type Common, type Tone } from './shared';
+import { CaseLink, ConfirmDialog, DocumentLink, Notice, OutcomeDialog, Outcomes, Problems, ShipmentLink, enc, handOverNow, handOverTone, outcomesFor, refreshCustoms, reread, usePdf, type Common, type Tone } from './shared';
 
 // 报关单页 (验收标准_阶段11_界面.md 二十三 9): the declaration data prepared for the broker: each header value with where it came
 // from, the fields only the operator fills, the goods lines with their sums against the header, what is missing, the
@@ -255,6 +256,7 @@ export function DeclarationPage() {
     </Section>
   );
 
+  const stay = () => { leaving.reset?.(); stayed(); };
   const answeredBy = (s?: string) => (receipts.data?.data.receipts ?? []).some((r) => r.submission_id === s);
   const handOvers = () => (
     <Section title={d.tabs.handOvers} actions={act(d.handOver, 'cus:HandOverDeclaration', 'handOver', may.handOver)}>
@@ -318,15 +320,16 @@ export function DeclarationPage() {
           {pdf.problem}
         </CommandDialog>
       )}
-      {dialog && typeof dialog === 'object' && <OutcomeDialog common={common(`/v1/hand-overs/${enc(dialog.outcome.submission_id ?? '')}/outcomes`, 'outcome')} status={dialog.outcome.status} answered={answeredBy(dialog.outcome.submission_id)} note={d.outcomeNote} />}
+      {dialog && typeof dialog === 'object' && <OutcomeDialog common={{ ...common(`/v1/hand-overs/${enc(dialog.outcome.submission_id ?? '')}/outcomes`, 'outcome'), onReload: async () => (await Promise.all([reread(q.refetch), receipts.refetch({ throwOnError: true })]))[0] }}
+        status={handOverNow(x.hand_overs, dialog.outcome).status} answered={answeredBy(dialog.outcome.submission_id)} note={d.outcomeNote} />}
       {leaving.status === 'blocked' && (
-        <Dialog open onOpenChange={(o) => { if (!o) leaving.reset(); }}>
+        <Dialog open onOpenChange={(o) => { if (!o) stay(); }}>
           <DialogContent size="sm">
             <DialogHeader><DialogTitle className="text-[16px]">{d.unsaved}</DialogTitle></DialogHeader>
             <DialogBody className="px-5 py-4 text-[14px]"><DialogDescription className="text-[14px]">{d.leaveNote}</DialogDescription></DialogBody>
             <DialogFooter className="flex justify-end gap-2 px-5 py-3 border-t border-idpxyz-border">
               <Button variant="outline" className="text-[14px]" onClick={leaving.proceed}>{d.leave}</Button>
-              <Button variant="default" className="text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={leaving.reset}>{d.stay}</Button>
+              <Button variant="default" className="text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={stay}>{d.stay}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

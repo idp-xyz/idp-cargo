@@ -38,7 +38,7 @@ import { getSession } from '../auth/session';
 import { zhCN } from '../i18n/zh-CN';
 import { isPartial, rolesFor } from '../pages/todos/model';
 import { visibleMenu } from './menu';
-import { HOME, builtItemOf, closeTab, initialTabs, tabIdOf, withTab } from './tabs';
+import { HOME, builtItemOf, closeTab, initialTabs, onStayed, tabIdOf, withTab } from './tabs';
 
 // The shell (验收标准_阶段11_界面.md 十 6–9): idp-ui's workbench (title bar, activity bar, side bar, work tabs, status
 // bar, command palette) with CargoPai's menu, as /v1/me allows.
@@ -97,6 +97,7 @@ export function Shell() {
     leaving.current = null;
     setTabs((ts) => withTab(ts.filter((t) => t.id !== gone), active));
   }, [active]);
+  useEffect(() => onStayed(() => { leaving.current = null; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {

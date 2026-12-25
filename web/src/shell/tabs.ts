@@ -112,6 +112,19 @@ export function tabTitle(id: string): string {
   return zhCN.shell.notFound;
 }
 
+const heldBack = new Set<() => void>();
+
+/** What a page says when the person stays on it (unsaved changes): a work tab being closed is then kept (V2.192's
+ * recheck, N1). */
+export function stayed(): void {
+  for (const f of heldBack) f();
+}
+
+export function onStayed(f: () => void): () => void {
+  heldBack.add(f);
+  return () => void heldBack.delete(f);
+}
+
 export function withTab(tabs: readonly Tab[], id: string): Tab[] {
   return tabs.some((t) => t.id === id) ? [...tabs] : [...tabs, { id, name: tabTitle(id) }];
 }

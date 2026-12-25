@@ -20,7 +20,7 @@ import { capabilityQuery } from './cases';
 import { ReceiptsPanel, type ReceiptsOf } from './receipts';
 import { Deadline } from './manifests';
 import {
-  ConfirmDialog, DocumentLink, EvidenceInput, EvidenceView, Notice, OutcomeDialog, Outcomes, Problems, ShipmentLink, enc, evidenceBody, filingTone, handOverTone, isSet, noEvidence, outcomesFor,
+  ConfirmDialog, DocumentLink, EvidenceInput, EvidenceView, Notice, OutcomeDialog, Outcomes, Problems, ShipmentLink, enc, evidenceBody, filingTone, handOverNow, handOverTone, isSet, noEvidence, outcomesFor,
   refreshCustoms, reread, usePdf, type Common, type EvidenceForm,
 } from './shared';
 
@@ -231,7 +231,7 @@ export function HouseManifestPage() {
       {dialog === 'handOver' && (
         <HandOverDialog x={x} id={submission} common={{ ...common(`/v1/house-manifests/${enc(id)}/hand-overs`, 'handOver'), onRefused: refused }} pdf={<><Button variant="outline" className="self-start text-[14px]" onClick={() => savePDF(last?.version)}>{zhCN.customs.declaration.pdf}</Button>{pdf.problem}</>} />
       )}
-      {dialog && typeof dialog === 'object' && <OutcomeDialog common={common(`/v1/manifest-hand-overs/${enc(dialog.outcome.submission_id ?? '')}/outcomes`, 'outcome')} status={dialog.outcome.status} answered={answered(dialog.outcome.submission_id)} note={m.outcomeNote} />}
+      {dialog && typeof dialog === 'object' && <OutcomeDialog common={common(`/v1/manifest-hand-overs/${enc(dialog.outcome.submission_id ?? '')}/outcomes`, 'outcome')} status={handOverNow(x.hand_overs, dialog.outcome).status} answered={answered(dialog.outcome.submission_id)} note={m.outcomeNote} />}
     </>
   );
 }

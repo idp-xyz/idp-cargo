@@ -224,6 +224,7 @@ type HouseManifest struct {
 	Status        string
 	FilingStatus  string
 	NeedsUpdate   bool // a draft for the documents staff to prepare and hand over
+	ToHandOver    bool // its latest version is not with the transmitter: the time limit still runs (V2.192)
 	DocumentID    string
 	MasterNumber  string
 	ShipmentID    string

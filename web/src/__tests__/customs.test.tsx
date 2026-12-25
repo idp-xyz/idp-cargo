@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { configureApi } from '../api/http';
+import { onStayed } from '../shell/tabs';
 import { zhCN } from '../i18n/zh-CN';
 import { changedField, customsSays, declarationFields, lineFields, stoppingSays } from '../i18n/customs';
 import { detailOf } from '../api/problem';
@@ -11,11 +12,11 @@ import { CustomsCasesPage, casesCSVCells, casesCSVHeader, casesParams, listedNow
 import { CasePage, caseSteps } from '../pages/customs/case';
 import { needsSecond, receiptBody, receiptSteps, sourcesFor, type ReceiptForm } from '../pages/customs/receipts';
 import { DeclarationPage, changeText, dataOf, declarationSteps, formOf, headerOrder, lineKeys, scaledDecimal, sumsOf, type DeclarationForm, type LineForm } from '../pages/customs/declaration';
-import { capabilityBody, type ListedForm } from '../pages/customs/capabilities';
+import { CapabilitiesPage, capabilityBody, type ListedForm } from '../pages/customs/capabilities';
 import { deadlineState, draftSays, manifestsCSVCells, manifestsCSVHeader, manifestsParams } from '../pages/customs/manifests';
 import { HouseManifestPage, handOverBody, manifestSteps, needsChange, partyText, versionDiffers } from '../pages/customs/manifest';
 import { releasesCSVCells, releasesCSVHeader, releasesParams, stopping } from '../pages/customs/releases';
-import { CargoReleasePage, authorizeBody, inForce, originalsOut, releaseSteps, releaseToText, reportBody, sendingOutcomes, unreported } from '../pages/customs/release';
+import { CargoReleasePage, OpenReleaseDialog, authorizeBody, inForce, originalsOut, releaseSteps, releaseToText, reportBody, sendingOutcomes, unreported } from '../pages/customs/release';
 import { liveCase, portions, releasesShown } from '../pages/customs/shipment';
 import { evidenceBody, isSet, noEvidence, outcomeBody, outcomesFor, type EvidenceForm } from '../pages/customs/shared';
 
@@ -77,11 +78,13 @@ describe('the lists (6, 12, 14)', () => {
     expect(draftSays({ level: 'L0', status: 'OPEN', needs_update: true, problems: 2 })).toEqual([c.manifests.othersFile]);
     expect(draftSays({ level: 'L0', status: 'ENDED', needs_update: false })).toEqual([]);
     const now = new Date('2026-12-25T00:00:00Z');
-    const row = { deadline_at: '2026-12-25T10:00:00Z', filing_status: 'NOT_FILED', needs_update: true, status: 'OPEN' };
+    const row = { deadline_at: '2026-12-25T10:00:00Z', to_hand_over: true, status: 'OPEN' };
     expect(deadlineState(row, now)).toBe('soon');
     expect(deadlineState({ ...row, deadline_at: '2026-12-24T10:00:00Z' }, now)).toBe('past');
     expect(deadlineState({ ...row, deadline_at: '2026-12-27T10:00:00Z' }, now)).toBe('');
-    expect(deadlineState({ ...row, filing_status: 'FILED', needs_update: false, deadline_at: '2026-12-24T10:00:00Z' }, now)).toBe('');
+    // by CUS's word alone: a filed one with a change prepared is still to be handed over (N5)
+    expect(deadlineState({ ...row, filing_status: 'FILED', needs_update: false, deadline_at: '2026-12-24T10:00:00Z' } as typeof row, now)).toBe('past');
+    expect(deadlineState({ ...row, to_hand_over: false, deadline_at: '2026-12-24T10:00:00Z' }, now)).toBe('');
     expect(deadlineState({ ...row, status: 'ENDED', deadline_at: '2026-12-24T10:00:00Z' }, now)).toBe('');
     expect(isSet('0001-01-01T00:00:00Z')).toBe(false);
   });
@@ -186,7 +189,7 @@ describe('hand-overs, receipts and evidence (9, 10, 13)', () => {
   it('take the outcomes of their state, and only a receipt’s own once customs answered', () => {
     expect(outcomesFor('SENT')).toEqual(['ACKNOWLEDGED', 'FAILED', 'UNKNOWN']);
     expect(outcomesFor('UNKNOWN')).toEqual(['ACKNOWLEDGED', 'FAILED', 'NOT_RECEIVED']);
-    expect(outcomesFor('UNKNOWN', true)).toEqual(['ACKNOWLEDGED']);
+    for (const s of ['SENT', 'UNKNOWN']) expect(outcomesFor(s, true), s).toEqual(['ACKNOWLEDGED']);
     for (const s of ['ACKNOWLEDGED', 'FAILED', 'BLOCKED', 'RETURNED']) expect(outcomesFor(s)).toEqual([]);
     expect(outcomeBody('ACKNOWLEDGED', noEvidence, '')).toBe(c.evidence.neededOr);
     expect(outcomeBody('FAILED', { ...noEvidence, ref: 'mail 1' }, 'x')).toEqual(expect.any(String));
@@ -464,9 +467,13 @@ describe('the pages', () => {
     held = { status: 'blocked', proceed, reset };
     page.rerender(<QueryClientProvider client={client}><DeclarationPage /></QueryClientProvider>);
     const dialog = within(await screen.findByRole('dialog'));
+    const kept = vi.fn();
+    const off = onStayed(kept);
     fireEvent.click(dialog.getByRole('button', { name: c.declaration.stay }));
+    expect([reset.mock.calls.length, kept.mock.calls.length]).toEqual([1, 1]); // the shell is told (N1)
     fireEvent.click(dialog.getByRole('button', { name: c.declaration.leave }));
-    expect([reset.mock.calls.length, proceed.mock.calls.length]).toEqual([1, 1]);
+    off();
+    expect([reset.mock.calls.length, proceed.mock.calls.length, kept.mock.calls.length]).toEqual([1, 1, 1]);
   });
 
   const prepared = () => {
@@ -508,6 +515,122 @@ describe('the pages', () => {
     fireEvent.click(dialog.getByRole('button', { name: c.declaration.handOver }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]!.body.submission_id).not.toBe(sent[0]!.body.submission_id);
+  });
+
+  it('every refusal that rests on more than the revision offers to read again (L6)', async () => {
+    prepared();
+    show(<DeclarationPage />);
+    for (const code of ['CUS_ANSWERED_BY_CUSTOMS', 'CUS_DECLARATION_INCOMPLETE', 'CUS_FILER_MISMATCH', 'CUS_FILING_BLOCKED', 'CUS_MANIFEST_PENDING', 'CUS_NO_DECLARATION', 'CUS_ORDERS_DISAGREE', 'CUS_OUTCOME', 'CUS_SOURCES_CHANGED', 'DOC_RELEASE_BLOCKED']) {
+      refused = code;
+      const dialog = await handOver();
+      fireEvent.click(dialog.getByRole('button', { name: c.declaration.handOver }));
+      await dialog.findByText((zhCN.errors as Record<string, string>)[code]!);
+      expect(dialog.queryByRole('button', { name: zhCN.command.reload }), code).toBeTruthy();
+      fireEvent.click(dialog.getByRole('button', { name: zhCN.command.cancel }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+  });
+
+  it('an outcome refused as customs answered meanwhile is told so once read again (N2)', async () => {
+    prepared();
+    answers['/export-declarations/X'] = { ...(answers['/export-declarations/X'] as object), hand_overs: [{ submission_id: 'S-1', version: 1, status: 'SENT' }] };
+    answers['/v1/enumerations'] = { items: [{ field: 'cus.hand_over.outcome', values: [{ value: 'ACKNOWLEDGED', zh: '收到了' }, { value: 'FAILED', zh: '没交成' }, { value: 'UNKNOWN', zh: '不知道' }, { value: 'NOT_RECEIVED', zh: '查明没收到' }] }] };
+    search = { tab: 'handOvers' };
+    show(<DeclarationPage />);
+    const button = await screen.findByRole('button', { name: c.declaration.outcome });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const dialog = within(await screen.findByRole('dialog'));
+    const offered = () => [...dialog.getByLabelText<HTMLSelectElement>(new RegExp(`^${c.declaration.outcomeField}`)).options].map((o) => o.value).filter(Boolean);
+    expect(offered()).toEqual(['ACKNOWLEDGED', 'FAILED', 'UNKNOWN']);
+    fireEvent.change(dialog.getByLabelText(new RegExp(`^${c.declaration.outcomeField}`)), { target: { value: 'FAILED' } });
+    fireEvent.change(dialog.getByLabelText(new RegExp(`^${c.evidence.or}`)), { target: { value: 'mail 1' } });
+    fireEvent.change(dialog.getByLabelText(new RegExp(zhCN.reason.label)), { target: { value: '退信了，没有送到' } });
+    refused = 'CUS_ANSWERED_BY_CUSTOMS';
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    await dialog.findByText(zhCN.errors.CUS_ANSWERED_BY_CUSTOMS);
+    // meanwhile the outcome was recorded as not known, and customs' answer came
+    answers['/export-declarations/X'] = { ...(answers['/export-declarations/X'] as object), hand_overs: [{ submission_id: 'S-1', version: 1, status: 'UNKNOWN' }] };
+    answers['/customs-cases/CC/receipts'] = { receipts: [{ receipt_id: 'CR-1', submission_id: 'S-1' }] };
+    fireEvent.click(await dialog.findByRole('button', { name: zhCN.command.reload }));
+    await dialog.findByText(c.declaration.answered);
+    expect(offered()).toEqual(['ACKNOWLEDGED']);
+    refused = '';
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.body).toEqual({ outcome: 'ACKNOWLEDGED', evidence_ref: 'mail 1', occurred_at: expect.any(String) }); // no reason of the outcome given up
+  });
+
+  it('a supporting document whose result is unknown is the one offered again (M4)', async () => {
+    answers['/customs-cases/X'] = { case_id: 'X', status: 'IN_PROGRESS', filer: 'BROKER', shipment_id: 'SH' };
+    search = { tab: 'documents' };
+    show(<CasePage />);
+    const open = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: c.cases.addDocument }));
+      return within(await screen.findByRole('dialog'));
+    };
+    lost = true;
+    let dialog = await open();
+    fireEvent.change(dialog.getByLabelText(new RegExp(`^${c.cases.documentFields.reference}`)), { target: { value: 'CI-1' } });
+    fireEvent.change(dialog.getByLabelText(new RegExp(`^${c.evidence.or}`)), { target: { value: 'mail 1' } });
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    await dialog.findByText(zhCN.command.unknown);
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.cancel }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    lost = false;
+    dialog = await open();
+    fireEvent.click(await dialog.findByRole('button', { name: zhCN.command.resend }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]!.body).toEqual(sent[0]!.body);
+  });
+
+  it('a release case whose opening is unknown is offered again, and the one opened is the one sent (M4, L5)', async () => {
+    const done = vi.fn();
+    const page = show(<OpenReleaseDialog document="HBL-1" onClose={() => {}} onDone={done} />);
+    lost = true;
+    fireEvent.click(await screen.findByRole('button', { name: c.releases.open }));
+    await screen.findByText(zhCN.command.unknown);
+    page.unmount();
+    lost = false;
+    show(<OpenReleaseDialog document="HBL-1" onClose={() => {}} onDone={done} />);
+    fireEvent.click(await screen.findByRole('button', { name: zhCN.command.resend }));
+    await waitFor(() => expect(done).toHaveBeenCalled());
+    expect(sent[1]!.body).toEqual(sent[0]!.body);
+    expect(done.mock.calls[0]![0]).toBe(sent[0]!.body.case_id);
+  });
+
+  it('the agent authorized before shows though it is no longer among the agents (L7)', async () => {
+    answers['/cargo-releases/X'] = { case_id: 'X', status: 'OPEN', phase: 'READY', release_type: 'EXPRESS', authorizations: [{ no: 1, agent_party_id: 'OLD', revoked_at: '2026-12-24T00:00:00Z' }], checks: [{ no: 1, conditions: [{ condition: 'CREDIT', result: 'PASSED' }] }] };
+    show(<CargoReleasePage />);
+    fireEvent.click(await screen.findByRole('button', { name: c.releases.authorize }));
+    const agent = within(await screen.findByRole('dialog')).getByLabelText<HTMLSelectElement>(new RegExp(`^${c.releases.agent}`));
+    expect([agent.value, agent.selectedOptions[0]?.textContent]).toEqual(['OLD', 'OLD']);
+  });
+
+  it('a file uploaded for one party stays its own when the party before it is taken out (L8)', async () => {
+    const listed = (party_id: string) => ({ party_id, valid_from: '2026-01-01T00:00:00Z', evidence_ref: `reg ${party_id}`, in_force: true });
+    answers['/filing-capabilities'] = { version: 1, level: 'L1', level_in_force: 'L1', status: 'ACTIVE', brokers: [listed('B-1'), listed('B-2')] };
+    search = { entity: 'LE' };
+    show(<CapabilitiesPage />);
+    fireEvent.click(await screen.findByRole('button', { name: c.capabilities.record }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const row = (n: number) => within(dialog.getByRole('group', { name: c.capabilities.broker(n) }));
+    // the file field of the second party, chosen while the first is still listed; the store answers after
+    const mocked = globalThis.fetch;
+    let answered = () => {};
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (url.includes('/v1/evidence-files') && init?.method === 'POST'
+      ? new Promise<Response>((ok) => { answered = () => ok(new Response(JSON.stringify({ storage_id: `EV-${'1'.repeat(32)}`, sha256: sha, media_type: 'application/pdf', size_bytes: 10 }), { status: 201, headers: { 'Content-Type': 'application/json' } })); })
+      : mocked(url, init)));
+    fireEvent.change(row(2).getByLabelText(new RegExp(`^${c.capabilities.evidence}`)), { target: { files: [new File(['%PDF-1.7'], 'b2.pdf', { type: 'application/pdf' })] } });
+    await row(2).findByText(zhCN.evidenceFile.uploading);
+    fireEvent.click(row(1).getByRole('button', { name: c.capabilities.removeBroker }));
+    expect(dialog.queryByRole('group', { name: c.capabilities.broker(2) })).toBeNull();
+    answered();
+    await row(1).findByText(/b2\.pdf/);
+    fireEvent.change(dialog.getByLabelText(new RegExp(zhCN.reason.label)), { target: { value: '去掉一家报关行' } });
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.body.brokers).toEqual([{ party_id: 'B-2', valid_from: '2026-01-01T00:00:00Z', evidence_ref: `EV-${'1'.repeat(32)}`, evidence_sha256: sha }]);
   });
 
   it('a manifest’s hand-over asks for the change application once CUS did, whatever the clock here says (M1)', async () => {

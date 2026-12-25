@@ -550,6 +550,7 @@ test('customs returns the declaration: its next version, what changed, handed ov
   await d1.getByRole('link', { name: `报关案 ${caseHC1}` }).click();
   await dialog(d1).getByRole('button', { name: '放弃修改并离开' }).click();
   await expect(d1).toHaveURL(new RegExp(`/customs-cases/${caseHC1}`));
+  await expect(workTabs).toHaveCount(1); // a tab kept once is not taken by the next page opened
   await d1.goto(`/export-declarations/${declaration}`);
   await tab(d1, '出新版本');
   await expect(code).toHaveValue('8544421100');

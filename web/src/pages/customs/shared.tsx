@@ -182,6 +182,11 @@ export function outcomesFor(status?: string, answered = false): string[] {
   return [];
 }
 
+/** A hand-over as the record read last has it: a dialog opened on its row is told what became of it since. */
+export function handOverNow<T extends { submission_id?: string }>(list: readonly T[] | null | undefined, was: T): T {
+  return (list ?? []).find((h) => h.submission_id === was.submission_id) ?? was;
+}
+
 /** An outcome's body: evidence for all but "not known", a reason for what was not received. */
 export function outcomeBody(outcome: string, evidence: EvidenceForm, reason: string): Record<string, unknown> | string {
   if (!outcome) return zhCN.command.required(c.declaration.outcomeField);
@@ -196,7 +201,9 @@ export function outcomeBody(outcome: string, evidence: EvidenceForm, reason: str
 export function OutcomeDialog({ common, status, answered, note }: { common: Common; status?: string; answered: boolean; note: string }) {
   const enums = useEnums();
   const options = outcomesFor(status, answered);
-  const [outcome, setOutcome] = useState(options[0] ?? '');
+  const [chosen, setOutcome] = useState(options[0] ?? '');
+  // one no longer taken since the record was read again gives way
+  const outcome = options.includes(chosen) ? chosen : (options[0] ?? '');
   const [evidence, setEvidence] = useState(noEvidence);
   const [reason, setReason] = useState('');
   return (

@@ -27,9 +27,10 @@ export function manifestsParams(s: ManifestsSearch, entity: string): Record<stri
   return { filing_status: s.show === 'RETURNED' ? 'RETURNED' : (s.filing ?? ''), needs_update: s.show === 'UPDATE' ? 'true' : '', master_number: (s.master ?? '').trim(), legal_entity_id: entity };
 }
 
-/** Whether the time limit of a filing that still waits has passed, or passes within a day; a filed one has none left. */
-export function deadlineState(x: Pick<ManifestRow, 'deadline_at' | 'filing_status' | 'needs_update' | 'status'>, now: Date): 'past' | 'soon' | '' {
-  if (!isSet(x.deadline_at) || x.status === 'ENDED' || !(x.needs_update || x.filing_status === 'NOT_FILED' || x.filing_status === 'RETURNED')) return '';
+/** Whether the time limit of what is still to hand over has passed, or passes within a day: a filed manifest with a
+ * change prepared too (V2.192's recheck, N5). */
+export function deadlineState(x: Pick<ManifestRow, 'deadline_at' | 'to_hand_over' | 'status'>, now: Date): 'past' | 'soon' | '' {
+  if (!isSet(x.deadline_at) || x.status === 'ENDED' || !x.to_hand_over) return '';
   const left = new Date(x.deadline_at).getTime() - now.getTime();
   return left < 0 ? 'past' : left < 24 * 3600_000 ? 'soon' : '';
 }
@@ -47,7 +48,7 @@ export function manifestsCSVCells(x: ManifestRow, name: (field: string, value?: 
   return [x.manifest_id, x.house_number, x.master_number, x.shipment_id, name('cus.manifest.filing', x.filing_status), draftSays(x).join(zhCN.sep), isSet(x.deadline_at) ? x.deadline_at : '', x.receipts_to_check ?? 0, x.version, x.level, x.legal_entity_id, x.created_at];
 }
 
-export function Deadline({ x }: { x: Pick<ManifestRow, 'deadline_at' | 'filing_status' | 'needs_update' | 'status'> }) {
+export function Deadline({ x }: { x: Pick<ManifestRow, 'deadline_at' | 'to_hand_over' | 'status'> }) {
   if (!isSet(x.deadline_at)) return <span className="text-idpxyz-textMuted">{m.noDeadline}</span>;
   const state = deadlineState(x, new Date(serverNow()));
   return (

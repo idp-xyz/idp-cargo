@@ -102,7 +102,7 @@ func (m *Module) ListHouseManifestSummaries(ctx context.Context, q api.ListHouse
 		st, v := r.Manifest.State(), r.Manifest.Latest()
 		x := api.HouseManifestSummary{ManifestID: st.ManifestID, DocumentID: st.DocumentID, HouseNumber: v.Content.HouseNumber,
 			MasterNumber: st.Versions[0].Content.MasterNumber, ShipmentID: st.ShipmentID, LegalEntityID: st.LegalEntityID, Level: string(st.Level),
-			Status: string(st.Status), FilingStatus: r.Manifest.FilingStatus(), NeedsUpdate: r.Manifest.NeedsUpdate(), Version: v.No, Purpose: string(v.Purpose),
+			Status: string(st.Status), FilingStatus: r.Manifest.FilingStatus(), NeedsUpdate: r.Manifest.NeedsUpdate(), ToHandOver: r.Manifest.ToHandOver(), Version: v.No, Purpose: string(v.Purpose),
 			ReceiptsToCheck: r.Manifest.ToCheck(), DeadlineAt: due.At, DeadlineSource: due.Source, CreatedAt: st.CreatedAt, Revision: r.Revision}
 		if v.Purpose == domain.PurposeFile && v.Status == domain.VersionDraft {
 			x.Problems = len(domain.ManifestProblems(v.Content))

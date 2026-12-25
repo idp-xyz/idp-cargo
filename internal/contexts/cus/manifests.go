@@ -126,7 +126,7 @@ func manifestParty(p domain.ManifestParty) api.ManifestParty {
 
 func manifestView(x *domain.Manifest, revision int64) api.HouseManifest {
 	st := x.State()
-	out := api.HouseManifest{ManifestID: st.ManifestID, Revision: revision, Status: string(st.Status), FilingStatus: x.FilingStatus(), NeedsUpdate: x.NeedsUpdate(),
+	out := api.HouseManifest{ManifestID: st.ManifestID, Revision: revision, Status: string(st.Status), FilingStatus: x.FilingStatus(), NeedsUpdate: x.NeedsUpdate(), ToHandOver: x.ToHandOver(),
 		DocumentID: st.DocumentID, MasterNumber: st.Versions[0].Content.MasterNumber, ShipmentID: st.ShipmentID, LegalEntityID: st.LegalEntityID,
 		Level: string(st.Level), EndReason: st.EndReason, Versions: []api.ManifestVersion{}, HandOvers: []api.ManifestHandOver{}, Receipts: []api.CustomsReceipt{},
 		CreatedAt: st.CreatedAt}

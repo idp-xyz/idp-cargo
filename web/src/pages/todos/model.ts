@@ -1,6 +1,7 @@
 import type { Enumerations, Me, ToDo } from '../../api/queries';
 import { nameOf } from '../../api/queries';
 import { toCSV } from '../../lib/csv';
+import { stoppingSays } from '../../i18n/customs';
 import { zhCN } from '../../i18n/zh-CN';
 
 // The to-dos page's rules, apart from React (验收标准_阶段11_界面.md 十 18–20).
@@ -114,6 +115,12 @@ export function whyText(t: ToDo): string {
   return zhCN.todos.whyLine(subjects(t), sentence, due);
 }
 
+/** The API's own words of a to-do; of a release to revoke only its conditions, in Chinese: they name whom screening
+ * holds, which compliance alone reads (V2.192's recheck, N4). */
+export function originalText(t: ToDo): string {
+  return t.kind === 'RELEASE_TO_REVOKE' ? stoppingSays(t.why ?? '') : (t.why ?? '');
+}
+
 export function toDosCSV(items: readonly ToDo[], enums: Enumerations | undefined): string {
   return toCSV(
     zhCN.todos.csvHeader,
@@ -126,7 +133,7 @@ export function toDosCSV(items: readonly ToDo[], enums: Enumerations | undefined
       subjects(t),
       t.subject ?? '',
       whyText(t),
-      t.why ?? '',
+      originalText(t),
       t.where ?? '',
       t.blocking ? zhCN.todos.yes : zhCN.todos.no,
       t.since ?? '',

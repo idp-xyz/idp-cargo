@@ -9997,6 +9997,7 @@ export interface components {
             revision?: number;
             shipment_id?: string;
             status?: string;
+            to_hand_over?: boolean;
             versions?: components["schemas"]["cus.ManifestVersion"][];
         };
         "cus.HouseManifestList": {
@@ -10026,6 +10027,7 @@ export interface components {
             revision?: number;
             shipment_id?: string;
             status?: string;
+            to_hand_over?: boolean;
             /** Format: int64 */
             version?: number;
         };
