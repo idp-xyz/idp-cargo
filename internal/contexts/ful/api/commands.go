@@ -344,6 +344,7 @@ type StartExecutionOperation struct {
 	OperationID       string
 	Kind              string
 	RequestSHA256     string
+	Request           string // the request as asked, a JSON object, from which it is gone on with (V2.189)
 	ConsolidationID   string
 	ToConsolidationID string
 	BookingID         string
@@ -368,7 +369,8 @@ type IssueOperationStep struct {
 }
 
 // RecordOperationStepOutcome records what the module did with an issued step: done, or refused with its reason (the
-// operation stops there).
+// operation stops there). Again says that the runner issues the refused step's next attempt at once (V2.189): the
+// operation is then not reported as stopped.
 type RecordOperationStepOutcome struct {
 	CommandID        string
 	TenantID         string
@@ -377,6 +379,7 @@ type RecordOperationStepOutcome struct {
 	ExpectedRevision int64
 	StepNo           int
 	Refusal          string // empty: done
+	Again            bool   `json:",omitempty"`
 	OccurredAt       time.Time
 }
 

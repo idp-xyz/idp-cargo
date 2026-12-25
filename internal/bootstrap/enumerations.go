@@ -316,7 +316,7 @@ var commercial = []Enumeration{
 		{"SHIPPING_INSTRUCTIONS_DOCUMENTS", "截补料", "Shipping instructions"}, {"VGM", "VGM 截止", "VGM"}, {"CUSTOMS_RELEASE", "截关（放行）", "Customs release"},
 		{"HAZARDOUS", "危险品申报截止", "Hazardous"}, {"RECEIVING_COMMENCES", "开港（开始收箱）", "Receiving commences"}}},
 	{Field: "ful.operation.kind", Values: []EnumValue{{"ATTACH", "挂分单", "Attach a house"}, {"CHANGE_CONSOLIDATION", "换集拼", "Change consolidation"},
-		{"BOOKING_CHANGE", "跟订舱变更", "Follow a booking change"}, {"SHORT_SHIP", "甩货", "Short-ship"}, {"REPLAN_OFFLOADED", "被拉货改配", "Re-plan offloaded pieces"},
+		{"BOOKING_CHANGE", "跟订舱变更", "Follow a booking change"}, {"SHORT_SHIP", "短装", "Short-ship"}, {"REPLAN_OFFLOADED", "甩货改配", "Re-plan offloaded pieces"},
 		{"RELEASE_BOOKING", "从主单释放订舱", "Release a booking from the master"}}},
 	{Field: "ful.operation.state", Values: []EnumValue{{"RUNNING", "进行中", "Running"}, {"STOPPED", "停住了", "Stopped"}, {"DONE", "已完成", "Done"},
 		{"ABANDONED", "已放弃", "Abandoned"}}},

@@ -13,6 +13,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -376,4 +377,7 @@ var (
 	ErrConflict            = errors.New("phy: conflicts with the stored state")
 	ErrIdempotencyConflict = errors.New("phy: command id reused with a different payload")
 	ErrRejected            = errors.New("phy: rejected by business rules")
+	// ErrNothingToRefresh is the refusal of a refresh with nothing new (a rejection): whoever follows the same change
+	// did it already (V2.189).
+	ErrNothingToRefresh = fmt.Errorf("%w: PHY_NOTHING_TO_REFRESH", ErrRejected)
 )

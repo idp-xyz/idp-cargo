@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -128,6 +129,7 @@ type OperationRecord struct {
 	OperationID     OperationID
 	Kind            OperationKind
 	RequestSHA256   string // of the request as the platform received it: the same operation id is the same request
+	Request         string // the request, a JSON object, from which the platform goes on with it (V2.189); empty on one recorded before
 	RequestedBy     string
 	RequestedAt     time.Time
 	EnteredAt       time.Time
@@ -156,6 +158,7 @@ type Operation struct {
 type OperationRequest struct {
 	Kind            OperationKind
 	RequestSHA256   string
+	Request         string // a JSON object (V2.189)
 	ConsolidationID string
 	ToConsolidation string
 	BookingID       string
@@ -175,6 +178,8 @@ func StartOperation(tenant TenantID, id OperationID, r OperationRequest, by stri
 	switch {
 	case tenant == "" || !identifier(string(id)) || !r.Kind.valid() || len(r.RequestSHA256) != 64 || blank(by) || at.IsZero():
 		return nil, fmt.Errorf("%w: id, kind, request or who asked", ErrInvalidOperation)
+	case !jsonObject(r.Request):
+		return nil, fmt.Errorf("%w: the request, a JSON object", ErrInvalidOperation)
 	case !identifier(r.ConsolidationID) && r.BookingID == "":
 		return nil, fmt.Errorf("%w: the consolidation or the booking acted on", ErrInvalidOperation)
 	case r.Kind == OperationChangeConsolidation && r.ToConsolidation == "",
@@ -196,7 +201,7 @@ func StartOperation(tenant TenantID, id OperationID, r OperationRequest, by stri
 	if len(r.Shipments) != len(slices.Compact(slices.Sorted(slices.Values(r.Shipments)))) {
 		return nil, fmt.Errorf("%w: a shipment named twice", ErrInvalidOperation)
 	}
-	o := &Operation{state: OperationRecord{TenantID: tenant, OperationID: id, Kind: r.Kind, RequestSHA256: r.RequestSHA256, RequestedBy: by,
+	o := &Operation{state: OperationRecord{TenantID: tenant, OperationID: id, Kind: r.Kind, RequestSHA256: r.RequestSHA256, Request: r.Request, RequestedBy: by,
 		RequestedAt: at.UTC(), ConsolidationID: r.ConsolidationID, ToConsolidation: r.ToConsolidation, BookingID: r.BookingID,
 		ToBooking: r.ToBooking, Shipments: slices.Clone(r.Shipments), State: OperationRunning}, changed: map[int]bool{}}
 	for i, p := range r.Steps {
@@ -208,6 +213,12 @@ func StartOperation(tenant TenantID, id OperationID, r OperationRequest, by stri
 		o.changed[i] = true
 	}
 	return o, nil
+}
+
+// jsonObject is whether s is a JSON object.
+func jsonObject(s string) bool {
+	var x map[string]json.RawMessage
+	return json.Unmarshal([]byte(s), &x) == nil && x != nil
 }
 
 // Same is whether a request is the one the operation records: a resend with the same operation id.
@@ -264,8 +275,10 @@ func (o *Operation) Complete(no int, at time.Time) error {
 	return nil
 }
 
-// Refuse records that the module refused an issued step, and why; the operation stops there.
-func (o *Operation) Refuse(no int, refusal string, at time.Time) error {
+// Refuse records that the module refused an issued step, and why; the operation stops there. With again the runner issues
+// the step's next attempt at once (V2.189: the record it reads had changed meanwhile), so nobody is told that the
+// operation stopped.
+func (o *Operation) Refuse(no int, refusal string, again bool, at time.Time) error {
 	i, err := o.issued(no, at)
 	if err != nil {
 		return err
@@ -275,7 +288,9 @@ func (o *Operation) Refuse(no int, refusal string, at time.Time) error {
 	}
 	o.state.Steps[i].State, o.state.Steps[i].Refusal, o.state.Steps[i].ChangedAt, o.state.Steps[i].EnteredAt, o.changed[i] = StepRefused, refusal, at.UTC(), time.Time{}, true
 	o.state.State = OperationStopped
-	o.record(eventOperationStopped, at)
+	if !again {
+		o.record(eventOperationStopped, at)
+	}
 	return nil
 }
 

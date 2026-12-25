@@ -91,7 +91,7 @@ var covered = []coverage{
 		reflect.TypeFor[fulapi.Queries](), reflect.TypeFor[fulapi.OceanOperationQueries](), reflect.TypeFor[fulapi.AirOperationPlanQueries](),
 		reflect.TypeFor[fulapi.LoadIntentQueries](), reflect.TypeFor[fulapi.CostDriverQueries](), reflect.TypeFor[fulapi.CapacityCommands](),
 		reflect.TypeFor[fulapi.ExecutionQueries](), reflect.TypeFor[fulapi.ExecutionOperationCommands](), reflect.TypeFor[fulapi.ExecutionOperationQueries](),
-		reflect.TypeFor[fulapi.DepartureQueries](), reflect.TypeFor[fulapi.ShipmentListQueries](),
+		reflect.TypeFor[fulapi.DepartureQueries](), reflect.TypeFor[fulapi.ShipmentListQueries](), reflect.TypeFor[fulapi.ExecutionOperationListQueries](),
 	}, internal: map[string]string{
 		"ListShipmentsToDepart":      "the workbench's to-dos: the shipments a customs case may wait for (V2.148)",
 		"StartExecutionOperation":    "the platform's own record of a one-step operation, which no person holds",

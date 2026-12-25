@@ -21,6 +21,7 @@ func TestTheOneStepRefusalsNameTheirCodes(t *testing.T) {
 		"ONE_STEP_BUSY":            ErrRunLocksBusy,
 		"ONE_STEP_OUTCOME_UNKNOWN": fmt.Errorf("%w: %w: the outcome of step 2 (AIR X) is not known: %w", fulapi.ErrConflict, ErrOneStepOutcomeUnknown, errors.New("air: x")),
 		"ONE_STEP_REQUEST":         fmt.Errorf("%w: booking BK-1 holds MAWB 781-1 alone", ErrOneStepRequest),
+		"ONE_STEP_NO_REQUEST":      fmt.Errorf("%w: OP-1", ErrOneStepNoRequest),
 		// a module's refusal within the request keeps the module's code (V2.182's recheck, N1)
 		"PHY_LOT_CLOSED": fmt.Errorf("%w: %w", fmt.Errorf("%w: %w", phyapi.ErrRejected, errors.New("phy: PHY_LOT_CLOSED: lot L-1 is closed")), ErrOneStepRequest),
 	} {
@@ -29,7 +30,7 @@ func TestTheOneStepRefusalsNameTheirCodes(t *testing.T) {
 		if !strings.Contains(w.Body.String(), `"code":"`+want+`"`) {
 			t.Errorf("%s: %d %s", want, w.Code, w.Body.String())
 		}
-		if strings.HasPrefix(want, "ONE_STEP_") && want != "ONE_STEP_REQUEST" && w.Code != http.StatusConflict {
+		if strings.HasPrefix(want, "ONE_STEP_") && want != "ONE_STEP_REQUEST" && want != "ONE_STEP_NO_REQUEST" && w.Code != http.StatusConflict {
 			t.Errorf("%s: status %d, want 409", want, w.Code)
 		}
 	}

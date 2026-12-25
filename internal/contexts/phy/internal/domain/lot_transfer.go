@@ -47,12 +47,14 @@ type LotTransfer struct {
 
 // TransferOperation is what FUL records of the re-plan operation a transfer names (V2.141; LT-5): the operation, the
 // house it cut (its step that changed the house's part is done), the shipment it created for what it cut (that step
-// done too), and the lot its own transfer step, issued for this command, moves packs out of.
+// done too), and the lot its own transfer step, issued for this command, moves packs out of. CutFrom is FUL's revision
+// of the house that its cut changed (V2.189); 0 while the cut is still to be made.
 type TransferOperation struct {
 	ID          string
 	Shipment    ShipmentID
 	NewShipment ShipmentID
 	Lot         CargoLotID
+	CutFrom     int64
 }
 
 // LotTransferRequest is what moves: Packs of the source lot to a new lot ToLotID of the shipment FUL plans in
@@ -79,9 +81,10 @@ type LotTransferRequest struct {
 	// the source's plan that the transfer follows is that operation's, not one made for another reason. It cut this
 	// lot's house and created the shipment that takes the packs, which plans what the operation cut: no more move.
 	Operation TransferOperation
-	// SourceIntent is FUL's plan of the source lot's shipment now, and SourceEntryPacks the packs PHY's live entry of it
-	// plans, which the re-plan refreshes only after the transfer: a transfer belongs to a re-plan, which cut the source's
-	// plan by at least the packs that move first (八.7d 4; against the entry, the check of the corrections, N1).
+	// SourceIntent is FUL's plan of the source lot's shipment now, and SourceEntryPacks the packs PHY's entry of it planned
+	// before the re-plan's cut (Membership.BeforeCut), whether or not the entry was refreshed to the cut since: a transfer
+	// belongs to a re-plan, which cut the source's plan by at least the packs that move first (八.7d 4; against the entry,
+	// the check of the corrections, N1).
 	SourceIntent     LoadIntent
 	SourceEntryPacks int64
 }
@@ -192,7 +195,7 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 		return nil, fmt.Errorf("%w: operation %s cut %s for %s and moves packs of lot %s, not %s for %s of lot %s", ErrInvalidTransfer, op.ID, op.Shipment,
 			op.NewShipment, op.Lot, st.ShipmentID, i.ShipmentID, st.LotID)
 	case s.ShipmentID != st.ShipmentID || s.Status != IntentPlanned || !s.Scope.valid() || s.Scope.Packs > r.SourceEntryPacks-r.Packs:
-		return nil, fmt.Errorf("%w: FUL plans %d packs of %s, its entry in PHY %d: a transfer follows a re-plan that cut at least the %d that move",
+		return nil, fmt.Errorf("%w: FUL plans %d packs of %s, its entry in PHY before the re-plan %d: a transfer follows a re-plan that cut at least the %d that move",
 			ErrInvalidTransfer, s.Scope.Packs, st.ShipmentID, r.SourceEntryPacks, r.Packs)
 	case r.Packs > i.Scope.Packs:
 		return nil, fmt.Errorf("%w: %d packs move, FUL plans %d of %s, all that operation %s cut", ErrInvalidTransfer, r.Packs, i.Scope.Packs, i.ShipmentID,

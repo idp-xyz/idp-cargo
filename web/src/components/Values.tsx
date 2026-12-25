@@ -11,14 +11,21 @@ export function Unset() {
   return <span className="text-idpxyz-textMuted">{v.unset}</span>;
 }
 
-/** A time in China time, with its zone; an unset or zero time (0001-01-01) is "未登记". */
-export function DateTime({ at, kind, dateOnly }: { at?: string | null; kind?: 'planned' | 'estimated' | 'actual'; dateOnly?: boolean }) {
-  if (!at || at.startsWith('0001-01-01')) return <Unset />;
+/** A time in China time, with its zone, as words; what is no time as it is, and nothing for an unset or zero one. */
+export function timeText(at?: string | null, dateOnly?: boolean): string {
+  if (!at || at.startsWith('0001-01-01')) return '';
   const d = new Date(at);
-  if (Number.isNaN(d.getTime())) return <span>{at}</span>;
-  const text = dateOnly
+  if (Number.isNaN(d.getTime())) return at;
+  return dateOnly
     ? d.toLocaleDateString('zh-CN', { timeZone: 'Asia/Shanghai' })
     : `${d.toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })} ${v.chinaTime}`;
+}
+
+/** A time in China time, with its zone; an unset or zero time (0001-01-01) is "未登记". */
+export function DateTime({ at, kind, dateOnly }: { at?: string | null; kind?: 'planned' | 'estimated' | 'actual'; dateOnly?: boolean }) {
+  const text = timeText(at, dateOnly);
+  if (!at || !text) return <Unset />;
+  if (Number.isNaN(new Date(at).getTime())) return <span>{text}</span>;
   return (
     <time dateTime={at} className="whitespace-nowrap">
       {kind ? `${v.timeKind[kind]} ` : ''}

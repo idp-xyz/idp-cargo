@@ -6064,6 +6064,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/operation-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's one-step operations, the latest asked first, a page at a time (V2.189): of a kind, a state or the ones not finished, asked by a person, on a consolidation, booking or shipment */
+        get: operations["ful.ListExecutionOperationSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/operations": {
         parameters: {
             query?: never;
@@ -6211,6 +6228,23 @@ export interface paths {
         put?: never;
         /** Abandon a one-step operation that is not done and not being sent, with a reason (whoever asked for it, or on their behalf someone granted ful:AbandonOthersExecutionOperation by name) */
         post: operations["ful.AbandonExecutionOperation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/operations/{operation_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Go on with a one-step operation from the request it keeps (V2.189), from the step it waits at: whoever asked for it, from any device; each step needs its own permission */
+        post: operations["platform.ResumeOperation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12463,6 +12497,7 @@ export interface components {
             /** Format: int64 */
             next_step?: number;
             operation_id?: string;
+            request?: string;
             request_sha256?: string;
             /** Format: date-time */
             requested_at?: string;
@@ -12475,6 +12510,10 @@ export interface components {
             tenant_id?: string;
             to_booking_id?: string;
             to_consolidation_id?: string;
+        };
+        "ful.ExecutionOperationList": {
+            items?: components["schemas"]["ful.ExecutionOperationSummary"][];
+            next?: string;
         };
         "ful.ExecutionOperationStep": {
             /** Format: int64 */
@@ -12493,6 +12532,35 @@ export interface components {
             refusal?: string;
             state?: string;
             subject?: string;
+        };
+        "ful.ExecutionOperationSummary": {
+            booking_id?: string;
+            /** Format: date-time */
+            changed_at?: string;
+            consolidation_id?: string;
+            kind?: string;
+            operation_id?: string;
+            refusal?: string;
+            /** Format: date-time */
+            requested_at?: string;
+            requested_by?: string;
+            resumable?: boolean;
+            /** Format: int64 */
+            revision?: number;
+            shipments?: string[];
+            state?: string;
+            step_command?: string;
+            step_module?: string;
+            /** Format: int64 */
+            step_no?: number;
+            step_state?: string;
+            step_subject?: string;
+            /** Format: int64 */
+            steps?: number;
+            /** Format: int64 */
+            steps_done?: number;
+            to_booking_id?: string;
+            to_consolidation_id?: string;
         };
         "ful.FlightPieces": {
             /** Format: int64 */
@@ -29793,6 +29861,46 @@ export interface operations {
             };
         };
     };
+    "ful.ListExecutionOperationSummaries": {
+        parameters: {
+            query?: {
+                kind?: string;
+                state?: string;
+                open?: boolean;
+                mine?: boolean;
+                requested_by?: string;
+                consolidation_id?: string;
+                booking_id?: string;
+                shipment_id?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ful.ExecutionOperationList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "ful.ListExecutionOperations": {
         parameters: {
             query?: {
@@ -30202,6 +30310,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ful.OperationReceipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "platform.ResumeOperation": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the command id: the same key with the same body returns the first receipt */
+                "Idempotency-Key": string;
+            };
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: date-time */
+                    occurred_at?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ful.ExecutionOperation"];
                 };
             };
             /** @description a problem */

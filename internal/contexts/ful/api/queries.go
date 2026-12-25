@@ -154,6 +154,10 @@ type LoadIntent struct {
 	Stage             string           // StageMain
 	ConsolidationID   string
 	MembershipEntryNo int
+	// ConfirmedAt is when the plan was last confirmed, and MeasuredAt when FUL last took PHY's load evidence (V2.189):
+	// what reads the plan or its measures is not dated before them. Zero when there is none.
+	ConfirmedAt time.Time
+	MeasuredAt  time.Time
 }
 
 // AirOperationPlan is AirOperationPlan v1 (relationship 9, FUL -> AIR): a shipment's plan as AIR needs it to
@@ -513,6 +517,7 @@ type ExecutionOperation struct {
 	Kind              string
 	State             string
 	RequestSHA256     string
+	Request           string `json:",omitempty"` // the request as asked, a JSON object (V2.189); none on one recorded before
 	RequestedBy       string
 	RequestedAt       time.Time
 	ConsolidationID   string

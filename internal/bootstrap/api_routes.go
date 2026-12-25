@@ -94,7 +94,7 @@ func (p platformRoutes) RegisterHTTP(r *httpapi.Routes) {
 }
 
 // oneStepRoutes are the platform's one-step operations (V2.114). The request's Idempotency-Key is the operation's id:
-// sent again, the same request finishes it. The answer is the operation's record, DONE or STOPPED at a step with the
+// sent again, the same request finishes it, and so does its resume, from the request FUL keeps (V2.189). The answer is the operation's record, DONE or STOPPED at a step with the
 // module's refusal; FUL answers the records (GET /v1/operations) and their abandonment.
 type oneStepRoutes struct{ o *OneStep }
 
@@ -117,6 +117,9 @@ func (p oneStepRoutes) RegisterHTTP(r *httpapi.Routes) {
 	httpapi.Command(r, fulKinds, op("/v1/operations/replan-offloaded", "ReplanOffloadedInOneStep",
 		"Re-plan the pieces the airline offloaded on another master in one step, once taken back: the house keeps what flew, the offload is accepted"),
 		oneStep(p.o, (*OneStep).ReplanOffloaded))
+	httpapi.Command(r, fulKinds, op("/v1/operations/{operation_id}/resume", "ResumeOperation",
+		"Go on with a one-step operation from the request it keeps (V2.189), from the step it waits at: whoever asked for it, from any device; each step needs its own permission"),
+		oneStep(p.o, (*OneStep).Resume))
 }
 
 // oneStep calls a one-step operation and answers its refusals with FUL's kinds: its own, and those of the modules it
@@ -144,7 +147,7 @@ func asFULKind(err error) error {
 		from []error
 	}{
 		{fulapi.ErrNotFound, []error{phyapi.ErrNotFound, airapi.ErrNotFound, seaapi.ErrNotFound, bookapi.ErrNotFound, comapi.ErrNotFound}},
-		{fulapi.ErrRejected, []error{phyapi.ErrRejected, airapi.ErrRejected, seaapi.ErrRejected, bookapi.ErrRejected, comapi.ErrRejected, ErrOneStepRequest}},
+		{fulapi.ErrRejected, []error{phyapi.ErrRejected, airapi.ErrRejected, seaapi.ErrRejected, bookapi.ErrRejected, comapi.ErrRejected, ErrOneStepRequest, ErrOneStepNoRequest}},
 		{fulapi.ErrConflict, []error{phyapi.ErrConflict, airapi.ErrConflict, seaapi.ErrConflict, bookapi.ErrConflict, comapi.ErrConflict}},
 		{fulapi.ErrUnauthorized, []error{phyapi.ErrUnauthorized, airapi.ErrUnauthorized, seaapi.ErrUnauthorized, bookapi.ErrUnauthorized, comapi.ErrUnauthorized}},
 		{fulapi.ErrUnauthenticated, []error{phyapi.ErrUnauthenticated, airapi.ErrUnauthenticated, seaapi.ErrUnauthenticated, bookapi.ErrUnauthenticated, comapi.ErrUnauthenticated}},
@@ -189,7 +192,7 @@ var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauth
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes or what they
 // answer.
-const APIVersion = "2.188" // V2.163 added routes without raising it; V2.170 raises it with its own; V2.178 the UI's routes; V2.180 the party with its roles; V2.181 the order, quote and shipment lists; V2.182 the booking list; V2.183 the air, ocean and container lists; V2.184 the cargo lot list; V2.185 the load execution list; V2.186 the document and issuance authority lists; V2.187 the carrier evidence and carrier fact lists; V2.188 the exception case list
+const APIVersion = "2.189" // V2.163 added routes without raising it; V2.170 raises it with its own; V2.178 the UI's routes; V2.180 the party with its roles; V2.181 the order, quote and shipment lists; V2.182 the booking list; V2.183 the air, ocean and container lists; V2.184 the cargo lot list; V2.185 the load execution list; V2.186 the document and issuance authority lists; V2.187 the carrier evidence and carrier fact lists; V2.188 the exception case list
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {

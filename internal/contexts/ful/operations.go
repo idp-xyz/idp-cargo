@@ -16,7 +16,7 @@ var (
 )
 
 func (m *Module) StartExecutionOperation(ctx context.Context, cmd api.StartExecutionOperation) (api.OperationReceipt, error) {
-	r := domain.OperationRequest{Kind: domain.OperationKind(cmd.Kind), RequestSHA256: cmd.RequestSHA256, ConsolidationID: cmd.ConsolidationID,
+	r := domain.OperationRequest{Kind: domain.OperationKind(cmd.Kind), RequestSHA256: cmd.RequestSHA256, Request: cmd.Request, ConsolidationID: cmd.ConsolidationID,
 		ToConsolidation: cmd.ToConsolidationID, BookingID: cmd.BookingID, ToBooking: cmd.ToBookingID}
 	for _, s := range cmd.Shipments {
 		r.Shipments = append(r.Shipments, domain.ShipmentID(s))
@@ -39,7 +39,7 @@ func (m *Module) IssueOperationStep(ctx context.Context, cmd api.IssueOperationS
 func (m *Module) RecordOperationStepOutcome(ctx context.Context, cmd api.RecordOperationStepOutcome) (api.OperationReceipt, error) {
 	receipt, err := m.deps(cmd.TenantID, cmd.CommandID).RecordOperationStep(ctx, application.OperationStepCommand{CommandID: cmd.CommandID,
 		Scope: scope(cmd.TenantID, cmd.ActorID), OperationID: domain.OperationID(cmd.OperationID), ExpectedRevision: cmd.ExpectedRevision,
-		StepNo: cmd.StepNo, Refusal: cmd.Refusal, OccurredAt: stored(cmd.OccurredAt)})
+		StepNo: cmd.StepNo, Refusal: cmd.Refusal, Again: cmd.Again, OccurredAt: stored(cmd.OccurredAt)})
 	return toOperationReceipt(receipt, err)
 }
 
@@ -83,7 +83,7 @@ func (m *Module) ListExecutionOperations(ctx context.Context, q api.ListExecutio
 func operationView(o *domain.Operation, revision int64) api.ExecutionOperation {
 	st := o.State()
 	v := api.ExecutionOperation{TenantID: string(st.TenantID), OperationID: string(st.OperationID), Revision: revision, Kind: string(st.Kind),
-		State: string(st.State), RequestSHA256: st.RequestSHA256, RequestedBy: st.RequestedBy, RequestedAt: st.RequestedAt,
+		State: string(st.State), RequestSHA256: st.RequestSHA256, Request: st.Request, RequestedBy: st.RequestedBy, RequestedAt: st.RequestedAt,
 		ConsolidationID: st.ConsolidationID, ToConsolidationID: st.ToConsolidation, BookingID: st.BookingID, ToBookingID: st.ToBooking, Shipments: []string{},
 		AbandonedBy: st.AbandonedBy, AbandonedOnBehalf: st.OnBehalf, AbandonReason: st.AbandonReason, AbandonedAt: st.AbandonedAt}
 	for _, s := range st.Shipments {

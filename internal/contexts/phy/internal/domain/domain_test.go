@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -205,6 +206,49 @@ func TestAttachRules(t *testing.T) {
 	cancelled.Status = IntentCancelled
 	if err := m.EndForCancelledShipment(c, cancelled, "ops-1", t0.Add(3*time.Hour)); err != nil {
 		t.Fatalf("a cancelled shipment leaves a closed consolidation: %v", err)
+	}
+}
+
+// The entry a re-plan's cut is measured against is the one before the cut, by FUL's revisions, however often the entry was
+// refreshed since (V2.189's recheck, N1); a house moved to another consolidation since is measured by its entry there.
+func TestTheEntryBeforeACutIsFoundWhateverFollowedIt(t *testing.T) {
+	a, b := airConsol(t, "C-A"), airConsol(t, "C-B")
+	m, _ := NewMembership("T", "SH-1")
+	before := func(cutFrom int64) string {
+		e, ok := m.BeforeCut(cutFrom)
+		return fmt.Sprint(e.No, " ", e.Scope.Packs, " ", ok)
+	}
+	if got := before(0); got != "0 0 false" {
+		t.Fatalf("attached nowhere: %s", got)
+	}
+	planned := func(version int, packs int64) LoadIntent { // intent's revision is its plan version
+		i := intent("SH-1", version)
+		i.Scope, i.Parts[0].Packs, i.Parts[0].GrossWeight = CargoScope{Packs: packs, GrossWeight: kg(50 * packs)}, packs, kg(50*packs)
+		return i
+	}
+	at := t0
+	next := func() time.Time { at = at.Add(time.Hour); return at }
+	if err := m.Attach(a, planned(2, 6), "ops-1", next()); err != nil {
+		t.Fatal(err)
+	}
+	if got := before(3); got != "1 6 true" { // FUL recorded the attachment, revision 3, and the cut was made from it
+		t.Fatalf("not refreshed yet: %s", got)
+	}
+	for _, i := range []LoadIntent{planned(5, 4), planned(7, 4)} { // the cut, then another change of the plan
+		if err := m.Refresh(a, i, "worker", next()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for cutFrom, want := range map[int64]string{3: "1 6 true", 4: "1 6 true", 5: "2 4 true", 7: "3 4 true", 0: "3 4 true"} {
+		if got := before(cutFrom); got != want {
+			t.Errorf("cut from revision %d: %s, want %s", cutFrom, got, want)
+		}
+	}
+	if err := m.Transfer(a, b, planned(7, 4), ReasonRollover, "", "ops-1", next()); err != nil {
+		t.Fatal(err)
+	}
+	if got := before(3); got != "4 4 true" {
+		t.Fatalf("moved to another consolidation: %s", got)
 	}
 }
 

@@ -35,7 +35,7 @@ export const menu: readonly MenuGroup[] = [
     { id: 'todos', label: zhCN.menu.items.todos, perm: null, to: '/' },
     built('consolidation-workbench', 'phy:Read', '/consolidations'),
     built('exception-cases', 'evt:Read', '/exceptions'),
-    later('operations', 'ful:Read', 'V2.189'),
+    built('operations', 'ful:Read', '/operations'),
   ]),
   group('master', [
     built('parties', 'org:Read', '/parties'),

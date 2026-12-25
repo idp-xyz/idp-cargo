@@ -12,7 +12,7 @@ import (
 func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 	at := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 	sha := strings.Repeat("a", 64)
-	request := OperationRequest{Kind: OperationChangeConsolidation, RequestSHA256: sha, ConsolidationID: "C-1", ToConsolidation: "C-2", Shipments: []ShipmentID{"SH-1"},
+	request := OperationRequest{Kind: OperationChangeConsolidation, RequestSHA256: sha, Request: `{"ShipmentID":"SH-1"}`, ConsolidationID: "C-1", ToConsolidation: "C-2", Shipments: []ShipmentID{"SH-1"},
 		Steps: []PlannedStep{{ModulePHY, "TransferHouse", "SH-1"}, {ModuleFUL, "RecordConsolAttachment", "SH-1"}}}
 	for name, change := range map[string]func(*OperationRequest){
 		"no steps":                                  func(r *OperationRequest) { r.Steps = nil },
@@ -22,6 +22,9 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 		"a shipment twice":                          func(r *OperationRequest) { r.Shipments = []ShipmentID{"SH-1", "SH-1"} },
 		"a short request digest":                    func(r *OperationRequest) { r.RequestSHA256 = "abc" },
 		"a change naming a target booking (V2.136)": func(r *OperationRequest) { r.ToBooking = "BK-2" },
+		"no request (V2.189)":                       func(r *OperationRequest) { r.Request = "" },
+		"a request that is no JSON object":          func(r *OperationRequest) { r.Request = `["SH-1"]` },
+		"a request that is null":                    func(r *OperationRequest) { r.Request = "null" },
 	} {
 		r := request
 		r.Steps = append([]PlannedStep(nil), request.Steps...)
@@ -52,10 +55,10 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 	must(o.Issue(1, "c-1", "{}", "ops-1", at))
 	must(o.Complete(1, at))
 	must(o.Issue(2, "c-2", "{}", "ops-2", at.Add(time.Minute)))
-	if err = o.Refuse(2, " ", at); !errors.Is(err, ErrInvalidOperation) {
+	if err = o.Refuse(2, " ", false, at); !errors.Is(err, ErrInvalidOperation) {
 		t.Fatalf("a refusal without its reason: %v", err)
 	}
-	must(o.Refuse(2, "FUL: no live entry", at.Add(time.Minute)))
+	must(o.Refuse(2, "FUL: no live entry", false, at.Add(time.Minute)))
 	if st := o.State(); st.State != OperationStopped || st.Steps[1].State != StepRefused || st.Steps[1].IssuedBy != "ops-2" {
 		t.Fatalf("stopped: %+v", st)
 	}
@@ -69,6 +72,12 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 	if st := o.State(); st.State != OperationRunning || st.Steps[1].Attempt != 2 || st.Steps[1].Refusal != "" {
 		t.Fatalf("running again: %+v", st)
 	}
+	// refused, and its next attempt follows at once (V2.189's recheck, N3): nobody is told that the operation stopped
+	must(o.Refuse(2, "FUL: the shipment changed meanwhile", true, at.Add(2*time.Minute)))
+	if st, events := o.State(), o.Pending(); st.State != OperationStopped || st.Steps[1].State != StepRefused || len(events) != 1 {
+		t.Fatalf("refused, to be tried again: %+v %+v", st, events)
+	}
+	must(o.Issue(2, "c-2c", "{}", "ops-1", at.Add(2*time.Minute)))
 	must(o.Complete(2, at.Add(2*time.Minute)))
 	if st, events := o.State(), o.Pending(); st.State != OperationDone || len(events) != 2 || events[1].Type != eventOperationDone {
 		t.Fatalf("done: %+v %+v", st, events)
@@ -100,7 +109,7 @@ func TestAOneStepOperationGoesStepByStep(t *testing.T) {
 func TestASplitMayNameTheConsolidationTheRestGoesTo(t *testing.T) {
 	at := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
 	request := func(kind OperationKind, to string) OperationRequest {
-		return OperationRequest{Kind: kind, RequestSHA256: strings.Repeat("a", 64), ConsolidationID: "C-1", ToConsolidation: to, Shipments: []ShipmentID{"SH-1", "SH-1B"},
+		return OperationRequest{Kind: kind, RequestSHA256: strings.Repeat("a", 64), Request: "{}", ConsolidationID: "C-1", ToConsolidation: to, Shipments: []ShipmentID{"SH-1", "SH-1B"},
 			Steps: []PlannedStep{{ModuleFUL, "ChangeShipmentPart", "SH-1"}, {ModuleCOM, "ReserveObligationForFulfillment", "SH-1B"}}}
 	}
 	for _, kind := range []OperationKind{OperationShortShip, OperationReplanOffloaded} {
@@ -121,7 +130,7 @@ func TestASplitMayNameTheConsolidationTheRestGoesTo(t *testing.T) {
 // V2.136 (SP-L2): a split names the booking its rest is linked to, within the consolidation as to another one.
 func TestASplitNamesTheBookingOfItsRest(t *testing.T) {
 	at := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
-	r := OperationRequest{Kind: OperationReplanOffloaded, RequestSHA256: strings.Repeat("a", 64), ConsolidationID: "C-1", ToBooking: "BK-2",
+	r := OperationRequest{Kind: OperationReplanOffloaded, RequestSHA256: strings.Repeat("a", 64), Request: "{}", ConsolidationID: "C-1", ToBooking: "BK-2",
 		Shipments: []ShipmentID{"SH-1", "SH-1B"}, Steps: []PlannedStep{{ModulePHY, "AttachSplitHouse", "SH-1B"}}}
 	o, err := StartOperation("T", "OP-1", r, "ops-1", at)
 	if err != nil || o.State().ToBooking != "BK-2" || o.State().ToConsolidation != "" {

@@ -745,7 +745,7 @@ func (h TransferLotPacks) Handle(ctx context.Context, c TransferLotPacksCommand)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
-		entry, err := h.livePacks(txCtx, tenant, shipment)
+		entry, err := entryPacks(txCtx, h.Memberships, tenant, shipment, operation.CutFrom)
 		if err != nil {
 			return Receipt{}, nil, err
 		}
@@ -829,7 +829,7 @@ func (r Reads) CheckTransfer(ctx context.Context, intents LoadIntents, c CheckLo
 			return err
 		}
 		src, loaded = l, load
-		entry, err = livePacks(txCtx, r.Memberships, c.Scope.TenantID, l.Shipment())
+		entry, err = entryPacks(txCtx, r.Memberships, c.Scope.TenantID, l.Shipment(), 0) // the cut is still to be made
 		return err
 	}); err != nil {
 		return err
@@ -855,13 +855,9 @@ func (r Reads) CheckTransfer(ctx context.Context, intents LoadIntents, c CheckLo
 	return err
 }
 
-// livePacks is the packs the shipment's live membership entry plans; 0 when it has none (N1: a transfer belongs to the
-// re-plan of a house of a consolidation).
-func (d Deps) livePacks(ctx context.Context, tenant phy.TenantID, shipment phy.ShipmentID) (int64, error) {
-	return livePacks(ctx, d.Memberships, tenant, shipment)
-}
-
-func livePacks(ctx context.Context, memberships MembershipStore, tenant phy.TenantID, shipment phy.ShipmentID) (int64, error) {
+// entryPacks is the packs the shipment's membership entry planned before FUL's change of its plan from revision cutFrom
+// (0: the live entry's); 0 when it has none (N1: a transfer belongs to the re-plan of a house of a consolidation).
+func entryPacks(ctx context.Context, memberships MembershipStore, tenant phy.TenantID, shipment phy.ShipmentID, cutFrom int64) (int64, error) {
 	m, _, err := memberships.Read(ctx, tenant, shipment)
 	if errors.Is(err, bentorepo.ErrNotFound) {
 		return 0, nil
@@ -869,7 +865,7 @@ func livePacks(ctx context.Context, memberships MembershipStore, tenant phy.Tena
 	if err != nil {
 		return 0, err
 	}
-	if e, ok := m.Live(); ok {
+	if e, ok := m.BeforeCut(cutFrom); ok {
 		return e.Scope.Packs, nil
 	}
 	return 0, nil

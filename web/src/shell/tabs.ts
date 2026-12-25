@@ -37,6 +37,7 @@ export const builtPages: ReadonlyArray<readonly [prefix: string, item: string]> 
   ['/carrier-reports', 'carrier-reports'],
   ['/exceptions', 'exception-cases'],
   ['/exception-cases', 'exception-cases'],
+  ['/operations', 'operations'],
 ];
 
 /** The menu item of a built page: the consolidation and booking lists by their mode, air's or sea's (V2.182's recheck, L6). */
