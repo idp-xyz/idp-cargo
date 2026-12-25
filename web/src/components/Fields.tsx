@@ -85,14 +85,15 @@ export function missing(fields: Array<[label: string, value: string]>): string |
 }
 
 /** A date and time in China time (the datetime-local input), with the zone said. */
-export function DateTimeField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
+/** seconds: a time read off a paper that states them, and whose order against another counts (V2.192). */
+export function DateTimeField({ label, value, onChange, hint, seconds = false }: { label: string; value: string; onChange: (v: string) => void; hint?: string; seconds?: boolean }) {
   const id = useId();
   return (
     <div className="grid grid-cols-[120px_1fr] items-start gap-x-3 gap-y-1">
       <label htmlFor={id} className="text-[14px] text-idpxyz-text pt-1.5">{label}</label>
       <div className="flex flex-col gap-1">
-        <input id={id} type="datetime-local" className="h-9 w-full rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 text-[14px]" value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={`${id}-hint`} />
-        <span id={`${id}-hint`} className="text-[13px] text-idpxyz-textMuted">{zhCN.values.chinaTime}</span>
+        <input id={id} type="datetime-local" step={seconds ? 1 : undefined} className="h-9 w-full rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 text-[14px]" value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={`${id}-hint`} />
+        <span id={`${id}-hint`} className="text-[13px] text-idpxyz-textMuted">{zhCN.values.chinaTime}{hint && `${zhCN.sep}${hint}`}</span>
       </div>
     </div>
   );

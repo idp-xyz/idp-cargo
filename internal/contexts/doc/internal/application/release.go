@@ -351,10 +351,7 @@ func (d Deps) CheckRelease(ctx context.Context, c Command) (Receipt, error) {
 
 // OverrideReleaseCredit records the credit condition released while FIN has no decision (OverrideCreditCheck, OD-3).
 func (d Deps) OverrideReleaseCredit(ctx context.Context, c Command, reason string) (Receipt, error) {
-	if err := d.authorize(ctx, c.Scope, ActionOverrideCredit, c.Subject); err != nil {
-		return Receipt{}, err
-	}
-	return d.changeRelease(ctx, c, func(ctx context.Context, r *doc.ReleaseCase) error {
+	return d.changeRelease(ctx, c, func(ctx context.Context, r *doc.ReleaseCase) error { // the command's action is OverrideCreditCheck
 		// only while FIN has no decision: a hold is never overridden, an OK needs none (the review of V2.154, L3)
 		m, v, err := d.releaseDocument(ctx, c.Scope.TenantID, r.State().DocumentID)
 		if err != nil {
@@ -469,8 +466,8 @@ func (d Deps) RecordReleaseSending(ctx context.Context, c Command, no int, outco
 }
 
 // RecordReleaseReport records the agent's report.
-func (d Deps) RecordReleaseReport(ctx context.Context, c Command, p doc.AgentReport) (Receipt, error) {
-	return d.changeRelease(ctx, c, nil, func(r *doc.ReleaseCase, entered time.Time) error {
+func (d Deps) RecordReleaseReport(ctx context.Context, c Command, p doc.AgentReport, evidenceStored func(context.Context) error) (Receipt, error) {
+	return d.changeRelease(ctx, c, func(ctx context.Context, _ *doc.ReleaseCase) error { return evidenceStored(ctx) }, func(r *doc.ReleaseCase, entered time.Time) error {
 		return r.RecordReport(p, c.Scope.ActorID, c.OccurredAt, entered)
 	})
 }

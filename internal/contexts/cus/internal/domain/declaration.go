@@ -329,7 +329,7 @@ func (d *Declaration) Prepare(fresh Content, by string, at, entered time.Time) (
 	last := len(d.state.Versions) - 1
 	v := &d.state.Versions[last]
 	if v.Status != VersionDraft {
-		return nil, nil, fmt.Errorf("%w: CUS_NO_DRAFT: the latest version is prepared already", ErrInvalidDeclaration)
+		return nil, nil, Refuse(ErrInvalidDeclaration, "CUS_NO_DRAFT", "the latest version is prepared already")
 	}
 	if blank(by) || at.IsZero() || entered.IsZero() {
 		return nil, nil, fmt.Errorf("%w: who prepared the version, and when", ErrInvalidDeclaration)

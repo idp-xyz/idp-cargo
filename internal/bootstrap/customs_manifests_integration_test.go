@@ -195,6 +195,9 @@ func TestHouseManifestsV2152(t *testing.T) {
 		x.Versions[0].Content.Shipper.Phone == "" || len(x.Versions[0].Problems) != 0 || x.FilingStatus != cusapi.ManifestNotFiled {
 		t.Fatalf("the manifest: %+v", x)
 	}
+	if row := manifestListHolds(t, ctx, m, tenant)[id]; row.DeadlineSource != "the test's limit" || !row.DeadlineAt.Before(now()) { // V2.192: the limit in force
+		t.Fatalf("its row: %+v", row)
+	}
 	if again := reconcile("rec-1b", "HBL-1"); len(again.Manifests) != 0 {
 		t.Fatalf("the same data again: %+v", again)
 	}
@@ -206,6 +209,7 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if err = prepare("prep-1", id); err != nil {
 		t.Fatal(err)
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	if err = handOver("hand-1", id, "HMS-1", "trans-1"); err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +219,7 @@ func TestHouseManifestsV2152(t *testing.T) {
 		x.FilingStatus != cusapi.ManifestSubmitted || pdf.Template != "IDP-CUS-HM-V1" {
 		t.Fatalf("handed over: %+v %v", x.HandOvers, err)
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	if err = handOver("hand-x", id, "HMS-X", "trans-1"); !refused(err, "CUS_MANIFEST_PENDING") {
 		t.Fatalf("a second hand-over while one waits: %v", err)
 	}
@@ -228,6 +233,7 @@ func TestHouseManifestsV2152(t *testing.T) {
 		ExpectedRevision: x.Revision, Outcome: cusapi.OutcomeFailed, EvidenceRef: "x", Reason: "x", OccurredAt: now()}); !refused(err, "CUS_ANSWERED_BY_CUSTOMS") {
 		t.Fatalf("a hand-over customs answered failed: %v", err)
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	// DOC amends the house bill after the time limit: the next version prepared, and handed over with its change
 	// application (the owner's decision, 十八 1), the filing's limit kept though the house's limit is later now
 	w.docs.set("HBL-1", houseFacts("HBL-1", 2, "MB-1", 7))
@@ -235,6 +241,9 @@ func TestHouseManifestsV2152(t *testing.T) {
 	reconcile("rec-2", "HBL-1")
 	if x = get(id); len(x.Versions) != 2 || x.Versions[1].Status != "DRAFT" || x.Versions[1].Content.Packs != 7 || !strings.Contains(x.Versions[1].Reason, "version 2") {
 		t.Fatalf("the next version: %+v", x.Versions)
+	}
+	if row := manifestListHolds(t, ctx, m, tenant)[id]; !row.NeedsUpdate || !row.DeadlineAt.Before(now()) { // V2.192: the first filing's limit, kept
+		t.Fatalf("its row: %+v", row)
 	}
 	if err = prepare("prep-2", id); err != nil {
 		t.Fatal(err)
@@ -254,12 +263,14 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if x = get(id); x.HandOvers[1].Change == nil || x.HandOvers[1].Change.Situation != app.Situation || !x.HandOvers[1].DeadlineAt.After(now()) {
 		t.Fatalf("the hand-over with its application: %+v", x.HandOvers[1])
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	if _, err = receipt("ret-2", id, "HMS-2", cusapi.ManifestReceiptReturned, "HB-HBL-1"); err != nil {
 		t.Fatal(err)
 	}
 	if x = get(id); x.FilingStatus != cusapi.ManifestReturned || x.HandOvers[1].Status != cusapi.SubmissionReturned {
 		t.Fatalf("returned: %+v", x.HandOvers)
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	if err = handOverWith("hand-again", id, "HMS-A", "trans-1", app); !refused(err, "CUS_VERSION_RETURNED") {
 		t.Fatalf("the returned version again: %v", err)
 	}
@@ -278,6 +289,7 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if x = get(id); x.Versions[2].Purpose != cusapi.ManifestPurposeDelete {
 		t.Fatalf("the deletion drafted: %+v", x.Versions[2])
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	if err = prepare("prep-3", id); err != nil {
 		t.Fatal(err)
 	}
@@ -287,12 +299,14 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if err = handOverWith("hand-3", id, "HMS-3", "trans-1", app); err != nil {
 		t.Fatal(err)
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	if _, err = receipt("del-3", id, "HMS-3", cusapi.ManifestReceiptDeleted, "HB-HBL-1"); err != nil {
 		t.Fatal(err)
 	}
 	if x = get(id); x.Status != cusapi.ManifestEnded || x.FilingStatus != cusapi.ManifestDeleted {
 		t.Fatalf("deleted: %s %s", x.Status, x.FilingStatus)
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	// another house bill, cancelled before it was handed over: ended; a third, its hand-over blocked
 	w.docs.set("HBL-2", houseFacts("HBL-2", 1, "MB-1", 2))
 	id2 := reconcile("rec-4", "HBL-2").Manifests[0]
@@ -302,6 +316,7 @@ func TestHouseManifestsV2152(t *testing.T) {
 	if x = get(id2); x.Status != cusapi.ManifestEnded || !strings.Contains(x.EndReason, "cancelled") {
 		t.Fatalf("ended before it was filed: %+v", x)
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	w.docs.set("HBL-3", houseFacts("HBL-3", 1, "MB-1", 3))
 	w.docs.limit(time.Time{})
 	id3 := reconcile("rec-6", "HBL-3").Manifests[0]
@@ -315,6 +330,9 @@ func TestHouseManifestsV2152(t *testing.T) {
 		t.Fatalf("blocked: %+v", x.HandOvers)
 	}
 
+	if rows := manifestListHolds(t, ctx, m, tenant); len(rows) != 3 || rows[id3].DeadlineSource != "" || !rows[id3].DeadlineAt.IsZero() { // V2.192: no limit known
+		t.Fatalf("the rows: %+v", rows)
+	}
 	// each database rule, written by hand
 	fixture, err := w.platform.newDB()
 	if err != nil {
@@ -552,6 +570,7 @@ func TestHouseManifestTakenOverV2152(t *testing.T) {
 	if x, _ := m.GetHouseManifest(ctx, cusapi.GetHouseManifest{TenantID: tenant, ManifestID: id}); x.Level != cusapi.LevelL0 || x.NeedsUpdate {
 		t.Fatalf("L0: %+v", x)
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	if _, err = m.RecordFilingCapability(ctx, cusapi.RecordFilingCapability{CommandID: "cap-l1", TenantID: tenant, ActorID: "admin-1", LegalEntityID: "LE",
 		FilingKind: cusapi.KindHouseManifest, Level: cusapi.LevelL1, Reason: "the agreement renewed",
 		Brokers: []cusapi.CapabilityBroker{{PartyID: "trans-1", ValidFrom: at, EvidenceRef: "舱单传输人备案"}}}); err != nil {
@@ -565,6 +584,7 @@ func TestHouseManifestTakenOverV2152(t *testing.T) {
 	if err != nil || x.Level != cusapi.LevelL1 || !x.NeedsUpdate {
 		t.Fatalf("ours to file: %+v %v", x, err)
 	}
+	manifestListHolds(t, ctx, m, tenant) // V2.192
 	todo, err := m.ListHouseManifestsToUpdate(ctx, cusapi.ListHouseManifestsToUpdate{TenantID: tenant})
 	if err != nil || len(todo) != 1 || todo[0].ManifestID != id {
 		t.Fatalf("the to-do: %d %v", len(todo), err)

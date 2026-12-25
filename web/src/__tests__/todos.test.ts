@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Enumerations, ToDo } from '../api/queries';
-import { figures, filterToDos, isPartial, listName, notices, rolesFor, toDosCSV } from '../pages/todos/model';
+import { handledAt, figures, filterToDos, isPartial, listName, notices, rolesFor, toDosCSV } from '../pages/todos/model';
 
 const enums: Enumerations = {
   items: [
@@ -60,5 +60,13 @@ describe('the to-dos in Chinese (十一 16)', () => {
     const { whyText } = await import('../pages/todos/model');
     expect(whyText({ kind: 'CUT_OFF_DUE', consolidation_id: 'C-1', due_at: '2026-12-24T02:00:00Z' })).toBe('C-1：订舱的截止时间将到：在截止前完成这项截止要求的事（期限 2026/12/24 10:00:00）');
     expect(whyText({ kind: 'SOMETHING_NEW', subject: 'X-1' })).toBe('X-1：（暂无中文说明）');
+  });
+});
+
+describe('where a to-do is handled', () => {
+  it('a shipment without its customs case, or whose orders disagree on it, on its customs tab (V2.192)', () => {
+    for (const kind of ['MISSING_CUSTOMS_CASE', 'CUSTOMS_ORDERS_DISAGREE']) expect(handledAt({ module: 'CUS', kind, shipment_id: 'S 1', where: 'POST /v1/customs-cases' })).toBe('GET /v1/shipments/S%201/customs-case');
+    expect(handledAt({ module: 'CUS', kind: 'MANIFEST_TO_UPDATE', shipment_id: 'S1', where: 'GET /v1/house-manifests/HM-1' })).toBe('GET /v1/house-manifests/HM-1');
+    expect(handledAt({ module: 'EVT', kind: 'CUSTOMS_HOLD', subject: 'K-1' })).toBe('GET /v1/exception-cases/K-1');
   });
 });

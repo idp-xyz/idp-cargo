@@ -133,3 +133,40 @@ func (s Listing) Authorities(ctx context.Context, tenant string, f AuthorityFilt
 	}
 	return out, rows.Err()
 }
+
+// ReleaseFilter narrows a list of release cases; an empty field does not narrow it.
+type ReleaseFilter struct {
+	Phase, Document, LegalEntity, Agent string
+	Shipments                           []string
+}
+
+// Releases names the release cases a filter asks for, the latest opened first (V2.192): exactly those of its stored
+// columns, and of a phase at a time every one that may be in it; domain.ReleaseCase.Phase decides.
+func (s Listing) Releases(ctx context.Context, tenant string, f ReleaseFilter, at time.Time, after string, limit int) ([]string, error) {
+	return ReleaseStore{DB: s.DB}.ids(ctx, `SELECT c.case_id FROM cargo_doc.release_case c
+      LEFT JOIN LATERAL (SELECT x.authorization_no, x.agent_party_id, x.valid_until, v.revoked_at IS NOT NULL AS revoked FROM cargo_doc.release_authorization x
+          LEFT JOIN cargo_doc.release_revocation v ON v.tenant_id=x.tenant_id AND v.case_id=x.case_id AND v.authorization_no=x.authorization_no
+          WHERE x.tenant_id=c.tenant_id AND x.case_id=c.case_id ORDER BY x.authorization_no DESC LIMIT 1) a ON true
+      WHERE c.tenant_id=$1 AND ($2='' OR c.document_id=$2) AND ($3='' OR c.legal_entity_id=$3) AND ($4='' OR a.agent_party_id=$4)
+        AND ($5::text[] IS NULL OR c.shipment_id = ANY($5))
+        AND CASE $6 WHEN '' THEN true WHEN 'CLOSED' THEN c.status='CLOSED' ELSE c.status='OPEN' AND CASE $6
+              WHEN 'AUTHORIZED' THEN cargo_doc.release_in_force(c.tenant_id, c.case_id, a.authorization_no, $7)
+              WHEN 'CONDITIONS_CHANGED' THEN cargo_doc.release_live(c.tenant_id, c.case_id, a.authorization_no, $7)
+              WHEN 'REVOKED' THEN a.revoked
+              WHEN 'EXPIRED' THEN NOT a.revoked AND a.valid_until<=$7
+              ELSE NOT cargo_doc.release_in_force(c.tenant_id, c.case_id, a.authorization_no, $7) END END
+        AND ($8='' OR (c.opened_at, c.case_id) < (SELECT b.opened_at, b.case_id FROM cargo_doc.release_case b WHERE b.tenant_id=$1 AND b.case_id=$8))
+      ORDER BY c.opened_at DESC, c.case_id DESC LIMIT $9`,
+		tenant, f.Document, f.LegalEntity, f.Agent, f.Shipments, f.Phase, at, after, limit)
+}
+
+// Number is a document's number.
+func (s Listing) Number(ctx context.Context, tenant, document string) (string, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return "", err
+	}
+	var number string
+	err = q.QueryRow(ctx, `SELECT number FROM cargo_doc.transport_document WHERE tenant_id=$1 AND document_id=$2`, tenant, document).Scan(&number)
+	return number, err
+}

@@ -68,4 +68,47 @@ type IssuanceAuthorityList struct {
 type ListQueries interface {
 	ListDocumentSummaries(ctx context.Context, q ListDocumentSummaries) (DocumentList, error)
 	ListIssuanceAuthorities(ctx context.Context, q ListIssuanceAuthorities) (IssuanceAuthorityList, error)
+	ListCargoReleaseSummaries(ctx context.Context, q ListCargoReleaseSummaries) (CargoReleaseList, error)
+}
+
+// ListCargoReleaseSummaries asks for a page of the tenant's cargo release cases, the latest opened first (V2.192, 二十三 1),
+// narrowed by phase (where the case stands now), house document, shipments (ShipmentIDs: at most 100, separated by commas),
+// legal entity and the agent of the latest authorization.
+type ListCargoReleaseSummaries struct {
+	TenantID      string
+	Phase         string
+	DocumentID    string
+	ShipmentIDs   string
+	LegalEntityID string
+	AgentPartyID  string
+	After         string
+	Limit         int
+}
+
+// CargoReleaseSummary is a release case's row: Conditions are its latest check's; the agent, the cut-off and the revocation
+// its latest authorization's; ReportedAt when the agent reported the release under it.
+type CargoReleaseSummary struct {
+	CaseID         string
+	DocumentID     string
+	DocumentNumber string
+	Kind           string
+	ShipmentID     string
+	LegalEntityID  string
+	ReleaseType    string
+	Phase          string
+	Conditions     []ReleaseCondition
+	CheckedAt      time.Time
+	AgentPartyID   string    `json:",omitzero"`
+	ValidUntil     time.Time `json:",omitzero"`
+	RevokedAt      time.Time `json:",omitzero"`
+	LateRevocation bool
+	ReportedAt     time.Time `json:",omitzero"`
+	OpenedAt       time.Time
+	Revision       int64
+}
+
+// CargoReleaseList is a page of release cases; Next is the After of the next page, empty on the last.
+type CargoReleaseList struct {
+	Items []CargoReleaseSummary
+	Next  string
 }

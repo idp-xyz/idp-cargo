@@ -190,31 +190,29 @@ func OpenCase(d CaseDraft, at, entered time.Time) (*Case, error) {
 	switch d.Filer {
 	case FilerExporter:
 		if d.BrokerPartyID != "" {
-			return nil, fmt.Errorf("%w: CUS_FILER_MISMATCH: the exporter files this case; it names no broker", ErrInvalidCase)
+			return nil, Refuse(ErrInvalidCase, "CUS_FILER_MISMATCH", "the exporter files this case; it names no broker")
 		}
 		s.Level = L0
 	case FilerBroker:
 		if blank(d.BrokerPartyID) {
-			return nil, fmt.Errorf("%w: CUS_NO_BROKER: name the broker who files, or name it on the order", ErrInvalidCase)
+			return nil, Refuse(ErrInvalidCase, "CUS_NO_BROKER", "name the broker who files, or name it on the order")
 		}
 		if d.Capability == nil || d.Capability.Kind != ExportDeclaration || d.Capability.LegalEntityID != d.LegalEntityID {
-			return nil, fmt.Errorf("%w: CUS_BROKER_NOT_IN_CAPABILITY: legal entity %s has no export declaration capability in force at L1", ErrInvalidCase, d.LegalEntityID)
+			return nil, Refuse(ErrInvalidCase, "CUS_BROKER_NOT_IN_CAPABILITY", "legal entity %s has no export declaration capability in force at L1", d.LegalEntityID)
 		}
 		if d.Checked.IsZero() {
-			return nil, fmt.Errorf("%w: CUS_BROKER_NOT_IN_CAPABILITY: the moment the capability was read is not known", ErrInvalidCase)
+			return nil, Refuse(ErrInvalidCase, "CUS_BROKER_NOT_IN_CAPABILITY", "the moment the capability was read is not known")
 		}
 		then := Then(at, d.Checked)
 		b, ok := d.Capability.BrokerAt(d.BrokerPartyID, then)
 		if !ok {
-			return nil, fmt.Errorf("%w: CUS_BROKER_NOT_IN_CAPABILITY: broker %s is not listed as valid by the export declaration capability in force at the case's time (version %d, %s)",
-				ErrInvalidCase, d.BrokerPartyID, d.Capability.Version, d.Capability.LevelAt(then))
+			return nil, Refuse(ErrInvalidCase, "CUS_BROKER_NOT_IN_CAPABILITY", "broker %s is not listed as valid by the export declaration capability in force at the case's time (version %d, %s)", d.BrokerPartyID, d.Capability.Version, d.Capability.LevelAt(then))
 		}
 		if d.Current == nil {
-			return nil, fmt.Errorf("%w: CUS_BROKER_NOT_IN_CAPABILITY: the capability in force now is not known", ErrInvalidCase)
+			return nil, Refuse(ErrInvalidCase, "CUS_BROKER_NOT_IN_CAPABILITY", "the capability in force now is not known")
 		}
 		if _, ok := d.Current.BrokerAt(d.BrokerPartyID, d.Checked); !ok || d.Current.Kind != ExportDeclaration || d.Current.LegalEntityID != d.LegalEntityID {
-			return nil, fmt.Errorf("%w: CUS_BROKER_NOT_IN_CAPABILITY: broker %s is not listed as valid by the export declaration capability in force now (version %d, %s)",
-				ErrInvalidCase, d.BrokerPartyID, d.Current.Version, d.Current.LevelAt(d.Checked))
+			return nil, Refuse(ErrInvalidCase, "CUS_BROKER_NOT_IN_CAPABILITY", "broker %s is not listed as valid by the export declaration capability in force now (version %d, %s)", d.BrokerPartyID, d.Current.Version, d.Current.LevelAt(d.Checked))
 		}
 		s.Level, s.CapabilityVersion, s.BrokerPartyID, s.BrokerCustomsCode = L1, d.Capability.Version, b.PartyID, b.CustomsCode
 	default:
@@ -235,14 +233,14 @@ func (s CaseState) checkOpened() error {
 	case blank(s.ShipmentID) || len(s.ShipmentID) > 128 || blank(s.LegalEntityID) || len(s.LegalEntityID) > 128:
 		return fmt.Errorf("%w: a case names its shipment and legal entity", ErrInvalidCase)
 	case len(s.OrderIDs) == 0 || slices.ContainsFunc(s.OrderIDs, blank):
-		return fmt.Errorf("%w: CUS_SHIPMENT_NO_ORDER: the shipment plans no order", ErrInvalidCase)
+		return Refuse(ErrInvalidCase, "CUS_SHIPMENT_NO_ORDER", "the shipment plans no order")
 	case blank(s.Exporter.PartyID) || s.Exporter.PartyRevision <= 0:
 		return fmt.Errorf("%w: a case names its exporter", ErrInvalidCase)
 	case blank(s.OpenedBy) || s.OpenedAt.IsZero() || s.EnteredAt.IsZero():
 		return fmt.Errorf("%w: who opened the case, and when", ErrInvalidCase)
 	}
 	if k, v, ok := ExporterIdentifier(map[string]string{s.Exporter.IdentifierType: s.Exporter.Identifier}); !ok || k != s.Exporter.IdentifierType || v != s.Exporter.Identifier {
-		return fmt.Errorf("%w: CUS_EXPORTER_NO_CODE: exporter %s has no unified social credit code or customs code in ORG", ErrInvalidCase, s.Exporter.PartyID)
+		return Refuse(ErrInvalidCase, "CUS_EXPORTER_NO_CODE", "exporter %s has no unified social credit code or customs code in ORG", s.Exporter.PartyID)
 	}
 	switch {
 	case s.Filer == FilerExporter && s.Level == L0 && s.CapabilityVersion == 0 && s.BrokerPartyID == "" && s.BrokerCustomsCode == "":

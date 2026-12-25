@@ -49,14 +49,17 @@ describe('problems', () => {
   // V2.180 brings ORG's and RATE's screens (十一 3), V2.181 COM's and FUL's (十二 2), V2.182 PHY's and BOOK's (十三 3), V2.183
   // AIR's and SEA's (十四 2); a code
   // is a sentinel's, after "<context>: " or "<context> application: " (httpapi.businessCode).
-  it('have Chinese for every code of ORG, RATE, COM, FUL, PHY, BOOK, AIR, SEA, DOC (V2.186), EVT (V2.187) and FIN (V2.190)', () => {
+  it('have Chinese for every code of ORG, RATE, COM, FUL, PHY, BOOK, AIR, SEA, DOC (V2.186), EVT (V2.187), FIN (V2.190) and CUS (V2.192)', () => {
     const codes = new Set<string>();
-    for (const dir of ['../internal/contexts/org', '../internal/contexts/rate', '../internal/contexts/com', '../internal/contexts/ful', '../internal/contexts/phy', '../internal/contexts/book', '../internal/contexts/air', '../internal/contexts/sea', '../internal/contexts/doc', '../internal/contexts/evt', '../internal/contexts/fin']) {
+    for (const dir of ['../internal/contexts/org', '../internal/contexts/rate', '../internal/contexts/com', '../internal/contexts/ful', '../internal/contexts/phy', '../internal/contexts/book', '../internal/contexts/air', '../internal/contexts/sea', '../internal/contexts/doc', '../internal/contexts/evt', '../internal/contexts/fin', '../internal/contexts/cus']) {
       const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
       for (const f of files) {
-        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/(?:errors\.New|fmt\.Errorf)\("(?:org|rate|com|ful|phy|book|air|sea|doc|evt|fin)(?: application)?: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): /g)) codes.add(m[1]!);
+        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/(?:errors\.New|fmt\.Errorf)\("(?:org|rate|com|ful|phy|book|air|sea|doc|evt|fin|cus)(?: application)?: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): /g)) codes.add(m[1]!);
+        // CUS names a refusal's own code apart from its kind (domain.Refuse, V2.192); CUS_NO_ is completed with what is missing
+        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/Refuse\([^"]*"(CUS_[A-Z0-9_]+)"/g)) for (const code of m[1] === 'CUS_NO_' ? ['CUS_NO_FILER', 'CUS_NO_BROKER', 'CUS_NO_EXPORTER'] : [m[1]!]) codes.add(code);
       }
     }
+    expect(codes.has('CUS_NO_DRAFT') && codes.has('CUS_NO_EXPORTER')).toBe(true);
     expect(codes.size).toBeGreaterThan(300);
     expect([...codes].filter((c) => !(c in zhCN.errors))).toEqual([]);
   });

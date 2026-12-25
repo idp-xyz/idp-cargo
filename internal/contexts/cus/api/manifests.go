@@ -233,6 +233,10 @@ type HouseManifest struct {
 	HandOvers     []ManifestHandOver
 	Receipts      []CustomsReceipt
 	CreatedAt     time.Time
+	// GetHouseManifest's: the time limit of its filing (V2.192), as HouseManifestSummary's; past it a change or a deletion
+	// states its change application
+	DeadlineAt     time.Time `json:",omitzero"`
+	DeadlineSource string    `json:",omitzero"`
 }
 
 // Queries of house manifests.

@@ -27,6 +27,7 @@ type Service interface {
 	api.ScreeningQueries
 	api.ScreeningGateCommands
 	api.ScreeningGateQueries
+	api.ListQueries
 }
 
 // Kinds maps CUS's error kinds to statuses.
@@ -58,6 +59,8 @@ func Register(r *httpapi.Routes, s Service) {
 
 	httpapi.Command(r, k, created(cmd("/v1/customs-cases", "OpenCustomsCase", api.ActionOpenCustomsCase,
 		"Open a shipment's customs case: who exports and who files, from the orders unless given")), s.OpenCustomsCase)
+	httpapi.Query(r, k, read("/v1/customs-case-summaries", "ListCustomsCaseSummaries",
+		"List the customs cases, the latest opened first, a page at a time (V2.192)"), s.ListCustomsCaseSummaries)
 	httpapi.Query(r, k, read("/v1/customs-cases/{case_id}", "GetCustomsCase", "A customs case: what it froze, entrustments, documents, status"), s.GetCustomsCase)
 	httpapi.Command(r, k, cmd("/v1/customs-cases/{case_id}/entrustments", "RecordEntrustment", api.ActionRecordEntrustment,
 		"Record the exporter's entrustment of the broker"), s.RecordEntrustment)
@@ -111,6 +114,8 @@ func Register(r *httpapi.Routes, s Service) {
 		s.ReconcileHouseManifests)
 	httpapi.Query(r, k, read("/v1/documents/{document_id}/house-manifests", "ListHouseManifestsOfDocument", "A house document's manifests"),
 		s.ListHouseManifestsOfDocument)
+	httpapi.Query(r, k, read("/v1/house-manifest-summaries", "ListHouseManifestSummaries",
+		"List the house manifests, the latest opened first, a page at a time (V2.192)"), s.ListHouseManifestSummaries)
 	httpapi.Query(r, k, read("/v1/house-manifests/to-update", "ListHouseManifestsToUpdate", "The house manifests with a draft to prepare and hand over"),
 		s.ListHouseManifestsToUpdate)
 	httpapi.Query(r, k, read(hm, "GetHouseManifest", "A house manifest: its versions, hand-overs and receipts"), s.GetHouseManifest)

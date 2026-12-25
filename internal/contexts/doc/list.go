@@ -4,16 +4,22 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
+	"strings"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/internal/adapters/postgres"
+	"go.idp.xyz/idp-cargo/internal/contexts/doc/internal/domain"
 	"go.idp.xyz/idp-cargo/internal/foundation/bento"
+	"go.idp.xyz/idp-cargo/internal/foundation/paging"
 	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 var (
-	listKinds   = map[string]bool{api.KindHAWB: true, api.KindMAWB: true, api.KindHBL: true, api.KindHouseSeaWaybill: true}
-	listStates  = map[string]bool{"DRAFT": true, "APPROVED": true, "ISSUED": true, "AMENDING": true, "SURRENDERED": true, "CANCELLED": true}
+	listKinds  = map[string]bool{api.KindHAWB: true, api.KindMAWB: true, api.KindHBL: true, api.KindHouseSeaWaybill: true}
+	listStates = map[string]bool{"DRAFT": true, "APPROVED": true, "ISSUED": true, "AMENDING": true, "SURRENDERED": true, "CANCELLED": true}
+	listPhases = map[string]bool{domain.PhaseBlocked: true, domain.PhaseReady: true, domain.PhaseAuthorized: true, domain.PhaseConditionsChanged: true,
+		domain.PhaseRevoked: true, domain.PhaseExpired: true, domain.PhaseClosed: true}
 	issuePlaces = regexp.MustCompile(`^[A-Z]{2}[A-Z2-9]{3}$`)
 )
 
@@ -113,4 +119,75 @@ func (m *Module) ListIssuanceAuthorities(ctx context.Context, q api.ListIssuance
 		out.Items = append(out.Items, a)
 	}
 	return out, nil
+}
+
+// shipmentsOf splits a list's shipment ids: 1 to 100, separated by commas; none does not narrow the list.
+func shipmentsOf(ids string) ([]string, error) {
+	if ids == "" {
+		return nil, nil
+	}
+	out := strings.Split(ids, ",")
+	if len(out) > 100 || slices.ContainsFunc(out, func(id string) bool { return id == "" || len(id) > 128 }) {
+		return nil, fmt.Errorf("%w: shipment_ids is 1 to 100 shipments' ids, separated by commas", api.ErrRejected)
+	}
+	return out, nil
+}
+
+// ListCargoReleaseSummaries answers a page of the tenant's cargo release cases, the latest opened first (V2.192); the
+// route authorizes "doc:Read". A case's phase is its own at DOC's clock (ReleaseCase.Phase): the database only narrows.
+func (m *Module) ListCargoReleaseSummaries(ctx context.Context, q api.ListCargoReleaseSummaries) (api.CargoReleaseList, error) {
+	switch {
+	case q.TenantID == "":
+		return api.CargoReleaseList{}, api.ErrUnauthenticated
+	case q.Phase != "" && !listPhases[q.Phase]:
+		return api.CargoReleaseList{}, fmt.Errorf("%w: phase %q is not a release case's", api.ErrRejected, q.Phase)
+	case len(q.DocumentID) > 128 || len(q.LegalEntityID) > 128 || len(q.AgentPartyID) > 128 || len(q.After) > 128:
+		return api.CargoReleaseList{}, fmt.Errorf("%w: an id is at most 128 characters", api.ErrRejected)
+	}
+	limit, err := pageOf(q.Limit)
+	if err != nil {
+		return api.CargoReleaseList{}, err
+	}
+	shipments, err := shipmentsOf(q.ShipmentIDs)
+	if err != nil {
+		return api.CargoReleaseList{}, err
+	}
+	now, list, cases := m.clock.Now(), postgres.Listing{DB: m.db}, postgres.ReleaseStore{DB: m.db}
+	f := postgres.ReleaseFilter{Phase: q.Phase, Document: q.DocumentID, LegalEntity: q.LegalEntityID, Agent: q.AgentPartyID, Shipments: shipments}
+	var out api.CargoReleaseList
+	err = (bento.TenantTransactor{DB: m.db, Tenant: q.TenantID, Snapshot: true}).WithinTransaction(ctx, func(txCtx context.Context) (err error) {
+		out.Items, out.Next, err = paging.Collect(q.After, limit, func(after string, limit int) ([]string, error) {
+			return list.Releases(txCtx, q.TenantID, f, now, after, limit)
+		}, func(id string) (api.CargoReleaseSummary, bool, error) {
+			x, revision, err := cases.Read(txCtx, domain.TenantID(q.TenantID), id)
+			if err != nil || q.Phase != "" && x.Phase(now) != q.Phase {
+				return api.CargoReleaseSummary{}, false, err
+			}
+			number, err := list.Number(txCtx, q.TenantID, string(x.State().DocumentID))
+			return releaseRow(releaseView(x, revision, now), number), true, err
+		})
+		return err
+	})
+	if err != nil {
+		return api.CargoReleaseList{}, classify(err)
+	}
+	return out, nil
+}
+
+func releaseRow(c api.CargoRelease, number string) api.CargoReleaseSummary {
+	out := api.CargoReleaseSummary{CaseID: c.CaseID, DocumentID: c.DocumentID, DocumentNumber: number, Kind: c.Kind, ShipmentID: c.ShipmentID,
+		LegalEntityID: c.LegalEntityID, ReleaseType: c.ReleaseType, Phase: c.Phase, OpenedAt: c.OpenedAt, Revision: c.Revision}
+	if n := len(c.Checks); n > 0 {
+		out.Conditions, out.CheckedAt = c.Checks[n-1].Conditions, c.Checks[n-1].At
+	}
+	if n := len(c.Authorizations); n > 0 {
+		a := c.Authorizations[n-1]
+		out.AgentPartyID, out.ValidUntil, out.RevokedAt, out.LateRevocation = a.AgentPartyID, a.ValidUntil, a.RevokedAt, a.Late
+		for _, r := range c.Reports {
+			if r.Kind == api.ReportReleased && r.AuthorizationNo == a.No {
+				out.ReportedAt = r.ReportedAt
+			}
+		}
+	}
+	return out
 }

@@ -61,7 +61,13 @@ func (m *Module) GetHouseManifest(ctx context.Context, q api.GetHouseManifest) (
 	if err != nil {
 		return api.HouseManifest{}, wrap(err)
 	}
-	return manifestView(x, revision), nil
+	due, err := application.ManifestLimit(ctx, m.manifest, x)
+	if err != nil {
+		return api.HouseManifest{}, wrap(err)
+	}
+	out := manifestView(x, revision)
+	out.DeadlineAt, out.DeadlineSource = due.At, due.Source
+	return out, nil
 }
 
 func (m *Module) manifests(ctx context.Context, tenant, document string, limit int, shipments []string) ([]api.HouseManifest, error) {

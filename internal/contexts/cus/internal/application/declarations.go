@@ -171,6 +171,9 @@ func (d Deps) changeDeclaration(ctx context.Context, cmd any, s Scope, commandID
 	if err != nil {
 		return Receipt{}, err
 	}
+	if err = d.evidenceStored(ctx, s.TenantID, cmd); err != nil {
+		return Receipt{}, err
+	}
 	var f cus.Facts
 	if withFacts {
 		_, cs, err := d.declarationOf(ctx, s.TenantID, id)

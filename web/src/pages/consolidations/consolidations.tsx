@@ -23,6 +23,7 @@ import { LoadPlans, LoadUnits } from './loadunits';
 import { OperationResult, type ExecutionOperation } from './operations';
 import { NewBookingDialog, bookingTone } from './bookings';
 import { ConsolProfitPanel } from '../finance/consol-profit';
+import { ConsolidationCustoms } from '../customs/shipment';
 
 // 集拼 (验收标准_阶段11_界面.md 十三 6, 7; F4, F5): the list, a new consolidation, and its workbench: the overview, the
 // houses (attached in one step, changed to another consolidation in one step, detached and recorded in FUL, refreshed,
@@ -331,7 +332,7 @@ export function ConsolidationPage() {
                 { id: 'mode', header: c.mvCols.mode, accessorFn: (m) => enums.name('phy.mode', m.mode) },
                 { id: 'master', header: c.mvCols.master, accessorFn: (m) => m.master_bill ?? '' },
                 { id: 'booking', header: c.mvCols.booking, accessorFn: (m) => m.booking_id ?? '' },
-                { id: 'state', header: c.mvCols.state, accessorFn: (m) => m.state ?? '' },
+                { id: 'state', header: c.mvCols.state, accessorFn: (m) => enums.name(m.mode === 'SEA' ? 'sea.movement.state' : 'air.movement.state', m.state) },
               ]} />
           </Section>
           <Section title={c.documents}>
@@ -345,6 +346,8 @@ export function ConsolidationPage() {
                 { id: 'version', header: c.docCols.version, accessorFn: (d) => d.current_version ?? 0, sortFn: 'basic' },
               ]} />
           </Section>
+          {/* V2.192: where each house's customs, manifest and release stand (二十三 16) */}
+          <ConsolidationCustoms shipments={(x.members ?? []).map((m) => m.shipment_id ?? '').filter(Boolean)} />
         </>
       )),
     },

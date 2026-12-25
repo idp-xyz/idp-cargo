@@ -164,7 +164,7 @@ export function DataTable<Row extends RowData>({ caption, columns, rows, csv, mo
             shown.map((row, i) => (
               <tr key={rowKey ? rowKey(row.original, i) : row.id} className="border-b border-idpxyz-border hover:bg-idpxyz-hover/50 align-top">
                 {row.getAllCells().map((cell) => (
-                  <td key={cell.id} className={`px-2 ${pad} text-idpxyz-text ${widths[cell.column.id] ? 'break-words' : ''}`}
+                  <td key={cell.id} className={`px-2 ${pad} text-idpxyz-text [&_button]:whitespace-nowrap ${widths[cell.column.id] ? 'break-words' : ''}`}
                     style={widths[cell.column.id] ? { maxWidth: widths[cell.column.id] } : undefined}>
                     <table.FlexRender cell={cell} />
                   </td>

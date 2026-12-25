@@ -57,6 +57,12 @@ func Key(tenant, storageID string) (string, error) {
 	return k, nil
 }
 
+var storageID = regexp.MustCompile(`^EV-[0-9a-f]{32}$`)
+
+// IsStorageID reports whether a reference has the form of a storage id (V2.192): a record that names one cites a file of
+// the store, any other reference something outside it.
+func IsStorageID(ref string) bool { return storageID.MatchString(ref) }
+
 // NewStorageID draws a storage id: EV- and 32 hexadecimal characters.
 func NewStorageID() (string, error) {
 	b := make([]byte, 16)

@@ -158,6 +158,9 @@ func (d Deps) RecordCustomsReceipt(ctx context.Context, cmd api.RecordCustomsRec
 	if err != nil {
 		return Receipt{}, err
 	}
+	if err = d.evidenceStored(ctx, cmd.TenantID, cmd); err != nil {
+		return Receipt{}, err
+	}
 	declID, err := d.declarationOfSubmission(ctx, cmd.TenantID, cmd.SubmissionID)
 	if err != nil {
 		return Receipt{}, err
@@ -255,28 +258,8 @@ func (q Queries) Clearance(ctx context.Context, tenant, caseID string) (*cus.Cle
 		if err != nil {
 			return err
 		}
-		ids, err := q.Declarations.OfCase(txCtx, tenant, caseID)
-		if err != nil {
-			return err
-		}
-		var decls []*cus.Declaration
-		for _, id := range ids {
-			decl, _, err := q.Declarations.Get(txCtx, tenant, id)
-			if err != nil {
-				return err
-			}
-			decls = append(decls, decl)
-		}
-		receipts, err := q.Clearances.Receipts(txCtx, tenant, caseID)
-		if err != nil {
-			return err
-		}
-		releases, err := q.Clearances.Releases(txCtx, tenant, c.State().ShipmentID)
-		if err != nil {
-			return err
-		}
-		cl = cus.RestoreClearance(c.State(), decls, receipts, releases)
-		return nil
+		cl, err = q.clearance(txCtx, tenant, c, false)
+		return err
 	})
 	return cl, err
 }

@@ -131,6 +131,26 @@ const pools = createRoute({ getParentRoute: () => shell, path: '/pools', compone
 const pool = createRoute({ getParentRoute: () => shell, path: '/pools/$id', component: lazyRouteComponent(fin.pool, 'PoolPage') });
 const profit = createRoute({ getParentRoute: () => shell, path: '/profit', component: lazyRouteComponent(fin.profit, 'ProfitPage') });
 
+// V2.192: customs, house manifests and cargo release
+const cu = {
+  cases: () => import('./pages/customs/cases'),
+  case: () => import('./pages/customs/case'),
+  declaration: () => import('./pages/customs/declaration'),
+  capabilities: () => import('./pages/customs/capabilities'),
+  manifests: () => import('./pages/customs/manifests'),
+  manifest: () => import('./pages/customs/manifest'),
+  releases: () => import('./pages/customs/releases'),
+  release: () => import('./pages/customs/release'),
+};
+const customsCases = createRoute({ getParentRoute: () => shell, path: '/customs-cases', component: lazyRouteComponent(cu.cases, 'CustomsCasesPage') });
+const customsCase = createRoute({ getParentRoute: () => shell, path: '/customs-cases/$id', component: lazyRouteComponent(cu.case, 'CasePage') });
+const declaration = createRoute({ getParentRoute: () => shell, path: '/export-declarations/$id', component: lazyRouteComponent(cu.declaration, 'DeclarationPage') });
+const capabilities = createRoute({ getParentRoute: () => shell, path: '/filing-capabilities', component: lazyRouteComponent(cu.capabilities, 'CapabilitiesPage') });
+const houseManifests = createRoute({ getParentRoute: () => shell, path: '/house-manifests', component: lazyRouteComponent(cu.manifests, 'HouseManifestsPage') });
+const houseManifest = createRoute({ getParentRoute: () => shell, path: '/house-manifests/$id', component: lazyRouteComponent(cu.manifest, 'HouseManifestPage') });
+const cargoReleases = createRoute({ getParentRoute: () => shell, path: '/cargo-releases', component: lazyRouteComponent(cu.releases, 'CargoReleasesPage') });
+const cargoRelease = createRoute({ getParentRoute: () => shell, path: '/cargo-releases/$id', component: lazyRouteComponent(cu.release, 'CargoReleasePage') });
+
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
 export function parseSearch(q: string): Record<string, string> {
@@ -148,7 +168,8 @@ export const router = createRouter({
   routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
     receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports, exceptions, exceptionCase, operations, operation,
-    jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit])]),
+    jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit,
+    customsCases, customsCase, declaration, capabilities, houseManifests, houseManifest, cargoReleases, cargoRelease])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

@@ -16,6 +16,7 @@ import { Coded, DateTime, Unset } from '../../components/Values';
 import { FilterForm, FilterSelect, FilterText, ListLayout, newId, usePaged } from '../../components/Lists';
 import { useSettled } from '../../components/useSettled';
 import { saveBase64 } from '../../components/Pdf';
+import { DocumentCustoms } from '../customs/shipment';
 
 // 单证台 (验收标准_阶段11_界面.md 十七 6–11; F9): the tenant's HAWBs, MAWBs, HBLs and house sea waybills, and the page of
 // one: its versions and their content, the PDF of each, the steps DOC takes (refresh, approval by another person, the
@@ -291,6 +292,8 @@ export function DocumentPage() {
     },
     ...(house ? [{ id: 'orders', label: d.tabs.orders, content: () => <OrderLocks document={x} orders={content?.orders ?? []} onDone={refresh} /> }] : []),
     ...(originalsRelease ? [{ id: 'originals', label: d.tabs.originals, content: () => <Originals document={x} onDialog={setDialog} /> }] : []),
+    // V2.192: a house document's release case and manifests (二十三 14, 16)
+    ...(house && x.shipment_id ? [{ id: 'release', label: zhCN.customs.document.tab, content: () => <DocumentCustoms document={id} shipment={x.shipment_id ?? ''} issued={st === 'ISSUED' || st === 'SURRENDERED'} /> }] : []),
     { id: 'dispatches', label: d.tabs.dispatches, content: () => <Dispatches document={x} action={action(d.actions.dispatch, 'doc:PrepareDocumentDispatch', 'dispatch', steps.dispatch)} /> },
     ...(isSeaKind(x.kind) ? [{ id: 'pending', label: d.tabs.pending, content: () => <PendingItems id={id} /> }] : []),
   ];

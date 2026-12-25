@@ -189,6 +189,9 @@ func (d Deps) changeManifest(ctx context.Context, cmd any, s Scope, commandID, a
 	if err != nil {
 		return Receipt{}, err
 	}
+	if err = d.evidenceStored(ctx, s.TenantID, cmd); err != nil {
+		return Receipt{}, err
+	}
 	return d.commit(ctx, s, commandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
 		m, revision, err := d.Manifests.Lock(txCtx, s.TenantID, id)
 		if err != nil {

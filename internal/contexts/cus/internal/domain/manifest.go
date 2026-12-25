@@ -454,7 +454,7 @@ func (m *Manifest) Prepare(fresh ManifestContent, by string, at, entered time.Ti
 	v := &m.state.Versions[last]
 	switch {
 	case v.Status != VersionDraft:
-		return nil, nil, fmt.Errorf("%w: CUS_NO_DRAFT: the latest version is prepared already", ErrInvalidManifest)
+		return nil, nil, Refuse(ErrInvalidManifest, "CUS_NO_DRAFT", "the latest version is prepared already")
 	case blank(by) || at.IsZero() || entered.IsZero():
 		return nil, nil, fmt.Errorf("%w: who prepared it, and when", ErrInvalidManifest)
 	case at.Before(v.DraftedAt):

@@ -100,8 +100,10 @@ export function subjects(t: ToDo): string {
   return parts.join(zhCN.sep);
 }
 
-/** Where a to-do is handled: an exception case's page (V2.188, 十九 8), which says where its matter is; else its own where. */
+/** Where a to-do is handled: an exception case's page (V2.188, 十九 8), which says where its matter is; a shipment without
+ * its customs case, or whose orders disagree on it, on the shipment's customs tab (V2.192, 二十三 16); else its own where. */
 export function handledAt(t: ToDo): string {
+  if ((t.kind === 'MISSING_CUSTOMS_CASE' || t.kind === 'CUSTOMS_ORDERS_DISAGREE') && t.shipment_id) return `GET /v1/shipments/${encodeURIComponent(t.shipment_id)}/customs-case`;
   return t.module === 'EVT' && t.subject ? `GET /v1/exception-cases/${encodeURIComponent(t.subject)}` : (t.where ?? '');
 }
 

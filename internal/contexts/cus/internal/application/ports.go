@@ -184,6 +184,8 @@ type Deps struct {
 	// screening (V2.155)
 	Screening        ScreeningStore
 	ScreeningSources api.ScreeningSources
+	// the platform's evidence store (V2.192); nil records references as given
+	Evidence api.EvidenceStore
 }
 
 func (d Deps) check(ctx context.Context, s Scope, commandID string) error {

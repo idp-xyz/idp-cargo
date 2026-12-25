@@ -3,11 +3,13 @@ package doc
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/internal/adapters/postgres"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/internal/application"
 	"go.idp.xyz/idp-cargo/internal/contexts/doc/internal/domain"
+	"go.idp.xyz/idp-cargo/internal/foundation/evidence"
 )
 
 var (
@@ -46,6 +48,19 @@ func (m *Module) evidenceStored(ctx context.Context, tenant string, e api.Carrie
 		return fmt.Errorf("%w: %w: evidence %s", api.ErrRejected, api.ErrEvidenceUnknown, e.StorageID)
 	}
 	return nil
+}
+
+// reportEvidenceStored refuses an agent's report whose evidence names a file of the platform's evidence store (EV-…) the
+// store does not hold for DOC with that SHA-256 (V2.192, 二十三 5). Another reference is recorded as given.
+func (m *Module) reportEvidenceStored(ctx context.Context, tenant, ref, digest string) error {
+	if m.evidence == nil || !evidence.IsStorageID(strings.TrimSpace(ref)) {
+		return nil
+	}
+	sha, _, module, found, err := m.evidence.EvidenceFile(ctx, tenant, strings.TrimSpace(ref))
+	if err == nil && (!found || module != "DOC" || sha != digest) {
+		err = fmt.Errorf("%w: %w: evidence %s", api.ErrRejected, api.ErrEvidenceUnknown, ref)
+	}
+	return err
 }
 
 func (m *Module) VerifyCarrierDocument(ctx context.Context, cmd api.VerifyCarrierDocument) (api.Receipt, error) {

@@ -54,7 +54,6 @@ describe('where a to-do is handled (十 21)', () => {
     // the warehouse's receiving discrepancy (十之三 M5): its screen and version are named
     // V2.184's receiving desk: a lot's discrepancy opens the lot
     expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'screen', href: '/cargo-lots/L-H04' });
-    expect(destinationOf('GET /v1/house-manifests/HM-1')).toMatchObject({ area: '分舱单', version: 'V2.192' });
     // V2.188: an exception case
     expect(destinationOf('GET /v1/exception-cases/K-1')).toMatchObject({ kind: 'screen', href: '/exception-cases/K-1' });
     // V2.190's finance screens, and what still waits for a later version
@@ -68,6 +67,12 @@ describe('where a to-do is handled (十 21)', () => {
       ['GET /v1/fin/legal-entities/LE/creditors/C-1/accruals', '/payables?entity=LE&creditor=C-1'], ['GET /v1/fin/consolidations/C-1/profit', '/consolidations/C-1?tab=money'], ['GET /v1/fin/cost-review-requests/R-1', '/profit'],
     ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
     expect(destinationOf('GET /v1/fin/receipts/R-1')).toMatchObject({ kind: 'raw', version: 'V2.193' });
+    // V2.192: customs, house manifests and cargo release
+    for (const [where, href] of [
+      ['GET /v1/customs-cases/CC-1', '/customs-cases/CC-1'], ['GET /v1/customs-cases/CC-1/receipts', '/customs-cases/CC-1?tab=receipts'], ['GET /v1/export-declarations/ED-1', '/export-declarations/ED-1'],
+      ['GET /v1/house-manifests/HM-1', '/house-manifests/HM-1'], ['GET /v1/house-manifests/to-update', '/house-manifests?show=UPDATE'], ['POST /v1/cargo-releases/RL-1/revoke', '/cargo-releases/RL-1'],
+      ['GET /v1/cargo-releases/to-revoke', '/cargo-releases?phase=CONDITIONS_CHANGED'], ['GET /v1/shipments/SH-1/customs-case', '/shipments/SH-1?tab=customs'], ['GET /v1/documents/D-1/house-manifests', '/documents/D-1?tab=release'],
+    ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
   });
   it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
     const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
@@ -80,7 +85,7 @@ describe('where a to-do is handled (十 21)', () => {
     expect(isReadable('/v1/consolidations/x%5C..%5C..')).toBe(false);
     expect(isReadable('/v1/consolidations/.%09./workbench')).toBe(false);
     expect(isReadable('/v1/consolidations/a\\b/workbench')).toBe(false);
-    expect(destinationOf('POST /v1/house-manifests/M-1/prepare, then tell the customer')).toMatchObject({ kind: 'raw', action: 'POST /v1/house-manifests/M-1/prepare' });
+    expect(destinationOf('POST /v1/fin/receipts/R-1/allocations, then tell the customer')).toMatchObject({ kind: 'raw', action: 'POST /v1/fin/receipts/R-1/allocations' });
     expect(isReadable('/v1/consolidations/C-1/workbench')).toBe(true);
     // an id that needs encoding is fine, as encodeURIComponent writes it (十一之三 M5)
     expect(isReadable(`/v1/parties/${encodeURIComponent('艾克美')}`)).toBe(true);
@@ -133,7 +138,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.19[1-4]$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.19[34]$/);
       }
     }
   });
@@ -142,8 +147,8 @@ describe('the menu (十 7)', () => {
 describe('the raw view (十之三 复查二)', () => {
   it('takes from the address only a to-do’s method and path, never words after it', async () => {
     const { destinationOf: dest } = await import('../api/where');
-    const d = dest('GET /v1/house-manifests/HM-1 请拨打 400-000-0000'); // a screen still to come (the dispatches built in V2.186)
-    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/house-manifests/HM-1' });
+    const d = dest('GET /v1/fin/receipts/R-1 请拨打 400-000-0000'); // a screen still to come (V2.193)
+    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/fin/receipts/R-1' });
   });
 });
 

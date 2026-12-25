@@ -121,3 +121,16 @@ func TestTheS3StorePutsAndGets(t *testing.T) {
 		t.Fatalf("a key not held: %v", err)
 	}
 }
+
+// A storage id is told from any other reference (V2.192).
+func TestStorageIDs(t *testing.T) {
+	id, err := NewStorageID()
+	if err != nil || !IsStorageID(id) {
+		t.Fatalf("one drawn: %q %v", id, err)
+	}
+	for _, ref := range []string{"", "EV-1", "mail/" + id, id + "0", id + "\n", strings.ToUpper(id), "回执 " + id} {
+		if IsStorageID(ref) {
+			t.Errorf("%q is taken for a storage id", ref)
+		}
+	}
+}

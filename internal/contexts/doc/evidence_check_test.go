@@ -39,3 +39,24 @@ func TestDocChecksItsEvidence(t *testing.T) {
 		t.Fatalf("without a store: %v", err)
 	}
 }
+
+// V2.192 (二十三 5): an agent's report whose evidence names a file of the store (EV-…) is refused unless the store holds it
+// for DOC with that SHA-256; another reference, the agent's mail, is recorded as given.
+func TestDocChecksAReportsEvidence(t *testing.T) {
+	sha, ctx := strings.Repeat("a", 64), context.Background()
+	ours, seas, never := "EV-"+strings.Repeat("1", 32), "EV-"+strings.Repeat("2", 32), "EV-"+strings.Repeat("3", 32)
+	m := &Module{evidence: storedEvidence{ours: {sha, "application/pdf", "DOC"}, seas: {sha, "application/pdf", "SEA"}}}
+	for _, ref := range []string{ours, " " + ours, "agent mail", "EV-1"} {
+		if err := m.reportEvidenceStored(ctx, "T", ref, sha); err != nil {
+			t.Errorf("%q: %v", ref, err)
+		}
+	}
+	for ref, digest := range map[string]string{never: sha, seas: sha, ours: "b" + sha[1:]} {
+		if err := m.reportEvidenceStored(ctx, "T", ref, digest); !errors.Is(err, api.ErrEvidenceUnknown) || !errors.Is(err, api.ErrRejected) {
+			t.Errorf("%q with %q: %v", ref, digest, err)
+		}
+	}
+	if err := (&Module{}).reportEvidenceStored(ctx, "T", never, sha); err != nil {
+		t.Errorf("without a store: %v", err)
+	}
+}
