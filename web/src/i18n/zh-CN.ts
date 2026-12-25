@@ -4,6 +4,8 @@
 // come from GET /v1/enumerations.
 
 import { customs } from './customs';
+import { finSettings } from './fin-settings';
+import { monthEnd } from './month-end';
 import { settlement } from './settlement';
 
 /** EVT's names of what sources disagree on (evt domain, event.label), in Chinese: the milestone, a part, a part on a
@@ -129,6 +131,7 @@ export const zhCN = {
       payments: '付款',
       fapiao: '发票',
       periods: '期间与记账',
+      postings: '记账指令',
       screening: '筛查',
       'personal-data': '个人信息请求',
       'fin-settings': '财务设置',
@@ -1264,7 +1267,7 @@ export const zhCN = {
       linesToReverse: '冲回哪些行', reversedAlready: '已经冲回过',
       rebill: '改了重开', rebillHint: '冲回的行回到“未开账单”，金额不变；改好以后再开一张新账单。',
       writeOff: '不再收', writeOffHint: '冲回的行收入变成零，以后不再向客户收；利润会减少。',
-      jobNotOpen: '这张账单的作业单不在进行中，不能冲回：先重开作业单（界面上还不能重开）。',
+      jobNotOpen: '这张账单的作业单不在进行中，不能冲回：由财务经理先重开作业单。',
     },
     receivables: {
       title: '应收', note: '默认只列还没结清的借项账单。点债务人看对账单。收到的钱在“收款”里登记和核销。',
@@ -1393,6 +1396,9 @@ export const zhCN = {
   customs,
   /** V2.193: credit, receipts and payments (settlement.ts) */
   settlement,
+  /** V2.194: the month end (month-end.ts) and the finance settings (fin-settings.ts) */
+  monthEnd,
+  finSettings,
   lists: {
     any: '全部',
     anyEntity: '全部法人',
@@ -1894,7 +1900,7 @@ export const zhCN = {
     FIN_OVER_ALLOCATED: '核销的金额超过收款（付款）没核销的部分，或超过账单未结的部分',
     FIN_NOT_ALLOCATABLE: '不能核销到这张账单（法人、债务人、币种要一致，并且是已开出的借项账单）',
     FIN_EVIDENCE_USED: '这个凭证编号已经记过一笔收款或付款',
-    FIN_POSTING_KEY_MISSING: '有记账科目没有设置：由财务主管设置',
+    FIN_POSTING_KEY_MISSING: '有记账科目还没有记账键：由财务经理设置',
     FIN_NOTHING_TO_POST: '没有要记账的内容',
     FIN_NO_OPEN_PERIOD: '没有打开的会计期间可以记这笔账',
     FIN_PERIOD_CLOSED: '会计期间已经关了',
@@ -1942,6 +1948,32 @@ export const zhCN = {
     FIN_THRESHOLD_APPROVAL: '放宽差异限额的人不能自己批：由另一位有权限的人批',
     FIN_THRESHOLD_PROPOSED: '已经有一个放宽的差异限额在等批：先批或驳回它',
     FIN_VARIANCE_APPROVAL: '差异要由匹配人以外的人批',
+    // the settings ledgers' refusals (V2.194: internal/foundation/settings)
+    SETTINGS_INVALID: '设置的变更不完整或不成立',
+    SETTINGS_DUPLICATE: '这个变更编号已经用过：换一个编号',
+    SETTINGS_UNKNOWN_ITEM: '没有这一项设置：重新打开页面再改',
+    SETTINGS_UNKNOWN_VALUE: '这一项没有这个取值：重新打开页面再改',
+    SETTINGS_SCOPE: '这一项不能在这个范围里设',
+    SETTINGS_PARAMETER: '这个取值要的金额没写，或写得不对',
+    SETTINGS_RULE: '这几项设置放在一起不成立：“没写归属时按默认归到剩下的货”只能和“只在有金额时才要凭证”一起用',
+    SETTINGS_EFFECTIVE_TIME: '生效时间不能早于现在，也不能晚于一年以后',
+    SETTINGS_UNKNOWN_CHANGE: '没有这个变更：重新打开列表',
+    SETTINGS_SAME_ACTOR: '放宽设置要由提出人以外的人批准',
+    SETTINGS_ALREADY_APPROVED: '这个变更已经批准过了',
+    SETTINGS_CANCELLED: '这个变更已经撤回或驳回了：需要的话重新提出',
+    SETTINGS_IN_FORCE: '这个变更已经生效，不能撤回：要改回去就提出一个新的变更',
+    SETTINGS_WOULD_LOOSEN_UNAPPROVED: '有一个还没生效的变更，当时只收紧、没有第二人批准；加上这次的变更，它就成了放宽：先撤回那一个，再重新提出，由另一人批准',
+    SETTINGS_ORDER: '已经批准的另一个变更要在更晚的时间生效，变更要按批准的先后生效：把这次的生效时间定在它之后，或者先撤回那一个',
+    SETTINGS_CLOCK: '服务器的时钟比已有的记录慢，请稍后再试；一直这样就找平台管理员',
+    SETTINGS_CLOCK_SKEW: '服务器和数据库的时钟相差太大：请找平台管理员校准以后再试',
+    SETTINGS_REFUSED: '这个变更已经批准，不能再驳回：没生效以前可以撤回',
+    SETTINGS_ACKNOWLEDGEMENT: '自己批准自己提出的放宽，只限已声明的单一管理员，并且要写风险确认；别的批准人不用写',
+    SETTINGS_ONBOARDING_WAITING: '有一次开通在等客户确认，这期间不能改设置：先确认或撤回那次开通',
+    SETTINGS_HELD_FOR_ONBOARDING: '这个变更属于一次开通，要由客户负责人确认',
+    SETTINGS_NOT_SELF_APPROVED: '这个变更不是自己批准自己的，不用复核',
+    SETTINGS_REVIEWER_IS_APPROVER: '复核人不能是批准这个变更的人：换一个人复核',
+    SETTINGS_ALREADY_REVIEWED: '这个变更已经复核过了',
+    SETTINGS_REVIEW_CONCLUSION: '写明认可还是不认可；不认可的要写说明',
     ONE_STEP_REQUEST: '一步操作不成立（缺少它要的东西、运输方式不对，或缺某一步的权限）',
     ONE_STEP_RUNNING: '这个一步操作正在进行：稍后用同一个编号重发',
     ONE_STEP_BUSY: '同时进行的一步操作太多：稍后用同一个编号重发',

@@ -4141,7 +4141,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The finance policy, its rates, tax treatments and series */
+        /** The finance policy, its rates, tax treatments, series and variance thresholds: fin:Read, or by name what decides the settings */
         get: operations["fin.GetFinancePolicy"];
         put?: never;
         /** Open the finance policy: functional currency and book */
@@ -4164,6 +4164,23 @@ export interface paths {
         put?: never;
         /** Set the next version of a posting subject's key */
         post: operations["fin.SetPostingKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fin/legal-entities/{legal_entity_id}/posting-subjects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the legal entity posts to, the ones without a posting key first (V2.194) */
+        get: operations["fin.ListPostingSubjects"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4510,6 +4527,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/fin/posting-instruction-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's posting instructions, the latest written first, a page at a time (V2.194): of a legal entity, kind, status, month sent in, source or days, or waiting for a person: fin:ReadProfit */
+        get: operations["fin.ListPostingInstructionSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/fin/posting-instructions": {
         parameters: {
             query?: never;
@@ -4653,7 +4687,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The settings in force for a scope (scope_kind, scope_id, as_of) */
+        /** The settings in force for a scope (scope_kind, scope_id, as_of): fin:Read, or by name what decides them */
         get: operations["fin.GetFinSettings"];
         put?: never;
         post?: never;
@@ -4670,7 +4704,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The catalogue of FIN's settings */
+        /** The catalogue of FIN's settings: fin:Read, or by name what decides them */
         get: operations["fin.GetFinSettingsCatalogue"];
         put?: never;
         post?: never;
@@ -4687,7 +4721,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The settings changes */
+        /** The settings changes: fin:Read, or by name what decides them */
         get: operations["fin.ListFinSettingsChanges"];
         put?: never;
         /** Propose a settings change: fin:ConfigureSettings by name */
@@ -12639,6 +12673,27 @@ export interface components {
             /** Format: int64 */
             status_no?: number;
         };
+        "fin.PostingInstructionList": {
+            items?: components["schemas"]["fin.PostingInstructionSummary"][];
+            next?: string;
+        };
+        "fin.PostingInstructionSummary": {
+            attention?: string;
+            business_date?: string;
+            /** Format: date-time */
+            created_at?: string;
+            erp_reference?: string;
+            instruction_id?: string;
+            kind?: string;
+            legal_entity_id?: string;
+            period?: string;
+            reason?: string;
+            source_ref?: string;
+            status?: string;
+            /** Format: date-time */
+            status_at?: string;
+            total?: components["schemas"]["kernel.Money"];
+        };
         "fin.PostingKey": {
             posting_key?: string;
             /** Format: date-time */
@@ -12655,6 +12710,17 @@ export interface components {
             reference?: string;
             side?: string;
             subject?: string;
+        };
+        "fin.PostingSubject": {
+            /** Format: int64 */
+            lines?: number;
+            posting_key?: string;
+            /** Format: date-time */
+            set_at?: string;
+            set_by?: string;
+            subject?: string;
+            /** Format: int64 */
+            version?: number;
         };
         "fin.PreviewEffect": {
             changes?: string[];
@@ -25576,6 +25642,39 @@ export interface operations {
             };
         };
     };
+    "fin.ListPostingSubjects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                legal_entity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["fin.PostingSubject"][];
+                    };
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "fin.SetChargeTaxTreatment": {
         parameters: {
             query?: never;
@@ -26475,6 +26574,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["fin.Receipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "fin.ListPostingInstructionSummaries": {
+        parameters: {
+            query?: {
+                legal_entity_id?: string;
+                kind?: string;
+                status?: string;
+                period?: string;
+                source?: string;
+                attention?: string;
+                from?: string;
+                to?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["fin.PostingInstructionList"];
                 };
             };
             /** @description a problem */

@@ -22,6 +22,7 @@ import { JobLink, NoteLink, ShipmentLink, billable, enc, fxText, isDiscount, lat
 
 const f = zhCN.finance;
 const j = zhCN.finance.jobs;
+const cl = zhCN.monthEnd.closing;
 type Row = components['schemas']['fin.FreightJobSummary'];
 
 export function jobTone(state?: string): 'neutral' | 'info' | 'danger' {
@@ -99,7 +100,8 @@ export const jobQuery = (id: string) => ({
 
 /** Reads again what a command on a job changes: the job, the lists of jobs and notes, a note, and a debtor's account. */
 export function refreshFinance(qc: QueryClient): void {
-  for (const key of ['fin-job', 'fin-jobs', 'fin-notes', 'fin-note', 'fin-statement', 'fin-fapiao', 'fin-fapiao-list', 'fin-creditor-invoices', 'fin-creditor-invoice', 'fin-accruals', 'fin-creditor-account', 'fin-pools', 'fin-pool', 'fin-consol-profit', 'fin-profits', 'fin-reviews', 'fin-receipts', 'fin-receipt', 'fin-open-notes', 'fin-payments', 'fin-payment', 'fin-credit', 'fin-credit-exposure', 'to-dos']) void qc.invalidateQueries({ queryKey: [key] });
+  for (const key of ['fin-job', 'fin-jobs', 'fin-notes', 'fin-note', 'fin-statement', 'fin-fapiao', 'fin-fapiao-list', 'fin-creditor-invoices', 'fin-creditor-invoice', 'fin-accruals', 'fin-creditor-account', 'fin-pools', 'fin-pool', 'fin-consol-profit', 'fin-profits', 'fin-reviews', 'fin-receipts', 'fin-receipt', 'fin-open-notes', 'fin-payments', 'fin-payment', 'fin-credit', 'fin-credit-exposure',
+    'fin-policy', 'fin-periods', 'fin-subjects', 'fin-closable', 'fin-postings', 'fin-posting', 'fin-settings', 'fin-after', 'to-dos']) void qc.invalidateQueries({ queryKey: [key] });
 }
 
 /** What a person may do with a line of an open job: a billed revenue goes back by a credit note first; a cost matched
@@ -168,6 +170,9 @@ function Job({ id }: { id: string }) {
         actions={[
           action(j.actions.debit, 'fin:IssueDebitNote', 'debit', lines.some(billable)),
           action(j.actions.cancel, 'fin:CancelFreightJob', 'cancel'),
+          action(cl.recognition, 'fin:ChangeRevenueRecognition', 'recognition'),
+          action(cl.close, 'fin:CloseFreightJob', 'close', lines.length > 0),
+          x.state === 'CLOSED' && allowed('fin:ReopenFreightJob') && <Button key="reopen" variant="outline" className="text-[14px]" onClick={show('reopen')}>{cl.reopen}</Button>,
         ]}
         tabs={[
           { id: 'overview', label: j.tabs.lines, content: overview },
@@ -192,7 +197,7 @@ function doneNotice(what: string, r: FinReceipt, job: FreightJob): ReactNode {
   if (what === 'rate') return j.linesAdded(r.version ?? 0);
   // a quote's receipt numbers the quotes applied, not the lines (the review, M2): counted once the job is read again
   if (what === 'basis') return j.linesAdded(linesOfBasis(job, r.version ?? 0));
-  return j.done[what as keyof typeof j.done] ?? zhCN.command.done;
+  return j.done[what as keyof typeof j.done] ?? cl.done[what as keyof typeof cl.done] ?? zhCN.command.done;
 }
 
 /** A note just issued: the receipt is the job's and names its number; the job, read again, says which note that is. */

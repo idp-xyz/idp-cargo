@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
@@ -10,7 +10,7 @@ import { useLegalEntity } from '../../api/entity';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
-import { Field, SelectField, TextField, missing } from '../../components/Fields';
+import { DateField, SelectField, TextField, missing } from '../../components/Fields';
 import { Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime } from '../../components/Values';
@@ -260,16 +260,5 @@ function RecordInvoiceDialog({ entity, creditor, onClose }: { entity: string; cr
       <Button variant="outline" className="self-start text-[14px]" onClick={() => set({ lines: [...x.lines, { ...emptyLine, code: x.lines.at(-1)?.code ?? '' }] })}>{p.addLine}</Button>
       <p>{p.sum}{zhCN.colon}{total ? <strong><MinorMoney m={total} /></strong> : <span className="text-idpxyz-textMuted">{p.sumLater}</span>}</p>
     </CommandDialog>
-  );
-}
-
-/** A day (YYYY-MM-DD), by the browser's date input. */
-export function DateField({ label, value, onChange, hint }: { label: string; value: string; onChange: (v: string) => void; hint?: string }) {
-  const id = useId();
-  return (
-    <Field label={label} hint={hint} id={id}>
-      <input id={id} type="date" className="h-9 w-full rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 text-[14px]" value={value} onChange={(e) => onChange(e.target.value)} required
-        aria-describedby={hint ? `${id}-hint` : undefined} />
-    </Field>
   );
 }

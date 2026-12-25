@@ -11,12 +11,11 @@ import { zhCN } from '../../i18n/zh-CN';
 import { customsSays } from '../../i18n/customs';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
-import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
+import { DateField, DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, Unset, timeText } from '../../components/Values';
 import { localInstant, localValue, newId, today } from '../../components/Lists';
-import { DateField } from '../finance/payables';
 import { ReceiptsPanel, type ReceiptsOf } from './receipts';
 import {
   CaseLink, DeclarationLink, EvidenceInput, EvidenceView, Notice, ReasonDialog, ShipmentLink, caseTone, enc, evidenceBody, isSet, link, noEvidence, refreshCustoms, reread,

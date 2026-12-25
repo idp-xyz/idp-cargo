@@ -27,8 +27,11 @@ type Op struct {
 	// for a query, the one the route checks before calling (identity.ActionRead unless named). Named is true for a
 	// permission granted by name only, which "<context>:*" and "*" do not grant. ContextChecks is true for a query the
 	// context authorizes itself (it takes the actor), so the route checks nothing more.
-	Action        string
-	Named         bool
+	Action string
+	Named  bool
+	// OrNamed are actions granted by name only that let a caller run a query without Action: who may decide something may
+	// read what is to be decided (V2.194).
+	OrNamed       []string
 	ContextChecks bool
 	Status        int      // the success status: 200 unless set (201 for a create)
 	Deny          []string // body keys refused besides the server's own, such as a field only the platform sets
@@ -273,7 +276,11 @@ func Query[Q, R any](r *Routes, kinds Errors, op Op, call func(context.Context, 
 			return
 		}
 		if !op.ContextChecks {
-			if !r.caller.Allowed(req.Context(), op.Context, op.Action, op.Named) {
+			allowed := r.caller.Allowed(req.Context(), op.Context, op.Action, op.Named)
+			for i := 0; !allowed && i < len(op.OrNamed); i++ {
+				allowed = r.caller.Allowed(req.Context(), op.Context, op.OrNamed[i], true)
+			}
+			if !allowed {
 				WriteProblem(w, req, http.StatusForbidden, "FORBIDDEN", "")
 				return
 			}

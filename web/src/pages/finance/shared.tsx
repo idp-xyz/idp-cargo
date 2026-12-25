@@ -50,6 +50,15 @@ export const creditAccountQuery = (entity: string, debtor: string) => ({
   enabled: !!entity && !!debtor,
 });
 
+export type FinancePolicy = components['schemas']['fin.FinancePolicy'];
+
+/** A legal entity's finance policy and its revision, null when it has none yet: the one query for every page that asks. */
+export const policyQuery = (entity: string) => ({
+  queryKey: ['fin-policy', entity],
+  queryFn: ({ signal }: { signal: AbortSignal }): Promise<Answer<FinancePolicy> | null> => orNull(getJSON<FinancePolicy>(`/v1/fin/legal-entities/${enc(entity)}/policy`, signal)),
+  enabled: !!entity,
+});
+
 export const latest = <T,>(versions?: readonly T[]): T | undefined => versions?.at(-1);
 
 /** A quote's discount: its revenue is below zero, and it has no cost. */

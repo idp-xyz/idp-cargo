@@ -121,6 +121,10 @@ const fin = {
   credit: () => import('./pages/finance/credit'),
   receipts: () => import('./pages/finance/receipts'),
   payments: () => import('./pages/finance/payments'),
+  // V2.194: the month end and the finance settings
+  periods: () => import('./pages/finance/periods'),
+  postings: () => import('./pages/finance/postings'),
+  settings: () => import('./pages/finance/fin-settings'),
 };
 const jobs = createRoute({ getParentRoute: () => shell, path: '/jobs', component: lazyRouteComponent(fin.jobs, 'JobsPage') });
 const job = createRoute({ getParentRoute: () => shell, path: '/jobs/$id', component: lazyRouteComponent(fin.jobs, 'JobPage') });
@@ -140,6 +144,10 @@ const receipts = createRoute({ getParentRoute: () => shell, path: '/receipts', c
 const receipt = createRoute({ getParentRoute: () => shell, path: '/receipts/$id', component: lazyRouteComponent(fin.receipts, 'ReceiptPage') });
 const payments = createRoute({ getParentRoute: () => shell, path: '/payments', component: lazyRouteComponent(fin.payments, 'PaymentsPage') });
 const payment = createRoute({ getParentRoute: () => shell, path: '/payments/$id', component: lazyRouteComponent(fin.payments, 'PaymentPage') });
+const periods = createRoute({ getParentRoute: () => shell, path: '/periods', component: lazyRouteComponent(fin.periods, 'PeriodsPage') });
+const postings = createRoute({ getParentRoute: () => shell, path: '/posting-instructions', component: lazyRouteComponent(fin.postings, 'PostingsPage') });
+const posting = createRoute({ getParentRoute: () => shell, path: '/posting-instructions/$id', component: lazyRouteComponent(fin.postings, 'PostingPage') });
+const finSettings = createRoute({ getParentRoute: () => shell, path: '/fin-settings', component: lazyRouteComponent(fin.settings, 'FinSettingsPage') });
 
 // V2.192: customs, house manifests and cargo release
 const cu = {
@@ -178,7 +186,7 @@ export const router = createRouter({
   routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
     receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports, exceptions, exceptionCase, operations, operation,
-    jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit, credit, creditAccount, receipts, receipt, payments, payment,
+    jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit, credit, creditAccount, receipts, receipt, payments, payment, periods, postings, posting, finSettings,
     customsCases, customsCase, declaration, capabilities, houseManifests, houseManifest, cargoReleases, cargoRelease])]),
   defaultNotFoundComponent: NotFoundPage,
   // another record is another page: what was typed, chosen or opened for one is never shown, or sent, for the next

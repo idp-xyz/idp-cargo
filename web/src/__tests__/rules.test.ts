@@ -72,7 +72,13 @@ describe('where a to-do is handled (十 21)', () => {
       ['GET /v1/fin/creditor-payments/PY-1', '/payments/PY-1'], ['GET /v1/fin/legal-entities/LE/creditors/C-1/payments', '/payments?entity=LE&creditor=C-1'],
       ['GET /v1/fin/legal-entities/LE/debtors/P-1/credit', '/credit/P-1?entity=LE'], ['POST /v1/fin/legal-entities/LE/debtors/P-1/credit-holds/release', '/credit/P-1?entity=LE'], ['GET /v1/fin/legal-entities/LE/credit-exposure', '/credit?entity=LE'],
     ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
-    expect(destinationOf('GET /v1/fin/posting-instructions/PI-1')).toMatchObject({ kind: 'raw', version: 'V2.194' });
+    // V2.194: the month end and the finance settings
+    for (const [where, href] of [
+      ['GET /v1/fin/posting-instructions/PI-1', '/posting-instructions/PI-1'], ['POST /v1/fin/posting-instructions/PI-1/reissue', '/posting-instructions/PI-1'], ['GET /v1/fin/posting-instruction-summaries', '/posting-instructions'],
+      ['POST /v1/fin/legal-entities/LE/accounting-periods', '/periods?entity=LE'], ['POST /v1/fin/legal-entities/{legal_entity_id}/posting-keys', '/periods?tab=keys'], ['GET /v1/fin/legal-entities/LE/posting-subjects', '/periods?entity=LE&tab=keys'],
+      ['GET /v1/fin/legal-entities/LE/closable-jobs', '/periods?entity=LE&tab=jobs'], ['GET /v1/fin/legal-entities/LE/after-the-fact/2026-W52', '/fin-settings?entity=LE&tab=after&week=2026-W52'],
+      ['GET /v1/fin/legal-entities/LE/policy', '/fin-settings?entity=LE'], ['GET /v1/fin/settings-changes', '/fin-settings?tab=rules'], ['GET /v1/fin/settings-self-approvals', '/fin-settings?tab=exceptions'],
+    ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
     // V2.192: customs, house manifests and cargo release
     for (const [where, href] of [
       ['GET /v1/customs-cases/CC-1', '/customs-cases/CC-1'], ['GET /v1/customs-cases/CC-1/receipts', '/customs-cases/CC-1?tab=receipts'], ['GET /v1/export-declarations/ED-1', '/export-declarations/ED-1'],
@@ -91,7 +97,7 @@ describe('where a to-do is handled (十 21)', () => {
     expect(isReadable('/v1/consolidations/x%5C..%5C..')).toBe(false);
     expect(isReadable('/v1/consolidations/.%09./workbench')).toBe(false);
     expect(isReadable('/v1/consolidations/a\\b/workbench')).toBe(false);
-    expect(destinationOf('POST /v1/fin/posting-instructions/PI-1/reissue, then tell the customer')).toMatchObject({ kind: 'raw', action: 'POST /v1/fin/posting-instructions/PI-1/reissue' });
+    expect(destinationOf('POST /v1/fin/posting-instructions/PI-1/reissue, then tell the customer')).toMatchObject({ kind: 'screen', action: 'POST /v1/fin/posting-instructions/PI-1/reissue' });
     expect(isReadable('/v1/consolidations/C-1/workbench')).toBe(true);
     // an id that needs encoding is fine, as encodeURIComponent writes it (十一之三 M5)
     expect(isReadable(`/v1/parties/${encodeURIComponent('艾克美')}`)).toBe(true);
@@ -143,8 +149,8 @@ describe('the menu (十 7)', () => {
     const known = new Set(Object.values(getPermissions));
     for (const g of menu) {
       for (const i of g.items) {
-        if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.19[45]$/);
+        for (const p of i.perm === null ? [] : [i.perm].flat()) expect(known.has(p) || ['rate:Read', 'org:HandlePersonalDataRequests', 'fin:ConfigureSettings', 'fin:ApproveSettings'].includes(p), p).toBe(true);
+        if (!i.to) expect(i.version, i.id).toBe('V2.195');
       }
     }
   });
@@ -153,8 +159,8 @@ describe('the menu (十 7)', () => {
 describe('the raw view (十之三 复查二)', () => {
   it('takes from the address only a to-do’s method and path, never words after it', async () => {
     const { destinationOf: dest } = await import('../api/where');
-    const d = dest('GET /v1/fin/posting-instructions/PI-1 请拨打 400-000-0000'); // a screen still to come (V2.194)
-    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/fin/posting-instructions/PI-1' });
+    const d = dest('GET /v1/onboardings/OB-1 请拨打 400-000-0000'); // a screen still to come (V2.195)
+    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/onboardings/OB-1' });
   });
 });
 
@@ -177,6 +183,8 @@ describe('a built page in the menu and its tab (V2.182’s recheck, L6)', () => 
     // V2.191
     expect([tabTitle('/pools/PL-1'), tabTitle('/creditor-invoices/CI-1'), tabTitle('/payables'), tabTitle('/profit')]).toEqual(['成本池与分摊 PL-1', '供应商发票 CI-1', '应付与核对', '利润']);
     expect([builtItemOf('/creditor-invoices/CI-1', ''), builtItemOf('/pools/PL-1', '')]).toEqual(['payables', 'pools']);
+    // V2.194
+    expect([tabTitle('/periods?entity=LE'), tabTitle('/posting-instructions'), tabTitle('/posting-instructions/PI-1'), tabTitle('/fin-settings')]).toEqual(['期间与记账', '记账指令', '记账指令 PI-1', '财务设置']);
   });
   it('has a name for the tab and a menu item for every page of the router (V2.190: the finance pages had none)', () => {
     const own = ['/', '/login', '/auth/callback', '/raw']; // the home tab, outside the tabs, and the raw view, which names its own

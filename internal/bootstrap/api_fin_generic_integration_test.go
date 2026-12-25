@@ -178,4 +178,45 @@ func TestFINGenericRoutesWithTheJobRolesOnPostgres(t *testing.T) {
 		t.Fatalf("another tenant's receipts: %v", items)
 	}
 
+	// V2.194: the posting instructions with the costs, what the legal entity posts to for whoever reads FIN
+	const instructions, subjects = "/v1/fin/posting-instruction-summaries", "/v1/fin/legal-entities/LE/posting-subjects"
+	c.expect("the operator: "+instructions, c.do("GET", instructions, ops, ""), 403, "FORBIDDEN")
+	c.expect("an attention unknown", c.do("GET", instructions+"?attention=X", finance, ""), 422, "BUSINESS_RULE_VIOLATION")
+	for name, tok := range map[string]string{"the finance staff": finance, "another tenant": stranger} {
+		if items, listed := want(name+": "+instructions, c.do("GET", instructions+"?attention=ANY&status=PENDING&limit=1", tok, ""), 200, "").body["items"].([]any); !listed || len(items) != 0 {
+			t.Fatalf("%s's %s: %v", name, instructions, items)
+		}
+	}
+	lines := func(tok, subject string) any {
+		t.Helper()
+		items, _ := want(subjects, c.do("GET", subjects, tok, ""), 200, "").body["items"].([]any)
+		for _, x := range items {
+			if m := x.(map[string]any); m["subject"] == subject {
+				return m["lines"]
+			}
+		}
+		return nil
+	}
+	if lines(ops, "COST:TRUCKING") != 1.0 || lines(ops, "@PAYABLE") != 0.0 || lines(stranger, "COST:TRUCKING") != nil || lines(stranger, "@PAYABLE") != 0.0 {
+		t.Fatalf("the subjects: %v, another tenant's %v", lines(ops, "COST:TRUCKING"), lines(stranger, "COST:TRUCKING"))
+	}
+	c.expect("the warehouse: "+subjects, c.do("GET", subjects, token(tenant, "walt", "warehouse"), ""), 403, "FORBIDDEN")
+
+	// V2.194: a settings refusal says its own code, not the generic one
+	both := token(tenant, "sole", "consultant", "admin")
+	want("a looser setting proposed", post(both, "sc-1", "/v1/fin/settings-changes", "",
+		`{"change_id":"SC-1","entries":[{"scope_kind":"TENANT","key":"fin.F3","value":"ONLY_WHEN_AMOUNT_MOVES"}],"reason":"less paper"}`), 201, "")
+	c.expect("approved by its proposer", post(both, "sc-2", "/v1/fin/settings-changes/SC-1/approve", "", `{}`), 422, "SETTINGS_SAME_ACTOR")
+	want("approved by another", post(token(tenant, "ada", "admin"), "sc-3", "/v1/fin/settings-changes/SC-1/approve", "", `{}`), 200, "")
+	// who proposes or approves a change reads the settings and the policy, and nothing of what customers owe (V2.194)
+	for name, tok := range map[string]string{"the administrator": token(tenant, "ada", "admin"), "the consultant": token(tenant, "cora", "consultant")} {
+		for _, path := range []string{"/v1/fin/settings-changes", "/v1/fin/settings-catalogue", "/v1/fin/settings?scope_kind=TENANT", "/v1/fin/legal-entities/LE/policy"} {
+			want(name+": "+path, c.do("GET", path, tok, ""), 200, "")
+		}
+		for _, path := range []string{"/v1/fin/job-summaries", "/v1/fin/legal-entities/LE/debtors/party-a/credit", subjects} {
+			c.expect(name+": "+path, c.do("GET", path, tok, ""), 403, "FORBIDDEN")
+		}
+	}
+	c.expect("the warehouse reads the settings changes", c.do("GET", "/v1/fin/settings-changes", token(tenant, "walt", "warehouse"), ""), 403, "FORBIDDEN")
+	c.expect("approved again", post(token(tenant, "bea", "admin"), "sc-4", "/v1/fin/settings-changes/SC-1/approve", "", `{}`), 422, "SETTINGS_ALREADY_APPROVED")
 }

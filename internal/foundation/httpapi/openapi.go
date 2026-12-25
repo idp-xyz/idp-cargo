@@ -81,6 +81,9 @@ func (g *generator) operation(op Op, id string) map[string]any {
 		if op.Named {
 			perm += " (granted by name only)"
 		}
+		for _, a := range op.OrNamed {
+			perm += " or " + op.Context + ":" + a + " (granted by name only)"
+		}
 		o["x-permission"] = perm
 	} else if op.ContextChecks {
 		o["x-permission"] = "checked by the context"

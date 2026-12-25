@@ -34,10 +34,19 @@ type ERPAnswer struct {
 	Reason    string
 }
 
-// StubERP acknowledges every instruction, its reference "STUB-" and the instruction's id (十一 4: the trial's stub).
+// StubERP acknowledges every instruction, its reference "STUB-" and the instruction's id (十一 4: the trial's stub), but
+// one with a line under the posting key StubERPRejects, so that a refusal and its reissue can be tried too (V2.194).
 type StubERP struct{}
 
+// StubERPRejects is the posting key the stub refuses, as an ERP refuses an account it does not have.
+const StubERPRejects = "STUB-REJECT"
+
 func (StubERP) Post(_ context.Context, _ string, in finapi.PostingInstruction) (ERPAnswer, error) {
+	for _, l := range in.Lines {
+		if l.PostingKey == StubERPRejects {
+			return ERPAnswer{Reason: "the ERP has no account " + StubERPRejects}, nil
+		}
+	}
 	return ERPAnswer{Posted: true, Reference: "STUB-" + in.InstructionID}, nil
 }
 
@@ -124,9 +133,6 @@ const (
 	ToDoPostingUnanswered = "POSTING_UNANSWERED" // V2.173 五之二 M3
 )
 
-// postingUnansweredAfter is how long an instruction may wait SENT for the ERP's answer before it is a to-do.
-const postingUnansweredAfter = 4 * time.Hour
-
 // WorkbenchPostings is FIN's instructions and periods, as the to-dos read them.
 type WorkbenchPostings interface {
 	ListPostingInstructions(ctx context.Context, q finapi.ListPostingInstructions) ([]finapi.PostingInstruction, error)
@@ -171,7 +177,7 @@ func (w *Workbench) postingToDos(r *reading, q ListToDos, add func(ToDo)) {
 	}
 	r.limit("sent posting instructions", len(sent), postingsPerRound)
 	for _, in := range sent {
-		if w.now().Sub(in.StatusAt) < postingUnansweredAfter {
+		if w.now().Sub(in.StatusAt) < finapi.PostingUnansweredAfter {
 			continue
 		}
 		add(ToDo{Module: "FIN", Kind: ToDoPostingUnanswered, Role: RoleFinance, Subject: in.InstructionID, Since: in.StatusAt,

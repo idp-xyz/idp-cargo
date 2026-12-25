@@ -12231,6 +12231,68 @@
         },
         "type": "object"
       },
+      "fin.PostingInstructionList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/fin.PostingInstructionSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.PostingInstructionSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "attention": {
+            "type": "string"
+          },
+          "business_date": {
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "erp_reference": {
+            "type": "string"
+          },
+          "instruction_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "period": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source_ref": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "status_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/kernel.Money"
+          }
+        },
+        "type": "object"
+      },
       "fin.PostingKey": {
         "additionalProperties": false,
         "properties": {
@@ -12274,6 +12336,33 @@
           },
           "subject": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.PostingSubject": {
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "posting_key": {
+            "type": "string"
+          },
+          "set_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "set_by": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -19383,7 +19472,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.193"
+    "version": "2.194"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -38501,12 +38590,12 @@
             "description": "a problem"
           }
         },
-        "summary": "The finance policy, its rates, tax treatments and series",
+        "summary": "The finance policy, its rates, tax treatments, series and variance thresholds: fin:Read, or by name what decides the settings",
         "tags": [
           "fin"
         ],
         "x-calls": "GetFinancePolicy",
-        "x-permission": "fin:Read"
+        "x-permission": "fin:Read or fin:ConfigureSettings (granted by name only) or fin:ApproveSettings (granted by name only)"
       },
       "post": {
         "operationId": "fin.OpenFinancePolicy",
@@ -38721,6 +38810,58 @@
         ],
         "x-calls": "SetPostingKey",
         "x-permission": "fin:SetPostingKey (granted by name only)"
+      }
+    },
+    "/v1/fin/legal-entities/{legal_entity_id}/posting-subjects": {
+      "get": {
+        "operationId": "fin.ListPostingSubjects",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "legal_entity_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/fin.PostingSubject"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "What the legal entity posts to, the ones without a posting key first (V2.194)",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListPostingSubjects",
+        "x-permission": "fin:Read"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/tax-treatments": {
@@ -40575,6 +40716,112 @@
         "x-revision-from": "GET /v1/fin/pools/{pool_id}"
       }
     },
+    "/v1/fin/posting-instruction-summaries": {
+      "get": {
+        "operationId": "fin.ListPostingInstructionSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "attention",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.PostingInstructionList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's posting instructions, the latest written first, a page at a time (V2.194): of a legal entity, kind, status, month sent in, source or days, or waiting for a person: fin:ReadProfit",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListPostingInstructionSummaries",
+        "x-permission": "fin:ReadProfit"
+      }
+    },
     "/v1/fin/posting-instructions": {
       "get": {
         "operationId": "fin.ListPostingInstructions",
@@ -41266,12 +41513,12 @@
             "description": "a problem"
           }
         },
-        "summary": "The settings in force for a scope (scope_kind, scope_id, as_of)",
+        "summary": "The settings in force for a scope (scope_kind, scope_id, as_of): fin:Read, or by name what decides them",
         "tags": [
           "fin"
         ],
         "x-calls": "GetFinSettings",
-        "x-permission": "fin:Read"
+        "x-permission": "fin:Read or fin:ConfigureSettings (granted by name only) or fin:ApproveSettings (granted by name only)"
       }
     },
     "/v1/fin/settings-catalogue": {
@@ -41299,12 +41546,12 @@
             "description": "a problem"
           }
         },
-        "summary": "The catalogue of FIN's settings",
+        "summary": "The catalogue of FIN's settings: fin:Read, or by name what decides them",
         "tags": [
           "fin"
         ],
         "x-calls": "GetFinSettingsCatalogue",
-        "x-permission": "fin:Read"
+        "x-permission": "fin:Read or fin:ConfigureSettings (granted by name only) or fin:ApproveSettings (granted by name only)"
       }
     },
     "/v1/fin/settings-changes": {
@@ -41341,12 +41588,12 @@
             "description": "a problem"
           }
         },
-        "summary": "The settings changes",
+        "summary": "The settings changes: fin:Read, or by name what decides them",
         "tags": [
           "fin"
         ],
         "x-calls": "ListFinSettingsChanges",
-        "x-permission": "fin:Read"
+        "x-permission": "fin:Read or fin:ConfigureSettings (granted by name only) or fin:ApproveSettings (granted by name only)"
       },
       "post": {
         "operationId": "fin.ProposeFinSettingsChange",

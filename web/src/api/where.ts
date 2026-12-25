@@ -62,6 +62,7 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/date-changes-awaiting-customer', 'exceptions', 'V2.188'],
   ['/v1/pieces-awaiting-flight', 'exceptions', 'V2.188'],
   ['/v1/fin/posting-instructions', 'periods', 'V2.194'],
+  ['/v1/fin/posting-instruction-summaries', 'periods', 'V2.194'],
   ['/v1/fin/legal-entities', 'finSettings', 'V2.194'],
   ['/v1/fin/settings', 'finSettings', 'V2.194'],
   ['/v1/fin/debtor-invoices', 'receivables', 'V2.190'],
@@ -173,6 +174,18 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   [/^\/v1\/fin\/legal-entities\/([^/]+)\/creditors\/([^/]+)\/payments$/, (m) => `/payments?entity=${m[1]}&creditor=${m[2]}`],
   [/^\/v1\/fin\/legal-entities\/([^/]+)\/debtors\/([^/]+)\/credit(?:-|$)/, (m) => `/credit/${m[2]}?entity=${m[1]}`],
   [/^\/v1\/fin\/legal-entities\/([^/]+)\/credit-exposure$/, (m) => `/credit?entity=${m[1]}`],
+  // V2.194
+  [/^\/v1\/fin\/posting-instructions\/([^/]+)/, (m) => `/posting-instructions/${m[1]}`],
+  [/^\/v1\/fin\/(posting-instructions|posting-instruction-summaries)$/, () => '/posting-instructions'],
+  [/^\/v1\/fin\/legal-entities\/([^/]+)\/accounting-periods(\/|$)/, (m) => `/periods?entity=${m[1]}`],
+  // the subscription that waits for a key does not say for which legal entity
+  [/^\/v1\/fin\/legal-entities\/\{legal_entity_id\}\/posting-keys$/, () => '/periods?tab=keys'],
+  [/^\/v1\/fin\/legal-entities\/([^/]+)\/(?:posting-keys|posting-subjects)$/, (m) => `/periods?entity=${m[1]}&tab=keys`],
+  [/^\/v1\/fin\/legal-entities\/([^/]+)\/closable-jobs$/, (m) => `/periods?entity=${m[1]}&tab=jobs`],
+  [/^\/v1\/fin\/legal-entities\/([^/]+)\/after-the-fact(?:-pending$|\/([^/]+))/, (m) => `/fin-settings?entity=${m[1]}&tab=after${m[2] ? `&week=${m[2]}` : ''}`],
+  [/^\/v1\/fin\/legal-entities\/([^/]+)\/policy$/, (m) => `/fin-settings?entity=${m[1]}`],
+  [/^\/v1\/fin\/(settings|settings-catalogue|settings-changes)(\/|$)/, () => '/fin-settings?tab=rules'],
+  [/^\/v1\/fin\/(settings-self-approvals|settings-exceptions)$/, () => '/fin-settings?tab=exceptions'],
   // V2.192
   [/^\/v1\/customs-cases\/([^/]+)\/receipts/, (m) => `/customs-cases/${m[1]}?tab=receipts`],
   [/^\/v1\/customs-cases\/([^/]+)/, (m) => `/customs-cases/${m[1]}`],
@@ -211,7 +224,8 @@ export function destinationOf(where: string, templates: readonly string[] = getP
   const action = m[0]; // the method and the path; the words after it are not carried through the address
   for (const [pattern, href] of screens) {
     const s = pattern.exec(m[2]!);
-    if (s && !s[0].includes('{')) return { kind: 'screen', href: href(s), action };
+    const to = s ? href(s) : '{';
+    if (!to.includes('{')) return { kind: 'screen', href: to, action }; // a placeholder names no record
   }
   const path = m[2]!.replace(/\/+$/, '');
   const where_ = areaOf(path);

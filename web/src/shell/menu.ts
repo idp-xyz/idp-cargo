@@ -9,8 +9,9 @@ import { zhCN } from '../i18n/zh-CN';
 export interface MenuItem {
   id: string;
   label: string;
-  /** The permission its page reads with; null: everyone signed in (the server filters what they see). */
-  perm: string | null;
+  /** The permission its page reads with, or several, any of which lets a person in; null: everyone signed in (the server
+   * filters what they see). */
+  perm: string | readonly string[] | null;
   /** The route of a built page; absent: not built yet. */
   to?: string;
   /** The version that brings a page not built yet. */
@@ -27,7 +28,7 @@ export interface MenuGroup {
 type ItemId = keyof typeof zhCN.menu.items;
 type GroupId = keyof typeof zhCN.menu.groups;
 const later = (id: ItemId, perm: string, version: string): MenuItem => ({ id, label: zhCN.menu.items[id], perm, version });
-const built = (id: ItemId, perm: string, to: string): MenuItem => ({ id, label: zhCN.menu.items[id], perm, to });
+const built = (id: ItemId, perm: string | readonly string[], to: string): MenuItem => ({ id, label: zhCN.menu.items[id], perm, to });
 const group = (id: GroupId, items: MenuItem[]): MenuGroup => ({ id, label: zhCN.menu.groups[id], icon: id, items });
 
 export const menu: readonly MenuGroup[] = [
@@ -88,14 +89,15 @@ export const menu: readonly MenuGroup[] = [
     built('payments', 'fin:ReadProfit', '/payments'),
     built('credit', 'fin:Read', '/credit'),
     built('fapiao', 'fin:Read', '/fapiao'),
-    later('periods', 'fin:ReadProfit', 'V2.194'),
+    built('periods', 'fin:ReadProfit', '/periods'),
+    built('postings', 'fin:ReadProfit', '/posting-instructions'),
   ]),
   group('compliance', [
     later('screening', 'cus:ReadScreening', 'V2.195'),
     later('personal-data', 'org:HandlePersonalDataRequests', 'V2.195'),
   ]),
   group('settings', [
-    later('fin-settings', 'fin:Read', 'V2.194'),
+    built('fin-settings', ['fin:Read', 'fin:ConfigureSettings', 'fin:ApproveSettings'], '/fin-settings'),
     later('sea-settings', 'sea:Read', 'V2.195'),
     later('phy-settings', 'phy:Read', 'V2.195'),
     later('evt-settings', 'evt:Read', 'V2.195'),
@@ -106,7 +108,7 @@ export const menu: readonly MenuGroup[] = [
 /** The menu as grants allow: items the person may not read are gone, and so are groups left empty. */
 export function visibleMenu(grants: Grants): MenuGroup[] {
   return menu
-    .map((g) => ({ ...g, items: g.items.filter((i) => i.perm === null || can(grants, i.perm)) }))
+    .map((g) => ({ ...g, items: g.items.filter((i) => i.perm === null || [i.perm].flat().some((p) => can(grants, p))) }))
     .filter((g) => g.items.length > 0);
 }
 

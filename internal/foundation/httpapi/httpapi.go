@@ -80,6 +80,10 @@ type Errors struct {
 // before it, such codes, as "rate application: RATE_PARTY_ROLE: ...", reached the API as the kind's generic code).
 var businessCode = regexp.MustCompile(`^[a-z]+(?: application)?: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): `)
 
+// settingsKind is a refusal of a settings ledger (internal/foundation/settings: its kinds are sentinels whose whole text
+// is the code, as "SETTINGS_SAME_ACTOR"), which reached the API as the context's generic code before V2.194.
+var settingsKind = regexp.MustCompile(`^SETTINGS(?:_[A-Z]+)+$`)
+
 // codeOf answers the business code of the first sentinel error (one that wraps nothing) in err's tree that names one.
 // Only sentinels, whose text is the code's own, are read: text a wrapper adds may quote what a caller sent.
 func codeOf(err error) string {
@@ -98,6 +102,9 @@ func codeOf(err error) string {
 	}
 	if m := businessCode.FindStringSubmatch(err.Error()); m != nil {
 		return m[1]
+	}
+	if settingsKind.MatchString(err.Error()) {
+		return err.Error()
 	}
 	return ""
 }
