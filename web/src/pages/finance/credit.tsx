@@ -158,7 +158,7 @@ function CreditDetail({ entity, debtor }: { entity: string; debtor: string }) {
   const listed = useQuery({ ...exposureQuery(entity), enabled: none });
   const policy = useQuery({ queryKey: ['fin-policy', entity], enabled: none, queryFn: ({ signal }) => orNull(getJSON<components['schemas']['fin.FinancePolicy']>(`/v1/fin/legal-entities/${enc(entity)}/policy`, signal)) });
   const [dialog, setDialog] = useState<null | keyof typeof c.done>(null);
-  const [opened, setOpened] = useState<Hold | undefined>(); // the hold a release was opened on: kept when somebody else releases it
+  const [opened, setOpened] = useState<Hold | undefined>(); // the hold a release was opened on
   const [notice, setNotice] = useState<keyof typeof c.done | null>(null);
   if (q.isPending || (none && (listed.isPending || policy.isPending))) return <LoadingState title={zhCN.states.loading} />;
   const failed = q.data === undefined ? q : none && listed.data === undefined ? listed : none && policy.data === undefined ? policy : null;
@@ -167,7 +167,9 @@ function CreditDetail({ entity, debtor }: { entity: string; debtor: string }) {
   const currency = x.exposure?.currency ?? policy.data?.data.functional_currency ?? '';
   const may = creditSteps(x);
   const held = holdNow(x);
-  const releasing = held ?? opened;
+  // a release is of the hold it was opened on: another one placed since is not released with the reason typed for the first
+  const openedNow = (x.holds ?? []).find((h) => h.hold_no === opened?.hold_no);
+  const releasedMeanwhile = held && held.hold_no === opened?.hold_no ? undefined : (held ? c.heldAgain : c.alreadyReleased)(whoDid(openedNow?.released_by));
   const terms = latest(x.terms ?? undefined);
   const common = (path: string, what: keyof typeof c.done): Common => ({
     open: true, onOpenChange: (v) => { if (!v) setDialog(null); }, path: `/v1/fin/legal-entities/${enc(entity)}/debtors/${enc(debtor)}/${path}`,
@@ -239,10 +241,10 @@ function CreditDetail({ entity, debtor }: { entity: string; debtor: string }) {
         tabs={[{ id: 'overview', label: zhCN.docs.tabs.overview, content }]} />
       {dialog === 'terms' && <TermsDialog common={common('credit-terms', 'terms')} terms={terms} currency={currency} title={f.titled(terms ? c.change : c.set, debtor)} over={!!x.over_limit} />}
       {dialog === 'hold' && <HoldDialog common={common('credit-holds', 'hold')} title={f.titled(c.hold, debtor)} description={c.holdNote} body={(reason) => ({ code: 'MANUAL', reason })} submit={c.hold} already={held && c.alreadyHeld(whoDid(held.placed_by))} />}
-      {dialog === 'release' && releasing && (
-        <HoldDialog common={common('credit-holds/release', 'release')} title={f.titled(c.release, debtor)} description={c.releaseNote} body={(reason) => ({ reason })} submit={c.release} already={held ? undefined : c.alreadyReleased(whoDid(latest(x.holds ?? undefined)?.released_by))}>
-          <p>{c.held(enums.name('fin.credit.hold', releasing.code), holdWhy(releasing))}</p>
-          <p className="text-amber-900">{c.after[releasing.code ?? ''] ?? ''}</p>
+      {dialog === 'release' && opened && (
+        <HoldDialog common={common('credit-holds/release', 'release')} title={f.titled(c.release, debtor)} description={c.releaseNote} body={(reason) => ({ reason })} submit={c.release} already={releasedMeanwhile}>
+          <p>{c.held(enums.name('fin.credit.hold', opened.code), holdWhy(opened))}</p>
+          <p className="text-amber-900">{c.after[opened.code ?? ''] ?? ''}</p>
         </HoldDialog>
       )}
     </>

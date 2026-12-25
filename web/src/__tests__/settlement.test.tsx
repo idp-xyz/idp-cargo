@@ -9,7 +9,7 @@ import { holdSays } from '../i18n/settlement';
 import { today } from '../components/Lists';
 import { forgetUnresolved } from '../components/CommandDialog';
 import { allocationBody, dayProblem, fillOldest, maxAllocations, settledSteps, typedSum, type OpenItem } from '../pages/finance/settling';
-import { ReceiptPage, openNotes, receiptBody, receiptsCSVCells, receiptsCSVHeader, receiptsParams, type ReceiptForm } from '../pages/finance/receipts';
+import { ReceiptPage, RecordReceiptDialog, openNotes, receiptBody, receiptsCSVCells, receiptsCSVHeader, receiptsParams, type ReceiptForm } from '../pages/finance/receipts';
 import { PaymentPage, PaymentsPage, openInvoices, paymentBody, paymentsCSVCells, paymentsCSVHeader, paymentsParams, type PaymentForm } from '../pages/finance/payments';
 import { JobCommands } from '../pages/finance/job-commands';
 import { CreditAccountPage, CreditPage, creditCSVCells, creditCSVHeader, creditRows, creditSteps, termsBody } from '../pages/finance/credit';
@@ -258,6 +258,24 @@ describe('the pages', () => {
     await waitFor(() => expect(dialog.queryByText(s.gone('DN-b', '1.5', s.settledMeanwhile))).toBeNull());
   });
 
+  it('a receipt of unknown result is offered again for the debtor it was opened for, and for no other (the review, L4)', async () => {
+    const dialogFor = (debtor: string) => show(<RecordReceiptDialog entity="LE" debtor={debtor} onClose={() => {}} />);
+    const first = dialogFor('P');
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText(new RegExp(`^${s.receipts.cols.amount}`)), { target: { value: '100' } });
+    fireEvent.change(dialog.getByLabelText(new RegExp(`^${s.ref}`)), { target: { value: 'BK-1' } });
+    refused = 'COMMIT_UNCERTAIN';
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    await dialog.findByRole('button', { name: zhCN.command.resend });
+    first.unmount();
+    const other = dialogFor('Q');
+    await screen.findByRole('dialog');
+    expect(screen.queryByRole('button', { name: zhCN.command.resend })).toBeNull();
+    other.unmount();
+    dialogFor('P');
+    await screen.findByRole('button', { name: zhCN.command.resend });
+  });
+
   it('a step somebody else took meanwhile is said, with who, and not sent', async () => {
     const live = { allocation_no: 1, invoice_id: 'a', invoice_number: 'DN-a', amount: money('CNY', 1000), reversed_at: '0001-01-01T00:00:00Z' };
     const receipt = { receipt_id: 'X', legal_entity_id: 'LE', debtor_party_id: 'P', state: 'RECORDED', amount: money('CNY', 1000), unallocated: money('CNY', 0), allocations: [live] };
@@ -454,7 +472,11 @@ describe('the pages', () => {
     answers['/debtors/X/credit'] = account(1, 30, { holds: [{ ...hold, released_by: 'li', released_at: '2026-12-25T00:00:00Z', release_reason: 'x' }] });
     await refuses(release, s.credit.alreadyReleased('li'), s.credit.release);
     expect(release.getByText(new RegExp('欠款太久'))).toBeTruthy(); // what it was opened for still shows
+    // and another hold placed since is not released with the reason typed for the first (the recheck, N2)
+    answers['/debtors/X/credit'] = account(1, 30, { status: 'ON_HOLD', holds: [{ ...hold, released_by: 'li', released_at: '2026-12-25T00:00:00Z', release_reason: 'x' }, { ...hold, hold_no: 2, placed_by: 'cargo-worker', reason: '另一个原因' }] });
+    await refuses(release, s.credit.heldAgain('li'), s.credit.release);
     page.unmount();
+    answers['/debtors/X/credit'] = account(1, 30, { holds: [] });
     show(<CreditAccountPage />);
     const place = await open(s.credit.hold);
     answers['/debtors/X/credit'] = account(1, 30, { status: 'ON_HOLD', holds: [{ ...hold, placed_by: 'cargo-worker' }] });

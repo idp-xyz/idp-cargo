@@ -30,7 +30,8 @@ const settling = {
   cancel: '作废', cancelReason: '为什么作废', reverseFirst: '还有核销没撤回，不能作废：先逐笔撤回。',
   itemOpen: '未结', amountFor: (number: string) => `核销到 ${number} 的金额`, fill: '从最早的开始填满', clear: '全部清空', blank: '不核销的留空。',
   sum: '合计', over: '超过没核销的：', stays: '还留在账上：', sumLater: '金额写对以后算',
-  gone: (number: string, amount: string, why: string) => `${number} ${why}，原来填的 ${amount} 不再核销。`, settledMeanwhile: '已经没有未结金额',
+  // said also while one's own command is of unknown result, and may have done it: so not that the amount was not allocated
+  gone: (number: string, amount: string, why: string) => `${number}（填过 ${amount}）：${why}`, settledMeanwhile: '现在没有未结金额了，可能已经核销，或者被冲回。',
   alreadyReversed: (by: string) => `${by} 已经撤回了这笔核销，不用再撤。`, alreadyCancelled: (by: string) => `${by} 已经作废了，不用再作废。`,
   exceedsOpen: '超过这张的未结金额', exceedsLeft: (left: string) => `合计超过没核销的 ${left}`, chooseOne: '至少写一笔要核销的金额', tooMany: (n: number) => `一次最多核销 ${n} 张：分几次做`,
   erp: '出纳账、银行对账、付款批次和汇兑损益都在 ERP 里做，这里只记核销。',
@@ -85,6 +86,7 @@ export const settlement = {
     resetNote: '重新设额度以后，如果占用还是超过额度，后台会再冻结它。',
     inForceNow: '现在的', versionBy: (no: number, by: string) => `第 ${no} 版，${by} 设的`, byWorker: '后台',
     alreadyHeld: (by: string) => `${by} 已经冻结了这个债务人，不用再冻。`, alreadyReleased: (by: string) => `${by} 已经解冻了，不用再解。`,
+    heldAgain: (by: string) => `您打开时的那次冻结，${by} 已经解了；现在是另一次冻结。请关掉这个窗口，看过新的原因再解。`,
     limit: '额度', days: '账期天数', daysHint: '0 到 365 天', daysWrong: '账期天数写 0 到 365 的整数', basis: '从哪天起算',
     hold: '冻结', holdNote: '冻结以后不能签发这个债务人的分单，也过不了放货的信用这一关。写明原因，解冻的人要看。',
     release: '解冻', releaseNote: '写明为什么可以解冻。',
