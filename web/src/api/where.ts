@@ -68,7 +68,7 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/fin/receipts', 'receivables', 'V2.193'],
   ['/v1/fin/billing-profiles', 'receivables', 'V2.190'],
   ['/v1/fin/creditor-invoices', 'payables', 'V2.191'],
-  ['/v1/fin/creditor-payments', 'payables', 'V2.191'],
+  ['/v1/fin/creditor-payments', 'payables', 'V2.193'],
   ['/v1/fin/fapiao', 'fapiao', 'V2.190'],
   ['/v1/fin/pools', 'pools', 'V2.191'],
   ['/v1/fin/cost-review-requests', 'pools', 'V2.191'],
@@ -145,6 +145,16 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   [/^\/v1\/fin\/fapiao\/([^/]+)/, (m) => `/fapiao/${m[1]}`],
   [/^\/v1\/fin\/(fapiao|fapiao-summaries)$/, () => '/fapiao'],
   [/^\/v1\/fin\/billing-profiles\/([^/]+)/, (m) => `/parties/${m[1]}?tab=billing`],
+  // V2.191
+  [/^\/v1\/fin\/creditor-invoices\/([^/]+)/, (m) => `/creditor-invoices/${m[1]}`],
+  [/^\/v1\/fin\/(creditor-invoices|creditor-invoice-summaries)$/, () => '/payables'],
+  [/^\/v1\/fin\/legal-entities\/([^/]+)\/creditors\/([^/]+)\/(?:accruals|account)$/, (m) => `/payables?entity=${m[1]}&creditor=${m[2]}`],
+  [/^\/v1\/fin\/pools\/([^/]+)\/previews\/([^/]+)/, (m) => `/pools/${m[1]}?tab=shares&preview=${m[2]}`],
+  [/^\/v1\/fin\/pools\/([^/]+)/, (m) => `/pools/${m[1]}`],
+  [/^\/v1\/fin\/(pools|pool-summaries)$/, () => '/pools'],
+  [/^\/v1\/fin\/consolidations\/([^/]+)\/profit$/, (m) => `/consolidations/${m[1]}?tab=money`],
+  [/^\/v1\/fin\/legal-entities\/([^/]+)\/job-profits$/, (m) => `/profit?entity=${m[1]}`],
+  [/^\/v1\/fin\/cost-review-requests(\/|$)/, () => '/profit'],
 ];
 
 /** The UI's own reads, which no screen stands for. */

@@ -99,7 +99,7 @@ export const jobQuery = (id: string) => ({
 
 /** Reads again what a command on a job changes: the job, the lists of jobs and notes, a note, and a debtor's account. */
 export function refreshFinance(qc: QueryClient): void {
-  for (const key of ['fin-job', 'fin-jobs', 'fin-notes', 'fin-note', 'fin-statement', 'fin-fapiao', 'fin-fapiao-list', 'to-dos']) void qc.invalidateQueries({ queryKey: [key] });
+  for (const key of ['fin-job', 'fin-jobs', 'fin-notes', 'fin-note', 'fin-statement', 'fin-fapiao', 'fin-fapiao-list', 'fin-creditor-invoices', 'fin-creditor-invoice', 'fin-accruals', 'fin-creditor-account', 'fin-pools', 'fin-pool', 'fin-consol-profit', 'fin-profits', 'fin-reviews', 'to-dos']) void qc.invalidateQueries({ queryKey: [key] });
 }
 
 /** What a person may do with a line of an open job: a billed revenue goes back by a credit note first; a cost matched

@@ -79,10 +79,10 @@ export const menu: readonly MenuGroup[] = [
   ]),
   group('finance', [
     built('jobs', 'fin:Read', '/jobs'),
-    later('pools', 'fin:ReadProfit', 'V2.191'),
-    later('profit', 'fin:ReadProfit', 'V2.191'),
+    built('pools', 'fin:ReadProfit', '/pools'),
+    built('profit', 'fin:ReadProfit', '/profit'),
     built('receivables', 'fin:Read', '/receivables'),
-    later('payables', 'fin:ReadProfit', 'V2.191'),
+    built('payables', 'fin:ReadProfit', '/payables'),
     later('credit', 'fin:Read', 'V2.193'),
     built('fapiao', 'fin:Read', '/fapiao'),
     later('periods', 'fin:ReadProfit', 'V2.193'),

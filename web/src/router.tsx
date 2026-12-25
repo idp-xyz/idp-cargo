@@ -111,6 +111,12 @@ const fin = {
   notes: () => import('./pages/finance/notes'),
   receivables: () => import('./pages/finance/receivables'),
   fapiao: () => import('./pages/finance/fapiao'),
+  // V2.191: the payables, the cost pools and the profit
+  payables: () => import('./pages/finance/payables'),
+  creditorInvoice: () => import('./pages/finance/creditor-invoice'),
+  pools: () => import('./pages/finance/pools'),
+  pool: () => import('./pages/finance/pool'),
+  profit: () => import('./pages/finance/profit'),
 };
 const jobs = createRoute({ getParentRoute: () => shell, path: '/jobs', component: lazyRouteComponent(fin.jobs, 'JobsPage') });
 const job = createRoute({ getParentRoute: () => shell, path: '/jobs/$id', component: lazyRouteComponent(fin.jobs, 'JobPage') });
@@ -119,6 +125,11 @@ const receivables = createRoute({ getParentRoute: () => shell, path: '/receivabl
 const statement = createRoute({ getParentRoute: () => shell, path: '/receivables/$id', component: lazyRouteComponent(fin.receivables, 'StatementPage') });
 const fapiaoList = createRoute({ getParentRoute: () => shell, path: '/fapiao', component: lazyRouteComponent(fin.fapiao, 'FapiaoListPage') });
 const fapiaoPage = createRoute({ getParentRoute: () => shell, path: '/fapiao/$id', component: lazyRouteComponent(fin.fapiao, 'FapiaoPage') });
+const payables = createRoute({ getParentRoute: () => shell, path: '/payables', component: lazyRouteComponent(fin.payables, 'PayablesPage') });
+const creditorInvoice = createRoute({ getParentRoute: () => shell, path: '/creditor-invoices/$id', component: lazyRouteComponent(fin.creditorInvoice, 'CreditorInvoicePage') });
+const pools = createRoute({ getParentRoute: () => shell, path: '/pools', component: lazyRouteComponent(fin.pools, 'PoolsPage') });
+const pool = createRoute({ getParentRoute: () => shell, path: '/pools/$id', component: lazyRouteComponent(fin.pool, 'PoolPage') });
+const profit = createRoute({ getParentRoute: () => shell, path: '/profit', component: lazyRouteComponent(fin.profit, 'ProfitPage') });
 
 // The address's query as plain text (?due=1&role=ops), not TanStack's JSON values (?due=%221%22): links stay readable and
 // what the pages read is a string they check themselves.
@@ -137,7 +148,7 @@ export const router = createRouter({
   routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
     receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports, exceptions, exceptionCase, operations, operation,
-    jobs, job, note, receivables, statement, fapiaoList, fapiaoPage])]),
+    jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit])]),
   defaultNotFoundComponent: NotFoundPage,
   parseSearch,
   stringifySearch,

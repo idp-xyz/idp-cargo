@@ -92,7 +92,7 @@ function RateDialog(p: Props) {
 interface ChargeCode { code: string; name_zh?: string; name_en?: string }
 
 /** The charge codes in use, as options. */
-function useChargeCodes() {
+export function useChargeCodes() {
   const q = useQuery({
     queryKey: ['charge-codes', false],
     queryFn: async ({ signal }) => (await getJSON<{ charge_codes?: ChargeCode[] }>('/v1/charge-codes', signal)).data.charge_codes ?? [],
