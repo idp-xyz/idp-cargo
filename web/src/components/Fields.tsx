@@ -42,12 +42,13 @@ export function SelectField(props: { label: string; value: string; onChange: (v:
   );
 }
 
-export function ReasonField({ value, onChange, maxLength }: { value: string; onChange: (v: string) => void; maxLength?: number }) {
+/** A reason, or another text of some length under its own label (V2.194: a note, a risk acknowledgement). */
+export function ReasonField({ value, onChange, maxLength, label = zhCN.reason.label, hint = zhCN.reason.hint, optional = false }: { value: string; onChange: (v: string) => void; maxLength?: number; label?: string; hint?: string; optional?: boolean }) {
   const id = useId();
   return (
-    <Field label={zhCN.reason.label} hint={zhCN.reason.hint} id={id}>
+    <Field label={label} hint={hint} id={id}>
       <textarea id={id} className="min-h-[72px] w-full rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 py-1.5 text-[14px]"
-        value={value} onChange={(e) => onChange(e.target.value)} required maxLength={maxLength} aria-describedby={`${id}-hint`} />
+        value={value} onChange={(e) => onChange(e.target.value)} required={!optional} maxLength={maxLength} aria-describedby={hint ? `${id}-hint` : undefined} />
     </Field>
   );
 }
@@ -96,5 +97,16 @@ export function DateTimeField({ label, value, onChange, hint, seconds = false }:
         <span id={`${id}-hint`} className="text-[13px] text-idpxyz-textMuted">{zhCN.values.chinaTime}{hint && `${zhCN.sep}${hint}`}</span>
       </div>
     </div>
+  );
+}
+
+/** A day (YYYY-MM-DD), by the browser's date input. */
+export function DateField({ label, value, onChange, hint }: { label: string; value: string; onChange: (v: string) => void; hint?: string }) {
+  const id = useId();
+  return (
+    <Field label={label} hint={hint} id={id}>
+      <input id={id} type="date" className="h-9 w-full rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 text-[14px]" value={value} onChange={(e) => onChange(e.target.value)} required
+        aria-describedby={hint ? `${id}-hint` : undefined} />
+    </Field>
   );
 }

@@ -3,13 +3,15 @@ import { useQuery } from '@tanstack/react-query';
 import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
+import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { CommandDialog } from '../../components/CommandDialog';
-import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
+import { DateField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { LocationInput } from '../../components/LocationInput';
 import { ProblemView } from '../../components/ProblemView';
 import { MinorMoney, majorText, newId, today, useCurrencyDigits } from '../../components/Lists';
 import { AmountFields, ChooseLines, amountOf, billable, creditAccountQuery, enc, isDiscount, latest, useCreditors, useDebtors, withValue, type ChargeLine, type CreditAccount, type FreightJob } from './shared';
+import { Already } from './settling';
 
 // What a person does to a job (验收标准_阶段11_界面.md 二十一 6, 7): an accepted quote or the rate cards price it, a line is
 // recorded by hand, a side revised or an accrual released with a reason, its revenue billed to one debtor, and the job
@@ -17,8 +19,9 @@ import { AmountFields, ChooseLines, amountOf, billable, creditAccountQuery, enc,
 
 const f = zhCN.finance;
 const j = zhCN.finance.jobs;
+const cl = zhCN.monthEnd.closing;
 
-export type JobDialog = null | 'basis' | 'rate' | 'line' | 'debit' | 'cancel' | { revise: number; side: 'SELL' | 'COST' } | { release: number };
+export type JobDialog = null | 'basis' | 'rate' | 'line' | 'debit' | 'cancel' | 'close' | 'reopen' | 'recognition' | { revise: number; side: 'SELL' | 'COST' } | { release: number };
 
 interface Props {
   job: FreightJob;
@@ -37,6 +40,9 @@ export function JobCommands(p: Props) {
   if (dialog === 'line') return <LineDialog {...p} />;
   if (dialog === 'debit') return <DebitNoteDialog {...p} />;
   if (dialog === 'cancel') return <CancelDialog {...p} />;
+  if (dialog === 'close') return <CloseDialog {...p} />;
+  if (dialog === 'reopen') return <ReopenDialog {...p} />;
+  if (dialog === 'recognition') return <RecognitionDialog {...p} />;
   if ('release' in dialog) return <ReleaseDialog {...p} no={dialog.release} />;
   return <ReviseDialog {...p} no={dialog.revise} side={dialog.side} />;
 }
@@ -92,8 +98,9 @@ interface ChargeCode { code: string; name_zh?: string; name_en?: string }
 
 /** The charge codes in use, as options. */
 export function useChargeCodes() {
+  const allowed = useCan();
   const q = useQuery({
-    queryKey: ['charge-codes', false],
+    queryKey: ['charge-codes', false], enabled: allowed('rate:Read'), // who only sets the finance settings sees the codes themselves
     queryFn: async ({ signal }) => (await getJSON<{ charge_codes?: ChargeCode[] }>('/v1/charge-codes', signal)).data.charge_codes ?? [],
     staleTime: 60_000,
   });
@@ -215,6 +222,53 @@ function CancelDialog(p: Props) {
   const [reason, setReason] = useState('');
   return (
     <CommandDialog {...common(p, 'cancel')} title={j.actions.cancel} description={j.cancelNote} path={path(p.job, 'cancel')} body={() => reasonProblem(reason) ?? { reason: reason.trim() }}>
+      <ReasonField value={reason} onChange={setReason} maxLength={500} />
+    </CommandDialog>
+  );
+}
+
+// --- the month end (V2.194) ---
+
+/** What to say of a step the job's state no longer takes: somebody else closed, reopened or cancelled it meanwhile. */
+function useNotIn(job: FreightJob, state: string): string | undefined {
+  const enums = useEnums();
+  return job.state === state ? undefined : cl.notOpen(enums.name('fin.job.state', job.state));
+}
+
+/** FIN closes a job once nothing of it is open; what is, it lists, and the dialog shows (closableSays). */
+function CloseDialog(p: Props) {
+  const already = useNotIn(p.job, 'OPEN');
+  return (
+    <CommandDialog {...common(p, 'close')} title={f.titled(cl.close, p.job.job_id ?? '')} description={cl.closeNote} path={path(p.job, 'close')} submitLabel={cl.close} body={() => already ?? {}}>
+      <Already text={already} />
+      <p>{zhCN.withNote(p.job.customer_party_id ?? '', p.job.shipment_id ?? '')}</p>
+    </CommandDialog>
+  );
+}
+
+function ReopenDialog(p: Props) {
+  const [reason, setReason] = useState('');
+  const already = useNotIn(p.job, 'CLOSED');
+  return (
+    <CommandDialog {...common(p, 'reopen')} title={f.titled(cl.reopen, p.job.job_id ?? '')} description={cl.reopenNote} path={path(p.job, 'reopen')} submitLabel={cl.reopen} body={() => already ?? reasonProblem(reason) ?? { reason: reason.trim() }}>
+      <Already text={already} />
+      <ReasonField value={reason} onChange={setReason} maxLength={500} />
+    </CommandDialog>
+  );
+}
+
+function RecognitionDialog(p: Props) {
+  const enums = useEnums();
+  const [on, setOn] = useState('');
+  const [reason, setReason] = useState('');
+  const already = useNotIn(p.job, 'OPEN');
+  const now = latest(p.job.recognitions);
+  return (
+    <CommandDialog {...common(p, 'recognition')} title={f.titled(cl.recognition, p.job.job_id ?? '')} description={cl.recognitionNote} path={path(p.job, 'revenue-recognition')}
+      body={() => already ?? missing([[cl.on, on]]) ?? (now?.on === on ? cl.same : null) ?? reasonProblem(reason) ?? { recognized_on: on, reason: reason.trim() }}>
+      <Already text={already} />
+      {now && <p>{cl.nowOn(now.on ?? '', enums.name('fin.job.recognition', now.source))}</p>}
+      <DateField label={cl.on} value={on} onChange={setOn} />
       <ReasonField value={reason} onChange={setReason} maxLength={500} />
     </CommandDialog>
   );

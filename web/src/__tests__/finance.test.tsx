@@ -276,6 +276,13 @@ describe('the dialogs of a job’s page, and what shows by permission (6, 7, 9, 
     expect(screen.queryByRole('button', { name: zhCN.finance.jobs.actions.cancel })).toBeNull();
     expect(screen.queryByRole('button', { name: zhCN.finance.jobs.actions.line })).toBeNull();
   });
+  it('a job without lines can be closed from its own page too: FIN decides', async () => {
+    permissions = ['fin:Read', 'fin:ReadProfit', 'fin:CloseFreightJob'];
+    shown = { ...job, lines: [] };
+    show(<JobPage />);
+    await screen.findByText(zhCN.finance.jobs.noLines);
+    expect(screen.getByRole('button', { name: zhCN.monthEnd.closing.close })).toBeTruthy();
+  });
   it('the whole bank account shows only to who keeps profiles or asks for fapiao', async () => {
     show(<BillingProfilePanel partyId="P" country="CN" />);
     await waitFor(() => expect(screen.getByText(zhCN.finance.accountEnds('1234'))).toBeTruthy());

@@ -10,13 +10,12 @@ import { useLegalEntity } from '../../api/entity';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
-import { SelectField, TextField, missing } from '../../components/Fields';
+import { DateField, SelectField, TextField, missing } from '../../components/Fields';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime } from '../../components/Values';
 import { EntityField, EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, MinorMoney, newId, today, useCurrencyDigits, useCurrencyOptions, useEntityFilter, usePaged } from '../../components/Lists';
 import { refreshFinance } from './jobs';
-import { DateField } from './payables';
 import { NoteLink, amountOf, csvAmount, enc, moneyColumn, referenceProblem, reread, useDebtors, withValue, type DebtorInvoice, type FinMoney, type FinReceipt } from './shared';
 import { AllocateDialog, AllocationsTable, CancelSettledDialog, ReverseDialog, dayProblem, numberOf, reversedBy, settledSteps, type Allocation, type Common, type Digits, type OpenItem } from './settling';
 

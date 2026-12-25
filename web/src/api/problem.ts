@@ -1,5 +1,6 @@
 import { zhCN } from '../i18n/zh-CN';
 import { stoppingSays } from '../i18n/customs';
+import { closableSays } from '../i18n/month-end';
 
 // RFC 9457 problems as the API answers them (internal/foundation/httpapi): a business code, the status and a detail in
 // English. The UI shows the code's Chinese; a code it does not know reads "操作被拒绝" with the original detail and the
@@ -44,9 +45,10 @@ export async function problemOf(res: Response): Promise<Problem> {
 const withheld = new Set(['CUS_SCREENING_HELD', 'DOC_SCREENING_HELD']);
 
 /** A problem's original as it may be shown: withheld for a screening hold; a release's conditions in Chinese, the
- * screening one without whom it holds. */
+ * screening one without whom it holds; what keeps a job from closing in Chinese too (V2.194). */
 export function detailOf(p: Problem): string | undefined {
   if (!p.detail || withheld.has(p.code)) return undefined;
+  if (p.code === 'FIN_JOB_NOT_CLOSABLE') return closableSays(p.detail) || p.detail;
   return p.code === 'DOC_RELEASE_BLOCKED' ? stoppingSays(p.detail) || undefined : p.detail;
 }
 

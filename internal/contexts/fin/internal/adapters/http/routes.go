@@ -23,6 +23,7 @@ type Generic interface {
 	api.ReceivableListQueries
 	api.PayableListQueries
 	api.SettlementListQueries
+	api.PostingListQueries
 }
 
 // Kinds maps FIN's error kinds to statuses.
@@ -47,7 +48,7 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 
 	// a legal entity's finance policy, exchange rates, tax treatments and invoice series
 	httpapi.Command(r, k, created(cmd(le+"/policy", "OpenFinancePolicy", "Open the finance policy: functional currency and book")), s.OpenFinancePolicy)
-	httpapi.Query(r, k, read(le+"/policy", "GetFinancePolicy", "The finance policy, its rates, tax treatments and series"), s.GetFinancePolicy)
+	httpapi.Query(r, k, decided(read(le+"/policy", "GetFinancePolicy", "The finance policy, its rates, tax treatments, series and variance thresholds: fin:Read, or by name what decides the settings")), s.GetFinancePolicy)
 	httpapi.Command(r, k, cmd(le+"/exchange-rates", "RecordExchangeRate", "Record an exchange rate with its source"), s.RecordExchangeRate)
 	httpapi.Command(r, k, cmd(le+"/exchange-rates/{entry_no}/end", "EndExchangeRate", "End an exchange rate"), s.EndExchangeRate)
 	httpapi.Command(r, k, cmd(le+"/tax-treatments", "SetChargeTaxTreatment", "Set a charge code's tax treatment"), s.SetChargeTaxTreatment)
@@ -97,6 +98,9 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Query(r, k, read(le+"/posting-keys", "ListPostingKeys", "The latest posting key of each subject"), s.ListPostingKeys)
 	httpapi.Query(r, k, cost(read("/v1/fin/posting-instructions", "ListPostingInstructions", "The posting instructions, oldest first: fin:ReadProfit")),
 		s.ListPostingInstructions)
+	httpapi.Query(r, k, cost(read("/v1/fin/posting-instruction-summaries", "ListPostingInstructionSummaries", "The tenant's posting instructions, the latest written first, a page at a time (V2.194): of a legal entity, kind, status, month sent in, source or days, or waiting for a person: fin:ReadProfit")),
+		s.ListPostingInstructionSummaries)
+	httpapi.Query(r, k, read(le+"/posting-subjects", "ListPostingSubjects", "What the legal entity posts to, the ones without a posting key first (V2.194)"), s.ListPostingSubjects)
 	httpapi.Query(r, k, cost(read("/v1/fin/posting-instructions/{instruction_id}", "GetPostingInstruction", "A posting instruction: fin:ReadProfit")),
 		s.GetPostingInstruction)
 	httpapi.Command(r, k, named(cmd("/v1/fin/posting-instructions/{instruction_id}/reissue", "ReissuePostingInstruction",
@@ -151,6 +155,13 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	registerPoolsAndSettings(r, s)
 }
 
+// decided opens a read of the settings and the finance policy to who proposes or approves their changes (V2.194): the
+// administrator and the implementation consultant hold those by name and not fin:Read, which shows what customers owe.
+func decided(o httpapi.Op) httpapi.Op {
+	o.OrNamed = []string{api.ActionConfigureSettings, api.ActionApproveSettings}
+	return o
+}
+
 // registerPoolsAndSettings registers the cost pools, the variance thresholds, the settings and the reviews (since
 // V2.108). A pool's figures are costs: "fin:ReadProfit". The settings commands are authorized by FIN with the
 // permissions by name ("fin:ConfigureSettings", "fin:ApproveSettings", "fin:ReviewSettingsExceptions",
@@ -200,7 +211,7 @@ func registerPoolsAndSettings(r *httpapi.Routes, s Generic) {
 	propose := cmd("/v1/fin/settings-changes", "ProposeFinSettingsChange", "Propose a settings change: fin:ConfigureSettings by name")
 	propose.Status, propose.Deny = nethttp.StatusCreated, []string{"onboarding_id"}
 	httpapi.Command(r, k, propose, s.ProposeFinSettingsChange)
-	httpapi.Query(r, k, read("/v1/fin/settings-changes", "ListFinSettingsChanges", "The settings changes"), s.ListFinSettingsChanges)
+	httpapi.Query(r, k, decided(read("/v1/fin/settings-changes", "ListFinSettingsChanges", "The settings changes: fin:Read, or by name what decides them")), s.ListFinSettingsChanges)
 	impact := checked(read(change+"/impact", "GetFinSettingsChangeImpact", "What a proposed change would change: figures only with fin:ReadProfit"))
 	impact.Deny = []string{"entries"}
 	httpapi.Query(r, k, impact, s.GetFinSettingsChangeImpact)
@@ -208,8 +219,8 @@ func registerPoolsAndSettings(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, cmd(change+"/refuse", "RefuseFinSettingsChange", "Refuse it: fin:ApproveSettings by name"), s.RefuseFinSettingsChange)
 	httpapi.Command(r, k, cmd(change+"/cancel", "CancelFinSettingsChange", "Cancel it: fin:ConfigureSettings or fin:ApproveSettings by name"), s.CancelFinSettingsChange)
 	httpapi.Command(r, k, cmd(change+"/review-self-approval", "ReviewFinSelfApprovedSettingsChange", "Review a single administrator's own approval: fin:ReviewSettingsExceptions by name"), s.ReviewFinSelfApprovedSettingsChange)
-	httpapi.Query(r, k, read("/v1/fin/settings", "GetFinSettings", "The settings in force for a scope (scope_kind, scope_id, as_of)"), s.GetFinSettings)
-	httpapi.Query(r, k, read("/v1/fin/settings-catalogue", "GetFinSettingsCatalogue", "The catalogue of FIN's settings"), s.GetFinSettingsCatalogue)
+	httpapi.Query(r, k, decided(read("/v1/fin/settings", "GetFinSettings", "The settings in force for a scope (scope_kind, scope_id, as_of): fin:Read, or by name what decides them")), s.GetFinSettings)
+	httpapi.Query(r, k, decided(read("/v1/fin/settings-catalogue", "GetFinSettingsCatalogue", "The catalogue of FIN's settings: fin:Read, or by name what decides them")), s.GetFinSettingsCatalogue)
 	httpapi.Query(r, k, checked(read("/v1/fin/settings-exceptions", "GetFinExceptionReport", "The exception report: fin:ApproveSettings by name")), s.GetFinExceptionReport)
 	httpapi.Query(r, k, checked(read("/v1/fin/settings-self-approvals", "ListFinSelfApprovalReviews", "Self-approvals and their reviews: fin:ReviewSettingsExceptions by name")), s.ListFinSelfApprovalReviews)
 

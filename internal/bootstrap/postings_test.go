@@ -110,6 +110,14 @@ func TestPostingInstructionsReachTheERP(t *testing.T) {
 		t.Fatalf("sent again: sends %v, answers %+v", fin.sends, fin.answers)
 	}
 
+	// an account the stub refuses (V2.194): the refusal is recorded with its reason, as an ERP's is
+	fin.held, fin.answers = []finapi.PostingInstruction{{InstructionID: "PI-3", LegalEntityID: "LE", BusinessDate: "2026-12-20", Status: finapi.PostingPending,
+		Lines: []finapi.PostingLine{{PostingKey: "1122"}, {PostingKey: StubERPRejects}}, CreatedAt: now}}, nil
+	w.sendPostings(context.Background(), "T")
+	if a := fin.answers; len(a) != 1 || a[0].Acknowledged || a[0].ERPReference != "" || a[0].Reason != "the ERP has no account STUB-REJECT" {
+		t.Fatalf("the stub's refusal: %+v", a)
+	}
+
 	fin.held, fin.answers, fin.noPeriod = []finapi.PostingInstruction{{InstructionID: "PI-2", LegalEntityID: "LE", BusinessDate: "2027-01-02",
 		Status: finapi.PostingPending, CreatedAt: now}}, nil, true
 	fin.periods = []finapi.AccountingPeriod{{Period: "2026-12", State: finapi.PeriodOpen}}

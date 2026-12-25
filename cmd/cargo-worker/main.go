@@ -32,7 +32,7 @@ func main() {
 func run() error {
 	schema := flag.String("schema", bentopg.DefaultSchema, "Bento schema that holds the outbox")
 	sink := flag.String("sink", "", "HTTP endpoint that receives each event envelope as a JSON POST; empty: none")
-	erp := flag.String("erp", "", "the ERP FIN's posting instructions are sent to: \"stub\" acknowledges each (the trial's, V2.163); \"http\" Cargo's ERP contract at IDP_CARGO_ERP_URL with IDP_CARGO_ERP_KEY (V2.173); empty: none, they stay pending")
+	erp := flag.String("erp", "", "the ERP FIN's posting instructions are sent to: \"stub\" acknowledges each but one with the posting key STUB-REJECT (the trial's, V2.163, V2.194); \"http\" Cargo's ERP contract at IDP_CARGO_ERP_URL with IDP_CARGO_ERP_KEY (V2.173); empty: none, they stay pending")
 	einvoice := flag.String("einvoice", "", "the e-invoice provider each debit note's fapiao is asked of: \"stub\" issues each (the trial's, V2.165); \"http\" Cargo's e-invoice contract at IDP_CARGO_EINVOICE_URL with IDP_CARGO_EINVOICE_KEY (V2.173); empty: none, fapiao are recorded by hand")
 	refreshCases := flag.Bool("refresh-cases", true, "refresh the exception cases each event names, and on the schedule; run the subscriptions (V2.158) and try their failed events again")
 	tenants := flag.String("tenants", "", "the tenants whose exception cases it refreshes and whose events its subscriptions handle, separated by commas, a name ending in * every tenant of its prefix (V2.166); empty: every tenant. The others' events are relayed without a refresh or a subscription")

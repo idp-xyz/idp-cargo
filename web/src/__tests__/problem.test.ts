@@ -59,6 +59,9 @@ describe('problems', () => {
         for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/Refuse\([^"]*"(CUS_[A-Z0-9_]+)"/g)) for (const code of m[1] === 'CUS_NO_' ? ['CUS_NO_FILER', 'CUS_NO_BROKER', 'CUS_NO_EXPORTER'] : [m[1]!]) codes.add(code);
       }
     }
+    // the settings ledgers' kinds, each a sentinel whose text is the code (V2.194)
+    for (const f of ['ledger.go', 'review.go']) for (const m of readFileSync(`../internal/foundation/settings/${f}`, 'utf8').matchAll(/kind = "(SETTINGS_[A-Z_]+)"/g)) codes.add(m[1]!);
+    expect(codes.has('SETTINGS_SAME_ACTOR') && codes.has('SETTINGS_ALREADY_REVIEWED')).toBe(true);
     expect(codes.has('CUS_NO_DRAFT') && codes.has('CUS_NO_EXPORTER')).toBe(true);
     expect(codes.size).toBeGreaterThan(300);
     expect([...codes].filter((c) => !(c in zhCN.errors))).toEqual([]);

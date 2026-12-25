@@ -17,7 +17,7 @@ import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, isSet, workerActor } from '../../components/Values';
 import { EntityFilter, FilterSelect, ListLayout, MinorMoney, majorText, useCurrencyDigits, useEntityFilter } from '../../components/Lists';
 import { refreshFinance } from './jobs';
-import { amountOf, creditAccountQuery, csvAmount, enc, latest, moneyColumn, orNull, reread, useDebtors, withValue, type FinMoney } from './shared';
+import { amountOf, creditAccountQuery, csvAmount, enc, latest, moneyColumn, policyQuery, reread, useDebtors, withValue, type FinMoney } from './shared';
 import { Already, type Common, type Digits } from './settling';
 
 // 信用 (验收标准_阶段11_界面.md 二十四 3, 4): every debtor of a legal entity with its limit and what of it is used, the held
@@ -156,7 +156,7 @@ function CreditDetail({ entity, debtor }: { entity: string; debtor: string }) {
   const q = useQuery(creditAccountQuery(entity, debtor));
   const none = q.data === null; // no account yet: what it uses is on the list of the legal entity
   const listed = useQuery({ ...exposureQuery(entity), enabled: none });
-  const policy = useQuery({ queryKey: ['fin-policy', entity], enabled: none, queryFn: ({ signal }) => orNull(getJSON<components['schemas']['fin.FinancePolicy']>(`/v1/fin/legal-entities/${enc(entity)}/policy`, signal)) });
+  const policy = useQuery({ ...policyQuery(entity), enabled: none });
   const [dialog, setDialog] = useState<null | keyof typeof c.done>(null);
   const [opened, setOpened] = useState<Hold | undefined>(); // the hold a release was opened on
   const [notice, setNotice] = useState<keyof typeof c.done | null>(null);

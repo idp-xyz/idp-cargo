@@ -488,6 +488,22 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"fin.settlement.state":  named("Receipt(?:Recorded|Cancelled)", finAPI("queries.go")),
 		"fin.settlement.source": named("Evidence(?:Bank|ERP)", finAPI("commands.go")),
 		"fin.settlement.cancel": named("Receipt(?:EnteredInError|Returned)", finAPI("commands.go")),
+		// V2.194 (二十五)
+		"fin.period.state":            named("Period(?:Open|Closed)", finAPI("queries.go")),
+		"fin.posting.kind":            named("Posting(?:ARInvoice|ARCredit|APMatch|Recognition|PoolBalance)", fin("posting.go")),
+		"fin.posting.status":          named("Posting(?:Pending|Sent|Acknowledged|Rejected)", finAPI("queries.go")),
+		"fin.posting.attention":       named("Posting(?:ToReissue|WaitingForPeriod|Unanswered)", finAPI("posting_list.go")),
+		"fin.posting.side":            named("(?:Debit|Credit)", fin("posting.go")),
+		"fin.posting.subject":         regexpAll(`"(@[A-Z_]+)"`, source(fin("posting.go"))),
+		"fin.threshold.status":        named("Threshold(?:Proposed|Approved|Refused)", fin("accrual.go")),
+		"fin.settings.status":         named("Settings(?:Proposed|Approved|InForce|Cancelled|Refused)", finAPI("queries.go")),
+		"fin.settings.scope":          named("Kind(?:Tenant|LegalEntity)", "../foundation/settings/catalogue.go"),
+		"fin.settings.cancelled_role": named("Role(?:Configurer|Approver)", "../foundation/settings/ledger.go"),
+		"fin.settings.impact": slices.Compact(slices.Sorted(slices.Values(append(
+			regexpAll(`"([A-Z_]+)"`, regexp.MustCompile(`(?s)func carryKind\(.*?\n\}`).FindString(source(fin("../application/settings_impact.go")))),
+			regexpAll(`"(ALLOWED|REFUSED|BECOMES_[A-Z]+|WOULD_[A-Z_]+)"`, source("../contexts/fin/settings_impact.go"))...)))),
+		"fin.after_the_fact.reason":     named("ReviewReason[A-Z][A-Za-z]+", finAPI("queries.go")),
+		"fin.after_the_fact.conclusion": named("Conclusion(?:Accepted|NotAccepted)", fin("afterthefact.go")),
 		// V2.192 (二十三 3)
 		"cus.filing_kind":             named("Kind(?:ExportDeclaration|HouseManifest)", "../contexts/cus/api/cus.go"),
 		"cus.level":                   named("LevelL[01]", "../contexts/cus/api/cus.go"),
