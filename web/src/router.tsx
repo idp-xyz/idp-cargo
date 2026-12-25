@@ -117,6 +117,10 @@ const fin = {
   pools: () => import('./pages/finance/pools'),
   pool: () => import('./pages/finance/pool'),
   profit: () => import('./pages/finance/profit'),
+  // V2.193: the credit, the receipts and the payments
+  credit: () => import('./pages/finance/credit'),
+  receipts: () => import('./pages/finance/receipts'),
+  payments: () => import('./pages/finance/payments'),
 };
 const jobs = createRoute({ getParentRoute: () => shell, path: '/jobs', component: lazyRouteComponent(fin.jobs, 'JobsPage') });
 const job = createRoute({ getParentRoute: () => shell, path: '/jobs/$id', component: lazyRouteComponent(fin.jobs, 'JobPage') });
@@ -130,6 +134,12 @@ const creditorInvoice = createRoute({ getParentRoute: () => shell, path: '/credi
 const pools = createRoute({ getParentRoute: () => shell, path: '/pools', component: lazyRouteComponent(fin.pools, 'PoolsPage') });
 const pool = createRoute({ getParentRoute: () => shell, path: '/pools/$id', component: lazyRouteComponent(fin.pool, 'PoolPage') });
 const profit = createRoute({ getParentRoute: () => shell, path: '/profit', component: lazyRouteComponent(fin.profit, 'ProfitPage') });
+const credit = createRoute({ getParentRoute: () => shell, path: '/credit', component: lazyRouteComponent(fin.credit, 'CreditPage') });
+const creditAccount = createRoute({ getParentRoute: () => shell, path: '/credit/$id', component: lazyRouteComponent(fin.credit, 'CreditAccountPage') });
+const receipts = createRoute({ getParentRoute: () => shell, path: '/receipts', component: lazyRouteComponent(fin.receipts, 'ReceiptsPage') });
+const receipt = createRoute({ getParentRoute: () => shell, path: '/receipts/$id', component: lazyRouteComponent(fin.receipts, 'ReceiptPage') });
+const payments = createRoute({ getParentRoute: () => shell, path: '/payments', component: lazyRouteComponent(fin.payments, 'PaymentsPage') });
+const payment = createRoute({ getParentRoute: () => shell, path: '/payments/$id', component: lazyRouteComponent(fin.payments, 'PaymentPage') });
 
 // V2.192: customs, house manifests and cargo release
 const cu = {
@@ -168,7 +178,7 @@ export const router = createRouter({
   routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
     receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports, exceptions, exceptionCase, operations, operation,
-    jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit,
+    jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit, credit, creditAccount, receipts, receipt, payments, payment,
     customsCases, customsCase, declaration, capabilities, houseManifests, houseManifest, cargoReleases, cargoRelease])]),
   defaultNotFoundComponent: NotFoundPage,
   // another record is another page: what was typed, chosen or opened for one is never shown, or sent, for the next

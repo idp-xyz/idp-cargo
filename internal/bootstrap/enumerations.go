@@ -372,6 +372,12 @@ var commercial = []Enumeration{
 	{Field: "fin.pool.actor", Values: []EnumValue{{"FINANCE", "财务", "Finance"}, {"OPERATIONS", "操作", "Operations"}}},
 	{Field: "fin.review.state", Values: []EnumValue{{"OPEN", "待复核", "Open"}, {"RESOLVED", "已复核", "Resolved"}}},
 	{Field: "fin.review.outcome", Values: []EnumValue{{"COST_CORRECTED", "成本已更正", "Cost corrected"}, {"NO_CHANGE", "成本没有错", "No change"}}},
+	// FIN's credit, receipts and payments (V2.193, 二十四 2)
+	{Field: "fin.credit.status", Values: []EnumValue{{"OK", "正常", "OK"}, {"ON_HOLD", "已冻结", "On hold"}, {"NO_ACCOUNT", "没有信用账户", "No account"}}},
+	{Field: "fin.credit.hold", Values: []EnumValue{{"MANUAL", "人工冻结", "By hand"}, {"OVER_LIMIT", "超过额度", "Over the limit"}, {"OVERDUE", "逾期未付", "Overdue"}}},
+	{Field: "fin.settlement.state", Values: []EnumValue{{"RECORDED", "已登记", "Recorded"}, {"CANCELLED", "已作废", "Cancelled"}}},
+	{Field: "fin.settlement.source", Values: []EnumValue{{"BANK", "银行流水", "Bank"}, {"ERP", "ERP 凭证", "ERP"}}},
+	{Field: "fin.settlement.cancel", Values: []EnumValue{{"ENTERED_IN_ERROR", "录错了", "Entered in error"}, {"PAYMENT_RETURNED", "银行退回", "Returned by the bank"}}},
 	// CUS and DOC's cargo release cases (V2.192, 验收标准_阶段11_界面.md 二十三 3)
 	{Field: "cus.filing_kind", Values: []EnumValue{{"EXPORT_DECLARATION", "出口报关", "Export declaration"}, {"HOUSE_MANIFEST", "分舱单", "House manifest"}}},
 	{Field: "cus.level", Values: []EnumValue{{"L0", "客户自己报，我们只记回执", "The customer files"}, {"L1", "我们备数据，交给有资质的一方报", "We prepare, a licensed party files"}}},

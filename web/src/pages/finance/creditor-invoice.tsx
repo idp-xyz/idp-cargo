@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from '@tanstack/react-router';
+import { Link, useParams } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
@@ -125,10 +125,10 @@ function InvoiceDetail({ id }: { id: string }) {
         </Section>
       )}
       <Section title={i.payments}>
-        <p className="text-[13px] text-idpxyz-textMuted">{i.paymentsLater}</p>
+        <p className="text-[13px] text-idpxyz-textMuted">{i.payHint} <Link to="/payments" search={{ creditor: x.creditor_party_id, entity: x.legal_entity_id } as Record<string, unknown>} className="text-idpxyz-accent underline">{zhCN.settlement.payments.toList}</Link></p>
         <DataTable<Payment> caption={i.payments} rows={x.payments ?? []} rowKey={(y) => `${y.payment_id}-${y.allocation_no}`}
           columns={[
-            { id: 'payment', header: i.payment, accessorFn: (y) => y.payment_id ?? '' },
+            { id: 'payment', header: i.payment, accessorFn: (y) => y.payment_id ?? '', cell: (c) => <Link to="/payments/$id" params={{ id: c.row.original.payment_id ?? '' }} className="text-idpxyz-accent underline">{c.row.original.payment_id}</Link> },
             { id: 'date', header: f.notes.settledOn, accessorFn: (y) => y.date ?? '' },
             moneyColumn('amount', p.lineAmount, (y) => y.amount),
           ]} />

@@ -17,8 +17,8 @@ import { changedDocumentsQuery, noteTone } from './notes';
 import { NoteLink, ShipmentLink, csvAmount, enc, moneyColumn, useDebtors, type FinMoney } from './shared';
 
 // 应收 (验收标准_阶段11_界面.md 二十一 10): the debit notes with something left to settle, the overdue ones marked, and a
-// debtor's statement with a legal entity: its opening, entries, closing, what is open and how old it is. Only read here:
-// receipts come with V2.193.
+// debtor's statement with a legal entity: its opening, entries, closing, what is open and how old it is. What is
+// paid is recorded and allocated on the receipts' own page (V2.193).
 
 const f = zhCN.finance;
 const n = zhCN.finance.notes;
@@ -168,6 +168,8 @@ export function StatementPage() {
     <ListLayout title={r.statementOf(id)} state={entity && fits ? q : { isPending: false, isError: false, error: null, refetch: () => undefined }} filters={filters}
       actions={<>
         <Button variant="outline" className="h-9 text-[14px]" onClick={() => void navigate({ to: '/receivables', search: { debtor: id, entity } as Record<string, unknown> })}>{r.toList}</Button>
+        <Button variant="outline" className="h-9 text-[14px]" onClick={() => void navigate({ to: '/receipts', search: { debtor: id, entity } as Record<string, unknown> })}>{zhCN.settlement.receipts.toList}</Button>
+        <Button variant="outline" className="h-9 text-[14px]" onClick={() => void navigate({ to: '/credit/$id', params: { id }, search: { entity } as Record<string, unknown> })}>{zhCN.settlement.receipts.toCredit}</Button>
         <Button variant="outline" className="h-9 text-[14px]" disabled={!s} onClick={save}><Download size={14} aria-hidden /> {zhCN.table.csv}</Button>
       </>}>
       {!entity ? <p role="status">{r.chooseEntity}</p>
@@ -214,7 +216,7 @@ function CurrencyPart({ c, from, to }: { c: CurrencyStatement; from: string; to:
         <Section title={r.onAccount}>
           <DataTable<OnAccount> caption={r.onAccount} rows={c.on_account ?? []} rowKey={(o) => o.receipt_id ?? ''}
             columns={[
-              { id: 'receipt', header: n.receipt, accessorFn: (o) => o.receipt_id ?? '' },
+              { id: 'receipt', header: n.receipt, accessorFn: (o) => o.receipt_id ?? '', cell: (x) => <Link to="/receipts/$id" params={{ id: x.row.original.receipt_id ?? '' }} className="text-idpxyz-accent underline">{x.row.original.receipt_id}</Link> },
               { id: 'on', header: r.receivedOn, accessorFn: (o) => o.received_on ?? '' },
               moneyColumn('credited', r.amount, (o) => o.credited),
               moneyColumn('left', r.unallocated, (o) => o.unallocated),

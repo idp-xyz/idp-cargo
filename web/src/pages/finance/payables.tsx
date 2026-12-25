@@ -137,10 +137,15 @@ export function AccrualWhere({ a }: { a: { target?: { kind?: string; id?: string
   );
 }
 
+export const creditorAccountQuery = (entity: string, creditor: string) => ({
+  queryKey: ['fin-creditor-account', entity, creditor],
+  queryFn: ({ signal }: { signal: AbortSignal }) => getJSON<Account>(`/v1/fin/legal-entities/${enc(entity)}/creditors/${enc(creditor)}/account`, signal),
+});
+
 function CreditorPart({ entity, creditor }: { entity: string; creditor: string }) {
   const enums = useEnums();
   const accruals = useQuery(accrualsQuery(entity, creditor));
-  const account = useQuery({ queryKey: ['fin-creditor-account', entity, creditor], queryFn: ({ signal }) => getJSON<Account>(`/v1/fin/legal-entities/${enc(entity)}/creditors/${enc(creditor)}/account`, signal) });
+  const account = useQuery(creditorAccountQuery(entity, creditor));
   const money = (list?: FinMoney[] | null) => ((list ?? []).length === 0 ? p.nothingOwed : (list ?? []).map((m, i) => <span key={m.currency} className="mr-3">{i > 0 && zhCN.sep}<MinorMoney m={m} /></span>));
   return (
     <>
@@ -166,6 +171,7 @@ function CreditorPart({ entity, creditor }: { entity: string; creditor: string }
           <>
             <p>{p.owed}{zhCN.colon}{money(account.data.data.open)}</p>
             {(account.data.data.on_account ?? []).length > 0 && <p>{p.onAccount}{zhCN.colon}{money(account.data.data.on_account)}</p>}
+            <p><Link to="/payments" search={{ creditor, entity } as Record<string, unknown>} className="text-idpxyz-accent underline">{zhCN.settlement.payments.toList}</Link></p>
             <DataTable<OpenItem> caption={f.titled(p.account, creditor)} rows={account.data.data.open_items ?? []} rowKey={(i) => i.invoice_id ?? ''}
               columns={[
                 { id: 'number', header: p.cols.number, accessorFn: (i) => i.supplier_invoice_no ?? '', cell: (c) => <InvoiceLink id={c.row.original.invoice_id} text={c.row.original.supplier_invoice_no} /> },

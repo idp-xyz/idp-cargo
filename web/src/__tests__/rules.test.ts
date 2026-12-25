@@ -66,7 +66,13 @@ describe('where a to-do is handled (十 21)', () => {
       ['GET /v1/fin/pools/PL-1', '/pools/PL-1'], ['GET /v1/fin/pools/PL-1/pending', '/pools/PL-1'], ['GET /v1/fin/pools/PL-1/previews/2/effect', '/pools/PL-1?tab=shares&preview=2'], ['GET /v1/fin/creditor-invoices/CI-1', '/creditor-invoices/CI-1'],
       ['GET /v1/fin/legal-entities/LE/creditors/C-1/accruals', '/payables?entity=LE&creditor=C-1'], ['GET /v1/fin/consolidations/C-1/profit', '/consolidations/C-1?tab=money'], ['GET /v1/fin/cost-review-requests/R-1', '/profit'],
     ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
-    expect(destinationOf('GET /v1/fin/receipts/R-1')).toMatchObject({ kind: 'raw', version: 'V2.193' });
+    // V2.193: credit, receipts and payments
+    for (const [where, href] of [
+      ['GET /v1/fin/receipts/R-1', '/receipts/R-1'], ['GET /v1/fin/debtor-receipt-summaries', '/receipts'], ['GET /v1/fin/legal-entities/LE/debtors/P-1/receipts', '/receipts?entity=LE&debtor=P-1'],
+      ['GET /v1/fin/creditor-payments/PY-1', '/payments/PY-1'], ['GET /v1/fin/legal-entities/LE/creditors/C-1/payments', '/payments?entity=LE&creditor=C-1'],
+      ['GET /v1/fin/legal-entities/LE/debtors/P-1/credit', '/credit/P-1?entity=LE'], ['POST /v1/fin/legal-entities/LE/debtors/P-1/credit-holds/release', '/credit/P-1?entity=LE'], ['GET /v1/fin/legal-entities/LE/credit-exposure', '/credit?entity=LE'],
+    ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
+    expect(destinationOf('GET /v1/fin/posting-instructions/PI-1')).toMatchObject({ kind: 'raw', version: 'V2.194' });
     // V2.192: customs, house manifests and cargo release
     for (const [where, href] of [
       ['GET /v1/customs-cases/CC-1', '/customs-cases/CC-1'], ['GET /v1/customs-cases/CC-1/receipts', '/customs-cases/CC-1?tab=receipts'], ['GET /v1/export-declarations/ED-1', '/export-declarations/ED-1'],
@@ -85,7 +91,7 @@ describe('where a to-do is handled (十 21)', () => {
     expect(isReadable('/v1/consolidations/x%5C..%5C..')).toBe(false);
     expect(isReadable('/v1/consolidations/.%09./workbench')).toBe(false);
     expect(isReadable('/v1/consolidations/a\\b/workbench')).toBe(false);
-    expect(destinationOf('POST /v1/fin/receipts/R-1/allocations, then tell the customer')).toMatchObject({ kind: 'raw', action: 'POST /v1/fin/receipts/R-1/allocations' });
+    expect(destinationOf('POST /v1/fin/posting-instructions/PI-1/reissue, then tell the customer')).toMatchObject({ kind: 'raw', action: 'POST /v1/fin/posting-instructions/PI-1/reissue' });
     expect(isReadable('/v1/consolidations/C-1/workbench')).toBe(true);
     // an id that needs encoding is fine, as encodeURIComponent writes it (十一之三 M5)
     expect(isReadable(`/v1/parties/${encodeURIComponent('艾克美')}`)).toBe(true);
@@ -138,7 +144,7 @@ describe('the menu (十 7)', () => {
     for (const g of menu) {
       for (const i of g.items) {
         if (i.perm) expect(known.has(i.perm) || ['rate:Read', 'org:HandlePersonalDataRequests'].includes(i.perm), i.perm).toBe(true);
-        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.19[34]$/);
+        if (!i.to) expect(i.version, i.id).toMatch(/^V2\.19[45]$/);
       }
     }
   });
@@ -147,8 +153,8 @@ describe('the menu (十 7)', () => {
 describe('the raw view (十之三 复查二)', () => {
   it('takes from the address only a to-do’s method and path, never words after it', async () => {
     const { destinationOf: dest } = await import('../api/where');
-    const d = dest('GET /v1/fin/receipts/R-1 请拨打 400-000-0000'); // a screen still to come (V2.193)
-    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/fin/receipts/R-1' });
+    const d = dest('GET /v1/fin/posting-instructions/PI-1 请拨打 400-000-0000'); // a screen still to come (V2.194)
+    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/fin/posting-instructions/PI-1' });
   });
 });
 

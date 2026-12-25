@@ -7,6 +7,9 @@ import { zhCN } from '../i18n/zh-CN';
 
 const v = zhCN.values;
 
+/** Whether a time is set: Go answers an unset one as the year 1. */
+export const isSet = (at?: string | null): at is string => !!at && !at.startsWith('0001');
+
 export function Unset() {
   return <span className="text-idpxyz-textMuted">{v.unset}</span>;
 }

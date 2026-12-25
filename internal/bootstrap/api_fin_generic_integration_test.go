@@ -160,11 +160,22 @@ func TestFINGenericRoutesWithTheJobRolesOnPostgres(t *testing.T) {
 		items[0].(map[string]any)["invoice_id"] != "CI-1" || items[0].(map[string]any)["open"].(map[string]any)["minor"] != 120000.0 || items[0].(map[string]any)["awaiting_approval"] != false {
 		t.Fatalf("the payables: %v", items)
 	}
-	for _, path := range []string{"/v1/fin/creditor-invoice-summaries", "/v1/fin/pool-summaries"} {
+	for _, path := range []string{"/v1/fin/creditor-invoice-summaries", "/v1/fin/pool-summaries", "/v1/fin/creditor-payment-summaries"} {
 		c.expect("the operator: "+path, c.do("GET", path, ops, ""), 403, "FORBIDDEN")
 		c.expect("a state unknown: "+path, c.do("GET", path+"?state=X", finance, ""), 422, "BUSINESS_RULE_VIOLATION")
 		if items, listed := want("another tenant: "+path, c.do("GET", path, stranger, ""), 200, "").body["items"].([]any); !listed || len(items) != 0 {
 			t.Fatalf("another tenant's %s: %v", path, items)
 		}
+	} // V2.193: the money received, for whoever reads FIN; the money paid with the costs, above
+	want("money received", post(finance, "rc-1", "/v1/fin/receipts", "", `{"receipt_id":"RC-1","legal_entity_id":"LE","debtor_party_id":"party-a","amount":{"currency":"CNY","minor":5000},"bank_charges":{"currency":"CNY","minor":10},"received_on":"`+
+		at.Format(time.DateOnly)+`","evidence_source":"BANK","evidence_ref":"BANK/1",`+occurred+`}`), 201, "")
+	if items, _ := want("the receipts", c.do("GET", "/v1/fin/debtor-receipt-summaries?debtor_party_id=party-a&on_account=true&from="+at.Format(time.DateOnly), ops, ""), 200, "").body["items"].([]any); len(items) != 1 ||
+		items[0].(map[string]any)["receipt_id"] != "RC-1" || items[0].(map[string]any)["unallocated"].(map[string]any)["minor"] != 5010.0 {
+		t.Fatalf("the receipts: %v", items)
 	}
+	c.expect("a day that is none", c.do("GET", "/v1/fin/debtor-receipt-summaries?from=2026-02-30", ops, ""), 422, "BUSINESS_RULE_VIOLATION")
+	if items, listed := want("another tenant's receipts", c.do("GET", "/v1/fin/debtor-receipt-summaries", stranger, ""), 200, "").body["items"].([]any); !listed || len(items) != 0 {
+		t.Fatalf("another tenant's receipts: %v", items)
+	}
+
 }

@@ -1,9 +1,9 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { Ground, axe, booked, cny, consolidation, departs, dialog, field, flightOf, forwarder, hours, house, proof, received, signedIn, tendered } from './ground';
+import { Ground, axe, cny, day, dialog, field, finSettings, flown, forwarder, hawb, hours, house, signedIn } from './ground';
 
 // V2.190 (验收标准_阶段11_界面.md 二十一 15): the jobs and the receivables, in a tenant of its own (TENANT_FINANCE) the worker
 // does not serve (its e-invoice stub would answer the fapiao before the walk records it). The ground through the API: HF1
-// flown on C-F1 with its HAWB issued, HF2 confirmed, and FIN's settings, which have no screen before V2.193. Then through
+// flown on C-F1 with its HAWB issued, HF2 confirmed, and FIN's settings, which have no screen before V2.194. Then through
 // the UI, a finance person: HF1's job opened from its shipment, the quote applied, a line in USD recorded and its cost
 // revised, billing refused for want of a billing profile, the profile set, the debit note, a line reversed to be billed
 // again and billed in USD, the fapiao asked for and recorded, the statement and its ageing; a job opened by mistake
@@ -13,52 +13,18 @@ const tenant = process.env.TENANT_FINANCE ?? '';
 test.skip(!tenant, 'TENANT_FINANCE names a tenant of its own, made here, that no worker serves');
 test.describe.configure({ mode: 'serial' });
 
-const day = (offset: number) => new Date(Date.now() + offset * 86_400_000 + 8 * 3_600_000).toISOString().slice(0, 10);
-
 test('the ground: HF1 flown with its HAWB issued, HF2 confirmed; FIN’s policy, rates, tax treatments, series and terms', async ({ request }) => {
   test.setTimeout(120_000);
   const g = new Ground(request, tenant);
   await forwarder(g);
   await house(g, 'HF1', 'party-a', 6, 300, 42, 880_000, [['FUEL_SURCHARGE', 20_000]]);
   await house(g, 'HF2', 'party-b', 4, 200, 66);
-  await consolidation(g, 'C-F1', departs);
-  await booked(g, 'BK-F1', 'C-F1', 'AM-F1', 'MU587', '781-12345675', departs, 6, 300);
-  const op = await g.post('ops', '/v1/operations/attach-house', '', { consolidation_id: 'C-F1', shipment_id: 'HF1', house_bill: 'SHA0000301', occurred_at: hours(11) });
-  expect(op.state).toBe('DONE');
-  // the shipper's and consignee's codes and telephone, which a HAWB needs (stage 7's way), taken again by the order
-  await g.post('admin', '/v1/parties/shipper-co/identifiers', '/v1/parties/shipper-co', { type: 'CN_USCC', country: 'CN', value: '91350100M000100Y43', evidence_ref: 'national enterprise credit system' });
-  await g.post('admin', '/v1/parties/consignee-us/identifiers', '/v1/parties/consignee-us', { type: 'REGISTRATION', country: 'US', value: 'NY-1234567', evidence_ref: 'New York registry' });
-  const hq = (await g.get('/v1/parties/shipper-co/addresses/HQ')).body;
-  const address: Record<string, unknown> = { phone: '+86 21 5555 0101' };
-  for (const k of ['short_code', 'purposes', 'name', 'lines', 'city', 'region', 'postcode', 'country_code']) if (hq[k]) address[k] = hq[k];
-  await g.post('ops', '/v1/parties/shipper-co/addresses/HQ/change', '/v1/parties/shipper-co/addresses', { address, reason: 'the office’s phone' });
-  for (const [role, party] of [['SHIPPER', 'shipper-co'], ['CONSIGNEE', 'consignee-us']]) await g.post('ops', '/v1/orders/O-HF1/parties', '/v1/orders/O-HF1', { party: { role, party_id: party }, reason: 'the codes the HAWB needs', occurred_at: hours(12) });
-  const cartons = [['HF1', 6, 300]] as const;
-  await received(g, 'C-F1', cartons);
-  await tendered(g, 'C-F1', 'X-F1', cartons);
-  await g.post('ops', '/v1/cargo-lots/L-HF1/measurements', '/v1/cargo-lots/L-HF1', { gross_weight: { unit: 'KGM', amount: 300 }, volume: { unit: 'CMQ', amount: 1_800_000 }, method: 'TERMINAL_WEIGHT', evidence: proof('PVG-EASTERN', 'WGT-HF1', 19), occurred_at: hours(19) });
-  await g.post('ops', '/v1/load-executions/X-F1/carrier-evidence', '/v1/load-executions/X-F1', { fact: 'DEPARTED', pieces: 6, transport: flightOf('MU587', departs), evidence: proof('MU-CARGO', 'FSU-DEPARTED', 20), occurred_at: hours(20) });
-  await g.post('ops', '/v1/shipments/HF1/load-evidence', '/v1/shipments/HF1', { occurred_at: hours(21) });
-  const am = '/v1/air-movements/AM-F1';
-  await g.post('ops', `${am}/house-waybills/HF1/refresh`, am, { occurred_at: hours(21) });
-  await g.post('ops', `${am}/finalize-doc-facts`, am, { occurred_at: hours(22) });
-  await g.post('docs', '/v1/issuance-authorities', '', { authority_id: 'AUTH-HAWB', legal_entity_id: 'LE', kind: 'HAWB', issue_place: 'CNPVG', qualification: 'HAWB authority', validity: { from: hours(0), until: null }, evidence_ref: 'contracts/AUTH-HAWB', occurred_at: hours(22) });
-  // FIN's settings, by a finance person
-  const le = '/v1/fin/legal-entities/LE';
-  await g.post('finance', `${le}/policy`, '', { functional_currency: 'CNY', book_code: 'MAIN', occurred_at: hours(10) });
-  for (const [rate_type, rate] of [['ESTIMATE', 71_234], ['INVOICE', 71_300], ['ACCOUNTING', 71_250]] as const)
-    await g.post('finance', `${le}/exchange-rates`, `${le}/policy`, { rate_type, from: 'USD', rate, scale: 4, from_digits: 2, to_digits: 2, valid_from: hours(0), valid_until: hours(720), source: 'CFETS central parity', occurred_at: hours(10) });
-  for (const [charge_code, treatment, rate_bp] of [['AIR_FREIGHT', 'EXEMPT_INTL_FREIGHT_FORWARDING', 0], ['FUEL_SURCHARGE', 'EXEMPT_INTL_FREIGHT_FORWARDING', 0], ['DOC_FEE', 'TAXABLE', 600]] as const)
-    await g.post('finance', `${le}/tax-treatments`, `${le}/policy`, { charge_code, treatment, rate_bp, effective_from: day(-3), occurred_at: hours(24) });
-  for (const [kind, template] of [['DEBIT_NOTE', 'DN{seq:6}'], ['CREDIT_NOTE', 'CN{seq:6}']]) await g.post('finance', `${le}/invoice-series`, `${le}/policy`, { kind, template, first_number: 1, occurred_at: hours(24) });
-  await g.post('finance', `${le}/debtors/party-a/credit-terms`, '"0"', { limit: cny(10_000_000), payment_days: 30, payment_basis: 'INVOICE_DATE', occurred_at: hours(10) });
+  const hf1 = { house: 'HF1', consol: 'C-F1', booking: 'BK-F1', movement: 'AM-F1', execution: 'X-F1', flight: 'MU587', mawb: '781-12345675', bill: 'SHA0000301', packs: 6, weight: 300, cubicCm: 1_800_000 };
+  await flown(g, hf1);
+  await finSettings(g);
+  await g.post('finance', '/v1/fin/legal-entities/LE/debtors/party-a/credit-terms', '"0"', { limit: cny(10_000_000), payment_days: 30, payment_basis: 'INVOICE_DATE', occurred_at: hours(10) });
   await g.post('admin', '/v1/parties/party-a/identifiers', '/v1/parties/party-a', { type: 'CN_USCC', country: 'CN', value: '91310115MA1K4B7C8E', evidence_ref: 'national enterprise credit system' });
-  // the HAWB: made, approved and its parties locked, issued by a lead over the credit check
-  const doc = '/v1/documents/DOC-HF1';
-  await g.post('docs', '/v1/documents', '', { document_id: 'DOC-HF1', kind: 'HAWB', movement_id: 'AM-F1', shipment_id: 'HF1', payment_indicator: 'PREPAID', occurred_at: hours(23) });
-  await g.post('dan:docs', `${doc}/approve`, doc, { occurred_at: hours(23) });
-  await g.post('docs', '/v1/orders/O-HF1/party-locks', '/v1/orders/O-HF1', { holder_id: 'DOC-HF1', occurred_at: hours(23) });
-  await g.post('lee:docs+finance-manager', `${doc}/issue`, doc, { credit_override_reason: 'the controller approved the credit', occurred_at: hours(24) });
+  await hawb(g, hf1);
   console.log('walk: the ground laid through the API: HF1 flown on C-F1, HAWB SHA0000301 issued; HF2 confirmed; LE in CNY, USD rates, DN and CN series, party-a due 30 days after the invoice date');
 });
 

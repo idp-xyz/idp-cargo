@@ -22,6 +22,7 @@ type Generic interface {
 	api.Queries
 	api.ReceivableListQueries
 	api.PayableListQueries
+	api.SettlementListQueries
 }
 
 // Kinds maps FIN's error kinds to statuses.
@@ -112,6 +113,8 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 
 	// receipts from debtors
 	httpapi.Command(r, k, created(cmd("/v1/fin/receipts", "RecordDebtorReceipt", "Record money received")), s.RecordDebtorReceipt)
+	httpapi.Query(r, k, read("/v1/fin/debtor-receipt-summaries", "ListDebtorReceiptSummaries", "The tenant's debtor receipts, the latest recorded first, a page at a time (V2.193): of a legal entity, debtor, state or days received, or with money not allocated"),
+		s.ListDebtorReceiptSummaries)
 	httpapi.Query(r, k, read(receipt, "GetDebtorReceipt", "A receipt and its allocations"), s.GetDebtorReceipt)
 	httpapi.Command(r, k, cmd(receipt+"/allocations", "AllocateDebtorReceipt", "Allocate a receipt to open items"), s.AllocateDebtorReceipt)
 	httpapi.Command(r, k, cmd(receipt+"/allocations/{allocation_no}/reverse", "ReverseDebtorReceiptAllocation", "Reverse an allocation"), s.ReverseDebtorReceiptAllocation)
@@ -129,6 +132,8 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, cmd(inv+"/resolve-dispute", "ResolveCreditorInvoiceDispute", "Resolve the dispute"), s.ResolveCreditorInvoiceDispute)
 	httpapi.Command(r, k, cmd(inv+"/cancel", "CancelCreditorInvoice", "Cancel it"), s.CancelCreditorInvoice)
 	httpapi.Command(r, k, created(cmd("/v1/fin/creditor-payments", "RecordCreditorPayment", "Record a payment to a creditor")), s.RecordCreditorPayment)
+	httpapi.Query(r, k, cost(read("/v1/fin/creditor-payment-summaries", "ListCreditorPaymentSummaries", "The tenant's creditor payments, the latest recorded first, a page at a time (V2.193): of a legal entity, creditor, state or days paid, or with money not allocated: fin:ReadProfit")),
+		s.ListCreditorPaymentSummaries)
 	httpapi.Query(r, k, cost(read(pay, "GetCreditorPayment", "A creditor payment: fin:ReadProfit")), s.GetCreditorPayment)
 	httpapi.Command(r, k, cmd(pay+"/allocations", "AllocateCreditorPayment", "Allocate a payment to invoices"), s.AllocateCreditorPayment)
 	httpapi.Command(r, k, cmd(pay+"/allocations/{allocation_no}/reverse", "ReverseCreditorPaymentAllocation", "Reverse an allocation"), s.ReverseCreditorPaymentAllocation)

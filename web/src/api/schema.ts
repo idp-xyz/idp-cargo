@@ -3198,6 +3198,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/fin/creditor-payment-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's creditor payments, the latest recorded first, a page at a time (V2.193): of a legal entity, creditor, state or days paid, or with money not allocated: fin:ReadProfit */
+        get: operations["fin.ListCreditorPaymentSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/fin/creditor-payments": {
         parameters: {
             query?: never;
@@ -3309,6 +3326,23 @@ export interface paths {
         };
         /** A debit or credit note */
         get: operations["fin.GetDebtorInvoice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fin/debtor-receipt-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's debtor receipts, the latest recorded first, a page at a time (V2.193): of a legal entity, debtor, state or days received, or with money not allocated */
+        get: operations["fin.ListDebtorReceiptSummaries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -11639,6 +11673,25 @@ export interface components {
             reversed_by?: string;
             reversed_on?: string;
         };
+        "fin.CreditorPaymentList": {
+            items?: components["schemas"]["fin.CreditorPaymentSummary"][];
+            next?: string;
+        };
+        "fin.CreditorPaymentSummary": {
+            amount?: components["schemas"]["kernel.Money"];
+            creditor_party_id?: string;
+            evidence_ref?: string;
+            evidence_source?: string;
+            legal_entity_id?: string;
+            paid_on?: string;
+            payment_id?: string;
+            /** Format: date-time */
+            recorded_at?: string;
+            /** Format: int64 */
+            revision?: number;
+            state?: string;
+            unallocated?: components["schemas"]["kernel.Money"];
+        };
         "fin.CurrencyStatement": {
             ageing?: components["schemas"]["fin.StatementAgeing"];
             closing?: components["schemas"]["kernel.Money"];
@@ -11769,6 +11822,26 @@ export interface components {
             reversed_at?: string;
             reversed_by?: string;
             reversed_on?: string;
+        };
+        "fin.DebtorReceiptList": {
+            items?: components["schemas"]["fin.DebtorReceiptSummary"][];
+            next?: string;
+        };
+        "fin.DebtorReceiptSummary": {
+            amount?: components["schemas"]["kernel.Money"];
+            bank_charges?: components["schemas"]["kernel.Money"];
+            debtor_party_id?: string;
+            evidence_ref?: string;
+            evidence_source?: string;
+            legal_entity_id?: string;
+            receipt_id?: string;
+            received_on?: string;
+            /** Format: date-time */
+            recorded_at?: string;
+            /** Format: int64 */
+            revision?: number;
+            state?: string;
+            unallocated?: components["schemas"]["kernel.Money"];
         };
         "fin.DebtorStatement": {
             currencies?: components["schemas"]["fin.CurrencyStatement"][];
@@ -23078,6 +23151,44 @@ export interface operations {
             };
         };
     };
+    "fin.ListCreditorPaymentSummaries": {
+        parameters: {
+            query?: {
+                legal_entity_id?: string;
+                creditor_party_id?: string;
+                state?: string;
+                on_account?: boolean;
+                from?: string;
+                to?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["fin.CreditorPaymentList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "fin.RecordCreditorPayment": {
         parameters: {
             query?: never;
@@ -23358,6 +23469,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["fin.DebtorInvoice"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "fin.ListDebtorReceiptSummaries": {
+        parameters: {
+            query?: {
+                legal_entity_id?: string;
+                debtor_party_id?: string;
+                state?: string;
+                on_account?: boolean;
+                from?: string;
+                to?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["fin.DebtorReceiptList"];
                 };
             };
             /** @description a problem */

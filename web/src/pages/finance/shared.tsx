@@ -88,9 +88,10 @@ export function AmountFields({ label, currency, onCurrency, amount, onAmount, cu
   );
 }
 
-/** A column of amounts, by their currencies' digits; not sorted: they may be of several currencies. */
-export function moneyColumn<T extends object>(id: string, header: string, of: (row: T) => FinMoney | null | undefined): Column<T> {
-  return { id, header, enableSorting: false, accessorFn: () => '', cell: (c: { row: { original: T } }) => <MinorMoney m={of(c.row.original)} /> } as Column<T>;
+/** A column of amounts, by their currencies' digits; not sorted: they may be of several currencies. none: what stands
+ * where there is no amount to have, else it reads as not recorded. */
+export function moneyColumn<T extends object>(id: string, header: string, of: (row: T) => FinMoney | null | undefined, none?: string): Column<T> {
+  return { id, header, enableSorting: false, accessorFn: () => '', cell: (c: { row: { original: T } }) => { const m = of(c.row.original); return !m && none !== undefined ? none : <MinorMoney m={m} />; } } as Column<T>;
 }
 
 /** A rate kept as an integer and its scale, as a decimal without the zeros it does not need. */
