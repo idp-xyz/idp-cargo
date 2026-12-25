@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
@@ -15,11 +15,10 @@ import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime } from '../../components/Values';
 import { EntityField, EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, MinorMoney, newId, today, useCurrencyDigits, useCurrencyOptions, useEntityFilter, usePaged } from '../../components/Lists';
-import { creditorInvoiceQuery } from './creditor-invoice';
 import { refreshFinance } from './jobs';
 import { DateField, InvoiceLink, NoRight, creditorAccountQuery } from './payables';
 import { amountOf, csvAmount, enc, moneyColumn, referenceProblem, reread, useCreditors, withValue, type FinReceipt } from './shared';
-import { AllocateDialog, AllocationsTable, CancelSettledDialog, ReverseDialog, dayProblem, settledSteps, type Allocation, type Common, type Digits, type OpenItem } from './settling';
+import { AllocateDialog, AllocationsTable, CancelSettledDialog, ReverseDialog, dayProblem, numberOf, reversedBy, settledSteps, type Allocation, type Common, type Digits, type OpenItem } from './settling';
 
 // 付款 (验收标准_阶段11_界面.md 二十四 6): what was paid to creditors, as the receipts are: from a bank line or an ERP
 // voucher, settling the invoices FIN lets be paid (matched, no variance waiting, not disputed); the others say why not.
@@ -123,7 +122,7 @@ export function RecordPaymentDialog({ entity, creditor, currency = 'CNY', onClos
   const [x, setX] = useState<PaymentForm>({ entity, creditor, currency, amount: '', on: today(), source: 'BANK', ref: '' });
   const set = (patch: Partial<PaymentForm>) => setX((was) => ({ ...was, ...patch }));
   return (
-    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={p.record} description={p.recordNote} path="/v1/fin/creditor-payments" body={() => paymentBody(id, x, digits)}
+    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={p.record} description={p.recordNote} path="/v1/fin/creditor-payments" subject={`${entity}/${creditor}`} body={() => paymentBody(id, x, digits)}
       onDone={(a: Answer<unknown>, sent) => { refreshFinance(qc); onClose(); void navigate({ to: '/payments/$id', params: { id: (a.data as FinReceipt).subject_id || String(sent.payment_id) } }); }}>
       <EntityField value={x.entity} onChange={(v) => set({ entity: v })} />
       <SelectField label={p.cols.creditor} hint={p.creditorHint} value={x.creditor} onChange={(v) => set({ creditor: v })} empty="" options={withValue(creditors, x.creditor)} />
@@ -146,14 +145,6 @@ export function openInvoices(items: readonly CreditorItem[], currency: string | 
     .sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number));
 }
 
-/** The suppliers' numbers of the invoices a payment settles, by their ids: an allocation names the invoice's id only. */
-function useInvoiceNumbers(ids: readonly string[]): (id?: string) => string {
-  const each = [...new Set(ids)];
-  const read = useQueries({ queries: each.map((id) => ({ ...creditorInvoiceQuery(id), staleTime: 300_000 })) });
-  const by = new Map(each.map((id, k) => [id, read[k]?.data?.data.supplier_invoice_no]));
-  return (id) => by.get(id ?? '') || (id ?? '');
-}
-
 export function PaymentPage() {
   const { id = '' } = useParams({ strict: false }) as { id?: string };
   const allowed = useCan();
@@ -168,7 +159,6 @@ function PaymentDetail({ id }: { id: string }) {
   const [dialog, setDialog] = useState<null | 'allocate' | 'cancel' | Allocation>(null);
   const [notice, setNotice] = useState<keyof typeof p.done | null>(null);
   const x = q.data?.data;
-  const numberOf = useInvoiceNumbers((x?.allocations ?? []).map((a) => a.invoice_id ?? ''));
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (!x || !q.data) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>;
   const may = settledSteps(x);
@@ -196,7 +186,7 @@ function PaymentDetail({ id }: { id: string }) {
         ]} />
       </Section>
       <Section title={s.allocations}>
-        <AllocationsTable x={x} numberOf={numberOf} itemLabel={p.invoice} item={(a) => <InvoiceLink id={a.invoice_id} text={numberOf(a.invoice_id)} />} reverse={may.reverse && allowed('fin:ReverseCreditorPaymentAllocation') ? open : undefined} />
+        <AllocationsTable x={x} itemLabel={p.invoice} item={(a) => <InvoiceLink id={a.invoice_id} text={numberOf(a)} />} reverse={may.reverse && allowed('fin:ReverseCreditorPaymentAllocation') ? open : undefined} />
       </Section>
     </>
   );
@@ -210,8 +200,8 @@ function PaymentDetail({ id }: { id: string }) {
         </>}
         tabs={[{ id: 'overview', label: zhCN.docs.tabs.overview, content }]} />
       {dialog === 'allocate' && <AllocatePayment x={x} common={common('allocations', 'allocate')} />}
-      {dialog === 'cancel' && <CancelSettledDialog common={common('cancel', 'cancel')} title={f.titled(s.cancel, id)} description={p.cancelNote} />}
-      {dialog && typeof dialog === 'object' && <ReverseDialog common={common(`allocations/${dialog.allocation_no}/reverse`, 'reverse')} no={dialog.allocation_no ?? 0} number={numberOf(dialog.invoice_id)} amount={dialog.amount} note={p.reverseNote} />}
+      {dialog === 'cancel' && <CancelSettledDialog common={common('cancel', 'cancel')} title={f.titled(s.cancel, id)} description={p.cancelNote} already={x.state === 'CANCELLED' ? s.alreadyCancelled(x.cancelled_by ?? '') : undefined} />}
+      {dialog && typeof dialog === 'object' && <ReverseDialog common={common(`allocations/${dialog.allocation_no}/reverse`, 'reverse')} no={dialog.allocation_no ?? 0} number={numberOf(dialog)} amount={dialog.amount} note={p.reverseNote} already={reversedBy(x, dialog)} />}
     </>
   );
 }

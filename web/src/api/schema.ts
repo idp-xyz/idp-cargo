@@ -11672,6 +11672,7 @@ export interface components {
             reversed_at?: string;
             reversed_by?: string;
             reversed_on?: string;
+            supplier_invoice_no?: string;
         };
         "fin.CreditorPaymentList": {
             items?: components["schemas"]["fin.CreditorPaymentSummary"][];
@@ -11817,6 +11818,7 @@ export interface components {
             amount?: components["schemas"]["kernel.Money"];
             date?: string;
             invoice_id?: string;
+            invoice_number?: string;
             reverse_reason?: string;
             /** Format: date-time */
             reversed_at?: string;

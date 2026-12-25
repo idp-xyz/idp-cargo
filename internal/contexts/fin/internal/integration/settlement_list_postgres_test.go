@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,6 +98,22 @@ func TestTheReceiptListOnPostgres(t *testing.T) {
 			t.Errorf("%s: the list says %+v, the receipt %+v %v", x.ReceiptID, x, v, err)
 		}
 	}
+	// each allocation names its note by its number, one taken back too (the review, L6)
+	v, err := b.module.GetDebtorReceipt(ctx, api.GetDebtorReceipt{TenantID: b.tenant, ReceiptID: "RC-1"})
+	if err != nil || len(v.Allocations) == 0 {
+		t.Fatalf("RC-1: %+v %v", v, err)
+	}
+	for _, a := range v.Allocations {
+		if n, err := b.module.GetDebtorInvoice(ctx, api.GetDebtorInvoice{TenantID: b.tenant, InvoiceID: a.InvoiceID}); err != nil || n.Number == "" || a.InvoiceNumber != n.Number {
+			t.Errorf("RC-1's allocation %d says number %q, the note %q %v", a.AllocationNo, a.InvoiceNumber, n.Number, err)
+		}
+	}
+	if of, err := b.module.ListDebtorReceipts(ctx, api.ListDebtorReceipts{TenantID: b.tenant, LegalEntityID: "LE", DebtorPartyID: "party-a"}); err != nil ||
+		!slices.ContainsFunc(of, func(r api.DebtorReceipt) bool {
+			return r.ReceiptID == "RC-1" && len(r.Allocations) == len(v.Allocations) && r.Allocations[0].InvoiceNumber == v.Allocations[0].InvoiceNumber
+		}) {
+		t.Errorf("the debtor's receipts: %+v %v", of, err)
+	}
 	for name, q := range map[string]api.ListDebtorReceiptSummaries{"a state unknown": {State: "X"}, "a page too long": {Limit: 201}, "a date that is none": {From: "2026-02-30"},
 		"another": {To: "yesterday"}} {
 		q.TenantID = b.tenant
@@ -163,6 +180,9 @@ func TestThePaymentListOnPostgres(t *testing.T) {
 			v.EvidenceSource != x.EvidenceSource || !v.RecordedAt.Equal(x.RecordedAt) || v.Revision != x.Revision {
 			t.Errorf("%s: the list says %+v, the payment %+v", x.PaymentID, x, v)
 		}
+	}
+	if v := a.payment("PAY-1"); len(v.Allocations) != 2 || v.Allocations[0].SupplierInvoiceNo != "MU-0001" || v.Allocations[1].SupplierInvoiceNo != "MU-0001" {
+		t.Errorf("PAY-1's allocations: %+v", v.Allocations)
 	}
 	for name, q := range map[string]api.ListCreditorPaymentSummaries{"a state unknown": {State: "X"}, "a page too long": {Limit: 201}, "a date that is none": {To: "2026-13-01"}} {
 		q.TenantID = a.tenant

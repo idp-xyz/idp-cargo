@@ -50,3 +50,38 @@ func (m *Module) ListCreditorPaymentSummaries(ctx context.Context, q api.ListCre
 		}, func(p api.CreditorPaymentSummary) string { return p.PaymentID })
 	return out, err
 }
+
+// numberNotes gives the receipts' allocations the numbers of the notes they settle, in the transaction that read them
+// (V2.193's review, L6: the page asked for every note to show its number).
+func (m *Module) numberNotes(ctx context.Context, tenant string, receipts []api.DebtorReceipt) error {
+	var ids []string
+	for _, r := range receipts {
+		for _, a := range r.Allocations {
+			ids = append(ids, a.InvoiceID)
+		}
+	}
+	numbers, err := postgres.ReceivableLists{DB: m.db}.NoteNumbers(ctx, tenant, ids)
+	for _, r := range receipts {
+		for i, a := range r.Allocations {
+			r.Allocations[i].InvoiceNumber = numbers[a.InvoiceID]
+		}
+	}
+	return err
+}
+
+// numberInvoices gives the payments' allocations the suppliers' numbers of the invoices they pay, as numberNotes.
+func (m *Module) numberInvoices(ctx context.Context, tenant string, payments []api.CreditorPayment) error {
+	var ids []string
+	for _, p := range payments {
+		for _, a := range p.Allocations {
+			ids = append(ids, a.InvoiceID)
+		}
+	}
+	numbers, err := postgres.ReceivableLists{DB: m.db}.SupplierInvoiceNumbers(ctx, tenant, ids)
+	for _, p := range payments {
+		for i, a := range p.Allocations {
+			p.Allocations[i].SupplierInvoiceNo = numbers[a.InvoiceID]
+		}
+	}
+	return err
+}

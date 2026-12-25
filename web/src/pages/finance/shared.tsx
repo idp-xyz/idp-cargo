@@ -1,7 +1,8 @@
 import { useId } from 'react';
 import { Link } from '@tanstack/react-router';
 import type { components } from '../../api/schema';
-import { getJSON } from '../../api/http';
+import { getJSON, type Answer } from '../../api/http';
+import { ApiError } from '../../api/problem';
 import { zhCN } from '../../i18n/zh-CN';
 import { SelectField, TextField } from '../../components/Fields';
 import type { Column } from '../../components/DataTable';
@@ -22,12 +23,32 @@ export type Fx = components['schemas']['fin.FxSnapshot'];
 export type FinReceipt = components['schemas']['fin.Receipt'];
 export type DebtorInvoice = components['schemas']['fin.DebtorInvoice'];
 export type FapiaoRecord = components['schemas']['fin.FapiaoRecord'];
+export type CreditAccount = components['schemas']['fin.CreditAccount'];
 type Option = { value: string; label: string };
 
 /** Reads a record again for a command's dialog: its revision now. Fails when it cannot be read, which the dialog says. */
-export async function reread(refetch: (options: { throwOnError: true }) => Promise<{ data?: { etag: string | null } }>): Promise<string | null> {
+export async function reread(refetch: (options: { throwOnError: true }) => Promise<{ data?: { etag: string | null } | null }>): Promise<string | null> {
   return (await refetch({ throwOnError: true })).data?.etag ?? null;
 }
+
+/** What a read answers, null when there is nothing (404): an answer, not a failed read. Any other failure fails. */
+export async function orNull<T>(read: Promise<T>): Promise<T | null> {
+  try {
+    return await read;
+  } catch (e) {
+    if (e instanceof ApiError && e.problem.status === 404) return null;
+    throw e;
+  }
+}
+
+/** A debtor's credit account with a legal entity and its revision, null when there is none, so that reading
+ * it again keeps the page and what is typed on it. The one query for every page that asks
+ * (V2.193's review, M1: two shapes under one key; M3). */
+export const creditAccountQuery = (entity: string, debtor: string) => ({
+  queryKey: ['fin-credit', entity, debtor],
+  queryFn: ({ signal }: { signal: AbortSignal }): Promise<Answer<CreditAccount> | null> => orNull(getJSON<CreditAccount>(`/v1/fin/legal-entities/${enc(entity)}/debtors/${enc(debtor)}/credit`, signal)),
+  enabled: !!entity && !!debtor,
+});
 
 export const latest = <T,>(versions?: readonly T[]): T | undefined => versions?.at(-1);
 

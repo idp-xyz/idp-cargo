@@ -4,7 +4,6 @@ import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
-import { ApiError } from '../../api/problem';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
@@ -15,11 +14,11 @@ import { CommandDialog } from '../../components/CommandDialog';
 import { ReasonField, SelectField, TextField, reasonProblem } from '../../components/Fields';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
-import { DateTime, isSet } from '../../components/Values';
+import { DateTime, isSet, workerActor } from '../../components/Values';
 import { EntityFilter, FilterSelect, ListLayout, MinorMoney, majorText, useCurrencyDigits, useEntityFilter } from '../../components/Lists';
 import { refreshFinance } from './jobs';
-import { amountOf, csvAmount, enc, latest, moneyColumn, reread, useDebtors, withValue, type FinMoney } from './shared';
-import type { Common, Digits } from './settling';
+import { amountOf, creditAccountQuery, csvAmount, enc, latest, moneyColumn, orNull, reread, useDebtors, withValue, type FinMoney } from './shared';
+import { Already, type Common, type Digits } from './settling';
 
 // 信用 (验收标准_阶段11_界面.md 二十四 3, 4): every debtor of a legal entity with its limit and what of it is used, the held
 // and the exceeded first; one debtor with its terms, its holds and who placed and released them. FIN adds the exposure
@@ -48,6 +47,12 @@ export function creditRows(all: readonly Account[], x: CreditSearch): Account[] 
     .sort((a, b) => rank(a) - rank(b) || (b.exposure?.minor ?? 0) - (a.exposure?.minor ?? 0) || (a.debtor_party_id ?? '').localeCompare(b.debtor_party_id ?? ''));
 }
 
+/** Why a hold was placed: the worker's reasons in Chinese, a person's as written. */
+const holdWhy = (h: Hold | undefined): string => holdSays(h?.reason, h?.placed_by === workerActor);
+
+/** Who did it, the worker by what it is. */
+const whoDid = (actor?: string): string => (actor === workerActor ? c.byWorker : actor ?? '');
+
 /** The hold in force, if any. */
 export const holdNow = (a: Account): Hold | undefined => (a.status === 'ON_HOLD' ? latest(a.holds ?? undefined) : undefined);
 
@@ -57,7 +62,7 @@ export const creditCSVHeader = [c.cols.debtor, f.jobs.cols.legalEntity, c.cols.s
 export function creditCSVCells(a: Account, name: Name, digits: Digits): unknown[] {
   const t = latest(a.terms ?? undefined);
   return [a.debtor_party_id, a.legal_entity_id, name('fin.credit.status', a.status), a.over_limit ? c.over : '', a.exposure?.currency, csvAmount(t?.limit, digits), csvAmount(a.exposure, digits), csvAmount(a.unbilled, digits), csvAmount(a.billed, digits),
-    (a.on_account ?? []).map((m) => `${m.currency} ${csvAmount(m, digits)}`).join(zhCN.sep), termsText(t, name), holdSays(holdNow(a)?.reason)];
+    (a.on_account ?? []).map((m) => `${m.currency} ${csvAmount(m, digits)}`).join(zhCN.sep), termsText(t, name), holdWhy(holdNow(a))];
 }
 
 function StatusTags({ a }: { a: Account }) {
@@ -98,7 +103,7 @@ export function CreditPage() {
     moneyColumn('billed', c.cols.billed, (a) => a.billed),
     { id: 'onAccount', header: c.cols.onAccount, enableSorting: false, accessorFn: () => '', cell: (x) => <OnAccount list={x.row.original.on_account} /> },
     { id: 'terms', header: c.cols.terms, accessorFn: (a) => termsText(latest(a.terms ?? undefined), enums.name) },
-    { id: 'hold', header: c.cols.hold, accessorFn: (a) => holdSays(holdNow(a)?.reason) },
+    { id: 'hold', header: c.cols.hold, accessorFn: (a) => holdWhy(holdNow(a)) },
   ];
   return (
     <ListLayout title={c.title} state={entity ? q : { isPending: false, isError: false, error: null, refetch: () => undefined }}
@@ -138,8 +143,6 @@ export function CreditAccountPage() {
   return <CreditDetail key={`${entity}/${id}`} entity={entity} debtor={id} />;
 }
 
-const notFound = (e: unknown): boolean => e instanceof ApiError && e.problem.status === 404;
-
 /** What may be done with a debtor's credit: a hold needs an account, and is released once. */
 export function creditSteps(a: Account | undefined): { terms: boolean; hold: boolean; release: boolean } {
   const on = a?.status === 'ON_HOLD';
@@ -150,33 +153,35 @@ function CreditDetail({ entity, debtor }: { entity: string; debtor: string }) {
   const enums = useEnums();
   const allowed = useCan();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['fin-credit', entity, debtor], queryFn: ({ signal }) => getJSON<Account>(`/v1/fin/legal-entities/${enc(entity)}/debtors/${enc(debtor)}/credit`, signal) });
-  const none = !q.data && notFound(q.error); // no account yet: what it uses is on the list of the legal entity
+  const q = useQuery(creditAccountQuery(entity, debtor));
+  const none = q.data === null; // no account yet: what it uses is on the list of the legal entity
   const listed = useQuery({ ...exposureQuery(entity), enabled: none });
-  const policy = useQuery({ queryKey: ['fin-policy', entity], enabled: none, queryFn: async ({ signal }) => (await getJSON<components['schemas']['fin.FinancePolicy']>(`/v1/fin/legal-entities/${enc(entity)}/policy`, signal)).data });
+  const policy = useQuery({ queryKey: ['fin-policy', entity], enabled: none, queryFn: ({ signal }) => orNull(getJSON<components['schemas']['fin.FinancePolicy']>(`/v1/fin/legal-entities/${enc(entity)}/policy`, signal)) });
   const [dialog, setDialog] = useState<null | keyof typeof c.done>(null);
+  const [opened, setOpened] = useState<Hold | undefined>(); // the hold a release was opened on: kept when somebody else releases it
   const [notice, setNotice] = useState<keyof typeof c.done | null>(null);
   if (q.isPending || (none && (listed.isPending || policy.isPending))) return <LoadingState title={zhCN.states.loading} />;
-  const failed = !q.data && !none ? q : none && listed.isError ? listed : none && policy.isError && !notFound(policy.error) ? policy : null;
+  const failed = q.data === undefined ? q : none && listed.data === undefined ? listed : none && policy.data === undefined ? policy : null;
   if (failed) return <div className="p-4"><ProblemView error={failed.error} onRetry={() => void failed.refetch()} /></div>;
   const x: Account = q.data?.data ?? (listed.data ?? []).find((a) => a.debtor_party_id === debtor) ?? { debtor_party_id: debtor, legal_entity_id: entity, status: 'NO_ACCOUNT' };
-  const currency = x.exposure?.currency ?? policy.data?.functional_currency ?? '';
+  const currency = x.exposure?.currency ?? policy.data?.data.functional_currency ?? '';
   const may = creditSteps(x);
   const held = holdNow(x);
+  const releasing = held ?? opened;
   const terms = latest(x.terms ?? undefined);
   const common = (path: string, what: keyof typeof c.done): Common => ({
     open: true, onOpenChange: (v) => { if (!v) setDialog(null); }, path: `/v1/fin/legal-entities/${enc(entity)}/debtors/${enc(debtor)}/${path}`,
     // the first terms open the account: they are of its revision 0
-    revision: q.data ? q.data.etag : '"0"', onReload: () => reread(q.refetch).catch((e: unknown) => { if (notFound(e)) return '"0"'; throw e; }),
+    revision: q.data ? q.data.etag : '"0"', onReload: async () => (await reread(q.refetch)) ?? '"0"',
     onDone: () => { setNotice(what); setDialog(null); refreshFinance(qc); },
   });
-  const act = (label: string, perm: string, d: keyof typeof c.done, when: boolean) => when && allowed(perm) && <Button key={d} variant="outline" className="text-[14px]" onClick={() => { setNotice(null); setDialog(d); }}>{label}</Button>;
+  const act = (label: string, perm: string, d: keyof typeof c.done, when: boolean) => when && allowed(perm) && <Button key={d} variant="outline" className="text-[14px]" onClick={() => { setNotice(null); setOpened(held); setDialog(d); }}>{label}</Button>;
   const content = () => (
     <>
       {notice && <p role="status" className="mb-4 rounded border border-idpxyz-border px-3 py-2">{c.done[notice]}</p>}
       {held && (
         <div role="status" className="mb-4 rounded border border-red-300 bg-red-50 text-red-900 px-3 py-2 flex flex-col gap-1">
-          <strong>{c.held(enums.name('fin.credit.hold', held.code), holdSays(held.reason))}</strong>
+          <strong>{c.held(enums.name('fin.credit.hold', held.code), holdWhy(held))}</strong>
           <span>{c.heldEffect}</span>
         </div>
       )}
@@ -213,9 +218,9 @@ function CreditDetail({ entity, debtor }: { entity: string; debtor: string }) {
               columns={[
                 { id: 'no', header: c.holdCols.no, accessorFn: (h) => h.hold_no ?? 0, sortFn: 'basic' },
                 { id: 'code', header: c.holdCols.code, accessorFn: (h) => enums.name('fin.credit.hold', h.code) },
-                { id: 'reason', header: c.holdCols.reason, accessorFn: (h) => holdSays(h.reason) },
-                { id: 'placed', header: c.holdCols.placed, accessorFn: (h) => h.placed_at ?? '', cell: (v) => <span>{v.row.original.placed_by} · <DateTime at={v.row.original.placed_at} /></span> },
-                { id: 'released', header: c.holdCols.released, accessorFn: (h) => (isSet(h.released_at) ? h.released_at : ''), cell: (v) => (isSet(v.row.original.released_at) ? <span>{v.row.original.released_by} · <DateTime at={v.row.original.released_at} /></span> : <Tag tone="danger">{c.inForce}</Tag>) },
+                { id: 'reason', header: c.holdCols.reason, accessorFn: (h) => holdWhy(h) },
+                { id: 'placed', header: c.holdCols.placed, accessorFn: (h) => h.placed_at ?? '', cell: (v) => <span>{whoDid(v.row.original.placed_by)} · <DateTime at={v.row.original.placed_at} /></span> },
+                { id: 'released', header: c.holdCols.released, accessorFn: (h) => (isSet(h.released_at) ? h.released_at : ''), cell: (v) => (isSet(v.row.original.released_at) ? <span>{whoDid(v.row.original.released_by)} · <DateTime at={v.row.original.released_at} /></span> : <Tag tone="danger">{c.inForce}</Tag>) },
                 { id: 'why', header: c.holdCols.releaseReason, accessorFn: (h) => h.release_reason ?? '' },
               ]} />
           )}
@@ -233,11 +238,11 @@ function CreditDetail({ entity, debtor }: { entity: string; debtor: string }) {
         </>}
         tabs={[{ id: 'overview', label: zhCN.docs.tabs.overview, content }]} />
       {dialog === 'terms' && <TermsDialog common={common('credit-terms', 'terms')} terms={terms} currency={currency} title={f.titled(terms ? c.change : c.set, debtor)} over={!!x.over_limit} />}
-      {dialog === 'hold' && <HoldDialog common={common('credit-holds', 'hold')} title={f.titled(c.hold, debtor)} description={c.holdNote} body={(reason) => ({ code: 'MANUAL', reason })} submit={c.hold} />}
-      {dialog === 'release' && held && (
-        <HoldDialog common={common('credit-holds/release', 'release')} title={f.titled(c.release, debtor)} description={c.releaseNote} body={(reason) => ({ reason })} submit={c.release}>
-          <p>{c.held(enums.name('fin.credit.hold', held.code), holdSays(held.reason))}</p>
-          <p className="text-amber-900">{c.after[held.code ?? ''] ?? ''}</p>
+      {dialog === 'hold' && <HoldDialog common={common('credit-holds', 'hold')} title={f.titled(c.hold, debtor)} description={c.holdNote} body={(reason) => ({ code: 'MANUAL', reason })} submit={c.hold} already={held && c.alreadyHeld(whoDid(held.placed_by))} />}
+      {dialog === 'release' && releasing && (
+        <HoldDialog common={common('credit-holds/release', 'release')} title={f.titled(c.release, debtor)} description={c.releaseNote} body={(reason) => ({ reason })} submit={c.release} already={held ? undefined : c.alreadyReleased(whoDid(latest(x.holds ?? undefined)?.released_by))}>
+          <p>{c.held(enums.name('fin.credit.hold', releasing.code), holdWhy(releasing))}</p>
+          <p className="text-amber-900">{c.after[releasing.code ?? ''] ?? ''}</p>
         </HoldDialog>
       )}
     </>
@@ -261,10 +266,14 @@ function TermsDialog({ common, terms, currency, title, over }: { common: Common;
   const d = digits(currency);
   const was = terms?.limit && d !== undefined ? majorText(terms.limit.minor ?? 0, d) : '';
   const [limit, setLimit] = useState<string | null>(null); // as typed; none: as in force, once the currency's digits are read
-  const [days, setDays] = useState(terms ? String(terms.payment_days ?? 0) : '');
-  const [basis, setBasis] = useState(terms?.payment_basis ?? 'INVOICE_DATE');
+  // as typed too: what was not typed follows what is in force, also when it is read again (V2.193's review, M2)
+  const [typedDays, setDays] = useState<string | null>(null);
+  const [typedBasis, setBasis] = useState<string | null>(null);
+  const days = typedDays ?? (terms ? String(terms.payment_days ?? 0) : '');
+  const basis = typedBasis ?? terms?.payment_basis ?? 'INVOICE_DATE';
   return (
     <CommandDialog {...common} title={title} description={c.setNote} body={() => termsBody({ limit: limit ?? was, days, basis }, currency, digits)}>
+      {terms && <p>{zhCN.withNote(c.inForceNow, c.versionBy(terms.version ?? 0, terms.set_by ?? ''))}{zhCN.colon}<MinorMoney m={terms.limit} />{zhCN.sep}{termsText(terms, enums.name)}</p>}
       {over && <p className="text-amber-900">{c.resetNote}</p>}
       <TextField label={zhCN.withNote(c.limit, currency)} value={limit ?? was} onChange={setLimit} required maxLength={24} />
       <TextField label={c.days} hint={c.daysHint} value={days} onChange={setDays} required maxLength={3} />
@@ -273,10 +282,11 @@ function TermsDialog({ common, terms, currency, title, over }: { common: Common;
   );
 }
 
-function HoldDialog({ common, title, description, body, submit, children }: { common: Common; title: string; description: string; body: (reason: string) => Record<string, unknown>; submit: string; children?: ReactNode }) {
+function HoldDialog({ common, title, description, body, submit, already, children }: { common: Common; title: string; description: string; body: (reason: string) => Record<string, unknown>; submit: string; already?: string; children?: ReactNode }) {
   const [reason, setReason] = useState('');
   return (
-    <CommandDialog {...common} title={title} description={description} submitLabel={submit} body={() => reasonProblem(reason) ?? body(reason.trim())}>
+    <CommandDialog {...common} title={title} description={description} submitLabel={submit} body={() => already ?? reasonProblem(reason) ?? body(reason.trim())}>
+      <Already text={already} />
       {children}
       <ReasonField value={reason} onChange={setReason} maxLength={500} />
     </CommandDialog>

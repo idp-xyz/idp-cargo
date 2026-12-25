@@ -5,11 +5,10 @@
 /** The worker's amounts, "CNY 4200.00", as the pages write them: "4,200.00 CNY". */
 const amountSays = (t: string) => t.replace(/^([A-Z]{3}) (-?\d+)(\.\d+)?$/, (_, c: string, whole: string, cents = '') => `${whole.replace(/\B(?=(\d{3})+$)/g, ',')}${cents} ${c}`);
 
-/** Why a debtor is held: the worker's reason in Chinese, a person's as written. */
-export function holdSays(reason?: string): string {
+/** Why a debtor is held: the worker's reason in Chinese, a person's as written, also when it repeats the worker's words. */
+export function holdSays(reason: string | undefined, byWorker: boolean): string {
   const t = (reason ?? '').trim();
-  const by = 'automatic, by the worker: ';
-  if (!t.startsWith(by)) return t;
+  if (!byWorker || !t.startsWith('automatic, by the worker: ')) return t;
   const over = /the exposure (.+?) is over the limit (.+?)(?: \(setting|;|$)/.exec(t);
   const late = /debit note (\S+) was due (\d{4}-\d{2}-\d{2}), (\d+) days ago \(more than (\d+)/.exec(t);
   const says = [
@@ -31,6 +30,8 @@ const settling = {
   cancel: '作废', cancelReason: '为什么作废', reverseFirst: '还有核销没撤回，不能作废：先逐笔撤回。',
   itemOpen: '未结', amountFor: (number: string) => `核销到 ${number} 的金额`, fill: '从最早的开始填满', clear: '全部清空', blank: '不核销的留空。',
   sum: '合计', over: '超过没核销的：', stays: '还留在账上：', sumLater: '金额写对以后算',
+  gone: (number: string, amount: string, why: string) => `${number} ${why}，原来填的 ${amount} 不再核销。`, settledMeanwhile: '已经没有未结金额',
+  alreadyReversed: (by: string) => `${by} 已经撤回了这笔核销，不用再撤。`, alreadyCancelled: (by: string) => `${by} 已经作废了，不用再作废。`,
   exceedsOpen: '超过这张的未结金额', exceedsLeft: (left: string) => `合计超过没核销的 ${left}`, chooseOne: '至少写一笔要核销的金额', tooMany: (n: number) => `一次最多核销 ${n} 张：分几次做`,
   erp: '出纳账、银行对账、付款批次和汇兑损益都在 ERP 里做，这里只记核销。',
 };
@@ -64,7 +65,7 @@ export const settlement = {
     toList: '看付款',
   },
   credit: {
-    title: '信用', note: '占用是这个债务人在没关的作业单上的收入：没开账单的预计，加上开了账单还没结的。在账的收款不减少占用，核销以后才减少。',
+    title: '信用', note: '占用是没关的作业单上还没开账单的收入，加上开了账单还没结的（关了的作业单也算）。在账的收款不减少占用，核销以后才减少。',
     chooseEntity: '信用按法人看：先选一个法人。', none: '这个法人还没有信用账户，也没有占用。',
     show: '看哪些', all: '全部', heldOnly: '已冻结的', overOnly: '超额的', noAccountOnly: '没有信用账户的',
     cols: { debtor: '债务人', state: '状态', limit: '额度', exposure: '占用', unbilled: '没开账单', billed: '已开未结', onAccount: '在账没核销', terms: '账期', hold: '冻结原因' },
@@ -76,12 +77,14 @@ export const settlement = {
     held: (code: string, why: string) => `已冻结（${code}）：${why}`,
     heldEffect: '冻结期间不能签发这个债务人的分单，放货的“信用”这一关也不通过；报价、接单、录费用不受影响。',
     after: {
-      OVER_LIMIT: '冻结以后没有再设过额度的，解冻以后后台不会再因为超额冻结它，直到下一次设额度；逾期的账单还是会让它再冻结。占用要靠核销收款或开贷项才会降下来。',
-      OVERDUE: '调高额度没有用：逾期的账单核销收款或开贷项以后，原因才消掉。不等原因消掉就解冻的，只对现在已经逾期的账单有效，以后新逾期的还会冻结。',
+      OVER_LIMIT: '冻结以后没有再设过额度的，解冻以后后台不会再因为超额冻结它，直到下一次设额度；逾期的账单还是会让它再冻结。占用要靠核销收款，或者冲回账单时选“不再收”，才会降下来。',
+      OVERDUE: '调高额度没有用：逾期的账单核销收款或开贷项以后，原因才消掉。不等原因消掉就解冻的，只管解冻时逾期天数已经超过冻结天数的账单；逾期了但还没超过的，以后超过了会再冻结。占用超过额度的，后台也会按超额冻结。',
       MANUAL: '人工冻结的，解冻不影响后台按超额和逾期自动冻结。',
     } as Record<string, string>,
     set: '设额度和账期', change: '改额度和账期', setNote: '额度按本位币写。新的账期只管以后开的账单，已开出的到期日不变。',
     resetNote: '重新设额度以后，如果占用还是超过额度，后台会再冻结它。',
+    inForceNow: '现在的', versionBy: (no: number, by: string) => `第 ${no} 版，${by} 设的`, byWorker: '后台',
+    alreadyHeld: (by: string) => `${by} 已经冻结了这个债务人，不用再冻。`, alreadyReleased: (by: string) => `${by} 已经解冻了，不用再解。`,
     limit: '额度', days: '账期天数', daysHint: '0 到 365 天', daysWrong: '账期天数写 0 到 365 的整数', basis: '从哪天起算',
     hold: '冻结', holdNote: '冻结以后不能签发这个债务人的分单，也过不了放货的信用这一关。写明原因，解冻的人要看。',
     release: '解冻', releaseNote: '写明为什么可以解冻。',

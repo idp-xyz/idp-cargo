@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
@@ -18,7 +18,7 @@ import { EntityField, EntityFilter, FilterForm, FilterSelect, FilterText, ListLa
 import { refreshFinance } from './jobs';
 import { DateField } from './payables';
 import { NoteLink, amountOf, csvAmount, enc, moneyColumn, referenceProblem, reread, useDebtors, withValue, type DebtorInvoice, type FinMoney, type FinReceipt } from './shared';
-import { AllocateDialog, AllocationsTable, CancelSettledDialog, ReverseDialog, dayProblem, settledSteps, type Allocation, type Common, type Digits, type OpenItem } from './settling';
+import { AllocateDialog, AllocationsTable, CancelSettledDialog, ReverseDialog, dayProblem, numberOf, reversedBy, settledSteps, type Allocation, type Common, type Digits, type OpenItem } from './settling';
 
 // 收款 (验收标准_阶段11_界面.md 二十四 5): what debtors paid, from a bank line or an ERP voucher; one receipt with the debit
 // notes it settles, what is still on account, an allocation taken back, the whole cancelled.
@@ -119,7 +119,7 @@ export function RecordReceiptDialog({ entity, debtor, currency = 'CNY', onClose 
   const [x, setX] = useState<ReceiptForm>({ entity, debtor, currency, amount: '', charges: '', on: today(), source: 'BANK', ref: '' });
   const set = (patch: Partial<ReceiptForm>) => setX((was) => ({ ...was, ...patch }));
   return (
-    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={r.record} description={r.recordNote} path="/v1/fin/receipts" body={() => receiptBody(id, x, digits)}
+    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={r.record} description={r.recordNote} path="/v1/fin/receipts" subject={`${entity}/${debtor}`} body={() => receiptBody(id, x, digits)}
       onDone={(a: Answer<unknown>, sent) => { refreshFinance(qc); onClose(); void navigate({ to: '/receipts/$id', params: { id: (a.data as FinReceipt).subject_id || String(sent.receipt_id) } }); }}>
       <EntityField value={x.entity} onChange={(v) => set({ entity: v })} />
       <SelectField label={r.cols.debtor} hint={r.debtorHint} value={x.debtor} onChange={(v) => set({ debtor: v })} empty="" options={withValue(debtors, x.debtor)} />
@@ -149,14 +149,6 @@ export function openNotes(notes: readonly DebtorInvoice[], currency: string | un
     .sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number));
 }
 
-/** The numbers of the notes a receipt settles, by their ids: an allocation names the note's id only. */
-function useNoteNumbers(ids: readonly string[]): (id?: string) => string {
-  const each = [...new Set(ids)];
-  const read = useQueries({ queries: each.map((id) => ({ queryKey: ['fin-note', id], staleTime: 300_000, queryFn: ({ signal }: { signal: AbortSignal }) => getJSON<DebtorInvoice>(`/v1/fin/debtor-invoices/${enc(id)}`, signal) })) });
-  const by = new Map(each.map((id, k) => [id, read[k]?.data?.data.number]));
-  return (id) => by.get(id ?? '') || (id ?? '');
-}
-
 export function ReceiptPage() {
   const { id = '' } = useParams({ strict: false }) as { id?: string };
   const enums = useEnums();
@@ -166,7 +158,6 @@ export function ReceiptPage() {
   const [dialog, setDialog] = useState<null | 'allocate' | 'cancel' | Allocation>(null);
   const [notice, setNotice] = useState<keyof typeof r.done | null>(null);
   const x = q.data?.data;
-  const numberOf = useNoteNumbers((x?.allocations ?? []).map((a) => a.invoice_id ?? ''));
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (!x || !q.data) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>;
   const may = settledSteps(x);
@@ -195,7 +186,7 @@ export function ReceiptPage() {
         ]} />
       </Section>
       <Section title={s.allocations}>
-        <AllocationsTable x={x} numberOf={numberOf} itemLabel={r.noteName} item={(a) => <NoteLink id={a.invoice_id} number={numberOf(a.invoice_id)} />} reverse={may.reverse && allowed('fin:ReverseDebtorReceiptAllocation') ? open : undefined} />
+        <AllocationsTable x={x} itemLabel={r.noteName} item={(a) => <NoteLink id={a.invoice_id} number={numberOf(a)} />} reverse={may.reverse && allowed('fin:ReverseDebtorReceiptAllocation') ? open : undefined} />
       </Section>
     </>
   );
@@ -209,8 +200,8 @@ export function ReceiptPage() {
         </>}
         tabs={[{ id: 'overview', label: zhCN.docs.tabs.overview, content }]} />
       {dialog === 'allocate' && <AllocateReceipt x={x} common={common('allocations', 'allocate')} />}
-      {dialog === 'cancel' && <CancelSettledDialog common={common('cancel', 'cancel')} title={f.titled(s.cancel, id)} description={r.cancelNote} />}
-      {dialog && typeof dialog === 'object' && <ReverseDialog common={common(`allocations/${dialog.allocation_no}/reverse`, 'reverse')} no={dialog.allocation_no ?? 0} number={numberOf(dialog.invoice_id)} amount={dialog.amount} note={r.reverseNote} />}
+      {dialog === 'cancel' && <CancelSettledDialog common={common('cancel', 'cancel')} title={f.titled(s.cancel, id)} description={r.cancelNote} already={x.state === 'CANCELLED' ? s.alreadyCancelled(x.cancelled_by ?? '') : undefined} />}
+      {dialog && typeof dialog === 'object' && <ReverseDialog common={common(`allocations/${dialog.allocation_no}/reverse`, 'reverse')} no={dialog.allocation_no ?? 0} number={numberOf(dialog)} amount={dialog.amount} note={r.reverseNote} already={reversedBy(x, dialog)} />}
     </>
   );
 }

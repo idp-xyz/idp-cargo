@@ -64,3 +64,31 @@ func (s ReceivableLists) Payments(ctx context.Context, f api.ListCreditorPayment
 		return p, err
 	})
 }
+
+// NoteNumbers answers the numbers of a tenant's debtor invoices by their ids (V2.193): an allocation keeps the id only.
+func (s ReceivableLists) NoteNumbers(ctx context.Context, tenant string, ids []string) (map[string]string, error) {
+	return s.numbers(ctx, `SELECT invoice_id, number FROM cargo_fin.debtor_invoice WHERE tenant_id=$1 AND invoice_id=ANY($2)`, tenant, ids)
+}
+
+// SupplierInvoiceNumbers answers the suppliers' numbers of a tenant's creditor invoices by their ids (V2.193).
+func (s ReceivableLists) SupplierInvoiceNumbers(ctx context.Context, tenant string, ids []string) (map[string]string, error) {
+	return s.numbers(ctx, `SELECT invoice_id, supplier_invoice_no FROM cargo_fin.creditor_invoice WHERE tenant_id=$1 AND invoice_id=ANY($2)`, tenant, ids)
+}
+
+func (s ReceivableLists) numbers(ctx context.Context, sql, tenant string, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, sql, tenant, ids)
+	if err != nil {
+		return nil, err
+	}
+	var id, number string
+	_, err = pgx.ForEachRow(rows, []any{&id, &number}, func() error { out[id] = number; return nil })
+	return out, err
+}

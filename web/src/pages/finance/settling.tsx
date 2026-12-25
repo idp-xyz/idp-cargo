@@ -85,10 +85,19 @@ export interface Settled {
   allocations?: Allocation[];
 }
 export interface Allocation {
-  allocation_no?: number; invoice_id?: string; amount?: FinMoney; date?: string; allocated_by?: string; allocated_at?: string; reversed_by?: string; reverse_reason?: string; reversed_on?: string; reversed_at?: string;
+  allocation_no?: number; invoice_id?: string; invoice_number?: string; supplier_invoice_no?: string; amount?: FinMoney; date?: string; allocated_by?: string; allocated_at?: string; reversed_by?: string; reverse_reason?: string; reversed_on?: string; reversed_at?: string;
 }
 
+/** What an allocation settles, by the number people know: the note's, or the supplier's of the invoice. */
+export const numberOf = (a: Allocation): string => a.invoice_number || a.supplier_invoice_no || (a.invoice_id ?? '');
+
 export const inForce = (a: Allocation): boolean => !isSet(a.reversed_at);
+
+/** What to say of an allocation a dialog was opened for once somebody else took it back. */
+export function reversedBy(x: Settled, a: Allocation): string | undefined {
+  const now = (x.allocations ?? []).find((y) => y.allocation_no === a.allocation_no);
+  return now && !inForce(now) ? s.alreadyReversed(now.reversed_by ?? '') : undefined;
+}
 
 /** What may be done with a receipt or a payment by its state: FIN's rules, which decide. */
 export function settledSteps(x: Settled): { allocate: boolean; reverse: boolean; cancel: boolean; reverseFirst: boolean } {
@@ -100,10 +109,10 @@ export function settledSteps(x: Settled): { allocate: boolean; reverse: boolean;
 export type Common = { open: boolean; onOpenChange: (v: boolean) => void; path: string; revision: string | null; onReload: () => Promise<string | null>; onDone: () => void };
 
 /** The allocations of a receipt or a payment, those taken back with who and why. */
-export function AllocationsTable({ x, item, numberOf, itemLabel, reverse }: { x: Settled; item: (a: Allocation) => ReactNode; numberOf: (id?: string) => string; itemLabel: string; reverse?: (a: Allocation) => void }) {
+export function AllocationsTable({ x, item, itemLabel, reverse }: { x: Settled; item: (a: Allocation) => ReactNode; itemLabel: string; reverse?: (a: Allocation) => void }) {
   const columns: Column<Allocation>[] = [
     { id: 'no', header: s.cols.no, accessorFn: (a) => a.allocation_no ?? 0, sortFn: 'basic' },
-    { id: 'item', header: itemLabel, accessorFn: (a) => numberOf(a.invoice_id), cell: (c) => item(c.row.original) },
+    { id: 'item', header: itemLabel, accessorFn: (a) => numberOf(a), cell: (c) => item(c.row.original) },
     moneyColumn('amount', s.cols.amount, (a) => a.amount),
     { id: 'date', header: s.cols.date, accessorFn: (a) => a.date ?? '' },
     { id: 'by', header: s.cols.by, accessorFn: (a) => a.allocated_by ?? '', cell: (c) => <>{c.row.original.allocated_by} · <DateTime at={c.row.original.allocated_at} /></> },
@@ -111,7 +120,7 @@ export function AllocationsTable({ x, item, numberOf, itemLabel, reverse }: { x:
     { id: 'undone', header: s.cols.reversed, enableSorting: false, accessorFn: (a) => a.reverse_reason ?? '', cell: (c) => {
       const a = c.row.original;
       if (!inForce(a)) return <>{s.undoneWhy(a.reversed_by ?? '', a.reverse_reason ?? '')} · <DateTime at={a.reversed_at} /></>;
-      return reverse ? <Button variant="outline" className="text-[13px]" aria-label={s.reverseOf(a.allocation_no ?? 0, numberOf(a.invoice_id))} onClick={() => reverse(a)}>{s.reverse}</Button> : null;
+      return reverse ? <Button variant="outline" className="text-[13px]" aria-label={s.reverseOf(a.allocation_no ?? 0, numberOf(a))} onClick={() => reverse(a)}>{s.reverse}</Button> : null;
     } },
   ];
   return (x.allocations ?? []).length === 0 ? <p className="text-idpxyz-textMuted">{s.none}</p>
@@ -128,17 +137,26 @@ export function AllocateDialog({ common, title, description, left, items, others
   const currency = left?.currency ?? '';
   const d = digits(currency);
   const [own, setOwn] = useState<Readonly<Record<string, string>> | null>(null); // as typed; none: filled from the oldest
+  const [numbers, setNumbers] = useState<Readonly<Record<string, string>>>({}); // of what was typed for, to name it when it is gone
   const filled = d === undefined ? {} : Object.fromEntries(Object.entries(fillOldest(items, left?.minor ?? 0)).map(([k, v]) => [k, majorText(v, d)]));
   const typed: Readonly<Record<string, string>> = own ?? filled;
   const sum = typedSum(items, typed, currency, digits);
   const rest = sum === null ? null : (left?.minor ?? 0) - sum;
   const payable = items.filter((x) => !x.why);
   const blocked = items.filter((x) => x.why);
+  // what was typed for one that somebody else settled, or that may not be paid any more, is not dropped without a word
+  const gone = Object.entries(own ?? {}).filter(([id, v]) => v.trim() && !payable.some((x) => x.id === id))
+    .map(([id, v]) => s.gone(numbers[id] ?? id, v.trim(), items.find((x) => x.id === id)?.why ?? s.settledMeanwhile));
+  const type = (id: string, v: string) => {
+    setNumbers({ ...numbers, ...Object.fromEntries(items.map((x) => [x.id, x.number])) });
+    setOwn({ ...typed, [id]: v });
+  };
   return (
     <CommandDialog {...common} title={title} description={description} body={() => (reading ? zhCN.states.loading : error ? texts.notRead : allocationBody(items, typed, left, digits))}>
       <p>{s.left}{zhCN.colon}<strong><MinorMoney m={left} /></strong></p>
       {reading ? <LoadingState title={zhCN.states.loading} /> : error ? <ProblemView error={error} onRetry={retry} /> : (
         <>
+          {gone.length > 0 && <div role="status" className="text-amber-900">{gone.map((g) => <p key={g}>{g}</p>)}</div>}
           {payable.length === 0 ? <p role="status">{texts.none(currency)}</p> : (
             <>
               <div className="flex flex-wrap items-center gap-2">
@@ -149,7 +167,7 @@ export function AllocateDialog({ common, title, description, left, items, others
               {payable.map((x) => (
                 <div key={x.id} role="group" aria-label={x.number} className="border border-idpxyz-border rounded px-3 py-2 flex flex-col gap-2">
                   <span className="flex flex-wrap gap-x-3 text-[14px]"><strong>{x.number}</strong><span>{x.when}</span><span>{s.itemOpen} <MinorMoney m={x.open} /></span></span>
-                  <TextField label={s.amountFor(x.number)} value={typed[x.id] ?? ''} onChange={(v) => setOwn({ ...typed, [x.id]: v })} maxLength={24} />
+                  <TextField label={s.amountFor(x.number)} value={typed[x.id] ?? ''} onChange={(v) => type(x.id, v)} maxLength={24} />
                 </div>
               ))}
               <p role="status" className={rest !== null && rest < 0 ? 'text-red-800' : ''}>
@@ -166,23 +184,30 @@ export function AllocateDialog({ common, title, description, left, items, others
   );
 }
 
-/** One allocation taken back, with a reason. */
-export function ReverseDialog({ common, no, number, amount, note }: { common: Common; no: number; number: string; amount?: FinMoney; note: string }) {
+/** Said in a dialog, and instead of sending, once somebody else did the same meanwhile. */
+export function Already({ text }: { text?: string }) {
+  return text ? <p role="status" className="text-amber-900">{text}</p> : null;
+}
+
+/** One allocation taken back, with a reason. already: somebody else took it back meanwhile. */
+export function ReverseDialog({ common, no, number, amount, note, already }: { common: Common; no: number; number: string; amount?: FinMoney; note: string; already?: string }) {
   const [reason, setReason] = useState('');
   return (
-    <CommandDialog {...common} title={s.reverseOf(no, number)} description={note} body={() => reasonProblem(reason) ?? { reason: reason.trim(), date: today() }}>
+    <CommandDialog {...common} title={s.reverseOf(no, number)} description={note} body={() => already ?? reasonProblem(reason) ?? { reason: reason.trim(), date: today() }}>
+      <Already text={already} />
       <p>{s.cols.amount}{zhCN.colon}<MinorMoney m={amount} /></p>
       <ReasonField value={reason} onChange={setReason} maxLength={500} />
     </CommandDialog>
   );
 }
 
-/** The whole cancelled: entered in error, or returned by the bank. */
-export function CancelSettledDialog({ common, title, description }: { common: Common; title: string; description: string }) {
+/** The whole cancelled: entered in error, or returned by the bank. already: somebody else cancelled it meanwhile. */
+export function CancelSettledDialog({ common, title, description, already }: { common: Common; title: string; description: string; already?: string }) {
   const enums = useEnums();
   const [reason, setReason] = useState('');
   return (
-    <CommandDialog {...common} title={title} description={description} body={() => (reason ? { reason, date: today() } : zhCN.command.required(s.cancelReason))}>
+    <CommandDialog {...common} title={title} description={description} body={() => already ?? (reason ? { reason, date: today() } : zhCN.command.required(s.cancelReason))}>
+      <Already text={already} />
       <SelectField label={s.cancelReason} value={reason} onChange={setReason} empty="" options={enums.options('fin.settlement.cancel')} />
     </CommandDialog>
   );

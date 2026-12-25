@@ -9324,6 +9324,9 @@
           },
           "reversed_on": {
             "type": "string"
+          },
+          "supplier_invoice_no": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -9755,6 +9758,9 @@
             "type": "string"
           },
           "invoice_id": {
+            "type": "string"
+          },
+          "invoice_number": {
             "type": "string"
           },
           "reverse_reason": {

@@ -11,6 +11,7 @@ import { forgetUnresolved } from '../components/CommandDialog';
 import { allocationBody, dayProblem, fillOldest, maxAllocations, settledSteps, typedSum, type OpenItem } from '../pages/finance/settling';
 import { ReceiptPage, openNotes, receiptBody, receiptsCSVCells, receiptsCSVHeader, receiptsParams, type ReceiptForm } from '../pages/finance/receipts';
 import { PaymentPage, PaymentsPage, openInvoices, paymentBody, paymentsCSVCells, paymentsCSVHeader, paymentsParams, type PaymentForm } from '../pages/finance/payments';
+import { JobCommands } from '../pages/finance/job-commands';
 import { CreditAccountPage, CreditPage, creditCSVCells, creditCSVHeader, creditRows, creditSteps, termsBody } from '../pages/finance/credit';
 
 // 验收标准_阶段11_界面.md 二十四: the lists' parameters and exports, what a receipt or a payment settles and its bounds,
@@ -146,12 +147,13 @@ describe('the credit (3, 4)', () => {
     const late = put(written('debit note %s was due'), ['DN-1', '2026-11-01', '45', '30', 'fin.F11', 'DAYS_30']);
     const over = put(written('automatic, by the worker: the exposure'), ['CNY 1234567.80', 'JPY 100', 'fin.F10', 'HOLD']);
     const tail = "; a person's release of this hold stands until the limit is set again";
-    expect(holdSays(over + tail)).toBe('后台自动冻结：占用 1,234,567.80 CNY 超过额度 100 JPY');
-    expect(holdSays(`${over}; and ${late}${tail}`)).toBe('后台自动冻结：占用 1,234,567.80 CNY 超过额度 100 JPY；账单 DN-1 在 2026-11-01 到期，已经过了 45 天（超过 30 天就冻结）');
+    expect(holdSays(over + tail, true)).toBe('后台自动冻结：占用 1,234,567.80 CNY 超过额度 100 JPY');
+    expect(holdSays(`${over}; and ${late}${tail}`, true)).toBe('后台自动冻结：占用 1,234,567.80 CNY 超过额度 100 JPY；账单 DN-1 在 2026-11-01 到期，已经过了 45 天（超过 30 天就冻结）');
     expect(go).toContain('"automatic, by the worker: "+lateText+"; ');
-    expect(holdSays(`automatic, by the worker: ${late}; allocating a receipt`)).toBe('后台自动冻结：账单 DN-1 在 2026-11-01 到期，已经过了 45 天（超过 30 天就冻结）');
-    expect(holdSays('客户换了老板')).toBe('客户换了老板');
-    expect(holdSays(undefined)).toBe('');
+    expect(holdSays(`automatic, by the worker: ${late}; allocating a receipt`, true)).toBe('后台自动冻结：账单 DN-1 在 2026-11-01 到期，已经过了 45 天（超过 30 天就冻结）');
+    expect([holdSays('客户换了老板', false), holdSays(undefined, true)]).toEqual(['客户换了老板', '']);
+    // a person's words stay theirs, also when they repeat the worker's (the review, L3)
+    expect(holdSays(`${over}${tail}, 但客户说马上付`, false)).toBe(`${over}${tail}, 但客户说马上付`);
   });
 });
 
@@ -162,22 +164,26 @@ describe('the pages', () => {
   let asked: string[];
   let sent: { url: string; body: Record<string, unknown>; ifMatch: string | null }[];
   let refused: string;
+  let etag: string;
+  let slow: number; // ms before an answer: a page shows what a read under way does to it
   beforeEach(() => {
     permissions = ['fin:*'];
     answers = { '/v1/reference/currencies': { items: [{ code: 'CNY', minor_digits: 2 }] } };
     asked = [];
     sent = [];
     refused = '';
+    etag = '"3"';
+    slow = 0;
     params = { id: 'X' };
     search = {};
     went.mockClear();
     forgetUnresolved();
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       const path = url.split('?')[0]!;
-      const answer = (status: number, body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': status < 400 ? 'application/json' : 'application/problem+json', ETag: '"3"' } }));
+      const answer = (status: number, body: unknown) => new Promise<Response>((done) => setTimeout(done, slow)).then(() => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': status < 400 ? 'application/json' : 'application/problem+json', ETag: etag } }));
       if (init?.method === 'POST') {
         sent.push({ url: path, body: JSON.parse(String(init.body)) as Record<string, unknown>, ifMatch: new Headers(init.headers).get('If-Match') });
-        return refused ? answer(422, { status: 422, code: refused }) : answer(200, { subject_id: 'X' });
+        return refused === 'VERSION_CONFLICT' ? answer(409, { status: 409, code: refused }) : refused ? answer(422, { status: 422, code: refused }) : answer(200, { subject_id: 'X' });
       }
       asked.push(path);
       if (path.endsWith('/v1/me')) return answer(200, { actor_id: 'me', permissions, named_actions: [] });
@@ -221,8 +227,7 @@ describe('the pages', () => {
   });
 
   it('a receipt with an allocation in force says to take it back before it is cancelled', async () => {
-    answers['/receipts/X'] = { receipt_id: 'X', legal_entity_id: 'LE', debtor_party_id: 'P', state: 'RECORDED', amount: money('CNY', 1000), unallocated: money('CNY', 0), allocations: [{ allocation_no: 1, invoice_id: 'a', amount: money('CNY', 1000), reversed_at: '0001-01-01T00:00:00Z' }] };
-    answers['/debtor-invoices/a'] = { invoice_id: 'a', number: 'DN-a' };
+    answers['/receipts/X'] = { receipt_id: 'X', legal_entity_id: 'LE', debtor_party_id: 'P', state: 'RECORDED', amount: money('CNY', 1000), unallocated: money('CNY', 0), allocations: [{ allocation_no: 1, invoice_id: 'a', invoice_number: 'DN-a', amount: money('CNY', 1000), reversed_at: '0001-01-01T00:00:00Z' }] };
     show(<ReceiptPage />);
     await screen.findByText(s.reverseFirst);
     expect([s.cancel, s.receipts.allocate].map((label) => screen.queryByRole('button', { name: label }))).toEqual([null, null]);
@@ -233,6 +238,60 @@ describe('the pages', () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ body: { reason: '核销错了账单', date: today() } });
     expect(sent[0]!.url).toContain('/receipts/X/allocations/1/reverse');
+    expect(asked.filter((p) => p.includes('debtor-invoices'))).toEqual([]); // the receipt names its notes (the review, L6)
+  });
+
+  it('an amount typed for a note somebody else settled is said not to count', async () => {
+    answers['/receipts/X'] = { receipt_id: 'X', legal_entity_id: 'LE', debtor_party_id: 'P', state: 'RECORDED', amount: money('CNY', 1200), unallocated: money('CNY', 1200), allocations: [] };
+    const note = (id: string, minor: number) => ({ invoice_id: id, number: `DN-${id}`, currency: 'CNY', due_date: '2026-12-01', open: money('CNY', minor) });
+    answers['/debtors/P/open-items'] = { items: [note('a', 1000), note('b', 700)] };
+    show(<ReceiptPage />);
+    fireEvent.click(await screen.findByRole('button', { name: s.receipts.allocate }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(await amount(dialog, 'DN-b'), { target: { value: '1.5' } });
+    refused = 'VERSION_CONFLICT';
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    answers['/debtors/P/open-items'] = { items: [note('a', 1000)] };
+    fireEvent.click(await dialog.findByRole('button', { name: zhCN.command.reload }));
+    await dialog.findByText(s.gone('DN-b', '1.5', s.settledMeanwhile));
+    fireEvent.click(dialog.getByRole('button', { name: s.fill }));
+    await waitFor(() => expect(dialog.queryByText(s.gone('DN-b', '1.5', s.settledMeanwhile))).toBeNull());
+  });
+
+  it('a step somebody else took meanwhile is said, with who, and not sent', async () => {
+    const live = { allocation_no: 1, invoice_id: 'a', invoice_number: 'DN-a', amount: money('CNY', 1000), reversed_at: '0001-01-01T00:00:00Z' };
+    const receipt = { receipt_id: 'X', legal_entity_id: 'LE', debtor_party_id: 'P', state: 'RECORDED', amount: money('CNY', 1000), unallocated: money('CNY', 0), allocations: [live] };
+    answers['/receipts/X'] = receipt;
+    show(<ReceiptPage />);
+    fireEvent.click(await screen.findByRole('button', { name: s.reverseOf(1, 'DN-a') }));
+    const dialog = within(await screen.findByRole('dialog'));
+    fireEvent.change(dialog.getByLabelText(new RegExp(zhCN.reason.label)), { target: { value: '核销错了账单' } });
+    refused = 'VERSION_CONFLICT';
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    const reload = await dialog.findByRole('button', { name: zhCN.command.reload });
+    answers['/receipts/X'] = { ...receipt, allocations: [{ ...live, reversed_by: 'wang', reverse_reason: 'x', reversed_at: '2026-12-25T00:00:00Z' }] };
+    etag = '"4"';
+    refused = '';
+    fireEvent.click(reload);
+    await dialog.findByText(s.alreadyReversed('wang'));
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    await waitFor(() => expect(dialog.getAllByText(s.alreadyReversed('wang'))).toHaveLength(2)); // said, and why it was not sent
+    expect(sent).toHaveLength(1);
+  });
+
+  it('a receipt somebody else cancelled meanwhile says so and is not sent again', async () => {
+    answers['/reference/enumerations'] = { items: [] };
+    const receipt = { receipt_id: 'X', legal_entity_id: 'LE', debtor_party_id: 'P', state: 'RECORDED', amount: money('CNY', 1000), unallocated: money('CNY', 1000), allocations: [] };
+    answers['/receipts/X'] = receipt;
+    show(<ReceiptPage />);
+    fireEvent.click(await screen.findByRole('button', { name: s.cancel }));
+    const dialog = within(await screen.findByRole('dialog'));
+    answers['/receipts/X'] = { ...receipt, state: 'CANCELLED', cancelled_by: 'wang', unallocated: money('CNY', 0) };
+    await client.refetchQueries({ queryKey: ['fin-receipt', 'X'] }); // as when the window is looked at again
+    await dialog.findByText(s.alreadyCancelled('wang'));
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    await waitFor(() => expect(dialog.getAllByText(s.alreadyCancelled('wang'))).toHaveLength(2));
+    expect(sent).toEqual([]);
   });
 
   it('a payment offers only what may be paid, and says why of the rest', async () => {
@@ -278,7 +337,7 @@ describe('the pages', () => {
   it('a debtor held by the worker says why in Chinese, and what a release means to it', async () => {
     search = { entity: 'LE' };
     answers['/debtors/X/credit'] = { debtor_party_id: 'X', status: 'ON_HOLD', over_limit: true, exposure: money('CNY', 12000), terms: [{ version: 1, limit: money('CNY', 10000), payment_days: 30, payment_basis: 'INVOICE_DATE' }],
-      holds: [{ hold_no: 1, code: 'OVER_LIMIT', reason: 'automatic, by the worker: the exposure CNY 120.00 is over the limit CNY 100.00 (setting fin.F10 HOLD); a person', placed_by: 'worker', placed_at: '2026-12-25T00:00:00Z', released_at: '0001-01-01T00:00:00Z' }] };
+      holds: [{ hold_no: 1, code: 'OVER_LIMIT', reason: 'automatic, by the worker: the exposure CNY 120.00 is over the limit CNY 100.00 (setting fin.F10 HOLD); a person', placed_by: 'cargo-worker', placed_at: '2026-12-25T00:00:00Z', released_at: '0001-01-01T00:00:00Z' }] };
     show(<CreditAccountPage />);
     await screen.findByText(s.credit.heldEffect);
     expect(document.body.textContent).toContain('占用 120.00 CNY 超过额度 100.00 CNY');
@@ -291,6 +350,115 @@ describe('the pages', () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ ifMatch: '"3"', body: { reason: '客户答应明天付款' } });
     expect(sent[0]!.url).toContain('/debtors/X/credit-holds/release');
+  });
+
+  // V2.193's review, M1: the debit note's dialog and this page read the account under one key, in either order
+  const job = { job_id: 'J', legal_entity_id: 'LE', functional_currency: 'CNY', state: 'OPEN', lines: [{ line_no: 1, charge_code: 'AIR', sell: [{ version: 1, party_id: 'X', status: 'ESTIMATED', amount: money('CNY', 100) }] }] };
+  const noteDialog = () => <JobCommands job={job as never} revision={'"1"'} dialog="debit" close={() => {}} reload={() => Promise.resolve(null)} done={() => {}} />;
+  const account = (version: number, days: number, x: object = {}) => ({ debtor_party_id: 'X', status: 'OK', exposure: money('CNY', 0), holds: [],
+    terms: Array.from({ length: version }, (_, k) => ({ version: k + 1, limit: money('CNY', 100_000 * (k + 1)), payment_days: days, payment_basis: 'INVOICE_DATE', set_by: `p${k + 1}` })), ...x });
+  it('the credit and the debit note’s terms share what was read, whichever is opened first', async () => {
+    search = { entity: 'LE' };
+    client.setDefaultOptions({ queries: { retry: false, staleTime: 60_000 } }); // what the other page read is shown, not read again
+    answers['/debtors/X/credit'] = account(1, 45);
+    const page = show(<CreditAccountPage />);
+    await screen.findByText(s.credit.noHolds);
+    page.unmount();
+    const note = show(noteDialog());
+    await within(await screen.findByRole('dialog')).findByText(/45 天/);
+    note.unmount();
+    client.clear();
+    const first = show(noteDialog());
+    await within(await screen.findByRole('dialog')).findByText(/45 天/);
+    first.unmount();
+    show(<CreditAccountPage />);
+    await screen.findByText(s.credit.noHolds);
+    expect(screen.getAllByText(/45 天/).length).toBeGreaterThan(0);
+  });
+  it('without an account both say so, and what is typed for the first terms outlives a re-read', async () => {
+    search = { entity: 'LE' };
+    answers['/debtors/X/credit'] = null;
+    answers['/legal-entities/LE/policy'] = { functional_currency: 'CNY' };
+    const note = show(noteDialog());
+    await within(await screen.findByRole('dialog')).findByText(zhCN.finance.notes.noTerms);
+    note.unmount();
+    client.clear(); // and the page on its own
+    show(<CreditAccountPage />);
+    fireEvent.click(await screen.findByRole('button', { name: s.credit.set }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const limit = () => dialog.getByLabelText(new RegExp(`^${s.credit.limit}`)) as HTMLInputElement;
+    fireEvent.change(limit(), { target: { value: '5000' } });
+    fireEvent.change(dialog.getByLabelText(new RegExp(`^${s.credit.days}`)), { target: { value: '30' } });
+    slow = 20;
+    await client.refetchQueries({ queryKey: ['fin-credit', 'LE', 'X'] }); // the window looked at again: still no account
+    slow = 0;
+    expect(limit().isConnected).toBe(true); // the same form, not another one opened empty
+    expect(limit().value).toBe('5000');
+    refused = 'VERSION_CONFLICT';
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    const reload = await dialog.findByRole('button', { name: zhCN.command.reload });
+    // somebody else opened it meanwhile, with other terms
+    answers['/debtors/X/credit'] = account(1, 60);
+    etag = '"1"';
+    refused = '';
+    fireEvent.click(reload);
+    await dialog.findByText(zhCN.command.reloaded);
+    expect(limit().value).toBe('5000');
+    expect(dialog.getByText(/p1 设的/).textContent).toContain('60 天');
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ ifMatch: '"1"', body: { limit: money('CNY', 500_000), payment_days: 30 } });
+  });
+  it('terms changed by somebody else are shown, and what was not typed follows them (the review, M2)', async () => {
+    search = { entity: 'LE' };
+    answers['/debtors/X/credit'] = account(1, 30);
+    show(<CreditAccountPage />);
+    fireEvent.click(await screen.findByRole('button', { name: s.credit.change }));
+    const dialog = within(await screen.findByRole('dialog'));
+    const field = (label: string) => dialog.getByLabelText(new RegExp(`^${label}`)) as HTMLInputElement;
+    await waitFor(() => expect(field(s.credit.limit).value).toBe('1000.00'));
+    fireEvent.change(field(s.credit.limit), { target: { value: '3000' } });
+    refused = 'VERSION_CONFLICT';
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    const reload = await dialog.findByRole('button', { name: zhCN.command.reload });
+    answers['/debtors/X/credit'] = account(2, 7);
+    etag = '"4"';
+    refused = '';
+    fireEvent.click(reload);
+    await dialog.findByText(zhCN.command.reloaded);
+    expect([field(s.credit.limit).value, field(s.credit.days).value]).toEqual(['3000', '7']);
+    expect(dialog.getByText(/第 2 版，p2 设的/).textContent).toContain('2,000.00');
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.submit }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ ifMatch: '"4"', body: { limit: money('CNY', 300_000), payment_days: 7 } });
+  });
+  it('a hold or a release somebody else did meanwhile is said, with who, and not sent (the review, L5)', async () => {
+    search = { entity: 'LE' };
+    const hold = { hold_no: 1, code: 'MANUAL', reason: '欠款太久', placed_by: 'wang', placed_at: '2026-12-24T00:00:00Z' };
+    const open = async (label: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: label }));
+      const dialog = within(await screen.findByRole('dialog'));
+      fireEvent.change(dialog.getByLabelText(new RegExp(zhCN.reason.label)), { target: { value: '客户答应明天付款' } });
+      return dialog;
+    };
+    const refuses = async (dialog: ReturnType<typeof within>, says: string, button: string) => {
+      await client.refetchQueries({ queryKey: ['fin-credit', 'LE', 'X'] });
+      await dialog.findByText(says);
+      fireEvent.click(dialog.getByRole('button', { name: button }));
+      await waitFor(() => expect(dialog.getAllByText(says)).toHaveLength(2));
+      expect(sent).toEqual([]);
+    };
+    answers['/debtors/X/credit'] = account(1, 30, { status: 'ON_HOLD', holds: [hold] });
+    const page = show(<CreditAccountPage />);
+    const release = await open(s.credit.release);
+    answers['/debtors/X/credit'] = account(1, 30, { holds: [{ ...hold, released_by: 'li', released_at: '2026-12-25T00:00:00Z', release_reason: 'x' }] });
+    await refuses(release, s.credit.alreadyReleased('li'), s.credit.release);
+    expect(release.getByText(new RegExp('欠款太久'))).toBeTruthy(); // what it was opened for still shows
+    page.unmount();
+    show(<CreditAccountPage />);
+    const place = await open(s.credit.hold);
+    answers['/debtors/X/credit'] = account(1, 30, { status: 'ON_HOLD', holds: [{ ...hold, placed_by: 'cargo-worker' }] });
+    await refuses(place, s.credit.alreadyHeld(s.credit.byWorker), s.credit.hold);
   });
 
   it('the credit asks for a legal entity first, and a reader sees no button', async () => {
