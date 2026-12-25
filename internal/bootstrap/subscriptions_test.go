@@ -31,7 +31,15 @@ type subscribed struct {
 	refresh   error       // what SEA's refresh answers
 	last      time.Time   // the movements' last change
 	at        []time.Time // the times of SEA's refreshes
+	behind    string      // the container a new seal of PHY's is behind on, until a refresh not before its last change
 	got       []string
+}
+
+func (s *subscribed) GetPendingItems(context.Context, seaapi.GetPendingItems) ([]seaapi.PendingItem, error) {
+	if s.behind == "" {
+		return []seaapi.PendingItem{{Kind: seaapi.PendingNoVGM, SubjectID: "CSQU3054383"}}, nil
+	}
+	return []seaapi.PendingItem{{Kind: seaapi.PendingSealNotOnContainer, Scope: seaapi.PendingScopeContainer, SubjectID: s.behind}}, nil
 }
 
 func (s *subscribed) GetLoadIntent(context.Context, fulapi.GetShipmentPlanSnapshot) (fulapi.LoadIntent, error) {
@@ -174,6 +182,46 @@ func TestAFollowersRefreshIsDatedAsTheChangeItFollows(t *testing.T) {
 		err := subscribeHouseFacts(s, s, s, func() time.Time { return clock }).handle(context.Background(), e)
 		if (err != nil) != c.fails || !slices.Equal(s.at, c.want) {
 			t.Errorf("%s: %v, sent at %v, want %v", name, err, s.at, c.want)
+		}
+	}
+}
+
+// V2.191 (验收标准_阶段11_界面.md 二十二 5; V2.190's recheck, N3): PHY sealed a container again after its VGM's date, or
+// the VGM came after the reseal: SEA takes the seal only at a time not before the container's last change, so the house
+// is refreshed once more at that time. No other refresh is dated so.
+func TestAFollowerTakesASealBehindTheContainersLastChange(t *testing.T) {
+	clock, changed := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC), time.Date(2026, 12, 24, 7, 0, 0, 0, time.UTC)
+	vgm := changed.Add(time.Hour)
+	const box, other = "CSQU3054383", "MSCU6639870"
+	stuffed := func(number string, last time.Time) seaapi.ContainerVisit {
+		return seaapi.ContainerVisit{ContainerNumber: number, ExecutionID: "X-" + number, LastChangeAt: last}
+	}
+	for name, c := range map[string]struct {
+		behind     string
+		containers []seaapi.ContainerVisit
+		refresh    error
+		want       []time.Time
+		fails      bool
+	}{
+		"a seal behind the VGM":                    {behind: box, containers: []seaapi.ContainerVisit{stuffed(box, vgm)}, want: []time.Time{changed, vgm}},
+		"left behind before, nothing else changed": {behind: box, containers: []seaapi.ContainerVisit{stuffed(box, vgm)}, refresh: seaapi.ErrNothingToRefresh, want: []time.Time{changed, vgm}},
+		"no seal behind":                           {containers: []seaapi.ContainerVisit{stuffed(box, vgm)}, want: []time.Time{changed}},
+		"behind for its form, not the time":        {behind: box, containers: []seaapi.ContainerVisit{stuffed(box, changed.Add(-time.Hour))}, want: []time.Time{changed}},
+		"another container changed later":          {behind: box, containers: []seaapi.ContainerVisit{stuffed(box, changed), stuffed(other, vgm)}, want: []time.Time{changed}},
+		"no container stuffed":                     {behind: box, containers: []seaapi.ContainerVisit{{ContainerNumber: box, LastChangeAt: vgm}}, want: []time.Time{changed}},
+		"the refresh refused":                      {behind: box, containers: []seaapi.ContainerVisit{stuffed(box, vgm)}, refresh: seaapi.ErrRejected, want: []time.Time{changed}, fails: true},
+	} {
+		s := &subscribed{intent: fulapi.LoadIntent{ShipmentID: "SH-1", ConsolidationID: "C-1", PlanVersion: 3, TransportMode: "SEA", Status: fulapi.StatusPlanned},
+			movements: []seaapi.OceanMovement{{MovementID: "OM-1", ConsolidationID: "C-1", State: seaapi.StateOpen, Revision: 4, LastChangeAt: changed,
+				Houses: []seaapi.House{{ShipmentID: "SH-1"}}, Containers: c.containers}}, refresh: c.refresh, behind: c.behind}
+		e := fulEvent("E1", fulapi.ShipmentLoadEvidenceRecorded, "SH-1")
+		e.OccurredAt = changed.Add(-time.Hour)
+		err := subscribeHouseFacts(s, s, s, func() time.Time { return clock }).handle(context.Background(), e)
+		if (err != nil) != c.fails || !slices.Equal(s.at, c.want) {
+			t.Errorf("%s: %v, sent at %v, want %v", name, err, s.at, c.want)
+		}
+		if len(s.got) == 2 && s.got[1] != "sea OM-1 SH-1 sub:transport.house-facts:E1:OM-1:seal" {
+			t.Errorf("%s: the second refresh is a command of its own: %v", name, s.got)
 		}
 	}
 }

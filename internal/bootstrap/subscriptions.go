@@ -175,6 +175,7 @@ type (
 		ListOceanMovementsByConsolidation(context.Context, seaapi.ListOceanMovementsByConsolidation) ([]seaapi.OceanMovement, error)
 		GetOceanDocFacts(context.Context, seaapi.GetOceanDocFacts) (seaapi.OceanDocFacts, error)
 		RefreshHouseBillFacts(context.Context, seaapi.RefreshHouseBillFacts) (seaapi.Receipt, error)
+		GetPendingItems(context.Context, seaapi.GetPendingItems) ([]seaapi.PendingItem, error)
 	}
 	subscriptionDOC interface {
 		ListDocumentsForShipment(context.Context, docapi.ListDocumentsForShipment) ([]docapi.DocumentSummary, error)
@@ -321,7 +322,10 @@ func subscribeHouseFacts(ful subscriptionFUL, air subscriptionAIR, sea subscript
 						ActorID: WorkerActor, MovementID: m.MovementID, ExpectedRevision: m.Revision, ShipmentID: shipment, OccurredAt: at})
 					return err
 				})
-				if err = ignore(err, seaapi.ErrIdempotencyConflict, seaapi.ErrNothingToRefresh); err != nil {
+				if err = ignore(err, seaapi.ErrIdempotencyConflict, seaapi.ErrNothingToRefresh); err == nil {
+					err = followSeal(ctx, e, sea, m, shipment, commandOf(name, e, m.MovementID, "seal"), now)
+				}
+				if err != nil {
 					failed = append(failed, fmt.Errorf("movement %s: %w", m.MovementID, err))
 				}
 			}
@@ -329,6 +333,45 @@ func subscribeHouseFacts(ful subscriptionFUL, air subscriptionAIR, sea subscript
 		}
 		return nil
 	}}
+}
+
+// followSeal refreshes a house of a sea movement once more when PHY sealed a container again and the refresh just sent
+// left its seal behind (V2.191; V2.190's recheck, N3): SEA takes no seal at a time before the container's own last change
+// (its VGM, its gate-in), so this one is dated then. Only for a seal left behind: dated so every time, the movement would
+// be ahead of a one-step operation still under way. A seal left for another reason (its form) stays a pending item.
+func followSeal(ctx context.Context, e eventing.Envelope, sea subscriptionSEA, was seaapi.OceanMovement, shipment, command string, now func() time.Time) error {
+	if !slices.ContainsFunc(was.Containers, func(c seaapi.ContainerVisit) bool { return c.ExecutionID != "" }) {
+		return nil
+	}
+	items, err := sea.GetPendingItems(ctx, seaapi.GetPendingItems{TenantID: e.Scope, MovementID: was.MovementID})
+	if err != nil || !slices.ContainsFunc(items, func(i seaapi.PendingItem) bool { return i.Kind == seaapi.PendingSealNotOnContainer }) {
+		return err
+	}
+	movements, err := sea.ListOceanMovementsByConsolidation(ctx, seaapi.ListOceanMovementsByConsolidation{TenantID: e.Scope, ConsolidationID: was.ConsolidationID})
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(movements, func(m seaapi.OceanMovement) bool { return m.MovementID == was.MovementID })
+	if i < 0 {
+		return nil
+	}
+	var changed time.Time
+	for _, c := range movements[i].Containers {
+		if c.LastChangeAt.After(changed) && slices.ContainsFunc(items, func(i seaapi.PendingItem) bool {
+			return i.Kind == seaapi.PendingSealNotOnContainer && i.SubjectID == c.ContainerNumber
+		}) {
+			changed = c.LastChangeAt
+		}
+	}
+	if !changed.After(movements[i].LastChangeAt) {
+		return nil
+	}
+	err = followed(e, changed, movements[i].LastChangeAt, now, func(at time.Time) error {
+		_, err := sea.RefreshHouseBillFacts(ctx, seaapi.RefreshHouseBillFacts{CommandID: command, TenantID: e.Scope, ActorID: WorkerActor, MovementID: was.MovementID,
+			ExpectedRevision: movements[i].Revision, ShipmentID: shipment, OccurredAt: at})
+		return err
+	})
+	return ignore(err, seaapi.ErrIdempotencyConflict, seaapi.ErrNothingToRefresh)
 }
 
 // subscribeDraftRefresh: DOC refreshes the drafts of the house documents of a movement whose facts were finalized again (六 3;

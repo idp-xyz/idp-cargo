@@ -659,7 +659,7 @@ func visitView(v *domain.Visit, revision int64) api.ContainerVisit {
 		ConsolidationID: st.ConsolidationID, LoadUnitNo: st.LoadUnitNo, ContainerNumber: st.Number, SizeType: st.SizeType, TareKg: st.Plate.TareKg,
 		MaxGrossKg: st.Plate.MaxGrossKg, PlateSource: st.Plate.Source, Status: string(st.Status), ExecutionID: st.ExecutionID,
 		DifferenceReason: st.DifferenceReason, StuffedAt: st.StuffedAt, ReleaseReason: st.ReleaseReason, ReleasedAt: st.ReleasedAt,
-		AssignedBy: st.AssignedBy, AssignedAt: st.AssignedAt}
+		AssignedBy: st.AssignedBy, AssignedAt: st.AssignedAt, LastChangeAt: v.LastChange()}
 	if seal := v.Seal(); seal.No != 0 {
 		out.SealNumber, out.SealParty = seal.Number, seal.Party
 	}

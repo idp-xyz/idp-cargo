@@ -478,9 +478,9 @@ func (s PoolStore) Insert(ctx context.Context, p *fin.ConsolCostPool) (int64, er
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		switch pgErr.ConstraintName {
 		case "consol_cost_pool_pkey":
-			return 0, fmt.Errorf("%w: consol cost pool %s", bentorepo.ErrAlreadyExists, st.PoolID)
+			return 0, fmt.Errorf("%w: consol cost pool %s", fin.ErrPoolExists, st.PoolID)
 		case "consol_cost_pool_one_per_consol":
-			return 0, fmt.Errorf("%w: consolidation %s has a pool of %s already", bentorepo.ErrAlreadyExists, st.ConsolidationID, st.LegalEntityID)
+			return 0, fmt.Errorf("%w: consolidation %s, %s", fin.ErrPoolOpened, st.ConsolidationID, st.LegalEntityID)
 		}
 	}
 	if err != nil {

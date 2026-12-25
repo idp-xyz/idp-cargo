@@ -285,7 +285,7 @@ func (s CreditorStore) Insert(ctx context.Context, c *fin.CreditorInvoice) (int6
 		if pgErr.ConstraintName == "creditor_invoice_number_once" {
 			return 0, fmt.Errorf("%w: %s of %s", fin.ErrInvoiceNumber, st.SupplierInvoiceNo, st.CreditorPartyID)
 		}
-		return 0, fmt.Errorf("%w: creditor invoice %s", bentorepo.ErrAlreadyExists, st.InvoiceID)
+		return 0, fmt.Errorf("%w: creditor invoice %s", fin.ErrInvoiceExists, st.InvoiceID)
 	}
 	if err != nil {
 		return 0, err

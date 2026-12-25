@@ -320,6 +320,9 @@ type ContainerVisit struct {
 	ReleasedAt       time.Time
 	AssignedBy       string
 	AssignedAt       time.Time
+	// LastChangeAt is the business time of the container's last change: no seal is followed onto it at an earlier one
+	// (V2.191). For the callers in this process; no route answers it.
+	LastChangeAt time.Time `json:"-"`
 }
 
 // Queries of container visits.

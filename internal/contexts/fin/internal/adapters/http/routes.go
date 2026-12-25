@@ -21,6 +21,7 @@ type Generic interface {
 	api.Commands
 	api.Queries
 	api.ReceivableListQueries
+	api.PayableListQueries
 }
 
 // Kinds maps FIN's error kinds to statuses.
@@ -118,6 +119,8 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 
 	// creditors' invoices and payments (costs)
 	httpapi.Command(r, k, created(cmd("/v1/fin/creditor-invoices", "RecordCreditorInvoice", "Record a creditor's invoice")), s.RecordCreditorInvoice)
+	httpapi.Query(r, k, cost(read("/v1/fin/creditor-invoice-summaries", "ListCreditorInvoiceSummaries", "The tenant's creditor invoices, the latest recorded first, a page at a time (V2.191): of a legal entity, creditor or state, with a variance awaiting approval, or with something left to pay: fin:ReadProfit")),
+		s.ListCreditorInvoiceSummaries)
 	httpapi.Query(r, k, cost(read("/v1/fin/creditor-invoices", "ListCreditorInvoices", "A legal entity's creditor invoices: fin:ReadProfit")), s.ListCreditorInvoices)
 	httpapi.Query(r, k, cost(read(inv, "GetCreditorInvoice", "A creditor invoice: fin:ReadProfit")), s.GetCreditorInvoice)
 	httpapi.Command(r, k, cmd(inv+"/match", "MatchCreditorInvoice", "Match it to accrued cost lines"), s.MatchCreditorInvoice)
@@ -163,6 +166,8 @@ func registerPoolsAndSettings(r *httpapi.Routes, s Generic) {
 	open := cmd("/v1/fin/pools", "OpenConsolCostPool", "Open a consolidation's cost pool")
 	open.Status = nethttp.StatusCreated
 	httpapi.Command(r, k, open, s.OpenConsolCostPool)
+	httpapi.Query(r, k, cost(read("/v1/fin/pool-summaries", "ListConsolCostPoolSummaries", "The tenant's cost pools, the latest opened first, a page at a time (V2.191): of a legal entity, consolidation, mode or state, or with a line not apportioned; no amounts: fin:ReadProfit")),
+		s.ListConsolCostPoolSummaries)
 	httpapi.Query(r, k, cost(read(pool, "GetConsolCostPool", "A pool: its lines, apportionments and shares: fin:ReadProfit")), s.GetConsolCostPool)
 	httpapi.Query(r, k, cost(read(pool+"/pending", "GetConsolCostPoolPendingItems", "What the pool waits for: fin:ReadProfit")), s.GetConsolCostPoolPendingItems)
 	httpapi.Command(r, k, cmd(pool+"/rate", "RateConsolCostPool", "Rate the pool from RATE's tariffs"), s.RateConsolCostPool)
