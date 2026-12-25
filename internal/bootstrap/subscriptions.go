@@ -219,13 +219,17 @@ func plannedIntent(ctx context.Context, ful subscriptionFUL, tenant, shipment st
 	return intent, intent.Status == fulapi.StatusPlanned && intent.ConsolidationID != "", nil
 }
 
-// followed sends a follower's refresh at the business time of the change it follows, not the worker's (V2.189;
+// followed sends a follower's refresh, once, at the business time of the change it follows, not the worker's (V2.189;
 // 验收标准_阶段11 二十之二 10): the change may be a step of a one-step operation, whose next steps on the same record carry
 // that time and would be refused after a later one. The latest of three times is taken: the event's, when it says one (a
 // failed event tried again does not); read, of what FUL answers with, its latest plan and measures, which a later change
 // than the event may have made (a backlog; the recheck, N4); and last, the record's last change, when another house's
-// follower dated it after this event (V2.190, 二十一之二). The worker's clock is taken only when none is known, or when the
-// refresh is refused at that time.
+// follower dated it after this event (V2.190, 二十一之二). The worker's clock is taken only when none is known.
+//
+// A refusal is answered, never sent again at the worker's clock (二十一之三): with last, and the record at the revision
+// read, it is never about the time. AIR refused HA1-2's earlier event while FUL still had it on the booking's former
+// version; sent again at the clock, the refresh met the operation's next step done and dated the movement after the
+// operation, whose last step was then refused. The failed event is tried again on the schedule.
 func followed(e eventing.Envelope, read, last time.Time, now func() time.Time, send func(at time.Time) error) error {
 	at := e.OccurredAt
 	for _, t := range []time.Time{read, last} {
@@ -233,13 +237,10 @@ func followed(e eventing.Envelope, read, last time.Time, now func() time.Time, s
 			at = t
 		}
 	}
-	if !at.IsZero() {
-		if err := send(at.UTC()); err == nil || nothingToRefresh(err) ||
-			!errors.Is(err, phyapi.ErrRejected) && !errors.Is(err, airapi.ErrRejected) && !errors.Is(err, seaapi.ErrRejected) {
-			return err
-		}
+	if at.IsZero() {
+		at = now().Truncate(time.Microsecond)
 	}
-	return send(now().UTC().Truncate(time.Microsecond))
+	return send(at.UTC())
 }
 
 // nothingToRefresh is whether PHY, AIR or SEA answers a refresh that the record holds what FUL reports already.
