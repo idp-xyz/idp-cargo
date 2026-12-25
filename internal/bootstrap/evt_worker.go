@@ -91,6 +91,9 @@ type CaseWorker struct {
 	creditMu      sync.Mutex
 	creditChecked map[string]time.Time
 	creditEvery   *time.Duration // nil: DefaultCreditCheckEvery (the recheck's R2)
+	// V2.190: the events that wait, and those a scope's latest refresh covers
+	backlog waitingEvents
+	covered coveredEvents
 }
 
 type screener interface {
@@ -155,7 +158,8 @@ func (p *Platform) CaseWorker(logger *slog.Logger, tenants ...string) (*CaseWork
 		purge: &purgeSources{com: c.com, org: c.org, sea: c.sea, doc: c.doc, log: PurgeLog{DB: db}, reads: ReadLog{DB: db}, requests: &PersonalData{DB: db}}, recognitions: c.fin,
 		postings: c.fin,                               // V2.163; the ERP is WithERP's (十三之二 3)
 		fin:      c.fin,                               // V2.164
-		credit:   c.fin, entities: c.org, live: c.phy} // V2.176
+		credit:   c.fin, entities: c.org, live: c.phy, // V2.176
+		backlog: OutboxBacklog{DB: db}} // V2.190
 	// the subscriptions (V2.158): a context follows another's events
 	now := func() time.Time { return w.now() } // the worker's clock as it is set
 	w.subscriptions = []subscription{subscribeHouseIntent(c.ful, c.phy, now), subscribeHouseFacts(c.ful, c.air, c.sea, now), subscribeDraftRefresh(c.air, c.sea, c.doc, now),
@@ -317,9 +321,12 @@ type refreshed struct {
 // refreshScopes refreshes the scopes of some subjects in a tenant, each scope once and each at the worker's clock when
 // its turn comes, and answers each subject's refresh and the first failure; a subject's failure does not stop the
 // others. A cancelled subject's open cases are resolved, the subject being cancelled; a subject gone has nothing to
-// refresh.
-func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects []evtapi.WatchedSubject) (map[evtapi.WatchedSubject]refreshed, error) {
+// refresh. For an event (its id; empty on the schedule), a scope whose latest refresh covers it is not refreshed again
+// (V2.190).
+func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects []evtapi.WatchedSubject, event string) (map[evtapi.WatchedSubject]refreshed, error) {
 	ctx = w.as(ctx, tenant)
+	var waiting map[string]bool // read before the first refresh of the call: what waits then is committed before each of them
+	noted := false
 	out := map[evtapi.WatchedSubject]refreshed{}
 	scopes := map[evtapi.WatchedSubject]refreshed{}
 	var failed error
@@ -341,6 +348,14 @@ func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects 
 			out[s] = refreshed{st, r.at, r.ok}
 			continue
 		}
+		if !st.cancelled && w.covered.covers(tenant, st.scope, event) {
+			scopes[st.scope] = refreshed{st, at, true}
+			out[s] = scopes[st.scope]
+			continue
+		}
+		if !noted {
+			waiting, noted = w.waitingNow(ctx, tenant), true
+		}
 		switch {
 		case st.cancelled:
 			err = w.cases.CloseCancelled(ctx, tenant, WorkerActor, s, at)
@@ -351,6 +366,9 @@ func (w *CaseWorker) refreshScopes(ctx context.Context, tenant string, subjects 
 		}
 		if err != nil {
 			failed = cmp.Or(failed, fmt.Errorf("refresh of %s %s: %w", strings.ToLower(st.scope.Kind), st.scope.ID, err))
+		}
+		if err == nil && !st.cancelled {
+			w.covered.cover(tenant, st.scope, waiting)
 		}
 		scopes[st.scope] = refreshed{st, at, err == nil}
 		out[s] = scopes[st.scope]
@@ -394,7 +412,7 @@ func (w *CaseWorker) refreshEvent(ctx context.Context, e eventing.Envelope) erro
 		refreshCtx, cancel = context.WithDeadline(ctx, time.Now().Add(time.Until(deadline)/2))
 		defer cancel()
 	}
-	if _, err := w.refreshScopes(refreshCtx, e.Scope, subjects); err != nil {
+	if _, err := w.refreshScopes(refreshCtx, e.Scope, subjects, string(e.ID)); err != nil {
 		w.logger.Error("exception cases: an event's refresh failed; the schedule refreshes it again", "tenant", e.Scope, "event", e.ID,
 			"type", e.Type, "error", err)
 	}
@@ -605,7 +623,7 @@ func (w *CaseWorker) Sweep(ctx context.Context) error {
 			failed = cmp.Or(failed, err)
 			continue
 		}
-		results, err := w.refreshScopes(ctx, tenant, subjects)
+		results, err := w.refreshScopes(ctx, tenant, subjects, "")
 		if err != nil {
 			w.logger.Error("exception cases: a watched subject's refresh failed", "tenant", tenant, "error", err)
 			failed = cmp.Or(failed, err)

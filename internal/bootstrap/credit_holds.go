@@ -374,7 +374,7 @@ func (w *CaseWorker) EnrollInTransit(ctx context.Context, tenant string) (int, e
 		enrolled++
 	}
 	if len(subjects) > 0 {
-		if _, err := w.refreshScopes(ctx, tenant, subjects); err != nil {
+		if _, err := w.refreshScopes(ctx, tenant, subjects, ""); err != nil {
 			w.logger.Error("enroll: a refresh failed; the schedule refreshes it again", "tenant", tenant, "error", err)
 		}
 	}
