@@ -178,7 +178,7 @@ function BeforeClosing({ entity, period, periods }: { entity: string; period: st
   if (rows.length === 0 && ended) return <p>{m.periods.clear}</p>;
   return (
     <ul className="flex flex-col gap-2">
-      {!ended && <li className="flex flex-wrap items-center gap-2"><Tag tone="warning">{m.periods.minds}</Tag>{m.periods.notEnded(period)}</li>}
+      {!ended && <li className="flex flex-wrap items-center gap-2"><Tag tone="warning">{m.periods.minds}</Tag>{m.periods.notEnded(period, monthAfter(period))}</li>}
       {rows.map((r) => (
         <li key={r.text} className="flex flex-wrap items-center gap-2">
           <Tag tone={r.stops ? 'danger' : 'warning'}>{r.stops ? m.periods.blocks : m.periods.minds}</Tag>

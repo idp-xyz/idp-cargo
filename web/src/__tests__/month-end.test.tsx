@@ -251,8 +251,13 @@ describe('the pages', () => {
     const running = today().slice(0, 7);
     answers['/accounting-periods'] = { items: [{ period: running, state: 'OPEN' }] };
     show(<PeriodsPage />);
-    await screen.findByText(m.periods.notEnded(running));
+    await screen.findByText(m.periods.notEnded(running, monthAfter(running)));
     expect(screen.queryByText(m.periods.clear)).toBeNull();
+    // the running month closed early, and the one after it open: no job is closed before the month after that
+    const coming = monthAfter(running);
+    answers['/accounting-periods'] = { items: [{ period: running, state: 'CLOSED' }, { period: coming, state: 'OPEN' }] };
+    await client.refetchQueries({ queryKey: ['fin-periods', 'LE'] });
+    expect((await screen.findByText(m.periods.notEnded(coming, monthAfter(coming)))).textContent).toContain(`到 ${monthAfter(coming)} 以前`);
   });
 
   it('none closable among the first jobs read is not said to be none at all', async () => {
