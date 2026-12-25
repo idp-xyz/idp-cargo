@@ -120,6 +120,24 @@ func TestFINGenericRoutesWithTheJobRolesOnPostgres(t *testing.T) {
 		t.Fatalf("the job: %v", job.body)
 	}
 	c.expect("another tenant's job", c.do("GET", "/v1/fin/jobs/JOB-A", stranger, ""), 404, "NOT_FOUND")
+	// V2.190: the tenant's jobs, for whoever has fin:Read, without an amount; the notes and the fapiao, none yet
+	jobs := want("the operator lists the jobs", c.do("GET", "/v1/fin/job-summaries?customer_party_id=party-a&state=OPEN&unbilled=true&limit=1", ops, ""), 200, "")
+	if items, _ := jobs.body["items"].([]any); len(items) != 1 || items[0].(map[string]any)["job_id"] != "JOB-A" || items[0].(map[string]any)["unbilled_lines"] == 0.0 ||
+		strings.Contains(fmt.Sprint(jobs.body), "minor") {
+		t.Fatalf("the jobs: %v", jobs.body)
+	}
+	for _, path := range []string{"/v1/fin/debtor-invoice-summaries?overdue=true&kind=DEBIT_NOTE", "/v1/fin/fapiao-summaries?state=FAILED"} {
+		if items, listed := want(path, c.do("GET", path, ops, ""), 200, "").body["items"].([]any); !listed || len(items) != 0 {
+			t.Fatalf("%s: not an empty list", path)
+		}
+	}
+	for _, path := range []string{"/v1/fin/job-summaries", "/v1/fin/debtor-invoice-summaries", "/v1/fin/fapiao-summaries"} {
+		c.expect("the warehouse: "+path, c.do("GET", path, token(tenant, "walt", "warehouse"), ""), 403, "FORBIDDEN")
+		c.expect("a state unknown: "+path, c.do("GET", path+"?state=X", ops, ""), 422, "BUSINESS_RULE_VIOLATION")
+		if items, _ := want("another tenant: "+path, c.do("GET", path, stranger, ""), 200, "").body["items"].([]any); len(items) != 0 {
+			t.Fatalf("another tenant's %s: %v", path, items)
+		}
+	}
 	want("the operator reads the policy", c.do("GET", "/v1/fin/legal-entities/LE/policy", ops, ""), 200, "")
 
 	want("credit terms", post(finance, "credit-1", "/v1/fin/legal-entities/LE/debtors/party-a/credit-terms", `"0"`,

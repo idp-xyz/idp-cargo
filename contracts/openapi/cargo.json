@@ -9161,6 +9161,80 @@
         },
         "type": "object"
       },
+      "fin.DebtorInvoiceList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/fin.DebtorInvoiceSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.DebtorInvoiceSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "credits_invoice_id": {
+            "type": "string"
+          },
+          "days_overdue": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "debtor_party_id": {
+            "type": "string"
+          },
+          "document_number": {
+            "type": "string"
+          },
+          "due_date": {
+            "type": "string"
+          },
+          "invoice_date": {
+            "type": "string"
+          },
+          "invoice_id": {
+            "type": "string"
+          },
+          "issued_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "open": {
+            "$ref": "#/components/schemas/kernel.Money"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/kernel.Money"
+          },
+          "write_off": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
       "fin.DebtorReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -9505,6 +9579,21 @@
         },
         "type": "object"
       },
+      "fin.FapiaoList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/fin.FapiaoSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "fin.FapiaoRecord": {
         "additionalProperties": false,
         "properties": {
@@ -9638,6 +9727,50 @@
           },
           "recorded_by": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.FapiaoSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "buyer_title": {
+            "type": "string"
+          },
+          "debtor_party_id": {
+            "type": "string"
+          },
+          "fail_reason": {
+            "type": "string"
+          },
+          "fapiao_id": {
+            "type": "string"
+          },
+          "gross": {
+            "$ref": "#/components/schemas/kernel.Money"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "vat": {
+            "$ref": "#/components/schemas/kernel.Money"
           }
         },
         "type": "object"
@@ -10706,6 +10839,60 @@
           },
           "tenant_id": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.FreightJobList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/fin.FreightJobSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.FreightJobSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "customer_party_id": {
+            "type": "string"
+          },
+          "functional_currency": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "unbilled_lines": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -33515,6 +33702,105 @@
         "x-revision-from": "GET /v1/fin/creditor-payments/{payment_id}"
       }
     },
+    "/v1/fin/debtor-invoice-summaries": {
+      "get": {
+        "operationId": "fin.ListDebtorInvoiceSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "debtor_party_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "open",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "overdue",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.DebtorInvoiceList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's debit and credit notes, the latest issued first, a page at a time (V2.190): of a legal entity, debtor, shipment, kind or state, open or overdue",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListDebtorInvoiceSummaries",
+        "x-permission": "fin:Read"
+      }
+    },
     "/v1/fin/debtor-invoices/{invoice_id}": {
       "get": {
         "operationId": "fin.GetDebtorInvoice",
@@ -33643,6 +33929,77 @@
         ],
         "x-calls": "RequestFapiao",
         "x-permission": "fin:RequestFapiao"
+      }
+    },
+    "/v1/fin/fapiao-summaries": {
+      "get": {
+        "operationId": "fin.ListFapiaoSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "debtor_party_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.FapiaoList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's fapiao records, the latest asked for first, a page at a time (V2.190): of a legal entity, debtor or state",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListFapiaoSummaries",
+        "x-permission": "fin:Read"
       }
     },
     "/v1/fin/fapiao/{fapiao_id}": {
@@ -33970,6 +34327,91 @@
         "x-calls": "RecordRedLetter",
         "x-permission": "fin:RecordRedLetter",
         "x-revision-from": "GET /v1/fin/fapiao/{fapiao_id}"
+      }
+    },
+    "/v1/fin/job-summaries": {
+      "get": {
+        "operationId": "fin.ListFreightJobSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "customer_party_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unbilled",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.FreightJobList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's jobs, the latest opened first, a page at a time (V2.190): of a legal entity, customer, shipment or state, or with revenue not billed; no amounts",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListFreightJobSummaries",
+        "x-permission": "fin:Read"
       }
     },
     "/v1/fin/jobs": {

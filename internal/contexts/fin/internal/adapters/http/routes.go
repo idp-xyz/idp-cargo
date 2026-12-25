@@ -20,6 +20,7 @@ const bc = "fin"
 type Generic interface {
 	api.Commands
 	api.Queries
+	api.ReceivableListQueries
 }
 
 // Kinds maps FIN's error kinds to statuses.
@@ -72,6 +73,8 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 
 	// freight jobs: revenue and cost lines, debit and credit notes
 	httpapi.Command(r, k, created(cmd("/v1/fin/jobs", "OpenFreightJob", "Open a shipment's freight job")), s.OpenFreightJob)
+	httpapi.Query(r, k, read("/v1/fin/job-summaries", "ListFreightJobSummaries", "The tenant's jobs, the latest opened first, a page at a time (V2.190): of a legal entity, customer, shipment or state, or with revenue not billed; no amounts"),
+		s.ListFreightJobSummaries)
 	httpapi.Query(r, k, cost(read(job, "GetFreightJob", "A job: its charge lines with their costs: fin:ReadProfit")), s.GetFreightJob)
 	httpapi.Query(r, k, cost(read("/v1/fin/shipments/{shipment_id}/jobs", "ListJobsForShipment", "A shipment's jobs: fin:ReadProfit")), s.ListJobsForShipment)
 	httpapi.Query(r, k, checked(read(job+"/legal-entity", "GetJobLegalEntity", "The job's legal entity: fin:ReadProfit")), s.GetJobLegalEntity)
@@ -102,6 +105,8 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, named(cmd(job+"/reopen", "ReopenFreightJob", "Reopen the closed job, with a reason")), s.ReopenFreightJob)
 	httpapi.Command(r, k, cmd(job+"/debit-notes", "IssueDebitNote", "Issue a debit note on the house's bill"), s.IssueDebitNote)
 	httpapi.Command(r, k, cmd(job+"/credit-notes", "IssueCreditNote", "Issue a credit note against a debit note"), s.IssueCreditNote)
+	httpapi.Query(r, k, read("/v1/fin/debtor-invoice-summaries", "ListDebtorInvoiceSummaries", "The tenant's debit and credit notes, the latest issued first, a page at a time (V2.190): of a legal entity, debtor, shipment, kind or state, open or overdue"),
+		s.ListDebtorInvoiceSummaries)
 	httpapi.Query(r, k, read("/v1/fin/debtor-invoices/{invoice_id}", "GetDebtorInvoice", "A debit or credit note"), s.GetDebtorInvoice)
 
 	// receipts from debtors
@@ -128,6 +133,8 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 
 	// fapiao: requested from the tax platform, its answer recorded
 	httpapi.Command(r, k, created(cmd("/v1/fin/fapiao", "RequestFapiao", "Request a fapiao for debit notes")), s.RequestFapiao)
+	httpapi.Query(r, k, read("/v1/fin/fapiao-summaries", "ListFapiaoSummaries", "The tenant's fapiao records, the latest asked for first, a page at a time (V2.190): of a legal entity, debtor or state"),
+		s.ListFapiaoSummaries)
 	httpapi.Query(r, k, read(fp, "GetFapiaoRecord", "A fapiao record"), s.GetFapiaoRecord)
 	httpapi.Command(r, k, cmd(fp+"/issued", "RecordFapiaoIssued", "Record the tax platform's issue"), s.RecordFapiaoIssued)
 	httpapi.Command(r, k, cmd(fp+"/failed", "RecordFapiaoFailed", "Record the tax platform's failure"), s.RecordFapiaoFailed)

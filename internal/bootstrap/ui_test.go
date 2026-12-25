@@ -261,6 +261,8 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 	book := func(f string) string { return "../contexts/book/internal/domain/" + f }
 	air := func(f string) string { return "../contexts/air/internal/domain/" + f }
 	sea := func(f string) string { return "../contexts/sea/internal/domain/" + f }
+	fin := func(f string) string { return "../contexts/fin/internal/domain/" + f }
+	finAPI := func(f string) string { return "../contexts/fin/api/" + f }
 	typed := func(typ string, files ...string) []string {
 		var out []string
 		for _, m := range regexp.MustCompile(`(?m)^\s*[A-Z][A-Za-z]*\s+`+typ+`\s*=\s*"([A-Z0-9_]+)"`).FindAllStringSubmatch(source(files...), -1) {
@@ -443,9 +445,29 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"ful.operation.kind":          typed("OperationKind", ful("operation.go")),
 		"ful.operation.state":         typed("OperationState", ful("operation.go")),
 		"ful.operation.step_state":    typed("StepState", ful("operation.go")),
-		"book.cut_off_kind":           quoted(`(?s)func \(c CutOffKind\) valid.*?return false`, book("model.go")),
-		"com.obligation.status":       typed("ObligationStatus", com("obligation.go")),
-		"com.contacts.state":          named("Contacts(?:InUse|Restricted|Erased)", "../contexts/com/api/retention.go"),
+		// V2.190 (二十一 2)
+		"fin.job.kind":          named("Kind(?:AirExportHouse|SeaExportLCLHouse)", finAPI("queries.go")),
+		"fin.job.state":         named("Job(?:Open|Cancelled|Closed)", finAPI("queries.go")),
+		"fin.job.recognition":   named("Recognition(?:Departure|Manual)", fin("job.go")),
+		"fin.job.closure":       named("Closure(?:Close|Reopen)", fin("job.go")),
+		"fin.line.source":       named("Source(?:Quote|Rated|Manual)", finAPI("queries.go")),
+		"fin.line.side":         named("Side(?:Sell|Cost)", finAPI("commands.go")),
+		"fin.sell.status":       named("Status(?:Estimated|Invoiced)", finAPI("queries.go")),
+		"fin.cost.status":       named("Status(?:Accrued|PartlyMatched|Matched|Released)", finAPI("queries.go"), finAPI("creditor.go")),
+		"fin.cost.change":       named("Change[A-Z][A-Za-z]+", finAPI("queries.go")),
+		"fin.note.kind":         named("Kind(?:DebitNote|CreditNote)", finAPI("commands.go")),
+		"fin.note.state":        named("Note(?:Issued|Cancelled)", finAPI("commands.go")),
+		"fin.tax.treatment":     named("Tax(?:ExemptIntlFreight|Taxable|PassThrough)", finAPI("commands.go")),
+		"fin.terms.basis":       named("TermsFrom(?:InvoiceDate|MonthEnd)", finAPI("commands.go")),
+		"fin.buyer.kind":        named("Buyer(?:CNEnterprise|Foreign)", finAPI("commands.go")),
+		"fin.fapiao.type":       named("Fapiao(?:Ordinary|Special)", finAPI("fapiao.go")),
+		"fin.fapiao.state":      named("FapiaoRecord[A-Z][A-Za-z]+", finAPI("fapiao.go")),
+		"fin.rate.type":         named("Rate(?:Estimate|Invoice|Accounting)", finAPI("commands.go")),
+		"fin.statement.entry":   named("Entry[A-Z][A-Za-z]+", finAPI("queries.go")),
+		"fin.document.change":   named("Document(?:Cancelled|Replaced|Amended)", finAPI("queries.go")),
+		"book.cut_off_kind":     quoted(`(?s)func \(c CutOffKind\) valid.*?return false`, book("model.go")),
+		"com.obligation.status": typed("ObligationStatus", com("obligation.go")),
+		"com.contacts.state":    named("Contacts(?:InUse|Restricted|Erased)", "../contexts/com/api/retention.go"),
 	}
 	// FUL plans in COM's modes: the same constants on both sides.
 	for _, typ := range []string{"TransportMode", "ContainerMode"} {
