@@ -171,10 +171,12 @@ function ReviseDialog(p: Props & { no: number; side: 'SELL' | 'COST' }) {
   const signed = p.side === 'SELL' && !!line && isDiscount(line);
   const [form, setForm] = useState<SideForm | null>(null);
   const d = now?.amount?.currency ? digits(now.amount.currency) : undefined;
-  const typed = form ?? {
+  const filled = form ?? {
     party: now?.party_id ?? (p.side === 'SELL' ? (p.job.customer_party_id ?? '') : ''), currency: now?.amount?.currency ?? p.job.functional_currency ?? '',
     amount: now && d !== undefined ? majorText(now.amount?.minor ?? 0, d) : '',
   };
+  // a creditor somebody else named since the opening shows as the one FIN keeps, never as the list's first (the recheck, N2)
+  const typed = p.side === 'COST' && !filled.party && now?.party_id ? { ...filled, party: now.party_id } : filled;
   const [reason, setReason] = useState('');
   const [correction, setCorrection] = useState(false);
   const title = p.side === 'SELL' ? (now ? j.actions.reviseSell : j.actions.addSell) : now ? j.actions.reviseCost : j.actions.addCost;

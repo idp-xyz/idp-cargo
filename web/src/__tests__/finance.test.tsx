@@ -251,7 +251,8 @@ describe('the dialogs of a job’s page, and what shows by permission (6, 7, 9, 
       asked.push(url);
       if (init?.method === 'POST') { sent.push(JSON.parse(String(init.body)) as Record<string, unknown>); return Promise.resolve(answer()); }
       const body = url.includes('/v1/me') ? { permissions, named_actions: [] } : url.includes('/billing-profiles/') ? profile
-        : url.includes('/profit') ? { revenue: money('CNY', 0) } : url.includes('/v1/fin/jobs/') ? { ...shown, state: 'OPEN' } : { items: [] };
+        : url.includes('/profit') ? { revenue: money('CNY', 0) } : url.includes('/v1/fin/jobs/') ? { ...shown, state: 'OPEN' }
+          : url.includes('currencies') ? { items: [{ code: 'CNY', minor_digits: 2 }] } : { items: [] };
       return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json', ETag: `"${revision}"` } }));
     });
     configureApi({ session: () => ({ token: 't', login: 'L' }), onUnauthorized: () => {} });
@@ -330,6 +331,21 @@ describe('the dialogs of a job’s page, and what shows by permission (6, 7, 9, 
     submit();
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toMatchObject({ debtor_party_id: 'P-A', currency: 'CNY', line_nos: [1] });
+  });
+  it('a creditor named by somebody else meanwhile is the one shown and sent, not the list’s first (the recheck, N2)', async () => {
+    permissions = ['fin:Read', 'fin:ReadProfit', 'fin:ReviseChargeSide'];
+    shown = { ...job, lines: [{ line_no: 1, charge_code: 'THC', cost: [{ version: 1, amount: money('CNY', 2000) }] }] };
+    show(<JobPage />);
+    fireEvent.click(await screen.findByRole('button', { name: zhCN.finance.jobs.actions.reviseCost }));
+    const amount = await screen.findByLabelText(zhCN.finance.jobs.lineCols.cost, { exact: false, selector: 'input' });
+    await waitFor(() => expect(amount).toHaveProperty('value', '20.00')); // the currency's decimals are read
+    fireEvent.change(amount, { target: { value: '25' } });
+    fireEvent.change(screen.getByLabelText(zhCN.reason.label, { exact: false }), { target: { value: '码头改了价' } });
+    await meanwhile([{ line_no: 1, charge_code: 'THC', cost: [{ version: 1, amount: money('CNY', 2000) }, { version: 2, party_id: 'C-B', amount: money('CNY', 2000) }] }]);
+    expect(screen.getByLabelText(zhCN.finance.jobs.lineCols.creditor, { exact: false })).toHaveProperty('value', 'C-B');
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toMatchObject({ side: 'COST', expected_side_version: 2, value: { party_id: 'C-B', amount: money('CNY', 2500) } });
   });
   it('a fapiao is asked for on a note older than the list reaches (the review, M1)', async () => {
     show(<RequestFapiaoDialog entity="LE" debtor="P-A" note={{ invoice_id: 'DN-OLD', number: 'DN000007', invoice_date: '2026-01-05', total: money('CNY', 100) }} onClose={() => {}} />);

@@ -15,6 +15,7 @@ import (
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // The worker's subscriptions (V2.158; 验收标准_阶段8_费用余下与后台作业.md 六 and, after the review, 六之二; the owner's
@@ -224,10 +225,13 @@ func plannedIntent(ctx context.Context, ful subscriptionFUL, tenant, shipment st
 // that time and would be refused after a later one. The latest of three times is taken: the event's, when it says one (a
 // failed event tried again does not); read, of what FUL answers with, its latest plan and measures, which a later change
 // than the event may have made (a backlog; the recheck, N4); and last, the record's last change, when another house's
-// follower dated it after this event (V2.190, 二十一之二). The worker's clock is taken only when none is known.
+// follower dated it after this event (V2.190, 二十一之二). The worker's clock is taken only when none is known, or when the
+// latest is older than the record window admits: the contexts would refuse it for good, and no operation of that date is
+// under way (V2.190's recheck, N1).
 //
 // A refusal is answered, never sent again at the worker's clock (二十一之三): with last, and the record at the revision
-// read, it is never about the time. AIR refused HA1-2's earlier event while FUL still had it on the booking's former
+// read, it is about the plan, not the time (but for a carrier's fact SEA recorded since the reading, which the next try
+// reads). AIR refused HA1-2's earlier event while FUL still had it on the booking's former
 // version; sent again at the clock, the refresh met the operation's next step done and dated the movement after the
 // operation, whose last step was then refused. The failed event is tried again on the schedule.
 func followed(e eventing.Envelope, read, last time.Time, now func() time.Time, send func(at time.Time) error) error {
@@ -237,8 +241,8 @@ func followed(e eventing.Envelope, read, last time.Time, now func() time.Time, s
 			at = t
 		}
 	}
-	if at.IsZero() {
-		at = now().Truncate(time.Microsecond)
+	if clock := now().Truncate(time.Microsecond); at.Before(clock.Add(-kernel.DefaultRecordWindow.MaxBackdate)) { // also when none is known
+		at = clock
 	}
 	return send(at.UTC())
 }
