@@ -430,10 +430,12 @@ const (
 	ReceiptCancelled = "CANCELLED"
 )
 
-// DebtorReceiptAllocation is an allocation of a receipt to a debit note; a reversed one names who reversed it and why.
+// DebtorReceiptAllocation is an allocation of a receipt to a debit note, InvoiceNumber the note's number (V2.193); a reversed
+// one names who reversed it and why.
 type DebtorReceiptAllocation struct {
 	AllocationNo  int
 	InvoiceID     string
+	InvoiceNumber string
 	Amount        kernel.Money
 	Date          string
 	AllocatedBy   string

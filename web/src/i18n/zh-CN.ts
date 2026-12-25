@@ -4,6 +4,7 @@
 // come from GET /v1/enumerations.
 
 import { customs } from './customs';
+import { settlement } from './settlement';
 
 /** EVT's names of what sources disagree on (evt domain, event.label), in Chinese: the milestone, a part, a part on a
  * flight or voyage, a flight or voyage, an instant, the whole reported before its parts. */
@@ -124,6 +125,8 @@ export const zhCN = {
       receivables: '应收',
       payables: '应付与核对',
       credit: '信用',
+      receipts: '收款',
+      payments: '付款',
       fapiao: '发票',
       periods: '期间与记账',
       screening: '筛查',
@@ -158,6 +161,9 @@ export const zhCN = {
     profit: '利润',
     receivables: '应收',
     payables: '应付与核对',
+    receipts: '收款',
+    payments: '付款',
+    credit: '信用',
     fapiao: '发票',
     periods: '期间与记账',
     finSettings: '财务设置',
@@ -1261,7 +1267,7 @@ export const zhCN = {
       jobNotOpen: '这张账单的作业单不在进行中，不能冲回：先重开作业单（界面上还不能重开）。',
     },
     receivables: {
-      title: '应收', note: '默认只列还没结清的借项账单。点债务人看对账单。收款还不能在界面上登记，这里只看。',
+      title: '应收', note: '默认只列还没结清的借项账单。点债务人看对账单。收到的钱在“收款”里登记和核销。',
       show: '看哪些', open: '未结的', overdue: '逾期的', all: '全部（含已结和贷项）',
       overdueBy: (days: number) => `逾期 ${days} 天`,
       statement: '看对账单', statementOf: (debtor: string) => `对账单：${debtor}`, toList: '看这个债务人的账单',
@@ -1290,7 +1296,7 @@ export const zhCN = {
       numberHint: '20 位数字的数电发票号码', numberWrong: '发票号码是 20 位数字',
     },
     payables: {
-      title: '应付与核对', note: '供应商发票登记以后，逐行匹配到预提的成本；差异超过界限的，要另一个人批准。选一个债权人，可以看他还没来票的预提和应付余额。付款还不能在界面上登记。',
+      title: '应付与核对', note: '供应商发票登记以后，逐行匹配到预提的成本；差异超过界限的，要另一个人批准。选一个债权人，可以看他还没来票的预提和应付余额。付出去的钱在“付款”里登记和核销。',
       show: '看哪些', all: '全部', awaitingOnly: '等批准的差异', openOnly: '还没付清的', awaiting: '等批准', yes: '是',
       cols: { id: '记录号', number: '供应商发票号', creditor: '债权人', date: '发票日期', total: '合计', open: '未付', state: '状态', recorded: '登记时间' },
       chooseEntity: '预提和应付余额按法人看：先选一个法人。',
@@ -1305,7 +1311,7 @@ export const zhCN = {
     creditorInvoice: {
       title: '供应商发票', lines: '发票行', description: '说明', matches: '匹配', notMatched: '还没有匹配到预提。', matchedBy: '匹配人', approval: '差异批准', selfApproved: '自己批准', threshold: '差异界限', thresholdVersion: (v: number) => `按界限第 ${v} 版：超过了，要批准`, noThreshold: '这个法人没有设界限：有差异就要批准',
       cancelled: '作废', correction: '对方的更正单据', disputes: '争议', endedWith: '结果', endedBy: '结束人', endedAt: '结束时间', stillOpen: '还没结束',
-      payments: '付款核销', payment: '付款', paymentsLater: '付款还不能在界面上登记和核销，这里只看。',
+      payments: '付款核销', payment: '付款', payHint: '付款在“付款”里登记，再核销到这张发票。',
       actions: { match: '匹配', approve: '批准差异', dispute: '提出争议', resolve: '结束争议', cancel: '作废' },
       done: { match: '已匹配。', approve: '差异已批准。', dispute: '已提出争议。异常案里会出现一条“费用争议”，结束争议后系统自己关掉。', resolve: '争议已结束。', cancel: '发票已作废，它匹配的预提重新开着。' },
       matchedAwaiting: '已匹配，差异超过界限：等另一个人批准。',
@@ -1385,6 +1391,8 @@ export const zhCN = {
   },
   /** V2.192: customs, house manifests and cargo releases (customs.ts) */
   customs,
+  /** V2.193: credit, receipts and payments (settlement.ts) */
+  settlement,
   lists: {
     any: '全部',
     anyEntity: '全部法人',

@@ -37,7 +37,7 @@ export function refreshCustoms(qc: QueryClient): void {
 }
 
 /** Whether an instant is set: Go answers an unset one as year 1. */
-export const isSet = (at?: string | null): at is string => !!at && !at.startsWith('0001');
+export { isSet } from '../../components/Values';
 
 // --- links ---
 

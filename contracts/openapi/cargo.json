@@ -9324,6 +9324,65 @@
           },
           "reversed_on": {
             "type": "string"
+          },
+          "supplier_invoice_no": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.CreditorPaymentList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/fin.CreditorPaymentSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.CreditorPaymentSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/kernel.Money"
+          },
+          "creditor_party_id": {
+            "type": "string"
+          },
+          "evidence_ref": {
+            "type": "string"
+          },
+          "evidence_source": {
+            "type": "string"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "paid_on": {
+            "type": "string"
+          },
+          "payment_id": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "unallocated": {
+            "$ref": "#/components/schemas/kernel.Money"
           }
         },
         "type": "object"
@@ -9701,6 +9760,9 @@
           "invoice_id": {
             "type": "string"
           },
+          "invoice_number": {
+            "type": "string"
+          },
           "reverse_reason": {
             "type": "string"
           },
@@ -9713,6 +9775,65 @@
           },
           "reversed_on": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.DebtorReceiptList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/fin.DebtorReceiptSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.DebtorReceiptSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/kernel.Money"
+          },
+          "bank_charges": {
+            "$ref": "#/components/schemas/kernel.Money"
+          },
+          "debtor_party_id": {
+            "type": "string"
+          },
+          "evidence_ref": {
+            "type": "string"
+          },
+          "evidence_source": {
+            "type": "string"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "receipt_id": {
+            "type": "string"
+          },
+          "received_on": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "unallocated": {
+            "$ref": "#/components/schemas/kernel.Money"
           }
         },
         "type": "object"
@@ -19262,7 +19383,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.192"
+    "version": "2.193"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -33990,6 +34111,98 @@
         "x-revision-from": "GET /v1/fin/creditor-invoices/{invoice_id}"
       }
     },
+    "/v1/fin/creditor-payment-summaries": {
+      "get": {
+        "operationId": "fin.ListCreditorPaymentSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "creditor_party_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "on_account",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.CreditorPaymentList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's creditor payments, the latest recorded first, a page at a time (V2.193): of a legal entity, creditor, state or days paid, or with money not allocated: fin:ReadProfit",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListCreditorPaymentSummaries",
+        "x-permission": "fin:ReadProfit"
+      }
+    },
     "/v1/fin/creditor-payments": {
       "post": {
         "operationId": "fin.RecordCreditorPayment",
@@ -34561,6 +34774,98 @@
           "fin"
         ],
         "x-calls": "GetDebtorInvoice",
+        "x-permission": "fin:Read"
+      }
+    },
+    "/v1/fin/debtor-receipt-summaries": {
+      "get": {
+        "operationId": "fin.ListDebtorReceiptSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "debtor_party_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "on_account",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.DebtorReceiptList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's debtor receipts, the latest recorded first, a page at a time (V2.193): of a legal entity, debtor, state or days received, or with money not allocated",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListDebtorReceiptSummaries",
         "x-permission": "fin:Read"
       }
     },

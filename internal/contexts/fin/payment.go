@@ -82,10 +82,11 @@ func (m *Module) GetCreditorPayment(ctx context.Context, q api.GetCreditorPaymen
 	var out api.CreditorPayment
 	err := d.Reader(ctx, func(txCtx context.Context) error {
 		p, revision, err := d.Payments.Read(txCtx, domain.TenantID(q.TenantID), q.PaymentID)
-		if err == nil {
-			out = paymentView(p, revision)
+		if err != nil {
+			return err
 		}
-		return err
+		out = paymentView(p, revision)
+		return m.numberInvoices(txCtx, q.TenantID, []api.CreditorPayment{out})
 	})
 	if err != nil {
 		return api.CreditorPayment{}, classify(err)
@@ -104,7 +105,10 @@ func (m *Module) ListCreditorPayments(ctx context.Context, q api.ListCreditorPay
 		for i, p := range payments {
 			out = append(out, paymentView(p, revisions[i]))
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return m.numberInvoices(txCtx, q.TenantID, out)
 	})
 	if err != nil {
 		return nil, classify(err)

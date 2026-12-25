@@ -91,18 +91,20 @@ const (
 	PaymentReturned       = ReceiptReturned
 )
 
-// CreditorPaymentAllocation is an allocation of a payment, reversed at most once.
+// CreditorPaymentAllocation is an allocation of a payment, reversed at most once; SupplierInvoiceNo is the supplier's number
+// of the invoice it pays (V2.193).
 type CreditorPaymentAllocation struct {
-	AllocationNo  int
-	InvoiceID     string
-	Amount        kernel.Money
-	Date          string
-	AllocatedBy   string
-	AllocatedAt   time.Time
-	ReversedBy    string
-	ReverseReason string
-	ReversedOn    string
-	ReversedAt    time.Time
+	AllocationNo      int
+	InvoiceID         string
+	SupplierInvoiceNo string
+	Amount            kernel.Money
+	Date              string
+	AllocatedBy       string
+	AllocatedAt       time.Time
+	ReversedBy        string
+	ReverseReason     string
+	ReversedOn        string
+	ReversedAt        time.Time
 }
 
 // CreditorPayment is money paid to a creditor with its allocations; Unallocated is what is on account.

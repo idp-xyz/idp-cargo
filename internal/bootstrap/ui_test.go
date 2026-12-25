@@ -482,6 +482,12 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"fin.pool.actor":            named("Actor(?:Finance|Operations)", finAPI("queries.go")),
 		"fin.review.state":          named("Review(?:Open|Resolved)", finAPI("queries.go")),
 		"fin.review.outcome":        named("Review(?:CostCorrected|NoChange)", finAPI("commands.go")),
+		// V2.193 (二十四 2)
+		"fin.credit.status":     named("Credit(?:OK|OnHold|NoAccount)", finAPI("credit_status.go")),
+		"fin.credit.hold":       named("Hold(?:Manual|OverLimit|Overdue)", finAPI("commands.go")),
+		"fin.settlement.state":  named("Receipt(?:Recorded|Cancelled)", finAPI("queries.go")),
+		"fin.settlement.source": named("Evidence(?:Bank|ERP)", finAPI("commands.go")),
+		"fin.settlement.cancel": named("Receipt(?:EnteredInError|Returned)", finAPI("commands.go")),
 		// V2.192 (二十三 3)
 		"cus.filing_kind":             named("Kind(?:ExportDeclaration|HouseManifest)", "../contexts/cus/api/cus.go"),
 		"cus.level":                   named("LevelL[01]", "../contexts/cus/api/cus.go"),

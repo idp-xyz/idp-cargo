@@ -129,6 +129,61 @@ export async function tendered(g: Ground, consol: string, execution: string, hou
   await g.post('ops', `${x}/close`, x, { evidence: proof('PVG-EASTERN', `JJD-${execution}`, 18), occurred_at: hours(18) });
 }
 
+/** A house's flight as finance's walks need it (V2.193, shared since: finance.spec.ts's ground of V2.190). */
+export interface Flown { house: string; consol: string; booking: string; movement: string; execution: string; flight: string; mawb: string; bill: string; packs: number; weight: number; cubicCm: number }
+
+/** A confirmed house flown alone on its consolidation: booked, attached, received, tendered, departed, its document facts
+ * final; with the shipper's and consignee's codes and telephone a HAWB needs (stage 7's way), taken again by the order. */
+export async function flown(g: Ground, x: Flown) {
+  await consolidation(g, x.consol, departs);
+  await booked(g, x.booking, x.consol, x.movement, x.flight, x.mawb, departs, x.packs, x.weight);
+  const op = await g.post('ops', '/v1/operations/attach-house', '', { consolidation_id: x.consol, shipment_id: x.house, house_bill: x.bill, occurred_at: hours(11) });
+  expect(op.state).toBe('DONE');
+  await g.post('admin', '/v1/parties/shipper-co/identifiers', '/v1/parties/shipper-co', { type: 'CN_USCC', country: 'CN', value: '91350100M000100Y43', evidence_ref: 'national enterprise credit system' });
+  await g.post('admin', '/v1/parties/consignee-us/identifiers', '/v1/parties/consignee-us', { type: 'REGISTRATION', country: 'US', value: 'NY-1234567', evidence_ref: 'New York registry' });
+  const hq = (await g.get('/v1/parties/shipper-co/addresses/HQ')).body;
+  const address: Record<string, unknown> = { phone: '+86 21 5555 0101' };
+  for (const k of ['short_code', 'purposes', 'name', 'lines', 'city', 'region', 'postcode', 'country_code']) if (hq[k]) address[k] = hq[k];
+  await g.post('ops', '/v1/parties/shipper-co/addresses/HQ/change', '/v1/parties/shipper-co/addresses', { address, reason: 'the office’s phone' });
+  const order = `/v1/orders/O-${x.house}`;
+  for (const [role, party] of [['SHIPPER', 'shipper-co'], ['CONSIGNEE', 'consignee-us']]) await g.post('ops', `${order}/parties`, order, { party: { role, party_id: party }, reason: 'the codes the HAWB needs', occurred_at: hours(12) });
+  const cartons = [[x.house, x.packs, x.weight]] as const;
+  await received(g, x.consol, cartons);
+  await tendered(g, x.consol, x.execution, cartons);
+  const lot = `/v1/cargo-lots/L-${x.house}`;
+  await g.post('ops', `${lot}/measurements`, lot, { gross_weight: kg(x.weight), volume: { unit: 'CMQ', amount: x.cubicCm }, method: 'TERMINAL_WEIGHT', evidence: proof('PVG-EASTERN', `WGT-${x.house}`, 19), occurred_at: hours(19) });
+  const load = `/v1/load-executions/${x.execution}`;
+  await g.post('ops', `${load}/carrier-evidence`, load, { fact: 'DEPARTED', pieces: x.packs, transport: flightOf(x.flight, departs), evidence: proof('MU-CARGO', 'FSU-DEPARTED', 20), occurred_at: hours(20) });
+  await g.post('ops', `/v1/shipments/${x.house}/load-evidence`, `/v1/shipments/${x.house}`, { occurred_at: hours(21) });
+  const am = `/v1/air-movements/${x.movement}`;
+  await g.post('ops', `${am}/house-waybills/${x.house}/refresh`, am, { occurred_at: hours(21) });
+  await g.post('ops', `${am}/finalize-doc-facts`, am, { occurred_at: hours(22) });
+  await g.post('docs', '/v1/issuance-authorities', '', { authority_id: 'AUTH-HAWB', legal_entity_id: 'LE', kind: 'HAWB', issue_place: 'CNPVG', qualification: 'HAWB authority', validity: { from: hours(0), until: null }, evidence_ref: 'contracts/AUTH-HAWB', occurred_at: hours(22) });
+}
+
+/** The flown house's HAWB: made, approved and its parties locked, issued by a lead over the credit check. */
+export async function hawb(g: Ground, x: Flown) {
+  const doc = `/v1/documents/DOC-${x.house}`;
+  await g.post('docs', '/v1/documents', '', { document_id: `DOC-${x.house}`, kind: 'HAWB', movement_id: x.movement, shipment_id: x.house, payment_indicator: 'PREPAID', occurred_at: hours(23) });
+  await g.post('dan:docs', `${doc}/approve`, doc, { occurred_at: hours(23) });
+  await g.post('docs', `/v1/orders/O-${x.house}/party-locks`, `/v1/orders/O-${x.house}`, { holder_id: `DOC-${x.house}`, occurred_at: hours(23) });
+  await g.post('lee:docs+finance-manager', `${doc}/issue`, doc, { credit_override_reason: 'the controller approved the credit', occurred_at: hours(24) });
+}
+
+/** A civil day in China, offset days from today. */
+export const day = (offset: number) => new Date(Date.now() + offset * 86_400_000 + 8 * 3_600_000).toISOString().slice(0, 10);
+
+/** FIN's settings of LE, by a finance person: books in CNY, the USD rates, the tax treatments, the DN and CN series. */
+export async function finSettings(g: Ground) {
+  const le = '/v1/fin/legal-entities/LE';
+  await g.post('finance', `${le}/policy`, '', { functional_currency: 'CNY', book_code: 'MAIN', occurred_at: hours(10) });
+  for (const [rate_type, rate] of [['ESTIMATE', 71_234], ['INVOICE', 71_300], ['ACCOUNTING', 71_250]] as const)
+    await g.post('finance', `${le}/exchange-rates`, `${le}/policy`, { rate_type, from: 'USD', rate, scale: 4, from_digits: 2, to_digits: 2, valid_from: hours(0), valid_until: hours(720), source: 'CFETS central parity', occurred_at: hours(10) });
+  for (const [charge_code, treatment, rate_bp] of [['AIR_FREIGHT', 'EXEMPT_INTL_FREIGHT_FORWARDING', 0], ['FUEL_SURCHARGE', 'EXEMPT_INTL_FREIGHT_FORWARDING', 0], ['DOC_FEE', 'TAXABLE', 600]] as const)
+    await g.post('finance', `${le}/tax-treatments`, `${le}/policy`, { charge_code, treatment, rate_bp, effective_from: day(-3), occurred_at: hours(24) });
+  for (const [kind, template] of [['DEBIT_NOTE', 'DN{seq:6}'], ['CREDIT_NOTE', 'CN{seq:6}']]) await g.post('finance', `${le}/invoice-series`, `${le}/policy`, { kind, template, first_number: 1, occurred_at: hours(24) });
+}
+
 // --- the walks through the UI ---
 
 /** Signs a person in to the tenant, in a browser context of their own. */

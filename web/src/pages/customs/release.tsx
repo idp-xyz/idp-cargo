@@ -14,7 +14,7 @@ import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, ReasonField, SelectField, TextField, reasonProblem } from '../../components/Fields';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
-import { DateTime, timeText } from '../../components/Values';
+import { DateTime, timeText, workerActor } from '../../components/Values';
 import { localInstant, newId, useParties } from '../../components/Lists';
 import { withValue } from '../finance/shared';
 import { conditionTone, stopping, type Condition } from './releases';
@@ -28,8 +28,6 @@ import {
 // authorization is no delivery; DOC works out the phase and decides every step.
 
 const g = zhCN.customs.releases;
-/** who the worker's own checks are recorded by (bootstrap.WorkerActor) */
-const worker = 'cargo-worker';
 type Release = components['schemas']['doc.CargoRelease'];
 type Authorization = components['schemas']['doc.ReleaseAuthorizationView'];
 type Check = components['schemas']['doc.ReleaseCheckView'];
@@ -243,7 +241,7 @@ export function CargoReleasePage() {
       <Section title={g.tabs.checks}>
         {(x.checks ?? []).slice().reverse().map((k: Check) => (
           <details key={k.no} className="rounded border border-idpxyz-border px-3 py-2">
-            <summary className="cursor-pointer select-none">{g.checkedAt(k.no ?? 0)} · <DateTime at={k.at} /> · {k.by === worker ? g.system : k.by} · {g.checkCols.version} {k.version}{stopping(k.conditions).length > 0 && ` · ${stopping(k.conditions).map((c) => enums.name('doc.cargo_release.condition', c.condition)).join(zhCN.sep)}`}</summary>
+            <summary className="cursor-pointer select-none">{g.checkedAt(k.no ?? 0)} · <DateTime at={k.at} /> · {k.by === workerActor ? g.system : k.by} · {g.checkCols.version} {k.version}{stopping(k.conditions).length > 0 && ` · ${stopping(k.conditions).map((c) => enums.name('doc.cargo_release.condition', c.condition)).join(zhCN.sep)}`}</summary>
             <div className="mt-2"><Conditions list={k.conditions ?? []} caption={g.checkedAt(k.no ?? 0)} /></div>
           </details>
         ))}

@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
-import { ApiError } from '../../api/problem';
 import { useEnums } from '../../api/enums';
 import { zhCN } from '../../i18n/zh-CN';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -10,7 +9,7 @@ import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../
 import { LocationInput } from '../../components/LocationInput';
 import { ProblemView } from '../../components/ProblemView';
 import { MinorMoney, majorText, newId, today, useCurrencyDigits } from '../../components/Lists';
-import { AmountFields, ChooseLines, amountOf, billable, enc, isDiscount, latest, useCreditors, useDebtors, withValue, type ChargeLine, type FreightJob } from './shared';
+import { AmountFields, ChooseLines, amountOf, billable, creditAccountQuery, enc, isDiscount, latest, useCreditors, useDebtors, withValue, type ChargeLine, type CreditAccount, type FreightJob } from './shared';
 
 // What a person does to a job (验收标准_阶段11_界面.md 二十一 6, 7): an accepted quote or the rate cards price it, a line is
 // recorded by hand, a side revised or an accrual released with a reason, its revenue billed to one debtor, and the job
@@ -242,7 +241,6 @@ export function linesToBill(job: FreightJob, debtor: string, currency: string): 
   return (job.lines ?? []).filter((l) => billable(l) && sellOf(l)?.party_id === debtor && (currency === job.functional_currency || sellOf(l)?.amount?.currency === currency));
 }
 
-type CreditAccount = components['schemas']['fin.CreditAccount'];
 
 /** How FIN dates what is due: the debtor's latest payment terms, or the invoice date without a credit account. */
 export function termsText(account: CreditAccount | null | undefined, name: (field: string, value?: string | null) => string): string {
@@ -274,18 +272,7 @@ function DebitNoteDialog(p: Props) {
   const [said, setSaid] = useState<Readonly<Record<string, boolean>>>({}); // the lines the person ticked or unticked
   const lines = linesToBill(p.job, debtor, currency);
   const ticked = new Set(lines.map(lineAsSeen).filter((k) => said[k] ?? seen.has(k)));
-  const account = useQuery({
-    queryKey: ['fin-credit', p.job.legal_entity_id, debtor],
-    queryFn: async ({ signal }) => {
-      try {
-        return (await getJSON<CreditAccount>(`/v1/fin/legal-entities/${enc(p.job.legal_entity_id ?? '')}/debtors/${enc(debtor)}/credit`, signal)).data;
-      } catch (e) {
-        if (e instanceof ApiError && e.problem.status === 404) return null; // no credit account: due on the invoice date
-        throw e;
-      }
-    },
-    enabled: !!debtor,
-  });
+  const account = useQuery(creditAccountQuery(p.job.legal_entity_id ?? '', debtor)); // null: no credit account, due on the invoice date
   return (
     <CommandDialog {...common(p, 'debit')} title={j.actions.debit} description={f.notes.debitNote} path={path(p.job, 'debit-notes')}
       body={() => (lines.length === 0 ? f.notes.nothingLeft(debtor, currency) : ticked.size === 0 ? f.notes.chooseLines : {
@@ -300,7 +287,7 @@ function DebitNoteDialog(p: Props) {
           text={(l) => <><span>{j.lineOf(l.line_no ?? 0, l.charge_code ?? '')}</span>{l.description && <span>{l.description}</span>}<MinorMoney m={sellOf(l)?.amount} />{!seen.has(lineAsSeen(l)) && <span className="text-amber-900">{f.notes.sinceOpened}</span>}</>} />
       )}
       <p>{f.notes.datedToday(today())}</p>
-      <p>{account.isPending ? zhCN.states.loading : account.isError ? f.notes.termsUnread : termsText(account.data, enums.name)}</p>
+      <p>{account.isPending ? zhCN.states.loading : account.isError ? f.notes.termsUnread : termsText(account.data?.data, enums.name)}</p>
     </CommandDialog>
   );
 }

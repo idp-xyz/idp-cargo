@@ -16,6 +16,7 @@ import { DateTime, Unset } from '../../components/Values';
 import { MinorMoney, newId, today } from '../../components/Lists';
 import { IssuedNote, jobQuery, refreshFinance } from './jobs';
 import { RequestFapiaoDialog } from './fapiao';
+import { RecordReceiptDialog } from './receipts';
 import { ChooseLines, JobLink, NoteLink, ShipmentLink, debtorFapiaoQuery, enc, fxText, latest, moneyColumn, taxText, type DebtorInvoice, type FinReceipt, type FreightJob } from './shared';
 
 // 账单 (验收标准_阶段11_界面.md 二十一 7, 8): the page of a debit or credit note as FIN issued it, never changed after: its
@@ -65,7 +66,7 @@ export function NotePage() {
   // the job says which lines are billed by this note still, and its revision is the one a credit note expects
   const mayCredit = x?.kind === 'DEBIT_NOTE' && x.state === 'ISSUED' && allowed('fin:IssueCreditNote') && allowed('fin:ReadProfit');
   const job = useQuery({ ...jobQuery(x?.job_id ?? ''), enabled: mayCredit });
-  const [dialog, setDialog] = useState<null | 'credit' | 'fapiao'>(null);
+  const [dialog, setDialog] = useState<null | 'credit' | 'fapiao' | 'receipt'>(null);
   const [notice, setNotice] = useState<string | null>(null); // the credit note just issued, by its number
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (!x) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>;
@@ -129,7 +130,7 @@ export function NotePage() {
         <Section title={n.settlements}>
           <DataTable<components['schemas']['fin.InvoiceSettlement']> caption={n.settlements} rows={x.settlements ?? []} rowKey={(s) => `${s.receipt_id}-${s.allocation_no}`}
             columns={[
-              { id: 'receipt', header: n.receipt, accessorFn: (s) => s.receipt_id ?? '' },
+              { id: 'receipt', header: n.receipt, accessorFn: (s) => s.receipt_id ?? '', cell: (c) => <Link to="/receipts/$id" params={{ id: c.row.original.receipt_id ?? '' }} className="text-idpxyz-accent underline">{c.row.original.receipt_id}</Link> },
               { id: 'date', header: n.settledOn, accessorFn: (s) => s.date ?? '' },
               moneyColumn('amount', n.lineCols.invoiced, (s) => s.amount),
             ]} />
@@ -144,10 +145,12 @@ export function NotePage() {
         status={<Tag tone={noteTone(x.state)}>{enums.name('fin.note.state', x.state)}</Tag>}
         actions={[
           mayCredit && job.data && !closed && <Button key="credit" variant="outline" className="text-[14px]" onClick={() => { setNotice(null); setDialog('credit'); }}>{n.credit}</Button>,
+          x.kind === 'DEBIT_NOTE' && (x.open?.minor ?? 0) > 0 && allowed('fin:RecordDebtorReceipt') && <Button key="receipt" variant="outline" className="text-[14px]" onClick={() => { setNotice(null); setDialog('receipt'); }}>{zhCN.settlement.receipts.record}</Button>,
           issued && allowed('fin:RequestFapiao') && <Button key="fapiao" variant="outline" className="text-[14px]" onClick={() => { setNotice(null); setDialog('fapiao'); }}>{f.fapiao.request}</Button>,
         ]}
         tabs={[{ id: 'overview', label: zhCN.docs.tabs.overview, content }]} />
       {dialog === 'credit' && job.data && <CreditNoteDialog note={x} job={job.data.data} revision={job.data.etag} onReload={() => void job.refetch()} onClose={() => setDialog(null)} onDone={(r) => { setNotice(r.number ?? ''); setDialog(null); refreshFinance(qc); }} />}
+      {dialog === 'receipt' && <RecordReceiptDialog entity={x.legal_entity_id ?? ''} debtor={x.debtor_party_id ?? ''} currency={x.currency} onClose={() => setDialog(null)} />}
       {dialog === 'fapiao' && <RequestFapiaoDialog entity={x.legal_entity_id ?? ''} debtor={x.debtor_party_id ?? ''} note={x} onClose={() => setDialog(null)} />}
     </>
   );

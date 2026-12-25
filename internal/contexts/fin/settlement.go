@@ -77,10 +77,11 @@ func (m *Module) GetDebtorReceipt(ctx context.Context, q api.GetDebtorReceipt) (
 	var out api.DebtorReceipt
 	err := d.Reader(ctx, func(txCtx context.Context) error {
 		r, revision, err := d.DebtorReceipts.Read(txCtx, domain.TenantID(q.TenantID), q.ReceiptID)
-		if err == nil {
-			out = receiptView(r, revision)
+		if err != nil {
+			return err
 		}
-		return err
+		out = receiptView(r, revision)
+		return m.numberNotes(txCtx, q.TenantID, []api.DebtorReceipt{out})
 	})
 	if err != nil {
 		return api.DebtorReceipt{}, classify(err)
@@ -96,7 +97,10 @@ func (m *Module) ListDebtorReceipts(ctx context.Context, q api.ListDebtorReceipt
 		for i, r := range receipts {
 			out = append(out, receiptView(r, revisions[i]))
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return m.numberNotes(txCtx, q.TenantID, out)
 	})
 	if err != nil {
 		return nil, classify(err)
