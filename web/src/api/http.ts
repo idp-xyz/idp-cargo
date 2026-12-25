@@ -111,6 +111,16 @@ export async function uploadEvidence(module: string, file: Blob, mediaType: stri
   return (await settle<EvidenceFile>(res)).data;
 }
 
+/** The bytes of a registered evidence file and its name, as whoever reads its module may have it (V2.192). */
+export async function fetchEvidence(storageId: string): Promise<{ blob: Blob; name: string }> {
+  if (!tokenOf()) throw signedOut();
+  const res = await call(`/v1/evidence-files/${encodeURIComponent(storageId)}`, { headers: headers({}) });
+  if (res.status === 401) unauthorized();
+  if (!res.ok) throw new ApiError(await problemOf(res));
+  const named = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1];
+  return { blob: await res.blob(), name: named ?? storageId };
+}
+
 /** A command made once per user action: its key, body (serialized once, with occurred_at where the command takes it)
  * and If-Match stay as they are on every resend. Keep it to resend the same command after an unknown result. */
 export interface PreparedCommand {

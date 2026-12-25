@@ -454,7 +454,7 @@ func (m *Manifest) Prepare(fresh ManifestContent, by string, at, entered time.Ti
 	v := &m.state.Versions[last]
 	switch {
 	case v.Status != VersionDraft:
-		return nil, nil, fmt.Errorf("%w: CUS_NO_DRAFT: the latest version is prepared already", ErrInvalidManifest)
+		return nil, nil, Refuse(ErrInvalidManifest, "CUS_NO_DRAFT", "the latest version is prepared already")
 	case blank(by) || at.IsZero() || entered.IsZero():
 		return nil, nil, fmt.Errorf("%w: who prepared it, and when", ErrInvalidManifest)
 	case at.Before(v.DraftedAt):
@@ -638,15 +638,9 @@ func (m *Manifest) receipt(id string) int {
 	return slices.IndexFunc(m.state.Receipts, func(r CustomsReceipt) bool { return r.ReceiptID == id })
 }
 
-// OfMessage answers the receipt a source's message number names, if recorded.
-func (m *Manifest) OfMessage(source ReceiptSource, message string) (CustomsReceipt, bool) {
-	message = strings.TrimSpace(message)
-	for _, r := range m.state.Receipts {
-		if r.Source == source && r.MessageID == message {
-			return r, true
-		}
-	}
-	return CustomsReceipt{}, false
+// Recorded answers the receipt already recorded of r's message, if any, as a clearance does.
+func (m *Manifest) Recorded(r CustomsReceipt) (CustomsReceipt, bool, error) {
+	return ofMessage(m.state.Receipts, r)
 }
 
 // secondPerson: an official document uploaded is verified by another person than who recorded it.
@@ -863,6 +857,25 @@ func (m *Manifest) FilingStatus() string {
 // NeedsUpdate reports whether the house manifest waits for the documents staff: a draft to prepare and hand over (L1).
 func (m *Manifest) NeedsUpdate() bool {
 	return m.state.Status == ManifestOpen && m.state.Level == L1 && m.Latest().Status == VersionDraft
+}
+
+// ToCheck counts the receipts of an open house manifest that wait for another person's check.
+func (m *Manifest) ToCheck() int {
+	n := 0
+	for _, r := range m.state.Receipts {
+		if m.state.Status == ManifestOpen && r.Status() == ReceiptPending {
+			n++
+		}
+	}
+	return n
+}
+
+// ToHandOver reports whether the latest version of an open L1 house manifest is not with the transmitter: a draft, one
+// prepared, or one whose hand-overs were blocked, failed or returned. Its filing's time limit still runs.
+func (m *Manifest) ToHandOver() bool {
+	return m.state.Status == ManifestOpen && m.state.Level == L1 && !slices.ContainsFunc(m.state.Submissions, func(s ManifestSubmission) bool {
+		return s.Version == m.Latest().No && s.Status.Live()
+	})
 }
 
 // Events answers the events not yet written.

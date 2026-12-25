@@ -27,7 +27,8 @@ export function mediaTypeOf(file: { name: string; type: string }): string | null
   return ({ pdf: 'application/pdf', eml: 'message/rfc822', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg' } as Record<string, string>)[ext] ?? null;
 }
 
-export function EvidenceFileField({ module, onChange }: { module: string; onChange: (v: Evidence | null) => void }) {
+/** label, hint: what the file is, when it is no carrier's answer; timeless: the command keeps no time of the file (V2.192). */
+export function EvidenceFileField({ module, onChange, label = e.label, hint = e.hint, timeless = false }: { module: string; onChange: (v: Evidence | null) => void; label?: string; hint?: string; timeless?: boolean }) {
   const id = useId();
   const [file, setFile] = useState<EvidenceFile | null>(null);
   const [name, setName] = useState('');
@@ -63,14 +64,14 @@ export function EvidenceFileField({ module, onChange }: { module: string; onChan
   };
   return (
     <>
-      <Field label={e.label} hint={e.hint} id={id}>
+      <Field label={label} hint={hint} id={id}>
         <input id={id} type="file" accept={`${evidenceMediaTypes.join(',')},.eml`} aria-describedby={`${id}-hint`} className="text-[14px]"
           onChange={(ev) => void choose(ev.target.files?.[0])} />
         {busy && <span role="status" className="text-[13px] text-idpxyz-textMuted">{e.uploading}</span>}
         {file && <span role="status" className="text-[13px] text-idpxyz-textMuted">{e.stored(name, Math.ceil(file.size_bytes / 1024), file.sha256.slice(0, 12))}</span>}
         {problem && <span role="alert" className="text-[13px] text-red-800 dark:text-red-300">{problem}</span>}
       </Field>
-      <DateTimeField label={e.captured} value={captured} onChange={(v) => { setCaptured(v); emit(file, v); }} />
+      {!timeless && <DateTimeField label={e.captured} value={captured} onChange={(v) => { setCaptured(v); emit(file, v); }} />}
     </>
   );
 }

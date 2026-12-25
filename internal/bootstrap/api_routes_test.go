@@ -126,7 +126,7 @@ var covered = []coverage{
 		reflect.TypeFor[cusapi.ReceiptQueries](), reflect.TypeFor[cusapi.ManifestCommands](), reflect.TypeFor[cusapi.ManifestQueries](),
 		reflect.TypeFor[cusapi.ScreeningCommands](), reflect.TypeFor[cusapi.ScreeningQueries](),
 		reflect.TypeFor[cusapi.ScreeningGateCommands](), reflect.TypeFor[cusapi.ScreeningGateQueries](),
-		reflect.TypeFor[cusapi.ScreeningShipmentCommands]()},
+		reflect.TypeFor[cusapi.ScreeningShipmentCommands](), reflect.TypeFor[cusapi.ListQueries]()},
 		internal: map[string]string{"ListCustomsCasesOfShipments": "the workbench's to-dos: a shipment waiting for its customs case (V2.148)",
 			"ListHouseManifestsOfShipments": "tracking's house manifest step and cases (V2.153)",
 			"ListScreeningOfSubjects":       "the screening gate's read of parties and orders (V2.155, V2.156)",

@@ -56,13 +56,16 @@ func TestHouseManifestLifecycle(t *testing.T) {
 	if _, _, err = m.Prepare(data, "docs-1", hours(2), hours(2)); err != nil {
 		t.Fatal(err)
 	}
+	if m.NeedsUpdate() || !m.ToHandOver() {
+		t.Fatal("prepared, and not with the transmitter")
+	}
 	if err = m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), limit, nil, "docs-1", hours(3), hours(3)); err != nil {
 		t.Fatal(err)
 	}
 	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), limit, nil, "docs-1", hours(3), hours(3)); !errors.Is(err, ErrManifestPending) {
 		t.Fatalf("a second hand-over while one waits: %v", err)
 	}
-	if m.FilingStatus() != ManifestSubmitted {
+	if m.FilingStatus() != ManifestSubmitted || m.ToHandOver() {
 		t.Fatalf("submitted: %s", m.FilingStatus())
 	}
 	// customs accepts: filed; the hand-over customs answered is not failed
@@ -113,7 +116,7 @@ func TestHouseManifestLifecycle(t *testing.T) {
 	if err = m.RecordReceipt(returned, hours(14), hours(14)); err != nil {
 		t.Fatal(err)
 	}
-	if s := m.State().Submissions[1]; s.Status != SubmissionReturned || m.FilingStatus() != ManifestRejected {
+	if s := m.State().Submissions[1]; s.Status != SubmissionReturned || m.FilingStatus() != ManifestRejected || !m.ToHandOver() {
 		t.Fatalf("returned: %s %s", s.Status, m.FilingStatus())
 	}
 	if err = m.HandOver("HM-S3", transmitter, 1, strings.Repeat("cd", 32), limit, app, "docs-1", hours(15), hours(15)); !errors.Is(err, ErrVersionReturned) {
@@ -183,6 +186,9 @@ func TestHouseManifestL0AndEnd(t *testing.T) {
 	if err = l0.RecordReceipt(slip, hours(3), hours(3)); err != nil {
 		t.Fatal(err)
 	}
+	if l0.ToCheck() != 1 || l0.ToHandOver() {
+		t.Fatalf("%d receipts to check, to hand over %v", l0.ToCheck(), l0.ToHandOver())
+	}
 	if err = l0.VerifyReceipt("R-1", "docs-1", hours(4), hours(4)); !errors.Is(err, ErrSecondPerson) {
 		t.Fatalf("an official document verified by who uploaded it: %v", err)
 	}
@@ -194,8 +200,20 @@ func TestHouseManifestL0AndEnd(t *testing.T) {
 	if err = l0.RecordReceipt(other, hours(5), hours(5)); err != nil {
 		t.Fatal(err)
 	}
-	if r, _ := l0.Receipt("R-2"); r.Status() != ReceiptNotMatched {
-		t.Fatalf("another house number: %s", r.Status())
+	if r, _ := l0.Receipt("R-2"); r.Status() != ReceiptNotMatched || l0.ToCheck() != 0 {
+		t.Fatalf("another house number: %s, %d to check", r.Status(), l0.ToCheck())
+	}
+	// written right, the same message is refused while the wrong one stands, and recorded once that is disputed (V2.192)
+	right := handReceipt("R-2B", "", ManifestAccepted, hours(5))
+	right.MessageID = other.MessageID
+	if _, ok, err := l0.Recorded(right); ok || !errors.Is(err, ErrMessageRecorded) {
+		t.Fatalf("another content under the message's number: %v %v", ok, err)
+	}
+	if err = l0.DisputeReceipt("R-2", "the house number is mistyped", "docs-1", hours(6), hours(6)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := l0.Recorded(right); ok || err != nil {
+		t.Fatalf("the message of a disputed receipt: %v %v", ok, err)
 	}
 }
 

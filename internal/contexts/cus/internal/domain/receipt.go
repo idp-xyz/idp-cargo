@@ -82,6 +82,7 @@ var (
 	ErrReceiptActedOn    = errors.New("cus: CUS_RECEIPT_ACTED_ON: the receipt returned its hand-over and is not disputed; hand the declaration over again")
 	ErrCaseFiled         = errors.New("cus: CUS_CASE_FILED: the case was handed over or has receipts; it is not cancelled")
 	ErrReceiptIDTaken    = errors.New("cus: CUS_RECEIPT_ID_TAKEN: another receipt has the id")
+	ErrMessageRecorded   = errors.New("cus: CUS_MESSAGE_RECORDED: the source's message number is that of a receipt, not disputed, that says something else")
 	ErrAnswered          = errors.New("cus: CUS_ANSWERED_BY_CUSTOMS: customs answered the hand-over (it has receipts); it is not failed nor found not received")
 
 	declarationNo = regexp.MustCompile(`^[0-9]{18}$`)
@@ -279,15 +280,32 @@ func (cl *Clearance) Receipt(id string) (CustomsReceipt, bool) {
 	return CustomsReceipt{}, false
 }
 
-// OfMessage answers the receipt a source's message number names, if recorded.
-func (cl *Clearance) OfMessage(source ReceiptSource, message string) (CustomsReceipt, bool) {
-	message = strings.TrimSpace(message)
-	for _, r := range cl.receipts {
-		if r.Source == source && r.MessageID == message {
-			return r, true
+// Recorded answers the receipt already recorded of r's message, if any: the same message again is its first receipt; one
+// that says something else under its number is refused (ErrMessageRecorded); a disputed one is recorded again (the review
+// of V2.192, H2).
+func (cl *Clearance) Recorded(r CustomsReceipt) (CustomsReceipt, bool, error) {
+	return ofMessage(cl.receipts, r)
+}
+
+func ofMessage(receipts []CustomsReceipt, r CustomsReceipt) (CustomsReceipt, bool, error) {
+	r = trimmed(r)
+	for _, e := range receipts {
+		if e.Source != r.Source || e.MessageID != r.MessageID || e.Status() == ReceiptDisputed {
+			continue
 		}
+		if !e.says(r) {
+			return CustomsReceipt{}, false, fmt.Errorf("%w: receipt %s, %s of %s", ErrMessageRecorded, e.ReceiptID, e.Kind, e.CustomsAt.Format(time.RFC3339))
+		}
+		return e, true, nil
 	}
-	return CustomsReceipt{}, false
+	return CustomsReceipt{}, false, nil
+}
+
+// says reports whether two receipts say the same of customs: the kind, the hand-over, customs' time (to the microsecond
+// it is kept at), the numbers and the reason. The file is not compared: a mail saved twice makes two.
+func (r CustomsReceipt) says(o CustomsReceipt) bool {
+	return r.Kind == o.Kind && r.SubmissionID == o.SubmissionID && r.CustomsAt.Truncate(time.Microsecond).Equal(o.CustomsAt.Truncate(time.Microsecond)) &&
+		r.UnifiedNo == o.UnifiedNo && r.DeclarationNo == o.DeclarationNo && sameBill(r.BillNo, o.BillNo) && r.Reason == o.Reason
 }
 
 func (cl *Clearance) index(id string) int {

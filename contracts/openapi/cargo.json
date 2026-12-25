@@ -3667,6 +3667,73 @@
         },
         "type": "object"
       },
+      "cus.CustomsCaseList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/cus.CustomsCaseSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "cus.CustomsCaseSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "broker_party_id": {
+            "type": "string"
+          },
+          "case_id": {
+            "type": "string"
+          },
+          "exporter_party_id": {
+            "type": "string"
+          },
+          "filer": {
+            "type": "string"
+          },
+          "held": {
+            "type": "boolean"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "receipts_not_matched": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "receipts_to_check": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "release_status": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "cus.CustomsReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -4366,6 +4433,13 @@
             "format": "date-time",
             "type": "string"
           },
+          "deadline_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deadline_source": {
+            "type": "string"
+          },
           "document_id": {
             "type": "string"
           },
@@ -4412,11 +4486,98 @@
           "status": {
             "type": "string"
           },
+          "to_hand_over": {
+            "type": "boolean"
+          },
           "versions": {
             "items": {
               "$ref": "#/components/schemas/cus.ManifestVersion"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "cus.HouseManifestList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/cus.HouseManifestSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "cus.HouseManifestSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deadline_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "deadline_source": {
+            "type": "string"
+          },
+          "document_id": {
+            "type": "string"
+          },
+          "filing_status": {
+            "type": "string"
+          },
+          "house_number": {
+            "type": "string"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "manifest_id": {
+            "type": "string"
+          },
+          "master_number": {
+            "type": "string"
+          },
+          "needs_update": {
+            "type": "boolean"
+          },
+          "problems": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "receipts_to_check": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "to_hand_over": {
+            "type": "boolean"
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -5413,6 +5574,87 @@
             "type": "string"
           },
           "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "doc.CargoReleaseList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/doc.CargoReleaseSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "doc.CargoReleaseSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_party_id": {
+            "type": "string"
+          },
+          "case_id": {
+            "type": "string"
+          },
+          "checked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/doc.ReleaseCondition"
+            },
+            "type": "array"
+          },
+          "document_id": {
+            "type": "string"
+          },
+          "document_number": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "late_revocation": {
+            "type": "boolean"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "phase": {
+            "type": "string"
+          },
+          "release_type": {
+            "type": "string"
+          },
+          "reported_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "revoked_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "shipment_id": {
+            "type": "string"
+          },
+          "valid_until": {
+            "format": "date-time",
             "type": "string"
           }
         },
@@ -19020,7 +19262,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.191"
+    "version": "2.192"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -22915,6 +23157,91 @@
         "x-revision-from": "GET /v1/cargo-lots/{lot_id}"
       }
     },
+    "/v1/cargo-release-summaries": {
+      "get": {
+        "operationId": "doc.ListCargoReleaseSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "phase",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_party_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/doc.CargoReleaseList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "List the cargo release cases, the latest opened first, a page at a time (V2.192)",
+        "tags": [
+          "doc"
+        ],
+        "x-calls": "ListCargoReleaseSummaries",
+        "x-permission": "doc:Read"
+      }
+    },
     "/v1/cargo-releases": {
       "post": {
         "operationId": "doc.OpenCargoRelease",
@@ -23418,12 +23745,12 @@
             "description": "a problem"
           }
         },
-        "summary": "Release the credit condition while FIN has no decision (doc:OverrideCreditCheck too)",
+        "summary": "Release the credit condition while FIN has no decision, with its reason (doc:OverrideCreditCheck, by name)",
         "tags": [
           "doc"
         ],
         "x-calls": "OverrideCargoReleaseCredit",
-        "x-permission": "doc:OverrideCargoReleaseCredit",
+        "x-permission": "doc:OverrideCreditCheck (granted by name only)",
         "x-revision-from": "GET /v1/cargo-releases/{case_id}"
       }
     },
@@ -27504,6 +27831,112 @@
         "x-calls": ""
       }
     },
+    "/v1/customs-case-summaries": {
+      "get": {
+        "operationId": "cus.ListCustomsCaseSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "filer",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "broker_party_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "awaiting_check",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "held",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "not_released",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.CustomsCaseList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "List the customs cases, the latest opened first, a page at a time (V2.192)",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "ListCustomsCaseSummaries",
+        "x-permission": "cus:Read"
+      }
+    },
     "/v1/customs-cases": {
       "post": {
         "operationId": "cus.OpenCustomsCase",
@@ -28227,7 +28660,7 @@
             "description": "a problem"
           }
         },
-        "summary": "Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before answers its first receipt",
+        "summary": "Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else",
         "tags": [
           "cus"
         ],
@@ -30646,6 +31079,26 @@
       }
     },
     "/v1/evidence-files": {
+      "get": {
+        "description": "A route written before V2.106: its body and response are described in the context's adapter and in docs/api.",
+        "operationId": "platform.get_v1_evidence-files",
+        "responses": {
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "tags": [
+          "platform"
+        ],
+        "x-calls": ""
+      },
       "post": {
         "description": "A route written before V2.106: its body and response are described in the context's adapter and in docs/api.",
         "operationId": "platform.post_v1_evidence-files",
@@ -41472,6 +41925,98 @@
         "x-calls": ""
       }
     },
+    "/v1/house-manifest-summaries": {
+      "get": {
+        "operationId": "cus.ListHouseManifestSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "filing_status",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "needs_update",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "awaiting_check",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "master_number",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "shipment_ids",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.HouseManifestList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "List the house manifests, the latest opened first, a page at a time (V2.192)",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "ListHouseManifestSummaries",
+        "x-permission": "cus:Read"
+      }
+    },
     "/v1/house-manifests/to-update": {
       "get": {
         "operationId": "cus.ListHouseManifestsToUpdate",
@@ -41865,7 +42410,7 @@
             "description": "a problem"
           }
         },
-        "summary": "Record customs' receipt of a house manifest; a source's message recorded before answers its first receipt",
+        "summary": "Record customs' receipt of a house manifest; a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else",
         "tags": [
           "cus"
         ],

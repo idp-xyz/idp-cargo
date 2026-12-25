@@ -487,7 +487,11 @@ func (p *Platform) contexts(m margins) (contexts, error) {
 	if err != nil {
 		return contexts{}, err
 	}
-	cus, err := p.CUS(cusSources.WithManifests(doc, org, phy, book), permissions{})
+	var cusOpts []cusmodule.Option
+	if m.evidence != nil {
+		cusOpts = append(cusOpts, cusmodule.WithEvidence(m.evidence)) // V2.192, 二十三 5
+	}
+	cus, err := p.CUS(cusSources.WithManifests(doc, org, phy, book), permissions{}, cusOpts...)
 	if err != nil {
 		return contexts{}, err
 	}

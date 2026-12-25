@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -29,8 +30,9 @@ import (
 // and size. Whoever reads the module reads its files. BOOK checks each reference against the register.
 
 // EvidenceModules are the modules files are uploaded for: BOOK first (九 6), SEA for its master bills and carrier facts
-// (V2.183, 十四之二 6), DOC for the carrier's master bills it records (V2.186, 十七 3).
-var EvidenceModules = []string{"BOOK", "SEA", "DOC"}
+// (V2.183, 十四之二 6), DOC for the carrier's master bills it records (V2.186, 十七 3) and the agents' release reports, CUS for
+// customs' receipts, the hand-overs' answers, entrustments and supporting documents (V2.192, 二十三 5).
+var EvidenceModules = []string{"BOOK", "SEA", "DOC", "CUS"}
 
 // ActionUploadEvidence is the permission to upload a module's evidence ("book:UploadEvidence").
 const ActionUploadEvidence = "UploadEvidence"
@@ -64,6 +66,8 @@ func (f EvidenceFiles) tx(ctx context.Context, tenant string, do func(context.Co
 		return do(txCtx, e)
 	})
 }
+
+var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 const evidenceColumns = `storage_id,module,sha256,media_type,size_bytes,uploaded_by,uploaded_at`
 
@@ -176,7 +180,8 @@ func (f EvidenceFiles) Read(ctx context.Context, tenant string, x EvidenceFile) 
 var evidenceExtensions = map[string]string{evidence.MediaPDF: ".pdf", evidence.MediaMail: ".eml", evidence.MediaPNG: ".png", evidence.MediaJPEG: ".jpg",
 	evidence.MediaJSON: ".json"}
 
-// evidenceRoutes are the evidence files' routes: an upload, whose body is the file, and a download.
+// evidenceRoutes are the evidence files' routes: an upload, whose body is the file, a download, and the file of a module
+// with a SHA-256 (V2.192: an entrustment records its document's digest only).
 type evidenceRoutes struct {
 	files  *EvidenceFiles
 	logger *slog.Logger
@@ -185,6 +190,7 @@ type evidenceRoutes struct {
 func (e evidenceRoutes) RegisterHTTP(r *httpapi.Routes) {
 	mux := r.LegacyMux("platform")
 	mux.HandleFunc("POST /v1/evidence-files", e.upload)
+	mux.HandleFunc("GET /v1/evidence-files", e.find)
 	mux.HandleFunc("GET /v1/evidence-files/{storage_id}", e.download)
 }
 
@@ -228,6 +234,39 @@ func (e evidenceRoutes) upload(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpapi.WriteJSON(w, http.StatusCreated, x)
 	}
+}
+
+// find answers the module's file with a SHA-256: one item, or none when the person does not read the module, as download.
+func (e evidenceRoutes) find(w http.ResponseWriter, r *http.Request) {
+	if e.files == nil || e.files.Store == nil {
+		httpapi.WriteProblem(w, r, http.StatusServiceUnavailable, "EVIDENCE_STORE_NOT_CONFIGURED", "the evidence store is not configured")
+		return
+	}
+	p, ok := identity.PrincipalFrom(r.Context())
+	if !ok {
+		httpapi.WriteProblem(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "a verified token")
+		return
+	}
+	module, sha := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("module"))), r.URL.Query().Get("sha256")
+	if !slices.Contains(EvidenceModules, module) || !sha256Hex.MatchString(sha) {
+		httpapi.WriteProblem(w, r, http.StatusUnprocessableEntity, "EVIDENCE_MODULE", fmt.Sprintf("module is one of %v, sha256 is 64 lower-case hexadecimal characters", EvidenceModules))
+		return
+	}
+	out := struct {
+		Items []EvidenceFile `json:"items"`
+	}{Items: []EvidenceFile{}}
+	if identity.Authorize(r.Context(), strings.ToLower(module), p.TenantID, p.ActorID, identity.ActionRead) == nil {
+		x, found, err := e.files.bySHA(r.Context(), p.TenantID, module, sha)
+		if err != nil {
+			e.logger.Error("evidence: a file was not found", "tenant", p.TenantID, "error", err)
+			httpapi.WriteProblem(w, r, http.StatusInternalServerError, "INTERNAL", "the file was not read")
+			return
+		}
+		if found {
+			out.Items = append(out.Items, x)
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
 func (e evidenceRoutes) download(w http.ResponseWriter, r *http.Request) {

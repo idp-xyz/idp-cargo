@@ -3,6 +3,8 @@
 // idp-ui's own strings come from its zhCN (UIMessagesProvider). Business names (to-do kinds, roles, the to-do modules)
 // come from GET /v1/enumerations.
 
+import { customs } from './customs';
+
 /** EVT's names of what sources disagree on (evt domain, event.label), in Chinese: the milestone, a part, a part on a
  * flight or voyage, a flight or voyage, an instant, the whole reported before its parts. */
 export function disagreement(label: string): string {
@@ -109,6 +111,7 @@ export const zhCN = {
       loading: '装载',
       documents: '单证',
       'issuance-authorities': '签发授权',
+      'filing-capabilities': '申报能力',
       'cargo-releases': '放货',
       'customs-cases': '报关案',
       'house-manifests': '分舱单',
@@ -296,6 +299,7 @@ export const zhCN = {
       MISSING_CUSTOMS_CASE: '缺报关案：建立报关案',
       CUSTOMS_ORDERS_DISAGREE: '报关与订单不一致：核对后更正',
       MANIFEST_TO_UPDATE: '分舱单要更新：更新后重发',
+      CUSTOMS_RECEIPT_TO_CHECK: '有回执等核对：对着凭证核对，不对的标争议',
       RELEASE_TO_REVOKE: '放货要撤销：撤销放货指令',
       SCREENING_HOLD: '筛查扣留：合规人员复核后放行或确认命中',
       SCREENING_HOLD_HINT: '筛查有提示：留意合规复核结果',
@@ -1379,6 +1383,8 @@ export const zhCN = {
       changedMeanwhile: (version: number) => `别人刚存了第 ${version} 版。先看过现在的资料，再决定是不是用你填的存一版。`, goOn: '看过了，用我填的',
     },
   },
+  /** V2.192: customs, house manifests and cargo releases (customs.ts) */
+  customs,
   lists: {
     any: '全部',
     anyEntity: '全部法人',
@@ -1841,11 +1847,11 @@ export const zhCN = {
     DOC_CONTACTS_PURGED: '这次发送的联系人记录已按期限删除',
     DOC_SELF_VERIFICATION: '承运人提单要由记录人以外的另一人核对',
     DOC_EVIDENCE_UNKNOWN: '证据文件不对：要先上传给单证，摘要和类型要和上传的一致',
-    DOC_NO_RELEASE_IN_FORCE: '这份单证没有生效的放货',
-    DOC_RELEASE_BLOCKED: '放货被拦下：按放货案的说明处理',
-    DOC_RELEASE_CASE_EXISTS: '这份单证已经有放货案了',
-    DOC_RELEASE_CLOSED: '放货案已关闭',
-    DOC_RELEASE_IN_FORCE: '已有生效的放货',
+    DOC_NO_RELEASE_IN_FORCE: '现在没有生效的授权，不用撤销：重新读取看现在的状态',
+    DOC_RELEASE_BLOCKED: '有条件没通过，没有授权：在放货案里看是哪一条、找谁处理，再查一遍',
+    DOC_RELEASE_CASE_EXISTS: '这份分单已经有没结束的放货案：打开那一个',
+    DOC_RELEASE_CLOSED: '放货案已结束，不能再改；要放货就重新开案',
+    DOC_RELEASE_IN_FORCE: '还有生效的授权：先撤销，再授权或结束',
     FIN_NO_POLICY: '这个法人还没有财务设置（本位币和账簿）：先由财务主管开立',
     FIN_FAPIAO_COVERS: '这张账单已经申请或开了发票：先记发票没开成，或记红字发票',
     FIN_FAPIAO_NUMBER_USED: '这个发票号码已经记过了',
@@ -1934,6 +1940,7 @@ export const zhCN = {
     ONE_STEP_NO_REQUEST: '这个操作没有保存请求内容，不能续做：由发起人用原来的内容重发，或者放弃',
     ONE_STEP_OUTCOME_UNKNOWN: '有一步的结果还不知道：用同一个编号重发，会先查清楚再继续',
     SHIPMENT_CANCELLED: '货票已取消，不能再记录装载证据',
+    ...customs.errors,
   },
 } as const;
 

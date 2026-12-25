@@ -79,6 +79,10 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/filing-capabilities', 'customs', 'V2.192'],
   ['/v1/house-manifests', 'manifests', 'V2.192'],
   ['/v1/cargo-releases', 'releases', 'V2.192'],
+  ['/v1/customs-case-summaries', 'customs', 'V2.192'],
+  ['/v1/house-manifest-summaries', 'manifests', 'V2.192'],
+  ['/v1/cargo-release-summaries', 'releases', 'V2.192'],
+  ['/v1/evidence-files', 'customs', 'V2.192'],
   ['/v1/screening', 'screening', 'V2.194'],
   ['/v1/personal-data-requests', 'privacy', 'V2.194'],
   ['/v1/order-contact-erasures', 'privacy', 'V2.194'],
@@ -94,6 +98,9 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   // V2.187: a subject's milestones open its timeline (an evidence conflict's case points there); before the subjects' own pages
   [/^\/v1\/shipments\/([^/]+)\/milestones/, (m) => `/milestones/shipment/${m[1]}`],
   [/^\/v1\/consolidations\/([^/]+)\/milestones/, (m) => `/milestones/consolidation/${m[1]}`],
+  // V2.192: what is missing of a shipment's customs is opened on its tab, a document's manifests and release on its own
+  [/^\/v1\/shipments\/([^/]+)\/customs-(?:case|release)/, (m) => `/shipments/${m[1]}?tab=customs`],
+  [/^\/v1\/documents\/([^/]+)\/(?:house-manifests|cargo-releases)/, (m) => `/documents/${m[1]}?tab=release`],
   // V2.188's review, M3: a date answer is recorded on the exceptions desk, a capacity change handled on the consolidation's 异常与审计
   [/^\/v1\/shipments\/([^/]+)\/date-answers/, (m) => `/exceptions?shipment=${m[1]}`],
   [/^\/v1\/consolidations\/([^/]+)\/workbench/, (m) => `/consolidations/${m[1]}?tab=audit`],
@@ -155,6 +162,19 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   [/^\/v1\/fin\/consolidations\/([^/]+)\/profit$/, (m) => `/consolidations/${m[1]}?tab=money`],
   [/^\/v1\/fin\/legal-entities\/([^/]+)\/job-profits$/, (m) => `/profit?entity=${m[1]}`],
   [/^\/v1\/fin\/cost-review-requests(\/|$)/, () => '/profit'],
+  // V2.192
+  [/^\/v1\/customs-cases\/([^/]+)\/receipts/, (m) => `/customs-cases/${m[1]}?tab=receipts`],
+  [/^\/v1\/customs-cases\/([^/]+)/, (m) => `/customs-cases/${m[1]}`],
+  [/^\/v1\/(customs-cases|customs-case-summaries)$/, () => '/customs-cases'],
+  [/^\/v1\/export-declarations\/([^/]+)/, (m) => `/export-declarations/${m[1]}`],
+  [/^\/v1\/filing-capabilities(\/|$)/, () => '/filing-capabilities'],
+  [/^\/v1\/(house-manifests\/to-update)$/, () => '/house-manifests?show=UPDATE'],
+  [/^\/v1\/house-manifests\/([^/]+)\/receipts/, (m) => `/house-manifests/${m[1]}?tab=receipts`],
+  [/^\/v1\/house-manifests\/([^/]+)/, (m) => `/house-manifests/${m[1]}`],
+  [/^\/v1\/house-manifest-summaries$/, () => '/house-manifests'],
+  [/^\/v1\/cargo-releases\/to-revoke$/, () => '/cargo-releases?phase=CONDITIONS_CHANGED'],
+  [/^\/v1\/cargo-releases\/([^/]+)/, (m) => `/cargo-releases/${m[1]}`],
+  [/^\/v1\/(cargo-releases|cargo-release-summaries)$/, () => '/cargo-releases'],
 ];
 
 /** The UI's own reads, which no screen stands for. */

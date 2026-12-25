@@ -68,7 +68,7 @@ func (b Broker) check() error {
 	case blank(b.PartyID) || len(b.PartyID) > 64 || b.PartyID != strings.TrimSpace(b.PartyID):
 		return fmt.Errorf("%w: a broker needs its party", ErrInvalidCapability)
 	case !customsCode.MatchString(b.CustomsCode):
-		return fmt.Errorf("%w: CUS_BROKER_NO_CUSTOMS_CODE: broker %s has no customs code (CN_CUSTOMS, 10 characters) in ORG", ErrInvalidCapability, b.PartyID)
+		return Refuse(ErrInvalidCapability, "CUS_BROKER_NO_CUSTOMS_CODE", "broker %s has no customs code (CN_CUSTOMS, 10 characters) in ORG", b.PartyID)
 	case b.From.IsZero() || (!b.Until.IsZero() && !b.Until.After(b.From)):
 		return fmt.Errorf("%w: broker %s: the validity starts, and ends after it starts", ErrInvalidCapability, b.PartyID)
 	case blank(b.EvidenceRef) || utf8.RuneCountInString(b.EvidenceRef) > 200:
@@ -128,7 +128,7 @@ func RecordCapability(last *CapabilityVersion, v CapabilityVersion) (CapabilityV
 // Suspend makes the version that suspends last: the same level and brokers, in force as L0 until a new version.
 func Suspend(last *CapabilityVersion, reason, by string, at time.Time) (CapabilityVersion, error) {
 	if last == nil || last.Status != Active {
-		return CapabilityVersion{}, fmt.Errorf("%w: CUS_CAPABILITY_NOT_ACTIVE: only a capability in force is suspended", ErrInvalidCapability)
+		return CapabilityVersion{}, Refuse(ErrInvalidCapability, "CUS_CAPABILITY_NOT_ACTIVE", "only a capability in force is suspended")
 	}
 	v := *last
 	v.Brokers = slices.Clone(last.Brokers)

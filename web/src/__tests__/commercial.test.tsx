@@ -52,6 +52,7 @@ describe('the lists’ filters (十二 1)', () => {
     expect(dayStart('')).toBe('');
     expect(dayStart('2026-13-01')).toBeNull();
     expect(localInstant('2026-12-24T08:30')).toBe('2026-12-24T00:30:00.000Z');
+    expect(localInstant('2026-12-24T08:30:07')).toBe('2026-12-24T00:30:07.000Z');
     expect(localInstant('tomorrow')).toBeNull();
   });
 });

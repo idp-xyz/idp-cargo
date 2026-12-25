@@ -40,7 +40,7 @@ import (
 //   - Customs (since V2.148): the operator, the supervisor and the documentation staff open customs cases and record
 //     their entrustments and documents ("cus:*"); the warehouse and the finance staff read them ("cus:Read"). Which
 //     brokers a legal entity's data may go to, its filing capability, is the administrator's ("cus:ManageFilingCapability",
-//     by name only).
+//     by name only), with the file that shows each broker's qualification (since V2.192).
 //   - Screening (since V2.155, the owner's thirty-fifth decision 4): the compliance staff alone import and verify the
 //     lists, release a hold, review a release and confirm a hit ("cus:ImportScreeningList", "cus:VerifyScreeningList",
 //     "cus:ReleaseScreeningHold", "cus:ReviewScreeningRelease", "cus:ConfirmScreeningHit", by name only), and read
@@ -75,7 +75,7 @@ var Roles = map[string][]string{
 		"org:HandlePersonalDataRequests", "org:FindPersonalData", "com:FindPersonalData", "sea:FindPersonalData", "doc:FindPersonalData",
 		"com:ReadOrderContacts", "sea:Read", "sea:ReadVgmSignatory"},
 	"admin": {"org:*", "org:ConfirmOnboarding", "org:ManageInboundConnections", "fin:ApproveSettings", "sea:ApproveSettings", "phy:ApproveSettings", "phy:Read", "com:Read", "com:SetOrderPolicy",
-		"evt:ApproveSettings", "evt:Read", "cus:ManageFilingCapability", "cus:Read"},
+		"evt:ApproveSettings", "evt:Read", "cus:ManageFilingCapability", "cus:UploadEvidence", "cus:Read"},
 	"compliance": {"org:Read", "com:Read", "ful:Read", "doc:Read", "cus:Read", "cus:ScreenSubjects", "cus:ReadScreening", "cus:ManageScreeningGate", "cus:ImportScreeningList", "cus:VerifyScreeningList",
 		"cus:ReleaseScreeningHold", "cus:ReviewScreeningRelease", "cus:ConfirmScreeningHit"},
 	"consultant": {"org:Read", "org:ReadOnboarding", "org:ProposeOnboarding", "fin:ConfigureSettings", "sea:ConfigureSettings", "phy:ConfigureSettings", "phy:Read"},

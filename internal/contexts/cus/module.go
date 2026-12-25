@@ -35,6 +35,7 @@ type Module struct {
 	clock    bento.SystemClock
 	window   kernel.RecordWindow
 	renderer cuspdf.Renderer
+	evidence api.EvidenceStore // the platform's evidence store (V2.192); nil records references as given
 }
 
 // Option configures a Module.
@@ -42,6 +43,10 @@ type Option func(*Module)
 
 // WithRecordWindow sets how far a command's business time may lie before the time CUS records it (T1).
 func WithRecordWindow(w kernel.RecordWindow) Option { return func(m *Module) { m.window = w } }
+
+// WithEvidence has CUS check the evidence its commands name in the platform's evidence store (V2.192; 验收标准_阶段11_界面.md
+// 二十三 5): a file of the store is CUS's, with that SHA-256.
+func WithEvidence(s api.EvidenceStore) Option { return func(m *Module) { m.evidence = s } }
 
 var (
 	_ api.Commands = (*Module)(nil)
@@ -97,13 +102,14 @@ func (m *Module) deps(tenant, commandID string) application.Deps {
 		Screening:        postgres.ScreeningStore{DB: m.db},
 		ScreeningSources: m.screen,
 		ManifestRenderer: m.renderer,
+		Evidence:         m.evidence,
 	}
 }
 
 func (m *Module) queries(tenant string) application.Queries {
 	return application.Queries{Tx: bento.TenantTransactor{DB: m.db, Tenant: tenant, Snapshot: true}, Capabilities: postgres.CapabilityStore{DB: m.db},
 		Cases: postgres.CaseStore{DB: m.db}, Clock: m.clock, Declarations: postgres.DeclarationStore{DB: m.db}, Clearances: postgres.ClearanceStore{DB: m.db},
-		Manifests: postgres.ManifestStore{DB: m.db}, Screening: postgres.ScreeningStore{DB: m.db}}
+		Manifests: postgres.ManifestStore{DB: m.db}, Screening: postgres.ScreeningStore{DB: m.db}, Lists: postgres.Lists{DB: m.db}}
 }
 
 func (m *Module) RecordFilingCapability(ctx context.Context, cmd api.RecordFilingCapability) (api.Receipt, error) {
@@ -246,7 +252,7 @@ func wrap(err error) error {
 		errors.Is(err, application.ErrWrittenMeanwhile), errors.Is(err, application.ErrDeclarationIDTaken), errors.Is(err, application.ErrReceiptIDTaken),
 		errors.Is(err, domain.ErrReceiptIDTaken):
 		kind = api.ErrConflict
-	case application.IsRefusal(err), errors.Is(err, kernel.ErrOutsideRecordWindow):
+	case application.IsRefusal(err), errors.Is(err, kernel.ErrOutsideRecordWindow), errors.Is(err, api.ErrEvidenceUnknown):
 		kind = api.ErrRejected
 	default:
 		return err

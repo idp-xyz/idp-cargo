@@ -94,10 +94,13 @@ func Register(r *httpapi.Routes, s Service) {
 	const rel = "/v1/cargo-releases/{case_id}"
 	httpapi.Command(r, k, created(cmd("/v1/cargo-releases", "OpenCargoRelease", "Open the release case of an issued house document, checking its four conditions")), s.OpenCargoRelease)
 	httpapi.Query(r, k, read(rel, "GetCargoRelease", "A release case: its checks, authorizations, sendings and the agent's reports"), s.GetCargoRelease)
+	httpapi.Query(r, k, read("/v1/cargo-release-summaries", "ListCargoReleaseSummaries", "List the cargo release cases, the latest opened first, a page at a time (V2.192)"), s.ListCargoReleaseSummaries)
 	httpapi.Query(r, k, read("/v1/cargo-releases/to-revoke", "ListCargoReleasesToRevoke", "The cases whose conditions changed under an authorization in force"), s.ListCargoReleasesToRevoke)
 	httpapi.Query(r, k, read(d+"/cargo-releases", "ListCargoReleasesOfDocument", "A house document's release cases"), s.ListCargoReleasesOfDocument)
 	httpapi.Command(r, k, cmd(rel+"/check", "CheckCargoRelease", "Check the four conditions again"), s.CheckCargoRelease)
-	httpapi.Command(r, k, cmd(rel+"/credit-override", "OverrideCargoReleaseCredit", "Release the credit condition while FIN has no decision (doc:OverrideCreditCheck too)"), s.OverrideCargoReleaseCredit)
+	override := cmd(rel+"/credit-override", "OverrideCargoReleaseCredit", "Release the credit condition while FIN has no decision, with its reason (doc:OverrideCreditCheck, by name)")
+	override.Action, override.Named = api.ActionOverrideCreditCheck, true
+	httpapi.Command(r, k, override, s.OverrideCargoReleaseCredit)
 	httpapi.Command(r, k, cmd(rel+"/authorize", "AuthorizeCargoRelease", "Authorize the release to the destination agent, its instruction prepared"), s.AuthorizeCargoRelease)
 	httpapi.Command(r, k, cmd(rel+"/revoke", "RevokeCargoRelease", "Revoke the authorization in force, its notice prepared"), s.RevokeCargoRelease)
 	httpapi.Command(r, k, cmd(rel+"/sendings/{sending_no}/outcome", "RecordCargoReleaseSending", "Record what became of a sending to the agent"), s.RecordCargoReleaseSending)

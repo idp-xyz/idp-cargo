@@ -308,16 +308,30 @@ func TestCargoReleaseReviewV2154(t *testing.T) {
 	}
 	now := func() time.Time { return time.Now().UTC() }
 
+	if rows := releaseListHolds(t, ctx, m.doc, tenant); rows["REL-H01"].ReportedAt.IsZero() || !rows["REL-H01"].LateRevocation || len(rows) != 2 { // V2.192
+		t.Fatalf("the rows: %+v", rows)
+	}
 	// H01 again: a case on its bill, the credit overridden, authorized
 	r, err := m.doc.OpenCargoRelease(ctx, docapi.OpenCargoRelease{CommandID: "open-b", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-B",
 		DocumentID: "DOC-HBL-H01", OccurredAt: now()})
 	must("open", err)
-	r, err = m.doc.OverrideCargoReleaseCredit(ctx, docapi.OverrideCargoReleaseCredit{CommandID: "credit-b", TenantID: tenant, ActorID: "docs-1",
-		CaseID: "REL-H01-B", ExpectedRevision: r.Revision, Reason: "the controller approved the credit", OccurredAt: now()})
+	// the credit by the roles as they are: the finance manager's, not the documents staff's nor another finance person's (V2.192)
+	override := docapi.OverrideCargoReleaseCredit{CommandID: "credit-b", TenantID: tenant, CaseID: "REL-H01-B", ExpectedRevision: r.Revision,
+		Reason: "the controller approved the credit", OccurredAt: now()}
+	for _, role := range []string{"docs", "finance", "finance-manager"} {
+		override.ActorID = role + "-1"
+		r, err = m.doc.OverrideCargoReleaseCredit(identity.WithPrincipal(context.Background(), identity.Principal{TenantID: tenant, ActorID: override.ActorID,
+			Permissions: Roles[role]}), override)
+		if role != "finance-manager" && !errors.Is(err, docapi.ErrUnauthorized) {
+			t.Fatalf("a credit override by %s: %v", role, err)
+		}
+	}
 	must("credit override", err)
+	releaseListHolds(t, ctx, m.doc, tenant) // V2.192
 	r, err = m.doc.CheckCargoRelease(ctx, docapi.CheckCargoRelease{CommandID: "check-b", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-B",
 		ExpectedRevision: r.Revision, OccurredAt: now()})
 	must("check", err)
+	releaseListHolds(t, ctx, m.doc, tenant) // V2.192
 	r, err = m.doc.AuthorizeCargoRelease(ctx, docapi.AuthorizeCargoRelease{CommandID: "auth-b", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-B",
 		ExpectedRevision: r.Revision, AgentPartyID: "agent-de", Channel: docapi.ChannelEmailPDF, OccurredAt: now()})
 	if err != nil || r.Phase != docapi.ReleasePhaseAuthorized {
@@ -329,6 +343,7 @@ func TestCargoReleaseReviewV2154(t *testing.T) {
 		t.Fatalf("an override while FIN has no decision is recorded: %v", err)
 	}
 	r.Revision++
+	releaseListHolds(t, ctx, m.doc, tenant) // V2.192
 	// nothing changed: the review records nothing
 	checks := len(get("REL-H01-B").Checks)
 	review("E-0", docapi.TransportDocumentIssued, map[string]string{"subject_id": "DOC-HBL-H01", "shipment_id": "SH-H01"})
@@ -365,6 +380,7 @@ func TestCargoReleaseReviewV2154(t *testing.T) {
 		t.Fatalf("a check by hand does not bring the authorization back: %+v %v", r, err)
 	}
 
+	releaseListHolds(t, ctx, m.doc, tenant) // V2.192
 	// the agent released under it before: spent, off the to-do list, closed without a revocation
 	sendings := len(get("REL-H01-B").Sendings)
 	r, err = m.doc.RecordCargoReleaseReport(ctx, docapi.RecordCargoReleaseReport{CommandID: "report-b", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-B",
@@ -374,12 +390,14 @@ func TestCargoReleaseReviewV2154(t *testing.T) {
 	if toRevoke("REL-H01-B") {
 		t.Fatal("a spent authorization is still to revoke")
 	}
+	releaseListHolds(t, ctx, m.doc, tenant) // V2.192
 	r, err = m.doc.CloseCargoRelease(ctx, docapi.CloseCargoRelease{CommandID: "close-b", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-B",
 		ExpectedRevision: r.Revision, Reason: "the consignee collected the cargo", OccurredAt: now()})
 	if c := get("REL-H01-B"); err != nil || c.Phase != docapi.ReleasePhaseClosed || len(c.Sendings) != sendings {
 		t.Fatalf("closed without a revocation: %+v %v (%d sendings, %d before)", r, err, len(c.Sendings), sendings)
 	}
 
+	releaseListHolds(t, ctx, m.doc, tenant) // V2.192
 	// a case of the cancelled bill, none live: closed by the review
 	_, err = m.doc.OpenCargoRelease(ctx, docapi.OpenCargoRelease{CommandID: "open-c", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-C",
 		DocumentID: "DOC-HBL-H01", OccurredAt: now()})
@@ -392,5 +410,103 @@ func TestCargoReleaseReviewV2154(t *testing.T) {
 	review("E-2", docapi.TransportDocumentCancelled, map[string]string{"subject_id": "DOC-HBL-H01", "shipment_id": "SH-H01"})
 	if c := get("REL-H01-C"); c.Phase != docapi.ReleasePhaseClosed || c.Status != "CLOSED" {
 		t.Fatalf("a case of a cancelled bill: %s %s", c.Phase, c.Status)
+	}
+}
+
+// V2.192 (验收标准_阶段11_界面.md 二十三 1, 5): the release cases' list through an expiry and a revocation in time, with a
+// tenant of the same ids kept out; a malformed question refused; an agent's report whose evidence the store does not hold
+// refused, after the permission.
+func TestCargoReleaseListV2192(t *testing.T) {
+	p, tenant, _, _ := releaseWorld(t)
+	_, second, _, _ := releaseWorld(t)
+	as := func(tenant, actor string) context.Context {
+		return identity.WithPrincipal(context.Background(), identity.Principal{TenantID: tenant, ActorID: actor, Permissions: []string{"doc:*",
+			"doc:" + docapi.ActionOverrideCreditCheck, "com:Read", "sea:Read", "air:Read", "phy:Read", "ful:Read", "book:Read", "fin:Read", "org:Read", "cus:Read"}})
+	}
+	ctx := as(tenant, "docs-1")
+	db, err := p.newDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := p.contexts(margins{floor: 2000, evidence: EvidenceFiles{DB: db}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return time.Now().UTC() }
+	done := func(r docapi.ReleaseResult, err error) docapi.ReleaseResult {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	phase := func(want string) {
+		t.Helper()
+		if r := releaseListHolds(t, ctx, m.doc, tenant)["REL-H01-L"]; r.Phase != want {
+			t.Fatalf("REL-H01-L is %s, want %s", r.Phase, want)
+		}
+	}
+	r := done(m.doc.OpenCargoRelease(ctx, docapi.OpenCargoRelease{CommandID: "open-l", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-L",
+		DocumentID: "DOC-HBL-H01", OccurredAt: now()}))
+	phase(docapi.ReleasePhaseBlocked)
+	r = done(m.doc.OverrideCargoReleaseCredit(ctx, docapi.OverrideCargoReleaseCredit{CommandID: "credit-l", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-L",
+		ExpectedRevision: r.Revision, Reason: "the controller approved the credit", OccurredAt: now()}))
+	check := func(id string) {
+		t.Helper()
+		r = done(m.doc.CheckCargoRelease(ctx, docapi.CheckCargoRelease{CommandID: id, TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-L",
+			ExpectedRevision: r.Revision, OccurredAt: now()}))
+	}
+	authorize := func(id string, until time.Time) {
+		t.Helper()
+		var cut *time.Time
+		if !until.IsZero() {
+			cut = &until
+		}
+		r = done(m.doc.AuthorizeCargoRelease(ctx, docapi.AuthorizeCargoRelease{CommandID: id, TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-L",
+			ExpectedRevision: r.Revision, AgentPartyID: "agent-de", ValidUntil: cut, Channel: docapi.ChannelEmailPDF, OccurredAt: now()}))
+	}
+	check("check-l1")
+	phase(docapi.ReleasePhaseReady)
+	until := now().Add(8 * time.Second).Truncate(time.Microsecond)
+	authorize("auth-l1", until)
+	if now().Before(until.Add(-3 * time.Second)) { // on a loaded machine the list may be read after the cut-off: the expiry below is what counts
+		phase(docapi.ReleasePhaseAuthorized)
+	}
+	time.Sleep(time.Until(until) + 50*time.Millisecond)
+	phase(docapi.ReleasePhaseExpired)
+	check("check-l2")
+	phase(docapi.ReleasePhaseReady)
+	authorize("auth-l2", time.Time{})
+	phase(docapi.ReleasePhaseAuthorized)
+	// the agent's report: its evidence a file never uploaded, refused with its code; the agent's mail recorded as given
+	report := docapi.RecordCargoReleaseReport{CommandID: "report-l", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-L", ExpectedRevision: r.Revision,
+		Kind: docapi.ReportReleased, AuthorizationNo: 2, DeliveredTo: "Hamburg Import GmbH", ReportedAt: now(), EvidenceRef: "EV-" + strings.Repeat("0", 32),
+		EvidenceSHA256: strings.Repeat("cd", 32), OccurredAt: now()}
+	if _, err = m.doc.RecordCargoReleaseReport(ctx, report); !errors.Is(err, docapi.ErrRejected) || !errors.Is(err, docapi.ErrEvidenceUnknown) {
+		t.Fatalf("evidence never uploaded: %v", err)
+	}
+	reader := identity.WithPrincipal(context.Background(), identity.Principal{TenantID: tenant, ActorID: "docs-1", Permissions: []string{"doc:Read"}})
+	if _, err = m.doc.RecordCargoReleaseReport(reader, report); !errors.Is(err, docapi.ErrUnauthorized) {
+		t.Fatalf("without the permission: %v", err)
+	}
+	r = done(m.doc.RevokeCargoRelease(ctx, docapi.RevokeCargoRelease{CommandID: "revoke-l", TenantID: tenant, ActorID: "docs-1", CaseID: "REL-H01-L",
+		ExpectedRevision: r.Revision, Reason: "the consignee's bank called the payment back", Channel: docapi.ChannelEmailPDF, OccurredAt: now()}))
+	phase(docapi.ReleasePhaseRevoked)
+	check("check-l3")
+	phase(docapi.ReleasePhaseReady)
+
+	if rows := releaseListHolds(t, as(second, "docs-1"), m.doc, second); len(rows) != 2 || rows["REL-H02"].Phase != docapi.ReleasePhaseAuthorized {
+		t.Fatalf("another tenant's: %+v", rows)
+	}
+	for name, q := range map[string]docapi.ListCargoReleaseSummaries{"an unknown phase": {Phase: "OPEN"}, "a page too long": {Limit: 201}, "a negative page": {Limit: -1},
+		"an empty shipment": {ShipmentIDs: "SH-H01,"}, "too many shipments": {ShipmentIDs: strings.Repeat("S,", 100) + "S"},
+		"an id too long": {AgentPartyID: strings.Repeat("x", 129)}} {
+		q.TenantID = tenant
+		if _, err := m.doc.ListCargoReleaseSummaries(ctx, q); !errors.Is(err, docapi.ErrRejected) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := m.doc.ListCargoReleaseSummaries(ctx, docapi.ListCargoReleaseSummaries{}); !errors.Is(err, docapi.ErrUnauthenticated) {
+		t.Errorf("no tenant: %v", err)
 	}
 }

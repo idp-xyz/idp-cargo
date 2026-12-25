@@ -68,9 +68,10 @@ export const menu: readonly MenuGroup[] = [
   group('documents', [
     built('documents', 'doc:Read', '/documents'),
     built('issuance-authorities', 'doc:Read', '/issuance-authorities'),
-    later('cargo-releases', 'doc:Read', 'V2.192'),
-    later('customs-cases', 'cus:Read', 'V2.192'),
-    later('house-manifests', 'cus:Read', 'V2.192'),
+    built('cargo-releases', 'doc:Read', '/cargo-releases'),
+    built('customs-cases', 'cus:Read', '/customs-cases'),
+    built('house-manifests', 'cus:Read', '/house-manifests'),
+    built('filing-capabilities', 'cus:Read', '/filing-capabilities'),
   ]),
   group('tracking', [
     built('milestones', 'evt:Read', '/milestones'),

@@ -38,7 +38,7 @@ import { getSession } from '../auth/session';
 import { zhCN } from '../i18n/zh-CN';
 import { isPartial, rolesFor } from '../pages/todos/model';
 import { visibleMenu } from './menu';
-import { HOME, builtItemOf, closeTab, initialTabs, tabIdOf, withTab } from './tabs';
+import { HOME, builtItemOf, closeTab, initialTabs, onStayed, tabIdOf, withTab } from './tabs';
 
 // The shell (验收标准_阶段11_界面.md 十 6–9): idp-ui's workbench (title bar, activity bar, side bar, work tabs, status
 // bar, command palette) with CargoPai's menu, as /v1/me allows.
@@ -89,7 +89,15 @@ export function Shell() {
   const sidebar = useResize({ direction: 'horizontal', initialSize: 232, minSize: 170, maxSize: 420 });
   const bottom = useResize({ direction: 'vertical', initialSize: 180, minSize: 80, maxSize: 420, reverse: true });
 
-  useEffect(() => setTabs((ts) => withTab(ts, active)), [active]);
+  // the shown tab being closed, and the page shown instead: it goes when its page is left, as the page may hold it back
+  // (unsaved changes; V2.192's review, L2)
+  const leaving = useRef<{ id: string; to: string } | null>(null);
+  useEffect(() => {
+    const gone = leaving.current?.to === active ? leaving.current.id : '';
+    leaving.current = null;
+    setTabs((ts) => withTab(ts.filter((t) => t.id !== gone), active));
+  }, [active]);
+  useEffect(() => onStayed(() => { leaving.current = null; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -114,11 +122,15 @@ export function Shell() {
   const close = (id: string) => {
     const r = closeTab(tabs, id, active);
     if (id !== HOME) closed.current = [id, ...closed.current].slice(0, 20);
-    setTabs(r.tabs);
-    if (r.show !== active) go(r.show);
+    if (r.show === active) return setTabs(r.tabs);
+    leaving.current = { id, to: r.show };
+    go(r.show);
   };
   const keep = (keepIds: (t: Tab, i: number) => boolean, show?: string) => {
-    setTabs((ts) => ts.filter((t, i) => t.id === HOME || keepIds(t, i)));
+    const kept = tabs.filter((t, i) => t.id === HOME || keepIds(t, i));
+    const leaves = !!show && show !== active && !kept.some((t) => t.id === active);
+    setTabs(leaves ? tabs.filter((t) => t.id === active || kept.includes(t)) : kept);
+    if (leaves) leaving.current = { id: active, to: show };
     if (show) go(show);
   };
   const signOut = async () => {

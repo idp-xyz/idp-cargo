@@ -82,9 +82,12 @@ func (m *Module) CheckCargoRelease(ctx context.Context, cmd api.CheckCargoReleas
 	return m.released(ctx, cmd.TenantID, r, err)
 }
 
+// OverrideCargoReleaseCredit asks for OverrideCreditCheck alone, granted by name: the finance manager writes it, who does
+// not run the case (the owner's thirty-fifth decision 1; until V2.192 it asked for CheckCargoRelease too, which only the
+// documents staff have).
 func (m *Module) OverrideCargoReleaseCredit(ctx context.Context, cmd api.OverrideCargoReleaseCredit) (api.ReleaseResult, error) {
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).OverrideReleaseCredit(ctx, m.releaseCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID,
-		api.ActionCheckCargoRelease, cmd.CaseID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.Reason)
+		api.ActionOverrideCreditCheck, cmd.CaseID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), cmd.Reason)
 	return m.released(ctx, cmd.TenantID, r, err)
 }
 
@@ -115,7 +118,9 @@ func (m *Module) RecordCargoReleaseReport(ctx context.Context, cmd api.RecordCar
 	r, err := m.deps(cmd.TenantID, cmd.CommandID).RecordReleaseReport(ctx, m.releaseCommand(cmd.CommandID, cmd.TenantID, cmd.ActorID,
 		api.ActionRecordCargoReleaseReport, cmd.CaseID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), domain.AgentReport{Kind: cmd.Kind, AuthorizationNo: cmd.AuthorizationNo,
 		OriginalSerial: cmd.OriginalSerial, DeliveredTo: cmd.DeliveredTo, ReportedAt: stored(cmd.ReportedAt), EvidenceRef: cmd.EvidenceRef,
-		EvidenceSHA256: cmd.EvidenceSHA256})
+		EvidenceSHA256: cmd.EvidenceSHA256}, func(ctx context.Context) error {
+		return m.reportEvidenceStored(ctx, cmd.TenantID, cmd.EvidenceRef, cmd.EvidenceSHA256)
+	})
 	return m.released(ctx, cmd.TenantID, r, err)
 }
 

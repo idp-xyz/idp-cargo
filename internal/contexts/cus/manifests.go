@@ -61,7 +61,13 @@ func (m *Module) GetHouseManifest(ctx context.Context, q api.GetHouseManifest) (
 	if err != nil {
 		return api.HouseManifest{}, wrap(err)
 	}
-	return manifestView(x, revision), nil
+	due, err := application.ManifestLimit(ctx, m.manifest, x)
+	if err != nil {
+		return api.HouseManifest{}, wrap(err)
+	}
+	out := manifestView(x, revision)
+	out.DeadlineAt, out.DeadlineSource = due.At, due.Source
+	return out, nil
 }
 
 func (m *Module) manifests(ctx context.Context, tenant, document string, limit int, shipments []string) ([]api.HouseManifest, error) {
@@ -120,7 +126,7 @@ func manifestParty(p domain.ManifestParty) api.ManifestParty {
 
 func manifestView(x *domain.Manifest, revision int64) api.HouseManifest {
 	st := x.State()
-	out := api.HouseManifest{ManifestID: st.ManifestID, Revision: revision, Status: string(st.Status), FilingStatus: x.FilingStatus(), NeedsUpdate: x.NeedsUpdate(),
+	out := api.HouseManifest{ManifestID: st.ManifestID, Revision: revision, Status: string(st.Status), FilingStatus: x.FilingStatus(), NeedsUpdate: x.NeedsUpdate(), ToHandOver: x.ToHandOver(),
 		DocumentID: st.DocumentID, MasterNumber: st.Versions[0].Content.MasterNumber, ShipmentID: st.ShipmentID, LegalEntityID: st.LegalEntityID,
 		Level: string(st.Level), EndReason: st.EndReason, Versions: []api.ManifestVersion{}, HandOvers: []api.ManifestHandOver{}, Receipts: []api.CustomsReceipt{},
 		CreatedAt: st.CreatedAt}

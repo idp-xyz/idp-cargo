@@ -19,7 +19,7 @@ import { serverNow } from '../../api/clock';
 import { download } from '../../lib/csv';
 import { zhCN } from '../../i18n/zh-CN';
 import { ProblemView, Tag } from '../../components/ProblemView';
-import { figures, filterToDos, handledAt, isPartial, moduleName, notices, rolesFor, subjects, toDosCSV, whyText, type ToDoFilters } from './model';
+import { figures, filterToDos, handledAt, isPartial, moduleName, notices, originalText, rolesFor, subjects, toDosCSV, whyText, type ToDoFilters } from './model';
 
 // 我的待办, the home page (验收标准_阶段11_界面.md 十 18–22).
 
@@ -110,10 +110,10 @@ export function ToDosPage() {
           cell: (c) => (
             <div className="max-w-[460px] flex flex-col gap-0.5">
               <span>{whyText(c.row.original)}</span>
-              {c.row.original.why && (
+              {originalText(c.row.original) && (
                 <details className="text-[13px] text-idpxyz-textMuted">
                   <summary className="cursor-pointer select-none">{t.original}</summary>
-                  <span className="break-all">{c.row.original.why}</span>
+                  <span className="break-all">{originalText(c.row.original)}</span>
                 </details>
               )}
             </div>

@@ -66,7 +66,8 @@ const (
 
 // RecordCustomsReceipt records a receipt received at OccurredAt: of a broker case's hand-over (SubmissionID), or of an
 // exporter's case (an official document uploaded, or the customer's word). A case's source and message number name one
-// receipt: recorded again, the first is answered. Forwarded receipts whose numbers match their hand-over's count at
+// receipt not disputed: the same recorded again is answered with the first, one that says something else is refused
+// (CUS_MESSAGE_RECORDED), a disputed one is recorded again. Forwarded receipts whose numbers match their hand-over's count at
 // once, except a release, an inspection or a hold, which (as any official document uploaded) wait for a second person.
 type RecordCustomsReceipt struct {
 	CommandID      string
@@ -112,7 +113,7 @@ type DisputeCustomsReceipt struct {
 }
 
 // CustomsReceiptResult is a receipt command's result: the receipt (the first one, when the message was recorded
-// before), its status and revision, and the release evidence's version in force after it (0: none).
+// before and is not disputed), its status and revision, and the release evidence's version in force after it (0: none).
 type CustomsReceiptResult struct {
 	CommandID      string
 	CaseID         string

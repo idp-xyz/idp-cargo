@@ -1,6 +1,7 @@
 import type { Enumerations, Me, ToDo } from '../../api/queries';
 import { nameOf } from '../../api/queries';
 import { toCSV } from '../../lib/csv';
+import { stoppingSays } from '../../i18n/customs';
 import { zhCN } from '../../i18n/zh-CN';
 
 // The to-dos page's rules, apart from React (验收标准_阶段11_界面.md 十 18–20).
@@ -100,8 +101,10 @@ export function subjects(t: ToDo): string {
   return parts.join(zhCN.sep);
 }
 
-/** Where a to-do is handled: an exception case's page (V2.188, 十九 8), which says where its matter is; else its own where. */
+/** Where a to-do is handled: an exception case's page (V2.188, 十九 8), which says where its matter is; a shipment without
+ * its customs case, or whose orders disagree on it, on the shipment's customs tab (V2.192, 二十三 16); else its own where. */
 export function handledAt(t: ToDo): string {
+  if ((t.kind === 'MISSING_CUSTOMS_CASE' || t.kind === 'CUSTOMS_ORDERS_DISAGREE') && t.shipment_id) return `GET /v1/shipments/${encodeURIComponent(t.shipment_id)}/customs-case`;
   return t.module === 'EVT' && t.subject ? `GET /v1/exception-cases/${encodeURIComponent(t.subject)}` : (t.where ?? '');
 }
 
@@ -110,6 +113,12 @@ export function whyText(t: ToDo): string {
   const sentence = zhCN.todos.why[t.kind ?? ''] ?? zhCN.todos.noWhy;
   const due = t.due_at && !t.due_at.startsWith('0001') ? new Date(t.due_at).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '';
   return zhCN.todos.whyLine(subjects(t), sentence, due);
+}
+
+/** The API's own words of a to-do; of a release to revoke only its conditions, in Chinese: they name whom screening
+ * holds, which compliance alone reads (V2.192's recheck, N4). */
+export function originalText(t: ToDo): string {
+  return t.kind === 'RELEASE_TO_REVOKE' ? stoppingSays(t.why ?? '') : (t.why ?? '');
 }
 
 export function toDosCSV(items: readonly ToDo[], enums: Enumerations | undefined): string {
@@ -124,7 +133,7 @@ export function toDosCSV(items: readonly ToDo[], enums: Enumerations | undefined
       subjects(t),
       t.subject ?? '',
       whyText(t),
-      t.why ?? '',
+      originalText(t),
       t.where ?? '',
       t.blocking ? zhCN.todos.yes : zhCN.todos.no,
       t.since ?? '',

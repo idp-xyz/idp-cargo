@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.idp.xyz/idp-cargo/internal/foundation/bento"
@@ -97,6 +98,51 @@ func TestEvidenceFilesV2161(t *testing.T) {
 		w.check("看不了订舱的人查不到", status == 404, "%d", status)
 		status, _, _ = send("GET", "/v1/evidence-files/EV-00000000000000000000000000000000", ops, "", nil)
 		w.check("没有的编号查不到", status == 404, "%d", status)
+		// V2.192 (二十三 5): CUS's files, by the documents staff and the administrator; a module's file found by its SHA-256
+		admin, scan := w.as("ada", "admin"), []byte("%PDF-1.4 the broker's qualification")
+		var c EvidenceFile
+		status, b, _ = send("POST", "/v1/evidence-files?module=CUS", admin, "application/pdf", scan)
+		_ = json.Unmarshal(b, &c)
+		w.check("管理员上传报关行的备案回执", status == 201 && c.Module == "CUS", "%d %s", status, b)
+		status, b, _ = send("POST", "/v1/evidence-files?module=CUS", docs, "application/pdf", []byte("%PDF-1.4 an entrustment"))
+		w.check("单证员上传委托书", status == 201, "%d %s", status, b)
+		status, b, _ = send("POST", "/v1/evidence-files?module=CUS", w.as("fay", "finance"), "application/pdf", scan)
+		w.check("财务不能上传报关的证据", status == 403, "%d %s", status, b)
+		find := func(tok, module, sha string) (int, []EvidenceFile) {
+			var l struct {
+				Items []EvidenceFile `json:"items"`
+			}
+			status, b, _ := send("GET", "/v1/evidence-files?module="+module+"&sha256="+sha, tok, "", nil)
+			_ = json.Unmarshal(b, &l)
+			return status, l.Items
+		}
+		elsewhere, err := MintDevToken(cfg, "other-"+tenant, "dora", []string{"cus:*"}, time.Hour)
+		if err != nil {
+			w.fail(err)
+		}
+		for name, q := range map[string]struct {
+			tok, module, sha string
+			status, found    int
+		}{
+			"按摘要找到报关的文件": {docs, "CUS", c.SHA256, 200, 1},
+			"模块写小写也行":    {docs, "cus", c.SHA256, 200, 1},
+			"别的模块的文件不算":  {docs, "CUS", f.SHA256, 200, 0},
+			"没有的摘要":      {docs, "CUS", strings.Repeat("0", 64), 200, 0},
+			"看不了报关的人找不到": {privacy, "CUS", c.SHA256, 200, 0},
+			"摘要不成样子":     {docs, "CUS", "abc", 422, 0},
+			"没有这个模块":     {docs, "FIN", c.SHA256, 422, 0},
+			"别家公司的人找不到":  {elsewhere, "CUS", c.SHA256, 200, 0},
+		} {
+			status, found := find(q.tok, q.module, q.sha)
+			w.check(name, status == q.status && len(found) == q.found && (q.found == 0 || found[0].StorageID == c.StorageID), "%d %v", status, found)
+		}
+		capability := func(ref, sha string) M {
+			return M{"legal_entity_id": "LE", "filing_kind": "EXPORT_DECLARATION", "level": "L1",
+				"brokers": []M{{"party_id": "broker-cb", "valid_from": w.hours(0), "evidence_ref": ref, "evidence_sha256": sha}}}
+		}
+		never := "EV-" + strings.Repeat("0", 32)
+		w.refused("没有权限的人先被拒", docs, "/v1/filing-capabilities", "", capability(never, c.SHA256), 403)
+
 		key, _ := evidence.Key(tenant, f.StorageID)
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(key)), []byte("From: x\r\nDate: y\r\n\r\nchanged"), 0o600); err != nil {
 			w.fail(err)
@@ -118,6 +164,18 @@ func TestEvidenceFilesV2161(t *testing.T) {
 		other["sha256"] = strings.Repeat("cd", 32)
 		w.refused("摘要对不上", ops, "/v1/bookings/BK-2/cancellation-request", "GET /v1/bookings/BK-2", cancel(other), 422)
 		w.post(ops, "/v1/bookings/BK-2/cancellation-request", "GET /v1/bookings/BK-2", cancel(w.mail("BK-2 cancelled", 20)))
+
+		// CUS and DOC check theirs too (V2.192)
+		w.post(admin, "/v1/parties", "", M{"party_id": "broker-cb", "legal_name": "上海报关有限公司", "country_code": "CN", "occurred_at": w.hours(0)})
+		w.post(admin, "/v1/parties/broker-cb/activate", `"1"`, M{"evidence_ref": "registry extract", "occurred_at": w.hours(0)})
+		w.post(admin, "/v1/parties/broker-cb/identifiers", `"2"`, M{"type": "CN_CUSTOMS", "country": "CN", "value": "3101980001", "evidence_ref": "海关备案"})
+		w.post(admin, "/v1/parties/broker-cb/roles", `"3"`, M{"legal_entity_id": "LE", "role_code": "CUSTOMS_BROKER", "valid_from": w.hours(0),
+			"evidence_ref": "报关代理协议", "occurred_at": w.hours(0)})
+		for name, e := range map[string][2]string{"没上传过的": {never, c.SHA256}, "订舱的": {f.StorageID, f.SHA256}, "摘要对不上的": {c.StorageID, f.SHA256}} {
+			refused = w.refused("报关行的资质："+name, admin, "/v1/filing-capabilities", "", capability(e[0], e[1]), 422)
+			w.check("拒绝的代码是 CUS_EVIDENCE_UNKNOWN", refused["code"] == "CUS_EVIDENCE_UNKNOWN", "%v", refused)
+		}
+		w.post(admin, "/v1/filing-capabilities", "", capability(c.StorageID, c.SHA256))
 	}}).Run(srv.URL, tenant, cfg, &out); err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}

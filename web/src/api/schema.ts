@@ -720,6 +720,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cargo-release-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the cargo release cases, the latest opened first, a page at a time (V2.192) */
+        get: operations["doc.ListCargoReleaseSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/cargo-releases": {
         parameters: {
             query?: never;
@@ -831,7 +848,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Release the credit condition while FIN has no decision (doc:OverrideCreditCheck too) */
+        /** Release the credit condition while FIN has no decision, with its reason (doc:OverrideCreditCheck, by name) */
         post: operations["doc.OverrideCargoReleaseCredit"];
         delete?: never;
         options?: never;
@@ -1846,6 +1863,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/customs-case-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the customs cases, the latest opened first, a page at a time (V2.192) */
+        get: operations["cus.ListCustomsCaseSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/customs-cases": {
         parameters: {
             query?: never;
@@ -1959,7 +1993,7 @@ export interface paths {
         /** A case's receipts with their checks, its status as they make it and its release evidence */
         get: operations["cus.ListCustomsReceipts"];
         put?: never;
-        /** Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before answers its first receipt */
+        /** Record customs' receipt of a hand-over (an exporter's case: of the case); a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else */
         post: operations["cus.RecordCustomsReceipt"];
         delete?: never;
         options?: never;
@@ -2519,7 +2553,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** @description A route written before V2.106: its body and response are described in the context's adapter and in docs/api. */
+        get: operations["platform.get_v1_evidence-files"];
         put?: never;
         /** @description A route written before V2.106: its body and response are described in the context's adapter and in docs/api. */
         post: operations["platform.post_v1_evidence-files"];
@@ -4851,6 +4886,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/house-manifest-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the house manifests, the latest opened first, a page at a time (V2.192) */
+        get: operations["cus.ListHouseManifestSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/house-manifests/to-update": {
         parameters: {
             query?: never;
@@ -4928,7 +4980,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record customs' receipt of a house manifest; a source's message recorded before answers its first receipt */
+        /** Record customs' receipt of a house manifest; a source's message recorded before, not disputed, answers its first receipt, and is refused when it says something else */
         post: operations["cus.RecordManifestReceipt"];
         delete?: never;
         options?: never;
@@ -9664,6 +9716,30 @@ export interface components {
             shipment_id?: string;
             status?: string;
         };
+        "cus.CustomsCaseList": {
+            items?: components["schemas"]["cus.CustomsCaseSummary"][];
+            next?: string;
+        };
+        "cus.CustomsCaseSummary": {
+            broker_party_id?: string;
+            case_id?: string;
+            exporter_party_id?: string;
+            filer?: string;
+            held?: boolean;
+            legal_entity_id?: string;
+            level?: string;
+            /** Format: date-time */
+            opened_at?: string;
+            /** Format: int64 */
+            receipts_not_matched?: number;
+            /** Format: int64 */
+            receipts_to_check?: number;
+            release_status?: string;
+            /** Format: int64 */
+            revision?: number;
+            shipment_id?: string;
+            status?: string;
+        };
         "cus.CustomsReceipt": {
             bill_no?: string;
             case_id?: string;
@@ -9904,6 +9980,9 @@ export interface components {
         "cus.HouseManifest": {
             /** Format: date-time */
             created_at?: string;
+            /** Format: date-time */
+            deadline_at?: string;
+            deadline_source?: string;
             document_id?: string;
             end_reason?: string;
             filing_status?: string;
@@ -9918,7 +9997,39 @@ export interface components {
             revision?: number;
             shipment_id?: string;
             status?: string;
+            to_hand_over?: boolean;
             versions?: components["schemas"]["cus.ManifestVersion"][];
+        };
+        "cus.HouseManifestList": {
+            items?: components["schemas"]["cus.HouseManifestSummary"][];
+            next?: string;
+        };
+        "cus.HouseManifestSummary": {
+            /** Format: date-time */
+            created_at?: string;
+            /** Format: date-time */
+            deadline_at?: string;
+            deadline_source?: string;
+            document_id?: string;
+            filing_status?: string;
+            house_number?: string;
+            legal_entity_id?: string;
+            level?: string;
+            manifest_id?: string;
+            master_number?: string;
+            needs_update?: boolean;
+            /** Format: int64 */
+            problems?: number;
+            purpose?: string;
+            /** Format: int64 */
+            receipts_to_check?: number;
+            /** Format: int64 */
+            revision?: number;
+            shipment_id?: string;
+            status?: string;
+            to_hand_over?: boolean;
+            /** Format: int64 */
+            version?: number;
         };
         "cus.ManifestContent": {
             consignee?: components["schemas"]["cus.ManifestParty"];
@@ -10260,6 +10371,35 @@ export interface components {
             sendings?: components["schemas"]["doc.ReleaseSendingView"][];
             shipment_id?: string;
             status?: string;
+        };
+        "doc.CargoReleaseList": {
+            items?: components["schemas"]["doc.CargoReleaseSummary"][];
+            next?: string;
+        };
+        "doc.CargoReleaseSummary": {
+            agent_party_id?: string;
+            case_id?: string;
+            /** Format: date-time */
+            checked_at?: string;
+            conditions?: components["schemas"]["doc.ReleaseCondition"][];
+            document_id?: string;
+            document_number?: string;
+            kind?: string;
+            late_revocation?: boolean;
+            legal_entity_id?: string;
+            /** Format: date-time */
+            opened_at?: string;
+            phase?: string;
+            release_type?: string;
+            /** Format: date-time */
+            reported_at?: string;
+            /** Format: int64 */
+            revision?: number;
+            /** Format: date-time */
+            revoked_at?: string;
+            shipment_id?: string;
+            /** Format: date-time */
+            valid_until?: string;
         };
         "doc.CarrierDocument": {
             cancel_reason?: string;
@@ -16942,6 +17082,43 @@ export interface operations {
             };
         };
     };
+    "doc.ListCargoReleaseSummaries": {
+        parameters: {
+            query?: {
+                phase?: string;
+                document_id?: string;
+                shipment_ids?: string;
+                legal_entity_id?: string;
+                agent_party_id?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["doc.CargoReleaseList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "doc.OpenCargoRelease": {
         parameters: {
             query?: never;
@@ -19510,6 +19687,46 @@ export interface operations {
             };
         };
     };
+    "cus.ListCustomsCaseSummaries": {
+        parameters: {
+            query?: {
+                status?: string;
+                filer?: string;
+                broker_party_id?: string;
+                legal_entity_id?: string;
+                shipment_ids?: string;
+                awaiting_check?: boolean;
+                held?: boolean;
+                not_released?: boolean;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["cus.CustomsCaseList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "cus.OpenCustomsCase": {
         parameters: {
             query?: never;
@@ -21222,6 +21439,26 @@ export interface operations {
                     "application/json": components["schemas"]["evt.Receipt"];
                 };
             };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "platform.get_v1_evidence-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
             /** @description a problem */
             default: {
                 headers: {
@@ -27047,6 +27284,44 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "cus.ListHouseManifestSummaries": {
+        parameters: {
+            query?: {
+                filing_status?: string;
+                needs_update?: boolean;
+                awaiting_check?: boolean;
+                master_number?: string;
+                legal_entity_id?: string;
+                shipment_ids?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["cus.HouseManifestList"];
+                };
+            };
             /** @description a problem */
             default: {
                 headers: {

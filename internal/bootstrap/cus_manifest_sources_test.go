@@ -195,6 +195,49 @@ func (manifestsToUpdate) ListHouseManifestsToUpdate(context.Context, cusapi.List
 	}, nil
 }
 
+type receiptsToCheck struct{ customsStandIn }
+
+func (receiptsToCheck) ListCustomsCaseSummaries(_ context.Context, q cusapi.ListCustomsCaseSummaries) (cusapi.CustomsCaseList, error) {
+	if !q.AwaitingCheck || q.ShipmentIDs != "" && q.ShipmentIDs != "SH-2" {
+		return cusapi.CustomsCaseList{}, cusapi.ErrRejected
+	}
+	return cusapi.CustomsCaseList{Items: []cusapi.CustomsCaseSummary{{CaseID: "CC-1", ShipmentID: "SH-1", ReceiptsToCheck: 2}, {CaseID: "CC-2", ShipmentID: "SH-2", ReceiptsToCheck: 1}}}, nil
+}
+
+func (receiptsToCheck) ListHouseManifestSummaries(_ context.Context, q cusapi.ListHouseManifestSummaries) (cusapi.HouseManifestList, error) {
+	if !q.AwaitingCheck || q.ShipmentIDs != "" && q.ShipmentIDs != "SH-2" {
+		return cusapi.HouseManifestList{}, cusapi.ErrRejected
+	}
+	return cusapi.HouseManifestList{Items: []cusapi.HouseManifestSummary{{ManifestID: "HM-1", ShipmentID: "SH-1", ReceiptsToCheck: 1}}}, nil
+}
+
+// V2.192 (验收标准_阶段11_界面.md 二十三 16): each customs case and house manifest with a receipt that waits for another person is a
+// to-do of the documents staff's, of the scope asked, leading to its receipts.
+func TestReceiptToDos(t *testing.T) {
+	w := (&Workbench{}).WithCustoms(receiptsToCheck{}, customsStandIn{}, customsStandIn{})
+	read := func(scope []string) (got []string) {
+		r := w.reading(context.Background(), "T", "docs-1")
+		w.receiptToDos(r, ListToDos{TenantID: "T"}, scope, func(t ToDo) {
+			got = append(got, strings.Join([]string{t.Subject, t.ShipmentID, t.Kind, t.Role, t.Where}, " "))
+		})
+		if len(r.unavailable) != 0 {
+			t.Fatalf("unavailable: %v", r.unavailable)
+		}
+		return got
+	}
+	if got, want := read(nil), []string{"CC-1 SH-1 CUSTOMS_RECEIPT_TO_CHECK docs GET /v1/customs-cases/CC-1/receipts",
+		"CC-2 SH-2 CUSTOMS_RECEIPT_TO_CHECK docs GET /v1/customs-cases/CC-2/receipts",
+		"HM-1 SH-1 CUSTOMS_RECEIPT_TO_CHECK docs POST /v1/house-manifests/HM-1/receipts/{receipt_id}/verification"}; !slices.Equal(got, want) {
+		t.Fatalf("to-dos: %v", got)
+	}
+	if got := read([]string{"SH-2"}); len(got) != 1 || !strings.HasPrefix(got[0], "CC-2 ") {
+		t.Fatalf("SH-2's to-dos: %v", got)
+	}
+	if got := read([]string{}); len(got) != 0 {
+		t.Fatalf("an empty consolidation's to-dos: %v", got)
+	}
+}
+
 // V2.152 (the thirty-fourth decision 4): each house manifest with a draft is a to-do of the documents staff's, of the
 // scope asked.
 func TestManifestToDos(t *testing.T) {

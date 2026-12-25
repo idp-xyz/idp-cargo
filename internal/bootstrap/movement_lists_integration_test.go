@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// V2.183 (验收标准_阶段11_界面.md 十四 1, 12), V2.184 (十五 1, 10): over HTTP the air movement, ocean movement, container visit and cargo lot lists need
+// V2.183 (验收标准_阶段11_界面.md 十四 1, 12), V2.184 (十五 1, 10) and after: over HTTP the air movement, ocean movement, container visit and cargo lot lists need
 // their context's read permission, refuse a bad page size or filter, and answer {items, next}; what they list is tested on
 // Postgres in AIR's and SEA's own integration tests.
 func TestTheMovementListsOverHTTP(t *testing.T) {
@@ -44,6 +44,9 @@ func TestTheMovementListsOverHTTP(t *testing.T) {
 		{"/v1/carrier-evidence-summaries", "phy:Read", "air:Read"}, // V2.187
 		{"/v1/carrier-fact-summaries", "sea:Read", "air:Read"},     // V2.187
 		{"/v1/exception-case-summaries", "evt:Read", "air:Read"},   // V2.188
+		{"/v1/customs-case-summaries", "cus:Read", "doc:Read"},     // V2.192
+		{"/v1/house-manifest-summaries", "cus:Read", "doc:Read"},   // V2.192
+		{"/v1/cargo-release-summaries", "doc:Read", "cus:Read"},    // V2.192
 	} {
 		c.expect(l.path+" without "+l.read, c.do("GET", l.path, mint(l.other), ""), 403, "FORBIDDEN")
 		c.expect(l.path+" with 201 rows a page", c.do("GET", l.path+"?limit=201", mint(l.read), ""), 422, "")
@@ -61,4 +64,7 @@ func TestTheMovementListsOverHTTP(t *testing.T) {
 	c.expect("a day not a day", c.do("GET", "/v1/carrier-fact-summaries?recorded_since=24/12/2026", mint("sea:Read"), ""), 422, "")
 	c.expect("a page's next not one", c.do("GET", "/v1/carrier-fact-summaries?after=OM-1", mint("sea:Read"), ""), 422, "")
 	c.expect("a status no case has", c.do("GET", "/v1/exception-case-summaries?status=OPEN", mint("evt:Read"), ""), 422, "")
+	c.expect("a status no customs case has", c.do("GET", "/v1/customs-case-summaries?status=PENDING", mint("cus:Read"), ""), 422, "")
+	c.expect("a filing status no manifest has", c.do("GET", "/v1/house-manifest-summaries?filing_status=OPEN&awaiting_check=true", mint("cus:Read"), ""), 422, "")
+	c.expect("a phase no release has", c.do("GET", "/v1/cargo-release-summaries?phase=OPEN", mint("doc:Read"), ""), 422, "")
 }

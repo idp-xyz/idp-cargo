@@ -143,7 +143,8 @@ func (d Deps) declarationOfSubmission(ctx context.Context, tenant, submission st
 	return id, err
 }
 
-// RecordCustomsReceipt records a receipt of a case; a message recorded before is answered with its first receipt.
+// RecordCustomsReceipt records a receipt of a case; a message recorded before, not disputed, is answered with its
+// first receipt.
 func (d Deps) RecordCustomsReceipt(ctx context.Context, cmd api.RecordCustomsReceipt) (Receipt, error) {
 	if err := d.receiptsReady(); err != nil {
 		return Receipt{}, err
@@ -158,6 +159,9 @@ func (d Deps) RecordCustomsReceipt(ctx context.Context, cmd api.RecordCustomsRec
 	if err != nil {
 		return Receipt{}, err
 	}
+	if err = d.evidenceStored(ctx, cmd.TenantID, cmd); err != nil {
+		return Receipt{}, err
+	}
 	declID, err := d.declarationOfSubmission(ctx, cmd.TenantID, cmd.SubmissionID)
 	if err != nil {
 		return Receipt{}, err
@@ -167,14 +171,18 @@ func (d Deps) RecordCustomsReceipt(ctx context.Context, cmd api.RecordCustomsRec
 		if err != nil {
 			return Receipt{}, nil, err
 		}
-		if prior, ok := cl.OfMessage(cus.ReceiptSource(cmd.Source), cmd.MessageID); ok {
-			return Receipt{CaseID: cmd.CaseID, ReceiptID: prior.ReceiptID, Revision: prior.Revision()}, nil, nil
-		}
-		err = cl.Record(cus.CustomsReceipt{ReceiptID: cmd.ReceiptID, SubmissionID: cmd.SubmissionID, Kind: cus.ReceiptKind(cmd.Kind),
+		said := cus.CustomsReceipt{ReceiptID: cmd.ReceiptID, SubmissionID: cmd.SubmissionID, Kind: cus.ReceiptKind(cmd.Kind),
 			Source: cus.ReceiptSource(cmd.Source), MessageID: cmd.MessageID, CustomsAt: cmd.CustomsAt, UnifiedNo: cmd.UnifiedNo,
 			DeclarationNo: cmd.DeclarationNo, BillNo: cmd.BillNo, EvidenceRef: cmd.EvidenceRef, EvidenceSHA256: cmd.EvidenceSHA256, Reason: cmd.Reason,
-			RecordedBy: cmd.ActorID}, at, entered)
+			RecordedBy: cmd.ActorID}
+		prior, ok, err := cl.Recorded(said)
 		if err != nil {
+			return Receipt{}, nil, err
+		}
+		if ok {
+			return Receipt{CaseID: cmd.CaseID, ReceiptID: prior.ReceiptID, Revision: prior.Revision()}, nil, nil
+		}
+		if err = cl.Record(said, at, entered); err != nil {
 			return Receipt{}, nil, err
 		}
 		return d.saveClearance(txCtx, cl, revisions, cmd.ReceiptID)
@@ -255,28 +263,8 @@ func (q Queries) Clearance(ctx context.Context, tenant, caseID string) (*cus.Cle
 		if err != nil {
 			return err
 		}
-		ids, err := q.Declarations.OfCase(txCtx, tenant, caseID)
-		if err != nil {
-			return err
-		}
-		var decls []*cus.Declaration
-		for _, id := range ids {
-			decl, _, err := q.Declarations.Get(txCtx, tenant, id)
-			if err != nil {
-				return err
-			}
-			decls = append(decls, decl)
-		}
-		receipts, err := q.Clearances.Receipts(txCtx, tenant, caseID)
-		if err != nil {
-			return err
-		}
-		releases, err := q.Clearances.Releases(txCtx, tenant, c.State().ShipmentID)
-		if err != nil {
-			return err
-		}
-		cl = cus.RestoreClearance(c.State(), decls, receipts, releases)
-		return nil
+		cl, err = q.clearance(txCtx, tenant, c, false)
+		return err
 	})
 	return cl, err
 }

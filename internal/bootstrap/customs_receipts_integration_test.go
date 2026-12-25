@@ -119,6 +119,7 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 	if _, err = verify("verify-x", "REC-X", "docs-2", 2); !refused(err, "CUS_NUMBERS_DO_NOT_MATCH") {
 		t.Fatalf("verifying a bill not matching: %v", err)
 	}
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	// refusals: a receipt of no hand-over of the case, received before customs' time, an id taken
 	if _, err = record(func() cusapi.RecordCustomsReceipt {
 		r := receipt("rec-y", "REC-Y", cusapi.ReceiptHeld, step(9))
@@ -140,6 +141,7 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 	if res, err = record(receipt("rec-2", "REC-2", cusapi.ReceiptReleased, step(3))); err != nil || res.Status != cusapi.ReceiptStatusPending {
 		t.Fatalf("the release recorded: %+v %v", res, err)
 	}
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	if _, err = verify("verify-2-self", "REC-2", "docs-1", 1); !refused(err, "CUS_SECOND_PERSON_REQUIRED") {
 		t.Fatalf("the release verified by who recorded it: %v", err)
 	}
@@ -162,6 +164,7 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 		rel.Versions[0].Sources[0] != cusapi.ReceiptSourceBroker || rel.Versions[0].DeclarationNumbers[0] != "220120261000012345" {
 		t.Fatalf("the release evidence: %+v %v", rel, err)
 	}
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	// a case handed over is not cancelled; a hand-over customs answered is not failed; a declaration drafted and prepared
 	// in a released case moves nothing until it is handed over (十二 1)
 	if _, err = m.CancelCustomsCase(ctx, cusapi.CancelCustomsCase{CommandID: "cancel", TenantID: tenant, ActorID: "docs-1", CaseID: "CC-A",
@@ -184,6 +187,7 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 		t.Fatalf("a declaration not handed over took the release back: %+v", c)
 	}
 
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	// a later hold takes the release back; a later release gives it again
 	if _, err = record(receipt("rec-3", "REC-3", cusapi.ReceiptHeld, step(4))); err != nil {
 		t.Fatal(err)
@@ -194,6 +198,7 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 	if c, _ = m.GetCustomsCase(ctx, cusapi.GetCustomsCase{TenantID: tenant, CaseID: "CC-A"}); c.Status != cusapi.CaseInProgress || !c.Held {
 		t.Fatalf("held: %+v", c)
 	}
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	if _, err = record(receipt("rec-4", "REC-4", cusapi.ReceiptReleased, step(5))); err != nil {
 		t.Fatal(err)
 	}
@@ -201,6 +206,7 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 		t.Fatalf("released again: %+v %v", res, err)
 	}
 
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	// each database rule, written by hand (while the release evidence is in force)
 	fixture, err := w.platform.newDB()
 	if err != nil {
@@ -292,6 +298,7 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 	if rel.Status != cusapi.ReleaseRevoked || rel.Version != 4 || rel.Versions[3].SubmissionID != "HO-B1" || !strings.Contains(rel.Versions[3].Reason, "DECL-B") {
 		t.Fatalf("revoked by the hand-over: %+v", rel)
 	}
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	if _, err = m.RecordHandOverOutcome(ctx, cusapi.RecordHandOverOutcome{CommandID: "failed-B", TenantID: tenant, ActorID: "docs-1", SubmissionID: "HO-B1",
 		ExpectedRevision: 3, Outcome: cusapi.OutcomeFailed, EvidenceRef: "the broker's portal", Reason: "refused by the broker's system", OccurredAt: now()}); err != nil {
 		t.Fatal(err)
@@ -300,12 +307,14 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 		rel.Versions[4].ReceiptIDs[0] != "REC-4" {
 		t.Fatalf("released again once the hand-over failed: %+v", rel)
 	}
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	// the release disputed: revoked; a later rejection returns the hand-over, the declaration takes its next version
 	if res, err = m.DisputeCustomsReceipt(ctx, cusapi.DisputeCustomsReceipt{CommandID: "dispute-4", TenantID: tenant, ActorID: "docs-3", ReceiptID: "REC-4",
 		ExpectedRevision: 2, Reason: "the slip is of another declaration", OccurredAt: now()}); err != nil || res.Status != cusapi.ReceiptStatusDisputed ||
 		res.ReleaseVersion != 6 || res.ReleaseStatus != cusapi.ReleaseRevoked {
 		t.Fatalf("the release disputed: %+v %v", res, err)
 	}
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	if res, err = record(receipt("rec-5", "REC-5", cusapi.ReceiptRejected, step(6))); err != nil || res.Status != cusapi.ReceiptStatusVerified {
 		t.Fatalf("the rejection: %+v %v", res, err)
 	}
@@ -319,6 +328,7 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 		t.Fatalf("the rejection that returned the hand-over disputed: %v", err)
 	}
 	raw("the rejection that returned the hand-over disputed", "23514 receipt_check_returned", chk+`($1,'REC-5',2,'DISPUTED','x','docs-2',now(),now())`)
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	if _, err = m.HandOverDeclaration(ctx, cusapi.HandOverDeclaration{CommandID: "hand-again", TenantID: tenant, ActorID: "docs-1", DeclarationID: "DECL-A",
 		ExpectedRevision: 5, SubmissionID: "HO-2", OccurredAt: now()}); !refused(err, "CUS_VERSION_RETURNED") {
 		t.Fatalf("the returned version handed over again: %v", err)
@@ -363,6 +373,7 @@ func TestCustomsReceiptsV2150(t *testing.T) {
 		rel.Versions[0].Sources[0] != cusapi.ReceiptSourceOfficialUpload {
 		t.Fatalf("SH-B's release: %+v %v", rel, err)
 	}
+	caseListHolds(t, ctx, m, tenant) // V2.192
 	raw("a broker's receipt of an exporter's case", "23514 customs_receipt_of_case",
 		rec+`($1,'R-X','CC-B',NULL,NULL,'HELD','CARRIER','m1',now(),NULL,NULL,'x','x','`+sha+`',NULL,'docs-1',now(),now())`)
 	raw("customs' document of an exporter's case without its number", "23514 customs_receipt_of_case",

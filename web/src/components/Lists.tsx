@@ -144,8 +144,8 @@ export function dayAfter(d: string): string | null {
 export function localInstant(v: string): string | null {
   const s = v.trim();
   if (!s) return '';
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s)) return null;
-  const t = new Date(`${s}:00+08:00`);
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(s)) return null;
+  const t = new Date(`${s.length === 16 ? `${s}:00` : s}+08:00`);
   return Number.isNaN(t.getTime()) ? null : t.toISOString();
 }
 

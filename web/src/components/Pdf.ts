@@ -9,7 +9,11 @@ export function base64Bytes(b64: string): Uint8Array {
 }
 
 export function saveBase64(name: string, b64: string, type = 'application/pdf'): void {
-  const url = URL.createObjectURL(new Blob([base64Bytes(b64) as BlobPart], { type }));
+  saveBlob(name, new Blob([base64Bytes(b64) as BlobPart], { type }));
+}
+
+export function saveBlob(name: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;

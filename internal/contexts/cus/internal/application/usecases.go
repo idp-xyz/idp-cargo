@@ -36,6 +36,9 @@ func (d Deps) RecordFilingCapability(ctx context.Context, cmd api.RecordFilingCa
 	if err = d.legalEntity(ctx, cmd.TenantID, cmd.LegalEntityID); err != nil {
 		return Receipt{}, err
 	}
+	if err = d.evidenceStored(ctx, cmd.TenantID, cmd); err != nil {
+		return Receipt{}, err
+	}
 	brokers := make([]cus.Broker, 0, len(cmd.Brokers))
 	role, refusal := api.RoleCustomsBroker, "CUS_NOT_A_BROKER"
 	if kind == cus.HouseManifest { // V2.152: a house manifest's parties are transmitters (the thirty-fourth decision 1)
@@ -47,7 +50,7 @@ func (d Deps) RecordFilingCapability(ctx context.Context, cmd api.RecordFilingCa
 			return Receipt{}, unknown(err, "party", b.PartyID)
 		}
 		if !ok {
-			return Receipt{}, fmt.Errorf("%w: %s: ORG does not have party %s in the %s role for legal entity %s now", ErrRefused, refusal,
+			return Receipt{}, cus.Refuse(ErrRefused, refusal, "ORG does not have party %s in the %s role for legal entity %s now",
 				b.PartyID, role, cmd.LegalEntityID)
 		}
 		p, err := d.Sources.Party(ctx, cmd.TenantID, b.PartyID)
@@ -126,7 +129,7 @@ func (d Deps) legalEntity(ctx context.Context, tenant, id string) error {
 		return unknown(err, "legal entity", id)
 	}
 	if !ok {
-		return fmt.Errorf("%w: CUS_LEGAL_ENTITY_UNKNOWN: legal entity %s is not the tenant's own, verified, in ORG", ErrRefused, id)
+		return cus.Refuse(ErrRefused, "CUS_LEGAL_ENTITY_UNKNOWN", "legal entity %s is not the tenant's own, verified, in ORG", id)
 	}
 	return nil
 }
@@ -183,7 +186,7 @@ func (d Deps) caseDraft(ctx context.Context, cmd api.OpenCustomsCase, at time.Ti
 		return cus.CaseDraft{}, unknown(err, "shipment", cmd.ShipmentID)
 	}
 	if sh.Cancelled {
-		return cus.CaseDraft{}, fmt.Errorf("%w: CUS_SHIPMENT_CANCELLED: shipment %s is cancelled", ErrRefused, cmd.ShipmentID)
+		return cus.CaseDraft{}, cus.Refuse(ErrRefused, "CUS_SHIPMENT_CANCELLED", "shipment %s is cancelled", cmd.ShipmentID)
 	}
 	var arrangements, brokers, shippers []string
 	undecided := false // an order of the shipment records no arrangement
@@ -193,7 +196,7 @@ func (d Deps) caseDraft(ctx context.Context, cmd api.OpenCustomsCase, at time.Ti
 			return cus.CaseDraft{}, unknown(err, "order", id)
 		}
 		if o.Arrangement == api.ArrangementNone {
-			return cus.CaseDraft{}, fmt.Errorf("%w: CUS_NO_DECLARATION: order %s records that no export declaration is needed", ErrRefused, id)
+			return cus.CaseDraft{}, cus.Refuse(ErrRefused, "CUS_NO_DECLARATION", "order %s records that no export declaration is needed", id)
 		}
 		arrangements, brokers, shippers = appendSet(arrangements, o.Arrangement), appendSet(brokers, o.BrokerPartyID), appendSet(shippers, o.ShipperPartyID)
 		undecided = undecided || o.Arrangement == ""
@@ -214,8 +217,7 @@ func (d Deps) caseDraft(ctx context.Context, cmd api.OpenCustomsCase, at time.Ti
 			return cus.CaseDraft{}, unknown(err, "party", draft.BrokerPartyID)
 		}
 		if !ok {
-			return cus.CaseDraft{}, fmt.Errorf("%w: CUS_NOT_A_BROKER: ORG does not have party %s in the CUSTOMS_BROKER role for legal entity %s then",
-				ErrRefused, draft.BrokerPartyID, sh.LegalEntityID)
+			return cus.CaseDraft{}, cus.Refuse(ErrRefused, "CUS_NOT_A_BROKER", "ORG does not have party %s in the CUSTOMS_BROKER role for legal entity %s then", draft.BrokerPartyID, sh.LegalEntityID)
 		}
 	}
 	exporter, err := agreedID("exporter", cmd.ExporterPartyID, shippers, "the orders name no shipper; name the exporter")
@@ -227,11 +229,11 @@ func (d Deps) caseDraft(ctx context.Context, cmd api.OpenCustomsCase, at time.Ti
 		return cus.CaseDraft{}, unknown(err, "party", exporter)
 	}
 	if !p.Active {
-		return cus.CaseDraft{}, fmt.Errorf("%w: CUS_EXPORTER_NOT_ACTIVE: exporter %s is not active in ORG", ErrRefused, exporter)
+		return cus.CaseDraft{}, cus.Refuse(ErrRefused, "CUS_EXPORTER_NOT_ACTIVE", "exporter %s is not active in ORG", exporter)
 	}
 	kind, value, ok := cus.ExporterIdentifier(p.Identifiers)
 	if !ok {
-		return cus.CaseDraft{}, fmt.Errorf("%w: CUS_EXPORTER_NO_CODE: exporter %s has no unified social credit code or customs code in ORG", ErrRefused, exporter)
+		return cus.CaseDraft{}, cus.Refuse(ErrRefused, "CUS_EXPORTER_NO_CODE", "exporter %s has no unified social credit code or customs code in ORG", exporter)
 	}
 	draft.Exporter = cus.Exporter{PartyID: exporter, PartyRevision: p.Revision, IdentifierType: kind, Identifier: value}
 	return draft, nil
@@ -249,11 +251,11 @@ func appendSet(set []string, v string) []string {
 func agreed(what, given string, recorded []string, undecided bool, none string) (string, error) {
 	switch {
 	case len(recorded) > 1:
-		return "", fmt.Errorf("%w: CUS_ORDERS_DISAGREE: the shipment's orders record different %ss: %s", ErrRefused, what, strings.Join(recorded, ", "))
+		return "", cus.Refuse(ErrRefused, "CUS_ORDERS_DISAGREE", "the shipment's orders record different %ss: %s", what, strings.Join(recorded, ", "))
 	case given == "" && (len(recorded) == 0 || undecided):
-		return "", fmt.Errorf("%w: CUS_NO_%s: %s", ErrRefused, strings.ToUpper(what), none)
+		return "", cus.Refuse(ErrRefused, "CUS_NO_"+strings.ToUpper(what), "%s", none)
 	case given != "" && len(recorded) == 1 && recorded[0] != given:
-		return "", fmt.Errorf("%w: CUS_FILER_MISMATCH: the %s given is %s, the orders record %s; change the order first", ErrRefused, what, given, recorded[0])
+		return "", cus.Refuse(ErrRefused, "CUS_FILER_MISMATCH", "the %s given is %s, the orders record %s; change the order first", what, given, recorded[0])
 	case given != "":
 		return given, nil
 	}
@@ -268,9 +270,9 @@ func agreedID(what, given string, recorded []string, none string) (string, error
 	case len(recorded) == 1:
 		return recorded[0], nil
 	case len(recorded) > 1:
-		return "", fmt.Errorf("%w: CUS_ORDERS_DISAGREE: the shipment's orders name different %ss: %s; name it", ErrRefused, what, strings.Join(recorded, ", "))
+		return "", cus.Refuse(ErrRefused, "CUS_ORDERS_DISAGREE", "the shipment's orders name different %ss: %s; name it", what, strings.Join(recorded, ", "))
 	}
-	return "", fmt.Errorf("%w: CUS_NO_%s: %s", ErrRefused, strings.ToUpper(what), none)
+	return "", cus.Refuse(ErrRefused, "CUS_NO_"+strings.ToUpper(what), "%s", none)
 }
 
 // changeCase runs a command on a case at its expected revision.
@@ -282,6 +284,9 @@ func (d Deps) changeCase(ctx context.Context, s Scope, commandID string, payload
 	}
 	entered, err := d.entered(ctx, s, action, caseID, at)
 	if err != nil {
+		return Receipt{}, err
+	}
+	if err = d.evidenceStored(ctx, s.TenantID, payload); err != nil {
 		return Receipt{}, err
 	}
 	return d.commit(ctx, s, commandID, hash, func(txCtx context.Context) (Receipt, []cus.Event, error) {
@@ -343,6 +348,7 @@ type Queries struct {
 	Clearances   ClearanceStore   // V2.150
 	Manifests    ManifestStore    // V2.152
 	Screening    ScreeningStore   // V2.155
+	Lists        ListStore        // V2.192
 }
 
 func (q Queries) read(ctx context.Context, tenant string, f func(context.Context) error) error {
@@ -425,7 +431,7 @@ func IsRefusal(err error) bool {
 		errors.Is(err, cus.ErrHandedOver) || errors.Is(err, cus.ErrNotPrepared) || errors.Is(err, cus.ErrOutcome) ||
 		errors.Is(err, cus.ErrCaseNotInProgress) || errors.Is(err, ErrFilingBlocked) || errors.Is(err, cus.ErrOutOfOrder) ||
 		errors.Is(err, cus.ErrInvalidReceipt) || errors.Is(err, cus.ErrReceiptSource) || errors.Is(err, cus.ErrNumbersDoNotMatch) ||
-		errors.Is(err, cus.ErrSecondPerson) || errors.Is(err, cus.ErrReceiptChecked) || errors.Is(err, cus.ErrReceiptActedOn) ||
+		errors.Is(err, cus.ErrSecondPerson) || errors.Is(err, cus.ErrReceiptChecked) || errors.Is(err, cus.ErrReceiptActedOn) || errors.Is(err, cus.ErrMessageRecorded) ||
 		errors.Is(err, cus.ErrCaseFiled) || errors.Is(err, cus.ErrAnswered) || errors.Is(err, cus.ErrVersionReturned) ||
 		errors.Is(err, cus.ErrInvalidManifest) || errors.Is(err, cus.ErrManifestEnded) || errors.Is(err, cus.ErrChangeApplication) ||
 		errors.Is(err, cus.ErrManifestPending) || errors.Is(err, cus.ErrManifestL0) || errors.Is(err, cus.ErrInvalidScreening) ||
