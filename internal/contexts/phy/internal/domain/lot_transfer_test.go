@@ -42,6 +42,23 @@ func moving(packs int64, weighing *Measurement, at time.Time) LotTransferRequest
 		SourceIntent: s, SourceEntryPacks: 20} // PHY's entry of SH-1 still plans 20: the refresh follows the transfer
 }
 
+// V2.189's recheck, R1: the packs move only while the operation's cut stands. PHY's entry before it planned 24, more than
+// FUL did (the worker was behind), so that alone would let the transfer through after the plan was raised to 20 again.
+func TestNothingMovesOnceTheCutWasUndone(t *testing.T) {
+	at := t0.Add(5 * time.Hour)
+	w := scale(290, at)
+	for now, moves := range map[int64]bool{11: true, 12: true, 13: false, 18: false} {
+		r := moving(6, &w, at)
+		r.SourceEntryPacks = 24
+		r.Operation.CutFrom, r.Operation.CutObligation, r.Operation.CutTo = 5, r.SourceIntent.Parts[0].ObligationID, 12
+		r.SourceIntent.Scope.Packs, r.SourceIntent.Parts[0].Packs = now, now
+		_, err := TransferPacks(eighteenOfTwenty(t), r, LotLoad{Packs: 10}, "ops", at)
+		if moves && err != nil || !moves && (!errors.Is(err, ErrInvalidTransfer) || !strings.Contains(err.Error(), "not given up any more")) {
+			t.Errorf("cut to 12, FUL plans %d now: %v", now, err)
+		}
+	}
+}
+
 // 八.7c's acceptance example: 20 planned, 18 received, 10 loaded; the house keeps 12 and 8 move, 6 of them received.
 func TestReceivedCartonsMoveToTheNewShipmentsLot(t *testing.T) {
 	src, at := eighteenOfTwenty(t), t0.Add(5*time.Hour)

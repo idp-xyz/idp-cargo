@@ -129,7 +129,8 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 		return evtapi.Reconciled{}, err
 	}
 	triggers, houses, views, err := x.consolidationTriggers(ctx, q.TenantID, q.ConsolidationID, cfg, q.OccurredAt)
-	if errors.Is(err, errNoCutOffs) { // the cut-offs' cases are left as they are; the house's failure is answered below
+	noCutOffs := errors.Is(err, errNoCutOffs)
+	if noCutOffs { // the cut-offs' cases are left as they are; the house's failure is answered below
 		if kinds == nil {
 			kinds = allKinds
 		}
@@ -169,7 +170,7 @@ func (x *ExceptionCases) refreshConsolidation(ctx context.Context, q RefreshCons
 	if failed != nil {
 		return evtapi.Reconciled{}, failed
 	}
-	out.NoTimeChecks = !slices.Contains(kinds, evtapi.CaseOverdue) && kinds != nil
+	out.NoTimeChecks, out.NoCutOffs = !slices.Contains(kinds, evtapi.CaseOverdue) && kinds != nil, noCutOffs
 	return out, nil
 }
 

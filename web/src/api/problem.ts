@@ -40,7 +40,12 @@ export async function problemOf(res: Response): Promise<Problem> {
 
 /** The Chinese message for a problem, and whether it is a known one (the original then stays behind a disclosure). */
 export function messageOf(p: Problem): { text: string; known: boolean } {
-  const byCode = zhCN.errors[p.code as keyof typeof zhCN.errors];
+  // FIN names what exactly stands in a fapiao's way inside the detail of its FIN_NOT_FAPIAOABLE (V2.190)
+  const exact = p.code === 'FIN_NOT_FAPIAOABLE' ? /\bFIN_FAPIAO_[A-Z_]+\b/.exec(p.detail ?? '')?.[0] : undefined;
+  // and of a missing rate, its kind and currencies: "INVOICE USD to CNY at ..." (the review, L5)
+  const rate = p.code === 'FIN_RATE_MISSING' ? /\b(ESTIMATE|INVOICE|ACCOUNTING) ([A-Z]{3}) to ([A-Z]{3})\b/.exec(p.detail ?? '') : null;
+  if (rate) return { text: zhCN.rateMissing(zhCN.rateKinds[rate[1]!]!, rate[2]!, rate[3]!), known: true };
+  const byCode = zhCN.errors[(exact && exact in zhCN.errors ? exact : p.code) as keyof typeof zhCN.errors];
   if (byCode) return { text: byCode, known: true };
   if (p.status === 403) return { text: zhCN.errors.FORBIDDEN, known: true };
   if (p.status === 401) return { text: zhCN.errors.UNAUTHENTICATED, known: true };

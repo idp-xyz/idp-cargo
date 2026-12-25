@@ -143,7 +143,7 @@ var covered = []coverage{
 		"ReviewCargoReleases":          "the worker's review of a shipment's release cases on its events (V2.154)",
 		"ListCargoReleasesOfShipments": "the platform's read of a shipment's release cases (V2.154)"}},
 	{context: "fin", module: (*fin.Module)(nil), interfaces: []reflect.Type{
-		reflect.TypeFor[finapi.Commands](), reflect.TypeFor[finapi.Queries](), reflect.TypeFor[finapi.CreditStatusQueries](),
+		reflect.TypeFor[finapi.Commands](), reflect.TypeFor[finapi.Queries](), reflect.TypeFor[finapi.CreditStatusQueries](), reflect.TypeFor[finapi.ReceivableListQueries](),
 	}, internal: map[string]string{
 		"DeclareFinSingleAdministrator": "the platform's own declaration at an onboarding",
 		"GetCreditStatus":               "DOC's check of a customer's credit before it issues",

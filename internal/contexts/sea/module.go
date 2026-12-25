@@ -575,8 +575,8 @@ func view(mv *domain.Movement, revision int64) api.OceanMovement {
 	st := mv.State()
 	current := mv.Current()
 	out := api.OceanMovement{TenantID: string(st.TenantID), MovementID: string(st.MovementID), Revision: revision, State: string(st.State),
-		DocFactsVersion: len(st.DocFacts),
-		Kind:            string(st.Kind), ConsolidationID: st.ConsolidationID, OperatingLegalEntityID: st.LegalEntityID, CarrierPartyID: st.Carrier.PartyID,
+		DocFactsVersion: len(st.DocFacts), LastChangeAt: mv.LastChange(),
+		Kind: string(st.Kind), ConsolidationID: st.ConsolidationID, OperatingLegalEntityID: st.LegalEntityID, CarrierPartyID: st.Carrier.PartyID,
 		CarrierPartyRevision: st.Carrier.PartyRevision, CarrierRole: st.Carrier.Role, Origin: st.Origin, Destination: st.Destination,
 		LocationEdition: st.Edition, BookingID: current.BookingID, CapacityVersion: current.CapacityVersion, BookingLine: max(st.BookingLine, 1)}
 	for i := len(st.Links) - 1; i >= 0; i-- {

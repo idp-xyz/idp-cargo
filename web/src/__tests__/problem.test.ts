@@ -11,6 +11,20 @@ describe('problems', () => {
     expect(messageOf({ status: 422, code: 'SOMETHING_NEW' })).toEqual({ text: '操作被拒绝', known: false });
   });
 
+  it('names what exactly stands in a fapiao’s way, from the detail of FIN_NOT_FAPIAOABLE (V2.190)', () => {
+    const refused = (detail?: string) => messageOf({ status: 422, code: 'FIN_NOT_FAPIAOABLE', detail }).text;
+    expect(refused('fin: FIN_NOT_FAPIAOABLE: note DN-1: FIN_FAPIAO_SPECIAL_EXEMPT: an exempt line')).toBe(zhCN.errors.FIN_FAPIAO_SPECIAL_EXEMPT);
+    expect(refused('fin: FIN_NOT_FAPIAOABLE: FIN_FAPIAO_SOMETHING_NEW')).toBe(zhCN.errors.FIN_NOT_FAPIAOABLE);
+    expect(refused()).toBe(zhCN.errors.FIN_NOT_FAPIAOABLE);
+  });
+
+  it('names the rate that is missing, from the detail of FIN_RATE_MISSING (V2.190’s review, L5)', () => {
+    const refused = (detail?: string) => messageOf({ status: 422, code: 'FIN_RATE_MISSING', detail }).text;
+    expect(refused('fin: FIN_RATE_MISSING: no exchange rate: INVOICE USD to CNY at 2026-12-24')).toBe('没有生效的开单汇率能把 USD 折成 CNY：先由财务登记这一种汇率');
+    expect(refused('fin: FIN_RATE_MISSING: no exchange rate')).toBe(zhCN.errors.FIN_RATE_MISSING);
+    expect(refused()).toBe(zhCN.errors.FIN_RATE_MISSING);
+  });
+
   it('keep the code, the detail and the correlation id of the answer', async () => {
     const res = new Response(JSON.stringify({ code: 'NOT_FOUND', status: 404, detail: 'no shipment S-1', correlation_id: 'c-1' }), { status: 404 });
     expect(await problemOf(res)).toEqual({ status: 404, code: 'NOT_FOUND', title: undefined, detail: 'no shipment S-1', correlationId: 'c-1' });
@@ -35,15 +49,15 @@ describe('problems', () => {
   // V2.180 brings ORG's and RATE's screens (十一 3), V2.181 COM's and FUL's (十二 2), V2.182 PHY's and BOOK's (十三 3), V2.183
   // AIR's and SEA's (十四 2); a code
   // is a sentinel's, after "<context>: " or "<context> application: " (httpapi.businessCode).
-  it('have Chinese for every code of ORG, RATE, COM, FUL, PHY, BOOK, AIR, SEA, DOC (V2.186) and EVT (V2.187)', () => {
+  it('have Chinese for every code of ORG, RATE, COM, FUL, PHY, BOOK, AIR, SEA, DOC (V2.186), EVT (V2.187) and FIN (V2.190)', () => {
     const codes = new Set<string>();
-    for (const dir of ['../internal/contexts/org', '../internal/contexts/rate', '../internal/contexts/com', '../internal/contexts/ful', '../internal/contexts/phy', '../internal/contexts/book', '../internal/contexts/air', '../internal/contexts/sea', '../internal/contexts/doc', '../internal/contexts/evt']) {
+    for (const dir of ['../internal/contexts/org', '../internal/contexts/rate', '../internal/contexts/com', '../internal/contexts/ful', '../internal/contexts/phy', '../internal/contexts/book', '../internal/contexts/air', '../internal/contexts/sea', '../internal/contexts/doc', '../internal/contexts/evt', '../internal/contexts/fin']) {
       const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
       for (const f of files) {
-        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/errors\.New\("(?:org|rate|com|ful|phy|book|air|sea|doc|evt)(?: application)?: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): /g)) codes.add(m[1]!);
+        for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/(?:errors\.New|fmt\.Errorf)\("(?:org|rate|com|ful|phy|book|air|sea|doc|evt|fin)(?: application)?: ([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+): /g)) codes.add(m[1]!);
       }
     }
-    expect(codes.size).toBeGreaterThan(230);
+    expect(codes.size).toBeGreaterThan(300);
     expect([...codes].filter((c) => !(c in zhCN.errors))).toEqual([]);
   });
 });

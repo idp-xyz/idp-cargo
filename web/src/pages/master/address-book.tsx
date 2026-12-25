@@ -139,7 +139,7 @@ function AddressCommand({ partyId, revision, dialog, close, done }: { partyId: s
   );
 }
 
-// recording a contact's consent (its notice, cross-border transfer, evidence) comes with the privacy screens, V2.193
+// recording a contact's consent (its notice, cross-border transfer, evidence) comes with the privacy screens, V2.194
 type ContactDialog = null | 'add' | { change: PartyContact } | { deactivate: PartyContact } | { makeDefault: PartyContact };
 
 export function ContactsPanel({ partyId }: { partyId: string }) {

@@ -3230,6 +3230,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/fin/debtor-invoice-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's debit and credit notes, the latest issued first, a page at a time (V2.190): of a legal entity, debtor, shipment, kind or state, open or overdue */
+        get: operations["fin.ListDebtorInvoiceSummaries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/fin/debtor-invoices/{invoice_id}": {
         parameters: {
             query?: never;
@@ -3258,6 +3275,23 @@ export interface paths {
         put?: never;
         /** Request a fapiao for debit notes */
         post: operations["fin.RequestFapiao"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fin/fapiao-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's fapiao records, the latest asked for first, a page at a time (V2.190): of a legal entity, debtor or state */
+        get: operations["fin.ListFapiaoSummaries"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3326,6 +3360,23 @@ export interface paths {
         put?: never;
         /** Record a red-letter fapiao */
         post: operations["fin.RecordRedLetter"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fin/job-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's jobs, the latest opened first, a page at a time (V2.190): of a legal entity, customer, shipment or state, or with revenue not billed; no amounts */
+        get: operations["fin.ListFreightJobSummaries"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -10876,6 +10927,7 @@ export interface components {
         };
         "evt.Reconciled": {
             due?: string[];
+            no_cut_offs?: boolean;
             no_time_checks?: boolean;
             opened?: string[];
             raised?: string[];
@@ -11433,6 +11485,31 @@ export interface components {
             tax_version?: number;
             treatment?: string;
         };
+        "fin.DebtorInvoiceList": {
+            items?: components["schemas"]["fin.DebtorInvoiceSummary"][];
+            next?: string;
+        };
+        "fin.DebtorInvoiceSummary": {
+            credits_invoice_id?: string;
+            /** Format: int64 */
+            days_overdue?: number;
+            debtor_party_id?: string;
+            document_number?: string;
+            due_date?: string;
+            invoice_date?: string;
+            invoice_id?: string;
+            /** Format: date-time */
+            issued_at?: string;
+            job_id?: string;
+            kind?: string;
+            legal_entity_id?: string;
+            number?: string;
+            open?: components["schemas"]["kernel.Money"];
+            shipment_id?: string;
+            state?: string;
+            total?: components["schemas"]["kernel.Money"];
+            write_off?: boolean;
+        };
         "fin.DebtorReceipt": {
             allocations?: components["schemas"]["fin.DebtorReceiptAllocation"][];
             amount?: components["schemas"]["kernel.Money"];
@@ -11555,6 +11632,10 @@ export interface components {
             treatment?: string;
             vat?: components["schemas"]["kernel.Money"];
         };
+        "fin.FapiaoList": {
+            items?: components["schemas"]["fin.FapiaoSummary"][];
+            next?: string;
+        };
         "fin.FapiaoRecord": {
             bank_account?: string;
             bank_name?: string;
@@ -11597,6 +11678,22 @@ export interface components {
             /** Format: date-time */
             recorded_at?: string;
             recorded_by?: string;
+        };
+        "fin.FapiaoSummary": {
+            buyer_title?: string;
+            debtor_party_id?: string;
+            fail_reason?: string;
+            fapiao_id?: string;
+            gross?: components["schemas"]["kernel.Money"];
+            legal_entity_id?: string;
+            number?: string;
+            /** Format: date-time */
+            requested_at?: string;
+            /** Format: int64 */
+            revision?: number;
+            state?: string;
+            type?: string;
+            vat?: components["schemas"]["kernel.Money"];
         };
         "fin.FinActorWork": {
             actor_id?: string;
@@ -11930,6 +12027,25 @@ export interface components {
             shipment_id?: string;
             state?: string;
             tenant_id?: string;
+        };
+        "fin.FreightJobList": {
+            items?: components["schemas"]["fin.FreightJobSummary"][];
+            next?: string;
+        };
+        "fin.FreightJobSummary": {
+            customer_party_id?: string;
+            functional_currency?: string;
+            job_id?: string;
+            kind?: string;
+            legal_entity_id?: string;
+            /** Format: date-time */
+            opened_at?: string;
+            /** Format: int64 */
+            revision?: number;
+            shipment_id?: string;
+            state?: string;
+            /** Format: int64 */
+            unbilled_lines?: number;
         };
         "fin.FxSnapshot": {
             /** Format: int64 */
@@ -22804,6 +22920,45 @@ export interface operations {
             };
         };
     };
+    "fin.ListDebtorInvoiceSummaries": {
+        parameters: {
+            query?: {
+                legal_entity_id?: string;
+                debtor_party_id?: string;
+                shipment_id?: string;
+                kind?: string;
+                state?: string;
+                open?: boolean;
+                overdue?: boolean;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["fin.DebtorInvoiceList"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "fin.GetDebtorInvoice": {
         parameters: {
             query?: never;
@@ -22868,6 +23023,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["fin.Receipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "fin.ListFapiaoSummaries": {
+        parameters: {
+            query?: {
+                legal_entity_id?: string;
+                debtor_party_id?: string;
+                state?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["fin.FapiaoList"];
                 };
             };
             /** @description a problem */
@@ -23041,6 +23231,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["fin.Receipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "fin.ListFreightJobSummaries": {
+        parameters: {
+            query?: {
+                legal_entity_id?: string;
+                customer_party_id?: string;
+                shipment_id?: string;
+                state?: string;
+                unbilled?: boolean;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["fin.FreightJobList"];
                 };
             };
             /** @description a problem */

@@ -15,6 +15,7 @@ import (
 	fulapi "go.idp.xyz/idp-cargo/internal/contexts/ful/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
+	"go.idp.xyz/idp-cargo/internal/kernel"
 )
 
 // The worker's subscriptions (V2.158; 验收标准_阶段8_费用余下与后台作业.md 六 and, after the review, 六之二; the owner's
@@ -219,23 +220,31 @@ func plannedIntent(ctx context.Context, ful subscriptionFUL, tenant, shipment st
 	return intent, intent.Status == fulapi.StatusPlanned && intent.ConsolidationID != "", nil
 }
 
-// followed sends a follower's refresh at the business time of the change it follows, the event's (V2.189; 验收标准_阶段11
-// 二十之二 10): the change may be a step of a one-step operation, whose next steps on the same record carry that time and
-// would be refused after a later one. The worker's clock is taken when the event does not say (a failed event tried
-// again) and when the refresh is refused at the event's time, the record having changed since. FUL answers with its
-// latest plan and measures, which a later change than the event may have made (a backlog): the refresh is not dated
-// before what it takes, read (the recheck, N4).
-func followed(e eventing.Envelope, read time.Time, now func() time.Time, send func(at time.Time) error) error {
-	if at := e.OccurredAt.UTC(); !at.IsZero() {
-		if read.After(at) {
-			at = read.UTC()
-		}
-		if err := send(at); err == nil || nothingToRefresh(err) ||
-			!errors.Is(err, phyapi.ErrRejected) && !errors.Is(err, airapi.ErrRejected) && !errors.Is(err, seaapi.ErrRejected) {
-			return err
+// followed sends a follower's refresh, once, at the business time of the change it follows, not the worker's (V2.189;
+// 验收标准_阶段11 二十之二 10): the change may be a step of a one-step operation, whose next steps on the same record carry
+// that time and would be refused after a later one. The latest of three times is taken: the event's, when it says one (a
+// failed event tried again does not); read, of what FUL answers with, its latest plan and measures, which a later change
+// than the event may have made (a backlog; the recheck, N4); and last, the record's last change, when another house's
+// follower dated it after this event (V2.190, 二十一之二). The worker's clock is taken only when none is known, or when the
+// latest is older than the record window admits: the contexts would refuse it for good, and no operation of that date is
+// under way (V2.190's recheck, N1).
+//
+// A refusal is answered, never sent again at the worker's clock (二十一之三): with last, and the record at the revision
+// read, it is about the plan, not the time (but for a carrier's fact SEA recorded since the reading, which the next try
+// reads). AIR refused HA1-2's earlier event while FUL still had it on the booking's former
+// version; sent again at the clock, the refresh met the operation's next step done and dated the movement after the
+// operation, whose last step was then refused. The failed event is tried again on the schedule.
+func followed(e eventing.Envelope, read, last time.Time, now func() time.Time, send func(at time.Time) error) error {
+	at := e.OccurredAt
+	for _, t := range []time.Time{read, last} {
+		if t.After(at) {
+			at = t
 		}
 	}
-	return send(now().UTC().Truncate(time.Microsecond))
+	if clock := now().Truncate(time.Microsecond); at.Before(clock.Add(-kernel.DefaultRecordWindow.MaxBackdate)) { // also when none is known
+		at = clock
+	}
+	return send(at.UTC())
 }
 
 // nothingToRefresh is whether PHY, AIR or SEA answers a refresh that the record holds what FUL reports already.
@@ -261,7 +270,7 @@ func subscribeHouseIntent(ful subscriptionFUL, phy subscriptionPHY, now func() t
 		if i < 0 || c.Members[i].PlanVersion == intent.PlanVersion {
 			return nil
 		}
-		err = followed(e, intent.ConfirmedAt, now, func(at time.Time) error {
+		err = followed(e, intent.ConfirmedAt, c.Members[i].AttachedAt, now, func(at time.Time) error {
 			_, err := phy.RefreshHouseIntent(ctx, phyapi.RefreshHouseIntent{CommandID: commandOf(name, e), TenantID: e.Scope, ActorID: WorkerActor,
 				ConsolidationID: c.ConsolidationID, ShipmentID: shipment, ExpectedMembershipRevision: c.Members[i].MembershipRevision, OccurredAt: at})
 			return err
@@ -291,7 +300,7 @@ func subscribeHouseFacts(ful subscriptionFUL, air subscriptionAIR, sea subscript
 			if err != nil || m.State != airapi.StateOpen || !slices.ContainsFunc(m.Houses, func(h airapi.House) bool { return h.ShipmentID == shipment }) {
 				return ignore(err, airapi.ErrNotFound)
 			}
-			err = followed(e, read, now, func(at time.Time) error {
+			err = followed(e, read, m.LastChangeAt, now, func(at time.Time) error {
 				_, err := air.RefreshHouseWaybillFacts(ctx, airapi.RefreshHouseWaybillFacts{CommandID: commandOf(name, e), TenantID: e.Scope, ActorID: WorkerActor,
 					MovementID: m.MovementID, ExpectedRevision: m.Revision, ShipmentID: shipment, OccurredAt: at})
 				return err
@@ -307,7 +316,7 @@ func subscribeHouseFacts(ful subscriptionFUL, air subscriptionAIR, sea subscript
 				if m.State != seaapi.StateOpen || !slices.ContainsFunc(m.Houses, func(h seaapi.House) bool { return h.ShipmentID == shipment }) {
 					continue
 				}
-				err = followed(e, read, now, func(at time.Time) error {
+				err = followed(e, read, m.LastChangeAt, now, func(at time.Time) error {
 					_, err := sea.RefreshHouseBillFacts(ctx, seaapi.RefreshHouseBillFacts{CommandID: commandOf(name, e, m.MovementID), TenantID: e.Scope,
 						ActorID: WorkerActor, MovementID: m.MovementID, ExpectedRevision: m.Revision, ShipmentID: shipment, OccurredAt: at})
 					return err

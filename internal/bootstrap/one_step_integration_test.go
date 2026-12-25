@@ -741,10 +741,12 @@ func (c *refusingCOM) ReserveObligationForFulfillment(ctx context.Context, r com
 
 // V2.189's recheck, N1: received cartons move with a short-shipment although the worker refreshed PHY's entry to the cut
 // before the transfer: within one run; and, the operation stopped in between, after the house's plan was changed and
-// followed once more before it goes on. The transfer is measured against the entry before the operation's own cut.
+// followed once more before it goes on, or the house was taken out and attached again (R2, V2.190). The transfer is
+// measured against the entry before the operation's own cut.
 func TestReceivedCartonsMoveAlthoughTheWorkerFollowedTheCutFirstWithEveryContext(t *testing.T) {
 	kg := func(n int64) kernel.Quantity { return kernel.Quantity{Unit: "KGM", Amount: n} }
-	for name, refuse := range map[string]int{"in one run": 0, "stopped in between": 1} {
+	const again = "attached again in between"
+	for name, refuse := range map[string]int{"in one run": 0, "stopped in between": 1, again: 1} {
 		t.Run(name, func(t *testing.T) {
 			d := newOneStepDay(t, "one-step-followed-rcv")
 			d.must(d.phy.ReceiveCargo(d.ctx, phyapi.ReceiveCargo{CommandID: "rcv-L-B", TenantID: d.tenant, ActorID: "wh-1", LotID: "L-B", ShipmentID: "SH-B",
@@ -768,14 +770,15 @@ func TestReceivedCartonsMoveAlthoughTheWorkerFollowedTheCutFirstWithEveryContext
 			if err != nil {
 				t.Fatal(err)
 			}
-			entry := func() phyapi.MembershipEntry {
+			member := func() phyapi.ConsolMembership {
 				t.Helper()
 				m, err := d.phy.GetConsolMembership(d.ctx, phyapi.GetConsolMembership{TenantID: d.tenant, ShipmentID: "SH-B"})
 				if err != nil {
 					t.Fatal(err)
 				}
-				return m.Entry
+				return m
 			}
+			entry := func() phyapi.MembershipEntry { return member().Entry }
 			split := func() (fulapi.ExecutionOperation, error) {
 				return run.ShortShip(d.ops, SplitHouseInOneStep{CommandID: "OP-RCV", TenantID: d.tenant, ActorID: "ops-1", ShipmentID: "SH-B",
 					ObligationID: "OB-B", ObligationVersion: 1, Packs: 4, GrossWeight: kg(200), NewShipmentID: "SH-B2", ToConsolidationID: "C-2",
@@ -788,6 +791,15 @@ func TestReceivedCartonsMoveAlthoughTheWorkerFollowedTheCutFirstWithEveryContext
 				if err != nil || o.State != fulapi.OperationStopped || o.Steps[o.NextStep-1].Module != "COM" || entry().EntryNo != 2 {
 					t.Fatalf("stopped after the cut, which the worker followed: %v %s, entry %d", err, steps(o), entry().EntryNo)
 				}
+			}
+			switch {
+			case name == again:
+				d.must(d.phy.DetachHouse(d.ctx, phyapi.DetachHouse{CommandID: "out-B", TenantID: d.tenant, ActorID: "ops-2", ConsolidationID: "C-1", ShipmentID: "SH-B",
+					ExpectedMembershipRevision: member().Revision, Reason: "WRONG_CONSOL", OccurredAt: d.hours(14)}))
+				d.must(d.phy.AttachHouse(d.ctx, phyapi.AttachHouse{CommandID: "in-B", TenantID: d.tenant, ActorID: "ops-2", ConsolidationID: "C-1", ShipmentID: "SH-B",
+					ExpectedMembershipRevision: member().Revision, OccurredAt: d.hours(14)}))
+				o, err = split()
+			case refuse > 0:
 				p := d.plan("SH-B")
 				if _, err = d.ful.AmendShipmentPlan(d.ctx, fulapi.AmendShipmentPlan{CommandID: "window-B", TenantID: d.tenant, ActorID: "planner-1", ShipmentID: "SH-B",
 					ExpectedRevision: p.Revision, TransportMode: fulapi.ModeAir, Origin: iataCode("PVG"), Destination: iataCode("JFK"),

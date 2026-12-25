@@ -113,6 +113,7 @@ describe('what the forms send', () => {
   it('amounts by the currency’s digits, and rates finer than them with a scale', () => {
     expect(minorOf('1,234.5', 2)).toBe(123_450);
     expect(minorOf('1.234', 2)).toBeNull();
+    expect(minorOf('12,50', 2)).toBeNull(); // no decimal point: never 1,250 (V2.190)
     expect(minorOf('100', 0)).toBe(100);
     expect(majorText(123_450, 2)).toBe('1234.50');
     expect(majorText(-5, 2)).toBe('-0.05');

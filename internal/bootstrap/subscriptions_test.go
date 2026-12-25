@@ -130,14 +130,18 @@ func TestTheSubscriptionsFollowTheirEvents(t *testing.T) {
 }
 
 // V2.189 (验收标准_阶段11_界面.md 二十之二 10): a follower's refresh is dated as the change it follows, so that a one-step
-// operation's next command on the same record is not before it; the worker's clock is taken when the record changed
-// after that, and for an event that does not say when it occurred. Only a refusal is sent again. FUL answers with its latest
-// plan and measures: with a backlog the refresh is dated as they are, not as the earlier event (the recheck, N4).
+// operation's next command on the same record is not before it. FUL answers with its latest plan and measures: with a
+// backlog the refresh is dated as they are, not as the earlier event (the recheck, N4). A record another house's
+// follower changed after the event is refreshed at that change's time (V2.190), and so is a failed event tried again,
+// which states no time. The worker's clock is taken when no time is known or the latest is older than the record window
+// admits (the recheck, N1), never after a refusal: that is not about the time, and the refresh would be dated after an
+// operation still under way (V2.190's walk, 二十一之三).
 func TestAFollowersRefreshIsDatedAsTheChangeItFollows(t *testing.T) {
 	clock, changed := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC), time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
 	later := changed.Add(5 * time.Minute)
 	for name, c := range map[string]struct {
 		occurred, last      time.Time
+		stale               bool // the record changed after it was read
 		confirmed, measured time.Time
 		refresh             error
 		want                []time.Time
@@ -148,15 +152,23 @@ func TestAFollowersRefreshIsDatedAsTheChangeItFollows(t *testing.T) {
 		"a plan and measures before the event": {occurred: later, confirmed: changed, measured: changed, want: []time.Time{later}},
 		"the event's time":                     {occurred: changed, want: []time.Time{changed}},
 		"nothing to refresh":                   {occurred: changed, refresh: seaapi.ErrNothingToRefresh, want: []time.Time{changed}},
-		"the record changed since":             {occurred: changed, last: changed.Add(time.Minute), want: []time.Time{changed, clock}},
+		"the record changed since":             {occurred: changed, last: later, want: []time.Time{later}},
+		"the record changed after it was read": {occurred: changed, last: later, stale: true, want: []time.Time{changed}, fails: true},
+		"a failed event tried again":           {confirmed: changed, last: later, want: []time.Time{later}},
+		"tried again, the plan the latest":     {confirmed: later, last: changed, want: []time.Time{later}},
 		"a conflict is not sent again":         {occurred: changed, refresh: seaapi.ErrConflict, want: []time.Time{changed}, fails: true},
 		"an event that states no time":         {want: []time.Time{clock}},
-		"refused at the clock's as well":       {occurred: changed, last: clock.Add(time.Minute), want: []time.Time{changed, clock}, fails: true},
+		"older than the record window":         {occurred: clock.Add(-8 * 24 * time.Hour), confirmed: clock.Add(-9 * 24 * time.Hour), want: []time.Time{clock}},
+		"at the record window's edge":          {occurred: clock.Add(-7 * 24 * time.Hour), want: []time.Time{clock.Add(-7 * 24 * time.Hour)}},
+		"a refusal is not sent again":          {occurred: changed, refresh: seaapi.ErrRejected, want: []time.Time{changed}, fails: true},
 	} {
 		s := &subscribed{intent: fulapi.LoadIntent{ShipmentID: "SH-1", ConsolidationID: "C-1", PlanVersion: 3, TransportMode: "SEA", Status: fulapi.StatusPlanned,
 			ConfirmedAt: c.confirmed, MeasuredAt: c.measured},
 			movements: []seaapi.OceanMovement{{MovementID: "OM-1", State: seaapi.StateOpen, Revision: 4, Houses: []seaapi.House{{ShipmentID: "SH-1"}}}},
 			refresh:   c.refresh, last: c.last}
+		if !c.stale {
+			s.movements[0].LastChangeAt = c.last
+		}
 		e := fulEvent("E1", fulapi.ShipmentPlanConfirmed, "SH-1")
 		e.OccurredAt = c.occurred
 		err := subscribeHouseFacts(s, s, s, func() time.Time { return clock }).handle(context.Background(), e)

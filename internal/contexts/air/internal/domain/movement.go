@@ -578,6 +578,9 @@ func (m *Movement) changeable(by string, at time.Time) error {
 	return nil
 }
 
+// LastChange is the business time of the movement's last change: the next one is not dated before it.
+func (m *Movement) LastChange() time.Time { return m.lastChange() }
+
 func (m *Movement) lastChange() time.Time {
 	last := m.state.CancelledAt
 	for _, l := range m.state.Links {

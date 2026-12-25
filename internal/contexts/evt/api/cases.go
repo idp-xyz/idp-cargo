@@ -114,6 +114,9 @@ type Reconciled struct {
 	// skew before now (a look back, or a client's clock behind), so the cut-offs, overdue milestones and unanswered
 	// bookings were not judged and their cases are as they were
 	NoTimeChecks bool `json:",omitempty"`
+	// NoCutOffs says the refresh of a consolidation left the cut-offs' cases as they were: a house could not be read when
+	// its triggers were found, though its own cases were refreshed after (V2.190). The next refresh judges them.
+	NoCutOffs bool `json:",omitempty"`
 }
 
 // TakeCase, AssignCase, NoteCase and CancelCase change a case at the revision the caller read (its number of events).

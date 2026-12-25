@@ -187,6 +187,9 @@ type OceanMovement struct {
 	Packs            int64
 	GrossWeight      kernel.Quantity
 	Volume           kernel.Quantity
+	// LastChangeAt is the business time of the movement's last change: no later command is dated before it (V2.190). For
+	// the callers in this process; no route answers it.
+	LastChangeAt time.Time `json:"-"`
 }
 
 // OceanCarrierFact is one carrier report about the movement. It names a container or a bill, not both.

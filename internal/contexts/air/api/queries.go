@@ -147,6 +147,9 @@ type AirMovement struct {
 	ULDs []MasterULD `json:",omitempty"`
 	// WeightsHeld says why the master's weights cannot be relied on (Finalize refuses meanwhile); empty when they can.
 	WeightsHeld string `json:",omitempty"`
+	// LastChangeAt is the business time of the movement's last change: no later command is dated before it (V2.190). For
+	// the callers in this process; no route answers it.
+	LastChangeAt time.Time `json:"-"`
 }
 
 // ULD is a handed-over ULD with packs of a house, as AIR froze it with the house's measures (V2.130): its number,

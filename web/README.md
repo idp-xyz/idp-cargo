@@ -45,14 +45,16 @@ each names the version whose pages it walks at its top. Some need a tenant the A
 | `TENANT_DOCS` | `exceptions` | `<d>-house-manifest-tracking` |
 | `TENANT_MASTER`, `TENANT_COMMERCIAL`, `TENANT_CONSOL` | `master`, `commercial`, `consolidation` | a new one of its own; one is named when not given |
 | `TENANT_OPERATIONS` | `operations` | a new one of its own; skipped when not given |
+| `TENANT_FINANCE` | `finance` | a new one of its own that no worker serves (its e-invoice stub would answer the fapiao); skipped when not given |
 
 ```bash
+cargo-api -walk-stage6 http://127.0.0.1:8191 -tenant ui-a                    # <a>, and <d>: before the worker, which would
+cargo-api -walk-stage7 http://127.0.0.1:8191 -tenant ui-d                    # refresh and screen before their own checks
 cargo-worker -tenants 'ui-*' -erp stub -einvoice stub -check-every 30s &   # follows the plans, bills and cases
-cargo-api -walk-stage6 http://127.0.0.1:8191 -tenant ui-a                    # <a>
 cargo-api -walk-stage8 http://127.0.0.1:8191 -tenant ui-b                    # <b>
-cargo-api -walk-stage7 http://127.0.0.1:8191 -tenant ui-d                    # <d>
 CARGO_UI=http://127.0.0.1:8191 TENANT_OPS=ui-a-time-checks TENANT_WH=ui-a-sea-line TENANT_FIN=ui-b-posting-to-dos \
   TENANT_SEA=ui-a-sea-milestones TENANT_AIR=ui-a-air-line TENANT_DOCS=ui-d-house-manifest-tracking TENANT_OPERATIONS=ui-o \
+  TENANT_FINANCE=fin-ui \
   pnpm e2e
 ```
 
