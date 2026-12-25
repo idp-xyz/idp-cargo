@@ -247,8 +247,23 @@ func TestTheEntryBeforeACutIsFoundWhateverFollowedIt(t *testing.T) {
 	if err := m.Transfer(a, b, planned(7, 4), ReasonRollover, "", "ops-1", next()); err != nil {
 		t.Fatal(err)
 	}
-	if got := before(3); got != "4 4 true" {
+	// R2: moved to another consolidation, or taken out and attached again, the house is still what the cut was made from
+	if got := before(3); got != "1 6 true" {
 		t.Fatalf("moved to another consolidation: %s", got)
+	}
+	if err := m.Detach(b, ReasonCustomerRequest, "", "ops-1", next()); err != nil {
+		t.Fatal(err)
+	}
+	if got := before(3); got != "0 0 false" {
+		t.Fatalf("in no consolidation: %s", got)
+	}
+	if err := m.Attach(a, planned(8, 4), "ops-1", next()); err != nil {
+		t.Fatal(err)
+	}
+	for cutFrom, want := range map[int64]string{1: "5 4 true", 3: "1 6 true", 7: "4 4 true", 8: "5 4 true", 0: "5 4 true"} { // 1: every entry is later
+		if got := before(cutFrom); got != want {
+			t.Errorf("attached again, cut from revision %d: %s, want %s", cutFrom, got, want)
+		}
 	}
 }
 

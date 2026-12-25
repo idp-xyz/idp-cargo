@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 )
 
@@ -554,15 +555,21 @@ func (m *Membership) lastChange() time.Time {
 }
 
 // BeforeCut is the entry the shipment had when FUL changed its plan from revision cutFrom, by FUL's revisions and no
-// clock: the live one, or the one that the refreshes made since continue, however many followed the change before the
-// operation that made it goes on (the worker follows a plan as soon as it is confirmed; V2.189's recheck, N1). With
-// cutFrom 0 nothing was changed yet: the live entry. False when the shipment is in no consolidation.
+// clock: the last one written from cutFrom or an earlier revision, whatever followed the change before the operation that
+// made it goes on: refreshes (the worker follows a plan as soon as it is confirmed; V2.189's recheck, N1), or the house
+// taken out and attached again, there or elsewhere (R2). The live entry with cutFrom 0 (nothing was changed yet), and
+// when every entry was written later. False when the shipment is in no consolidation.
 func (m *Membership) BeforeCut(cutFrom int64) (Entry, bool) {
-	e, ok := m.Live()
-	for ok && cutFrom > 0 && e.Start == StartRefreshed && e.FULRevision > cutFrom {
-		e = m.state.Entries[e.Predecessor-1]
+	live, ok := m.Live()
+	if !ok || cutFrom < 1 {
+		return live, ok
 	}
-	return e, ok
+	for _, e := range slices.Backward(m.state.Entries) {
+		if e.FULRevision <= cutFrom {
+			return e, true
+		}
+	}
+	return live, true
 }
 
 func (m *Membership) add(c *Consolidation, i LoadIntent, start StartKind, predecessor int, by string, at time.Time) int {

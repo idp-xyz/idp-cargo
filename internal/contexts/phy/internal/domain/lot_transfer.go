@@ -48,13 +48,32 @@ type LotTransfer struct {
 // TransferOperation is what FUL records of the re-plan operation a transfer names (V2.141; LT-5): the operation, the
 // house it cut (its step that changed the house's part is done), the shipment it created for what it cut (that step
 // done too), and the lot its own transfer step, issued for this command, moves packs out of. CutFrom is FUL's revision
-// of the house that its cut changed (V2.189); 0 while the cut is still to be made.
+// of the house that its cut changed (V2.189); 0 while the cut is still to be made. The cut left CutTo packs of the
+// obligation CutObligation in the house (V2.190; V2.189's recheck, R1).
 type TransferOperation struct {
 	ID          string
 	Shipment    ShipmentID
 	NewShipment ShipmentID
 	Lot         CargoLotID
 	CutFrom     int64
+
+	CutObligation string
+	CutTo         int64
+}
+
+// undone is what the house plans now of the obligation the operation cut, when that is more than the cut left: someone
+// raised the plan again since, and the packs are not given up any more. False while the cut stands or is to be made.
+func (o TransferOperation) undone(now LoadIntent) (int64, bool) {
+	if o.CutObligation == "" {
+		return 0, false
+	}
+	var packs int64
+	for _, p := range now.Parts {
+		if p.ObligationID == o.CutObligation {
+			packs += p.Packs
+		}
+	}
+	return packs, packs > o.CutTo
 }
 
 // LotTransferRequest is what moves: Packs of the source lot to a new lot ToLotID of the shipment FUL plans in
@@ -188,6 +207,7 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 			return nil, fmt.Errorf("%w: %d packs %s move; lot %s holds %d so not loaded", ErrInvalidTransfer, p.Packs, p.Condition, st.LotID, free)
 		}
 	}
+	again, undone := r.Operation.undone(s)
 	switch op := r.Operation; {
 	case !identifier(op.ID):
 		return nil, fmt.Errorf("%w: a transfer names the re-plan operation it is a step of", ErrInvalidTransfer)
@@ -197,6 +217,9 @@ func TransferPacks(src *CargoLot, r LotTransferRequest, load LotLoad, by string,
 	case s.ShipmentID != st.ShipmentID || s.Status != IntentPlanned || !s.Scope.valid() || s.Scope.Packs > r.SourceEntryPacks-r.Packs:
 		return nil, fmt.Errorf("%w: FUL plans %d packs of %s, its entry in PHY before the re-plan %d: a transfer follows a re-plan that cut at least the %d that move",
 			ErrInvalidTransfer, s.Scope.Packs, st.ShipmentID, r.SourceEntryPacks, r.Packs)
+	case undone:
+		return nil, fmt.Errorf("%w: FUL plans %d packs of obligation %s in %s again, operation %s cut them to %d: what moves is not given up any more",
+			ErrInvalidTransfer, again, op.CutObligation, st.ShipmentID, op.ID, op.CutTo)
 	case r.Packs > i.Scope.Packs:
 		return nil, fmt.Errorf("%w: %d packs move, FUL plans %d of %s, all that operation %s cut", ErrInvalidTransfer, r.Packs, i.Scope.Packs, i.ShipmentID,
 			r.Operation.ID)

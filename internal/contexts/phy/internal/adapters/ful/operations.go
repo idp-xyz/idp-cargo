@@ -22,7 +22,7 @@ var _ app.TransferOperations = TransferOperations{}
 // TransferOperation answers the operation when it is a re-plan whose transfer step, of the lot, is issued for the
 // command: the house it cut is the subject of its ChangeShipmentPart step, which is done, and the shipment it created
 // that of its CreateShipmentFromObligation step, done too. The revision of the house it cut is the one its change of the
-// part was sent for, as FUL accepted it. Anything else is ErrUnknownOperation, with what is missing.
+// part was sent for, as FUL accepted it, and so are the obligation and the packs left of it. Anything else is ErrUnknownOperation, with what is missing.
 func (o TransferOperations) TransferOperation(ctx context.Context, tenant phy.TenantID, operationID, commandID string, lot phy.CargoLotID) (phy.TransferOperation, error) {
 	no := func(why string) (phy.TransferOperation, error) {
 		return phy.TransferOperation{}, fmt.Errorf("%w: operation %s: %s", app.ErrUnknownOperation, operationID, why)
@@ -54,6 +54,7 @@ func (o TransferOperations) TransferOperation(ctx context.Context, tenant phy.Te
 				return phy.TransferOperation{}, fmt.Errorf("operation %s: the command of step %d: %w", operationID, s.No, err)
 			}
 			out.Shipment, out.CutFrom = phy.ShipmentID(s.Subject), cut.ExpectedRevision
+			out.CutObligation, out.CutTo = cut.ObligationID, cut.Packs
 		case s.Module == "FUL" && s.Command == "CreateShipmentFromObligation" && s.State == fulapi.StepDone && out.NewShipment == "":
 			out.NewShipment = phy.ShipmentID(s.Subject)
 		case s.Module == "PHY" && s.Command == "TransferLotPacks" && s.Subject == string(lot) && s.State == fulapi.StepIssued && s.CommandID == commandID:
