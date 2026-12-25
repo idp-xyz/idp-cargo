@@ -36,6 +36,7 @@ func Register(mux httpapi.Mux, s Service) {
 	mux.HandleFunc("GET /v1/fin/legal-entities/{legalEntityId}/job-profits", h.listJobProfits)
 	mux.HandleFunc("GET /v1/fin/jobs/{jobId}/profit", h.getJobProfit)
 	mux.HandleFunc("POST /v1/fin/cost-review-requests", h.requestCostReview)
+	mux.HandleFunc("GET /v1/fin/cost-review-requests", h.listTenantCostReviewRequests)
 	mux.HandleFunc("GET /v1/fin/cost-review-requests/{requestId}", h.getCostReviewRequest)
 	mux.HandleFunc("GET /v1/fin/jobs/{jobId}/cost-review-requests", h.listCostReviewRequests)
 	mux.HandleFunc("POST /v1/fin/cost-review-requests/{requestId}/resolution", h.resolveCostReview)
@@ -288,25 +289,54 @@ func (h handlers) listCostReviewRequests(w nethttp.ResponseWriter, r *nethttp.Re
 	if !ok || !queryKnown(w, r, "state", "limit", "after") {
 		return
 	}
+	if got, ok := h.costReviewPage(w, r, p, id); ok {
+		httpapi.WriteJSON(w, nethttp.StatusOK, map[string]any{"job_id": id, "requests": got.requests, "next_after": got.next})
+	}
+}
+
+// listTenantCostReviewRequests answers the tenant's requests in the order made, of a job when job_id is given (V2.191).
+func (h handlers) listTenantCostReviewRequests(w nethttp.ResponseWriter, r *nethttp.Request) {
+	p, ok := principal(w, r)
+	if !ok || !queryKnown(w, r, "job_id", "state", "limit", "after") {
+		return
+	}
+	id := r.URL.Query().Get("job_id")
+	if id != "" && !identifier.MatchString(id) {
+		httpapi.WriteProblem(w, r, nethttp.StatusBadRequest, "MALFORMED_REQUEST", "job_id is 1 to 128 letters, digits and . _ : / -")
+		return
+	}
+	if got, ok := h.costReviewPage(w, r, p, id); ok {
+		httpapi.WriteJSON(w, nethttp.StatusOK, map[string]any{"requests": got.requests, "next_after": got.next})
+	}
+}
+
+type reviewPage struct {
+	requests []reviewRequest
+	next     string
+}
+
+// costReviewPage reads state, limit and after and answers the page of requests, of one job when job is not empty; not ok
+// when it has written the problem.
+func (h handlers) costReviewPage(w nethttp.ResponseWriter, r *nethttp.Request, p identity.Principal, job string) (reviewPage, bool) {
 	state := r.URL.Query().Get("state")
 	if state != "" && state != api.ReviewOpen && state != api.ReviewResolved {
 		httpapi.WriteProblem(w, r, nethttp.StatusBadRequest, "MALFORMED_REQUEST", "state is OPEN or RESOLVED")
-		return
+		return reviewPage{}, false
 	}
 	limit, after, ok := page(w, r, requestID)
 	if !ok {
-		return
+		return reviewPage{}, false
 	}
-	got, err := h.s.ListCostReviewRequests(r.Context(), api.ListCostReviewRequests{TenantID: p.TenantID, ActorID: p.ActorID, JobID: id, State: state, Limit: limit, After: after})
+	got, err := h.s.ListCostReviewRequests(r.Context(), api.ListCostReviewRequests{TenantID: p.TenantID, ActorID: p.ActorID, JobID: job, State: state, Limit: limit, After: after})
 	if err != nil {
 		httpapi.Fail(w, r, kinds, err)
-		return
+		return reviewPage{}, false
 	}
 	out := make([]reviewRequest, 0, len(got.Requests))
 	for _, x := range got.Requests {
 		out = append(out, reviewOf(x))
 	}
-	httpapi.WriteJSON(w, nethttp.StatusOK, map[string]any{"job_id": id, "requests": out, "next_after": got.NextAfter})
+	return reviewPage{requests: out, next: got.NextAfter}, true
 }
 
 // receipt is the response to a command: the request the command made or ended, its revision (1 when requested, 2 when

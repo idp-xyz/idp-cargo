@@ -138,7 +138,7 @@ func TestFinanceLeavesOutOnlyHousesOfTheContainer(t *testing.T) {
 		t.Fatalf("all: %+v", s)
 	}
 	// every house of the container left out is refused
-	if err := apportion(p, ApportionInput{NotUsed: []string{"HS1", "HS3"}, Jobs: threeJobs()}, b, "ops-1", hour(7)); !errors.Is(err, ErrInvalid) {
+	if err := apportion(p, ApportionInput{NotUsed: []string{"HS1", "HS3"}, Jobs: threeJobs()}, b, "ops-1", hour(7)); !errors.Is(err, ErrNotUsedHouses) {
 		t.Fatalf("all of unit 1 left out: %v", err)
 	}
 }
@@ -219,7 +219,7 @@ func TestFinanceMayAttributeTheShareOfAHouseThatChangedContainer(t *testing.T) {
 	after := movedBasis()
 	// HS1 stayed in the container: it cannot be attributed
 	in := ApportionInput{Jobs: threeJobs(), Attributions: []AttributionInput{{LineNo: 1, ShipmentID: "HS1", Loss: 100, Voucher: "V-1"}}}
-	if err := p.Preview(in, after, "fin-1", hour(5)); !errors.Is(err, ErrInvalid) {
+	if err := p.Preview(in, after, "fin-1", hour(5)); !errors.Is(err, ErrHouseNotLeft) {
 		t.Fatalf("a house still in the container: %v", err)
 	}
 	// HS3 bears its former share of 3,000 as its own loss: HS1 bears the rest

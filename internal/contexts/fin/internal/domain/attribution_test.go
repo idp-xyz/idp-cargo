@@ -140,7 +140,7 @@ func TestAPreviewOfALineHoldingAFormerShareNeedsItsAttribution(t *testing.T) {
 	}
 	// an attribution of another house does not do
 	err = p.Preview(ApportionInput{Jobs: boxAJobs(), Attributions: []AttributionInput{attribution(1, "H01", 0, 0, "")}}, boxAAfter(), "ops-2", hour(30))
-	refused(t, "another house", err, ErrInvalid, "house H01 is not a house PHY reports as having left")
+	refused(t, "another house", err, ErrHouseNotLeft, "house H01 is not a house PHY reports as having left")
 	// a line that is not previewed has none to state
 	p2 := pool(t, boxA())
 	recordCost(t, p2, "OCEAN_FREIGHT", cny(300_000), MethodChargeable)

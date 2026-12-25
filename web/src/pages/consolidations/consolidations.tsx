@@ -22,6 +22,7 @@ import { whyText } from '../todos/model';
 import { LoadPlans, LoadUnits } from './loadunits';
 import { OperationResult, type ExecutionOperation } from './operations';
 import { NewBookingDialog, bookingTone } from './bookings';
+import { ConsolProfitPanel } from '../finance/consol-profit';
 
 // 集拼 (验收标准_阶段11_界面.md 十三 6, 7; F4, F5): the list, a new consolidation, and its workbench: the overview, the
 // houses (attached in one step, changed to another consolidation in one step, detached and recorded in FUL, refreshed,
@@ -350,13 +351,14 @@ export function ConsolidationPage() {
     // V2.187: the consolidation's milestones, inherited by its houses
     ...(allowed('evt:Read') ? [{ id: 'milestones', label: zhCN.menu.items.milestones, content: () => <Timeline kind="CONSOLIDATION" id={id} /> }] : []),
     {
+      // V2.191: the consolidation's cost pool and profit, for those who may see costs (二十二 17)
       id: 'money', label: c.tabs.money,
-      content: () => benchState((wb) => (
+      content: () => (allowed('fin:ReadProfit') ? <ConsolProfitPanel consolidation={id} live={state !== 'CANCELLED'} /> : benchState((wb) => (
         <Section title={c.tabs.money}>
-          {wb.pool ? <Facts rows={[[c.pool.id, wb.pool.pool_id], [c.pool.state, wb.pool.state], [c.pool.pending, String(wb.pool.pending_items ?? 0)]]} /> : <p className="text-idpxyz-textMuted">{c.pool.none}</p>}
-          <p className="mt-2 text-[13px] text-idpxyz-textMuted">{c.pool.later}</p>
+          {wb.pool ? <Facts rows={[[c.pool.id, wb.pool.pool_id], [c.pool.state, enums.name('fin.pool.state', wb.pool.state)], [c.pool.pending, String(wb.pool.pending_items ?? 0)]]} /> : <p className="text-idpxyz-textMuted">{c.pool.none}</p>}
+          <p className="mt-2 text-[13px] text-idpxyz-textMuted">{zhCN.finance.noCostRight}</p>
         </Section>
-      )),
+      ))),
     },
     {
       id: 'audit', label: c.tabs.audit,

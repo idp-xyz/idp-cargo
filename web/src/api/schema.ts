@@ -2981,7 +2981,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** @description A route written before V2.106: its body and response are described in the context's adapter and in docs/api. */
+        get: operations["fin.get_v1_fin_cost-review-requests"];
         put?: never;
         /** @description A route written before V2.106: its body and response are described in the context's adapter and in docs/api. */
         post: operations["fin.post_v1_fin_cost-review-requests"];
@@ -3019,6 +3020,23 @@ export interface paths {
         put?: never;
         /** @description A route written before V2.106: its body and response are described in the context's adapter and in docs/api. */
         post: operations["fin.post_v1_fin_cost-review-requests_{requestId}_resolution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fin/creditor-invoice-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's creditor invoices, the latest recorded first, a page at a time (V2.191): of a legal entity, creditor or state, with a variance awaiting approval, or with something left to pay: fin:ReadProfit */
+        get: operations["fin.ListCreditorInvoiceSummaries"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4145,6 +4163,23 @@ export interface paths {
         put?: never;
         /** Refuse it (fin:ApproveSettings by name) */
         post: operations["fin.RefuseCostVarianceThreshold"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/fin/pool-summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's cost pools, the latest opened first, a page at a time (V2.191): of a legal entity, consolidation, mode or state, or with a line not apportioned; no amounts: fin:ReadProfit */
+        get: operations["fin.ListConsolCostPoolSummaries"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11180,6 +11215,7 @@ export interface components {
             functional_currency?: string;
             in_work?: boolean;
             legal_entity_id?: string;
+            line_houses?: components["schemas"]["fin.LineHouses"][];
             lines?: components["schemas"]["fin.PoolCostLine"][];
             mode?: string;
             /** Format: date-time */
@@ -11193,6 +11229,30 @@ export interface components {
             state?: string;
             tenant_id?: string;
             work_units?: components["schemas"]["fin.WorkUnit"][];
+        };
+        "fin.ConsolCostPoolList": {
+            items?: components["schemas"]["fin.ConsolCostPoolSummary"][];
+            next?: string;
+        };
+        "fin.ConsolCostPoolSummary": {
+            consolidation_id?: string;
+            functional_currency?: string;
+            /** Format: int64 */
+            last_apportionment?: number;
+            legal_entity_id?: string;
+            /** Format: int64 */
+            lines?: number;
+            /** Format: int64 */
+            lines_accrued?: number;
+            /** Format: int64 */
+            lines_not_apportioned?: number;
+            mode?: string;
+            /** Format: date-time */
+            opened_at?: string;
+            pool_id?: string;
+            /** Format: int64 */
+            revision?: number;
+            state?: string;
         };
         "fin.ConsolProfit": {
             apportioned?: components["schemas"]["kernel.Money"];
@@ -11331,6 +11391,10 @@ export interface components {
             description?: string;
             supplier_ref?: string;
         };
+        "fin.CreditorInvoiceList": {
+            items?: components["schemas"]["fin.CreditorInvoiceSummary"][];
+            next?: string;
+        };
         "fin.CreditorInvoiceMatch": {
             accrual?: components["schemas"]["kernel.Money"];
             accrual_local?: components["schemas"]["kernel.Money"];
@@ -11357,6 +11421,21 @@ export interface components {
             amount?: components["schemas"]["kernel.Money"];
             date?: string;
             payment_id?: string;
+        };
+        "fin.CreditorInvoiceSummary": {
+            awaiting_approval?: boolean;
+            creditor_party_id?: string;
+            invoice_date?: string;
+            invoice_id?: string;
+            legal_entity_id?: string;
+            open?: components["schemas"]["kernel.Money"];
+            /** Format: date-time */
+            recorded_at?: string;
+            /** Format: int64 */
+            revision?: number;
+            state?: string;
+            supplier_invoice_no?: string;
+            total?: components["schemas"]["kernel.Money"];
         };
         "fin.CreditorMatch": {
             /** Format: int64 */
@@ -12120,6 +12199,14 @@ export interface components {
             losses?: components["schemas"]["fin.HouseLoss"][];
             to_allocate?: components["schemas"]["kernel.Money"];
             to_allocate_local?: components["schemas"]["kernel.Money"];
+        };
+        "fin.LineHouses": {
+            in_scope?: string[];
+            left_out?: string[];
+            /** Format: int64 */
+            line_no?: number;
+            moved?: components["schemas"]["fin.FormerShare"][];
+            taken_back?: components["schemas"]["fin.FormerShare"][];
         };
         "fin.ManualShare": {
             /** Format: int64 */
@@ -22287,6 +22374,26 @@ export interface operations {
             };
         };
     };
+    "fin.get_v1_fin_cost-review-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "fin.post_v1_fin_cost-review-requests": {
         parameters: {
             query?: never;
@@ -22336,6 +22443,43 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "fin.ListCreditorInvoiceSummaries": {
+        parameters: {
+            query?: {
+                legal_entity_id?: string;
+                creditor_party_id?: string;
+                state?: string;
+                awaiting_approval?: boolean;
+                open?: boolean;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["fin.CreditorInvoiceList"];
+                };
+            };
             /** @description a problem */
             default: {
                 headers: {
@@ -25218,6 +25362,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["fin.Receipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "fin.ListConsolCostPoolSummaries": {
+        parameters: {
+            query?: {
+                legal_entity_id?: string;
+                consolidation_id?: string;
+                mode?: string;
+                state?: string;
+                unapportioned?: boolean;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["fin.ConsolCostPoolList"];
                 };
             };
             /** @description a problem */

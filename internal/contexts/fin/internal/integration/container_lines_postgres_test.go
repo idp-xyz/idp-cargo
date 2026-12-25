@@ -106,6 +106,11 @@ func TestLinesOfOneContainerOnPostgres(t *testing.T) {
 	if items := u.pending(); !hasPending(items, 2, "LINE_NOT_ON_CURRENT_BASIS") {
 		t.Errorf("unit 2's line on the old containers is not pending: %+v", items)
 	}
+	// the pool tells who a preview would take up: SH-C is in unit 2 now, and on the whole consolidation's line
+	if l := u.ap.pool(u.pool).LineHouses; len(l) != 3 || !slices.Equal(l[0].InScope, []string{"SH-A"}) || !slices.Equal(l[1].InScope, []string{"SH-B", "SH-C"}) ||
+		!slices.Equal(l[2].InScope, []string{"SH-A", "SH-B", "SH-C"}) || len(l[0].Moved) != 0 {
+		t.Fatalf("the houses of the lines after the move: %+v", l)
+	}
 	// SH-C was left out of unit 1's line by finance: AllHouses takes the line's houses as they are now
 	a = u.apportionAll("apportion-4", 8, []int{1, 2})
 	u.checkUnitLine("unit 1 after the move", a, 1, unitShare{"A", 4, 5_000, true, true}, unitShare{"B", 0, 0, false, false}, unitShare{"C", 0, 0, false, false})
@@ -118,7 +123,13 @@ func TestLinesOfOneContainerOnPostgres(t *testing.T) {
 	// finance may instead attribute SH-C's former share of unit 1's line (the 1,000 it bore there) as its own loss
 	f.w.costBases["CONSOL-K"] = containerBasis(f, true)
 	u.apportionAll("back", 9, []int{1})
+	if l := u.ap.pool(u.pool).LineHouses[0]; !slices.Equal(l.InScope, []string{"SH-A", "SH-C"}) || len(l.LeftOut) != 0 {
+		t.Fatalf("SH-C is back in unit 1: %+v", l)
+	}
 	f.w.costBases["CONSOL-K"] = moved
+	if l := u.ap.pool(u.pool).LineHouses[0]; len(l.Moved) != 1 || l.Moved[0].ShipmentID != "SH-C" || l.Moved[0].Amount != cny(1_000) || l.Moved[0].End != "" {
+		t.Fatalf("SH-C moved, with the share it held: %+v", l)
+	}
 	c := u.attributeCmd("attribute", "fin-1", 10, api.AttributionStatement{LineNo: 1, ShipmentID: "SH-C", Loss: 1_000, Voucher: "MOVE-1", Reason: "moved at the shipper's request"})
 	u.must(previewAndSubmit(u.ctx, f.module, c))
 	last := u.ap.pool(u.pool).Apportionments

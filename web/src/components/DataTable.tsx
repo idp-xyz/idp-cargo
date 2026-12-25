@@ -105,7 +105,10 @@ export function DataTable<Row extends RowData>({ caption, columns, rows, csv, mo
   // columns and rows must be stable between renders (useMemo in the caller), as TanStack Table v9 asks
   // the rows' density: the status bar's toggle, kept on this machine (idp-ui's DensityProvider)
   const pad = useDensity().density === 'comfortable' ? 'py-2.5' : 'py-1.5';
-  const table = useTable({ features: tableFeaturesSorted, columns, data: rows });
+  // TanStack keeps each row's values until the data changes: columns that read something else too (an enumeration's names
+  // come later, a record's state moved) are new columns, so their rows are read anew (V2.191's walk)
+  const data = useMemo(() => [...rows], [rows, columns]); // eslint-disable-line react-hooks/exhaustive-deps
+  const table = useTable({ features: tableFeaturesSorted, columns, data });
   const shown = table.getRowModel().rows;
   const exportCSV = useMemo(
     () => (csv ? () => download(csv.name, toCSV(csv.header, shown.map((r) => csv.cells(r.original)))) : undefined),

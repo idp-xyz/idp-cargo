@@ -62,7 +62,11 @@ describe('where a to-do is handled (十 21)', () => {
       ['GET /v1/fin/jobs/J-1', '/jobs/J-1'], ['GET /v1/fin/shipments/SH-1/jobs', '/shipments/SH-1?tab=jobs'], ['GET /v1/fin/debtor-invoices/DN-1', '/debtor-invoices/DN-1'],
       ['GET /v1/fin/fapiao/FP-1', '/fapiao/FP-1'], ['GET /v1/fin/billing-profiles/P-1', '/parties/P-1?tab=billing'], ['GET /v1/fin/legal-entities/LE/debtors/P-1/statement', '/receivables/P-1?entity=LE'],
     ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
-    expect(destinationOf('GET /v1/fin/pools/PL-1')).toMatchObject({ kind: 'raw', version: 'V2.191' });
+    // V2.191: the payables, the pools and the profit
+    for (const [where, href] of [
+      ['GET /v1/fin/pools/PL-1', '/pools/PL-1'], ['GET /v1/fin/pools/PL-1/pending', '/pools/PL-1'], ['GET /v1/fin/pools/PL-1/previews/2/effect', '/pools/PL-1?tab=shares&preview=2'], ['GET /v1/fin/creditor-invoices/CI-1', '/creditor-invoices/CI-1'],
+      ['GET /v1/fin/legal-entities/LE/creditors/C-1/accruals', '/payables?entity=LE&creditor=C-1'], ['GET /v1/fin/consolidations/C-1/profit', '/consolidations/C-1?tab=money'], ['GET /v1/fin/cost-review-requests/R-1', '/profit'],
+    ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
     expect(destinationOf('GET /v1/fin/receipts/R-1')).toMatchObject({ kind: 'raw', version: 'V2.193' });
   });
   it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
@@ -159,6 +163,9 @@ describe('a built page in the menu and its tab (V2.182’s recheck, L6)', () => 
     // V2.190
     expect([builtItemOf('/jobs/J-1', ''), builtItemOf('/debtor-invoices/DN-1', ''), builtItemOf('/receivables/P-1', ''), builtItemOf('/fapiao', '')]).toEqual(['jobs', 'receivables', 'receivables', 'fapiao']);
     expect([tabTitle('/jobs?state=OPEN'), tabTitle('/jobs/J-1'), tabTitle('/debtor-invoices/DN-1'), tabTitle('/receivables/P-1?entity=LE'), tabTitle('/fapiao/FP-1')]).toEqual(['作业单', '作业单 J-1', '账单 DN-1', '对账单：P-1', '发票 FP-1']);
+    // V2.191
+    expect([tabTitle('/pools/PL-1'), tabTitle('/creditor-invoices/CI-1'), tabTitle('/payables'), tabTitle('/profit')]).toEqual(['成本池与分摊 PL-1', '供应商发票 CI-1', '应付与核对', '利润']);
+    expect([builtItemOf('/creditor-invoices/CI-1', ''), builtItemOf('/pools/PL-1', '')]).toEqual(['payables', 'pools']);
   });
   it('has a name for the tab and a menu item for every page of the router (V2.190: the finance pages had none)', () => {
     const own = ['/', '/login', '/auth/callback', '/raw']; // the home tab, outside the tabs, and the raw view, which names its own

@@ -241,14 +241,17 @@ export function majorText(minor: number, digits: number): string {
   return `${neg ? '-' : ''}${s.slice(0, -digits)}.${s.slice(-digits)}`;
 }
 
+/** An amount as people read it, "12,345.00 CNY"; its minor units, so marked, while the currency's digits are unknown. */
+export function moneyText(minor: number, currency: string, d: number | undefined): string {
+  if (d === undefined) return l.minorUnits(minor, currency);
+  return `${majorText(minor, d).replace(/^(-?)(\d+)/, (_, s: string, i: string) => s + i.replace(/\B(?=(\d{3})+(?!\d))/g, ','))} ${currency}`;
+}
+
 /** {currency, minor} as people read it, by the currency's digits (its minor units, so marked, while they are unknown). */
 export function MinorMoney({ m }: { m?: { currency?: string; minor?: number } | null }) {
   const digits = useCurrencyDigits();
   if (!m?.currency || m.minor === undefined || m.minor === null) return <span className="text-idpxyz-textMuted">{zhCN.values.unset}</span>;
-  const d = digits(m.currency);
-  if (d === undefined) return <span className="tabular-nums whitespace-nowrap">{l.minorUnits(m.minor, m.currency)}</span>;
-  const text = majorText(m.minor, d).replace(/^(-?)(\d+)/, (_, s: string, i: string) => s + i.replace(/\B(?=(\d{3})+(?!\d))/g, ','));
-  return <span className="tabular-nums whitespace-nowrap">{text} {m.currency}</span>;
+  return <span className="tabular-nums whitespace-nowrap">{moneyText(m.minor, m.currency, digits(m.currency))}</span>;
 }
 
 /** A new record's id as the client names it (验收标准_阶段11_界面.md 四: "前缀-日期-随机码", such as CON-20261223-7KQ2M). */

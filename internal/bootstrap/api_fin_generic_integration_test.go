@@ -155,4 +155,16 @@ func TestFINGenericRoutesWithTheJobRolesOnPostgres(t *testing.T) {
 	if list := want("the creditor's invoices", c.do("GET", "/v1/fin/creditor-invoices?legal_entity_id=LE&creditor_party_id=line-1", finance, ""), 200, ""); len(list.body["items"].([]any)) != 1 {
 		t.Fatalf("the invoices: %v", list.body)
 	}
+	// V2.191: the tenant's creditor invoices, pools and cost reviews, for whoever has fin:ReadProfit
+	if items, _ := want("the payables", c.do("GET", "/v1/fin/creditor-invoice-summaries?creditor_party_id=line-1&state=RECORDED&open=true&limit=1", finance, ""), 200, "").body["items"].([]any); len(items) != 1 ||
+		items[0].(map[string]any)["invoice_id"] != "CI-1" || items[0].(map[string]any)["open"].(map[string]any)["minor"] != 120000.0 || items[0].(map[string]any)["awaiting_approval"] != false {
+		t.Fatalf("the payables: %v", items)
+	}
+	for _, path := range []string{"/v1/fin/creditor-invoice-summaries", "/v1/fin/pool-summaries"} {
+		c.expect("the operator: "+path, c.do("GET", path, ops, ""), 403, "FORBIDDEN")
+		c.expect("a state unknown: "+path, c.do("GET", path+"?state=X", finance, ""), 422, "BUSINESS_RULE_VIOLATION")
+		if items, listed := want("another tenant: "+path, c.do("GET", path, stranger, ""), 200, "").body["items"].([]any); !listed || len(items) != 0 {
+			t.Fatalf("another tenant's %s: %v", path, items)
+		}
+	}
 }

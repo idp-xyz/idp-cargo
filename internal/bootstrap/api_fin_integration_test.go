@@ -241,6 +241,19 @@ func TestHTTPFinProfitAndCostReviewOnPostgres(t *testing.T) {
 		t.Fatalf("by job: %v", byJob.body)
 	}
 	c.expect("a state that is none", c.do("GET", prefix+"jobs/JOB-A/cost-review-requests?state=DONE", reader, ""), 400, "MALFORMED_REQUEST")
+	// V2.191: the tenant's requests, of a job when job_id is given
+	ofTenant := c.do("GET", prefix+"cost-review-requests?state=RESOLVED&limit=1&after=CRR-1", reader, "")
+	if reqs, _ := ofTenant.body["requests"].([]any); ofTenant.status != 200 || len(reqs) != 1 || dig(reqs, 0, "request_id") != "CRR-2" || ofTenant.body["next_after"] != "" {
+		t.Fatalf("the tenant's requests: %v", ofTenant.body)
+	}
+	if none := c.do("GET", prefix+"cost-review-requests?job_id=JOB-Z", reader, ""); none.status != 200 || len(none.body["requests"].([]any)) != 0 {
+		t.Fatalf("another job's requests: %v", none.body)
+	}
+	if none := c.do("GET", prefix+"cost-review-requests", stranger, ""); none.status != 200 || len(none.body["requests"].([]any)) != 0 {
+		t.Fatalf("another tenant's requests: %v", none.body)
+	}
+	c.expect("a parameter it has not", c.do("GET", prefix+"cost-review-requests?tenant_id=x", reader, ""), 400, "MALFORMED_REQUEST")
+	c.expect("a job id malformed", c.do("GET", prefix+"cost-review-requests?job_id=%0A", reader, ""), 400, "MALFORMED_REQUEST")
 	// the review changed no amount: the profit version is the one the requester saw
 	if p := c.do("GET", prefix+"jobs/JOB-A/profit", reader, ""); p.body["profit_version"] != version {
 		t.Fatalf("the review changed the profit: %v", p.body)

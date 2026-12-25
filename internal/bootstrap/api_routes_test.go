@@ -143,7 +143,7 @@ var covered = []coverage{
 		"ReviewCargoReleases":          "the worker's review of a shipment's release cases on its events (V2.154)",
 		"ListCargoReleasesOfShipments": "the platform's read of a shipment's release cases (V2.154)"}},
 	{context: "fin", module: (*fin.Module)(nil), interfaces: []reflect.Type{
-		reflect.TypeFor[finapi.Commands](), reflect.TypeFor[finapi.Queries](), reflect.TypeFor[finapi.CreditStatusQueries](), reflect.TypeFor[finapi.ReceivableListQueries](),
+		reflect.TypeFor[finapi.Commands](), reflect.TypeFor[finapi.Queries](), reflect.TypeFor[finapi.CreditStatusQueries](), reflect.TypeFor[finapi.ReceivableListQueries](), reflect.TypeFor[finapi.PayableListQueries](),
 	}, internal: map[string]string{
 		"DeclareFinSingleAdministrator": "the platform's own declaration at an onboarding",
 		"GetCreditStatus":               "DOC's check of a customer's credit before it issues",
@@ -151,7 +151,7 @@ var covered = []coverage{
 		"GetCreditorInvoiceScopes":      "the worker's refresh of a creditor invoice's dispute case (V2.164)",
 	}, legacy: map[string]string{
 		"GET /v1/fin/legal-entities/{legalEntityId}/job-profits": "ListJobProfits", "GET /v1/fin/jobs/{jobId}/profit": "GetJobProfit",
-		"POST /v1/fin/cost-review-requests": "RequestCostReview", "GET /v1/fin/cost-review-requests/{requestId}": "GetCostReviewRequest",
+		"POST /v1/fin/cost-review-requests": "RequestCostReview", "GET /v1/fin/cost-review-requests": "ListCostReviewRequests", "GET /v1/fin/cost-review-requests/{requestId}": "GetCostReviewRequest",
 		"GET /v1/fin/jobs/{jobId}/cost-review-requests": "ListCostReviewRequests", "POST /v1/fin/cost-review-requests/{requestId}/resolution": "ResolveCostReview",
 	}},
 	{context: "sea", module: (*sea.Module)(nil), interfaces: []reflect.Type{

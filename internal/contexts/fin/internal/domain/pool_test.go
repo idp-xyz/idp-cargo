@@ -510,13 +510,18 @@ func TestApportionBasisIsThatOfTheHousesThatTakePart(t *testing.T) {
 func TestApportionNotUsedRefusals(t *testing.T) {
 	p := pool(t, threeHouses())
 	recordCost(t, p, "AIRFREIGHT", cny(100_000), MethodChargeable)
-	for name, notUsed := range map[string][]string{
-		"named twice":     {"HS2", "HS2"},
-		"not a house":     {"HS9"},
-		"one of them not": {"HS2", "HS9"},
-		"every house":     {"HS3", "HS1", "HS2"},
+	// a house that left and one too many left out say so by a code of their own: the houses may have changed since the
+	// person looked (V2.191)
+	for name, tc := range map[string]struct {
+		notUsed []string
+		want    error
+	}{
+		"named twice":     {[]string{"HS2", "HS2"}, ErrInvalid},
+		"not a house":     {[]string{"HS9"}, ErrNotUsedHouses},
+		"one of them not": {[]string{"HS2", "HS9"}, ErrNotUsedHouses},
+		"every house":     {[]string{"HS3", "HS1", "HS2"}, ErrNotUsedHouses},
 	} {
-		if err := apportion(p, ApportionInput{NotUsed: notUsed, Jobs: threeJobs()}, threeHouses(), "ops-1", hour(4)); !errors.Is(err, ErrInvalid) {
+		if err := apportion(p, ApportionInput{NotUsed: tc.notUsed, Jobs: threeJobs()}, threeHouses(), "ops-1", hour(4)); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -836,7 +841,7 @@ func TestCarriedListDropsHousesNoLongerLive(t *testing.T) {
 	// HS1 detached: HS2 and HS3 are all that is left, and both were left out
 	b := threeHouses()
 	b.Houses = b.Houses[1:]
-	if err := apportion(p, ApportionInput{Jobs: threeJobs()}, b, "ops-1", hour(5)); !errors.Is(err, ErrInvalid) {
+	if err := apportion(p, ApportionInput{Jobs: threeJobs()}, b, "ops-1", hour(5)); !errors.Is(err, ErrNotUsedHouses) {
 		t.Fatalf("every house still live left out: %v", err)
 	}
 	// HS3 detached instead: HS2 stays out, HS1 takes part, the dropped HS3 is not named by any share

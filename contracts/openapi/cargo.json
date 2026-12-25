@@ -8243,6 +8243,12 @@
           "legal_entity_id": {
             "type": "string"
           },
+          "line_houses": {
+            "items": {
+              "$ref": "#/components/schemas/fin.LineHouses"
+            },
+            "type": "array"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/fin.PoolCostLine"
@@ -8289,6 +8295,69 @@
               "$ref": "#/components/schemas/fin.WorkUnit"
             },
             "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "fin.ConsolCostPoolList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/fin.ConsolCostPoolSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.ConsolCostPoolSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "consolidation_id": {
+            "type": "string"
+          },
+          "functional_currency": {
+            "type": "string"
+          },
+          "last_apportionment": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "lines": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "lines_accrued": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "lines_not_apportioned": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "opened_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "pool_id": {
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
           }
         },
         "type": "object"
@@ -8712,6 +8781,21 @@
         },
         "type": "object"
       },
+      "fin.CreditorInvoiceList": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/fin.CreditorInvoiceSummary"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "fin.CreditorInvoiceMatch": {
         "additionalProperties": false,
         "properties": {
@@ -8788,6 +8872,47 @@
           },
           "payment_id": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "fin.CreditorInvoiceSummary": {
+        "additionalProperties": false,
+        "properties": {
+          "awaiting_approval": {
+            "type": "boolean"
+          },
+          "creditor_party_id": {
+            "type": "string"
+          },
+          "invoice_date": {
+            "type": "string"
+          },
+          "invoice_id": {
+            "type": "string"
+          },
+          "legal_entity_id": {
+            "type": "string"
+          },
+          "open": {
+            "$ref": "#/components/schemas/kernel.Money"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "type": "string"
+          },
+          "supplier_invoice_no": {
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/kernel.Money"
           }
         },
         "type": "object"
@@ -11106,6 +11231,40 @@
           },
           "to_allocate_local": {
             "$ref": "#/components/schemas/kernel.Money"
+          }
+        },
+        "type": "object"
+      },
+      "fin.LineHouses": {
+        "additionalProperties": false,
+        "properties": {
+          "in_scope": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "left_out": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "line_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "moved": {
+            "items": {
+              "$ref": "#/components/schemas/fin.FormerShare"
+            },
+            "type": "array"
+          },
+          "taken_back": {
+            "items": {
+              "$ref": "#/components/schemas/fin.FormerShare"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -18861,7 +19020,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.190"
+    "version": "2.191"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -32529,6 +32688,26 @@
       }
     },
     "/v1/fin/cost-review-requests": {
+      "get": {
+        "description": "A route written before V2.106: its body and response are described in the context's adapter and in docs/api.",
+        "operationId": "fin.get_v1_fin_cost-review-requests",
+        "responses": {
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "tags": [
+          "fin"
+        ],
+        "x-calls": ""
+      },
       "post": {
         "description": "A route written before V2.106: its body and response are described in the context's adapter and in docs/api.",
         "operationId": "fin.post_v1_fin_cost-review-requests",
@@ -32592,6 +32771,91 @@
           "fin"
         ],
         "x-calls": ""
+      }
+    },
+    "/v1/fin/creditor-invoice-summaries": {
+      "get": {
+        "operationId": "fin.ListCreditorInvoiceSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "creditor_party_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "awaiting_approval",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "open",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.CreditorInvoiceList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's creditor invoices, the latest recorded first, a page at a time (V2.191): of a legal entity, creditor or state, with a variance awaiting approval, or with something left to pay: fin:ReadProfit",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListCreditorInvoiceSummaries",
+        "x-permission": "fin:ReadProfit"
       }
     },
     "/v1/fin/creditor-invoices": {
@@ -38080,6 +38344,91 @@
         "x-calls": "RefuseCostVarianceThreshold",
         "x-permission": "fin:RefuseCostVarianceThreshold",
         "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
+      }
+    },
+    "/v1/fin/pool-summaries": {
+      "get": {
+        "operationId": "fin.ListConsolCostPoolSummaries",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "legal_entity_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "consolidation_id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "unapportioned",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/fin.ConsolCostPoolList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's cost pools, the latest opened first, a page at a time (V2.191): of a legal entity, consolidation, mode or state, or with a line not apportioned; no amounts: fin:ReadProfit",
+        "tags": [
+          "fin"
+        ],
+        "x-calls": "ListConsolCostPoolSummaries",
+        "x-permission": "fin:ReadProfit"
       }
     },
     "/v1/fin/pools": {

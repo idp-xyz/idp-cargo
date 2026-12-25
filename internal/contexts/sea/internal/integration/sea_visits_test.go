@@ -210,7 +210,7 @@ func TestContainerVisitsOnPostgres(t *testing.T) {
 	v := f.visit(t, "CV-1")
 	want := api.ContainerVisit{TenantID: f.tenant, VisitID: "CV-1", Revision: 1, MovementID: "OM-1", ConsolidationID: "C-1", LoadUnitNo: 1,
 		ContainerNumber: "CSQU3054383", SizeType: "22G1", TareKg: 2200, MaxGrossKg: 30480, PlateSource: api.PlateCSC, Status: api.VisitAssigned,
-		AssignedBy: "ops-1", AssignedAt: f.hours(1)}
+		AssignedBy: "ops-1", AssignedAt: f.hours(1), LastChangeAt: f.hours(1)}
 	if !reflect.DeepEqual(v, want) {
 		t.Fatalf("the visit: %+v", v)
 	}
@@ -285,6 +285,7 @@ func TestContainerVisitsOnPostgres(t *testing.T) {
 	}
 	v = f.visit(t, "CV-1")
 	want.Revision, want.Status, want.ExecutionID, want.StuffedAt, want.SealNumber, want.SealParty = 4, api.VisitStuffed, "X-1", f.hours(3), "CUS-778", api.SealCustoms
+	want.LastChangeAt = f.hours(5) // the customs seal
 	want.Seals = []api.ContainerSeal{
 		{SealNo: 2, Number: "CUS-778", Party: api.SealCustoms, AppliedAt: f.hours(5), Source: "tally sheet", RecordedBy: "cfs-1", RecordedAt: f.hours(5)},
 		{SealNo: 1, Number: "CN-SEAL-1", Party: api.SealShipper, AppliedAt: f.hours(2), Source: "tally sheet", RecordedBy: "cfs-1", RecordedAt: f.hours(2)}}

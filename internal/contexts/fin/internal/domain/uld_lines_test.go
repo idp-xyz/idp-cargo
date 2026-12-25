@@ -217,6 +217,11 @@ func TestAULDEmptiedBeforeItsLineWasApportionedIsBorneByWhoLeftIt(t *testing.T) 
 	if got := p.HousesToAttribute(b); len(got) != 2 || got[0] != "HU1" || got[1] != "HU2" {
 		t.Fatalf("who may bear it: %v", got)
 	}
+	// the pool tells them on the line, with a reference of the cost by pieces: a person can state them (V2.191's review, M2)
+	if l := housesOfLine(t, p, b, 1); len(l.InScope) != 0 || len(l.TakenBack) != 2 || l.TakenBack[0].Share.ShipmentID != "HU1" ||
+		l.TakenBack[0].Share.Amount+l.TakenBack[1].Share.Amount != 240_000 || l.TakenBack[0].House.End != EndTakenBack || l.TakenBack[1].House.End != "TRANSFERRED" {
+		t.Fatalf("the houses told on the PMC's line: %+v", l)
+	}
 	if err := apportion(p, ApportionInput{Jobs: huJobs(), LineNos: []int{1}}, b, "ops-1", hour(4)); !errors.Is(err, ErrAttributionMissing) {
 		t.Fatalf("nobody stated who bears it: %v", err)
 	}
