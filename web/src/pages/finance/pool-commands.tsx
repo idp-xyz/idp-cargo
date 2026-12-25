@@ -355,6 +355,9 @@ export function formOf(now: Attribution | undefined, digits: Digits): Partial<At
   return now ? { loss: text(now.loss), exception: text(now.exception), party: now.party ?? '', reference: now.party_reference ?? '', voucher: now.voucher ?? '' } : {};
 }
 
+/** Whether what is pending is a further part of the house taken back from the carrier, added to what was stated before. */
+const furtherBack = (r: AttributionRow) => r.pending?.end === 'TAKEN_BACK';
+
 /** Whether a pending part may stay unstated: the setting gives it to the cargo that remains, unless amounts are in force
  * for the house, which only a person adds to. */
 export function mayStayUnstated(r: AttributionRow, rules: StatingRules): boolean {
@@ -381,10 +384,11 @@ export function attributionsBody(pool: Pool, rows: readonly AttributionRow[], fo
     if ((exception.minor ?? 0) > 0 && !x.party) return f.titled(where, zhCN.command.required(o.party));
     const [l, e] = [loss.minor ?? 0, exception.minor ?? 0];
     const party = e > 0 ? x.party : '';
-    // one in force stated again as it is confirms it; over a further part taken back, one that only adds is no correction
+    // one in force stated again as it is confirms it; over a further part taken back from the carrier, one that only adds
+    // is no correction; over the rest of a house that left since, it is one (V2.191's recheck, N1)
     const was = r.now && { l: r.now.loss?.minor ?? 0, e: r.now.exception?.minor ?? 0 };
     const same = !!was && l === was.l && e === was.e && party === (r.now?.party ?? '') && x.reference.trim() === (r.now?.party_reference ?? '') && x.voucher.trim() === (r.now?.voucher ?? '');
-    const adds = !!was && !!r.pending && l >= was.l && e >= was.e && (was.e === 0 || party === r.now?.party);
+    const adds = !!was && furtherBack(r) && l >= was.l && e >= was.e && (was.e === 0 || party === r.now?.party);
     const corrects = !!was && !same && !adds;
     if ((rules.everyVoucher || l > 0 || e > 0 || corrects) && !x.voucher.trim()) return f.titled(where, zhCN.command.required(o.voucher));
     if (corrects && !x.reason.trim()) return f.titled(where, o.correctionReason);
@@ -514,7 +518,7 @@ function AttributionFields({ row, rules, digits, currency, form, set }: { row: A
       {row.now && (
         <p>{o.statedNow}{zhCN.colon}{o.loss} <MinorMoney m={row.now.loss} />{zhCN.sep}{o.exception} <MinorMoney m={row.now.exception} />{row.now.party ? `${zhCN.sep}${enums.name('fin.pool.party', row.now.party)}` : ''}</p>
       )}
-      {row.pending && row.now && <p className="text-amber-900">{o.stateAll}</p>}
+      {row.pending && row.now && <p className="text-amber-900">{furtherBack(row) ? o.stateAll : o.stateInstead}</p>}
       {!row.pending && (
         <label className="flex items-start gap-2 text-[14px]"><input type="checkbox" className="mt-1" checked={form.on} onChange={(e) => set({ on: e.target.checked, ...(e.target.checked ? formOf(row.now, digits) : {}) })} />{row.now ? o.correctIt : o.stateMoved}</label>
       )}
@@ -525,7 +529,7 @@ function AttributionFields({ row, rules, digits, currency, form, set }: { row: A
           <SelectField label={o.party} value={form.party} onChange={(v) => set({ party: v })} empty="" options={enums.options('fin.pool.party')} />
           <TextField label={o.partyReference} value={form.reference} onChange={(v) => set({ reference: v })} maxLength={200} />
           <TextField label={o.voucher} hint={rules.everyVoucher ? o.voucherAlways : o.voucherHint} value={form.voucher} onChange={(v) => set({ voucher: v })} required={rules.everyVoucher} maxLength={200} />
-          <TextField label={zhCN.reason.label} hint={!row.now ? undefined : row.pending ? o.addingReason : o.correctionReason} value={form.reason} onChange={(v) => set({ reason: v })} maxLength={500} />
+          <TextField label={zhCN.reason.label} hint={!row.now ? undefined : furtherBack(row) ? o.addingReason : o.correctionReason} value={form.reason} onChange={(v) => set({ reason: v })} maxLength={500} />
         </>
       )}
     </fieldset>

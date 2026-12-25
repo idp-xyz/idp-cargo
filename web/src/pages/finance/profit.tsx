@@ -84,7 +84,8 @@ function Desk() {
     { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (c) => (mayReview(c.row.original) && allowed('fin:RequestCostReview') ? <Button variant="outline" className="text-[13px]" onClick={() => setAsking(c.row.original)}>{r.ask}</Button> : null) },
   ];
   return (
-    <ListLayout title={r.title} state={entity ? list.q : { isPending: false, isError: false, error: null, refetch: () => undefined }}
+    // the profits' own waiting and problem show in their section: the reviews and an open dialog stay (V2.191's recheck, N3)
+    <ListLayout title={r.title} state={{ isPending: false, isError: false, error: null, refetch: () => undefined }}
       filters={
         <div className="flex flex-wrap items-end gap-2">
           <FilterSelect label={r.show} value={search.loss ?? ''} onChange={(v) => set({ loss: v })} any={r.all} options={[{ value: '1', label: r.lossOnly }]} />
@@ -94,8 +95,10 @@ function Desk() {
       {!entity ? <p role="status">{r.chooseEntity}</p> : (
         <Section title={r.jobs}>
           <p className="text-[13px] text-idpxyz-textMuted">{r.note}</p>
-          <DataTable caption={r.jobs} columns={columns} rows={list.rows} rowKey={(x) => x.job_id} more={list.more} widthsKey="fin-profits"
-            csv={{ name: `${r.title}.csv`, header: profitCSVHeader, cells: (x) => profitCSVCells(x, enums.name, digits) }} />
+          {list.q.isPending ? <LoadingState title={zhCN.states.loading} /> : list.q.isError ? <ProblemView error={list.q.error} onRetry={() => void list.q.refetch()} /> : (
+            <DataTable caption={r.jobs} columns={columns} rows={list.rows} rowKey={(x) => x.job_id} more={list.more} widthsKey="fin-profits"
+              csv={{ name: `${r.title}.csv`, header: profitCSVHeader, cells: (x) => profitCSVCells(x, enums.name, digits) }} />
+          )}
         </Section>
       )}
       <Reviews show={search.reviews ?? ''} onShow={(v) => set({ reviews: v })} />

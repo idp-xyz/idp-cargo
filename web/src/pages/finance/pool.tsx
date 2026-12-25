@@ -81,7 +81,7 @@ function PoolDetail({ id }: { id: string }) {
   // what hangs on the pool (what is left to do, a preview's effect) moves with PHY and the invoices while the pool's own
   // revision stays: a dialog that asks to read again reads them too
   const reload = async () => {
-    const [revision] = await Promise.all([reread(q.refetch), qc.refetchQueries({ type: 'active', predicate: ({ queryKey: k }) => k[0] === 'fin-pool' && (k[1] === id || k[1] === x.pool_id) && k.length > 2 })]);
+    const [revision] = await Promise.all([reread(q.refetch), qc.refetchQueries({ type: 'active', predicate: ({ queryKey: k }) => k[0] === 'fin-pool' && (k[1] === id || k[1] === x.pool_id) && k.length > 2 }, { throwOnError: true })]);
     return revision;
   };
   const go = (tab: string, preview?: number) => void navigate({ to: '/pools/$id', params: { id }, search: { tab, ...(preview ? { preview } : {}) } as Record<string, unknown>, replace: true });

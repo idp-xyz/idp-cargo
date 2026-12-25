@@ -251,6 +251,12 @@ describe('a preview (14, 15)', () => {
     const said = (x: object, rules = byDefault) => attributionsBody(more, rows, { '1|B': { ...emptyAttribution, loss: '15', exception: '30', party: 'CARRIER', voucher: 'V4', ...x } }, digits, rules);
     expect(said({})).toEqual([{ line_no: 1, shipment_id: 'B', loss: 1_500, exception: 3_000, party: 'CARRIER', voucher: 'V4' }]);
     for (const x of [{ loss: '5' }, { party: 'WAREHOUSE' }]) expect(said(x)).toBe(zhCN.finance.titled(o.houseOnLine('B', 1), o.correctionReason));
+    // the rest of a house that left altogether since is no further part taken back: FIN takes more as a correction (N1)
+    const gone: Pool = { ...pool, attributions: [{ line_no: 1, former_shares: [{ shipment_id: 'B', amount: money('CNY', 500), end: 'DETACHED' }] }] };
+    const after = (x: object) => attributionsBody(gone, attributionRows(gone, [1]), { '1|B': { ...emptyAttribution, loss: '15', exception: '30', party: 'CARRIER', voucher: 'V4', ...x } }, digits, byDefault);
+    expect(after({})).toBe(zhCN.finance.titled(o.houseOnLine('B', 1), o.correctionReason));
+    expect(after({ reason: '整票退关' })).toEqual([{ line_no: 1, shipment_id: 'B', loss: 1_500, exception: 3_000, party: 'CARRIER', voucher: 'V4', reason: '整票退关' }]);
+    expect(after({ loss: '10', voucher: 'V1' })).toHaveLength(1); // as it is in force: FIN carries it
     // amounts are in force: only a person adds to them, whatever F8 says
     expect(attributionsBody(more, rows, {}, digits, loose)).toBe(zhCN.finance.titled(`${o.houseOnLine('B', 1)} ${o.loss}`, o.zeroToo));
   });
@@ -391,6 +397,18 @@ describe('what shows by permission and by person (10, 14, 18, 19)', () => {
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]).toEqual(expect.objectContaining({ line_nos: [1], attributions: [{ line_no: 1, shipment_id: 'D', loss: 0, exception: 0, voucher: 'V9' }] }));
   });
+  it('a house ticked out of a preview that left meanwhile is gone from the choice once read again', async () => {
+    const three = { ...pool, attributions: [], lines: [cost(1, 10_000)], apportionments: [], line_houses: [{ line_no: 1, in_scope: ['A', 'B', 'D'] }] };
+    answers = { '/pools/X': three };
+    show(<PoolPage />);
+    fireEvent.click(await screen.findByRole('button', { name: o.actions.preview }));
+    fireEvent.change(await screen.findByLabelText(o.houses, { exact: false, selector: 'select' }), { target: { value: 'SOME' } });
+    for (const h of ['B', 'D']) fireEvent.click(await screen.findByRole('checkbox', { name: h }));
+    await meanwhile('FIN_NOT_USED_HOUSES', { '/pools/X': { ...three, line_houses: [{ line_no: 1, in_scope: ['A', 'B'] }] } }, o.actions.preview);
+    await waitFor(() => expect(screen.queryByRole('checkbox', { name: 'D' })).toBeNull());
+    submit(o.actions.preview);
+    await waitFor(() => expect(sent.map((x) => x.not_used)).toEqual([['B', 'D'], ['B']]));
+  });
   it('a preview whose facts changed while it was being submitted says so, and is not sent again', async () => {
     search = { tab: 'shares', preview: 1 };
     const effect = { preview_no: 1, current: true, lines: [{ line_no: 1, conserved: true }], houses: [], house_totals: [] };
@@ -418,6 +436,16 @@ describe('what shows by permission and by person (10, 14, 18, 19)', () => {
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent.map((x) => x.profit_version)).toEqual(['v1', 'v2']);
     cleanup(); client.clear(); sent = [];
+    // one without a loss by then FIN refuses as such; one that lost its loss only by the time it is read says so itself
+    answers = { '/job-profits': job(-500, 'v1') };
+    show(<ProfitPage />);
+    fireEvent.click(await screen.findByRole('button', { name: r.ask }));
+    fireEvent.change(screen.getByLabelText(zhCN.reason.label, { exact: false, selector: 'textarea, input' }), { target: { value: '运费录重了' } });
+    refused = 'FIN_REVIEW_NOT_A_LOSS';
+    submit();
+    await waitFor(() => expect(screen.getAllByRole('alert').some((a) => a.textContent?.includes(zhCN.errors.FIN_REVIEW_NOT_A_LOSS))).toBe(true));
+    expect(screen.queryByRole('button', { name: zhCN.command.reload })).toBeNull();
+    cleanup(); client.clear(); sent = []; refused = '';
     answers = { '/job-profits': job(-500, 'v1') };
     show(<ProfitPage />);
     fireEvent.click(await screen.findByRole('button', { name: r.ask }));
@@ -426,6 +454,33 @@ describe('what shows by permission and by person (10, 14, 18, 19)', () => {
     submit();
     await waitFor(() => expect(screen.getAllByText(r.noLongerLoss).length).toBeGreaterThan(0));
     expect(sent).toHaveLength(1);
+  });
+  it('a list that could not be read again keeps the dialog over it, with what was typed, and the reviews', async () => {
+    const r = zhCN.finance.profitDesk;
+    const job = (profit_version: string) => ({ rows: [{ job_id: 'J1', shipment_id: 'S1', customer_party_id: 'C', state: 'OPEN', currency: 'CNY', revenue: money('CNY', 0), cost: money('CNY', 500), profit: money('CNY', -500), profit_version }], next_after: '' });
+    let down = false;
+    const stubbed = globalThis.fetch;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (down && url.includes('/job-profits')
+      ? Promise.resolve(new Response(JSON.stringify({ status: 500, code: 'INTERNAL' }), { status: 500, headers: { 'Content-Type': 'application/problem+json' } })) : stubbed(url, init)));
+    search = { entity: 'LE' };
+    answers = { '/job-profits': job('v1') };
+    show(<ProfitPage />);
+    fireEvent.click(await screen.findByRole('button', { name: r.ask }));
+    const reason = () => screen.getByLabelText<HTMLInputElement>(zhCN.reason.label, { exact: false, selector: 'textarea, input' });
+    fireEvent.change(reason(), { target: { value: '运费录重了' } });
+    refused = 'FIN_REVIEW_STALE';
+    submit();
+    const again = await screen.findByRole('button', { name: zhCN.command.reload });
+    refused = ''; down = true;
+    fireEvent.click(again);
+    await screen.findByText(zhCN.command.reloadFailed);
+    expect(reason().value).toBe('运费录重了');
+    expect(screen.getAllByText(r.reviews).length).toBeGreaterThan(0);
+    down = false; answers = { '/job-profits': job('v2') };
+    fireEvent.click(screen.getByRole('button', { name: zhCN.command.reload }));
+    await screen.findByText(zhCN.command.reloaded);
+    submit();
+    await waitFor(() => expect(sent.map((x) => [x.profit_version, x.reason])).toEqual([['v1', '运费录重了'], ['v2', '运费录重了']]));
   });
   it('a pool somebody else opened meanwhile is shown in place of the dialog to open one', async () => {
     let open = false;

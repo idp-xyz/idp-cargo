@@ -978,7 +978,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrSeriesExhausted), errors.Is(err, numbering.ErrSeeded), errors.Is(err, domain.ErrSettled),
 		errors.Is(err, domain.ErrOverAllocated), errors.Is(err, domain.ErrNotAllocatable), errors.Is(err, domain.ErrEvidenceUsed),
 		errors.Is(err, domain.ErrCrossLegalEntity), errors.Is(err, domain.ErrPoolJobMissing), errors.Is(err, domain.ErrPoolUnit),
-		errors.Is(err, domain.ErrPoolNoBasis), errors.Is(err, domain.ErrManualShares), errors.Is(err, domain.ErrCostVersion),
+		errors.Is(err, domain.ErrPoolNoBasis), errors.Is(err, domain.ErrManualShares), errors.Is(err, domain.ErrCostVersion), errors.Is(err, domain.ErrNotUsedHouses), errors.Is(err, domain.ErrHouseNotLeft),
 		errors.Is(err, domain.ErrMatchCurrency), errors.Is(err, domain.ErrMatchCreditor), errors.Is(err, domain.ErrMatchTarget),
 		errors.Is(err, domain.ErrAccrualClosed), errors.Is(err, domain.ErrMatchExceeds), errors.Is(err, domain.ErrMatchIncomplete),
 		errors.Is(err, domain.ErrMatchChargeCode), errors.Is(err, domain.ErrInvoiceNumber), errors.Is(err, domain.ErrVarianceApproval),

@@ -83,7 +83,8 @@ var (
 	ErrPoolUnit         = fmt.Errorf("fin: FIN_POOL_UNIT: a quantity of the basis is in a unit FIN cannot convert (weights GRM, KGM or TNE; volumes CMQ, DMQ or MTQ), or units differ between houses; for TEU, a load unit a house is in that the basis lacks or gives without a TEU")
 	ErrPoolNoBasis      = fmt.Errorf("fin: FIN_POOL_NO_BASIS: the method's quantities are zero for every house, or it cannot be worked out on this basis yet; apportion by another method or by hand")
 	ErrManualShares     = fmt.Errorf("fin: FIN_MANUAL_SHARES: manual shares name every house that takes part in the line exactly once and sum to its amount less the attributions")
-	ErrCostVersion      = fmt.Errorf("fin: the cost line's version is not the one expected")
+	ErrCostVersion      = fmt.Errorf("fin: FIN_COST_VERSION: the cost line's version is not the one expected")
+	ErrNotUsedHouses    = fmt.Errorf("fin: FIN_NOT_USED_HOUSES: the houses left out are houses the consolidation has now, and one at least takes part in each line")
 	ErrPoolInWork       = fmt.Errorf("fin: FIN_POOL_IN_WORK: a container of the consolidation is being reworked, so the pool is frozen: no apportionment is previewed or submitted and the pool is not closed; wait for PHY to seal the container again or to give its stuffing up, then preview again")
 	ErrPreviewStale     = fmt.Errorf("fin: FIN_PREVIEW_STALE: what the preview was computed on has changed since; preview again and submit the new preview")
 	ErrPreviewSubmitted = fmt.Errorf("fin: FIN_PREVIEW_SUBMITTED: the preview was submitted already, and a preview is submitted once; preview again to submit another apportionment")
@@ -1041,7 +1042,7 @@ func (p *ConsolCostPool) apportionment(in ApportionInput, basis CostBasis, by st
 				}
 			}
 			if len(inUnit[no]) > 0 && len(out) == len(inUnit[no]) {
-				return Apportionment{}, fmt.Errorf("%w: every house loaded in %s is left out of line %d; leave fewer out, or ask for all", ErrInvalid, scope, no)
+				return Apportionment{}, fmt.Errorf("%w: every house loaded in %s is left out of line %d; leave fewer out, or ask for all", ErrNotUsedHouses, scope, no)
 			}
 			leftOut[no] = out
 			continue
@@ -1213,7 +1214,7 @@ func (p *ConsolCostPool) carriedLeftOut(lineNo int, houses []HouseFacts) (map[st
 		}
 	}
 	if len(out) == len(houses) && len(houses) > 0 {
-		return nil, fmt.Errorf("%w: every house still live was left out of line %d; name the houses that take part or ask for all", ErrInvalid, lineNo)
+		return nil, fmt.Errorf("%w: every house still live was left out of line %d; name the houses that take part or ask for all", ErrNotUsedHouses, lineNo)
 	}
 	return out, nil
 }
@@ -1531,12 +1532,12 @@ func notUsedHouses(named []string, houses []HouseFacts) (map[string]bool, error)
 		case out[id]:
 			return nil, fmt.Errorf("%w: house %s is left out twice", ErrInvalid, id)
 		case !slices.ContainsFunc(houses, func(h HouseFacts) bool { return h.ShipmentID == id }):
-			return nil, fmt.Errorf("%w: %s is not a live house of the consolidation", ErrInvalid, id)
+			return nil, fmt.Errorf("%w: %s is not a live house of the consolidation", ErrNotUsedHouses, id)
 		}
 		out[id] = true
 	}
 	if len(out) == len(houses) && len(houses) > 0 {
-		return nil, fmt.Errorf("%w: every house is left out", ErrInvalid)
+		return nil, fmt.Errorf("%w: every house is left out", ErrNotUsedHouses)
 	}
 	return out, nil
 }

@@ -680,7 +680,8 @@ type AttributionStatement struct {
 // NotUsed names live houses of PHY's basis that take no part in these lines, as CargoWise's Is Used box: the quantities,
 // the amounts and the stage are those of the houses that take part (ACTUAL when every one of them has loaded packs), and
 // a house left out keeps a share of each line marked not used, with quantity 0, no unit and amounts 0 (every live house
-// still needs an OPEN job). A house is named once, not every house is left out (FIN_INVALID), and RETAINED takes none.
+// still needs an OPEN job). A house is named once (FIN_INVALID), each is there now and not every house is left out
+// (FIN_NOT_USED_HOUSES since V2.191), and RETAINED takes none.
 // MANUAL names the houses that take part and no other. To leave different houses out of different lines, apportion
 // the lines in separate commands. A house left out of a line stays out of it: a command that names no NotUsed keeps,
 // line by line, the houses the line's latest apportionment left out (those still live), until AllHouses takes every

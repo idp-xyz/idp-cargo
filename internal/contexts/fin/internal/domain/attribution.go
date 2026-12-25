@@ -42,6 +42,7 @@ var (
 	ErrJobBearsPoolCost     = fmt.Errorf("fin: FIN_JOB_BEARS_POOL_COST: a freight job that bears a share or a re-routing loss of a consol cost pool is not cancelled")
 	ErrAttributionMissing   = fmt.Errorf("fin: FIN_ATTRIBUTION_MISSING: a line holds a former share of a house that left and nobody has stated who bears it")
 	ErrAttributionConfirmer = fmt.Errorf("fin: FIN_ATTRIBUTION_CONFIRMER: the person who asked for the rework that unloaded a house, or who ended its place in the consolidation, does not confirm who bears its former share; another finance user submits")
+	ErrHouseNotLeft         = fmt.Errorf("fin: FIN_HOUSE_NOT_LEFT: an attribution says who bears the part of a house that left the consolidation or the line's container, and this one is there")
 	// ErrAttributionReconfirm is a carried attribution that cannot be carried as it is (since V2.98): F9 RECONFIRM asks for
 	// it to be stated again because its line's cost changed, or F9 KEEP_RATIO cannot scale it because the line's cost
 	// then or now is not above 0, or the amounts carried no longer fit the cost.
@@ -701,7 +702,7 @@ func (p *ConsolCostPool) attribute(in ApportionInput, basis CostBasis, lineNos [
 		}
 		if _, former := p.leftOn(a.LineNo, basis, a.ShipmentID); !former {
 			if _, moved := p.movedOutOfUnit(a.LineNo, basis)[a.ShipmentID]; !moved {
-				return nil, fmt.Errorf("%w: house %s is not a house PHY reports as having left the consolidation (wholly, or in part when cut to what flew), nor one that left the container of line %d", ErrInvalid,
+				return nil, fmt.Errorf("%w: house %s is not a house PHY reports as having left the consolidation (wholly, or in part when cut to what flew), nor one that left the container of line %d", ErrHouseNotLeft,
 					a.ShipmentID, a.LineNo)
 			}
 		}

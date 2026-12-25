@@ -30,7 +30,7 @@ const changedMeanwhile = new Set(['VERSION_CONFLICT', 'COM_POLICY_CHANGED']);
 
 /** The refusals a re-read helps with although the record itself did not change: what the form rests on did (V2.191's
  * review, M1). */
-const restsOnMore = new Set(['FIN_ACCRUAL_CLOSED', 'FIN_ATTRIBUTION_MISSING', 'FIN_ATTRIBUTION_RECONFIRM', 'FIN_COST_VERSION', 'FIN_MANUAL_SHARES', 'FIN_MATCH_EXCEEDS', 'FIN_POOL_OPENED', 'FIN_PREVIEW_STALE', 'FIN_REVIEW_STALE']);
+const restsOnMore = new Set(['FIN_ACCRUAL_CLOSED', 'FIN_ATTRIBUTION_MISSING', 'FIN_ATTRIBUTION_RECONFIRM', 'FIN_COST_VERSION', 'FIN_HOUSE_NOT_LEFT', 'FIN_MANUAL_SHARES', 'FIN_MATCH_EXCEEDS', 'FIN_NOT_USED_HOUSES', 'FIN_POOL_OPENED', 'FIN_PREVIEW_STALE', 'FIN_REVIEW_STALE']);
 
 /** The 409s that ask for the same request again (a one-step operation's id is its key). */
 const resendCodes = new Set(['ONE_STEP_RUNNING', 'ONE_STEP_BUSY', 'ONE_STEP_OUTCOME_UNKNOWN']);
