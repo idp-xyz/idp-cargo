@@ -193,8 +193,9 @@ func TestAFollowerTakesASealBehindTheContainersLastChange(t *testing.T) {
 	clock, changed := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC), time.Date(2026, 12, 24, 7, 0, 0, 0, time.UTC)
 	vgm := changed.Add(time.Hour)
 	const box, other = "CSQU3054383", "MSCU6639870"
+	unit := map[string]int{box: 1, other: 2} // SH-1 is in unit 1 alone
 	stuffed := func(number string, last time.Time) seaapi.ContainerVisit {
-		return seaapi.ContainerVisit{ContainerNumber: number, ExecutionID: "X-" + number, LastChangeAt: last}
+		return seaapi.ContainerVisit{ContainerNumber: number, LoadUnitNo: unit[number], ExecutionID: "X-" + number, LastChangeAt: last}
 	}
 	for name, c := range map[string]struct {
 		behind     string
@@ -208,12 +209,14 @@ func TestAFollowerTakesASealBehindTheContainersLastChange(t *testing.T) {
 		"no seal behind":                           {containers: []seaapi.ContainerVisit{stuffed(box, vgm)}, want: []time.Time{changed}},
 		"behind for its form, not the time":        {behind: box, containers: []seaapi.ContainerVisit{stuffed(box, changed.Add(-time.Hour))}, want: []time.Time{changed}},
 		"another container changed later":          {behind: box, containers: []seaapi.ContainerVisit{stuffed(box, changed), stuffed(other, vgm)}, want: []time.Time{changed}},
+		"another house's container is behind":      {behind: other, containers: []seaapi.ContainerVisit{stuffed(box, changed), stuffed(other, vgm)}, want: []time.Time{changed}},
 		"no container stuffed":                     {behind: box, containers: []seaapi.ContainerVisit{{ContainerNumber: box, LastChangeAt: vgm}}, want: []time.Time{changed}},
 		"the refresh refused":                      {behind: box, containers: []seaapi.ContainerVisit{stuffed(box, vgm)}, refresh: seaapi.ErrRejected, want: []time.Time{changed}, fails: true},
 	} {
 		s := &subscribed{intent: fulapi.LoadIntent{ShipmentID: "SH-1", ConsolidationID: "C-1", PlanVersion: 3, TransportMode: "SEA", Status: fulapi.StatusPlanned},
 			movements: []seaapi.OceanMovement{{MovementID: "OM-1", ConsolidationID: "C-1", State: seaapi.StateOpen, Revision: 4, LastChangeAt: changed,
-				Houses: []seaapi.House{{ShipmentID: "SH-1"}}, Containers: c.containers}}, refresh: c.refresh, behind: c.behind}
+				Houses:     []seaapi.House{{ShipmentID: "SH-1", Containers: []seaapi.HouseContainer{{LoadUnitNo: 1}}}},
+				Containers: c.containers}}, refresh: c.refresh, behind: c.behind}
 		e := fulEvent("E1", fulapi.ShipmentLoadEvidenceRecorded, "SH-1")
 		e.OccurredAt = changed.Add(-time.Hour)
 		err := subscribeHouseFacts(s, s, s, func() time.Time { return clock }).handle(context.Background(), e)

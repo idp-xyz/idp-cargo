@@ -778,7 +778,7 @@ type (
 		JobID      string
 		Amount     kernel.Money
 		Local      kernel.Money
-		End        string // DETACHED, TRANSFERRED or SHIPMENT_CANCELLED
+		End        string // DETACHED, TRANSFERRED, SHIPMENT_CANCELLED or TAKEN_BACK
 		EndedAt    time.Time
 	}
 )
@@ -795,6 +795,21 @@ type LineAttributions struct {
 	ToAllocate            kernel.Money
 	ToAllocateLocal       kernel.Money
 	FormerShares          []FormerShare
+}
+
+// LineHouses are the houses a preview of a cost line made now takes up (since V2.191), by the rules the apportionment
+// applies to PHY's basis as it is now. InScope are the houses of the consolidation with cargo in the line's scope (every
+// one, for a line of the whole consolidation): those that take part when every house does. LeftOut are the ones of them a
+// preview that names no house keeps out, because the line's latest apportionment left them out. TakenBack are the houses
+// taken back off the scope of a line never apportioned, with nobody left in it: finance states who bears its cost (the
+// amounts are a reference). Moved are the houses that left the line's load unit and are still in the consolidation, with
+// the share each held: finance may state who bears it, and it follows the cargo that remains in the unit otherwise.
+type LineHouses struct {
+	LineNo    int
+	InScope   []string
+	LeftOut   []string
+	TakenBack []FormerShare
+	Moved     []FormerShare // End is empty: such a house did not leave the consolidation
 }
 
 // PoolApportionment is one immutable division of pool cost lines over the house jobs: the PhysicalCostBasis v1
@@ -860,6 +875,9 @@ type ConsolCostPool struct {
 	// Attributions say, per cost line apportioned, what its latest apportionment leaves out of the shares (FIN V2.93).
 	// A former share is told by PHY's basis, which the query reads as it reads WorkUnits.
 	Attributions []LineAttributions
+	// LineHouses say, per cost line of an open pool, which houses a preview made now takes up (since V2.191); none for a
+	// closed one.
+	LineHouses []LineHouses
 	// InWork is true while PHY reads a container of the consolidation in rework (FIN V2.91): the pool is frozen, and
 	// the last submitted apportionment in Apportionments is the one that stands, in work. WorkUnits are the containers.
 	InWork    bool

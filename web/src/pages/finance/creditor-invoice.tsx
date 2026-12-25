@@ -16,7 +16,7 @@ import { DateTime, Unset } from '../../components/Values';
 import { MinorMoney, majorText, useCurrencyDigits } from '../../components/Lists';
 import { refreshFinance } from './jobs';
 import { AccrualWhere, NoRight, accrualsQuery, creditorTone, type OpenAccrual } from './payables';
-import { amountOf, enc, fxText, moneyColumn } from './shared';
+import { amountOf, enc, fxText, moneyColumn, reread } from './shared';
 
 // 供应商发票 (验收标准_阶段11_界面.md 二十二 8 to 11): one supplier's invoice as recorded, its lines matched to the accruals of
 // jobs and pools, the variance FIN computed and its approval by another person, its disputes and its cancellation. The
@@ -69,13 +69,16 @@ function InvoiceDetail({ id }: { id: string }) {
   const action = (label: string, perm: string, d: Exclude<Dialog, null>, when: boolean) =>
     when && allowed(perm) ? <Button key={d} variant="outline" className="text-[14px]" onClick={() => { setNotice(null); setDialog(d); }}>{label}</Button> : null;
   const lines: Line[] = (x.lines ?? []).map((l, k) => ({ ...l, no: k + 1 }));
-  const open = (x.disputes ?? []).find((d) => !d.resolved_by);
+  // a cancelled invoice keeps the dispute it was cancelled in without an end of its own: the cancellation ended it
+  const open = x.state === 'DISPUTED' ? (x.disputes ?? []).find((d) => !d.resolved_by) : undefined;
+  const byCancel = (d: Dispute) => x.state === 'CANCELLED' && !d.resolved_by;
   const content = () => (
     <>
       {notice && <p role="status" className="mb-4 rounded border border-idpxyz-border px-3 py-2">{notice === 'match' && x.awaiting_approval ? i.matchedAwaiting : i.done[notice]}</p>}
       {x.awaiting_approval && <p role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2">{mine && !ownAllowed ? i.awaitingOther(x.matched_by ?? '') : i.awaitingApproval(x.matched_by ?? '')}</p>}
       {open && <p role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2">{i.disputedFor(open.reason ?? '')}</p>}
       {x.state === 'MATCHED' && allowed('fin:CancelCreditorInvoice') && <p className="mb-4 text-idpxyz-textMuted">{i.disputeFirst}</p>}
+      {x.state === 'DISPUTED' && !!x.paid?.minor && allowed('fin:CancelCreditorInvoice') && <p className="mb-4 text-idpxyz-textMuted">{i.paidFirst}</p>}
       <Section title={zhCN.docs.tabs.overview}>
         <Facts rows={[
           [p.cols.creditor, x.creditor_party_id],
@@ -115,9 +118,9 @@ function InvoiceDetail({ id }: { id: string }) {
               { id: 'reason', header: zhCN.reason.label, accessorFn: (d) => d.reason ?? '' },
               { id: 'by', header: f.jobs.verCols.by, accessorFn: (d) => d.by ?? '' },
               { id: 'at', header: f.jobs.verCols.at, accessorFn: (d) => d.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
-              { id: 'end', header: i.endedWith, accessorFn: (d) => d.resolve_reason ?? '' },
-              { id: 'endBy', header: i.endedBy, accessorFn: (d) => d.resolved_by ?? '' },
-              { id: 'endAt', header: i.endedAt, accessorFn: (d) => d.resolved_at ?? '', cell: (c) => (c.row.original.resolved_by ? <DateTime at={c.row.original.resolved_at} /> : <Tag tone="warning">{i.stillOpen}</Tag>) },
+              { id: 'end', header: i.endedWith, accessorFn: (d) => (byCancel(d) ? i.endedByCancel : (d.resolve_reason ?? '')) },
+              { id: 'endBy', header: i.endedBy, accessorFn: (d) => (byCancel(d) ? (x.cancelled_by ?? '') : (d.resolved_by ?? '')) },
+              { id: 'endAt', header: i.endedAt, accessorFn: (d) => d.resolved_at ?? '', cell: (c) => (byCancel(c.row.original) ? <DateTime at={x.cancelled_at} /> : c.row.original.resolved_by ? <DateTime at={c.row.original.resolved_at} /> : <Tag tone="warning">{i.stillOpen}</Tag>) },
             ]} />
         </Section>
       )}
@@ -134,7 +137,7 @@ function InvoiceDetail({ id }: { id: string }) {
   );
   const close = () => setDialog(null);
   const common = (path: string, what: Exclude<Dialog, null>) => ({
-    open: true, onOpenChange: (v: boolean) => { if (!v) close(); }, path: `/v1/fin/creditor-invoices/${enc(id)}/${path}`, revision: q.data.etag, onReload: () => void q.refetch(),
+    open: true, onOpenChange: (v: boolean) => { if (!v) close(); }, path: `/v1/fin/creditor-invoices/${enc(id)}/${path}`, revision: q.data.etag, onReload: () => reread(q.refetch),
     onDone: () => { setNotice(what); close(); refreshFinance(qc); },
   });
   return (
@@ -158,7 +161,7 @@ function InvoiceDetail({ id }: { id: string }) {
   );
 }
 
-type Common = { open: boolean; onOpenChange: (v: boolean) => void; path: string; revision: string | null; onReload: () => void; onDone: () => void };
+type Common = { open: boolean; onOpenChange: (v: boolean) => void; path: string; revision: string | null; onReload: () => Promise<string | null>; onDone: () => void };
 
 function ReasonDialog({ common, title, description, children }: { common: Common; title: string; description: string; children?: ReactNode }) {
   const [reason, setReason] = useState('');
@@ -259,7 +262,7 @@ function MatchDialog({ x, common }: { x: Invoice; common: Common }) {
     return { line: line.no, amount: d === undefined ? '' : majorText(left, d), final: left >= (a.open?.minor ?? 0), reason: '' };
   };
   return (
-    <CommandDialog {...common} onReload={() => { common.onReload(); void q.refetch(); }} title={f.titled(i.actions.match, x.supplier_invoice_no ?? '')} description={i.matchNote}
+    <CommandDialog {...common} onReload={async () => (await Promise.all([common.onReload(), q.refetch({ throwOnError: true })]))[0]} title={f.titled(i.actions.match, x.supplier_invoice_no ?? '')} description={i.matchNote}
       body={() => (q.isPending ? zhCN.states.loading : matchBody(lines, fits, chosen, currency, digits))}>
       {q.isError && <ProblemView error={q.error} onRetry={() => void q.refetch()} />}
       {q.isSuccess && fits.length === 0 && <p role="status">{i.noAccruals(currency)}</p>}

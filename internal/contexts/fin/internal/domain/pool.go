@@ -82,7 +82,7 @@ var (
 	ErrPoolJobMissing   = fmt.Errorf("fin: FIN_POOL_JOB_MISSING: a house of the consolidation has no open job of the pool's legal entity; open it first")
 	ErrPoolUnit         = fmt.Errorf("fin: FIN_POOL_UNIT: a quantity of the basis is in a unit FIN cannot convert (weights GRM, KGM or TNE; volumes CMQ, DMQ or MTQ), or units differ between houses; for TEU, a load unit a house is in that the basis lacks or gives without a TEU")
 	ErrPoolNoBasis      = fmt.Errorf("fin: FIN_POOL_NO_BASIS: the method's quantities are zero for every house, or it cannot be worked out on this basis yet; apportion by another method or by hand")
-	ErrManualShares     = fmt.Errorf("fin: FIN_MANUAL_SHARES: manual shares name every house of the consolidation exactly once and sum to the line's amount")
+	ErrManualShares     = fmt.Errorf("fin: FIN_MANUAL_SHARES: manual shares name every house that takes part in the line exactly once and sum to its amount less the attributions")
 	ErrCostVersion      = fmt.Errorf("fin: the cost line's version is not the one expected")
 	ErrPoolInWork       = fmt.Errorf("fin: FIN_POOL_IN_WORK: a container of the consolidation is being reworked, so the pool is frozen: no apportionment is previewed or submitted and the pool is not closed; wait for PHY to seal the container again or to give its stuffing up, then preview again")
 	ErrPreviewStale     = fmt.Errorf("fin: FIN_PREVIEW_STALE: what the preview was computed on has changed since; preview again and submit the new preview")

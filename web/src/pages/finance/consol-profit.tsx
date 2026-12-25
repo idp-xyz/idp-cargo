@@ -55,7 +55,7 @@ export function ConsolProfitPanel({ consolidation, live = false }: { consolidati
     return (
       <Section title={o.title} actions={live && allowed('fin:OpenConsolCostPool') && <Button variant="outline" className="text-[14px]" onClick={() => setOpening(true)}>{o.open}</Button>}>
         <p role="status" className="text-idpxyz-textMuted">{o.none}</p>
-        {opening && <OpenPoolDialog consolidation={consolidation} onClose={() => setOpening(false)} />}
+        {opening && <OpenPoolDialog consolidation={consolidation} onClose={() => setOpening(false)} onReload={() => q.refetch({ throwOnError: true }).then(() => undefined)} />}
       </Section>
     );
   const off = unexplained(p);

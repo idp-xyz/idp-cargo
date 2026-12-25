@@ -11,13 +11,13 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime } from '../../components/Values';
-import { MinorMoney } from '../../components/Lists';
+import { MinorMoney, moneyText, useCurrencyDigits } from '../../components/Lists';
 import { refreshFinance } from './jobs';
 import { InvoiceLink, NoRight } from './payables';
 import { ConsolidationLink, poolTone } from './pools';
 import { ConsolProfitPanel } from './consol-profit';
-import { PoolCommands, inForce, scopeOf, scopeText, type ApportionedLine, type Apportionment, type Attribution, type Pool, type PoolDialog, type PoolLine } from './pool-commands';
-import { JobLink, ShipmentLink, enc, latest, moneyColumn, type FinReceipt } from './shared';
+import { PoolCommands, brokenLines, effectQuery, effectSays, inForce, scopeOf, scopeText, settingsQuery, type ApportionedLine, type Apportionment, type Attribution, type Effect, type Pool, type PoolDialog, type PoolLine, type Settings } from './pool-commands';
+import { JobLink, ShipmentLink, enc, latest, moneyColumn, reread, type FinReceipt } from './shared';
 
 // 成本池页 (验收标准_阶段11_界面.md 二十二 13 to 16): what FIN says is left to do on a consolidation's pool, its cost lines
 // with their versions, who bears each line now, the previews with what submitting them would change, the apportionments,
@@ -26,8 +26,6 @@ import { JobLink, ShipmentLink, enc, latest, moneyColumn, type FinReceipt } from
 const f = zhCN.finance;
 const o = zhCN.finance.pools;
 type Pending = components['schemas']['fin.PoolPendingItem'];
-type Effect = components['schemas']['fin.PreviewEffect'];
-type Settings = components['schemas']['fin.FinSettings'];
 type Preview = components['schemas']['fin.PoolPreview'];
 type Version = components['schemas']['fin.PoolCostVersion'];
 
@@ -75,14 +73,17 @@ function PoolDetail({ id }: { id: string }) {
   const [notice, setNotice] = useState<string | null>(() => (carried?.id === id ? carried.text : null));
   useEffect(() => { carried = null; }, []);
   const entity = q.data?.data.legal_entity_id ?? '';
-  const settings = useQuery({
-    queryKey: ['fin-settings', entity], enabled: !!entity && allowed('fin:ApportionConsolCostInOneStep'), staleTime: 60_000,
-    queryFn: ({ signal }) => getJSON<Settings>(`/v1/fin/settings?scope_kind=LEGAL_ENTITY&scope_id=${enc(entity)}`, signal),
-  });
+  const settings = useQuery({ ...settingsQuery(entity), enabled: !!entity && allowed('fin:ApportionConsolCostInOneStep') });
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (!q.data) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>;
   const x = q.data.data;
   const open = x.state === 'OPEN';
+  // what hangs on the pool (what is left to do, a preview's effect) moves with PHY and the invoices while the pool's own
+  // revision stays: a dialog that asks to read again reads them too
+  const reload = async () => {
+    const [revision] = await Promise.all([reread(q.refetch), qc.refetchQueries({ type: 'active', predicate: ({ queryKey: k }) => k[0] === 'fin-pool' && (k[1] === id || k[1] === x.pool_id) && k.length > 2 })]);
+    return revision;
+  };
   const go = (tab: string, preview?: number) => void navigate({ to: '/pools/$id', params: { id }, search: { tab, ...(preview ? { preview } : {}) } as Record<string, unknown>, replace: true });
   const show = (d: PoolDialog) => () => { setNotice(null); setDialog(d); };
   const action = (label: string, perm: string, d: PoolDialog, when = true) =>
@@ -96,7 +97,7 @@ function PoolDetail({ id }: { id: string }) {
   const told = notice && <p role="status" className="mb-4 rounded border border-idpxyz-border px-3 py-2">{notice}</p>;
   const costs = () => (
     <>
-      <PendingItems id={id} revision={x.revision ?? 0} mode={x.mode} />
+      <PendingItems id={id} revision={x.revision ?? 0} mode={x.mode} open={open} />
       {requests.length > 0 && (
         <Section title={o.releaseRequests}>
           <ul className="flex flex-col gap-2">
@@ -160,7 +161,7 @@ function PoolDetail({ id }: { id: string }) {
           action(o.actions.reopen, 'fin:ReopenConsolCostPool', 'reopen', x.state === 'CLOSED'),
         ]}
         tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : 'costs'} onTab={(t) => go(t)} />
-      <PoolCommands key={JSON.stringify(dialog)} pool={x} revision={q.data.etag} dialog={dialog} close={() => setDialog(null)} reload={() => void q.refetch()}
+      <PoolCommands key={JSON.stringify(dialog)} pool={x} revision={q.data.etag} dialog={dialog} close={() => setDialog(null)} reload={reload}
         done={(what, answer: Answer<unknown>) => {
           const version = (answer.data as FinReceipt).version ?? 0;
           setDialog(null);
@@ -179,7 +180,7 @@ function PoolDetail({ id }: { id: string }) {
 
 // --- what is left to do ---
 
-function PendingItems({ id, revision, mode }: { id: string; revision: number; mode?: string }) {
+function PendingItems({ id, revision, mode, open }: { id: string; revision: number; mode?: string; open: boolean }) {
   const enums = useEnums();
   const q = useQuery({
     queryKey: ['fin-pool', id, 'pending', revision],
@@ -187,7 +188,7 @@ function PendingItems({ id, revision, mode }: { id: string; revision: number; mo
   });
   return (
     <Section title={o.pending}>
-      {q.isPending ? <LoadingState title={zhCN.states.loading} /> : q.isError ? <ProblemView error={q.error} onRetry={() => void q.refetch()} /> : q.data.length === 0 ? <p role="status">{o.nothingPending}</p> : (
+      {q.isPending ? <LoadingState title={zhCN.states.loading} /> : q.isError ? <ProblemView error={q.error} onRetry={() => void q.refetch()} /> : q.data.length === 0 ? <p role="status">{open ? o.nothingPending : o.nothingPendingClosed}</p> : (
         <DataTable<Pending> caption={o.pending} rows={q.data} rowKey={(p, i) => `${p.kind}-${p.line_no}-${p.shipment_id}-${p.unit_no}-${i}`}
           columns={[
             { id: 'kind', header: o.pendCols.kind, accessorFn: (p) => enums.name('fin.pool.pending', p.kind) },
@@ -286,14 +287,16 @@ function CostVersions({ line, mode }: { line: PoolLine; mode?: string }) {
 
 // --- who bears what ---
 
+type Digits = (currency: string) => number | undefined;
+const noDigits: Digits = () => undefined;
 const quantityUnits = o.quantity as Record<string, string>;
 /** The decimals between FIN's whole units (grams, cubic centimetres, thousandths of a freight tonne, tenths of a TEU) and the unit people read. */
 const unitDecimals: Record<string, number> = { GRM: 3, CMQ: 6, MWM: 3, DTE: 1 };
 
 /** What a house was weighed by, as it was measured: "300 kg", never a bare number. */
-export function quantityText(q: number | undefined, unit: string | undefined, functional = ''): string {
+export function quantityText(q: number | undefined, unit: string | undefined, functional = '', digits: Digits = noDigits): string {
   if (q === undefined || !unit) return '';
-  if (unit === 'REV') return o.revenueQuantity(q, functional);
+  if (unit === 'REV') return o.revenueQuantity(moneyText(q, functional, digits(functional)));
   const d = unitDecimals[unit] ?? 0;
   return `${(q / 10 ** d).toLocaleString('en-US', { maximumFractionDigits: d })} ${quantityUnits[unit] ?? unit}`;
 }
@@ -301,9 +304,9 @@ export function quantityText(q: number | undefined, unit: string | undefined, fu
 interface Share { key: string; line: number; shipment: string; job?: string; what: string; quantity: string; amount?: { currency?: string; minor?: number }; local?: { currency?: string; minor?: number }; note: string }
 
 /** One line's division as rows: the shares, what houses that left bear or cost the consolidation, and what is left. */
-export function shareRows(no: number, l: ApportionedLine, name: (field: string, value?: string | null) => string, functional = ''): Share[] {
+export function shareRows(no: number, l: ApportionedLine, name: (field: string, value?: string | null) => string, functional = '', digits: Digits = noDigits): Share[] {
   const rows: Share[] = (l.shares ?? []).map((s) => ({
-    key: `${no}-s-${s.shipment_id}-${s.share_no}`, line: no, shipment: s.shipment_id ?? '', job: s.job_id, what: !s.not_used ? o.share : s.in_unit === false ? o.notInUnit : o.leftOut, quantity: quantityText(s.quantity, s.unit, functional), amount: s.amount, local: s.local,
+    key: `${no}-s-${s.shipment_id}-${s.share_no}`, line: no, shipment: s.shipment_id ?? '', job: s.job_id, what: !s.not_used ? o.share : s.in_unit === false ? o.notInUnit : o.leftOut, quantity: quantityText(s.quantity, s.unit, functional, digits), amount: s.amount, local: s.local,
     note: s.left_to ? o.leftTo((s.left_to.to_units ?? []).join(zhCN.sep)) : '',
   }));
   const how = (a: Attribution) => [a.by_default ? o.byDefault : a.by_ratio ? o.byRatio : a.carried ? o.carried : '', a.voucher ? `${o.voucher} ${a.voucher}` : '', a.reason ?? ''].filter(Boolean).join(zhCN.sep);
@@ -311,7 +314,10 @@ export function shareRows(no: number, l: ApportionedLine, name: (field: string, 
     if (a.loss?.minor || !a.exception?.minor) rows.push({ key: `${no}-l-${a.shipment_id}`, line: no, shipment: a.shipment_id ?? '', job: a.job_id, what: o.loss, quantity: '', amount: a.loss, local: a.loss_local, note: how(a) });
     if (a.exception?.minor) rows.push({ key: `${no}-e-${a.shipment_id}`, line: no, shipment: a.shipment_id ?? '', what: `${o.exception} · ${name('fin.pool.party', a.party)}`, quantity: '', amount: a.exception, local: a.exception_local, note: [a.party_reference ?? '', how(a)].filter(Boolean).join(zhCN.sep) });
   }
-  if (l.method === 'RETAINED') rows.push({ key: `${no}-r`, line: no, shipment: '', what: o.retained, quantity: '', amount: l.amount, local: l.local, note: l.reason ?? '' });
+  // kept on the consolidation: the cost less what the houses that left bear or cost it (V2.191's review, M4)
+  const less = (m: Share['amount'], part: (a: Attribution) => number) => m && { currency: m.currency, minor: (l.attributions ?? []).reduce((t, a) => t - part(a), m.minor ?? 0) };
+  if (l.method === 'RETAINED') rows.push({ key: `${no}-r`, line: no, shipment: '', what: o.retained, quantity: '', amount: less(l.amount, (a) => (a.loss?.minor ?? 0) + (a.exception?.minor ?? 0)),
+    local: less(l.local, (a) => (a.loss_local?.minor ?? 0) + (a.exception_local?.minor ?? 0)), note: l.reason ?? '' });
   if (l.to_allocate?.minor) rows.push({ key: `${no}-t`, line: no, shipment: '', what: o.toAllocate, quantity: '', amount: l.to_allocate, local: l.to_allocate_local, note: '' });
   return rows;
 }
@@ -332,16 +338,20 @@ function SharesTable({ caption, rows, functional }: { caption: string; rows: Sha
 
 function CurrentShares({ pool }: { pool: Pool }) {
   const enums = useEnums();
+  const digits = useCurrencyDigits();
   const lines = pool.lines ?? [];
-  const rows = lines.flatMap((l) => { const now = inForce(pool, l.line_no ?? 0); return now ? shareRows(l.line_no ?? 0, now.line, enums.name, pool.functional_currency) : []; });
+  const rows = lines.flatMap((l) => { const now = inForce(pool, l.line_no ?? 0); return now ? shareRows(l.line_no ?? 0, now.line, enums.name, pool.functional_currency, digits) : []; });
   const not = lines.filter((l) => !inForce(pool, l.line_no ?? 0) && (l.cost?.minor ?? 0) !== 0);
-  const former = (pool.attributions ?? []).flatMap((a) => (a.former_shares ?? []).map((s) => ({ ...s, line: a.line_no ?? 0 })));
+  const former = [
+    ...(pool.attributions ?? []).flatMap((a) => (a.former_shares ?? []).map((s) => ({ ...s, line: a.line_no ?? 0, how: o.leftWith }))),
+    ...(pool.line_houses ?? []).flatMap((h) => (h.taken_back ?? []).map((s) => ({ ...s, line: h.line_no ?? 0, how: o.leftBefore }))),
+  ];
   return (
     <>
       {not.length > 0 && <p role="status" className="text-amber-900">{o.notYet(not.map((l) => f.jobs.lineOf(l.line_no ?? 0, l.charge_code ?? '')).join(zhCN.sep))}</p>}
       {former.length > 0 && (
         <ul className="rounded border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2">
-          {former.map((s) => <li key={`${s.line}-${s.shipment_id}`}>{o.houseOnLine(s.shipment_id ?? '', s.line)}{zhCN.colon}{o.leftWith(enums.name('fin.pool.end', s.end))} <MinorMoney m={s.amount} />{o.toState}</li>)}
+          {former.map((s) => <li key={`${s.line}-${s.shipment_id}`}>{o.houseOnLine(s.shipment_id ?? '', s.line)}{zhCN.colon}{s.how(enums.name('fin.pool.end', s.end))} <MinorMoney m={s.amount} />{o.toState}</li>)}
         </ul>
       )}
       {rows.length === 0 ? <p className="text-idpxyz-textMuted">{o.neverDivided}</p> : <SharesTable caption={o.current} rows={rows} functional={pool.functional_currency} />}
@@ -368,26 +378,26 @@ function Previews({ pool, shown, onShow }: { pool: Pool; shown: number; onShow: 
 /** What submitting a preview would change, as FIN tells it, and whether it still may be submitted. */
 function EffectPanel({ pool, no, submit }: { pool: Pool; no: number; submit?: () => void }) {
   const enums = useEnums();
+  const digits = useCurrencyDigits();
   const preview = (pool.previews ?? []).find((v) => v.preview_no === no);
-  const q = useQuery({ queryKey: ['fin-pool', pool.pool_id, 'effect', no, pool.revision], queryFn: ({ signal }) => getJSON<Effect>(`/v1/fin/pools/${enc(pool.pool_id ?? '')}/previews/${no}/effect`, signal) });
+  const q = useQuery(effectQuery(pool, no));
   const title = o.effectOf(no);
   if (q.isPending) return <Section title={title}><LoadingState title={zhCN.states.loading} /></Section>;
   if (q.isError) return <Section title={title}><ProblemView error={q.error} onRetry={() => void q.refetch()} /></Section>;
   const e = q.data.data;
-  const may = !e.submitted_as && !!e.current && !e.in_work && !e.pool_closed;
+  const says = effectSays(e);
+  const broken = brokenLines(e);
+  const uneven = o.notConserved(broken.join(zhCN.sep));
   type L = NonNullable<Effect['lines']>[number];
   type H = NonNullable<Effect['houses']>[number];
   type T = NonNullable<Effect['house_totals']>[number];
   type X = NonNullable<Effect['exceptions']>[number];
   type R = NonNullable<Effect['reasons']>[number];
-  const broken = (e.lines ?? []).filter((l) => !l.conserved);
   return (
-    <Section title={title} actions={may && submit && <Button variant="default" className="text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={submit}>{o.actions.submit}</Button>}>
-      <p role="status" className={may || e.submitted_as ? '' : 'text-amber-900'}>
-        {e.submitted_as ? o.wasSubmitted(e.submitted_as) : e.pool_closed ? o.poolClosed : e.in_work ? o.effectInWork : e.current ? o.stillGood : o.stale}
-      </p>
+    <Section title={title} actions={says.may && submit && <Button variant="default" className="text-[14px] bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={submit}>{o.actions.submit}</Button>}>
+      {says.text !== uneven && <p role="status" className={says.may || e.submitted_as ? '' : 'text-amber-900'}>{says.text}</p>}
       {(e.changes ?? []).length > 0 && <details className="text-[13px] text-idpxyz-textMuted"><summary>{o.whatChanged}</summary><ul className="list-disc pl-6">{(e.changes ?? []).map((c) => <li key={c}>{c}</li>)}</ul></details>}
-      {broken.length > 0 && <p role="alert" className="text-red-800">{o.notConserved(broken.map((l) => l.line_no).join(zhCN.sep))}</p>}
+      {broken.length > 0 && <p role="alert" className="text-red-800">{uneven}</p>}
       <DataTable<L> caption={o.effectLines} rows={e.lines ?? []} rowKey={(l) => String(l.line_no)}
         columns={[
           { id: 'no', header: f.jobs.lineCols.no, accessorFn: (l) => l.line_no ?? 0, sortFn: 'basic' },
@@ -439,7 +449,7 @@ function EffectPanel({ pool, no, submit }: { pool: Pool; no: number; submit?: ()
             ]} />
         </>
       )}
-      {preview && <details><summary className="text-[14px]">{o.previewShares}</summary><SharesTable caption={o.previewShares} rows={(preview.lines ?? []).flatMap((l) => shareRows(l.line_no ?? 0, l, enums.name, pool.functional_currency))} functional={pool.functional_currency} /></details>}
+      {preview && <details><summary className="text-[14px]">{o.previewShares}</summary><SharesTable caption={o.previewShares} rows={(preview.lines ?? []).flatMap((l) => shareRows(l.line_no ?? 0, l, enums.name, pool.functional_currency, digits))} functional={pool.functional_currency} /></details>}
     </Section>
   );
 }
@@ -452,6 +462,7 @@ function Bears({ kind, m }: { kind?: string; m?: { currency?: string; minor?: nu
 
 function Apportionments({ pool }: { pool: Pool }) {
   const enums = useEnums();
+  const digits = useCurrencyDigits();
   const [shown, setShown] = useState<number | null>(null);
   const one = (pool.apportionments ?? []).find((a) => a.apportionment_no === shown);
   return (
@@ -466,7 +477,7 @@ function Apportionments({ pool }: { pool: Pool }) {
           { id: 'at', header: f.jobs.verCols.at, accessorFn: (a) => a.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
           { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (c) => { const no = c.row.original.apportionment_no ?? 0; return <Button variant="outline" className="text-[13px]" aria-expanded={shown === no} onClick={() => setShown(shown === no ? null : no)}>{shown === no ? f.jobs.hideVersions : o.seeShares(no)}</Button>; } },
         ]} />
-      {one && <SharesTable caption={o.sharesOf(one.apportionment_no ?? 0)} rows={(one.lines ?? []).flatMap((l) => shareRows(l.line_no ?? 0, l, enums.name, pool.functional_currency))} functional={pool.functional_currency} />}
+      {one && <SharesTable caption={o.sharesOf(one.apportionment_no ?? 0)} rows={(one.lines ?? []).flatMap((l) => shareRows(l.line_no ?? 0, l, enums.name, pool.functional_currency, digits))} functional={pool.functional_currency} />}
     </>
   );
 }

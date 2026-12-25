@@ -24,6 +24,11 @@ export type DebtorInvoice = components['schemas']['fin.DebtorInvoice'];
 export type FapiaoRecord = components['schemas']['fin.FapiaoRecord'];
 type Option = { value: string; label: string };
 
+/** Reads a record again for a command's dialog: its revision now. Fails when it cannot be read, which the dialog says. */
+export async function reread(refetch: (options: { throwOnError: true }) => Promise<{ data?: { etag: string | null } }>): Promise<string | null> {
+  return (await refetch({ throwOnError: true })).data?.etag ?? null;
+}
+
 export const latest = <T,>(versions?: readonly T[]): T | undefined => versions?.at(-1);
 
 /** A quote's discount: its revenue is below zero, and it has no cost. */

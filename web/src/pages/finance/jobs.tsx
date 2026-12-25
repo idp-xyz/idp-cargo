@@ -13,7 +13,7 @@ import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, Unset } from '../../components/Values';
 import { EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, MinorMoney, useEntityFilter, usePaged } from '../../components/Lists';
 import { JobCommands, type JobDialog } from './job-commands';
-import { JobLink, NoteLink, ShipmentLink, billable, enc, fxText, isDiscount, latest, moneyColumn, useDebtors, type ChargeLine, type FinReceipt, type FreightJob, type SideVersion } from './shared';
+import { JobLink, NoteLink, ShipmentLink, billable, enc, fxText, isDiscount, latest, moneyColumn, reread, useDebtors, type ChargeLine, type FinReceipt, type FreightJob, type SideVersion } from './shared';
 
 // 作业单 (验收标准_阶段11_界面.md 二十一 5, 6): the tenant's jobs, without amounts (they need fin:ReadProfit), and the page
 // of one: its charge lines with what is sold and what it costs side by side, their versions with their reasons, the
@@ -175,7 +175,7 @@ function Job({ id }: { id: string }) {
           { id: 'notes', label: j.tabs.notes, content: () => <JobNotes job={x} actions={action(j.actions.debit, 'fin:IssueDebitNote', 'debit', lines.some(billable))} /> },
           { id: 'history', label: j.tabs.history, content: () => <JobHistory job={x} /> },
         ]} initialTab={search.tab} />
-      <JobCommands key={JSON.stringify(dialog)} job={x} revision={q.data.etag} dialog={dialog} close={() => setDialog(null)} reload={() => void q.refetch()}
+      <JobCommands key={JSON.stringify(dialog)} job={x} revision={q.data.etag} dialog={dialog} close={() => setDialog(null)} reload={() => reread(q.refetch)}
         done={(what, answer: Answer<unknown>) => { setNotice({ what, receipt: answer.data as FinReceipt }); setDialog(null); refreshFinance(qc); }} />
     </>
   );

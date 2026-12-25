@@ -144,7 +144,15 @@ describe('the revision the commands carry', () => {
   });
 });
 
-describe('the column widths (十二 8)', () => {
+describe('a list’s table: its values and its column widths (十二 8)', () => {
+  it('shows what its columns say now: a name that came after the rows, not the code first shown', () => {
+    const rows = [{ code: 'OPEN' }];
+    const by = (name: (c: string) => string) => <DataTable caption="c" rows={rows} columns={[{ id: 'code', header: '状态', accessorFn: (r: { code: string }) => name(r.code) }]} />;
+    const { rerender } = render(by((c) => c));
+    expect(screen.getByRole('cell').textContent).toBe('OPEN');
+    rerender(by(() => '进行中'));
+    expect(screen.getByRole('cell').textContent).toBe('进行中');
+  });
   it('are changed by the keyboard and kept on this machine', () => {
     render(<DataTable caption="c" widthsKey="test" rows={[{ code: 'A' }]} columns={[{ id: 'code', header: '代码', accessorFn: (r: { code: string }) => r.code }]} />);
     const handle = screen.getByRole('separator');

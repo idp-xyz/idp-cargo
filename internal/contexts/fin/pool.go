@@ -209,9 +209,33 @@ func lineAttributions(p *domain.ConsolCostPool, basis domain.CostBasis) []api.Li
 		v.ExceptionPending, v.ExceptionPendingLocal = money(pending[0]), local(pending[1])
 		for _, f := range p.FormerShares(basis) {
 			if f.LineNo == l.No {
-				v.FormerShares = append(v.FormerShares, api.FormerShare{ShipmentID: f.Share.ShipmentID, JobID: f.Share.JobID, Amount: money(f.Share.Amount),
-					Local: local(f.Share.Local), End: f.House.End, EndedAt: f.House.EndedAt})
+				v.FormerShares = append(v.FormerShares, formerShareView(f, currency, st.FunctionalCurrency))
 			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func formerShareView(f domain.FormerShare, currency, functional kernel.CurrencyCode) api.FormerShare {
+	return api.FormerShare{ShipmentID: f.Share.ShipmentID, JobID: f.Share.JobID, Amount: kernel.Money{Currency: currency, Minor: f.Share.Amount},
+		Local: kernel.Money{Currency: functional, Minor: f.Share.Local}, End: f.House.End, EndedAt: f.House.EndedAt}
+}
+
+// lineHouses says, for each line of an open pool, which houses a preview of it made now takes up.
+func lineHouses(p *domain.ConsolCostPool, basis domain.CostBasis) []api.LineHouses {
+	st := p.State()
+	var out []api.LineHouses
+	for _, l := range p.LineHouses(basis) {
+		v := api.LineHouses{LineNo: l.LineNo, InScope: l.InScope, LeftOut: l.LeftOut}
+		versions := st.Lines[l.LineNo-1].Versions
+		currency := versions[len(versions)-1].Amount.Currency
+		for _, f := range l.TakenBack {
+			v.TakenBack = append(v.TakenBack, formerShareView(f, currency, st.FunctionalCurrency))
+		}
+		for _, f := range l.Moved {
+			_, la, _ := p.SharesOfLine(l.LineNo) // the share is in the currency the line had when it was divided
+			v.Moved = append(v.Moved, formerShareView(f, versions[la.LineVersion-1].Amount.Currency, st.FunctionalCurrency))
 		}
 		out = append(out, v)
 	}
@@ -234,7 +258,7 @@ func (m *Module) GetConsolCostPool(ctx context.Context, q api.GetConsolCostPool)
 	if basis, out.WorkUnits, err = m.workUnits(ctx, d, q.TenantID, out.ConsolidationID); err != nil {
 		return api.ConsolCostPool{}, classify(err)
 	}
-	out.Attributions = lineAttributions(p, basis)
+	out.Attributions, out.LineHouses = lineAttributions(p, basis), lineHouses(p, basis)
 	out.InWork = len(out.WorkUnits) > 0
 	return out, nil
 }

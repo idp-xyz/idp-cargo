@@ -7,7 +7,7 @@ import { zhCN } from '../i18n/zh-CN';
 import { PayablesPage, invoiceBody, linesTotal, payablesCSVCells, payablesCSVHeader, payablesParams, type InvoiceForm, type OpenAccrual } from '../pages/finance/payables';
 import { CreditorInvoicePage, accrualKey, cancelBody, correctionKinds, invoiceSteps, leftOfLine, matchBody, matchable, type MatchForm } from '../pages/finance/creditor-invoice';
 import { poolsCSVCells, poolsCSVHeader, poolsParams } from '../pages/finance/pools';
-import { attributionRows, attributionsBody, emptyAttribution, inForce, lineMethods, manualBody, previewBody, scopeBody, scopeOf, scopeOptions, scopeText, type Pool, type PreviewForm } from '../pages/finance/pool-commands';
+import { attributionRows, attributionsBody, effectSays, emptyAttribution, formOf, housesInScope, inForce, lineMethods, manualBody, previewBody, previewMethods, scopeBody, scopeFixed, scopeOf, scopeOptions, scopeText, statingRules, takingPart, type Pool, type PreviewForm } from '../pages/finance/pool-commands';
 import { PoolPage, linesToDivide, oneStepAllowed, poolLineSteps, quantityText, shareRows } from '../pages/finance/pool';
 import { ConsolProfitPanel, unexplained } from '../pages/finance/consol-profit';
 import { ProfitPage, mayReview, profitCSVCells, profitCSVHeader, type ProfitRow } from '../pages/finance/profit';
@@ -130,7 +130,11 @@ const pool: Pool = {
     { apportionment_no: 2, lines: [{ line_no: 1, method: 'CHARGEABLE', shares: [{ share_no: 1, shipment_id: 'A', quantity: 300_000, unit: 'GRM', amount: money('CNY', 6_000) }], attributions: [{ shipment_id: 'B', loss: money('CNY', 1_000), exception: money('CNY', 3_000), party: 'CARRIER', voucher: 'V1' }] }] },
   ],
   attributions: [{ line_no: 1, former_shares: [{ shipment_id: 'D', amount: money('CNY', 2_000), end: 'DETACHED' }] }],
+  line_houses: [{ line_no: 1, in_scope: ['A', 'C', 'E'], left_out: ['C'] }, { line_no: 2, in_scope: ['A', 'E'] }, { line_no: 3, in_scope: ['A', 'C', 'E'] }],
 };
+/** FIN's defaults (F3: every statement has a voucher; F8: an unstated part is refused), and the other values of both. */
+const byDefault = statingRules(undefined);
+const loose = statingRules({ items: [{ key: 'fin.F3', value: 'ONLY_WHEN_AMOUNT_MOVES' }, { key: 'fin.F8', value: 'DEFAULT_TO_REMAINING' }] });
 
 describe('a pool’s lines and shares (13)', () => {
   it('a line’s scope: all of it, a load unit, or the loose cargo', () => {
@@ -145,6 +149,11 @@ describe('a pool’s lines and shares (13)', () => {
     expect(lineMethods('SEA_LCL', '', all).map((x) => x.value)).toEqual(['CHARGEABLE', 'TEU', 'CONTAINER_COUNT', 'MANUAL']);
     expect(lineMethods('SEA_LCL', '1', all).map((x) => x.value)).toEqual(['CHARGEABLE', 'MANUAL']);
     expect(lineMethods('AIR', '', all).map((x) => x.value)).toEqual(['CHARGEABLE', 'MANUAL']);
+    const sea: Pool = { ...pool, mode: 'SEA_LCL' };
+    expect(previewMethods(sea, [1], all).map((x) => x.value)).toEqual(['CHARGEABLE', 'TEU', 'CONTAINER_COUNT', 'MANUAL', 'RETAINED']);
+    for (const [of, lines] of [[sea, [1, 2]], [pool, [1]]] as const) expect(previewMethods(of, lines, all).map((x) => x.value)).toEqual(['CHARGEABLE', 'MANUAL', 'RETAINED']); // a container's line among them, or by air
+    // an air line apportioned once, and one divided by containers, keep their scope
+    expect([scopeFixed(pool, pool.lines![1]!), scopeFixed(pool, pool.lines![2]!), scopeFixed(sea, pool.lines![1]!), scopeFixed(sea, { ...pool.lines![0]!, method: 'TEU' })]).toEqual([o.scopeKept, '', '', o.scopeByContainer]);
   });
   it('is revised and released while open; an air load unit’s line apportioned once may need two people', () => {
     expect(poolLineSteps(pool, pool.lines![0]!)).toEqual({ revise: true, release: true, ask: false });
@@ -162,7 +171,10 @@ describe('a pool’s lines and shares (13)', () => {
     expect(shareRows(2, { shares: [{ share_no: 1, shipment_id: 'A', not_used: true, in_unit: false }, { share_no: 2, shipment_id: 'B', not_used: true, in_unit: null }] }, name).map((r) => r.what)).toEqual([o.notInUnit, o.leftOut]); // not on the ULD, or left out by finance
     expect(rows.reduce((t, r) => t + (r.amount?.minor ?? 0), 0)).toBe(10_000);
     expect(shareRows(9, { method: 'RETAINED', reason: '集拼取消', amount: money('CNY', 5) }, name).map((r) => [r.what, r.note])).toEqual([[o.retained, '集拼取消']]);
-    expect([quantityText(1_300_500, 'GRM'), quantityText(1_800_000, 'CMQ'), quantityText(2_345, 'MWM'), quantityText(25, 'DTE'), quantityText(3, 'SHP'), quantityText(5, 'REV', 'CNY'), quantityText(0, undefined)]).toEqual(['1,300.5 kg', '1.8 m³', '2.345 计费吨', '2.5 TEU', '3 票', o.revenueQuantity(5, 'CNY'), '']);
+    // what is kept on the consolidation is the cost less what the houses that left bear or cost it, in both currencies
+    const kept = shareRows(9, { method: 'RETAINED', amount: money('USD', 10_000), local: money('CNY', 70_000), attributions: [{ shipment_id: 'B', loss: money('USD', 1_000), loss_local: money('CNY', 7_000), exception: money('USD', 3_000), exception_local: money('CNY', 21_000), party: 'CARRIER' }] }, name);
+    expect(kept.map((r) => [r.amount?.minor, r.local?.minor])).toEqual([[1_000, 7_000], [3_000, 21_000], [6_000, 42_000]]);
+    expect([quantityText(1_300_500, 'GRM'), quantityText(1_800_000, 'CMQ'), quantityText(2_345, 'MWM'), quantityText(25, 'DTE'), quantityText(3, 'SHP'), quantityText(1_234_500, 'REV', 'CNY', digits), quantityText(1_500, 'REV', 'JPY', digits), quantityText(0, undefined)]).toEqual(['1,300.5 kg', '1.8 m³', '2.345 计费吨', '2.5 TEU', '3 票', '收入 12,345.00 CNY', '收入 1,500 JPY', '']);
   });
   it('is divided in one step only where the setting says so', () => {
     expect(oneStepAllowed({ items: [{ key: 'fin.F4', value: 'ONE_STEP_WITHOUT_OPENED_OR_LEFT' }] })).toBe(true);
@@ -173,8 +185,7 @@ describe('a pool’s lines and shares (13)', () => {
 
 describe('a preview (14, 15)', () => {
   const form: PreviewForm = { lines: [2], method: '', houses: 'SAME', notUsed: [], manual: {}, reason: '' };
-  const live = ['A', 'E'];
-  const body = (x: Partial<PreviewForm>, oneStep = false) => previewBody(pool, { ...form, ...x }, live, [], {}, digits, oneStep);
+  const body = (x: Partial<PreviewForm>, oneStep = false) => previewBody(pool, { ...form, ...x }, [], {}, digits, byDefault, oneStep);
   it('names its lines, and the method and the houses only when chosen', () => {
     expect(body({})).toEqual({ line_nos: [2] });
     expect(body({ lines: [] })).toBe(o.chooseLine);
@@ -184,6 +195,22 @@ describe('a preview (14, 15)', () => {
     expect(body({ houses: 'SOME', notUsed: ['A', 'E'] })).toBe(o.oneHouseLeft);
     expect(body({ houses: 'SOME', notUsed: ['E', 'GONE'] })).toEqual({ line_nos: [2], not_used: ['E'] }); // a house that left meanwhile
     expect(body({ houses: 'SOME', notUsed: ['GONE'] })).toBe(o.chooseHouse);
+  });
+  it('divides over the houses FIN says are in a line’s scope, less those left out now or the last time', () => {
+    expect(housesInScope(pool, [1, 2])).toEqual(['A', 'C', 'E']);
+    const taking = (no: number, houses: PreviewForm['houses'], notUsed: string[] = []) => takingPart(pool, no, { houses, notUsed });
+    expect([taking(1, 'SAME'), taking(1, 'ALL'), taking(1, 'SOME', ['A'])]).toEqual([['A', 'E'], ['A', 'C', 'E'], ['C', 'E']]);
+    expect([taking(2, 'SAME'), taking(2, 'ALL')]).toEqual([['A', 'E'], ['A', 'E']]); // C is not on the ULD
+    // by hand, exactly these: for the ULD's line not C, for the whole line not the house the last apportionment left out
+    const hand = (x: Partial<PreviewForm>) => body({ method: 'MANUAL', reason: '客户谈好的', manual: { A: '60', C: '1', E: '40' }, ...x });
+    const names = (b: Record<string, unknown> | string) => (typeof b === 'string' ? b : (b.manual as { shipment_id: string }[]).map((m) => m.shipment_id));
+    expect([names(hand({ lines: [2] })), names(hand({ lines: [1] })), names(hand({ lines: [1], houses: 'ALL' })), names(hand({ lines: [1], houses: 'SOME', notUsed: ['E'] }))]).toEqual([['A', 'E'], ['A', 'E'], ['A', 'C', 'E'], ['A', 'C']]);
+    // nobody left of those who took part the last time; each line named divides over somebody
+    const gone: Pool = { ...pool, line_houses: [{ line_no: 1, in_scope: ['C'], left_out: ['C'] }, { line_no: 2, in_scope: ['A', 'E'] }] };
+    const of = (x: Partial<PreviewForm>) => previewBody(gone, { ...form, lines: [1, 2], ...x }, [], {}, digits, byDefault);
+    expect([of({}), of({ houses: 'SOME', notUsed: ['C'] })]).toEqual([o.sameHousesGone, o.oneHouseLeft]);
+    expect(of({ houses: 'ALL' })).toEqual({ line_nos: [1, 2], all_houses: true });
+    expect(of({ method: 'RETAINED', reason: '集拼取消了' })).toEqual({ line_nos: [1, 2], method: 'RETAINED', reason: '集拼取消了' });
   });
   it('by hand: one line, every house that takes part, a reason; retained: a reason and no house', () => {
     expect(body({ method: 'MANUAL', manual: { A: '30', E: '20' }, reason: '客户谈好的' })).toEqual({ line_nos: [2], method: 'MANUAL', manual: [{ shipment_id: 'A', amount: 3_000 }, { shipment_id: 'E', amount: 2_000 }], reason: '客户谈好的' });
@@ -197,25 +224,60 @@ describe('a preview (14, 15)', () => {
     const rows = attributionRows(pool, [1, 2]);
     expect(rows.map((r) => [r.key, !!r.pending, !!r.now])).toEqual([['1|B', false, true], ['1|D', true, false]]);
     const d = { ...emptyAttribution, loss: '10', exception: '5', party: 'WAREHOUSE', voucher: 'V2' };
-    expect(attributionsBody(pool, rows, { '1|D': d }, digits)).toEqual([{ line_no: 1, shipment_id: 'D', loss: 1_000, exception: 500, party: 'WAREHOUSE', voucher: 'V2' }]);
+    const said = (forms: Parameters<typeof attributionsBody>[2], rules = byDefault) => attributionsBody(pool, rows, forms, digits, rules);
+    expect(said({ '1|D': d })).toEqual([{ line_no: 1, shipment_id: 'D', loss: 1_000, exception: 500, party: 'WAREHOUSE', voucher: 'V2' }]);
     const at = o.houseOnLine('D', 1);
-    expect(attributionsBody(pool, rows, {}, digits)).toBe(zhCN.finance.titled(`${at} ${o.loss}`, o.zeroToo));
-    expect(attributionsBody(pool, rows, { '1|D': { ...d, party: '' } }, digits)).toBe(zhCN.finance.titled(at, zhCN.command.required(o.party)));
-    expect(attributionsBody(pool, rows, { '1|D': { ...d, voucher: '' } }, digits)).toBe(zhCN.finance.titled(at, zhCN.command.required(o.voucher)));
-    expect(attributionsBody(pool, rows, { '1|D': { ...emptyAttribution, loss: '0', exception: '0' } }, digits)).toEqual([{ line_no: 1, shipment_id: 'D', loss: 0, exception: 0 }]); // all of it to the cargo that remains
+    expect(said({})).toBe(zhCN.finance.titled(`${at} ${o.loss}`, o.zeroToo));
+    expect(said({ '1|D': { ...d, party: '' } })).toBe(zhCN.finance.titled(at, zhCN.command.required(o.party)));
+    for (const rules of [byDefault, loose]) expect(said({ '1|D': { ...d, voucher: '' } }, rules)).toBe(zhCN.finance.titled(at, zhCN.command.required(o.voucher)));
+    // all of it to the cargo that remains: a voucher too under FIN's default (F3), none when only an amount that moves needs one
+    const nothing = { '1|D': { ...emptyAttribution, loss: '0', exception: '0' } };
+    expect(said(nothing)).toBe(zhCN.finance.titled(at, zhCN.command.required(o.voucher)));
+    expect(said({ '1|D': { ...nothing['1|D'], voucher: 'V2' } })).toEqual([{ line_no: 1, shipment_id: 'D', loss: 0, exception: 0, voucher: 'V2' }]);
+    expect(said(nothing, loose)).toEqual([{ line_no: 1, shipment_id: 'D', loss: 0, exception: 0 }]);
+    expect(said({}, loose)).toEqual([]); // F8: nobody states it, it goes to the cargo that remains
     const b = { ...d, on: true, loss: '0', exception: '40', voucher: 'V3' };
-    expect(attributionsBody(pool, rows, { '1|D': d, '1|B': b }, digits)).toBe(zhCN.finance.titled(o.houseOnLine('B', 1), o.correctionReason));
-    expect(attributionsBody(pool, rows, { '1|D': d, '1|B': { ...b, reason: '查明是仓库' } }, digits)).toHaveLength(2);
+    expect(said({ '1|D': d, '1|B': b })).toBe(zhCN.finance.titled(o.houseOnLine('B', 1), o.correctionReason));
+    expect(said({ '1|D': d, '1|B': { ...b, reason: '查明是仓库' } })).toHaveLength(2);
+    // stated again as it is (F9: the cost changed): a confirmation, with no reason
+    const again = { ...emptyAttribution, on: true, ...formOf(rows[0]!.now, digits) };
+    expect(again).toMatchObject({ loss: '10.00', exception: '30.00', party: 'CARRIER', voucher: 'V1' });
+    expect(said({ '1|D': d, '1|B': again })).toEqual([{ line_no: 1, shipment_id: 'B', loss: 1_000, exception: 3_000, party: 'CARRIER', voucher: 'V1' }, expect.objectContaining({ shipment_id: 'D' })]);
   });
-  it('never gives out more than a line costs, those in force counted', () => {
+  it('a further part taken back is stated with all before it: only more is no correction', () => {
+    const more: Pool = { ...pool, attributions: [{ line_no: 1, former_shares: [{ shipment_id: 'B', amount: money('CNY', 500), end: 'TAKEN_BACK' }] }] };
+    const rows = attributionRows(more, [1]);
+    expect(rows.map((r) => [r.key, !!r.pending, !!r.now])).toEqual([['1|B', true, true]]);
+    const said = (x: object, rules = byDefault) => attributionsBody(more, rows, { '1|B': { ...emptyAttribution, loss: '15', exception: '30', party: 'CARRIER', voucher: 'V4', ...x } }, digits, rules);
+    expect(said({})).toEqual([{ line_no: 1, shipment_id: 'B', loss: 1_500, exception: 3_000, party: 'CARRIER', voucher: 'V4' }]);
+    for (const x of [{ loss: '5' }, { party: 'WAREHOUSE' }]) expect(said(x)).toBe(zhCN.finance.titled(o.houseOnLine('B', 1), o.correctionReason));
+    // amounts are in force: only a person adds to them, whatever F8 says
+    expect(attributionsBody(more, rows, {}, digits, loose)).toBe(zhCN.finance.titled(`${o.houseOnLine('B', 1)} ${o.loss}`, o.zeroToo));
+  });
+  it('names who was on a ULD emptied before its line was divided, and who only left it', () => {
+    const emptied: Pool = { ...pool, attributions: [], line_houses: [{ line_no: 2, in_scope: [], taken_back: [{ shipment_id: 'G', amount: money('CNY', 5_000), end: 'TAKEN_BACK' }], moved: [{ shipment_id: 'M', amount: money('CNY', 700), end: '' }] }] };
+    const rows = attributionRows(emptied, [2]);
+    expect(rows.map((r) => [r.key, !!r.pending, !!r.reference, !!r.moved])).toEqual([['2|G', true, true, false], ['2|M', false, false, true]]);
+    const x = { ...emptyAttribution, loss: '7', exception: '0', voucher: 'V5' };
+    const said = (forms: Parameters<typeof attributionsBody>[2]) => attributionsBody(emptied, rows, forms, digits, byDefault);
+    expect(said({})).toBe(zhCN.finance.titled(`${o.houseOnLine('G', 2)} ${o.loss}`, o.zeroToo));
+    expect(said({ '2|G': x })).toHaveLength(1); // M's part goes with the cargo that stayed
+    expect(said({ '2|G': x, '2|M': { ...x, on: true } })).toEqual(['G', 'M'].map((shipment_id) => ({ line_no: 2, shipment_id, loss: 700, exception: 0, voucher: 'V5' })));
+  });
+  it('states no more on a line than it costs; what is in force is FIN’s to count', () => {
     const rows = attributionRows(pool, [1]);
-    const d = (loss: string) => ({ '1|D': { ...emptyAttribution, loss, exception: '0', voucher: 'V2' } });
-    expect(attributionsBody(pool, rows, d('60'), digits)).toHaveLength(1); // 60 of 100, 40 in force
-    expect(attributionsBody(pool, rows, d('60.01'), digits)).toBe(o.beyondCost(1));
-    expect(attributionsBody(pool, rows, d('100.01'), digits)).toBe(zhCN.finance.titled(o.houseOnLine('D', 1), o.beyondCost(1)));
+    const d = (loss: string) => attributionsBody(pool, rows, { '1|D': { ...emptyAttribution, loss, exception: '0', voucher: 'V2' } }, digits, byDefault);
+    expect([d('60.01'), d('100')].map((x) => x.length)).toEqual([1, 1]); // 40 in force, which FIN carries by its rules once the cost changed
+    expect(d('100.01')).toBe(zhCN.finance.titled(o.houseOnLine('D', 1), o.beyondCost(1)));
+  });
+  it('is submitted while it stands and divides every line whole', () => {
+    const e = { current: true, lines: [{ line_no: 1, conserved: true }] };
+    expect(effectSays(e)).toEqual({ may: true, text: o.stillGood });
+    for (const [x, text] of [[{ current: false }, o.stale], [{ in_work: true }, o.effectInWork], [{ pool_closed: true }, o.poolClosed], [{ submitted_as: 2 }, o.wasSubmitted(2)], [{ lines: [{ line_no: 1, conserved: false }] }, o.notConserved('1')]] as const)
+      expect(effectSays({ ...e, ...x } as Parameters<typeof effectSays>[0])).toEqual({ may: false, text });
   });
   it('in one step states no attribution', () => {
-    expect(previewBody(pool, { ...form, lines: [1] }, live, attributionRows(pool, [1]), {}, digits, true)).toEqual({ line_nos: [1] });
+    expect(previewBody(pool, { ...form, lines: [1] }, attributionRows(pool, [1]), {}, digits, byDefault, true)).toEqual({ line_nos: [1] });
   });
 });
 
@@ -242,7 +304,7 @@ describe('what shows by permission and by person (10, 14, 18, 19)', () => {
   let answers: Record<string, unknown>;
   let sent: Record<string, unknown>[];
   let revision: number;
-  let refused: boolean; // the next command finds the record changed meanwhile
+  let refused: string; // FIN's code refusing the next command, whose record did not change itself
   let client: QueryClient;
   beforeEach(() => {
     asked = [];
@@ -250,14 +312,14 @@ describe('what shows by permission and by person (10, 14, 18, 19)', () => {
     answers = {};
     sent = [];
     revision = 1;
-    refused = false;
+    refused = '';
     params = { id: 'X' };
     search = {};
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       asked.push(url);
       if (init?.method === 'POST') {
         sent.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-        if (refused) return Promise.resolve(new Response(JSON.stringify({ status: 412, code: 'VERSION_CONFLICT' }), { status: 412, headers: { 'Content-Type': 'application/problem+json' } }));
+        if (refused) return Promise.resolve(new Response(JSON.stringify({ status: 422, code: refused }), { status: 422, headers: { 'Content-Type': 'application/problem+json' } }));
         return Promise.resolve(new Response('{"version":1}', { status: 200, headers: { 'Content-Type': 'application/json' } }));
       }
       const path = url.split('?')[0]!;
@@ -280,15 +342,16 @@ describe('what shows by permission and by person (10, 14, 18, 19)', () => {
     expect(asked.filter((u) => u.includes('/v1/fin/'))).toEqual([]);
   });
   const submit = (label: string = zhCN.command.submit) => fireEvent.click(screen.getAllByRole('button', { name: label }).at(-1)!);
-  /** Somebody else changed the record: the command is refused, and the record read again as next says. */
-  const meanwhile = async (next: Record<string, unknown>, label?: string) => {
-    refused = true;
+  /** Something the form rests on changed while the record's own revision stayed: FIN refuses with its code, the reason
+   * shows, and everything is read again as next says. */
+  const meanwhile = async (code: keyof typeof zhCN.errors, next: Record<string, unknown>, label?: string) => {
+    refused = code;
     submit(label);
-    await screen.findByRole('button', { name: zhCN.command.reload });
-    refused = false;
-    revision++;
+    const again = await screen.findByRole('button', { name: zhCN.command.reload });
+    expect(screen.getAllByRole('alert').some((a) => a.textContent?.includes(zhCN.errors[code]))).toBe(true);
+    refused = '';
     answers = { ...answers, ...next };
-    fireEvent.click(screen.getByRole('button', { name: zhCN.command.reload }));
+    fireEvent.click(again);
     await screen.findByText(zhCN.command.reloaded);
   };
   it('an accrual somebody else matched meanwhile is no longer counted in the line being matched', async () => {
@@ -299,7 +362,7 @@ describe('what shows by permission and by person (10, 14, 18, 19)', () => {
     const box = (no: number) => screen.findByRole('checkbox', { name: new RegExp(`P1 ${p.lineNo(no)}`) });
     fireEvent.click(await box(1));
     await screen.findByText(i.even);
-    await meanwhile({ '/creditors/C/accruals': { items: [accrual(2)] } });
+    await meanwhile('FIN_ACCRUAL_CLOSED', { '/creditors/C/accruals': { items: [accrual(2)] } });
     await waitFor(() => expect(screen.queryByText(i.even)).toBeNull()); // nothing chosen is left
     submit();
     await screen.findByText(i.lineUnmatched(1));
@@ -310,22 +373,95 @@ describe('what shows by permission and by person (10, 14, 18, 19)', () => {
     expect(sent[1]).toMatchObject({ matches: [{ line_no: 1, target: { id: 'P1', line_no: 2 }, amount: 10_000, final: true }] });
   });
   it('a house that left while its pool’s preview was open must be stated before the preview is made', async () => {
-    const whole = { ...pool, attributions: [], lines: [cost(1, 10_000)], apportionments: [pool.apportionments![0]!] };
-    answers = { '/pools/X': whole, '/consolidations/C': { members: [{ shipment_id: 'A' }, { shipment_id: 'D' }] } };
+    const whole = { ...pool, attributions: [], lines: [cost(1, 10_000)], apportionments: [pool.apportionments![0]!], line_houses: [{ line_no: 1, in_scope: ['A', 'D'] }] };
+    answers = { '/pools/X': whole };
     show(<PoolPage />);
     fireEvent.click(await screen.findByRole('button', { name: o.actions.preview }));
     await screen.findByRole('checkbox', { checked: true });
-    await waitFor(() => expect(asked.some((u) => u.endsWith('/consolidations/C'))).toBe(true));
+    await waitFor(() => expect(asked.some((u) => u.includes('/v1/fin/settings'))).toBe(true)); // F3 and F8 say what a statement needs
     await screen.findAllByText(o.previewNote);
-    await meanwhile({ '/pools/X': { ...whole, attributions: pool.attributions }, '/consolidations/C': { members: [{ shipment_id: 'A' }] } }, o.actions.preview);
+    await meanwhile('FIN_ATTRIBUTION_MISSING', { '/pools/X': { ...whole, attributions: pool.attributions, line_houses: [{ line_no: 1, in_scope: ['A'] }] } }, o.actions.preview);
     await screen.findByRole('group', { name: o.houseOnLine('D', 1) });
     submit(o.actions.preview);
     await waitFor(() => expect(screen.getAllByRole('alert').at(-1)!.textContent).toContain(o.zeroToo));
     expect(sent).toHaveLength(1); // the refused one alone
     for (const label of [o.loss, o.exception]) fireEvent.change(screen.getByLabelText(label, { exact: false, selector: 'input' }), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText(o.voucher, { exact: false, selector: 'input' }), { target: { value: 'V9' } }); // FIN's default asks one of every statement
     submit(o.actions.preview);
     await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent[1]).toEqual(expect.objectContaining({ line_nos: [1], attributions: [{ line_no: 1, shipment_id: 'D', loss: 0, exception: 0 }] }));
+    expect(sent[1]).toEqual(expect.objectContaining({ line_nos: [1], attributions: [{ line_no: 1, shipment_id: 'D', loss: 0, exception: 0, voucher: 'V9' }] }));
+  });
+  it('a preview whose facts changed while it was being submitted says so, and is not sent again', async () => {
+    search = { tab: 'shares', preview: 1 };
+    const effect = { preview_no: 1, current: true, lines: [{ line_no: 1, conserved: true }], houses: [], house_totals: [] };
+    answers = { '/pools/X': { ...pool, previews: [{ preview_no: 1, lines: [] }] }, '/previews/1/effect': effect };
+    show(<PoolPage />);
+    fireEvent.click(await screen.findByRole('button', { name: o.actions.submit }));
+    await screen.findByText(o.submitWho);
+    await meanwhile('FIN_PREVIEW_STALE', { '/previews/1/effect': { ...effect, current: false } }, o.actions.submit);
+    await waitFor(() => expect(screen.getAllByText(o.stale)).toHaveLength(2)); // the dialog, and the panel behind it
+    expect(screen.queryByText(o.stillGood)).toBeNull();
+    submit(o.actions.submit);
+    await waitFor(() => expect(screen.getAllByText(o.stale)).toHaveLength(3));
+    expect(sent).toHaveLength(1);
+  });
+  it('a review is asked for on the figures read last, and not on a job that no longer loses', async () => {
+    const r = zhCN.finance.profitDesk;
+    const job = (profit: number, profit_version: string) => ({ rows: [{ job_id: 'J1', shipment_id: 'S1', customer_party_id: 'C', state: 'OPEN', currency: 'CNY', revenue: money('CNY', 0), cost: money('CNY', -profit), profit: money('CNY', profit), profit_version }], next_after: '' });
+    search = { entity: 'LE' };
+    answers = { '/job-profits': job(-500, 'v1') };
+    show(<ProfitPage />);
+    fireEvent.click(await screen.findByRole('button', { name: r.ask }));
+    fireEvent.change(screen.getByLabelText(zhCN.reason.label, { exact: false, selector: 'textarea, input' }), { target: { value: '运费录重了' } });
+    await meanwhile('FIN_REVIEW_STALE', { '/job-profits': job(-900, 'v2') });
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent.map((x) => x.profit_version)).toEqual(['v1', 'v2']);
+    cleanup(); client.clear(); sent = [];
+    answers = { '/job-profits': job(-500, 'v1') };
+    show(<ProfitPage />);
+    fireEvent.click(await screen.findByRole('button', { name: r.ask }));
+    fireEvent.change(screen.getByLabelText(zhCN.reason.label, { exact: false, selector: 'textarea, input' }), { target: { value: '运费录重了' } });
+    await meanwhile('FIN_REVIEW_STALE', { '/job-profits': job(100, 'v3') });
+    submit();
+    await waitFor(() => expect(screen.getAllByText(r.noLongerLoss).length).toBeGreaterThan(0));
+    expect(sent).toHaveLength(1);
+  });
+  it('a pool somebody else opened meanwhile is shown in place of the dialog to open one', async () => {
+    let open = false;
+    const stubbed = globalThis.fetch;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (url.includes('/consolidations/C/profit') && !open
+      ? Promise.resolve(new Response(JSON.stringify({ status: 404, code: 'NOT_FOUND' }), { status: 404, headers: { 'Content-Type': 'application/problem+json' } })) : stubbed(url, init)));
+    show(<ConsolProfitPanel consolidation="C" live />);
+    fireEvent.click(await screen.findByRole('button', { name: o.open }));
+    refused = 'FIN_POOL_OPENED';
+    submit();
+    const again = await screen.findByRole('button', { name: zhCN.command.reload });
+    open = true;
+    answers = { '/consolidations/C/profit': { pool_id: 'POOL-9', state: 'OPEN', pooled: money('CNY', 0) } };
+    fireEvent.click(again);
+    await screen.findByText('POOL-9');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  it('an invoice cancelled in its dispute is no longer in dispute; one paid in part says why it is not cancelled', async () => {
+    const disputed = { invoice_id: 'X', supplier_invoice_no: 'MU-1', creditor_party_id: 'C', state: 'DISPUTED', currency: 'CNY', total: money('CNY', 100), paid: money('CNY', 40), lines: [], matches: [], disputes: [{ dispute_no: 1, reason: '重复收费', by: 'x', at: '2026-12-20T00:00:00Z' }] };
+    answers = { '/creditor-invoices/X': disputed };
+    show(<CreditorInvoicePage />);
+    await screen.findByText(i.disputedFor('重复收费'));
+    expect(screen.getByText(i.stillOpen)).toBeTruthy();
+    expect(screen.getByText(i.paidFirst)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: i.actions.cancel })).toBeNull();
+    cleanup(); client.clear();
+    answers = { '/creditor-invoices/X': { ...disputed, paid: money('CNY', 0), state: 'CANCELLED', cancelled_by: 'y', cancelled_at: '2026-12-21T00:00:00Z', cancel_reason: '对方开错了' } };
+    show(<CreditorInvoicePage />);
+    await screen.findByText(i.endedByCancel);
+    for (const text of [i.disputedFor('重复收费'), i.stillOpen, i.paidFirst]) expect(screen.queryByText(text)).toBeNull();
+  });
+  it('a closed pool with nothing left is not told it may be closed', async () => {
+    answers = { '/pools/X': { ...pool, state: 'CLOSED' }, '/pools/X/pending': { items: [] } };
+    show(<PoolPage />);
+    await screen.findByText(o.nothingPendingClosed);
+    expect(screen.queryByText(o.nothingPending)).toBeNull();
   });
   const waiting = { invoice_id: 'X', supplier_invoice_no: 'MU-1', creditor_party_id: 'C', state: 'MATCHED', currency: 'CNY', total: money('CNY', 100), awaiting_approval: true, approval_required: true, matched_by: 'me', lines: [], matches: [] };
   it('who matched an invoice does not approve its variance, unless named for it', async () => {

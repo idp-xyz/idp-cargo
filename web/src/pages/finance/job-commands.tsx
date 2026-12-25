@@ -26,7 +26,7 @@ interface Props {
   revision: string | null;
   dialog: JobDialog;
   close: () => void;
-  reload: () => void;
+  reload: () => Promise<string | null>;
   done: (what: string, answer: Answer<unknown>) => void;
 }
 

@@ -99,13 +99,13 @@ function PoolsList({ search, entity, filters }: { search: PoolsSearch; entity: s
   );
 }
 
-/** Opens a consolidation's pool, from its workbench. */
-export function OpenPoolDialog({ consolidation, onClose }: { consolidation: string; onClose: () => void }) {
+/** Opens a consolidation's pool, from its workbench; one somebody else opened meanwhile shows there once read again. */
+export function OpenPoolDialog({ consolidation, onClose, onReload }: { consolidation: string; onClose: () => void; onReload: () => Promise<void> }) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const [pool, setPool] = useState(() => newId('POOL'));
   return (
-    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={o.open} description={o.openNote} path="/v1/fin/pools" subject={consolidation}
+    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={o.open} description={o.openNote} path="/v1/fin/pools" subject={consolidation} onReload={onReload}
       body={() => missing([[o.cols.id, pool]]) ?? { pool_id: pool.trim(), consolidation_id: consolidation }}
       onDone={(a: Answer<unknown>) => { refreshFinance(qc); onClose(); void navigate({ to: '/pools/$id', params: { id: (a.data as FinReceipt).subject_id || pool.trim() } }); }}>
       <TextField label={o.cols.id} hint={f.jobs.idHint} value={pool} onChange={setPool} required maxLength={64} />

@@ -102,6 +102,35 @@ describe('the command dialog', () => {
     expect(screen.queryByRole('button', { name: '重新读取' })).toBeNull();
   });
 
+  it('a refusal because something else changed keeps its reason and may be read again; a re-read that fails says so', async () => {
+    let read: () => Promise<string> = () => Promise.reject(new Error('offline'));
+    const Dialog = () => {
+      const [name, setName] = useState('');
+      return (
+        <CommandDialog open onOpenChange={() => {}} title="T" path="/v1/parties/P-1/english-name" revision={3} onReload={() => read()} body={() => ({ english_name: name, evidence_ref: 'E' })}>
+          <TextField label="英文名" value={name} onChange={setName} />
+        </CommandDialog>
+      );
+    };
+    answers = [() => json(422, { code: 'FIN_ACCRUAL_CLOSED', status: 422 })];
+    render(<Dialog />);
+    fill('ACME');
+    submit();
+    const again = await screen.findByRole('button', { name: '重新读取' });
+    expect(screen.getByRole('alert').textContent).toContain('这笔预提已经最终匹配或释放');
+    fireEvent.click(again);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('没有读到最新的内容'));
+    expect(screen.getByRole('alert').textContent).toContain('这笔预提已经最终匹配或释放'); // the reason stays
+    read = () => Promise.resolve('"8"');
+    fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
+    await waitFor(() => expect(screen.getByRole('status').textContent).toContain('已重新读取'));
+    expect((screen.getByLabelText('英文名') as HTMLInputElement).value).toBe('ACME');
+    answers = [() => json(200, { new_revision: 9 })];
+    submit();
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(new Headers(sent[1]!.init.headers).get('If-Match')).toBe('"8"'); // the revision read again
+  });
+
   it('keeps an unknown result across closing: opening the dialog again resends the same command', async () => {
     const gone = () => json(504, {});
     answers = [gone, gone, gone, gone];

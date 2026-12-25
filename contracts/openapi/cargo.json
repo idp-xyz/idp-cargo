@@ -8243,6 +8243,12 @@
           "legal_entity_id": {
             "type": "string"
           },
+          "line_houses": {
+            "items": {
+              "$ref": "#/components/schemas/fin.LineHouses"
+            },
+            "type": "array"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/fin.PoolCostLine"
@@ -11225,6 +11231,40 @@
           },
           "to_allocate_local": {
             "$ref": "#/components/schemas/kernel.Money"
+          }
+        },
+        "type": "object"
+      },
+      "fin.LineHouses": {
+        "additionalProperties": false,
+        "properties": {
+          "in_scope": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "left_out": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "line_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "moved": {
+            "items": {
+              "$ref": "#/components/schemas/fin.FormerShare"
+            },
+            "type": "array"
+          },
+          "taken_back": {
+            "items": {
+              "$ref": "#/components/schemas/fin.FormerShare"
+            },
+            "type": "array"
           }
         },
         "type": "object"

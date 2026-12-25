@@ -13,6 +13,8 @@ import { ProblemDetails } from './ProblemView';
 // - success: the receipt; the dialog says 已提交 and cannot send the same form again;
 // - refused: the reason in Chinese by its code, the form as the person filled it;
 // - 409: the record changed meanwhile, re-read it (the form stays);
+// - refused because something the form rests on changed while the record's own revision stayed (a house left, another
+//   invoice closed an accrual): the reason, and the same re-read (V2.191's review, M1);
 // - result unknown: the very same command is kept, to resend after looking (same key: never done twice), and kept for
 //   that command's address even when the dialog closes, so that opening it again resends the same command (十一之三 M1);
 // - the revision is the one the person saw when opening; only "重新读取" after a conflict moves it on (M3);
@@ -25,6 +27,10 @@ const c = zhCN.command;
 
 /** The codes of a stale revision: re-read and send again. COM's order policy names its own (V2.181's review, L4). */
 const changedMeanwhile = new Set(['VERSION_CONFLICT', 'COM_POLICY_CHANGED']);
+
+/** The refusals a re-read helps with although the record itself did not change: what the form rests on did (V2.191's
+ * review, M1). */
+const restsOnMore = new Set(['FIN_ACCRUAL_CLOSED', 'FIN_ATTRIBUTION_MISSING', 'FIN_ATTRIBUTION_RECONFIRM', 'FIN_COST_VERSION', 'FIN_MANUAL_SHARES', 'FIN_MATCH_EXCEEDS', 'FIN_POOL_OPENED', 'FIN_PREVIEW_STALE', 'FIN_REVIEW_STALE']);
 
 /** The 409s that ask for the same request again (a one-step operation's id is its key). */
 const resendCodes = new Set(['ONE_STEP_RUNNING', 'ONE_STEP_BUSY', 'ONE_STEP_OUTCOME_UNKNOWN']);
@@ -57,8 +63,9 @@ export interface CommandDialogProps {
   submitLabel?: string;
   /** after success: refresh what shows the result */
   onDone?: (answer: Answer<unknown>) => void;
-  /** after a 409: read the record again */
-  onReload?: () => void;
+  /** after a 409, or a refusal because something else changed: read what the form shows again. One that answers a promise
+   * is waited for: its value, when it has one, is the revision the next submit sends; one that fails says so. */
+  onReload?: () => void | Promise<string | null | void>;
 }
 
 /** The commands whose result is unknown, by the sign-in that sent them and their method and address: opening their
@@ -83,6 +90,8 @@ export function CommandDialog(props: CommandDialogProps) {
   // (wrapped: useState and its setter would call a function value)
   const [revision, setRevision] = useState<Revision>(() => props.revision);
   const [reloading, setReloading] = useState(false);
+  const [reading, setReading] = useState(false); // a re-read that answers a promise is under way
+  const sends = useRef(0);
   const [note, setNote] = useState<string | null>(null);
   useEffect(() => {
     if (invalid || state.kind === 'done' || state.kind === 'refused' || state.kind === 'conflict' || state.kind === 'unknown') answerRef.current?.scrollIntoView?.({ block: 'nearest' });
@@ -102,6 +111,8 @@ export function CommandDialog(props: CommandDialogProps) {
   const send = async (prepared: PreparedCommand, resent: boolean) => {
     setState({ kind: 'sending' });
     setNote(null);
+    sends.current++;
+    setReading(false);
     setReloading(false); // a re-read that failed or found nothing new may be asked again after this send (V2.188's review, M1)
     try {
       const answer = await sendCommand<unknown>(prepared);
@@ -139,6 +150,28 @@ export function CommandDialog(props: CommandDialogProps) {
       return setInvalid(String(err instanceof Error ? err.message : err));
     }
     void send(prepared, false);
+  };
+
+  const reload = async () => {
+    const answered = props.onReload?.();
+    if (answered) {
+      const at = sends.current;
+      setReading(true);
+      setNote(null);
+      const read = await answered.then((rev) => ({ rev }), () => null);
+      if (at !== sends.current) return; // sent again meanwhile: that answer counts
+      setReading(false);
+      if (!read) return setNote(c.reloadFailed);
+      if (read.rev !== undefined) setRevision(read.rev);
+      setState({ kind: 'editing' });
+      return setNote(c.reloaded);
+    }
+    // a function revision is read afresh at the next send; a command without one (a house command whose membership
+    // revision the body reads from the page) has nothing to wait for (V2.182's review, M5)
+    if (typeof props.revision === 'function' || props.revision === undefined) {
+      setState({ kind: 'editing' });
+      setNote(c.reloaded);
+    } else setReloading(true);
   };
 
   const close = (open: boolean) => {
@@ -199,16 +232,8 @@ export function CommandDialog(props: CommandDialogProps) {
           {state.kind === 'unknown' && (
             <Button variant="outline" className="text-[14px]" onClick={() => { unresolved.delete(key); setState({ kind: 'editing' }); }}>{c.discard}</Button>
           )}
-          {state.kind === 'conflict' && props.onReload && (
-            <Button variant="outline" className="text-[14px]" disabled={reloading} onClick={() => {
-              props.onReload?.();
-              // a function revision is read afresh at the next send; a command without one (a house command whose
-              // membership revision the body reads from the page) has nothing to wait for (V2.182's review, M5)
-              if (typeof props.revision === 'function' || props.revision === undefined) {
-                setState({ kind: 'editing' });
-                setNote(c.reloaded);
-              } else setReloading(true);
-            }}>{c.reload}</Button>
+          {(state.kind === 'conflict' || (state.kind === 'refused' && restsOnMore.has(state.problem.code))) && props.onReload && (
+            <Button variant="outline" className="text-[14px]" disabled={reloading || reading} onClick={() => void reload()}>{c.reload}</Button>
           )}
           <Button variant="outline" className="text-[14px]" disabled={state.kind === 'sending'} onClick={() => close(false)}>{done ? c.close : c.cancel}</Button>
           {!done && (

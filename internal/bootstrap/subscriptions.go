@@ -338,7 +338,9 @@ func subscribeHouseFacts(ful subscriptionFUL, air subscriptionAIR, sea subscript
 // followSeal refreshes a house of a sea movement once more when PHY sealed a container again and the refresh just sent
 // left its seal behind (V2.191; V2.190's recheck, N3): SEA takes no seal at a time before the container's own last change
 // (its VGM, its gate-in), so this one is dated then. Only for a seal left behind: dated so every time, the movement would
-// be ahead of a one-step operation still under way. A seal left for another reason (its form) stays a pending item.
+// be ahead of a one-step operation still under way. A seal left for another reason (its form) stays a pending item. Only
+// the containers the house is in count: another house's, changed later, would date this one's seal too late (V2.191's
+// review, L10).
 func followSeal(ctx context.Context, e eventing.Envelope, sea subscriptionSEA, was seaapi.OceanMovement, shipment, command string, now func() time.Time) error {
 	if !slices.ContainsFunc(was.Containers, func(c seaapi.ContainerVisit) bool { return c.ExecutionID != "" }) {
 		return nil
@@ -355,8 +357,15 @@ func followSeal(ctx context.Context, e eventing.Envelope, sea subscriptionSEA, w
 	if i < 0 {
 		return nil
 	}
+	h := slices.IndexFunc(movements[i].Houses, func(h seaapi.House) bool { return h.ShipmentID == shipment })
+	if h < 0 {
+		return nil
+	}
 	var changed time.Time
 	for _, c := range movements[i].Containers {
+		if !slices.ContainsFunc(movements[i].Houses[h].Containers, func(in seaapi.HouseContainer) bool { return in.LoadUnitNo == c.LoadUnitNo }) {
+			continue
+		}
 		if c.LastChangeAt.After(changed) && slices.ContainsFunc(items, func(i seaapi.PendingItem) bool {
 			return i.Kind == seaapi.PendingSealNotOnContainer && i.SubjectID == c.ContainerNumber
 		}) {

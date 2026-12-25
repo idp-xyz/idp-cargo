@@ -99,7 +99,7 @@ function Desk() {
         </Section>
       )}
       <Reviews show={search.reviews ?? ''} onShow={(v) => set({ reviews: v })} />
-      {asking && <AskDialog job={asking} onClose={() => setAsking(null)} onReload={() => void list.q.refetch()} />}
+      {asking && <AskDialog id={asking.job_id} job={list.rows.find((x) => x.job_id === asking.job_id)} onClose={() => setAsking(null)} onReload={() => list.q.refetch({ throwOnError: true }).then(() => undefined)} />}
     </ListLayout>
   );
 }
@@ -109,13 +109,16 @@ export function mayReview(x: ProfitRow): boolean {
   return x.state === 'OPEN' && (x.profit?.minor ?? 0) < 0;
 }
 
-function AskDialog({ job, onClose, onReload }: { job: ProfitRow; onClose: () => void; onReload: () => void }) {
+/** The job is the list's own row, so that the figures shown and the profit_version sent are the ones last read; one that
+ * is no longer in it, or no longer loses, needs no review. */
+function AskDialog({ id, job, onClose, onReload }: { id: string; job?: ProfitRow; onClose: () => void; onReload: () => Promise<void> }) {
   const qc = useQueryClient();
   const [reason, setReason] = useState('');
+  const losing = !!job && mayReview(job);
   return (
-    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={f.titled(r.ask, job.job_id)} description={r.askNote} path="/v1/fin/cost-review-requests" subject={job.job_id} onReload={onReload}
-      body={() => reasonProblem(reason) ?? { job_id: job.job_id, profit_version: job.profit_version, reason: reason.trim() }} onDone={() => { refreshFinance(qc); onClose(); }}>
-      <p>{r.profit} <MinorMoney m={job.profit} /></p>
+    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={f.titled(r.ask, id)} description={r.askNote} path="/v1/fin/cost-review-requests" subject={id} onReload={onReload}
+      body={() => (!losing ? r.noLongerLoss : (reasonProblem(reason) ?? { job_id: id, profit_version: job.profit_version, reason: reason.trim() }))} onDone={() => { refreshFinance(qc); onClose(); }}>
+      {losing ? <p>{r.profit} <MinorMoney m={job.profit} /></p> : <p role="status" className="text-amber-900">{r.noLongerLoss}</p>}
       <ReasonField value={reason} onChange={setReason} maxLength={500} />
     </CommandDialog>
   );
@@ -149,12 +152,12 @@ function Reviews({ show, onShow }: { show: string; onShow: (v: string) => void }
     <Section title={r.reviews} actions={<FilterSelect label={r.reviewState} value={show} onChange={onShow} any={r.openReviews} options={[{ value: 'RESOLVED', label: enums.name('fin.review.state', 'RESOLVED') }, { value: 'ALL', label: r.allReviews }]} />}>
       {list.q.isPending ? <LoadingState title={zhCN.states.loading} /> : list.q.isError ? <ProblemView error={list.q.error} onRetry={() => void list.q.refetch()} />
         : <DataTable caption={r.reviews} columns={columns} rows={list.rows} rowKey={(x) => x.request_id} more={list.more} />}
-      {answering && <AnswerDialog review={answering} onClose={() => setAnswering(null)} onReload={() => void list.q.refetch()} />}
+      {answering && <AnswerDialog review={answering} onClose={() => setAnswering(null)} onReload={() => list.q.refetch({ throwOnError: true }).then(() => undefined)} />}
     </Section>
   );
 }
 
-function AnswerDialog({ review, onClose, onReload }: { review: Review; onClose: () => void; onReload: () => void }) {
+function AnswerDialog({ review, onClose, onReload }: { review: Review; onClose: () => void; onReload: () => Promise<void> }) {
   const qc = useQueryClient();
   const enums = useEnums();
   const [outcome, setOutcome] = useState('');

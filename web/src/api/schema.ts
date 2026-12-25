@@ -11215,6 +11215,7 @@ export interface components {
             functional_currency?: string;
             in_work?: boolean;
             legal_entity_id?: string;
+            line_houses?: components["schemas"]["fin.LineHouses"][];
             lines?: components["schemas"]["fin.PoolCostLine"][];
             mode?: string;
             /** Format: date-time */
@@ -12198,6 +12199,14 @@ export interface components {
             losses?: components["schemas"]["fin.HouseLoss"][];
             to_allocate?: components["schemas"]["kernel.Money"];
             to_allocate_local?: components["schemas"]["kernel.Money"];
+        };
+        "fin.LineHouses": {
+            in_scope?: string[];
+            left_out?: string[];
+            /** Format: int64 */
+            line_no?: number;
+            moved?: components["schemas"]["fin.FormerShare"][];
+            taken_back?: components["schemas"]["fin.FormerShare"][];
         };
         "fin.ManualShare": {
             /** Format: int64 */

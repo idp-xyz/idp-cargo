@@ -8,7 +8,7 @@ import { Ground, axe, booked, cny, consolidation, departs, dialog, field, forwar
 // person and submitted by another; the airline's invoice recorded and matched with a variance, approved by another person,
 // the freight divided again; an invoice disputed, its exception case without a cancel button closed by itself; an invoice
 // recorded by mistake cancelled; the pool closed and reopened; who bears HP5's part; the losing job reviewed by another
-// person; the operator who sees no cost; axe on every page.
+// person; what changes while a dialog is open, by FIN's own refusals; the operator who sees no cost; axe on every page.
 
 const tenant = process.env.TENANT_PAYABLES ?? '';
 test.skip(!tenant, 'TENANT_PAYABLES names a tenant of its own, made here, that the worker serves');
@@ -367,6 +367,88 @@ test('the losing job reviewed: asked for by one person, answered by another', as
   await expect(row(f2, '成本复核', 'JOB-HP3')).toContainText('没有算错');
   await axe(f2, 'profit');
   console.log('walk: JOB-HP3, 530.00 in the red, reviewed: asked for by fin-1, who may not answer it, answered by fin-2');
+});
+
+test('what changes while a dialog is open: FIN’s refusal, read again in place, the form kept', async ({ browser, request }) => {
+  test.setTimeout(120_000);
+  const again = async (page: Page, why: string) => {
+    await expect(dialog(page).getByRole('alert')).toContainText(why);
+    await dialog(page).getByRole('button', { name: '重新读取', exact: true }).click();
+    await expect(dialog(page)).toContainText('已重新读取最新的内容');
+  };
+  const f1 = await as(browser, 'fin-1', 'finance');
+  const f2 = await as(browser, 'fin-2', 'finance');
+  // by hand: the PMC's line lists the houses on the PMC, not the loose HP3
+  await f1.goto('/pools/P-1');
+  await button(f1, '预览分摊').click();
+  await dialog(f1).getByRole('checkbox', { name: /第 1 行/ }).uncheck();
+  await field(f1, '分摊方法').selectOption('MANUAL');
+  const hand = dialog(f1).getByRole('group', { name: '手工金额' });
+  await expect(hand.getByRole('textbox')).toHaveCount(2);
+  await hand.getByLabel('HP1').fill('500');
+  await hand.getByLabel('HP2').fill('200');
+  await field(f1, '原因').fill('两位客户谈好的打板费');
+  await axe(f1, 'a line divided by hand');
+  await submit(f1, '预览分摊');
+  await said(f1, '已算出第 3 次预览');
+  // C-P2's last house leaves while one person is about to submit a preview and another is making the next
+  await f1.goto('/pools/P-2');
+  await button(f1, '预览分摊').click();
+  await submit(f1, '预览分摊');
+  await said(f1, '已算出第 3 次预览');
+  await f2.goto('/pools/P-2?tab=shares&preview=3');
+  await button(f2, '提交分摊').click();
+  await button(f1, '预览分摊').click();
+  await expect(dialog(f1).getByRole('group', { name: 'HP5，第 1 行' })).toContainText('现在的归属');
+  const g = new Ground(request, tenant, 'meanwhile');
+  const member = ((await g.get('/v1/consolidations/C-P2')).body.members as Record<string, any>[]).find((m) => m.shipment_id === 'HP4')!;
+  await g.post('ops', '/v1/consolidations/C-P2/houses/HP4/detach', '/v1/consolidations/C-P2', { expected_membership_revision: member.membership_revision, reason: 'CUSTOMER_REQUEST', occurred_at: hours(22) });
+  await submit(f2, '提交分摊');
+  await again(f2, '预览之后数据变了');
+  await expect(dialog(f2)).toContainText('预览以后数据变了，不能提交：重新预览。');
+  await axe(f2, 'a preview gone stale');
+  await submit(f2, '取消');
+  await expect(f2.getByText('预览以后数据变了，不能提交：重新预览。')).toBeVisible();
+  await expect(button(f2, '提交分摊')).toHaveCount(0);
+  await submit(f1, '预览分摊');
+  await again(f1, '还没写明由谁承担');
+  await expect(dialog(f1).getByRole('group', { name: 'HP4，第 1 行' })).toContainText('2,000.00 CNY');
+  await field(f1, '损失').fill('2000');
+  await field(f1, '例外成本').fill('0');
+  await submit(f1, '预览分摊');
+  await expect(dialog(f1).getByRole('alert')).toContainText('凭证'); // every statement has one, by FIN's default
+  await field(f1, '凭证').fill('EML-2026-021');
+  await axe(f1, 'a house that left while its preview was made');
+  await submit(f1, '预览分摊');
+  await said(f1, '已算出第 4 次预览');
+  // two invoices for one accrual: the second to come finds it closed
+  for (const [page, number] of [[f1, 'MU-2026-004'], [f2, 'MU-2026-005']] as const) {
+    await recorded(page, number, 'AIR_FREIGHT', '4000');
+    await submit(page);
+    await expect(page.getByRole('heading', { name: number })).toBeVisible();
+    await button(page, '匹配').click();
+    await accrual(page, 'P-2 第 1 行').check();
+  }
+  await submit(f2);
+  await said(f2, '已匹配。');
+  await submit(f1);
+  await again(f1, '这笔预提已经最终匹配或释放');
+  await expect(accrual(f1, 'P-2 第 1 行')).toHaveCount(0);
+  await submit(f1, '取消');
+  // the one matched is cancelled in its dispute: cancelled, and no longer in dispute
+  await button(f2, '提出争议').click();
+  await field(f2, '原因').fill('这张和上一张重复');
+  await submit(f2);
+  await said(f2, '已提出争议。');
+  await button(f2, '作废').click();
+  await field(f2, '为什么作废').selectOption('DATA_CORRECTION');
+  await field(f2, '原因').fill('重复登记了');
+  await submit(f2);
+  await said(f2, '发票已作废');
+  await expect(row(f2, '争议', '这张和上一张重复')).toContainText('发票作废，争议随之结束');
+  await expect(f2.getByText('争议中：', { exact: false })).toHaveCount(0);
+  await axe(f2, 'an invoice cancelled in its dispute');
+  console.log('walk: read again in place after FIN_PREVIEW_STALE, FIN_ATTRIBUTION_MISSING (HP4 left, 2,000.00 its own loss) and FIN_ACCRUAL_CLOSED; the PMC’s 700.00 by hand over HP1 and HP2 alone; a matched invoice cancelled in its dispute');
 });
 
 test('the operator sees no cost and no profit: not in the menu, on no page, in no request', async ({ browser }) => {
