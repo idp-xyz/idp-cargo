@@ -55,7 +55,7 @@ test('the ground: HC1 flown, its HAWB issued; HC3’s HAWB approved; a broker, a
     await g.post('ops', `/v1/load-executions/X-C${n}/carrier-evidence`, `/v1/load-executions/X-C${n}`, { fact: 'DEPARTED', pieces, transport: flightOf(flight, departs), evidence: proof('MU-CARGO', `FSU-DEPARTED-${n}`, 20), occurred_at: hours(20) });
     for (const [id] of cartons) {
       await g.post('ops', `/v1/shipments/${id}/load-evidence`, `/v1/shipments/${id}`, { occurred_at: hours(21) });
-      await g.post('ops', `/v1/air-movements/AM-C${n}/house-waybills/${id}/refresh`, `/v1/air-movements/AM-C${n}`, { occurred_at: hours(21) });
+      await g.post('ops', `/v1/air-movements/AM-C${n}/house-waybills/${id}/refresh`, `/v1/air-movements/AM-C${n}`, { occurred_at: hours(21) }, 'AIR_NOTHING_TO_REFRESH');
     }
   }
   for (const am of ['AM-C1', 'AM-C2']) await g.post('ops', `/v1/air-movements/${am}/finalize-doc-facts`, `/v1/air-movements/${am}`, { occurred_at: hours(22) });

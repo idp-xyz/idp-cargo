@@ -43,12 +43,14 @@ export class Ground {
     expect(r.status(), `GET ${path}`).toBe(200);
     return { body: await r.json(), etag: r.headers()['etag'] ?? '' };
   }
-  /** rev: the revision sent, or a path whose ETag is read now (read again when the worker wrote meanwhile). */
-  async post(as: string, path: string, rev: string, body: Body): Promise<Record<string, any>> {
+  /** rev: the revision sent, or a path whose ETag is read now (read again when the worker wrote meanwhile). already: the
+   * refusal that says the worker did the same first (V2.195: the evidence's worker refreshed a house's facts between two). */
+  async post(as: string, path: string, rev: string, body: Body, already = ''): Promise<Record<string, any>> {
     for (let i = 0; ; i++) {
       const match = rev.startsWith('/') ? (await this.get(rev, as)).etag : rev;
       const r = await this.http.post(path, { data: body, headers: { Authorization: `Bearer ${await this.token(as)}`, 'Idempotency-Key': `${this.keys}-${++this.n}`, ...(match ? { 'If-Match': match } : {}) } });
       if (r.status() === 409 && rev.startsWith('/') && i < 3) continue;
+      if (already && r.status() === 422 && (await r.text()).includes(already)) return {};
       expect([200, 201], `POST ${path}: ${r.status()} ${r.ok() ? '' : await r.text()}`).toContain(r.status());
       return (await r.json()) as Record<string, any>;
     }
@@ -156,7 +158,7 @@ export async function flown(g: Ground, x: Flown) {
   await g.post('ops', `${load}/carrier-evidence`, load, { fact: 'DEPARTED', pieces: x.packs, transport: flightOf(x.flight, departs), evidence: proof('MU-CARGO', 'FSU-DEPARTED', 20), occurred_at: hours(20) });
   await g.post('ops', `/v1/shipments/${x.house}/load-evidence`, `/v1/shipments/${x.house}`, { occurred_at: hours(21) });
   const am = `/v1/air-movements/${x.movement}`;
-  await g.post('ops', `${am}/house-waybills/${x.house}/refresh`, am, { occurred_at: hours(21) });
+  await g.post('ops', `${am}/house-waybills/${x.house}/refresh`, am, { occurred_at: hours(21) }, 'AIR_NOTHING_TO_REFRESH');
   await g.post('ops', `${am}/finalize-doc-facts`, am, { occurred_at: hours(22) });
   await g.post('docs', '/v1/issuance-authorities', '', { authority_id: 'AUTH-HAWB', legal_entity_id: 'LE', kind: 'HAWB', issue_place: 'CNPVG', qualification: 'HAWB authority', validity: { from: hours(0), until: null }, evidence_ref: 'contracts/AUTH-HAWB', occurred_at: hours(22) });
 }
