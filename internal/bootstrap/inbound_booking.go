@@ -232,7 +232,8 @@ func dcsaBookingItem(raw json.RawMessage) inboundItem {
 	case "RECEIVED", "REJECTED", "DECLINED", "CONFIRMED", "PENDING_AMENDMENT", "CANCELLED":
 	case "PENDING_UPDATE":
 		return inboundItem{Summary: it.Summary, Invalid: r.asksForUpdate("")}
-	case "UPDATE_RECEIVED", "COMPLETED":
+	case "UPDATE_RECEIVED": // what it means for a cancellation asked for is seen with the booking
+	case "COMPLETED":
 		return inboundItem{Summary: it.Summary, Recorded: "the carrier's " + r.Status + " changes nothing in BOOK: recorded only"}
 	default:
 		return inboundItem{Summary: it.Summary, Invalid: fmt.Sprintf("the booking status %q is not DCSA Booking 2.0's", r.Status)}
@@ -419,47 +420,59 @@ func (r *bookingReply) otherThanAsked(asked []bookapi.ResolvedLeg) []string {
 // differsFrom says how a confirmation differs from the capacity in force; "" when it is the same: one line, the same
 // booking number, equipment, and legs (their number, vessel, voyage, departure, arrival, and cut-offs: each kind's
 // instant, the same kinds; the recheck's N1), and the ports, by what the carrier's codes are in the location data, as BOOK
-// keeps them (V2.200's review, M5). A departure or arrival stated as a date is compared by its day (V2.200).
-func (in *Inbound) differsFrom(ctx context.Context, r *bookingReply, b bookapi.CarrierBooking) string {
+// keeps them (V2.200's review, M5); notRead says that this data did not answer. A departure or arrival stated as a date is compared by its day (V2.200).
+func (in *Inbound) differsFrom(ctx context.Context, r *bookingReply, b bookapi.CarrierBooking) (differs, notRead string) {
+	samePort := ""
 	lines := b.Capacity.Lines
 	switch {
 	case len(lines) != 1:
-		return fmt.Sprintf("the capacity in force has %d lines", len(lines))
+		return fmt.Sprintf("the capacity in force has %d lines", len(lines)), notRead
 	case !strings.EqualFold(r.BookingNumber, lines[0].CarrierReference) && !slices.ContainsFunc(b.References, func(ref bookapi.StatedReference) bool {
 		return ref.Type == bookapi.ReferenceBookingNumber && strings.EqualFold(ref.Value, r.BookingNumber)
 	}):
-		return "another booking number"
+		return "another booking number", notRead
 	case !r.EquipmentGiven || !sameEquipment(r.Equipment, lines[0].Capacity.Equipment):
-		return "other equipment"
+		return "other equipment", notRead
 	case len(r.Unusable) > 0:
-		return strings.Join(r.Unusable, "; ")
+		return strings.Join(r.Unusable, "; "), notRead
 	case len(r.Legs) != len(lines[0].Legs):
-		return fmt.Sprintf("%d legs against %d", len(r.Legs), len(lines[0].Legs))
+		return fmt.Sprintf("%d legs against %d", len(r.Legs), len(lines[0].Legs)), notRead
 	}
 	for i, l := range r.Legs {
 		h := lines[0].Legs[i]
 		for _, port := range []struct{ stated, held string }{{l.Loading.Code, h.Loading.Code.Code}, {l.Discharge.Code, h.Discharge.Code.Code}} {
-			if in.Ports == nil || port.stated == port.held {
+			if in.Ports == nil || port.stated == port.held || port.stated == "" { // 2.0.4 lets a carrier give a facility or an address in place of the code
 				continue
 			}
-			if code, _, why := in.port(ctx, port.stated); why != "" {
-				return fmt.Sprintf("leg %d: %s", i+1, why)
-			} else if code != port.held {
-				return fmt.Sprintf("leg %d: %s-%s, in force %s-%s", i+1, l.Loading.Code, l.Discharge.Code, h.Loading.Code.Code, h.Discharge.Code.Code)
+			got, err := in.port(ctx, port.stated)
+			switch {
+			case err != nil && unread(err):
+				notRead = cmp.Or(notRead, fmt.Sprintf("the port %s is not looked up, the location data does not answer (%v)", port.stated, err))
+				continue
+			case err != nil:
+				return fmt.Sprintf("leg %d: the port %s: %v", i+1, port.stated, err), notRead
+			case got.Code == port.held:
+				continue
 			}
+			differs := fmt.Sprintf("leg %d: %s-%s, in force %s-%s", i+1, l.Loading.Code, l.Discharge.Code, h.Loading.Code.Code, h.Discharge.Code.Code)
+			if len(port.held) < 2 || !strings.HasPrefix(port.stated, port.held[:2]) {
+				return differs, notRead
+			}
+			// said when nothing else differs (the recheck's N3)
+			samePort = cmp.Or(samePort, differs+", which may be the same port under another code: if it is, dismiss the message")
 		}
 		if !strings.EqualFold(l.Vessel, h.Vessel) || !strings.EqualFold(l.Voyage, h.Voyage) || r.Stated[i].Departs.differs(h.ETD, portZone(h)) {
 			return fmt.Sprintf("leg %d: %s-%s %s %s ETD %s, in force %s-%s %s %s ETD %s", i+1, l.Loading.Code, l.Discharge.Code, l.Vessel, l.Voyage,
-				r.Stated[i].Departs, h.Loading.Code.Code, h.Discharge.Code.Code, h.Vessel, h.Voyage, h.ETD.Format(time.RFC3339))
+				r.Stated[i].Departs, h.Loading.Code.Code, h.Discharge.Code.Code, h.Vessel, h.Voyage, h.ETD.Format(time.RFC3339)), notRead
 		}
 		if r.Stated[i].Arrives.differs(h.ETA, zoneAt(h.Discharge.Code.Code)) {
-			return fmt.Sprintf("leg %d: ETA %s, in force %s", i+1, r.Stated[i].Arrives, timeOrNone(h.ETA))
+			return fmt.Sprintf("leg %d: ETA %s, in force %s", i+1, r.Stated[i].Arrives, timeOrNone(h.ETA)), notRead
 		}
 		if d := cutOffsDiffer(l.CutOffs, h.CutOffs); d != "" {
-			return fmt.Sprintf("leg %d: %s", i+1, d)
+			return fmt.Sprintf("leg %d: %s", i+1, d), notRead
 		}
 	}
-	return ""
+	return samePort, notRead
 }
 
 // zoneAt is a port's time zone, where Cargo knows it: a Chinese one's.
@@ -611,13 +624,28 @@ func (r *bookingReply) answers(b bookapi.CarrierBooking, differs string) (outcom
 	case r.Cancellation == "CANCELLATION_DECLINED" && cancelling:
 		return InboundToDo, cutWithin(fmt.Sprintf("the carrier declines the cancellation asked for on booking %s", b.BookingID), words,
 			"; BOOK has no step for it: the booking keeps waiting for its cancellation, with its capacity, until the carrier confirms one"+asks, 990)
-	case b.Capacity.Version > 0 && (r.Amendment == "AMENDMENT_RECEIVED" || r.Cancellation == "CANCELLATION_RECEIVED") && (!r.Content || asks != "" && differs == ""):
+	case (b.Capacity.Version > 0 || cancelling) && (r.Amendment == "AMENDMENT_RECEIVED" || r.Cancellation == "CANCELLATION_RECEIVED") &&
+		(!r.Content || differs == "" && (asks != "" || b.Capacity.Version == 0)):
 		return InboundRecorded, fmt.Sprintf("the carrier has received what was asked for on booking %s and has not answered yet: recorded only", b.BookingID)
 	case r.Status == "PENDING_AMENDMENT":
 		if differs != "" {
 			differs = "; what it confirms differs from " + held + " (" + differs + ")"
 		}
 		return InboundToDo, r.asksForUpdate(differs)
+	case cancelling && (differs != "" || b.Capacity.Version == 0 || !r.Content): // BOOK takes neither a confirmation nor a change from there (the recheck's N2)
+		if r.Content && b.Capacity.Version == 0 {
+			words += ": " + r.confirmed()
+		}
+		return InboundToDo, cutWithin(fmt.Sprintf("booking %s waits for its cancellation, and the carrier confirms it", b.BookingID), words,
+			"; BOOK records nothing of it until the cancellation is settled: settle it with the carrier, then dismiss the message", 990)
+	case (changing || cancelling) && r.Content && differs == "" && r.Amendment == "" && r.Cancellation == "" && r.CarrierTime.After(b.AwaitingCarrierSince) && !b.AwaitingCarrierSince.IsZero():
+		// UC5: a carrier that confirms again drops the amendment and the cancellation asked for (the recheck's N4)
+		asked := "change"
+		if cancelling {
+			asked = "cancellation"
+		}
+		return InboundToDo, cutWithin(fmt.Sprintf("the carrier confirms booking %s again as it was, after the %s was asked for, and does not mention it", b.BookingID, asked), words,
+			": it may have dropped the request; compare what the carrier shows", 990)
 	case r.Content:
 		return "", ""
 	case b.Capacity.Version == 0: // M1: what cannot be compared is not said to differ
@@ -660,6 +688,8 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 	switch {
 	case err != nil:
 		return InboundToDo, "", fmt.Sprintf("BOOK refused it: %v", err)
+	case r.Status == "UPDATE_RECEIVED" && (why != "" || b.Status != bookapi.StatusCancellationRequested):
+		return InboundRecorded, "", "the carrier's UPDATE_RECEIVED changes nothing in BOOK: recorded only"
 	case why != "" && r.Status == "PENDING_AMENDMENT": // what the carrier asks for is to be seen all the same
 		return InboundToDo, "", cut(r.asksForUpdate("")+"; "+why, 990)
 	case why != "":
@@ -672,14 +702,21 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 	target = "BOOK booking " + b.BookingID
 	answer := bookapi.Answer{Channel: bookapi.ChannelCarrierPortal, Evidence: evidence, CarrierTime: r.CarrierTime}
 	reason = cmp.Or(r.Reason, "the carrier gave no reason (DCSA "+r.Status+")")
-	if r.Status == "RECEIVED" && r.Cancellation != "CANCELLATION_RECEIVED" && b.Status == bookapi.StatusCancellationRequested {
-		// 2.0.4 has a carrier that does not cancel an unconfirmed booking state it RECEIVED again (V2.200's review, L4)
-		sent := ""
-		if since := b.AwaitingCarrierSince; !since.IsZero() && !r.CarrierTime.IsZero() && r.CarrierTime.Before(since) {
-			sent = fmt.Sprintf("; the notification is of %s, before the cancellation was asked for (%s)", r.CarrierTime.Format(time.RFC3339), since.Format(time.RFC3339))
+	if (r.Status == "RECEIVED" || r.Status == "UPDATE_RECEIVED") && b.Status == bookapi.StatusCancellationRequested {
+		if r.Cancellation == "CANCELLATION_RECEIVED" {
+			return InboundRecorded, "", fmt.Sprintf("the carrier has received what was asked for on booking %s and has not answered yet: recorded only", b.BookingID)
 		}
-		return InboundToDo, "", cutWithin(fmt.Sprintf("booking %s waits for its cancellation, and the carrier states it RECEIVED", b.BookingID), sent,
-			": the carrier may have declined the cancellation; compare what the carrier shows", 990)
+		// 2.0.4 has a carrier that does not cancel an unconfirmed booking state it as it was, with the reason (V2.200's review, L4;
+		// the recheck's N1)
+		sent := ""
+		if r.Reason != "" {
+			sent = " (" + r.Reason + ")"
+		}
+		if since := b.AwaitingCarrierSince; !since.IsZero() && !r.CarrierTime.IsZero() && r.CarrierTime.Before(since) {
+			sent += fmt.Sprintf("; the notification is of %s, before the cancellation was asked for (%s)", r.CarrierTime.Format(time.RFC3339), since.Format(time.RFC3339))
+		}
+		return InboundToDo, "", cutWithin(fmt.Sprintf("booking %s waits for its cancellation, and the carrier states it %s", b.BookingID, r.Status), sent,
+			"; the carrier may have declined the cancellation: compare what the carrier shows", 990)
 	}
 	already := map[string]string{"RECEIVED": bookapi.StatusAcknowledged, "REJECTED": bookapi.StatusRejected, "DECLINED": bookapi.StatusDeclinedByCarrier}[r.Status]
 	if b.Status == already || r.Status == "RECEIVED" && b.Status != bookapi.StatusRequested && b.Status != bookapi.StatusDraft {
@@ -712,9 +749,6 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 		_, err = in.BOOK.RecordCarrierDecline(ctx, bookapi.RecordCarrierDecline{CommandID: command, TenantID: tenant, ActorID: actor,
 			BookingID: b.BookingID, ExpectedRevision: b.Revision, Answer: answer, OccurredAt: now})
 	case "CONFIRMED", "PENDING_AMENDMENT":
-		if r.Status == "PENDING_AMENDMENT" && b.Capacity.Version == 0 {
-			return InboundToDo, "", r.asksForUpdate("")
-		}
 		switch b.Status {
 		case bookapi.StatusRejected, bookapi.StatusDeclinedByCarrier, bookapi.StatusCancelled: // the recheck's N2
 			if r.Status == "PENDING_AMENDMENT" {
@@ -723,12 +757,15 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 			return InboundToDo, "", cut(fmt.Sprintf("booking %s is %s, and the carrier confirms it: %s; a booking the carrier takes back is booked "+
 				"again (a new booking), or the message dismissed", b.BookingID, b.Status, r.confirmed()), 990)
 		}
-		differs := ""
+		differs, notRead := "", ""
 		if r.Content && b.Capacity.Version > 0 {
-			differs = in.differsFrom(ctx, r, b)
+			differs, notRead = in.differsFrom(ctx, r, b)
 		}
 		if outcome, reason := r.answers(b, differs); outcome != "" {
 			return outcome, "", reason
+		}
+		if notRead != "" && differs == "" {
+			return InboundToDo, "", cut(notRead+": replay the message once it does", 990)
 		}
 		if b.Capacity.Version > 0 {
 			// the booking holds capacity: the same confirmation again is recorded only; another is the carrier's change, for a

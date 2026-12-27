@@ -200,6 +200,15 @@ describe('the carriers’ messages (13)', () => {
       .toBe('承运人不同意订舱 BK-3 要求的变更：在这个订舱上登记“变更被拒”。这条通知比申请发出的时间早，可能答的是更早的一次，先核对时间。它确认的内容和现在的舱位也不一样，对照原文一并处理。承运人还要求改订舱申请，按承运人的渠道改好再发');
     expect(reasonText("the carrier asks for an update of the booking request: the HS code; send it through the carrier's channel; BOOK has no booking of carrier P-1 under booking number \"L\"")).toBe('承运人要求改订舱申请：the HS code。按承运人的渠道改好再发。订舱里找不到这一票');
     expect(reasonText("an event at CNSGH, another port in the country of the movement's port of loading CNSHG: if it is the same port, record it by hand on the movement; then dismiss the message")).toContain('事件写的港口 CNSGH 和这个作业的起运港 CNSHG 在同一个国家，代码不同');
+    // the recheck's N5: what the carrier says may hold parentheses and semicolons, or be cut short
+    expect(reasonText(`the carrier declines the change asked for on booking BK-3 (A no 45G1 (HC); B HS code missing)${hand}`)).toBe('承运人不同意订舱 BK-3 要求的变更（A no 45G1 (HC); B HS code missing）：在这个订舱上登记“变更被拒”');
+    expect(reasonText(`the carrier declines the change asked for on booking BK-3 (A no 45G1 (HC); B HS code mis${hand}`)).toContain('（A no 45G1 (HC); B HS code mis）：在这个订舱上登记“变更被拒”');
+    expect(reasonText("the carrier asks for an update of the booking request: X; send it through the carrier's channel; booking BK-9 is carrier line-2's, not this connection's carrier line-1")).toContain('这票订舱是别的承运人的');
+    expect(reasonText(`cut-off LCO, which BOOK has no kind for; leg CNSHA-DEHAM's "30 Dec" is neither a date nor a date and time with its offset; ${dates}`)).toBe('承运人确认了订舱 BK-1，有的时间或截止种类系统认不了：对照原文，在这个订舱上手工登记确认');
+    expect(reasonText("booking BK-3 waits for its cancellation, and the carrier states it RECEIVED (gated in already); the carrier may have declined the cancellation: compare what the carrier shows")).toBe('订舱 BK-3 要求取消中，承运人又说“已收到”（gated in already），可能是不同意取消：看承运人那边现在是什么状态');
+    expect(reasonText(`booking BK-3 holds capacity version 1, and the carrier's confirmation differs (leg 1: CNSGH-DEHAM, in force CNSHG-DEHAM, which may be the same port under another code: if it is, dismiss the message): the carrier confirms booking number X; record it by hand as the carrier's change (POST /v1/bookings/BK-3/carrier-change)`)).toContain('是的话关闭这条消息');
+    expect(reasonText("the port CNSHA is not looked up, the location data does not answer (reference: no such location in the current edition: no current edition of the location reference data): replay the message once it does")).toContain('过一会儿重放');
+    expect(reasonText("an event at CNTSN, which is no port in the location data, and the movement's port of loading is CNTXG: if it is the same port, record it by hand on the container; then dismiss the message")).toContain('在这个箱上手工登记');
     expect(reasonText('a movement by BARGE, not by the ocean vessel: recorded only')).toBe('驳船运的一段，不是海船：只留底');
     // what a person is told to do is what the converter found, not only some sentence (V2.195's review, M1, L2)
     const confirms = 'the carrier confirms booking number LINU-3, equipment 2x22G1, legs CNSHA-DEHAM EVER GLORY 0123W ETD 2027-01-06T10:00:00Z';

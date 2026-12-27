@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -125,14 +126,20 @@ func TestTheInboundConversionKeepsToTheCarrier(t *testing.T) {
 }
 
 // fakePorts stands for the location data: CNSHA is the airport, and the port of Shanghai for a line; CNSGH is a port of its
-// own; CNSUZ and CNTSN have no port.
-type fakePorts struct{}
+// own; CNSUZ has no port but a road terminal, CNTSN is an airport alone. err stands for data that does not answer.
+type fakePorts struct{ err error }
 
-func (fakePorts) ResolveLocation(_ context.Context, q refapi.ResolveLocation) (refapi.Location, error) {
+func (f fakePorts) ResolveLocation(_ context.Context, q refapi.ResolveLocation) (refapi.Location, error) {
+	if f.err != nil {
+		return refapi.Location{}, f.err
+	}
+	if functions := map[string]string{"CNSUZ": "--3-----", "CNTSN": "---4----"}[q.Code]; functions != "" && q.Mode == refapi.ModeRoad {
+		return refapi.Location{UNLocode: q.Code, Functions: functions}, nil
+	}
 	switch q.Code {
 	case "CNSHA", "CNSHG":
 		return refapi.Location{UNLocode: "CNSHG"}, nil
-	case "SGSIN", "DEHAM", "DEBRV", "CNSGH", "CNNBG":
+	case "SGSIN", "DEHAM", "DEBRV", "NLRTM", "CNSGH", "CNNBG":
 		return refapi.Location{UNLocode: q.Code}, nil
 	case "CNSUZ", "CNTSN":
 		return refapi.Location{}, refapi.ErrNotForMode
@@ -165,7 +172,8 @@ func TestTheTrackAndTraceEventsAsTheStandardHasThem(t *testing.T) {
 	for _, c := range []struct{ name, event, outcome, has, command string }{
 		{"the carriers' code of Shanghai", box("GTIN", "CNSHA", vessel), InboundApplied, "CV-1", "SEA event GATE_IN_TERMINAL CV-1 CNSHG"},
 		{"an inland gate", box("GTIN", "CNSUZ", vessel), InboundRecorded, "at CNSUZ, not at the movement's port of loading CNSHG", ""},
-		{"a gate at another port of the country", box("GTIN", "CNSGH", vessel), InboundToDo, "at CNSGH, another port in the country of the movement's port of loading CNSHG: if it is the same port", ""},
+		{"a gate at another port of the country", box("GTIN", "CNSGH", vessel), InboundToDo, "at CNSGH, another port in the country of the movement's port of loading CNSHG: if it is the same port, record it by hand on the container; then dismiss the message", ""},
+		{"a gate at an airport's code", box("GTIN", "CNTSN", vessel), InboundToDo, "at CNTSN, which is no port in the location data", ""},
 		{"a gate where the voyage calls", box("GTIN", "CNNBG", vessel), InboundRecorded, "at CNNBG, not at the movement's port of loading CNSHG", ""},
 		{"loaded at Shanghai by another code", box("LOAD", "CNSGH", vessel), InboundToDo, "at CNSGH, another port in the country of the movement's port of loading CNSHG", ""},
 		{"loaded at a code that serves no port", box("LOAD", "CNTSN", vessel), InboundToDo, "at CNTSN, which is no port in the location data, and the movement's port of loading is CNSHG", ""},
@@ -194,6 +202,15 @@ func TestTheTrackAndTraceEventsAsTheStandardHasThem(t *testing.T) {
 		got := in.convert(context.Background(), "T1", line1, "M-1", strings.Repeat("a", 64), "S-1", time.Now(), 1, items, nil)[0]
 		if got.Outcome != c.outcome || !strings.Contains(got.Target+got.Reason, c.has) || strings.Join(f.commands, "|") != c.command {
 			t.Errorf("%s: %+v, ran %v; want %s %q %q", c.name, got, f.commands, c.outcome, c.has, c.command)
+		}
+	}
+	// location data that does not answer is not a port nobody knows: the message is replayed (the recheck's N3)
+	for _, err := range []error{fmt.Errorf("%w: no current edition of the location reference data", refapi.ErrUnknownLocation), errors.New("connection refused")} {
+		in.Ports = fakePorts{err: err}
+		items, _ := parseInbound(FormatDCSA, []byte(box("LOAD", "CNSHA", vessel)))
+		if got := in.convert(context.Background(), "T1", line1, "M-2", strings.Repeat("a", 64), "S-2", time.Now(), 1, items, nil)[0]; got.Outcome != InboundToDo ||
+			!strings.HasPrefix(got.Reason, "the port CNSHA is not looked up, the location data does not answer (") || !strings.HasSuffix(got.Reason, "replay the message once it does") {
+			t.Errorf("the location data down: %+v", got)
 		}
 	}
 }

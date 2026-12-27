@@ -25,6 +25,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/foundation/evidence"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 
+	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 )
@@ -235,6 +236,29 @@ func TestTheCarriersDCSAEventsWithEveryContext(t *testing.T) {
 		at(23), call)); err != nil || outcomes(rc) != "TO_DO:TO_DO" || !strings.Contains(rc.Events[0].Reason, "not this connection's carrier line-2") ||
 		len(d.movement().CarrierFacts) != factCount {
 		t.Fatalf("another line's message: %+v %v", rc, err)
+	}
+
+	// V2.200's review, L6: a departure of two bills typed as the enumeration writes them was one event before that version;
+	// such a message is not replayed, and stays to be dismissed
+	two := fmt.Sprintf(`{"eventType":"TRANSPORT","eventClassifierCode":"ACT","eventDateTime":%q,"transportEventTypeCode":"DEPA",%s,"documentReferences":[
+	  {"documentReferenceType":"TRD (Transport Document)","documentReferenceValue":"LINU404A"},{"documentReferenceType":"TRD (Transport Document)","documentReferenceValue":"LINU404B"}]}`, at(23), call)
+	if rc, err = r.send("M-4", two); err != nil || outcomes(rc) != "TO_DO:TO_DO,TO_DO" {
+		t.Fatalf("a departure of two bills: %+v %v", rc, err)
+	}
+	if m, err = r.in.GetMessage(r.ops, GetInboundMessage{TenantID: d.tenant, ActorID: "otto", ConnectionID: r.id, MessageID: "M-4"}); err != nil {
+		t.Fatal(err)
+	}
+	if fresh, err := r.in.Store.insertMessage(context.Background(), d.tenant, InboundMessage{ConnectionID: r.id, MessageID: "OLD-4", SHA256: m.SHA256, StorageID: m.StorageID},
+		[]string{"TRANSPORT ACT DEPA"}); err != nil || !fresh {
+		t.Fatalf("the message as an older version kept it: %v %v", fresh, err)
+	}
+	if _, err = r.in.Replay(r.ops, ReplayInboundMessage{CommandID: "replay-4", TenantID: d.tenant, ActorID: "otto", ConnectionID: r.id, MessageID: "OLD-4"}); !errors.Is(err, evtapi.ErrRejected) ||
+		!strings.Contains(err.Error(), "reads as 2 events now, 1 when received") {
+		t.Fatalf("an older message replayed: %v", err)
+	}
+	if gone, err := r.in.Dismiss(r.ops, DismissInboundMessage{CommandID: "dismiss-4", TenantID: d.tenant, ActorID: "otto", ConnectionID: r.id, MessageID: "OLD-4", Reason: "entered by hand"}); err != nil ||
+		gone.Status != InboundDismissed {
+		t.Fatalf("an older message dismissed: %+v %v", gone, err)
 	}
 
 	inboundRawWrites(t, d.platform, d.tenant, r.id)

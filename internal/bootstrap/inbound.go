@@ -604,35 +604,60 @@ func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnecti
 
 // port is the code Cargo's movements have for a port as a carrier writes it: CNSHA is the airport now and, for a line, the
 // port of Shanghai, CNSHG (V2.200; compared as written, a laden box gated in at CNSHA was recorded only, and nobody
-// told). A code that serves no port, an inland place's or an airport's, answers itself and serves false; why is what a
-// person has to look at.
-func (in *Inbound) port(ctx context.Context, code string) (port string, serves bool, why string) {
+// told). A code that serves no port answers itself. The error says that the data does not know the code, or cannot be read
+// (unread).
+func (in *Inbound) port(ctx context.Context, code string) (statedPort, error) {
 	if in.Ports == nil {
-		return code, true, ""
+		return statedPort{Code: code, Port: true}, nil
 	}
 	l, err := in.Ports.ResolveLocation(ctx, refapi.ResolveLocation{Scheme: refapi.SchemeUNLOCODE, Code: code, Mode: refapi.ModeSea})
 	switch {
 	case err == nil:
-		return l.UNLocode, true, ""
+		return statedPort{Code: l.UNLocode, Port: true}, nil
 	case errors.Is(err, refapi.ErrNotForMode):
-		return code, false, ""
+		// every place serves the road mode: read for its functions, the second a rail terminal, the third a road one, the
+		// sixth an inland clearance depot
+		at, err := in.Ports.ResolveLocation(ctx, refapi.ResolveLocation{Scheme: refapi.SchemeUNLOCODE, Code: code, Mode: refapi.ModeRoad})
+		if err != nil {
+			return statedPort{}, err
+		}
+		f := at.Functions
+		return statedPort{Code: code, Inland: len(f) != 8 || f[1] == '2' || f[2] == '3' || f[5] == '6'}, nil
 	}
-	return "", false, fmt.Sprintf("the port %s: %v", code, err)
+	return statedPort{}, err
+}
+
+// statedPort is what the location data has for a code a carrier writes for a port.
+type statedPort struct {
+	Code   string // as Cargo's movements have it
+	Port   bool   // it serves a port
+	Inland bool   // it serves none, and may be an inland terminal's or depot's
+}
+
+// unread says that the location data does not answer, for want of a current edition or of its database, rather than that it
+// does not know the code: the message is replayed, not looked into.
+func unread(err error) bool {
+	return !errors.Is(err, refapi.ErrUnknownLocation) || strings.Contains(err.Error(), "no current edition")
 }
 
 // elsewhere says why an event that is not at the movement's port waits for a person; "" when it is of another place, and
 // recorded only. A line may write a port under a code the location data has no alias for (Shanghai as CNSGH, Tianjin as its
 // airport's CNTSN): recorded only, the loading or the departure would be lost and nobody told (V2.200's review, H1). So a
 // vessel's call at a code that serves no port waits, and any event at another port of the same country, unless the
-// movement's own voyage calls there. A gate at an inland place is an inland depot's.
-func elsewhere(it inboundItem, port string, serves bool, at string, m seaapi.OceanMovement) string {
-	const settle = ": if it is the same port, record it by hand on the movement; then dismiss the message"
+// movement's own voyage calls there. A gate at an inland place is an inland depot's; one at an airport is not.
+func elsewhere(it inboundItem, port statedPort, at string, m seaapi.OceanMovement) string {
+	settle := ": if it is the same port, record it by hand on the movement; then dismiss the message"
+	if it.Do == itemVisitEvent {
+		settle = ": if it is the same port, record it by hand on the container; then dismiss the message"
+	}
 	switch {
-	case !serves && it.Do == itemCarrierFact:
+	case !port.Port && (it.Do == itemCarrierFact || !port.Inland):
 		return fmt.Sprintf("an event at %s, which is no port in the location data, and the movement's port of %s is %s%s", it.Location, it.Port, at, settle)
-	case !serves || len(at) < 2 || !strings.HasPrefix(port, at[:2]):
+	case !port.Port || len(at) < 2 || !strings.HasPrefix(port.Code, at[:2]):
 		return ""
-	case slices.ContainsFunc(m.Legs, func(l seaapi.VoyageLeg) bool { return l.Current && (l.From.Code == port || l.To.Code == port) }):
+	case slices.ContainsFunc(m.Legs, func(l seaapi.VoyageLeg) bool {
+		return l.Current && (l.From.Code == port.Code || l.To.Code == port.Code)
+	}):
 		return ""
 	}
 	return fmt.Sprintf("an event at %s, another port in the country of the movement's port of %s %s%s", it.Location, it.Port, at, settle)
@@ -681,21 +706,24 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 			return waits("movement %s is carrier %s's, not this connection's carrier %s", movement.MovementID, movement.CarrierPartyID, c.CarrierPartyID)
 		}
 		if it.Port != "" {
-			port, serves, why := in.port(ctx, it.Location)
-			if why != "" {
-				return waits("%s", why)
+			port, err := in.port(ctx, it.Location)
+			switch {
+			case err != nil && unread(err):
+				return waits("the port %s is not looked up, the location data does not answer (%v): replay the message once it does", it.Location, err)
+			case err != nil:
+				return waits("the port %s: %v", it.Location, err)
 			}
 			at := movement.Origin.Code
 			if it.Port == portDischarge {
 				at = movement.Destination.Code
 			}
-			if port != at {
-				if why := elsewhere(it, port, serves, at, movement); why != "" {
+			if port.Code != at {
+				if why := elsewhere(it, port, at, movement); why != "" {
 					return waits("%s", why)
 				}
 				return InboundRecorded, "", fmt.Sprintf("an event at %s, not at the movement's port of %s %s: recorded only", it.Location, it.Port, at)
 			}
-			it.Location = port
+			it.Location = port.Code
 		}
 		if it.Do == itemVisitEvent {
 			if _, err := in.SEA.RecordContainerEvent(ctx, seaapi.RecordContainerEvent{CommandID: command, TenantID: tenant, ActorID: actor, VisitID: visit.VisitID,

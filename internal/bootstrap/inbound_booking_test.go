@@ -386,7 +386,31 @@ func TestTheCarriersBookingRepliesAsTheStandardHasThem(t *testing.T) {
 	booking.AwaitingCarrierSince = time.Time{}
 	at(bookapi.StatusCancellationRequested)
 	want("the cancellation declined, and another day", send(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, full("2026-12-31", "2027-01-30"))), InboundToDo, "what it confirms differs from capacity version 1")
-	want("received again while its cancellation waits (L4)", send(`{"bookingStatus":"RECEIVED","carrierBookingReference":"LINU-3"}`), InboundToDo, "the carrier may have declined the cancellation")
+	for _, status := range []string{"RECEIVED", "UPDATE_RECEIVED"} { // L4; the recheck's N1: with the reason
+		want("the booking as it was while its cancellation waits", send(`{"bookingStatus":"`+status+`","carrierBookingReference":"LINU-3","feedbacks":[{"message":"gated in already"}]}`), InboundToDo,
+			"booking BK-3 waits for its cancellation, and the carrier states it "+status+" (gated in already); the carrier may have declined the cancellation")
+	}
+	// the recheck's N2: BOOK takes neither a confirmation nor a carrier's change from there
+	want("another day while its cancellation waits", send(note("", full("2026-12-31", "2027-01-30"))), InboundToDo, "BOOK records nothing of it until the cancellation is settled")
+	want("without the booking while its cancellation waits", send(note("", "")), InboundToDo, "booking BK-3 waits for its cancellation, and the carrier confirms it; BOOK records nothing of it")
+	unconfirmed := booking
+	unconfirmed.Capacity = bookapi.CapacityVersion{}
+	f.bookings["BK-3"] = unconfirmed
+	want("the first confirmation while its cancellation waits", send(note("", full("2026-12-30", "2027-01-30"))), InboundToDo, "BOOK records nothing of it until the cancellation is settled")
+	want("a first confirmation, the cancellation received", send(note(`,"bookingCancellationStatus":"CANCELLATION_RECEIVED"`, full("2026-12-30", "2027-01-30"))), InboundRecorded, "has not answered yet")
+	want("unconfirmed, declined and more asked for", send(pending(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, ""))), InboundToDo, "the carrier declines the cancellation asked for on booking BK-3")
+	at(bookapi.StatusCancellationRequested)
+	// the recheck's N4: a carrier that confirms again drops what was asked for
+	booking.AwaitingCarrierSince = time.Date(2026, 12, 22, 8, 0, 0, 0, time.UTC)
+	at(bookapi.StatusCancellationRequested)
+	want("confirmed again as it was", send(note("", full("2026-12-30", "2027-01-30"))), InboundToDo, "confirms booking BK-3 again as it was, after the cancellation was asked for, and does not mention it")
+	at(bookapi.StatusChangeRequested)
+	want("confirmed again as it was", send(note("", full("2026-12-30", "2027-01-30"))), InboundToDo, "again as it was, after the change was asked for, and does not mention it: it may have dropped the request")
+	booking.AwaitingCarrierSince = time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	at(bookapi.StatusChangeRequested)
+	want("an older confirmation", send(note("", full("2026-12-30", "2027-01-30"))), InboundRecorded, "holds this confirmation already")
+	booking.AwaitingCarrierSince = time.Time{}
+	at(bookapi.StatusCancellationRequested)
 
 	// L3: the end a booking has already is recorded only; L4
 	cancelled := `{"bookingStatus":"CANCELLED","carrierBookingReference":"LINU-3","reason":"by the shipper"}`
@@ -394,6 +418,9 @@ func TestTheCarriersBookingRepliesAsTheStandardHasThem(t *testing.T) {
 	at(bookapi.StatusConfirmed)
 	want("cancelled by the carrier", send(cancelled), InboundToDo, "BOOK has no cancellation asked for (by the shipper); record the carrier's decline by hand (POST /v1/bookings/BK-3/decline)")
 	at(bookapi.StatusCancelled)
+	want("an update received", send(`{"bookingStatus":"UPDATE_RECEIVED","carrierBookingReference":"LINU-3"}`), InboundRecorded, "UPDATE_RECEIVED changes nothing in BOOK")
+	want("an update received of a booking nobody knows", send(`{"bookingStatus":"UPDATE_RECEIVED","carrierBookingReference":"LINU-404"}`), InboundRecorded, "UPDATE_RECEIVED changes nothing in BOOK")
+	want("cancelled before it was confirmed", send(`{"bookingStatus":"CANCELLED","carrierBookingRequestReference":"REQ-1"}`), InboundToDo, "record the carrier's rejection by hand (POST /v1/bookings/BK-1/rejection)")
 	want("cancelled already", send(cancelled), InboundRecorded, "booking BK-3 is CANCELLED already: the carrier's CANCELLED is recorded only")
 	at(bookapi.StatusConfirmed)
 
@@ -411,7 +438,16 @@ func TestTheCarriersBookingRepliesAsTheStandardHasThem(t *testing.T) {
 	want("the same day at the port of discharge", send(inbound("2026-12-30", "2027-01-30")), InboundRecorded, "holds this confirmation already")
 	want("the day before at the port of discharge", send(inbound("2026-12-30", "2027-01-29")), InboundToDo, "ETA 2027-01-29, in force")
 	f.bookings["BK-3"] = booking
-	want("another port alone", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `"DEHAM"`, `"DEBRV"`, 1)), InboundToDo, "(leg 1: CNSHA-DEBRV, in force CNSHG-DEHAM)")
+	want("another port alone", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `"DEHAM"`, `"NLRTM"`, 1)), InboundToDo, "(leg 1: CNSHA-NLRTM, in force CNSHG-DEHAM): the carrier confirms")
+	// the recheck's N3: perhaps the same port; no code; the location data down
+	want("perhaps the same port", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `"CNSHA"`, `"CNSGH"`, 1)), InboundToDo,
+		"(leg 1: CNSGH-DEHAM, in force CNSHG-DEHAM, which may be the same port under another code: if it is, dismiss the message)")
+	want("perhaps the same port, and another day", send(strings.Replace(note("", full("2026-12-31", "2027-01-30")), `"CNSHA"`, `"CNSGH"`, 1)), InboundToDo, "ETD 2026-12-31, in force")
+	want("a place without its code", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `{"UNLocationCode":"CNSHA"}`, `{"facilityCode":"X"}`, 1)), InboundRecorded, "holds this confirmation already")
+	in.Ports = fakePorts{err: errors.New("connection refused")}
+	want("the location data down", send(note("", full("2026-12-30", "2027-01-30"))), InboundToDo, "the port CNSHA is not looked up, the location data does not answer (connection refused): replay the message once it does")
+	want("the location data down, and another day", send(note("", full("2026-12-31", "2027-01-30"))), InboundToDo, "ETD 2026-12-31, in force")
+	in.Ports = fakePorts{}
 	want("a port nobody knows", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `"DEHAM"`, `"DEZZZ"`, 1)), InboundToDo, "(leg 1: the port DEZZZ: ")
 
 	// L1: a stage that names a vessel is a leg whatever its stage; L9: what cannot be read is quoted, once
