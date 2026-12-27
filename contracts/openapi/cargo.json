@@ -18248,6 +18248,12 @@
           "movement_id": {
             "type": "string"
           },
+          "plate_corrections": {
+            "items": {
+              "$ref": "#/components/schemas/sea.PlateCorrection"
+            },
+            "type": "array"
+          },
           "plate_source": {
             "type": "string"
           },
@@ -18868,6 +18874,48 @@
           },
           "subject_id": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "sea.PlateCorrection": {
+        "additionalProperties": false,
+        "properties": {
+          "correction_no": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "from_max_gross_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "from_source": {
+            "type": "string"
+          },
+          "from_tare_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "recorded_by": {
+            "type": "string"
+          },
+          "to_max_gross_kg": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "to_source": {
+            "type": "string"
+          },
+          "to_tare_kg": {
+            "format": "int64",
+            "type": "integer"
           }
         },
         "type": "object"
@@ -19591,7 +19639,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.196"
+    "version": "2.198"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -27868,6 +27916,107 @@
         ],
         "x-calls": "AcceptCarrierLoadingConflict",
         "x-permission": "sea:AcceptCarrierLoadingConflict",
+        "x-revision-from": "GET /v1/container-visits/{visit}"
+      }
+    },
+    "/v1/container-visits/{visit_id}/correct-plate": {
+      "post": {
+        "operationId": "sea.CorrectContainerPlate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "visit_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the command id: the same key with the same body returns the first receipt",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "the revision the command expects, \"n\"",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "max_gross_kg": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "occurred_at": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "plate_source": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "tare_kg": {
+                    "format": "int64",
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/sea.Receipt"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "description": "the revision, \"n\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "Correct the tare and the maximum gross recorded for a container, or record them, with a reason (V2.198)",
+        "tags": [
+          "sea"
+        ],
+        "x-calls": "CorrectContainerPlate",
+        "x-permission": "sea:CorrectContainerPlate",
         "x-revision-from": "GET /v1/container-visits/{visit}"
       }
     },

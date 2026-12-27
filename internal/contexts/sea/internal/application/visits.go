@@ -89,9 +89,10 @@ func (d Deps) AssignContainer(ctx context.Context, c Command, movement sea.Movem
 
 // ChangeVisit runs a command on a stored visit locked at the expected revision. apply may read the visit's
 // movement in the transaction (Movement). A gate-in, another container fact or the carrier's acceptance of a VGM
-// is recorded while the movement is FINAL and leaves it FINAL. A new seal, a new VGM assertion, the carrier's
-// rejection, or a loading that changes the on-board date the published facts state returns a FINAL movement to
-// OPEN in the same transaction: each changes what the published facts say. Stuffing, a release and anything else
+// is recorded while the movement is FINAL and leaves it FINAL, as is a correction of the container's plate its VGM fits.
+// A new seal, a new VGM assertion, the carrier's rejection, a corrected plate the submitted VGM does not fit (V2.198),
+// or a loading that changes the on-board date the published facts state returns a FINAL movement to
+// OPEN in the same transaction: each changes what the published facts say, or that they may be published. Stuffing, a release and anything else
 // are still refused while the movement is FINAL.
 func (d Deps) ChangeVisit(ctx context.Context, c Command, apply func(context.Context, *sea.Visit) (seal int, err error)) (Receipt, error) {
 	return d.ChangeVisitReading(ctx, c, nil, apply)
@@ -158,9 +159,9 @@ func (d Deps) ChangeVisitReading(ctx context.Context, c Command, read func(conte
 			return Receipt{SubjectID: c.Subject, NewRevision: revision, EventNo: eventNo}, nil, nil
 		}
 		switch {
-		case len(v.AddedSeals()) > 0 || len(v.AddedAssertions()) > 0 || v.RejectedResponse():
+		case len(v.AddedSeals()) > 0 || len(v.AddedAssertions()) > 0 || v.RejectedResponse() || v.PlateRefusesVGM():
 			err = mv.Supersede(c.Scope.ActorID, c.OccurredAt)
-		case mv.State().State == sea.StateFinal && len(v.AddedEvents()) == 0 && v.RespondedAssertion() == 0:
+		case mv.State().State == sea.StateFinal && len(v.AddedEvents()) == 0 && v.RespondedAssertion() == 0 && len(v.AddedPlateCorrections()) == 0:
 			err = sea.ErrInvalidTransition
 		default:
 			for _, e := range v.AddedEvents() {
@@ -309,6 +310,13 @@ func (d Deps) AssertVGM(ctx context.Context, c Command, mass kernel.Quantity, me
 			return 0, err
 		}
 		return 0, v.AssertVGM(m, mass, method, party, partyRevision, determined, lateReason, signatory, c.Scope.ActorID, c.OccurredAt)
+	})
+}
+
+// CorrectContainerPlate puts right the container's tare and maximum gross mass, or records them, with a reason (V2.198).
+func (d Deps) CorrectContainerPlate(ctx context.Context, c Command, plate sea.Plate, reason string) (Receipt, error) {
+	return d.ChangeVisit(ctx, c, func(_ context.Context, v *sea.Visit) (int, error) {
+		return 0, v.CorrectPlate(plate, reason, c.Scope.ActorID, c.OccurredAt)
 	})
 }
 

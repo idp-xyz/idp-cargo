@@ -93,6 +93,13 @@ func TestEveryBlockingPendingItemIsListedAndRefusesFinalize(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		{"the VGM below the corrected tare", PendVGMOutsidePlate, ScopeContainer, "CSQU3054383", []string{"does not fit its plate: 3700 kg is below the tare of 3750 kg", "CorrectContainerPlate", "assert another (AssertVgm)"}, func(d *reDay) {
+			d.plate(Plate{TareKg: 3750, MaxGrossKg: 32500, Source: PlateCSC}, 23)
+		}},
+		{"the VGM over the corrected maximum gross, at the terminal", PendVGMOutsidePlate, ScopeContainer, "CSQU3054383", []string{"3700 kg is over the maximum gross of 3600 kg", "taken back out of the terminal"}, func(d *reDay) {
+			d.event(EventGateIn, "GIN-1", 22, 22)
+			d.plate(Plate{TareKg: 2200, MaxGrossKg: 3600, Source: PlateCarrier}, 23)
+		}},
 		{"house not stuffed", PendHouseNotStuffed, ScopeHouse, "SH-2", []string{"is not stuffed in a container"}, func(d *reDay) {
 			d.p2 = plan("SH-2", "C-1", 1)
 			d.p2.Revision++
@@ -211,6 +218,15 @@ func TestWarningsDoNotBlockFinalize(t *testing.T) {
 	items = f.items()
 	wantItem(t, "times out of order", items, WarnResealDatedBeforeStuffing, false, "the times are out of order")
 	if err := f.finalize(40); err != nil {
+		t.Fatalf("a warning blocked finalize: %v", err)
+	}
+	// a plate corrected once the container is on board (V2.198): its VGM is stated no more, so it is told and blocks nothing
+	g := newReDay(t)
+	g.event(EventGateIn, "GIN-1", 22, 22)
+	g.event(EventLoaded, "LOD-1", 24, 24)
+	g.plate(Plate{TareKg: 2200, MaxGrossKg: 3600, Source: PlateCSC}, 25)
+	wantItem(t, "on board, its VGM outside the plate", g.items(), WarnLoadedOutsidePlate, false, "3700 kg is over the maximum gross of 3600 kg", "is loaded on board", "tell the carrier")
+	if err := g.finalize(40); err != nil {
 		t.Fatalf("a warning blocked finalize: %v", err)
 	}
 	// without a reseal there is nothing to warn about

@@ -46,6 +46,39 @@ type RollContainerToMovement struct {
 	OccurredAt       time.Time
 }
 
+// PlateCorrection is one correction of a container's tare and maximum gross mass, or their first record (since V2.198):
+// From is what was recorded before, 0 and empty when they were not known.
+type PlateCorrection struct {
+	CorrectionNo   int
+	FromTareKg     int64
+	FromMaxGrossKg int64
+	FromSource     string
+	ToTareKg       int64
+	ToMaxGrossKg   int64
+	ToSource       string
+	Reason         string
+	RecordedBy     string
+	RecordedAt     time.Time
+}
+
+// CorrectContainerPlate puts right the tare and the maximum gross mass recorded for a container, or records them when
+// they were not known at the assignment, with a reason (since V2.198). A VGM is held against them. A VGM asserted before
+// stays as it was stated; when it does not fit the corrected plate, that is a pending item of the movement
+// (VGM_OUTSIDE_PLATE), and a FINAL movement returns to OPEN, until another is asserted or the plate is corrected again.
+// Of a container loaded on board it is a warning only.
+type CorrectContainerPlate struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	VisitID          string
+	ExpectedRevision int64
+	TareKg           int64
+	MaxGrossKg       int64  // over the tare
+	PlateSource      string // PlateCSC or PlateCarrier
+	Reason           string
+	OccurredAt       time.Time
+}
+
 type AssignContainer struct {
 	CommandID       string
 	TenantID        string
@@ -139,7 +172,7 @@ type ReleaseContainer struct {
 // AssertVgm states the verified gross mass of a stuffed container (SOLAS): the mass, method 1 (the packed container
 // weighed) or method 2 (cargo, packing and tare), the responsible party — the shipper named on the master bill,
 // which for the consolidator's own container is the forwarder — and the authorised signatory's name. The mass is a
-// positive weight and, where the plate's tare is known, not below it. It is not the cargo's net weight and not a sum
+// positive weight and, where the plate is known, not below its tare nor over its maximum gross (V2.198). It is not the cargo's net weight and not a sum
 // of declared weights. The business time is the submission. After the current voyage's VGM cut-off it needs a late
 // reason; without a cut-off, or while still before it, a reason is refused. A further assertion while one is already
 // submitted supersedes it. The name is personal data: it is stored apart, a visit never carries it, and a read states
@@ -213,12 +246,14 @@ type VisitCommands interface {
 	// RollContainerToMovement moves a sealed container that is not on board to another movement of its consolidation
 	// (V2.105; in the interface since V2.108).
 	RollContainerToMovement(ctx context.Context, cmd RollContainerToMovement) (Receipt, error)
+	CorrectContainerPlate(ctx context.Context, cmd CorrectContainerPlate) (Receipt, error)
 }
 
 // Actions of container visits; the subject is the visit.
 const (
 	ActionAssignContainer              = "AssignContainer"
 	ActionRollContainerToMovement      = "RollContainerToMovement"
+	ActionCorrectContainerPlate        = "CorrectContainerPlate"
 	ActionRecordContainerSeal          = "RecordContainerSeal"
 	ActionRecordStuffingDone           = "RecordStuffingDone"
 	ActionReleaseContainer             = "ReleaseContainer"
@@ -311,8 +346,11 @@ type ContainerVisit struct {
 	Releases        []CarrierConflictRelease // latest first
 	// Rolls are the container's moves to another movement of its consolidation (since V2.105), latest first: who, when,
 	// why, from which movement to which. MovementID is the movement it is in now.
-	Rolls       []ContainerRoll
-	ExecutionID string // PHY's stuffing of the unit, once STUFFED
+	Rolls []ContainerRoll
+	// PlateCorrections are the corrections of the tare and the maximum gross (since V2.198), latest first; TareKg,
+	// MaxGrossKg and PlateSource are what holds now.
+	PlateCorrections []PlateCorrection
+	ExecutionID      string // PHY's stuffing of the unit, once STUFFED
 	// DifferenceReason is why the container was taken as stuffed although PHY's seal or size-type differed.
 	DifferenceReason string
 	StuffedAt        time.Time
@@ -351,6 +389,7 @@ const (
 	ContainerReleased      = "ContainerReleased.v1"
 	// CarrierLoadingConflictReleased names the release (release_no) of a conflict with a carrier's loading report.
 	CarrierLoadingConflictReleased = "CarrierLoadingConflictReleased.v1"
+	ContainerPlateCorrected        = "ContainerPlateCorrected.v1" // its reason; the plate itself is read (V2.198)
 	VgmAsserted                    = "VgmAsserted.v1"
 	VgmResponseRecorded            = "VgmResponseRecorded.v1"
 

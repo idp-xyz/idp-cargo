@@ -1709,6 +1709,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/container-visits/{visit_id}/correct-plate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Correct the tare and the maximum gross recorded for a container, or record them, with a reason (V2.198) */
+        post: operations["sea.CorrectContainerPlate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/container-visits/{visit_id}/roll": {
         parameters: {
             query?: never;
@@ -14860,6 +14877,7 @@ export interface components {
             /** Format: int64 */
             max_gross_kg?: number;
             movement_id?: string;
+            plate_corrections?: components["schemas"]["sea.PlateCorrection"][];
             plate_source?: string;
             release_reason?: string;
             /** Format: date-time */
@@ -15071,6 +15089,24 @@ export interface components {
             message?: string;
             scope?: string;
             subject_id?: string;
+        };
+        "sea.PlateCorrection": {
+            /** Format: int64 */
+            correction_no?: number;
+            /** Format: int64 */
+            from_max_gross_kg?: number;
+            from_source?: string;
+            /** Format: int64 */
+            from_tare_kg?: number;
+            reason?: string;
+            /** Format: date-time */
+            recorded_at?: string;
+            recorded_by?: string;
+            /** Format: int64 */
+            to_max_gross_kg?: number;
+            to_source?: string;
+            /** Format: int64 */
+            to_tare_kg?: number;
         };
         "sea.Receipt": {
             /** Format: int64 */
@@ -19644,6 +19680,57 @@ export interface operations {
                     /** Format: date-time */
                     occurred_at?: string;
                     reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description the revision, "n" */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["sea.Receipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "sea.CorrectContainerPlate": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the command id: the same key with the same body returns the first receipt */
+                "Idempotency-Key": string;
+                /** @description the revision the command expects, "n" */
+                "If-Match": string;
+            };
+            path: {
+                visit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: int64 */
+                    max_gross_kg?: number;
+                    /** Format: date-time */
+                    occurred_at?: string;
+                    plate_source?: string;
+                    reason?: string;
+                    /** Format: int64 */
+                    tare_kg?: number;
                 };
             };
         };

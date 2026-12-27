@@ -56,7 +56,8 @@ var toDoKinds = []EnumValue{
 	{"CONTAINER_NO_SEAL", "箱没有铅封", "Container without seal"}, {"HOUSES_DISAGREE_ON_SEAL", "分单的铅封不一致", "Houses disagree on the seal"},
 	{"PHY_SEAL_NOT_ON_CONTAINER", "实物铅封不在箱上", "Seal not on the container"}, {"LATER_SHIPPER_SEAL", "发货人后加铅封", "Later shipper's seal"},
 	{"GATED_IN_BEFORE_RESEAL", "重封前已进港", "Gated in before reseal"}, {"NO_VGM_BY_CUTOFF", "截止前没有 VGM", "No VGM by the cut-off"},
-	{"VGM_BEFORE_RESEAL", "VGM 早于重封", "VGM before reseal"}, {"HOUSE_NOT_STUFFED", "分单未装箱", "House not stuffed"},
+	{"VGM_BEFORE_RESEAL", "VGM 早于重封", "VGM before reseal"}, {"VGM_OUTSIDE_PLATE", "VGM 和箱体铭牌对不上", "VGM outside the plate"},
+	{"HOUSE_NOT_STUFFED", "分单未装箱", "House not stuffed"},
 	{"HOUSE_NAMES_UNKNOWN_CONTAINER", "分单写了未知的箱", "House names an unknown container"}, {"HOUSE_PACKS_NOT_STUFFED", "分单件数未装完", "House packs not stuffed"},
 	// DOC: what a document waits for
 	{"HOUSE_NOT_ALL_LOADED", "分单未全部装载", "House not all loaded"}, {"SOURCE_SUPERSEDED", "来源已被取代", "Source superseded"},

@@ -8,7 +8,7 @@ import (
 )
 
 // The generic routes of SEA (since V2.108), beside its hand-written ones: a container rolled to another movement
-// (V2.105), a carrier's loading conflict accepted, a movement's pending items, and SEA's settings. SEA authorizes its
+// (V2.105), a carrier's loading conflict accepted, a container's plate corrected (V2.198), a movement's pending items, and SEA's settings. SEA authorizes its
 // commands itself, before it replays one: the settings with the permissions by name ("sea:ConfigureSettings",
 // "sea:ApproveSettings", "sea:ReviewSettingsExceptions"), a change set held for an onboarding being the platform's
 // (its onboarding_id is refused here). The reads are "sea:Read", except the exception report and the self-approval
@@ -44,6 +44,7 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 
 	httpapi.Command(r, k, cmd("/v1/container-visits/{visit_id}/roll", "RollContainerToMovement", "Roll a sealed container not on board to another movement of its consolidation, with a reason"), s.RollContainerToMovement)
 	httpapi.Command(r, k, cmd("/v1/container-visits/{visit_id}/accept-carrier-conflict", "AcceptCarrierLoadingConflict", "Release a carrier's loading report that contradicts the reseal, with a reason"), s.AcceptCarrierLoadingConflict)
+	httpapi.Command(r, k, cmd("/v1/container-visits/{visit_id}/correct-plate", "CorrectContainerPlate", "Correct the tare and the maximum gross recorded for a container, or record them, with a reason (V2.198)"), s.CorrectContainerPlate)
 	httpapi.Query(r, k, read("/v1/ocean-movements/{movement_id}/pending", "GetPendingItems", "What a movement waits for"), s.GetPendingItems)
 	httpapi.Query(r, k, read("/v1/ocean-movement-summaries", "ListOceanMovements", "List the ocean movements, the newest first, a page at a time (V2.183)"), s.ListOceanMovements)
 	httpapi.Query(r, k, read("/v1/container-visit-summaries", "ListContainerVisitSummaries", "List the container visits, the newest first, a page at a time (V2.183)"), s.ListContainerVisitSummaries)

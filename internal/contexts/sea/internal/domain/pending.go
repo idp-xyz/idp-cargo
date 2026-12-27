@@ -38,6 +38,7 @@ const (
 	PendGatedBeforeReseal     = "GATED_IN_BEFORE_RESEAL"
 	PendNoVGM                 = "NO_VGM_BY_CUTOFF"
 	PendVGMBeforeReseal       = "VGM_BEFORE_RESEAL"
+	PendVGMOutsidePlate       = "VGM_OUTSIDE_PLATE" // V2.198: the plate was corrected since
 	PendHouseNotStuffed       = "HOUSE_NOT_STUFFED"
 	PendHouseUnknownContainer = "HOUSE_NAMES_UNKNOWN_CONTAINER"
 	PendHousePacks            = "HOUSE_PACKS_NOT_STUFFED"
@@ -48,6 +49,7 @@ const (
 	WarnReturnDatedAfterReseal     = "RETURN_DATED_AFTER_RESEAL"
 	WarnCarrierLoadingBeforeReseal = "CARRIER_LOADING_BEFORE_RESEAL"
 	WarnCarrierConflictReleased    = "CARRIER_LOADING_CONFLICT_RELEASED"
+	WarnLoadedOutsidePlate         = "LOADED_VGM_OUTSIDE_PLATE" // V2.198
 	// WarnDateChangeUnanswered (V2.110): the house's first leg departs outside the window the customer agreed to; DOC
 	// issues no bill of it until the customer's answer is recorded in FUL and the house refreshed.
 	WarnDateChangeUnanswered = "DATE_CHANGE_UNANSWERED"
@@ -171,6 +173,11 @@ func (m *Movement) containerItems(houses []Entry, visits []VisitState) (blocking
 		if !ready {
 			add(PendNoVGM, fmt.Sprintf("container %s has no VGM submitted by the cut-off or accepted by the carrier; assert one (AssertVgm) or record the carrier's answer", v.Number))
 		}
+		if why, outside := v.vgmOutsidePlate(); outside && v.Status == VisitLoaded {
+			warnings = append(warnings, PendingItem{Kind: WarnLoadedOutsidePlate, Scope: ScopeContainer, SubjectID: v.Number, Message: outsidePlateMessage(v, why)})
+		} else if outside {
+			add(PendVGMOutsidePlate, outsidePlateMessage(v, why))
+		}
 		if carried && ready {
 			last := v.Assertions[len(v.Assertions)-1]
 			if last.SubmittedAt.Before(p.SealedAt) {
@@ -207,6 +214,19 @@ func (m *Movement) containerItems(houses []Entry, visits []VisitState) (blocking
 		}
 	}
 	return blocking, warnings
+}
+
+// outsidePlateMessage says what does not fit and the ways out. A container at the terminal gives another VGM only once
+// it is taken back out; one loaded on board gives none.
+func outsidePlateMessage(v VisitState, why string) string {
+	msg := fmt.Sprintf("the VGM of container %s does not fit its plate: %s", v.Number, why)
+	switch v.Status {
+	case VisitLoaded:
+		return msg + "; the container is loaded on board: if the plate was recorded wrong, correct it (CorrectContainerPlate); if not, tell the carrier"
+	case VisitGatedIn:
+		return msg + "; if the plate was recorded wrong, correct it (CorrectContainerPlate); if the mass is wrong, settle it with the carrier, record the container taken back out of the terminal and assert another (AssertVgm)"
+	}
+	return msg + "; if the plate was recorded wrong, correct it (CorrectContainerPlate); if the mass is wrong, assert another (AssertVgm)"
 }
 
 // phySeal is P, PHY's stuffing of the visit's execution as the live houses carry it: the stuffing with its seal and
@@ -341,6 +361,9 @@ func (v VisitState) lastChange() time.Time {
 	}
 	for _, r := range v.Rolls {
 		last = later(last, r.At)
+	}
+	for _, c := range v.PlateCorrections {
+		last = later(last, c.At)
 	}
 	return last
 }

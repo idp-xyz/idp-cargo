@@ -109,7 +109,7 @@ func readVisit(ctx context.Context, q queryRower, tenant sea.TenantID, id sea.Vi
 	var stuffedAt, releasedAt, phySealedAt *time.Time
 	var phySeal *string
 	var revision int64
-	var seals, assertions, events, releases, rolls []byte
+	var seals, assertions, events, releases, rolls, plates []byte
 	err := q.QueryRow(ctx, `SELECT v.movement_id,v.consolidation_id,v.load_unit_no,v.container_number,v.size_type,v.tare_kg,v.max_gross_kg,v.plate_source,
       v.status,v.execution_id,v.difference_reason,v.stuffed_by,v.stuffed_at,v.stuffed_phy_seal,v.stuffed_phy_sealed_at,v.release_reason,v.released_by,v.released_at,v.assigned_by,v.assigned_at,
       v.entered_at,v.revision,
@@ -117,11 +117,12 @@ func readVisit(ctx context.Context, q queryRower, tenant sea.TenantID, id sea.Vi
       (SELECT coalesce(json_agg(a ORDER BY a.version), '[]') FROM cargo_sea.vgm_assertion a WHERE a.tenant_id=v.tenant_id AND a.visit_id=v.visit_id),
       (SELECT coalesce(json_agg(e ORDER BY e.event_no), '[]') FROM cargo_sea.container_event e WHERE e.tenant_id=v.tenant_id AND e.visit_id=v.visit_id),
       (SELECT coalesce(json_agg(r ORDER BY r.release_no), '[]') FROM cargo_sea.carrier_conflict_release r WHERE r.tenant_id=v.tenant_id AND r.visit_id=v.visit_id),
-      (SELECT coalesce(json_agg(r ORDER BY r.roll_no), '[]') FROM cargo_sea.container_visit_roll r WHERE r.tenant_id=v.tenant_id AND r.visit_id=v.visit_id)
+      (SELECT coalesce(json_agg(r ORDER BY r.roll_no), '[]') FROM cargo_sea.container_visit_roll r WHERE r.tenant_id=v.tenant_id AND r.visit_id=v.visit_id),
+      (SELECT coalesce(json_agg(c ORDER BY c.correction_no), '[]') FROM cargo_sea.container_plate_correction c WHERE c.tenant_id=v.tenant_id AND c.visit_id=v.visit_id)
       FROM cargo_sea.container_visit v WHERE v.tenant_id=$1 AND v.visit_id=$2`, string(tenant), string(id)).Scan(
 		&st.MovementID, &st.ConsolidationID, &st.LoadUnitNo, &st.Number, &st.SizeType, &tare, &maxGross, &plate, &st.Status,
 		&execution, &difference, &stuffedBy, &stuffedAt, &phySeal, &phySealedAt, &releaseReason, &releasedBy, &releasedAt, &st.AssignedBy, &st.AssignedAt, &st.EnteredAt,
-		&revision, &seals, &assertions, &events, &releases, &rolls)
+		&revision, &seals, &assertions, &events, &releases, &rolls, &plates)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, fmt.Errorf("%w: visit %s", bentorepo.ErrNotFound, id)
 	}
@@ -182,6 +183,15 @@ func readVisit(ctx context.Context, q queryRower, tenant sea.TenantID, id sea.Vi
 		st.Rolls = append(st.Rolls, sea.VisitRoll{No: r.RollNo, FromMovement: sea.MovementID(r.FromMovement), ToMovement: sea.MovementID(r.ToMovement),
 			Reason: r.Reason, By: r.RecordedBy, At: utc(r.RecordedAt), EnteredAt: utc(r.EnteredAt)})
 	}
+	var corrected []plateRow
+	if err = json.Unmarshal(plates, &corrected); err != nil {
+		return nil, 0, err
+	}
+	for _, c := range corrected {
+		st.PlateCorrections = append(st.PlateCorrections, sea.PlateCorrection{No: c.CorrectionNo,
+			From: sea.Plate{TareKg: c.FromTareKg, MaxGrossKg: c.FromMaxGrossKg, Source: c.FromSource},
+			To:   sea.Plate{TareKg: c.ToTareKg, MaxGrossKg: c.ToMaxGrossKg, Source: c.ToSource}, Reason: c.Reason, By: c.RecordedBy, At: utc(c.RecordedAt), EnteredAt: utc(c.EnteredAt)})
+	}
 	v, err := sea.RestoreVisit(st)
 	return v, revision, err
 }
@@ -229,13 +239,24 @@ func (s VisitStore) Save(ctx context.Context, v *sea.Visit, expected int64) (int
 			return 0, visitWriteErr(err, st)
 		}
 	}
+	// a correction of the plate (since V2.198) too, before the plate columns change
+	for _, c := range v.AddedPlateCorrections() {
+		if _, err := q.Exec(ctx, `INSERT INTO cargo_sea.container_plate_correction (tenant_id,visit_id,correction_no,from_tare_kg,from_max_gross_kg,from_source,
+        to_tare_kg,to_max_gross_kg,to_source,after_assertion,reason,recorded_by,recorded_at,entered_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$11,$12,$13)`,
+			string(st.TenantID), string(st.VisitID), c.No, orNull(c.From.TareKg), orNull(c.From.MaxGrossKg), orNull(c.From.Source), c.To.TareKg, c.To.MaxGrossKg,
+			c.To.Source, c.Reason, c.By, c.At, c.EnteredAt); err != nil {
+			return 0, visitWriteErr(err, st)
+		}
+	}
 	var revision int64
 	err = q.QueryRow(ctx, `UPDATE cargo_sea.container_visit SET status=$3, execution_id=$4, difference_reason=$5, stuffed_by=$6, stuffed_at=$7,
-      release_reason=$8, released_by=$9, released_at=$10, stuffed_phy_seal=$12, stuffed_phy_sealed_at=$13, movement_id=$14, revision=revision+1, updated_at=now()
+      release_reason=$8, released_by=$9, released_at=$10, stuffed_phy_seal=$12, stuffed_phy_sealed_at=$13, movement_id=$14,
+      tare_kg=$15, max_gross_kg=$16, plate_source=$17, revision=revision+1, updated_at=now()
       WHERE tenant_id=$1 AND visit_id=$2 AND revision=$11 RETURNING revision`,
 		string(st.TenantID), string(st.VisitID), string(st.Status), orNull(st.ExecutionID), orNull(st.DifferenceReason), orNull(st.StuffedBy),
 		orNull(st.StuffedAt), orNull(st.ReleaseReason), orNull(st.ReleasedBy), orNull(st.ReleasedAt), expected,
-		orNull(st.StuffedPhySeal), orNull(st.StuffedPhySealedAt), string(st.MovementID)).Scan(&revision)
+		orNull(st.StuffedPhySeal), orNull(st.StuffedPhySealedAt), string(st.MovementID),
+		orNull(st.Plate.TareKg), orNull(st.Plate.MaxGrossKg), orNull(st.Plate.Source)).Scan(&revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, fmt.Errorf("%w: visit %s", bentorepo.ErrConflict, st.VisitID)
 	}
@@ -266,6 +287,22 @@ type rollRow struct {
 	RecordedBy   string    `json:"recorded_by"`
 	RecordedAt   time.Time `json:"recorded_at"`
 	EnteredAt    time.Time `json:"entered_at"`
+}
+
+// plateRow is a stored correction of a container's plate (since V2.198); the plate before is null, all three, when none
+// was known.
+type plateRow struct {
+	CorrectionNo   int       `json:"correction_no"`
+	FromTareKg     int64     `json:"from_tare_kg"`
+	FromMaxGrossKg int64     `json:"from_max_gross_kg"`
+	FromSource     string    `json:"from_source"`
+	ToTareKg       int64     `json:"to_tare_kg"`
+	ToMaxGrossKg   int64     `json:"to_max_gross_kg"`
+	ToSource       string    `json:"to_source"`
+	Reason         string    `json:"reason"`
+	RecordedBy     string    `json:"recorded_by"`
+	RecordedAt     time.Time `json:"recorded_at"`
+	EnteredAt      time.Time `json:"entered_at"`
 }
 
 func writeReleases(ctx context.Context, q bentopg.Executor, v *sea.Visit) error {
