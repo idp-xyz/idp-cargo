@@ -218,9 +218,12 @@ func TestTheJWKSetsReads(t *testing.T) {
 	status = http.StatusInternalServerError
 	mu.Unlock()
 	for range 20 {
-		if _, err := v.Verify(ctx, token("k1", k1, nil)); err == nil || !strings.Contains(err.Error(), "not read yet") {
+		if _, err := v.Verify(ctx, token("k1", k1, nil)); !errors.Is(err, ErrNotReady) || errors.Is(err, ErrInvalidToken) { // V2.197: not the token's fault
 			t.Fatalf("no set read: %v", err)
 		}
+	}
+	if err := v.Ready(); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("ready without the platform's keys: %v", err)
 	}
 	if n := fetches.Load(); n != 1 {
 		t.Fatalf("a failing set read %d times", n)
@@ -242,6 +245,9 @@ func TestTheJWKSetsReads(t *testing.T) {
 		}
 	}
 	eventually("the set read in the background", func() bool { return keys.Current()["k1"] != nil })
+	if err := v.Ready(); err != nil {
+		t.Fatalf("not ready with the platform's keys: %v", err)
+	}
 	if _, err := v.Verify(ctx, token("k1", k1, nil)); err != nil {
 		t.Fatalf("k1: %v", err)
 	}

@@ -97,7 +97,7 @@ X,DE,OLD,Gone,Gone,,AI,1-------,0701,,,
 		t.Fatalf("imported to be checked: %+v %v", r, err)
 	}
 	if _, err = Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: next + "2", Source: "a test release", Published: time.Now(), Current: true, Airports: []string{"BKK"}}); err == nil ||
-		!strings.Contains(err.Error(), "no airport BKK") {
+		!strings.Contains(err.Error(), "no airport BKK") || !strings.Contains(err.Error(), "nothing is written") {
 		t.Fatalf("made current without BKK: %v", err)
 	}
 	if _, err = MakeCurrent(ctx, outer, next, []string{"PVG", "BKK"}); err == nil || !strings.Contains(err.Error(), "no airport BKK") {
@@ -113,6 +113,18 @@ X,DE,OLD,Gone,Gone,,AI,1-------,0701,,,
 		if before, err := MakeCurrent(ctx, outer, step[0], []string{"PVG"}); err != nil || before != step[1] {
 			t.Fatalf("made current: %s, before it %q: %v", step[0], before, err)
 		}
+	}
+	// V2.197's recheck, R4: the IATA file settles what the other sources contradict: ZZZ is Beta Field's, and Pudong, PVG
+	// in the edition before, is PDG now; the pairs that gave way are named. The file against itself is left out as before.
+	settled := edition + "-SETTLED"
+	if r, err = Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: settled, Source: "a test release", Published: time.Now(), FewerCountries: true,
+		Airports: []string{"ZZZ", "PDG"}, IATA: strings.NewReader("\ufeffZZZ,DEZZB\nPDG,CNPVG\nHAM,DEHAM\nHAX,DEHAM\n"), IATASource: "a test file"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = outer.QueryRow(ctx, `SELECT string_agg(iata||'='||unlocode, ' ' ORDER BY iata) FROM cargo_ref.airport_code WHERE edition=$1`, settled).Scan(&iata); err != nil ||
+		iata != "FRA=DEFRA PDG=CNPVG SHA=CNSHA XYA=DEXYZ ZZZ=DEZZB" || !slices.Equal(r.Overruled, []string{"PVG=CNPVG", "ZZZ=DEZZA"}) ||
+		!slices.Equal(r.AmbiguousIATA, []string{"HAM", "HAX"}) || len(r.AirportsLacked) != 0 {
+		t.Fatalf("settled by the file: %q %+v %v", iata, r, err)
 	}
 	// a second import of the same edition is refused whole
 	if _, err = Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: edition, Source: "again", Published: time.Now(), FewerCountries: true}); err == nil {

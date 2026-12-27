@@ -1287,7 +1287,7 @@ IDP_CARGO_POSTGRES_DSN=... go run ./cmd/cargo-api -dev-tokens -addr 127.0.0.1:0
 
 - A command is a `POST` with an `Idempotency-Key` (its command id: sent again, it answers its first receipt; with another body, 409 `IDEMPOTENCY_MISMATCH`), `If-Match: "n"` when it changes an existing version (428 without it, 409 `VERSION_CONFLICT` when stale), and `occurred_at`, its business time, in the body: a retry sends the same body. It answers a receipt (`command_id`, `subject_id`, `new_revision`) with `ETag: "n"`, 201 and `Location` for a create.
 - Errors are `application/problem+json` (RFC 9457) with `code` (a business code such as `RATE_VERSION_OVERLAP` where the context names one) and `correlation_id`, from the context's error kinds only: 400, 401, 403, 404, 405, 409, 413, 415, 422, 428, 503 `COMMIT_UNCERTAIN` (send the request again with the same key), 500 with nothing described.
-- `GET /healthz` and `GET /readyz` (the database) take no token. `X-Correlation-ID` is taken when well formed, otherwise made, and returned.
+- `GET /healthz` and `GET /readyz` (the database, and the identity platform's keys read once since the start) take no token; until those keys are read a request with a token answers 503 `UNAVAILABLE`, not 401. `X-Correlation-ID` is taken when well formed, otherwise made, and returned.
 
 ### Local PostgreSQL 16 on IDP-Cargo's ports
 

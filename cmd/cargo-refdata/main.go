@@ -93,6 +93,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, out io.
 	if len(r.AmbiguousIATA) > 0 {
 		fmt.Fprintf(out, "IATA codes left out, two airports or two codes: %s\n", strings.Join(r.AmbiguousIATA, " "))
 	}
+	if len(r.Overruled) > 0 {
+		fmt.Fprintf(out, "IATA pairs of the release or the previous edition that gave way to the IATA file: %s\n", strings.Join(r.Overruled, " "))
+	}
 	if len(r.NotAnAirport) > 0 {
 		fmt.Fprintf(out, "IATA pairs left out, the location missing or no airport: %s\n", strings.Join(r.NotAnAirport, " "))
 	}

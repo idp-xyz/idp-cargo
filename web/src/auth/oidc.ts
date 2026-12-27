@@ -64,15 +64,19 @@ export async function renew(um: UserManager): Promise<void> {
       return;
     }
     if (next?.refresh_token) await um.revokeTokens(['refresh_token']).catch(() => undefined);
-    forgetOidcUser();
+    forget('oidc.user:'); // not the state of a login begun meanwhile (the recheck's R3)
   } catch {
     // refused: the session ends at its time
   }
 }
 
-/** After a reload: loads the stored user into the manager, which arms the expiring event, so renewal goes on. */
+/** After a reload: loads the stored user into the manager, which arms the expiring event, so renewal goes on. Without a
+ * session, tokens a sign-out left behind (it had gone to the platform before a late renewal was revoked) go. */
 export async function resumeOidc(cfg: OIDCConfig): Promise<void> {
-  if (getSession()?.kind !== 'oidc') return;
+  if (getSession()?.kind !== 'oidc') {
+    if (!finishing) forget('oidc.user:');
+    return;
+  }
   const user = await oidcManager(cfg).getUser();
   if (!user) clearSession();
 }
@@ -115,9 +119,13 @@ export function oidcFailure(err: unknown): OidcFailure {
 
 /** The identity platform's records this tab keeps (the user with its refresh token, the login's state). */
 export function forgetOidcUser(): void {
+  forget('oidc.');
+}
+
+function forget(prefix: string): void {
   for (let i = sessionStorage.length - 1; i >= 0; i--) {
     const k = sessionStorage.key(i);
-    if (k?.startsWith('oidc.')) sessionStorage.removeItem(k);
+    if (k?.startsWith(prefix)) sessionStorage.removeItem(k);
   }
 }
 

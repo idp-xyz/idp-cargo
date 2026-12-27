@@ -325,6 +325,30 @@ func TestTheDocumentationIsServedWithoutAToken(t *testing.T) {
 	}
 }
 
+// V2.197's recheck, R6: while the identity platform's keys are not read, a token is neither good nor bad: 503, on which
+// the UI waits and resends, not 401, on which it signs the person out.
+func TestBeforeThePlatformsKeysAreReadTheAnswerIs503(t *testing.T) {
+	h, err := NewHandler(Config{Verifier: notReady{}, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), Ready: func(context.Context) error { return identity.ErrNotReady }}, demo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := do(h, call{method: "GET", path: "/v1/me", header: auth}); w.Code != 503 || w.Header().Get("Retry-After") != "2" || problem(t, w).Code != "UNAVAILABLE" {
+		t.Fatalf("a token before the keys: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	if w := do(h, call{method: "GET", path: "/v1/me"}); w.Code != 401 {
+		t.Fatalf("no token: %d", w.Code)
+	}
+	if w := do(h, call{method: "GET", path: "/readyz"}); w.Code != 503 {
+		t.Fatalf("readyz: %d", w.Code)
+	}
+}
+
+type notReady struct{}
+
+func (notReady) Verify(context.Context, string) (identity.Principal, error) {
+	return identity.Principal{}, identity.ErrNotReady
+}
+
 type refuseAll struct{}
 
 func (refuseAll) Verify(context.Context, string) (identity.Principal, error) {

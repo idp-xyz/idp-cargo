@@ -37,7 +37,8 @@ func Table(registrars ...Registrar) []httpapi.Op {
 	return r.Ops()
 }
 
-// Config is what the handler needs: the token verifier, a logger, and Ready for /readyz (the database answering).
+// Config is what the handler needs: the token verifier, a logger, and Ready for /readyz (the database answering, and the
+// identity platform's keys read, V2.197).
 // OpenAPI, when set, is the document served at /docs/openapi.json, with a page at /docs that shows it and lets a
 // reader try the routes with a token of their own (since V2.109); neither needs a token.
 type Config struct {
@@ -302,6 +303,14 @@ func authenticate(v identity.Verifier, logger *slog.Logger, next nethttp.Handler
 			return
 		}
 		p, err := v.Verify(r.Context(), strings.TrimSpace(token))
+		if errors.Is(err, identity.ErrNotReady) { // nothing said of the token: a 401 would sign the person out (V2.197's recheck, R6)
+			if logger != nil { // not "authentication failed", which is watched as a sign of an attack
+				logger.WarnContext(r.Context(), "no token can be checked yet", "error", err, "path", r.URL.Path, "correlation_id", httpapi.CorrelationID(r.Context()))
+			}
+			w.Header().Set("Retry-After", "2")
+			httpapi.WriteProblem(w, r, nethttp.StatusServiceUnavailable, "UNAVAILABLE", "the identity platform's keys are not read yet")
+			return
+		}
 		if err != nil {
 			failed("INVALID_TOKEN", strings.TrimPrefix(err.Error(), identity.ErrInvalidToken.Error()+": "))
 			httpapi.WriteProblem(w, r, nethttp.StatusUnauthorized, "UNAUTHENTICATED", "the bearer token is not valid")

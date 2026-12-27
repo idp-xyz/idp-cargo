@@ -30,6 +30,10 @@ import (
 // ErrInvalidToken is any token a Verifier refuses; the cause stays out of responses.
 var ErrInvalidToken = errors.New("identity: invalid token")
 
+// ErrNotReady says that a Verifier cannot check a token yet, which says nothing of the token (V2.197): the identity
+// platform's keys have not been read since the start. It is a 503, not a 401, on which the UI would sign the person out.
+var ErrNotReady = errors.New("identity: the identity platform's keys are not read yet")
+
 // Principal is a verified caller: the tenant it acts in, the actor (subject) and the permissions it was granted,
 // each "<context>:<Action>", "<context>:*" or "*". Since V2.178 (验收标准_阶段11 九 5) it also carries what the UI shows
 // of the person, granting nothing: the role names the token gave and the person's name, when the token has one.

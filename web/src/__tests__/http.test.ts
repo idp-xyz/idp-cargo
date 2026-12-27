@@ -126,6 +126,25 @@ describe('commands as the contract describes them', () => {
     expect(unauthorized).toBe(0);
   });
 
+  it('are not sent again once the session is over or another person has signed in (V2.197)', async () => {
+    for (const change of [() => { token = null; }, () => { login = 'L2'; }]) {
+      for (const send of [() => sendCommand(prepareCommand('POST', '/v1/consolidations', {})), () => getJSON('/v1/a')]) {
+        token = 'tok';
+        login = 'L1';
+        sent = [];
+        unauthorized = 0;
+        answers = [() => json(429, {}), () => json(401, {})];
+        const p = send().catch((e: unknown) => e);
+        await vi.advanceTimersByTimeAsync(500); // waiting before the resend
+        change();
+        await vi.runAllTimersAsync();
+        expect(((await p) as ApiError).problem.code).toBe('SESSION_CHANGED');
+        expect(sent).toHaveLength(1);
+        expect(unauthorized).toBe(0);
+      }
+    }
+  });
+
   it('are not sent without a session', async () => {
     token = null;
     const err = await sendCommand(prepareCommand('POST', '/v1/consolidations', {})).catch((e: unknown) => e);

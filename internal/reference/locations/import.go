@@ -30,8 +30,10 @@ import (
 // locations with the airport function, from three sources only, never derived from a code's last three letters (a
 // location with the airport function need not have an IATA code; ref/000002's rule): the release's IATA column where it
 // is filled, the previous edition's codes whose airport the release keeps, and a mapping file of IATA code and
-// UN/LOCODE pairs its user takes from IATA's own data. A code two airports would take, or an airport two codes would
-// name, is left out and reported; so is a pair whose location the release lacks or gives no airport function. The
+// UN/LOCODE pairs its user takes from IATA's own data. The file is what its user answers for: a pair of the other two that
+// gives its code to another airport, or its airport another code, gives way and is reported. Otherwise a code two airports
+// would take, or an airport two codes would name, is left out and reported; so is a pair whose location the release lacks
+// or gives no airport function. The
 // files are given by their user: the tool reads nothing from the network. The edition becomes current only when asked.
 
 // ImportSpec names the edition a release becomes.
@@ -64,6 +66,7 @@ type ImportReport struct {
 	Aliases        int
 	Skipped        int      // rows without a code, a status or the classifiers, or removed (Change X)
 	AmbiguousIATA  []string // IATA codes left out: two airports would take one, or an airport two codes would name
+	Overruled      []string // pairs "<IATA>=<UN/LOCODE>" of the column or the previous edition the IATA file says otherwise of
 	NotAnAirport   []string // pairs "<IATA>=<UN/LOCODE>" of the column or the file whose location is missing or no airport
 	CarriedDropped int      // a previous edition's IATA codes whose airport the release lacks
 	AliasesDropped int      // a previous edition's aliases whose codes the release lacks
@@ -189,7 +192,7 @@ func Import(ctx context.Context, conn Beginner, release io.Reader, spec ImportSp
 		return ImportReport{}, err
 	}
 	if spec.Current {
-		if _, err = setCurrent(ctx, tx, spec.Edition, report.AirportsLacked); err != nil {
+		if _, err = setCurrent(ctx, tx, spec.Edition, report.AirportsLacked, "nothing is written; give their codes in the IATA file and import it again"); err != nil {
 			return ImportReport{}, err
 		}
 	}
@@ -203,10 +206,12 @@ const maxRelease = 256 << 20
 func readWhole(r io.Reader, limit int64) ([]byte, error) {
 	b, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err == nil && int64(len(b)) > limit {
-		err = fmt.Errorf("longer than %d MiB", limit>>20)
+		err = errTooLong
 	}
 	return b, err
 }
+
+var errTooLong = errors.New("longer than this tool reads (a release 256 MiB unpacked, all its parts together; an IATA file 16 MiB)")
 
 // checkCountries refuses a release that lacks countries the current edition has: the UNECE's list comes in parts in the
 // countries' order, and one whose last part is missing reads as a whole one (V2.197).
@@ -237,10 +242,9 @@ func airportsLacked(ctx context.Context, tx pgx.Tx, edition string, iata []strin
 }
 
 // setCurrent makes the edition the current one, and answers the one it was before; not while it lacks an airport asked for.
-func setCurrent(ctx context.Context, tx pgx.Tx, edition string, lacked []string) (string, error) {
+func setCurrent(ctx context.Context, tx pgx.Tx, edition string, lacked []string, then string) (string, error) {
 	if len(lacked) > 0 {
-		return "", fmt.Errorf("locations: edition %s has no airport %s: it is not made current; give their codes in the IATA file and import it under another name",
-			edition, strings.Join(lacked, " "))
+		return "", fmt.Errorf("locations: edition %s has no airport %s: it is not made current; %s", edition, strings.Join(lacked, " "), then)
 	}
 	var before string
 	if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT edition FROM cargo_ref.location_edition WHERE is_current), '')`).Scan(&before); err != nil {
@@ -275,7 +279,7 @@ func MakeCurrent(ctx context.Context, conn Beginner, edition string, airports []
 	if !known {
 		return "", fmt.Errorf("locations: no edition %s", edition)
 	}
-	before, err := setCurrent(ctx, tx, edition, lacked)
+	before, err := setCurrent(ctx, tx, edition, lacked, "give their codes in the IATA file and import the release under another name")
 	if err != nil {
 		return "", err
 	}
@@ -413,7 +417,11 @@ func parseRelease(body []byte, report *ImportReport) ([]location, [][2]string, e
 
 // parseIATA reads an IATA file: lines "<IATA code>,<UN/LOCODE>", a header line allowed.
 func parseIATA(f io.Reader) ([][2]string, error) {
-	r := csv.NewReader(io.LimitReader(f, 16<<20))
+	body, err := readWhole(f, 16<<20)
+	if err != nil {
+		return nil, fmt.Errorf("locations: the IATA file: %w", err)
+	}
+	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")))) // Excel's CSV begins with a byte order mark
 	r.FieldsPerRecord = -1
 	var out [][2]string
 	for line := 1; ; line++ {
@@ -444,7 +452,8 @@ type airport struct {
 }
 
 // airportCodes joins the pairs of the three sources: a pair whose location is an airport of the release, kept when its
-// code names no other airport and its airport no other code.
+// code names no other airport and its airport no other code. The file's pairs come first: another source's pair that
+// contradicts one gives way (V2.197's recheck, R4: a conflict of the release's own could be settled nowhere).
 func airportCodes(locs []location, column, carried, file [][2]string, report *ImportReport) []airport {
 	isAirport := map[string]bool{}
 	for _, l := range locs {
@@ -467,9 +476,20 @@ func airportCodes(locs []location, column, carried, file [][2]string, report *Im
 			}
 		}
 	}
+	add(file, "FILE")
+	fileIATA, fileCode := map[string]bool{}, map[string]bool{}
+	for p := range sources {
+		fileIATA[p[0]], fileCode[p[1]] = true, true
+	}
 	add(column, "COLUMN")
 	add(carried, "CARRIED")
-	add(file, "FILE")
+	for p, src := range sources {
+		if !slices.Contains(src, "FILE") && (fileIATA[p[0]] || fileCode[p[1]]) {
+			report.Overruled = append(report.Overruled, p[0]+"="+p[1])
+			delete(sources, p)
+		}
+	}
+	sort.Strings(report.Overruled)
 	byIATA, byCode := map[string]int{}, map[string]int{}
 	for p := range sources {
 		byIATA[p[0]]++

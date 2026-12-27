@@ -80,11 +80,21 @@ describe('the identity platform', () => {
     await vi.waitFor(() => expect(fake.calls).toContain('getUser'));
     await Promise.resolve();
     session.clearSession();
+    sessionStorage.setItem('oidc.s1', '{"code_verifier":"v"}'); // the next login, begun before the renewal answers
     answer();
     await renewal;
     expect(session.getSession()).toBeNull();
     expect(fake.calls).toContain('revoke');
-    expect(Object.keys(sessionStorage)).toEqual([]);
+    expect(Object.keys(sessionStorage)).toEqual(['oidc.s1']);
+  });
+
+  it('drops tokens a sign-out left behind once the app starts without a session, and nothing of a login under way', async () => {
+    const oidc = await import('../auth/oidc');
+    sessionStorage.setItem('oidc.user:https://id.example:cargo-ui', '{"refresh_token":"rt2"}');
+    sessionStorage.setItem('oidc.s1', '{}');
+    await oidc.resumeOidc(cfg);
+    expect(Object.keys(sessionStorage)).toEqual(['oidc.s1']);
+    expect(fake.calls).toEqual([]);
   });
 
   it('redeems the callback once, however often it is asked', async () => {
