@@ -146,10 +146,12 @@ export function withTab(tabs: readonly Tab[], id: string): Tab[] {
 }
 
 /** The page shown went to another address in the same place of the history: another part of the record, another filter
- * (V2.199). Its tab goes with it instead of a second one of the same name; a tab of that address already there stays. */
+ * (V2.199). Its tab goes with it instead of a second one of the same name; a tab of that address already there stays,
+ * pinned when either was. */
 export function movedTab(tabs: readonly Tab[], was: string, now: string): Tab[] {
   if (was === HOME || was === now || was.split(/[?#]/)[0] !== now.split(/[?#]/)[0]) return [...tabs];
-  if (tabs.some((t) => t.id === now)) return tabs.filter((t) => t.id !== was);
+  const pinned = tabs.some((t) => t.id === was && t.pinned);
+  if (tabs.some((t) => t.id === now)) return tabs.filter((t) => t.id !== was).map((t) => (t.id === now && pinned ? { ...t, pinned } : t));
   return tabs.map((t) => (t.id === was ? { ...t, id: now, name: tabTitle(now) } : t));
 }
 

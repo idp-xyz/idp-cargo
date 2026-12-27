@@ -138,7 +138,7 @@ export function LoadPlans({ consolidation }: { consolidation: string }) {
   return (
     <Section title={u.plan.title}
       actions={p?.confirmable && allowed('phy:ConfirmLoadPlan') ? <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setConfirming(true)}>{u.plan.confirm}</Button> : null}>
-      <SelectField label={u.fields.booking} value={chosen} onChange={setBooking} none={u.fields.noBooking} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
+      <SelectField label={u.fields.booking} value={chosen} onChange={setBooking} empty={(bookings.data ?? []).length === 0 ? u.fields.noBooking : undefined} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
       {plan.isError ? <ProblemView error={plan.error} onRetry={() => void plan.refetch()} /> : p && (
         <>
           <Facts rows={[

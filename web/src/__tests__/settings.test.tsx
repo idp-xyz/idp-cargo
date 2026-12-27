@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { configureApi } from '../api/http';
 import { matchesTemplate } from '../api/paths';
+import { keepPeople } from '../api/people';
 import { destinationOf } from '../api/where';
 import { zhCN } from '../i18n/zh-CN';
 import { bookingStates, inboundReasons } from '../i18n/integration';
@@ -98,7 +99,7 @@ describe('the onboarding (9 to 11)', () => {
   });
   it('is confirmed as it was read: its digest, the statement copied, the administrator named', () => {
     const seen = onboarding('PROPOSED');
-    const form = { copy: '客户接受：\n由一人复核', admin: 'boss' };
+    const form = { copy: '客户接受：\n由一人复核', admin: { text: 'boss', asID: true } };
     expect(confirmBody(seen, seen, form)).toEqual({ acknowledged_text: seen.risk_statement, plan_sha256: seen.plan_sha256, administrator_id: 'boss' });
     expect(confirmBody({ ...seen, single_administrator: false }, { ...seen, single_administrator: false }, form)).not.toHaveProperty('administrator_id');
     // the statement kept with Windows line ends is copied by a text field that answers \n, and sent as it was kept
@@ -106,8 +107,12 @@ describe('the onboarding (9 to 11)', () => {
     expect(confirmBody(windows, windows, form)).toMatchObject({ acknowledged_text: '客户接受：\r\n由一人复核' });
     expect(confirmBody(seen, { ...seen, plan_sha256: 'b'.repeat(64) }, form)).toBe(o.confirm.changed);
     expect(confirmBody(seen, seen, { ...form, copy: '客户接受' })).toBe(o.confirm.copyWrong);
-    expect([confirmBody(seen, seen, { ...form, admin: '' }), confirmBody(seen, seen, { ...form, admin: 'boss ' }), confirmBody(seen, seen, { ...form, admin: '管'.repeat(43) }), confirmBody(seen, seen, { ...form, admin: 'consultant' })])
-      .toEqual([zhCN.command.required(o.confirm.admin), o.confirm.adminWrong, o.confirm.adminWrong, o.confirm.adminProposer]);
+    expect([confirmBody(seen, seen, { ...form, admin: { text: '', asID: true } }), confirmBody(seen, seen, { ...form, admin: { text: 'b'.repeat(129), asID: true } }), confirmBody(seen, seen, { ...form, admin: { text: 'boss', asID: false } }), confirmBody(seen, seen, { ...form, admin: { text: 'consultant', asID: true } })])
+      .toEqual([zhCN.command.required(o.confirm.admin), o.confirm.adminWrong, zhCN.people.sayID('boss'), o.confirm.adminProposer]);
+    // the proposer under their own name, one of two who have it: refused before anything is sent (V2.199's review, M2)
+    keepPeople([{ actor_id: 'consultant', name: '王伟' }, { actor_id: 'boss', name: '王伟' }]);
+    expect(confirmBody(seen, seen, { ...form, admin: { text: '王伟', asID: false } })).toBe(zhCN.people.shared('王伟', 2));
+    keepPeople([]);
   });
   it('says what can be done next, and by whom', () => {
     const all = { propose: true, confirm: true, end: true };

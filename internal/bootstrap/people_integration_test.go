@@ -209,6 +209,29 @@ func TestThePeopleAreKeptThreeYearsOnPostgres(t *testing.T) {
 	if err = store.Seen(ctx, identity.Principal{TenantID: tenant, ActorID: "young", Name: "Person young", Roles: []string{"docs", "ops"}}); err != nil || before < 1000 || ago("young") != 0 {
 		t.Fatalf("seen again: %v, %d days before, %d now", err, before, ago("young"))
 	}
+	writes := func(id, name string, back string) (written bool) {
+		t.Helper()
+		seen(id, back)
+		at := func() (row string) {
+			if err := conn.QueryRow(ctx, `SELECT xmin::text FROM cargo_platform.person WHERE tenant_id=$1 AND actor_id=$2`, tenant, id).Scan(&row); err != nil {
+				t.Fatal(err)
+			}
+			return row
+		}
+		was := at()
+		if err := store.Seen(ctx, identity.Principal{TenantID: tenant, ActorID: id, Name: name, Roles: []string{"ops", "docs"}}); err != nil {
+			t.Fatal(err)
+		}
+		return at() != was
+	}
+	if writes("today", "Person today", "23 hours") || !writes("today", "Person today", "25 hours") || !writes("today", "Another name", "1 hour") {
+		t.Fatal("a person is written once a day, or at once when the name changed")
+	}
+	// a request that finds more people than it lists says so (V2.199's review, L3)
+	if err = raw(`INSERT INTO cargo_platform.personal_data_request (tenant_id,request_id,kind,requester_reference,looked_for,hits,incomplete,status,opened_by,opened_at)
+          VALUES ($1,'PDR-' || md5($1),'ACCESS','R-1','{name}','[]','{PLATFORM}','OPEN','p-1',now())`); err != nil {
+		t.Fatal(err)
+	}
 	var pgErr *pgconn.PgError
 	if err = raw(`DELETE FROM cargo_platform.person WHERE tenant_id=$1`); !errors.As(err, &pgErr) || pgErr.ConstraintName != "person_kept" {
 		t.Fatalf("a person seen lately deleted: %v", err)

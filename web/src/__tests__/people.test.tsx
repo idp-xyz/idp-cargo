@@ -1,10 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useState } from 'react';
-import { keepPeople, namesOf, peopleQuery, personOf, who, type Person } from '../api/people';
+import { useState, type ReactNode } from 'react';
+import { chosen, keepPeople, namesOf, nobodyTyped, peopleQuery, personOf, who, type Person } from '../api/people';
 import { configureApi } from '../api/http';
-import { PersonInput } from '../components/PersonInput';
+import { FilterPerson, PersonInput } from '../components/PersonInput';
+import { basisShown } from '../pages/customs/release';
+import { reasonShown } from '../pages/settings/rules';
+import { zhCN } from '../i18n/zh-CN';
 
 // The people's names in place of their ids (V2.199; 验收标准_阶段12_试点准备.md 六).
 
@@ -24,6 +27,13 @@ describe('who did a thing', () => {
     keepPeople([]); // another person signs in
     expect(who(dora.actor_id)).toBe(dora.actor_id);
   });
+  it('is named also inside the sentences the server writes (V2.199’s review, M3)', () => {
+    keepPeople(people);
+    expect(basisShown(`FIN has no decision; overridden by ${dora.actor_id} at 2026-12-27T02:00:00Z: the bank confirmed`)).toMatch(/^财务没有结论，李朵 在 .* 写明原因放行：the bank confirmed$/);
+    expect(basisShown('the consignee is not named: a document to order is released against originals')).toBe('收货人不是记名的：凭指示的分单要凭正本放货');
+    expect(reasonShown(`onboarding OB-1 withdrawn by ${dora.actor_id} at 2026-12-27T02:00:00Z; the reason is in the onboarding's record`)).toContain('李朵');
+    expect(reasonShown(`onboarding OB-1: proposed by ${dora.actor_id} at 2026-12-27T02:00:00Z; held until the customer's owner confirms the onboarding, which approves it`)).toContain('李朵 提出');
+  });
   it('is read once for the session, and a failure leaves the ids', async () => {
     configureApi({ session: () => ({ token: 't', login: 'L' }), onUnauthorized: () => {} });
     const answer = (status: number, body: unknown) => vi.stubGlobal('fetch', () => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })));
@@ -38,31 +48,73 @@ describe('who did a thing', () => {
 });
 
 describe('a colleague chosen (六 4)', () => {
-  it('by the name shown, by a name only one has, by the id; what names nobody stays what it is', () => {
+  it('by the name shown, by a name only one has, by the id; a name two have or nobody has is nobody', () => {
     keepPeople(people);
     expect(namesOf(people).size).toBe(3);
-    expect(['李朵', ' 李朵 ', '王伟（77aa0b1c）', dora.actor_id, '王伟', 'ops-7', ''].map((t) => personOf(people, t))).toEqual([dora.actor_id, dora.actor_id, other.actor_id, dora.actor_id, '王伟', 'ops-7', '']);
+    expect(['李朵', ' 李朵 ', '王伟（77aa0b1c）', dora.actor_id, '王伟', 'ops-7', ''].map(personOf))
+      .toEqual([{ id: dora.actor_id }, { id: dora.actor_id }, { id: other.actor_id }, { id: dora.actor_id }, { shared: 2 }, { shared: 0 }, { shared: 0 }]);
   });
-  it('is given by the id and said by the name, which the hint tells apart from an id typed', async () => {
+  it('people of one name whose ids begin alike are told apart, and nobody reads as the system (L4)', () => {
+    const alike: Person[] = [{ actor_id: 'ops-user-1', name: '王伟' }, { actor_id: 'ops-user-2', name: '王伟' }, { actor_id: 'x-1', name: '后台程序' }];
+    keepPeople(alike);
+    expect(alike.map((p) => who(p.actor_id))).toEqual(['王伟（ops-user-1）', '王伟（ops-user-2）', '后台程序（x-1）']);
+    expect(personOf('王伟（ops-user-2）')).toEqual({ id: 'ops-user-2' });
+  });
+  it('what is sent is an id or nothing: a shared name and an unknown one say why, an unknown id is asked about', () => {
+    keepPeople(people);
+    const k = zhCN.people;
+    expect([chosen({ text: ' 李朵 ', asID: false }), chosen({ text: '王伟', asID: true }), chosen({ text: '李', asID: true }), chosen({ text: 'wang wei', asID: true }), chosen({ text: 'ops-7', asID: false }), chosen({ text: 'ops-7', asID: true })])
+      .toEqual([{ id: dora.actor_id }, { problem: k.shared('王伟', 2), mayBeID: false }, { problem: k.nobody('李'), mayBeID: false }, { problem: k.nobody('wang wei'), mayBeID: false }, { problem: k.sayID('ops-7'), mayBeID: true }, { id: 'ops-7' }]);
+    keepPeople([]);
+    expect(chosen({ text: '李朵', asID: false })).toEqual({ problem: k.unread, mayBeID: false });
+  });
+
+  const show = (form: () => ReactNode) => {
     keepPeople(people);
     configureApi({ session: () => ({ token: 't', login: 'L' }), onUnauthorized: () => {} });
     vi.stubGlobal('fetch', (url: string) => Promise.resolve(new Response(JSON.stringify({ items: url.includes('/v1/people') ? people : [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
-    let given = '';
-    function Form() {
-      const [id, setId] = useState('');
-      given = id;
-      return <PersonInput label="转交给" value={id} onChange={setId} />;
-    }
-    const { container } = render(<QueryClientProvider client={new QueryClient()}><Form /></QueryClientProvider>);
+    const Form = form;
+    return render(<QueryClientProvider client={new QueryClient()}><Form /></QueryClientProvider>);
+  };
+  it('the field says whom the text was taken for, and asks whether an unknown id is one', async () => {
+    let given = nobodyTyped;
+    const { container } = show(function Form() {
+      const [x, setX] = useState(nobodyTyped);
+      given = x;
+      return <PersonInput label="转交给" value={x} onChange={setX} />;
+    });
     // those seen lately first
     await waitFor(() => expect([...container.querySelectorAll('option')].map((o) => o.value)).toEqual(['李朵', '王伟（77aa0b1c）', '王伟（fc92a315）']));
     const input = screen.getByRole('combobox', { name: '转交给' });
+    const type = (value: string) => fireEvent.change(input, { target: { value } });
+    type('李朵');
+    expect(chosen(given)).toEqual({ id: dora.actor_id });
+    expect(screen.getByRole('status').textContent).toBe(`李朵，用户编号 ${dora.actor_id}`);
+    type('王伟');
+    expect(screen.getByRole('status').textContent).toBe('有 2 个人叫“王伟”：从名单里选，名字后面带编号');
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    type('ops-7');
+    const box = screen.getByRole('checkbox', { name: '“ops-7”是用户编号，这个人还没登录过' });
+    fireEvent.click(box);
+    expect(chosen(given)).toEqual({ id: 'ops-7' });
+    type('ops-8'); // another text is asked about anew
+    expect('problem' in chosen(given)).toBe(true);
+  });
+  it('a filter says below it why a name finds nothing, and is emptied from outside (L6)', async () => {
+    let clear = () => {};
+    show(function Form() {
+      const [id, setId] = useState('');
+      clear = () => setId('');
+      return <FilterPerson label="处理人" value={id} onChange={setId} />;
+    });
+    const input = screen.getByRole<HTMLInputElement>('combobox', { name: '处理人' });
+    fireEvent.change(input, { target: { value: '王伟' } });
+    expect(screen.getByRole('status').textContent).toBe('有 2 个同名的人，从名单里选');
+    fireEvent.change(input, { target: { value: '王' } });
+    expect(screen.getByRole('status').textContent).toBe('名单里没有，按编号查找');
     fireEvent.change(input, { target: { value: '李朵' } });
-    expect(given).toBe(dora.actor_id);
-    expect((input as HTMLInputElement).value).toBe('李朵');
-    screen.getByText(`李朵，用户编号 ${dora.actor_id}`);
-    fireEvent.change(input, { target: { value: '李' } });
-    expect(given).toBe('李');
-    screen.getByText('名单里没有，按用户编号 李 提交');
+    expect([screen.getByRole('status').textContent, input.value]).toEqual(['', '李朵']);
+    act(() => clear());
+    await waitFor(() => expect(input.value).toBe(''));
   });
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -113,6 +113,13 @@ export function Shell() {
     shown.current = active;
     setTabs((ts) => withTab(movedTab(ts.filter((t) => t.id !== gone), was, active), active));
   }, [active]);
+  // A page opened anew starts anew, also when the same page was shown at another address: its filters and its tab are the new
+  // address's (V2.199's review, M5). Another query in the same place of the history (a tab or a filter chosen on the page)
+  // keeps the page. The address is that of the page shown, which follows the location's.
+  const address = useRouterState({ select: (s) => { const leaf = s.matches.at(-1); return `${leaf?.pathname ?? ''}${JSON.stringify(leaf?.search ?? {})}`; } });
+  const place = useRouterState({ select: (s) => s.location.state.__TSR_index });
+  const [visit, setVisit] = useState({ address, place, no: 0 });
+  if (visit.address !== address) setVisit({ address, place, no: visit.place === place ? visit.no : visit.no + 1 });
   const shownTabs = tabs.some((t) => t.id === active) ? tabs : withTab(tabs, active);
   useEffect(() => onStayed(() => { leaving.current = null; }), []);
   useEffect(() => {
@@ -267,8 +274,9 @@ export function Shell() {
               renderContent={() => (
                 <main id={MAIN} tabIndex={-1} aria-label={zhCN.shell.main} className="flex-1 min-h-0 flex flex-col overflow-hidden outline-none">
                   {/* what a person may do is known first: a page would say that they may not (V2.196, and its recheck, N4);
-                      then the people's names, or that they could not be read: a page would show ids (V2.199) */}
-                  {me.data && !people.isPending ? <Outlet />
+                      then the people's names, or that they could not be read: a page would show ids (V2.199). The first answer
+                      only: a read that failed is pending again at the next one, and the page stays (its review, M1) */}
+                  {me.data && people.isFetched ? <Fragment key={visit.no}><Outlet /></Fragment>
                     : me.data || me.isPending ? <LoadingState title={zhCN.states.loading} />
                     : <div className="p-4"><ProblemView error={me.error} onRetry={() => void me.refetch()} /></div>}
                 </main>

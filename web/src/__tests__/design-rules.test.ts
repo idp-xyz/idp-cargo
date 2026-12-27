@@ -35,6 +35,13 @@ describe('the design rules', () => {
     expect(found).toEqual([]);
   });
 
+  // a page's own tab goes to its address in the same place of the history, and its work tab with it (V2.199, 阶段12 六 8)
+  it('changes a page’s own tab in place', () => {
+    const own = files.flatMap((f) => readFileSync(f, 'utf8').split('\n').filter((l) => /(onTab=\{|const setTab = ).*navigate\(/.test(l)).map((l) => `${f}: ${/replace: true/.test(l)}`));
+    expect(own.length).toBeGreaterThan(5);
+    expect(own.filter((l) => l.endsWith('false'))).toEqual([]);
+  });
+
   it('writes no text under 12px', () => {
     const small = files.flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/text-\[(\d+)px\]/g)].filter((m) => Number(m[1]) < 12).map((m) => `${f}: ${m[0]}`));
     expect(small).toEqual([]);

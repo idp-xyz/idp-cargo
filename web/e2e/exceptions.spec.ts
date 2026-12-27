@@ -51,7 +51,8 @@ test('the documents desk handles the cases of its own role: taken, noted, handed
   await axe(d1, 'exception case of the documents desk');
   await d1.getByRole('button', { name: '转交', exact: true }).click();
   await dialog(d1).getByLabel('转交给', { exact: true }).fill('没登录过的人');
-  await expect(dialog(d1).getByText('没登录过的人', { exact: false }).last()).toBeVisible(); // taken as an id, and said so
+  await expect(dialog(d1).getByRole('status')).toContainText('名单里没有“没登录过的人”'); // no name is taken for an id
+  await expect(dialog(d1).getByRole('checkbox')).toHaveCount(0);
   await dialog(d1).getByLabel('转交给', { exact: true }).fill('李青');
   await expect(dialog(d1).getByText('doc-2', { exact: false })).toBeVisible();
   await dialog(d1).getByLabel('原因', { exact: true }).fill('我明天不在，请接着跟');

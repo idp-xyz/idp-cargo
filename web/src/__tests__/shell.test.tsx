@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { UIMessagesProvider, zhCN as uiZhCN } from '@idpxyz/ui-primitives';
 import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter, useBlocker } from '@tanstack/react-router';
@@ -43,7 +43,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const open = async () => {
+const open = async (client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) => {
   const root = createRootRoute();
   const shell = createRoute({ getParentRoute: () => root, id: 'shell', component: Shell });
   const orders = createRoute({ getParentRoute: () => shell, path: '/orders', component: () => <p>orders</p> });
@@ -52,7 +52,7 @@ const open = async () => {
   const r = createRouter({ routeTree: root.addChildren([shell.addChildren([orders, held, shipment])]), history: createMemoryHistory({ initialEntries: ['/orders'] }) });
   render(
     <UIMessagesProvider messages={uiZhCN}>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={r as never} /></QueryClientProvider>
+      <QueryClientProvider client={client}><RouterProvider router={r as never} /></QueryClientProvider>
     </UIMessagesProvider>,
   );
   await screen.findByText('orders');
@@ -95,6 +95,37 @@ it('another part of the page shown takes its tab along; opened anew it has its o
   expect(screen.getByLabelText<HTMLInputElement>('note').value).toBe('typed'); // the page stays as it is
   await r.navigate({ href: '/shipments/S-1?tab=cost' });
   await waitFor(() => expect(own()).toBe(2));
+  // opened at another address the page starts anew, back and forth as well; within one address it keeps what is typed (M5)
+  const note = () => screen.getByLabelText<HTMLInputElement>('note');
+  await waitFor(() => expect(note().value).toBe(''));
+  fireEvent.change(note(), { target: { value: 'again' } });
+  await r.navigate({ href: '/shipments/S-1?tab=lots', replace: true });
+  await waitFor(() => expect(own()).toBe(1));
+  expect(note().value).toBe('again');
+  await r.navigate({ href: '/shipments/S-1' });
+  await waitFor(() => expect(note().value).toBe(''));
+});
+
+it('the people not read, then or later: the page is shown with the ids and stays as it is (V2.199’s review, M1)', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const down = () => new Response('{}', { status: 500, headers: { 'Content-Type': 'application/json' } });
+  let asked = 0;
+  let answer: (r: Response) => void = () => {};
+  vi.stubGlobal('fetch', (url: string) => {
+    if (!url.includes('/v1/people')) return Promise.resolve(new Response(JSON.stringify(url.includes('/v1/me') ? { actor_id: 'me', permissions: [], named_actions: [], roles: [] } : { items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    return ++asked === 1 ? Promise.resolve(down()) : new Promise<Response>((done) => { answer = done; });
+  });
+  const r = await open(client);
+  fireEvent.click(screen.getByText('saved'));
+  await r.navigate({ href: '/shipments/S-1' });
+  fireEvent.change(await screen.findByLabelText('note'), { target: { value: 'typed' } });
+  // read again, as when the window has the focus again: the page is there while the answer is awaited, and after it
+  act(() => void client.refetchQueries({ queryKey: ['people'] }));
+  await waitFor(() => expect(asked).toBe(2));
+  await act(() => new Promise((r) => { setTimeout(r, 20); }));
+  expect(screen.getByLabelText<HTMLInputElement>('note').value).toBe('typed');
+  await act(async () => { answer(down()); await new Promise((r) => { setTimeout(r, 20); }); });
+  expect(screen.getByLabelText<HTMLInputElement>('note').value).toBe('typed');
 });
 
 it('no page before the person’s rights are read: it would say they have none; a failure says so and is tried again (V2.196)', async () => {

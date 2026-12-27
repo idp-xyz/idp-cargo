@@ -30,7 +30,7 @@ export function ScreeningPage() {
     ...(allowed('cus:Read') ? [{ id: 'gate', label: s.tabs.gate, content: () => <Gate /> }] : []),
   ];
   if (tabs.length === 0) return <p role="status" className="p-4">{zhCN.errors.FORBIDDEN}</p>;
-  return <DetailPage title={s.title} tab={search.tab ?? tabs[0]!.id} onTab={(tab) => void navigate({ to: '/screening', search: (tab === tabs[0]!.id ? {} : { tab }) as Record<string, unknown> })} tabs={tabs} />;
+  return <DetailPage title={s.title} tab={search.tab ?? tabs[0]!.id} onTab={(tab) => void navigate({ to: '/screening', search: (tab === tabs[0]!.id ? {} : { tab }) as Record<string, unknown>, replace: true })} tabs={tabs} />;
 }
 
 /** Those held, as CUS answers them: to be decided first, the longest held first, the confirmed last. */

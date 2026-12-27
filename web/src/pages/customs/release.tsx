@@ -293,6 +293,11 @@ export function releaseToText(to?: string): string {
   return holder ? g.holderOf(Number(holder[1])) : (to ?? '');
 }
 
+/** A condition's basis in Chinese, whoever overrode FIN by their name (DOC keeps the id; V2.199's review, M3). */
+export function basisShown(basis?: string): string {
+  return customsSays((basis ?? '').replace(/^(FIN has no decision; overridden by )(\S+)( at )/, (_, before: string, id: string, after: string) => `${before}${who(id)}${after}`));
+}
+
 function Conditions({ list, caption }: { list: Condition[]; caption: string }) {
   const enums = useEnums();
   return (
@@ -300,7 +305,7 @@ function Conditions({ list, caption }: { list: Condition[]; caption: string }) {
       columns={[
         { id: 'condition', header: g.conditionCols.condition, enableSorting: false, accessorFn: (c) => enums.name('doc.cargo_release.condition', c.condition) },
         { id: 'result', header: g.conditionCols.result, enableSorting: false, accessorFn: (c) => enums.name('doc.cargo_release.result', c.result), cell: (v) => <Tag tone={conditionTone(v.row.original.result)}>{enums.name('doc.cargo_release.result', v.row.original.result)}</Tag> },
-        { id: 'basis', header: g.conditionCols.basis, enableSorting: false, accessorFn: (c) => customsSays(c.basis) },
+        { id: 'basis', header: g.conditionCols.basis, enableSorting: false, accessorFn: (c) => basisShown(c.basis) },
         { id: 'who', header: g.conditionCols.who, enableSorting: false, accessorFn: (c) => (stopping([c]).length > 0 ? (g.who[c.condition ?? ''] ?? '') : '') },
       ]} />
   );

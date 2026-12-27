@@ -1,5 +1,6 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { person } from './ground';
 
 // The browser walk of V2.182 (验收标准_阶段11_界面.md 十三 12), on a real cargo-api and database, in a tenant of its own made
 // here through the UI: the legal entity, a customer, an airline with its IATA codes, a rate card, a quote, an order, two
@@ -1757,11 +1758,11 @@ test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with
   await closeDialog(o2);
   await o1.reload();
   await o1.getByRole('button', { name: '转交', exact: true }).click();
-  await field(o1, '转交给').fill('ops-1');
+  await person(o1, '转交给', 'ops-1');
   await field(o1, '原因').fill('换班，请接着跟');
   await submit(o1, false);
   await expect(dialog(o1).getByRole('alert')).toContainText('现在就由这个人处理'); // to another than the holder
-  await field(o1, '转交给').fill('ops-2');
+  await person(o1, '转交给', 'ops-2');
   await submitFresh(o1);
   await closeDialog(o1);
   // ops-2 finds it under 只看我的; ops-1 takes it back only with a reason

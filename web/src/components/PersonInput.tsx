@@ -1,51 +1,60 @@
 import { useId, useState } from 'react';
-import { personOf, usePeople, who } from '../api/people';
+import { chosen, nobodyTyped, personOf, usePeople, who, type Typed } from '../api/people';
 import { useEnums } from '../api/enums';
 import { zhCN } from '../i18n/zh-CN';
 import { Field } from './Fields';
 
 // A colleague chosen by name (V2.199; 验收标准_阶段12_试点准备.md 六 4): the people who signed in, those seen lately first,
-// with their roles; what is kept is the id. Whoever is not among them can be given by the id, which the hint says.
+// with their roles; what is sent is the id. Whoever is not among them can be given by the id, which the person confirms.
+// What the text was taken for is said below the field as it changes.
 
 const k = zhCN.people;
 
-function usePerson(value: string, onChange: (id: string) => void) {
-  const people = usePeople();
+function People({ id }: { id: string }) {
   const enums = useEnums();
-  const [text, setText] = useState(who(value));
-  // the value set from outside (a filter cleared) is shown; what was typed for it stays
-  const shown = personOf(people, text) === value ? text : who(value);
-  const known = people.some((p) => p.actor_id === value);
-  return {
-    text: shown,
-    type: (t: string) => { setText(t); onChange(personOf(people, t)); },
-    hint: !value ? k.hint : known ? k.chosen(who(value), value) : k.asID(value),
-    options: people.map((p) => <option key={p.actor_id} value={who(p.actor_id)}>{(p.roles ?? []).map((r) => enums.name('role', r)).join(zhCN.sep)}</option>),
-  };
+  return (
+    <datalist id={id}>
+      {usePeople().map((p) => <option key={p.actor_id} value={who(p.actor_id)}>{(p.roles ?? []).map((r) => enums.name('role', r)).join(zhCN.sep)}</option>)}
+    </datalist>
+  );
 }
 
-export function PersonInput({ label, note, value, onChange }: { label: string; note?: string; value: string; onChange: (id: string) => void }) {
+/** Somebody typed or chosen; the form asks chosen(value) for the id, or for why there is none. */
+export function PersonInput({ label, note, value, onChange }: { label: string; note?: string; value: Typed; onChange: (x: Typed) => void }) {
   const id = useId();
-  const p = usePerson(value, onChange);
+  const x = chosen(value);
+  const text = value.text.trim();
   return (
-    <Field label={label} hint={note ? `${note} ${p.hint}` : p.hint} id={id}>
+    <Field label={label} hint={note ? `${note} ${k.hint}` : k.hint} id={id}>
       <input id={id} list={`${id}-list`} className="h-9 w-full rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 text-[14px]"
-        value={p.text} onChange={(e) => p.type(e.target.value)} required maxLength={128} autoComplete="off" aria-describedby={`${id}-hint`} />
-      <datalist id={`${id}-list`}>{p.options}</datalist>
+        value={value.text} onChange={(e) => onChange({ text: e.target.value, asID: false })} required maxLength={128} autoComplete="off" aria-describedby={`${id}-hint`} />
+      <People id={`${id}-list`} />
+      <span role="status" className="text-[13px] text-idpxyz-text">{!text ? '' : 'problem' in x ? x.problem : 'id' in personOf(text) ? k.chosen(who(x.id), x.id) : ''}</span>
+      {(value.asID || ('problem' in x && x.mayBeID)) && (
+        <label className="flex items-center gap-2 text-[14px] text-idpxyz-text">
+          <input type="checkbox" className="h-4 w-4" checked={value.asID} onChange={(e) => onChange({ ...value, asID: e.target.checked })} />{k.asID(text)}
+        </label>
+      )}
     </Field>
   );
 }
 
-/** The same among a list's filters. */
+/** The same among a list's filters: a text that means nobody finds nothing, and the filter says why. */
 export function FilterPerson({ label, value, onChange }: { label: string; value: string; onChange: (id: string) => void }) {
   const id = useId();
-  const p = usePerson(value, onChange);
+  const [typed, setTyped] = useState(nobodyTyped.text);
+  const idOf = (t: string) => { const p = personOf(t); return 'id' in p ? p.id : t; };
+  // the value set from outside (a filter cleared) is shown; what was typed for it stays
+  const text = idOf(typed) === value ? typed : who(value);
+  const p = personOf(value);
+  const shared = personOf(text);
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-[13px] text-idpxyz-textMuted">{label}</label>
-      <input id={id} list={`${id}-list`} title={p.hint} className="h-9 w-36 rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 text-[14px]"
-        value={p.text} onChange={(e) => p.type(e.target.value)} maxLength={128} autoComplete="off" />
-      <datalist id={`${id}-list`}>{p.options}</datalist>
+      <input id={id} list={`${id}-list`} className="h-9 w-36 rounded border border-idpxyz-border bg-idpxyz-inputBg text-idpxyz-text px-2 text-[14px]"
+        value={text} onChange={(e) => { setTyped(e.target.value); onChange(idOf(e.target.value)); }} maxLength={128} autoComplete="off" aria-describedby={`${id}-hint`} />
+      <span id={`${id}-hint`} role="status" className="max-w-36 text-[13px] text-idpxyz-text">{!value.trim() || 'id' in p ? '' : 'shared' in shared && shared.shared > 1 ? k.sharedFilter(shared.shared) : k.nobodyFilter}</span>
+      <People id={`${id}-list`} />
     </div>
   );
 }

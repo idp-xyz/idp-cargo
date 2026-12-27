@@ -49,16 +49,17 @@ type Principal struct {
 // maxName is the length of a name the UI shows: a longer name claim is cut, never refused.
 const maxName = 100
 
-// displayName answers a name claim fit to show: trimmed, without control characters, at most maxName runes.
+// displayName answers a name claim fit to show: without control characters, trimmed, at most maxName runes; nothing for one
+// that shows nothing (V2.199's review, L2).
 func displayName(s string) string {
-	s = strings.Map(func(r rune) rune { // controls, and format characters: bidi overrides, zero-width (V2.178's review, L4)
+	s = strings.TrimSpace(strings.Map(func(r rune) rune { // controls, and format characters: bidi overrides, zero-width (V2.178's review, L4)
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return -1
 		}
 		return r
-	}, strings.TrimSpace(s))
+	}, s))
 	if r := []rune(s); len(r) > maxName {
-		s = string(r[:maxName])
+		s = strings.TrimSpace(string(r[:maxName]))
 	}
 	return s
 }

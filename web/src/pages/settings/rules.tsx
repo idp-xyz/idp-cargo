@@ -126,9 +126,9 @@ export function Entries({ set, items, entries }: { set: SettingsSet; items: read
  * Chinese, a person's own as they wrote it. */
 export function reasonShown(text?: string): string {
   const held = /^onboarding (\S+): proposed by (.+) at \S+; held until the customer's owner confirms the onboarding, which approves it$/.exec(text ?? '');
-  if (held) return r.byOnboarding(held[1]!, held[2]!);
+  if (held) return r.byOnboarding(held[1]!, who(held[2]));
   const withdrawn = /^onboarding (\S+) withdrawn by (.+) at \S+; the reason is in the onboarding's record$/.exec(text ?? '');
-  return withdrawn ? r.withdrawnWith(withdrawn[1]!, withdrawn[2]!) : (text ?? '');
+  return withdrawn ? r.withdrawnWith(withdrawn[1]!, who(withdrawn[2])) : (text ?? '');
 }
 
 // --- the rules in force and their changes ---
@@ -485,12 +485,12 @@ function Looser({ set, period }: { set: SettingsSet; period: string }) {
       {table(t.looser, x.looser_than_standard ?? [])}
       {table(t.exceptions, x.exceptions ?? [])}
       <Section title={t.changers}>
-        {(x.changers ?? []).length === 0 ? <p>{t.nothing}</p> : <DataTable caption={t.changers} rows={x.changers ?? []} rowKey={(a) => who(a.actor_id)}
+        {(x.changers ?? []).length === 0 ? <p>{t.nothing}</p> : <DataTable caption={t.changers} rows={x.changers ?? []} rowKey={(a) => a.actor_id ?? ''}
           columns={[{ id: 'who', header: t.who, accessorFn: (a) => who(a.actor_id) }, { id: 'proposed', header: t.proposedN, accessorFn: (a) => a.proposed ?? 0, sortFn: 'basic' }, { id: 'approved', header: t.approvedN, accessorFn: (a) => a.approved ?? 0, sortFn: 'basic' }]} />}
       </Section>
       {'work' in x && (
         <Section title={t.work}>
-          {(x.work ?? []).length === 0 ? <p>{t.nothing}</p> : <DataTable caption={t.work} rows={x.work ?? []} rowKey={(a) => who(a.actor_id)}
+          {(x.work ?? []).length === 0 ? <p>{t.nothing}</p> : <DataTable caption={t.work} rows={x.work ?? []} rowKey={(a) => a.actor_id ?? ''}
             columns={[{ id: 'who', header: t.who, accessorFn: (a) => who(a.actor_id) }, { id: 'submitted', header: t.submittedN, accessorFn: (a) => a.submitted ?? 0, sortFn: 'basic' }, { id: 'confirmed', header: t.confirmedN, accessorFn: (a) => a.confirmed ?? 0, sortFn: 'basic' }]} />}
         </Section>
       )}

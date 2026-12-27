@@ -272,7 +272,7 @@ export function ConsolidationPage() {
           [c.cols.departure, <DateTime key="d" at={v.planned_departure} kind="planned" />],
           [c.cols.cutOff, <DateTime key="k" at={v.house_cut_off} />],
           [c.cols.legalEntity, x.operating_legal_entity_id],
-          [c.cols.houses, <Link key="h" to="/consolidations/$id" params={{ id }} search={{ tab: 'houses' } as Record<string, unknown>} className="text-idpxyz-accent underline">{String((x.members ?? []).length)}</Link>],
+          [c.cols.houses, <Link key="h" to="/consolidations/$id" params={{ id }} search={{ tab: 'houses' } as Record<string, unknown>} replace className="text-idpxyz-accent underline">{String((x.members ?? []).length)}</Link>],
         ]} />
       </Section>
       {benchState((wb) => (
@@ -281,7 +281,7 @@ export function ConsolidationPage() {
             <Facts rows={[
               [c.cap.booked, c.cap.figures(wb.capacity?.booked_pieces ?? 0, qtyLabel(wb.capacity?.booked_gross_weight))],
               [c.cap.planned, c.cap.figures(wb.capacity?.planned_pieces ?? 0, qtyLabel(wb.capacity?.planned_gross_weight))],
-              [c.cap.short, <Link key="s" to="/consolidations/$id" params={{ id }} search={{ tab: 'bookings' } as Record<string, unknown>} className="text-idpxyz-accent underline">{c.cap.figures(wb.capacity?.short_pieces ?? 0, qtyLabel(wb.capacity?.short_gross_weight))}</Link>],
+              [c.cap.short, <Link key="s" to="/consolidations/$id" params={{ id }} search={{ tab: 'bookings' } as Record<string, unknown>} replace className="text-idpxyz-accent underline">{c.cap.figures(wb.capacity?.short_pieces ?? 0, qtyLabel(wb.capacity?.short_gross_weight))}</Link>],
             ]} />
           </Section>
           <Section title={c.toDos}>

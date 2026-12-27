@@ -17,7 +17,7 @@ import { DateTime, Unset } from '../../components/Values';
 import { FilterForm, FilterSelect, FilterText, ListLayout, usePaged } from '../../components/Lists';
 import { Window } from '../commercial/shipments';
 import type { ToDo } from '../../api/queries';
-import { who } from '../../api/people';
+import { chosen, nobodyTyped, who, type Typed } from '../../api/people';
 import { FilterPerson, PersonInput } from '../../components/PersonInput';
 import { GoTo } from '../todos/ToDosPage';
 import { SplitDialog, maySplit } from '../operations/split';
@@ -320,16 +320,18 @@ export function takeBody(fromAnother: boolean, reason: string): Record<string, u
 }
 
 /** An assignment's body: to another than who holds the case, with a reason (EVT's rule). */
-export function assignBody(holder: string | undefined, assignee: string, reason: string): Record<string, unknown> | string {
-  const m = missing([[x.fields.assignee, assignee]]);
+export function assignBody(holder: string | undefined, assignee: Typed, reason: string): Record<string, unknown> | string {
+  const to = chosen(assignee);
+  const m = missing([[x.fields.assignee, assignee.text]]);
   if (m) return m;
-  if (assignee.trim() === holder) return x.sameHolder;
-  return reasonProblem(reason) ?? { assignee: assignee.trim(), reason: reason.trim() };
+  if ('problem' in to) return to.problem;
+  if (to.id === holder) return x.sameHolder;
+  return reasonProblem(reason) ?? { assignee: to.id, reason: reason.trim() };
 }
 
 function CaseCommands({ kase, fromAnother, revision, dialog, close, done }: { kase: Case; fromAnother: boolean; revision: string | null; dialog: CaseDialog; close: () => void; done: () => void }) {
   const [reason, setReason] = useState('');
-  const [assignee, setAssignee] = useState('');
+  const [assignee, setAssignee] = useState(nobodyTyped);
   if (dialog === null) return null;
   const base = `/v1/exception-cases/${enc(kase.case_id ?? '')}`;
   const common = { open: true, onOpenChange: (o: boolean) => { if (!o) close(); }, revision, onDone: done, onReload: done };

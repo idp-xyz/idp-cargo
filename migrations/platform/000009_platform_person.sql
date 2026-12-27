@@ -38,3 +38,8 @@ ALTER TABLE cargo_platform.person ENABLE ROW LEVEL SECURITY;
 ALTER TABLE cargo_platform.person FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON cargo_platform.person USING (tenant_id = current_setting('app.tenant_id',true))
   WITH CHECK (tenant_id = current_setting('app.tenant_id',true));
+
+-- a personal data request looks here too, and may find more than it lists (V2.199's review, L3)
+ALTER TABLE cargo_platform.personal_data_request DROP CONSTRAINT personal_data_request_incomplete_check;
+ALTER TABLE cargo_platform.personal_data_request ADD CONSTRAINT personal_data_request_incomplete_check
+  CHECK (incomplete <@ ARRAY['ORG','COM','SEA','DOC','PLATFORM']);

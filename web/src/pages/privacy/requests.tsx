@@ -36,7 +36,7 @@ export function PrivacyPage() {
     ...(allowed('org:RecordTransferSafeguard') || allowed('doc:ReadProvisionRecords') ? [{ id: 'transfers', label: p.tabs.transfers, content: () => <Transfers /> }] : []),
   ];
   if (tabs.length === 0) return <p role="status" className="p-4">{zhCN.errors.FORBIDDEN}</p>;
-  return <DetailPage title={p.title} tabs={tabs} tab={search.tab ?? tabs[0]!.id} onTab={(tab) => void navigate({ to: '/personal-data-requests', search: (tab === tabs[0]!.id ? {} : { tab }) as Record<string, unknown> })} />;
+  return <DetailPage title={p.title} tabs={tabs} tab={search.tab ?? tabs[0]!.id} onTab={(tab) => void navigate({ to: '/personal-data-requests', search: (tab === tabs[0]!.id ? {} : { tab }) as Record<string, unknown>, replace: true })} />;
 }
 
 function Requests() {

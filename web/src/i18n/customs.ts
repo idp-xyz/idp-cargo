@@ -108,7 +108,7 @@ const says: ReadonlyArray<readonly [RegExp, (...m: string[]) => string]> = [
   [/^(\w+) of version (\d+): released to the named consignee (.+) \(DDD-029\)$/, (t, v, c) => `第 ${v} 版是${releaseTypes[t!] ?? t}，放给记名收货人 ${c}`],
   [/^FIN: the credit is in order \((.*)\)$/, (d) => `财务的信用结论是正常${d ? `（${d}）` : ''}`],
   [/^FIN holds the credit \((.*)\)$/, (d) => `财务冻结了信用${d ? `（${d}）` : ''}：找财务`],
-  [/^FIN has no decision; overridden by (\S+) at (\S+): (.+)$/, (by, at, why) => `财务没有结论，${by} 在 ${beijing(at!)} 写明原因放行：${why}`],
+  [/^FIN has no decision; overridden by (.+?) at (\S+): (.+)$/, (by, at, why) => `财务没有结论，${by} 在 ${beijing(at!)} 写明原因放行：${why}`],
   [/^FIN has no credit decision for (.*); an override with its reason is needed$/, (who) => `财务对 ${who || '委托方'} 还没有信用结论：找财务，或由有权限的人写明原因放行`],
   [/^the tenant's screening gate is not enabled$/, () => '没有启用筛查关卡'],
   [/^held by screening: /, () => '筛查扣留：找合规'],

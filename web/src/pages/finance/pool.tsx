@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
@@ -59,9 +59,6 @@ export function PoolPage() {
   return <PoolDetail id={id} />;
 }
 
-/** What was just done, told on the tab it leads to: the shell mounts a page anew at every address. */
-let carried: { id: string; text: string } | null = null;
-
 function PoolDetail({ id }: { id: string }) {
   const search = useSearch({ strict: false }) as { tab?: string; preview?: string | number };
   const navigate = useNavigate();
@@ -71,8 +68,7 @@ function PoolDetail({ id }: { id: string }) {
   const qc = useQueryClient();
   const q = useQuery(poolQuery(id));
   const [dialog, setDialog] = useState<PoolDialog>(null);
-  const [notice, setNotice] = useState<string | null>(() => (carried?.id === id ? carried.text : null));
-  useEffect(() => { carried = null; }, []);
+  const [notice, setNotice] = useState<string | null>(null); // told on the tab it leads to as well: the page stays (V2.199)
   const entity = q.data?.data.legal_entity_id ?? '';
   const settings = useQuery({ ...settingsQuery(entity), enabled: !!entity && allowed('fin:ApportionConsolCostInOneStep') });
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
@@ -161,7 +157,7 @@ function PoolDetail({ id }: { id: string }) {
           action(o.actions.close, 'fin:CloseConsolCostPool', 'close', open),
           action(o.actions.reopen, 'fin:ReopenConsolCostPool', 'reopen', x.state === 'CLOSED'),
         ]}
-        tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : 'costs'} onTab={(t) => go(t)} />
+        tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : 'costs'} onTab={(t) => { setNotice(null); go(t); }} />
       <PoolCommands key={JSON.stringify(dialog)} pool={x} revision={q.data.etag} dialog={dialog} close={() => setDialog(null)} reload={reload}
         done={(what, answer: Answer<unknown>) => {
           const version = (answer.data as FinReceipt).version ?? 0;
@@ -170,10 +166,7 @@ function PoolDetail({ id }: { id: string }) {
           const text = what === 'preview' ? o.previewed(version) : what === 'rate' ? f.jobs.linesAdded(version) : (o.done[what as keyof typeof o.done] ?? zhCN.command.done);
           setNotice(text);
           const preview = what === 'preview' ? version : 0;
-          if ((preview || what === 'submit' || what === 'oneStep') && !(search.tab === 'shares' && (Number(search.preview) || 0) === preview)) {
-            carried = { id, text };
-            go('shares', preview);
-          }
+          if ((preview || what === 'submit' || what === 'oneStep') && !(search.tab === 'shares' && (Number(search.preview) || 0) === preview)) go('shares', preview);
         }} />
     </>
   );

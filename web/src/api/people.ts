@@ -10,17 +10,27 @@ import { zhCN } from '../i18n/zh-CN';
 
 export type Person = components['schemas']['bootstrap.Person'];
 
+let known: readonly Person[] = [];
 let names: ReadonlyMap<string, string> = new Map();
 
-/** The names by id; of people with the same name, each with the first part of the id behind it. */
+/** The names by id; behind the name of people who share it, the first part of the id, as long as it takes to tell them
+ * apart (8 at least), and behind one that reads as the system's own (V2.199's review, L4). */
 export function namesOf(people: readonly Person[]): Map<string, string> {
-  const count = new Map<string, number>();
-  for (const p of people) count.set(p.name ?? '', (count.get(p.name ?? '') ?? 0) + 1);
-  return new Map(people.filter((p) => p.actor_id && p.name).map((p) => [p.actor_id!, count.get(p.name!)! > 1 ? zhCN.withNote(p.name!, p.actor_id!.slice(0, 8)) : p.name!]));
+  const ids = new Map<string, string[]>();
+  for (const p of people) if (p.actor_id && p.name) ids.set(p.name, [...(ids.get(p.name) ?? []), p.actor_id]);
+  const labels = new Map<string, string>();
+  for (const [name, of] of ids) {
+    let n = 8;
+    while (new Set(of.map((id) => id.slice(0, n))).size < of.length) n++;
+    const apart = of.length > 1 || name === zhCN.people.worker || name.startsWith(zhCN.people.carrier('').slice(0, -1));
+    for (const id of of) labels.set(id, apart ? zhCN.withNote(name, id.slice(0, n)) : name);
+  }
+  return labels;
 }
 
 /** Keeps the people's names, or drops them when the person signed in changes. */
 export function keepPeople(people: readonly Person[]): void {
+  known = people;
   names = namesOf(people);
 }
 
@@ -48,10 +58,29 @@ export function usePeople(): Person[] {
   return [...people].sort((a, b) => Number(b.recent ?? false) - Number(a.recent ?? false) || (a.name ?? '').localeCompare(b.name ?? '', 'zh-CN'));
 }
 
-/** The id a person means by what they typed: somebody's name as it is shown, or a name only one has; otherwise what was
- * typed, as an id. */
-export function personOf(people: readonly Person[], typed: string): string {
+/** Somebody typed into a field: the text, and whether the person said that it is a user id although nobody of the list
+ * has it. */
+export interface Typed { text: string; asID: boolean }
+export const nobodyTyped: Typed = { text: '', asID: false };
+
+/** Who is meant by a text: somebody's id, their name as it is shown, or a name only one has; how many share the name
+ * otherwise (0: nobody has it). */
+export function personOf(typed: string): { id: string } | { shared: number } {
   const t = typed.trim();
-  const named = people.filter((p) => p.name === t);
-  return people.find((p) => p.actor_id === t || who(p.actor_id) === t)?.actor_id ?? (named.length === 1 ? named[0]?.actor_id : undefined) ?? t;
+  const one = known.find((p) => p.actor_id === t) ?? known.find((p) => who(p.actor_id) === t);
+  const named = known.filter((p) => p.name === t);
+  const id = one?.actor_id ?? (named.length === 1 ? named[0]?.actor_id : undefined);
+  return id ? { id } : { shared: named.length };
+}
+
+/** The id to send for somebody typed, or why there is none: a name two people have, or nobody has, is never sent as an id
+ * (V2.199's review, M2). An id nobody of the list has is sent once the person says it is one; ids are printable ASCII
+ * without spaces (OpenID Connect's sub). */
+export function chosen(x: Typed): { id: string } | { problem: string; mayBeID: boolean } {
+  const t = x.text.trim();
+  const p = personOf(t);
+  if (!t || 'id' in p) return { id: 'id' in p ? p.id : '' };
+  if (p.shared > 1) return { problem: zhCN.people.shared(t, p.shared), mayBeID: false };
+  if (!/^[\x21-\x7e]+$/.test(t)) return { problem: known.length > 0 ? zhCN.people.nobody(t) : zhCN.people.unread, mayBeID: false };
+  return x.asID ? { id: t } : { problem: zhCN.people.sayID(t), mayBeID: true };
 }

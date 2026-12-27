@@ -6,7 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
-import { who } from '../../api/people';
+import { chosen, nobodyTyped, who, type Typed } from '../../api/people';
 import { PersonInput } from '../../components/PersonInput';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -248,24 +248,26 @@ export function stepsOf(x: Onboarding, actor: string | undefined, may: { propose
  * while ORG's record failed is found by what the change is held for (V2.195's review, L5). */
 export const changeOfModule = (changes: readonly Change[], onboarding: string, m: Module): Change | undefined => changes.find((c) => (m.change_id ? c.change_id === m.change_id : c.held_for_onboarding === onboarding));
 
-export interface ConfirmForm { copy: string; admin: string }
+export interface ConfirmForm { copy: string; admin: Typed }
 
 const planChanged = (seen: Onboarding, now: Onboarding) => now.plan_sha256 !== seen.plan_sha256 || now.risk_statement !== seen.risk_statement || now.single_administrator !== seen.single_administrator;
 
 /** The confirmation's body, of the plan the person was shown: its digest as it was when they opened the dialog. */
 export function confirmBody(seen: Onboarding, now: Onboarding, x: ConfirmForm): Record<string, unknown> | string {
   const c = o.confirm;
+  const admin = chosen(x.admin);
   if (planChanged(seen, now)) return c.changed;
   if (!x.copy.trim()) return zhCN.command.required(c.copy);
   // the browser's text field answers a line's end as \n, whatever the statement was written with
   const plain = (t = '') => t.replace(/\r\n?/g, '\n').trim();
   if (plain(x.copy) !== plain(seen.risk_statement)) return c.copyWrong;
   if (seen.single_administrator) {
-    if (!x.admin) return zhCN.command.required(c.admin);
-    if (x.admin.trim() !== x.admin || new TextEncoder().encode(x.admin).length > 128) return c.adminWrong;
-    if (x.admin === seen.proposed_by) return c.adminProposer;
+    if (!x.admin.text.trim()) return zhCN.command.required(c.admin);
+    if ('problem' in admin) return admin.problem;
+    if (new TextEncoder().encode(admin.id).length > 128) return c.adminWrong;
+    if (admin.id === seen.proposed_by) return c.adminProposer;
   }
-  return { acknowledged_text: seen.risk_statement, plan_sha256: seen.plan_sha256, ...(seen.single_administrator ? { administrator_id: x.admin } : {}) };
+  return { acknowledged_text: seen.risk_statement, plan_sha256: seen.plan_sha256, ...(seen.single_administrator && 'id' in admin ? { administrator_id: admin.id } : {}) };
 }
 
 export function OnboardingPage() {
@@ -393,7 +395,7 @@ const stepPath = (x: Onboarding, what: 'confirm' | 'withdraw') => `/v1/onboardin
 
 function ConfirmDialog({ x, profiles, names, onClose, onDone, onRefused }: DialogProps & { profiles: readonly Profile[]; names: Names }) {
   const [seen] = useState(x); // the plan as it was read when the dialog opened: the one confirmed
-  const [form, setForm] = useState<ConfirmForm>({ copy: '', admin: '' });
+  const [form, setForm] = useState<ConfirmForm>({ copy: '', admin: nobodyTyped });
   const c = o.confirm;
   const enums = useEnums();
   const already = x.state === 'PROPOSED' ? undefined : enums.name('org.onboarding.state', x.state);

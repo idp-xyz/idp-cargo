@@ -1,8 +1,10 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -18,6 +20,7 @@ import (
 
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 )
 
 // V2.178 (验收标准_阶段11_界面.md 九 9): every command that expects a revision names the GET whose ETag it takes, and
@@ -575,5 +578,43 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		if a, b := slices.Sorted(slices.Values(values)), slices.Sorted(slices.Values(got[field])); !slices.Equal(a, b) {
 			t.Errorf("%s: the domain has %v, the enumeration %v", field, a, b)
 		}
+	}
+}
+
+// peopleDown is a store of people that does not answer.
+type peopleDown struct{ asked int }
+
+func (p *peopleDown) Seen(context.Context, identity.Principal) error {
+	p.asked++
+	return errors.New("the database is down")
+}
+func (*peopleDown) List(context.Context, string) ([]Person, error) {
+	return nil, errors.New("the database is down")
+}
+
+// theCaller is the principal of the request's context, allowed everything.
+type theCaller struct{}
+
+func (theCaller) Who(ctx context.Context) (string, string, bool) {
+	p, ok := identity.PrincipalFrom(ctx)
+	return p.TenantID, p.ActorID, ok
+}
+func (theCaller) Allowed(context.Context, string, string, bool) bool { return true }
+
+// 验收标准_阶段12 六 1 (V2.199): a person who cannot be recorded signs in all the same, and the log says so without the name.
+func TestAPersonNotRecordedSignsInAllTheSame(t *testing.T) {
+	var log bytes.Buffer
+	store := &peopleDown{}
+	mux := http.NewServeMux()
+	uiRoutes{people: store, logger: slog.New(slog.NewTextHandler(&log, nil))}.RegisterHTTP(httpapi.NewRoutes(mux, theCaller{}))
+	req := httptest.NewRequest("GET", "/v1/me", nil)
+	req = req.WithContext(identity.WithPrincipal(req.Context(), identity.Principal{TenantID: "t-1", ActorID: "a-1", Name: "李朵", Roles: []string{"ops"}}))
+	res := httptest.NewRecorder()
+	mux.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"actor_id":"a-1"`) || store.asked != 1 {
+		t.Fatalf("/v1/me: %d %s, asked %d", res.Code, res.Body, store.asked)
+	}
+	if !strings.Contains(log.String(), "was not recorded") || !strings.Contains(log.String(), "a-1") || strings.Contains(log.String(), "李朵") {
+		t.Fatalf("the log: %s", log.String())
 	}
 }
