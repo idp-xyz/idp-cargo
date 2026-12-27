@@ -279,7 +279,7 @@ func AssignContainer(id VisitID, m *Movement, unit int, number, sizeType string,
 	case !ValidContainerNumber(number):
 		return nil, ErrInvalidContainer
 	case unit < 1 || !sizeTypeForm.MatchString(sizeType) || !plate.statable():
-		return nil, fmt.Errorf("%w: a load unit number, an ISO 6346 size-type and, when given, a tare below the maximum gross with its source", ErrInvalidVisit)
+		return nil, fmt.Errorf("%w: a load unit number, an ISO 6346 size-type and, when given, a tare below the maximum gross, that at most %d kg, with its source", ErrInvalidVisit, maxPlateKg)
 	case at.Before(m.openedAt()):
 		return nil, fmt.Errorf("%w: a container is assigned not before the movement was opened", ErrInvalidChange)
 	}

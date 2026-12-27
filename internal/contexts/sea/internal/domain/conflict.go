@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -50,14 +51,16 @@ func (m *Movement) CarrierLoadedFor(number string, only bool) (CarrierFact, bool
 	return first, found
 }
 
-// onBoard reports whether SEA knows the container on board: loaded by its own event, or by the carrier's report
-// (CarrierLoadedFor), all that a carrier's connection writes of a loading. The published facts date it on board by either.
+// onBoard reports whether SEA knows the container on board: loaded by its own event, or by a report of the carrier's, all
+// that a carrier's connection writes of a loading (as CarrierLoadedFor: by its number, or, the movement's only live one,
+// by none). A report the operator released, having found the container not loaded, does not count, nor one the container
+// was taken back out of the terminal after.
 func (m *Movement) onBoard(v VisitState, only bool) bool {
-	if v.Status == VisitLoaded {
-		return true
-	}
-	_, loaded := m.CarrierLoadedFor(v.Number, only)
-	return loaded
+	return v.Status == VisitLoaded || slices.ContainsFunc(m.state.CarrierFacts, func(c CarrierFact) bool {
+		return c.Kind == CarrierLoaded && (c.ContainerNumber == v.Number || only && c.ContainerNumber == "") &&
+			!slices.ContainsFunc(v.Releases, func(r ConflictRelease) bool { return r.FactNo == c.No }) &&
+			!slices.ContainsFunc(v.Events, func(e VisitEvent) bool { return e.Kind == EventGateOut && !e.OccurredAt.Before(c.OccurredAt) })
+	})
 }
 
 // carrierLoadingFacts are the carrier's loading reports dated before PHY sealed the container again that count for it:

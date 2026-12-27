@@ -241,6 +241,31 @@ func TestWarningsDoNotBlockFinalize(t *testing.T) {
 	if err := h.finalize(40); err != nil {
 		t.Fatalf("a warning blocked finalize: %v", err)
 	}
+	// a report found wrong counts for nothing: released by the operator, or the container taken back out since. The plate
+	// blocks as of any container ashore, and the visit says that the movement reopens
+	released := conflictDay(t, "CSQU3054383")
+	if err := released.release("the line confirmed the box was not loaded", 27); err != nil {
+		t.Fatal(err)
+	}
+	returned := newReDay(t)
+	returned.event(EventGateIn, "GIN-1", 23, 23)
+	nameless(t, returned.m, []string{"CSQU3054383"}, "CSQU3054383", 24)
+	if err := returned.out("GOUT-1", 25, 25); err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]*reDay{"released": released, "taken back out": returned} {
+		d.plate(Plate{TareKg: 2200, MaxGrossKg: 3600, Source: PlateCSC}, 28)
+		wantItem(t, "a report "+name, d.items(), PendVGMOutsidePlate, true, "3700 kg is over the maximum gross of 3600 kg", "assert another (AssertVgm)")
+		if !d.v.PlateRefusesVGM(d.m, true) {
+			t.Errorf("a report %s: the movement stays final", name)
+		}
+	}
+	// loaded after all, by the carrier's next report
+	if _, _, err := returned.m.RecordCarrierFact(CarrierFact{Kind: CarrierLoaded, ContainerNumber: "CSQU3054383", Vessel: "EVER GIVEN", Voyage: "0123W",
+		Source: "line", Reference: "LD-10", SHA256: strings.Repeat("ab", 32), OccurredAt: hr(30)}, []string{"CSQU3054383"}, "ops", hr(30)); err != nil {
+		t.Fatal(err)
+	}
+	wantItem(t, "reported again", returned.items(), WarnLoadedOutsidePlate, false, "is loaded on board")
 	// without a reseal there is nothing to warn about
 	if items = newReDay(t).items(); len(items) != 0 {
 		t.Fatalf("pending: %+v", items)

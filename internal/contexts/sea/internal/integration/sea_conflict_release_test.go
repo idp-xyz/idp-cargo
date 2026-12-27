@@ -103,6 +103,13 @@ func TestAConflictWithTheCarriersReportIsReleasedWithAReasonOnPostgres(t *testin
 	if err != nil || facts.Version != 1 || facts.Status != api.DocFactsFinal || facts.Containers[0].SealNumber != "S2" {
 		t.Fatalf("published: %+v %v", facts, err)
 	}
+	// the box was not loaded: a plate corrected to one its VGM does not fit reopens the movement as of any ashore (V2.198)
+	if _, err = f.correctPlate(t, "plate", 30000, 30480, 11); err != nil {
+		t.Fatal(err)
+	}
+	if m, kinds := f.get(t, "OM-1"), pendingKinds(f.pending(t)); m.State != api.StateOpen || kinds != "VGM_OUTSIDE_PLATE, CARRIER_LOADING_CONFLICT_RELEASED (warning)" {
+		t.Fatalf("after the correction: %s, pending %s", m.State, kinds)
+	}
 }
 
 // A later reseal needs its own release; the release of the first does not cover it.
