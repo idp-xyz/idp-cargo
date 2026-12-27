@@ -295,6 +295,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/bookings/{booking_id}/cancellation-refused": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record the carrier's refusal to cancel: the booking is as it was before */
+        post: operations["book.RecordCancellationRefused"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/bookings/{booking_id}/cancellation-request": {
         parameters: {
             query?: never;
@@ -10144,9 +10161,12 @@ export interface components {
             created_at?: string;
             /** Format: date-time */
             deadline_at?: string;
+            /** Format: date-time */
+            deadline_no_later_than?: string;
             deadline_source?: string;
             document_id?: string;
             end_reason?: string;
+            export_declaration?: string;
             filing_status?: string;
             hand_overs?: components["schemas"]["cus.ManifestHandOver"][];
             legal_entity_id?: string;
@@ -10154,6 +10174,8 @@ export interface components {
             manifest_id?: string;
             master_number?: string;
             needs_update?: boolean;
+            no_deadline?: string;
+            no_deadline_bookings?: string[];
             receipts?: components["schemas"]["cus.CustomsReceipt"][];
             /** Format: int64 */
             revision?: number;
@@ -10171,6 +10193,8 @@ export interface components {
             created_at?: string;
             /** Format: date-time */
             deadline_at?: string;
+            /** Format: date-time */
+            deadline_no_later_than?: string;
             deadline_source?: string;
             document_id?: string;
             filing_status?: string;
@@ -10180,6 +10204,8 @@ export interface components {
             manifest_id?: string;
             master_number?: string;
             needs_update?: boolean;
+            no_deadline?: string;
+            no_deadline_bookings?: string[];
             /** Format: int64 */
             problems?: number;
             purpose?: string;
@@ -10264,6 +10290,7 @@ export interface components {
             problems?: string[];
             purpose?: string;
             reason?: string;
+            reminders?: string[];
             sha256?: string;
             status?: string;
             /** Format: int64 */
@@ -16125,6 +16152,52 @@ export interface operations {
         };
     };
     "book.RecordCancellationConfirmed": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the command id: the same key with the same body returns the first receipt */
+                "Idempotency-Key": string;
+                /** @description the revision the command expects, "n" */
+                "If-Match": string;
+            };
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    answer?: components["schemas"]["book.Answer"];
+                    /** Format: date-time */
+                    occurred_at?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    /** @description the revision, "n" */
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["book.Receipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "book.RecordCancellationRefused": {
         parameters: {
             query?: never;
             header: {

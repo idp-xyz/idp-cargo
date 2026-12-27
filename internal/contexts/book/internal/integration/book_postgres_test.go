@@ -287,8 +287,26 @@ func TestAirBookingOnPostgres(t *testing.T) {
 		OccurredAt: f.at.Add(4 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
+	// V2.201: the carrier refuses to cancel, with its reason: confirmed again, with its capacity; asked for once more
+	refused := api.RecordCancellationRefused{CommandID: "cancel-refused", TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-1", ExpectedRevision: 5,
+		Answer: f.answer(4.2), OccurredAt: f.at.Add(252 * time.Minute)}
+	if _, err = f.module.RecordCancellationRefused(ctx, refused); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("a refusal without the carrier's reason: %v", err)
+	}
+	refused.Answer.ReasonText = "the containers are gated in"
+	if _, err = f.module.RecordCancellationRefused(ctx, refused); err != nil {
+		t.Fatal(err)
+	}
+	if b = f.get(t, "B-1"); b.Status != api.StatusConfirmed || b.ConsumerID != "C-1" || b.Capacity.Version != 2 || b.MAWBNumber != "781-12345675" || !b.AwaitingCarrierSince.IsZero() {
+		t.Fatalf("the cancellation refused: %+v", b)
+	}
+	if _, err = f.module.RequestBookingCancellation(ctx, api.RequestBookingCancellation{CommandID: "cancel-again", TenantID: f.tenant, ActorID: "ops-1",
+		BookingID: "B-1", ExpectedRevision: 6, Reason: "consolidation cancelled", Channel: api.ChannelEmail, Evidence: f.evidence(4.5),
+		OccurredAt: f.at.Add(270 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = f.module.RecordCancellationConfirmed(ctx, api.RecordCancellationConfirmed{CommandID: "cancelled", TenantID: f.tenant, ActorID: "ops-1",
-		BookingID: "B-1", ExpectedRevision: 5, Answer: f.answer(5), OccurredAt: f.at.Add(5 * time.Hour)}); err != nil {
+		BookingID: "B-1", ExpectedRevision: 7, Answer: f.answer(5), OccurredAt: f.at.Add(5 * time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if b = f.get(t, "B-1"); b.Status != api.StatusCancelled || b.ConsumerID != "" || len(b.References) != 0 {
@@ -303,7 +321,7 @@ func TestAirBookingOnPostgres(t *testing.T) {
 		t.Fatalf("the MAWB of a cancelled booking may be booked again: %v", err)
 	}
 	want := []string{api.CarrierBookingDrafted, api.BookingRequested, api.BookingConfirmed, api.BookingCapacityAllocated, api.BookingCapacityChanged,
-		api.BookingCancellationRequested, api.CarrierBookingCancelled, api.BookingCapacityReleased,
+		api.BookingCancellationRequested, api.BookingCancellationRefused, api.BookingCancellationRequested, api.CarrierBookingCancelled, api.BookingCapacityReleased,
 		api.CarrierBookingDrafted, api.BookingRequested, api.BookingConfirmed, api.BookingCapacityAllocated}
 	if got := f.outboxTypes(t); !slices.Equal(got, want) {
 		t.Fatalf("outbox %v", got)
@@ -638,6 +656,40 @@ func TestARefusedChangeDoesNotMoveTheBookingsRoute(t *testing.T) {
 	b2.OccurredAt = f.at.Add(3 * time.Hour)
 	if _, err := f.module.RecordCarrierConfirmation(ctx, b2); !errors.Is(err, api.ErrRejected) {
 		t.Fatalf("B-2 joins the MAWB while B-1 waits for the carrier on LAX: %v", err)
+	}
+	// V2.201: B-1's cancellation asked for and refused answers no change: B-1 waits on LAX again, since that was asked, and B-2
+	// still may not join
+	if _, err := f.module.RequestBookingCancellation(ctx, api.RequestBookingCancellation{CommandID: "cancel-B-1", TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-1",
+		ExpectedRevision: f.get(t, "B-1").Revision, Reason: "not needed", Channel: api.ChannelEmail, Evidence: f.evidence(3.2), OccurredAt: f.at.Add(192 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	refusal := f.answer(3.4)
+	refusal.ReasonText = "accepted cargo is not cancelled"
+	if _, err := f.module.RecordCancellationRefused(ctx, api.RecordCancellationRefused{CommandID: "cancel-refused-B-1", TenantID: f.tenant, ActorID: "ops-2", BookingID: "B-1",
+		ExpectedRevision: f.get(t, "B-1").Revision, Answer: refusal, OccurredAt: f.at.Add(204 * time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.get(t, "B-1"); b.Status != api.StatusChangeRequested || !b.AwaitingCarrierSince.Equal(f.at.Add(3*time.Hour)) {
+		t.Fatalf("B-1 waits for its change again: %s since %s", b.Status, b.AwaitingCarrierSince)
+	}
+	for _, c := range []struct {
+		before time.Time
+		n      int
+	}{{f.at.Add(3 * time.Hour), 0}, {f.at.Add(190 * time.Minute), 1}} {
+		waiting, err := f.module.ListBookingsAwaitingCarrier(ctx, api.ListBookingsAwaitingCarrier{TenantID: f.tenant, SentBefore: c.before, Limit: 10})
+		n := 0
+		for _, w := range waiting {
+			if w.BookingID == "B-1" {
+				n++
+			}
+		}
+		if err != nil || n != c.n {
+			t.Fatalf("B-1 among the bookings waiting since before %s: %d, want %d (%v)", c.before, n, c.n, err)
+		}
+	}
+	b2.CommandID, b2.OccurredAt = "confirm-B-2-after-the-refusal", f.at.Add(210*time.Minute)
+	if _, err := f.module.RecordCarrierConfirmation(ctx, b2); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("B-2 joins the MAWB while B-1 waits on LAX again: %v", err)
 	}
 	if _, err := f.module.RecordChangeRefused(ctx, api.RecordChangeRefused{CommandID: "refused-B-1", TenantID: f.tenant, ActorID: "ops-2", BookingID: "B-1",
 		ExpectedRevision: f.get(t, "B-1").Revision, Answer: f.answer(4), OccurredAt: f.at.Add(4 * time.Hour)}); err != nil {

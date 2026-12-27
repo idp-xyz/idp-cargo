@@ -334,7 +334,7 @@ func TestTheCarriersBookingRepliesAsTheStandardHasThem(t *testing.T) {
 	want("an amendment received", send(note(`,"amendedBookingStatus":"AMENDMENT_RECEIVED"`, "")), InboundRecorded, "has not answered yet")
 	at(bookapi.StatusCancellationRequested)
 	want("a cancellation declined", send(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, "")), InboundToDo,
-		"the carrier declines the cancellation asked for on booking BK-3; BOOK has no step for it: the booking keeps waiting for its cancellation")
+		"the carrier declines the cancellation asked for on booking BK-3; record the refusal by hand (POST /v1/bookings/BK-3/cancellation-refused)")
 	want("a cancellation confirmed", send(note(`,"bookingCancellationStatus":"CANCELLATION_CONFIRMED"`, "")), InboundToDo,
 		"the carrier confirms the cancellation of booking BK-3; record it by hand (POST /v1/bookings/BK-3/cancellation-confirmed)")
 	at(bookapi.StatusConfirmed)
@@ -386,19 +386,22 @@ func TestTheCarriersBookingRepliesAsTheStandardHasThem(t *testing.T) {
 	want("declined, and another day", got, InboundToDo, "record the refusal by hand (POST /v1/bookings/BK-3/change-refused), and what differs (POST /v1/bookings/BK-3/carrier-change)")
 	booking.AwaitingCarrierSince = time.Time{}
 	at(bookapi.StatusCancellationRequested)
-	want("the cancellation declined, and another day", send(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, full("2026-12-31", "2027-01-30"))), InboundToDo, "what it confirms differs from capacity version 1")
+	want("the cancellation declined, and another day", send(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, full("2026-12-31", "2027-01-30"))), InboundToDo,
+		"record the refusal by hand (POST /v1/bookings/BK-3/cancellation-refused), and what differs (POST /v1/bookings/BK-3/carrier-change)")
 	for _, status := range []string{"RECEIVED", "UPDATE_RECEIVED"} { // L4; the recheck's N1: with the reason
 		want("the booking as it was while its cancellation waits", send(`{"bookingStatus":"`+status+`","carrierBookingReference":"LINU-3","feedbacks":[{"message":"gated in already"}]}`), InboundToDo,
-			"booking BK-3 waits for its cancellation, and the carrier states it "+status+" (gated in already); the carrier may have declined the cancellation")
+			"booking BK-3 waits for its cancellation, and the carrier states it "+status+" (gated in already); the carrier may have declined the cancellation: compare what the carrier shows, and if so record the refusal by hand (POST /v1/bookings/BK-3/cancellation-refused)")
 	}
 	// the recheck's N2: BOOK takes neither a confirmation nor a carrier's change from there
-	want("another day while its cancellation waits", send(note("", full("2026-12-31", "2027-01-30"))), InboundToDo, "BOOK records nothing of it until the cancellation is settled")
-	want("without the booking while its cancellation waits", send(note("", "")), InboundToDo, "booking BK-3 waits for its cancellation, and the carrier confirms it; BOOK records nothing of it")
+	want("another day while its cancellation waits", send(note("", full("2026-12-31", "2027-01-30"))), InboundToDo, "settle the cancellation with the carrier and record what became of it first (POST /v1/bookings/BK-3/cancellation-confirmed or /cancellation-refused), then replay the message")
+	want("without the booking while its cancellation waits", send(note("", "")), InboundToDo, "booking BK-3 waits for its cancellation, and the carrier confirms it; settle the cancellation with the carrier")
 	unconfirmed := booking
 	unconfirmed.Capacity = bookapi.CapacityVersion{}
 	f.bookings["BK-3"] = unconfirmed
-	want("the first confirmation while its cancellation waits", send(note("", full("2026-12-30", "2027-01-30"))), InboundToDo, "BOOK records nothing of it until the cancellation is settled")
+	want("the first confirmation while its cancellation waits", send(note("", full("2026-12-30", "2027-01-30"))), InboundToDo, "settle the cancellation with the carrier and record what became of it first (POST /v1/bookings/BK-3/cancellation-confirmed or /cancellation-refused), then replay the message")
 	want("a first confirmation, the cancellation received", send(note(`,"bookingCancellationStatus":"CANCELLATION_RECEIVED"`, full("2026-12-30", "2027-01-30"))), InboundRecorded, "has not answered yet")
+	want("a first confirmation, the cancellation declined", send(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, full("2026-12-30", "2027-01-30"))), InboundToDo,
+		"record the refusal by hand (POST /v1/bookings/BK-3/cancellation-refused), then replay the message: it confirms the booking")
 	want("unconfirmed, declined and more asked for", send(pending(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, ""))), InboundToDo, "the carrier declines the cancellation asked for on booking BK-3")
 	at(bookapi.StatusCancellationRequested)
 	// the recheck's N4: a carrier that confirms again drops what was asked for

@@ -201,6 +201,13 @@ func (m *Module) RecordCancellationConfirmed(ctx context.Context, cmd api.Record
 		})
 }
 
+func (m *Module) RecordCancellationRefused(ctx context.Context, cmd api.RecordCancellationRefused) (api.Receipt, error) {
+	return m.simple(ctx, &cmd.Answer.Evidence, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionRecordCancellationRefused, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
+		func(b *domain.Booking) error {
+			return b.RecordCancellationRefused(answer(cmd.Answer), cmd.ActorID, stored(cmd.OccurredAt))
+		})
+}
+
 func (m *Module) WithdrawDraftBooking(ctx context.Context, cmd api.WithdrawDraftBooking) (api.Receipt, error) {
 	return m.simple(ctx, nil, cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionWithdrawDraftBooking, cmd.BookingID, cmd.ExpectedRevision, cmd.OccurredAt, cmd,
 		func(b *domain.Booking) error { return b.WithdrawDraft(cmd.Reason, cmd.ActorID, stored(cmd.OccurredAt)) })

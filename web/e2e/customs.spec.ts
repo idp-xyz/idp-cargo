@@ -667,7 +667,15 @@ test('HC3’s house manifest: drafted by the worker, filed; changed after its ti
   await d1.goto('/house-manifests');
   await d1.getByLabel('看哪些').selectOption({ label: '被退回' });
   await expect(row(d1, '分舱单', 'SHA0000503')).toBeVisible();
-  console.log('walk: HC3’s manifest drafted by the worker at L0, ours once taken again; filed late, accepted; the HAWB corrected: version 2 drafted by the worker, refused without a change application, handed over with it, returned');
+  // HC1's goods are declared through broker-cb: its manifest, once ours, says so (V2.201)
+  await d1.goto('/house-manifests');
+  await row(d1, '分舱单', 'SHA0000501').getByRole('link', { name: 'SHA0000501' }).click();
+  await button(d1, '按单证更新').click();
+  await submit(d1, '按单证更新');
+  await said(d1, '已按单证现在的数据更新');
+  await expect(d1.getByText('已经报关', { exact: true })).toBeVisible();
+  await axe(d1, 'a manifest of declared goods');
+  console.log('walk: HC3’s manifest drafted by the worker at L0, ours once taken again; filed late, accepted; the HAWB corrected: version 2 drafted by the worker, refused without a change application, handed over with it, returned; HC1’s says that its goods are declared');
 });
 
 test('HC2, which the exporter files: customs’ document checked by another person, the customer’s word only recorded', async ({ browser }) => {

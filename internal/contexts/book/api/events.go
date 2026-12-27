@@ -16,6 +16,7 @@ const (
 	BookingChangeRefused         = "BookingChangeRefused.v1"
 	BookingDeclinedByCarrier     = "BookingDeclinedByCarrier.v1"
 	BookingCancellationRequested = "BookingCancellationRequested.v1"
+	BookingCancellationRefused   = "BookingCancellationRefused.v1" // V2.201: the booking is as it was before
 	CarrierBookingCancelled      = "CarrierBookingCancelled.v1"
 	CarrierReferenceWithdrawn    = "CarrierReferenceWithdrawn.v1" // V2.129
 	BookingCapacityAllocated     = "BookingCapacityAllocated.v1"

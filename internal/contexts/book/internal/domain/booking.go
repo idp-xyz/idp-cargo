@@ -52,6 +52,7 @@ const (
 	ResponseChangeConfirmed       ResponseKind = "CHANGE_CONFIRMED"
 	ResponseChangeRefused         ResponseKind = "CHANGE_REFUSED"
 	ResponseCancellationConfirmed ResponseKind = "CANCELLATION_CONFIRMED"
+	ResponseCancellationRefused   ResponseKind = "CANCELLATION_REFUSED" // V2.201
 )
 
 // grants reports whether a response writes a capacity version.
@@ -59,7 +60,8 @@ func (k ResponseKind) grants() bool {
 	return k == ResponseConfirmed || k == ResponseCarrierChanged || k == ResponseChangeConfirmed
 }
 
-// next returns the status a step leads to from a status, or false when it may not follow it.
+// next returns the status a step leads to from a status, or false when it may not follow it. A refused cancellation leads
+// back to the status before the cancellation was asked for, which walk keeps.
 func next(from Status, step string) (Status, bool) {
 	switch step {
 	case string(SubmitRequest):
@@ -85,6 +87,20 @@ func next(from Status, step string) (Status, bool) {
 		return StatusCancelled, from == StatusCancellationRequested
 	}
 	return "", false
+}
+
+// walk is where a booking's steps have led: its status and, while a cancellation waits, the status before it was asked for.
+type walk struct{ status, before Status }
+
+func (w walk) next(step string) (walk, bool) {
+	if step == string(ResponseCancellationRefused) { // V2.201: the booking is as it was before the cancellation
+		return walk{status: w.before}, w.status == StatusCancellationRequested && w.before != ""
+	}
+	to, ok := next(w.status, step)
+	if step == string(SubmitCancellation) {
+		return walk{status: to, before: w.status}, ok
+	}
+	return walk{status: to}, ok
 }
 
 // Submission is a request, change request or cancellation request the operator sent, with its evidence.
@@ -258,7 +274,8 @@ const (
 	eventDeclined              = "BookingDeclinedByCarrier.v1"
 	eventCancellationRequested = "BookingCancellationRequested.v1"
 	eventCancelled             = "CarrierBookingCancelled.v1"
-	eventReferenceWithdrawn    = "CarrierReferenceWithdrawn.v1" // V2.129
+	eventCancellationRefused   = "BookingCancellationRefused.v1" // V2.201
+	eventReferenceWithdrawn    = "CarrierReferenceWithdrawn.v1"  // V2.129
 	eventAllocated             = "BookingCapacityAllocated.v1"
 	eventReleased              = "BookingCapacityReleased.v1"
 )
@@ -515,6 +532,20 @@ func (b *Booking) RecordCancellationConfirmed(a Answer, by string, at time.Time)
 	return nil
 }
 
+// RecordCancellationRefused records that the carrier does not cancel the booking, with its reason (V2.201): the booking is
+// again what it was before the cancellation was asked for, with its capacity and its allocation, and what it waited for
+// then it waits for again.
+func (b *Booking) RecordCancellationRefused(a Answer, by string, at time.Time) error {
+	if blank(a.ReasonCode) && blank(a.ReasonText) {
+		return fmt.Errorf("%w: the carrier's reason", ErrInvalidChange)
+	}
+	if _, err := b.respond(ResponseCancellationRefused, a, by, at); err != nil {
+		return err
+	}
+	b.record(eventCancellationRefused, at, b.Request().No, 0, nil)
+	return nil
+}
+
 // WithdrawDraft cancels a draft that was never sent, with a reason.
 func (b *Booking) WithdrawDraft(reason, by string, at time.Time) error {
 	if b.state.Status != StatusDraft {
@@ -551,7 +582,7 @@ func (b *Booking) Reassign(consolidation, reason, by string, at time.Time) error
 
 // respond appends a carrier answer that may follow the current status.
 func (b *Booking) respond(kind ResponseKind, a Answer, by string, at time.Time) (*Response, error) {
-	status, ok := next(b.state.Status, string(kind))
+	to, ok := walk{b.state.Status, b.beforeCancellation()}.next(string(kind))
 	if !ok {
 		return nil, fmt.Errorf("%w: %s from %s", ErrInvalidTransition, kind, b.state.Status)
 	}
@@ -584,7 +615,7 @@ func (b *Booking) respond(kind ResponseKind, a Answer, by string, at time.Time) 
 	b.state.Responses = append(b.state.Responses, Response{Step: b.steps() + 1, Kind: kind, Answers: answers, References: refs,
 		ReasonCode: a.ReasonCode, ReasonText: a.ReasonText, Channel: a.Channel, Evidence: a.Evidence, CarrierTime: utc(a.CarrierTime),
 		By: by, At: at.UTC()})
-	b.state.Status = status
+	b.state.Status = to.status
 	return &b.state.Responses[len(b.state.Responses)-1], nil
 }
 
@@ -784,6 +815,22 @@ type StatedReference struct {
 
 func (b *Booking) steps() int { return len(b.state.Submissions) + len(b.state.Responses) }
 
+// beforeCancellation is the status before the cancellation the booking waits for was asked for; "" when none waits.
+func (b *Booking) beforeCancellation() Status {
+	steps := make([]string, b.steps())
+	for _, s := range b.state.Submissions {
+		steps[s.Step-1] = string(s.Kind)
+	}
+	for _, r := range b.state.Responses {
+		steps[r.Step-1] = string(r.Kind)
+	}
+	w := walk{status: StatusDraft}
+	for _, step := range steps {
+		w, _ = w.next(step)
+	}
+	return w.before
+}
+
 // changeable checks who changes the booking and that nothing recorded for it is later than at.
 func (b *Booking) changeable(by string, at time.Time) error {
 	if blank(by) || at.IsZero() || at.Before(b.lastChange()) {
@@ -869,12 +916,18 @@ func (b *Booking) Capacity() (CapacityVersion, bool) {
 	return b.state.Capacities[len(b.state.Capacities)-1], true
 }
 
-// PendingSince returns when the request, change or cancellation the carrier has yet to answer was sent.
+// PendingSince returns when the request, change or cancellation the carrier has yet to answer was sent; a cancellation the
+// carrier refused was answered, and is not what an earlier request waits since (V2.201).
 func (b *Booking) PendingSince() time.Time {
-	if !b.state.Status.Awaiting() || len(b.state.Submissions) == 0 {
+	if !b.state.Status.Awaiting() {
 		return time.Time{}
 	}
-	return b.state.Submissions[len(b.state.Submissions)-1].At
+	for i := len(b.state.Submissions) - 1; i >= 0; i-- {
+		if s := b.state.Submissions[i]; s.Kind != SubmitCancellation || b.state.Status == StatusCancellationRequested {
+			return s.At
+		}
+	}
+	return time.Time{}
 }
 
 // ConfirmedAt returns the business and recording times of the response that wrote the current capacity.
@@ -957,13 +1010,14 @@ func (b *Booking) validate() error {
 	if granted != len(st.Capacities) {
 		return fmt.Errorf("capacity versions without a granting answer")
 	}
-	status := StatusDraft
+	w := walk{status: StatusDraft}
 	for i, step := range steps[1:] {
 		var ok bool
-		if status, ok = next(status, step); !ok {
+		if w, ok = w.next(step); !ok {
 			return fmt.Errorf("step %d (%s)", i+1, step)
 		}
 	}
+	status := w.status
 	withdrawn := !st.WithdrawnAt.IsZero()
 	if withdrawn {
 		if b.steps() > 0 || status != StatusDraft || !text(st.WithdrawReason, maxText) || blank(st.WithdrawnBy) {

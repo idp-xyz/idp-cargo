@@ -152,7 +152,8 @@ func manifestListHolds(t *testing.T, ctx context.Context, m *cusmodule.Module, t
 		want := cusapi.HouseManifestSummary{ManifestID: x.ManifestID, DocumentID: x.DocumentID, HouseNumber: last.Content.HouseNumber,
 			MasterNumber: x.Versions[0].Content.MasterNumber, ShipmentID: x.ShipmentID, LegalEntityID: x.LegalEntityID, Level: x.Level, Status: x.Status,
 			FilingStatus: x.FilingStatus, NeedsUpdate: x.NeedsUpdate, ToHandOver: x.ToHandOver, Version: last.Version, Purpose: last.Purpose, Problems: len(last.Problems),
-			DeadlineAt: x.DeadlineAt, DeadlineSource: x.DeadlineSource, CreatedAt: x.CreatedAt, Revision: x.Revision}
+			DeadlineAt: x.DeadlineAt, DeadlineSource: x.DeadlineSource, NoDeadline: x.NoDeadline, NoDeadlineBookings: x.NoDeadlineBookings,
+			DeadlineNoLaterThan: x.DeadlineNoLaterThan, CreatedAt: x.CreatedAt, Revision: x.Revision}
 		for _, y := range x.Receipts {
 			if x.Status == cusapi.ManifestOpen && y.Status == cusapi.ReceiptStatusPending {
 				want.ReceiptsToCheck++

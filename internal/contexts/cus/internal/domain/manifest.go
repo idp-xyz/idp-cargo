@@ -61,7 +61,7 @@ const (
 var (
 	ErrInvalidManifest   = errors.New("cus: CUS_MANIFEST_INVALID: invalid house manifest")
 	ErrManifestEnded     = errors.New("cus: CUS_MANIFEST_ENDED: the house manifest ended (deleted by customs, or its house gone before it was filed)")
-	ErrChangeApplication = errors.New("cus: CUS_CHANGE_APPLICATION_REQUIRED: after the time limit, a change or a deletion of a house manifest handed over states the change application (Order 172, article 31): its situation, evidence and digest")
+	ErrChangeApplication = errors.New("cus: CUS_CHANGE_APPLICATION_REQUIRED: after the time limit, or once the goods are declared for export, a change or a deletion of a house manifest handed over states the change application (Order 172, articles 30 and 31): its situation, evidence and digest")
 	ErrManifestPending   = errors.New("cus: CUS_MANIFEST_PENDING: a hand-over waits for the transmitter's or customs' answer")
 	ErrManifestL0        = errors.New("cus: CUS_MANIFEST_L0: the house manifest capability is L0: someone else files it; only its receipts are recorded")
 
@@ -71,7 +71,8 @@ var (
 
 // ManifestParty is a party of a house manifest as DOC's house document names it: its code in the manifest's format
 // (a Chinese enterprise's unified social credit code; a foreign one's 9999 and its registration code: GAC announcement
-// 2017 No. 56, as remembered, to be checked), and for the shipper its organization's phone at that address (never a
+// 2017 No. 56, repealed on 2019-11-15; announcement 2019 No. 144 and the message description of No. 171 no longer have the
+// parties' codes, so that one is given when known and not required, V2.201), and for the shipper its organization's phone at that address (never a
 // person's contact). A consignee to order has no party: its text, and a notify party then.
 type ManifestParty struct {
 	Name    string `json:"name"`
@@ -110,7 +111,7 @@ func (c ManifestContent) Digest() string {
 }
 
 // PartyCode writes a party's code in the manifest's format: a Chinese party's unified social credit code; a foreign
-// party's "9999" and its registration code (as remembered, to be checked).
+// party's "9999" and its registration code (GAC announcement 2017 No. 56's form, repealed: the codes are optional).
 func PartyCode(country string, ids map[string]string) string {
 	if strings.EqualFold(country, "CN") {
 		if v := ids[IdentifierUSCC]; uscc.MatchString(v) {
@@ -135,7 +136,6 @@ func ManifestProblems(c ManifestContent) []string {
 	missing("house_number", c.HouseNumber)
 	missing("master_number", c.MasterNumber)
 	missing("shipper.name", c.Shipper.Name)
-	missing("shipper.code", c.Shipper.Code)
 	missing("shipper.phone", c.Shipper.Phone)
 	if c.Consignee.ToOrder != "" {
 		if c.Notify == nil || strings.TrimSpace(c.Notify.Name) == "" {
@@ -143,7 +143,6 @@ func ManifestProblems(c ManifestContent) []string {
 		}
 	} else {
 		missing("consignee.name", c.Consignee.Name)
-		missing("consignee.code", c.Consignee.Code)
 	}
 	if c.Packs <= 0 {
 		out = append(out, "packs is missing")
@@ -155,6 +154,22 @@ func ManifestProblems(c ManifestContent) []string {
 	missing("port_of_loading", c.PortOfLoading)
 	missing("port_of_discharge", c.PortOfDischarge)
 	missing("conveyance", c.Conveyance)
+	return out
+}
+
+// ManifestReminders lists what a house manifest's data may be without and is better with: the shipper's and the
+// consignee's codes, which customs no longer asks for (V2.201; 验收标准_阶段12_试点准备.md 九 1). They keep nothing from being
+// prepared.
+func ManifestReminders(c ManifestContent) []string {
+	var out []string
+	for _, p := range []struct {
+		name  string
+		party ManifestParty
+	}{{"shipper.code", c.Shipper}, {"consignee.code", c.Consignee}} {
+		if p.party.ToOrder == "" && strings.TrimSpace(p.party.Name) != "" && strings.TrimSpace(p.party.Code) == "" {
+			out = append(out, p.name+" is not given")
+		}
+	}
 	return out
 }
 
@@ -194,18 +209,30 @@ func manifestChanges(a, b ManifestContent) []string {
 	return out
 }
 
-// ChangeApplication is the change application a change or a deletion after the time limit states (Order 172, article
-// 31): the situation, as text (the list to be checked), and its evidence.
+// ChangeApplication is the change application a change or a deletion after the time limit, or once the goods are declared,
+// states (Order 172, articles 30 and 31): the situation, as text, and its evidence.
 type ChangeApplication struct {
 	Situation      string
 	EvidenceRef    string
 	EvidenceSHA256 string
 }
 
-// Deadline is the time limit of a house manifest's filing and where it comes from; zero At: none.
+// Deadline is the time limit of a house manifest's filing and where it comes from; zero At: none. NoLaterThan is, of a
+// limit not known, what it is not later than, when that much is known (V2.201: a booking without its CY cut-off sails at a
+// known time); it is never recorded.
 type Deadline struct {
-	At     time.Time
-	Source string
+	At          time.Time
+	Source      string
+	NoLaterThan time.Time
+}
+
+// past reports whether the limit passed before at: known, or not known and passed whatever it is.
+func (d Deadline) past(at time.Time) bool {
+	limit := d.At
+	if limit.IsZero() {
+		limit = d.NoLaterThan
+	}
+	return !limit.IsZero() && at.After(limit)
 }
 
 // maxDeadlineSource is how long a recorded time limit's source may be (cus/000004).
@@ -234,7 +261,8 @@ type ManifestVersion struct {
 }
 
 // ManifestSubmission is a hand-over of a version to the transmitter, with the time limit in force then and, for a
-// change or a deletion after the filing's time limit, its change application (the owner's decision, 十八 1).
+// change or a deletion after the filing's time limit or of declared goods, its change application (the owner's decision,
+// 十八 1; V2.201).
 type ManifestSubmission struct {
 	Submission
 	Deadline Deadline
@@ -529,12 +557,16 @@ func (m *Manifest) FilingLimit(now Deadline) Deadline {
 	return now
 }
 
+// FilingHandedOver reports whether a filing (no deletion) was handed over: what follows it changes it or deletes it.
+func (m *Manifest) FilingHandedOver() bool { return m.handedOver(PurposeFile) }
+
 // HandOver records the latest version, prepared, handed over to the transmitter the capability allows (checked by the
-// caller), with the PDF's digest and the time limit in force now. A change or a deletion of a filing handed over, sent
-// after the filing's time limit (at the later of its time and its entry), states its change application (Order 172,
-// article 31; the owner's decision, 十八 1).
-func (m *Manifest) HandOver(id string, t Broker, capability int, pdfSHA256 string, deadline Deadline, change *ChangeApplication, by string, at,
-	entered time.Time) error {
+// caller), with the PDF's digest and the time limit in force now. A change or a deletion of a filing handed over states its
+// change application when it is sent after the filing's time limit (at the later of its time and its entry; Order 172,
+// article 31; the owner's decision, 十八 1), or when the goods are declared for export, whatever the time (declared; article
+// 30; V2.201).
+func (m *Manifest) HandOver(id string, t Broker, capability int, pdfSHA256 string, deadline Deadline, declared bool, change *ChangeApplication, by string,
+	at, entered time.Time) error {
 	if err := m.handable(id, by, at, entered); err != nil {
 		return err
 	}
@@ -555,8 +587,15 @@ func (m *Manifest) HandOver(id string, t Broker, capability int, pdfSHA256 strin
 	if entered.After(when) {
 		when = entered
 	}
-	if stated == nil && m.handedOver(PurposeFile) && !limit.At.IsZero() && when.After(limit.At) {
-		return fmt.Errorf("%w (the filing's time limit %s: %s)", ErrChangeApplication, limit.At.UTC().Format(time.RFC3339), limit.Source)
+	if stated == nil && m.handedOver(PurposeFile) {
+		switch {
+		case declared:
+			return fmt.Errorf("%w (customs has the shipment's export declaration)", ErrChangeApplication)
+		case limit.past(when) && limit.At.IsZero():
+			return fmt.Errorf("%w (the filing's time limit is not known, and passed by %s at the latest)", ErrChangeApplication, limit.NoLaterThan.UTC().Format(time.RFC3339))
+		case limit.past(when):
+			return fmt.Errorf("%w (the filing's time limit %s: %s)", ErrChangeApplication, limit.At.UTC().Format(time.RFC3339), limit.Source)
+		}
 	}
 	no := m.Latest().No
 	m.state.Submissions = append(m.state.Submissions, ManifestSubmission{Submission: Submission{SubmissionID: id, Version: no, BrokerPartyID: t.PartyID,

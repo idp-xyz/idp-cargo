@@ -68,8 +68,10 @@ func capacityBooking(id string, legs ...bookapi.CapacityLeg) bookapi.CarrierBook
 	return bookapi.CarrierBooking{BookingID: id, Capacity: bookapi.CapacityVersion{Lines: []bookapi.CapacityLineView{{Line: 1, Legs: legs}}}}
 }
 
-// V2.152 (十六 5): a sea manifest's time limit is the earliest CY cut-off of the consolidation's bookings' first legs,
-// else their earliest departure, less 24 hours; none by air, out of a consolidation, or with no booking.
+// V2.152 (十六 5): a sea manifest's time limit is the earliest CY cut-off of the consolidation's bookings' first legs, less
+// 24 hours; none by air, out of a consolidation, or with no booking. V2.201 (验收标准_阶段12_试点准备.md 九 2, 4): a line without its
+// CY cut-off leaves it unknown, never counted from the departure, which with the other cut-offs says what it is not later
+// than; each absence says why.
 func TestManifestDeadline(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, 12, 20, 8, 0, 0, 0, time.UTC)
@@ -84,22 +86,32 @@ func TestManifestDeadline(t *testing.T) {
 		bookings []bookapi.CarrierBooking
 		want     time.Time
 		source   string
+		unknown  string
+		lacking  string
+		latest   time.Time
 	}{
 		{"the earliest CY cut-off of two bookings", "SEA", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at.Add(72*time.Hour), cy(10), doc)),
-			capacityBooking("B-2", leg(at.Add(60*time.Hour), cy(2)), leg(at.Add(90*time.Hour), cy(-30)))}, at.Add(-22 * time.Hour), "booking B-2 line 1 leg 1 CY_FULL_CONTAINER"},
-		{"no CY cut-off: the earliest departure", "SEA", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at.Add(72*time.Hour), doc)),
-			capacityBooking("B-2", leg(at.Add(48*time.Hour)))}, at.Add(24 * time.Hour), "booking B-2 line 1 leg 1 ETD"},
+			capacityBooking("B-2", leg(at.Add(60*time.Hour), cy(2)), leg(at.Add(90*time.Hour), cy(-30)))}, at.Add(-22 * time.Hour), "booking B-2 line 1 leg 1 CY_FULL_CONTAINER",
+			"", "", time.Time{}},
+		{"no CY cut-off: not later than by the earliest departure", "SEA", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at.Add(72*time.Hour), doc)),
+			capacityBooking("B-2", leg(at.Add(48*time.Hour)))}, time.Time{}, "", cusapi.NoLimitCYCutOff, "B-1,B-2", at.Add(24 * time.Hour)},
 		{"one line's cut-off, another's earlier departure", "SEA", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at.Add(120*time.Hour), cy(96))),
-			capacityBooking("B-2", leg(at.Add(48*time.Hour)))}, at.Add(24 * time.Hour), "booking B-2 line 1 leg 1 ETD"},
-		{"by air", "AIR", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at, cy(0)))}, time.Time{}, ""},
-		{"out of a consolidation", "SEA", false, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at, cy(0)))}, time.Time{}, ""},
-		{"no booking", "SEA", true, nil, time.Time{}, ""},
+			capacityBooking("B-2", leg(at.Add(48*time.Hour)))}, time.Time{}, "", cusapi.NoLimitCYCutOff, "B-2", at.Add(24 * time.Hour)},
+		{"one line's cut-off, another's later departure", "SEA", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at.Add(72*time.Hour), cy(48))),
+			capacityBooking("B-2", leg(at.Add(96*time.Hour)))}, time.Time{}, "", cusapi.NoLimitCYCutOff, "B-2", at.Add(24 * time.Hour)},
+		{"neither cut-off nor departure", "SEA", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(time.Time{}))}, time.Time{}, "", cusapi.NoLimitCYCutOff,
+			"B-1", time.Time{}},
+		{"by air", "AIR", true, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at, cy(0)))}, time.Time{}, "", "", "", time.Time{}},
+		{"out of a consolidation", "SEA", false, []bookapi.CarrierBooking{capacityBooking("B-1", leg(at, cy(0)))}, time.Time{}, "", cusapi.NoLimitBooking, "", time.Time{}},
+		{"no booking", "SEA", true, nil, time.Time{}, "", cusapi.NoLimitBooking, "", time.Time{}},
+		{"a booking without legs", "SEA", true, []bookapi.CarrierBooking{capacityBooking("B-1")}, time.Time{}, "", cusapi.NoLimitBooking, "", time.Time{}},
 	} {
 		r := manifestReads{live: c.live, bookings: c.bookings}
 		s := (&CUSSources{}).WithManifests(r, r, r, r)
-		got, source, err := s.ManifestDeadline(ctx, "T", "SH-1", c.mode)
-		if err != nil || !got.Equal(c.want) || !strings.HasPrefix(source, c.source) || (c.source != "" && !strings.Contains(source, "Order 172")) {
-			t.Errorf("%s: %v %q %v, want %v %q", c.name, got, source, err, c.want, c.source)
+		got, err := s.ManifestDeadline(ctx, "T", "SH-1", c.mode)
+		if err != nil || !got.At.Equal(c.want) || !strings.HasPrefix(got.Source, c.source) || (c.source != "" && !strings.Contains(got.Source, "Order 172")) ||
+			got.Unknown != c.unknown || strings.Join(got.Bookings, ",") != c.lacking || !got.NoLaterThan.Equal(c.latest) {
+			t.Errorf("%s: %+v %v, want %v %q %s %s %v", c.name, got, err, c.want, c.source, c.unknown, c.lacking, c.latest)
 		}
 	}
 }

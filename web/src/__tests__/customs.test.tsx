@@ -13,8 +13,8 @@ import { CasePage, caseSteps } from '../pages/customs/case';
 import { needsSecond, receiptBody, receiptSteps, sourcesFor, type ReceiptForm } from '../pages/customs/receipts';
 import { DeclarationPage, changeText, dataOf, declarationSteps, formOf, headerOrder, lineKeys, scaledDecimal, sumsOf, type DeclarationForm, type LineForm } from '../pages/customs/declaration';
 import { CapabilitiesPage, capabilityBody, type ListedForm } from '../pages/customs/capabilities';
-import { deadlineState, draftSays, manifestsCSVCells, manifestsCSVHeader, manifestsParams } from '../pages/customs/manifests';
-import { HouseManifestPage, handOverBody, manifestSteps, needsChange, partyText, versionDiffers } from '../pages/customs/manifest';
+import { deadlineCell, deadlineState, draftSays, manifestsCSVCells, manifestsCSVHeader, manifestsParams } from '../pages/customs/manifests';
+import { HouseManifestPage, filedBefore, handOverBody, manifestSteps, needsChange, partyText, versionDiffers } from '../pages/customs/manifest';
 import { releasesCSVCells, releasesCSVHeader, releasesParams, stopping } from '../pages/customs/releases';
 import { CargoReleasePage, OpenReleaseDialog, authorizeBody, inForce, originalsOut, releaseSteps, releaseToText, reportBody, sendingOutcomes, unreported } from '../pages/customs/release';
 import { liveCase, portions, releasesShown } from '../pages/customs/shipment';
@@ -87,6 +87,15 @@ describe('the lists (6, 12, 14)', () => {
     expect(deadlineState({ ...row, to_hand_over: false, deadline_at: '2026-12-24T10:00:00Z' }, now)).toBe('');
     expect(deadlineState({ ...row, status: 'ENDED', deadline_at: '2026-12-24T10:00:00Z' }, now)).toBe('');
     expect(isSet('0001-01-01T00:00:00Z')).toBe(false);
+    // V2.201: no limit says why, in the list and its file; one not known passes with the latest it can be
+    const at = new Date('2026-12-26T00:00:00Z');
+    const none = { status: 'OPEN', to_hand_over: true, no_deadline: 'NO_CY_CUT_OFF', no_deadline_bookings: ['BK-1', 'BK-2'], deadline_no_later_than: '2026-12-25T00:00:00Z' };
+    expect(deadlineState(none, at)).toBe('past');
+    expect(deadlineState({ ...none, deadline_no_later_than: '2026-12-26T10:00:00Z' }, at)).toBe('');
+    expect(deadlineCell(none)).toBe('时限未知：订舱 BK-1、BK-2 没有截重箱时间');
+    expect(deadlineCell({ no_deadline: 'AIR_LIMIT_NOT_SET' })).toBe('没有设时限');
+    expect(deadlineCell({ no_deadline: 'SOMETHING_NEW' })).toBe(c.manifests.noDeadline);
+    expect([deadlineCell({}), deadlineCell({ deadline_at: '2026-12-25T00:00:00Z' })]).toEqual(['', '2026-12-25T00:00:00Z']);
   });
   it('take the shipments a hundred at a time, and the case that counts', () => {
     expect(portions(Array.from({ length: 201 }, (_, i) => String(i))).map((x) => x.length)).toEqual([100, 100, 1]);
@@ -278,11 +287,19 @@ describe('a house manifest (13)', () => {
   it('asks for a change application only for a filing handed over before, past its time limit', () => {
     const late = new Date('2026-12-26T00:00:00Z');
     const handed = { ...x, hand_overs: [{ submission_id: 'S', version: 1, status: 'ACKNOWLEDGED' }] };
-    expect(needsChange(x, late)).toBe(false);
-    expect(needsChange(handed, late)).toBe(true);
-    expect(needsChange(handed, new Date('2026-12-24T00:00:00Z'))).toBe(false);
-    expect(needsChange({ ...x, hand_overs: [{ submission_id: 'S', version: 1, status: 'FAILED' }] }, late)).toBe(false);
-    expect(needsChange({ ...handed, deadline_at: '0001-01-01T00:00:00Z' }, late)).toBe(false);
+    const early = new Date('2026-12-24T00:00:00Z');
+    expect([filedBefore(x), filedBefore(handed)]).toEqual([false, true]);
+    expect(needsChange(x, late)).toBe('');
+    expect(needsChange(handed, late)).toBe('late');
+    expect(needsChange(handed, early)).toBe('');
+    expect(needsChange({ ...x, hand_overs: [{ submission_id: 'S', version: 1, status: 'FAILED' }] }, late)).toBe('');
+    expect(needsChange({ ...handed, deadline_at: '0001-01-01T00:00:00Z' }, late)).toBe('');
+    // V2.201: once the goods are declared, before the limit too; a limit not known, once the latest it can be passed
+    expect(needsChange({ ...handed, export_declaration: 'DECLARED' }, early)).toBe('declared');
+    expect(needsChange({ ...x, export_declaration: 'DECLARED' }, late)).toBe('');
+    expect(needsChange({ ...handed, export_declaration: 'WITH_BROKER' }, early)).toBe('');
+    const unknown = { ...handed, deadline_at: undefined, no_deadline: 'NO_CY_CUT_OFF', deadline_no_later_than: '2026-12-25T00:00:00Z' };
+    expect([needsChange(unknown, early), needsChange(unknown, late)]).toEqual(['', 'latest']);
     const f = { id: 'MH', transmitter: 'T', situation: '', evidence: noEvidence };
     expect(handOverBody({ ...f, transmitter: '' }, false)).toBe(zhCN.command.required(c.manifests.transmitter));
     expect(handOverBody(f, false)).toEqual({ submission_id: 'MH', transmitter_party_id: 'T' });
@@ -350,6 +367,10 @@ describe('a cargo release (15)', () => {
 describe('what CUS and DOC write, in Chinese', () => {
   it('reads line by line, and keeps a text it does not know', () => {
     expect(customsSays('customs_of_exit is missing')).toBe('没有填出境关别');
+    expect(customsSays('consignee.code is not given')).toBe('没有填收货人企业代码');
+    // a time limit's source: as it is written since V2.201, and as recorded before it
+    expect(customsSays('booking BK-1 line 1 leg 1 CY_FULL_CONTAINER 2026-12-20T08:00:00Z, less 24 hours (Order 172 article 21)')).toMatch(/^订舱 BK-1 第 1 行的截重箱时间 .*减 24 小时（海关总署令第 172 号第二十一条）$/);
+    expect(customsSays('booking BK-1 line 1 leg 1 ETD (no CY cut-off) 2026-12-20T08:00:00Z, less 24 hours (Order 172 article 21, a third party\'s copy, to be checked)')).toMatch(/^订舱 BK-1 第 1 行的预计开航时间（没有截重箱时间） /);
     expect(customsSays('CUS: release evidence version 2 of case CC-1 in force')).toBe('报关案 CC-1 的放行证据第 2 版有效');
     expect(customsSays('held by screening: party X on list Y')).toBe('筛查扣留：找合规');
     expect(customsSays('something new')).toBe('something new');
@@ -649,6 +670,57 @@ describe('the pages', () => {
     fireEvent.click(dialog.getByRole('button', { name: c.manifests.handOver }));
     await dialog.findByText(zhCN.command.required(c.manifests.situation));
     expect(sent).toHaveLength(1);
+  });
+
+  const filedManifest = (rest: Record<string, unknown>) => {
+    answers['/house-manifests/X'] = { manifest_id: 'X', status: 'OPEN', level: 'L1', legal_entity_id: 'LE', filing_status: 'FILED', to_hand_over: true,
+      versions: [{ version: 1, status: 'SUPERSEDED', purpose: 'FILE', content: {} }, { version: 2, status: 'PREPARED', purpose: 'FILE', content: {} }],
+      hand_overs: [{ submission_id: 'S', version: 1, status: 'ACKNOWLEDGED' }], receipts: [{ receipt_id: 'R', submission_id: 'S', kind: 'ACCEPTED', status: 'VERIFIED' }], ...rest };
+    answers['/filing-capabilities'] = { version: 1, level_in_force: 'L1', brokers: [{ party_id: 'T', in_force: true }] };
+  };
+  const manifestDialog = async () => {
+    fireEvent.click((await screen.findAllByRole('button', { name: c.manifests.handOver }))[0]!);
+    const dialog = within(await screen.findByRole('dialog'));
+    await dialog.findByText(/^T/);
+    return dialog;
+  };
+
+  it('a change of declared goods asks for its application before the limit, and says why (V2.201)', async () => {
+    filedManifest({ deadline_at: '2099-01-01T00:00:00Z', export_declaration: 'DECLARED' });
+    show(<HouseManifestPage />);
+    await screen.findByText(c.manifests.export.DECLARED!);
+    const dialog = await manifestDialog();
+    expect(dialog.getByText(c.manifests.changeWhy.declared)).toBeTruthy();
+    expect(dialog.getByLabelText(new RegExp(`^${c.manifests.situation}`))).toBeTruthy();
+    expect(dialog.queryByRole('checkbox', { name: c.manifests.stateChange })).toBeNull();
+  });
+
+  it('with the declaration at the broker, it says to ask first, and takes an application if there is one (V2.201)', async () => {
+    filedManifest({ deadline_at: '2099-01-01T00:00:00Z', export_declaration: 'WITH_BROKER' });
+    show(<HouseManifestPage />);
+    const dialog = await manifestDialog();
+    expect(dialog.getByText(c.manifests.withBroker)).toBeTruthy();
+    expect(dialog.queryByLabelText(new RegExp(`^${c.manifests.situation}`))).toBeNull();
+    fireEvent.click(dialog.getByRole('checkbox', { name: c.manifests.stateChange }));
+    expect(dialog.getByLabelText(new RegExp(`^${c.manifests.situation}`))).toBeTruthy();
+    fireEvent.click(dialog.getByRole('button', { name: c.manifests.handOver }));
+    await dialog.findByText(zhCN.command.required(c.manifests.situation));
+    fireEvent.click(dialog.getByRole('checkbox', { name: c.manifests.stateChange }));
+    fireEvent.click(dialog.getByRole('button', { name: c.manifests.handOver }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]!.body.change).toBeUndefined();
+  });
+
+  it('a time limit not known names its booking and leads to it; the codes not given are reminders (V2.201)', async () => {
+    answers['/house-manifests/X'] = { manifest_id: 'X', status: 'OPEN', level: 'L1', legal_entity_id: 'LE', filing_status: 'NOT_FILED', needs_update: true, to_hand_over: true,
+      no_deadline: 'NO_CY_CUT_OFF', no_deadline_bookings: ['BK-1'], deadline_no_later_than: '2099-01-01T00:00:00Z',
+      versions: [{ version: 1, status: 'DRAFT', purpose: 'FILE', content: {}, reminders: ['shipper.code is not given'] }] };
+    show(<HouseManifestPage />);
+    await screen.findByText(c.manifests.noLimit.NO_CY_CUT_OFF!('BK-1'));
+    expect(screen.getByRole('link', { name: `${c.manifests.toBooking} BK-1` })).toBeTruthy();
+    expect(screen.getByText(c.manifests.noProblems)).toBeTruthy();
+    expect(screen.getByText(c.manifests.remindersNote)).toBeTruthy();
+    expect(screen.getByText('没有填发货人企业代码')).toBeTruthy();
   });
 
   it('a screening hold is told without whom it holds (M5)', async () => {

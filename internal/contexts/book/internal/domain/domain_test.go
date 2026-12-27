@@ -268,6 +268,87 @@ func TestContainerBookingEquipment(t *testing.T) {
 	}
 }
 
+// V2.201 (验收标准_阶段12_试点准备.md 九 5): a cancellation the carrier refuses leaves the booking as it was before it was asked
+// for, from every status it may be asked from: its capacity and allocation as they were, and what it waited for then it waits
+// for again, since that was sent. The refusal states the carrier's reason; no other answer brings the booking back.
+func TestACancellationRefused(t *testing.T) {
+	at := func(h int) time.Time { return t0.Add(time.Duration(h) * time.Hour) }
+	etd := t0.Add(96 * time.Hour)
+	mawbRef := Reference{Type: ReferenceMAWBNumber, Value: mawb}
+	sent := func(b *Booking) error { return b.RecordSent(ChannelEmail, evidence, "ops", at(1)) }
+	confirmed := func(b *Booking) error {
+		return b.RecordConfirmation(answer(mawbRef), Grant{Lines: []Line{airLine(20, 1000, etd)}, Edition: "E1"}, "ops", at(2))
+	}
+	changing := func(b *Booking) error {
+		return b.RequestChange(airRequest(), "more", ChannelEmail, evidence, "ops", at(3))
+	}
+	refusal := answer()
+	refusal.ReasonText = "the containers are gated in"
+	for _, c := range []struct {
+		before  Status
+		steps   []func(*Booking) error
+		pending time.Time
+	}{
+		{StatusRequested, []func(*Booking) error{sent}, at(1)},
+		{StatusAcknowledged, []func(*Booking) error{sent, func(b *Booking) error { return b.RecordAcknowledgement(answer(), "ops", at(2)) }}, at(1)},
+		{StatusConfirmed, []func(*Booking) error{sent, confirmed}, time.Time{}},
+		{StatusChangeRequested, []func(*Booking) error{sent, confirmed, changing}, at(3)},
+	} {
+		b := drafted(t)
+		for _, step := range c.steps {
+			if err := step(b); err != nil {
+				t.Fatal(c.before, err)
+			}
+		}
+		if err := b.RecordCancellationRefused(refusal, "ops", at(4)); !errors.Is(err, ErrInvalidTransition) {
+			t.Errorf("%s: a refusal with no cancellation asked for: %v", c.before, err)
+		}
+		held, had := b.Capacity()
+		for round := range 2 { // asked for again after a refusal, and refused again
+			h := 5 + 2*round
+			if err := b.RequestCancellation("the customer withdrew", ChannelEmail, evidence, "ops", at(h)); err != nil {
+				t.Fatal(c.before, err)
+			}
+			if !b.PendingSince().Equal(at(h)) {
+				t.Errorf("%s: the cancellation waits since %s", c.before, b.PendingSince())
+			}
+			if err := b.RecordCancellationRefused(answer(), "ops", at(h)); !errors.Is(err, ErrInvalidChange) {
+				t.Errorf("%s: a refusal without the carrier's reason: %v", c.before, err)
+			}
+			if err := b.RecordCancellationRefused(refusal, "ops", at(h+1)); err != nil {
+				t.Fatal(c.before, err)
+			}
+			if b.Status() != c.before || !b.PendingSince().Equal(c.pending) {
+				t.Errorf("%s: after the refusal %s, waiting since %s, want %s", c.before, b.Status(), b.PendingSince(), c.pending)
+			}
+		}
+		if now, has := b.Capacity(); has != had || now.No != held.No {
+			t.Errorf("%s: the capacity moved: %d %d", c.before, held.No, now.No)
+		}
+		if _, active := b.ActiveAllocation(); active != had {
+			t.Errorf("%s: allocated %v, was %v", c.before, active, had)
+		}
+		restored, err := RestoreBooking(b.State())
+		if err != nil || restored.Status() != c.before || !restored.PendingSince().Equal(c.pending) {
+			t.Fatalf("%s: restored %v", c.before, err)
+		}
+		if e := b.Pending(); e[len(e)-1].Type != eventCancellationRefused {
+			t.Errorf("%s: event %s", c.before, e[len(e)-1].Type)
+		}
+		// it goes on as before: the change answered, the request confirmed, the cancellation asked for once more and confirmed
+		if err := errors.Join(restored.RequestCancellation("again", ChannelEmail, evidence, "ops", at(10)), restored.RecordCancellationConfirmed(answer(), "ops", at(11))); err != nil ||
+			restored.Status() != StatusCancelled {
+			t.Errorf("%s: cancelled in the end: %s %v", c.before, restored.Status(), err)
+		}
+	}
+	b := drafted(t)
+	if err := errors.Join(sent(b), b.RequestCancellation("no", ChannelEmail, evidence, "ops", at(2)), b.RecordCancellationRefused(refusal, "ops", at(3)),
+		b.RecordConfirmation(answer(mawbRef), Grant{Lines: []Line{airLine(20, 1000, etd)}, Edition: "E1"}, "ops", at(4)),
+		b.RecordCarrierChange(CapacityScheduleChange, answer(), Grant{Lines: []Line{airLine(20, 1000, etd.Add(24*time.Hour))}, Edition: "E1"}, "ops", at(5))); err != nil {
+		t.Fatalf("confirmed and changed after the refusal: %v", err)
+	}
+}
+
 // TestRandomBookingsKeepTheirInvariants runs random sequences of booking commands. Whatever is accepted, the
 // booking restores (its status follows its steps), at most one allocation is active and only on the current
 // capacity of a booking in force, and an air consolidation's booking never holds two MAWB numbers.
@@ -287,7 +368,7 @@ func TestRandomBookingsKeepTheirInvariants(t *testing.T) {
 			a := answer(refs...)
 			a.ReasonText = "carrier said so"
 			g := Grant{Lines: []Line{airLine(int64(1+r.IntN(20)), int64(100+r.IntN(900)), etd)}, Edition: "E1"}
-			switch r.IntN(13) {
+			switch r.IntN(14) {
 			case 0:
 				_ = b.RecordSent(ChannelEmail, evidence, "ops", at)
 			case 1:
@@ -312,6 +393,11 @@ func TestRandomBookingsKeepTheirInvariants(t *testing.T) {
 				_ = b.Reassign(fmt.Sprintf("C-%d", step), "replaced", "ops", at)
 			case 12:
 				_ = b.RecordRejection(a, "ops", at)
+			case 13:
+				before := b.beforeCancellation()
+				if err := b.RecordCancellationRefused(a, "ops", at); err == nil && (b.Status() != before || b.Status() == StatusCancellationRequested || b.Status().Terminal()) {
+					t.Fatalf("seed %d step %d: a refused cancellation leads to %s, not back to %s", seed, step, b.Status(), before)
+				}
 			}
 			if _, err := RestoreBooking(b.State()); err != nil {
 				t.Fatalf("seed %d step %d: %v", seed, step, err)

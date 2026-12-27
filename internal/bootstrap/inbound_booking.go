@@ -621,9 +621,12 @@ func (r *bookingReply) answers(b bookapi.CarrierBooking, differs string) (outcom
 		}
 		return InboundToDo, cutWithin(fmt.Sprintf("the carrier confirms the change asked for on booking %s", b.BookingID), words,
 			"; record it by hand ("+path+"/change-confirmed)"+asks, 990)
-	case r.Cancellation == "CANCELLATION_DECLINED" && cancelling:
+	case r.Cancellation == "CANCELLATION_DECLINED" && cancelling: // V2.201: BOOK has the step
+		if r.Content && b.Capacity.Version == 0 { // the refusal recorded, BOOK takes the confirmation the message brings too
+			asks = ", then replay the message: it confirms the booking" + asks
+		}
 		return InboundToDo, cutWithin(fmt.Sprintf("the carrier declines the cancellation asked for on booking %s", b.BookingID), words,
-			"; BOOK has no step for it: the booking keeps waiting for its cancellation, with its capacity, until the carrier confirms one"+asks, 990)
+			"; record the refusal by hand ("+path+"/cancellation-refused)"+also("/carrier-change")+asks, 990)
 	case (b.Capacity.Version > 0 || cancelling) && (r.Amendment == "AMENDMENT_RECEIVED" || r.Cancellation == "CANCELLATION_RECEIVED") &&
 		(!r.Content || differs == "" && (asks != "" || b.Capacity.Version == 0)):
 		return InboundRecorded, fmt.Sprintf("the carrier has received what was asked for on booking %s and has not answered yet: recorded only", b.BookingID)
@@ -637,7 +640,7 @@ func (r *bookingReply) answers(b bookapi.CarrierBooking, differs string) (outcom
 			words += ": " + r.confirmed()
 		}
 		return InboundToDo, cutWithin(fmt.Sprintf("booking %s waits for its cancellation, and the carrier confirms it", b.BookingID), words,
-			"; BOOK records nothing of it until the cancellation is settled: settle it with the carrier, then dismiss the message", 990)
+			"; settle the cancellation with the carrier and record what became of it first ("+path+"/cancellation-confirmed or /cancellation-refused), then replay the message", 990)
 	case (changing || cancelling) && r.Content && differs == "" && r.Amendment == "" && r.Cancellation == "" && r.CarrierTime.After(b.AwaitingCarrierSince) && !b.AwaitingCarrierSince.IsZero():
 		// UC5: a carrier that confirms again drops the amendment and the cancellation asked for (the recheck's N4)
 		asked := "change"
@@ -716,7 +719,8 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 			sent += fmt.Sprintf("; the notification is of %s, before the cancellation was asked for (%s)", r.CarrierTime.Format(time.RFC3339), since.Format(time.RFC3339))
 		}
 		return InboundToDo, "", cutWithin(fmt.Sprintf("booking %s waits for its cancellation, and the carrier states it %s", b.BookingID, r.Status), sent,
-			"; the carrier may have declined the cancellation: compare what the carrier shows", 990)
+			"; the carrier may have declined the cancellation: compare what the carrier shows, and if so record the refusal by hand (POST /v1/bookings/"+
+				b.BookingID+"/cancellation-refused)", 990)
 	}
 	already := map[string]string{"RECEIVED": bookapi.StatusAcknowledged, "REJECTED": bookapi.StatusRejected, "DECLINED": bookapi.StatusDeclinedByCarrier}[r.Status]
 	if b.Status == already || r.Status == "RECEIVED" && b.Status != bookapi.StatusRequested && b.Status != bookapi.StatusDraft {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
@@ -21,7 +22,9 @@ import (
 //     MANIFEST_DEADLINE, while customs never accepted it and its latest version is no deletion, from its time limit less the
 //     lead of evt.LeadHouseManifest (MEDIUM; HIGH once the limit passed): the limit its first hand-over recorded (as CUS's
 //     art. 31 rule, 十八 1; the review of V2.153, L1), else counted at the refresh (manifestLimit), by air only once the
-//     tenant set evt.HouseManifestAirLimit. A change after the limit is the change application's (V2.152), not a case.
+//     tenant set evt.HouseManifestAirLimit. A change after the limit is the change application's (V2.152), not a case. By sea a
+//     booking without its CY cut-off leaves the limit unknown: a case at once, for the cut-off to be entered, HIGH once the
+//     limit passed whatever it is (V2.201; 验收标准_阶段12_试点准备.md 九 2); another case follows by the limit once it is known.
 
 // manifestRead is what CUS holds of a shipment's house manifests.
 type manifestRead struct {
@@ -74,8 +77,8 @@ func (r manifestRead) facts() []evtapi.Fact {
 		Reference: fmt.Sprintf("house manifest %s, receipt %s", of, first.ReceiptID), RecordedAt: first.ReceivedAt.UTC()}}
 }
 
-// limitOf answers a house manifest's time limit now, and where it comes from.
-type limitOf func(m cusapi.HouseManifest) (time.Time, string, error)
+// limitOf answers a house manifest's time limit now, and where it comes from, or why there is none.
+type limitOf func(m cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error)
 
 // triggers are the shipment's house manifest cases; cfg nil: the time limit is not checked (a refresh of a past time).
 func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]evtapi.Trigger, error) {
@@ -128,9 +131,13 @@ func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]
 		}
 		due, source := recordedLimit(m)
 		if due.IsZero() {
-			var err error
-			if due, source, err = limit(m); err != nil {
+			now, err := limit(m)
+			if err != nil {
 				return nil, err
+			}
+			if due, source = now.At, now.Source; now.Unknown == cusapi.NoLimitCYCutOff {
+				out = append(out, r.unknownLimit(m, now, value, at, where))
+				continue
 			}
 		}
 		if due.IsZero() {
@@ -156,6 +163,33 @@ func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]
 		out = append(out, t)
 	}
 	return out, nil
+}
+
+// unknownLimit is the case of a house manifest whose time limit is not known, its bookings lacking their CY cut-off (V2.201):
+// one key, so that it stays one case until the limit is known or customs accepts the manifest.
+func (r manifestRead) unknownLimit(m cusapi.HouseManifest, limit cusapi.ManifestTimeLimit, setting string, at time.Time, where string) evtapi.Trigger {
+	t := evtapi.Trigger{Key: "CUS:" + m.ManifestID + ":DEADLINE:UNKNOWN", Kind: evtapi.CaseManifestDeadline, Severity: evtapi.SeverityMedium,
+		Role: RoleDocs, SubjectKind: evtapi.SubjectShipment, SubjectID: r.shipment, Since: at.UTC(), Where: where}
+	passed := !limit.NoLaterThan.IsZero() && !at.Before(limit.NoLaterThan)
+	t.Why = fmt.Sprintf("the time limit of house manifest %s is not known: booking %s has no CY cut-off; enter it on the booking", m.ManifestID,
+		strings.Join(limit.Bookings, ", "))
+	switch {
+	case passed:
+		t.Severity = evtapi.SeverityHigh
+		t.Why += fmt.Sprintf("; the limit passed by %s at the latest, and customs has not accepted the manifest", stamp(limit.NoLaterThan))
+	case !limit.NoLaterThan.IsZero():
+		t.Why += fmt.Sprintf("; the limit is %s at the latest", stamp(limit.NoLaterThan))
+	}
+	accepted, ok := firstAcceptance(m)
+	switch {
+	case ok:
+		t.Resolution = fmt.Sprintf("customs accepted it (receipt %s)", accepted.ReceiptID)
+	case setting == evtapi.SettingWhenMissed && !passed: // the tenant asks for a case only once the limit passed
+		t.Resolution = "the time limit has not passed for sure"
+	default:
+		t.Active = true
+	}
+	return t
 }
 
 // recordedLimit is the time limit a house manifest's first hand-over recorded (neither blocked nor failed), as CUS

@@ -90,8 +90,13 @@ type HouseManifestSummary struct {
 	ReceiptsToCheck int
 	DeadlineAt      time.Time `json:",omitzero"`
 	DeadlineSource  string    `json:",omitzero"`
-	CreatedAt       time.Time
-	Revision        int64
+	// of one still to hand over without a time limit: why, the bookings without their CY cut-off, and what the limit is not
+	// later than (V2.201)
+	NoDeadline          string    `json:",omitzero"`
+	NoDeadlineBookings  []string  `json:",omitzero"`
+	DeadlineNoLaterThan time.Time `json:",omitzero"`
+	CreatedAt           time.Time
+	Revision            int64
 }
 
 // HouseManifestList is a page of house manifests; Next is the After of the next page, empty on the last.

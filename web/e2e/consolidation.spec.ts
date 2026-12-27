@@ -288,6 +288,25 @@ test('a booking: drafted from the workbench, sent with the mail, confirmed with 
   await expect(o1.getByRole('region', { name: /一步操作：跟订舱变更/ }).getByRole('status')).toContainText('已完成：每一步都做了');
   await expect(o1.getByText(/MU221/).first()).toBeVisible();
   await axe(o1, 'booking change followed');
+  // the cancellation asked for, which the carrier declines: the booking is confirmed as it was, its flight too (V2.201)
+  await o1.getByRole('button', { name: '要求取消' }).click();
+  await attachMail(o1, 'cancel-BK-1');
+  await field(o1, '原因').fill('客户想改期');
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(o1.getByRole('button', { name: '承运人变更' })).toHaveCount(0);
+  await o1.getByRole('button', { name: '取消被拒' }).click();
+  await expect(dialog(o1)).toContainText('订舱回到要求取消以前的状态，舱位不变');
+  await attachMail(o1, 'cancel-refused-BK-1');
+  await submit(o1, false);
+  await expect(dialog(o1).getByRole('alert')).toContainText('承运人说的原因'); // asked before sending
+  await field(o1, '承运人说的原因').fill('货已进站，不能取消');
+  await axe(o1, 'a cancellation refused');
+  await submit(o1);
+  await closeDialog(o1);
+  await expect(o1.getByRole('button', { name: '承运人变更' })).toBeVisible();
+  await expect(o1.getByRole('button', { name: '取消被拒' })).toHaveCount(0);
+  await expect(o1.getByText(/MU221/).first()).toBeVisible();
   // a sea booking of equipment only, from a sea consolidation (the review's M2)
   await o1.goto('/consolidations');
   await o1.getByRole('button', { name: '新建集拼' }).click();
@@ -316,7 +335,7 @@ test('a booking: drafted from the workbench, sent with the mail, confirmed with 
   await o1.goto('/bookings');
   await expect(o1.getByRole('link', { name: 'BK-1', exact: true })).toBeVisible();
   await axe(o1, 'bookings');
-  console.log('walk: BK-1 drafted from C-1, sent and confirmed (MAWB 781-12345675) with the carrier’s mail uploaded; the schedule change to MU221 followed in one step (DONE); BK-S, a sea equipment booking, drafted from C-S');
+  console.log('walk: BK-1 drafted from C-1, sent and confirmed (MAWB 781-12345675) with the carrier’s mail uploaded; the schedule change to MU221 followed in one step (DONE); its cancellation asked for and declined by the carrier: confirmed as it was; BK-S, a sea equipment booking, drafted from C-S');
 });
 
 test('houses: one changed to another consolidation in one step, one detached and recorded in FUL; the consolidation amended', async ({ browser }) => {

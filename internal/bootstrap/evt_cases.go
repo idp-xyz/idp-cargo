@@ -210,7 +210,7 @@ func (x *ExceptionCases) refreshHouse(ctx context.Context, tenant, actor, shipme
 	if kinds != nil && !slices.Contains(kinds, evtapi.CaseManifestDeadline) {
 		checks = nil
 	}
-	more, err := manifests.triggers(checks, at, func(m cusapi.HouseManifest) (time.Time, string, error) {
+	more, err := manifests.triggers(checks, at, func(m cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error) {
 		return manifestLimit(ctx, x.sources.phy, x.sources.book, tenant, shipment, manifestMode(m), cfg, 0)
 	})
 	if err != nil {

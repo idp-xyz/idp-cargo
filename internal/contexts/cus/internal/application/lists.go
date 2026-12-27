@@ -156,15 +156,15 @@ func (q Queries) ManifestSummaries(ctx context.Context, tenant string, f Manifes
 }
 
 // ManifestLimit is the time limit of a house manifest's filing: the one its first hand-over recorded, else, while its
-// latest version is not with the transmitter, the one in force now, asked outside any CUS transaction (rule T3).
-func ManifestLimit(ctx context.Context, sources api.ManifestSources, m *cus.Manifest) (cus.Deadline, error) {
+// latest version is not with the transmitter, the one in force now or why there is none (V2.201), asked outside any CUS
+// transaction (rule T3).
+func ManifestLimit(ctx context.Context, sources api.ManifestSources, m *cus.Manifest) (api.ManifestTimeLimit, error) {
 	limit := m.FilingLimit(cus.Deadline{})
 	if !limit.At.IsZero() || !m.ToHandOver() || sources == nil {
-		return limit, nil
+		return api.ManifestTimeLimit{At: limit.At, Source: limit.Source}, nil
 	}
 	st := m.State()
-	at, source, err := sources.ManifestDeadline(ctx, st.TenantID, st.ShipmentID, m.Latest().Content.Mode)
-	return cus.Deadline{At: at, Source: source}, err
+	return sources.ManifestDeadline(ctx, st.TenantID, st.ShipmentID, m.Latest().Content.Mode)
 }
 
 // evidenceOf answers the evidence a command names: each file's reference and SHA-256.

@@ -318,9 +318,9 @@ func (w *Walk) houseManifest() {
 		dig(hm, "versions", 0, "content", "house_number") != "" && dig(hm, "versions", 0, "content", "master_number") != "", "%v", list)
 	again := w.post(docs, "/v1/documents/DOC-HBL-H01/house-manifests/reconcile", "", M{"occurred_at": now()})
 	w.check("分单没变，再对一次不动", len(items(again, "manifests")) == 0, "%v", again)
-	problems := fmt.Sprint(dig(hm, "versions", 0, "problems"))
-	w.check("缺什么列出来：发货人的信用代码和单位电话、收货人的代码", strings.Contains(problems, "shipper.code") && strings.Contains(problems, "shipper.phone") &&
-		strings.Contains(problems, "consignee.code"), "%v", problems)
+	problems, reminders := fmt.Sprint(dig(hm, "versions", 0, "problems")), fmt.Sprint(dig(hm, "versions", 0, "reminders"))
+	w.check("缺什么列出来：发货人的单位电话；收发货人的企业代码只提醒，不算缺（V2.201）", strings.Contains(problems, "shipper.phone") && !strings.Contains(problems, ".code") &&
+		strings.Contains(reminders, "shipper.code") && strings.Contains(reminders, "consignee.code"), "%v; %v", problems, reminders)
 	if hm != nil {
 		path := "/v1/house-manifests/" + fmt.Sprint(hm["manifest_id"])
 		w.refused("缺数据的分舱单定稿", dan, path+"/prepare", "GET "+path, M{"occurred_at": now()}, 422)
@@ -425,13 +425,15 @@ func (w *Walk) houseManifestTracking() {
 	p02, m02 := manifestOf("DOC-HBL-H02")
 	w.check("H02 的分舱单 L1，数据不缺，进待办", m02 != nil && m02["level"] == "L1" && len(items(dig(m02, "versions", 0).(map[string]any), "problems")) == 0 &&
 		m02["needs_update"] == true, "%v %v", m02["level"], dig(m02, "versions", 0, "problems"))
+	w.check("BK-1 没有截重箱时间：时限未知，写明哪个订舱，不拿开船时间算（V2.201）", m02 != nil && dig(w.get(docs, p02), "no_deadline") == "NO_CY_CUT_OFF" &&
+		dig(w.get(docs, p02), "no_deadline_bookings", 0) == "BK-1" && dig(w.get(docs, p02), "deadline_at") == nil, "%v", w.get(docs, p02)["no_deadline"])
 	w.post(dan, p02+"/prepare", "GET "+p02, M{"occurred_at": now()})
 	w.gateAt(docs, p02+"/hand-overs", "GET "+p02, M{"submission_id": "HMS-H02-0", "transmitter_party_id": "trans-hm", "occurred_at": now()}, "O-H02")
 	w.post(docs, p02+"/hand-overs", "GET "+p02, M{"submission_id": "HMS-H02-1", "transmitter_party_id": "trans-hm", "occurred_at": now()})
 	w.ungateAfter()
 	x := w.get(docs, p02)
-	w.check("交接：时限取订舱的开船时间往前 24 小时（没有截重箱时间），注明来源", strings.Contains(fmt.Sprint(dig(x, "hand_overs", 0, "deadline_source")), "BK-1") &&
-		strings.Contains(fmt.Sprint(dig(x, "hand_overs", 0, "deadline_source")), "Order 172"), "%v", dig(x, "hand_overs", 0))
+	w.check("时限未知不拦交接，交接里不记时限", dig(x, "hand_overs", 0, "submission_id") == "HMS-H02-1" && dig(x, "hand_overs", 0, "deadline_at") == nil, "%v",
+		dig(x, "hand_overs", 0))
 
 	w.say("时限：设提前 8 小时；刷新后报“分舱单时限”（中），交单证")
 	w.post(ops, "/v1/shipments/SH-H02/exception-cases/refresh", "", M{"occurred_at": now()})
@@ -440,8 +442,29 @@ func (w *Walk) houseManifestTracking() {
 		"entries": []M{{"scope_kind": "TENANT", "key": "evt.LeadHouseManifest", "value": "AHEAD", "param": 480}}})
 	w.post(ops, "/v1/shipments/SH-H02/exception-cases/refresh", "", M{"occurred_at": now()})
 	due := cases("SH-H02", "MANIFEST_DEADLINE")
-	w.check("时限 6 小时后，提前量 8 小时：开案，中，单证处理", len(due) == 1 && dig(due[0], "severity") == "MEDIUM" && dig(due[0], "status") == "PENDING" &&
-		dig(due[0], "role") == "docs", "%v", due)
+	w.check("时限未知：马上开案，中，单证处理，写明 BK-1 没有截重箱时间", len(due) == 1 && dig(due[0], "severity") == "MEDIUM" && dig(due[0], "status") == "PENDING" &&
+		dig(due[0], "role") == "docs" && strings.Contains(fmt.Sprint(dig(due[0], "why")), "BK-1"), "%v", due)
+
+	w.say("船公司补来截重箱时间：开船前 18 小时；登记到 BK-1，时限按它减 24 小时，异常案按时限重新判断")
+	departs := w.At.Add(78 * time.Hour)
+	w.post(ops, "/v1/bookings/BK-1/carrier-change", "GET /v1/bookings/BK-1", M{"reason": "SCHEDULE_CHANGE", "answer": M{"channel": "EMAIL", "evidence": w.mail("cy-cut-off", 24),
+		"references": []M{{"type": "BOOKING_NUMBER", "value": "LINE-BK-1"}}},
+		"lines": []M{{"capacity": M{"equipment": []M{{"size_type": "22G1", "count": 2}}}, "legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"),
+			"vessel": "EVER GIVEN", "voyage": "0123W", "etd": departs.Format(time.RFC3339), "eta": departs.Add(30 * 24 * time.Hour).Format(time.RFC3339),
+			"cut_offs": []M{{"kind": "CY_FULL_CONTAINER", "at": departs.Add(-18 * time.Hour).Format(time.RFC3339), "time_zone": "Asia/Shanghai"}}}}}},
+		"occurred_at": now()})
+	w.post(ops, "/v1/shipments/SH-H02/exception-cases/refresh", "", M{"occurred_at": now()})
+	due = cases("SH-H02", "MANIFEST_DEADLINE")
+	open, closed := 0, 0
+	for _, c := range due {
+		switch {
+		case dig(c, "status") == "PENDING" && strings.Contains(fmt.Sprint(dig(c, "why")), "CY_FULL_CONTAINER"):
+			open++
+		case dig(c, "status") == "RESOLVED":
+			closed++
+		}
+	}
+	w.check("截重箱时间登记后：“时限未知”的案关闭，按截重箱时间减 24 小时另开一案", len(due) == 2 && open == 1 && closed == 1, "%v", due)
 
 	w.say("海关退回 H02：报“分舱单退回”（中）；“分舱单已受理”没完成")
 	receipt(p02, "R-H02-RET", "HMS-H02-1", "RETURNED", fmt.Sprint(dig(m02, "versions", 0, "content", "house_number")), "收货人代码有误")

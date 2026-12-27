@@ -292,12 +292,12 @@ func (d Deps) HandOverHouseManifest(ctx context.Context, cmd api.HandOverHouseMa
 			return Receipt{}, err
 		}
 	}
-	deadline, source, err := d.ManifestSources.ManifestDeadline(ctx, cmd.TenantID, st.ShipmentID, f.Mode)
+	due, err := d.ManifestSources.ManifestDeadline(ctx, cmd.TenantID, st.ShipmentID, f.Mode)
 	if err != nil {
 		return Receipt{}, err
 	}
 	at := cmd.OccurredAt.UTC()
-	limit := cus.Deadline{At: deadline, Source: source}
+	limit := cus.Deadline{At: due.At, Source: due.Source, NoLaterThan: due.NoLaterThan}
 	r, err := d.changeManifest(ctx, cmd, Scope{cmd.TenantID, cmd.ActorID}, cmd.CommandID, api.ActionHandOverHouseManifest, cmd.ManifestID, cmd.ExpectedRevision,
 		at, func(txCtx context.Context, m *cus.Manifest, entered time.Time) (Receipt, error) {
 			v := m.Latest()
@@ -328,13 +328,68 @@ func (d Deps) HandOverHouseManifest(ctx context.Context, cmd api.HandOverHouseMa
 			if err != nil {
 				return Receipt{}, err
 			}
+			declared := false
+			if m.FilingHandedOver() { // V2.201: once customs has the export declaration, a change goes by application
+				if declared, err = d.declared(txCtx, cmd.TenantID, m.State().ShipmentID); err != nil {
+					return Receipt{}, err
+				}
+			}
 			sum := sha256.Sum256(pdf)
-			return out, m.HandOver(cmd.SubmissionID, t, then.Version, hex.EncodeToString(sum[:]), limit, change(cmd.Change), cmd.ActorID, at, entered)
+			return out, m.HandOver(cmd.SubmissionID, t, then.Version, hex.EncodeToString(sum[:]), limit, declared, change(cmd.Change), cmd.ActorID, at, entered)
 		})
 	if err == nil && r.Blocked {
 		return r, fmt.Errorf("%w: hand-over %s of house manifest %s", ErrFilingBlocked, r.SubmissionID, r.ManifestID)
 	}
 	return r, err
+}
+
+// declared reports whether customs has a shipment's export declaration (cus.Clearance.Declared), in the command's
+// transaction: the case is locked, so that no receipt of it is recorded meanwhile.
+func (d Deps) declared(ctx context.Context, tenant, shipment string) (bool, error) {
+	if d.Clearances == nil || d.Declarations == nil || shipment == "" {
+		return false, nil
+	}
+	c, _, err := d.Cases.OfShipment(ctx, tenant, shipment)
+	if errors.Is(err, ErrUnknownCase) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	cl, _, err := d.clearance(ctx, tenant, c.State().CaseID, "")
+	if err != nil {
+		return false, err
+	}
+	return cl.Declared(), nil
+}
+
+// ExportDeclaration answers what is known of a shipment's export declaration: DECLARED once customs has it, WITH_BROKER
+// while a hand-over has no answer of customs; "" with neither (V2.201).
+func (q Queries) ExportDeclaration(ctx context.Context, tenant, shipment string) (out string, err error) {
+	if q.Clearances == nil || q.Declarations == nil || shipment == "" {
+		return "", nil
+	}
+	err = q.read(ctx, tenant, func(txCtx context.Context) error {
+		c, _, err := q.Cases.OfShipment(txCtx, tenant, shipment)
+		if errors.Is(err, ErrUnknownCase) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		cl, err := q.clearance(txCtx, tenant, c, false)
+		if err != nil {
+			return err
+		}
+		switch {
+		case cl.Declared():
+			out = api.ExportDeclared
+		case cl.WithBroker():
+			out = api.ExportWithBroker
+		}
+		return nil
+	})
+	return out, err
 }
 
 // RecordManifestOutcome records what became of a hand-over with the transmitter.

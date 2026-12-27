@@ -59,10 +59,10 @@ func TestHouseManifestLifecycle(t *testing.T) {
 	if m.NeedsUpdate() || !m.ToHandOver() {
 		t.Fatal("prepared, and not with the transmitter")
 	}
-	if err = m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), limit, nil, "docs-1", hours(3), hours(3)); err != nil {
+	if err = m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), limit, false, nil, "docs-1", hours(3), hours(3)); err != nil {
 		t.Fatal(err)
 	}
-	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), limit, nil, "docs-1", hours(3), hours(3)); !errors.Is(err, ErrManifestPending) {
+	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), limit, false, nil, "docs-1", hours(3), hours(3)); !errors.Is(err, ErrManifestPending) {
 		t.Fatalf("a second hand-over while one waits: %v", err)
 	}
 	if m.FilingStatus() != ManifestSubmitted || m.ToHandOver() {
@@ -93,17 +93,17 @@ func TestHouseManifestLifecycle(t *testing.T) {
 		t.Fatalf("v2 prepared before the limit: %v", err)
 	}
 	later := Deadline{At: hours(40), Source: "the house under another master now"}
-	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), later, nil, "docs-1", hours(13), hours(13)); !errors.Is(err, ErrChangeApplication) {
+	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), later, false, nil, "docs-1", hours(13), hours(13)); !errors.Is(err, ErrChangeApplication) {
 		t.Fatalf("a change handed over after the filing's limit (the house's limit later now) without its application: %v", err)
 	}
-	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), later, nil, "docs-1", hours(9), hours(13)); !errors.Is(err, ErrChangeApplication) {
+	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), later, false, nil, "docs-1", hours(9), hours(13)); !errors.Is(err, ErrChangeApplication) {
 		t.Fatalf("dated before the limit, entered after it: %v", err)
 	}
 	app := &ChangeApplication{Situation: "第 31 条：货物件数更正", EvidenceRef: "变更申请表.pdf", EvidenceSHA256: evidence}
-	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), later, &ChangeApplication{Situation: "x"}, "docs-1", hours(13), hours(13)); !errors.Is(err, ErrChangeApplication) {
+	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), later, false, &ChangeApplication{Situation: "x"}, "docs-1", hours(13), hours(13)); !errors.Is(err, ErrChangeApplication) {
 		t.Fatalf("an application without its evidence: %v", err)
 	}
-	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), later, app, "docs-1", hours(13), hours(13)); err != nil {
+	if err = m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), later, false, app, "docs-1", hours(13), hours(13)); err != nil {
 		t.Fatal(err)
 	}
 	if s := m.State().Submissions[1]; s.Change == nil || s.Change.Situation != app.Situation || !s.Deadline.At.Equal(hours(40)) ||
@@ -119,7 +119,7 @@ func TestHouseManifestLifecycle(t *testing.T) {
 	if s := m.State().Submissions[1]; s.Status != SubmissionReturned || m.FilingStatus() != ManifestRejected || !m.ToHandOver() {
 		t.Fatalf("returned: %s %s", s.Status, m.FilingStatus())
 	}
-	if err = m.HandOver("HM-S3", transmitter, 1, strings.Repeat("cd", 32), limit, app, "docs-1", hours(15), hours(15)); !errors.Is(err, ErrVersionReturned) {
+	if err = m.HandOver("HM-S3", transmitter, 1, strings.Repeat("cd", 32), limit, false, app, "docs-1", hours(15), hours(15)); !errors.Is(err, ErrVersionReturned) {
 		t.Fatalf("the returned version again: %v", err)
 	}
 	if err = m.DisputeReceipt("R-2", "not ours", "docs-2", hours(15), hours(15)); !errors.Is(err, ErrReceiptActedOn) {
@@ -135,10 +135,10 @@ func TestHouseManifestLifecycle(t *testing.T) {
 	if _, _, err = m.Prepare(changed, "docs-1", hours(17), hours(17)); err != nil {
 		t.Fatal(err)
 	}
-	if err = m.HandOver("HM-S3", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, nil, "docs-1", hours(18), hours(18)); !errors.Is(err, ErrChangeApplication) {
+	if err = m.HandOver("HM-S3", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, false, nil, "docs-1", hours(18), hours(18)); !errors.Is(err, ErrChangeApplication) {
 		t.Fatalf("a deletion after the filing's limit, the house's limit gone now: %v", err)
 	}
-	if err = m.HandOver("HM-S3", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, app, "docs-1", hours(18), hours(18)); err != nil {
+	if err = m.HandOver("HM-S3", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, false, app, "docs-1", hours(18), hours(18)); err != nil {
 		t.Fatal(err)
 	}
 	upload := handReceipt("R-4", "HM-S3", ManifestDeleted, hours(19))
@@ -164,6 +164,94 @@ func TestHouseManifestLifecycle(t *testing.T) {
 	}
 }
 
+// V2.201 (验收标准_阶段12_试点准备.md 九 1): the shipper's and the consignee's codes are reminders, not problems; a party to order
+// has none to give.
+func TestPartyCodesAreReminders(t *testing.T) {
+	data := manifestData()
+	if r := ManifestReminders(data); len(r) != 0 {
+		t.Fatalf("both codes given: %v", r)
+	}
+	data.Shipper.Code, data.Consignee.Code = "", " "
+	if p := ManifestProblems(data); len(p) != 0 {
+		t.Fatalf("no code keeps it from being prepared: %v", p)
+	}
+	if r := strings.Join(ManifestReminders(data), "; "); r != "shipper.code is not given; consignee.code is not given" {
+		t.Fatalf("reminders: %s", r)
+	}
+	m, err := NewManifest("T", "HM-7", "DOC-7", "SH-7", "LE", L1, data, "platform", hours(1), hours(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = m.Prepare(data, "docs-1", hours(2), hours(2)); err != nil {
+		t.Fatalf("prepared without the codes: %v", err)
+	}
+	data.Consignee = ManifestParty{ToOrder: "TO ORDER OF SHIPPER"}
+	if r := ManifestReminders(data); len(r) != 1 || r[0] != "shipper.code is not given" {
+		t.Fatalf("a consignee to order: %v", r)
+	}
+}
+
+// V2.201 (九 2, 3): a change or a deletion of a filing handed over states its change application once the goods are
+// declared, before the limit too, and, while the limit is not known, once it passed whatever it is; a first filing never
+// does; the limit not known is not recorded.
+func TestChangeOfDeclaredGoods(t *testing.T) {
+	filed := func(limit Deadline) *Manifest {
+		t.Helper()
+		m, err := NewManifest("T", "HM-8", "DOC-8", "SH-8", "LE", L1, manifestData(), "platform", hours(1), hours(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = m.Prepare(manifestData(), "docs-1", hours(2), hours(2)); err != nil {
+			t.Fatal(err)
+		}
+		if m.FilingHandedOver() {
+			t.Fatal("handed over before it was")
+		}
+		if err = m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), limit, true, nil, "docs-1", hours(3), hours(3)); err != nil {
+			t.Fatalf("a first filing of declared goods: %v", err)
+		}
+		if err = m.RecordReceipt(handReceipt("R-1", "HM-S1", ManifestAccepted, hours(4)), hours(4), hours(4)); err != nil {
+			t.Fatal(err)
+		}
+		changed := manifestData()
+		changed.Packs = 7
+		if _, err = m.Draft(changed, PurposeFile, "7 packs", "platform", hours(5), hours(5)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err = m.Prepare(changed, "docs-1", hours(5), hours(5)); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	app := &ChangeApplication{Situation: "第 30 条：已经申报", EvidenceRef: "变更申请表.pdf", EvidenceSHA256: evidence}
+	known, unknown := Deadline{At: hours(20), Source: "the test's"}, Deadline{NoLaterThan: hours(10)}
+	for _, c := range []struct {
+		name     string
+		limit    Deadline
+		declared bool
+		change   *ChangeApplication
+		at       int
+		want     string // of the error; "": handed over
+	}{
+		{"before the limit, not declared", known, false, nil, 6, ""},
+		{"before the limit, declared", known, true, nil, 6, "customs has the shipment's export declaration"},
+		{"before the limit, declared, with its application", known, true, app, 6, ""},
+		{"the limit not known, before it can have passed", unknown, false, nil, 10, ""},
+		{"the limit not known, passed whatever it is", unknown, false, nil, 11, "not known"},
+		{"the limit not known, passed, with its application", unknown, false, app, 11, ""},
+		{"nothing known of the limit", Deadline{}, false, nil, 90, ""},
+	} {
+		m := filed(c.limit)
+		if s := m.State().Submissions[0]; !s.Deadline.NoLaterThan.IsZero() || !s.Deadline.At.Equal(c.limit.At) {
+			t.Fatalf("%s: recorded %+v", c.name, s.Deadline)
+		}
+		err := m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), c.limit, c.declared, c.change, "docs-1", hours(c.at), hours(c.at))
+		if c.want == "" && err != nil || c.want != "" && (!errors.Is(err, ErrChangeApplication) || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
 // V2.152: a house manifest never handed over ends when its house is gone; an L0 one records receipts only, an
 // official document verified by a second person; a house number not the manifest's does not count.
 func TestHouseManifestL0AndEnd(t *testing.T) {
@@ -178,7 +266,7 @@ func TestHouseManifestL0AndEnd(t *testing.T) {
 	if _, _, err = l0.Prepare(manifestData(), "docs-1", hours(2), hours(2)); err != nil {
 		t.Fatal(err)
 	}
-	if err = l0.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, nil, "docs-1", hours(3), hours(3)); !errors.Is(err, ErrManifestL0) {
+	if err = l0.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, false, nil, "docs-1", hours(3), hours(3)); !errors.Is(err, ErrManifestL0) {
 		t.Fatalf("an L0 manifest handed over: %v", err)
 	}
 	slip := handReceipt("R-1", "", ManifestAccepted, hours(3))
@@ -224,7 +312,7 @@ func TestADisputedAcceptanceLetsTheReturnAct(t *testing.T) {
 	if _, _, err := m.Prepare(manifestData(), "docs-1", hours(2), hours(2)); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, nil, "docs-1", hours(3), hours(3)); err != nil {
+	if err := m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, false, nil, "docs-1", hours(3), hours(3)); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.RecordReceipt(handReceipt("R-ACC", "HM-S1", ManifestAccepted, hours(5)), hours(6), hours(6)); err != nil {
@@ -242,7 +330,7 @@ func TestADisputedAcceptanceLetsTheReturnAct(t *testing.T) {
 	if s := m.State().Submissions[0]; s.Status != SubmissionReturned || m.FilingStatus() != ManifestRejected {
 		t.Fatalf("the return acts once the acceptance is disputed: %s %s", s.Status, m.FilingStatus())
 	}
-	if err := m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, nil, "docs-1", hours(8), hours(8)); !errors.Is(err, ErrVersionReturned) {
+	if err := m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), Deadline{}, false, nil, "docs-1", hours(8), hours(8)); !errors.Is(err, ErrVersionReturned) {
 		t.Fatalf("the returned version again: %v", err)
 	}
 }
@@ -271,7 +359,7 @@ func TestALongLimitSourceIsClipped(t *testing.T) {
 	}
 	long := Deadline{At: hours(30), Source: "booking " + strings.Repeat("B", 128) + " line 1 leg 1 ETD, less 240 min (evt.HouseManifestAirLimit, change " +
 		strings.Repeat("C", 128) + ", settings version 12, not verified)"}
-	if err := m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), long, nil, "docs-1", hours(3), hours(3)); err != nil {
+	if err := m.HandOver("HM-S1", transmitter, 1, strings.Repeat("cd", 32), long, false, nil, "docs-1", hours(3), hours(3)); err != nil {
 		t.Fatal(err)
 	}
 	if s := m.State().Submissions[0].Deadline.Source; utf8.RuneCountInString(s) != maxDeadlineSource || !strings.HasPrefix(s, "booking BBB") {

@@ -498,3 +498,96 @@ func TestReleaseRestsOnCountedFilings(t *testing.T) {
 		t.Fatalf("a clearance re-issued the release: %+v", cl.Releases()[5:])
 	}
 }
+
+// V2.201 (验收标准_阶段12_试点准备.md 九 3): customs has a broker's declaration once a receipt says so, not disputed, checked or not, while
+// its hand-over stands; with the broker only, nothing is known; a declaration customs returned is not declared.
+func TestDeclaredByTheBroker(t *testing.T) {
+	c, d := handedOver(t)
+	cl := RestoreClearance(c.State(), []*Declaration{d}, nil, nil)
+	if cl.Declared() || !cl.WithBroker() {
+		t.Fatal("handed over, no receipt")
+	}
+	wrong := forwarded("R-1", ReceiptAccepted, hours(2))
+	wrong.BillNo = "ANOTHER"
+	if err := cl.Record(wrong, hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	if !cl.Declared() {
+		t.Fatal("an acceptance that does not match yet, not disputed")
+	}
+	if err := cl.Dispute("R-1", "another shipment's", "docs-2", hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if cl.Declared() {
+		t.Fatal("a disputed acceptance")
+	}
+	verified(t, cl, forwarded("R-2", ReceiptAccepted, hours(4)), hours(4))
+	if !cl.Declared() {
+		t.Fatal("accepted")
+	}
+	back := forwarded("R-3", ReceiptWithdrawalApproved, hours(5))
+	back.Reason = "撤单"
+	verified(t, cl, back, hours(5))
+	if cl.Declared() || cl.WithBroker() {
+		t.Fatal("withdrawn")
+	}
+}
+
+// V2.201 (九 3): of an exporter's case the customer's word is enough, until customs' own return of the number, or of any when
+// the word states none, is verified; a cancelled case is not declared.
+func TestDeclaredByTheExporter(t *testing.T) {
+	c, err := OpenCase(draft(FilerExporter), t0, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slip := func(id string, kind ReceiptKind, number string, customs time.Time) CustomsReceipt {
+		r := CustomsReceipt{ReceiptID: id, Kind: kind, Source: SourceOfficialUpload, MessageID: "slip " + id, CustomsAt: customs, DeclarationNo: number,
+			EvidenceRef: id + ".pdf", EvidenceSHA256: evidence, RecordedBy: "docs-1"}
+		if kind == ReceiptRejected || kind == ReceiptWithdrawalApproved {
+			r.Reason = "退单"
+		}
+		return r
+	}
+	cl := RestoreClearance(c.State(), nil, nil, nil)
+	if cl.Declared() || cl.WithBroker() {
+		t.Fatal("nothing recorded")
+	}
+	refused := CustomsReceipt{ReceiptID: "R-0", Kind: ReceiptRejected, Source: SourceCustomer, MessageID: "call 0", CustomsAt: hours(1), Reason: "退单", RecordedBy: "docs-1"}
+	if err = cl.Record(refused, hours(1), hours(1)); err != nil {
+		t.Fatal(err)
+	}
+	if cl.Declared() {
+		t.Fatal("the customer says it was rejected")
+	}
+	said := CustomsReceipt{ReceiptID: "R-1", Kind: ReceiptReleased, Source: SourceCustomer, MessageID: "call 1", CustomsAt: hours(2), RecordedBy: "docs-1"}
+	if err = cl.Record(said, hours(2), hours(2)); err != nil {
+		t.Fatal(err)
+	}
+	if !cl.Declared() {
+		t.Fatal("the customer's word")
+	}
+	if err = cl.Record(slip("R-2", ReceiptRejected, "220120261000000001", hours(3)), hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if !cl.Declared() {
+		t.Fatal("a rejection waiting for its second person")
+	}
+	if err = cl.Verify("R-2", "docs-2", hours(3), hours(3)); err != nil {
+		t.Fatal(err)
+	}
+	if cl.Declared() {
+		t.Fatal("rejected since")
+	}
+	if err = cl.Record(slip("R-3", ReceiptAccepted, "220120261000000002", hours(4)), hours(4), hours(4)); err != nil {
+		t.Fatal(err)
+	}
+	verified(t, cl, slip("R-4", ReceiptWithdrawalApproved, "220120261000000001", hours(5)), hours(5))
+	if !cl.Declared() {
+		t.Fatal("another number returned")
+	}
+	st := c.State()
+	st.Status = CaseCancelled
+	if RestoreClearance(st, nil, cl.Receipts(), nil).Declared() {
+		t.Fatal("a cancelled case")
+	}
+}

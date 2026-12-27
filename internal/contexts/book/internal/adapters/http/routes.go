@@ -56,6 +56,7 @@ func Register(r *httpapi.Routes, s Service) {
 	httpapi.Command(r, k, cmd(b+"/decline", "RecordCarrierDecline", "Record that the carrier declined the booking"), s.RecordCarrierDecline)
 	httpapi.Command(r, k, cmd(b+"/cancellation-request", "RequestBookingCancellation", "Request the cancellation"), s.RequestBookingCancellation)
 	httpapi.Command(r, k, cmd(b+"/cancellation-confirmed", "RecordCancellationConfirmed", "Record the carrier's confirmation of the cancellation"), s.RecordCancellationConfirmed)
+	httpapi.Command(r, k, cmd(b+"/cancellation-refused", "RecordCancellationRefused", "Record the carrier's refusal to cancel: the booking is as it was before"), s.RecordCancellationRefused)
 	httpapi.Command(r, k, cmd(b+"/withdraw", "WithdrawDraftBooking", "Withdraw a draft"), s.WithdrawDraftBooking)
 	httpapi.Command(r, k, cmd(b+"/reassign", "ReassignBookingCapacity", "Reassign the capacity to another consolidation"), s.ReassignBookingCapacity)
 }
