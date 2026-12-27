@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 	"go.idp.xyz/idp-cargo/internal/kernel"
+	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
 
 	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
@@ -421,7 +423,8 @@ type Inbound struct {
 	AIR    inboundAIR
 	PHY    inboundPHY
 	EVT    inboundEVT
-	BOOK   inboundBOOK // V2.174: the carriers' booking replies; nil: they wait
+	BOOK   inboundBOOK      // V2.174: the carriers' booking replies; nil: they wait
+	Ports  refapi.Locations // V2.200: the ports by the codes carriers use; nil: a code is compared as it is written
 	Now    func() time.Time
 	Logger *slog.Logger
 
@@ -599,6 +602,23 @@ func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnecti
 	return out
 }
 
+// port is the code Cargo's movements have for a port as a carrier writes it: CNSHA is the airport now and, for a line, the
+// port of Shanghai, CNSHG (V2.200; compared as written, a laden box gated in at CNSHA was recorded only, and nobody
+// told). An inland place is no port and answers its own code; why is what a person has to look at.
+func (in *Inbound) port(ctx context.Context, code string) (port, why string) {
+	if in.Ports == nil {
+		return code, ""
+	}
+	l, err := in.Ports.ResolveLocation(ctx, refapi.ResolveLocation{Scheme: refapi.SchemeUNLOCODE, Code: code, Mode: refapi.ModeSea})
+	switch {
+	case err == nil:
+		return l.UNLocode, ""
+	case errors.Is(err, refapi.ErrNotForMode):
+		return code, ""
+	}
+	return "", fmt.Sprintf("the port %s: %v", code, err)
+}
+
 // apply runs an item's command on an object of the connection's carrier (五之三 1): it answers the outcome, the object
 // it reached, and why when it did not.
 func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnectionRow, actor, messageID, sha, storage string, received time.Time,
@@ -640,8 +660,20 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 			return refused("SEA", err)
 		case movement.CarrierPartyID != c.CarrierPartyID:
 			return waits("movement %s is carrier %s's, not this connection's carrier %s", movement.MovementID, movement.CarrierPartyID, c.CarrierPartyID)
-		case it.OriginOnly && it.Location != movement.Origin.Code:
-			return InboundRecorded, "", fmt.Sprintf("a gate event at %s, not at the movement's port of loading %s: recorded only", it.Location, movement.Origin.Code)
+		}
+		if it.Port != "" {
+			port, why := in.port(ctx, it.Location)
+			if why != "" {
+				return waits("%s", why)
+			}
+			at := movement.Origin.Code
+			if it.Port == portDischarge {
+				at = movement.Destination.Code
+			}
+			if port != at {
+				return InboundRecorded, "", fmt.Sprintf("an event at %s, not at the movement's port of %s %s: recorded only", it.Location, it.Port, at)
+			}
+			it.Location = port
 		}
 		if it.Do == itemVisitEvent {
 			if _, err := in.SEA.RecordContainerEvent(ctx, seaapi.RecordContainerEvent{CommandID: command, TenantID: tenant, ActorID: actor, VisitID: visit.VisitID,
@@ -651,8 +683,16 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 			}
 			return InboundApplied, "SEA container visit " + visit.VisitID, ""
 		}
+		vessel := it.Vessel
+		if vessel == "" { // named by its IMO number alone, as the standard allows (V2.200)
+			leg := slices.IndexFunc(movement.Legs, func(l seaapi.VoyageLeg) bool { return l.VesselIMO != "" && l.VesselIMO == it.IMO })
+			if leg < 0 {
+				return waits("the event names the vessel by its IMO number %s alone, and no leg of movement %s has that number", it.IMO, movement.MovementID)
+			}
+			vessel = movement.Legs[leg].Vessel
+		}
 		if _, err = in.SEA.RecordOceanCarrierFact(ctx, seaapi.RecordOceanCarrierFact{CommandID: command, TenantID: tenant, ActorID: actor, MovementID: movement.MovementID,
-			ExpectedRevision: movement.Revision, Kind: it.Kind, ContainerNumber: it.Container, BillNumber: it.Bill, Vessel: it.Vessel, Voyage: it.Voyage,
+			ExpectedRevision: movement.Revision, Kind: it.Kind, ContainerNumber: it.Container, BillNumber: it.Bill, Vessel: vessel, Voyage: it.Voyage,
 			Source: actor, Reference: reference, SHA256: sha, HappenedAt: it.HappenedAt, OccurredAt: now}); err != nil {
 			return refused("SEA", err)
 		}

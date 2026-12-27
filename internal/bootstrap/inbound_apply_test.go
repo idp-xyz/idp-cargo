@@ -13,7 +13,7 @@ import (
 	evtapi "go.idp.xyz/idp-cargo/internal/contexts/evt/api"
 	phyapi "go.idp.xyz/idp-cargo/internal/contexts/phy/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
-	"go.idp.xyz/idp-cargo/internal/kernel"
+	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
 )
 
 // fakeInbound stands for SEA, AIR, PHY and EVT: two ocean movements of two lines, two air masters of two airlines.
@@ -33,23 +33,24 @@ func (f *fakeInbound) FindLiveContainerVisit(_ context.Context, q seaapi.FindLiv
 
 func (f *fakeInbound) GetOceanMovement(_ context.Context, q seaapi.GetOceanMovement) (seaapi.OceanMovement, error) {
 	carrier := map[string]string{"OM-1": "line-1", "OM-9": "line-2"}[q.MovementID]
-	return seaapi.OceanMovement{MovementID: q.MovementID, CarrierPartyID: carrier, Revision: 5, Origin: kernel.LocationCode{Scheme: kernel.UNLOCODE, Code: "CNSHG"}}, nil
+	return seaapi.OceanMovement{MovementID: q.MovementID, CarrierPartyID: carrier, Revision: 5, Origin: unlocode("CNSHG"), Destination: unlocode("DEHAM"),
+		Legs: []seaapi.VoyageLeg{{Leg: 1, Vessel: "EVER GIVEN", VesselIMO: "9811000", Voyage: "0123W"}}}, nil
 }
 
 func (f *fakeInbound) FindOceanMovementByMasterBill(_ context.Context, q seaapi.FindOceanMovementByMasterBill) (seaapi.OceanMovement, error) {
 	if q.IssuerPartyID == "line-1" && q.Number == "LINU2611000457" {
-		return seaapi.OceanMovement{MovementID: "OM-1", CarrierPartyID: "line-1", Revision: 5}, nil
+		return f.GetOceanMovement(context.Background(), seaapi.GetOceanMovement{MovementID: "OM-1"})
 	}
 	return seaapi.OceanMovement{}, seaapi.ErrNotFound
 }
 
 func (f *fakeInbound) RecordContainerEvent(_ context.Context, cmd seaapi.RecordContainerEvent) (seaapi.Receipt, error) {
-	f.commands = append(f.commands, "SEA event "+cmd.Kind+" "+cmd.VisitID)
+	f.commands = append(f.commands, "SEA event "+cmd.Kind+" "+cmd.VisitID+" "+cmd.Location.Code)
 	return seaapi.Receipt{}, nil
 }
 
 func (f *fakeInbound) RecordOceanCarrierFact(_ context.Context, cmd seaapi.RecordOceanCarrierFact) (seaapi.Receipt, error) {
-	f.commands = append(f.commands, "SEA fact "+cmd.Kind+" "+cmd.MovementID)
+	f.commands = append(f.commands, "SEA fact "+cmd.Kind+" "+cmd.MovementID+" "+cmd.Vessel+" "+cmd.Voyage)
 	return seaapi.Receipt{}, nil
 }
 
@@ -116,9 +117,73 @@ func TestTheInboundConversionKeepsToTheCarrier(t *testing.T) {
 		got[2].Target != "EVT consolidation C-1" {
 		t.Errorf("the air statuses: %+v", got)
 	}
-	wantCommands := []string{"SEA event GATE_IN_TERMINAL CV-1", "SEA fact DEPARTED OM-1", "PHY DEPARTED X-1", "EVT RECEIVED_FROM_FLIGHT CONSOLIDATION C-1 LAX"}
+	wantCommands := []string{"SEA event GATE_IN_TERMINAL CV-1 CNSHG", "SEA fact DEPARTED OM-1 EVER GIVEN 0123W", "PHY DEPARTED X-1", "EVT RECEIVED_FROM_FLIGHT CONSOLIDATION C-1 LAX"}
 	if strings.Join(f.commands, "|") != strings.Join(wantCommands, "|") {
 		t.Errorf("the commands run: %v", f.commands)
+	}
+}
+
+// fakePorts stands for the location data: CNSHA is the airport, and the port of Shanghai for a line; CNSUZ has no port.
+type fakePorts struct{}
+
+func (fakePorts) ResolveLocation(_ context.Context, q refapi.ResolveLocation) (refapi.Location, error) {
+	switch q.Code {
+	case "CNSHA", "CNSHG":
+		return refapi.Location{UNLocode: "CNSHG"}, nil
+	case "SGSIN", "DEHAM":
+		return refapi.Location{UNLocode: q.Code}, nil
+	case "CNSUZ":
+		return refapi.Location{}, refapi.ErrNotForMode
+	}
+	return refapi.Location{}, refapi.ErrUnknownLocation
+}
+
+// 验收标准_阶段12 八 7-10 (V2.200): the carriers' code of a port is that port; a loading and a departure count at the
+// movement's port of loading and a discharge at its port of discharge, by the ocean vessel; a vessel given by its IMO
+// number alone is the movement's; a master bill typed as 2.2.0's enumeration writes it is one.
+func TestTheTrackAndTraceEventsAsTheStandardHasThem(t *testing.T) {
+	f := &fakeInbound{}
+	in := &Inbound{SEA: f, Ports: fakePorts{}, Now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) }}
+	line1 := inboundConnectionRow{InboundConnection: InboundConnection{ConnectionID: "IC-1", CarrierPartyID: "line-1", Format: FormatDCSA}}
+	box := func(code, at, call string) string {
+		return `{"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":"2026-12-20T08:00:00Z","equipmentEventTypeCode":"` + code +
+			`","equipmentReference":"CSQU3054383","emptyIndicatorCode":"LADEN","transportCall":{"UNLocationCode":"` + at + `",` + call + `}}`
+	}
+	leaves := func(at, call, document string) string {
+		return `{"eventType":"TRANSPORT","eventClassifierCode":"ACT","eventDateTime":"2026-12-21T08:00:00Z","transportEventTypeCode":"DEPA","transportCall":{"location":{"UNLocationCode":"` + at + `"},` + call +
+			`},"documentReferences":[{"documentReferenceType":"` + document + `","documentReferenceValue":"LINU2611000457"}]}`
+	}
+	const (
+		vessel = `"modeOfTransport":"VESSEL","exportVoyageNumber":"0123W","vessel":{"vesselIMONumber":"9811000","vesselName":"EVER GIVEN"}`
+		byIMO  = `"modeOfTransport":"VESSEL","carrierVoyageNumber":"0123W","vessel":{"vesselIMONumber":"9811000"}`
+		other  = `"modeOfTransport":"VESSEL","exportVoyageNumber":"0123W","vessel":{"vesselIMONumber":"9811012"}`
+		barge  = `"modeOfTransport":"BARGE","exportVoyageNumber":"B7","vessel":{"vesselName":"JIANG 7"}`
+	)
+	for _, c := range []struct{ name, event, outcome, has, command string }{
+		{"the carriers' code of Shanghai", box("GTIN", "CNSHA", vessel), InboundApplied, "CV-1", "SEA event GATE_IN_TERMINAL CV-1 CNSHG"},
+		{"an inland gate", box("GTIN", "CNSUZ", vessel), InboundRecorded, "at CNSUZ, not at the movement's port of loading CNSHG", ""},
+		{"a port nobody knows", box("GTIN", "CNZZZ", vessel), InboundToDo, "the port CNZZZ", ""},
+		{"loaded", box("LOAD", "CNSHA", vessel), InboundApplied, "OM-1", "SEA fact LOADED_ON_BOARD OM-1 EVER GIVEN 0123W"},
+		{"loaded on the barge", box("LOAD", "CNSHA", barge), InboundRecorded, "a movement by BARGE", ""},
+		{"loaded at the transhipment", box("LOAD", "SGSIN", vessel), InboundRecorded, "at SGSIN, not at the movement's port of loading CNSHG", ""},
+		{"loaded nobody says where", box("LOAD", "", vessel), InboundToDo, "names no UN/LOCODE", ""},
+		{"discharged", box("DISC", "DEHAM", vessel), InboundApplied, "OM-1", "SEA fact DISCHARGED OM-1 EVER GIVEN 0123W"},
+		{"discharged at the transhipment", box("DISC", "SGSIN", vessel), InboundRecorded, "not at the movement's port of discharge DEHAM", ""},
+		{"a vessel by its number", box("LOAD", "CNSHG", byIMO), InboundApplied, "OM-1", "SEA fact LOADED_ON_BOARD OM-1 EVER GIVEN 0123W"},
+		{"another vessel's number", box("LOAD", "CNSHG", other), InboundToDo, "its IMO number 9811012 alone, and no leg of movement OM-1", ""},
+		{"departed", leaves("CNSHA", vessel, "TRD (Transport Document)"), InboundApplied, "OM-1", "SEA fact DEPARTED OM-1 EVER GIVEN 0123W"},
+		{"the barge departed", leaves("CNSHA", barge, "TRD"), InboundRecorded, "a movement by BARGE", ""},
+		{"departed from the transhipment", leaves("SGSIN", vessel, "TRD"), InboundRecorded, "not at the movement's port of loading CNSHG", ""},
+	} {
+		f.commands = nil
+		items, err := parseInbound(FormatDCSA, []byte(c.event))
+		if err != nil || len(items) != 1 {
+			t.Fatalf("%s: %+v %v", c.name, items, err)
+		}
+		got := in.convert(context.Background(), "T1", line1, "M-1", strings.Repeat("a", 64), "S-1", time.Now(), 1, items, nil)[0]
+		if got.Outcome != c.outcome || !strings.Contains(got.Target+got.Reason, c.has) || strings.Join(f.commands, "|") != c.command {
+			t.Errorf("%s: %+v, ran %v; want %s %q %q", c.name, got, f.commands, c.outcome, c.has, c.command)
+		}
 	}
 }
 

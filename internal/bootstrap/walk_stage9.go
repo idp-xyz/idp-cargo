@@ -94,8 +94,9 @@ func (w *Walk) carrierInbound() {
 	call := M{"UNLocationCode": "CNSHG", "carrierExportVoyageNumber": "0123W", "vessel": M{"vesselName": "EVER GIVEN"}}
 	at := func(h int) string { return w.At.Add(time.Duration(h) * time.Hour).Format(time.RFC3339) }
 	events := []M{
+		// the line's own code of the port of Shanghai (十二 八 7, V2.200)
 		{"eventType": "EQUIPMENT", "eventClassifierCode": "ACT", "eventDateTime": at(20), "equipmentEventTypeCode": "GTIN", "equipmentReference": "CSQU3054383",
-			"emptyIndicatorCode": "LADEN", "eventLocation": M{"UNLocationCode": "CNSHG"}},
+			"emptyIndicatorCode": "LADEN", "eventLocation": M{"UNLocationCode": "CNSHA"}},
 		{"eventType": "EQUIPMENT", "eventClassifierCode": "ACT", "eventDateTime": at(21), "equipmentEventTypeCode": "LOAD", "equipmentReference": "CSQU3054383", "transportCall": call},
 		{"eventType": "TRANSPORT", "eventClassifierCode": "ACT", "eventDateTime": at(22), "transportEventTypeCode": "DEPA", "transportCall": call,
 			"documentReferences": []M{{"documentReferenceType": "TRD", "documentReferenceValue": "LINU2611000457"}}},

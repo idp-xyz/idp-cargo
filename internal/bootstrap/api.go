@@ -148,7 +148,11 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	workbench.WithDispatches(doc)                // the dispatches of unknown outcome (V2.159)
 	workbench.WithPostings(fin)                  // the instructions waiting for an open month (V2.163)
 	workbench.WithFapiao(fin)                    // the fapiao the provider refused (V2.165)
-	inbound := &Inbound{Store: InboundStore{DB: inboxDB}, Files: files, SEA: sea, AIR: air, PHY: phy, EVT: evt, BOOK: book, Logger: cmp.Or(cfg.Logger, slog.Default())}
+	ports, err := p.Locations()
+	if err != nil {
+		return nil, err
+	}
+	inbound := &Inbound{Store: InboundStore{DB: inboxDB}, Files: files, SEA: sea, AIR: air, PHY: phy, EVT: evt, BOOK: book, Ports: ports, Logger: cmp.Or(cfg.Logger, slog.Default())}
 	workbench.WithInbound(inbound.Store) // the carriers' messages waiting (V2.170)
 	people := People{DB: inboxDB}        // the names of the people who signed in (V2.199)
 	personal := &PersonalData{DB: inboxDB, ORG: org, COM: com, SEA: sea, DOC: doc, People: people}

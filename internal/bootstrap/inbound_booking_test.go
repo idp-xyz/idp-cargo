@@ -120,7 +120,7 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 		{InboundApplied, "BOOK booking BK-2"},
 		{InboundToDo, "the equipment confirmed is not the equipment asked for; the carrier confirms booking number LINU-2, equipment 1x22G1"},
 		{InboundToDo, "cut-off ECP, which BOOK has no kind for"},
-		{InboundToDo, "departure or arrival is not a date and time"},
+		{InboundToDo, "leg CNSHA-DEHAM has dates without times: enter the times by hand; the carrier confirms booking number LINU-2, equipment 2x22G1 1x45G1, legs CNSHA-DEHAM EVER GIVEN 0123W ETD 2026-12-30 ETA"},
 		{InboundToDo, "cut-off VCO given twice"},
 		{InboundToDo, "the carrier asks for an update of the booking request: the commodity's HS code"},
 		{InboundRecorded, "COMPLETED changes nothing"},
@@ -237,7 +237,7 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 		t.Fatalf("the confirmation as asked: %+v", got[0])
 	}
 
-	// the review's L1, L2, L3: a lower-case reference found; a request reference past 35 characters left off; an FF of
+	// the review's L1, L2, L3: a lower-case reference found; a request reference past 100 characters left off; an FF of
 	// another carrier's booking does not end the search
 	f.commands = nil
 	f.refs["CARRIER_REQUEST_ACK/REQ-7"] = "BK-1"
@@ -245,7 +245,7 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 	b1.Status = bookapi.StatusRequested
 	f.bookings["BK-1"] = b1
 	items, _ = parseInbound(FormatDCSABooking, []byte(`[{"bookingStatus":"RECEIVED","carrierBookingRequestReference":"req-7"},
-	  {"bookingStatus":"RECEIVED","carrierBookingRequestReference":"`+strings.Repeat("R", 40)+`","booking":{"references":[{"type":"FF","value":"BK-9"},{"type":"FF","value":"BK-1"}]}}]`))
+	  {"bookingStatus":"RECEIVED","carrierBookingRequestReference":"`+strings.Repeat("R", 101)+`","booking":{"references":[{"type":"FF","value":"BK-9"},{"type":"FF","value":"BK-1"}]}}]`))
 	got = in.convert(context.Background(), "T1", line1, "M-7", strings.Repeat("c", 64), "STORE-7", time.Now(), 1, items, nil)
 	if got[0].Outcome != InboundApplied || got[1].Outcome != InboundApplied || len(f.commands) != 2 || strings.Contains(f.commands[1], "RRRR") {
 		t.Fatalf("lower case, a long reference, another carrier's FF first: %+v %v", got, f.commands)
@@ -255,5 +255,87 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 	}
 	if z := offsetZone(time.Date(2026, 1, 1, 0, 0, 0, 0, time.FixedZone("", -5*3600))); z != "Etc/GMT+5" {
 		t.Fatalf("UTC-5: %q", z)
+	}
+}
+
+// 验收标准_阶段12 八 1-6 (V2.200): a notification as DCSA Booking 2.0.4 defines it, its dates without times, the booking id
+// back as the customer's reference (CR), a request reference of 100 characters, the main carriage without its mode; what
+// became of an amendment or a cancellation asked for, once, while BOOK waits for it; a light notification.
+func TestTheCarriersBookingRepliesAsTheStandardHasThem(t *testing.T) {
+	asked := bookapi.RequestVersion{Capacity: bookapi.Capacity{Equipment: []bookapi.Equipment{{SizeType: "22G1", Count: 2}}},
+		Legs: []bookapi.ResolvedLeg{{Loading: bookapi.ResolvedLocation{Code: unlocode("CNSHG")}, Discharge: bookapi.ResolvedLocation{Code: unlocode("DEHAM")}, DepartureDate: "2026-12-30"}}}
+	// 23:30 on 30 December in Shanghai; 05:00 UTC on 30 January
+	inForce := bookapi.CapacityVersion{Version: 1, Lines: []bookapi.CapacityLineView{{Line: 1, CarrierReference: "LINU-3", Capacity: asked.Capacity,
+		Legs: []bookapi.CapacityLeg{{Loading: bookapi.ResolvedLocation{Code: unlocode("CNSHG")}, Discharge: bookapi.ResolvedLocation{Code: unlocode("DEHAM")}, Vessel: "EVER GIVEN", Voyage: "0123W",
+			ETD: time.Date(2026, 12, 30, 15, 30, 0, 0, time.UTC), ETA: time.Date(2027, 1, 30, 5, 0, 0, 0, time.UTC)}}}}}
+	f := &fakeBOOK{bookings: map[string]bookapi.CarrierBooking{
+		"BK-1": {BookingID: "BK-1", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusRequested, Revision: 2, Request: asked},
+		"BK-3": {BookingID: "BK-3", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusConfirmed, Revision: 4, Request: asked, Capacity: inForce},
+	}, refs: map[string]string{"BOOKING_NUMBER/LINU-3": "BK-3"}}
+	in := &Inbound{BOOK: f, Now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) }}
+	line1 := inboundConnectionRow{InboundConnection: InboundConnection{ConnectionID: "IC-B", CarrierPartyID: "line-1", Format: FormatDCSABooking}}
+	send := func(body string) InboundEvent {
+		t.Helper()
+		items, err := parseInbound(FormatDCSABooking, []byte(body))
+		if err != nil || len(items) != 1 {
+			t.Fatalf("%v: %s", err, body)
+		}
+		return in.convert(context.Background(), "T1", line1, "M-1", strings.Repeat("c", 64), "STORE-1", time.Now(), 1, items, nil)[0]
+	}
+	note := func(more, booking string) string {
+		return `{"specversion":"1.0","type":"org.dcsa.booking.v2","time":"2026-12-22T09:00:00Z","data":{"bookingStatus":"CONFIRMED","carrierBookingReference":"LINU-3"` + more + booking + `}}`
+	}
+	full := func(etd, eta string) string {
+		return `,"booking":{"references":[{"type":"CR","value":"BK-1"}],"confirmedEquipments":[{"ISOEquipmentCode":"22G1","units":2}],
+		  "transportPlan":[{"transportPlanStage":"MNC","transportPlanStageSequenceNumber":1,"loadLocation":{"UNLocationCode":"CNSHA"},"dischargeLocation":{"UNLocationCode":"DEHAM"},
+		    "plannedDepartureDate":"` + etd + `","plannedArrivalDate":"` + eta + `","vesselName":"EVER GIVEN","carrierExportVoyageNumber":"0123W"}]}`
+	}
+	want := func(name string, got InboundEvent, outcome, has string) {
+		t.Helper()
+		if got.Outcome != outcome || !strings.Contains(got.Target+got.Reason, has) {
+			t.Errorf("%s: %+v, want %s %q", name, got, outcome, has)
+		}
+	}
+
+	long := strings.Repeat("24595eb0-5cfc-4381-9c3a-", 4) + "cedc"
+	want("received", send(`{"bookingStatus":"RECEIVED","carrierBookingRequestReference":"`+long+`","booking":{"references":[{"type":"CR","value":"BK-1"}]}}`), InboundApplied, "BOOK booking BK-1")
+	if len(long) != 100 || len(f.commands) != 1 || !strings.Contains(f.commands[0], "CARRIER_REQUEST_ACK="+long) {
+		t.Fatalf("a request reference of %d characters: %v", len(long), f.commands)
+	}
+	f.commands = nil
+
+	// a first confirmation: the dates are said, and nobody makes a time up
+	first := strings.Replace(note("", full("2026-12-30", "2027-01-30")), "LINU-3", "LINU-1", 1)
+	want("a first confirmation", send(first), InboundToDo, "leg CNSHA-DEHAM has dates without times: enter the times by hand; the carrier confirms booking number LINU-1, "+
+		"equipment 2x22G1, legs CNSHA-DEHAM EVER GIVEN 0123W ETD 2026-12-30 ETA 2027-01-30; record the confirmation by hand (POST /v1/bookings/BK-1/confirmation)")
+	want("another day than asked", send(strings.Replace(first, "2026-12-30", "2026-12-31", 1)), InboundToDo, "departs 2026-12-31, the request asked 2026-12-30")
+	want("no date", send(strings.Replace(first, "2026-12-30", "1970-01-01", 1)), InboundToDo, "leg CNSHA-DEHAM has no departure date; ")
+
+	// in force: the same days are the same confirmation, another day the carrier's change
+	want("the same days", send(note("", full("2026-12-30", "2027-01-30"))), InboundRecorded, "holds this confirmation already")
+	want("the next day", send(note("", full("2026-12-31", "2027-01-30"))), InboundToDo, "ETD 2026-12-31, in force CNSHG-DEHAM EVER GIVEN 0123W ETD 2026-12-30T15:30:00Z")
+	want("the arrival a week later", send(note("", full("2026-12-30", "2027-02-06"))), InboundToDo, "ETA 2027-02-06, in force 2027-01-30T05:00:00Z")
+	want("no date any more", send(note("", full("1970-01-01", "1970-01-01"))), InboundToDo, "ETD none, in force")
+
+	// the answers to what was asked for, once each: while BOOK waits
+	booking := f.bookings["BK-3"]
+	at := func(status string) {
+		booking.Status = status
+		f.bookings["BK-3"] = booking
+	}
+	declined := note(`,"amendedBookingStatus":"AMENDMENT_DECLINED","feedbacks":[{"severity":"ERROR","code":"PROPERTY_VALUE_MUST_CHANGE","message":"no 45G1 left"}]`, full("2026-12-30", "2027-01-30"))
+	at(bookapi.StatusChangeRequested)
+	want("an amendment declined", send(declined), InboundToDo, "the carrier declines the change asked for on booking BK-3 (PROPERTY_VALUE_MUST_CHANGE no 45G1 left), which stays as confirmed; "+
+		"record it by hand (POST /v1/bookings/BK-3/change-refused)")
+	want("an amendment received", send(note(`,"amendedBookingStatus":"AMENDMENT_RECEIVED"`, "")), InboundRecorded, "has not answered yet")
+	at(bookapi.StatusCancellationRequested)
+	want("a cancellation declined", send(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, "")), InboundToDo, "the carrier declines the cancellation asked for on booking BK-3: the booking stands")
+	want("a cancellation confirmed", send(note(`,"bookingCancellationStatus":"CANCELLATION_CONFIRMED"`, "")), InboundToDo, "the carrier confirms the cancellation")
+	at(bookapi.StatusConfirmed)
+	want("the refusal recorded already", send(declined), InboundRecorded, "holds this confirmation already")
+	want("a light notification", send(note("", "")), InboundToDo, "a notification without the booking's content: compare what the carrier shows with capacity version 1")
+	want("an unknown amendment status", send(note(`,"amendedBookingStatus":"AMENDMENT_LOST"`, "")), InboundToDo, `"AMENDMENT_LOST" is not DCSA Booking 2.0's`)
+	if len(f.commands) != 0 {
+		t.Errorf("recorded: %v", f.commands)
 	}
 }

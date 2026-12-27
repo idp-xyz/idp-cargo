@@ -358,6 +358,40 @@ func TestDatabaseRules(t *testing.T) {
 	}
 }
 
+// 验收标准_阶段12 八 4 (V2.200): the reference a carrier gives the request is kept up to DCSA's 100 characters and finds the
+// booking, however written; a longer one is refused by BOOK and by the database, which keeps the other references at 35.
+func TestARequestReferenceOfAHundredCharactersOnPostgres(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.draft(t, "B-1", "C-1")
+	ack := func(command, value string) error {
+		_, err := f.module.RecordCarrierAcknowledgement(ctx, api.RecordCarrierAcknowledgement{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", BookingID: "B-1",
+			ExpectedRevision: 2, Answer: f.answer(2, api.CarrierReference{Type: api.ReferenceRequestAck, Value: value}), OccurredAt: f.at.Add(2 * time.Hour)})
+		return err
+	}
+	long := strings.Repeat("24595eb0-5cfc-4381-9c3a-", 4) + "cedc" // 100
+	if err := ack("ack-101", long+"x"); !errors.Is(err, api.ErrRejected) {
+		t.Fatalf("101 characters: %v", err)
+	}
+	if err := ack("ack-100", long); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := f.module.FindBookingByCarrierReference(ctx, api.FindBookingByCarrierReference{TenantID: f.tenant, CarrierPartyID: "MU", Type: api.ReferenceRequestAck,
+		Value: strings.ToUpper(long)}); err != nil || b.BookingID != "B-1" || b.Status != api.StatusAcknowledged {
+		t.Fatalf("found by it: %+v %v", b, err)
+	}
+	for kind, length := range map[string]int{api.ReferenceRequestAck: 101, api.ReferenceBookingNumber: 36, api.ReferenceCoLoad: 36} {
+		err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+			_, err := e.Exec(ctx, `INSERT INTO cargo_book.carrier_reference (tenant_id,booking_id,ref_type,value,carrier_party_id,first_step,live)
+              SELECT tenant_id, booking_id, $2, repeat('A',$3), carrier_party_id, first_step, true FROM cargo_book.carrier_reference WHERE tenant_id=$1`, f.tenant, kind, length)
+			return err
+		})
+		if sqlState(err) != "23514" {
+			t.Errorf("%s of %d characters written past BOOK: %v", kind, length, err)
+		}
+	}
+}
+
 // TestBookingsRaceForOneMAWB confirms eight bookings of one airline with the same MAWB number at once: one
 // commits, the others are refused because a live booking holds it.
 func TestBookingsRaceForOneMAWB(t *testing.T) {

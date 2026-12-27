@@ -47,7 +47,11 @@ func newInboundRig(t *testing.T, p *Platform, tenant, format, carrier string) *i
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	r := &inboundRig{t: t, tenant: tenant, in: &Inbound{Store: InboundStore{DB: db}, Files: &EvidenceFiles{DB: db, Store: evidence.Dir{Root: dir}}}}
+	ports, err := p.Locations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &inboundRig{t: t, tenant: tenant, in: &Inbound{Store: InboundStore{DB: db}, Files: &EvidenceFiles{DB: db, Store: evidence.Dir{Root: dir}}, Ports: ports}}
 	r.admin = identity.WithPrincipal(context.Background(), identity.Principal{TenantID: tenant, ActorID: "ada", Permissions: []string{"org:*", "org:ManageInboundConnections"}})
 	r.ops = identity.WithPrincipal(context.Background(), identity.Principal{TenantID: tenant, ActorID: "otto", Permissions: []string{"evt:*"}})
 	k, err := r.in.CreateConnection(r.admin, CreateInboundConnection{CommandID: "conn-1", TenantID: tenant, ActorID: "ada", Name: "the line's T&T",
@@ -89,7 +93,7 @@ func TestTheCarriersDCSAEventsWithEveryContext(t *testing.T) {
 	at := func(h int) string { return d.hours(h).Format(time.RFC3339) }
 	call := `"transportCall":{"UNLocationCode":"CNSHG","carrierExportVoyageNumber":"0123W","vessel":{"vesselName":"EVER GIVEN"}}`
 	body := fmt.Sprintf(`[
-	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054383","emptyIndicatorCode":"LADEN","eventLocation":{"UNLocationCode":"CNSHG"}},
+	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"GTIN","equipmentReference":"CSQU3054383","emptyIndicatorCode":"LADEN","eventLocation":{"UNLocationCode":"CNSHA"}},
 	 {"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"LOAD","equipmentReference":"CSQU3054383",%s},
 	 {"eventType":"TRANSPORT","eventClassifierCode":"ACT","eventDateTime":%q,"transportEventTypeCode":"DEPA",%s,"documentReferences":[{"documentReferenceType":"TRD","documentReferenceValue":"LINU2611000457"}]},
 	 {"eventType":"TRANSPORT","eventClassifierCode":"EST","eventDateTime":%q,"transportEventTypeCode":"ARRI",%s},
@@ -101,7 +105,8 @@ func TestTheCarriersDCSAEventsWithEveryContext(t *testing.T) {
 		t.Fatalf("the message: %+v %v", rc, err)
 	}
 	actor := "inbound:" + r.id
-	if ev := d.cv().Events[0]; ev.Kind != seaapi.EventGateIn || ev.Source != actor || ev.Reference != "M-1#1" || ev.RecordedBy != actor || !ev.HappenedAt.Equal(d.hours(20).Truncate(time.Second)) {
+	// the line writes CNSHA, its code of the port of Shanghai (V2.200): the event is at the movement's port, CNSHG
+	if ev := d.cv().Events[0]; ev.Kind != seaapi.EventGateIn || ev.Location.Code != "CNSHG" || ev.Source != actor || ev.Reference != "M-1#1" || ev.RecordedBy != actor || !ev.HappenedAt.Equal(d.hours(20).Truncate(time.Second)) {
 		t.Fatalf("SEA's gate-in: %+v", ev)
 	}
 	facts := d.movement().CarrierFacts

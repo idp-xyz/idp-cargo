@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,7 @@ import (
 
 // Inbound formats.
 const (
-	FormatDCSA      = "DCSA_TNT"   // DCSA Track and Trace 2.2 events, one or an array
+	FormatDCSA      = "DCSA_TNT"   // DCSA Track and Trace 2.2 events, one or an array (read against 2.2.0's definition, V2.200)
 	FormatAirStatus = "AIR_STATUS" // Cargo's air status, one or an array: FSU's status codes
 )
 
@@ -52,15 +53,21 @@ type inboundItem struct {
 
 	Container, Bill, AWB string
 	Kind                 string // SEA's event or fact kind, PHY's fact, or EVT's milestone
-	OriginOnly           bool   // a gate event converted only at the movement's port of loading (五之三 4)
+	Port                 string // the movement's port the event counts at, portLoading or portDischarge (五之三 4; V2.200); "" anywhere
 	Location             string // a UN/LOCODE
-	Vessel, Voyage       string
+	Vessel, IMO, Voyage  string // IMO: the vessel's number, by which a vessel not named is found on the movement (V2.200)
 	Flight               string
 	Pieces               int64
 	WeightKg             int64 // whole kilograms, rounded; 0 when none was given
 	HappenedAt           time.Time
 	Booking              *bookingReply // a carrier's booking reply (V2.174)
 }
+
+// The movement's port an event counts at: an event elsewhere, such as a transhipment's, is recorded only.
+const (
+	portLoading   = "loading"
+	portDischarge = "discharge"
+)
 
 const maxInboundItems = 200
 
@@ -134,13 +141,19 @@ type dcsaEvent struct {
 		UNLocationCode string `json:"UNLocationCode"`
 	} `json:"eventLocation"`
 	TransportCall *struct {
-		UNLocationCode            string `json:"UNLocationCode"`
+		UNLocationCode string `json:"UNLocationCode"`
+		Location       *struct {
+			UNLocationCode string `json:"UNLocationCode"`
+		} `json:"location"`
+		ModeOfTransport           string `json:"modeOfTransport"`
+		CarrierVoyageNumber       string `json:"carrierVoyageNumber"` // deprecated in 2.2: the export voyage where there are two
 		ExportVoyageNumber        string `json:"exportVoyageNumber"`
 		CarrierExportVoyageNumber string `json:"carrierExportVoyageNumber"`
 		ImportVoyageNumber        string `json:"importVoyageNumber"`
 		CarrierImportVoyageNumber string `json:"carrierImportVoyageNumber"`
 		Vessel                    *struct {
-			VesselName string `json:"vesselName"`
+			VesselName      string `json:"vesselName"`
+			VesselIMONumber string `json:"vesselIMONumber"`
 		} `json:"vessel"`
 	} `json:"transportCall"`
 	DocumentReferences []struct {
@@ -150,6 +163,13 @@ type dcsaEvent struct {
 }
 
 var unlocodeForm = regexp.MustCompile(`^[A-Z]{2}[A-Z2-9]{3}$`)
+
+// documentType is a document reference's type: 2.2.0's enumeration writes the code with its name, "TRD (Transport
+// Document)", its examples the code alone (V2.200).
+func documentType(s string) string {
+	code, _, _ := strings.Cut(strings.TrimSpace(s), " ")
+	return strings.ToUpper(code)
+}
 
 var airportCode = regexp.MustCompile(`^[A-Z]{3}$`)
 
@@ -168,14 +188,18 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 		if it.Location == "" {
 			it.Location = e.TransportCall.UNLocationCode
 		}
-		it.Voyage = cmpOr(e.TransportCall.CarrierExportVoyageNumber, e.TransportCall.ExportVoyageNumber)
+		if it.Location == "" && e.TransportCall.Location != nil {
+			it.Location = e.TransportCall.Location.UNLocationCode
+		}
+		it.Voyage = cmp.Or(e.TransportCall.CarrierExportVoyageNumber, e.TransportCall.ExportVoyageNumber, e.TransportCall.CarrierVoyageNumber)
 		if code == "DISC" { // the discharge is of the voyage it arrives by (the review's L2), else the one given (五之四 2)
-			it.Voyage = cmpOr(cmpOr(e.TransportCall.CarrierImportVoyageNumber, e.TransportCall.ImportVoyageNumber), it.Voyage)
+			it.Voyage = cmp.Or(e.TransportCall.CarrierImportVoyageNumber, e.TransportCall.ImportVoyageNumber, it.Voyage)
 		}
 		if e.TransportCall.Vessel != nil {
-			it.Vessel = strings.TrimSpace(e.TransportCall.Vessel.VesselName)
+			it.Vessel, it.IMO = strings.TrimSpace(e.TransportCall.Vessel.VesselName), strings.TrimSpace(e.TransportCall.Vessel.VesselIMONumber)
 		}
 	}
+	it.Location = strings.ToUpper(strings.TrimSpace(it.Location))
 	switch { // what Cargo cannot read waits for an operator; it is never recorded as read (五之三 3)
 	case e.EventType != "EQUIPMENT" && e.EventType != "TRANSPORT" && e.EventType != "SHIPMENT":
 		it.Invalid = fmt.Sprintf("eventType %q is not EQUIPMENT, TRANSPORT or SHIPMENT", e.EventType)
@@ -199,7 +223,7 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 		}
 		switch code {
 		case "GTIN", "GTOT": // a laden container at the port of loading (五之三 4); the movement's origin is checked when it is applied
-			it.Do, it.Kind, it.OriginOnly = itemVisitEvent, map[string]string{"GTIN": seaapi.EventGateIn, "GTOT": seaapi.EventGateOut}[code], true
+			it.Do, it.Kind, it.Port = itemVisitEvent, map[string]string{"GTIN": seaapi.EventGateIn, "GTOT": seaapi.EventGateOut}[code], portLoading
 			if e.EmptyIndicatorCode != "LADEN" {
 				it.Do, it.Recorded = "", fmt.Sprintf("an empty container's gate event (emptyIndicatorCode %q): recorded only", e.EmptyIndicatorCode)
 			}
@@ -209,7 +233,13 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 				it.Do, it.Recorded = "", "a laden container picked up: no command in Cargo takes it"
 			}
 		case "LOAD", "DISC":
-			it.Do, it.Kind = itemCarrierFact, map[string]string{"LOAD": seaapi.CarrierLoaded, "DISC": seaapi.CarrierDischarged}[code]
+			it.Do, it.Kind, it.Port = itemCarrierFact, seaapi.CarrierLoaded, portLoading
+			if code == "DISC" {
+				it.Kind, it.Port = seaapi.CarrierDischarged, portDischarge
+			}
+			if why := e.notByVessel(); why != "" {
+				it.Do, it.Recorded = "", why
+			}
 		default:
 			it.Recorded = fmt.Sprintf("equipment event %q: no command in Cargo takes it", code)
 		}
@@ -221,17 +251,20 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 			it.Recorded = fmt.Sprintf("transport event %q: no command in Cargo takes it", code)
 			return []inboundItem{it}
 		}
+		if it.Recorded = e.notByVessel(); it.Recorded != "" {
+			return []inboundItem{it}
+		}
 		var out []inboundItem
 		seen := map[string]bool{}
 		for _, d := range e.DocumentReferences {
 			bill := strings.ToUpper(strings.TrimSpace(d.Value))
-			if d.Type == "TRD" && bill != "" && !seen[bill] { // a bill named twice departs once (the review's L2)
+			if documentType(d.Type) == "TRD" && bill != "" && !seen[bill] { // a bill named twice departs once (the review's L2)
 				seen[bill] = true
 				b := it
-				b.Do, b.Kind, b.Bill = itemCarrierFact, seaapi.CarrierDeparted, bill
+				b.Do, b.Kind, b.Bill, b.Port = itemCarrierFact, seaapi.CarrierDeparted, bill, portLoading
 				b.Summary += " " + b.Bill
-				if b.Vessel == "" || b.Voyage == "" {
-					b.Do, b.Kind, b.Invalid = "", "", "the event names no vessel or voyage (transportCall)"
+				if b.Invalid = b.missing(); b.Invalid != "" {
+					b.Do, b.Kind = "", ""
 				}
 				out = append(out, b)
 			}
@@ -244,16 +277,36 @@ func dcsaItems(raw json.RawMessage) []inboundItem {
 	case "SHIPMENT":
 		it.Recorded = "shipment events are recorded only: the carrier's booking replies come through the booking channel"
 	}
-	if it.Do == itemVisitEvent && !unlocodeForm.MatchString(it.Location) {
-		it.Do, it.Invalid = "", "the event names no UN/LOCODE (eventLocation or transportCall)"
-	}
-	if it.Do == itemCarrierFact && (it.Vessel == "" || it.Voyage == "") {
-		it.Do, it.Invalid = "", "the event names no vessel or voyage (transportCall)"
+	if it.Do != "" {
+		if it.Invalid = it.missing(); it.Invalid != "" {
+			it.Do = ""
+		}
 	}
 	if it.Do == "" {
 		it.Kind = "" // nothing converts it
 	}
 	return []inboundItem{it}
+}
+
+// notByVessel says why a loading, a discharge or a departure is recorded only: it is by barge, rail or truck, before or
+// after the ocean leg (V2.200). Taken for the vessel's, a barge's loading would be the earliest one, which dates the cargo
+// on board.
+func (e dcsaEvent) notByVessel() string {
+	if e.TransportCall == nil || e.TransportCall.ModeOfTransport == "" || strings.EqualFold(e.TransportCall.ModeOfTransport, "VESSEL") {
+		return ""
+	}
+	return fmt.Sprintf("a movement by %s, not by the ocean vessel: recorded only", e.TransportCall.ModeOfTransport)
+}
+
+// missing says what SEA's command needs and the event does not name.
+func (it inboundItem) missing() string {
+	switch {
+	case it.Do == itemCarrierFact && (it.Vessel == "" && it.IMO == "" || it.Voyage == ""):
+		return "the event names no vessel or voyage (transportCall)"
+	case !unlocodeForm.MatchString(it.Location): // without its port a transhipment would be taken for the port of loading
+		return "the event names no UN/LOCODE (eventLocation or transportCall)"
+	}
+	return ""
 }
 
 // airStatus is Cargo's air status message: an FSU's status of a master air waybill.
@@ -271,7 +324,7 @@ type airStatus struct {
 var (
 	fsuFacts    = map[string]string{"RCS": phyapi.CarrierAccepted, "MAN": phyapi.CarrierManifested, "DEP": phyapi.CarrierDeparted, "ARR": phyapi.CarrierArrived}
 	fsuRecorded = map[string]bool{"BKD": true, "FOH": true, "PRE": true, "RCT": true, "TFD": true, "NFD": true, "AWD": true, "CCD": true,
-		"DLV": true, "DDL": true, "TGC": true, "DIS": true, "CRC": true, "AWR": true, "OFLD": true}
+		"DLV": true, "DDL": true, "TGC": true, "DIS": true, "CRC": true, "AWR": true, "OFLD": true, "FIW": true, "FOW": true} // into and out of the warehouse (V2.200)
 )
 
 func airStatusItem(raw json.RawMessage) inboundItem {
@@ -312,11 +365,4 @@ func airStatusItem(raw json.RawMessage) inboundItem {
 		it.Do, it.Kind = itemAirEvidence, fact
 	}
 	return it
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }

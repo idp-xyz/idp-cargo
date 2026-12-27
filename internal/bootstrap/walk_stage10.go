@@ -101,7 +101,7 @@ func (w *Walk) bookingReply() {
 		return w.inbound(conn, key, w.Keys+id, body, "")
 	}
 	confirmed := func(booking, number string, units int) M {
-		return M{"bookingStatus": "CONFIRMED", "carrierBookingReference": number, "booking": M{"references": []M{{"type": "FF", "value": booking}},
+		return M{"bookingStatus": "CONFIRMED", "carrierBookingReference": number, "booking": M{"references": []M{{"type": "CR", "value": booking}},
 			"confirmedEquipments": []M{{"ISOEquipmentCode": "22G1", "units": units}},
 			"transportPlan": []M{{"transportPlanStage": "MNC", "transportPlanStageSequenceNumber": 1, "modeOfTransport": "VESSEL",
 				"loadLocation": M{"UNLocationCode": "CNSHA"}, "dischargeLocation": M{"UNLocationCode": "DEHAM"}, "vesselName": "EVER GIVEN",
@@ -111,7 +111,7 @@ func (w *Walk) bookingReply() {
 	}
 
 	w.say("船公司回 RECEIVED：BK-R1 记成承运人已收到")
-	status, rc := send("BR-1", M{"bookingStatus": "RECEIVED", "carrierBookingRequestReference": "REQ-R1", "booking": M{"references": []M{{"type": "FF", "value": "BK-R1"}}}})
+	status, rc := send("BR-1", M{"bookingStatus": "RECEIVED", "carrierBookingRequestReference": "REQ-R1", "booking": M{"references": []M{{"type": "CR", "value": "BK-R1"}}}})
 	w.check("十 四 1：RECEIVED 记成承运人已收到", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" &&
 		dig(w.get(ops, "/v1/bookings/BK-R1"), "status") == "ACKNOWLEDGED", "%d %s", status, outcomesOf(rc))
 
@@ -128,6 +128,11 @@ func (w *Walk) bookingReply() {
 	w.say("同一个确认再来一次：只记下；船公司随后取消了 BK-R1（DECLINED）：记成承运人取消")
 	status, rc = send("BR-2b", confirmed("BK-R1", "LINU-R1", 2))
 	w.check("十 四 1：订舱已有的确认再来只记下", status == http.StatusOK && outcomesOf(rc) == "DONE:RECORDED", "%d %s", status, outcomesOf(rc))
+	dated := confirmed("BK-R1", "LINU-R1", 2)
+	leg := dated["booking"].(M)["transportPlan"].([]M)[0]
+	leg["plannedDepartureDate"], leg["plannedArrivalDate"] = departs.In(cst).Format(time.DateOnly), departs.Add(30*24*time.Hour).UTC().Format(time.DateOnly)
+	status, rc = send("BR-2d", dated)
+	w.check("十二 八 1：只写日期的同一个确认（DCSA 2.0.4 的写法）也只记下", status == http.StatusOK && outcomesOf(rc) == "DONE:RECORDED", "%d %s", status, outcomesOf(rc))
 	status, rc = send("BR-2c", M{"bookingStatus": "DECLINED", "carrierBookingReference": "linu-r1", "reason": "vessel omitted"})
 	w.check("十 四 1：DECLINED 按订舱号（大小写不论）找到订舱，记成承运人取消", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" &&
 		dig(w.get(ops, "/v1/bookings/BK-R1"), "status") == "DECLINED_BY_CARRIER", "%d %s", status, outcomesOf(rc))
@@ -142,7 +147,7 @@ func (w *Walk) bookingReply() {
 		dig(w.get(ops, "/v1/bookings/BK-R2"), "status") == "REQUESTED", "%d %s", status, outcomesOf(rc))
 
 	w.say("船公司又回 REJECTED：BK-R2 记成拒绝，带原因")
-	status, rc = send("BR-4", M{"bookingStatus": "REJECTED", "booking": M{"references": []M{{"type": "FF", "value": "BK-R2"}}},
+	status, rc = send("BR-4", M{"bookingStatus": "REJECTED", "booking": M{"references": []M{{"type": "CR", "value": "BK-R2"}}},
 		"feedbacks": []M{{"code": "NO_SPACE", "message": "no space on the vessel"}}})
 	w.check("十 四 1：REJECTED 记成拒绝", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" && dig(w.get(ops, "/v1/bookings/BK-R2"), "status") == "REJECTED",
 		"%d %s", status, outcomesOf(rc))
