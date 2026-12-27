@@ -26,6 +26,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/contexts/sea"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
+	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 	transport "go.idp.xyz/idp-cargo/internal/transport/http"
 )
 
@@ -92,9 +93,13 @@ func (p platformRoutes) RegisterHTTP(r *httpapi.Routes) {
 		"The customer's owner confirms the plan by its SHA-256: org:ConfirmOnboarding, fin:ApproveSettings and sea:ApproveSettings by name"), platform(p.o.ConfirmOnboarding))
 	httpapi.Command(r, orgKinds, op("/v1/onboardings/{onboarding_id}/withdraw", "WithdrawOnboarding", orgapi.ActionProposeOnboarding,
 		"The consultant who proposed it, or the owner, withdraws an onboarding that waits"), platform(p.o.WithdrawOnboarding))
-	httpapi.Query(r, orgKinds, httpapi.Op{Method: "GET", Path: "/v1/onboarding-profiles", Context: "org", Calls: "ListOnboardingProfiles", Action: orgapi.ActionReadOnboarding,
+	httpapi.Query(r, orgKinds, httpapi.Op{Method: "GET", Path: "/v1/onboarding-profiles", Context: "platform", Calls: "ListOnboardingProfiles", Action: "org:" + orgapi.ActionReadOnboarding, ContextChecks: true,
 		Summary: "The profiles an onboarding is proposed with, STANDARD, STRICT and LEAN, and the value of every item in each (V2.195): org:ReadOnboarding"},
-		func(context.Context, ListOnboardingProfiles) (OnboardingProfiles, error) {
+		func(ctx context.Context, _ ListOnboardingProfiles) (OnboardingProfiles, error) {
+			// the platform's own answer under ORG's permission: the same as the onboardings' reads
+			if p, ok := identity.PrincipalFrom(ctx); !ok || !identity.Allowed(p, "org", orgapi.ActionReadOnboarding) {
+				return OnboardingProfiles{}, fmt.Errorf("%w: org:%s", orgapi.ErrUnauthorized, orgapi.ActionReadOnboarding)
+			}
 			return OnboardingProfiles{Items: SettingsProfiles()}, nil
 		})
 }

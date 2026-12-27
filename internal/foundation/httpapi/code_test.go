@@ -3,6 +3,9 @@ package httpapi
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -29,6 +32,22 @@ func TestTheBusinessCodeIsTheSentinels(t *testing.T) {
 	} {
 		if got := codeOf(c.err); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A 403 names the rule that decided when the refusal has a code of its own, and never its text; one without stays FORBIDDEN
+// (V2.195's review, L10).
+func TestAForbiddenNamesItsRule(t *testing.T) {
+	unauthorized := errors.New("sea: unauthorized")
+	for want, err := range map[string]error{
+		"SEA_NOT_SUPERVISOR": fmt.Errorf("%w: %w: ask u-7", unauthorized, errors.New("sea: SEA_NOT_SUPERVISOR: the release needs a supervisor")),
+		"FORBIDDEN":          fmt.Errorf("%w: ask u-7", unauthorized),
+	} {
+		w := httptest.NewRecorder()
+		Fail(w, httptest.NewRequest(http.MethodPost, "/v1/x", nil), Errors{Unauthorized: unauthorized}, err)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"`+want+`"`) || strings.Contains(w.Body.String(), "u-7") {
+			t.Errorf("%s: %d %s", want, w.Code, w.Body.String())
 		}
 	}
 }

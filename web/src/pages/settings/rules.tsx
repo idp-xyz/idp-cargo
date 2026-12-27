@@ -82,6 +82,15 @@ export const changesQuery = (set: SettingsSet) => ({
   queryFn: async ({ signal }: { signal: AbortSignal }) => (await getJSON<{ items?: Change[] }>(`${set.base}-changes`, signal)).data.items ?? [],
 });
 
+/** The onboardings: their own page, and the settings pages, which ask whether a change held for one can still be confirmed. */
+export const onboardingsQuery = {
+  queryKey: ['onboardings'],
+  queryFn: async ({ signal }: { signal: AbortSignal }) => (await getJSON<{ items?: components['schemas']['org.Onboarding'][] }>('/v1/onboardings', signal)).data.items ?? [],
+};
+
+/** The most characters of a change's reason, or of its refusal's or withdrawal's (settings.MaxReason in Go). */
+export const MAX_REASON = 500;
+
 const whoWhen = (by?: string, at?: string | null) => (isSet(at) ? <span>{by} · <DateTime at={at} /></span> : null);
 
 /** An item's and a value's Chinese, by the catalogue. */
@@ -123,9 +132,10 @@ export function reasonShown(text?: string): string {
 
 // --- the rules in force and their changes ---
 
-/** Who may do what with a change, and when: the ledger's rules, which decide. */
-export function changeSteps(c: Change, may: { configure: boolean; approve: boolean }): { approve: boolean; cancel: boolean } {
-  if (c.held_for_onboarding) return { approve: false, cancel: false };
+/** Who may do what with a change, and when: the ledger's rules, which decide. over: the onboarding a change is held for no
+ * longer waits for its confirmation; what it left behind blocks every other change and is withdrawn here. */
+export function changeSteps(c: Change, may: { configure: boolean; approve: boolean }, over = false): { approve: boolean; cancel: boolean } {
+  if (c.held_for_onboarding) return { approve: false, cancel: over && c.status === 'PROPOSED' && (may.configure || may.approve) };
   return { approve: c.status === 'PROPOSED' && may.approve, cancel: (c.status === 'PROPOSED' || c.status === 'APPROVED') && (may.configure || may.approve) };
 }
 
@@ -147,6 +157,9 @@ export function Rules({ set, entity = '' }: { set: SettingsSet; entity?: string 
   const catalogue = useQuery(catalogueQuery(set));
   const inForce = useQuery({ queryKey: [set.id, 'scope', scope.kind, scope.id], queryFn: async ({ signal }) => (await getJSON<{ items?: Setting[] }>(set.scoped ? `${set.base}?${new URLSearchParams({ scope_kind: scope.kind, ...(scope.id ? { scope_id: scope.id } : {}) })}` : set.base, signal)).data });
   const changes = useQuery(changesQuery(set));
+  const held = (changes.data ?? []).some((c) => c.held_for_onboarding && c.status === 'PROPOSED');
+  const onboardings = useQuery({ ...onboardingsQuery, enabled: held && allowed('org:ReadOnboarding') });
+  const over = (c: Change) => (onboardings.data ?? []).some((x) => x.onboarding_id === c.held_for_onboarding && x.state !== 'PROPOSED');
   const [dialog, setDialog] = useState<ChangeDialog | null>(null);
   const [shown, setShown] = useState('');
   const [notice, setNotice] = useState('');
@@ -186,7 +199,7 @@ export function Rules({ set, entity = '' }: { set: SettingsSet; entity?: string 
     { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (c) => {
       const x = c.row.original;
       const id = x.change_id ?? '';
-      const step = changeSteps(x, may);
+      const step = changeSteps(x, may, over(x));
       const waits = step.approve && !set.selfApproval && x.proposed_by === actor; // another person's to decide
       const button = (label: string, name: string, onClick: () => void, extra?: object) => <Button key={label} variant="outline" className="text-[13px]" aria-label={name} onClick={onClick} {...extra}>{label}</Button>;
       return (
@@ -196,7 +209,7 @@ export function Rules({ set, entity = '' }: { set: SettingsSet; entity?: string 
           {step.approve && !waits && button(r.refuse, r.refuseOf(id), () => show({ refuse: x }))}
           {step.cancel && button(r.cancel, r.cancelOf(id), () => show({ cancel: x }))}
           {waits && <span className="text-[13px]">{r.ownWaits}</span>}
-          {x.held_for_onboarding && x.status === 'PROPOSED' && <span className="text-[13px]">{r.held(x.held_for_onboarding)}</span>}
+          {x.held_for_onboarding && x.status === 'PROPOSED' && <span className="text-[13px]">{over(x) ? r.heldOver(x.held_for_onboarding) : r.held(x.held_for_onboarding)}</span>}
         </div>
       );
     } },
@@ -293,7 +306,7 @@ function ProposeDialog({ set, title, items, now, scope, onClose, onDone }: { set
         );
       })}
       <DateTimeField label={r.effective} hint={r.effectiveHint} value={x.effective} onChange={(v) => change({ effective: v })} />
-      <ReasonField value={x.reason} onChange={(v) => change({ reason: v })} maxLength={2000} />
+      <ReasonField value={x.reason} onChange={(v) => change({ reason: v })} maxLength={MAX_REASON} />
     </CommandDialog>
   );
 }
@@ -335,7 +348,7 @@ function EndChangeDialog({ set, change, items, what, onClose, onDone }: { set: S
       submitLabel={what === 'refuse' ? r.refuse : r.cancel} body={() => already ?? reasonProblem(reason) ?? { reason: reason.trim() }} onDone={onDone} onRefused={() => set.refresh(qc)}>
       <Already text={already} />
       <Entries set={set} items={items} entries={change.entries} />
-      <ReasonField value={reason} onChange={setReason} maxLength={2000} />
+      <ReasonField value={reason} onChange={setReason} maxLength={MAX_REASON} />
     </CommandDialog>
   );
 }

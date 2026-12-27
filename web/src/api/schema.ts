@@ -5200,7 +5200,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The carriers' messages received, newest first, each event's outcome: evt:Read */
+        /** The carriers' messages received, newest first, each event's outcome, by pages: evt:Read */
         get: operations["platform.ListInboundMessages"];
         put?: never;
         post?: never;
@@ -6209,7 +6209,7 @@ export interface paths {
             cookie?: never;
         };
         /** The profiles an onboarding is proposed with, STANDARD, STRICT and LEAN, and the value of every item in each (V2.195): org:ReadOnboarding */
-        get: operations["org.ListOnboardingProfiles"];
+        get: operations["platform.ListOnboardingProfiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9268,6 +9268,10 @@ export interface components {
             sha256?: string;
             status?: string;
             storage_id?: string;
+        };
+        "bootstrap.InboundMessages": {
+            items?: components["schemas"]["bootstrap.InboundMessage"][];
+            next?: string;
         };
         "bootstrap.InboundReceipt": {
             connection_id?: string;
@@ -28233,6 +28237,7 @@ export interface operations {
             query?: {
                 status?: string;
                 connection_id?: string;
+                after?: string;
                 limit?: number;
             };
             header?: never;
@@ -28247,9 +28252,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        items?: components["schemas"]["bootstrap.InboundMessage"][];
-                    };
+                    "application/json": components["schemas"]["bootstrap.InboundMessages"];
                 };
             };
             /** @description a problem */
@@ -30670,7 +30673,7 @@ export interface operations {
             };
         };
     };
-    "org.ListOnboardingProfiles": {
+    "platform.ListOnboardingProfiles": {
         parameters: {
             query?: never;
             header?: never;

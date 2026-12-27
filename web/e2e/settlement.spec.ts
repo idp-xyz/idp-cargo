@@ -43,7 +43,7 @@ test('the ground: HS1 billed to party-a on three notes, HS2 sold to party-b, thr
   }
   // the first note is due in 60 days, the second, issued after, in 30: the earliest due is not the first issued
   const job = '/v1/fin/jobs/JOB-HS1';
-  const bill = (id: string, line: number, currency: string) => g.post('finance', `${job}/debit-notes`, job, { invoice_id: id, debtor_party_id: 'party-a', currency, line_nos: [line], invoice_date: day(0), occurred_at: hours(26) });
+  const bill = (id: string, line: number, currency: string) => g.post('finance', `${job}/debit-notes`, job, { invoice_id: id, debtor_party_id: 'party-a', currency, line_nos: [line], invoice_date: day(0), occurred_at: hours(47) });
   await bill('N-1', 1, 'CNY');
   await terms(30, `${le}/debtors/party-a/credit`);
   await bill('N-2', 2, 'CNY');
@@ -51,8 +51,8 @@ test('the ground: HS1 billed to party-a on three notes, HS2 sold to party-b, thr
   // the airline's invoices
   for (const [id, amount, target, reason] of [['CI-1', 600_000, ['JOB-HS1', 1], ''], ['CI-2', 250_000, ['JOB-HS2', 1], 'the airline charged a higher rate'], ['CI-3', 15_000, null, '']] as const) {
     const inv = `/v1/fin/creditor-invoices/${id}`;
-    await g.post('finance', '/v1/fin/creditor-invoices', '', { invoice_id: id, legal_entity_id: 'LE', creditor_party_id: 'airline-mu', supplier_invoice_no: `MU-S${id.slice(-1)}`, invoice_date: day(-1), currency: 'CNY', lines: [{ charge_code: 'AIR_FREIGHT', amount }], occurred_at: hours(26) });
-    if (target) await g.post('finance', `${inv}/match`, inv, { matches: [{ line_no: 1, target: { kind: 'JOB_COST', id: target[0], line_no: target[1] }, amount, final: true, ...(reason ? { reason } : {}) }], occurred_at: hours(27) });
+    await g.post('finance', '/v1/fin/creditor-invoices', '', { invoice_id: id, legal_entity_id: 'LE', creditor_party_id: 'airline-mu', supplier_invoice_no: `MU-S${id.slice(-1)}`, invoice_date: day(-1), currency: 'CNY', lines: [{ charge_code: 'AIR_FREIGHT', amount }], occurred_at: hours(47) });
+    if (target) await g.post('finance', `${inv}/match`, inv, { matches: [{ line_no: 1, target: { kind: 'JOB_COST', id: target[0], line_no: target[1] }, amount, final: true, ...(reason ? { reason } : {}) }], occurred_at: hours(47) });
   }
   console.log('walk: the ground laid through the API: DN000001 8,800.00 CNY due in 60 days, DN000002 200.00 CNY in 30, DN000003 50.00 USD; party-b sold 4,200.00 CNY without a credit account; MU-S1 matched, MU-S2 awaits its approval, MU-S3 not matched');
 });

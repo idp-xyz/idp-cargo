@@ -170,7 +170,8 @@ export async function hawb(g: Ground, x: Flown) {
   await g.post('lee:docs+finance-manager', `${doc}/issue`, doc, { credit_override_reason: 'the controller approved the credit', occurred_at: hours(24) });
 }
 
-/** A civil day in China, offset days from today. */
+/** A civil day in China, offset days from today; a note dated day(0) is issued within the last hours, such as hours(47):
+ * FIN refuses one issued long before its date began, and a walk may run early in the day. */
 export const day = (offset: number) => new Date(Date.now() + offset * 86_400_000 + 8 * 3_600_000).toISOString().slice(0, 10);
 
 /** FIN's settings of LE, by a finance person: books in CNY, the USD rates, the tax treatments, the DN and CN series. */

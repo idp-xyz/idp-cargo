@@ -14,7 +14,7 @@ import { ReasonField, reasonProblem } from '../../components/Fields';
 import { Already, Facts, Notice, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime } from '../../components/Values';
-import { FilterForm, FilterSelect, ListLayout } from '../../components/Lists';
+import { FilterForm, FilterSelect, ListLayout, usePaged } from '../../components/Lists';
 import { EvidenceView } from '../customs/shared';
 import { connectionsQuery } from './connections';
 
@@ -28,7 +28,6 @@ export type Message = components['schemas']['bootstrap.InboundMessage'];
 type Event = components['schemas']['bootstrap.InboundEvent'];
 type Receipt = components['schemas']['bootstrap.InboundReceipt'];
 
-export const LIMIT = 200;
 const link = 'text-idpxyz-accent underline';
 const enc = encodeURIComponent;
 
@@ -112,15 +111,13 @@ export function MessagesPage() {
 }
 
 /** The list's filters as the API takes them: what waits for a person unless something else is asked for. */
-export const messagesParams = (x: MessagesSearch): string => `${new URLSearchParams({ ...(x.status === 'ALL' ? {} : { status: x.status || 'TO_DO' }), ...(x.connection ? { connection_id: x.connection } : {}), limit: String(LIMIT) })}`;
+export const messagesParams = (x: MessagesSearch): Record<string, string> => ({ ...(x.status === 'ALL' ? {} : { status: x.status || 'TO_DO' }), ...(x.connection ? { connection_id: x.connection } : {}) });
 
 function Messages({ search }: { search: MessagesSearch }) {
   const enums = useEnums();
   const navigate = useNavigate();
   const connections = useConnections();
-  const params = messagesParams(search);
-  const list = useQuery({ queryKey: ['inbound-messages', 'list', params], queryFn: async ({ signal }) => (await getJSON<{ items?: Message[] }>(`/v1/inbound-messages?${params}`, signal)).data.items ?? [] });
-  const rows = list.data ?? [];
+  const list = usePaged<Message>('inbound-messages', '/v1/inbound-messages', messagesParams(search));
   const set = (patch: MessagesSearch) => void navigate({ to: '/inbound-messages', search: { ...search, ...patch } as Record<string, unknown>, replace: true });
   const status = (m: Message) => enums.name('inbound.message.status', m.status);
   const columns: Column<Message>[] = [
@@ -134,16 +131,15 @@ function Messages({ search }: { search: MessagesSearch }) {
   const known = connections.list.map((c) => ({ value: c.connection_id ?? '', label: c.name ?? '' }));
   const options = search.connection && !known.some((o) => o.value === search.connection) ? [...known, { value: search.connection, label: search.connection }] : known;
   return (
-    <ListLayout title={t.title} state={list}
+    <ListLayout title={t.title} state={list.q}
       filters={
-        <FilterForm onApply={() => void list.refetch()}>
+        <FilterForm onApply={() => void list.q.refetch()}>
           <FilterSelect label={t.status} value={search.status === 'TO_DO' ? '' : (search.status ?? '')} onChange={(v) => set({ status: v })} any={enums.name('inbound.message.status', 'TO_DO')}
             options={[...enums.options('inbound.message.status').filter((o) => o.value !== 'TO_DO'), { value: 'ALL', label: t.all }]} />
           {options.length > 0 && <FilterSelect label={t.connection} value={search.connection ?? ''} onChange={(v) => set({ connection: v })} options={options} />}
         </FilterForm>
       }>
-      {rows.length === 0 ? <p>{t.none}</p> : <DataTable caption={t.title} columns={columns} rows={rows} rowKey={(m) => `${m.connection_id}/${m.message_id}`} widthsKey="inbound-messages" />}
-      {rows.length >= LIMIT && <p role="status" className="mt-2 text-[13px]">{t.limited(LIMIT)}</p>}
+      {list.rows.length === 0 ? <p>{t.none}</p> : <DataTable caption={t.title} columns={columns} rows={list.rows} rowKey={(m) => `${m.connection_id}/${m.message_id}`} more={list.more} widthsKey="inbound-messages" />}
     </ListLayout>
   );
 }
@@ -176,7 +172,7 @@ function OneMessage({ connection, id }: { connection: string; id: string }) {
   const replayed = (a: Answer<unknown>) => {
     const r = (a.data ?? {}) as Receipt;
     const left = (r.events ?? []).filter((e) => e.outcome === 'TO_DO').length;
-    done(r.duplicate ? t.already : t.replayed((r.events ?? []).length, left));
+    done(r.duplicate ? (r.status === 'DISMISSED' ? t.alreadyClosed : t.already) : t.replayed((r.events ?? []).length, left));
   };
   const f = t.facts;
   const columns: Column<Event>[] = [

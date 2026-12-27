@@ -1,6 +1,6 @@
-import { useEffect, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useBlocker } from '@tanstack/react-router';
 import { Button, Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
@@ -80,17 +80,20 @@ function Connections() {
     <CommandDialog open onOpenChange={(v) => { if (!v) { setDoing(null); refresh(); } }} title={title} description={note} path={path(x, what)} revision={current(x).revision} submitLabel={submit}
       body={() => ({})} onDone={onDone} onReload={refresh}><></></CommandDialog>
   );
+  // the dialogs stand beside the list, which shows a problem in its place when its re-read fails: the key stays in sight
   return (
-    <ListLayout title={t.title} state={list} filters={null} actions={manage && list.data && <Button variant="outline" className="h-9 text-[14px]" onClick={() => start({ create: true })}>{t.create}</Button>}>
-      <Notice>{notice}</Notice>
-      <p className="mb-2 text-[13px] text-idpxyz-textMuted">{t.note}</p>
-      {rows.length === 0 ? <p>{t.none}</p> : <DataTable caption={t.title} columns={columns} rows={rows} rowKey={(x) => x.connection_id ?? ''} widthsKey="inbound-connections" />}
+    <>
+      <ListLayout title={t.title} state={list} filters={null} actions={manage && list.data && <Button variant="outline" className="h-9 text-[14px]" onClick={() => start({ create: true })}>{t.create}</Button>}>
+        <Notice>{notice}</Notice>
+        <p className="mb-2 text-[13px] text-idpxyz-textMuted">{t.note}</p>
+        {rows.length === 0 ? <p>{t.none}</p> : <DataTable caption={t.title} columns={columns} rows={rows} rowKey={(x) => x.connection_id ?? ''} widthsKey="inbound-connections" />}
+      </ListLayout>
       {doing && 'create' in doing && <CreateDialog onClose={() => { setDoing(null); refresh(); }} onDone={keyed} />}
       {doing && 'stop' in doing && change(doing.stop, 'stop', t.stopOf(doing.stop.name ?? ''), t.stopNote, t.stop, () => done(t.stopped_))}
       {doing && 'start' in doing && change(doing.start, 'start', t.startOf(doing.start.name ?? ''), t.startNote, t.start, () => done(t.started))}
       {doing && 'rotate' in doing && change(doing.rotate, 'rotate-key', t.rotateOf(doing.rotate.name ?? ''), t.rotateNote, t.rotate, keyed)}
       {shown && <KeyDialog id={shown.id} secret={shown.key} onClose={() => setShown(null)} />}
-    </ListLayout>
+    </>
   );
 }
 
@@ -108,17 +111,21 @@ function CreateDialog({ onClose, onDone }: { onClose: () => void; onDone: (a: An
   );
 }
 
-/** The key, once: the dialog closes only after the person says it is saved, and leaving the page asks first. */
+/** The key, once: the dialog closes, and the page is left (the browser's Back too), only after the person says it is saved;
+ * the sign-in's own way out is not held back. */
 function KeyDialog({ id, secret, onClose }: { id: string; secret: string; onClose: () => void }) {
   const [saved, setSaved] = useState(false);
   const [copied, setCopied] = useState('');
   const keyId = useId();
-  useEffect(() => {
-    if (saved) return;
-    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener('beforeunload', ask);
-    return () => window.removeEventListener('beforeunload', ask);
-  }, [saved]);
+  const [held, setHeld] = useState(false); // leaving was held back
+  useBlocker({
+    shouldBlockFn: ({ current, next }) => {
+      const hold = !saved && next.pathname !== current.pathname && next.pathname !== '/login';
+      if (hold) setHeld(true);
+      return hold;
+    },
+    enableBeforeUnload: () => !saved,
+  });
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(secret);
@@ -133,6 +140,7 @@ function KeyDialog({ id, secret, onClose }: { id: string; secret: string; onClos
         <DialogHeader><DialogTitle className="text-[16px]">{k.title}</DialogTitle></DialogHeader>
         <DialogBody className="flex flex-col gap-3 px-5 py-4 text-[14px] max-h-[70vh] overflow-y-auto">
           <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">{k.once}</p>
+          {held && !saved && <p role="alert" className="text-red-800">{k.held}</p>}
           <Facts rows={[
             [k.id, <code key="id" className="font-mono text-[13px]">{id}</code>],
             [k.key, <code key="key" id={keyId} className="select-all font-mono text-[13px]">{secret}</code>],

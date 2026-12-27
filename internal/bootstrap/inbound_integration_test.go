@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -151,7 +152,7 @@ func TestTheCarriersDCSAEventsWithEveryContext(t *testing.T) {
 		t.Fatalf("attempts after the replay: %d", m.Attempts)
 	}
 	waiting, err := r.in.ListMessages(r.ops, ListInboundMessages{TenantID: d.tenant, ActorID: "otto", Status: InboundToDo})
-	if err != nil || len(waiting) != 1 || waiting[0].MessageID != "M-1" {
+	if err != nil || len(waiting.Items) != 1 || waiting.Items[0].MessageID != "M-1" || waiting.Next != "" {
 		t.Fatalf("the messages waiting: %+v %v", waiting, err)
 	}
 	if _, err = r.in.Dismiss(r.ops, DismissInboundMessage{CommandID: "dismiss-0", TenantID: d.tenant, ActorID: "otto", ConnectionID: r.id, MessageID: "M-1"}); err == nil {
@@ -420,13 +421,13 @@ func TestTheInboundThroughTheAPI(t *testing.T) {
 	}
 	body := fmt.Sprintf(`{"eventType":"EQUIPMENT","eventClassifierCode":"ACT","eventDateTime":%q,"equipmentEventTypeCode":"GTIN","equipmentReference":"MSKU9070323","emptyIndicatorCode":"LADEN","eventLocation":{"UNLocationCode":"CNSHG"}}`,
 		time.Now().UTC().Add(-time.Hour).Format(time.RFC3339))
-	post := func(sig string) (int, map[string]any) {
+	as := func(message, sig string) (int, map[string]any) {
 		ts := strconv.FormatInt(time.Now().Unix(), 10)
 		if sig == "" {
-			sig = Signature(key, ts, "E-1", []byte(body))
+			sig = Signature(key, ts, message, []byte(body))
 		}
 		req, _ := http.NewRequest("POST", srv.URL+"/v1/inbound/"+id+"/messages", strings.NewReader(body))
-		req.Header.Set("X-Cargo-Message-Id", "E-1")
+		req.Header.Set("X-Cargo-Message-Id", message)
 		req.Header.Set("X-Cargo-Timestamp", ts)
 		req.Header.Set("X-Cargo-Signature", sig)
 		res, err := http.DefaultClient.Do(req)
@@ -438,6 +439,7 @@ func TestTheInboundThroughTheAPI(t *testing.T) {
 		_ = json.NewDecoder(res.Body).Decode(&out)
 		return res.StatusCode, out
 	}
+	post := func(sig string) (int, map[string]any) { return as("E-1", sig) }
 	if status, _ := post("sha256=" + strings.Repeat("0", 64)); status != http.StatusUnauthorized {
 		t.Fatalf("a wrong signature: %d", status)
 	}
@@ -458,5 +460,29 @@ func TestTheInboundThroughTheAPI(t *testing.T) {
 	if r = c.do("POST", "/v1/inbound-messages/"+id+"/E-1/dismiss", ops, `{"reason":"not ours",`+occurred+`}`, "Idempotency-Key", "d-1"); r.status != http.StatusOK ||
 		r.body["status"] != InboundDismissed {
 		t.Fatalf("the dismissal: %d %v", r.status, r.body)
+	}
+	// the messages by pages, newest first, each once, whatever their numbers hold; a page after no message is refused (V2.195's review, L8)
+	for _, m := range []string{"E/2", "E-3", "E&4=x"} {
+		if status, _ = as(m, ""); status != http.StatusOK {
+			t.Fatalf("message %s: %d", m, status)
+		}
+	}
+	var seen []string
+	for after, pages := "", 0; pages == 0 || after != ""; pages++ {
+		r = c.do("GET", "/v1/inbound-messages?limit=2&connection_id="+id+"&after="+url.QueryEscape(after), ops, "")
+		if r.status != http.StatusOK || pages > 1 {
+			t.Fatalf("page %d after %q: %d %v", pages+1, after, r.status, r.body)
+		}
+		items, _ := r.body["items"].([]any)
+		for _, x := range items {
+			seen = append(seen, fmt.Sprint(x.(map[string]any)["message_id"]))
+		}
+		after, _ = r.body["next"].(string)
+	}
+	if fmt.Sprint(seen) != "[E&4=x E-3 E/2 E-1]" {
+		t.Fatalf("the pages: %v", seen)
+	}
+	if r = c.do("GET", "/v1/inbound-messages?after="+id+"/E-404", ops, ""); r.status != http.StatusUnprocessableEntity {
+		t.Fatalf("a page after a message nobody sent: %d %v", r.status, r.body)
 	}
 }

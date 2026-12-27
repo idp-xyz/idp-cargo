@@ -175,7 +175,21 @@ test('the warehouse’s tolerances in per cent, by two people; the time checks i
   await submit(ada, '驳回');
   await said(ada, '变更已驳回。');
   await expect(row(ada, '截止前的提前量', '收货截止的提前量')).toContainText('1 天 12 小时');
-  console.log('walk: the receiving weight tolerance 5 % to 7.5 % proposed by cora, approved by ada, the volume tightened at once; the cargo acceptance lead 1 day 12 hours by sue, its removal refused by ada');
+  await button(sue, '提出变更：截止前的提前量').click();
+  await field(sue, '收货截止的提前量').selectOption({ label: '截止前提前开案' });
+  await field(sue, '小时').fill('12');
+  await field(sue, '原因').fill('改成提前半天');
+  await submit(sue);
+  await said(sue, '变更已提交。');
+  await expect(sue.getByRole('button', { name: /^批准变更/ })).toHaveCount(0);
+  await ada.reload();
+  await row(ada, '变更记录', '改成提前半天').getByRole('button', { name: /^批准变更/ }).click();
+  await axe(ada, 'approve a change of the tracking');
+  await submit(ada, '批准');
+  await said(ada, '变更已批准。');
+  await expect(row(ada, '截止前的提前量', '收货截止的提前量')).toContainText('12 小时');
+  await expect(row(ada, '截止前的提前量', '收货截止的提前量')).not.toContainText('1 天');
+  console.log('walk: the receiving weight tolerance 5 % to 7.5 % proposed by cora, approved by ada, the volume tightened at once; the cargo acceptance lead 1 day 12 hours by sue, its removal refused by ada, 12 hours proposed by sue and approved by ada');
 });
 
 test('the sea’s rule loosened by the single administrator for themselves, reviewed by the supervisor; and by two people', async ({ browser, request }) => {
@@ -269,6 +283,11 @@ test('the carrier’s connection: its key once, stopped, started, replaced; its 
     await ada.keyboard.press('Escape');
     await expect(dialog(ada)).toBeVisible();
     await expect(dialog(ada).getByRole('button', { name: '关闭', exact: true })).toBeDisabled();
+    // the browser's Back does not lose it
+    await ada.goBack();
+    await expect(dialog(ada)).toContainText('离开这一页就再也看不到了');
+    await expect(ada).toHaveURL(/\/inbound-connections$/);
+    expect((await shownKey()).key).toBe(got.key);
     // the key is on this dialog alone: not in the address nor in the browser's storage
     const kept = await ada.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + document.cookie + location.href);
     expect(kept).not.toContain(got.key.slice(0, 20));

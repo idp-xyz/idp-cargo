@@ -135,7 +135,8 @@ func Fail(w http.ResponseWriter, r *http.Request, kinds Errors, err error) {
 	case is(kinds.Unauthenticated):
 		WriteProblem(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "")
 	case is(kinds.Unauthorized):
-		WriteProblem(w, r, http.StatusForbidden, "FORBIDDEN", "")
+		// a rule that names who may ("a supervisor releases it") says so by its code; the detail stays the platform's own
+		WriteProblem(w, r, http.StatusForbidden, code("FORBIDDEN"), "")
 	case is(kinds.IdempotencyConflict):
 		WriteProblem(w, r, http.StatusConflict, "IDEMPOTENCY_MISMATCH", "the Idempotency-Key was used for another request")
 	case is(kinds.NotFound):

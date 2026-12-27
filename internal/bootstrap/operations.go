@@ -1219,7 +1219,7 @@ func (o *OneStep) Resume(ctx context.Context, r ResumeOperationInOneStep) (fulap
 
 // notTheRequester refuses to go on with an operation for anyone but whoever asked for it.
 func notTheRequester(rec fulapi.ExecutionOperation) error {
-	return fmt.Errorf("%w: %w: only %s, who asked for operation %s, sends it again", fulapi.ErrUnauthorized, ErrOneStepRequest, rec.RequestedBy, rec.OperationID)
+	return fmt.Errorf("%w: only %s, who asked for operation %s, sends it again", fulapi.ErrUnauthorized, rec.RequestedBy, rec.OperationID)
 }
 
 // run starts the operation's record, or reads it when the request was sent before, and takes its steps in order until
@@ -1258,7 +1258,7 @@ func (o *OneStep) run(ctx context.Context, op operation) (fulapi.ExecutionOperat
 		}
 		for _, s := range steps { // the person's own permission for every step, before anything is recorded
 			if err := identity.Authorize(ctx, strings.ToLower(s.Module), op.tenant, op.actor, s.Command); err != nil {
-				return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %w: %s:%s", fulapi.ErrUnauthorized, ErrOneStepRequest, strings.ToLower(s.Module), s.Command)
+				return fulapi.ExecutionOperation{}, fmt.Errorf("%w: %s:%s", fulapi.ErrUnauthorized, strings.ToLower(s.Module), s.Command)
 			}
 		}
 		request, err := json.Marshal(op.request)

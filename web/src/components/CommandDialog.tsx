@@ -81,6 +81,12 @@ export function forgetUnresolved(): void {
   unresolved.clear();
 }
 
+/** Drops a command kept for a path once what it asked for is there (its body says which): opening the dialog for another
+ * one must not offer the old again (V2.195's review, L4). */
+export function dropKept(path: string, there: (body: Record<string, unknown>) => boolean): void {
+  for (const [key, kept] of unresolved) if (kept.path === path && there(JSON.parse(kept.body) as Record<string, unknown>)) unresolved.delete(key);
+}
+
 export function CommandDialog(props: CommandDialogProps) {
   const key = `${getSession()?.login ?? ''}|${props.method ?? 'POST'} ${props.path}${props.subject ? `#${props.subject}` : ''}`;
   // the answer shows below a long form: brought into view when it comes (V2.183's walk, a refusal unseen)

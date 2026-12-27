@@ -277,11 +277,17 @@ func (s InboundStore) message(ctx context.Context, tenant, connection, id string
 
 // messages answers the tenant's messages, newest first: of a status and a connection when given.
 func (s InboundStore) messages(ctx context.Context, tenant, status, connection string, limit int) ([]InboundMessage, error) {
+	return s.messagesAfter(ctx, tenant, status, connection, InboundMessage{}, limit)
+}
+
+// messagesAfter answers those that follow last, the last message of the page before (its zero: the first page).
+func (s InboundStore) messagesAfter(ctx context.Context, tenant, status, connection string, last InboundMessage, limit int) ([]InboundMessage, error) {
 	var out []InboundMessage
 	err := s.tx(ctx, tenant, func(ctx context.Context, e bentopg.Executor) error {
 		var err error
-		out, err = s.readMessages(ctx, e, tenant, `AND ($2='' OR status=$2) AND ($3='' OR connection_id=$3) ORDER BY received_at DESC, message_id LIMIT $4`,
-			status, connection, limit)
+		out, err = s.readMessages(ctx, e, tenant, `AND ($2='' OR status=$2) AND ($3='' OR connection_id=$3)
+            AND ($5='' OR received_at<$7 OR received_at=$7 AND (connection_id,message_id)>($5,$6)) ORDER BY received_at DESC, connection_id, message_id LIMIT $4`,
+			status, connection, limit, last.ConnectionID, last.MessageID, last.ReceivedAt)
 		return err
 	})
 	if out == nil {
@@ -376,6 +382,12 @@ func cut(s string, n int) string {
 		n--
 	}
 	return s[:n]
+}
+
+// cutWithin shortens a reason in its middle alone: what it is about and what a person has to do stay whole, however long
+// the carrier's own words are (V2.195's review, L2).
+func cutWithin(about, words, todo string, n int) string {
+	return about + cut(words, max(0, n-len(about)-len(todo))) + todo
 }
 
 func utf8RuneStart(b byte) bool { return b&0xC0 != 0x80 }
@@ -825,7 +837,13 @@ type (
 		ActorID      string
 		Status       string // DONE, TO_DO or DISMISSED; empty for all
 		ConnectionID string
-		Limit        int // 1 to 200; 0 is 50
+		After        string // the next of the page before: empty for the first
+		Limit        int    // 1 to 200; 0 is 50
+	}
+	// InboundMessages is a page of the messages; Next, when more follow, is the After of the next page.
+	InboundMessages struct {
+		Items []InboundMessage
+		Next  string `json:",omitempty"`
 	}
 	GetInboundMessage    struct{ TenantID, ActorID, ConnectionID, MessageID string }
 	ReplayInboundMessage struct {
@@ -968,22 +986,39 @@ func (in *Inbound) ListConnections(ctx context.Context, q ListInboundConnections
 }
 
 // ListMessages answers the tenant's messages to whoever reads EVT, newest first.
-func (in *Inbound) ListMessages(ctx context.Context, q ListInboundMessages) ([]InboundMessage, error) {
+func (in *Inbound) ListMessages(ctx context.Context, q ListInboundMessages) (InboundMessages, error) {
 	if err := allowedInbound(ctx, q.TenantID, q.ActorID, "evt", identity.ActionRead, false); err != nil {
-		return nil, err
+		return InboundMessages{}, err
 	}
 	switch q.Status {
 	case "", InboundDone, InboundToDo, InboundDismissed:
 	default:
-		return nil, fmt.Errorf("%w: status is DONE, TO_DO or DISMISSED", evtapi.ErrRejected)
+		return InboundMessages{}, fmt.Errorf("%w: status is DONE, TO_DO or DISMISSED", evtapi.ErrRejected)
 	}
 	if q.Limit == 0 {
 		q.Limit = 50
 	}
 	if q.Limit < 1 || q.Limit > 200 {
-		return nil, fmt.Errorf("%w: limit is 1 to 200", evtapi.ErrRejected)
+		return InboundMessages{}, fmt.Errorf("%w: limit is 1 to 200", evtapi.ErrRejected)
 	}
-	return in.Store.messages(ctx, q.TenantID, q.Status, q.ConnectionID, q.Limit)
+	var last InboundMessage // the message After names, a connection's id and the carrier's own number, which may hold a slash
+	if q.After != "" {
+		connection, message, _ := strings.Cut(q.After, "/")
+		m, found, err := in.Store.message(ctx, q.TenantID, connection, message)
+		if err != nil {
+			return InboundMessages{}, err
+		}
+		if !found {
+			return InboundMessages{}, fmt.Errorf("%w: after is the next of the page before", evtapi.ErrRejected)
+		}
+		last = m
+	}
+	ms, err := in.Store.messagesAfter(ctx, q.TenantID, q.Status, q.ConnectionID, last, q.Limit+1)
+	if err != nil || len(ms) <= q.Limit {
+		return InboundMessages{Items: ms}, err
+	}
+	ms = ms[:q.Limit]
+	return InboundMessages{Items: ms, Next: ms[q.Limit-1].ConnectionID + "/" + ms[q.Limit-1].MessageID}, nil
 }
 
 // GetMessage answers a message to whoever reads EVT.
@@ -1138,7 +1173,7 @@ func (p inboundRoutes) RegisterHTTP(r *httpapi.Routes) {
 		return httpapi.Op{Path: path, Context: "platform", Calls: calls, Summary: summary, Action: "evt:" + ActionResolveInboundMessages}
 	}
 	httpapi.Query(r, evtKinds, httpapi.Op{Method: "GET", Path: "/v1/inbound-messages", Context: "platform", Calls: "ListInboundMessages",
-		Summary: "The carriers' messages received, newest first, each event's outcome: evt:Read", ContextChecks: true}, p.in.ListMessages)
+		Summary: "The carriers' messages received, newest first, each event's outcome, by pages: evt:Read", ContextChecks: true}, p.in.ListMessages)
 	httpapi.Query(r, evtKinds, httpapi.Op{Method: "GET", Path: "/v1/inbound-messages/{connection_id}/{message_id}", Context: "platform",
 		Calls: "GetInboundMessage", Summary: "A message received and each event's outcome: evt:Read", ContextChecks: true}, p.in.GetMessage)
 	httpapi.Command(r, evtKinds, msg("/v1/inbound-messages/{connection_id}/{message_id}/replay", "ReplayInboundMessage",

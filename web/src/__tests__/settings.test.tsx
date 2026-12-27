@@ -7,13 +7,13 @@ import { configureApi } from '../api/http';
 import { matchesTemplate } from '../api/paths';
 import { destinationOf } from '../api/where';
 import { zhCN } from '../i18n/zh-CN';
-import { inboundReasons } from '../i18n/integration';
+import { bookingStates, inboundReasons } from '../i18n/integration';
 import { forgetUnresolved } from '../components/CommandDialog';
 import { figureOf, figureText } from '../pages/settings/figures';
 import { EvtSettingsPage, PhySettingsPage, evtGroups } from '../pages/settings/company';
-import { reasonShown } from '../pages/settings/rules';
+import { MAX_REASON, changeSteps, reasonShown } from '../pages/settings/rules';
 import { SeaSettingsPage } from '../pages/settings/sea';
-import { OnboardingPage, OnboardingsPage, compareProfiles, confirmBody, moduleStateOf, planRows, proposalBody, stepsOf, strictWithFew, type Profile } from '../pages/settings/onboardings';
+import { OnboardingPage, OnboardingsPage, changeOfModule, compareProfiles, confirmBody, moduleStateOf, planRows, proposalBody, stepsOf, strictWithFew, type Profile } from '../pages/settings/onboardings';
 import { ConnectionsPage } from '../pages/integration/connections';
 import { MessagesPage, messagesParams, reasonText, targetOf } from '../pages/integration/messages';
 
@@ -24,8 +24,10 @@ import { MessagesPage, messagesParams, reasonText, targetOf } from '../pages/int
 let params: Record<string, string> = {};
 let search: Record<string, unknown> = {};
 const navigate = vi.fn();
+type Leaving = { shouldBlockFn: (x: { current: { pathname: string }; next: { pathname: string } }) => boolean; enableBeforeUnload: () => boolean };
+let leaving: Leaving | undefined;
 vi.mock('@tanstack/react-router', async (original) => ({
-  ...(await original<object>()), useNavigate: () => navigate, useParams: () => params, useSearch: () => search,
+  ...(await original<object>()), useNavigate: () => navigate, useParams: () => params, useSearch: () => search, useBlocker: (b: Leaving) => { leaving = b; },
   Link: ({ children, to, params: p, 'aria-label': label }: { children: ReactNode; to: string; params?: Record<string, string>; 'aria-label'?: string }) => <a href={to.replace('$id', p?.id ?? '')} aria-label={label}>{children}</a>,
 }));
 
@@ -33,6 +35,7 @@ const s = zhCN.settings;
 const o = zhCN.onboardings;
 const c = zhCN.inbound.connections;
 const t = zhCN.inbound.messages;
+const retry = /重试|Retry/; // the design system's own word, English outside the app's language provider
 
 describe('the figures (7, 8)', () => {
   const item = { key: 'k', title_zh: '项' };
@@ -136,6 +139,23 @@ describe('the onboarding (9 to 11)', () => {
   });
 });
 
+describe('a change held for an onboarding (V2.195’s review, L3, L5)', () => {
+  const held = { change_id: 'onb-OB-1-sea', status: 'PROPOSED', held_for_onboarding: 'OB-1' };
+  const may = { configure: true, approve: false };
+  it('is withdrawn in the settings only once its onboarding waits no longer', () => {
+    expect([changeSteps(held, may), changeSteps(held, may, true), changeSteps(held, { configure: false, approve: false }, true), changeSteps({ ...held, status: 'CANCELLED' }, may, true)])
+      .toEqual([{ approve: false, cancel: false }, { approve: false, cancel: true }, { approve: false, cancel: false }, { approve: false, cancel: false }]);
+  });
+  it('is found by what it is held for when the onboarding does not name it', () => {
+    expect(changeOfModule([held], 'OB-1', { module: 'SEA', state: 'NOT_STARTED' })).toBe(held);
+    expect(changeOfModule([held], 'OB-1', { module: 'SEA', change_id: 'other' })).toBeUndefined();
+    expect(changeOfModule([held], 'OB-2', { module: 'SEA' })).toBeUndefined();
+  });
+  it('a reason is as long as the ledger takes', () => {
+    expect(readFileSync('../internal/foundation/settings/ledger.go', 'utf8')).toMatch(new RegExp(`MaxReason\\s*=\\s*${MAX_REASON}\\b`));
+  });
+});
+
 describe('the carriers’ messages (13)', () => {
   it('every reason the converter writes has its Chinese (read from the Go source)', () => {
     const files = readdirSync('../internal/bootstrap').filter((f) => /^inbound.*\.go$/.test(f) && !f.endsWith('_test.go'));
@@ -147,11 +167,30 @@ describe('the carriers’ messages (13)', () => {
     const sample = (w: string) => w.replace(/\\"/g, '"').replace(/%q/g, '"X"').replace(/%d/g, '2').replace(/%[sv]/g, 'X-1');
     // a sentence built of parts is told by its beginning or its end
     const whole: Record<string, string> = { '%s refused it: %v': 'SEA refused it: why', "the carrier's ": "the carrier's PENDING_UPDATE changes nothing in BOOK: recorded only", 'the carrier asks for an update of the booking request: ': "the carrier asks for an update of the booking request: HS code; send it through the carrier's channel" };
-    const samples = [...written].map((w) => whole[w] ?? sample(w));
+    // and what a message holds until its events are converted, written by the SQL itself
+    const waiting = /'TO_DO','([^']+)',now\(\)\)/.exec(readFileSync('../internal/bootstrap/inbound.go', 'utf8'))?.[1];
+    expect(waiting).toBe('not converted yet');
+    const samples = [waiting!, ...[...written].map((w) => whole[w] ?? sample(w))];
     expect(samples.length).toBeGreaterThan(38);
     expect(samples.filter((w) => reasonText(w) === null)).toEqual([]);
     expect(reasonText('no carrier booking number; the carrier confirms booking number X, equipment 1x22G1, legs ; record the confirmation by hand (POST /v1/bookings/BK-1/confirmation)')).toContain('在订舱 BK-1 上手工登记确认');
     expect(reasonText('something new')).toBeNull();
+    // what a person is told to do is what the converter found, not only some sentence (V2.195's review, M1, L2)
+    const confirms = 'the carrier confirms booking number LINU-3, equipment 2x22G1, legs CNSHA-DEHAM EVER GLORY 0123W ETD 2027-01-06T10:00:00Z';
+    const differs = `booking BK-3 holds capacity version 1, and the carrier's confirmation differs (leg 1 departs): ${confirms}; record it by hand as `;
+    const answer = reasonText(`${differs}the requested change's confirmation (POST /v1/bookings/BK-3/change-confirmed), or the carrier's change`);
+    expect([answer?.includes('要求过变更'), answer?.includes('登记变更确认'), answer?.includes('不是的话登记承运人的变更')]).toEqual([true, true, true]);
+    const own = reasonText(`${differs}the carrier's change (POST /v1/bookings/BK-3/carrier-change)`);
+    expect([own?.includes('登记承运人的变更'), own?.includes('变更确认')]).toEqual([true, false]);
+    expect(reasonText(`BOOK refused it on booking BK-2: book: BOOK_X_Y: line 1; ${confirms}; record the confirmation by hand (POST /v1/bookings/BK-2/confirmation)`)).toBe('承运人的确认没有记入订舱 BK-2：book: BOOK_X_Y: line 1。对照原文，在这个订舱上手工登记确认');
+    expect(reasonText('BOOK refused it on booking BK-2: book: BOOK_X_Y: line 1')).toBe('订舱 BK-2 没有记入：book: BOOK_X_Y: line 1');
+    expect(reasonText("booking BK-1 is CANCELLED already: the carrier's RECEIVED is recorded only")).toContain('现在是“已取消”');
+    const closed = (n: number) => reasonText(`consolidation C-1 has ${n} closed air executions in PHY: the carrier's status is recorded by hand on the right one`);
+    expect([closed(0)?.includes('关闭以后再重放'), closed(0)?.includes('分不清'), closed(2)?.includes('分不清')]).toEqual([true, false, true]);
+    expect(reasonText('not a DCSA_TNT message: more than 200 events')).toContain('超过 200 个');
+    // the bookings' states, as the enumerations name them
+    const states = /\{Field: "book\.status", Values: \[\]EnumValue\{(.*?)\}\}\},/s.exec(readFileSync('../internal/bootstrap/enumerations.go', 'utf8'))![1]!;
+    expect(Object.fromEntries([...`${states}}`.matchAll(/\{"([A-Z_]+)", "([^"]+)", "[^"]+"\}/g)].map((m) => [m[1], m[2]]))).toEqual(bookingStates);
     expect(inboundReasons.length).toBeGreaterThan(40);
   });
   it('a context’s refusal is told in its own Chinese', () => {
@@ -169,7 +208,7 @@ describe('the carriers’ messages (13)', () => {
     expect(reached.filter((r) => !targetOf(`${r}X`))).toEqual([]);
   });
   it('lists what waits for a person unless something else is asked for', () => {
-    expect([messagesParams({}), messagesParams({ status: 'ALL' }), messagesParams({ status: 'DONE', connection: 'IC-1' })]).toEqual(['status=TO_DO&limit=200', 'limit=200', 'status=DONE&connection_id=IC-1&limit=200']);
+    expect([messagesParams({}), messagesParams({ status: 'ALL' }), messagesParams({ status: 'DONE', connection: 'IC-1' })]).toEqual([{ status: 'TO_DO' }, {}, { status: 'DONE', connection_id: 'IC-1' }]);
   });
   it('a message number holds any printable characters, and never another path', () => {
     const replay = '/v1/inbound-messages/{connection_id}/{message_id}/replay';
@@ -189,6 +228,7 @@ describe('the pages', () => {
   let sent: { url: string; body: Record<string, unknown>; ifMatch: string | null }[];
   let asked: string[];
   let reply: { status: number; body: unknown };
+  let failing: string[];
   const named = ['org:ManageInboundConnections', 'org:ProposeOnboarding', 'org:ConfirmOnboarding', ...['fin', 'sea', 'phy', 'evt'].flatMap((m) => [`${m}:ConfigureSettings`, `${m}:ApproveSettings`]), 'sea:ReviewSettingsExceptions'];
   beforeEach(() => {
     permissions = [];
@@ -201,6 +241,8 @@ describe('the pages', () => {
     };
     sent = [];
     asked = [];
+    failing = [];
+    leaving = undefined;
     reply = { status: 200, body: {} };
     params = {};
     search = {};
@@ -215,6 +257,7 @@ describe('the pages', () => {
       }
       asked.push(`${path}?${query}`);
       if (path.endsWith('/v1/me')) return answer(200, { actor_id: 'me', permissions, named_actions: named });
+      if (failing.some((f) => path.endsWith(f))) return answer(503, { status: 503, code: 'UNAVAILABLE' });
       const found = Object.entries(answers).find(([k]) => path.endsWith(k));
       return answer(200, found?.[1] ?? { items: [] });
     });
@@ -313,6 +356,79 @@ describe('the pages', () => {
     expect(navigate).toHaveBeenCalledWith({ to: '/onboardings/$id', params: { id: sent[0]!.body.onboarding_id } });
   });
 
+  it('a half done proposal kept to send again does not come back once its onboarding is withdrawn (L4)', async () => {
+    permissions = consultant;
+    show(<OnboardingsPage />);
+    let dialog = await open(o.propose.button);
+    type(dialog, o.propose.staff, '2');
+    type(dialog, o.propose.risk, '客户接受');
+    reply = { status: 409, body: { status: 409, code: 'ONBOARDING_INCOMPLETE' } };
+    press(dialog, zhCN.command.submit);
+    await dialog.findByText(zhCN.errors.ONBOARDING_INCOMPLETE);
+    press(dialog, zhCN.command.cancel);
+    // not in the list yet: the very command is offered again
+    dialog = await open(o.propose.button);
+    dialog.getByRole('button', { name: zhCN.command.resend });
+    press(dialog, zhCN.command.cancel);
+    answers['/v1/onboardings'] = { items: [{ ...onboarding('WITHDRAWN'), onboarding_id: sent[0]!.body.onboarding_id }] };
+    await client.refetchQueries({ queryKey: ['onboardings'] });
+    dialog = await open(o.propose.button);
+    expect(dialog.queryByRole('button', { name: zhCN.command.resend })).toBeNull();
+    dialog.getByRole('button', { name: zhCN.command.submit });
+  });
+
+  it('nothing is proposed or confirmed until the rules’ names are there, and a failure says so (L6)', async () => {
+    permissions = consultant;
+    failing = ['/v1/sea-settings-catalogue'];
+    show(<OnboardingsPage />);
+    const again = await screen.findByRole('button', { name: retry });
+    expect(screen.queryByRole('button', { name: o.propose.button })).toBeNull();
+    failing = [];
+    fireEvent.click(again);
+    await screen.findByRole('button', { name: o.propose.button });
+    cleanup();
+    client.clear();
+    permissions = owner;
+    params = { id: 'OB-1' };
+    answers['/v1/onboardings/OB-1'] = onboarding('PROPOSED');
+    failing = ['/v1/fin/settings-catalogue'];
+    show(<OnboardingPage />);
+    await screen.findByRole('button', { name: retry });
+    expect(screen.queryByRole('button', { name: o.confirm.button })).toBeNull();
+  });
+
+  it('a change left by a withdrawn onboarding is withdrawn in the settings (L5)', async () => {
+    permissions = ['sea:Read', 'sea:ConfigureSettings', 'org:ReadOnboarding'];
+    const change = { change_id: 'onb-OB-1-sea', status: 'PROPOSED', held_for_onboarding: 'OB-1', proposed_by: 'mia', proposed_at: '2026-12-25T00:00:00Z', entries: [] };
+    Object.assign(answers, { '/v1/sea-settings-changes': { items: [change] }, '/v1/onboardings': { items: [onboarding('PROPOSED')] } });
+    show(<SeaSettingsPage />);
+    await screen.findByText(s.rules.held('OB-1'));
+    expect(screen.queryByRole('button', { name: s.rules.cancelOf('onb-OB-1-sea') })).toBeNull();
+    answers['/v1/onboardings'] = { items: [onboarding('WITHDRAWN', 'APPROVED', 'PROPOSED')] };
+    await client.refetchQueries({ queryKey: ['onboardings'] });
+    await screen.findByText(s.rules.heldOver('OB-1'));
+    const dialog = await open(s.rules.cancelOf('onb-OB-1-sea'));
+    type(dialog, zhCN.reason.label, '开通已经撤回');
+    press(dialog, s.rules.cancel);
+    await waitFor(() => expect(sent).toMatchObject([{ url: expect.stringContaining('/v1/sea-settings-changes/onb-OB-1-sea/cancel') as string, body: { reason: '开通已经撤回' } }]));
+  });
+
+  it('a change’s effect names each container held now and who could release it, before and after (L9)', async () => {
+    permissions = ['sea:Read'];
+    Object.assign(answers, {
+      '/v1/sea-settings-catalogue': { items: [{ key: 'sea.S1', title_zh: '矛盾时', scope_kinds: ['TENANT'], values: [{ id: 'WITH_REASON', title_zh: '写明原因' }, { id: 'SUPERVISOR_ONLY', title_zh: '只有主管' }] }] },
+      '/v1/sea-settings-changes': { items: [{ change_id: 'SS-1', status: 'PROPOSED', proposed_by: 'mia', proposed_at: '2026-12-25T00:00:00Z', entries: [{ scope_kind: 'TENANT', key: 'sea.S1', value: 'WITH_REASON' }] }] },
+      '/v1/sea-settings-changes/SS-1/impact': { change_id: 'SS-1', takes_effect: '2026-12-26T00:00:00Z', entities: [{ legal_entity_id: 'LE', from: 'SUPERVISOR_ONLY', to: 'WITH_REASON', conflicts: [{ movement_id: 'OM-1', visit_id: 'CV-1', container_number: 'CSQU3054383', fact_no: 2, release_before: 'SUPERVISOR', release_after: 'ANY_OPERATOR' }] }] },
+    });
+    show(<SeaSettingsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: s.rules.impactFor(s.rules.impact, 'SS-1') }));
+    const table = within(await screen.findByRole('table', { name: s.sea.impact.conflicts('LE') }));
+    const cells = table.getAllByRole('cell').map((x) => x.textContent);
+    expect(cells).toEqual(['OM-1', 'CSQU3054383', s.sea.impact.fact(2), s.sea.impact.who.SUPERVISOR, s.sea.impact.who.ANY_OPERATOR]);
+    expect(table.getByRole('link', { name: 'CSQU3054383' }).getAttribute('href')).toBe('/container-visits/CV-1');
+    expect(screen.getByText('只有主管 → 写明原因')).toBeTruthy();
+  });
+
   it('a plan that changed after the dialog opened is not confirmed', async () => {
     permissions = owner;
     params = { id: 'OB-1' };
@@ -360,7 +476,19 @@ describe('the pages', () => {
     const cached = JSON.stringify(client.getQueryCache().getAll().map((q) => q.state.data)) + JSON.stringify(client.getMutationCache().getAll().map((x) => x.state));
     expect(cached).not.toContain('c2VjcmV0LWtleQ');
     expect(JSON.stringify([...kept.mock.calls, ...logged.flatMap((l) => l.mock.calls)]) + window.location.href + JSON.stringify(asked)).not.toContain('c2VjcmV0LWtleQ');
+    // the browser's Back is held back too, and says why; the sign-in's own way out is not (V2.195's review, M2)
+    const away = (pathname: string) => leaving!.shouldBlockFn({ current: { pathname: '/inbound-connections' }, next: { pathname } });
+    expect(key.queryByText(zhCN.inbound.key.held)).toBeNull();
+    expect([away('/login'), away('/inbound-connections'), away('/parties/P-CZ'), leaving!.enableBeforeUnload()]).toEqual([false, false, true, true]);
+    await key.findByText(zhCN.inbound.key.held);
+    // and a list that cannot be read again does not hide it
+    failing = ['/v1/inbound-connections'];
+    await client.refetchQueries({ queryKey: ['inbound-connections'] });
+    expect(screen.getByText('c2VjcmV0LWtleQ==')).toBeTruthy();
+    failing = [];
     fireEvent.click(key.getByLabelText(zhCN.inbound.key.saved));
+    expect([away('/parties/P-CZ'), leaving!.enableBeforeUnload()]).toEqual([false, false]);
+    expect(key.queryByText(zhCN.inbound.key.held)).toBeNull();
     press(key, zhCN.inbound.key.close);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.body.innerHTML).not.toContain('c2VjcmV0LWtleQ');
@@ -404,6 +532,14 @@ describe('the pages', () => {
     reply = { status: 200, body: { events: [{ event_no: 1, outcome: 'TO_DO' }, { event_no: 2, outcome: 'APPLIED' }] } };
     press(dialog, t.replay);
     await screen.findByText(t.replayed(2, 1));
+    // one that no longer waits is not replayed: finished, or closed by somebody (L7)
+    for (const [status, says] of [['DONE', t.already], ['DISMISSED', t.alreadyClosed]] as const) {
+      dialog = await open(t.replay);
+      reply = { status: 200, body: { duplicate: true, status, events: [{ event_no: 1, outcome: 'TO_DO' }] } };
+      press(dialog, t.replay);
+      await screen.findByText(says);
+    }
+    sent.splice(1);
     expect(sent).toMatchObject([{ url: expect.stringContaining('/v1/inbound-messages/IC-1/M%2F1/replay') as string }]);
     dialog = await open(t.dismiss);
     type(dialog, zhCN.reason.label, '字'.repeat(501));
@@ -415,6 +551,20 @@ describe('the pages', () => {
     press(dialog, t.dismiss);
     expect(sent).toHaveLength(1);
     expect(asked.some((x) => x.includes('/v1/inbound-connections'))).toBe(false); // the names are ORG's to read
+  });
+
+  it('the messages come by pages (L8)', async () => {
+    permissions = ['evt:Read'];
+    const of = (id: string) => ({ connection_id: 'IC-1', message_id: id, status: 'TO_DO', attempts: 1, events: [] });
+    answers['/v1/inbound-messages'] = { items: [of('M/2')], next: 'IC-1/M/2' };
+    show(<MessagesPage />);
+    await screen.findByText('M/2');
+    answers['/v1/inbound-messages'] = { items: [of('M-1')] };
+    fireEvent.click(screen.getByRole('button', { name: zhCN.table.loadMore }));
+    await screen.findByText('M-1');
+    expect(screen.getByText('M/2')).toBeTruthy();
+    expect(asked.filter((x) => x.includes('/v1/inbound-messages')).at(-1)).toContain('limit=50&status=TO_DO&after=IC-1%2FM%2F2');
+    expect(screen.queryByRole('button', { name: zhCN.table.loadMore })).toBeNull();
   });
 
   it('without the right nothing is asked', async () => {

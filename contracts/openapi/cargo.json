@@ -2001,6 +2001,21 @@
         },
         "type": "object"
       },
+      "bootstrap.InboundMessages": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.InboundMessage"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "bootstrap.InboundReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -43687,6 +43702,13 @@
           },
           {
             "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "schema": {
               "format": "int64",
@@ -43699,16 +43721,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/bootstrap.InboundMessage"
-                      },
-                      "type": "array"
-                    }
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/bootstrap.InboundMessages"
                 }
               }
             },
@@ -43725,7 +43738,7 @@
             "description": "a problem"
           }
         },
-        "summary": "The carriers' messages received, newest first, each event's outcome: evt:Read",
+        "summary": "The carriers' messages received, newest first, each event's outcome, by pages: evt:Read",
         "tags": [
           "platform"
         ],
@@ -48144,7 +48157,7 @@
     },
     "/v1/onboarding-profiles": {
       "get": {
-        "operationId": "org.ListOnboardingProfiles",
+        "operationId": "platform.ListOnboardingProfiles",
         "responses": {
           "200": {
             "content": {
@@ -48169,7 +48182,7 @@
         },
         "summary": "The profiles an onboarding is proposed with, STANDARD, STRICT and LEAN, and the value of every item in each (V2.195): org:ReadOnboarding",
         "tags": [
-          "org"
+          "platform"
         ],
         "x-calls": "ListOnboardingProfiles",
         "x-permission": "org:ReadOnboarding"

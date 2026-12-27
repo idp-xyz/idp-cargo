@@ -8,13 +8,13 @@ import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
-import { CommandDialog } from '../../components/CommandDialog';
+import { CommandDialog, dropKept } from '../../components/CommandDialog';
 import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { Already, DetailPage, Facts, Notice, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, isSet } from '../../components/Values';
 import { ListLayout, MinorMoney, newId } from '../../components/Lists';
-import { catalogueQuery, changesQuery, itemTitle, scopeName, valueTitle, type Item, type SettingsSet } from './rules';
+import { catalogueQuery, changesQuery, itemTitle, onboardingsQuery, scopeName, valueTitle, type Change, type Item, type SettingsSet } from './rules';
 import { finRules } from '../finance/rule-settings';
 import { seaRules } from './sea';
 
@@ -36,7 +36,6 @@ const moduleName = (id?: string) => o.modules[id ?? ''] ?? id ?? '';
  * "waiting for the confirmation" but never in force. */
 export const moduleStateOf = (x: Onboarding, m: Module, name: (field: string, code?: string) => string) => (x.state === 'WITHDRAWN' && m.state !== 'APPROVED' ? o.neverInForce : name('org.onboarding.module', m.state));
 
-const onboardingsQuery = { queryKey: ['onboardings'], queryFn: async ({ signal }: { signal: AbortSignal }) => (await getJSON<{ items?: Onboarding[] }>('/v1/onboardings', signal)).data.items ?? [] };
 const profilesQuery = { queryKey: ['onboarding-profiles'], queryFn: async ({ signal }: { signal: AbortSignal }) => (await getJSON<{ items?: Profile[] }>('/v1/onboarding-profiles', signal)).data.items ?? [] };
 
 function refresh(qc: QueryClient) {
@@ -57,12 +56,20 @@ export function useMay(): { propose: boolean; confirm: boolean; end: boolean; re
   };
 }
 
-/** The catalogues' items by module: who reads neither module's settings sees the codes. */
-function useItems(): (module?: string) => readonly Item[] {
+interface Names { items: (module?: string) => readonly Item[]; ready: boolean; wait: ReactNode }
+
+/** The catalogues' items by module: who reads neither module's settings sees the codes. Until the names a person may read
+ * are there nothing is proposed or confirmed, and wait says that they load or why they failed (V2.195's review, L6). */
+function useNames(): Names {
   const { reads } = useMay();
   const fin = useQuery({ ...catalogueQuery(finRules), enabled: reads('FIN') });
   const sea = useQuery({ ...catalogueQuery(seaRules), enabled: reads('SEA') });
-  return (module) => (module === 'FIN' ? fin.data : sea.data) ?? [];
+  const failed = [fin, sea].find((q) => q.data === undefined && q.isError);
+  const loading = fin.isLoading || sea.isLoading;
+  return {
+    items: (module) => (module === 'FIN' ? fin.data : sea.data) ?? [], ready: !failed && !loading,
+    wait: failed ? <ProblemView error={failed.error} onRetry={() => void failed.refetch()} /> : loading ? <LoadingState title={zhCN.states.loading} /> : null,
+  };
 }
 
 // --- the profiles ---
@@ -81,8 +88,8 @@ export function compareProfiles(profiles: readonly Profile[]): ProfileRow[] {
 
 const profileName = (profiles: readonly Profile[], id?: string) => profiles.find((p) => p.id === id)?.title_zh ?? id ?? '';
 
-function Profiles({ profiles }: { profiles: readonly Profile[] }) {
-  const items = useItems();
+function Profiles({ profiles, names }: { profiles: readonly Profile[]; names: Names }) {
+  const items = names.items;
   const columns: Column<ProfileRow>[] = [
     { id: 'item', header: o.profiles.item, accessorFn: (r) => itemTitle(items(r.module), r.key), cell: (c) => <span className="flex flex-col"><span>{itemTitle(items(c.row.original.module), c.row.original.key)}</span><span className="text-[13px] text-idpxyz-textMuted">{moduleName(c.row.original.module)}</span></span> },
     ...profiles.map((p): Column<ProfileRow> => {
@@ -94,7 +101,7 @@ function Profiles({ profiles }: { profiles: readonly Profile[] }) {
   return (
     <Section title={o.profiles.title}>
       <ul className="flex flex-col gap-1">{profiles.map((p) => <li key={p.id}><span className="font-medium">{p.title_zh}</span>{zhCN.colon}{p.for_zh}</li>)}</ul>
-      <DataTable caption={o.profiles.title} columns={columns} rows={compareProfiles(profiles)} rowKey={(r) => `${r.module}/${r.key}`} widthsKey="onboarding-profiles" />
+      {names.ready ? <DataTable caption={o.profiles.title} columns={columns} rows={compareProfiles(profiles)} rowKey={(r) => `${r.module}/${r.key}`} widthsKey="onboarding-profiles" /> : names.wait}
       <p className="text-[13px] text-idpxyz-textMuted">{o.profiles.note}</p>
     </Section>
   );
@@ -115,6 +122,7 @@ function OnboardingList() {
   const may = useMay();
   const list = useQuery(onboardingsQuery);
   const profiles = useQuery(profilesQuery);
+  const names = useNames();
   const [proposing, setProposing] = useState(false);
   const rows = list.data ?? [];
   const waiting = rows.find((x) => x.state === 'PROPOSED');
@@ -127,16 +135,20 @@ function OnboardingList() {
     { id: 'proposed', header: o.cols.proposed, accessorFn: (x) => x.proposed_at ?? '', cell: (c) => <Who by={c.row.original.proposed_by} at={c.row.original.proposed_at} /> },
     { id: 'confirmed', header: o.cols.confirmed, accessorFn: (x) => (isSet(x.confirmed_at) ? x.confirmed_at : ''), cell: (c) => <Who by={c.row.original.confirmed_by} at={c.row.original.confirmed_at} /> },
   ];
+  // one kept to send again that has reached the list is withdrawn, or was confirmed: this is for another
+  const propose = () => { dropKept('/v1/onboardings', (body) => rows.some((x) => x.onboarding_id === body.onboarding_id)); setProposing(true); };
   return (
-    <ListLayout title={o.title} state={list} filters={null}
-      actions={may.propose && list.data && !waiting && profiles.data && <Button variant="outline" className="h-9 text-[14px]" onClick={() => setProposing(true)}>{o.propose.button}</Button>}>
-      <p className="mb-2 text-[13px] text-idpxyz-textMuted">{o.note}</p>
-      {may.propose && waiting && <p role="status" className="mb-4">{o.waiting(waiting.onboarding_id ?? '')}<Link to="/onboardings/$id" params={{ id: waiting.onboarding_id ?? '' }} className={link}>{o.open(waiting.onboarding_id ?? '')}</Link></p>}
-      {rows.length === 0 ? <p className="mb-6">{o.none}</p> : <div className="mb-6"><DataTable caption={o.title} columns={columns} rows={[...rows].sort((a, b) => (b.proposed_at ?? '').localeCompare(a.proposed_at ?? ''))} rowKey={(x) => x.onboarding_id ?? ''} widthsKey="onboardings" /></div>}
-      {profiles.data ? <Profiles profiles={profiles.data} /> : profiles.isError ? <ProblemView error={profiles.error} onRetry={() => void profiles.refetch()} /> : <LoadingState title={zhCN.states.loading} />}
-      {proposing && profiles.data && <ProposeDialog profiles={profiles.data} onClose={() => setProposing(false)} onRefused={() => refresh(qc)}
+    <>
+      <ListLayout title={o.title} state={list} filters={null}
+        actions={may.propose && list.data && !waiting && profiles.data && names.ready && <Button variant="outline" className="h-9 text-[14px]" onClick={propose}>{o.propose.button}</Button>}>
+        <p className="mb-2 text-[13px] text-idpxyz-textMuted">{o.note}</p>
+        {may.propose && waiting && <p role="status" className="mb-4">{o.waiting(waiting.onboarding_id ?? '')}<Link to="/onboardings/$id" params={{ id: waiting.onboarding_id ?? '' }} className={link}>{o.open(waiting.onboarding_id ?? '')}</Link></p>}
+        {rows.length === 0 ? <p className="mb-6">{o.none}</p> : <div className="mb-6"><DataTable caption={o.title} columns={columns} rows={[...rows].sort((a, b) => (b.proposed_at ?? '').localeCompare(a.proposed_at ?? ''))} rowKey={(x) => x.onboarding_id ?? ''} widthsKey="onboardings" /></div>}
+        {profiles.data ? <Profiles profiles={profiles.data} names={names} /> : profiles.isError ? <ProblemView error={profiles.error} onRetry={() => void profiles.refetch()} /> : <LoadingState title={zhCN.states.loading} />}
+      </ListLayout>
+      {proposing && profiles.data && <ProposeDialog profiles={profiles.data} items={names.items} onClose={() => setProposing(false)} onRefused={() => refresh(qc)}
         onDone={(id) => { refresh(qc); setProposing(false); void navigate({ to: '/onboardings/$id', params: { id } }); }} />}
-    </ListLayout>
+    </>
   );
 }
 
@@ -169,8 +181,7 @@ export function proposalBody(id: string, x: ProposalForm, profiles: readonly Pro
 /** STRICT asks for three people in finance (the submitter, the previewer and the confirmer of an apportionment). */
 export const strictWithFew = (profile?: string, staff?: number | string) => profile === 'STRICT' && String(staff ?? '').trim() !== '' && Number(staff) >= 1 && Number(staff) < 3;
 
-function ProposeDialog({ profiles, onClose, onDone, onRefused }: { profiles: readonly Profile[]; onClose: () => void; onDone: (id: string) => void; onRefused: () => void }) {
-  const items = useItems();
+function ProposeDialog({ profiles, items, onClose, onDone, onRefused }: { profiles: readonly Profile[]; items: Names['items']; onClose: () => void; onDone: (id: string) => void; onRefused: () => void }) {
   const [id] = useState(() => newId('OB'));
   const [x, setX] = useState<ProposalForm>({ profile: 'STANDARD', values: {}, staff: '', single: false, risk: '' });
   const set = (patch: Partial<ProposalForm>) => setX((was) => ({ ...was, ...patch }));
@@ -231,6 +242,10 @@ export function stepsOf(x: Onboarding, actor: string | undefined, may: { propose
   return { ...none, next: x.state === 'COMPLETE' ? o.next.complete : '' };
 }
 
+/** The change a module holds for an onboarding: ORG names it once its own record is written; a module that took the change
+ * while ORG's record failed is found by what the change is held for (V2.195's review, L5). */
+export const changeOfModule = (changes: readonly Change[], onboarding: string, m: Module): Change | undefined => changes.find((c) => (m.change_id ? c.change_id === m.change_id : c.held_for_onboarding === onboarding));
+
 export interface ConfirmForm { copy: string; admin: string }
 
 const planChanged = (seen: Onboarding, now: Onboarding) => now.plan_sha256 !== seen.plan_sha256 || now.risk_statement !== seen.risk_statement || now.single_administrator !== seen.single_administrator;
@@ -269,13 +284,14 @@ function OneOnboarding({ id }: { id: string }) {
   const profiles = useQuery(profilesQuery);
   const fin = useQuery({ ...changesQuery(finRules), enabled: may.reads('FIN') });
   const sea = useQuery({ ...changesQuery(seaRules), enabled: may.reads('SEA') });
+  const names = useNames();
   const [doing, setDoing] = useState<Doing | null>(null);
   const [notice, setNotice] = useState('');
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
   if (!q.data) return <div className="p-4"><ProblemView error={q.error} onRetry={() => void q.refetch()} /></div>;
   const x = q.data;
-  const statusOf = (m: Module) => ((m.module === 'FIN' ? fin.data : sea.data) ?? []).find((c) => c.change_id === m.change_id)?.status;
-  const steps = stepsOf(x, actor, may, (x.modules ?? []).filter((m) => m.change_id && statusOf(m) === 'PROPOSED').map((m) => m.module ?? ''));
+  const changeOf = (m: Module) => changeOfModule((m.module === 'FIN' ? fin.data : sea.data) ?? [], id, m);
+  const steps = stepsOf(x, actor, may, (x.modules ?? []).filter((m) => changeOf(m)?.status === 'PROPOSED').map((m) => m.module ?? ''));
   const start = (what: Doing) => { setNotice(''); setDoing(what); };
   const props = { x, onClose: () => setDoing(null), onRefused: () => refresh(qc), onDone: (text: string) => { refresh(qc); setNotice(text); setDoing(null); } };
   const button = (what: Doing, label: string) => <Button variant="outline" className="text-[14px]" onClick={() => start(what)}>{label}</Button>;
@@ -284,16 +300,16 @@ function OneOnboarding({ id }: { id: string }) {
     <>
       <DetailPage back={{ to: '/onboardings', label: o.title }} title={id} status={<Tag tone={toneOf(x.state)}>{enums.name('org.onboarding.state', x.state)}</Tag>}
         actions={<>
-          {steps.confirm && button('confirm', o.confirm.button)}
+          {steps.confirm && names.ready && button('confirm', o.confirm.button)}
           {steps.complete && button('complete', o.complete.button)}
           {steps.withdraw && button('withdraw', o.withdraw.button)}
           {steps.finish && button('finish', o.finish.button)}
         </>}
         tabs={[
-          { id: 'plan', label: o.tabs.plan, content: () => <>{top}<About x={x} profiles={profiles.data ?? []} /><Plan x={x} profiles={profiles.data ?? []} /></> },
-          { id: 'progress', label: o.tabs.progress, content: () => <>{top}<Progress x={x} statusOf={(m) => enums.name('fin.settings.status', statusOf(m))} /></> },
+          { id: 'plan', label: o.tabs.plan, content: () => <>{top}<About x={x} profiles={profiles.data ?? []} /><Plan x={x} profiles={profiles.data ?? []} names={names} /></> },
+          { id: 'progress', label: o.tabs.progress, content: () => <>{top}<Progress x={x} changeOf={changeOf} /></> },
         ]} />
-      {doing === 'confirm' && <ConfirmDialog {...props} profiles={profiles.data ?? []} />}
+      {doing === 'confirm' && <ConfirmDialog {...props} profiles={profiles.data ?? []} names={names} />}
       {doing === 'complete' && <AgainDialog {...props} what="confirm" title={o.complete.title(id)} note={o.complete.note} submit={o.complete.button} done={o.confirm.done}
         body={{ acknowledged_text: x.acknowledged_text, plan_sha256: x.plan_sha256, ...(x.administrator_id ? { administrator_id: x.administrator_id } : {}) }} />}
       {doing === 'withdraw' && <WithdrawDialog {...props} />}
@@ -332,13 +348,13 @@ export function planRows(x: Onboarding, module: string, profiles: readonly Profi
   return plan.map((e) => ({ ...e, standard: standard.find((i) => i.module === module && i.key === e.key)?.value, own: overrides.some((v) => v.key === e.key && v.scope_kind === e.scope_kind && (v.scope_id ?? '') === (e.scope_id ?? '')) }));
 }
 
-function Plan({ x, profiles }: { x: Onboarding; profiles: readonly Profile[] }) {
-  const items = useItems();
+function Plan({ x, profiles, names }: { x: Onboarding; profiles: readonly Profile[]; names: Names }) {
   const t = o.plan;
+  if (!names.ready) return <>{names.wait}</>;
   return (
     <>
       {Object.keys(sets).map((module) => {
-        const of = items(module);
+        const of = names.items(module);
         const columns: Column<PlanRow>[] = [
           { id: 'item', header: t.item, accessorFn: (r) => itemTitle(of, r.key), cell: (c) => <span className="flex flex-col"><span>{itemTitle(of, c.row.original.key)}</span>{c.row.original.scope_kind !== 'TENANT' && <span className="text-[13px] text-idpxyz-textMuted">{scopeName(c.row.original.scope_kind, c.row.original.scope_id)}</span>}</span> },
           { id: 'value', header: t.value, accessorFn: (r) => valueTitle(of, r.key, r.value), cell: (c) => {
@@ -354,7 +370,7 @@ function Plan({ x, profiles }: { x: Onboarding; profiles: readonly Profile[] }) 
   );
 }
 
-function Progress({ x, statusOf }: { x: Onboarding; statusOf: (m: Module) => string }) {
+function Progress({ x, changeOf }: { x: Onboarding; changeOf: (m: Module) => Change | undefined }) {
   const enums = useEnums();
   const t = o.progress;
   return (
@@ -362,8 +378,8 @@ function Progress({ x, statusOf }: { x: Onboarding; statusOf: (m: Module) => str
       columns={[
         { id: 'module', header: t.module, accessorFn: (m) => moduleName(m.module) },
         { id: 'state', header: t.state, accessorFn: (m) => moduleStateOf(x, m, enums.name) },
-        { id: 'change', header: t.change, accessorFn: (m) => m.change_id ?? '' },
-        { id: 'status', header: t.changeStatus, accessorFn: statusOf },
+        { id: 'change', header: t.change, accessorFn: (m) => m.change_id || (changeOf(m)?.change_id ?? '') },
+        { id: 'status', header: t.changeStatus, accessorFn: (m) => enums.name('fin.settings.status', changeOf(m)?.status) },
         { id: 'version', header: t.version, accessorFn: (m) => m.version || '' },
       ]} />
   );
@@ -373,7 +389,7 @@ interface DialogProps { x: Onboarding; onClose: () => void; onDone: (text: strin
 
 const stepPath = (x: Onboarding, what: 'confirm' | 'withdraw') => `/v1/onboardings/${enc(x.onboarding_id ?? '')}/${what}`;
 
-function ConfirmDialog({ x, profiles, onClose, onDone, onRefused }: DialogProps & { profiles: readonly Profile[] }) {
+function ConfirmDialog({ x, profiles, names, onClose, onDone, onRefused }: DialogProps & { profiles: readonly Profile[]; names: Names }) {
   const [seen] = useState(x); // the plan as it was read when the dialog opened: the one confirmed
   const [form, setForm] = useState<ConfirmForm>({ copy: '', admin: '' });
   const c = o.confirm;
@@ -383,7 +399,7 @@ function ConfirmDialog({ x, profiles, onClose, onDone, onRefused }: DialogProps 
     <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={c.title(seen.onboarding_id ?? '')} description={c.note} path={stepPath(seen, 'confirm')} submitLabel={c.button}
       body={() => already ?? confirmBody(seen, x, form)} onDone={() => onDone(c.done)} onRefused={onRefused}>
       <Already text={already ?? (planChanged(seen, x) ? c.changed : undefined)} />
-      <Plan x={seen} profiles={profiles} />
+      <Plan x={seen} profiles={profiles} names={names} />
       <Facts rows={[[c.risk, <span key="risk" className="whitespace-pre-wrap">{seen.risk_statement}</span>], [o.facts.digest, <span key="digest" className="font-mono text-[13px]">{seen.plan_sha256}</span>]]} />
       <ReasonField label={c.copy} hint={c.copyHint} value={form.copy} onChange={(v) => setForm((f) => ({ ...f, copy: v }))} />
       {seen.single_administrator && <TextField label={c.admin} hint={c.adminHint} value={form.admin} onChange={(v) => setForm((f) => ({ ...f, admin: v }))} required />}

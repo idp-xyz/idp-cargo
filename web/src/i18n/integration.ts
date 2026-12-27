@@ -39,10 +39,10 @@ export const onboardings = {
     confirm: '等客户的负责人确认。确认以前，财务和海运的设置不能提别的变更，也不能批。',
     ownWaits: '这个开通是你提的，要由客户的负责人确认。',
     half: (names: string, by: string) => `只提到一半：${names}的变更还没有提上，现在不能确认。${by} 提出时的窗口还开着的，在那里再发一次就能补上；关掉了的，撤回这个，换个编号另提。`,
-    unfinished: (names: string, by: string) => `已经确认，${names}还没有生效。${by} 再确认一次就能补上；还是不行的，另提一个开通。`,
+    unfinished: (names: string, by: string) => `已经确认，${names}还没有生效。${by} 再确认一次就能补上；还是不行的，先在设置里撤回这个开通还挂着的变更，再另提一个开通。`,
     complete: '财务和海运的设置都已经生效。以后要改，在财务设置和海运设置里提变更。',
     withdrawn: '已经撤回，不能再确认。要开通就另提一个。',
-    halfWithdrawn: (names: string, by: string) => `已经撤回，但${names}的变更还挂着，别的变更提不了。${by} 再撤回一次就能补上。`,
+    halfWithdrawn: (names: string, by: string) => `已经撤回，但${names}的变更还挂着，别的变更提不了。${by} 再撤回一次就能补上；找不到这个人的，在设置里把这个变更撤回也行。`,
   },
   confirm: {
     button: '确认开通', title: (id: string) => `确认开通 ${id}`,
@@ -83,12 +83,12 @@ export const inbound = {
       'X-Cargo-Timestamp：发送时间，Unix 秒',
       'X-Cargo-Signature：sha256= 后面接十六进制的 HMAC-SHA256。密钥先按 Base64 解码；签名的内容是时间、换行、消息编号、换行、正文原文',
     ],
-    saved: '我已经把密钥保存好了', close: '关闭',
+    saved: '我已经把密钥保存好了', close: '关闭', held: '密钥还没有保存，离开这一页就再也看不到了。保存好以后勾选“我已经把密钥保存好了”，关掉这个窗口再走。',
   },
   messages: {
     title: '入站消息',
     none: '没有这样的消息。',
-    status: '状态', connection: '连接', all: '全部', limited: (n: number) => `只列最近 ${n} 条，更早的按状态或连接筛选。`,
+    status: '状态', connection: '连接', all: '全部',
     cols: { received: '收到', connection: '连接', id: '消息编号', status: '状态', attempts: '处理次数', why: '为什么等着' },
     one: (id: string) => `消息 ${id}`,
     noConnection: '链接里没有写是哪个连接的消息。',
@@ -99,7 +99,7 @@ export const inbound = {
     replay: '重放', replayOf: (id: string) => `重放消息 ${id}`, replayNote: '把原因处理好以后再重放：只重新处理还在等的事件，已经记入的不会再记一遍。',
     dismiss: '关闭', dismissOf: (id: string) => `关闭消息 ${id}`, dismissNote: '关闭以后不再处理，也不能重放。里面还在等的事件要记的，先到对应的单据上手工记。',
     replayed: (done: number, waits: number) => (waits === 0 ? `重放过了，${done} 个事件都处理好了。` : `重放过了，还有 ${waits} 个事件在等，原因见下面。`),
-    already: '这条消息已经处理完了，没有再重放。', dismissed: '消息已关闭。',
+    already: '这条消息已经处理完了，没有再重放。', alreadyClosed: '这条消息已经被别人关闭，没有重放。', dismissed: '消息已关闭。',
     moved: (status: string) => `这条消息现在是“${status}”，不能再做这一步。`,
     unreachable: '这条消息的编号里有不能用在地址里的写法，这里处理不了，请管理员直接调接口处理。',
     tooLong: (max: number) => `原因最多 ${max} 字`,
@@ -107,13 +107,21 @@ export const inbound = {
   },
 };
 
+/** A booking's states as the bookings' pages name them (enumerations.go, book.status), for the reasons that name one. */
+export const bookingStates: Readonly<Record<string, string>> = {
+  DRAFT: '草稿', REQUESTED: '已发送', ACKNOWLEDGED: '承运人已收到', CONFIRMED: '已确认', CHANGE_REQUESTED: '要求变更中', CANCELLATION_REQUESTED: '要求取消中', REJECTED: '被拒绝', DECLINED_BY_CARRIER: '承运人婉拒', CANCELLED: '已取消',
+};
+const bookingState = (code = '') => bookingStates[code] ?? code;
+
 type Said = (text: string) => string;
 type Reason = readonly [pattern: RegExp, text: (m: RegExpExecArray, said: Said) => string];
 
 /** Why an event waits or is recorded only (internal/bootstrap/inbound*.go), in Chinese; said puts a context's refusal in
- * its Chinese. inbound.test.ts reads the Go source and fails on a reason that is not here. */
+ * its Chinese. settings.test.tsx reads the Go source and fails on a reason that is not here. */
 export const inboundReasons: readonly Reason[] = [
+  [/^not converted yet$/, () => '收到了，还没有处理完：重放一次'],
   // what the contexts answered
+  [/^BOOK refused it on booking (\S+): (.*?)(?:; the carrier confirms booking number .*)?; record the confirmation by hand /s, (m, said) => `承运人的确认没有记入订舱 ${m[1]}：${said(m[2]!)}。对照原文，在这个订舱上手工登记确认`],
   [/^BOOK refused it on booking (\S+): (.*)$/s, (m, said) => `订舱 ${m[1]} 没有记入：${said(m[2]!)}`],
   [/^(\w+) refused it: (.*)$/s, (m, said) => `${modules[m[1]!] ?? m[1]}没有记入：${said(m[2]!)}`],
   [/^(\w+) is not composed here$/, (m) => `这个系统没有装${modules[m[1]!] ?? m[1]}模块`],
@@ -122,10 +130,12 @@ export const inboundReasons: readonly Reason[] = [
   [/^AIR has no movement under MAWB (.*)$/, (m) => `空运里没有主运单 ${m[1]}：先登记主运单，再重放`],
   [/^movement (.*) is carrier (.*)'s, not this connection's carrier (.*)$/, (m) => `海运运程 ${m[1]} 的承运人是 ${m[2]}，不是这个连接的承运人 ${m[3]}`],
   [/^MAWB (.*)'s movement is airline (.*)'s, not this connection's carrier (.*)$/, (m) => `主运单 ${m[1]} 的航司是 ${m[2]}，不是这个连接的承运人 ${m[3]}`],
+  [/^consolidation (.*) has 0 closed air executions in PHY/, (m) => `集拼 ${m[1]} 的空运装载执行还没有关闭：仓库关闭以后再重放`],
   [/^consolidation (.*) has (\d+) closed air executions in PHY/, (m) => `集拼 ${m[1]} 有 ${m[2]} 个已关闭的空运装载执行，分不清该记到哪一个：到对的那一个上手工登记，再关闭这条消息`],
   [/^a gate event at (.*), not at the movement's port of loading (.*): recorded only$/, (m) => `进出闸的地点是 ${m[1]}，不是起运港 ${m[2]}：只留底`],
   [/^nothing converts it$/, () => '系统不处理这种事件'],
   // the message itself
+  [/^not a (?:\S+) message: more than (\d+) events$/, (m) => `一条消息里的事件超过 ${m[1]} 个：请承运人分成几条再发`],
   [/^not a (\S+) message: /, () => '内容不是这个连接的格式：请承运人改好再发'],
   [/^the message's body was not kept: it is not JSON$/, () => '发来的不是 JSON，没有留底：请承运人改好再发'],
   [/^not a DCSA event: /, () => '内容不是 DCSA 的事件：请承运人改好再发'],
@@ -160,9 +170,11 @@ export const inboundReasons: readonly Reason[] = [
   [/^the booking status (.*) is not DCSA Booking 2\.0's$/, (m) => `订舱状态 ${m[1]} 不认识`],
   [/^BOOK has no booking of carrier (.*) under booking number (.*), request reference (.*) or forwarder's reference (.*)$/, (m) => `订舱里找不到承运人 ${m[1]} 的这票订舱（订舱号 ${m[2]}，申请号 ${m[3]}，货代编号 ${m[4]}）`],
   [/^booking (\S+) is carrier (.*)'s, not this connection's carrier (.*)$/, (m) => `订舱 ${m[1]} 的承运人是 ${m[2]}，不是这个连接的承运人 ${m[3]}`],
-  [/^booking (\S+) is (\S+) already: the carrier's (.*) is recorded only$/, (m) => `订舱 ${m[1]} 已经是这个状态了，承运人的 ${m[3]} 只留底`],
+  [/^booking (\S+) is (\S+) already: the carrier's (.*) is recorded only$/, (m) => `订舱 ${m[1]} 现在是“${bookingState(m[2])}”，承运人的 ${m[3]} 不改它：只留底`],
   [/^booking (\S+) holds this confirmation already /, (m) => `订舱 ${m[1]} 已经有同样的确认：只留底`],
   [/^booking (\S+) is (\S+), and the carrier confirms it: /, (m) => `订舱 ${m[1]} 已经结束，承运人又来了确认：要用这个舱位就新建订舱，不用就关闭这条消息`],
+  // a change was asked for: this is most likely its answer, not a change of the carrier's own
+  [/^booking (\S+) holds capacity version (\d+), and the carrier's confirmation differs .*; record it by hand as the requested change's confirmation /s, (m) => `订舱 ${m[1]} 要求过变更，承运人这次的确认和第 ${m[2]} 版舱位不一样，多半是对变更的答复：对照原文，是的话在订舱上手工登记变更确认，不是的话登记承运人的变更`],
   [/^booking (\S+) holds capacity version (\d+), and the carrier's confirmation differs /, (m) => `订舱 ${m[1]} 已经有第 ${m[2]} 版舱位，承运人这次的确认和它不一样：对照原文，在订舱上手工登记承运人的变更`],
   [/record the confirmation by hand \(POST \/v1\/bookings\/(.+)\/confirmation\)$/s, (m) => `承运人确认的内容和订舱要求的对不上，系统没有自动记入：对照原文，在订舱 ${m[1]} 上手工登记确认`],
 ];
