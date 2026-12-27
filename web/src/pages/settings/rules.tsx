@@ -139,6 +139,10 @@ export function changeSteps(c: Change, may: { configure: boolean; approve: boole
   return { approve: c.status === 'PROPOSED' && may.approve, cancel: (c.status === 'PROPOSED' || c.status === 'APPROVED') && (may.configure || may.approve) };
 }
 
+/** Why a change held for an onboarding still waits, by the onboarding's state. A confirmed one is completed first: once its
+ * change is withdrawn, the confirmation can no longer be completed (V2.195's recheck, R2). */
+export const heldSays = (id: string, state: string): string => (state === 'PROPOSED' ? r.held(id) : state === 'CONFIRMED' ? r.heldHalf(id) : r.heldOver(id));
+
 /** The legal entities a proposal's notice names, whose own values stay looser than the company's, and how many of their
  * values it leaves out: a long notice is shortened and says how many more there are. */
 export function looserEntities(notice = ''): { names: string[]; more: number } {
@@ -159,7 +163,8 @@ export function Rules({ set, entity = '' }: { set: SettingsSet; entity?: string 
   const changes = useQuery(changesQuery(set));
   const held = (changes.data ?? []).some((c) => c.held_for_onboarding && c.status === 'PROPOSED');
   const onboardings = useQuery({ ...onboardingsQuery, enabled: held && allowed('org:ReadOnboarding') });
-  const over = (c: Change) => (onboardings.data ?? []).some((x) => x.onboarding_id === c.held_for_onboarding && x.state !== 'PROPOSED');
+  const onboardingState = (c: Change) => (onboardings.data ?? []).find((x) => x.onboarding_id === c.held_for_onboarding)?.state ?? 'PROPOSED';
+  const over = (c: Change) => onboardingState(c) !== 'PROPOSED';
   const [dialog, setDialog] = useState<ChangeDialog | null>(null);
   const [shown, setShown] = useState('');
   const [notice, setNotice] = useState('');
@@ -209,7 +214,7 @@ export function Rules({ set, entity = '' }: { set: SettingsSet; entity?: string 
           {step.approve && !waits && button(r.refuse, r.refuseOf(id), () => show({ refuse: x }))}
           {step.cancel && button(r.cancel, r.cancelOf(id), () => show({ cancel: x }))}
           {waits && <span className="text-[13px]">{r.ownWaits}</span>}
-          {x.held_for_onboarding && x.status === 'PROPOSED' && <span className="text-[13px]">{over(x) ? r.heldOver(x.held_for_onboarding) : r.held(x.held_for_onboarding)}</span>}
+          {x.held_for_onboarding && x.status === 'PROPOSED' && <span className="text-[13px]">{heldSays(x.held_for_onboarding, onboardingState(x))}</span>}
         </div>
       );
     } },

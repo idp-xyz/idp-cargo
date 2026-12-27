@@ -404,6 +404,11 @@ describe('the pages', () => {
     show(<SeaSettingsPage />);
     await screen.findByText(s.rules.held('OB-1'));
     expect(screen.queryByRole('button', { name: s.rules.cancelOf('onb-OB-1-sea') })).toBeNull();
+    // confirmed by half: completed there first, and withdrawn here only when that fails (the recheck's R2)
+    answers['/v1/onboardings'] = { items: [onboarding('CONFIRMED', 'APPROVED', 'PROPOSED')] };
+    await client.refetchQueries({ queryKey: ['onboardings'] });
+    await screen.findByText(s.rules.heldHalf('OB-1'));
+    expect(screen.queryByText(s.rules.heldOver('OB-1'))).toBeNull();
     answers['/v1/onboardings'] = { items: [onboarding('WITHDRAWN', 'APPROVED', 'PROPOSED')] };
     await client.refetchQueries({ queryKey: ['onboardings'] });
     await screen.findByText(s.rules.heldOver('OB-1'));
