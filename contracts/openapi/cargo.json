@@ -2001,6 +2001,21 @@
         },
         "type": "object"
       },
+      "bootstrap.InboundMessages": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.InboundMessage"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "bootstrap.InboundReceipt": {
         "additionalProperties": false,
         "properties": {
@@ -2093,6 +2108,18 @@
           },
           "receipt": {
             "$ref": "#/components/schemas/org.OnboardingReceipt"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.OnboardingProfiles": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.Profile"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -2221,6 +2248,48 @@
             "type": "string"
           },
           "note": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.Profile": {
+        "additionalProperties": false,
+        "properties": {
+          "for": {
+            "type": "string"
+          },
+          "for_zh": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/bootstrap.ProfileItem"
+            },
+            "type": "array"
+          },
+          "title_en": {
+            "type": "string"
+          },
+          "title_zh": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "bootstrap.ProfileItem": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "value": {
             "type": "string"
           }
         },
@@ -19472,7 +19541,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.194"
+    "version": "2.195"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -25725,7 +25794,7 @@
           "platform"
         ],
         "x-calls": "RefreshConsolidationCases",
-        "x-permission": "platform:evt:RefreshCases"
+        "x-permission": "evt:RefreshCases"
       }
     },
     "/v1/consolidations/{consolidation_id}/houses": {
@@ -43373,7 +43442,7 @@
           "platform"
         ],
         "x-calls": "CreateInboundConnection",
-        "x-permission": "platform:org:ManageInboundConnections (granted by name only)"
+        "x-permission": "org:ManageInboundConnections (granted by name only)"
       }
     },
     "/v1/inbound-connections/{connection_id}/rotate-key": {
@@ -43451,7 +43520,7 @@
           "platform"
         ],
         "x-calls": "RotateInboundConnectionKey",
-        "x-permission": "platform:org:ManageInboundConnections (granted by name only)",
+        "x-permission": "org:ManageInboundConnections (granted by name only)",
         "x-revision-from": "GET /v1/inbound-connections"
       }
     },
@@ -43530,7 +43599,7 @@
           "platform"
         ],
         "x-calls": "StartInboundConnection",
-        "x-permission": "platform:org:ManageInboundConnections (granted by name only)",
+        "x-permission": "org:ManageInboundConnections (granted by name only)",
         "x-revision-from": "GET /v1/inbound-connections"
       }
     },
@@ -43609,7 +43678,7 @@
           "platform"
         ],
         "x-calls": "StopInboundConnection",
-        "x-permission": "platform:org:ManageInboundConnections (granted by name only)",
+        "x-permission": "org:ManageInboundConnections (granted by name only)",
         "x-revision-from": "GET /v1/inbound-connections"
       }
     },
@@ -43633,6 +43702,13 @@
           },
           {
             "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "limit",
             "schema": {
               "format": "int64",
@@ -43645,16 +43721,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "items": {
-                      "items": {
-                        "$ref": "#/components/schemas/bootstrap.InboundMessage"
-                      },
-                      "type": "array"
-                    }
-                  },
-                  "type": "object"
+                  "$ref": "#/components/schemas/bootstrap.InboundMessages"
                 }
               }
             },
@@ -43671,7 +43738,7 @@
             "description": "a problem"
           }
         },
-        "summary": "The carriers' messages received, newest first, each event's outcome: evt:Read",
+        "summary": "The carriers' messages received, newest first, each event's outcome, by pages: evt:Read",
         "tags": [
           "platform"
         ],
@@ -43807,7 +43874,7 @@
           "platform"
         ],
         "x-calls": "DismissInboundMessage",
-        "x-permission": "platform:evt:ResolveInboundMessages"
+        "x-permission": "evt:ResolveInboundMessages"
       }
     },
     "/v1/inbound-messages/{connection_id}/{message_id}/replay": {
@@ -43884,7 +43951,7 @@
           "platform"
         ],
         "x-calls": "ReplayInboundMessage",
-        "x-permission": "platform:evt:ResolveInboundMessages"
+        "x-permission": "evt:ResolveInboundMessages"
       }
     },
     "/v1/issuance-authorities": {
@@ -48088,6 +48155,39 @@
         "x-calls": ""
       }
     },
+    "/v1/onboarding-profiles": {
+      "get": {
+        "operationId": "platform.ListOnboardingProfiles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/bootstrap.OnboardingProfiles"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The profiles an onboarding is proposed with, STANDARD, STRICT and LEAN, and the value of every item in each (V2.195): org:ReadOnboarding",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ListOnboardingProfiles",
+        "x-permission": "org:ReadOnboarding"
+      }
+    },
     "/v1/onboardings": {
       "get": {
         "operationId": "org.ListOnboardings",
@@ -48161,12 +48261,6 @@
                         "$ref": "#/components/schemas/org.OnboardingEntry"
                       },
                       "type": "array"
-                    },
-                    "type": "object"
-                  },
-                  "plan": {
-                    "additionalProperties": {
-                      "$ref": "#/components/schemas/org.ModulePlan"
                     },
                     "type": "object"
                   },
@@ -53994,7 +54088,7 @@
           "platform"
         ],
         "x-calls": "OpenPersonalDataRequest",
-        "x-permission": "platform:org:HandlePersonalDataRequests (granted by name only)"
+        "x-permission": "org:HandlePersonalDataRequests (granted by name only)"
       }
     },
     "/v1/personal-data-requests/{request_id}": {
@@ -54109,7 +54203,7 @@
           "platform"
         ],
         "x-calls": "ClosePersonalDataRequest",
-        "x-permission": "platform:org:HandlePersonalDataRequests (granted by name only)"
+        "x-permission": "org:HandlePersonalDataRequests (granted by name only)"
       }
     },
     "/v1/personal-data-requests/{request_id}/copy": {
@@ -54185,7 +54279,7 @@
           "platform"
         ],
         "x-calls": "CopyPersonalData",
-        "x-permission": "platform:org:HandlePersonalDataRequests (granted by name only)"
+        "x-permission": "org:HandlePersonalDataRequests (granted by name only)"
       }
     },
     "/v1/personal-data-requests/{request_id}/notes": {
@@ -54257,7 +54351,7 @@
           "platform"
         ],
         "x-calls": "NotePersonalDataRequest",
-        "x-permission": "platform:org:HandlePersonalDataRequests (granted by name only)"
+        "x-permission": "org:HandlePersonalDataRequests (granted by name only)"
       }
     },
     "/v1/phy-settings": {
@@ -56256,12 +56350,12 @@
             "description": "a problem"
           }
         },
-        "summary": "The settings in force for a scope",
+        "summary": "The settings in force for a scope: sea:Read, or by name what decides them",
         "tags": [
           "sea"
         ],
         "x-calls": "GetSeaSettings",
-        "x-permission": "sea:Read"
+        "x-permission": "sea:Read or sea:ConfigureSettings (granted by name only) or sea:ApproveSettings (granted by name only)"
       }
     },
     "/v1/sea-settings-catalogue": {
@@ -56289,12 +56383,12 @@
             "description": "a problem"
           }
         },
-        "summary": "The catalogue of SEA's settings",
+        "summary": "The catalogue of SEA's settings: sea:Read, or by name what decides them",
         "tags": [
           "sea"
         ],
         "x-calls": "GetSeaSettingsCatalogue",
-        "x-permission": "sea:Read"
+        "x-permission": "sea:Read or sea:ConfigureSettings (granted by name only) or sea:ApproveSettings (granted by name only)"
       }
     },
     "/v1/sea-settings-changes": {
@@ -56331,12 +56425,12 @@
             "description": "a problem"
           }
         },
-        "summary": "The settings changes",
+        "summary": "The settings changes: sea:Read, or by name what decides them",
         "tags": [
           "sea"
         ],
         "x-calls": "ListSeaSettingsChanges",
-        "x-permission": "sea:Read"
+        "x-permission": "sea:Read or sea:ConfigureSettings (granted by name only) or sea:ApproveSettings (granted by name only)"
       },
       "post": {
         "operationId": "sea.ProposeSeaSettingsChange",
@@ -56605,12 +56699,12 @@
             "description": "a problem"
           }
         },
-        "summary": "What a proposed change would change",
+        "summary": "What a proposed change would change: sea:Read, or by name what decides it",
         "tags": [
           "sea"
         ],
         "x-calls": "GetSeaSettingsChangeImpact",
-        "x-permission": "sea:Read"
+        "x-permission": "sea:Read or sea:ConfigureSettings (granted by name only) or sea:ApproveSettings (granted by name only)"
       }
     },
     "/v1/sea-settings-changes/{change_id}/refuse": {
@@ -58008,7 +58102,7 @@
           "platform"
         ],
         "x-calls": "RefreshShipmentCases",
-        "x-permission": "platform:evt:RefreshCases"
+        "x-permission": "evt:RefreshCases"
       }
     },
     "/v1/shipments/{shipment_id}/execution": {

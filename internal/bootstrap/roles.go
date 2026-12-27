@@ -29,6 +29,9 @@ import (
 //   - consultant: the implementation consultant who proposes an onboarding.
 //   - ops-supervisor (since V2.116): the operator's supervisor: as the operator, and by name the abandonment of a one-step
 //     operation someone else asked for, not done and not being sent, when that person is away (the owner's decision of 2026-12-02).
+//     Since V2.195 also by name: the release of a carrier's contradiction where only a supervisor may (SEA's S1, the
+//     strict profile's value, which no role could release before), and the review of a SEA settings change that its own
+//     proposer approved (no role could before).
 //   - PHY's settings (since V2.120), the tolerances of its weighing checks: the supervisor and the consultant propose a
 //     change ("phy:ConfigureSettings"), the administrator approves it ("phy:ApproveSettings"), both by name only.
 //   - Tracking (since V2.143): the operator and the supervisor record, correct and retract evidence, and (since V2.144)
@@ -57,7 +60,8 @@ var Roles = map[string][]string{
 	"ops-supervisor": {"org:Read", "org:AddPartyAddress", "org:ChangePartyAddress", "org:DeactivatePartyAddress", "org:SetDefaultPartyAddress",
 		"org:AddPartyContact", "org:ChangePartyContact", "org:DeactivatePartyContact", "org:SetDefaultPartyContact", "org:ReadPartyContacts",
 		"rate:*", "sea:*", "com:*", "com:ReadOrderContacts", "ful:*", "phy:*", "book:*", "air:*", "doc:Read", "fin:Read", "evt:*", "cus:*",
-		"ful:AbandonOthersExecutionOperation", "org:ProposeCarrierULDSpec", "org:VerifyCarrierULDSpec", "phy:ConfigureSettings", "evt:ConfigureSettings"},
+		"ful:AbandonOthersExecutionOperation", "org:ProposeCarrierULDSpec", "org:VerifyCarrierULDSpec", "phy:ConfigureSettings", "evt:ConfigureSettings",
+		"sea:SuperviseCarrierConflicts", "sea:ReviewSettingsExceptions"}, // V2.195, by name
 	"warehouse": {"org:Read", "sea:Read", "sea:RecordStuffingDone", "sea:RecordContainerSeal", "com:Read", "ful:Read", "phy:*", "phy:RecordDangerousGoods", "book:Read", "air:Read", "doc:Read", "evt:Read", "cus:Read"},
 	"docs": {"org:Read", "org:ReadPartyContacts", "org:ReserveContactTransfers", "org:ReleaseContactTransfers", "org:RecordContactTransferOutcome", "sea:Read",
 		"com:Read", "com:ReadOrderContacts", "com:LockOrderParties", "com:ReleaseOrderPartyLock", "ful:Read", "phy:Read", "book:Read", "air:Read", "doc:*", "evt:Read",

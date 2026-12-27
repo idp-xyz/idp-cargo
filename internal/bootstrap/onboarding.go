@@ -249,7 +249,7 @@ func checkModules(profile Profile, overrides map[string][]orgapi.OnboardingEntry
 			err = sea.CheckSettingsEntries(s)
 		}
 		if err != nil {
-			return fmt.Errorf("%w: the profile %s with the overrides of %s is not a valid configuration: %v; fix the override or choose another profile",
+			return fmt.Errorf("%w: the profile %s with the overrides of %s is not a valid configuration: %w; fix the override or choose another profile",
 				orgapi.ErrRejected, profile.ID, module, err)
 		}
 	}

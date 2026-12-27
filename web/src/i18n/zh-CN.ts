@@ -5,7 +5,9 @@
 
 import { customs } from './customs';
 import { finSettings } from './fin-settings';
+import { inbound, onboardings } from './integration';
 import { monthEnd } from './month-end';
+import { settings } from './settings';
 import { settlement } from './settlement';
 
 /** EVT's names of what sources disagree on (evt domain, event.label), in Chinese: the milestone, a part, a part on a
@@ -139,6 +141,7 @@ export const zhCN = {
       'phy-settings': '仓库设置',
       'evt-settings': '跟踪设置',
       onboardings: '客户开通',
+      'inbound-connections': '承运人接口',
     },
   },
   /** The screens a to-do's where leads to, before they are built (where.ts). */
@@ -1399,6 +1402,9 @@ export const zhCN = {
   /** V2.194: the month end (month-end.ts) and the finance settings (fin-settings.ts) */
   monthEnd,
   finSettings,
+  settings,
+  onboardings,
+  inbound,
   lists: {
     any: '全部',
     anyEntity: '全部法人',
@@ -1605,6 +1611,11 @@ export const zhCN = {
     ORG_UNKNOWN_ADDRESS: '没有这个地址',
     ORG_UNKNOWN_CONTACT: '没有这个联系人',
     ORG_UNKNOWN_IDENTIFIER: '这个交易方没有这种有效的证件',
+    ONBOARDING_INCOMPLETE: '已经记下，但财务或海运还没做完。原样再发一次就能补上，不会重复做。',
+    ONBOARDING_BLOCKED: '已经记下，但财务或海运的变更补不上了，再发也没有用。换个编号另提一个开通（还没确认的先撤回）。',
+    ONBOARDING_BUILD_DIFFERS: '系统的规则目录和提出时的不一样，不能按这个方案确认。请提出人另提一个开通。',
+    ONBOARDING_HELD_CHANGE_SET: '财务或海运的变更和提出时的不一样，或者没有提上，不能确认。请提出人补上，或撤回再提。',
+    ONBOARDING_INVALID_ACTOR: '用户编号不对：不能是空的，前后不能有空格，最长 128 个字节',
     ORG_INVALID_ONBOARDING: '客户开通的资料不对',
     TRANSFER_THRESHOLD: '今年出境的联系人数量将超过门槛，需要先做评估',
     TRANSFER_ASSESSMENT_REQUIRED: '出境人数达到要做安全评估的规模，系统不支持',
@@ -1954,7 +1965,7 @@ export const zhCN = {
     SETTINGS_UNKNOWN_ITEM: '没有这一项设置：重新打开页面再改',
     SETTINGS_UNKNOWN_VALUE: '这一项没有这个取值：重新打开页面再改',
     SETTINGS_SCOPE: '这一项不能在这个范围里设',
-    SETTINGS_PARAMETER: '这个取值要的金额没写，或写得不对',
+    SETTINGS_PARAMETER: '这个取值要的数没写，或写得不对',
     SETTINGS_RULE: '这几项设置放在一起不成立：“没写归属时按默认归到剩下的货”只能和“只在有金额时才要凭证”一起用',
     SETTINGS_EFFECTIVE_TIME: '生效时间不能早于现在，也不能晚于一年以后',
     SETTINGS_UNKNOWN_CHANGE: '没有这个变更：重新打开列表',

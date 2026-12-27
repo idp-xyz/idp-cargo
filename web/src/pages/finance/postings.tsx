@@ -10,16 +10,16 @@ import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
-import { DetailPage, Facts, Section } from '../../components/DetailPage';
+import { Already, DetailPage, Facts, Notice, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, Unset } from '../../components/Values';
 import { EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, MinorMoney, useCurrencyDigits, useEntityFilter, usePaged } from '../../components/Lists';
 import { refreshFinance } from './jobs';
 import { InvoiceLink, NoRight } from './payables';
-import { Notice, periodsQuery, useSubjectName } from './periods';
+import { periodsQuery, useSubjectName } from './periods';
 import { PoolLink } from './pools';
 import { JobLink, NoteLink, csvAmount, enc, moneyColumn, type FinMoney, type FinReceipt } from './shared';
-import { Already, type Digits } from './settling';
+import type { Digits } from './settling';
 
 // 记账指令 (验收标准_阶段11_界面.md 二十五 5, 6): what FIN wrote for the ERP to post, the ones a person has to see to first;
 // one with its two sides, where it came from and what the ERP said, and a rejected one issued again.

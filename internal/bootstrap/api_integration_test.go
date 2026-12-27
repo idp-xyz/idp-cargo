@@ -593,7 +593,7 @@ func TestHTTPQuotesOnPostgres(t *testing.T) {
 	c.expect("a snapshot before acceptance", c.do("GET", "/v1/quotes/Q-1/snapshot", sales, ""), 422, "")
 	approve := `{"reason_ref":"strategic account 2026-11",` + when(now) + `}`
 	c.expect("its author approving without ApproveOwnQuotePrice", c.do("POST", "/v1/quotes/Q-1/approve-price", salesApprover, approve,
-		"Idempotency-Key", "approve-own", "If-Match", `"1"`), 403, "FORBIDDEN")
+		"Idempotency-Key", "approve-own", "If-Match", `"1"`), 403, "RATE_SELF_APPROVAL")
 	c.expect("an approval without If-Match", c.do("POST", "/v1/quotes/Q-1/approve-price", approver, approve, "Idempotency-Key", "approve-y"), 428,
 		"PRECONDITION_REQUIRED")
 	c.expect("an approval by one who may not", c.do("POST", "/v1/quotes/Q-1/approve-price", sales, approve, "Idempotency-Key", "approve-x",
@@ -638,7 +638,7 @@ func TestHTTPQuotesOnPostgres(t *testing.T) {
 		t.Fatalf("not flagged: %v", q)
 	}
 	c.expect("the self-approval replayed without ApproveOwnQuotePrice", c.do("POST", "/v1/quotes/Q-3/approve-price",
-		mint("sales-3", "rate:Read", "rate:ApproveQuotePrice"), approve, "Idempotency-Key", "approve-3", "If-Match", `"1"`), 403, "FORBIDDEN")
+		mint("sales-3", "rate:Read", "rate:ApproveQuotePrice"), approve, "Idempotency-Key", "approve-3", "If-Match", `"1"`), 403, "RATE_SELF_APPROVAL")
 
 	// supplier costs stay out of what sales may create: rating the BUY side, or a quote taking its costs from a snapshot that
 	// rated it, needs rate:ReadBuyRates (whether such a quote needs approval would give the costs away, one quote at a time)

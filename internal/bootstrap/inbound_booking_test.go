@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	"go.idp.xyz/idp-cargo/internal/kernel"
@@ -162,6 +163,14 @@ func TestTheCarriersBookingReplies(t *testing.T) {
 	if got[0].Outcome != InboundToDo || !strings.Contains(got[0].Reason, "BOOK refused it on booking BK-2: book: invalid capacity") ||
 		!strings.Contains(got[0].Reason, "legs CNSHA-DEHAM EVER GIVEN 0123W") || !strings.Contains(got[0].Reason, "POST /v1/bookings/BK-2/confirmation") {
 		t.Fatalf("BOOK's refusal: %+v", got[0])
+	}
+	// however long the answer is, what it is about and what a person has to do stay whole (V2.195's review, L2)
+	f.refuse = errors.New("book: invalid capacity: " + strings.Repeat("要求", 400))
+	items, _ = parseInbound(FormatDCSABooking, []byte(confirmed("LINU-2", two, vgm, "2026-12-30T18:00:00+08:00")))
+	got = in.convert(context.Background(), "T1", line1, "M-2b", strings.Repeat("d", 64), "STORE-2b", time.Now(), 1, items, nil)
+	if x := got[0].Reason; len(x) > 990 || len(x) < 900 || !utf8.ValidString(x) || !strings.HasPrefix(x, "BOOK refused it on booking BK-2: book: invalid capacity") ||
+		!strings.HasSuffix(x, "; record the confirmation by hand (POST /v1/bookings/BK-2/confirmation)") {
+		t.Fatalf("a long refusal, %d bytes: %s", len(x), x)
 	}
 	f.refuse = nil
 	items, _ = parseInbound(FormatDCSABooking, []byte(strings.Replace(confirmed("LINU-3", two, vgm, "2026-12-30T18:00:00+08:00"), `"value":"BK-2"`, `"value":"BK-3"`, 1)))

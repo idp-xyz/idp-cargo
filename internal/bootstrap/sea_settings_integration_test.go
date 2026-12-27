@@ -5,11 +5,14 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
+	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 )
 
@@ -132,6 +135,12 @@ func TestAConflictIsReleasedUnderSupervisorOnlyByASupervisor(t *testing.T) {
 		t.Fatalf("an operator's release: %v", err)
 	}
 	refusedWith(t, "the operator", err, "SUPERVISOR_ONLY", "only a supervisor", "ask a holder of SuperviseCarrierConflicts")
+	// and the API names the rule by its code, without the text (V2.195's review, L10)
+	w := httptest.NewRecorder()
+	httpapi.Fail(w, httptest.NewRequest(http.MethodPost, "/v1/container-visits/CV-1/carrier-conflict-releases", nil), httpapi.Errors{Unauthorized: seaapi.ErrUnauthorized}, err)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"code":"SEA_NOT_SUPERVISOR"`) || strings.Contains(w.Body.String(), "SuperviseCarrierConflicts") {
+		t.Fatalf("the operator, through the API: %d %s", w.Code, w.Body.String())
+	}
 	// nobody who holds only the supervisor's name releases a conflict either: the release needs its own permission
 	if _, err = d.release("sup-0", []string{"sea:SuperviseCarrierConflicts"}, "acc-0", 33); !errors.Is(err, seaapi.ErrUnauthorized) {
 		t.Fatalf("a release by someone who holds only the supervisor's name: %v", err)

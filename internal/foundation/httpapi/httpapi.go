@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -134,7 +135,8 @@ func Fail(w http.ResponseWriter, r *http.Request, kinds Errors, err error) {
 	case is(kinds.Unauthenticated):
 		WriteProblem(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "")
 	case is(kinds.Unauthorized):
-		WriteProblem(w, r, http.StatusForbidden, "FORBIDDEN", "")
+		// a rule that names who may ("a supervisor releases it") says so by its code; the detail stays the platform's own
+		WriteProblem(w, r, http.StatusForbidden, code("FORBIDDEN"), "")
 	case is(kinds.IdempotencyConflict):
 		WriteProblem(w, r, http.StatusConflict, "IDEMPOTENCY_MISMATCH", "the Idempotency-Key was used for another request")
 	case is(kinds.NotFound):
@@ -154,8 +156,8 @@ func Fail(w http.ResponseWriter, r *http.Request, kinds Errors, err error) {
 	}
 }
 
-// Decode reads the request body into v: application/json, one object whose keys are snake_case and unique in each
-// object, no unknown fields, at most MaxBodyBytes. On a bad body it writes the problem and answers false.
+// Decode reads the request body into v: application/json, one object whose keys are unique in each object and, but for
+// a map's, snake_case, no unknown fields, at most MaxBodyBytes. On a bad body it writes the problem and answers false.
 func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
@@ -168,7 +170,7 @@ func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
 		return false
 	}
 	if err == nil {
-		err = checkKeys(raw)
+		err = checkKeys(raw, reflect.TypeOf(v))
 	}
 	if err == nil {
 		d := json.NewDecoder(bytes.NewReader(raw))
@@ -186,9 +188,10 @@ func Decode(w http.ResponseWriter, r *http.Request, v any) bool {
 
 var snakeCase = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
-// checkKeys reads raw as one JSON object whose keys, at every depth, are snake_case and unique in their object:
-// encoding/json would take "CODE" for "code" and the last of two equal keys.
-func checkKeys(raw []byte) error {
+// checkKeys reads raw, to be decoded into an into, as one JSON object whose keys, at every depth, are unique in their
+// object and snake_case: encoding/json would take "CODE" for "code" and the last of two equal keys. The keys of a Go map
+// are data, not fields (an onboarding's overrides by module, "FIN"), and are only unique.
+func checkKeys(raw []byte, into reflect.Type) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	t, err := d.Token()
@@ -198,7 +201,7 @@ func checkKeys(raw []byte) error {
 	if t != json.Delim('{') {
 		return errors.New("send one JSON object")
 	}
-	if err = objectKeys(d); err != nil {
+	if err = objectKeys(d, plain(into)); err != nil {
 		return err
 	}
 	if _, err = d.Token(); err != io.EOF {
@@ -207,8 +210,26 @@ func checkKeys(raw []byte) error {
 	return nil
 }
 
-// objectKeys reads the rest of an object whose '{' was read.
-func objectKeys(d *json.Decoder) error {
+// plain answers t without its pointers, nil for a type that reads its JSON itself: its keys are not known here.
+func plain(t reflect.Type) reflect.Type {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == nil || reflect.PointerTo(t).Implements(unmarshalerType) {
+		return nil
+	}
+	return t
+}
+
+// objectKeys reads the rest of an object whose '{' was read; into is its plain type, nil when not known.
+func objectKeys(d *json.Decoder, into reflect.Type) error {
+	isMap := into != nil && into.Kind() == reflect.Map
+	types := map[string]reflect.Type{}
+	if into != nil && into.Kind() == reflect.Struct {
+		for _, f := range fieldsOf(into) {
+			types[f.key] = into.FieldByIndex(f.index).Type
+		}
+	}
 	seen := map[string]bool{}
 	for d.More() {
 		t, err := d.Token()
@@ -216,14 +237,18 @@ func objectKeys(d *json.Decoder) error {
 			return err
 		}
 		key, _ := t.(string)
-		if !snakeCase.MatchString(key) {
+		if !isMap && !snakeCase.MatchString(key) {
 			return fmt.Errorf("field %q: fields are snake_case", key)
 		}
 		if seen[key] {
 			return fmt.Errorf("field %q twice", key)
 		}
 		seen[key] = true
-		if err = value(d); err != nil {
+		of := types[key]
+		if isMap {
+			of = into.Elem()
+		}
+		if err = value(d, plain(of)); err != nil {
 			return err
 		}
 	}
@@ -231,17 +256,22 @@ func objectKeys(d *json.Decoder) error {
 	return err
 }
 
-func value(d *json.Decoder) error {
+// value reads one JSON value; into is its plain type, nil when not known.
+func value(d *json.Decoder, into reflect.Type) error {
 	t, err := d.Token()
 	if err != nil {
 		return err
 	}
 	switch t {
 	case json.Delim('{'):
-		return objectKeys(d)
+		return objectKeys(d, into)
 	case json.Delim('['):
+		var of reflect.Type
+		if into != nil && (into.Kind() == reflect.Slice || into.Kind() == reflect.Array) {
+			of = plain(into.Elem())
+		}
 		for d.More() {
-			if err = value(d); err != nil {
+			if err = value(d, of); err != nil {
 				return err
 			}
 		}

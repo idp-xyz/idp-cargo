@@ -50,6 +50,12 @@ export const builtPages: ReadonlyArray<readonly [prefix: string, item: string]> 
   ['/periods', 'periods'],
   ['/posting-instructions', 'postings'],
   ['/fin-settings', 'fin-settings'],
+  ['/sea-settings', 'sea-settings'],
+  ['/phy-settings', 'phy-settings'],
+  ['/evt-settings', 'evt-settings'],
+  ['/onboardings', 'onboardings'],
+  ['/inbound-connections', 'inbound-connections'],
+  ['/inbound-messages', 'inbound-messages'],
   ['/pools', 'pools'],
   ['/profit', 'profit'],
   ['/customs-cases', 'customs-cases'],
@@ -82,6 +88,7 @@ function ownTitle(pathname: string, search: string): string | undefined {
   if (pathname === '/milestones') return zhCN.tracking.title;
   if (pathname === '/exceptions') return zhCN.exceptions.title;
   if (pathname.startsWith('/receivables/')) return zhCN.finance.receivables.statementOf(decodeURIComponent(pathname.slice('/receivables/'.length))); // V2.190
+  if (pathname === '/inbound-messages' && new URLSearchParams(search).get('message')) return zhCN.inbound.messages.one(new URLSearchParams(search).get('message') ?? ''); // V2.195
   if (pathname.startsWith('/milestones/')) return `${zhCN.menu.items.milestones} ${decodeURIComponent(pathname.split('/').pop() ?? '')}`;
   for (const [prefix, name] of [['/air-movements', zhCN.airMovements.title], ['/ocean-movements', zhCN.oceanMovements.title], ['/container-visits', zhCN.containers.title], ['/cargo-lots', zhCN.receiving.cols.lot], ['/load-executions', zhCN.loading.cols.id], ['/documents', zhCN.docs.cols.id], ['/dispatches', zhCN.dispatches.title], ['/exception-cases', zhCN.menu.items['exception-cases']], ['/debtor-invoices', zhCN.finance.jobs.tabs.notes], ['/creditor-invoices', zhCN.finance.creditorInvoice.title], ['/export-declarations', zhCN.customs.declaration.title]] as const) {
     if (pathname === prefix) return name;

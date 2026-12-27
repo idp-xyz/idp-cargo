@@ -11,7 +11,7 @@ import { LocationInput } from '../../components/LocationInput';
 import { ProblemView } from '../../components/ProblemView';
 import { MinorMoney, majorText, newId, today, useCurrencyDigits } from '../../components/Lists';
 import { AmountFields, ChooseLines, amountOf, billable, creditAccountQuery, enc, isDiscount, latest, useCreditors, useDebtors, withValue, type ChargeLine, type CreditAccount, type FreightJob } from './shared';
-import { Already } from './settling';
+import { Already } from '../../components/DetailPage';
 
 // What a person does to a job (验收标准_阶段11_界面.md 二十一 6, 7): an accepted quote or the rate cards price it, a line is
 // recorded by hand, a side revised or an accrual released with a reason, its revenue billed to one debtor, and the job

@@ -439,10 +439,11 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 	if b.Status == already || r.Status == "RECEIVED" && b.Status != bookapi.StatusRequested && b.Status != bookapi.StatusDraft {
 		return InboundRecorded, "", fmt.Sprintf("booking %s is %s already: the carrier's %s is recorded only", b.BookingID, b.Status, r.Status)
 	}
+	byHand := "; record the confirmation by hand (POST /v1/bookings/" + b.BookingID + "/confirmation)"
 	refused := func(err error) (string, string, string) {
 		s := fmt.Sprintf("BOOK refused it on booking %s: %v", b.BookingID, err)
 		if r.Status == "CONFIRMED" {
-			s += "; " + r.confirmed() + "; record the confirmation by hand (POST /v1/bookings/" + b.BookingID + "/confirmation)"
+			return InboundToDo, "", cutWithin("", s+"; "+r.confirmed(), byHand, 990)
 		}
 		return InboundToDo, "", cut(s, 990)
 	}
@@ -475,8 +476,8 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 				if b.Status == bookapi.StatusChangeRequested { // most likely the answer to the change asked for
 					how = "the requested change's confirmation (POST /v1/bookings/" + b.BookingID + "/change-confirmed), or the carrier's change"
 				}
-				return InboundToDo, "", cut(fmt.Sprintf("booking %s holds capacity version %d, and the carrier's confirmation differs (%s): %s; record "+
-					"it by hand as %s", b.BookingID, b.Capacity.Version, differs, r.confirmed(), how), 990)
+				return InboundToDo, "", cutWithin(fmt.Sprintf("booking %s holds capacity version %d, and the carrier's confirmation differs ", b.BookingID, b.Capacity.Version),
+					"("+differs+"): "+r.confirmed(), "; record it by hand as "+how, 990)
 			}
 			return InboundRecorded, "", fmt.Sprintf("booking %s holds this confirmation already (capacity version %d): recorded only", b.BookingID, b.Capacity.Version)
 		}
@@ -494,7 +495,7 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 		lineUp = append(lineUp, r.otherThanAsked(b.Request.Legs)...) // the review's M2
 		lineUp = append(lineUp, r.Unusable...)
 		if len(lineUp) > 0 {
-			return InboundToDo, "", cut(strings.Join(lineUp, "; ")+"; "+r.confirmed()+"; record the confirmation by hand (POST /v1/bookings/"+b.BookingID+"/confirmation)", 990)
+			return InboundToDo, "", cutWithin("", strings.Join(lineUp, "; ")+"; "+r.confirmed(), byHand, 990)
 		}
 		answer.References = []bookapi.CarrierReference{{Type: bookapi.ReferenceBookingNumber, Value: r.BookingNumber}}
 		_, err = in.BOOK.RecordCarrierConfirmation(ctx, bookapi.RecordCarrierConfirmation{CommandID: command, TenantID: tenant, ActorID: actor,

@@ -146,10 +146,10 @@ test('through the API: HS1’s note issued, the airline’s invoice matched', as
   const job = '/v1/fin/jobs/JOB-HS1';
   await g.post('finance', '/v1/fin/jobs', '', { job_id: 'JOB-HS1', shipment_id: 'HS1', occurred_at: hours(25) });
   await g.post('finance', `${job}/charge-lines`, job, { charge_code: 'AIR_FREIGHT', sell: { party_id: 'party-a', amount: cny(880_000) }, cost: { party_id: 'airline-mu', amount: cny(600_000) }, reason: 'the customer’s price', occurred_at: hours(25) });
-  await g.post('finance', `${job}/debit-notes`, job, { invoice_id: 'N-1', debtor_party_id: 'party-a', currency: 'CNY', line_nos: [1], invoice_date: day(0), occurred_at: hours(26) });
+  await g.post('finance', `${job}/debit-notes`, job, { invoice_id: 'N-1', debtor_party_id: 'party-a', currency: 'CNY', line_nos: [1], invoice_date: day(0), occurred_at: hours(47) });
   const inv = '/v1/fin/creditor-invoices/CI-1';
-  await g.post('finance', '/v1/fin/creditor-invoices', '', { invoice_id: 'CI-1', legal_entity_id: 'LE', creditor_party_id: 'airline-mu', supplier_invoice_no: 'MU-S1', invoice_date: day(-1), currency: 'CNY', lines: [{ charge_code: 'AIR_FREIGHT', description: 'freight', amount: 600_000 }], occurred_at: hours(27) });
-  await g.post('finance', `${inv}/match`, inv, { matches: [{ line_no: 1, target: { kind: 'JOB_COST', id: 'JOB-HS1', line_no: 1 }, amount: 600_000, final: true }], occurred_at: hours(27) });
+  await g.post('finance', '/v1/fin/creditor-invoices', '', { invoice_id: 'CI-1', legal_entity_id: 'LE', creditor_party_id: 'airline-mu', supplier_invoice_no: 'MU-S1', invoice_date: day(-1), currency: 'CNY', lines: [{ charge_code: 'AIR_FREIGHT', description: 'freight', amount: 600_000 }], occurred_at: hours(47) });
+  await g.post('finance', `${inv}/match`, inv, { matches: [{ line_no: 1, target: { kind: 'JOB_COST', id: 'JOB-HS1', line_no: 1 }, amount: 600_000, final: true }], occurred_at: hours(47) });
 });
 
 test('the month opened, the keys set, one refused by the ERP and issued again', async ({ browser }) => {
@@ -298,7 +298,7 @@ test('a rule loosened by two people, one tightened at once, one withdrawn; the w
   await propose(rule, 1, '改回标准');
   await said(c1, '变更只收紧，已经自动批准。');
   await propose(rule, 2, '再放宽一次');
-  await row(c1, '变更记录', '再放宽一次').getByRole('button', { name: /影响$/ }).click();
+  await row(c1, '变更记录', '再放宽一次').getByRole('button', { name: /^看影响/ }).click();
   await expect(c1.getByText('如果现在就生效')).toBeVisible();
   await row(c1, '变更记录', '再放宽一次').getByRole('button', { name: /^撤回变更/ }).click();
   await field(c1, '原因').fill('先不改这一条');

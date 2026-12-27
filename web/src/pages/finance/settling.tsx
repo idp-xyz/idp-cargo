@@ -4,6 +4,7 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { ReasonField, SelectField, TextField, reasonProblem } from '../../components/Fields';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
+import { Already } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, isSet } from '../../components/Values';
 import { MinorMoney, majorText, moneyText, today, useCurrencyDigits } from '../../components/Lists';
@@ -182,11 +183,6 @@ export function AllocateDialog({ common, title, description, left, items, others
       )}
     </CommandDialog>
   );
-}
-
-/** Said in a dialog, and instead of sending, once somebody else did the same meanwhile. */
-export function Already({ text }: { text?: string }) {
-  return text ? <p role="status" className="text-amber-900">{text}</p> : null;
 }
 
 /** One allocation taken back, with a reason. already: somebody else took it back meanwhile. */

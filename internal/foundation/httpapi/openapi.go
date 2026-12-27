@@ -77,12 +77,18 @@ func (g *generator) operation(op Op, id string) map[string]any {
 	}
 	o["x-calls"] = op.Calls
 	if op.Action != "" {
-		perm := op.Context + ":" + op.Action
+		full := func(action string) string {
+			if strings.Contains(action, ":") { // a route of the platform's own names the context whose permission it asks for
+				return action
+			}
+			return op.Context + ":" + action
+		}
+		perm := full(op.Action)
 		if op.Named {
 			perm += " (granted by name only)"
 		}
 		for _, a := range op.OrNamed {
-			perm += " or " + op.Context + ":" + a + " (granted by name only)"
+			perm += " or " + full(a) + " (granted by name only)"
 		}
 		o["x-permission"] = perm
 	} else if op.ContextChecks {

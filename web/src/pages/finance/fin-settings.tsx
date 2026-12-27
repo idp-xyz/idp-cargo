@@ -9,17 +9,18 @@ import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateField, DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
-import { Facts, Section } from '../../components/DetailPage';
+import { Already, Facts, Notice, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, isSet } from '../../components/Values';
 import { localInstant, minorOf, moneyText, today, useCurrencyDigits, useCurrencyOptions } from '../../components/Lists';
-import { AfterTheFact, Exceptions, Rules } from './rule-settings';
+import { Exceptions, Rules } from '../settings/rules';
+import { AfterTheFact, finRules } from './rule-settings';
 import { EntityPage } from './entity-page';
 import { useChargeCodes } from './job-commands';
 import { refreshFinance } from './jobs';
-import { Notice, monthAfter } from './periods';
+import { monthAfter } from './periods';
 import { amountOf, enc, moneyColumn, percent, policyQuery, rateText, reread, taxText, withValue, type FinancePolicy } from './shared';
-import { Already, type Digits } from './settling';
+import type { Digits } from './settling';
 
 // 财务设置 (验收标准_阶段11_界面.md 二十五 7 to 10): what a legal entity's money rests on. Its functional currency and book, fixed
 // once; the variance its invoices may have, loosened only by two people; the exchange rates; how each charge is taxed; the
@@ -41,9 +42,9 @@ export function FinSettingsPage() {
       { id: 'rates', label: s.tabs.rates, content: (e) => <WithPolicy entity={e}>{(x) => <Rates {...x} />}</WithPolicy> },
       { id: 'tax', label: s.tabs.tax, content: (e) => <WithPolicy entity={e}>{(x) => <Taxes {...x} />}</WithPolicy> },
       { id: 'series', label: s.tabs.series, content: (e) => <WithPolicy entity={e}>{(x) => <Numbers {...x} />}</WithPolicy> },
-      { id: 'rules', label: s.tabs.rules, whole: true, content: (e) => <Rules key={e} entity={e} /> },
+      { id: 'rules', label: s.tabs.rules, whole: true, content: (e) => <Rules key={e} set={finRules} entity={e} /> },
       ...(allowed('fin:ReadProfit') ? [{ id: 'after', label: s.tabs.after, content: (e: string) => <AfterTheFact entity={e} /> }] : []),
-      ...(allowed('fin:ApproveSettings') || allowed('fin:ReviewSettingsExceptions') ? [{ id: 'exceptions', label: s.tabs.exceptions, whole: true, content: () => <Exceptions /> }] : []),
+      ...(allowed('fin:ApproveSettings') || allowed('fin:ReviewSettingsExceptions') ? [{ id: 'exceptions', label: s.tabs.exceptions, whole: true, content: () => <Exceptions set={finRules} /> }] : []),
     ]} />
   );
 }

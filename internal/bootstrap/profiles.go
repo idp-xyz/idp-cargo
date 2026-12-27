@@ -34,10 +34,17 @@ type Profile struct {
 	ID      string
 	TitleEN string
 	TitleZH string
-	// For says which customers it suits and how it differs from STANDARD.
+	// For says which customers it suits and how it differs from STANDARD; ForZH says it in Chinese.
 	For   string
+	ForZH string
 	Items []ProfileItem
 }
+
+// ListOnboardingProfiles asks for the profiles an onboarding may be proposed with; they are the same for every tenant.
+type ListOnboardingProfiles struct{}
+
+// OnboardingProfiles are the profiles, STANDARD first.
+type OnboardingProfiles struct{ Items []Profile }
 
 // Value answers the profile's value for an item.
 func (p Profile) Value(module, key string) (string, bool) {
@@ -74,14 +81,17 @@ func derived(changes map[string]string) []ProfileItem {
 
 var profiles = []Profile{
 	{ID: "STANDARD", TitleEN: "Standard", TitleZH: "标准", Items: standardItems,
-		For: "The default, for most freight forwarders: every item takes its default, which is how the system behaved before the settings. The automatic credit hold's F10 and F11 are in no profile: the company sets its own credit policy."},
+		For:   "The default, for most freight forwarders: every item takes its default, which is how the system behaved before the settings. The automatic credit hold's F10 and F11 are in no profile: the company sets its own credit policy.",
+		ForZH: "默认的一套，适合大多数货代：每一项都用默认值。自动信用冻结的两项不在任何方案里，由公司自己定。"},
 	{ID: "STRICT", TitleEN: "Strict", TitleZH: "严格", For: "For a company audited or with demanding internal control: both the submitter and the previewer of an apportionment " +
 		"are checked against its confirmer, which wants at least three finance staff; a pending attribution blocks closing a pool; a confirmed attribution is " +
 		"confirmed again when its cost changes; and only a supervisor releases a carrier's contradiction.",
+		ForZH: "适合要审计、内控要求高的公司：提交分摊和预览分摊的人都不能自己确认，所以至少要三名财务；有待定的归属就不能关成本池；成本变了，确认过的归属要重新确认；承运人报告和系统记录矛盾时，只有主管能放行。",
 		Items: derived(map[string]string{"fin.F2": "SUBMITTER_AND_PREVIEWER", "fin.F7": "BLOCKS", "fin.F9": "RECONFIRM", "sea.S1": "SUPERVISOR_ONLY"})},
 	{ID: "LEAN", TitleEN: "Lean", TitleZH: "精简", For: "For a small team of one or two finance staff: no separation of duties for confirming an attribution, a voucher only when an " +
 		"amount moves, a one-step apportionment when no house opened or left, and a missing attribution defaults to the cargo that remains. The compensation " +
 		"is a weekly after-the-fact review list: the attributions of a week that have no second person, no voucher or were made by default, which finance's head reviews once the week has ended.",
+		ForZH: "适合只有一两名财务的小团队：确认归属不要求换人，金额有变才要凭证，没有开封也没有票离开的可以一步分摊，没写明的归属按默认归到剩下的货。相应地，每周列出没有第二个人、没附凭证或按默认归属的，由财务经理事后复核。",
 		Items: derived(map[string]string{"fin.F1": "UNRESTRICTED", "fin.F3": "ONLY_WHEN_AMOUNT_MOVES", "fin.F4": "ONE_STEP_WITHOUT_OPENED_OR_LEFT", "fin.F8": "DEFAULT_TO_REMAINING"})},
 }
 
