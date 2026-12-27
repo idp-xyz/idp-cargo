@@ -323,7 +323,7 @@ export const zhCN = {
       CUSTOMS_HOLD: '被海关扣留：配合查验并跟进',
       DECLARATION_REJECTED: '报关单被退回：按原因改正后重报',
       MANIFEST_RETURNED: '分舱单被退回：按原因改正后重发',
-      MANIFEST_DEADLINE: '分舱单时限将到：在时限前发送',
+      MANIFEST_DEADLINE: '分舱单时限将到、已过，或缺截重箱时间算不出：打开分舱单看时限，尽快发送',
       COST_DISPUTE: '费用有争议：与对方核对后处理',
       MISSING_CUSTOMS_CASE: '缺报关案：建立报关案',
       CUSTOMS_ORDERS_DISAGREE: '报关与订单不一致：核对后更正',
@@ -675,7 +675,7 @@ export const zhCN = {
     coCols: { at: '截止时间', kind: '种类', booking: '订舱', consolidation: '集拼', transport: '航班或船次' },
     actions: {
       request: '改申请', sent: '记已发送', withdraw: '撤回草稿', acknowledgement: '承运人已收到', confirmation: '承运人确认', rejection: '承运人拒绝', decline: '承运人婉拒',
-      changeRequest: '要求变更', changeConfirmed: '变更确认', changeRefused: '变更被拒', carrierChange: '承运人变更', cancellationRequest: '要求取消', cancellationConfirmed: '取消确认',
+      changeRequest: '要求变更', changeConfirmed: '变更确认', changeRefused: '变更被拒', carrierChange: '承运人变更', cancellationRequest: '要求取消', cancellationConfirmed: '取消确认', cancellationRefused: '取消被拒',
       reassign: '改派到别的集拼', release: '从主单释放', addLeg: '加航段', removeLeg: '删这个航段', removeLine: '删这一行', addCutOff: '加截止时间', addReference: '加编号',
     },
     notes: {
@@ -685,6 +685,7 @@ export const zhCN = {
       decline: '承运人取消了已确认的订舱。',
       changeRefused: '承运人不同意我方要求的变更：原来的舱位不变。',
       cancellationConfirmed: '承运人确认取消。',
+      cancellationRefused: '承运人不同意取消：订舱回到要求取消以前的状态，舱位不变。',
       confirmation: '承运人确认的舱位：按承运人的回复填，件数和重量不能超过申请的；空运要写主单号。',
       changeConfirmed: '承运人同意变更：按回复填新的舱位。',
       carrierChange: '一步操作：记下承运人改了舱位（换航班、换船），空运或海运作业和货票跟着改；每一步要各自的权限。',

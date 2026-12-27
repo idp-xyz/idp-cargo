@@ -253,6 +253,9 @@ func (w *Walk) airEndToEnd() {
 	}
 	w.check("空运分舱单：L1，数据不缺", path != "" && len(items(map[string]any{"p": problems}, "p")) == 0, "%v %v", path, problems)
 	if path != "" {
+		x := w.get(d.docs, path)
+		w.check("没设空运时限的写明没有设（V2.201）；这票已经报关，也写明", dig(x, "no_deadline") == "AIR_LIMIT_NOT_SET" && dig(x, "deadline_at") == nil &&
+			dig(x, "export_declaration") == "DECLARED", "%v %v", dig(x, "no_deadline"), dig(x, "export_declaration"))
 		w.post(d.dan, path+"/prepare", "GET "+path, M{"occurred_at": now7()})
 		w.post(d.docs, path+"/hand-overs", "GET "+path, M{"submission_id": "HMS-HA2-1", "transmitter_party_id": "trans-hm", "occurred_at": now7()})
 		w.post(d.docs, path+"/receipts", "GET "+path, M{"receipt_id": "R-HA2-ACC", "submission_id": "HMS-HA2-1", "kind": "ACCEPTED", "source": "TRANSMITTER",

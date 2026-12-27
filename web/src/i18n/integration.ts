@@ -118,8 +118,9 @@ const carriedBy = (mode = '') => ({ BARGE: '驳船', RAIL: '铁路', TRUCK: '卡
 const why = (words = '') => (words ? `（${words}）` : '');
 const settled = (text: string) => `是同一个港的，在${text.includes('on the container') ? '这个箱' : '海运作业'}上手工登记；登记以后，或不是同一个港的，关闭这条消息`;
 /** The carrier's own words, in parentheses after what it says: they end before what the converter adds, and may hold
- * parentheses and semicolons themselves, or be cut short (V2.200's recheck, N5). */
-const reply = (start: string) => new RegExp(`^${start}(?: \\((.*?)\\)?)?(?=$|: the carrier confirms|; (?:record|the notification|what it confirms|BOOK has no step|BOOK records nothing|the carrier may)).*$`, 's');
+ * parentheses and semicolons themselves, or be cut short (V2.200's recheck, N5). "BOOK has no step" and "BOOK records
+ * nothing" are of the messages recorded before V2.201. */
+const reply = (start: string) => new RegExp(`^${start}(?: \\((.*?)\\)?)?(?=$|: the carrier confirms|; (?:record|the notification|what it confirms|settle the cancellation|BOOK has no step|BOOK records nothing|the carrier may)).*$`, 's');
 /** What is said along with a carrier's answer to a change or a cancellation: that it may be an earlier one's, that the
  * content moved as well, that the carrier asks for more. */
 const along = (text: string) => [
@@ -198,13 +199,13 @@ export const inboundReasons: readonly Reason[] = [
   [reply('the carrier declines the change asked for on booking (\\S+?)'), (m) => `承运人不同意订舱 ${m[1]} 要求的变更${why(m[2])}：在这个订舱上登记“变更被拒”${along(m[0])}`],
   [reply('the carrier states the change asked for on booking (\\S+) cancelled'), (m) => `承运人说订舱 ${m[1]} 要求的变更已经撤销${why(m[2])}：在这个订舱上登记“变更被拒”，原来的舱位不变${along(m[0])}`],
   [reply('the carrier confirms the change asked for on booking (\\S+?)'), (m) => `承运人同意了订舱 ${m[1]} 要求的变更${why(m[2])}：${m[0].includes('does not carry the booking') ? '通知里没有订舱内容，照承运人那边显示的' : m[0].includes('compares the same') ? '确认的箱、船期和现在一样，改的是别的内容，对照原文' : '对照原文'}，在这个订舱上登记“变更确认”${along(m[0].replace(/; what it confirms differs.*/s, ''))}`],
-  [reply('the carrier declines the cancellation asked for on booking (\\S+?)'), (m) => `承运人不同意取消订舱 ${m[1]}${why(m[2])}：和承运人谈妥。系统没有“取消被拒”这一步，订舱停在“要求取消中”，舱位还在，等承运人确认取消${along(m[0])}`],
+  [reply('the carrier declines the cancellation asked for on booking (\\S+?)'), (m) => `承运人不同意取消订舱 ${m[1]}${why(m[2])}：在这个订舱上登记“取消被拒”，订舱回到要求取消以前的状态，舱位不变${m[0].includes('then replay the message') ? '；这条通知还确认了订舱，登记以后重放它' : ''}${along(m[0])}`],
   [/^the carrier has received what was asked for on booking (\S+) and has not answered yet: recorded only$/, (m) => `承运人收到了订舱 ${m[1]} 的变更或取消要求，还没有答复：只留底`],
   [/^the carrier confirms booking (\S+) in a notification without the booking's content.*(record the confirmation by hand|compare what the carrier shows with capacity version)?/s, (m) => (m[0].includes('record the confirmation by hand') ? `承运人确认了订舱 ${m[1]}，通知里没有写确认的内容：到承运人那边看，在这个订舱上手工登记确认` : `承运人发来订舱 ${m[1]} 的确认，没有写内容：拿承运人那边显示的和现在的舱位比，不一样就登记承运人的变更`)],
   [reply('the carrier confirms the cancellation of booking (\\S+?)'), (m) => `承运人确认取消订舱 ${m[1]}${why(m[2])}：在这个订舱上登记“取消确认”`],
   [reply('the carrier states booking (\\S+) cancelled, and BOOK has no cancellation asked for'), (m) => `承运人说订舱 ${m[1]} 取消了，这边没有要求过取消${why(m[2])}：在这个订舱上登记${m[0].includes('/rejection') ? '“承运人拒绝”' : '“承运人婉拒”'}；要是在系统外要求过取消的，先补登记取消`],
-  [reply('booking (\\S+) waits for its cancellation, and the carrier states it \\S+?'), (m) => `订舱 ${m[1]} 要求取消中，承运人又说“已收到”${why(m[2])}，可能是不同意取消：看承运人那边现在是什么状态`],
-  [reply('booking (\\S+) waits for its cancellation, and the carrier confirms it'), (m) => `订舱 ${m[1]} 要求取消中，承运人又来了确认${why(m[2])}：和承运人谈妥取消以前，系统里登记不了确认或变更；谈妥以后关闭这条消息`],
+  [reply('booking (\\S+) waits for its cancellation, and the carrier states it \\S+?'), (m) => `订舱 ${m[1]} 要求取消中，承运人又说“已收到”${why(m[2])}，可能是不同意取消：看承运人那边现在是什么状态，是的话在这个订舱上登记“取消被拒”`],
+  [reply('booking (\\S+) waits for its cancellation, and the carrier confirms it'), (m) => `订舱 ${m[1]} 要求取消中，承运人又来了确认${why(m[2])}：先和承运人谈妥取消，在这个订舱上登记“取消确认”或“取消被拒”，再重放这条消息`],
   [/^the carrier confirms booking (\S+) again as it was, after the (\S+) was asked for/, (m) => `承运人又照原样确认了订舱 ${m[1]}，没提我们要求的${m[2] === 'cancellation' ? '取消' : '变更'}，可能没有按要求办：看承运人那边现在是什么状态`],
   [/^BOOK has no booking of carrier (.*) under booking number (.*), request reference (.*) or (?:customer|forwarder)'s reference (.*)$/, (m) => `订舱里找不到承运人 ${m[1]} 的这票订舱（订舱号 ${m[2]}，申请号 ${m[3]}，我方编号 ${m[4]}）`],
   [/^booking (\S+) is carrier (.*)'s, not this connection's carrier (.*)$/, (m) => `订舱 ${m[1]} 的承运人是 ${m[2]}，不是这个连接的承运人 ${m[3]}`],

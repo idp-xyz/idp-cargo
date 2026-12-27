@@ -67,6 +67,12 @@ func (m *Module) GetHouseManifest(ctx context.Context, q api.GetHouseManifest) (
 	}
 	out := manifestView(x, revision)
 	out.DeadlineAt, out.DeadlineSource = due.At, due.Source
+	out.NoDeadline, out.NoDeadlineBookings, out.DeadlineNoLaterThan = due.Unknown, due.Bookings, due.NoLaterThan
+	if out.Status == api.ManifestOpen && out.Level == api.LevelL1 {
+		if out.ExportDeclaration, err = m.queries(q.TenantID).ExportDeclaration(ctx, q.TenantID, out.ShipmentID); err != nil {
+			return api.HouseManifest{}, wrap(err)
+		}
+	}
 	return out, nil
 }
 
@@ -143,14 +149,14 @@ func manifestView(x *domain.Manifest, revision int64) api.HouseManifest {
 			mv.Content.Notify = &n
 		}
 		if v.Purpose == domain.PurposeFile && v.Status == domain.VersionDraft {
-			mv.Problems = domain.ManifestProblems(c)
+			mv.Problems, mv.Reminders = domain.ManifestProblems(c), domain.ManifestReminders(c)
 		}
 		out.Versions = append(out.Versions, mv)
 	}
 	for _, s := range st.Submissions {
 		h := api.ManifestHandOver{SubmissionID: s.SubmissionID, Version: s.Version, TransmitterPartyID: s.BrokerPartyID, TransmitterCode: s.BrokerCustomsCode,
 			CapabilityVersion: s.CapabilityVersion, Status: string(s.Status), PDFSHA256: s.PDFSHA256, BlockReason: s.BlockReason, DeadlineAt: s.Deadline.At,
-			DeadlineSource: s.Deadline.Source, SentBy: s.SentBy, SentAt: s.SentAt, Outcomes: []api.HandOverOutcome{}}
+			DeadlineSource: s.Deadline.Source, DeadlineNoLaterThan: s.Deadline.NoLaterThan, SentBy: s.SentBy, SentAt: s.SentAt, Outcomes: []api.HandOverOutcome{}}
 		if s.Change != nil {
 			h.Change = &api.ChangeApplication{Situation: s.Change.Situation, EvidenceRef: s.Change.EvidenceRef, EvidenceSHA256: s.Change.EvidenceSHA256}
 		}

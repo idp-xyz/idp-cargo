@@ -108,8 +108,9 @@ func EvtSettingsCatalogue() *settings.Catalogue {
 		lead(SettingLeadCustomsRelease, "截关", "customs release", "the customs release (V2.151)"),
 		item(SettingLeadHouseManifest, "分舱单时限的提前量", "house manifest time limit lead",
 			"How long before a house manifest's time limit a case is opened while customs has not accepted it; the same case is raised to "+
-				"HIGH once the limit passes (V2.153). By sea the limit is the first leg's CY cut-off, else its departure, less 24 hours "+
-				"(Order 172 article 21, a third party's copy, to be checked); by air, the air time limit below. Not set: not checked.",
+				"HIGH once the limit passes (V2.153). By sea the limit is the first leg's CY cut-off less 24 hours (Order 172 article 21); "+
+				"a booking without its CY cut-off opens the case at once, for the cut-off to be entered (V2.201). By air, the air time "+
+				"limit below. Not set: not checked.",
 			settings.Value{ID: ValueAhead, TitleZH: "时限前提前开案", TitleEN: "ahead of the limit",
 				Param: minutes("lead", "提前量（分钟）", "lead (minutes)", false)},
 			settings.Value{ID: ValueWhenMissed, TitleZH: "过了时限才开案", TitleEN: "only once passed"},
@@ -117,7 +118,7 @@ func EvtSettingsCatalogue() *settings.Catalogue {
 		item(SettingHouseManifestAirLimit, "空运分舱单时限（未核实）", "air house manifest time limit (not verified)",
 			"How long before its first flight's departure an air house manifest must be filed: the tenant's own figure, none preset, as the "+
 				"rule (Order 172 article 21, its air part) is not verified (the owner's thirty-third decision 6, V2.153). Not set: an air "+
-				"house manifest has no time limit, no case, and no change application after it.",
+				"house manifest has no time limit, which its page and the list say, no case, and no change application after it.",
 			settings.Value{ID: ValueAhead, TitleZH: "起飞前多少分钟", TitleEN: "before the departure",
 				Param: minutes("before", "起飞前（分钟）", "before departure (minutes)", false)},
 			settings.Value{ID: ValueNotChecked, TitleZH: "不设（未设）", TitleEN: "none (not set)"}),

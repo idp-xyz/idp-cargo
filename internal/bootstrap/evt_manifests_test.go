@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -58,7 +59,7 @@ func TestHouseManifestTriggers(t *testing.T) {
 			{SubmissionID: "S-2", Version: 2, Status: cusapi.SubmissionSent}},
 		Receipts: []cusapi.CustomsReceipt{{ReceiptID: "R-1", SubmissionID: "S-1", Kind: cusapi.ManifestReceiptReturned, Status: cusapi.ReceiptStatusVerified,
 			Reason: "收货人代码有误", CustomsAt: at(1), ReceivedAt: at(2)}}}
-	none := func(cusapi.HouseManifest) (time.Time, string, error) { return time.Time{}, "", nil }
+	none := func(cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error) { return cusapi.ManifestTimeLimit{}, nil }
 	r := manifestRead{shipment: "SH-1", manifests: []cusapi.HouseManifest{returned}}
 	got, err := r.triggers(nil, at(3), none)
 	if err != nil || len(got) != 1 || !got[0].Active || got[0].Kind != evtapi.CaseManifestReturned || got[0].Severity != evtapi.SeverityMedium ||
@@ -76,8 +77,8 @@ func TestHouseManifestTriggers(t *testing.T) {
 		Receipts: returned.Receipts}, {ManifestID: "ENDED", Status: cusapi.ManifestEnded, Level: cusapi.LevelL1, HandOvers: returned.HandOvers,
 		Receipts: returned.Receipts}} {
 		r.manifests = []cusapi.HouseManifest{m}
-		if got, _ = r.triggers(evtSettings{evtapi.SettingLeadHouseManifest: setting(evtapi.SettingWhenMissed, 0)}, at(100), func(cusapi.HouseManifest) (time.Time, string, error) {
-			return at(10), "x", nil
+		if got, _ = r.triggers(evtSettings{evtapi.SettingLeadHouseManifest: setting(evtapi.SettingWhenMissed, 0)}, at(100), func(cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error) {
+			return cusapi.ManifestTimeLimit{At: at(10), Source: "x"}, nil
 		}); len(got) != 0 {
 			t.Fatalf("%s: %+v", m.ManifestID, got)
 		}
@@ -86,8 +87,8 @@ func TestHouseManifestTriggers(t *testing.T) {
 	// the time limit: at hour 10, a lead of 60 minutes
 	fresh := cusapi.HouseManifest{ManifestID: "HM-2", Status: cusapi.ManifestOpen, Level: cusapi.LevelL1}
 	r.manifests = []cusapi.HouseManifest{fresh}
-	due := func(cusapi.HouseManifest) (time.Time, string, error) {
-		return at(10), "booking B-1 line 1 leg 1 CY_FULL_CONTAINER", nil
+	due := func(cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error) {
+		return cusapi.ManifestTimeLimit{At: at(10), Source: "booking B-1 line 1 leg 1 CY_FULL_CONTAINER"}, nil
 	}
 	ahead := evtSettings{evtapi.SettingLeadHouseManifest: setting(evtapi.SettingAhead, 60)}
 	for _, c := range []struct {
@@ -121,7 +122,9 @@ func TestHouseManifestTriggers(t *testing.T) {
 	sent.HandOvers = []cusapi.ManifestHandOver{{SubmissionID: "S-B", Status: cusapi.SubmissionBlocked, DeadlineAt: at(20)},
 		{SubmissionID: "S-1", Status: cusapi.SubmissionSent, DeadlineAt: at(10), DeadlineSource: "booking B-1 line 1 leg 1 ETD"}}
 	r.manifests = []cusapi.HouseManifest{sent}
-	later := func(cusapi.HouseManifest) (time.Time, string, error) { return at(30), "the house's limit now", nil }
+	later := func(cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error) {
+		return cusapi.ManifestTimeLimit{At: at(30), Source: "the house's limit now"}, nil
+	}
 	if got, _ = r.triggers(ahead, at(10), later); len(got) != 1 || !got[0].Active || got[0].Severity != evtapi.SeverityHigh ||
 		!strings.Contains(got[0].Why, "recorded with hand-over S-1") {
 		t.Fatalf("the recorded limit: %+v", got)
@@ -154,15 +157,109 @@ func TestAirManifestLimit(t *testing.T) {
 		name string
 		cfg  evtSettings
 		want time.Time
+		why  string
 	}{
-		{"not set", evtSettings{}, time.Time{}},
-		{"none", evtSettings{evtapi.SettingHouseManifestAirLimit: setting(evtapi.SettingNotChecked, 0)}, time.Time{}},
-		{"four hours before", evtSettings{evtapi.SettingHouseManifestAirLimit: changed(setting(evtapi.SettingAhead, 240), "C-AIR")}, etd.Add(-4 * time.Hour)},
+		{"not set", evtSettings{evtapi.SettingHouseManifestAirLimit: setting(evtapi.SettingNotChecked, 0)}, time.Time{}, cusapi.NoLimitAirNotSet}, // the default
+		{"set to none", evtSettings{evtapi.SettingHouseManifestAirLimit: changed(setting(evtapi.SettingNotChecked, 0), "C-AIR")}, time.Time{}, cusapi.NoLimitAirNotChecked},
+		{"four hours before", evtSettings{evtapi.SettingHouseManifestAirLimit: changed(setting(evtapi.SettingAhead, 240), "C-AIR")}, etd.Add(-4 * time.Hour), ""},
 	} {
-		got, source, err := manifestLimit(ctx, r, r, "T", "SH-1", "AIR", c.cfg, 7)
-		if err != nil || !got.Equal(c.want) || (!c.want.IsZero() && (!strings.Contains(source, "booking B-2 line 1 leg 1 ETD") || !strings.Contains(source, "not verified") ||
+		got, err := manifestLimit(ctx, r, r, "T", "SH-1", "AIR", c.cfg, 7)
+		source := got.Source
+		if err != nil || !got.At.Equal(c.want) || got.Unknown != c.why || (!c.want.IsZero() && (!strings.Contains(source, "booking B-2 line 1 leg 1 ETD") || !strings.Contains(source, "not verified") ||
 			!strings.Contains(source, "change C-AIR, settings version 7"))) {
-			t.Errorf("%s: %v %q %v", c.name, got, source, err)
+			t.Errorf("%s: %+v %v", c.name, got, err)
 		}
+	}
+	r.bookings = []bookapi.CarrierBooking{capacityBooking("B-1", leg(time.Time{}))}
+	if got, err := manifestLimit(ctx, r, r, "T", "SH-1", "AIR", evtSettings{evtapi.SettingHouseManifestAirLimit: setting(evtapi.SettingAhead, 240)}, 7); err != nil ||
+		got.Unknown != cusapi.NoLimitDeparture || !got.At.IsZero() {
+		t.Errorf("no departure: %+v %v", got, err)
+	}
+}
+
+// V2.201 (验收标准_阶段12_试点准备.md 九 2): a manifest whose bookings lack their CY cut-off raises one case at once, for the cut-off to
+// be entered, HIGH once the limit passed whatever it is; only then when the tenant asks for a case once passed; none
+// when nothing is checked, or for another reason of no limit; closed by customs' acceptance.
+func TestUnknownManifestLimit(t *testing.T) {
+	at := func(h int) time.Time { return evtHour(h) }
+	fresh := cusapi.HouseManifest{ManifestID: "HM-3", Status: cusapi.ManifestOpen, Level: cusapi.LevelL1}
+	unknown := func(latest time.Time) limitOf {
+		return func(cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error) {
+			return cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff, Bookings: []string{"B-1", "B-2"}, NoLaterThan: latest}, nil
+		}
+	}
+	ahead := evtSettings{evtapi.SettingLeadHouseManifest: setting(evtapi.SettingAhead, 60)}
+	missed := evtSettings{evtapi.SettingLeadHouseManifest: setting(evtapi.SettingWhenMissed, 0)}
+	for _, c := range []struct {
+		name     string
+		cfg      evtSettings
+		latest   time.Time
+		hour     int
+		n        int
+		active   bool
+		severity string
+	}{
+		{"at once", ahead, at(10), 1, 1, true, evtapi.SeverityMedium},
+		{"passed whatever it is", ahead, at(10), 10, 1, true, evtapi.SeverityHigh},
+		{"no departure either", ahead, time.Time{}, 90, 1, true, evtapi.SeverityMedium},
+		{"only once passed, not yet", missed, at(10), 9, 1, false, evtapi.SeverityMedium},
+		{"only once passed", missed, at(10), 10, 1, true, evtapi.SeverityHigh},
+		{"not checked", evtSettings{evtapi.SettingLeadHouseManifest: setting(evtapi.SettingNotChecked, 0)}, at(10), 11, 0, false, ""},
+		{"not set", evtSettings{}, at(10), 11, 0, false, ""},
+	} {
+		key := "CUS:HM-3:DEADLINE:UNKNOWN"
+		if !c.latest.IsZero() { // another sailing is judged afresh (its review, L2)
+			key += ":" + stamp(c.latest)
+		}
+		r := manifestRead{shipment: "SH-1", manifests: []cusapi.HouseManifest{fresh}}
+		got, err := r.triggers(c.cfg, at(c.hour), unknown(c.latest))
+		if err != nil || len(got) != c.n || c.n == 1 && (got[0].Active != c.active || got[0].Severity != c.severity || got[0].Kind != evtapi.CaseManifestDeadline ||
+			got[0].Role != RoleDocs || got[0].Key != key || !strings.Contains(got[0].Why, "booking B-1, B-2 has no CY cut-off")) {
+			t.Errorf("%s: %+v %v", c.name, got, err)
+		}
+	}
+	accepted := fresh
+	accepted.Receipts = []cusapi.CustomsReceipt{{ReceiptID: "R-9", Kind: cusapi.ManifestReceiptAccepted, Status: cusapi.ReceiptStatusVerified, CustomsAt: at(1)}}
+	r := manifestRead{shipment: "SH-1", manifests: []cusapi.HouseManifest{accepted}}
+	if got, _ := r.triggers(ahead, at(11), unknown(at(10))); len(got) != 1 || got[0].Active || !strings.Contains(got[0].Resolution, "R-9") {
+		t.Fatalf("accepted: %+v", got)
+	}
+	r.manifests = []cusapi.HouseManifest{fresh}
+	if got, _ := r.triggers(ahead, at(11), func(cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error) {
+		return cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitBooking}, nil
+	}); len(got) != 0 {
+		t.Fatalf("no booking yet: %+v", got)
+	}
+	// handed over while it was not known: not later than what it could be then, whatever the house's bookings say now (M1)
+	sent := fresh
+	sent.HandOvers = []cusapi.ManifestHandOver{{SubmissionID: "S-B", Status: cusapi.SubmissionBlocked, DeadlineNoLaterThan: at(2)},
+		{SubmissionID: "S-1", Status: cusapi.SubmissionSent, DeadlineNoLaterThan: at(10)}}
+	r.manifests = []cusapi.HouseManifest{sent}
+	now := func(x cusapi.ManifestTimeLimit) limitOf {
+		return func(cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error) { return x, nil }
+	}
+	for _, c := range []struct {
+		name      string
+		now       cusapi.ManifestTimeLimit
+		key, says string
+	}{
+		{"another master's limit", cusapi.ManifestTimeLimit{At: at(30), Source: "another's"}, stamp(at(10)), "the latest its limit could be when it was handed over"},
+		{"no booking any more", cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitBooking}, stamp(at(10)), "the latest its limit could be when it was handed over"},
+		{"a later sailing without it", cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff, Bookings: []string{"B-1"}, NoLaterThan: at(30)}, "UNKNOWN:" + stamp(at(10)), "booking B-1 has no CY cut-off"},
+		{"the cut-off entered", cusapi.ManifestTimeLimit{At: at(8), Source: "its CY cut-off"}, stamp(at(8)), "its CY cut-off"},
+	} {
+		if got, err := r.triggers(ahead, at(11), now(c.now)); err != nil || len(got) != 1 || !got[0].Active || got[0].Severity != evtapi.SeverityHigh ||
+			got[0].Key != "CUS:HM-3:DEADLINE:"+c.key || !strings.Contains(got[0].Why, c.says) {
+			t.Errorf("%s: %+v %v", c.name, got, err)
+		}
+	}
+	// many bookings are named by the first of them: a case's text has a length (L3)
+	r.manifests = []cusapi.HouseManifest{fresh}
+	many := cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff}
+	for i := range 40 {
+		many.Bookings = append(many.Bookings, fmt.Sprintf("%s-%d", strings.Repeat("B", 120), i))
+	}
+	if got, _ := r.triggers(ahead, at(11), now(many)); len(got) != 1 || len(got[0].Why) > 1000 || !strings.Contains(got[0].Why, "and 37 more") {
+		t.Fatalf("many bookings: %+v", got)
 	}
 }

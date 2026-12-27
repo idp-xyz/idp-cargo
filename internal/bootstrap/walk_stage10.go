@@ -151,6 +151,32 @@ func (w *Walk) bookingReply() {
 		"feedbacks": []M{{"code": "NO_SPACE", "message": "no space on the vessel"}}})
 	w.check("十 四 1：REJECTED 记成拒绝", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED" && dig(w.get(ops, "/v1/bookings/BK-R2"), "status") == "REJECTED",
 		"%d %s", status, outcomesOf(rc))
+
+	// V2.201 (阶段 12 九 5): the carrier declines a cancellation: said on the to-do list, recorded by hand, and the booking is
+	// confirmed as it was, its capacity as before; it takes another change since
+	w.say("要求取消 BK-R3，船公司不同意：待办写明登记“取消被拒”；登记后订舱回到已确认，舱位不变")
+	w.post(ops, "/v1/bookings", "", M{"booking_id": "BK-R3", "kind": "SEA_LCL_CONSOL_EQUIPMENT", "legal_entity_id": "LE", "carrier_party_id": "line-1",
+		"consolidation_id": "C-BK-R3", "request": M{"legs": []M{{"loading": loc("CNSHA"), "discharge": loc("DEHAM"), "departure_date": departs.In(cst).Format(time.DateOnly)}},
+			"capacity": M{"equipment": []M{{"size_type": "22G1", "count": 2}}}, "forwarder_reference": "BK-R3"}, "occurred_at": w.hours(1)})
+	w.post(ops, "/v1/bookings/BK-R3/sent", `"1"`, M{"channel": "CARRIER_PORTAL", "evidence": w.mail("booking BK-R3", 1), "occurred_at": w.hours(1)})
+	status, rc = send("BR-5", confirmed("BK-R3", "LINU-R3", 2))
+	w.check("BK-R3 已确认", status == http.StatusOK && outcomesOf(rc) == "DONE:APPLIED", "%d %s", status, outcomesOf(rc))
+	const r3 = "/v1/bookings/BK-R3"
+	now := func() string { return time.Now().UTC().Format(time.RFC3339Nano) }
+	was := w.get(ops, r3)
+	w.post(ops, r3+"/cancellation-request", "GET "+r3, M{"reason": "the customer postponed", "channel": "EMAIL", "evidence": w.mail("cancel BK-R3", 2), "occurred_at": now()})
+	status, rc = send("BR-6", M{"bookingStatus": "CONFIRMED", "bookingCancellationStatus": "CANCELLATION_DECLINED", "carrierBookingReference": "LINU-R3", "reason": "gated in"})
+	told := false
+	for _, t := range items(w.get(ops, "/v1/to-dos?module=PLATFORM"), "items") {
+		told = told || dig(t, "kind") == ToDoInbound && strings.Contains(fmt.Sprint(dig(t, "why")), r3+"/cancellation-refused")
+	}
+	w.check("阶段 12 九 5：船公司不同意取消，待办写明用“取消被拒”登记", status == http.StatusOK && outcomesOf(rc) == "TO_DO:TO_DO" && told, "%d %s", status, outcomesOf(rc))
+	w.refused("取消被拒不写原因", ops, r3+"/cancellation-refused", "GET "+r3, M{"answer": M{"channel": "EMAIL", "evidence": w.mail("refused BK-R3", 3)}, "occurred_at": now()}, 422)
+	w.post(ops, r3+"/cancellation-refused", "GET "+r3, M{"answer": M{"channel": "EMAIL", "evidence": w.mail("refused BK-R3", 3), "reason_text": "gated in"}, "occurred_at": now()})
+	is := w.get(ops, r3)
+	w.check("阶段 12 九 5：订舱回到已确认，舱位还是原来那一版", dig(is, "status") == "CONFIRMED" && fmt.Sprint(dig(is, "capacity")) == fmt.Sprint(dig(was, "capacity")), "%v", dig(is, "status"))
+	w.post(ops, r3+"/cancellation-request", "GET "+r3, M{"reason": "the customer asks again", "channel": "EMAIL", "evidence": w.mail("cancel BK-R3 again", 4), "occurred_at": now()})
+	w.check("以后还能再要求取消", dig(w.get(ops, r3), "status") == "CANCELLATION_REQUESTED", "%v", dig(w.get(ops, r3), "status"))
 }
 
 // dangerousGoods: the warehouse records the dangerous goods it finds on two houses (四之二), flammable liquid (3) and an

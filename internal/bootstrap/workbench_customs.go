@@ -166,7 +166,8 @@ func (w *Workbench) receiptToDos(r *reading, q ListToDos, scope []string, add fu
 				Where: "GET /v1/customs-cases/" + c.CaseID + "/receipts", Why: why("customs case "+c.CaseID, c.ReceiptsToCheck)})
 		}
 	}
-	manifests, err := cus.ListHouseManifestSummaries(r.ctx, cusapi.ListHouseManifestSummaries{TenantID: q.TenantID, ShipmentIDs: shipments, AwaitingCheck: true, Limit: limit})
+	manifests, err := cus.ListHouseManifestSummaries(r.ctx, cusapi.ListHouseManifestSummaries{TenantID: q.TenantID, ShipmentIDs: shipments, AwaitingCheck: true, Limit: limit,
+		NoTimeLimits: true})
 	if err != nil {
 		r.failed("CUS", err)
 		return

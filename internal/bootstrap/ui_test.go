@@ -534,6 +534,8 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"cus.manifest.purpose":        named("ManifestPurpose[A-Z][A-Za-z]+", "../contexts/cus/api/manifests.go"),
 		"cus.manifest.status":         named("Manifest(?:Open|Ended)", "../contexts/cus/api/manifests.go"),
 		"cus.manifest.filing":         named("Manifest(?:NotFiled|Submitted|Filed|Returned|Deleted)", "../contexts/cus/api/manifests.go"),
+		"cus.manifest.no_deadline":    named("NoLimit[A-Z][A-Za-z]+", "../contexts/cus/api/manifests.go"),
+		"cus.manifest.export":         named("Export(?:WithBroker|Declared)", "../contexts/cus/api/manifests.go"),
 		"cus.manifest.receipt":        named("ManifestReceipt(?:Accepted|Returned|ChangeApproved|ChangeRefused|Deleted)", "../contexts/cus/api/manifests.go"),
 		"doc.cargo_release.phase":     named("ReleasePhase[A-Z][A-Za-z]+", "../contexts/doc/api/release.go"),
 		"doc.cargo_release.condition": named("Condition(?:Customs|DocumentControl|Credit|Screening)", "../contexts/doc/api/release.go"),

@@ -60,7 +60,7 @@ func TestTheModelEmitsThePublishedEventTypes(t *testing.T) {
 	published := map[string]bool{}
 	for _, kind := range []string{api.CarrierBookingDrafted, api.BookingRequestAmended, api.BookingRequested, api.CarrierBookingAcknowledged,
 		api.BookingConfirmed, api.CarrierBookingRejected, api.BookingCapacityChanged, api.BookingChangeRequested, api.BookingChangeRefused,
-		api.BookingDeclinedByCarrier, api.BookingCancellationRequested, api.CarrierBookingCancelled, api.BookingCapacityAllocated, api.BookingCapacityReleased} {
+		api.BookingDeclinedByCarrier, api.BookingCancellationRequested, api.CarrierBookingCancelled, api.BookingCancellationRefused, api.BookingCapacityAllocated, api.BookingCapacityReleased} {
 		published[kind] = true
 	}
 	emitted := map[string]bool{}
@@ -98,6 +98,10 @@ func TestTheModelEmitsThePublishedEventTypes(t *testing.T) {
 	run(sent, func(b *domain.Booking) error {
 		return b.RequestCancellation("no", domain.ChannelEmail, evidence, "ops", at)
 	},
+		func(b *domain.Booking) error { return b.RecordCancellationRefused(answer, "ops", at) },
+		func(b *domain.Booking) error {
+			return b.RequestCancellation("still no", domain.ChannelEmail, evidence, "ops", at)
+		},
 		func(b *domain.Booking) error { return b.RecordCancellationConfirmed(answer, "ops", at) })
 	if len(emitted) != len(published) {
 		t.Fatalf("emitted %v, published %v", emitted, published)

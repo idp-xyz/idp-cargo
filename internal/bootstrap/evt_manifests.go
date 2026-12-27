@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	cusapi "go.idp.xyz/idp-cargo/internal/contexts/cus/api"
@@ -21,7 +22,11 @@ import (
 //     MANIFEST_DEADLINE, while customs never accepted it and its latest version is no deletion, from its time limit less the
 //     lead of evt.LeadHouseManifest (MEDIUM; HIGH once the limit passed): the limit its first hand-over recorded (as CUS's
 //     art. 31 rule, 十八 1; the review of V2.153, L1), else counted at the refresh (manifestLimit), by air only once the
-//     tenant set evt.HouseManifestAirLimit. A change after the limit is the change application's (V2.152), not a case.
+//     tenant set evt.HouseManifestAirLimit. A change after the limit is the change application's (V2.152), not a case. By sea a
+//     booking without its CY cut-off leaves the limit unknown: a case at once, for the cut-off to be entered, HIGH once the
+//     limit passed whatever it is (V2.201; 验收标准_阶段12_试点准备.md 九 2); another case follows by the limit once it is known. A
+//     hand-over made meanwhile recorded the latest the limit could be: with no cut-off left to enter, or one later than that,
+//     the case is by that time, as by a limit.
 
 // manifestRead is what CUS holds of a shipment's house manifests.
 type manifestRead struct {
@@ -74,8 +79,8 @@ func (r manifestRead) facts() []evtapi.Fact {
 		Reference: fmt.Sprintf("house manifest %s, receipt %s", of, first.ReceiptID), RecordedAt: first.ReceivedAt.UTC()}}
 }
 
-// limitOf answers a house manifest's time limit now, and where it comes from.
-type limitOf func(m cusapi.HouseManifest) (time.Time, string, error)
+// limitOf answers a house manifest's time limit now, and where it comes from, or why there is none.
+type limitOf func(m cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error)
 
 // triggers are the shipment's house manifest cases; cfg nil: the time limit is not checked (a refresh of a past time).
 func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]evtapi.Trigger, error) {
@@ -126,12 +131,17 @@ func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]
 		if value != evtapi.SettingAhead && value != evtapi.SettingWhenMissed {
 			continue
 		}
-		due, source := recordedLimit(m)
-		if due.IsZero() {
-			var err error
-			if due, source, err = limit(m); err != nil {
-				return nil, err
-			}
+		filing, err := filingLimit(m, limit)
+		if err != nil {
+			return nil, err
+		}
+		if filing.Unknown == cusapi.NoLimitCYCutOff {
+			out = append(out, r.unknownLimit(m, filing, value, at, where))
+			continue
+		}
+		due, source := filing.At, filing.Source
+		if filing.Unknown == cusapi.NoLimitAtHandOver { // nothing to enter any more (the recheck of V2.201, L2)
+			due, source = filing.NoLaterThan, "the latest its limit could be when it was handed over, not known then"
 		}
 		if due.IsZero() {
 			continue
@@ -158,15 +168,74 @@ func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]
 	return out, nil
 }
 
-// recordedLimit is the time limit a house manifest's first hand-over recorded (neither blocked nor failed), as CUS
-// judges a late change by it (十八 1); zero with none.
-func recordedLimit(m cusapi.HouseManifest) (time.Time, string) {
+// unknownLimit is the case of a house manifest whose time limit is not known, its bookings lacking their CY cut-off
+// (V2.201). Its key has the latest the limit can be, as a known limit's has the limit: a booking
+// that sails at another time is judged afresh (its review, L2). The bookings named are those of the time it was written;
+// the manifest's page names the ones that lack it now.
+func (r manifestRead) unknownLimit(m cusapi.HouseManifest, limit cusapi.ManifestTimeLimit, setting string, at time.Time, where string) evtapi.Trigger {
+	t := evtapi.Trigger{Key: "CUS:" + m.ManifestID + ":DEADLINE:UNKNOWN", Kind: evtapi.CaseManifestDeadline, Severity: evtapi.SeverityMedium,
+		Role: RoleDocs, SubjectKind: evtapi.SubjectShipment, SubjectID: r.shipment, Since: at.UTC(), Where: where}
+	passed := !limit.NoLaterThan.IsZero() && !at.Before(limit.NoLaterThan)
+	if !limit.NoLaterThan.IsZero() {
+		t.Key += ":" + stamp(limit.NoLaterThan)
+	}
+	t.Why = fmt.Sprintf("the time limit of house manifest %s is not known: booking %s has no CY cut-off; enter it on the booking", m.ManifestID,
+		firstOf(limit.Bookings, 3))
+	switch {
+	case passed:
+		t.Severity = evtapi.SeverityHigh
+		t.Why += fmt.Sprintf("; the limit passed by %s at the latest, and customs has not accepted the manifest", stamp(limit.NoLaterThan))
+	case !limit.NoLaterThan.IsZero():
+		t.Why += fmt.Sprintf("; the limit is %s at the latest", stamp(limit.NoLaterThan))
+	}
+	accepted, ok := firstAcceptance(m)
+	switch {
+	case ok:
+		t.Resolution = fmt.Sprintf("customs accepted it (receipt %s)", accepted.ReceiptID)
+	case setting == evtapi.SettingWhenMissed && !passed: // the tenant asks for a case only once the limit passed
+		t.Resolution = "the time limit has not passed for sure"
+	default:
+		t.Active = true
+	}
+	return t
+}
+
+// firstOf names the first n of a list and how many more there are: a case's text has a length (the review of V2.201, L3).
+func firstOf(list []string, n int) string {
+	if len(list) <= n {
+		return strings.Join(list, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(list[:n], ", "), len(list)-n)
+}
+
+// filingLimit is the time limit of a house manifest's filing as CUS judges a late change by it (its FilingLimit; 十八 1): the
+// one its first hand-over recorded (neither blocked nor failed), else now's; not later than the latest it could be at a
+// hand-over made while it was not known (the review of V2.201, M1).
+func filingLimit(m cusapi.HouseManifest, limit limitOf) (cusapi.ManifestTimeLimit, error) {
+	var latest time.Time
 	for _, h := range m.HandOvers {
-		if h.Status != cusapi.SubmissionBlocked && h.Status != cusapi.SubmissionFailed && !h.DeadlineAt.IsZero() {
-			return h.DeadlineAt.UTC(), fmt.Sprintf("recorded with hand-over %s: %s", h.SubmissionID, h.DeadlineSource)
+		switch {
+		case h.Status == cusapi.SubmissionBlocked || h.Status == cusapi.SubmissionFailed:
+		case !h.DeadlineAt.IsZero():
+			if latest.IsZero() || !h.DeadlineAt.After(latest) {
+				return cusapi.ManifestTimeLimit{At: h.DeadlineAt.UTC(), Source: fmt.Sprintf("recorded with hand-over %s: %s", h.SubmissionID, h.DeadlineSource)}, nil
+			}
+		case !h.DeadlineNoLaterThan.IsZero() && (latest.IsZero() || h.DeadlineNoLaterThan.Before(latest)):
+			latest = h.DeadlineNoLaterThan.UTC()
 		}
 	}
-	return time.Time{}, ""
+	now, err := limit(m)
+	if err != nil || latest.IsZero() || !now.At.IsZero() && !now.At.After(latest) {
+		return now, err
+	}
+	if !now.NoLaterThan.IsZero() && now.NoLaterThan.Before(latest) {
+		latest = now.NoLaterThan
+	}
+	if now.Unknown == cusapi.NoLimitCYCutOff { // still for people to enter
+		now.NoLaterThan = latest
+		return now, nil
+	}
+	return cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitAtHandOver, NoLaterThan: latest}, nil
 }
 
 // manifestMode is a house manifest's transport mode, as its first version's data states it.

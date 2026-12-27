@@ -28,6 +28,7 @@ type manifestStandIn struct {
 	mu       sync.Mutex
 	facts    map[string]cusapi.HouseDocumentManifestFacts
 	deadline time.Time
+	unknown  cusapi.ManifestTimeLimit // answered while no limit is set
 }
 
 func (s *manifestStandIn) HouseDocumentForManifest(_ context.Context, _, id string) (cusapi.HouseDocumentManifestFacts, error) {
@@ -40,13 +41,30 @@ func (s *manifestStandIn) HouseDocumentForManifest(_ context.Context, _, id stri
 	return f, nil
 }
 
-func (s *manifestStandIn) ManifestDeadline(context.Context, string, string, string) (time.Time, string, error) {
+func (s *manifestStandIn) ManifestDeadline(context.Context, string, string, string) (cusapi.ManifestTimeLimit, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deadline.IsZero() {
-		return time.Time{}, "", nil
+		return s.unknown, nil
 	}
-	return s.deadline, "the test's limit", nil
+	return cusapi.ManifestTimeLimit{At: s.deadline, Source: "the test's limit"}, nil
+}
+
+// Shipment, Order and Party answer FUL's, COM's and ORG's part of an exporter's customs case of any shipment.
+func (s *manifestStandIn) Shipment(_ context.Context, _, id string) (cusapi.ShipmentFacts, error) {
+	return cusapi.ShipmentFacts{ShipmentID: id, LegalEntityID: "LE", OrderIDs: []string{"O-1"}}, nil
+}
+
+func (s *manifestStandIn) Order(_ context.Context, _, id string) (cusapi.OrderFacts, error) {
+	return cusapi.OrderFacts{OrderID: id, Arrangement: "EXPORTER", ShipperPartyID: "broker-1"}, nil
+}
+
+func (s *manifestStandIn) Party(ctx context.Context, tenant, id string) (cusapi.PartyFacts, error) {
+	p, err := s.CUSSources.Party(ctx, tenant, id)
+	if err == nil && id == "broker-1" {
+		p.Identifiers = map[string]string{"CN_USCC": "91350100M000100Y43"}
+	}
+	return p, err
 }
 
 func (s *manifestStandIn) set(id string, f cusapi.HouseDocumentManifestFacts) {
@@ -500,6 +518,208 @@ func TestHouseManifestsV2152(t *testing.T) {
 		}
 	} else {
 		t.Error("IDP_CARGO_MIGRATOR_DSN is not set: the triggers behind the grants are not tested")
+	}
+}
+
+// V2.201 (验收标准_阶段12_试点准备.md 九 2, 3): once customs has the shipment's export declaration, a change of the filed house manifest
+// is handed over with its change application before the time limit too, by the domain's rule and by the database's; a time
+// limit not known is not recorded, and past the latest it can be asks for the application as well.
+func TestHouseManifestOfDeclaredGoodsV2201(t *testing.T) {
+	w := newManifestWorld(t)
+	ctx, tenant, m := w.ctx, w.tenant, w.cus
+	now := func() time.Time { return time.Now().UTC() }
+	must := func(what string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	get := func(id string) cusapi.HouseManifest {
+		t.Helper()
+		x, err := m.GetHouseManifest(ctx, cusapi.GetHouseManifest{TenantID: tenant, ManifestID: id})
+		must("get", err)
+		return x
+	}
+	hand := func(id, submission string, change *cusapi.ChangeApplication) error {
+		_, err := m.HandOverHouseManifest(ctx, cusapi.HandOverHouseManifest{CommandID: "hand-" + submission, TenantID: tenant, ActorID: "docs-1", ManifestID: id,
+			ExpectedRevision: get(id).Revision, SubmissionID: submission, TransmitterPartyID: "trans-1", Change: change, OccurredAt: now()})
+		return err
+	}
+	// version v of the house bill, reconciled and prepared
+	issue := func(document string, version int) string {
+		t.Helper()
+		w.docs.set(document, houseFacts(document, version, "MB-"+document, int64(5+version)))
+		r, err := m.ReconcileHouseManifests(ctx, cusapi.ReconcileHouseManifests{CommandID: fmt.Sprintf("rec-%s-%d", document, version), TenantID: tenant, ActorID: "worker",
+			DocumentID: document, OccurredAt: now()})
+		if err != nil || len(r.Manifests) != 1 {
+			t.Fatalf("reconcile %s: %+v %v", document, r, err)
+		}
+		id := r.Manifests[0]
+		_, err = m.PrepareHouseManifest(ctx, cusapi.PrepareHouseManifest{CommandID: fmt.Sprintf("prep-%s-%d", document, version), TenantID: tenant, ActorID: "docs-2",
+			ManifestID: id, ExpectedRevision: get(id).Revision, OccurredAt: now()})
+		must("prepare", err)
+		return id
+	}
+	accept := func(id, submission, house string) {
+		t.Helper()
+		_, err := m.RecordManifestReceipt(ctx, cusapi.RecordManifestReceipt{CommandID: "acc-" + submission, TenantID: tenant, ActorID: "docs-1", ManifestID: id,
+			ReceiptID: "R-" + submission, SubmissionID: submission, Kind: cusapi.ManifestReceiptAccepted, Source: cusapi.ReceiptSourceTransmitter,
+			MessageID: "M-" + submission, CustomsAt: now(), HouseNumber: house, EvidenceRef: "transmitter mail", EvidenceSHA256: strings.Repeat("ef", 32), OccurredAt: now()})
+		must("accept", err)
+	}
+	refused := func(err error, says string) bool {
+		return errors.Is(err, cusapi.ErrRejected) && strings.Contains(err.Error(), "CUS_CHANGE_APPLICATION_REQUIRED") && strings.Contains(err.Error(), says)
+	}
+	raw := func(id, submission string, version int) error {
+		fixture, err := w.platform.newDB()
+		must("the fixture's database", err)
+		return (bento.TenantTransactor{DB: fixture, Tenant: tenant}).WithinTransaction(ctx, func(txCtx context.Context) error {
+			e, err := fixture.RequireExecutor(txCtx)
+			if err != nil {
+				return err
+			}
+			if _, err = e.Exec(txCtx, `INSERT INTO cargo_cus.manifest_submission (tenant_id,submission_id,manifest_id,version,transmitter_party_id,transmitter_code,
+                capability_version,status,pdf_sha256,sent_by,sent_at,entered_at) VALUES ($1,$2,$3,$4,'trans-1','3101980002',1,'SENT',$5,'x',now(),now())`,
+				tenant, submission, id, version, strings.Repeat("ab", 32)); err != nil {
+				return err
+			}
+			return errors.New("inserted")
+		})
+	}
+	constraint := func(err error) string {
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) {
+			return pg.ConstraintName
+		}
+		return fmt.Sprint(err)
+	}
+	app := &cusapi.ChangeApplication{Situation: "第 30 条：已经申报", EvidenceRef: "变更申请表.pdf", EvidenceSHA256: strings.Repeat("ab", 32)}
+	w.docs.limit(now().Add(48 * time.Hour))
+
+	id := issue("HBL-D", 1)
+	_, err := m.OpenCustomsCase(ctx, cusapi.OpenCustomsCase{CommandID: "open", TenantID: tenant, ActorID: "docs-1", CaseID: "CC-D", ShipmentID: "SH-HBL-D",
+		ExporterPartyID: "broker-1", OccurredAt: now()})
+	must("open the case", err)
+	receive := func(id, kind, source, number string) {
+		t.Helper()
+		r := cusapi.RecordCustomsReceipt{CommandID: "receipt-" + id, TenantID: tenant, ActorID: "docs-1", CaseID: "CC-D", ReceiptID: id, Kind: kind, Source: source,
+			MessageID: "M-" + id, CustomsAt: now(), DeclarationNo: number, OccurredAt: now()}
+		if source == cusapi.ReceiptSourceOfficialUpload {
+			r.EvidenceRef, r.EvidenceSHA256 = id+".pdf", strings.Repeat("ef", 32)
+		}
+		if kind == cusapi.ReceiptRejected {
+			r.Reason = "申报要素不全"
+		}
+		_, err := m.RecordCustomsReceipt(ctx, r)
+		must("receipt "+id, err)
+	}
+	if x := get(id); x.ExportDeclaration != "" {
+		t.Fatalf("nothing declared: %q", x.ExportDeclaration)
+	}
+	receive("W-1", cusapi.ReceiptReleased, "CUSTOMER", "") // the customer's word
+	if x := get(id); x.ExportDeclaration != cusapi.ExportDeclared {
+		t.Fatalf("the customer's word: %q", x.ExportDeclaration)
+	}
+	must("a first filing of declared goods", hand(id, "HD-1", nil))
+	accept(id, "HD-1", "HB-HBL-D")
+	issue("HBL-D", 2)
+	if err = hand(id, "HD-2", nil); !refused(err, "export declaration") {
+		t.Fatalf("a change of declared goods before the limit: %v", err)
+	}
+	if got := constraint(raw(id, "HD-RAW", 2)); got != "manifest_submission_change_application" {
+		t.Fatalf("the same by hand: %s", got)
+	}
+	// customs rejected the declaration, a second person verified it: declared no more; the database agrees
+	receive("W-2", cusapi.ReceiptRejected, cusapi.ReceiptSourceOfficialUpload, "220120261000000001")
+	if got := constraint(raw(id, "HD-RAW", 2)); got != "manifest_submission_change_application" {
+		t.Fatalf("by hand, the rejection not verified: %s", got)
+	}
+	_, err = m.VerifyCustomsReceipt(ctx, cusapi.VerifyCustomsReceipt{CommandID: "verify", TenantID: tenant, ActorID: "docs-2", ReceiptID: "W-2", ExpectedRevision: 1,
+		OccurredAt: now()})
+	must("verify", err)
+	if x := get(id); x.ExportDeclaration != "" {
+		t.Fatalf("rejected: %q", x.ExportDeclaration)
+	}
+	if got := constraint(raw(id, "HD-RAW", 2)); got != "inserted" {
+		t.Fatalf("by hand, rejected: %s", got)
+	}
+	receive("W-3", cusapi.ReceiptReleased, cusapi.ReceiptSourceOfficialUpload, "220120261000000002") // filed again, not verified yet
+	if err = hand(id, "HD-3", nil); !refused(err, "export declaration") {
+		t.Fatalf("declared again under another number: %v", err)
+	}
+	must("with its application", hand(id, "HD-4", app))
+
+	// a time limit not known: the hand-over records the latest it can be, apart; past it a change states its application
+	w.docs.limit(time.Time{})
+	w.docs.mu.Lock()
+	w.docs.unknown = cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff, Bookings: []string{"BK-1"}, NoLaterThan: now().Add(time.Hour)}
+	w.docs.mu.Unlock()
+	id2 := issue("HBL-E", 1)
+	if row := manifestListHolds(t, ctx, m, tenant)[id2]; row.NoDeadline != cusapi.NoLimitCYCutOff || strings.Join(row.NoDeadlineBookings, ",") != "BK-1" ||
+		row.DeadlineNoLaterThan.IsZero() || !row.DeadlineAt.IsZero() {
+		t.Fatalf("the row of one without its limit: %+v", row)
+	}
+	must("handed over without a known limit", hand(id2, "HE-1", nil))
+	if h := get(id2).HandOvers[0]; !h.DeadlineAt.IsZero() || h.DeadlineSource != "" || h.DeadlineNoLaterThan.IsZero() {
+		t.Fatalf("a limit recorded: %+v", h)
+	}
+	// with the transmitter it is said to be unknown all the same, and why (the review of V2.201, M2)
+	if x, row := get(id2), manifestListHolds(t, ctx, m, tenant)[id2]; x.NoDeadline != cusapi.NoLimitCYCutOff || len(x.NoDeadlineBookings) != 1 ||
+		x.DeadlineNoLaterThan.IsZero() || row.ToHandOver || row.NoDeadline != x.NoDeadline {
+		t.Fatalf("with the transmitter: %+v %+v", x, row)
+	}
+	accept(id2, "HE-1", "HB-HBL-E")
+	issue("HBL-E", 2)
+	w.docs.mu.Lock()
+	w.docs.unknown.NoLaterThan = now().Add(-time.Minute)
+	w.docs.mu.Unlock()
+	if err = hand(id2, "HE-2", nil); !refused(err, "not known") {
+		t.Fatalf("a change past the latest the limit can be: %v", err)
+	}
+	must("with its application", hand(id2, "HE-3", app))
+
+	// the house moves to another master after the hand-over, or to none: the filing's limit is not later than the latest it
+	// could be then (十八 1; the review of V2.201, M1); the database holds the same
+	latest := now().Add(2 * time.Second).Truncate(time.Microsecond)
+	set := func(x cusapi.ManifestTimeLimit) {
+		w.docs.mu.Lock()
+		w.docs.unknown = x
+		w.docs.mu.Unlock()
+	}
+	set(cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff, Bookings: []string{"BK-1"}, NoLaterThan: latest})
+	id3 := issue("HBL-F", 1)
+	must("handed over in time", hand(id3, "HF-1", nil))
+	accept(id3, "HF-1", "HB-HBL-F")
+	issue("HBL-F", 2)
+	set(cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitBooking})
+	if x := get(id3); x.NoDeadline != cusapi.NoLimitAtHandOver || !x.DeadlineNoLaterThan.Equal(latest) {
+		t.Fatalf("its booking gone: %q %s", x.NoDeadline, x.DeadlineNoLaterThan)
+	}
+	time.Sleep(time.Until(latest) + 50*time.Millisecond)
+	if err = hand(id3, "HF-2", nil); !refused(err, "not known") {
+		t.Fatalf("a change after the latest the limit could be, its booking gone: %v", err)
+	}
+	if got := constraint(raw(id3, "HF-RAW", 2)); got != "manifest_submission_change_application" {
+		t.Fatalf("the same by hand: %s", got)
+	}
+	w.docs.limit(now().Add(48 * time.Hour)) // under another master, whose cut-off is known and later
+	if x := get(id3); x.NoDeadline != cusapi.NoLimitAtHandOver || !x.DeadlineAt.IsZero() || !x.DeadlineNoLaterThan.Equal(latest) {
+		t.Fatalf("under another master: %+v", x)
+	}
+	if err = hand(id3, "HF-3", nil); !refused(err, "not known") {
+		t.Fatalf("a change under another master's later limit: %v", err)
+	}
+	must("with its application", hand(id3, "HF-4", app))
+	if h := get(id3).HandOvers; !h[len(h)-1].DeadlineNoLaterThan.IsZero() || h[len(h)-1].DeadlineAt.IsZero() {
+		t.Fatalf("the limit of then, recorded: %+v", h[len(h)-1])
+	}
+	if x := get(id3); x.NoDeadline != cusapi.NoLimitAtHandOver || !x.DeadlineNoLaterThan.Equal(latest) { // the other master's is not this filing's
+		t.Fatalf("after the change: %+v", x)
+	}
+	accept(id3, "HF-4", "HB-HBL-F")
+	issue("HBL-F", 3)
+	if got := constraint(raw(id3, "HF-RAW", 3)); got != "manifest_submission_change_application" {
+		t.Fatalf("by hand, the other master's later limit recorded meanwhile: %s", got)
 	}
 }
 

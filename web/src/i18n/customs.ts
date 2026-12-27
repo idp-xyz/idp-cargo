@@ -52,6 +52,8 @@ const says: ReadonlyArray<readonly [RegExp, (...m: string[]) => string]> = [
   // a declaration's and a house manifest's problems (cus domain, Problems and ManifestProblems)
   [/^line (\d+): (.+)$/, (n, what) => `第 ${n} 行：${lineSays[what!] ?? what}`],
   [/^([a-z_.]+) is missing$/, (f) => `没有填${field(f!)}`],
+  // a house manifest's reminders (V2.201, ManifestReminders)
+  [/^([a-z_.]+) is not given$/, (f) => `没有填${field(f!)}`],
   [/^gross weight is missing$/, () => '没有毛重'],
   [/^a consignee to order takes a notify party$/, () => '收货人是“凭指示”的，要有通知方'],
   [/^customs_of_exit is a customs district's four digits$/, () => '出境关别写 4 位的关区代码，如 2233'],
@@ -81,8 +83,8 @@ const says: ReadonlyArray<readonly [RegExp, (...m: string[]) => string]> = [
   [/^the house document is cancelled$/, () => '分单已取消'],
   [/^the house is under master (\S*) now, not (\S*)$/, (now, was) => `这票货现在挂在主单 ${now || '（没有）'} 下，不在 ${was} 下了`],
   [/^deleted by customs: receipt (\S+)$/, (r) => `海关已删除（回执 ${r}）`],
-  // a time limit's source (manifestLimit)
-  [/^booking (\S+) line (\d+) leg 1 (ETD|ETD \(no CY cut-off\)|\S+) (\S+), less 24 hours \(.*\)$/, (b, l, w, at) => `订舱 ${b} 第 ${l} 行的${whenOf(w!)} ${beijing(at!)}，减 24 小时（海关总署令第 172 号第二十一条，待核对）`],
+  // a time limit's source (manifestLimit; the departure is in one recorded before V2.201 only)
+  [/^booking (\S+) line (\d+) leg 1 (ETD|ETD \(no CY cut-off\)|\S+) (\S+), less 24 hours \(.*\)$/, (b, l, w, at) => `订舱 ${b} 第 ${l} 行的${whenOf(w!)} ${beijing(at!)}，减 24 小时（海关总署令第 172 号第二十一条）`],
   [/^booking (\S+) line (\d+) leg 1 (\S+) (\S+), less (\d+) min \((\S+), (.*), not verified\)$/, (b, l, w, at, n) => `订舱 ${b} 第 ${l} 行的${whenOf(w!)} ${beijing(at!)}，减 ${n} 分钟（跟踪设置里的时限，待核对）`],
   // a release version's reason (follow)
   [/^receipt (\S+) \((\w+)\) disputed: (.+)$/, (r, k, why) => `回执 ${r}（${receiptKinds[k!] ?? k}）标了争议：${why}`],
@@ -118,7 +120,7 @@ const says: ReadonlyArray<readonly [RegExp, (...m: string[]) => string]> = [
 const receiptKinds: Record<string, string> = { ACCEPTED: '受理', REJECTED: '退单', INSPECTION: '查验', HELD: '扣留', RELEASED: '放行', CLEARED: '结关', AMENDMENT_APPROVED: '同意修改', AMENDMENT_REFUSED: '不同意修改', WITHDRAWAL_APPROVED: '同意撤单' };
 const releaseTypes: Record<string, string> = { CONSIGNEE_NAMED: '记名收货人', EXPRESS: '电放', SEA_WAYBILL: '海运单', ORIGINALS: '凭正本' };
 function kindOf(k: string): string { return k === 'house manifest' ? '分舱单' : '出口报关'; }
-function whenOf(w: string): string { return w.startsWith('ETD (') ? '预计开航时间（没有场站截止时间）' : w === 'ETD' ? '预计离港时间' : '场站截止时间'; }
+function whenOf(w: string): string { return w.startsWith('ETD (') ? '预计开航时间（没有截重箱时间）' : w === 'ETD' ? '预计离港时间' : '截重箱时间'; }
 
 /** The Chinese of a text CUS or DOC wrote; several joined by "; " one after the other. */
 export function customsSays(text?: string): string {
@@ -254,16 +256,30 @@ export const customs = {
   manifests: {
     title: '分舱单', show: '看哪些', all: '全部', toUpdate: '待更新', returned: '被退回', note: '分单签发后自动起草；分单改了、撤了或换了主单，会自动起草下一版。',
     cols: { id: '编号', house: '分单号', master: '主单号', shipment: '货票', filing: '报送', draft: '草稿', deadline: '时限', created: '建立时间', legalEntity: '法人', level: '级别', document: '分单', version: '最新版本', receipts: '等核对的回执', revision: '版本号' },
-    needsUpdate: '待更新', lacks: (n: number) => `缺 ${n} 项`, ready: '可以定稿', othersFile: '别人报送（L0）', deleting: '要删除', past: '已过时限', soon: '24 小时内到时限', noDeadline: '没有时限', masterStarts: '主单号',
+    needsUpdate: '待更新', lacks: (n: number) => `缺 ${n} 项`, ready: '可以定稿', othersFile: '别人报送（L0）', deleting: '要删除', past: '已过时限', soon: '24 小时内到时限', noDeadline: '没有时限',
+    noLimit: { NO_CY_CUT_OFF: (b: string) => `时限未知：订舱 ${b} 没有截重箱时间`, NO_BOOKING: () => '没有时限：还没有确认的订舱', NO_DEPARTURE: () => '没有时限：订舱没有起飞时间', AIR_LIMIT_NOT_SET: () => '没有设时限', AIR_LIMIT_NOT_CHECKED: () => '设为不检查时限', UNKNOWN_AT_HAND_OVER: () => '时限未知：第一次交出时订舱没有截重箱时间' } as Record<string, (bookings: string) => string>,
+    noLimitDo: { NO_CY_CUT_OFF: '请操作员在订舱里用“承运人变更”补上“重箱进港截止”，时限就按它减 24 小时算；已经交出的分舱单，算出来比“最晚不会晚于”还晚的不算。订舱正在等取消答复的，先登记取消的结果。', AIR_LIMIT_NOT_SET: '空运的时限在“跟踪设置”的“空运分舱单时限”里设。', AIR_LIMIT_NOT_CHECKED: '在“跟踪设置”的“空运分舱单时限”里设成了不检查。', UNKNOWN_AT_HAND_OVER: '按第一次交出时的船期，只知道时限最晚到什么时候；以后换主单、换船期都不改。过了那个时间再改或删，要写变更申请。' } as Record<string, string>,
+    latest: '最晚不会晚于', toBooking: '去订舱',
+    masterStarts: '主单号',
     tabs: { content: '内容', handOvers: '交接', receipts: '回执', versions: '各版本' },
-    facts: { document: '分单', shipment: '货票', legalEntity: '法人', level: '级别', filing: '报送', deadline: '时限', source: '时限怎么算', end: '结束原因', purpose: '这一版要', version: '版本' },
+    facts: { document: '分单', shipment: '货票', legalEntity: '法人', level: '级别', filing: '报送', deadline: '时限', source: '时限怎么算', noLimit: '怎么补时限', export: '出口报关', end: '结束原因', purpose: '这一版要', version: '版本' },
     parties: { shipper: '发货人', consignee: '收货人', notify: '通知方' }, toOrder: '凭指示：',
     l0: '这个法人的分舱单按 L0：由别人报送，这里只记回执。', ended: (why: string) => `已结束：${why}`,
     problems: '定稿前要补的', problemsNote: '这些要在分单、订单或交易方里补，补好后点“按单证更新”。', noProblems: '没有缺项，可以定稿',
+    reminders: '建议补的', remindersNote: '海关不再要求企业代码，没有也可以定稿和交出；知道的话填上更好。',
+    export: { WITH_BROKER: '报关数据已交给报关行，还没有海关回执', DECLARED: '已经报关' } as Record<string, string>,
     differs: '和上一版的差别', noDiffers: '和上一版内容一样', deleteNote: '这一版是请海关删除：分单取消了，或货换了主单。传输人删除后，记“已删除”的回执，这份分舱单就结束。',
     reconcile: '按单证更新', reconcileNote: '读取分单现在的数据：有变化就更新草稿或起草下一版，没有变化就什么也不做。', reconciled: '已按单证现在的数据更新', prepare: '定稿', prepareNote: '定稿后这一版不能再改。系统会再读一遍分单，有变化就不让定稿。',
     handOver: '交给传输人', handOverNote: (v: number) => `把第 ${v} 版的 PDF 发给传输人，再在这里记下已经交出。系统只记录，不会自动发送。`, transmitter: '传输人', transmitterHint: '只能选申报能力里登记的传输人', noTransmitters: '这个法人的分舱单申报能力里没有生效的传输人：找管理员在“申报能力”里登记',
-    late: '已过时限：改动或删除已经交过的分舱单，要写变更申请（海关总署令第 172 号第三十一条）。', situation: '变更的情形', situationHint: '照变更申请上写的填', changeFile: '变更申请文件', changeColumn: '变更申请',
+    // why a hand-over states its change application, and when it may
+    changeWhy: {
+      declared: '这票货已经报关：改动或删除已经交过的分舱单，不管时限到没到，都要写变更申请（海关总署令第 172 号第三十条、第三十一条）。',
+      late: '已过时限：改动或删除已经交过的分舱单，要写变更申请（海关总署令第 172 号第三十一条）。',
+      latest: '时限未知，但最晚的可能时间已经过了：改动或删除已经交过的分舱单，要写变更申请（海关总署令第 172 号第三十一条）。',
+      asked: '改动或删除已经交过的分舱单，已过时限或者已经报关的，要写变更申请（海关总署令第 172 号第三十条、第三十一条）。',
+    },
+    withBroker: '报关数据已经交给报关行，还没有海关回执：先问清报关行报了没有。已经报了的，勾选下面一项，写变更申请。',
+    stateChange: '这次要写变更申请', situation: '变更的情形', situationHint: '照变更申请上写的填', changeFile: '变更申请文件', changeColumn: '变更申请',
     handOverCols: { id: '交接编号', version: '版本', transmitter: '传输人', status: '状态', at: '交出', deadline: '当时的时限', outcomes: '结果' }, noHandOvers: '还没有交给传输人',
     pending: '上一次交接还在等传输人或海关答复，答复之前不能再交。', outcomeNote: '记下传输人有没有收到。', done: { prepare: '已定稿', handOver: '已记下交给传输人', outcome: '交接结果已记', receipt: '回执已记', verify: '回执已核对', dispute: '回执已标争议', reconcile: '已按单证现在的数据更新' },
     none: '还没有分舱单。分单签发并定下主单后自动起草。', pdfOf: (n: string, v: number) => `${n}-分舱单-v${v}.pdf`,
@@ -303,7 +319,7 @@ export const customs = {
     CUS_CASE_FILED: '已经交给报关行或有回执，不能取消报关案',
     CUS_CASE_ID_TAKEN: '这个案号已经用过了，换一个',
     CUS_CASE_NOT_IN_PROGRESS: '报关案还没有记委托，或已取消：先记委托，才能起草、修改和交出报关单',
-    CUS_CHANGE_APPLICATION_REQUIRED: '已过时限：改动或删除已经交过的分舱单，要写变更申请的情形，并上传申请文件',
+    CUS_CHANGE_APPLICATION_REQUIRED: '已过时限或已经报关：改动或删除已经交过的分舱单，要写变更申请的情形，并上传申请文件',
     CUS_DECLARATION_ID_TAKEN: '这个编号已经用过了，换一个',
     CUS_DECLARATION_INCOMPLETE: '内容不全，还不能定稿：按列出的补上，保存后再定稿',
     CUS_EVIDENCE_UNKNOWN: '凭证文件不对：要先上传给报关，摘要要和上传的一致',

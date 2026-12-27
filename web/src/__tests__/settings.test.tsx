@@ -196,6 +196,12 @@ describe('the carriers’ messages (13)', () => {
     const hand = '; record the refusal by hand (POST /v1/bookings/BK-3/change-refused)';
     expect(reasonText(`the carrier declines the change asked for on booking BK-3 (X no 45G1 (HC) left)${hand}`)).toMatch(/^承运人不同意订舱 BK-3 要求的变更（X no 45G1 \(HC\) left）：在这个订舱上登记“变更被拒”$/);
     expect(reasonText(`the carrier declines the change asked for on booking BK-3${hand}`)).toBe('承运人不同意订舱 BK-3 要求的变更：在这个订舱上登记“变更被拒”');
+    // V2.201: a cancellation refused has its step; what came with it is said along
+    const refused = '; record the refusal by hand (POST /v1/bookings/BK-3/cancellation-refused)';
+    expect(reasonText(`the carrier declines the cancellation asked for on booking BK-3 (X gated in (2); ask later)${refused}`)).toBe('承运人不同意取消订舱 BK-3（X gated in (2); ask later）：在这个订舱上登记“取消被拒”，订舱回到要求取消以前的状态，舱位不变');
+    expect(reasonText(`the carrier declines the cancellation asked for on booking BK-3${refused}, then replay the message: it confirms the booking`)).toContain('这条通知还确认了订舱，登记以后重放它');
+    expect(reasonText('booking BK-3 waits for its cancellation, and the carrier confirms it (X rolled); settle the cancellation with the carrier and record what became of it first (POST /v1/bookings/BK-3/cancellation-confirmed or /cancellation-refused), then replay the message'))
+      .toBe('订舱 BK-3 要求取消中，承运人又来了确认（X rolled）：先和承运人谈妥取消，在这个订舱上登记“取消确认”或“取消被拒”，再重放这条消息');
     expect(reasonText(`the carrier declines the change asked for on booking BK-3; the notification is of T1, before the request was sent (T2): it may answer an earlier one; what it confirms differs from capacity version 1 (leg 1: X)${hand}, and what differs (POST /v1/bookings/BK-3/carrier-change); the carrier also asks for an update: send it through the carrier's channel`))
       .toBe('承运人不同意订舱 BK-3 要求的变更：在这个订舱上登记“变更被拒”。这条通知比申请发出的时间早，可能答的是更早的一次，先核对时间。它确认的内容和现在的舱位也不一样，对照原文一并处理。承运人还要求改订舱申请，按承运人的渠道改好再发');
     expect(reasonText("the carrier asks for an update of the booking request: the HS code; send it through the carrier's channel; BOOK has no booking of carrier P-1 under booking number \"L\"")).toBe('承运人要求改订舱申请：the HS code。按承运人的渠道改好再发。订舱里找不到这一票');
@@ -205,15 +211,17 @@ describe('the carriers’ messages (13)', () => {
     expect(reasonText(`the carrier declines the change asked for on booking BK-3 (A no 45G1 (HC); B HS code mis${hand}`)).toContain('（A no 45G1 (HC); B HS code mis）：在这个订舱上登记“变更被拒”');
     expect(reasonText("the carrier asks for an update of the booking request: X; send it through the carrier's channel; booking BK-9 is carrier line-2's, not this connection's carrier line-1")).toContain('这票订舱是别的承运人的');
     expect(reasonText(`cut-off LCO, which BOOK has no kind for; leg CNSHA-DEHAM's "30 Dec" is neither a date nor a date and time with its offset; ${dates}`)).toBe('承运人确认了订舱 BK-1，有的时间或截止种类系统认不了：对照原文，在这个订舱上手工登记确认');
-    expect(reasonText("booking BK-3 waits for its cancellation, and the carrier states it RECEIVED (gated in already); the carrier may have declined the cancellation: compare what the carrier shows")).toBe('订舱 BK-3 要求取消中，承运人又说“已收到”（gated in already），可能是不同意取消：看承运人那边现在是什么状态');
+    expect(reasonText("booking BK-3 waits for its cancellation, and the carrier states it RECEIVED (gated in already); the carrier may have declined the cancellation: compare what the carrier shows")).toBe('订舱 BK-3 要求取消中，承运人又说“已收到”（gated in already），可能是不同意取消：看承运人那边现在是什么状态，是的话在这个订舱上登记“取消被拒”');
     expect(reasonText(`booking BK-3 holds capacity version 1, and the carrier's confirmation differs (leg 1: CNSGH-DEHAM, in force CNSHG-DEHAM, which may be the same port under another code: if it is, dismiss the message): the carrier confirms booking number X; record it by hand as the carrier's change (POST /v1/bookings/BK-3/carrier-change)`)).toContain('是的话关闭这条消息');
     expect(reasonText("the port CNSHA is not looked up, the location data does not answer (reference: no such location in the current edition: no current edition of the location reference data): replay the message once it does")).toContain('过一会儿重放');
     expect(reasonText("an event at CNTSN, which is no port in the location data, and the movement's port of loading is CNTXG: if it is the same port, record it by hand on the container; then dismiss the message")).toContain('在这个箱上手工登记');
     // the second recheck's N8: a colon in the carrier's words; a confirmation without the booking while its cancellation waits
     expect(reasonText(`the carrier declines the change asked for on booking BK-3 (HS code: missing; vessel full)${hand}`)).toBe('承运人不同意订舱 BK-3 要求的变更（HS code: missing; vessel full）：在这个订舱上登记“变更被拒”');
     const waits = 'booking BK-3 waits for its cancellation, and the carrier confirms it';
+    // recorded before V2.201, when BOOK had no refusal of a cancellation: what to do is told as it is done now
     const settle = '; BOOK records nothing of it until the cancellation is settled: settle it with the carrier, then dismiss the message';
-    expect(reasonText(`${waits}${settle}`)).toBe('订舱 BK-3 要求取消中，承运人又来了确认：和承运人谈妥取消以前，系统里登记不了确认或变更；谈妥以后关闭这条消息');
+    expect(reasonText(`${waits}${settle}`)).toBe('订舱 BK-3 要求取消中，承运人又来了确认：先和承运人谈妥取消，在这个订舱上登记“取消确认”或“取消被拒”，再重放这条消息');
+    expect(reasonText('the carrier declines the cancellation asked for on booking BK-3 (loaded); BOOK has no step for a refused cancellation')).toBe('承运人不同意取消订舱 BK-3（loaded）：在这个订舱上登记“取消被拒”，订舱回到要求取消以前的状态，舱位不变');
     expect(reasonText(`${waits} (note: a (b); c)${settle}`)).toContain('承运人又来了确认（note: a (b); c）：');
     expect(reasonText(`${waits} (note: a): the carrier confirms booking number L, equipment 2x22G1, legs CNSHA-DEHAM${settle}`)).toContain('承运人又来了确认（note: a）：');
     expect(reasonText('the port CN SHA: reference: invalid location query: UNLOCODE code "CN SHA"')).toBe('港口代码 CN SHA 不对：问清是哪个港，手工登记，再关闭这条消息');

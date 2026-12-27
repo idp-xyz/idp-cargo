@@ -328,6 +328,38 @@ func (cl *Clearance) Filed() bool {
 	return false
 }
 
+// Declared reports whether customs has the shipment's export declaration, as far as the forwarder knows (V2.201;
+// 验收标准_阶段12_试点准备.md 九 3; Order 172, article 30: its house manifest is then changed by application only): a receipt not
+// disputed that says so, checked already or not (a customer's word too, on the strict side), other than a rejection or a
+// withdrawal approved, and none of these since: the hand-over it is of still with the broker, or, of an exporter's case, no
+// return that counts of the same number at or after it. cargo_cus.export_declared (cus/000009) reads the same.
+func (cl *Clearance) Declared() bool {
+	if cl.c.Status == CaseCancelled {
+		return false
+	}
+	returns := func(r CustomsReceipt) bool { return r.Kind == ReceiptRejected || r.Kind == ReceiptWithdrawalApproved }
+	return slices.ContainsFunc(cl.receipts, func(r CustomsReceipt) bool {
+		if returns(r) || r.Status() == ReceiptDisputed {
+			return false
+		}
+		if r.SubmissionID != "" {
+			f, ok := cl.filingOf(r.SubmissionID)
+			return ok && f.sub.Status.Live()
+		}
+		return !slices.ContainsFunc(cl.receipts, func(e CustomsReceipt) bool {
+			return returns(e) && e.Counts() && (r.DeclarationNo == "" || e.DeclarationNo == r.DeclarationNo) && !e.CustomsAt.Before(r.CustomsAt)
+		})
+	})
+}
+
+// WithBroker reports whether a declaration of the case is with the broker: handed over, neither failed nor returned. Whether
+// it is with customs already the broker knows.
+func (cl *Clearance) WithBroker() bool {
+	return slices.ContainsFunc(cl.decls, func(d *Declaration) bool {
+		return slices.ContainsFunc(d.state.Submissions, func(s Submission) bool { return s.Status.Live() })
+	})
+}
+
 // filing is a hand-over a receipt may be of: one of the case's declarations', neither blocked nor failed.
 type filing struct {
 	decl *Declaration

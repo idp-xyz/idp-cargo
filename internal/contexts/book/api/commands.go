@@ -364,6 +364,18 @@ type RecordCancellationConfirmed struct {
 	OccurredAt       time.Time
 }
 
+// RecordCancellationRefused records that the carrier does not cancel the booking, with its reason (V2.201): the booking is
+// again in the status it had before the cancellation was asked for, with its capacity and allocation.
+type RecordCancellationRefused struct {
+	CommandID        string
+	TenantID         string
+	ActorID          string
+	BookingID        string
+	ExpectedRevision int64
+	Answer           Answer
+	OccurredAt       time.Time
+}
+
 // WithdrawDraftBooking cancels a draft that was never sent, with a reason.
 type WithdrawDraftBooking struct {
 	CommandID        string
@@ -424,6 +436,7 @@ type Commands interface {
 	RecordCarrierDecline(ctx context.Context, cmd RecordCarrierDecline) (Receipt, error)
 	RequestBookingCancellation(ctx context.Context, cmd RequestBookingCancellation) (Receipt, error)
 	RecordCancellationConfirmed(ctx context.Context, cmd RecordCancellationConfirmed) (Receipt, error)
+	RecordCancellationRefused(ctx context.Context, cmd RecordCancellationRefused) (Receipt, error) // V2.201
 	WithdrawDraftBooking(ctx context.Context, cmd WithdrawDraftBooking) (Receipt, error)
 	ReassignBookingCapacity(ctx context.Context, cmd ReassignBookingCapacity) (Receipt, error)
 	WithdrawMAWB(ctx context.Context, cmd WithdrawMAWB) (Receipt, error) // V2.129
@@ -444,6 +457,7 @@ const (
 	ActionRecordCarrierDecline         = "RecordCarrierDecline"
 	ActionRequestBookingCancellation   = "RequestBookingCancellation"
 	ActionRecordCancellationConfirmed  = "RecordCancellationConfirmed"
+	ActionRecordCancellationRefused    = "RecordCancellationRefused"
 	ActionWithdrawDraftBooking         = "WithdrawDraftBooking"
 	ActionReassignBookingCapacity      = "ReassignBookingCapacity"
 	ActionWithdrawMAWB                 = "WithdrawMAWB"

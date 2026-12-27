@@ -172,19 +172,19 @@ func (s *CUSSources) manifestParty(ctx context.Context, tenant string, p docapi.
 }
 
 // ManifestDeadline answers a house manifest's time limit (manifestLimit), by air with EVT's setting in force now.
-func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mode string) (time.Time, string, error) {
+func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mode string) (cusapi.ManifestTimeLimit, error) {
 	if s.manifests == nil || s.manifests.phy == nil || s.manifests.book == nil {
-		return time.Time{}, "", nil
+		return cusapi.ManifestTimeLimit{}, nil
 	}
 	var air evtSettings
 	version := 0
 	if mode == "AIR" {
 		if s.manifests.settings == nil {
-			return time.Time{}, "", nil
+			return cusapi.ManifestTimeLimit{}, nil
 		}
 		got, err := s.manifests.settings.GetEvtSettings(ctx, evtapi.GetEvtSettings{TenantID: tenant, ActorID: WorkerActor, AsOf: time.Now().UTC()})
 		if err != nil {
-			return time.Time{}, "", err
+			return cusapi.ManifestTimeLimit{}, err
 		}
 		air, version = evtSettings{}, got.Version
 		for _, it := range got.Items {
@@ -195,26 +195,32 @@ func (s *CUSSources) ManifestDeadline(ctx context.Context, tenant, shipment, mod
 }
 
 // manifestLimit is a house manifest's time limit, counted from the confirmed bookings allocated to the shipment's
-// consolidation (none out of one, or with no booking): on the first leg of each of their lines, by sea the CY cut-off,
-// else the departure; by air the departure; the earliest of them, so that with several bookings the limit is never later
-// than the house's own (the review of V2.152, L10), less
-//   - by sea, 24 hours (Order 172 article 21, a third party's copy, to be checked; the thirty-fourth decision 3);
-//   - by air, the tenant's evt.HouseManifestAirLimit (V2.153: not verified, none preset, the thirty-third decision 6);
+// consolidation, on the first leg of each of their lines, and the earliest of them, so that with several bookings the limit is
+// never later than the house's own (the review of V2.152, L10):
+//   - by sea, the CY cut-off less 24 hours (Order 172, article 21: 24 hours before the loading on board; the thirty-fourth
+//     decision 3). A line without its CY cut-off leaves the limit unknown (V2.201; 验收标准_阶段12_试点准备.md 九 2): the ship sails
+//     after it is loaded, so that its departure less 24 hours is too late a limit. It is what the limit is not later than, as is
+//     another line's CY cut-off, less 24 hours;
+//   - by air, the departure less the tenant's evt.HouseManifestAirLimit (V2.153: none preset, the thirty-third decision 6);
 //     none while it is not set.
 //
-// The air rule names the change that set the figure and, given (version > 0), the settings version in force (十六 5; the
-// review of V2.153, M2).
+// Without a limit it answers why. The air rule names the change that set the figure and, given (version > 0), the settings
+// version in force (十六 5; the review of V2.153, M2).
 func manifestLimit(ctx context.Context, phy CUSSourcesMembership, book CUSSourcesBookings, tenant, shipment, mode string, cfg evtSettings,
-	version int) (time.Time, string, error) {
+	version int) (cusapi.ManifestTimeLimit, error) {
+	none := func(why string) (cusapi.ManifestTimeLimit, error) { return cusapi.ManifestTimeLimit{Unknown: why}, nil }
 	var before time.Duration
 	var rule string
 	switch mode {
 	case "SEA":
-		before, rule = 24*time.Hour, "less 24 hours (Order 172 article 21, a third party's copy, to be checked)"
+		before, rule = 24*time.Hour, "less 24 hours (Order 172 article 21)"
 	case "AIR":
 		value, minutes := cfg.minutes(evtapi.SettingHouseManifestAirLimit)
 		if value != evtapi.SettingAhead || minutes <= 0 {
-			return time.Time{}, "", nil
+			if cfg[evtapi.SettingHouseManifestAirLimit].ChangeID != "" { // the tenant's own word
+				return none(cusapi.NoLimitAirNotChecked)
+			}
+			return none(cusapi.NoLimitAirNotSet)
 		}
 		set := "change " + cfg[evtapi.SettingHouseManifestAirLimit].ChangeID
 		if version > 0 {
@@ -222,33 +228,44 @@ func manifestLimit(ctx context.Context, phy CUSSourcesMembership, book CUSSource
 		}
 		before, rule = minutes, fmt.Sprintf("less %d min (%s, %s, not verified)", int64(minutes/time.Minute), evtapi.SettingHouseManifestAirLimit, set)
 	default:
-		return time.Time{}, "", nil
+		return cusapi.ManifestTimeLimit{}, nil
 	}
 	m, err := phy.GetConsolMembership(ctx, phyapi.GetConsolMembership{TenantID: tenant, ShipmentID: shipment})
 	if errors.Is(err, phyapi.ErrNotFound) || err == nil && !m.Live {
-		return time.Time{}, "", nil
+		return none(cusapi.NoLimitBooking)
 	}
 	if err != nil {
-		return time.Time{}, "", err
+		return cusapi.ManifestTimeLimit{}, err
 	}
 	bookings, err := book.ListCapacityForConsumer(ctx, bookapi.ListCapacityForConsumer{TenantID: tenant, ConsolidationID: m.Consolidation.ConsolidationID})
 	if err != nil {
-		return time.Time{}, "", err
+		return cusapi.ManifestTimeLimit{}, err
 	}
-	var earliest time.Time
+	var earliest, latest time.Time // of what the limit counts from; of a line without it, its departure
 	var source string
+	var lacking []string
+	lines := 0
 	for _, b := range bookings {
 		for _, l := range b.Capacity.Lines {
 			if len(l.Legs) == 0 {
 				continue
 			}
+			lines++
 			leg := l.Legs[0]
 			at, what := leg.ETD, "ETD"
 			if mode == "SEA" {
-				what = "ETD (no CY cut-off)"
+				at, what = time.Time{}, manifestCutOff
 				for _, co := range leg.CutOffs {
-					if co.Kind == manifestCutOff && !co.At.IsZero() && (what != manifestCutOff || co.At.Before(at)) {
-						at, what = co.At, manifestCutOff
+					if co.Kind == manifestCutOff && !co.At.IsZero() && (at.IsZero() || co.At.Before(at)) {
+						at = co.At
+					}
+				}
+				if at.IsZero() {
+					if !slices.Contains(lacking, b.BookingID) {
+						lacking = append(lacking, b.BookingID)
+					}
+					if !leg.ETD.IsZero() && (latest.IsZero() || leg.ETD.Before(latest)) {
+						latest = leg.ETD
 					}
 				}
 			}
@@ -257,8 +274,20 @@ func manifestLimit(ctx context.Context, phy CUSSourcesMembership, book CUSSource
 			}
 		}
 	}
-	if earliest.IsZero() {
-		return time.Time{}, "", nil
+	switch {
+	case lines == 0:
+		return none(cusapi.NoLimitBooking)
+	case len(lacking) > 0:
+		if !earliest.IsZero() && (latest.IsZero() || earliest.Before(latest)) {
+			latest = earliest
+		}
+		out := cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff, Bookings: lacking}
+		if !latest.IsZero() {
+			out.NoLaterThan = latest.Add(-before).UTC()
+		}
+		return out, nil
+	case earliest.IsZero():
+		return none(cusapi.NoLimitDeparture)
 	}
-	return earliest.Add(-before).UTC(), source, nil
+	return cusapi.ManifestTimeLimit{At: earliest.Add(-before).UTC(), Source: source}, nil
 }

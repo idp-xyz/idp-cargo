@@ -106,7 +106,7 @@ It was read against the published definition of 2.0.4 (V2.200); 2.0.5 is for DCS
 - **A confirmation of a rejected, declined or cancelled booking** waits: a booking the carrier takes back is booked again.
 - **An amendment or a cancellation asked for:** the booking stays `CONFIRMED` or `PENDING_AMENDMENT`, and the answer is in `amendedBookingStatus` or `bookingCancellationStatus`, its reason in the feedbacks of the notification or of `amendedBooking`.
   - **While the booking's change is open in BOOK**, the answer waits, to be recorded by hand: `AMENDMENT_CONFIRMED` (`/change-confirmed`), `AMENDMENT_DECLINED` and `AMENDMENT_CANCELLED` (`/change-refused`).
-  - **While its cancellation is open**, `CANCELLATION_DECLINED` waits. BOOK has no step for a refused cancellation: the booking stays `CANCELLATION_REQUESTED`, with its capacity, until the carrier confirms one, and a later notification that repeats the refusal waits again. Until then BOOK takes neither a confirmation nor a carrier's change; a notification that brings one waits, to be dismissed once the cancellation is settled.
+  - **While its cancellation is open**, `CANCELLATION_DECLINED` waits, to be recorded by hand as the cancellation's refusal (`/cancellation-refused`, V2.201): the booking is again what it was before the cancellation was asked for, with its capacity. Until the cancellation's answer is recorded, BOOK takes neither a confirmation nor a carrier's change; a notification that brings one waits, to be replayed once it is.
   - The to-do also says what else in the content differs from the capacity in force, and when the notification is older than the request: it may answer an earlier one.
   - Once BOOK has the answer to a change, later notifications that repeat it are read by their content.
   - A confirmation of the same content sent after the request, which mentions neither, waits as well: a carrier that confirms again may have dropped the request.
@@ -114,7 +114,7 @@ It was read against the published definition of 2.0.4 (V2.200); 2.0.5 is for DCS
 - **A light notification** (without `booking`) waits for a person to look at what the carrier shows, unless it only says the carrier has received what was asked for.
 - **`PENDING_UPDATE`, `PENDING_AMENDMENT`:** the carrier asks for more; they wait as a to-do with its feedbacks. A `PENDING_AMENDMENT` that only says the change or the cancellation was received is recorded only.
 - **`CANCELLED`, `CANCELLATION_CONFIRMED`:** wait, to be recorded by hand as the cancellation's confirmation, the carrier's decline or its rejection. For a booking that has ended in BOOK they are recorded only.
-- **`RECEIVED` or `UPDATE_RECEIVED` while the booking waits for its cancellation:** waits, with the feedbacks: a carrier that does not cancel an unconfirmed booking says so by stating it as it was.
+- **`RECEIVED` or `UPDATE_RECEIVED` while the booking waits for its cancellation:** waits, with the feedbacks: a carrier that does not cancel an unconfirmed booking says so by stating it as it was. If it did, the refusal is recorded by hand (`/cancellation-refused`).
 - **Any other `UPDATE_RECEIVED`, and `COMPLETED`:** recorded only.
 
 ## What waits

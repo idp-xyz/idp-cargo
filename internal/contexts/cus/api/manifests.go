@@ -28,6 +28,18 @@ const (
 	ManifestReceiptDeleted        = "DELETED"
 	ReceiptSourceTransmitter      = "TRANSMITTER"
 
+	// Why a house manifest has no time limit (V2.201).
+	NoLimitBooking       = "NO_BOOKING"            // no confirmed booking of its consolidation, or in none
+	NoLimitCYCutOff      = "NO_CY_CUT_OFF"         // by sea: a booking's first leg has no CY cut-off; people enter it
+	NoLimitDeparture     = "NO_DEPARTURE"          // by air: no booking's first leg has its departure
+	NoLimitAirNotSet     = "AIR_LIMIT_NOT_SET"     // by air: the tenant set no figure (evt.HouseManifestAirLimit)
+	NoLimitAirNotChecked = "AIR_LIMIT_NOT_CHECKED" // by air: the tenant set that there is none
+	NoLimitAtHandOver    = "UNKNOWN_AT_HAND_OVER"  // not known when it was handed over first: the latest it could be then holds
+
+	// What is known of the shipment's export declaration (V2.201).
+	ExportWithBroker = "WITH_BROKER" // handed over to the broker, no answer of customs recorded
+	ExportDeclared   = "DECLARED"    // customs has it: a change or a deletion states its change application
+
 	ActionReconcileHouseManifests = "ReconcileHouseManifests"
 	ActionPrepareHouseManifest    = "PrepareHouseManifest"
 	ActionHandOverHouseManifest   = "HandOverHouseManifest"
@@ -60,7 +72,7 @@ type PrepareHouseManifest struct {
 	OccurredAt       time.Time
 }
 
-// ChangeApplication is a change application (Order 172, article 31): its situation, and its evidence.
+// ChangeApplication is a change application (Order 172, articles 30 and 31): its situation, and its evidence.
 type ChangeApplication struct {
 	Situation      string
 	EvidenceRef    string
@@ -70,8 +82,10 @@ type ChangeApplication struct {
 // HandOverHouseManifest records the latest version handed over to a transmitter the house manifest capability lists
 // (then and now), with the PDF's digest and the time limit; refused and recorded BLOCKED otherwise (CUS_FILING_BLOCKED).
 // A change or a deletion of a filing handed over, sent after the filing's time limit (the one its first hand-over
-// recorded; at the later of OccurredAt and its entry), states its change application (CUS_CHANGE_APPLICATION_REQUIRED;
-// the owner's decision, 十八 1).
+// recorded; at the later of OccurredAt and its entry), or once customs has the shipment's export declaration (V2.201),
+// states its change application (CUS_CHANGE_APPLICATION_REQUIRED; the owner's decision, 十八 1). While the time limit is not
+// known, a hand-over records the latest it could be (DeadlineNoLaterThan), which the filing's limit is not later than
+// afterwards.
 type HandOverHouseManifest struct {
 	CommandID          string
 	TenantID           string
@@ -191,6 +205,7 @@ type ManifestVersion struct {
 	Status     string
 	Content    ManifestContent
 	Problems   []string `json:",omitzero"`
+	Reminders  []string `json:",omitzero"` // what a draft is better with and may be without: the parties' codes (V2.201)
 	SHA256     string   `json:",omitzero"`
 	Reason     string   `json:",omitzero"`
 	DraftedBy  string
@@ -201,20 +216,21 @@ type ManifestVersion struct {
 
 // ManifestHandOver is a hand-over of a house manifest version to a transmitter.
 type ManifestHandOver struct {
-	SubmissionID       string
-	Version            int
-	TransmitterPartyID string
-	TransmitterCode    string `json:",omitzero"`
-	CapabilityVersion  int    `json:",omitzero"`
-	Status             string
-	PDFSHA256          string             `json:"pdf_sha256,omitzero"`
-	BlockReason        string             `json:",omitzero"`
-	DeadlineAt         time.Time          `json:",omitzero"`
-	DeadlineSource     string             `json:",omitzero"`
-	Change             *ChangeApplication `json:",omitzero"`
-	SentBy             string
-	SentAt             time.Time
-	Outcomes           []HandOverOutcome
+	SubmissionID        string
+	Version             int
+	TransmitterPartyID  string
+	TransmitterCode     string `json:",omitzero"`
+	CapabilityVersion   int    `json:",omitzero"`
+	Status              string
+	PDFSHA256           string             `json:"pdf_sha256,omitzero"`
+	BlockReason         string             `json:",omitzero"`
+	DeadlineAt          time.Time          `json:",omitzero"`
+	DeadlineSource      string             `json:",omitzero"`
+	DeadlineNoLaterThan time.Time          `json:",omitzero"` // of a limit not known then, the latest it could be (V2.201)
+	Change              *ChangeApplication `json:",omitzero"`
+	SentBy              string
+	SentAt              time.Time
+	Outcomes            []HandOverOutcome
 }
 
 // HouseManifest is a house manifest with its versions, hand-overs and receipts.
@@ -237,8 +253,12 @@ type HouseManifest struct {
 	CreatedAt     time.Time
 	// GetHouseManifest's: the time limit of its filing (V2.192), as HouseManifestSummary's; past it a change or a deletion
 	// states its change application
-	DeadlineAt     time.Time `json:",omitzero"`
-	DeadlineSource string    `json:",omitzero"`
+	DeadlineAt          time.Time `json:",omitzero"`
+	DeadlineSource      string    `json:",omitzero"`
+	NoDeadline          string    `json:",omitzero"`
+	NoDeadlineBookings  []string  `json:",omitzero"`
+	DeadlineNoLaterThan time.Time `json:",omitzero"`
+	ExportDeclaration   string    `json:",omitzero"` // GetHouseManifest's, of one we file (V2.201): WITH_BROKER, DECLARED, or empty
 }
 
 // Queries of house manifests.
@@ -327,10 +347,21 @@ type HouseDocumentManifestFacts struct {
 	Voyage          string
 }
 
+// ManifestTimeLimit is the time limit of a shipment's house manifest and where it comes from, or why there is none
+// (V2.201; 验收标准_阶段12_试点准备.md 九 2, 4): Unknown, of NO_CY_CUT_OFF with the bookings that lack it and what the limit is not
+// later than, once known; of UNKNOWN_AT_HAND_OVER, which CUS answers itself, with the latter only.
+type ManifestTimeLimit struct {
+	At          time.Time
+	Source      string
+	Unknown     string
+	Bookings    []string
+	NoLaterThan time.Time
+}
+
 // ManifestSources is what the platform reads for house manifests (V2.152): DOC's house document, and the time limit
-// of a shipment's manifest (sea: its booking's CY cut-off, else its departure, less 24 hours, the thirty-fourth
-// decision 3; air: none until a tenant's setting, V2.153).
+// of a shipment's manifest (sea: its bookings' CY cut-off less 24 hours, the thirty-fourth decision 3, and since V2.201 never
+// their departure; air: none until a tenant's setting, V2.153).
 type ManifestSources interface {
 	HouseDocumentForManifest(ctx context.Context, tenantID, documentID string) (HouseDocumentManifestFacts, error)
-	ManifestDeadline(ctx context.Context, tenantID, shipmentID, mode string) (at time.Time, source string, err error)
+	ManifestDeadline(ctx context.Context, tenantID, shipmentID, mode string) (ManifestTimeLimit, error)
 }

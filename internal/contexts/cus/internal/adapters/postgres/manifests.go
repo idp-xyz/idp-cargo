@@ -77,7 +77,7 @@ func (s ManifestStore) read(ctx context.Context, tenant, id string, lock bool) (
 		return nil, 0, err
 	}
 	rows, err = q.Query(ctx, `SELECT s.submission_id, s.version, s.transmitter_party_id, s.transmitter_code, s.capability_version, s.status, s.pdf_sha256,
-            s.block_reason, s.deadline_at, s.deadline_source, s.change_situation, s.change_evidence_reference, s.change_evidence_sha256, s.sent_by, s.sent_at,
+            s.block_reason, s.deadline_at, s.deadline_source, s.no_later_than, s.change_situation, s.change_evidence_reference, s.change_evidence_sha256, s.sent_by, s.sent_at,
             s.entered_at,
             coalesce((SELECT json_agg(json_build_object('outcome_no', o.outcome_no, 'outcome', o.outcome, 'evidence_reference', o.evidence_reference,
               'evidence_sha256', o.evidence_sha256, 'reason', o.reason, 'recorded_by', o.recorded_by, 'recorded_at', o.recorded_at, 'entered_at', o.entered_at)
@@ -90,11 +90,11 @@ func (s ManifestStore) read(ctx context.Context, tenant, id string, lock bool) (
 		var x cus.ManifestSubmission
 		var code, pdf, block, dsrc, situation, evRef, evSHA *string
 		var capability *int
-		var deadline *time.Time
+		var deadline, latest *time.Time
 		var sstatus string
 		var outcomes []byte
-		if err = rows.Scan(&x.SubmissionID, &x.Version, &x.BrokerPartyID, &code, &capability, &sstatus, &pdf, &block, &deadline, &dsrc, &situation, &evRef,
-			&evSHA, &x.SentBy, &x.SentAt, &x.EnteredAt, &outcomes); err != nil {
+		if err = rows.Scan(&x.SubmissionID, &x.Version, &x.BrokerPartyID, &code, &capability, &sstatus, &pdf, &block, &deadline, &dsrc, &latest, &situation,
+			&evRef, &evSHA, &x.SentBy, &x.SentAt, &x.EnteredAt, &outcomes); err != nil {
 			rows.Close()
 			return nil, 0, err
 		}
@@ -104,6 +104,8 @@ func (s ManifestStore) read(ctx context.Context, tenant, id string, lock bool) (
 		}
 		if deadline != nil {
 			x.Deadline = cus.Deadline{At: deadline.UTC(), Source: deref(dsrc)}
+		} else if latest != nil {
+			x.Deadline = cus.Deadline{NoLaterThan: latest.UTC()}
 		}
 		if situation != nil {
 			x.Change = &cus.ChangeApplication{Situation: *situation, EvidenceRef: deref(evRef), EvidenceSHA256: deref(evSHA)}
@@ -310,10 +312,10 @@ func (s ManifestStore) write(ctx context.Context, q bentopg.Executor, m *cus.Man
 		}
 		if err := exec(`INSERT INTO cargo_cus.manifest_submission (tenant_id,submission_id,manifest_id,version,transmitter_party_id,transmitter_code,
             capability_version,status,pdf_sha256,block_reason,deadline_at,deadline_source,change_situation,change_evidence_reference,change_evidence_sha256,
-            sent_by,sent_at,entered_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`, st.TenantID, x.SubmissionID, st.ManifestID, x.Version, x.BrokerPartyID,
+            sent_by,sent_at,entered_at,no_later_than)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`, st.TenantID, x.SubmissionID, st.ManifestID, x.Version, x.BrokerPartyID,
 			null(x.BrokerCustomsCode), null(x.CapabilityVersion), string(x.Status), null(x.PDFSHA256), null(x.BlockReason), nullTime(x.Deadline.At),
-			null(x.Deadline.Source), situation, evRef, evSHA, x.SentBy, x.SentAt, x.EnteredAt); err != nil {
+			null(x.Deadline.Source), situation, evRef, evSHA, x.SentBy, x.SentAt, x.EnteredAt, nullTime(x.Deadline.NoLaterThan)); err != nil {
 			return err
 		}
 	}

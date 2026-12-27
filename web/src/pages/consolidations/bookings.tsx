@@ -362,6 +362,7 @@ type BookingDialog =
   | 'carrierChange'
   | 'cancellationRequest'
   | 'cancellationConfirmed'
+  | 'cancellationRefused'
   | 'withdraw'
   | 'reassign'
   | 'release';
@@ -458,6 +459,7 @@ export function BookingPage() {
           action(b.actions.carrierChange, 'book:RecordCarrierChange', 'carrierChange', st === 'CONFIRMED' || st === 'CHANGE_REQUESTED'),
           action(b.actions.cancellationRequest, 'book:RequestBookingCancellation', 'cancellationRequest', st === 'CONFIRMED' || st === 'REQUESTED' || st === 'ACKNOWLEDGED' || st === 'CHANGE_REQUESTED'),
           action(b.actions.cancellationConfirmed, 'book:RecordCancellationConfirmed', 'cancellationConfirmed', st === 'CANCELLATION_REQUESTED'),
+          action(b.actions.cancellationRefused, 'book:RecordCancellationRefused', 'cancellationRefused', st === 'CANCELLATION_REQUESTED'),
           action(b.actions.reassign, 'book:ReassignBookingCapacity', 'reassign', st === 'CONFIRMED' || st === 'CHANGE_REQUESTED'),
           // the release's first step is AIR's (the booking taken off the movement), then BOOK withdraws the shared MAWB
           action(b.actions.release, 'air:UnlinkCarrierBooking', 'release', (st === 'CONFIRMED' || st === 'CHANGE_REQUESTED') && isAir(x.kind) && (x.mawb_shared_with ?? []).length > 0),
@@ -717,10 +719,11 @@ function BookingCommands({ booking, revision, dialog, close, done, onOperation }
     case 'rejection':
     case 'decline':
     case 'changeRefused':
-    case 'cancellationConfirmed': {
-      const path = { acknowledgement: 'acknowledgement', rejection: 'rejection', decline: 'decline', changeRefused: 'change-refused', cancellationConfirmed: 'cancellation-confirmed' }[dialog];
+    case 'cancellationConfirmed':
+    case 'cancellationRefused': {
+      const path = { acknowledgement: 'acknowledgement', rejection: 'rejection', decline: 'decline', changeRefused: 'change-refused', cancellationConfirmed: 'cancellation-confirmed', cancellationRefused: 'cancellation-refused' }[dialog];
       const withReason = dialog !== 'acknowledgement' && dialog !== 'cancellationConfirmed';
-      const reasonRequired = dialog === 'rejection' || dialog === 'decline';
+      const reasonRequired = dialog === 'rejection' || dialog === 'decline' || dialog === 'cancellationRefused';
       return (
         <CommandDialog {...common} title={title} description={b.notes[dialog]} path={`${base}/${path}`} body={() => { const a = answer(dialog === 'acknowledgement', withReason, false, reasonRequired); return typeof a === 'string' ? a : { answer: a }; }}>
           {answerFields(dialog === 'acknowledgement', withReason, reasonRequired)}

@@ -66,12 +66,13 @@ type ListHouseManifestSummaries struct {
 	ShipmentIDs   string
 	After         string
 	Limit         int
+	NoTimeLimits  bool `json:"-"` // the caller reads no time limit: none is asked for (the workbench; the recheck of V2.201, L1)
 }
 
 // HouseManifestSummary is a house manifest's row. Version and Purpose are its latest version's, Problems what keeps that
 // version, a draft, from being prepared. DeadlineAt is the time limit of its filing (FilingLimit): the one its first
-// hand-over was made against, else, while its latest version is not with the transmitter, the one in force now; none (a
-// zero time) when none is known. ReceiptsToCheck counts an open manifest's receipts that wait for another person's check.
+// hand-over was made against, else, of an open one we file, the one in force now; none (a zero time) when none is known,
+// with why. ReceiptsToCheck counts an open manifest's receipts that wait for another person's check.
 type HouseManifestSummary struct {
 	ManifestID      string
 	DocumentID      string
@@ -90,8 +91,12 @@ type HouseManifestSummary struct {
 	ReceiptsToCheck int
 	DeadlineAt      time.Time `json:",omitzero"`
 	DeadlineSource  string    `json:",omitzero"`
-	CreatedAt       time.Time
-	Revision        int64
+	// of one without a time limit: why, the bookings without their CY cut-off, and what the limit is not later than (V2.201)
+	NoDeadline          string    `json:",omitzero"`
+	NoDeadlineBookings  []string  `json:",omitzero"`
+	DeadlineNoLaterThan time.Time `json:",omitzero"`
+	CreatedAt           time.Time
+	Revision            int64
 }
 
 // HouseManifestList is a page of house manifests; Next is the After of the next page, empty on the last.

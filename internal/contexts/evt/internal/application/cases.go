@@ -350,7 +350,7 @@ func noLongerFound(kind, scopeKind, scopeID string) string {
 	case evt.CaseManifestReturned: // V2.153
 		return "the return no longer counts, or the house manifest is gone"
 	case evt.CaseManifestDeadline:
-		return "the house manifest is gone, or its time limit no longer applies"
+		return "the house manifest is gone, or its time limit moved, became known or no longer applies"
 	case evt.CaseCostDispute: // V2.164
 		return "FIN recorded the dispute resolved, or the invoice cancelled"
 	}

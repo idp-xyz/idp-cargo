@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
@@ -78,11 +78,20 @@ export function manifestSteps(x: Manifest): { reconcile: boolean; prepare: boole
   return { reconcile: open, prepare: open && l1 && last?.status === 'DRAFT', handOver: open && l1 && last?.status === 'PREPARED' && !pending && !returned && !taken, pending: open && pending, receipt: open };
 }
 
-/** Whether a hand-over now states a change application: one of a filing handed over before, after its time limit. */
-export function needsChange(x: Manifest, now: Date): boolean {
+/** Whether a filing was handed over before: a hand-over now changes it, or deletes it. */
+export function filedBefore(x: Manifest): boolean {
   const purpose = (v?: number) => (x.versions ?? []).find((r) => r.version === v)?.purpose;
-  const before = (x.hand_overs ?? []).some((h) => h.status !== 'BLOCKED' && h.status !== 'FAILED' && purpose(h.version) === 'FILE');
-  return before && isSet(x.deadline_at) && now.getTime() > new Date(x.deadline_at).getTime();
+  return (x.hand_overs ?? []).some((h) => h.status !== 'BLOCKED' && h.status !== 'FAILED' && purpose(h.version) === 'FILE');
+}
+
+/** Why a hand-over now states a change application, "" when it need not: one of a filing handed over before, of goods
+ * customs has the declaration of (V2.201), or after its time limit, or, that not known, after the latest it can be. */
+export function needsChange(x: Manifest, now: Date): keyof typeof m.changeWhy | '' {
+  const past = (at?: string) => isSet(at) && now.getTime() > new Date(at).getTime();
+  if (!filedBefore(x)) return '';
+  if (x.export_declaration === 'DECLARED') return 'declared';
+  if (isSet(x.deadline_at)) return past(x.deadline_at) ? 'late' : '';
+  return past(x.deadline_no_later_than) ? 'latest' : '';
 }
 
 export interface HandOverForm {
@@ -153,6 +162,8 @@ export function HouseManifestPage() {
           [m.facts.level, enums.name('cus.level', x.level)],
           [m.facts.deadline, <Deadline key="t" x={x} />],
           ...(x.deadline_source ? [[m.facts.source, customsSays(x.deadline_source)] as [string, string]] : []),
+          ...(m.noLimitDo[x.no_deadline ?? ''] ? [[x.no_deadline === 'UNKNOWN_AT_HAND_OVER' ? m.facts.source : m.facts.noLimit, <NoLimitHelp key="n" x={x} />] as [string, ReactNode]] : []),
+          ...(x.export_declaration ? [[m.facts.export, m.export[x.export_declaration] ?? x.export_declaration] as [string, string]] : []),
         ]} />
         {pdf.problem}
         {versions.length > 1 && <SelectField label={m.facts.version} value={String(chosen?.version ?? '')} onChange={setShown} options={versions.slice().reverse().map((v) => ({ value: String(v.version), label: versionLabel(v, enums.name) }))} />}
@@ -161,6 +172,7 @@ export function HouseManifestPage() {
             <h3 className="text-[15px] font-medium">{m.problems}</h3>
             {(chosen.problems ?? []).length > 0 && <p className="text-[13px] text-idpxyz-textMuted">{m.problemsNote}</p>}
             <Problems list={chosen.problems} none={m.noProblems} />
+            <Reminders list={chosen.reminders} />
           </div>
         )}
         <Facts rows={contentRows(chosen?.content).map(([label, v]) => [label, v || <Unset key={label} />])} />
@@ -181,7 +193,8 @@ export function HouseManifestPage() {
             { id: 'transmitter', header: m.handOverCols.transmitter, accessorFn: (h) => (h.transmitter_code ? zhCN.withNote(h.transmitter_party_id ?? '', h.transmitter_code) : (h.transmitter_party_id ?? '')) },
             { id: 'status', header: m.handOverCols.status, accessorFn: (h) => enums.name('cus.hand_over.status', h.status), cell: (v) => <Tag tone={handOverTone(v.row.original.status)}>{enums.name('cus.hand_over.status', v.row.original.status)}</Tag> },
             { id: 'at', header: m.handOverCols.at, accessorFn: (h) => h.sent_at ?? '', cell: (v) => <span>{who(v.row.original.sent_by)} · <DateTime at={v.row.original.sent_at} /></span> },
-            { id: 'deadline', header: m.handOverCols.deadline, accessorFn: (h) => (isSet(h.deadline_at) ? h.deadline_at : ''), cell: (v) => (isSet(v.row.original.deadline_at) ? <DateTime at={v.row.original.deadline_at} /> : <Unset />) },
+            { id: 'deadline', header: m.handOverCols.deadline, accessorFn: (h) => (isSet(h.deadline_at) ? h.deadline_at : isSet(h.deadline_no_later_than) ? h.deadline_no_later_than : ''),
+              cell: (v) => (isSet(v.row.original.deadline_at) ? <DateTime at={v.row.original.deadline_at} /> : isSet(v.row.original.deadline_no_later_than) ? <span>{m.latest} <DateTime at={v.row.original.deadline_no_later_than} /></span> : <Unset />) },
             { id: 'change', header: m.changeColumn, enableSorting: false, accessorFn: (h) => h.change?.situation ?? '', cell: (v) => (v.row.original.change ? <span className="flex flex-col items-start"><span>{v.row.original.change.situation}</span><EvidenceView reference={v.row.original.change.evidence_ref} sha={v.row.original.change.evidence_sha256} /></span> : null) },
             { id: 'outcomes', header: m.handOverCols.outcomes, enableSorting: false, accessorFn: () => '', cell: (v) => <Outcomes list={v.row.original.outcomes} block={v.row.original.block_reason} /> },
             { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (v) => (outcomesFor(v.row.original.status, answered(v.row.original.submission_id)).length > 0 ? act(zhCN.customs.declaration.outcome, 'cus:RecordManifestOutcome', { outcome: v.row.original }, x.status === 'OPEN') : null) },
@@ -228,12 +241,35 @@ export function HouseManifestPage() {
         actions={[act(m.prepare, 'cus:PrepareHouseManifest', 'prepare', may.prepare), act(m.handOver, 'cus:HandOverHouseManifest', 'handOver', may.handOver), act(m.reconcile, 'cus:ReconcileHouseManifests', 'reconcile', may.reconcile)]}
         tabs={tabs} tab={tabs.some((t) => t.id === tab) ? tab : 'content'} onTab={setTab} />
       {dialog === 'reconcile' && <ReconcileDialog document={x.document_id ?? ''} onClose={() => setDialog(null)} onDone={done('reconcile')} />}
-      {dialog === 'prepare' && <ConfirmDialog common={common(`/v1/house-manifests/${enc(id)}/prepare`, 'prepare')} title={m.prepare} description={m.prepareNote}>{last?.purpose === 'FILE' && <Problems list={last.problems} none={m.noProblems} />}</ConfirmDialog>}
+      {dialog === 'prepare' && <ConfirmDialog common={common(`/v1/house-manifests/${enc(id)}/prepare`, 'prepare')} title={m.prepare} description={m.prepareNote}>{last?.purpose === 'FILE' && <><Problems list={last.problems} none={m.noProblems} /><Reminders list={last.reminders} /></>}</ConfirmDialog>}
       {dialog === 'handOver' && (
         <HandOverDialog x={x} id={submission} common={{ ...common(`/v1/house-manifests/${enc(id)}/hand-overs`, 'handOver'), onRefused: refused }} pdf={<><Button variant="outline" className="self-start text-[14px]" onClick={() => savePDF(last?.version)}>{zhCN.customs.declaration.pdf}</Button>{pdf.problem}</>} />
       )}
       {dialog && typeof dialog === 'object' && <OutcomeDialog common={common(`/v1/manifest-hand-overs/${enc(dialog.outcome.submission_id ?? '')}/outcomes`, 'outcome')} status={handOverNow(x.hand_overs, dialog.outcome).status} answered={answered(dialog.outcome.submission_id)} note={m.outcomeNote} />}
     </>
+  );
+}
+
+/** What a draft is better with and may be without (V2.201): it keeps nothing from being prepared. */
+function Reminders({ list }: { list?: string[] }) {
+  if ((list ?? []).length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1">
+      <h3 className="text-[15px] font-medium">{m.reminders}</h3>
+      <p className="text-[13px] text-idpxyz-textMuted">{m.remindersNote}</p>
+      <ul className="list-disc pl-6">{(list ?? []).map((r) => <li key={r}>{customsSays(r)}</li>)}</ul>
+    </div>
+  );
+}
+
+/** What gives a manifest its time limit (V2.201), with the way to the bookings that lack their CY cut-off. */
+function NoLimitHelp({ x }: { x: Manifest }) {
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <span>{m.noLimitDo[x.no_deadline ?? '']}</span>
+      {(x.no_deadline_bookings ?? []).map((b) => <Link key={b} to="/bookings/$id" params={{ id: b }} className="text-idpxyz-accent underline">{m.toBooking} {b}</Link>)}
+      {isSet(x.deadline_no_later_than) && <span>{m.latest} <DateTime at={x.deadline_no_later_than} /></span>}
+    </span>
   );
 }
 
@@ -269,10 +305,13 @@ function HandOverDialog({ x, id, common, pdf }: { x: Manifest; id: string; commo
   const listed = (capability.data?.data.brokers ?? []).filter((b) => b.in_force);
   const [f, setF] = useState<Omit<HandOverForm, 'id'>>({ transmitter: '', situation: '', evidence: noEvidence });
   const [asked, setAsked] = useState(false);
+  const [stated, setStated] = useState(false);
   const set = (patch: Partial<HandOverForm>) => setF((was) => ({ ...was, ...patch }));
   const form = { ...f, id, transmitter: f.transmitter || (listed.length === 1 ? (listed[0]!.party_id ?? '') : '') };
-  // CUS judges the time limit at the hand-over; past it here, or once CUS asked, the form asks for what CUS will
-  const change = asked || needsChange(x, new Date(serverNow()));
+  // CUS judges the time limit and the declaration at the hand-over; known here, or once CUS asked, the form asks for what
+  // CUS will; else a change may state its application all the same (V2.201)
+  const why = needsChange(x, new Date(serverNow())) || (asked ? 'asked' : '');
+  const change = why !== '' || stated;
   const last = (x.versions ?? []).at(-1);
   return (
     <CommandDialog {...common} title={m.handOver} submitLabel={m.handOver} description={m.handOverNote(last?.version ?? 0)}
@@ -281,9 +320,17 @@ function HandOverDialog({ x, id, common, pdf }: { x: Manifest; id: string; commo
       {capability.isError && <ProblemView error={capability.error} onRetry={() => void capability.refetch()} />}
       {capability.isSuccess && listed.length === 0 && <p role="alert" className="text-amber-900">{m.noTransmitters}</p>}
       <SelectField label={m.transmitter} value={form.transmitter} onChange={(v) => set({ transmitter: v })} empty="" hint={m.transmitterHint} options={listed.map((b) => ({ value: b.party_id ?? '', label: zhCN.withNote(b.party_id ?? '', b.customs_code ?? '') }))} />
+      <p className="flex flex-wrap items-center gap-2"><span className="text-idpxyz-textMuted">{m.facts.deadline}</span><Deadline x={x} /></p>
+      {m.noLimitDo[x.no_deadline ?? ''] && <p className="text-[13px] text-idpxyz-textMuted">{m.noLimitDo[x.no_deadline ?? '']}{isSet(x.deadline_no_later_than) && <> {m.latest} <DateTime at={x.deadline_no_later_than} /></>}</p>}
+      {why === '' && filedBefore(x) && (
+        <>
+          {x.export_declaration === 'WITH_BROKER' && <p className="text-amber-900">{m.withBroker}</p>}
+          <label className="flex items-center gap-2"><input type="checkbox" checked={stated} onChange={(e) => setStated(e.target.checked)} />{m.stateChange}</label>
+        </>
+      )}
       {change && (
         <>
-          <p className="text-amber-900">{m.late}</p>
+          {why && <p className="text-amber-900">{m.changeWhy[why]}</p>}
           <TextField label={m.situation} hint={m.situationHint} value={f.situation} onChange={(v) => set({ situation: v })} required maxLength={500} />
           <EvidenceInput label={m.changeFile} value={f.evidence} onChange={(v) => set({ evidence: v })} />
         </>

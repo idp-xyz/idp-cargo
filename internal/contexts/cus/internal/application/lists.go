@@ -155,16 +155,29 @@ func (q Queries) ManifestSummaries(ctx context.Context, tenant string, f Manifes
 	return out, next, err
 }
 
-// ManifestLimit is the time limit of a house manifest's filing: the one its first hand-over recorded, else, while its
-// latest version is not with the transmitter, the one in force now, asked outside any CUS transaction (rule T3).
-func ManifestLimit(ctx context.Context, sources api.ManifestSources, m *cus.Manifest) (cus.Deadline, error) {
-	limit := m.FilingLimit(cus.Deadline{})
-	if !limit.At.IsZero() || !m.ToHandOver() || sources == nil {
-		return limit, nil
+// ManifestLimit is the time limit of a house manifest's filing: the one its first hand-over recorded, else, of an open one
+// we file, with the transmitter or not (the review of V2.201, M2), the one in force now or why there is none (V2.201), asked
+// outside any CUS transaction (rule T3). What a hand-over recorded as the latest it could be bounds both (FilingLimit).
+func ManifestLimit(ctx context.Context, sources api.ManifestSources, m *cus.Manifest) (api.ManifestTimeLimit, error) {
+	limit, st := m.FilingLimit(cus.Deadline{}), m.State()
+	var now api.ManifestTimeLimit
+	if limit.At.IsZero() && st.Status == cus.ManifestOpen && st.Level == cus.L1 && sources != nil {
+		var err error
+		if now, err = sources.ManifestDeadline(ctx, st.TenantID, st.ShipmentID, m.Latest().Content.Mode); err != nil {
+			return api.ManifestTimeLimit{}, err
+		}
+		limit = m.FilingLimit(cus.Deadline{At: now.At, Source: now.Source, NoLaterThan: now.NoLaterThan})
 	}
-	st := m.State()
-	at, source, err := sources.ManifestDeadline(ctx, st.TenantID, st.ShipmentID, m.Latest().Content.Mode)
-	return cus.Deadline{At: at, Source: source}, err
+	switch {
+	case !limit.At.IsZero():
+		return api.ManifestTimeLimit{At: limit.At, Source: limit.Source}, nil
+	case now.Unknown == api.NoLimitCYCutOff: // still for people to enter
+		now.NoLaterThan = limit.NoLaterThan
+		return now, nil
+	case !limit.NoLaterThan.IsZero():
+		return api.ManifestTimeLimit{Unknown: api.NoLimitAtHandOver, NoLaterThan: limit.NoLaterThan}, nil
+	}
+	return now, nil
 }
 
 // evidenceOf answers the evidence a command names: each file's reference and SHA-256.
