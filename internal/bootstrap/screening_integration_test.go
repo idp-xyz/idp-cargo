@@ -321,7 +321,14 @@ func TestScreeningRacesV2155(t *testing.T) {
 	if err != nil || len(holds) == 0 {
 		t.Fatalf("the cases held: %+v %v", holds, err)
 	}
-	for _, c := range holds {
+	for i, c := range holds {
+		// 二十七 1: held since the first run of the hold, both runs of defense-x being held; the longest held first
+		if c.HeldSince.IsZero() || (c.CaseID == one.CaseID && !c.HeldSince.Equal(one.Runs[0].At)) {
+			t.Errorf("case %s is held since %v, its runs %+v", c.CaseID, c.HeldSince, c.Runs)
+		}
+		if i > 0 && holds[i-1].Status != cusapi.ScreeningConfirmed && c.Status != cusapi.ScreeningConfirmed && c.HeldSince.Before(holds[i-1].HeldSince) {
+			t.Errorf("case %s, held since %v, comes after one held since %v", c.CaseID, c.HeldSince, holds[i-1].HeldSince)
+		}
 		for _, r := range c.Runs {
 			for _, x := range r.Matches {
 				if x.EntryName == "" {
@@ -329,6 +336,33 @@ func TestScreeningRacesV2155(t *testing.T) {
 				}
 			}
 		}
+	}
+	first, err := m.cus.ListScreeningHolds(as("carla"), cusapi.ListScreeningHolds{TenantID: tenant, Limit: 1})
+	if err != nil || len(first) != 1 || first[0].CaseID != holds[0].CaseID {
+		t.Errorf("the longest held alone: %+v %v", first, err)
+	}
+	// 二十七 3: the entries of a version, for whoever checks it against its source
+	entries := func(q cusapi.ListScreeningEntries) cusapi.ScreeningListEntries {
+		q.TenantID, q.ListID = tenant, "CN-UEL"
+		page, err := m.cus.ListScreeningEntries(as("carla"), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	if p1 := entries(cusapi.ListScreeningEntries{Version: 2, Limit: 1}); len(p1.Items) != 1 || p1.Items[0].Name != "Example Defense Ltd" || p1.Items[0].Country != "HK" || p1.Next != "1" {
+		t.Errorf("the first page of entries: %+v", p1)
+	} else if p2 := entries(cusapi.ListScreeningEntries{Version: 2, Limit: 1, After: p1.Next}); len(p2.Items) != 1 || p2.Items[0].EntryNo != 2 || p2.Next != "" {
+		t.Errorf("the last page of entries: %+v", p2)
+	}
+	if found := entries(cusapi.ListScreeningEntries{Version: 2, Text: " hk-123 "}); len(found.Items) != 1 || found.Items[0].EntryNo != 1 {
+		t.Errorf("the entry of an identifier: %+v", found)
+	}
+	if found := entries(cusapi.ListScreeningEntries{Version: 2, Text: "100%"}); len(found.Items) != 0 {
+		t.Errorf("a text nobody has: %+v", found)
+	}
+	if _, err := m.cus.ListScreeningEntries(as("carla"), cusapi.ListScreeningEntries{TenantID: tenant, ListID: "CN-UEL", Version: 9}); !errors.Is(err, cusapi.ErrNotFound) {
+		t.Errorf("a version that is not there: %v", err)
 	}
 	// 二十四 1: the rescreen in batches of two, each subject on its own, until nothing is left on version 1
 	next, batches := "", 0

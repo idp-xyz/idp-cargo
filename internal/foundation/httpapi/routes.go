@@ -45,6 +45,10 @@ type Op struct {
 	result  reflect.Type
 }
 
+// LargeBodyTime is how long a command with a MaxBody of its own may take to arrive, once its caller is known to be allowed:
+// 16 MiB at half a megabit a second.
+const LargeBodyTime = 5 * time.Minute
+
 // Routes registers routes on a ServeMux and keeps their table.
 type Routes struct {
 	mux    *http.ServeMux
@@ -211,6 +215,12 @@ func Command[C, R any](r *Routes, kinds Errors, op Op, call func(context.Context
 		if op.MaxBody > MaxBodyBytes && !r.caller.Allowed(req.Context(), op.Context, op.Action, op.Named) {
 			WriteProblem(w, req, http.StatusForbidden, "FORBIDDEN", "")
 			return
+		}
+		if op.MaxBody > MaxBodyBytes {
+			// the server's 30 seconds do not bring 16 MiB over a slow line (the review of V2.196, L7); a writer that takes no
+			// deadline has none
+			control, until := http.NewResponseController(w), time.Now().Add(LargeBodyTime)
+			_, _ = control.SetReadDeadline(until), control.SetWriteDeadline(until.Add(time.Minute))
 		}
 		id, ok := CommandID(w, req)
 		if !ok {

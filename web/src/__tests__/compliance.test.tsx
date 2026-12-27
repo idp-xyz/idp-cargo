@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -7,12 +8,12 @@ import { zhCN } from '../i18n/zh-CN';
 import { requestNote, runReason } from '../i18n/compliance';
 import { forgetUnresolved } from '../components/CommandDialog';
 import { MAX_ENTRIES, entriesOf, readList, rowsOf, textOf, tooLarge } from '../pages/compliance/list-file';
-import { ScreeningPage, byWaiting } from '../pages/compliance/screening';
+import { ScreeningPage } from '../pages/compliance/screening';
 import { ScreeningCasePage } from '../pages/compliance/case';
 import { ScreeningListPage } from '../pages/compliance/list';
 import { ScreenNow } from '../pages/compliance/now';
 import { caseSteps, highest, saysOf, subjectText, type ScreeningCase } from '../pages/compliance/shared';
-import { PrivacyPage, openBody } from '../pages/privacy/requests';
+import { PrivacyPage, keptRequest, openBody } from '../pages/privacy/requests';
 import { PersonalDataRequestPage, copyBody, copyRows, placeText } from '../pages/privacy/request';
 import { abroad, safeguardBody } from '../pages/privacy/transfers';
 import { ContactsPanel, consentBody } from '../pages/master/address-book';
@@ -47,6 +48,10 @@ describe('a list’s file (3)', () => {
     const wrong = `${head},x\n${'长'.repeat(501)}\n甲,,,USA\n乙,,,CN\n丙,${'a;'.repeat(3)}${'b'.repeat(501)}\n丁,,${'9'.repeat(65)}\n戊,,,,原文,多出来的\n己,${Array.from({ length: 51 }, (_, i) => `n${i}`).join(';')}`;
     const { entries, problems } = entriesOf(wrong);
     expect(entries.map((e) => e.name)).toEqual(['乙']);
+    // V2.196's review, M4: a comma that should be in quotes has moved the rest, whether the last cell is blank or not
+    expect(entriesOf(`${head}SMITH, JOHN,,,US,\n"SMITH, JOHN",,,US,`)).toEqual({ entries: [{ name: 'SMITH, JOHN', country: 'US' }], problems: [{ line: 2, what: t.problems.cells }] });
+    // L12: a spreadsheet's scientific notation has lost the number's end
+    expect(entriesOf(`${head}甲,,9.13101E+17,,\n乙,,91310000X;1E+5,,\n丙,,E12-34,,`)).toEqual({ entries: [{ name: '丙', identifiers: ['E12-34'] }], problems: [2, 3].map((line) => ({ line, what: t.problems.idNumber })) });
     expect(problems).toEqual([[2, 'name'], [3, 'nameLong'], [4, 'country'], [6, 'aliasLong'], [7, 'idLong'], [8, 'cells'], [9, 'aliases']].map(([line, k]) => ({ line, what: t.problems[k as keyof typeof t.problems] })));
   });
   it('refuses a head without the name, an unknown or a double column, no rows, too many', () => {
@@ -94,12 +99,10 @@ describe('a case (1, 2)', () => {
     expect(subjectText(held({ subject_kind: 'ORDER_ADDRESS', order_id: 'O-1', subject_id: 'strange' }), name)).toBe('strange');
   });
   it('the worker’s own reasons read in Chinese, a person’s as it is', () => {
-    const own = ["a list's new version made active", 'the screening gate set', 'COM: an order party set', "the sweep: not screened against the lists' active versions", 'ORG: PartyLegalNameCorrected.v1'].map(runReason);
-    expect(own.every((x) => /^[^A-Za-z]+$/.test(x))).toBe(true);
+    const own = [...readFileSync('../internal/bootstrap/evt_worker.go', 'utf8').matchAll(/w\.screens\.[^\n]*\n?[^\n]*?Reason: +"([^"]+)"/g)].map((m) => (m[1] === 'ORG: ' ? 'ORG: PartyLegalNameCorrected.v1' : m[1]!));
+    expect(own).toHaveLength(6);
+    expect(own.map(runReason).filter((x) => /[A-Za-z]/.test(x))).toEqual([]);
     expect(runReason('ORG 改了名称')).toBe('ORG 改了名称');
-  });
-  it('the longest without a new run first', () => {
-    expect(byWaiting([held({ case_id: 'B', runs: [run(3)] }), held({ case_id: 'A', runs: [run(1), run(2)] })]).map((c) => c.case_id)).toEqual(['A', 'B']);
   });
 });
 
@@ -109,6 +112,10 @@ describe('a person’s data (7 to 11)', () => {
     expect(openBody(x)).toBe(p.requests.open.least);
     expect(openBody({ ...x, phone: '123-456' })).toBe(p.requests.open.phoneShort);
     expect(openBody({ ...x, email: ' a@b.cn ' })).toEqual({ kind: 'ACCESS', requester_reference: 'T-1', email: 'a@b.cn' });
+    // one whose result is unknown is kept without the person's details (V2.196's review, L4)
+    const kept = keptRequest(openBody({ ...x, name: '王小明', phone: '13800001111' }) as Record<string, unknown>);
+    expect(kept).toBe(p.requests.open.kept('T-1', '姓名、电话'));
+    expect(kept).not.toMatch(/王小明|1380/);
     expect(openBody({ ...x, reference: '', name: 'x' })).toBe(zhCN.command.required(p.requests.open.reference));
   });
   it('a copy takes the places checked; one matched by a name alone only once said to be checked', () => {
@@ -117,9 +124,15 @@ describe('a person’s data (7 to 11)', () => {
     const rows = copyRows({ items: [{ hit, versions: [{ version: 2, values: { name: '王', phone: '', purposes: ['BOOKING'] } }], note: 'nothing is kept now at this place: x' }] } as never, (h) => placeText(h, (r) => `<${r}>`), (_, v) => String(v));
     expect(rows).toEqual([[`订单 O-1 上<SHIPPER>的联系人`, '第 2 版', '姓名', '王', ''], [`订单 O-1 上<SHIPPER>的联系人`, '第 2 版', '用途', 'BOOKING', ''], [`订单 O-1 上<SHIPPER>的联系人`, '', '', '', requestNote('nothing is kept now at this place')]]);
   });
+  it('every value a context gives for a copy has its Chinese name', () => {
+    const items = ['../internal/contexts/com/personal_data.go', '../internal/contexts/org/personal_data.go', '../internal/bootstrap/personal_data.go']
+      .flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/Values(?: =|:) map\[string\]any\{([^}]*)\}/g)].flatMap((m) => [...m[1]!.matchAll(/"([a-z_]+)":/g)].map((k) => k[1]!)));
+    expect(items).toContain('source');
+    expect(items.filter((k) => !(k in p.request.values))).toEqual([]);
+  });
   it('the platform’s own notes read in Chinese, a person’s own as it is', () => {
-    expect([requestNote('3 places found'), requestNote('300 places found; ORG, COM listed only their first 200: x'), requestNote('a copy of hits 1, 3'), requestNote('联系人已清除')])
-      .toEqual(['找到 3 处', '找到 300 处；交易方资料、订单只列了前 200 处：缩小查找范围，另登记一个请求', '副本包括第 1, 3 处', '联系人已清除']);
+    expect([requestNote('3 places found'), requestNote('300 places found; ORG, COM listed only their first 200: x'), requestNote('a copy of hits 1, 3'), requestNote('a copy of hits 1-140, 152 and 9 more'), requestNote('ORG: org: x failed'), requestNote('联系人已清除')])
+      .toEqual(['找到 3 处', '找到 300 处；交易方资料、订单只列了前 200 处：缩小查找范围，另登记一个请求', '副本包括第 1、3 处', '副本包括第 1-140、152 处，还有 9 处没有写出来', '交易方资料没能读出来。副本里没有这一处，过一会儿再生成一次。', '联系人已清除']);
   });
   it('a consent names its notice and its evidence; a safeguard runs to the end of its last day, in China time', () => {
     const c = { basis: 'CUSTOMER', notice: ' 2026-01 ', provide: true, abroad: false, evidence: 'mail-1' };
@@ -260,10 +273,20 @@ describe('the pages', () => {
     expect(screen.getByRole('link', { name: s.now.heldOnes }).getAttribute('href')).toBe('/screening');
   });
 
+  it('those held as the API orders them, each with when its hold began', async () => {
+    permissions = ['cus:ReadScreening', 'cus:Read'];
+    answers['/v1/screening-cases/held'] = { items: [held({ subject_id: 'P-9', held_since: '2026-03-01T00:00:00Z', runs: [run(1), run(5)] }), held({ case_id: 'SC-2', subject_id: 'P-8', held_since: '2026-03-20T00:00:00Z', runs: [run(4)] })] };
+    show(<ScreeningPage />);
+    const rows = within(await screen.findByRole('table', { name: s.tabs.held })).getAllByRole('row');
+    expect(rows.slice(1).map((r) => [within(r).getByText(/^P-/).textContent, r.querySelector('time')?.dateTime])).toEqual([['P-9', '2026-03-01T00:00:00Z'], ['P-8', '2026-03-20T00:00:00Z']]);
+  });
+
   it('the importer does not make their own version active', async () => {
     permissions = ['cus:ReadScreening', 'cus:ImportScreeningList', 'cus:VerifyScreeningList'];
     params = { id: 'L-1' };
-    const version = (by: string) => ({ list_id: 'L-1', title: '管控名单', kind: 'EXPORT_CONTROL', holds: true, versions: [{ version: 1, status: 'IMPORTED', entries: 2, source_url: 'https://x.example/a', sha256: 'f'.repeat(64), imported_by: by, imported_at: '2026-12-25T00:00:00Z' }] });
+    const theirs = `${head}甲公司,Jia,,CN\n乙公司\n`;
+    const { sha256 } = await readList({ arrayBuffer: () => Promise.resolve(new TextEncoder().encode(theirs).buffer) } as unknown as Blob);
+    const version = (by: string) => ({ list_id: 'L-1', title: '管控名单', kind: 'EXPORT_CONTROL', holds: true, versions: [{ version: 1, status: 'IMPORTED', entries: 2, source_url: 'https://x.example/a', sha256, imported_by: by, imported_at: '2026-12-25T00:00:00Z' }] });
     answers['/v1/screening-lists/L-1'] = version('me');
     show(<ScreeningListPage />);
     await screen.findByText(s.list.own);
@@ -272,7 +295,23 @@ describe('the pages', () => {
     client.clear();
     answers['/v1/screening-lists/L-1'] = version('ivy');
     show(<ScreeningListPage />);
+    // the entries as CUS keeps them, to check against the source, a page at a time and by a text
+    answers['/v1/screening-lists/L-1/versions/1/entries'] = { items: [{ entry_no: 1, name: '甲公司', aliases: ['Jia'], country: 'CN' }], next: '1' };
+    fireEvent.click(await screen.findByRole('button', { name: s.list.entries.seeOf(1) }));
+    await screen.findByText('甲公司');
+    fireEvent.change(screen.getByLabelText(s.list.entries.text), { target: { value: ' jia ' } });
+    fireEvent.click(screen.getByRole('button', { name: zhCN.lists.filter }));
+    await waitFor(() => expect(reads('/v1/screening-lists/L-1/versions/1/entries').map((x) => x.split('?')[1])).toEqual(['limit=50', 'limit=50&text=jia']));
+    fireEvent.click(screen.getByRole('tab', { name: s.list.tabs }));
     const dialog = await open(s.list.verifyOf(1));
+    // another file than the importer's stops the dialog; theirs does not
+    const choose = (text: string) => fireEvent.change(dialog.getByLabelText(new RegExp(`^${s.list.check}`)), { target: { files: [{ arrayBuffer: () => Promise.resolve(new TextEncoder().encode(text).buffer) }] } });
+    choose(`${head}甲公司\n`);
+    await dialog.findByText(s.list.differs);
+    press(dialog, s.list.verify);
+    expect(sent).toEqual([]);
+    choose(theirs);
+    await dialog.findByText(s.list.same(2));
     press(dialog, s.list.verify);
     await waitFor(() => expect(sent).toMatchObject([{ url: '/v1/screening-lists/L-1/versions/1/verify', body: {} }]));
   });
@@ -299,8 +338,16 @@ describe('the pages', () => {
     press(dialog, t.submit);
     await waitFor(() => expect(sent).toMatchObject([{ url: '/v1/screening-lists/cn-ec/versions', body: { kind: 'EXPORT_CONTROL', title: '出口管制管控名单', source_url: 'https://x.example/list', entries: [{ name: '甲公司', aliases: ['Jia'], country: 'CN' }] } }]));
     expect(sent[0]!.body.sha256).toMatch(/^[0-9a-f]{64}$/);
-    await screen.findByText(t.kept(1), {}, { timeout: 15_000 }); // after the resends
+    await screen.findByText(t.kept('出口管制管控名单', 1), {}, { timeout: 15_000 }); // after the resends
     expect(screen.queryByText(/jia/i, { selector: 'pre' })).toBeNull();
+    // left and opened again, with no number typed yet: the same command is offered (V2.196's review, L5)
+    press(dialog, zhCN.command.cancel);
+    reply = { status: 200, body: { version: 1 } };
+    const again = await open(s.lists.import);
+    expect(again.getByText(t.kept('出口管制管控名单', 1))).toBeTruthy();
+    press(again, zhCN.command.resend);
+    await screen.findByText(t.done(1));
+    expect(sent.at(-1)).toEqual(sent[0]);
   }, 20_000);
 
   const request = { request_id: 'PR-1', kind: 'ACCESS', status: 'OPEN', requester_reference: 'T-9', looked_for: ['name'], opened_by: 'pia', opened_at: '2026-12-25T00:00:00Z', to_check: [2], events: [],
@@ -317,9 +364,12 @@ describe('the pages', () => {
     expect((await dialog.findAllByText(p.request.copy.sureNeeded)).length).toBeGreaterThan(0);
     expect(sent).toEqual([]);
     fireEvent.click(dialog.getByRole('checkbox', { name: p.request.copy.sure }));
-    reply = { status: 200, body: { request_id: 'PR-1', items: [{ hit: request.hits[0], versions: [{ version: 1, values: { name: '王小明', phone: '13800001111' } }] }] } };
+    reply = { status: 200, body: { request_id: 'PR-1', items: [{ hit: request.hits[0], versions: [{ version: 1, values: { name: '王小明', phone: '13800001111', source: 'ORG' } }] }, { hit: request.hits[1], versions: [], note: 'COM: com: connection refused' }] } };
     press(dialog, p.request.copy.button);
     await screen.findByText('王小明');
+    // the error of a place not read is under 技术细节, never in the copy's table (which is what the file is made of)
+    expect(within(screen.getByRole('table', { name: p.request.copy.shown })).queryByText(/connection/)).toBeNull();
+    expect(screen.getByText('COM: com: connection refused').closest('details')).toBeTruthy();
     expect(sent).toMatchObject([{ url: '/v1/personal-data-requests/PR-1/copy', body: { hits: [1, 2] } }]);
     expect(JSON.stringify(client.getQueryCache().getAll().map((q) => q.state.data))).not.toContain('王小明');
     expect(JSON.stringify([{ ...localStorage }, { ...sessionStorage }, window.location.href])).not.toContain('王小明');

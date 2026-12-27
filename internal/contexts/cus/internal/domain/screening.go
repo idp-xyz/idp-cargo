@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"cmp"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -859,6 +860,57 @@ func (c *ScreeningCase) Status() string {
 func (c *ScreeningCase) Holds() bool {
 	s := c.Status()
 	return s == ScreeningHeld || s == ScreeningPendingReview || s == ScreeningConfirmed
+}
+
+// HeldSince is when the present hold began: the first of the runs, up to the latest, after each of which the subject stayed
+// held (the review of V2.196, M2: a list's new version screens it again, and it waits no less for that); zero when it is
+// not held.
+func (c *ScreeningCase) HeldSince() time.Time {
+	var since time.Time
+	for n := len(c.state.Runs); n > 0; n-- {
+		// the case as it stood when run n was the latest, with the decisions taken on it and before it
+		then := ScreeningCase{state: ScreeningCaseState{Runs: c.state.Runs[:n]}}
+		for _, d := range c.state.Decisions {
+			if d.RunNo <= n {
+				then.state.Decisions = append(then.state.Decisions, d)
+			}
+		}
+		if !then.Holds() {
+			break
+		}
+		since = c.state.Runs[n-1].At
+	}
+	return since
+}
+
+// LongestHeld are the ids of the cases held, at most limit: those to decide (held, or waiting for a review) before the
+// confirmed hits, which stay for good; in each, the longest held first.
+func LongestHeld(cases []*ScreeningCase, limit int) []string {
+	type held struct {
+		id        string
+		confirmed bool
+		since     time.Time
+	}
+	var hs []held
+	for _, c := range cases {
+		if c.Holds() {
+			hs = append(hs, held{c.state.CaseID, c.Status() == ScreeningConfirmed, c.HeldSince()})
+		}
+	}
+	slices.SortFunc(hs, func(a, b held) int {
+		if a.confirmed != b.confirmed {
+			if b.confirmed {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(a.since.Compare(b.since), strings.Compare(a.id, b.id))
+	})
+	ids := []string{}
+	for _, h := range hs[:min(limit, len(hs))] {
+		ids = append(ids, h.id)
+	}
+	return ids
 }
 
 func (c *ScreeningCase) decide(d ScreeningDecision, by string, at, entered time.Time) error {

@@ -27,6 +27,7 @@ import {
   Wallet,
   Warehouse,
 } from 'lucide-react';
+import { LoadingState } from '@idpxyz/ui-primitives';
 import { enumerationsQuery, meQuery, nameOf, toDosQuery } from '../api/queries';
 import { legalEntitiesQuery, setLegalEntity, useLegalEntity, verifiedOf } from '../api/entity';
 import { can } from '../api/permissions';
@@ -252,7 +253,8 @@ export function Shell() {
               onSplitDown={() => {}}
               renderContent={() => (
                 <main id={MAIN} tabIndex={-1} aria-label={zhCN.shell.main} className="flex-1 min-h-0 flex flex-col overflow-hidden outline-none">
-                  <Outlet />
+                  {/* what a person may do is known first: a page would say for a moment that they may not (V2.196) */}
+                  {me.isPending ? <LoadingState title={zhCN.states.loading} /> : <Outlet />}
                 </main>
               )}
             />

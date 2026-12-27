@@ -86,13 +86,18 @@ export function openBody(x: OpenForm): Record<string, unknown> | string {
   return { kind: x.kind, requester_reference: x.reference.trim(), ...(name ? { name } : {}), ...(phone ? { phone } : {}), ...(email ? { email } : {}) };
 }
 
+/** A request kept to resend, in words: its reference and what it looks for, never the person's details, which the next
+ * request's dialog would show (V2.196's review, L4). */
+export const keptRequest = (b: Record<string, unknown>): string =>
+  p.requests.open.kept(String(b.requester_reference ?? ''), ['name', 'phone', 'email'].filter((f) => b[f]).map((f) => p.request.values[f]).join(zhCN.sep));
+
 function OpenDialog({ onClose, onDone }: { onClose: () => void; onDone: (id: string) => void }) {
   const enums = useEnums();
   const [x, setX] = useState<OpenForm>({ kind: 'ACCESS', reference: '', name: '', phone: '', email: '' });
   const set = (patch: Partial<OpenForm>) => setX((was) => ({ ...was, ...patch }));
   const o = p.requests.open;
   return (
-    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={o.title} description={o.note} path="/v1/personal-data-requests" submitLabel={o.button} body={() => openBody(x)}
+    <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={o.title} description={o.note} path="/v1/personal-data-requests" submitLabel={o.button} body={() => openBody(x)} keptAs={keptRequest}
       onDone={(a) => onDone((a.data as DataRequest | undefined)?.request_id ?? '')}>
       <SelectField label={o.kind} value={x.kind} onChange={(v) => set({ kind: v })} options={enums.options('privacy.request.kind')} />
       <TextField label={o.reference} hint={o.referenceHint} value={x.reference} onChange={(v) => set({ reference: v })} required maxLength={100} />

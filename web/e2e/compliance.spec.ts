@@ -55,7 +55,10 @@ test('a list imported from a file by one, made active by another; the gate opene
   await expect(alert(cleo)).toContainText('第 3 行：没有名称');
   await expect(alert(cleo)).toContainText('第 4 行：国家要写两个字母的代码');
   await axe(cleo, 'a list with wrong rows');
-  await listed.setInputFiles(file('list.csv', '名称,别名,证件号,国家,原文\nShanghai Shipper Ltd,,,CN,\nNew York Consignee Inc,NYC Inc;N.Y. Consignee,,US,"Entry 2, as published"\nCustomer B,,,CN,'));
+  await listed.setInputFiles(file('list.csv', '名称,别名,证件号,国家,原文\nCustomer B, Ltd,,,CN,'));
+  await expect(alert(cleo)).toContainText('第 2 行：格数比第一行多');
+  const imported = '名称,别名,证件号,国家,原文\nShanghai Shipper Ltd,,,CN,\nNew York Consignee Inc,NYC Inc;N.Y. Consignee,,US,"Entry 2, as published"\nCustomer B,,,CN,';
+  await listed.setInputFiles(file('list.csv', imported));
   await expect(dialog(cleo).getByText(/^读到 3 条/)).toBeVisible();
   await axe(cleo, 'a list to import');
   await submit(cleo, '导入');
@@ -70,7 +73,21 @@ test('a list imported from a file by one, made active by another; the gate opene
   await fromMenu(cole, '合规筛查');
   await tab(cole, '名单');
   await cole.getByRole('link', { name: '出口管制管控名单', exact: true }).click();
+  // the second person checks the entries as they are kept, and the importer's file against the version's digest
+  await button(cole, '看条目：第 1 版').click();
+  await expect(table(cole, '条目').getByRole('row')).toHaveCount(4);
+  await cole.getByLabel('名称、别名或证件号').fill('nyc inc');
+  await button(cole, '筛选').click();
+  await expect(table(cole, '条目').getByRole('row')).toHaveCount(2);
+  await expect(row(cole, '条目', 'New York Consignee Inc')).toContainText('Entry 2, as published');
+  await axe(cole, 'the entries of a list');
+  await tab(cole, '版本');
   await button(cole, '核对并启用第 1 版').click();
+  const theirs = dialog(cole).getByLabel(/^导入用的文件/);
+  await theirs.setInputFiles(file('list.csv', '名称\nCustomer B\n'));
+  await expect(alert(cole)).toContainText('不是同一份文件');
+  await theirs.setInputFiles(file('list.csv', imported));
+  await expect(dialog(cole).getByText('是同一份文件：SHA-256 和条数（3 条）都对得上。')).toBeVisible();
   await axe(cole, 'a list to verify');
   await submit(cole, '核对并启用');
   await said(cole, '已启用。');

@@ -34,7 +34,11 @@ type ScreeningStore interface {
 	LockCase(ctx context.Context, tenant, id string) (*cus.ScreeningCase, int64, error)
 	CaseOf(ctx context.Context, tenant, kind, subject string) (string, bool, error)
 	CasesOf(ctx context.Context, tenant string, parties, orders []string) ([]string, error)
-	HeldCases(ctx context.Context, tenant, after string, limit int) ([]string, error)
+	// HeldCases are the cases that may be held, each with what tells whether it is and since when, and no more: their runs'
+	// times, outcomes and matches, and their decisions
+	HeldCases(ctx context.Context, tenant string) ([]*cus.ScreeningCase, error)
+	// Entries are a version's entries after a number, those that say text (when it is given), at most limit
+	Entries(ctx context.Context, tenant, list string, version, after int, text string, limit int) ([]cus.ListEntry, error)
 	// EntryNames are the names of the entries the cases' runs matched
 	EntryNames(ctx context.Context, tenant string, cases []string) (map[EntryRef]string, error)
 	StaleCases(ctx context.Context, tenant, after string, since time.Time, limit int) ([]string, error)
@@ -518,6 +522,19 @@ func (q Queries) ScreeningEntryNames(ctx context.Context, tenant string, cases [
 	var out map[EntryRef]string
 	err := q.read(ctx, tenant, func(txCtx context.Context) (err error) {
 		out, err = q.Screening.EntryNames(txCtx, tenant, cases)
+		return err
+	})
+	return out, err
+}
+
+// ScreeningEntries reads a page of a version's entries, those that say text when it is given.
+func (q Queries) ScreeningEntries(ctx context.Context, tenant, list string, version, after int, text string, limit int) ([]cus.ListEntry, error) {
+	if q.Screening == nil {
+		return nil, ErrMissingDependency
+	}
+	var out []cus.ListEntry
+	err := q.read(ctx, tenant, func(txCtx context.Context) (err error) {
+		out, err = q.Screening.Entries(txCtx, tenant, list, version, after, text, limit)
 		return err
 	})
 	return out, err

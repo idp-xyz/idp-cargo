@@ -32,9 +32,7 @@ export function ScreeningPage() {
   return <DetailPage title={s.title} tab={search.tab ?? tabs[0]!.id} onTab={(tab) => void navigate({ to: '/screening', search: (tab === tabs[0]!.id ? {} : { tab }) as Record<string, unknown> })} tabs={tabs} />;
 }
 
-/** The longest without a new run first: what waited longest. */
-export const byWaiting = (rows: readonly ScreeningCase[]): ScreeningCase[] => [...rows].sort((a, b) => (latestRun(a)?.at ?? '').localeCompare(latestRun(b)?.at ?? ''));
-
+/** Those held, as CUS answers them: to be decided first, the longest held first, the confirmed last. */
 function Held() {
   const enums = useEnums();
   const q = useQuery(heldQuery);
@@ -50,14 +48,14 @@ function Held() {
     { id: 'status', header: s.held.cols.status, accessorFn: (c) => enums.name('cus.screening.status', c.status), cell: (c) => <CaseStatus status={c.row.original.status} /> },
     { id: 'level', header: s.held.cols.level, accessorFn: (c) => highest(latestRun(c)), cell: (c) => <Level level={highest(latestRun(c.row.original))} /> },
     { id: 'list', header: s.held.cols.list, accessorFn: listsOf },
-    { id: 'since', header: s.held.cols.since, accessorFn: (c) => latestRun(c)?.at ?? '', cell: (c) => <DateTime at={latestRun(c.row.original)?.at} /> },
+    { id: 'since', header: s.held.cols.since, accessorFn: (c) => c.held_since ?? '', cell: (c) => <DateTime at={c.row.original.held_since} /> },
     { id: 'ops', header: s.held.cols.ops, enableSorting: false, accessorFn: () => '', cell: (c) => <Link to="/screening-cases/$id" params={{ id: c.row.original.case_id ?? '' }} aria-label={s.held.open(text(c.row.original))} className={link}>{s.held.openIt}</Link> },
   ];
   return (
     <>
       <p className="mb-3 text-[13px] text-idpxyz-textMuted">{s.held.note}</p>
       {q.data.length >= HELD_LIMIT && <p role="status" className="mb-2">{s.held.cut(HELD_LIMIT)}</p>}
-      {q.data.length === 0 ? <p>{s.held.none}</p> : <DataTable caption={s.tabs.held} columns={columns} rows={byWaiting(q.data)} rowKey={(c) => c.case_id ?? ''} widthsKey="screening-held" />}
+      {q.data.length === 0 ? <p>{s.held.none}</p> : <DataTable caption={s.tabs.held} columns={columns} rows={q.data} rowKey={(c) => c.case_id ?? ''} widthsKey="screening-held" />}
     </>
   );
 }

@@ -293,3 +293,55 @@ func TestScreeningDecisionsFollowTheEntry(t *testing.T) {
 		t.Fatalf("released: %s %v", v.Status(), err)
 	}
 }
+
+// 二十七 1 (V2.196): a hold began at the first run of the stretch that never let go: a list's new version does not start it
+// again, a release or a clear run does. Those to decide come before the confirmed, the longest held first.
+func TestTheLongestHeldFirst(t *testing.T) {
+	run := func(no, hour int, matches ...ScreenedMatch) ScreeningRun {
+		r := ScreeningRun{No: no, At: hours(hour), Outcome: OutcomeClear, Matches: matches}
+		for _, m := range matches {
+			if m.Holds {
+				r.Outcome = OutcomeHeld
+			}
+		}
+		return r
+	}
+	medium := func(entity string) ScreenedMatch {
+		return ScreenedMatch{Entity: entity, Level: MatchMedium, Holds: true}
+	}
+	high := func(entity string) ScreenedMatch { return ScreenedMatch{Entity: entity, Level: MatchHigh, Holds: true} }
+	decided := func(run int, kind, by string) ScreeningDecision {
+		return ScreeningDecision{RunNo: run, Kind: kind, By: by}
+	}
+	stored := func(id string, runs []ScreeningRun, ds ...ScreeningDecision) *ScreeningCase {
+		return RestoreScreeningCase(ScreeningCaseState{TenantID: "T", CaseID: id, Runs: runs, Decisions: ds})
+	}
+	cases := map[string]struct {
+		c     *ScreeningCase
+		since int // the hour, 0 for not held
+	}{
+		"A held through two new versions":           {stored("A", []ScreeningRun{run(1, 1), run(2, 5, medium("x")), run(3, 30, medium("x")), run(4, 40, high("x"))}), 5},
+		"B held once":                               {stored("B", []ScreeningRun{run(1, 20, medium("x"))}), 20},
+		"C clear between":                           {stored("C", []ScreeningRun{run(1, 2, medium("x")), run(2, 3), run(3, 25, medium("x"))}), 25},
+		"D released, then another entry":            {stored("D", []ScreeningRun{run(1, 2, medium("x")), run(2, 28, medium("y"))}, decided(1, DecisionRelease, "c1")), 28},
+		"E released, the same entry again":          {stored("E", []ScreeningRun{run(1, 2, medium("x")), run(2, 28, medium("x"))}, decided(1, DecisionRelease, "c1")), 0},
+		"F waits for its review since the hold":     {stored("F", []ScreeningRun{run(1, 10, high("x"))}, decided(1, DecisionRelease, "c1")), 10},
+		"G confirmed, listed again":                 {stored("G", []ScreeningRun{run(1, 1, high("x")), run(2, 26, high("x"))}, decided(1, DecisionConfirm, "c1")), 1},
+		"H confirmed, then delisted":                {stored("H", []ScreeningRun{run(1, 1, high("x")), run(2, 26)}, decided(1, DecisionConfirm, "c1")), 0},
+		"I released, reviewed, then confirmed anew": {stored("I", []ScreeningRun{run(1, 4, high("x")), run(2, 9, high("y"))}, decided(1, DecisionRelease, "c1"), decided(1, DecisionReview, "c2"), decided(2, DecisionConfirm, "c1")), 9},
+		"J never screened":                          {stored("J", nil), 0},
+	}
+	var all []*ScreeningCase
+	for name, x := range cases {
+		all = append(all, x.c)
+		if got := x.c.HeldSince(); (x.since == 0) != got.IsZero() || (x.since > 0 && !got.Equal(hours(x.since))) || x.c.Holds() == got.IsZero() {
+			t.Errorf("%s: held since %v (%s), want hour %d", name, got, x.c.Status(), x.since)
+		}
+	}
+	if got := strings.Join(LongestHeld(all, 10), " "); got != "A F B C D G I" {
+		t.Errorf("the held: %s", got)
+	}
+	if got := strings.Join(LongestHeld(all, 2), " "); got != "A F" {
+		t.Errorf("the two longest held: %s", got)
+	}
+}

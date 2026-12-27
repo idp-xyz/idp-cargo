@@ -7,8 +7,8 @@ export const screening = {
   held: {
     note: '名单命中后被扣住、等第二人复核和已确认命中的交易方和地址。扣住的，接单、订舱、收货照常；筛查门开着时，分单、报关、分舱单和放货会被拦。',
     none: '现在没有扣留的。',
-    cut: (n: number) => `只显示前 ${n} 个，处理掉一些以后再看后面的。`,
-    cols: { subject: '筛的是谁', kind: '种类', status: '状态', level: '最高级别', list: '命中的名单', since: '最近一次筛查', ops: '' },
+    cut: (n: number) => `只显示 ${n} 个：等决定的在前，扣得最久的最先；确认命中的排在最后。处理掉一些，后面的就补上来。`,
+    cols: { subject: '筛的是谁', kind: '种类', status: '状态', level: '最高级别', list: '命中的名单', since: '从什么时候扣住', ops: '' },
     openIt: '打开', open: (what: string) => `打开 ${what} 的筛查案`,
     address: (role: string, slot: string) => `${role}的${slot}`, slots: { ADDRESS: '地址', PICKUP: '提货地址', DELIVERY: '送货地址' } as Record<string, string>, ofOrder: (order: string, what: string) => `订单 ${order} 上${what}`,
   },
@@ -56,10 +56,16 @@ export const screening = {
     rescreenMore: '这一批筛完了，还有没筛到的，可以接着筛。', rescreenDone: '都按在用的名单筛过了。', rescreenNext: '接着筛下一批',
   },
   list: {
-    tabs: '版本', facts: { kind: '种类', holds: '命中以后', id: '编号' },
+    tabs: '版本', entriesTab: '条目', facts: { kind: '种类', holds: '命中以后', id: '编号' },
     cols: { version: '版本', status: '状态', entries: '条数', source: '来源', retrieved: '取得时间', sha: '文件的 SHA-256', imported: '谁导入', verified: '谁核对', ops: '' },
     verify: '核对并启用', verifyOf: (n: number) => `核对并启用第 ${n} 版`,
-    verifyNote: '照来源的地址重新下载一次，核对文件的 SHA-256 和条数。启用以后原来的版本作废，后台程序按新名单重筛。',
+    verifyNote: '启用以前先核对：在“条目”里对照来源公布的名单，看条数对不对，有没有漏的、错的。启用以后原来的版本作废，后台程序按新名单重筛。',
+    check: '导入用的文件', checkHint: '不是必填。SHA-256 是导入的人整理的那份文件的，不是来源网站上的。向导入的人要来选上，就在这台电脑上比对，不会上传。',
+    same: (n: number) => `是同一份文件：SHA-256 和条数（${n} 条）都对得上。`, differs: '不是同一份文件：SHA-256 或条数对不上。向导入的人问清楚再启用。',
+    entries: {
+      note: '和来源公布的名单对照：挑几条按名称或证件号查，看写得对不对，再看总数。', version: '哪一版', versionOf: (n: number, status: string, entries: number) => `第 ${n} 版（${status}），共 ${entries} 条`, text: '名称、别名或证件号', none: '没有这样的条目。',
+      see: '看条目', seeOf: (n: number) => `看条目：第 ${n} 版`, cols: { no: '序号', name: '名称', aliases: '别名', identifiers: '证件号', country: '国家', raw: '原文' },
+    },
     own: '这一版是你导入的，要由另一位合规人员核对。', verified: '已启用。', waits: '有一版在等核对，核对以后才能再导入。',
   },
   import: {
@@ -76,18 +82,18 @@ export const screening = {
     unknownColumn: (names: string) => `不认识的列：${names}。改成“名称、别名、证件号、国家、原文”里的，或删掉`,
     sameColumn: (name: string) => `“${name}”这一列有两个`,
     line: (n: number, what: string) => `第 ${n} 行：${what}`,
-    problems: { name: '没有名称', nameLong: '名称超过 500 个字', aliasLong: '有别名超过 500 个字', aliases: '别名超过 50 个', idLong: '有证件号超过 64 个字', ids: '证件号超过 50 个', country: '国家要写两个字母的代码，如 US', rawLong: '原文超过 4000 个字', quote: '引号没有配对', cells: '列数比第一行多' },
+    problems: { name: '没有名称', nameLong: '名称超过 500 个字', aliasLong: '有别名超过 500 个字', aliases: '别名超过 50 个', idLong: '有证件号超过 64 个字', ids: '证件号超过 50 个', country: '国家要写两个字母的代码，如 US', rawLong: '原文超过 4000 个字', quote: '引号没有配对', cells: '格数比第一行多：内容里有逗号的，这一格要用英文双引号括起来', idNumber: '证件号被表格软件写成了科学计数（如 9.13E+17），后面的数字已经丢了：把这一列设成文本，重新填' },
     moreProblems: (n: number) => `还有 ${n} 行有错。`, wrong: (n: number) => `有 ${n} 行有错，一条也不会导入。改好文件再选一次。`,
     read: (n: number, sha: string) => `读到 ${n} 条，文件的 SHA-256 是 ${sha}`,
     preview: '头几条', previewCols: { name: '名称', aliases: '别名', identifiers: '证件号', country: '国家' },
-    kept: (n: number) => `${n} 条名单，没有列出来`,
+    kept: (title: string, n: number) => `名单“${title}”，${n} 条，没有列出来`,
     submit: '导入', done: (n: number) => `已导入第 ${n} 版，等另一位合规人员核对。`,
   },
   gate: {
     note: '筛查门开着时，分单的签发和发送、交报关资料、交分舱单和放货，都要求涉及的交易方和地址没有被扣留。',
     on: '筛查门开着', off: '筛查门没有开', never: '从来没有开过。',
     enable: '打开筛查门', disable: '关闭筛查门',
-    enableNote: '打开以后，没筛过的交易方和地址一律按扣留处理，直到筛过为止。后台程序会马上开始把交易方重筛一遍，大约要几分钟；这段时间里单证、报关和放货可能被拦。',
+    enableNote: '打开以后，没筛过的交易方和地址一律按扣留处理，直到筛过为止。后台程序会马上开始筛，每 5 分钟约 100 个，交易方多的要等很久；这段时间里单证、报关和放货可能被拦。先在“名单”里用“重筛一批”都筛过，再打开。',
     noList: '现在没有在用的名单：打开以后筛查查不出什么，但没筛过的照样会被拦。先导入并核对名单。',
     disableNote: '关闭以后，被扣留的交易方也能出单、报关和放货。写明原因，会一直留着。',
     versions: '历次变更', cols: { version: '版本', enabled: '开关', reason: '原因', by: '谁', at: '时间' }, onText: '打开', offText: '关闭',
@@ -101,6 +107,7 @@ export function runReason(reason = ''): string {
     'COM: an order party set': '订单上的交易方或地址改了',
     "a list's new version made active": '名单换了在用的版本',
     'the screening gate set': '筛查门开了或关了',
+    'the screening gate set: a shipment in flight': '筛查门开了或关了：补筛在途货票的交易方和地址',
     "the sweep: not screened against the lists' active versions": '后台定期检查：还没有按在用的名单筛过',
   };
   return whole[reason] ?? (/^ORG: \w+\.v\d+$/.test(reason) ? '交易方的资料有变动' : reason);
@@ -112,12 +119,16 @@ export function requestNote(note = ''): string {
   let m: RegExpExecArray | null;
   if ((m = /^(\d+) places found(?:; ([A-Z, ]+) listed only their first (\d+): .*)?$/.exec(note)))
     return `找到 ${m[1]} 处${m[2] ? `；${m[2].split(', ').map((c) => privacy.contexts[c] ?? c).join('、')}只列了前 ${m[3]} 处：缩小查找范围，另登记一个请求` : ''}`;
-  if ((m = /^a copy of hits ([\d, ]+)$/.exec(note))) return `副本包括第 ${m[1]} 处`;
+  if ((m = /^a copy of hits ([\d, -]+?)(?: and (\d+) more)?$/.exec(note))) return `副本包括第 ${m[1]!.replaceAll(', ', '、')} 处${m[2] ? `，还有 ${m[2]} 处没有写出来` : ''}`;
   if (/^the dispatch sent the contact/.test(note)) return '这次发送把上面找到的联系人给了收件方；发送记录里只有编号，没有联系方式。';
   if (/^nothing is kept now at this place/.test(note)) return '这里现在已经没有了：登记请求以后清除的。';
-  if ((m = /^([A-Z]+): /.exec(note)) && privacy.contexts[m[1]!]) return `${privacy.contexts[m[1]!]}没能读出来（${note.slice(m[0].length)}）。副本里没有这一处，过一会儿再生成一次。`;
+  if ((m = notRead.exec(note)) && privacy.contexts[m[1]!]) return `${privacy.contexts[m[1]!]}没能读出来。副本里没有这一处，过一会儿再生成一次。`;
   return note;
 }
+
+/** The note of a place a context could not read: its name and its own error, which is for whoever looks into it and never
+ * in the copy (V2.196's review, L3). */
+export const notRead = /^([A-Z]+): /;
 
 export const privacy = {
   title: '个人信息',
@@ -130,12 +141,14 @@ export const privacy = {
     open: {
       button: '登记请求', title: '登记个人信息请求', note: '填本人给的姓名、电话或邮箱，至少一样。只用来查找，不保存。',
       kind: '要求', reference: '工单号', referenceHint: '邮件或工单的编号，不要写姓名和联系方式，最多 100 个字', name: '姓名', phone: '电话', phoneHint: '至少 7 位数字', email: '邮箱', least: '姓名、电话、邮箱至少填一样', phoneShort: '电话至少 7 位数字',
+      kept: (reference: string, fields: string) => `工单号 ${reference}，按${fields}找。填的内容这里不显示。`,
     },
   },
   request: {
     title: (id: string) => `请求 ${id}`, tabs: { places: '找到的地方', log: '处理记录' },
     facts: { kind: '要求', reference: '工单号', lookedFor: '按什么找', opened: '登记', closed: '结案', outcome: '处理结果' },
-    values: { name: '姓名', phone: '电话', mobile: '手机', email: '邮箱', contact: '找到的联系人', purposes: '用途', status: '状态' } as Record<string, string>,
+    values: { name: '姓名', phone: '电话', mobile: '手机', email: '邮箱', contact: '找到的联系人', purposes: '用途', status: '状态', role: '在订单上是', source: '从哪来' } as Record<string, string>,
+    sources: { ORG: '交易方的通讯录', ORDER: '只登记在这张订单上' } as Record<string, string>,
     incomplete: (names: string) => `${names}里的地方太多，没有列全：用更完整的姓名、电话或邮箱另登记一个请求。`,
     nothing: '哪里都没有找到这个人的信息。', placesTitle: '找到的地方',
     cols: { choose: '是本人', no: '序号', where: '在哪里', matched: '按什么对上', versions: '第几版', check: '核对', act: '' },
@@ -170,7 +183,7 @@ export const privacy = {
     title: '谁看过联系人', show: '看谁看过', hide: '收起', note: '最近的 200 次。', none: '还没有人看过。', cols: { at: '时间', who: '谁', action: '看了什么', purpose: '用途', which: '哪几个联系人', count: '几个联系人', restricted: '关闭以后看的' }, restricted: '是',
   },
   party: {
-    consent: '登记同意', consentOf: (name: string) => `登记同意：${name}`, consentNote: '告知本人以后取得的同意。没有同意的，单证发给境外时不带这个联系人。再登记一次就换成新的。', basis: '同意从哪来', notice: '告知书版本', noticeHint: '字母、数字和 . _ -，如 2026-01', noticeWrong: '告知书版本只能用字母、数字和 . _ -，最多 64 个字，以字母或数字开头',
+    consent: '登记同意', consentOf: (name: string) => `登记同意：${name}`, consentNote: '告知本人以后取得的同意。没有同意的，单证发给委托方以外的任何人都不带这个联系人；发到境外的，还要同意出境。再登记一次就换成新的。', basis: '同意从哪来', notice: '告知书版本', noticeHint: '字母、数字和 . _ -，如 2026-01', noticeWrong: '告知书版本只能用字母、数字和 . _ -，最多 64 个字，以字母或数字开头',
     provide: '同意提供给收货人、代理等其他人', abroad: '同意提供到境外',
     consentSays: (basis: string, provide: boolean, abroad: boolean) => `${basis}：${provide ? '可以提供' : '不提供给别人'}、${abroad ? '可以出境' : '不出境'}`,
     erase: '清除', eraseOf: (name: string) => `清除 ${name}`, eraseNote: '这个联系人所有版本的姓名、电话、手机和邮箱都会清除，不能恢复。只是不再用的，停用就行。', order: '订单上带着的同一个联系人不会跟着清除：保留期满以后在“到期的订单联系人”里清除。',

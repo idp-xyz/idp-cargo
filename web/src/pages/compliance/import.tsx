@@ -60,7 +60,7 @@ export function ImportDialog({ list, taken = [], onClose, onDone }: { list?: Scr
   };
   return (
     <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={list ? t.titleOf(list.title ?? '') : t.title} description={t.note} submitLabel={t.submit}
-      path={`/v1/screening-lists/${enc(id)}/versions`} body={body} keptAs={(b) => t.kept((b.entries as unknown[] | undefined)?.length ?? 0)}
+      path={`/v1/screening-lists/${enc(id)}/versions`} body={body} keptAs={(b) => t.kept(String(b.title ?? ''), (b.entries as unknown[] | undefined)?.length ?? 0)} keptFor={list ? undefined : 'a new screening list'}
       onDone={(a) => onDone((a.data as { version?: number } | undefined)?.version ?? 1)}>
       {!list && (
         <>

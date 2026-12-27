@@ -50,6 +50,9 @@ export function rowsOf(text: string): { rows: Array<{ line: number; cells: strin
 /** One cell's several names, apart by a semicolon, the Chinese full-width one too. */
 const parts = (s: string): string[] => [...new Set(s.split(/[;\uFF1B]/).map((x) => x.trim()).filter(Boolean))];
 
+/** A number a spreadsheet rewrote (9.13101E+17): its last digits are gone (V2.196's review, L12). */
+const rewritten = /^\d(\.\d+)?E\+\d+$/i;
+
 /** The entries of a list's text, or what is wrong with it. */
 export function entriesOf(text: string): Omit<ListFile, 'sha256'> {
   const { rows, unclosed } = rowsOf(text.replace(/^\uFEFF/, ''));
@@ -72,10 +75,11 @@ export function entriesOf(text: string): Omit<ListFile, 'sha256'> {
     const of = (f: Field) => cells[fields.indexOf(f)]?.trim() ?? '';
     const e = { name: of('name'), aliases: parts(of('aliases')), identifiers: parts(of('identifiers')), country: of('country').toUpperCase(), raw: of('raw') };
     const p = t.problems;
-    const wrong = cells.some((c, i) => c.trim() !== '' && !fields[i]) ? p.cells
+    // more cells than the head, blank or not: a comma that should be in quotes has moved the rest (V2.196's review, M4)
+    const wrong = cells.length > head.cells.length || cells.some((c, i) => c.trim() !== '' && !fields[i]) ? p.cells
       : !e.name ? p.name : long(e.name, 500) ? p.nameLong
       : e.aliases.length > 50 ? p.aliases : e.aliases.some((a) => long(a, 500)) ? p.aliasLong
-      : e.identifiers.length > 50 ? p.ids : e.identifiers.some((i) => long(i, 64)) ? p.idLong
+      : e.identifiers.length > 50 ? p.ids : e.identifiers.some((i) => long(i, 64)) ? p.idLong : e.identifiers.some((i) => rewritten.test(i)) ? p.idNumber
       : e.country && !/^[A-Z]{2}$/.test(e.country) ? p.country
       : long(e.raw, 4000) ? p.rawLong : '';
     if (wrong) problems.push({ line, what: wrong });

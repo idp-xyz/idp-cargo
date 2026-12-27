@@ -547,7 +547,7 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"cus.screening.report":      named("Report(?:Made|NotRequired)", "../contexts/cus/api/screening.go"),
 		"privacy.request.kind":      named("Request(?:Access|Correction|Deletion)", "personal_data.go"),
 		"privacy.request.status":    named("Request(?:Open|Answered|Closed)", "personal_data.go"),
-		"privacy.request.event":     regexpAll(`, "([A-Z]+)", cmd\.ActorID, `, source("personal_data.go")),
+		"privacy.request.event":     regexpAll(`p\.event\(.*?, "([A-Z]+)", cmd\.ActorID, `, source("personal_data.go")),
 		"org.transfer.safeguard":    named("Safeguard(?:StandardContract|Certification)", "../contexts/org/api/transfer_register.go"),
 		"book.cut_off_kind":         quoted(`(?s)func \(c CutOffKind\) valid.*?return false`, book("model.go")),
 		"com.obligation.status":     typed("ObligationStatus", com("obligation.go")),

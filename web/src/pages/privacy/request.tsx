@@ -7,7 +7,7 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { zhCN } from '../../i18n/zh-CN';
-import { requestNote } from '../../i18n/compliance';
+import { notRead, requestNote } from '../../i18n/compliance';
 import { download, toCSV } from '../../lib/csv';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -171,8 +171,12 @@ function CopyView({ id, copy, onClose }: { id: string; copy: Copy; onClose: () =
   const enums = useEnums();
   const text = (item: string, v: unknown): string => {
     if (Array.isArray(v)) return v.map((e) => enums.name('org.contact.purpose', String(e))).join(zhCN.sep);
-    return item === 'status' ? enums.name('org.entry.status', String(v ?? '')) : String(v ?? '');
+    const word = String(v ?? '');
+    if (item === 'status') return enums.name('org.entry.status', word);
+    if (item === 'role') return enums.name('com.party.role', word);
+    return item === 'source' ? (r.sources[word] ?? word) : word;
   };
+  const errors = (copy.items ?? []).flatMap((i) => (notRead.test(i.note ?? '') ? [i.note!] : []));
   const rows = copyRows(copy, (h) => placeText(h, (role) => enums.name('com.party.role', role)), text);
   return (
     <Section title={r.copy.shown} actions={<>
@@ -181,6 +185,12 @@ function CopyView({ id, copy, onClose }: { id: string; copy: Copy; onClose: () =
     </>}>
       <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-amber-900">{r.copy.once}</p>
       <DataTable<string[]> caption={r.copy.shown} rows={rows} rowKey={(_, i) => String(i)} columns={r.copy.columns.map((header, i) => ({ id: String(i), header, enableSorting: false, accessorFn: (row: string[]) => row[i] ?? '' }))} />
+      {errors.length > 0 && (
+        <details className="mt-2 text-[13px] text-idpxyz-textMuted">
+          <summary className="cursor-pointer select-none">{zhCN.states.details}</summary>
+          <ul className="font-mono break-all">{errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
+        </details>
+      )}
     </Section>
   );
 }

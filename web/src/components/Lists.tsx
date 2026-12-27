@@ -51,13 +51,13 @@ export function ListLayout(props: { title: string; filters: ReactNode; actions?:
 
 const box = 'h-9 rounded border border-idpxyz-border bg-idpxyz-inputBg px-2 text-[14px]';
 
-export function FilterSelect({ label, value, onChange, options, any = l.any }: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; any?: string }) {
+export function FilterSelect({ label, value, onChange, options, any = l.any }: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; /** null: one of the options is always chosen */ any?: string | null }) {
   const id = useId();
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-[13px] text-idpxyz-textMuted">{label}</label>
       <select id={id} className={box} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{any}</option>
+        {any !== null && <option value="">{any}</option>}
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </div>

@@ -5040,6 +5040,10 @@
             },
             "type": "array"
           },
+          "held_since": {
+            "format": "date-time",
+            "type": "string"
+          },
           "holds": {
             "type": "boolean"
           },
@@ -5170,6 +5174,21 @@
         },
         "type": "object"
       },
+      "cus.ScreeningListEntries": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/cus.ScreeningListEntryView"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "cus.ScreeningListEntry": {
         "additionalProperties": false,
         "properties": {
@@ -5181,6 +5200,37 @@
           },
           "country": {
             "type": "string"
+          },
+          "identifiers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "raw": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "cus.ScreeningListEntryView": {
+        "additionalProperties": false,
+        "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "country": {
+            "type": "string"
+          },
+          "entry_no": {
+            "format": "int64",
+            "type": "integer"
           },
           "identifiers": {
             "items": {
@@ -55556,7 +55606,7 @@
             "description": "a problem"
           }
         },
-        "summary": "The cases held, pending review or confirmed: the compliance staff's list",
+        "summary": "The cases held, pending review or confirmed, the longest held first, the confirmed last: the compliance staff's list",
         "tags": [
           "cus"
         ],
@@ -56150,6 +56200,80 @@
         ],
         "x-calls": "ImportScreeningList",
         "x-permission": "cus:ImportScreeningList (granted by name only)"
+      }
+    },
+    "/v1/screening-lists/{list_id}/versions/{version}/entries": {
+      "get": {
+        "operationId": "cus.ListScreeningEntries",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "list_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "text",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/cus.ScreeningListEntries"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The entries of a version, a page at a time, to check against its source (V2.196)",
+        "tags": [
+          "cus"
+        ],
+        "x-calls": "ListScreeningEntries",
+        "x-permission": "cus:ReadScreening (granted by name only)"
       }
     },
     "/v1/screening-lists/{list_id}/versions/{version}/verify": {

@@ -208,6 +208,22 @@ type ScreeningList struct {
 	Versions []ScreeningListVersionView
 }
 
+// ScreeningListEntries is a page of a version's entries; Next is the After of the next page, empty on the last (V2.196).
+type ScreeningListEntries struct {
+	Items []ScreeningListEntryView
+	Next  string
+}
+
+// ScreeningListEntryView is an entry of a version, by its number.
+type ScreeningListEntryView struct {
+	EntryNo     int
+	Name        string
+	Aliases     []string `json:",omitzero"`
+	Identifiers []string `json:",omitzero"`
+	Country     string   `json:",omitzero"`
+	Raw         string   `json:",omitzero"`
+}
+
 // ScreeningMatch is a match of a run.
 type ScreeningMatch struct {
 	ListID    string
@@ -256,6 +272,7 @@ type ScreeningCase struct {
 	OrderID     string `json:",omitzero"`
 	Status      string
 	Holds       bool
+	HeldSince   time.Time `json:",omitzero"` // the first run of the present hold: held ever since (V2.196)
 	Runs        []ScreeningRunView
 	Decisions   []ScreeningDecisionView
 }
@@ -265,7 +282,19 @@ type (
 	GetScreeningList   struct{ TenantID, ListID string }
 	ListScreeningLists struct{ TenantID string }
 	GetScreeningCase   struct{ TenantID, CaseID string }
-	// ListScreeningHolds lists the cases held, pending review or confirmed: the compliance staff's list.
+	// ListScreeningEntries reads the entries of a version, by their number, from After: what another compliance person
+	// checks against the source before making it active (V2.196). Text narrows them to those whose name, an alias or an
+	// identifier holds it.
+	ListScreeningEntries struct {
+		TenantID string
+		ListID   string
+		Version  int
+		Text     string
+		After    string
+		Limit    int
+	}
+	// ListScreeningHolds lists the cases held, pending review or confirmed, the longest held first and the confirmed
+	// after those to decide: the compliance staff's list.
 	ListScreeningHolds struct {
 		TenantID string
 		Limit    int
@@ -293,6 +322,7 @@ type ScreeningCommands interface {
 type ScreeningQueries interface {
 	GetScreeningList(ctx context.Context, q GetScreeningList) (ScreeningList, error)
 	ListScreeningLists(ctx context.Context, q ListScreeningLists) ([]ScreeningList, error)
+	ListScreeningEntries(ctx context.Context, q ListScreeningEntries) (ScreeningListEntries, error)
 	GetScreeningCase(ctx context.Context, q GetScreeningCase) (ScreeningCase, error)
 	ListScreeningHolds(ctx context.Context, q ListScreeningHolds) ([]ScreeningCase, error)
 	ListScreeningOfSubjects(ctx context.Context, q ListScreeningOfSubjects) ([]ScreeningCase, error)

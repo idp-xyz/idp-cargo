@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -193,6 +194,48 @@ func TestALargerBodyIsReadForWhoMayOnly(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Errorf("the command ran %d times, want once", calls)
+	}
+}
+
+// The review of V2.196, L7: a command with a larger body has longer than the server's own time to arrive; another has not.
+func TestALargerBodyHasLongerToArrive(t *testing.T) {
+	r := NewRoutes(http.NewServeMux(), testCaller{})
+	add := func(context.Context, addAddress) (receipt, error) { return receipt{}, nil }
+	Command(r, testKinds, Op{Path: "/v1/lists/{party_id}", Context: "cus", Calls: "ImportList", Action: "ImportList", Named: true, MaxBody: 2 << 20}, add)
+	Command(r, testKinds, Op{Path: "/v1/others/{party_id}", Context: "cus", Calls: "Other", Action: "ImportList", Named: true}, add)
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.mux.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), callerKey{}, []string{"cus:ImportList"})))
+	}))
+	s.Config.ReadTimeout, s.Config.WriteTimeout = 200*time.Millisecond, 300*time.Millisecond
+	s.Start()
+	defer s.Close()
+	send := func(path string) int {
+		body, slow := io.Pipe()
+		go func() {
+			_, _ = io.WriteString(slow, `{"occurred_at":"2026-11-26T10:00:00Z",`)
+			time.Sleep(600 * time.Millisecond)
+			_, _ = io.WriteString(slow, `"note":"x"}`)
+			_ = slow.Close()
+		}()
+		req, err := http.NewRequest("POST", s.URL+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "cmd-1")
+		req.Header.Set("If-Match", `"1"`)
+		res, err := s.Client().Do(req)
+		if err != nil {
+			return 0
+		}
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	if code := send("/v1/lists/L-1"); code != 200 {
+		t.Errorf("a slow larger body: %d, want 200", code)
+	}
+	if code := send("/v1/others/L-1"); code == 200 {
+		t.Error("another command waited past the server's time")
 	}
 }
 

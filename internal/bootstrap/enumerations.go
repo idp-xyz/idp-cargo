@@ -79,6 +79,7 @@ var toDoKinds = []EnumValue{
 	{"CUSTOMS_RECEIPT_TO_CHECK", "回执待核对", "Customs receipt to check"}, {"MANIFEST_TO_UPDATE", "分舱单待更新", "Manifest to update"},
 	{"RELEASE_TO_REVOKE", "放货待撤销", "Release to revoke"},
 	{"SCREENING_HOLD", "筛查扣留", "Screening hold"}, {"SCREENING_HOLD_HINT", "筛查提示", "Screening hint"},
+	{"SCREENING_HIT_HINT", "确认命中名单", "Confirmed list hit"},
 	// PLATFORM and ORG
 	{"INBOUND_MESSAGE", "入站消息待处理", "Inbound message"}, {"SUBSCRIPTION_FAILED", "事件订阅失败", "Subscription failed"},
 	{"PERSONAL_DATA_REQUEST", "个人信息请求", "Personal data request"}, {"LONG_ARCHIVED_CONTACTS", "长期归档的联系人", "Contacts of long archived parties"},

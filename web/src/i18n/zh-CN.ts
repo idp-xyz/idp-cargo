@@ -315,6 +315,7 @@ export const zhCN = {
       RELEASE_TO_REVOKE: '放货要撤销：撤销放货指令',
       SCREENING_HOLD: '筛查扣留：合规人员复核后放行或确认命中',
       SCREENING_HOLD_HINT: '被合规筛查扣住：接单、订舱和收货照常；筛查门开着时，出单、报关和放货要等合规人员放行',
+      SCREENING_HIT_HINT: '确认命中了名单，不会放行：筛查门开着时，出单、报关和放货都会被拦。换交易方，或者停办',
       INBOUND_MESSAGE: '有入站消息待处理：查看并处理',
       SUBSCRIPTION_FAILED: '后台事件处理失败，系统会重试：持续失败请联系管理员',
       PERSONAL_DATA_REQUEST: '个人信息请求待处理：在时限内答复',

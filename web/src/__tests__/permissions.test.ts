@@ -110,6 +110,9 @@ describe('the command each dialog sends', () => {
   };
   const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+  // What it proves, and what it does not (V2.196's review, L11): the permission is asked for in the file of the button, or in
+  // one it imports or that imports it; not that this very button asks for it. And (above) a contract's permission is one some
+  // code of the server checks; not that this very command does. The walks press the buttons with the roles' own rights.
   it('asks for the permission the contract names', async () => {
     const { readdirSync, readFileSync } = await import('node:fs');
     const { join, basename } = await import('node:path');
