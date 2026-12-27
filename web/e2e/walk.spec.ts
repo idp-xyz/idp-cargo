@@ -168,9 +168,9 @@ test('a token the server refuses sends the person to the login page, keeping whe
     sessionStorage.setItem('cargopai.session', JSON.stringify({ ...s, token: 'x.y.z' }));
   });
   await page.goto('/?due=1');
-  await expect(page).toHaveURL(/\/login\?return=%2F%3Fdue%3D1&expired=1$/);
-  await expect(page.getByText('登录已过期，请重新登录')).toBeVisible();
-  console.log('walk: a refused token (401) after a reload went back to /login?return=/?due=1 saying the login expired');
+  await expect(page).toHaveURL(/\/login\?return=%2F%3Fdue%3D1&refused=1$/);
+  await expect(page.getByRole('status')).toContainText('系统没有接受这次登录'); // V2.197: not "expired"
+  console.log('walk: a refused token (401) after a reload went back to /login?return=/?due=1 saying the server did not take the login');
 });
 
 test('after a 401 in the tab, the next person sees nothing of the first one (十之三 H1, N5)', async ({ page }) => {
@@ -187,7 +187,7 @@ test('after a 401 in the tab, the next person sees nothing of the first one (十
     route.fulfill({ status: 401, contentType: 'application/problem+json', body: JSON.stringify({ status: 401, code: 'INVALID_TOKEN' }) }),
   );
   await page.getByRole('button', { name: '刷新' }).click();
-  await expect(page).toHaveURL(/\/login\?.*expired=1/);
+  await expect(page).toHaveURL(/\/login\?.*refused=1/);
   await page.unroute('**/v1/to-dos**');
   await signIn(page, WH, 'warehouse-1', 'warehouse');
   await expect(page.getByTitle('用户菜单')).toContainText('warehouse-1');

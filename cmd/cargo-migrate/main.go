@@ -127,17 +127,26 @@ func run() error {
 	if _, err = pool.Exec(ctx, "CREATE SCHEMA IF NOT EXISTS "+pgx.Identifier{bentopg.DefaultSchema}.Sanitize()); err != nil {
 		return err
 	}
+	applied, before := 0, 0 // what a release's log shows: a second run applies none (V2.197)
+	count := func(done bool, err error) error {
+		if done {
+			applied++
+		} else if err == nil {
+			before++
+		}
+		return err
+	}
 	for _, fm := range framework {
 		sql, err := bentopg.RenderMigration(fm.ID, bentopg.DefaultSchema)
 		if err != nil {
 			return err
 		}
-		if err = applyMigration(ctx, pool, "framework:"+fm.ID, sql, strings.TrimPrefix(fm.Checksum, "sha256:")); err != nil {
+		if err = count(applyMigration(ctx, pool, "framework:"+fm.ID, sql, strings.TrimPrefix(fm.Checksum, "sha256:"))); err != nil {
 			return err
 		}
 	}
 	for _, cm := range items {
-		if err = applyMigration(ctx, pool, cm.Ledger, cm.SQL, cm.Checksum); err != nil {
+		if err = count(applyMigration(ctx, pool, cm.Ledger, cm.SQL, cm.Checksum)); err != nil {
 			return err
 		}
 	}
@@ -148,6 +157,7 @@ func run() error {
 	if err = db.CheckSchema(ctx); err != nil {
 		return fmt.Errorf("Bento CheckSchema: %w", err)
 	}
+	fmt.Printf("SUMMARY: %d applied now, %d applied before\n", applied, before)
 	fmt.Println("DONE: PostgreSQL 16 migration and Bento schema validation successful")
 	return nil
 }
@@ -244,35 +254,36 @@ func loadDirectory(dir string) ([]migration, error) {
 	return items, nil
 }
 
-func applyMigration(ctx context.Context, pool *pgxpool.Pool, id, sql, want string) error {
+// applyMigration applies the migration unless it was applied before, and says whether it did.
+func applyMigration(ctx context.Context, pool *pgxpool.Pool, id, sql, want string) (bool, error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback(ctx)
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(804081911, 610150)"); err != nil {
-		return err
+		return false, err
 	}
 	var exists string
 	err = tx.QueryRow(ctx, "SELECT sha256 FROM cargo_migrations.applied WHERE id=$1", id).Scan(&exists)
 	if err == nil {
 		if exists != want {
-			return fmt.Errorf("migration tampering %s: previous %s current %s", id, exists, want)
+			return false, fmt.Errorf("migration tampering %s: previous %s current %s", id, exists, want)
 		}
-		return tx.Commit(ctx)
+		return false, tx.Commit(ctx)
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return err
+		return false, err
 	}
 	if _, err = tx.Exec(ctx, sql); err != nil {
-		return fmt.Errorf("%s DDL: %w", id, err)
+		return false, fmt.Errorf("%s DDL: %w", id, err)
 	}
 	if _, err = tx.Exec(ctx, "INSERT INTO cargo_migrations.applied(id,sha256) VALUES($1,$2)", id, want); err != nil {
-		return err
+		return false, err
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return err
+		return false, err
 	}
 	fmt.Println("APPLIED", id)
-	return nil
+	return true, nil
 }

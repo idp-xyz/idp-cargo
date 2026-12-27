@@ -64,7 +64,7 @@ func run() error {
 	if time.Duration(*batch)*(*sinkTimeout) >= *lease {
 		return errors.New("-lease must be longer than -batch × -sink-timeout")
 	}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil)) // JSON, as cargo-api's (V2.197)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 

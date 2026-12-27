@@ -1,6 +1,7 @@
 package locations
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,7 +21,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Importing a UN/LOCODE release (V2.169; 验收标准_阶段9_试点前.md 四 1): the code list as the UNECE publishes it, in the
+// Importing a UN/LOCODE release (V2.169; 验收标准_阶段9_试点前.md 四 1): the code list as the UNECE publishes it, either its
+// own archive (unlocode-latest.zip, since V2.197: CSV files in parts, without a header, Function before Status) or the
 // CSV layout of its machine-readable mirror (columns Change, Country, Location, Name, NameWoDiacritics, Subdivision,
 // Status, Function, Date, IATA, Coordinates, Remarks; github.com/datasets/un-locode data/code-list.csv), becomes a new
 // edition of the location directory in one transaction: every location with a code, a status and its function
@@ -190,8 +193,71 @@ func nullable(s string) any {
 	return s
 }
 
+// officialColumns are the columns of the UNECE's own CSV files, which name none: Function before Status, the other way
+// round than its mirror's.
+var officialColumns = []string{"Change", "Country", "Location", "Name", "NameWoDiacritics", "Subdivision", "Function", "Status", "Date", "IATA", "Coordinates", "Remarks"}
+
+// officialPart is a part of the code list in the UNECE's archive, such as "release/csv/UNLOCODE CodeListPart1.csv".
+var officialPart = regexp.MustCompile(`CodeListPart([1-9])\.csv$`)
+
+// officialList joins the parts of the UNECE's archive under a header: every part from the first on, each with all its
+// columns, since a part missing is a third of the world missing.
+func officialList(archive []byte) ([]byte, error) {
+	z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		return nil, fmt.Errorf("locations: the release's archive: %w", err)
+	}
+	parts := map[string][]byte{}
+	for _, f := range z.File {
+		m := officialPart.FindStringSubmatch(f.Name)
+		if m == nil {
+			continue
+		}
+		if parts[m[1]] != nil {
+			return nil, fmt.Errorf("locations: the release's archive holds part %s twice", m[1])
+		}
+		r, err := f.Open()
+		if err != nil {
+			return nil, fmt.Errorf("locations: %s: %w", f.Name, err)
+		}
+		body, err := io.ReadAll(io.LimitReader(r, 256<<20))
+		_ = r.Close()
+		if err != nil {
+			return nil, fmt.Errorf("locations: %s: %w", f.Name, err)
+		}
+		body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
+		first, err := csv.NewReader(bytes.NewReader(body)).Read()
+		if err != nil || len(first) != len(officialColumns) || len(first[1]) != 2 {
+			return nil, fmt.Errorf("locations: %s is not the UNECE's layout of %d columns without a header: %q %v", f.Name, len(officialColumns), first, err)
+		}
+		parts[m[1]] = body
+	}
+	if len(parts) < 2 {
+		return nil, fmt.Errorf("locations: the release's archive holds %d CodeListPart CSV files, not the UNECE's list in parts", len(parts))
+	}
+	list := []byte(strings.Join(officialColumns, ",") + "\n")
+	for i := 1; i <= len(parts); i++ {
+		part := parts[strconv.Itoa(i)]
+		if part == nil {
+			return nil, fmt.Errorf("locations: the release's archive lacks part %d", i)
+		}
+		list = append(append(list, part...), '\n')
+	}
+	return list, nil
+}
+
 // parseRelease reads the code list: the locations, and the pairs of the IATA column ("<IATA>", "<UN/LOCODE>").
 func parseRelease(body []byte, report *ImportReport) ([]location, [][2]string, error) {
+	if bytes.HasPrefix(body, []byte("PK\x03\x04")) {
+		list, err := officialList(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		body = list
+	}
+	if !utf8.Valid(body) {
+		return nil, nil, errors.New("locations: the release is not UTF-8 text")
+	}
 	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))))
 	r.FieldsPerRecord = -1
 	header, err := r.Read()
@@ -204,7 +270,7 @@ func parseRelease(body []byte, report *ImportReport) ([]location, [][2]string, e
 	}
 	for _, need := range []string{"Change", "Country", "Location", "Name", "Status", "Function", "IATA"} {
 		if _, ok := col[need]; !ok {
-			return nil, nil, fmt.Errorf("locations: the release has no %s column (the code-list.csv layout)", need)
+			return nil, nil, fmt.Errorf("locations: the release has no %s column: give the UNECE's archive (unlocode-latest.zip) as it is, or a list in the code-list.csv layout", need)
 		}
 	}
 	field := func(rec []string, name string) string {

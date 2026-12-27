@@ -58,6 +58,22 @@ func TestDangerousGoodsOnAULD(t *testing.T) {
 		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN2915", Class: "7"}}}}, false, []string{"does not build up"}},
 		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{lithium}}}, false, []string{"for cargo aircraft only"}},
 		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true, nil},
+		// V2.197 (ICAO TI 7;2.2.1.2, Table 7-1): batteries shipped alone keep away from 2.1, 3, 4.1 and 5.1, whichever lot
+		// comes first, on one lot too, by a subsidiary hazard too; batteries in equipment, and the other classes, do not
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{petrol}}, "L-2": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true,
+			[]string{"UN3480 (batteries shipped alone, lot L-2) and UN1203 (class 3, lot L-1) may not share a ULD"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3090", Class: "9"}, oxidizer}}}, true,
+			[]string{"UN3090 (batteries shipped alone, lot L-1) and UN1479 (class 5.1, lot L-1) may not share a ULD"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3551", Class: "9"}}},
+			"L-2": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN1950", Class: "2.1"}}}}, true, []string{"UN3551 (batteries shipped alone, lot L-1) and UN1950 (class 2.1"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN2734", Class: "8", Subsidiary: []string{"3"}}}},
+			"L-2": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true, []string{"UN2734 (class 3, lot L-1) may not share a ULD"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3221", Class: "4.1"}}},
+			"L-2": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true, []string{"UN3221 (class 4.1, lot L-1)"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{petrol}}, "L-2": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3481", Class: "9"}}}}, false, nil},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{corrosive, lithium}}, "L-2": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true, nil},
+		// batteries shipped alone fly on cargo aircraft only, though the record does not say so
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3480", Class: "9"}}}}, false, []string{"holds UN3480 for cargo aircraft only"}},
 	}
 	for n, c := range cases {
 		lots := []CargoLotID{"L-1", "L-2"}

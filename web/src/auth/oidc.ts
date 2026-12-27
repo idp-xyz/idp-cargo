@@ -21,6 +21,7 @@ export function oidcSettings(cfg: OIDCConfig, origin: string = window.location.o
     scope: cfg.scopes.join(' '),
     automaticSilentRenew: false,
     monitorSession: false,
+    requestTimeoutInSeconds: 15, // an identity platform that does not answer is said, not waited for (V2.197)
     loadUserInfo: false,
     userStore: new WebStorageStateStore({ store: window.sessionStorage }),
     stateStore: new WebStorageStateStore({ store: window.sessionStorage }),
@@ -87,6 +88,19 @@ export function oidcFinish(cfg: OIDCConfig, url: string = window.location.href):
     });
   finishing = { url, done };
   return done;
+}
+
+/** Why a login with the identity platform did not succeed, for the person and for whoever they ask (V2.197): the platform
+ * cannot be reached, it refused (its error code, an OAuth word of a few letters: nothing else of its answer is shown),
+ * the login is no longer this tab's, or something else. */
+export type OidcFailure = { kind: 'unreachable' | 'stale' | 'other' } | { kind: 'refused'; code: string };
+
+export function oidcFailure(err: unknown): OidcFailure {
+  const code = (err as { error?: unknown } | null)?.error;
+  if (typeof code === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) return { kind: 'refused', code };
+  if (err instanceof TypeError || (err instanceof Error && err.name === 'ErrorTimeout')) return { kind: 'unreachable' };
+  if (err instanceof Error && /^no (matching )?state /i.test(err.message)) return { kind: 'stale' };
+  return { kind: 'other' };
 }
 
 /** The identity platform's records this tab keeps (the user with its refresh token, the login's state). */

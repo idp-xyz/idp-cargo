@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Button, Input, LoadingState } from '@idpxyz/ui-primitives';
-import { uiConfigQuery } from '../auth/config';
+import { uiConfigQuery, type OIDCConfig } from '../auth/config';
 import { devPresets, devSignIn, type DevLogin } from '../auth/dev';
-import { oidcFinish, oidcSignIn } from '../auth/oidc';
+import { oidcFailure, oidcFinish, oidcSignIn } from '../auth/oidc';
 import { safeReturn } from '../auth/session';
 import { ApiError, messageOf } from '../api/problem';
 import { zhCN } from '../i18n/zh-CN';
@@ -13,10 +13,17 @@ import { zhCN } from '../i18n/zh-CN';
 // development login when this machine's cargo-api allows it; back to where the person was going.
 
 const l = zhCN.login;
+
+/** What a failed login with the identity platform says (V2.197). */
+function failureText(err: unknown): string {
+  const f = oidcFailure(err);
+  return f.kind === 'refused' ? l.oidcFailed.refused(f.code) : l.oidcFailed[f.kind];
+}
+
 const roleChoices = ['ops', 'ops-supervisor', 'docs', 'warehouse', 'finance', 'finance-manager', 'privacy', 'compliance', 'admin', 'consultant'];
 
 export function LoginPage() {
-  const search = useSearch({ strict: false }) as { return?: unknown; expired?: unknown };
+  const search = useSearch({ strict: false }) as { return?: unknown; expired?: unknown; refused?: unknown };
   const returnTo = safeReturn(search.return);
   const cfg = useQuery(uiConfigQuery);
   return (
@@ -27,19 +34,14 @@ export function LoginPage() {
           <h1 className="text-[18px] font-medium text-idpxyz-textBright">{l.title}</h1>
           <p className="text-[14px] text-idpxyz-textMuted">{zhCN.app.tagline}</p>
         </div>
-        {search.expired ? <p role="status" className="text-[14px] text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2">{l.expired}</p> : null}
+        {search.expired || search.refused ? <p role="status" className="text-[14px] text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2">{search.refused ? l.refused : l.expired}</p> : null}
         {cfg.isPending ? (
           <LoadingState title={zhCN.states.loading} />
         ) : cfg.isError ? (
           <p role="alert" className="text-[14px] text-red-800">{zhCN.errors.UNAVAILABLE}</p>
         ) : (
           <>
-            {cfg.data.oidc && (
-              <Button variant="default" size="lg" className="w-full bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90"
-                onClick={() => void oidcSignIn(cfg.data.oidc!, returnTo)}>
-                {l.oidc}
-              </Button>
-            )}
+            {cfg.data.oidc && <OidcLogin oidc={cfg.data.oidc} returnTo={returnTo} />}
             {cfg.data.dev_login && <DevLoginForm returnTo={returnTo} />}
             {!cfg.data.oidc && !cfg.data.dev_login && <p role="alert" className="text-[14px] text-idpxyz-text">{l.noLogin}</p>}
             <p className="text-[12px] text-idpxyz-textMuted text-center">{zhCN.shell.apiVersion(cfg.data.api_version)}</p>
@@ -47,6 +49,32 @@ export function LoginPage() {
         )}
       </div>
     </main>
+  );
+}
+
+/** The way to the identity platform: says that it is going there, and why it did not get there (V2.197). */
+function OidcLogin({ oidc, returnTo }: { oidc: OIDCConfig; returnTo: string }) {
+  const [error, setError] = useState<string | null>(null);
+  const [going, setGoing] = useState(false);
+  const go = async () => {
+    if (going) return;
+    setGoing(true);
+    setError(null);
+    try {
+      await oidcSignIn(oidc, returnTo); // ends when the person comes back to this page without having signed in
+    } catch (err) {
+      setError(failureText(err));
+    } finally {
+      setGoing(false);
+    }
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      <Button variant="default" size="lg" aria-busy={going} className="w-full bg-idpxyz-accent text-white hover:bg-idpxyz-accent/90" onClick={() => void go()}>
+        {going ? l.toOidc : l.oidc}
+      </Button>
+      {error && <p role="alert" className="text-[14px] text-red-800">{error}</p>}
+    </div>
   );
 }
 
@@ -125,13 +153,13 @@ export function CallbackPage() {
     let done = false;
     oidcFinish(oidc)
       .then((to) => { if (!done) void navigate({ href: to, replace: true }); })
-      .catch(() => { if (!done) setError(l.failed); });
+      .catch((err: unknown) => { if (!done) setError(failureText(err)); });
     return () => { done = true; };
   }, [oidc, navigate]);
   if (error || (cfg.isSuccess && !oidc)) {
     return (
-      <main className="min-h-screen flex flex-col items-center justify-center gap-3 bg-idpxyz-sidebar">
-        <p role="alert" className="text-[14px] text-red-800">{error ?? l.failed}</p>
+      <main className="min-h-screen flex flex-col items-center justify-center gap-3 bg-idpxyz-sidebar p-6">
+        <p role="alert" className="max-w-[420px] text-[14px] text-red-800">{error ?? l.failed}</p>
         <a href="/login" className="text-[14px] text-idpxyz-accent underline">{l.title}</a>
       </main>
     );

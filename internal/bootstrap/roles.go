@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
+	"io"
 	"os"
 	"regexp"
 	"slices"
@@ -135,6 +136,14 @@ type RolePolicy struct {
 
 // DefaultRolePolicy is the platform's roles.
 func DefaultRolePolicy() RolePolicy { return RolePolicy{roles: Roles} }
+
+// WriteDefaultRolePolicy writes the platform's roles as a policy file (V2.197): what a deployment starts its own from,
+// so that no by-name action is lost in copying.
+func WriteDefaultRolePolicy(w io.Writer) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(map[string]map[string][]string{"roles": Roles})
+}
 
 // LoadRolePolicy reads a policy file, {"roles": {"<role>": ["<context>:<Action>", "<context>:*", ...]}}: each role named
 // with letters, digits and dashes, each permission well formed. A by-name action is granted only where a role names it,

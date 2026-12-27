@@ -13,7 +13,9 @@ import (
 // receipt, with the shipper's declaration (DGD) as evidence, and the checks a ULD's completion makes of what is built on
 // it. A later record replaces the one in force; one without items says the lot holds none (a record corrected). The
 // classes, the classes a forwarder does not build up and the classes that may not share a ULD are IATA DGR's as Cargo
-// reads them (Table 9.3.A), not checked against the current edition's text (the external confirmations list).
+// reads them (Table 9.3.A). Since V2.197 what may not share a ULD is checked against ICAO's Technical Instructions
+// 2025-2026, part 7, 2.2.1 and Table 7-1, which the DGR's table repeats, and 49 CFR 175.78; the DGR's current edition
+// itself is still to be compared by whoever holds it (the external confirmations list).
 
 // DangerousGoodsItem is one dangerous article on a lot: its UN number, class or division (1.4S for explosives of
 // division 1.4, compatibility group S), subsidiary hazards, packing group (I, II, III or none) and whether it may fly on
@@ -127,6 +129,17 @@ func notBuiltUp(class string) bool {
 // 1.4S never reach the check).
 var segregated = [][2]string{{"3", "5.1"}, {"4.2", "5.1"}, {"4.3", "8"}}
 
+// batteriesAlone are the lithium ion, lithium metal and sodium ion batteries shipped by themselves, not in or with their
+// equipment (V2.197): forbidden on passenger aircraft, whatever the record says, and kept from the hazards
+// notBesideBatteries, primary or subsidiary (ICAO TI 7;2.2.1.2; IATA's battery guidance names UN3551 with them). Their
+// class, 9, does not tell them from what may share a ULD.
+var (
+	batteriesAlone     = []string{"UN3090", "UN3480", "UN3551"}
+	notBesideBatteries = []string{"2.1", "3", "4.1", "5.1"}
+)
+
+func (i DangerousGoodsItem) batteryAlone() bool { return slices.Contains(batteriesAlone, i.UNNumber) }
+
 // dangerousGoodsOnULD answers why the dangerous goods of the lots on a ULD keep it from completing: a class not built up
 // by the forwarder, an article for cargo aircraft only on a ULD not stated so, two hazards that may not share a ULD.
 func dangerousGoodsOnULD(lots []CargoLotID, facts map[CargoLotID]BuildUpLot, cargoAircraftOnly bool) []string {
@@ -146,7 +159,7 @@ func dangerousGoodsOnULD(lots []CargoLotID, facts map[CargoLotID]BuildUpLot, car
 					break
 				}
 			}
-			if i.CargoAircraftOnly && !cargoAircraftOnly {
+			if (i.CargoAircraftOnly || i.batteryAlone()) && !cargoAircraftOnly {
 				why = append(why, fmt.Sprintf("lot %s holds %s for cargo aircraft only: the completion states the ULD flies on a cargo aircraft, as the airline "+
 					"confirmed, or the lot comes off", lot, i.UNNumber))
 			}
@@ -163,6 +176,14 @@ func dangerousGoodsOnULD(lots []CargoLotID, facts map[CargoLotID]BuildUpLot, car
 					why = append(why, fmt.Sprintf("%s (class %s, lot %s) and %s (class %s, lot %s) may not share a ULD (IATA DGR Table 9.3.A)",
 						x.item.UNNumber, pair[0], x.lot, y.item.UNNumber, pair[1], y.lot))
 				}
+			}
+			x, y := all[a], all[b]
+			if y.item.batteryAlone() {
+				x, y = y, x
+			}
+			if h := slices.IndexFunc(y.item.hazards(), func(h string) bool { return slices.Contains(notBesideBatteries, h) }); x.item.batteryAlone() && h >= 0 {
+				why = append(why, fmt.Sprintf("%s (batteries shipped alone, lot %s) and %s (class %s, lot %s) may not share a ULD (IATA DGR Table 9.3.A)",
+					x.item.UNNumber, x.lot, y.item.UNNumber, y.item.hazards()[h], y.lot))
 			}
 		}
 	}

@@ -439,6 +439,8 @@ export function measureBody(f: { weight: string; volume: string; method: string;
  * subsidiary hazards ("5.1, 8"), packing group and whether it flies on cargo aircraft only. */
 export interface DgForm { un: string; cls: string; subsidiary: string; group: string; cao: boolean }
 export const dgClasses = ['1.1', '1.2', '1.3', '1.4', '1.4S', '1.5', '1.6', '2.1', '2.2', '2.3', '3', '4.1', '4.2', '4.3', '5.1', '5.2', '6.1', '6.2', '7', '8', '9'];
+/** Batteries shipped by themselves (lithium ion, lithium metal, sodium ion): on cargo aircraft only, always (V2.197). */
+export const batteryAlone = (un: string): boolean => ['UN3090', 'UN3480', 'UN3551'].includes(un.trim().toUpperCase());
 type DgItem = { un_number?: string; class?: string; subsidiary?: string[]; packing_group?: string; cargo_aircraft_only?: boolean };
 export const dgFormOf = (i: DgItem): DgForm => ({ un: i.un_number ?? '', cls: i.class ?? '', subsidiary: (i.subsidiary ?? []).join(', '), group: i.packing_group ?? '', cao: !!i.cargo_aircraft_only });
 
@@ -452,7 +454,7 @@ export function dangerousBody(items: DgForm[], none: boolean, removalConfirmed: 
     if (!dgClasses.includes(f.cls)) return w.dg.classWrong;
     const subsidiary = f.subsidiary.split(/[,\uFF0C\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
     if (subsidiary.length > 3 || subsidiary.some((x, n) => !(x === '1' || dgClasses.includes(x)) || x === f.cls || subsidiary.indexOf(x) !== n)) return w.dg.subsidiaryWrong;
-    out.push({ un_number: un, class: f.cls, ...(subsidiary.length ? { subsidiary } : {}), ...(f.group ? { packing_group: f.group } : {}), cargo_aircraft_only: f.cao });
+    out.push({ un_number: un, class: f.cls, ...(subsidiary.length ? { subsidiary } : {}), ...(f.group ? { packing_group: f.group } : {}), cargo_aircraft_only: f.cao || batteryAlone(un) });
   }
   if (out.length === 0 && !none) return w.dg.noneAsked;
   if (out.length > 0 && none) return w.dg.noneWithItems;
@@ -483,7 +485,7 @@ function DangerousFields({ items, setItems, none, setNone, confirmed, setConfirm
           <SelectField label={w.dg.cls} value={f.cls} onChange={(v) => set(n, { cls: v })} empty="" options={enums.options('phy.dg.class')} />
           <TextField label={w.dg.subsidiary} hint={w.dg.subsidiaryHint} value={f.subsidiary} onChange={(v) => set(n, { subsidiary: v })} maxLength={20} />
           <SelectField label={w.dg.group} value={f.group} onChange={(v) => set(n, { group: v })} empty={w.dg.noGroup} options={enums.options('phy.dg.packing_group')} />
-          <label className="inline-flex items-center gap-2 min-h-11 text-[15px]"><input type="checkbox" className="h-5 w-5" checked={f.cao} onChange={(e) => set(n, { cao: e.target.checked })} />{w.dg.cao}</label>
+          <label className="inline-flex items-center gap-2 min-h-11 text-[15px]"><input type="checkbox" className="h-5 w-5" checked={f.cao || batteryAlone(f.un)} disabled={batteryAlone(f.un)} onChange={(e) => set(n, { cao: e.target.checked })} />{batteryAlone(f.un) ? w.dg.caoBattery : w.dg.cao}</label>
           <Button type="button" variant="outline" className="self-start min-h-11 text-[14px]" onClick={() => setItems(items.filter((_, i) => i !== n))}>{w.dg.removeItem}</Button>
         </fieldset>
       ))}
