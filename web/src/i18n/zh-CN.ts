@@ -659,7 +659,7 @@ export const zhCN = {
     forConsolidation: (id: string) => `集拼 ${id} 的订舱`,
     legsWrong: '至少要一个航段',
     equipmentWrong: '箱写成“箱型 x 数量”，多种用逗号分开，如 22G1 x2, 45G1 x1',
-    etdWrong: '每个航段要有开航时间（到达时间可以不写）',
+    etdWrong: '每个航段要有开航时间（到达时间可以不写）', imoWrong: '船的 IMO 编号是七位数字，没有就不写',
     cutOffWrong: '截止时间要选种类、写时间和当地的时区（如 Asia/Shanghai）',
     uldTypeWrong: '板型是三位代码，第一位是 A、D、R、P 或 F，如 PMC', uldCountWrong: '每种板 1 到 99 块', uldContourWrong: '轮廓是一到八位字母或数字',
     uldKgWrong: '重量是整千克（最多 100,000），最大货重不超过最大总重', uldBasisWrong: '写了最大总重就要写它的依据（如机型 B77F）；没写最大总重就不写依据',
@@ -696,6 +696,7 @@ export const zhCN = {
     fields: {
       id: '订舱号', carrier: '承运人', loading: '装货港', discharge: '卸货港', loadingAirport: '起飞机场', dischargeAirport: '到达机场', airportHint: '机场三字码，如 PVG',
       locodeHint: '五位地点代码，如 CNSHA', flight: '航班', vessel: '船名', voyage: '航次', date: '出发日期', pieces: '件数', equipment: '箱', equipmentHint: '箱型 x 数量，如 22G1 x2, 45G1 x1',
+      imo: '船的 IMO 编号', imoHint: '可不写，七位数字；承运人给了就填，它的跟踪报文可能只写这个编号',
       handling: '操作代码', handlingHint: '空格分开，如 GEN PER', reference: '我方编号', channel: '渠道', carrierTime: '承运人回复的时间', carrierReason: '承运人说的原因',
       carrierReference: '承运人的行编号', ulds: '集装器（整板舱位）', uldsHint: '航司按板确认时逐种写；按板订舱时件数可以不写；散货不写', etd: '开航时间', eta: '到达时间', cutOffKind: '截止的种类', cutOffAt: '截止时间（北京时间）',
       cutOffZone: '截止地点的时区', cutOffZoneHint: '承运人按当地时间给截止时间：写当地的时区，如 Europe/Berlin（中国的港口和机场自动填 Asia/Shanghai）',

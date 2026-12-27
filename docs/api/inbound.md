@@ -45,7 +45,12 @@ Every event reaches only an object of the connection's carrier: a movement whose
 | `TRANSPORT` `DEPA` from the movement's port of loading | the movement of each transport document (`documentReferences` of type `TRD`, or `TRD (Transport Document)` as 2.2.0's enumeration writes it) the carrier issued | the carrier's fact (departed) |
 
 - **Port:** `eventLocation.UNLocationCode`, else the transport call's own or its `location`'s. The code is resolved in the location data as for a booking, so a line's `CNSHA`, `CNNGB`, `CNTAO` or `CNXMN` is the port of Shanghai, Ningbo, Qingdao or Xiamen. An event that needs its port waits when it names none, or one the location data does not know.
-- **Other ports:** a loading, a discharge or a departure elsewhere is a transhipment's and is recorded only. So is one whose `modeOfTransport` is `BARGE`, `RAIL` or `TRUCK`: a barge's loading would otherwise date the cargo on board.
+- **Other ports:** an event elsewhere is recorded only: a transhipment's loading, discharge or departure, a gate at an inland depot. So is a loading, discharge or departure whose `modeOfTransport` is `BARGE`, `RAIL` or `TRUCK`: a barge's loading would otherwise date the cargo on board.
+- **Perhaps the same port:** these wait, as a line may write a port under a code the location data has no alias for (Shanghai as `CNSGH`, Tianjin as `CNTSN`):
+  - an event at another port of the same country, unless the movement's own voyage calls there;
+  - a loading, a discharge or a departure at a code that serves no port.
+  - If it is the same port, record it by hand on the movement; then dismiss the message. A code a line always uses becomes an alias in a later version's location data (`cargo_ref.location_alias`, by a migration); its events are converted from then on.
+- **A roll in a transhipment port:** EVT closes a rolled-cargo case on a later loading or departure on another vessel. At a transhipment port those are recorded only, so a person enters the fact.
 - **Vessel:** by `vesselName`. The standard asks for `vesselIMONumber` alone; then the vessel is the leg's of the movement with that IMO number, and the event waits when no leg has it.
 - **Voyage:** `carrierExportVoyageNumber`, `exportVoyageNumber`, or 2.2's deprecated `carrierVoyageNumber`. Without one the event waits.
 
@@ -75,7 +80,7 @@ It was read against the published definition of 2.0.4 (V2.200); 2.0.5 is for DCS
 
 **Which booking.** Only a booking of the connection's carrier is answered. Cargo looks for it:
 1. by the carrier's booking number, which the booking holds since its confirmation;
-2. by the carrier's request reference, which it holds since the acknowledgement. It has up to 100 characters. BOOK keeps references in capitals and finds them so;
+2. by the carrier's request reference, which it holds since the acknowledgement. It has up to 100 characters; a longer one is left out and logged. BOOK keeps references in capitals and finds them so;
 3. by Cargo's booking id given as the customer's reference (`references` of type `CR`; `FF`, which 2.0.4 does not have, is read too). Give the booking id as the customer's reference when you send the request.
 
 **What it does**, with the message kept as BOOK's evidence of the answer (channel `CARRIER_PORTAL`):
@@ -86,8 +91,8 @@ It was read against the published definition of 2.0.4 (V2.200); 2.0.5 is for DCS
   - a container booking (`SEA_LCL_CONSOL_EQUIPMENT`) not confirmed yet;
   - a booking number;
   - the equipment confirmed exactly as asked;
-  - the vessel legs (stages by `VESSEL`, and the main carriage `MNC` without a mode), each with its departure, and its arrival if given, as a date and time with its offset;
-    - 2.0.4 states dates alone (`1970-01-01` for none). BOOK keeps a time, and Cargo makes none up: such a confirmation waits, and says the dates, for a person to enter with the times;
+  - the vessel legs (stages by `VESSEL`; without a mode the main carriage `MNC`, and any stage that names a vessel), each with its departure, and its arrival if given, as a date and time with its offset;
+    - 2.0.4 states dates alone (`1970-01-01` for none). BOOK keeps a time, and Cargo makes none up: such a confirmation waits, and says the dates, for a person to enter with the times, and with the vessel's IMO number when the carrier gave one;
   - every cut-off one BOOK knows (`DCO` documents, `VCO` VGM, `FCO` full container, `EFC` receiving commences), at a whole-hour offset. The offset is kept as the zone `Etc/GMT∓N`.
   - BOOK then checks the legs against the request's ports, as for a confirmation entered by hand.
   - Anything else waits as a to-do that says what the carrier confirmed, to be recorded by hand (`POST /v1/bookings/{booking_id}/confirmation`).
@@ -95,18 +100,20 @@ It was read against the published definition of 2.0.4 (V2.200); 2.0.5 is for DCS
   - The date is taken at the offset the carrier states; it is the port's date when the carrier states the port's local time.
   - A carrier that states its times in UTC (`Z`) is compared on the UTC date.
 - **Already done:** a reply the booking has had already (for example a second `RECEIVED`) is recorded only.
-- **A confirmation of a booking that holds capacity** is recorded only when it matches the capacity in force: the booking number, the equipment, and each leg's vessel, voyage, departure, arrival and cut-offs.
-  - A departure or an arrival stated as a date is compared by its day: the port's day where its time zone is known (a port in China, or the zone of the leg's cut-offs), else any day the time in force falls on somewhere.
+- **A confirmation of a booking that holds capacity** is recorded only when it matches the capacity in force: the booking number, the equipment, and each leg's ports, vessel, voyage, departure, arrival and cut-offs. Ports are compared by what the carrier's codes are in the location data.
+  - A departure or an arrival stated as a date is compared by its day: the port's day where its time zone is known (a port in China; for a departure also the zone of the leg's cut-offs, unless that is UTC), else any day the time in force falls on somewhere.
   - Otherwise it waits, to be recorded by hand as the carrier's change (`POST /v1/bookings/{booking_id}/carrier-change`). On a booking whose change was asked for, it waits as most likely that change's confirmation (`/change-confirmed`).
-  - A change of port alone, with the same arrival, is not seen: BOOK keeps ports in its edition's codes, which may be another alias of the carrier's.
 - **A confirmation of a rejected, declined or cancelled booking** waits: a booking the carrier takes back is booked again.
-- **An amendment or a cancellation asked for:** the booking stays `CONFIRMED`, and the answer is in `amendedBookingStatus` or `bookingCancellationStatus`.
-  - `AMENDMENT_DECLINED` waits while the booking's change is open, to be recorded by hand (`/change-refused`); `CANCELLATION_DECLINED` waits while its cancellation is. Once BOOK has the answer, later notifications that repeat it are read by their content.
-  - `AMENDMENT_CONFIRMED` is read by its content, as any confirmation. `CANCELLATION_CONFIRMED` waits, to be recorded by hand.
+- **An amendment or a cancellation asked for:** the booking stays `CONFIRMED` or `PENDING_AMENDMENT`, and the answer is in `amendedBookingStatus` or `bookingCancellationStatus`, its reason in the feedbacks of the notification or of `amendedBooking`.
+  - **While the booking's change is open in BOOK**, the answer waits, to be recorded by hand: `AMENDMENT_CONFIRMED` (`/change-confirmed`), `AMENDMENT_DECLINED` and `AMENDMENT_CANCELLED` (`/change-refused`).
+  - **While its cancellation is open**, `CANCELLATION_DECLINED` waits. BOOK has no step for a refused cancellation: the booking stays `CANCELLATION_REQUESTED`, with its capacity, until the carrier confirms one, and a later notification that repeats the refusal waits again.
+  - The to-do also says what else in the content differs from the capacity in force, and when the notification is older than the request: it may answer an earlier one.
+  - Once BOOK has the answer to a change, later notifications that repeat it are read by their content.
   - `AMENDMENT_RECEIVED` and `CANCELLATION_RECEIVED` change nothing.
-- **A light notification** (without `booking`) of a booking that holds capacity waits for a person to compare it with what the carrier shows, unless it only says the carrier has received what was asked for.
-- **`PENDING_UPDATE`, `PENDING_AMENDMENT`:** the carrier asks for more; they wait as a to-do with its feedbacks.
-- **`CANCELLED`:** waits, to be recorded by hand as the cancellation's confirmation or the carrier's decline.
+- **A light notification** (without `booking`) waits for a person to look at what the carrier shows, unless it only says the carrier has received what was asked for.
+- **`PENDING_UPDATE`, `PENDING_AMENDMENT`:** the carrier asks for more; they wait as a to-do with its feedbacks. A `PENDING_AMENDMENT` that only says the change or the cancellation was received is recorded only.
+- **`CANCELLED`, `CANCELLATION_CONFIRMED`:** wait, to be recorded by hand as the cancellation's confirmation, the carrier's decline or its rejection. For a booking that has ended in BOOK they are recorded only.
+- **`RECEIVED` while the booking waits for its cancellation:** waits: a carrier that does not cancel an unconfirmed booking says so by stating it received again.
 - **`UPDATE_RECEIVED`, `COMPLETED`:** recorded only.
 
 ## What waits

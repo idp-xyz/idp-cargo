@@ -34,7 +34,8 @@ func (f *fakeInbound) FindLiveContainerVisit(_ context.Context, q seaapi.FindLiv
 func (f *fakeInbound) GetOceanMovement(_ context.Context, q seaapi.GetOceanMovement) (seaapi.OceanMovement, error) {
 	carrier := map[string]string{"OM-1": "line-1", "OM-9": "line-2"}[q.MovementID]
 	return seaapi.OceanMovement{MovementID: q.MovementID, CarrierPartyID: carrier, Revision: 5, Origin: unlocode("CNSHG"), Destination: unlocode("DEHAM"),
-		Legs: []seaapi.VoyageLeg{{Leg: 1, Vessel: "EVER GIVEN", VesselIMO: "9811000", Voyage: "0123W"}}}, nil
+		Legs: []seaapi.VoyageLeg{{Leg: 1, Vessel: "EVER GIVEN", VesselIMO: "9811000", Voyage: "0123W", From: unlocode("CNSHG"), To: unlocode("CNNBG"), Current: true},
+			{Leg: 2, Vessel: "EVER GLORY", Voyage: "0456W", From: unlocode("CNNBG"), To: unlocode("DEHAM"), Current: true}}}, nil
 }
 
 func (f *fakeInbound) FindOceanMovementByMasterBill(_ context.Context, q seaapi.FindOceanMovementByMasterBill) (seaapi.OceanMovement, error) {
@@ -123,23 +124,25 @@ func TestTheInboundConversionKeepsToTheCarrier(t *testing.T) {
 	}
 }
 
-// fakePorts stands for the location data: CNSHA is the airport, and the port of Shanghai for a line; CNSUZ has no port.
+// fakePorts stands for the location data: CNSHA is the airport, and the port of Shanghai for a line; CNSGH is a port of its
+// own; CNSUZ and CNTSN have no port.
 type fakePorts struct{}
 
 func (fakePorts) ResolveLocation(_ context.Context, q refapi.ResolveLocation) (refapi.Location, error) {
 	switch q.Code {
 	case "CNSHA", "CNSHG":
 		return refapi.Location{UNLocode: "CNSHG"}, nil
-	case "SGSIN", "DEHAM":
+	case "SGSIN", "DEHAM", "DEBRV", "CNSGH", "CNNBG":
 		return refapi.Location{UNLocode: q.Code}, nil
-	case "CNSUZ":
+	case "CNSUZ", "CNTSN":
 		return refapi.Location{}, refapi.ErrNotForMode
 	}
 	return refapi.Location{}, refapi.ErrUnknownLocation
 }
 
 // 验收标准_阶段12 八 7-10 (V2.200): the carriers' code of a port is that port; a loading and a departure count at the
-// movement's port of loading and a discharge at its port of discharge, by the ocean vessel; a vessel given by its IMO
+// movement's port of loading and a discharge at its port of discharge, by the ocean vessel, and one at a code that may be
+// that port's waits (the review's H1); a vessel given by its IMO
 // number alone is the movement's; a master bill typed as 2.2.0's enumeration writes it is one.
 func TestTheTrackAndTraceEventsAsTheStandardHasThem(t *testing.T) {
 	f := &fakeInbound{}
@@ -162,6 +165,14 @@ func TestTheTrackAndTraceEventsAsTheStandardHasThem(t *testing.T) {
 	for _, c := range []struct{ name, event, outcome, has, command string }{
 		{"the carriers' code of Shanghai", box("GTIN", "CNSHA", vessel), InboundApplied, "CV-1", "SEA event GATE_IN_TERMINAL CV-1 CNSHG"},
 		{"an inland gate", box("GTIN", "CNSUZ", vessel), InboundRecorded, "at CNSUZ, not at the movement's port of loading CNSHG", ""},
+		{"a gate at another port of the country", box("GTIN", "CNSGH", vessel), InboundToDo, "at CNSGH, another port in the country of the movement's port of loading CNSHG: if it is the same port", ""},
+		{"a gate where the voyage calls", box("GTIN", "CNNBG", vessel), InboundRecorded, "at CNNBG, not at the movement's port of loading CNSHG", ""},
+		{"loaded at Shanghai by another code", box("LOAD", "CNSGH", vessel), InboundToDo, "at CNSGH, another port in the country of the movement's port of loading CNSHG", ""},
+		{"loaded at a code that serves no port", box("LOAD", "CNTSN", vessel), InboundToDo, "at CNTSN, which is no port in the location data, and the movement's port of loading is CNSHG", ""},
+		{"loaded where the voyage calls", box("LOAD", "CNNBG", vessel), InboundRecorded, "at CNNBG, not at the movement's port of loading CNSHG", ""},
+		{"discharged at another port of the country", box("DISC", "DEBRV", vessel), InboundToDo, "at DEBRV, another port in the country of the movement's port of discharge DEHAM", ""},
+		{"departed from Shanghai by another code", leaves("CNSGH", vessel, "TRD"), InboundToDo, "at CNSGH, another port in the country", ""},
+		{"departed from a code that serves no port", leaves("CNTSN", vessel, "TRD"), InboundToDo, "at CNTSN, which is no port", ""},
 		{"a port nobody knows", box("GTIN", "CNZZZ", vessel), InboundToDo, "the port CNZZZ", ""},
 		{"loaded", box("LOAD", "CNSHA", vessel), InboundApplied, "OM-1", "SEA fact LOADED_ON_BOARD OM-1 EVER GIVEN 0123W"},
 		{"loaded on the barge", box("LOAD", "CNSHA", barge), InboundRecorded, "a movement by BARGE", ""},

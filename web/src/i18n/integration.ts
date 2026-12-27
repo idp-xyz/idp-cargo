@@ -112,6 +112,18 @@ export const bookingStates: Readonly<Record<string, string>> = {
   DRAFT: '草稿', REQUESTED: '已发送', ACKNOWLEDGED: '承运人已收到', CONFIRMED: '已确认', CHANGE_REQUESTED: '要求变更中', CANCELLATION_REQUESTED: '要求取消中', REJECTED: '被拒绝', DECLINED_BY_CARRIER: '承运人婉拒', CANCELLED: '已取消',
 };
 const bookingState = (code = '') => bookingStates[code] ?? code;
+/** The port an event counts at, a movement by something else than the ocean vessel, and what follows a refusal or an answer. */
+const portOf = (side = '') => ({ loading: '起运港', discharge: '目的港' })[side] ?? side;
+const carriedBy = (mode = '') => ({ BARGE: '驳船', RAIL: '铁路', TRUCK: '卡车' })[mode.toUpperCase()] ?? mode;
+const why = (words = '') => (words ? `（${words}）` : '');
+const settled = '是同一个港的，在海运作业上手工登记；登记以后，或不是同一个港的，关闭这条消息';
+/** What is said along with a carrier's answer to a change or a cancellation: that it may be an earlier one's, that the
+ * content moved as well, that the carrier asks for more. */
+const along = (text: string) => [
+  /; the notification is of \S+, before the request was sent/.test(text) ? '这条通知比申请发出的时间早，可能答的是更早的一次，先核对时间' : '',
+  /; what it confirms differs from capacity version/.test(text) ? '它确认的内容和现在的舱位也不一样，对照原文一并处理' : '',
+  /; the carrier also asks for an update/.test(text) ? '承运人还要求改订舱申请，按承运人的渠道改好再发' : '',
+].filter(Boolean).map((x) => `。${x}`).join('');
 
 type Said = (text: string) => string;
 type Reason = readonly [pattern: RegExp, text: (m: RegExpExecArray, said: Said) => string];
@@ -134,6 +146,13 @@ export const inboundReasons: readonly Reason[] = [
   [/^consolidation (.*) has (\d+) closed air executions in PHY/, (m) => `集拼 ${m[1]} 有 ${m[2]} 个已关闭的空运装载执行，分不清该记到哪一个：到对的那一个上手工登记，再关闭这条消息`],
   [/^a gate event at (.*), not at the movement's port of loading (.*): recorded only$/, (m) => `进出闸的地点是 ${m[1]}，不是起运港 ${m[2]}：只留底`],
   [/^nothing converts it$/, () => '系统不处理这种事件'],
+  [/^an event at (.*), which is no port in the location data, and the movement's port of (\S+) is ([^:]*)/, (m) => `事件写的地点 ${m[1]} 在地点数据里不是港口，这个作业的${portOf(m[2])}是 ${m[3]}：${settled}`],
+  [/^an event at (.*), another port in the country of the movement's port of (\S+) ([^:]*)/, (m) => `事件写的港口 ${m[1]} 和这个作业的${portOf(m[2])} ${m[3]} 在同一个国家，代码不同：${settled}`],
+  [/^an event at (.*), not at the movement's port of (\S+) (.*): recorded only$/, (m) => `事件的地点是 ${m[1]}，不是这个作业的${portOf(m[2])} ${m[3]}：只留底`],
+  [/^the port (\S+): .*no such location/, (m) => `地点数据里没有港口 ${m[1]}：问清是哪个港，在海运作业上手工登记，再关闭这条消息`],
+  [/^the port (\S+): /, (m) => `港口 ${m[1]} 没有查成，地点数据读不到：过一会儿重放`],
+  [/^the event names the vessel by its IMO number (.*) alone, and no leg of movement (.*) has that number$/, (m) => `事件只写了船的 IMO 编号 ${m[1]}，海运作业 ${m[2]} 的航段里没有这条船：核对船名以后手工登记，再关闭这条消息`],
+  [/^a movement by (.*), not by the ocean vessel: recorded only$/, (m) => `${carriedBy(m[1])}运的一段，不是海船：只留底`],
   // the message itself
   [/^not a (?:\S+) message: more than (\d+) events$/, (m) => `一条消息里的事件超过 ${m[1]} 个：请承运人分成几条再发`],
   [/^not a (\S+) message: /, () => '内容不是这个连接的格式：请承运人改好再发'],
@@ -164,11 +183,23 @@ export const inboundReasons: readonly Reason[] = [
   [/^status (.*) is not an FSU status code Cargo knows$/, (m) => `状态代码 ${m[1]} 不认识`],
   [/^the status names its pieces and the flight \(the booked flight for RCS\)$/, () => '状态没有写件数或航班（收货状态写订的航班）'],
   // the booking replies
-  [/^the carrier asks for an update of the booking request: (.*); send it through the carrier's channel$/s, (m) => `承运人要求改订舱申请：${m[1]}。按承运人的渠道改好再发`],
+  [/^the carrier asks for an update of the booking request: (.*?)(; what it confirms differs from capacity version .*)?; send it through the carrier's channel(; BOOK has no booking .*)?$/s, (m) => `承运人要求改订舱申请：${m[1] === 'no reason given' ? '没有写原因' : m[1]}。按承运人的渠道改好再发${along(m[2] ?? '')}${m[3] ? '。订舱里找不到这一票' : ''}`],
   [/^the carrier states the booking cancelled: /, () => '承运人说订舱取消了：到订舱上手工登记取消确认，或承运人拒载'],
   [/^the carrier's (.*) changes nothing in BOOK: recorded only$/, (m) => `承运人的答复 ${m[1]} 不改订舱：只留底`],
   [/^the booking status (.*) is not DCSA Booking 2\.0's$/, (m) => `订舱状态 ${m[1]} 不认识`],
-  [/^BOOK has no booking of carrier (.*) under booking number (.*), request reference (.*) or forwarder's reference (.*)$/, (m) => `订舱里找不到承运人 ${m[1]} 的这票订舱（订舱号 ${m[2]}，申请号 ${m[3]}，货代编号 ${m[4]}）`],
+  [/^the amended booking status (.*) is not DCSA Booking 2\.0's$/, (m) => `变更的状态 ${m[1]} 不认识`],
+  [/^the booking cancellation status (.*) is not DCSA Booking 2\.0's$/, (m) => `取消的状态 ${m[1]} 不认识`],
+  // what became of a change or a cancellation asked for (V2.200)
+  [/^the carrier declines the change asked for on booking (\S+?)(?: \((.*?)\))?(?:;.*)?$/s, (m) => `承运人不同意订舱 ${m[1]} 要求的变更${why(m[2])}：在这个订舱上登记“变更被拒”${along(m[0])}`],
+  [/^the carrier states the change asked for on booking (\S+) cancelled(?: \((.*?)\))?(?:;.*)?$/s, (m) => `承运人说订舱 ${m[1]} 要求的变更已经撤销${why(m[2])}：在这个订舱上登记“变更被拒”，原来的舱位不变${along(m[0])}`],
+  [/^the carrier confirms the change asked for on booking (\S+?)(?: \((.*?)\))?(?:;.*)?$/s, (m) => `承运人同意了订舱 ${m[1]} 要求的变更${why(m[2])}：${m[0].includes('does not carry the booking') ? '通知里没有订舱内容，照承运人那边显示的' : m[0].includes('compares the same') ? '确认的箱、船期和现在一样，改的是别的内容，对照原文' : '对照原文'}，在这个订舱上登记“变更确认”${along(m[0].replace(/; what it confirms differs.*/s, ''))}`],
+  [/^the carrier declines the cancellation asked for on booking (\S+?)(?: \((.*?)\))?(?:;.*)?$/s, (m) => `承运人不同意取消订舱 ${m[1]}${why(m[2])}：和承运人谈妥。系统没有“取消被拒”这一步，订舱停在“要求取消中”，舱位还在，等承运人确认取消${along(m[0])}`],
+  [/^the carrier has received what was asked for on booking (\S+) and has not answered yet: recorded only$/, (m) => `承运人收到了订舱 ${m[1]} 的变更或取消要求，还没有答复：只留底`],
+  [/^the carrier confirms booking (\S+) in a notification without the booking's content.*(record the confirmation by hand|compare what the carrier shows with capacity version)?/s, (m) => (m[0].includes('record the confirmation by hand') ? `承运人确认了订舱 ${m[1]}，通知里没有写确认的内容：到承运人那边看，在这个订舱上手工登记确认` : `承运人发来订舱 ${m[1]} 的确认，没有写内容：拿承运人那边显示的和现在的舱位比，不一样就登记承运人的变更`)],
+  [/^the carrier confirms the cancellation of booking (\S+?)(?: \((.*?)\))?(?:;.*)?$/s, (m) => `承运人确认取消订舱 ${m[1]}${why(m[2])}：在这个订舱上登记“取消确认”`],
+  [/^the carrier states booking (\S+) cancelled, and BOOK has no cancellation asked for(?: \((.*?)\))?(?:;.*)?$/s, (m) => `承运人说订舱 ${m[1]} 取消了，这边没有要求过取消${why(m[2])}：在这个订舱上登记${m[0].includes('/rejection') ? '“承运人拒绝”' : '“承运人婉拒”'}；要是在系统外要求过取消的，先补登记取消`],
+  [/^booking (\S+) waits for its cancellation, and the carrier states it RECEIVED/, (m) => `订舱 ${m[1]} 要求取消中，承运人又说“已收到”，可能是不同意取消：看承运人那边现在是什么状态`],
+  [/^BOOK has no booking of carrier (.*) under booking number (.*), request reference (.*) or (?:customer|forwarder)'s reference (.*)$/, (m) => `订舱里找不到承运人 ${m[1]} 的这票订舱（订舱号 ${m[2]}，申请号 ${m[3]}，我方编号 ${m[4]}）`],
   [/^booking (\S+) is carrier (.*)'s, not this connection's carrier (.*)$/, (m) => `订舱 ${m[1]} 的承运人是 ${m[2]}，不是这个连接的承运人 ${m[3]}`],
   [/^booking (\S+) is (\S+) already: the carrier's (.*) is recorded only$/, (m) => `订舱 ${m[1]} 现在是“${bookingState(m[2])}”，承运人的 ${m[3]} 不改它：只留底`],
   [/^booking (\S+) holds this confirmation already /, (m) => `订舱 ${m[1]} 已经有同样的确认：只留底`],
@@ -176,5 +207,7 @@ export const inboundReasons: readonly Reason[] = [
   // a change was asked for: this is most likely its answer, not a change of the carrier's own
   [/^booking (\S+) holds capacity version (\d+), and the carrier's confirmation differs .*; record it by hand as the requested change's confirmation /s, (m) => `订舱 ${m[1]} 要求过变更，承运人这次的确认和第 ${m[2]} 版舱位不一样，多半是对变更的答复：对照原文，是的话在订舱上手工登记变更确认，不是的话登记承运人的变更`],
   [/^booking (\S+) holds capacity version (\d+), and the carrier's confirmation differs /, (m) => `订舱 ${m[1]} 已经有第 ${m[2]} 版舱位，承运人这次的确认和它不一样：对照原文，在订舱上手工登记承运人的变更`],
+  // nothing but the times is missing: DCSA Booking 2.0.4 states dates alone (V2.200)
+  [/^(?:leg \S+ has (?:dates without times: enter the times by hand|no departure date); )+the carrier confirms booking number .*\(POST \/v1\/bookings\/(.+)\/confirmation\)$/s, (m) => `承运人确认了订舱 ${m[1]}，${m[0].includes('has no departure date') ? '没有写开航日期' : '只写了日期，没有钟点'}：系统不编时间，问清以后在这个订舱上手工登记确认`],
   [/record the confirmation by hand \(POST \/v1\/bookings\/(.+)\/confirmation\)$/s, (m) => `承运人确认的内容和订舱要求的对不上，系统没有自动记入：对照原文，在订舱 ${m[1]} 上手工登记确认`],
 ];

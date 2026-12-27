@@ -604,19 +604,38 @@ func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnecti
 
 // port is the code Cargo's movements have for a port as a carrier writes it: CNSHA is the airport now and, for a line, the
 // port of Shanghai, CNSHG (V2.200; compared as written, a laden box gated in at CNSHA was recorded only, and nobody
-// told). An inland place is no port and answers its own code; why is what a person has to look at.
-func (in *Inbound) port(ctx context.Context, code string) (port, why string) {
+// told). A code that serves no port, an inland place's or an airport's, answers itself and serves false; why is what a
+// person has to look at.
+func (in *Inbound) port(ctx context.Context, code string) (port string, serves bool, why string) {
 	if in.Ports == nil {
-		return code, ""
+		return code, true, ""
 	}
 	l, err := in.Ports.ResolveLocation(ctx, refapi.ResolveLocation{Scheme: refapi.SchemeUNLOCODE, Code: code, Mode: refapi.ModeSea})
 	switch {
 	case err == nil:
-		return l.UNLocode, ""
+		return l.UNLocode, true, ""
 	case errors.Is(err, refapi.ErrNotForMode):
-		return code, ""
+		return code, false, ""
 	}
-	return "", fmt.Sprintf("the port %s: %v", code, err)
+	return "", false, fmt.Sprintf("the port %s: %v", code, err)
+}
+
+// elsewhere says why an event that is not at the movement's port waits for a person; "" when it is of another place, and
+// recorded only. A line may write a port under a code the location data has no alias for (Shanghai as CNSGH, Tianjin as its
+// airport's CNTSN): recorded only, the loading or the departure would be lost and nobody told (V2.200's review, H1). So a
+// vessel's call at a code that serves no port waits, and any event at another port of the same country, unless the
+// movement's own voyage calls there. A gate at an inland place is an inland depot's.
+func elsewhere(it inboundItem, port string, serves bool, at string, m seaapi.OceanMovement) string {
+	const settle = ": if it is the same port, record it by hand on the movement; then dismiss the message"
+	switch {
+	case !serves && it.Do == itemCarrierFact:
+		return fmt.Sprintf("an event at %s, which is no port in the location data, and the movement's port of %s is %s%s", it.Location, it.Port, at, settle)
+	case !serves || len(at) < 2 || !strings.HasPrefix(port, at[:2]):
+		return ""
+	case slices.ContainsFunc(m.Legs, func(l seaapi.VoyageLeg) bool { return l.Current && (l.From.Code == port || l.To.Code == port) }):
+		return ""
+	}
+	return fmt.Sprintf("an event at %s, another port in the country of the movement's port of %s %s%s", it.Location, it.Port, at, settle)
 }
 
 // apply runs an item's command on an object of the connection's carrier (五之三 1): it answers the outcome, the object
@@ -662,7 +681,7 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 			return waits("movement %s is carrier %s's, not this connection's carrier %s", movement.MovementID, movement.CarrierPartyID, c.CarrierPartyID)
 		}
 		if it.Port != "" {
-			port, why := in.port(ctx, it.Location)
+			port, serves, why := in.port(ctx, it.Location)
 			if why != "" {
 				return waits("%s", why)
 			}
@@ -671,6 +690,9 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 				at = movement.Destination.Code
 			}
 			if port != at {
+				if why := elsewhere(it, port, serves, at, movement); why != "" {
+					return waits("%s", why)
+				}
 				return InboundRecorded, "", fmt.Sprintf("an event at %s, not at the movement's port of %s %s: recorded only", it.Location, it.Port, at)
 			}
 			it.Location = port

@@ -482,7 +482,7 @@ function CapacityLines({ lines }: { lines: CapacityLineView[] }) {
           <ul className="flex flex-col gap-1">
             {(l.legs ?? []).map((g, i) => (
               <li key={i}>
-                {`${g.loading?.iata || g.loading?.code?.code} → ${g.discharge?.iata || g.discharge?.code?.code} ${g.flight || [g.vessel, g.voyage].filter(Boolean).join(' ')} `}
+                {`${g.loading?.iata || g.loading?.code?.code} → ${g.discharge?.iata || g.discharge?.code?.code} ${g.flight || [g.vessel, g.voyage, g.vessel_imo && `(IMO ${g.vessel_imo})`].filter(Boolean).join(' ')} `}
                 <DateTime at={g.etd} kind="planned" />
                 {(g.cut_offs ?? []).map((k, n) => (
                   <span key={n} className="text-idpxyz-textMuted">{' · '}{enums.name('book.cut_off_kind', k.kind)} <DateTime at={k.at} />{k.time_zone && k.time_zone !== 'Asia/Shanghai' ? ` (${k.time_zone})` : ''}</span>
@@ -507,6 +507,7 @@ export interface ConfirmedLegForm {
   discharge: string;
   flight: string;
   vessel: string;
+  imo?: string; // a vessel's number: a line's event may name the vessel by it alone (V2.200)
   voyage: string;
   etd: string;
   eta: string;
@@ -530,7 +531,7 @@ function linesFrom(x: CarrierBooking): LineForm[] {
     return (x.capacity?.lines ?? []).map((l) => ({
       pieces: String(l.capacity?.pieces ?? ''), weight: qtyText(l.capacity?.gross_weight as { unit?: string; amount?: number }), volume: qtyText(l.capacity?.volume as { unit?: string; amount?: number }),
       equipment: (l.capacity?.equipment ?? []).map((e) => `${e.size_type} x${e.count}`).join(', '), ulds: uldFormsOf(l.capacity?.ulds), reference: l.carrier_reference ?? '',
-      legs: (l.legs ?? []).map((g) => ({ loading: g.loading?.iata || g.loading?.code?.code || '', discharge: g.discharge?.iata || g.discharge?.code?.code || '', flight: g.flight ?? '', vessel: g.vessel ?? '', voyage: g.voyage ?? '',
+      legs: (l.legs ?? []).map((g) => ({ loading: g.loading?.iata || g.loading?.code?.code || '', discharge: g.discharge?.iata || g.discharge?.code?.code || '', flight: g.flight ?? '', vessel: g.vessel ?? '', imo: g.vessel_imo ?? '', voyage: g.voyage ?? '',
         etd: localValue(g.etd), eta: localValue(g.eta), cutOffs: (g.cut_offs ?? []).map((k) => ({ kind: k.kind ?? '', at: localValue(k.at), zone: k.time_zone ?? '' })) })),
     }));
   }
@@ -555,6 +556,8 @@ export function linesBody(lines: LineForm[], kind: string, units: Units = newUni
       const etd = localInstant(g.etd);
       const eta = localInstant(g.eta);
       if (!etd || eta === null) return b.etdWrong;
+      const imo = isAir(kind) ? '' : (g.imo ?? '').trim();
+      if (imo && !/^\d{7}$/.test(imo)) return b.imoWrong;
       const cutOffs = [];
       for (const k of g.cutOffs) {
         const at = localInstant(k.at);
@@ -563,7 +566,7 @@ export function linesBody(lines: LineForm[], kind: string, units: Units = newUni
       }
       legs.push({
         loading: locationOf(kind, g.loading), discharge: locationOf(kind, g.discharge), etd, ...(eta ? { eta } : {}),
-        ...(isAir(kind) ? { flight: g.flight.trim().toUpperCase() } : { vessel: g.vessel.trim(), voyage: g.voyage.trim() }),
+        ...(isAir(kind) ? { flight: g.flight.trim().toUpperCase() } : { vessel: g.vessel.trim(), voyage: g.voyage.trim(), ...(imo ? { vessel_imo: imo } : {}) }),
         ...(cutOffs.length ? { cut_offs: cutOffs } : {}),
       });
     }
@@ -605,6 +608,7 @@ function LinesFields({ kind, value, onChange }: { kind: string; value: LineForm[
               {air ? <TextField label={b.fields.flight} value={g.flight} onChange={(v) => setLeg(i, k, { flight: v })} required maxLength={8} /> : (
                 <>
                   <TextField label={b.fields.vessel} value={g.vessel} onChange={(v) => setLeg(i, k, { vessel: v })} maxLength={64} />
+                  <TextField label={b.fields.imo} hint={b.fields.imoHint} value={g.imo ?? ''} onChange={(v) => setLeg(i, k, { imo: v })} maxLength={7} />
                   <TextField label={b.fields.voyage} value={g.voyage} onChange={(v) => setLeg(i, k, { voyage: v })} maxLength={16} />
                 </>
               )}

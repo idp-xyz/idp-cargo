@@ -1,9 +1,11 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -272,7 +274,8 @@ func TestTheCarriersBookingRepliesAsTheStandardHasThem(t *testing.T) {
 		"BK-1": {BookingID: "BK-1", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusRequested, Revision: 2, Request: asked},
 		"BK-3": {BookingID: "BK-3", CarrierPartyID: "line-1", Kind: bookapi.KindSeaLCLConsolEquipment, Status: bookapi.StatusConfirmed, Revision: 4, Request: asked, Capacity: inForce},
 	}, refs: map[string]string{"BOOKING_NUMBER/LINU-3": "BK-3"}}
-	in := &Inbound{BOOK: f, Now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) }}
+	var log bytes.Buffer
+	in := &Inbound{BOOK: f, Ports: fakePorts{}, Now: func() time.Time { return time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC) }, Logger: slog.New(slog.NewTextHandler(&log, nil))}
 	line1 := inboundConnectionRow{InboundConnection: InboundConnection{ConnectionID: "IC-B", CarrierPartyID: "line-1", Format: FormatDCSABooking}}
 	send := func(body string) InboundEvent {
 		t.Helper()
@@ -325,17 +328,113 @@ func TestTheCarriersBookingRepliesAsTheStandardHasThem(t *testing.T) {
 	}
 	declined := note(`,"amendedBookingStatus":"AMENDMENT_DECLINED","feedbacks":[{"severity":"ERROR","code":"PROPERTY_VALUE_MUST_CHANGE","message":"no 45G1 left"}]`, full("2026-12-30", "2027-01-30"))
 	at(bookapi.StatusChangeRequested)
-	want("an amendment declined", send(declined), InboundToDo, "the carrier declines the change asked for on booking BK-3 (PROPERTY_VALUE_MUST_CHANGE no 45G1 left), which stays as confirmed; "+
-		"record it by hand (POST /v1/bookings/BK-3/change-refused)")
+	want("an amendment declined", send(declined), InboundToDo, "the carrier declines the change asked for on booking BK-3 (PROPERTY_VALUE_MUST_CHANGE no 45G1 left); "+
+		"record the refusal by hand (POST /v1/bookings/BK-3/change-refused)")
 	want("an amendment received", send(note(`,"amendedBookingStatus":"AMENDMENT_RECEIVED"`, "")), InboundRecorded, "has not answered yet")
 	at(bookapi.StatusCancellationRequested)
-	want("a cancellation declined", send(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, "")), InboundToDo, "the carrier declines the cancellation asked for on booking BK-3: the booking stands")
-	want("a cancellation confirmed", send(note(`,"bookingCancellationStatus":"CANCELLATION_CONFIRMED"`, "")), InboundToDo, "the carrier confirms the cancellation")
+	want("a cancellation declined", send(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, "")), InboundToDo,
+		"the carrier declines the cancellation asked for on booking BK-3; BOOK has no step for it: the booking keeps waiting for its cancellation")
+	want("a cancellation confirmed", send(note(`,"bookingCancellationStatus":"CANCELLATION_CONFIRMED"`, "")), InboundToDo,
+		"the carrier confirms the cancellation of booking BK-3; record it by hand (POST /v1/bookings/BK-3/cancellation-confirmed)")
 	at(bookapi.StatusConfirmed)
 	want("the refusal recorded already", send(declined), InboundRecorded, "holds this confirmation already")
 	want("a light notification", send(note("", "")), InboundToDo, "a notification without the booking's content: compare what the carrier shows with capacity version 1")
 	want("an unknown amendment status", send(note(`,"amendedBookingStatus":"AMENDMENT_LOST"`, "")), InboundToDo, `"AMENDMENT_LOST" is not DCSA Booking 2.0's`)
+
+	// the review's M1: a first confirmation without the booking is not one that differs
+	light := `{"bookingStatus":"CONFIRMED","carrierBookingRequestReference":"REQ-1"}`
+	f.refs["CARRIER_REQUEST_ACK/REQ-1"] = "BK-1"
+	got := send(light)
+	want("a light first confirmation", got, InboundToDo, "the carrier confirms booking BK-1 in a notification without the booking's content: enter what the carrier shows; "+
+		"record the confirmation by hand (POST /v1/bookings/BK-1/confirmation)")
+	if strings.Contains(got.Reason, "equipment") {
+		t.Errorf("a light first confirmation: %+v", got)
+	}
+
+	// M2: an amendment confirmed is said also when its content compares the same; one cancelled as well
+	at(bookapi.StatusChangeRequested)
+	want("an amendment confirmed, the same content", send(note(`,"amendedBookingStatus":"AMENDMENT_CONFIRMED"`, full("2026-12-30", "2027-01-30"))), InboundToDo, "the carrier confirms the change asked for on booking BK-3; "+
+		"what it confirms compares the same as capacity version 1: the change is of something else; record it by hand (POST /v1/bookings/BK-3/change-confirmed)")
+	want("an amendment confirmed", send(note(`,"amendedBookingStatus":"AMENDMENT_CONFIRMED"`, full("2027-01-06", "2027-02-06"))), InboundToDo, "(leg 1: CNSHA-DEHAM EVER GIVEN 0123W ETD 2027-01-06, in force")
+	want("an amendment confirmed, light", send(note(`,"amendedBookingStatus":"AMENDMENT_CONFIRMED"`, "")), InboundToDo, "the notification does not carry the booking: compare what the carrier shows; record it by hand")
+	want("an amendment cancelled", send(note(`,"amendedBookingStatus":"AMENDMENT_CANCELLED"`, full("2026-12-30", "2027-01-30"))), InboundToDo,
+		"the carrier states the change asked for on booking BK-3 cancelled; record it by hand as the change's refusal (POST /v1/bookings/BK-3/change-refused)")
+	want("an amendment received, the carrier's own change", send(note(`,"amendedBookingStatus":"AMENDMENT_RECEIVED"`, full("2026-12-31", "2027-01-30"))), InboundToDo, "record it by hand as the carrier's change")
+
+	// M3: PENDING_AMENDMENT carries the answers too, and L2: the reason may be with the amended booking
+	pending := func(s string) string { return strings.Replace(s, `"CONFIRMED"`, `"PENDING_AMENDMENT"`, 1) }
+	want("declined and more asked for", send(pending(note(`,"amendedBookingStatus":"AMENDMENT_DECLINED","amendedBooking":{"feedbacks":[{"code":"X","message":"no space"}]}`, full("2026-12-30", "2027-01-30")))), InboundToDo,
+		"the carrier declines the change asked for on booking BK-3 (X no space); record the refusal by hand (POST /v1/bookings/BK-3/change-refused); the carrier also asks for an update: send it through the carrier's channel")
+	want("the amendment asked for received", send(pending(note(`,"amendedBookingStatus":"AMENDMENT_RECEIVED"`, full("2026-12-30", "2027-01-30")))), InboundRecorded, "has not answered yet")
+	want("an unknown answer", send(pending(note(`,"amendedBookingStatus":"AMENDMENT_LOST"`, ""))), InboundToDo, `"AMENDMENT_LOST" is not DCSA Booking 2.0's`)
+	at(bookapi.StatusCancellationRequested)
+	want("the cancellation received", send(pending(note(`,"bookingCancellationStatus":"CANCELLATION_RECEIVED"`, ""))), InboundRecorded, "has not answered yet")
+	at(bookapi.StatusConfirmed)
+	want("an update asked for", send(pending(note(`,"feedbacks":[{"message":"the HS code"}]`, full("2026-12-31", "2027-01-30")))), InboundToDo,
+		"the carrier asks for an update of the booking request: the HS code; what it confirms differs from capacity version 1 (leg 1: CNSHA-DEHAM EVER GIVEN 0123W ETD 2026-12-31")
+	want("an update of a booking nobody knows", send(`{"bookingStatus":"PENDING_AMENDMENT","carrierBookingReference":"LINU-404","feedbacks":[{"message":"the HS code"}]}`), InboundToDo,
+		"the HS code; send it through the carrier's channel; BOOK has no booking of carrier line-1")
+
+	// M4: what else moved is said with the refusal; L5: a notification older than the request says so
+	at(bookapi.StatusChangeRequested)
+	booking.AwaitingCarrierSince = time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	at(bookapi.StatusChangeRequested)
+	got = send(note(`,"amendedBookingStatus":"AMENDMENT_DECLINED"`, full("2026-12-31", "2027-01-30")))
+	want("declined, and another day", got, InboundToDo, "the notification is of 2026-12-22T09:00:00Z, before the request was sent (2026-12-22T10:00:00Z): it may answer an earlier one; "+
+		"what it confirms differs from capacity version 1 (leg 1: CNSHA-DEHAM EVER GIVEN 0123W ETD 2026-12-31, in force")
+	want("declined, and another day", got, InboundToDo, "record the refusal by hand (POST /v1/bookings/BK-3/change-refused), and what differs (POST /v1/bookings/BK-3/carrier-change)")
+	booking.AwaitingCarrierSince = time.Time{}
+	at(bookapi.StatusCancellationRequested)
+	want("the cancellation declined, and another day", send(note(`,"bookingCancellationStatus":"CANCELLATION_DECLINED"`, full("2026-12-31", "2027-01-30"))), InboundToDo, "what it confirms differs from capacity version 1")
+	want("received again while its cancellation waits (L4)", send(`{"bookingStatus":"RECEIVED","carrierBookingReference":"LINU-3"}`), InboundToDo, "the carrier may have declined the cancellation")
+
+	// L3: the end a booking has already is recorded only; L4
+	cancelled := `{"bookingStatus":"CANCELLED","carrierBookingReference":"LINU-3","reason":"by the shipper"}`
+	want("cancelled as asked", send(cancelled), InboundToDo, "the carrier confirms the cancellation of booking BK-3 (by the shipper); record it by hand")
+	at(bookapi.StatusConfirmed)
+	want("cancelled by the carrier", send(cancelled), InboundToDo, "BOOK has no cancellation asked for (by the shipper); record the carrier's decline by hand (POST /v1/bookings/BK-3/decline)")
+	at(bookapi.StatusCancelled)
+	want("cancelled already", send(cancelled), InboundRecorded, "booking BK-3 is CANCELLED already: the carrier's CANCELLED is recorded only")
+	at(bookapi.StatusConfirmed)
+
+	// M5: a day is the port's where its zone is known, on arrival too; another port is another confirmation
+	home := f.bookings["BK-3"]
+	line := home.Capacity.Lines[0]
+	leg := line.Legs[0]
+	leg.Loading, leg.Discharge = leg.Discharge, leg.Loading // DEHAM to CNSHG, arriving on 30 January at 13:00 in Shanghai
+	line.Legs = []bookapi.CapacityLeg{leg}
+	home.Capacity.Lines = []bookapi.CapacityLineView{line}
+	f.bookings["BK-3"] = home
+	inbound := func(etd, eta string) string {
+		return strings.NewReplacer(`"loadLocation":{"UNLocationCode":"CNSHA"}`, `"loadLocation":{"UNLocationCode":"DEHAM"}`, `"dischargeLocation":{"UNLocationCode":"DEHAM"}`, `"dischargeLocation":{"UNLocationCode":"CNSHA"}`).Replace(note("", full(etd, eta)))
+	}
+	want("the same day at the port of discharge", send(inbound("2026-12-30", "2027-01-30")), InboundRecorded, "holds this confirmation already")
+	want("the day before at the port of discharge", send(inbound("2026-12-30", "2027-01-29")), InboundToDo, "ETA 2027-01-29, in force")
+	f.bookings["BK-3"] = booking
+	want("another port alone", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `"DEHAM"`, `"DEBRV"`, 1)), InboundToDo, "(leg 1: CNSHA-DEBRV, in force CNSHG-DEHAM)")
+	want("a port nobody knows", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `"DEHAM"`, `"DEZZZ"`, 1)), InboundToDo, "(leg 1: the port DEZZZ: ")
+
+	// L1: a stage that names a vessel is a leg whatever its stage; L9: what cannot be read is quoted, once
+	feeder := strings.Replace(first, `"transportPlanStage":"MNC"`, `"transportPlanStage":"PRC"`, 1)
+	want("a feeder without its mode", send(feeder), InboundToDo, "leg CNSHA-DEHAM has dates without times")
+	got = send(strings.Replace(first, `"2026-12-30"`, `"30 Dec 2026"`, 1))
+	want("an unreadable departure", got, InboundToDo, `leg CNSHA-DEHAM's "30 Dec 2026" is neither a date nor a date and time with its offset; the carrier confirms`)
+	want("an unreadable departure", got, InboundToDo, `ETD "30 Dec 2026" ETA 2027-01-30`)
+	want("the vessel's number", send(strings.Replace(first, `"vesselName":"EVER GIVEN"`, `"vesselName":"EVER GIVEN","vesselIMONumber":"9811000"`, 1)), InboundToDo, "EVER GIVEN IMO 9811000 0123W ETD")
 	if len(f.commands) != 0 {
 		t.Errorf("recorded: %v", f.commands)
+	}
+
+	// L10: a carrier that states its cut-offs in UTC does not say the port's zone
+	if z := portZone(bookapi.CapacityLeg{Loading: bookapi.ResolvedLocation{Code: unlocode("USLAX")}, CutOffs: []bookapi.CutOff{{TimeZone: "Etc/UTC"}}}); z != "" {
+		t.Errorf("cut-offs in UTC: %q", z)
+	}
+	if z := portZone(bookapi.CapacityLeg{Loading: bookapi.ResolvedLocation{Code: unlocode("USLAX")}, CutOffs: []bookapi.CutOff{{TimeZone: "Etc/GMT+8"}}}); z != "Etc/GMT+8" {
+		t.Errorf("cut-offs at the port's offset: %q", z)
+	}
+	// L11: a reference left out is logged
+	want("a reference of 101 characters", send(`{"bookingStatus":"RECEIVED","carrierBookingRequestReference":"`+strings.Repeat("R", 101)+`","booking":{"references":[{"type":"CR","value":"BK-1"}]}}`), InboundApplied, "BK-1")
+	if !strings.Contains(log.String(), "left out") || !strings.Contains(log.String(), "characters=101") {
+		t.Errorf("a reference left out: %s", log.String())
 	}
 }
