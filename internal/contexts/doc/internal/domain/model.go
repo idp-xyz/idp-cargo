@@ -18,9 +18,9 @@ type TenantID string
 type DocumentID string
 
 var (
-	ErrInvalidDocument   = errors.New("doc: invalid transport document")
-	ErrInvalidTransition = errors.New("doc: invalid state transition")
-	ErrInvalidChange     = errors.New("doc: invalid change")
+	ErrInvalidDocument   = errors.New("doc: DOC_INVALID_DOCUMENT: invalid transport document")
+	ErrInvalidTransition = errors.New("doc: DOC_INVALID_TRANSITION: invalid state transition")
+	ErrInvalidChange     = errors.New("doc: DOC_INVALID_CHANGE: invalid change")
 	ErrConflict          = errors.New("doc: concurrent revision conflict")
 	ErrSourceNotFinal    = errors.New("doc: DOC_SOURCE_NOT_FINAL: the latest facts version is not FINAL; the movement's facts are finalized first")
 	ErrSourceStale       = errors.New("doc: DOC_SOURCE_STALE: the version was built on facts or parties that changed since; refresh it")
@@ -38,8 +38,8 @@ var (
 	// ErrDateChangeUnanswered (V2.110, the owner's decision of 2026-11-26): the house departs outside the window the
 	// customer agreed to, and its bill is not issued until the customer's answer is recorded.
 	ErrDateChangeUnanswered = errors.New("doc: DOC_DATE_CHANGE_UNANSWERED: the house departs outside the window the customer agreed to; record the customer's answer in FUL, refresh the house and finalize the movement again, then refresh the draft")
-	ErrIssuerNotVerified    = errors.New("doc: the issuing legal entity is not VERIFIED in ORG")
-	ErrInvalidAuthority     = errors.New("doc: invalid issuance authority")
+	ErrIssuerNotVerified    = errors.New("doc: DOC_ISSUER_NOT_VERIFIED: the issuing legal entity is not VERIFIED in ORG")
+	ErrInvalidAuthority     = errors.New("doc: DOC_INVALID_AUTHORITY: invalid issuance authority")
 	ErrOriginalsOut         = errors.New("doc: DOC_ORIGINALS_OUT: an original of the valid version is still out")
 	ErrNoTemplate           = errors.New("doc: DOC_NO_TEMPLATE: no template renders a document of this kind yet")
 	ErrNumberIssued         = errors.New("doc: DOC_NUMBER_ISSUED: another shipment or movement of the legal entity was issued the number; a number is issued for one of them only (G08-04)")

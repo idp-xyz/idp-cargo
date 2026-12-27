@@ -6,10 +6,10 @@ import { areaOf, destinationOf, isReadable } from '../../api/where';
 import { zhCN } from '../../i18n/zh-CN';
 import { ProblemView } from '../../components/ProblemView';
 
-// The raw view (验收标准_阶段11_界面.md 十 21, 十之三): where a to-do is handled, before its screen is built, as the
+// The raw view (验收标准_阶段11_界面.md 十 21, 十之三): where a to-do is handled when no screen shows that path, as the
 // answer of the nearest GET, read-only. Only the API's own GET paths are read (no dot segments); what the page says
-// about it comes from the path itself (its screen and the version that brings it), and the to-do's where is shown only
-// when it leads to this very GET, never as text the address chose.
+// about it comes from the path itself, and the to-do's where is shown only when it leads to this very GET, never as
+// text the address chose.
 
 export function rawSearch(s: Record<string, unknown>): { get: string; action: string } {
   const str = (v: unknown, n: number) => (typeof v === 'string' && v.length <= n ? v : '');
@@ -31,10 +31,7 @@ export function RawPage() {
           {zhCN.shell.rawJson}
           {area ? ` · ${area.area}` : ''}
         </h1>
-        <p className="text-[14px] text-idpxyz-textMuted mt-1">
-          {zhCN.shell.rawJsonHint}
-          {area ? zhCN.shell.rawWhenLater(area.version) : zhCN.stop}
-        </p>
+        <p className="text-[14px] text-idpxyz-textMuted mt-1">{zhCN.shell.rawJsonHint}</p>
         {action && <p className="text-[13px] text-idpxyz-text mt-1 font-mono break-all">{zhCN.shell.rawWhere(action)}</p>}
         {readable && <p className="text-[13px] text-idpxyz-text mt-1 font-mono break-all">GET {s.get}</p>}
       </div>

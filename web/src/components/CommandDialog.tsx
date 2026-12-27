@@ -58,10 +58,16 @@ export interface CommandDialogProps {
   /** what the command is about when its path does not say (a one-step operation's consolidation, house or booking): a
    * command kept to resend comes back only on the same subject (V2.182's recheck, N5) */
   subject?: string;
+  /** what a command kept to resend is found by, when the form chooses its address: the dialog opens without one (V2.196's
+   * review, L5: a new screening list's import) */
+  keptFor?: string;
   /** the body from the form, or a message saying what is missing */
   body: () => Record<string, unknown> | string;
   children: ReactNode;
   submitLabel?: string;
+  /** what the kept command says instead of its body, when that is too long to show (V2.196: a list of 20,000 entries) or
+   * holds a person's data the next one at this dialog need not see */
+  keptAs?: (body: Record<string, unknown>) => string;
   /** after success: refresh what shows the result. sent is the body as it was sent: one kept from an earlier opening names
    * its own ids, not the form's (V2.192's review, L5) */
   onDone?: (answer: Answer<unknown>, sent: Record<string, unknown>) => void;
@@ -88,7 +94,7 @@ export function dropKept(path: string, there: (body: Record<string, unknown>) =>
 }
 
 export function CommandDialog(props: CommandDialogProps) {
-  const key = `${getSession()?.login ?? ''}|${props.method ?? 'POST'} ${props.path}${props.subject ? `#${props.subject}` : ''}`;
+  const key = `${getSession()?.login ?? ''}|${props.keptFor ?? `${props.method ?? 'POST'} ${props.path}`}${props.subject ? `#${props.subject}` : ''}`;
   // the answer shows below a long form: brought into view when it comes (V2.183's walk, a refusal unseen)
   const answerRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<State>(() => {
@@ -236,7 +242,7 @@ export function CommandDialog(props: CommandDialogProps) {
                 <span>{resendCodes.has(state.problem.code) ? messageOf(state.problem).text : c.unknown}</span>
                 <details className="text-[13px]" open>
                   <summary className="cursor-pointer select-none">{c.keptBody}</summary>
-                  <pre className="whitespace-pre-wrap break-all font-mono text-[13px]">{JSON.stringify(JSON.parse(state.prepared.body), null, 2)}</pre>
+                  <pre className="whitespace-pre-wrap break-all font-mono text-[13px]">{props.keptAs ? props.keptAs(JSON.parse(state.prepared.body) as Record<string, unknown>) : JSON.stringify(JSON.parse(state.prepared.body), null, 2)}</pre>
                 </details>
               </div>
             )}

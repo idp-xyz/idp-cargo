@@ -262,6 +262,9 @@ func (w *Workbench) releaseToDos(r *reading, q ListToDos, scope []string, add fu
 // tenant's gate is enabled.
 const ToDoScreeningHint = "SCREENING_HOLD_HINT"
 
+// ToDoScreeningHit is the same hint of a confirmed hit, which nobody releases: nothing to wait for (the review of V2.196, L9).
+const ToDoScreeningHit = "SCREENING_HIT_HINT"
+
 // ToDoScreeningHold is the compliance staff's to-do of a screening case held or waiting for its review (V2.155,
 // 二十一 5): released, reviewed or its hit confirmed by them.
 const ToDoScreeningHold = "SCREENING_HOLD"
@@ -290,9 +293,13 @@ func (w *Workbench) screeningToDos(r *reading, q ListToDos, scope []string, add 
 		if c.SubjectKind == cusapi.SubjectOrderAddress {
 			what = "the order's address " + c.SubjectID
 		}
-		add(ToDo{Module: "CUS", Kind: ToDoScreeningHint, Role: RoleOps, Subject: c.SubjectID, Where: "GET /v1/screening-gate",
+		kind, next := ToDoScreeningHint, "the compliance staff decide"
+		if c.Status == cusapi.ScreeningConfirmed {
+			kind, next = ToDoScreeningHit, "a confirmed hit is not released"
+		}
+		add(ToDo{Module: "CUS", Kind: kind, Role: RoleOps, Subject: c.SubjectID, Where: "GET /v1/screening-gate",
 			Why: fmt.Sprintf("%s is held by screening (case %s, %s): its orders, bookings and receipts go on; its house documents, declarations, "+
-				"house manifests and releases are blocked while the screening gate is enabled; the compliance staff decide", what, c.CaseID, c.Status)})
+				"house manifests and releases are blocked while the screening gate is enabled; %s", what, c.CaseID, c.Status, next)})
 		if c.Status != cusapi.ScreeningHeld && c.Status != cusapi.ScreeningPendingReview {
 			continue
 		}

@@ -297,6 +297,73 @@ func TestScreeningRacesV2155(t *testing.T) {
 	if err != nil || runs != 2 {
 		t.Fatalf("the screens on the new version record one run: %d runs, %v", runs, err)
 	}
+	// V2.196: the compliance staff's reads name the entries matched, each in its own version; a gate's do not
+	found, err := m.cus.ListScreeningOfSubjects(as("carla"), cusapi.ListScreeningOfSubjects{TenantID: tenant, PartyIDs: []string{"defense-x"}})
+	if err != nil || len(found) != 1 || len(found[0].Runs) != 2 || len(found[0].Runs[1].Matches) == 0 || found[0].Runs[1].Matches[0].EntryName != "" {
+		t.Fatalf("what a gate reads: %+v %v", found, err)
+	}
+	one, err := m.cus.GetScreeningCase(as("carla"), cusapi.GetScreeningCase{TenantID: tenant, CaseID: found[0].CaseID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions := map[int]bool{}
+	for _, r := range one.Runs {
+		for _, x := range r.Matches {
+			if versions[x.Version] = true; x.EntryName == "" || (x.ListID == "CN-UEL" && x.EntryName != "Example Defense Ltd") {
+				t.Errorf("run %d, %s version %d entry %d is named %q", r.No, x.ListID, x.Version, x.EntryNo, x.EntryName)
+			}
+		}
+	}
+	if !versions[1] || !versions[2] {
+		t.Errorf("the case matched versions %v", versions)
+	}
+	holds, err := m.cus.ListScreeningHolds(as("carla"), cusapi.ListScreeningHolds{TenantID: tenant})
+	if err != nil || len(holds) == 0 {
+		t.Fatalf("the cases held: %+v %v", holds, err)
+	}
+	for i, c := range holds {
+		// 二十七 1: held since the first run of the hold, both runs of defense-x being held; the longest held first
+		if c.HeldSince.IsZero() || (c.CaseID == one.CaseID && !c.HeldSince.Equal(one.Runs[0].At)) {
+			t.Errorf("case %s is held since %v, its runs %+v", c.CaseID, c.HeldSince, c.Runs)
+		}
+		if i > 0 && holds[i-1].Status != cusapi.ScreeningConfirmed && c.Status != cusapi.ScreeningConfirmed && c.HeldSince.Before(holds[i-1].HeldSince) {
+			t.Errorf("case %s, held since %v, comes after one held since %v", c.CaseID, c.HeldSince, holds[i-1].HeldSince)
+		}
+		for _, r := range c.Runs {
+			for _, x := range r.Matches {
+				if x.EntryName == "" {
+					t.Errorf("case %s, entry %d of %s has no name", c.CaseID, x.EntryNo, x.ListID)
+				}
+			}
+		}
+	}
+	first, err := m.cus.ListScreeningHolds(as("carla"), cusapi.ListScreeningHolds{TenantID: tenant, Limit: 1})
+	if err != nil || len(first) != 1 || first[0].CaseID != holds[0].CaseID {
+		t.Errorf("the longest held alone: %+v %v", first, err)
+	}
+	// 二十七 3: the entries of a version, for whoever checks it against its source
+	entries := func(q cusapi.ListScreeningEntries) cusapi.ScreeningListEntries {
+		q.TenantID, q.ListID = tenant, "CN-UEL"
+		page, err := m.cus.ListScreeningEntries(as("carla"), q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	if p1 := entries(cusapi.ListScreeningEntries{Version: 2, Limit: 1}); len(p1.Items) != 1 || p1.Items[0].Name != "Example Defense Ltd" || p1.Items[0].Country != "HK" || p1.Next != "1" {
+		t.Errorf("the first page of entries: %+v", p1)
+	} else if p2 := entries(cusapi.ListScreeningEntries{Version: 2, Limit: 1, After: p1.Next}); len(p2.Items) != 1 || p2.Items[0].EntryNo != 2 || p2.Next != "" {
+		t.Errorf("the last page of entries: %+v", p2)
+	}
+	if found := entries(cusapi.ListScreeningEntries{Version: 2, Text: " hk-123 "}); len(found.Items) != 1 || found.Items[0].EntryNo != 1 {
+		t.Errorf("the entry of an identifier: %+v", found)
+	}
+	if found := entries(cusapi.ListScreeningEntries{Version: 2, Text: "100%"}); len(found.Items) != 0 {
+		t.Errorf("a text nobody has: %+v", found)
+	}
+	if _, err := m.cus.ListScreeningEntries(as("carla"), cusapi.ListScreeningEntries{TenantID: tenant, ListID: "CN-UEL", Version: 9}); !errors.Is(err, cusapi.ErrNotFound) {
+		t.Errorf("a version that is not there: %v", err)
+	}
 	// 二十四 1: the rescreen in batches of two, each subject on its own, until nothing is left on version 1
 	next, batches := "", 0
 	for more := true; more && batches < 20; batches++ {

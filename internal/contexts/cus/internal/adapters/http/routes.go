@@ -137,19 +137,23 @@ func Register(r *httpapi.Routes, s Service) {
 
 	// screening (V2.155): the compliance staff's lists and decisions, granted by name only
 	const sl, sc = "/v1/screening-lists/{list_id}", "/v1/screening-cases/{case_id}"
-	httpapi.Command(r, k, named(cmd("/v1/screening-lists/{list_id}/versions", "ImportScreeningList", api.ActionImportScreeningList,
-		"Import a version of a list, with its source, digest and entries")), s.ImportScreeningList)
+	importList := named(cmd("/v1/screening-lists/{list_id}/versions", "ImportScreeningList", api.ActionImportScreeningList,
+		"Import a version of a list, with its source, digest and entries: up to 16 MiB (V2.196)"))
+	importList.MaxBody = 16 << 20
+	httpapi.Command(r, k, importList, s.ImportScreeningList)
 	httpapi.Command(r, k, named(cmd(sl+"/versions/{version}/verify", "VerifyScreeningList", api.ActionVerifyScreeningList,
 		"Make the imported version active, by another compliance person")), s.VerifyScreeningList)
 	httpapi.Query(r, k, screening("/v1/screening-lists", "ListScreeningLists", "The tenant's lists"), s.ListScreeningLists)
 	httpapi.Query(r, k, screening(sl, "GetScreeningList", "A list with its versions"), s.GetScreeningList)
+	httpapi.Query(r, k, screening(sl+"/versions/{version}/entries", "ListScreeningEntries",
+		"The entries of a version, a page at a time, to check against its source (V2.196)"), s.ListScreeningEntries)
 	httpapi.Command(r, k, cmd("/v1/parties/{party_id}/screening", "ScreenParty", api.ActionScreenSubjects, "Screen an ORG party now (the worker does on ORG's events)"),
 		s.ScreenParty)
 	httpapi.Command(r, k, cmd("/v1/orders/{order_id}/screening", "ScreenOrder", api.ActionScreenSubjects, "Screen the addresses an order overrides"), s.ScreenOrder)
 	httpapi.Command(r, k, cmd("/v1/screening/rescreen", "RescreenAll", api.ActionScreenSubjects,
 		"Screen a batch of what is not screened against the lists' active versions: the stale cases, then a page of the trading parties never "+
 			"screened; call again with next while more (the worker does on a list's new version and at each sweep)"), s.RescreenAll)
-	httpapi.Query(r, k, screening("/v1/screening-cases/held", "ListScreeningHolds", "The cases held, pending review or confirmed: the compliance staff's list"),
+	httpapi.Query(r, k, screening("/v1/screening-cases/held", "ListScreeningHolds", "The cases held, pending review or confirmed, the longest held first, the confirmed last: the compliance staff's list"),
 		s.ListScreeningHolds)
 	httpapi.Query(r, k, screening(sc, "GetScreeningCase", "A subject's case: its runs, matches and decisions"), s.GetScreeningCase)
 	httpapi.Command(r, k, named(cmd(sc+"/release", "ReleaseScreeningHold", api.ActionReleaseScreeningHold,

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { UIMessagesProvider, zhCN as uiZhCN } from '@idpxyz/ui-primitives';
 import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter, useBlocker } from '@tanstack/react-router';
 import { configureApi } from '../api/http';
+import { zhCN } from '../i18n/zh-CN';
 import { Shell } from '../shell/Shell';
 import { stayed } from '../shell/tabs';
 
@@ -73,4 +74,21 @@ it('a tab whose page kept the person stays, also when the tab beside it is opene
   await r.navigate({ href: '/orders' });
   await screen.findByText('orders');
   expect(tabs()).toBe(1);
+});
+
+it('no page before the person’s rights are read: it would say they have none; a failure says so and is tried again (V2.196)', async () => {
+  let answer: (r: Response) => void = () => {};
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  vi.stubGlobal('fetch', (url: string) => (url.includes('/v1/me') ? new Promise<Response>((done) => { answer = done; }) : Promise.resolve(json(200, { items: [] }))));
+  const opened = open();
+  const main = await screen.findByRole('main');
+  await within(main).findByText(zhCN.states.loading);
+  expect(screen.queryByText('orders')).toBeNull();
+  answer(json(502, {}));
+  const retry = await within(main).findByRole('button', { name: uiZhCN.retry });
+  expect(screen.queryByText('orders')).toBeNull();
+  fireEvent.click(retry);
+  await within(main).findByText(zhCN.states.loading);
+  answer(json(200, { actor_id: 'me', permissions: [], named_actions: [], roles: [] }));
+  await opened;
 });

@@ -51,17 +51,22 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/ocean-movements", "ListOceanMovementsByConsolidation", "Every ocean movement in force of the consolidation"), s.ListOceanMovementsByConsolidation)
 	httpapi.Query(r, k, read("/v1/consolidations/{consolidation_id}/ocean-movement", "FindOceanMovementByConsolidation", "The consolidation's ocean movement in force (refused when it sails on several)"), s.FindOceanMovementByConsolidation)
 
-	propose := cmd("/v1/sea-settings-changes", "ProposeSeaSettingsChange", "Propose a settings change: sea:ConfigureSettings by name")
+	// by names the permission SEA checks, granted by name only (V2.196: the contract named the command)
+	by := func(o httpapi.Op, action string, or ...string) httpapi.Op {
+		o.Action, o.Named, o.OrNamed = action, true, or
+		return o
+	}
+	propose := by(cmd("/v1/sea-settings-changes", "ProposeSeaSettingsChange", "Propose a settings change: sea:ConfigureSettings by name"), api.ActionConfigureSettings)
 	propose.Status, propose.Deny = nethttp.StatusCreated, []string{"onboarding_id"}
 	httpapi.Command(r, k, propose, s.ProposeSeaSettingsChange)
 	httpapi.Query(r, k, decided(read("/v1/sea-settings-changes", "ListSeaSettingsChanges", "The settings changes: sea:Read, or by name what decides them")), s.ListSeaSettingsChanges)
 	impact := decided(read(change+"/impact", "GetSeaSettingsChangeImpact", "What a proposed change would change: sea:Read, or by name what decides it"))
 	impact.Deny = []string{"entries"}
 	httpapi.Query(r, k, impact, s.GetSeaSettingsChangeImpact)
-	httpapi.Command(r, k, cmd(change+"/approve", "ApproveSeaSettingsChange", "Approve it (not by its proposer): sea:ApproveSettings by name"), s.ApproveSeaSettingsChange)
-	httpapi.Command(r, k, cmd(change+"/refuse", "RefuseSeaSettingsChange", "Refuse it: sea:ApproveSettings by name"), s.RefuseSeaSettingsChange)
-	httpapi.Command(r, k, cmd(change+"/cancel", "CancelSeaSettingsChange", "Cancel it"), s.CancelSeaSettingsChange)
-	httpapi.Command(r, k, cmd(change+"/review-self-approval", "ReviewSeaSelfApprovedSettingsChange", "Review a single administrator's own approval: sea:ReviewSettingsExceptions by name"), s.ReviewSeaSelfApprovedSettingsChange)
+	httpapi.Command(r, k, by(cmd(change+"/approve", "ApproveSeaSettingsChange", "Approve it (not by its proposer): sea:ApproveSettings by name"), api.ActionApproveSettings), s.ApproveSeaSettingsChange)
+	httpapi.Command(r, k, by(cmd(change+"/refuse", "RefuseSeaSettingsChange", "Refuse it: sea:ApproveSettings by name"), api.ActionApproveSettings), s.RefuseSeaSettingsChange)
+	httpapi.Command(r, k, by(cmd(change+"/cancel", "CancelSeaSettingsChange", "Cancel it: sea:ConfigureSettings or sea:ApproveSettings by name"), api.ActionConfigureSettings, api.ActionApproveSettings), s.CancelSeaSettingsChange)
+	httpapi.Command(r, k, by(cmd(change+"/review-self-approval", "ReviewSeaSelfApprovedSettingsChange", "Review a single administrator's own approval: sea:ReviewSettingsExceptions by name"), api.ActionReviewSettingsExceptions), s.ReviewSeaSelfApprovedSettingsChange)
 	httpapi.Query(r, k, decided(read("/v1/sea-settings", "GetSeaSettings", "The settings in force for a scope: sea:Read, or by name what decides them")), s.GetSeaSettings)
 	httpapi.Query(r, k, decided(read("/v1/sea-settings-catalogue", "GetSeaSettingsCatalogue", "The catalogue of SEA's settings: sea:Read, or by name what decides them")), s.GetSeaSettingsCatalogue)
 	httpapi.Query(r, k, checked(read("/v1/sea-settings-exceptions", "GetSeaExceptionReport", "The exception report: sea:ApproveSettings by name")), s.GetSeaExceptionReport)

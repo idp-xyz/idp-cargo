@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -152,6 +153,89 @@ func TestACommandIsTheContextsOwnStructWithTheServersFieldsSet(t *testing.T) {
 		if w.Code != tc.code || !strings.Contains(strings.ReplaceAll(w.Body.String(), `\"`, `"`), tc.detail) {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
+	}
+}
+
+// 验收标准_阶段11_界面.md 二十七 4: one command reads more than the others, and only for who may run it.
+func TestALargerBodyIsReadForWhoMayOnly(t *testing.T) {
+	r := NewRoutes(http.NewServeMux(), testCaller{})
+	calls := 0
+	add := func(context.Context, addAddress) (receipt, error) { calls++; return receipt{}, nil }
+	Command(r, testKinds, Op{Path: "/v1/lists/{party_id}", Context: "cus", Calls: "ImportList", Action: "ImportList", Named: true, MaxBody: 2 << 20}, add)
+	Command(r, testKinds, Op{Path: "/v1/others/{party_id}", Context: "cus", Calls: "Other", Action: "ImportList", Named: true}, add)
+	body := func(bytes int) string {
+		return `{"occurred_at":"2026-11-26T10:00:00Z","note":"` + strings.Repeat("x", bytes) + `"}`
+	}
+	post := func(path, body string, perms ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), callerKey{}, perms))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "cmd-1")
+		req.Header.Set("If-Match", `"1"`)
+		w := httptest.NewRecorder()
+		r.mux.ServeHTTP(w, req)
+		return w
+	}
+	for name, c := range map[string]struct {
+		path  string
+		bytes int
+		perm  string
+		code  int
+	}{
+		"1.5 MiB by who may":          {"/v1/lists/L-1", 3 << 19, "cus:ImportList", 200},
+		"over its own limit":          {"/v1/lists/L-1", 2 << 20, "cus:ImportList", 413},
+		"by who may not, unread":      {"/v1/lists/L-1", 3 << 19, "cus:Read", 403},
+		"by a wildcard, not by name":  {"/v1/lists/L-1", 3 << 19, "cus:*", 403},
+		"another command keeps 1 MiB": {"/v1/others/L-1", 3 << 19, "cus:ImportList", 413},
+	} {
+		if w := post(c.path, body(c.bytes), c.perm); w.Code != c.code {
+			t.Errorf("%s: %d %.200s, want %d", name, w.Code, w.Body, c.code)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("the command ran %d times, want once", calls)
+	}
+}
+
+// The review of V2.196, L7: a command with a larger body has longer than the server's own time to arrive; another has not.
+func TestALargerBodyHasLongerToArrive(t *testing.T) {
+	r := NewRoutes(http.NewServeMux(), testCaller{})
+	add := func(context.Context, addAddress) (receipt, error) { return receipt{}, nil }
+	Command(r, testKinds, Op{Path: "/v1/lists/{party_id}", Context: "cus", Calls: "ImportList", Action: "ImportList", Named: true, MaxBody: 2 << 20}, add)
+	Command(r, testKinds, Op{Path: "/v1/others/{party_id}", Context: "cus", Calls: "Other", Action: "ImportList", Named: true}, add)
+	s := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.mux.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), callerKey{}, []string{"cus:ImportList"})))
+	}))
+	s.Config.ReadTimeout, s.Config.WriteTimeout = 200*time.Millisecond, 300*time.Millisecond
+	s.Start()
+	defer s.Close()
+	send := func(path string) int {
+		body, slow := io.Pipe()
+		go func() {
+			_, _ = io.WriteString(slow, `{"occurred_at":"2026-11-26T10:00:00Z",`)
+			time.Sleep(600 * time.Millisecond)
+			_, _ = io.WriteString(slow, `"note":"x"}`)
+			_ = slow.Close()
+		}()
+		req, err := http.NewRequest("POST", s.URL+path, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "cmd-1")
+		req.Header.Set("If-Match", `"1"`)
+		res, err := s.Client().Do(req)
+		if err != nil {
+			return 0
+		}
+		defer res.Body.Close()
+		return res.StatusCode
+	}
+	if code := send("/v1/lists/L-1"); code != 200 {
+		t.Errorf("a slow larger body: %d, want 200", code)
+	}
+	if code := send("/v1/others/L-1"); code == 200 {
+		t.Error("another command waited past the server's time")
 	}
 }
 

@@ -79,6 +79,7 @@ var toDoKinds = []EnumValue{
 	{"CUSTOMS_RECEIPT_TO_CHECK", "回执待核对", "Customs receipt to check"}, {"MANIFEST_TO_UPDATE", "分舱单待更新", "Manifest to update"},
 	{"RELEASE_TO_REVOKE", "放货待撤销", "Release to revoke"},
 	{"SCREENING_HOLD", "筛查扣留", "Screening hold"}, {"SCREENING_HOLD_HINT", "筛查提示", "Screening hint"},
+	{"SCREENING_HIT_HINT", "确认命中名单", "Confirmed list hit"},
 	// PLATFORM and ORG
 	{"INBOUND_MESSAGE", "入站消息待处理", "Inbound message"}, {"SUBSCRIPTION_FAILED", "事件订阅失败", "Subscription failed"},
 	{"PERSONAL_DATA_REQUEST", "个人信息请求", "Personal data request"}, {"LONG_ARCHIVED_CONTACTS", "长期归档的联系人", "Contacts of long archived parties"},
@@ -431,6 +432,20 @@ var commercial = []Enumeration{
 	{Field: "doc.cargo_release.result", Values: []EnumValue{{"PASSED", "通过", "Passed"}, {"FAILED", "不通过", "Failed"}, {"UNKNOWN", "不知道", "Unknown"}, {"NOT_ENABLED", "没有启用", "Not enabled"}}},
 	{Field: "doc.cargo_release.sending", Values: []EnumValue{{"INSTRUCTION", "放货指令", "Release instruction"}, {"REVOCATION", "撤销通知", "Revocation notice"}}},
 	{Field: "doc.cargo_release.report", Values: []EnumValue{{"RELEASED", "代理已放货", "Released"}, {"ORIGINAL_SURRENDERED", "正本已在目的港交回", "Original surrendered"}}},
+	// V2.196 (二十七): screening, personal data requests and the transfer register
+	{Field: "cus.screening.list_kind", Values: []EnumValue{{"CN_EXPORT_CONTROL", "出口管制管控名单", "China export control list"}, {"CN_EXPORT_CONTROL_WATCH", "出口管制关注名单", "China export control watch list"},
+		{"CN_UNRELIABLE_ENTITY", "不可靠实体清单", "China unreliable entity list"}, {"CN_COUNTERMEASURE", "反制清单", "China countermeasure list"}, {"US_LIST", "美国名单", "US list"}, {"EU_LIST", "欧盟名单", "EU list"}}},
+	{Field: "cus.screening.list_status", Values: []EnumValue{{"IMPORTED", "等核对", "Imported"}, {"ACTIVE", "在用", "Active"}, {"SUPERSEDED", "已被新版本代替", "Superseded"}}},
+	{Field: "cus.screening.level", Values: []EnumValue{{"HIGH", "高", "High"}, {"MEDIUM", "中", "Medium"}, {"LOW", "低", "Low"}}},
+	{Field: "cus.screening.status", Values: []EnumValue{{"CLEAR", "没有命中", "Clear"}, {"HINT", "只提示", "Hint"}, {"HELD", "已扣留", "Held"}, {"PENDING_REVIEW", "已放行，等第二人复核", "Release waits for review"},
+		{"RELEASED", "已放行", "Released"}, {"CONFIRMED_HIT", "已确认命中", "Confirmed hit"}}},
+	{Field: "cus.screening.subject", Values: []EnumValue{{"PARTY", "交易方", "Party"}, {"ORDER_ADDRESS", "订单上另填的地址", "Address entered on an order"}}},
+	{Field: "cus.screening.decision", Values: []EnumValue{{"RELEASE", "放行", "Release"}, {"REVIEW", "复核放行", "Review of the release"}, {"CONFIRM", "确认命中", "Confirmation of the hit"}}},
+	{Field: "cus.screening.report", Values: []EnumValue{{"REPORTED", "已向主管部门报告", "Reported to the authorities"}, {"NOT_REQUIRED", "不用报告", "Not required"}}},
+	{Field: "privacy.request.kind", Values: []EnumValue{{"ACCESS", "查阅或复制", "Access"}, {"CORRECTION", "更正", "Correction"}, {"DELETION", "删除", "Deletion"}}},
+	{Field: "privacy.request.status", Values: []EnumValue{{"OPEN", "处理中", "Open"}, {"ANSWERED", "已给副本，还没结案", "Answered"}, {"CLOSED", "已结案", "Closed"}}},
+	{Field: "privacy.request.event", Values: []EnumValue{{"OPENED", "登记", "Opened"}, {"COPIED", "生成副本", "Copied"}, {"NOTED", "备注", "Noted"}, {"CLOSED", "结案", "Closed"}}},
+	{Field: "org.transfer.safeguard", Values: []EnumValue{{"STANDARD_CONTRACT", "标准合同（已备案）", "Standard contract"}, {"CERTIFICATION", "个人信息保护认证", "Certification"}}},
 	// why contacts are read (COM logs each read with it; a closed order's only for the last three)
 	{Field: "access.purpose", Values: []EnumValue{{"DOCUMENTS", "出运输单证", "Documents"}, {"BOOKING", "向承运人订舱", "Booking"},
 		{"OPERATIONS", "提货、送货和异常", "Operations"}, {"ACCOUNTS", "账单和收款", "Accounts"}, {"ORDER_PARTY", "带到订单当事人上", "Order party"},

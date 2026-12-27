@@ -27,11 +27,13 @@ import {
   Wallet,
   Warehouse,
 } from 'lucide-react';
+import { LoadingState } from '@idpxyz/ui-primitives';
 import { enumerationsQuery, meQuery, nameOf, toDosQuery } from '../api/queries';
 import { legalEntitiesQuery, setLegalEntity, useLegalEntity, verifiedOf } from '../api/entity';
 import { can } from '../api/permissions';
 import { serverOffsetMs } from '../api/clock';
 import { recentCalls, subscribeCalls } from '../api/calls';
+import { ProblemView } from '../components/ProblemView';
 import { uiConfigQuery } from '../auth/config';
 import { oidcSignOut } from '../auth/oidc';
 import { getSession } from '../auth/session';
@@ -49,6 +51,9 @@ const icons: Record<string, Icon> = {
   work: LayoutDashboard, master: Database, orders: ClipboardList, air: Plane, sea: Ship, warehouse: Warehouse,
   documents: FileText, tracking: Route, finance: Wallet, compliance: BadgeCheck, settings: Settings,
 };
+
+/** The page itself, where 跳到正文 leads. */
+const MAIN = 'main-content';
 
 export function Shell() {
   const navigate = useNavigate();
@@ -114,7 +119,7 @@ export function Shell() {
     (id: string) => {
       for (const g of groups) {
         const it = g.items.find((i) => i.id === id);
-        if (it) return go(it.to ?? `/later/${it.id}`);
+        if (it) return go(it.to);
       }
     },
     [groups, go],
@@ -146,13 +151,13 @@ export function Shell() {
         title: activeGroup.label,
         items: activeGroup.items.map((i) => ({
           id: i.id,
-          label: i.version ? `${i.label} · ${i.version}` : i.label,
+          label: i.label,
           icon: activeGroup.icon,
           badge: i.id === 'todos' && todos.data && !partial ? todos.data.items?.length ?? 0 : undefined,
         })),
       }]
     : [];
-  const activeItem = location.pathname === '/' ? 'todos' : location.pathname.startsWith('/later/') ? location.pathname.slice(7) : builtItemOf(location.pathname, location.searchStr);
+  const activeItem = location.pathname === '/' ? 'todos' : builtItemOf(location.pathname, location.searchStr);
   const topItems: ActivityBarItem[] = groups.map((g) => ({ id: g.id, icon: icons[g.icon] ?? LayoutDashboard, label: g.label }));
   const actions: CommandPaletteAction[] = [
     ...groups.flatMap((g) =>
@@ -161,7 +166,6 @@ export function Shell() {
         label: `${g.label} › ${i.label}`,
         group: 'navigation' as const,
         keywords: [i.label, g.label, i.id],
-        hint: i.version,
         run: () => openItem(i.id),
       })),
     ),
@@ -171,6 +175,11 @@ export function Shell() {
 
   return (
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-idpxyz-bg">
+      {/* seen once it has the focus: past the menus and the tabs, to the page itself */}
+      <a href={`#${MAIN}`} onClick={(e) => { e.preventDefault(); document.getElementById(MAIN)?.focus(); }}
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:border focus:border-idpxyz-accent focus:bg-idpxyz-editor focus:px-3 focus:py-2 focus:text-[14px] focus:text-idpxyz-textBright">
+        {zhCN.shell.toMain}
+      </a>
       <TitleBar
         brand={<img src="/logo-symbol.svg" alt="CargoPai" width={24} height={16} className="w-6 h-auto" />}
         mainMenuItems={[]}
@@ -244,9 +253,12 @@ export function Shell() {
               onSplitRight={() => {}}
               onSplitDown={() => {}}
               renderContent={() => (
-                <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                  <Outlet />
-                </div>
+                <main id={MAIN} tabIndex={-1} aria-label={zhCN.shell.main} className="flex-1 min-h-0 flex flex-col overflow-hidden outline-none">
+                  {/* what a person may do is known first: a page would say that they may not (V2.196, and its recheck, N4) */}
+                  {me.data ? <Outlet />
+                    : me.isPending ? <LoadingState title={zhCN.states.loading} />
+                    : <div className="p-4"><ProblemView error={me.error} onRetry={() => void me.refetch()} /></div>}
+                </main>
               )}
             />
           </div>

@@ -3,6 +3,8 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -291,5 +293,135 @@ func TestScreeningDecisionsFollowTheEntry(t *testing.T) {
 	}
 	if err := v.Release("not the entity listed now", "registry extract", "comp-2", hours(5), hours(5)); err != nil || v.Status() != ScreeningReleased {
 		t.Fatalf("released: %s %v", v.Status(), err)
+	}
+}
+
+// 二十七 1 (V2.196): a hold began at the first run of the stretch that never let go: a list's new version does not start it
+// again, a release or a clear run does. Those to decide come before the confirmed, the longest held first.
+func TestTheLongestHeldFirst(t *testing.T) {
+	run := func(no, hour int, matches ...ScreenedMatch) ScreeningRun {
+		r := ScreeningRun{No: no, At: hours(hour), Outcome: OutcomeClear, Matches: matches}
+		for _, m := range matches {
+			if m.Holds {
+				r.Outcome = OutcomeHeld
+			}
+		}
+		return r
+	}
+	medium := func(entity string) ScreenedMatch {
+		return ScreenedMatch{Entity: entity, Level: MatchMedium, Holds: true}
+	}
+	high := func(entity string) ScreenedMatch { return ScreenedMatch{Entity: entity, Level: MatchHigh, Holds: true} }
+	decided := func(run int, kind, by string) ScreeningDecision {
+		return ScreeningDecision{RunNo: run, Kind: kind, By: by}
+	}
+	stored := func(id string, runs []ScreeningRun, ds ...ScreeningDecision) *ScreeningCase {
+		return RestoreScreeningCase(ScreeningCaseState{TenantID: "T", CaseID: id, Runs: runs, Decisions: ds})
+	}
+	cases := map[string]struct {
+		c     *ScreeningCase
+		since int // the hour, 0 for not held
+	}{
+		"A held through two new versions":           {stored("A", []ScreeningRun{run(1, 1), run(2, 5, medium("x")), run(3, 30, medium("x")), run(4, 40, high("x"))}), 5},
+		"B held once":                               {stored("B", []ScreeningRun{run(1, 20, medium("x"))}), 20},
+		"C clear between":                           {stored("C", []ScreeningRun{run(1, 2, medium("x")), run(2, 3), run(3, 25, medium("x"))}), 25},
+		"D released, then another entry":            {stored("D", []ScreeningRun{run(1, 2, medium("x")), run(2, 28, medium("y"))}, decided(1, DecisionRelease, "c1")), 28},
+		"E released, the same entry again":          {stored("E", []ScreeningRun{run(1, 2, medium("x")), run(2, 28, medium("x"))}, decided(1, DecisionRelease, "c1")), 0},
+		"F waits for its review since the hold":     {stored("F", []ScreeningRun{run(1, 10, high("x"))}, decided(1, DecisionRelease, "c1")), 10},
+		"G confirmed, listed again":                 {stored("G", []ScreeningRun{run(1, 1, high("x")), run(2, 26, high("x"))}, decided(1, DecisionConfirm, "c1")), 1},
+		"H confirmed, then delisted":                {stored("H", []ScreeningRun{run(1, 1, high("x")), run(2, 26)}, decided(1, DecisionConfirm, "c1")), 0},
+		"I released, reviewed, then confirmed anew": {stored("I", []ScreeningRun{run(1, 4, high("x")), run(2, 9, high("y"))}, decided(1, DecisionRelease, "c1"), decided(1, DecisionReview, "c2"), decided(2, DecisionConfirm, "c1")), 9},
+		"J never screened":                          {stored("J", nil), 0},
+	}
+	var all []*ScreeningCase
+	for name, x := range cases {
+		all = append(all, x.c)
+		if got := x.c.HeldSince(); (x.since == 0) != got.IsZero() || (x.since > 0 && !got.Equal(hours(x.since))) || x.c.Holds() == got.IsZero() {
+			t.Errorf("%s: held since %v (%s), want hour %d", name, got, x.c.Status(), x.since)
+		}
+	}
+	if got := strings.Join(LongestHeld(all, 10), " "); got != "A F B C D G I" {
+		t.Errorf("the held: %s", got)
+	}
+	if got := strings.Join(LongestHeld(all, 2), " "); got != "A F" {
+		t.Errorf("the two longest held: %s", got)
+	}
+}
+
+// The recheck of V2.196, N1: a case screened again by every new version of the lists answers at once, however many runs
+// it has; and what is released is what asking every earlier run in its turn, which took 2^runs steps, says.
+func TestManyRunsAreReadAtOnce(t *testing.T) {
+	entity := func(i int) string { return string(rune('u' + i)) }
+	runOf := func(no int, keys []string, level string) ScreeningRun {
+		r := ScreeningRun{No: no, At: hours(no), Outcome: OutcomeClear}
+		for _, k := range keys {
+			r.Matches, r.Outcome = append(r.Matches, ScreenedMatch{Entity: k, Level: level, Holds: true}), OutcomeHeld
+		}
+		return r
+	}
+	for name, first := range map[string]int{"held all along": 1, "clear until the last": 200, "clear, then held": 90} {
+		var runs []ScreeningRun
+		for no := 1; no <= 200; no++ {
+			var keys []string
+			if no >= first {
+				keys = []string{"x"}
+			}
+			runs = append(runs, runOf(no, keys, MatchMedium))
+		}
+		c := RestoreScreeningCase(ScreeningCaseState{TenantID: "T", CaseID: "C", Runs: runs})
+		if got := c.HeldSince(); c.Status() != ScreeningHeld || !got.Equal(hours(first)) {
+			t.Errorf("%s: %s since %v, want hour %d", name, c.Status(), got, first)
+		}
+	}
+
+	var inTurn func(c *ScreeningCase, r ScreeningRun, after int) (bool, bool)
+	inTurn = func(c *ScreeningCase, r ScreeningRun, after int) (bool, bool) {
+		if ok, pending, own := c.ownRelease(r); own {
+			return ok, pending
+		}
+		keys, _ := holding(r)
+		for _, earlier := range c.state.Runs[after : r.No-1] {
+			if ok, _ := inTurn(c, earlier, after); ok && earlier.Outcome == OutcomeHeld {
+				was, _ := holding(earlier)
+				if !slices.ContainsFunc(keys, func(k string) bool { return !slices.Contains(was, k) }) {
+					return true, false
+				}
+			}
+		}
+		return false, false
+	}
+	rnd := rand.New(rand.NewPCG(2, 196))
+	seen := map[string]int{}
+	for range 5000 {
+		var s ScreeningCaseState
+		for no, n := 1, 1+rnd.IntN(8); no <= n; no++ {
+			var keys []string
+			for i := range 3 {
+				if rnd.IntN(2) == 0 {
+					keys = append(keys, entity(i))
+				}
+			}
+			r := runOf(no, keys, []string{MatchMedium, MatchHigh}[rnd.IntN(2)])
+			s.Runs = append(s.Runs, r)
+			if r.Outcome == OutcomeHeld && rnd.IntN(3) == 0 {
+				s.Decisions = append(s.Decisions, ScreeningDecision{RunNo: no, Kind: DecisionRelease, By: "c1"})
+				if rnd.IntN(2) == 0 {
+					s.Decisions = append(s.Decisions, ScreeningDecision{RunNo: no, Kind: DecisionReview, By: []string{"c1", "c2"}[rnd.IntN(2)]})
+				}
+			}
+		}
+		c := RestoreScreeningCase(s)
+		last, after := s.Runs[len(s.Runs)-1], rnd.IntN(len(s.Runs))
+		ok, pending := c.released(last, after)
+		if wantOK, wantPending := inTurn(c, last, after); ok != wantOK || pending != wantPending {
+			t.Fatalf("released %v pending %v, want %v %v: after %d, %+v", ok, pending, wantOK, wantPending, after, s)
+		}
+		_, _, own := c.ownRelease(last)
+		seen[fmt.Sprint(ok, pending, own)]++
+	}
+	for _, k := range []string{"true false true", "false true true", "true false false", "false false false"} {
+		if seen[k] < 100 {
+			t.Errorf("released, pending, by its own decision = %s: only %d cases of %v", k, seen[k], seen)
+		}
 	}
 }

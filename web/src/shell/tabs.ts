@@ -63,6 +63,10 @@ export const builtPages: ReadonlyArray<readonly [prefix: string, item: string]> 
   ['/filing-capabilities', 'filing-capabilities'],
   ['/house-manifests', 'house-manifests'],
   ['/cargo-releases', 'cargo-releases'],
+  ['/screening', 'screening'],
+  ['/screening-cases', 'screening'],
+  ['/screening-lists', 'screening'],
+  ['/personal-data-requests', 'personal-data'],
 ];
 
 /** The menu item of a built page: the consolidation and booking lists by their mode, air's or sea's (V2.182's recheck, L6). */
@@ -90,7 +94,7 @@ function ownTitle(pathname: string, search: string): string | undefined {
   if (pathname.startsWith('/receivables/')) return zhCN.finance.receivables.statementOf(decodeURIComponent(pathname.slice('/receivables/'.length))); // V2.190
   if (pathname === '/inbound-messages' && new URLSearchParams(search).get('message')) return zhCN.inbound.messages.one(new URLSearchParams(search).get('message') ?? ''); // V2.195
   if (pathname.startsWith('/milestones/')) return `${zhCN.menu.items.milestones} ${decodeURIComponent(pathname.split('/').pop() ?? '')}`;
-  for (const [prefix, name] of [['/air-movements', zhCN.airMovements.title], ['/ocean-movements', zhCN.oceanMovements.title], ['/container-visits', zhCN.containers.title], ['/cargo-lots', zhCN.receiving.cols.lot], ['/load-executions', zhCN.loading.cols.id], ['/documents', zhCN.docs.cols.id], ['/dispatches', zhCN.dispatches.title], ['/exception-cases', zhCN.menu.items['exception-cases']], ['/debtor-invoices', zhCN.finance.jobs.tabs.notes], ['/creditor-invoices', zhCN.finance.creditorInvoice.title], ['/export-declarations', zhCN.customs.declaration.title]] as const) {
+  for (const [prefix, name] of [['/air-movements', zhCN.airMovements.title], ['/ocean-movements', zhCN.oceanMovements.title], ['/container-visits', zhCN.containers.title], ['/cargo-lots', zhCN.receiving.cols.lot], ['/load-executions', zhCN.loading.cols.id], ['/documents', zhCN.docs.cols.id], ['/dispatches', zhCN.dispatches.title], ['/exception-cases', zhCN.menu.items['exception-cases']], ['/debtor-invoices', zhCN.finance.jobs.tabs.notes], ['/creditor-invoices', zhCN.finance.creditorInvoice.title], ['/export-declarations', zhCN.customs.declaration.title], ['/screening-cases', zhCN.screening.caseTab], ['/screening-lists', zhCN.screening.tabs.lists]] as const) {
     if (pathname === prefix) return name;
     if (pathname.startsWith(`${prefix}/`)) return `${name} ${decodeURIComponent(pathname.slice(prefix.length + 1))}`;
   }
@@ -108,7 +112,6 @@ export function tabIdOf(pathname: string, href: string): string {
 export function tabTitle(id: string): string {
   if (id === HOME) return zhCN.shell.myToDos;
   const url = new URL(id, 'http://x');
-  if (url.pathname.startsWith('/later/')) return findItem(url.pathname.slice(7))?.label ?? zhCN.shell.notFound;
   // a built page: its menu item's name, and the record's id after it
   const page = builtPages.find(([prefix]) => url.pathname === prefix || url.pathname.startsWith(`${prefix}/`));
   const own = ownTitle(url.pathname, url.search);

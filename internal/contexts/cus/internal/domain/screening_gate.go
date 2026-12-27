@@ -18,7 +18,7 @@ var (
 	// ErrScreeningHeld refuses what the gate blocks, naming the subject and its case.
 	ErrScreeningHeld = errors.New("cus: CUS_SCREENING_HELD: a party or an address of the shipment is held by screening")
 	// ErrInvalidGate refuses a gate's version that does not turn it the other way, or a disabling without its reason.
-	ErrInvalidGate = errors.New("cus: invalid screening gate")
+	ErrInvalidGate = errors.New("cus: CUS_INVALID_GATE: invalid screening gate")
 )
 
 // EventGateSet is the gate's version recorded.

@@ -65,9 +65,10 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Query(r, k, read(debtor+"/open-items", "ListOpenDebtorItems", "The debtor's open invoices and notes"), s.ListOpenDebtorItems)
 	httpapi.Query(r, k, read(debtor+"/receipts", "ListDebtorReceipts", "The debtor's receipts"), s.ListDebtorReceipts)
 	httpapi.Query(r, k, read(debtor+"/statement", "GetDebtorStatement", "The debtor's statement (from, to)"), s.GetDebtorStatement)
-	httpapi.Query(r, k, read(debtor+"/fapiao", "ListFapiaoRecords", "The debtor's fapiao"), s.ListFapiaoRecords)
+	httpapi.Query(r, k, read(debtor+"/fapiao", "ListFapiaoRecords", "The debtor's fapiao; the buyer's bank account as its billing profile shows it"), fapiaosAsRead(s.ListFapiaoRecords))
 	httpapi.Command(r, k, cmd("/v1/fin/billing-profiles/{debtor_party_id}", "SetBillingProfile", "Set a debtor's billing profile"), s.SetBillingProfile)
-	httpapi.Query(r, k, read("/v1/fin/billing-profiles/{debtor_party_id}", "GetBillingProfile", "A debtor's billing profile"), s.GetBillingProfile)
+	httpapi.Query(r, k, read("/v1/fin/billing-profiles/{debtor_party_id}", "GetBillingProfile", "A debtor's billing profile; its bank account whole for who keeps the profiles or asks for fapiao, else its last four characters"),
+		profileAsRead(s.GetBillingProfile))
 
 	// a creditor: the account, accruals and payments (costs)
 	httpapi.Query(r, k, cost(read(creditor+"/account", "GetCreditorAccount", "The creditor's account: fin:ReadProfit")), s.GetCreditorAccount)
@@ -147,7 +148,7 @@ func RegisterGeneric(r *httpapi.Routes, s Generic) {
 	httpapi.Command(r, k, created(cmd("/v1/fin/fapiao", "RequestFapiao", "Request a fapiao for debit notes")), s.RequestFapiao)
 	httpapi.Query(r, k, read("/v1/fin/fapiao-summaries", "ListFapiaoSummaries", "The tenant's fapiao records, the latest asked for first, a page at a time (V2.190): of a legal entity, debtor or state"),
 		s.ListFapiaoSummaries)
-	httpapi.Query(r, k, read(fp, "GetFapiaoRecord", "A fapiao record"), s.GetFapiaoRecord)
+	httpapi.Query(r, k, read(fp, "GetFapiaoRecord", "A fapiao record; the buyer's bank account as its billing profile shows it"), fapiaoAsRead(s.GetFapiaoRecord))
 	httpapi.Command(r, k, cmd(fp+"/issued", "RecordFapiaoIssued", "Record the tax platform's issue"), s.RecordFapiaoIssued)
 	httpapi.Command(r, k, cmd(fp+"/failed", "RecordFapiaoFailed", "Record the tax platform's failure"), s.RecordFapiaoFailed)
 	httpapi.Command(r, k, cmd(fp+"/red-letter", "RecordRedLetter", "Record a red-letter fapiao"), s.RecordRedLetter)
@@ -176,6 +177,12 @@ func registerPoolsAndSettings(r *httpapi.Routes, s Generic) {
 	}
 	cost := func(o httpapi.Op) httpapi.Op { o.Action = api.ActionReadProfit; return o }
 	checked := func(o httpapi.Op) httpapi.Op { o.ContextChecks, o.Action = true, ""; return o }
+	// by names the permission FIN checks, granted by name only, where it is not the command's own name (V2.196: the contract
+	// named the command)
+	by := func(o httpapi.Op, action string, or ...string) httpapi.Op {
+		o.Action, o.Named, o.OrNamed = action, true, or
+		return o
+	}
 	const pool, le, change = "/v1/fin/pools/{pool_id}", "/v1/fin/legal-entities/{legal_entity_id}", "/v1/fin/settings-changes/{change_id}"
 
 	// the consolidation cost pools
@@ -204,21 +211,21 @@ func registerPoolsAndSettings(r *httpapi.Routes, s Generic) {
 
 	// the cost variance threshold of a legal entity
 	httpapi.Command(r, k, cmd(le+"/variance-thresholds", "SetCostVarianceThreshold", "Propose a cost variance threshold"), s.SetCostVarianceThreshold)
-	httpapi.Command(r, k, cmd(le+"/variance-thresholds/{version}/approve", "ApproveCostVarianceThreshold", "Approve it (not by its setter; fin:ApproveSettings by name)"), s.ApproveCostVarianceThreshold)
-	httpapi.Command(r, k, cmd(le+"/variance-thresholds/{version}/refuse", "RefuseCostVarianceThreshold", "Refuse it (fin:ApproveSettings by name)"), s.RefuseCostVarianceThreshold)
+	httpapi.Command(r, k, by(cmd(le+"/variance-thresholds/{version}/approve", "ApproveCostVarianceThreshold", "Approve it (not by its setter; fin:ApproveSettings by name)"), api.ActionApproveSettings), s.ApproveCostVarianceThreshold)
+	httpapi.Command(r, k, by(cmd(le+"/variance-thresholds/{version}/refuse", "RefuseCostVarianceThreshold", "Refuse it (fin:ApproveSettings by name)"), api.ActionApproveSettings), s.RefuseCostVarianceThreshold)
 
 	// the settings: a change proposed, approved by another person, refused, cancelled; the self-approvals reviewed
-	propose := cmd("/v1/fin/settings-changes", "ProposeFinSettingsChange", "Propose a settings change: fin:ConfigureSettings by name")
+	propose := by(cmd("/v1/fin/settings-changes", "ProposeFinSettingsChange", "Propose a settings change: fin:ConfigureSettings by name"), api.ActionConfigureSettings)
 	propose.Status, propose.Deny = nethttp.StatusCreated, []string{"onboarding_id"}
 	httpapi.Command(r, k, propose, s.ProposeFinSettingsChange)
 	httpapi.Query(r, k, decided(read("/v1/fin/settings-changes", "ListFinSettingsChanges", "The settings changes: fin:Read, or by name what decides them")), s.ListFinSettingsChanges)
 	impact := checked(read(change+"/impact", "GetFinSettingsChangeImpact", "What a proposed change would change: figures only with fin:ReadProfit"))
 	impact.Deny = []string{"entries"}
 	httpapi.Query(r, k, impact, s.GetFinSettingsChangeImpact)
-	httpapi.Command(r, k, cmd(change+"/approve", "ApproveFinSettingsChange", "Approve it (not by its proposer): fin:ApproveSettings by name"), s.ApproveFinSettingsChange)
-	httpapi.Command(r, k, cmd(change+"/refuse", "RefuseFinSettingsChange", "Refuse it: fin:ApproveSettings by name"), s.RefuseFinSettingsChange)
-	httpapi.Command(r, k, cmd(change+"/cancel", "CancelFinSettingsChange", "Cancel it: fin:ConfigureSettings or fin:ApproveSettings by name"), s.CancelFinSettingsChange)
-	httpapi.Command(r, k, cmd(change+"/review-self-approval", "ReviewFinSelfApprovedSettingsChange", "Review a single administrator's own approval: fin:ReviewSettingsExceptions by name"), s.ReviewFinSelfApprovedSettingsChange)
+	httpapi.Command(r, k, by(cmd(change+"/approve", "ApproveFinSettingsChange", "Approve it (not by its proposer): fin:ApproveSettings by name"), api.ActionApproveSettings), s.ApproveFinSettingsChange)
+	httpapi.Command(r, k, by(cmd(change+"/refuse", "RefuseFinSettingsChange", "Refuse it: fin:ApproveSettings by name"), api.ActionApproveSettings), s.RefuseFinSettingsChange)
+	httpapi.Command(r, k, by(cmd(change+"/cancel", "CancelFinSettingsChange", "Cancel it: fin:ConfigureSettings or fin:ApproveSettings by name"), api.ActionConfigureSettings, api.ActionApproveSettings), s.CancelFinSettingsChange)
+	httpapi.Command(r, k, by(cmd(change+"/review-self-approval", "ReviewFinSelfApprovedSettingsChange", "Review a single administrator's own approval: fin:ReviewSettingsExceptions by name"), api.ActionReviewSettingsExceptions), s.ReviewFinSelfApprovedSettingsChange)
 	httpapi.Query(r, k, decided(read("/v1/fin/settings", "GetFinSettings", "The settings in force for a scope (scope_kind, scope_id, as_of): fin:Read, or by name what decides them")), s.GetFinSettings)
 	httpapi.Query(r, k, decided(read("/v1/fin/settings-catalogue", "GetFinSettingsCatalogue", "The catalogue of FIN's settings: fin:Read, or by name what decides them")), s.GetFinSettingsCatalogue)
 	httpapi.Query(r, k, checked(read("/v1/fin/settings-exceptions", "GetFinExceptionReport", "The exception report: fin:ApproveSettings by name")), s.GetFinExceptionReport)
@@ -226,6 +233,6 @@ func registerPoolsAndSettings(r *httpapi.Routes, s Generic) {
 
 	// the after-the-fact review list of a legal entity, by week
 	httpapi.Query(r, k, checked(read(le+"/after-the-fact/{week}", "GetAfterTheFactReview", "A week's list: fin:ReadProfit")), s.GetAfterTheFactReview)
-	httpapi.Command(r, k, cmd(le+"/after-the-fact/{week}/reviewed", "MarkAfterTheFactReviewed", "Mark the week reviewed, with a conclusion (fin:ReviewAfterTheFact by name)"), s.MarkAfterTheFactReviewed)
+	httpapi.Command(r, k, by(cmd(le+"/after-the-fact/{week}/reviewed", "MarkAfterTheFactReviewed", "Mark the week reviewed, with a conclusion (fin:ReviewAfterTheFact by name)"), api.ActionReviewAfterTheFact), s.MarkAfterTheFactReviewed)
 	httpapi.Query(r, k, checked(read(le+"/after-the-fact-pending", "ListAfterTheFactPending", "Weeks that wait for review: fin:ReviewAfterTheFact by name")), s.ListAfterTheFactPending)
 }

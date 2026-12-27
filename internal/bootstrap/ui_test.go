@@ -537,9 +537,21 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 		"doc.cargo_release.result":    named("Result(?:Passed|Failed|Unknown|NotEnabled)", "../contexts/doc/api/release.go"),
 		"doc.cargo_release.sending":   named("Sending(?:Instruction|Revocation)", "../contexts/doc/api/release.go"),
 		"doc.cargo_release.report":    named("Report(?:Released|OriginalSurrendered)", "../contexts/doc/api/release.go"),
-		"book.cut_off_kind":           quoted(`(?s)func \(c CutOffKind\) valid.*?return false`, book("model.go")),
-		"com.obligation.status":       typed("ObligationStatus", com("obligation.go")),
-		"com.contacts.state":          named("Contacts(?:InUse|Restricted|Erased)", "../contexts/com/api/retention.go"),
+		// V2.196 (二十七)
+		"cus.screening.list_kind":   named("List(?:CN[A-Za-z]+|US|EU)", "../contexts/cus/api/screening.go"),
+		"cus.screening.list_status": named("List(?:Imported|Active|Superseded)", "../contexts/cus/api/screening.go"),
+		"cus.screening.level":       named("Match(?:High|Medium|Low)", "../contexts/cus/api/screening.go"),
+		"cus.screening.status":      named("Screening(?:Clear|Hint|Held|PendingReview|Released|Confirmed)", "../contexts/cus/api/screening.go"),
+		"cus.screening.subject":     named("Subject(?:Party|OrderAddress)", "../contexts/cus/api/screening.go"),
+		"cus.screening.decision":    named("Decision(?:Release|Review|Confirm)", "../contexts/cus/api/screening.go"),
+		"cus.screening.report":      named("Report(?:Made|NotRequired)", "../contexts/cus/api/screening.go"),
+		"privacy.request.kind":      named("Request(?:Access|Correction|Deletion)", "personal_data.go"),
+		"privacy.request.status":    named("Request(?:Open|Answered|Closed)", "personal_data.go"),
+		"privacy.request.event":     regexpAll(`p\.event\(.*?, "([A-Z]+)", cmd\.ActorID, `, source("personal_data.go")),
+		"org.transfer.safeguard":    named("Safeguard(?:StandardContract|Certification)", "../contexts/org/api/transfer_register.go"),
+		"book.cut_off_kind":         quoted(`(?s)func \(c CutOffKind\) valid.*?return false`, book("model.go")),
+		"com.obligation.status":     typed("ObligationStatus", com("obligation.go")),
+		"com.contacts.state":        named("Contacts(?:InUse|Restricted|Erased)", "../contexts/com/api/retention.go"),
 	}
 	// FUL plans in COM's modes: the same constants on both sides.
 	for _, typ := range []string{"TransportMode", "ContainerMode"} {

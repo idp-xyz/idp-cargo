@@ -123,6 +123,7 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 	docs := &docKeys{}
 	p := &PersonalData{DB: db, ORG: orgModule, COM: comModule, SEA: noSEA{}, DOC: docs}
 	dpo := identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "dpo", Permissions: []string{"org:" + ActionHandlePersonalDataRequests}})
+	dpo2 := identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "dpo-2", Permissions: []string{"org:" + ActionHandlePersonalDataRequests}})
 	wild := identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "dpo", Permissions: []string{"org:*"}})
 	open := OpenPersonalDataRequest{CommandID: "pdr-1", TenantID: tenant, ActorID: "dpo", Kind: RequestAccess, RequesterReference: "TICKET-77",
 		Name: "  test   PERSON a ", Email: "nobody@example.test"}
@@ -203,13 +204,50 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 			t.Fatalf("two notes at once: %v", err)
 		}
 	}
+	// the same note sent again, its answer lost: noted once; the same key for another note, or by another person, is refused
+	// (the review of V2.196, M1). The same copy sent again: read again, noted once.
+	note0 := NotePersonalDataRequest{CommandID: "note-0", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Note: "step 0 done"}
+	if again, err := p.Note(dpo, note0); err != nil || len(again.Events) != 4 {
+		t.Fatalf("the same note again: %+v %v", again, err)
+	}
+	another := note0
+	another.Note = "something else"
+	if _, err := p.Note(dpo, another); !errors.Is(err, orgapi.ErrIdempotencyConflict) {
+		t.Fatalf("another note under the same key: %v", err)
+	}
+	others := note0
+	others.ActorID = "dpo-2"
+	if _, err := p.Note(dpo2, others); !errors.Is(err, orgapi.ErrIdempotencyConflict) {
+		t.Fatalf("another person's note under the same key: %v", err)
+	}
+	// one new command sent twice at once: one line
+	for range 2 {
+		go func() {
+			_, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-3", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Hits: []int{1}})
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("the same copy twice at once: %v", err)
+		}
+	}
+	if copied, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-2", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Hits: []int{1}}); err != nil || len(copied.Items) != 1 {
+		t.Fatalf("the same copy again: %+v %v", copied, err)
+	}
+	if now, err := p.Get(dpo, GetPersonalDataRequest{TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID}); err != nil || len(now.Events) != 5 {
+		t.Fatalf("the same copy noted twice: %+v %v", now.Events, err)
+	}
 	closed, err := p.Close(dpo, ClosePersonalDataRequest{CommandID: "close-1", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Outcome: "erased; the requester told"})
-	if err != nil || closed.Status != RequestClosed || len(closed.Events) != 5 || closed.Events[1].Kind != "COPIED" || closed.Events[1].Note != "a copy of hits 1" ||
-		closed.Events[2].Kind != "NOTED" || closed.Events[4].Kind != "CLOSED" || closed.ClosedAt == nil {
+	if err != nil || closed.Status != RequestClosed || len(closed.Events) != 6 || closed.Events[1].Kind != "COPIED" || closed.Events[1].Note != "a copy of hits 1" ||
+		closed.Events[2].Kind != "NOTED" || closed.Events[4].Kind != "COPIED" || closed.Events[5].Kind != "CLOSED" || closed.ClosedAt == nil {
 		t.Fatalf("the closed request: %+v %v", closed, err)
 	}
-	if again, err := p.Close(dpo, ClosePersonalDataRequest{CommandID: "close-1", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Outcome: "erased; the requester told"}); err != nil || len(again.Events) != 5 {
+	if again, err := p.Close(dpo, ClosePersonalDataRequest{CommandID: "close-1", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Outcome: "erased; the requester told"}); err != nil || len(again.Events) != 6 {
 		t.Fatalf("the same close again: %+v %v", again, err)
+	}
+	if again, err := p.Note(dpo, note0); err != nil || again.Status != RequestClosed || len(again.Events) != 6 {
+		t.Fatalf("the same note after the close: %+v %v", again, err)
 	}
 	if _, err = p.Note(dpo, NotePersonalDataRequest{CommandID: "note-9", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Note: "late"}); !errors.Is(err, orgapi.ErrRejected) {
 		t.Fatalf("a note on a closed request: %v", err)
@@ -287,6 +325,9 @@ func pdrRawWrites(t *testing.T, tenant, request, closed string) {
 		{"the incomplete contexts rewritten", `UPDATE cargo_platform.personal_data_request SET incomplete='{ORG}' WHERE tenant_id=$T AND request_id=$R`, "personal_data_request_kept"},
 		{"an event out of order", `INSERT INTO cargo_platform.personal_data_request_event (tenant_id,request_id,event_no,kind,actor_id,at) VALUES ($T,$R,9,'NOTED','dpo',now())`,
 			"personal_data_request_event_numbered"},
+		{"a command noted twice", `INSERT INTO cargo_platform.personal_data_request_event (tenant_id,request_id,event_no,kind,actor_id,at,command_id)
+            SELECT $T,$R,max(event_no)+1,'NOTED','dpo',now(),max(command_id) FROM cargo_platform.personal_data_request_event WHERE tenant_id=$T AND request_id=$R`,
+			"personal_data_request_event_command"},
 	} {
 		_, err := conn.Exec(ctx, q(c.sql))
 		var pgErr *pgconn.PgError

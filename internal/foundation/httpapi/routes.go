@@ -35,12 +35,19 @@ type Op struct {
 	ContextChecks bool
 	Status        int      // the success status: 200 unless set (201 for a create)
 	Deny          []string // body keys refused besides the server's own, such as a field only the platform sets
-	Legacy        bool     // a hand-written route (RATE, SEA, FIN before V2.106) whose schemas are not described here
+	// MaxBody is the largest body a command reads, when it is more than MaxBodyBytes (V2.196: a screening list of up to
+	// 20,000 entries). Such a route checks its permission before it reads the body: nobody else makes the API read it.
+	MaxBody int64
+	Legacy  bool // a hand-written route (RATE, SEA, FIN before V2.106) whose schemas are not described here
 
 	command bool
 	input   reflect.Type // the api command or query
 	result  reflect.Type
 }
+
+// LargeBodyTime is how long a command with a MaxBody of its own may take to arrive, once its caller is known to be allowed:
+// 16 MiB at half a megabit a second.
+const LargeBodyTime = 5 * time.Minute
 
 // Routes registers routes on a ServeMux and keeps their table.
 type Routes struct {
@@ -205,6 +212,16 @@ func Command[C, R any](r *Routes, kinds Errors, op Op, call func(context.Context
 			WriteProblem(w, req, http.StatusUnauthorized, "UNAUTHENTICATED", "")
 			return
 		}
+		if op.MaxBody > MaxBodyBytes && !r.caller.Allowed(req.Context(), op.Context, op.Action, op.Named) {
+			WriteProblem(w, req, http.StatusForbidden, "FORBIDDEN", "")
+			return
+		}
+		if op.MaxBody > MaxBodyBytes {
+			// the server's 30 seconds do not bring 16 MiB over a slow line (the review of V2.196, L7); a writer that takes no
+			// deadline has none
+			control, until := http.NewResponseController(w), time.Now().Add(LargeBodyTime)
+			_, _ = control.SetReadDeadline(until), control.SetWriteDeadline(until.Add(time.Minute))
+		}
 		id, ok := CommandID(w, req)
 		if !ok {
 			return
@@ -217,7 +234,7 @@ func Command[C, R any](r *Routes, kinds Errors, op Op, call func(context.Context
 		}
 		var in C
 		v := reflect.ValueOf(&in)
-		if !decodeRequest(w, req, v, s.server) {
+		if !decodeRequest(w, req, v, s.server, op.maxBody()) {
 			return
 		}
 		e := v.Elem()
@@ -322,17 +339,20 @@ func setString(e reflect.Value, index []int, s string) {
 	}
 }
 
-// decodeRequest reads a command's body: application/json, at most MaxBodyBytes, keys unique and, but for a map's,
+// maxBody is the largest body the command's route reads.
+func (o Op) maxBody() int64 { return max(o.MaxBody, MaxBodyBytes) }
+
+// decodeRequest reads a command's body: application/json, at most limit bytes, keys unique and, but for a map's,
 // snake_case, no unknown keys and none the server sets. An empty body is an empty object.
-func decodeRequest(w http.ResponseWriter, r *http.Request, v reflect.Value, server map[string]bool) bool {
+func decodeRequest(w http.ResponseWriter, r *http.Request, v reflect.Value, server map[string]bool, limit int64) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
 		WriteProblem(w, r, http.StatusUnsupportedMediaType, "UNSUPPORTED_MEDIA_TYPE", "send application/json")
 		return false
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxBodyBytes))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
-		WriteProblem(w, r, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", fmt.Sprintf("at most %d bytes", MaxBodyBytes))
+		WriteProblem(w, r, http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", fmt.Sprintf("at most %d bytes", limit))
 		return false
 	}
 	if err == nil {

@@ -9,7 +9,7 @@ import { ApiError } from '../../api/problem';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
-import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
+import { EvidenceField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { Section } from '../../components/DetailPage';
 import { LocationInput } from '../../components/LocationInput';
 import { ProblemView, Tag } from '../../components/ProblemView';
@@ -19,6 +19,7 @@ import { ProblemView, Tag } from '../../components/ProblemView';
 
 const a = zhCN.addresses;
 const k = zhCN.contacts;
+const pc = zhCN.privacy.party;
 type PartyAddresses = components['schemas']['org.PartyAddresses'];
 type PartyAddress = components['schemas']['org.PartyAddress'];
 type PartyContacts = components['schemas']['org.PartyContacts'];
@@ -140,7 +141,7 @@ function AddressCommand({ partyId, revision, dialog, close, done }: { partyId: s
 }
 
 // recording a contact's consent (its notice, cross-border transfer, evidence) comes with the privacy screens, V2.196
-type ContactDialog = null | 'add' | { change: PartyContact } | { deactivate: PartyContact } | { makeDefault: PartyContact };
+type ContactDialog = null | 'add' | { change: PartyContact } | { deactivate: PartyContact } | { makeDefault: PartyContact } | { consent: PartyContact } | { erase: PartyContact };
 
 export function ContactsPanel({ partyId }: { partyId: string }) {
   const enums = useEnums();
@@ -166,22 +167,28 @@ export function ContactsPanel({ partyId }: { partyId: string }) {
       { id: 'email', header: k.cols.email, accessorFn: (r) => r.email ?? '' },
       { id: 'purposes', header: k.cols.purposes, accessorFn: (r) => (r.purposes ?? []).map((x) => enums.name('org.contact.purpose', x)).join(zhCN.sep) },
       { id: 'defaults', header: k.cols.defaults, accessorFn: (r) => (r.default_for ?? []).map((x) => enums.name('org.contact.purpose', x)).join(zhCN.sep) },
-      { id: 'consent', header: k.cols.consent, accessorFn: (r) => (r.consent ? k.consented : k.notConsented) },
+      { id: 'consent', header: k.cols.consent, accessorFn: (r) => (r.consent?.basis ? pc.consentSays(enums.name('org.contact.consent', r.consent.basis), !!r.consent.provide_to_others, !!r.consent.cross_border) : k.notConsented) },
       { id: 'status', header: k.cols.status, accessorFn: (r) => enums.name('org.entry.status', r.status) },
       {
         id: 'ops', header: '', enableSorting: false, accessorFn: () => '',
-        cell: (c) => c.row.original.status === 'ACTIVE' ? (
+        // a contact no longer used still has its consent and may be erased; an erased one has nothing left (V2.196)
+        cell: (c) => c.row.original.status !== 'ERASED' ? (
           <div className="flex gap-1 flex-wrap">
-            {allowed('org:ChangePartyContact') && <Button variant="outline" className="text-[13px]" onClick={() => setDialog({ change: c.row.original })}>{k.change}</Button>}
-            {allowed('org:SetDefaultPartyContact') && <Button variant="outline" className="text-[13px]" onClick={() => setDialog({ makeDefault: c.row.original })}>{k.makeDefault}</Button>}
-            {allowed('org:DeactivatePartyContact') && <Button variant="outline" className="text-[13px]" onClick={() => setDialog({ deactivate: c.row.original })}>{k.deactivate}</Button>}
+            {c.row.original.status === 'ACTIVE' && allowed('org:ChangePartyContact') && <Button variant="outline" className="text-[13px]" onClick={() => setDialog({ change: c.row.original })}>{k.change}</Button>}
+            {c.row.original.status === 'ACTIVE' && allowed('org:SetDefaultPartyContact') && <Button variant="outline" className="text-[13px]" onClick={() => setDialog({ makeDefault: c.row.original })}>{k.makeDefault}</Button>}
+            {c.row.original.status === 'ACTIVE' && allowed('org:DeactivatePartyContact') && <Button variant="outline" className="text-[13px]" onClick={() => setDialog({ deactivate: c.row.original })}>{k.deactivate}</Button>}
+            {allowed('org:RecordContactConsent') && <Button variant="outline" className="text-[13px]" aria-label={pc.consentOf(c.row.original.name ?? '')} onClick={() => setDialog({ consent: c.row.original })}>{pc.consent}</Button>}
+            {allowed('org:ErasePartyContact') && <Button variant="outline" className="text-[13px]" aria-label={pc.eraseOf(c.row.original.name ?? '')} onClick={() => setDialog({ erase: c.row.original })}>{pc.erase}</Button>}
           </div>
         ) : null,
       },
     ],
     [enums.ready], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const refresh = () => void qc.invalidateQueries({ queryKey: ['party', partyId, 'contacts'] });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: ['party', partyId, 'contacts'] });
+    for (const key of ['contact-access', 'to-dos']) void qc.invalidateQueries({ queryKey: [key] });
+  };
   const picker = (
     <label className="flex items-center gap-2 text-[14px]">
       {k.readFor}
@@ -253,9 +260,44 @@ function ContactCommand(props: { partyId: string; revision: string | null; dialo
         <ReasonField value={reason} onChange={setReason} />
       </CommandDialog>
     );
+  if ('consent' in dialog) return <ConsentDialog common={common} path={`${target}/consents`} revision={props.revision} contact={dialog.consent} />;
+  if ('erase' in dialog)
+    return (
+      <CommandDialog {...common} title={pc.eraseOf(current?.name ?? '')} description={pc.eraseNote} path={`${target}/erase`} revision={props.revision} submitLabel={pc.erase}
+        body={() => reasonProblem(reason) ?? { reason: reason.trim() }}>
+        <p className="text-[13px] text-idpxyz-textMuted">{pc.order}</p>
+        <ReasonField value={reason} onChange={setReason} maxLength={500} />
+      </CommandDialog>
+    );
   return (
     <CommandDialog {...common} title={`${k.makeDefault} ${current?.name ?? ''}`} path={`${target}/default`} revision={props.revision} body={() => ({ purpose })}>
       <SelectField label={k.fields.defaultPurpose} value={purpose} onChange={setPurpose} options={enums.options('org.contact.purpose')} />
+    </CommandDialog>
+  );
+}
+
+export interface ConsentForm { basis: string; notice: string; provide: boolean; abroad: boolean; evidence: string }
+
+/** The notice given to a contact and what they agreed to (ORG replaces the one before). */
+export function consentBody(x: ConsentForm): Record<string, unknown> | string {
+  const m = missing([[pc.basis, x.basis], [pc.notice, x.notice], [zhCN.evidence.number, x.evidence]]);
+  if (m) return m;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(x.notice.trim())) return pc.noticeWrong;
+  return { consent: { basis: x.basis, notice_version: x.notice.trim(), provide_to_others: x.provide, cross_border: x.abroad, evidence_ref: x.evidence } };
+}
+
+function ConsentDialog({ common, path, revision, contact }: { common: { open: boolean; onOpenChange: (o: boolean) => void; onDone: () => void; onReload: () => void }; path: string; revision: string | null; contact: PartyContact }) {
+  const enums = useEnums();
+  const was = contact.consent;
+  const [x, setX] = useState<ConsentForm>({ basis: was?.basis ?? '', notice: was?.notice_version ?? '', provide: !!was?.provide_to_others, abroad: !!was?.cross_border, evidence: '' });
+  const set = (patch: Partial<ConsentForm>) => setX((v) => ({ ...v, ...patch }));
+  return (
+    <CommandDialog {...common} title={pc.consentOf(contact.name ?? '')} description={pc.consentNote} path={path} revision={revision} submitLabel={pc.consent} body={() => consentBody(x)}>
+      <SelectField label={pc.basis} value={x.basis} onChange={(v) => set({ basis: v })} empty="" options={enums.options('org.contact.consent')} />
+      <TextField label={pc.notice} hint={pc.noticeHint} value={x.notice} onChange={(v) => set({ notice: v })} required maxLength={64} />
+      <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={x.provide} onChange={(e) => set({ provide: e.target.checked })} />{pc.provide}</label>
+      <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={x.abroad} onChange={(e) => set({ abroad: e.target.checked })} />{pc.abroad}</label>
+      <EvidenceField value={x.evidence} onChange={(v) => set({ evidence: v })} first="DOCUMENT" />
     </CommandDialog>
   );
 }

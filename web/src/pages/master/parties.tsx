@@ -14,6 +14,8 @@ import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { Coded, DateTime, Unset } from '../../components/Values';
 import { AddressesPanel, ContactsPanel } from './address-book';
+import { ScreenNow } from '../compliance/now';
+import { AccessLog } from '../privacy/shared';
 import { BillingProfilePanel } from '../finance/billing-profile';
 import { UldPanel } from './uld';
 import { legalEntitiesQuery } from './legal-entities';
@@ -203,8 +205,8 @@ export function PartyPage() {
   const tabs = [
     { id: 'overview', label: p.tabs.overview, content: overview },
     { id: 'addresses', label: p.tabs.addresses, content: () => <AddressesPanel partyId={id} /> },
-    // contacts: only for whoever may read them (org:ReadPartyContacts is granted by name)
-    ...(allowed('org:ReadPartyContacts') ? [{ id: 'contacts', label: p.tabs.contacts, content: () => <ContactsPanel partyId={id} /> }] : []),
+    // contacts: only for whoever may read them (org:ReadPartyContacts is granted by name), and who read them (V2.196)
+    ...(allowed('org:ReadPartyContacts') || allowed('org:ReadContactAccessLog') ? [{ id: 'contacts', label: p.tabs.contacts, content: () => <>{allowed('org:ReadPartyContacts') && <ContactsPanel partyId={id} />}<AccessLog kind="party" id={id} /></> }] : []),
     ...(isCarrier ? [{ id: 'uld', label: p.tabs.uld, content: () => <UldPanel partyId={id} /> }] : []),
     ...(allowed('fin:Read') && roles.some((r) => r.role_code === 'CUSTOMER' || r.role_code === 'OVERSEAS_AGENT') ? [{ id: 'billing', label: zhCN.finance.billing.title, content: () => <BillingProfilePanel partyId={id} country={x.country_code ?? ''} /> }] : []), // V2.190
   ];
@@ -221,6 +223,7 @@ export function PartyPage() {
           action(p.actions.archive, 'org:ArchiveParty', 'archive', x.status !== 'ARCHIVED'),
           action(p.actions.englishName, 'org:SetPartyEnglishName', 'englishName'),
           action(p.actions.legalName, 'org:CorrectPartyLegalName', 'legalName'),
+          x.status !== 'ARCHIVED' ? <ScreenNow key="screen" kind="party" id={id} /> : null, // V2.196
         ]}
         tabs={tabs}
         initialTab={search.tab}

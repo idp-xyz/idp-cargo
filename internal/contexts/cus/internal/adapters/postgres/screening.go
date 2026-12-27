@@ -84,8 +84,11 @@ func (s ScreeningStore) readList(ctx context.Context, q screeningQuerier, tenant
 }
 
 func (s ScreeningStore) entries(ctx context.Context, q screeningQuerier, tenant, id string, version int) ([]cus.ListEntry, error) {
-	rows, err := q.Query(ctx, `SELECT entry_no, name, aliases, identifiers, country, raw FROM cargo_cus.screening_list_entry
-        WHERE tenant_id=$1 AND list_id=$2 AND version=$3 ORDER BY entry_no`, tenant, id, version)
+	return entriesOf(q.Query(ctx, `SELECT entry_no, name, aliases, identifiers, country, raw FROM cargo_cus.screening_list_entry
+        WHERE tenant_id=$1 AND list_id=$2 AND version=$3 ORDER BY entry_no`, tenant, id, version))
+}
+
+func entriesOf(rows pgx.Rows, err error) ([]cus.ListEntry, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -97,6 +100,31 @@ func (s ScreeningStore) entries(ctx context.Context, q screeningQuerier, tenant,
 			return nil, err
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// EntryNames reads the names of the entries the cases' runs matched.
+func (s ScreeningStore) EntryNames(ctx context.Context, tenant string, cases []string) (map[app.EntryRef]string, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT DISTINCT e.list_id, e.version, e.entry_no, e.name FROM cargo_cus.screening_match m
+        JOIN cargo_cus.screening_list_entry e ON e.tenant_id = m.tenant_id AND e.list_id = m.list_id AND e.version = m.list_version AND e.entry_no = m.entry_no
+        WHERE m.tenant_id=$1 AND m.case_id = ANY($2)`, tenant, cases)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[app.EntryRef]string{}
+	for rows.Next() {
+		var ref app.EntryRef
+		var name string
+		if err := rows.Scan(&ref.ListID, &ref.Version, &ref.No, &name); err != nil {
+			return nil, err
+		}
+		out[ref] = name
 	}
 	return out, rows.Err()
 }
@@ -425,12 +453,72 @@ func (s ScreeningStore) CasesOf(ctx context.Context, tenant string, parties, ord
         OR (subject_kind='ORDER_ADDRESS' AND order_id = ANY($3))) ORDER BY case_id`, tenant, parties, orders)
 }
 
-// HeldCases lists, from after (a case id), the cases whose latest run is HELD (released or not: the caller tells them
-// apart), at most limit, by case id: the caller pages until it has what it keeps (the review of V2.155, M3).
-func (s ScreeningStore) HeldCases(ctx context.Context, tenant, after string, limit int) ([]string, error) {
-	return s.ids(ctx, `SELECT c.case_id FROM cargo_cus.screening_case c WHERE c.tenant_id=$1 AND c.case_id > $2 AND (SELECT r.outcome
-        FROM cargo_cus.screening_run r WHERE r.tenant_id = c.tenant_id AND r.case_id = c.case_id ORDER BY r.run_no DESC LIMIT 1) = 'HELD'
-        ORDER BY c.case_id LIMIT $3`, tenant, after, limit)
+// HeldCases reads the cases whose latest run is HELD, or a hit of which was confirmed, with what tells whether they are held
+// and since when (the domain says: a release may carry over from an earlier run). All of them in one query: the longest
+// held is known only when all are (the review of V2.196, M2).
+func (s ScreeningStore) HeldCases(ctx context.Context, tenant string) ([]*cus.ScreeningCase, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT c.case_id,
+          (SELECT json_agg(json_build_object('no', r.run_no, 'at', r.screened_at, 'outcome', r.outcome, 'matches',
+             (SELECT coalesce(json_agg(json_build_object('entity', m.entity, 'level', m.level, 'holds', m.holds)), '[]'::json) FROM cargo_cus.screening_match m
+              WHERE m.tenant_id = r.tenant_id AND m.case_id = r.case_id AND m.run_no = r.run_no)) ORDER BY r.run_no)
+           FROM cargo_cus.screening_run r WHERE r.tenant_id = c.tenant_id AND r.case_id = c.case_id),
+          (SELECT coalesce(json_agg(json_build_object('no', d.decision_no, 'run', d.run_no, 'kind', d.kind, 'by', d.decided_by) ORDER BY d.decision_no), '[]'::json)
+           FROM cargo_cus.screening_decision d WHERE d.tenant_id = c.tenant_id AND d.case_id = c.case_id)
+        FROM cargo_cus.screening_case c WHERE c.tenant_id=$1 AND ((SELECT r.outcome FROM cargo_cus.screening_run r
+             WHERE r.tenant_id = c.tenant_id AND r.case_id = c.case_id ORDER BY r.run_no DESC LIMIT 1) = 'HELD'
+          OR EXISTS (SELECT 1 FROM cargo_cus.screening_decision d WHERE d.tenant_id = c.tenant_id AND d.case_id = c.case_id AND d.kind = 'CONFIRM'))`, tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*cus.ScreeningCase
+	for rows.Next() {
+		st := cus.ScreeningCaseState{TenantID: tenant}
+		var runs, decisions []byte
+		if err := rows.Scan(&st.CaseID, &runs, &decisions); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(runs, &st.Runs); err != nil {
+			return nil, err
+		}
+		var ds []struct {
+			No   int    `json:"no"`
+			Run  int    `json:"run"`
+			Kind string `json:"kind"`
+			By   string `json:"by"`
+		}
+		if err := json.Unmarshal(decisions, &ds); err != nil {
+			return nil, err
+		}
+		for _, d := range ds {
+			st.Decisions = append(st.Decisions, cus.ScreeningDecision{No: d.No, RunNo: d.Run, Kind: d.Kind, By: d.By})
+		}
+		out = append(out, cus.RestoreScreeningCase(st))
+	}
+	return out, rows.Err()
+}
+
+// Entries reads the entries of a version numbered after one, those a name, an alias or an identifier of which holds text.
+func (s ScreeningStore) Entries(ctx context.Context, tenant, list string, version, after int, text string, limit int) ([]cus.ListEntry, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var known bool
+	if err = q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cargo_cus.screening_list_version WHERE tenant_id=$1 AND list_id=$2 AND version=$3)`, tenant, list, version).
+		Scan(&known); err != nil {
+		return nil, err
+	}
+	if !known {
+		return nil, fmt.Errorf("%w: version %d of screening list %s", app.ErrUnknownScreening, version, list)
+	}
+	return entriesOf(q.Query(ctx, `SELECT entry_no, name, aliases, identifiers, country, raw FROM cargo_cus.screening_list_entry e
+        WHERE tenant_id=$1 AND list_id=$2 AND version=$3 AND entry_no > $4 AND ($5 = '' OR EXISTS (SELECT 1 FROM unnest(ARRAY[e.name] || e.aliases || e.identifiers) x
+          WHERE strpos(lower(x), lower($5)) > 0)) ORDER BY entry_no LIMIT $6`, tenant, list, version, after, text, limit))
 }
 
 // StaleCases lists, from after (a case id), the cases whose latest run read other versions than the lists' active

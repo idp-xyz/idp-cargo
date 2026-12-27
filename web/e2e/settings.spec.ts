@@ -372,7 +372,8 @@ test('the carrier’s connection: its key once, stopped, started, replaced; its 
 });
 
 test('without the rights the pages say so', async ({ browser }) => {
-  const walt = await as(browser, 'walt', 'privacy');
+  // the compliance staff have none of these; the privacy staff read SEA, and were refused only while their rights were read
+  const walt = await as(browser, 'walt', 'compliance');
   for (const page of ['/sea-settings', '/phy-settings', '/evt-settings', '/onboardings', '/onboardings/OB-X', '/inbound-messages']) {
     await walt.goto(page);
     await expect(walt.getByText('你没有执行这个操作的权限').first()).toBeVisible();

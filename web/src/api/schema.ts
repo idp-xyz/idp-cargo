@@ -1292,7 +1292,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Attach a shipment split from a house of a CLOSED consolidation that plans ULDs, for the packs its refresh gave up (V2.127) */
+        /** Attach a shipment split from a house of a CLOSED consolidation that plans ULDs, for the packs its refresh gave up (V2.127): phy:AttachHouse */
         post: operations["phy.AttachSplitHouse"];
         delete?: never;
         options?: never;
@@ -2981,7 +2981,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A debtor's billing profile */
+        /** A debtor's billing profile; its bank account whole for who keeps the profiles or asks for fapiao, else its last four characters */
         get: operations["fin.GetBillingProfile"];
         put?: never;
         /** Set a debtor's billing profile */
@@ -3392,7 +3392,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A fapiao record */
+        /** A fapiao record; the buyer's bank account as its billing profile shows it */
         get: operations["fin.GetFapiaoRecord"];
         put?: never;
         post?: never;
@@ -4022,7 +4022,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The debtor's fapiao */
+        /** The debtor's fapiao; the buyer's bank account as its billing profile shows it */
         get: operations["fin.ListFapiaoRecords"];
         put?: never;
         post?: never;
@@ -7835,7 +7835,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The cases held, pending review or confirmed: the compliance staff's list */
+        /** The cases held, pending review or confirmed, the longest held first, the confirmed last: the compliance staff's list */
         get: operations["cus.ListScreeningHolds"];
         put?: never;
         post?: never;
@@ -7974,8 +7974,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import a version of a list, with its source, digest and entries */
+        /** Import a version of a list, with its source, digest and entries: up to 16 MiB (V2.196) */
         post: operations["cus.ImportScreeningList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/screening-lists/{list_id}/versions/{version}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The entries of a version, a page at a time, to check against its source (V2.196) */
+        get: operations["cus.ListScreeningEntries"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8094,7 +8111,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel it */
+        /** Cancel it: sea:ConfigureSettings or sea:ApproveSettings by name */
         post: operations["sea.CancelSeaSettingsChange"];
         delete?: never;
         options?: never;
@@ -10266,6 +10283,8 @@ export interface components {
         "cus.ScreeningCase": {
             case_id?: string;
             decisions?: components["schemas"]["cus.ScreeningDecisionView"][];
+            /** Format: date-time */
+            held_since?: string;
             holds?: boolean;
             order_id?: string;
             /** Format: int64 */
@@ -10311,9 +10330,22 @@ export interface components {
             title?: string;
             versions?: components["schemas"]["cus.ScreeningListVersionView"][];
         };
+        "cus.ScreeningListEntries": {
+            items?: components["schemas"]["cus.ScreeningListEntryView"][];
+            next?: string;
+        };
         "cus.ScreeningListEntry": {
             aliases?: string[];
             country?: string;
+            identifiers?: string[];
+            name?: string;
+            raw?: string;
+        };
+        "cus.ScreeningListEntryView": {
+            aliases?: string[];
+            country?: string;
+            /** Format: int64 */
+            entry_no?: number;
             identifiers?: string[];
             name?: string;
             raw?: string;
@@ -35128,6 +35160,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["cus.ScreeningResult"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "cus.ListScreeningEntries": {
+        parameters: {
+            query?: {
+                text?: string;
+                after?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                list_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["cus.ScreeningListEntries"];
                 };
             };
             /** @description a problem */

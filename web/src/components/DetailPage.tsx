@@ -11,7 +11,7 @@ export interface DetailTab {
   content: () => ReactNode;
 }
 
-export function DetailPage(props: { back: { to: string; label: string }; title: ReactNode; subtitle?: ReactNode; status?: ReactNode; actions?: ReactNode; tabs: DetailTab[]; initialTab?: string;
+export function DetailPage(props: { /** none: a page of the menu itself, with tabs (V2.196) */ back?: { to: string; label: string }; title: ReactNode; subtitle?: ReactNode; status?: ReactNode; actions?: ReactNode; tabs: DetailTab[]; initialTab?: string;
   /** The tab held by the page (its address), and how a click changes it: a link to a tab then opens it (V2.182's recheck, N4). */
   tab?: string; onTab?: (id: string) => void }) {
   const [own, setOwn] = useState(props.initialTab && props.tabs.some((t) => t.id === props.initialTab) ? props.initialTab : props.tabs[0]?.id);
@@ -21,9 +21,11 @@ export function DetailPage(props: { back: { to: string; label: string }; title: 
   return (
     <div className="flex flex-col h-full min-h-0 bg-idpxyz-editor">
       <header className="px-4 pt-3 pb-2 border-b border-idpxyz-border flex flex-col gap-1">
-        <nav aria-label={zhCN.detail.back} className="text-[13px]">
-          <Link to={props.back.to} className="text-idpxyz-accent underline">{props.back.label}</Link>
-        </nav>
+        {props.back && (
+          <nav aria-label={zhCN.detail.back} className="text-[13px]">
+            <Link to={props.back.to} className="text-idpxyz-accent underline">{props.back.label}</Link>
+          </nav>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-[18px] font-medium text-idpxyz-textBright">{props.title}</h1>
           {props.status}
