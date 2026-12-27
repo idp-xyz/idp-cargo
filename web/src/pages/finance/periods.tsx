@@ -178,7 +178,7 @@ function BeforeClosing({ entity, period, periods }: { entity: string; period: st
       {rows.map((r) => (
         <li key={r.text} className="flex flex-wrap items-center gap-2">
           <Tag tone={r.stops ? 'danger' : 'warning'}>{r.stops ? m.periods.blocks : m.periods.minds}</Tag>
-          <Link to={r.to} search={r.search as Record<string, unknown>} className="text-idpxyz-accent underline">{r.text}</Link>
+          <Link to={r.to} search={r.search as Record<string, unknown>} replace={r.to === '/periods'} className="text-idpxyz-accent underline">{r.text}</Link>
         </li>
       ))}
     </ul>

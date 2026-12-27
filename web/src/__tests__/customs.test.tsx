@@ -27,7 +27,7 @@ import { evidenceBody, isSet, noEvidence, outcomeBody, outcomesFor, type Evidenc
 let params: Record<string, string> = { id: 'X' };
 let search: Record<string, unknown> = {};
 const went = vi.fn();
-type Leaving = { shouldBlockFn: (x: { current: { pathname: string }; next: { pathname: string } }) => boolean; enableBeforeUnload: () => boolean };
+type Leaving = { shouldBlockFn: (x: { current: { pathname: string }; next: { pathname: string }; action: string }) => boolean; enableBeforeUnload: () => boolean };
 let leaving: Leaving;
 let held: { status: string; proceed?: () => void; reset?: () => void };
 vi.mock('@tanstack/react-router', async (original) => ({
@@ -452,7 +452,7 @@ describe('the pages', () => {
     expect(sent[0]!.body).toMatchObject({ data: { net_kg: '5' } });
   });
 
-  it('leaving with what is typed asks first: a tab of the page and the sign-in do not', async () => {
+  it('leaving with what is typed asks first: a tab chosen on the page and the sign-in do not', async () => {
     draft();
     search = { tab: 'edit' };
     const proceed = vi.fn();
@@ -460,9 +460,11 @@ describe('the pages', () => {
     const page = show(<DeclarationPage />);
     const at = { pathname: '/export-declarations/X' };
     const net = await netKg();
-    expect([leaving.shouldBlockFn({ current: at, next: { pathname: '/orders' } }), leaving.enableBeforeUnload()]).toEqual([false, false]);
+    expect([leaving.shouldBlockFn({ current: at, next: { pathname: '/orders' }, action: 'PUSH' }), leaving.enableBeforeUnload()]).toEqual([false, false]);
     fireEvent.change(net, { target: { value: '6' } });
-    expect(['/orders', '/export-declarations/Y', '/export-declarations/X', '/login'].map((pathname) => leaving.shouldBlockFn({ current: at, next: { pathname } }))).toEqual([true, true, false, false]);
+    const asks = (action: string) => ['/orders', '/export-declarations/Y', '/export-declarations/X', '/login'].map((pathname) => leaving.shouldBlockFn({ current: at, next: { pathname }, action }));
+    expect(asks('REPLACE')).toEqual([true, true, false, false]);
+    expect([asks('PUSH'), asks('BACK')]).toEqual([[true, true, true, false], [true, true, true, false]]); // opened at another address it starts anew (V2.199)
     expect(leaving.enableBeforeUnload()).toBe(true);
     held = { status: 'blocked', proceed, reset };
     page.rerender(<QueryClientProvider client={client}><DeclarationPage /></QueryClientProvider>);

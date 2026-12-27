@@ -7,7 +7,7 @@ import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, crea
 import { configureApi } from '../api/http';
 import { zhCN } from '../i18n/zh-CN';
 import { Shell } from '../shell/Shell';
-import { stayed } from '../shell/tabs';
+import { leavesPage, stayed } from '../shell/tabs';
 
 // The work tabs around a page that holds the person back (验收标准_阶段11_界面.md 二十三之三, L2 and the recheck's N1): a tab closed
 // goes once its page is left; one whose page kept the person stays, whatever is opened after.
@@ -18,7 +18,7 @@ globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} 
 
 function Held() {
   const [typed, setTyped] = useState(true);
-  const leaving = useBlocker({ shouldBlockFn: () => typed, withResolver: true });
+  const leaving = useBlocker({ shouldBlockFn: (x) => typed && leavesPage(x), withResolver: true });
   return (
     <>
       <button type="button" onClick={() => setTyped(false)}>saved</button>
@@ -104,6 +104,36 @@ it('another part of the page shown takes its tab along; opened anew it has its o
   expect(note().value).toBe('again');
   await r.navigate({ href: '/shipments/S-1' });
   await waitFor(() => expect(note().value).toBe(''));
+});
+
+it('a page with something typed asks before it is opened at another address, not at its own tab (the recheck’s N1)', async () => {
+  const r = await open();
+  await r.navigate({ href: '/export-declarations/X?tab=edit', replace: true });
+  await waitFor(() => expect(r.state.location.search).toEqual({ tab: 'edit' }));
+  expect(screen.queryByText('stay')).toBeNull();
+  void r.navigate({ href: '/export-declarations/X' });
+  fireEvent.click(await screen.findByText('stay'));
+  await waitFor(() => expect(screen.queryByText('stay')).toBeNull());
+  expect(r.state.location.search).toEqual({ tab: 'edit' });
+});
+
+it('gone back to a place of the same address, the next filter keeps the page (the recheck’s N4)', async () => {
+  const r = await open();
+  fireEvent.click(screen.getByText('saved'));
+  await r.navigate({ href: '/shipments/S-1?tab=lots' });
+  await screen.findByLabelText('note');
+  await r.navigate({ href: '/shipments/S-1' });
+  await waitFor(() => expect(r.state.location.search).toEqual({}));
+  await r.navigate({ href: '/shipments/S-1?tab=lots', replace: true });
+  await waitFor(() => expect(r.state.location.search).toEqual({ tab: 'lots' }));
+  const index = r.state.location.state.__TSR_index;
+  act(() => r.history.back());
+  await waitFor(() => expect(r.state.location.state.__TSR_index).toBe(index - 1));
+  fireEvent.change(screen.getByLabelText('note'), { target: { value: 'typed' } });
+  await r.navigate({ href: '/shipments/S-1?tab=cost', replace: true });
+  await waitFor(() => expect(r.state.location.search).toEqual({ tab: 'cost' }));
+  await act(() => new Promise((done) => { setTimeout(done, 20); }));
+  expect(screen.getByLabelText<HTMLInputElement>('note').value).toBe('typed');
 });
 
 it('the people not read, then or later: the page is shown with the ids and stays as it is (V2.199’s review, M1)', async () => {

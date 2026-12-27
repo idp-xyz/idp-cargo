@@ -168,3 +168,9 @@ export function closeTab(tabs: readonly Tab[], id: string, active: string): { ta
 export function initialTabs(): Tab[] {
   return [{ id: HOME, name: zhCN.shell.myToDos, pinned: true, closable: false }];
 }
+
+/** Whether a navigation takes the page shown down, for a page that asks before what is typed in it is lost: another page,
+ * or the same one opened at another address, which starts anew; its own tab or filter chosen in place keeps it (V2.199's
+ * recheck, N1). The sign-in's own way out is not held back. */
+export const leavesPage = ({ current, next, action }: { current: { pathname: string }; next: { pathname: string }; action: string }): boolean =>
+  (action !== 'REPLACE' || next.pathname !== current.pathname) && next.pathname !== '/login';

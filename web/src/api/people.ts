@@ -11,6 +11,7 @@ import { zhCN } from '../i18n/zh-CN';
 export type Person = components['schemas']['bootstrap.Person'];
 
 let known: readonly Person[] = [];
+let read = false; // the list was read; an empty one is an answer too (the recheck's N3)
 let names: ReadonlyMap<string, string> = new Map();
 
 /** The names by id; behind the name of people who share it, the first part of the id, as long as it takes to tell them
@@ -28,11 +29,15 @@ export function namesOf(people: readonly Person[]): Map<string, string> {
   return labels;
 }
 
-/** Keeps the people's names, or drops them when the person signed in changes. */
-export function keepPeople(people: readonly Person[]): void {
-  known = people;
-  names = namesOf(people);
+/** Keeps the people's names, or drops them when the person signed in changes (null). */
+export function keepPeople(people: readonly Person[] | null): void {
+  read = people !== null;
+  known = people ?? [];
+  names = namesOf(known);
 }
+
+/** Whether the list of the people has been read. */
+export const peopleRead = (): boolean => read;
 
 /** Who did a thing: the person's name, the system's own parts by what they are, otherwise the id; nothing for nobody. */
 export function who(id?: string | null): string {
@@ -81,6 +86,6 @@ export function chosen(x: Typed): { id: string } | { problem: string; mayBeID: b
   const p = personOf(t);
   if (!t || 'id' in p) return { id: 'id' in p ? p.id : '' };
   if (p.shared > 1) return { problem: zhCN.people.shared(t, p.shared), mayBeID: false };
-  if (!/^[\x21-\x7e]+$/.test(t)) return { problem: known.length > 0 ? zhCN.people.nobody(t) : zhCN.people.unread, mayBeID: false };
-  return x.asID ? { id: t } : { problem: zhCN.people.sayID(t), mayBeID: true };
+  if (!/^[\x21-\x7e]+$/.test(t)) return { problem: read ? zhCN.people.nobody(t) : zhCN.people.unread, mayBeID: false };
+  return x.asID ? { id: t } : { problem: (read ? zhCN.people.sayID : zhCN.people.sayIDUnread)(t), mayBeID: true };
 }

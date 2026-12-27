@@ -30,7 +30,7 @@ export const queryClient = new QueryClient({
 /** Drops what the tab holds of the person who was signed in. */
 export function forgetPerson(): void {
   queryClient.clear();
-  keepPeople([]);
+  keepPeople(null);
   clearCalls();
   forgetUnresolved();
 }

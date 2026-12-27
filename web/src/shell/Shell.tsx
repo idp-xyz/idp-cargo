@@ -119,7 +119,11 @@ export function Shell() {
   const address = useRouterState({ select: (s) => { const leaf = s.matches.at(-1); return `${leaf?.pathname ?? ''}${JSON.stringify(leaf?.search ?? {})}`; } });
   const place = useRouterState({ select: (s) => s.location.state.__TSR_index });
   const [visit, setVisit] = useState({ address, place, no: 0 });
+  // another place whose address is the one shown (gone back to, say) is where the page is now; a navigation under way is not
+  // there yet (the recheck's N4)
+  const here = useRouterState({ select: (s) => `${s.location.pathname}${JSON.stringify(s.location.search)}` });
   if (visit.address !== address) setVisit({ address, place, no: visit.place === place ? visit.no : visit.no + 1 });
+  else if (visit.place !== place && here === address) setVisit({ ...visit, place });
   const shownTabs = tabs.some((t) => t.id === active) ? tabs : withTab(tabs, active);
   useEffect(() => onStayed(() => { leaving.current = null; }), []);
   useEffect(() => {

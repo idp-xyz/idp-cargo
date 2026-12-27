@@ -16,7 +16,7 @@ import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, Unset } from '../../components/Values';
 import { newId, useCurrencyOptions } from '../../components/Lists';
-import { stayed } from '../../shell/tabs';
+import { leavesPage, stayed } from '../../shell/tabs';
 import { withValue } from '../finance/shared';
 import { caseQuery, receiptsQuery, type Declaration } from './case';
 import { CaseLink, ConfirmDialog, DocumentLink, Notice, OutcomeDialog, Outcomes, Problems, ShipmentLink, enc, handOverNow, handOverTone, outcomesFor, refreshCustoms, reread, usePdf, type Common, type Tone } from './shared';
@@ -168,7 +168,7 @@ export function DeclarationPage() {
   const dirty = !!form && !!read && JSON.stringify(form.form) !== JSON.stringify(read);
   // leaving with what is typed asks first, within the UI and out of it; the sign-in's own way out is not held back
   const leaving = useBlocker({
-    shouldBlockFn: ({ current, next }) => dirty && next.pathname !== current.pathname && next.pathname !== '/login',
+    shouldBlockFn: (x) => dirty && leavesPage(x),
     enableBeforeUnload: () => dirty,
     withResolver: true,
   });
