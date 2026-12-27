@@ -209,6 +209,14 @@ describe('the carriers’ messages (13)', () => {
     expect(reasonText(`booking BK-3 holds capacity version 1, and the carrier's confirmation differs (leg 1: CNSGH-DEHAM, in force CNSHG-DEHAM, which may be the same port under another code: if it is, dismiss the message): the carrier confirms booking number X; record it by hand as the carrier's change (POST /v1/bookings/BK-3/carrier-change)`)).toContain('是的话关闭这条消息');
     expect(reasonText("the port CNSHA is not looked up, the location data does not answer (reference: no such location in the current edition: no current edition of the location reference data): replay the message once it does")).toContain('过一会儿重放');
     expect(reasonText("an event at CNTSN, which is no port in the location data, and the movement's port of loading is CNTXG: if it is the same port, record it by hand on the container; then dismiss the message")).toContain('在这个箱上手工登记');
+    // the second recheck's N8: a colon in the carrier's words; a confirmation without the booking while its cancellation waits
+    expect(reasonText(`the carrier declines the change asked for on booking BK-3 (HS code: missing; vessel full)${hand}`)).toBe('承运人不同意订舱 BK-3 要求的变更（HS code: missing; vessel full）：在这个订舱上登记“变更被拒”');
+    const waits = 'booking BK-3 waits for its cancellation, and the carrier confirms it';
+    const settle = '; BOOK records nothing of it until the cancellation is settled: settle it with the carrier, then dismiss the message';
+    expect(reasonText(`${waits}${settle}`)).toBe('订舱 BK-3 要求取消中，承运人又来了确认：和承运人谈妥取消以前，系统里登记不了确认或变更；谈妥以后关闭这条消息');
+    expect(reasonText(`${waits} (note: a (b); c)${settle}`)).toContain('承运人又来了确认（note: a (b); c）：');
+    expect(reasonText(`${waits} (note: a): the carrier confirms booking number L, equipment 2x22G1, legs CNSHA-DEHAM${settle}`)).toContain('承运人又来了确认（note: a）：');
+    expect(reasonText('the port CN SHA: reference: invalid location query: UNLOCODE code "CN SHA"')).toBe('港口代码 CN SHA 不对：问清是哪个港，手工登记，再关闭这条消息');
     expect(reasonText('a movement by BARGE, not by the ocean vessel: recorded only')).toBe('驳船运的一段，不是海船：只留底');
     // what a person is told to do is what the converter found, not only some sentence (V2.195's review, M1, L2)
     const confirms = 'the carrier confirms booking number LINU-3, equipment 2x22G1, legs CNSHA-DEHAM EVER GLORY 0123W ETD 2027-01-06T10:00:00Z';

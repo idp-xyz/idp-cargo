@@ -761,11 +761,11 @@ func (in *Inbound) applyBookingReply(ctx context.Context, tenant, carrier, actor
 		if r.Content && b.Capacity.Version > 0 {
 			differs, notRead = in.differsFrom(ctx, r, b)
 		}
+		if notRead != "" && differs == "" { // before the answers, which would take the content for the same (the second recheck's N10)
+			return InboundToDo, "", cut(notRead+": replay the message once it does", 990)
+		}
 		if outcome, reason := r.answers(b, differs); outcome != "" {
 			return outcome, "", reason
-		}
-		if notRead != "" && differs == "" {
-			return InboundToDo, "", cut(notRead+": replay the message once it does", 990)
 		}
 		if b.Capacity.Version > 0 {
 			// the booking holds capacity: the same confirmation again is recorded only; another is the carrier's change, for a

@@ -635,9 +635,9 @@ type statedPort struct {
 }
 
 // unread says that the location data does not answer, for want of a current edition or of its database, rather than that it
-// does not know the code: the message is replayed, not looked into.
+// does not know the code or that the code has not a code's form: the message is replayed, not looked into.
 func unread(err error) bool {
-	return !errors.Is(err, refapi.ErrUnknownLocation) || strings.Contains(err.Error(), "no current edition")
+	return !errors.Is(err, refapi.ErrUnknownLocation) && !errors.Is(err, refapi.ErrInvalidQuery) || strings.Contains(err.Error(), "no current edition")
 }
 
 // elsewhere says why an event that is not at the movement's port waits for a person; "" when it is of another place, and

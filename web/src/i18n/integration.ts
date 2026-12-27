@@ -119,7 +119,7 @@ const why = (words = '') => (words ? `（${words}）` : '');
 const settled = (text: string) => `是同一个港的，在${text.includes('on the container') ? '这个箱' : '海运作业'}上手工登记；登记以后，或不是同一个港的，关闭这条消息`;
 /** The carrier's own words, in parentheses after what it says: they end before what the converter adds, and may hold
  * parentheses and semicolons themselves, or be cut short (V2.200's recheck, N5). */
-const reply = (start: string) => new RegExp(`^${start}(?: \\((.*?)\\)?)?(?=$|: |; (?:record|the notification|what it confirms|BOOK has no step|the carrier may)).*$`, 's');
+const reply = (start: string) => new RegExp(`^${start}(?: \\((.*?)\\)?)?(?=$|: the carrier confirms|; (?:record|the notification|what it confirms|BOOK has no step|BOOK records nothing|the carrier may)).*$`, 's');
 /** What is said along with a carrier's answer to a change or a cancellation: that it may be an earlier one's, that the
  * content moved as well, that the carrier asks for more. */
 const along = (text: string) => [
@@ -153,9 +153,9 @@ export const inboundReasons: readonly Reason[] = [
   [/^an event at (.*), which is no port in the location data, and the movement's port of (\S+) is ([^:]*)/, (m) => `事件写的地点 ${m[1]} 在地点数据里不是港口，这个作业的${portOf(m[2])}是 ${m[3]}：${settled(m.input)}`],
   [/^an event at (.*), another port in the country of the movement's port of (\S+) ([^:]*)/, (m) => `事件写的港口 ${m[1]} 和这个作业的${portOf(m[2])} ${m[3]} 在同一个国家，代码不同：${settled(m.input)}`],
   [/^an event at (.*), not at the movement's port of (\S+) (.*): recorded only$/, (m) => `事件的地点是 ${m[1]}，不是这个作业的${portOf(m[2])} ${m[3]}：只留底`],
-  [/^the port (\S+) is not looked up, /, (m) => `港口 ${m[1]} 没有查成，地点数据读不到：过一会儿重放`],
-  [/^the port (\S+): .*no such location/, (m) => `地点数据里没有港口 ${m[1]}：问清是哪个港，手工登记，再关闭这条消息`],
-  [/^the port (\S+): /, (m) => `港口代码 ${m[1]} 不对：问清是哪个港，手工登记，再关闭这条消息`],
+  [/^the port (.+?) is not looked up, /, (m) => `港口 ${m[1]} 没有查成，地点数据读不到：过一会儿重放`],
+  [/^the port (.+?): .*no such location/, (m) => `地点数据里没有港口 ${m[1]}：问清是哪个港，手工登记，再关闭这条消息`],
+  [/^the port (.+?): /, (m) => `港口代码 ${m[1]} 不对：问清是哪个港，手工登记，再关闭这条消息`],
   [/^the event names the vessel by its IMO number (.*) alone, and no leg of movement (.*) has that number$/, (m) => `事件只写了船的 IMO 编号 ${m[1]}，海运作业 ${m[2]} 的航段里没有这条船：核对船名以后手工登记，再关闭这条消息`],
   [/^a movement by (.*), not by the ocean vessel: recorded only$/, (m) => `${carriedBy(m[1])}运的一段，不是海船：只留底`],
   // the message itself

@@ -13,6 +13,7 @@ import (
 
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
 	"go.idp.xyz/idp-cargo/internal/kernel"
+	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
 )
 
 type fakeBOOK struct {
@@ -446,7 +447,13 @@ func TestTheCarriersBookingRepliesAsTheStandardHasThem(t *testing.T) {
 	want("a place without its code", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `{"UNLocationCode":"CNSHA"}`, `{"facilityCode":"X"}`, 1)), InboundRecorded, "holds this confirmation already")
 	in.Ports = fakePorts{err: errors.New("connection refused")}
 	want("the location data down", send(note("", full("2026-12-30", "2027-01-30"))), InboundToDo, "the port CNSHA is not looked up, the location data does not answer (connection refused): replay the message once it does")
+	at(bookapi.StatusChangeRequested) // the second recheck's N10: an answer whose content could not be compared waits too
+	want("the location data down, the change confirmed", send(note(`,"amendedBookingStatus":"AMENDMENT_CONFIRMED"`, full("2026-12-30", "2027-01-30"))), InboundToDo, "the port CNSHA is not looked up")
+	want("the location data down, the change received", send(pending(note(`,"amendedBookingStatus":"AMENDMENT_RECEIVED"`, full("2026-12-30", "2027-01-30")))), InboundToDo, "the port CNSHA is not looked up")
+	at(bookapi.StatusConfirmed)
 	want("the location data down, and another day", send(note("", full("2026-12-31", "2027-01-30"))), InboundToDo, "ETD 2026-12-31, in force")
+	in.Ports = fakePorts{err: fmt.Errorf("%w: UNLOCODE code %q", refapi.ErrInvalidQuery, "CN SHA")} // the second recheck's N9: no replay helps
+	want("a code that is none", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `"CNSHA"`, `"CN SHA"`, 1)), InboundToDo, "(leg 1: the port CN SHA: reference: invalid location query")
 	in.Ports = fakePorts{}
 	want("a port nobody knows", send(strings.Replace(note("", full("2026-12-30", "2027-01-30")), `"DEHAM"`, `"DEZZZ"`, 1)), InboundToDo, "(leg 1: the port DEZZZ: ")
 
