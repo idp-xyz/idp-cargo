@@ -12,13 +12,13 @@ import { holdSays } from '../../i18n/settlement';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { ReasonField, SelectField, TextField, reasonProblem } from '../../components/Fields';
-import { DetailPage, Facts, Section } from '../../components/DetailPage';
+import { Already, DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, isSet, workerActor } from '../../components/Values';
 import { EntityFilter, FilterSelect, ListLayout, MinorMoney, majorText, useCurrencyDigits, useEntityFilter } from '../../components/Lists';
 import { refreshFinance } from './jobs';
 import { amountOf, creditAccountQuery, csvAmount, enc, latest, moneyColumn, policyQuery, reread, useDebtors, withValue, type FinMoney } from './shared';
-import { Already, type Common, type Digits } from './settling';
+import type { Common, Digits } from './settling';
 
 // 信用 (验收标准_阶段11_界面.md 二十四 3, 4): every debtor of a legal entity with its limit and what of it is used, the held
 // and the exceeded first; one debtor with its terms, its holds and who placed and released them. FIN adds the exposure

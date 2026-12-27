@@ -6201,6 +6201,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/onboarding-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The profiles an onboarding is proposed with, STANDARD, STRICT and LEAN, and the value of every item in each (V2.195): org:ReadOnboarding */
+        get: operations["org.ListOnboardingProfiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/onboardings": {
         parameters: {
             query?: never;
@@ -8006,7 +8023,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The settings in force for a scope */
+        /** The settings in force for a scope: sea:Read, or by name what decides them */
         get: operations["sea.GetSeaSettings"];
         put?: never;
         post?: never;
@@ -8023,7 +8040,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The catalogue of SEA's settings */
+        /** The catalogue of SEA's settings: sea:Read, or by name what decides them */
         get: operations["sea.GetSeaSettingsCatalogue"];
         put?: never;
         post?: never;
@@ -8040,7 +8057,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The settings changes */
+        /** The settings changes: sea:Read, or by name what decides them */
         get: operations["sea.ListSeaSettingsChanges"];
         put?: never;
         /** Propose a settings change: sea:ConfigureSettings by name */
@@ -8092,7 +8109,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What a proposed change would change */
+        /** What a proposed change would change: sea:Read, or by name what decides it */
         get: operations["sea.GetSeaSettingsChangeImpact"];
         put?: never;
         post?: never;
@@ -9281,6 +9298,9 @@ export interface components {
             onboarding?: components["schemas"]["org.Onboarding"];
             receipt?: components["schemas"]["org.OnboardingReceipt"];
         };
+        "bootstrap.OnboardingProfiles": {
+            items?: components["schemas"]["bootstrap.Profile"][];
+        };
         "bootstrap.PersonalDataCopy": {
             items?: components["schemas"]["bootstrap.PersonalDataCopyItem"][];
             request_id?: string;
@@ -9315,6 +9335,19 @@ export interface components {
             event_no?: number;
             kind?: string;
             note?: string;
+        };
+        "bootstrap.Profile": {
+            for?: string;
+            for_zh?: string;
+            id?: string;
+            items?: components["schemas"]["bootstrap.ProfileItem"][];
+            title_en?: string;
+            title_zh?: string;
+        };
+        "bootstrap.ProfileItem": {
+            key?: string;
+            module?: string;
+            value?: string;
         };
         "bootstrap.ReferenceList": {
             items?: string[];
@@ -30637,6 +30670,35 @@ export interface operations {
             };
         };
     };
+    "org.ListOnboardingProfiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["bootstrap.OnboardingProfiles"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     "org.ListOnboardings": {
         parameters: {
             query?: never;
@@ -30686,9 +30748,6 @@ export interface operations {
                     onboarding_id?: string;
                     overrides?: {
                         [key: string]: components["schemas"]["org.OnboardingEntry"][];
-                    };
-                    plan?: {
-                        [key: string]: components["schemas"]["org.ModulePlan"];
                     };
                     profile?: string;
                     risk_statement?: string;

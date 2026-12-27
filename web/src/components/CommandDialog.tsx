@@ -32,8 +32,9 @@ const changedMeanwhile = new Set(['VERSION_CONFLICT', 'COM_POLICY_CHANGED']);
  * review, M1). */
 const restsOnMore = new Set(['CUS_ANSWERED_BY_CUSTOMS', 'CUS_CHANGE_APPLICATION_REQUIRED', 'CUS_DECLARATION_INCOMPLETE', 'CUS_FILER_MISMATCH', 'CUS_FILING_BLOCKED', 'CUS_MANIFEST_PENDING', 'CUS_NO_DECLARATION', 'CUS_ORDERS_DISAGREE', 'CUS_OUTCOME', 'CUS_SOURCES_CHANGED', 'DOC_RELEASE_BLOCKED', 'FIN_ACCRUAL_CLOSED', 'FIN_ATTRIBUTION_MISSING', 'FIN_ATTRIBUTION_RECONFIRM', 'FIN_COST_VERSION', 'FIN_HOUSE_NOT_LEFT', 'FIN_MANUAL_SHARES', 'FIN_MATCH_EXCEEDS', 'FIN_NOT_ALLOCATABLE', 'FIN_NOT_PAYABLE', 'FIN_NOT_USED_HOUSES', 'FIN_OVER_ALLOCATED', 'FIN_POOL_OPENED', 'FIN_PREVIEW_STALE', 'FIN_REVIEW_STALE']);
 
-/** The 409s that ask for the same request again (a one-step operation's id is its key). */
-const resendCodes = new Set(['ONE_STEP_RUNNING', 'ONE_STEP_BUSY', 'ONE_STEP_OUTCOME_UNKNOWN']);
+/** The 409s that ask for the same request again (a one-step operation's id is its key; an onboarding's step that did not
+ * reach every module is completed by the very same command, V2.195). */
+const resendCodes = new Set(['ONE_STEP_RUNNING', 'ONE_STEP_BUSY', 'ONE_STEP_OUTCOME_UNKNOWN', 'ONBOARDING_INCOMPLETE']);
 
 type State =
   | { kind: 'editing' }
@@ -129,6 +130,7 @@ export function CommandDialog(props: CommandDialogProps) {
       if (problem.code === 'RESULT_UNKNOWN' || problem.code === 'COMMIT_UNCERTAIN' || resendCodes.has(problem.code)) {
         unresolved.set(key, prepared);
         setState({ kind: 'unknown', prepared, problem });
+        if (problem.code === 'ONBOARDING_INCOMPLETE') props.onRefused?.(problem); // recorded: what the page shows has changed
         return;
       }
       unresolved.delete(key);

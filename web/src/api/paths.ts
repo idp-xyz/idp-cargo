@@ -15,6 +15,19 @@ function goodSegment(seg: string): boolean {
   return seg === encodeURIComponent(decoded) || /^[A-Za-z0-9_.~:@-]+$/.test(seg);
 }
 
+/** A carrier's own message number (V2.195) may be any printable characters, a slash among them: it is one segment as
+ * encodeURIComponent or Go's url.PathEscape writes it, as long as none of its parts between slashes is empty or dots alone, so
+ * that whatever decodes the address on its way finds no other path in it. */
+function goodMessageId(seg: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(seg);
+  } catch {
+    return false;
+  }
+  return /^(?:[A-Za-z0-9_.~$&+=:@!'()*-]|%[0-9A-Fa-f]{2})+$/.test(seg) && /^[!-~]+$/.test(decoded) && decoded.split(/[/\\]/).every((part) => part !== '' && !/^\.+$/.test(part));
+}
+
 /** Reports whether path, concrete, fits template segment by segment. */
 export function matchesTemplate(path: string, template: string): boolean {
   const a = path.split('/');
@@ -22,7 +35,7 @@ export function matchesTemplate(path: string, template: string): boolean {
   if (a.length !== b.length) return false;
   return b.every((seg, i) => {
     const got = a[i]!;
-    if (i > 0 && !goodSegment(got)) return false;
+    if (i > 0 && !goodSegment(got) && !(seg === '{message_id}' && goodMessageId(got))) return false;
     return seg.startsWith('{') && seg.endsWith('}') ? !got.includes('{') : seg === got;
   });
 }

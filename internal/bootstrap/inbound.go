@@ -14,11 +14,13 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
@@ -753,7 +755,7 @@ func (in *Inbound) Dismiss(ctx context.Context, cmd DismissInboundMessage) (Inbo
 		return InboundReceipt{}, err
 	}
 	reason := strings.TrimSpace(cmd.Reason)
-	if reason == "" || len(reason) > 500 {
+	if reason == "" || utf8.RuneCountInString(reason) > 500 {
 		return InboundReceipt{}, fmt.Errorf("%w: a reason of 1 to 500 characters", evtapi.ErrRejected)
 	}
 	m, found, err := in.Store.message(ctx, cmd.TenantID, cmd.ConnectionID, cmd.MessageID)
@@ -854,7 +856,7 @@ func (in *Inbound) CreateConnection(ctx context.Context, cmd CreateInboundConnec
 	switch {
 	case cmd.CommandID == "" || len(cmd.CommandID) > 200:
 		return InboundConnectionKey{}, fmt.Errorf("%w: an Idempotency-Key", orgapi.ErrRejected)
-	case name == "" || len(name) > 100 || carrier == "" || len(carrier) > 128:
+	case name == "" || utf8.RuneCountInString(name) > 100 || carrier == "" || len(carrier) > 128:
 		return InboundConnectionKey{}, fmt.Errorf("%w: a name of 1 to 100 characters and the carrier's party id", orgapi.ErrRejected)
 	case cmd.Format != FormatDCSA && cmd.Format != FormatAirStatus && cmd.Format != FormatDCSABooking:
 		return InboundConnectionKey{}, fmt.Errorf("%w: the format is %s, %s or %s", orgapi.ErrRejected, FormatDCSA, FormatAirStatus, FormatDCSABooking)
@@ -1177,6 +1179,6 @@ func (w *Workbench) inboundToDos(r *reading, q ListToDos, add func(ToDo)) {
 		}
 		add(ToDo{Module: "PLATFORM", Kind: ToDoInbound, Role: RoleOps, Subject: m.ConnectionID + "/" + m.MessageID, Since: m.ReceivedAt,
 			Why:   "a carrier's message waits: " + why + "; replay it once the cause is put right, or dismiss it with a reason",
-			Where: "GET /v1/inbound-messages/" + m.ConnectionID + "/" + m.MessageID})
+			Where: "GET /v1/inbound-messages/" + m.ConnectionID + "/" + url.PathEscape(m.MessageID)})
 	}
 }

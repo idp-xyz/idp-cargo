@@ -504,6 +504,12 @@ func TestTheMasterDataEnumerationsAreTheDomainsValues(t *testing.T) {
 			regexpAll(`"(ALLOWED|REFUSED|BECOMES_[A-Z]+|WOULD_[A-Z_]+)"`, source("../contexts/fin/settings_impact.go"))...)))),
 		"fin.after_the_fact.reason":     named("ReviewReason[A-Z][A-Za-z]+", finAPI("queries.go")),
 		"fin.after_the_fact.conclusion": named("Conclusion(?:Accepted|NotAccepted)", fin("afterthefact.go")),
+		// V2.195 (二十六 4)
+		"org.onboarding.state":   named("OnboardingState[A-Z][A-Za-z]+", "../contexts/org/api/onboarding.go"),
+		"org.onboarding.module":  named("Module(?:NotStarted|Proposed|Approved)", "../contexts/org/api/onboarding.go"),
+		"inbound.format":         append(named("Format(?:DCSA|AirStatus)", "inbound_formats.go"), named("const FormatDCSABooking", "inbound_booking.go")...),
+		"inbound.message.status": named("Inbound(?:ToDo|Done|Dismissed)", "inbound.go"),
+		"inbound.event.outcome":  named("Inbound(?:Applied|Recorded|ToDo)", "inbound.go"),
 		// V2.192 (二十三 3)
 		"cus.filing_kind":             named("Kind(?:ExportDeclaration|HouseManifest)", "../contexts/cus/api/cus.go"),
 		"cus.level":                   named("LevelL[01]", "../contexts/cus/api/cus.go"),

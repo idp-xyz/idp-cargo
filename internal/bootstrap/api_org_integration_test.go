@@ -157,4 +157,13 @@ func TestORGThroughHTTPWithTheJobRolesOnPostgres(t *testing.T) {
 	c.expect("the finance staff reads the onboardings", c.do("GET", "/v1/onboardings", finance, ""), 403, "FORBIDDEN")
 	c.expect("the operator proposes an onboarding", post(ops, "onb-0", "/v1/onboardings", "", `{"onboarding_id":"ON-1","profile":"STANDARD"}`), 403, "FORBIDDEN")
 	c.expect("a profile that is none", post(token(tenant, "cora", "consultant"), "onb-1", "/v1/onboardings", "", `{"onboarding_id":"ON-1","profile":"LAX"}`), 422, "")
+	// V2.195: the overrides are by module, whose names are data and not fields; the plan is resolved here, never sent
+	cora := token(tenant, "cora", "consultant")
+	c.expect("a plan in the body", post(cora, "onb-2", "/v1/onboardings", "", `{"onboarding_id":"ON-1","profile":"STANDARD","plan":{"FIN":{}}}`), 400, "MALFORMED_REQUEST")
+	want("a proposal with an override", post(cora, "onb-3", "/v1/onboardings", "",
+		`{"onboarding_id":"ON-1","profile":"STRICT","finance_staff":3,"risk_statement":"none","overrides":{"FIN":[{"scope_kind":"TENANT","key":"fin.F9","value":"KEEP_RATIO"}]}}`), 201, "")
+	entries, _ := want("its override", c.do("GET", "/v1/onboardings/ON-1", cora, ""), 200, "").body["overrides"].(map[string]any)["FIN"].([]any)
+	if len(entries) != 1 || entries[0].(map[string]any)["value"] != "KEEP_RATIO" {
+		t.Fatalf("the overrides: %v", entries)
+	}
 }

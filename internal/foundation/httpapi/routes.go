@@ -322,8 +322,8 @@ func setString(e reflect.Value, index []int, s string) {
 	}
 }
 
-// decodeRequest reads a command's body: application/json, at most MaxBodyBytes, keys snake_case and unique, no
-// unknown keys and none the server sets. An empty body is an empty object.
+// decodeRequest reads a command's body: application/json, at most MaxBodyBytes, keys unique and, but for a map's,
+// snake_case, no unknown keys and none the server sets. An empty body is an empty object.
 func decodeRequest(w http.ResponseWriter, r *http.Request, v reflect.Value, server map[string]bool) bool {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
@@ -336,7 +336,7 @@ func decodeRequest(w http.ResponseWriter, r *http.Request, v reflect.Value, serv
 		return false
 	}
 	if err == nil {
-		err = checkKeys(raw)
+		err = checkKeys(raw, v.Type())
 	}
 	if err == nil {
 		err = decodeBody(raw, v, server)

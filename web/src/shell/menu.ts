@@ -77,7 +77,7 @@ export const menu: readonly MenuGroup[] = [
   group('tracking', [
     built('milestones', 'evt:Read', '/milestones'),
     built('carrier-reports', 'phy:Read', '/carrier-reports'),
-    later('inbound-messages', 'evt:Read', 'V2.195'),
+    built('inbound-messages', 'evt:Read', '/inbound-messages'),
   ]),
   group('finance', [
     built('jobs', 'fin:Read', '/jobs'),
@@ -98,10 +98,11 @@ export const menu: readonly MenuGroup[] = [
   ]),
   group('settings', [
     built('fin-settings', ['fin:Read', 'fin:ConfigureSettings', 'fin:ApproveSettings'], '/fin-settings'),
-    later('sea-settings', 'sea:Read', 'V2.195'),
-    later('phy-settings', 'phy:Read', 'V2.195'),
-    later('evt-settings', 'evt:Read', 'V2.195'),
-    later('onboardings', 'org:Read', 'V2.195'),
+    built('sea-settings', ['sea:Read', 'sea:ConfigureSettings', 'sea:ApproveSettings', 'sea:ReviewSettingsExceptions'], '/sea-settings'),
+    built('phy-settings', 'phy:Read', '/phy-settings'),
+    built('evt-settings', 'evt:Read', '/evt-settings'),
+    built('onboardings', 'org:ReadOnboarding', '/onboardings'),
+    built('inbound-connections', 'org:Read', '/inbound-connections'),
   ]),
 ];
 

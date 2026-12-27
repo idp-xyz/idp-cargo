@@ -86,11 +86,17 @@ func (p platformRoutes) RegisterHTTP(r *httpapi.Routes) {
 	propose := op("/v1/onboardings", "ProposeOnboarding", orgapi.ActionProposeOnboarding,
 		"The implementation consultant proposes a customer's onboarding: org:ProposeOnboarding, fin:ConfigureSettings and sea:ConfigureSettings by name")
 	propose.Status = http.StatusCreated
+	propose.Deny = []string{"plan"} // resolved here from the profile and the overrides
 	httpapi.Command(r, orgKinds, propose, platform(p.o.ProposeOnboarding))
 	httpapi.Command(r, orgKinds, op("/v1/onboardings/{onboarding_id}/confirm", "ConfirmOnboarding", orgapi.ActionConfirmOnboarding,
 		"The customer's owner confirms the plan by its SHA-256: org:ConfirmOnboarding, fin:ApproveSettings and sea:ApproveSettings by name"), platform(p.o.ConfirmOnboarding))
 	httpapi.Command(r, orgKinds, op("/v1/onboardings/{onboarding_id}/withdraw", "WithdrawOnboarding", orgapi.ActionProposeOnboarding,
 		"The consultant who proposed it, or the owner, withdraws an onboarding that waits"), platform(p.o.WithdrawOnboarding))
+	httpapi.Query(r, orgKinds, httpapi.Op{Method: "GET", Path: "/v1/onboarding-profiles", Context: "org", Calls: "ListOnboardingProfiles", Action: orgapi.ActionReadOnboarding,
+		Summary: "The profiles an onboarding is proposed with, STANDARD, STRICT and LEAN, and the value of every item in each (V2.195): org:ReadOnboarding"},
+		func(context.Context, ListOnboardingProfiles) (OnboardingProfiles, error) {
+			return OnboardingProfiles{Items: SettingsProfiles()}, nil
+		})
 }
 
 // oneStepRoutes are the platform's one-step operations (V2.114). The request's Idempotency-Key is the operation's id:
@@ -192,7 +198,7 @@ var orgKinds = httpapi.Errors{Unauthenticated: orgapi.ErrUnauthenticated, Unauth
 
 // APIVersion is the version the OpenAPI document states: the archive version that last changed the routes or what they
 // answer.
-const APIVersion = "2.194" // V2.163 added routes without raising it; V2.170 raises it with its own; V2.178 the UI's routes; V2.180 the party with its roles; V2.181 the order, quote and shipment lists; V2.182 the booking list; V2.183 the air, ocean and container lists; V2.184 the cargo lot list; V2.185 the load execution list; V2.186 the document and issuance authority lists; V2.187 the carrier evidence and carrier fact lists; V2.188 the exception case list; V2.189 the one-step operation list and the resume; V2.190 the job, debtor invoice and fapiao lists; V2.191 the creditor invoice, cost pool and cost review lists; V2.192 the customs case, house manifest and cargo release lists; V2.193 the debtor receipt and creditor payment lists
+const APIVersion = "2.195" // V2.163 added routes without raising it; V2.170 raises it with its own; V2.178 the UI's routes; V2.180 the party with its roles; V2.181 the order, quote and shipment lists; V2.182 the booking list; V2.183 the air, ocean and container lists; V2.184 the cargo lot list; V2.185 the load execution list; V2.186 the document and issuance authority lists; V2.187 the carrier evidence and carrier fact lists; V2.188 the exception case list; V2.189 the one-step operation list and the resume; V2.190 the job, debtor invoice and fapiao lists; V2.191 the creditor invoice, cost pool and cost review lists; V2.192 the customs case, house manifest and cargo release lists; V2.193 the debtor receipt and creditor payment lists
 
 // OpenAPIDocument answers the API's OpenAPI document.
 func OpenAPIDocument() ([]byte, error) {

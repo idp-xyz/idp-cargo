@@ -91,10 +91,20 @@ const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.are
   ['/v1/order-contact-erasures', 'privacy', 'V2.196'],
   ['/v1/inbound', 'inbound', 'V2.195'],
   ['/v1/onboardings', 'onboarding', 'V2.195'],
+  ['/v1/onboarding-profiles', 'onboarding', 'V2.195'],
   ['/v1/evt-settings', 'settings', 'V2.195'],
   ['/v1/phy-settings', 'settings', 'V2.195'],
   ['/v1/sea-settings', 'settings', 'V2.195'],
 ];
+
+/** A segment of a path as a value of the query: Go's url.PathEscape leaves & and + as they are. */
+function inQuery(segment: string): string {
+  try {
+    return encodeURIComponent(decodeURIComponent(segment));
+  } catch {
+    return encodeURIComponent(segment);
+  }
+}
 
 /** The screens built so far, by the start of the API path they show: a to-do's where opens them (V2.180 to V2.182). */
 const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArray) => string]> = [
@@ -186,6 +196,14 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   [/^\/v1\/fin\/legal-entities\/([^/]+)\/policy$/, (m) => `/fin-settings?entity=${m[1]}`],
   [/^\/v1\/fin\/(settings|settings-catalogue|settings-changes)(\/|$)/, () => '/fin-settings?tab=rules'],
   [/^\/v1\/fin\/(settings-self-approvals|settings-exceptions)$/, () => '/fin-settings?tab=exceptions'],
+  // V2.195: a message by its connection and the carrier's number, which the address carries in the query
+  [/^\/v1\/inbound-messages\/([^/]+)\/([^/]+)$/, (m) => `/inbound-messages?connection=${m[1]}&message=${inQuery(m[2]!)}`],
+  [/^\/v1\/inbound-messages$/, () => '/inbound-messages'],
+  [/^\/v1\/inbound-connections(\/|$)/, () => '/inbound-connections'],
+  [/^\/v1\/onboardings\/([^/]+)/, (m) => `/onboardings/${m[1]}`],
+  [/^\/v1\/(onboardings|onboarding-profiles)$/, () => '/onboardings'],
+  [/^\/v1\/sea-settings-(?:self-approvals|exceptions)$/, () => '/sea-settings?tab=exceptions'],
+  [/^\/v1\/(sea|phy|evt)-settings(?:-|\/|$)/, (m) => `/${m[1]}-settings`],
   // V2.192
   [/^\/v1\/customs-cases\/([^/]+)\/receipts/, (m) => `/customs-cases/${m[1]}?tab=receipts`],
   [/^\/v1\/customs-cases\/([^/]+)/, (m) => `/customs-cases/${m[1]}`],

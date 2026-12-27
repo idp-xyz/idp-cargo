@@ -149,6 +149,22 @@ const postings = createRoute({ getParentRoute: () => shell, path: '/posting-inst
 const posting = createRoute({ getParentRoute: () => shell, path: '/posting-instructions/$id', component: lazyRouteComponent(fin.postings, 'PostingPage') });
 const finSettings = createRoute({ getParentRoute: () => shell, path: '/fin-settings', component: lazyRouteComponent(fin.settings, 'FinSettingsPage') });
 
+// V2.195: the settings of the other contexts, the customer onboarding, the carriers' interface
+const st = {
+  sea: () => import('./pages/settings/sea'),
+  company: () => import('./pages/settings/company'),
+  onboardings: () => import('./pages/settings/onboardings'),
+  connections: () => import('./pages/integration/connections'),
+  messages: () => import('./pages/integration/messages'),
+};
+const seaSettings = createRoute({ getParentRoute: () => shell, path: '/sea-settings', component: lazyRouteComponent(st.sea, 'SeaSettingsPage') });
+const phySettings = createRoute({ getParentRoute: () => shell, path: '/phy-settings', component: lazyRouteComponent(st.company, 'PhySettingsPage') });
+const evtSettings = createRoute({ getParentRoute: () => shell, path: '/evt-settings', component: lazyRouteComponent(st.company, 'EvtSettingsPage') });
+const onboardings = createRoute({ getParentRoute: () => shell, path: '/onboardings', component: lazyRouteComponent(st.onboardings, 'OnboardingsPage') });
+const onboarding = createRoute({ getParentRoute: () => shell, path: '/onboardings/$id', component: lazyRouteComponent(st.onboardings, 'OnboardingPage') });
+const inboundConnections = createRoute({ getParentRoute: () => shell, path: '/inbound-connections', component: lazyRouteComponent(st.connections, 'ConnectionsPage') });
+const inboundMessages = createRoute({ getParentRoute: () => shell, path: '/inbound-messages', component: lazyRouteComponent(st.messages, 'MessagesPage') });
+
 // V2.192: customs, house manifests and cargo release
 const cu = {
   cases: () => import('./pages/customs/cases'),
@@ -187,7 +203,8 @@ export const router = createRouter({
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
     receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports, exceptions, exceptionCase, operations, operation,
     jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit, credit, creditAccount, receipts, receipt, payments, payment, periods, postings, posting, finSettings,
-    customsCases, customsCase, declaration, capabilities, houseManifests, houseManifest, cargoReleases, cargoRelease])]),
+    customsCases, customsCase, declaration, capabilities, houseManifests, houseManifest, cargoReleases, cargoRelease,
+    seaSettings, phySettings, evtSettings, onboardings, onboarding, inboundConnections, inboundMessages])]),
   defaultNotFoundComponent: NotFoundPage,
   // another record is another page: what was typed, chosen or opened for one is never shown, or sent, for the next
   // (V2.192's review, H1). A tab or a filter, in the query, keeps the page.

@@ -75,3 +75,13 @@ export function Section({ title, actions, children }: { title: string; actions?:
     </section>
   );
 }
+
+/** What a page says once something is done. */
+export function Notice({ children }: { children?: ReactNode }) {
+  return children ? <p role="status" className="mb-4 rounded border border-idpxyz-border px-3 py-2">{children}</p> : null;
+}
+
+/** What a dialog says of a record somebody else decided meanwhile. */
+export function Already({ text }: { text?: string }) {
+  return text ? <p role="status" className="text-amber-900">{text}</p> : null;
+}

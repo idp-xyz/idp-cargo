@@ -397,6 +397,13 @@ var commercial = []Enumeration{
 		{"KEPT", "金额照旧", "Kept"}, {"RESCALED", "按比例重算", "Rescaled"}, {"STATE_AGAIN", "要重新写明", "To be stated again"}}},
 	{Field: "fin.after_the_fact.reason", Values: []EnumValue{{"NO_SECOND_PERSON", "预览和提交是同一个人", "No second person"}, {"NO_VOUCHER", "没附凭证", "No voucher"}, {"MADE_BY_DEFAULT", "按默认归属，没人写明", "Made by default"}}},
 	{Field: "fin.after_the_fact.conclusion", Values: []EnumValue{{"ACCEPTED", "认可", "Accepted"}, {"NOT_ACCEPTED", "不认可", "Not accepted"}}},
+	// The onboarding and the carriers' inbound messages (V2.195, 二十六 4)
+	{Field: "org.onboarding.state", Values: []EnumValue{{"PROPOSED", "等管理员确认", "Proposed"}, {"CONFIRMED", "已确认，还没全部生效", "Confirmed"}, {"COMPLETE", "已完成", "Complete"}, {"WITHDRAWN", "已撤回", "Withdrawn"}}},
+	{Field: "org.onboarding.module", Values: []EnumValue{{"NOT_STARTED", "还没提出", "Not started"}, {"PROPOSED", "已提出，等确认", "Proposed"}, {"APPROVED", "已批准", "Approved"}}},
+	{Field: "inbound.format", Values: []EnumValue{{"DCSA_TNT", "海运箱货跟踪（DCSA T&T 2.2）", "DCSA Track and Trace 2.2"}, {"AIR_STATUS", "空运状态", "Air status"},
+		{"DCSA_BOOKING", "海运订舱通知（DCSA Booking 2.0）", "DCSA Booking 2.0 notifications"}}},
+	{Field: "inbound.message.status", Values: []EnumValue{{"TO_DO", "等人处理", "To do"}, {"DONE", "已处理", "Done"}, {"DISMISSED", "已关闭", "Dismissed"}}},
+	{Field: "inbound.event.outcome", Values: []EnumValue{{"APPLIED", "已记入", "Applied"}, {"RECORDED", "只留底，不改业务", "Recorded only"}, {"TO_DO", "等人处理", "To do"}}},
 	// CUS and DOC's cargo release cases (V2.192, 验收标准_阶段11_界面.md 二十三 3)
 	{Field: "cus.filing_kind", Values: []EnumValue{{"EXPORT_DECLARATION", "出口报关", "Export declaration"}, {"HOUSE_MANIFEST", "分舱单", "House manifest"}}},
 	{Field: "cus.level", Values: []EnumValue{{"L0", "客户自己报，我们只记回执", "The customer files"}, {"L1", "我们备数据，交给有资质的一方报", "We prepare, a licensed party files"}}},

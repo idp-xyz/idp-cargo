@@ -56,6 +56,7 @@ type addAddress struct {
 	Price            *money
 	Note             string
 	Platform         string
+	Rates            map[string][]money
 	OccurredAt       time.Time
 }
 
@@ -116,6 +117,11 @@ func TestACommandIsTheContextsOwnStructWithTheServersFieldsSet(t *testing.T) {
 		!got.OccurredAt.Equal(time.Date(2026, 11, 26, 2, 0, 0, 0, time.UTC)) || got.OccurredAt.Location() != time.UTC {
 		t.Fatalf("bound: %+v", got)
 	}
+	// a map's keys are data, not fields: an onboarding names its overrides' modules "FIN" and "SEA" (V2.195)
+	w = serve(t, r, "POST", "/v1/parties/P-1/addresses", `{"rates":{"FIN":[{"currency":"CNY","minor":5}],"a b":[]},"occurred_at":"2026-11-26T10:00:00Z"}`, h)
+	if w.Code != 200 || len(got.Rates) != 2 || len(got.Rates["FIN"]) != 1 || got.Rates["FIN"][0] != (money{"CNY", 5}) {
+		t.Fatalf("a map: %d %s %+v", w.Code, w.Body, got.Rates)
+	}
 	for name, tc := range map[string]struct {
 		body    string
 		headers map[string]string
@@ -129,6 +135,9 @@ func TestACommandIsTheContextsOwnStructWithTheServersFieldsSet(t *testing.T) {
 		"an unknown field":      {`{"nope":1,"occurred_at":"2026-11-26T10:00:00Z"}`, h, 400, `unknown field "nope"`},
 		"a nested unknown":      {`{"price":{"currency":"CNY","minor":1,"x":1},"occurred_at":"2026-11-26T10:00:00Z"}`, h, 400, `unknown field "price.x"`},
 		"Go's name":             {`{"Note":"x","occurred_at":"2026-11-26T10:00:00Z"}`, h, 400, "snake_case"},
+		"Go's name in a map":    {`{"rates":{"FIN":[{"Minor":1}]},"occurred_at":"2026-11-26T10:00:00Z"}`, h, 400, "snake_case"},
+		"a map's key twice":     {`{"rates":{"FIN":[],"FIN":[]},"occurred_at":"2026-11-26T10:00:00Z"}`, h, 400, "twice"},
+		"a map's unknown field": {`{"rates":{"FIN":[{"x":1}]},"occurred_at":"2026-11-26T10:00:00Z"}`, h, 400, `unknown field "rates.FIN[0].x"`},
 		"a key twice":           {`{"note":"x","note":"y","occurred_at":"2026-11-26T10:00:00Z"}`, h, 400, "twice"},
 		"a control character":   {`{"note":"a\u0000","occurred_at":"2026-11-26T10:00:00Z"}`, h, 400, "control character"},
 		"the wrong type":        {`{"note":1,"occurred_at":"2026-11-26T10:00:00Z"}`, h, 400, `"note" has the wrong type`},

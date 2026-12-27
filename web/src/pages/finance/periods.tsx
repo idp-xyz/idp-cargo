@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
@@ -10,7 +10,7 @@ import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { SelectField, TextField } from '../../components/Fields';
-import { Section } from '../../components/DetailPage';
+import { Already, Notice, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, isSet } from '../../components/Values';
 import { today } from '../../components/Lists';
@@ -19,7 +19,6 @@ import { JobCommands, useChargeCodes } from './job-commands';
 import { jobQuery, refreshFinance } from './jobs';
 import { NoRight } from './payables';
 import { JobLink, ShipmentLink, enc, policyQuery, reread } from './shared';
-import { Already } from './settling';
 
 // 期间与记账 (验收标准_阶段11_界面.md 二十五 2 to 5): a legal entity's months, opened one after the other and closed in order,
 // with what stands before the next close; its jobs that may be closed; the ERP's keys its instructions are written with,
@@ -99,10 +98,6 @@ export function PeriodsPage() {
 /** Said instead of what needs a finance policy, which is the first step for a legal entity. */
 function NoPolicy({ entity }: { entity: string }) {
   return <p role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2">{m.noPolicy} <Link to="/fin-settings" search={{ entity } as Record<string, unknown>} className="underline">{m.toPolicy}</Link></p>;
-}
-
-export function Notice({ children }: { children?: ReactNode }) {
-  return children ? <p role="status" className="mb-4 rounded border border-idpxyz-border px-3 py-2">{children}</p> : null;
 }
 
 const whoWhen = (by?: string, at?: string | null) => (isSet(at) ? <span>{by} · <DateTime at={at} /></span> : null);
