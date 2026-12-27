@@ -1,5 +1,6 @@
 # The gateway's logs, a file a day for 200 days (docs/ops/pilot-runbook.md 8 and 12). Put it in /etc/logrotate.d/cargo-gateway
 # and check it with "logrotate -d /etc/logrotate.d/cargo-gateway": each directive stands on a line of its own.
+# An nginx in a container is told so inside it: docker exec <container> nginx -s reopen.
 /var/log/cargo-gateway/*.log {
   daily
   rotate 200
