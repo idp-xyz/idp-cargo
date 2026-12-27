@@ -1491,7 +1491,7 @@ export const zhCN = {
     shared: (typed: string, n: number) => `有 ${n} 个人叫“${typed}”：从名单里选，名字后面带编号`, nobody: (typed: string) => `名单里没有“${typed}”：从名单里选，或填这个人的用户编号`,
     unread: '姓名名单没有读到：请填用户编号，或刷新页面再选', sayID: (typed: string) => `名单里没有“${typed}”：如果这就是用户编号，请在下面勾上`, asID: (typed: string, read: boolean) => `“${typed}”是用户编号${read ? '，这个人还没登录过' : ''}`,
     sayIDUnread: (typed: string) => `姓名名单没有读到，不知道有没有“${typed}”：如果这就是用户编号，请在下面勾上`,
-    sharedFilter: (n: number) => `有 ${n} 个同名的人，从名单里选`, nobodyFilter: '名单里没有，按编号查找', unreadFilter: '姓名名单没有读到，按编号查找', againFilter: '姓名名单刚读到，请再选一次',
+    sharedFilter: (n: number) => `有 ${n} 个同名的人，从名单里选`, nobodyFilter: '名单里没有，按编号查找', unreadFilter: '姓名名单没有读到，按编号查找',
   },
   location: { hint: '输入代码或名称的开头，如 CNSHA、PVG、上海', chosen: (code: string, name: string, country: string) => `${code} ${name}（${country}）` },
   twoPerson: { waiting: '等另一人复核', yours: '这是你提出的，要由另一人复核' },

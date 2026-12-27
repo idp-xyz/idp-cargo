@@ -106,10 +106,12 @@ describe('a colleague chosen (六 4)', () => {
   it('the fields follow the list when it is read after the text was typed (the recheck’s N3)', async () => {
     configureApi({ session: () => ({ token: 't', login: 'L' }), onUnauthorized: () => {} });
     let answer: (r: Response) => void = () => {};
+    let filter = '';
     vi.stubGlobal('fetch', (url: string) => (url.includes('/v1/people') ? new Promise<Response>((done) => { answer = done; }) : Promise.resolve(new Response('{"items":[]}', { status: 200, headers: { 'Content-Type': 'application/json' } }))));
     function Form() {
       const [x, setX] = useState(nobodyTyped);
       const [id, setId] = useState('');
+      filter = id;
       return <><PersonInput label="转交给" value={x} onChange={setX} /><FilterPerson label="处理人" value={id} onChange={setId} /></>;
     }
     render(<QueryClientProvider client={new QueryClient()}><Form /></QueryClientProvider>);
@@ -119,10 +121,9 @@ describe('a colleague chosen (六 4)', () => {
     type('处理人', '李朵');
     fireEvent.click(screen.getByRole('checkbox', { name: `“${dora.actor_id}”是用户编号` }));
     expect(said()).toEqual(['', '姓名名单没有读到，按编号查找']);
-    await waitFor(() => { answer(new Response(JSON.stringify({ items: people }), { status: 200, headers: { 'Content-Type': 'application/json' } })); expect(said()).toEqual([`李朵，用户编号 ${dora.actor_id}`, '姓名名单刚读到，请再选一次']); });
+    await waitFor(() => { answer(new Response(JSON.stringify({ items: people }), { status: 200, headers: { 'Content-Type': 'application/json' } })); expect(said()).toEqual([`李朵，用户编号 ${dora.actor_id}`, '']); });
+    expect(filter).toBe(dora.actor_id);
     expect(screen.queryByRole('checkbox')).toBeNull();
-    type('处理人', '李朵 ');
-    expect(said()[1]).toBe('');
   });
   it('a filter says below it why a name finds nothing, and is emptied from outside (L6)', async () => {
     let clear = () => {};

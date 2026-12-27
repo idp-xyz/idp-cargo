@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { chosen, nobodyTyped, peopleRead, personOf, usePeople, who, type Person, type Typed } from '../api/people';
 import { useEnums } from '../api/enums';
 import { zhCN } from '../i18n/zh-CN';
@@ -50,10 +50,10 @@ export function FilterPerson({ label, value, onChange }: { label: string; value:
   // the value set from outside (a filter cleared) is shown; what was typed for it stays
   const text = idOf(typed) === value ? typed : who(value);
   const p = personOf(text);
-  const of = personOf(value);
-  // only an id finds anything: a name typed before the list was read is chosen again
-  const why = !value.trim() || ('id' in of && of.id === value) ? ''
-    : 'id' in p ? k.againFilter : p.shared > 1 ? k.sharedFilter(p.shared) : peopleRead() ? k.nobodyFilter : k.unreadFilter;
+  // only an id finds anything: a name typed before the list was read becomes its id once it is (the second recheck's N5)
+  const late = 'id' in p && p.id !== value ? p.id : '';
+  useEffect(() => { if (late) onChange(late); }, [late, onChange]);
+  const why = !value.trim() || 'id' in p ? '' : p.shared > 1 ? k.sharedFilter(p.shared) : peopleRead() ? k.nobodyFilter : k.unreadFilter;
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-[13px] text-idpxyz-textMuted">{label}</label>
