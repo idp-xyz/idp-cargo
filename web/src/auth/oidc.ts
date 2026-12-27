@@ -44,19 +44,27 @@ export function principalOf(user: Pick<User, 'profile'>): string {
   return `oidc:${user.profile.iss ?? ''}#${user.profile.sub}`;
 }
 
-/** Keeps the user's token as the session: a sign-in starts a new one, a renewal keeps the sign-in it renews. */
-function keep(user: User, renewal: boolean): void {
-  const login = renewal ? (getSession()?.login ?? newLogin()) : newLogin();
+/** Keeps the user's token as the session of the sign-in it belongs to: a new one, or the one renewed. */
+function keep(user: User, login: string): void {
   setSession({ token: user.access_token, expiresAt: (user.expires_at ?? 0) * 1000, kind: 'oidc', principal: principalOf(user), login });
 }
 
-/** Renews the access token with the refresh token; none, or refused: the session ends at its time. */
+/** Renews the access token with the refresh token; none, or refused: the session ends at its time. An answer that comes
+ * after the sign-in it renews is over (signed out, refused) is dropped with what the library kept of it: it would bring
+ * the person who left back to this tab (V2.197). */
 export async function renew(um: UserManager): Promise<void> {
+  const session = getSession();
+  if (session?.kind !== 'oidc') return;
   const user = await um.getUser();
   if (!user?.refresh_token) return;
   try {
     const next = await um.signinSilent(); // with a refresh token, a token request: no iframe
-    if (next) keep(next, true);
+    if (getSession()?.login === session.login) {
+      if (next) keep(next, session.login);
+      return;
+    }
+    if (next?.refresh_token) await um.revokeTokens(['refresh_token']).catch(() => undefined);
+    forgetOidcUser();
   } catch {
     // refused: the session ends at its time
   }
@@ -69,9 +77,11 @@ export async function resumeOidc(cfg: OIDCConfig): Promise<void> {
   if (!user) clearSession();
 }
 
-/** Starts the login: off to the identity platform, back at /auth/callback, then to returnTo. */
-export async function oidcSignIn(cfg: OIDCConfig, returnTo: string): Promise<void> {
-  await oidcManager(cfg).signinRedirect({ state: { returnTo: safeReturn(returnTo) } });
+/** Starts the login: off to the identity platform, back at /auth/callback, then to returnTo. askAgain has the platform
+ * ask who it is although it still knows the last person: after the server refused their account, the same one would come
+ * straight back (V2.197). */
+export async function oidcSignIn(cfg: OIDCConfig, returnTo: string, askAgain = false): Promise<void> {
+  await oidcManager(cfg).signinRedirect({ state: { returnTo: safeReturn(returnTo) }, ...(askAgain ? { prompt: 'login' } : {}) });
 }
 
 let finishing: { url: string; done: Promise<string> } | null = null;
@@ -83,7 +93,7 @@ export function oidcFinish(cfg: OIDCConfig, url: string = window.location.href):
   const done = oidcManager(cfg)
     .signinRedirectCallback(url)
     .then((user) => {
-      keep(user, false);
+      keep(user, newLogin());
       return safeReturn((user.state as { returnTo?: unknown } | undefined)?.returnTo);
     });
   finishing = { url, done };

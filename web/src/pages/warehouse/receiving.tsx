@@ -340,7 +340,7 @@ export function CargoLotPage() {
           <DataTable caption={w.tabs.dangerous} rows={x.dangerous_goods_records ?? []} rowKey={(r) => String(r.record_no)}
             columns={[
               { id: 'no', header: w.dg.record, accessorFn: (r) => r.record_no ?? 0, sortFn: 'basic' },
-              { id: 'items', header: w.dg.items, accessorFn: (r) => (r.items ?? []).length ? (r.items ?? []).map((i) => `${i.un_number} ${w.dg.classN(i.class ?? '')}${i.packing_group ? ` ${w.dg.groupN(i.packing_group)}` : ''}${i.cargo_aircraft_only ? ` ${w.dg.cao}` : ''}`).join(zhCN.sep) : w.dg.none },
+              { id: 'items', header: w.dg.items, accessorFn: (r) => (r.items ?? []).length ? (r.items ?? []).map((i) => `${i.un_number} ${w.dg.classN(i.class ?? '')}${i.packing_group ? ` ${w.dg.groupN(i.packing_group)}` : ''}${i.cargo_aircraft_only || batteryAlone(i.un_number ?? '') ? ` ${w.dg.cao}` : ''}`).join(zhCN.sep) : w.dg.none },
               { id: 'evidence', header: w.evidence.label, accessorFn: (r) => evidenceText(r.evidence) },
               { id: 'at', header: w.mCols.at, accessorFn: (r) => r.recorded_at ?? '', cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
             ]} />

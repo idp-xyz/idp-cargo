@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { UIMessagesProvider, zhCN as uiZhCN } from '@idpxyz/ui-primitives';
@@ -8,17 +8,17 @@ import '../App'; // what a 401 and the session's end do
 import { oidcFailure } from '../auth/oidc';
 import { setSession } from '../auth/session';
 import { zhCN } from '../i18n/zh-CN';
-import { CallbackPage, LoginPage } from '../pages/LoginPage';
+import { CallbackPage, LoginPage, goingAtMostMs } from '../pages/LoginPage';
 import { router } from '../router';
 
 // The pilot rehearsal's findings (验收标准_阶段12_试点准备.md, V2.197): the identity platform unreachable, its refusal, a login
 // gone stale and an account the server does not take are each said, never a button that does nothing.
 
-const platform = vi.hoisted(() => ({ signIn: async () => {}, callback: async () => ({}) as unknown }));
+const platform = vi.hoisted(() => ({ signIn: (async () => {}) as (args?: unknown) => Promise<void>, callback: async () => ({}) as unknown }));
 vi.mock('oidc-client-ts', () => ({
   UserManager: class {
     events = { addAccessTokenExpiring: () => {} };
-    signinRedirect = () => platform.signIn();
+    signinRedirect = (args: unknown) => platform.signIn(args);
     signinRedirectCallback = () => platform.callback();
   },
   WebStorageStateStore: class {},
@@ -65,6 +65,33 @@ describe('the login page', () => {
     expect(tries).toBe(1);
   });
 
+  it('may be pressed again when the way took too long: the browser was stopped', async () => {
+    let tries = 0;
+    platform.signIn = () => { tries++; return new Promise<void>(() => {}); };
+    open('/login');
+    const button = await screen.findByRole('button', { name: zhCN.login.oidc });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(button);
+      act(() => { vi.advanceTimersByTime(goingAtMostMs); });
+      fireEvent.click(screen.getByRole('button', { name: zhCN.login.oidc }));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(tries).toBe(2);
+  });
+
+  it('has the platform ask who it is after the server refused the account, and not otherwise', async () => {
+    const asked: unknown[] = [];
+    platform.signIn = async (args) => { asked.push((args as { prompt?: string }).prompt); };
+    for (const at of ['/login?refused=1', '/login?expired=1', '/login']) {
+      open(at);
+      fireEvent.click(await screen.findByRole('button', { name: zhCN.login.oidc }));
+      cleanup();
+    }
+    expect(asked).toEqual(['login', undefined, undefined]);
+  });
+
   it('tells a token the server did not take from a session that ended', async () => {
     open('/login?refused=1');
     expect((await screen.findByRole('status')).textContent).toBe(zhCN.login.refused);
@@ -95,11 +122,16 @@ describe('the way back from the identity platform', () => {
   });
 });
 
-it('a 401 on a session that had not ended says the server did not take it; one that had, that it expired', async () => {
+it('a 401 on the token of the session says the server did not take it; one on a token renewed since ends nothing', async () => {
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ status: 401, code: 'UNAUTHENTICATED' }), { status: 401, headers: { 'Content-Type': 'application/problem+json' } }));
   const far = Date.now() + 3_600_000;
-  setSession({ token: 'a', expiresAt: far, kind: 'oidc', principal: 'oidc:i#a', login: 'L1' });
+  setSession({ token: 'old', expiresAt: far, kind: 'oidc', principal: 'oidc:i#a', login: 'L1' });
   await router.navigate({ to: '/orders' });
+  const late = getJSON('/v1/me');
+  setSession({ token: 'renewed', expiresAt: far, kind: 'oidc', principal: 'oidc:i#a', login: 'L1' });
+  await expect(late).rejects.toMatchObject({ problem: { status: 401 } });
+  expect(router.state.location.pathname).toBe('/orders');
+  setSession({ token: 'a', expiresAt: far, kind: 'oidc', principal: 'oidc:i#a', login: 'L1' });
   await expect(getJSON('/v1/me')).rejects.toMatchObject({ problem: { status: 401 } });
   await waitFor(() => expect(router.state.location.href).toMatch(/^\/login\?return=%2Forders&refused=1$/));
 });

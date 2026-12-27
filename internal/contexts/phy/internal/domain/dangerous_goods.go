@@ -44,7 +44,8 @@ type DangerousGoodsRecord struct {
 
 // ErrInvalidDangerousGoods refuses a record that is not well formed.
 var ErrInvalidDangerousGoods = errors.New("phy: PHY_DANGEROUS_GOODS_INVALID: dangerous goods are each a UN number (UN and four digits), a class or " +
-	"division of IATA's, up to three other subsidiary hazards, a packing group (I, II, III or none); at most 20 a record; with the shipper's declaration")
+	"division of IATA's, up to three other subsidiary hazards, a packing group (I, II, III or none); UN3090, UN3480 and UN3551 are class 9 without a " +
+	"subsidiary hazard; at most 20 a record; with the shipper's declaration")
 
 // unNumber is UN and four digits but UN0000, or IATA's ID8000 (consumer commodity) (the review's L5).
 // ErrDangerousGoodsOnCompletedULD refuses a record with items while the lot is on a completed ULD not reopened (the
@@ -66,7 +67,7 @@ const maxDangerousGoodsItems = 20
 
 func (i DangerousGoodsItem) valid() bool {
 	if !unNumber.MatchString(i.UNNumber) || !slices.Contains(DangerousGoodsClasses, i.Class) || len(i.Subsidiary) > 3 ||
-		!slices.Contains([]string{"", "I", "II", "III"}, i.PackingGroup) {
+		!slices.Contains([]string{"", "I", "II", "III"}, i.PackingGroup) || i.batteryAlone() && (i.Class != "9" || len(i.Subsidiary) > 0) {
 		return false
 	}
 	for n, s := range i.Subsidiary {
@@ -99,6 +100,7 @@ func (l *CargoLot) RecordDangerousGoods(items []DangerousGoodsItem, e Evidence, 
 	kept := make([]DangerousGoodsItem, len(items))
 	for n, i := range items {
 		i.Subsidiary = slices.Clone(i.Subsidiary)
+		i.CargoAircraftOnly = i.CargoAircraftOnly || i.batteryAlone() // whatever the caller says (V2.197)
 		kept[n] = i
 	}
 	r := DangerousGoodsRecord{No: len(l.state.DangerousGoods) + 1, Items: kept, Evidence: e, By: by, At: at.UTC()}
@@ -177,13 +179,13 @@ func dangerousGoodsOnULD(lots []CargoLotID, facts map[CargoLotID]BuildUpLot, car
 						x.item.UNNumber, pair[0], x.lot, y.item.UNNumber, pair[1], y.lot))
 				}
 			}
-			x, y := all[a], all[b]
-			if y.item.batteryAlone() {
-				x, y = y, x
-			}
-			if h := slices.IndexFunc(y.item.hazards(), func(h string) bool { return slices.Contains(notBesideBatteries, h) }); x.item.batteryAlone() && h >= 0 {
-				why = append(why, fmt.Sprintf("%s (batteries shipped alone, lot %s) and %s (class %s, lot %s) may not share a ULD (IATA DGR Table 9.3.A)",
-					x.item.UNNumber, x.lot, y.item.UNNumber, y.item.hazards()[h], y.lot))
+			for _, pair := range [][2]onULD{{all[a], all[b]}, {all[b], all[a]}} { // both ways: either may be the battery, or both
+				x, y := pair[0], pair[1]
+				if h := slices.IndexFunc(y.item.hazards(), func(h string) bool { return slices.Contains(notBesideBatteries, h) }); x.item.batteryAlone() && h >= 0 {
+					why = append(why, fmt.Sprintf("%s (batteries shipped alone, lot %s) and %s (class %s, lot %s) may not share a ULD (IATA DGR Table 9.3.A)",
+						x.item.UNNumber, x.lot, y.item.UNNumber, y.item.hazards()[h], y.lot))
+					break
+				}
 			}
 		}
 	}

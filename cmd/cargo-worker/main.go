@@ -149,7 +149,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	logger.Info("relaying outbox", "schema", *schema, "sink", *sink, "refresh-cases", *refreshCases, "tenants", *tenants, "check-every", *checkEvery, "lease", *lease)
+	logger.Info("relaying outbox", "schema", *schema, "sink", *sink, "refresh-cases", *refreshCases, "tenants", *tenants, "check-every", checkEvery.String(), "lease", lease.String())
 	if worker != nil && *checkEvery > 0 {
 		go schedule(ctx, worker, *checkEvery, logger)
 	}

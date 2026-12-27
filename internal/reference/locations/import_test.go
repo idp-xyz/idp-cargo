@@ -50,6 +50,8 @@ func TestReadingTheUNECEsArchive(t *testing.T) {
 		want string
 	}{
 		"a part missing":         {archive(t, "UNLOCODE CodeListPart1.csv", one, "UNLOCODE CodeListPart3.csv", two), "lacks part 2"},
+		"a part named otherwise": {archive(t, "UNLOCODE CodeListPart1.csv", one, "UNLOCODE CodeListPart2.csv", two, "UNLOCODE CodeListPart 3.CSV", two), "not named as one"},
+		"a tenth part":           {archive(t, "UNLOCODE CodeListPart1.csv", one, "UNLOCODE CodeListPart2.csv", two, "UNLOCODE CodeListPart10.csv", two), "not named as one"},
 		"one part alone":         {archive(t, "UNLOCODE CodeListPart1.csv", one), "in parts"},
 		"no list":                {archive(t, "readme.txt", "x"), "in parts"},
 		"a part twice":           {archive(t, "a/CodeListPart1.csv", one, "b/CodeListPart1.csv", one), "twice"},
@@ -61,5 +63,15 @@ func TestReadingTheUNECEsArchive(t *testing.T) {
 		if _, _, err := parseRelease(tc.body, &ImportReport{}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
+	}
+}
+
+// V2.197: what is longer than the limit is refused, never cut.
+func TestAReleaseIsReadWhole(t *testing.T) {
+	if b, err := readWhole(strings.NewReader("12345"), 5); err != nil || string(b) != "12345" {
+		t.Errorf("at the limit: %q %v", b, err)
+	}
+	if _, err := readWhole(strings.NewReader("123456"), 5); err == nil {
+		t.Error("longer than the limit: taken")
 	}
 }

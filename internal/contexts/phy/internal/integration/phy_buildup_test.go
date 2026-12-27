@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -658,6 +659,37 @@ func TestBuildUpDatabaseRules(t *testing.T) {
 	} {
 		if got := refused(run(tc.stmts...)); !matches(got, tc.want) {
 			t.Errorf("%s: refused as %q, want %q", name, got, tc.want)
+		}
+	}
+	// V2.197: the database's rule on batteries shipped alone and the domain's list the same: each battery beside each hazard,
+	// primary or subsidiary, refused beside 2.1, 3, 4.1 and 5.1 alone, and only for cargo aircraft; the other battery too
+	// when a record gives it a hazard it does not have
+	cargoAircraft := strings.NewReplacer("completion_no)", "completion_no,cargo_aircraft_only)", ",now(),1)", ",now(),1,true)").Replace(completion(300, ""))
+	battery := func(un, class, subsidiary string) string {
+		return `{"un_number":"` + un + `","class":"` + class + `","subsidiary":[` + subsidiary + `],"packing_group":"","cargo_aircraft_only":true}`
+	}
+	for _, un := range []string{"UN3480", "UN3090", "UN3551", "UN3481"} {
+		for _, hazard := range []string{"2.1", "2.2", "3", "4.1", "4.2", "4.3", "5.1", "5.2", "6.1", "8", "9"} {
+			for name, other := range map[string]string{"primary": battery("UN1234", hazard, ""), "subsidiary": battery("UN1234", "6.1", `"`+hazard+`"`),
+				"another battery's": battery("UN3090", "9", `"`+hazard+`"`)} {
+				if name == "subsidiary" && hazard == "6.1" || name == "another battery's" && hazard == "9" {
+					continue // a hazard is not its own class
+				}
+				alone, beside := un != "UN3481", slices.Contains([]string{"2.1", "3", "4.1", "5.1"}, hazard)
+				want := alone && beside
+				err := f.within(t, func(ctx context.Context, e bentopg.Executor) error {
+					for _, s := range []string{lineOfSH2("MEASURED"), dangerous("L-1", 1, battery(un, "9", "")), dangerous("L-2", 1, other), cargoAircraft} {
+						if _, err := e.Exec(ctx, s, f.tenant); err != nil {
+							return err
+						}
+					}
+					return errors.New("not refused")
+				})
+				// without that refusal the next rule speaks: the line came on after the weighing
+				if got := strings.Contains(err.Error(), "batteries shipped alone"); got != want || !got && !strings.Contains(err.Error(), "its weighing is stale") {
+					t.Errorf("%s beside %s as %s: %v, want refused %v", un, hazard, name, err, want)
+				}
+			}
 		}
 	}
 	// written as PHY writes it: the completion and the close in one transaction

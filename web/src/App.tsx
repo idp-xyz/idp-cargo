@@ -51,9 +51,9 @@ function sessionEnded(why: Ended) {
   toLogin(why);
 }
 
-// a 401 on a session that had not come to its end is a token the server does not take, such as an account's without its
-// company: "expired" would send the person round and round (V2.197)
-configureApi({ session: () => getSession(), onUnauthorized: () => sessionEnded(getSession() ? 'refused' : 'expired') });
+// a 401 on the session's own token, which has not come to its end (the timer below says that), is a token the server does
+// not take, such as an account's without its company: "expired" would send the person round and round (V2.197)
+configureApi({ session: () => getSession(), onUnauthorized: () => sessionEnded('refused') });
 
 // idp-ui's ThemeProvider keeps the theme in localStorage and starts dark; CargoPai starts light.
 if (typeof localStorage !== 'undefined' && !localStorage.getItem('idpxyz-theme')) localStorage.setItem('idpxyz-theme', 'light');

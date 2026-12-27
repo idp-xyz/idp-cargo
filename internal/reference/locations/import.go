@@ -44,6 +44,12 @@ type ImportSpec struct {
 	AliasesFrom string    // the edition whose aliases and IATA codes are carried over; "" the current one
 	IATA        io.Reader // optional: lines "<IATA code>,<UN/LOCODE>" from IATA's data
 	IATASource  string    // where the IATA file came from (needed with it)
+	// Airports are IATA codes the edition is to have, such as the pilot's; one it lacks is reported, and keeps the edition
+	// from becoming current (V2.197).
+	Airports []string
+	// FewerCountries takes a release that lacks countries the current edition has; without it such a release is refused as
+	// cut short (V2.197).
+	FewerCountries bool
 }
 
 // ImportReport is what an import did.
@@ -61,6 +67,7 @@ type ImportReport struct {
 	NotAnAirport   []string // pairs "<IATA>=<UN/LOCODE>" of the column or the file whose location is missing or no airport
 	CarriedDropped int      // a previous edition's IATA codes whose airport the release lacks
 	AliasesDropped int      // a previous edition's aliases whose codes the release lacks
+	AirportsLacked []string // of the airports asked for, those without an IATA code in the edition
 }
 
 var (
@@ -84,13 +91,13 @@ type Beginner interface {
 func Import(ctx context.Context, conn Beginner, release io.Reader, spec ImportSpec) (ImportReport, error) {
 	switch {
 	case !editionName.MatchString(spec.Edition):
-		return ImportReport{}, fmt.Errorf("locations: the edition %q", spec.Edition)
+		return ImportReport{}, fmt.Errorf("locations: %q names no edition: capital letters, digits, . _ - and at most 64", spec.Edition)
 	case strings.TrimSpace(spec.Source) == "" || spec.Published.IsZero():
 		return ImportReport{}, errors.New("locations: an edition names its source and its publication date")
 	}
-	body, err := io.ReadAll(io.LimitReader(release, 256<<20))
+	body, err := readWhole(release, maxRelease)
 	if err != nil {
-		return ImportReport{}, err
+		return ImportReport{}, fmt.Errorf("locations: the release: %w", err)
 	}
 	sum := sha256.Sum256(body)
 	report := ImportReport{Edition: spec.Edition, Digest: "sha256:" + hex.EncodeToString(sum[:])}
@@ -115,6 +122,9 @@ func Import(ctx context.Context, conn Beginner, release io.Reader, spec ImportSp
 		return ImportReport{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err = checkCountries(ctx, tx, locs, spec.FewerCountries); err != nil {
+		return ImportReport{}, err
+	}
 	if _, err = tx.Exec(ctx, `INSERT INTO cargo_ref.location_edition (edition, source, source_digest, published, note, is_current) VALUES ($1,$2,$3,$4,$5,false)`,
 		spec.Edition, spec.Source, report.Digest, spec.Published, nullable(spec.Note)); err != nil {
 		return ImportReport{}, fmt.Errorf("locations: the edition: %w", err)
@@ -175,15 +185,101 @@ func Import(ctx context.Context, conn Beginner, release io.Reader, spec ImportSp
 		}
 		report.AliasesDropped = all - report.Aliases
 	}
+	if report.AirportsLacked, err = airportsLacked(ctx, tx, spec.Edition, spec.Airports); err != nil {
+		return ImportReport{}, err
+	}
 	if spec.Current {
-		if _, err = tx.Exec(ctx, `UPDATE cargo_ref.location_edition SET is_current=false WHERE is_current AND edition<>$1`, spec.Edition); err != nil {
-			return ImportReport{}, err
-		}
-		if _, err = tx.Exec(ctx, `UPDATE cargo_ref.location_edition SET is_current=true WHERE edition=$1`, spec.Edition); err != nil {
+		if _, err = setCurrent(ctx, tx, spec.Edition, report.AirportsLacked); err != nil {
 			return ImportReport{}, err
 		}
 	}
 	return report, tx.Commit(ctx)
+}
+
+// maxRelease is the most a release holds, unpacked: the UNECE's is some 10 MiB.
+const maxRelease = 256 << 20
+
+// readWhole reads to the end, or refuses what is longer than the limit: a list cut short is never taken for the whole.
+func readWhole(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err == nil && int64(len(b)) > limit {
+		err = fmt.Errorf("longer than %d MiB", limit>>20)
+	}
+	return b, err
+}
+
+// checkCountries refuses a release that lacks countries the current edition has: the UNECE's list comes in parts in the
+// countries' order, and one whose last part is missing reads as a whole one (V2.197).
+func checkCountries(ctx context.Context, tx pgx.Tx, locs []location, fewer bool) error {
+	has := map[string]bool{}
+	for _, l := range locs {
+		has[l.country] = true
+	}
+	var current []string
+	if err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(DISTINCT l.country_code ORDER BY l.country_code), '{}') FROM cargo_ref.location l
+      JOIN cargo_ref.location_edition e ON e.edition=l.edition WHERE e.is_current`).Scan(&current); err != nil {
+		return err
+	}
+	lacks := slices.DeleteFunc(current, func(c string) bool { return has[c] })
+	if len(lacks) > 0 && !fewer {
+		return fmt.Errorf("locations: the release has no location in %s, which the current edition has: is it whole? (-fewer-countries takes it as it is)",
+			strings.Join(lacks, " "))
+	}
+	return nil
+}
+
+// airportsLacked are the IATA codes that name no airport of the edition.
+func airportsLacked(ctx context.Context, tx pgx.Tx, edition string, iata []string) ([]string, error) {
+	var out []string
+	err := tx.QueryRow(ctx, `SELECT coalesce(array_agg(a.iata ORDER BY a.iata), '{}') FROM unnest($2::text[]) AS a(iata)
+      WHERE NOT EXISTS (SELECT 1 FROM cargo_ref.airport_code c WHERE c.edition=$1 AND c.iata=a.iata)`, edition, iata).Scan(&out)
+	return out, err
+}
+
+// setCurrent makes the edition the current one, and answers the one it was before; not while it lacks an airport asked for.
+func setCurrent(ctx context.Context, tx pgx.Tx, edition string, lacked []string) (string, error) {
+	if len(lacked) > 0 {
+		return "", fmt.Errorf("locations: edition %s has no airport %s: it is not made current; give their codes in the IATA file and import it under another name",
+			edition, strings.Join(lacked, " "))
+	}
+	var before string
+	if err := tx.QueryRow(ctx, `SELECT coalesce((SELECT edition FROM cargo_ref.location_edition WHERE is_current), '')`).Scan(&before); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE cargo_ref.location_edition SET is_current=false WHERE is_current AND edition<>$1`, edition); err != nil {
+		return "", err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE cargo_ref.location_edition SET is_current=true WHERE edition=$1`, edition)
+	if err == nil && tag.RowsAffected() != 1 {
+		err = fmt.Errorf("locations: no edition %s", edition)
+	}
+	return before, err
+}
+
+// MakeCurrent makes an edition imported before the current one, or an earlier one current again (V2.197): an import is
+// checked first and taken into use after. Not while it lacks one of the airports. It answers the edition current until now.
+func MakeCurrent(ctx context.Context, conn Beginner, edition string, airports []string) (string, error) {
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	lacked, err := airportsLacked(ctx, tx, edition, airports)
+	if err != nil {
+		return "", err
+	}
+	var known bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM cargo_ref.location_edition WHERE edition=$1)`, edition).Scan(&known); err != nil {
+		return "", err
+	}
+	if !known {
+		return "", fmt.Errorf("locations: no edition %s", edition)
+	}
+	before, err := setCurrent(ctx, tx, edition, lacked)
+	if err != nil {
+		return "", err
+	}
+	return before, tx.Commit(ctx)
 }
 
 func nullable(s string) any {
@@ -197,20 +293,28 @@ func nullable(s string) any {
 // round than its mirror's.
 var officialColumns = []string{"Change", "Country", "Location", "Name", "NameWoDiacritics", "Subdivision", "Function", "Status", "Date", "IATA", "Coordinates", "Remarks"}
 
-// officialPart is a part of the code list in the UNECE's archive, such as "release/csv/UNLOCODE CodeListPart1.csv".
-var officialPart = regexp.MustCompile(`CodeListPart([1-9])\.csv$`)
+// officialPart is a part of the code list in the UNECE's archive, such as "release/csv/UNLOCODE CodeListPart1.csv";
+// anyPart a file that looks like one.
+var (
+	officialPart = regexp.MustCompile(`CodeListPart([1-9])\.csv$`)
+	anyPart      = regexp.MustCompile(`(?i)code[ _-]*list[ _-]*part[^/]*$`)
+)
 
 // officialList joins the parts of the UNECE's archive under a header: every part from the first on, each with all its
-// columns, since a part missing is a third of the world missing.
+// columns, since a part missing is a third of the world missing. A part named in another way is refused, not passed over;
+// that the last part is missing shows in the countries the list lacks (checkCountries).
 func officialList(archive []byte) ([]byte, error) {
 	z, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
 		return nil, fmt.Errorf("locations: the release's archive: %w", err)
 	}
-	parts := map[string][]byte{}
+	parts, left := map[string][]byte{}, int64(maxRelease)
 	for _, f := range z.File {
 		m := officialPart.FindStringSubmatch(f.Name)
 		if m == nil {
+			if anyPart.MatchString(f.Name) {
+				return nil, fmt.Errorf("locations: %s looks like a part of the UNECE's list, and is not named as one (CodeListPart1.csv and on)", f.Name)
+			}
 			continue
 		}
 		if parts[m[1]] != nil {
@@ -220,8 +324,9 @@ func officialList(archive []byte) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("locations: %s: %w", f.Name, err)
 		}
-		body, err := io.ReadAll(io.LimitReader(r, 256<<20))
+		body, err := readWhole(r, left)
 		_ = r.Close()
+		left -= int64(len(body))
 		if err != nil {
 			return nil, fmt.Errorf("locations: %s: %w", f.Name, err)
 		}

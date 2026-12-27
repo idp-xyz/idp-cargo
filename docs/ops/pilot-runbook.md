@@ -32,7 +32,7 @@ V1.3 是照 V1.2 在一台机器上完整走过一遍以后改的（2026-12-27�
 
 1. **建库**：
    - 编码 UTF-8，区域设置 `en_US.utf8`（第 5 节）；
-   - 迁移角色是这个库的所有者，能建角色（`CREATEROLE`）；不需要超级用户，托管数据库可以用。连接串放进 `IDP_CARGO_MIGRATOR_DSN`；
+   - 迁移角色是这个库的所有者，能建角色（`CREATEROLE`）；不需要超级用户，托管数据库可以用。连接串放进 `IDP_CARGO_MIGRATOR_DSN`，里面写上证书机构的文件（`sslmode=verify-full&sslrootcert=<文件>`）：`psql` 不认 `SSL_CERT_FILE`，不写就连不上；
    - 开全量备份和 WAL 归档（第 7 节）。
 2. **迁移**：
    - `cargo-migrate -manifest migrations/manifest/contexts.txt -apply`；
@@ -40,10 +40,11 @@ V1.3 是照 V1.2 在一台机器上完整走过一遍以后改的（2026-12-27�
    - 已合并的迁移从来不改，只加新的。
 3. **授权**（迁移之后做，每次发布都做）：
    - `psql "$IDP_CARGO_MIGRATOR_DSN" -v ON_ERROR_STOP=1 -f migrations/grants/cargo_app.sql`；
-   - 它建应用角色 `cargo_app`、给它恰好够用的权限，可以重复跑；CI 每次验证的也是这个文件；
+   - 它建应用角色 `cargo_app`、给它恰好够用的权限；整个文件是一个事务，在线上重复跑也没有中间状态；CI 每次验证的也是这个文件；
+   - 已有的 `cargo_app` 权限过大（超级用户、能绕过行级安全、是别的角色的成员、自己拥有表）时它会拒绝；
    - 第一次跑完给角色设密码（`psql` 里 `\password cargo_app`），放进密钥管理，不写进仓库。
 4. **参考数据**：
-   - 导入联合国欧经委最新的 UN/LOCODE（第 4 节），设为当前版本；
+   - 导入联合国欧经委最新的 UN/LOCODE，核对后设为当前版本（第 4 节）；
    - 箱型限值用迁移带的 S3 版，冷藏箱、开顶箱的值先核对（外部确认清单）。
 5. **启动 `cargo-api`**（配置见第 3 节）：
    - `/readyz` 返回 ready 才放流量；
@@ -75,7 +76,7 @@ V1.3 是照 V1.2 在一台机器上完整走过一遍以后改的（2026-12-27�
 | 环境变量或参数 | 说明 | 试点取值 |
 |---|---|---|
 | `IDP_CARGO_POSTGRES_DSN` | 应用角色的连接串；走 TLS（`sslmode=verify-full`）。每个进程最多用 4 和处理器核数里大的那个数的连接（连接串里用 `pool_max_conns` 改），另加最多 8 个给一键操作的锁 | 必填；所有进程加起来不超过数据库的 `max_connections` |
-| `SSL_CERT_FILE` | 数据库、对象存储、身份平台用内部证书机构的证书时，指向证书机构的文件。它**代替**系统自带的那份，用到公网证书的也要并进同一个文件 | 都用公网证书就不设 |
+| `SSL_CERT_FILE` | 数据库、对象存储、身份平台用内部证书机构的证书时，指向证书机构的文件。它**代替**系统自带的证书文件，用到公网证书的也要并进同一个文件 | 都用公网证书就不设 |
 | `IDP_CARGO_OIDC_ISSUER`、`IDP_CARGO_OIDC_AUDIENCE`、`IDP_CARGO_OIDC_JWKS_URL` | 身份平台：签发方、受众、公钥集合地址（必须 https） | 必填 |
 | `IDP_CARGO_OIDC_TENANT_CLAIM`、`IDP_CARGO_OIDC_ROLES_CLAIM` | 令牌里租户、角色的声明名 | 默认 `tenant_id`、`roles`，按身份平台改 |
 | `IDP_CARGO_POLICY_FILE` | 角色到权限的对照文件（JSON）；它**整个代替**默认角色表 | 身份平台的角色用默认名字（第 13 节）、岗位和默认一致就不给；要调整时从 `cargo-api -print-policy > policy.json` 印出的默认表改起，免得漏掉按名字授权的权限 |
@@ -107,14 +108,22 @@ V1.3 是照 V1.2 在一台机器上完整走过一遍以后改的（2026-12-27�
 
 1. 从联合国欧经委下载最新版的压缩包（`https://unlocode.unece.org/downloads/unlocode-latest.zip`），不用解开（V2.197 起；`code-list.csv` 格式的镜像也认）。
 2. **IATA 机场代码要另外准备**：欧经委的文件里只有三百多个机场带 IATA 代码，北京首都、曼谷、巴黎戴高乐这些都没有。空运要用 IATA 代码，对不上的机场开不了空运主单。把试点航线用到的机场整理成“IATA,UNLOCODE”两列的 `iata.csv`（IATA 的数据要授权）。
-   执行：`IDP_CARGO_MIGRATOR_DSN=… cargo-refdata -unlocode unlocode-latest.zip -edition UNLOCODE-2027-1 -source "UNECE 2027-1" -published 2027-01-15 -iata iata.csv -iata-source "IATA …" -current`。
-3. 看它打印的结果：
-   - 地点数、跳过的行；
-   - IATA 代码三个来源各多少；
-   - 冲突、不是机场的对照。
-   列出来的逐条核对后，再决定是否用 `-current`。
-4. 逐个核对试点航线的机场：`GET /v1/reference/locations?q=PVG`，应答里 `iata_airport` 是这个代码。
-5. 旧版留着；已经写进单证的地点不受影响。版本名不能重复用。
+   第一行可以是标题：
+
+   ```
+   IATA,UNLOCODE
+   PEK,CNPEK
+   BKK,THBKK
+   ```
+3. **先导入，不启用**，`-airports` 写上试点航线的全部机场：
+   `IDP_CARGO_MIGRATOR_DSN=… cargo-refdata -unlocode unlocode-latest.zip -edition UNLOCODE-2027-1 -source "UNECE 2027-1" -published 2027-01-15 -iata iata.csv -iata-source "IATA …" -airports PVG,PEK,BKK`。
+4. 核对它打印的结果：
+   - 地点数：2025-1 版是 116,220 个，差得多就是文件不全。少了现有版本里的国家，它会直接拒绝；
+   - 跳过的行（2025-1 版 557 行）、IATA 代码三个来源各多少；
+   - 冲突、不是机场的对照：逐条看，和试点有关的在 `iata.csv` 里改好，换一个版本名重新导入；
+   - `-airports` 里没有代码的机场：应当是 none。
+5. **再启用**：`cargo-refdata -make-current UNLOCODE-2027-1 -airports PVG,PEK,BKK`。缺哪个机场，它就拒绝启用。启用后抽查一个：`GET /v1/reference/locations?q=PVG`，应答里 `iata_airport` 是这个代码。
+6. 有问题就换回去：`cargo-refdata -make-current <原来的版本>`，启用时它会打印原来的版本名。旧版留着；已经写进单证的地点不受影响。版本名只用大写字母、数字和 `. _ -`，不能重复用。
 
 ## 5 不用桩的检查清单（放真实业务前逐条打勾）
 
@@ -124,7 +133,7 @@ V1.3 是照 V1.2 在一台机器上完整走过一遍以后改的（2026-12-27�
 - [ ] 角色对照文件已经按试点的岗位核过（`IDP_CARGO_POLICY_FILE`），管理员才有 `org:ManageInboundConnections`、`org:ConfirmOnboarding` 等按名字授权的权限。
 - [ ] 限流没有关（日志里没有 `RATE_PER_*=0`）。
 - [ ] 网关照第 12 节：按客户端地址限流；请求体一般不超过 2 MiB，证据文件放到 21 MiB、筛查名单放到 17 MiB；`/v1/inbound/` 只对约定的承运人地址开放。用一个 3 MiB 的 PDF 上传、再下载核对一次。
-- [ ] 证据存储是对象存储，已开版本保留和备份，应用的账号只能读写这一个桶。存储配错了，启动时不会报，第一次上传才答 500（日志 “evidence: a file was not stored”），所以要真传一个文件。
+- [ ] 证据存储是对象存储，已开版本保留和备份，应用的账号只给这一个桶里对象的 `s3:GetObject`、`s3:PutObject` 两项权限（够用；不给删除、不给列目录）。存储配错了，启动时不会报，第一次上传才答 500（日志 “evidence: a file was not stored”），所以要真传一个文件。
 - [ ] `cargo-worker` 没有 `-erp stub`、`-einvoice stub`；服务商按 Cargo 的接口契约接好后用 `-erp http`、`-einvoice http`，先用一条测试指令、一张测试票核对“同一编号回同样的应答”。没接好之前，记账和开票留在待办里，财务按旧办法处理。
 - [ ] UN/LOCODE 导入了完整的当前版，试点航线的机场都查得到 IATA 代码（第 4 节）；箱型 S3 的冷藏、开顶四个箱型核对过。
 - [ ] 入站连接是和承运人约定好的，密钥经约定的渠道交换；试用环境的连接、令牌、租户都不在试点库里。
@@ -162,7 +171,7 @@ V1.3 是照 V1.2 在一台机器上完整走过一遍以后改的（2026-12-27�
   3. `postgresql.auto.conf` 里写 `restore_command`、`recovery_target_time`、`recovery_target_action = 'promote'`，建空文件 `recovery.signal`；
   4. 启动，等 `SELECT pg_is_in_recovery()` 答 false，把连接串指过去；
   5. 起 `cargo-api`、`cargo-worker`，读一个证据文件，让承运人重发恢复点之后的报文。
-- **演练**：试点前至少恢复一次到另一台机器，走一遍第 5 节的检查。2026-12-27 在本机演练过：341 张表 11,770 行，恢复到指定时刻后逐表一致，从停机到恢复服务 6 秒；真实环境的数据量和网络不同，要重新记时间。
+- **演练**：试点前至少恢复一次到另一台机器，走一遍第 5 节的检查。2026-12-27 在本机演练过：341 张表 131,017 行，恢复到指定时刻后逐表一致，从停机到恢复服务 6 秒；真实环境的数据量和网络不同，要重新记时间。
 
 ## 8 监控
 
@@ -177,7 +186,7 @@ V1.3 是照 V1.2 在一台机器上完整走过一遍以后改的（2026-12-27�
 | 事件积压 | Outbox 未投递的条数 | 持续增长：`cargo-worker` 没在跑或数据库慢 |
 | 磁盘、连接数 | 数据库和证据存储 | 常规 |
 
-`cargo-api` 和 `cargo-worker` 的日志都是 JSON，写到标准错误；每条请求带关联编号（`correlation_id`），用户报错时请他给出响应头里的编号。
+`cargo-api` 和 `cargo-worker` 的日志都是 JSON，写到标准错误；只有启动不了、直接退出时的那一行是普通文字（`cargo-api: …`、`cargo-worker: …`），告警要认得它；每条请求带关联编号（`correlation_id`），用户报错时请他给出响应头里的编号。
 
 **日志保存 200 天**（应用日志和网关日志）：《网络安全法》第二十三条要求留存相关的网络日志不少于六个月，六个月最长是 184 天，所以不能设 180 天。
 
@@ -240,7 +249,9 @@ V1.3 是照 V1.2 在一台机器上完整走过一遍以后改的（2026-12-27�
 - 按客户端地址限流：一般每秒 50 次、突发 100 次，入站报文每秒 5 次、突发 10 次。一个办公室共用一个出口地址，人多就调高；
 - 请求体上限：一般 2 MiB，`/v1/evidence-files` 21 MiB，`/v1/screening-lists/…/versions` 17 MiB；
 - `/v1/inbound/` 只放行约定的承运人地址；
-- 网关日志同时记客户端地址和应答头 `X-Correlation-ID`。`cargo-api` 看到的来源永远是网关，查“是谁”靠这一条；不记查询串。
+- 网关日志同时记客户端地址和应答头 `X-Correlation-ID`。`cargo-api` 看到的来源永远是网关，查“是谁”靠这一条；客户端自己带来的编号不往后传；
+- 日志不记查询串。nginx 的错误日志会把整个请求写进去，所以只开到 `crit`；
+- 网关日志也要留 200 天：系统自带的 logrotate 规则留不了这么久，示例文件里写了该怎么配。
 
 ## 13 身份平台
 
@@ -261,7 +272,14 @@ V1.3 是照 V1.2 在一台机器上完整走过一遍以后改的（2026-12-27�
 - 声明：加三个映射。`Audience` 映射把 `cargo-api` 写进访问令牌；`User Attribute` 映射把用户属性 `tenant_id` 写成声明；`User Realm Role` 映射把角色写成平铺的 `roles`（默认在 `realm_access.roles` 里，Cargo 不认）。
 - 用户属性 `tenant_id` 在 User profile 里设成只有管理员能看、能改。
 
+**定期换签名密钥**：先公布，再启用。
+1. 在平台加新密钥，只公布公钥、不用它签（Keycloak 里把新密钥的 Active 关掉、Enabled 开着）；
+2. 等 10 分钟，`cargo-api` 都读到新公钥；
+3. 改用新密钥签发；旧密钥留到旧令牌都过期再撤。
+
+直接换也能用，但是换的那一刻，头一两个请求会答 401，正好在用的人要重新登录一次。密钥泄露时不等，直接撤（第 9 节）。
+
 **配好以后试**：
 - 每个岗位各登录一次，看右上角的姓名和角色；
-- 一个没有配租户的账号登录：应当回到登录页，写明“系统没有接受这次登录”；
+- 一个没有配租户的账号登录：应当回到登录页，写明“系统没有接受这次登录”；再点登录，平台会重新要密码，也能换一个人登录；
 - 登录后等过一个令牌的有效期，页面照常；退出以后再登录要重新输密码。

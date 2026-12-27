@@ -41,7 +41,7 @@ export function LoginPage() {
           <p role="alert" className="text-[14px] text-red-800">{zhCN.errors.UNAVAILABLE}</p>
         ) : (
           <>
-            {cfg.data.oidc && <OidcLogin oidc={cfg.data.oidc} returnTo={returnTo} />}
+            {cfg.data.oidc && <OidcLogin oidc={cfg.data.oidc} returnTo={returnTo} askAgain={!!search.refused} />}
             {cfg.data.dev_login && <DevLoginForm returnTo={returnTo} />}
             {!cfg.data.oidc && !cfg.data.dev_login && <p role="alert" className="text-[14px] text-idpxyz-text">{l.noLogin}</p>}
             <p className="text-[12px] text-idpxyz-textMuted text-center">{zhCN.shell.apiVersion(cfg.data.api_version)}</p>
@@ -52,19 +52,24 @@ export function LoginPage() {
   );
 }
 
+/** After this long on the way, the login may be pressed again: the browser's Stop leaves no other sign. */
+export const goingAtMostMs = 15_000;
+
 /** The way to the identity platform: says that it is going there, and why it did not get there (V2.197). */
-function OidcLogin({ oidc, returnTo }: { oidc: OIDCConfig; returnTo: string }) {
+function OidcLogin({ oidc, returnTo, askAgain }: { oidc: OIDCConfig; returnTo: string; askAgain: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [going, setGoing] = useState(false);
   const go = async () => {
     if (going) return;
     setGoing(true);
     setError(null);
+    const again = setTimeout(() => setGoing(false), goingAtMostMs);
     try {
-      await oidcSignIn(oidc, returnTo); // ends when the person comes back to this page without having signed in
+      await oidcSignIn(oidc, returnTo, askAgain); // ends when the person comes back to this page without having signed in
     } catch (err) {
       setError(failureText(err));
     } finally {
+      clearTimeout(again);
       setGoing(false);
     }
   };

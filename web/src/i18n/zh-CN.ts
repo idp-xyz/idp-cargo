@@ -1729,7 +1729,7 @@ export const zhCN = {
     PHY_CONDITION_PACKS: '这个批次没有这么多这种货况的件',
     PHY_CONDITION_REVIEWER: '记录消除异常的货况更正的人不能自己复核，要另一个人',
     PHY_CONDITION_UNSTATED: '这个批次有两种以上货况，装载时要写明是哪种',
-    PHY_DANGEROUS_GOODS_INVALID: '危险品要写 UN 编号（UN 加四位数字）、类别或包装类别',
+    PHY_DANGEROUS_GOODS_INVALID: '危险品的 UN 编号（UN 加四位数字）、类别或包装类别不对。单独运输的电池（UN3090、UN3480、UN3551）是第 9 类，没有次要危险',
     PHY_DANGEROUS_GOODS_ON_COMPLETED_ULD: '这个批次已在打完的板上',
     PHY_ENVELOPE_EXCEEDED: '分单计划的合计超过了计划板箱的容量',
     PHY_EQUIPMENT_UNKNOWN: '设备资料里没有这种箱型或板型',

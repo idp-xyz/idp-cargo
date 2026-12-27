@@ -4,16 +4,26 @@
 --
 --   psql "$IDP_CARGO_MIGRATOR_DSN" -v ON_ERROR_STOP=1 -f migrations/grants/cargo_app.sql
 --
--- It names no database and can be run again. A role it creates has no password: set one before the first start
--- (\password cargo_app), kept in the deployment's secrets. It refuses a cargo_app that is a superuser, bypasses row
--- security or may create roles or databases: row security would then keep no tenant apart.
+-- It names no database and can be run again, on a live system too: it is one transaction (its own BEGIN and COMMIT), so
+-- that the application never sees the rights between a REVOKE and its GRANT, and a run that stops changes nothing. A role
+-- it creates has no password: set one before the first start (\password cargo_app), kept in the deployment's secrets. It
+-- refuses a cargo_app that is a superuser, bypasses row security, may replicate or create roles or databases, is a member
+-- of another role or owns a table: row security would then keep no tenant apart. A right this file drops later needs a
+-- REVOKE here, or a live database keeps it.
+BEGIN;
 DO $role$ DECLARE r record; BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='cargo_app') THEN
     CREATE ROLE cargo_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
   END IF;
-  SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb INTO r FROM pg_roles WHERE rolname='cargo_app';
-  IF r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb THEN
-    RAISE EXCEPTION 'cargo_app must be no superuser, bypass no row security and create no role or database';
+  SELECT rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication INTO r FROM pg_roles WHERE rolname='cargo_app';
+  IF r.rolsuper OR r.rolbypassrls OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication THEN
+    RAISE EXCEPTION 'cargo_app must be no superuser, bypass no row security, replicate nothing and create no role or database';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_auth_members WHERE member = 'cargo_app'::regrole) THEN
+    RAISE EXCEPTION 'cargo_app must be a member of no other role';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_class WHERE relowner = 'cargo_app'::regrole) THEN
+    RAISE EXCEPTION 'cargo_app must own no table: the migrator''s role owns them';
   END IF;
   EXECUTE format('GRANT CONNECT ON DATABASE %I TO cargo_app', current_database());
 END $role$;
@@ -176,3 +186,4 @@ GRANT UPDATE (state,issued_number,issued_on,issued_evidence_ref,issued_by,issued
 GRANT UPDATE (released) ON cargo_fin.fapiao_covered_note TO cargo_app;
 GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA bento TO cargo_app;
 GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA bento TO cargo_app;
+COMMIT;

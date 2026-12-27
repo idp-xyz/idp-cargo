@@ -57,6 +57,24 @@ jobs:
         run: |
           psql -h 127.0.0.1 -U postgres -d cargo_contract -v ON_ERROR_STOP=1 -q -f migrations/grants/cargo_app.sql
           psql -h 127.0.0.1 -U postgres -d cargo_contract -v ON_ERROR_STOP=1 -q -c "ALTER ROLE cargo_app PASSWORD 'ci-app-only'"
+      # A managed database gives no superuser: the migrations and the grants, run again too, as an owner that is none, and
+      # the application's rights the same as above (V2.197).
+      - name: The migrator needs no superuser
+        env:
+          OWNED: postgres://cargo_owner:ci-owner-only@127.0.0.1:5432/cargo_owned?sslmode=disable
+          FULL: postgres://postgres:ci-only@127.0.0.1:5432/cargo_contract?sslmode=disable
+        run: |
+          psql "$FULL" -v ON_ERROR_STOP=1 -q -c "CREATE ROLE cargo_owner LOGIN PASSWORD 'ci-owner-only' NOSUPERUSER NOBYPASSRLS CREATEROLE"
+          psql "$FULL" -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE cargo_owned OWNER cargo_owner"
+          IDP_CARGO_MIGRATOR_DSN="$OWNED" go run ./cmd/cargo-migrate -manifest migrations/manifest/contexts.txt -apply > /tmp/migrate-owned
+          tail -2 /tmp/migrate-owned
+          for run in first second; do psql "$OWNED" -v ON_ERROR_STOP=1 -q -f migrations/grants/cargo_app.sql; done
+          rights="SELECT table_schema, table_name, column_name, privilege_type FROM information_schema.column_privileges WHERE grantee='cargo_app'
+            UNION ALL SELECT table_schema, table_name, '', privilege_type FROM information_schema.table_privileges WHERE grantee='cargo_app' ORDER BY 1,2,3,4"
+          psql "$FULL" -v ON_ERROR_STOP=1 -At -c "$rights" > /tmp/rights-full
+          psql "$OWNED" -v ON_ERROR_STOP=1 -At -c "$rights" > /tmp/rights-owned
+          test "$(wc -l < /tmp/rights-owned)" -gt 1000
+          diff /tmp/rights-full /tmp/rights-owned
       - name: Real ORG + Bento contracts (no skipped DB tests)
         run: go test -tags integration -count=1 -timeout 30m -v ./...
       - name: Race detector

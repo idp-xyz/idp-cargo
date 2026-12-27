@@ -19,7 +19,7 @@
 #   up      start the container (postgres:16.15) unless it runs already, and wait until it accepts connections;
 #           a stopped one (the machine restarted) is started again with its data: for an empty database run down first
 #   env     print export lines for IDP_CARGO_MIGRATOR_DSN and IDP_CARGO_POSTGRES_DSN, as CI sets them
-#   grants  create the application role and apply the grants of the CI workflow (run after the migrations)
+#   grants  create the application role and apply its grants, migrations/grants/cargo_app.sql (run after the migrations)
 #   down    remove the container and its data
 set -euo pipefail
 

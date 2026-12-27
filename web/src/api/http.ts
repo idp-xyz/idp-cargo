@@ -43,6 +43,7 @@ async function call(path: string, init: RequestInit): Promise<Response> {
   const method = init.method ?? 'GET';
   const bare = path.split('?')[0] ?? path;
   const login = sessionOf()?.login;
+  const token = tokenOf();
   let res: Response;
   try {
     res = await fetch(path, init);
@@ -53,6 +54,7 @@ async function call(path: string, init: RequestInit): Promise<Response> {
   }
   if (sessionOf()?.login !== login) throw sessionChanged();
   recordCall({ at, method, path: bare, status: res.status, correlationId: res.headers.get('X-Correlation-ID'), ms: Math.round(performance.now() - started) });
+  if (res.status === 401 && tokenOf() === token) unauthorized(); // not of a token renewed since: the new one may well be good (V2.197)
   return res;
 }
 
@@ -68,7 +70,6 @@ function headers(extra: Record<string, string> = {}): Headers {
 }
 
 async function settle<T>(res: Response): Promise<Answer<T>> {
-  if (res.status === 401) unauthorized();
   if (!res.ok) throw new ApiError(await problemOf(res));
   const data = res.status === 204 ? (undefined as T) : ((await res.json()) as T);
   return { data, etag: res.headers.get('ETag') };
@@ -115,7 +116,6 @@ export async function uploadEvidence(module: string, file: Blob, mediaType: stri
 export async function fetchEvidence(storageId: string): Promise<{ blob: Blob; name: string }> {
   if (!tokenOf()) throw signedOut();
   const res = await call(`/v1/evidence-files/${encodeURIComponent(storageId)}`, { headers: headers({}) });
-  if (res.status === 401) unauthorized();
   if (!res.ok) throw new ApiError(await problemOf(res));
   const named = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1];
   return { blob: await res.blob(), name: named ?? storageId };
