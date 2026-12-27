@@ -718,9 +718,24 @@ describe('the pages', () => {
     show(<HouseManifestPage />);
     await screen.findByText(c.manifests.noLimit.NO_CY_CUT_OFF!('BK-1'));
     expect(screen.getByRole('link', { name: `${c.manifests.toBooking} BK-1` })).toBeTruthy();
+    expect(screen.getByText(c.manifests.noLimitDo.NO_CY_CUT_OFF!)).toBeTruthy();
     expect(screen.getByText(c.manifests.noProblems)).toBeTruthy();
     expect(screen.getByText(c.manifests.remindersNote)).toBeTruthy();
     expect(screen.getByText('没有填发货人企业代码')).toBeTruthy();
+  });
+
+  it('a limit not known when it was handed over keeps the latest it could be, and its hand-over shows it (the review of V2.201, M1, M2)', async () => {
+    filedManifest({ no_deadline: 'UNKNOWN_AT_HAND_OVER', deadline_no_later_than: '2026-01-01T00:00:00Z' });
+    const x = answers['/house-manifests/X'] as { hand_overs: Record<string, unknown>[] };
+    x.hand_overs[0]!.deadline_no_later_than = '2026-01-01T00:00:00Z';
+    show(<HouseManifestPage />);
+    await screen.findByText(c.manifests.noLimit.UNKNOWN_AT_HAND_OVER!(''));
+    expect(screen.getByText(c.manifests.noLimitDo.UNKNOWN_AT_HAND_OVER!)).toBeTruthy();
+    const dialog = await manifestDialog();
+    expect(dialog.getByText(c.manifests.changeWhy.latest)).toBeTruthy();
+    fireEvent.click(dialog.getByRole('button', { name: zhCN.command.cancel }));
+    fireEvent.click(screen.getByRole('tab', { name: c.manifests.tabs.handOvers }));
+    expect((await screen.findAllByText(new RegExp(`^${c.manifests.latest}`))).length).toBeGreaterThan(0);
   });
 
   it('a screening hold is told without whom it holds (M5)', async () => {

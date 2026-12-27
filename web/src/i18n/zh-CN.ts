@@ -323,7 +323,7 @@ export const zhCN = {
       CUSTOMS_HOLD: '被海关扣留：配合查验并跟进',
       DECLARATION_REJECTED: '报关单被退回：按原因改正后重报',
       MANIFEST_RETURNED: '分舱单被退回：按原因改正后重发',
-      MANIFEST_DEADLINE: '分舱单时限将到：在时限前发送',
+      MANIFEST_DEADLINE: '分舱单时限将到、已过，或缺截重箱时间算不出：打开分舱单看时限，尽快发送',
       COST_DISPUTE: '费用有争议：与对方核对后处理',
       MISSING_CUSTOMS_CASE: '缺报关案：建立报关案',
       CUSTOMS_ORDERS_DISAGREE: '报关与订单不一致：核对后更正',

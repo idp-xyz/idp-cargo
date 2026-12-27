@@ -6,10 +6,16 @@
 --     shipment's case (not cancelled) that is not disputed, checked already or not, other than a rejection or a withdrawal
 --     approved; of a hand-over still with the broker; of an exporter's case, with no return verified of the same number at or
 --     after it (of any number, when it states none);
---   * check_manifest_submission is 000004's, redefined whole, with that rule before the time limit's.
--- What only the domain keeps (九 2): a limit not known (a booking without its CY cut-off) is recorded with no hand-over, and a
--- change after the latest it can be states its application all the same.
--- No row changes, and no lock but on the function replaced: a hand-over recorded before keeps what it was recorded with.
+--   * manifest_submission.no_later_than (九 2): of a hand-over made while the time limit was not known (a booking without its CY
+--     cut-off), the latest the limit could be; the filing's limit is not later than it afterwards, whatever becomes of the
+--     house or its booking (十八 1), as the domain's FilingLimit;
+--   * check_manifest_submission is 000004's, redefined whole, with the first rule before the time limit's and the time limit
+--     so bounded; check_manifest_submission_change is 000004's with the new column among those that never change.
+-- No row changes: a hand-over recorded before keeps what it was recorded with, and none has a no_later_than.
+-- Locks: ACCESS EXCLUSIVE on manifest_submission while the column and its check are added (its rows are read once).
+
+ALTER TABLE cargo_cus.manifest_submission ADD COLUMN no_later_than timestamptz,
+  ADD CONSTRAINT manifest_submission_no_later_than CHECK (no_later_than IS NULL OR deadline_at IS NULL);
 
 CREATE FUNCTION cargo_cus.export_declared(p_tenant text, p_shipment text) RETURNS boolean LANGUAGE sql STABLE AS $fn$
   SELECT EXISTS (SELECT 1 FROM cargo_cus.customs_case c JOIN cargo_cus.customs_receipt r ON r.tenant_id = c.tenant_id AND r.case_id = c.case_id
@@ -75,9 +81,17 @@ BEGIN
       RAISE EXCEPTION 'cargo_cus: hand-over %/% changes a filing of goods declared for export without the change application', NEW.tenant_id,
         NEW.submission_id USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_change_application';
     END IF;
+    -- the first limit recorded that is not later than the latest it could be at an earlier hand-over; without one, the
+    -- earliest of now's and of what the hand-overs recorded as the latest (V2.201)
     SELECT e.deadline_at INTO filing_limit FROM cargo_cus.manifest_submission e WHERE e.tenant_id = NEW.tenant_id AND e.manifest_id = NEW.manifest_id
-      AND e.status NOT IN ('BLOCKED','FAILED') AND e.deadline_at IS NOT NULL ORDER BY e.sent_at, e.submission_id LIMIT 1;
-    filing_limit := coalesce(filing_limit, NEW.deadline_at);
+      AND e.status NOT IN ('BLOCKED','FAILED') AND e.deadline_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM cargo_cus.manifest_submission p
+        WHERE p.tenant_id = e.tenant_id AND p.manifest_id = e.manifest_id AND p.status NOT IN ('BLOCKED','FAILED') AND p.no_later_than < e.deadline_at
+          AND (p.sent_at, p.entered_at, p.submission_id) < (e.sent_at, e.entered_at, e.submission_id))
+      ORDER BY e.sent_at, e.entered_at, e.submission_id LIMIT 1;
+    IF filing_limit IS NULL THEN
+      SELECT least(NEW.deadline_at, NEW.no_later_than, min(p.no_later_than)) INTO filing_limit FROM cargo_cus.manifest_submission p
+        WHERE p.tenant_id = NEW.tenant_id AND p.manifest_id = NEW.manifest_id AND p.status NOT IN ('BLOCKED','FAILED');
+    END IF;
     IF filing_limit IS NOT NULL AND greatest(NEW.sent_at, NEW.entered_at) > filing_limit THEN
       RAISE EXCEPTION 'cargo_cus: hand-over %/% changes a filing after its time limit (%) without the change application', NEW.tenant_id,
         NEW.submission_id, filing_limit USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_change_application';
@@ -102,6 +116,21 @@ BEGIN
         NEW.transmitter_party_id, NEW.tenant_id, NEW.submission_id, v_then.version, v_now.version
         USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_transmitter_in_force';
     END IF;
+  END IF;
+  RETURN NEW;
+END $fn$;
+
+-- A hand-over changes its status only (000004's, with no_later_than).
+CREATE OR REPLACE FUNCTION cargo_cus.check_manifest_submission_change() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF (NEW.tenant_id, NEW.submission_id, NEW.manifest_id, NEW.version, NEW.transmitter_party_id, NEW.transmitter_code, NEW.capability_version, NEW.pdf_sha256,
+      NEW.block_reason, NEW.deadline_at, NEW.deadline_source, NEW.no_later_than, NEW.change_situation, NEW.change_evidence_reference,
+      NEW.change_evidence_sha256, NEW.sent_by, NEW.sent_at, NEW.entered_at)
+     IS DISTINCT FROM (OLD.tenant_id, OLD.submission_id, OLD.manifest_id, OLD.version, OLD.transmitter_party_id, OLD.transmitter_code, OLD.capability_version,
+      OLD.pdf_sha256, OLD.block_reason, OLD.deadline_at, OLD.deadline_source, OLD.no_later_than, OLD.change_situation, OLD.change_evidence_reference,
+      OLD.change_evidence_sha256, OLD.sent_by, OLD.sent_at, OLD.entered_at) THEN
+    RAISE EXCEPTION 'cargo_cus: hand-over %/% changes only its status', OLD.tenant_id, OLD.submission_id
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'manifest_submission_frozen';
   END IF;
   RETURN NEW;
 END $fn$;

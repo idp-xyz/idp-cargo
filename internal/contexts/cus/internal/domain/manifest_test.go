@@ -193,7 +193,7 @@ func TestPartyCodesAreReminders(t *testing.T) {
 
 // V2.201 (九 2, 3): a change or a deletion of a filing handed over states its change application once the goods are
 // declared, before the limit too, and, while the limit is not known, once it passed whatever it is; a first filing never
-// does; the limit not known is not recorded.
+// does; of a limit not known the hand-over records the latest it can be.
 func TestChangeOfDeclaredGoods(t *testing.T) {
 	filed := func(limit Deadline) *Manifest {
 		t.Helper()
@@ -242,12 +242,43 @@ func TestChangeOfDeclaredGoods(t *testing.T) {
 		{"nothing known of the limit", Deadline{}, false, nil, 90, ""},
 	} {
 		m := filed(c.limit)
-		if s := m.State().Submissions[0]; !s.Deadline.NoLaterThan.IsZero() || !s.Deadline.At.Equal(c.limit.At) {
+		if s := m.State().Submissions[0]; !s.Deadline.NoLaterThan.Equal(c.limit.NoLaterThan) || !s.Deadline.At.Equal(c.limit.At) {
 			t.Fatalf("%s: recorded %+v", c.name, s.Deadline)
 		}
 		err := m.HandOver("HM-S2", transmitter, 1, strings.Repeat("cd", 32), c.limit, c.declared, c.change, "docs-1", hours(c.at), hours(c.at))
 		if c.want == "" && err != nil || c.want != "" && (!errors.Is(err, ErrChangeApplication) || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
+
+// The review of V2.201, M1 (十八 1): what a hand-over recorded as the latest the limit could be holds afterwards, whatever
+// becomes of the house or its booking; the limit, once known, counts when it is not later than that.
+func TestFilingLimitNotKnownAtTheHandOver(t *testing.T) {
+	sent := func(status SubmissionStatus, d Deadline) ManifestSubmission {
+		return ManifestSubmission{Submission: Submission{Status: status}, Deadline: d}
+	}
+	at := func(h int) Deadline { return Deadline{At: hours(h), Source: "the test's"} }
+	latest := func(h int) Deadline { return Deadline{NoLaterThan: hours(h)} }
+	for _, c := range []struct {
+		name string
+		subs []ManifestSubmission
+		now  Deadline
+		want Deadline
+	}{
+		{"moved to another master, its limit later", []ManifestSubmission{sent(SubmissionAcknowledged, latest(10))}, at(40), latest(10)},
+		{"moved, the other booking without its cut-off either", []ManifestSubmission{sent(SubmissionAcknowledged, latest(10))}, latest(40), latest(10)},
+		{"in no consolidation any more", []ManifestSubmission{sent(SubmissionAcknowledged, latest(10))}, Deadline{}, latest(10)},
+		{"the cut-off entered", []ManifestSubmission{sent(SubmissionAcknowledged, latest(10))}, at(8), at(8)},
+		{"sails earlier, still without it", []ManifestSubmission{sent(SubmissionAcknowledged, latest(10))}, latest(7), latest(7)},
+		{"the cut-off's limit recorded by the next hand-over", []ManifestSubmission{sent(SubmissionReturned, latest(10)), sent(SubmissionSent, at(8))}, at(40), at(8)},
+		{"another master's limit recorded by the next hand-over", []ManifestSubmission{sent(SubmissionAcknowledged, latest(10)), sent(SubmissionSent, at(40))}, at(40), latest(10)},
+		{"the first hand-over's limit known, a later one's not", []ManifestSubmission{sent(SubmissionAcknowledged, at(20)), sent(SubmissionSent, latest(10))}, latest(10), at(20)},
+		{"blocked and failed ones do not count", []ManifestSubmission{sent(SubmissionBlocked, latest(5)), sent(SubmissionFailed, latest(6))}, at(40), at(40)},
+	} {
+		m := &Manifest{state: ManifestState{Submissions: c.subs}}
+		if got := m.FilingLimit(c.now); !got.At.Equal(c.want.At) || !got.NoLaterThan.Equal(c.want.NoLaterThan) {
+			t.Errorf("%s: %+v", c.name, got)
 		}
 	}
 }

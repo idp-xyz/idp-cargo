@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -206,10 +207,14 @@ func TestUnknownManifestLimit(t *testing.T) {
 		{"not checked", evtSettings{evtapi.SettingLeadHouseManifest: setting(evtapi.SettingNotChecked, 0)}, at(10), 11, 0, false, ""},
 		{"not set", evtSettings{}, at(10), 11, 0, false, ""},
 	} {
+		key := "CUS:HM-3:DEADLINE:UNKNOWN"
+		if !c.latest.IsZero() { // another sailing is judged afresh (its review, L2)
+			key += ":" + stamp(c.latest)
+		}
 		r := manifestRead{shipment: "SH-1", manifests: []cusapi.HouseManifest{fresh}}
 		got, err := r.triggers(c.cfg, at(c.hour), unknown(c.latest))
 		if err != nil || len(got) != c.n || c.n == 1 && (got[0].Active != c.active || got[0].Severity != c.severity || got[0].Kind != evtapi.CaseManifestDeadline ||
-			got[0].Role != RoleDocs || got[0].Key != "CUS:HM-3:DEADLINE:UNKNOWN" || !strings.Contains(got[0].Why, "booking B-1, B-2 has no CY cut-off")) {
+			got[0].Role != RoleDocs || got[0].Key != key || !strings.Contains(got[0].Why, "booking B-1, B-2 has no CY cut-off")) {
 			t.Errorf("%s: %+v %v", c.name, got, err)
 		}
 	}
@@ -224,5 +229,37 @@ func TestUnknownManifestLimit(t *testing.T) {
 		return cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitBooking}, nil
 	}); len(got) != 0 {
 		t.Fatalf("no booking yet: %+v", got)
+	}
+	// handed over while it was not known: not later than what it could be then, whatever the house's bookings say now (M1)
+	sent := fresh
+	sent.HandOvers = []cusapi.ManifestHandOver{{SubmissionID: "S-B", Status: cusapi.SubmissionBlocked, DeadlineNoLaterThan: at(2)},
+		{SubmissionID: "S-1", Status: cusapi.SubmissionSent, DeadlineNoLaterThan: at(10)}}
+	r.manifests = []cusapi.HouseManifest{sent}
+	now := func(x cusapi.ManifestTimeLimit) limitOf {
+		return func(cusapi.HouseManifest) (cusapi.ManifestTimeLimit, error) { return x, nil }
+	}
+	for _, c := range []struct {
+		name      string
+		now       cusapi.ManifestTimeLimit
+		key, says string
+	}{
+		{"another master's limit", cusapi.ManifestTimeLimit{At: at(30), Source: "another's"}, "UNKNOWN:" + stamp(at(10)), "not known when it was handed over"},
+		{"no booking any more", cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitBooking}, "UNKNOWN:" + stamp(at(10)), "not known when it was handed over"},
+		{"a later sailing without it", cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff, Bookings: []string{"B-1"}, NoLaterThan: at(30)}, "UNKNOWN:" + stamp(at(10)), "booking B-1 has no CY cut-off"},
+		{"the cut-off entered", cusapi.ManifestTimeLimit{At: at(8), Source: "its CY cut-off"}, stamp(at(8)), "its CY cut-off"},
+	} {
+		if got, err := r.triggers(ahead, at(11), now(c.now)); err != nil || len(got) != 1 || !got[0].Active || got[0].Severity != evtapi.SeverityHigh ||
+			got[0].Key != "CUS:HM-3:DEADLINE:"+c.key || !strings.Contains(got[0].Why, c.says) {
+			t.Errorf("%s: %+v %v", c.name, got, err)
+		}
+	}
+	// many bookings are named by the first of them: a case's text has a length (L3)
+	r.manifests = []cusapi.HouseManifest{fresh}
+	many := cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff}
+	for i := range 40 {
+		many.Bookings = append(many.Bookings, fmt.Sprintf("%s-%d", strings.Repeat("B", 120), i))
+	}
+	if got, _ := r.triggers(ahead, at(11), now(many)); len(got) != 1 || len(got[0].Why) > 1000 || !strings.Contains(got[0].Why, "and 37 more") {
+		t.Fatalf("many bookings: %+v", got)
 	}
 }

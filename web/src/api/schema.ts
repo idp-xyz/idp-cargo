@@ -10247,6 +10247,8 @@ export interface components {
             change?: components["schemas"]["cus.ChangeApplication"] | null;
             /** Format: date-time */
             deadline_at?: string;
+            /** Format: date-time */
+            deadline_no_later_than?: string;
             deadline_source?: string;
             outcomes?: components["schemas"]["cus.HandOverOutcome"][];
             pdf_sha256?: string;

@@ -34,6 +34,7 @@ const (
 	NoLimitDeparture     = "NO_DEPARTURE"          // by air: no booking's first leg has its departure
 	NoLimitAirNotSet     = "AIR_LIMIT_NOT_SET"     // by air: the tenant set no figure (evt.HouseManifestAirLimit)
 	NoLimitAirNotChecked = "AIR_LIMIT_NOT_CHECKED" // by air: the tenant set that there is none
+	NoLimitAtHandOver    = "UNKNOWN_AT_HAND_OVER"  // not known when it was handed over first: the latest it could be then holds
 
 	// What is known of the shipment's export declaration (V2.201).
 	ExportWithBroker = "WITH_BROKER" // handed over to the broker, no answer of customs recorded
@@ -214,20 +215,21 @@ type ManifestVersion struct {
 
 // ManifestHandOver is a hand-over of a house manifest version to a transmitter.
 type ManifestHandOver struct {
-	SubmissionID       string
-	Version            int
-	TransmitterPartyID string
-	TransmitterCode    string `json:",omitzero"`
-	CapabilityVersion  int    `json:",omitzero"`
-	Status             string
-	PDFSHA256          string             `json:"pdf_sha256,omitzero"`
-	BlockReason        string             `json:",omitzero"`
-	DeadlineAt         time.Time          `json:",omitzero"`
-	DeadlineSource     string             `json:",omitzero"`
-	Change             *ChangeApplication `json:",omitzero"`
-	SentBy             string
-	SentAt             time.Time
-	Outcomes           []HandOverOutcome
+	SubmissionID        string
+	Version             int
+	TransmitterPartyID  string
+	TransmitterCode     string `json:",omitzero"`
+	CapabilityVersion   int    `json:",omitzero"`
+	Status              string
+	PDFSHA256           string             `json:"pdf_sha256,omitzero"`
+	BlockReason         string             `json:",omitzero"`
+	DeadlineAt          time.Time          `json:",omitzero"`
+	DeadlineSource      string             `json:",omitzero"`
+	DeadlineNoLaterThan time.Time          `json:",omitzero"` // of a limit not known then, the latest it could be (V2.201)
+	Change              *ChangeApplication `json:",omitzero"`
+	SentBy              string
+	SentAt              time.Time
+	Outcomes            []HandOverOutcome
 }
 
 // HouseManifest is a house manifest with its versions, hand-overs and receipts.
@@ -346,7 +348,7 @@ type HouseDocumentManifestFacts struct {
 
 // ManifestTimeLimit is the time limit of a shipment's house manifest and where it comes from, or why there is none
 // (V2.201; 验收标准_阶段12_试点准备.md 九 2, 4): Unknown, of NO_CY_CUT_OFF with the bookings that lack it and what the limit is not
-// later than, once known.
+// later than, once known; of UNKNOWN_AT_HAND_OVER, which CUS answers itself, with the latter only.
 type ManifestTimeLimit struct {
 	At          time.Time
 	Source      string

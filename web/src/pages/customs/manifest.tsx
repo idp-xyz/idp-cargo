@@ -162,7 +162,7 @@ export function HouseManifestPage() {
           [m.facts.level, enums.name('cus.level', x.level)],
           [m.facts.deadline, <Deadline key="t" x={x} />],
           ...(x.deadline_source ? [[m.facts.source, customsSays(x.deadline_source)] as [string, string]] : []),
-          ...(m.noLimitDo[x.no_deadline ?? ''] ? [[m.facts.noLimit, <NoLimitHelp key="n" x={x} />] as [string, ReactNode]] : []),
+          ...(m.noLimitDo[x.no_deadline ?? ''] ? [[x.no_deadline === 'UNKNOWN_AT_HAND_OVER' ? m.facts.source : m.facts.noLimit, <NoLimitHelp key="n" x={x} />] as [string, ReactNode]] : []),
           ...(x.export_declaration ? [[m.facts.export, m.export[x.export_declaration] ?? x.export_declaration] as [string, string]] : []),
         ]} />
         {pdf.problem}
@@ -193,7 +193,8 @@ export function HouseManifestPage() {
             { id: 'transmitter', header: m.handOverCols.transmitter, accessorFn: (h) => (h.transmitter_code ? zhCN.withNote(h.transmitter_party_id ?? '', h.transmitter_code) : (h.transmitter_party_id ?? '')) },
             { id: 'status', header: m.handOverCols.status, accessorFn: (h) => enums.name('cus.hand_over.status', h.status), cell: (v) => <Tag tone={handOverTone(v.row.original.status)}>{enums.name('cus.hand_over.status', v.row.original.status)}</Tag> },
             { id: 'at', header: m.handOverCols.at, accessorFn: (h) => h.sent_at ?? '', cell: (v) => <span>{who(v.row.original.sent_by)} · <DateTime at={v.row.original.sent_at} /></span> },
-            { id: 'deadline', header: m.handOverCols.deadline, accessorFn: (h) => (isSet(h.deadline_at) ? h.deadline_at : ''), cell: (v) => (isSet(v.row.original.deadline_at) ? <DateTime at={v.row.original.deadline_at} /> : <Unset />) },
+            { id: 'deadline', header: m.handOverCols.deadline, accessorFn: (h) => (isSet(h.deadline_at) ? h.deadline_at : isSet(h.deadline_no_later_than) ? h.deadline_no_later_than : ''),
+              cell: (v) => (isSet(v.row.original.deadline_at) ? <DateTime at={v.row.original.deadline_at} /> : isSet(v.row.original.deadline_no_later_than) ? <span>{m.latest} <DateTime at={v.row.original.deadline_no_later_than} /></span> : <Unset />) },
             { id: 'change', header: m.changeColumn, enableSorting: false, accessorFn: (h) => h.change?.situation ?? '', cell: (v) => (v.row.original.change ? <span className="flex flex-col items-start"><span>{v.row.original.change.situation}</span><EvidenceView reference={v.row.original.change.evidence_ref} sha={v.row.original.change.evidence_sha256} /></span> : null) },
             { id: 'outcomes', header: m.handOverCols.outcomes, enableSorting: false, accessorFn: () => '', cell: (v) => <Outcomes list={v.row.original.outcomes} block={v.row.original.block_reason} /> },
             { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (v) => (outcomesFor(v.row.original.status, answered(v.row.original.submission_id)).length > 0 ? act(zhCN.customs.declaration.outcome, 'cus:RecordManifestOutcome', { outcome: v.row.original }, x.status === 'OPEN') : null) },
@@ -320,7 +321,7 @@ function HandOverDialog({ x, id, common, pdf }: { x: Manifest; id: string; commo
       {capability.isSuccess && listed.length === 0 && <p role="alert" className="text-amber-900">{m.noTransmitters}</p>}
       <SelectField label={m.transmitter} value={form.transmitter} onChange={(v) => set({ transmitter: v })} empty="" hint={m.transmitterHint} options={listed.map((b) => ({ value: b.party_id ?? '', label: zhCN.withNote(b.party_id ?? '', b.customs_code ?? '') }))} />
       <p className="flex flex-wrap items-center gap-2"><span className="text-idpxyz-textMuted">{m.facts.deadline}</span><Deadline x={x} /></p>
-      {m.noLimitDo[x.no_deadline ?? ''] && <p className="text-[13px] text-idpxyz-textMuted">{m.noLimitDo[x.no_deadline ?? '']}</p>}
+      {m.noLimitDo[x.no_deadline ?? ''] && <p className="text-[13px] text-idpxyz-textMuted">{m.noLimitDo[x.no_deadline ?? '']}{isSet(x.deadline_no_later_than) && <> {m.latest} <DateTime at={x.deadline_no_later_than} /></>}</p>}
       {why === '' && filedBefore(x) && (
         <>
           {x.export_declaration === 'WITH_BROKER' && <p className="text-amber-900">{m.withBroker}</p>}

@@ -156,7 +156,7 @@ func manifestView(x *domain.Manifest, revision int64) api.HouseManifest {
 	for _, s := range st.Submissions {
 		h := api.ManifestHandOver{SubmissionID: s.SubmissionID, Version: s.Version, TransmitterPartyID: s.BrokerPartyID, TransmitterCode: s.BrokerCustomsCode,
 			CapabilityVersion: s.CapabilityVersion, Status: string(s.Status), PDFSHA256: s.PDFSHA256, BlockReason: s.BlockReason, DeadlineAt: s.Deadline.At,
-			DeadlineSource: s.Deadline.Source, SentBy: s.SentBy, SentAt: s.SentAt, Outcomes: []api.HandOverOutcome{}}
+			DeadlineSource: s.Deadline.Source, DeadlineNoLaterThan: s.Deadline.NoLaterThan, SentBy: s.SentBy, SentAt: s.SentAt, Outcomes: []api.HandOverOutcome{}}
 		if s.Change != nil {
 			h.Change = &api.ChangeApplication{Situation: s.Change.Situation, EvidenceRef: s.Change.EvidenceRef, EvidenceSHA256: s.Change.EvidenceSHA256}
 		}

@@ -4791,6 +4791,10 @@
             "format": "date-time",
             "type": "string"
           },
+          "deadline_no_later_than": {
+            "format": "date-time",
+            "type": "string"
+          },
           "deadline_source": {
             "type": "string"
           },

@@ -27,7 +27,7 @@ export function manifestsParams(s: ManifestsSearch, entity: string): Record<stri
   return { filing_status: s.show === 'RETURNED' ? 'RETURNED' : (s.filing ?? ''), needs_update: s.show === 'UPDATE' ? 'true' : '', master_number: (s.master ?? '').trim(), legal_entity_id: entity };
 }
 
-type Limit = Pick<ManifestRow, 'deadline_at' | 'to_hand_over' | 'status' | 'no_deadline' | 'no_deadline_bookings' | 'deadline_no_later_than'>;
+type Limit = Pick<ManifestRow, 'deadline_at' | 'to_hand_over' | 'status' | 'filing_status' | 'no_deadline' | 'no_deadline_bookings' | 'deadline_no_later_than'>;
 
 /** Whether the time limit of what is still to hand over has passed, or passes within a day: a filed manifest with a
  * change prepared too (V2.192's recheck, N5). One not known has passed once the latest it can be has (V2.201). */
@@ -63,8 +63,8 @@ export function manifestsCSVCells(x: ManifestRow, name: (field: string, value?: 
 
 export function Deadline({ x }: { x: Limit }) {
   const state = deadlineState(x, new Date(serverNow()));
-  // what people can mend is told apart from what only waits
-  const mend = x.no_deadline === 'NO_CY_CUT_OFF' || x.no_deadline === 'AIR_LIMIT_NOT_SET';
+  // what people can mend is told apart from what only waits; once customs accepted the filing nothing is due
+  const mend = (x.no_deadline === 'NO_CY_CUT_OFF' || x.no_deadline === 'AIR_LIMIT_NOT_SET') && (x.to_hand_over || x.filing_status !== 'FILED');
   return (
     <span className="flex flex-wrap items-center gap-1">
       {isSet(x.deadline_at) ? <DateTime at={x.deadline_at} /> : mend ? <Tag tone="warning">{noDeadlineSays(x)}</Tag> : <span className="text-idpxyz-textMuted">{noDeadlineSays(x)}</span>}

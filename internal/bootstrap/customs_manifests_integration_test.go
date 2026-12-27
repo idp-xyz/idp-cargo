@@ -649,7 +649,7 @@ func TestHouseManifestOfDeclaredGoodsV2201(t *testing.T) {
 	}
 	must("with its application", hand(id, "HD-4", app))
 
-	// a time limit not known: recorded with no hand-over; past the latest it can be, a change states its application
+	// a time limit not known: the hand-over records the latest it can be, apart; past it a change states its application
 	w.docs.limit(time.Time{})
 	w.docs.mu.Lock()
 	w.docs.unknown = cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff, Bookings: []string{"BK-1"}, NoLaterThan: now().Add(time.Hour)}
@@ -660,8 +660,13 @@ func TestHouseManifestOfDeclaredGoodsV2201(t *testing.T) {
 		t.Fatalf("the row of one without its limit: %+v", row)
 	}
 	must("handed over without a known limit", hand(id2, "HE-1", nil))
-	if h := get(id2).HandOvers[0]; !h.DeadlineAt.IsZero() || h.DeadlineSource != "" {
+	if h := get(id2).HandOvers[0]; !h.DeadlineAt.IsZero() || h.DeadlineSource != "" || h.DeadlineNoLaterThan.IsZero() {
 		t.Fatalf("a limit recorded: %+v", h)
+	}
+	// with the transmitter it is said to be unknown all the same, and why (the review of V2.201, M2)
+	if x, row := get(id2), manifestListHolds(t, ctx, m, tenant)[id2]; x.NoDeadline != cusapi.NoLimitCYCutOff || len(x.NoDeadlineBookings) != 1 ||
+		x.DeadlineNoLaterThan.IsZero() || row.ToHandOver || row.NoDeadline != x.NoDeadline {
+		t.Fatalf("with the transmitter: %+v %+v", x, row)
 	}
 	accept(id2, "HE-1", "HB-HBL-E")
 	issue("HBL-E", 2)
@@ -672,6 +677,50 @@ func TestHouseManifestOfDeclaredGoodsV2201(t *testing.T) {
 		t.Fatalf("a change past the latest the limit can be: %v", err)
 	}
 	must("with its application", hand(id2, "HE-3", app))
+
+	// the house moves to another master after the hand-over, or to none: the filing's limit is not later than the latest it
+	// could be then (十八 1; the review of V2.201, M1); the database holds the same
+	latest := now().Add(2 * time.Second).Truncate(time.Microsecond)
+	set := func(x cusapi.ManifestTimeLimit) {
+		w.docs.mu.Lock()
+		w.docs.unknown = x
+		w.docs.mu.Unlock()
+	}
+	set(cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff, Bookings: []string{"BK-1"}, NoLaterThan: latest})
+	id3 := issue("HBL-F", 1)
+	must("handed over in time", hand(id3, "HF-1", nil))
+	accept(id3, "HF-1", "HB-HBL-F")
+	issue("HBL-F", 2)
+	set(cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitBooking})
+	if x := get(id3); x.NoDeadline != cusapi.NoLimitAtHandOver || !x.DeadlineNoLaterThan.Equal(latest) {
+		t.Fatalf("its booking gone: %q %s", x.NoDeadline, x.DeadlineNoLaterThan)
+	}
+	time.Sleep(time.Until(latest) + 50*time.Millisecond)
+	if err = hand(id3, "HF-2", nil); !refused(err, "not known") {
+		t.Fatalf("a change after the latest the limit could be, its booking gone: %v", err)
+	}
+	if got := constraint(raw(id3, "HF-RAW", 2)); got != "manifest_submission_change_application" {
+		t.Fatalf("the same by hand: %s", got)
+	}
+	w.docs.limit(now().Add(48 * time.Hour)) // under another master, whose cut-off is known and later
+	if x := get(id3); x.NoDeadline != cusapi.NoLimitAtHandOver || !x.DeadlineAt.IsZero() || !x.DeadlineNoLaterThan.Equal(latest) {
+		t.Fatalf("under another master: %+v", x)
+	}
+	if err = hand(id3, "HF-3", nil); !refused(err, "not known") {
+		t.Fatalf("a change under another master's later limit: %v", err)
+	}
+	must("with its application", hand(id3, "HF-4", app))
+	if h := get(id3).HandOvers; !h[len(h)-1].DeadlineNoLaterThan.IsZero() || h[len(h)-1].DeadlineAt.IsZero() {
+		t.Fatalf("the limit of then, recorded: %+v", h[len(h)-1])
+	}
+	if x := get(id3); x.NoDeadline != cusapi.NoLimitAtHandOver || !x.DeadlineNoLaterThan.Equal(latest) { // the other master's is not this filing's
+		t.Fatalf("after the change: %+v", x)
+	}
+	accept(id3, "HF-4", "HB-HBL-F")
+	issue("HBL-F", 3)
+	if got := constraint(raw(id3, "HF-RAW", 3)); got != "manifest_submission_change_application" {
+		t.Fatalf("by hand, the other master's later limit recorded meanwhile: %s", got)
+	}
 }
 
 // V2.152: reconciliations of one house bill racing open one manifest; hand-overs of one manifest racing hand one over;

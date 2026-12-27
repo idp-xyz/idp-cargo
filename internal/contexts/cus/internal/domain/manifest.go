@@ -219,7 +219,7 @@ type ChangeApplication struct {
 
 // Deadline is the time limit of a house manifest's filing and where it comes from; zero At: none. NoLaterThan is, of a
 // limit not known, what it is not later than, when that much is known (V2.201: a booking without its CY cut-off sails at a
-// known time); it is never recorded.
+// known time). One of the two at most is set.
 type Deadline struct {
 	At          time.Time
 	Source      string
@@ -241,6 +241,9 @@ const maxDeadlineSource = 300
 // recorded is a time limit as a hand-over records it: its source clipped to what the database holds (a booking id and a
 // settings change id may be long; the recheck of V2.153, N1).
 func recorded(d Deadline) Deadline {
+	if d.At.IsZero() {
+		return Deadline{NoLaterThan: d.NoLaterThan.UTC()}
+	}
 	return Deadline{At: d.At.UTC(), Source: clip(d.Source, maxDeadlineSource)}
 }
 
@@ -547,14 +550,30 @@ func (m *Manifest) handable(id, by string, at, entered time.Time) error {
 
 // FilingLimit is the time limit of the house manifest's filing: the one its first hand-over that recorded one (neither
 // blocked nor failed) was handed over against, else now's; the house moving to another master does not move it (the
-// review of V2.152, H4; the owner's decision, 十八 1).
+// review of V2.152, H4; the owner's decision, 十八 1). A hand-over made while the limit was not known recorded the latest it
+// could be (V2.201): the limit is not later than that afterwards, whatever becomes of the house or its booking, and one
+// that is, of another sailing, is not this filing's (the review of V2.201, M1). cus/000009 holds the same.
 func (m *Manifest) FilingLimit(now Deadline) Deadline {
+	var latest time.Time
 	for _, s := range m.state.Submissions {
-		if s.Status != SubmissionBlocked && s.Status != SubmissionFailed && !s.Deadline.At.IsZero() {
-			return s.Deadline
+		d := s.Deadline
+		switch {
+		case s.Status == SubmissionBlocked || s.Status == SubmissionFailed:
+		case !d.At.IsZero():
+			if latest.IsZero() || !d.At.After(latest) {
+				return d
+			}
+		case !d.NoLaterThan.IsZero() && (latest.IsZero() || d.NoLaterThan.Before(latest)):
+			latest = d.NoLaterThan
 		}
 	}
-	return now
+	if latest.IsZero() || !now.At.IsZero() && !now.At.After(latest) {
+		return now
+	}
+	if !now.NoLaterThan.IsZero() && now.NoLaterThan.Before(latest) {
+		latest = now.NoLaterThan
+	}
+	return Deadline{NoLaterThan: latest}
 }
 
 // FilingHandedOver reports whether a filing (no deletion) was handed over: what follows it changes it or deletes it.

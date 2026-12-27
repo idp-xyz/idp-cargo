@@ -432,8 +432,9 @@ func (w *Walk) houseManifestTracking() {
 	w.post(docs, p02+"/hand-overs", "GET "+p02, M{"submission_id": "HMS-H02-1", "transmitter_party_id": "trans-hm", "occurred_at": now()})
 	w.ungateAfter()
 	x := w.get(docs, p02)
-	w.check("时限未知不拦交接，交接里不记时限", dig(x, "hand_overs", 0, "submission_id") == "HMS-H02-1" && dig(x, "hand_overs", 0, "deadline_at") == nil, "%v",
-		dig(x, "hand_overs", 0))
+	w.check("时限未知不拦交接，交接里不记时限，只记最晚不会晚于", dig(x, "hand_overs", 0, "submission_id") == "HMS-H02-1" && dig(x, "hand_overs", 0, "deadline_at") == nil &&
+		dig(x, "hand_overs", 0, "deadline_no_later_than") != nil, "%v", dig(x, "hand_overs", 0))
+	w.check("交出以后仍写时限未知和哪个订舱", dig(x, "no_deadline") == "NO_CY_CUT_OFF" && dig(x, "no_deadline_bookings", 0) == "BK-1", "%v", dig(x, "no_deadline"))
 
 	w.say("时限：设提前 8 小时；刷新后报“分舱单时限”（中），交单证")
 	w.post(ops, "/v1/shipments/SH-H02/exception-cases/refresh", "", M{"occurred_at": now()})
