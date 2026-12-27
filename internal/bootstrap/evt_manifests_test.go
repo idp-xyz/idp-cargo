@@ -243,8 +243,8 @@ func TestUnknownManifestLimit(t *testing.T) {
 		now       cusapi.ManifestTimeLimit
 		key, says string
 	}{
-		{"another master's limit", cusapi.ManifestTimeLimit{At: at(30), Source: "another's"}, "UNKNOWN:" + stamp(at(10)), "not known when it was handed over"},
-		{"no booking any more", cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitBooking}, "UNKNOWN:" + stamp(at(10)), "not known when it was handed over"},
+		{"another master's limit", cusapi.ManifestTimeLimit{At: at(30), Source: "another's"}, stamp(at(10)), "the latest its limit could be when it was handed over"},
+		{"no booking any more", cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitBooking}, stamp(at(10)), "the latest its limit could be when it was handed over"},
 		{"a later sailing without it", cusapi.ManifestTimeLimit{Unknown: cusapi.NoLimitCYCutOff, Bookings: []string{"B-1"}, NoLaterThan: at(30)}, "UNKNOWN:" + stamp(at(10)), "booking B-1 has no CY cut-off"},
 		{"the cut-off entered", cusapi.ManifestTimeLimit{At: at(8), Source: "its CY cut-off"}, stamp(at(8)), "its CY cut-off"},
 	} {

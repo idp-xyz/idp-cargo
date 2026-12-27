@@ -178,6 +178,11 @@ func manifestListHolds(t *testing.T, ctx context.Context, m *cusmodule.Module, t
 			func(r cusapi.HouseManifestSummary) bool { return r.FilingStatus == status && r.NeedsUpdate })
 	}
 	same("to update", cusapi.ListHouseManifestSummaries{NeedsUpdate: true}, func(r cusapi.HouseManifestSummary) bool { return r.NeedsUpdate })
+	for _, r := range list(cusapi.ListHouseManifestSummaries{NoTimeLimits: true}, 200) { // the workbench's
+		if !r.DeadlineAt.IsZero() || r.NoDeadline != "" || !r.DeadlineNoLaterThan.IsZero() {
+			t.Fatalf("a time limit nobody asked for: %+v", r)
+		}
+	}
 	same("to check", cusapi.ListHouseManifestSummaries{AwaitingCheck: true}, func(r cusapi.HouseManifestSummary) bool { return r.ReceiptsToCheck > 0 })
 	same("a master's", cusapi.ListHouseManifestSummaries{MasterNumber: "MB-1", LegalEntityID: "LE"},
 		func(r cusapi.HouseManifestSummary) bool { return r.MasterNumber == "MB-1" })

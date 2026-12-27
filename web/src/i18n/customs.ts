@@ -258,7 +258,7 @@ export const customs = {
     cols: { id: '编号', house: '分单号', master: '主单号', shipment: '货票', filing: '报送', draft: '草稿', deadline: '时限', created: '建立时间', legalEntity: '法人', level: '级别', document: '分单', version: '最新版本', receipts: '等核对的回执', revision: '版本号' },
     needsUpdate: '待更新', lacks: (n: number) => `缺 ${n} 项`, ready: '可以定稿', othersFile: '别人报送（L0）', deleting: '要删除', past: '已过时限', soon: '24 小时内到时限', noDeadline: '没有时限',
     noLimit: { NO_CY_CUT_OFF: (b: string) => `时限未知：订舱 ${b} 没有截重箱时间`, NO_BOOKING: () => '没有时限：还没有确认的订舱', NO_DEPARTURE: () => '没有时限：订舱没有起飞时间', AIR_LIMIT_NOT_SET: () => '没有设时限', AIR_LIMIT_NOT_CHECKED: () => '设为不检查时限', UNKNOWN_AT_HAND_OVER: () => '时限未知：第一次交出时订舱没有截重箱时间' } as Record<string, (bookings: string) => string>,
-    noLimitDo: { NO_CY_CUT_OFF: '请操作员在订舱里用“承运人变更”补上“重箱进港截止”，时限就按它减 24 小时算。订舱正在等取消答复的，先登记取消的结果。', AIR_LIMIT_NOT_SET: '空运的时限在“跟踪设置”的“空运分舱单时限”里设。', AIR_LIMIT_NOT_CHECKED: '在“跟踪设置”的“空运分舱单时限”里设成了不检查。', UNKNOWN_AT_HAND_OVER: '按第一次交出时的船期，只知道时限最晚到什么时候；以后换主单、换船期都不改。过了那个时间再改或删，要写变更申请。' } as Record<string, string>,
+    noLimitDo: { NO_CY_CUT_OFF: '请操作员在订舱里用“承运人变更”补上“重箱进港截止”，时限就按它减 24 小时算；已经交出的分舱单，算出来比“最晚不会晚于”还晚的不算。订舱正在等取消答复的，先登记取消的结果。', AIR_LIMIT_NOT_SET: '空运的时限在“跟踪设置”的“空运分舱单时限”里设。', AIR_LIMIT_NOT_CHECKED: '在“跟踪设置”的“空运分舱单时限”里设成了不检查。', UNKNOWN_AT_HAND_OVER: '按第一次交出时的船期，只知道时限最晚到什么时候；以后换主单、换船期都不改。过了那个时间再改或删，要写变更申请。' } as Record<string, string>,
     latest: '最晚不会晚于', toBooking: '去订舱',
     masterStarts: '主单号',
     tabs: { content: '内容', handOvers: '交接', receipts: '回执', versions: '各版本' },

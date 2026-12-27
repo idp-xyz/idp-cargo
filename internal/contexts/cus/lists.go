@@ -95,9 +95,11 @@ func (m *Module) ListHouseManifestSummaries(ctx context.Context, q api.ListHouse
 	}
 	out := api.HouseManifestList{Items: []api.HouseManifestSummary{}, Next: next}
 	for _, r := range rows {
-		due, err := application.ManifestLimit(ctx, m.manifest, r.Manifest)
-		if err != nil {
-			return api.HouseManifestList{}, wrap(err)
+		var due api.ManifestTimeLimit
+		if !q.NoTimeLimits {
+			if due, err = application.ManifestLimit(ctx, m.manifest, r.Manifest); err != nil {
+				return api.HouseManifestList{}, wrap(err)
+			}
 		}
 		st, v := r.Manifest.State(), r.Manifest.Latest()
 		x := api.HouseManifestSummary{ManifestID: st.ManifestID, DocumentID: st.DocumentID, HouseNumber: v.Content.HouseNumber,

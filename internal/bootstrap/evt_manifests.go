@@ -24,7 +24,9 @@ import (
 //     art. 31 rule, 十八 1; the review of V2.153, L1), else counted at the refresh (manifestLimit), by air only once the
 //     tenant set evt.HouseManifestAirLimit. A change after the limit is the change application's (V2.152), not a case. By sea a
 //     booking without its CY cut-off leaves the limit unknown: a case at once, for the cut-off to be entered, HIGH once the
-//     limit passed whatever it is (V2.201; 验收标准_阶段12_试点准备.md 九 2); another case follows by the limit once it is known.
+//     limit passed whatever it is (V2.201; 验收标准_阶段12_试点准备.md 九 2); another case follows by the limit once it is known. A
+//     hand-over made meanwhile recorded the latest the limit could be: with no cut-off left to enter, or one later than that,
+//     the case is by that time, as by a limit.
 
 // manifestRead is what CUS holds of a shipment's house manifests.
 type manifestRead struct {
@@ -133,11 +135,14 @@ func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]
 		if err != nil {
 			return nil, err
 		}
-		if filing.Unknown == cusapi.NoLimitCYCutOff || filing.Unknown == cusapi.NoLimitAtHandOver {
+		if filing.Unknown == cusapi.NoLimitCYCutOff {
 			out = append(out, r.unknownLimit(m, filing, value, at, where))
 			continue
 		}
 		due, source := filing.At, filing.Source
+		if filing.Unknown == cusapi.NoLimitAtHandOver { // nothing to enter any more (the recheck of V2.201, L2)
+			due, source = filing.NoLaterThan, "the latest its limit could be when it was handed over, not known then"
+		}
 		if due.IsZero() {
 			continue
 		}
@@ -163,8 +168,8 @@ func (r manifestRead) triggers(cfg evtSettings, at time.Time, limit limitOf) ([]
 	return out, nil
 }
 
-// unknownLimit is the case of a house manifest whose time limit is not known, its bookings lacking their CY cut-off now or
-// when it was handed over (V2.201). Its key has the latest the limit can be, as a known limit's has the limit: a booking
+// unknownLimit is the case of a house manifest whose time limit is not known, its bookings lacking their CY cut-off
+// (V2.201). Its key has the latest the limit can be, as a known limit's has the limit: a booking
 // that sails at another time is judged afresh (its review, L2). The bookings named are those of the time it was written;
 // the manifest's page names the ones that lack it now.
 func (r manifestRead) unknownLimit(m cusapi.HouseManifest, limit cusapi.ManifestTimeLimit, setting string, at time.Time, where string) evtapi.Trigger {
@@ -174,12 +179,8 @@ func (r manifestRead) unknownLimit(m cusapi.HouseManifest, limit cusapi.Manifest
 	if !limit.NoLaterThan.IsZero() {
 		t.Key += ":" + stamp(limit.NoLaterThan)
 	}
-	if limit.Unknown == cusapi.NoLimitAtHandOver {
-		t.Why = fmt.Sprintf("the time limit of house manifest %s was not known when it was handed over", m.ManifestID)
-	} else {
-		t.Why = fmt.Sprintf("the time limit of house manifest %s is not known: booking %s has no CY cut-off; enter it on the booking", m.ManifestID,
-			firstOf(limit.Bookings, 3))
-	}
+	t.Why = fmt.Sprintf("the time limit of house manifest %s is not known: booking %s has no CY cut-off; enter it on the booking", m.ManifestID,
+		firstOf(limit.Bookings, 3))
 	switch {
 	case passed:
 		t.Severity = evtapi.SeverityHigh

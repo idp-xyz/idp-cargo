@@ -66,6 +66,7 @@ type ListHouseManifestSummaries struct {
 	ShipmentIDs   string
 	After         string
 	Limit         int
+	NoTimeLimits  bool `json:"-"` // the caller reads no time limit: none is asked for (the workbench; the recheck of V2.201, L1)
 }
 
 // HouseManifestSummary is a house manifest's row. Version and Purpose are its latest version's, Problems what keeps that

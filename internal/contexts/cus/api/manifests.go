@@ -84,7 +84,8 @@ type ChangeApplication struct {
 // A change or a deletion of a filing handed over, sent after the filing's time limit (the one its first hand-over
 // recorded; at the later of OccurredAt and its entry), or once customs has the shipment's export declaration (V2.201),
 // states its change application (CUS_CHANGE_APPLICATION_REQUIRED; the owner's decision, 十八 1). While the time limit is not
-// known, a hand-over records none.
+// known, a hand-over records the latest it could be (DeadlineNoLaterThan), which the filing's limit is not later than
+// afterwards.
 type HandOverHouseManifest struct {
 	CommandID          string
 	TenantID           string
