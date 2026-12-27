@@ -389,7 +389,7 @@ const (
 	ContainerReleased      = "ContainerReleased.v1"
 	// CarrierLoadingConflictReleased names the release (release_no) of a conflict with a carrier's loading report.
 	CarrierLoadingConflictReleased = "CarrierLoadingConflictReleased.v1"
-	ContainerPlateCorrected        = "ContainerPlateCorrected.v1" // its reason; the plate itself is read (V2.198)
+	ContainerPlateCorrected        = "ContainerPlateCorrected.v1" // the plate and the reason are read on the visit (V2.198)
 	VgmAsserted                    = "VgmAsserted.v1"
 	VgmResponseRecorded            = "VgmResponseRecorded.v1"
 

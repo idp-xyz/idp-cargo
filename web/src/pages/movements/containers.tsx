@@ -349,15 +349,22 @@ export function ContainerVisitPage() {
   );
 }
 
-function PlateDialog({ visit, ...common }: { visit: Visit; open: boolean; onOpenChange: (o: boolean) => void; revision: string | null; onDone: () => void; onReload: () => void }) {
-  const [f, setF] = useState({ tare: visit.tare_kg ? String(visit.tare_kg) : '', maxGross: visit.max_gross_kg ? String(visit.max_gross_kg) : '', plate: visit.plate_source ?? '', reason: '' });
+/** The plate corrected, or recorded (V2.198). */
+export function PlateDialog({ visit, ...common }: { visit: Visit; open: boolean; onOpenChange: (o: boolean) => void; revision: string | null; onDone: () => void; onReload: () => void }) {
+  // only what the person changed is kept: after "重新读取" the other fields follow the plate now recorded, which somebody
+  // else may have corrected meanwhile
+  const [edits, setEdits] = useState<{ tare?: string; maxGross?: string; plate?: string }>({});
+  const [reason, setReason] = useState('');
+  const recorded = { tare: visit.tare_kg ? String(visit.tare_kg) : '', maxGross: visit.max_gross_kg ? String(visit.max_gross_kg) : '', plate: visit.plate_source ?? '' };
+  const f = { ...recorded, ...edits, reason };
+  const now = plateText(visit.tare_kg, visit.max_gross_kg, visit.plate_source);
   return (
-    <CommandDialog {...common} title={visit.plate_source ? k.actions.plate : k.actions.plateAdd} description={k.notes.plate} path={`/v1/container-visits/${enc(visit.visit_id)}/correct-plate`}
-      body={() => plateBody(f, visit)}>
-      <TextField label={k.fields.tare} value={f.tare} onChange={(v) => setF({ ...f, tare: v })} required maxLength={6} />
-      <TextField label={k.fields.maxGross} value={f.maxGross} onChange={(v) => setF({ ...f, maxGross: v })} required maxLength={6} />
-      <SelectField label={k.fields.plate} value={f.plate} onChange={(v) => setF({ ...f, plate: v })} empty={k.fields.noPlate} options={plateSources} />
-      <ReasonField value={f.reason} onChange={(v) => setF({ ...f, reason: v })} />
+    <CommandDialog {...common} title={now ? k.actions.plate : k.actions.plateAdd} description={now ? `${k.notes.plateNow(now)}${k.notes.plate}` : k.notes.plate}
+      path={`/v1/container-visits/${enc(visit.visit_id)}/correct-plate`} body={() => plateBody(f, visit)}>
+      <TextField label={k.fields.tare} value={f.tare} onChange={(v) => setEdits({ ...edits, tare: v })} required maxLength={6} />
+      <TextField label={k.fields.maxGross} value={f.maxGross} onChange={(v) => setEdits({ ...edits, maxGross: v })} required maxLength={6} />
+      <SelectField label={k.fields.plate} value={f.plate} onChange={(v) => setEdits({ ...edits, plate: v })} empty={now ? undefined : k.fields.choosePlate} options={plateSources} />
+      <ReasonField value={reason} onChange={setReason} />
     </CommandDialog>
   );
 }

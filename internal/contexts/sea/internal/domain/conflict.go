@@ -50,6 +50,16 @@ func (m *Movement) CarrierLoadedFor(number string, only bool) (CarrierFact, bool
 	return first, found
 }
 
+// onBoard reports whether SEA knows the container on board: loaded by its own event, or by the carrier's report
+// (CarrierLoadedFor), all that a carrier's connection writes of a loading. The published facts date it on board by either.
+func (m *Movement) onBoard(v VisitState, only bool) bool {
+	if v.Status == VisitLoaded {
+		return true
+	}
+	_, loaded := m.CarrierLoadedFor(v.Number, only)
+	return loaded
+}
+
 // carrierLoadingFacts are the carrier's loading reports dated before PHY sealed the container again that count for it:
 // those that name its number and, with exactly one live container (only), those that name no container, which can only
 // be about it.

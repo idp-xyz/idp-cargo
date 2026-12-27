@@ -8,7 +8,7 @@
 -- Objects replaced, each with every rule of its latest earlier definition:
 --   cargo_sea.check_visit_change()             000014 (gains the correction)
 --   cargo_sea.visit_inconsistency()            000011 (the tare holds the assertions made since the last correction)
---   cargo_sea.check_vgm_assertion_at_commit()  000008 (a new assertion is not over the maximum gross; an earlier one stands)
+--   cargo_sea.check_vgm_assertion_at_commit()  000008 (a new assertion fits the plate, the maximum gross as well; an earlier one stands)
 -- Only the domain keeps that a correction is dated not before the visit's last change, that a VGM the corrected plate
 -- refuses is a pending item of the movement, and that the movement's finalized doc facts then go back to open.
 -- Deployment: SEA writes the plate columns, whose UPDATE grant is in migrations/grants/cargo_app.sql: apply the migration,
@@ -236,6 +236,11 @@ BEGIN
   END IF;
   IF TG_OP = 'UPDATE' AND st IS DISTINCT FROM 'OPEN' AND st IS DISTINCT FROM 'FINAL' THEN
     RAISE EXCEPTION 'cargo_sea: the carrier''s answer to VGM assertion %/%/% is recorded while the movement is open or final', NEW.tenant_id, NEW.visit_id, NEW.version
+      USING ERRCODE = 'check_violation', CONSTRAINT = 'vgm_assertion_consistent';
+  END IF;
+  -- the tare here too: visit_inconsistency leaves out an assertion that a correction of the same transaction follows
+  IF TG_OP = 'INSERT' AND NEW.mass_grams < v.tare_kg * 1000 THEN
+    RAISE EXCEPTION 'cargo_sea: VGM assertion %/%/% is below the tare of the container''s plate', NEW.tenant_id, NEW.visit_id, NEW.version
       USING ERRCODE = 'check_violation', CONSTRAINT = 'vgm_assertion_consistent';
   END IF;
   IF TG_OP = 'INSERT' AND NEW.mass_grams > v.max_gross_kg * 1000 THEN

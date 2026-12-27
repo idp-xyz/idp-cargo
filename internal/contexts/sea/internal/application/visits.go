@@ -90,7 +90,8 @@ func (d Deps) AssignContainer(ctx context.Context, c Command, movement sea.Movem
 // ChangeVisit runs a command on a stored visit locked at the expected revision. apply may read the visit's
 // movement in the transaction (Movement). A gate-in, another container fact or the carrier's acceptance of a VGM
 // is recorded while the movement is FINAL and leaves it FINAL, as is a correction of the container's plate its VGM fits.
-// A new seal, a new VGM assertion, the carrier's rejection, a corrected plate the submitted VGM does not fit (V2.198),
+// A new seal, a new VGM assertion, the carrier's rejection, a corrected plate the submitted VGM of a container not on
+// board does not fit (V2.198),
 // or a loading that changes the on-board date the published facts state returns a FINAL movement to
 // OPEN in the same transaction: each changes what the published facts say, or that they may be published. Stuffing, a release and anything else
 // are still refused while the movement is FINAL.
@@ -158,8 +159,12 @@ func (d Deps) ChangeVisitReading(ctx context.Context, c Command, read func(conte
 		if len(v.Pending()) == 0 {
 			return Receipt{SubjectID: c.Subject, NewRevision: revision, EventNo: eventNo}, nil, nil
 		}
+		plateRefuses, err := d.plateRefusesVGM(txCtx, v, mv)
+		if err != nil {
+			return Receipt{}, nil, err
+		}
 		switch {
-		case len(v.AddedSeals()) > 0 || len(v.AddedAssertions()) > 0 || v.RejectedResponse() || v.PlateRefusesVGM():
+		case len(v.AddedSeals()) > 0 || len(v.AddedAssertions()) > 0 || v.RejectedResponse() || plateRefuses:
 			err = mv.Supersede(c.Scope.ActorID, c.OccurredAt)
 		case mv.State().State == sea.StateFinal && len(v.AddedEvents()) == 0 && v.RespondedAssertion() == 0 && len(v.AddedPlateCorrections()) == 0:
 			err = sea.ErrInvalidTransition
@@ -195,6 +200,16 @@ func (d Deps) ChangeVisitReading(ctx context.Context, c Command, read func(conte
 		}
 		return Receipt{SubjectID: c.Subject, NewRevision: revision, SealNo: seal, AssertionNo: assertion, EventNo: eventNo, ReleaseNo: release}, append(aggs, v), nil
 	})
+}
+
+// plateRefusesVGM asks the visit whether its corrected plate reopens the movement (Visit.PlateRefusesVGM), with the
+// movement's live containers counted as they stand in the transaction.
+func (d Deps) plateRefusesVGM(ctx context.Context, v *sea.Visit, mv *sea.Movement) (bool, error) {
+	if len(v.AddedPlateCorrections()) == 0 {
+		return false, nil
+	}
+	live, _, err := d.VisitsHeld(ctx, mv.State().TenantID, mv.ID())
+	return err == nil && v.PlateRefusesVGM(mv, live == 1), err
 }
 
 // Movement reads a visit's movement in the command's transaction, without locking it: the houses' entries it reads

@@ -96,6 +96,12 @@ func (p Plate) valid() bool {
 	return p.TareKg > 0 && p.MaxGrossKg > p.TareKg && (p.Source == PlateCSC || p.Source == PlateCarrier)
 }
 
+// maxPlateKg bounds a maximum gross as it is stated; no container comes near it. A plate stored before the bound is read.
+const maxPlateKg = 999_999
+
+// statable reports whether a plate may be recorded: valid, and of a weight a container has.
+func (p Plate) statable() bool { return p.valid() && p.MaxGrossKg <= maxPlateKg }
+
 // VisitSeal is a seal applied to the container. A further seal replaces the current one, which stays as history.
 type VisitSeal struct {
 	No        int
@@ -272,7 +278,7 @@ func AssignContainer(id VisitID, m *Movement, unit int, number, sizeType string,
 		return nil, fmt.Errorf("%w: containers are assigned on a %s movement only; a co-load's container is the co-loader's", ErrInvalidVisit, KindOwn)
 	case !ValidContainerNumber(number):
 		return nil, ErrInvalidContainer
-	case unit < 1 || !sizeTypeForm.MatchString(sizeType) || !plate.valid():
+	case unit < 1 || !sizeTypeForm.MatchString(sizeType) || !plate.statable():
 		return nil, fmt.Errorf("%w: a load unit number, an ISO 6346 size-type and, when given, a tare below the maximum gross with its source", ErrInvalidVisit)
 	case at.Before(m.openedAt()):
 		return nil, fmt.Errorf("%w: a container is assigned not before the movement was opened", ErrInvalidChange)
@@ -535,14 +541,14 @@ func (v *Visit) AddedRolls() []VisitRoll { return v.state.Rolls[v.rolls:] }
 // assignment, with a reason (since V2.198): a VGM is held against them, and a mistyped plate refused a right mass for
 // good. Any live visit takes it, a loaded one too: a wrong record is put right whenever it is seen. A VGM already
 // submitted stays as it was stated; when it does not fit the corrected plate, that is a pending item of the movement
-// (PendVGMOutsidePlate) until another is asserted or the plate is corrected again; of a container loaded on board, whose
-// VGM is stated no more, a warning (WarnLoadedOutsidePlate).
+// (PendVGMOutsidePlate) until another is asserted or the plate is corrected again; of a container on board (Movement.onBoard),
+// whose VGM is stated no more, a warning (WarnLoadedOutsidePlate).
 func (v *Visit) CorrectPlate(plate Plate, reason, by string, at time.Time) error {
 	switch {
 	case v.state.Status == VisitReleased:
 		return fmt.Errorf("%w: container %s was given back unused", ErrInvalidTransition, v.state.Number)
-	case plate == Plate{} || !plate.valid():
-		return fmt.Errorf("%w: a tare below the maximum gross, in kilograms, and the source CSC_PLATE or CARRIER", ErrInvalidPlate)
+	case plate == Plate{} || !plate.statable():
+		return fmt.Errorf("%w: a tare below the maximum gross, in kilograms, that at most %d, and the source CSC_PLATE or CARRIER", ErrInvalidPlate, maxPlateKg)
 	case plate == v.state.Plate:
 		return fmt.Errorf("%w: this is the plate recorded already", ErrInvalidChange)
 	case !text(reason):
@@ -554,18 +560,18 @@ func (v *Visit) CorrectPlate(plate Plate, reason, by string, at time.Time) error
 	v.state.PlateCorrections = append(v.state.PlateCorrections, PlateCorrection{No: len(v.state.PlateCorrections) + 1, From: v.state.Plate, To: plate,
 		Reason: reason, By: by, At: at.UTC()})
 	v.state.Plate = plate
-	v.record(eventPlateCorrected, at, 0, 0, 0, reason)
+	v.record(eventPlateCorrected, at, 0, 0, 0, "") // its reason is read on the visit: an event carries no free text
 	return nil
 }
 
 // AddedPlateCorrections returns the corrections of the plate recorded since the visit was loaded.
 func (v *Visit) AddedPlateCorrections() []PlateCorrection { return v.state.PlateCorrections[v.plates:] }
 
-// PlateRefusesVGM reports that this command corrected the plate to one the latest VGM does not fit, of a container not
-// loaded yet: its movement is not final any more.
-func (v *Visit) PlateRefusesVGM() bool {
+// PlateRefusesVGM reports that this command corrected the plate to one the latest VGM does not fit, of a container not on
+// board yet: its movement m is not final any more. onlyLive says the container is the movement's only live one.
+func (v *Visit) PlateRefusesVGM(m *Movement, onlyLive bool) bool {
 	_, outside := v.state.vgmOutsidePlate()
-	return outside && v.state.Status != VisitLoaded && len(v.AddedPlateCorrections()) > 0
+	return outside && len(v.AddedPlateCorrections()) > 0 && !m.onBoard(v.state, onlyLive)
 }
 
 // refuses says why a mass does not fit the plate: below the tare, or over the maximum gross; empty when it does, or when

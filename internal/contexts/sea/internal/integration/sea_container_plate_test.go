@@ -101,8 +101,8 @@ func TestAContainersPlateIsCorrectedOnPostgres(t *testing.T) {
 	if _, err = f.assertMass(t, "vgm-high", 30481, 7); !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "over the maximum gross of 30480 kg") {
 		t.Fatalf("a VGM over the maximum gross: %v", err)
 	}
-	if _, err = f.assertMass(t, "vgm-2", 2400, 7); err != nil {
-		t.Fatalf("a VGM the corrected plate takes: %v", err)
+	if _, err = f.assertMass(t, "vgm-2", 30480, 7); err != nil {
+		t.Fatalf("a VGM equal to the maximum gross: %v", err)
 	}
 	if got := f.pendingOf(t, "OM-1"); got != "" {
 		t.Fatalf("pending: %s", got)
@@ -113,6 +113,65 @@ func TestAContainersPlateIsCorrectedOnPostgres(t *testing.T) {
 	if v = f.visit(t, "CV-1"); len(v.PlateCorrections) != 2 || v.PlateCorrections[0].CorrectionNo != 2 || v.Assertions[1].MassGrams != 2_200_000 {
 		t.Fatalf("read back: %+v", v)
 	}
+}
+
+// A plate corrected of a container on board (V2.198), by its own event or by the carrier's report alone: its VGM is stated
+// no more, so the movement stays FINAL and the item only warns. At the terminal and not loaded, the movement reopens.
+func TestThePlateOfAContainerOnBoardLeavesTheMovementFinalOnPostgres(t *testing.T) {
+	for name, tc := range map[string]struct {
+		load           func(*fixture) (api.Receipt, error) // nil: gated in only
+		status, state  string
+		pending, words string
+	}{
+		"gated in":        {nil, api.VisitGatedIn, api.StateOpen, "VGM_OUTSIDE_PLATE", "taken back out of the terminal"},
+		"its own loading": {func(f *fixture) (api.Receipt, error) { return f.containerFact(t, api.EventLoaded, "LD-1", 7) }, api.VisitLoaded, api.StateFinal, "LOADED_VGM_OUTSIDE_PLATE (warning)", "tell the carrier"},
+		"the carrier's report by its number": {func(f *fixture) (api.Receipt, error) {
+			return f.carrierFact("load-fact", "OM-1", f.get(t, "OM-1").Revision, api.CarrierLoaded, "CSQU3054383", "", "LD-9", 7, 7)
+		}, api.VisitGatedIn, api.StateFinal, "LOADED_VGM_OUTSIDE_PLATE (warning)", "tell the carrier"},
+		"the carrier's report by the master bill": {func(f *fixture) (api.Receipt, error) {
+			return f.carrierFact("load-fact", "OM-1", f.get(t, "OM-1").Revision, api.CarrierLoaded, "", "MAEU123456789", "LD-9", 7, 7)
+		}, api.VisitGatedIn, api.StateFinal, "LOADED_VGM_OUTSIDE_PLATE (warning)", "tell the carrier"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newFixture(t)
+			f.publishOwnFacts(t) // 2200 kg on a plate of 2200/30480
+			if _, err := f.containerFact(t, api.EventGateIn, "GIN-1", 6); err != nil {
+				t.Fatal(err)
+			}
+			finalize := func(command string, hours int) {
+				t.Helper()
+				if _, err := f.module.FinalizeOceanDocFacts(ctx, api.FinalizeOceanDocFacts{CommandID: command, TenantID: f.tenant, ActorID: "ops-1", MovementID: "OM-1",
+					ExpectedRevision: f.get(t, "OM-1").Revision, OccurredAt: f.hours(hours)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.load != nil { // the on-board date returns the movement to OPEN: published again
+				if _, err := tc.load(f); err != nil {
+					t.Fatal(err)
+				}
+				finalize("fin-loaded", 8)
+			}
+			if _, err := f.correctPlate(t, "plate", 2300, 30480, 9); err != nil {
+				t.Fatal(err)
+			}
+			items, err := f.module.GetPendingItems(ctx, api.GetPendingItems{TenantID: f.tenant, MovementID: "OM-1"})
+			if err != nil || pendingKinds(items) != tc.pending || !strings.Contains(items[0].Message, tc.words) {
+				t.Fatalf("pending: %+v %v", items, err)
+			}
+			if m, v := f.get(t, "OM-1"), f.visit(t, "CV-1"); m.State != tc.state || v.Status != tc.status || v.TareKg != 2300 {
+				t.Fatalf("movement %s, visit %s, tare %d", m.State, v.Status, v.TareKg)
+			}
+		})
+	}
+}
+
+// containerFact records an event of the container CV-1 at the port of loading.
+func (f *fixture) containerFact(t *testing.T, kind, reference string, hours int) (api.Receipt, error) {
+	t.Helper()
+	return f.module.RecordContainerEvent(context.Background(), api.RecordContainerEvent{CommandID: "event-" + reference, TenantID: f.tenant, ActorID: "ops-1", VisitID: "CV-1",
+		ExpectedRevision: f.visit(t, "CV-1").Revision, Kind: kind, Location: unlocode("CNSHG"), HappenedAt: f.hours(hours), Source: "terminal", Reference: reference,
+		OccurredAt: f.hours(hours)})
 }
 
 // The database's rules of a corrected plate (sea/000017), each by a raw write on the application role.
@@ -145,21 +204,25 @@ func TestTheDatabaseKeepsTheRulesOfAPlateCorrectionOnPostgres(t *testing.T) {
 	}
 	const was, right = `2200,30480,'CSC_PLATE'`, `2300,32500,'CSC_PLATE'`
 	const set = `tare_kg=2300, max_gross_kg=32500, plate_source='CSC_PLATE'`
+	const carriers = `2200,30480,'CARRIER'` // the same weights, from another source
 	for name, tc := range map[string]struct {
 		sql        []string
 		state, say string
 	}{
-		"a plate changed without its correction":      {[]string{plate(set)}, "23001", "its plate changes only with its correction"},
-		"another plate than the correction gives":     {[]string{correction(1, was, right), plate(`tare_kg=2301, max_gross_kg=32500, plate_source='CSC_PLATE'`)}, "23001", "its plate changes only with its correction"},
-		"a plate and the status at once":              {[]string{correction(1, was, right), plate(set + `, status='GATED_IN'`)}, "23001", ""},
-		"a correction without the change":             {[]string{correction(1, was, right)}, "23514", "container_plate_correction_applied"},
-		"a correction from another plate":             {[]string{correction(1, `2100,30480,'CSC_PLATE'`, right)}, "23514", "container_plate_correction_next"},
-		"a correction that is not the next":           {[]string{correction(2, was, right)}, "23514", "container_plate_correction_next"},
-		"a correction that changes nothing":           {[]string{correction(1, was, was)}, "23514", "container_plate_correction_changes"},
-		"a tare over the maximum gross":               {[]string{correction(1, was, `32500,2300,'CSC_PLATE'`)}, "23514", "container_plate_correction_to"},
-		"a source the plate does not have":            {[]string{correction(1, was, `2300,32500,'GUESS'`)}, "23514", "container_plate_correction_to"},
-		"a VGM over the maximum gross":                {[]string{vgm(2, 30_480_001)}, "23514", "over the maximum gross"},
-		"a VGM a gram below the tare, never correct ": {[]string{vgm(2, 2_199_999)}, "23514", "not below the tare"},
+		"a plate changed without its correction":        {[]string{plate(set)}, "23001", "its plate changes only with its correction"},
+		"another plate than the correction gives":       {[]string{correction(1, was, right), plate(`tare_kg=2301, max_gross_kg=32500, plate_source='CSC_PLATE'`)}, "23001", "its plate changes only with its correction"},
+		"a plate and the status at once":                {[]string{correction(1, was, right), plate(set + `, status='GATED_IN'`)}, "23001", ""},
+		"a correction without the change":               {[]string{correction(1, was, right)}, "23514", "container_plate_correction_applied"},
+		"a correction from another plate":               {[]string{correction(1, `2100,30480,'CSC_PLATE'`, right)}, "23514", "container_plate_correction_next"},
+		"a correction that is not the next":             {[]string{correction(2, was, right)}, "23514", "container_plate_correction_next"},
+		"a correction that changes nothing":             {[]string{correction(1, was, was)}, "23514", "container_plate_correction_changes"},
+		"a tare over the maximum gross":                 {[]string{correction(1, was, `32500,2300,'CSC_PLATE'`)}, "23514", "container_plate_correction_to"},
+		"a source the plate does not have":              {[]string{correction(1, was, `2300,32500,'GUESS'`)}, "23514", "container_plate_correction_to"},
+		"a VGM over the maximum gross":                  {[]string{vgm(2, 30_480_001)}, "23514", "over the maximum gross"},
+		"a VGM a gram below the tare, never correct ":   {[]string{vgm(2, 2_199_999)}, "23514", "not below the tare"},
+		"one below the tare, then a correction":         {[]string{vgm(2, 2_199_999), correction(1, was, carriers), plate(`plate_source='CARRIER'`)}, "23514", "below the tare of the container's plate"},
+		"a correction, then one below the tare":         {[]string{correction(1, was, carriers), plate(`plate_source='CARRIER'`), vgm(2, 2_199_999)}, "23514", "not below the tare"},
+		"one over the maximum gross, then a correction": {[]string{vgm(2, 30_480_001), correction(1, was, carriers), plate(`plate_source='CARRIER'`)}, "23514", "over the maximum gross"},
 	} {
 		err := run(tc.sql...)
 		if sqlState(err) != tc.state || (tc.say != "" && !strings.Contains(refusal(err), tc.say) && !strings.Contains(err.Error(), tc.say)) {
@@ -180,8 +243,8 @@ func TestTheDatabaseKeepsTheRulesOfAPlateCorrectionOnPostgres(t *testing.T) {
 	if err := run(vgm(2, 2_299_999)); sqlState(err) != "23514" || !strings.Contains(err.Error(), "not below the tare") {
 		t.Fatalf("a later VGM below the corrected tare: %v", err)
 	}
-	if err := run(vgm(2, 32_400_000)); err != nil {
-		t.Fatalf("a VGM the corrected plate takes: %v", err)
+	if err := run(vgm(2, 32_500_000)); err != nil {
+		t.Fatalf("a VGM equal to the corrected maximum gross: %v", err)
 	}
 	if v := f.visit(t, "CV-1"); v.TareKg != 2300 || len(v.PlateCorrections) != 1 || len(v.Assertions) != 2 {
 		t.Fatalf("read back: %+v", v)

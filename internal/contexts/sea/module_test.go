@@ -147,7 +147,8 @@ func TestTheModelEmitsThePublishedEventTypes(t *testing.T) {
 	free, err := domain.AssignContainer("CV-2", om, 2, "TEMU1234565", "22G1", domain.Plate{}, "ops", at)
 	if err = errors.Join(err, om.Associate(stuffed, "H1", "ops", at), v.RecordSeal("S1", domain.SealShipper, at, "tally", "ops", at),
 		v.StuffingDone(om, "", "ops", at), v.AssertVGM(om, kernel.Quantity{Unit: "KGM", Amount: 2500}, domain.VgmMethod1, "LE", 1, at, "", "Ada Lovelace", "ops", at),
-		v.RecordVgmResponse(domain.VgmAccepted, "carrier portal", "ops", at), free.Release("not used", "ops", at)); err != nil {
+		v.RecordVgmResponse(domain.VgmAccepted, "carrier portal", "ops", at), free.CorrectPlate(domain.Plate{TareKg: 2200, MaxGrossKg: 30480, Source: domain.PlateCSC}, "read at the depot", "ops", at),
+		free.Release("not used", "ops", at)); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err = v.RecordContainerEvent(domain.EventGateIn, sha, at, "terminal", "GIN-1", "ops", at); err != nil {
@@ -159,7 +160,8 @@ func TestTheModelEmitsThePublishedEventTypes(t *testing.T) {
 	published := map[string]bool{api.OceanMovementOpened: true, api.VoyageLegsLinked: true, api.MasterBillRecorded: true, api.HouseBillAssociated: true,
 		api.HouseBillFactsRefreshed: true, api.HouseBillAssociationEnded: true, api.OceanMovementCancelled: true, api.HblSeriesRegistered: true,
 		api.ContainerAssigned: true, api.SealRecorded: true, api.ContainerEventRecorded: true, api.ContainerReleased: true,
-		api.VgmAsserted: true, api.VgmResponseRecorded: true, api.OceanCarrierFactRecorded: true, api.CarrierLoadingConflictReleased: true}
+		api.VgmAsserted: true, api.VgmResponseRecorded: true, api.OceanCarrierFactRecorded: true, api.CarrierLoadingConflictReleased: true,
+		api.ContainerPlateCorrected: true}
 	emitted := map[string]bool{}
 	for _, e := range slices.Concat(m.Pending(), s.Pending(), v.Pending(), free.Pending(), releaseEvents(t)) {
 		if e.Type == api.ContainerEventRecorded && e.Reason != api.ContainerEventStuffed && e.Reason != api.EventGateIn && e.Reason != api.EventLoaded {

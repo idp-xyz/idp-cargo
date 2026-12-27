@@ -173,10 +173,10 @@ func (m *Movement) containerItems(houses []Entry, visits []VisitState) (blocking
 		if !ready {
 			add(PendNoVGM, fmt.Sprintf("container %s has no VGM submitted by the cut-off or accepted by the carrier; assert one (AssertVgm) or record the carrier's answer", v.Number))
 		}
-		if why, outside := v.vgmOutsidePlate(); outside && v.Status == VisitLoaded {
-			warnings = append(warnings, PendingItem{Kind: WarnLoadedOutsidePlate, Scope: ScopeContainer, SubjectID: v.Number, Message: outsidePlateMessage(v, why)})
+		if why, outside := v.vgmOutsidePlate(); outside && m.onBoard(v, len(visits) == 1) {
+			warnings = append(warnings, PendingItem{Kind: WarnLoadedOutsidePlate, Scope: ScopeContainer, SubjectID: v.Number, Message: outsidePlateMessage(v, why, true)})
 		} else if outside {
-			add(PendVGMOutsidePlate, outsidePlateMessage(v, why))
+			add(PendVGMOutsidePlate, outsidePlateMessage(v, why, false))
 		}
 		if carried && ready {
 			last := v.Assertions[len(v.Assertions)-1]
@@ -217,13 +217,13 @@ func (m *Movement) containerItems(houses []Entry, visits []VisitState) (blocking
 }
 
 // outsidePlateMessage says what does not fit and the ways out. A container at the terminal gives another VGM only once
-// it is taken back out; one loaded on board gives none.
-func outsidePlateMessage(v VisitState, why string) string {
+// it is taken back out; one on board gives none.
+func outsidePlateMessage(v VisitState, why string, onBoard bool) string {
 	msg := fmt.Sprintf("the VGM of container %s does not fit its plate: %s", v.Number, why)
-	switch v.Status {
-	case VisitLoaded:
+	switch {
+	case onBoard:
 		return msg + "; the container is loaded on board: if the plate was recorded wrong, correct it (CorrectContainerPlate); if not, tell the carrier"
-	case VisitGatedIn:
+	case v.Status == VisitGatedIn:
 		return msg + "; if the plate was recorded wrong, correct it (CorrectContainerPlate); if the mass is wrong, settle it with the carrier, record the container taken back out of the terminal and assert another (AssertVgm)"
 	}
 	return msg + "; if the plate was recorded wrong, correct it (CorrectContainerPlate); if the mass is wrong, assert another (AssertVgm)"

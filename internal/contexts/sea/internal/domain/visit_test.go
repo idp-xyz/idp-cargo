@@ -493,7 +493,10 @@ func TestVGM(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// 2.2 t is the tare: equal is allowed. Method 2 sums cargo, packing and tare.
+	if plate.refuses(plate.TareKg*1000) != "" || plate.refuses(plate.MaxGrossKg*1000) != "" || plate.refuses(plate.TareKg*1000-1) == "" || plate.refuses(plate.MaxGrossKg*1000+1) == "" {
+		t.Error("a mass equal to the tare or to the maximum gross fits, a gram beyond does not")
+	}
+	// Method 2 sums cargo, packing and tare.
 	if err := v.AssertVGM(m, kernel.Quantity{Unit: "TNE", Amount: 3}, VgmMethod2, "LE", 4, submit.Add(-time.Hour), "", "Ada Lovelace", "ops", submit); err != nil {
 		t.Fatal(err)
 	}
@@ -559,6 +562,7 @@ func TestAContainersPlateIsCorrected(t *testing.T) {
 		"no plate":                         {Plate{}, "misread", at.Add(2 * time.Hour), ErrInvalidPlate},
 		"a tare over the maximum gross":    {Plate{TareKg: 32500, MaxGrossKg: 3700, Source: PlateCSC}, "misread", at.Add(2 * time.Hour), ErrInvalidPlate},
 		"no source":                        {Plate{TareKg: 3700, MaxGrossKg: 32500}, "misread", at.Add(2 * time.Hour), ErrInvalidPlate},
+		"a weight no container has":        {Plate{TareKg: 3700, MaxGrossKg: 1_000_000, Source: PlateCSC}, "misread", at.Add(2 * time.Hour), ErrInvalidPlate},
 		"the plate recorded already":       {plate, "misread", at.Add(2 * time.Hour), ErrInvalidChange},
 		"no reason":                        {right, " ", at.Add(2 * time.Hour), ErrInvalidPlate},
 		"dated before the visit's changes": {right, "misread", at, ErrInvalidChange},
@@ -572,10 +576,10 @@ func TestAContainersPlateIsCorrected(t *testing.T) {
 	}
 	added := v.AddedPlateCorrections()
 	if len(added) != 1 || added[0].No != 1 || added[0].From != plate || added[0].To != right || v.State().Plate != right || v.State().Status != VisitAssigned ||
-		v.PlateRefusesVGM() || !v.LastChange().Equal(at.Add(2*time.Hour)) {
+		v.PlateRefusesVGM(m, true) || !v.LastChange().Equal(at.Add(2*time.Hour)) {
 		t.Fatalf("corrected: %+v, plate %+v", added, v.State().Plate)
 	}
-	if e := v.Pending()[len(v.Pending())-1]; e.Type != "ContainerPlateCorrected.v1" || e.Reason != "the plate was misread" {
+	if e := v.Pending()[len(v.Pending())-1]; e.Type != "ContainerPlateCorrected.v1" || e.Reason != "" { // no free text in an event
 		t.Fatalf("event: %+v", e)
 	}
 	v.Acknowledge()
@@ -597,14 +601,28 @@ func TestAContainersPlateIsCorrected(t *testing.T) {
 		t.Fatal(err)
 	}
 	why, outside := v.State().vgmOutsidePlate()
-	if !v.PlateRefusesVGM() || !outside || why != "31000 kg is over the maximum gross of 30480 kg" || v.State().Status != VisitVGM || v.State().Assertions[0].MassGrams != 31_000_000 {
+	if !v.PlateRefusesVGM(m, true) || !outside || why != "31000 kg is over the maximum gross of 30480 kg" || v.State().Status != VisitVGM || v.State().Assertions[0].MassGrams != 31_000_000 {
 		t.Fatalf("the VGM outside the plate: %v %q %+v", outside, why, v.State())
 	}
 	stored := v.State()
 	again, err := RestoreVisit(stored)
-	if err != nil || len(again.State().PlateCorrections) != 2 || again.PlateRefusesVGM() || len(again.AddedPlateCorrections()) != 0 {
+	if err != nil || len(again.State().PlateCorrections) != 2 || again.PlateRefusesVGM(m, true) || len(again.AddedPlateCorrections()) != 0 {
 		t.Fatalf("read back: %+v %v", again, err)
 	}
+	// the carrier's report of a loading puts the container on board as its own event does; one that names no container
+	// counts only for the movement's one live container
+	for name, tc := range map[string]struct {
+		number string
+		only   bool
+		on     bool
+	}{"names it": {"CSQU3054383", false, true}, "names none, one live": {"", true, true}, "names none, two live": {"", false, false},
+		"names another": {"TEMU1234565", true, false}} {
+		m.state.CarrierFacts = []CarrierFact{{No: 1, Kind: CarrierLoaded, ContainerNumber: tc.number, OccurredAt: done.Add(time.Hour)}}
+		if v.PlateRefusesVGM(m, tc.only) == tc.on {
+			t.Errorf("a carrier loading that %s: on board %v", name, !tc.on)
+		}
+	}
+	m.state.CarrierFacts = nil
 	for name, change := range map[string]func(*VisitState){
 		"corrections out of number":        func(s *VisitState) { s.PlateCorrections[1].No = 3 },
 		"one that does not follow":         func(s *VisitState) { s.PlateCorrections[1].From = plate },

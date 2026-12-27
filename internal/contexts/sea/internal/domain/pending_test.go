@@ -229,6 +229,18 @@ func TestWarningsDoNotBlockFinalize(t *testing.T) {
 	if err := g.finalize(40); err != nil {
 		t.Fatalf("a warning blocked finalize: %v", err)
 	}
+	// at the terminal by its own events, on board by the carrier's report, all a carrier's connection writes: the same
+	h := newReDay(t)
+	h.event(EventGateIn, "GIN-1", 22, 22)
+	if _, _, err := h.m.RecordCarrierFact(CarrierFact{Kind: CarrierLoaded, ContainerNumber: "CSQU3054383", Vessel: "EVER GIVEN", Voyage: "0123W",
+		Source: "line", Reference: "LD-9", SHA256: strings.Repeat("ab", 32), OccurredAt: hr(24)}, []string{"CSQU3054383"}, "ops", hr(24)); err != nil {
+		t.Fatal(err)
+	}
+	h.plate(Plate{TareKg: 2200, MaxGrossKg: 3600, Source: PlateCSC}, 25)
+	wantItem(t, "reported on board, its VGM outside the plate", h.items(), WarnLoadedOutsidePlate, false, "3700 kg is over the maximum gross of 3600 kg", "is loaded on board", "tell the carrier")
+	if err := h.finalize(40); err != nil {
+		t.Fatalf("a warning blocked finalize: %v", err)
+	}
 	// without a reseal there is nothing to warn about
 	if items = newReDay(t).items(); len(items) != 0 {
 		t.Fatalf("pending: %+v", items)
