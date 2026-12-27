@@ -239,8 +239,9 @@ func TestOrderPartiesWithRealContexts(t *testing.T) {
 		t.Fatalf("%d party events (want 5), %d overridden (want 1)", partyEvents, overridden)
 	}
 	for _, needle := range []string{"Test Person", "example.test", "5555", "Fixture HQ", "FIXTURE BANK", "91350100"} {
+		// the tenant id, which every payload carries, is a timestamp that may itself contain "5555"
 		var n int
-		if err = q.QueryRow(ctx, `SELECT count(*) FROM bento.outbox WHERE scope=$1 AND source='idp-cargo.com' AND payload::text LIKE '%'||$2||'%'`,
+		if err = q.QueryRow(ctx, `SELECT count(*) FROM bento.outbox WHERE scope=$1 AND source='idp-cargo.com' AND replace(payload::text, $1, '') LIKE '%'||$2||'%'`,
 			tenant, needle).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("a COM event carries %q (%d, %v)", needle, n, err)
 		}
