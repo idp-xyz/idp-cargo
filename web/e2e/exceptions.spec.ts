@@ -8,12 +8,12 @@ import AxeBuilder from '@axe-core/playwright';
 const tenant = process.env.TENANT_DOCS;
 test.skip(!tenant, 'TENANT_DOCS names the stage 7 walk’s house manifests');
 
-async function as(browser: Browser, actor: string, role: string): Promise<Page> {
+async function as(browser: Browser, actor: string, role: string, name = actor): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
   await page.goto('/login');
   await page.getByLabel('租户').fill(tenant!);
   await page.getByLabel('用户编号').fill(actor);
-  await page.getByLabel('显示名').fill(actor);
+  await page.getByLabel('显示名').fill(name);
   await page.getByLabel('角色').selectOption(role);
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await expect(page.getByRole('heading', { name: '我的待办' })).toBeVisible();
@@ -34,7 +34,9 @@ async function submit(page: Page) {
 }
 
 test('the documents desk handles the cases of its own role: taken, noted, handed on; finance reads them only', async ({ browser }) => {
-  const d1 = await as(browser, 'doc-1', 'docs');
+  // people by their names (V2.199): the colleague signed in once before, so the server knows whose id doc-2 is
+  await (await as(browser, 'doc-2', 'docs', '李青')).context().close();
+  const d1 = await as(browser, 'doc-1', 'docs', '张岚');
   await d1.goto('/exceptions?role=docs');
   const rows = d1.getByRole('table', { name: '异常台' }).getByRole('row').filter({ hasText: '单证' });
   await expect(rows.first()).toBeVisible();
@@ -48,18 +50,24 @@ test('the documents desk handles the cases of its own role: taken, noted, handed
   await submit(d1);
   await axe(d1, 'exception case of the documents desk');
   await d1.getByRole('button', { name: '转交', exact: true }).click();
-  await dialog(d1).getByLabel('转交给', { exact: true }).fill('doc-2');
+  await dialog(d1).getByLabel('转交给', { exact: true }).fill('没登录过的人');
+  await expect(dialog(d1).getByText('没登录过的人', { exact: false }).last()).toBeVisible(); // taken as an id, and said so
+  await dialog(d1).getByLabel('转交给', { exact: true }).fill('李青');
+  await expect(dialog(d1).getByText('doc-2', { exact: false })).toBeVisible();
   await dialog(d1).getByLabel('原因', { exact: true }).fill('我明天不在，请接着跟');
   await submit(d1);
-  // by its holder's id, as a supervisor looks for a colleague's
+  await expect(d1.getByRole('table', { name: '经过' })).toContainText('张岚');
+  await expect(d1.getByRole('table', { name: '经过' })).not.toContainText('doc-1');
+  // by its holder's name, as a supervisor looks for a colleague's
   await d1.goto('/exceptions');
-  await d1.getByLabel('处理人（姓名或编号）', { exact: true }).fill('doc-2');
+  await d1.getByLabel('处理人（姓名或编号）', { exact: true }).fill('李青');
   await d1.getByRole('button', { name: '筛选' }).click();
-  await expect(d1.getByRole('table', { name: '异常台' }).getByRole('row').filter({ hasText: 'doc-2' }).first()).toBeVisible();
+  await expect(d1).toHaveURL(/doc-2/); // the address keeps the id
+  await expect(d1.getByRole('table', { name: '异常台' }).getByRole('row').filter({ hasText: '李青' }).first()).toBeVisible();
   await expect(d1.getByRole('table', { name: '异常台' }).getByRole('row').filter({ hasText: '没人接手' })).toHaveCount(0);
   const f1 = await as(browser, 'fin-1', 'finance');
   await f1.goto(url);
   await expect(f1.getByRole('table', { name: '经过' })).toContainText('我明天不在，请接着跟');
   for (const name of ['接手', '转交', '备注', '取消']) await expect(f1.getByRole('button', { name, exact: true })).toHaveCount(0);
-  console.log('walk: the documents desk took its own case, noted it, handed it to doc-2 and found it by its holder; finance read it only');
+  console.log('walk: the documents desk took its own case, noted it, handed it to a colleague by name and found it by its holder; finance read it only');
 });

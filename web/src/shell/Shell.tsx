@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -104,13 +104,16 @@ export function Shell() {
   const shown = useRef(active);
   const replaced = useRef(false);
   useEffect(() => router.history.subscribe((e: { action: { type: string } }) => { replaced.current = e.action.type === 'REPLACE'; }), [router]);
-  useEffect(() => {
+  // before the screen is drawn, and the page's own tab among those shown meanwhile: for a rendering without it the
+  // workbench would take the page down and build it anew, with what was typed in it lost (V2.199)
+  useLayoutEffect(() => {
     const gone = leaving.current?.to === active ? leaving.current.id : '';
     const was = replaced.current ? shown.current : active;
     leaving.current = null;
     shown.current = active;
     setTabs((ts) => withTab(movedTab(ts.filter((t) => t.id !== gone), was, active), active));
   }, [active]);
+  const shownTabs = tabs.some((t) => t.id === active) ? tabs : withTab(tabs, active);
   useEffect(() => onStayed(() => { leaving.current = null; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -236,7 +239,7 @@ export function Shell() {
         <div className="flex-1 flex flex-col overflow-hidden min-w-0 min-h-0">
           <div className="flex-1 flex flex-col overflow-hidden min-h-0">
             <EditorGroup
-              group={{ id: 'main', tabs, activeTab: active }}
+              group={{ id: 'main', tabs: shownTabs, activeTab: active }}
               isActive
               showSplitButtons={false}
               onActivate={() => {}}

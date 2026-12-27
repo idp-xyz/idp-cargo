@@ -170,9 +170,9 @@ function OpenOceanMovementDialog({ onClose }: { onClose: () => void }) {
       body={() => missing([[s.cols.id, id], [s.cols.consolidation, consolidation], [s.fields.booking, booking]]) ?? { movement_id: id.trim(), consolidation_id: consolidation.trim(), booking_id: booking }}
       onDone={() => { void qc.invalidateQueries({ queryKey: ['ocean-movements'] }); void navigate({ to: '/ocean-movements/$id', params: { id: id.trim() } }); }}>
       <TextField label={s.cols.id} value={id} onChange={setId} required maxLength={128} />
-      <SelectField label={s.cols.consolidation} hint={s.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} empty={zhCN.airMovements.fields.noConsolidation}
+      <SelectField label={s.cols.consolidation} hint={s.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} none={zhCN.airMovements.fields.noConsolidation}
         options={(consolidations.data ?? []).map((c) => ({ value: c.consolidation_id ?? '', label: `${c.consolidation_id} · ${c.origin?.code ?? ''} → ${c.destination?.code ?? ''}` }))} />
-      <SelectField label={s.fields.booking} value={booking} onChange={setBooking} empty={consolidation.trim() ? s.fields.noBooking : s.fields.consolidationFirst}
+      <SelectField label={s.fields.booking} value={booking} onChange={setBooking} none={consolidation.trim() ? s.fields.noBooking : s.fields.consolidationFirst}
         options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: `${x.booking_id} · ${enums.name('book.kind', x.kind)}` }))} />
     </CommandDialog>
   );
@@ -413,7 +413,7 @@ function SeaCommands({ movement, revision, dialog, close, done }: { movement: Oc
     return (
       <CommandDialog {...common} title={s.actions.associate} description={s.notes.associate} path={`${base}/house-bills`}
         body={() => missing([[s.hCols.shipment, shipment]]) ?? (hbl.trim() && !/^[0-9A-Z]{1,16}$/.test(hbl.trim()) ? zhCN.errors.SEA_INVALID_HBL : { shipment_id: shipment, hbl: hbl.trim() })}>
-        <SelectField label={s.hCols.shipment} value={shipment} onChange={setShipment} empty={zhCN.airMovements.fields.noHouse}
+        <SelectField label={s.hCols.shipment} value={shipment} onChange={setShipment} none={zhCN.airMovements.fields.noHouse}
           options={(candidates.data ?? []).map((v) => ({ value: v, label: v }))} />
         <TextField label={s.hCols.hbl} hint={s.fields.hblHint} value={hbl} onChange={(v) => setHbl(v.toUpperCase())} maxLength={16} />
       </CommandDialog>

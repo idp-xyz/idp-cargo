@@ -996,6 +996,7 @@ test('an air build-up: C-1 closed, a PMC planned, built from L-1 and L-2 by the 
   await tablet.keyboard.press('Enter');
   await expect(dialog(tablet)).toBeVisible();
   await tabTo(tablet, '批次');
+  await expect(field(tablet, '批次').getByRole('option', { name: /^L-3 / })).toBeAttached(); // the lots are read as the dialog opens
   await tablet.keyboard.press('ArrowDown');
   await tabTo(tablet, '件数');
   await tablet.keyboard.type('1');
@@ -1208,6 +1209,7 @@ test('a sea stuffing: SH-S received, two containers planned on C-S, one assigned
   await expect(o1.getByText('和铭牌对不上', { exact: false })).toHaveCount(0);
   await o1.getByRole('tab', { name: '事件和铅封' }).click();
   await expect(o1.getByRole('table', { name: '铭牌更正' }).getByRole('row').filter({ hasText: '皮重多写了一个零' })).toContainText('22000');
+  await expect(o1.getByRole('button', { name: /^关闭 .*CV-1$/ })).toHaveCount(1); // another part of the record is no other work tab (V2.199)
   await axe(o1, 'container plate corrections');
   // a conflict: another person's page holds the visit from before the carrier's answer
   const o2 = await as(browser, 'ops-2', 'ops');

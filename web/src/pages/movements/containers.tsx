@@ -198,7 +198,7 @@ export function AssignContainerDialog({ movement, onClose, onDone }: { movement:
       body={() => assignBody(f, movement.movement_id)} onDone={onDone}>
       <TextField label={k.fields.visit} value={f.visit} onChange={(v) => setF({ ...f, visit: v })} required maxLength={128} />
       <SelectField label={k.cols.unit} value={f.unit} onChange={(v) => setF({ ...f, unit: v, sizeType: units.find((u) => String(u.unit_no) === v)?.type_code ?? f.sizeType })}
-        empty={k.fields.noUnit} options={units.map((u) => ({ value: String(u.unit_no), label: `${u.unit_no} · ${u.type_code ?? ''}` }))} />
+        none={k.fields.noUnit} options={units.map((u) => ({ value: String(u.unit_no), label: `${u.unit_no} · ${u.type_code ?? ''}` }))} />
       <TextField label={k.cols.container} hint={k.fields.containerHint} value={f.number} onChange={(v) => setF({ ...f, number: v.toUpperCase() })} required maxLength={11} />
       <TextField label={k.cols.sizeType} hint={k.fields.sizeTypeHint} value={f.sizeType} onChange={(v) => setF({ ...f, sizeType: v.toUpperCase() })} required maxLength={4} />
       <TextField label={k.fields.tare} value={f.tare} onChange={(v) => setF({ ...f, tare: v })} maxLength={6} />
@@ -332,7 +332,7 @@ export function ContainerVisitPage() {
       {dialog === 'roll' && (
         <CommandDialog {...common} title={k.actions.roll} description={k.notes.roll} path={`/v1/container-visits/${enc(id)}/roll`}
           body={() => missing([[k.fields.toMovement, to]]) ?? reasonProblem(reason) ?? { to_movement_id: to, reason: reason.trim() }}>
-          <SelectField label={k.fields.toMovement} value={to} onChange={setTo} empty={k.fields.noOtherMovement} options={otherMovements.map((m) => ({ value: m, label: m }))} />
+          <SelectField label={k.fields.toMovement} value={to} onChange={setTo} none={k.fields.noOtherMovement} options={otherMovements.map((m) => ({ value: m, label: m }))} />
           <ReasonField value={reason} onChange={setReason} />
         </CommandDialog>
       )}
@@ -364,7 +364,7 @@ export function PlateDialog({ visit, ...common }: { visit: Visit; open: boolean;
       path={`/v1/container-visits/${enc(visit.visit_id)}/correct-plate`} body={() => plateBody(f, visit)}>
       <TextField label={k.fields.tare} value={f.tare} onChange={(v) => setEdits({ ...edits, tare: v })} required maxLength={6} />
       <TextField label={k.fields.maxGross} value={f.maxGross} onChange={(v) => setEdits({ ...edits, maxGross: v })} required maxLength={6} />
-      <SelectField label={k.fields.plate} value={f.plate} onChange={(v) => setEdits({ ...edits, plate: v })} empty={now ? undefined : k.fields.choosePlate} options={plateSources} />
+      <SelectField label={k.fields.plate} value={f.plate} onChange={(v) => setEdits({ ...edits, plate: v })} empty={now ? undefined : zhCN.choose} options={plateSources} />
       <ReasonField value={reason} onChange={setReason} />
     </CommandDialog>
   );

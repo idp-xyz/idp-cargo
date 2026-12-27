@@ -799,7 +799,7 @@ export const zhCN = {
     fields: {
       visit: '到场记录编号', noUnit: '集拼没有计划的装箱单元', containerHint: '四个字母（第四个 U、J 或 Z）加七位数字，如 CSQU3054383',
       sizeTypeHint: 'ISO 6346 箱型代码，如 22G1、45G1', sizeTypeWrong: '箱型是四位 ISO 代码，如 22G1',
-      tare: '箱皮重（千克）', maxGross: '最大总重（千克）', plate: '铭牌来源', noPlate: '不写铭牌', choosePlate: '请选择', cscPlate: 'CSC 铭牌', carrierPlate: '承运人提供', plateNow: '箱体铭牌',
+      tare: '箱皮重（千克）', maxGross: '最大总重（千克）', plate: '铭牌来源', noPlate: '不写铭牌', cscPlate: 'CSC 铭牌', carrierPlate: '承运人提供', plateNow: '箱体铭牌',
       plateAllOrNone: '箱皮重、最大总重和铭牌来源要么都写，要么都不写', plateWrong: '箱皮重和最大总重是整千克，最大总重大于皮重', plateSame: '和现在记的一样，不用更正',
       toMovement: '甩到的作业', noOtherMovement: '这个集拼没有别的进行中的海运作业',
     },
@@ -1481,6 +1481,7 @@ export const zhCN = {
     tooLong: (f: string, n: number) => `${f}最多 ${n} 个字`,
     notADate: (f: string) => `${f}要写成 YYYY-MM-DD，如 2026-12-24`,
   },
+  choose: '请选择', // a list with something to choose and nothing chosen yet
   reason: { label: '原因', hint: '写清楚为什么，至少 4 个字；会记进历史' },
   evidence: { label: '证据', source: '证据来源', number: '编号或说明', time: '证据时间（可空）', hint: '如：合同 HT-2026-001；邮件 张三 12 月 20 日', sources: { CONTRACT: '合同', DOCUMENT: '文件或证照', EMAIL: '邮件', CALL: '电话记录', SYSTEM: '系统记录', OTHER: '其他' } as Record<string, string>, line: (source: string, number: string, time: string) => `${source} ${number}${time ? ` ${time}` : ''}` },
   // V2.199 (验收标准_阶段12 六): the names shown for the ids of who did a thing, and a colleague chosen by name

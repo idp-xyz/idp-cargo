@@ -155,9 +155,9 @@ function OpenAirMovementDialog({ onClose }: { onClose: () => void }) {
       body={() => missing([[a.cols.id, id], [a.cols.consolidation, consolidation], [a.fields.booking, booking]]) ?? { movement_id: id.trim(), consolidation_id: consolidation.trim(), booking_id: booking }}
       onDone={() => { void qc.invalidateQueries({ queryKey: ['air-movements'] }); void navigate({ to: '/air-movements/$id', params: { id: id.trim() } }); }}>
       <TextField label={a.cols.id} value={id} onChange={setId} required maxLength={128} />
-      <SelectField label={a.cols.consolidation} hint={a.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} empty={a.fields.noConsolidation}
+      <SelectField label={a.cols.consolidation} hint={a.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} none={a.fields.noConsolidation}
         options={(consolidations.data ?? []).map((c) => ({ value: c.consolidation_id ?? '', label: `${c.consolidation_id} · ${c.origin?.code ?? ''} → ${c.destination?.code ?? ''}` }))} />
-      <SelectField label={a.fields.booking} value={booking} onChange={setBooking} empty={consolidation.trim() ? a.fields.noBooking : a.fields.consolidationFirst}
+      <SelectField label={a.fields.booking} value={booking} onChange={setBooking} none={consolidation.trim() ? a.fields.noBooking : a.fields.consolidationFirst}
         options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: `${x.booking_id} · ${x.mawb_number || a.fields.noMawb}` }))} />
     </CommandDialog>
   );
@@ -331,7 +331,7 @@ function AirCommands({ movement, revision, dialog, close, done }: { movement: Mo
     return (
       <CommandDialog {...common} title={a.actions.link} description={a.notes.link} path={`${base}/link-carrier-booking`}
         body={() => missing([[a.fields.booking, booking]]) ?? { booking_id: booking }}>
-        <SelectField label={a.fields.booking} value={booking} onChange={setBooking} empty={a.fields.noBooking}
+        <SelectField label={a.fields.booking} value={booking} onChange={setBooking} none={a.fields.noBooking}
           options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: `${x.booking_id}${x.booking_id === movement.booking_id ? ` (${a.fields.newerCapacity})` : ''}` }))} />
       </CommandDialog>
     );
@@ -348,7 +348,7 @@ function AirCommands({ movement, revision, dialog, close, done }: { movement: Mo
     return (
       <CommandDialog {...common} title={a.actions.associate} description={a.notes.associate} path={`${base}/house-waybills`}
         body={() => missing([[a.hCols.shipment, shipment]]) ?? (hawb.trim() && !/^[0-9A-Z]{1,12}$/.test(hawb.trim()) ? zhCN.errors.AIR_INVALID_HAWB : { shipment_id: shipment, hawb: hawb.trim() })}>
-        <SelectField label={a.hCols.shipment} value={shipment} onChange={setShipment} empty={a.fields.noHouse}
+        <SelectField label={a.hCols.shipment} value={shipment} onChange={setShipment} none={a.fields.noHouse}
           options={(candidates.data ?? []).map((s) => ({ value: s, label: s }))} />
         <TextField label={a.hCols.hawb} hint={a.fields.hawbHint} value={hawb} onChange={(v) => setHawb(v.toUpperCase())} maxLength={12} />
       </CommandDialog>

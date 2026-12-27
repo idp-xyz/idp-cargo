@@ -32,6 +32,11 @@ function Held() {
   );
 }
 
+function Shipment() {
+  const [note, setNote] = useState('');
+  return <input aria-label="note" value={note} onChange={(e) => setNote(e.target.value)} />;
+}
+
 beforeEach(() => {
   vi.stubGlobal('fetch', (url: string) => Promise.resolve(new Response(JSON.stringify(url.includes('/v1/me') ? { actor_id: 'me', permissions: [], named_actions: [], roles: [] } : { items: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
   configureApi({ session: () => ({ token: 't', login: 'L' }), onUnauthorized: () => {} });
@@ -43,7 +48,7 @@ const open = async () => {
   const shell = createRoute({ getParentRoute: () => root, id: 'shell', component: Shell });
   const orders = createRoute({ getParentRoute: () => shell, path: '/orders', component: () => <p>orders</p> });
   const held = createRoute({ getParentRoute: () => shell, path: '/export-declarations/$id', component: Held });
-  const shipment = createRoute({ getParentRoute: () => shell, path: '/shipments/$id', component: () => <p>shipment</p> });
+  const shipment = createRoute({ getParentRoute: () => shell, path: '/shipments/$id', component: Shipment });
   const r = createRouter({ routeTree: root.addChildren([shell.addChildren([orders, held, shipment])]), history: createMemoryHistory({ initialEntries: ['/orders'] }) });
   render(
     <UIMessagesProvider messages={uiZhCN}>
@@ -81,12 +86,13 @@ it('another part of the page shown takes its tab along; opened anew it has its o
   const r = await open();
   fireEvent.click(screen.getByText('saved'));
   await r.navigate({ href: '/shipments/S-1' });
-  await screen.findByText('shipment');
+  fireEvent.change(await screen.findByLabelText('note'), { target: { value: 'typed' } });
   const own = () => screen.queryAllByRole('button', { name: /^关闭 .*S-1/ }).length;
   expect([own(), tabs()]).toEqual([1, 1]);
   await r.navigate({ href: '/shipments/S-1?tab=lots', replace: true });
   await waitFor(() => expect(r.state.location.search).toEqual({ tab: 'lots' }));
   await waitFor(() => expect([own(), tabs()]).toEqual([1, 1]));
+  expect(screen.getByLabelText<HTMLInputElement>('note').value).toBe('typed'); // the page stays as it is
   await r.navigate({ href: '/shipments/S-1?tab=cost' });
   await waitFor(() => expect(own()).toBe(2));
 });

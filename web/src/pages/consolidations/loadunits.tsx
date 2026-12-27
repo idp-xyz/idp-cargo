@@ -91,7 +91,7 @@ function UnitCommands({ consol, kind, revision, dialog, close, done, units }: { 
   if (dialog === null) return null;
   const bookingField = (
     <>
-      <SelectField label={u.fields.booking} value={f.booking} onChange={(v) => setF({ ...f, booking: v })} empty={dialog === 'plan' ? u.fields.laterBooking : u.fields.noBooking} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
+      <SelectField label={u.fields.booking} value={f.booking} onChange={(v) => setF({ ...f, booking: v })} {...(dialog === 'plan' ? { empty: u.fields.laterBooking } : { none: u.fields.noBooking })} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
       {(f.booking || dialog !== 'plan') && <TextField label={u.fields.line} value={f.line} onChange={(v) => setF({ ...f, line: v })} required maxLength={3} />}
     </>
   );
@@ -138,7 +138,7 @@ export function LoadPlans({ consolidation }: { consolidation: string }) {
   return (
     <Section title={u.plan.title}
       actions={p?.confirmable && allowed('phy:ConfirmLoadPlan') ? <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setConfirming(true)}>{u.plan.confirm}</Button> : null}>
-      <SelectField label={u.fields.booking} value={chosen} onChange={setBooking} empty={u.fields.noBooking} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
+      <SelectField label={u.fields.booking} value={chosen} onChange={setBooking} none={u.fields.noBooking} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
       {plan.isError ? <ProblemView error={plan.error} onRetry={() => void plan.refetch()} /> : p && (
         <>
           <Facts rows={[
