@@ -43,7 +43,8 @@ const open = async () => {
   const shell = createRoute({ getParentRoute: () => root, id: 'shell', component: Shell });
   const orders = createRoute({ getParentRoute: () => shell, path: '/orders', component: () => <p>orders</p> });
   const held = createRoute({ getParentRoute: () => shell, path: '/export-declarations/$id', component: Held });
-  const r = createRouter({ routeTree: root.addChildren([shell.addChildren([orders, held])]), history: createMemoryHistory({ initialEntries: ['/orders'] }) });
+  const shipment = createRoute({ getParentRoute: () => shell, path: '/shipments/$id', component: () => <p>shipment</p> });
+  const r = createRouter({ routeTree: root.addChildren([shell.addChildren([orders, held, shipment])]), history: createMemoryHistory({ initialEntries: ['/orders'] }) });
   render(
     <UIMessagesProvider messages={uiZhCN}>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><RouterProvider router={r as never} /></QueryClientProvider>
@@ -74,6 +75,20 @@ it('a tab whose page kept the person stays, also when the tab beside it is opene
   await r.navigate({ href: '/orders' });
   await screen.findByText('orders');
   expect(tabs()).toBe(1);
+});
+
+it('another part of the page shown takes its tab along; opened anew it has its own (V2.199)', async () => {
+  const r = await open();
+  fireEvent.click(screen.getByText('saved'));
+  await r.navigate({ href: '/shipments/S-1' });
+  await screen.findByText('shipment');
+  const own = () => screen.queryAllByRole('button', { name: /^关闭 .*S-1/ }).length;
+  expect([own(), tabs()]).toEqual([1, 1]);
+  await r.navigate({ href: '/shipments/S-1?tab=lots', replace: true });
+  await waitFor(() => expect(r.state.location.search).toEqual({ tab: 'lots' }));
+  await waitFor(() => expect([own(), tabs()]).toEqual([1, 1]));
+  await r.navigate({ href: '/shipments/S-1?tab=cost' });
+  await waitFor(() => expect(own()).toBe(2));
 });
 
 it('no page before the person’s rights are read: it would say they have none; a failure says so and is tried again (V2.196)', async () => {

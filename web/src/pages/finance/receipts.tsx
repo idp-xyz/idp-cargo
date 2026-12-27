@@ -7,6 +7,7 @@ import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -180,8 +181,8 @@ export function ReceiptPage() {
           ...(x.bank_charges?.minor ? [[r.cols.charges, <MinorMoney key="c" m={x.bank_charges} />], [r.credited, <MinorMoney key="t" m={{ currency: x.amount?.currency, minor: (x.amount?.minor ?? 0) + (x.bank_charges.minor ?? 0) }} />]] as Array<[string, ReactNode]> : []),
           [s.left, <MinorMoney key="u" m={x.unallocated} />],
           [s.evidence, zhCN.withNote(x.evidence_ref ?? '', enums.name('fin.settlement.source', x.evidence_source))],
-          [s.recordedBy, <span key="r">{x.recorded_by} · <DateTime at={x.recorded_at} /></span>],
-          ...(x.state === 'CANCELLED' ? [[s.cancelled, <span key="x">{enums.name('fin.settlement.cancel', x.cancel_reason)} · {x.cancelled_by} · <DateTime at={x.cancelled_at} /></span>] as [string, ReactNode]] : []),
+          [s.recordedBy, <span key="r">{who(x.recorded_by)} · <DateTime at={x.recorded_at} /></span>],
+          ...(x.state === 'CANCELLED' ? [[s.cancelled, <span key="x">{enums.name('fin.settlement.cancel', x.cancel_reason)} · {who(x.cancelled_by)} · <DateTime at={x.cancelled_at} /></span>] as [string, ReactNode]] : []),
         ]} />
       </Section>
       <Section title={s.allocations}>
@@ -199,7 +200,7 @@ export function ReceiptPage() {
         </>}
         tabs={[{ id: 'overview', label: zhCN.docs.tabs.overview, content }]} />
       {dialog === 'allocate' && <AllocateReceipt x={x} common={common('allocations', 'allocate')} />}
-      {dialog === 'cancel' && <CancelSettledDialog common={common('cancel', 'cancel')} title={f.titled(s.cancel, id)} description={r.cancelNote} already={x.state === 'CANCELLED' ? s.alreadyCancelled(x.cancelled_by ?? '') : undefined} />}
+      {dialog === 'cancel' && <CancelSettledDialog common={common('cancel', 'cancel')} title={f.titled(s.cancel, id)} description={r.cancelNote} already={x.state === 'CANCELLED' ? s.alreadyCancelled(who(x.cancelled_by)) : undefined} />}
       {dialog && typeof dialog === 'object' && <ReverseDialog common={common(`allocations/${dialog.allocation_no}/reverse`, 'reverse')} no={dialog.allocation_no ?? 0} number={numberOf(dialog)} amount={dialog.amount} note={r.reverseNote} already={reversedBy(x, dialog)} />}
     </>
   );

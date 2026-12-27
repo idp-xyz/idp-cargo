@@ -6,6 +6,8 @@ import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
+import { FilterPerson } from '../../components/PersonInput';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -83,7 +85,7 @@ export function OperationsPage() {
     { id: 'refusal', header: o.lCols.refusal, accessorFn: (r) => refusalText(r.refusal ?? '') },
     { id: 'target', header: o.lCols.target, accessorFn: target },
     { id: 'shipments', header: o.lCols.shipments, accessorFn: (r) => (r.shipments ?? []).join(zhCN.sep) },
-    { id: 'by', header: o.lCols.by, accessorFn: (r) => r.requested_by ?? '' },
+    { id: 'by', header: o.lCols.by, accessorFn: (r) => who(r.requested_by) },
     { id: 'at', header: o.lCols.at, accessorFn: (r) => r.requested_at ?? '', cell: (c) => <DateTime at={c.row.original.requested_at} /> },
     { id: 'changed', header: o.lCols.changed, accessorFn: (r) => r.changed_at ?? '', cell: (c) => <DateTime at={c.row.original.changed_at} /> },
   ];
@@ -94,7 +96,7 @@ export function OperationsPage() {
           <FilterSelect label={o.lCols.kind} value={search.kind ?? ''} onChange={(v) => set({ kind: v })} options={enums.options('ful.operation.kind')} />
           <FilterSelect label={o.lCols.state} value={search.state ?? ''} onChange={(v) => set({ state: v })} any={o.open} options={[...enums.options('ful.operation.state'), { value: 'ALL', label: o.all }]} />
           <FilterSelect label={o.lCols.by} value={search.mine ?? ''} onChange={(v) => { if (v) setTyped((t) => ({ ...t, by: '' })); set(v ? { mine: v, by: '' } : { mine: v }); }} options={[{ value: '1', label: o.mine }]} />
-          <FilterText label={o.byId} value={typed.by} onChange={(v) => setTyped((t) => ({ ...t, by: v }))} />
+          <FilterPerson label={o.byId} value={typed.by} onChange={(v) => setTyped((t) => ({ ...t, by: v }))} />
           <FilterText label={o.consolidation} value={typed.consolidation} onChange={(v) => setTyped((t) => ({ ...t, consolidation: v }))} />
           <FilterText label={o.booking} value={typed.booking} onChange={(v) => setTyped((t) => ({ ...t, booking: v }))} />
           <FilterText label={o.shipment} value={typed.shipment} onChange={(v) => setTyped((t) => ({ ...t, shipment: v }))} />
@@ -120,7 +122,7 @@ export function operationSteps(x: { state?: string; requested_by?: string; reque
     resume: open && own && !!x.request,
     abandon: open && allowed('ful:AbandonExecutionOperation') && (own || allowed('ful:AbandonOthersExecutionOperation')),
     onBehalf: !own,
-    why: !open ? null : !own ? o.onlyRequester(x.requested_by ?? '') : !x.request ? o.noRequest : null,
+    why: !open ? null : !own ? o.onlyRequester(who(x.requested_by)) : !x.request ? o.noRequest : null,
   };
 }
 
@@ -165,7 +167,7 @@ export function OperationPage() {
           [o.lCols.state, enums.name('ful.operation.state', x.state)],
           ...(waits ? [[o.waitsAt, o.stepAt(waits.no ?? 0, steps.length, commandName(waits.command), waits.subject ?? '')] as [string, string]] : []),
           ...(waits?.refusal ? [[o.lCols.refusal, refusalText(waits.refusal)] as [string, string]] : []),
-          [o.lCols.by, x.requested_by || <Unset />],
+          [o.lCols.by, who(x.requested_by) || <Unset />],
           [o.lCols.at, <DateTime key="at" at={x.requested_at} />],
           [o.consolidation, link('/consolidations/$id', x.consolidation_id)],
           ...(x.to_consolidation_id ? [[o.toConsolidation, link('/consolidations/$id', x.to_consolidation_id)] as [string, React.ReactNode]] : []),
@@ -173,7 +175,7 @@ export function OperationPage() {
           ...(x.to_booking_id ? [[o.toBooking, link('/bookings/$id', x.to_booking_id)] as [string, React.ReactNode]] : []),
           [o.lCols.shipments, (x.shipments ?? []).length > 0 ? <span key="s" className="flex flex-wrap gap-x-3">{(x.shipments ?? []).map((s) => link('/shipments/$id', s))}</span> : <Unset />],
           ...(x.state === 'ABANDONED' ? [
-            [o.abandonedBy, x.abandoned_on_behalf ? o.onBehalfOf(x.abandoned_by ?? '', x.requested_by ?? '') : (x.abandoned_by ?? '')],
+            [o.abandonedBy, x.abandoned_on_behalf ? o.onBehalfOf(who(x.abandoned_by), who(x.requested_by)) : (who(x.abandoned_by))],
             [o.abandonedAt, <DateTime key="ab" at={x.abandoned_at} />],
             [zhCN.reason.label, x.abandon_reason ?? ''],
           ] as Array<[string, React.ReactNode]> : []),
@@ -209,7 +211,7 @@ export function OperationPage() {
       {dialog === 'abandon' && (
         <CommandDialog {...common} title={may.onBehalf ? o.actions.abandonFor : o.actions.abandon} description={o.notes.abandon} path={`/v1/operations/${enc(id)}/abandon`} revision={q.data.etag}
           body={() => reasonProblem(reason) ?? { reason: reason.trim() }} onDone={() => { setNotice(o.abandoned); setDialog(null); changed(); }}>
-          {may.onBehalf && <p role="status" className="font-medium">{o.forAnother(x.requested_by ?? '')}</p>}
+          {may.onBehalf && <p role="status" className="font-medium">{o.forAnother(who(x.requested_by))}</p>}
           <p>{o.keeps(done, steps.length - done)}</p>
           <ReasonField value={reason} onChange={setReason} maxLength={500} />
         </CommandDialog>

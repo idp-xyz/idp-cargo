@@ -48,12 +48,12 @@ test('the documents desk handles the cases of its own role: taken, noted, handed
   await submit(d1);
   await axe(d1, 'exception case of the documents desk');
   await d1.getByRole('button', { name: '转交', exact: true }).click();
-  await dialog(d1).getByLabel('转交给（用户编号）', { exact: true }).fill('doc-2');
+  await dialog(d1).getByLabel('转交给', { exact: true }).fill('doc-2');
   await dialog(d1).getByLabel('原因', { exact: true }).fill('我明天不在，请接着跟');
   await submit(d1);
   // by its holder's id, as a supervisor looks for a colleague's
   await d1.goto('/exceptions');
-  await d1.getByLabel('处理人编号', { exact: true }).fill('doc-2');
+  await d1.getByLabel('处理人（姓名或编号）', { exact: true }).fill('doc-2');
   await d1.getByRole('button', { name: '筛选' }).click();
   await expect(d1.getByRole('table', { name: '异常台' }).getByRole('row').filter({ hasText: 'doc-2' }).first()).toBeVisible();
   await expect(d1.getByRole('table', { name: '异常台' }).getByRole('row').filter({ hasText: '没人接手' })).toHaveCount(0);

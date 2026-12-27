@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -104,10 +105,10 @@ function VersionsTable({ versions, figures, action }: { versions: ULDSpecVersion
     () => [
       { id: 'version', header: u.versionCols.version, accessorFn: (r) => r.version ?? 0, sortFn: 'basic' },
       { id: 'figures', header: u.versionCols.figures, enableSorting: false, accessorFn: (r) => figures(r.figures) },
-      { id: 'proposedBy', header: u.versionCols.proposedBy, accessorFn: (r) => r.proposed_by ?? '' },
+      { id: 'proposedBy', header: u.versionCols.proposedBy, accessorFn: (r) => who(r.proposed_by) },
       { id: 'proposedAt', header: u.versionCols.proposedAt, accessorFn: (r) => r.proposed_at ?? '', cell: (c) => <DateTime at={c.row.original.proposed_at} /> },
       { id: 'decision', header: u.versionCols.decision, accessorFn: (r) => (r.decision ? enums.name('org.uld_spec.decision', r.decision) : u.pending) },
-      { id: 'decidedBy', header: u.versionCols.decidedBy, accessorFn: (r) => r.decided_by ?? '' },
+      { id: 'decidedBy', header: u.versionCols.decidedBy, accessorFn: (r) => who(r.decided_by) },
       { id: 'reason', header: u.versionCols.reason, accessorFn: (r) => r.reason ?? '' },
       { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (c) => action(c.row.original) },
     ],

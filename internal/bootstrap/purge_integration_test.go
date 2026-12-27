@@ -52,7 +52,10 @@ func TestThePurgeOfPersonalDataV2160(t *testing.T) {
            ($1,'CV-1',1,'reader','CUSTOMS_AUDIT',now() - interval '4 years'),($1,'CV-1',1,'reader','CUSTOMS_AUDIT',now())`,
 		// V2.168 (验收标准_阶段9 三之二 3): the read log, purged by the same job and logged as PLATFORM
 		`INSERT INTO cargo_platform.read_log (tenant_id,read_id,actor_id,route,item_count,read_at) VALUES
-           ($1,'RL-` + strings.Repeat("a", 32) + `','reader','GET /v1/x',150,now() - interval '4 years'),($1,'RL-` + strings.Repeat("b", 32) + `','reader','GET /v1/x',150,now())`} {
+           ($1,'RL-` + strings.Repeat("a", 32) + `','reader','GET /v1/x',150,now() - interval '4 years'),($1,'RL-` + strings.Repeat("b", 32) + `','reader','GET /v1/x',150,now())`,
+		// V2.199: the people not seen for three years
+		`INSERT INTO cargo_platform.person (tenant_id,actor_id,name,roles,first_seen_at,last_seen_at) VALUES
+           ($1,'gone','Someone','{ops}',now() - interval '5 years',now() - interval '4 years'),($1,'here','Another','{ops}',now(),now())`} {
 		args := []any{}
 		if strings.Contains(sql, "$1") {
 			args = append(args, tenant)
@@ -97,16 +100,17 @@ func TestThePurgeOfPersonalDataV2160(t *testing.T) {
 	const logs = `SELECT 'org ' || count(*) FROM cargo_org.party_contact_access WHERE tenant_id=$1
       UNION ALL SELECT 'com ' || count(*) FROM cargo_com.order_contact_access WHERE tenant_id=$1
       UNION ALL SELECT 'sea ' || count(*) FROM cargo_sea.list_vgm_signatory_access('CV-1', 1) WHERE $1 <> '' -- the app reads the log only so (V2.172)
-      UNION ALL SELECT 'reads ' || count(*) FROM cargo_platform.read_log WHERE tenant_id=$1`
+      UNION ALL SELECT 'reads ' || count(*) FROM cargo_platform.read_log WHERE tenant_id=$1
+      UNION ALL SELECT 'people ' || count(*) FROM cargo_platform.person WHERE tenant_id=$1`
 	const purges = `SELECT context || ' ' || kind || ' ' || rows FROM cargo_platform.purge_run WHERE tenant_id=$1 ORDER BY context, kind`
-	if got := strings.Join(query(logs), ","); got != "org 2,com 2,sea 2,reads 2" {
+	if got := strings.Join(query(logs), ","); got != "org 2,com 2,sea 2,reads 2,people 2" {
 		t.Fatalf("before: %s", got)
 	}
 	w.purgePersonalData(ctx, tenant)
-	if got := strings.Join(query(logs), ","); got != "org 1,com 1,sea 1,reads 1" {
+	if got := strings.Join(query(logs), ","); got != "org 1,com 1,sea 1,reads 1,people 1" {
 		t.Fatalf("after: %s (the younger reads stay)", got)
 	}
-	want := "COM order_contact_access 1,ORG party_contact_access 1,PLATFORM read_log 1,SEA vgm_signatory_access 1"
+	want := "COM order_contact_access 1,ORG party_contact_access 1,PLATFORM person 1,PLATFORM read_log 1,SEA vgm_signatory_access 1"
 	if got := strings.Join(query(purges), ","); got != want {
 		t.Fatalf("the purge log: %s, want %s", got, want)
 	}

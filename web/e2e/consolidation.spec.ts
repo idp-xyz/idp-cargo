@@ -1755,11 +1755,11 @@ test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with
   await closeDialog(o2);
   await o1.reload();
   await o1.getByRole('button', { name: '转交', exact: true }).click();
-  await field(o1, '转交给（用户编号）').fill('ops-1');
+  await field(o1, '转交给').fill('ops-1');
   await field(o1, '原因').fill('换班，请接着跟');
   await submit(o1, false);
   await expect(dialog(o1).getByRole('alert')).toContainText('现在就由这个人处理'); // to another than the holder
-  await field(o1, '转交给（用户编号）').fill('ops-2');
+  await field(o1, '转交给').fill('ops-2');
   await submitFresh(o1);
   await closeDialog(o1);
   // ops-2 finds it under 只看我的; ops-1 takes it back only with a reason

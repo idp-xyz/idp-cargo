@@ -5,6 +5,7 @@ import type { components } from '../../api/schema';
 import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -98,7 +99,7 @@ function useDialogs<T>() {
   };
 }
 
-const whoWhen = (by?: string, at?: string | null) => (isSet(at) ? <span>{by} · <DateTime at={at} /></span> : null);
+const whoWhen = (by?: string, at?: string | null) => (isSet(at) ? <span>{who(by)} · <DateTime at={at} /></span> : null);
 
 // --- the currency, the book and the variance threshold ---
 
@@ -192,7 +193,7 @@ function DecideThreshold({ what, versions, text, common, command }: { what: { ap
   const approving = 'approve' in what;
   const no = approving ? what.approve : what.refuse;
   const v = versions.find((x) => x.version === no);
-  const already = v && v.status !== 'PROPOSED' ? s.threshold.decidedAlready(v.decided_by ?? '') : undefined;
+  const already = v && v.status !== 'PROPOSED' ? s.threshold.decidedAlready(who(v.decided_by)) : undefined;
   return (
     <CommandDialog {...common(approving ? s.threshold.done.approve : s.threshold.done.refuse)} {...command(`variance-thresholds/${no}/${approving ? 'approve' : 'refuse'}`)} title={approving ? s.threshold.approveOf(no) : s.threshold.refuseOf(no)}
       description={s.threshold.note} submitLabel={approving ? s.threshold.approve : s.threshold.refuse} body={() => already ?? (approving ? {} : (reasonProblem(reason) ?? { reason: reason.trim() }))}>
@@ -251,7 +252,7 @@ function Rates({ policy, command }: Panel) {
     { id: 'from', header: s.from, accessorFn: (r) => r.valid_from ?? '', cell: (c) => <DateTime at={c.row.original.valid_from} /> },
     { id: 'until', header: s.until, accessorFn: (r) => r.valid_until ?? '', cell: (c) => <DateTime at={c.row.original.valid_until} /> },
     { id: 'state', header: s.state, accessorFn: (r) => s.rates.states[rateState(r, now)] ?? '', cell: (c) => <Tag tone={rateState(c.row.original, now) === 'NOW' ? 'info' : 'neutral'}>{s.rates.states[rateState(c.row.original, now)]}</Tag> },
-    { id: 'source', header: s.rates.cols.source, accessorFn: (r) => r.source ?? '', cell: (c) => <span className="flex flex-col"><span>{c.row.original.source}</span>{c.row.original.ended_by && <span className="text-[13px] text-idpxyz-textMuted">{s.rates.endedWhy(c.row.original.ended_by, c.row.original.end_reason ?? '')}</span>}</span> },
+    { id: 'source', header: s.rates.cols.source, accessorFn: (r) => r.source ?? '', cell: (c) => <span className="flex flex-col"><span>{c.row.original.source}</span>{c.row.original.ended_by && <span className="text-[13px] text-idpxyz-textMuted">{s.rates.endedWhy(who(c.row.original.ended_by), c.row.original.end_reason ?? '')}</span>}</span> },
     { id: 'by', header: s.by, accessorFn: (r) => r.recorded_at ?? '', cell: (c) => whoWhen(c.row.original.recorded_by, c.row.original.recorded_at) },
     { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (c) => {
       const r = c.row.original;
@@ -296,7 +297,7 @@ function RecordRate({ functional, ...common }: Open & Command & { functional: st
 function EndRate({ rate, reads, ...common }: Open & Command & { rate?: Rate; reads: (r: Rate) => string }) {
   const [until, setUntil] = useState('');
   const [reason, setReason] = useState('');
-  const already = rate?.ended_by ? s.rates.endedAlready(rate.ended_by) : undefined;
+  const already = rate?.ended_by ? s.rates.endedAlready(who(rate.ended_by)) : undefined;
   const body = () => {
     const at = localInstant(until);
     if (already) return already;

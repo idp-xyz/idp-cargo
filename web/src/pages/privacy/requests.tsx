@@ -5,6 +5,7 @@ import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -52,8 +53,8 @@ function Requests() {
     { id: 'kind', header: r.cols.kind, accessorFn: (x) => enums.name('privacy.request.kind', x.kind) },
     { id: 'status', header: r.cols.status, accessorFn: (x) => enums.name('privacy.request.status', x.status), cell: (c) => <Tag tone={requestTone(c.row.original.status)}>{enums.name('privacy.request.status', c.row.original.status)}</Tag> },
     { id: 'places', header: r.cols.places, accessorFn: (x) => (x.hits ?? []).length, sortFn: 'basic' },
-    { id: 'opened', header: r.cols.opened, accessorFn: (x) => x.opened_at ?? '', cell: (c) => <span>{c.row.original.opened_by} · <DateTime at={c.row.original.opened_at} /></span> },
-    { id: 'closed', header: r.cols.closed, accessorFn: (x) => (isSet(x.closed_at) ? x.closed_at : ''), cell: (c) => (isSet(c.row.original.closed_at) ? <span>{c.row.original.closed_by} · <DateTime at={c.row.original.closed_at} /></span> : null) },
+    { id: 'opened', header: r.cols.opened, accessorFn: (x) => x.opened_at ?? '', cell: (c) => <span>{who(c.row.original.opened_by)} · <DateTime at={c.row.original.opened_at} /></span> },
+    { id: 'closed', header: r.cols.closed, accessorFn: (x) => (isSet(x.closed_at) ? x.closed_at : ''), cell: (c) => (isSet(c.row.original.closed_at) ? <span>{who(c.row.original.closed_by)} · <DateTime at={c.row.original.closed_at} /></span> : null) },
   ];
   return (
     <>

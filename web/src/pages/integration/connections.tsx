@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -59,8 +60,8 @@ function Connections() {
     { id: 'format', header: t.cols.format, accessorFn: (x) => enums.name('inbound.format', x.format) },
     { id: 'carrier', header: t.cols.carrier, accessorFn: (x) => x.carrier_party_id ?? '', cell: (c) => <Link to="/parties/$id" params={{ id: c.row.original.carrier_party_id ?? '' }} className="text-idpxyz-accent underline">{c.row.original.carrier_party_id}</Link> },
     { id: 'state', header: t.cols.state, accessorFn: state, cell: (c) => <Tag tone={c.row.original.active ? 'info' : 'neutral'}>{state(c.row.original)}</Tag> },
-    { id: 'created', header: t.cols.created, accessorFn: (x) => x.created_at ?? '', cell: (c) => <span>{c.row.original.created_by} · <DateTime at={c.row.original.created_at} /></span> },
-    { id: 'changed', header: t.cols.changed, accessorFn: (x) => x.changed_at ?? '', cell: (c) => <span>{c.row.original.changed_by} · <DateTime at={c.row.original.changed_at} /></span> },
+    { id: 'created', header: t.cols.created, accessorFn: (x) => x.created_at ?? '', cell: (c) => <span>{who(c.row.original.created_by)} · <DateTime at={c.row.original.created_at} /></span> },
+    { id: 'changed', header: t.cols.changed, accessorFn: (x) => x.changed_at ?? '', cell: (c) => <span>{who(c.row.original.changed_by)} · <DateTime at={c.row.original.changed_at} /></span> },
     { id: 'ops', header: t.cols.ops, enableSorting: false, accessorFn: () => '', cell: (c) => {
       const x = c.row.original;
       const name = x.name ?? '';

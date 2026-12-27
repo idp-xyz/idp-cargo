@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { customsSays } from '../../i18n/customs';
 import { DataTable } from '../../components/DataTable';
@@ -159,7 +160,7 @@ export function CargoReleasePage() {
           [g.facts.legalEntity, x.legal_entity_id ?? ''],
           [g.facts.type, enums.name('doc.release', x.release_type)],
           ...(x.release_type === 'ORIGINALS' ? [[g.facts.originals, String(x.original_count ?? 0)] as [string, string]] : []),
-          [g.facts.opened, <span key="o">{x.opened_by} · <DateTime at={x.opened_at} /></span>],
+          [g.facts.opened, <span key="o">{who(x.opened_by)} · <DateTime at={x.opened_at} /></span>],
           ...(x.close_reason ? [[g.facts.closed, x.close_reason] as [string, string]] : []),
         ]} />
       </Section>
@@ -179,9 +180,9 @@ export function CargoReleasePage() {
               const a = v.row.original;
               return isSet(a.valid_until) ? <span className="flex flex-wrap gap-1"><DateTime at={a.valid_until} />{!isSet(a.revoked_at) && new Date(a.valid_until) <= now && <Tag tone="warning">{g.expired}</Tag>}</span> : zhCN.customs.cases.openEnded;
             } },
-            { id: 'by', header: g.authCols.by, accessorFn: (a) => a.by ?? '' },
+            { id: 'by', header: g.authCols.by, accessorFn: (a) => who(a.by) },
             { id: 'at', header: g.authCols.at, accessorFn: (a) => a.at ?? '', cell: (v) => <DateTime at={v.row.original.at} /> },
-            { id: 'revoked', header: g.authCols.revoked, accessorFn: (a) => (isSet(a.revoked_at) ? a.revoked_at : ''), cell: (v) => (isSet(v.row.original.revoked_at) ? <span className="flex flex-wrap gap-1">{v.row.original.revoked_by} · <DateTime at={v.row.original.revoked_at} />{v.row.original.late && <Tag tone="danger">{g.late}</Tag>}</span> : null) },
+            { id: 'revoked', header: g.authCols.revoked, accessorFn: (a) => (isSet(a.revoked_at) ? a.revoked_at : ''), cell: (v) => (isSet(v.row.original.revoked_at) ? <span className="flex flex-wrap gap-1">{who(v.row.original.revoked_by)} · <DateTime at={v.row.original.revoked_at} />{v.row.original.late && <Tag tone="danger">{g.late}</Tag>}</span> : null) },
             { id: 'reason', header: g.authCols.reason, accessorFn: (a) => a.revoke_reason ?? '' },
           ]} />
       )}
@@ -230,7 +231,7 @@ export function CargoReleasePage() {
             { id: 'serial', header: g.reportCols.serial, accessorFn: (r) => (r.original_serial ? g.serialOf(r.original_serial) : '') },
             { id: 'at', header: g.reportCols.reportedAt, accessorFn: (r) => r.reported_at ?? '', cell: (v) => <DateTime at={v.row.original.reported_at} /> },
             { id: 'evidence', header: zhCN.customs.evidence.column, enableSorting: false, accessorFn: () => '', cell: (v) => <EvidenceView module="DOC" reference={v.row.original.evidence_ref} sha={v.row.original.evidence_sha256} /> },
-            { id: 'by', header: g.reportCols.by, accessorFn: (r) => r.by ?? '' },
+            { id: 'by', header: g.reportCols.by, accessorFn: (r) => who(r.by) },
           ]} />
       )}
     </Section>
@@ -241,7 +242,7 @@ export function CargoReleasePage() {
       <Section title={g.tabs.checks}>
         {(x.checks ?? []).slice().reverse().map((k: Check) => (
           <details key={k.no} className="rounded border border-idpxyz-border px-3 py-2">
-            <summary className="cursor-pointer select-none">{g.checkedAt(k.no ?? 0)} · <DateTime at={k.at} /> · {k.by === workerActor ? g.system : k.by} · {g.checkCols.version} {k.version}{stopping(k.conditions).length > 0 && ` · ${stopping(k.conditions).map((c) => enums.name('doc.cargo_release.condition', c.condition)).join(zhCN.sep)}`}</summary>
+            <summary className="cursor-pointer select-none">{g.checkedAt(k.no ?? 0)} · <DateTime at={k.at} /> · {k.by === workerActor ? g.system : who(k.by)} · {g.checkCols.version} {k.version}{stopping(k.conditions).length > 0 && ` · ${stopping(k.conditions).map((c) => enums.name('doc.cargo_release.condition', c.condition)).join(zhCN.sep)}`}</summary>
             <div className="mt-2"><Conditions list={k.conditions ?? []} caption={g.checkedAt(k.no ?? 0)} /></div>
           </details>
         ))}
@@ -252,7 +253,7 @@ export function CargoReleasePage() {
             columns={[
               { id: 'no', header: g.overrideCols.no, accessorFn: (o) => o.no ?? 0, sortFn: 'basic' },
               { id: 'reason', header: g.overrideCols.reason, accessorFn: (o) => o.reason ?? '' },
-              { id: 'by', header: g.overrideCols.by, accessorFn: (o) => o.by ?? '' },
+              { id: 'by', header: g.overrideCols.by, accessorFn: (o) => who(o.by) },
               { id: 'at', header: g.overrideCols.at, accessorFn: (o) => o.at ?? '', cell: (v) => <DateTime at={v.row.original.at} /> },
             ]} />
         </Section>

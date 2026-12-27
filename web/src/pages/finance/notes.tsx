@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -108,7 +109,7 @@ export function NotePage() {
           ...(x.credits_invoice_id ? [[n.credits, <NoteLink key="c" id={x.credits_invoice_id} />], [n.effect, x.write_off ? n.writeOff : n.rebill], [zhCN.reason.label, x.reason ?? '']] as Array<[string, ReactNode]> : []),
           ...(debit ? [[n.document, doc?.document_id
             ? <Link key="doc" to="/documents/$id" params={{ id: doc.document_id }} className="text-idpxyz-accent underline">{n.documentOf(doc.number ?? '', doc.version ?? 0, doc.master_number ?? '')}</Link> : <Unset key="doc" />] as [string, ReactNode]] : []),
-          [n.issuedBy, <span key="b">{x.issued_by} · <DateTime at={x.issued_at} /></span>],
+          [n.issuedBy, <span key="b">{who(x.issued_by)} · <DateTime at={x.issued_at} /></span>],
         ]} />
       </Section>
       <Section title={n.lines}><DataTable caption={n.lines} columns={columns} rows={x.lines ?? []} rowKey={(l) => String(l.line_no)} /></Section>

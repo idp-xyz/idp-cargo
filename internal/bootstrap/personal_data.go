@@ -147,6 +147,10 @@ type (
 	personalDOC interface {
 		FindPersonalData(ctx context.Context, q docapi.FindPersonalData) ([]kernel.PersonalDataHit, error)
 	}
+	personalPeopleStore interface {
+		FindPersonalData(ctx context.Context, tenant string, v kernel.PersonalDataValues) ([]kernel.PersonalDataHit, error)
+		ReadPersonalData(ctx context.Context, tenant, id string) ([]kernel.PersonalDataItem, error)
+	}
 )
 
 // PersonalData handles personal data requests.
@@ -156,6 +160,8 @@ type PersonalData struct {
 	COM personalCOM
 	SEA personalSEA
 	DOC personalDOC
+	// People are those who signed in, by their names (V2.199)
+	People personalPeopleStore
 }
 
 // The refusals a person meets on a request, by their codes (V2.196).
@@ -190,7 +196,7 @@ func (p *PersonalData) tx(ctx context.Context, tenant string, do func(context.Co
 }
 
 // Open opens a request and finds the person: ORG's contacts, COM's order contacts, SEA's signatories, then DOC's
-// dispatches of the contacts found. The same command again answers the request it opened.
+// dispatches of the contacts found, and the people who signed in (V2.199). The same command again answers the request it opened.
 func (p *PersonalData) Open(ctx context.Context, cmd OpenPersonalDataRequest) (PersonalDataRequest, error) {
 	if err := p.allowed(ctx, cmd.TenantID, cmd.ActorID); err != nil {
 		return PersonalDataRequest{}, err
@@ -337,6 +343,12 @@ func (p *PersonalData) find(ctx context.Context, tenant, actor string, v kernel.
 	if len(keys) > 0 {
 		doc, err := p.DOC.FindPersonalData(ctx, docapi.FindPersonalData{TenantID: tenant, ActorID: actor, ContactKeys: keys})
 		if err = add("DOC", doc, err); err != nil {
+			return nil, nil, err
+		}
+	}
+	if p.People != nil { // V2.199: the tenant's own people, by the name their account gave
+		people, err := p.People.FindPersonalData(ctx, tenant, v)
+		if err = add(personalPeople, people, err); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -517,6 +529,10 @@ func (p *PersonalData) Copy(ctx context.Context, cmd CopyPersonalData) (Personal
 					continue
 				}
 				got = append(got, kernel.PersonalDataItem{Version: version, Values: map[string]any{"name": s.Name}})
+			}
+		case personalPeople:
+			if p.People != nil {
+				got, err = p.People.ReadPersonalData(ctx, cmd.TenantID, h.Subject)
 			}
 		case "DOC":
 			item.Note = "the dispatch sent the contact found to its recipients; DOC keeps the contact's key, not its values"

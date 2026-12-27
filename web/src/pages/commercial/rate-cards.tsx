@@ -6,6 +6,7 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -225,7 +226,7 @@ export function RateCardPage() {
           [r.cols.scope, enums.name('rate.card.scope', c.scope)],
           [r.cols.legalEntity, c.legal_entity_id],
           [r.cols.party, c.party_id || <Unset />],
-          [r.cols.created, <span key="c">{c.created_by} · <DateTime at={c.created_at} /></span>],
+          [r.cols.created, <span key="c">{who(c.created_by)} · <DateTime at={c.created_at} /></span>],
         ]} />
       </Section>
       <Section title={r.versions} actions={maintain ? <Button variant="outline" className="text-[14px]" onClick={() => setDialog('draft')}>{r.actions.draft}</Button> : null}>
@@ -236,7 +237,7 @@ export function RateCardPage() {
             { id: 'valid', header: r.verCols.valid, accessorFn: (v) => v.valid_from, cell: (x) => <span><DateTime at={x.row.original.valid_from} dateOnly /> – {x.row.original.valid_until ? <DateTime at={x.row.original.valid_until} dateOnly /> : zhCN.values.openEnded}</span> },
             { id: 'currency', header: r.verCols.currency, accessorFn: (v) => v.currency ?? '' },
             { id: 'source', header: r.verCols.source, accessorFn: (v) => v.source_ref ?? '' },
-            { id: 'published', header: r.verCols.published, accessorFn: (v) => v.published_at ?? '', cell: (x) => (x.row.original.published_by ? <span>{x.row.original.published_by} · <DateTime at={x.row.original.published_at} /></span> : <Unset />) },
+            { id: 'published', header: r.verCols.published, accessorFn: (v) => v.published_at ?? '', cell: (x) => (x.row.original.published_by ? <span>{who(x.row.original.published_by)} · <DateTime at={x.row.original.published_at} /></span> : <Unset />) },
           ]} />
       </Section>
       {open !== null && <VersionSection card={c} version={open} maintain={maintain} onDialog={setDialog} />}
@@ -277,7 +278,7 @@ function VersionSection({ card, version, maintain, onDialog }: { card: RateCard;
         draft && mayPublish ? <Button key="p" variant="outline" className="text-[14px]" onClick={() => onDialog({ publish: x })}>{r.actions.publish}</Button> : null,
         x.status === 'PUBLISHED' && maintain ? <Button key="w" variant="outline" className="text-[14px]" onClick={() => onDialog({ withdraw: x })}>{r.actions.withdraw}</Button> : null,
       ]}>
-      {x.withdraw_reason && <p>{r.withdrawn(x.withdrawn_by ?? '', x.withdraw_reason)}</p>}
+      {x.withdraw_reason && <p>{r.withdrawn(who(x.withdrawn_by), x.withdraw_reason)}</p>}
       {x.entries.length === 0 ? <p className="text-idpxyz-textMuted">{r.noEntries}</p> : x.entries.map((e) => (
         <div key={e.no} className="border border-idpxyz-border rounded p-3 flex flex-col gap-2">
           <div className="flex items-center gap-3">

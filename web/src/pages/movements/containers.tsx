@@ -12,6 +12,7 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { serverNow } from '../../api/clock';
+import { who } from '../../api/people';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { Coded, DateTime, Unset } from '../../components/Values';
@@ -262,7 +263,7 @@ export function ContainerVisitPage() {
             [k.cols.stuffed, v.stuffed_at ? <DateTime key="st" at={v.stuffed_at} /> : <Unset />],
             [k.facts.difference, v.difference_reason || <Unset />],
             [k.facts.released, v.released_at ? <span key="r"><DateTime at={v.released_at} /> · {v.release_reason}</span> : <Unset />],
-            [k.facts.assigned, <span key="a"><DateTime at={v.assigned_at} /> · {v.assigned_by}</span>],
+            [k.facts.assigned, <span key="a"><DateTime at={v.assigned_at} /> · {who(v.assigned_by)}</span>],
           ]} />
         </Section>
       ),
@@ -295,7 +296,7 @@ export function ContainerVisitPage() {
                   { id: 'from', header: k.plateCols.from, accessorFn: (x) => plateText(x.from_tare_kg, x.from_max_gross_kg, x.from_source), cell: (c) => plateText(c.row.original.from_tare_kg, c.row.original.from_max_gross_kg, c.row.original.from_source) || <Unset /> },
                   { id: 'to', header: k.plateCols.to, accessorFn: (x) => plateText(x.to_tare_kg, x.to_max_gross_kg, x.to_source) },
                   { id: 'reason', header: k.plateCols.reason, accessorFn: (x) => x.reason },
-                  { id: 'by', header: k.plateCols.by, accessorFn: (x) => x.recorded_by },
+                  { id: 'by', header: k.plateCols.by, accessorFn: (x) => who(x.recorded_by) },
                   { id: 'at', header: k.plateCols.at, accessorFn: (x) => x.recorded_at, cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
                 ]} />
             </Section>

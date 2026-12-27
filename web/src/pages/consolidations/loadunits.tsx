@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -147,7 +148,7 @@ export function LoadPlans({ consolidation }: { consolidation: string }) {
             [u.plan.loose, kg(p.loose_grams)],
             [u.plan.pending, kg(p.pending_grams)],
             [u.plan.blocks, (p.blocks ?? []).length ? (p.blocks ?? []).join(zhCN.sep) : u.plan.none],
-            [u.plan.latest, p.latest ? <span key="l"><DateTime at={p.latest.at} /> · {p.latest.by}</span> : <Unset />],
+            [u.plan.latest, p.latest ? <span key="l"><DateTime at={p.latest.at} /> · {who(p.latest.by)}</span> : <Unset />],
           ]} />
           <DataTable caption={u.plan.houses} rows={p.houses ?? []} rowKey={(h) => `${h.shipment_id}-${h.line}`}
             columns={[

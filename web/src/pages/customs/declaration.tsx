@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { changedField, declarationFields, lineFields } from '../../i18n/customs';
 import { DataTable } from '../../components/DataTable';
@@ -271,7 +272,7 @@ export function DeclarationPage() {
             { id: 'version', header: d.handOverCols.version, accessorFn: (h) => h.version ?? 0, sortFn: 'basic' },
             { id: 'broker', header: d.handOverCols.broker, accessorFn: (h) => zhCN.withNote(h.broker_party_id ?? '', h.broker_customs_code ?? '') },
             { id: 'status', header: d.handOverCols.status, accessorFn: (h) => enums.name('cus.hand_over.status', h.status), cell: (v) => <Tag tone={handOverTone(v.row.original.status)}>{enums.name('cus.hand_over.status', v.row.original.status)}</Tag> },
-            { id: 'at', header: d.handOverCols.at, accessorFn: (h) => h.sent_at ?? '', cell: (v) => <span>{v.row.original.sent_by} · <DateTime at={v.row.original.sent_at} /></span> },
+            { id: 'at', header: d.handOverCols.at, accessorFn: (h) => h.sent_at ?? '', cell: (v) => <span>{who(v.row.original.sent_by)} · <DateTime at={v.row.original.sent_at} /></span> },
             { id: 'outcomes', header: d.handOverCols.outcomes, enableSorting: false, accessorFn: () => '', cell: (v) => <Outcomes list={v.row.original.outcomes} block={v.row.original.block_reason} /> },
             { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (v) => (outcomesFor(v.row.original.status, answeredBy(v.row.original.submission_id)).length > 0 ? act(d.outcome, 'cus:RecordHandOverOutcome', { outcome: v.row.original }, receipts.isSuccess) : null) },
           ]} />
@@ -285,8 +286,8 @@ export function DeclarationPage() {
         columns={[
           { id: 'version', header: d.versionCols.version, accessorFn: (v) => v.version ?? 0, sortFn: 'basic' },
           { id: 'state', header: d.versionCols.state, accessorFn: (v) => enums.name('cus.version.status', v.status) },
-          { id: 'drafted', header: d.versionCols.drafted, accessorFn: (v) => v.drafted_at ?? '', cell: (v) => <span>{v.row.original.drafted_by} · <DateTime at={v.row.original.drafted_at} /></span> },
-          { id: 'prepared', header: d.versionCols.prepared, accessorFn: (v) => v.prepared_at ?? '', cell: (v) => (v.row.original.prepared_by ? <span>{v.row.original.prepared_by} · <DateTime at={v.row.original.prepared_at} /></span> : <Unset />) },
+          { id: 'drafted', header: d.versionCols.drafted, accessorFn: (v) => v.drafted_at ?? '', cell: (v) => <span>{who(v.row.original.drafted_by)} · <DateTime at={v.row.original.drafted_at} /></span> },
+          { id: 'prepared', header: d.versionCols.prepared, accessorFn: (v) => v.prepared_at ?? '', cell: (v) => (v.row.original.prepared_by ? <span>{who(v.row.original.prepared_by)} · <DateTime at={v.row.original.prepared_at} /></span> : <Unset />) },
           { id: 'reason', header: d.versionCols.reason, accessorFn: (v) => v.reason ?? '' },
           { id: 'digest', header: d.versionCols.digest, accessorFn: (v) => (v.sha256 ?? '').slice(0, 12) },
         ]} />

@@ -4,6 +4,7 @@ import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -50,7 +51,7 @@ export function ChargeCodesPage() {
       { id: 'unit', header: f.cols.unit, accessorFn: (r) => (r.unit ? enums.name('rate.charge_code.unit', r.unit) : '') },
       { id: 'modes', header: f.cols.modes, accessorFn: (r) => r.modes.map((m) => enums.name('rate.mode', m)).join(zhCN.sep) },
       { id: 'active', header: f.cols.active, accessorFn: (r) => (r.active ? f.active : f.inactive), cell: (c) => <Tag tone={c.row.original.active ? 'info' : 'neutral'}>{c.row.original.active ? f.active : f.inactive}</Tag> },
-      { id: 'version', header: f.cols.version, accessorFn: (r) => r.version, sortFn: 'basic', cell: (c) => <span title={c.row.original.set_by}>{c.row.original.version} · <DateTime at={c.row.original.set_at} dateOnly /></span> },
+      { id: 'version', header: f.cols.version, accessorFn: (r) => r.version, sortFn: 'basic', cell: (c) => <span title={who(c.row.original.set_by)}>{c.row.original.version} · <DateTime at={c.row.original.set_at} dateOnly /></span> },
       {
         id: 'ops', header: '', enableSorting: false, accessorFn: () => '',
         cell: (c) => (

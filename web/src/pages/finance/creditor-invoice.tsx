@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -75,7 +76,7 @@ function InvoiceDetail({ id }: { id: string }) {
   const content = () => (
     <>
       {notice && <p role="status" className="mb-4 rounded border border-idpxyz-border px-3 py-2">{notice === 'match' && x.awaiting_approval ? i.matchedAwaiting : i.done[notice]}</p>}
-      {x.awaiting_approval && <p role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2">{mine && !ownAllowed ? i.awaitingOther(x.matched_by ?? '') : i.awaitingApproval(x.matched_by ?? '')}</p>}
+      {x.awaiting_approval && <p role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2">{mine && !ownAllowed ? i.awaitingOther(who(x.matched_by)) : i.awaitingApproval(who(x.matched_by))}</p>}
       {open && <p role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2">{i.disputedFor(open.reason ?? '')}</p>}
       {x.state === 'MATCHED' && allowed('fin:CancelCreditorInvoice') && <p className="mb-4 text-idpxyz-textMuted">{i.disputeFirst}</p>}
       {x.state === 'DISPUTED' && !!x.paid?.minor && allowed('fin:CancelCreditorInvoice') && <p className="mb-4 text-idpxyz-textMuted">{i.paidFirst}</p>}
@@ -89,11 +90,11 @@ function InvoiceDetail({ id }: { id: string }) {
           [p.cols.total, <strong key="s"><MinorMoney m={x.total} /></strong>],
           [p.paid, <MinorMoney key="p" m={x.paid} />],
           [p.cols.open, <MinorMoney key="o" m={x.open} />],
-          [p.cols.recorded, <span key="r">{x.recorded_by} · <DateTime at={x.recorded_at} /></span>],
-          ...(x.matched_by ? [[i.matchedBy, <span key="m">{x.matched_by} · <DateTime at={x.matched_at} /></span>] as [string, ReactNode]] : []),
+          [p.cols.recorded, <span key="r">{who(x.recorded_by)} · <DateTime at={x.recorded_at} /></span>],
+          ...(x.matched_by ? [[i.matchedBy, <span key="m">{who(x.matched_by)} · <DateTime at={x.matched_at} /></span>] as [string, ReactNode]] : []),
           ...(x.approval_required ? [[i.threshold, x.threshold_version ? i.thresholdVersion(x.threshold_version) : i.noThreshold] as [string, ReactNode]] : []),
-          ...(x.approved_by ? [[i.approval, <span key="a">{x.approved_by} · <DateTime at={x.approved_at} /> · {x.approval_reason}{x.self_approved && <> <Tag tone="warning">{i.selfApproved}</Tag></>}</span>] as [string, ReactNode]] : []),
-          ...(x.state === 'CANCELLED' ? [[i.cancelled, <span key="c">{enums.name('fin.creditor.cancel', x.cancel_kind)} · {x.cancel_reason} · {x.cancelled_by} · <DateTime at={x.cancelled_at} /></span>] as [string, ReactNode]] : []),
+          ...(x.approved_by ? [[i.approval, <span key="a">{who(x.approved_by)} · <DateTime at={x.approved_at} /> · {x.approval_reason}{x.self_approved && <> <Tag tone="warning">{i.selfApproved}</Tag></>}</span>] as [string, ReactNode]] : []),
+          ...(x.state === 'CANCELLED' ? [[i.cancelled, <span key="c">{enums.name('fin.creditor.cancel', x.cancel_kind)} · {x.cancel_reason} · {who(x.cancelled_by)} · <DateTime at={x.cancelled_at} /></span>] as [string, ReactNode]] : []),
           ...(x.correction?.number ? [[i.correction, zhCN.withNote(enums.name('fin.creditor.correction', x.correction.kind), x.correction.number)] as [string, ReactNode]] : []),
         ]} />
       </Section>
@@ -116,10 +117,10 @@ function InvoiceDetail({ id }: { id: string }) {
             columns={[
               { id: 'no', header: f.jobs.history.no, accessorFn: (d) => d.dispute_no ?? 0, sortFn: 'basic' },
               { id: 'reason', header: zhCN.reason.label, accessorFn: (d) => d.reason ?? '' },
-              { id: 'by', header: f.jobs.verCols.by, accessorFn: (d) => d.by ?? '' },
+              { id: 'by', header: f.jobs.verCols.by, accessorFn: (d) => who(d.by) },
               { id: 'at', header: f.jobs.verCols.at, accessorFn: (d) => d.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
               { id: 'end', header: i.endedWith, accessorFn: (d) => (byCancel(d) ? i.endedByCancel : (d.resolve_reason ?? '')) },
-              { id: 'endBy', header: i.endedBy, accessorFn: (d) => (byCancel(d) ? (x.cancelled_by ?? '') : (d.resolved_by ?? '')) },
+              { id: 'endBy', header: i.endedBy, accessorFn: (d) => (byCancel(d) ? (who(x.cancelled_by)) : (who(d.resolved_by))) },
               { id: 'endAt', header: i.endedAt, accessorFn: (d) => d.resolved_at ?? '', cell: (c) => (byCancel(c.row.original) ? <DateTime at={x.cancelled_at} /> : c.row.original.resolved_by ? <DateTime at={c.row.original.resolved_at} /> : <Tag tone="warning">{i.stillOpen}</Tag>) },
             ]} />
         </Section>

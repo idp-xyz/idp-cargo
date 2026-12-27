@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { customsSays, manifestFields } from '../../i18n/customs';
 import { DataTable } from '../../components/DataTable';
@@ -179,7 +180,7 @@ export function HouseManifestPage() {
             { id: 'version', header: m.handOverCols.version, accessorFn: (h) => h.version ?? 0, sortFn: 'basic' },
             { id: 'transmitter', header: m.handOverCols.transmitter, accessorFn: (h) => (h.transmitter_code ? zhCN.withNote(h.transmitter_party_id ?? '', h.transmitter_code) : (h.transmitter_party_id ?? '')) },
             { id: 'status', header: m.handOverCols.status, accessorFn: (h) => enums.name('cus.hand_over.status', h.status), cell: (v) => <Tag tone={handOverTone(v.row.original.status)}>{enums.name('cus.hand_over.status', v.row.original.status)}</Tag> },
-            { id: 'at', header: m.handOverCols.at, accessorFn: (h) => h.sent_at ?? '', cell: (v) => <span>{v.row.original.sent_by} · <DateTime at={v.row.original.sent_at} /></span> },
+            { id: 'at', header: m.handOverCols.at, accessorFn: (h) => h.sent_at ?? '', cell: (v) => <span>{who(v.row.original.sent_by)} · <DateTime at={v.row.original.sent_at} /></span> },
             { id: 'deadline', header: m.handOverCols.deadline, accessorFn: (h) => (isSet(h.deadline_at) ? h.deadline_at : ''), cell: (v) => (isSet(v.row.original.deadline_at) ? <DateTime at={v.row.original.deadline_at} /> : <Unset />) },
             { id: 'change', header: m.changeColumn, enableSorting: false, accessorFn: (h) => h.change?.situation ?? '', cell: (v) => (v.row.original.change ? <span className="flex flex-col items-start"><span>{v.row.original.change.situation}</span><EvidenceView reference={v.row.original.change.evidence_ref} sha={v.row.original.change.evidence_sha256} /></span> : null) },
             { id: 'outcomes', header: m.handOverCols.outcomes, enableSorting: false, accessorFn: () => '', cell: (v) => <Outcomes list={v.row.original.outcomes} block={v.row.original.block_reason} /> },
@@ -204,8 +205,8 @@ export function HouseManifestPage() {
           { id: 'version', header: zhCN.customs.declaration.versionCols.version, accessorFn: (v) => v.version ?? 0, sortFn: 'basic' },
           { id: 'purpose', header: m.facts.purpose, accessorFn: (v) => enums.name('cus.manifest.purpose', v.purpose) },
           { id: 'state', header: zhCN.customs.declaration.versionCols.state, accessorFn: (v) => enums.name('cus.version.status', v.status) },
-          { id: 'drafted', header: zhCN.customs.declaration.versionCols.drafted, accessorFn: (v) => v.drafted_at ?? '', cell: (v) => <span>{v.row.original.drafted_by} · <DateTime at={v.row.original.drafted_at} /></span> },
-          { id: 'prepared', header: zhCN.customs.declaration.versionCols.prepared, accessorFn: (v) => v.prepared_at ?? '', cell: (v) => (v.row.original.prepared_by ? <span>{v.row.original.prepared_by} · <DateTime at={v.row.original.prepared_at} /></span> : <Unset />) },
+          { id: 'drafted', header: zhCN.customs.declaration.versionCols.drafted, accessorFn: (v) => v.drafted_at ?? '', cell: (v) => <span>{who(v.row.original.drafted_by)} · <DateTime at={v.row.original.drafted_at} /></span> },
+          { id: 'prepared', header: zhCN.customs.declaration.versionCols.prepared, accessorFn: (v) => v.prepared_at ?? '', cell: (v) => (v.row.original.prepared_by ? <span>{who(v.row.original.prepared_by)} · <DateTime at={v.row.original.prepared_at} /></span> : <Unset />) },
           { id: 'reason', header: zhCN.customs.declaration.versionCols.reason, accessorFn: (v) => customsSays(v.reason) },
           { id: 'digest', header: zhCN.customs.declaration.versionCols.digest, accessorFn: (v) => (v.sha256 ?? '').slice(0, 12) },
         ]} />

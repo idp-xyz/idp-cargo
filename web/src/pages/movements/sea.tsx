@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { CarrierDocumentSection, HouseDocumentCell } from '../documents/movement';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -257,7 +258,7 @@ export function OceanMovementPage() {
                 { id: 'number', header: s.billCols.number, accessorFn: (m) => m.number },
                 { id: 'kind', header: s.billCols.kind, accessorFn: (m) => enums.name('sea.master_bill.kind', m.kind) },
                 { id: 'status', header: s.billCols.status, accessorFn: (m) => enums.name('sea.master_bill.status', m.status) },
-                { id: 'recorded', header: s.billCols.recorded, accessorFn: (m) => m.recorded_at, cell: (c) => <span><DateTime at={c.row.original.recorded_at} /> · {c.row.original.recorded_by}</span> },
+                { id: 'recorded', header: s.billCols.recorded, accessorFn: (m) => m.recorded_at, cell: (c) => <span><DateTime at={c.row.original.recorded_at} /> · {who(c.row.original.recorded_by)}</span> },
               ]} />
           </Section>
           <Section title={s.houseBills} actions={action(s.actions.associate, 'sea:AssociateHouseBill', 'associate', live)}>
@@ -344,7 +345,7 @@ function OceanDocFactsView({ id, version }: { id: string; version: number }) {
     <Section title={zhCN.airMovements.versionN(f.version)}>
       <Facts rows={[
         [zhCN.airMovements.docFacts.status, f.status],
-        [zhCN.airMovements.docFacts.finalized, <span key="f"><DateTime at={f.finalized_at} /> · {f.finalized_by}</span>],
+        [zhCN.airMovements.docFacts.finalized, <span key="f"><DateTime at={f.finalized_at} /> · {who(f.finalized_by)}</span>],
         [zhCN.airMovements.docFacts.sha256, <span key="h" className="font-mono text-[12px] break-all">{f.sha256}</span>],
       ]} />
     </Section>

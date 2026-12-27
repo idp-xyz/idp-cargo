@@ -2124,6 +2124,27 @@
         },
         "type": "object"
       },
+      "bootstrap.Person": {
+        "additionalProperties": false,
+        "properties": {
+          "actor_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "recent": {
+            "type": "boolean"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
       "bootstrap.PersonalDataCopy": {
         "additionalProperties": false,
         "properties": {
@@ -19639,7 +19660,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.198"
+    "version": "2.199"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -54155,6 +54176,48 @@
         "x-calls": "VerifyCarrierULDSpec",
         "x-permission": "org:VerifyCarrierULDSpec",
         "x-revision-from": "GET /v1/parties/{party_id}/uld-specs/{uld_type}"
+      }
+    },
+    "/v1/people": {
+      "get": {
+        "operationId": "platform.ListPeople",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "$ref": "#/components/schemas/bootstrap.Person"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "a problem"
+          }
+        },
+        "summary": "The tenant's people who signed in: the name to show for an actor_id, the roles, and whether seen in the last 90 days; those seen last first",
+        "tags": [
+          "platform"
+        ],
+        "x-calls": "ListPeople",
+        "x-permission": "checked by the context"
       }
     },
     "/v1/personal-data-requests": {

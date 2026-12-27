@@ -6,6 +6,7 @@ import { UIMessagesProvider, zhCN as uiZhCN } from '@idpxyz/ui-primitives';
 import { configureApi } from './api/http';
 import { ApiError } from './api/problem';
 import { clearCalls } from './api/calls';
+import { keepPeople } from './api/people';
 import { clearSession, getSession, nowFor, onPersonChange, subscribeSession } from './auth/session';
 import { forgetOidcUser, resumeOidc } from './auth/oidc';
 import { forgetUnresolved } from './components/CommandDialog';
@@ -29,6 +30,7 @@ export const queryClient = new QueryClient({
 /** Drops what the tab holds of the person who was signed in. */
 export function forgetPerson(): void {
   queryClient.clear();
+  keepPeople([]);
   clearCalls();
   forgetUnresolved();
 }

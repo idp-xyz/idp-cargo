@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ActivityBar,
@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { LoadingState } from '@idpxyz/ui-primitives';
 import { enumerationsQuery, meQuery, nameOf, toDosQuery } from '../api/queries';
+import { peopleQuery } from '../api/people';
 import { legalEntitiesQuery, setLegalEntity, useLegalEntity, verifiedOf } from '../api/entity';
 import { can } from '../api/permissions';
 import { serverOffsetMs } from '../api/clock';
@@ -40,7 +41,7 @@ import { getSession } from '../auth/session';
 import { zhCN } from '../i18n/zh-CN';
 import { isPartial, rolesFor } from '../pages/todos/model';
 import { visibleMenu } from './menu';
-import { HOME, builtItemOf, closeTab, initialTabs, onStayed, tabIdOf, withTab } from './tabs';
+import { HOME, builtItemOf, closeTab, initialTabs, movedTab, onStayed, tabIdOf, withTab } from './tabs';
 
 // The shell (验收标准_阶段11_界面.md 十 6–9): idp-ui's workbench (title bar, activity bar, side bar, work tabs, status
 // bar, command palette) with CargoPai's menu, as /v1/me allows.
@@ -66,6 +67,8 @@ export function Shell() {
   const me = useQuery(meQuery);
   const enums = useQuery(enumerationsQuery);
   const cfg = useQuery(uiConfigQuery);
+  // after /v1/me, which records the person who signed in: they are among the people read here (V2.199)
+  const people = useQuery({ ...peopleQuery, enabled: me.isSuccess });
   const firstRole = rolesFor(me.data)[0] ?? '';
   const todos = useQuery({ ...toDosQuery(firstRole), enabled: me.isSuccess });
   const blocking = (todos.data?.items ?? []).filter((t) => t.blocking).length;
@@ -97,10 +100,16 @@ export function Shell() {
   // the shown tab being closed, and the page shown instead: it goes when its page is left, as the page may hold it back
   // (unsaved changes; V2.192's review, L2)
   const leaving = useRef<{ id: string; to: string } | null>(null);
+  const router = useRouter();
+  const shown = useRef(active);
+  const replaced = useRef(false);
+  useEffect(() => router.history.subscribe((e: { action: { type: string } }) => { replaced.current = e.action.type === 'REPLACE'; }), [router]);
   useEffect(() => {
     const gone = leaving.current?.to === active ? leaving.current.id : '';
+    const was = replaced.current ? shown.current : active;
     leaving.current = null;
-    setTabs((ts) => withTab(ts.filter((t) => t.id !== gone), active));
+    shown.current = active;
+    setTabs((ts) => withTab(movedTab(ts.filter((t) => t.id !== gone), was, active), active));
   }, [active]);
   useEffect(() => onStayed(() => { leaving.current = null; }), []);
   useEffect(() => {
@@ -254,9 +263,10 @@ export function Shell() {
               onSplitDown={() => {}}
               renderContent={() => (
                 <main id={MAIN} tabIndex={-1} aria-label={zhCN.shell.main} className="flex-1 min-h-0 flex flex-col overflow-hidden outline-none">
-                  {/* what a person may do is known first: a page would say that they may not (V2.196, and its recheck, N4) */}
-                  {me.data ? <Outlet />
-                    : me.isPending ? <LoadingState title={zhCN.states.loading} />
+                  {/* what a person may do is known first: a page would say that they may not (V2.196, and its recheck, N4);
+                      then the people's names, or that they could not be read: a page would show ids (V2.199) */}
+                  {me.data && !people.isPending ? <Outlet />
+                    : me.data || me.isPending ? <LoadingState title={zhCN.states.loading} />
                     : <div className="p-4"><ProblemView error={me.error} onRetry={() => void me.refetch()} /></div>}
                 </main>
               )}

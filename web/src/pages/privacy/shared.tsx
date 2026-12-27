@@ -5,6 +5,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { Section } from '../../components/DetailPage';
@@ -53,7 +54,7 @@ function Reads({ kind, id }: { kind: 'party' | 'order'; id: string }) {
   };
   const columns: Column<Read>[] = [
     { id: 'at', header: a.cols.at, accessorFn: (r) => r.recorded_at ?? '', cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
-    { id: 'who', header: a.cols.who, accessorFn: (r) => r.actor_id ?? '' },
+    { id: 'who', header: a.cols.who, accessorFn: (r) => who(r.actor_id) },
     { id: 'purpose', header: a.cols.purpose, accessorFn: purpose },
     ...(kind === 'party'
       ? [{ id: 'which', header: a.cols.which, accessorFn: (r: Read) => (r.contact_ids ?? []).join(zhCN.sep) }]

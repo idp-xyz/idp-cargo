@@ -231,7 +231,7 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
 ];
 
 /** The UI's own reads, which no screen stands for. */
-export const ownReads = ['/v1/me', '/v1/enumerations', '/v1/reference', '/v1/to-dos'];
+export const ownReads = ['/v1/me', '/v1/people', '/v1/enumerations', '/v1/reference', '/v1/to-dos'];
 
 /** What a path is about; the first, most specific prefix wins. */
 export function areaOf(path: string): { area: string } | undefined {

@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -72,7 +73,7 @@ export function AuthoritiesPage() {
       { id: 'until', header: a.cols.until, accessorFn: (r) => r.validity?.until ?? '',
         cell: (c) => (c.row.original.validity?.until && !c.row.original.validity.until.startsWith('0001') ? <DateTime at={c.row.original.validity.until} dateOnly /> : <Unset />) },
       { id: 'evidence', header: a.cols.evidence, accessorFn: (r) => r.evidence_ref ?? '' },
-      { id: 'recorded', header: a.cols.recorded, accessorFn: (r) => r.recorded_at ?? '', cell: (c) => <span>{c.row.original.recorded_by} · <DateTime at={c.row.original.recorded_at} /></span> },
+      { id: 'recorded', header: a.cols.recorded, accessorFn: (r) => r.recorded_at ?? '', cell: (c) => <span>{who(c.row.original.recorded_by)} · <DateTime at={c.row.original.recorded_at} /></span> },
       { id: 'withdrawn', header: a.cols.withdrawn, accessorFn: (r) => r.withdrawn_at ?? '',
         cell: (c) => (c.row.original.withdrawn_by ? <span>{c.row.original.withdraw_reason} · <DateTime at={c.row.original.withdrawn_at} /></span> : <Unset />) },
       {

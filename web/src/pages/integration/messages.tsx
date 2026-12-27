@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { commandSpec, getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { inboundReasons } from '../../i18n/integration';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -210,8 +211,8 @@ function OneMessage({ connection, id }: { connection: string; id: string }) {
             [f.attempts, m.attempts],
             [f.digest, <span key="digest" className="font-mono text-[13px]">{m.sha256}</span>],
             [f.body, notStored.test(m.storage_id ?? '') ? t.notKept : <EvidenceView key="body" reference={m.storage_id} />],
-            ...(m.replayed_by ? [[f.replayed, m.replayed_by] as [string, ReactNode]] : []),
-            ...(m.dismissed_by ? [[f.dismissed, m.dismissed_by] as [string, ReactNode], [f.reason, m.dismiss_reason] as [string, ReactNode]] : []),
+            ...(m.replayed_by ? [[f.replayed, who(m.replayed_by)] as [string, ReactNode]] : []),
+            ...(m.dismissed_by ? [[f.dismissed, who(m.dismissed_by)] as [string, ReactNode], [f.reason, m.dismiss_reason] as [string, ReactNode]] : []),
           ]} />
         </div>
         <Section title={t.events}><DataTable caption={t.events} columns={columns} rows={m.events ?? []} rowKey={(e) => String(e.event_no)} widthsKey="inbound-events" /></Section>

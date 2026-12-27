@@ -6,6 +6,8 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
+import { PersonInput } from '../../components/PersonInput';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog, dropKept } from '../../components/CommandDialog';
@@ -155,7 +157,7 @@ function OnboardingList() {
 const toneOf = (state?: string) => (state === 'PROPOSED' || state === 'CONFIRMED' ? 'warning' : state === 'COMPLETE' ? 'info' : 'neutral');
 
 function Who({ by, at }: { by?: string; at?: string | null }) {
-  return isSet(at) ? <span>{by} · <DateTime at={at} /></span> : null;
+  return isSet(at) ? <span>{who(by)} · <DateTime at={at} /></span> : null;
 }
 
 // --- the proposal ---
@@ -231,14 +233,14 @@ export function stepsOf(x: Onboarding, actor: string | undefined, may: { propose
     const missing = modules.filter((m) => m.state === 'NOT_STARTED').map((m) => m.module ?? '');
     return {
       ...none, confirm: may.confirm && !own && missing.length === 0, withdraw: may.end && (own ? may.propose : may.confirm),
-      next: missing.length ? o.next.half(names(missing), x.proposed_by ?? '') : own ? `${o.next.ownWaits}${o.next.confirm}` : o.next.confirm,
+      next: missing.length ? o.next.half(names(missing), who(x.proposed_by)) : own ? `${o.next.ownWaits}${o.next.confirm}` : o.next.confirm,
     };
   }
   if (x.state === 'CONFIRMED') {
     const left = modules.filter((m) => m.state !== 'APPROVED').map((m) => m.module ?? '');
-    return { ...none, complete: may.confirm && x.confirmed_by === actor, next: o.next.unfinished(names(left), x.confirmed_by ?? '') };
+    return { ...none, complete: may.confirm && x.confirmed_by === actor, next: o.next.unfinished(names(left), who(x.confirmed_by)) };
   }
-  if (x.state === 'WITHDRAWN') return { ...none, finish: held.length > 0 && may.end && x.withdrawn_by === actor, next: held.length ? o.next.halfWithdrawn(names(held), x.withdrawn_by ?? '') : o.next.withdrawn };
+  if (x.state === 'WITHDRAWN') return { ...none, finish: held.length > 0 && may.end && x.withdrawn_by === actor, next: held.length ? o.next.halfWithdrawn(names(held), who(x.withdrawn_by)) : o.next.withdrawn };
   return { ...none, next: x.state === 'COMPLETE' ? o.next.complete : '' };
 }
 
@@ -326,7 +328,7 @@ function About({ x, profiles }: { x: Onboarding; profiles: readonly Profile[] })
         [f.profile, profileName(profiles, x.profile)],
         [f.staff, x.finance_staff],
         [f.single, x.single_administrator ? f.singleYes : f.singleNo],
-        ...(x.administrator_id ? [[f.admin, x.administrator_id] as [string, ReactNode]] : []),
+        ...(x.administrator_id ? [[f.admin, who(x.administrator_id)] as [string, ReactNode]] : []),
         [f.risk, <span key="risk" className="whitespace-pre-wrap">{x.risk_statement}</span>],
         [f.proposed, <Who key="proposed" by={x.proposed_by} at={x.proposed_at} />],
         ...(isSet(x.confirmed_at) ? [[f.confirmed, <Who key="confirmed" by={x.confirmed_by} at={x.confirmed_at} />] as [string, ReactNode]] : []),
@@ -402,7 +404,7 @@ function ConfirmDialog({ x, profiles, names, onClose, onDone, onRefused }: Dialo
       <Plan x={seen} profiles={profiles} names={names} />
       <Facts rows={[[c.risk, <span key="risk" className="whitespace-pre-wrap">{seen.risk_statement}</span>], [o.facts.digest, <span key="digest" className="font-mono text-[13px]">{seen.plan_sha256}</span>]]} />
       <ReasonField label={c.copy} hint={c.copyHint} value={form.copy} onChange={(v) => setForm((f) => ({ ...f, copy: v }))} />
-      {seen.single_administrator && <TextField label={c.admin} hint={c.adminHint} value={form.admin} onChange={(v) => setForm((f) => ({ ...f, admin: v }))} required />}
+      {seen.single_administrator && <PersonInput label={c.admin} note={c.adminHint} value={form.admin} onChange={(v) => setForm((f) => ({ ...f, admin: v }))} />}
     </CommandDialog>
   );
 }

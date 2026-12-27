@@ -7,6 +7,7 @@ import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -166,7 +167,7 @@ export function FapiaoPage() {
   const account = allowed('fin:RequestFapiao') || allowed('fin:SetBillingProfile') ? x.bank_account : maskedAccount(x.bank_account);
   const evidence = (e: FapiaoRecord['issued']): Array<[string, ReactNode]> => (e ? [
     [p.cols.number, e.number], [p.date, e.date], [p.evidence, e.evidence_ref], ...(e.confirmation_ref ? [[p.confirmation, e.confirmation_ref] as [string, ReactNode]] : []),
-    [p.recorded, <span key="r">{e.recorded_by} · <DateTime at={e.recorded_at} /></span>],
+    [p.recorded, <span key="r">{who(e.recorded_by)} · <DateTime at={e.recorded_at} /></span>],
   ] : []);
   const content = () => (
     <>
@@ -177,8 +178,8 @@ export function FapiaoPage() {
           [f.jobs.cols.legalEntity, x.legal_entity_id],
           [p.cols.gross, <MinorMoney key="g" m={x.gross} />],
           [p.cols.vat, <MinorMoney key="v" m={x.vat} />],
-          [p.cols.requested, <span key="r">{x.requested_by} · <DateTime at={x.requested_at} /></span>],
-          ...(x.fail_reason ? [[p.cols.failed, <span key="f">{x.fail_reason} · {x.failed_by} · <DateTime at={x.failed_at} /></span>] as [string, ReactNode]] : []),
+          [p.cols.requested, <span key="r">{who(x.requested_by)} · <DateTime at={x.requested_at} /></span>],
+          ...(x.fail_reason ? [[p.cols.failed, <span key="f">{x.fail_reason} · {who(x.failed_by)} · <DateTime at={x.failed_at} /></span>] as [string, ReactNode]] : []),
         ]} />
       </Section>
       {x.issued && <Section title={p.issued}><Facts rows={evidence(x.issued)} /></Section>}

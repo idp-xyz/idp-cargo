@@ -145,6 +145,14 @@ export function withTab(tabs: readonly Tab[], id: string): Tab[] {
   return tabs.some((t) => t.id === id) ? [...tabs] : [...tabs, { id, name: tabTitle(id) }];
 }
 
+/** The page shown went to another address in the same place of the history: another part of the record, another filter
+ * (V2.199). Its tab goes with it instead of a second one of the same name; a tab of that address already there stays. */
+export function movedTab(tabs: readonly Tab[], was: string, now: string): Tab[] {
+  if (was === HOME || was === now || was.split(/[?#]/)[0] !== now.split(/[?#]/)[0]) return [...tabs];
+  if (tabs.some((t) => t.id === now)) return tabs.filter((t) => t.id !== was);
+  return tabs.map((t) => (t.id === was ? { ...t, id: now, name: tabTitle(now) } : t));
+}
+
 /** Closes a tab (never the home tab); returns the tabs left and the tab to show if the closed one was shown. */
 export function closeTab(tabs: readonly Tab[], id: string, active: string): { tabs: Tab[]; show: string } {
   if (id === HOME) return { tabs: [...tabs], show: active };

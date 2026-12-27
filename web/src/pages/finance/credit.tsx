@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { holdSays } from '../../i18n/settlement';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -51,7 +52,7 @@ export function creditRows(all: readonly Account[], x: CreditSearch): Account[] 
 const holdWhy = (h: Hold | undefined): string => holdSays(h?.reason, h?.placed_by === workerActor);
 
 /** Who did it, the worker by what it is. */
-const whoDid = (actor?: string): string => (actor === workerActor ? c.byWorker : actor ?? '');
+const whoDid = (actor?: string): string => (actor === workerActor ? c.byWorker : who(actor));
 
 /** The hold in force, if any. */
 export const holdNow = (a: Account): Hold | undefined => (a.status === 'ON_HOLD' ? latest(a.holds ?? undefined) : undefined);
@@ -208,7 +209,7 @@ function CreditDetail({ entity, debtor }: { entity: string; debtor: string }) {
               { id: 'version', header: c.version, accessorFn: (t) => t.version ?? 0, sortFn: 'basic' },
               moneyColumn('limit', c.cols.limit, (t) => t.limit),
               { id: 'terms', header: c.cols.terms, accessorFn: (t) => termsText(t, enums.name) },
-              { id: 'by', header: c.setBy, accessorFn: (t) => t.set_by ?? '' },
+              { id: 'by', header: c.setBy, accessorFn: (t) => who(t.set_by) },
               { id: 'at', header: c.setAt, accessorFn: (t) => t.set_at ?? '', cell: (v) => <DateTime at={v.row.original.set_at} /> },
             ]} />
         </Section>
@@ -275,7 +276,7 @@ function TermsDialog({ common, terms, currency, title, over }: { common: Common;
   const basis = typedBasis ?? terms?.payment_basis ?? 'INVOICE_DATE';
   return (
     <CommandDialog {...common} title={title} description={c.setNote} body={() => termsBody({ limit: limit ?? was, days, basis }, currency, digits)}>
-      {terms && <p>{zhCN.withNote(c.inForceNow, c.versionBy(terms.version ?? 0, terms.set_by ?? ''))}{zhCN.colon}<MinorMoney m={terms.limit} />{zhCN.sep}{termsText(terms, enums.name)}</p>}
+      {terms && <p>{zhCN.withNote(c.inForceNow, c.versionBy(terms.version ?? 0, who(terms.set_by)))}{zhCN.colon}<MinorMoney m={terms.limit} />{zhCN.sep}{termsText(terms, enums.name)}</p>}
       {over && <p className="text-amber-900">{c.resetNote}</p>}
       <TextField label={zhCN.withNote(c.limit, currency)} value={limit ?? was} onChange={setLimit} required maxLength={24} />
       <TextField label={c.days} hint={c.daysHint} value={days} onChange={setDays} required maxLength={3} />

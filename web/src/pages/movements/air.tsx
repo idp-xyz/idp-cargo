@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { HouseDocumentCell, MasterDocumentAction } from '../documents/movement';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -294,7 +295,7 @@ function AirDocFactsView({ id, version }: { id: string; version: number }) {
       <Facts rows={[
         [a.docFacts.status, f.status ?? ''],
         [a.cols.mawb, f.mawb ?? ''],
-        [a.docFacts.finalized, <span key="f"><DateTime at={f.finalized_at} /> · {f.finalized_by}</span>],
+        [a.docFacts.finalized, <span key="f"><DateTime at={f.finalized_at} /> · {who(f.finalized_by)}</span>],
         [a.facts.pieces, String(f.pieces ?? 0)],
         [a.facts.weight, <QtyView key="w" q={f.gross_weight} />],
         [a.facts.chargeable, <QtyView key="c" q={f.chargeable_weight} />],

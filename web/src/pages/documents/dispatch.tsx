@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -112,7 +113,7 @@ export function DispatchPage() {
             [p.facts.country, x.recipient?.country ?? ''],
             [p.facts.channel, enums.name('doc.dispatch.channel', x.channel)],
             [p.facts.register, `${x.register_year ?? ''} · ${enums.name('org.transfer_register.state', x.register_state)}`],
-            [p.facts.prepared, <span key="pr">{x.prepared_by} · <DateTime at={x.prepared_at} /></span>],
+            [p.facts.prepared, <span key="pr">{who(x.prepared_by)} · <DateTime at={x.prepared_at} /></span>],
             [p.facts.template, x.template ?? ''],
             ...(x.contacts_purged_at && !x.contacts_purged_at.startsWith('0001') ? [[p.facts.purged, <DateTime key="pu" at={x.contacts_purged_at} />] as [string, React.ReactNode]] : []),
           ]} />
@@ -141,7 +142,7 @@ export function DispatchPage() {
               { id: 'no', header: p.outcomeCols.no, accessorFn: (o) => o.no ?? 0, sortFn: 'basic' },
               { id: 'outcome', header: p.outcomeCols.outcome, accessorFn: (o) => enums.name('doc.dispatch.state', o.outcome) },
               { id: 'reference', header: p.outcomeCols.reference, accessorFn: (o) => o.reference ?? '' },
-              { id: 'by', header: p.outcomeCols.by, accessorFn: (o) => o.recorded_by ?? '' },
+              { id: 'by', header: p.outcomeCols.by, accessorFn: (o) => who(o.recorded_by) },
               { id: 'at', header: p.outcomeCols.at, accessorFn: (o) => o.recorded_at ?? '', cell: (c) => (c.row.original.recorded_at ? <DateTime at={c.row.original.recorded_at} /> : <Unset />) },
             ]} />
         </Section>

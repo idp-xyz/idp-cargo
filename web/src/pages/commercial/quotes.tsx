@@ -8,6 +8,7 @@ import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -374,8 +375,8 @@ export function QuotePage() {
           [q.facts.sellTotal, <MinorMoney key="t" m={x.sell_total} />],
           ...(x.margin ? [[q.facts.margin, <span key="m"><MinorMoney m={x.margin} />{x.margin_bp !== undefined ? ` · ${(x.margin_bp / 100).toFixed(2)}%` : ''}</span>] as [string, ReactNode]] : []),
           [q.facts.author, x.author],
-          ...(x.approval ? [[q.facts.approval, `${x.approval.approved_by} · ${x.approval.reason_ref}`] as [string, ReactNode]] : []),
-          ...(x.acceptance ? [[q.facts.acceptance, <span key="a">{x.acceptance.accepted_by} · {enums.name('rate.quote.evidence', x.acceptance.evidence_kind)} · {x.acceptance.evidence_ref} · <DateTime at={x.acceptance.accepted_at} /></span>] as [string, ReactNode]] : []),
+          ...(x.approval ? [[q.facts.approval, `${who(x.approval.approved_by)} · ${x.approval.reason_ref}`] as [string, ReactNode]] : []),
+          ...(x.acceptance ? [[q.facts.acceptance, <span key="a">{who(x.acceptance.accepted_by)} · {enums.name('rate.quote.evidence', x.acceptance.evidence_kind)} · {x.acceptance.evidence_ref} · <DateTime at={x.acceptance.accepted_at} /></span>] as [string, ReactNode]] : []),
           ...(x.expired_at ? [[q.facts.expired, <DateTime key="e" at={x.expired_at} />] as [string, ReactNode]] : []),
         ]} />
       </Section>

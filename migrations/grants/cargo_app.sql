@@ -135,6 +135,8 @@ GRANT UPDATE (status,attempts,dismissed_by,dismiss_reason,replayed_by,changed_at
 GRANT UPDATE (outcome,target,reason,changed_at) ON cargo_platform.inbound_event TO cargo_app;
 GRANT UPDATE (status,closed_by,closed_at,outcome) ON cargo_platform.personal_data_request TO cargo_app;
 GRANT DELETE ON cargo_platform.personal_data_request, cargo_platform.personal_data_request_event TO cargo_app;
+GRANT UPDATE (name,roles,last_seen_at) ON cargo_platform.person TO cargo_app;
+GRANT DELETE ON cargo_platform.person TO cargo_app;
 GRANT SELECT,INSERT ON ALL TABLES IN SCHEMA cargo_air TO cargo_app;
 GRANT UPDATE (state,mawb_status,cancel_reason,cancelled_by,cancelled_at,revision,updated_at) ON cargo_air.air_movement TO cargo_app;
 GRANT UPDATE (end_kind,ended_by,ended_at,end_entered_at,successor_no) ON cargo_air.house_waybill TO cargo_app;

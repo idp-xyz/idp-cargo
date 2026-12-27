@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { customsSays } from '../../i18n/customs';
 import { DataTable } from '../../components/DataTable';
@@ -104,8 +105,8 @@ export function CasePage() {
             [k.facts.brokerCode, x.broker_customs_code || <Unset />],
             [k.facts.capability, <Link key="c" to="/filing-capabilities" search={{ entity: x.legal_entity_id } as Record<string, unknown>} className={link}>{k.capabilityVersion(x.capability_version ?? 0)}</Link>],
           ] as [string, ReactNode][] : []),
-          [k.facts.opened, <span key="at">{x.opened_by} · <DateTime at={x.opened_at} /></span>],
-          ...(x.status === 'CANCELLED' ? [[k.facts.cancelled, <span key="ca">{x.cancelled_by} · <DateTime at={x.cancelled_at} /> · {x.cancel_reason}</span>] as [string, ReactNode]] : []),
+          [k.facts.opened, <span key="at">{who(x.opened_by)} · <DateTime at={x.opened_at} /></span>],
+          ...(x.status === 'CANCELLED' ? [[k.facts.cancelled, <span key="ca">{who(x.cancelled_by)} · <DateTime at={x.cancelled_at} /> · {x.cancel_reason}</span>] as [string, ReactNode]] : []),
         ]} />
         <p className="text-[13px] text-idpxyz-textMuted">{k.frozen}</p>
       </Section>
@@ -123,7 +124,7 @@ export function CasePage() {
             { id: 'reference', header: k.entrustCols.reference, accessorFn: (e) => e.reference ?? '' },
             { id: 'validity', header: k.entrustCols.validity, accessorFn: (e) => e.valid_from ?? '', cell: (v) => <Validity from={v.row.original.valid_from} until={v.row.original.valid_until} now={v.row.original.version === entrusted?.version} /> },
             { id: 'evidence', header: c.evidence.column, enableSorting: false, accessorFn: () => '', cell: (v) => <EvidenceView sha={v.row.original.evidence_sha256} /> },
-            { id: 'by', header: k.entrustCols.by, accessorFn: (e) => e.recorded_by ?? '' },
+            { id: 'by', header: k.entrustCols.by, accessorFn: (e) => who(e.recorded_by) },
             { id: 'at', header: k.entrustCols.at, accessorFn: (e) => e.recorded_at ?? '', cell: (v) => <DateTime at={v.row.original.recorded_at} /> },
             { id: 'reason', header: k.entrustCols.reason, accessorFn: (e) => e.reason ?? '' },
           ]} />
@@ -142,7 +143,7 @@ export function CasePage() {
             { id: 'version', header: k.documentCols.version, accessorFn: (d) => d.version ?? 0, sortFn: 'basic' },
             { id: 'issued', header: k.documentCols.issued, accessorFn: (d) => [d.issued_on, d.issuing_authority].filter(Boolean).join(' · ') },
             { id: 'evidence', header: c.evidence.column, enableSorting: false, accessorFn: () => '', cell: (v) => <EvidenceView reference={v.row.original.evidence_ref} sha={v.row.original.evidence_sha256} /> },
-            { id: 'by', header: k.documentCols.by, accessorFn: (d) => d.recorded_by ?? '' },
+            { id: 'by', header: k.documentCols.by, accessorFn: (d) => who(d.recorded_by) },
             { id: 'at', header: k.documentCols.at, accessorFn: (d) => d.recorded_at ?? '', cell: (v) => <DateTime at={v.row.original.recorded_at} /> },
             { id: 'reason', header: k.documentCols.reason, accessorFn: (d) => d.reason ?? '' },
             { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (v) => {
@@ -253,7 +254,7 @@ export function ReleaseEvidence({ release }: { release?: Release }) {
               { id: 'numbers', header: k.releaseCols.numbers, accessorFn: (v) => (v.declaration_numbers ?? []).join(zhCN.sep) },
               { id: 'receipts', header: k.releaseCols.receipts, accessorFn: (v) => (v.receipt_ids ?? []).join(zhCN.sep) },
               { id: 'reason', header: k.releaseCols.reason, accessorFn: (v) => customsSays(v.reason) },
-              { id: 'by', header: k.releaseCols.by, accessorFn: (v) => v.issued_by ?? '' },
+              { id: 'by', header: k.releaseCols.by, accessorFn: (v) => who(v.issued_by) },
               { id: 'at', header: k.releaseCols.at, accessorFn: (v) => v.issued_at ?? '', cell: (v) => <DateTime at={v.row.original.issued_at} /> },
             ]} />
         </>

@@ -6,6 +6,7 @@ import { getJSON, type Answer } from '../../api/http';
 import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -91,7 +92,7 @@ export const onboardingsQuery = {
 /** The most characters of a change's reason, or of its refusal's or withdrawal's (settings.MaxReason in Go). */
 export const MAX_REASON = 500;
 
-const whoWhen = (by?: string, at?: string | null) => (isSet(at) ? <span>{by} · <DateTime at={at} /></span> : null);
+const whoWhen = (by?: string, at?: string | null) => (isSet(at) ? <span>{who(by)} · <DateTime at={at} /></span> : null);
 
 /** An item's and a value's Chinese, by the catalogue. */
 export function itemTitle(items: readonly Item[], key?: string): string {
@@ -335,7 +336,7 @@ function ApproveDialog({ set, change, items, onClose, onDone }: { set: SettingsS
       body={() => already ?? (!own ? {} : text.trim() ? { risk_acknowledgement: text.trim() } : zhCN.command.required(r.acknowledgement))} onDone={onDone}>
       <Already text={already} />
       <Entries set={set} items={items} entries={change.entries} />
-      <p>{zhCN.finance.titled(zhCN.withNote(r.changeCols.why, change.proposed_by ?? ''), change.reason ?? '')}</p>
+      <p>{zhCN.finance.titled(zhCN.withNote(r.changeCols.why, who(change.proposed_by)), change.reason ?? '')}</p>
       {own && <p className="text-amber-900">{r.ownNote}</p>}
       {own && <ReasonField label={r.acknowledgement} hint={r.acknowledgementHint} value={text} onChange={setText} maxLength={2000} />}
       {set.impact && <set.impact.Of id={change.change_id ?? ''} items={items} />}
@@ -438,9 +439,9 @@ function SelfApprovals({ set, period }: { set: SettingsSet; period: string }) {
     { id: 'what', header: r.changeCols.what, enableSorting: false, accessorFn: () => '', cell: (c) => <Entries set={set} items={items} entries={c.row.original.entries} /> },
     { id: 'by', header: s.exceptions.approvedBy, accessorFn: (x) => x.approved_at ?? '', cell: (c) => whoWhen(c.row.original.approved_by, c.row.original.approved_at) },
     { id: 'risk', header: s.exceptions.acknowledgement, accessorFn: (x) => x.acknowledgement ?? '' },
-    { id: 'result', header: s.exceptions.result, accessorFn: (x) => (x.reviewed_by ? s.exceptions.reviewed(x.reviewed_by, enums.name('fin.after_the_fact.conclusion', x.conclusion)) : s.exceptions.waiting), cell: (c) => {
+    { id: 'result', header: s.exceptions.result, accessorFn: (x) => (x.reviewed_by ? s.exceptions.reviewed(who(x.reviewed_by), enums.name('fin.after_the_fact.conclusion', x.conclusion)) : s.exceptions.waiting), cell: (c) => {
       const x = c.row.original;
-      if (x.reviewed_by) return <span className="flex flex-col"><span>{s.exceptions.reviewed(x.reviewed_by, enums.name('fin.after_the_fact.conclusion', x.conclusion))}</span>{x.note && <span className="text-[13px] text-idpxyz-textMuted">{x.note}</span>}</span>;
+      if (x.reviewed_by) return <span className="flex flex-col"><span>{s.exceptions.reviewed(who(x.reviewed_by), enums.name('fin.after_the_fact.conclusion', x.conclusion))}</span>{x.note && <span className="text-[13px] text-idpxyz-textMuted">{x.note}</span>}</span>;
       // the one who approved it does not review it: another person's to do
       return <span className="flex flex-wrap items-center gap-1"><Tag tone="warning">{s.exceptions.waiting}</Tag>{x.approved_by !== actor && <Button variant="outline" className="text-[13px]" aria-label={s.exceptions.reviewOf(x.change_id ?? '')} onClick={() => { setNotice(''); setOpen(x.change_id ?? ''); }}>{s.exceptions.review}</Button>}</span>;
     } },
@@ -471,8 +472,8 @@ function Looser({ set, period }: { set: SettingsSet; period: string }) {
     { id: 'item', header: t.cols.item, accessorFn: (e) => itemTitle(items, e.key) },
     { id: 'value', header: t.cols.value, accessorFn: (e) => valueTitle(items, e.key, e.value), cell: (c) => <set.Value items={items} itemKey={c.row.original.key} value={c.row.original.value} entity={c.row.original.scope_id} minor={c.row.original.threshold_minor} /> },
     { id: 'than', header: t.cols.than, accessorFn: (e) => valueTitle(items, e.key, e.than_value) },
-    { id: 'proposed', header: t.cols.proposed, accessorFn: (e) => e.proposed_by ?? '' },
-    { id: 'approved', header: t.cols.approved, accessorFn: (e) => e.approved_by ?? '' },
+    { id: 'proposed', header: t.cols.proposed, accessorFn: (e) => who(e.proposed_by) },
+    { id: 'approved', header: t.cols.approved, accessorFn: (e) => who(e.approved_by) },
     { id: 'change', header: r.changeCols.id, accessorFn: (e) => e.change_id ?? '' },
   ];
   const table = (title: string, rows: readonly ExceptionLine[]) => (
@@ -484,17 +485,17 @@ function Looser({ set, period }: { set: SettingsSet; period: string }) {
       {table(t.looser, x.looser_than_standard ?? [])}
       {table(t.exceptions, x.exceptions ?? [])}
       <Section title={t.changers}>
-        {(x.changers ?? []).length === 0 ? <p>{t.nothing}</p> : <DataTable caption={t.changers} rows={x.changers ?? []} rowKey={(a) => a.actor_id ?? ''}
-          columns={[{ id: 'who', header: t.who, accessorFn: (a) => a.actor_id ?? '' }, { id: 'proposed', header: t.proposedN, accessorFn: (a) => a.proposed ?? 0, sortFn: 'basic' }, { id: 'approved', header: t.approvedN, accessorFn: (a) => a.approved ?? 0, sortFn: 'basic' }]} />}
+        {(x.changers ?? []).length === 0 ? <p>{t.nothing}</p> : <DataTable caption={t.changers} rows={x.changers ?? []} rowKey={(a) => who(a.actor_id)}
+          columns={[{ id: 'who', header: t.who, accessorFn: (a) => who(a.actor_id) }, { id: 'proposed', header: t.proposedN, accessorFn: (a) => a.proposed ?? 0, sortFn: 'basic' }, { id: 'approved', header: t.approvedN, accessorFn: (a) => a.approved ?? 0, sortFn: 'basic' }]} />}
       </Section>
       {'work' in x && (
         <Section title={t.work}>
-          {(x.work ?? []).length === 0 ? <p>{t.nothing}</p> : <DataTable caption={t.work} rows={x.work ?? []} rowKey={(a) => a.actor_id ?? ''}
-            columns={[{ id: 'who', header: t.who, accessorFn: (a) => a.actor_id ?? '' }, { id: 'submitted', header: t.submittedN, accessorFn: (a) => a.submitted ?? 0, sortFn: 'basic' }, { id: 'confirmed', header: t.confirmedN, accessorFn: (a) => a.confirmed ?? 0, sortFn: 'basic' }]} />}
+          {(x.work ?? []).length === 0 ? <p>{t.nothing}</p> : <DataTable caption={t.work} rows={x.work ?? []} rowKey={(a) => who(a.actor_id)}
+            columns={[{ id: 'who', header: t.who, accessorFn: (a) => who(a.actor_id) }, { id: 'submitted', header: t.submittedN, accessorFn: (a) => a.submitted ?? 0, sortFn: 'basic' }, { id: 'confirmed', header: t.confirmedN, accessorFn: (a) => a.confirmed ?? 0, sortFn: 'basic' }]} />}
         </Section>
       )}
       {(x.declarations ?? []).length > 0 && (
-        <Section title={t.declarations}><ul>{(x.declarations ?? []).map((d) => <li key={d.onboarding_id}>{t.declaration(d.administrator_id ?? '', d.confirmed_by ?? '', d.onboarding_id ?? '')} · <DateTime at={d.declared_at} /></li>)}</ul></Section>
+        <Section title={t.declarations}><ul>{(x.declarations ?? []).map((d) => <li key={d.onboarding_id}>{t.declaration(who(d.administrator_id), who(d.confirmed_by), d.onboarding_id ?? '')} · <DateTime at={d.declared_at} /></li>)}</ul></Section>
       )}
     </>
   );

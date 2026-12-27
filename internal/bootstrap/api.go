@@ -150,7 +150,8 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	workbench.WithFapiao(fin)                    // the fapiao the provider refused (V2.165)
 	inbound := &Inbound{Store: InboundStore{DB: inboxDB}, Files: files, SEA: sea, AIR: air, PHY: phy, EVT: evt, BOOK: book, Logger: cmp.Or(cfg.Logger, slog.Default())}
 	workbench.WithInbound(inbound.Store) // the carriers' messages waiting (V2.170)
-	personal := &PersonalData{DB: inboxDB, ORG: org, COM: com, SEA: sea, DOC: doc}
+	people := People{DB: inboxDB}        // the names of the people who signed in (V2.199)
+	personal := &PersonalData{DB: inboxDB, ORG: org, COM: com, SEA: sea, DOC: doc, People: people}
 	workbench.WithPersonalData(personal, org) // the privacy staff's requests and the contacts kept of long archived parties (V2.172)
 	openapi, err := OpenAPIDocument()
 	if err != nil {
@@ -171,7 +172,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	ui := uiRoutes{named: namedActions(APIRoutes()), locations: &locs, equipment: &equip}
+	ui := uiRoutes{named: namedActions(APIRoutes()), locations: &locs, equipment: &equip, people: people, logger: cmp.Or(cfg.Logger, slog.Default())}
 	open := map[string]http.Handler{"GET /ui-config": uiConfigHandler(cfg.UI, len(cfg.TokenKey) > 0)}
 	if len(cfg.TokenKey) > 0 { // development sessions only where development tokens are taken
 		open["POST /dev/sessions"] = devSessionsHandler(cfg)
