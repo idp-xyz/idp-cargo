@@ -220,10 +220,10 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 	if _, err := p.Note(dpo2, others); !errors.Is(err, orgapi.ErrIdempotencyConflict) {
 		t.Fatalf("another person's note under the same key: %v", err)
 	}
-	// one command sent twice at once: one line
+	// one new command sent twice at once: one line
 	for range 2 {
 		go func() {
-			_, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-2", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Hits: []int{1}})
+			_, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-3", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Hits: []int{1}})
 			errs <- err
 		}()
 	}
@@ -235,18 +235,18 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 	if copied, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-2", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Hits: []int{1}}); err != nil || len(copied.Items) != 1 {
 		t.Fatalf("the same copy again: %+v %v", copied, err)
 	}
-	if now, err := p.Get(dpo, GetPersonalDataRequest{TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID}); err != nil || len(now.Events) != 4 {
+	if now, err := p.Get(dpo, GetPersonalDataRequest{TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID}); err != nil || len(now.Events) != 5 {
 		t.Fatalf("the same copy noted twice: %+v %v", now.Events, err)
 	}
 	closed, err := p.Close(dpo, ClosePersonalDataRequest{CommandID: "close-1", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Outcome: "erased; the requester told"})
-	if err != nil || closed.Status != RequestClosed || len(closed.Events) != 5 || closed.Events[1].Kind != "COPIED" || closed.Events[1].Note != "a copy of hits 1" ||
-		closed.Events[2].Kind != "NOTED" || closed.Events[4].Kind != "CLOSED" || closed.ClosedAt == nil {
+	if err != nil || closed.Status != RequestClosed || len(closed.Events) != 6 || closed.Events[1].Kind != "COPIED" || closed.Events[1].Note != "a copy of hits 1" ||
+		closed.Events[2].Kind != "NOTED" || closed.Events[4].Kind != "COPIED" || closed.Events[5].Kind != "CLOSED" || closed.ClosedAt == nil {
 		t.Fatalf("the closed request: %+v %v", closed, err)
 	}
-	if again, err := p.Close(dpo, ClosePersonalDataRequest{CommandID: "close-1", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Outcome: "erased; the requester told"}); err != nil || len(again.Events) != 5 {
+	if again, err := p.Close(dpo, ClosePersonalDataRequest{CommandID: "close-1", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Outcome: "erased; the requester told"}); err != nil || len(again.Events) != 6 {
 		t.Fatalf("the same close again: %+v %v", again, err)
 	}
-	if again, err := p.Note(dpo, note0); err != nil || again.Status != RequestClosed || len(again.Events) != 5 {
+	if again, err := p.Note(dpo, note0); err != nil || again.Status != RequestClosed || len(again.Events) != 6 {
 		t.Fatalf("the same note after the close: %+v %v", again, err)
 	}
 	if _, err = p.Note(dpo, NotePersonalDataRequest{CommandID: "note-9", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Note: "late"}); !errors.Is(err, orgapi.ErrRejected) {

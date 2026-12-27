@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { configureApi } from '../api/http';
 import { zhCN } from '../i18n/zh-CN';
 import { requestNote, runReason } from '../i18n/compliance';
+import { toCSV } from '../lib/csv';
 import { forgetUnresolved } from '../components/CommandDialog';
 import { MAX_ENTRIES, entriesOf, readList, rowsOf, textOf, tooLarge } from '../pages/compliance/list-file';
 import { ScreeningPage } from '../pages/compliance/screening';
@@ -55,9 +56,18 @@ describe('a list’s file (3)', () => {
     // with one left out there are as many as in the head: the blank after the comma tells, unless the whole file is written so
     expect(entriesOf(`${head}SMITH, JOHN,,,US\n"SMITH, JOHN", ,,US,`)).toEqual({ entries: [{ name: 'SMITH, JOHN', country: 'US' }], problems: [{ line: 2, what: t.problems.space }] });
     expect(entriesOf('名称, 国家\nSMITH, US')).toEqual({ entries: [{ name: 'SMITH', country: 'US' }], problems: [] });
+    // the second recheck, R1 and R2: one stray blank in the head does not turn that off; a text that begins with a blank is right
+    expect(entriesOf('名称,别名, 国家\nSMITH, JOHN,').problems).toEqual([{ line: 2, what: t.problems.space }]);
+    expect(entriesOf(`${head}甲,,,CN,"\u3000\u3000原文"`)).toEqual({ entries: [{ name: '甲', country: 'CN', raw: '原文' }], problems: [] });
     // L12: a spreadsheet's scientific notation has lost the number's end
     expect(entriesOf(`${head}甲,,9.13101E+17,,\n乙,,91310000X;1E+5,,\n丙,,E12-34,,`)).toEqual({ entries: [{ name: '丙', identifiers: ['E12-34'] }], problems: [2, 3].map((line) => ({ line, what: t.problems.idNumber })) });
     expect(problems).toEqual([[2, 'name'], [3, 'nameLong'], [4, 'country'], [6, 'aliasLong'], [7, 'idLong'], [8, 'cells'], [9, 'aliases']].map(([line, k]) => ({ line, what: t.problems[k as keyof typeof t.problems] })));
+  });
+  it('the sample reads as an entry; its name is last, so no comma out of quotes passes, and no blank cell is left out', () => {
+    const sample = toCSV(t.columns, [t.sample]);
+    expect(entriesOf(sample)).toEqual({ entries: [{ name: t.sample[4], aliases: ['Example Co Ltd', '示例'], identifiers: ['91310000XXXXXXXXXX'], country: 'CN', raw: '名单上的原文' }], problems: [] });
+    expect(t.columns.at(-1)).toBe('名称');
+    expect(entriesOf(`${t.columns.join(',')}\n,,CN,,SMITH,JOHN\nA,B,,CN,,甲\n,,CN,x,y,甲\n,,,,乙`)).toEqual({ entries: [{ name: '乙' }], problems: [2, 3, 4].map((line) => ({ line, what: t.problems.cells })) });
   });
   it('refuses a head without the name, an unknown or a double column, no rows, too many', () => {
     expect(entriesOf('别名\nx').error).toBe(t.noName);

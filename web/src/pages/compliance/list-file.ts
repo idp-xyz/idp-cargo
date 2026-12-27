@@ -14,8 +14,10 @@ export const MAX_ENTRIES = 20_000;
 export const MAX_BODY = (16 << 20) - 4096;
 
 type Field = keyof ListEntry;
-const order: readonly Field[] = ['name', 'aliases', 'identifiers', 'country', 'raw'];
-/** The columns by their Chinese names (the template's) and by CUS's own. */
+/** The sample's columns, the name last: it is never blank, so no cell of a row is left out, and a comma out of quotes always
+ *  gives one cell too many (V2.196's second recheck, R1 and R2). A file may have them in any order. */
+const order: readonly Field[] = ['aliases', 'identifiers', 'country', 'raw', 'name'];
+/** The columns by their Chinese names (the sample's) and by CUS's own. */
 const columns: Record<string, Field> = Object.fromEntries(order.flatMap((f, i) => [[t.columns[i]!, f], [f, f]]));
 
 const long = (s: string, n: number) => [...s].length > n;
@@ -53,8 +55,7 @@ const parts = (s: string): string[] => [...new Set(s.split(/[;\uFF1B]/).map((x) 
 /** A number a spreadsheet rewrote (9.13101E+17): its last digits are gone (V2.196's review, L12). */
 const rewritten = /^\d(\.\d+)?E\+\d+$/i;
 
-/** A cell that begins with a blank after one that is not empty: "SMITH, JOHN" out of quotes, cut at its comma. */
-const afterComma = (c: string, i: number, cells: string[]): boolean => i > 0 && /^\s+\S/.test(c) && cells[i - 1]!.trim() !== '';
+const blankFirst = (c: string) => /^\s+\S/.test(c);
 
 /** The entries of a list's text, or what is wrong with it. */
 export function entriesOf(text: string): Omit<ListFile, 'sha256'> {
@@ -72,7 +73,10 @@ export function entriesOf(text: string): Omit<ListFile, 'sha256'> {
   if (twice >= 0) return failed(t.sameColumn(names[twice]!));
   if (body.length === 0) return failed(t.empty);
   if (body.length > MAX_ENTRIES) return failed(t.tooMany(body.length));
-  const spaced = head.cells.some(afterComma);
+  // a file with a blank after every comma is written so: there a blank says nothing
+  const spaced = head.cells.length > 1 && head.cells.slice(1).every(blankFirst);
+  /** The cell after a name or its aliases that begins with a blank: "SMITH, JOHN" out of quotes, cut at its comma. */
+  const cut = (c: string, i: number, cells: string[]) => (fields[i - 1] === 'name' || fields[i - 1] === 'aliases') && blankFirst(c) && cells[i - 1]!.trim() !== '';
   const entries: ListEntry[] = [];
   const problems: ListProblem[] = [];
   for (const { line, cells } of body) {
@@ -83,7 +87,7 @@ export function entriesOf(text: string): Omit<ListFile, 'sha256'> {
     // that one has (V2.196's review, M4, and its recheck, N2). One cell alone has no comma: spreadsheets leave the blank ones out.
     const wrong = (cells.length !== head.cells.length && cells.length > 1) || cells.some((c, i) => c.trim() !== '' && !fields[i]) ? p.cells
       // SMITH, JOHN,,,US has as many cells as the head when one blank cell is left out: the blank after the comma tells
-      : !spaced && cells.some(afterComma) ? p.space
+      : !spaced && cells.some(cut) ? p.space
       : !e.name ? p.name : long(e.name, 500) ? p.nameLong
       : e.aliases.length > 50 ? p.aliases : e.aliases.some((a) => long(a, 500)) ? p.aliasLong
       : e.identifiers.length > 50 ? p.ids : e.identifiers.some((i) => long(i, 64)) ? p.idLong : e.identifiers.some((i) => rewritten.test(i)) ? p.idNumber
