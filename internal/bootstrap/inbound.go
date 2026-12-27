@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,6 +30,7 @@ import (
 	"go.idp.xyz/idp-cargo/internal/foundation/httpapi"
 	"go.idp.xyz/idp-cargo/internal/foundation/identity"
 	"go.idp.xyz/idp-cargo/internal/kernel"
+	refapi "go.idp.xyz/idp-cargo/internal/reference/api"
 
 	airapi "go.idp.xyz/idp-cargo/internal/contexts/air/api"
 	bookapi "go.idp.xyz/idp-cargo/internal/contexts/book/api"
@@ -421,7 +423,8 @@ type Inbound struct {
 	AIR    inboundAIR
 	PHY    inboundPHY
 	EVT    inboundEVT
-	BOOK   inboundBOOK // V2.174: the carriers' booking replies; nil: they wait
+	BOOK   inboundBOOK      // V2.174: the carriers' booking replies; nil: they wait
+	Ports  refapi.Locations // V2.200: the ports by the codes carriers use; nil: a code is compared as it is written
 	Now    func() time.Time
 	Logger *slog.Logger
 
@@ -599,6 +602,67 @@ func (in *Inbound) convert(ctx context.Context, tenant string, c inboundConnecti
 	return out
 }
 
+// port is the code Cargo's movements have for a port as a carrier writes it: CNSHA is the airport now and, for a line, the
+// port of Shanghai, CNSHG (V2.200; compared as written, a laden box gated in at CNSHA was recorded only, and nobody
+// told). A code that serves no port answers itself. The error says that the data does not know the code, or cannot be read
+// (unread).
+func (in *Inbound) port(ctx context.Context, code string) (statedPort, error) {
+	if in.Ports == nil {
+		return statedPort{Code: code, Port: true}, nil
+	}
+	l, err := in.Ports.ResolveLocation(ctx, refapi.ResolveLocation{Scheme: refapi.SchemeUNLOCODE, Code: code, Mode: refapi.ModeSea})
+	switch {
+	case err == nil:
+		return statedPort{Code: l.UNLocode, Port: true}, nil
+	case errors.Is(err, refapi.ErrNotForMode):
+		// every place serves the road mode: read for its functions, the second a rail terminal, the third a road one, the
+		// sixth an inland clearance depot
+		at, err := in.Ports.ResolveLocation(ctx, refapi.ResolveLocation{Scheme: refapi.SchemeUNLOCODE, Code: code, Mode: refapi.ModeRoad})
+		if err != nil {
+			return statedPort{}, err
+		}
+		f := at.Functions
+		return statedPort{Code: code, Inland: len(f) != 8 || f[1] == '2' || f[2] == '3' || f[5] == '6'}, nil
+	}
+	return statedPort{}, err
+}
+
+// statedPort is what the location data has for a code a carrier writes for a port.
+type statedPort struct {
+	Code   string // as Cargo's movements have it
+	Port   bool   // it serves a port
+	Inland bool   // it serves none, and may be an inland terminal's or depot's
+}
+
+// unread says that the location data does not answer, for want of a current edition or of its database, rather than that it
+// does not know the code or that the code has not a code's form: the message is replayed, not looked into.
+func unread(err error) bool {
+	return !errors.Is(err, refapi.ErrUnknownLocation) && !errors.Is(err, refapi.ErrInvalidQuery) || strings.Contains(err.Error(), "no current edition")
+}
+
+// elsewhere says why an event that is not at the movement's port waits for a person; "" when it is of another place, and
+// recorded only. A line may write a port under a code the location data has no alias for (Shanghai as CNSGH, Tianjin as its
+// airport's CNTSN): recorded only, the loading or the departure would be lost and nobody told (V2.200's review, H1). So a
+// vessel's call at a code that serves no port waits, and any event at another port of the same country, unless the
+// movement's own voyage calls there. A gate at an inland place is an inland depot's; one at an airport is not.
+func elsewhere(it inboundItem, port statedPort, at string, m seaapi.OceanMovement) string {
+	settle := ": if it is the same port, record it by hand on the movement; then dismiss the message"
+	if it.Do == itemVisitEvent {
+		settle = ": if it is the same port, record it by hand on the container; then dismiss the message"
+	}
+	switch {
+	case !port.Port && (it.Do == itemCarrierFact || !port.Inland):
+		return fmt.Sprintf("an event at %s, which is no port in the location data, and the movement's port of %s is %s%s", it.Location, it.Port, at, settle)
+	case !port.Port || len(at) < 2 || !strings.HasPrefix(port.Code, at[:2]):
+		return ""
+	case slices.ContainsFunc(m.Legs, func(l seaapi.VoyageLeg) bool {
+		return l.Current && (l.From.Code == port.Code || l.To.Code == port.Code)
+	}):
+		return ""
+	}
+	return fmt.Sprintf("an event at %s, another port in the country of the movement's port of %s %s%s", it.Location, it.Port, at, settle)
+}
+
 // apply runs an item's command on an object of the connection's carrier (五之三 1): it answers the outcome, the object
 // it reached, and why when it did not.
 func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnectionRow, actor, messageID, sha, storage string, received time.Time,
@@ -640,8 +704,26 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 			return refused("SEA", err)
 		case movement.CarrierPartyID != c.CarrierPartyID:
 			return waits("movement %s is carrier %s's, not this connection's carrier %s", movement.MovementID, movement.CarrierPartyID, c.CarrierPartyID)
-		case it.OriginOnly && it.Location != movement.Origin.Code:
-			return InboundRecorded, "", fmt.Sprintf("a gate event at %s, not at the movement's port of loading %s: recorded only", it.Location, movement.Origin.Code)
+		}
+		if it.Port != "" {
+			port, err := in.port(ctx, it.Location)
+			switch {
+			case err != nil && unread(err):
+				return waits("the port %s is not looked up, the location data does not answer (%v): replay the message once it does", it.Location, err)
+			case err != nil:
+				return waits("the port %s: %v", it.Location, err)
+			}
+			at := movement.Origin.Code
+			if it.Port == portDischarge {
+				at = movement.Destination.Code
+			}
+			if port.Code != at {
+				if why := elsewhere(it, port, at, movement); why != "" {
+					return waits("%s", why)
+				}
+				return InboundRecorded, "", fmt.Sprintf("an event at %s, not at the movement's port of %s %s: recorded only", it.Location, it.Port, at)
+			}
+			it.Location = port.Code
 		}
 		if it.Do == itemVisitEvent {
 			if _, err := in.SEA.RecordContainerEvent(ctx, seaapi.RecordContainerEvent{CommandID: command, TenantID: tenant, ActorID: actor, VisitID: visit.VisitID,
@@ -651,8 +733,16 @@ func (in *Inbound) apply(ctx context.Context, tenant string, c inboundConnection
 			}
 			return InboundApplied, "SEA container visit " + visit.VisitID, ""
 		}
+		vessel := it.Vessel
+		if vessel == "" { // named by its IMO number alone, as the standard allows (V2.200)
+			leg := slices.IndexFunc(movement.Legs, func(l seaapi.VoyageLeg) bool { return l.VesselIMO != "" && l.VesselIMO == it.IMO })
+			if leg < 0 {
+				return waits("the event names the vessel by its IMO number %s alone, and no leg of movement %s has that number", it.IMO, movement.MovementID)
+			}
+			vessel = movement.Legs[leg].Vessel
+		}
 		if _, err = in.SEA.RecordOceanCarrierFact(ctx, seaapi.RecordOceanCarrierFact{CommandID: command, TenantID: tenant, ActorID: actor, MovementID: movement.MovementID,
-			ExpectedRevision: movement.Revision, Kind: it.Kind, ContainerNumber: it.Container, BillNumber: it.Bill, Vessel: it.Vessel, Voyage: it.Voyage,
+			ExpectedRevision: movement.Revision, Kind: it.Kind, ContainerNumber: it.Container, BillNumber: it.Bill, Vessel: vessel, Voyage: it.Voyage,
 			Source: actor, Reference: reference, SHA256: sha, HappenedAt: it.HappenedAt, OccurredAt: now}); err != nil {
 			return refused("SEA", err)
 		}

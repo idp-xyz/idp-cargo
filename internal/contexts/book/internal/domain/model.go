@@ -496,7 +496,11 @@ func normalized(refs []Reference, k Kind, awbPrefix string) ([]Reference, error)
 		default:
 			return nil, fmt.Errorf("%w: type %q", ErrInvalidReference, r.Type)
 		}
-		if !text(r.Value, 35) {
+		most := 35
+		if r.Type == ReferenceRequestAck {
+			most = 100 // DCSA Booking 2.0.4's carrierBookingRequestReference, often a UUID (V2.200)
+		}
+		if !text(r.Value, most) {
 			return nil, fmt.Errorf("%w: value of %s", ErrInvalidReference, r.Type)
 		}
 		if !seen[r] {

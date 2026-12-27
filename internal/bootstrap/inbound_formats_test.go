@@ -78,7 +78,7 @@ func TestTheInboundFormats(t *testing.T) {
 			t.Errorf("item %d: %+v, want %+v", i+1, it, w)
 		}
 	}
-	if items[1].Vessel != "EVER GIVEN" || items[1].Voyage != "0123W" || items[0].Location != "CNSHG" || !items[0].OriginOnly || !strings.HasPrefix(items[7].Summary, "#8 ") {
+	if items[1].Vessel != "EVER GIVEN" || items[1].Voyage != "0123W" || items[0].Location != "CNSHG" || items[0].Port != portLoading || !strings.HasPrefix(items[7].Summary, "#8 ") {
 		t.Errorf("the details: %+v / %+v", items[0], items[1])
 	}
 	if items[16].Voyage != "0123E" || items[20].Voyage != "0123W" { // a discharge is of its import voyage (L2), else of the one given (五之四 2)
@@ -93,7 +93,8 @@ func TestTheInboundFormats(t *testing.T) {
 	 {"awb":"781-12345670","status":"DEP","at":"2026-12-20T08:00:00Z","flight":"MU587/20DEC","pieces":10},
 	 {"awb":"781-12345675","status":"XYZ","at":"2026-12-20T08:00:00Z","flight":"MU587/20DEC","pieces":10},
 	 {"awb":"781-12345675","status":"ARR","at":"2026-12-20T08:00:00Z","pieces":10},
-	 {"awb":"781-12345675","status":"MAN","at":"2026-12-20T08:00:00Z","flight":"MU587/20DEC","pieces":10,"shipper":"x"}]`
+	 {"awb":"781-12345675","status":"MAN","at":"2026-12-20T08:00:00Z","flight":"MU587/20DEC","pieces":10,"shipper":"x"},
+	 {"awb":"781-12345675","status":"FOW","at":"2026-12-20T08:00:00Z","flight":"MU587/20DEC","pieces":10}]`
 	if items, err = parseInbound(FormatAirStatus, []byte(air)); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +104,7 @@ func TestTheInboundFormats(t *testing.T) {
 	if it := items[1]; it.Do != itemEVTEvidence || it.Kind != "RECEIVED_FROM_FLIGHT" || it.Location != "LAX" { // 五之三 7
 		t.Errorf("a received from flight: %+v", it)
 	}
-	for i, why := range map[int]string{2: "check digit", 3: `"XYZ" is not an FSU status`, 4: "its pieces and the flight", 5: "unknown field"} {
+	for i, why := range map[int]string{2: "check digit", 3: `"XYZ" is not an FSU status`, 4: "its pieces and the flight", 5: "unknown field", 6: "status FOW: no command in Cargo takes it"} {
 		if got := items[i].Recorded + items[i].Invalid; items[i].Do != "" || !strings.Contains(got, why) {
 			t.Errorf("status %d: %+v, want %q", i+1, items[i], why)
 		}

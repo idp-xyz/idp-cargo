@@ -65,6 +65,10 @@ describe('what the booking forms send', () => {
         cut_offs: [{ kind: 'CARGO_ACCEPTANCE', at: '2026-12-25T10:00:00.000Z', time_zone: 'Asia/Shanghai' }] }],
     }]);
     expect(linesBody([{ ...line, legs: [{ ...line.legs[0]!, etd: '' }] }], 'AIR_CONSOL')).toBe('每个航段要有开航时间（到达时间可以不写）');
+    // the vessel's IMO number, kept with the leg (V2.200)
+    const box: LineForm = { ...line, pieces: '', weight: '', equipment: '22G1 x2', legs: [{ ...line.legs[0]!, loading: 'CNSHG', discharge: 'DEHAM', flight: '', vessel: 'EVER GIVEN', imo: ' 9811000 ', voyage: '0123W', cutOffs: [] }] };
+    expect(linesBody([box], 'SEA_LCL_CONSOL_EQUIPMENT')).toMatchObject([{ legs: [{ vessel: 'EVER GIVEN', vessel_imo: '9811000', voyage: '0123W' }] }]);
+    expect(linesBody([{ ...box, legs: [{ ...box.legs[0]!, imo: '98110' }] }], 'SEA_LCL_CONSOL_EQUIPMENT')).toBe('船的 IMO 编号是七位数字，没有就不写');
     // a cut-off's zone is the place's, stated: none is refused rather than guessed (M6)
     expect(typeof linesBody([{ ...line, legs: [{ ...line.legs[0]!, cutOffs: [{ kind: 'DOCUMENTS', at: '2026-12-25T18:00', zone: '' }] }] }], 'AIR_CONSOL')).toBe('string');
     expect([zoneOf('PVG'), zoneOf('cnsha'), zoneOf('FRA'), zoneOf('DEHAM'), zoneOf('CNX')]).toEqual(['Asia/Shanghai', 'Asia/Shanghai', '', '', '']);
