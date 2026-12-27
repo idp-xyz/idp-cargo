@@ -54,11 +54,12 @@ func (m *Movement) CarrierLoadedFor(number string, only bool) (CarrierFact, bool
 // onBoard reports whether SEA knows the container on board: loaded by its own event, or by a report of the carrier's, all
 // that a carrier's connection writes of a loading (as CarrierLoadedFor: by its number, or, the movement's only live one,
 // by none). A report the operator released, having found the container not loaded, does not count, nor one the container
-// was taken back out of the terminal after.
+// was taken back out of the terminal after. A release is told by the report's number and its time before the seal released
+// against: the numbers start anew on the movement a container rolled to, and its report there comes after.
 func (m *Movement) onBoard(v VisitState, only bool) bool {
 	return v.Status == VisitLoaded || slices.ContainsFunc(m.state.CarrierFacts, func(c CarrierFact) bool {
 		return c.Kind == CarrierLoaded && (c.ContainerNumber == v.Number || only && c.ContainerNumber == "") &&
-			!slices.ContainsFunc(v.Releases, func(r ConflictRelease) bool { return r.FactNo == c.No }) &&
+			!slices.ContainsFunc(v.Releases, func(r ConflictRelease) bool { return r.FactNo == c.No && c.OccurredAt.Before(r.PHYSealedAt) }) &&
 			!slices.ContainsFunc(v.Events, func(e VisitEvent) bool { return e.Kind == EventGateOut && !e.OccurredAt.Before(c.OccurredAt) })
 	})
 }

@@ -260,6 +260,9 @@ func TestWarningsDoNotBlockFinalize(t *testing.T) {
 			t.Errorf("a report %s: the movement stays final", name)
 		}
 	}
+	// rolled to another movement, whose first report has the number of the one released
+	released.m.state.CarrierFacts = []CarrierFact{{No: 1, Kind: CarrierLoaded, ContainerNumber: "CSQU3054383", OccurredAt: hr(30)}}
+	wantItem(t, "another movement's report", released.items(), WarnLoadedOutsidePlate, false, "is loaded on board")
 	// loaded after all, by the carrier's next report
 	if _, _, err := returned.m.RecordCarrierFact(CarrierFact{Kind: CarrierLoaded, ContainerNumber: "CSQU3054383", Vessel: "EVER GIVEN", Voyage: "0123W",
 		Source: "line", Reference: "LD-10", SHA256: strings.Repeat("ab", 32), OccurredAt: hr(30)}, []string{"CSQU3054383"}, "ops", hr(30)); err != nil {
