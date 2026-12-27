@@ -53,6 +53,9 @@ const parts = (s: string): string[] => [...new Set(s.split(/[;\uFF1B]/).map((x) 
 /** A number a spreadsheet rewrote (9.13101E+17): its last digits are gone (V2.196's review, L12). */
 const rewritten = /^\d(\.\d+)?E\+\d+$/i;
 
+/** A cell that begins with a blank after one that is not empty: "SMITH, JOHN" out of quotes, cut at its comma. */
+const afterComma = (c: string, i: number, cells: string[]): boolean => i > 0 && /^\s+\S/.test(c) && cells[i - 1]!.trim() !== '';
+
 /** The entries of a list's text, or what is wrong with it. */
 export function entriesOf(text: string): Omit<ListFile, 'sha256'> {
   const { rows, unclosed } = rowsOf(text.replace(/^\uFEFF/, ''));
@@ -69,14 +72,18 @@ export function entriesOf(text: string): Omit<ListFile, 'sha256'> {
   if (twice >= 0) return failed(t.sameColumn(names[twice]!));
   if (body.length === 0) return failed(t.empty);
   if (body.length > MAX_ENTRIES) return failed(t.tooMany(body.length));
+  const spaced = head.cells.some(afterComma);
   const entries: ListEntry[] = [];
   const problems: ListProblem[] = [];
   for (const { line, cells } of body) {
     const of = (f: Field) => cells[fields.indexOf(f)]?.trim() ?? '';
     const e = { name: of('name'), aliases: parts(of('aliases')), identifiers: parts(of('identifiers')), country: of('country').toUpperCase(), raw: of('raw') };
     const p = t.problems;
-    // more cells than the head, blank or not: a comma that should be in quotes has moved the rest (V2.196's review, M4)
-    const wrong = cells.length > head.cells.length || cells.some((c, i) => c.trim() !== '' && !fields[i]) ? p.cells
+    // another number of cells than the head: a comma that should be in quotes has moved the rest, or blank ones left out hide
+    // that one has (V2.196's review, M4, and its recheck, N2). One cell alone has no comma: spreadsheets leave the blank ones out.
+    const wrong = (cells.length !== head.cells.length && cells.length > 1) || cells.some((c, i) => c.trim() !== '' && !fields[i]) ? p.cells
+      // SMITH, JOHN,,,US has as many cells as the head when one blank cell is left out: the blank after the comma tells
+      : !spaced && cells.some(afterComma) ? p.space
       : !e.name ? p.name : long(e.name, 500) ? p.nameLong
       : e.aliases.length > 50 ? p.aliases : e.aliases.some((a) => long(a, 500)) ? p.aliasLong
       : e.identifiers.length > 50 ? p.ids : e.identifiers.some((i) => long(i, 64)) ? p.idLong : e.identifiers.some((i) => rewritten.test(i)) ? p.idNumber

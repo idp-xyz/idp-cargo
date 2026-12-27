@@ -123,6 +123,7 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 	docs := &docKeys{}
 	p := &PersonalData{DB: db, ORG: orgModule, COM: comModule, SEA: noSEA{}, DOC: docs}
 	dpo := identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "dpo", Permissions: []string{"org:" + ActionHandlePersonalDataRequests}})
+	dpo2 := identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "dpo-2", Permissions: []string{"org:" + ActionHandlePersonalDataRequests}})
 	wild := identity.WithPrincipal(ctx, identity.Principal{TenantID: tenant, ActorID: "dpo", Permissions: []string{"org:*"}})
 	open := OpenPersonalDataRequest{CommandID: "pdr-1", TenantID: tenant, ActorID: "dpo", Kind: RequestAccess, RequesterReference: "TICKET-77",
 		Name: "  test   PERSON a ", Email: "nobody@example.test"}
@@ -213,6 +214,23 @@ func TestAPersonalDataRequestWithORGAndCOM(t *testing.T) {
 	another.Note = "something else"
 	if _, err := p.Note(dpo, another); !errors.Is(err, orgapi.ErrIdempotencyConflict) {
 		t.Fatalf("another note under the same key: %v", err)
+	}
+	others := note0
+	others.ActorID = "dpo-2"
+	if _, err := p.Note(dpo2, others); !errors.Is(err, orgapi.ErrIdempotencyConflict) {
+		t.Fatalf("another person's note under the same key: %v", err)
+	}
+	// one command sent twice at once: one line
+	for range 2 {
+		go func() {
+			_, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-2", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Hits: []int{1}})
+			errs <- err
+		}()
+	}
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("the same copy twice at once: %v", err)
+		}
 	}
 	if copied, err := p.Copy(dpo, CopyPersonalData{CommandID: "copy-2", TenantID: tenant, ActorID: "dpo", RequestID: b.RequestID, Hits: []int{1}}); err != nil || len(copied.Items) != 1 {
 		t.Fatalf("the same copy again: %+v %v", copied, err)

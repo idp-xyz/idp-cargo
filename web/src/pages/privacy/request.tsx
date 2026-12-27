@@ -128,7 +128,7 @@ function Log({ x }: { x: DataRequest }) {
       columns={[
         { id: 'no', header: r.logCols.no, accessorFn: (e) => e.event_no ?? 0, sortFn: 'basic' },
         { id: 'kind', header: r.logCols.kind, accessorFn: (e) => enums.name('privacy.request.event', e.kind) },
-        { id: 'note', header: r.logCols.note, accessorFn: (e) => (e.kind === 'NOTED' ? (e.note ?? '') : requestNote(e.note)) },
+        { id: 'note', header: r.logCols.note, accessorFn: (e) => (e.kind === 'OPENED' || e.kind === 'COPIED' ? requestNote(e.note) : (e.note ?? '')) },
         { id: 'by', header: r.logCols.by, accessorFn: (e) => e.actor_id ?? '' },
         { id: 'at', header: r.logCols.at, accessorFn: (e) => e.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
       ]} />

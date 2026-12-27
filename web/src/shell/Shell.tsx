@@ -33,6 +33,7 @@ import { legalEntitiesQuery, setLegalEntity, useLegalEntity, verifiedOf } from '
 import { can } from '../api/permissions';
 import { serverOffsetMs } from '../api/clock';
 import { recentCalls, subscribeCalls } from '../api/calls';
+import { ProblemView } from '../components/ProblemView';
 import { uiConfigQuery } from '../auth/config';
 import { oidcSignOut } from '../auth/oidc';
 import { getSession } from '../auth/session';
@@ -253,8 +254,10 @@ export function Shell() {
               onSplitDown={() => {}}
               renderContent={() => (
                 <main id={MAIN} tabIndex={-1} aria-label={zhCN.shell.main} className="flex-1 min-h-0 flex flex-col overflow-hidden outline-none">
-                  {/* what a person may do is known first: a page would say for a moment that they may not (V2.196) */}
-                  {me.isPending ? <LoadingState title={zhCN.states.loading} /> : <Outlet />}
+                  {/* what a person may do is known first: a page would say that they may not (V2.196, and its recheck, N4) */}
+                  {me.data ? <Outlet />
+                    : me.isPending ? <LoadingState title={zhCN.states.loading} />
+                    : <div className="p-4"><ProblemView error={me.error} onRetry={() => void me.refetch()} /></div>}
                 </main>
               )}
             />

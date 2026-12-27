@@ -56,7 +56,7 @@ test('a list imported from a file by one, made active by another; the gate opene
   await expect(alert(cleo)).toContainText('第 4 行：国家要写两个字母的代码');
   await axe(cleo, 'a list with wrong rows');
   await listed.setInputFiles(file('list.csv', '名称,别名,证件号,国家,原文\nCustomer B, Ltd,,,CN,'));
-  await expect(alert(cleo)).toContainText('第 2 行：格数比第一行多');
+  await expect(alert(cleo)).toContainText('第 2 行：格数和第一行不一样');
   const imported = '名称,别名,证件号,国家,原文\nShanghai Shipper Ltd,,,CN,\nNew York Consignee Inc,NYC Inc;N.Y. Consignee,,US,"Entry 2, as published"\nCustomer B,,,CN,';
   await listed.setInputFiles(file('list.csv', imported));
   await expect(dialog(cleo).getByText(/^读到 3 条/)).toBeVisible();

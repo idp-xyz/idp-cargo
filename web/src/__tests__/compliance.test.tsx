@@ -42,14 +42,19 @@ describe('a list’s file (3)', () => {
     expect(entriesOf(`${head}"甲`).error).toBe(t.line(2, t.problems.quote));
   });
   it('takes the columns in any order, by their Chinese or English names, several values apart by a semicolon', () => {
-    expect(entriesOf('\uFEFFcountry,NAME,别名\nus, Acme ,A;B；A;\n,乙,')).toEqual({ entries: [{ name: 'Acme', aliases: ['A', 'B'], country: 'US' }, { name: '乙' }], problems: [] });
+    expect(entriesOf('\uFEFFcountry,NAME,别名\nus,Acme ,A;B；A;\n,乙,')).toEqual({ entries: [{ name: 'Acme', aliases: ['A', 'B'], country: 'US' }, { name: '乙' }], problems: [] });
   });
   it('names every wrong row by its line and what is wrong', () => {
-    const wrong = `${head},x\n${'长'.repeat(501)}\n甲,,,USA\n乙,,,CN\n丙,${'a;'.repeat(3)}${'b'.repeat(501)}\n丁,,${'9'.repeat(65)}\n戊,,,,原文,多出来的\n己,${Array.from({ length: 51 }, (_, i) => `n${i}`).join(';')}`;
+    const wrong = `${head},x,,,\n${'长'.repeat(501)}\n甲,,,USA,\n乙,,,CN,\n丙,${'a;'.repeat(3)}${'b'.repeat(501)},,,\n丁,,${'9'.repeat(65)},,\n戊,,,,原文,多出来的\n己,${Array.from({ length: 51 }, (_, i) => `n${i}`).join(';')},,,`;
     const { entries, problems } = entriesOf(wrong);
     expect(entries.map((e) => e.name)).toEqual(['乙']);
     // V2.196's review, M4: a comma that should be in quotes has moved the rest, whether the last cell is blank or not
     expect(entriesOf(`${head}SMITH, JOHN,,,US,\n"SMITH, JOHN",,,US,`)).toEqual({ entries: [{ name: 'SMITH, JOHN', country: 'US' }], problems: [{ line: 2, what: t.problems.cells }] });
+    // its recheck, N2: nor when the blank cells after it are left out, which hides that; a name alone has no comma to move it
+    expect(entriesOf(`${head}SMITH, JOHN,,US\nSMITH, JOHN\nSMITH\n"SMITH, JOHN"`)).toEqual({ entries: [{ name: 'SMITH' }, { name: 'SMITH, JOHN' }], problems: [2, 3].map((line) => ({ line, what: t.problems.cells })) });
+    // with one left out there are as many as in the head: the blank after the comma tells, unless the whole file is written so
+    expect(entriesOf(`${head}SMITH, JOHN,,,US\n"SMITH, JOHN", ,,US,`)).toEqual({ entries: [{ name: 'SMITH, JOHN', country: 'US' }], problems: [{ line: 2, what: t.problems.space }] });
+    expect(entriesOf('名称, 国家\nSMITH, US')).toEqual({ entries: [{ name: 'SMITH', country: 'US' }], problems: [] });
     // L12: a spreadsheet's scientific notation has lost the number's end
     expect(entriesOf(`${head}甲,,9.13101E+17,,\n乙,,91310000X;1E+5,,\n丙,,E12-34,,`)).toEqual({ entries: [{ name: '丙', identifiers: ['E12-34'] }], problems: [2, 3].map((line) => ({ line, what: t.problems.idNumber })) });
     expect(problems).toEqual([[2, 'name'], [3, 'nameLong'], [4, 'country'], [6, 'aliasLong'], [7, 'idLong'], [8, 'cells'], [9, 'aliases']].map(([line, k]) => ({ line, what: t.problems[k as keyof typeof t.problems] })));
@@ -284,7 +289,7 @@ describe('the pages', () => {
   it('the importer does not make their own version active', async () => {
     permissions = ['cus:ReadScreening', 'cus:ImportScreeningList', 'cus:VerifyScreeningList'];
     params = { id: 'L-1' };
-    const theirs = `${head}甲公司,Jia,,CN\n乙公司\n`;
+    const theirs = `${head}甲公司,Jia,,CN,\n乙公司\n`;
     const { sha256 } = await readList({ arrayBuffer: () => Promise.resolve(new TextEncoder().encode(theirs).buffer) } as unknown as Blob);
     const version = (by: string) => ({ list_id: 'L-1', title: '管控名单', kind: 'EXPORT_CONTROL', holds: true, versions: [{ version: 1, status: 'IMPORTED', entries: 2, source_url: 'https://x.example/a', sha256, imported_by: by, imported_at: '2026-12-25T00:00:00Z' }] });
     answers['/v1/screening-lists/L-1'] = version('me');
@@ -328,11 +333,11 @@ describe('the pages', () => {
     type(dialog, t.kind, 'EXPORT_CONTROL');
     type(dialog, t.name, '出口管制管控名单');
     type(dialog, t.source, 'https://x.example/list');
-    choose(`${head}甲\n,没有名称\n`);
+    choose(`${head}甲\n,没有名称,,,\n`);
     await dialog.findByText(t.line(3, t.problems.name));
     press(dialog, t.submit);
     expect(sent).toEqual([]);
-    choose(`${head}甲公司,Jia,,CN\n`);
+    choose(`${head}甲公司,Jia,,CN,\n`);
     await dialog.findByText('甲公司');
     reply = 'lost';
     press(dialog, t.submit);
@@ -382,11 +387,17 @@ describe('the pages', () => {
   it('a closed request is only read', async () => {
     permissions = ['org:HandlePersonalDataRequests'];
     params = { id: 'PR-1' };
-    answers['/v1/personal-data-requests/PR-1'] = { ...request, status: 'CLOSED', closed_by: 'pia', closed_at: '2026-12-26T00:00:00Z', outcome: '已答复' };
+    answers['/v1/personal-data-requests/PR-1'] = { ...request, status: 'CLOSED', closed_by: 'pia', closed_at: '2026-12-26T00:00:00Z', outcome: 'COM: 联系人已清除，已答复',
+      events: [{ event_no: 1, kind: 'OPENED', note: '3 places found', actor_id: 'pia' }, { event_no: 2, kind: 'CLOSED', note: 'COM: 联系人已清除，已答复', actor_id: 'pia' }] };
     show(<PersonalDataRequestPage />);
-    await screen.findByText('已答复');
+    await screen.findByText('COM: 联系人已清除，已答复');
     expect(screen.queryAllByRole('checkbox')).toEqual([]);
     for (const b of [p.request.copy.button, p.request.notes.button, p.request.close.button]) expect(screen.queryByRole('button', { name: b })).toBeNull();
+    // the outcome is a person's own words, though it begins as the platform's note of a failure does (the recheck of V2.196, N3)
+    fireEvent.click(screen.getByRole('tab', { name: p.request.tabs.log }));
+    const log = within(await screen.findByRole('table', { name: p.request.tabs.log }));
+    expect(log.getByText('COM: 联系人已清除，已答复')).toBeTruthy();
+    expect(log.getByText(requestNote('3 places found'))).toBeTruthy();
   });
 
   it('a contact no longer used still takes a consent and is erased; an erased one has no buttons', async () => {

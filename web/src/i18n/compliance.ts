@@ -82,7 +82,7 @@ export const screening = {
     unknownColumn: (names: string) => `不认识的列：${names}。改成“名称、别名、证件号、国家、原文”里的，或删掉`,
     sameColumn: (name: string) => `“${name}”这一列有两个`,
     line: (n: number, what: string) => `第 ${n} 行：${what}`,
-    problems: { name: '没有名称', nameLong: '名称超过 500 个字', aliasLong: '有别名超过 500 个字', aliases: '别名超过 50 个', idLong: '有证件号超过 64 个字', ids: '证件号超过 50 个', country: '国家要写两个字母的代码，如 US', rawLong: '原文超过 4000 个字', quote: '引号没有配对', cells: '格数比第一行多：内容里有逗号的，这一格要用英文双引号括起来', idNumber: '证件号被表格软件写成了科学计数（如 9.13E+17），后面的数字已经丢了：把这一列设成文本，重新填' },
+    problems: { name: '没有名称', nameLong: '名称超过 500 个字', aliasLong: '有别名超过 500 个字', aliases: '别名超过 50 个', idLong: '有证件号超过 64 个字', ids: '证件号超过 50 个', country: '国家要写两个字母的代码，如 US', rawLong: '原文超过 4000 个字', quote: '引号没有配对', cells: '格数和第一行不一样：内容里有逗号的，这一格要用英文双引号括起来；后面空着的格也要留着逗号，整列都空的可以把这一列删掉', space: '有一格以空格开头，像是名字里的逗号没有用英文双引号括起来，后半截成了下一格：给整个名字加上引号；只是多打了空格的，删掉空格', idNumber: '证件号被表格软件写成了科学计数（如 9.13E+17），后面的数字已经丢了：把这一列设成文本，重新填' },
     moreProblems: (n: number) => `还有 ${n} 行有错。`, wrong: (n: number) => `有 ${n} 行有错，一条也不会导入。改好文件再选一次。`,
     read: (n: number, sha: string) => `读到 ${n} 条，文件的 SHA-256 是 ${sha}`,
     preview: '头几条', previewCols: { name: '名称', aliases: '别名', identifiers: '证件号', country: '国家' },
