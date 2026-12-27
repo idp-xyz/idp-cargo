@@ -499,7 +499,6 @@ func TestContainerVisitDatabaseRules(t *testing.T) {
 		"a visit deleted":              `DELETE FROM cargo_sea.container_visit WHERE tenant_id=$1 AND visit_id='CV-4'`,
 		"the container number changed": `UPDATE cargo_sea.container_visit SET container_number='MSKU0000080' WHERE tenant_id=$1 AND visit_id='CV-4'`,
 		"the load unit changed":        `UPDATE cargo_sea.container_visit SET load_unit_no=9 WHERE tenant_id=$1 AND visit_id='CV-4'`,
-		"the plate data changed":       `UPDATE cargo_sea.container_visit SET tare_kg=1,max_gross_kg=2,plate_source='CARRIER' WHERE tenant_id=$1 AND visit_id='CV-4'`,
 		"the writing transaction":      `UPDATE cargo_sea.container_visit SET written_xact=pg_current_xact_id() WHERE tenant_id=$1 AND visit_id='CV-4'`,
 	} {
 		if err := f.past(t, sql); sqlState(err) != "42501" {
@@ -592,6 +591,9 @@ func TestContainerVisitDatabaseRules(t *testing.T) {
             entered_at) VALUES ($1,'CV-NONE',1,'S-NEW','SHIPPER',now(),'x','x',now(),now())`, "23503", "container_seal_tenant_id_visit_id_fkey"},
 		"cancelled with its containers": {`UPDATE cargo_sea.ocean_movement SET state='CANCELLED',cancel_reason='x',cancelled_by='x',cancelled_at=now(),
             revision=revision+1 WHERE tenant_id=$1 AND movement_id='OM-1'`, "23514", "ocean_movement_holds_no_container"},
+		// the application role writes the plate since V2.198, only with its correction (sea/000017)
+		"the plate data changed": {`UPDATE cargo_sea.container_visit SET tare_kg=1,max_gross_kg=2,plate_source='CARRIER',revision=revision+1
+            WHERE tenant_id=$1 AND visit_id='CV-4'`, "23001", "its plate changes only with its correction"},
 		"a receipt of a movement naming a seal": {fmt.Sprintf(receipt, "OceanMovement", "1"), "23514", "command_receipt_seal_of_visit"},
 		"a receipt of an unknown kind":          {fmt.Sprintf(receipt, "VgmAssertion", "NULL"), "23514", "command_receipt_result_type_check"},
 	} {

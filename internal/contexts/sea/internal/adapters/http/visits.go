@@ -49,38 +49,54 @@ type containerEvent struct {
 	RecordedAt time.Time `json:"recorded_at"`
 }
 
+// plateCorrection is one correction of the container's plate (V2.198): what was recorded before (absent when nothing
+// was), what holds since, why, by whom and when.
+type plateCorrection struct {
+	CorrectionNo   int       `json:"correction_no"`
+	FromTareKg     int64     `json:"from_tare_kg,omitempty"`
+	FromMaxGrossKg int64     `json:"from_max_gross_kg,omitempty"`
+	FromSource     string    `json:"from_source,omitempty"`
+	ToTareKg       int64     `json:"to_tare_kg"`
+	ToMaxGrossKg   int64     `json:"to_max_gross_kg"`
+	ToSource       string    `json:"to_source"`
+	Reason         string    `json:"reason"`
+	RecordedBy     string    `json:"recorded_by"`
+	RecordedAt     time.Time `json:"recorded_at"`
+}
+
 // containerVisit is a container visit with its seals, VGM assertions and events, latest first.
 type containerVisit struct {
-	VisitID          string           `json:"visit_id"`
-	Revision         int64            `json:"revision"`
-	MovementID       string           `json:"movement_id"`
-	ConsolidationID  string           `json:"consolidation_id"`
-	LoadUnitNo       int              `json:"load_unit_no"`
-	ContainerNumber  string           `json:"container_number"`
-	SizeType         string           `json:"size_type"`
-	TareKg           int64            `json:"tare_kg,omitempty"`
-	MaxGrossKg       int64            `json:"max_gross_kg,omitempty"`
-	PlateSource      string           `json:"plate_source,omitempty"`
-	Status           string           `json:"status"`
-	SealNumber       string           `json:"seal_number,omitempty"`
-	SealParty        string           `json:"seal_party,omitempty"`
-	Seals            []seal           `json:"seals"`
-	VgmAssertions    []vgmAssertion   `json:"vgm_assertions"`
-	Events           []containerEvent `json:"events"`
-	ExecutionID      string           `json:"execution_id,omitempty"`
-	DifferenceReason string           `json:"difference_reason,omitempty"`
-	StuffedAt        time.Time        `json:"stuffed_at,omitzero"`
-	ReleaseReason    string           `json:"release_reason,omitempty"`
-	ReleasedAt       time.Time        `json:"released_at,omitzero"`
-	AssignedBy       string           `json:"assigned_by"`
-	AssignedAt       time.Time        `json:"assigned_at"`
+	VisitID          string            `json:"visit_id"`
+	Revision         int64             `json:"revision"`
+	MovementID       string            `json:"movement_id"`
+	ConsolidationID  string            `json:"consolidation_id"`
+	LoadUnitNo       int               `json:"load_unit_no"`
+	ContainerNumber  string            `json:"container_number"`
+	SizeType         string            `json:"size_type"`
+	TareKg           int64             `json:"tare_kg,omitempty"`
+	MaxGrossKg       int64             `json:"max_gross_kg,omitempty"`
+	PlateSource      string            `json:"plate_source,omitempty"`
+	Status           string            `json:"status"`
+	SealNumber       string            `json:"seal_number,omitempty"`
+	SealParty        string            `json:"seal_party,omitempty"`
+	Seals            []seal            `json:"seals"`
+	VgmAssertions    []vgmAssertion    `json:"vgm_assertions"`
+	Events           []containerEvent  `json:"events"`
+	PlateCorrections []plateCorrection `json:"plate_corrections"`
+	ExecutionID      string            `json:"execution_id,omitempty"`
+	DifferenceReason string            `json:"difference_reason,omitempty"`
+	StuffedAt        time.Time         `json:"stuffed_at,omitzero"`
+	ReleaseReason    string            `json:"release_reason,omitempty"`
+	ReleasedAt       time.Time         `json:"released_at,omitzero"`
+	AssignedBy       string            `json:"assigned_by"`
+	AssignedAt       time.Time         `json:"assigned_at"`
 }
 
 func visitView(v api.ContainerVisit) containerVisit {
 	out := containerVisit{VisitID: v.VisitID, Revision: v.Revision, MovementID: v.MovementID, ConsolidationID: v.ConsolidationID,
 		LoadUnitNo: v.LoadUnitNo, ContainerNumber: v.ContainerNumber, SizeType: v.SizeType, TareKg: v.TareKg, MaxGrossKg: v.MaxGrossKg,
 		PlateSource: v.PlateSource, Status: v.Status, SealNumber: v.SealNumber, SealParty: v.SealParty, Seals: []seal{},
-		VgmAssertions: []vgmAssertion{}, Events: []containerEvent{}, ExecutionID: v.ExecutionID, DifferenceReason: v.DifferenceReason,
+		VgmAssertions: []vgmAssertion{}, Events: []containerEvent{}, PlateCorrections: []plateCorrection{}, ExecutionID: v.ExecutionID, DifferenceReason: v.DifferenceReason,
 		StuffedAt: v.StuffedAt, ReleaseReason: v.ReleaseReason, ReleasedAt: v.ReleasedAt, AssignedBy: v.AssignedBy, AssignedAt: v.AssignedAt}
 	for _, s := range v.Seals {
 		out.Seals = append(out.Seals, seal{SealNo: s.SealNo, Number: s.Number, Party: s.Party, AppliedAt: s.AppliedAt, Source: s.Source,
@@ -95,6 +111,9 @@ func visitView(v api.ContainerVisit) containerVisit {
 	for _, e := range v.Events {
 		out.Events = append(out.Events, containerEvent{EventNo: e.EventNo, Kind: e.Kind, Location: e.Location.Code, HappenedAt: e.HappenedAt,
 			Source: e.Source, Reference: e.Reference, RecordedBy: e.RecordedBy, RecordedAt: e.RecordedAt})
+	}
+	for _, c := range v.PlateCorrections {
+		out.PlateCorrections = append(out.PlateCorrections, plateCorrection(c))
 	}
 	return out
 }

@@ -128,6 +128,12 @@ func (m *Module) RollContainerToMovement(ctx context.Context, cmd api.RollContai
 	return receipt(r, err)
 }
 
+func (m *Module) CorrectContainerPlate(ctx context.Context, cmd api.CorrectContainerPlate) (api.Receipt, error) {
+	r, err := m.deps(cmd.TenantID, cmd.CommandID).CorrectContainerPlate(ctx, m.command(cmd.CommandID, cmd.TenantID, cmd.ActorID, api.ActionCorrectContainerPlate,
+		cmd.VisitID, cmd.ExpectedRevision, cmd.OccurredAt, cmd), domain.Plate{TareKg: cmd.TareKg, MaxGrossKg: cmd.MaxGrossKg, Source: cmd.PlateSource}, cmd.Reason)
+	return receipt(r, err)
+}
+
 func (m *Module) LinkCarrierBooking(ctx context.Context, cmd api.LinkCarrierBooking) (api.Receipt, error) {
 	d := m.deps(cmd.TenantID, cmd.CommandID)
 	var b domain.Booking
@@ -685,6 +691,11 @@ func visitView(v *domain.Visit, revision int64) api.ContainerVisit {
 		out.Rolls = append(out.Rolls, api.ContainerRoll{RollNo: r.No, FromMovementID: string(r.FromMovement), ToMovementID: string(r.ToMovement), Reason: r.Reason,
 			By: r.By, At: r.At})
 	}
+	for i := len(st.PlateCorrections) - 1; i >= 0; i-- {
+		c := st.PlateCorrections[i]
+		out.PlateCorrections = append(out.PlateCorrections, api.PlateCorrection{CorrectionNo: c.No, FromTareKg: c.From.TareKg, FromMaxGrossKg: c.From.MaxGrossKg,
+			FromSource: c.From.Source, ToTareKg: c.To.TareKg, ToMaxGrossKg: c.To.MaxGrossKg, ToSource: c.To.Source, Reason: c.Reason, RecordedBy: c.By, RecordedAt: c.At})
+	}
 	for i := len(st.Events) - 1; i >= 0; i-- {
 		e := st.Events[i]
 		out.Events = append(out.Events, api.ContainerEvent{EventNo: e.No, Kind: e.Kind, Location: e.Location, HappenedAt: e.OccurredAt,
@@ -772,6 +783,7 @@ func classify(err error) error {
 		errors.Is(err, domain.ErrHousesLive), errors.Is(err, domain.ErrInvalidHBL), errors.Is(err, domain.ErrInvalidMasterBill),
 		errors.Is(err, domain.ErrInvalidSeries), errors.Is(err, domain.ErrSeriesExhausted), errors.Is(err, domain.ErrInvalidVisit),
 		errors.Is(err, domain.ErrInvalidContainer), errors.Is(err, domain.ErrInvalidSeal), errors.Is(err, domain.ErrInvalidVGM), errors.Is(err, domain.ErrInvalidEvent), errors.Is(err, domain.ErrNotStuffed),
+		errors.Is(err, domain.ErrInvalidPlate), errors.Is(err, domain.ErrVGMOutsidePlate),
 		errors.Is(err, domain.ErrStuffingDiffers), errors.Is(err, domain.ErrCargoInContainer), errors.Is(err, domain.ErrNotFinalizable), errors.Is(err, application.ErrInvalidQuery),
 		errors.Is(err, application.ErrUnknownBooking), errors.Is(err, application.ErrUnknownShipment), errors.Is(err, application.ErrNoSeries),
 		errors.Is(err, application.ErrHBLInUse), errors.Is(err, application.ErrHBLDiffers), errors.Is(err, application.ErrMasterBillInUse),

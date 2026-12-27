@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -24,6 +25,8 @@ var (
 	ErrCargoInContainer = errors.New("sea: SEA_CARGO_IN_CONTAINER: the container holds cargo")
 	ErrInvalidVGM       = errors.New("sea: SEA_INVALID_VGM: invalid VGM")
 	ErrInvalidEvent     = errors.New("sea: SEA_INVALID_EVENT: invalid container event")
+	ErrInvalidPlate     = errors.New("sea: SEA_INVALID_PLATE: invalid plate data")
+	ErrVGMOutsidePlate  = errors.New("sea: SEA_VGM_OUTSIDE_PLATE: the mass does not fit the container's plate")
 )
 
 // VisitStatus is a container visit's state. ASSIGNED: the container is assigned to a planned load unit of the
@@ -93,6 +96,12 @@ func (p Plate) valid() bool {
 	return p.TareKg > 0 && p.MaxGrossKg > p.TareKg && (p.Source == PlateCSC || p.Source == PlateCarrier)
 }
 
+// maxPlateKg bounds a maximum gross as it is stated; no container comes near it. A plate stored before the bound is read.
+const maxPlateKg = 999_999
+
+// statable reports whether a plate may be recorded: valid, and of a weight a container has.
+func (p Plate) statable() bool { return p.valid() && p.MaxGrossKg <= maxPlateKg }
+
 // VisitSeal is a seal applied to the container. A further seal replaces the current one, which stays as history.
 type VisitSeal struct {
 	No        int
@@ -142,9 +151,24 @@ type VisitState struct {
 	AssignedBy string
 	AssignedAt time.Time
 	EnteredAt  time.Time
+	// PlateCorrections are the corrections of the plate data (since V2.198), only added. Plate is what holds now: as
+	// recorded at the assignment, or as the latest correction gives it.
+	PlateCorrections []PlateCorrection
 	// Rolls are the container's moves to another movement of its consolidation (since V2.105), only added: the carrier
 	// rolled it to a later vessel, with its seals, its VGM and its houses. MovementID is the movement it is in now.
 	Rolls []VisitRoll
+}
+
+// PlateCorrection is one correction of the container's tare and maximum gross mass: from what was recorded (the zero
+// Plate when they were not known yet) to what the plate or the carrier says, why, by whom and when.
+type PlateCorrection struct {
+	No        int
+	From      Plate
+	To        Plate
+	Reason    string
+	By        string
+	At        time.Time
+	EnteredAt time.Time
 }
 
 // VisitRoll is one move of a sealed container, not loaded, to another movement of the same consolidation: from and to,
@@ -213,6 +237,7 @@ func containerEventKind(kind string) bool {
 type Visit struct {
 	state      VisitState
 	rolls      int
+	plates     int
 	releases   int
 	seals      int
 	assertions int
@@ -228,6 +253,7 @@ const (
 	eventContainerEvent    = "ContainerEventRecorded.v1"
 	eventContainerReleased = "ContainerReleased.v1"
 	eventContainerRolled   = "ContainerRolledToMovement.v1"
+	eventPlateCorrected    = "ContainerPlateCorrected.v1"
 	eventVgmAsserted       = "VgmAsserted.v1"
 	eventVgmResponse       = "VgmResponseRecorded.v1"
 	eventConflictReleased  = "CarrierLoadingConflictReleased.v1"
@@ -252,8 +278,8 @@ func AssignContainer(id VisitID, m *Movement, unit int, number, sizeType string,
 		return nil, fmt.Errorf("%w: containers are assigned on a %s movement only; a co-load's container is the co-loader's", ErrInvalidVisit, KindOwn)
 	case !ValidContainerNumber(number):
 		return nil, ErrInvalidContainer
-	case unit < 1 || !sizeTypeForm.MatchString(sizeType) || !plate.valid():
-		return nil, fmt.Errorf("%w: a load unit number, an ISO 6346 size-type and, when given, a tare below the maximum gross with its source", ErrInvalidVisit)
+	case unit < 1 || !sizeTypeForm.MatchString(sizeType) || !plate.statable():
+		return nil, fmt.Errorf("%w: a load unit number, an ISO 6346 size-type and, when given, a tare below the maximum gross, that at most %d kg, with its source", ErrInvalidVisit, maxPlateKg)
 	case at.Before(m.openedAt()):
 		return nil, fmt.Errorf("%w: a container is assigned not before the movement was opened", ErrInvalidChange)
 	}
@@ -511,6 +537,74 @@ func (v *Visit) RollTo(from, to *Movement, onlyLive bool, reason, by string, at 
 // AddedRolls returns the rolls recorded since the visit was loaded.
 func (v *Visit) AddedRolls() []VisitRoll { return v.state.Rolls[v.rolls:] }
 
+// CorrectPlate puts right the container's tare and maximum gross mass, or records them when they were not known at the
+// assignment, with a reason (since V2.198): a VGM is held against them, and a mistyped plate refused a right mass for
+// good. Any live visit takes it, a loaded one too: a wrong record is put right whenever it is seen. A VGM already
+// submitted stays as it was stated; when it does not fit the corrected plate, that is a pending item of the movement
+// (PendVGMOutsidePlate) until another is asserted or the plate is corrected again; of a container on board (Movement.onBoard),
+// whose VGM is stated no more, a warning (WarnLoadedOutsidePlate).
+func (v *Visit) CorrectPlate(plate Plate, reason, by string, at time.Time) error {
+	switch {
+	case v.state.Status == VisitReleased:
+		return fmt.Errorf("%w: container %s was given back unused", ErrInvalidTransition, v.state.Number)
+	case plate == Plate{} || !plate.statable():
+		return fmt.Errorf("%w: a tare below the maximum gross, in kilograms, that at most %d, and the source CSC_PLATE or CARRIER", ErrInvalidPlate, maxPlateKg)
+	case plate == v.state.Plate:
+		return fmt.Errorf("%w: this is the plate recorded already", ErrInvalidChange)
+	case !text(reason):
+		return fmt.Errorf("%w: a correction needs a reason", ErrInvalidPlate)
+	}
+	if err := v.changeable(by, at); err != nil {
+		return err
+	}
+	v.state.PlateCorrections = append(v.state.PlateCorrections, PlateCorrection{No: len(v.state.PlateCorrections) + 1, From: v.state.Plate, To: plate,
+		Reason: reason, By: by, At: at.UTC()})
+	v.state.Plate = plate
+	v.record(eventPlateCorrected, at, 0, 0, 0, "") // its reason is read on the visit: an event carries no free text
+	return nil
+}
+
+// AddedPlateCorrections returns the corrections of the plate recorded since the visit was loaded.
+func (v *Visit) AddedPlateCorrections() []PlateCorrection { return v.state.PlateCorrections[v.plates:] }
+
+// PlateRefusesVGM reports that this command corrected the plate to one the latest VGM does not fit, of a container not on
+// board yet: its movement m is not final any more. onlyLive says the container is the movement's only live one.
+func (v *Visit) PlateRefusesVGM(m *Movement, onlyLive bool) bool {
+	_, outside := v.state.vgmOutsidePlate()
+	return outside && len(v.AddedPlateCorrections()) > 0 && !m.onBoard(v.state, onlyLive)
+}
+
+// refuses says why a mass does not fit the plate: below the tare, or over the maximum gross; empty when it does, or when
+// the plate is not known.
+func (p Plate) refuses(grams int64) string {
+	switch {
+	case p.TareKg > 0 && grams < p.TareKg*1000:
+		return fmt.Sprintf("%s kg is below the tare of %d kg", kilograms(grams), p.TareKg)
+	case p.MaxGrossKg > 0 && grams > p.MaxGrossKg*1000:
+		return fmt.Sprintf("%s kg is over the maximum gross of %d kg", kilograms(grams), p.MaxGrossKg)
+	}
+	return ""
+}
+
+// kilograms writes grams in kilograms, with the decimals it has.
+func kilograms(grams int64) string {
+	if grams%1000 == 0 {
+		return strconv.FormatInt(grams/1000, 10)
+	}
+	return strings.TrimRight(fmt.Sprintf("%d.%03d", grams/1000, grams%1000), "0")
+}
+
+// vgmOutsidePlate says why the visit's latest VGM does not fit its plate, when it does not and the carrier has not
+// rejected it (a rejected one is asserted again anyway).
+func (v VisitState) vgmOutsidePlate() (string, bool) {
+	n := len(v.Assertions)
+	if n == 0 || v.Assertions[n-1].Response == VgmRejected {
+		return "", false
+	}
+	why := v.Plate.refuses(v.Assertions[n-1].MassGrams)
+	return why, why != ""
+}
+
 func (v *Visit) Release(reason, by string, at time.Time) error {
 	switch {
 	case v.state.Status == VisitStuffed:
@@ -544,7 +638,8 @@ func (v *Visit) record(kind string, at time.Time, seal, assertion, event int, re
 }
 
 // AssertVGM states the container's verified gross mass. It is the shipper's assertion, not a sum of the houses'
-// declared weights. The mass is kept in grams. Where the plate's tare is known, the mass is not below it. The
+// declared weights. The mass is kept in grams. Where the plate is known, the mass is not below its tare nor, since
+// V2.198, over its maximum gross: the carrier would not load it. The
 // business time is when the assertion is submitted to the carrier; when that is after the current voyage's VGM
 // cut-off, a late reason is required, and without a cut-off or while still before it a reason is refused.
 // signatory is the authorised person's name and is not kept on the visit once it is stored.
@@ -560,8 +655,9 @@ func (v *Visit) AssertVGM(m *Movement, mass kernel.Quantity, method, party strin
 	switch {
 	case !ok || grams < 1:
 		return fmt.Errorf("%w: the mass is a positive weight in grams, kilograms or tonnes", ErrInvalidVGM)
-	case v.state.Plate.TareKg > 0 && grams < v.state.Plate.TareKg*1000:
-		return fmt.Errorf("%w: %d g is below the tare of %d kg", ErrInvalidVGM, grams, v.state.Plate.TareKg)
+	case v.state.Plate.refuses(grams) != "":
+		return fmt.Errorf("%w: %s of container %s; check the mass, and when the plate was recorded wrong, correct it first (CorrectContainerPlate)",
+			ErrVGMOutsidePlate, v.state.Plate.refuses(grams), v.state.Number)
 	case method != VgmMethod1 && method != VgmMethod2:
 		return fmt.Errorf("%w: the method is METHOD_1 (the packed container weighed) or METHOD_2 (cargo, packing and tare)", ErrInvalidVGM)
 	case !identifier(party) || partyRevision < 1:
@@ -710,6 +806,9 @@ func (v *Visit) Stamp(entered time.Time) {
 	for i := v.rolls; i < len(v.state.Rolls); i++ {
 		v.state.Rolls[i].EnteredAt = entered.UTC()
 	}
+	for i := v.plates; i < len(v.state.PlateCorrections); i++ {
+		v.state.PlateCorrections[i].EnteredAt = entered.UTC()
+	}
 	for i := v.releases; i < len(v.state.Releases); i++ {
 		if v.state.Releases[i].EnteredAt.IsZero() { // a release decided under settings is stamped with the time they were read at
 			v.state.Releases[i].EnteredAt = entered.UTC()
@@ -727,10 +826,12 @@ func RestoreVisit(st VisitState) (*Visit, error) {
 	st.Events = append([]VisitEvent(nil), st.Events...)
 	st.Releases = append([]ConflictRelease(nil), st.Releases...)
 	st.Rolls = append([]VisitRoll(nil), st.Rolls...)
+	st.PlateCorrections = append([]PlateCorrection(nil), st.PlateCorrections...)
 	for i := range st.Assertions {
 		st.Assertions[i].Signatory = ""
 	}
-	v := &Visit{state: st, seals: len(st.Seals), assertions: len(st.Assertions), events: len(st.Events), releases: len(st.Releases), rolls: len(st.Rolls)}
+	v := &Visit{state: st, seals: len(st.Seals), assertions: len(st.Assertions), events: len(st.Events), releases: len(st.Releases), rolls: len(st.Rolls),
+		plates: len(st.PlateCorrections)}
 	if err := v.validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidVisit, err)
 	}
@@ -749,6 +850,17 @@ func (v *Visit) validate() error {
 			return fmt.Errorf("roll %d does not follow roll %d", i+1, i)
 		case i == len(st.Rolls)-1 && r.ToMovement != st.MovementID:
 			return fmt.Errorf("roll %d does not end at the visit's movement", i+1)
+		}
+	}
+	// the corrections of the plate follow each other and end at the plate the visit has (since V2.198)
+	for i, c := range st.PlateCorrections {
+		switch {
+		case c.No != i+1 || c.From == c.To || c.To == Plate{} || !c.From.valid() || !c.To.valid() || !text(c.Reason) || blank(c.By) || c.At.Before(st.AssignedAt):
+			return fmt.Errorf("plate correction %d", i+1)
+		case i > 0 && (c.From != st.PlateCorrections[i-1].To || c.At.Before(st.PlateCorrections[i-1].At)):
+			return fmt.Errorf("plate correction %d does not follow correction %d", i+1, i)
+		case i == len(st.PlateCorrections)-1 && c.To != st.Plate:
+			return fmt.Errorf("plate correction %d is not the visit's plate", i+1)
 		}
 	}
 	stuffed, submitted := st.Status == VisitStuffed, st.Status == VisitVGM
@@ -839,6 +951,7 @@ func (v *Visit) State() VisitState {
 	st.Assertions = append([]VgmAssertion(nil), st.Assertions...)
 	st.Events = append([]VisitEvent(nil), st.Events...)
 	st.Releases = append([]ConflictRelease(nil), st.Releases...)
+	st.PlateCorrections = append([]PlateCorrection(nil), st.PlateCorrections...)
 	return st
 }
 
@@ -872,5 +985,5 @@ func (v *Visit) RepeatedEvent() int { return v.repeated }
 // Acknowledge is permitted only after the transaction holding the visit and its Outbox events commits.
 func (v *Visit) Acknowledge() {
 	v.pending, v.seals, v.assertions, v.events, v.responded, v.repeated = nil, len(v.state.Seals), len(v.state.Assertions), len(v.state.Events), 0, 0
-	v.rolls = len(v.state.Rolls)
+	v.rolls, v.plates = len(v.state.Rolls), len(v.state.PlateCorrections)
 }

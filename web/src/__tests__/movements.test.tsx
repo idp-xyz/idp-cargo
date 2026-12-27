@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { commandSpec } from '../api/http';
 import { airCSVCells, airCSVHeader, airMovementsParams, seriesBody } from '../pages/movements/air';
 import { factBody, oceanCSVCells, oceanCSVHeader, oceanMovementsParams } from '../pages/movements/sea';
-import { assignBody, containerCheckDigit, validContainer, visitsCSVCells, visitsCSVHeader, visitsParams } from '../pages/movements/containers';
+import { assignBody, containerCheckDigit, plateBody, validContainer, vgmOutsidePlate, visitsCSVCells, visitsCSVHeader, visitsParams } from '../pages/movements/containers';
 
 // 验收标准_阶段11_界面.md 十四 11: the lists' parameters and exports, what the movement and container forms send, and which
 // commands carry the movement's or the visit's revision (If-Match): AIR's from the contract, SEA's hand-written ones
@@ -61,6 +61,25 @@ describe('what the forms send (十四 5–9)', () => {
     expect(factBody({ ...f, bill: 'MAEU1' }, file)).toBe('箱号和提单号只写一个');
     expect(factBody({ ...f, container: '', bill: 'maeu1' }, file)).toMatchObject({ bill_number: 'MAEU1' });
     expect(typeof factBody(f, null)).toBe('string');
+  });
+  it("a container's plate corrected: all three values, not those recorded already, with a reason", () => {
+    const now = { tare_kg: 2200, max_gross_kg: 30480, plate_source: 'CSC_PLATE' };
+    const f = { tare: '3700', maxGross: '32500', plate: 'CSC_PLATE', reason: ' 看错一位 ' };
+    expect(plateBody(f, now)).toEqual({ tare_kg: 3700, max_gross_kg: 32500, plate_source: 'CSC_PLATE', reason: '看错一位' });
+    expect(plateBody({ ...f, plate: '' }, now)).toMatch(/铭牌来源/);
+    for (const wrong of [{ tare: '0' }, { tare: '32500' }, { tare: '2.2' }, { maxGross: '3千' }]) expect(plateBody({ ...f, ...wrong }, now)).toBe('箱皮重和最大总重是整千克，最大总重大于皮重');
+    expect(plateBody({ ...f, tare: '2200', maxGross: '30480' }, now)).toBe('和现在记的一样，不用更正');
+    expect(plateBody({ ...f, tare: '2200', maxGross: '30480', plate: 'CARRIER' }, now)).toMatchObject({ plate_source: 'CARRIER' });
+    expect(plateBody({ ...f, tare: '2200', maxGross: '30480' }, {})).toMatchObject({ tare_kg: 2200 }); // none recorded yet
+    expect(plateBody({ ...f, reason: ' ' }, now)).toMatch(/原因/);
+  });
+  it('the latest VGM against the plate: below the tare, over the maximum gross, a rejected one not', () => {
+    const vgm = (kg: number, response?: string) => ({ version: 1, mass_grams: kg * 1000, method: 'METHOD_1', responsible_party_id: 'LE', submitted_at: '', response });
+    const v = { tare_kg: 2200, max_gross_kg: 30480 };
+    expect(vgmOutsidePlate({ ...v, vgm_assertions: [] })).toBe(false);
+    for (const [kg, outside] of [[2199.999, true], [2200, false], [30480, false], [30480.001, true]] as const) expect(vgmOutsidePlate({ ...v, vgm_assertions: [vgm(kg), vgm(1)] }), String(kg)).toBe(outside);
+    expect(vgmOutsidePlate({ ...v, vgm_assertions: [vgm(1, 'REJECTED')] })).toBe(false);
+    expect(vgmOutsidePlate({ vgm_assertions: [vgm(1)] })).toBe(false); // no plate known
   });
   it('a container: its ISO 6346 check digit, its size type, the plate all or none', () => {
     expect([containerCheckDigit('CSQU305438'), validContainer('CSQU3054383'), validContainer('TEMU1234565'), validContainer('CSQU3054384'), validContainer('CSQA3054383')])

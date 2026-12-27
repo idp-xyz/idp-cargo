@@ -45,6 +45,7 @@ const (
 	PendingGatedBeforeReseal     = "GATED_IN_BEFORE_RESEAL"
 	PendingNoVGM                 = "NO_VGM_BY_CUTOFF"
 	PendingVGMBeforeReseal       = "VGM_BEFORE_RESEAL"
+	PendingVGMOutsidePlate       = "VGM_OUTSIDE_PLATE" // V2.198
 	PendingHouseNotStuffed       = "HOUSE_NOT_STUFFED"
 	PendingHouseUnknownContainer = "HOUSE_NAMES_UNKNOWN_CONTAINER"
 	PendingHousePacks            = "HOUSE_PACKS_NOT_STUFFED"
@@ -55,4 +56,5 @@ const (
 	WarningReturnDatedAfterReseal     = "RETURN_DATED_AFTER_RESEAL"
 	WarningCarrierLoadingBeforeReseal = "CARRIER_LOADING_BEFORE_RESEAL"
 	WarningCarrierConflictReleased    = "CARRIER_LOADING_CONFLICT_RELEASED"
+	WarningLoadedOutsidePlate         = "LOADED_VGM_OUTSIDE_PLATE" // V2.198
 )

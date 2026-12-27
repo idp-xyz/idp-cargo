@@ -94,7 +94,7 @@ func TestHTTPSeaOnPostgres(t *testing.T) {
 	ops := mint(tenant, "ops-1", "sea:Read", "sea:OpenOceanMovement", "sea:LinkCarrierBooking", "sea:RecordMasterBill", "sea:RegisterHblSeries",
 		"sea:AssociateHouseBill", "sea:RefreshHouseBillFacts", "sea:EndHouseBillAssociation", "sea:FinalizeOceanDocFacts", "sea:RecordOceanCarrierFact",
 		"sea:CancelOceanMovement", "sea:AssignContainer", "sea:RecordContainerSeal", "sea:RecordStuffingDone", "sea:ReleaseContainer", "sea:AssertVgm",
-		"sea:RecordVgmResponse", "sea:RecordContainerEvent")
+		"sea:RecordVgmResponse", "sea:RecordContainerEvent", "sea:CorrectContainerPlate")
 	reader := mint(tenant, "cs-1", "sea:Read")
 	nobody := mint(tenant, "pricing-1", "rate:*")
 	auditor := mint(tenant, "auditor-1", "sea:ReadVgmSignatory")
@@ -277,7 +277,20 @@ func TestHTTPSeaOnPostgres(t *testing.T) {
 		"/v1/container-visits/CV-0" {
 		t.Fatalf("the first container: %v", r.header)
 	}
-	done("released", post(ops, "release-0", "/v1/container-visits/CV-0/release", `"1"`, `{"reason":"the line swapped the container",`+occurred(12)+`}`), 200, `"2"`)
+	// its plate put right (V2.198)
+	plate := func(tare string) string {
+		return `{"tare_kg":` + tare + `,"max_gross_kg":30480,"plate_source":"CSC_PLATE","reason":"the plate was misread",` + occurred(12) + `}`
+	}
+	const platePath = "/v1/container-visits/CV-0/correct-plate"
+	c.expect("a plate corrected without the permission", post(reader, "plate-0", platePath, `"1"`, plate("2200")), 403, "FORBIDDEN")
+	c.expect("a plate corrected at a stale revision", post(ops, "plate-0", platePath, `"9"`, plate("2200")), 409, "VERSION_CONFLICT")
+	c.expect("a plate with the tare over the maximum gross", post(ops, "plate-0", platePath, `"1"`, plate("30481")), 422, "SEA_INVALID_PLATE")
+	done("the plate", post(ops, "plate-1", platePath, `"1"`, plate("2200")), 200, `"2"`)
+	if v := get("the plate read", "/v1/container-visits/CV-0", reader, `"2"`); v.body["tare_kg"] != 2200.0 || dig(v.body, "plate_corrections", 0, "from_tare_kg") != 2180.0 ||
+		dig(v.body, "plate_corrections", 0, "reason") != "the plate was misread" {
+		t.Fatalf("the plate read: %v", v.body)
+	}
+	done("released", post(ops, "release-0", "/v1/container-visits/CV-0/release", `"2"`, `{"reason":"the line swapped the container",`+occurred(12)+`}`), 200, `"3"`)
 	if r := done("the container", post(ops, "assign-1", "/v1/container-visits", "", assign("CV-1", "csqu3054383")), 201, `"1"`); r.header.Get("Location") !=
 		"/v1/container-visits/CV-1" || r.body["subject_id"] != "CV-1" || r.body["new_revision"] != 1.0 {
 		t.Fatalf("the container: %v %v", r.header, r.body)

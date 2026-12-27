@@ -46,6 +46,14 @@ func (d *reDay) vgm(hour int) {
 	}
 }
 
+// plate corrects the container's plate at hour (V2.198).
+func (d *reDay) plate(p Plate, hour int) {
+	d.t.Helper()
+	if err := d.v.CorrectPlate(p, "misread", "ops", hr(hour)); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
 // reseal is PHY sealing X-1 again with seal at hour: FUL relays it and SEA refreshes each house (follow also records
 // the seal on the visit, as the commands do).
 func (d *reDay) reseal(seal string, hour int, follow bool) {

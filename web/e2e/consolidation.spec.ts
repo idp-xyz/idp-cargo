@@ -1192,6 +1192,23 @@ test('a sea stuffing: SH-S received, two containers planned on C-S, one assigned
   await field(o1, '签字人').fill('张三');
   await submitFresh(o1);
   await closeDialog(o1);
+  // the plate, not known at the assignment, recorded with a digit too many: the VGM no longer fits; corrected, it does (V2.198)
+  const plate = async (button: string, tare: string, maxGross: string, reason: string) => {
+    await o1.getByRole('button', { name: button }).click();
+    await field(o1, '箱皮重（千克）').fill(tare);
+    await field(o1, '最大总重（千克）').fill(maxGross);
+    await field(o1, '铭牌来源').selectOption('CSC_PLATE');
+    await field(o1, '原因').fill(reason);
+    await submitFresh(o1);
+    await closeDialog(o1);
+  };
+  await plate('补记铭牌', '22000', '30480', '分配时还没有铭牌资料');
+  await expect(o1.getByText('和铭牌对不上', { exact: false }).first()).toBeVisible();
+  await plate('更正铭牌', '2200', '30480', '皮重多写了一个零');
+  await expect(o1.getByText('和铭牌对不上', { exact: false })).toHaveCount(0);
+  await o1.getByRole('tab', { name: '事件和铅封' }).click();
+  await expect(o1.getByRole('table', { name: '铭牌更正' }).getByRole('row').filter({ hasText: '皮重多写了一个零' })).toContainText('22000');
+  await axe(o1, 'container plate corrections');
   // a conflict: another person's page holds the visit from before the carrier's answer
   const o2 = await as(browser, 'ops-2', 'ops');
   await o2.goto('/container-visits/CV-1');

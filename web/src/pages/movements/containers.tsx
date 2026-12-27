@@ -46,6 +46,8 @@ export interface Visit {
   seals: { seal_no: number; number: string; party: string; applied_at: string; source: string }[];
   vgm_assertions: { version: number; mass_grams: number; method: string; responsible_party_id: string; submitted_at: string; response?: string; responded_at?: string }[];
   events: { event_no: number; kind: string; location: string; happened_at: string; source: string; reference: string }[];
+  /** the corrections of the plate, latest first (V2.198); without a from when no plate was recorded before */
+  plate_corrections: { correction_no: number; from_tare_kg?: number; from_max_gross_kg?: number; from_source?: string; to_tare_kg: number; to_max_gross_kg: number; to_source: string; reason: string; recorded_by: string; recorded_at: string }[];
   difference_reason?: string;
   stuffed_at?: string;
   release_reason?: string;
@@ -144,6 +146,31 @@ export function VisitsTable({ visits }: { visits: Visit[] }) {
   );
 }
 
+const plateSources = [{ value: 'CSC_PLATE', label: k.fields.cscPlate }, { value: 'CARRIER', label: k.fields.carrierPlate }];
+function plateText(tare?: number, maxGross?: number, source?: string): string {
+  return source ? k.plateText(tare ?? 0, maxGross ?? 0, plateSources.find((s) => s.value === source)?.label ?? source) : '';
+}
+/** The plate's three values right: whole kilograms, the maximum gross over the tare. */
+function plateRight(f: { tare: string; maxGross: string }): boolean {
+  return /^\d{1,6}$/.test(f.tare.trim()) && /^\d{1,6}$/.test(f.maxGross.trim()) && Number(f.tare) > 0 && Number(f.maxGross) > Number(f.tare);
+}
+
+/** A container's plate corrected, or recorded when it was not (V2.198): all three values and a reason; not what is recorded already. */
+export function plateBody(f: { tare: string; maxGross: string; plate: string; reason: string }, now: Pick<Visit, 'tare_kg' | 'max_gross_kg' | 'plate_source'>): Record<string, unknown> | string {
+  const m = missing([[k.fields.tare, f.tare], [k.fields.maxGross, f.maxGross], [k.fields.plate, f.plate]]);
+  if (m) return m;
+  if (!plateRight(f)) return k.fields.plateWrong;
+  if (Number(f.tare) === now.tare_kg && Number(f.maxGross) === now.max_gross_kg && f.plate === now.plate_source) return k.fields.plateSame;
+  return reasonProblem(f.reason) ?? { tare_kg: Number(f.tare), max_gross_kg: Number(f.maxGross), plate_source: f.plate, reason: f.reason.trim() };
+}
+
+/** Whether the latest VGM does not fit the plate: below the tare or over the maximum gross, unless the carrier rejected it. */
+export function vgmOutsidePlate(v: Pick<Visit, 'tare_kg' | 'max_gross_kg' | 'vgm_assertions'>): boolean {
+  const last = v.vgm_assertions[0];
+  if (!last || last.response === 'REJECTED') return false;
+  return (!!v.tare_kg && last.mass_grams < v.tare_kg * 1000) || (!!v.max_gross_kg && last.mass_grams > v.max_gross_kg * 1000);
+}
+
 /** A container assigned to a movement: its number (ISO 6346), size type and planned load unit; the plate's tare and
  * maximum gross with their source, all three or none. */
 export function assignBody(f: { visit: string; unit: string; number: string; sizeType: string; tare: string; maxGross: string; plate: string }, movement: string): Record<string, unknown> | string {
@@ -153,7 +180,7 @@ export function assignBody(f: { visit: string; unit: string; number: string; siz
   if (!/^[0-9A-Z]{2}[A-Z][0-9A-Z]$/.test(f.sizeType.trim().toUpperCase())) return k.fields.sizeTypeWrong;
   const plate = [f.tare.trim(), f.maxGross.trim(), f.plate].filter(Boolean).length;
   if (plate !== 0 && plate !== 3) return k.fields.plateAllOrNone;
-  if (plate === 3 && (!/^\d{1,6}$/.test(f.tare.trim()) || !/^\d{1,6}$/.test(f.maxGross.trim()) || Number(f.maxGross) <= Number(f.tare) || Number(f.tare) < 1)) return k.fields.plateWrong;
+  if (plate === 3 && !plateRight(f)) return k.fields.plateWrong;
   return {
     visit_id: f.visit.trim(), movement_id: movement, load_unit_no: Number(f.unit), container_number: f.number.trim().toUpperCase(), size_type: f.sizeType.trim().toUpperCase(),
     ...(plate === 3 ? { tare_kg: Number(f.tare), max_gross_kg: Number(f.maxGross), plate_source: f.plate } : {}),
@@ -176,14 +203,14 @@ export function AssignContainerDialog({ movement, onClose, onDone }: { movement:
       <TextField label={k.fields.tare} value={f.tare} onChange={(v) => setF({ ...f, tare: v })} maxLength={6} />
       <TextField label={k.fields.maxGross} value={f.maxGross} onChange={(v) => setF({ ...f, maxGross: v })} maxLength={6} />
       <SelectField label={k.fields.plate} value={f.plate} onChange={(v) => setF({ ...f, plate: v })} empty={k.fields.noPlate}
-        options={[{ value: 'CSC_PLATE', label: k.fields.cscPlate }, { value: 'CARRIER', label: k.fields.carrierPlate }]} />
+        options={plateSources} />
     </CommandDialog>
   );
 }
 
 // --- one visit ---
 
-type VisitDialog = null | 'release' | 'roll' | 'conflict' | 'seal' | 'stuffed' | 'vgm' | 'vgmResponse' | 'event';
+type VisitDialog = null | 'release' | 'roll' | 'conflict' | 'plate' | 'seal' | 'stuffed' | 'vgm' | 'vgmResponse' | 'event';
 
 export function ContainerVisitPage() {
   const { id = '' } = useParams({ strict: false }) as { id?: string };
@@ -229,9 +256,9 @@ export function ContainerVisitPage() {
             [k.cols.movement, <Link key="m" to="/ocean-movements/$id" params={{ id: v.movement_id }} className="text-idpxyz-accent underline">{v.movement_id}</Link>],
             [k.cols.consolidation, <Link key="c" to="/consolidations/$id" params={{ id: v.consolidation_id }} className="text-idpxyz-accent underline">{v.consolidation_id}</Link>],
             [k.cols.unit, String(v.load_unit_no)],
-            [k.fields.plate, v.plate_source ? `${v.tare_kg} / ${v.max_gross_kg} kg · ${v.plate_source}` : <Unset />],
+            [k.fields.plateNow, plateText(v.tare_kg, v.max_gross_kg, v.plate_source) || <Unset />],
             [k.cols.seal, v.seal_number ? `${v.seal_number} · ${enums.name('sea.seal.kind', v.seal_party)}` : <Unset />],
-            [k.facts.vgm, v.vgm_assertions.length ? (() => { const last = v.vgm_assertions[0]!; /* SEA lists them newest first (V2.183's review, M2) */ return `${last.mass_grams / 1000} kg · ${enums.name('sea.vgm.method', last.method)}${last.response ? ` · ${enums.name('sea.vgm.response', last.response)}` : ''}`; })() : <Unset />],
+            [k.facts.vgm, v.vgm_assertions.length ? (() => { const last = v.vgm_assertions[0]!; /* SEA lists them newest first (V2.183's review, M2) */ return `${last.mass_grams / 1000} kg · ${enums.name('sea.vgm.method', last.method)}${last.response ? ` · ${enums.name('sea.vgm.response', last.response)}` : ''}${vgmOutsidePlate(v) ? ` · ${k.facts.vgmOutside}` : ''}`; })() : <Unset />],
             [k.cols.stuffed, v.stuffed_at ? <DateTime key="st" at={v.stuffed_at} /> : <Unset />],
             [k.facts.difference, v.difference_reason || <Unset />],
             [k.facts.released, v.released_at ? <span key="r"><DateTime at={v.released_at} /> · {v.release_reason}</span> : <Unset />],
@@ -261,6 +288,18 @@ export function ContainerVisitPage() {
                 { id: 'applied', header: k.sealCols.applied, accessorFn: (x) => x.applied_at, cell: (c) => <DateTime at={c.row.original.applied_at} /> },
               ]} />
           </Section>
+          {v.plate_corrections.length > 0 && (
+            <Section title={k.plates}>
+              <DataTable caption={k.plates} rows={v.plate_corrections} rowKey={(x) => String(x.correction_no)}
+                columns={[
+                  { id: 'from', header: k.plateCols.from, accessorFn: (x) => plateText(x.from_tare_kg, x.from_max_gross_kg, x.from_source), cell: (c) => plateText(c.row.original.from_tare_kg, c.row.original.from_max_gross_kg, c.row.original.from_source) || <Unset /> },
+                  { id: 'to', header: k.plateCols.to, accessorFn: (x) => plateText(x.to_tare_kg, x.to_max_gross_kg, x.to_source) },
+                  { id: 'reason', header: k.plateCols.reason, accessorFn: (x) => x.reason },
+                  { id: 'by', header: k.plateCols.by, accessorFn: (x) => x.recorded_by },
+                  { id: 'at', header: k.plateCols.at, accessorFn: (x) => x.recorded_at, cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
+                ]} />
+            </Section>
+          )}
         </>
       ),
     },
@@ -274,6 +313,7 @@ export function ContainerVisitPage() {
           action(k.actions.release, 'sea:ReleaseContainer', 'release', v.status === 'ASSIGNED'),
           action(k.actions.roll, 'sea:RollContainerToMovement', 'roll', ['STUFFED', 'VGM_SUBMITTED', 'GATED_IN'].includes(v.status)),
           action(k.actions.conflict, 'sea:AcceptCarrierLoadingConflict', 'conflict', !released),
+          action(v.plate_source ? k.actions.plate : k.actions.plateAdd, 'sea:CorrectContainerPlate', 'plate', !released), // V2.198
           // V2.185: the container's own steps (十六 8)
           action(k.actions.seal, 'sea:RecordContainerSeal', 'seal', !released), // a customs seal after gate-in too (V2.185's review, L6)
           action(k.actions.stuffed, 'sea:RecordStuffingDone', 'stuffed', v.status === 'ASSIGNED'),
@@ -295,6 +335,7 @@ export function ContainerVisitPage() {
           <ReasonField value={reason} onChange={setReason} />
         </CommandDialog>
       )}
+      {dialog === 'plate' && <PlateDialog visit={v} {...common} />}
       {(dialog === 'seal' || dialog === 'stuffed' || dialog === 'vgm' || dialog === 'vgmResponse' || dialog === 'event') && (
         <VisitSteps key={dialog} visit={v} revision={visit.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
       )}
@@ -305,6 +346,26 @@ export function ContainerVisitPage() {
         </CommandDialog>
       )}
     </>
+  );
+}
+
+/** The plate corrected, or recorded (V2.198). */
+export function PlateDialog({ visit, ...common }: { visit: Visit; open: boolean; onOpenChange: (o: boolean) => void; revision: string | null; onDone: () => void; onReload: () => void }) {
+  // only what the person changed is kept: after "重新读取" the other fields follow the plate now recorded, which somebody
+  // else may have corrected meanwhile
+  const [edits, setEdits] = useState<{ tare?: string; maxGross?: string; plate?: string }>({});
+  const [reason, setReason] = useState('');
+  const recorded = { tare: visit.tare_kg ? String(visit.tare_kg) : '', maxGross: visit.max_gross_kg ? String(visit.max_gross_kg) : '', plate: visit.plate_source ?? '' };
+  const f = { ...recorded, ...edits, reason };
+  const now = plateText(visit.tare_kg, visit.max_gross_kg, visit.plate_source);
+  return (
+    <CommandDialog {...common} title={now ? k.actions.plate : k.actions.plateAdd} description={now ? `${k.notes.plateNow(now)}${k.notes.plate}` : k.notes.plate}
+      path={`/v1/container-visits/${enc(visit.visit_id)}/correct-plate`} body={() => plateBody(f, visit)}>
+      <TextField label={k.fields.tare} value={f.tare} onChange={(v) => setEdits({ ...edits, tare: v })} required maxLength={6} />
+      <TextField label={k.fields.maxGross} value={f.maxGross} onChange={(v) => setEdits({ ...edits, maxGross: v })} required maxLength={6} />
+      <SelectField label={k.fields.plate} value={f.plate} onChange={(v) => setEdits({ ...edits, plate: v })} empty={now ? undefined : k.fields.choosePlate} options={plateSources} />
+      <ReasonField value={reason} onChange={setReason} />
+    </CommandDialog>
   );
 }
 
