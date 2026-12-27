@@ -35,20 +35,25 @@ export function forgetPerson(): void {
 
 onPersonChange(forgetPerson);
 
-function toLogin(expired: boolean) {
+/** Why the login page comes: the session came to its end, or the server refused a token that had not (V2.197). */
+type Ended = 'expired' | 'refused';
+
+function toLogin(why: Ended) {
   const here = router.state.location;
   if (here.pathname === '/login' || here.pathname.startsWith('/auth/')) return;
-  void router.navigate({ to: '/login', search: { return: here.href, ...(expired ? { expired: '1' } : {}) }, replace: true });
+  void router.navigate({ to: '/login', search: { return: here.href, [why]: '1' }, replace: true });
 }
 
-/** The session ended without signing out (a 401, its end): the local records go, the login page comes. */
-function sessionEnded() {
+/** The session ended without signing out: the local records go, the login page comes and says why. */
+function sessionEnded(why: Ended) {
   clearSession();
   forgetOidcUser();
-  toLogin(true);
+  toLogin(why);
 }
 
-configureApi({ session: () => getSession(), onUnauthorized: sessionEnded });
+// a 401 on the session's own token, which has not come to its end (the timer below says that), is a token the server does
+// not take, such as an account's without its company: "expired" would send the person round and round (V2.197)
+configureApi({ session: () => getSession(), onUnauthorized: () => sessionEnded('refused') });
 
 // idp-ui's ThemeProvider keeps the theme in localStorage and starts dark; CargoPai starts light.
 if (typeof localStorage !== 'undefined' && !localStorage.getItem('idpxyz-theme')) localStorage.setItem('idpxyz-theme', 'light');
@@ -58,7 +63,7 @@ function SessionTimer() {
   useEffect(() => {
     if (!session) return;
     const left = session.expiresAt - nowFor(session);
-    const t = setTimeout(sessionEnded, Math.max(0, Math.min(left, 2 ** 31 - 1)));
+    const t = setTimeout(() => sessionEnded('expired'), Math.max(0, Math.min(left, 2 ** 31 - 1)));
     return () => clearTimeout(t);
   }, [session]);
   return null;

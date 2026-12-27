@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,14 @@ func TestTheRolePolicy(t *testing.T) {
 	}
 	if perms, unknown = policy.Permissions([]string{"cargo-clerk", "ops"}); !slices.Equal(perms, []string{"com:Read", "ful:*"}) || !slices.Equal(unknown, []string{"ops"}) {
 		t.Fatalf("a policy file's roles: %v %v", perms, unknown)
+	}
+	// the default roles printed as a policy file (V2.197, cargo-api -print-policy) are read back as they are
+	var printed strings.Builder
+	if err = WriteDefaultRolePolicy(&printed); err != nil {
+		t.Fatal(err)
+	}
+	if policy, err = LoadRolePolicy(write("printed.json", printed.String())); err != nil || !reflect.DeepEqual(policy, DefaultRolePolicy()) {
+		t.Fatalf("the default roles printed and read back: %v %v", policy, err)
 	}
 	for name, body := range map[string]string{
 		"a malformed permission": `{"roles":{"clerk":["com:read"]}}`,

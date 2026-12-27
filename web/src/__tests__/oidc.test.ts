@@ -66,6 +66,37 @@ describe('the identity platform', () => {
     expect(session.getSession()?.login).toBe('L1'); // a renewal keeps the sign-in
   });
 
+  it('drops a renewal that comes back after the person has signed out: nobody is signed in by it', async () => {
+    const session = await import('../auth/session');
+    session.setSession({ token: 'at', expiresAt: user.expires_at * 1000, kind: 'oidc', principal: 'oidc:https://id.example#u1', login: 'L1' });
+    const oidc = await import('../auth/oidc');
+    let answer = () => {};
+    const um = oidc.oidcManager(cfg);
+    um.signinSilent = () => new Promise((done) => { answer = () => {
+      sessionStorage.setItem('oidc.user:https://id.example:cargo-ui', '{"refresh_token":"rt2"}'); // as the library stores it
+      done({ ...user, access_token: 'renewed' } as never);
+    }; });
+    const renewal = oidc.renew(um);
+    await vi.waitFor(() => expect(fake.calls).toContain('getUser'));
+    await Promise.resolve();
+    session.clearSession();
+    sessionStorage.setItem('oidc.s1', '{"code_verifier":"v"}'); // the next login, begun before the renewal answers
+    answer();
+    await renewal;
+    expect(session.getSession()).toBeNull();
+    expect(fake.calls).toContain('revoke');
+    expect(Object.keys(sessionStorage)).toEqual(['oidc.s1']);
+  });
+
+  it('drops tokens a sign-out left behind once the app starts without a session, and nothing of a login under way', async () => {
+    const oidc = await import('../auth/oidc');
+    sessionStorage.setItem('oidc.user:https://id.example:cargo-ui', '{"refresh_token":"rt2"}');
+    sessionStorage.setItem('oidc.s1', '{}');
+    await oidc.resumeOidc(cfg);
+    expect(Object.keys(sessionStorage)).toEqual(['oidc.s1']);
+    expect(fake.calls).toEqual([]);
+  });
+
   it('redeems the callback once, however often it is asked', async () => {
     const oidc = await import('../auth/oidc');
     const url = 'http://localhost/auth/callback?code=c&state=s';

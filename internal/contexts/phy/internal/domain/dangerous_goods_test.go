@@ -19,6 +19,8 @@ func TestDangerousGoodsOnAULD(t *testing.T) {
 		{{UNNumber: "UN1203", Class: "3", Subsidiary: []string{"3"}}},
 		{{UNNumber: "UN1203", Class: "3", Subsidiary: []string{"8", "8"}}},
 		{{UNNumber: "UN1203", Class: "3", Subsidiary: []string{"8", "6.1", "5.1", "9"}}},
+		{{UNNumber: "UN3480", Class: "3"}}, // batteries shipped alone are class 9 without a subsidiary hazard (V2.197)
+		{{UNNumber: "UN3090", Class: "9", Subsidiary: []string{"3"}}},
 	} {
 		if err := l.RecordDangerousGoods(bad, ev("DGD-1", at4), "wh", at4); !errors.Is(err, ErrInvalidDangerousGoods) {
 			t.Errorf("%+v: %v", bad, err)
@@ -58,6 +60,27 @@ func TestDangerousGoodsOnAULD(t *testing.T) {
 		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN2915", Class: "7"}}}}, false, []string{"does not build up"}},
 		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{lithium}}}, false, []string{"for cargo aircraft only"}},
 		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true, nil},
+		// V2.197 (ICAO TI 7;2.2.1.2, Table 7-1): batteries shipped alone keep away from 2.1, 3, 4.1 and 5.1, whichever lot
+		// comes first, on one lot too, by a subsidiary hazard too; batteries in equipment, and the other classes, do not
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{petrol}}, "L-2": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true,
+			[]string{"UN3480 (batteries shipped alone, lot L-2) and UN1203 (class 3, lot L-1) may not share a ULD"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3090", Class: "9"}, oxidizer}}}, true,
+			[]string{"UN3090 (batteries shipped alone, lot L-1) and UN1479 (class 5.1, lot L-1) may not share a ULD"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3551", Class: "9"}}},
+			"L-2": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN1950", Class: "2.1"}}}}, true, []string{"UN3551 (batteries shipped alone, lot L-1) and UN1950 (class 2.1"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN2734", Class: "8", Subsidiary: []string{"3"}}}},
+			"L-2": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true, []string{"UN2734 (class 3, lot L-1) may not share a ULD"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3221", Class: "4.1"}}},
+			"L-2": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true, []string{"UN3221 (class 4.1, lot L-1)"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{petrol}}, "L-2": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3481", Class: "9"}}}}, false, nil},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{corrosive, lithium}}, "L-2": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true, nil},
+		// two batteries, the second written down with a hazard it does not have (a record from before V2.197): said in either order
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{lithium}},
+			"L-2": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3090", Class: "9", Subsidiary: []string{"3"}}}}}, true, []string{"UN3090 (class 3, lot L-2) may not share a ULD"}},
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3090", Class: "9", Subsidiary: []string{"3"}}}},
+			"L-2": {DangerousGoods: []DangerousGoodsItem{lithium}}}, true, []string{"UN3090 (class 3, lot L-1) may not share a ULD"}},
+		// batteries shipped alone fly on cargo aircraft only, though the record does not say so
+		{map[CargoLotID]BuildUpLot{"L-1": {DangerousGoods: []DangerousGoodsItem{{UNNumber: "UN3480", Class: "9"}}}}, false, []string{"holds UN3480 for cargo aircraft only"}},
 	}
 	for n, c := range cases {
 		lots := []CargoLotID{"L-1", "L-2"}
@@ -93,8 +116,13 @@ func TestDangerousGoodsOnAULD(t *testing.T) {
 	if err := x.CompleteBuildUp(mustConsol(t, x, pmcRated()), cao, dg, "ops", at4); err != nil || !completedOf(x).CargoAircraftOnly {
 		t.Fatalf("stated for a cargo aircraft: %v %+v", err, completedOf(x))
 	}
+	// batteries shipped alone are recorded for cargo aircraft only, whatever the caller says (V2.197)
+	if err := l.RecordDangerousGoods([]DangerousGoodsItem{{UNNumber: "UN3551", Class: "9"}, {UNNumber: "UN3481", Class: "9"}}, ev("DGD-3", at4), "wh", at4); err != nil ||
+		!l.DangerousGoods()[0].CargoAircraftOnly || l.DangerousGoods()[1].CargoAircraftOnly {
+		t.Fatalf("sodium ion batteries: %v %+v", err, l.DangerousGoods())
+	}
 	// a record without items clears the lot
-	if err := l.RecordDangerousGoods(nil, ev("DGD-2", at4), "wh", at4); err != nil || len(l.DangerousGoods()) != 0 || len(l.State().DangerousGoods) != 2 {
+	if err := l.RecordDangerousGoods(nil, ev("DGD-2", at4), "wh", at4); err != nil || len(l.DangerousGoods()) != 0 || len(l.State().DangerousGoods) != 3 {
 		t.Fatalf("cleared: %v %+v", err, l.State().DangerousGoods)
 	}
 }

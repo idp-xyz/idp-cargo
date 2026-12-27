@@ -43,6 +43,7 @@ async function call(path: string, init: RequestInit): Promise<Response> {
   const method = init.method ?? 'GET';
   const bare = path.split('?')[0] ?? path;
   const login = sessionOf()?.login;
+  const token = tokenOf();
   let res: Response;
   try {
     res = await fetch(path, init);
@@ -53,11 +54,21 @@ async function call(path: string, init: RequestInit): Promise<Response> {
   }
   if (sessionOf()?.login !== login) throw sessionChanged();
   recordCall({ at, method, path: bare, status: res.status, correlationId: res.headers.get('X-Correlation-ID'), ms: Math.round(performance.now() - started) });
+  // not of a token renewed since: the new one may well be good; nor of a call without one (V2.197)
+  if (res.status === 401 && token !== null && tokenOf() === token) unauthorized();
   return res;
 }
 
 function sessionChanged(): ApiError {
   return new ApiError({ status: 0, code: 'SESSION_CHANGED', detail: 'the session changed while the call was on its way' });
+}
+
+/** The sign-in a request is made in, checked before each resend: a resend goes out in no one else's, nor in none (V2.197). */
+function sameLogin(): () => void {
+  const login = sessionOf()?.login;
+  return () => {
+    if (!tokenOf() || sessionOf()?.login !== login) throw sessionChanged();
+  };
 }
 
 function headers(extra: Record<string, string> = {}): Headers {
@@ -68,7 +79,6 @@ function headers(extra: Record<string, string> = {}): Headers {
 }
 
 async function settle<T>(res: Response): Promise<Answer<T>> {
-  if (res.status === 401) unauthorized();
   if (!res.ok) throw new ApiError(await problemOf(res));
   const data = res.status === 204 ? (undefined as T) : ((await res.json()) as T);
   return { data, etag: res.headers.get('ETag') };
@@ -77,9 +87,11 @@ async function settle<T>(res: Response): Promise<Answer<T>> {
 /** GETs a path under the API; a 429 is waited out once by its Retry-After. */
 export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<Answer<T>> {
   if (!tokenOf()) throw signedOut();
+  const still = sameLogin();
   let res = await call(path, { headers: headers({ Accept: 'application/json' }), signal });
   if (res.status === 429) {
     await sleep(retryAfterMs(res));
+    still();
     res = await call(path, { headers: headers({ Accept: 'application/json' }), signal });
   }
   return settle<T>(res);
@@ -115,7 +127,6 @@ export async function uploadEvidence(module: string, file: Blob, mediaType: stri
 export async function fetchEvidence(storageId: string): Promise<{ blob: Blob; name: string }> {
   if (!tokenOf()) throw signedOut();
   const res = await call(`/v1/evidence-files/${encodeURIComponent(storageId)}`, { headers: headers({}) });
-  if (res.status === 401) unauthorized();
   if (!res.ok) throw new ApiError(await problemOf(res));
   const named = /filename="?([^";]+)"?/.exec(res.headers.get('Content-Disposition') ?? '')?.[1];
   return { blob: await res.blob(), name: named ?? storageId };
@@ -180,6 +191,7 @@ const uncertain = (status: number) => status === 502 || status === 503 || status
  * answered: ApiError RESULT_UNKNOWN (resend the same PreparedCommand after looking); a 409 is the caller's to show. */
 export async function sendCommand<T>(cmd: PreparedCommand): Promise<Answer<T>> {
   if (!tokenOf()) throw signedOut();
+  const still = sameLogin();
   const init = (): RequestInit => ({
     method: cmd.method,
     headers: headers({
@@ -198,10 +210,12 @@ export async function sendCommand<T>(cmd: PreparedCommand): Promise<Answer<T>> {
       if (err instanceof ApiError) throw err; // the session changed
       if (attempt >= 3) throw unknownResult(0);
       await sleep(500 * (attempt + 1));
+      still();
       continue;
     }
     if ((uncertain(res.status) || res.status === 429) && attempt < 3) {
       await sleep(retryAfterMs(res));
+      still();
       continue;
     }
     if (uncertain(res.status)) throw unknownResult(res.status, (await problemOf(res)).correlationId);

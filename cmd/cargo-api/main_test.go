@@ -10,6 +10,19 @@ import (
 
 func env(vars map[string]string) func(string) string { return func(k string) string { return vars[k] } }
 
+// -print-policy needs neither a key nor a database, and prints the by-name grants a policy file must not lose (V2.197).
+func TestPrintPolicy(t *testing.T) {
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"-print-policy"}, env(nil), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"roles"`, `"ops-supervisor"`, `"sea:SuperviseCarrierConflicts"`, `"org:ConfirmOnboarding"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the policy printed lacks %s", want)
+		}
+	}
+}
+
 // cargo-api refuses to start without a token key of 32 bytes or more or a database, and mints development tokens
 // only for what its verifier accepts.
 func TestRun(t *testing.T) {

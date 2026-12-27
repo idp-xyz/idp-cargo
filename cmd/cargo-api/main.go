@@ -5,7 +5,8 @@
 // (IDP_CARGO_POLICY_FILE, else the platform's roles). Development tokens, HS256-signed with the key in
 // IDP_CARGO_API_TOKEN_KEY (base64, 32 bytes or more), are taken only with -dev-tokens, for development, the trial and
 // tests: whoever holds the key can sign any tenant, actor and permission. Without either the server does not start.
-// -mint-token prints a development token and exits. -walk-stage4 walks
+// -mint-token prints a development token and exits; -print-policy prints the default roles as a policy file (V2.197).
+// -walk-stage4 walks
 // the owner's scenarios of stage 4 through a running cargo-api (V2.117), each in a tenant named after -tenant, and exits;
 // -walk-stage5 those of stage 5 (V2.132); -walk-stage6 the walks of stage 6 (V2.143); -walk-stage7 those of stage 7 (V2.148);
 // -walk-stage8 those of stage 8 (V2.166), whose steps wait for the worker serving their tenants.
@@ -43,6 +44,7 @@ type options struct {
 	marginFloorBP, discountBP      int
 	shutdown                       time.Duration
 	mint, devTokens, docs          bool
+	printPolicy                    bool
 	uiDir                          string
 	mintTenant, mintActor          string
 	mintPermissions, mintRoles     string
@@ -70,6 +72,7 @@ func parse(args []string) (options, error) {
 	fs.BoolVar(&o.devTokens, "dev-tokens", false, "accept development tokens (HS256, shared key) and open POST /dev/sessions and the /docs page: never in production, never behind a proxy")
 	fs.StringVar(&o.uiDir, "ui-dir", "", "serve the built web UI from this directory on the API's origin (V2.178)")
 	fs.BoolVar(&o.docs, "docs", false, "serve the Swagger page at /docs (its assets come from unpkg): for development")
+	fs.BoolVar(&o.printPolicy, "print-policy", false, "print the default roles as a role policy file (IDP_CARGO_POLICY_FILE), to start a deployment's own from, and exit")
 	fs.BoolVar(&o.mint, "mint-token", false, "print a development token for -tenant, -actor and -permissions and exit")
 	fs.StringVar(&o.mintTenant, "tenant", "", "-mint-token: the tenant")
 	fs.StringVar(&o.mintActor, "actor", "", "-mint-token: the actor (subject)")
@@ -104,6 +107,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	o, err := parse(args)
 	if err != nil {
 		return err
+	}
+	if o.printPolicy { // V2.197
+		return bootstrap.WriteDefaultRolePolicy(stdout)
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	idp, readKeys, err := bootstrap.IdentityPlatformFromEnv(getenv, logger)

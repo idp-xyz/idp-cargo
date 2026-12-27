@@ -1,0 +1,60 @@
+# An example of the gateway before cargo-api for the pilot (docs/ops/pilot-runbook.md 12), tried in the pilot rehearsal of
+# 2026-12-27 with nginx 1.27. Replace the names, addresses and certificates in <...>; another gateway needs the same rules:
+#   - TLS here; cargo-api listens on an internal address only;
+#   - a limit by client address (an office behind one address shares it: raise it with the number of people);
+#   - bodies of at most 2 MiB, but for the two that are larger: evidence files (20 MiB), a screening list (16 MiB);
+#   - the carriers' messages only from the addresses agreed with them;
+#   - its log keeps the client's address with the answer's correlation id: cargo-api sees the gateway's address only;
+#     a correlation id a client sends is not passed on, or one id could stand for many clients.
+# Keep the logs 200 days (runbook 8): docs/ops/gateway.logrotate.example. They have a directory of their own, made before
+# nginx starts, because a distribution's own logrotate rule deletes what is in /var/log/nginx sooner. The way to cargo-api
+# is plain http, which is all cargo-api serves: for a gateway on the same machine or a closed network. Over anything else
+# put something before cargo-api that ends TLS there, and here proxy_pass https:// with proxy_ssl_verify on and
+# proxy_ssl_trusted_certificate.
+worker_processes auto;
+events { worker_connections 1024; }
+http {
+  log_format gateway '$time_iso8601 $remote_addr $status $request_length "$request_method $uri" cid=$upstream_http_x_correlation_id rt=$request_time';
+  access_log /var/log/cargo-gateway/cargo.log gateway; # $uri, not $request_uri: no query string in the log
+  # An error line holds the whole request, its query string too (a search word, a login's code), and one is written for
+  # every request limited: only what stops the gateway is logged there; the statuses are in the log above.
+  error_log /var/log/cargo-gateway/cargo-error.log crit;
+  server_tokens off;
+  limit_req_zone $binary_remote_addr zone=perip:10m rate=50r/s;
+  limit_req_zone $binary_remote_addr zone=inbound:10m rate=5r/s;
+  limit_req_status 429;
+  server {
+    listen 443 ssl;
+    server_name <cargo.example.com>;
+    ssl_certificate <server.crt>;
+    ssl_certificate_key <server.key>;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    client_max_body_size 2m;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Correlation-ID "";
+    location /v1/inbound/ {
+      limit_req zone=inbound burst=10 nodelay;
+      allow <the carrier's address>;
+      deny all;
+      proxy_pass http://<cargo-api>:8080;
+    }
+    location = /v1/evidence-files {
+      limit_req zone=perip burst=100 nodelay;
+      client_max_body_size 21m;
+      proxy_pass http://<cargo-api>:8080;
+    }
+    location ~ ^/v1/screening-lists/[^/]+/versions$ {
+      limit_req zone=perip burst=100 nodelay;
+      client_max_body_size 17m;
+      proxy_pass http://<cargo-api>:8080;
+    }
+    location / {
+      limit_req zone=perip burst=100 nodelay;
+      proxy_pass http://<cargo-api>:8080;
+    }
+  }
+}

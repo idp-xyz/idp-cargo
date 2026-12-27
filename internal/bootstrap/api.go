@@ -81,6 +81,19 @@ func (c APIConfig) verifier() identity.Verifier {
 	return v
 }
 
+// ready is /readyz: the database answering and, with an identity platform, its keys read once (V2.197).
+func (c APIConfig) ready(ping func(context.Context) error) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if err := ping(ctx); err != nil {
+			return err
+		}
+		if v, ok := c.Platform.(interface{ Ready() error }); ok {
+			return v.Ready()
+		}
+		return nil
+	}
+}
+
 // API assembles the contexts the HTTP API serves, each authorized by the permissions of the request's verified
 // principal (identity.Authorize), and answers the handler: RATE's catalogue, with ORG for RATE's party checks,
 // SEA's ocean movements and container visits, with BOOK's bookings and FUL's plans, which SEA reads, and FIN's profit
@@ -163,7 +176,7 @@ func (p *Platform) API(cfg APIConfig) (http.Handler, error) {
 	if len(cfg.TokenKey) > 0 { // development sessions only where development tokens are taken
 		open["POST /dev/sessions"] = devSessionsHandler(cfg)
 	}
-	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: p.pool.Ping, OpenAPI: openapi,
+	return transport.NewHandler(transport.Config{Verifier: cfg.verifier(), Logger: cfg.Logger, Ready: cfg.ready(p.pool.Ping), OpenAPI: openapi,
 		RateLimit: cfg.RateLimit, ReadLog: readLog, ReadsFrom: largeRead, ReadLogExempt: uiReadsExempt, Inbound: inbound, UIDir: cfg.UIDir,
 		UIConnect: uiOrigin(cfg.UI), Docs: cfg.Docs,
 		Open: open}, apiRegistrars(rate, sea, fin, org, com, ful, phy, book, air, doc, evt, cus, cases, onboarding, oneStep, workbench,

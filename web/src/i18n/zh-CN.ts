@@ -197,6 +197,14 @@ export const zhCN = {
     noLogin: '服务器没有配置登录方式：请设置统一身份平台的界面客户端，或在本机开发时用 -dev-tokens 启动。',
     failed: '登录失败',
     expired: '登录已过期，请重新登录',
+    refused: '系统没有接受这次登录：账号可能还没有配好所属公司，也可能登录被撤销了，或者这台电脑的时间不准。请再登录一次；还是这样，请找管理员。',
+    toOidc: '正在转到统一身份平台…',
+    oidcFailed: {
+      unreachable: '连不上统一身份平台，还没有登录。请稍后再试；一直连不上，请告诉管理员。',
+      refused: (code: string) => `统一身份平台没有通过这次登录（${code}）。请再试一次；还是这样，请把括号里的代码告诉管理员。`,
+      stale: '这次登录已经失效：隔得太久，或者换了标签页。请重新登录。',
+      other: '登录没有完成。请再试一次；还是这样，请告诉管理员。',
+    },
     devPreset: { ops: '操作 一号', docs: '单证 一号', warehouse: '仓库 一号', finance: '财务 一号', admin: '管理员 一号' },
   },
   todos: {
@@ -819,7 +827,7 @@ export const zhCN = {
     dCols: { kind: '差异', figures: '应收 → 实收', resolution: '处理', raised: '发现时间' },
     tCols: { to: '转到的批次 · 货票' },
     dg: {
-      record: '记录', items: '危险品', none: '这批没有危险品', cao: '仅限货机', itemN: (n: number) => `第 ${n} 项`,
+      record: '记录', items: '危险品', none: '这批没有危险品', cao: '仅限货机', caoBattery: '仅限货机（单独运输的锂电池、钠离子电池只能上货机）', itemN: (n: number) => `第 ${n} 项`,
       un: '联合国编号', unHint: 'UN 加四位数字，如 UN3481；消费品可写 ID8000', cls: '类别或项别', subsidiary: '次要危险性', subsidiaryHint: '最多三个，用逗号隔开，如 5.1, 8；不写表示没有',
       group: '包装等级', noGroup: '不适用', addItem: '加一项', removeItem: '去掉这一项',
       unWrong: '联合国编号是 UN 加四位数字（不是 UN0000），或 ID8000', classWrong: '选危险品的类别或项别', subsidiaryWrong: '次要危险性最多三个，是类别或项别（或 1），不重复、不和主类别相同',
@@ -1721,7 +1729,7 @@ export const zhCN = {
     PHY_CONDITION_PACKS: '这个批次没有这么多这种货况的件',
     PHY_CONDITION_REVIEWER: '记录消除异常的货况更正的人不能自己复核，要另一个人',
     PHY_CONDITION_UNSTATED: '这个批次有两种以上货况，装载时要写明是哪种',
-    PHY_DANGEROUS_GOODS_INVALID: '危险品要写 UN 编号（UN 加四位数字）、类别或包装类别',
+    PHY_DANGEROUS_GOODS_INVALID: '危险品的 UN 编号（UN 加四位数字）、类别或包装类别不对。单独运输的电池（UN3090、UN3480、UN3551）是第 9 类，没有次要危险',
     PHY_DANGEROUS_GOODS_ON_COMPLETED_ULD: '这个批次已在打完的板上',
     PHY_ENVELOPE_EXCEEDED: '分单计划的合计超过了计划板箱的容量',
     PHY_EQUIPMENT_UNKNOWN: '设备资料里没有这种箱型或板型',

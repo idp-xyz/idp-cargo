@@ -19,7 +19,7 @@
 #   up      start the container (postgres:16.15) unless it runs already, and wait until it accepts connections;
 #           a stopped one (the machine restarted) is started again with its data: for an empty database run down first
 #   env     print export lines for IDP_CARGO_MIGRATOR_DSN and IDP_CARGO_POSTGRES_DSN, as CI sets them
-#   grants  create the application role and apply the grants of the CI workflow (run after the migrations)
+#   grants  create the application role and apply its grants, migrations/grants/cargo_app.sql (run after the migrations)
 #   down    remove the container and its data
 set -euo pipefail
 
@@ -86,14 +86,9 @@ case "$action" in
     echo "export IDP_CARGO_POSTGRES_DSN='postgres://cargo_app:ci-app-only@127.0.0.1:$port/cargo_contract?sslmode=disable'" ;;
   grants)
     guard
-    # The SQL of the workflow step that isolates the application role is the one source of the grants.
-    sql=$(awk '/Isolate application from migrator/{f=1} f&&/<<.SQL.$/{s=1;next} s&&/^ *SQL$/{exit} s{sub(/^          /,"");print}' \
-      "$root/.github/workflows/org-pg16-contract.yml")
-    [ -n "$sql" ] || { echo "localpg: no grants found in the workflow" >&2; exit 1; }
-    if docker exec "$name" psql -U postgres -d cargo_contract -tAc "SELECT 1 FROM pg_roles WHERE rolname='cargo_app'" | grep -q 1; then
-      sql=$(printf '%s\n' "$sql" | grep -v '^CREATE ROLE cargo_app ')
-    fi
-    printf '%s\n' "$sql" | docker exec -i "$name" psql -U postgres -d cargo_contract -v ON_ERROR_STOP=1 -q
+    # migrations/grants/cargo_app.sql is the one source of the grants; the password is the local databases' own.
+    docker exec -i "$name" psql -U postgres -d cargo_contract -v ON_ERROR_STOP=1 -q < "$root/migrations/grants/cargo_app.sql"
+    docker exec "$name" psql -U postgres -d cargo_contract -v ON_ERROR_STOP=1 -q -c "ALTER ROLE cargo_app PASSWORD 'ci-app-only'" </dev/null
     echo "localpg: grants applied to $name" ;;
   down)
     if ! docker inspect "$name" >/dev/null 2>&1; then echo "localpg: no $name"; exit 0; fi

@@ -54,8 +54,13 @@ X,DE,OLD,Gone,Gone,,AI,1-------,0701,,,
 		t.Fatal(err)
 	}
 	defer func() { _ = outer.Rollback(ctx) }() // the shared test database keeps its current edition
+	// V2.197: a list that lacks countries the current edition has may be cut short, and is taken only when asked
+	if _, err = Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: edition, Source: "a test release", Published: time.Now()}); err == nil ||
+		!strings.Contains(err.Error(), "US") || !strings.Contains(err.Error(), "is it whole?") {
+		t.Fatalf("a release without the United States: %v", err)
+	}
 	r, err := Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: edition, Source: "a test release", Published: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
-		Current: true, IATA: strings.NewReader("iata,unlocode\nHAM,DEHAM\nNBG,CNNBG\nPVG,CNPVG\n"), IATASource: "a test file"})
+		Current: true, FewerCountries: true, Airports: []string{"PVG", "HAM"}, IATA: strings.NewReader("iata,unlocode\nHAM,DEHAM\nNBG,CNNBG\nPVG,CNPVG\n"), IATASource: "a test file"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,15 +87,54 @@ X,DE,OLD,Gone,Gone,,AI,1-------,0701,,,
 		alias != "SEA:CNSHA>CNSHG" {
 		t.Fatalf("the aliases: %q %v", alias, err)
 	}
+	if len(r.AirportsLacked) != 0 {
+		t.Fatalf("the airports asked for: lacked %v", r.AirportsLacked)
+	}
+	// V2.197: an edition is imported, checked, and made current after; not while it lacks an airport asked for; and back
+	next := edition + "-NEXT"
+	if r, err = Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: next, Source: "a test release", Published: time.Now(), Airports: []string{"PVG", "BKK"}}); err != nil ||
+		!slices.Equal(r.AirportsLacked, []string{"BKK"}) {
+		t.Fatalf("imported to be checked: %+v %v", r, err)
+	}
+	if _, err = Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: next + "2", Source: "a test release", Published: time.Now(), Current: true, Airports: []string{"BKK"}}); err == nil ||
+		!strings.Contains(err.Error(), "no airport BKK") || !strings.Contains(err.Error(), "nothing is written") {
+		t.Fatalf("made current without BKK: %v", err)
+	}
+	if _, err = MakeCurrent(ctx, outer, next, []string{"PVG", "BKK"}); err == nil || !strings.Contains(err.Error(), "no airport BKK") {
+		t.Fatalf("made current without BKK: %v", err)
+	}
+	if _, err = MakeCurrent(ctx, outer, "NO-SUCH", nil); err == nil || !strings.Contains(err.Error(), "no edition NO-SUCH") {
+		t.Fatalf("an edition never imported: %v", err)
+	}
+	if err = outer.QueryRow(ctx, `SELECT edition FROM cargo_ref.location_edition WHERE is_current`).Scan(&current); err != nil || current != edition {
+		t.Fatalf("the current edition after the refusals: %q %v", current, err)
+	}
+	for _, step := range [][2]string{{next, edition}, {edition, next}} {
+		if before, err := MakeCurrent(ctx, outer, step[0], []string{"PVG"}); err != nil || before != step[1] {
+			t.Fatalf("made current: %s, before it %q: %v", step[0], before, err)
+		}
+	}
+	// V2.197's recheck, R4: the IATA file settles what the other sources contradict: ZZZ is Beta Field's, and Pudong, PVG
+	// in the edition before, is PDG now; the pairs that gave way are named. The file against itself is left out as before.
+	settled := edition + "-SETTLED"
+	if r, err = Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: settled, Source: "a test release", Published: time.Now(), FewerCountries: true,
+		Airports: []string{"ZZZ", "PDG"}, IATA: strings.NewReader("\ufeffZZZ,DEZZB\nPDG,CNPVG\nHAM,DEHAM\nHAX,DEHAM\n"), IATASource: "a test file"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = outer.QueryRow(ctx, `SELECT string_agg(iata||'='||unlocode, ' ' ORDER BY iata) FROM cargo_ref.airport_code WHERE edition=$1`, settled).Scan(&iata); err != nil ||
+		iata != "FRA=DEFRA PDG=CNPVG SHA=CNSHA XYA=DEXYZ ZZZ=DEZZB" || !slices.Equal(r.Overruled, []string{"PVG=CNPVG", "ZZZ=DEZZA"}) ||
+		!slices.Equal(r.AmbiguousIATA, []string{"HAM", "HAX"}) || len(r.AirportsLacked) != 0 {
+		t.Fatalf("settled by the file: %q %+v %v", iata, r, err)
+	}
 	// a second import of the same edition is refused whole
-	if _, err = Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: edition, Source: "again", Published: time.Now()}); err == nil {
+	if _, err = Import(ctx, outer, strings.NewReader(release), ImportSpec{Edition: edition, Source: "again", Published: time.Now(), FewerCountries: true}); err == nil {
 		t.Fatal("an edition imported twice")
 	}
 	for name, body := range map[string]string{
 		"no IATA column": "Change,Country,Location,Name,Status,Function\n,DE,HAM,Hamburg,AI,1-------\n",
 		"no location":    "Change,Country,Location,Name,Status,Function,IATA\nX,DE,HAM,Hamburg,AI,1-------,\n",
 	} {
-		if _, err = Import(ctx, outer, strings.NewReader(body), ImportSpec{Edition: edition + "B", Source: "x", Published: time.Now()}); err == nil {
+		if _, err = Import(ctx, outer, strings.NewReader(body), ImportSpec{Edition: edition + "B", Source: "x", Published: time.Now(), FewerCountries: true}); err == nil {
 			t.Errorf("%s: imported", name)
 		}
 	}

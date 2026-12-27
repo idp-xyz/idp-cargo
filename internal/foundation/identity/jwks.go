@@ -90,6 +90,9 @@ func (v JWKSVerifier) Verify(ctx context.Context, token string) (Principal, erro
 		return fail("signature encoding")
 	}
 	key, err := v.key(ctx, header.Kid)
+	if errors.Is(err, ErrNotReady) {
+		return Principal{}, err
+	}
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -196,6 +199,14 @@ func (v JWKSVerifier) Verify(ctx context.Context, token string) (Principal, erro
 		Name: displayName(str("name"))}, nil
 }
 
+// Ready answers ErrNotReady until the platform's keys were read once: before that no one can be let in (V2.197).
+func (v JWKSVerifier) Ready() error {
+	if v.Keys == nil || v.Keys.Current() == nil {
+		return ErrNotReady
+	}
+	return nil
+}
+
 func (v JWKSVerifier) key(ctx context.Context, kid string) (crypto.PublicKey, error) {
 	keys := v.Keys.Current()
 	if k, ok := keys[kid]; ok {
@@ -206,7 +217,7 @@ func (v JWKSVerifier) key(ctx context.Context, kid string) (crypto.PublicKey, er
 		return k, nil
 	}
 	if keys == nil {
-		return nil, errors.New("the identity platform's keys are not read yet")
+		return nil, ErrNotReady
 	}
 	return nil, errors.New("a key id the identity platform does not publish")
 }

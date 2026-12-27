@@ -58,6 +58,8 @@ describe('what the forms send (十五 5, 6)', () => {
     expect(typeof dangerousBody([{ ...items[3]!, subsidiary: '5.1' }], false, false, [], ev)).toBe('string'); // its own class again
     expect(dangerousBody([], false, false, [], ev)).toBe('一项都没有时，要勾“这批没有危险品”');
     expect(dangerousBody([], true, false, [], ev)).toMatchObject({ items: [] });
+    // batteries shipped alone fly on cargo aircraft only, whether it was ticked or not (V2.197)
+    expect(dangerousBody([{ ...items[0]!, un: ' un3480' }], false, false, [], ev)).toMatchObject({ items: [{ un_number: 'UN3480', cargo_aircraft_only: true }] });
     // the record in force replaced: an article left out only when its removal is confirmed
     const inForce = [{ un_number: 'UN3481', class: '9' }, { un_number: 'UN1203', class: '3' }];
     expect(dangerousBody([items[0]!], false, false, inForce, ev)).toBe('这次会去掉已记的危险品：要先勾确认');
