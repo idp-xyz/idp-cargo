@@ -7,17 +7,21 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { serverNow } from '../../api/clock';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
-import { Coded, DateTime, Unset } from '../../components/Values';
+import { Coded, DateTime, Unset, isSet, timeText } from '../../components/Values';
 import {
   EntityFilter, FilterForm, FilterSelect, FilterText, ListLayout, PartyField, QtyView, dayAfter, dayStart, qtyText, useEntityFilter, useParties,
   usePaged, volumeOf, weightOf, type Qty,
 } from '../../components/Lists';
+import { ScreenNow } from '../compliance/now';
+import { EraseOrderContacts } from '../privacy/due';
+import { AccessLog, refreshPrivacy } from '../privacy/shared';
 
 // 订单 (验收标准_阶段11_界面.md 十二 6, F2 的后半): the list, a new order on an accepted quote, and the page of one order:
 // its lines, transport, parties and their locks, export customs, and its fulfilment allocations with the shipments
@@ -309,6 +313,7 @@ export function OrderPage() {
           action(o.actions.customs, 'com:SetOrderExportCustoms', 'customs', open),
           action(o.actions.close, 'com:CloseCustomerOrder', 'close', open),
           action(o.actions.cancel, 'com:CancelCustomerOrder', 'cancel', open),
+          open ? <ScreenNow key="screen" kind="order" id={id} /> : null, // V2.196
         ]}
         tabs={tabs} initialTab={search.tab} />
       <OrderCommands key={JSON.stringify(dialog)} order={x} revision={order.data.etag} dialog={dialog} close={() => setDialog(null)} done={refresh} />
@@ -435,6 +440,7 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
   const [purpose, setPurpose] = useState('');
   const [shown, setShown] = useState('');
   const [asked, setAsked] = useState(0); // each 显示联系人 reads once, under a key of its own
+  const [erasing, setErasing] = useState(false);
   // the parties as the order stands (refreshed with it); with their contacts only when the person asks, under a key of
   // its own, read once per asking: COM logs every read of contacts with its purpose (V2.181's review, M3; as V2.180's)
   const plain = useQuery({
@@ -467,6 +473,9 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
   if (parties.isError) return <ProblemView error={parties.error} onRetry={() => void parties.refetch()} />;
   const p = parties.data.data;
   const locks = p.locks ?? [];
+  // the contacts of a closed order are kept for the customs, then erased by the privacy staff (V2.196)
+  const mayErase = allowed('com:EraseOrderContacts');
+  const due = p.contacts?.state === 'RESTRICTED' && isSet(p.contacts.retained_until) && Date.parse(p.contacts.retained_until) <= Date.parse(serverNow());
   return (
     <>
       <Section title={o.tabs.parties}
@@ -481,10 +490,16 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
             <FilterSelect label={o.fields.purpose} value={purpose} onChange={setPurpose} options={enums.options('access.purpose')} any="" />
             <Button type="submit" variant="outline" className="h-9 text-[14px]" disabled={!purpose}>{o.actions.showContacts}</Button>
             {shown && <Button type="button" variant="outline" className="h-9 text-[14px]" onClick={() => { setShown(''); qc.removeQueries({ queryKey: ['order-contacts', orderId] }); }}>{o.actions.hideContacts}</Button>}
-            {p.contacts?.state && <span className="text-idpxyz-textMuted">{enums.name('com.contacts.state', p.contacts.state)}</span>}
             {stale && <span role="status" className="text-idpxyz-textMuted">{o.contactsStale}</span>}
           </form>
         )}
+        {p.contacts?.state && (allowed('com:ReadOrderContacts') || mayErase) && (
+          <div className="flex items-center gap-3">
+            <span className="text-idpxyz-textMuted">{enums.name('com.contacts.state', p.contacts.state)}{p.contacts.state === 'RESTRICTED' && isSet(p.contacts.retained_until) && !due && <>{zhCN.colon}{zhCN.privacy.order.until(timeText(p.contacts.retained_until, true))}</>}</span>
+            {mayErase && due && <Button variant="outline" className="text-[14px]" onClick={() => setErasing(true)}>{zhCN.privacy.order.erase}</Button>}
+          </div>
+        )}
+        {erasing && <EraseOrderContacts orderId={orderId} onClose={() => setErasing(false)} onDone={() => { setErasing(false); qc.removeQueries({ queryKey: ['order-contacts', orderId] }); setShown(''); void qc.invalidateQueries({ queryKey: ['order', orderId] }); refreshPrivacy(qc); }} />}
       </Section>
       {locks.length > 0 && (
         <Section title={o.locks}>
@@ -499,6 +514,7 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
           </ul>
         </Section>
       )}
+      <AccessLog kind="order" id={orderId} />
     </>
   );
 }

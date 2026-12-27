@@ -25,7 +25,7 @@ var (
 	ErrReleaseInForce  = errors.New("doc: DOC_RELEASE_IN_FORCE: an authorization of the case is in force; revoke it first")
 	ErrNoReleaseActive = errors.New("doc: DOC_NO_RELEASE_IN_FORCE: no authorization of the case is in force")
 	ErrReleaseClosed   = errors.New("doc: DOC_RELEASE_CLOSED: the release case is closed")
-	ErrInvalidRelease  = errors.New("doc: invalid release case")
+	ErrInvalidRelease  = errors.New("doc: DOC_INVALID_RELEASE: invalid release case")
 )
 
 // The conditions of a release and their results.

@@ -214,7 +214,7 @@ type ScreeningMatch struct {
 	Kind      string
 	Version   int
 	EntryNo   int
-	EntryName string
+	EntryName string `json:",omitzero"` // in the compliance staff's reads of cases
 	Level     string
 	Holds     bool
 	On        string

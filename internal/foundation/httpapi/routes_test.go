@@ -155,6 +155,47 @@ func TestACommandIsTheContextsOwnStructWithTheServersFieldsSet(t *testing.T) {
 	}
 }
 
+// 验收标准_阶段11_界面.md 二十七 4: one command reads more than the others, and only for who may run it.
+func TestALargerBodyIsReadForWhoMayOnly(t *testing.T) {
+	r := NewRoutes(http.NewServeMux(), testCaller{})
+	calls := 0
+	add := func(context.Context, addAddress) (receipt, error) { calls++; return receipt{}, nil }
+	Command(r, testKinds, Op{Path: "/v1/lists/{party_id}", Context: "cus", Calls: "ImportList", Action: "ImportList", Named: true, MaxBody: 2 << 20}, add)
+	Command(r, testKinds, Op{Path: "/v1/others/{party_id}", Context: "cus", Calls: "Other", Action: "ImportList", Named: true}, add)
+	body := func(bytes int) string {
+		return `{"occurred_at":"2026-11-26T10:00:00Z","note":"` + strings.Repeat("x", bytes) + `"}`
+	}
+	post := func(path, body string, perms ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		req = req.WithContext(context.WithValue(req.Context(), callerKey{}, perms))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "cmd-1")
+		req.Header.Set("If-Match", `"1"`)
+		w := httptest.NewRecorder()
+		r.mux.ServeHTTP(w, req)
+		return w
+	}
+	for name, c := range map[string]struct {
+		path  string
+		bytes int
+		perm  string
+		code  int
+	}{
+		"1.5 MiB by who may":          {"/v1/lists/L-1", 3 << 19, "cus:ImportList", 200},
+		"over its own limit":          {"/v1/lists/L-1", 2 << 20, "cus:ImportList", 413},
+		"by who may not, unread":      {"/v1/lists/L-1", 3 << 19, "cus:Read", 403},
+		"by a wildcard, not by name":  {"/v1/lists/L-1", 3 << 19, "cus:*", 403},
+		"another command keeps 1 MiB": {"/v1/others/L-1", 3 << 19, "cus:ImportList", 413},
+	} {
+		if w := post(c.path, body(c.bytes), c.perm); w.Code != c.code {
+			t.Errorf("%s: %d %.200s, want %d", name, w.Code, w.Body, c.code)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("the command ran %d times, want once", calls)
+	}
+}
+
 func TestAQueryTakesItsFieldsFromThePathAndTheQueryString(t *testing.T) {
 	r := NewRoutes(http.NewServeMux(), testCaller{})
 	var got getParty

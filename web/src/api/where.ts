@@ -3,98 +3,98 @@ import { zhCN } from '../i18n/zh-CN';
 import { matchesTemplate } from './paths';
 
 // Where a to-do is handled (验收标准_阶段11_界面.md 十 21): the API gives it as text, "GET /v1/consolidations/C-1/workbench"
-// or "POST /v1/load-executions/L-1/discrepancies/2/resolve". The UI opens the screen that handles it; until that screen
-// is built, a read-only tab with the answer of the nearest GET, saying which version brings the screen.
+// or "POST /v1/load-executions/L-1/discrepancies/2/resolve". The UI opens the screen that handles it; for a path without a
+// screen of its own, a read-only tab with the answer of the nearest GET.
 
 export type Destination =
   | { kind: 'screen'; href: string; action: string }
-  | { kind: 'raw'; get: string; method: 'GET' | 'POST'; action: string; area: string; version: string }
-  | { kind: 'text'; text: string; area?: string; version?: string };
+  | { kind: 'raw'; get: string; method: 'GET' | 'POST'; action: string; area: string }
+  | { kind: 'text'; text: string; area?: string };
 
-/** The screens still to come, by the path's start (六 分版; the area's name is in the dictionary). Every GET of the
+/** What a path is about, by its start (the area's name is in the dictionary). Every GET of the
  * contract but the UI's own reads (/v1/me, /v1/enumerations, /v1/reference, /v1/to-dos) has one: a test holds it. */
-const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.areas, version: string]> = [
-  ['/v1/parties', 'parties', 'V2.180'],
-  ['/v1/legal-entities', 'legalEntities', 'V2.180'],
-  ['/v1/quotes', 'rates', 'V2.181'],
-  ['/v1/rate-cards', 'rates', 'V2.181'],
-  ['/v1/rate-snapshots', 'rates', 'V2.181'],
-  ['/v1/charge-codes', 'chargeCodes', 'V2.180'],
-  ['/v1/service-levels', 'rates', 'V2.181'],
-  ['/v1/orders', 'orders', 'V2.181'],
-  ['/v1/order-policies', 'orders', 'V2.181'],
-  ['/v1/shipments', 'shipments', 'V2.181'],
-  ['/v1/consolidations', 'consolidations', 'V2.182'],
-  ['/v1/bookings', 'bookings', 'V2.182'],
-  ['/v1/carrier-bookings', 'bookings', 'V2.182'],
-  ['/v1/booking-references', 'bookings', 'V2.182'],
-  ['/v1/cut-offs', 'bookings', 'V2.182'],
-  ['/v1/air-movements', 'air', 'V2.183'],
-  ['/v1/air-movement-summaries', 'air', 'V2.183'],
-  ['/v1/ocean-movement-summaries', 'sea', 'V2.183'],
-  ['/v1/container-visit-summaries', 'sea', 'V2.183'],
-  ['/v1/hawb-series', 'air', 'V2.183'],
-  ['/v1/ocean-movements', 'sea', 'V2.183'],
-  ['/v1/hbl-series', 'sea', 'V2.183'],
-  ['/v1/container-visits', 'sea', 'V2.183'],
-  ['/v1/cargo-lots', 'receipt', 'V2.184'],
-  ['/v1/cargo-lot-summaries', 'receipt', 'V2.184'],
-  ['/v1/discrepancies', 'conditions', 'V2.184'],
-  ['/v1/load-executions', 'loading', 'V2.185'],
-  ['/v1/load-execution-summaries', 'loading', 'V2.185'],
-  ['/v1/documents', 'documents', 'V2.186'],
-  ['/v1/document-summaries', 'documents', 'V2.186'],
-  ['/v1/dispatches', 'documents', 'V2.186'],
-  ['/v1/issuance-authorities', 'documents', 'V2.186'],
-  ['/v1/carrier-documents', 'documents', 'V2.186'],
-  ['/v1/movements', 'documents', 'V2.186'],
-  ['/v1/house-waybills', 'documents', 'V2.186'],
-  ['/v1/house-bills', 'documents', 'V2.186'],
-  ['/v1/contact-transfers', 'documents', 'V2.186'],
-  ['/v1/contact-provisions', 'documents', 'V2.186'],
-  ['/v1/evidence', 'tracking', 'V2.187'],
-  ['/v1/carrier-evidence-summaries', 'tracking', 'V2.187'],
-  ['/v1/carrier-fact-summaries', 'tracking', 'V2.187'],
-  ['/v1/exception-cases', 'exceptions', 'V2.188'],
-  ['/v1/exception-case-summaries', 'exceptions', 'V2.188'],
-  ['/v1/operations', 'exceptions', 'V2.189'],
-  ['/v1/operation-summaries', 'exceptions', 'V2.189'],
-  ['/v1/date-changes-awaiting-customer', 'exceptions', 'V2.188'],
-  ['/v1/pieces-awaiting-flight', 'exceptions', 'V2.188'],
-  ['/v1/fin/posting-instructions', 'periods', 'V2.194'],
-  ['/v1/fin/posting-instruction-summaries', 'periods', 'V2.194'],
-  ['/v1/fin/legal-entities', 'finSettings', 'V2.194'],
-  ['/v1/fin/settings', 'finSettings', 'V2.194'],
-  ['/v1/fin/debtor-invoices', 'receivables', 'V2.190'],
-  ['/v1/fin/receipts', 'receipts', 'V2.193'],
-  ['/v1/fin/debtor-receipt-summaries', 'receipts', 'V2.193'],
-  ['/v1/fin/billing-profiles', 'receivables', 'V2.190'],
-  ['/v1/fin/creditor-invoices', 'payables', 'V2.191'],
-  ['/v1/fin/creditor-payments', 'payments', 'V2.193'],
-  ['/v1/fin/creditor-payment-summaries', 'payments', 'V2.193'],
-  ['/v1/fin/fapiao', 'fapiao', 'V2.190'],
-  ['/v1/fin/pools', 'pools', 'V2.191'],
-  ['/v1/fin/cost-review-requests', 'profit', 'V2.191'],
-  ['/v1/fin', 'jobs', 'V2.190'],
-  ['/v1/export-declarations', 'customs', 'V2.192'],
-  ['/v1/customs-cases', 'customs', 'V2.192'],
-  ['/v1/customs-receipts', 'customs', 'V2.192'],
-  ['/v1/filing-capabilities', 'customs', 'V2.192'],
-  ['/v1/house-manifests', 'manifests', 'V2.192'],
-  ['/v1/cargo-releases', 'releases', 'V2.192'],
-  ['/v1/customs-case-summaries', 'customs', 'V2.192'],
-  ['/v1/house-manifest-summaries', 'manifests', 'V2.192'],
-  ['/v1/cargo-release-summaries', 'releases', 'V2.192'],
-  ['/v1/evidence-files', 'customs', 'V2.192'],
-  ['/v1/screening', 'screening', 'V2.196'],
-  ['/v1/personal-data-requests', 'privacy', 'V2.196'],
-  ['/v1/order-contact-erasures', 'privacy', 'V2.196'],
-  ['/v1/inbound', 'inbound', 'V2.195'],
-  ['/v1/onboardings', 'onboarding', 'V2.195'],
-  ['/v1/onboarding-profiles', 'onboarding', 'V2.195'],
-  ['/v1/evt-settings', 'settings', 'V2.195'],
-  ['/v1/phy-settings', 'settings', 'V2.195'],
-  ['/v1/sea-settings', 'settings', 'V2.195'],
+const areas: ReadonlyArray<readonly [prefix: string, area: keyof typeof zhCN.areas]> = [
+  ['/v1/parties', 'parties'],
+  ['/v1/legal-entities', 'legalEntities'],
+  ['/v1/quotes', 'rates'],
+  ['/v1/rate-cards', 'rates'],
+  ['/v1/rate-snapshots', 'rates'],
+  ['/v1/charge-codes', 'chargeCodes'],
+  ['/v1/service-levels', 'rates'],
+  ['/v1/orders', 'orders'],
+  ['/v1/order-policies', 'orders'],
+  ['/v1/shipments', 'shipments'],
+  ['/v1/consolidations', 'consolidations'],
+  ['/v1/bookings', 'bookings'],
+  ['/v1/carrier-bookings', 'bookings'],
+  ['/v1/booking-references', 'bookings'],
+  ['/v1/cut-offs', 'bookings'],
+  ['/v1/air-movements', 'air'],
+  ['/v1/air-movement-summaries', 'air'],
+  ['/v1/ocean-movement-summaries', 'sea'],
+  ['/v1/container-visit-summaries', 'sea'],
+  ['/v1/hawb-series', 'air'],
+  ['/v1/ocean-movements', 'sea'],
+  ['/v1/hbl-series', 'sea'],
+  ['/v1/container-visits', 'sea'],
+  ['/v1/cargo-lots', 'receipt'],
+  ['/v1/cargo-lot-summaries', 'receipt'],
+  ['/v1/discrepancies', 'conditions'],
+  ['/v1/load-executions', 'loading'],
+  ['/v1/load-execution-summaries', 'loading'],
+  ['/v1/documents', 'documents'],
+  ['/v1/document-summaries', 'documents'],
+  ['/v1/dispatches', 'documents'],
+  ['/v1/issuance-authorities', 'documents'],
+  ['/v1/carrier-documents', 'documents'],
+  ['/v1/movements', 'documents'],
+  ['/v1/house-waybills', 'documents'],
+  ['/v1/house-bills', 'documents'],
+  ['/v1/contact-transfers', 'documents'],
+  ['/v1/contact-provisions', 'documents'],
+  ['/v1/evidence', 'tracking'],
+  ['/v1/carrier-evidence-summaries', 'tracking'],
+  ['/v1/carrier-fact-summaries', 'tracking'],
+  ['/v1/exception-cases', 'exceptions'],
+  ['/v1/exception-case-summaries', 'exceptions'],
+  ['/v1/operations', 'exceptions'],
+  ['/v1/operation-summaries', 'exceptions'],
+  ['/v1/date-changes-awaiting-customer', 'exceptions'],
+  ['/v1/pieces-awaiting-flight', 'exceptions'],
+  ['/v1/fin/posting-instructions', 'periods'],
+  ['/v1/fin/posting-instruction-summaries', 'periods'],
+  ['/v1/fin/legal-entities', 'finSettings'],
+  ['/v1/fin/settings', 'finSettings'],
+  ['/v1/fin/debtor-invoices', 'receivables'],
+  ['/v1/fin/receipts', 'receipts'],
+  ['/v1/fin/debtor-receipt-summaries', 'receipts'],
+  ['/v1/fin/billing-profiles', 'receivables'],
+  ['/v1/fin/creditor-invoices', 'payables'],
+  ['/v1/fin/creditor-payments', 'payments'],
+  ['/v1/fin/creditor-payment-summaries', 'payments'],
+  ['/v1/fin/fapiao', 'fapiao'],
+  ['/v1/fin/pools', 'pools'],
+  ['/v1/fin/cost-review-requests', 'profit'],
+  ['/v1/fin', 'jobs'],
+  ['/v1/export-declarations', 'customs'],
+  ['/v1/customs-cases', 'customs'],
+  ['/v1/customs-receipts', 'customs'],
+  ['/v1/filing-capabilities', 'customs'],
+  ['/v1/house-manifests', 'manifests'],
+  ['/v1/cargo-releases', 'releases'],
+  ['/v1/customs-case-summaries', 'customs'],
+  ['/v1/house-manifest-summaries', 'manifests'],
+  ['/v1/cargo-release-summaries', 'releases'],
+  ['/v1/evidence-files', 'customs'],
+  ['/v1/screening', 'screening'],
+  ['/v1/personal-data-requests', 'privacy'],
+  ['/v1/order-contact-erasures', 'privacy'],
+  ['/v1/inbound', 'inbound'],
+  ['/v1/onboardings', 'onboarding'],
+  ['/v1/onboarding-profiles', 'onboarding'],
+  ['/v1/evt-settings', 'settings'],
+  ['/v1/phy-settings', 'settings'],
+  ['/v1/sea-settings', 'settings'],
 ];
 
 /** A segment of a path as a value of the query: Go's url.PathEscape leaves & and + as they are. */
@@ -119,6 +119,7 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   [/^\/v1\/consolidations\/([^/]+)\/workbench/, (m) => `/consolidations/${m[1]}?tab=audit`],
   [/^\/v1\/carrier-evidence-summaries(\/|$)/, () => '/carrier-reports'],
   [/^\/v1\/carrier-fact-summaries(\/|$)/, () => '/carrier-reports?tab=sea'],
+  [/^\/v1\/parties\/([^/]+)\/contacts/, (m) => `/parties/${m[1]}?tab=contacts`], // V2.196: the contacts of a party archived long ago
   [/^\/v1\/parties\/([^/]+)/, (m) => `/parties/${m[1]}`],
   [/^\/v1\/legal-entities\/([^/]+)/, (m) => `/legal-entities/${m[1]}`],
   [/^\/v1\/charge-codes(\/|$)/, () => '/charge-codes'],
@@ -204,6 +205,16 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
   [/^\/v1\/(onboardings|onboarding-profiles)$/, () => '/onboardings'],
   [/^\/v1\/sea-settings-(?:self-approvals|exceptions)$/, () => '/sea-settings?tab=exceptions'],
   [/^\/v1\/(sea|phy|evt)-settings(?:-|\/|$)/, (m) => `/${m[1]}-settings`],
+  // V2.196
+  [/^\/v1\/screening-cases\/held$/, () => '/screening'],
+  [/^\/v1\/screening-cases\/([^/]+)/, (m) => `/screening-cases/${m[1]}`],
+  [/^\/v1\/screening-lists\/([^/]+)/, (m) => `/screening-lists/${m[1]}`],
+  [/^\/v1\/screening-lists$/, () => '/screening?tab=lists'],
+  [/^\/v1\/screening-gate$/, () => '/screening?tab=gate'],
+  [/^\/v1\/personal-data-requests\/([^/]+)/, (m) => `/personal-data-requests/${m[1]}`],
+  [/^\/v1\/personal-data-requests$/, () => '/personal-data-requests'],
+  [/^\/v1\/order-contact-erasures$/, () => '/personal-data-requests?tab=due'],
+  [/^\/v1\/(?:contact-transfers|contact-provisions)(\/|$)/, () => '/personal-data-requests?tab=transfers'],
   // V2.192
   [/^\/v1\/customs-cases\/([^/]+)\/receipts/, (m) => `/customs-cases/${m[1]}?tab=receipts`],
   [/^\/v1\/customs-cases\/([^/]+)/, (m) => `/customs-cases/${m[1]}`],
@@ -222,10 +233,10 @@ const screens: ReadonlyArray<readonly [pattern: RegExp, href: (m: RegExpExecArra
 /** The UI's own reads, which no screen stands for. */
 export const ownReads = ['/v1/me', '/v1/enumerations', '/v1/reference', '/v1/to-dos'];
 
-/** The screen of a path and the version that brings it; the first, most specific prefix wins. */
-export function areaOf(path: string): { area: string; version: string } | undefined {
+/** What a path is about; the first, most specific prefix wins. */
+export function areaOf(path: string): { area: string } | undefined {
   const hit = areas.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`) || path.startsWith(`${prefix}-`));
-  return hit ? { area: zhCN.areas[hit[1]], version: hit[2] } : undefined;
+  return hit ? { area: zhCN.areas[hit[1]] } : undefined;
 }
 
 /** Reports whether path (concrete, no placeholder) is one of the API's GETs. */
@@ -248,13 +259,13 @@ export function destinationOf(where: string, templates: readonly string[] = getP
   const path = m[2]!.replace(/\/+$/, '');
   const where_ = areaOf(path);
   if (method === 'GET' && isReadable(path, templates)) {
-    return { kind: 'raw', get: path + (m[3] ?? ''), method, action, area: where_?.area ?? '', version: where_?.version ?? '' };
+    return { kind: 'raw', get: path + (m[3] ?? ''), method, action, area: where_?.area ?? '' };
   }
   const segs = path.split('/');
   for (let n = segs.length - 1; n > 2; n--) {
     const up = segs.slice(0, n).join('/');
     if (isReadable(up, templates)) {
-      return { kind: 'raw', get: up, method, action, area: where_?.area ?? '', version: where_?.version ?? '' };
+      return { kind: 'raw', get: up, method, action, area: where_?.area ?? '' };
     }
   }
   return { kind: 'text', text, ...where_ };

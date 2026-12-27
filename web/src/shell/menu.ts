@@ -3,8 +3,7 @@ import { can } from '../api/permissions';
 import { zhCN } from '../i18n/zh-CN';
 
 // The menu (验收标准_阶段11_界面.md 五 菜单 N1, 十 6–7): business groups in the activity bar, their items in the side
-// bar. An item shows only to whom its read permission allows (the server's rule, see can); an item not built yet opens
-// a tab saying which version brings it.
+// bar. An item shows only to whom its read permission allows (the server's rule, see can).
 
 export interface MenuItem {
   id: string;
@@ -12,11 +11,12 @@ export interface MenuItem {
   /** The permission its page reads with, or several, any of which lets a person in; null: everyone signed in (the server
    * filters what they see). */
   perm: string | readonly string[] | null;
-  /** The route of a built page; absent: not built yet. */
-  to?: string;
-  /** The version that brings a page not built yet. */
-  version?: string;
+  /** The route of its page. */
+  to: string;
 }
+
+/** What opens 个人信息: any of its parts is the person's (the requests, the orders' contacts due, the transfers abroad). */
+export const privacyReads = ['org:HandlePersonalDataRequests', 'com:EraseOrderContacts', 'org:RecordTransferSafeguard', 'doc:ReadProvisionRecords'] as const;
 
 export interface MenuGroup {
   id: string;
@@ -27,7 +27,6 @@ export interface MenuGroup {
 
 type ItemId = keyof typeof zhCN.menu.items;
 type GroupId = keyof typeof zhCN.menu.groups;
-const later = (id: ItemId, perm: string, version: string): MenuItem => ({ id, label: zhCN.menu.items[id], perm, version });
 const built = (id: ItemId, perm: string | readonly string[], to: string): MenuItem => ({ id, label: zhCN.menu.items[id], perm, to });
 const group = (id: GroupId, items: MenuItem[]): MenuGroup => ({ id, label: zhCN.menu.groups[id], icon: id, items });
 
@@ -93,8 +92,8 @@ export const menu: readonly MenuGroup[] = [
     built('postings', 'fin:ReadProfit', '/posting-instructions'),
   ]),
   group('compliance', [
-    later('screening', 'cus:ReadScreening', 'V2.196'),
-    later('personal-data', 'org:HandlePersonalDataRequests', 'V2.196'),
+    built('screening', 'cus:ReadScreening', '/screening'),
+    built('personal-data', privacyReads, '/personal-data-requests'),
   ]),
   group('settings', [
     built('fin-settings', ['fin:Read', 'fin:ConfigureSettings', 'fin:ApproveSettings'], '/fin-settings'),

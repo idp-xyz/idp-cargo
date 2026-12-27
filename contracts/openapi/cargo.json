@@ -19541,7 +19541,7 @@
   "info": {
     "description": "Cargo's HTTP API. Every /v1 call carries a bearer token; the tenant and the actor come only from it. A command carries Idempotency-Key (its command id) and, when it changes a resource at a revision, If-Match \"n\"; it states its business time in occurred_at. Errors are RFC 9457 problems with a business code.",
     "title": "IDP Cargo API",
-    "version": "2.195"
+    "version": "2.196"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -25964,12 +25964,12 @@
             "description": "a problem"
           }
         },
-        "summary": "Attach a shipment split from a house of a CLOSED consolidation that plans ULDs, for the packs its refresh gave up (V2.127)",
+        "summary": "Attach a shipment split from a house of a CLOSED consolidation that plans ULDs, for the packs its refresh gave up (V2.127): phy:AttachHouse",
         "tags": [
           "phy"
         ],
         "x-calls": "AttachSplitHouse",
-        "x-permission": "phy:AttachSplitHouse"
+        "x-permission": "phy:AttachHouse"
       }
     },
     "/v1/consolidations/{consolidation_id}/houses/{shipment_id}/detach": {
@@ -33271,7 +33271,7 @@
             "description": "a problem"
           }
         },
-        "summary": "A debtor's billing profile",
+        "summary": "A debtor's billing profile; its bank account whole for who keeps the profiles or asks for fapiao, else its last four characters",
         "tags": [
           "fin"
         ],
@@ -35228,7 +35228,7 @@
             "description": "a problem"
           }
         },
-        "summary": "A fapiao record",
+        "summary": "A fapiao record; the buyer's bank account as its billing profile shows it",
         "tags": [
           "fin"
         ],
@@ -37349,7 +37349,7 @@
           "fin"
         ],
         "x-calls": "MarkAfterTheFactReviewed",
-        "x-permission": "fin:MarkAfterTheFactReviewed"
+        "x-permission": "fin:ReviewAfterTheFact (granted by name only)"
       }
     },
     "/v1/fin/legal-entities/{legal_entity_id}/closable-jobs": {
@@ -38100,7 +38100,7 @@
             "description": "a problem"
           }
         },
-        "summary": "The debtor's fapiao",
+        "summary": "The debtor's fapiao; the buyer's bank account as its billing profile shows it",
         "tags": [
           "fin"
         ],
@@ -39215,7 +39215,7 @@
           "fin"
         ],
         "x-calls": "ApproveCostVarianceThreshold",
-        "x-permission": "fin:ApproveCostVarianceThreshold",
+        "x-permission": "fin:ApproveSettings (granted by name only)",
         "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
       }
     },
@@ -39310,7 +39310,7 @@
           "fin"
         ],
         "x-calls": "RefuseCostVarianceThreshold",
-        "x-permission": "fin:RefuseCostVarianceThreshold",
+        "x-permission": "fin:ApproveSettings (granted by name only)",
         "x-revision-from": "GET /v1/fin/legal-entities/{legal_entity_id}/policy"
       }
     },
@@ -41741,7 +41741,7 @@
           "fin"
         ],
         "x-calls": "ProposeFinSettingsChange",
-        "x-permission": "fin:ProposeFinSettingsChange"
+        "x-permission": "fin:ConfigureSettings (granted by name only)"
       }
     },
     "/v1/fin/settings-changes/{change_id}/approve": {
@@ -41817,7 +41817,7 @@
           "fin"
         ],
         "x-calls": "ApproveFinSettingsChange",
-        "x-permission": "fin:ApproveFinSettingsChange"
+        "x-permission": "fin:ApproveSettings (granted by name only)"
       }
     },
     "/v1/fin/settings-changes/{change_id}/cancel": {
@@ -41893,7 +41893,7 @@
           "fin"
         ],
         "x-calls": "CancelFinSettingsChange",
-        "x-permission": "fin:CancelFinSettingsChange"
+        "x-permission": "fin:ConfigureSettings (granted by name only) or fin:ApproveSettings (granted by name only)"
       }
     },
     "/v1/fin/settings-changes/{change_id}/impact": {
@@ -42012,7 +42012,7 @@
           "fin"
         ],
         "x-calls": "RefuseFinSettingsChange",
-        "x-permission": "fin:RefuseFinSettingsChange"
+        "x-permission": "fin:ApproveSettings (granted by name only)"
       }
     },
     "/v1/fin/settings-changes/{change_id}/review-self-approval": {
@@ -42091,7 +42091,7 @@
           "fin"
         ],
         "x-calls": "ReviewFinSelfApprovedSettingsChange",
-        "x-permission": "fin:ReviewFinSelfApprovedSettingsChange"
+        "x-permission": "fin:ReviewSettingsExceptions (granted by name only)"
       }
     },
     "/v1/fin/settings-exceptions": {
@@ -56144,7 +56144,7 @@
             "description": "a problem"
           }
         },
-        "summary": "Import a version of a list, with its source, digest and entries",
+        "summary": "Import a version of a list, with its source, digest and entries: up to 16 MiB (V2.196)",
         "tags": [
           "cus"
         ],
@@ -56509,7 +56509,7 @@
           "sea"
         ],
         "x-calls": "ProposeSeaSettingsChange",
-        "x-permission": "sea:ProposeSeaSettingsChange"
+        "x-permission": "sea:ConfigureSettings (granted by name only)"
       }
     },
     "/v1/sea-settings-changes/{change_id}/approve": {
@@ -56585,7 +56585,7 @@
           "sea"
         ],
         "x-calls": "ApproveSeaSettingsChange",
-        "x-permission": "sea:ApproveSeaSettingsChange"
+        "x-permission": "sea:ApproveSettings (granted by name only)"
       }
     },
     "/v1/sea-settings-changes/{change_id}/cancel": {
@@ -56656,12 +56656,12 @@
             "description": "a problem"
           }
         },
-        "summary": "Cancel it",
+        "summary": "Cancel it: sea:ConfigureSettings or sea:ApproveSettings by name",
         "tags": [
           "sea"
         ],
         "x-calls": "CancelSeaSettingsChange",
-        "x-permission": "sea:CancelSeaSettingsChange"
+        "x-permission": "sea:ConfigureSettings (granted by name only) or sea:ApproveSettings (granted by name only)"
       }
     },
     "/v1/sea-settings-changes/{change_id}/impact": {
@@ -56780,7 +56780,7 @@
           "sea"
         ],
         "x-calls": "RefuseSeaSettingsChange",
-        "x-permission": "sea:RefuseSeaSettingsChange"
+        "x-permission": "sea:ApproveSettings (granted by name only)"
       }
     },
     "/v1/sea-settings-changes/{change_id}/review-self-approval": {
@@ -56859,7 +56859,7 @@
           "sea"
         ],
         "x-calls": "ReviewSeaSelfApprovedSettingsChange",
-        "x-permission": "sea:ReviewSeaSelfApprovedSettingsChange"
+        "x-permission": "sea:ReviewSettingsExceptions (granted by name only)"
       }
     },
     "/v1/sea-settings-exceptions": {

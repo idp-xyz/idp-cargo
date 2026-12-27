@@ -297,6 +297,39 @@ func TestScreeningRacesV2155(t *testing.T) {
 	if err != nil || runs != 2 {
 		t.Fatalf("the screens on the new version record one run: %d runs, %v", runs, err)
 	}
+	// V2.196: the compliance staff's reads name the entries matched, each in its own version; a gate's do not
+	found, err := m.cus.ListScreeningOfSubjects(as("carla"), cusapi.ListScreeningOfSubjects{TenantID: tenant, PartyIDs: []string{"defense-x"}})
+	if err != nil || len(found) != 1 || len(found[0].Runs) != 2 || len(found[0].Runs[1].Matches) == 0 || found[0].Runs[1].Matches[0].EntryName != "" {
+		t.Fatalf("what a gate reads: %+v %v", found, err)
+	}
+	one, err := m.cus.GetScreeningCase(as("carla"), cusapi.GetScreeningCase{TenantID: tenant, CaseID: found[0].CaseID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions := map[int]bool{}
+	for _, r := range one.Runs {
+		for _, x := range r.Matches {
+			if versions[x.Version] = true; x.EntryName == "" || (x.ListID == "CN-UEL" && x.EntryName != "Example Defense Ltd") {
+				t.Errorf("run %d, %s version %d entry %d is named %q", r.No, x.ListID, x.Version, x.EntryNo, x.EntryName)
+			}
+		}
+	}
+	if !versions[1] || !versions[2] {
+		t.Errorf("the case matched versions %v", versions)
+	}
+	holds, err := m.cus.ListScreeningHolds(as("carla"), cusapi.ListScreeningHolds{TenantID: tenant})
+	if err != nil || len(holds) == 0 {
+		t.Fatalf("the cases held: %+v %v", holds, err)
+	}
+	for _, c := range holds {
+		for _, r := range c.Runs {
+			for _, x := range r.Matches {
+				if x.EntryName == "" {
+					t.Errorf("case %s, entry %d of %s has no name", c.CaseID, x.EntryNo, x.ListID)
+				}
+			}
+		}
+	}
 	// 二十四 1: the rescreen in batches of two, each subject on its own, until nothing is left on version 1
 	next, batches := "", 0
 	for more := true; more && batches < 20; batches++ {

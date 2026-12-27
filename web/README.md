@@ -48,6 +48,9 @@ each names the version whose pages it walks at its top. Some need a tenant the A
 | `TENANT_PAYABLES` | `payables` | a new one of its own that the worker serves (it opens and closes the dispute's exception case); skipped when not given |
 | `TENANT_CUSTOMS` | `customs` | a new one of its own that the worker serves (it drafts the house manifests and checks the releases again on customs' events); skipped when not given |
 | `TENANT_FINANCE` | `finance` | a new one of its own that no worker serves (its e-invoice stub would answer the fapiao); skipped when not given |
+| `TENANT_SETTLEMENT`, `TENANT_MONTH` | `settlement`, `month-end` | a new one each that the worker serves (credit checks and holds; the postings of the month); skipped when not given |
+| `TENANT_SETTINGS` | `settings` | a new one of its own that the worker serves (it replays the carrier's messages); skipped when not given |
+| `TENANT_COMPLIANCE` | `compliance` | a new one of its own that the worker serves (it screens the parties again when a list or the gate changes); skipped when not given |
 
 ```bash
 cargo-api -walk-stage6 http://127.0.0.1:8191 -tenant ui-a                    # <a>, and <d>: before the worker, which would
@@ -56,7 +59,7 @@ cargo-worker -tenants 'ui-*' -erp stub -einvoice stub -check-every 30s &   # fol
 cargo-api -walk-stage8 http://127.0.0.1:8191 -tenant ui-b                    # <b>
 CARGO_UI=http://127.0.0.1:8191 TENANT_OPS=ui-a-time-checks TENANT_WH=ui-a-sea-line TENANT_FIN=ui-b-posting-to-dos \
   TENANT_SEA=ui-a-sea-milestones TENANT_AIR=ui-a-air-line TENANT_DOCS=ui-d-house-manifest-tracking TENANT_OPERATIONS=ui-o TENANT_PAYABLES=ui-p \
-  TENANT_CUSTOMS=ui-c TENANT_FINANCE=fin-ui \
+  TENANT_CUSTOMS=ui-c TENANT_FINANCE=fin-ui TENANT_SETTLEMENT=ui-n TENANT_MONTH=ui-r TENANT_SETTINGS=ui-s TENANT_COMPLIANCE=ui-t \
   pnpm e2e
 ```
 

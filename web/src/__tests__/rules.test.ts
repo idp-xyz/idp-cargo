@@ -34,7 +34,7 @@ describe('where a to-do is handled (十 21)', () => {
     expect(destinationOf('POST /v1/bookings/BK-1/confirmation')).toMatchObject({ kind: 'screen', href: '/bookings/BK-1' });
   });
   it('keeps as text what names no resource, a placeholder or no path', () => {
-    expect(destinationOf('POST /v1/orders/{order_id}/export-customs', templates)).toMatchObject({ kind: 'text', version: 'V2.181' });
+    expect(destinationOf('POST /v1/orders/{order_id}/export-customs', templates)).toMatchObject({ kind: 'text', area: zhCN.areas.orders });
     expect(destinationOf('BOOK: the booking capacity', templates)).toEqual({ kind: 'text', text: 'BOOK: the booking capacity' });
     expect(isReadable('/v1/load-executions/{x}', templates)).toBe(false);
     expect(isReadable('/v1/load-executions//lines', templates)).toBe(false);
@@ -56,7 +56,7 @@ describe('where a to-do is handled (十 21)', () => {
     expect(destinationOf('POST /v1/cargo-lots/L-H04/discrepancies/1/resolve')).toMatchObject({ kind: 'screen', href: '/cargo-lots/L-H04' });
     // V2.188: an exception case
     expect(destinationOf('GET /v1/exception-cases/K-1')).toMatchObject({ kind: 'screen', href: '/exception-cases/K-1' });
-    // V2.190's finance screens, and what still waits for a later version
+    // V2.190's finance screens
     for (const [where, href] of [
       ['GET /v1/fin/jobs/J-1', '/jobs/J-1'], ['GET /v1/fin/shipments/SH-1/jobs', '/shipments/SH-1?tab=jobs'], ['GET /v1/fin/debtor-invoices/DN-1', '/debtor-invoices/DN-1'],
       ['GET /v1/fin/fapiao/FP-1', '/fapiao/FP-1'], ['GET /v1/fin/billing-profiles/P-1', '/parties/P-1?tab=billing'], ['GET /v1/fin/legal-entities/LE/debtors/P-1/statement', '/receivables/P-1?entity=LE'],
@@ -84,6 +84,11 @@ describe('where a to-do is handled (十 21)', () => {
       ['GET /v1/sea-settings-changes/SS-1/impact', '/sea-settings'], ['GET /v1/sea-settings-self-approvals', '/sea-settings?tab=exceptions'], ['GET /v1/phy-settings-catalogue', '/phy-settings'], ['GET /v1/evt-settings', '/evt-settings'],
       ['GET /v1/onboardings/OB-1', '/onboardings/OB-1'], ['GET /v1/onboarding-profiles', '/onboardings'], ['GET /v1/inbound-connections', '/inbound-connections'], ['GET /v1/inbound-messages/IC-1/M-1', '/inbound-messages?connection=IC-1&message=M-1'],
     ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
+    // V2.196: screening and personal data; the contacts of a party archived long ago on their tab
+    for (const [where, href] of [
+      ['GET /v1/screening-cases/SC-1', '/screening-cases/SC-1'], ['GET /v1/screening-cases/held', '/screening'], ['GET /v1/screening-gate', '/screening?tab=gate'], ['POST /v1/screening-lists/L-1/versions/2/confirm', '/screening-lists/L-1'],
+      ['GET /v1/personal-data-requests/PR-1', '/personal-data-requests/PR-1'], ['GET /v1/order-contact-erasures', '/personal-data-requests?tab=due'], ['GET /v1/contact-provisions', '/personal-data-requests?tab=transfers'], ['GET /v1/parties/P-1/contacts', '/parties/P-1?tab=contacts'], ['GET /v1/parties/P-1', '/parties/P-1'],
+    ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
     // V2.192: customs, house manifests and cargo release
     for (const [where, href] of [
       ['GET /v1/customs-cases/CC-1', '/customs-cases/CC-1'], ['GET /v1/customs-cases/CC-1/receipts', '/customs-cases/CC-1?tab=receipts'], ['GET /v1/export-declarations/ED-1', '/export-declarations/ED-1'],
@@ -91,7 +96,7 @@ describe('where a to-do is handled (十 21)', () => {
       ['GET /v1/cargo-releases/to-revoke', '/cargo-releases?phase=CONDITIONS_CHANGED'], ['GET /v1/shipments/SH-1/customs-case', '/shipments/SH-1?tab=customs'], ['GET /v1/documents/D-1/house-manifests', '/documents/D-1?tab=release'],
     ]) expect(destinationOf(where!), where).toMatchObject({ kind: 'screen', href });
   });
-  it('has a screen and a version for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
+  it('has a name for every GET of the contract but the UI’s own reads (十之三 M5)', () => {
     const missing = getPaths.filter((p) => !ownReads.some((o) => p === o || p.startsWith(`${o}/`)) && !areaOf(p.replace(/\{[^}]+\}/g, 'x')));
     expect(missing).toEqual([]);
   });
@@ -132,10 +137,10 @@ describe('the return address after login (十 12)', () => {
 });
 
 describe('work tabs (十 6)', () => {
-  const tabs = [{ id: HOME, name: 'h', pinned: true }, { id: '/raw?get=a', name: 'a' }, { id: '/later/x', name: 'x' }];
+  const tabs = [{ id: HOME, name: 'h', pinned: true }, { id: '/raw?get=a', name: 'a' }, { id: '/orders/x', name: 'x' }];
   it('never close the home tab, and show the left neighbour of a closed active tab', () => {
     expect(closeTab(tabs, HOME, HOME).tabs).toHaveLength(3);
-    expect(closeTab(tabs, '/later/x', '/later/x')).toMatchObject({ show: '/raw?get=a' });
+    expect(closeTab(tabs, '/orders/x', '/orders/x')).toMatchObject({ show: '/raw?get=a' });
     expect(closeTab(tabs, '/raw?get=a', HOME)).toMatchObject({ show: HOME });
     expect(tabIdOf('/', '/?blocking=1')).toBe(HOME);
   });
@@ -150,12 +155,12 @@ describe('the menu (十 7)', () => {
     expect(fin.flatMap((g) => g.items.map((i) => i.id))).not.toContain('screening');
     expect(visibleMenu({ permissions: [], namedActions: [] }).flatMap((g) => g.items.map((i) => i.id))).toEqual(['todos']);
   });
-  it('names permissions the contract has, and a version for every page not built', () => {
+  it('names permissions the contract has, and a page of the router for every item (V2.196: none is still to come)', () => {
     const known = new Set(Object.values(getPermissions));
     for (const g of menu) {
       for (const i of g.items) {
-        for (const p of i.perm === null ? [] : [i.perm].flat()) expect(known.has(p) || ['rate:Read', 'org:HandlePersonalDataRequests', 'fin:ConfigureSettings', 'fin:ApproveSettings', 'sea:ConfigureSettings', 'sea:ApproveSettings', 'sea:ReviewSettingsExceptions'].includes(p), p).toBe(true);
-        if (!i.to) expect(i.version, i.id).toBe('V2.196');
+        for (const p of i.perm === null ? [] : [i.perm].flat()) expect(known.has(p) || ['rate:Read', 'org:HandlePersonalDataRequests', 'fin:ConfigureSettings', 'fin:ApproveSettings', 'sea:ConfigureSettings', 'sea:ApproveSettings', 'sea:ReviewSettingsExceptions', 'com:EraseOrderContacts', 'org:RecordTransferSafeguard', 'doc:ReadProvisionRecords'].includes(p), p).toBe(true);
+        expect(Object.keys(router.routesByPath), i.id).toContain(i.to.split('?')[0]);
       }
     }
   });
@@ -164,8 +169,8 @@ describe('the menu (十 7)', () => {
 describe('the raw view (十之三 复查二)', () => {
   it('takes from the address only a to-do’s method and path, never words after it', async () => {
     const { destinationOf: dest } = await import('../api/where');
-    const d = dest('GET /v1/personal-data-requests/PR-1 请拨打 400-000-0000'); // a screen still to come (V2.196)
-    expect(d).toMatchObject({ kind: 'raw', action: 'GET /v1/personal-data-requests/PR-1' });
+    const own = getPaths.find((path) => !path.includes('{') && dest(`GET ${path}`).kind === 'raw')!; // one no screen shows
+    expect(dest(`GET ${own} 请拨打 400-000-0000`)).toMatchObject({ kind: 'raw', get: own, action: `GET ${own}` });
   });
 });
 
@@ -190,12 +195,15 @@ describe('a built page in the menu and its tab (V2.182’s recheck, L6)', () => 
     expect([builtItemOf('/creditor-invoices/CI-1', ''), builtItemOf('/pools/PL-1', '')]).toEqual(['payables', 'pools']);
     // V2.194
     expect([tabTitle('/periods?entity=LE'), tabTitle('/posting-instructions'), tabTitle('/posting-instructions/PI-1'), tabTitle('/fin-settings')]).toEqual(['期间与记账', '记账指令', '记账指令 PI-1', '财务设置']);
+    // V2.196
+    expect([tabTitle('/screening?tab=gate'), tabTitle('/screening-cases/SC-1'), tabTitle('/personal-data-requests/PR-1')]).toEqual(['合规筛查', '筛查案 SC-1', '个人信息 PR-1']);
+    expect([builtItemOf('/screening-lists/L-1', ''), builtItemOf('/personal-data-requests/PR-1', '')]).toEqual(['screening', 'personal-data']);
     // V2.195
     expect([tabTitle('/sea-settings'), tabTitle('/onboardings/OB-1'), tabTitle('/inbound-messages'), tabTitle('/inbound-messages?connection=IC-1&message=M%2F1'), tabTitle('/inbound-connections')]).toEqual(['海运设置', '客户开通 OB-1', '入站消息', '消息 M/1', '承运人接口']);
   });
   it('has a name for the tab and a menu item for every page of the router (V2.190: the finance pages had none)', () => {
     const own = ['/', '/login', '/auth/callback', '/raw']; // the home tab, outside the tabs, and the raw view, which names its own
-    const pages = Object.keys(router.routesByPath).filter((path) => !own.some((o) => path === o) && !path.startsWith('/later'));
+    const pages = Object.keys(router.routesByPath).filter((path) => !own.some((o) => path === o));
     expect(pages.length).toBeGreaterThan(40);
     const at = (path: string) => path.replace(/\$[a-zA-Z]+/g, 'x');
     expect(pages.filter((path) => tabTitle(at(path)) === zhCN.shell.notFound || !builtItemOf(at(path), ''))).toEqual([]);

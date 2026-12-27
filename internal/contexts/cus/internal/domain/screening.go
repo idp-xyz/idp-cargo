@@ -24,7 +24,7 @@ import (
 // report to the authorities or why none is needed. Versions, runs, matches and decisions are immutable.
 
 var (
-	ErrInvalidScreening = errors.New("cus: invalid screening")
+	ErrInvalidScreening = errors.New("cus: CUS_INVALID_SCREENING: invalid screening")
 	ErrNotHeld          = errors.New("cus: CUS_NOT_HELD: the subject's latest screening does not hold it, or it is decided")
 	ErrSameCompliance   = errors.New("cus: CUS_SECOND_COMPLIANCE: a HIGH match's release is reviewed by another compliance person")
 	ErrOwnOperator      = errors.New("cus: CUS_OPERATOR_RELEASE: the order's own operator does not release its screening")

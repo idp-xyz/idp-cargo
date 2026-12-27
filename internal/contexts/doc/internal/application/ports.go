@@ -22,9 +22,9 @@ var (
 	ErrUnauthorized        = errors.New("doc application: unauthorized")
 	ErrIdempotencyConflict = errors.New("doc application: command id reused with a different payload")
 	ErrMissingDependency   = errors.New("doc application: required dependency missing")
-	ErrInvalidQuery        = errors.New("doc application: invalid query")
-	ErrInvalidCommand      = errors.New("doc application: invalid command")
-	ErrUnknownSource       = errors.New("doc application: AIR, COM or ORG does not know what the document refers to")
+	ErrInvalidQuery        = errors.New("doc application: DOC_INVALID_QUERY: invalid query")
+	ErrInvalidCommand      = errors.New("doc application: DOC_INVALID_COMMAND: invalid command")
+	ErrUnknownSource       = errors.New("doc application: DOC_UNKNOWN_SOURCE: AIR, COM or ORG does not know what the document refers to")
 )
 
 // Scope is the verified caller of a command.

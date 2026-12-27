@@ -137,8 +137,10 @@ func Register(r *httpapi.Routes, s Service) {
 
 	// screening (V2.155): the compliance staff's lists and decisions, granted by name only
 	const sl, sc = "/v1/screening-lists/{list_id}", "/v1/screening-cases/{case_id}"
-	httpapi.Command(r, k, named(cmd("/v1/screening-lists/{list_id}/versions", "ImportScreeningList", api.ActionImportScreeningList,
-		"Import a version of a list, with its source, digest and entries")), s.ImportScreeningList)
+	importList := named(cmd("/v1/screening-lists/{list_id}/versions", "ImportScreeningList", api.ActionImportScreeningList,
+		"Import a version of a list, with its source, digest and entries: up to 16 MiB (V2.196)"))
+	importList.MaxBody = 16 << 20
+	httpapi.Command(r, k, importList, s.ImportScreeningList)
 	httpapi.Command(r, k, named(cmd(sl+"/versions/{version}/verify", "VerifyScreeningList", api.ActionVerifyScreeningList,
 		"Make the imported version active, by another compliance person")), s.VerifyScreeningList)
 	httpapi.Query(r, k, screening("/v1/screening-lists", "ListScreeningLists", "The tenant's lists"), s.ListScreeningLists)

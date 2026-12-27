@@ -15,10 +15,10 @@ import (
 // only, never a name, phone or e-mail.
 
 var (
-	ErrNotDispatchable     = errors.New("doc: the version cannot be sent: an issued version, or a draft to the ordering party for approval")
+	ErrNotDispatchable     = errors.New("doc: DOC_NOT_DISPATCHABLE: the version cannot be sent: an issued version, or a draft to the ordering party for approval")
 	ErrTransferBlocked     = errors.New("doc: DOC_TRANSFER_BLOCKED: the tenant's register of persons whose contacts went abroad this year is blocked; a standard contract or certification lifts it")
 	ErrTransferNotReserved = errors.New("doc: DOC_TRANSFER_NOT_RESERVED: ORG's register does not hold the dispatch's cross-border contacts; the API client reserves them before sending")
-	ErrInvalidDispatch     = errors.New("doc: invalid dispatch")
+	ErrInvalidDispatch     = errors.New("doc: DOC_INVALID_DISPATCH: invalid dispatch")
 	ErrContactsPurged      = errors.New("doc: DOC_CONTACTS_PURGED: the dispatch's contacts were purged three years after it (V2.160): no copy is made and no outcome recorded")
 	ErrCopyChanged         = errors.New("doc: DOC_COPY_CHANGED: the copy can no longer be made as recorded: a contact on it changed, lost its consent or was erased since")
 )

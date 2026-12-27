@@ -101,6 +101,31 @@ func (s ScreeningStore) entries(ctx context.Context, q screeningQuerier, tenant,
 	return out, rows.Err()
 }
 
+// EntryNames reads the names of the entries the cases' runs matched.
+func (s ScreeningStore) EntryNames(ctx context.Context, tenant string, cases []string) (map[app.EntryRef]string, error) {
+	q, err := s.DB.ReadExecutor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT DISTINCT e.list_id, e.version, e.entry_no, e.name FROM cargo_cus.screening_match m
+        JOIN cargo_cus.screening_list_entry e ON e.tenant_id = m.tenant_id AND e.list_id = m.list_id AND e.version = m.list_version AND e.entry_no = m.entry_no
+        WHERE m.tenant_id=$1 AND m.case_id = ANY($2)`, tenant, cases)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[app.EntryRef]string{}
+	for rows.Next() {
+		var ref app.EntryRef
+		var name string
+		if err := rows.Scan(&ref.ListID, &ref.Version, &ref.No, &name); err != nil {
+			return nil, err
+		}
+		out[ref] = name
+	}
+	return out, rows.Err()
+}
+
 func (s ScreeningStore) GetList(ctx context.Context, tenant, id string) (*cus.ScreeningList, int64, error) {
 	q, err := s.DB.ReadExecutor(ctx)
 	if err != nil {

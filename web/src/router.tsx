@@ -3,7 +3,7 @@ import { getSession } from './auth/session';
 import { Shell } from './shell/Shell';
 import { ToDosPage } from './pages/todos/ToDosPage';
 import { RawPage } from './pages/raw/RawPage';
-import { LaterPage, NotFoundPage } from './pages/LaterPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { CallbackPage, LoginPage } from './pages/LoginPage';
 
 // The UI's routes (验收标准_阶段11_界面.md 十): /login and /auth/callback are open; everything else is inside the shell
@@ -25,7 +25,6 @@ const shell = createRoute({
 
 const todos = createRoute({ getParentRoute: () => shell, path: '/', component: ToDosPage });
 const raw = createRoute({ getParentRoute: () => shell, path: '/raw', component: RawPage });
-const later = createRoute({ getParentRoute: () => shell, path: '/later/$item', component: LaterPage });
 // each module's pages load when first opened (V2.180: the master data), so the first screen stays small
 const master = {
   parties: () => import('./pages/master/parties'),
@@ -165,6 +164,20 @@ const onboarding = createRoute({ getParentRoute: () => shell, path: '/onboarding
 const inboundConnections = createRoute({ getParentRoute: () => shell, path: '/inbound-connections', component: lazyRouteComponent(st.connections, 'ConnectionsPage') });
 const inboundMessages = createRoute({ getParentRoute: () => shell, path: '/inbound-messages', component: lazyRouteComponent(st.messages, 'MessagesPage') });
 
+// V2.196: screening and personal data
+const pd = {
+  screening: () => import('./pages/compliance/screening'),
+  case: () => import('./pages/compliance/case'),
+  list: () => import('./pages/compliance/list'),
+  requests: () => import('./pages/privacy/requests'),
+  request: () => import('./pages/privacy/request'),
+};
+const screening = createRoute({ getParentRoute: () => shell, path: '/screening', component: lazyRouteComponent(pd.screening, 'ScreeningPage') });
+const screeningCase = createRoute({ getParentRoute: () => shell, path: '/screening-cases/$id', component: lazyRouteComponent(pd.case, 'ScreeningCasePage') });
+const screeningList = createRoute({ getParentRoute: () => shell, path: '/screening-lists/$id', component: lazyRouteComponent(pd.list, 'ScreeningListPage') });
+const dataRequests = createRoute({ getParentRoute: () => shell, path: '/personal-data-requests', component: lazyRouteComponent(pd.requests, 'PrivacyPage') });
+const dataRequest = createRoute({ getParentRoute: () => shell, path: '/personal-data-requests/$id', component: lazyRouteComponent(pd.request, 'PersonalDataRequestPage') });
+
 // V2.192: customs, house manifests and cargo release
 const cu = {
   cases: () => import('./pages/customs/cases'),
@@ -199,12 +212,12 @@ export function stringifySearch(o: Record<string, unknown>): string {
 }
 
 export const router = createRouter({
-  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, later, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
+  routeTree: root.addChildren([login, callback, shell.addChildren([todos, raw, parties, party, legalEntities, legalEntity, chargeCodes, uldSpecs, quotes, quote, rateCards, rateCard, orders, order, shipments, shipment, consolidations, consolidation, bookings, booking, cutOffs,
     airMovements, airMovement, hawbSeries, oceanMovements, oceanMovement, hblSeries, containerVisits, containerVisit,
     receiving, cargoLot, loading, loadExecution, documents, documentPage, dispatch, authorities, milestones, timeline, carrierReports, exceptions, exceptionCase, operations, operation,
     jobs, job, note, receivables, statement, fapiaoList, fapiaoPage, payables, creditorInvoice, pools, pool, profit, credit, creditAccount, receipts, receipt, payments, payment, periods, postings, posting, finSettings,
     customsCases, customsCase, declaration, capabilities, houseManifests, houseManifest, cargoReleases, cargoRelease,
-    seaSettings, phySettings, evtSettings, onboardings, onboarding, inboundConnections, inboundMessages])]),
+    seaSettings, phySettings, evtSettings, onboardings, onboarding, inboundConnections, inboundMessages, screening, screeningCase, screeningList, dataRequests, dataRequest])]),
   defaultNotFoundComponent: NotFoundPage,
   // another record is another page: what was typed, chosen or opened for one is never shown, or sent, for the next
   // (V2.192's review, H1). A tab or a filter, in the query, keeps the page.

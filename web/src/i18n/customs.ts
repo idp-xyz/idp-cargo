@@ -320,6 +320,8 @@ export const customs = {
     CUS_MANIFEST_PENDING: '上一次交接还在等传输人或海关答复：先记下结果或回执',
     CUS_NOT_A_BROKER: '这家企业在这个法人下没有报关行角色：先在“交易方”里批准',
     CUS_NOT_A_TRANSMITTER: '这家企业在这个法人下没有舱单传输人角色：先在“交易方”里批准',
+    CUS_INVALID_SCREENING: '筛查的这一步不成立：看原文说的是哪一项（名单的来源、摘要、条目，或原因、依据）',
+    CUS_INVALID_GATE: '筛查门已经是这个状态，或关闭时没写原因：重新读取看现在的状态',
     CUS_NOT_HELD: '这个对象现在没有被筛查扣留，或已经处理过',
     CUS_NOT_PREPARED: '只能交最新的、已定稿的一版：先定稿',
     CUS_NO_BROKER: '没有写由哪家报关行报：选一家，或在订单上写明',

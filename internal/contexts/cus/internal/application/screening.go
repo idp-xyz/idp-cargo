@@ -35,6 +35,8 @@ type ScreeningStore interface {
 	CaseOf(ctx context.Context, tenant, kind, subject string) (string, bool, error)
 	CasesOf(ctx context.Context, tenant string, parties, orders []string) ([]string, error)
 	HeldCases(ctx context.Context, tenant, after string, limit int) ([]string, error)
+	// EntryNames are the names of the entries the cases' runs matched
+	EntryNames(ctx context.Context, tenant string, cases []string) (map[EntryRef]string, error)
 	StaleCases(ctx context.Context, tenant, after string, since time.Time, limit int) ([]string, error)
 	ScreenedParties(ctx context.Context, tenant string, parties []string) ([]string, error)
 	InsertCase(ctx context.Context, c *cus.ScreeningCase) error
@@ -46,6 +48,13 @@ func (d Deps) screeningReady() error {
 		return ErrMissingDependency
 	}
 	return nil
+}
+
+// EntryRef is an entry of a list's version.
+type EntryRef struct {
+	ListID  string
+	Version int
+	No      int
 }
 
 // screeningCaseID is the case of a subject: stable, from the tenant and the subject.
@@ -498,4 +507,18 @@ func (q Queries) ScreeningCases(ctx context.Context, tenant string, list func(co
 		return nil
 	})
 	return out, revisions, err
+}
+
+// ScreeningEntryNames reads the names of the entries the cases' runs matched: an entry is never changed, so it may be read
+// after the cases.
+func (q Queries) ScreeningEntryNames(ctx context.Context, tenant string, cases []string) (map[EntryRef]string, error) {
+	if q.Screening == nil {
+		return nil, ErrMissingDependency
+	}
+	var out map[EntryRef]string
+	err := q.read(ctx, tenant, func(txCtx context.Context) (err error) {
+		out, err = q.Screening.EntryNames(txCtx, tenant, cases)
+		return err
+	})
+	return out, err
 }

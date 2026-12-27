@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
@@ -157,6 +158,18 @@ type PersonalData struct {
 	DOC personalDOC
 }
 
+// The refusals a person meets on a request, by their codes (V2.196).
+var (
+	errRequestClosed   = errors.New("privacy: PRIVACY_REQUEST_CLOSED: the request is closed")
+	errRequestValues   = errors.New("privacy: PRIVACY_REQUEST_VALUES: a name, a phone of seven digits or more, or an e-mail")
+	errRequestText     = errors.New("privacy: PRIVACY_REQUEST_TEXT: a reference of 1 to 100 characters, a note or an outcome of 1 to 500, without personal data")
+	errRequestUnchosen = errors.New("privacy: PRIVACY_REQUEST_UNCHOSEN: the hits confirmed as the person, by number, each once (check the hits to_check first)")
+)
+
+// textWithin reports whether a trimmed text has 1 to n characters, as the database counts them: not bytes, which made
+// a Chinese note a third as long (V2.196).
+func textWithin(s string, n int) bool { return s != "" && utf8.RuneCountInString(s) <= n }
+
 var errNotPrivacy = errors.New("bootstrap: personal data requests are handled by org:HandlePersonalDataRequests, by name")
 
 func (p *PersonalData) allowed(ctx context.Context, tenant, actor string) error {
@@ -188,12 +201,12 @@ func (p *PersonalData) Open(ctx context.Context, cmd OpenPersonalDataRequest) (P
 		return PersonalDataRequest{}, fmt.Errorf("%w: an Idempotency-Key", orgapi.ErrRejected)
 	case cmd.Kind != RequestAccess && cmd.Kind != RequestCorrection && cmd.Kind != RequestDeletion:
 		return PersonalDataRequest{}, fmt.Errorf("%w: the kind is ACCESS, CORRECTION or DELETION", orgapi.ErrRejected)
-	case ref == "" || len(ref) > 100:
-		return PersonalDataRequest{}, fmt.Errorf("%w: the requester's reference, 1 to 100 characters (a ticket, not the person's details)", orgapi.ErrRejected)
+	case !textWithin(ref, 100):
+		return PersonalDataRequest{}, fmt.Errorf("%w: %w: the requester's reference is a ticket, not the person's details", orgapi.ErrRejected, errRequestText)
 	}
 	values := kernel.NewPersonalDataValues(nonEmpty(cmd.Name), nonEmpty(cmd.Phone), nonEmpty(cmd.Email))
 	if values.Empty() {
-		return PersonalDataRequest{}, fmt.Errorf("%w: a name, a phone of seven digits or more, or an e-mail", orgapi.ErrRejected)
+		return PersonalDataRequest{}, fmt.Errorf("%w: %w", orgapi.ErrRejected, errRequestValues)
 	}
 	var lookedFor []string
 	for _, f := range []struct {
@@ -341,7 +354,10 @@ func (p *PersonalData) event(ctx context.Context, e bentopg.Executor, tenant, id
 	}
 	var noteArg any
 	if note = strings.TrimSpace(note); note != "" {
-		noteArg = cut(note, 500)
+		if r := []rune(note); len(r) > 500 { // the copy's hits by number; a person's own note is refused when longer
+			note = string(r[:500])
+		}
+		noteArg = note
 	}
 	_, err := e.Exec(ctx, `INSERT INTO cargo_platform.personal_data_request_event (tenant_id,request_id,event_no,kind,actor_id,note,at) VALUES ($1,$2,$3,$4,$5,$6,now())`,
 		tenant, id, n, kind, actor, noteArg)
@@ -429,17 +445,17 @@ func (p *PersonalData) Copy(ctx context.Context, cmd CopyPersonalData) (Personal
 		return PersonalDataCopy{}, err
 	}
 	if r.Status == RequestClosed {
-		return PersonalDataCopy{}, fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
+		return PersonalDataCopy{}, fmt.Errorf("%w: %w", orgapi.ErrRejected, errRequestClosed)
 	}
 	if len(cmd.Hits) == 0 {
-		return PersonalDataCopy{}, fmt.Errorf("%w: the hits confirmed as the person, by number (check the hits to_check first)", orgapi.ErrRejected)
+		return PersonalDataCopy{}, fmt.Errorf("%w: %w", orgapi.ErrRejected, errRequestUnchosen)
 	}
 	var chosen []kernel.PersonalDataHit
 	var numbers []string
 	for _, n := range cmd.Hits {
 		i := slices.IndexFunc(r.Hits, func(h kernel.PersonalDataHit) bool { return h.No == n })
 		if i < 0 || slices.ContainsFunc(chosen, func(h kernel.PersonalDataHit) bool { return h.No == n }) {
-			return PersonalDataCopy{}, fmt.Errorf("%w: hit %d is not one of the request's, or is named twice", orgapi.ErrRejected, n)
+			return PersonalDataCopy{}, fmt.Errorf("%w: %w: %d is not one of the request's, or is named twice", orgapi.ErrRejected, errRequestUnchosen, n)
 		}
 		chosen, numbers = append(chosen, r.Hits[i]), append(numbers, strconv.Itoa(n))
 	}
@@ -480,7 +496,7 @@ func (p *PersonalData) Copy(ctx context.Context, cmd CopyPersonalData) (Personal
 		case err != nil:
 			return err
 		case status == RequestClosed:
-			return fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
+			return fmt.Errorf("%w: %w", orgapi.ErrRejected, errRequestClosed)
 		case status == RequestOpen:
 			if _, err := e.Exec(ctx, `UPDATE cargo_platform.personal_data_request SET status='ANSWERED' WHERE tenant_id=$1 AND request_id=$2 AND status='OPEN'`,
 				cmd.TenantID, r.RequestID); err != nil {
@@ -498,8 +514,8 @@ func (p *PersonalData) Note(ctx context.Context, cmd NotePersonalDataRequest) (P
 		return PersonalDataRequest{}, err
 	}
 	note := strings.TrimSpace(cmd.Note)
-	if note == "" || len(note) > 500 {
-		return PersonalDataRequest{}, fmt.Errorf("%w: a note of 1 to 500 characters, without personal data", orgapi.ErrRejected)
+	if !textWithin(note, 500) {
+		return PersonalDataRequest{}, fmt.Errorf("%w: %w", orgapi.ErrRejected, errRequestText)
 	}
 	if err := p.tx(ctx, cmd.TenantID, func(ctx context.Context, e bentopg.Executor) error {
 		status, err := p.lock(ctx, e, cmd.TenantID, cmd.RequestID)
@@ -507,7 +523,7 @@ func (p *PersonalData) Note(ctx context.Context, cmd NotePersonalDataRequest) (P
 		case err != nil:
 			return err
 		case status == RequestClosed:
-			return fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
+			return fmt.Errorf("%w: %w", orgapi.ErrRejected, errRequestClosed)
 		}
 		return p.event(ctx, e, cmd.TenantID, cmd.RequestID, "NOTED", cmd.ActorID, note)
 	}); err != nil {
@@ -522,8 +538,8 @@ func (p *PersonalData) Close(ctx context.Context, cmd ClosePersonalDataRequest) 
 		return PersonalDataRequest{}, err
 	}
 	outcome := strings.TrimSpace(cmd.Outcome)
-	if outcome == "" || len(outcome) > 500 {
-		return PersonalDataRequest{}, fmt.Errorf("%w: an outcome of 1 to 500 characters, without personal data", orgapi.ErrRejected)
+	if !textWithin(outcome, 500) {
+		return PersonalDataRequest{}, fmt.Errorf("%w: %w", orgapi.ErrRejected, errRequestText)
 	}
 	already := false
 	if err := p.tx(ctx, cmd.TenantID, func(ctx context.Context, e bentopg.Executor) error {
@@ -540,7 +556,7 @@ func (p *PersonalData) Close(ctx context.Context, cmd ClosePersonalDataRequest) 
 			if already = was == outcome && by == cmd.ActorID; already {
 				return nil // the same close again
 			}
-			return fmt.Errorf("%w: the request is closed", orgapi.ErrRejected)
+			return fmt.Errorf("%w: %w", orgapi.ErrRejected, errRequestClosed)
 		}
 		tag, err := e.Exec(ctx, `UPDATE cargo_platform.personal_data_request SET status='CLOSED', closed_by=$3, closed_at=now(), outcome=$4
             WHERE tenant_id=$1 AND request_id=$2 AND status<>'CLOSED'`, cmd.TenantID, cmd.RequestID, cmd.ActorID, outcome)
@@ -565,7 +581,8 @@ func (p *PersonalData) Get(ctx context.Context, q GetPersonalDataRequest) (Perso
 	return p.existing(ctx, q.TenantID, q.RequestID)
 }
 
-// List answers the tenant's requests, oldest open first.
+// List answers the tenant's requests, those not closed first, the longest open first; then the closed, the latest closed
+// first (V2.196: closed ones no longer crowd out the open).
 func (p *PersonalData) List(ctx context.Context, q ListPersonalDataRequests) ([]PersonalDataRequest, error) {
 	if err := p.allowed(ctx, q.TenantID, q.ActorID); err != nil {
 		return nil, err
@@ -585,7 +602,7 @@ func (p *PersonalData) requests(ctx context.Context, tenant, status string, limi
 	out := []PersonalDataRequest{}
 	err := p.tx(ctx, tenant, func(ctx context.Context, e bentopg.Executor) error {
 		rows, err := e.Query(ctx, `SELECT `+personalDataColumns+` FROM cargo_platform.personal_data_request WHERE tenant_id=$1 AND ($2='' OR status=$2)
-            ORDER BY opened_at, request_id LIMIT $3`, tenant, status, limit)
+            ORDER BY (status='CLOSED'), CASE WHEN status<>'CLOSED' THEN opened_at END, closed_at DESC, request_id LIMIT $3`, tenant, status, limit)
 		if err != nil {
 			return err
 		}

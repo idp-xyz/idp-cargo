@@ -159,7 +159,34 @@ func (m *Module) GetScreeningCase(ctx context.Context, q api.GetScreeningCase) (
 	if err != nil {
 		return api.ScreeningCase{}, err
 	}
+	if err = m.nameEntries(ctx, q.TenantID, cs); err != nil {
+		return api.ScreeningCase{}, err
+	}
 	return cs[0], nil
+}
+
+// nameEntries writes the names of the entries matched, for the compliance staff alone, whose reads these are: whom a gate
+// refuses is told the party and its case, never an entry (V2.196: the names were never answered).
+func (m *Module) nameEntries(ctx context.Context, tenant string, cs []api.ScreeningCase) error {
+	if len(cs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(cs))
+	for i, c := range cs {
+		ids[i] = c.CaseID
+	}
+	names, err := m.queries(tenant).ScreeningEntryNames(ctx, tenant, ids)
+	if err != nil {
+		return wrap(err)
+	}
+	for _, c := range cs {
+		for _, r := range c.Runs {
+			for i, x := range r.Matches {
+				r.Matches[i].EntryName = names[application.EntryRef{ListID: x.ListID, Version: x.Version, No: x.EntryNo}]
+			}
+		}
+	}
+	return nil
 }
 
 // ListScreeningHolds lists the cases held, pending review or confirmed.
@@ -192,7 +219,7 @@ func (m *Module) ListScreeningHolds(ctx context.Context, q api.ListScreeningHold
 	if len(out) > limit {
 		out = out[:limit]
 	}
-	return out, nil
+	return out, m.nameEntries(ctx, q.TenantID, out)
 }
 
 // ListScreeningOfSubjects answers the cases of parties and of orders' addresses.

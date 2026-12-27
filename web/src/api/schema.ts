@@ -1292,7 +1292,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Attach a shipment split from a house of a CLOSED consolidation that plans ULDs, for the packs its refresh gave up (V2.127) */
+        /** Attach a shipment split from a house of a CLOSED consolidation that plans ULDs, for the packs its refresh gave up (V2.127): phy:AttachHouse */
         post: operations["phy.AttachSplitHouse"];
         delete?: never;
         options?: never;
@@ -2981,7 +2981,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A debtor's billing profile */
+        /** A debtor's billing profile; its bank account whole for who keeps the profiles or asks for fapiao, else its last four characters */
         get: operations["fin.GetBillingProfile"];
         put?: never;
         /** Set a debtor's billing profile */
@@ -3392,7 +3392,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** A fapiao record */
+        /** A fapiao record; the buyer's bank account as its billing profile shows it */
         get: operations["fin.GetFapiaoRecord"];
         put?: never;
         post?: never;
@@ -4022,7 +4022,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The debtor's fapiao */
+        /** The debtor's fapiao; the buyer's bank account as its billing profile shows it */
         get: operations["fin.ListFapiaoRecords"];
         put?: never;
         post?: never;
@@ -7974,7 +7974,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import a version of a list, with its source, digest and entries */
+        /** Import a version of a list, with its source, digest and entries: up to 16 MiB (V2.196) */
         post: operations["cus.ImportScreeningList"];
         delete?: never;
         options?: never;
@@ -8094,7 +8094,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel it */
+        /** Cancel it: sea:ConfigureSettings or sea:ApproveSettings by name */
         post: operations["sea.CancelSeaSettingsChange"];
         delete?: never;
         options?: never;

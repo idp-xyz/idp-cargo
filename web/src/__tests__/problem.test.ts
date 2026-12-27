@@ -49,7 +49,7 @@ describe('problems', () => {
   // V2.180 brings ORG's and RATE's screens (十一 3), V2.181 COM's and FUL's (十二 2), V2.182 PHY's and BOOK's (十三 3), V2.183
   // AIR's and SEA's (十四 2); a code
   // is a sentinel's, after "<context>: " or "<context> application: " (httpapi.businessCode).
-  it('have Chinese for every code of ORG, RATE, COM, FUL, PHY, BOOK, AIR, SEA, DOC (V2.186), EVT (V2.187), FIN (V2.190) and CUS (V2.192)', () => {
+  it('have Chinese for every code of ORG, RATE, COM, FUL, PHY, BOOK, AIR, SEA, DOC (V2.186), EVT (V2.187), FIN (V2.190), CUS (V2.192) and the persons’ requests (V2.196)', () => {
     const codes = new Set<string>();
     for (const dir of ['../internal/contexts/org', '../internal/contexts/rate', '../internal/contexts/com', '../internal/contexts/ful', '../internal/contexts/phy', '../internal/contexts/book', '../internal/contexts/air', '../internal/contexts/sea', '../internal/contexts/doc', '../internal/contexts/evt', '../internal/contexts/fin', '../internal/contexts/cus']) {
       const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.go') && !f.endsWith('_test.go'));
@@ -59,6 +59,9 @@ describe('problems', () => {
         for (const m of readFileSync(`${dir}/${f}`, 'utf8').matchAll(/Refuse\([^"]*"(CUS_[A-Z0-9_]+)"/g)) for (const code of m[1] === 'CUS_NO_' ? ['CUS_NO_FILER', 'CUS_NO_BROKER', 'CUS_NO_EXPORTER'] : [m[1]!]) codes.add(code);
       }
     }
+    // the persons' requests, which no context owns (bootstrap, V2.196)
+    for (const m of readFileSync('../internal/bootstrap/personal_data.go', 'utf8').matchAll(/errors\.New\("privacy: ([A-Z][A-Z0-9_]+): /g)) codes.add(m[1]!);
+    expect(codes.has('PRIVACY_REQUEST_UNCHOSEN')).toBe(true);
     // the settings ledgers' kinds, each a sentinel whose text is the code (V2.194)
     for (const f of ['ledger.go', 'review.go']) for (const m of readFileSync(`../internal/foundation/settings/${f}`, 'utf8').matchAll(/kind = "(SETTINGS_[A-Z_]+)"/g)) codes.add(m[1]!);
     expect(codes.has('SETTINGS_SAME_ACTOR') && codes.has('SETTINGS_ALREADY_REVIEWED')).toBe(true);

@@ -62,6 +62,8 @@ export interface CommandDialogProps {
   body: () => Record<string, unknown> | string;
   children: ReactNode;
   submitLabel?: string;
+  /** what the kept command says instead of its body, when that is too long to show (V2.196: a list of 20,000 entries) */
+  keptAs?: (body: Record<string, unknown>) => string;
   /** after success: refresh what shows the result. sent is the body as it was sent: one kept from an earlier opening names
    * its own ids, not the form's (V2.192's review, L5) */
   onDone?: (answer: Answer<unknown>, sent: Record<string, unknown>) => void;
@@ -236,7 +238,7 @@ export function CommandDialog(props: CommandDialogProps) {
                 <span>{resendCodes.has(state.problem.code) ? messageOf(state.problem).text : c.unknown}</span>
                 <details className="text-[13px]" open>
                   <summary className="cursor-pointer select-none">{c.keptBody}</summary>
-                  <pre className="whitespace-pre-wrap break-all font-mono text-[13px]">{JSON.stringify(JSON.parse(state.prepared.body), null, 2)}</pre>
+                  <pre className="whitespace-pre-wrap break-all font-mono text-[13px]">{props.keptAs ? props.keptAs(JSON.parse(state.prepared.body) as Record<string, unknown>) : JSON.stringify(JSON.parse(state.prepared.body), null, 2)}</pre>
                 </details>
               </div>
             )}
