@@ -3,6 +3,7 @@ import { Button } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { customsSays } from '../../i18n/customs';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -143,7 +144,7 @@ function Checks({ x }: { x: Receipt }) {
   return (
     <span className="flex flex-col">
       {(x.checks ?? []).map((k) => (
-        <span key={k.no}>{k.outcome === 'NOT_MATCHED' ? r.differs(customsSays(k.reason)) : k.outcome === 'DISPUTED' ? r.disputedBy(k.by ?? '', k.reason ?? '') : r.checkedBy(k.by ?? '')}</span>
+        <span key={k.no}>{k.outcome === 'NOT_MATCHED' ? r.differs(customsSays(k.reason)) : k.outcome === 'DISPUTED' ? r.disputedBy(who(k.by), k.reason ?? '') : r.checkedBy(who(k.by))}</span>
       ))}
     </span>
   );
@@ -197,7 +198,7 @@ export function ReceiptsPanel({ of, receipts }: { of: ReceiptsOf; receipts: Rece
     ...(of.l0 ? [] : [{ id: 'about', header: r.cols.about, accessorFn: (x: Receipt) => x.submission_id ?? '' } as Column<Receipt>]),
     { id: 'reason', header: r.cols.reason, accessorFn: (x) => x.reason ?? '' },
     { id: 'evidence', header: r.cols.evidence, enableSorting: false, accessorFn: () => '', cell: (x) => <EvidenceView reference={x.row.original.evidence_ref} sha={x.row.original.evidence_sha256} /> },
-    { id: 'by', header: r.cols.by, accessorFn: (x) => x.recorded_by ?? '' },
+    { id: 'by', header: r.cols.by, accessorFn: (x) => who(x.recorded_by) },
     { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (x) => {
       const o = x.row.original;
       const may = receiptSteps(o, of, me);

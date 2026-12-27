@@ -35,6 +35,7 @@ type purgeSources struct {
 	reads readPurge // V2.168: the read log
 	// requests are the personal data requests closed three years ago (V2.172)
 	requests readPurge
+	people   readPurge // the people not seen for three years (V2.199)
 }
 
 // readPurge is the platform's read log, as the worker purges it.
@@ -135,6 +136,12 @@ func (w *CaseWorker) purgePersonalData(ctx context.Context, tenant string) {
 	if p.requests != nil { // V2.172: the personal data requests closed three years ago
 		run("PLATFORM", "personal_data_request", func() (int, bool, error) {
 			n, err := p.requests.Purge(ctx, tenant, purgeBatch)
+			return full(n, purgeBatch, err)
+		})
+	}
+	if p.people != nil {
+		run("PLATFORM", "person", func() (int, bool, error) {
+			n, err := p.people.Purge(ctx, tenant, purgeBatch)
 			return full(n, purgeBatch, err)
 		})
 	}

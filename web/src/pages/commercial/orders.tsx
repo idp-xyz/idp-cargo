@@ -8,6 +8,7 @@ import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
 import { serverNow } from '../../api/clock';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -86,7 +87,7 @@ export function OrdersPage() {
       { id: 'quote', header: o.cols.quote, accessorFn: (r) => r.quote_id ?? '', cell: (c) => <Link to="/quotes/$id" params={{ id: c.row.original.quote_id ?? '' }} className="text-idpxyz-accent underline">{c.row.original.quote_id}</Link> },
       { id: 'status', header: o.cols.status, accessorFn: (r) => enums.name('com.order.status', r.status), cell: (c) => <Tag tone={orderTone(c.row.original.status)}>{enums.name('com.order.status', c.row.original.status)}</Tag> },
       { id: 'recordedAt', header: o.cols.recordedAt, accessorFn: (r) => r.recorded_at ?? '', cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
-      { id: 'recordedBy', header: o.cols.recordedBy, accessorFn: (r) => r.recorded_by ?? '' },
+      { id: 'recordedBy', header: o.cols.recordedBy, accessorFn: (r) => who(r.recorded_by) },
     ],
     [enums.ready], // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -269,13 +270,13 @@ export function OrderPage() {
         [o.facts.legalEntity, x.legal_entity_id],
         [o.facts.quote, <Link key="q" to="/quotes/$id" params={{ id: x.quote_id ?? '' }} className="text-idpxyz-accent underline">{o.quoteAt(x.quote_id ?? '', x.quote_revision ?? 0)}</Link>],
         [o.facts.status, <Coded key="s" code={x.status} name={enums.name('com.order.status', x.status)} />],
-        [o.facts.recorded, <span key="r">{x.recorded_by} · <DateTime at={x.recorded_at} /></span>],
+        [o.facts.recorded, <span key="r">{who(x.recorded_by)} · <DateTime at={x.recorded_at} /></span>],
         [o.facts.terms, terms?.incoterms_rule ? `${enums.name('com.incoterms.rule', terms.incoterms_rule)} ${terms.incoterms_version ?? ''} · ${terms.named_place ?? ''}` : <Unset />],
         [o.facts.serviceLevel, terms?.service_level || <Unset />],
         [o.facts.transport, t?.mode ? [enums.name('transport.mode', t.mode), t.container_mode ? enums.name('transport.container_mode', t.container_mode) : '', t.movement ? enums.name('com.movement', t.movement) : ''].filter(Boolean).join(zhCN.sep) : <Unset />],
         [o.facts.customs, x.export_customs?.arrangement ? `${enums.name('com.customs', x.export_customs.arrangement)}${x.export_customs.broker_party_id ? ` · ${x.export_customs.broker_party_id}` : ''}` : <Unset />],
-        ...(x.cancelled_at && !x.cancelled_at.startsWith('0001') ? [[o.facts.cancelled, <span key="x">{x.cancelled_by} · <DateTime at={x.cancelled_at} /></span>] as [string, ReactNode]] : []),
-        ...(x.closed_at && !x.closed_at.startsWith('0001') ? [[o.facts.closed, <span key="y">{x.closed_by} · <DateTime at={x.closed_at} /></span>] as [string, ReactNode]] : []),
+        ...(x.cancelled_at && !x.cancelled_at.startsWith('0001') ? [[o.facts.cancelled, <span key="x">{who(x.cancelled_by)} · <DateTime at={x.cancelled_at} /></span>] as [string, ReactNode]] : []),
+        ...(x.closed_at && !x.closed_at.startsWith('0001') ? [[o.facts.closed, <span key="y">{who(x.closed_by)} · <DateTime at={x.closed_at} /></span>] as [string, ReactNode]] : []),
       ]} />
     </Section>
   );
@@ -350,7 +351,7 @@ function ObligationsTable({ order, onDialog, open }: { order: CustomerOrder; onD
       { id: 'volume', header: o.obCols.volume, enableSorting: false, accessorFn: () => '', cell: (c) => <QtyView q={c.row.original.volume} /> },
       { id: 'status', header: o.obCols.status, accessorFn: (r) => enums.name('com.obligation.status', r.status) },
       { id: 'version', header: o.obCols.version, accessorFn: (r) => r.version ?? 0, sortFn: 'basic' },
-      { id: 'allocated', header: o.obCols.allocated, accessorFn: (r) => r.allocated_at ?? '', cell: (c) => <span title={c.row.original.allocated_by}><DateTime at={c.row.original.allocated_at} /></span> },
+      { id: 'allocated', header: o.obCols.allocated, accessorFn: (r) => r.allocated_at ?? '', cell: (c) => <span title={who(c.row.original.allocated_by)}><DateTime at={c.row.original.allocated_at} /></span> },
       {
         id: 'ops', header: '', enableSorting: false, accessorFn: () => '',
         cell: (c) => {
@@ -411,7 +412,7 @@ function ReservationsTable({ reservations, onDialog }: { reservations: Reservati
     { id: 'obligation', header: o.resCols.obligation, accessorFn: (r) => r.obligation_id ?? '' },
     { id: 'version', header: o.resCols.version, accessorFn: (r) => r.obligation_version ?? 0, sortFn: 'basic' },
     { id: 'shipment', header: o.resCols.shipment, accessorFn: (r) => r.shipment_id ?? '', cell: (c) => <Link to="/shipments/$id" params={{ id: c.row.original.shipment_id ?? '' }} className="text-idpxyz-accent underline">{c.row.original.shipment_id}</Link> },
-    { id: 'reserved', header: o.resCols.reserved, accessorFn: (r) => r.reserved_at ?? '', cell: (c) => <span title={c.row.original.reserved_by}><DateTime at={c.row.original.reserved_at} /></span> },
+    { id: 'reserved', header: o.resCols.reserved, accessorFn: (r) => r.reserved_at ?? '', cell: (c) => <span title={who(c.row.original.reserved_by)}><DateTime at={c.row.original.reserved_at} /></span> },
     { id: 'released', header: o.resCols.released, accessorFn: (r) => r.released_at ?? '', cell: (c) => <DateTime at={c.row.original.released_at} /> },
     // rendered from the cell: the shipment reads change after the table first takes its rows
     { id: 'held', header: o.resCols.held, enableSorting: false, accessorFn: () => '', cell: (c) => o.heldBy[state(c.row.original)] },
@@ -465,7 +466,7 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
       { id: 'party', header: o.partyCols.party, accessorFn: (r) => r.legal_name ?? r.to_order ?? '', cell: (c) => (c.row.original.kind === 'TO_ORDER' ? <span>{c.row.original.to_order}</span> : <span title={c.row.original.party_id}>{zhCN.withNote(c.row.original.legal_name ?? '', c.row.original.party_id ?? '')}</span>) },
       { id: 'address', header: o.partyCols.address, enableSorting: false, accessorFn: () => '', cell: (c) => { const a = c.row.original.address?.address; return a ? [a.name, ...(a.lines ?? []), a.city, a.country_code].filter(Boolean).join(zhCN.sep) : <Unset />; } },
       { id: 'contact', header: o.partyCols.contact, enableSorting: false, accessorFn: () => '', cell: (c) => { const k = c.row.original.contact?.contact; return k ? [k.name, k.phone, k.email].filter(Boolean).join(zhCN.sep) : c.row.original.has_contact ? o.contactHidden : <Unset />; } },
-      { id: 'setBy', header: o.partyCols.setBy, accessorFn: (r) => r.set_by ?? '', cell: (c) => <span title={c.row.original.reason}>{c.row.original.set_by} · <DateTime at={c.row.original.set_at} dateOnly /></span> },
+      { id: 'setBy', header: o.partyCols.setBy, accessorFn: (r) => who(r.set_by), cell: (c) => <span title={c.row.original.reason}>{who(c.row.original.set_by)} · <DateTime at={c.row.original.set_at} dateOnly /></span> },
     ],
     [enums.ready], // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -507,7 +508,7 @@ function PartiesPanel({ orderId, open, onDialog }: { orderId: string; open: bool
             {locks.map((k) => (
               <li key={k.holder_id} className="flex items-center gap-3">
                 <span>{k.holder_id}</span>
-                <span className="text-idpxyz-textMuted">{k.locked_by} · <DateTime at={k.locked_at} /></span>
+                <span className="text-idpxyz-textMuted">{who(k.locked_by)} · <DateTime at={k.locked_at} /></span>
                 {allowed('com:ReleaseOrderPartyLock') && <Button variant="outline" className="text-[13px]" onClick={() => onDialog({ release: k.holder_id ?? '' })}>{o.actions.release}</Button>}
               </li>
             ))}

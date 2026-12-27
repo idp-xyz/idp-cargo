@@ -5,6 +5,7 @@ import type { components } from '../../api/schema';
 import { fetchEvidence, getJSON, type Answer } from '../../api/http';
 import type { Problem } from '../../api/problem';
 import { useEnums } from '../../api/enums';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { customsSays } from '../../i18n/customs';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -224,7 +225,7 @@ export function Outcomes({ list, block }: { list?: HandOverOutcome[]; block?: st
       {block && <span>{customsSays(block)}</span>}
       {(list ?? []).map((o) => (
         <span key={o.no} className="flex flex-col items-start">
-          <span>{enums.name('cus.hand_over.outcome', o.outcome)}{o.reason && zhCN.colon}{customsSays(o.reason)} · {o.recorded_by}</span>
+          <span>{enums.name('cus.hand_over.outcome', o.outcome)}{o.reason && zhCN.colon}{customsSays(o.reason)} · {who(o.recorded_by)}</span>
           {/* customs' own answer returned it: its evidence is the receipt */}
           {o.outcome !== 'RETURNED' && (o.evidence_ref || o.evidence_sha256) && <EvidenceView reference={o.evidence_ref} sha={o.evidence_sha256} />}
         </span>

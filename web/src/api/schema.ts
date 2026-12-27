@@ -7280,6 +7280,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tenant's people who signed in: the name to show for an actor_id, the roles, and whether seen in the last 90 days; those seen last first */
+        get: operations["platform.ListPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/personal-data-requests": {
         parameters: {
             query?: never;
@@ -9338,6 +9355,12 @@ export interface components {
         };
         "bootstrap.OnboardingProfiles": {
             items?: components["schemas"]["bootstrap.Profile"][];
+        };
+        "bootstrap.Person": {
+            actor_id?: string;
+            name?: string;
+            recent?: boolean;
+            roles?: string[];
         };
         "bootstrap.PersonalDataCopy": {
             items?: components["schemas"]["bootstrap.PersonalDataCopyItem"][];
@@ -33794,6 +33817,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["org.CarrierULDSpecReceipt"];
+                };
+            };
+            /** @description a problem */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    "platform.ListPeople": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items?: components["schemas"]["bootstrap.Person"][];
+                    };
                 };
             };
             /** @description a problem */

@@ -145,6 +145,16 @@ export function withTab(tabs: readonly Tab[], id: string): Tab[] {
   return tabs.some((t) => t.id === id) ? [...tabs] : [...tabs, { id, name: tabTitle(id) }];
 }
 
+/** The page shown went to another address in the same place of the history: another part of the record, another filter
+ * (V2.199). Its tab goes with it instead of a second one of the same name; a tab of that address already there stays,
+ * pinned when either was. */
+export function movedTab(tabs: readonly Tab[], was: string, now: string): Tab[] {
+  if (was === HOME || was === now || was.split(/[?#]/)[0] !== now.split(/[?#]/)[0]) return [...tabs];
+  const pinned = tabs.some((t) => t.id === was && t.pinned);
+  if (tabs.some((t) => t.id === now)) return tabs.filter((t) => t.id !== was).map((t) => (t.id === now && pinned ? { ...t, pinned } : t));
+  return tabs.map((t) => (t.id === was ? { ...t, id: now, name: tabTitle(now) } : t));
+}
+
 /** Closes a tab (never the home tab); returns the tabs left and the tab to show if the closed one was shown. */
 export function closeTab(tabs: readonly Tab[], id: string, active: string): { tabs: Tab[]; show: string } {
   if (id === HOME) return { tabs: [...tabs], show: active };
@@ -158,3 +168,9 @@ export function closeTab(tabs: readonly Tab[], id: string, active: string): { ta
 export function initialTabs(): Tab[] {
   return [{ id: HOME, name: zhCN.shell.myToDos, pinned: true, closable: false }];
 }
+
+/** Whether a navigation takes the page shown down, for a page that asks before what is typed in it is lost: another page,
+ * or the same one opened at another address, which starts anew; its own tab or filter chosen in place keeps it (V2.199's
+ * recheck, N1). The sign-in's own way out is not held back. */
+export const leavesPage = ({ current, next, action }: { current: { pathname: string }; next: { pathname: string }; action: string }): boolean =>
+  (action !== 'REPLACE' || next.pathname !== current.pathname) && next.pathname !== '/login';

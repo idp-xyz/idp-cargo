@@ -132,7 +132,7 @@ export const notRead = /^([A-Z]+): /;
 
 export const privacy = {
   title: '个人信息',
-  contexts: { ORG: '交易方资料', COM: '订单', SEA: '箱子的 VGM', DOC: '单证发送' } as Record<string, string>,
+  contexts: { ORG: '交易方资料', COM: '订单', SEA: '箱子的 VGM', DOC: '单证发送', PLATFORM: '登录过的用户' } as Record<string, string>,
   tabs: { requests: '本人的请求', due: '到期的订单联系人', transfers: '出境登记' },
   requests: {
     note: '有人要求查阅、更正或删除自己的个人信息时，在这里登记。平台找出保存了这个人信息的地方；登记的内容里不留姓名和联系方式。',
@@ -147,13 +147,13 @@ export const privacy = {
   request: {
     title: (id: string) => `请求 ${id}`, tabs: { places: '找到的地方', log: '处理记录' },
     facts: { kind: '要求', reference: '工单号', lookedFor: '按什么找', opened: '登记', closed: '结案', outcome: '处理结果' },
-    values: { name: '姓名', phone: '电话', mobile: '手机', email: '邮箱', contact: '找到的联系人', purposes: '用途', status: '状态', role: '在订单上是', source: '从哪来' } as Record<string, string>,
+    values: { name: '姓名', phone: '电话', mobile: '手机', email: '邮箱', contact: '找到的联系人', purposes: '用途', status: '状态', role: '在订单上是', roles: '角色', source: '从哪来' } as Record<string, string>,
     sources: { ORG: '交易方的通讯录', ORDER: '只登记在这张订单上' } as Record<string, string>,
     incomplete: (names: string) => `${names}里的地方太多，没有列全：用更完整的姓名、电话或邮箱另登记一个请求。`,
     nothing: '哪里都没有找到这个人的信息。', placesTitle: '找到的地方',
     cols: { choose: '是本人', no: '序号', where: '在哪里', matched: '按什么对上', versions: '第几版', check: '核对', act: '' },
     toCheck: '只有姓名或电话对上，可能是别人：先核对', choose: (no: number) => `第 ${no} 处是本人`,
-    places: { PARTY_CONTACT: (s: string, i: string) => `交易方 ${s} 的联系人（${i}）`, ORDER_CONTACT: (s: string, i: string) => `订单 ${s} 上${i}的联系人`, VGM_SIGNATORY: (s: string) => `箱子 ${s} 的 VGM 签字人`, DISPATCH_CONTACT: (s: string) => `单证发送 ${s}` } as Record<string, (subject: string, item: string) => string>,
+    places: { PARTY_CONTACT: (s: string, i: string) => `交易方 ${s} 的联系人（${i}）`, ORDER_CONTACT: (s: string, i: string) => `订单 ${s} 上${i}的联系人`, VGM_SIGNATORY: (s: string) => `箱子 ${s} 的 VGM 签字人`, DISPATCH_CONTACT: (s: string) => `单证发送 ${s}`, PERSON: (s: string) => `登录过的用户 ${s} 的姓名（要更正，在身份平台改；登录后跟着改）` } as Record<string, (subject: string, item: string) => string>,
     next: {
       ACCESS: '核对后勾选确实是本人的，生成副本交给本人；本人确认以后结案。', CORRECTION: '核对后到相应的页面更正，在这里备注做了什么，再结案。',
       DELETION: '核对后到相应的页面清除。订单的联系人在保留期内不能清除，向本人说明；在这里备注做了什么，再结案。', CLOSED: '已经结案，不能再改。',

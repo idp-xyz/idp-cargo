@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { commandSpec } from '../api/http';
 import { destinationOf } from '../api/where';
+import { keepPeople } from '../api/people';
 import { can } from '../api/permissions';
 import { answerNow, assignBody, caseSteps, caseWhy, consolidationCases, dateAnswerBody, dueRank, exceptionsCSVCells, exceptionsCSVHeader, exceptionsParams, flightsText, mayDo, offloadedColumns, pastDue, readAnswer, severityRank, subjectHref, takeBody } from '../pages/exceptions/exceptions';
 import { handledAt } from '../pages/todos/model';
+import { zhCN } from '../i18n/zh-CN';
+
+const id = (text: string) => ({ text, asID: true });
 
 // 验收标准_阶段11_界面.md 十九 10: the case list's parameters and export, what each command sends, which buttons a case's
 // status, kind, role and holder give, the customer's date answer, the pieces offloaded, and where a case opens.
@@ -67,10 +71,15 @@ describe('what may be done to a case (十九 5, 9)', () => {
     expect(takeBody(false, ' 我来跟 ')).toEqual({ reason: '我来跟' });
     expect(takeBody(true, '')).toMatch(/原因/);
     expect(takeBody(true, '他今天休息了')).toEqual({ reason: '他今天休息了' });
-    expect(assignBody('ops-1', '', '换班交接')).toMatch(/转交给/);
-    expect(assignBody('ops-1', 'ops-1 ', '换班交接')).toBe('这个案现在就由这个人处理');
-    expect(assignBody('ops-1', 'ops-2', '')).toMatch(/原因/);
-    expect(assignBody('', ' ops-2 ', ' 换班交接 ')).toEqual({ assignee: 'ops-2', reason: '换班交接' });
+    expect(assignBody('ops-1', id(''), '换班交接')).toMatch(/转交给/);
+    expect(assignBody('ops-1', id('ops-1 '), '换班交接')).toBe('这个案现在就由这个人处理');
+    expect(assignBody('ops-1', id('ops-2'), '')).toMatch(/原因/);
+    expect(assignBody('', id(' ops-2 '), ' 换班交接 ')).toEqual({ assignee: 'ops-2', reason: '换班交接' });
+    // a name that two have, or nobody has, is not sent as an id (V2.199's review, M2)
+    keepPeople([{ actor_id: 'u-1', name: '王伟' }, { actor_id: 'u-2', name: '王伟' }, { actor_id: 'u-3', name: '李朵' }]);
+    expect([assignBody('', { text: '王伟', asID: false }, '换班交接'), assignBody('', { text: '李', asID: true }, '换班交接'), assignBody('', { text: 'ops-2', asID: false }, '换班交接'), assignBody('u-3', { text: '李朵', asID: false }, '换班交接'), assignBody('', { text: '李朵', asID: false }, '换班交接')])
+      .toEqual([zhCN.people.shared('王伟', 2), zhCN.people.nobody('李'), zhCN.people.sayID('ops-2'), '这个案现在就由这个人处理', { assignee: 'u-3', reason: '换班交接' }]);
+    keepPeople([]);
   });
   it('every change is made at the revision read', () => {
     for (const c of ['take', 'assign', 'notes', 'cancel']) expect(commandSpec('POST', `/v1/exception-cases/K-1/${c}`)?.ifMatch, c).toBe(true);

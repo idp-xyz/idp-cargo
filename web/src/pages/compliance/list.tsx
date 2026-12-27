@@ -5,6 +5,7 @@ import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import type { components } from '../../api/schema';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -50,7 +51,7 @@ function OneList({ id }: { id: string }) {
   const show = (d: 'import' | Version) => { setNotice(''); setDoing(d); };
   const done = (text: string) => { setDoing(null); setNotice(text); refreshScreening(qc); };
   const web = (url?: string) => (/^https?:\/\//.test(url ?? '') ? <a href={url} target="_blank" rel="noreferrer noopener" className={`${link} break-all`}>{url}</a> : url);
-  const who = (by?: string, at?: string) => (isSet(at) ? <span>{by} · <DateTime at={at} /></span> : null);
+  const whoWhen = (by?: string, at?: string) => (isSet(at) ? <span>{who(by)} · <DateTime at={at} /></span> : null);
   return (
     <>
       <DetailPage back={{ to: '/screening', label: zhCN.screening.title }} title={x.title ?? id}
@@ -71,8 +72,8 @@ function OneList({ id }: { id: string }) {
                 { id: 'source', header: l.cols.source, accessorFn: (v) => v.source_url ?? '', cell: (c) => web(c.row.original.source_url) },
                 { id: 'retrieved', header: l.cols.retrieved, accessorFn: (v) => v.retrieved_at ?? '', cell: (c) => <DateTime at={c.row.original.retrieved_at} /> },
                 { id: 'sha', header: l.cols.sha, accessorFn: (v) => v.sha256 ?? '', cell: (c) => <span className="break-all font-mono text-[13px]">{c.row.original.sha256}</span> },
-                { id: 'imported', header: l.cols.imported, accessorFn: (v) => v.imported_at ?? '', cell: (c) => who(c.row.original.imported_by, c.row.original.imported_at) },
-                { id: 'verified', header: l.cols.verified, accessorFn: (v) => (isSet(v.verified_at) ? (v.verified_at ?? '') : ''), cell: (c) => who(c.row.original.verified_by, c.row.original.verified_at) },
+                { id: 'imported', header: l.cols.imported, accessorFn: (v) => v.imported_at ?? '', cell: (c) => whoWhen(c.row.original.imported_by, c.row.original.imported_at) },
+                { id: 'verified', header: l.cols.verified, accessorFn: (v) => (isSet(v.verified_at) ? (v.verified_at ?? '') : ''), cell: (c) => whoWhen(c.row.original.verified_by, c.row.original.verified_at) },
                 { id: 'ops', header: l.cols.ops, enableSorting: false, accessorFn: () => '', cell: (c) => {
                   const v = c.row.original;
                   return (

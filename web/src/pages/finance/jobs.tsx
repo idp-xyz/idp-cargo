@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
@@ -270,7 +271,7 @@ function LineVersions({ line, currency }: { line: ChargeLine; currency: string }
       <span>{enums.name(c.row.original.side === 'SELL' ? 'fin.sell.status' : 'fin.cost.status', c.row.original.status)}{c.row.original.invoice_id && <> · <NoteLink id={c.row.original.invoice_id} /></>}</span>) },
     { id: 'change', header: j.verCols.change, accessorFn: (v) => (v.change_type ? enums.name('fin.cost.change', v.change_type) : '') },
     { id: 'reason', header: zhCN.reason.label, accessorFn: (v) => v.reason ?? '' },
-    { id: 'by', header: j.verCols.by, accessorFn: (v) => v.recorded_by ?? '' },
+    { id: 'by', header: j.verCols.by, accessorFn: (v) => who(v.recorded_by) },
     { id: 'at', header: j.verCols.at, accessorFn: (v) => v.recorded_at ?? '', cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
   ];
   return (
@@ -361,7 +362,7 @@ function JobHistory({ job }: { job: FreightJob }) {
             { id: 'quote', header: h.quote, accessorFn: (b) => (b.quote_id ? h.quoteRevision(b.quote_id, b.quote_revision ?? 0) : '') },
             { id: 'order', header: h.order, accessorFn: (b) => b.order_id ?? '' },
             { id: 'plan', header: h.plan, accessorFn: (b) => (b.plan_version ? String(b.plan_version) : '') },
-            { id: 'by', header: j.verCols.by, accessorFn: (b) => b.applied_by ?? '' },
+            { id: 'by', header: j.verCols.by, accessorFn: (b) => who(b.applied_by) },
             { id: 'at', header: j.verCols.at, accessorFn: (b) => b.applied_at ?? '', cell: (c) => <DateTime at={c.row.original.applied_at} /> },
           ]} />
       </Section>
@@ -372,7 +373,7 @@ function JobHistory({ job }: { job: FreightJob }) {
             { id: 'on', header: h.on, accessorFn: (r) => r.on ?? '' },
             { id: 'source', header: h.source, accessorFn: (r) => enums.name('fin.job.recognition', r.source) },
             { id: 'reason', header: zhCN.reason.label, accessorFn: (r) => r.reason ?? '' },
-            { id: 'by', header: j.verCols.by, accessorFn: (r) => r.recorded_by ?? '' },
+            { id: 'by', header: j.verCols.by, accessorFn: (r) => who(r.recorded_by) },
             { id: 'at', header: j.verCols.at, accessorFn: (r) => r.recorded_at ?? '', cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
           ]} />
       </Section>
@@ -382,7 +383,7 @@ function JobHistory({ job }: { job: FreightJob }) {
             { id: 'no', header: h.no, accessorFn: (r) => r.no ?? 0, sortFn: 'basic' },
             { id: 'kind', header: h.kind, accessorFn: (r) => enums.name('fin.job.closure', r.kind) },
             { id: 'reason', header: zhCN.reason.label, accessorFn: (r) => r.reason ?? '' },
-            { id: 'by', header: j.verCols.by, accessorFn: (r) => r.recorded_by ?? '' },
+            { id: 'by', header: j.verCols.by, accessorFn: (r) => who(r.recorded_by) },
             { id: 'at', header: j.verCols.at, accessorFn: (r) => r.recorded_at ?? '', cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
           ]} />
       </Section>

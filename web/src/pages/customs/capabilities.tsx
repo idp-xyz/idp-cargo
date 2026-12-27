@@ -6,6 +6,7 @@ import { getJSON } from '../../api/http';
 import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -130,7 +131,7 @@ export function CapabilitiesPage() {
               { id: 'level', header: p.cols.level, accessorFn: (v) => v.level ?? '' },
               { id: 'brokers', header: p.cols.brokers, accessorFn: (v) => (v.brokers ?? []).map((b) => b.party_id).join(zhCN.sep) },
               { id: 'reason', header: p.cols.reason, accessorFn: (v) => v.reason ?? '' },
-              { id: 'by', header: p.cols.by, accessorFn: (v) => v.recorded_by ?? '' },
+              { id: 'by', header: p.cols.by, accessorFn: (v) => who(v.recorded_by) },
               { id: 'at', header: p.cols.at, accessorFn: (v) => v.recorded_at ?? '', cell: (v) => <DateTime at={v.row.original.recorded_at} /> },
             ]} />
         </Section>

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Outlet, useNavigate, useRouterState } from '@tanstack/react-router';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ActivityBar,
@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { LoadingState } from '@idpxyz/ui-primitives';
 import { enumerationsQuery, meQuery, nameOf, toDosQuery } from '../api/queries';
+import { peopleQuery } from '../api/people';
 import { legalEntitiesQuery, setLegalEntity, useLegalEntity, verifiedOf } from '../api/entity';
 import { can } from '../api/permissions';
 import { serverOffsetMs } from '../api/clock';
@@ -40,7 +41,7 @@ import { getSession } from '../auth/session';
 import { zhCN } from '../i18n/zh-CN';
 import { isPartial, rolesFor } from '../pages/todos/model';
 import { visibleMenu } from './menu';
-import { HOME, builtItemOf, closeTab, initialTabs, onStayed, tabIdOf, withTab } from './tabs';
+import { HOME, builtItemOf, closeTab, initialTabs, movedTab, onStayed, tabIdOf, withTab } from './tabs';
 
 // The shell (验收标准_阶段11_界面.md 十 6–9): idp-ui's workbench (title bar, activity bar, side bar, work tabs, status
 // bar, command palette) with CargoPai's menu, as /v1/me allows.
@@ -66,6 +67,8 @@ export function Shell() {
   const me = useQuery(meQuery);
   const enums = useQuery(enumerationsQuery);
   const cfg = useQuery(uiConfigQuery);
+  // after /v1/me, which records the person who signed in: they are among the people read here (V2.199)
+  const people = useQuery({ ...peopleQuery, enabled: me.isSuccess });
   const firstRole = rolesFor(me.data)[0] ?? '';
   const todos = useQuery({ ...toDosQuery(firstRole), enabled: me.isSuccess });
   const blocking = (todos.data?.items ?? []).filter((t) => t.blocking).length;
@@ -97,11 +100,31 @@ export function Shell() {
   // the shown tab being closed, and the page shown instead: it goes when its page is left, as the page may hold it back
   // (unsaved changes; V2.192's review, L2)
   const leaving = useRef<{ id: string; to: string } | null>(null);
-  useEffect(() => {
+  const router = useRouter();
+  const shown = useRef(active);
+  const replaced = useRef(false);
+  useEffect(() => router.history.subscribe((e: { action: { type: string } }) => { replaced.current = e.action.type === 'REPLACE'; }), [router]);
+  // before the screen is drawn, and the page's own tab among those shown meanwhile: for a rendering without it the
+  // workbench would take the page down and build it anew, with what was typed in it lost (V2.199)
+  useLayoutEffect(() => {
     const gone = leaving.current?.to === active ? leaving.current.id : '';
+    const was = replaced.current ? shown.current : active;
     leaving.current = null;
-    setTabs((ts) => withTab(ts.filter((t) => t.id !== gone), active));
+    shown.current = active;
+    setTabs((ts) => withTab(movedTab(ts.filter((t) => t.id !== gone), was, active), active));
   }, [active]);
+  // A page opened anew starts anew, also when the same page was shown at another address: its filters and its tab are the new
+  // address's (V2.199's review, M5). Another query in the same place of the history (a tab or a filter chosen on the page)
+  // keeps the page. The address is that of the page shown, which follows the location's.
+  const address = useRouterState({ select: (s) => { const leaf = s.matches.at(-1); return `${leaf?.pathname ?? ''}${JSON.stringify(leaf?.search ?? {})}`; } });
+  const place = useRouterState({ select: (s) => s.location.state.__TSR_index });
+  const [visit, setVisit] = useState({ address, place, no: 0 });
+  // another place whose address is the one shown (gone back to, say) is where the page is now; a navigation under way is not
+  // there yet (the recheck's N4)
+  const here = useRouterState({ select: (s) => `${s.location.pathname}${JSON.stringify(s.location.search)}` });
+  if (visit.address !== address) setVisit({ address, place, no: visit.place === place ? visit.no : visit.no + 1 });
+  else if (visit.place !== place && here === address) setVisit({ ...visit, place });
+  const shownTabs = tabs.some((t) => t.id === active) ? tabs : withTab(tabs, active);
   useEffect(() => onStayed(() => { leaving.current = null; }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -227,7 +250,7 @@ export function Shell() {
         <div className="flex-1 flex flex-col overflow-hidden min-w-0 min-h-0">
           <div className="flex-1 flex flex-col overflow-hidden min-h-0">
             <EditorGroup
-              group={{ id: 'main', tabs, activeTab: active }}
+              group={{ id: 'main', tabs: shownTabs, activeTab: active }}
               isActive
               showSplitButtons={false}
               onActivate={() => {}}
@@ -254,9 +277,11 @@ export function Shell() {
               onSplitDown={() => {}}
               renderContent={() => (
                 <main id={MAIN} tabIndex={-1} aria-label={zhCN.shell.main} className="flex-1 min-h-0 flex flex-col overflow-hidden outline-none">
-                  {/* what a person may do is known first: a page would say that they may not (V2.196, and its recheck, N4) */}
-                  {me.data ? <Outlet />
-                    : me.isPending ? <LoadingState title={zhCN.states.loading} />
+                  {/* what a person may do is known first: a page would say that they may not (V2.196, and its recheck, N4);
+                      then the people's names, or that they could not be read: a page would show ids (V2.199). The first answer
+                      only: a read that failed is pending again at the next one, and the page stays (its review, M1) */}
+                  {me.data && people.isFetched ? <Fragment key={visit.no}><Outlet /></Fragment>
+                    : me.data || me.isPending ? <LoadingState title={zhCN.states.loading} />
                     : <div className="p-4"><ProblemView error={me.error} onRetry={() => void me.refetch()} /></div>}
                 </main>
               )}

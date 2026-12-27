@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -124,7 +125,7 @@ function Provisions() {
             { id: 'contacts', header: t.cols.contacts, accessorFn: (d) => abroad(d).length, sortFn: 'basic' },
             { id: 'path', header: t.cols.path, accessorFn: paths },
             { id: 'state', header: t.cols.state, accessorFn: (d) => enums.name('doc.dispatch.state', d.state) },
-            { id: 'prepared', header: t.cols.prepared, accessorFn: (d) => d.prepared_at ?? '', cell: (c) => <span>{c.row.original.prepared_by} · <DateTime at={c.row.original.prepared_at} /></span> },
+            { id: 'prepared', header: t.cols.prepared, accessorFn: (d) => d.prepared_at ?? '', cell: (c) => <span>{who(c.row.original.prepared_by)} · <DateTime at={c.row.original.prepared_at} /></span> },
           ]} />
       )}
     </Section>

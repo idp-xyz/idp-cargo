@@ -8,6 +8,7 @@ import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -140,7 +141,7 @@ export function QuotesPage() {
       { id: 'currency', header: q.cols.currency, accessorFn: (r) => r.currency ?? '' },
       { id: 'status', header: q.cols.status, accessorFn: (r) => enums.name('rate.quote.status', r.status), cell: (c) => <Tag tone={quoteTone(c.row.original.status)}>{enums.name('rate.quote.status', c.row.original.status)}</Tag> },
       { id: 'validity', header: q.cols.validity, accessorFn: (r) => r.valid_until ?? '', cell: (c) => <span><DateTime at={c.row.original.valid_from} dateOnly /> – <DateTime at={lastDay(c.row.original.valid_until)} dateOnly /></span> },
-      { id: 'author', header: q.cols.author, accessorFn: (r) => r.author ?? '' },
+      { id: 'author', header: q.cols.author, accessorFn: (r) => who(r.author) },
       { id: 'created', header: q.cols.created, accessorFn: (r) => r.created_at ?? '', cell: (c) => <DateTime at={c.row.original.created_at} /> },
     ],
     [enums.ready], // eslint-disable-line react-hooks/exhaustive-deps
@@ -373,9 +374,9 @@ export function QuotePage() {
           [q.facts.terms, x.terms.incoterms_rule ? `${enums.name('com.incoterms.rule', x.terms.incoterms_rule)} ${x.terms.incoterms_version ?? ''} · ${x.terms.named_place ?? ''}` : <Unset />],
           [q.facts.sellTotal, <MinorMoney key="t" m={x.sell_total} />],
           ...(x.margin ? [[q.facts.margin, <span key="m"><MinorMoney m={x.margin} />{x.margin_bp !== undefined ? ` · ${(x.margin_bp / 100).toFixed(2)}%` : ''}</span>] as [string, ReactNode]] : []),
-          [q.facts.author, x.author],
-          ...(x.approval ? [[q.facts.approval, `${x.approval.approved_by} · ${x.approval.reason_ref}`] as [string, ReactNode]] : []),
-          ...(x.acceptance ? [[q.facts.acceptance, <span key="a">{x.acceptance.accepted_by} · {enums.name('rate.quote.evidence', x.acceptance.evidence_kind)} · {x.acceptance.evidence_ref} · <DateTime at={x.acceptance.accepted_at} /></span>] as [string, ReactNode]] : []),
+          [q.facts.author, who(x.author)],
+          ...(x.approval ? [[q.facts.approval, `${who(x.approval.approved_by)} · ${x.approval.reason_ref}`] as [string, ReactNode]] : []),
+          ...(x.acceptance ? [[q.facts.acceptance, <span key="a">{who(x.acceptance.accepted_by)} · {enums.name('rate.quote.evidence', x.acceptance.evidence_kind)} · {x.acceptance.evidence_ref} · <DateTime at={x.acceptance.accepted_at} /></span>] as [string, ReactNode]] : []),
           ...(x.expired_at ? [[q.facts.expired, <DateTime key="e" at={x.expired_at} />] as [string, ReactNode]] : []),
         ]} />
       </Section>

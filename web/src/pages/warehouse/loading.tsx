@@ -133,7 +133,7 @@ function OpenExecutionDialog({ onClose }: { onClose: () => void }) {
         options={(consolidations.data ?? []).map((c) => ({ value: c.consolidation_id ?? '', label: `${c.consolidation_id} · ${enums.name('phy.mode', c.mode)}` }))} />
       <SelectField label={g.cols.kind} value={f.kind} onChange={(v) => setF({ ...f, kind: v, unit: '' })} options={enums.options('phy.execution.kind')} />
       {f.kind !== 'TENDER' && (
-        <SelectField label={g.cols.unit} value={f.unit} onChange={(v) => setF({ ...f, unit: v })} empty={g.fields.noUnit}
+        <SelectField label={g.cols.unit} value={f.unit} onChange={(v) => setF({ ...f, unit: v })} none={g.fields.noUnit}
           options={units.map((u) => ({ value: String(u.unit_no), label: `${u.unit_no} · ${u.type_code ?? ''} · ${enums.name('phy.unit.status', u.status)}` }))} />
       )}
       <TextField label={zhCN.receiving.fields.location} hint={zhCN.receiving.fields.locationHint} value={f.location} onChange={(v) => setF({ ...f, location: v })} required maxLength={5} />
@@ -358,7 +358,7 @@ function ExecCommands({ execution, revision, dialog, close, done }: { execution:
     return (
       <CommandDialog {...common} title={g.actions.load} description={g.notes.load} path={`${base}/loaded`}
         body={() => loadedBody(ld, { weight: lot.data?.data.expected_gross_weight?.unit || 'KGM', volume: lot.data?.data.expected_volume?.unit || 'DMQ' }, ev)}>
-        <SelectField label={g.lineCols.lot} value={ld.lot} onChange={(v) => setLd({ ...ld, lot: v })} empty={g.fields.noLot}
+        <SelectField label={g.lineCols.lot} value={ld.lot} onChange={(v) => setLd({ ...ld, lot: v })} none={g.fields.noLot}
           options={(lots.data ?? []).filter((l) => l.state !== 'CLOSED').map((l) => ({ value: l.lot_id ?? '', label: `${l.lot_id} · ${l.shipment_id} · ${l.received_packs ?? 0}` }))} />
         <TextField label={g.lineCols.packs} value={ld.packs} onChange={(v) => setLd({ ...ld, packs: v })} required maxLength={9} />
         <ConditionFields label={g.lineCols.condition} value={ld.condition} onChange={(v) => setLd({ ...ld, condition: v })} />

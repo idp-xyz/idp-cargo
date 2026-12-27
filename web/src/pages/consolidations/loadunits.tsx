@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -90,7 +91,7 @@ function UnitCommands({ consol, kind, revision, dialog, close, done, units }: { 
   if (dialog === null) return null;
   const bookingField = (
     <>
-      <SelectField label={u.fields.booking} value={f.booking} onChange={(v) => setF({ ...f, booking: v })} empty={dialog === 'plan' ? u.fields.laterBooking : u.fields.noBooking} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
+      <SelectField label={u.fields.booking} value={f.booking} onChange={(v) => setF({ ...f, booking: v })} {...(dialog === 'plan' ? { empty: u.fields.laterBooking } : { none: u.fields.noBooking })} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
       {(f.booking || dialog !== 'plan') && <TextField label={u.fields.line} value={f.line} onChange={(v) => setF({ ...f, line: v })} required maxLength={3} />}
     </>
   );
@@ -137,7 +138,7 @@ export function LoadPlans({ consolidation }: { consolidation: string }) {
   return (
     <Section title={u.plan.title}
       actions={p?.confirmable && allowed('phy:ConfirmLoadPlan') ? <Button variant="outline" className="min-h-11 text-[14px]" onClick={() => setConfirming(true)}>{u.plan.confirm}</Button> : null}>
-      <SelectField label={u.fields.booking} value={chosen} onChange={setBooking} empty={u.fields.noBooking} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
+      <SelectField label={u.fields.booking} value={chosen} onChange={setBooking} empty={(bookings.data ?? []).length === 0 ? u.fields.noBooking : undefined} options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: x.booking_id ?? '' }))} />
       {plan.isError ? <ProblemView error={plan.error} onRetry={() => void plan.refetch()} /> : p && (
         <>
           <Facts rows={[
@@ -147,7 +148,7 @@ export function LoadPlans({ consolidation }: { consolidation: string }) {
             [u.plan.loose, kg(p.loose_grams)],
             [u.plan.pending, kg(p.pending_grams)],
             [u.plan.blocks, (p.blocks ?? []).length ? (p.blocks ?? []).join(zhCN.sep) : u.plan.none],
-            [u.plan.latest, p.latest ? <span key="l"><DateTime at={p.latest.at} /> · {p.latest.by}</span> : <Unset />],
+            [u.plan.latest, p.latest ? <span key="l"><DateTime at={p.latest.at} /> · {who(p.latest.by)}</span> : <Unset />],
           ]} />
           <DataTable caption={u.plan.houses} rows={p.houses ?? []} rowKey={(h) => `${h.shipment_id}-${h.line}`}
             columns={[

@@ -9,6 +9,7 @@ import { ProblemView, Tag } from '../../components/ProblemView';
 import { DateTime, isSet } from '../../components/Values';
 import { MinorMoney, majorText, moneyText, today, useCurrencyDigits } from '../../components/Lists';
 import { useEnums } from '../../api/enums';
+import { who } from '../../api/people';
 import { amountOf, moneyColumn, type FinMoney } from './shared';
 
 // What the receipts and the payments share (验收标准_阶段11_界面.md 二十四 5, 6): money recorded from a bank line or an ERP
@@ -97,7 +98,7 @@ export const inForce = (a: Allocation): boolean => !isSet(a.reversed_at);
 /** What to say of an allocation a dialog was opened for once somebody else took it back. */
 export function reversedBy(x: Settled, a: Allocation): string | undefined {
   const now = (x.allocations ?? []).find((y) => y.allocation_no === a.allocation_no);
-  return now && !inForce(now) ? s.alreadyReversed(now.reversed_by ?? '') : undefined;
+  return now && !inForce(now) ? s.alreadyReversed(who(now.reversed_by)) : undefined;
 }
 
 /** What may be done with a receipt or a payment by its state: FIN's rules, which decide. */
@@ -116,11 +117,11 @@ export function AllocationsTable({ x, item, itemLabel, reverse }: { x: Settled; 
     { id: 'item', header: itemLabel, accessorFn: (a) => numberOf(a), cell: (c) => item(c.row.original) },
     moneyColumn('amount', s.cols.amount, (a) => a.amount),
     { id: 'date', header: s.cols.date, accessorFn: (a) => a.date ?? '' },
-    { id: 'by', header: s.cols.by, accessorFn: (a) => a.allocated_by ?? '', cell: (c) => <>{c.row.original.allocated_by} · <DateTime at={c.row.original.allocated_at} /></> },
+    { id: 'by', header: s.cols.by, accessorFn: (a) => who(a.allocated_by), cell: (c) => <>{who(c.row.original.allocated_by)} · <DateTime at={c.row.original.allocated_at} /></> },
     { id: 'state', header: s.cols.state, accessorFn: (a) => (inForce(a) ? s.live : s.undone), cell: (c) => <Tag tone={inForce(c.row.original) ? 'info' : 'neutral'}>{inForce(c.row.original) ? s.live : s.undone}</Tag> },
     { id: 'undone', header: s.cols.reversed, enableSorting: false, accessorFn: (a) => a.reverse_reason ?? '', cell: (c) => {
       const a = c.row.original;
-      if (!inForce(a)) return <>{s.undoneWhy(a.reversed_by ?? '', a.reverse_reason ?? '')} · <DateTime at={a.reversed_at} /></>;
+      if (!inForce(a)) return <>{s.undoneWhy(who(a.reversed_by), a.reverse_reason ?? '')} · <DateTime at={a.reversed_at} /></>;
       return reverse ? <Button variant="outline" className="text-[13px]" aria-label={s.reverseOf(a.allocation_no ?? 0, numberOf(a))} onClick={() => reverse(a)}>{s.reverse}</Button> : null;
     } },
   ];

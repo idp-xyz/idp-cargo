@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { CarrierDocumentSection, HouseDocumentCell } from '../documents/movement';
 import { DataTable, type Column } from '../../components/DataTable';
@@ -169,9 +170,9 @@ function OpenOceanMovementDialog({ onClose }: { onClose: () => void }) {
       body={() => missing([[s.cols.id, id], [s.cols.consolidation, consolidation], [s.fields.booking, booking]]) ?? { movement_id: id.trim(), consolidation_id: consolidation.trim(), booking_id: booking }}
       onDone={() => { void qc.invalidateQueries({ queryKey: ['ocean-movements'] }); void navigate({ to: '/ocean-movements/$id', params: { id: id.trim() } }); }}>
       <TextField label={s.cols.id} value={id} onChange={setId} required maxLength={128} />
-      <SelectField label={s.cols.consolidation} hint={s.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} empty={zhCN.airMovements.fields.noConsolidation}
+      <SelectField label={s.cols.consolidation} hint={s.fields.consolidationHint} value={consolidation} onChange={(v) => { setConsolidation(v); setBooking(''); }} none={zhCN.airMovements.fields.noConsolidation}
         options={(consolidations.data ?? []).map((c) => ({ value: c.consolidation_id ?? '', label: `${c.consolidation_id} · ${c.origin?.code ?? ''} → ${c.destination?.code ?? ''}` }))} />
-      <SelectField label={s.fields.booking} value={booking} onChange={setBooking} empty={consolidation.trim() ? s.fields.noBooking : s.fields.consolidationFirst}
+      <SelectField label={s.fields.booking} value={booking} onChange={setBooking} none={consolidation.trim() ? s.fields.noBooking : s.fields.consolidationFirst}
         options={(bookings.data ?? []).map((x) => ({ value: x.booking_id ?? '', label: `${x.booking_id} · ${enums.name('book.kind', x.kind)}` }))} />
     </CommandDialog>
   );
@@ -257,7 +258,7 @@ export function OceanMovementPage() {
                 { id: 'number', header: s.billCols.number, accessorFn: (m) => m.number },
                 { id: 'kind', header: s.billCols.kind, accessorFn: (m) => enums.name('sea.master_bill.kind', m.kind) },
                 { id: 'status', header: s.billCols.status, accessorFn: (m) => enums.name('sea.master_bill.status', m.status) },
-                { id: 'recorded', header: s.billCols.recorded, accessorFn: (m) => m.recorded_at, cell: (c) => <span><DateTime at={c.row.original.recorded_at} /> · {c.row.original.recorded_by}</span> },
+                { id: 'recorded', header: s.billCols.recorded, accessorFn: (m) => m.recorded_at, cell: (c) => <span><DateTime at={c.row.original.recorded_at} /> · {who(c.row.original.recorded_by)}</span> },
               ]} />
           </Section>
           <Section title={s.houseBills} actions={action(s.actions.associate, 'sea:AssociateHouseBill', 'associate', live)}>
@@ -344,7 +345,7 @@ function OceanDocFactsView({ id, version }: { id: string; version: number }) {
     <Section title={zhCN.airMovements.versionN(f.version)}>
       <Facts rows={[
         [zhCN.airMovements.docFacts.status, f.status],
-        [zhCN.airMovements.docFacts.finalized, <span key="f"><DateTime at={f.finalized_at} /> · {f.finalized_by}</span>],
+        [zhCN.airMovements.docFacts.finalized, <span key="f"><DateTime at={f.finalized_at} /> · {who(f.finalized_by)}</span>],
         [zhCN.airMovements.docFacts.sha256, <span key="h" className="font-mono text-[12px] break-all">{f.sha256}</span>],
       ]} />
     </Section>
@@ -412,7 +413,7 @@ function SeaCommands({ movement, revision, dialog, close, done }: { movement: Oc
     return (
       <CommandDialog {...common} title={s.actions.associate} description={s.notes.associate} path={`${base}/house-bills`}
         body={() => missing([[s.hCols.shipment, shipment]]) ?? (hbl.trim() && !/^[0-9A-Z]{1,16}$/.test(hbl.trim()) ? zhCN.errors.SEA_INVALID_HBL : { shipment_id: shipment, hbl: hbl.trim() })}>
-        <SelectField label={s.hCols.shipment} value={shipment} onChange={setShipment} empty={zhCN.airMovements.fields.noHouse}
+        <SelectField label={s.hCols.shipment} value={shipment} onChange={setShipment} none={zhCN.airMovements.fields.noHouse}
           options={(candidates.data ?? []).map((v) => ({ value: v, label: v }))} />
         <TextField label={s.hCols.hbl} hint={s.fields.hblHint} value={hbl} onChange={(v) => setHbl(v.toUpperCase())} maxLength={16} />
       </CommandDialog>

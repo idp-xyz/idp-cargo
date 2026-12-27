@@ -207,3 +207,13 @@ func TestAuthorizeNamed(t *testing.T) {
 		t.Errorf("Authorize with the wildcard: %v", err)
 	}
 }
+
+// The name the UI shows (V2.199's review, L2): what shows nothing is no name.
+func TestDisplayName(t *testing.T) {
+	long := strings.Repeat("王", maxName-1)
+	for in, want := range map[string]string{" 李朵 ": "李朵", "\u200b \u200b": "", "\u200b\u3000\u200b": "", "\u202e李\u0000朵": "李朵", "": "", long + " 五六": long, long + "五六": long + "五"} {
+		if got := displayName(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

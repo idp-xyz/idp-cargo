@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -29,7 +30,7 @@ export function ScreeningPage() {
     ...(allowed('cus:Read') ? [{ id: 'gate', label: s.tabs.gate, content: () => <Gate /> }] : []),
   ];
   if (tabs.length === 0) return <p role="status" className="p-4">{zhCN.errors.FORBIDDEN}</p>;
-  return <DetailPage title={s.title} tab={search.tab ?? tabs[0]!.id} onTab={(tab) => void navigate({ to: '/screening', search: (tab === tabs[0]!.id ? {} : { tab }) as Record<string, unknown> })} tabs={tabs} />;
+  return <DetailPage title={s.title} tab={search.tab ?? tabs[0]!.id} onTab={(tab) => void navigate({ to: '/screening', search: (tab === tabs[0]!.id ? {} : { tab }) as Record<string, unknown>, replace: true })} tabs={tabs} />;
 }
 
 /** Those held, as CUS answers them: to be decided first, the longest held first, the confirmed last. */
@@ -143,7 +144,7 @@ function Gate() {
             { id: 'version', header: s.gate.cols.version, accessorFn: (v) => v.version ?? 0, sortFn: 'basic' },
             { id: 'enabled', header: s.gate.cols.enabled, accessorFn: (v) => (v.enabled ? s.gate.onText : s.gate.offText) },
             { id: 'reason', header: s.gate.cols.reason, accessorFn: (v) => v.reason ?? '' },
-            { id: 'by', header: s.gate.cols.by, accessorFn: (v) => v.by ?? '' },
+            { id: 'by', header: s.gate.cols.by, accessorFn: (v) => who(v.by) },
             { id: 'at', header: s.gate.cols.at, accessorFn: (v) => v.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
           ]} />
       )}

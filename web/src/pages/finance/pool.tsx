@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
@@ -58,9 +59,6 @@ export function PoolPage() {
   return <PoolDetail id={id} />;
 }
 
-/** What was just done, told on the tab it leads to: the shell mounts a page anew at every address. */
-let carried: { id: string; text: string } | null = null;
-
 function PoolDetail({ id }: { id: string }) {
   const search = useSearch({ strict: false }) as { tab?: string; preview?: string | number };
   const navigate = useNavigate();
@@ -70,8 +68,7 @@ function PoolDetail({ id }: { id: string }) {
   const qc = useQueryClient();
   const q = useQuery(poolQuery(id));
   const [dialog, setDialog] = useState<PoolDialog>(null);
-  const [notice, setNotice] = useState<string | null>(() => (carried?.id === id ? carried.text : null));
-  useEffect(() => { carried = null; }, []);
+  const [notice, setNotice] = useState<string | null>(null); // told on the tab it leads to as well: the page stays (V2.199)
   const entity = q.data?.data.legal_entity_id ?? '';
   const settings = useQuery({ ...settingsQuery(entity), enabled: !!entity && allowed('fin:ApportionConsolCostInOneStep') });
   if (q.isPending) return <LoadingState title={zhCN.states.loading} />;
@@ -103,7 +100,7 @@ function PoolDetail({ id }: { id: string }) {
           <ul className="flex flex-col gap-2">
             {requests.map((r) => (
               <li key={r.request_no} className="flex flex-wrap items-center gap-3">
-                <span>{o.askedBy(r.line_no ?? 0, r.requested_by ?? '', r.reason ?? '')}</span>
+                <span>{o.askedBy(r.line_no ?? 0, who(r.requested_by), r.reason ?? '')}</span>
                 {open && r.requested_by !== me ? action(o.actions.confirmRelease, 'fin:ConfirmPoolAccrualRelease', { confirm: r.request_no ?? 0 }) : <span className="text-idpxyz-textMuted">{o.otherConfirms}</span>}
               </li>
             ))}
@@ -116,7 +113,7 @@ function PoolDetail({ id }: { id: string }) {
           [o.cols.legalEntity, x.legal_entity_id],
           [o.cols.mode, enums.name('fin.pool.mode', x.mode)],
           [f.jobs.functionalCurrency, x.functional_currency],
-          [o.cols.opened, <span key="o">{x.opened_by} · <DateTime at={x.opened_at} /></span>],
+          [o.cols.opened, <span key="o">{who(x.opened_by)} · <DateTime at={x.opened_at} /></span>],
         ]} />
       </Section>
       <Section title={o.lines} actions={<>
@@ -160,7 +157,7 @@ function PoolDetail({ id }: { id: string }) {
           action(o.actions.close, 'fin:CloseConsolCostPool', 'close', open),
           action(o.actions.reopen, 'fin:ReopenConsolCostPool', 'reopen', x.state === 'CLOSED'),
         ]}
-        tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : 'costs'} onTab={(t) => go(t)} />
+        tabs={tabs} tab={tabs.some((t) => t.id === search.tab) ? search.tab : 'costs'} onTab={(t) => { setNotice(null); go(t); }} />
       <PoolCommands key={JSON.stringify(dialog)} pool={x} revision={q.data.etag} dialog={dialog} close={() => setDialog(null)} reload={reload}
         done={(what, answer: Answer<unknown>) => {
           const version = (answer.data as FinReceipt).version ?? 0;
@@ -169,10 +166,7 @@ function PoolDetail({ id }: { id: string }) {
           const text = what === 'preview' ? o.previewed(version) : what === 'rate' ? f.jobs.linesAdded(version) : (o.done[what as keyof typeof o.done] ?? zhCN.command.done);
           setNotice(text);
           const preview = what === 'preview' ? version : 0;
-          if ((preview || what === 'submit' || what === 'oneStep') && !(search.tab === 'shares' && (Number(search.preview) || 0) === preview)) {
-            carried = { id, text };
-            go('shares', preview);
-          }
+          if ((preview || what === 'submit' || what === 'oneStep') && !(search.tab === 'shares' && (Number(search.preview) || 0) === preview)) go('shares', preview);
         }} />
     </>
   );
@@ -367,7 +361,7 @@ function Previews({ pool, shown, onShow }: { pool: Pool; shown: number; onShow: 
         { id: 'no', header: f.jobs.history.no, accessorFn: (v) => v.preview_no ?? 0, sortFn: 'basic' },
         { id: 'lines', header: o.lines, accessorFn: (v) => (v.lines ?? []).map((l) => l.line_no).join(zhCN.sep) },
         { id: 'stage', header: o.stage, accessorFn: (v) => enums.name('fin.pool.stage', v.stage) },
-        { id: 'by', header: f.jobs.verCols.by, accessorFn: (v) => v.by ?? '' },
+        { id: 'by', header: f.jobs.verCols.by, accessorFn: (v) => who(v.by) },
         { id: 'at', header: f.jobs.verCols.at, accessorFn: (v) => v.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
         { id: 'submitted', header: o.submittedAs, accessorFn: (v) => v.submitted_as ?? 0, sortFn: 'basic', cell: (c) => (c.row.original.submitted_as ? o.apportionmentNo(c.row.original.submitted_as) : <span className="text-idpxyz-textMuted">{o.notSubmitted}</span>) },
         { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (c) => <Button variant="outline" className="text-[13px]" aria-pressed={shown === c.row.original.preview_no} onClick={() => onShow(c.row.original.preview_no ?? 0)}>{o.seeEffect(c.row.original.preview_no ?? 0)}</Button> },
@@ -444,7 +438,7 @@ function EffectPanel({ pool, no, submit }: { pool: Pool; no: number; submit?: ()
               { id: 'line', header: f.jobs.lineCols.no, accessorFn: (r) => r.line_no ?? 0, sortFn: 'basic' },
               { id: 'shipment', header: f.jobs.cols.shipment, accessorFn: (r) => r.shipment_id ?? '', cell: (c) => <ShipmentLink id={c.row.original.shipment_id} /> },
               { id: 'end', header: o.howLeft, accessorFn: (r) => (r.end ? [enums.name('fin.pool.end', r.end), r.end_reason ?? '', r.transferred_to ? o.movedTo(r.transferred_to) : ''].filter(Boolean).join(zhCN.sep) : '') },
-              { id: 'by', header: f.jobs.verCols.by, accessorFn: (r) => r.ended_by ?? '' },
+              { id: 'by', header: f.jobs.verCols.by, accessorFn: (r) => who(r.ended_by) },
               { id: 'stated', header: o.stated, accessorFn: (r) => (r.attributed ? [r.party ? enums.name('fin.pool.party', r.party) : '', r.party_reference ?? '', r.voucher ?? '', r.attribution_note ?? '', r.by_default ? o.byDefault : r.by_ratio ? o.byRatio : r.carried ? o.carried : ''].filter(Boolean).join(zhCN.sep) : '') },
             ]} />
         </>
@@ -473,7 +467,7 @@ function Apportionments({ pool }: { pool: Pool }) {
           { id: 'preview', header: o.fromPreview, accessorFn: (a) => a.preview_no ?? 0, sortFn: 'basic', cell: (c) => (c.row.original.preview_no ? String(c.row.original.preview_no) : o.actions.oneStep) },
           { id: 'lines', header: o.lines, accessorFn: (a) => (a.lines ?? []).map((l) => l.line_no).join(zhCN.sep) },
           { id: 'stage', header: o.stage, accessorFn: (a) => enums.name('fin.pool.stage', a.stage) },
-          { id: 'by', header: o.submitter, accessorFn: (a) => a.by ?? '' },
+          { id: 'by', header: o.submitter, accessorFn: (a) => who(a.by) },
           { id: 'at', header: f.jobs.verCols.at, accessorFn: (a) => a.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
           { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (c) => { const no = c.row.original.apportionment_no ?? 0; return <Button variant="outline" className="text-[13px]" aria-expanded={shown === no} onClick={() => setShown(shown === no ? null : no)}>{shown === no ? f.jobs.hideVersions : o.seeShares(no)}</Button>; } },
         ]} />
@@ -491,9 +485,9 @@ function History({ pool }: { pool: Pool }) {
         <DataTable caption={o.closures} rows={pool.closures ?? []} rowKey={(c) => String(c.closure_no)}
           columns={[
             { id: 'no', header: f.jobs.history.no, accessorFn: (c) => c.closure_no ?? 0, sortFn: 'basic' },
-            { id: 'by', header: o.closedBy, accessorFn: (c) => c.closed_by ?? '' },
+            { id: 'by', header: o.closedBy, accessorFn: (c) => who(c.closed_by) },
             { id: 'at', header: o.closedAt, accessorFn: (c) => c.closed_at ?? '', cell: (c) => <DateTime at={c.row.original.closed_at} /> },
-            { id: 'reopenedBy', header: o.reopenedBy, accessorFn: (c) => c.reopened_by ?? '' },
+            { id: 'reopenedBy', header: o.reopenedBy, accessorFn: (c) => who(c.reopened_by) },
             { id: 'reopenedAt', header: o.reopenedAt, accessorFn: (c) => c.reopened_at ?? '', cell: (c) => (c.row.original.reopened_by ? <DateTime at={c.row.original.reopened_at} /> : null) },
             { id: 'reason', header: o.reopenReason, accessorFn: (c) => c.reopen_reason ?? '' },
           ]} />
@@ -504,9 +498,9 @@ function History({ pool }: { pool: Pool }) {
             { id: 'no', header: f.jobs.history.no, accessorFn: (r) => r.request_no ?? 0, sortFn: 'basic' },
             { id: 'line', header: o.lines, accessorFn: (r) => r.line_no ?? 0, sortFn: 'basic' },
             { id: 'reason', header: zhCN.reason.label, accessorFn: (r) => r.reason ?? '' },
-            { id: 'by', header: o.askedByCol, accessorFn: (r) => r.requested_by ?? '' },
+            { id: 'by', header: o.askedByCol, accessorFn: (r) => who(r.requested_by) },
             { id: 'at', header: f.jobs.verCols.at, accessorFn: (r) => r.requested_at ?? '', cell: (c) => <DateTime at={c.row.original.requested_at} /> },
-            { id: 'confirmed', header: o.confirmedBy, accessorFn: (r) => r.confirmed_by ?? '' },
+            { id: 'confirmed', header: o.confirmedBy, accessorFn: (r) => who(r.confirmed_by) },
           ]} />
       </Section>
     </>

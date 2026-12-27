@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { CommandDialog } from '../../components/CommandDialog';
 import { SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -127,8 +128,8 @@ export function CarrierDocumentSection({ movementId, state }: { movementId: stri
           [c.facts.place, x.issue_place ?? ''],
           [c.facts.on, x.issued_on ?? ''],
           [c.facts.state, <Tag key="s" tone={issued ? 'info' : 'neutral'}>{enums.name('doc.carrier.state', x.state)}</Tag>],
-          [c.facts.verified, x.verified ? <span key="v">{x.verified_by} · <DateTime at={x.verified_at} /></span> : c.notVerified],
-          [c.facts.recorded, <span key="r">{x.recorded_by} · <DateTime at={x.recorded_at} /></span>],
+          [c.facts.verified, x.verified ? <span key="v">{who(x.verified_by)} · <DateTime at={x.verified_at} /></span> : c.notVerified],
+          [c.facts.recorded, <span key="r">{who(x.recorded_by)} · <DateTime at={x.recorded_at} /></span>],
           ...(x.state === 'CANCELLED' ? [[c.facts.cancelled, x.cancel_reason ?? <Unset />] as [string, React.ReactNode]] : []),
         ]} />
       )}

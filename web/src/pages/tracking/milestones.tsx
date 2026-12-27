@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
 import { serverNow } from '../../api/clock';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -264,7 +265,7 @@ export function Timeline({ kind, id }: { kind: SubjectKind; id: string }) {
               { id: 'transport', header: t.evCols.transport, accessorFn: (e) => e.transport ?? '' },
               { id: 'location', header: t.evCols.location, accessorFn: (e) => e.location ?? '' },
               { id: 'pieces', header: t.evCols.pieces, accessorFn: (e) => e.pieces ?? 0, cell: (c) => (c.row.original.total_pieces ? t.piecesOf(c.row.original.pieces ?? 0, c.row.original.total_pieces) : '') },
-              { id: 'by', header: t.evCols.by, accessorFn: (e) => e.by ?? '' },
+              { id: 'by', header: t.evCols.by, accessorFn: (e) => who(e.by) },
               { id: 'note', header: t.evCols.note, accessorFn: (e) => e.note ?? '' },
               {
                 id: 'actions', header: t.evCols.actions, enableSorting: false, accessorFn: () => '',

@@ -6,6 +6,7 @@ import { getJSON } from '../../api/http';
 import { ApiError } from '../../api/problem';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -92,7 +93,7 @@ export function BillingProfilePanel({ partyId, country }: { partyId: string; cou
               { id: 'title', header: zhCN.finance.notes.title, accessorFn: (v) => v.title ?? '' },
               { id: 'taxpayer', header: b.taxpayer, accessorFn: (v) => v.taxpayer_number ?? '' },
               { id: 'bank', header: b.bank, accessorFn: (v) => [v.bank_name, account(v)].filter(Boolean).join(' ') },
-              { id: 'by', header: b.setBy, accessorFn: (v) => v.set_by ?? '' },
+              { id: 'by', header: b.setBy, accessorFn: (v) => who(v.set_by) },
               { id: 'at', header: b.setAt, accessorFn: (v) => v.set_at ?? '', cell: (c) => <DateTime at={c.row.original.set_at} /> },
             ]} />
         </Section>

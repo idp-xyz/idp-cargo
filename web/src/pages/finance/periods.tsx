@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -100,7 +101,7 @@ function NoPolicy({ entity }: { entity: string }) {
   return <p role="status" className="mb-4 rounded border border-amber-300 bg-amber-50 text-amber-900 px-3 py-2">{m.noPolicy} <Link to="/fin-settings" search={{ entity } as Record<string, unknown>} className="underline">{m.toPolicy}</Link></p>;
 }
 
-const whoWhen = (by?: string, at?: string | null) => (isSet(at) ? <span>{by} · <DateTime at={at} /></span> : null);
+const whoWhen = (by?: string, at?: string | null) => (isSet(at) ? <span>{who(by)} · <DateTime at={at} /></span> : null);
 
 function Months({ entity }: { entity: string }) {
   const enums = useEnums();
@@ -177,7 +178,7 @@ function BeforeClosing({ entity, period, periods }: { entity: string; period: st
       {rows.map((r) => (
         <li key={r.text} className="flex flex-wrap items-center gap-2">
           <Tag tone={r.stops ? 'danger' : 'warning'}>{r.stops ? m.periods.blocks : m.periods.minds}</Tag>
-          <Link to={r.to} search={r.search as Record<string, unknown>} className="text-idpxyz-accent underline">{r.text}</Link>
+          <Link to={r.to} search={r.search as Record<string, unknown>} replace={r.to === '/periods'} className="text-idpxyz-accent underline">{r.text}</Link>
         </li>
       ))}
     </ul>
@@ -203,7 +204,7 @@ function CloseDialog({ entity, period, periods, onClose, onDone }: { entity: str
   // the ERP answers by itself: what is waited for is asked again while the dialog is open
   const waiting = useQuery({ ...countQuery(entity, waitingParams(period)), refetchInterval: 15_000 });
   const now = periods.find((x) => x.period === period);
-  const already = now && now.state !== 'OPEN' ? m.periods.alreadyClosed(period, now.closed_by ?? '') : undefined;
+  const already = now && now.state !== 'OPEN' ? m.periods.alreadyClosed(period, who(now.closed_by)) : undefined;
   return (
     <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={m.periods.close(period)} description={m.periods.closeNote(period)} path={of(entity, `accounting-periods/${enc(period)}/close`)}
       submitLabel={m.periods.close(period)} body={() => already ?? (waiting.data?.n ? m.periods.waiting(m.periods.count(waiting.data.n, waiting.data.more)) : {})} onDone={onDone} onRefused={() => refreshFinance(qc)}>
@@ -315,7 +316,7 @@ function KeyDialog({ entity, subject, subjects, name, onClose, onDone }: { entit
       body={() => (!of_ ? zhCN.command.required(m.keys.code) : !/^[A-Za-z0-9._-]{1,64}$/.test(typed) ? m.keys.keyWrong : now?.version && now.posting_key === typed ? m.keys.same : { subject: of_, posting_key: typed })} onDone={onDone}>
       {!subject && <SelectField label={m.keys.code} value={code} onChange={setCode} empty="" options={codes} />}
       {!subject && <SelectField label={m.keys.side} value={side} onChange={setSide} options={enums.options('fin.line.side')} />}
-      {now?.version ? <p>{m.keys.nowIs(now.posting_key ?? '', now.version, now.set_by ?? '')}</p> : null}
+      {now?.version ? <p>{m.keys.nowIs(now.posting_key ?? '', now.version, who(now.set_by))}</p> : null}
       <TextField label={m.keys.cols.key} hint={m.keys.keyHint} value={key} onChange={setKey} required maxLength={64} />
     </CommandDialog>
   );

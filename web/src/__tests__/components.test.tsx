@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { CommandDialog } from '../components/CommandDialog';
-import { TextField } from '../components/Fields';
+import { SelectField, TextField } from '../components/Fields';
 import { configureApi } from '../api/http';
 import { formatAmount } from '../components/Values';
 import { clearSession, setSession } from '../auth/session';
@@ -213,6 +213,21 @@ describe('a kept command (十一之三 复查 N1, N3)', () => {
     submit();
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('已提交'));
     expect(new Headers(sent[0]!.init.headers).get('If-Match')).toBe('"0"');
+  });
+});
+
+describe('a choice from a list', () => {
+  const texts = () => screen.getAllByRole('option').map((o) => o.textContent);
+  it('says there is nothing to choose only while there is nothing', () => {
+    const list = (options: { value: string; label: string }[]) => <SelectField label="批次" value="" onChange={() => {}} none="没有可装的批次" options={options} />;
+    const { rerender } = render(list([]));
+    expect(texts()).toEqual(['没有可装的批次']);
+    rerender(list([{ value: 'L-1', label: 'L-1 · 6' }]));
+    expect(texts()).toEqual(['请选择', 'L-1 · 6']);
+  });
+  it('keeps what choosing nothing means', () => {
+    render(<SelectField label="舱位" value="" onChange={() => {}} empty="哪层都行" options={[{ value: 'LOWER', label: '下舱' }]} />);
+    expect(texts()).toEqual(['哪层都行', '下舱']);
   });
 });
 

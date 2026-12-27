@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -240,7 +241,7 @@ function IdentifiersTable({ ids, onRetire }: { ids: PartyIdentifier[]; onRetire?
       { id: 'type', header: p.idCols.type, accessorFn: (r) => enums.name('org.identifier.type', r.type) },
       { id: 'country', header: p.idCols.country, accessorFn: (r) => r.country ?? '' },
       { id: 'value', header: p.idCols.value, accessorFn: (r) => (r.none ? p.none : (r.value ?? '')) },
-      { id: 'recordedBy', header: p.idCols.recordedBy, accessorFn: (r) => r.recorded_by ?? '' },
+      { id: 'recordedBy', header: p.idCols.recordedBy, accessorFn: (r) => who(r.recorded_by) },
       { id: 'recordedAt', header: p.idCols.recordedAt, accessorFn: (r) => r.recorded_at ?? '', cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
       ...(onRetire ? [{ id: 'retire', header: '', enableSorting: false, accessorFn: () => '', cell: (c: { row: { original: PartyIdentifier } }) => <Button variant="outline" className="text-[13px]" onClick={() => onRetire(c.row.original)}>{p.actions.retire}</Button> } as Column<PartyIdentifier>] : []),
     ],
@@ -258,7 +259,7 @@ function RolesTable({ roles }: { roles: ApprovedRole[] }) {
       { id: 'validFrom', header: p.roleCols.validFrom, accessorFn: (r) => r.valid_from ?? '', cell: (c) => <DateTime at={c.row.original.valid_from} dateOnly /> },
       { id: 'validUntil', header: p.roleCols.validUntil, accessorFn: (r) => r.valid_until ?? '', cell: (c) => (c.row.original.valid_until && !c.row.original.valid_until.startsWith('0001') ? <DateTime at={c.row.original.valid_until} dateOnly /> : <span>{zhCN.values.openEnded}</span>) },
       { id: 'evidence', header: p.roleCols.evidence, accessorFn: (r) => r.evidence_ref ?? '' },
-      { id: 'approvedBy', header: p.roleCols.approvedBy, accessorFn: (r) => r.approved_by ?? '' },
+      { id: 'approvedBy', header: p.roleCols.approvedBy, accessorFn: (r) => who(r.approved_by) },
     ],
     [enums.ready], // eslint-disable-line react-hooks/exhaustive-deps
   );

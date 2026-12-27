@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { notRead, requestNote } from '../../i18n/compliance';
 import { download, toCSV } from '../../lib/csv';
@@ -60,8 +61,8 @@ function OneRequest({ id }: { id: string }) {
           [r.facts.kind, enums.name('privacy.request.kind', x.kind)],
           [r.facts.reference, x.requester_reference],
           [r.facts.lookedFor, (x.looked_for ?? []).map((f) => r.values[f] ?? f).join(zhCN.sep)],
-          [r.facts.opened, <span key="opened">{x.opened_by} · <DateTime at={x.opened_at} /></span>],
-          ...(isSet(x.closed_at) ? [[r.facts.closed, <span key="closed">{x.closed_by} · <DateTime at={x.closed_at} /></span>], [r.facts.outcome, x.outcome]] as Array<[string, string | undefined]> : []),
+          [r.facts.opened, <span key="opened">{who(x.opened_by)} · <DateTime at={x.opened_at} /></span>],
+          ...(isSet(x.closed_at) ? [[r.facts.closed, <span key="closed">{who(x.closed_by)} · <DateTime at={x.closed_at} /></span>], [r.facts.outcome, x.outcome]] as Array<[string, string | undefined]> : []),
         ]} />
       </div>
       <Section title={r.placesTitle}>{(x.hits ?? []).length === 0 ? <p>{r.nothing}</p> : <Places x={x} chosen={chosen} onChoose={closed ? undefined : choose} />}</Section>
@@ -129,7 +130,7 @@ function Log({ x }: { x: DataRequest }) {
         { id: 'no', header: r.logCols.no, accessorFn: (e) => e.event_no ?? 0, sortFn: 'basic' },
         { id: 'kind', header: r.logCols.kind, accessorFn: (e) => enums.name('privacy.request.event', e.kind) },
         { id: 'note', header: r.logCols.note, accessorFn: (e) => (e.kind === 'OPENED' || e.kind === 'COPIED' ? requestNote(e.note) : (e.note ?? '')) },
-        { id: 'by', header: r.logCols.by, accessorFn: (e) => e.actor_id ?? '' },
+        { id: 'by', header: r.logCols.by, accessorFn: (e) => who(e.actor_id) },
         { id: 'at', header: r.logCols.at, accessorFn: (e) => e.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
       ]} />
   );

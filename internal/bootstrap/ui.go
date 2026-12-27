@@ -266,7 +266,7 @@ type GetMe struct {
 
 // uiReadsExempt are the UI's reads the large-read log leaves out (V2.178's review, M3): they answer no one's personal
 // data, only the caller's own token (/v1/me), the enumerations and the reference data.
-var uiReadsExempt = []string{"/v1/me", "/v1/enumerations", "/v1/reference/"}
+var uiReadsExempt = []string{"/v1/me", "/v1/people", "/v1/enumerations", "/v1/reference/"}
 
 // namedOnlyActions are the actions the contexts' authorizers (api.go) grant by name only: "<context>:*" and "*" do
 // not grant them (V2.178's review, M1). A test probes the authorizers with every action constant and keeps this list
@@ -311,7 +311,28 @@ type uiRoutes struct {
 	named     []string
 	locations *locations.Directory
 	equipment *equipment.Directory
+	people    peopleStore // V2.199
+	logger    *slog.Logger
 	now       func() time.Time
+}
+
+// peopleStore keeps the people who signed in, by their names.
+type peopleStore interface {
+	Seen(ctx context.Context, who identity.Principal) error
+	List(ctx context.Context, tenant string) ([]Person, error)
+}
+
+// seen records who asks who it is; a failure is logged and keeps nobody out.
+func (u uiRoutes) seen(ctx context.Context, p identity.Principal) {
+	if u.people == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := u.people.Seen(ctx, p); err != nil && u.logger != nil {
+		u.logger.ErrorContext(ctx, "the person who signed in was not recorded: others see the id for the name", "tenant_id", p.TenantID,
+			"actor_id", p.ActorID, "correlation_id", httpapi.CorrelationID(ctx), "error", err)
+	}
 }
 
 // errReferenceQuery is a reference query out of bounds.
@@ -358,6 +379,7 @@ func (u uiRoutes) RegisterHTTP(r *httpapi.Routes) {
 	httpapi.Query(r, uiKinds, op("/v1/me", "GetMe", "Who the token is: tenant, person, role names, permissions and the actions granted by name only (the UI's menus and buttons; the server still checks each call)"),
 		func(ctx context.Context, _ GetMe) (Me, error) {
 			p, _ := identity.PrincipalFrom(ctx)
+			u.seen(ctx, p)
 			now := time.Now
 			if u.now != nil {
 				now = u.now
@@ -365,6 +387,8 @@ func (u uiRoutes) RegisterHTTP(r *httpapi.Routes) {
 			return Me{TenantID: p.TenantID, ActorID: p.ActorID, Name: p.Name, Roles: slices.Clone(p.Roles), Permissions: slices.Clone(p.Permissions),
 				NamedActions: u.named, ExpiresAt: p.ExpiresAt, ServerTime: now().UTC()}, nil
 		})
+	httpapi.Query(r, uiKinds, op("/v1/people", "ListPeople", "The tenant's people who signed in: the name to show for an actor_id, the roles, and whether seen in the last 90 days; those seen last first"),
+		func(ctx context.Context, q ListPeople) ([]Person, error) { return u.people.List(ctx, q.TenantID) })
 	httpapi.Query(r, uiKinds, op("/v1/enumerations", "ListEnumerations", "The values of the to-dos' modules, kinds, severities and statuses and the roles, in Chinese and English"),
 		func(context.Context, GetMe) (Enumerations, error) { return enumerations(), nil })
 	httpapi.Query(r, uiKinds, op("/v1/reference/locations", "SearchLocations", "Locations of the current edition whose UN/LOCODE or IATA airport code or name starts with q (1-64 characters), best first; limit 1-50, 20 by default"),

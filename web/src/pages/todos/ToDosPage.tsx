@@ -16,6 +16,7 @@ import { Download, RefreshCw } from 'lucide-react';
 import { enumerationsQuery, meQuery, nameOf, toDosQuery, type ToDo } from '../../api/queries';
 import { destinationOf } from '../../api/where';
 import { serverNow } from '../../api/clock';
+import { who } from '../../api/people';
 import { download } from '../../lib/csv';
 import { zhCN } from '../../i18n/zh-CN';
 import { ProblemView, Tag } from '../../components/ProblemView';
@@ -101,7 +102,7 @@ export function ToDosPage() {
         col.accessor((r) => nameOf(e, 'to_do.kind', r.kind), { id: 'kind', header: t.columns.kind, sortFn: 'alphanumeric' }),
         col.accessor((r) => moduleName(e, r.module ?? ''), { id: 'module', header: t.columns.module, sortFn: 'alphanumeric' }),
         col.accessor((r) => nameOf(e, 'to_do.status', r.status), { id: 'status', header: t.columns.status, sortFn: 'alphanumeric' }),
-        col.accessor((r) => r.assignee ?? '', { id: 'assignee', header: t.columns.assignee, sortFn: 'alphanumeric' }),
+        col.accessor((r) => who(r.assignee), { id: 'assignee', header: t.columns.assignee, sortFn: 'alphanumeric' }),
         col.accessor((r) => subjects(r), { id: 'subjects', header: t.columns.subjects, sortFn: 'alphanumeric' }),
         col.accessor((r) => whyText(r), {
           id: 'why',

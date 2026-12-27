@@ -209,3 +209,9 @@ export async function axe(page: Page, name: string) {
 }
 export const dialog = (page: Page) => page.getByRole('dialog');
 export const field = (page: Page, label: string) => dialog(page).getByLabel(label, { exact: true });
+/** Somebody by the user id: said to be one when the page's list of people does not have it yet (V2.199). */
+export async function person(page: Page, label: string, id: string): Promise<void> {
+  await field(page, label).fill(id);
+  const isID = dialog(page).getByRole('checkbox', { name: `“${id}”是用户编号`, exact: false });
+  if (await isID.count()) await isID.check();
+}

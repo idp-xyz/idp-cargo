@@ -6,6 +6,7 @@ import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
 import { useLegalEntity } from '../../api/entity';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -139,11 +140,11 @@ function Reviews({ show, onShow }: { show: string; onShow: (v: string) => void }
     { id: 'state', header: f.jobs.cols.state, accessorFn: (x) => enums.name('fin.review.state', x.state), cell: (c) => <Tag tone={c.row.original.state === 'OPEN' ? 'warning' : 'neutral'}>{enums.name('fin.review.state', c.row.original.state)}</Tag> },
     moneyColumn('profit', r.profitThen, (x) => x.profit),
     { id: 'reason', header: zhCN.reason.label, accessorFn: (x) => x.reason },
-    { id: 'by', header: r.askedBy, accessorFn: (x) => x.requested_by },
+    { id: 'by', header: r.askedBy, accessorFn: (x) => who(x.requested_by) },
     { id: 'at', header: r.askedAt, accessorFn: (x) => x.requested_at, cell: (c) => <DateTime at={c.row.original.requested_at} /> },
     { id: 'outcome', header: r.outcome, accessorFn: (x) => (x.resolution ? enums.name('fin.review.outcome', x.resolution.outcome) : ''), cell: (c) => {
       const a = c.row.original.resolution;
-      return a ? <span className="flex flex-col"><span>{enums.name('fin.review.outcome', a.outcome)}</span><span className="text-[13px] text-idpxyz-textMuted">{a.note} · {a.resolved_by} · <DateTime at={a.resolved_at} /></span></span> : null;
+      return a ? <span className="flex flex-col"><span>{enums.name('fin.review.outcome', a.outcome)}</span><span className="text-[13px] text-idpxyz-textMuted">{a.note} · {who(a.resolved_by)} · <DateTime at={a.resolved_at} /></span></span> : null;
     } },
     { id: 'ops', header: '', enableSorting: false, accessorFn: () => '', cell: (c) => {
       const x = c.row.original;
@@ -168,7 +169,7 @@ function AnswerDialog({ review, onClose, onReload }: { review: Review; onClose: 
   return (
     <CommandDialog open onOpenChange={(v) => { if (!v) onClose(); }} title={f.titled(r.answer, review.job_id)} description={r.answerNote} path={`/v1/fin/cost-review-requests/${enc(review.request_id)}/resolution`} onReload={onReload}
       body={() => (!outcome ? zhCN.command.required(r.outcome) : !note.trim() ? zhCN.command.required(r.noteField) : { outcome, note: note.trim() })} onDone={() => { refreshFinance(qc); onClose(); }}>
-      <p>{r.askedFor(review.requested_by, review.reason)}</p>
+      <p>{r.askedFor(who(review.requested_by), review.reason)}</p>
       <SelectField label={r.outcome} value={outcome} onChange={setOutcome} empty="" options={enums.options('fin.review.outcome')} />
       <TextField label={r.noteField} value={note} onChange={setNote} required maxLength={500} />
     </CommandDialog>

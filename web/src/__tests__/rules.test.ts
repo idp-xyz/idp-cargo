@@ -3,7 +3,7 @@ import { serverNow, syncServerClock } from '../api/clock';
 import { areaOf, destinationOf, isReadable, ownReads } from '../api/where';
 import { csvCell, toCSV } from '../lib/csv';
 import { safeReturn } from '../auth/session';
-import { HOME, builtItemOf, closeTab, tabIdOf, tabTitle } from '../shell/tabs';
+import { HOME, builtItemOf, closeTab, movedTab, tabIdOf, tabTitle } from '../shell/tabs';
 import { menu, visibleMenu } from '../shell/menu';
 import { getPaths, getPermissions } from '../api/get-paths';
 import { router } from '../router';
@@ -143,6 +143,15 @@ describe('work tabs (十 6)', () => {
     expect(closeTab(tabs, '/orders/x', '/orders/x')).toMatchObject({ show: '/raw?get=a' });
     expect(closeTab(tabs, '/raw?get=a', HOME)).toMatchObject({ show: HOME });
     expect(tabIdOf('/', '/?blocking=1')).toBe(HOME);
+  });
+  it('follow the page they show to another part of it, never beside it (V2.199)', () => {
+    const open = [{ id: HOME, name: 'h', pinned: true }, { id: '/orders/x', name: 'x', pinned: true }, { id: '/orders/x?tab=parties', name: 'x' }, { id: '/orders/y', name: 'y' }];
+    // its place and what the person set on it stay; its address and name are the new ones
+    expect(movedTab(open, '/orders/x', '/orders/x?tab=lines').map((t) => [t.id, !!t.pinned])).toEqual([[HOME, true], ['/orders/x?tab=lines', true], ['/orders/x?tab=parties', false], ['/orders/y', false]]);
+    // a tab of the new address is there already: one is enough
+    expect(movedTab(open, '/orders/x', '/orders/x?tab=parties').map((t) => [t.id, !!t.pinned])).toEqual([[HOME, true], ['/orders/x?tab=parties', true], ['/orders/y', false]]); // its pin with it
+    // another record, another page and the home page keep their own tabs
+    for (const [was, now] of [['/orders/x', '/orders/y'], ['/orders/x', '/shipments/x'], [HOME, '/?blocking=1'], ['/orders/x', '/orders/x']]) expect(movedTab(open, was!, now!)).toEqual(open);
   });
 });
 

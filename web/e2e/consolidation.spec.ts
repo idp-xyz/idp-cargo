@@ -1,5 +1,6 @@
 import { test, expect, type Browser, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
+import { person } from './ground';
 
 // The browser walk of V2.182 (验收标准_阶段11_界面.md 十三 12), on a real cargo-api and database, in a tenant of its own made
 // here through the UI: the legal entity, a customer, an airline with its IATA codes, a rate card, a quote, an order, two
@@ -996,6 +997,7 @@ test('an air build-up: C-1 closed, a PMC planned, built from L-1 and L-2 by the 
   await tablet.keyboard.press('Enter');
   await expect(dialog(tablet)).toBeVisible();
   await tabTo(tablet, '批次');
+  await expect(field(tablet, '批次').getByRole('option', { name: /^L-3 / })).toBeAttached(); // the lots are read as the dialog opens
   await tablet.keyboard.press('ArrowDown');
   await tabTo(tablet, '件数');
   await tablet.keyboard.type('1');
@@ -1208,6 +1210,7 @@ test('a sea stuffing: SH-S received, two containers planned on C-S, one assigned
   await expect(o1.getByText('和铭牌对不上', { exact: false })).toHaveCount(0);
   await o1.getByRole('tab', { name: '事件和铅封' }).click();
   await expect(o1.getByRole('table', { name: '铭牌更正' }).getByRole('row').filter({ hasText: '皮重多写了一个零' })).toContainText('22000');
+  await expect(o1.getByRole('button', { name: /^关闭 .*CV-1$/ })).toHaveCount(1); // another part of the record is no other work tab (V2.199)
   await axe(o1, 'container plate corrections');
   // a conflict: another person's page holds the visit from before the carrier's answer
   const o2 = await as(browser, 'ops-2', 'ops');
@@ -1755,11 +1758,11 @@ test('exception cases: SH-1’s conflict taken, noted, assigned, taken back with
   await closeDialog(o2);
   await o1.reload();
   await o1.getByRole('button', { name: '转交', exact: true }).click();
-  await field(o1, '转交给（用户编号）').fill('ops-1');
+  await person(o1, '转交给', 'ops-1');
   await field(o1, '原因').fill('换班，请接着跟');
   await submit(o1, false);
   await expect(dialog(o1).getByRole('alert')).toContainText('现在就由这个人处理'); // to another than the holder
-  await field(o1, '转交给（用户编号）').fill('ops-2');
+  await person(o1, '转交给', 'ops-2');
   await submitFresh(o1);
   await closeDialog(o1);
   // ops-2 finds it under 只看我的; ops-1 takes it back only with a reason

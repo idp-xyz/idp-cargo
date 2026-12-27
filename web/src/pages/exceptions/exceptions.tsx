@@ -17,6 +17,8 @@ import { DateTime, Unset } from '../../components/Values';
 import { FilterForm, FilterSelect, FilterText, ListLayout, usePaged } from '../../components/Lists';
 import { Window } from '../commercial/shipments';
 import type { ToDo } from '../../api/queries';
+import { chosen, nobodyTyped, who, type Typed } from '../../api/people';
+import { FilterPerson, PersonInput } from '../../components/PersonInput';
 import { GoTo } from '../todos/ToDosPage';
 import { SplitDialog, maySplit } from '../operations/split';
 import { whyText } from '../todos/model';
@@ -116,7 +118,7 @@ function caseColumns(enums: ReturnType<typeof useEnums>): Column<Row>[] {
     } },
     { id: 'consolidation', header: x.cols.consolidation, accessorFn: (r) => r.consolidation_id ?? '' },
     { id: 'role', header: x.cols.role, accessorFn: (r) => enums.name('evt.case.role', r.role) },
-    { id: 'assignee', header: x.cols.assignee, accessorFn: (r) => r.assignee || x.nobody },
+    { id: 'assignee', header: x.cols.assignee, accessorFn: (r) => who(r.assignee) || x.nobody },
     { id: 'opened', header: x.cols.opened, accessorFn: (r) => r.opened_at ?? '', cell: (c) => <DateTime at={c.row.original.opened_at} /> },
     { id: 'due', header: x.cols.due, accessorFn: (r) => dueRank(r.due_at), sortFn: 'basic', cell: (c) => <DateTime at={c.row.original.due_at} /> },
     { id: 'why', header: x.cols.why, accessorFn: (r) => caseWhy(r), cell: (c) => <Why kase={c.row.original} /> },
@@ -141,7 +143,7 @@ export function ExceptionsPage() {
           <FilterSelect label={x.cols.severity} value={search.severity ?? ''} onChange={(v) => set({ severity: v })} options={enums.options('evt.case.severity')} />
           <FilterSelect label={x.cols.role} value={search.role ?? ''} onChange={(v) => set({ role: v })} options={enums.options('evt.case.role')} />
           <FilterSelect label={x.cols.assignee} value={search.mine ?? ''} onChange={(v) => { if (v) setTyped((t) => ({ ...t, assignee: '' })); set(v ? { mine: v, assignee: '' } : { mine: v }); }} options={[{ value: '1', label: x.mine }]} />
-          <FilterText label={x.holderId} value={typed.assignee} onChange={(v) => setTyped((t) => ({ ...t, assignee: v }))} />
+          <FilterPerson label={x.holderId} value={typed.assignee} onChange={(v) => setTyped((t) => ({ ...t, assignee: v }))} />
           <FilterSelect label={x.cols.due} value={search.overdue ?? ''} onChange={(v) => set({ overdue: v })} options={[{ value: '1', label: x.overdue }]} />
           <FilterText label={x.cols.consolidation} value={typed.consolidation} onChange={(v) => setTyped((t) => ({ ...t, consolidation: v }))} />
           <FilterText label={x.dates.shipment} value={typed.shipment} onChange={(v) => setTyped((t) => ({ ...t, shipment: v }))} />
@@ -257,7 +259,7 @@ export function CasePage() {
               ? <span key="sh" className="flex flex-wrap gap-x-3">{(k.shipments ?? []).map((sh) => <Link key={sh} to="/shipments/$id" params={{ id: sh }} className="text-idpxyz-accent underline">{sh}</Link>)}</span> : <Unset />],
             [x.facts.why, <Why key="y" kase={k} />],
             [x.facts.where, k.where ? <GoTo key="w" where={k.where} /> : <Unset />],
-            [x.facts.holder, k.assignee || x.nobody],
+            [x.facts.holder, who(k.assignee) || x.nobody],
             [x.cols.role, enums.name('evt.case.role', k.role)],
             [x.facts.due, k.due_at ? <DateTime key="d" at={k.due_at} /> : <Unset />],
             [x.facts.opened, <DateTime key="o" at={k.opened_at} />],
@@ -270,8 +272,8 @@ export function CasePage() {
             columns={[
               { id: 'no', header: x.evCols.no, accessorFn: (e) => e.no ?? 0, sortFn: 'basic' },
               { id: 'kind', header: x.evCols.kind, accessorFn: (e) => enums.name('evt.case.event', e.kind) },
-              { id: 'actor', header: x.evCols.actor, accessorFn: (e) => e.actor ?? '' },
-              { id: 'assignee', header: x.evCols.assignee, accessorFn: (e) => e.assignee ?? '' },
+              { id: 'actor', header: x.evCols.actor, accessorFn: (e) => who(e.actor) },
+              { id: 'assignee', header: x.evCols.assignee, accessorFn: (e) => who(e.assignee) },
               { id: 'severity', header: x.evCols.severity, accessorFn: (e) => (e.severity ? enums.name('evt.case.severity', e.severity) : '') },
               { id: 'reason', header: x.evCols.reason, accessorFn: (e) => x.platformReason[e.kind ?? ''] ?? e.reason ?? '', cell: (c) => <EventReason event={c.row.original} /> },
               { id: 'at', header: x.evCols.at, accessorFn: (e) => e.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
@@ -318,16 +320,18 @@ export function takeBody(fromAnother: boolean, reason: string): Record<string, u
 }
 
 /** An assignment's body: to another than who holds the case, with a reason (EVT's rule). */
-export function assignBody(holder: string | undefined, assignee: string, reason: string): Record<string, unknown> | string {
-  const m = missing([[x.fields.assignee, assignee]]);
+export function assignBody(holder: string | undefined, assignee: Typed, reason: string): Record<string, unknown> | string {
+  const to = chosen(assignee);
+  const m = missing([[x.fields.assignee, assignee.text]]);
   if (m) return m;
-  if (assignee.trim() === holder) return x.sameHolder;
-  return reasonProblem(reason) ?? { assignee: assignee.trim(), reason: reason.trim() };
+  if ('problem' in to) return to.problem;
+  if (to.id === holder) return x.sameHolder;
+  return reasonProblem(reason) ?? { assignee: to.id, reason: reason.trim() };
 }
 
 function CaseCommands({ kase, fromAnother, revision, dialog, close, done }: { kase: Case; fromAnother: boolean; revision: string | null; dialog: CaseDialog; close: () => void; done: () => void }) {
   const [reason, setReason] = useState('');
-  const [assignee, setAssignee] = useState('');
+  const [assignee, setAssignee] = useState(nobodyTyped);
   if (dialog === null) return null;
   const base = `/v1/exception-cases/${enc(kase.case_id ?? '')}`;
   const common = { open: true, onOpenChange: (o: boolean) => { if (!o) close(); }, revision, onDone: done, onReload: done };
@@ -339,7 +343,7 @@ function CaseCommands({ kase, fromAnother, revision, dialog, close, done }: { ka
       return (
         <CommandDialog {...common} title={x.actions.assign} description={x.notes.assign} path={`${base}/assign`}
           body={() => assignBody(kase.assignee, assignee, reason)}>
-          <TextField label={x.fields.assignee} value={assignee} onChange={setAssignee} required maxLength={128} />
+          <PersonInput label={x.fields.assignee} value={assignee} onChange={setAssignee} />
           {reasonField}
         </CommandDialog>
       );

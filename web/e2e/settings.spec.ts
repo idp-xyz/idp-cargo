@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test';
-import { Ground, axe, booked, consolidation, departs, dialog, field, forwarder, hours, signedIn } from './ground';
+import { Ground, axe, booked, consolidation, departs, dialog, field, forwarder, hours, person, signedIn } from './ground';
 
 // V2.195 (验收标准_阶段11_界面.md 二十六): the settings of the warehouse, the tracking and the sea, the customer onboarding and the
 // carriers' interface, in a tenant of its own (TENANT_SETTINGS). An onboarding proposed and withdrawn; the strict one with a
@@ -94,10 +94,10 @@ test('the onboarding: one withdrawn; the strict one proposed by the consultant a
   await submit(ada, '确认开通');
   await expect(alert(ada)).toContainText('抄的和风险说明不一样');
   await field(ada, '照抄风险说明').fill(risk);
-  await field(ada, '唯一的管理员').fill('cora');
+  await person(ada, '唯一的管理员', 'cora');
   await submit(ada, '确认开通');
   await expect(alert(ada)).toContainText('管理员不能是提出开通的人');
-  await field(ada, '唯一的管理员').fill('ada');
+  await person(ada, '唯一的管理员', 'ada');
   await axe(ada, 'confirm an onboarding');
   await submit(ada, '确认开通');
   await said(ada, '财务和海运的设置都生效了');

@@ -4,6 +4,7 @@ import type { components } from '../../api/schema';
 import { getJSON, type Answer } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { CommandDialog } from '../../components/CommandDialog';
 import { ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
@@ -286,7 +287,7 @@ function ConfirmReleaseDialog(p: Props & { no: number }) {
   const r = (p.pool.release_requests ?? []).find((x) => x.request_no === p.no);
   return (
     <CommandDialog {...common(p, 'confirmRelease')} title={o.confirmOf(p.no)} description={o.confirmNote} path={path(p.pool, `release-requests/${p.no}/confirm`)} submitLabel={o.actions.confirmRelease} body={() => ({})}>
-      <p>{o.askedBy(r?.line_no ?? 0, r?.requested_by ?? '', r?.reason ?? '')}</p>
+      <p>{o.askedBy(r?.line_no ?? 0, who(r?.requested_by), r?.reason ?? '')}</p>
     </CommandDialog>
   );
 }

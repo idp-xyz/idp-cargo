@@ -4,6 +4,7 @@ import { useParams } from '@tanstack/react-router';
 import { Button, LoadingState } from '@idpxyz/ui-primitives';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -89,13 +90,13 @@ function Now({ x, run, listName }: { x: ScreeningCase; run?: ScreeningRun; listN
           [f.name, run?.name],
           [f.identifiers, (run?.identifiers ?? []).join(zhCN.sep)],
           [f.country, run?.country],
-          ...(x.subject_kind === 'ORDER_ADDRESS' ? [[f.order, x.order_id], [f.operator, run?.operator]] as Array<[string, string | undefined]> : []),
-          [f.screened, <span key="at"><DateTime at={run?.at} /> {run?.by}</span>],
+          ...(x.subject_kind === 'ORDER_ADDRESS' ? [[f.order, x.order_id], [f.operator, who(run?.operator)]] as Array<[string, string | undefined]> : []),
+          [f.screened, <span key="at"><DateTime at={run?.at} /> {who(run?.by)}</span>],
           [f.reason, runReason(run?.reason)],
         ]} />
       </div>
       <Section title={s.matches}><Matches run={run} listName={listName} /></Section>
-      {release && x.status === 'PENDING_REVIEW' && <Section title={s.release.title}><Facts rows={[[s.decisionCols.reason, release.reason], [s.decisionCols.basis, release.basis], [s.decisionCols.by, <span key="by">{release.by} · <DateTime at={release.at} /></span>]]} /></Section>}
+      {release && x.status === 'PENDING_REVIEW' && <Section title={s.release.title}><Facts rows={[[s.decisionCols.reason, release.reason], [s.decisionCols.basis, release.basis], [s.decisionCols.by, <span key="by">{who(release.by)} · <DateTime at={release.at} /></span>]]} /></Section>}
     </>
   );
 }
@@ -128,7 +129,7 @@ function Runs({ x, listName }: { x: ScreeningCase; listName: (m: ScreeningMatch)
         columns={[
           { id: 'no', header: s.runCols.no, accessorFn: (r) => r.no ?? 0, sortFn: 'basic' },
           { id: 'at', header: s.runCols.at, accessorFn: (r) => r.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
-          { id: 'by', header: s.runCols.by, accessorFn: (r) => r.by ?? '' },
+          { id: 'by', header: s.runCols.by, accessorFn: (r) => who(r.by) },
           { id: 'reason', header: s.runCols.reason, accessorFn: (r) => runReason(r.reason) },
           { id: 'outcome', header: s.runCols.outcome, accessorFn: (r) => enums.name('cus.screening.status', r.outcome) },
           { id: 'matches', header: s.runCols.matches, accessorFn: (r) => (r.matches ?? []).length, sortFn: 'basic', cell: (c) => {
@@ -155,7 +156,7 @@ function Decisions({ x }: { x: ScreeningCase }) {
         { id: 'reason', header: s.decisionCols.reason, accessorFn: (d) => d.reason ?? '' },
         { id: 'basis', header: s.decisionCols.basis, accessorFn: (d) => d.basis ?? '' },
         { id: 'report', header: s.decisionCols.report, accessorFn: report },
-        { id: 'by', header: s.decisionCols.by, accessorFn: (d) => d.by ?? '' },
+        { id: 'by', header: s.decisionCols.by, accessorFn: (d) => who(d.by) },
         { id: 'at', header: s.decisionCols.at, accessorFn: (d) => d.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
       ]} />
   );

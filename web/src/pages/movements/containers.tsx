@@ -12,6 +12,7 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
 import { DateTimeField, ReasonField, SelectField, TextField, missing, reasonProblem } from '../../components/Fields';
 import { serverNow } from '../../api/clock';
+import { who } from '../../api/people';
 import { DetailPage, Facts, Section } from '../../components/DetailPage';
 import { ProblemView, Tag } from '../../components/ProblemView';
 import { Coded, DateTime, Unset } from '../../components/Values';
@@ -197,7 +198,7 @@ export function AssignContainerDialog({ movement, onClose, onDone }: { movement:
       body={() => assignBody(f, movement.movement_id)} onDone={onDone}>
       <TextField label={k.fields.visit} value={f.visit} onChange={(v) => setF({ ...f, visit: v })} required maxLength={128} />
       <SelectField label={k.cols.unit} value={f.unit} onChange={(v) => setF({ ...f, unit: v, sizeType: units.find((u) => String(u.unit_no) === v)?.type_code ?? f.sizeType })}
-        empty={k.fields.noUnit} options={units.map((u) => ({ value: String(u.unit_no), label: `${u.unit_no} · ${u.type_code ?? ''}` }))} />
+        none={k.fields.noUnit} options={units.map((u) => ({ value: String(u.unit_no), label: `${u.unit_no} · ${u.type_code ?? ''}` }))} />
       <TextField label={k.cols.container} hint={k.fields.containerHint} value={f.number} onChange={(v) => setF({ ...f, number: v.toUpperCase() })} required maxLength={11} />
       <TextField label={k.cols.sizeType} hint={k.fields.sizeTypeHint} value={f.sizeType} onChange={(v) => setF({ ...f, sizeType: v.toUpperCase() })} required maxLength={4} />
       <TextField label={k.fields.tare} value={f.tare} onChange={(v) => setF({ ...f, tare: v })} maxLength={6} />
@@ -262,7 +263,7 @@ export function ContainerVisitPage() {
             [k.cols.stuffed, v.stuffed_at ? <DateTime key="st" at={v.stuffed_at} /> : <Unset />],
             [k.facts.difference, v.difference_reason || <Unset />],
             [k.facts.released, v.released_at ? <span key="r"><DateTime at={v.released_at} /> · {v.release_reason}</span> : <Unset />],
-            [k.facts.assigned, <span key="a"><DateTime at={v.assigned_at} /> · {v.assigned_by}</span>],
+            [k.facts.assigned, <span key="a"><DateTime at={v.assigned_at} /> · {who(v.assigned_by)}</span>],
           ]} />
         </Section>
       ),
@@ -295,7 +296,7 @@ export function ContainerVisitPage() {
                   { id: 'from', header: k.plateCols.from, accessorFn: (x) => plateText(x.from_tare_kg, x.from_max_gross_kg, x.from_source), cell: (c) => plateText(c.row.original.from_tare_kg, c.row.original.from_max_gross_kg, c.row.original.from_source) || <Unset /> },
                   { id: 'to', header: k.plateCols.to, accessorFn: (x) => plateText(x.to_tare_kg, x.to_max_gross_kg, x.to_source) },
                   { id: 'reason', header: k.plateCols.reason, accessorFn: (x) => x.reason },
-                  { id: 'by', header: k.plateCols.by, accessorFn: (x) => x.recorded_by },
+                  { id: 'by', header: k.plateCols.by, accessorFn: (x) => who(x.recorded_by) },
                   { id: 'at', header: k.plateCols.at, accessorFn: (x) => x.recorded_at, cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
                 ]} />
             </Section>
@@ -331,7 +332,7 @@ export function ContainerVisitPage() {
       {dialog === 'roll' && (
         <CommandDialog {...common} title={k.actions.roll} description={k.notes.roll} path={`/v1/container-visits/${enc(id)}/roll`}
           body={() => missing([[k.fields.toMovement, to]]) ?? reasonProblem(reason) ?? { to_movement_id: to, reason: reason.trim() }}>
-          <SelectField label={k.fields.toMovement} value={to} onChange={setTo} empty={k.fields.noOtherMovement} options={otherMovements.map((m) => ({ value: m, label: m }))} />
+          <SelectField label={k.fields.toMovement} value={to} onChange={setTo} none={k.fields.noOtherMovement} options={otherMovements.map((m) => ({ value: m, label: m }))} />
           <ReasonField value={reason} onChange={setReason} />
         </CommandDialog>
       )}
@@ -363,7 +364,7 @@ export function PlateDialog({ visit, ...common }: { visit: Visit; open: boolean;
       path={`/v1/container-visits/${enc(visit.visit_id)}/correct-plate`} body={() => plateBody(f, visit)}>
       <TextField label={k.fields.tare} value={f.tare} onChange={(v) => setEdits({ ...edits, tare: v })} required maxLength={6} />
       <TextField label={k.fields.maxGross} value={f.maxGross} onChange={(v) => setEdits({ ...edits, maxGross: v })} required maxLength={6} />
-      <SelectField label={k.fields.plate} value={f.plate} onChange={(v) => setEdits({ ...edits, plate: v })} empty={now ? undefined : k.fields.choosePlate} options={plateSources} />
+      <SelectField label={k.fields.plate} value={f.plate} onChange={(v) => setEdits({ ...edits, plate: v })} empty={now ? undefined : zhCN.choose} options={plateSources} />
       <ReasonField value={reason} onChange={setReason} />
     </CommandDialog>
   );

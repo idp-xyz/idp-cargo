@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import type { components } from '../../api/schema';
 import { useEnums } from '../../api/enums';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { FilterForm, FilterSelect, FilterText, ListLayout, QtyView, usePaged } from '../../components/Lists';
@@ -81,7 +82,7 @@ function AirReports({ search, set }: { search: CarrierReportsSearch; set: (p: Pa
       { id: 'weight', header: r.airCols.weight, enableSorting: false, accessorFn: () => '', cell: (c) => (c.row.original.gross_weight?.unit ? <QtyView q={c.row.original.gross_weight} /> : null) },
       { id: 'transport', header: r.airCols.transport, accessorFn: (x) => x.transport ?? '' },
       { id: 'source', header: r.airCols.source, accessorFn: (x) => `${x.evidence?.source ?? ''} ${x.evidence?.reference ?? ''}` },
-      { id: 'by', header: r.airCols.by, accessorFn: (x) => x.recorded_by ?? '' },
+      { id: 'by', header: r.airCols.by, accessorFn: (x) => who(x.recorded_by) },
     ],
     [enums.ready], // eslint-disable-line react-hooks/exhaustive-deps
   );
@@ -119,7 +120,7 @@ function SeaReports({ search, set }: { search: CarrierReportsSearch; set: (p: Pa
       { id: 'vessel', header: r.seaCols.vessel, accessorFn: (x) => `${x.vessel ?? ''} ${x.voyage ?? ''}` },
       { id: 'at', header: r.seaCols.at, accessorFn: (x) => x.occurred_at ?? '', cell: (c) => <DateTime at={c.row.original.occurred_at} /> },
       { id: 'source', header: r.seaCols.source, accessorFn: (x) => `${x.source ?? ''} ${x.reference ?? ''}` },
-      { id: 'by', header: r.seaCols.by, accessorFn: (x) => x.recorded_by ?? '' },
+      { id: 'by', header: r.seaCols.by, accessorFn: (x) => who(x.recorded_by) },
     ],
     [enums.ready], // eslint-disable-line react-hooks/exhaustive-deps
   );

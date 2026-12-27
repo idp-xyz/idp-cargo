@@ -9,6 +9,7 @@ Scope: `验收标准_阶段10_收尾余项.md` 二. A person asks the tenant to 
 
 **Open** — `POST /v1/personal-data-requests` with `kind` (`ACCESS`, `CORRECTION`, `DELETION`), `requester_reference` (a ticket, not the person's details), any of `name`, `phone`, `email`, and `occurred_at`:
 - Cargo looks for the values in every version of ORG's contacts, COM's order contacts (restricted ones too), SEA's VGM signatories, and then DOC's dispatches that name the contacts found.
+- Since V2.199 also for the name among the people who signed in to Cargo (context `PLATFORM`, kind `PERSON`, the subject is the person's id).
 - Every value is first folded: full-width letters, digits and signs become ASCII; the ideographic and no-break spaces become spaces.
 - Names are compared in lower case with blanks collapsed, and e-mails in lower case.
 - Phones are compared by their digits before any extension (转, 分机, ext, x, #), without leading zeros, seven digits or more.
@@ -25,17 +26,19 @@ Scope: `验收标准_阶段10_收尾余项.md` 二. A person asks the tenant to 
 - Cargo reads exactly the versions each confirmed hit found, through the contexts' own reads for the person's own request (purpose `DATA_SUBJECT_REQUEST`). Each context logs that read alone.
 - A contact changed since to another person is not in the copy: the copy reads the version found, not the current one.
 - A dispatch has no values: its hit says which contacts it named.
+- A person who signed in: the name and the roles kept now.
 - The copy is noted on the request (`a copy of hits …`), and the request becomes `ANSWERED`.
 
 **Correct or delete**:
 - Use the contexts' commands (an archived party's contacts can still be erased; nothing else changes in its address book): ORG's `POST /v1/parties/{party_id}/contacts/{contact_id}/change` and `…/erase`, COM's `POST /v1/orders/{order_id}/erase-contacts`.
 - Then note what was done: `POST …/notes`, with no personal data in the note.
+- The name of a person who signed in is the identity platform's: correct it there; Cargo takes it at the next sign-in, and deletes it three years after the last one.
 
 **Close** — `POST …/close` with the `outcome`.
 
 **Read** — `GET /v1/personal-data-requests` and `GET /v1/personal-data-requests/{request_id}`.
 
-**Retention**: a request is kept three years after it is closed, then purged by the worker.
+**Retention**: a request is kept three years after it is closed, a person who signed in three years after the last sign-in; then the worker purges them.
 
 **To-dos** (role `privacy`, module `PLATFORM` and `ORG`):
 - requests open or answered for ten days or more;

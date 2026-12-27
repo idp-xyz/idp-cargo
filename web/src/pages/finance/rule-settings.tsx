@@ -7,6 +7,7 @@ import { getJSON } from '../../api/http';
 import { serverNow } from '../../api/clock';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { TextField } from '../../components/Fields';
@@ -230,14 +231,14 @@ function Week({ entity, week, ended }: { entity: string; week: string; ended: bo
     moneyColumn('exception', s.after.cols.exception, (l) => l.exception),
     { id: 'party', header: s.after.cols.party, accessorFn: (l) => l.party || s.after.noParty },
     { id: 'voucher', header: s.after.cols.voucher, accessorFn: (l) => l.voucher || s.after.noVoucher },
-    { id: 'people', header: s.after.cols.people, accessorFn: (l) => `${l.submitted_by ?? ''} / ${l.previewed_by ?? ''}` },
+    { id: 'people', header: s.after.cols.people, accessorFn: (l) => `${who(l.submitted_by)} / ${who(l.previewed_by)}` },
     { id: 'at', header: s.after.cols.at, accessorFn: (l) => l.entered_at ?? '', cell: (c) => <DateTime at={c.row.original.entered_at} /> },
-    { id: 'covered', header: s.after.cols.covered, accessorFn: (l) => (l.covered ? s.after.coveredBy(l.covered_by ?? '', conclusion(l.covered_conclusion)) : s.after.notCovered), cell: (c) => (c.row.original.covered ? s.after.coveredBy(c.row.original.covered_by ?? '', conclusion(c.row.original.covered_conclusion)) : <Tag tone="warning">{s.after.notCovered}</Tag>) },
+    { id: 'covered', header: s.after.cols.covered, accessorFn: (l) => (l.covered ? s.after.coveredBy(who(l.covered_by), conclusion(l.covered_conclusion)) : s.after.notCovered), cell: (c) => (c.row.original.covered ? s.after.coveredBy(who(c.row.original.covered_by), conclusion(c.row.original.covered_conclusion)) : <Tag tone="warning">{s.after.notCovered}</Tag>) },
   ];
   return (
     <Section title={s.after.list(week)} actions={toSign && !own && !q.hasNextPage && <Button variant="outline" className="text-[14px]" onClick={() => { setNotice(''); setOpen(true); }}>{s.after.review}</Button>}>
       <Notice>{notice}</Notice>
-      {mark?.reviewed && <p>{s.after.reviewed(mark.reviewed_by ?? '', conclusion(mark.conclusion), mark.list_size ?? 0)} · <DateTime at={mark.reviewed_at} />{mark.note && zhCN.colon}{mark.note}</p>}
+      {mark?.reviewed && <p>{s.after.reviewed(who(mark.reviewed_by), conclusion(mark.conclusion), mark.list_size ?? 0)} · <DateTime at={mark.reviewed_at} />{mark.note && zhCN.colon}{mark.note}</p>}
       {mark?.reviewed && !mark.matches && <p role="status" className="text-amber-900">{s.after.changed}</p>}
       {!ended && <p role="status">{s.after.notEnded}</p>}
       {own ? <p role="status">{s.after.ownLines}</p> : toSign && q.hasNextPage && <p role="status">{s.after.more}</p>}

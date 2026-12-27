@@ -28,12 +28,14 @@ export function TextField(props: { label: string; value: string; onChange: (v: s
   );
 }
 
-export function SelectField(props: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; hint?: string; empty?: string }) {
+/** A choice from a list. empty is what choosing nothing means; none says why there is nothing to choose, when there is not. */
+export function SelectField(props: { label: string; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; hint?: string; empty?: string; none?: string }) {
   const id = useId();
+  const blank = props.none !== undefined ? (props.options.length > 0 ? zhCN.choose : props.none) : props.empty;
   return (
     <Field label={props.label} hint={props.hint} id={id}>
       <select id={id} className={input} value={props.value} onChange={(e) => props.onChange(e.target.value)} aria-describedby={props.hint ? `${id}-hint` : undefined}>
-        {props.empty !== undefined && <option value="">{props.empty}</option>}
+        {blank !== undefined && <option value="">{blank}</option>}
         {props.options.map((o) => (
           <option key={o.value} value={o.value}>{o.label}</option>
         ))}

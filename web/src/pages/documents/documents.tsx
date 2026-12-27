@@ -6,6 +6,7 @@ import type { components } from '../../api/schema';
 import { getJSON } from '../../api/http';
 import { useEnums } from '../../api/enums';
 import { useActor, useCan } from '../../api/grants';
+import { who } from '../../api/people';
 import { zhCN } from '../../i18n/zh-CN';
 import { DataTable, type Column } from '../../components/DataTable';
 import { CommandDialog } from '../../components/CommandDialog';
@@ -279,11 +280,11 @@ export function DocumentPage() {
             columns={[
               { id: 'version', header: d.verCols.version, accessorFn: (v) => v.version ?? 0, sortFn: 'basic' },
               { id: 'status', header: d.verCols.status, accessorFn: (v) => enums.name('doc.version.status', v.status) },
-              { id: 'drafted', header: d.verCols.drafted, accessorFn: (v) => v.drafted_at ?? '', cell: (c) => <span>{c.row.original.drafted_by} · <DateTime at={c.row.original.drafted_at} /></span> },
+              { id: 'drafted', header: d.verCols.drafted, accessorFn: (v) => v.drafted_at ?? '', cell: (c) => <span>{who(c.row.original.drafted_by)} · <DateTime at={c.row.original.drafted_at} /></span> },
               { id: 'approved', header: d.verCols.approved, accessorFn: (v) => v.approved_at ?? '',
-                cell: (c) => (c.row.original.approved_by ? <span>{c.row.original.approved_by}{c.row.original.self_approved ? d.verCols.self : ''} · <DateTime at={c.row.original.approved_at} /></span> : <Unset />) },
+                cell: (c) => (c.row.original.approved_by ? <span>{who(c.row.original.approved_by)}{c.row.original.self_approved ? d.verCols.self : ''} · <DateTime at={c.row.original.approved_at} /></span> : <Unset />) },
               { id: 'issued', header: d.verCols.issued, accessorFn: (v) => v.issued_at ?? '',
-                cell: (c) => (c.row.original.issued_by ? <span>{c.row.original.issued_by} · <DateTime at={c.row.original.issued_at} /></span> : <Unset />) },
+                cell: (c) => (c.row.original.issued_by ? <span>{who(c.row.original.issued_by)} · <DateTime at={c.row.original.issued_at} /></span> : <Unset />) },
               { id: 'credit', header: d.verCols.credit, accessorFn: (v) => (v.credit_basis ? `${enums.name('doc.credit_basis', v.credit_basis)}${v.credit_override_reason ? ` · ${v.credit_override_reason}` : ''}` : '') },
               { id: 'reason', header: d.verCols.reason, accessorFn: (v) => [v.reason, v.discard_reason].filter(Boolean).join(zhCN.sep) },
             ]} />
@@ -480,7 +481,7 @@ function Originals({ document, onDialog }: { document: Doc; onDialog: (d: DocDia
             { id: 'version', header: d.origCols.version, accessorFn: (o) => o.version ?? 0, sortFn: 'basic' },
             { id: 'serial', header: d.origCols.serial, accessorFn: (o) => o.serial ?? 0, sortFn: 'basic' },
             { id: 'status', header: d.origCols.status, accessorFn: (o) => enums.name('doc.original.status', o.status) },
-            { id: 'by', header: d.origCols.by, accessorFn: (o) => o.by ?? '' },
+            { id: 'by', header: d.origCols.by, accessorFn: (o) => who(o.by) },
             { id: 'at', header: d.origCols.at, accessorFn: (o) => o.at ?? '', cell: (c) => <DateTime at={c.row.original.at} /> },
             { id: 'evidence', header: d.origCols.evidence, accessorFn: (o) => o.evidence ?? '' },
             {
