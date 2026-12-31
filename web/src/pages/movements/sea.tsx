@@ -306,6 +306,7 @@ export function OceanMovementPage() {
         <Section title={s.tabs.facts} actions={action(s.actions.fact, 'sea:RecordOceanCarrierFact', 'fact', live)}>
           <DataTable caption={s.tabs.facts} rows={facts.data?.data.carrier_facts ?? []} rowKey={(f) => String(f.fact_no)}
             columns={[
+              { id: 'no', header: s.factCols.no, accessorFn: (f) => f.fact_no, sortFn: 'basic' }, // what a release names (V2.202)
               { id: 'kind', header: s.factCols.kind, accessorFn: (f) => enums.name('sea.carrier_fact.kind', f.kind) },
               { id: 'what', header: s.factCols.what, accessorFn: (f) => f.container_number || f.bill_number || '' },
               { id: 'vessel', header: s.cols.vessel, accessorFn: (f) => `${f.vessel} ${f.voyage}` },

@@ -8,12 +8,14 @@
 --   carrier_conflict_release.movement_id: the movement whose report the release is of, the one the visit is in when it is
 --     written. A writer that does not know the column (the version before) has it filled in. The rows written before
 --     keep NULL (no row is written here).
---   release_movement(): that movement, for a row with NULL the one the visit was in when the release was entered, by its
---     rolls.
---   carrier_conflict_release_once: one release at most of a report against a seal and its sealed-at, now per movement.
+--   release_movement(): that movement, for a row with NULL the one the visit was in when the release was recorded, by its
+--     rolls (business times, which never go back on a visit; the time of entry where they are equal).
+--   carrier_conflict_release_once: one release at most of a report against a seal and its sealed-at, now per movement. The
+--     key does not see that a row with NULL is of the same movement; the check at commit does.
 --   carrier_conflict_release_of_movement: an index, for a movement's released reports.
 -- Object replaced, with every rule of its latest earlier definition:
---   cargo_sea.check_carrier_conflict_release_at_commit()   000011 (gains the movement)
+--   cargo_sea.check_carrier_conflict_release_at_commit()   000011 (gains the movement, and one release at most also beside
+--                                                          a row with NULL)
 -- Only the domain keeps what a released report no longer counts for.
 -- Locks: ADD COLUMN (nullable, no default) and the constraint swap take ACCESS EXCLUSIVE on carrier_conflict_release for
 -- their own duration, CREATE INDEX a SHARE lock; each reads the table once; no row is written. The table's grants cover the column.
@@ -37,7 +39,7 @@ CREATE TRIGGER carrier_conflict_release_movement BEFORE INSERT ON cargo_sea.carr
 CREATE FUNCTION cargo_sea.release_movement(cargo_sea.carrier_conflict_release) RETURNS text LANGUAGE sql STABLE AS $fn$
   SELECT coalesce($1.movement_id,
     (SELECT r.from_movement_id FROM cargo_sea.container_visit_roll r
-      WHERE r.tenant_id = $1.tenant_id AND r.visit_id = $1.visit_id AND r.entered_at > $1.entered_at ORDER BY r.roll_no LIMIT 1),
+      WHERE r.tenant_id = $1.tenant_id AND r.visit_id = $1.visit_id AND (r.recorded_at, r.entered_at) > ($1.recorded_at, $1.entered_at) ORDER BY r.roll_no LIMIT 1),
     (SELECT v.movement_id FROM cargo_sea.container_visit v WHERE v.tenant_id = $1.tenant_id AND v.visit_id = $1.visit_id))
 $fn$;
 
@@ -73,6 +75,11 @@ BEGIN
     IF top <> n THEN
       broken := 'releases are numbered without gaps';
     END IF;
+  END IF;
+  IF broken IS NULL AND EXISTS (SELECT 1 FROM cargo_sea.carrier_conflict_release r
+       WHERE r.tenant_id = NEW.tenant_id AND r.visit_id = NEW.visit_id AND r.release_no <> NEW.release_no AND r.movement_id IS NULL AND r.fact_no = NEW.fact_no
+         AND r.phy_seal = NEW.phy_seal AND r.phy_sealed_at = NEW.phy_sealed_at AND cargo_sea.release_movement(r) = NEW.movement_id) THEN
+    broken := 'a report is released once against a seal';
   END IF;
   IF broken IS NOT NULL THEN
     RAISE EXCEPTION 'cargo_sea: release %/%/%: %', NEW.tenant_id, NEW.visit_id, NEW.release_no, broken

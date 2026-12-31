@@ -143,6 +143,81 @@ func TestAContainerRollsOnceItsLoadingIsReleased(t *testing.T) {
 	}
 }
 
+// The review of V2.202 (M3): sealed again since the release, the container does not roll either while its houses do not
+// agree on the seal yet, nor when it was at the terminal at the reseal, where the conflict is not the carrier's alone.
+func TestAContainerSealedAgainSinceTheReleaseDoesNotRollHalfRead(t *testing.T) {
+	d := conflictDay(t, box1)
+	if err := d.release("still at the CFS", 27); err != nil {
+		t.Fatal(err)
+	}
+	refusedRoll := func(what string, hour int) {
+		t.Helper()
+		if err := d.v.RollTo(d.m, other(t, "OM-2"), true, "rolled", "ops", hr(hour)); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "sealed container CSQU3054383 again since") {
+			t.Fatalf("%s: %v", what, err)
+		}
+	}
+	// SEA has read the first house of the reseal, not the second
+	d.p1.Revision++
+	d.p1.Stuffings = []Stuffing{d.p1.Stuffings[0]}
+	d.p1.Stuffings[0].Seal, d.p1.Stuffings[0].SealedAt = "S3", hr(28)
+	if err := d.m.Refresh(d.p1, "ops", hr(28)); err != nil {
+		t.Fatal(err)
+	}
+	wantItem(t, "half read", d.items(), PendHousesDisagree, true)
+	refusedRoll("the houses disagree", 29)
+	// at the terminal when PHY sealed it again
+	d.event(EventGateIn, "GIN-1", 28, 29)
+	d.reseal("S3", 30, true)
+	refusedRoll("at the terminal at the reseal", 31)
+	// its return recorded, and the report released against the new seal: it rolls
+	if err := d.out("GOUT-1", 29, 31); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.release("still at the CFS", 32); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.v.RollTo(d.m, other(t, "OM-2"), true, "rolled", "ops", hr(33)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The review of V2.202 (M2): facts finalized before V2.202 were dated by the report though it was released. The true
+// loading, later than that date, reopens them, by the container's own event or by another report; a date that also is
+// another report's, not released, stands.
+func TestATrueLoadingReopensFactsStillDatedByAReleasedReport(t *testing.T) {
+	old := func(t *testing.T, container string) *reDay {
+		d := conflictDay(t, container)
+		if err := d.release("still at the CFS", 27); err != nil {
+			t.Fatal(err)
+		}
+		d.m.state.CarrierFacts[0].Released = false // as V2.201 finalized
+		if err := d.finalize(28); err != nil {
+			t.Fatal(err)
+		}
+		d.m.state.CarrierFacts[0].Released = true // as V2.202 reads it
+		if c, v := published(t, d.m); !c[box1].OnBoardAt.Equal(hr(24)) || !v.Facts.OnBoardAt.Equal(hr(24)) || d.m.State().State != StateFinal {
+			t.Fatalf("the facts of before: %+v", v.Facts)
+		}
+		return d
+	}
+	for _, container := range []string{box1, ""} {
+		d := old(t, container)
+		report(t, d.m, []string{box1}, box1, 30, 31)
+		if d.m.State().State != StateOpen {
+			t.Errorf("%q: a later report leaves the facts dated by the released one", container)
+		}
+		e := old(t, container)
+		if !e.m.changesOnBoard(hr(30)) || !e.m.changesContainerOnBoard(box1, hr(30)) {
+			t.Errorf("%q: the container's own loading changes nothing", container)
+		}
+		// another report of the same time, not released, states the date as well
+		e.m.state.CarrierFacts = append(e.m.state.CarrierFacts, CarrierFact{No: 2, Kind: CarrierLoaded, ContainerNumber: box1, OccurredAt: hr(24)})
+		if e.m.changesOnBoard(hr(30)) || e.m.changesContainerOnBoard(box1, hr(30)) {
+			t.Errorf("%q: a date another report states does not stand", container)
+		}
+	}
+}
+
 // The numbers start anew on the movement the container rolled to: its report 1 there is another report, which counts,
 // conflicts, and is released on its own.
 func TestAReleaseCoversTheReportOfItsOwnMovementOnly(t *testing.T) {

@@ -148,7 +148,8 @@ type EndHouseBillAssociation struct {
 
 // FinalizeOceanDocFacts publishes the next OceanDocFacts v1 of an OPEN movement and makes the movement FINAL.
 // FUL's plan of every live house is read before the transaction. The facts state the on-board date when a loading
-// is recorded: the earliest, as a container's LOADED_ON_BOARD event or the carrier's LOADED_ON_BOARD fact. A later
+// is recorded: the earliest, as a container's LOADED_ON_BOARD event or the carrier's LOADED_ON_BOARD fact that counts
+// (one released, the container found not loaded, does not: AcceptCarrierLoadingConflict, since V2.202). A later
 // link, refresh, end, new seal or new VGM assertion, the carrier's rejection, or a loading that changes that date,
 // returns the movement to OPEN and leaves the published version as it was; finalizing again publishes the next
 // version. Any other container or carrier fact, and the carrier's acceptance, do not.

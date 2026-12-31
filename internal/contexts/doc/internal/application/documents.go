@@ -245,7 +245,9 @@ func (d Deps) Revise(ctx context.Context, c Command, r Revise) (Receipt, error) 
 	return d.change(ctx, c, func(ctx context.Context, m *doc.Document) (err error) {
 		src := sourceOf(m, r.Amendment, r.Payment, r.Handling, r.AgentPartyID, r.MovementID, r.Release, r.Originals)
 		content, err = d.build(ctx, c.Scope, m.ID(), src, c.OccurredAt)
-		if !errors.Is(err, doc.ErrMasterMismatch) || r.MovementID != "" || !src.Kind.SeaHouse() {
+		// the movement's facts no longer hold the house, or it is open: also when its only container rolled away, and then
+		// nobody finalizes it again (V2.202)
+		if !errors.Is(err, doc.ErrMasterMismatch) && !errors.Is(err, doc.ErrSourceNotFinal) || r.MovementID != "" || !src.Kind.SeaHouse() {
 			return err
 		}
 		moved, ok, ferr := d.rolledTo(ctx, c.Scope.TenantID, m.State())
@@ -280,7 +282,7 @@ func (d Deps) rolledTo(ctx context.Context, tenant doc.TenantID, st doc.Document
 	}
 	facts, err := d.Ocean.Latest(ctx, tenant, movement)
 	if errors.Is(err, ErrUnknownSource) {
-		return "", false, fmt.Errorf("%w: house bill %s sails in %s now, its container rolled there from %s; refresh the draft once SEA finalizes %s's facts",
+		return "", false, fmt.Errorf("%w: house bill %s sails in %s now, its container rolled there from %s; refresh or amend the bill once SEA finalizes %s's facts",
 			doc.ErrSourceNotFinal, st.Number, movement, st.MovementID, movement)
 	}
 	if err != nil {
@@ -485,6 +487,16 @@ type Reads struct {
 
 // pendingItems answers a bill's pending items against the facts, its content compared when it reads older ones.
 func (r Reads) pendingItems(ctx context.Context, tenant doc.TenantID, m *doc.Document, facts doc.OceanFacts) ([]doc.PendingItem, error) {
+	if m.AskWhereItSails(facts) {
+		st := m.State()
+		movement, shipment, found, err := r.Ocean.Carrying(ctx, tenant, st.LegalEntityID, st.Number)
+		if err != nil {
+			return nil, err
+		}
+		if found && shipment == st.ShipmentID && movement != facts.MovementID {
+			return m.SailsElsewhere(facts, movement), nil
+		}
+	}
 	same := false
 	if r.Same != nil && m.SupersededInProgress(facts) {
 		// a content that cannot be rebuilt now (COM or ORG not answering) is not the same: the bill stays superseded, and

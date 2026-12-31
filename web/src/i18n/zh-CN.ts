@@ -296,7 +296,7 @@ export const zhCN = {
       HOUSE_NOT_ALL_LOADED: '分单没有全部装载：核对装载',
       SOURCE_SUPERSEDED: '单证的来源已被取代：刷新单证',
       ISSUED_CONTENT_CHANGED: '已签发单证的内容有变：决定是否改单',
-      HOUSE_LEFT_MOVEMENT: '分单已离开这个运输：处理相关单证',
+      HOUSE_LEFT_MOVEMENT: '分单已离开这个运输：甩到或转到别的作业的，等那个作业定稿后刷新草稿，已经签发的要改单；只是拆出来的，取消单证',
       SOURCE_NOT_FINAL: '单证来源未定稿：等来源定稿或跟进',
       DISPATCH_OUTCOME_UNKNOWN: '发送结果不明：查明是否已送达并记录',
       IN_WORK: '集拼的板或箱还在作业（返工）中：作业完成后成本池才能关闭',
@@ -761,7 +761,7 @@ export const zhCN = {
     billCols: { number: '编号', kind: '种类', status: '状态', recorded: '记录' },
     hCols: { shipment: '货票', hbl: '分提单号', basis: '件重依据', containers: '箱（单元/箱型 铅封）', plan: '计划版本', actions: '操作' },
     factReleased: '不算装船：已核实没有装',
-    factCols: { counts: '说明', kind: '种类', what: '箱号或提单号', happened: '发生时间', source: '来源' },
+    factCols: { no: '序号', counts: '说明', kind: '种类', what: '箱号或提单号', happened: '发生时间', source: '来源' },
     fields: {
       booking: '订舱', consolidationHint: '海运集拼（开放的或已关闭的）；订舱从它已确认的海运订舱里选', noBooking: '这个集拼没有已确认的海运订舱', consolidationFirst: '先写集拼',
       numberHint: '承运人提单上的编号，字母数字，可含 / 或 -，最多 35 位', hblHint: '不写就从这个法人的分提单号段取号；写就用这个号（1 到 16 位大写字母和数字）',
@@ -819,7 +819,7 @@ export const zhCN = {
     notes: {
       assign: '把一个箱分配到作业的一个装箱单元。',
       release: '空箱或还没装货的箱放行，不再用于这个作业；要写原因。',
-      roll: '已施封、还没装船的箱甩到同一个集拼的另一个海运作业，要写原因。承运人报过装船的，先核实没有装船。',
+      roll: '已施封、还没装船的箱甩到同一个集拼的另一个海运作业，要写原因。承运人报过装船的甩不了：报的装船早于重新施封、箱其实没装的，先用“核实没有装船”；别的情形，等承运人把箱卸下来。',
       conflict: '承运人报的装船早于重新施封，箱自己的记录里又没有装船时用：核实箱当时没装，写明原因。以后这份报告不算装船：不再拦定稿，装船日期不取它，箱可以甩到别的作业。箱当时真的装了的，不要用这一步。',
       plate: '按箱门上的 CSC 铭牌或承运人的资料改皮重和最大总重，要写原因。VGM 不能低于皮重，也不能超过最大总重：已经报的 VGM 和改后的铭牌对不上时，作业的单证事实退回未定稿，要重报 VGM 或再更正铭牌；箱已经装船的只提醒。',
       plateNow: (plate: string) => `现在记的：${plate}。`,

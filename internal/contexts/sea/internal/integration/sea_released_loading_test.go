@@ -126,6 +126,8 @@ func TestAContainerRollsOnceItsLoadingIsReleasedOnPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		same("written before V2.202")
+	} else {
+		t.Log("IDP_CARGO_MIGRATOR_DSN is not set: a release written before V2.202 is not tried here")
 	}
 	ok(t)(f.accept("acc-2", f.visit(t, "CV-1").Revision, "not loaded there either", 11))
 	if one, two, r := f.released(t, "OM-1"), f.released(t, "OM-2"), f.visit(t, "CV-1").Releases; one != "1" || two != "1" || len(r) != 2 ||
@@ -155,5 +157,92 @@ func TestTheDatabaseKeepsAReleaseToItsMovementOnPostgres(t *testing.T) {
 	}
 	if err := f.rawTx(t, named(2, "OM-1"), stepVisit("CV-1")); sqlState(err) != "23505" || !strings.Contains(refusal(err), "carrier_conflict_release_once") {
 		t.Fatalf("the same report against the same seal twice: %v", err)
+	}
+}
+
+// The movement of a release written before V2.202, by the visit's rolls (the review of V2.202, L2, L5): several rolls, one
+// of them back, and a release of the same business time as a roll, told apart by the time of entry. Beside such a row the
+// key sees no second release of the same report against the same seal; the check at commit does (L1).
+func TestTheMovementOfAReleaseWrittenBeforeOnPostgres(t *testing.T) {
+	ctx := context.Background()
+	f := newReworkFixture(t)
+	f.day(t)
+	ok(t)(f.carrierFact("load-fact", "OM-1", f.get(t, "OM-1").Revision, api.CarrierLoaded, "CSQU3054383", "", "LD-9", 4, 4))
+	conn := f.migrator(t)
+	if conn == nil {
+		t.Skip("IDP_CARGO_MIGRATOR_DSN is not set")
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, f.tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(hour, entered int) string {
+		return fmt.Sprintf("timestamptz '2026-01-01T00:00:00Z' + interval '%d hours', timestamptz '2026-01-01T00:00:00Z' + interval '%d minutes'", hour, entered)
+	}
+	if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		t.Fatal(err)
+	}
+	// OM-1 to OM-2 at 10, back at 20, to OM-3 at 30, and to where the visit is (OM-1) at 40; entered by clocks that disagree
+	for i, r := range [][3]any{{"OM-1", "OM-2", at(10, 100)}, {"OM-2", "OM-1", at(20, 50)}, {"OM-1", "OM-3", at(30, 300)}, {"OM-3", "OM-1", at(40, 400)}} {
+		exec(fmt.Sprintf(`INSERT INTO cargo_sea.container_visit_roll (tenant_id,visit_id,roll_no,from_movement_id,to_movement_id,reason,recorded_by,recorded_at,entered_at)
+            VALUES ($1,'CV-1',%d,'%s','%s','rolled','x',%s)`, i+1, r[0], r[1], r[2]))
+	}
+	want := map[int]string{}
+	for i, r := range []struct {
+		when string
+		want string
+	}{{at(5, 200), "OM-1"}, {at(15, 10), "OM-2"}, {at(25, 60), "OM-1"}, {at(30, 299), "OM-1"}, {at(30, 301), "OM-3"}, {at(45, 1), "OM-1"}} {
+		want[i+1] = r.want
+		exec(fmt.Sprintf(`INSERT INTO cargo_sea.carrier_conflict_release (tenant_id,visit_id,release_no,fact_no,phy_seal,phy_sealed_at,reason,recorded_by,recorded_at,entered_at)
+            VALUES ($1,'CV-1',%d,%d,'S2',now(),'checked','x',%s)`, i+1, i+1, r.when))
+	}
+	rows, err := tx.Query(ctx, `SELECT r.release_no, r.movement_id IS NULL, cargo_sea.release_movement(r) FROM cargo_sea.carrier_conflict_release r WHERE r.tenant_id=$1`, f.tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for rows.Next() {
+		var no int
+		var unnamed bool
+		var movement string
+		if err = rows.Scan(&no, &unnamed, &movement); err != nil {
+			t.Fatal(err)
+		}
+		if seen++; !unnamed || movement != want[no] {
+			t.Errorf("release %d: of %s, want %s (names none: %v)", no, movement, want[no], unnamed)
+		}
+	}
+	if rows.Err() != nil || seen != len(want) {
+		t.Fatalf("%d releases read: %v", seen, rows.Err())
+	}
+	if err = tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// a release of before, and the same report and seal again
+	if err = f.rawTx(t, rawRelease("CV-1", 1, 1), stepVisit("CV-1")); err != nil {
+		t.Fatal(err)
+	}
+	if tx, err = conn.Begin(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE cargo_sea.carrier_conflict_release SET movement_id = NULL WHERE tenant_id = $1`)
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.rawTx(t, rawRelease("CV-1", 2, 1), stepVisit("CV-1")); sqlState(err) != "23514" || !strings.Contains(refusal(err), "released once against a seal") {
+		t.Fatalf("the same report against the same seal, beside a row of before: %v (%s)", err, refusal(err))
+	}
+	if err = f.rawTx(t, rawRelease("CV-1", 2, 1, "seal='S3'"), stepVisit("CV-1")); err != nil {
+		t.Fatalf("against another seal: %v", err)
 	}
 }

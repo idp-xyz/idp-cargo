@@ -322,7 +322,7 @@ func readMovement(ctx context.Context, q queryRower, tenant sea.TenantID, id sea
 	for _, f := range crf {
 		st.CarrierFacts = append(st.CarrierFacts, sea.CarrierFact{No: f.FactNo, Kind: f.Kind, ContainerNumber: deref(f.ContainerNumber), BillNumber: deref(f.BillNumber),
 			Vessel: f.Vessel, Voyage: f.Voyage, Source: f.Source, Reference: f.Reference, SHA256: f.SHA256, OccurredAt: utc(f.OccurredAt),
-			By: f.RecordedBy, At: utc(f.RecordedAt), EnteredAt: utc(f.EnteredAt), Released: slices.Contains(rfn, f.FactNo)})
+			By: f.RecordedBy, At: utc(f.RecordedAt), EnteredAt: utc(f.EnteredAt), Released: f.Kind == sea.CarrierLoaded && slices.Contains(rfn, f.FactNo)})
 	}
 	m, err := sea.RestoreMovement(st)
 	return m, revision, err

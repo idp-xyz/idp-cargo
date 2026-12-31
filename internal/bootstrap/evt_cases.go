@@ -43,7 +43,8 @@ import (
 //         later one, or to another booking) and none awaits its customer's answer on its link to this booking;
 //       - SEA's carrier report ROLLED (甩柜, 十 2): of the houses in the container, of the house whose bill it names, or,
 //         by the master bill, of every house of the movement. It waits until the container (or a bill of those houses,
-//         or the master bill) is reported on board or departed after, or the container was moved to another movement
+//         or the master bill) is reported on board (by a report not released, V2.202) or departed after, or the container was
+//         moved to another movement
 //         and none of those houses awaits its customer's answer.
 //   - EVIDENCE_CONFLICT (LOW, 十 1): an event a view's milestone names as disagreeing with the subject's own evidence
 //     part of it (the milestone, a flight or voyage, a load, a time): of that subject only (a house whose entry

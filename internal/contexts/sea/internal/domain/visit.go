@@ -510,6 +510,10 @@ func (v *Visit) RollTo(from, to *Movement, onlyLive bool, reason, by string, at 
 			return fmt.Errorf("%w: the carrier reported container %s loaded on board at %s (carrier fact %d of %s), before PHY sealed it again: once checked that it was not loaded, release the conflict with a reason (AcceptCarrierLoadingConflict), then roll it; if it was loaded, the carrier discharges it first",
 				ErrInvalidTransition, v.state.Number, fact.OccurredAt.UTC().Format(time.RFC3339), fact.No, from.ID())
 		}
+		if fact, again := from.resealedSince(v.state); again {
+			return fmt.Errorf("%w: PHY sealed container %s again since the carrier's report of its loading (carrier fact %d of %s) was released: settle what is pending of the container first (refresh its houses, record its return if it was at the terminal), release the report against the new seal (AcceptCarrierLoadingConflict), then roll it",
+				ErrInvalidTransition, v.state.Number, fact.No, from.ID())
+		}
 		if fact, loaded := from.CarrierLoadedFor(v.state.Number, onlyLive); loaded {
 			return fmt.Errorf("%w: the carrier reported container %s loaded on board at %s (carrier fact %d of %s), so the movement's facts date it on board and its house bills may be issued; a container the carrier rolled after loading is discharged first",
 				ErrInvalidTransition, v.state.Number, fact.OccurredAt.UTC().Format(time.RFC3339), fact.No, from.ID())

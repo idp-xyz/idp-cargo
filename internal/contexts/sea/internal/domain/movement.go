@@ -769,8 +769,28 @@ func (m *Movement) changesOnBoard(occurred time.Time) bool {
 	if n == 0 {
 		return false
 	}
-	published := m.state.DocFacts[n-1].Facts.OnBoardAt
+	published := m.stated(m.state.DocFacts[n-1].Facts.OnBoardAt, "")
 	return published.IsZero() || occurred.Before(published)
+}
+
+// stated is an on-board date the published facts state, the movement's or a container's (number), or none when it comes
+// from a report of a loading that was released: until V2.202 facts finalized after a release were still dated by the
+// report, and a true loading, later as it is, has to reopen them.
+func (m *Movement) stated(published time.Time, number string) time.Time {
+	released := false
+	for _, c := range m.state.CarrierFacts {
+		if c.Kind != CarrierLoaded || !c.OccurredAt.Equal(published) || number != "" && !c.about(number, true) {
+			continue
+		}
+		if !c.Released {
+			return published
+		}
+		released = true
+	}
+	if released {
+		return time.Time{}
+	}
+	return published
 }
 
 // changesContainerOnBoard reports whether a loading of the container with this number at occurred changes the
@@ -785,7 +805,8 @@ func (m *Movement) changesContainerOnBoard(number string, occurred time.Time) bo
 	published := m.state.DocFacts[n-1].Facts
 	for _, c := range published.Containers {
 		if c.Number == number {
-			return m.namedByAHouse(published, c.VisitID) && (c.OnBoardAt.IsZero() || occurred.Before(c.OnBoardAt))
+			stated := m.stated(c.OnBoardAt, number)
+			return m.namedByAHouse(published, c.VisitID) && (stated.IsZero() || occurred.Before(stated))
 		}
 	}
 	return false

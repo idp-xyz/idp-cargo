@@ -106,6 +106,29 @@ func (m *Movement) released(v VisitState, fact CarrierFact, p Stuffing) (Conflic
 	return ConflictRelease{}, false
 }
 
+// resealedSince is a report released for the container against an older seal than one a house of the container carries
+// now: PHY sealed the container again since, and a release is against one seal. It is told while the houses do not agree
+// on the seal yet (some are not refreshed) and when the container was at the terminal at the reseal, which carrierConflict
+// leaves to the items raised for those.
+func (m *Movement) resealedSince(v VisitState) (CarrierFact, bool) {
+	for _, c := range m.state.CarrierFacts {
+		if !c.Released || m.anothers(v, c) {
+			continue
+		}
+		for _, h := range m.Houses() {
+			for _, s := range h.Facts.Stuffings {
+				if s.ExecutionID != v.ExecutionID || !c.OccurredAt.Before(s.SealedAt) {
+					continue
+				}
+				if _, done := m.released(v, c, s); !done {
+					return c, true
+				}
+			}
+		}
+	}
+	return CarrierFact{}, false
+}
+
 // carrierConflict is the report that raises GATED_IN_BEFORE_RESEAL for the container only because the carrier said it
 // was loaded: the container's own events show neither a loading before PHY's sealed-at nor a stay at the terminal then,
 // and no release covers the report against this seal. ok is false when there is none.
