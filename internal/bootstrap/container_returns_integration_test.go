@@ -6,7 +6,9 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	docapi "go.idp.xyz/idp-cargo/internal/contexts/doc/api"
 	seaapi "go.idp.xyz/idp-cargo/internal/contexts/sea/api"
 	"go.idp.xyz/idp-cargo/internal/kernel"
 )
@@ -226,7 +228,7 @@ func TestACarrierReportNamingNoContainerWithOneContainerWithEveryContext(t *test
 // in; the carrier reports at 21 a loading of the master bill without naming a container; PHY reworks and seals again at
 // 25. The report can only be about the movement's one container, so finalize is refused with the conflict message and
 // the ways out; the operator, having checked, releases it with a reason, recorded with who and when; finalize then
-// publishes the new seal, H01 and H02 and the new VGM.
+// publishes the new seal, H01 and H02 and the new VGM, with no on-board date: the report counts as no loading (V2.202).
 func TestAConflictWithTheCarriersReportIsReleasedWithEveryContext(t *testing.T) {
 	d := newReworkDay(t, "cargo-ocean-conflict-")
 	d.stuffedWithTheFirstSeal()
@@ -261,13 +263,99 @@ func TestAConflictWithTheCarriersReportIsReleasedWithEveryContext(t *testing.T) 
 		t.Fatalf("the release is kept: %+v", v.Releases)
 	}
 	d.wantPending("released", "CARRIER_LOADING_CONFLICT_RELEASED (warning)")
+	if f := d.movement().CarrierFacts; len(f) != 1 || !f[0].Released {
+		t.Fatalf("the report: %+v", f)
+	}
 	if m := d.movement(); m.State != seaapi.StateOpen || m.DocFactsVersion != 0 {
 		t.Fatalf("the release changes nothing of the movement: %+v", m)
 	}
 	d.must("finalize", d.finalize("fin-1", 34))
 	facts := d.facts()
 	c := facts.Containers[0]
-	if facts.Version != 1 || facts.Status != seaapi.DocFactsFinal || len(facts.Houses) != 2 || c.SealNumber != "SEAL-X-1-NEW" || c.VGMAssertionID != "CV-1:2" || c.Packs != 12 || c.GrossWeightGrams != 612_000 {
+	if facts.Version != 1 || facts.Status != seaapi.DocFactsFinal || len(facts.Houses) != 2 || c.SealNumber != "SEAL-X-1-NEW" || c.VGMAssertionID != "CV-1:2" || c.Packs != 12 || c.GrossWeightGrams != 612_000 ||
+		!facts.OnBoardAt.IsZero() || !c.OnBoardAt.IsZero() {
 		t.Fatalf("the published facts: %+v", facts)
+	}
+}
+
+// TestAnIssuedBillFollowsItsContainerRolledAfterAReleaseWithEveryContext is the review of V2.202 (M1): H01's bill is
+// issued on the date the carrier reported (21); PHY seals the container again (25), the line says that it was not
+// loaded, the report is released and the only container of OM-1 rolls to OM-2. Nobody finalizes OM-1 again: the bill
+// reads that it needs an amendment onto OM-2 and not that it waits for OM-1, and the amendment follows without a name
+// once OM-2 is finalized.
+func TestAnIssuedBillFollowsItsContainerRolledAfterAReleaseWithEveryContext(t *testing.T) {
+	d := newReworkDay(t, "cargo-ocean-release-roll-")
+	documents := d.withDocuments()
+	d.stuffedWithTheFirstSeal()
+	_, err := d.sea.RecordOceanCarrierFact(d.ctx, seaapi.RecordOceanCarrierFact{CommandID: "carrier-load", TenantID: d.tenant, ActorID: "line-1", MovementID: "OM-1",
+		ExpectedRevision: d.movement().Revision, Kind: seaapi.CarrierLoaded, ContainerNumber: "CSQU3054383", Vessel: "EVER GIVEN", Voyage: "0123W", Source: "line",
+		Reference: "LD-1", SHA256: strings.Repeat("9c", 32), HappenedAt: d.hours(21), OccurredAt: d.hours(21)})
+	d.must("the carrier's report", err)
+	d.must("finalize", d.finalize("fin-1", 21))
+	documents.issueHBL("SH-H01", 21)
+	pending := func(stage string) docapi.PendingItem {
+		t.Helper()
+		reader, ok := documents.doc.(docapi.PendingQueries)
+		if !ok {
+			t.Fatal("DOC answers no pending items")
+		}
+		items, err := reader.GetPendingItemsOfDocument(d.ctx, docapi.GetPendingItemsOfDocument{TenantID: d.tenant, DocumentID: "DOC-HBL-H01"})
+		d.must(stage, err)
+		of, err := reader.GetPendingItemsOfMovement(d.ctx, docapi.GetPendingItemsOfMovement{TenantID: d.tenant, MovementID: "OM-1"})
+		d.must(stage, err)
+		if len(items) != 1 || len(of) != 1 || of[0] != items[0] || items[0].Blocking {
+			t.Fatalf("%s: of the bill %+v, of OM-1 %+v", stage, items, of)
+		}
+		return items[0]
+	}
+	amend := func(command string, hour int) error {
+		_, err := documents.doc.OpenDocumentAmendment(d.ctx, docapi.OpenDocumentAmendment{CommandID: command, TenantID: d.tenant, ActorID: "doc-1", DocumentID: "DOC-HBL-H01", ExpectedRevision: 3,
+			Reason: "the container was rolled", OccurredAt: d.hours(hour)})
+		return err
+	}
+	d.openRework()
+	d.must("FUL records the rework", d.fulTakes(23, "SH-H01", "SH-H02", "SH-H03"))
+	d.reworkedAndRead()
+	d.visit = d.cv().Revision
+	d.must("VGM v2", d.vgm("vgm-2", 2950, 31))
+	if it := pending("OM-1 open"); it.Kind != docapi.PendingSourceNotFinal {
+		t.Fatalf("while the container is in OM-1: %+v", it)
+	}
+	slice{tenant: d.tenant, at: d.at, departs: d.at.Add(72 * time.Hour)}.bookSea(t, d.book, "BK-3", "C-1", "EVER GLORY", "", "0130W", d.at.Add(240*time.Hour))
+	_, err = d.sea.OpenOceanMovement(d.ctx, seaapi.OpenOceanMovement{CommandID: "open-om2", TenantID: d.tenant, ActorID: "ops-1", MovementID: "OM-2", ConsolidationID: "C-1",
+		BookingID: "BK-3", OccurredAt: d.hours(32)})
+	d.must("open OM-2", err)
+	roll := func(command string) error {
+		_, err := d.sea.RollContainerToMovement(d.ctx, seaapi.RollContainerToMovement{CommandID: command, TenantID: d.tenant, ActorID: "ops-1", VisitID: "CV-1",
+			ExpectedRevision: d.cv().Revision, ToMovementID: "OM-2", Reason: "shut out", OccurredAt: d.hours(33)})
+		return err
+	}
+	refusedWith(t, "a roll before the release", roll("roll-0"), "AcceptCarrierLoadingConflict")
+	_, err = d.sea.AcceptCarrierLoadingConflict(d.ctx, seaapi.AcceptCarrierLoadingConflict{CommandID: "acc-1", TenantID: d.tenant, ActorID: "ops-9", VisitID: "CV-1",
+		ExpectedRevision: d.cv().Revision, Reason: "the line's agent confirmed that the box was still at the CFS", OccurredAt: d.hours(33)})
+	d.must("the release", err)
+	d.must("the roll", roll("roll-1"))
+	if it := pending("rolled"); it.Kind != docapi.PendingHouseLeft || !strings.Contains(it.Message, "sails in SEA's movement OM-2 now") || !strings.Contains(it.Message, "needs an amendment") {
+		t.Fatalf("rolled: %+v", it)
+	}
+	refusedWith(t, "an amendment before OM-2 is finalized", amend("amend-0", 34), "DOC_SOURCE_NOT_FINAL", "sails in OM-2 now")
+	om2 := func() int64 {
+		m, err := d.sea.GetOceanMovement(d.ctx, seaapi.GetOceanMovement{TenantID: d.tenant, MovementID: "OM-2"})
+		d.must("OM-2", err)
+		return m.Revision
+	}
+	_, err = d.sea.RecordMasterBill(d.ctx, seaapi.RecordMasterBill{CommandID: "mbl-om2", TenantID: d.tenant, ActorID: "ops-1", MovementID: "OM-2", ExpectedRevision: om2(),
+		Number: "linu2612000777", Kind: seaapi.MasterBillCarrierMBL, Evidence: seaapi.Evidence{SHA256: strings.Repeat("9e", 32), StorageID: "mail/mbl-om2.pdf",
+			MediaType: "application/pdf", CapturedAt: d.hours(35)}, OccurredAt: d.hours(35)})
+	d.must("OM-2's master bill", err)
+	d.visit = d.cv().Revision
+	d.event("gate-in", seaapi.EventGateIn, "GIN-1", 36)
+	d.event("loaded", seaapi.EventLoaded, "LD-2", 37)
+	_, err = d.sea.FinalizeOceanDocFacts(d.ctx, seaapi.FinalizeOceanDocFacts{CommandID: "fin-om2", TenantID: d.tenant, ActorID: "ops-1", MovementID: "OM-2", ExpectedRevision: om2(), OccurredAt: d.hours(38)})
+	d.must("finalize OM-2", err)
+	d.must("the amendment", amend("amend-1", 39))
+	v, err := documents.doc.GetDocumentVersion(d.ctx, docapi.GetDocumentVersion{TenantID: d.tenant, DocumentID: "DOC-HBL-H01", Version: 2})
+	if d.must("the amendment's draft", err); v.Doc.Vessel != "EVER GLORY" || !v.Doc.OnBoardAt.Equal(d.hours(37)) || v.Doc.Containers[0].SealNumber != "SEAL-X-1-NEW" {
+		t.Fatalf("the amendment: %+v", v.Doc)
 	}
 }

@@ -206,6 +206,9 @@ type OceanCarrierFact struct {
 	OccurredAt      time.Time
 	RecordedBy      string
 	RecordedAt      time.Time
+	// Released: an operator released this report of a loading, having found the container not loaded
+	// (AcceptCarrierLoadingConflict); it counts as no loading (since V2.202).
+	Released bool
 }
 
 // HblSeries is a legal entity's HBL numbering: its template, first number and where its sequence stands per period (""
@@ -301,7 +304,7 @@ type OceanDocFacts struct {
 	PortOfDischarge        string         `json:"port_of_discharge"`
 	LocationEdition        string         `json:"location_edition"`
 	ETD                    time.Time      `json:"etd"`
-	OnBoardAt              time.Time      `json:"on_board_at,omitzero"` // the earliest loading recorded; zero when none was
+	OnBoardAt              time.Time      `json:"on_board_at,omitzero"` // the earliest loading that counts (no released report, V2.202); zero when there is none
 	Containers             []DocContainer `json:"containers"`
 	Houses                 []DocHouse     `json:"houses"`
 	SHA256                 string         `json:"-"`
@@ -331,7 +334,8 @@ type DocContainer struct {
 
 	// OnBoardAt is this container's own earliest loading: its own LOADED_ON_BOARD event, or the carrier's report that
 	// names it, or a report that names no container when the movement has exactly one live container. Zero when it is
-	// not loaded. The movement's OnBoardAt above is still the earliest of any loading recorded.
+	// not loaded. The movement's OnBoardAt above is still the earliest of any loading recorded. A report released, the
+	// container found not loaded, counts for neither (since V2.202).
 	OnBoardAt time.Time `json:"on_board_at,omitzero"`
 }
 

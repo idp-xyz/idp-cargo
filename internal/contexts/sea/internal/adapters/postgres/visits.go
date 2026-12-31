@@ -77,6 +77,7 @@ type assertionRow struct {
 
 type releaseRow struct {
 	ReleaseNo   int       `json:"release_no"`
+	MovementID  string    `json:"movement_id"` // of a release written before V2.202 the database works it out
 	FactNo      int       `json:"fact_no"`
 	PHYSeal     string    `json:"phy_seal"`
 	PHYSealedAt time.Time `json:"phy_sealed_at"`
@@ -116,7 +117,8 @@ func readVisit(ctx context.Context, q queryRower, tenant sea.TenantID, id sea.Vi
       (SELECT coalesce(json_agg(s ORDER BY s.seal_no), '[]') FROM cargo_sea.container_seal s WHERE s.tenant_id=v.tenant_id AND s.visit_id=v.visit_id),
       (SELECT coalesce(json_agg(a ORDER BY a.version), '[]') FROM cargo_sea.vgm_assertion a WHERE a.tenant_id=v.tenant_id AND a.visit_id=v.visit_id),
       (SELECT coalesce(json_agg(e ORDER BY e.event_no), '[]') FROM cargo_sea.container_event e WHERE e.tenant_id=v.tenant_id AND e.visit_id=v.visit_id),
-      (SELECT coalesce(json_agg(r ORDER BY r.release_no), '[]') FROM cargo_sea.carrier_conflict_release r WHERE r.tenant_id=v.tenant_id AND r.visit_id=v.visit_id),
+      (SELECT coalesce(json_agg(to_jsonb(r) || jsonb_build_object('movement_id', cargo_sea.release_movement(r)) ORDER BY r.release_no), '[]')
+         FROM cargo_sea.carrier_conflict_release r WHERE r.tenant_id=v.tenant_id AND r.visit_id=v.visit_id),
       (SELECT coalesce(json_agg(r ORDER BY r.roll_no), '[]') FROM cargo_sea.container_visit_roll r WHERE r.tenant_id=v.tenant_id AND r.visit_id=v.visit_id),
       (SELECT coalesce(json_agg(c ORDER BY c.correction_no), '[]') FROM cargo_sea.container_plate_correction c WHERE c.tenant_id=v.tenant_id AND c.visit_id=v.visit_id)
       FROM cargo_sea.container_visit v WHERE v.tenant_id=$1 AND v.visit_id=$2`, string(tenant), string(id)).Scan(
@@ -168,7 +170,7 @@ func readVisit(ctx context.Context, q queryRower, tenant sea.TenantID, id sea.Vi
 		return nil, 0, err
 	}
 	for _, r := range released {
-		release := sea.ConflictRelease{No: r.ReleaseNo, FactNo: r.FactNo, PHYSeal: r.PHYSeal, PHYSealedAt: utc(r.PHYSealedAt), Reason: r.Reason,
+		release := sea.ConflictRelease{No: r.ReleaseNo, MovementID: sea.MovementID(r.MovementID), FactNo: r.FactNo, PHYSeal: r.PHYSeal, PHYSealedAt: utc(r.PHYSealedAt), Reason: r.Reason,
 			By: r.RecordedBy, At: utc(r.RecordedAt), EnteredAt: utc(r.EnteredAt), S1: deref(r.S1)}
 		if r.SettingsVersion != nil {
 			release.SettingsVersion = *r.SettingsVersion
@@ -309,9 +311,9 @@ func writeReleases(ctx context.Context, q bentopg.Executor, v *sea.Visit) error 
 	st := v.State()
 	for _, r := range v.AddedReleases() {
 		if _, err := q.Exec(ctx, `INSERT INTO cargo_sea.carrier_conflict_release (tenant_id,visit_id,release_no,fact_no,phy_seal,phy_sealed_at,reason,recorded_by,recorded_at,entered_at,
-        settings_version,s1_value) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        settings_version,s1_value,movement_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 			string(st.TenantID), string(st.VisitID), r.No, r.FactNo, r.PHYSeal, r.PHYSealedAt, r.Reason, r.By, r.At, r.EnteredAt,
-			settingsVersionOf(r), orNull(r.S1)); err != nil {
+			settingsVersionOf(r), orNull(r.S1), string(r.MovementID)); err != nil {
 			return err
 		}
 	}

@@ -18,11 +18,13 @@ const (
 	// what. Open an amendment. An issued bill whose facts were finalized again with nothing changed for its house has
 	// no item.
 	PendingIssuedContentChanged = "ISSUED_CONTENT_CHANGED"
-	// PendingHouseLeft: the document's house is not in SEA's latest facts of its movement. A draft is refreshed onto
-	// the movement the house was transferred to, or cancelled; an issued bill stays valid, and an amendment that names
-	// the new movement moves it, or it is cancelled.
+	// PendingHouseLeft: SEA has the document's house in another movement now (its container was rolled there, or it was
+	// transferred), also while the facts of the document's own movement are not FINAL and still hold it (since V2.202),
+	// or it is in none and not in those facts. A draft is refreshed onto the other movement, or cancelled; an issued bill
+	// needs an amendment onto the other movement, or, its house in none, is cancelled. A container rolled within its
+	// consolidation is followed without a name; a house transferred to another consolidation is not.
 	PendingHouseLeft = "HOUSE_LEFT_MOVEMENT"
-	// PendingSourceNotFinal: SEA's movement is open. Wait for SEA's finalization.
+	// PendingSourceNotFinal: SEA's movement is open, its latest facts hold the house and SEA has it in no other movement. Wait for SEA's finalization.
 	PendingSourceNotFinal = "SOURCE_NOT_FINAL"
 )
 

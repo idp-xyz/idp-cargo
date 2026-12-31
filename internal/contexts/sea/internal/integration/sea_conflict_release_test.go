@@ -77,7 +77,7 @@ func TestAConflictWithTheCarriersReportIsReleasedWithAReasonOnPostgres(t *testin
 	for _, e := range f.outbox(t) {
 		if e.Type == api.CarrierLoadingConflictReleased {
 			published++
-			if e.Subject != "CV-1" || e.Payload.ReleaseNo != 1 || e.Payload.MovementID != "OM-1" || strings.Contains(e.Raw, "line confirmed") || strings.Contains(e.Raw, "S2") {
+			if e.Subject != "CV-1" || e.Payload.ReleaseNo != 1 || e.Payload.MovementID != "OM-1" || e.Payload.ConsolidationID != "C-1" || strings.Contains(e.Raw, "line confirmed") || strings.Contains(e.Raw, "S2") {
 				t.Fatalf("the event: %+v %s", e.Payload, e.Raw)
 			}
 		}

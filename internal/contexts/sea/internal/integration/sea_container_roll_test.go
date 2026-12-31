@@ -264,7 +264,7 @@ func TestAContainerTheCarrierReportedLoadedDoesNotRollOnPostgres(t *testing.T) {
 		t.Fatalf("CV-2's own status: %s", v.Status)
 	}
 	_, err := f.roll(t, "roll-cv2", "CV-2", "OM-2", "rolled", 6)
-	if !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "the carrier reported container TEMU1234565 loaded on board") || !strings.Contains(err.Error(), "discharged first") {
+	if !errors.Is(err, api.ErrRejected) || !strings.Contains(err.Error(), "the carrier reported container TEMU1234565 loaded on board") || !strings.Contains(err.Error(), "handled outside the system") {
 		t.Fatalf("a container the carrier reported loaded: %v", err)
 	}
 	if _, err = f.roll(t, "roll-cv1", "CV-1", "OM-2", "rolled", 6); err != nil {

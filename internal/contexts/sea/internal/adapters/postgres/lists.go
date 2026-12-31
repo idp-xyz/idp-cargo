@@ -140,6 +140,7 @@ type CarrierFactRecord struct {
 	FactNo                                                                                    int
 	Kind, ConsolidationID, ContainerNumber, BillNumber, Vessel, Voyage, Source, Reference, By string
 	OccurredAt, RecordedAt                                                                    time.Time
+	Released                                                                                  bool // an operator released it: no loading (V2.202)
 }
 
 // CarrierFacts answers at most limit carrier facts, the latest recorded first (recorded_at, movement_id, fact_no, all
@@ -155,7 +156,8 @@ func (s Listing) CarrierFacts(ctx context.Context, tenant string, f CarrierFactF
 		since = &f.Since
 	}
 	rows, err := q.Query(ctx, `SELECT c.movement_id,c.fact_no,c.kind,m.consolidation_id,coalesce(c.container_number,''),coalesce(c.bill_number,''),
-          coalesce(c.vessel,''),coalesce(c.voyage,''),c.source,c.reference,c.occurred_at,c.recorded_by,c.recorded_at
+          coalesce(c.vessel,''),coalesce(c.voyage,''),c.source,c.reference,c.occurred_at,c.recorded_by,c.recorded_at,
+          c.kind='LOADED_ON_BOARD' AND EXISTS (SELECT 1 FROM cargo_sea.carrier_conflict_release r WHERE `+releaseOf("c")+` AND r.fact_no=c.fact_no)
       FROM cargo_sea.ocean_carrier_fact c
       JOIN cargo_sea.ocean_movement m ON m.tenant_id=c.tenant_id AND m.movement_id=c.movement_id
       WHERE c.tenant_id=$1 AND ($2='' OR c.kind=$2) AND ($3='' OR c.movement_id=$3) AND ($4='' OR m.consolidation_id=$4)
@@ -172,7 +174,7 @@ func (s Listing) CarrierFacts(ctx context.Context, tenant string, f CarrierFactF
 	for rows.Next() {
 		var r CarrierFactRecord
 		if err = rows.Scan(&r.MovementID, &r.FactNo, &r.Kind, &r.ConsolidationID, &r.ContainerNumber, &r.BillNumber, &r.Vessel, &r.Voyage,
-			&r.Source, &r.Reference, &r.OccurredAt, &r.By, &r.RecordedAt); err != nil {
+			&r.Source, &r.Reference, &r.OccurredAt, &r.By, &r.RecordedAt, &r.Released); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

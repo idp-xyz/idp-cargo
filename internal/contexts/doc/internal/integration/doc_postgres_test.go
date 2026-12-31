@@ -74,6 +74,7 @@ type world struct {
 	at        time.Time
 	facts     map[string]airapi.AirDocFacts
 	ocean     map[string]seaapi.OceanDocFacts
+	houses    map[string]seaapi.HouseBillRef // where SEA has a house bill number now; not found when absent
 	orders    map[string]comapi.OrderParties
 	register  string              // the register's state; OK when empty
 	safeguard string              // the kind of safeguard in force, if any
@@ -111,6 +112,16 @@ func (w *world) GetOceanDocFacts(_ context.Context, q seaapi.GetOceanDocFacts) (
 	got, ok := w.ocean[q.MovementID]
 	if !ok {
 		return seaapi.OceanDocFacts{}, fmt.Errorf("%w: stub", seaapi.ErrNotFound)
+	}
+	return got, nil
+}
+
+func (w *world) FindHouseBill(_ context.Context, q seaapi.FindHouseBill) (seaapi.HouseBillRef, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	got, ok := w.houses[q.HBL]
+	if !ok {
+		return seaapi.HouseBillRef{}, fmt.Errorf("%w: stub", seaapi.ErrNotFound)
 	}
 	return got, nil
 }

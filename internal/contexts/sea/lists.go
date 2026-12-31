@@ -180,7 +180,7 @@ func (m *Module) ListCarrierFactSummaries(ctx context.Context, q api.ListCarrier
 		}
 		out.Items = append(out.Items, api.CarrierFactSummary{MovementID: r.MovementID, FactNo: r.FactNo, Kind: r.Kind, ConsolidationID: r.ConsolidationID,
 			ContainerNumber: r.ContainerNumber, BillNumber: r.BillNumber, Vessel: r.Vessel, Voyage: r.Voyage, Source: r.Source, Reference: r.Reference,
-			OccurredAt: r.OccurredAt.UTC(), RecordedBy: r.By, RecordedAt: r.RecordedAt.UTC()})
+			OccurredAt: r.OccurredAt.UTC(), RecordedBy: r.By, RecordedAt: r.RecordedAt.UTC(), Released: r.Released})
 	}
 	return out, nil
 }

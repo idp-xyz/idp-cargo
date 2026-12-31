@@ -123,6 +123,7 @@ type CarrierFactSummary struct {
 	OccurredAt      time.Time
 	RecordedBy      string
 	RecordedAt      time.Time
+	Released        bool // an operator released it, having found the container not loaded: it counts as no loading (V2.202)
 }
 
 // CarrierFactList is a page of carrier facts; Next is the After of the next page, empty on the last.

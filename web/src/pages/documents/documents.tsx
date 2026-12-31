@@ -535,14 +535,14 @@ function PendingItems({ id }: { id: string }) {
 }
 
 /** A reason with the fields a refresh or an amendment may change (empty: as the latest version). */
-export function changeBody(kind: string, f: { reason: string; payment: string; handling: string; agent: string } & ReleaseForm, reasonRequired = true): Record<string, unknown> | string {
+export function changeBody(kind: string, f: { reason: string; payment: string; handling: string; agent: string; movement?: string } & ReleaseForm, reasonRequired = true): Record<string, unknown> | string {
   const r = reasonRequired ? reasonProblem(f.reason) : null;
   if (r) return r;
   if ([...f.handling].length > 500) return zhCN.command.tooLong(d.fields.handling, 500);
   const release = releaseBody(kind, f);
   if (typeof release === 'string') return release;
   return { reason: f.reason.trim(), ...(f.payment ? { payment_indicator: f.payment } : {}), ...(f.handling.trim() ? { handling_information: f.handling.trim() } : {}),
-    ...(kind === 'MAWB' && f.agent.trim() ? { agent_party_id: f.agent.trim() } : {}), ...release };
+    ...(kind === 'MAWB' && f.agent.trim() ? { agent_party_id: f.agent.trim() } : {}), ...(isSeaKind(kind) && f.movement?.trim() ? { movement_id: f.movement.trim() } : {}), ...release };
 }
 
 function DocCommands({ document, content, revision, dialog, close, done }: { document: Doc; content?: Content; revision: string | null; dialog: DocDialog; close: () => void; done: () => void }) {
@@ -552,7 +552,7 @@ function DocCommands({ document, content, revision, dialog, close, done }: { doc
   const id = document.document_id ?? '';
   const kind = document.kind ?? '';
   const base = `/v1/documents/${enc(id)}`;
-  const [f, setF] = useState({ reason: '', payment: content?.payment_indicator ?? '', handling: content?.handling_information ?? '', agent: '',
+  const [f, setF] = useState({ reason: '', payment: content?.payment_indicator ?? '', handling: content?.handling_information ?? '', agent: '', movement: '',
     release: content?.release_type === 'ORIGINALS' ? 'ORIGINALS' : 'EXPRESS', originals: String(content?.originals || 3) });
   const [override, setOverride] = useState('');
   const [evidence, setEvidence] = useState('');
@@ -572,6 +572,7 @@ function DocCommands({ document, content, revision, dialog, close, done }: { doc
       <SelectField label={d.fields.payment} value={f.payment} onChange={(v) => setF({ ...f, payment: v })} options={enums.options('doc.payment')} />
       <ReleaseFields kind={kind} value={f} onChange={(v) => setF({ ...f, ...v })} />
       {kind === 'MAWB' && <TextField label={d.fields.agent} hint={d.fields.agentHint} value={f.agent} onChange={(v) => setF({ ...f, agent: v })} maxLength={128} />}
+      {isSeaKind(kind) && <TextField label={d.fields.otherMovement} hint={d.fields.otherMovementHint} value={f.movement} onChange={(v) => setF({ ...f, movement: v })} maxLength={128} />}
       <TextField label={d.fields.handling} hint={d.fields.handlingHint} value={f.handling} onChange={(v) => setF({ ...f, handling: v })} maxLength={500} />
     </>
   );

@@ -417,6 +417,21 @@ DEPARTED ACTUAL @55 6/6 "EVER GIVEN 012E" <unit 1> [movement OM-1 carrier fact 3
 SEALED ACTUAL @29 6/6 "" <unit 2> [execution S-2 seal SL-S-2]
 VGM_SUBMITTED ACTUAL @37 6/6 "" <unit 2> [container MSKU2222222 VGM version 1]
 `)
+	// an operator released the carrier's report, the box not loaded (V2.202), and the terminal reported no loading: none
+	released := m
+	released.Containers, released.CarrierFacts = append([]seaapi.ContainerVisit(nil), m.Containers...), append([]seaapi.OceanCarrierFact(nil), m.CarrierFacts...)
+	released.Containers[0].Events, released.CarrierFacts[0].Released = one.Events[1:], true
+	loaded := func() []evtapi.Fact {
+		movements := []seaapi.OceanMovement{released}
+		return onlyCodes(consolidationRead{planned: 30, loads: loadsOf(executions, movements, nil), movements: movements}.facts(), evtapi.LoadedOnBoard)
+	}
+	if got := loaded(); len(got) != 0 {
+		t.Errorf("a released report of a loading: %s", saidFacts(got))
+	}
+	released.CarrierFacts[0].Released = false
+	if got := loaded(); len(got) != 1 {
+		t.Errorf("the same report, not released: %s", saidFacts(got))
+	}
 	// the second box picked up too; the line reports the discharge by the master bill (both boxes) and, by the bill of
 	// the house in the second box, a departure (that box)
 	movements[0].Containers[1].Events = append(movements[0].Containers[1].Events, event(3, seaapi.EventEmptyPickedUp, 11))

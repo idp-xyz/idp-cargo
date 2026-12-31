@@ -278,6 +278,10 @@ const (
 // CarrierFact is one carrier report about the movement: a container loaded, the vessel departed, a roll or a
 // discharge. It names a live container of the movement or its current master bill or a live house's HBL, never both.
 // Recording it does not change the movement's state.
+//
+// Released is not the carrier's: an operator released this report of a loading for a container of the movement, having
+// found the container not loaded (ConflictRelease), so it counts as no loading (since V2.202). It is read with the
+// movement and never written with the fact.
 type CarrierFact struct {
 	No              int
 	Kind            string
@@ -292,6 +296,7 @@ type CarrierFact struct {
 	By              string
 	At              time.Time
 	EnteredAt       time.Time
+	Released        bool
 }
 
 func carrierKind(kind string) bool {
@@ -764,8 +769,49 @@ func (m *Movement) changesOnBoard(occurred time.Time) bool {
 	if n == 0 {
 		return false
 	}
-	published := m.state.DocFacts[n-1].Facts.OnBoardAt
-	return published.IsZero() || occurred.Before(published)
+	stated := m.statedOnBoard(m.state.DocFacts[n-1].Facts)
+	return stated.IsZero() || occurred.Before(stated)
+}
+
+// statedOnBoard is the on-board date the published facts state, or none when only a released report of a loading states
+// it: until V2.202 facts finalized after a release were still dated by the report, and a true loading, later as it is,
+// has to reopen them. A container's own date of the same time that stands (statedContainer) keeps it.
+func (m *Movement) statedOnBoard(published OceanDocFacts) time.Time {
+	at := published.OnBoardAt
+	if !m.onlyReleased(at, func(CarrierFact) bool { return true }) {
+		return at
+	}
+	if published.ContainerDates && slices.ContainsFunc(published.Containers, func(c DocContainer) bool {
+		return !at.IsZero() && c.OnBoardAt.Equal(at) && !m.statedContainer(published, c).IsZero()
+	}) {
+		return at
+	}
+	return time.Time{}
+}
+
+// statedContainer is statedOnBoard of one container of the published facts. A report that names no container dated it
+// only as their only one.
+func (m *Movement) statedContainer(published OceanDocFacts, c DocContainer) time.Time {
+	if m.onlyReleased(c.OnBoardAt, func(f CarrierFact) bool { return f.about(c.Number, len(published.Containers) == 1) }) {
+		return time.Time{}
+	}
+	return c.OnBoardAt
+}
+
+// onlyReleased reports whether the carrier's reports that state a loading at the time, of those about, are all released
+// ones, and there is one.
+func (m *Movement) onlyReleased(at time.Time, about func(CarrierFact) bool) bool {
+	released := false
+	for _, c := range m.state.CarrierFacts {
+		if c.Kind != CarrierLoaded || !c.OccurredAt.Equal(at) || !about(c) {
+			continue
+		}
+		if !c.Released {
+			return false
+		}
+		released = true
+	}
+	return released
 }
 
 // changesContainerOnBoard reports whether a loading of the container with this number at occurred changes the
@@ -780,7 +826,8 @@ func (m *Movement) changesContainerOnBoard(number string, occurred time.Time) bo
 	published := m.state.DocFacts[n-1].Facts
 	for _, c := range published.Containers {
 		if c.Number == number {
-			return m.namedByAHouse(published, c.VisitID) && (c.OnBoardAt.IsZero() || occurred.Before(c.OnBoardAt))
+			stated := m.statedContainer(published, c)
+			return m.namedByAHouse(published, c.VisitID) && (stated.IsZero() || occurred.Before(stated))
 		}
 	}
 	return false
@@ -1179,7 +1226,7 @@ func (m *Movement) validate() error {
 		if f.No != i+1 || !carrierKind(f.Kind) || container == bill || (container && !ValidContainerNumber(f.ContainerNumber)) ||
 			(bill && !ValidBillNumber(f.BillNumber)) || !short(f.Vessel, 35) || !voyageForm.MatchString(f.Voyage) ||
 			!short(f.Source, 64) || !short(f.Reference, 128) || !hexForm.MatchString(f.SHA256) || f.OccurredAt.IsZero() ||
-			f.OccurredAt.After(f.At) || blank(f.By) || f.At.IsZero() {
+			f.OccurredAt.After(f.At) || blank(f.By) || f.At.IsZero() || (f.Released && f.Kind != CarrierLoaded) {
 			return fmt.Errorf("carrier fact %d", i+1)
 		}
 	}

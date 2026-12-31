@@ -36,6 +36,7 @@ func TestWhatAnEventRefreshes(t *testing.T) {
 		"BOOK: a reschedule names the booking":     {bookapi.Source, "BookingCapacityChanged.v1", `{"booking_id":"BK-1"}`, "[]", "BK-1"},
 		"BOOK: confirmed names the booking":        {bookapi.Source, "BookingConfirmed.v1", `{"booking_id":"BK-1"}`, "[]", "BK-1"},
 		"SEA: a carrier's report":                  {seaapi.Source, "OceanCarrierFactRecorded.v1", `{"subject_id":"OM-1","consolidation_id":"C-1","movement_id":"OM-1"}`, "[{CONSOLIDATION C-1}]", ""},
+		"SEA: such a report released (V2.202)":     {seaapi.Source, seaapi.CarrierLoadingConflictReleased, `{"subject_id":"CV-1","consolidation_id":"C-1","movement_id":"OM-1","release_no":1}`, "[{CONSOLIDATION C-1}]", ""},
 		"AIR: a movement":                          {airapi.Source, "AirMovementCreated.v1", `{"subject_id":"AM-1","consolidation_id":"C-1","booking_id":"BK-1"}`, "[{CONSOLIDATION C-1}]", ""},
 		"DOC: a house document is the house's":     {docapi.Source, "TransportDocumentIssued.v1", `{"subject_id":"D-1","shipment_id":"SH-1","consolidation_id":"C-1"}`, "[{SHIPMENT SH-1}]", ""},
 		"DOC: a master document":                   {docapi.Source, "TransportDocumentIssued.v1", `{"subject_id":"D-2","consolidation_id":"C-1"}`, "[{CONSOLIDATION C-1}]", ""},

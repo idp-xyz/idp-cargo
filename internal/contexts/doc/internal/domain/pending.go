@@ -62,14 +62,37 @@ func (d *Document) pendingVersion() (Version, bool) {
 	return Version{}, false
 }
 
+// AskWhereItSails reports whether SEA is to be asked which movement carries the bill's house now, before the facts f of
+// PendingMovement are read for its pending items: f no longer hold the house, or they are not FINAL, and then they may
+// still hold a house whose container rolled away, of a movement nobody finalizes again (V2.202).
+func (d *Document) AskWhereItSails(f OceanFacts) bool {
+	_, here := f.house(d.state.ShipmentID)
+	return d.state.Number != "" && (!here || !f.Final)
+}
+
+// SailsElsewhere is the pending item of a bill whose house SEA has in another movement now: its container was rolled
+// there, or the house was transferred. The facts of the movement the bill was built on say nothing of it any more.
+func (d *Document) SailsElsewhere(f OceanFacts, movement string) []PendingItem {
+	st := d.state
+	inProgress := st.State != StateIssued
+	message := fmt.Sprintf("house %s (HBL %s) sails in SEA's movement %s now, not in %s: its container was rolled there, or the house was transferred. Once SEA finalizes %s, whoever "+
+		"drafted the bill refreshes it onto that movement, naming it when it is of another consolidation", st.ShipmentID, st.Number, movement, f.MovementID, movement)
+	if !inProgress {
+		message = fmt.Sprintf("house %s (HBL %s) sails in SEA's movement %s now, not in %s as the issued bill states: its container was rolled there, or the house was transferred. The bill "+
+			"needs an amendment onto that movement, once SEA finalizes it, naming it when it is of another consolidation", st.ShipmentID, st.Number, movement, f.MovementID)
+	}
+	return []PendingItem{{Kind: PendingHouseLeft, DocumentID: st.DocumentID, ShipmentID: st.ShipmentID, Number: st.Number, Message: message, Blocking: inProgress}}
+}
+
 // PendingItems lists what stands between the document and a bill that says what SEA now says, from SEA's latest facts f
-// of PendingMovement. A house that is not in the facts has only HOUSE_LEFT_MOVEMENT. Otherwise, with the facts not
-// FINAL there is only SOURCE_NOT_FINAL: what they say may change at SEA's next finalization. With them FINAL, a draft,
-// an approved bill or an amendment's draft has SOURCE_SUPERSEDED when it was built on other facts, and
-// HOUSE_NOT_ALL_LOADED when the facts give the house no on-board date (a container carrying it has no loading, or the
-// facts state no loading at all). An issued bill has neither: SEA finalizing again is no reason to touch it, so it has
-// ISSUED_CONTENT_CHANGED only when what the facts now say of the house differs from what the bill states
-// (OceanFacts.HouseChanges), naming what. An issued bill's items never block: it has no issue waiting.
+// of PendingMovement, for a house SEA does not have in another movement (SailsElsewhere is asked of one it has). A house
+// that is not in the facts has only HOUSE_LEFT_MOVEMENT. Otherwise, with the facts not FINAL there is only
+// SOURCE_NOT_FINAL: what they say may change at SEA's next finalization. With them FINAL, a draft, an approved bill or an
+// amendment's draft has SOURCE_SUPERSEDED when it was built on other facts, and HOUSE_NOT_ALL_LOADED when the facts give
+// the house no on-board date (a container carrying it has no loading, or the facts state no loading at all). An issued
+// bill has neither: SEA finalizing again is no reason to touch it, so it has ISSUED_CONTENT_CHANGED only when what the
+// facts now say of the house differs from what the bill states (OceanFacts.HouseChanges), naming what. An issued bill's
+// items never block: it has no issue waiting.
 //
 // sameContent: a bill not yet issued built on an older version of the facts whose content, rebuilt from the latest, is
 // the same apart from that version (V2.158's review, M2 and N1) is not superseded: it is issued as it is.

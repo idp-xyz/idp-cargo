@@ -340,6 +340,7 @@ type carrierFact struct {
 	HappenedAt      time.Time `json:"happened_at"`
 	RecordedBy      string    `json:"recorded_by"`
 	RecordedAt      time.Time `json:"recorded_at"`
+	Released        bool      `json:"released,omitempty"` // an operator released it: it counts as no loading (V2.202)
 }
 
 // POST /v1/ocean-movements/{movement}/carrier-facts: RecordOceanCarrierFact; the receipt names the fact (fact_no).
@@ -380,7 +381,7 @@ func (h handlers) listCarrierFacts(w nethttp.ResponseWriter, r *nethttp.Request)
 	for _, f := range m.CarrierFacts {
 		out = append(out, carrierFact{FactNo: f.FactNo, Kind: f.Kind, ContainerNumber: f.ContainerNumber, BillNumber: f.BillNumber, Vessel: f.Vessel,
 			Voyage: f.Voyage, Source: f.Source, Reference: f.Reference, SHA256: f.SHA256, HappenedAt: f.OccurredAt, RecordedBy: f.RecordedBy,
-			RecordedAt: f.RecordedAt})
+			RecordedAt: f.RecordedAt, Released: f.Released})
 	}
 	httpapi.WriteJSON(w, nethttp.StatusOK, map[string]any{"carrier_facts": out})
 }

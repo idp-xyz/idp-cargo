@@ -34,7 +34,9 @@ type ContainerRoll struct {
 // seals, its VGM, its stuffing and its events; every house loaded in it moves with it, keeping its HBL and the facts
 // SEA froze: its entry ends ROLLED_WITH_CONTAINER in the one movement and starts so in the other. A house loaded in this
 // container and another cannot sail in two movements and is refused, naming it. Both movements return to OPEN when
-// FINAL, and are finalized again each on its own. ExpectedRevision is the visit's.
+// FINAL, and are finalized again each on its own. A container the carrier reported loaded is refused until an operator
+// finds that it was not and releases the report (AcceptCarrierLoadingConflict, since V2.202). ExpectedRevision is the
+// visit's.
 type RollContainerToMovement struct {
 	CommandID        string
 	TenantID         string
@@ -114,11 +116,16 @@ type RecordContainerSeal struct {
 // (V2.89): the pending item GATED_IN_BEFORE_RESEAL that is raised only because the carrier reported a loading (naming
 // the container, or naming none while it is the movement's only live container) dated before PHY sealed the container
 // again, while the container's own events show neither a loading nor a stay at the terminal then. The operator, having
-// checked, states a Reason (at most 500 characters, required), which is kept with who and when; the item then reads as
-// a warning. The release covers that report against that seal of PHY's and nothing else. It is accepted while the
+// checked that the container was not loaded, states a Reason (at most 500 characters, required), which is kept with who
+// and when; the item then reads as a warning. The release covers that report against that seal of PHY's and nothing
+// else: sealed again, or reported again, it conflicts anew. It is accepted while the
 // movement is OPEN, on a container that has such an item; an item raised by the container's own loading or by its
-// gate-in with no return cannot be released this way. The receipt names the release (ReleaseNo). The published facts
-// do not change.
+// gate-in with no return cannot be released this way. The receipt names the release (ReleaseNo).
+//
+// Since V2.202 a released report counts as no loading (OceanCarrierFact.Released): the facts published next do not date
+// the container or the movement on board by it, the container may roll to another movement (RollContainerToMovement),
+// and it achieves no milestone. The facts published before stay as they are. A container loaded after all is dated by
+// its own loading or by another report of the carrier's.
 //
 // Since V2.100 the release reads SEA's settings of the movement's legal entity (S1, in one transaction, under the
 // tenant's settings lock in shared mode): under SUPERVISOR_ONLY the actor needs the permission
@@ -309,9 +316,11 @@ type ContainerSeal struct {
 }
 
 // CarrierConflictRelease is an operator's release of a conflict with a carrier's loading report: the report (its fact
-// number on the movement), PHY's seal and when it was sealed, the reason, who and when.
+// number on the movement MovementID, which the container may have left since), PHY's seal and when it was sealed, the
+// reason, who and when.
 type CarrierConflictRelease struct {
 	ReleaseNo   int
+	MovementID  string // since V2.202
 	FactNo      int
 	PHYSeal     string
 	PHYSealedAt time.Time

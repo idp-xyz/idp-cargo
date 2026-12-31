@@ -49,6 +49,8 @@ export interface Visit {
   events: { event_no: number; kind: string; location: string; happened_at: string; source: string; reference: string }[];
   /** the corrections of the plate, latest first (V2.198); without a from when no plate was recorded before */
   plate_corrections: { correction_no: number; from_tare_kg?: number; from_max_gross_kg?: number; from_source?: string; to_tare_kg: number; to_max_gross_kg: number; to_source: string; reason: string; recorded_by: string; recorded_at: string }[];
+  /** the carrier's reports of a loading found wrong, latest first: each counts as no loading (V2.202) */
+  conflict_releases: { release_no: number; movement_id: string; fact_no: number; phy_seal: string; phy_sealed_at: string; reason: string; recorded_by: string; recorded_at: string }[];
   difference_reason?: string;
   stuffed_at?: string;
   release_reason?: string;
@@ -298,6 +300,20 @@ export function ContainerVisitPage() {
                   { id: 'reason', header: k.plateCols.reason, accessorFn: (x) => x.reason },
                   { id: 'by', header: k.plateCols.by, accessorFn: (x) => who(x.recorded_by) },
                   { id: 'at', header: k.plateCols.at, accessorFn: (x) => x.recorded_at, cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
+                ]} />
+            </Section>
+          )}
+          {v.conflict_releases.length > 0 && (
+            <Section title={k.notLoaded}>
+              <DataTable caption={k.notLoaded} rows={v.conflict_releases} rowKey={(x) => String(x.release_no)}
+                columns={[
+                  { id: 'report', header: k.notLoadedCols.report, accessorFn: (x) => `${x.movement_id} ${x.fact_no}`,
+                    cell: (c) => <Link to="/ocean-movements/$id" params={{ id: c.row.original.movement_id }} search={{ tab: 'facts' } as Record<string, unknown>} className="text-idpxyz-accent underline">{k.notLoadedReport(c.row.original.movement_id, c.row.original.fact_no)}</Link> },
+                  { id: 'seal', header: k.notLoadedCols.seal, accessorFn: (x) => x.phy_seal },
+                  { id: 'sealed', header: k.notLoadedCols.sealed, accessorFn: (x) => x.phy_sealed_at, cell: (c) => <DateTime at={c.row.original.phy_sealed_at} /> },
+                  { id: 'reason', header: k.notLoadedCols.reason, accessorFn: (x) => x.reason },
+                  { id: 'by', header: k.notLoadedCols.by, accessorFn: (x) => who(x.recorded_by) },
+                  { id: 'at', header: k.notLoadedCols.at, accessorFn: (x) => x.recorded_at, cell: (c) => <DateTime at={c.row.original.recorded_at} /> },
                 ]} />
             </Section>
           )}

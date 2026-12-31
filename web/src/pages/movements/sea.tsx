@@ -59,7 +59,7 @@ export interface OceanMovement {
   gross_weight?: Qty;
   volume?: Qty;
 }
-interface CarrierFact { fact_no: number; kind: string; container_number?: string; bill_number?: string; vessel: string; voyage: string; source: string; reference: string; happened_at: string; recorded_by: string }
+interface CarrierFact { fact_no: number; kind: string; container_number?: string; bill_number?: string; vessel: string; voyage: string; source: string; reference: string; happened_at: string; recorded_by: string; released?: boolean }
 interface DocFactsHead { version: number; status: string; sha256: string; finalized_by: string; finalized_at: string }
 interface HblSeries { legal_entity_id: string; template: string; first_number: number; last: { period: string; last: number }[] }
 
@@ -306,11 +306,13 @@ export function OceanMovementPage() {
         <Section title={s.tabs.facts} actions={action(s.actions.fact, 'sea:RecordOceanCarrierFact', 'fact', live)}>
           <DataTable caption={s.tabs.facts} rows={facts.data?.data.carrier_facts ?? []} rowKey={(f) => String(f.fact_no)}
             columns={[
+              { id: 'no', header: s.factCols.no, accessorFn: (f) => f.fact_no, sortFn: 'basic' }, // what a release names (V2.202)
               { id: 'kind', header: s.factCols.kind, accessorFn: (f) => enums.name('sea.carrier_fact.kind', f.kind) },
               { id: 'what', header: s.factCols.what, accessorFn: (f) => f.container_number || f.bill_number || '' },
               { id: 'vessel', header: s.cols.vessel, accessorFn: (f) => `${f.vessel} ${f.voyage}` },
               { id: 'happened', header: s.factCols.happened, accessorFn: (f) => f.happened_at, cell: (c) => <DateTime at={c.row.original.happened_at} /> },
               { id: 'source', header: s.factCols.source, accessorFn: (f) => `${f.source} · ${f.reference}` },
+              { id: 'counts', header: s.factCols.counts, accessorFn: (f) => (f.released ? s.factReleased : '') }, // V2.202
             ]} />
         </Section>
       ),

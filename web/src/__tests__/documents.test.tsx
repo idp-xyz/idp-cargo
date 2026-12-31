@@ -35,6 +35,12 @@ describe('a draft, a refresh, an amendment (十七 7, 9)', () => {
     expect(changeBody('HAWB', { reason: '客户改了收货人', payment: '', handling: '', agent: 'X', release: '', originals: '' })).toEqual({ reason: '客户改了收货人' });
     expect(changeBody('MAWB', { reason: '换目的港代理', payment: 'COLLECT', handling: 'KEEP DRY', agent: 'P-2', release: '', originals: '' }))
       .toEqual({ reason: '换目的港代理', payment_indicator: 'COLLECT', handling_information: 'KEEP DRY', agent_party_id: 'P-2' });
+    // V2.202: a sea house bill whose house was transferred to another consolidation names the movement it sails in
+    const sea = { reason: '分单换了集拼', payment: '', handling: '', agent: '', movement: ' OM-9 ', release: 'EXPRESS', originals: '' };
+    expect(changeBody('HBL', sea)).toMatchObject({ reason: '分单换了集拼', movement_id: 'OM-9' });
+    expect(changeBody('HOUSE_SEA_WAYBILL', sea)).toMatchObject({ movement_id: 'OM-9' });
+    expect(changeBody('HBL', { ...sea, movement: ' ' })).not.toHaveProperty('movement_id');
+    expect(changeBody('HAWB', sea)).not.toHaveProperty('movement_id');
   });
 });
 

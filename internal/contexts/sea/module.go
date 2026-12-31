@@ -632,7 +632,7 @@ func view(mv *domain.Movement, revision int64) api.OceanMovement {
 	for _, f := range st.CarrierFacts {
 		out.CarrierFacts = append(out.CarrierFacts, api.OceanCarrierFact{FactNo: f.No, Kind: f.Kind, ContainerNumber: f.ContainerNumber,
 			BillNumber: f.BillNumber, Vessel: f.Vessel, Voyage: f.Voyage, Source: f.Source, Reference: f.Reference, SHA256: f.SHA256,
-			OccurredAt: f.OccurredAt, RecordedBy: f.By, RecordedAt: f.At})
+			OccurredAt: f.OccurredAt, RecordedBy: f.By, RecordedAt: f.At, Released: f.Released})
 	}
 	return out
 }
@@ -683,7 +683,7 @@ func visitView(v *domain.Visit, revision int64) api.ContainerVisit {
 	}
 	for i := len(st.Releases) - 1; i >= 0; i-- {
 		r := st.Releases[i]
-		out.Releases = append(out.Releases, api.CarrierConflictRelease{ReleaseNo: r.No, FactNo: r.FactNo, PHYSeal: r.PHYSeal, PHYSealedAt: r.PHYSealedAt,
+		out.Releases = append(out.Releases, api.CarrierConflictRelease{ReleaseNo: r.No, MovementID: string(r.MovementID), FactNo: r.FactNo, PHYSeal: r.PHYSeal, PHYSealedAt: r.PHYSealedAt,
 			Reason: r.Reason, RecordedBy: r.By, RecordedAt: r.At, SettingsVersion: r.SettingsVersion, S1: r.S1})
 	}
 	for i := len(st.Rolls) - 1; i >= 0; i-- {

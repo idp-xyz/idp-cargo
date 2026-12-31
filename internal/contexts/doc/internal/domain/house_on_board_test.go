@@ -436,3 +436,34 @@ func TestARowNamingAnEarlierDiscardedDraftsMovementDoesNotRestore(t *testing.T) 
 		t.Fatal("a row naming an earlier discarded draft's movement restored")
 	}
 }
+
+// V2.202's review (M1): SEA is asked where the house sails when the facts no longer hold it or are not FINAL. A bill whose
+// house sails in another movement says so: a draft waits for its refresh, an issued bill for an amendment, and neither
+// for the movement it left.
+func TestABillWhoseHouseSailsElsewhereSaysSo(t *testing.T) {
+	loaded := twoBoxes(1, day(3))
+	d := draftedFrom(t, loaded)
+	open, gone := loaded, loaded
+	open.Final = false
+	gone.Houses = gone.Houses[:2]
+	for name, c := range map[string]struct {
+		facts OceanFacts
+		ask   bool
+	}{"FINAL, the house in it": {loaded, false}, "open": {open, true}, "the house gone": {gone, true}} {
+		if got := d.AskWhereItSails(c.facts); got != c.ask {
+			t.Errorf("%s: asks %v", name, got)
+		}
+	}
+	for name, c := range map[string]struct {
+		state State
+		block bool
+		say   string
+	}{"a draft": {d.state.State, true, "refreshes it onto that movement"}, "issued": {StateIssued, false, "needs an amendment onto that movement"}} {
+		d.state.State = c.state
+		items := d.SailsElsewhere(open, "OM-2")
+		if len(items) != 1 || items[0].Kind != PendingHouseLeft || items[0].Blocking != c.block || items[0].DocumentID != "DOC-L" || !strings.Contains(items[0].Message, "sails in SEA's movement OM-2 now") ||
+			!strings.Contains(items[0].Message, c.say) {
+			t.Errorf("%s: %+v", name, items)
+		}
+	}
+}
