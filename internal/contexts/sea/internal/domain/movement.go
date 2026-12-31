@@ -278,6 +278,10 @@ const (
 // CarrierFact is one carrier report about the movement: a container loaded, the vessel departed, a roll or a
 // discharge. It names a live container of the movement or its current master bill or a live house's HBL, never both.
 // Recording it does not change the movement's state.
+//
+// Released is not the carrier's: an operator released this report of a loading for a container of the movement, having
+// found the container not loaded (ConflictRelease), so it counts as no loading (since V2.202). It is read with the
+// movement and never written with the fact.
 type CarrierFact struct {
 	No              int
 	Kind            string
@@ -292,6 +296,7 @@ type CarrierFact struct {
 	By              string
 	At              time.Time
 	EnteredAt       time.Time
+	Released        bool
 }
 
 func carrierKind(kind string) bool {
@@ -1179,7 +1184,7 @@ func (m *Movement) validate() error {
 		if f.No != i+1 || !carrierKind(f.Kind) || container == bill || (container && !ValidContainerNumber(f.ContainerNumber)) ||
 			(bill && !ValidBillNumber(f.BillNumber)) || !short(f.Vessel, 35) || !voyageForm.MatchString(f.Voyage) ||
 			!short(f.Source, 64) || !short(f.Reference, 128) || !hexForm.MatchString(f.SHA256) || f.OccurredAt.IsZero() ||
-			f.OccurredAt.After(f.At) || blank(f.By) || f.At.IsZero() {
+			f.OccurredAt.After(f.At) || blank(f.By) || f.At.IsZero() || (f.Released && f.Kind != CarrierLoaded) {
 			return fmt.Errorf("carrier fact %d", i+1)
 		}
 	}

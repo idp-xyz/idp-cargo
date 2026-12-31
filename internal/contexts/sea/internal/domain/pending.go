@@ -417,7 +417,7 @@ func (m *Movement) sealItems(v VisitState, p Stuffing, resealed, only bool, add 
 	default:
 		// only the carrier says it was loaded: SEA's records and the report conflict, which the operator may release
 		for _, c := range m.carrierLoadingFacts(v, p, only) {
-			if _, done := v.released(c, p); !done {
+			if _, done := m.released(v, c, p); !done {
 				add(PendGatedBeforeReseal, conflictMessage(v, p, c, only, whoReleases(m.s1)))
 				break
 			}
@@ -436,7 +436,7 @@ func conflictMessage(v VisitState, p Stuffing, c CarrierFact, only bool, who str
 		records = "SEA has it gated in and taken back out before then, and no loading of it"
 	}
 	return fmt.Sprintf("container %s: the carrier's report of a loading at %s (%s) is dated before PHY sealed it again (%s), while %s; "+
-		"once checked, release the conflict with a reason (AcceptCarrierLoadingConflict); %s; if the container was in fact loaded, it is handled outside the system",
+		"once checked that it was not loaded, release the conflict with a reason (AcceptCarrierLoadingConflict), and the report counts as no loading; %s; if the container was in fact loaded, it is handled outside the system",
 		v.Number, c.OccurredAt.UTC().Format(time.RFC3339), names, p.SealedAt.UTC().Format(time.RFC3339), records, who)
 }
 
@@ -445,7 +445,7 @@ func conflictMessage(v VisitState, p Stuffing, c CarrierFact, only bool, who str
 func (m *Movement) releasedWarnings(v VisitState, p Stuffing, only bool) []PendingItem {
 	var out []PendingItem
 	for _, c := range m.carrierLoadingFacts(v, p, only) {
-		if r, done := v.released(c, p); done {
+		if r, done := m.released(v, c, p); done {
 			out = append(out, PendingItem{Kind: WarnCarrierConflictReleased, Scope: ScopeContainer, SubjectID: v.Number, Message: fmt.Sprintf(
 				"the carrier's report of a loading at %s, before PHY sealed container %s again (%s), was released by %s at %s: %s",
 				c.OccurredAt.UTC().Format(time.RFC3339), v.Number, p.SealedAt.UTC().Format(time.RFC3339), r.By, r.At.UTC().Format(time.RFC3339), r.Reason)})
@@ -458,12 +458,16 @@ func (m *Movement) releasedWarnings(v VisitState, p Stuffing, only bool) []Pendi
 // dated before PHY sealed it again and the movement has two or more live containers: such a report cannot show which
 // container was loaded, so it does not block (only the container's own events and a report that names it do); the times
 // and the container are to be checked, and a container that was loaded is handled outside the system. With exactly one
-// live container the report can only be about it, and sealItems counts it as naming it.
+// live container the report can only be about it, and sealItems counts it as naming it. One released, for this container
+// against p or for another, is answered.
 func (m *Movement) carrierLoadingWarning(v VisitState, p Stuffing, only bool) (PendingItem, bool) {
 	if only {
 		return PendingItem{}, false // the report can only be about this container: sealItems counts it as naming it
 	}
 	for _, c := range m.state.CarrierFacts {
+		if _, done := m.released(v, c, p); done || m.anothers(v, c) {
+			continue
+		}
 		if c.Kind == CarrierLoaded && c.ContainerNumber == "" && c.OccurredAt.Before(p.SealedAt) {
 			return PendingItem{Kind: WarnCarrierLoadingBeforeReseal, Scope: ScopeContainer, SubjectID: v.Number, Message: fmt.Sprintf(
 				"the carrier reported a loading at %s, before PHY sealed container %s again (%s), without naming a container: check whether this container was the one loaded; if it was, it is handled outside the system",

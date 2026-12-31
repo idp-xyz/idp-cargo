@@ -62,7 +62,7 @@ var toDoKinds = []EnumValue{
 	{"DATE_CHANGE_UNANSWERED", "日期变更客户未答复", "Date change unanswered"},
 	{"RESEAL_DATED_BEFORE_STUFFING", "重封时间早于装箱", "Reseal dated before the stuffing"}, {"VGM_ENTERED_BEFORE_SEAL_KNOWN", "录 VGM 时还不知道重封", "VGM entered before the reseal was known"},
 	{"RETURN_DATED_AFTER_RESEAL", "退出码头晚于重封", "Returned after the reseal"}, {"CARRIER_LOADING_BEFORE_RESEAL", "承运人报的装船早于重封", "Carrier's loading before the reseal"},
-	{"CARRIER_LOADING_CONFLICT_RELEASED", "装船冲突已接受", "Loading conflict released"},
+	{"CARRIER_LOADING_CONFLICT_RELEASED", "已核实没有装船", "Found not loaded"},
 	{"HOUSE_NAMES_UNKNOWN_CONTAINER", "分单写了未知的箱", "House names an unknown container"}, {"HOUSE_PACKS_NOT_STUFFED", "分单件数未装完", "House packs not stuffed"},
 	// DOC: what a document waits for
 	{"HOUSE_NOT_ALL_LOADED", "分单未全部装载", "House not all loaded"}, {"SOURCE_SUPERSEDED", "来源已被取代", "Source superseded"},

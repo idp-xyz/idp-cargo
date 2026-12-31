@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	bentopg "go.idp.xyz/idp-bento-go/postgres"
 	comapi "go.idp.xyz/idp-cargo/internal/contexts/com/api"
@@ -197,6 +198,13 @@ func TestAHouseBillIsDatedByItsOwnContainersOnPostgres(t *testing.T) {
 	if one, err := f.module.GetPendingItemsOfDocument(ctx, api.GetPendingItemsOfDocument{TenantID: f.tenant, DocumentID: "DOC-A"}); err != nil || len(one) != 1 ||
 		!strings.Contains(one[0].Message, "the on-board date") || one[0].Blocking {
 		t.Fatalf("what changed: %+v %v", one, err)
+	}
+	// or none any more: an operator found that CV-1 was not loaded and released the carrier's report (V2.202)
+	earlier.Containers[0].OnBoardAt = time.Time{}
+	f.setOcean("OM-1", earlier)
+	if one, err := f.module.GetPendingItemsOfDocument(ctx, api.GetPendingItemsOfDocument{TenantID: f.tenant, DocumentID: "DOC-A"}); err != nil || len(one) != 1 ||
+		!strings.Contains(one[0].Message, "the on-board date") || one[0].Blocking {
+		t.Fatalf("the date is gone: %+v %v", one, err)
 	}
 
 	// SH-L's house is no longer in the facts of version 3: its bill, issued, only says so

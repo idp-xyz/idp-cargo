@@ -101,6 +101,17 @@ func TestRollTriggers(t *testing.T) {
 	if s := toldTriggers(rollTriggers("C-1", []seaapi.OceanMovement{moved, om2}, nil)); s != "SEA:OM-1:3 CAPACITY_CHANGE MEDIUM [H04] (resolved: the container was moved to movement OM-2 and no customer's answer is awaited)\n" {
 		t.Fatalf("moved to OM-2, answered:\n%s", s)
 	}
+	// reported loaded later, which an operator found wrong and released (V2.202): it goes on; not released, it ends
+	loaded := m
+	loaded.CarrierFacts = append([]seaapi.OceanCarrierFact{roll}, seaapi.OceanCarrierFact{FactNo: 4, Kind: seaapi.CarrierLoaded, ContainerNumber: "MSKU2222222",
+		Vessel: "EVER GLORY", Voyage: "044W", OccurredAt: evtHour(60), Released: true})
+	if got := rollTriggers("C-1", []seaapi.OceanMovement{loaded}, awaiting); !got[0].Active {
+		t.Fatalf("loaded later, released: %+v", got[0])
+	}
+	loaded.CarrierFacts[1].Released = false
+	if got := rollTriggers("C-1", []seaapi.OceanMovement{loaded}, awaiting); got[0].Active {
+		t.Fatalf("loaded later: %+v", got[0])
+	}
 	m.CarrierFacts = append(m.CarrierFacts, seaapi.OceanCarrierFact{FactNo: 4, Kind: seaapi.CarrierDeparted, ContainerNumber: "msku2222222", Vessel: "EVER GLORY",
 		Voyage: "044W", OccurredAt: evtHour(200)})
 	if got := rollTriggers("C-1", []seaapi.OceanMovement{m}, awaiting); got[0].Active || !strings.Contains(got[0].Resolution, "departed on EVER GLORY 044W") {

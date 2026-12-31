@@ -11,10 +11,12 @@ import (
 // before PHY sealed it again, while the container's own events show neither a loading nor a stay at the terminal
 // then. The operator, having checked, states a reason, which is kept with who and when. It releases that report (its
 // number on the movement) against that seal of PHY's (as the houses carry it, and when it was sealed) and nothing
-// else: another reseal or another report is a new conflict. Releases are only added, numbered from 1 per visit.
+// else: another reseal or another report is a new conflict. Releases are only added, numbered from 1 per visit. The
+// container was found not loaded, so the report counts as no loading from then on (V2.202, CarrierFact.Released).
 type ConflictRelease struct {
 	No          int
-	FactNo      int // the carrier fact released
+	MovementID  MovementID // the movement whose report it is (V2.202): the numbers start anew on one the container rolls to
+	FactNo      int        // the carrier fact released
 	PHYSeal     string
 	PHYSealedAt time.Time
 	Reason      string
@@ -28,23 +30,35 @@ type ConflictRelease struct {
 }
 
 func (r ConflictRelease) valid() bool {
-	return r.FactNo >= 1 && text(r.PHYSeal) && !r.PHYSealedAt.IsZero() && text(r.Reason) && !blank(r.By) && !r.At.IsZero() &&
+	return identifier(string(r.MovementID)) && r.FactNo >= 1 && text(r.PHYSeal) && !r.PHYSealedAt.IsZero() && text(r.Reason) && !blank(r.By) && !r.At.IsZero() &&
 		r.SettingsVersion >= 0 && validS1(r.S1)
 }
 
-// releases reports whether the release is of this report against this seal of PHY's, by the seal's letters and digits
-// and its sealed-at.
-func (r ConflictRelease) releases(fact CarrierFact, p Stuffing) bool {
-	return r.FactNo == fact.No && sealKey(r.PHYSeal) == sealKey(p.Seal) && r.PHYSealedAt.Equal(p.SealedAt)
+// releases reports whether the release is of this report of the movement against this seal of PHY's, by the seal's letters
+// and digits and its sealed-at.
+func (r ConflictRelease) releases(m *Movement, fact CarrierFact, p Stuffing) bool {
+	return r.MovementID == m.ID() && r.FactNo == fact.No && sealKey(r.PHYSeal) == sealKey(p.Seal) && r.PHYSealedAt.Equal(p.SealedAt)
 }
 
-// CarrierLoadedFor is the carrier's earliest report of a loading that dates the container on board in the movement's
-// facts (DocFactsOf): one that names its number, or, with exactly one live container (only), one that names none.
+// loading reports whether the report counts as a loading. One an operator released, having found the container not
+// loaded, counts for nothing (V2.202): not for the container it named, and, when it named none and was about the
+// movement's only container, not for one that came later either.
+func (c CarrierFact) loading() bool { return c.Kind == CarrierLoaded && !c.Released }
+
+// about reports whether the report is about the container: it names its number or, with exactly one live container
+// (only), names none.
+func (c CarrierFact) about(number string, only bool) bool {
+	return c.ContainerNumber == number || only && c.ContainerNumber == ""
+}
+
+// CarrierLoadedFor is the carrier's earliest report that counts as a loading of the container, which dates it on board in
+// the movement's facts (oceanDocFacts): one that names its number, or, with exactly one live container (only), one that
+// names none.
 func (m *Movement) CarrierLoadedFor(number string, only bool) (CarrierFact, bool) {
 	var first CarrierFact
 	found := false
 	for _, c := range m.state.CarrierFacts {
-		if c.Kind == CarrierLoaded && (c.ContainerNumber == number || only && c.ContainerNumber == "") && (!found || c.OccurredAt.Before(first.OccurredAt)) {
+		if c.loading() && c.about(number, only) && (!found || c.OccurredAt.Before(first.OccurredAt)) {
 			first, found = c, true
 		}
 	}
@@ -54,33 +68,38 @@ func (m *Movement) CarrierLoadedFor(number string, only bool) (CarrierFact, bool
 // onBoard reports whether SEA knows the container on board: loaded by its own event, or by a report of the carrier's, all
 // that a carrier's connection writes of a loading (as CarrierLoadedFor: by its number, or, the movement's only live one,
 // by none). A report the operator released, having found the container not loaded, does not count, nor one the container
-// was taken back out of the terminal after. A release is told by the report's number and its time before the seal released
-// against: the numbers start anew on the movement a container rolled to, and its report there comes after.
+// was taken back out of the terminal after.
 func (m *Movement) onBoard(v VisitState, only bool) bool {
 	return v.Status == VisitLoaded || slices.ContainsFunc(m.state.CarrierFacts, func(c CarrierFact) bool {
-		return c.Kind == CarrierLoaded && (c.ContainerNumber == v.Number || only && c.ContainerNumber == "") &&
-			!slices.ContainsFunc(v.Releases, func(r ConflictRelease) bool { return r.FactNo == c.No && c.OccurredAt.Before(r.PHYSealedAt) }) &&
+		return c.loading() && c.about(v.Number, only) &&
 			!slices.ContainsFunc(v.Events, func(e VisitEvent) bool { return e.Kind == EventGateOut && !e.OccurredAt.Before(c.OccurredAt) })
 	})
 }
 
 // carrierLoadingFacts are the carrier's loading reports dated before PHY sealed the container again that count for it:
 // those that name its number and, with exactly one live container (only), those that name no container, which can only
-// be about it.
+// be about it. The ones released for this container are among them: a release is against one seal, and PHY sealing it
+// again asks for another. One released for another container was about that one.
 func (m *Movement) carrierLoadingFacts(v VisitState, p Stuffing, only bool) []CarrierFact {
 	var out []CarrierFact
 	for _, c := range m.state.CarrierFacts {
-		if c.Kind == CarrierLoaded && (c.ContainerNumber == v.Number || only && c.ContainerNumber == "") && c.OccurredAt.Before(p.SealedAt) {
+		if c.Kind == CarrierLoaded && c.about(v.Number, only) && c.OccurredAt.Before(p.SealedAt) && !m.anothers(v, c) {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// released is the release of the report against p, if the visit has one.
-func (v VisitState) released(fact CarrierFact, p Stuffing) (ConflictRelease, bool) {
+// anothers reports whether the report was released for another container: it named none and was about the movement's
+// only container then, which has rolled away or has company since.
+func (m *Movement) anothers(v VisitState, fact CarrierFact) bool {
+	return fact.Released && !slices.ContainsFunc(v.Releases, func(r ConflictRelease) bool { return r.MovementID == m.ID() && r.FactNo == fact.No })
+}
+
+// released is the release of the movement's report against p, if the visit has one.
+func (m *Movement) released(v VisitState, fact CarrierFact, p Stuffing) (ConflictRelease, bool) {
 	for _, r := range v.Releases {
-		if r.releases(fact, p) {
+		if r.releases(m, fact, p) {
 			return r, true
 		}
 	}
@@ -99,7 +118,7 @@ func (m *Movement) carrierConflict(v VisitState, only bool) (CarrierFact, Stuffi
 		return CarrierFact{}, Stuffing{}, false
 	}
 	for _, c := range m.carrierLoadingFacts(v, p, only) {
-		if _, done := v.released(c, p); !done {
+		if _, done := m.released(v, c, p); !done {
 			return c, p, true
 		}
 	}
@@ -110,8 +129,9 @@ func (m *Movement) carrierConflict(v VisitState, only bool) (CarrierFact, Stuffi
 // GATED_IN_BEFORE_RESEAL reports (and only such a one: an item raised by the container's own loading or by its gate-in
 // with no return is not released this way). The movement is OPEN; live is the number of the movement's live
 // containers, which says whether a report that names no container counts for this one (exactly one). A reason is
-// required; the release is kept with who and when, and the item then reads as a warning. The published facts do not
-// change.
+// required; the release is kept with who and when, and the item then reads as a warning. The report counts as no loading
+// from then on (V2.202): the facts the movement publishes next do not date the container on board by it, and the
+// container may roll. The facts published before do not change.
 func (v *Visit) AcceptCarrierLoadingConflict(m *Movement, live int, reason, by string, at time.Time) error {
 	return v.AcceptCarrierLoadingConflictUnder(m, live, reason, by, at, RuleSettings{}, false)
 }
@@ -142,9 +162,10 @@ func (v *Visit) AcceptCarrierLoadingConflictUnder(m *Movement, live int, reason,
 	if err := v.changeable(by, at); err != nil {
 		return err
 	}
-	r := ConflictRelease{No: len(v.state.Releases) + 1, FactNo: fact.No, PHYSeal: p.Seal, PHYSealedAt: p.SealedAt.UTC(), Reason: reason, By: by, At: at.UTC(),
+	r := ConflictRelease{No: len(v.state.Releases) + 1, MovementID: m.ID(), FactNo: fact.No, PHYSeal: p.Seal, PHYSealedAt: p.SealedAt.UTC(), Reason: reason, By: by, At: at.UTC(),
 		EnteredAt: rules.At.UTC(), SettingsVersion: rules.Version, S1: rules.S1}
 	v.state.Releases = append(v.state.Releases, r)
+	m.state.CarrierFacts[fact.No-1].Released = true // as the movement reads it once the release is stored
 	v.pending = append(v.pending, Event{Type: eventConflictReleased, At: at.UTC(), TenantID: v.state.TenantID, SubjectID: string(v.state.VisitID),
 		ConsolidationID: v.state.ConsolidationID, MovementID: string(v.state.MovementID), ReleaseNo: r.No})
 	return nil

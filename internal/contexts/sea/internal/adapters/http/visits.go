@@ -64,6 +64,19 @@ type plateCorrection struct {
 	RecordedAt     time.Time `json:"recorded_at"`
 }
 
+// conflictRelease is one report of a loading an operator released, having found the container not loaded (V2.202): the
+// report, by its number on the movement named, PHY's seal it conflicted with, why, by whom and when.
+type conflictRelease struct {
+	ReleaseNo   int       `json:"release_no"`
+	MovementID  string    `json:"movement_id"`
+	FactNo      int       `json:"fact_no"`
+	PHYSeal     string    `json:"phy_seal"`
+	PHYSealedAt time.Time `json:"phy_sealed_at"`
+	Reason      string    `json:"reason"`
+	RecordedBy  string    `json:"recorded_by"`
+	RecordedAt  time.Time `json:"recorded_at"`
+}
+
 // containerVisit is a container visit with its seals, VGM assertions and events, latest first.
 type containerVisit struct {
 	VisitID          string            `json:"visit_id"`
@@ -83,6 +96,7 @@ type containerVisit struct {
 	VgmAssertions    []vgmAssertion    `json:"vgm_assertions"`
 	Events           []containerEvent  `json:"events"`
 	PlateCorrections []plateCorrection `json:"plate_corrections"`
+	ConflictReleases []conflictRelease `json:"conflict_releases"`
 	ExecutionID      string            `json:"execution_id,omitempty"`
 	DifferenceReason string            `json:"difference_reason,omitempty"`
 	StuffedAt        time.Time         `json:"stuffed_at,omitzero"`
@@ -96,7 +110,7 @@ func visitView(v api.ContainerVisit) containerVisit {
 	out := containerVisit{VisitID: v.VisitID, Revision: v.Revision, MovementID: v.MovementID, ConsolidationID: v.ConsolidationID,
 		LoadUnitNo: v.LoadUnitNo, ContainerNumber: v.ContainerNumber, SizeType: v.SizeType, TareKg: v.TareKg, MaxGrossKg: v.MaxGrossKg,
 		PlateSource: v.PlateSource, Status: v.Status, SealNumber: v.SealNumber, SealParty: v.SealParty, Seals: []seal{},
-		VgmAssertions: []vgmAssertion{}, Events: []containerEvent{}, PlateCorrections: []plateCorrection{}, ExecutionID: v.ExecutionID, DifferenceReason: v.DifferenceReason,
+		VgmAssertions: []vgmAssertion{}, Events: []containerEvent{}, PlateCorrections: []plateCorrection{}, ConflictReleases: []conflictRelease{}, ExecutionID: v.ExecutionID, DifferenceReason: v.DifferenceReason,
 		StuffedAt: v.StuffedAt, ReleaseReason: v.ReleaseReason, ReleasedAt: v.ReleasedAt, AssignedBy: v.AssignedBy, AssignedAt: v.AssignedAt}
 	for _, s := range v.Seals {
 		out.Seals = append(out.Seals, seal{SealNo: s.SealNo, Number: s.Number, Party: s.Party, AppliedAt: s.AppliedAt, Source: s.Source,
@@ -114,6 +128,10 @@ func visitView(v api.ContainerVisit) containerVisit {
 	}
 	for _, c := range v.PlateCorrections {
 		out.PlateCorrections = append(out.PlateCorrections, plateCorrection(c))
+	}
+	for _, r := range v.Releases {
+		out.ConflictReleases = append(out.ConflictReleases, conflictRelease{ReleaseNo: r.ReleaseNo, MovementID: r.MovementID, FactNo: r.FactNo, PHYSeal: r.PHYSeal,
+			PHYSealedAt: r.PHYSealedAt, Reason: r.Reason, RecordedBy: r.RecordedBy, RecordedAt: r.RecordedAt})
 	}
 	return out
 }

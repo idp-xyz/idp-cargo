@@ -74,7 +74,11 @@ describe('the carrier reports (十八 8)', () => {
       evidence: { source: 'FSU', reference: 'RCS-1' }, recorded_by: 'wh-1' } as never);
     expect(Object.fromEntries(airCSVHeader.map((h, i) => [h, air[i]]))).toMatchObject({ 事实: 'ACCEPTED', 货票: '整个主单', 重量: '', 航班: 'MU5101/02DEC', 编号: 'RCS-1' });
     const sea = seaCSVCells({ recorded_at: 'R', kind: 'DEPARTED', movement_id: 'OM-1', consolidation_id: 'C-S', vessel: 'COSCO SHIPPING ARIES', voyage: '041W', source: 'IFTSTA', reference: 'IFT-1' } as never);
-    expect(Object.fromEntries(seaCSVHeader.map((h, i) => [h, sea[i]]))).toMatchObject({ 事实: 'DEPARTED', 船名航次: 'COSCO SHIPPING ARIES 041W', 来源: 'IFTSTA' });
+    expect(Object.fromEntries(seaCSVHeader.map((h, i) => [h, sea[i]]))).toMatchObject({ 事实: 'DEPARTED', 船名航次: 'COSCO SHIPPING ARIES 041W', 来源: 'IFTSTA', 说明: '' });
+    // V2.202: a report of a loading somebody found wrong says so
+    const wrong = seaCSVCells({ recorded_at: 'R', kind: 'LOADED_ON_BOARD', movement_id: 'OM-1', vessel: 'V', voyage: '1', released: true } as never);
+    expect(Object.fromEntries(seaCSVHeader.map((h, i) => [h, wrong[i]]))).toMatchObject({ 事实: 'LOADED_ON_BOARD', 说明: '不算装船：已核实没有装' });
+    expect(wrong).toHaveLength(seaCSVHeader.length);
   });
   it('the evidence commands take no If-Match', () => {
     expect(commandSpec('POST', '/v1/evidence')?.ifMatch).toBe(false);

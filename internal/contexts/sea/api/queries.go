@@ -206,6 +206,9 @@ type OceanCarrierFact struct {
 	OccurredAt      time.Time
 	RecordedBy      string
 	RecordedAt      time.Time
+	// Released: an operator released this report of a loading, having found the container not loaded
+	// (AcceptCarrierLoadingConflict); it counts as no loading (since V2.202).
+	Released bool
 }
 
 // HblSeries is a legal entity's HBL numbering: its template, first number and where its sequence stands per period (""

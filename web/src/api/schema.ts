@@ -14844,6 +14844,7 @@ export interface components {
         "sea.CarrierConflictRelease": {
             /** Format: int64 */
             fact_no?: number;
+            movement_id?: string;
             phy_seal?: string;
             /** Format: date-time */
             phy_sealed_at?: string;
@@ -14875,6 +14876,7 @@ export interface components {
             recorded_at?: string;
             recorded_by?: string;
             reference?: string;
+            released?: boolean;
             source?: string;
             vessel?: string;
             voyage?: string;
@@ -15062,6 +15064,7 @@ export interface components {
             recorded_at?: string;
             recorded_by?: string;
             reference?: string;
+            released?: boolean;
             sha256?: string;
             source?: string;
             vessel?: string;

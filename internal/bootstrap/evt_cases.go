@@ -574,7 +574,7 @@ func rollTriggers(consolidation string, movements []seaapi.OceanMovement, execut
 			moved := ""
 			for _, mv := range movements {
 				for _, later := range mv.CarrierFacts {
-					if (later.Kind == seaapi.CarrierLoaded || later.Kind == seaapi.CarrierDeparted) && later.OccurredAt.After(f.OccurredAt) &&
+					if (later.Kind == seaapi.CarrierLoaded && !later.Released || later.Kind == seaapi.CarrierDeparted) && later.OccurredAt.After(f.OccurredAt) &&
 						named(later.ContainerNumber, later.BillNumber) && (from == "" || alphanumeric(transportOf("", later.Vessel, later.Voyage)) != from) {
 						t.Active, t.Resolution = false, fmt.Sprintf("reported %s on %s %s", strings.ToLower(strings.ReplaceAll(later.Kind, "_", " ")), later.Vessel, later.Voyage)
 					}

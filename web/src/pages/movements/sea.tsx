@@ -59,7 +59,7 @@ export interface OceanMovement {
   gross_weight?: Qty;
   volume?: Qty;
 }
-interface CarrierFact { fact_no: number; kind: string; container_number?: string; bill_number?: string; vessel: string; voyage: string; source: string; reference: string; happened_at: string; recorded_by: string }
+interface CarrierFact { fact_no: number; kind: string; container_number?: string; bill_number?: string; vessel: string; voyage: string; source: string; reference: string; happened_at: string; recorded_by: string; released?: boolean }
 interface DocFactsHead { version: number; status: string; sha256: string; finalized_by: string; finalized_at: string }
 interface HblSeries { legal_entity_id: string; template: string; first_number: number; last: { period: string; last: number }[] }
 
@@ -311,6 +311,7 @@ export function OceanMovementPage() {
               { id: 'vessel', header: s.cols.vessel, accessorFn: (f) => `${f.vessel} ${f.voyage}` },
               { id: 'happened', header: s.factCols.happened, accessorFn: (f) => f.happened_at, cell: (c) => <DateTime at={c.row.original.happened_at} /> },
               { id: 'source', header: s.factCols.source, accessorFn: (f) => `${f.source} · ${f.reference}` },
+              { id: 'counts', header: s.factCols.counts, accessorFn: (f) => (f.released ? s.factReleased : '') }, // V2.202
             ]} />
         </Section>
       ),

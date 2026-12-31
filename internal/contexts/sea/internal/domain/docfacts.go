@@ -52,7 +52,8 @@ type OceanDocFacts struct {
 
 // DocContainer is one live container of the movement as the facts name it. OnBoardAt is its own earliest loading: its
 // own LOADED_ON_BOARD event, or the carrier's earliest LOADED_ON_BOARD report that names it or, with exactly one live
-// container, one that names none; zero when it is not loaded.
+// container, one that names none; zero when it is not loaded. A report an operator released, having found the container
+// not loaded, dates nothing: neither the container nor the movement (since V2.202).
 type DocContainer struct {
 	VisitID                  string `json:"visit_id"`
 	Number                   string `json:"number"`
@@ -237,18 +238,15 @@ func (m *Movement) oceanDocFacts(version int, houses []Entry, visits []VisitStat
 		}
 		// The carrier's report of a loading counts for the container it names and, with exactly one live container,
 		// for a report that names none (as carrierLoadingFacts reads it).
-		for _, r := range st.CarrierFacts {
-			if r.Kind == CarrierLoaded && (r.ContainerNumber == v.Number || len(visits) == 1 && r.ContainerNumber == "") &&
-				(c.OnBoardAt.IsZero() || r.OccurredAt.Before(c.OnBoardAt)) {
-				c.OnBoardAt = r.OccurredAt.UTC()
-			}
+		if r, loaded := m.CarrierLoadedFor(v.Number, len(visits) == 1); loaded && (c.OnBoardAt.IsZero() || r.OccurredAt.Before(c.OnBoardAt)) {
+			c.OnBoardAt = r.OccurredAt.UTC()
 		}
 		f.Containers = append(f.Containers, c)
 	}
 	// The carrier's own report of a loading counts as a container's does. A co-load has no container of its own, so
 	// its on-board date comes only from here.
 	for _, c := range st.CarrierFacts {
-		if c.Kind == CarrierLoaded && (f.OnBoardAt.IsZero() || c.OccurredAt.Before(f.OnBoardAt)) {
+		if c.loading() && (f.OnBoardAt.IsZero() || c.OccurredAt.Before(f.OnBoardAt)) {
 			f.OnBoardAt = c.OccurredAt.UTC()
 		}
 	}

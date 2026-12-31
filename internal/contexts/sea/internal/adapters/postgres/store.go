@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -218,6 +219,12 @@ type carrierFactRow struct {
 	EnteredAt       time.Time `json:"entered_at"`
 }
 
+// releaseOf says that the release r is of a report of the movement of the row named (m or c), made for any container that
+// was in it then, which may have rolled to another since (V2.202). A release written before names no movement.
+func releaseOf(row string) string {
+	return `r.tenant_id=` + row + `.tenant_id AND (r.movement_id=` + row + `.movement_id OR r.movement_id IS NULL AND cargo_sea.release_movement(r)=` + row + `.movement_id)`
+}
+
 func readMovement(ctx context.Context, q queryRower, tenant sea.TenantID, id sea.MovementID) (*sea.Movement, int64, error) {
 	st := sea.MovementState{TenantID: tenant, MovementID: id}
 	var kind, state, originCode, destCode, booking string
@@ -225,16 +232,16 @@ func readMovement(ctx context.Context, q queryRower, tenant sea.TenantID, id sea
 	var cancelReason, cancelledBy *string
 	var cancelledAt *time.Time
 	var revision int64
-	var links, legs, cutOffs, bills, entries, parts, stuffings, facts, carrier []byte
+	var links, legs, cutOffs, bills, entries, parts, stuffings, facts, carrier, released []byte
 	err := q.QueryRow(ctx, `SELECT m.consolidation_id, m.kind, m.operating_legal_entity_id, m.carrier_party_id, m.carrier_party_revision, m.carrier_role,
         m.origin_code, m.destination_code, m.location_edition, m.state, m.booking_id, m.cancel_reason, m.cancelled_by, m.cancelled_at, m.revision, m.booking_line, `+
 		child("booking_link", "x.link_no")+`, `+child("voyage_leg", "x.link_no, x.leg_no")+`, `+child("voyage_cut_off", "x.link_no, x.leg_no, x.cut_off_no")+`, `+
 		child("master_bill", "x.bill_no")+`, `+child("house_bill", "x.entry_no")+`, `+child("house_bill_part", "x.entry_no, x.part_no")+`, `+
 		child("house_bill_stuffing", "x.entry_no, x.stuffing_no")+`, `+child("ocean_doc_facts_version", "x.version_no")+`, `+
-		child("ocean_carrier_fact", "x.fact_no")+`
+		child("ocean_carrier_fact", "x.fact_no")+`, (SELECT coalesce(json_agg(DISTINCT r.fact_no), '[]') FROM cargo_sea.carrier_conflict_release r WHERE `+releaseOf("m")+`)
       FROM cargo_sea.ocean_movement m WHERE m.tenant_id=$1 AND m.movement_id=$2`, string(tenant), string(id)).Scan(
 		&st.ConsolidationID, &kind, &st.LegalEntityID, &st.Carrier.PartyID, &st.Carrier.PartyRevision, &st.Carrier.Role, &originCode, &destCode,
-		&st.Edition, &state, &booking, &cancelReason, &cancelledBy, &cancelledAt, &revision, &bookingLine, &links, &legs, &cutOffs, &bills, &entries, &parts, &stuffings, &facts, &carrier)
+		&st.Edition, &state, &booking, &cancelReason, &cancelledBy, &cancelledAt, &revision, &bookingLine, &links, &legs, &cutOffs, &bills, &entries, &parts, &stuffings, &facts, &carrier, &released)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, fmt.Errorf("%w: movement %s", bentorepo.ErrNotFound, id)
 	}
@@ -250,8 +257,9 @@ func readMovement(ctx context.Context, q queryRower, tenant sea.TenantID, id sea
 	var sr []stuffingRow
 	var fr []docFactsRow
 	var crf []carrierFactRow
+	var rfn []int
 	if err = errors.Join(json.Unmarshal(links, &lr), json.Unmarshal(legs, &gr), json.Unmarshal(cutOffs, &cr), json.Unmarshal(bills, &br),
-		json.Unmarshal(entries, &er), json.Unmarshal(parts, &pr), json.Unmarshal(stuffings, &sr), json.Unmarshal(facts, &fr), json.Unmarshal(carrier, &crf)); err != nil {
+		json.Unmarshal(entries, &er), json.Unmarshal(parts, &pr), json.Unmarshal(stuffings, &sr), json.Unmarshal(facts, &fr), json.Unmarshal(carrier, &crf), json.Unmarshal(released, &rfn)); err != nil {
 		return nil, 0, err
 	}
 	st.Kind, st.State, st.Origin, st.Destination, st.BookingLine = sea.Kind(kind), sea.State(state), unlocode(originCode), unlocode(destCode), bookingLine
@@ -314,7 +322,7 @@ func readMovement(ctx context.Context, q queryRower, tenant sea.TenantID, id sea
 	for _, f := range crf {
 		st.CarrierFacts = append(st.CarrierFacts, sea.CarrierFact{No: f.FactNo, Kind: f.Kind, ContainerNumber: deref(f.ContainerNumber), BillNumber: deref(f.BillNumber),
 			Vessel: f.Vessel, Voyage: f.Voyage, Source: f.Source, Reference: f.Reference, SHA256: f.SHA256, OccurredAt: utc(f.OccurredAt),
-			By: f.RecordedBy, At: utc(f.RecordedAt), EnteredAt: utc(f.EnteredAt)})
+			By: f.RecordedBy, At: utc(f.RecordedAt), EnteredAt: utc(f.EnteredAt), Released: slices.Contains(rfn, f.FactNo)})
 	}
 	m, err := sea.RestoreMovement(st)
 	return m, revision, err

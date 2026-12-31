@@ -501,9 +501,15 @@ func sealKey(s string) string {
 // RollTo moves a sealed container that is not loaded (STUFFED, VGM_SUBMITTED or GATED_IN) to another movement of the
 // same consolidation, of a container booking and the same legal entity, OPEN or FINAL (since V2.105): the carrier rolled
 // it to a later vessel. Its seals, its VGM, its stuffing and its events stay; the houses in it move with it (the caller
-// rolls their entries out of the one movement and into the other in the same transaction).
+// rolls their entries out of the one movement and into the other in the same transaction). One the carrier reported
+// loaded does not roll, unless an operator found it was not and released the report (since V2.202); a report released
+// before PHY sealed the container again conflicts anew, and is settled first.
 func (v *Visit) RollTo(from, to *Movement, onlyLive bool, reason, by string, at time.Time) error {
 	if from != nil {
+		if fact, _, open := from.carrierConflict(v.state, onlyLive); open {
+			return fmt.Errorf("%w: the carrier reported container %s loaded on board at %s (carrier fact %d of %s), before PHY sealed it again: once checked that it was not loaded, release the conflict with a reason (AcceptCarrierLoadingConflict), then roll it; if it was loaded, the carrier discharges it first",
+				ErrInvalidTransition, v.state.Number, fact.OccurredAt.UTC().Format(time.RFC3339), fact.No, from.ID())
+		}
 		if fact, loaded := from.CarrierLoadedFor(v.state.Number, onlyLive); loaded {
 			return fmt.Errorf("%w: the carrier reported container %s loaded on board at %s (carrier fact %d of %s), so the movement's facts date it on board and its house bills may be issued; a container the carrier rolled after loading is discharged first",
 				ErrInvalidTransition, v.state.Number, fact.OccurredAt.UTC().Format(time.RFC3339), fact.No, from.ID())

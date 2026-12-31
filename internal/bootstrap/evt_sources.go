@@ -48,7 +48,8 @@ import (
 //     state more.
 //   - SEA, of the container on the unit: GATED_IN (the latest gate-in not followed by a gate-out) and LOADED_ON_BOARD
 //     (the terminal's events), VGM_SUBMITTED (its latest assertion), and the carrier's reports LOADED_ON_BOARD,
-//     DEPARTED and DISCHARGED (ARRIVED: the template's "arrived or discharged"): a report that names a container of
+//     DEPARTED and DISCHARGED (ARRIVED: the template's "arrived or discharged"), but no report of a loading an
+//     operator released, the container not loaded (V2.202): a report that names a container of
 //     the movement is of its unit, one that names a house's bill of the units that house is in, one that names a
 //     master bill of the movement of every container of the movement; a report that names anything else (a container
 //     rolled to another movement since) is of no load. A co-load's movement has no containers: a report by the
@@ -748,7 +749,7 @@ func loadsOf(executions []phyapi.LoadExecution, movements []seaapi.OceanMovement
 		}
 		for _, f := range m.CarrierFacts {
 			code, transport := oceanCodes[f.Kind], transportOf("", f.Vessel, f.Voyage)
-			if code == "" || !on.counts(code, transport) {
+			if code == "" || f.Released || !on.counts(code, transport) { // a report of a loading an operator released is none (V2.202)
 				continue
 			}
 			// the loads the report is of

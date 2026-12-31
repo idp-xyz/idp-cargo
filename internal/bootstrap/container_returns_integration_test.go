@@ -226,7 +226,7 @@ func TestACarrierReportNamingNoContainerWithOneContainerWithEveryContext(t *test
 // in; the carrier reports at 21 a loading of the master bill without naming a container; PHY reworks and seals again at
 // 25. The report can only be about the movement's one container, so finalize is refused with the conflict message and
 // the ways out; the operator, having checked, releases it with a reason, recorded with who and when; finalize then
-// publishes the new seal, H01 and H02 and the new VGM.
+// publishes the new seal, H01 and H02 and the new VGM, with no on-board date: the report counts as no loading (V2.202).
 func TestAConflictWithTheCarriersReportIsReleasedWithEveryContext(t *testing.T) {
 	d := newReworkDay(t, "cargo-ocean-conflict-")
 	d.stuffedWithTheFirstSeal()
@@ -261,13 +261,17 @@ func TestAConflictWithTheCarriersReportIsReleasedWithEveryContext(t *testing.T) 
 		t.Fatalf("the release is kept: %+v", v.Releases)
 	}
 	d.wantPending("released", "CARRIER_LOADING_CONFLICT_RELEASED (warning)")
+	if f := d.movement().CarrierFacts; len(f) != 1 || !f[0].Released {
+		t.Fatalf("the report: %+v", f)
+	}
 	if m := d.movement(); m.State != seaapi.StateOpen || m.DocFactsVersion != 0 {
 		t.Fatalf("the release changes nothing of the movement: %+v", m)
 	}
 	d.must("finalize", d.finalize("fin-1", 34))
 	facts := d.facts()
 	c := facts.Containers[0]
-	if facts.Version != 1 || facts.Status != seaapi.DocFactsFinal || len(facts.Houses) != 2 || c.SealNumber != "SEAL-X-1-NEW" || c.VGMAssertionID != "CV-1:2" || c.Packs != 12 || c.GrossWeightGrams != 612_000 {
+	if facts.Version != 1 || facts.Status != seaapi.DocFactsFinal || len(facts.Houses) != 2 || c.SealNumber != "SEAL-X-1-NEW" || c.VGMAssertionID != "CV-1:2" || c.Packs != 12 || c.GrossWeightGrams != 612_000 ||
+		!facts.OnBoardAt.IsZero() || !c.OnBoardAt.IsZero() {
 		t.Fatalf("the published facts: %+v", facts)
 	}
 }
