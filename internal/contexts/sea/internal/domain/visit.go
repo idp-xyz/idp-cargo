@@ -507,21 +507,21 @@ func sealKey(s string) string {
 func (v *Visit) RollTo(from, to *Movement, onlyLive bool, reason, by string, at time.Time) error {
 	if from != nil {
 		if fact, _, open := from.carrierConflict(v.state, onlyLive); open {
-			return fmt.Errorf("%w: the carrier reported container %s loaded on board at %s (carrier fact %d of %s), before PHY sealed it again: once checked that it was not loaded, release the conflict with a reason (AcceptCarrierLoadingConflict), then roll it; if it was loaded, the carrier discharges it first",
+			return fmt.Errorf("%w: the carrier reported container %s loaded on board at %s (carrier fact %d of %s), before PHY sealed it again: once checked that it was not loaded, release the conflict with a reason (AcceptCarrierLoadingConflict), then roll it; if it was loaded, it is handled outside the system",
 				ErrInvalidTransition, v.state.Number, fact.OccurredAt.UTC().Format(time.RFC3339), fact.No, from.ID())
 		}
-		if fact, again := from.resealedSince(v.state); again {
+		if fact, again := from.resealedSince(v.state, onlyLive); again {
 			return fmt.Errorf("%w: PHY sealed container %s again since the carrier's report of its loading (carrier fact %d of %s) was released: settle what is pending of the container first (refresh its houses, record its return if it was at the terminal), release the report against the new seal (AcceptCarrierLoadingConflict), then roll it",
 				ErrInvalidTransition, v.state.Number, fact.No, from.ID())
 		}
 		if fact, loaded := from.CarrierLoadedFor(v.state.Number, onlyLive); loaded {
-			return fmt.Errorf("%w: the carrier reported container %s loaded on board at %s (carrier fact %d of %s), so the movement's facts date it on board and its house bills may be issued; a container the carrier rolled after loading is discharged first",
+			return fmt.Errorf("%w: the carrier reported container %s loaded on board at %s (carrier fact %d of %s), so the movement's facts date it on board and its house bills may be issued; SEA does not roll a container loaded on board, also once it is discharged: it is handled outside the system",
 				ErrInvalidTransition, v.state.Number, fact.OccurredAt.UTC().Format(time.RFC3339), fact.No, from.ID())
 		}
 	}
 	switch {
 	case v.state.Status != VisitStuffed && v.state.Status != VisitVGM && v.state.Status != VisitGatedIn:
-		return fmt.Errorf("%w: container %s is %s: a container rolls to another movement once stuffed and sealed, and before it is loaded; a loaded container is discharged by the carrier first",
+		return fmt.Errorf("%w: container %s is %s: a container rolls to another movement once stuffed and sealed, and before it is loaded; one loaded on board, also once discharged, is handled outside the system",
 			ErrInvalidTransition, v.state.Number, v.state.Status)
 	case from == nil || to == nil || from.ID() != v.state.MovementID || to.ID() == v.state.MovementID:
 		return fmt.Errorf("%w: a container rolls from its movement to another", ErrInvalidChange)

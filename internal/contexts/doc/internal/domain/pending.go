@@ -75,11 +75,11 @@ func (d *Document) AskWhereItSails(f OceanFacts) bool {
 func (d *Document) SailsElsewhere(f OceanFacts, movement string) []PendingItem {
 	st := d.state
 	inProgress := st.State != StateIssued
-	message := fmt.Sprintf("house %s (HBL %s) sails in SEA's movement %s now, not in %s: once SEA finalizes %s, whoever drafted the bill refreshes it onto that movement, naming it (a "+
-		"container rolled within its consolidation is followed without a name)", st.ShipmentID, st.Number, movement, f.MovementID, movement)
+	message := fmt.Sprintf("house %s (HBL %s) sails in SEA's movement %s now, not in %s: its container was rolled there, or the house was transferred. Once SEA finalizes %s, whoever "+
+		"drafted the bill refreshes it onto that movement, naming it when it is of another consolidation", st.ShipmentID, st.Number, movement, f.MovementID, movement)
 	if !inProgress {
-		message = fmt.Sprintf("house %s (HBL %s) sails in SEA's movement %s now, not in %s as the issued bill states: the bill needs an amendment onto that movement, once SEA finalizes "+
-			"it, naming it (a container rolled within its consolidation is followed without a name)", st.ShipmentID, st.Number, movement, f.MovementID)
+		message = fmt.Sprintf("house %s (HBL %s) sails in SEA's movement %s now, not in %s as the issued bill states: its container was rolled there, or the house was transferred. The bill "+
+			"needs an amendment onto that movement, once SEA finalizes it, naming it when it is of another consolidation", st.ShipmentID, st.Number, movement, f.MovementID)
 	}
 	return []PendingItem{{Kind: PendingHouseLeft, DocumentID: st.DocumentID, ShipmentID: st.ShipmentID, Number: st.Number, Message: message, Blocking: inProgress}}
 }

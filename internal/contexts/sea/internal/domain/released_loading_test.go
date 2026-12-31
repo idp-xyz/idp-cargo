@@ -181,6 +181,36 @@ func TestAContainerSealedAgainSinceTheReleaseDoesNotRollHalfRead(t *testing.T) {
 	}
 }
 
+// The recheck of V2.202 (R2): a released report that names no container only warns once another container has come. Sealed
+// again since, the first one has nothing to release then, and rolls; a report that names it keeps it, and is released.
+func TestAContainerWithCompanySealedAgainSinceTheReleaseIsNoDeadEnd(t *testing.T) {
+	for _, container := range []string{box1, ""} {
+		d := conflictDay(t, container)
+		if err := d.release("still at the CFS", 27); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AssignContainer("CV-2", d.m, 2, box2, "22G1", plate, "ops", hr(28)); err != nil {
+			t.Fatal(err)
+		}
+		d.reseal("S3", 29, true)
+		d.vgm(30)
+		roll := func() error { return d.v.RollTo(d.m, other(t, "OM-2"), false, "rolled", "ops", hr(32)) }
+		again := func() error { return d.v.AcceptCarrierLoadingConflict(d.m, 2, "still at the CFS", "ops-7", hr(31)) }
+		if container == "" {
+			if err := again(); !errors.Is(err, ErrInvalidChange) {
+				t.Fatalf("a nameless report with two containers is released: %v", err)
+			}
+		} else if err := roll(); !errors.Is(err, ErrInvalidTransition) || !strings.Contains(err.Error(), "AcceptCarrierLoadingConflict") {
+			t.Fatalf("%q, sealed again: %v", container, err)
+		} else if err = again(); err != nil {
+			t.Fatal(err)
+		}
+		if err := roll(); err != nil {
+			t.Fatalf("%q: %v", container, err)
+		}
+	}
+}
+
 // The review of V2.202 (M2): facts finalized before V2.202 were dated by the report though it was released. The true
 // loading, later than that date, reopens them, by the container's own event or by another report; a date that also is
 // another report's, not released, stands.
@@ -215,6 +245,38 @@ func TestATrueLoadingReopensFactsStillDatedByAReleasedReport(t *testing.T) {
 		if e.m.changesOnBoard(hr(30)) || e.m.changesContainerOnBoard(box1, hr(30)) {
 			t.Errorf("%q: a date another report states does not stand", container)
 		}
+	}
+}
+
+// The recheck of V2.202 (R5): with two containers in the facts, a date of one that another one's released report shares
+// stands, the movement's with it, and a nameless report of the same time dates neither.
+func TestTheDateOfOneContainerIsNotTakenByTheReleaseOfAnothers(t *testing.T) {
+	d := newTwoDay(t)
+	live := []string{box1, box2}
+	loadedAt(t, d, d.v2, 24)
+	report(t, d.m, live, box1, 24, 25)
+	d.reseal(25, map[string]string{"X-1": "S2"})
+	d.vgm(d.v1, 26)
+	if err := d.v1.AcceptCarrierLoadingConflict(d.m, 2, "still at the CFS", "ops-7", hr(27)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.finalize(28); err != nil {
+		t.Fatal(err)
+	}
+	if c, v := published(t, d.m); !c[box1].OnBoardAt.IsZero() || !c[box2].OnBoardAt.Equal(hr(24)) || !v.Facts.OnBoardAt.Equal(hr(24)) {
+		t.Fatalf("published: %+v", v.Facts)
+	}
+	if d.m.changesOnBoard(hr(30)) || d.m.changesContainerOnBoard(box2, hr(30)) || !d.m.changesContainerOnBoard(box1, hr(30)) {
+		t.Fatal("the second container's own loading stands, and the first has none")
+	}
+	// as V2.201 dated the first: a nameless report of the same time, not released, is no date of a container's
+	facts := &d.m.state.DocFacts[len(d.m.state.DocFacts)-1].Facts
+	for i := range facts.Containers {
+		facts.Containers[i].OnBoardAt = hr(24)
+	}
+	d.m.state.CarrierFacts = append(d.m.state.CarrierFacts, CarrierFact{No: 2, Kind: CarrierLoaded, BillNumber: "MAEU123456789", OccurredAt: hr(24)})
+	if !d.m.changesContainerOnBoard(box1, hr(30)) || d.m.changesContainerOnBoard(box2, hr(30)) {
+		t.Fatal("the first container's date is only the released report's")
 	}
 }
 

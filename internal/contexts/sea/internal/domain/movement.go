@@ -769,28 +769,49 @@ func (m *Movement) changesOnBoard(occurred time.Time) bool {
 	if n == 0 {
 		return false
 	}
-	published := m.stated(m.state.DocFacts[n-1].Facts.OnBoardAt, "")
-	return published.IsZero() || occurred.Before(published)
+	stated := m.statedOnBoard(m.state.DocFacts[n-1].Facts)
+	return stated.IsZero() || occurred.Before(stated)
 }
 
-// stated is an on-board date the published facts state, the movement's or a container's (number), or none when it comes
-// from a report of a loading that was released: until V2.202 facts finalized after a release were still dated by the
-// report, and a true loading, later as it is, has to reopen them.
-func (m *Movement) stated(published time.Time, number string) time.Time {
+// statedOnBoard is the on-board date the published facts state, or none when only a released report of a loading states
+// it: until V2.202 facts finalized after a release were still dated by the report, and a true loading, later as it is,
+// has to reopen them. A container's own date of the same time that stands (statedContainer) keeps it.
+func (m *Movement) statedOnBoard(published OceanDocFacts) time.Time {
+	at := published.OnBoardAt
+	if !m.onlyReleased(at, func(CarrierFact) bool { return true }) {
+		return at
+	}
+	if published.ContainerDates && slices.ContainsFunc(published.Containers, func(c DocContainer) bool {
+		return !at.IsZero() && c.OnBoardAt.Equal(at) && !m.statedContainer(published, c).IsZero()
+	}) {
+		return at
+	}
+	return time.Time{}
+}
+
+// statedContainer is statedOnBoard of one container of the published facts. A report that names no container dated it
+// only as their only one.
+func (m *Movement) statedContainer(published OceanDocFacts, c DocContainer) time.Time {
+	if m.onlyReleased(c.OnBoardAt, func(f CarrierFact) bool { return f.about(c.Number, len(published.Containers) == 1) }) {
+		return time.Time{}
+	}
+	return c.OnBoardAt
+}
+
+// onlyReleased reports whether the carrier's reports that state a loading at the time, of those about, are all released
+// ones, and there is one.
+func (m *Movement) onlyReleased(at time.Time, about func(CarrierFact) bool) bool {
 	released := false
 	for _, c := range m.state.CarrierFacts {
-		if c.Kind != CarrierLoaded || !c.OccurredAt.Equal(published) || number != "" && !c.about(number, true) {
+		if c.Kind != CarrierLoaded || !c.OccurredAt.Equal(at) || !about(c) {
 			continue
 		}
 		if !c.Released {
-			return published
+			return false
 		}
 		released = true
 	}
-	if released {
-		return time.Time{}
-	}
-	return published
+	return released
 }
 
 // changesContainerOnBoard reports whether a loading of the container with this number at occurred changes the
@@ -805,7 +826,7 @@ func (m *Movement) changesContainerOnBoard(number string, occurred time.Time) bo
 	published := m.state.DocFacts[n-1].Facts
 	for _, c := range published.Containers {
 		if c.Number == number {
-			stated := m.stated(c.OnBoardAt, number)
+			stated := m.statedContainer(published, c)
 			return m.namedByAHouse(published, c.VisitID) && (stated.IsZero() || occurred.Before(stated))
 		}
 	}

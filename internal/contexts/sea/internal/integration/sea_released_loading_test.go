@@ -246,3 +246,42 @@ func TestTheMovementOfAReleaseWrittenBeforeOnPostgres(t *testing.T) {
 		t.Fatalf("against another seal: %v", err)
 	}
 }
+
+// Facts finalized before V2.202 state the date of a report released since (the review of V2.202, M2): the movement is
+// FINAL, and the true loading, later than that date, reopens it. The database's checks at commit agree.
+func TestATrueLoadingReopensFactsDatedByAReleasedReportOnPostgres(t *testing.T) {
+	ctx := context.Background()
+	f := newReworkFixture(t)
+	f.day(t)
+	ok(t)(f.carrierFact("load-fact", "OM-1", f.get(t, "OM-1").Revision, api.CarrierLoaded, "CSQU3054383", "", "LD-9", 4, 4))
+	ok(t)(f.finalize("fin-1", 5))
+	conn := f.migrator(t)
+	if conn == nil {
+		t.Skip("IDP_CARGO_MIGRATOR_DSN is not set")
+	}
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err = tx.Exec(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, rawRelease("CV-1", 1, 1), f.tenant); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if m, facts := f.get(t, "OM-1"), f.facts(t, "OM-1"); m.State != api.StateFinal || f.released(t, "OM-1") != "1" || !facts.Containers[0].OnBoardAt.Equal(f.hours(4)) {
+		t.Fatalf("as the version before left it: %s, %+v", m.State, facts)
+	}
+	ok(t)(f.carrierFact("load-true", "OM-1", f.get(t, "OM-1").Revision, api.CarrierLoaded, "CSQU3054383", "", "LD-10", 10, 10))
+	if m := f.get(t, "OM-1"); m.State != api.StateOpen {
+		t.Fatalf("the true loading leaves the movement %s", m.State)
+	}
+	ok(t)(f.finalize("fin-2", 11))
+	if facts := f.facts(t, "OM-1"); facts.Version != 2 || !facts.OnBoardAt.Equal(f.hours(10)) || !facts.Containers[0].OnBoardAt.Equal(f.hours(10)) {
+		t.Fatalf("published again: %+v", facts)
+	}
+}

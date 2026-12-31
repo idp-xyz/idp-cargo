@@ -24,7 +24,7 @@ const (
 	// needs an amendment onto the other movement, or, its house in none, is cancelled. A container rolled within its
 	// consolidation is followed without a name; a house transferred to another consolidation is not.
 	PendingHouseLeft = "HOUSE_LEFT_MOVEMENT"
-	// PendingSourceNotFinal: SEA's movement is open and the house is in it. Wait for SEA's finalization.
+	// PendingSourceNotFinal: SEA's movement is open, its latest facts hold the house and SEA has it in no other movement. Wait for SEA's finalization.
 	PendingSourceNotFinal = "SOURCE_NOT_FINAL"
 )
 

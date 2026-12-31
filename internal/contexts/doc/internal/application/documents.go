@@ -274,7 +274,7 @@ func (d Deps) Revise(ctx context.Context, c Command, r Revise) (Receipt, error) 
 // rolledTo is the movement a sea house bill follows when its container was rolled (V2.105; the owner's decision of
 // 2026-11-26: a bill not issued moves to the new voyage by itself): SEA associates the same number with the same
 // shipment in another movement of the same consolidation. A house transferred to another consolidation is not followed:
-// the command names the movement then.
+// the command has to name the movement then, which the refusal says.
 func (d Deps) rolledTo(ctx context.Context, tenant doc.TenantID, st doc.DocumentState) (string, bool, error) {
 	movement, shipment, found, err := d.Ocean.Carrying(ctx, tenant, st.LegalEntityID, st.Number)
 	if err != nil || !found || shipment != st.ShipmentID || movement == st.MovementID {
@@ -282,13 +282,17 @@ func (d Deps) rolledTo(ctx context.Context, tenant doc.TenantID, st doc.Document
 	}
 	facts, err := d.Ocean.Latest(ctx, tenant, movement)
 	if errors.Is(err, ErrUnknownSource) {
-		return "", false, fmt.Errorf("%w: house bill %s sails in %s now, its container rolled there from %s; refresh or amend the bill once SEA finalizes %s's facts",
-			doc.ErrSourceNotFinal, st.Number, movement, st.MovementID, movement)
+		return "", false, fmt.Errorf("%w: house bill %s sails in %s now, not in %s (its container was rolled there, or the house was transferred); refresh or amend the bill once SEA finalizes %s's facts, "+
+			"naming %s when it is of another consolidation", doc.ErrSourceNotFinal, st.Number, movement, st.MovementID, movement, movement)
 	}
 	if err != nil {
 		return "", false, err
 	}
-	return movement, facts.ConsolidationID == st.ConsolidationID, nil
+	if facts.ConsolidationID != st.ConsolidationID {
+		return "", false, fmt.Errorf("%w: house bill %s of %s sails in %s of consolidation %s now, not in %s of %s: refresh the draft (or open the amendment) naming %s",
+			doc.ErrMasterMismatch, st.Number, st.ShipmentID, movement, facts.ConsolidationID, st.MovementID, st.ConsolidationID, movement)
+	}
+	return movement, true, nil
 }
 
 // Approve approves the draft; an actor approving a draft they wrote must also be allowed ApproveOwnTransportDocument.

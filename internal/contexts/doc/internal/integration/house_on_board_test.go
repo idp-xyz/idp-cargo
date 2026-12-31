@@ -379,3 +379,67 @@ func TestTheStoreListsTheHouseBillsOfAMovementOnPostgres(t *testing.T) {
 		t.Fatalf("another movement: %q", got)
 	}
 }
+
+// V2.202 (the review's M1, the recheck's R4): SEA has SH-L in another movement while OM-1 is open and its latest facts
+// still hold the house. The bill reads where it sails; a refresh with no movement named is refused with what to do: wait
+// for that movement, or, it being of another consolidation, name it; one of the same consolidation is followed.
+func TestABillWhoseHouseSailsElsewhereOnPostgres(t *testing.T) {
+	f := newFixture(t)
+	f.houseBillWorld(t)
+	f.setOcean("OM-1", f.loadingFacts(1, seaapi.DocFactsFinal, 6))
+	f.draftHBL(t, "DOC-A", "SH-A", 1)
+	f.draftHBL(t, "DOC-L", "SH-L", 1)
+	open := f.loadingFacts(1, seaapi.DocFactsSuperseded, 6)
+	f.setOcean("OM-1", open)
+	sails := func(movement string) {
+		f.w.mu.Lock()
+		f.w.houses = map[string]seaapi.HouseBillRef{"SHAL0000001": {LegalEntityID: "LE", HBL: "SHAL0000001", ShipmentID: "SH-L", MovementID: movement, EntryNo: 2},
+			"SHAL0000002": {LegalEntityID: "LE", HBL: "SHAL0000002", ShipmentID: "SH-A", MovementID: "OM-1", EntryNo: 1}}
+		f.w.mu.Unlock()
+	}
+	refresh := func(command string) error {
+		_, err := f.module.RefreshDocumentDraft(context.Background(), api.RefreshDocumentDraft{CommandID: command, TenantID: f.tenant, ActorID: "doc-1", DocumentID: "DOC-L", ExpectedRevision: 1,
+			Reason: "SEA's facts", OccurredAt: f.hours(7)})
+		return err
+	}
+	refused := func(what string, err error, says ...string) {
+		t.Helper()
+		if !errors.Is(err, api.ErrRejected) {
+			t.Fatalf("%s: %v", what, err)
+		}
+		for _, s := range says {
+			if !strings.Contains(err.Error(), s) {
+				t.Fatalf("%s: %v, without %q", what, err, s)
+			}
+		}
+	}
+	// still in OM-1: wait for it
+	sails("OM-1")
+	if got := f.pendingOf(t, "OM-1"); !same(got, "DOC-A SOURCE_NOT_FINAL blocking", "DOC-L SOURCE_NOT_FINAL blocking") {
+		t.Fatalf("in OM-1: %v", got)
+	}
+	refused("in OM-1", refresh("re-1"), "DOC_SOURCE_NOT_FINAL")
+	// in OM-9, which SEA has not finalized: only its own bill is told
+	sails("OM-9")
+	if got := f.pendingOf(t, "OM-1"); !same(got, "DOC-A SOURCE_NOT_FINAL blocking", "DOC-L HOUSE_LEFT_MOVEMENT blocking") {
+		t.Fatalf("in OM-9: %v", got)
+	}
+	refused("OM-9 not finalized", refresh("re-2"), "DOC_SOURCE_NOT_FINAL", "sails in OM-9 now", "naming OM-9 when it is of another consolidation")
+	// of another consolidation: not followed
+	there := f.loadingFacts(2, seaapi.DocFactsFinal, 6)
+	there.MovementID, there.ConsolidationID, there.Vessel = "OM-9", "C-9", "EVER GLORY"
+	f.setOcean("OM-9", there)
+	refused("of another consolidation", refresh("re-3"), "DOC_MASTER_MISMATCH", "SH-L", "naming OM-9")
+	// of the same: followed
+	there.ConsolidationID = open.ConsolidationID
+	f.setOcean("OM-9", there)
+	if err := refresh("re-4"); err != nil {
+		t.Fatal(err)
+	}
+	if d := f.get(t, "DOC-L"); d.MovementID != "OM-9" {
+		t.Fatalf("the refreshed draft: %+v", d)
+	}
+	if got := f.pendingOf(t, "OM-9"); !same(got) {
+		t.Fatalf("on OM-9: %v", got)
+	}
+}

@@ -109,10 +109,11 @@ func (m *Movement) released(v VisitState, fact CarrierFact, p Stuffing) (Conflic
 // resealedSince is a report released for the container against an older seal than one a house of the container carries
 // now: PHY sealed the container again since, and a release is against one seal. It is told while the houses do not agree
 // on the seal yet (some are not refreshed) and when the container was at the terminal at the reseal, which carrierConflict
-// leaves to the items raised for those.
-func (m *Movement) resealedSince(v VisitState) (CarrierFact, bool) {
+// leaves to the items raised for those. A report that names no container only warns once the movement has other live
+// containers (only is false), released before or not, and there is nothing to release then: it keeps none from rolling.
+func (m *Movement) resealedSince(v VisitState, only bool) (CarrierFact, bool) {
 	for _, c := range m.state.CarrierFacts {
-		if !c.Released || m.anothers(v, c) {
+		if !c.Released || !c.about(v.Number, only) || m.anothers(v, c) {
 			continue
 		}
 		for _, h := range m.Houses() {
