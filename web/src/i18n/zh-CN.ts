@@ -1005,6 +1005,7 @@ export const zhCN = {
     fields: {
       id: '单证号', payment: '运费支付', handling: '操作说明', handlingHint: '印在单证上，最多 500 字', release: '放货方式', originals: '正本份数（1–9）',
       originalsWrong: '凭正本放货要 1 到 9 份正本，电放和海运单不要正本', agent: '目的港代理（交易方编号）', agentHint: '主单的收货人：法人的海外代理',
+      otherMovement: '换到哪个海运作业', otherMovementHint: '分单换了集拼的，写它现在所在的作业编号；箱甩到同一个集拼的别的作业的不用写，自动跟过去',
       reason: '原因', override: '信用放行原因', overrideHint: '财务还没决定信用时，由有权限的人写明为什么先签发', serial: '正本序号', evidence: '证据', evidenceHint: '如快递单号、签收记录、电放保函编号',
       seaKind: '单证种类', version: '发送哪一版', validVersion: '现行签发版本（没有就是最新版本）', recipient: '收件方（交易方编号）', recipientUnknown: '找不到这个交易方',
       role: '收件方的角色', channel: '渠道',

@@ -102,7 +102,7 @@ func TestASealedContainerRollsToAnotherMovementWithItsHouses(t *testing.T) {
 	if _, err := RestoreVisit(broken); err == nil {
 		t.Fatal("a roll that does not end at the visit's movement restored")
 	}
-	// a loaded container does not roll: the carrier discharges it first
+	// a loaded container does not roll
 	gated := when.Add(time.Hour)
 	if err := v.AssertVGM(later, kernel.Quantity{Unit: "KGM", Amount: plate.TareKg}, VgmMethod1, "LE", 1, gated, "", "Ada", "ops", gated); err != nil {
 		t.Fatal(err)
